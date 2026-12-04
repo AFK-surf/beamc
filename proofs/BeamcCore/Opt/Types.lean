@@ -692,7 +692,7 @@ inductive opt.facts.Rel where
 | Ne : ssa.ValId → ssa.ValId → opt.facts.Rel
 
 /-- [beamc_core::opt::facts::Marks]
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1464:0-1468:1 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1482:0-1486:1 -/
 structure opt.facts.Marks where
   set : opt.util.BitSet
   dense : Bool

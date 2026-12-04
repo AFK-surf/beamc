@@ -24,8 +24,6 @@ noncomputable section
 
 namespace BeamcCore.Opt
 
-variable (checks : OptimizerChecks)
-
 /-- Trait implementation: [alloc::string::{impl core::clone::Clone for alloc::string::String}]
     Source: '/rustc/library/alloc/src/string.rs', lines 2432:0-2432:21
     Name pattern: [core::clone::Clone<alloc::string::String>] -/
@@ -34,8 +32,337 @@ def alloc.string.String.Insts.CoreCloneClone : core.clone.Clone String := {
   clone := alloc.string.String.Insts.CoreCloneClone.clone
 }
 
+/-- [beamc_core::beam::reader::digit_char]:
+    Source: 'crates/beamc-core/src/beam/reader.rs', lines 57:0-70:1 -/
+def beam.reader.digit_char (d : Std.U8) : Result Char := do
+  match d with
+  | 0#uscalar => ok '0'
+  | 1#uscalar => ok '1'
+  | 2#uscalar => ok '2'
+  | 3#uscalar => ok '3'
+  | 4#uscalar => ok '4'
+  | 5#uscalar => ok '5'
+  | 6#uscalar => ok '6'
+  | 7#uscalar => ok '7'
+  | 8#uscalar => ok '8'
+  | _ => ok '9'
+
+/-- [beamc_core::beam::reader::push_u64]: loop body 0:
+    Source: 'crates/beamc-core/src/beam/reader.rs', lines 44:4-48:5
+    Visibility: public -/
+@[rust_loop_body]
+def beam.reader.push_u64_loop0.body
+  (digits : Array Std.U8 20#usize) (n : Std.Usize) (x : Std.U64) :
+  Result (ControlFlow ((Array Std.U8 20#usize) × Std.Usize × Std.U64) ((Array
+    Std.U8 20#usize) × Std.Usize))
+  := do
+  if x > 0#u64
+  then
+    let i ← x % 10#u64
+    let i1 ← lift (UScalar.cast .U8 i)
+    let a ← Array.update digits n i1
+    let x1 ← x / 10#u64
+    let n1 ← n + 1#usize
+    ok (cont (a, n1, x1))
+  else ok (done (digits, n))
+
+/-- [beamc_core::beam::reader::push_u64]: loop 0:
+    Source: 'crates/beamc-core/src/beam/reader.rs', lines 44:4-48:5
+    Visibility: public -/
+@[rust_loop]
+def beam.reader.push_u64_loop0
+  (digits : Array Std.U8 20#usize) (n : Std.Usize) (x : Std.U64) :
+  Result ((Array Std.U8 20#usize) × Std.Usize)
+  := do
+  loop
+    (fun (digits1, n1, x1) => beam.reader.push_u64_loop0.body digits1 n1 x1)
+    (digits, n, x)
+
+/-- [beamc_core::beam::reader::push_u64]: loop body 1:
+    Source: 'crates/beamc-core/src/beam/reader.rs', lines 49:4-52:5
+    Visibility: public -/
+@[rust_loop_body]
+def beam.reader.push_u64_loop1.body
+  (digits : Array Std.U8 20#usize) (s : String) (n : Std.Usize) :
+  Result (ControlFlow (String × Std.Usize) String)
+  := do
+  if n > 0#usize
+  then
+    let i ← n - 1#usize
+    let i1 ← Array.index_usize digits i
+    let c ← beam.reader.digit_char i1
+    let s1 ← alloc.string.String.push s c
+    ok (cont (s1, i))
+  else ok (done s)
+
+/-- [beamc_core::beam::reader::push_u64]: loop 1:
+    Source: 'crates/beamc-core/src/beam/reader.rs', lines 49:4-52:5
+    Visibility: public -/
+@[rust_loop]
+def beam.reader.push_u64_loop1
+  (s : String) (digits : Array Std.U8 20#usize) (n : Std.Usize) :
+  Result String
+  := do
+  loop
+    (fun (s1, n1) => beam.reader.push_u64_loop1.body digits s1 n1)
+    (s, n)
+
+/-- [beamc_core::beam::reader::push_u64]:
+    Source: 'crates/beamc-core/src/beam/reader.rs', lines 36:0-53:1
+    Visibility: public -/
+def beam.reader.push_u64 (s : String) (v : Std.U64) : Result String := do
+  let digits := Array.repeat 20#usize 0#u8
+  if v = 0#u64
+  then alloc.string.String.push s '0'
+  else
+    let (digits1, n) ← beam.reader.push_u64_loop0 digits 0#usize v
+    beam.reader.push_u64_loop1 s digits1 n
+
+/-- [beamc_core::{beamc_core::CompileError}::new]:
+    Source: 'crates/beamc-core/src/lib.rs', lines 35:4-37:5
+    Visibility: public -/
+def CompileError.new
+  (stage : Str) (message : String) : Result CompileError := do
+  ok { stage, message }
+
+/-- [beamc_core::opt::callgraph::mark_closure_target]:
+    Source: 'crates/beamc-core/src/opt/callgraph.rs', lines 46:0-52:1 -/
+def opt.callgraph.mark_closure_target
+  (instr : ssa.SsaInstr) (nf : Std.Usize) (targets : opt.util.BitSet) :
+  Result opt.util.BitSet
+  := do
+  match instr with
+  | ssa.SsaInstr.ConstSmall _ _ => ok targets
+  | ssa.SsaInstr.ConstAtom _ _ => ok targets
+  | ssa.SsaInstr.ConstNil _ => ok targets
+  | ssa.SsaInstr.ConstFloatBits _ _ => ok targets
+  | ssa.SsaInstr.BoxI64 _ _ => ok targets
+  | ssa.SsaInstr.UnboxI64 _ _ _ => ok targets
+  | ssa.SsaInstr.Add _ _ _ _ => ok targets
+  | ssa.SsaInstr.Sub _ _ _ _ => ok targets
+  | ssa.SsaInstr.Mul _ _ _ _ => ok targets
+  | ssa.SsaInstr.IntDiv _ _ _ _ => ok targets
+  | ssa.SsaInstr.IntRem _ _ _ _ => ok targets
+  | ssa.SsaInstr.CmpEq _ _ _ => ok targets
+  | ssa.SsaInstr.CmpLt _ _ _ => ok targets
+  | ssa.SsaInstr.MakeTuple _ _ _ => ok targets
+  | ssa.SsaInstr.TupleGet _ _ _ => ok targets
+  | ssa.SsaInstr.MakeCons _ _ _ => ok targets
+  | ssa.SsaInstr.ConsHead _ _ => ok targets
+  | ssa.SsaInstr.ConsTail _ _ => ok targets
+  | ssa.SsaInstr.CallDirect _ _ _ _ => ok targets
+  | ssa.SsaInstr.CallBif _ _ _ _ _ => ok targets
+  | ssa.SsaInstr.CallApply _ _ _ _ _ => ok targets
+  | ssa.SsaInstr.Send _ _ _ _ => ok targets
+  | ssa.SsaInstr.RecvPeek _ _ => ok targets
+  | ssa.SsaInstr.RecvWait _ _ => ok targets
+  | ssa.SsaInstr.RecvRemove => ok targets
+  | ssa.SsaInstr.RedsCheck _ => ok targets
+  | ssa.SsaInstr.HeapCheck _ => ok targets
+  | ssa.SsaInstr.Line _ => ok targets
+  | ssa.SsaInstr.ConstLiteral _ _ => ok targets
+  | ssa.SsaInstr.MakeFun _ callee _ =>
+    let i ← lift (UScalar.cast .Usize callee)
+    if i < nf
+    then
+      let i1 ← lift (UScalar.cast .Usize callee)
+      let (_, targets1) ← opt.util.BitSet.insert targets i1
+      ok targets1
+    else ok targets
+  | ssa.SsaInstr.CallFun _ _ _ _ => ok targets
+  | ssa.SsaInstr.Prim _ _ _ _ => ok targets
+
+/-- [beamc_core::opt::callgraph::address_taken]: loop body 0:
+    Source: 'crates/beamc-core/src/opt/callgraph.rs', lines 14:4-20:5
+    Visibility: public -/
+@[rust_loop_body]
+def opt.callgraph.address_taken_loop0.body
+  (v : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId))
+  (nf : Std.Usize) (s : opt.util.BitSet) (k : Std.Usize) :
+  Result (ControlFlow (opt.util.BitSet × Std.Usize) opt.util.BitSet)
+  := do
+  let i := alloc.vec.Vec.len v
+  if k < i
+  then
+    let (_, _, _, fi) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U32 ×
+        Std.U32 × Std.U32 × ssa.FuncId)) v k
+    let f ← lift (UScalar.cast .Usize fi)
+    let s1 ←
+      if f < nf
+      then do
+           let (_, s2) ← opt.util.BitSet.insert s f
+           ok s2
+      else ok s
+    let k1 ← k + 1#usize
+    ok (cont (s1, k1))
+  else ok (done s)
+
+/-- [beamc_core::opt::callgraph::address_taken]: loop 0:
+    Source: 'crates/beamc-core/src/opt/callgraph.rs', lines 14:4-20:5
+    Visibility: public -/
+@[rust_loop]
+def opt.callgraph.address_taken_loop0
+  (v : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId))
+  (nf : Std.Usize) (s : opt.util.BitSet) (k : Std.Usize) :
+  Result opt.util.BitSet
+  := do
+  loop
+    (fun (s1, k1) => opt.callgraph.address_taken_loop0.body v nf s1 k1)
+    (s, k)
+
+/-- [beamc_core::opt::callgraph::address_taken]: loop body 1:
+    Source: 'crates/beamc-core/src/opt/callgraph.rs', lines 22:4-28:5
+    Visibility: public -/
+@[rust_loop_body]
+def opt.callgraph.address_taken_loop1.body
+  (v : alloc.vec.Vec ssa.FuncId) (nf : Std.Usize) (s : opt.util.BitSet)
+  (k : Std.Usize) :
+  Result (ControlFlow (opt.util.BitSet × Std.Usize) opt.util.BitSet)
+  := do
+  let i := alloc.vec.Vec.len v
+  if k < i
+  then
+    let fi ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.FuncId) v
+        k
+    let f ← lift (UScalar.cast .Usize fi)
+    let s1 ←
+      if f < nf
+      then do
+           let (_, s2) ← opt.util.BitSet.insert s f
+           ok s2
+      else ok s
+    let k1 ← k + 1#usize
+    ok (cont (s1, k1))
+  else ok (done s)
+
+/-- [beamc_core::opt::callgraph::address_taken]: loop 1:
+    Source: 'crates/beamc-core/src/opt/callgraph.rs', lines 22:4-28:5
+    Visibility: public -/
+@[rust_loop]
+def opt.callgraph.address_taken_loop1
+  (v : alloc.vec.Vec ssa.FuncId) (nf : Std.Usize) (s : opt.util.BitSet)
+  (k : Std.Usize) :
+  Result opt.util.BitSet
+  := do
+  loop
+    (fun (s1, k1) => opt.callgraph.address_taken_loop1.body v nf s1 k1)
+    (s, k)
+
+/-- [beamc_core::opt::callgraph::address_taken]: loop body 4:
+    Source: 'crates/beamc-core/src/opt/callgraph.rs', lines 35:12-38:13
+    Visibility: public -/
+@[rust_loop_body]
+def opt.callgraph.address_taken_loop2_loop0_loop0.body
+  (nf : Std.Usize) (v : alloc.vec.Vec ssa.SsaBlock) (b : Std.Usize)
+  (s : opt.util.BitSet) (i : Std.Usize) :
+  Result (ControlFlow (opt.util.BitSet × Std.Usize) opt.util.BitSet)
+  := do
+  let sb ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock) v
+      b
+  let i1 := alloc.vec.Vec.len sb.instrs
+  if i < i1
+  then
+    let si ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaInstr)
+        sb.instrs i
+    let s1 ← opt.callgraph.mark_closure_target si nf s
+    let i2 ← i + 1#usize
+    ok (cont (s1, i2))
+  else ok (done s)
+
+/-- [beamc_core::opt::callgraph::address_taken]: loop 4:
+    Source: 'crates/beamc-core/src/opt/callgraph.rs', lines 35:12-38:13
+    Visibility: public -/
+@[rust_loop]
+def opt.callgraph.address_taken_loop2_loop0_loop0
+  (nf : Std.Usize) (s : opt.util.BitSet) (v : alloc.vec.Vec ssa.SsaBlock)
+  (b : Std.Usize) (i : Std.Usize) :
+  Result opt.util.BitSet
+  := do
+  loop
+    (fun (s1, i1) => opt.callgraph.address_taken_loop2_loop0_loop0.body nf v b
+      s1 i1)
+    (s, i)
+
+/-- [beamc_core::opt::callgraph::address_taken]: loop body 3:
+    Source: 'crates/beamc-core/src/opt/callgraph.rs', lines 33:8-40:9
+    Visibility: public -/
+@[rust_loop_body]
+def opt.callgraph.address_taken_loop2_loop0.body
+  (nf : Std.Usize) (f : ssa.SsaFunction) (s : opt.util.BitSet) (b : Std.Usize)
+  :
+  Result (ControlFlow (opt.util.BitSet × Std.Usize) opt.util.BitSet)
+  := do
+  let i := alloc.vec.Vec.len f.blocks
+  if b < i
+  then
+    let s1 ←
+      opt.callgraph.address_taken_loop2_loop0_loop0 nf s f.blocks b 0#usize
+    let b1 ← b + 1#usize
+    ok (cont (s1, b1))
+  else ok (done s)
+
+/-- [beamc_core::opt::callgraph::address_taken]: loop 3:
+    Source: 'crates/beamc-core/src/opt/callgraph.rs', lines 33:8-40:9
+    Visibility: public -/
+@[rust_loop]
+def opt.callgraph.address_taken_loop2_loop0
+  (nf : Std.Usize) (s : opt.util.BitSet) (f : ssa.SsaFunction) (b : Std.Usize)
+  :
+  Result opt.util.BitSet
+  := do
+  loop
+    (fun (s1, b1) => opt.callgraph.address_taken_loop2_loop0.body nf f s1 b1)
+    (s, b)
+
+/-- [beamc_core::opt::callgraph::address_taken]: loop body 2:
+    Source: 'crates/beamc-core/src/opt/callgraph.rs', lines 30:4-42:5
+    Visibility: public -/
+@[rust_loop_body]
+def opt.callgraph.address_taken_loop2.body
+  (v : alloc.vec.Vec ssa.SsaFunction) (nf : Std.Usize) (s : opt.util.BitSet)
+  (fi : Std.Usize) :
+  Result (ControlFlow (opt.util.BitSet × Std.Usize) opt.util.BitSet)
+  := do
+  if fi < nf
+  then
+    let f ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        ssa.SsaFunction) v fi
+    let s1 ← opt.callgraph.address_taken_loop2_loop0 nf s f 0#usize
+    let fi1 ← fi + 1#usize
+    ok (cont (s1, fi1))
+  else ok (done s)
+
+/-- [beamc_core::opt::callgraph::address_taken]: loop 2:
+    Source: 'crates/beamc-core/src/opt/callgraph.rs', lines 30:4-42:5
+    Visibility: public -/
+@[rust_loop]
+def opt.callgraph.address_taken_loop2
+  (v : alloc.vec.Vec ssa.SsaFunction) (nf : Std.Usize) (s : opt.util.BitSet)
+  (fi : Std.Usize) :
+  Result opt.util.BitSet
+  := do
+  loop
+    (fun (s1, fi1) => opt.callgraph.address_taken_loop2.body v nf s1 fi1)
+    (s, fi)
+
+/-- [beamc_core::opt::callgraph::address_taken]:
+    Source: 'crates/beamc-core/src/opt/callgraph.rs', lines 10:0-44:1
+    Visibility: public -/
+def opt.callgraph.address_taken
+  (p : ssa.SsaProgram) : Result opt.util.BitSet := do
+  let nf := alloc.vec.Vec.len p.functions
+  let s ← opt.util.BitSet.new nf
+  let s1 ← opt.callgraph.address_taken_loop0 p.exports nf s 0#usize
+  let s2 ← opt.callgraph.address_taken_loop1 p.on_load nf s1 0#usize
+  opt.callgraph.address_taken_loop2 p.functions nf s2 0#usize
+
 /-- [beamc_core::opt::callgraph::push_tail_callee]:
-    Source: 'crates/beamc-core/src/opt/callgraph.rs', lines 107:0-113:1 -/
+    Source: 'crates/beamc-core/src/opt/callgraph.rs', lines 111:0-117:1 -/
 def opt.callgraph.push_tail_callee
   (term : ssa.SsaTerm) (nf : Std.Usize) (out : alloc.vec.Vec Std.U32) :
   Result (alloc.vec.Vec Std.U32)
@@ -57,7 +384,7 @@ def opt.callgraph.push_tail_callee
   | ssa.SsaTerm.TailCallBif _ _ _ => ok out
 
 /-- [beamc_core::opt::callgraph::push_instr_callee]:
-    Source: 'crates/beamc-core/src/opt/callgraph.rs', lines 99:0-105:1 -/
+    Source: 'crates/beamc-core/src/opt/callgraph.rs', lines 103:0-109:1 -/
 def opt.callgraph.push_instr_callee
   (instr : ssa.SsaInstr) (nf : Std.Usize) (out : alloc.vec.Vec Std.U32) :
   Result (alloc.vec.Vec Std.U32)
@@ -101,7 +428,7 @@ def opt.callgraph.push_instr_callee
   | ssa.SsaInstr.Prim _ _ _ _ => ok out
 
 /-- [beamc_core::opt::callgraph::append_block_callees]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/callgraph.rs', lines 92:4-95:5 -/
+    Source: 'crates/beamc-core/src/opt/callgraph.rs', lines 96:4-99:5 -/
 @[rust_loop_body]
 def opt.callgraph.append_block_callees_loop.body
   (blk : ssa.SsaBlock) (nf : Std.Usize) (out : alloc.vec.Vec Std.U32)
@@ -121,7 +448,7 @@ def opt.callgraph.append_block_callees_loop.body
   else ok (done (blk.term, out))
 
 /-- [beamc_core::opt::callgraph::append_block_callees]: loop 0:
-    Source: 'crates/beamc-core/src/opt/callgraph.rs', lines 92:4-95:5 -/
+    Source: 'crates/beamc-core/src/opt/callgraph.rs', lines 96:4-99:5 -/
 @[rust_loop]
 def opt.callgraph.append_block_callees_loop
   (blk : ssa.SsaBlock) (nf : Std.Usize) (out : alloc.vec.Vec Std.U32)
@@ -134,7 +461,7 @@ def opt.callgraph.append_block_callees_loop
     (out, i)
 
 /-- [beamc_core::opt::callgraph::append_block_callees]:
-    Source: 'crates/beamc-core/src/opt/callgraph.rs', lines 90:0-97:1 -/
+    Source: 'crates/beamc-core/src/opt/callgraph.rs', lines 94:0-101:1 -/
 def opt.callgraph.append_block_callees
   (blk : ssa.SsaBlock) (nf : Std.Usize) (out : alloc.vec.Vec Std.U32) :
   Result (alloc.vec.Vec Std.U32)
@@ -143,7 +470,7 @@ def opt.callgraph.append_block_callees
   opt.callgraph.push_tail_callee st nf out1
 
 /-- [beamc_core::opt::callgraph::function_callees]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/callgraph.rs', lines 83:4-86:5 -/
+    Source: 'crates/beamc-core/src/opt/callgraph.rs', lines 87:4-90:5 -/
 @[rust_loop_body]
 def opt.callgraph.function_callees_loop.body
   (f : ssa.SsaFunction) (nf : Std.Usize) (cs : alloc.vec.Vec Std.U32)
@@ -163,7 +490,7 @@ def opt.callgraph.function_callees_loop.body
   else ok (done cs)
 
 /-- [beamc_core::opt::callgraph::function_callees]: loop 0:
-    Source: 'crates/beamc-core/src/opt/callgraph.rs', lines 83:4-86:5 -/
+    Source: 'crates/beamc-core/src/opt/callgraph.rs', lines 87:4-90:5 -/
 @[rust_loop]
 def opt.callgraph.function_callees_loop
   (f : ssa.SsaFunction) (nf : Std.Usize) (cs : alloc.vec.Vec Std.U32)
@@ -175,14 +502,14 @@ def opt.callgraph.function_callees_loop
     (cs, b)
 
 /-- [beamc_core::opt::callgraph::function_callees]:
-    Source: 'crates/beamc-core/src/opt/callgraph.rs', lines 80:0-88:1 -/
+    Source: 'crates/beamc-core/src/opt/callgraph.rs', lines 84:0-92:1 -/
 @[reducible]
 def opt.callgraph.function_callees
   (f : ssa.SsaFunction) (nf : Std.Usize) : Result (alloc.vec.Vec Std.U32) := do
   opt.callgraph.function_callees_loop f nf (alloc.vec.Vec.new Std.U32) 0#usize
 
 /-- [beamc_core::opt::callgraph::callees]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/callgraph.rs', lines 73:4-76:5
+    Source: 'crates/beamc-core/src/opt/callgraph.rs', lines 77:4-80:5
     Visibility: public -/
 @[rust_loop_body]
 def opt.callgraph.callees_loop.body
@@ -203,7 +530,7 @@ def opt.callgraph.callees_loop.body
   else ok (done out)
 
 /-- [beamc_core::opt::callgraph::callees]: loop 0:
-    Source: 'crates/beamc-core/src/opt/callgraph.rs', lines 73:4-76:5
+    Source: 'crates/beamc-core/src/opt/callgraph.rs', lines 77:4-80:5
     Visibility: public -/
 @[rust_loop]
 def opt.callgraph.callees_loop
@@ -216,7 +543,7 @@ def opt.callgraph.callees_loop
     (out, fi)
 
 /-- [beamc_core::opt::callgraph::callees]:
-    Source: 'crates/beamc-core/src/opt/callgraph.rs', lines 69:0-78:1
+    Source: 'crates/beamc-core/src/opt/callgraph.rs', lines 73:0-82:1
     Visibility: public -/
 def opt.callgraph.callees
   (p : ssa.SsaProgram) : Result (alloc.vec.Vec (alloc.vec.Vec Std.U32)) := do
@@ -225,7 +552,7 @@ def opt.callgraph.callees
   opt.callgraph.callees_loop p.functions nf out 0#usize
 
 /-- [beamc_core::opt::callgraph::recursive_set]: loop body 2:
-    Source: 'crates/beamc-core/src/opt/callgraph.rs', lines 171:24-178:25
+    Source: 'crates/beamc-core/src/opt/callgraph.rs', lines 175:24-182:25
     Visibility: public -/
 @[rust_loop_body]
 def opt.callgraph.recursive_set_loop0_loop0_loop0.body
@@ -249,7 +576,7 @@ def opt.callgraph.recursive_set_loop0_loop0_loop0.body
     else ok (cont (on_stack1, scc_stack1, members1, done1))
 
 /-- [beamc_core::opt::callgraph::recursive_set]: loop 2:
-    Source: 'crates/beamc-core/src/opt/callgraph.rs', lines 171:24-178:25
+    Source: 'crates/beamc-core/src/opt/callgraph.rs', lines 175:24-182:25
     Visibility: public -/
 @[rust_loop]
 def opt.callgraph.recursive_set_loop0_loop0_loop0
@@ -265,7 +592,7 @@ def opt.callgraph.recursive_set_loop0_loop0_loop0
     (on_stack, scc_stack, members, done1)
 
 /-- [beamc_core::opt::callgraph::recursive_set]: loop body 3:
-    Source: 'crates/beamc-core/src/opt/callgraph.rs', lines 181:28-184:29
+    Source: 'crates/beamc-core/src/opt/callgraph.rs', lines 185:28-188:29
     Visibility: public -/
 @[rust_loop_body]
 def opt.callgraph.recursive_set_loop0_loop0_loop1.body
@@ -285,7 +612,7 @@ def opt.callgraph.recursive_set_loop0_loop0_loop1.body
   else ok (done rec)
 
 /-- [beamc_core::opt::callgraph::recursive_set]: loop 3:
-    Source: 'crates/beamc-core/src/opt/callgraph.rs', lines 181:28-184:29
+    Source: 'crates/beamc-core/src/opt/callgraph.rs', lines 185:28-188:29
     Visibility: public -/
 @[rust_loop]
 def opt.callgraph.recursive_set_loop0_loop0_loop1
@@ -298,7 +625,7 @@ def opt.callgraph.recursive_set_loop0_loop0_loop1
     (rec, m)
 
 /-- [beamc_core::opt::callgraph::recursive_set]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/callgraph.rs', lines 139:12-188:13
+    Source: 'crates/beamc-core/src/opt/callgraph.rs', lines 143:12-192:13
     Visibility: public -/
 @[rust_loop_body]
 def opt.callgraph.recursive_set_loop0_loop0.body
@@ -435,7 +762,7 @@ def opt.callgraph.recursive_set_loop0_loop0.body
       else ok (cont (index, low1, on_stack, scc_stack, rec, counter, work3))
 
 /-- [beamc_core::opt::callgraph::recursive_set]: loop 1:
-    Source: 'crates/beamc-core/src/opt/callgraph.rs', lines 139:12-188:13
+    Source: 'crates/beamc-core/src/opt/callgraph.rs', lines 143:12-192:13
     Visibility: public -/
 @[rust_loop]
 def opt.callgraph.recursive_set_loop0_loop0
@@ -454,7 +781,7 @@ def opt.callgraph.recursive_set_loop0_loop0
     (index, low, on_stack, scc_stack, rec, counter, work)
 
 /-- [beamc_core::opt::callgraph::recursive_set]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/callgraph.rs', lines 130:4-191:5
+    Source: 'crates/beamc-core/src/opt/callgraph.rs', lines 134:4-195:5
     Visibility: public -/
 @[rust_loop_body]
 def opt.callgraph.recursive_set_loop0.body
@@ -500,7 +827,7 @@ def opt.callgraph.recursive_set_loop0.body
   else ok (done rec)
 
 /-- [beamc_core::opt::callgraph::recursive_set]: loop 0:
-    Source: 'crates/beamc-core/src/opt/callgraph.rs', lines 130:4-191:5
+    Source: 'crates/beamc-core/src/opt/callgraph.rs', lines 134:4-195:5
     Visibility: public -/
 @[rust_loop]
 def opt.callgraph.recursive_set_loop0
@@ -517,7 +844,7 @@ def opt.callgraph.recursive_set_loop0
     (index, low, on_stack, scc_stack, rec, counter, root)
 
 /-- [beamc_core::opt::callgraph::recursive_set]:
-    Source: 'crates/beamc-core/src/opt/callgraph.rs', lines 117:0-193:1
+    Source: 'crates/beamc-core/src/opt/callgraph.rs', lines 121:0-197:1
     Visibility: public -/
 def opt.callgraph.recursive_set
   (p : ssa.SsaProgram) : Result opt.util.BitSet := do
@@ -533,6 +860,34 @@ def opt.callgraph.recursive_set
   let scc_stack ← opt.util.Stack.new core.marker.CopyU32
   opt.callgraph.recursive_set_loop0 g n core.num.U32.MAX index low on_stack
     scc_stack on_stack 0#u32 0#usize
+
+/-- [beamc_core::opt::cfg::{beamc_core::opt::cfg::SegCfg}::block_reachable]:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 779:4-781:5
+    Visibility: public -/
+def opt.cfg.SegCfg.block_reachable
+  (self : opt.cfg.SegCfg) (b : Std.Usize) : Result Bool := do
+  let i := alloc.vec.Vec.len self.seg_start
+  if b < i
+  then
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        self.seg_start b
+    let i2 ← lift (UScalar.cast .Usize i1)
+    let i3 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        self.dom_pre i2
+    ok (i3 != opt.cfg.NONE)
+  else ok false
+
+/-- Trait implementation: [beamc_core::opt::cfg::{impl core::cmp::PartialEq<beamc_core::opt::cfg::DefSite> for beamc_core::opt::cfg::DefSite}]
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 817:29-817:38 -/
+@[reducible]
+impl_def opt.cfg.DefSite.Insts.CoreCmpPartialEqDefSite : core.cmp.PartialEq
+  opt.cfg.DefSite opt.cfg.DefSite := {
+  eq := opt.cfg.DefSite.Insts.CoreCmpPartialEqDefSite.eq
+  ne := core.cmp.PartialEq.ne.trait_default
+    opt.cfg.DefSite.Insts.CoreCmpPartialEqDefSite
+}
 
 /-- [beamc_core::opt::cfg::has_reds_free_cycle]: loop body 1:
     Source: 'crates/beamc-core/src/opt/cfg.rs', lines 1005:8-1010:9
@@ -1062,6 +1417,6527 @@ def opt.facts.Facts.reset_exec
   (self : opt.facts.Facts) (p : ssa.SsaProgram) : Result opt.facts.Facts := do
   opt.facts.Facts.reset_exec_loop self p 0#usize
 
+/-- [beamc_core::opt::facts::{beamc_core::opt::facts::Facts}::downgrade]: loop body 0:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 990:8-993:9
+    Visibility: public -/
+@[rust_loop_body]
+def opt.facts.Facts.downgrade_loop0.body
+  (f : Std.Usize) (self : opt.facts.Facts) (v : Std.Usize) :
+  Result (ControlFlow (opt.facts.Facts × Std.Usize) ((alloc.vec.Vec
+    (alloc.vec.Vec witness.ValFact)) × (alloc.vec.Vec (alloc.vec.Vec
+    witness.ValFact)) × (alloc.vec.Vec opt.util.BitSet) × opt.util.BitSet))
+  := do
+  let v1 ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (alloc.vec.Vec
+      witness.ValFact)) self.vals f
+  let i := alloc.vec.Vec.len v1
+  if v < i
+  then
+    let (v2, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+        (alloc.vec.Vec witness.ValFact)) self.vals f
+    let (_, index_mut_back1) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+        witness.ValFact) v2 v
+    let v3 ← v + 1#usize
+    let v4 := index_mut_back1 witness.ValFact.Any
+    let v5 := index_mut_back v4
+    ok (cont ({ self with vals := v5 }, v3))
+  else ok (done (self.vals, self.rets, self.exec, self.accepted))
+
+/-- [beamc_core::opt::facts::{beamc_core::opt::facts::Facts}::downgrade]: loop 0:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 990:8-993:9
+    Visibility: public -/
+@[rust_loop]
+def opt.facts.Facts.downgrade_loop0
+  (self : opt.facts.Facts) (f : Std.Usize) (v : Std.Usize) :
+  Result ((alloc.vec.Vec (alloc.vec.Vec witness.ValFact)) × (alloc.vec.Vec
+    (alloc.vec.Vec witness.ValFact)) × (alloc.vec.Vec opt.util.BitSet) ×
+    opt.util.BitSet)
+  := do
+  loop
+    (fun (self1, v1) => opt.facts.Facts.downgrade_loop0.body f self1 v1)
+    (self, v)
+
+/-- [beamc_core::opt::facts::{beamc_core::opt::facts::Facts}::downgrade]: loop body 1:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 995:8-998:9
+    Visibility: public -/
+@[rust_loop_body]
+def opt.facts.Facts.downgrade_loop1.body
+  (f : Std.Usize) (v : alloc.vec.Vec (alloc.vec.Vec witness.ValFact))
+  (r : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec (alloc.vec.Vec witness.ValFact)) ×
+    Std.Usize) (alloc.vec.Vec (alloc.vec.Vec witness.ValFact)))
+  := do
+  let v1 ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (alloc.vec.Vec
+      witness.ValFact)) v f
+  let i := alloc.vec.Vec.len v1
+  if r < i
+  then
+    let (v2, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+        (alloc.vec.Vec witness.ValFact)) v f
+    let (_, index_mut_back1) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+        witness.ValFact) v2 r
+    let r1 ← r + 1#usize
+    let v3 := index_mut_back1 witness.ValFact.Any
+    let v4 := index_mut_back v3
+    ok (cont (v4, r1))
+  else ok (done v)
+
+/-- [beamc_core::opt::facts::{beamc_core::opt::facts::Facts}::downgrade]: loop 1:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 995:8-998:9
+    Visibility: public -/
+@[rust_loop]
+def opt.facts.Facts.downgrade_loop1
+  (v : alloc.vec.Vec (alloc.vec.Vec witness.ValFact)) (f : Std.Usize)
+  (r : Std.Usize) :
+  Result (alloc.vec.Vec (alloc.vec.Vec witness.ValFact))
+  := do
+  loop
+    (fun (v1, r1) => opt.facts.Facts.downgrade_loop1.body f v1 r1)
+    (v, r)
+
+/-- [beamc_core::opt::facts::{beamc_core::opt::facts::Facts}::downgrade]: loop body 2:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1001:8-1004:9
+    Visibility: public -/
+@[rust_loop_body]
+def opt.facts.Facts.downgrade_loop2.body
+  (v : alloc.vec.Vec ssa.SsaBlock) (e : opt.util.BitSet) (b : Std.Usize) :
+  Result (ControlFlow (opt.util.BitSet × Std.Usize) opt.util.BitSet)
+  := do
+  let i := alloc.vec.Vec.len v
+  if b < i
+  then
+    let (_, e1) ← opt.util.BitSet.insert e b
+    let b1 ← b + 1#usize
+    ok (cont (e1, b1))
+  else ok (done e)
+
+/-- [beamc_core::opt::facts::{beamc_core::opt::facts::Facts}::downgrade]: loop 2:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1001:8-1004:9
+    Visibility: public -/
+@[rust_loop]
+def opt.facts.Facts.downgrade_loop2
+  (v : alloc.vec.Vec ssa.SsaBlock) (e : opt.util.BitSet) (b : Std.Usize) :
+  Result opt.util.BitSet
+  := do
+  loop
+    (fun (e1, b1) => opt.facts.Facts.downgrade_loop2.body v e1 b1)
+    (e, b)
+
+/-- [beamc_core::opt::facts::{beamc_core::opt::facts::Facts}::downgrade]:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 987:4-1007:5
+    Visibility: public -/
+def opt.facts.Facts.downgrade
+  (self : opt.facts.Facts) (p : ssa.SsaProgram) (f : Std.Usize) :
+  Result opt.facts.Facts
+  := do
+  let «fun» ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaFunction)
+      p.functions f
+  let (v, v1, v2, bs) ← opt.facts.Facts.downgrade_loop0 self f 0#usize
+  let v3 ← opt.facts.Facts.downgrade_loop1 v1 f 0#usize
+  let i := alloc.vec.Vec.len «fun».blocks
+  let e ← opt.util.BitSet.new i
+  let e1 ← opt.facts.Facts.downgrade_loop2 «fun».blocks e 0#usize
+  let (_, index_mut_back) ←
+    alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+      opt.util.BitSet) v2 f
+  let bs1 ← opt.util.BitSet.clear_bit bs f
+  let v4 := index_mut_back e1
+  ok { vals := v, rets := v3, exec := v4, accepted := bs1 }
+
+/-- [beamc_core::opt::facts::def_block]:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1695:0-1700:1 -/
+def opt.facts.def_block («def» : opt.cfg.DefSite) : Result Std.Usize := do
+  match «def» with
+  | opt.cfg.DefSite.Undef => ok core.num.Usize.MAX
+  | opt.cfg.DefSite.Param block _ => ok (UScalar.cast .Usize block)
+  | opt.cfg.DefSite.Instr block _ => ok (UScalar.cast .Usize block)
+  | opt.cfg.DefSite.Multi => ok core.num.Usize.MAX
+
+/-- [beamc_core::opt::facts::clear_dead_vals]: loop body 0:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1704:4-1710:5 -/
+@[rust_loop_body]
+def opt.facts.clear_dead_vals_loop.body
+  (fi : Std.Usize) (defs : Slice opt.cfg.DefSite) (facts : opt.facts.Facts)
+  (v : Std.Usize) :
+  Result (ControlFlow (opt.facts.Facts × Std.Usize) opt.facts.Facts)
+  := do
+  let i := Slice.len defs
+  if v < i
+  then
+    let v1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (alloc.vec.Vec
+        witness.ValFact)) facts.vals fi
+    let i1 := alloc.vec.Vec.len v1
+    if v < i1
+    then
+      let ds ← Slice.index_usize defs v
+      let blk ← opt.facts.def_block ds
+      let v2 ←
+        if blk = core.num.Usize.MAX
+        then
+          do
+          let (v3, index_mut_back) ←
+            alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+              (alloc.vec.Vec witness.ValFact)) facts.vals fi
+          let (_, index_mut_back1) ←
+            alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+              witness.ValFact) v3 v
+          let v4 := index_mut_back1 witness.ValFact.Any
+          ok (index_mut_back v4)
+        else
+          do
+          let bs ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+              opt.util.BitSet) facts.exec fi
+          let b ← opt.util.BitSet.contains bs blk
+          if b
+          then ok facts.vals
+          else
+            let (v3, index_mut_back) ←
+              alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+                (alloc.vec.Vec witness.ValFact)) facts.vals fi
+            let (_, index_mut_back1) ←
+              alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+                witness.ValFact) v3 v
+            let v4 := index_mut_back1 witness.ValFact.Any
+            ok (index_mut_back v4)
+      let v3 ← v + 1#usize
+      ok (cont ({ facts with vals := v2 }, v3))
+    else ok (done facts)
+  else ok (done facts)
+
+/-- [beamc_core::opt::facts::clear_dead_vals]: loop 0:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1704:4-1710:5 -/
+@[rust_loop]
+def opt.facts.clear_dead_vals_loop
+  (fi : Std.Usize) (defs : Slice opt.cfg.DefSite) (facts : opt.facts.Facts)
+  (v : Std.Usize) :
+  Result opt.facts.Facts
+  := do
+  loop
+    (fun (facts1, v1) => opt.facts.clear_dead_vals_loop.body fi defs facts1 v1)
+    (facts, v)
+
+/-- [beamc_core::opt::facts::clear_dead_vals]:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1702:0-1712:1 -/
+@[reducible]
+def opt.facts.clear_dead_vals
+  (p : ssa.SsaProgram) (fi : Std.Usize) (defs : Slice opt.cfg.DefSite)
+  (facts : opt.facts.Facts) :
+  Result opt.facts.Facts
+  := do
+  opt.facts.clear_dead_vals_loop fi defs facts 0#usize
+
+/-- [beamc_core::opt::facts::{beamc_core::opt::facts::Worklist}::push]:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1552:4-1556:5 -/
+def opt.facts.Worklist.push
+  (self : opt.facts.Worklist) (f : Std.Usize) : Result opt.facts.Worklist := do
+  let (b, bs) ← opt.util.BitSet.insert self.in_queue f
+  if b
+  then
+    let i ← lift (UScalar.cast .U32 f)
+    let v ← alloc.vec.Vec.push self.queue i
+    ok { self with queue := v, in_queue := bs }
+  else ok { self with in_queue := bs }
+
+/-- [beamc_core::opt::facts::extend_live]: loop body 1:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1639:8-1647:9 -/
+@[rust_loop_body]
+def opt.facts.extend_live_loop0_loop0.body
+  (facts : opt.facts.Facts) (nf : Std.Usize) (fi : Std.Usize)
+  (cs : alloc.vec.Vec (Std.U32 × Std.U32)) (live : opt.util.BitSet)
+  (wl : opt.facts.Worklist) (st : opt.util.Stack Std.U32) (k : Std.Usize) :
+  Result (ControlFlow (opt.util.BitSet × opt.facts.Worklist × (opt.util.Stack
+    Std.U32) × Std.Usize) (opt.facts.Facts × opt.util.BitSet ×
+    opt.facts.Worklist × (opt.util.Stack Std.U32)))
+  := do
+  let i := alloc.vec.Vec.len cs
+  if k < i
+  then
+    let (b, c) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U32 ×
+        Std.U32)) cs k
+    let c1 ← lift (UScalar.cast .Usize c)
+    let bs ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        opt.util.BitSet) facts.exec fi
+    let i1 ← lift (UScalar.cast .Usize b)
+    let b1 ← opt.util.BitSet.contains bs i1
+    let (live1, wl1, st1) ←
+      if b1
+      then
+        if c1 < nf
+        then
+          do
+          let (b2, live2) ← opt.util.BitSet.insert live c1
+          let (w, s) ←
+            if b2
+            then
+              do
+              let wl2 ← opt.facts.Worklist.push wl c1
+              let i2 ← lift (UScalar.cast .U32 c1)
+              let st2 ← opt.util.Stack.push core.marker.CopyU32 st i2
+              ok (wl2, st2)
+            else ok (wl, st)
+          ok (live2, w, s)
+        else ok (live, wl, st)
+      else ok (live, wl, st)
+    let k1 ← k + 1#usize
+    ok (cont (live1, wl1, st1, k1))
+  else ok (done (facts, live, wl, st))
+
+/-- [beamc_core::opt::facts::extend_live]: loop 1:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1639:8-1647:9 -/
+@[rust_loop]
+def opt.facts.extend_live_loop0_loop0
+  (facts : opt.facts.Facts) (live : opt.util.BitSet) (wl : opt.facts.Worklist)
+  (nf : Std.Usize) (st : opt.util.Stack Std.U32) (fi : Std.Usize)
+  (cs : alloc.vec.Vec (Std.U32 × Std.U32)) (k : Std.Usize) :
+  Result (opt.facts.Facts × opt.util.BitSet × opt.facts.Worklist ×
+    (opt.util.Stack Std.U32))
+  := do
+  loop
+    (fun (live1, wl1, st1, k1) => opt.facts.extend_live_loop0_loop0.body facts
+      nf fi cs live1 wl1 st1 k1)
+    (live, wl, st, k)
+
+/-- [beamc_core::opt::facts::extend_live]: loop body 0:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1635:4-1648:5 -/
+@[rust_loop_body]
+def opt.facts.extend_live_loop0.body
+  (v : alloc.vec.Vec opt.facts.FunctionCalls) (nf : Std.Usize)
+  (facts : opt.facts.Facts) (live : opt.util.BitSet) (wl : opt.facts.Worklist)
+  (st : opt.util.Stack Std.U32) :
+  Result (ControlFlow (opt.facts.Facts × opt.util.BitSet × opt.facts.Worklist
+    × (opt.util.Stack Std.U32)) (opt.util.BitSet × opt.facts.Worklist))
+  := do
+  let b ← opt.util.Stack.is_empty core.marker.CopyU32 st
+  if b
+  then ok (done (live, wl))
+  else
+    let (i, st1) ← opt.util.Stack.take core.marker.CopyU32 st
+    let fi ← lift (UScalar.cast .Usize i)
+    let fc ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        opt.facts.FunctionCalls) v fi
+    let (facts1, live1, wl1, st2) ←
+      opt.facts.extend_live_loop0_loop0 facts live wl nf st1 fi fc.calls
+        0#usize
+    ok (cont (facts1, live1, wl1, st2))
+
+/-- [beamc_core::opt::facts::extend_live]: loop 0:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1635:4-1648:5 -/
+@[rust_loop]
+def opt.facts.extend_live_loop0
+  (v : alloc.vec.Vec opt.facts.FunctionCalls) (facts : opt.facts.Facts)
+  (live : opt.util.BitSet) (wl : opt.facts.Worklist) (nf : Std.Usize)
+  (st : opt.util.Stack Std.U32) :
+  Result (opt.util.BitSet × opt.facts.Worklist)
+  := do
+  loop
+    (fun (facts1, live1, wl1, st1) => opt.facts.extend_live_loop0.body v nf
+      facts1 live1 wl1 st1)
+    (facts, live, wl, st)
+
+/-- [beamc_core::opt::facts::extend_live]:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1631:0-1649:1 -/
+def opt.facts.extend_live
+  (info : opt.facts.CallInfo) (facts : opt.facts.Facts)
+  (live : opt.util.BitSet) (wl : opt.facts.Worklist) («from» : Std.Usize) :
+  Result (opt.util.BitSet × opt.facts.Worklist)
+  := do
+  let nf := alloc.vec.Vec.len info.calls
+  let st ← opt.util.Stack.new core.marker.CopyU32
+  let i ← lift (UScalar.cast .U32 «from»)
+  let st1 ← opt.util.Stack.push core.marker.CopyU32 st i
+  opt.facts.extend_live_loop0 info.calls facts live wl nf st1
+
+/-- [beamc_core::opt::facts::{beamc_core::opt::facts::Marks}::reset]: loop body 0:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1527:8-1530:9 -/
+@[rust_loop_body]
+def opt.facts.Marks.reset_loop.body
+  (self : opt.facts.Marks) (k : Std.Usize) :
+  Result (ControlFlow (opt.facts.Marks × Std.Usize) (opt.util.BitSet × Bool
+    × (alloc.vec.Vec Std.U32)))
+  := do
+  let i := alloc.vec.Vec.len self.list
+  if k < i
+  then
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        self.list k
+    let i2 ← lift (UScalar.cast .Usize i1)
+    let bs ← opt.util.BitSet.clear_bit self.set i2
+    let k1 ← k + 1#usize
+    ok (cont ({ self with set := bs }, k1))
+  else ok (done (self.set, self.dense, self.list))
+
+/-- [beamc_core::opt::facts::{beamc_core::opt::facts::Marks}::reset]: loop 0:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1527:8-1530:9 -/
+@[rust_loop]
+def opt.facts.Marks.reset_loop
+  (self : opt.facts.Marks) (k : Std.Usize) :
+  Result (opt.util.BitSet × Bool × (alloc.vec.Vec Std.U32))
+  := do
+  loop
+    (fun (self1, k1) => opt.facts.Marks.reset_loop.body self1 k1)
+    (self, k)
+
+/-- [beamc_core::opt::facts::{beamc_core::opt::facts::Marks}::reset]:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1525:4-1532:5 -/
+def opt.facts.Marks.reset
+  (self : opt.facts.Marks) : Result opt.facts.Marks := do
+  let (bs, b, v) ← opt.facts.Marks.reset_loop self 0#usize
+  let v1 ← alloc.vec.Vec.clear alloc.alloc.Global v
+  ok { set := bs, dense := b, list := v1 }
+
+/-- [beamc_core::opt::facts::{beamc_core::opt::facts::CheckRun}::step]: loop body 0:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1294:16-1297:17
+    Visibility: public -/
+@[rust_loop_body]
+def opt.facts.CheckRun.step_loop0.body
+  (v : alloc.vec.Vec Std.U32) (l : alloc.vec.Vec Std.U32) (k : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × Std.Usize) (alloc.vec.Vec
+    Std.U32))
+  := do
+  let i := alloc.vec.Vec.len v
+  if k < i
+  then
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) v k
+    let l1 ← alloc.vec.Vec.push l i1
+    let k1 ← k + 1#usize
+    ok (cont (l1, k1))
+  else ok (done l)
+
+/-- [beamc_core::opt::facts::{beamc_core::opt::facts::CheckRun}::step]: loop 0:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1294:16-1297:17
+    Visibility: public -/
+@[rust_loop]
+def opt.facts.CheckRun.step_loop0
+  (v : alloc.vec.Vec Std.U32) (l : alloc.vec.Vec Std.U32) (k : Std.Usize) :
+  Result (alloc.vec.Vec Std.U32)
+  := do
+  loop
+    (fun (l1, k1) => opt.facts.CheckRun.step_loop0.body v l1 k1)
+    (l, k)
+
+/-- [beamc_core::opt::facts::{beamc_core::opt::facts::CheckRun}::step]: loop body 2:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1316:16-1323:17
+    Visibility: public -/
+@[rust_loop_body]
+def opt.facts.CheckRun.step_loop1_loop0.body
+  (v : alloc.vec.Vec Std.U32) (bs : opt.util.BitSet) («end» : Std.Usize)
+  (w : opt.facts.Worklist) (bs1 : opt.util.BitSet) (c : Std.Usize) :
+  Result (ControlFlow (opt.facts.Worklist × opt.util.BitSet × Std.Usize)
+    (opt.facts.Worklist × opt.util.BitSet))
+  := do
+  if c < «end»
+  then
+    let i ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) v c
+    let caller ← lift (UScalar.cast .Usize i)
+    let (_, bs2) ← opt.util.BitSet.insert bs1 caller
+    let b ← opt.util.BitSet.contains bs caller
+    let w1 ← if b
+               then opt.facts.Worklist.push w caller
+               else ok w
+    let c1 ← c + 1#usize
+    ok (cont (w1, bs2, c1))
+  else ok (done (w, bs1))
+
+/-- [beamc_core::opt::facts::{beamc_core::opt::facts::CheckRun}::step]: loop 2:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1316:16-1323:17
+    Visibility: public -/
+@[rust_loop]
+def opt.facts.CheckRun.step_loop1_loop0
+  (v : alloc.vec.Vec Std.U32) (w : opt.facts.Worklist) (bs : opt.util.BitSet)
+  (bs1 : opt.util.BitSet) (c : Std.Usize) («end» : Std.Usize) :
+  Result (opt.facts.Worklist × opt.util.BitSet)
+  := do
+  loop
+    (fun (w1, bs2, c1) => opt.facts.CheckRun.step_loop1_loop0.body v bs «end»
+      w1 bs2 c1)
+    (w, bs1, c)
+
+/-- [beamc_core::opt::facts::{beamc_core::opt::facts::CheckRun}::step]: loop body 1:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1302:8-1326:9
+    Visibility: public -/
+@[rust_loop_body]
+def opt.facts.CheckRun.step_loop1.body
+  (ci : opt.facts.CallInfo) (p : ssa.SsaProgram) (list : alloc.vec.Vec Std.U32)
+  (f : opt.facts.Facts) (w : opt.facts.Worklist) (bs : opt.util.BitSet)
+  (i : Std.U32) (bs1 : opt.util.BitSet) (k : Std.Usize) :
+  Result (ControlFlow (opt.facts.Facts × opt.facts.Worklist × opt.util.BitSet
+    × Std.U32 × opt.util.BitSet × Std.Usize) (opt.facts.Facts ×
+    opt.facts.CallInfo × opt.facts.Worklist × opt.util.BitSet × Std.U32 ×
+    opt.util.BitSet))
+  := do
+  let i1 := alloc.vec.Vec.len list
+  if k < i1
+  then
+    let i2 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) list
+        k
+    let g ← lift (UScalar.cast .Usize i2)
+    let b ← opt.util.BitSet.contains f.accepted g
+    if b
+    then
+      let f1 ← opt.facts.Facts.downgrade f p g
+      let i3 ← i + 1#u32
+      let (_, bs2) ← opt.util.BitSet.insert bs1 g
+      let b1 ← opt.util.BitSet.contains bs g
+      let (w1, bs3) ←
+        if b1
+        then
+          do
+          let w2 ← opt.facts.Worklist.push w g
+          let (bs4, w3) ← opt.facts.extend_live ci f1 bs w2 g
+          ok (w3, bs4)
+        else ok (w, bs)
+      let i4 ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+          ci.callers.start g
+      let c ← lift (UScalar.cast .Usize i4)
+      let i5 ← g + 1#usize
+      let i6 ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+          ci.callers.start i5
+      let «end» ← lift (UScalar.cast .Usize i6)
+      let (w2, bs4) ←
+        opt.facts.CheckRun.step_loop1_loop0 ci.callers.list w1 bs3 bs2 c
+          «end»
+      let k1 ← k + 1#usize
+      ok (cont (f1, w2, bs3, i3, bs4, k1))
+    else let k1 ← k + 1#usize
+         ok (cont (f, w, bs, i, bs1, k1))
+  else ok (done (f, ci, w, bs, i, bs1))
+
+/-- [beamc_core::opt::facts::{beamc_core::opt::facts::CheckRun}::step]: loop 1:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1302:8-1326:9
+    Visibility: public -/
+@[rust_loop]
+def opt.facts.CheckRun.step_loop1
+  (f : opt.facts.Facts) (ci : opt.facts.CallInfo) (w : opt.facts.Worklist)
+  (bs : opt.util.BitSet) (i : Std.U32) (bs1 : opt.util.BitSet)
+  (p : ssa.SsaProgram) (list : alloc.vec.Vec Std.U32) (k : Std.Usize) :
+  Result (opt.facts.Facts × opt.facts.CallInfo × opt.facts.Worklist ×
+    opt.util.BitSet × Std.U32 × opt.util.BitSet)
+  := do
+  loop
+    (fun (f1, w1, bs2, i1, bs3, k1) => opt.facts.CheckRun.step_loop1.body ci p
+      list f1 w1 bs2 i1 bs3 k1)
+    (f, w, bs, i, bs1, k)
+
+/-- [beamc_core::opt::facts::{beamc_core::opt::facts::CheckRun}::step]: loop body 4:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1316:16-1323:17
+    Visibility: public -/
+@[rust_loop_body]
+def opt.facts.CheckRun.step_loop2_loop0.body
+  (v : alloc.vec.Vec Std.U32) (bs : opt.util.BitSet) («end» : Std.Usize)
+  (w : opt.facts.Worklist) (bs1 : opt.util.BitSet) (c : Std.Usize) :
+  Result (ControlFlow (opt.facts.Worklist × opt.util.BitSet × Std.Usize)
+    (opt.facts.Worklist × opt.util.BitSet))
+  := do
+  if c < «end»
+  then
+    let i ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) v c
+    let caller ← lift (UScalar.cast .Usize i)
+    let (_, bs2) ← opt.util.BitSet.insert bs1 caller
+    let b ← opt.util.BitSet.contains bs caller
+    let w1 ← if b
+               then opt.facts.Worklist.push w caller
+               else ok w
+    let c1 ← c + 1#usize
+    ok (cont (w1, bs2, c1))
+  else ok (done (w, bs1))
+
+/-- [beamc_core::opt::facts::{beamc_core::opt::facts::CheckRun}::step]: loop 4:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1316:16-1323:17
+    Visibility: public -/
+@[rust_loop]
+def opt.facts.CheckRun.step_loop2_loop0
+  (v : alloc.vec.Vec Std.U32) (w : opt.facts.Worklist) (bs : opt.util.BitSet)
+  (bs1 : opt.util.BitSet) (c : Std.Usize) («end» : Std.Usize) :
+  Result (opt.facts.Worklist × opt.util.BitSet)
+  := do
+  loop
+    (fun (w1, bs2, c1) => opt.facts.CheckRun.step_loop2_loop0.body v bs «end»
+      w1 bs2 c1)
+    (w, bs1, c)
+
+/-- [beamc_core::opt::facts::{beamc_core::opt::facts::CheckRun}::step]: loop body 3:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1302:8-1326:9
+    Visibility: public -/
+@[rust_loop_body]
+def opt.facts.CheckRun.step_loop2.body
+  (ci : opt.facts.CallInfo) (p : ssa.SsaProgram) (list : alloc.vec.Vec Std.U32)
+  (f : opt.facts.Facts) (w : opt.facts.Worklist) (bs : opt.util.BitSet)
+  (i : Std.U32) (bs1 : opt.util.BitSet) (k : Std.Usize) :
+  Result (ControlFlow (opt.facts.Facts × opt.facts.Worklist × opt.util.BitSet
+    × Std.U32 × opt.util.BitSet × Std.Usize) (opt.facts.Facts ×
+    opt.facts.CallInfo × opt.facts.Worklist × opt.util.BitSet × Std.U32 ×
+    opt.util.BitSet))
+  := do
+  let i1 := alloc.vec.Vec.len list
+  if k < i1
+  then
+    let i2 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) list
+        k
+    let g ← lift (UScalar.cast .Usize i2)
+    let b ← opt.util.BitSet.contains f.accepted g
+    if b
+    then
+      let f1 ← opt.facts.Facts.downgrade f p g
+      let i3 ← i + 1#u32
+      let (_, bs2) ← opt.util.BitSet.insert bs1 g
+      let b1 ← opt.util.BitSet.contains bs g
+      let (w1, bs3) ←
+        if b1
+        then
+          do
+          let w2 ← opt.facts.Worklist.push w g
+          let (bs4, w3) ← opt.facts.extend_live ci f1 bs w2 g
+          ok (w3, bs4)
+        else ok (w, bs)
+      let i4 ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+          ci.callers.start g
+      let c ← lift (UScalar.cast .Usize i4)
+      let i5 ← g + 1#usize
+      let i6 ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+          ci.callers.start i5
+      let «end» ← lift (UScalar.cast .Usize i6)
+      let (w2, bs4) ←
+        opt.facts.CheckRun.step_loop2_loop0 ci.callers.list w1 bs3 bs2 c
+          «end»
+      let k1 ← k + 1#usize
+      ok (cont (f1, w2, bs3, i3, bs4, k1))
+    else let k1 ← k + 1#usize
+         ok (cont (f, w, bs, i, bs1, k1))
+  else ok (done (f, ci, w, bs, i, bs1))
+
+/-- [beamc_core::opt::facts::{beamc_core::opt::facts::CheckRun}::step]: loop 3:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1302:8-1326:9
+    Visibility: public -/
+@[rust_loop]
+def opt.facts.CheckRun.step_loop2
+  (f : opt.facts.Facts) (ci : opt.facts.CallInfo) (w : opt.facts.Worklist)
+  (bs : opt.util.BitSet) (i : Std.U32) (bs1 : opt.util.BitSet)
+  (p : ssa.SsaProgram) (list : alloc.vec.Vec Std.U32) (k : Std.Usize) :
+  Result (opt.facts.Facts × opt.facts.CallInfo × opt.facts.Worklist ×
+    opt.util.BitSet × Std.U32 × opt.util.BitSet)
+  := do
+  loop
+    (fun (f1, w1, bs2, i1, bs3, k1) => opt.facts.CheckRun.step_loop2.body ci p
+      list f1 w1 bs2 i1 bs3 k1)
+    (f, w, bs, i, bs1, k)
+
+/-- [beamc_core::opt::facts::{beamc_core::opt::facts::CheckRun}::step]: loop body 5:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1294:16-1297:17
+    Visibility: public -/
+@[rust_loop_body]
+def opt.facts.CheckRun.step_loop3.body
+  (v : alloc.vec.Vec Std.U32) (l : alloc.vec.Vec Std.U32) (k : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × Std.Usize) (alloc.vec.Vec
+    Std.U32))
+  := do
+  let i := alloc.vec.Vec.len v
+  if k < i
+  then
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) v k
+    let l1 ← alloc.vec.Vec.push l i1
+    let k1 ← k + 1#usize
+    ok (cont (l1, k1))
+  else ok (done l)
+
+/-- [beamc_core::opt::facts::{beamc_core::opt::facts::CheckRun}::step]: loop 5:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1294:16-1297:17
+    Visibility: public -/
+@[rust_loop]
+def opt.facts.CheckRun.step_loop3
+  (v : alloc.vec.Vec Std.U32) (l : alloc.vec.Vec Std.U32) (k : Std.Usize) :
+  Result (alloc.vec.Vec Std.U32)
+  := do
+  loop
+    (fun (l1, k1) => opt.facts.CheckRun.step_loop3.body v l1 k1)
+    (l, k)
+
+/-- [beamc_core::opt::facts::{beamc_core::opt::facts::CheckRun}::step]: loop body 7:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1316:16-1323:17
+    Visibility: public -/
+@[rust_loop_body]
+def opt.facts.CheckRun.step_loop4_loop0.body
+  (v : alloc.vec.Vec Std.U32) (bs : opt.util.BitSet) («end» : Std.Usize)
+  (w : opt.facts.Worklist) (bs1 : opt.util.BitSet) (c : Std.Usize) :
+  Result (ControlFlow (opt.facts.Worklist × opt.util.BitSet × Std.Usize)
+    (opt.facts.Worklist × opt.util.BitSet))
+  := do
+  if c < «end»
+  then
+    let i ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) v c
+    let caller ← lift (UScalar.cast .Usize i)
+    let (_, bs2) ← opt.util.BitSet.insert bs1 caller
+    let b ← opt.util.BitSet.contains bs caller
+    let w1 ← if b
+               then opt.facts.Worklist.push w caller
+               else ok w
+    let c1 ← c + 1#usize
+    ok (cont (w1, bs2, c1))
+  else ok (done (w, bs1))
+
+/-- [beamc_core::opt::facts::{beamc_core::opt::facts::CheckRun}::step]: loop 7:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1316:16-1323:17
+    Visibility: public -/
+@[rust_loop]
+def opt.facts.CheckRun.step_loop4_loop0
+  (v : alloc.vec.Vec Std.U32) (w : opt.facts.Worklist) (bs : opt.util.BitSet)
+  (bs1 : opt.util.BitSet) (c : Std.Usize) («end» : Std.Usize) :
+  Result (opt.facts.Worklist × opt.util.BitSet)
+  := do
+  loop
+    (fun (w1, bs2, c1) => opt.facts.CheckRun.step_loop4_loop0.body v bs «end»
+      w1 bs2 c1)
+    (w, bs1, c)
+
+/-- [beamc_core::opt::facts::{beamc_core::opt::facts::CheckRun}::step]: loop body 6:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1302:8-1326:9
+    Visibility: public -/
+@[rust_loop_body]
+def opt.facts.CheckRun.step_loop4.body
+  (ci : opt.facts.CallInfo) (p : ssa.SsaProgram) (list : alloc.vec.Vec Std.U32)
+  (f : opt.facts.Facts) (w : opt.facts.Worklist) (bs : opt.util.BitSet)
+  (i : Std.U32) (bs1 : opt.util.BitSet) (k : Std.Usize) :
+  Result (ControlFlow (opt.facts.Facts × opt.facts.Worklist × opt.util.BitSet
+    × Std.U32 × opt.util.BitSet × Std.Usize) (opt.facts.Facts ×
+    opt.facts.CallInfo × opt.facts.Worklist × opt.util.BitSet × Std.U32 ×
+    opt.util.BitSet))
+  := do
+  let i1 := alloc.vec.Vec.len list
+  if k < i1
+  then
+    let i2 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) list
+        k
+    let g ← lift (UScalar.cast .Usize i2)
+    let b ← opt.util.BitSet.contains f.accepted g
+    if b
+    then
+      let f1 ← opt.facts.Facts.downgrade f p g
+      let i3 ← i + 1#u32
+      let (_, bs2) ← opt.util.BitSet.insert bs1 g
+      let b1 ← opt.util.BitSet.contains bs g
+      let (w1, bs3) ←
+        if b1
+        then
+          do
+          let w2 ← opt.facts.Worklist.push w g
+          let (bs4, w3) ← opt.facts.extend_live ci f1 bs w2 g
+          ok (w3, bs4)
+        else ok (w, bs)
+      let i4 ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+          ci.callers.start g
+      let c ← lift (UScalar.cast .Usize i4)
+      let i5 ← g + 1#usize
+      let i6 ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+          ci.callers.start i5
+      let «end» ← lift (UScalar.cast .Usize i6)
+      let (w2, bs4) ←
+        opt.facts.CheckRun.step_loop4_loop0 ci.callers.list w1 bs3 bs2 c
+          «end»
+      let k1 ← k + 1#usize
+      ok (cont (f1, w2, bs3, i3, bs4, k1))
+    else let k1 ← k + 1#usize
+         ok (cont (f, w, bs, i, bs1, k1))
+  else ok (done (f, ci, w, bs, i, bs1))
+
+/-- [beamc_core::opt::facts::{beamc_core::opt::facts::CheckRun}::step]: loop 6:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1302:8-1326:9
+    Visibility: public -/
+@[rust_loop]
+def opt.facts.CheckRun.step_loop4
+  (f : opt.facts.Facts) (ci : opt.facts.CallInfo) (w : opt.facts.Worklist)
+  (bs : opt.util.BitSet) (i : Std.U32) (bs1 : opt.util.BitSet)
+  (p : ssa.SsaProgram) (list : alloc.vec.Vec Std.U32) (k : Std.Usize) :
+  Result (opt.facts.Facts × opt.facts.CallInfo × opt.facts.Worklist ×
+    opt.util.BitSet × Std.U32 × opt.util.BitSet)
+  := do
+  loop
+    (fun (f1, w1, bs2, i1, bs3, k1) => opt.facts.CheckRun.step_loop4.body ci p
+      list f1 w1 bs2 i1 bs3 k1)
+    (f, w, bs, i, bs1, k)
+
+/-- [beamc_core::opt::facts::{beamc_core::opt::facts::CheckRun}::step]: loop body 9:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1316:16-1323:17
+    Visibility: public -/
+@[rust_loop_body]
+def opt.facts.CheckRun.step_loop5_loop0.body
+  (v : alloc.vec.Vec Std.U32) (bs : opt.util.BitSet) («end» : Std.Usize)
+  (w : opt.facts.Worklist) (bs1 : opt.util.BitSet) (c : Std.Usize) :
+  Result (ControlFlow (opt.facts.Worklist × opt.util.BitSet × Std.Usize)
+    (opt.facts.Worklist × opt.util.BitSet))
+  := do
+  if c < «end»
+  then
+    let i ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) v c
+    let caller ← lift (UScalar.cast .Usize i)
+    let (_, bs2) ← opt.util.BitSet.insert bs1 caller
+    let b ← opt.util.BitSet.contains bs caller
+    let w1 ← if b
+               then opt.facts.Worklist.push w caller
+               else ok w
+    let c1 ← c + 1#usize
+    ok (cont (w1, bs2, c1))
+  else ok (done (w, bs1))
+
+/-- [beamc_core::opt::facts::{beamc_core::opt::facts::CheckRun}::step]: loop 9:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1316:16-1323:17
+    Visibility: public -/
+@[rust_loop]
+def opt.facts.CheckRun.step_loop5_loop0
+  (v : alloc.vec.Vec Std.U32) (w : opt.facts.Worklist) (bs : opt.util.BitSet)
+  (bs1 : opt.util.BitSet) (c : Std.Usize) («end» : Std.Usize) :
+  Result (opt.facts.Worklist × opt.util.BitSet)
+  := do
+  loop
+    (fun (w1, bs2, c1) => opt.facts.CheckRun.step_loop5_loop0.body v bs «end»
+      w1 bs2 c1)
+    (w, bs1, c)
+
+/-- [beamc_core::opt::facts::{beamc_core::opt::facts::CheckRun}::step]: loop body 8:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1302:8-1326:9
+    Visibility: public -/
+@[rust_loop_body]
+def opt.facts.CheckRun.step_loop5.body
+  (ci : opt.facts.CallInfo) (p : ssa.SsaProgram) (list : alloc.vec.Vec Std.U32)
+  (f : opt.facts.Facts) (w : opt.facts.Worklist) (bs : opt.util.BitSet)
+  (i : Std.U32) (bs1 : opt.util.BitSet) (k : Std.Usize) :
+  Result (ControlFlow (opt.facts.Facts × opt.facts.Worklist × opt.util.BitSet
+    × Std.U32 × opt.util.BitSet × Std.Usize) (opt.facts.Facts ×
+    opt.facts.CallInfo × opt.facts.Worklist × opt.util.BitSet × Std.U32 ×
+    opt.util.BitSet))
+  := do
+  let i1 := alloc.vec.Vec.len list
+  if k < i1
+  then
+    let i2 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) list
+        k
+    let g ← lift (UScalar.cast .Usize i2)
+    let b ← opt.util.BitSet.contains f.accepted g
+    if b
+    then
+      let f1 ← opt.facts.Facts.downgrade f p g
+      let i3 ← i + 1#u32
+      let (_, bs2) ← opt.util.BitSet.insert bs1 g
+      let b1 ← opt.util.BitSet.contains bs g
+      let (w1, bs3) ←
+        if b1
+        then
+          do
+          let w2 ← opt.facts.Worklist.push w g
+          let (bs4, w3) ← opt.facts.extend_live ci f1 bs w2 g
+          ok (w3, bs4)
+        else ok (w, bs)
+      let i4 ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+          ci.callers.start g
+      let c ← lift (UScalar.cast .Usize i4)
+      let i5 ← g + 1#usize
+      let i6 ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+          ci.callers.start i5
+      let «end» ← lift (UScalar.cast .Usize i6)
+      let (w2, bs4) ←
+        opt.facts.CheckRun.step_loop5_loop0 ci.callers.list w1 bs3 bs2 c
+          «end»
+      let k1 ← k + 1#usize
+      ok (cont (f1, w2, bs3, i3, bs4, k1))
+    else let k1 ← k + 1#usize
+         ok (cont (f, w, bs, i, bs1, k1))
+  else ok (done (f, ci, w, bs, i, bs1))
+
+/-- [beamc_core::opt::facts::{beamc_core::opt::facts::CheckRun}::step]: loop 8:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1302:8-1326:9
+    Visibility: public -/
+@[rust_loop]
+def opt.facts.CheckRun.step_loop5
+  (f : opt.facts.Facts) (ci : opt.facts.CallInfo) (w : opt.facts.Worklist)
+  (bs : opt.util.BitSet) (i : Std.U32) (bs1 : opt.util.BitSet)
+  (p : ssa.SsaProgram) (list : alloc.vec.Vec Std.U32) (k : Std.Usize) :
+  Result (opt.facts.Facts × opt.facts.CallInfo × opt.facts.Worklist ×
+    opt.util.BitSet × Std.U32 × opt.util.BitSet)
+  := do
+  loop
+    (fun (f1, w1, bs2, i1, bs3, k1) => opt.facts.CheckRun.step_loop5.body ci p
+      list f1 w1 bs2 i1 bs3 k1)
+    (f, w, bs, i, bs1, k)
+
+/-- [beamc_core::opt::facts::{beamc_core::opt::facts::CheckRun}::step]: loop body 10:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1294:16-1297:17
+    Visibility: public -/
+@[rust_loop_body]
+def opt.facts.CheckRun.step_loop6.body
+  (v : alloc.vec.Vec Std.U32) (l : alloc.vec.Vec Std.U32) (k : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × Std.Usize) (alloc.vec.Vec
+    Std.U32))
+  := do
+  let i := alloc.vec.Vec.len v
+  if k < i
+  then
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) v k
+    let l1 ← alloc.vec.Vec.push l i1
+    let k1 ← k + 1#usize
+    ok (cont (l1, k1))
+  else ok (done l)
+
+/-- [beamc_core::opt::facts::{beamc_core::opt::facts::CheckRun}::step]: loop 10:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1294:16-1297:17
+    Visibility: public -/
+@[rust_loop]
+def opt.facts.CheckRun.step_loop6
+  (v : alloc.vec.Vec Std.U32) (l : alloc.vec.Vec Std.U32) (k : Std.Usize) :
+  Result (alloc.vec.Vec Std.U32)
+  := do
+  loop
+    (fun (l1, k1) => opt.facts.CheckRun.step_loop6.body v l1 k1)
+    (l, k)
+
+/-- [beamc_core::opt::facts::{beamc_core::opt::facts::CheckRun}::step]: loop body 12:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1316:16-1323:17
+    Visibility: public -/
+@[rust_loop_body]
+def opt.facts.CheckRun.step_loop7_loop0.body
+  (v : alloc.vec.Vec Std.U32) (bs : opt.util.BitSet) («end» : Std.Usize)
+  (w : opt.facts.Worklist) (bs1 : opt.util.BitSet) (c : Std.Usize) :
+  Result (ControlFlow (opt.facts.Worklist × opt.util.BitSet × Std.Usize)
+    (opt.facts.Worklist × opt.util.BitSet))
+  := do
+  if c < «end»
+  then
+    let i ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) v c
+    let caller ← lift (UScalar.cast .Usize i)
+    let (_, bs2) ← opt.util.BitSet.insert bs1 caller
+    let b ← opt.util.BitSet.contains bs caller
+    let w1 ← if b
+               then opt.facts.Worklist.push w caller
+               else ok w
+    let c1 ← c + 1#usize
+    ok (cont (w1, bs2, c1))
+  else ok (done (w, bs1))
+
+/-- [beamc_core::opt::facts::{beamc_core::opt::facts::CheckRun}::step]: loop 12:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1316:16-1323:17
+    Visibility: public -/
+@[rust_loop]
+def opt.facts.CheckRun.step_loop7_loop0
+  (v : alloc.vec.Vec Std.U32) (w : opt.facts.Worklist) (bs : opt.util.BitSet)
+  (bs1 : opt.util.BitSet) (c : Std.Usize) («end» : Std.Usize) :
+  Result (opt.facts.Worklist × opt.util.BitSet)
+  := do
+  loop
+    (fun (w1, bs2, c1) => opt.facts.CheckRun.step_loop7_loop0.body v bs «end»
+      w1 bs2 c1)
+    (w, bs1, c)
+
+/-- [beamc_core::opt::facts::{beamc_core::opt::facts::CheckRun}::step]: loop body 11:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1302:8-1326:9
+    Visibility: public -/
+@[rust_loop_body]
+def opt.facts.CheckRun.step_loop7.body
+  (ci : opt.facts.CallInfo) (p : ssa.SsaProgram) (list : alloc.vec.Vec Std.U32)
+  (f : opt.facts.Facts) (w : opt.facts.Worklist) (bs : opt.util.BitSet)
+  (i : Std.U32) (bs1 : opt.util.BitSet) (k : Std.Usize) :
+  Result (ControlFlow (opt.facts.Facts × opt.facts.Worklist × opt.util.BitSet
+    × Std.U32 × opt.util.BitSet × Std.Usize) (opt.facts.Facts ×
+    opt.facts.CallInfo × opt.facts.Worklist × opt.util.BitSet × Std.U32 ×
+    opt.util.BitSet))
+  := do
+  let i1 := alloc.vec.Vec.len list
+  if k < i1
+  then
+    let i2 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) list
+        k
+    let g ← lift (UScalar.cast .Usize i2)
+    let b ← opt.util.BitSet.contains f.accepted g
+    if b
+    then
+      let f1 ← opt.facts.Facts.downgrade f p g
+      let i3 ← i + 1#u32
+      let (_, bs2) ← opt.util.BitSet.insert bs1 g
+      let b1 ← opt.util.BitSet.contains bs g
+      let (w1, bs3) ←
+        if b1
+        then
+          do
+          let w2 ← opt.facts.Worklist.push w g
+          let (bs4, w3) ← opt.facts.extend_live ci f1 bs w2 g
+          ok (w3, bs4)
+        else ok (w, bs)
+      let i4 ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+          ci.callers.start g
+      let c ← lift (UScalar.cast .Usize i4)
+      let i5 ← g + 1#usize
+      let i6 ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+          ci.callers.start i5
+      let «end» ← lift (UScalar.cast .Usize i6)
+      let (w2, bs4) ←
+        opt.facts.CheckRun.step_loop7_loop0 ci.callers.list w1 bs3 bs2 c
+          «end»
+      let k1 ← k + 1#usize
+      ok (cont (f1, w2, bs3, i3, bs4, k1))
+    else let k1 ← k + 1#usize
+         ok (cont (f, w, bs, i, bs1, k1))
+  else ok (done (f, ci, w, bs, i, bs1))
+
+/-- [beamc_core::opt::facts::{beamc_core::opt::facts::CheckRun}::step]: loop 11:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1302:8-1326:9
+    Visibility: public -/
+@[rust_loop]
+def opt.facts.CheckRun.step_loop7
+  (f : opt.facts.Facts) (ci : opt.facts.CallInfo) (w : opt.facts.Worklist)
+  (bs : opt.util.BitSet) (i : Std.U32) (bs1 : opt.util.BitSet)
+  (p : ssa.SsaProgram) (list : alloc.vec.Vec Std.U32) (k : Std.Usize) :
+  Result (opt.facts.Facts × opt.facts.CallInfo × opt.facts.Worklist ×
+    opt.util.BitSet × Std.U32 × opt.util.BitSet)
+  := do
+  loop
+    (fun (f1, w1, bs2, i1, bs3, k1) => opt.facts.CheckRun.step_loop7.body ci p
+      list f1 w1 bs2 i1 bs3 k1)
+    (f, w, bs, i, bs1, k)
+
+/-- [beamc_core::opt::facts::{beamc_core::opt::facts::CheckRun}::step]: loop body 13:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1294:16-1297:17
+    Visibility: public -/
+@[rust_loop_body]
+def opt.facts.CheckRun.step_loop8.body
+  (v : alloc.vec.Vec Std.U32) (l : alloc.vec.Vec Std.U32) (k : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × Std.Usize) (alloc.vec.Vec
+    Std.U32))
+  := do
+  let i := alloc.vec.Vec.len v
+  if k < i
+  then
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) v k
+    let l1 ← alloc.vec.Vec.push l i1
+    let k1 ← k + 1#usize
+    ok (cont (l1, k1))
+  else ok (done l)
+
+/-- [beamc_core::opt::facts::{beamc_core::opt::facts::CheckRun}::step]: loop 13:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1294:16-1297:17
+    Visibility: public -/
+@[rust_loop]
+def opt.facts.CheckRun.step_loop8
+  (v : alloc.vec.Vec Std.U32) (l : alloc.vec.Vec Std.U32) (k : Std.Usize) :
+  Result (alloc.vec.Vec Std.U32)
+  := do
+  loop
+    (fun (l1, k1) => opt.facts.CheckRun.step_loop8.body v l1 k1)
+    (l, k)
+
+/-- [beamc_core::opt::facts::{beamc_core::opt::facts::CheckRun}::step]: loop body 15:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1316:16-1323:17
+    Visibility: public -/
+@[rust_loop_body]
+def opt.facts.CheckRun.step_loop9_loop0.body
+  (v : alloc.vec.Vec Std.U32) (bs : opt.util.BitSet) («end» : Std.Usize)
+  (w : opt.facts.Worklist) (bs1 : opt.util.BitSet) (c : Std.Usize) :
+  Result (ControlFlow (opt.facts.Worklist × opt.util.BitSet × Std.Usize)
+    (opt.facts.Worklist × opt.util.BitSet))
+  := do
+  if c < «end»
+  then
+    let i ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) v c
+    let caller ← lift (UScalar.cast .Usize i)
+    let (_, bs2) ← opt.util.BitSet.insert bs1 caller
+    let b ← opt.util.BitSet.contains bs caller
+    let w1 ← if b
+               then opt.facts.Worklist.push w caller
+               else ok w
+    let c1 ← c + 1#usize
+    ok (cont (w1, bs2, c1))
+  else ok (done (w, bs1))
+
+/-- [beamc_core::opt::facts::{beamc_core::opt::facts::CheckRun}::step]: loop 15:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1316:16-1323:17
+    Visibility: public -/
+@[rust_loop]
+def opt.facts.CheckRun.step_loop9_loop0
+  (v : alloc.vec.Vec Std.U32) (w : opt.facts.Worklist) (bs : opt.util.BitSet)
+  (bs1 : opt.util.BitSet) (c : Std.Usize) («end» : Std.Usize) :
+  Result (opt.facts.Worklist × opt.util.BitSet)
+  := do
+  loop
+    (fun (w1, bs2, c1) => opt.facts.CheckRun.step_loop9_loop0.body v bs «end»
+      w1 bs2 c1)
+    (w, bs1, c)
+
+/-- [beamc_core::opt::facts::{beamc_core::opt::facts::CheckRun}::step]: loop body 14:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1302:8-1326:9
+    Visibility: public -/
+@[rust_loop_body]
+def opt.facts.CheckRun.step_loop9.body
+  (ci : opt.facts.CallInfo) (p : ssa.SsaProgram) (list : alloc.vec.Vec Std.U32)
+  (f : opt.facts.Facts) (w : opt.facts.Worklist) (bs : opt.util.BitSet)
+  (i : Std.U32) (bs1 : opt.util.BitSet) (k : Std.Usize) :
+  Result (ControlFlow (opt.facts.Facts × opt.facts.Worklist × opt.util.BitSet
+    × Std.U32 × opt.util.BitSet × Std.Usize) (opt.facts.Facts ×
+    opt.facts.CallInfo × opt.facts.Worklist × opt.util.BitSet × Std.U32 ×
+    opt.util.BitSet))
+  := do
+  let i1 := alloc.vec.Vec.len list
+  if k < i1
+  then
+    let i2 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) list
+        k
+    let g ← lift (UScalar.cast .Usize i2)
+    let b ← opt.util.BitSet.contains f.accepted g
+    if b
+    then
+      let f1 ← opt.facts.Facts.downgrade f p g
+      let i3 ← i + 1#u32
+      let (_, bs2) ← opt.util.BitSet.insert bs1 g
+      let b1 ← opt.util.BitSet.contains bs g
+      let (w1, bs3) ←
+        if b1
+        then
+          do
+          let w2 ← opt.facts.Worklist.push w g
+          let (bs4, w3) ← opt.facts.extend_live ci f1 bs w2 g
+          ok (w3, bs4)
+        else ok (w, bs)
+      let i4 ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+          ci.callers.start g
+      let c ← lift (UScalar.cast .Usize i4)
+      let i5 ← g + 1#usize
+      let i6 ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+          ci.callers.start i5
+      let «end» ← lift (UScalar.cast .Usize i6)
+      let (w2, bs4) ←
+        opt.facts.CheckRun.step_loop9_loop0 ci.callers.list w1 bs3 bs2 c
+          «end»
+      let k1 ← k + 1#usize
+      ok (cont (f1, w2, bs3, i3, bs4, k1))
+    else let k1 ← k + 1#usize
+         ok (cont (f, w, bs, i, bs1, k1))
+  else ok (done (f, ci, w, bs, i, bs1))
+
+/-- [beamc_core::opt::facts::{beamc_core::opt::facts::CheckRun}::step]: loop 14:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1302:8-1326:9
+    Visibility: public -/
+@[rust_loop]
+def opt.facts.CheckRun.step_loop9
+  (f : opt.facts.Facts) (ci : opt.facts.CallInfo) (w : opt.facts.Worklist)
+  (bs : opt.util.BitSet) (i : Std.U32) (bs1 : opt.util.BitSet)
+  (p : ssa.SsaProgram) (list : alloc.vec.Vec Std.U32) (k : Std.Usize) :
+  Result (opt.facts.Facts × opt.facts.CallInfo × opt.facts.Worklist ×
+    opt.util.BitSet × Std.U32 × opt.util.BitSet)
+  := do
+  loop
+    (fun (f1, w1, bs2, i1, bs3, k1) => opt.facts.CheckRun.step_loop9.body ci p
+      list f1 w1 bs2 i1 bs3 k1)
+    (f, w, bs, i, bs1, k)
+
+/-- [beamc_core::opt::facts::{beamc_core::opt::facts::CheckRun}::step]:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1275:4-1328:5
+    Visibility: public -/
+def opt.facts.CheckRun.step
+  (self : opt.facts.CheckRun) (p : ssa.SsaProgram)
+  (pre : Option opt.facts.FunctionMarks) :
+  Result (Bool × opt.facts.CheckRun)
+  := do
+  let i := alloc.vec.Vec.len self.wl.queue
+  if self.wl.head >= i
+  then ok (false, self)
+  else
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        self.wl.queue self.wl.head
+    let fi ← lift (UScalar.cast .Usize i1)
+    let i2 ← self.wl.head + 1#usize
+    let bs ← opt.util.BitSet.clear_bit self.wl.in_queue fi
+    let m ← opt.facts.Marks.reset self.marks
+    match pre with
+    | none =>
+      let v ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          (alloc.vec.Vec opt.cfg.DefSite)) self.defs_all fi
+      let s := alloc.vec.Vec.deref v
+      let (_, m1) ← opt.facts.check_function p fi s self.facts m
+      let i3 := alloc.vec.Vec.len m1.list
+      let l := alloc.vec.Vec.with_capacity Std.U32 i3
+      let list ← opt.facts.CheckRun.step_loop0 m1.list l 0#usize
+      let (f, ci, w, bs1, i4, bs2) ←
+        opt.facts.CheckRun.step_loop1 self.facts self.info
+          { self.wl with head := i2, in_queue := bs } self.live self.version
+          self.dirty p list 0#usize
+      ok (true,
+        {
+          self
+            with
+            facts := f,
+            info := ci,
+            wl := w,
+            live := bs1,
+            marks := m1,
+            version := i4,
+            dirty := bs2
+        })
+    | some m1 =>
+      let i3 ← lift (UScalar.cast .Usize m1.fi)
+      if i3 = fi
+      then
+        if m1.version = self.version
+        then
+          let (f, ci, w, bs1, i4, bs2) ←
+            opt.facts.CheckRun.step_loop2 self.facts self.info
+              { self.wl with head := i2, in_queue := bs } self.live
+              self.version self.dirty p m1.list 0#usize
+          ok (true,
+            {
+              self
+                with
+                facts := f,
+                info := ci,
+                wl := w,
+                live := bs1,
+                marks := m,
+                version := i4,
+                dirty := bs2
+            })
+        else
+          if m1.version = 0#u32
+          then
+            let b ← opt.util.BitSet.contains self.dirty fi
+            if b
+            then
+              let v ←
+                alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                  (alloc.vec.Vec opt.cfg.DefSite)) self.defs_all fi
+              let s := alloc.vec.Vec.deref v
+              let (_, m2) ← opt.facts.check_function p fi s self.facts m
+              let i4 := alloc.vec.Vec.len m2.list
+              let l := alloc.vec.Vec.with_capacity Std.U32 i4
+              let list ← opt.facts.CheckRun.step_loop3 m2.list l 0#usize
+              let (f, ci, w, bs1, i5, bs2) ←
+                opt.facts.CheckRun.step_loop4 self.facts self.info
+                  { self.wl with head := i2, in_queue := bs } self.live
+                  self.version self.dirty p list 0#usize
+              ok (true,
+                {
+                  self
+                    with
+                    facts := f,
+                    info := ci,
+                    wl := w,
+                    live := bs1,
+                    marks := m2,
+                    version := i5,
+                    dirty := bs2
+                })
+            else
+              let (f, ci, w, bs1, i4, bs2) ←
+                opt.facts.CheckRun.step_loop5 self.facts self.info
+                  { self.wl with head := i2, in_queue := bs } self.live
+                  self.version self.dirty p m1.list 0#usize
+              ok (true,
+                {
+                  self
+                    with
+                    facts := f,
+                    info := ci,
+                    wl := w,
+                    live := bs1,
+                    marks := m,
+                    version := i4,
+                    dirty := bs2
+                })
+          else
+            let v ←
+              alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                (alloc.vec.Vec opt.cfg.DefSite)) self.defs_all fi
+            let s := alloc.vec.Vec.deref v
+            let (_, m2) ← opt.facts.check_function p fi s self.facts m
+            let i4 := alloc.vec.Vec.len m2.list
+            let l := alloc.vec.Vec.with_capacity Std.U32 i4
+            let list ← opt.facts.CheckRun.step_loop6 m2.list l 0#usize
+            let (f, ci, w, bs1, i5, bs2) ←
+              opt.facts.CheckRun.step_loop7 self.facts self.info
+                { self.wl with head := i2, in_queue := bs } self.live
+                self.version self.dirty p list 0#usize
+            ok (true,
+              {
+                self
+                  with
+                  facts := f,
+                  info := ci,
+                  wl := w,
+                  live := bs1,
+                  marks := m2,
+                  version := i5,
+                  dirty := bs2
+              })
+      else
+        let v ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            (alloc.vec.Vec opt.cfg.DefSite)) self.defs_all fi
+        let s := alloc.vec.Vec.deref v
+        let (_, m2) ← opt.facts.check_function p fi s self.facts m
+        let i4 := alloc.vec.Vec.len m2.list
+        let l := alloc.vec.Vec.with_capacity Std.U32 i4
+        let list ← opt.facts.CheckRun.step_loop8 m2.list l 0#usize
+        let (f, ci, w, bs1, i5, bs2) ←
+          opt.facts.CheckRun.step_loop9 self.facts self.info
+            { self.wl with head := i2, in_queue := bs } self.live self.version
+            self.dirty p list 0#usize
+        ok (true,
+          {
+            self
+              with
+              facts := f,
+              info := ci,
+              wl := w,
+              live := bs1,
+              marks := m2,
+              version := i5,
+              dirty := bs2
+          })
+
+/-- [beamc_core::opt::facts::{beamc_core::opt::facts::CheckRun}::finish]: loop body 0:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1334:8-1336:9
+    Visibility: public -/
+@[rust_loop_body]
+def opt.facts.CheckRun.finish_loop0.body
+  (p : ssa.SsaProgram) (self : opt.facts.CheckRun) (more : Bool) :
+  Result (ControlFlow (opt.facts.CheckRun × Bool) opt.facts.CheckRun)
+  := do
+  if more
+  then
+    let (more1, self1) ← opt.facts.CheckRun.step self p none
+    ok (cont (self1, more1))
+  else ok (done self)
+
+/-- [beamc_core::opt::facts::{beamc_core::opt::facts::CheckRun}::finish]: loop 0:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1334:8-1336:9
+    Visibility: public -/
+@[rust_loop]
+def opt.facts.CheckRun.finish_loop0
+  (self : opt.facts.CheckRun) (p : ssa.SsaProgram) (more : Bool) :
+  Result opt.facts.CheckRun
+  := do
+  loop
+    (fun (self1, more1) => opt.facts.CheckRun.finish_loop0.body p self1 more1)
+    (self, more)
+
+/-- [beamc_core::opt::facts::{beamc_core::opt::facts::CheckRun}::finish]: loop body 1:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1338:8-1341:9
+    Visibility: public -/
+@[rust_loop_body]
+def opt.facts.CheckRun.finish_loop1.body
+  (p : ssa.SsaProgram) (self : opt.facts.CheckRun) (i : Std.Usize) :
+  Result (ControlFlow (opt.facts.CheckRun × Std.Usize) opt.facts.CheckRun)
+  := do
+  let i1 := alloc.vec.Vec.len p.functions
+  if i < i1
+  then
+    let v ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (alloc.vec.Vec
+        opt.cfg.DefSite)) self.defs_all i
+    let s := alloc.vec.Vec.deref v
+    let f ← opt.facts.clear_dead_vals p i s self.facts
+    let i2 ← i + 1#usize
+    ok (cont ({ self with facts := f }, i2))
+  else ok (done self)
+
+/-- [beamc_core::opt::facts::{beamc_core::opt::facts::CheckRun}::finish]: loop 1:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1338:8-1341:9
+    Visibility: public -/
+@[rust_loop]
+def opt.facts.CheckRun.finish_loop1
+  (self : opt.facts.CheckRun) (p : ssa.SsaProgram) (i : Std.Usize) :
+  Result opt.facts.CheckRun
+  := do
+  loop
+    (fun (self1, i1) => opt.facts.CheckRun.finish_loop1.body p self1 i1)
+    (self, i)
+
+/-- [beamc_core::opt::facts::{beamc_core::opt::facts::CheckRun}::finish]:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1332:4-1343:5
+    Visibility: public -/
+def opt.facts.CheckRun.finish
+  (self : opt.facts.CheckRun) (p : ssa.SsaProgram) :
+  Result opt.facts.Facts
+  := do
+  let self1 ← opt.facts.CheckRun.finish_loop0 self p true
+  let self2 ← opt.facts.CheckRun.finish_loop1 self1 p 0#usize
+  ok self2.facts
+
+/-- [beamc_core::opt::facts::make_live]:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1622:0-1627:1 -/
+def opt.facts.make_live
+  (info : opt.facts.CallInfo) (facts : opt.facts.Facts)
+  (live : opt.util.BitSet) (wl : opt.facts.Worklist) (f : Std.Usize) :
+  Result (opt.util.BitSet × opt.facts.Worklist)
+  := do
+  let (b, live1) ← opt.util.BitSet.insert live f
+  if b
+  then
+    let wl1 ← opt.facts.Worklist.push wl f
+    opt.facts.extend_live info facts live1 wl1 f
+  else ok (live1, wl)
+
+/-- [beamc_core::opt::facts::{beamc_core::opt::facts::Worklist}::new]:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1544:4-1550:5 -/
+def opt.facts.Worklist.new (nf : Std.Usize) : Result opt.facts.Worklist := do
+  let bs ← opt.util.BitSet.new nf
+  ok { queue := (alloc.vec.Vec.new Std.U32), head := 0#usize, in_queue := bs }
+
+/-- [beamc_core::opt::facts::{beamc_core::opt::facts::Marks}::new]:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1489:4-1495:5 -/
+def opt.facts.Marks.new (nf : Std.Usize) : Result opt.facts.Marks := do
+  let bs ← opt.util.BitSet.new nf
+  ok { set := bs, dense := true, list := (alloc.vec.Vec.new Std.U32) }
+
+/-- [beamc_core::opt::facts::{beamc_core::opt::facts::CheckRun}::new]: loop body 0:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1236:8-1241:9
+    Visibility: public -/
+@[rust_loop_body]
+def opt.facts.CheckRun.new_loop.body
+  (facts : opt.facts.Facts) (info : opt.facts.CallInfo) (nf : Std.Usize)
+  (wl : opt.facts.Worklist) (live : opt.util.BitSet) (i : Std.Usize) :
+  Result (ControlFlow (opt.facts.Worklist × opt.util.BitSet × Std.Usize)
+    (opt.facts.CallInfo × opt.facts.Worklist × opt.util.BitSet))
+  := do
+  if i < nf
+  then
+    let b ← opt.util.BitSet.contains info.roots i
+    let (wl1, live1) ←
+      if b
+      then
+        do
+        let (live2, wl2) ← opt.facts.make_live info facts live wl i
+        ok (wl2, live2)
+      else ok (wl, live)
+    let i1 ← i + 1#usize
+    ok (cont (wl1, live1, i1))
+  else ok (done (info, wl, live))
+
+/-- [beamc_core::opt::facts::{beamc_core::opt::facts::CheckRun}::new]: loop 0:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1236:8-1241:9
+    Visibility: public -/
+@[rust_loop]
+def opt.facts.CheckRun.new_loop
+  (facts : opt.facts.Facts) (info : opt.facts.CallInfo) (nf : Std.Usize)
+  (wl : opt.facts.Worklist) (live : opt.util.BitSet) (i : Std.Usize) :
+  Result (opt.facts.CallInfo × opt.facts.Worklist × opt.util.BitSet)
+  := do
+  loop
+    (fun (wl1, live1, i1) => opt.facts.CheckRun.new_loop.body facts info nf wl1
+      live1 i1)
+    (wl, live, i)
+
+/-- [beamc_core::opt::facts::{beamc_core::opt::facts::CheckRun}::new]:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1231:4-1252:5
+    Visibility: public -/
+def opt.facts.CheckRun.new
+  (p : ssa.SsaProgram) (facts : opt.facts.Facts)
+  (defs_all : alloc.vec.Vec (alloc.vec.Vec opt.cfg.DefSite))
+  (info : opt.facts.CallInfo) :
+  Result opt.facts.CheckRun
+  := do
+  let nf := alloc.vec.Vec.len p.functions
+  let wl ← opt.facts.Worklist.new nf
+  let live ← opt.util.BitSet.new nf
+  let (info1, wl1, live1) ←
+    opt.facts.CheckRun.new_loop facts info nf wl live 0#usize
+  let m ← opt.facts.Marks.new nf
+  let bs ← opt.util.BitSet.new nf
+  ok
+    {
+      facts,
+      defs_all,
+      info := info1,
+      wl := wl1,
+      live := live1,
+      marks := m,
+      version := 0#u32,
+      dirty := bs
+    }
+
+/-- [beamc_core::opt::facts::queue_executable_arm]:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1768:0-1782:1 -/
+def opt.facts.queue_executable_arm
+  (f : ssa.SsaFunction) (defs : Slice opt.cfg.DefSite)
+  (vals : Slice witness.ValFact) (term : ssa.SsaTerm)
+  (edge : (Std.U32 × ssa.BlockId)) (ex : opt.util.BitSet)
+  (st : opt.util.Stack Std.U32) :
+  Result (opt.util.BitSet × (opt.util.Stack Std.U32))
+  := do
+  let (arm, target) := edge
+  let index ← lift (UScalar.cast .Usize target)
+  let i := alloc.vec.Vec.len f.blocks
+  if index < i
+  then
+    let er ← opt.facts.refine_arm f defs vals term arm
+    if er.feasible
+    then
+      let (b, ex1) ← opt.util.BitSet.insert ex index
+      if b
+      then
+        let st1 ← opt.util.Stack.push core.marker.CopyU32 st target
+        ok (ex1, st1)
+      else ok (ex1, st)
+    else ok (ex, st)
+  else ok (ex, st)
+
+/-- [beamc_core::opt::facts::queue_executable_arms]: loop body 0:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1762:4-1765:5 -/
+@[rust_loop_body]
+def opt.facts.queue_executable_arms_loop.body
+  (f : ssa.SsaFunction) (defs : Slice opt.cfg.DefSite)
+  (vals : Slice witness.ValFact) (term : ssa.SsaTerm)
+  (arms : alloc.vec.Vec (Std.U32 × ssa.BlockId)) (ex : opt.util.BitSet)
+  (st : opt.util.Stack Std.U32) (k : Std.Usize) :
+  Result (ControlFlow (opt.util.BitSet × (opt.util.Stack Std.U32) ×
+    Std.Usize) (opt.util.BitSet × (opt.util.Stack Std.U32)))
+  := do
+  let i := alloc.vec.Vec.len arms
+  if k < i
+  then
+    let p ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U32 ×
+        ssa.BlockId)) arms k
+    let (ex1, st1) ← opt.facts.queue_executable_arm f defs vals term p ex st
+    let k1 ← k + 1#usize
+    ok (cont (ex1, st1, k1))
+  else ok (done (ex, st))
+
+/-- [beamc_core::opt::facts::queue_executable_arms]: loop 0:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1762:4-1765:5 -/
+@[rust_loop]
+def opt.facts.queue_executable_arms_loop
+  (f : ssa.SsaFunction) (defs : Slice opt.cfg.DefSite)
+  (vals : Slice witness.ValFact) (term : ssa.SsaTerm) (ex : opt.util.BitSet)
+  (st : opt.util.Stack Std.U32) (arms : alloc.vec.Vec (Std.U32 × ssa.BlockId))
+  (k : Std.Usize) :
+  Result (opt.util.BitSet × (opt.util.Stack Std.U32))
+  := do
+  loop
+    (fun (ex1, st1, k1) => opt.facts.queue_executable_arms_loop.body f defs
+      vals term arms ex1 st1 k1)
+    (ex, st, k)
+
+/-- [beamc_core::opt::facts::queue_executable_arms]:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1751:0-1766:1 -/
+def opt.facts.queue_executable_arms
+  (f : ssa.SsaFunction) (defs : Slice opt.cfg.DefSite)
+  (vals : Slice witness.ValFact) (term : ssa.SsaTerm) (ex : opt.util.BitSet)
+  (st : opt.util.Stack Std.U32) :
+  Result (opt.util.BitSet × (opt.util.Stack Std.U32))
+  := do
+  let arms ←
+    opt.ir.term_arms term (alloc.vec.Vec.new (Std.U32 × ssa.BlockId))
+  opt.facts.queue_executable_arms_loop f defs vals term ex st arms 0#usize
+
+/-- [beamc_core::opt::facts::queue_executable_side_exit]:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1743:0-1749:1 -/
+def opt.facts.queue_executable_side_exit
+  (instr : ssa.SsaInstr) (n : Std.Usize) (ex : opt.util.BitSet)
+  (st : opt.util.Stack Std.U32) :
+  Result (opt.util.BitSet × (opt.util.Stack Std.U32))
+  := do
+  let o ← opt.ir.instr_side_exit instr
+  match o with
+  | none => ok (ex, st)
+  | some t =>
+    let i ← lift (UScalar.cast .Usize t)
+    if i < n
+    then
+      let i1 ← lift (UScalar.cast .Usize t)
+      let (b, ex1) ← opt.util.BitSet.insert ex i1
+      if b
+      then
+        let st1 ← opt.util.Stack.push core.marker.CopyU32 st t
+        ok (ex1, st1)
+      else ok (ex1, st)
+    else ok (ex, st)
+
+/-- [beamc_core::opt::facts::queue_executable_side_exits]: loop body 0:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1737:4-1740:5 -/
+@[rust_loop_body]
+def opt.facts.queue_executable_side_exits_loop.body
+  (instrs : Slice ssa.SsaInstr) (n : Std.Usize) (ex : opt.util.BitSet)
+  (st : opt.util.Stack Std.U32) (i : Std.Usize) :
+  Result (ControlFlow (opt.util.BitSet × (opt.util.Stack Std.U32) ×
+    Std.Usize) (opt.util.BitSet × (opt.util.Stack Std.U32)))
+  := do
+  let i1 := Slice.len instrs
+  if i < i1
+  then
+    let si ← Slice.index_usize instrs i
+    let (ex1, st1) ← opt.facts.queue_executable_side_exit si n ex st
+    let i2 ← i + 1#usize
+    ok (cont (ex1, st1, i2))
+  else ok (done (ex, st))
+
+/-- [beamc_core::opt::facts::queue_executable_side_exits]: loop 0:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1737:4-1740:5 -/
+@[rust_loop]
+def opt.facts.queue_executable_side_exits_loop
+  (instrs : Slice ssa.SsaInstr) (n : Std.Usize) (ex : opt.util.BitSet)
+  (st : opt.util.Stack Std.U32) (i : Std.Usize) :
+  Result (opt.util.BitSet × (opt.util.Stack Std.U32))
+  := do
+  loop
+    (fun (ex1, st1, i1) => opt.facts.queue_executable_side_exits_loop.body
+      instrs n ex1 st1 i1)
+    (ex, st, i)
+
+/-- [beamc_core::opt::facts::queue_executable_side_exits]:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1735:0-1741:1 -/
+@[reducible]
+def opt.facts.queue_executable_side_exits
+  (instrs : Slice ssa.SsaInstr) (n : Std.Usize) (ex : opt.util.BitSet)
+  (st : opt.util.Stack Std.U32) :
+  Result (opt.util.BitSet × (opt.util.Stack Std.U32))
+  := do
+  opt.facts.queue_executable_side_exits_loop instrs n ex st 0#usize
+
+/-- [beamc_core::opt::facts::executable]: loop body 0:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1726:4-1731:5
+    Visibility: public -/
+@[rust_loop_body]
+def opt.facts.executable_loop.body
+  (defs : Slice opt.cfg.DefSite) (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32)
+  (i2 : Std.U16) (cc : ssa.CallConv) (v : alloc.vec.Vec ssa.ValType)
+  (v1 : alloc.vec.Vec ssa.ValType) (v2 : alloc.vec.Vec ssa.SsaBlock)
+  (v3 : alloc.vec.Vec ssa.ValType) (n : Std.Usize)
+  (vals : alloc.vec.Vec witness.ValFact) (ex : opt.util.BitSet)
+  (st : opt.util.Stack Std.U32) :
+  Result (ControlFlow (opt.util.BitSet × (opt.util.Stack Std.U32))
+    opt.util.BitSet)
+  := do
+  let b ← opt.util.Stack.is_empty core.marker.CopyU32 st
+  if b
+  then ok (done ex)
+  else
+    let (i3, st1) ← opt.util.Stack.take core.marker.CopyU32 st
+    let b1 ← lift (UScalar.cast .Usize i3)
+    let blk ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
+        v2 b1
+    let s := alloc.vec.Vec.deref blk.instrs
+    let (ex1, st2) ← opt.facts.queue_executable_side_exits s n ex st1
+    let s1 := alloc.vec.Vec.deref vals
+    let (ex2, st3) ←
+      opt.facts.queue_executable_arms
+        {
+          id := fi,
+          mod_atom := i,
+          fun_atom := i1,
+          arity := i2,
+          conv := cc,
+          param_types := v,
+          ret_types := v1,
+          blocks := v2,
+          val_types := v3
+        } defs s1 blk.term ex1 st2
+    ok (cont (ex2, st3))
+
+/-- [beamc_core::opt::facts::executable]: loop 0:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1726:4-1731:5
+    Visibility: public -/
+@[rust_loop]
+def opt.facts.executable_loop
+  (defs : Slice opt.cfg.DefSite) (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32)
+  (i2 : Std.U16) (cc : ssa.CallConv) (v : alloc.vec.Vec ssa.ValType)
+  (v1 : alloc.vec.Vec ssa.ValType) (v2 : alloc.vec.Vec ssa.SsaBlock)
+  (v3 : alloc.vec.Vec ssa.ValType) (n : Std.Usize) (ex : opt.util.BitSet)
+  (vals : alloc.vec.Vec witness.ValFact) (st : opt.util.Stack Std.U32) :
+  Result opt.util.BitSet
+  := do
+  loop
+    (fun (ex1, st1) => opt.facts.executable_loop.body defs fi i i1 i2 cc v v1
+      v2 v3 n vals ex1 st1)
+    (ex, st)
+
+/-- [beamc_core::opt::facts::executable]:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1715:0-1733:1
+    Visibility: public -/
+def opt.facts.executable
+  (p : ssa.SsaProgram) (fi : Std.Usize) (defs : Slice opt.cfg.DefSite)
+  (facts : opt.facts.Facts) :
+  Result opt.util.BitSet
+  := do
+  let f ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaFunction)
+      p.functions fi
+  let n := alloc.vec.Vec.len f.blocks
+  let ex ← opt.util.BitSet.new n
+  if n = 0#usize
+  then ok ex
+  else
+    let vals ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (alloc.vec.Vec
+        witness.ValFact)) facts.vals fi
+    let st ← opt.util.Stack.new core.marker.CopyU32
+    let (_, ex1) ← opt.util.BitSet.insert ex 0#usize
+    let st1 ← opt.util.Stack.push core.marker.CopyU32 st 0#u32
+    opt.facts.executable_loop defs f.id f.mod_atom f.fun_atom f.arity
+      f.conv f.param_types f.ret_types f.blocks f.val_types n ex1 vals st1
+
+/-- [beamc_core::opt::facts::check_exec]:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1189:0-1195:1
+    Visibility: public -/
+def opt.facts.check_exec
+  (p : ssa.SsaProgram) (fi : Std.Usize) (defs : Slice opt.cfg.DefSite)
+  (facts : opt.facts.Facts) :
+  Result (Option opt.util.BitSet)
+  := do
+  let b ← opt.util.BitSet.contains facts.accepted fi
+  if b
+  then let bs ← opt.facts.executable p fi defs facts
+       ok (some bs)
+  else ok none
+
+/-- [beamc_core::opt::facts::check_defs]:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1182:0-1184:1
+    Visibility: public -/
+def opt.facts.check_defs
+  (p : ssa.SsaProgram) (fi : Std.Usize) :
+  Result (alloc.vec.Vec opt.cfg.DefSite)
+  := do
+  let sf ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaFunction)
+      p.functions fi
+  opt.cfg.def_sites sf
+
+/-- [beamc_core::opt::facts::install_claim]: loop body 0:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1440:4-1445:5 -/
+@[rust_loop_body]
+def opt.facts.install_claim_loop0.body
+  (v : alloc.vec.Vec witness.ValFact) (ok1 : Bool) (v1 : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  if ok1
+  then
+    let i := alloc.vec.Vec.len v
+    if v1 < i
+    then
+      let vf ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          witness.ValFact) v v1
+      let b ← opt.facts.well_formed vf
+      let ok2 ← if b
+                  then ok ok1
+                  else ok false
+      let v2 ← v1 + 1#usize
+      ok (cont (ok2, v2))
+    else ok (done ok1)
+  else ok (done ok1)
+
+/-- [beamc_core::opt::facts::install_claim]: loop 0:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1440:4-1445:5 -/
+@[rust_loop]
+def opt.facts.install_claim_loop0
+  (v : alloc.vec.Vec witness.ValFact) (ok1 : Bool) (v1 : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (ok2, v2) => opt.facts.install_claim_loop0.body v ok2 v2)
+    (ok1, v1)
+
+/-- [beamc_core::opt::facts::install_claim]: loop body 1:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1447:4-1452:5 -/
+@[rust_loop_body]
+def opt.facts.install_claim_loop1.body
+  (v : alloc.vec.Vec witness.ValFact) (ok1 : Bool) (r : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  if ok1
+  then
+    let i := alloc.vec.Vec.len v
+    if r < i
+    then
+      let vf ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          witness.ValFact) v r
+      let b ← opt.facts.well_formed vf
+      let ok2 ← if b
+                  then ok ok1
+                  else ok false
+      let r1 ← r + 1#usize
+      ok (cont (ok2, r1))
+    else ok (done ok1)
+  else ok (done ok1)
+
+/-- [beamc_core::opt::facts::install_claim]: loop 1:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1447:4-1452:5 -/
+@[rust_loop]
+def opt.facts.install_claim_loop1
+  (v : alloc.vec.Vec witness.ValFact) (ok1 : Bool) (r : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (ok2, r1) => opt.facts.install_claim_loop1.body v ok2 r1)
+    (ok1, r)
+
+/-- [beamc_core::opt::facts::install_claim]: loop body 2:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1456:8-1461:9 -/
+@[rust_loop_body]
+def opt.facts.install_claim_loop2.body
+  (v : alloc.vec.Vec witness.ValFact) (ok1 : Bool) (r : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i := alloc.vec.Vec.len v
+  if r < i
+  then
+    let vf ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        witness.ValFact) v r
+    let b ←
+      core.cmp.PartialEq.ne.trait_default
+        witness.ValFact.Insts.CoreCmpPartialEqValFact vf witness.ValFact.Any
+    let ok2 ← if b
+                then ok false
+                else ok ok1
+    let r1 ← r + 1#usize
+    ok (cont (ok2, r1))
+  else ok (done ok1)
+
+/-- [beamc_core::opt::facts::install_claim]: loop 2:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1456:8-1461:9 -/
+@[rust_loop]
+def opt.facts.install_claim_loop2
+  (v : alloc.vec.Vec witness.ValFact) (ok1 : Bool) (r : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (ok2, r1) => opt.facts.install_claim_loop2.body v ok2 r1)
+    (ok1, r)
+
+/-- [beamc_core::opt::facts::install_claim]: loop body 3:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1466:8-1471:9 -/
+@[rust_loop_body]
+def opt.facts.install_claim_loop3.body
+  (v : alloc.vec.Vec witness.ValFact) (params : alloc.vec.Vec ssa.ValId)
+  (ok1 : Bool) (q : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i := alloc.vec.Vec.len params
+  if q < i
+  then
+    let s := alloc.vec.Vec.deref v
+    let vi ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.ValId)
+        params q
+    let vf ← opt.facts.get s vi
+    let b ←
+      core.cmp.PartialEq.ne.trait_default
+        witness.ValFact.Insts.CoreCmpPartialEqValFact vf witness.ValFact.Any
+    let ok2 ← if b
+                then ok false
+                else ok ok1
+    let q1 ← q + 1#usize
+    ok (cont (ok2, q1))
+  else ok (done ok1)
+
+/-- [beamc_core::opt::facts::install_claim]: loop 3:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1466:8-1471:9 -/
+@[rust_loop]
+def opt.facts.install_claim_loop3
+  (v : alloc.vec.Vec witness.ValFact) (ok1 : Bool)
+  (params : alloc.vec.Vec ssa.ValId) (q : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (ok2, q1) => opt.facts.install_claim_loop3.body v params ok2 q1)
+    (ok1, q)
+
+/-- [beamc_core::opt::facts::install_claim]: loop body 4:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1466:8-1471:9 -/
+@[rust_loop_body]
+def opt.facts.install_claim_loop4.body
+  (v : alloc.vec.Vec witness.ValFact) (params : alloc.vec.Vec ssa.ValId)
+  (ok1 : Bool) (q : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i := alloc.vec.Vec.len params
+  if q < i
+  then
+    let s := alloc.vec.Vec.deref v
+    let vi ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.ValId)
+        params q
+    let vf ← opt.facts.get s vi
+    let b ←
+      core.cmp.PartialEq.ne.trait_default
+        witness.ValFact.Insts.CoreCmpPartialEqValFact vf witness.ValFact.Any
+    let ok2 ← if b
+                then ok false
+                else ok ok1
+    let q1 ← q + 1#usize
+    ok (cont (ok2, q1))
+  else ok (done ok1)
+
+/-- [beamc_core::opt::facts::install_claim]: loop 4:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1466:8-1471:9 -/
+@[rust_loop]
+def opt.facts.install_claim_loop4
+  (v : alloc.vec.Vec witness.ValFact) (ok1 : Bool)
+  (params : alloc.vec.Vec ssa.ValId) (q : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (ok2, q1) => opt.facts.install_claim_loop4.body v params ok2 q1)
+    (ok1, q)
+
+/-- [beamc_core::opt::facts::install_claim]: loop body 5:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1466:8-1471:9 -/
+@[rust_loop_body]
+def opt.facts.install_claim_loop5.body
+  (v : alloc.vec.Vec witness.ValFact) (params : alloc.vec.Vec ssa.ValId)
+  (ok1 : Bool) (q : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i := alloc.vec.Vec.len params
+  if q < i
+  then
+    let s := alloc.vec.Vec.deref v
+    let vi ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.ValId)
+        params q
+    let vf ← opt.facts.get s vi
+    let b ←
+      core.cmp.PartialEq.ne.trait_default
+        witness.ValFact.Insts.CoreCmpPartialEqValFact vf witness.ValFact.Any
+    let ok2 ← if b
+                then ok false
+                else ok ok1
+    let q1 ← q + 1#usize
+    ok (cont (ok2, q1))
+  else ok (done ok1)
+
+/-- [beamc_core::opt::facts::install_claim]: loop 5:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1466:8-1471:9 -/
+@[rust_loop]
+def opt.facts.install_claim_loop5
+  (v : alloc.vec.Vec witness.ValFact) (ok1 : Bool)
+  (params : alloc.vec.Vec ssa.ValId) (q : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (ok2, q1) => opt.facts.install_claim_loop5.body v params ok2 q1)
+    (ok1, q)
+
+/-- [beamc_core::opt::facts::install_claim]:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1431:0-1478:1 -/
+def opt.facts.install_claim
+  («fun» : ssa.SsaFunction) (claim : witness.FuncFactsWitness)
+  (exported : opt.util.BitSet) (fi : Std.Usize) (facts : opt.facts.Facts) :
+  Result opt.facts.Facts
+  := do
+  let i := alloc.vec.Vec.len claim.vals
+  let i1 := alloc.vec.Vec.len «fun».val_types
+  let ok1 ←
+    if i = i1
+    then
+      let i2 := alloc.vec.Vec.len claim.rets
+      let i3 := alloc.vec.Vec.len «fun».ret_types
+      ok (i2 = i3)
+    else ok false
+  let ok2 ← opt.facts.install_claim_loop0 claim.vals ok1 0#usize
+  let ok3 ← opt.facts.install_claim_loop1 claim.rets ok2 0#usize
+  if ok3
+  then
+    let b ← opt.callgraph.is_nif_stub «fun»
+    if b
+    then
+      let ok4 ← opt.facts.install_claim_loop2 claim.rets ok3 0#usize
+      if ok4
+      then
+        let b1 ← opt.util.BitSet.contains exported fi
+        if b1
+        then
+          let b2 ← alloc.vec.Vec.is_empty «fun».blocks
+          if b2
+          then
+            if ok4
+            then
+              let v ←
+                alloc.vec.CloneVec.clone witness.ValFact.Insts.CoreCloneClone
+                  claim.vals
+              let (_, index_mut_back) ←
+                alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+                  (alloc.vec.Vec witness.ValFact)) facts.vals fi
+              let v1 ←
+                alloc.vec.CloneVec.clone witness.ValFact.Insts.CoreCloneClone
+                  claim.rets
+              let (_, index_mut_back1) ←
+                alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+                  (alloc.vec.Vec witness.ValFact)) facts.rets fi
+              let (_, bs) ← opt.util.BitSet.insert facts.accepted fi
+              let v2 := index_mut_back v
+              let v3 := index_mut_back1 v1
+              ok { facts with vals := v2, rets := v3, accepted := bs }
+            else ok facts
+          else
+            let sb ←
+              alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                ssa.SsaBlock) «fun».blocks 0#usize
+            let ok5 ←
+              opt.facts.install_claim_loop3 claim.vals ok4 sb.params 0#usize
+            if ok5
+            then
+              let v ←
+                alloc.vec.CloneVec.clone witness.ValFact.Insts.CoreCloneClone
+                  claim.vals
+              let (_, index_mut_back) ←
+                alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+                  (alloc.vec.Vec witness.ValFact)) facts.vals fi
+              let v1 ←
+                alloc.vec.CloneVec.clone witness.ValFact.Insts.CoreCloneClone
+                  claim.rets
+              let (_, index_mut_back1) ←
+                alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+                  (alloc.vec.Vec witness.ValFact)) facts.rets fi
+              let (_, bs) ← opt.util.BitSet.insert facts.accepted fi
+              let v2 := index_mut_back v
+              let v3 := index_mut_back1 v1
+              ok { facts with vals := v2, rets := v3, accepted := bs }
+            else ok facts
+        else
+          if ok4
+          then
+            let v ←
+              alloc.vec.CloneVec.clone witness.ValFact.Insts.CoreCloneClone
+                claim.vals
+            let (_, index_mut_back) ←
+              alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+                (alloc.vec.Vec witness.ValFact)) facts.vals fi
+            let v1 ←
+              alloc.vec.CloneVec.clone witness.ValFact.Insts.CoreCloneClone
+                claim.rets
+            let (_, index_mut_back1) ←
+              alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+                (alloc.vec.Vec witness.ValFact)) facts.rets fi
+            let (_, bs) ← opt.util.BitSet.insert facts.accepted fi
+            let v2 := index_mut_back v
+            let v3 := index_mut_back1 v1
+            ok { facts with vals := v2, rets := v3, accepted := bs }
+          else ok facts
+      else
+        if ok4
+        then
+          let v ←
+            alloc.vec.CloneVec.clone witness.ValFact.Insts.CoreCloneClone
+              claim.vals
+          let (_, index_mut_back) ←
+            alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+              (alloc.vec.Vec witness.ValFact)) facts.vals fi
+          let v1 ←
+            alloc.vec.CloneVec.clone witness.ValFact.Insts.CoreCloneClone
+              claim.rets
+          let (_, index_mut_back1) ←
+            alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+              (alloc.vec.Vec witness.ValFact)) facts.rets fi
+          let (_, bs) ← opt.util.BitSet.insert facts.accepted fi
+          let v2 := index_mut_back v
+          let v3 := index_mut_back1 v1
+          ok { facts with vals := v2, rets := v3, accepted := bs }
+        else ok facts
+    else
+      if ok3
+      then
+        let b1 ← opt.util.BitSet.contains exported fi
+        if b1
+        then
+          let b2 ← alloc.vec.Vec.is_empty «fun».blocks
+          if b2
+          then
+            if ok3
+            then
+              let v ←
+                alloc.vec.CloneVec.clone witness.ValFact.Insts.CoreCloneClone
+                  claim.vals
+              let (_, index_mut_back) ←
+                alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+                  (alloc.vec.Vec witness.ValFact)) facts.vals fi
+              let v1 ←
+                alloc.vec.CloneVec.clone witness.ValFact.Insts.CoreCloneClone
+                  claim.rets
+              let (_, index_mut_back1) ←
+                alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+                  (alloc.vec.Vec witness.ValFact)) facts.rets fi
+              let (_, bs) ← opt.util.BitSet.insert facts.accepted fi
+              let v2 := index_mut_back v
+              let v3 := index_mut_back1 v1
+              ok { facts with vals := v2, rets := v3, accepted := bs }
+            else ok facts
+          else
+            let sb ←
+              alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                ssa.SsaBlock) «fun».blocks 0#usize
+            let ok4 ←
+              opt.facts.install_claim_loop4 claim.vals ok3 sb.params 0#usize
+            if ok4
+            then
+              let v ←
+                alloc.vec.CloneVec.clone witness.ValFact.Insts.CoreCloneClone
+                  claim.vals
+              let (_, index_mut_back) ←
+                alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+                  (alloc.vec.Vec witness.ValFact)) facts.vals fi
+              let v1 ←
+                alloc.vec.CloneVec.clone witness.ValFact.Insts.CoreCloneClone
+                  claim.rets
+              let (_, index_mut_back1) ←
+                alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+                  (alloc.vec.Vec witness.ValFact)) facts.rets fi
+              let (_, bs) ← opt.util.BitSet.insert facts.accepted fi
+              let v2 := index_mut_back v
+              let v3 := index_mut_back1 v1
+              ok { facts with vals := v2, rets := v3, accepted := bs }
+            else ok facts
+        else
+          if ok3
+          then
+            let v ←
+              alloc.vec.CloneVec.clone witness.ValFact.Insts.CoreCloneClone
+                claim.vals
+            let (_, index_mut_back) ←
+              alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+                (alloc.vec.Vec witness.ValFact)) facts.vals fi
+            let v1 ←
+              alloc.vec.CloneVec.clone witness.ValFact.Insts.CoreCloneClone
+                claim.rets
+            let (_, index_mut_back1) ←
+              alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+                (alloc.vec.Vec witness.ValFact)) facts.rets fi
+            let (_, bs) ← opt.util.BitSet.insert facts.accepted fi
+            let v2 := index_mut_back v
+            let v3 := index_mut_back1 v1
+            ok { facts with vals := v2, rets := v3, accepted := bs }
+          else ok facts
+      else
+        if ok3
+        then
+          let v ←
+            alloc.vec.CloneVec.clone witness.ValFact.Insts.CoreCloneClone
+              claim.vals
+          let (_, index_mut_back) ←
+            alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+              (alloc.vec.Vec witness.ValFact)) facts.vals fi
+          let v1 ←
+            alloc.vec.CloneVec.clone witness.ValFact.Insts.CoreCloneClone
+              claim.rets
+          let (_, index_mut_back1) ←
+            alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+              (alloc.vec.Vec witness.ValFact)) facts.rets fi
+          let (_, bs) ← opt.util.BitSet.insert facts.accepted fi
+          let v2 := index_mut_back v
+          let v3 := index_mut_back1 v1
+          ok { facts with vals := v2, rets := v3, accepted := bs }
+        else ok facts
+  else
+    if ok3
+    then
+      let b ← opt.util.BitSet.contains exported fi
+      if b
+      then
+        let b1 ← alloc.vec.Vec.is_empty «fun».blocks
+        if b1
+        then
+          if ok3
+          then
+            let v ←
+              alloc.vec.CloneVec.clone witness.ValFact.Insts.CoreCloneClone
+                claim.vals
+            let (_, index_mut_back) ←
+              alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+                (alloc.vec.Vec witness.ValFact)) facts.vals fi
+            let v1 ←
+              alloc.vec.CloneVec.clone witness.ValFact.Insts.CoreCloneClone
+                claim.rets
+            let (_, index_mut_back1) ←
+              alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+                (alloc.vec.Vec witness.ValFact)) facts.rets fi
+            let (_, bs) ← opt.util.BitSet.insert facts.accepted fi
+            let v2 := index_mut_back v
+            let v3 := index_mut_back1 v1
+            ok { facts with vals := v2, rets := v3, accepted := bs }
+          else ok facts
+        else
+          let sb ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+              ssa.SsaBlock) «fun».blocks 0#usize
+          let ok4 ←
+            opt.facts.install_claim_loop5 claim.vals ok3 sb.params 0#usize
+          if ok4
+          then
+            let v ←
+              alloc.vec.CloneVec.clone witness.ValFact.Insts.CoreCloneClone
+                claim.vals
+            let (_, index_mut_back) ←
+              alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+                (alloc.vec.Vec witness.ValFact)) facts.vals fi
+            let v1 ←
+              alloc.vec.CloneVec.clone witness.ValFact.Insts.CoreCloneClone
+                claim.rets
+            let (_, index_mut_back1) ←
+              alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+                (alloc.vec.Vec witness.ValFact)) facts.rets fi
+            let (_, bs) ← opt.util.BitSet.insert facts.accepted fi
+            let v2 := index_mut_back v
+            let v3 := index_mut_back1 v1
+            ok { facts with vals := v2, rets := v3, accepted := bs }
+          else ok facts
+      else
+        if ok3
+        then
+          let v ←
+            alloc.vec.CloneVec.clone witness.ValFact.Insts.CoreCloneClone
+              claim.vals
+          let (_, index_mut_back) ←
+            alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+              (alloc.vec.Vec witness.ValFact)) facts.vals fi
+          let v1 ←
+            alloc.vec.CloneVec.clone witness.ValFact.Insts.CoreCloneClone
+              claim.rets
+          let (_, index_mut_back1) ←
+            alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+              (alloc.vec.Vec witness.ValFact)) facts.rets fi
+          let (_, bs) ← opt.util.BitSet.insert facts.accepted fi
+          let v2 := index_mut_back v
+          let v3 := index_mut_back1 v1
+          ok { facts with vals := v2, rets := v3, accepted := bs }
+        else ok facts
+    else
+      if ok3
+      then
+        let v ←
+          alloc.vec.CloneVec.clone witness.ValFact.Insts.CoreCloneClone
+            claim.vals
+        let (_, index_mut_back) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+            (alloc.vec.Vec witness.ValFact)) facts.vals fi
+        let v1 ←
+          alloc.vec.CloneVec.clone witness.ValFact.Insts.CoreCloneClone
+            claim.rets
+        let (_, index_mut_back1) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+            (alloc.vec.Vec witness.ValFact)) facts.rets fi
+        let (_, bs) ← opt.util.BitSet.insert facts.accepted fi
+        let v2 := index_mut_back v
+        let v3 := index_mut_back1 v1
+        ok { facts with vals := v2, rets := v3, accepted := bs }
+      else ok facts
+
+/-- [beamc_core::opt::facts::install]: loop body 0:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1410:4-1420:5 -/
+@[rust_loop_body]
+def opt.facts.install_loop0.body
+  (v : alloc.vec.Vec ssa.SsaFunction) (w : Slice witness.FuncFactsWitness)
+  (exported : opt.util.BitSet) (nf : Std.Usize) (facts : opt.facts.Facts)
+  (seen : opt.util.BitSet) (dup : opt.util.BitSet) (k : Std.Usize) :
+  Result (ControlFlow (opt.facts.Facts × opt.util.BitSet × opt.util.BitSet ×
+    Std.Usize) (opt.facts.Facts × opt.util.BitSet))
+  := do
+  let i := Slice.len w
+  if k < i
+  then
+    let ffw ← Slice.index_usize w k
+    let i1 := ffw.func
+    let fi ← lift (UScalar.cast .Usize i1)
+    let (facts1, seen1, dup1) ←
+      if fi < nf
+      then
+        do
+        let (b, seen2) ← opt.util.BitSet.insert seen fi
+        let (f, bs) ←
+          if b
+          then
+            do
+            let sf ←
+              alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                ssa.SsaFunction) v fi
+            let facts2 ← opt.facts.install_claim sf ffw exported fi facts
+            ok (facts2, dup)
+          else
+            do
+            let (_, dup2) ← opt.util.BitSet.insert dup fi
+            ok (facts, dup2)
+        ok (f, seen2, bs)
+      else ok (facts, seen, dup)
+    let k1 ← k + 1#usize
+    ok (cont (facts1, seen1, dup1, k1))
+  else ok (done (facts, dup))
+
+/-- [beamc_core::opt::facts::install]: loop 0:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1410:4-1420:5 -/
+@[rust_loop]
+def opt.facts.install_loop0
+  (v : alloc.vec.Vec ssa.SsaFunction) (w : Slice witness.FuncFactsWitness)
+  (exported : opt.util.BitSet) (nf : Std.Usize) (facts : opt.facts.Facts)
+  (seen : opt.util.BitSet) (dup : opt.util.BitSet) (k : Std.Usize) :
+  Result (opt.facts.Facts × opt.util.BitSet)
+  := do
+  loop
+    (fun (facts1, seen1, dup1, k1) => opt.facts.install_loop0.body v w exported
+      nf facts1 seen1 dup1 k1)
+    (facts, seen, dup, k)
+
+/-- [beamc_core::opt::facts::install]: loop body 1:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1422:4-1427:5 -/
+@[rust_loop_body]
+def opt.facts.install_loop1.body
+  (v : alloc.vec.Vec String) (v1 : alloc.vec.Vec ssa.SsaFunction)
+  (v2 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId))
+  (v3 : alloc.vec.Vec ssa.LitNode) (v4 : alloc.vec.Vec ssa.FuncId)
+  (v5 : alloc.vec.Vec ssa.SsaRecordDef) (nf : Std.Usize)
+  (dup : opt.util.BitSet) (facts : opt.facts.Facts) (d : Std.Usize) :
+  Result (ControlFlow (opt.facts.Facts × Std.Usize) opt.facts.Facts)
+  := do
+  if d < nf
+  then
+    let b ← opt.util.BitSet.contains dup d
+    let facts1 ←
+      if b
+      then
+        opt.facts.Facts.downgrade facts
+          {
+            atom_table := v,
+            functions := v1,
+            exports := v2,
+            literals := v3,
+            on_load := v4,
+            records := v5
+          } d
+      else ok facts
+    let d1 ← d + 1#usize
+    ok (cont (facts1, d1))
+  else ok (done facts)
+
+/-- [beamc_core::opt::facts::install]: loop 1:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1422:4-1427:5 -/
+@[rust_loop]
+def opt.facts.install_loop1
+  (v : alloc.vec.Vec String) (v1 : alloc.vec.Vec ssa.SsaFunction)
+  (v2 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId))
+  (v3 : alloc.vec.Vec ssa.LitNode) (v4 : alloc.vec.Vec ssa.FuncId)
+  (v5 : alloc.vec.Vec ssa.SsaRecordDef) (nf : Std.Usize)
+  (facts : opt.facts.Facts) (dup : opt.util.BitSet) (d : Std.Usize) :
+  Result opt.facts.Facts
+  := do
+  loop
+    (fun (facts1, d1) => opt.facts.install_loop1.body v v1 v2 v3 v4 v5 nf dup
+      facts1 d1)
+    (facts, d)
+
+/-- [beamc_core::opt::facts::install]:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1404:0-1429:1 -/
+def opt.facts.install
+  (p : ssa.SsaProgram) (w : Slice witness.FuncFactsWitness)
+  (exported : opt.util.BitSet) :
+  Result opt.facts.Facts
+  := do
+  let nf := alloc.vec.Vec.len p.functions
+  let facts ← opt.facts.Facts.all_any p
+  let seen ← opt.util.BitSet.new nf
+  let (facts1, dup) ←
+    opt.facts.install_loop0 p.functions w exported nf facts seen seen 0#usize
+  opt.facts.install_loop1 p.atom_table p.functions p.exports p.literals
+    p.on_load p.records nf facts1 dup 0#usize
+
+/-- [beamc_core::opt::facts::check_install_with]:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1176:0-1178:1
+    Visibility: public -/
+def opt.facts.check_install_with
+  (p : ssa.SsaProgram) (w : Slice witness.FuncFactsWitness)
+  (info : opt.facts.CallInfo) :
+  Result opt.facts.Facts
+  := do
+  opt.facts.install p w info.roots
+
+/-- [beamc_core::opt::facts::{beamc_core::opt::facts::Callers}::from_calls]: loop body 1:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1577:12-1584:13 -/
+@[rust_loop_body]
+def opt.facts.Callers.from_calls_loop0_loop0.body
+  (nf : Std.Usize) (fi : Std.Usize) (cs : alloc.vec.Vec (Std.U32 × Std.U32))
+  (count : alloc.vec.Vec Std.U32) (last : alloc.vec.Vec Std.U32)
+  (k : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32) ×
+    Std.Usize) ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32)))
+  := do
+  let i := alloc.vec.Vec.len cs
+  if k < i
+  then
+    let (_, i1) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U32 ×
+        Std.U32)) cs k
+    let g ← lift (UScalar.cast .Usize i1)
+    let (count1, last1) ←
+      if g < nf
+      then
+        do
+        let i2 ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+            last g
+        let i3 ← lift (UScalar.cast .U32 fi)
+        let i4 ← i3 + 1#u32
+        if i2 != i4
+        then
+          let i5 ← lift (UScalar.cast .U32 fi)
+          let i6 ← i5 + 1#u32
+          let (_, index_mut_back) ←
+            alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+              Std.U32) last g
+          let i7 ← g + 1#usize
+          let (i8, index_mut_back1) ←
+            alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+              Std.U32) count i7
+          let i9 ← i8 + 1#u32
+          let count2 := index_mut_back1 i9
+          let last2 := index_mut_back i6
+          ok (count2, last2)
+        else ok (count, last)
+      else ok (count, last)
+    let k1 ← k + 1#usize
+    ok (cont (count1, last1, k1))
+  else ok (done (count, last))
+
+/-- [beamc_core::opt::facts::{beamc_core::opt::facts::Callers}::from_calls]: loop 1:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1577:12-1584:13 -/
+@[rust_loop]
+def opt.facts.Callers.from_calls_loop0_loop0
+  (nf : Std.Usize) (count : alloc.vec.Vec Std.U32)
+  (last : alloc.vec.Vec Std.U32) (fi : Std.Usize)
+  (cs : alloc.vec.Vec (Std.U32 × Std.U32)) (k : Std.Usize) :
+  Result ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32))
+  := do
+  loop
+    (fun (count1, last1, k1) => opt.facts.Callers.from_calls_loop0_loop0.body
+      nf fi cs count1 last1 k1)
+    (count, last, k)
+
+/-- [beamc_core::opt::facts::{beamc_core::opt::facts::Callers}::from_calls]: loop body 0:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1574:8-1586:9 -/
+@[rust_loop_body]
+def opt.facts.Callers.from_calls_loop0.body
+  (nf : Std.Usize) (calls : Slice opt.facts.FunctionCalls)
+  (count : alloc.vec.Vec Std.U32) (last : alloc.vec.Vec Std.U32)
+  (fi : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32) ×
+    Std.Usize) ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32)))
+  := do
+  if fi < nf
+  then
+    let fc ← Slice.index_usize calls fi
+    let (count1, last1) ←
+      opt.facts.Callers.from_calls_loop0_loop0 nf count last fi fc.calls
+        0#usize
+    let fi1 ← fi + 1#usize
+    ok (cont (count1, last1, fi1))
+  else ok (done (count, last))
+
+/-- [beamc_core::opt::facts::{beamc_core::opt::facts::Callers}::from_calls]: loop 0:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1574:8-1586:9 -/
+@[rust_loop]
+def opt.facts.Callers.from_calls_loop0
+  (nf : Std.Usize) (calls : Slice opt.facts.FunctionCalls)
+  (count : alloc.vec.Vec Std.U32) (last : alloc.vec.Vec Std.U32)
+  (fi : Std.Usize) :
+  Result ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32))
+  := do
+  loop
+    (fun (count1, last1, fi1) => opt.facts.Callers.from_calls_loop0.body nf
+      calls count1 last1 fi1)
+    (count, last, fi)
+
+/-- [beamc_core::opt::facts::{beamc_core::opt::facts::Callers}::from_calls]: loop body 2:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1588:8-1591:9 -/
+@[rust_loop_body]
+def opt.facts.Callers.from_calls_loop1.body
+  (nf : Std.Usize) (count : alloc.vec.Vec Std.U32) (g : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × Std.Usize) (alloc.vec.Vec
+    Std.U32))
+  := do
+  if g < nf
+  then
+    let i ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) count
+        g
+    let i1 ← g + 1#usize
+    let (i2, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        count i1
+    let i3 ← i2 + i
+    let count1 := index_mut_back i3
+    ok (cont (count1, i1))
+  else ok (done count)
+
+/-- [beamc_core::opt::facts::{beamc_core::opt::facts::Callers}::from_calls]: loop 2:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1588:8-1591:9 -/
+@[rust_loop]
+def opt.facts.Callers.from_calls_loop1
+  (nf : Std.Usize) (count : alloc.vec.Vec Std.U32) (g : Std.Usize) :
+  Result (alloc.vec.Vec Std.U32)
+  := do
+  loop
+    (fun (count1, g1) => opt.facts.Callers.from_calls_loop1.body nf count1 g1)
+    (count, g)
+
+/-- [beamc_core::opt::facts::{beamc_core::opt::facts::Callers}::from_calls]: loop body 3:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1597:8-1601:9 -/
+@[rust_loop_body]
+def opt.facts.Callers.from_calls_loop2.body
+  (nf : Std.Usize) (count : alloc.vec.Vec Std.U32)
+  (last : alloc.vec.Vec Std.U32) (g : Std.Usize) (fill : alloc.vec.Vec Std.U32)
+  :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × Std.Usize × (alloc.vec.Vec
+    Std.U32)) ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32)))
+  := do
+  if g < nf
+  then
+    let i ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) count
+        g
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        fill g
+    let (_, index_mut_back1) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        last g
+    let g1 ← g + 1#usize
+    let last1 := index_mut_back1 0#u32
+    let fill1 := index_mut_back i
+    ok (cont (last1, g1, fill1))
+  else ok (done (last, fill))
+
+/-- [beamc_core::opt::facts::{beamc_core::opt::facts::Callers}::from_calls]: loop 3:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1597:8-1601:9 -/
+@[rust_loop]
+def opt.facts.Callers.from_calls_loop2
+  (nf : Std.Usize) (count : alloc.vec.Vec Std.U32)
+  (last : alloc.vec.Vec Std.U32) (g : Std.Usize) (fill : alloc.vec.Vec Std.U32)
+  :
+  Result ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32))
+  := do
+  loop
+    (fun (last1, g1, fill1) => opt.facts.Callers.from_calls_loop2.body nf count
+      last1 g1 fill1)
+    (last, g, fill)
+
+/-- [beamc_core::opt::facts::{beamc_core::opt::facts::Callers}::from_calls]: loop body 5:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1606:12-1614:13 -/
+@[rust_loop_body]
+def opt.facts.Callers.from_calls_loop3_loop0.body
+  (nf : Std.Usize) (fi : Std.Usize) (cs : alloc.vec.Vec (Std.U32 × Std.U32))
+  (last : alloc.vec.Vec Std.U32) (list : alloc.vec.Vec Std.U32)
+  (fill : alloc.vec.Vec Std.U32) (k : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32) ×
+    (alloc.vec.Vec Std.U32) × Std.Usize) ((alloc.vec.Vec Std.U32) ×
+    (alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32)))
+  := do
+  let i := alloc.vec.Vec.len cs
+  if k < i
+  then
+    let (_, i1) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U32 ×
+        Std.U32)) cs k
+    let g ← lift (UScalar.cast .Usize i1)
+    let (last1, list1, fill1) ←
+      if g < nf
+      then
+        do
+        let i2 ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+            last g
+        let i3 ← lift (UScalar.cast .U32 fi)
+        let i4 ← i3 + 1#u32
+        if i2 != i4
+        then
+          let i5 ← lift (UScalar.cast .U32 fi)
+          let i6 ← i5 + 1#u32
+          let (_, index_mut_back) ←
+            alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+              Std.U32) last g
+          let i7 ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+              fill g
+          let i8 ← lift (UScalar.cast .Usize i7)
+          let (_, index_mut_back1) ←
+            alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+              Std.U32) list i8
+          let i9 ← lift (UScalar.cast .U32 fi)
+          let (i10, index_mut_back2) ←
+            alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+              Std.U32) fill g
+          let i11 ← i10 + 1#u32
+          let fill2 := index_mut_back2 i11
+          let list2 := index_mut_back1 i9
+          let last2 := index_mut_back i6
+          ok (last2, list2, fill2)
+        else ok (last, list, fill)
+      else ok (last, list, fill)
+    let k1 ← k + 1#usize
+    ok (cont (last1, list1, fill1, k1))
+  else ok (done (last, list, fill))
+
+/-- [beamc_core::opt::facts::{beamc_core::opt::facts::Callers}::from_calls]: loop 5:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1606:12-1614:13 -/
+@[rust_loop]
+def opt.facts.Callers.from_calls_loop3_loop0
+  (nf : Std.Usize) (last : alloc.vec.Vec Std.U32) (fi : Std.Usize)
+  (list : alloc.vec.Vec Std.U32) (fill : alloc.vec.Vec Std.U32)
+  (cs : alloc.vec.Vec (Std.U32 × Std.U32)) (k : Std.Usize) :
+  Result ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32) × (alloc.vec.Vec
+    Std.U32))
+  := do
+  loop
+    (fun (last1, list1, fill1, k1) =>
+      opt.facts.Callers.from_calls_loop3_loop0.body nf fi cs last1 list1 fill1
+      k1)
+    (last, list, fill, k)
+
+/-- [beamc_core::opt::facts::{beamc_core::opt::facts::Callers}::from_calls]: loop body 4:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1603:8-1616:9 -/
+@[rust_loop_body]
+def opt.facts.Callers.from_calls_loop3.body
+  (nf : Std.Usize) (calls : Slice opt.facts.FunctionCalls)
+  (last : alloc.vec.Vec Std.U32) (fi : Std.Usize)
+  (list : alloc.vec.Vec Std.U32) (fill : alloc.vec.Vec Std.U32) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × Std.Usize × (alloc.vec.Vec
+    Std.U32) × (alloc.vec.Vec Std.U32)) (alloc.vec.Vec Std.U32))
+  := do
+  if fi < nf
+  then
+    let fc ← Slice.index_usize calls fi
+    let (last1, list1, fill1) ←
+      opt.facts.Callers.from_calls_loop3_loop0 nf last fi list fill fc.calls
+        0#usize
+    let fi1 ← fi + 1#usize
+    ok (cont (last1, fi1, list1, fill1))
+  else ok (done list)
+
+/-- [beamc_core::opt::facts::{beamc_core::opt::facts::Callers}::from_calls]: loop 4:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1603:8-1616:9 -/
+@[rust_loop]
+def opt.facts.Callers.from_calls_loop3
+  (nf : Std.Usize) (calls : Slice opt.facts.FunctionCalls)
+  (last : alloc.vec.Vec Std.U32) (fi : Std.Usize)
+  (list : alloc.vec.Vec Std.U32) (fill : alloc.vec.Vec Std.U32) :
+  Result (alloc.vec.Vec Std.U32)
+  := do
+  loop
+    (fun (last1, fi1, list1, fill1) => opt.facts.Callers.from_calls_loop3.body
+      nf calls last1 fi1 list1 fill1)
+    (last, fi, list, fill)
+
+/-- [beamc_core::opt::facts::{beamc_core::opt::facts::Callers}::from_calls]:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1568:4-1618:5 -/
+def opt.facts.Callers.from_calls
+  (nf : Std.Usize) (calls : Slice opt.facts.FunctionCalls) :
+  Result opt.facts.Callers
+  := do
+  let i ← nf + 1#usize
+  let count ←
+    alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new Std.U32) i
+      0#u32
+  let last ←
+    alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new Std.U32) nf
+      0#u32
+  let (count1, last1) ←
+    opt.facts.Callers.from_calls_loop0 nf calls count last 0#usize
+  let count2 ← opt.facts.Callers.from_calls_loop1 nf count1 0#usize
+  let i1 ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) count2
+      nf
+  let i2 ← lift (UScalar.cast .Usize i1)
+  let list ←
+    alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new Std.U32) i2
+      0#u32
+  let fill ←
+    alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new Std.U32) nf
+      0#u32
+  let (last2, fill1) ←
+    opt.facts.Callers.from_calls_loop2 nf count2 last1 0#usize fill
+  let list1 ←
+    opt.facts.Callers.from_calls_loop3 nf calls last2 0#usize list fill1
+  ok { start := count2, list := list1 }
+
+/-- [beamc_core::opt::facts::collect_tail_call]:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1095:0-1099:1 -/
+def opt.facts.collect_tail_call
+  (term : ssa.SsaTerm) (block : Std.U32) (result : opt.facts.FunctionCalls) :
+  Result opt.facts.FunctionCalls
+  := do
+  match term with
+  | ssa.SsaTerm.Return _ => ok result
+  | ssa.SsaTerm.Jump _ _ => ok result
+  | ssa.SsaTerm.Branch _ _ _ _ _ => ok result
+  | ssa.SsaTerm.TailCallDirect callee _ =>
+    let v ← alloc.vec.Vec.push result.calls (block, callee)
+    ok { result with calls := v }
+  | ssa.SsaTerm.Raise _ _ => ok result
+  | ssa.SsaTerm.Unreachable => ok result
+  | ssa.SsaTerm.Switch _ _ _ _ _ => ok result
+  | ssa.SsaTerm.TailCallApply _ _ _ => ok result
+  | ssa.SsaTerm.TailCallFun _ _ => ok result
+  | ssa.SsaTerm.TailCallBif _ _ _ => ok result
+
+/-- [beamc_core::opt::facts::collect_instruction_call]:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1087:0-1093:1 -/
+def opt.facts.collect_instruction_call
+  (instr : ssa.SsaInstr) (block : Std.U32) (result : opt.facts.FunctionCalls) :
+  Result opt.facts.FunctionCalls
+  := do
+  match instr with
+  | ssa.SsaInstr.ConstSmall _ _ => ok result
+  | ssa.SsaInstr.ConstAtom _ _ => ok result
+  | ssa.SsaInstr.ConstNil _ => ok result
+  | ssa.SsaInstr.ConstFloatBits _ _ => ok result
+  | ssa.SsaInstr.BoxI64 _ _ => ok result
+  | ssa.SsaInstr.UnboxI64 _ _ _ => ok result
+  | ssa.SsaInstr.Add _ _ _ _ => ok result
+  | ssa.SsaInstr.Sub _ _ _ _ => ok result
+  | ssa.SsaInstr.Mul _ _ _ _ => ok result
+  | ssa.SsaInstr.IntDiv _ _ _ _ => ok result
+  | ssa.SsaInstr.IntRem _ _ _ _ => ok result
+  | ssa.SsaInstr.CmpEq _ _ _ => ok result
+  | ssa.SsaInstr.CmpLt _ _ _ => ok result
+  | ssa.SsaInstr.MakeTuple _ _ _ => ok result
+  | ssa.SsaInstr.TupleGet _ _ _ => ok result
+  | ssa.SsaInstr.MakeCons _ _ _ => ok result
+  | ssa.SsaInstr.ConsHead _ _ => ok result
+  | ssa.SsaInstr.ConsTail _ _ => ok result
+  | ssa.SsaInstr.CallDirect _ callee _ _ =>
+    let v ← alloc.vec.Vec.push result.calls (block, callee)
+    ok { result with calls := v }
+  | ssa.SsaInstr.CallBif _ _ _ _ _ => ok result
+  | ssa.SsaInstr.CallApply _ _ _ _ _ => ok result
+  | ssa.SsaInstr.Send _ _ _ _ => ok result
+  | ssa.SsaInstr.RecvPeek _ _ => ok result
+  | ssa.SsaInstr.RecvWait _ _ => ok result
+  | ssa.SsaInstr.RecvRemove => ok result
+  | ssa.SsaInstr.RedsCheck _ => ok result
+  | ssa.SsaInstr.HeapCheck _ => ok result
+  | ssa.SsaInstr.Line _ => ok result
+  | ssa.SsaInstr.ConstLiteral _ _ => ok result
+  | ssa.SsaInstr.MakeFun _ callee _ =>
+    let v ← alloc.vec.Vec.push result.made callee
+    ok { result with made := v }
+  | ssa.SsaInstr.CallFun _ _ _ _ => ok result
+  | ssa.SsaInstr.Prim _ _ _ _ => ok result
+
+/-- [beamc_core::opt::facts::collect_block_calls]: loop body 0:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1080:4-1083:5 -/
+@[rust_loop_body]
+def opt.facts.collect_block_calls_loop.body
+  (block : ssa.SsaBlock) (index : Std.U32) (result : opt.facts.FunctionCalls)
+  (k : Std.Usize) :
+  Result (ControlFlow (opt.facts.FunctionCalls × Std.Usize) (ssa.SsaTerm ×
+    opt.facts.FunctionCalls))
+  := do
+  let i := alloc.vec.Vec.len block.instrs
+  if k < i
+  then
+    let si ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaInstr)
+        block.instrs k
+    let result1 ← opt.facts.collect_instruction_call si index result
+    let k1 ← k + 1#usize
+    ok (cont (result1, k1))
+  else ok (done (block.term, result))
+
+/-- [beamc_core::opt::facts::collect_block_calls]: loop 0:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1080:4-1083:5 -/
+@[rust_loop]
+def opt.facts.collect_block_calls_loop
+  (block : ssa.SsaBlock) (index : Std.U32) (result : opt.facts.FunctionCalls)
+  (k : Std.Usize) :
+  Result (ssa.SsaTerm × opt.facts.FunctionCalls)
+  := do
+  loop
+    (fun (result1, k1) => opt.facts.collect_block_calls_loop.body block index
+      result1 k1)
+    (result, k)
+
+/-- [beamc_core::opt::facts::collect_block_calls]:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1078:0-1085:1 -/
+def opt.facts.collect_block_calls
+  (block : ssa.SsaBlock) (index : Std.U32) (result : opt.facts.FunctionCalls) :
+  Result opt.facts.FunctionCalls
+  := do
+  let (st, result1) ←
+    opt.facts.collect_block_calls_loop block index result 0#usize
+  opt.facts.collect_tail_call st index result1
+
+/-- [beamc_core::opt::facts::function_calls]: loop body 0:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1071:4-1074:5
+    Visibility: public -/
+@[rust_loop_body]
+def opt.facts.function_calls_loop.body
+  (f : ssa.SsaFunction) (result : opt.facts.FunctionCalls) (b : Std.Usize) :
+  Result (ControlFlow (opt.facts.FunctionCalls × Std.Usize)
+    opt.facts.FunctionCalls)
+  := do
+  let i := alloc.vec.Vec.len f.blocks
+  if b < i
+  then
+    let sb ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
+        f.blocks b
+    let i1 ← lift (UScalar.cast .U32 b)
+    let result1 ← opt.facts.collect_block_calls sb i1 result
+    let b1 ← b + 1#usize
+    ok (cont (result1, b1))
+  else ok (done result)
+
+/-- [beamc_core::opt::facts::function_calls]: loop 0:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1071:4-1074:5
+    Visibility: public -/
+@[rust_loop]
+def opt.facts.function_calls_loop
+  (f : ssa.SsaFunction) (result : opt.facts.FunctionCalls) (b : Std.Usize) :
+  Result opt.facts.FunctionCalls
+  := do
+  loop
+    (fun (result1, b1) => opt.facts.function_calls_loop.body f result1 b1)
+    (result, b)
+
+/-- [beamc_core::opt::facts::function_calls]:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1063:0-1076:1
+    Visibility: public -/
+def opt.facts.function_calls
+  (p : ssa.SsaProgram) (fi : Std.Usize) : Result opt.facts.FunctionCalls := do
+  let f ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaFunction)
+      p.functions fi
+  let i ← lift (UScalar.cast .U32 fi)
+  opt.facts.function_calls_loop f
+    {
+      fi := i,
+      calls := (alloc.vec.Vec.new (Std.U32 × Std.U32)),
+      made := (alloc.vec.Vec.new Std.U32)
+    } 0#usize
+
+/-- [beamc_core::opt::facts::{beamc_core::opt::facts::CallInfo}::new]: loop body 0:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1116:8-1131:9
+    Visibility: public -/
+@[rust_loop_body]
+def opt.facts.CallInfo.new_loop0.body
+  (v : alloc.vec.Vec String) (v1 : alloc.vec.Vec ssa.SsaFunction)
+  (v2 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId))
+  (v3 : alloc.vec.Vec ssa.LitNode) (v4 : alloc.vec.Vec ssa.FuncId)
+  (v5 : alloc.vec.Vec ssa.SsaRecordDef) (nf : Std.Usize)
+  (cs : alloc.vec.Vec opt.facts.FunctionCalls)
+  («given» : alloc.vec.Vec opt.facts.FunctionCalls) (i : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec opt.facts.FunctionCalls) ×
+    (alloc.vec.Vec opt.facts.FunctionCalls) × Std.Usize) (alloc.vec.Vec
+    opt.facts.FunctionCalls))
+  := do
+  if i < nf
+  then
+    let i1 := alloc.vec.Vec.len «given»
+    let ok1 ←
+      if i < i1
+      then
+        do
+        let fc ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            opt.facts.FunctionCalls) «given» i
+        let i2 ← lift (UScalar.cast .Usize fc.fi)
+        ok (i2 = i)
+      else ok false
+    let (cs1, given1) ←
+      if ok1
+      then
+        do
+        let (fc, index_mut_back) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+            opt.facts.FunctionCalls) «given» i
+        let (fc1, fc2) :=
+          core.mem.replace fc
+            ({
+               fi := core.num.U32.MAX,
+               calls := (alloc.vec.Vec.new (Std.U32 × Std.U32)),
+               made := (alloc.vec.Vec.new Std.U32)
+             } : opt.facts.FunctionCalls)
+        let cs2 ← alloc.vec.Vec.push cs fc1
+        let given2 := index_mut_back fc2
+        ok (cs2, given2)
+      else
+        do
+        let fc ←
+          opt.facts.function_calls
+            {
+              atom_table := v,
+              functions := v1,
+              exports := v2,
+              literals := v3,
+              on_load := v4,
+              records := v5
+            } i
+        let cs2 ← alloc.vec.Vec.push cs fc
+        ok (cs2, «given»)
+    let i2 ← i + 1#usize
+    ok (cont (cs1, given1, i2))
+  else ok (done cs)
+
+/-- [beamc_core::opt::facts::{beamc_core::opt::facts::CallInfo}::new]: loop 0:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1116:8-1131:9
+    Visibility: public -/
+@[rust_loop]
+def opt.facts.CallInfo.new_loop0
+  (v : alloc.vec.Vec String) (v1 : alloc.vec.Vec ssa.SsaFunction)
+  (v2 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId))
+  (v3 : alloc.vec.Vec ssa.LitNode) (v4 : alloc.vec.Vec ssa.FuncId)
+  (v5 : alloc.vec.Vec ssa.SsaRecordDef) (nf : Std.Usize)
+  (cs : alloc.vec.Vec opt.facts.FunctionCalls)
+  («given» : alloc.vec.Vec opt.facts.FunctionCalls) (i : Std.Usize) :
+  Result (alloc.vec.Vec opt.facts.FunctionCalls)
+  := do
+  loop
+    (fun (cs1, given1, i1) => opt.facts.CallInfo.new_loop0.body v v1 v2 v3 v4
+      v5 nf cs1 given1 i1)
+    (cs, «given», i)
+
+/-- [beamc_core::opt::facts::{beamc_core::opt::facts::CallInfo}::new]: loop body 1:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1134:8-1140:9
+    Visibility: public -/
+@[rust_loop_body]
+def opt.facts.CallInfo.new_loop1.body
+  (v : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId))
+  (nf : Std.Usize) (roots : opt.util.BitSet) (k : Std.Usize) :
+  Result (ControlFlow (opt.util.BitSet × Std.Usize) opt.util.BitSet)
+  := do
+  let i := alloc.vec.Vec.len v
+  if k < i
+  then
+    let (_, _, _, fi) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U32 ×
+        Std.U32 × Std.U32 × ssa.FuncId)) v k
+    let f ← lift (UScalar.cast .Usize fi)
+    let roots1 ←
+      if f < nf
+      then do
+           let (_, roots2) ← opt.util.BitSet.insert roots f
+           ok roots2
+      else ok roots
+    let k1 ← k + 1#usize
+    ok (cont (roots1, k1))
+  else ok (done roots)
+
+/-- [beamc_core::opt::facts::{beamc_core::opt::facts::CallInfo}::new]: loop 1:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1134:8-1140:9
+    Visibility: public -/
+@[rust_loop]
+def opt.facts.CallInfo.new_loop1
+  (v : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId))
+  (nf : Std.Usize) (roots : opt.util.BitSet) (k : Std.Usize) :
+  Result opt.util.BitSet
+  := do
+  loop
+    (fun (roots1, k1) => opt.facts.CallInfo.new_loop1.body v nf roots1 k1)
+    (roots, k)
+
+/-- [beamc_core::opt::facts::{beamc_core::opt::facts::CallInfo}::new]: loop body 2:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1142:8-1148:9
+    Visibility: public -/
+@[rust_loop_body]
+def opt.facts.CallInfo.new_loop2.body
+  (v : alloc.vec.Vec ssa.FuncId) (nf : Std.Usize) (roots : opt.util.BitSet)
+  (k : Std.Usize) :
+  Result (ControlFlow (opt.util.BitSet × Std.Usize) opt.util.BitSet)
+  := do
+  let i := alloc.vec.Vec.len v
+  if k < i
+  then
+    let fi ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.FuncId) v
+        k
+    let f ← lift (UScalar.cast .Usize fi)
+    let roots1 ←
+      if f < nf
+      then do
+           let (_, roots2) ← opt.util.BitSet.insert roots f
+           ok roots2
+      else ok roots
+    let k1 ← k + 1#usize
+    ok (cont (roots1, k1))
+  else ok (done roots)
+
+/-- [beamc_core::opt::facts::{beamc_core::opt::facts::CallInfo}::new]: loop 2:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1142:8-1148:9
+    Visibility: public -/
+@[rust_loop]
+def opt.facts.CallInfo.new_loop2
+  (v : alloc.vec.Vec ssa.FuncId) (nf : Std.Usize) (roots : opt.util.BitSet)
+  (k : Std.Usize) :
+  Result opt.util.BitSet
+  := do
+  loop
+    (fun (roots1, k1) => opt.facts.CallInfo.new_loop2.body v nf roots1 k1)
+    (roots, k)
+
+/-- [beamc_core::opt::facts::{beamc_core::opt::facts::CallInfo}::new]: loop body 4:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1153:12-1158:13
+    Visibility: public -/
+@[rust_loop_body]
+def opt.facts.CallInfo.new_loop3_loop0.body
+  (nf : Std.Usize) (m : alloc.vec.Vec Std.U32) (roots : opt.util.BitSet)
+  (q : Std.Usize) :
+  Result (ControlFlow (opt.util.BitSet × Std.Usize) opt.util.BitSet)
+  := do
+  let i := alloc.vec.Vec.len m
+  if q < i
+  then
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) m q
+    let i2 ← lift (UScalar.cast .Usize i1)
+    let roots1 ←
+      if i2 < nf
+      then
+        do
+        let i3 ← lift (UScalar.cast .Usize i1)
+        let (_, roots2) ← opt.util.BitSet.insert roots i3
+        ok roots2
+      else ok roots
+    let q1 ← q + 1#usize
+    ok (cont (roots1, q1))
+  else ok (done roots)
+
+/-- [beamc_core::opt::facts::{beamc_core::opt::facts::CallInfo}::new]: loop 4:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1153:12-1158:13
+    Visibility: public -/
+@[rust_loop]
+def opt.facts.CallInfo.new_loop3_loop0
+  (nf : Std.Usize) (roots : opt.util.BitSet) (m : alloc.vec.Vec Std.U32)
+  (q : Std.Usize) :
+  Result opt.util.BitSet
+  := do
+  loop
+    (fun (roots1, q1) => opt.facts.CallInfo.new_loop3_loop0.body nf m roots1
+      q1)
+    (roots, q)
+
+/-- [beamc_core::opt::facts::{beamc_core::opt::facts::CallInfo}::new]: loop body 3:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1150:8-1160:9
+    Visibility: public -/
+@[rust_loop_body]
+def opt.facts.CallInfo.new_loop3.body
+  (nf : Std.Usize) (cs : alloc.vec.Vec opt.facts.FunctionCalls) (i : Std.Usize)
+  (roots : opt.util.BitSet) :
+  Result (ControlFlow (Std.Usize × opt.util.BitSet) opt.util.BitSet)
+  := do
+  if i < nf
+  then
+    let fc ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        opt.facts.FunctionCalls) cs i
+    let roots1 ← opt.facts.CallInfo.new_loop3_loop0 nf roots fc.made 0#usize
+    let i1 ← i + 1#usize
+    ok (cont (i1, roots1))
+  else ok (done roots)
+
+/-- [beamc_core::opt::facts::{beamc_core::opt::facts::CallInfo}::new]: loop 3:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1150:8-1160:9
+    Visibility: public -/
+@[rust_loop]
+def opt.facts.CallInfo.new_loop3
+  (nf : Std.Usize) (cs : alloc.vec.Vec opt.facts.FunctionCalls) (i : Std.Usize)
+  (roots : opt.util.BitSet) :
+  Result opt.util.BitSet
+  := do
+  loop
+    (fun (i1, roots1) => opt.facts.CallInfo.new_loop3.body nf cs i1 roots1)
+    (i, roots)
+
+/-- [beamc_core::opt::facts::{beamc_core::opt::facts::CallInfo}::new]:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1111:4-1167:5
+    Visibility: public -/
+def opt.facts.CallInfo.new
+  (p : ssa.SsaProgram) (calls : alloc.vec.Vec opt.facts.FunctionCalls) :
+  Result opt.facts.CallInfo
+  := do
+  let nf := alloc.vec.Vec.len p.functions
+  let cs := alloc.vec.Vec.with_capacity opt.facts.FunctionCalls nf
+  let cs1 ←
+    opt.facts.CallInfo.new_loop0 p.atom_table p.functions p.exports p.literals
+      p.on_load p.records nf cs calls 0#usize
+  let roots ← opt.util.BitSet.new nf
+  let roots1 ← opt.facts.CallInfo.new_loop1 p.exports nf roots 0#usize
+  let roots2 ← opt.facts.CallInfo.new_loop2 p.on_load nf roots1 0#usize
+  let roots3 ← opt.facts.CallInfo.new_loop3 nf cs1 0#usize roots2
+  let s := alloc.vec.Vec.deref cs1
+  let callers ← opt.facts.Callers.from_calls nf s
+  ok { calls := cs1, callers, roots := roots3 }
+
+/-- [beamc_core::opt::facts::check]: loop body 0:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1029:4-1032:5
+    Visibility: public -/
+@[rust_loop_body]
+def opt.facts.check_loop0.body
+  (v : alloc.vec.Vec String) (v1 : alloc.vec.Vec ssa.SsaFunction)
+  (v2 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId))
+  (v3 : alloc.vec.Vec ssa.LitNode) (v4 : alloc.vec.Vec ssa.FuncId)
+  (v5 : alloc.vec.Vec ssa.SsaRecordDef) (nf : Std.Usize)
+  (calls : alloc.vec.Vec opt.facts.FunctionCalls) (i : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec opt.facts.FunctionCalls) × Std.Usize)
+    (alloc.vec.Vec opt.facts.FunctionCalls))
+  := do
+  if i < nf
+  then
+    let fc ←
+      opt.facts.function_calls
+        {
+          atom_table := v,
+          functions := v1,
+          exports := v2,
+          literals := v3,
+          on_load := v4,
+          records := v5
+        } i
+    let calls1 ← alloc.vec.Vec.push calls fc
+    let i1 ← i + 1#usize
+    ok (cont (calls1, i1))
+  else ok (done calls)
+
+/-- [beamc_core::opt::facts::check]: loop 0:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1029:4-1032:5
+    Visibility: public -/
+@[rust_loop]
+def opt.facts.check_loop0
+  (v : alloc.vec.Vec String) (v1 : alloc.vec.Vec ssa.SsaFunction)
+  (v2 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId))
+  (v3 : alloc.vec.Vec ssa.LitNode) (v4 : alloc.vec.Vec ssa.FuncId)
+  (v5 : alloc.vec.Vec ssa.SsaRecordDef) (nf : Std.Usize)
+  (calls : alloc.vec.Vec opt.facts.FunctionCalls) (i : Std.Usize) :
+  Result (alloc.vec.Vec opt.facts.FunctionCalls)
+  := do
+  loop
+    (fun (calls1, i1) => opt.facts.check_loop0.body v v1 v2 v3 v4 v5 nf calls1
+      i1)
+    (calls, i)
+
+/-- [beamc_core::opt::facts::check]: loop body 1:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1037:4-1040:5
+    Visibility: public -/
+@[rust_loop_body]
+def opt.facts.check_loop1.body
+  (v : alloc.vec.Vec String) (v1 : alloc.vec.Vec ssa.SsaFunction)
+  (v2 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId))
+  (v3 : alloc.vec.Vec ssa.LitNode) (v4 : alloc.vec.Vec ssa.FuncId)
+  (v5 : alloc.vec.Vec ssa.SsaRecordDef) (nf : Std.Usize) (i : Std.Usize)
+  (defs_all : alloc.vec.Vec (alloc.vec.Vec opt.cfg.DefSite)) :
+  Result (ControlFlow (Std.Usize × (alloc.vec.Vec (alloc.vec.Vec
+    opt.cfg.DefSite))) (alloc.vec.Vec (alloc.vec.Vec opt.cfg.DefSite)))
+  := do
+  if i < nf
+  then
+    let v6 ←
+      opt.facts.check_defs
+        {
+          atom_table := v,
+          functions := v1,
+          exports := v2,
+          literals := v3,
+          on_load := v4,
+          records := v5
+        } i
+    let defs_all1 ← alloc.vec.Vec.push defs_all v6
+    let i1 ← i + 1#usize
+    ok (cont (i1, defs_all1))
+  else ok (done defs_all)
+
+/-- [beamc_core::opt::facts::check]: loop 1:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1037:4-1040:5
+    Visibility: public -/
+@[rust_loop]
+def opt.facts.check_loop1
+  (v : alloc.vec.Vec String) (v1 : alloc.vec.Vec ssa.SsaFunction)
+  (v2 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId))
+  (v3 : alloc.vec.Vec ssa.LitNode) (v4 : alloc.vec.Vec ssa.FuncId)
+  (v5 : alloc.vec.Vec ssa.SsaRecordDef) (nf : Std.Usize) (i : Std.Usize)
+  (defs_all : alloc.vec.Vec (alloc.vec.Vec opt.cfg.DefSite)) :
+  Result (alloc.vec.Vec (alloc.vec.Vec opt.cfg.DefSite))
+  := do
+  loop
+    (fun (i1, defs_all1) => opt.facts.check_loop1.body v v1 v2 v3 v4 v5 nf i1
+      defs_all1)
+    (i, defs_all)
+
+/-- [beamc_core::opt::facts::check]: loop body 2:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1043:4-1048:5
+    Visibility: public -/
+@[rust_loop_body]
+def opt.facts.check_loop2.body
+  (v : alloc.vec.Vec String) (v1 : alloc.vec.Vec ssa.SsaFunction)
+  (v2 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId))
+  (v3 : alloc.vec.Vec ssa.LitNode) (v4 : alloc.vec.Vec ssa.FuncId)
+  (v5 : alloc.vec.Vec ssa.SsaRecordDef) (nf : Std.Usize)
+  (defs_all : alloc.vec.Vec (alloc.vec.Vec opt.cfg.DefSite)) (i : Std.Usize)
+  (facts : opt.facts.Facts) :
+  Result (ControlFlow (Std.Usize × opt.facts.Facts) opt.facts.Facts)
+  := do
+  if i < nf
+  then
+    let v6 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (alloc.vec.Vec
+        opt.cfg.DefSite)) defs_all i
+    let s := alloc.vec.Vec.deref v6
+    let o ←
+      opt.facts.check_exec
+        {
+          atom_table := v,
+          functions := v1,
+          exports := v2,
+          literals := v3,
+          on_load := v4,
+          records := v5
+        } i s facts
+    let facts1 ←
+      match o with
+      | none => ok facts
+      | some e =>
+        do
+        let (_, index_mut_back) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+            opt.util.BitSet) facts.exec i
+        let v7 := index_mut_back e
+        ok { facts with exec := v7 }
+    let i1 ← i + 1#usize
+    ok (cont (i1, facts1))
+  else ok (done facts)
+
+/-- [beamc_core::opt::facts::check]: loop 2:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1043:4-1048:5
+    Visibility: public -/
+@[rust_loop]
+def opt.facts.check_loop2
+  (v : alloc.vec.Vec String) (v1 : alloc.vec.Vec ssa.SsaFunction)
+  (v2 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId))
+  (v3 : alloc.vec.Vec ssa.LitNode) (v4 : alloc.vec.Vec ssa.FuncId)
+  (v5 : alloc.vec.Vec ssa.SsaRecordDef) (nf : Std.Usize) (i : Std.Usize)
+  (facts : opt.facts.Facts)
+  (defs_all : alloc.vec.Vec (alloc.vec.Vec opt.cfg.DefSite)) :
+  Result opt.facts.Facts
+  := do
+  loop
+    (fun (i1, facts1) => opt.facts.check_loop2.body v v1 v2 v3 v4 v5 nf
+      defs_all i1 facts1)
+    (i, facts)
+
+/-- [beamc_core::opt::facts::check]:
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1025:0-1051:1
+    Visibility: public -/
+def opt.facts.check
+  (p : ssa.SsaProgram) (w : Slice witness.FuncFactsWitness) :
+  Result opt.facts.Facts
+  := do
+  let nf := alloc.vec.Vec.len p.functions
+  let calls := alloc.vec.Vec.with_capacity opt.facts.FunctionCalls nf
+  let calls1 ←
+    opt.facts.check_loop0 p.atom_table p.functions p.exports p.literals
+      p.on_load p.records nf calls 0#usize
+  let info ← opt.facts.CallInfo.new p calls1
+  let facts ← opt.facts.check_install_with p w info
+  let defs_all :=
+    alloc.vec.Vec.with_capacity (alloc.vec.Vec opt.cfg.DefSite) nf
+  let defs_all1 ←
+    opt.facts.check_loop1 p.atom_table p.functions p.exports p.literals
+      p.on_load p.records nf 0#usize defs_all
+  let facts1 ←
+    opt.facts.check_loop2 p.atom_table p.functions p.exports p.literals
+      p.on_load p.records nf 0#usize facts defs_all1
+  let run ← opt.facts.CheckRun.new p facts1 defs_all1 info
+  opt.facts.CheckRun.finish run p
+
+/-- [beamc_core::opt::wf::push_u32]:
+    Source: 'crates/beamc-core/src/opt/wf.rs', lines 23:0-25:1
+    Visibility: public -/
+def opt.wf.push_u32 (s : String) (v : Std.U32) : Result String := do
+  let i ← lift (UScalar.cast .U64 v)
+  beam.reader.push_u64 s i
+
+/-- [beamc_core::opt::wf::err]:
+    Source: 'crates/beamc-core/src/opt/wf.rs', lines 15:0-21:1 -/
+def opt.wf.err (msg : Str) (f : Std.U32) : Result CompileError := do
+  let s ← alloc.string.String.Insts.CoreConvertFromShared0Str.from msg
+  let s1 ← alloc.string.String.push_str s (toStr " (func ")
+  let s2 ← opt.wf.push_u32 s1 f
+  let s3 ← alloc.string.String.push s2 ')'
+  CompileError.new (toStr "opt_wf") s3
+
+/-- [beamc_core::opt::wf::all_dominated]: loop body 0:
+    Source: 'crates/beamc-core/src/opt/wf.rs', lines 590:4-596:5 -/
+@[rust_loop_body]
+def opt.wf.all_dominated_loop.body
+  (f : ssa.SsaFunction) (defs : Slice opt.cfg.DefSite) (sg : opt.cfg.SegCfg)
+  (uses : Slice ssa.ValId) (ub : Std.U32) (ui : Std.U32) (ok1 : Bool)
+  (k : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i := Slice.len uses
+  if k < i
+  then
+    let vi ← Slice.index_usize uses k
+    let i1 ← lift (UScalar.cast .Usize vi)
+    let i2 := Slice.len defs
+    let ok2 ←
+      if i1 >= i2
+      then ok false
+      else
+        do
+        let ds ← Slice.index_usize defs i1
+        let b ← opt.cfg.SegCfg.available sg f ds ub ui
+        if b
+        then ok ok1
+        else ok false
+    let k1 ← k + 1#usize
+    ok (cont (ok2, k1))
+  else ok (done ok1)
+
+/-- [beamc_core::opt::wf::all_dominated]: loop 0:
+    Source: 'crates/beamc-core/src/opt/wf.rs', lines 590:4-596:5 -/
+@[rust_loop]
+def opt.wf.all_dominated_loop
+  (f : ssa.SsaFunction) (defs : Slice opt.cfg.DefSite) (sg : opt.cfg.SegCfg)
+  (uses : Slice ssa.ValId) (ub : Std.U32) (ui : Std.U32) (ok1 : Bool)
+  (k : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (ok2, k1) => opt.wf.all_dominated_loop.body f defs sg uses ub ui ok2
+      k1)
+    (ok1, k)
+
+/-- [beamc_core::opt::wf::all_dominated]:
+    Source: 'crates/beamc-core/src/opt/wf.rs', lines 580:0-598:1 -/
+@[reducible]
+def opt.wf.all_dominated
+  (f : ssa.SsaFunction) (defs : Slice opt.cfg.DefSite) (sg : opt.cfg.SegCfg)
+  (uses : Slice ssa.ValId) (ub : Std.U32) (ui : Std.U32) :
+  Result Bool
+  := do
+  opt.wf.all_dominated_loop f defs sg uses ub ui true 0#usize
+
+/-- [beamc_core::opt::wf::block_dominance]: loop body 0:
+    Source: 'crates/beamc-core/src/opt/wf.rs', lines 563:4-568:5 -/
+@[rust_loop_body]
+def opt.wf.block_dominance_loop.body
+  (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
+  (cc : ssa.CallConv) (v : alloc.vec.Vec ssa.ValType)
+  (v1 : alloc.vec.Vec ssa.ValType) (v2 : alloc.vec.Vec ssa.SsaBlock)
+  (v3 : alloc.vec.Vec ssa.ValType) (defs : Slice opt.cfg.DefSite)
+  (sg : opt.cfg.SegCfg) (index : Std.Usize) (block : ssa.SsaBlock)
+  (uses : alloc.vec.Vec ssa.ValId) (i3 : Std.Usize) (valid : Bool) :
+  Result (ControlFlow ((alloc.vec.Vec ssa.ValId) × Std.Usize × Bool)
+    ((alloc.vec.Vec ssa.ValId) × (alloc.vec.Vec ssa.SsaInstr) × ssa.SsaTerm
+    × Bool))
+  := do
+  let i4 := alloc.vec.Vec.len block.instrs
+  if i3 < i4
+  then
+    if valid
+    then
+      let uses1 ← alloc.vec.Vec.clear alloc.alloc.Global uses
+      let si ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          ssa.SsaInstr) block.instrs i3
+      let uses2 ← opt.ir.instr_uses si uses1
+      let s := alloc.vec.Vec.deref uses2
+      let i5 ← lift (UScalar.cast .U32 index)
+      let i6 ← lift (UScalar.cast .U32 i3)
+      let valid1 ←
+        opt.wf.all_dominated
+          {
+            id := fi,
+            mod_atom := i,
+            fun_atom := i1,
+            arity := i2,
+            conv := cc,
+            param_types := v,
+            ret_types := v1,
+            blocks := v2,
+            val_types := v3
+          } defs sg s i5 i6
+      let i7 ← i3 + 1#usize
+      ok (cont (uses2, i7, valid1))
+    else ok (done (uses, block.instrs, block.term, valid))
+  else ok (done (uses, block.instrs, block.term, valid))
+
+/-- [beamc_core::opt::wf::block_dominance]: loop 0:
+    Source: 'crates/beamc-core/src/opt/wf.rs', lines 563:4-568:5 -/
+@[rust_loop]
+def opt.wf.block_dominance_loop
+  (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
+  (cc : ssa.CallConv) (v : alloc.vec.Vec ssa.ValType)
+  (v1 : alloc.vec.Vec ssa.ValType) (v2 : alloc.vec.Vec ssa.SsaBlock)
+  (v3 : alloc.vec.Vec ssa.ValType) (defs : Slice opt.cfg.DefSite)
+  (sg : opt.cfg.SegCfg) (uses : alloc.vec.Vec ssa.ValId) (index : Std.Usize)
+  (block : ssa.SsaBlock) (i3 : Std.Usize) (valid : Bool) :
+  Result ((alloc.vec.Vec ssa.ValId) × (alloc.vec.Vec ssa.SsaInstr) ×
+    ssa.SsaTerm × Bool)
+  := do
+  loop
+    (fun (uses1, i4, valid1) => opt.wf.block_dominance_loop.body fi i i1 i2 cc
+      v v1 v2 v3 defs sg index block uses1 i4 valid1)
+    (uses, i3, valid)
+
+/-- [beamc_core::opt::wf::block_dominance]:
+    Source: 'crates/beamc-core/src/opt/wf.rs', lines 550:0-578:1 -/
+def opt.wf.block_dominance
+  (f : ssa.SsaFunction) (defs : Slice opt.cfg.DefSite) (sg : opt.cfg.SegCfg)
+  (uses : alloc.vec.Vec ssa.ValId) (index : Std.Usize) :
+  Result (opt.wf.DominanceIssue × (alloc.vec.Vec ssa.ValId))
+  := do
+  let b ← opt.cfg.SegCfg.block_reachable sg index
+  if b
+  then
+    let block ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
+        f.blocks index
+    let (uses1, v, st, valid) ←
+      opt.wf.block_dominance_loop f.id f.mod_atom f.fun_atom f.arity
+        f.conv f.param_types f.ret_types f.blocks f.val_types defs sg uses
+        index block 0#usize true
+    let uses2 ← alloc.vec.Vec.clear alloc.alloc.Global uses1
+    let uses3 ← opt.ir.term_uses st uses2
+    if valid
+    then
+      let s := alloc.vec.Vec.deref uses3
+      let i ← lift (UScalar.cast .U32 index)
+      let i1 := alloc.vec.Vec.len v
+      let i2 ← lift (UScalar.cast .U32 i1)
+      let b1 ← opt.wf.all_dominated f defs sg s i i2
+      if b1
+      then ok (opt.wf.DominanceIssue.None, uses3)
+      else ok (opt.wf.DominanceIssue.Terminator, uses3)
+    else ok (opt.wf.DominanceIssue.Instruction, uses3)
+  else ok (opt.wf.DominanceIssue.None, uses)
+
+/-- [beamc_core::opt::wf::{impl core::cmp::PartialEq<beamc_core::opt::wf::DominanceIssue> for beamc_core::opt::wf::DominanceIssue}::eq]:
+    Source: 'crates/beamc-core/src/opt/wf.rs', lines 543:22-543:31
+    Visibility: public -/
+def opt.wf.DominanceIssue.Insts.CoreCmpPartialEqDominanceIssue.eq
+  (self : opt.wf.DominanceIssue) (other : opt.wf.DominanceIssue) :
+  Result Bool
+  := do
+  let self1 := read_discriminant self
+  let other1 := read_discriminant other
+  ok (self1 = other1)
+
+/-- [beamc_core::opt::wf::{beamc_core::opt::wf::Ctx<'a>}::int_like]:
+    Source: 'crates/beamc-core/src/opt/wf.rs', lines 212:4-214:5 -/
+def opt.wf.Ctx.int_like
+  (self : opt.wf.Ctx) (t : ssa.ValType) : Result Bool := do
+  let b ← ssa.ValType.Insts.CoreCmpPartialEqValType.eq t ssa.ValType.Term
+  if b
+  then ok true
+  else ssa.ValType.Insts.CoreCmpPartialEqValType.eq t ssa.ValType.I64
+
+/-- [beamc_core::opt::wf::all_call_args_match]: loop body 0:
+    Source: 'crates/beamc-core/src/opt/wf.rs', lines 485:4-493:5 -/
+@[rust_loop_body]
+def opt.wf.all_call_args_match_loop.body
+  (actual : Slice ssa.ValType) (args : Slice ssa.ValId)
+  (expected : Slice ssa.ValType) (k : Std.Usize) (valid : Bool)
+  («matches» : Bool) :
+  Result (ControlFlow (Std.Usize × Bool × Bool) (Bool × Bool))
+  := do
+  let i := Slice.len args
+  if k < i
+  then
+    if valid
+    then
+      let vi ← Slice.index_usize args k
+      let arg ← lift (UScalar.cast .Usize vi)
+      let i1 := Slice.len actual
+      let (valid1, matches1) ←
+        if arg >= i1
+        then ok (false, «matches»)
+        else
+          do
+          let vt ← Slice.index_usize actual arg
+          let vt1 ← Slice.index_usize expected k
+          let b ←
+            core.cmp.PartialEq.ne.trait_default
+              ssa.ValType.Insts.CoreCmpPartialEqValType vt vt1
+          let b1 ← if b
+                     then ok false
+                     else ok «matches»
+          ok (valid, b1)
+      let k1 ← k + 1#usize
+      ok (cont (k1, valid1, matches1))
+    else ok (done (valid, «matches»))
+  else ok (done (valid, «matches»))
+
+/-- [beamc_core::opt::wf::all_call_args_match]: loop 0:
+    Source: 'crates/beamc-core/src/opt/wf.rs', lines 485:4-493:5 -/
+@[rust_loop]
+def opt.wf.all_call_args_match_loop
+  (actual : Slice ssa.ValType) (args : Slice ssa.ValId)
+  (expected : Slice ssa.ValType) (k : Std.Usize) (valid : Bool)
+  («matches» : Bool) :
+  Result (Bool × Bool)
+  := do
+  loop
+    (fun (k1, valid1, matches1) => opt.wf.all_call_args_match_loop.body actual
+      args expected k1 valid1 matches1)
+    (k, valid, «matches»)
+
+/-- [beamc_core::opt::wf::all_call_args_match]:
+    Source: 'crates/beamc-core/src/opt/wf.rs', lines 476:0-499:1 -/
+def opt.wf.all_call_args_match
+  (actual : Slice ssa.ValType) (args : Slice ssa.ValId)
+  (expected : Slice ssa.ValType) (fid : Std.U32) :
+  Result (core.result.Result Bool CompileError)
+  := do
+  let (valid, «matches») ←
+    opt.wf.all_call_args_match_loop actual args expected 0#usize true true
+  if valid
+  then ok (core.result.Result.Ok «matches»)
+  else
+    let ce ← opt.wf.err (toStr "value id out of range") fid
+    ok (core.result.Result.Err ce)
+
+/-- [beamc_core::opt::wf::{beamc_core::opt::wf::Ctx<'a>}::callee]:
+    Source: 'crates/beamc-core/src/opt/wf.rs', lines 197:4-210:5 -/
+def opt.wf.Ctx.callee
+  (self : opt.wf.Ctx) (c : ssa.FuncId) (args : Slice ssa.ValId) :
+  Result (core.result.Result Unit CompileError)
+  := do
+  let i ← lift (UScalar.cast .Usize c)
+  let i1 := alloc.vec.Vec.len self.p.functions
+  if i >= i1
+  then
+    let ce ← opt.wf.err (toStr "callee out of range") self.fid
+    ok (core.result.Result.Err ce)
+  else
+    let i2 ← lift (UScalar.cast .Usize c)
+    let g ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        ssa.SsaFunction) self.p.functions i2
+    let i3 := alloc.vec.Vec.len g.param_types
+    let i4 := Slice.len args
+    if i3 != i4
+    then
+      let ce ← opt.wf.err (toStr "call argument count mismatch") self.fid
+      ok (core.result.Result.Err ce)
+    else
+      let s := alloc.vec.Vec.deref self.f.val_types
+      let s1 := alloc.vec.Vec.deref g.param_types
+      let r ← opt.wf.all_call_args_match s args s1 self.fid
+      let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+      match cf with
+      | core.ops.control_flow.ControlFlow.Continue val =>
+        if val
+        then ok (core.result.Result.Ok ())
+        else
+          let ce ← opt.wf.err (toStr "call argument type mismatch") self.fid
+          ok (core.result.Result.Err ce)
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          Unit (core.convert.FromSame CompileError) residual
+
+/-- [beamc_core::opt::wf::{beamc_core::opt::wf::Ctx<'a>}::side_target]:
+    Source: 'crates/beamc-core/src/opt/wf.rs', lines 151:4-163:5 -/
+def opt.wf.Ctx.side_target
+  (self : opt.wf.Ctx) (b : ssa.BlockId) :
+  Result (core.result.Result Unit CompileError)
+  := do
+  let i ← lift (UScalar.cast .Usize b)
+  let i1 := alloc.vec.Vec.len self.f.blocks
+  if i >= i1
+  then
+    let ce ← opt.wf.err (toStr "side-exit target out of range") self.fid
+    ok (core.result.Result.Err ce)
+  else
+    let sb ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
+        self.f.blocks i
+    let b1 ← alloc.vec.Vec.is_empty sb.params
+    if b1
+    then ok (core.result.Result.Ok ())
+    else
+      let ce ←
+        opt.wf.err (toStr "side-exit target must not take block parameters")
+          self.fid
+      ok (core.result.Result.Err ce)
+
+/-- [beamc_core::opt::wf::{beamc_core::opt::wf::Ctx<'a>}::want_all]: loop body 0:
+    Source: 'crates/beamc-core/src/opt/wf.rs', lines 137:8-143:9 -/
+@[rust_loop_body]
+def opt.wf.Ctx.want_all_loop.body
+  (vs : Slice ssa.ValId) (t : ssa.ValType) (types : alloc.vec.Vec ssa.ValType)
+  (k : Std.Usize) (ok1 : Bool) :
+  Result (ControlFlow (Std.Usize × Bool) Bool)
+  := do
+  let i := Slice.len vs
+  if k < i
+  then
+    let vi ← Slice.index_usize vs k
+    let value ← lift (UScalar.cast .Usize vi)
+    let i1 := alloc.vec.Vec.len types
+    let ok2 ←
+      if value >= i1
+      then ok false
+      else
+        do
+        let vt ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            ssa.ValType) types value
+        let b ←
+          core.cmp.PartialEq.ne.trait_default
+            ssa.ValType.Insts.CoreCmpPartialEqValType vt t
+        if b
+        then ok false
+        else ok ok1
+    let k1 ← k + 1#usize
+    ok (cont (k1, ok2))
+  else ok (done ok1)
+
+/-- [beamc_core::opt::wf::{beamc_core::opt::wf::Ctx<'a>}::want_all]: loop 0:
+    Source: 'crates/beamc-core/src/opt/wf.rs', lines 137:8-143:9 -/
+@[rust_loop]
+def opt.wf.Ctx.want_all_loop
+  (vs : Slice ssa.ValId) (t : ssa.ValType) (types : alloc.vec.Vec ssa.ValType)
+  (k : Std.Usize) (ok1 : Bool) :
+  Result Bool
+  := do
+  loop
+    (fun (k1, ok2) => opt.wf.Ctx.want_all_loop.body vs t types k1 ok2)
+    (k, ok1)
+
+/-- [beamc_core::opt::wf::{beamc_core::opt::wf::Ctx<'a>}::want_all]:
+    Source: 'crates/beamc-core/src/opt/wf.rs', lines 133:4-149:5 -/
+def opt.wf.Ctx.want_all
+  (self : opt.wf.Ctx) (vs : Slice ssa.ValId) (t : ssa.ValType) :
+  Result (core.result.Result Unit CompileError)
+  := do
+  let ok1 ← opt.wf.Ctx.want_all_loop vs t self.f.val_types 0#usize true
+  if ok1
+  then ok (core.result.Result.Ok ())
+  else
+    let ce ← opt.wf.err (toStr "operand list type mismatch") self.fid
+    ok (core.result.Result.Err ce)
+
+/-- [beamc_core::opt::wf::{beamc_core::opt::wf::Ctx<'a>}::want_value_ids]: loop body 0:
+    Source: 'crates/beamc-core/src/opt/wf.rs', lines 122:8-125:9 -/
+@[rust_loop_body]
+def opt.wf.Ctx.want_value_ids_loop.body
+  (sf : ssa.SsaFunction) (values : Slice ssa.ValId) (k : Std.Usize)
+  (valid : Bool) :
+  Result (ControlFlow (Std.Usize × Bool) Bool)
+  := do
+  let i := Slice.len values
+  if k < i
+  then
+    if valid
+    then
+      let vi ← Slice.index_usize values k
+      let i1 ← lift (UScalar.cast .Usize vi)
+      let i2 := alloc.vec.Vec.len sf.val_types
+      let k1 ← k + 1#usize
+      ok (cont (k1, i1 < i2))
+    else ok (done valid)
+  else ok (done valid)
+
+/-- [beamc_core::opt::wf::{beamc_core::opt::wf::Ctx<'a>}::want_value_ids]: loop 0:
+    Source: 'crates/beamc-core/src/opt/wf.rs', lines 122:8-125:9 -/
+@[rust_loop]
+def opt.wf.Ctx.want_value_ids_loop
+  (sf : ssa.SsaFunction) (values : Slice ssa.ValId) (k : Std.Usize)
+  (valid : Bool) :
+  Result Bool
+  := do
+  loop
+    (fun (k1, valid1) => opt.wf.Ctx.want_value_ids_loop.body sf values k1
+      valid1)
+    (k, valid)
+
+/-- [beamc_core::opt::wf::{beamc_core::opt::wf::Ctx<'a>}::want_value_ids]:
+    Source: 'crates/beamc-core/src/opt/wf.rs', lines 119:4-131:5 -/
+def opt.wf.Ctx.want_value_ids
+  (self : opt.wf.Ctx) (values : Slice ssa.ValId) :
+  Result (core.result.Result Unit CompileError)
+  := do
+  let valid ← opt.wf.Ctx.want_value_ids_loop self.f values 0#usize true
+  if valid
+  then ok (core.result.Result.Ok ())
+  else
+    let ce ← opt.wf.err (toStr "value id out of range") self.fid
+    ok (core.result.Result.Err ce)
+
+/-- [beamc_core::opt::wf::{beamc_core::opt::wf::Ctx<'a>}::ty]:
+    Source: 'crates/beamc-core/src/opt/wf.rs', lines 75:4-81:5 -/
+def opt.wf.Ctx.ty
+  (self : opt.wf.Ctx) (v : ssa.ValId) :
+  Result (core.result.Result ssa.ValType CompileError)
+  := do
+  let i ← lift (UScalar.cast .Usize v)
+  let i1 := alloc.vec.Vec.len self.f.val_types
+  if i < i1
+  then
+    let i2 ← lift (UScalar.cast .Usize v)
+    let vt ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.ValType)
+        self.f.val_types i2
+    ok (core.result.Result.Ok vt)
+  else
+    let ce ← opt.wf.err (toStr "value id out of range") self.fid
+    ok (core.result.Result.Err ce)
+
+/-- [beamc_core::opt::wf::{beamc_core::opt::wf::Ctx<'a>}::want_type]:
+    Source: 'crates/beamc-core/src/opt/wf.rs', lines 87:4-93:5 -/
+def opt.wf.Ctx.want_type
+  (self : opt.wf.Ctx) (v : ssa.ValId) (t : ssa.ValType) (message : Str) :
+  Result (core.result.Result Unit CompileError)
+  := do
+  let r ← opt.wf.Ctx.ty self v
+  let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue val =>
+    let b ← ssa.ValType.Insts.CoreCmpPartialEqValType.eq val t
+    if b
+    then ok (core.result.Result.Ok ())
+    else let ce ← opt.wf.err message self.fid
+         ok (core.result.Result.Err ce)
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+      Unit (core.convert.FromSame CompileError) residual
+
+/-- [beamc_core::opt::wf::{beamc_core::opt::wf::Ctx<'a>}::want_types]: loop body 0:
+    Source: 'crates/beamc-core/src/opt/wf.rs', lines 104:8-111:9 -/
+@[rust_loop_body]
+def opt.wf.Ctx.want_types_loop.body
+  (values : Slice ssa.ValId) (types : Slice ssa.ValType)
+  (actual : alloc.vec.Vec ssa.ValType) (k : Std.Usize) (bad : Bool) :
+  Result (ControlFlow (Std.Usize × Bool) (Std.Usize × Bool))
+  := do
+  let i := Slice.len values
+  if k < i
+  then
+    if bad
+    then ok (done (k, bad))
+    else
+      let vi ← Slice.index_usize values k
+      let value ← lift (UScalar.cast .Usize vi)
+      let i1 := alloc.vec.Vec.len actual
+      if value >= i1
+      then ok (cont (k, true))
+      else
+        let vt ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            ssa.ValType) actual value
+        let vt1 ← Slice.index_usize types k
+        let b ←
+          core.cmp.PartialEq.ne.trait_default
+            ssa.ValType.Insts.CoreCmpPartialEqValType vt vt1
+        if b
+        then ok (cont (k, true))
+        else let k1 ← k + 1#usize
+             ok (cont (k1, bad))
+  else ok (done (k, bad))
+
+/-- [beamc_core::opt::wf::{beamc_core::opt::wf::Ctx<'a>}::want_types]: loop 0:
+    Source: 'crates/beamc-core/src/opt/wf.rs', lines 104:8-111:9 -/
+@[rust_loop]
+def opt.wf.Ctx.want_types_loop
+  (values : Slice ssa.ValId) (types : Slice ssa.ValType)
+  (actual : alloc.vec.Vec ssa.ValType) (k : Std.Usize) (bad : Bool) :
+  Result (Std.Usize × Bool)
+  := do
+  loop
+    (fun (k1, bad1) => opt.wf.Ctx.want_types_loop.body values types actual k1
+      bad1)
+    (k, bad)
+
+/-- [beamc_core::opt::wf::{beamc_core::opt::wf::Ctx<'a>}::want_types]:
+    Source: 'crates/beamc-core/src/opt/wf.rs', lines 95:4-117:5 -/
+def opt.wf.Ctx.want_types
+  (self : opt.wf.Ctx) (values : Slice ssa.ValId) (types : Slice ssa.ValType)
+  (message : Str) :
+  Result (core.result.Result Unit CompileError)
+  := do
+  let (k, bad) ←
+    opt.wf.Ctx.want_types_loop values types self.f.val_types 0#usize false
+  if bad
+  then
+    let vi ← Slice.index_usize values k
+    let vt ← Slice.index_usize types k
+    opt.wf.Ctx.want_type self vi vt message
+  else ok (core.result.Result.Ok ())
+
+/-- [beamc_core::opt::wf::{beamc_core::opt::wf::Ctx<'a>}::want]:
+    Source: 'crates/beamc-core/src/opt/wf.rs', lines 83:4-85:5 -/
+def opt.wf.Ctx.want
+  (self : opt.wf.Ctx) (v : ssa.ValId) (t : ssa.ValType) :
+  Result (core.result.Result Unit CompileError)
+  := do
+  opt.wf.Ctx.want_type self v t (toStr "operand type mismatch")
+
+/-- [beamc_core::opt::wf::{beamc_core::opt::wf::Ctx<'a>}::instr]:
+    Source: 'crates/beamc-core/src/opt/wf.rs', lines 216:4-380:5 -/
+def opt.wf.Ctx.instr
+  (self : opt.wf.Ctx) (i : ssa.SsaInstr) :
+  Result (core.result.Result Unit CompileError)
+  := do
+  let o ← opt.ir.instr_side_exit i
+  match o with
+  | none =>
+    match i with
+    | ssa.SsaInstr.ConstSmall dst val =>
+      let r ← opt.wf.Ctx.ty self dst
+      let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+      match cf with
+      | core.ops.control_flow.ControlFlow.Continue val1 =>
+        let b ← opt.wf.Ctx.int_like self val1
+        if b
+        then
+          let o1 ← abi.encode_small val
+          let b1 := core.option.Option.is_none o1
+          if b1
+          then
+            let ce ← opt.wf.err (toStr "bad ConstSmall") self.fid
+            ok (core.result.Result.Err ce)
+          else ok (core.result.Result.Ok ())
+        else
+          let ce ← opt.wf.err (toStr "bad ConstSmall") self.fid
+          ok (core.result.Result.Err ce)
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          Unit (core.convert.FromSame CompileError) residual
+    | ssa.SsaInstr.ConstAtom dst _ =>
+      let r ← opt.wf.Ctx.want self dst ssa.ValType.Term
+      let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+      match cf with
+      | core.ops.control_flow.ControlFlow.Continue _ =>
+        ok (core.result.Result.Ok ())
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          Unit (core.convert.FromSame CompileError) residual
+    | ssa.SsaInstr.ConstNil dst =>
+      let r ← opt.wf.Ctx.want self dst ssa.ValType.Term
+      let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+      match cf with
+      | core.ops.control_flow.ControlFlow.Continue _ =>
+        ok (core.result.Result.Ok ())
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          Unit (core.convert.FromSame CompileError) residual
+    | ssa.SsaInstr.ConstFloatBits dst _ =>
+      let r ← opt.wf.Ctx.ty self dst
+      let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+      match cf with
+      | core.ops.control_flow.ControlFlow.Continue val =>
+        let b ←
+          core.cmp.PartialEq.ne.trait_default
+            ssa.ValType.Insts.CoreCmpPartialEqValType val ssa.ValType.F64
+        if b
+        then
+          let b1 ←
+            core.cmp.PartialEq.ne.trait_default
+              ssa.ValType.Insts.CoreCmpPartialEqValType val ssa.ValType.Term
+          if b1
+          then
+            let ce ← opt.wf.err (toStr "bad ConstFloatBits") self.fid
+            ok (core.result.Result.Err ce)
+          else ok (core.result.Result.Ok ())
+        else ok (core.result.Result.Ok ())
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          Unit (core.convert.FromSame CompileError) residual
+    | ssa.SsaInstr.BoxI64 dst src =>
+      let r ← opt.wf.Ctx.want self dst ssa.ValType.Term
+      let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+      match cf with
+      | core.ops.control_flow.ControlFlow.Continue _ =>
+        let r1 ← opt.wf.Ctx.want self src ssa.ValType.I64
+        let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+        match cf1 with
+        | core.ops.control_flow.ControlFlow.Continue _ =>
+          ok (core.result.Result.Ok ())
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            Unit (core.convert.FromSame CompileError) residual
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          Unit (core.convert.FromSame CompileError) residual
+    | ssa.SsaInstr.UnboxI64 dst src _ =>
+      let r ← opt.wf.Ctx.want self dst ssa.ValType.I64
+      let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+      match cf with
+      | core.ops.control_flow.ControlFlow.Continue _ =>
+        let r1 ← opt.wf.Ctx.want self src ssa.ValType.Term
+        let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+        match cf1 with
+        | core.ops.control_flow.ControlFlow.Continue _ =>
+          ok (core.result.Result.Ok ())
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            Unit (core.convert.FromSame CompileError) residual
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          Unit (core.convert.FromSame CompileError) residual
+    | ssa.SsaInstr.Add dst lhs rhs _ =>
+      let r ← opt.wf.Ctx.ty self dst
+      let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+      match cf with
+      | core.ops.control_flow.ControlFlow.Continue val =>
+        let b ← opt.wf.Ctx.int_like self val
+        if b
+        then
+          let r1 ← opt.wf.Ctx.want self lhs val
+          let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+          match cf1 with
+          | core.ops.control_flow.ControlFlow.Continue _ =>
+            let r2 ← opt.wf.Ctx.want self rhs val
+            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+            match cf2 with
+            | core.ops.control_flow.ControlFlow.Continue _ =>
+              ok (core.result.Result.Ok ())
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame CompileError) residual
+          | core.ops.control_flow.ControlFlow.Break residual =>
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+              Unit (core.convert.FromSame CompileError) residual
+        else
+          let ce ←
+            opt.wf.err (toStr "arithmetic on non-integer type") self.fid
+          ok (core.result.Result.Err ce)
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          Unit (core.convert.FromSame CompileError) residual
+    | ssa.SsaInstr.Sub dst lhs rhs _ =>
+      let r ← opt.wf.Ctx.ty self dst
+      let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+      match cf with
+      | core.ops.control_flow.ControlFlow.Continue val =>
+        let b ← opt.wf.Ctx.int_like self val
+        if b
+        then
+          let r1 ← opt.wf.Ctx.want self lhs val
+          let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+          match cf1 with
+          | core.ops.control_flow.ControlFlow.Continue _ =>
+            let r2 ← opt.wf.Ctx.want self rhs val
+            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+            match cf2 with
+            | core.ops.control_flow.ControlFlow.Continue _ =>
+              ok (core.result.Result.Ok ())
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame CompileError) residual
+          | core.ops.control_flow.ControlFlow.Break residual =>
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+              Unit (core.convert.FromSame CompileError) residual
+        else
+          let ce ←
+            opt.wf.err (toStr "arithmetic on non-integer type") self.fid
+          ok (core.result.Result.Err ce)
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          Unit (core.convert.FromSame CompileError) residual
+    | ssa.SsaInstr.Mul dst lhs rhs _ =>
+      let r ← opt.wf.Ctx.ty self dst
+      let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+      match cf with
+      | core.ops.control_flow.ControlFlow.Continue val =>
+        let b ← opt.wf.Ctx.int_like self val
+        if b
+        then
+          let r1 ← opt.wf.Ctx.want self lhs val
+          let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+          match cf1 with
+          | core.ops.control_flow.ControlFlow.Continue _ =>
+            let r2 ← opt.wf.Ctx.want self rhs val
+            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+            match cf2 with
+            | core.ops.control_flow.ControlFlow.Continue _ =>
+              ok (core.result.Result.Ok ())
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame CompileError) residual
+          | core.ops.control_flow.ControlFlow.Break residual =>
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+              Unit (core.convert.FromSame CompileError) residual
+        else
+          let ce ←
+            opt.wf.err (toStr "arithmetic on non-integer type") self.fid
+          ok (core.result.Result.Err ce)
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          Unit (core.convert.FromSame CompileError) residual
+    | ssa.SsaInstr.IntDiv dst lhs rhs _ =>
+      let r ← opt.wf.Ctx.ty self dst
+      let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+      match cf with
+      | core.ops.control_flow.ControlFlow.Continue val =>
+        let b ← opt.wf.Ctx.int_like self val
+        if b
+        then
+          let r1 ← opt.wf.Ctx.want self lhs val
+          let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+          match cf1 with
+          | core.ops.control_flow.ControlFlow.Continue _ =>
+            let r2 ← opt.wf.Ctx.want self rhs val
+            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+            match cf2 with
+            | core.ops.control_flow.ControlFlow.Continue _ =>
+              ok (core.result.Result.Ok ())
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame CompileError) residual
+          | core.ops.control_flow.ControlFlow.Break residual =>
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+              Unit (core.convert.FromSame CompileError) residual
+        else
+          let ce ←
+            opt.wf.err (toStr "arithmetic on non-integer type") self.fid
+          ok (core.result.Result.Err ce)
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          Unit (core.convert.FromSame CompileError) residual
+    | ssa.SsaInstr.IntRem dst lhs rhs _ =>
+      let r ← opt.wf.Ctx.ty self dst
+      let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+      match cf with
+      | core.ops.control_flow.ControlFlow.Continue val =>
+        let b ← opt.wf.Ctx.int_like self val
+        if b
+        then
+          let r1 ← opt.wf.Ctx.want self lhs val
+          let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+          match cf1 with
+          | core.ops.control_flow.ControlFlow.Continue _ =>
+            let r2 ← opt.wf.Ctx.want self rhs val
+            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+            match cf2 with
+            | core.ops.control_flow.ControlFlow.Continue _ =>
+              ok (core.result.Result.Ok ())
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame CompileError) residual
+          | core.ops.control_flow.ControlFlow.Break residual =>
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+              Unit (core.convert.FromSame CompileError) residual
+        else
+          let ce ←
+            opt.wf.err (toStr "arithmetic on non-integer type") self.fid
+          ok (core.result.Result.Err ce)
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          Unit (core.convert.FromSame CompileError) residual
+    | ssa.SsaInstr.CmpEq dst lhs rhs =>
+      let r ← opt.wf.Ctx.ty self dst
+      let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+      match cf with
+      | core.ops.control_flow.ControlFlow.Continue val =>
+        let b ←
+          core.cmp.PartialEq.ne.trait_default
+            ssa.ValType.Insts.CoreCmpPartialEqValType val ssa.ValType.Bool
+        if b
+        then
+          let b1 ←
+            core.cmp.PartialEq.ne.trait_default
+              ssa.ValType.Insts.CoreCmpPartialEqValType val ssa.ValType.Term
+          if b1
+          then
+            let ce ←
+              opt.wf.err (toStr "comparison result must be Bool or Term")
+                self.fid
+            ok (core.result.Result.Err ce)
+          else
+            let r1 ← opt.wf.Ctx.ty self lhs
+            let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+            match cf1 with
+            | core.ops.control_flow.ControlFlow.Continue val1 =>
+              let b2 ←
+                ssa.ValType.Insts.CoreCmpPartialEqValType.eq val1
+                  ssa.ValType.RawHeapPtr
+              if b2
+              then
+                let ce ←
+                  opt.wf.err (toStr "comparison of raw pointer") self.fid
+                ok (core.result.Result.Err ce)
+              else
+                let r2 ← opt.wf.Ctx.want self rhs val1
+                let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+                match cf2 with
+                | core.ops.control_flow.ControlFlow.Continue _ =>
+                  ok (core.result.Result.Ok ())
+                | core.ops.control_flow.ControlFlow.Break residual =>
+                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                    Unit (core.convert.FromSame CompileError) residual
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame CompileError) residual
+        else
+          let r1 ← opt.wf.Ctx.ty self lhs
+          let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+          match cf1 with
+          | core.ops.control_flow.ControlFlow.Continue val1 =>
+            let b1 ←
+              ssa.ValType.Insts.CoreCmpPartialEqValType.eq val1
+                ssa.ValType.RawHeapPtr
+            if b1
+            then
+              let ce ←
+                opt.wf.err (toStr "comparison of raw pointer") self.fid
+              ok (core.result.Result.Err ce)
+            else
+              let r2 ← opt.wf.Ctx.want self rhs val1
+              let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+              match cf2 with
+              | core.ops.control_flow.ControlFlow.Continue _ =>
+                ok (core.result.Result.Ok ())
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame CompileError) residual
+          | core.ops.control_flow.ControlFlow.Break residual =>
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+              Unit (core.convert.FromSame CompileError) residual
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          Unit (core.convert.FromSame CompileError) residual
+    | ssa.SsaInstr.CmpLt dst lhs rhs =>
+      let r ← opt.wf.Ctx.ty self dst
+      let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+      match cf with
+      | core.ops.control_flow.ControlFlow.Continue val =>
+        let b ←
+          core.cmp.PartialEq.ne.trait_default
+            ssa.ValType.Insts.CoreCmpPartialEqValType val ssa.ValType.Bool
+        if b
+        then
+          let b1 ←
+            core.cmp.PartialEq.ne.trait_default
+              ssa.ValType.Insts.CoreCmpPartialEqValType val ssa.ValType.Term
+          if b1
+          then
+            let ce ←
+              opt.wf.err (toStr "comparison result must be Bool or Term")
+                self.fid
+            ok (core.result.Result.Err ce)
+          else
+            let r1 ← opt.wf.Ctx.ty self lhs
+            let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+            match cf1 with
+            | core.ops.control_flow.ControlFlow.Continue val1 =>
+              let b2 ←
+                ssa.ValType.Insts.CoreCmpPartialEqValType.eq val1
+                  ssa.ValType.RawHeapPtr
+              if b2
+              then
+                let ce ←
+                  opt.wf.err (toStr "comparison of raw pointer") self.fid
+                ok (core.result.Result.Err ce)
+              else
+                let r2 ← opt.wf.Ctx.want self rhs val1
+                let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+                match cf2 with
+                | core.ops.control_flow.ControlFlow.Continue _ =>
+                  ok (core.result.Result.Ok ())
+                | core.ops.control_flow.ControlFlow.Break residual =>
+                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                    Unit (core.convert.FromSame CompileError) residual
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame CompileError) residual
+        else
+          let r1 ← opt.wf.Ctx.ty self lhs
+          let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+          match cf1 with
+          | core.ops.control_flow.ControlFlow.Continue val1 =>
+            let b1 ←
+              ssa.ValType.Insts.CoreCmpPartialEqValType.eq val1
+                ssa.ValType.RawHeapPtr
+            if b1
+            then
+              let ce ←
+                opt.wf.err (toStr "comparison of raw pointer") self.fid
+              ok (core.result.Result.Err ce)
+            else
+              let r2 ← opt.wf.Ctx.want self rhs val1
+              let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+              match cf2 with
+              | core.ops.control_flow.ControlFlow.Continue _ =>
+                ok (core.result.Result.Ok ())
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame CompileError) residual
+          | core.ops.control_flow.ControlFlow.Break residual =>
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+              Unit (core.convert.FromSame CompileError) residual
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          Unit (core.convert.FromSame CompileError) residual
+    | ssa.SsaInstr.MakeTuple dst elems _ =>
+      let r ← opt.wf.Ctx.want self dst ssa.ValType.Term
+      let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+      match cf with
+      | core.ops.control_flow.ControlFlow.Continue _ =>
+        let s := alloc.vec.Vec.deref elems
+        let r1 ← opt.wf.Ctx.want_all self s ssa.ValType.Term
+        let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+        match cf1 with
+        | core.ops.control_flow.ControlFlow.Continue _ =>
+          ok (core.result.Result.Ok ())
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            Unit (core.convert.FromSame CompileError) residual
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          Unit (core.convert.FromSame CompileError) residual
+    | ssa.SsaInstr.TupleGet dst tuple _ =>
+      let r ← opt.wf.Ctx.want self dst ssa.ValType.Term
+      let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+      match cf with
+      | core.ops.control_flow.ControlFlow.Continue _ =>
+        let r1 ← opt.wf.Ctx.want self tuple ssa.ValType.Term
+        let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+        match cf1 with
+        | core.ops.control_flow.ControlFlow.Continue _ =>
+          ok (core.result.Result.Ok ())
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            Unit (core.convert.FromSame CompileError) residual
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          Unit (core.convert.FromSame CompileError) residual
+    | ssa.SsaInstr.MakeCons dst head tail =>
+      let r ← opt.wf.Ctx.want self dst ssa.ValType.Term
+      let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+      match cf with
+      | core.ops.control_flow.ControlFlow.Continue _ =>
+        let r1 ← opt.wf.Ctx.want self head ssa.ValType.Term
+        let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+        match cf1 with
+        | core.ops.control_flow.ControlFlow.Continue _ =>
+          let r2 ← opt.wf.Ctx.want self tail ssa.ValType.Term
+          let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+          match cf2 with
+          | core.ops.control_flow.ControlFlow.Continue _ =>
+            ok (core.result.Result.Ok ())
+          | core.ops.control_flow.ControlFlow.Break residual =>
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+              Unit (core.convert.FromSame CompileError) residual
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            Unit (core.convert.FromSame CompileError) residual
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          Unit (core.convert.FromSame CompileError) residual
+    | ssa.SsaInstr.ConsHead dst list =>
+      let r ← opt.wf.Ctx.want self dst ssa.ValType.Term
+      let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+      match cf with
+      | core.ops.control_flow.ControlFlow.Continue _ =>
+        let r1 ← opt.wf.Ctx.want self list ssa.ValType.Term
+        let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+        match cf1 with
+        | core.ops.control_flow.ControlFlow.Continue _ =>
+          ok (core.result.Result.Ok ())
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            Unit (core.convert.FromSame CompileError) residual
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          Unit (core.convert.FromSame CompileError) residual
+    | ssa.SsaInstr.ConsTail dst list =>
+      let r ← opt.wf.Ctx.want self dst ssa.ValType.Term
+      let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+      match cf with
+      | core.ops.control_flow.ControlFlow.Continue _ =>
+        let r1 ← opt.wf.Ctx.want self list ssa.ValType.Term
+        let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+        match cf1 with
+        | core.ops.control_flow.ControlFlow.Continue _ =>
+          ok (core.result.Result.Ok ())
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            Unit (core.convert.FromSame CompileError) residual
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          Unit (core.convert.FromSame CompileError) residual
+    | ssa.SsaInstr.CallDirect dsts callee args _ =>
+      let s := alloc.vec.Vec.deref args
+      let r ← opt.wf.Ctx.callee self callee s
+      let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+      match cf with
+      | core.ops.control_flow.ControlFlow.Continue _ =>
+        let i1 ← lift (UScalar.cast .Usize callee)
+        let g ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            ssa.SsaFunction) self.p.functions i1
+        let i2 := alloc.vec.Vec.len g.ret_types
+        let i3 := alloc.vec.Vec.len dsts
+        if i2 != i3
+        then
+          let ce ← opt.wf.err (toStr "call result count mismatch") self.fid
+          ok (core.result.Result.Err ce)
+        else
+          let s1 := alloc.vec.Vec.deref dsts
+          let s2 := alloc.vec.Vec.deref g.ret_types
+          let r1 ←
+            opt.wf.Ctx.want_types self s1 s2 (toStr
+              "call result type mismatch")
+          let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+          match cf1 with
+          | core.ops.control_flow.ControlFlow.Continue _ =>
+            ok (core.result.Result.Ok ())
+          | core.ops.control_flow.ControlFlow.Break residual =>
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+              Unit (core.convert.FromSame CompileError) residual
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          Unit (core.convert.FromSame CompileError) residual
+    | ssa.SsaInstr.CallBif dst _ _ args _ =>
+      let r ← opt.wf.Ctx.want self dst ssa.ValType.Term
+      let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+      match cf with
+      | core.ops.control_flow.ControlFlow.Continue _ =>
+        let s := alloc.vec.Vec.deref args
+        let r1 ← opt.wf.Ctx.want_all self s ssa.ValType.Term
+        let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+        match cf1 with
+        | core.ops.control_flow.ControlFlow.Continue _ =>
+          ok (core.result.Result.Ok ())
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            Unit (core.convert.FromSame CompileError) residual
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          Unit (core.convert.FromSame CompileError) residual
+    | ssa.SsaInstr.CallApply dst mod_val fun_val args _ =>
+      let r ← opt.wf.Ctx.want self dst ssa.ValType.Term
+      let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+      match cf with
+      | core.ops.control_flow.ControlFlow.Continue _ =>
+        let r1 ← opt.wf.Ctx.want self mod_val ssa.ValType.Term
+        let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+        match cf1 with
+        | core.ops.control_flow.ControlFlow.Continue _ =>
+          let r2 ← opt.wf.Ctx.want self fun_val ssa.ValType.Term
+          let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+          match cf2 with
+          | core.ops.control_flow.ControlFlow.Continue _ =>
+            let s := alloc.vec.Vec.deref args
+            let r3 ← opt.wf.Ctx.want_all self s ssa.ValType.Term
+            let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+            match cf3 with
+            | core.ops.control_flow.ControlFlow.Continue _ =>
+              ok (core.result.Result.Ok ())
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame CompileError) residual
+          | core.ops.control_flow.ControlFlow.Break residual =>
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+              Unit (core.convert.FromSame CompileError) residual
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            Unit (core.convert.FromSame CompileError) residual
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          Unit (core.convert.FromSame CompileError) residual
+    | ssa.SsaInstr.Send dst pid msg _ =>
+      let r ← opt.wf.Ctx.want self dst ssa.ValType.Term
+      let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+      match cf with
+      | core.ops.control_flow.ControlFlow.Continue _ =>
+        let r1 ← opt.wf.Ctx.want self pid ssa.ValType.Term
+        let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+        match cf1 with
+        | core.ops.control_flow.ControlFlow.Continue _ =>
+          let r2 ← opt.wf.Ctx.want self msg ssa.ValType.Term
+          let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+          match cf2 with
+          | core.ops.control_flow.ControlFlow.Continue _ =>
+            ok (core.result.Result.Ok ())
+          | core.ops.control_flow.ControlFlow.Break residual =>
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+              Unit (core.convert.FromSame CompileError) residual
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            Unit (core.convert.FromSame CompileError) residual
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          Unit (core.convert.FromSame CompileError) residual
+    | ssa.SsaInstr.RecvPeek dst has_msg =>
+      let r ← opt.wf.Ctx.want self dst ssa.ValType.Term
+      let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+      match cf with
+      | core.ops.control_flow.ControlFlow.Continue _ =>
+        let r1 ← opt.wf.Ctx.ty self has_msg
+        let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+        match cf1 with
+        | core.ops.control_flow.ControlFlow.Continue val =>
+          let b ←
+            core.cmp.PartialEq.ne.trait_default
+              ssa.ValType.Insts.CoreCmpPartialEqValType val ssa.ValType.Bool
+          if b
+          then
+            let b1 ←
+              core.cmp.PartialEq.ne.trait_default
+                ssa.ValType.Insts.CoreCmpPartialEqValType val ssa.ValType.Term
+            if b1
+            then
+              let ce ← opt.wf.err (toStr "bad RecvPeek flag type") self.fid
+              ok (core.result.Result.Err ce)
+            else ok (core.result.Result.Ok ())
+          else ok (core.result.Result.Ok ())
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            Unit (core.convert.FromSame CompileError) residual
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          Unit (core.convert.FromSame CompileError) residual
+    | ssa.SsaInstr.RecvWait timeout _ =>
+      match timeout with
+      | none => ok (core.result.Result.Ok ())
+      | some t =>
+        let r ← opt.wf.Ctx.ty self t
+        let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+        match cf with
+        | core.ops.control_flow.ControlFlow.Continue _ =>
+          ok (core.result.Result.Ok ())
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            Unit (core.convert.FromSame CompileError) residual
+    | ssa.SsaInstr.RecvRemove => ok (core.result.Result.Ok ())
+    | ssa.SsaInstr.RedsCheck _ => ok (core.result.Result.Ok ())
+    | ssa.SsaInstr.HeapCheck _ => ok (core.result.Result.Ok ())
+    | ssa.SsaInstr.Line _ => ok (core.result.Result.Ok ())
+    | ssa.SsaInstr.ConstLiteral dst lit =>
+      let r ← opt.wf.Ctx.want self dst ssa.ValType.Term
+      let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+      match cf with
+      | core.ops.control_flow.ControlFlow.Continue _ =>
+        let i1 ← lift (UScalar.cast .Usize lit)
+        let i2 := alloc.vec.Vec.len self.p.literals
+        if i1 >= i2
+        then
+          let ce ← opt.wf.err (toStr "literal index out of range") self.fid
+          ok (core.result.Result.Err ce)
+        else ok (core.result.Result.Ok ())
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          Unit (core.convert.FromSame CompileError) residual
+    | ssa.SsaInstr.MakeFun dst callee free =>
+      let r ← opt.wf.Ctx.want self dst ssa.ValType.Term
+      let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+      match cf with
+      | core.ops.control_flow.ControlFlow.Continue _ =>
+        let s := alloc.vec.Vec.deref free
+        let r1 ← opt.wf.Ctx.want_all self s ssa.ValType.Term
+        let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+        match cf1 with
+        | core.ops.control_flow.ControlFlow.Continue _ =>
+          let i1 ← lift (UScalar.cast .Usize callee)
+          let i2 := alloc.vec.Vec.len self.p.functions
+          if i1 >= i2
+          then
+            let ce ←
+              opt.wf.err (toStr "MakeFun callee out of range") self.fid
+            ok (core.result.Result.Err ce)
+          else ok (core.result.Result.Ok ())
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            Unit (core.convert.FromSame CompileError) residual
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          Unit (core.convert.FromSame CompileError) residual
+    | ssa.SsaInstr.CallFun dst fun_val args _ =>
+      let r ← opt.wf.Ctx.want self dst ssa.ValType.Term
+      let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+      match cf with
+      | core.ops.control_flow.ControlFlow.Continue _ =>
+        let r1 ← opt.wf.Ctx.want self fun_val ssa.ValType.Term
+        let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+        match cf1 with
+        | core.ops.control_flow.ControlFlow.Continue _ =>
+          let s := alloc.vec.Vec.deref args
+          let r2 ← opt.wf.Ctx.want_all self s ssa.ValType.Term
+          let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+          match cf2 with
+          | core.ops.control_flow.ControlFlow.Continue _ =>
+            ok (core.result.Result.Ok ())
+          | core.ops.control_flow.ControlFlow.Break residual =>
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+              Unit (core.convert.FromSame CompileError) residual
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            Unit (core.convert.FromSame CompileError) residual
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          Unit (core.convert.FromSame CompileError) residual
+    | ssa.SsaInstr.Prim dsts op args _ =>
+      let s := alloc.vec.Vec.deref dsts
+      let r ← opt.wf.Ctx.want_value_ids self s
+      let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+      match cf with
+      | core.ops.control_flow.ControlFlow.Continue _ =>
+        let s1 := alloc.vec.Vec.deref args
+        let r1 ← opt.wf.Ctx.want_value_ids self s1
+        let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+        match cf1 with
+        | core.ops.control_flow.ControlFlow.Continue _ =>
+          match op with
+          | ssa.PrimOp.TypeTest _ =>
+            let i1 := alloc.vec.Vec.len dsts
+            if i1 = 1#usize
+            then
+              let vi ←
+                alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                  ssa.ValId) dsts 0#usize
+              let r2 ← opt.wf.Ctx.ty self vi
+              let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+              match cf2 with
+              | core.ops.control_flow.ControlFlow.Continue val =>
+                let b ←
+                  core.cmp.PartialEq.ne.trait_default
+                    ssa.ValType.Insts.CoreCmpPartialEqValType val
+                    ssa.ValType.Bool
+                if b
+                then
+                  let b1 ←
+                    core.cmp.PartialEq.ne.trait_default
+                      ssa.ValType.Insts.CoreCmpPartialEqValType val
+                      ssa.ValType.Term
+                  if b1
+                  then
+                    let ce ←
+                      opt.wf.err (toStr
+                        "comparison result must be Bool or Term") self.fid
+                    ok (core.result.Result.Err ce)
+                  else ok (core.result.Result.Ok ())
+                else ok (core.result.Result.Ok ())
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame CompileError) residual
+            else ok (core.result.Result.Ok ())
+          | ssa.PrimOp.IsFunctionArity => ok (core.result.Result.Ok ())
+          | ssa.PrimOp.TestArity _ => ok (core.result.Result.Ok ())
+          | ssa.PrimOp.IsTaggedTuple _ _ => ok (core.result.Result.Ok ())
+          | ssa.PrimOp.IsNativeRecord _ => ok (core.result.Result.Ok ())
+          | ssa.PrimOp.IsRecordAccessible => ok (core.result.Result.Ok ())
+          | ssa.PrimOp.Cmp _ =>
+            let i1 := alloc.vec.Vec.len dsts
+            if i1 = 1#usize
+            then
+              let vi ←
+                alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                  ssa.ValId) dsts 0#usize
+              let r2 ← opt.wf.Ctx.ty self vi
+              let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+              match cf2 with
+              | core.ops.control_flow.ControlFlow.Continue val =>
+                let b ←
+                  core.cmp.PartialEq.ne.trait_default
+                    ssa.ValType.Insts.CoreCmpPartialEqValType val
+                    ssa.ValType.Bool
+                if b
+                then
+                  let b1 ←
+                    core.cmp.PartialEq.ne.trait_default
+                      ssa.ValType.Insts.CoreCmpPartialEqValType val
+                      ssa.ValType.Term
+                  if b1
+                  then
+                    let ce ←
+                      opt.wf.err (toStr
+                        "comparison result must be Bool or Term") self.fid
+                    ok (core.result.Result.Err ce)
+                  else ok (core.result.Result.Ok ())
+                else ok (core.result.Result.Ok ())
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame CompileError) residual
+            else ok (core.result.Result.Ok ())
+          | ssa.PrimOp.HasMapFields => ok (core.result.Result.Ok ())
+          | ssa.PrimOp.TupleSetElement _ => ok (core.result.Result.Ok ())
+          | ssa.PrimOp.UpdateRecord _ _ _ => ok (core.result.Result.Ok ())
+          | ssa.PrimOp.MapGetElements => ok (core.result.Result.Ok ())
+          | ssa.PrimOp.MapPutAssoc => ok (core.result.Result.Ok ())
+          | ssa.PrimOp.MapPutExact => ok (core.result.Result.Ok ())
+          | ssa.PrimOp.PutRecord _ _ _ => ok (core.result.Result.Ok ())
+          | ssa.PrimOp.GetRecordElements _ => ok (core.result.Result.Ok ())
+          | ssa.PrimOp.GetRecordField _ _ => ok (core.result.Result.Ok ())
+          | ssa.PrimOp.GetException => ok (core.result.Result.Ok ())
+          | ssa.PrimOp.CatchValue => ok (core.result.Result.Ok ())
+          | ssa.PrimOp.BuildStacktrace => ok (core.result.Result.Ok ())
+          | ssa.PrimOp.RawRaise => ok (core.result.Result.Ok ())
+          | ssa.PrimOp.ReRaise => ok (core.result.Result.Ok ())
+          | ssa.PrimOp.Raise _ => ok (core.result.Result.Ok ())
+          | ssa.PrimOp.FloatFromTerm => ok (core.result.Result.Ok ())
+          | ssa.PrimOp.FloatUnbox => ok (core.result.Result.Ok ())
+          | ssa.PrimOp.FloatBox =>
+            let i1 := alloc.vec.Vec.len dsts
+            if i1 = 1#usize
+            then
+              let vi ←
+                alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                  ssa.ValId) dsts 0#usize
+              let r2 ← opt.wf.Ctx.want self vi ssa.ValType.Term
+              let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+              match cf2 with
+              | core.ops.control_flow.ControlFlow.Continue _ =>
+                ok (core.result.Result.Ok ())
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame CompileError) residual
+            else ok (core.result.Result.Ok ())
+          | ssa.PrimOp.FloatArith _ => ok (core.result.Result.Ok ())
+          | ssa.PrimOp.FloatArithUnchecked _ => ok (core.result.Result.Ok ())
+          | ssa.PrimOp.FloatCmp _ => ok (core.result.Result.Ok ())
+          | ssa.PrimOp.FloatTrunc _ _ => ok (core.result.Result.Ok ())
+          | ssa.PrimOp.Bif ib _ _ =>
+            match ib with
+            | ssa.InlineBif.Element => ok (core.result.Result.Ok ())
+            | ssa.InlineBif.TupleSize =>
+              let i1 := alloc.vec.Vec.len dsts
+              if i1 != 1#usize
+              then
+                let ce ←
+                  opt.wf.err (toStr "fact-producing BIF requires one result")
+                    self.fid
+                ok (core.result.Result.Err ce)
+              else
+                let vi ←
+                  alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                    ssa.ValId) dsts 0#usize
+                let r2 ← opt.wf.Ctx.want self vi ssa.ValType.Term
+                let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+                match cf2 with
+                | core.ops.control_flow.ControlFlow.Continue _ =>
+                  ok (core.result.Result.Ok ())
+                | core.ops.control_flow.ControlFlow.Break residual =>
+                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                    Unit (core.convert.FromSame CompileError) residual
+            | ssa.InlineBif.Hd => ok (core.result.Result.Ok ())
+            | ssa.InlineBif.Tl => ok (core.result.Result.Ok ())
+            | ssa.InlineBif.ByteSize =>
+              let i1 := alloc.vec.Vec.len dsts
+              if i1 != 1#usize
+              then
+                let ce ←
+                  opt.wf.err (toStr "fact-producing BIF requires one result")
+                    self.fid
+                ok (core.result.Result.Err ce)
+              else
+                let vi ←
+                  alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                    ssa.ValId) dsts 0#usize
+                let r2 ← opt.wf.Ctx.want self vi ssa.ValType.Term
+                let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+                match cf2 with
+                | core.ops.control_flow.ControlFlow.Continue _ =>
+                  ok (core.result.Result.Ok ())
+                | core.ops.control_flow.ControlFlow.Break residual =>
+                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                    Unit (core.convert.FromSame CompileError) residual
+            | ssa.InlineBif.BitSize =>
+              let i1 := alloc.vec.Vec.len dsts
+              if i1 != 1#usize
+              then
+                let ce ←
+                  opt.wf.err (toStr "fact-producing BIF requires one result")
+                    self.fid
+                ok (core.result.Result.Err ce)
+              else
+                let vi ←
+                  alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                    ssa.ValId) dsts 0#usize
+                let r2 ← opt.wf.Ctx.want self vi ssa.ValType.Term
+                let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+                match cf2 with
+                | core.ops.control_flow.ControlFlow.Continue _ =>
+                  ok (core.result.Result.Ok ())
+                | core.ops.control_flow.ControlFlow.Break residual =>
+                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                    Unit (core.convert.FromSame CompileError) residual
+            | ssa.InlineBif.MathSqrt =>
+              let i1 := alloc.vec.Vec.len dsts
+              if i1 != 1#usize
+              then
+                let ce ←
+                  opt.wf.err (toStr "fact-producing BIF requires one result")
+                    self.fid
+                ok (core.result.Result.Err ce)
+              else
+                let vi ←
+                  alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                    ssa.ValId) dsts 0#usize
+                let r2 ← opt.wf.Ctx.want self vi ssa.ValType.Term
+                let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+                match cf2 with
+                | core.ops.control_flow.ControlFlow.Continue _ =>
+                  ok (core.result.Result.Ok ())
+                | core.ops.control_flow.ControlFlow.Break residual =>
+                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                    Unit (core.convert.FromSame CompileError) residual
+            | ssa.InlineBif.Trunc => ok (core.result.Result.Ok ())
+            | ssa.InlineBif.Rem => ok (core.result.Result.Ok ())
+            | ssa.InlineBif.Div => ok (core.result.Result.Ok ())
+            | ssa.InlineBif.Band => ok (core.result.Result.Ok ())
+            | ssa.InlineBif.Bor => ok (core.result.Result.Ok ())
+            | ssa.InlineBif.Bxor => ok (core.result.Result.Ok ())
+            | ssa.InlineBif.Bsl => ok (core.result.Result.Ok ())
+            | ssa.InlineBif.Bsr => ok (core.result.Result.Ok ())
+            | ssa.InlineBif.Bnot => ok (core.result.Result.Ok ())
+          | ssa.PrimOp.CheckTimeout => ok (core.result.Result.Ok ())
+          | ssa.PrimOp.RecvNext => ok (core.result.Result.Ok ())
+          | ssa.PrimOp.RecvTimeout => ok (core.result.Result.Ok ())
+          | ssa.PrimOp.RecvMarkerReserve => ok (core.result.Result.Ok ())
+          | ssa.PrimOp.RecvMarkerBind => ok (core.result.Result.Ok ())
+          | ssa.PrimOp.RecvMarkerUse => ok (core.result.Result.Ok ())
+          | ssa.PrimOp.RecvMarkerClear => ok (core.result.Result.Ok ())
+          | ssa.PrimOp.BsStartMatch => ok (core.result.Result.Ok ())
+          | ssa.PrimOp.BsGetPosition => ok (core.result.Result.Ok ())
+          | ssa.PrimOp.BsSetPosition => ok (core.result.Result.Ok ())
+          | ssa.PrimOp.BsGetTail => ok (core.result.Result.Ok ())
+          | ssa.PrimOp.BsTestTail _ => ok (core.result.Result.Ok ())
+          | ssa.PrimOp.BsTestUnit _ => ok (core.result.Result.Ok ())
+          | ssa.PrimOp.BsEnsureAtLeast _ _ => ok (core.result.Result.Ok ())
+          | ssa.PrimOp.BsEnsureExactly _ => ok (core.result.Result.Ok ())
+          | ssa.PrimOp.BsMatchString _ _ => ok (core.result.Result.Ok ())
+          | ssa.PrimOp.BsEqual _ _ => ok (core.result.Result.Ok ())
+          | ssa.PrimOp.BsGet _ _ _ =>
+            let i1 := alloc.vec.Vec.len dsts
+            if i1 = 1#usize
+            then
+              let vi ←
+                alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                  ssa.ValId) dsts 0#usize
+              let r2 ← opt.wf.Ctx.want self vi ssa.ValType.Term
+              let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+              match cf2 with
+              | core.ops.control_flow.ControlFlow.Continue _ =>
+                ok (core.result.Result.Ok ())
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame CompileError) residual
+            else ok (core.result.Result.Ok ())
+          | ssa.PrimOp.BsSkip _ _ _ => ok (core.result.Result.Ok ())
+          | ssa.PrimOp.BsInitWritable => ok (core.result.Result.Ok ())
+          | ssa.PrimOp.BsCreateBin _ _ => ok (core.result.Result.Ok ())
+          | ssa.PrimOp.NifStart => ok (core.result.Result.Ok ())
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            Unit (core.convert.FromSame CompileError) residual
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          Unit (core.convert.FromSame CompileError) residual
+  | some t =>
+    let r ← opt.wf.Ctx.side_target self t
+    let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+    match cf with
+    | core.ops.control_flow.ControlFlow.Continue _ =>
+      match i with
+      | ssa.SsaInstr.ConstSmall dst val =>
+        let r1 ← opt.wf.Ctx.ty self dst
+        let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+        match cf1 with
+        | core.ops.control_flow.ControlFlow.Continue val1 =>
+          let b ← opt.wf.Ctx.int_like self val1
+          if b
+          then
+            let o1 ← abi.encode_small val
+            let b1 := core.option.Option.is_none o1
+            if b1
+            then
+              let ce ← opt.wf.err (toStr "bad ConstSmall") self.fid
+              ok (core.result.Result.Err ce)
+            else ok (core.result.Result.Ok ())
+          else
+            let ce ← opt.wf.err (toStr "bad ConstSmall") self.fid
+            ok (core.result.Result.Err ce)
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            Unit (core.convert.FromSame CompileError) residual
+      | ssa.SsaInstr.ConstAtom dst _ =>
+        let r1 ← opt.wf.Ctx.want self dst ssa.ValType.Term
+        let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+        match cf1 with
+        | core.ops.control_flow.ControlFlow.Continue _ =>
+          ok (core.result.Result.Ok ())
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            Unit (core.convert.FromSame CompileError) residual
+      | ssa.SsaInstr.ConstNil dst =>
+        let r1 ← opt.wf.Ctx.want self dst ssa.ValType.Term
+        let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+        match cf1 with
+        | core.ops.control_flow.ControlFlow.Continue _ =>
+          ok (core.result.Result.Ok ())
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            Unit (core.convert.FromSame CompileError) residual
+      | ssa.SsaInstr.ConstFloatBits dst _ =>
+        let r1 ← opt.wf.Ctx.ty self dst
+        let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+        match cf1 with
+        | core.ops.control_flow.ControlFlow.Continue val =>
+          let b ←
+            core.cmp.PartialEq.ne.trait_default
+              ssa.ValType.Insts.CoreCmpPartialEqValType val ssa.ValType.F64
+          if b
+          then
+            let b1 ←
+              core.cmp.PartialEq.ne.trait_default
+                ssa.ValType.Insts.CoreCmpPartialEqValType val ssa.ValType.Term
+            if b1
+            then
+              let ce ← opt.wf.err (toStr "bad ConstFloatBits") self.fid
+              ok (core.result.Result.Err ce)
+            else ok (core.result.Result.Ok ())
+          else ok (core.result.Result.Ok ())
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            Unit (core.convert.FromSame CompileError) residual
+      | ssa.SsaInstr.BoxI64 dst src =>
+        let r1 ← opt.wf.Ctx.want self dst ssa.ValType.Term
+        let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+        match cf1 with
+        | core.ops.control_flow.ControlFlow.Continue _ =>
+          let r2 ← opt.wf.Ctx.want self src ssa.ValType.I64
+          let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+          match cf2 with
+          | core.ops.control_flow.ControlFlow.Continue _ =>
+            ok (core.result.Result.Ok ())
+          | core.ops.control_flow.ControlFlow.Break residual =>
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+              Unit (core.convert.FromSame CompileError) residual
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            Unit (core.convert.FromSame CompileError) residual
+      | ssa.SsaInstr.UnboxI64 dst src _ =>
+        let r1 ← opt.wf.Ctx.want self dst ssa.ValType.I64
+        let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+        match cf1 with
+        | core.ops.control_flow.ControlFlow.Continue _ =>
+          let r2 ← opt.wf.Ctx.want self src ssa.ValType.Term
+          let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+          match cf2 with
+          | core.ops.control_flow.ControlFlow.Continue _ =>
+            ok (core.result.Result.Ok ())
+          | core.ops.control_flow.ControlFlow.Break residual =>
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+              Unit (core.convert.FromSame CompileError) residual
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            Unit (core.convert.FromSame CompileError) residual
+      | ssa.SsaInstr.Add dst lhs rhs _ =>
+        let r1 ← opt.wf.Ctx.ty self dst
+        let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+        match cf1 with
+        | core.ops.control_flow.ControlFlow.Continue val =>
+          let b ← opt.wf.Ctx.int_like self val
+          if b
+          then
+            let r2 ← opt.wf.Ctx.want self lhs val
+            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+            match cf2 with
+            | core.ops.control_flow.ControlFlow.Continue _ =>
+              let r3 ← opt.wf.Ctx.want self rhs val
+              let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+              match cf3 with
+              | core.ops.control_flow.ControlFlow.Continue _ =>
+                ok (core.result.Result.Ok ())
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame CompileError) residual
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame CompileError) residual
+          else
+            let ce ←
+              opt.wf.err (toStr "arithmetic on non-integer type") self.fid
+            ok (core.result.Result.Err ce)
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            Unit (core.convert.FromSame CompileError) residual
+      | ssa.SsaInstr.Sub dst lhs rhs _ =>
+        let r1 ← opt.wf.Ctx.ty self dst
+        let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+        match cf1 with
+        | core.ops.control_flow.ControlFlow.Continue val =>
+          let b ← opt.wf.Ctx.int_like self val
+          if b
+          then
+            let r2 ← opt.wf.Ctx.want self lhs val
+            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+            match cf2 with
+            | core.ops.control_flow.ControlFlow.Continue _ =>
+              let r3 ← opt.wf.Ctx.want self rhs val
+              let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+              match cf3 with
+              | core.ops.control_flow.ControlFlow.Continue _ =>
+                ok (core.result.Result.Ok ())
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame CompileError) residual
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame CompileError) residual
+          else
+            let ce ←
+              opt.wf.err (toStr "arithmetic on non-integer type") self.fid
+            ok (core.result.Result.Err ce)
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            Unit (core.convert.FromSame CompileError) residual
+      | ssa.SsaInstr.Mul dst lhs rhs _ =>
+        let r1 ← opt.wf.Ctx.ty self dst
+        let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+        match cf1 with
+        | core.ops.control_flow.ControlFlow.Continue val =>
+          let b ← opt.wf.Ctx.int_like self val
+          if b
+          then
+            let r2 ← opt.wf.Ctx.want self lhs val
+            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+            match cf2 with
+            | core.ops.control_flow.ControlFlow.Continue _ =>
+              let r3 ← opt.wf.Ctx.want self rhs val
+              let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+              match cf3 with
+              | core.ops.control_flow.ControlFlow.Continue _ =>
+                ok (core.result.Result.Ok ())
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame CompileError) residual
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame CompileError) residual
+          else
+            let ce ←
+              opt.wf.err (toStr "arithmetic on non-integer type") self.fid
+            ok (core.result.Result.Err ce)
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            Unit (core.convert.FromSame CompileError) residual
+      | ssa.SsaInstr.IntDiv dst lhs rhs _ =>
+        let r1 ← opt.wf.Ctx.ty self dst
+        let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+        match cf1 with
+        | core.ops.control_flow.ControlFlow.Continue val =>
+          let b ← opt.wf.Ctx.int_like self val
+          if b
+          then
+            let r2 ← opt.wf.Ctx.want self lhs val
+            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+            match cf2 with
+            | core.ops.control_flow.ControlFlow.Continue _ =>
+              let r3 ← opt.wf.Ctx.want self rhs val
+              let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+              match cf3 with
+              | core.ops.control_flow.ControlFlow.Continue _ =>
+                ok (core.result.Result.Ok ())
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame CompileError) residual
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame CompileError) residual
+          else
+            let ce ←
+              opt.wf.err (toStr "arithmetic on non-integer type") self.fid
+            ok (core.result.Result.Err ce)
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            Unit (core.convert.FromSame CompileError) residual
+      | ssa.SsaInstr.IntRem dst lhs rhs _ =>
+        let r1 ← opt.wf.Ctx.ty self dst
+        let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+        match cf1 with
+        | core.ops.control_flow.ControlFlow.Continue val =>
+          let b ← opt.wf.Ctx.int_like self val
+          if b
+          then
+            let r2 ← opt.wf.Ctx.want self lhs val
+            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+            match cf2 with
+            | core.ops.control_flow.ControlFlow.Continue _ =>
+              let r3 ← opt.wf.Ctx.want self rhs val
+              let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+              match cf3 with
+              | core.ops.control_flow.ControlFlow.Continue _ =>
+                ok (core.result.Result.Ok ())
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame CompileError) residual
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame CompileError) residual
+          else
+            let ce ←
+              opt.wf.err (toStr "arithmetic on non-integer type") self.fid
+            ok (core.result.Result.Err ce)
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            Unit (core.convert.FromSame CompileError) residual
+      | ssa.SsaInstr.CmpEq dst lhs rhs =>
+        let r1 ← opt.wf.Ctx.ty self dst
+        let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+        match cf1 with
+        | core.ops.control_flow.ControlFlow.Continue val =>
+          let b ←
+            core.cmp.PartialEq.ne.trait_default
+              ssa.ValType.Insts.CoreCmpPartialEqValType val ssa.ValType.Bool
+          if b
+          then
+            let b1 ←
+              core.cmp.PartialEq.ne.trait_default
+                ssa.ValType.Insts.CoreCmpPartialEqValType val ssa.ValType.Term
+            if b1
+            then
+              let ce ←
+                opt.wf.err (toStr "comparison result must be Bool or Term")
+                  self.fid
+              ok (core.result.Result.Err ce)
+            else
+              let r2 ← opt.wf.Ctx.ty self lhs
+              let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+              match cf2 with
+              | core.ops.control_flow.ControlFlow.Continue val1 =>
+                let b2 ←
+                  ssa.ValType.Insts.CoreCmpPartialEqValType.eq val1
+                    ssa.ValType.RawHeapPtr
+                if b2
+                then
+                  let ce ←
+                    opt.wf.err (toStr "comparison of raw pointer") self.fid
+                  ok (core.result.Result.Err ce)
+                else
+                  let r3 ← opt.wf.Ctx.want self rhs val1
+                  let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+                  match cf3 with
+                  | core.ops.control_flow.ControlFlow.Continue _ =>
+                    ok (core.result.Result.Ok ())
+                  | core.ops.control_flow.ControlFlow.Break residual =>
+                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                      Unit (core.convert.FromSame CompileError) residual
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame CompileError) residual
+          else
+            let r2 ← opt.wf.Ctx.ty self lhs
+            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+            match cf2 with
+            | core.ops.control_flow.ControlFlow.Continue val1 =>
+              let b1 ←
+                ssa.ValType.Insts.CoreCmpPartialEqValType.eq val1
+                  ssa.ValType.RawHeapPtr
+              if b1
+              then
+                let ce ←
+                  opt.wf.err (toStr "comparison of raw pointer") self.fid
+                ok (core.result.Result.Err ce)
+              else
+                let r3 ← opt.wf.Ctx.want self rhs val1
+                let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+                match cf3 with
+                | core.ops.control_flow.ControlFlow.Continue _ =>
+                  ok (core.result.Result.Ok ())
+                | core.ops.control_flow.ControlFlow.Break residual =>
+                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                    Unit (core.convert.FromSame CompileError) residual
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame CompileError) residual
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            Unit (core.convert.FromSame CompileError) residual
+      | ssa.SsaInstr.CmpLt dst lhs rhs =>
+        let r1 ← opt.wf.Ctx.ty self dst
+        let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+        match cf1 with
+        | core.ops.control_flow.ControlFlow.Continue val =>
+          let b ←
+            core.cmp.PartialEq.ne.trait_default
+              ssa.ValType.Insts.CoreCmpPartialEqValType val ssa.ValType.Bool
+          if b
+          then
+            let b1 ←
+              core.cmp.PartialEq.ne.trait_default
+                ssa.ValType.Insts.CoreCmpPartialEqValType val ssa.ValType.Term
+            if b1
+            then
+              let ce ←
+                opt.wf.err (toStr "comparison result must be Bool or Term")
+                  self.fid
+              ok (core.result.Result.Err ce)
+            else
+              let r2 ← opt.wf.Ctx.ty self lhs
+              let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+              match cf2 with
+              | core.ops.control_flow.ControlFlow.Continue val1 =>
+                let b2 ←
+                  ssa.ValType.Insts.CoreCmpPartialEqValType.eq val1
+                    ssa.ValType.RawHeapPtr
+                if b2
+                then
+                  let ce ←
+                    opt.wf.err (toStr "comparison of raw pointer") self.fid
+                  ok (core.result.Result.Err ce)
+                else
+                  let r3 ← opt.wf.Ctx.want self rhs val1
+                  let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+                  match cf3 with
+                  | core.ops.control_flow.ControlFlow.Continue _ =>
+                    ok (core.result.Result.Ok ())
+                  | core.ops.control_flow.ControlFlow.Break residual =>
+                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                      Unit (core.convert.FromSame CompileError) residual
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame CompileError) residual
+          else
+            let r2 ← opt.wf.Ctx.ty self lhs
+            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+            match cf2 with
+            | core.ops.control_flow.ControlFlow.Continue val1 =>
+              let b1 ←
+                ssa.ValType.Insts.CoreCmpPartialEqValType.eq val1
+                  ssa.ValType.RawHeapPtr
+              if b1
+              then
+                let ce ←
+                  opt.wf.err (toStr "comparison of raw pointer") self.fid
+                ok (core.result.Result.Err ce)
+              else
+                let r3 ← opt.wf.Ctx.want self rhs val1
+                let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+                match cf3 with
+                | core.ops.control_flow.ControlFlow.Continue _ =>
+                  ok (core.result.Result.Ok ())
+                | core.ops.control_flow.ControlFlow.Break residual =>
+                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                    Unit (core.convert.FromSame CompileError) residual
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame CompileError) residual
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            Unit (core.convert.FromSame CompileError) residual
+      | ssa.SsaInstr.MakeTuple dst elems _ =>
+        let r1 ← opt.wf.Ctx.want self dst ssa.ValType.Term
+        let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+        match cf1 with
+        | core.ops.control_flow.ControlFlow.Continue _ =>
+          let s := alloc.vec.Vec.deref elems
+          let r2 ← opt.wf.Ctx.want_all self s ssa.ValType.Term
+          let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+          match cf2 with
+          | core.ops.control_flow.ControlFlow.Continue _ =>
+            ok (core.result.Result.Ok ())
+          | core.ops.control_flow.ControlFlow.Break residual =>
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+              Unit (core.convert.FromSame CompileError) residual
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            Unit (core.convert.FromSame CompileError) residual
+      | ssa.SsaInstr.TupleGet dst tuple _ =>
+        let r1 ← opt.wf.Ctx.want self dst ssa.ValType.Term
+        let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+        match cf1 with
+        | core.ops.control_flow.ControlFlow.Continue _ =>
+          let r2 ← opt.wf.Ctx.want self tuple ssa.ValType.Term
+          let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+          match cf2 with
+          | core.ops.control_flow.ControlFlow.Continue _ =>
+            ok (core.result.Result.Ok ())
+          | core.ops.control_flow.ControlFlow.Break residual =>
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+              Unit (core.convert.FromSame CompileError) residual
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            Unit (core.convert.FromSame CompileError) residual
+      | ssa.SsaInstr.MakeCons dst head tail =>
+        let r1 ← opt.wf.Ctx.want self dst ssa.ValType.Term
+        let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+        match cf1 with
+        | core.ops.control_flow.ControlFlow.Continue _ =>
+          let r2 ← opt.wf.Ctx.want self head ssa.ValType.Term
+          let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+          match cf2 with
+          | core.ops.control_flow.ControlFlow.Continue _ =>
+            let r3 ← opt.wf.Ctx.want self tail ssa.ValType.Term
+            let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+            match cf3 with
+            | core.ops.control_flow.ControlFlow.Continue _ =>
+              ok (core.result.Result.Ok ())
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame CompileError) residual
+          | core.ops.control_flow.ControlFlow.Break residual =>
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+              Unit (core.convert.FromSame CompileError) residual
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            Unit (core.convert.FromSame CompileError) residual
+      | ssa.SsaInstr.ConsHead dst list =>
+        let r1 ← opt.wf.Ctx.want self dst ssa.ValType.Term
+        let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+        match cf1 with
+        | core.ops.control_flow.ControlFlow.Continue _ =>
+          let r2 ← opt.wf.Ctx.want self list ssa.ValType.Term
+          let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+          match cf2 with
+          | core.ops.control_flow.ControlFlow.Continue _ =>
+            ok (core.result.Result.Ok ())
+          | core.ops.control_flow.ControlFlow.Break residual =>
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+              Unit (core.convert.FromSame CompileError) residual
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            Unit (core.convert.FromSame CompileError) residual
+      | ssa.SsaInstr.ConsTail dst list =>
+        let r1 ← opt.wf.Ctx.want self dst ssa.ValType.Term
+        let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+        match cf1 with
+        | core.ops.control_flow.ControlFlow.Continue _ =>
+          let r2 ← opt.wf.Ctx.want self list ssa.ValType.Term
+          let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+          match cf2 with
+          | core.ops.control_flow.ControlFlow.Continue _ =>
+            ok (core.result.Result.Ok ())
+          | core.ops.control_flow.ControlFlow.Break residual =>
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+              Unit (core.convert.FromSame CompileError) residual
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            Unit (core.convert.FromSame CompileError) residual
+      | ssa.SsaInstr.CallDirect dsts callee args _ =>
+        let s := alloc.vec.Vec.deref args
+        let r1 ← opt.wf.Ctx.callee self callee s
+        let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+        match cf1 with
+        | core.ops.control_flow.ControlFlow.Continue _ =>
+          let i1 ← lift (UScalar.cast .Usize callee)
+          let g ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+              ssa.SsaFunction) self.p.functions i1
+          let i2 := alloc.vec.Vec.len g.ret_types
+          let i3 := alloc.vec.Vec.len dsts
+          if i2 != i3
+          then
+            let ce ← opt.wf.err (toStr "call result count mismatch") self.fid
+            ok (core.result.Result.Err ce)
+          else
+            let s1 := alloc.vec.Vec.deref dsts
+            let s2 := alloc.vec.Vec.deref g.ret_types
+            let r2 ←
+              opt.wf.Ctx.want_types self s1 s2 (toStr
+                "call result type mismatch")
+            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+            match cf2 with
+            | core.ops.control_flow.ControlFlow.Continue _ =>
+              ok (core.result.Result.Ok ())
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame CompileError) residual
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            Unit (core.convert.FromSame CompileError) residual
+      | ssa.SsaInstr.CallBif dst _ _ args _ =>
+        let r1 ← opt.wf.Ctx.want self dst ssa.ValType.Term
+        let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+        match cf1 with
+        | core.ops.control_flow.ControlFlow.Continue _ =>
+          let s := alloc.vec.Vec.deref args
+          let r2 ← opt.wf.Ctx.want_all self s ssa.ValType.Term
+          let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+          match cf2 with
+          | core.ops.control_flow.ControlFlow.Continue _ =>
+            ok (core.result.Result.Ok ())
+          | core.ops.control_flow.ControlFlow.Break residual =>
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+              Unit (core.convert.FromSame CompileError) residual
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            Unit (core.convert.FromSame CompileError) residual
+      | ssa.SsaInstr.CallApply dst mod_val fun_val args _ =>
+        let r1 ← opt.wf.Ctx.want self dst ssa.ValType.Term
+        let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+        match cf1 with
+        | core.ops.control_flow.ControlFlow.Continue _ =>
+          let r2 ← opt.wf.Ctx.want self mod_val ssa.ValType.Term
+          let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+          match cf2 with
+          | core.ops.control_flow.ControlFlow.Continue _ =>
+            let r3 ← opt.wf.Ctx.want self fun_val ssa.ValType.Term
+            let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+            match cf3 with
+            | core.ops.control_flow.ControlFlow.Continue _ =>
+              let s := alloc.vec.Vec.deref args
+              let r4 ← opt.wf.Ctx.want_all self s ssa.ValType.Term
+              let cf4 ← core.result.Result.Insts.CoreOpsTry.branch r4
+              match cf4 with
+              | core.ops.control_flow.ControlFlow.Continue _ =>
+                ok (core.result.Result.Ok ())
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame CompileError) residual
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame CompileError) residual
+          | core.ops.control_flow.ControlFlow.Break residual =>
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+              Unit (core.convert.FromSame CompileError) residual
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            Unit (core.convert.FromSame CompileError) residual
+      | ssa.SsaInstr.Send dst pid msg _ =>
+        let r1 ← opt.wf.Ctx.want self dst ssa.ValType.Term
+        let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+        match cf1 with
+        | core.ops.control_flow.ControlFlow.Continue _ =>
+          let r2 ← opt.wf.Ctx.want self pid ssa.ValType.Term
+          let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+          match cf2 with
+          | core.ops.control_flow.ControlFlow.Continue _ =>
+            let r3 ← opt.wf.Ctx.want self msg ssa.ValType.Term
+            let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+            match cf3 with
+            | core.ops.control_flow.ControlFlow.Continue _ =>
+              ok (core.result.Result.Ok ())
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame CompileError) residual
+          | core.ops.control_flow.ControlFlow.Break residual =>
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+              Unit (core.convert.FromSame CompileError) residual
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            Unit (core.convert.FromSame CompileError) residual
+      | ssa.SsaInstr.RecvPeek dst has_msg =>
+        let r1 ← opt.wf.Ctx.want self dst ssa.ValType.Term
+        let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+        match cf1 with
+        | core.ops.control_flow.ControlFlow.Continue _ =>
+          let r2 ← opt.wf.Ctx.ty self has_msg
+          let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+          match cf2 with
+          | core.ops.control_flow.ControlFlow.Continue val =>
+            let b ←
+              core.cmp.PartialEq.ne.trait_default
+                ssa.ValType.Insts.CoreCmpPartialEqValType val ssa.ValType.Bool
+            if b
+            then
+              let b1 ←
+                core.cmp.PartialEq.ne.trait_default
+                  ssa.ValType.Insts.CoreCmpPartialEqValType val
+                  ssa.ValType.Term
+              if b1
+              then
+                let ce ← opt.wf.err (toStr "bad RecvPeek flag type") self.fid
+                ok (core.result.Result.Err ce)
+              else ok (core.result.Result.Ok ())
+            else ok (core.result.Result.Ok ())
+          | core.ops.control_flow.ControlFlow.Break residual =>
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+              Unit (core.convert.FromSame CompileError) residual
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            Unit (core.convert.FromSame CompileError) residual
+      | ssa.SsaInstr.RecvWait timeout _ =>
+        match timeout with
+        | none => ok (core.result.Result.Ok ())
+        | some t1 =>
+          let r1 ← opt.wf.Ctx.ty self t1
+          let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+          match cf1 with
+          | core.ops.control_flow.ControlFlow.Continue _ =>
+            ok (core.result.Result.Ok ())
+          | core.ops.control_flow.ControlFlow.Break residual =>
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+              Unit (core.convert.FromSame CompileError) residual
+      | ssa.SsaInstr.RecvRemove => ok (core.result.Result.Ok ())
+      | ssa.SsaInstr.RedsCheck _ => ok (core.result.Result.Ok ())
+      | ssa.SsaInstr.HeapCheck _ => ok (core.result.Result.Ok ())
+      | ssa.SsaInstr.Line _ => ok (core.result.Result.Ok ())
+      | ssa.SsaInstr.ConstLiteral dst lit =>
+        let r1 ← opt.wf.Ctx.want self dst ssa.ValType.Term
+        let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+        match cf1 with
+        | core.ops.control_flow.ControlFlow.Continue _ =>
+          let i1 ← lift (UScalar.cast .Usize lit)
+          let i2 := alloc.vec.Vec.len self.p.literals
+          if i1 >= i2
+          then
+            let ce ← opt.wf.err (toStr "literal index out of range") self.fid
+            ok (core.result.Result.Err ce)
+          else ok (core.result.Result.Ok ())
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            Unit (core.convert.FromSame CompileError) residual
+      | ssa.SsaInstr.MakeFun dst callee free =>
+        let r1 ← opt.wf.Ctx.want self dst ssa.ValType.Term
+        let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+        match cf1 with
+        | core.ops.control_flow.ControlFlow.Continue _ =>
+          let s := alloc.vec.Vec.deref free
+          let r2 ← opt.wf.Ctx.want_all self s ssa.ValType.Term
+          let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+          match cf2 with
+          | core.ops.control_flow.ControlFlow.Continue _ =>
+            let i1 ← lift (UScalar.cast .Usize callee)
+            let i2 := alloc.vec.Vec.len self.p.functions
+            if i1 >= i2
+            then
+              let ce ←
+                opt.wf.err (toStr "MakeFun callee out of range") self.fid
+              ok (core.result.Result.Err ce)
+            else ok (core.result.Result.Ok ())
+          | core.ops.control_flow.ControlFlow.Break residual =>
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+              Unit (core.convert.FromSame CompileError) residual
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            Unit (core.convert.FromSame CompileError) residual
+      | ssa.SsaInstr.CallFun dst fun_val args _ =>
+        let r1 ← opt.wf.Ctx.want self dst ssa.ValType.Term
+        let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+        match cf1 with
+        | core.ops.control_flow.ControlFlow.Continue _ =>
+          let r2 ← opt.wf.Ctx.want self fun_val ssa.ValType.Term
+          let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+          match cf2 with
+          | core.ops.control_flow.ControlFlow.Continue _ =>
+            let s := alloc.vec.Vec.deref args
+            let r3 ← opt.wf.Ctx.want_all self s ssa.ValType.Term
+            let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+            match cf3 with
+            | core.ops.control_flow.ControlFlow.Continue _ =>
+              ok (core.result.Result.Ok ())
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame CompileError) residual
+          | core.ops.control_flow.ControlFlow.Break residual =>
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+              Unit (core.convert.FromSame CompileError) residual
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            Unit (core.convert.FromSame CompileError) residual
+      | ssa.SsaInstr.Prim dsts op args _ =>
+        let s := alloc.vec.Vec.deref dsts
+        let r1 ← opt.wf.Ctx.want_value_ids self s
+        let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+        match cf1 with
+        | core.ops.control_flow.ControlFlow.Continue _ =>
+          let s1 := alloc.vec.Vec.deref args
+          let r2 ← opt.wf.Ctx.want_value_ids self s1
+          let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+          match cf2 with
+          | core.ops.control_flow.ControlFlow.Continue _ =>
+            match op with
+            | ssa.PrimOp.TypeTest _ =>
+              let i1 := alloc.vec.Vec.len dsts
+              if i1 = 1#usize
+              then
+                let vi ←
+                  alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                    ssa.ValId) dsts 0#usize
+                let r3 ← opt.wf.Ctx.ty self vi
+                let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+                match cf3 with
+                | core.ops.control_flow.ControlFlow.Continue val =>
+                  let b ←
+                    core.cmp.PartialEq.ne.trait_default
+                      ssa.ValType.Insts.CoreCmpPartialEqValType val
+                      ssa.ValType.Bool
+                  if b
+                  then
+                    let b1 ←
+                      core.cmp.PartialEq.ne.trait_default
+                        ssa.ValType.Insts.CoreCmpPartialEqValType val
+                        ssa.ValType.Term
+                    if b1
+                    then
+                      let ce ←
+                        opt.wf.err (toStr
+                          "comparison result must be Bool or Term") self.fid
+                      ok (core.result.Result.Err ce)
+                    else ok (core.result.Result.Ok ())
+                  else ok (core.result.Result.Ok ())
+                | core.ops.control_flow.ControlFlow.Break residual =>
+                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                    Unit (core.convert.FromSame CompileError) residual
+              else ok (core.result.Result.Ok ())
+            | ssa.PrimOp.IsFunctionArity => ok (core.result.Result.Ok ())
+            | ssa.PrimOp.TestArity _ => ok (core.result.Result.Ok ())
+            | ssa.PrimOp.IsTaggedTuple _ _ => ok (core.result.Result.Ok ())
+            | ssa.PrimOp.IsNativeRecord _ => ok (core.result.Result.Ok ())
+            | ssa.PrimOp.IsRecordAccessible => ok (core.result.Result.Ok ())
+            | ssa.PrimOp.Cmp _ =>
+              let i1 := alloc.vec.Vec.len dsts
+              if i1 = 1#usize
+              then
+                let vi ←
+                  alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                    ssa.ValId) dsts 0#usize
+                let r3 ← opt.wf.Ctx.ty self vi
+                let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+                match cf3 with
+                | core.ops.control_flow.ControlFlow.Continue val =>
+                  let b ←
+                    core.cmp.PartialEq.ne.trait_default
+                      ssa.ValType.Insts.CoreCmpPartialEqValType val
+                      ssa.ValType.Bool
+                  if b
+                  then
+                    let b1 ←
+                      core.cmp.PartialEq.ne.trait_default
+                        ssa.ValType.Insts.CoreCmpPartialEqValType val
+                        ssa.ValType.Term
+                    if b1
+                    then
+                      let ce ←
+                        opt.wf.err (toStr
+                          "comparison result must be Bool or Term") self.fid
+                      ok (core.result.Result.Err ce)
+                    else ok (core.result.Result.Ok ())
+                  else ok (core.result.Result.Ok ())
+                | core.ops.control_flow.ControlFlow.Break residual =>
+                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                    Unit (core.convert.FromSame CompileError) residual
+              else ok (core.result.Result.Ok ())
+            | ssa.PrimOp.HasMapFields => ok (core.result.Result.Ok ())
+            | ssa.PrimOp.TupleSetElement _ => ok (core.result.Result.Ok ())
+            | ssa.PrimOp.UpdateRecord _ _ _ => ok (core.result.Result.Ok ())
+            | ssa.PrimOp.MapGetElements => ok (core.result.Result.Ok ())
+            | ssa.PrimOp.MapPutAssoc => ok (core.result.Result.Ok ())
+            | ssa.PrimOp.MapPutExact => ok (core.result.Result.Ok ())
+            | ssa.PrimOp.PutRecord _ _ _ => ok (core.result.Result.Ok ())
+            | ssa.PrimOp.GetRecordElements _ => ok (core.result.Result.Ok ())
+            | ssa.PrimOp.GetRecordField _ _ => ok (core.result.Result.Ok ())
+            | ssa.PrimOp.GetException => ok (core.result.Result.Ok ())
+            | ssa.PrimOp.CatchValue => ok (core.result.Result.Ok ())
+            | ssa.PrimOp.BuildStacktrace => ok (core.result.Result.Ok ())
+            | ssa.PrimOp.RawRaise => ok (core.result.Result.Ok ())
+            | ssa.PrimOp.ReRaise => ok (core.result.Result.Ok ())
+            | ssa.PrimOp.Raise _ => ok (core.result.Result.Ok ())
+            | ssa.PrimOp.FloatFromTerm => ok (core.result.Result.Ok ())
+            | ssa.PrimOp.FloatUnbox => ok (core.result.Result.Ok ())
+            | ssa.PrimOp.FloatBox =>
+              let i1 := alloc.vec.Vec.len dsts
+              if i1 = 1#usize
+              then
+                let vi ←
+                  alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                    ssa.ValId) dsts 0#usize
+                let r3 ← opt.wf.Ctx.want self vi ssa.ValType.Term
+                let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+                match cf3 with
+                | core.ops.control_flow.ControlFlow.Continue _ =>
+                  ok (core.result.Result.Ok ())
+                | core.ops.control_flow.ControlFlow.Break residual =>
+                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                    Unit (core.convert.FromSame CompileError) residual
+              else ok (core.result.Result.Ok ())
+            | ssa.PrimOp.FloatArith _ => ok (core.result.Result.Ok ())
+            | ssa.PrimOp.FloatArithUnchecked _ => ok (core.result.Result.Ok ())
+            | ssa.PrimOp.FloatCmp _ => ok (core.result.Result.Ok ())
+            | ssa.PrimOp.FloatTrunc _ _ => ok (core.result.Result.Ok ())
+            | ssa.PrimOp.Bif ib _ _ =>
+              match ib with
+              | ssa.InlineBif.Element => ok (core.result.Result.Ok ())
+              | ssa.InlineBif.TupleSize =>
+                let i1 := alloc.vec.Vec.len dsts
+                if i1 != 1#usize
+                then
+                  let ce ←
+                    opt.wf.err (toStr "fact-producing BIF requires one result")
+                      self.fid
+                  ok (core.result.Result.Err ce)
+                else
+                  let vi ←
+                    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                      ssa.ValId) dsts 0#usize
+                  let r3 ← opt.wf.Ctx.want self vi ssa.ValType.Term
+                  let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+                  match cf3 with
+                  | core.ops.control_flow.ControlFlow.Continue _ =>
+                    ok (core.result.Result.Ok ())
+                  | core.ops.control_flow.ControlFlow.Break residual =>
+                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                      Unit (core.convert.FromSame CompileError) residual
+              | ssa.InlineBif.Hd => ok (core.result.Result.Ok ())
+              | ssa.InlineBif.Tl => ok (core.result.Result.Ok ())
+              | ssa.InlineBif.ByteSize =>
+                let i1 := alloc.vec.Vec.len dsts
+                if i1 != 1#usize
+                then
+                  let ce ←
+                    opt.wf.err (toStr "fact-producing BIF requires one result")
+                      self.fid
+                  ok (core.result.Result.Err ce)
+                else
+                  let vi ←
+                    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                      ssa.ValId) dsts 0#usize
+                  let r3 ← opt.wf.Ctx.want self vi ssa.ValType.Term
+                  let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+                  match cf3 with
+                  | core.ops.control_flow.ControlFlow.Continue _ =>
+                    ok (core.result.Result.Ok ())
+                  | core.ops.control_flow.ControlFlow.Break residual =>
+                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                      Unit (core.convert.FromSame CompileError) residual
+              | ssa.InlineBif.BitSize =>
+                let i1 := alloc.vec.Vec.len dsts
+                if i1 != 1#usize
+                then
+                  let ce ←
+                    opt.wf.err (toStr "fact-producing BIF requires one result")
+                      self.fid
+                  ok (core.result.Result.Err ce)
+                else
+                  let vi ←
+                    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                      ssa.ValId) dsts 0#usize
+                  let r3 ← opt.wf.Ctx.want self vi ssa.ValType.Term
+                  let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+                  match cf3 with
+                  | core.ops.control_flow.ControlFlow.Continue _ =>
+                    ok (core.result.Result.Ok ())
+                  | core.ops.control_flow.ControlFlow.Break residual =>
+                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                      Unit (core.convert.FromSame CompileError) residual
+              | ssa.InlineBif.MathSqrt =>
+                let i1 := alloc.vec.Vec.len dsts
+                if i1 != 1#usize
+                then
+                  let ce ←
+                    opt.wf.err (toStr "fact-producing BIF requires one result")
+                      self.fid
+                  ok (core.result.Result.Err ce)
+                else
+                  let vi ←
+                    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                      ssa.ValId) dsts 0#usize
+                  let r3 ← opt.wf.Ctx.want self vi ssa.ValType.Term
+                  let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+                  match cf3 with
+                  | core.ops.control_flow.ControlFlow.Continue _ =>
+                    ok (core.result.Result.Ok ())
+                  | core.ops.control_flow.ControlFlow.Break residual =>
+                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                      Unit (core.convert.FromSame CompileError) residual
+              | ssa.InlineBif.Trunc => ok (core.result.Result.Ok ())
+              | ssa.InlineBif.Rem => ok (core.result.Result.Ok ())
+              | ssa.InlineBif.Div => ok (core.result.Result.Ok ())
+              | ssa.InlineBif.Band => ok (core.result.Result.Ok ())
+              | ssa.InlineBif.Bor => ok (core.result.Result.Ok ())
+              | ssa.InlineBif.Bxor => ok (core.result.Result.Ok ())
+              | ssa.InlineBif.Bsl => ok (core.result.Result.Ok ())
+              | ssa.InlineBif.Bsr => ok (core.result.Result.Ok ())
+              | ssa.InlineBif.Bnot => ok (core.result.Result.Ok ())
+            | ssa.PrimOp.CheckTimeout => ok (core.result.Result.Ok ())
+            | ssa.PrimOp.RecvNext => ok (core.result.Result.Ok ())
+            | ssa.PrimOp.RecvTimeout => ok (core.result.Result.Ok ())
+            | ssa.PrimOp.RecvMarkerReserve => ok (core.result.Result.Ok ())
+            | ssa.PrimOp.RecvMarkerBind => ok (core.result.Result.Ok ())
+            | ssa.PrimOp.RecvMarkerUse => ok (core.result.Result.Ok ())
+            | ssa.PrimOp.RecvMarkerClear => ok (core.result.Result.Ok ())
+            | ssa.PrimOp.BsStartMatch => ok (core.result.Result.Ok ())
+            | ssa.PrimOp.BsGetPosition => ok (core.result.Result.Ok ())
+            | ssa.PrimOp.BsSetPosition => ok (core.result.Result.Ok ())
+            | ssa.PrimOp.BsGetTail => ok (core.result.Result.Ok ())
+            | ssa.PrimOp.BsTestTail _ => ok (core.result.Result.Ok ())
+            | ssa.PrimOp.BsTestUnit _ => ok (core.result.Result.Ok ())
+            | ssa.PrimOp.BsEnsureAtLeast _ _ => ok (core.result.Result.Ok ())
+            | ssa.PrimOp.BsEnsureExactly _ => ok (core.result.Result.Ok ())
+            | ssa.PrimOp.BsMatchString _ _ => ok (core.result.Result.Ok ())
+            | ssa.PrimOp.BsEqual _ _ => ok (core.result.Result.Ok ())
+            | ssa.PrimOp.BsGet _ _ _ =>
+              let i1 := alloc.vec.Vec.len dsts
+              if i1 = 1#usize
+              then
+                let vi ←
+                  alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                    ssa.ValId) dsts 0#usize
+                let r3 ← opt.wf.Ctx.want self vi ssa.ValType.Term
+                let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+                match cf3 with
+                | core.ops.control_flow.ControlFlow.Continue _ =>
+                  ok (core.result.Result.Ok ())
+                | core.ops.control_flow.ControlFlow.Break residual =>
+                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                    Unit (core.convert.FromSame CompileError) residual
+              else ok (core.result.Result.Ok ())
+            | ssa.PrimOp.BsSkip _ _ _ => ok (core.result.Result.Ok ())
+            | ssa.PrimOp.BsInitWritable => ok (core.result.Result.Ok ())
+            | ssa.PrimOp.BsCreateBin _ _ => ok (core.result.Result.Ok ())
+            | ssa.PrimOp.NifStart => ok (core.result.Result.Ok ())
+          | core.ops.control_flow.ControlFlow.Break residual =>
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+              Unit (core.convert.FromSame CompileError) residual
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            Unit (core.convert.FromSame CompileError) residual
+    | core.ops.control_flow.ControlFlow.Break residual =>
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+        Unit (core.convert.FromSame CompileError) residual
+
+/-- [beamc_core::opt::wf::check_instructions]: loop body 0:
+    Source: 'crates/beamc-core/src/opt/wf.rs', lines 445:4-450:1 -/
+@[rust_loop_body]
+def opt.wf.check_instructions_loop.body
+  (p : ssa.SsaProgram) (f : ssa.SsaFunction) (fid : Std.U32)
+  (instrs : Slice ssa.SsaInstr) (i : Std.Usize) :
+  Result (ControlFlow Std.Usize (core.result.Result Unit CompileError))
+  := do
+  let i1 := Slice.len instrs
+  if i < i1
+  then
+    let si ← Slice.index_usize instrs i
+    let r ← opt.wf.Ctx.instr { p, f, fid } si
+    let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+    match cf with
+    | core.ops.control_flow.ControlFlow.Continue _ =>
+      let i2 ← i + 1#usize
+      ok (cont i2)
+    | core.ops.control_flow.ControlFlow.Break residual =>
+      let r1 ←
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          Unit (core.convert.FromSame CompileError) residual
+      ok (done r1)
+  else ok (done (core.result.Result.Ok ()))
+
+/-- [beamc_core::opt::wf::check_instructions]: loop 0:
+    Source: 'crates/beamc-core/src/opt/wf.rs', lines 445:4-450:1 -/
+@[rust_loop]
+def opt.wf.check_instructions_loop
+  (p : ssa.SsaProgram) (f : ssa.SsaFunction) (fid : Std.U32)
+  (instrs : Slice ssa.SsaInstr) (i : Std.Usize) :
+  Result (core.result.Result Unit CompileError)
+  := do
+  loop
+    (fun i1 => opt.wf.check_instructions_loop.body p f fid instrs i1)
+    i
+
+/-- [beamc_core::opt::wf::check_instructions]:
+    Source: 'crates/beamc-core/src/opt/wf.rs', lines 438:0-450:1 -/
+@[reducible]
+def opt.wf.check_instructions
+  (p : ssa.SsaProgram) (f : ssa.SsaFunction) (fid : Std.U32)
+  (instrs : Slice ssa.SsaInstr) :
+  Result (core.result.Result Unit CompileError)
+  := do
+  opt.wf.check_instructions_loop p f fid instrs 0#usize
+
+/-- [beamc_core::opt::wf::{beamc_core::opt::wf::Ctx<'a>}::edge]: loop body 0:
+    Source: 'crates/beamc-core/src/opt/wf.rs', lines 178:8-187:9 -/
+@[rust_loop_body]
+def opt.wf.Ctx.edge_loop.body
+  (types : alloc.vec.Vec ssa.ValType) (args : Slice ssa.ValId)
+  (ps : alloc.vec.Vec ssa.ValId) (k : Std.Usize) (valid : Bool) (ok1 : Bool) :
+  Result (ControlFlow (Std.Usize × Bool × Bool) (Bool × Bool))
+  := do
+  let i := alloc.vec.Vec.len ps
+  if k < i
+  then
+    if valid
+    then
+      let vi ← Slice.index_usize args k
+      let arg ← lift (UScalar.cast .Usize vi)
+      let vi1 ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.ValId)
+          ps k
+      let param ← lift (UScalar.cast .Usize vi1)
+      let i1 := alloc.vec.Vec.len types
+      let (valid1, ok2) ←
+        if arg >= i1
+        then ok (false, ok1)
+        else
+          let i2 := alloc.vec.Vec.len types
+          if param >= i2
+          then ok (false, ok1)
+          else
+            do
+            let vt ←
+              alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                ssa.ValType) types arg
+            let vt1 ←
+              alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                ssa.ValType) types param
+            let b ←
+              core.cmp.PartialEq.ne.trait_default
+                ssa.ValType.Insts.CoreCmpPartialEqValType vt vt1
+            let b1 ← if b
+                       then ok false
+                       else ok ok1
+            ok (valid, b1)
+      let k1 ← k + 1#usize
+      ok (cont (k1, valid1, ok2))
+    else ok (done (valid, ok1))
+  else ok (done (valid, ok1))
+
+/-- [beamc_core::opt::wf::{beamc_core::opt::wf::Ctx<'a>}::edge]: loop 0:
+    Source: 'crates/beamc-core/src/opt/wf.rs', lines 178:8-187:9 -/
+@[rust_loop]
+def opt.wf.Ctx.edge_loop
+  (types : alloc.vec.Vec ssa.ValType) (args : Slice ssa.ValId)
+  (ps : alloc.vec.Vec ssa.ValId) (k : Std.Usize) (valid : Bool) (ok1 : Bool) :
+  Result (Bool × Bool)
+  := do
+  loop
+    (fun (k1, valid1, ok2) => opt.wf.Ctx.edge_loop.body types args ps k1 valid1
+      ok2)
+    (k, valid, ok1)
+
+/-- [beamc_core::opt::wf::{beamc_core::opt::wf::Ctx<'a>}::edge]:
+    Source: 'crates/beamc-core/src/opt/wf.rs', lines 165:4-195:5 -/
+def opt.wf.Ctx.edge
+  (self : opt.wf.Ctx) (b : ssa.BlockId) (args : Slice ssa.ValId) :
+  Result (core.result.Result Unit CompileError)
+  := do
+  let i ← lift (UScalar.cast .Usize b)
+  let i1 := alloc.vec.Vec.len self.f.blocks
+  if i >= i1
+  then
+    let ce ← opt.wf.err (toStr "branch target out of range") self.fid
+    ok (core.result.Result.Err ce)
+  else
+    let sb ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
+        self.f.blocks i
+    let i2 := alloc.vec.Vec.len sb.params
+    let i3 := Slice.len args
+    if i2 != i3
+    then
+      let ce ← opt.wf.err (toStr "block argument count mismatch") self.fid
+      ok (core.result.Result.Err ce)
+    else
+      let (valid, ok1) ←
+        opt.wf.Ctx.edge_loop self.f.val_types args sb.params 0#usize true true
+      if valid
+      then
+        if ok1
+        then ok (core.result.Result.Ok ())
+        else
+          let ce ← opt.wf.err (toStr "block argument type mismatch") self.fid
+          ok (core.result.Result.Err ce)
+      else
+        let ce ← opt.wf.err (toStr "value id out of range") self.fid
+        ok (core.result.Result.Err ce)
+
+/-- [beamc_core::opt::wf::{beamc_core::opt::wf::Ctx<'a>}::term]: loop body 0:
+    Source: 'crates/beamc-core/src/opt/wf.rs', lines 414:73-435:5 -/
+@[rust_loop_body]
+def opt.wf.Ctx.term_loop.body
+  (sp : ssa.SsaProgram) (sf : ssa.SsaFunction) (i : Std.U32)
+  (cases : alloc.vec.Vec ssa.SwitchCase) (default : ssa.BlockId)
+  (default_args : alloc.vec.Vec ssa.ValId) (k : Std.Usize) :
+  Result (ControlFlow Std.Usize (core.result.Result Unit CompileError))
+  := do
+  let i1 := alloc.vec.Vec.len cases
+  if k < i1
+  then
+    let sc ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        ssa.SwitchCase) cases k
+    let s := alloc.vec.Vec.deref sc.args
+    let r ← opt.wf.Ctx.edge { p := sp, f := sf, fid := i } sc.target s
+    let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+    match cf with
+    | core.ops.control_flow.ControlFlow.Continue _ =>
+      let k1 ← k + 1#usize
+      ok (cont k1)
+    | core.ops.control_flow.ControlFlow.Break residual =>
+      let r1 ←
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          Unit (core.convert.FromSame CompileError) residual
+      ok (done r1)
+  else
+    let s := alloc.vec.Vec.deref default_args
+    let r ← opt.wf.Ctx.edge { p := sp, f := sf, fid := i } default s
+    let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+    match cf with
+    | core.ops.control_flow.ControlFlow.Continue _ =>
+      ok (done (core.result.Result.Ok ()))
+    | core.ops.control_flow.ControlFlow.Break residual =>
+      let r1 ←
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          Unit (core.convert.FromSame CompileError) residual
+      ok (done r1)
+
+/-- [beamc_core::opt::wf::{beamc_core::opt::wf::Ctx<'a>}::term]: loop 0:
+    Source: 'crates/beamc-core/src/opt/wf.rs', lines 414:73-435:5 -/
+@[rust_loop]
+def opt.wf.Ctx.term_loop
+  (sp : ssa.SsaProgram) (sf : ssa.SsaFunction) (i : Std.U32)
+  (cases : alloc.vec.Vec ssa.SwitchCase) (default : ssa.BlockId)
+  (default_args : alloc.vec.Vec ssa.ValId) (k : Std.Usize) :
+  Result (core.result.Result Unit CompileError)
+  := do
+  loop
+    (fun k1 => opt.wf.Ctx.term_loop.body sp sf i cases default default_args k1)
+    k
+
+/-- [beamc_core::opt::wf::{beamc_core::opt::wf::Ctx<'a>}::term]:
+    Source: 'crates/beamc-core/src/opt/wf.rs', lines 382:4-435:5 -/
+def opt.wf.Ctx.term
+  (self : opt.wf.Ctx) (t : ssa.SsaTerm) :
+  Result (core.result.Result Unit CompileError)
+  := do
+  match t with
+  | ssa.SsaTerm.Return vs =>
+    let i := alloc.vec.Vec.len vs
+    let i1 := alloc.vec.Vec.len self.f.ret_types
+    if i != i1
+    then
+      let ce ← opt.wf.err (toStr "return arity mismatch") self.fid
+      ok (core.result.Result.Err ce)
+    else
+      let s := alloc.vec.Vec.deref vs
+      let s1 := alloc.vec.Vec.deref self.f.ret_types
+      let r ← opt.wf.Ctx.want_types self s s1 (toStr "return type mismatch")
+      let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+      match cf with
+      | core.ops.control_flow.ControlFlow.Continue _ =>
+        ok (core.result.Result.Ok ())
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          Unit (core.convert.FromSame CompileError) residual
+  | ssa.SsaTerm.Jump target args =>
+    let s := alloc.vec.Vec.deref args
+    let r ← opt.wf.Ctx.edge self target s
+    let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+    match cf with
+    | core.ops.control_flow.ControlFlow.Continue _ =>
+      ok (core.result.Result.Ok ())
+    | core.ops.control_flow.ControlFlow.Break residual =>
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+        Unit (core.convert.FromSame CompileError) residual
+  | ssa.SsaTerm.Branch cond then_bb then_args else_bb else_args =>
+    let r ← opt.wf.Ctx.ty self cond
+    let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+    match cf with
+    | core.ops.control_flow.ControlFlow.Continue val =>
+      let b ←
+        core.cmp.PartialEq.ne.trait_default
+          ssa.ValType.Insts.CoreCmpPartialEqValType val ssa.ValType.Bool
+      if b
+      then
+        let b1 ←
+          core.cmp.PartialEq.ne.trait_default
+            ssa.ValType.Insts.CoreCmpPartialEqValType val ssa.ValType.Term
+        if b1
+        then
+          let ce ←
+            opt.wf.err (toStr "branch condition must be Bool or Term") self.fid
+          ok (core.result.Result.Err ce)
+        else
+          let s := alloc.vec.Vec.deref then_args
+          let r1 ← opt.wf.Ctx.edge self then_bb s
+          let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+          match cf1 with
+          | core.ops.control_flow.ControlFlow.Continue _ =>
+            let s1 := alloc.vec.Vec.deref else_args
+            let r2 ← opt.wf.Ctx.edge self else_bb s1
+            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+            match cf2 with
+            | core.ops.control_flow.ControlFlow.Continue _ =>
+              ok (core.result.Result.Ok ())
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame CompileError) residual
+          | core.ops.control_flow.ControlFlow.Break residual =>
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+              Unit (core.convert.FromSame CompileError) residual
+      else
+        let s := alloc.vec.Vec.deref then_args
+        let r1 ← opt.wf.Ctx.edge self then_bb s
+        let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+        match cf1 with
+        | core.ops.control_flow.ControlFlow.Continue _ =>
+          let s1 := alloc.vec.Vec.deref else_args
+          let r2 ← opt.wf.Ctx.edge self else_bb s1
+          let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+          match cf2 with
+          | core.ops.control_flow.ControlFlow.Continue _ =>
+            ok (core.result.Result.Ok ())
+          | core.ops.control_flow.ControlFlow.Break residual =>
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+              Unit (core.convert.FromSame CompileError) residual
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            Unit (core.convert.FromSame CompileError) residual
+    | core.ops.control_flow.ControlFlow.Break residual =>
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+        Unit (core.convert.FromSame CompileError) residual
+  | ssa.SsaTerm.TailCallDirect callee args =>
+    let s := alloc.vec.Vec.deref args
+    let r ← opt.wf.Ctx.callee self callee s
+    let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+    match cf with
+    | core.ops.control_flow.ControlFlow.Continue _ =>
+      let i ← lift (UScalar.cast .Usize callee)
+      let g ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          ssa.SsaFunction) self.p.functions i
+      let b ←
+        alloc.vec.partial_eq.PartialEqVec.ne
+          ssa.ValType.Insts.CoreCmpPartialEqValType g.ret_types
+          self.f.ret_types
+      if b
+      then
+        let ce ←
+          opt.wf.err (toStr "tail call return convention mismatch") self.fid
+        ok (core.result.Result.Err ce)
+      else ok (core.result.Result.Ok ())
+    | core.ops.control_flow.ControlFlow.Break residual =>
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+        Unit (core.convert.FromSame CompileError) residual
+  | ssa.SsaTerm.Raise _ reason =>
+    let r ← opt.wf.Ctx.want self reason ssa.ValType.Term
+    let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+    match cf with
+    | core.ops.control_flow.ControlFlow.Continue _ =>
+      ok (core.result.Result.Ok ())
+    | core.ops.control_flow.ControlFlow.Break residual =>
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+        Unit (core.convert.FromSame CompileError) residual
+  | ssa.SsaTerm.Unreachable => ok (core.result.Result.Ok ())
+  | ssa.SsaTerm.Switch val _ cases default default_args =>
+    let r ← opt.wf.Ctx.ty self val
+    let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+    match cf with
+    | core.ops.control_flow.ControlFlow.Continue _ =>
+      opt.wf.Ctx.term_loop self.p self.f self.fid cases default default_args
+        0#usize
+    | core.ops.control_flow.ControlFlow.Break residual =>
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+        Unit (core.convert.FromSame CompileError) residual
+  | ssa.SsaTerm.TailCallApply mod_val fun_val args =>
+    let r ← opt.wf.Ctx.want self mod_val ssa.ValType.Term
+    let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+    match cf with
+    | core.ops.control_flow.ControlFlow.Continue _ =>
+      let r1 ← opt.wf.Ctx.want self fun_val ssa.ValType.Term
+      let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+      match cf1 with
+      | core.ops.control_flow.ControlFlow.Continue _ =>
+        let s := alloc.vec.Vec.deref args
+        let r2 ← opt.wf.Ctx.want_all self s ssa.ValType.Term
+        let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+        match cf2 with
+        | core.ops.control_flow.ControlFlow.Continue _ =>
+          ok (core.result.Result.Ok ())
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            Unit (core.convert.FromSame CompileError) residual
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          Unit (core.convert.FromSame CompileError) residual
+    | core.ops.control_flow.ControlFlow.Break residual =>
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+        Unit (core.convert.FromSame CompileError) residual
+  | ssa.SsaTerm.TailCallFun fun_val args =>
+    let r ← opt.wf.Ctx.want self fun_val ssa.ValType.Term
+    let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+    match cf with
+    | core.ops.control_flow.ControlFlow.Continue _ =>
+      let s := alloc.vec.Vec.deref args
+      let r1 ← opt.wf.Ctx.want_all self s ssa.ValType.Term
+      let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+      match cf1 with
+      | core.ops.control_flow.ControlFlow.Continue _ =>
+        ok (core.result.Result.Ok ())
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          Unit (core.convert.FromSame CompileError) residual
+    | core.ops.control_flow.ControlFlow.Break residual =>
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+        Unit (core.convert.FromSame CompileError) residual
+  | ssa.SsaTerm.TailCallBif _ _ args =>
+    let s := alloc.vec.Vec.deref args
+    let r ← opt.wf.Ctx.want_all self s ssa.ValType.Term
+    let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+    match cf with
+    | core.ops.control_flow.ControlFlow.Continue _ =>
+      ok (core.result.Result.Ok ())
+    | core.ops.control_flow.ControlFlow.Break residual =>
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+        Unit (core.convert.FromSame CompileError) residual
+
+/-- [beamc_core::opt::wf::check_block]:
+    Source: 'crates/beamc-core/src/opt/wf.rs', lines 452:0-464:1 -/
+def opt.wf.check_block
+  (p : ssa.SsaProgram) (f : ssa.SsaFunction) (fid : Std.U32)
+  (block : ssa.SsaBlock) (index : Std.Usize) :
+  Result (core.result.Result Unit CompileError)
+  := do
+  let i := block.id
+  let i1 ← lift (UScalar.cast .Usize i)
+  if i1 != index
+  then
+    let ce ← opt.wf.err (toStr "block id does not match its index") fid
+    ok (core.result.Result.Err ce)
+  else
+    let s := alloc.vec.Vec.deref block.instrs
+    let r ← opt.wf.check_instructions p f fid s
+    let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+    match cf with
+    | core.ops.control_flow.ControlFlow.Continue _ =>
+      opt.wf.Ctx.term { p, f, fid } block.term
+    | core.ops.control_flow.ControlFlow.Break residual =>
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+        Unit (core.convert.FromSame CompileError) residual
+
+/-- [beamc_core::opt::wf::check_blocks]: loop body 0:
+    Source: 'crates/beamc-core/src/opt/wf.rs', lines 468:4-473:1 -/
+@[rust_loop_body]
+def opt.wf.check_blocks_loop.body
+  (p : ssa.SsaProgram) (f : ssa.SsaFunction) (fid : Std.U32) (b : Std.Usize) :
+  Result (ControlFlow Std.Usize (core.result.Result Unit CompileError))
+  := do
+  let i := alloc.vec.Vec.len f.blocks
+  if b < i
+  then
+    let sb ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
+        f.blocks b
+    let r ← opt.wf.check_block p f fid sb b
+    let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+    match cf with
+    | core.ops.control_flow.ControlFlow.Continue _ =>
+      let b1 ← b + 1#usize
+      ok (cont b1)
+    | core.ops.control_flow.ControlFlow.Break residual =>
+      let r1 ←
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          Unit (core.convert.FromSame CompileError) residual
+      ok (done r1)
+  else ok (done (core.result.Result.Ok ()))
+
+/-- [beamc_core::opt::wf::check_blocks]: loop 0:
+    Source: 'crates/beamc-core/src/opt/wf.rs', lines 468:4-473:1 -/
+@[rust_loop]
+def opt.wf.check_blocks_loop
+  (p : ssa.SsaProgram) (f : ssa.SsaFunction) (fid : Std.U32) (b : Std.Usize) :
+  Result (core.result.Result Unit CompileError)
+  := do
+  loop
+    (fun b1 => opt.wf.check_blocks_loop.body p f fid b1)
+    b
+
+/-- [beamc_core::opt::wf::check_blocks]:
+    Source: 'crates/beamc-core/src/opt/wf.rs', lines 466:0-473:1 -/
+@[reducible]
+def opt.wf.check_blocks
+  (p : ssa.SsaProgram) (f : ssa.SsaFunction) (fid : Std.U32) :
+  Result (core.result.Result Unit CompileError)
+  := do
+  opt.wf.check_blocks_loop p f fid 0#usize
+
+/-- [beamc_core::opt::wf::check_function]: loop body 0:
+    Source: 'crates/beamc-core/src/opt/wf.rs', lines 522:4-524:5
+    Visibility: public -/
+@[rust_loop_body]
+def opt.wf.check_function_loop0.body
+  (defs : alloc.vec.Vec opt.cfg.DefSite) (v : Std.Usize) :
+  Result (ControlFlow Std.Usize Std.Usize)
+  := do
+  let i := alloc.vec.Vec.len defs
+  if v < i
+  then
+    let ds ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        opt.cfg.DefSite) defs v
+    let b ←
+      core.cmp.PartialEq.ne.trait_default
+        opt.cfg.DefSite.Insts.CoreCmpPartialEqDefSite ds opt.cfg.DefSite.Multi
+    if b
+    then let v1 ← v + 1#usize
+         ok (cont v1)
+    else ok (done v)
+  else ok (done v)
+
+/-- [beamc_core::opt::wf::check_function]: loop 0:
+    Source: 'crates/beamc-core/src/opt/wf.rs', lines 522:4-524:5
+    Visibility: public -/
+@[rust_loop]
+def opt.wf.check_function_loop0
+  (defs : alloc.vec.Vec opt.cfg.DefSite) (v : Std.Usize) :
+  Result Std.Usize
+  := do
+  loop
+    (fun v1 => opt.wf.check_function_loop0.body defs v1)
+    v
+
+/-- [beamc_core::opt::wf::check_function]: loop body 1:
+    Source: 'crates/beamc-core/src/opt/wf.rs', lines 532:4-535:5
+    Visibility: public -/
+@[rust_loop_body]
+def opt.wf.check_function_loop1.body
+  (i : Std.U32) (i1 : Std.U32) (i2 : Std.U32) (i3 : Std.U16)
+  (cc : ssa.CallConv) (v : alloc.vec.Vec ssa.ValType)
+  (v1 : alloc.vec.Vec ssa.ValType) (v2 : alloc.vec.Vec ssa.SsaBlock)
+  (v3 : alloc.vec.Vec ssa.ValType) (defs : alloc.vec.Vec opt.cfg.DefSite)
+  (sg : opt.cfg.SegCfg) (uses : alloc.vec.Vec ssa.ValId)
+  (issue : opt.wf.DominanceIssue) (b : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec ssa.ValId) × opt.wf.DominanceIssue ×
+    Std.Usize) opt.wf.DominanceIssue)
+  := do
+  let i4 := alloc.vec.Vec.len v2
+  if b < i4
+  then
+    let b1 ←
+      opt.wf.DominanceIssue.Insts.CoreCmpPartialEqDominanceIssue.eq issue
+        opt.wf.DominanceIssue.None
+    if b1
+    then
+      let s := alloc.vec.Vec.deref defs
+      let (issue1, uses1) ←
+        opt.wf.block_dominance
+          {
+            id := i,
+            mod_atom := i1,
+            fun_atom := i2,
+            arity := i3,
+            conv := cc,
+            param_types := v,
+            ret_types := v1,
+            blocks := v2,
+            val_types := v3
+          } s sg uses b
+      let b2 ← b + 1#usize
+      ok (cont (uses1, issue1, b2))
+    else ok (done issue)
+  else ok (done issue)
+
+/-- [beamc_core::opt::wf::check_function]: loop 1:
+    Source: 'crates/beamc-core/src/opt/wf.rs', lines 532:4-535:5
+    Visibility: public -/
+@[rust_loop]
+def opt.wf.check_function_loop1
+  (i : Std.U32) (i1 : Std.U32) (i2 : Std.U32) (i3 : Std.U16)
+  (cc : ssa.CallConv) (v : alloc.vec.Vec ssa.ValType)
+  (v1 : alloc.vec.Vec ssa.ValType) (v2 : alloc.vec.Vec ssa.SsaBlock)
+  (v3 : alloc.vec.Vec ssa.ValType) (defs : alloc.vec.Vec opt.cfg.DefSite)
+  (sg : opt.cfg.SegCfg) (uses : alloc.vec.Vec ssa.ValId)
+  (issue : opt.wf.DominanceIssue) (b : Std.Usize) :
+  Result opt.wf.DominanceIssue
+  := do
+  loop
+    (fun (uses1, issue1, b1) => opt.wf.check_function_loop1.body i i1 i2 i3 cc
+      v v1 v2 v3 defs sg uses1 issue1 b1)
+    (uses, issue, b)
+
+/-- [beamc_core::opt::wf::check_function]:
+    Source: 'crates/beamc-core/src/opt/wf.rs', lines 501:0-541:1
+    Visibility: public -/
+def opt.wf.check_function
+  (p : ssa.SsaProgram) (idx : Std.Usize) :
+  Result (core.result.Result Unit CompileError)
+  := do
+  let f ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaFunction)
+      p.functions idx
+  let fid ← lift (UScalar.cast .U32 idx)
+  let i := f.id
+  if i != fid
+  then
+    let ce ← opt.wf.err (toStr "function id does not match its index") fid
+    ok (core.result.Result.Err ce)
+  else
+    let b ← alloc.vec.Vec.is_empty f.blocks
+    if b
+    then
+      let ce ← opt.wf.err (toStr "function has no blocks") fid
+      ok (core.result.Result.Err ce)
+    else
+      let entry ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          ssa.SsaBlock) f.blocks 0#usize
+      let i1 := alloc.vec.Vec.len entry.params
+      let i2 := alloc.vec.Vec.len f.param_types
+      if i1 != i2
+      then
+        let ce ←
+          opt.wf.err (toStr "entry block params do not match param_types") fid
+        ok (core.result.Result.Err ce)
+      else
+        let s := alloc.vec.Vec.deref entry.params
+        let s1 := alloc.vec.Vec.deref f.param_types
+        let r ←
+          opt.wf.Ctx.want_types { p, f, fid } s s1 (toStr
+            "entry param type mismatch")
+        let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+        match cf with
+        | core.ops.control_flow.ControlFlow.Continue _ =>
+          let r1 ← opt.wf.check_blocks p f fid
+          let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+          match cf1 with
+          | core.ops.control_flow.ControlFlow.Continue _ =>
+            let defs ← opt.cfg.def_sites f
+            let i3 := alloc.vec.Vec.len defs
+            let i4 := alloc.vec.Vec.len f.val_types
+            if i3 != i4
+            then
+              let ce ←
+                opt.wf.err (toStr "value defined beyond val_types") fid
+              ok (core.result.Result.Err ce)
+            else
+              let v ← opt.wf.check_function_loop0 defs 0#usize
+              let i5 := alloc.vec.Vec.len defs
+              if v < i5
+              then
+                let ce ←
+                  opt.wf.err (toStr "value defined more than once") fid
+                ok (core.result.Result.Err ce)
+              else
+                let sg ← opt.cfg.build_seg f
+                let issue ←
+                  opt.wf.check_function_loop1 i f.mod_atom f.fun_atom
+                    f.arity f.conv f.param_types f.ret_types f.blocks
+                    f.val_types defs sg (alloc.vec.Vec.new ssa.ValId)
+                    opt.wf.DominanceIssue.None 0#usize
+                match issue with
+                | opt.wf.DominanceIssue.None => ok (core.result.Result.Ok ())
+                | opt.wf.DominanceIssue.Instruction =>
+                  let ce ←
+                    opt.wf.err (toStr "use not dominated by its definition")
+                      fid
+                  ok (core.result.Result.Err ce)
+                | opt.wf.DominanceIssue.Terminator =>
+                  let ce ←
+                    opt.wf.err (toStr
+                      "terminator use not dominated by its definition") fid
+                  ok (core.result.Result.Err ce)
+          | core.ops.control_flow.ControlFlow.Break residual =>
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+              Unit (core.convert.FromSame CompileError) residual
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            Unit (core.convert.FromSame CompileError) residual
+
+/-- [beamc_core::opt::wf::boxed_export]:
+    Source: 'crates/beamc-core/src/opt/wf.rs', lines 62:0-65:1 -/
+def opt.wf.boxed_export
+  (p : ssa.SsaProgram) (fid : ssa.FuncId) : Result Bool := do
+  let index ← lift (UScalar.cast .Usize fid)
+  let i := alloc.vec.Vec.len p.functions
+  if index < i
+  then
+    let sf ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        ssa.SsaFunction) p.functions index
+    ssa.CallConv.Insts.CoreCmpPartialEqCallConv.eq sf.conv ssa.CallConv.Boxed
+  else ok false
+
+/-- [beamc_core::opt::wf::check_program_globals]: loop body 0:
+    Source: 'crates/beamc-core/src/opt/wf.rs', lines 42:4-44:5
+    Visibility: public -/
+@[rust_loop_body]
+def opt.wf.check_program_globals_loop0.body
+  (p : ssa.SsaProgram) («at» : opt.util.BitSet) (f : Std.Usize) :
+  Result (ControlFlow Std.Usize ((alloc.vec.Vec String) × (alloc.vec.Vec
+    ssa.SsaFunction) × (alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32 ×
+    ssa.FuncId)) × (alloc.vec.Vec ssa.LitNode) × (alloc.vec.Vec ssa.FuncId)
+    × (alloc.vec.Vec ssa.SsaRecordDef) × Std.Usize))
+  := do
+  let i := alloc.vec.Vec.len p.functions
+  if f < i
+  then
+    let b ← opt.util.BitSet.contains «at» f
+    if b
+    then
+      let sf ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          ssa.SsaFunction) p.functions f
+      let b1 ←
+        ssa.CallConv.Insts.CoreCmpPartialEqCallConv.eq sf.conv
+          ssa.CallConv.Boxed
+      if b1
+      then let f1 ← f + 1#usize
+           ok (cont f1)
+      else
+        ok (done (p.atom_table, p.functions, p.exports, p.literals, p.on_load,
+          p.records, f))
+    else let f1 ← f + 1#usize
+         ok (cont f1)
+  else
+    ok (done (p.atom_table, p.functions, p.exports, p.literals, p.on_load,
+      p.records, f))
+
+/-- [beamc_core::opt::wf::check_program_globals]: loop 0:
+    Source: 'crates/beamc-core/src/opt/wf.rs', lines 42:4-44:5
+    Visibility: public -/
+@[rust_loop]
+def opt.wf.check_program_globals_loop0
+  (p : ssa.SsaProgram) («at» : opt.util.BitSet) (f : Std.Usize) :
+  Result ((alloc.vec.Vec String) × (alloc.vec.Vec ssa.SsaFunction) ×
+    (alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId)) ×
+    (alloc.vec.Vec ssa.LitNode) × (alloc.vec.Vec ssa.FuncId) × (alloc.vec.Vec
+    ssa.SsaRecordDef) × Std.Usize)
+  := do
+  loop
+    (fun f1 => opt.wf.check_program_globals_loop0.body p «at» f1)
+    f
+
+/-- [beamc_core::opt::wf::check_program_globals]: loop body 1:
+    Source: 'crates/beamc-core/src/opt/wf.rs', lines 49:4-51:5
+    Visibility: public -/
+@[rust_loop_body]
+def opt.wf.check_program_globals_loop1.body
+  (v : alloc.vec.Vec String) (v1 : alloc.vec.Vec ssa.SsaFunction)
+  (v2 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId))
+  (v3 : alloc.vec.Vec ssa.LitNode) (v4 : alloc.vec.Vec ssa.FuncId)
+  (v5 : alloc.vec.Vec ssa.SsaRecordDef) (e : Std.Usize) :
+  Result (ControlFlow Std.Usize Std.Usize)
+  := do
+  let i := alloc.vec.Vec.len v2
+  if e < i
+  then
+    let (_, _, _, fi) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U32 ×
+        Std.U32 × Std.U32 × ssa.FuncId)) v2 e
+    let b ←
+      opt.wf.boxed_export
+        {
+          atom_table := v,
+          functions := v1,
+          exports := v2,
+          literals := v3,
+          on_load := v4,
+          records := v5
+        } fi
+    if b
+    then let e1 ← e + 1#usize
+         ok (cont e1)
+    else ok (done e)
+  else ok (done e)
+
+/-- [beamc_core::opt::wf::check_program_globals]: loop 1:
+    Source: 'crates/beamc-core/src/opt/wf.rs', lines 49:4-51:5
+    Visibility: public -/
+@[rust_loop]
+def opt.wf.check_program_globals_loop1
+  (v : alloc.vec.Vec String) (v1 : alloc.vec.Vec ssa.SsaFunction)
+  (v2 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId))
+  (v3 : alloc.vec.Vec ssa.LitNode) (v4 : alloc.vec.Vec ssa.FuncId)
+  (v5 : alloc.vec.Vec ssa.SsaRecordDef) (e : Std.Usize) :
+  Result Std.Usize
+  := do
+  loop
+    (fun e1 => opt.wf.check_program_globals_loop1.body v v1 v2 v3 v4 v5 e1)
+    e
+
+/-- [beamc_core::opt::wf::check_program_globals]:
+    Source: 'crates/beamc-core/src/opt/wf.rs', lines 39:0-60:1
+    Visibility: public -/
+def opt.wf.check_program_globals
+  (p : ssa.SsaProgram) : Result (core.result.Result Unit CompileError) := do
+  let «at» ← opt.callgraph.address_taken p
+  let (v, v1, v2, v3, v4, v5, f) ←
+    opt.wf.check_program_globals_loop0 p «at» 0#usize
+  let i := alloc.vec.Vec.len v1
+  if f < i
+  then
+    let i1 ← lift (UScalar.cast .U32 f)
+    let ce ←
+      opt.wf.err (toStr "address-taken function must use the Boxed ABI") i1
+    ok (core.result.Result.Err ce)
+  else
+    let e ← opt.wf.check_program_globals_loop1 v v1 v2 v3 v4 v5 0#usize
+    let i1 := alloc.vec.Vec.len v2
+    if e < i1
+    then
+      let (_, _, _, fid) ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U32 ×
+          Std.U32 × Std.U32 × ssa.FuncId)) v2 e
+      let i2 ← lift (UScalar.cast .Usize fid)
+      let i3 := alloc.vec.Vec.len v1
+      if i2 >= i3
+      then
+        let ce ← opt.wf.err (toStr "export refers to unknown function") fid
+        ok (core.result.Result.Err ce)
+      else
+        let ce ←
+          opt.wf.err (toStr "exported function must use the Boxed ABI") fid
+        ok (core.result.Result.Err ce)
+    else ok (core.result.Result.Ok ())
+
+/-- [beamc_core::opt::wf::check_program]: loop body 0:
+    Source: 'crates/beamc-core/src/opt/wf.rs', lines 29:4-34:1
+    Visibility: public -/
+@[rust_loop_body]
+def opt.wf.check_program_loop.body
+  (p : ssa.SsaProgram) (i : Std.Usize) :
+  Result (ControlFlow Std.Usize (core.result.Result Unit CompileError))
+  := do
+  let i1 := alloc.vec.Vec.len p.functions
+  if i < i1
+  then
+    let r ← opt.wf.check_function p i
+    let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+    match cf with
+    | core.ops.control_flow.ControlFlow.Continue _ =>
+      let i2 ← i + 1#usize
+      ok (cont i2)
+    | core.ops.control_flow.ControlFlow.Break residual =>
+      let r1 ←
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          Unit (core.convert.FromSame CompileError) residual
+      ok (done r1)
+  else let r ← opt.wf.check_program_globals p
+       ok (done r)
+
+/-- [beamc_core::opt::wf::check_program]: loop 0:
+    Source: 'crates/beamc-core/src/opt/wf.rs', lines 29:4-34:1
+    Visibility: public -/
+@[rust_loop]
+def opt.wf.check_program_loop
+  (p : ssa.SsaProgram) (i : Std.Usize) :
+  Result (core.result.Result Unit CompileError)
+  := do
+  loop
+    (fun i1 => opt.wf.check_program_loop.body p i1)
+    i
+
+/-- [beamc_core::opt::wf::check_program]:
+    Source: 'crates/beamc-core/src/opt/wf.rs', lines 27:0-34:1
+    Visibility: public -/
+@[reducible]
+def opt.wf.check_program
+  (p : ssa.SsaProgram) : Result (core.result.Result Unit CompileError) := do
+  opt.wf.check_program_loop p 0#usize
+
 /-- [beamc_core::opt::{impl core::default::Default for beamc_core::opt::OptStats}::default]:
     Source: 'crates/beamc-core/src/opt.rs', lines 65:29-65:36
     Visibility: public -/
@@ -1490,7 +8366,7 @@ def opt.soft_rt_preserved
 /-- [beamc_core::opt::opt_verify_final]:
     Source: 'crates/beamc-core/src/opt.rs', lines 596:0-607:1 -/
 def opt.opt_verify_final (run : opt.OptRun) : Result Bool := do
-  let r ← opt.wf.check_program checks run.p
+  let r ← opt.wf.check_program run.p
   match r with
   | core.result.Result.Ok _ =>
     let b ← opt.verify_all run.p
@@ -1715,7 +8591,7 @@ def opt.opt_finish
           fell_back := b1,
           empty := b2
         } witness
-    let valid ← opt.opt_verify_final checks run1
+    let valid ← opt.opt_verify_final run1
     opt.opt_result run1 prog valid
 
 /-- [beamc_core::opt::rounds_enabled]:
@@ -2180,7 +9056,7 @@ def opt.opt_checkpoint (run : opt.OptRun) : Result opt.OptRun := do
   if b
   then ok run
   else
-    let r ← opt.wf.check_program checks run.p
+    let r ← opt.wf.check_program run.p
     match r with
     | core.result.Result.Ok _ => ok run
     | core.result.Result.Err _ => ok { run with fell_back := true }
@@ -2547,7 +9423,7 @@ def opt.opt_begin_checked
   Result opt.OptRun
   := do
   let s := alloc.vec.Vec.deref witness.value_facts
-  let fx ← opt.facts.check checks prog s
+  let fx ← opt.facts.check prog s
   opt.opt_begin_with_facts prog witness fx
 
 /-- [beamc_core::opt::opt_begin]:
@@ -2557,11 +9433,11 @@ def opt.opt_begin
   (prog : ssa.SsaProgram) (witness : _root_.BeamcCore.Opt.witness.ProgramWitness) :
   Result (core.result.Result opt.OptRun CompileError)
   := do
-  let r ← opt.wf.check_program checks prog
+  let r ← opt.wf.check_program prog
   let cf ← core.result.Result.Insts.CoreOpsTry.branch r
   match cf with
   | core.ops.control_flow.ControlFlow.Continue _ =>
-    let or ← opt.opt_begin_checked checks prog witness
+    let or ← opt.opt_begin_checked prog witness
     ok (core.result.Result.Ok or)
   | core.ops.control_flow.ControlFlow.Break residual =>
     core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
@@ -2600,25 +9476,25 @@ def opt.optimize_program_with_stats
   (prog : ssa.SsaProgram) (witness : witness.ProgramWitness) :
   Result (core.result.Result (ssa.SsaProgram × opt.OptStats) CompileError)
   := do
-  let r ← opt.opt_begin checks prog witness
+  let r ← opt.opt_begin prog witness
   let cf ← core.result.Result.Insts.CoreOpsTry.branch r
   match cf with
   | core.ops.control_flow.ControlFlow.Continue val =>
     let val1 ← opt.opt_fold val
-    let val2 ← opt.opt_checkpoint checks val1
+    let val2 ← opt.opt_checkpoint val1
     let val3 ← opt.opt_inline_tco val2
-    let val4 ← opt.opt_checkpoint checks val3
+    let val4 ← opt.opt_checkpoint val3
     let val5 ← opt.opt_sroa_dualabi val4 witness
-    let val6 ← opt.opt_checkpoint checks val5
+    let val6 ← opt.opt_checkpoint val5
     let val7 ← opt.opt_prepare_rounds val6
     let b ← opt.rounds_enabled val7
     if b
     then
       let run ← opt.optimize_program_with_stats_loop val7 0#u32
-      let p ← opt.opt_finish checks run prog witness
+      let p ← opt.opt_finish run prog witness
       ok (core.result.Result.Ok p)
     else
-      let p ← opt.opt_finish checks val7 prog witness
+      let p ← opt.opt_finish val7 prog witness
       ok (core.result.Result.Ok p)
   | core.ops.control_flow.ControlFlow.Break residual =>
     core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
@@ -2632,7 +9508,7 @@ def opt.optimize_program
   (prog : ssa.SsaProgram) (witness : witness.ProgramWitness) :
   Result (core.result.Result ssa.SsaProgram CompileError)
   := do
-  let r ← opt.optimize_program_with_stats checks prog witness
+  let r ← opt.optimize_program_with_stats prog witness
   match r with
   | core.result.Result.Ok p => let (p1, _) := p
                                ok (core.result.Result.Ok p1)
