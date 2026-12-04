@@ -963,7 +963,8 @@ pub fn atomics_new_encoded(p: &mut Process, args: &[Eterm]) -> BifResult {
 
 fn make_atomics(p: &mut Process, size: usize, signed: bool) -> BifResult {
     let atomics = Atomics::new(size, signed).map_err(bad)?;
-    atomics_type().make(p, atomics)
+    let owned = atomics.owned_bytes();
+    atomics_type().make_owning(p, atomics, owned)
 }
 
 pub fn atomics_get(p: &mut Process, x: &[Eterm]) -> BifResult {
@@ -1048,7 +1049,8 @@ pub fn counters_new_concurrent(p: &mut Process, args: &[Eterm]) -> BifResult {
 
 fn make_counters(p: &mut Process, size: usize, concurrent: bool) -> BifResult {
     let counters = Counters::new(size, concurrent).map_err(bad)?;
-    counters_type().make(p, counters)
+    let owned = counters.owned_bytes();
+    counters_type().make_owning(p, counters, owned)
 }
 pub fn counters_get(p: &mut Process, x: &[Eterm]) -> BifResult {
     let v = counters_of(&x[0])?.get(small_usize(x[1])?).map_err(bad)?;

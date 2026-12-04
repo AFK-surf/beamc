@@ -129,9 +129,21 @@ impl<T: Send + Sync> MagicRef<T> {
     }
 
     pub fn make(&'static self, p: &mut Process, value: T) -> std::result::Result<Eterm, Exc> {
+        self.make_owning(p, value, 0)
+    }
+
+    /// [`MagicRef::make`] for a payload that owns `owned_bytes` in separate allocations,
+    /// charged to the holders' binary heaps (see `ResourceHdr::owned_bytes`).
+    pub fn make_owning(
+        &'static self,
+        p: &mut Process,
+        value: T,
+        owned_bytes: usize,
+    ) -> std::result::Result<Eterm, Exc> {
         // SAFETY: the payload and destructor share T and the type outlives every term.
         unsafe {
             let hdr = allocate(&self.ty, value).ok_or_else(Exc::system_limit)?;
+            (*hdr).owned_bytes = owned_bytes;
             let term = crate::nif_bridge::make_resource(p, hdr);
             resource::release(hdr);
             Ok(term)
