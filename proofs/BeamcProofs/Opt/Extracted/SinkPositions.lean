@@ -9,7 +9,7 @@ open Spec FullMachine FullSsa ProgramSimulation
 /-- Reference primops that the linked suffix may execute without changing
 the reference heap. Several pure native forms are outside this bridge. -/
 private def HeapReader : Prim → Prop
-  | .move | .boxI64 | .floatBox | .floatUnbox | .isFloat | .bsGetPosition
+  | .move | .boxI64 | .floatBox | .floatUnbox | .isFloat | .bsGetPosition | .bsEnsureAtLeast ..
   | .cmpI64Eq | .cmpI64Lt | .cmpI64EqTerm | .cmpI64LtTerm
   | .makeTuple | .makeFun _ | .tupleGet _
   | .consHead | .consTail | .discard => True
@@ -82,6 +82,19 @@ private theorem heap_reader {op : Prim} (reader : HeapReader op)
     (runtime : Runtime World) (caller : Nat) (process : Process World) (args : List FullVal) :
     HeapOutcome process.heap (op.eval runtime caller process args) := by
   cases op <;> simp only [HeapReader] at reader
+  case bsEnsureAtLeast width unit boxed =>
+    rcases args with _ | ⟨value, _ | ⟨_, _⟩⟩
+    · exact True.intro
+    · cases value <;> try rfl
+      case matchCtx address =>
+        cases live : process.heap[address]? with
+        | none =>
+          rw [Prim.eval_bsEnsureAtLeast_missing runtime caller boxed live]
+          rfl
+        | some ctx =>
+          rw [Prim.eval_bsEnsureAtLeast runtime caller boxed live]
+          rfl
+    · exact True.intro
   all_goals try rfl
   all_goals rcases args with _ | ⟨left, _ | ⟨right, _ | ⟨_, _⟩⟩⟩
   all_goals try first | rfl | exact True.intro

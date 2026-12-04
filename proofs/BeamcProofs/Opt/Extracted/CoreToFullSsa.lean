@@ -252,6 +252,7 @@ def prim : ssa.PrimOp → Option Prim
   | .ReRaise => some .reRaise
   | .BsStartMatch => some .bsStartMatch
   | .BsGetPosition => some .bsGetPosition
+  | .BsEnsureAtLeast bits unit => some (.bsEnsureAtLeast bits.val unit.val false)
   | .BsSetPosition => some .bsSetPosition
   | .BsGetTail => some .bsGetTail
   | .RecvNext => some .recvNext
@@ -341,6 +342,52 @@ def instr (f : ssa.SsaFunction) (base : Nat) (entry : List ssa.ValId) :
   | .HeapCheck words, _ => some (.prim ⟨.gcSafepoint words.val, [], [], none⟩)
   | .Line _, _ => some (.prim ⟨.discard, [.constant .nil], [], none⟩)
   | _, _ => none
+
+theorem instr_bsEnsureAtLeast_bool {f : ssa.SsaFunction} {base : Nat}
+    {entry : List ssa.ValId} {link : Link} {dsts args : alloc.vec.Vec ssa.ValId}
+    {dst context : ssa.ValId} {bits : U64} {unit : U32}
+    (destinations : dsts.val = [dst]) (arguments : args.val = [context]) :
+    instr f base entry (.Prim dsts (.BsEnsureAtLeast bits unit) args none) link =
+      some (.prim ⟨.bsEnsureAtLeast bits.val unit.val false, [operand entry context],
+        [slot entry dst], none⟩) := by
+  simp [instr, prim, destinations, arguments, continuation]
+
+/-- The integer read admitted by the bitstring unroll recognizer uses unit
+one. Its flags use the BEAM field encoding, with native order little-endian
+on the supported compiler targets. -/
+def unrollIntegerRead (flags : U32) : Prim :=
+  let endian := if flags.val.testBit 1 || flags.val.testBit 4 then Endian.little else Endian.big
+  .bsGetInteger 1 endian (flags.val.testBit 2)
+
+def unrollInstr (f : ssa.SsaFunction) (base : Nat) (entry : List ssa.ValId)
+    (instruction : ssa.SsaInstr) (link : Link := {}) : Option Block :=
+  match instruction with
+  | .Prim dsts (.BsGet .Integer unit flags) args fail =>
+    if unit = 1#u32 then do
+      let exit ← continuation f base fail
+      return .prim ⟨unrollIntegerRead flags, args.val.map (operand entry),
+        dsts.val.map (slot entry), exit⟩
+    else instr f base entry instruction link
+  | _ => instr f base entry instruction link
+
+theorem unrollInstr_integer_read {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
+    {link : Link} {dsts args : alloc.vec.Vec ssa.ValId} {flags : U32}
+    {dst context size : ssa.ValId}
+    (one : dsts.val = [dst]) (two : args.val = [context, size]) :
+    unrollInstr f base entry (.Prim dsts (.BsGet .Integer 1#u32 flags) args none) link =
+      some (.prim ⟨unrollIntegerRead flags, [operand entry context, operand entry size],
+        [slot entry dst], none⟩) := by
+  simp [unrollInstr, continuation, one, two]
+
+theorem instr_checkedAdd {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
+    {link : Link} {dst lhs rhs : ssa.ValId} {failure : ssa.BlockId} {block : ssa.SsaBlock}
+    (raw : f.val_types.val[dst.val]? = some .I64)
+    (target : f.blocks.val[failure.val]? = some block)
+    (parameterless : block.params.val = []) :
+    instr f base entry (.Add dst lhs rhs (some failure)) link =
+      some (.prim ⟨.checkedI64 .add, [operand entry lhs, operand entry rhs],
+        [slot entry dst], some (blockPc f base failure.val)⟩) := by
+  simp [instr, arith, continuation, operation, valueType, isI64, raw, target, parameterless]
 
 def term (f : ssa.SsaFunction) (base : Nat) (entry : List ssa.ValId)
     (localEntry : ssa.FuncId → Option Nat) : ssa.SsaTerm → (link : Link := {}) → Option Term
