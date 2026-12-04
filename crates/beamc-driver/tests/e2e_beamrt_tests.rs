@@ -1097,3 +1097,466 @@ fn e2e_temp_dir_reclaims_on_drop_and_panic() {
     assert!(res.is_err());
     assert!(!panic_path.exists(), "TempDir leaked after panic unwind: {}", panic_path.display());
 }
+
+#[test]
+fn e2e_inline_bif_fast_paths_and_boundaries() {
+    use beamc_core::ssa::{
+        BlockId, CallConv, FuncId, PrimOp, SsaBlock, SsaFunction, SsaInstr, SsaProgram, SsaTerm,
+        ValId, ValType, WELL_KNOWN_ATOM_NAMES,
+    };
+    use beamc_core::witness::ProgramWitness;
+
+    let mut atom_table: Vec<String> = WELL_KNOWN_ATOM_NAMES
+        .iter()
+        .map(|s| (*s).to_owned())
+        .collect();
+    let mut atom = |name: &str| -> u32 {
+        if let Some(pos) = atom_table.iter().position(|a| a == name) {
+            pos as u32
+        } else {
+            let id = atom_table.len() as u32;
+            atom_table.push(name.to_owned());
+            id
+        }
+    };
+
+    let m_test = atom("inline_bif_test");
+    let f_main = atom("main");
+    let f_tail_abs = atom("tail_abs");
+    let f_tail_get3 = atom("tail_get3");
+    let f_tail_put3 = atom("tail_put3");
+    let f_tail_cmp = atom("tail_cmp");
+    let f_tail_int3 = atom("tail_int3");
+    let m_erlang = atom("erlang");
+    let m_maps = atom("maps");
+    let a_display = atom("display");
+    let a_abs = atom("abs");
+    let a_min = atom("min");
+    let a_max = atom("max");
+    let a_is_integer = atom("is_integer");
+    let a_lt = atom("<");
+    let a_le = atom("=<");
+    let a_gt = atom(">");
+    let a_ge = atom(">=");
+    let a_map_get = atom("map_get");
+    let a_get = atom("get");
+    let a_put = atom("put");
+    let a_update = atom("update");
+    let a_size = atom("size");
+    let a_is_key = atom("is_key");
+    let a_new = atom("new");
+    let a_k1 = atom("k1");
+    let a_k2 = atom("k2");
+    let a_miss = atom("miss");
+    let a_def = atom("def");
+    let a_not_a_map = atom("not_a_map");
+    let a_caught = atom("caught");
+
+    // Helper: tail-call wrapper functions exercising `SsaTerm::TailCallBif`.
+    let make_tail_bif = |id: u32, fun_atom: u32, arity: usize, bmod: u32, bfun: u32| {
+        let params: Vec<ValId> = (0..arity as u32).map(ValId).collect();
+        SsaFunction {
+            id: FuncId(id),
+            mod_atom: m_test,
+            fun_atom,
+            arity: arity as u16,
+            conv: CallConv::Boxed,
+            param_types: vec![ValType::Term; arity],
+            ret_types: vec![ValType::Term],
+            val_types: vec![ValType::Term; arity],
+            blocks: vec![SsaBlock {
+                id: BlockId(0),
+                params: params.clone(),
+                instrs: vec![],
+                term: SsaTerm::TailCallBif {
+                    mod_atom: bmod,
+                    fun_atom: bfun,
+                    args: params,
+                },
+            }],
+        }
+    };
+
+    let f1 = make_tail_bif(1, f_tail_abs, 1, m_erlang, a_abs);
+    let f2 = make_tail_bif(2, f_tail_get3, 3, m_maps, a_get);
+    let f3 = make_tail_bif(3, f_tail_put3, 3, m_maps, a_put);
+    let f4 = make_tail_bif(4, f_tail_cmp, 2, m_erlang, a_lt);
+    let f5 = make_tail_bif(5, f_tail_int3, 3, m_erlang, a_is_integer);
+
+    // Main function (FuncId 0): exercise fast paths, slow paths, MIN_SMALL overflow,
+    // exceptions, flat maps, non-const default, and tail-call BIFs.
+    let mut val_types = Vec::new();
+    let mut blocks = Vec::new();
+    let new_v = |vt: &mut Vec<ValType>, ty: ValType| -> ValId {
+        let id = ValId(vt.len() as u32);
+        vt.push(ty);
+        id
+    };
+    let new_b = |bs: &mut Vec<SsaBlock>| -> BlockId {
+        let id = BlockId(bs.len() as u32);
+        bs.push(SsaBlock {
+            id,
+            params: vec![],
+            instrs: vec![],
+            term: SsaTerm::Unreachable,
+        });
+        id
+    };
+
+    let b0 = new_b(&mut blocks);
+    let b_catch_abs = new_b(&mut blocks);
+    let b_after_abs = new_b(&mut blocks);
+    let b_catch_int3 = new_b(&mut blocks);
+    let b_after_int3 = new_b(&mut blocks);
+    let b_catch_get2 = new_b(&mut blocks);
+    let b_after_get2 = new_b(&mut blocks);
+
+    let emit_small = |bs: &mut [SsaBlock], vt: &mut Vec<ValType>, b: BlockId, v: i64| {
+        let d = new_v(vt, ValType::Term);
+        bs[b.0 as usize].instrs.push(SsaInstr::ConstSmall { dst: d, val: v });
+        d
+    };
+    let emit_atom = |bs: &mut [SsaBlock], vt: &mut Vec<ValType>, b: BlockId, a: u32| {
+        let d = new_v(vt, ValType::Term);
+        bs[b.0 as usize].instrs.push(SsaInstr::ConstAtom { dst: d, atom_id: a });
+        d
+    };
+    let emit_bif = |bs: &mut [SsaBlock],
+                    vt: &mut Vec<ValType>,
+                    b: BlockId,
+                    m: u32,
+                    f: u32,
+                    args: Vec<ValId>,
+                    exc: Option<BlockId>| {
+        let d = new_v(vt, ValType::Term);
+        bs[b.0 as usize].instrs.push(SsaInstr::CallBif {
+            dst: d,
+            mod_atom: m,
+            fun_atom: f,
+            args,
+            exc,
+        });
+        d
+    };
+    let emit_call = |bs: &mut [SsaBlock],
+                     vt: &mut Vec<ValType>,
+                     b: BlockId,
+                     callee: FuncId,
+                     args: Vec<ValId>| {
+        let d = new_v(vt, ValType::Term);
+        bs[b.0 as usize].instrs.push(SsaInstr::CallDirect {
+            dsts: vec![d],
+            callee,
+            args,
+            exc: None,
+        });
+        d
+    };
+    let emit_tuple = |bs: &mut [SsaBlock], vt: &mut Vec<ValType>, b: BlockId, elems: Vec<ValId>| {
+        let d = new_v(vt, ValType::Term);
+        bs[b.0 as usize].instrs.push(SsaInstr::MakeTuple {
+            dst: d,
+            elems,
+            stack_alloc: false,
+        });
+        d
+    };
+    let emit_display = |bs: &mut [SsaBlock], vt: &mut Vec<ValType>, b: BlockId, v: ValId| {
+        let _ = emit_bif(bs, vt, b, m_erlang, a_display, vec![v], None);
+    };
+
+    // 1. abs/1: 0, 42, -42, -(1<<59)+1, -(1<<59) (MIN_SMALL -> bignum), plus tail_abs(MIN_SMALL)
+    let min_small: i64 = -(1i64 << 59);
+    let c0 = emit_small(&mut blocks, &mut val_types, b0, 0);
+    let c42 = emit_small(&mut blocks, &mut val_types, b0, 42);
+    let cm42 = emit_small(&mut blocks, &mut val_types, b0, -42);
+    let cmin_p1 = emit_small(&mut blocks, &mut val_types, b0, min_small + 1);
+    let cmin = emit_small(&mut blocks, &mut val_types, b0, min_small);
+    let r_abs0 = emit_bif(&mut blocks, &mut val_types, b0, m_erlang, a_abs, vec![c0], None);
+    let r_abs42 = emit_bif(&mut blocks, &mut val_types, b0, m_erlang, a_abs, vec![c42], None);
+    let r_absm42 = emit_bif(&mut blocks, &mut val_types, b0, m_erlang, a_abs, vec![cm42], None);
+    let r_abs_p1 = emit_bif(&mut blocks, &mut val_types, b0, m_erlang, a_abs, vec![cmin_p1], None);
+    let r_abs_min = emit_bif(&mut blocks, &mut val_types, b0, m_erlang, a_abs, vec![cmin], None);
+    let r_tabs_min = emit_call(&mut blocks, &mut val_types, b0, FuncId(1), vec![cmin]);
+    let t_abs = emit_tuple(
+        &mut blocks,
+        &mut val_types,
+        b0,
+        vec![r_abs0, r_abs42, r_absm42, r_abs_p1, r_abs_min, r_tabs_min],
+    );
+    emit_display(&mut blocks, &mut val_types, b0, t_abs);
+
+    // 2. min/2, max/2, </2, =</2, >/2, >=/2 (small ints + mixed atom/int + tail_cmp)
+    let ak1 = emit_atom(&mut blocks, &mut val_types, b0, a_k1);
+    let r_min = emit_bif(&mut blocks, &mut val_types, b0, m_erlang, a_min, vec![c42, cm42], None);
+    let r_max = emit_bif(&mut blocks, &mut val_types, b0, m_erlang, a_max, vec![c42, cm42], None);
+    let r_min_mix = emit_bif(&mut blocks, &mut val_types, b0, m_erlang, a_min, vec![ak1, c42], None);
+    let r_lt = emit_bif(&mut blocks, &mut val_types, b0, m_erlang, a_lt, vec![cm42, c42], None);
+    let r_le = emit_bif(&mut blocks, &mut val_types, b0, m_erlang, a_le, vec![c42, c42], None);
+    let r_gt = emit_bif(&mut blocks, &mut val_types, b0, m_erlang, a_gt, vec![cm42, c42], None);
+    let r_ge = emit_bif(&mut blocks, &mut val_types, b0, m_erlang, a_ge, vec![c42, cm42], None);
+    let r_tcmp = emit_call(&mut blocks, &mut val_types, b0, FuncId(4), vec![c42, ak1]);
+    let t_cmp = emit_tuple(
+        &mut blocks,
+        &mut val_types,
+        b0,
+        vec![r_min, r_max, r_min_mix, r_lt, r_le, r_gt, r_ge, r_tcmp],
+    );
+    emit_display(&mut blocks, &mut val_types, b0, t_cmp);
+
+    // 3. is_integer/3: in-range, out-of-range, non-int X, tail_int3
+    let r_i1 = emit_bif(
+        &mut blocks,
+        &mut val_types,
+        b0,
+        m_erlang,
+        a_is_integer,
+        vec![c0, cm42, c42],
+        None,
+    );
+    let r_i2 = emit_bif(
+        &mut blocks,
+        &mut val_types,
+        b0,
+        m_erlang,
+        a_is_integer,
+        vec![c42, cm42, c0],
+        None,
+    );
+    let r_i3 = emit_bif(
+        &mut blocks,
+        &mut val_types,
+        b0,
+        m_erlang,
+        a_is_integer,
+        vec![ak1, cm42, c42],
+        None,
+    );
+    let r_ti = emit_call(&mut blocks, &mut val_types, b0, FuncId(5), vec![c42, c0, c42]);
+    let t_int3 = emit_tuple(&mut blocks, &mut val_types, b0, vec![r_i1, r_i2, r_i3, r_ti]);
+    emit_display(&mut blocks, &mut val_types, b0, t_int3);
+
+    // 4. Flat map BIFs: maps:put/3, maps:update/3, maps:size/1, maps:is_key/2,
+    //    erlang:map_get/2, maps:get/2, maps:get/3 (const & non-const default), tail_get3, tail_put3
+    let ak2 = emit_atom(&mut blocks, &mut val_types, b0, a_k2);
+    let amiss = emit_atom(&mut blocks, &mut val_types, b0, a_miss);
+    let adef = emit_atom(&mut blocks, &mut val_types, b0, a_def);
+    let m0 = emit_bif(&mut blocks, &mut val_types, b0, m_maps, a_new, vec![], None);
+    let m1 = emit_bif(&mut blocks, &mut val_types, b0, m_maps, a_put, vec![ak1, c42, m0], None);
+    let m2 = emit_call(&mut blocks, &mut val_types, b0, FuncId(3), vec![ak2, cm42, m1]);
+    // Existing-key update via FlatMapPut1 fast path
+    let m3 = emit_bif(&mut blocks, &mut val_types, b0, m_maps, a_update, vec![ak1, c0, m2], None);
+    let r_sz = emit_bif(&mut blocks, &mut val_types, b0, m_maps, a_size, vec![m3], None);
+    let r_ik1 = emit_bif(&mut blocks, &mut val_types, b0, m_maps, a_is_key, vec![ak1, m3], None);
+    let r_ikm = emit_bif(&mut blocks, &mut val_types, b0, m_maps, a_is_key, vec![amiss, m3], None);
+    let r_mg = emit_bif(&mut blocks, &mut val_types, b0, m_erlang, a_map_get, vec![ak1, m3], None);
+    let r_g2 = emit_bif(&mut blocks, &mut val_types, b0, m_maps, a_get, vec![ak2, m3], None);
+    let r_g3c = emit_bif(
+        &mut blocks,
+        &mut val_types,
+        b0,
+        m_maps,
+        a_get,
+        vec![amiss, m3, adef],
+        None,
+    );
+    // Non-constant default (`t_int3` is a freshly allocated tuple).
+    let r_g3d = emit_bif(
+        &mut blocks,
+        &mut val_types,
+        b0,
+        m_maps,
+        a_get,
+        vec![amiss, m3, r_sz],
+        None,
+    );
+    let r_tg3 = emit_call(&mut blocks, &mut val_types, b0, FuncId(2), vec![ak2, m3, adef]);
+    let t_map = emit_tuple(
+        &mut blocks,
+        &mut val_types,
+        b0,
+        vec![r_sz, r_ik1, r_ikm, r_mg, r_g2, r_g3c, r_g3d, r_tg3],
+    );
+    emit_display(&mut blocks, &mut val_types, b0, t_map);
+
+    // 5. Exception paths: abs(atom) -> badarg, is_integer(1, atom, 2) -> badarg,
+    //    maps:get(miss, m3) -> {badkey, miss}
+    let _ = emit_bif(
+        &mut blocks,
+        &mut val_types,
+        b0,
+        m_erlang,
+        a_abs,
+        vec![ak1],
+        Some(b_catch_abs),
+    );
+    blocks[b0.0 as usize].term = SsaTerm::Jump {
+        target: b_after_abs,
+        args: vec![],
+    };
+
+    let acaught = emit_atom(&mut blocks, &mut val_types, b_catch_abs, a_caught);
+    let exc1 = new_v(&mut val_types, ValType::Term);
+    blocks[b_catch_abs.0 as usize].instrs.push(SsaInstr::Prim {
+        dsts: vec![exc1],
+        op: PrimOp::CatchValue,
+        args: vec![],
+        fail: None,
+    });
+    let t_e1 = emit_tuple(&mut blocks, &mut val_types, b_catch_abs, vec![acaught, exc1]);
+    emit_display(&mut blocks, &mut val_types, b_catch_abs, t_e1);
+    blocks[b_catch_abs.0 as usize].term = SsaTerm::Jump {
+        target: b_after_abs,
+        args: vec![],
+    };
+
+    let _ = emit_bif(
+        &mut blocks,
+        &mut val_types,
+        b_after_abs,
+        m_erlang,
+        a_is_integer,
+        vec![c0, ak1, c42],
+        Some(b_catch_int3),
+    );
+    blocks[b_after_abs.0 as usize].term = SsaTerm::Jump {
+        target: b_after_int3,
+        args: vec![],
+    };
+
+    let acaught2 = emit_atom(&mut blocks, &mut val_types, b_catch_int3, a_caught);
+    let exc2 = new_v(&mut val_types, ValType::Term);
+    blocks[b_catch_int3.0 as usize].instrs.push(SsaInstr::Prim {
+        dsts: vec![exc2],
+        op: PrimOp::CatchValue,
+        args: vec![],
+        fail: None,
+    });
+    let t_e2 = emit_tuple(&mut blocks, &mut val_types, b_catch_int3, vec![acaught2, exc2]);
+    emit_display(&mut blocks, &mut val_types, b_catch_int3, t_e2);
+    blocks[b_catch_int3.0 as usize].term = SsaTerm::Jump {
+        target: b_after_int3,
+        args: vec![],
+    };
+
+    let anotmap = emit_atom(&mut blocks, &mut val_types, b_after_int3, a_not_a_map);
+    let _ = emit_bif(
+        &mut blocks,
+        &mut val_types,
+        b_after_int3,
+        m_maps,
+        a_get,
+        vec![ak1, anotmap],
+        Some(b_catch_get2),
+    );
+    blocks[b_after_int3.0 as usize].term = SsaTerm::Jump {
+        target: b_after_get2,
+        args: vec![],
+    };
+
+    let acaught3 = emit_atom(&mut blocks, &mut val_types, b_catch_get2, a_caught);
+    let exc3 = new_v(&mut val_types, ValType::Term);
+    blocks[b_catch_get2.0 as usize].instrs.push(SsaInstr::Prim {
+        dsts: vec![exc3],
+        op: PrimOp::CatchValue,
+        args: vec![],
+        fail: None,
+    });
+    let t_e3 = emit_tuple(&mut blocks, &mut val_types, b_catch_get2, vec![acaught3, exc3]);
+    emit_display(&mut blocks, &mut val_types, b_catch_get2, t_e3);
+    blocks[b_catch_get2.0 as usize].term = SsaTerm::Jump {
+        target: b_after_get2,
+        args: vec![],
+    };
+
+    let ok_ret = emit_small(&mut blocks, &mut val_types, b_after_get2, 0);
+    blocks[b_after_get2.0 as usize].term = SsaTerm::Return(vec![ok_ret]);
+
+    let f0 = SsaFunction {
+        id: FuncId(0),
+        mod_atom: m_test,
+        fun_atom: f_main,
+        arity: 0,
+        conv: CallConv::Boxed,
+        param_types: vec![],
+        ret_types: vec![ValType::Term],
+        val_types,
+        blocks,
+    };
+
+    let ssa = SsaProgram {
+        atom_table,
+        functions: vec![f0, f1, f2, f3, f4, f5],
+        exports: vec![(m_test, f_main, 0, FuncId(0))],
+        ..Default::default()
+    };
+
+    let expected = [
+        "{0,42,42,576460752303423487,576460752303423488,576460752303423488}",
+        "{-42,42,42,true,true,false,true,true}",
+        "{true,false,false,true}",
+        "{2,true,false,0,-42,def,2,-42}",
+    ];
+
+    let target = host_target();
+    let mut prog = beamc_driver::compile_ssa(&ssa, target, &ProgramWitness::default()).unwrap();
+    let entry = entry_xentry_symbol(&prog, "inline_bif_test", "main", 0).unwrap();
+    append_entry_glue(&mut prog, &entry, 0).unwrap();
+    let dir = TempDir::new("e2e-inline-bif");
+    let obj = dir.join("inline_bif.o");
+    let exe = dir.join("inline_bif");
+    std::fs::write(&obj, write_object(&prog).unwrap()).unwrap();
+    link_executable(target, obj, libbeamrt().to_path_buf(), exe.clone(), Vec::new()).unwrap();
+    let out = run_exe(&exe, &[]);
+    let out_lines = lines(&out);
+    assert_eq!(&out_lines[..4], &expected);
+    assert!(out_lines[4].starts_with("{caught,{'EXIT',{badarg,"), "got: {}", out_lines[4]);
+    assert!(out_lines[5].starts_with("{caught,{'EXIT',{badarg,"), "got: {}", out_lines[5]);
+    assert!(
+        out_lines[6].starts_with("{caught,{'EXIT',{{badmap,not_a_map},"),
+        "got: {}",
+        out_lines[6]
+    );
+
+    let Some(runtime_a64) = std::env::var_os("BEAMRT_LIB_AARCH64") else {
+        return;
+    };
+    let mut prog_a64 = beamc_driver::compile_ssa(
+        &ssa,
+        beamc_core::Target::LinuxAArch64,
+        &ProgramWitness::default(),
+    )
+    .unwrap();
+    let entry_a64 = entry_xentry_symbol(&prog_a64, "inline_bif_test", "main", 0).unwrap();
+    append_entry_glue(&mut prog_a64, &entry_a64, 0).unwrap();
+    let obj_a64 = dir.join("inline_bif_a64.o");
+    let exe_a64 = dir.join("inline_bif_a64");
+    std::fs::write(&obj_a64, write_object(&prog_a64).unwrap()).unwrap();
+    let link = Command::new("aarch64-linux-gnu-gcc")
+        .arg(&obj_a64)
+        .arg(runtime_a64)
+        .args(["-Wl,--export-dynamic", "-lpthread", "-ldl", "-lm", "-o"])
+        .arg(&exe_a64)
+        .output()
+        .unwrap();
+    assert!(link.status.success(), "{}", String::from_utf8_lossy(&link.stderr));
+    let sysroot =
+        std::env::var("QEMU_LD_PREFIX").unwrap_or_else(|_| "/usr/aarch64-linux-gnu".into());
+    let run = Command::new("qemu-aarch64")
+        .args(["-L", &sysroot])
+        .arg(&exe_a64)
+        .env("BEAMRT_SCHEDULERS", "1")
+        .output()
+        .unwrap();
+    assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+    let out_a64 = String::from_utf8_lossy(&[run.stdout, run.stderr].concat()).into_owned();
+    let a64_lines = lines(&out_a64);
+    assert_eq!(&a64_lines[..4], &expected);
+    assert!(a64_lines[4].starts_with("{caught,{'EXIT',{badarg,"), "got: {}", a64_lines[4]);
+    assert!(a64_lines[5].starts_with("{caught,{'EXIT',{badarg,"), "got: {}", a64_lines[5]);
+    assert!(
+        a64_lines[6].starts_with("{caught,{'EXIT',{{badmap,not_a_map},"),
+        "got: {}",
+        a64_lines[6]
+    );
+}
