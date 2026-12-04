@@ -25,3 +25,5 @@ import BeamcProofs.Opt.FullPassSound.All12.ProductionDriverStages
 import BeamcProofs.Opt.FullPassSound.All12.ClosedDriverAndArithWitness
 import BeamcProofs.Opt.FullPassSound.All12.BranchAndExitWitnesses
 import BeamcProofs.Opt.FullPassSound.All12.RealOptimizeProgram
+import BeamcProofs.Opt.FullPassSound.All12.InlineAndTcoCbv
+import BeamcProofs.Opt.FullPassSound.All12.InlineAndTcoWitnesses
