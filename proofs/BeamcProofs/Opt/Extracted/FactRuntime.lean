@@ -240,6 +240,20 @@ theorem runtime_return_facts {p : ssa.SsaProgram} {w : Slice witness.FuncFactsWi
   exact known.return_values verified (bounds.instructions f (List.mem_of_getElem? functionAt))
     edgesFit blockAt atPc terminator factsAt localSound.2.2 reads
 
+/-- A verified source function's ID is its actual index in the program. -/
+theorem program_function_indices {core : ssa.SsaProgram}
+    (bounds : FactReadScope.IndexBounds core)
+    (structural : opt.wf.check_program core = ok (.Ok ()))
+    {i : Nat} {fn : ssa.SsaFunction} (atIndex : core.functions.val[i]? = some fn) :
+    fn.id.val = i := by
+  have inside := (List.getElem?_eq_some_iff.mp atIndex).1
+  have fits := vector_index_fits inside
+  let index : Usize := UScalar.ofNatCore i fits
+  have value : index.val = i := UScalar.ofNatCore_val_eq fits
+  have found : core.functions.val[index.val]? = some fn := by rwa [value]
+  have id := (WellFormed.program_function_checks structural found).id
+  rw [id, cast_val .U32 index (by rw [value]; exact inside.le.trans bounds.functions), value]
+
 /-- An actual FullSsa export entry names a checked production root. The
 function-index correspondence follows from the production structural check. -/
 theorem exported_runtime_live {core : ssa.SsaProgram} {external : Exports}
@@ -256,15 +270,6 @@ theorem exported_runtime_live {core : ssa.SsaProgram} {external : Exports}
       code.link = CoreToFullSsa.programLink core ∧
       (CoreToFullSsa.programLink core).exportId call.modAtom call.funAtom call.args.length = some id ∧
       FullPassSound.Fold.FactLive core facts id.val ∧ bmem run.live id.val = true := by
-  have indexed {i : Nat} {fn : ssa.SsaFunction} (atIndex : core.functions.val[i]? = some fn) :
-      fn.id.val = i := by
-    have inside := (List.getElem?_eq_some_iff.mp atIndex).1
-    have fits := vector_index_fits inside
-    let index : Usize := UScalar.ofNatCore i fits
-    have value : index.val = i := UScalar.ofNatCore_val_eq fits
-    have found : core.functions.val[index.val]? = some fn := by rwa [value]
-    have id := (WellFormed.program_function_checks structural found).id
-    rw [id, cast_val .U32 index (by rw [value]; exact inside.le.trans bounds.functions), value]
   unfold ExportedCall.entry at entered
   split at entered
   swap
@@ -274,7 +279,7 @@ theorem exported_runtime_live {core : ssa.SsaProgram} {external : Exports}
   case function entry =>
     cases Option.some.inj entered
     obtain ⟨id, fn, code, named, found, moduleAt, _, linked, _, root⟩ :=
-      fold_export_code built closed indexed resolved
+      fold_export_code built closed (program_function_indices bounds structural) resolved
     have live : FullPassSound.Fold.FactLive core facts id.val :=
       .root (List.getElem?_eq_some_iff.mp found).1 root
     exact ⟨id, fn, code, found, moduleAt, linked, named, live,

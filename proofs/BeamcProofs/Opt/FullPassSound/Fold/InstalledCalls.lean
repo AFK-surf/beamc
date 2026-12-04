@@ -180,13 +180,12 @@ private theorem InstalledActivation.checked_term
     {site : Licm.SourcePoint active.fn} (atPc : site.pc active.base = state.frame.point.pc)
     (accepted : InterfProofs.bmem facts.accepted active.fi.val = true) :
     FactsCheckProofs.TermOK core active.fi.val site.block.term facts := by
-  obtain ⟨defs, before, after, _, checked⟩ := installed.callsChecked active.live active.source
-  obtain ⟨fn, atFn, coverage⟩ := FactsCheckProofs.check_function_sound
-    core active.fi defs.deref facts before after checked accepted
-  cases Option.some.inj (atFn.symm.trans active.source)
-  obtain ⟨inside, same⟩ := List.getElem?_eq_some_iff.mp site.atRow
-  have valid := coverage site.row.val inside (active.executable_row installed atPc)
-  exact same ▸ valid.2.2
+  cases active.checked with
+  | accepted check _ =>
+    exact (check.blocks site.atRow (active.executable_row installed atPc)).2.2
+  | downgraded rejected _ =>
+    simp only [accepted] at rejected
+    cases rejected
 
 theorem InstalledActivation.direct_tail_contract
     {core : ssa.SsaProgram} {facts : opt.facts.Facts} {program : Program}

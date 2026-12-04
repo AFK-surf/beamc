@@ -208,20 +208,24 @@ private theorem install_claim_defaults {before after : opt.facts.Facts} {fi : Us
 
 private theorem install_seen {p : ssa.SsaProgram} {w : Slice witness.FuncFactsWitness}
     {exported seen dup dupNext : opt.util.BitSet} {start final : opt.facts.Facts}
-    (initial : DefaultValues start)
+    {Invariant : opt.facts.Facts → Prop}
+    (step : ∀ {f : ssa.SsaFunction} {i : Usize} {claim : witness.FuncFactsWitness} {before after},
+      p.functions.val[i.val]? = some f → Invariant before →
+      opt.facts.install_claim f claim exported i before = ok after → Invariant after)
+    (initial : Invariant start)
     (ran : opt.facts.install_loop0 p.functions w exported p.functions.len start seen dup 0#usize =
-      ok (final, dupNext)) : DefaultValues final := by
+      ok (final, dupNext)) : Invariant final := by
   unfold opt.facts.install_loop0 at ran
-  refine loop_partial _ (fun (s : opt.facts.Facts × opt.util.BitSet × opt.util.BitSet × Usize) => DefaultValues s.1)
-    (fun result => DefaultValues result.1) ?_ _ initial _ ran
-  rintro ⟨state, seen, dup, cursor⟩ defaults
+  refine loop_partial _ (fun (s : opt.facts.Facts × opt.util.BitSet × opt.util.BitSet × Usize) => Invariant s.1)
+    (fun result => Invariant result.1) ?_ _ initial _ ran
+  rintro ⟨state, seen, dup, cursor⟩ prior
   constructor
   · intro out stopped
     simp only [opt.facts.install_loop0.body] at stopped
     split at stopped
     · simp [bind_eq_ok, lift, bind_ok] at stopped
     · cases Result.ok_injective stopped
-      exact defaults
+      exact prior
   · rintro ⟨next, _, _, _⟩ advanced
     simp only [opt.facts.install_loop0.body] at advanced
     split at advanced
@@ -235,32 +239,36 @@ private theorem install_seen {p : ssa.SsaProgram} {w : Slice witness.FuncFactsWi
         obtain ⟨⟨_, _⟩, result, inserted⟩ := (bind_eq_ok _ _ _).mp inserted
         cases Result.ok_injective inserted
         split at result
-        · obtain ⟨_, _, result⟩ := (bind_eq_ok _ _ _).mp result
+        · obtain ⟨f, read, result⟩ := (bind_eq_ok _ _ _).mp result
           obtain ⟨_, installed, result⟩ := (bind_eq_ok _ _ _).mp result
           cases Result.ok_injective result
-          exact install_claim_defaults defaults installed
+          obtain ⟨inside, loaded⟩ := vidx_ok _ _ _ read
+          exact step (List.getElem?_eq_some_iff.mpr ⟨inside, loaded.symm⟩) prior installed
         · obtain ⟨⟨_, _⟩, _, result⟩ := (bind_eq_ok _ _ _).mp result
           cases Result.ok_injective result
-          exact defaults
+          exact prior
       · cases Result.ok_injective inserted
-        exact defaults
+        exact prior
     · cases Result.ok_injective advanced
 
 private theorem discard_duplicates {p : ssa.SsaProgram} {dup : opt.util.BitSet}
-    {start final : opt.facts.Facts} (initial : DefaultValues start)
+    {start final : opt.facts.Facts} {Invariant : opt.facts.Facts → Prop}
+    (step : ∀ {before after} {target : Usize},
+      opt.facts.Facts.downgrade before p target = ok after → Invariant before → Invariant after)
+    (initial : Invariant start)
     (ran : opt.facts.install_loop1 p.atom_table p.functions p.exports p.literals p.on_load p.records
-      p.functions.len start dup 0#usize = ok final) : DefaultValues final := by
+      p.functions.len start dup 0#usize = ok final) : Invariant final := by
   unfold opt.facts.install_loop1 at ran
-  refine loop_partial _ (fun (s : opt.facts.Facts × Usize) => DefaultValues s.1)
-    DefaultValues ?_ _ initial _ ran
-  rintro ⟨state, cursor⟩ defaults
+  refine loop_partial _ (fun (s : opt.facts.Facts × Usize) => Invariant s.1)
+    Invariant ?_ _ initial _ ran
+  rintro ⟨state, cursor⟩ prior
   constructor
   · intro out stopped
     simp only [opt.facts.install_loop1.body] at stopped
     split at stopped
     · simp [bind_eq_ok] at stopped
     · cases Result.ok_injective stopped
-      exact defaults
+      exact prior
   · rintro ⟨next, index⟩ advanced
     simp only [opt.facts.install_loop1.body] at advanced
     split at advanced
@@ -269,18 +277,32 @@ private theorem discard_duplicates {p : ssa.SsaProgram} {dup : opt.util.BitSet}
       obtain ⟨_, _, advanced⟩ := (bind_eq_ok _ _ _).mp advanced
       cases Result.ok_injective advanced
       split at installed
-      · exact (downgrade_defaults defaults installed).2
+      · exact step installed prior
       · cases Result.ok_injective installed
-        exact defaults
+        exact prior
     · cases Result.ok_injective advanced
 
-theorem installed_defaults {p : ssa.SsaProgram} {w : Slice witness.FuncFactsWitness}
-    {info : opt.facts.CallInfo} {facts : opt.facts.Facts}
-    (ran : opt.facts.check_install_with p w info = ok facts) : DefaultValues facts := by
+/-- The same production installation traversal preserves any invariant
+preserved by initialization, witness installation, and duplicate rejection. -/
+theorem install_preserves {p : ssa.SsaProgram} {w : Slice witness.FuncFactsWitness}
+    {info : opt.facts.CallInfo} {facts : opt.facts.Facts} {Invariant : opt.facts.Facts → Prop}
+    (initial : ∀ {start}, opt.facts.Facts.all_any p = ok start → Invariant start)
+    (install : ∀ {f : ssa.SsaFunction} {i : Usize} {claim : witness.FuncFactsWitness} {before after},
+      p.functions.val[i.val]? = some f → Invariant before →
+      opt.facts.install_claim f claim info.roots i before = ok after → Invariant after)
+    (downgrade : ∀ {before after} {target : Usize},
+      opt.facts.Facts.downgrade before p target = ok after → Invariant before → Invariant after)
+    (ran : opt.facts.check_install_with p w info = ok facts) : Invariant facts := by
   simp only [opt.facts.check_install_with, opt.facts.install] at ran
   obtain ⟨_, ranAny, ran⟩ := (bind_eq_ok _ _ _).mp ran
   obtain ⟨_, _, ran⟩ := (bind_eq_ok _ _ _).mp ran
-  obtain ⟨⟨_, _⟩, install, ran⟩ := (bind_eq_ok _ _ _).mp ran
-  exact discard_duplicates (install_seen (initialization ranAny) install) ran
+  obtain ⟨⟨_, _⟩, loaded, ran⟩ := (bind_eq_ok _ _ _).mp ran
+  exact discard_duplicates downgrade (install_seen install (initial ranAny) loaded) ran
+
+theorem installed_defaults {p : ssa.SsaProgram} {w : Slice witness.FuncFactsWitness}
+    {info : opt.facts.CallInfo} {facts : opt.facts.Facts}
+    (ran : opt.facts.check_install_with p w info = ok facts) : DefaultValues facts :=
+  install_preserves initialization (fun _ prior loaded => install_claim_defaults prior loaded)
+    (fun loaded prior => (downgrade_defaults prior loaded).2) ran
 
 end BeamcProofs.Opt.Extracted.FactDefaults
