@@ -533,7 +533,8 @@ impl Address {
     }
 }
 
-use crate::nif::heap::{self as nh, Heap, Term};
+use crate::heap::TermAlloc;
+use crate::nif::heap::{self as nh, Term, TermHeap};
 
 pub(super) use nh::mk_atom as atom;
 
@@ -551,11 +552,11 @@ impl From<io::Error> for Failure {
 
 pub(super) type NifResult = Result<Term, Failure>;
 
-pub(super) fn ok(heap: &mut Heap, value: Term) -> Term {
+pub(super) fn ok(heap: &mut TermHeap<impl TermAlloc>, value: Term) -> Term {
     heap.tuple(&[atom("ok"), value])
 }
 
-pub(super) fn map(heap: &mut Heap, entries: &[(&str, Term)]) -> Term {
+pub(super) fn map(heap: &mut TermHeap<impl TermAlloc>, entries: &[(&str, Term)]) -> Term {
     let pairs: Vec<_> = entries.iter().map(|(k, v)| (atom(k), *v)).collect();
     heap.map(&pairs, false).unwrap_or(nh::NIL)
 }
@@ -586,11 +587,11 @@ pub(super) fn kind_name(kind: i32) -> Option<&'static str> {
     }
 }
 
-pub(super) fn atom_or_int(heap: &mut Heap, name: Option<&str>, value: i32) -> Term {
+pub(super) fn atom_or_int(heap: &mut TermHeap<impl TermAlloc>, name: Option<&str>, value: i32) -> Term {
     name.map_or_else(|| heap.int(i64::from(value)), atom)
 }
 
-pub(super) fn ip_term(heap: &mut Heap, addr: std::net::IpAddr) -> Term {
+pub(super) fn ip_term(heap: &mut TermHeap<impl TermAlloc>, addr: std::net::IpAddr) -> Term {
     let components: Vec<_> = match addr {
         std::net::IpAddr::V4(a) => a.octets().map(|v| heap.int(i64::from(v))).into(),
         std::net::IpAddr::V6(a) => a.segments().map(|v| heap.int(i64::from(v))).into(),
@@ -660,7 +661,7 @@ impl Address {
         }
     }
 
-    pub(super) fn term(&self, heap: &mut Heap) -> Term {
+    pub(super) fn term(&self, heap: &mut TermHeap<impl TermAlloc>) -> Term {
         match self {
             Address::Ip(SocketAddr::V4(a)) => {
                 let ip = ip_term(heap, (*a.ip()).into());

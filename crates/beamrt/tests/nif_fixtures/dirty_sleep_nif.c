@@ -1,6 +1,8 @@
 /* Dirty NIFs that block their thread for N ms (Track 6D soft real-time regression test).
  * Each returns enif_thread_type() so the test can check where it ran. */
 #include <erl_nif.h>
+#include <stdatomic.h>
+#include <string.h>
 #include <time.h>
 
 static ERL_NIF_TERM block_ms(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[]) {
@@ -35,6 +37,36 @@ static ERL_NIF_TERM chain(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[]) {
 static ERL_NIF_TERM dirty_fail(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[]) {
     (void)argc;
     return enif_raise_exception(env, argv[0]);
+}
+
+static atomic_int dirty_gate;
+
+static ERL_NIF_TERM dirty_hold(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[]) {
+    ErlNifPid owner;
+    if (argc != 1 || !enif_get_local_pid(env, argv[0], &owner) ||
+        !enif_is_current_process_alive(env) || enif_consume_timeslice(env, 100))
+        return enif_make_badarg(env);
+    ERL_NIF_TERM binary;
+    unsigned char *data = enif_make_new_binary(env, 4096, &binary);
+    if (data == NULL)
+        return enif_make_badarg(env);
+    memset(data, 42, 4096);
+    if (!enif_send(env, &owner, NULL, binary))
+        return enif_make_badarg(env);
+    const struct timespec delay = {0, 1000000L};
+    for (int i = 0; i < 5000; ++i) {
+        if (atomic_load_explicit(&dirty_gate, memory_order_acquire))
+            return binary;
+        nanosleep(&delay, NULL);
+    }
+    return enif_make_badarg(env);
+}
+
+static ERL_NIF_TERM release_dirty(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[]) {
+    (void)argc;
+    (void)argv;
+    atomic_store_explicit(&dirty_gate, 1, memory_order_release);
+    return enif_make_atom(env, "ok");
 }
 
 /* A C resource holding one int: crosses process heaps, ETS and persistent_term. */
@@ -85,6 +117,8 @@ static ErlNifFunc funcs[] = {
     {"normal_block", 1, block_ms, 0},
     {"chain", 1, chain, 0},
     {"dirty_fail", 1, dirty_fail, ERL_NIF_DIRTY_JOB_IO_BOUND},
+    {"dirty_hold", 1, dirty_hold, ERL_NIF_DIRTY_JOB_IO_BOUND},
+    {"release_dirty", 1, release_dirty, 0},
 };
 
 ERL_NIF_INIT(beamc_dirty_sleep, funcs, load, NULL, NULL, NULL)

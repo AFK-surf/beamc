@@ -31,6 +31,7 @@ pub mod select;
 pub mod sync;
 pub mod sys;
 
+use crate::process::Process;
 use core::ffi::{c_char, c_int, c_void, CStr};
 use env::{EnvKind, ErlNifEnv, Scheduled};
 use ffi::*;
@@ -686,6 +687,7 @@ fn install(
         bucket.store(Arc::as_ptr(&m).cast_mut(), Ordering::Release);
         let (word, mask) = module_bit(mod_atom);
         NIF_MODULES[word].fetch_or(mask, Ordering::Release);
+        NIF_GEN.fetch_add(1, Ordering::Release);
     }
     Ok(m)
 }
@@ -703,6 +705,9 @@ fn export_bucket(module: u32) -> &'static AtomicPtr<NifModule> {
 pub(crate) const NIF_MODULE_WORDS: usize = crate::atom::MAX_ATOMS.div_ceil(u64::BITS as usize);
 pub(crate) static NIF_MODULES: crate::pad::CachePadded<[AtomicU64; NIF_MODULE_WORDS]> =
     crate::pad::CachePadded::new([const { AtomicU64::new(0) }; NIF_MODULE_WORDS]);
+// A release increment follows publication of each module's export table. A cached miss
+// is valid only as long as no later publication can have satisfied it.
+static NIF_GEN: AtomicU64 = AtomicU64::new(0);
 
 #[inline]
 fn module_bit(module: u32) -> (usize, u64) {
@@ -716,9 +721,28 @@ pub fn lookup(module: u32, function: u32, arity: u32) -> Option<Arc<NifExport>> 
     lookup_export(module, function, arity).cloned()
 }
 
+type ExportKey = (u32, u32, u32);
+const EXPORT_CACHE_SLOTS: usize = 4;
+
+#[derive(Clone, Copy)]
+struct CachedExport {
+    key: ExportKey,
+    export: Option<&'static Arc<NifExport>>,
+    generation: u64,
+}
+
 thread_local! {
-    // A successful lookup remains valid for the lifetime of the runtime.
-    static LAST_EXPORT: Cell<Option<&'static Arc<NifExport>>> = const { Cell::new(None) };
+    static EXPORT_CACHE: [Cell<Option<CachedExport>>; EXPORT_CACHE_SLOTS] =
+        const { [const { Cell::new(None) }; EXPORT_CACHE_SLOTS] };
+}
+
+#[inline]
+fn export_cache_slot((module, function, arity): ExportKey) -> usize {
+    // Keep the three fields distinct before mixing. Adding adjacent function ids and
+    // adjacent arities directly makes alternating adjacent exports evict one another.
+    let key = (u64::from(module) << 42) ^ (u64::from(function) << 21) ^ u64::from(arity);
+    let hash = key.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    (hash >> (u64::BITS - EXPORT_CACHE_SLOTS.trailing_zeros())) as usize
 }
 
 /// Borrows a NIF export from a permanently registered module.
@@ -731,17 +755,27 @@ pub(crate) fn lookup_export(
     if !module_may_override(module) {
         return None;
     }
-    // The NifStart check and the resolver usually request the same export.
-    // Misses remain uncached so a subsequent publication can satisfy them.
-    LAST_EXPORT.with(|slot| {
-        if let Some(export) = slot.get() {
-            if (export.module, export.name, export.arity) == (module, function, arity) {
-                return Some(export);
+    let key = (module, function, arity);
+    EXPORT_CACHE.with(|cache| {
+        let slot = &cache[export_cache_slot(key)];
+        if let Some(entry) = slot.get() {
+            // Published exports are immutable, so a positive hit needs no generation load.
+            if entry.key == key
+                && (entry.export.is_some() || entry.generation == NIF_GEN.load(Ordering::Acquire))
+            {
+                return entry.export;
             }
         }
-        let export = lookup_slow(module, function, arity)?;
-        slot.set(Some(export));
-        Some(export)
+        // Snapshot before looking up the key: a racing publish may invalidate a miss,
+        // but an old miss can never be recorded with the new generation.
+        let generation = NIF_GEN.load(Ordering::Acquire);
+        let export = lookup_slow(module, function, arity);
+        slot.set(Some(CachedExport {
+            key,
+            export,
+            generation,
+        }));
+        export
     })
 }
 
@@ -815,7 +849,7 @@ pub enum NifOutcome {
 /// Result of [`call_nif`]: the outcome's terms live in `env.heap` until the
 /// caller copies them onto the process heap and drops the env.
 pub struct NifCallResult {
-    pub env: Box<ErlNifEnv>,
+    pub env: Box<ErlNifEnv<'static>>,
     pub outcome: NifOutcome,
     /// Dirty pool the final step ran on, if any.
     pub ran_dirty: Option<DirtyKind>,
@@ -843,7 +877,7 @@ struct SendPtr<T>(*mut T);
 // SAFETY: the caller blocks until the dirty job finishes, so the pointee is never shared concurrently.
 unsafe impl<T> Send for SendPtr<T> {}
 
-fn invoke(env: &mut ErlNifEnv, fptr: NifFptr, args: &[Term], dirty: Option<DirtyKind>) -> Term {
+fn invoke(env: &mut ErlNifEnv<'static>, fptr: NifFptr, args: &[Term], dirty: Option<DirtyKind>) -> Term {
     let argc = args.len() as c_int;
     let argv = args.as_ptr() as *const ErlNifTerm;
     match dirty {
@@ -917,125 +951,81 @@ pub fn call_nif(nif: &NifExport, args: &[Term], caller: Caller) -> NifCallResult
     }
 }
 
-thread_local! {
-    static IDLE_NIF_ENV: Cell<Option<Box<ErlNifEnv>>> = const { Cell::new(None) };
-}
-
-#[inline]
-fn take_process_env(
-    module: *const NifModule,
-    pid: Option<Term>,
-    ctx: *mut crate::process::ProcessCtx,
-) -> Box<ErlNifEnv> {
-    if let Ok(Some(mut env)) = IDLE_NIF_ENV.try_with(Cell::take) {
-        env.module = module;
-        env.self_pid = pid.unwrap_or(NON_VALUE);
-        env.ctx = ctx;
-        env
-    } else {
-        allocate_process_env(module, pid, ctx)
-    }
-}
-
-#[cold]
-fn allocate_process_env(
-    module: *const NifModule,
-    pid: Option<Term>,
-    ctx: *mut crate::process::ProcessCtx,
-) -> Box<ErlNifEnv> {
-    ErlNifEnv::boxed_for_process(module, pid, ctx)
-}
-
-#[inline]
-fn recycle_process_env(mut env: Box<ErlNifEnv>) {
-    // Drop the entire arena before publishing the idle box. Releasing an
-    // off-heap resource can call out to C, and the arena can have arbitrarily
-    // large chunks and MSO storage.
-    *env = ErlNifEnv::new(EnvKind::Process);
-    let _ = IDLE_NIF_ENV.try_with(|slot| slot.replace(Some(env)));
-}
-
-/// Where an in-flight [`NifCall`] is in its scheduler migration protocol.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Where an in-flight NIF is in the scheduler migration protocol.
+#[derive(Debug, Clone, Copy)]
 pub enum NifPhase {
-    /// Runs (or resumes) on a normal scheduler.
     Normal,
-    /// The calling process was handed to the dirty pool of this kind; the next step runs on
-    /// one of its threads.
     ToDirty(DirtyKind),
-    /// Finished on a dirty thread; the outcome is delivered once the process is back on a
-    /// normal scheduler.
-    Back,
+    Back(NifOutcome),
 }
 
-/// A NIF call (with its `enif_schedule_nif` continuations) that the scheduler can suspend
-/// and migrate between normal and dirty scheduler threads step by step: unlike
-/// [`call_nif`], no thread ever blocks waiting for a dirty job. The calling process is
-/// suspended onto the scheduler's dirty CPU/IO pool, its normal scheduler keeps running
-/// other processes, and the process migrates back once the dirty step is done.
-pub struct NifCall {
-    pub env: Box<ErlNifEnv>,
-    /// Arena holding any copied arguments across scheduler migration.
-    arg_heap: Option<heap::Heap>,
-    fptr: NifFptr,
-    flags: u32,
-    args: Vec<Term>,
-    pub phase: NifPhase,
-    pub outcome: Option<NifOutcome>,
-    pub ran_dirty: Option<DirtyKind>,
-    pub continuations: usize,
+enum NifArgs {
+    Inline { words: [Term; 16], len: usize },
+    Owned(Vec<Term>),
 }
 
-// SAFETY: a `NifCall` is owned by exactly one process and only touched by the thread
-// currently running that process.
-unsafe impl Send for NifCall {}
-
-impl NifCall {
-    /// Prepares a call of `nif` for `caller`. Use [`NifCall::arg_heap_mut`] to
-    /// own any copied arguments and call [`NifCall::set_args`] before stepping it.
-    pub fn new(nif: &NifExport, caller: Caller) -> Box<NifCall> {
-        Box::new(Self::prepare(nif, caller))
-    }
-
-    /// Prepares a call on the scheduler stack until it needs to migrate.
-    #[inline]
-    pub(crate) fn prepare(nif: &NifExport, caller: Caller) -> Self {
-        Self {
-            env: take_process_env(nif.module_ptr, caller.pid, caller.ctx),
-            arg_heap: None,
-            fptr: nif.fptr,
-            flags: nif.flags,
-            args: Vec::new(),
-            phase: NifPhase::Normal,
-            outcome: None,
-            ran_dirty: None,
-            continuations: 0,
+impl NifArgs {
+    fn from_xregs(process: &Process, arity: usize) -> Self {
+        let mut words = [0; 16];
+        if let Some(dst) = words.get_mut(..arity) {
+            for (index, word) in dst.iter_mut().enumerate() {
+                *word = process.x(index).0;
+            }
+            Self::Inline { words, len: arity }
+        } else {
+            Self::Owned((0..arity).map(|index| process.x(index).0).collect())
         }
     }
 
-    #[inline(always)]
-    pub(crate) fn recycle_env(self) {
-        recycle_process_env(self.env);
+    fn as_slice(&self) -> &[Term] {
+        match self {
+            Self::Inline { words, len } => &words[..*len],
+            Self::Owned(words) => words,
+        }
+    }
+}
+
+/// A NIF call that can migrate with its process. It carries only term words and
+/// continuation state. Each scheduler constructs a fresh, scoped env while it owns
+/// the process. Moving GC is deferred while the call is parked in Process::nif_call.
+pub struct NifCall {
+    module: *const NifModule,
+    fptr: NifFptr,
+    flags: u32,
+    args: NifArgs,
+    timeslice_pct: i32,
+    pub phase: NifPhase,
+}
+
+// SAFETY: module metadata is immutable and permanent. The call and its term words
+// move with the exclusively owned process. No environment or allocator loan is stored.
+unsafe impl Send for NifCall {}
+
+impl NifCall {
+    pub(crate) fn prepare(nif: &NifExport, process: &Process, arity: usize) -> Self {
+        Self {
+            module: nif.module_ptr,
+            fptr: nif.fptr,
+            flags: nif.flags,
+            args: NifArgs::from_xregs(process, arity),
+            timeslice_pct: 0,
+            phase: NifPhase::Normal,
+        }
     }
 
-    pub fn set_args(&mut self, args: Vec<Term>) {
-        self.args = args;
-    }
-
-    pub fn arg_heap_mut(&mut self) -> &mut heap::Heap {
-        self.arg_heap.get_or_insert_with(heap::Heap::new)
-    }
-
-    /// Dirty pool the next step must run on (`None`: a normal scheduler).
     pub fn next_kind(&self) -> Option<DirtyKind> {
         dirty_kind(self.flags)
     }
 
-    /// Runs the steps that belong on the current thread (`here`: `None` on a normal
-    /// scheduler, `Some(kind)` on a dirty thread of that kind). Returns the outcome when
-    /// the call finished, or `None` when the next step must run elsewhere
-    /// ([`NifCall::next_kind`]).
-    pub fn run_here(&mut self, here: Option<DirtyKind>) -> Option<NifOutcome> {
+    /// Executes continuations on the current owner until a step needs another scheduler.
+    pub(crate) fn run_here(
+        &mut self,
+        process: &mut Process,
+        here: Option<DirtyKind>,
+    ) -> Option<NifOutcome> {
+        if self.next_kind() != here {
+            return None;
+        }
         let _g = match here {
             None if thread_type() == ERL_NIF_THR_UNDEFINED => {
                 Some(ThreadTypeGuard::enter(ERL_NIF_THR_NORMAL_SCHEDULER))
@@ -1044,31 +1034,27 @@ impl NifCall {
             Some(DirtyKind::Cpu) => Some(ThreadTypeGuard::enter(ERL_NIF_THR_DIRTY_CPU_SCHEDULER)),
             Some(DirtyKind::Io) => Some(ThreadTypeGuard::enter(ERL_NIF_THR_DIRTY_IO_SCHEDULER)),
         };
+        let mut env = ErlNifEnv::on_process(self.module, process);
+        env.timeslice_pct = self.timeslice_pct;
         loop {
-            let kind = dirty_kind(self.flags);
-            if kind != here {
+            let args = self.args.as_slice();
+            // SAFETY: args and the process-bound env stay live on this thread
+            // for the duration of this invocation.
+            let result = unsafe {
+                (self.fptr)(&mut env, args.len() as c_int, args.as_ptr().cast())
+            } as Term;
+            if env.has_exception() {
+                return Some(NifOutcome::Error(env.exception));
+            }
+            let Some(Scheduled { fptr, flags, args, .. }) = env.scheduled.take() else {
+                return Some(NifOutcome::Return(result));
+            };
+            self.fptr = fptr;
+            self.flags = flags;
+            self.args = NifArgs::Owned(args);
+            if self.next_kind() != here {
+                self.timeslice_pct = env.timeslice_pct;
                 return None;
-            }
-            if kind.is_some() {
-                self.ran_dirty = kind;
-            }
-            let argc = self.args.len() as c_int;
-            let argv = self.args.as_ptr() as *const ErlNifTerm;
-            // SAFETY: erl_nif calling convention; `args` stay alive for the call.
-            let r = unsafe { (self.fptr)(&mut *self.env, argc, argv) } as Term;
-            if self.env.has_exception() {
-                return Some(NifOutcome::Error(self.env.exception));
-            }
-            match self.env.scheduled.take() {
-                Some(Scheduled {
-                    fptr, flags, args, ..
-                }) => {
-                    self.continuations += 1;
-                    self.fptr = fptr;
-                    self.flags = flags;
-                    self.args = args;
-                }
-                None => return Some(NifOutcome::Return(r)),
             }
         }
     }
@@ -1142,7 +1128,7 @@ pub extern "C" fn beamrt_nif_lookup(
 
 // Keeps owned terms alive for `beamrt_nif_call` results until the next call on this thread.
 thread_local! {
-    static LAST_RESULT: core::cell::RefCell<Option<Box<ErlNifEnv>>> = const { core::cell::RefCell::new(None) };
+    static LAST_RESULT: core::cell::RefCell<Option<Box<ErlNifEnv<'static>>>> = const { core::cell::RefCell::new(None) };
 }
 
 /// Calls a NIF from compiled code. The returned term stays valid until the next
@@ -1217,7 +1203,17 @@ mod registry_tests {
         ));
         assert!(lookup_export(module, function, 0).is_none());
 
+        let stale_generation = NIF_GEN.load(Ordering::Acquire);
         let loaded = load_static(NAME, entry, heap::small(1)).expect("load succeeds on retry");
+        // Model a miss obtained before this publication and still in the reader's cache.
+        let published = (module, function, 0);
+        EXPORT_CACHE.with(|cache| {
+            cache[export_cache_slot(published)].set(Some(CachedExport {
+                key: published,
+                export: None,
+                generation: stale_generation,
+            }));
+        });
         assert_eq!(
             loaded
                 .exports()
@@ -1234,6 +1230,13 @@ mod registry_tests {
             lookup_export(module, function, 1).expect("ready/1"),
             &loaded.exports()[1],
         ));
+        assert!(lookup_export(module, function, 2).is_none());
+        let missing = (module, function, 2);
+        EXPORT_CACHE.with(|cache| {
+            let entry = cache[export_cache_slot(missing)].get().unwrap();
+            assert_eq!(entry.key, missing);
+            assert!(entry.export.is_none());
+        });
         assert!(lookup_export(module, function, 2).is_none());
         assert!(lookup_export(atom::atom("beamrt_test_other_module"), function, 0).is_none());
         assert!(matches!(
@@ -1254,45 +1257,5 @@ mod registry_tests {
             drop(registry_writer);
             assert_eq!(result, Ok(Some(Some(DirtyKind::Cpu))));
         });
-    }
-}
-
-#[cfg(test)]
-mod env_reuse_tests {
-    use super::*;
-
-    #[test]
-    fn recycled_env_drops_large_heap_and_resets_call_state() {
-        let mut env = take_process_env(
-            core::ptr::null(),
-            Some(heap::local_pid(1)),
-            core::ptr::null_mut(),
-        );
-        let address = env.as_ptr();
-        env.heap.alloc(128 * 1024);
-        let bytes = vec![42; 4096];
-        let blob = crate::binary::new_rc(bytes);
-        // SAFETY: the test owns the original reference until the end of the test.
-        unsafe { env.heap.refc_binary_shared(blob, (*blob).data, (*blob).len) };
-        env.exception = env.heap.tuple(&[heap::small(1)]);
-        env.timeslice_pct = 80;
-        env.load_priv = core::ptr::dangling_mut();
-        assert_eq!(unsafe { crate::binary::RcBinary::refcount(blob) }, 2);
-
-        recycle_process_env(env);
-        assert_eq!(unsafe { crate::binary::RcBinary::refcount(blob) }, 1);
-
-        let ctx = core::ptr::dangling_mut::<crate::process::ProcessCtx>();
-        let pid = heap::local_pid(2);
-        let mut reused = take_process_env(core::ptr::null(), Some(pid), ctx);
-        assert_eq!(reused.as_ptr(), address);
-        assert_eq!(reused.heap.capacity_words(), 0);
-        assert_eq!(reused.self_pid, pid);
-        assert_eq!(reused.ctx, ctx);
-        assert_eq!(reused.exception, NON_VALUE);
-        assert_eq!(reused.timeslice_pct, 0);
-        assert!(reused.load_priv.is_null());
-        // SAFETY: the reference retained by this test is still live.
-        unsafe { crate::binary::RcBinary::dec(blob) };
     }
 }

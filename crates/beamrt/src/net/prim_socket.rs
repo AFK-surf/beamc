@@ -297,7 +297,7 @@ fn socket_type(env: &ErlNifEnv) -> Result<*const resource::ResourceType, Failure
         .ok_or(Failure::Badarg)
 }
 
-fn socket(env: &ErlNifEnv, t: Term) -> Result<&Arc<Socket>, Failure> {
+fn socket<'a>(env: &'a ErlNifEnv<'_>, t: Term) -> Result<&'a Arc<Socket>, Failure> {
     let nh::View::Resource(hdr) = nh::view(t) else {
         return Err(Failure::Badarg);
     };

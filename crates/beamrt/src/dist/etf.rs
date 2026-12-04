@@ -9,7 +9,8 @@ use super::zlib;
 use crate::binary;
 use crate::map;
 use crate::nif::atom;
-use crate::nif::heap::{self, Heap, Term, NIL};
+use crate::heap::TermAlloc;
+use crate::nif::heap::{self, Heap, Term, TermHeap, NIL};
 use crate::program;
 use crate::record;
 use crate::term::{self, BoxedView, Eterm};
@@ -439,18 +440,18 @@ enum DecodeFrame {
 }
 
 /// Decoding context.
-pub struct Decoder<'a, 'h> {
+pub struct Decoder<'a, 'h, A> {
     pub data: &'a [u8],
     pub pos: usize,
-    pub heap: &'h mut Heap,
+    pub heap: &'h mut TermHeap<A>,
     /// `binary_to_term(B, [safe])`: refuse to create new atoms.
     pub safe: bool,
     /// Atom cache from a distribution header (`ATOM_CACHE_REF`).
     pub atom_cache: Option<&'a [Term]>,
 }
 
-impl<'a, 'h> Decoder<'a, 'h> {
-    pub fn new(data: &'a [u8], heap: &'h mut Heap) -> Self {
+impl<'a, 'h, A: TermAlloc> Decoder<'a, 'h, A> {
+    pub fn new(data: &'a [u8], heap: &'h mut TermHeap<A>) -> Self {
         Decoder {
             data,
             pos: 0,
@@ -925,7 +926,7 @@ impl<'a, 'h> Decoder<'a, 'h> {
 }
 
 /// `binary_to_term/1,2` returning the term and the number of bytes consumed.
-pub fn decode_prefix(data: &[u8], h: &mut Heap, safe: bool) -> Result<(Term, usize), EtfError> {
+pub fn decode_prefix(data: &[u8], h: &mut TermHeap<impl TermAlloc>, safe: bool) -> Result<(Term, usize), EtfError> {
     if data.is_empty() {
         return Err(EtfError::Truncated);
     }

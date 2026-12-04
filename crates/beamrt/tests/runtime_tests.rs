@@ -1849,7 +1849,8 @@ fn dirty_nif_migrates_process_and_keeps_normal_schedulers_responsive() {
         );
         let t = call_dirty_nif(p, "chain", Eterm::small(1)).unwrap();
         assert_eq!(format!("{t}"), "{2,1}");
-        assert_eq!(call_dirty_nif(p, "dirty_fail", a("boom")), Err(a("boom")));
+        let reason = p.tuple(&[a("boom"), Eterm::small(42)]);
+        assert_eq!(call_dirty_nif(p, "dirty_fail", reason), Err(reason));
         assert!(p.process().nif_call.is_none());
     });
     assert_eq!(r, "normal");
@@ -2778,6 +2779,38 @@ fn resources_and_magic_refs_survive_ets_persistent_term_gc_and_owner_exit() {
             dtors0.small_value() + 1,
             "C resource destructor ran once"
         );
+    });
+    assert_eq!(r, "normal");
+}
+
+#[test]
+fn dirty_nif_message_survives_sender_exit_and_gc() {
+    let _g = heavy();
+    dirty_sleep_nif();
+    beamrt::nif_bridge::install_hooks();
+    let r = run(|p| {
+        let parent = p.pid();
+        let child = p.spawn(move |q| {
+            let _ = call_dirty_nif(q, "dirty_hold", parent);
+            q.receive_any(None);
+        });
+        let monitor = p.monitor(child);
+        let binary = p.receive_any(Some(Duration::from_secs(5))).unwrap();
+        assert_eq!(beamrt::binary::as_bytes(binary), Some(&[42; 4096][..]));
+        let root = p.push_root(binary);
+        assert!(scheduler::lookup(child.pid_id()).is_some_and(|process| {
+            process.sh.state.load(Ordering::Acquire) == beamrt::process::ST_DIRTY_RUNNING
+        }));
+
+        p.exit_signal(child, a("kill"));
+        assert_eq!(call_dirty_nif(p, "release_dirty", Eterm::NIL), Ok(a("ok")));
+        let down = p.receive_any(Some(Duration::from_secs(5))).unwrap();
+        let down = down.tuple_elems();
+        assert_eq!(down[0], a("DOWN"));
+        assert!(beamrt::term::eq_exact(down[1], monitor));
+        assert_eq!(&down[2..], &[a("process"), child, a("killed")]);
+        p.gc(true);
+        assert_eq!(beamrt::binary::as_bytes(p.root(root)), Some(&[42; 4096][..]));
     });
     assert_eq!(r, "normal");
 }
