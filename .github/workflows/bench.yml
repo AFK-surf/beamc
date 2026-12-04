@@ -1,0 +1,127 @@
+name: Benchmark
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "proofs/**"
+      - "docs/**"
+      - "**.md"
+  pull_request:
+    branches: [main]
+    paths-ignore:
+      - "proofs/**"
+      - "docs/**"
+      - "**.md"
+  workflow_dispatch:
+
+concurrency:
+  group: ci-bench-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  bench:
+    name: Bench (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-x86_64
+            os: ubuntu-24.04
+          - target: linux-aarch64
+            os: ubuntu-24.04-arm
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo registry and build artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: bench-${{ matrix.target }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            bench-${{ matrix.target }}-
+
+      - name: Build head beamc and libbeamrt.a (release)
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --locked --release --bin beamc
+          cargo build --locked --release --lib -p beamrt
+          mkdir -p "${RUNNER_TEMP}/bench-bins/head"
+          cp target/release/beamc "${RUNNER_TEMP}/bench-bins/head/beamc"
+          cp target/release/libbeamrt.a "${RUNNER_TEMP}/bench-bins/head/libbeamrt.a"
+
+      - name: Build base beamc and libbeamrt.a for PR A/B comparison
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: |
+          set -euo pipefail
+          BASE_SHA="${{ github.event.pull_request.base.sha }}"
+          git worktree add --detach "${RUNNER_TEMP}/base-src" "${BASE_SHA}"
+          mkdir -p "${RUNNER_TEMP}/bench-bins/base"
+          (
+            cd "${RUNNER_TEMP}/base-src"
+            CARGO_TARGET_DIR="${GITHUB_WORKSPACE}/target" cargo build --locked --release --bin beamc
+            CARGO_TARGET_DIR="${GITHUB_WORKSPACE}/target" cargo build --locked --release --lib -p beamrt
+          )
+          cp target/release/beamc "${RUNNER_TEMP}/bench-bins/base/beamc"
+          cp target/release/libbeamrt.a "${RUNNER_TEMP}/bench-bins/base/libbeamrt.a"
+          git worktree remove --force "${RUNNER_TEMP}/base-src"
+
+      - name: Run benchmark suite (size, compile speed, runtime speed)
+        id: run_bench
+        shell: bash
+        env:
+          ALLOW_REG: ${{ contains(github.event.pull_request.labels.*.name, 'perf-regression-ok') }}
+        run: |
+          set -euo pipefail
+          chmod +x scripts/ci-bench.py
+          ARGS=(
+            --beamc "${RUNNER_TEMP}/bench-bins/head/beamc"
+            --beamrt "${RUNNER_TEMP}/bench-bins/head/libbeamrt.a"
+            --pairs 3
+            --json-out "bench-${{ matrix.target }}.json"
+            --md-out "bench-${{ matrix.target }}.md"
+          )
+          if [[ "${{ github.event_name }}" == "pull_request" ]]; then
+            ARGS+=(
+              --base-beamc "${RUNNER_TEMP}/bench-bins/base/beamc"
+              --base-beamrt "${RUNNER_TEMP}/bench-bins/base/libbeamrt.a"
+            )
+          fi
+          if [[ "${ALLOW_REG}" == "true" ]]; then
+            ARGS+=(--allow-regression)
+          fi
+
+          set +e
+          python3 scripts/ci-bench.py "${ARGS[@]}"
+          RC=$?
+          set -e
+
+          if [[ -f "bench-${{ matrix.target }}.md" ]]; then
+            cat "bench-${{ matrix.target }}.md" >> "${GITHUB_STEP_SUMMARY}"
+          fi
+          exit "${RC}"
+
+      - name: Upload benchmark results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bench-${{ matrix.target }}
+          path: |
+            bench-${{ matrix.target }}.json
+            bench-${{ matrix.target }}.md
+          retention-days: 90
