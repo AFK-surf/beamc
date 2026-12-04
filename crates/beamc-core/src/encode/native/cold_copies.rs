@@ -170,10 +170,7 @@ impl<'a> Sites<'a> {
         &mut self, e: &mut X86Emitter, prim_fixups: &mut Vec<PrimFixup>,
         pcs: &mut [u32], ops: &[MachOp],
     ) -> usize {
-        if !self.in_cold {
-            return 0;
-        }
-        super::x64_setup::emit(e, self.relocs, prim_fixups, pcs, ops)
+        super::x64_setup::emit(e, self.relocs, prim_fixups, pcs, ops, self.in_cold)
     }
 
     fn emit_setup(&mut self, e: &mut X86Emitter, sp_pcs: &mut [u32], ops: &[MachOp]) -> usize {

@@ -40,13 +40,16 @@ fn is_scratch_dead_after(reg: u8, rest: &[MachOp]) -> bool {
             | MachOp::Ret
             | MachOp::Jmp { .. }
             | MachOp::TailJmpFunc { .. }
-            | MachOp::TailJmpInd { .. }
             | MachOp::CallFunc { .. }
             | MachOp::CallRt { .. }
-            | MachOp::CallInd { .. }
             | MachOp::Trap
             | MachOp::FrameExit { .. }
             | MachOp::GrowStack { .. } => return true,
+            MachOp::CallInd { reg: target, .. } | MachOp::TailJmpInd { reg: target, .. }
+                if *target != reg =>
+            {
+                return true;
+            }
             MachOp::MovRI { dst, .. }
             | MachOp::PrimDesc { dst, .. }
             | MachOp::SetCC { dst, .. }
