@@ -712,6 +712,35 @@ pub fn make_list_with_tail<A: TermAlloc + ?Sized>(
     Eterm::make_cons(p)
 }
 
+/// Copies the first `len` cells of `list` (which must have at least that many) into one
+/// fresh block, ending in `tail`: the `++` copy, one pass, no temporary buffer.
+pub fn copy_list_prefix<A: TermAlloc + ?Sized>(
+    a: &mut A,
+    list: Eterm,
+    len: usize,
+    tail: Eterm,
+) -> Eterm {
+    if len == 0 {
+        return tail;
+    }
+    let p = a.alloc_words(2 * len);
+    let mut src = list;
+    unsafe {
+        for i in 0..len {
+            debug_assert!(src.is_cons());
+            let c = p.add(2 * i);
+            *c = src.head().0;
+            *c.add(1) = if i + 1 == len {
+                tail.0
+            } else {
+                Eterm::make_cons(p.add(2 * (i + 1))).0
+            };
+            src = src.tail();
+        }
+    }
+    Eterm::make_cons(p)
+}
+
 pub fn make_list<A: TermAlloc + ?Sized>(a: &mut A, elems: &[Eterm]) -> Eterm {
     make_list_with_tail(a, elems, Eterm::NIL)
 }
