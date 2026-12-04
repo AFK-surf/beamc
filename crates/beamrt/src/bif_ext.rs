@@ -862,7 +862,7 @@ pub fn pt_get(p: &mut Process, x: &[Eterm]) -> BifResult {
 }
 
 pub fn pt_get_all(p: &mut Process, _: &[Eterm]) -> BifResult {
-    let all = ets::pterm::get_all_terms(p);
+    let all = ets::pterm::get_all_for_process(p);
     charge(p, all.len());
     let items: Vec<Eterm> = all
         .into_iter()

@@ -54,9 +54,17 @@ impl PersistentSlab {
         self.value.0
     }
 
+    fn shares(&self, term: Eterm) -> bool {
+        (term.is_cons() || term.is_boxed())
+            && (self.range.0..self.range.1).contains(&term.ptr_addr())
+    }
+
     fn shares_value(&self) -> bool {
-        (self.value.is_cons() || self.value.is_boxed())
-            && (self.range.0..self.range.1).contains(&self.value.ptr_addr())
+        self.shares(self.value)
+    }
+
+    fn shares_storage(&self) -> bool {
+        self.shares(self.key) || self.shares(self.value)
     }
 }
 
@@ -267,7 +275,7 @@ fn update(f: impl FnOnce(&Snapshot) -> Option<(Snapshot, Vec<Arc<PersistentSlab>
     }
     // Processes that used the old snapshot published their borrow before
     // leaving its epoch. Publish retirement while writers are serialized.
-    let wake = retire(removed.extract_if(.., |slab| slab.shares_value()).collect());
+    let wake = retire(removed.extract_if(.., |slab| slab.shares_storage()).collect());
     drop(writer);
     // SAFETY: readers of the old snapshot have left its epoch. Dropping a
     // fragment can run a native resource destructor, so release it unlocked.
@@ -386,6 +394,44 @@ pub fn info() -> (usize, usize) {
                 bytes + size_of::<PersistentSlab>() + slab.storage.allocated_bytes(),
             )
         })
+    })
+}
+
+/// Borrow all `(key, value)` pairs on a compiled process without copying
+/// persistent slab storage. Rust-native or unstarted callers fall back to
+/// copying, matching [`get_for_process`].
+pub(crate) fn get_all_for_process(p: &mut Process) -> Vec<(Eterm, Eterm)> {
+    let can_borrow = p.started && !p.is_rust_native();
+    read(|snapshot| {
+        let mut borrowed = false;
+        let mut entries = Vec::new();
+        for slab in snapshot.values().flatten() {
+            let key = if slab.shares(slab.key) {
+                if can_borrow {
+                    borrowed = true;
+                    slab.key
+                } else {
+                    heap::copy_term(slab.key, p)
+                }
+            } else {
+                slab.key
+            };
+            let value = if slab.shares(slab.value) {
+                if can_borrow {
+                    borrowed = true;
+                    slab.value
+                } else {
+                    heap::copy_term(slab.value, p)
+                }
+            } else {
+                slab.value
+            };
+            entries.push((key, value));
+        }
+        if borrowed {
+            record_borrow(p);
+        }
+        entries
     })
 }
 
@@ -606,5 +652,134 @@ mod tests {
         assert!(!put_new(key.0, Eterm::small(2).0));
         assert!(erase_term(key));
         assert_hibernating_reader_releases_retired_slabs(value);
+    }
+
+    static GET_ALL_BORROW_RESULT: AtomicUsize = AtomicUsize::new(0);
+    static GET_ALL_VAL_PTR: AtomicUsize = AtomicUsize::new(0);
+    static GET_ALL_KEY_PTR: AtomicUsize = AtomicUsize::new(0);
+
+    extern "C" fn enter_get_all_hibernation(ctx: *mut ProcessCtx) -> u64 {
+        let p = unsafe { from_ctx(ctx) };
+        let val_key = p.x(0);
+        let box_key_tag = p.x(1);
+        let entries = get_all_for_process(p);
+        let mut found_val = None;
+        let mut found_box_key = None;
+        for (k, v) in entries {
+            if term::eq_exact(k, val_key) {
+                found_val = Some(v);
+            } else if k.is_tuple()
+                && k.tuple_elems().len() == 2
+                && term::eq_exact(k.tuple_elems()[0], box_key_tag)
+            {
+                found_box_key = Some((k, v));
+            }
+        }
+        let (Some(val), Some((box_key, imm_val))) = (found_val, found_box_key) else {
+            GET_ALL_BORROW_RESULT.store(10, Ordering::Release);
+            return Eterm::NORMAL.0;
+        };
+        // Both must be zero-copy pointers directly into their persistent slabs.
+        if !p.literal_borrower
+            || val.0 as usize != GET_ALL_VAL_PTR.load(Ordering::Acquire)
+            || box_key.0 as usize != GET_ALL_KEY_PTR.load(Ordering::Acquire)
+            || imm_val != Eterm::small(42)
+        {
+            GET_ALL_BORROW_RESULT.store(11, Ordering::Release);
+            return Eterm::NORMAL.0;
+        }
+        let name = crate::atom::atom("saved_get_all");
+        let pair = heap::make_tuple(p, &[val, box_key]);
+        let args = heap::make_cons(p, pair, Eterm::NIL);
+        let _ = crate::exports::hibernate(p, &[name, name, args]);
+        p.entry = Entry::Compiled(resume_get_all_hibernation as *const () as usize);
+        p.yield_reason = Y_HIBERNATE;
+        unsafe { crate::asm_ctx::beamrt_ctx_switch_out(ctx) };
+        unreachable!("hibernate discarded the old stack");
+    }
+
+    extern "C" fn resume_get_all_hibernation(ctx: *mut ProcessCtx) -> u64 {
+        let p = unsafe { from_ctx(ctx) };
+        let call = p.x(0);
+        let intact = call.is_tuple() && {
+            let pair = call.tuple_elems()[2].head();
+            let elems = pair.tuple_elems();
+            let val = elems[0];
+            let box_key = elems[1];
+            // After overwrite + erase + sweep, both terms must have been evacuated
+            // off the retired slabs onto the process heap with intact contents.
+            val.0 as usize != GET_ALL_VAL_PTR.load(Ordering::Acquire)
+                && box_key.0 as usize != GET_ALL_KEY_PTR.load(Ordering::Acquire)
+                && heap::binary_bytes(val.tuple_elems()[0])
+                    .is_some_and(|b| b.len() == 4096 && b.iter().all(|&x| x == 5))
+                && heap::binary_bytes(box_key.tuple_elems()[1])
+                    .is_some_and(|b| b.len() == 1024 && b.iter().all(|&x| x == 9))
+        };
+        GET_ALL_BORROW_RESULT.store(if intact { 1 } else { 2 }, Ordering::Release);
+        Eterm::NORMAL.0
+    }
+
+    #[test]
+    fn get_all_for_process_borrows_keys_and_values_safely_across_overwrite_and_erase() {
+        GET_ALL_BORROW_RESULT.store(0, Ordering::Release);
+        let val_key = crate::atom::atom("pterm_get_all_val_key");
+        let box_key_tag = crate::atom::atom("pterm_get_all_box_key_tag");
+        let mut frag = HeapFrag::new();
+        let val_bin = heap::make_binary(&mut frag, &vec![5; 4096]);
+        let val_term = heap::make_tuple(&mut frag, &[val_bin, val_bin]);
+        let key_bin = heap::make_binary(&mut frag, &vec![9; 1024]);
+        let box_key = heap::make_tuple(&mut frag, &[box_key_tag, key_bin]);
+
+        put_term(val_key, val_term, false);
+        put_term(box_key, Eterm::small(42), false);
+
+        // Record the published slab addresses for zero-copy and post-sweep assertions.
+        read(|snapshot| {
+            let val_slab = find(snapshot, val_key).unwrap();
+            let key_slab = find(snapshot, box_key).unwrap();
+            assert!(val_slab.shares_value());
+            assert!(key_slab.shares_storage());
+            assert!(!key_slab.shares_value());
+            GET_ALL_VAL_PTR.store(val_slab.value.0 as usize, Ordering::Release);
+            GET_ALL_KEY_PTR.store(key_slab.key.0 as usize, Ordering::Release);
+        });
+
+        let reader = scheduler::spawn_compiled(
+            enter_get_all_hibernation as *const () as usize,
+            &[val_key, box_key_tag],
+            SpawnOpts::default(),
+            None,
+        );
+        let process = scheduler::lookup(reader.pid.pid_id()).unwrap();
+        let wait_for = |condition: &dyn Fn() -> bool| {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while !condition() {
+                assert!(Instant::now() < deadline, "get_all borrow test timed out");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        };
+        wait_for(&|| {
+            process.sh.state.load(Ordering::Acquire) == ST_WAITING
+                || GET_ALL_BORROW_RESULT.load(Ordering::Acquire) != 0
+        });
+        assert_eq!(GET_ALL_BORROW_RESULT.load(Ordering::Acquire), 0);
+
+        let gen0 = generation();
+        // Overwrite boxed-value entry -> must retire old slab.
+        put_term(val_key, Eterm::small(99), false);
+        assert_eq!(generation(), gen0 + 1);
+        // Erase boxed-key + immediate-value entry -> must ALSO retire its slab!
+        assert!(erase_term(box_key));
+        assert_eq!(generation(), gen0 + 2);
+
+        wait_for(&|| {
+            RETIRED_COUNT.load(Ordering::Acquire) == 0
+                && process.sh.state.load(Ordering::Acquire) == ST_WAITING
+        });
+        scheduler::send_external(reader.pid, |_| Eterm::TRUE);
+        wait_for(&|| GET_ALL_BORROW_RESULT.load(Ordering::Acquire) != 0);
+        assert_eq!(GET_ALL_BORROW_RESULT.load(Ordering::Acquire), 1);
+
+        assert!(erase_term(val_key));
     }
 }
