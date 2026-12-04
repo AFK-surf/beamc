@@ -1209,6 +1209,7 @@ const INLINE_IOLIST_STEPS: usize = 512;
 const INLINE_IOLIST_BYTES: usize = 4096;
 const INLINE_IOLIST_TAILS: usize = 64;
 
+#[inline(always)]
 fn aligned_iolist_bytes(term: Eterm) -> Option<&'static [u8]> {
     if !term.is_bitstring() {
         return None;
@@ -1222,6 +1223,9 @@ fn aligned_iolist_bytes(term: Eterm) -> Option<&'static [u8]> {
 fn short_iolist_to_binary(p: &mut Process, mut cur: Eterm) -> BifResult {
     use core::mem::MaybeUninit;
 
+    const BYTE_SMALL_MASK: u64 = !(255u64 << abi::SMALL_SHIFT);
+    const _: () = assert!(abi::TAG_SMALL_MASK == (1u64 << abi::SMALL_SHIFT) - 1);
+
     // Leave the step that can exhaust the budget to the preemptible walker.
     let reductions = p
         .ctx
@@ -1233,21 +1237,6 @@ fn short_iolist_to_binary(p: &mut Process, mut cur: Eterm) -> BifResult {
     let mut tail_count = 0;
     let mut prefix = [MaybeUninit::<u8>::uninit(); INLINE_IOLIST_BYTES];
     let mut len = 0;
-    let mut append = |bytes: &[u8]| {
-        if bytes.len() > prefix.len() - len {
-            return false;
-        }
-        // Only the next bytes of the prefix become initialized.
-        unsafe {
-            core::ptr::copy_nonoverlapping(
-                bytes.as_ptr(),
-                prefix.as_mut_ptr().add(len).cast(),
-                bytes.len(),
-            );
-        }
-        len += bytes.len();
-        true
-    };
     let mut steps = 0;
     let complete = 'walk: loop {
         while cur.is_cons() {
@@ -1256,40 +1245,71 @@ fn short_iolist_to_binary(p: &mut Process, mut cur: Eterm) -> BifResult {
             }
             let head = cur.head();
             let tail = cur.tail();
-            if let Some(byte) = head.as_small() {
-                let Ok(byte) = u8::try_from(byte) else {
-                    break 'walk false;
-                };
-                if !append(&[byte]) {
+            if (head.0 ^ abi::TAG_SMALL) & BYTE_SMALL_MASK == 0 {
+                if len == INLINE_IOLIST_BYTES {
                     break 'walk false;
                 }
+                // SAFETY: `len < INLINE_IOLIST_BYTES` checked above.
+                unsafe { prefix.get_unchecked_mut(len).write((head.0 >> abi::SMALL_SHIFT) as u8) };
+                len += 1;
                 cur = tail;
             } else if head.is_cons() {
                 if !tail.is_nil() {
-                    let Some(slot) = tails.get_mut(tail_count) else {
+                    if tail_count == INLINE_IOLIST_TAILS {
                         break 'walk false;
-                    };
-                    slot.write(tail);
+                    }
+                    // SAFETY: `tail_count < INLINE_IOLIST_TAILS` checked above.
+                    unsafe { tails.get_unchecked_mut(tail_count).write(tail) };
                     tail_count += 1;
                 }
                 cur = head;
+            } else if head.is_nil() {
+                cur = tail;
             } else {
-                if !head.is_nil() {
-                    // The cons and its binary head consume two logical steps.
-                    if steps + 1 == limit
-                        || !aligned_iolist_bytes(head).is_some_and(&mut append)
-                    {
-                        break 'walk false;
-                    }
-                    steps += 1;
+                // The cons and its binary head consume two logical steps.
+                if steps + 1 == limit {
+                    break 'walk false;
                 }
+                let Some(bytes) = aligned_iolist_bytes(head) else {
+                    break 'walk false;
+                };
+                if bytes.len() > INLINE_IOLIST_BYTES - len {
+                    break 'walk false;
+                }
+                if !bytes.is_empty() {
+                    unsafe {
+                        core::ptr::copy_nonoverlapping(
+                            bytes.as_ptr(),
+                            prefix.as_mut_ptr().add(len).cast(),
+                            bytes.len(),
+                        );
+                    }
+                    len += bytes.len();
+                }
+                steps += 1;
                 cur = tail;
             }
             steps += 1;
         }
         if !cur.is_nil() {
-            if steps == limit || !aligned_iolist_bytes(cur).is_some_and(&mut append) {
+            if steps == limit {
                 break false;
+            }
+            let Some(bytes) = aligned_iolist_bytes(cur) else {
+                break false;
+            };
+            if bytes.len() > INLINE_IOLIST_BYTES - len {
+                break false;
+            }
+            if !bytes.is_empty() {
+                unsafe {
+                    core::ptr::copy_nonoverlapping(
+                        bytes.as_ptr(),
+                        prefix.as_mut_ptr().add(len).cast(),
+                        bytes.len(),
+                    );
+                }
+                len += bytes.len();
             }
             steps += 1;
         }
@@ -1583,25 +1603,50 @@ fn b_maps_to_list(p: &mut Process, a: &[Eterm]) -> BifResult {
     }
 }
 fn b_maps_from_list(p: &mut Process, a: &[Eterm]) -> BifResult {
-    let len = a[0].proper_list_len().ok_or_else(Exc::badarg)?;
-    let pairs = a[0].list_iter().map(|term| {
-        if term.is_tuple() {
-            if let [key, value] = term.tuple_elems() {
-                return Ok((*key, *value));
-            }
-        }
-        Err(Exc::badarg())
-    });
-    if len <= map::FLAT_MAX {
-        let mut inline = [(Eterm::NIL, Eterm::NIL); map::FLAT_MAX];
-        for (pair, value) in inline.iter_mut().zip(pairs) {
-            *pair = value?;
-        }
-        Ok(map::from_pairs(p, &inline[..len]))
-    } else {
-        let pairs: Result<Vec<_>, _> = pairs.collect();
-        Ok(map::from_pairs(p, &pairs?))
+    let mut cur = a[0];
+    if cur.is_nil() {
+        return Ok(map::empty(p));
     }
+    let mut inline = [core::mem::MaybeUninit::<(Eterm, Eterm)>::uninit(); map::FLAT_MAX];
+    let mut len = 0usize;
+    while cur.is_cons() {
+        let item = cur.head();
+        if !item.is_boxed() || item.header() != term::cmp_fast_layout::TUPLE_2_HEADER {
+            return Err(Exc::badarg());
+        }
+        let pair = (item.word_term(0), item.word_term(1));
+        cur = cur.tail();
+        if len < map::FLAT_MAX {
+            // SAFETY: `len < map::FLAT_MAX` checked above.
+            unsafe { inline.get_unchecked_mut(len).write(pair) };
+            len += 1;
+        } else {
+            let mut pairs = Vec::with_capacity(map::FLAT_MAX * 2);
+            // SAFETY: `inline[..map::FLAT_MAX]` was initialized above.
+            pairs.extend_from_slice(unsafe {
+                core::slice::from_raw_parts(inline.as_ptr().cast(), map::FLAT_MAX)
+            });
+            pairs.push(pair);
+            while cur.is_cons() {
+                let item = cur.head();
+                if !item.is_boxed() || item.header() != term::cmp_fast_layout::TUPLE_2_HEADER {
+                    return Err(Exc::badarg());
+                }
+                pairs.push((item.word_term(0), item.word_term(1)));
+                cur = cur.tail();
+            }
+            if !cur.is_nil() {
+                return Err(Exc::badarg());
+            }
+            return Ok(map::from_pairs(p, &pairs));
+        }
+    }
+    if !cur.is_nil() {
+        return Err(Exc::badarg());
+    }
+    // SAFETY: `inline[..len]` was initialized in the loop above.
+    let pairs = unsafe { core::slice::from_raw_parts(inline.as_ptr().cast(), len) };
+    Ok(map::from_pairs(p, pairs))
 }
 fn b_maps_new(p: &mut Process, _: &[Eterm]) -> BifResult {
     Ok(map::empty(p))
@@ -1613,20 +1658,36 @@ fn b_maps_merge(p: &mut Process, a: &[Eterm]) -> BifResult {
     if !a[1].is_map() {
         return Err(badmap(p, a[1]));
     }
+    if map::size(a[1]) == 0 {
+        return Ok(a[0]);
+    }
+    if map::size(a[0]) == 0 {
+        return Ok(a[1]);
+    }
     if let (Some((left_keys, left_values)), Some((right_keys, right_values))) =
         (map::flat_parts(a[0]), map::flat_parts(a[1]))
     {
-        let len = left_keys.len() + right_keys.len();
-        if len <= map::FLAT_MAX {
-            let mut pairs = [(Eterm::NIL, Eterm::NIL); map::FLAT_MAX];
-            let entries = left_keys
-                .iter()
-                .zip(left_values)
-                .chain(right_keys.iter().zip(right_values));
-            for (pair, (&key, &value)) in pairs.iter_mut().zip(entries) {
-                *pair = (Eterm(key), Eterm(value));
+        if map::has_ordered_flat_parts(a[0]) && map::has_ordered_flat_parts(a[1]) {
+            if let Some(merged) =
+                map::merge_ordered_flat(p, left_keys, left_values, right_keys, right_values)
+            {
+                return Ok(merged);
             }
-            return Ok(map::from_pairs(p, &pairs[..len]));
+        } else {
+            let len = left_keys.len() + right_keys.len();
+            if len <= map::FLAT_MAX {
+                let mut pairs = [core::mem::MaybeUninit::<(Eterm, Eterm)>::uninit(); map::FLAT_MAX];
+                let entries = left_keys
+                    .iter()
+                    .zip(left_values)
+                    .chain(right_keys.iter().zip(right_values));
+                for (pair, (&key, &value)) in pairs.iter_mut().zip(entries) {
+                    pair.write((Eterm(key), Eterm(value)));
+                }
+                // SAFETY: `entries` has length `len` and initialized `pairs[..len]`.
+                let slice = unsafe { core::slice::from_raw_parts(pairs.as_ptr().cast(), len) };
+                return Ok(map::from_pairs(p, slice));
+            }
         }
     }
     let mut pairs = map::sorted_entries(a[0]);

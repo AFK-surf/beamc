@@ -963,6 +963,32 @@ fn equal_tuple(a: Eterm, b: Eterm, arity: usize, exact: bool) -> bool {
     true
 }
 
+/// Fast path for top-level flat-map equality without setting up `CompareStack`.
+/// Bounded to depth 1: any nested compound value delegates to iterative `equal_compound`.
+fn equal_flat_map(a: Eterm, b: Eterm, exact: bool) -> bool {
+    let (Some((ka, va)), Some((kb, vb))) = (crate::map::flat_parts(a), crate::map::flat_parts(b))
+    else {
+        return equal_compound(a, b, exact);
+    };
+    if ka.len() != kb.len() {
+        return false;
+    }
+    for (&xk, &yk) in ka.iter().zip(kb) {
+        if !eq_pair::<false>(Eterm(xk), Eterm(yk), true) {
+            if crate::map::has_ordered_flat_parts(a) && crate::map::has_ordered_flat_parts(b) {
+                return false;
+            }
+            return equal_compound(a, b, exact);
+        }
+    }
+    for (&xv, &yv) in va.iter().zip(vb) {
+        if !eq_pair::<false>(Eterm(xv), Eterm(yv), exact) {
+            return false;
+        }
+    }
+    true
+}
+
 fn equal_compound(a: Eterm, b: Eterm, exact: bool) -> bool {
     cmp_impl::<true>(a, b, exact, None) == Ordering::Equal
 }
@@ -1044,6 +1070,7 @@ fn eq_pair<const EXPAND_TUPLE: bool>(a: Eterm, b: Eterm, exact: bool) -> bool {
             a.word(0) == b.word(0)
         }
         abi::HDR_REF => cmp_ref_words(local_ref_words(a), local_ref_words(b)) == Ordering::Equal,
+        abi::HDR_MAP if EXPAND_TUPLE => equal_flat_map(a, b, exact),
         _ => equal_compound(a, b, exact),
     }
 }
