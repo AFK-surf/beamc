@@ -505,15 +505,15 @@ pub fn from_pairs<A: TermAlloc + ?Sized>(a: &mut A, pairs: &[(Eterm, Eterm)]) ->
         let kept = sort_flat_pairs_indices(pairs, &mut out);
         return make_flat_from(a, out[..kept].iter().map(|&idx| pairs[idx as usize]));
     }
-    let mut v: Vec<(Eterm, Eterm)> = Vec::with_capacity(pairs.len());
-    // Stable sort keeps insertion order among equal keys; keep the last of each run.
-    let mut idx: Vec<usize> = (0..pairs.len()).collect();
-    idx.sort_by(|&i, &j| term::cmp_exact(pairs[i].0, pairs[j].0).then(i.cmp(&j)));
-    for (n, &i) in idx.iter().enumerate() {
-        let last_of_run = n + 1 == idx.len()
-            || term::cmp_exact(pairs[i].0, pairs[idx[n + 1]].0) != Ordering::Equal;
+    // The sort is stable, so equal keys stay in insertion order; keep the last of each run.
+    let mut sorted = pairs.to_vec();
+    term::sort_pairs_by_key_exact(&mut sorted);
+    let mut v: Vec<(Eterm, Eterm)> = Vec::with_capacity(sorted.len());
+    for (n, &pair) in sorted.iter().enumerate() {
+        let last_of_run =
+            n + 1 == sorted.len() || term::cmp_exact(pair.0, sorted[n + 1].0) != Ordering::Equal;
         if last_of_run {
-            v.push(pairs[i]);
+            v.push(pair);
         }
     }
     if v.len() <= FLAT_MAX {
@@ -791,7 +791,7 @@ pub(crate) fn put_many<A: TermAlloc + ?Sized>(
     // SAFETY: the iterators supplied keys.len() + nadded entries, all written above.
     let entries: &mut [(Eterm, Eterm)] =
         unsafe { core::slice::from_raw_parts_mut(entries.as_mut_ptr().cast(), n) };
-    entries.sort_unstable_by(|left, right| term::cmp_exact(left.0, right.0));
+    term::sort_pairs_by_key_exact(entries);
     Ok(make_flat(a, entries))
 }
 
@@ -911,6 +911,13 @@ fn promote_flat(
     build_hamt(a, &mut entries, 0, true)
 }
 
+/// Sorts HAMT entries by their hash slot at `level`, stable (outside the generic
+/// `build_hamt`, so every allocator shares one instance of the sort).
+#[inline(never)]
+fn sort_by_hash_slot(entries: &mut [(u64, Eterm, Eterm)], level: u32) {
+    entries.sort_by_key(|e| (e.0 >> (level * BITS)) & 31);
+}
+
 fn build_hamt<A: TermAlloc + ?Sized>(
     a: &mut A,
     entries: &mut [(u64, Eterm, Eterm)],
@@ -920,7 +927,7 @@ fn build_hamt<A: TermAlloc + ?Sized>(
     if level >= MAX_DEPTH {
         return emit_collision(a, entries.iter().map(|&(_, key, value)| (key, value)));
     }
-    entries.sort_by_key(|e| (e.0 >> (level * BITS)) & 31);
+    sort_by_hash_slot(entries, level);
     let mut children = [Eterm::NIL; 1 << BITS];
     let mut nchildren = 0usize;
     let mut bitmap = 0u32;

@@ -361,23 +361,23 @@ impl Hash {
             hash.step(task);
         }
         if self.legacy {
-            let mut fields: Vec<_> = (0..size).collect();
-            fields.sort_unstable_by_key(|&index| def.fields[index].atom_id());
+            // The descriptor keeps the fields in atom id order (ties in definition order).
+            let fields = def.indices_by_atom_id();
             self.stack
                 .push(Task::Finish(word(PRIMES[14]), word(size as u32 + 1)));
             self.stack.extend(
                 fields
-                    .iter()
+                    .clone()
                     .rev()
-                    .map(|&index| Task::Term(crate::record::value(term, index))),
+                    .map(|index| Task::Term(crate::record::value(term, index))),
             );
             self.stack
                 .push(Task::Finish(word(PRIMES[8]), word(size as u32 + 5)));
             self.stack.extend(
                 fields
-                    .iter()
+                    .clone()
                     .rev()
-                    .map(|&index| Task::Term(def.fields[index])),
+                    .map(|index| Task::Term(def.fields[index])),
             );
             self.stack.extend([
                 Task::Term(Eterm::from_bool(def.exported)),
