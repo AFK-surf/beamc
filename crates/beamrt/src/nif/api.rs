@@ -18,7 +18,7 @@ use std::borrow::Cow;
 use std::ffi::CString;
 
 #[inline]
-unsafe fn envr<'a>(env: *mut ErlNifEnv) -> &'a mut ErlNifEnv {
+unsafe fn envr<'a, 'p>(env: *mut ErlNifEnv<'p>) -> &'a mut ErlNifEnv<'p> {
     &mut *env
 }
 
@@ -121,13 +121,16 @@ pub unsafe extern "C" fn enif_priv_data(env: *mut ErlNifEnv) -> *mut c_void {
 }
 
 #[no_mangle]
-pub extern "C" fn enif_alloc_env() -> *mut ErlNifEnv {
+pub extern "C" fn enif_alloc_env() -> *mut ErlNifEnv<'static> {
     Box::into_raw(Box::new(ErlNifEnv::new(EnvKind::Independent)))
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn enif_free_env(env: *mut ErlNifEnv) {
-    if !env.is_null() {
+    if env
+        .as_ref()
+        .is_some_and(|env| env.kind == EnvKind::Independent)
+    {
         drop(Box::from_raw(env));
     }
 }
@@ -1098,7 +1101,7 @@ pub unsafe extern "C" fn enif_consume_timeslice(env: *mut ErlNifEnv, percent: c_
         return 0;
     }
     e.timeslice_pct = e.timeslice_pct.saturating_add(percent);
-    if let Some(ctx) = e.ctx.as_mut() {
+    if let Some(ctx) = e.context() {
         ctx.reds_left -= abi::CONTEXT_REDS * percent as i64 / 100;
         if ctx.reds_left <= 0 {
             return 1;
@@ -1163,14 +1166,12 @@ pub unsafe extern "C" fn enif_is_pid_undefined(pid: *const ErlNifPid) -> c_int {
     b((*pid).pid == r(heap::atom_term(abi::ATOM_UNDEFINED)))
 }
 
-unsafe fn take_message(msg_env: *mut ErlNifEnv, msg: ErlNifTerm) -> OwnedTerm {
+unsafe fn take_message(msg_env: *mut ErlNifEnv, msg: ErlNifTerm) -> Option<OwnedTerm> {
     match env_mut(msg_env) {
-        Some(me) => {
-            let heap = core::mem::take(&mut me.heap);
-            me.clear();
-            OwnedTerm::from_heap(heap, t(msg))
-        }
-        None => OwnedTerm::new(t(msg)),
+        Some(me) => me
+            .take_message_heap()
+            .map(|heap| OwnedTerm::from_heap(heap, t(msg))),
+        None => Some(OwnedTerm::new(t(msg))),
     }
 }
 
@@ -1182,7 +1183,9 @@ pub unsafe extern "C" fn enif_send(
     msg: ErlNifTerm,
 ) -> c_int {
     let to = t((*to_pid).pid);
-    let owned = take_message(msg_env, msg);
+    let Some(owned) = take_message(msg_env, msg) else {
+        return 0;
+    };
     if !heap::is_pid(to) {
         return 0;
     }
@@ -1195,7 +1198,9 @@ pub unsafe extern "C" fn enif_port_command(
     msg_env: *mut ErlNifEnv,
     msg: ErlNifTerm,
 ) -> c_int {
-    let owned = take_message(msg_env, msg);
+    let Some(owned) = take_message(msg_env, msg) else {
+        return 0;
+    };
     b(hooks().port_command(t((*to_port).port_id), owned))
 }
 #[no_mangle]

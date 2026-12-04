@@ -152,22 +152,16 @@ const CHUNK_WORDS: usize = 1024;
 
 /// Bump-allocated term heap with stable addresses (chunks never move) plus an
 /// off-heap ("MSO") list of canonical `HDR_REFC_BIN` / `HDR_RESOURCE_BIN` header pointers.
-pub struct Heap {
+pub struct HeapArena {
     chunks: Vec<Box<[MaybeUninit<u64>]>>,
     top: usize,
     mso: Vec<*mut u64>,
 }
 
 // SAFETY: a heap exclusively owns its chunks; off-heap objects are refcounted atomically.
-unsafe impl Send for Heap {}
+unsafe impl Send for HeapArena {}
 
-impl Default for Heap {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl Drop for Heap {
+impl Drop for HeapArena {
     fn drop(&mut self) {
         for obj in self.mso.drain(..) {
             // SAFETY: each MSO entry is a live canonical off-heap object owned by this heap.
@@ -176,7 +170,7 @@ impl Drop for Heap {
     }
 }
 
-impl TermAlloc for Heap {
+impl TermAlloc for HeapArena {
     fn alloc_words(&mut self, words: usize) -> *mut u64 {
         self.alloc(words)
     }
@@ -186,22 +180,13 @@ impl TermAlloc for Heap {
     }
 }
 
-impl Heap {
+impl HeapArena {
     pub const fn new() -> Self {
-        Heap {
+        Self {
             chunks: Vec::new(),
             top: 0,
             mso: Vec::new(),
         }
-    }
-
-    /// A heap with exactly `words` of capacity in a single chunk.
-    pub fn with_capacity(words: usize) -> Self {
-        let mut h = Heap::new();
-        if words > 0 {
-            h.chunks.push(Box::new_uninit_slice(words));
-        }
-        h
     }
 
     /// Allocates `words` contiguous words for the term builder to initialize.
@@ -240,7 +225,7 @@ impl Heap {
     }
 
     /// Moves everything from `other` into `self` (terms of `other` stay valid).
-    pub fn absorb(&mut self, mut other: Heap) {
+    fn absorb(&mut self, mut other: Self) {
         let mut chunks = core::mem::take(&mut other.chunks);
         let mut mso = core::mem::take(&mut other.mso);
         match self.chunks.pop() {
@@ -262,6 +247,72 @@ impl Heap {
         self.chunks.iter().map(|c| c.len()).sum()
     }
 
+}
+
+impl Default for HeapArena {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Term construction shared by privately owned arenas and the process heap.
+/// Keeping the allocator generic leaves independent heap users monomorphic.
+pub struct TermHeap<A> {
+    pub(crate) allocator: A,
+}
+
+pub type Heap = TermHeap<HeapArena>;
+
+impl Heap {
+    pub const fn new() -> Self {
+        Self { allocator: HeapArena::new() }
+    }
+
+    /// A heap with exactly `words` of capacity in a single chunk.
+    pub fn with_capacity(words: usize) -> Self {
+        let mut heap = Self::new();
+        if words > 0 {
+            heap.allocator.chunks.push(Box::new_uninit_slice(words));
+        }
+        heap
+    }
+
+    pub fn alloc(&mut self, words: usize) -> *mut u64 {
+        self.allocator.alloc(words)
+    }
+
+    pub fn clear(&mut self) {
+        self.allocator.clear();
+    }
+
+    pub fn absorb(&mut self, other: Self) {
+        self.allocator.absorb(other.allocator);
+    }
+
+    pub fn capacity_words(&self) -> usize {
+        self.allocator.capacity_words()
+    }
+}
+
+impl Default for Heap {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<A: TermAlloc> TermAlloc for TermHeap<A> {
+    #[inline]
+    fn alloc_words(&mut self, words: usize) -> *mut u64 {
+        self.allocator.alloc_words(words)
+    }
+
+    #[inline]
+    fn track_offheap(&mut self, obj: *mut u64) {
+        self.allocator.track_offheap(obj);
+    }
+}
+
+impl<A: TermAlloc> TermHeap<A> {
     // ----- constructors (all delegate to canonical runtime builders) -------
 
     pub fn tuple(&mut self, elems: &[Term]) -> Term {
@@ -932,7 +983,7 @@ pub fn size_words(t: Term) -> usize {
 
 /// Deep-copies `t` into `dst` using the runtime's iterative Cheney copier.
 #[inline]
-pub fn copy_term(t: Term, dst: &mut Heap) -> Term {
+pub fn copy_term(t: Term, dst: &mut (impl TermAlloc + ?Sized)) -> Term {
     rt_heap::copy_term(Eterm(t), dst).0
 }
 
