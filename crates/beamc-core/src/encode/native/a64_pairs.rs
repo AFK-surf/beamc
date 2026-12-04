@@ -255,10 +255,10 @@ pub(in crate::encode) fn emit_pair(
                 return 2;
             }
         }
-        // Only pair stores in out-of-line cold blocks so hot paths never pay STP
-        // store-forwarding / throughput penalties on Apple Silicon or other cores.
+        // Pair stores in out-of-line cold blocks and on fresh young-heap allocations (`x26`),
+        // which are write-once immutable cells and never suffer stack store-forwarding stalls.
         [MachOp::Store { src: first, base, off }, MachOp::Store { src: second, base: other, off: next }, ..]
-            if in_cold && base == other && *base <= SP =>
+            if (in_cold || *base == A64_REGS.heap) && base == other && *base <= SP =>
         {
             if *first < SP && *second < SP {
                 let Some((lo, hi, offset)) = ordered_pair(*first, *off, *second, *next) else {

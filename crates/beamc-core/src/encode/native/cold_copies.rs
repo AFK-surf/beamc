@@ -122,6 +122,7 @@ pub(in crate::encode) struct Sites<'a> {
     in_cold: bool,
     cold_start: usize,
     min_nonentry_label: u32,
+    label_pos: Vec<usize>,
     pub(in crate::encode) saved: usize,
     relocs: &'a mut Vec<Relocation>,
 }
@@ -133,6 +134,7 @@ impl<'a> Sites<'a> {
             in_cold: false,
             cold_start: usize::MAX,
             min_nonentry_label: u32::MAX,
+            label_pos: Vec::new(),
             saved: 0,
             relocs,
         }
@@ -145,6 +147,18 @@ impl<'a> Sites<'a> {
         ops: &[MachOp],
         i: usize,
     ) -> usize {
+        if i == 0 {
+            self.label_pos.clear();
+            for (idx, op) in ops.iter().enumerate() {
+                if let MachOp::Label(l) = *op {
+                    let lu = l as usize;
+                    if lu >= self.label_pos.len() {
+                        self.label_pos.resize(lu + 1, usize::MAX);
+                    }
+                    self.label_pos[lu] = idx;
+                }
+            }
+        }
         if !self.in_cold {
             if i == 0 {
                 self.cold_start = crate::mach::find_cold_start(ops, X86_REGS.rets[0], true);
@@ -163,7 +177,11 @@ impl<'a> Sites<'a> {
                 return copied;
             }
         }
-        self.emit_setup(e, sp_pcs, &ops[i..])
+        let setup = self.emit_setup(e, sp_pcs, &ops[i..]);
+        if setup != 0 {
+            return setup;
+        }
+        super::x64_setup::emit_mem_pair(e, ops, i, &self.label_pos)
     }
 
     pub(in crate::encode) fn emit_cold_setup(
