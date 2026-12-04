@@ -34,3 +34,9 @@ import BeamcProofs.Opt.FullPassSound.All12.CheckedFactsBridge
 import BeamcProofs.Opt.FullPassSound.All12.LicmCheckedFactsCbv
 import BeamcProofs.Opt.FullPassSound.All12.LicmOptCbv
 import BeamcProofs.Opt.FullPassSound.All12.LicmAndCheckedFactsWitnesses
+import BeamcProofs.Opt.FullPassSound.All12.SpecLoopCheckedFactsCbv
+import BeamcProofs.Opt.FullPassSound.All12.SpecLoopPrepCbv
+import BeamcProofs.Opt.FullPassSound.All12.SpecLoopRound1Cbv
+import BeamcProofs.Opt.FullPassSound.All12.SpecLoopOptCbv
+import BeamcProofs.Opt.FullPassSound.All12.SpecLoopRefinement
+import BeamcProofs.Opt.FullPassSound.All12.SpecLoopAndSinkBoxesWitnesses
