@@ -25,8 +25,10 @@ enum Tail {
     Yield,
     GcAlloc(u32),
     Raise(u64),
+    RaiseImm(u64, u32),
     RaiseReg(u64, u8),
     RaiseTuple(u64, u8),
+    RaiseTuple2(u64, u8, u8),
     BifDirect(u32),
 }
 
@@ -67,6 +69,11 @@ impl Tail {
                 symbol.push('e');
                 push_hex(symbol, class, 16);
             }
+            Self::RaiseImm(class, reason) => {
+                symbol.push('I');
+                push_hex(symbol, class, 16);
+                push_hex(symbol, u64::from(reason), 4);
+            }
             Self::RaiseReg(class, reg) => {
                 symbol.push('R');
                 push_hex(symbol, class, 16);
@@ -76,6 +83,12 @@ impl Tail {
                 symbol.push('T');
                 push_hex(symbol, class, 16);
                 push_hex(symbol, u64::from(arity), 2);
+            }
+            Self::RaiseTuple2(class, r1, r2) => {
+                symbol.push('2');
+                push_hex(symbol, class, 16);
+                push_hex(symbol, u64::from(r1), 2);
+                push_hex(symbol, u64::from(r2), 2);
             }
             Self::BifDirect(key) => {
                 symbol.push('d');
@@ -92,6 +105,11 @@ impl Tail {
             b'g' if rest.len() >= 8 =>
                 Some((Self::GcAlloc(parse_hex(&rest[..8])? as u32), &rest[8..])),
             b'e' if rest.len() >= 16 => Some((Self::Raise(parse_hex(&rest[..16])?), &rest[16..])),
+            b'I' if rest.len() >= 20 => {
+                let class = parse_hex(&rest[..16])?;
+                let reason = parse_hex(&rest[16..20])? as u32;
+                Some((Self::RaiseImm(class, reason), &rest[20..]))
+            }
             b'R' if rest.len() >= 18 => {
                 let class = parse_hex(&rest[..16])?;
                 let reg = parse_hex(&rest[16..18])? as u8;
@@ -107,6 +125,21 @@ impl Tail {
                     return None;
                 }
                 Some((Self::RaiseTuple(class, arity), &rest[18..]))
+            }
+            b'2' if rest.len() >= 20 => {
+                let class = parse_hex(&rest[..16])?;
+                let r1 = parse_hex(&rest[16..18])? as u8;
+                let r2 = parse_hex(&rest[18..20])? as u8;
+                if r1 >= FPR_BASE
+                    || r2 >= FPR_BASE
+                    || r1 == X86_REGS.heap
+                    || r2 == X86_REGS.heap
+                    || r1 == X86_REGS.sp
+                    || r2 == X86_REGS.sp
+                {
+                    return None;
+                }
+                Some((Self::RaiseTuple2(class, r1, r2), &rest[20..]))
             }
             b'd' if rest.len() >= 8 =>
                 Some((Self::BifDirect(parse_hex(&rest[..8])? as u32), &rest[8..])),
@@ -124,6 +157,10 @@ impl Tail {
             Self::Yield => (NativeThunk::Yield, None, true),
             Self::GcAlloc(words) => (NativeThunk::GcAlloc, Some(u64::from(words)), true),
             Self::Raise(class) => (NativeThunk::Raise, Some(class), true),
+            Self::RaiseImm(class, reason) => {
+                e.mov_ri(X86_REGS.args[2], u64::from(reason));
+                (NativeThunk::Raise, Some(class), true)
+            }
             Self::RaiseReg(class, reg) => {
                 // Move reason before clobbering args[0] (rdi) with ctx.
                 e.mov_rr(X86_REGS.args[2], reg);
@@ -134,6 +171,15 @@ impl Tail {
                 e.buf.extend_from_slice(&(i32::from(arity) << 6).to_le_bytes());
                 e.lea(X86_REGS.args[2], X86_REGS.heap, 2);
                 e.alu_ri(AluOp::Add, X86_REGS.heap, i32::from(arity + 1) * 8);
+                (NativeThunk::Raise, Some(class), true)
+            }
+            Self::RaiseTuple2(class, r1, r2) => {
+                e.store(r1, X86_REGS.heap, 8);
+                e.store(r2, X86_REGS.heap, 16);
+                e.op_mem(true, &[0xC7], 0, X86_REGS.heap, 0);
+                e.buf.extend_from_slice(&(2i32 << 6).to_le_bytes());
+                e.lea(X86_REGS.args[2], X86_REGS.heap, 2);
+                e.alu_ri(AluOp::Add, X86_REGS.heap, 24);
                 (NativeThunk::Raise, Some(class), true)
             }
             Self::BifDirect(key) => (NativeThunk::CallBifDirect, Some(u64::from(key)), false),
@@ -252,6 +298,80 @@ impl<'a> Sites<'a> {
                 }
             }
         }
+        // Cold 2-element raise-tuple: `[Store(r1, heap, 8), Store(r2, heap, 16), <RaiseTuple(2)>]`
+        if let [
+            MachOp::Store { src: sa, base: ba, off: oa },
+            MachOp::Store { src: sb, base: bb, off: ob },
+            MachOp::MovRI { dst: hreg, imm: 0x80 },
+            MachOp::Store { src: sreg, base: sbase, off: 0 },
+            MachOp::Lea { dst: tup, base: lbase, off: 2 },
+            MachOp::AluRI { op: AluOp::Add, dst: hdst, imm: 24 },
+            rest @ ..,
+        ] = ops
+        {
+            let pair = if *ba == X86_REGS.heap && *bb == X86_REGS.heap {
+                if *oa == 8 && *ob == 16 {
+                    Some((*sa, *sb))
+                } else if *oa == 16 && *ob == 8 {
+                    Some((*sb, *sa))
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            if let Some((r1, r2)) = pair {
+                if r1 < FPR_BASE
+                    && r2 < FPR_BASE
+                    && r1 != X86_REGS.heap
+                    && r2 != X86_REGS.heap
+                    && r1 != X86_REGS.sp
+                    && r2 != X86_REGS.sp
+                    && (*hreg == X86_REGS.s0 || *hreg == X86_REGS.s1)
+                    && hreg == sreg
+                    && *sbase == X86_REGS.heap
+                    && *lbase == X86_REGS.heap
+                    && *hdst == X86_REGS.heap
+                    && matches!(*tup, 0 | 1 | 2 | 6 | 7 | 8 | 9 | 10 | 11)
+                {
+                    let (after_move, extra) = if *tup == X86_REGS.args[2] {
+                        (rest, 0)
+                    } else if let [MachOp::MovRR { dst: rdst, src: rsrc }, tail @ ..] = rest {
+                        if *rdst == X86_REGS.args[2] && rsrc == tup {
+                            (tail, 1)
+                        } else {
+                            (&[][..], 0)
+                        }
+                    } else {
+                        (&[][..], 0)
+                    };
+                    if let [
+                        MachOp::MovRR { dst: cdst, src: csrc },
+                        MachOp::MovRI { dst: kdst, imm: class },
+                        MachOp::CallRt { sym: RtSym::Raise, safepoint },
+                        MachOp::Jmp { label: propagate },
+                        ..,
+                    ] = after_move
+                    {
+                        if *cdst == X86_REGS.args[0]
+                            && *csrc == X86_REGS.ctx
+                            && *kdst == X86_REGS.args[1]
+                            && (self.in_cold || self.min_nonentry_label < *propagate)
+                        {
+                            let mut symbol = String::with_capacity(PREFIX.len() + 22);
+                            symbol.push_str(PREFIX);
+                            symbol.push('s');
+                            Tail::RaiseTuple2(*class, r1, r2).write_key(&mut symbol);
+                            self.emit_site_call(e, symbol);
+                            if let Some(pc) = sp_pcs.get_mut(*safepoint as usize) {
+                                *pc = e.buf.len() as u32;
+                            }
+                            return 9 + extra;
+                        }
+                    }
+                }
+            }
+        }
         if let [
             MachOp::MovRI { dst: hreg, imm: hdr },
             MachOp::Store { src: sreg, base: sbase, off: 0 },
@@ -306,6 +426,38 @@ impl<'a> Sites<'a> {
                         return 7 + extra;
                     }
                 }
+            }
+        }
+        // Cold constant-reason raise via caller-saved reg:
+        // `[MovRI(r, reason), MovRR(args[2], r), MovRR(args[0], ctx), MovRI(args[1], class), CallRt(Raise), Jmp(p)]`
+        if let [
+            MachOp::MovRI { dst: r, imm: reason },
+            MachOp::MovRR { dst: rdst, src: rsrc },
+            MachOp::MovRR { dst: cdst, src: csrc },
+            MachOp::MovRI { dst: kdst, imm: class },
+            MachOp::CallRt { sym: RtSym::Raise, safepoint },
+            MachOp::Jmp { label: propagate },
+            ..,
+        ] = ops
+        {
+            if r == rsrc
+                && matches!(*r, 0 | 1 | 2 | 6 | 7 | 8 | 9 | 10 | 11)
+                && *rdst == X86_REGS.args[2]
+                && *reason <= 0xFFFF
+                && *cdst == X86_REGS.args[0]
+                && *csrc == X86_REGS.ctx
+                && *kdst == X86_REGS.args[1]
+                && (self.in_cold || self.min_nonentry_label < *propagate)
+            {
+                let mut symbol = String::with_capacity(PREFIX.len() + 22);
+                symbol.push_str(PREFIX);
+                symbol.push('s');
+                Tail::RaiseImm(*class, *reason as u32).write_key(&mut symbol);
+                self.emit_site_call(e, symbol);
+                if let Some(pc) = sp_pcs.get_mut(*safepoint as usize) {
+                    *pc = e.buf.len() as u32;
+                }
+                return 5;
             }
         }
         if let [
@@ -368,9 +520,15 @@ impl<'a> Sites<'a> {
                     return 0;
                 }
                 if let Some(reason) = reason {
-                    e.mov_ri(X86_REGS.args[2], reason);
+                    if reason <= 0xFFFF {
+                        (Tail::RaiseImm(*class, reason as u32), 4, *safepoint)
+                    } else {
+                        e.mov_ri(X86_REGS.args[2], reason);
+                        (Tail::Raise(*class), 4, *safepoint)
+                    }
+                } else {
+                    (Tail::Raise(*class), 3, *safepoint)
                 }
-                (Tail::Raise(*class), 3 + usize::from(reason.is_some()), *safepoint)
             }
         };
         let mut symbol = String::with_capacity(PREFIX.len() + 18);
@@ -875,5 +1033,51 @@ mod tests {
         assert_eq!(&emitter.buf[stub..stub + 8], &[0x49, 0xc7, 0x45, 0x00, 0x80, 0x00, 0x00, 0x00]);
         assert_eq!(relocs.len(), 1);
         assert_eq!(relocs[0].symbol, "beamrt_raise_thunk");
+    }
+
+    #[test]
+    fn raise_imm_and_raise_tuple2_share_stubs() {
+        let mut emitter = X86Emitter::new();
+        let mut relocs = Vec::new();
+        let mut pcs = [u32::MAX; 3];
+        let mut sites = Sites::new(16, &mut relocs);
+        sites.in_cold = true;
+        let imm_via_reg = [
+            MachOp::MovRI { dst: X86_REGS.rets[0], imm: 0x20b },
+            MachOp::MovRR { dst: X86_REGS.args[2], src: X86_REGS.rets[0] },
+            MachOp::MovRR { dst: X86_REGS.args[0], src: X86_REGS.ctx },
+            MachOp::MovRI { dst: X86_REGS.args[1], imm: 2 },
+            MachOp::CallRt { sym: RtSym::Raise, safepoint: 0 },
+            MachOp::Jmp { label: 9 },
+        ];
+        let imm_direct = [
+            MachOp::MovRR { dst: X86_REGS.args[0], src: X86_REGS.ctx },
+            MachOp::MovRI { dst: X86_REGS.args[1], imm: 2 },
+            MachOp::MovRI { dst: X86_REGS.args[2], imm: 0x20b },
+            MachOp::CallRt { sym: RtSym::Raise, safepoint: 1 },
+            MachOp::Jmp { label: 9 },
+        ];
+        let tup2 = [
+            MachOp::Store { src: 1, base: X86_REGS.heap, off: 8 },
+            MachOp::Store { src: 0, base: X86_REGS.heap, off: 16 },
+            MachOp::MovRI { dst: X86_REGS.s0, imm: 0x80 },
+            MachOp::Store { src: X86_REGS.s0, base: X86_REGS.heap, off: 0 },
+            MachOp::Lea { dst: X86_REGS.rets[0], base: X86_REGS.heap, off: 2 },
+            MachOp::AluRI { op: AluOp::Add, dst: X86_REGS.heap, imm: 24 },
+            MachOp::MovRR { dst: X86_REGS.args[2], src: X86_REGS.rets[0] },
+            MachOp::MovRR { dst: X86_REGS.args[0], src: X86_REGS.ctx },
+            MachOp::MovRI { dst: X86_REGS.args[1], imm: 2 },
+            MachOp::CallRt { sym: RtSym::Raise, safepoint: 2 },
+            MachOp::Jmp { label: 9 },
+        ];
+        assert_eq!(sites.emit(&mut emitter, &mut pcs, &imm_via_reg, 0), 5);
+        assert_eq!(sites.emit(&mut emitter, &mut pcs, &imm_direct, 0), 4);
+        assert_eq!(sites.emit(&mut emitter, &mut pcs, &tup2, 0), 10);
+        assert_eq!(pcs, [5, 10, 15]);
+        resolve(&mut emitter, &mut relocs).unwrap();
+        assert_eq!(call_target(&emitter.buf, pcs[0]), call_target(&emitter.buf, pcs[1]));
+        assert_ne!(call_target(&emitter.buf, pcs[0]), call_target(&emitter.buf, pcs[2]));
+        assert_eq!(relocs.len(), 2);
+        assert!(relocs.iter().all(|r| r.symbol == "beamrt_raise_thunk"));
     }
 }

@@ -4,7 +4,7 @@ use alloc::{string::String, vec::Vec};
 
 use crate::abi::TERM_THE_NON_VALUE;
 use crate::abi_names::native_thunk::{NativeThunk, X86_GROW_FRAME};
-use crate::mach::{AluOp, MachOp, RtSym, FPR_BASE, X86_REGS};
+use crate::mach::{AluOp, Cond, MachOp, RtSym, FPR_BASE, X86_REGS};
 use crate::CompileError;
 
 use super::super::x86_64::{emit_primitive_id, X86Emitter};
@@ -27,6 +27,7 @@ const BIF_SUB: &str = "$beamc.x86.setup.bif_sub.v1";
 const BIF_MUL: &str = "$beamc.x86.setup.bif_mul.v1";
 const SEND: &str = "$beamc.x86.setup.send.v1";
 const RECV_WAIT: &str = "$beamc.x86.setup.recv_wait.v1";
+const RECV_WAIT_INF: &str = "$beamc.x86.setup.recv_wait_inf.v1";
 const BS_MATCH: &str = "$beamc.x86.setup.bs_match.v1";
 const GC_ALLOC: &str = "$beamc.x86.setup.gc_alloc.v1";
 const GC_ALLOC_DYN: &str = "$beamc.x86.setup.gc_alloc_dyn.v1";
@@ -53,6 +54,7 @@ enum Setup {
     BifMul(u32),
     Send(u32),
     RecvWait(u32),
+    RecvWaitInf(u32),
     BsMatch(u32),
     GcAlloc(u32),
     GcAllocDyn,
@@ -78,6 +80,7 @@ impl Setup {
             Self::BifMul(imm) => (BIF_MUL, i64::from(imm)),
             Self::Send(flags) => (SEND, i64::from(flags)),
             Self::RecvWait(ignore) => (RECV_WAIT, i64::from(ignore)),
+            Self::RecvWaitInf(ignore) => (RECV_WAIT_INF, i64::from(ignore)),
             Self::BsMatch(packed) => (BS_MATCH, i64::from(packed)),
             Self::GcAlloc(words) => (GC_ALLOC, i64::from(words)),
             Self::GcAllocDyn => (GC_ALLOC_DYN, 0),
@@ -179,6 +182,11 @@ impl Setup {
                 NativeThunk::Send
             }
             Self::RecvWait(ignore) => {
+                e.mov_ri(X86_REGS.args[2], u64::from(ignore));
+                NativeThunk::RecvWait
+            }
+            Self::RecvWaitInf(ignore) => {
+                e.mov_ri(X86_REGS.args[1], TERM_THE_NON_VALUE);
                 e.mov_ri(X86_REGS.args[2], u64::from(ignore));
                 NativeThunk::RecvWait
             }
@@ -315,6 +323,12 @@ pub(in crate::encode) fn emit(
             if *dst == X86_REGS.args[3] && *imm <= 1 =>
         {
             (Setup::Send(*imm as u32), 2, Some(*safepoint))
+        }
+        [MachOp::MovRI { dst: d1, imm: TERM_THE_NON_VALUE }, MachOp::MovRI { dst: d2, imm },
+            MachOp::CallRt { sym: RtSym::RecvWait, safepoint }, ..]
+            if *d1 == X86_REGS.args[1] && *d2 == X86_REGS.args[2] && *imm <= 1 =>
+        {
+            (Setup::RecvWaitInf(*imm as u32), 3, Some(*safepoint))
         }
         [MachOp::MovRI { dst, imm }, MachOp::CallRt { sym: RtSym::RecvWait, safepoint }, ..]
             if *dst == X86_REGS.args[2] && *imm <= 1 =>
@@ -576,6 +590,46 @@ pub(super) fn emit_mem_pair(
             e.op_mem(true, opcode, *adst, *base, *off);
             return 2;
         }
+        // `mov dst, src; and $imm7, dst; je/jne` -> `testb $imm7, src_lo8` when scratch `dst`
+        // is dead and RFLAGS are dead after the branch.
+        [
+            MachOp::MovRR { dst, src },
+            MachOp::AluRI { op: AluOp::And, dst: adst, imm },
+            MachOp::Jcc { cond: Cond::Eq | Cond::Ne, .. },
+            ..,
+        ] if dst == adst
+            && *dst < FPR_BASE
+            && *src < FPR_BASE
+            && (1..=0x7F).contains(imm)
+            && is_x64_scratch_dead_after(ops, i + 2, *dst, label_pos)
+            && flags_dead_after(ops, i + 3) =>
+        {
+            let m = *imm as u8;
+            match *src {
+                0 => e.buf.extend_from_slice(&[0xA8, m]),
+                1..=3 => e.buf.extend_from_slice(&[0xF6, 0xC0 | *src, m]),
+                4..=7 => e.buf.extend_from_slice(&[0x40, 0xF6, 0xC0 | *src, m]),
+                _ => e.buf.extend_from_slice(&[0x41, 0xF6, 0xC0 | (*src & 7), m]),
+            }
+            return 2;
+        }
+        // `mov dst, src; add/sub $imm32, dst` -> `leaq disp(src), dst` when RFLAGS are dead.
+        [
+            MachOp::MovRR { dst, src },
+            MachOp::AluRI { op: op @ (AluOp::Add | AluOp::Sub), dst: adst, imm },
+            ..,
+        ] if dst == adst
+            && dst != src
+            && *dst < FPR_BASE
+            && *src < FPR_BASE
+            && flags_dead_after(ops, i + 2) =>
+        {
+            let disp = if *op == AluOp::Add { Some(*imm) } else { imm.checked_neg() };
+            if let Some(disp) = disp {
+                e.lea(*dst, *src, disp);
+                return 2;
+            }
+        }
         // `cmpq $0, r` (4 B) -> `testq r, r` (3 B); identical CF=0, OF=0, SF, ZF, PF.
         [MachOp::CmpRI { a, imm: 0 }, ..] if *a < FPR_BASE => {
             e.op_rr(true, &[0x85], *a, *a, false);
@@ -614,6 +668,7 @@ pub(in crate::encode) fn resolve(e: &mut X86Emitter, relocs: &mut Vec<Relocation
             BIF_MUL => Setup::BifMul(r.addend as u32),
             SEND => Setup::Send(r.addend as u32),
             RECV_WAIT => Setup::RecvWait(r.addend as u32),
+            RECV_WAIT_INF => Setup::RecvWaitInf(r.addend as u32),
             BS_MATCH => Setup::BsMatch(r.addend as u32),
             GC_ALLOC => Setup::GcAlloc(r.addend as u32),
             GC_ALLOC_DYN => Setup::GcAllocDyn,
@@ -628,7 +683,12 @@ pub(in crate::encode) fn resolve(e: &mut X86Emitter, relocs: &mut Vec<Relocation
         }
         invalid |= matches!(
             setup,
-            Setup::BifCmp(v) | Setup::BifCmpWithCtx(v) | Setup::BifCmpFromRet(v) | Setup::Send(v) | Setup::RecvWait(v)
+            Setup::BifCmp(v)
+                | Setup::BifCmpWithCtx(v)
+                | Setup::BifCmpFromRet(v)
+                | Setup::Send(v)
+                | Setup::RecvWait(v)
+                | Setup::RecvWaitInf(v)
                 if v > 1
         );
         invalid |= matches!(setup, Setup::GcAllocDyn | Setup::Yield) && r.addend != 0;
@@ -953,5 +1013,59 @@ mod tests {
             ),
             0
         );
+        // 9. MovRR(s0, src) + And(s0, imm7) + Jcc(Eq/Ne) -> testb $imm7, src_lo8
+        e.buf.clear();
+        assert_eq!(
+            emit_mem_pair(
+                &mut e,
+                &[
+                    MachOp::MovRR { dst: X86_REGS.s0, src: 0 },
+                    MachOp::AluRI { op: AluOp::And, dst: X86_REGS.s0, imm: 0x30 },
+                    MachOp::Jcc { cond: Cond::Eq, label: 0 },
+                    MachOp::Ret,
+                    MachOp::Label(0),
+                    MachOp::Ret,
+                ],
+                0,
+                &[4],
+            ),
+            2
+        );
+        assert_eq!(&e.buf, &[0xA8, 0x30]);
+        e.buf.clear();
+        assert_eq!(
+            emit_mem_pair(
+                &mut e,
+                &[
+                    MachOp::MovRR { dst: X86_REGS.s0, src: 7 }, // rdi -> 40 F6 C7 07
+                    MachOp::AluRI { op: AluOp::And, dst: X86_REGS.s0, imm: 0x07 },
+                    MachOp::Jcc { cond: Cond::Ne, label: 0 },
+                    MachOp::Ret,
+                    MachOp::Label(0),
+                    MachOp::Ret,
+                ],
+                0,
+                &[4],
+            ),
+            2
+        );
+        assert_eq!(&e.buf, &[0x40, 0xF6, 0xC7, 0x07]);
+
+        // 10. MovRR(dst, src) + Add/Sub(dst, imm) -> lea disp(src), dst when flags dead
+        e.buf.clear();
+        assert_eq!(
+            emit_mem_pair(
+                &mut e,
+                &[
+                    MachOp::MovRR { dst: 0, src: 7 },
+                    MachOp::AluRI { op: AluOp::Sub, dst: 0, imm: 16 },
+                    MachOp::Ret,
+                ],
+                0,
+                &[],
+            ),
+            2
+        );
+        assert_eq!(&e.buf, &[0x48, 0x8D, 0x47, 0xF0]);
     }
 }
