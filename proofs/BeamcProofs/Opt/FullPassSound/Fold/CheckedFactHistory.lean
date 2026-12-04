@@ -27,23 +27,47 @@ structure CheckedFactTable (core : ssa.SsaProgram) (facts : opt.facts.Facts)
   seen : Nat → Prop
   walked : ExecutableRun f defs.deref table.deref seen []
   marks : ∀ b, seen b ↔ InterfProofs.bmem bits b = true
-  before : opt.facts.Marks
-  after : opt.facts.Marks
-  checked : opt.facts.check_function core fi defs.deref facts before = ok (false, after)
+  blocks : ∀ {row : Nat} {block : ssa.SsaBlock}, f.blocks.val[row]? = some block →
+    FactsCheckProofs.Exec facts fi.val row → BlockOK core fi.val block defs.deref facts
+
+/-- A successful per-function replay also supplies the semantic certificate. -/
+def CheckedFactTable.of_check_function
+    {core : ssa.SsaProgram} {fi : Usize} {facts : opt.facts.Facts}
+    {table : alloc.vec.Vec witness.ValFact} {defs : alloc.vec.Vec opt.cfg.DefSite}
+    (functionAt : core.functions.val[fi.val]? = some f)
+    (tableAt : facts.vals.val[fi.val]? = some table)
+    (definitions : opt.cfg.def_sites f = ok defs)
+    (accepted : InterfProofs.bmem facts.accepted fi.val = true)
+    (bits : opt.util.BitSet) (bitRow : facts.exec.val[fi.val]? = some bits)
+    (seen : Nat → Prop) (walked : ExecutableRun f defs.deref table.deref seen [])
+    (marks : ∀ b, seen b ↔ InterfProofs.bmem bits b = true)
+    {before after : opt.facts.Marks}
+    (checked : opt.facts.check_function core fi defs.deref facts before = ok (false, after)) :
+    CheckedFactTable core facts fi f table defs where
+  functionAt := functionAt
+  tableAt := tableAt
+  definitions := definitions
+  accepted := accepted
+  bits := bits
+  bitRow := bitRow
+  seen := seen
+  walked := walked
+  marks := marks
+  blocks := by
+    intro row block atRow exec
+    obtain ⟨actual, atFunction, covers⟩ :=
+      FactsCheckProofs.check_function_sound _ _ _ _ _ _ checked accepted
+    cases Option.some.inj (atFunction.symm.trans functionAt)
+    have atIndex := List.getElem?_eq_some_iff.mp atRow
+    exact atIndex.2 ▸ covers row atIndex.1 exec
 
 theorem CheckedFactTable.block
     {core : ssa.SsaProgram} {fi : Usize} {facts : opt.facts.Facts}
     {table : alloc.vec.Vec witness.ValFact} {defs : alloc.vec.Vec opt.cfg.DefSite}
     (checked : CheckedFactTable core facts fi f table defs) {row : Nat} {block : ssa.SsaBlock}
     (atRow : f.blocks.val[row]? = some block) (seen : checked.seen row) :
-    BlockOK core fi.val block defs.deref facts := by
-  obtain ⟨actual, atFunction, covers⟩ :=
-    FactsCheckProofs.check_function_sound _ _ _ _ _ _ checked.checked checked.accepted
-  cases Option.some.inj (atFunction.symm.trans checked.functionAt)
-  have atIndex := List.getElem?_eq_some_iff.mp atRow
-  have exec : FactsCheckProofs.Exec facts fi.val row :=
-    ⟨checked.bits, checked.bitRow, (checked.marks row).mp seen⟩
-  exact atIndex.2 ▸ covers row atIndex.1 exec
+    BlockOK core fi.val block defs.deref facts :=
+  checked.blocks atRow ⟨checked.bits, checked.bitRow, (checked.marks row).mp seen⟩
 
 /-- Build the checked activation state over the exact reference history.
 The entry arguments and the ordinary instruction commits carry the only

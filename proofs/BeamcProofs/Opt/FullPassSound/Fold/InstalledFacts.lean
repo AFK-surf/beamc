@@ -38,8 +38,7 @@ inductive FactLive (core : ssa.SsaProgram) (facts : opt.facts.Facts) : Nat → P
       callee.val < core.functions.val.length → FactLive core facts callee.val
 
 /-- Static guarantees of the production check at its stable iteration.
-The extraction includes the per-function checker but omits outer
-installation, downgrade and call-graph scheduling. -/
+Outgoing calls are checked for every live function, including rejected rows. -/
 structure StableInstalledFacts (core : ssa.SsaProgram) (facts : opt.facts.Facts) : Prop where
   exports : ExportParameterClaims core facts
   closures : ClosureParameterClaims core facts
@@ -55,10 +54,51 @@ structure StableInstalledFacts (core : ssa.SsaProgram) (facts : opt.facts.Facts)
     core.functions.val[fi.val]? = some f → facts.vals.val[fi.val]? = some table →
     InterfProofs.bmem facts.accepted fi.val = true →
     ∃ defs, Nonempty (CheckedFactTable core facts fi f table defs)
-  callsChecked : ∀ {fi : Usize} {f}, FactLive core facts fi.val →
-    core.functions.val[fi.val]? = some f →
-    ∃ defs before after, opt.cfg.def_sites f = ok defs ∧
-      opt.facts.check_function core fi defs.deref facts before = ok (false, after)
+  callsChecked : ∀ {fi : Usize} {f} {row : Nat} {block : ssa.SsaBlock},
+    FactLive core facts fi.val → core.functions.val[fi.val]? = some f →
+    f.blocks.val[row]? = some block → Exec facts fi.val row → CallsOK core fi.val block facts
+
+/-- The per-function replay can supply the outgoing-call certificate. -/
+theorem calls_of_check_function
+    {core : ssa.SsaProgram} {facts : opt.facts.Facts} {fi : Usize} {f : ssa.SsaFunction}
+    {row : Nat} {block : ssa.SsaBlock} {defs : Slice opt.cfg.DefSite} {before after : opt.facts.Marks}
+    (checked : opt.facts.check_function core fi defs facts before = ok (false, after))
+    (located : core.functions.val[fi.val]? = some f)
+    (atRow : f.blocks.val[row]? = some block) (exec : Exec facts fi.val row) :
+    CallsOK core fi.val block facts := by
+  obtain ⟨actual, actualAt, covers⟩ := FactsCheckProofs.check_function_calls core fi defs facts before after checked
+  cases Option.some.inj (actualAt.symm.trans located)
+  have position := List.getElem?_eq_some_iff.mp atRow
+  exact position.2 ▸ covers row position.1 exec
+
+/-- Replay-based callers can still supply their original check equations. -/
+theorem StableInstalledFacts.of_check_functions
+    {core : ssa.SsaProgram} {facts : opt.facts.Facts}
+    (exports : ExportParameterClaims core facts)
+    (closures : ClosureParameterClaims core facts)
+    (valsFit : FactRowsWellFormed facts.vals)
+    (retsFit : FactRowsWellFormed facts.rets)
+    (rows : ∀ {fi : Nat} {f : ssa.SsaFunction}, core.functions.val[fi]? = some f →
+      ∃ table : alloc.vec.Vec witness.ValFact,
+        facts.vals.val[fi]? = some table ∧ table.val.length = f.val_types.val.length)
+    (downgraded : ∀ {fi : Nat} {f : ssa.SsaFunction} {table : alloc.vec.Vec witness.ValFact},
+      core.functions.val[fi]? = some f → facts.vals.val[fi]? = some table →
+      InterfProofs.bmem facts.accepted fi = false →
+      (∀ fact ∈ table.val, fact = .Any) ∧ (∀ fact ∈ retsOf facts fi, fact = .Any) ∧
+      ∀ row < f.blocks.val.length, Exec facts fi row)
+    (accepted : ∀ {fi : Usize} {f table}, FactLive core facts fi.val →
+      core.functions.val[fi.val]? = some f → facts.vals.val[fi.val]? = some table →
+      InterfProofs.bmem facts.accepted fi.val = true →
+      ∃ defs, Nonempty (CheckedFactTable core facts fi f table defs))
+    (checked : ∀ {fi : Usize} {f}, FactLive core facts fi.val →
+      core.functions.val[fi.val]? = some f →
+      ∃ defs before after, opt.cfg.def_sites f = ok defs ∧
+        opt.facts.check_function core fi defs.deref facts before = ok (false, after)) :
+    StableInstalledFacts core facts := by
+  refine ⟨exports, closures, valsFit, retsFit, rows, downgraded, accepted, ?_⟩
+  intro fi f row block live located atRow exec
+  obtain ⟨_, _, _, _, replay⟩ := checked live located
+  exact calls_of_check_function replay located atRow exec
 
 /-- A skipped witness contributes only Any at every observed destination,
 including missing slots, just as the production default lookup does. -/
@@ -81,11 +121,7 @@ theorem StableInstalledFacts.calls_from
     {row : Nat} {block : ssa.SsaBlock} (installed : StableInstalledFacts core facts)
     (live : FactLive core facts fi.val) (located : core.functions.val[fi.val]? = some f)
     (atRow : f.blocks.val[row]? = some block) (exec : Exec facts fi.val row) :
-    CallsOK core fi.val block facts := by
-  obtain ⟨defs, before, after, _, checked⟩ := installed.callsChecked live located
-  obtain ⟨actual, actualAt, covers⟩ := FactsCheckProofs.check_function_calls core fi defs.deref facts before after checked
-  cases Option.some.inj (actualAt.symm.trans located)
-  have position := List.getElem?_eq_some_iff.mp atRow
-  exact position.2 ▸ covers row position.1 exec
+    CallsOK core fi.val block facts :=
+  installed.callsChecked live located atRow exec
 
 end BeamcProofs.Opt.FullPassSound.Fold
