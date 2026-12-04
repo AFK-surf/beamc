@@ -193,8 +193,8 @@ int main(void) {
 
     reset(1 << 16);
     ctx.stack_limit = (uint64_t *)UINTPTR_MAX;
-    r = beamc_cabi__bt__add__2(&ctx, SMALL(3), SMALL(4));
-    OUT("growstack_add", UNSMALL(r));
+    r = beamc_cabi__bt__fib__1(&ctx, SMALL(6));
+    OUT("growstack_fib", UNSMALL(r));
     OUT("growstack_grows", grows);
 
     reset(1 << 16);

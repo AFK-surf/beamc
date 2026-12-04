@@ -1444,7 +1444,7 @@ pub fn check_e2e_output(kv: &HashMap<String, String>) {
         g("spin_yields") >= 249,
         "tail-call cycles are charged at function entry"
     );
-    assert_eq!(g("growstack_add"), 7);
+    assert_eq!(g("growstack_fib"), 8);
     assert_eq!(g("growstack_grows"), 1);
     assert_eq!(g("countlt_true"), 10000);
     assert_eq!(g("countlt_true_bifs"), 10000);
