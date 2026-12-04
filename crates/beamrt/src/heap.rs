@@ -681,14 +681,20 @@ unsafe fn offheap_of_with_subtag(obj: *const u64, subtag: u64) -> *mut OffHeapHe
     }
 }
 
-/// Virtual heap words charged by a live refc binary; other off-heap objects are
-/// tracked for reference counting without charging the binary heap.
+/// Virtual heap words charged by a live refc binary or resource (its payload and the
+/// storage the payload owns); other off-heap objects are tracked for reference counting
+/// without charging the binary heap.
 pub(crate) unsafe fn offheap_binary_words(obj: *const u64) -> usize {
-    if header_subtag(*obj) == abi::HDR_REFC_BIN {
-        Eterm::make_boxed(obj).word(0) as usize / std::mem::size_of::<Eterm>()
-    } else {
-        0
-    }
+    let bytes = match header_subtag(*obj) {
+        abi::HDR_REFC_BIN => Eterm::make_boxed(obj).word(0) as usize,
+        abi::HDR_RESOURCE_BIN => {
+            let hdr = offheap_of_with_subtag(obj, abi::HDR_RESOURCE_BIN)
+                .cast::<crate::nif::resource::ResourceHdr>();
+            (*hdr).size.saturating_add((*hdr).owned_bytes)
+        }
+        _ => 0,
+    };
+    bytes / std::mem::size_of::<Eterm>()
 }
 
 /// Increments an off-heap reference count.
@@ -1945,6 +1951,35 @@ mod tests {
         crate::gc::collect(&mut dest, 0, true);
         assert!(dest.heap.mso.is_empty() && dest.heap.old_mso.is_empty());
         assert_eq!(refcounts(), [1, 1]);
+    }
+
+    #[test]
+    fn resources_charge_their_owned_storage_to_the_binary_heap() {
+        use crate::nif::builtin::MagicRef;
+        use crate::process::{Entry, Process};
+        use std::sync::LazyLock;
+        static RESOURCE: LazyLock<MagicRef<u64>> = LazyLock::new(|| MagicRef::new("owned_test"));
+        const OWNED: usize = 64 << 20;
+        let mut p = Process::new(
+            1,
+            Entry::Rust(None),
+            256,
+            crate::asm_ctx::alloc_stack(65536),
+        );
+        let before = p.heap.binary_words();
+        let resource = RESOURCE.make_owning(&mut p, 7, OWNED).unwrap();
+        let words = unsafe { offheap_binary_words(resource.boxed_ptr()) };
+        assert_eq!(words, (8 + OWNED) / 8);
+        assert_eq!(p.heap.binary_words(), before + words);
+        // The charge exceeds the default binary heap, so the dropped term is collected.
+        assert!(p.heap.binary_gc_due());
+        let header = unsafe { offheap_of(resource.boxed_ptr()) };
+        unsafe { offheap_incref(header) };
+        crate::gc::collect(&mut p, 0, false);
+        assert!(p.heap.mso.is_empty() && p.heap.old_mso.is_empty());
+        assert_eq!(unsafe { (*header).refc.load(Ordering::Relaxed) }, 1);
+        assert!(!p.heap.binary_gc_due());
+        unsafe { offheap_decref(header) };
     }
 
     #[test]

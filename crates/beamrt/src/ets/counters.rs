@@ -59,6 +59,10 @@ impl Atomics {
     pub fn size(&self) -> usize {
         self.cells.len()
     }
+    /// Bytes of the cell array.
+    pub fn owned_bytes(&self) -> usize {
+        core::mem::size_of_val(&*self.cells)
+    }
     pub fn is_signed(&self) -> bool {
         self.signed
     }
@@ -165,6 +169,11 @@ impl Counters {
 
     pub fn size(&self) -> usize {
         self.cells.len() / self.stripes
+    }
+
+    /// Bytes of the striped cell array.
+    pub fn owned_bytes(&self) -> usize {
+        core::mem::size_of_val(&*self.cells)
     }
 
     fn base(&self, ix: usize) -> Result<usize, Badarg> {

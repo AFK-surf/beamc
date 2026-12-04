@@ -41,6 +41,10 @@ pub struct ResourceHdr {
     pub offheap: OffHeapHeader,
     pub rtype: *const ResourceType,
     pub size: usize,
+    /// Bytes the payload owns in separate allocations (an `atomics` array's cells), set
+    /// before the first term is made. Holders charge `size + owned_bytes` to their binary
+    /// heap, as OTP charges a magic binary's size, so dropping the last term collects it.
+    pub(crate) owned_bytes: usize,
     pub(crate) ref_id: u64,
     in_ref_table: std::sync::atomic::AtomicBool,
     /// Monitors owned by this resource (`enif_monitor_process`).
@@ -135,6 +139,7 @@ pub unsafe fn alloc(rtype: *const ResourceType, size: usize) -> *mut c_void {
             },
             rtype,
             size,
+            owned_bytes: 0,
             ref_id: crate::scheduler::new_ref_id(),
             in_ref_table: std::sync::atomic::AtomicBool::new(false),
             monitors: core::ptr::null_mut(),
