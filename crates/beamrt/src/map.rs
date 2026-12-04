@@ -495,10 +495,118 @@ unsafe fn write_flat_entry(map: *mut u64, n: usize, i: usize, (k, v): (Eterm, Et
     }
 }
 
+/// Fast map-key comparator for common flat-map key types (small ints, byte-aligned binaries,
+/// atoms) before falling back to `term::cmp_exact`.
+#[inline]
+fn cmp_flat_key(a: Eterm, b: Eterm) -> Ordering {
+    if a.0 == b.0 {
+        return Ordering::Equal;
+    }
+    if a.is_small() && b.is_small() {
+        return (a.0 as i64).cmp(&(b.0 as i64));
+    }
+    if a.is_bitstring() && b.is_bitstring() {
+        if let (Some(ab), Some(bb)) = (crate::binary::as_bytes(a), crate::binary::as_bytes(b)) {
+            return ab.cmp(bb);
+        }
+    }
+    term::cmp_exact(a, b)
+}
+
+/// Non-generic two-pointer merge of two already-ordered flat maps into `out` (right wins on
+/// duplicate keys). Returns `None` if the merged entry count exceeds `FLAT_MAX`.
+fn merge_ordered_flat_pairs(
+    lk: &[u64],
+    lv: &[u64],
+    rk: &[u64],
+    rv: &[u64],
+    out: &mut [core::mem::MaybeUninit<(Eterm, Eterm)>; FLAT_MAX],
+) -> Option<usize> {
+    let (mut i, mut j, mut n) = (0usize, 0usize, 0usize);
+    while i < lk.len() && j < rk.len() {
+        if n == FLAT_MAX {
+            return None;
+        }
+        // SAFETY: `i < lk.len() == lv.len()`, `j < rk.len() == rv.len()`, and `n < FLAT_MAX`.
+        let kl = Eterm(unsafe { *lk.get_unchecked(i) });
+        let kr = Eterm(unsafe { *rk.get_unchecked(j) });
+        let entry = match cmp_flat_key(kl, kr) {
+            Ordering::Less => {
+                let v = Eterm(unsafe { *lv.get_unchecked(i) });
+                i += 1;
+                (kl, v)
+            }
+            Ordering::Greater => {
+                let v = Eterm(unsafe { *rv.get_unchecked(j) });
+                j += 1;
+                (kr, v)
+            }
+            Ordering::Equal => {
+                let v = Eterm(unsafe { *rv.get_unchecked(j) });
+                i += 1;
+                j += 1;
+                (kr, v)
+            }
+        };
+        unsafe { out.get_unchecked_mut(n).write(entry) };
+        n += 1;
+    }
+    let rem_l = lk.len() - i;
+    if rem_l > 0 {
+        if n + rem_l > FLAT_MAX {
+            return None;
+        }
+        for idx in i..lk.len() {
+            unsafe {
+                out.get_unchecked_mut(n)
+                    .write((Eterm(*lk.get_unchecked(idx)), Eterm(*lv.get_unchecked(idx))));
+            }
+            n += 1;
+        }
+    }
+    let rem_r = rk.len() - j;
+    if rem_r > 0 {
+        if n + rem_r > FLAT_MAX {
+            return None;
+        }
+        for idx in j..rk.len() {
+            unsafe {
+                out.get_unchecked_mut(n)
+                    .write((Eterm(*rk.get_unchecked(idx)), Eterm(*rv.get_unchecked(idx))));
+            }
+            n += 1;
+        }
+    }
+    Some(n)
+}
+
+/// Merges two already-ordered flat maps in linear time without sorting (right wins on duplicates).
+/// Returns `None` if the merged map exceeds `FLAT_MAX` keys.
+pub(crate) fn merge_ordered_flat(
+    a: &mut crate::process::Process,
+    lk: &[u64],
+    lv: &[u64],
+    rk: &[u64],
+    rv: &[u64],
+) -> Option<Eterm> {
+    let mut out = [core::mem::MaybeUninit::<(Eterm, Eterm)>::uninit(); FLAT_MAX];
+    let n = merge_ordered_flat_pairs(lk, lv, rk, rv, &mut out)?;
+    // SAFETY: `merge_ordered_flat_pairs` initialized `out[..n]`.
+    let entries = unsafe { core::slice::from_raw_parts(out.as_ptr().cast(), n) };
+    Some(make_flat(a, entries))
+}
+
 /// Builds a map from pairs (later duplicates win).
 pub fn from_pairs<A: TermAlloc + ?Sized>(a: &mut A, pairs: &[(Eterm, Eterm)]) -> Eterm {
     if pairs.len() < 2 {
         return make_flat(a, pairs);
+    }
+    if pairs.len() == 2 {
+        return match cmp_flat_key(pairs[0].0, pairs[1].0) {
+            Ordering::Less => make_flat(a, pairs),
+            Ordering::Greater => make_flat(a, &[pairs[1], pairs[0]]),
+            Ordering::Equal => make_flat(a, &[pairs[1]]),
+        };
     }
     if pairs.len() <= FLAT_MAX {
         let mut out = [0u8; FLAT_MAX];
@@ -2265,5 +2373,69 @@ mod tests {
         assert_eq!(size(m2), 2);
         assert_eq!(get(m2, aligned), Some(Eterm::small(30)));
         assert_eq!(get(m2, shifted), Some(Eterm::small(30)));
+    }
+
+    #[test]
+    fn small_flat_map_two_key_merge_and_equality_fast_paths() {
+        let mut heap = HeapFrag::new();
+
+        // 1. Two-key from_pairs: less, greater, and duplicate (later wins).
+        let ka = heap::make_binary(&mut heap, b"a");
+        let kb = heap::make_binary(&mut heap, b"b");
+        let ka2 = heap::make_binary(&mut heap, b"a");
+        let m_asc = from_pairs(&mut heap, &[(ka, Eterm::small(1)), (kb, Eterm::small(2))]);
+        let m_desc = from_pairs(&mut heap, &[(kb, Eterm::small(2)), (ka2, Eterm::small(1))]);
+        assert!(term::eq_exact(m_asc, m_desc));
+        assert!(term::eq(m_asc, m_desc));
+        let m_dup = from_pairs(&mut heap, &[(ka, Eterm::small(1)), (ka2, Eterm::small(9))]);
+        assert_eq!(size(m_dup), 1);
+        assert_eq!(get(m_dup, ka), Some(Eterm::small(9)));
+
+        // 2. equal_flat_map: `==` vs `=:=` on values, and keys are always exact (`1 =/= 1.0`).
+        let f1 = heap::make_float(&mut heap, 1.0);
+        let m_int_val = from_pairs(&mut heap, &[(ka, Eterm::small(1)), (kb, Eterm::small(2))]);
+        let m_flt_val = from_pairs(&mut heap, &[(ka2, f1), (kb, Eterm::small(2))]);
+        assert!(term::eq(m_int_val, m_flt_val));
+        assert!(!term::eq_exact(m_int_val, m_flt_val));
+
+        let m_int_key = from_pairs(&mut heap, &[(Eterm::small(1), ka)]);
+        let m_flt_key = from_pairs(&mut heap, &[(f1, ka2)]);
+        assert!(!term::eq(m_int_key, m_flt_key));
+        assert!(!term::eq_exact(m_int_key, m_flt_key));
+
+        // Nested flat maps must compare accurately via iterative fallback.
+        let m_nest1 = from_pairs(&mut heap, &[(ka, m_int_val), (kb, Eterm::TRUE)]);
+        let m_nest2 = from_pairs(&mut heap, &[(ka2, m_flt_val), (kb, Eterm::TRUE)]);
+        assert!(term::eq(m_nest1, m_nest2));
+        assert!(!term::eq_exact(m_nest1, m_nest2));
+
+        // 3. merge_ordered_flat_pairs: overlapping right-wins, >32 sum with overlap staying flat,
+        //    and >32 unique returning None.
+        let left_pairs: Vec<(Eterm, Eterm)> = (0..20i64)
+            .map(|i| (Eterm::small(i), Eterm::small(i)))
+            .collect();
+        let right_pairs: Vec<(Eterm, Eterm)> = (10..30i64)
+            .map(|i| (Eterm::small(i), Eterm::small(i + 100)))
+            .collect();
+        let ml = from_pairs(&mut heap, &left_pairs);
+        let mr = from_pairs(&mut heap, &right_pairs);
+        let (lk, lv) = flat_parts(ml).unwrap();
+        let (rk, rv) = flat_parts(mr).unwrap();
+        let mut out = [core::mem::MaybeUninit::<(Eterm, Eterm)>::uninit(); FLAT_MAX];
+        let n = merge_ordered_flat_pairs(lk, lv, rk, rv, &mut out).expect("30 <= FLAT_MAX");
+        assert_eq!(n, 30);
+        let merged_slice = unsafe { core::slice::from_raw_parts(out.as_ptr().cast(), n) };
+        let merged = make_flat(&mut heap, merged_slice);
+        assert_eq!(get(merged, Eterm::small(5)), Some(Eterm::small(5)));
+        assert_eq!(get(merged, Eterm::small(15)), Some(Eterm::small(115)));
+        assert_eq!(get(merged, Eterm::small(29)), Some(Eterm::small(129)));
+
+        // > 32 unique keys returns None so caller promotes to HAMT.
+        let right_overflow: Vec<(Eterm, Eterm)> = (20..40i64)
+            .map(|i| (Eterm::small(i), Eterm::small(i)))
+            .collect();
+        let mr_over = from_pairs(&mut heap, &right_overflow);
+        let (rko, rvo) = flat_parts(mr_over).unwrap();
+        assert!(merge_ordered_flat_pairs(lk, lv, rko, rvo, &mut out).is_none());
     }
 }

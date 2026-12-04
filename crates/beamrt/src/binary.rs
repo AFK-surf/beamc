@@ -324,7 +324,27 @@ pub fn byte_size(t: Eterm) -> u64 {
 }
 
 /// Zero-copy byte view when the bitstring is byte-aligned and a whole number of bytes.
+#[inline]
 pub fn as_bytes(t: Eterm) -> Option<&'static [u8]> {
+    if t.is_boxed() && t.subtag() == abi::HDR_HEAP_BIN {
+        let bits = t.word(0);
+        if bits & 7 != 0 {
+            return None;
+        }
+        let len = (bits >> 3) as usize;
+        return Some(if len == 0 {
+            &[]
+        } else {
+            unsafe {
+                core::slice::from_raw_parts(t.boxed_ptr().add(HEAP_BIN_DATA) as *const u8, len)
+            }
+        });
+    }
+    as_bytes_slow(t)
+}
+
+#[inline(never)]
+fn as_bytes_slow(t: Eterm) -> Option<&'static [u8]> {
     let (b, off, size) = parts(t);
     if off % 8 != 0 || size % 8 != 0 {
         return None;
@@ -441,7 +461,35 @@ pub fn cmp_bitstrings(a: Eterm, b: Eterm) -> Ordering {
     sa.cmp(&sb)
 }
 
+#[inline]
 pub(crate) fn eq_bitstrings(a: Eterm, b: Eterm) -> bool {
+    if a.is_boxed()
+        && b.is_boxed()
+        && a.subtag() == abi::HDR_HEAP_BIN
+        && b.subtag() == abi::HDR_HEAP_BIN
+    {
+        let ba = a.word(0);
+        let bb = b.word(0);
+        if ba != bb {
+            return false;
+        }
+        if ba & 7 == 0 {
+            let len = (ba >> 3) as usize;
+            if len == 0 {
+                return true;
+            }
+            let pa = unsafe { a.boxed_ptr().add(HEAP_BIN_DATA) as *const u8 };
+            let pb = unsafe { b.boxed_ptr().add(HEAP_BIN_DATA) as *const u8 };
+            return unsafe {
+                core::slice::from_raw_parts(pa, len) == core::slice::from_raw_parts(pb, len)
+            };
+        }
+    }
+    eq_bitstrings_slow(a, b)
+}
+
+#[inline(never)]
+fn eq_bitstrings_slow(a: Eterm, b: Eterm) -> bool {
     match (as_bytes(a), as_bytes(b)) {
         (Some(a), Some(b)) => a == b,
         _ => cmp_bitstrings(a, b) == Ordering::Equal,
