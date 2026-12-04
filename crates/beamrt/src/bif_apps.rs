@@ -14,6 +14,7 @@ use crate::process::{AliasMode, Process};
 use crate::scheduler;
 use crate::term::{self, Eterm};
 use beamc_core::abi;
+use std::sync::OnceLock;
 
 fn a(s: &str) -> Eterm {
     atom::atom(s)
@@ -122,22 +123,74 @@ pub fn native_time_unit(_: &mut Process, _: &[Eterm]) -> BifResult {
     Ok(Eterm::small(NATIVE_TIME_TICKS))
 }
 
-/// Ticks per second of a time unit (`erlang:convert_time_unit/3`): the symbolic units,
-/// their deprecated plural forms, and positive integers. `native` and `perf_counter` are
-/// nanoseconds in beamrt.
-fn unit_ticks(u: Eterm) -> Option<Int> {
+/// Ticks per second of a symbolic time unit: the units and their deprecated plural forms.
+/// `native` and `perf_counter` are nanoseconds in beamrt.
+fn atom_unit_ticks(u: Eterm) -> Option<i64> {
+    static UNITS: OnceLock<[(Eterm, i64); 10]> = OnceLock::new();
+    let units = UNITS.get_or_init(|| {
+        [
+            ("native", NATIVE_TIME_TICKS),
+            ("nanosecond", NATIVE_TIME_TICKS),
+            ("microsecond", 1_000_000),
+            ("millisecond", 1_000),
+            ("second", 1),
+            ("perf_counter", NATIVE_TIME_TICKS),
+            ("nano_seconds", NATIVE_TIME_TICKS),
+            ("micro_seconds", 1_000_000),
+            ("milli_seconds", 1_000),
+            ("seconds", 1),
+        ]
+        .map(|(name, ticks)| (atom::atom(name), ticks))
+    });
+    units
+        .iter()
+        .find(|(name, _)| *name == u)
+        .map(|(_, ticks)| *ticks)
+}
+
+/// Ticks per second of a unit that fits a machine word: every symbolic unit and the
+/// positive small integers.
+fn unit_ticks_small(u: Eterm) -> Option<i64> {
     if u.is_atom() {
-        let v: i64 = match atom::name(u.atom_id())? {
-            "native" | "perf_counter" | "nanosecond" | "nano_seconds" => NATIVE_TIME_TICKS,
-            "microsecond" | "micro_seconds" => 1_000_000,
-            "millisecond" | "milli_seconds" => 1_000,
-            "second" | "seconds" => 1,
-            _ => return None,
-        };
-        return Some(Int::from_i64(v));
+        return atom_unit_ticks(u);
+    }
+    u.as_small().filter(|&n| n > 0)
+}
+
+/// Ticks per second of a time unit (`erlang:convert_time_unit/3`): the symbolic units and
+/// positive integers of any size.
+fn unit_ticks(u: Eterm) -> Option<Int> {
+    if let Some(ticks) = unit_ticks_small(u) {
+        return Some(Int::from_i64(ticks));
+    }
+    if u.is_atom() {
+        return None;
     }
     let n = Int::from_term(u)?;
     (n.cmp_int(&Int::zero()) == core::cmp::Ordering::Greater).then_some(n)
+}
+
+/// [`convert`] on machine integers, or `None` when the product does not fit.
+fn convert_small(t: i128, from: i64, to: i64) -> Option<i128> {
+    if from == to {
+        return Some(t);
+    }
+    // `from` is positive, so Euclidean division is the floor.
+    Some(t.checked_mul(i128::from(to))?.div_euclid(i128::from(from)))
+}
+
+/// A native time reading (`erlang:monotonic_time/0,1`, `system_time/0,1`) in `unit`, or in
+/// native units when absent.
+pub(crate) fn native_time_in(p: &mut Process, ns: i128, unit: Option<Eterm>) -> BifResult {
+    let Some(unit) = unit else {
+        return Ok(heap::make_int_i128(p, ns));
+    };
+    if let Some(v) = unit_ticks_small(unit).and_then(|to| convert_small(ns, NATIVE_TIME_TICKS, to))
+    {
+        return Ok(heap::make_int_i128(p, v));
+    }
+    let t = heap::make_int_i128(p, ns);
+    convert_time_unit(p, &[t, crate::atom!("native"), unit])
 }
 
 /// `floor(t * to / from)` (OTP: `(To * T - (From - 1)) div From` for negative `T`).
@@ -153,6 +206,18 @@ fn convert(t: &Int, from: &Int, to: &Int) -> Int {
 
 /// `erlang:convert_time_unit(Time, FromUnit, ToUnit)`.
 pub fn convert_time_unit(p: &mut Process, x: &[Eterm]) -> BifResult {
+    if let (Some(t), Some(from), Some(to)) = (
+        x[0].as_small(),
+        unit_ticks_small(x[1]),
+        unit_ticks_small(x[2]),
+    ) {
+        if from == to {
+            return Ok(x[0]);
+        }
+        if let Some(v) = convert_small(i128::from(t), from, to) {
+            return Ok(heap::make_int_i128(p, v));
+        }
+    }
     let (Some(t), Some(from), Some(to)) =
         (Int::from_term(x[0]), unit_ticks(x[1]), unit_ticks(x[2]))
     else {
