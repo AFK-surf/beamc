@@ -1,9 +1,8 @@
 import BeamcProofs.Sim.EndToEnd.Optimizer
 
-/-! The optimizer premise uses the existing production driver. The new
-`GvnDriverSite.of_checked`, `LicmDriverSite.of_checked`,
-`dualabi_function_checks`, and `MultiReturnSite.worker_rewrite` lemmas are
-available for future integration into `ProductionDriverInputs`. -/
+/-! The byte-level theorems accept an existing charged selection. The
+emitter-linked front ends in `OptimizerEmittedCharged` construct that
+selection from the Mach groups and the actual patched layout. -/
 
 namespace BeamcProofs.Sim.EndToEnd
 

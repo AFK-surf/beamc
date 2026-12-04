@@ -1,4 +1,5 @@
 import BeamcProofs.Sim.EndToEnd.OptimizerCharged
+import BeamcProofs.Sim.EndToEnd.ChargedEmitterWitness
 import BeamcProofs.Opt.FullPassSound.All12.InlineAndTcoWitnesses
 
 /-! The fixtures call the extracted optimizer and evaluate the extracted
@@ -231,83 +232,6 @@ private def firstSlice {isa : Mach.LTS} {reds : RedsBackend isa.St} {first debit
       · exact ⟨_, _, transfer, Or.inr (Or.inr ⟨rfl, rfl⟩), rfl⟩
       · exact (after ((congrArg (fun cpu => reds.pc cpu.cpu) wrong).symm.trans entered)).elim
   finish := fun _ _ _ _ _ bad => bad.elim
-
-private def a64Ops : Slice mach.MachOp :=
-  Slice.from [.Jmp 0#u32, .Label 0#u32, .AluRI .Sub 27#u8 1#i32,
-    .Jcc .Le 1#u32, .Jmp 0#u32, .Label 1#u32] (by scalar_tac)
-
-private def a64Code : List U8 :=
-  [0x01#u8, 0x00#u8, 0x00#u8, 0x14#u8, 0x7B#u8, 0x07#u8, 0x00#u8, 0xF1#u8,
-   0x4D#u8, 0x00#u8, 0x00#u8, 0x54#u8, 0xFE#u8, 0xFF#u8, 0xFF#u8, 0x17#u8]
-
-private def x86Ops : Slice mach.MachOp :=
-  Slice.from [.Jmp 0#u32, .Label 0#u32, .AluRI .Sub 14#u8 1#i32,
-    .Jcc .Le 1#u32, .Jmp 0#u32, .Label 1#u32] (by scalar_tac)
-
-private def x86EntryBytes : List U8 := [0xE9#u8, 0x00#u8, 0x00#u8, 0x00#u8, 0x00#u8]
-private def x86SubBytes : List U8 := [0x49#u8, 0x83#u8, 0xEE#u8, 0x01#u8]
-private def x86SlowBytes : List U8 := [0x0F#u8, 0x8E#u8, 0x05#u8, 0x00#u8, 0x00#u8, 0x00#u8]
-private def x86BackBytes : List U8 := [0xE9#u8, 0xF1#u8, 0xFF#u8, 0xFF#u8, 0xFF#u8]
-private def x86Code : List U8 := x86EntryBytes ++ x86SubBytes ++ x86SlowBytes ++ x86BackBytes
-
-section EmitterEvaluation
-
-attribute [local cbv_opaque] Result.ok Result.fail Aeneas.Std.bind Aeneas.Std.loop
-attribute [local cbv_eval] Aeneas.Std.loop.eq_1 Aeneas.Std.bind_ok Aeneas.Std.bind_fail
-attribute [local cbv_opaque] Slice.from
-attribute [local cbv_eval] Slice.from_val
-
-open Lean Meta in
-local cbv_simproc ↓ resolvePlatformBits (System.Platform.numBits) := fun _ => do
-  for decl in ← getLCtx do
-    let some (_, lhs, rhs) := decl.type.eq? | continue
-    if lhs.isConstOf ``System.Platform.numBits then
-      return .step rhs decl.toExpr (contextDependent := true)
-  return .rfl
-
-open Lean Meta in
-local cbv_simproc ↓ resolvePlatformBitsProj ((System.Platform.getNumBits ()).val) := fun _ => do
-  for decl in ← getLCtx do
-    let some (_, lhs, rhs) := decl.type.eq? | continue
-    if lhs.isConstOf ``System.Platform.numBits then
-      return .step rhs decl.toExpr (contextDependent := true)
-  return .rfl
-
-attribute [local cbv_opaque] System.Platform.numBits U32.max Usize.max
-
-@[local cbv_eval] private theorem emitPureEq {α : Type} (x : α) :
-    (pure x : Result α) = ok x := rfl
-@[local cbv_eval] private theorem emitUsizeMax : Usize.max = 2 ^ System.Platform.numBits - 1 := by
-  simp [Usize.max, Usize.numBits]
-@[local cbv_eval] private theorem emitU32Max : U32.max = 4294967295 := by scalar_tac
-@[local cbv_eval] private theorem emitScalarMax (ty : UScalarTy) : UScalar.max ty = 2 ^ ty.numBits - 1 := by
-  simp [UScalar.max]
-@[local cbv_eval] private theorem emitScalarSize (ty : UScalarTy) : UScalar.size ty = 2 ^ ty.numBits := by
-  simp [UScalar.size]
-@[local cbv_eval] private theorem emitIntMax (ty : IScalarTy) : IScalar.max ty = 2 ^ (ty.numBits - 1) - 1 := by
-  simp [IScalar.max]
-@[local cbv_eval] private theorem emitIntMin (ty : IScalarTy) : IScalar.min ty = -2 ^ (ty.numBits - 1) := by
-  simp [IScalar.min]
-
-set_option maxHeartbeats 0 in
-set_option maxRecDepth 4096 in
-set_option cbv.maxSteps 600000 in
-private theorem a64_emits :
-    (do
-      let (out, e) ← encode.aarch64.emit_ops ⟨alloc.vec.Vec.new _⟩ a64Ops 2#u32 0#usize 0#u32
-      ok (out.bad, e.buf.val)) = ok (false, a64Code) := by
-  rcases System.Platform.numBits_eq with bits | bits <;> cbv
-
-set_option maxHeartbeats 0 in
-set_option maxRecDepth 4096 in
-set_option cbv.maxSteps 600000 in
-private theorem x86_emits :
-    (do
-      let (out, e) ← encode.x86_64.emit_ops ⟨alloc.vec.Vec.new _⟩ x86Ops 2#u32 0#usize 0#u32
-      ok (out.bad, e.buf.val)) = ok (false, x86Code) := by
-  rcases System.Platform.numBits_eq with bits | bits <;> cbv
-
-end EmitterEvaluation
 
 private def a64Start : A64St :=
   { pc := 0, x := fun _ => 0#64, sp := 0#64, nzcv := ⟨false, false, false, false⟩ }

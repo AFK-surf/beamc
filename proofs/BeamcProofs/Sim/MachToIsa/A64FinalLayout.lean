@@ -9,11 +9,12 @@ namespace BeamcProofs.Sim
 open beamc_core BeamcProofs BeamcProofs.A64
 
 private theorem straight_emission {op e e' st st' phaseIn phaseOut} (h : A64Emission op e st e' st' phaseIn phaseOut) (hs : Straight op) :
-    ∃ ws, e'.buf.val = e.buf.val ++ (ws.map le32).flatten ∧ A64StraightEffect op phaseIn phaseOut ws := by
+    ∃ ws, e'.buf.val = e.buf.val ++ (ws.map le32).flatten ∧ A64StraightEffect op phaseIn phaseOut ws ∧
+      (phaseIn = none → A64DebitEncoding op ws) := by
   cases h with
   | label => exact False.elim hs
   | @branch cc _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ => cases cc <;> exact False.elim hs
-  | straight _ hblock _ hb => exact ⟨_, hb, hblock⟩
+  | straight _ hblock _ hb debit => exact ⟨_, hb, hblock, debit⟩
 
 private theorem narrow_disp {w : Nat} (hw : 0 < w) (hle : w ≤ 32) (d : Int)
     (hneg : -2 ^ (w - 1) ≤ d) (hpos : d < 2 ^ (w - 1)) :
@@ -61,12 +62,12 @@ theorem a64_layout_after_patch {ops start finish} (h : A64History ops ops.length
     exact ⟨phase.1, phase.2, hsame⟩
   · intro i op hget hs
     have hi := getSome_lt hget
-    obtain ⟨ws, hb, hblock⟩ := straight_emission (h.step i op hi hget) hs
+    obtain ⟨ws, hb, hblock, debit⟩ := straight_emission (h.step i op hi hget) hs
     have hn : h.addr (i + 1) = h.addr i + 4 * ws.length := by
       change (h.atOp (i + 1)).1.buf.val.length = (h.atOp i).1.buf.val.length + _
       rw [hb, List.length_append, flat_len]
     have hw : BytesAt finish.1.buf.val (h.addr i) (ws.map le32).flatten := h.final_bytes hi hb
-    refine ⟨ws, hw.preserve hp.len ?_, hn, hblock⟩
+    refine ⟨ws, hw.preserve hp.len ?_, hn, hblock, debit⟩
     intro j hj hj'
     rw [flat_len] at hj'
     apply hp.unchanged

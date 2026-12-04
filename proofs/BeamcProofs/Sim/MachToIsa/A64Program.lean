@@ -20,10 +20,9 @@ private theorem prefix_bad {ops e0 st0 n e st pending} (h : A64Prefix ops e0 st0
   | nil => rfl
   | snoc _ _ he ih => exact (emission_bad he).trans ih
 
-/-- Fragment functions with unique local labels are encoded without
-a label error, and the resulting bytes simulate each Mach step. The function-size hypothesis
-is a sufficient uniform bound on the distance of every local conditional branch. -/
-theorem a64_emit_ops_sim (e0 : A64Emitter) (ops : Slice mach.MachOp)
+/-- Successful emission exposes the patched layout, pending move phases,
+and the decoded reduction debits at non-fused boundaries. -/
+theorem a64_emit_ops_layout (e0 : A64Emitter) (ops : Slice mach.MachOp)
     (numLabels : Std.U32) (numSafepoints : Std.Usize) (pb : Std.U32)
     (hf : ∀ (i : Nat) (op : mach.MachOp), ops.val[i]? = some op → FragA64 op)
     (hl : LocalLabels ops.val numLabels.val)
@@ -32,7 +31,7 @@ theorem a64_emit_ops_sim (e0 : A64Emitter) (ops : Slice mach.MachOp)
     ∃ out e addr pending, encode.aarch64.emit_ops e0 ops numLabels numSafepoints pb = ok (out, e) ∧
       out.bad = false ∧ addr 0 = e0.buf.val.length ∧
       pending 0 = none ∧ pending ops.val.length = none ∧
-      SimMachToIsa (machLTS ops.val) (a64LTS e.buf.val) (A64FusedMatch addr pending) := by
+      A64Layout ops.val e.buf.val addr pending := by
   let labelCount := UScalar.cast .Usize numLabels
   obtain ⟨labels, hlabels, hvlabels⟩ := result_spec_ok (alloc.vec.Vec.resize_spec core.clone.CloneU32
     (alloc.vec.Vec.new Std.U32) labelCount core.num.U32.MAX rfl)
@@ -62,7 +61,7 @@ theorem a64_emit_ops_sim (e0 : A64Emitter) (ops : Slice mach.MachOp)
   obtain ⟨e, he, hpatch⟩ := a64_patch_loop e1 st plan.fixups
   have layout := a64_layout_after_patch hist hlabels' rfl rfl plan hpatch
   refine ⟨⟨st.sp_pcs, st.relocs, st.func_fixups, st.bad⟩, e, hist.addr, hist.pending, ?_,
-    hbad, by simp [A64History.addr, hist.first], hist.firstPending, hpending, sim_a64_of_layout layout⟩
+    hbad, by simp [A64History.addr, hist.first], hist.firstPending, hpending, layout⟩
   unfold encode.aarch64.emit_ops
   dsimp only [labelCount] at hlabels
   simp only [lift, bind_ok, hlabels, hsps]
@@ -72,5 +71,20 @@ theorem a64_emit_ops_sim (e0 : A64Emitter) (ops : Slice mach.MachOp)
   rw [he1, bind_ok]
   change Aeneas.Std.bind (encode.aarch64.emit_ops_loop1 e1 st 0#usize) _ = _
   rw [he, bind_ok]
+
+/-- The patched layout simulates every Mach step of the fragment. -/
+theorem a64_emit_ops_sim (e0 : A64Emitter) (ops : Slice mach.MachOp)
+    (numLabels : Std.U32) (numSafepoints : Std.Usize) (pb : Std.U32)
+    (hf : ∀ (i : Nat) (op : mach.MachOp), ops.val[i]? = some op → FragA64 op)
+    (hl : LocalLabels ops.val numLabels.val)
+    (hbuf : e0.buf.val.length + 20 * ops.val.length < U32.max)
+    (hsize : 20 * ops.val.length < 1048576) :
+    ∃ out e addr pending, encode.aarch64.emit_ops e0 ops numLabels numSafepoints pb = ok (out, e) ∧
+      out.bad = false ∧ addr 0 = e0.buf.val.length ∧
+      pending 0 = none ∧ pending ops.val.length = none ∧
+      SimMachToIsa (machLTS ops.val) (a64LTS e.buf.val) (A64FusedMatch addr pending) := by
+  obtain ⟨out, e, addr, pending, emitted, valid, entry, first, last, layout⟩ :=
+    a64_emit_ops_layout e0 ops numLabels numSafepoints pb hf hl hbuf hsize
+  exact ⟨out, e, addr, pending, emitted, valid, entry, first, last, sim_a64_of_layout layout⟩
 
 end BeamcProofs.Sim

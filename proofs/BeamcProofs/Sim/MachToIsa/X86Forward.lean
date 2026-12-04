@@ -11,10 +11,16 @@ def x86BranchOpcode : Option mach.Cond → List (BitVec 8)
   | none => [0xE9]
   | some cc => [0x0F, 0x80 ||| condX86 cc]
 
+/-- The exact decoded instruction at a pinned reduction-counter debit. -/
+def X86DebitEncoding (op : mach.MachOp) (bytes : List U8) : Prop :=
+  ∀ imm, op = .AluRI .Sub 14#u8 imm →
+    decodeX86 (bytes.map (·.bv)) = some ⟨0, true, [(immForm imm).1], 5, some (.reg 14), (immForm imm).2⟩
+
 structure X86Layout (ops : List mach.MachOp) (code : List Std.U8) (addr : Nat → Nat) : Prop where
   label : ∀ i l, LabelAt ops l i → addr (i + 1) = addr i
   straight : ∀ i op, ops[i]? = some op → Straight op → ∃ bs,
-    X86BytesAt code (addr i) bs ∧ addr (i + 1) = addr i + bs.length ∧ BlockX86 bs (effOp op) (EffPre op)
+    X86BytesAt code (addr i) bs ∧ addr (i + 1) = addr i + bs.length ∧
+      BlockX86 bs (effOp op) (EffPre op) ∧ X86DebitEncoding op bs
   jmp : ∀ i l, ops[i]? = some (.Jmp l) → ∃ bs a b c d,
     X86BytesAt code (addr i) bs ∧
     decodeX86 (bs.map (·.bv)) = some ⟨0, false, x86BranchOpcode none, 0, none, [a, b, c, d]⟩ ∧
@@ -33,7 +39,7 @@ private theorem x86_straight_match {ops code addr} (h : X86Layout ops code addr)
     {m s} (hm : m.pc = i) (hs : X86Match addr m s) (hen : EffPre op m) :
     ∃ s', Star (x86LTS code) s [] s' ∧ s'.pc = addr (i + 1) ∧ RegsRelX86 (effOp op m) s' := by
   have hpc : s.pc = addr i := hm ▸ hs.1
-  obtain ⟨bs, hcode, hlen, hblock⟩ := h.straight _ _ hi hop
+  obtain ⟨bs, hcode, hlen, hblock, _⟩ := h.straight _ _ hi hop
   obtain ⟨s', hstep, hpc', hr⟩ := hblock code s m (hpc.symm ▸ hcode) hs.2 hen
   refine ⟨s', hstep, ?_, hr⟩
   rw [hpc', hpc, hlen]

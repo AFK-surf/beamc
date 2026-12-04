@@ -16,7 +16,7 @@ inductive X86Emission : mach.MachOp → Em → OpsState → Em → OpsState → 
       st'.fix_label.val = st.fix_label.val ++ [l] → st'.labels = st.labels → st'.bad = st.bad →
       X86Emission (localBranchOp cc l) e st e' st'
   | straight {op e st e' bs} : Straight op → BlockX86 bs (effOp op) (EffPre op) → bs.length ≤ 10 →
-      e'.buf.val = e.buf.val ++ bs → X86Emission op e st e' st
+      e'.buf.val = e.buf.val ++ bs → X86DebitEncoding op bs → X86Emission op e st e' st
 
 theorem x86_branch_len (cc : Option mach.Cond) (d : BitVec 32) :
     (x86BranchBytes cc d).length = (x86BranchOpcode cc).length + 4 := by
@@ -30,7 +30,7 @@ private theorem emission_bounds {op e st e' st'} (he : X86Emission op e st e' st
   | label => simp
   | @branch cc _ _ _ _ _ _ hb _ hp hl hlabels _ =>
     cases cc <;> simp [hb, x86BranchBytes, x86BranchOpcode, le32, hp, hl, hlabels]
-  | straight _ _ hn hb => simp [hb]; exact hn
+  | straight _ _ hn hb _ => simp [hb]; exact hn
 
 theorem x86_emit_op (e : Em) (st : OpsState) (ops : Slice mach.MachOp)
     (i : Std.Usize) (pb : Std.U32) (op : mach.MachOp)
@@ -42,7 +42,21 @@ theorem x86_emit_op (e : Em) (st : OpsState) (ops : Slice mach.MachOp)
       X86Emission op e st e' st' := by
   by_cases hs : Straight op
   · obtain ⟨e', bs, he, hbytes, hlen, hrun⟩ := x86_emit_op_straight e st ops i pb op hop hs hf hb
-    exact ⟨e', st, he, .straight hs hrun hlen hbytes⟩
+    refine ⟨e', st, he, .straight hs hrun hlen hbytes ?_⟩
+    intro imm same
+    subst op
+    obtain ⟨encoded, ⟨emitted, emit, bytes⟩, _, decoded⟩ :=
+      BeamcProofs.X86.alu_ri_spec e .Sub 14#u8 imm (by intro different; cases different) (by omega)
+    have actual : encode.x86_64.emit_op e st ops i pb = ok (1#usize, emitted, st) := by
+      simp only [encode.x86_64.emit_op, slice_index_ok' ops i _ hop, bind_ok, emit]
+    have same := congrArg (fun result : Usize × Em × OpsState => result.2.1)
+      (ok_injective (he.symm.trans actual))
+    change e' = emitted at same
+    rw [← same] at bytes
+    have matched := List.append_cancel_left (hbytes.symm.trans bytes)
+    have digit : (5#u8).bv.setWidth 4 = 5 := by decide
+    have pinned : (14#u8).bv.setWidth 4 = 14 := by decide
+    simpa only [← matched, aluDigit, digit, pinned] using decoded
   · cases op with
     | Label l =>
       obtain ⟨p, vp, he⟩ := x86_emit_op_label e st ops i pb l hop (hl _ rfl) (by omega)

@@ -21,10 +21,9 @@ private theorem prefix_bad {ops e0 st0 n e st} (h : X86Prefix ops e0 st0 n e st)
   | nil => rfl
   | snoc _ _ he ih => exact (emission_bad he).trans ih
 
-/-- Fragment functions with unique local labels are encoded without
-a label error, and the resulting bytes simulate each Mach step. The function-size hypothesis
-is a sufficient uniform bound on the distance of every local branch. -/
-theorem x86_emit_ops_sim (e0 : Em) (ops : Slice mach.MachOp)
+/-- Successful emission exposes the patched layout, including the decoded
+reduction debits at their actual byte addresses. -/
+theorem x86_emit_ops_layout (e0 : Em) (ops : Slice mach.MachOp)
     (numLabels : Std.U32) (numSafepoints : Std.Usize) (pb : Std.U32)
     (hf : ∀ (i : Nat) (op : mach.MachOp), ops.val[i]? = some op → FragX86 op)
     (hl : LocalLabels ops.val numLabels.val)
@@ -32,7 +31,7 @@ theorem x86_emit_ops_sim (e0 : Em) (ops : Slice mach.MachOp)
     (hsize : 10 * ops.val.length < 2147483648) :
     ∃ out e addr, encode.x86_64.emit_ops e0 ops numLabels numSafepoints pb = ok (out, e) ∧
       out.bad = false ∧ addr 0 = e0.buf.val.length ∧
-      SimMachToIsa (machLTS ops.val) (x86LTS e.buf.val) (X86Match addr) := by
+      X86Layout ops.val e.buf.val addr := by
   let labelCount := UScalar.cast .Usize numLabels
   obtain ⟨labels, hlabels, hvlabels⟩ := result_spec_ok (alloc.vec.Vec.resize_spec core.clone.CloneU32
     (alloc.vec.Vec.new Std.U32) labelCount core.num.U32.MAX rfl)
@@ -62,7 +61,7 @@ theorem x86_emit_ops_sim (e0 : Em) (ops : Slice mach.MachOp)
   obtain ⟨e, he, hpatch⟩ := x86_patch_loop plan (by change e1.buf.val.length ≤ U32.max; omega)
   have layout := x86_layout_after_patch hist hlabels' rfl plan hpatch
   refine ⟨⟨st.sp_pcs, st.relocs, st.func_fixups, st.sym_fixups, st.bad⟩, e, hist.addr, ?_,
-    hbad, by simp [X86History.addr, hist.first], sim_x86_of_layout layout⟩
+    hbad, by simp [X86History.addr, hist.first], layout⟩
   unfold encode.x86_64.emit_ops
   dsimp only [labelCount] at hlabels
   simp only [lift, bind_ok, hlabels, hsps]
@@ -72,5 +71,19 @@ theorem x86_emit_ops_sim (e0 : Em) (ops : Slice mach.MachOp)
   rw [he1, bind_ok]
   change Aeneas.Std.bind (encode.x86_64.emit_ops_loop1 e1 st 0#usize) _ = _
   rw [he, bind_ok]
+
+/-- The patched layout simulates every Mach step of the fragment. -/
+theorem x86_emit_ops_sim (e0 : Em) (ops : Slice mach.MachOp)
+    (numLabels : Std.U32) (numSafepoints : Std.Usize) (pb : Std.U32)
+    (hf : ∀ (i : Nat) (op : mach.MachOp), ops.val[i]? = some op → FragX86 op)
+    (hl : LocalLabels ops.val numLabels.val)
+    (hbuf : e0.buf.val.length + 10 * ops.val.length < U32.max)
+    (hsize : 10 * ops.val.length < 2147483648) :
+    ∃ out e addr, encode.x86_64.emit_ops e0 ops numLabels numSafepoints pb = ok (out, e) ∧
+      out.bad = false ∧ addr 0 = e0.buf.val.length ∧
+      SimMachToIsa (machLTS ops.val) (x86LTS e.buf.val) (X86Match addr) := by
+  obtain ⟨out, e, addr, emitted, valid, entry, layout⟩ :=
+    x86_emit_ops_layout e0 ops numLabels numSafepoints pb hf hl hbuf hsize
+  exact ⟨out, e, addr, emitted, valid, entry, sim_x86_of_layout layout⟩
 
 end BeamcProofs.Sim

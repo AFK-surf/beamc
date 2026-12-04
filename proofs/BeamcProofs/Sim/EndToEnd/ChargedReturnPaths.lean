@@ -1,0 +1,145 @@
+import BeamcProofs.Sim.EndToEnd.ChargedEmitterWitness
+import BeamcProofs.Sim.EndToEnd.ChargedSelection
+import BeamcProofs.Sim.EndToEnd.ReachablePreemption
+
+open Aeneas.Std
+
+namespace BeamcProofs.Sim.EndToEnd.OptimizerChargedWitness
+
+open BeamcProofs.Spec
+open Mach (LTS Star)
+
+def x86ReturnPCs (pc : Nat) : Prop := pc ∈ [0, 5, 9, 15, 20]
+def a64ReturnPCs (pc : Nat) : Prop := pc ∈ [0, 4, 8, 12, 16]
+
+instance (pc : Nat) : Decidable (x86ReturnPCs pc) := inferInstanceAs (Decidable (pc ∈ [0, 5, 9, 15, 20]))
+instance (pc : Nat) : Decidable (a64ReturnPCs pc) := inferInstanceAs (Decidable (pc ∈ [0, 4, 8, 12, 16]))
+
+private def x86Move : X86.Inst := ⟨0, false, [0xB8], 0, none, [27, 0, 0, 0]⟩
+private def x86Debit : X86.Inst := ⟨0, true, [0x83], 5, some (.reg 14), [1]⟩
+private def x86Branch : X86.Inst := ⟨0, false, [0x0F, 0x8E], 0, none, [5, 0, 0, 0]⟩
+private def x86Jump : X86.Inst := ⟨0, false, [0xE9], 0, none, [0, 0, 0, 0]⟩
+
+private def readX86 (pc length : Nat) : Option X86.Inst :=
+  X86.decodeX86 (((x86ReturnCode.drop pc).take length).map (·.bv))
+
+set_option maxRecDepth 4096 in
+set_option maxHeartbeats 0 in
+private theorem x86_table : ∀ (pc length : Fin 21), x86ReturnPCs pc.val →
+    pc.val + length.val ≤ 20 →
+    readX86 pc.val length.val = none ∨
+      (pc.val = 0 ∧ length.val = 5 ∧ readX86 pc.val length.val = some x86Move) ∨
+      (pc.val = 5 ∧ length.val = 4 ∧ readX86 pc.val length.val = some x86Debit) ∨
+      (pc.val = 9 ∧ length.val = 6 ∧ readX86 pc.val length.val = some x86Branch) ∨
+      (pc.val = 15 ∧ length.val = 5 ∧ readX86 pc.val length.val = some x86Jump) := by decide
+
+set_option maxRecDepth 4096 in
+set_option maxHeartbeats 0 in
+private theorem x86_debit_index : ∀ (pc length : Fin 21), pc.val + length.val ≤ 20 →
+    readX86 pc.val length.val = some x86Debit → pc.val = 5 := by decide
+
+private theorem fetched_x86 {pc bytes} (fetched : X86BytesAt x86ReturnCode pc bytes) :
+    pc + bytes.length ≤ 20 ∧ readX86 pc bytes.length = X86.decodeX86 (bytes.map (·.bv)) := by
+  obtain ⟨before, after, span, atPc⟩ := fetched
+  rw [← atPc]
+  have count : x86ReturnCode.length = 20 := rfl
+  rw [span, List.length_append, List.length_append] at count
+  refine ⟨by omega, ?_⟩
+  simp [readX86, span, List.append_assoc]
+
+theorem x86_return_debit_address {address}
+    (layout : X86Layout (chargedReturnOps 14#u8).val x86ReturnCode address) : address 1 = 5 := by
+  have op : (chargedReturnOps 14#u8).val[1]? = some (.AluRI .Sub 14#u8 1#i32) := rfl
+  obtain ⟨bytes, fetched, _, _, decoded⟩ := layout.straight _ _ op trivial
+  obtain ⟨bound, exactBytes⟩ := fetched_x86 fetched
+  refine x86_debit_index ⟨address 1, by omega⟩ ⟨bytes.length, by omega⟩ bound ?_
+  rw [exactBytes]
+  exact decoded 1#i32 rfl
+
+theorem x86_return_advances {s t : X86St} (inside : x86ReturnPCs s.pc)
+    (step : (x86LTS x86ReturnCode).step s none t) : x86ReturnPCs t.pc ∧ s.pc < t.pc := by
+  obtain ⟨_, bytes, op, fetched, decoded, executed⟩ := step
+  obtain ⟨bound, exactBytes⟩ := fetched_x86 fetched
+  have possible := x86_table ⟨s.pc, by omega⟩ ⟨bytes.length, by omega⟩ inside bound
+  simp only [exactBytes, decoded, reduceCtorEq, Option.some.injEq, false_or] at possible
+  generalize bytes.length = length at possible executed
+  cases executed <;> (
+    rcases possible with ⟨atPc, size, inst⟩ | ⟨atPc, size, inst⟩ | ⟨atPc, size, inst⟩ | ⟨atPc, size, inst⟩
+    all_goals simp_all [x86ReturnPCs, X86St.adv, X86St.alu, X86St.write, x86Target,
+      x86Move, x86Debit, x86Branch, x86Jump, X86.le32val])
+
+private def a64Move : A64.Inst := .movWide 2 0 27 0
+private def a64Debit : A64.Inst := .addSubImm true true false 27 27 1
+private def a64Branch : A64.Inst := .bcond 13 2
+private def a64Jump : A64.Inst := .branch false 1
+
+private def readA64 (pc : Nat) : Option A64.Inst := (fetch32 a64ReturnCode pc).bind A64.decodeA64
+
+private theorem a64_table : ∀ (pc : Fin 17), a64ReturnPCs pc.val →
+    readA64 pc.val = none ∨
+      (pc.val = 0 ∧ readA64 pc.val = some a64Move) ∨
+      (pc.val = 4 ∧ readA64 pc.val = some a64Debit) ∨
+      (pc.val = 8 ∧ readA64 pc.val = some a64Branch) ∨
+      (pc.val = 12 ∧ readA64 pc.val = some a64Jump) := by decide
+
+private theorem a64_debit_index : ∀ (pc : Fin 17), readA64 pc.val = some a64Debit → pc.val = 4 := by decide
+
+private theorem mov_ri_phase {reg imm before after ws}
+    (effect : A64StraightEffect (.MovRI reg imm) before after ws) : after = none := by
+  cases effect <;> rfl
+
+theorem a64_return_phase {code address pending}
+    (layout : A64Layout (chargedReturnOps 27#u8).val code address pending) : pending 1 = none := by
+  have op : (chargedReturnOps 27#u8).val[0]? = some (.MovRI 0#u8 27#u64) := rfl
+  obtain ⟨_, _, _, effect, _⟩ := layout.straight _ _ op trivial
+  exact mov_ri_phase effect
+
+theorem a64_return_debit_address {address pending}
+    (layout : A64Layout (chargedReturnOps 27#u8).val a64ReturnCode address pending) : address 1 = 4 := by
+  have op : (chargedReturnOps 27#u8).val[1]? = some (.AluRI .Sub 27#u8 1#i32) := rfl
+  obtain ⟨_, fetched, _, _, decoded⟩ := layout.straight _ _ op trivial
+  obtain ⟨word, rfl, sub⟩ := decoded (a64_return_phase layout) 1#i32 rfl (by decide) (by decide)
+  obtain ⟨before, after, span, atPc⟩ := fetched
+  have codeLength : a64ReturnCode.length = 16 := rfl
+  have bounded : address 1 ≤ 16 := by
+    rw [span, List.length_append, List.length_append, atPc] at codeLength
+    omega
+  refine a64_debit_index ⟨address 1, by omega⟩ ?_
+  simp only [readA64, codeAt_head ⟨before, after, span, atPc⟩, Option.bind_some]
+  exact sub
+
+theorem a64_return_advances {s t : A64St} (inside : a64ReturnPCs s.pc)
+    (step : (a64LTS a64ReturnCode).step s none t) : a64ReturnPCs t.pc ∧ s.pc < t.pc := by
+  obtain ⟨_, word, op, fetched, decoded, executed⟩ := step
+  have bound : s.pc < 17 := by
+    simp [a64ReturnPCs] at inside
+    omega
+  have possible := a64_table ⟨s.pc, bound⟩ inside
+  simp only [readA64, fetched, Option.bind_some, decoded,
+    reduceCtorEq, Option.some.injEq, false_or] at possible
+  rcases possible with ⟨atPc, rfl⟩ | ⟨atPc, rfl⟩ | ⟨atPc, rfl⟩ | ⟨atPc, rfl⟩
+  all_goals
+    cases executed <;> simp_all [a64ReturnPCs, A64St.adv, A64St.wz, A64St.setF, brTarget]
+
+theorem charged_return_prefix_quiet {I : LTS} (pc : I.St → Nat) {inside : Nat → Prop}
+    (advances : ∀ {s t}, inside (pc s) → I.step s none t → inside (pc t) ∧ pc s < pc t)
+    {start finish : I.St} (entry : inside (pc start)) (site : Nat) (arrives : pc finish = site) :
+    QuietPrefix pc (fun p => if p = site then some 1 else none) start finish := by
+  have forward {a b tr} (run : Star I a tr b) (silent : tr = []) (begin : inside (pc a)) :
+      inside (pc b) ∧ pc a ≤ pc b := by
+    induction run with
+    | refl => exact ⟨begin, le_refl _⟩
+    | @step _ _ _ event _ moved _ ih =>
+      cases event with
+      | some _ => simp at silent
+      | none =>
+        obtain ⟨mid, advanced⟩ := advances begin moved
+        obtain ⟨last, ordered⟩ := ih silent mid
+        exact ⟨last, advanced.le.trans ordered⟩
+  intro before after path step rest
+  obtain ⟨atBefore, _⟩ := forward path rfl entry
+  obtain ⟨afterInside, increased⟩ := advances atBefore step
+  have ordered := (forward rest rfl afterInside).2
+  exact ite_eq_right (by omega)
+
+end BeamcProofs.Sim.EndToEnd.OptimizerChargedWitness
