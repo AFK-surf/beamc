@@ -716,6 +716,11 @@ pub fn lookup(module: u32, function: u32, arity: u32) -> Option<Arc<NifExport>> 
     lookup_export(module, function, arity).cloned()
 }
 
+thread_local! {
+    // A successful lookup remains valid for the lifetime of the runtime.
+    static LAST_EXPORT: Cell<Option<&'static Arc<NifExport>>> = const { Cell::new(None) };
+}
+
 /// Borrows a NIF export from a permanently registered module.
 #[inline]
 pub(crate) fn lookup_export(
@@ -723,11 +728,21 @@ pub(crate) fn lookup_export(
     function: u32,
     arity: u32,
 ) -> Option<&'static Arc<NifExport>> {
-    if module_may_override(module) {
-        lookup_slow(module, function, arity)
-    } else {
-        None
+    if !module_may_override(module) {
+        return None;
     }
+    // The NifStart check and the resolver usually request the same export.
+    // Misses remain uncached so a subsequent publication can satisfy them.
+    LAST_EXPORT.with(|slot| {
+        if let Some(export) = slot.get() {
+            if (export.module, export.name, export.arity) == (module, function, arity) {
+                return Some(export);
+            }
+        }
+        let export = lookup_slow(module, function, arity)?;
+        slot.set(Some(export));
+        Some(export)
+    })
 }
 
 #[inline]
@@ -960,8 +975,8 @@ pub enum NifPhase {
 /// other processes, and the process migrates back once the dirty step is done.
 pub struct NifCall {
     pub env: Box<ErlNifEnv>,
-    /// Arena holding the converted arguments (`args` point into it).
-    pub arg_heap: heap::Heap,
+    /// Arena holding any copied arguments across scheduler migration.
+    arg_heap: Option<heap::Heap>,
     fptr: NifFptr,
     flags: u32,
     args: Vec<Term>,
@@ -976,8 +991,8 @@ pub struct NifCall {
 unsafe impl Send for NifCall {}
 
 impl NifCall {
-    /// Prepares a call of `nif` for `caller`; fill [`NifCall::arg_heap`] and call
-    /// [`NifCall::set_args`] before stepping it.
+    /// Prepares a call of `nif` for `caller`. Use [`NifCall::arg_heap_mut`] to
+    /// own any copied arguments and call [`NifCall::set_args`] before stepping it.
     pub fn new(nif: &NifExport, caller: Caller) -> Box<NifCall> {
         Box::new(Self::prepare(nif, caller))
     }
@@ -987,7 +1002,7 @@ impl NifCall {
     pub(crate) fn prepare(nif: &NifExport, caller: Caller) -> Self {
         Self {
             env: take_process_env(nif.module_ptr, caller.pid, caller.ctx),
-            arg_heap: heap::Heap::new(),
+            arg_heap: None,
             fptr: nif.fptr,
             flags: nif.flags,
             args: Vec::new(),
@@ -1005,6 +1020,10 @@ impl NifCall {
 
     pub fn set_args(&mut self, args: Vec<Term>) {
         self.args = args;
+    }
+
+    pub fn arg_heap_mut(&mut self) -> &mut heap::Heap {
+        self.arg_heap.get_or_insert_with(heap::Heap::new)
     }
 
     /// Dirty pool the next step must run on (`None`: a normal scheduler).
