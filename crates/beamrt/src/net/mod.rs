@@ -6,6 +6,7 @@ use std::mem::{offset_of, size_of};
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 
+mod inet_iodata;
 pub(crate) mod prim_inet;
 pub(crate) mod prim_net;
 pub(crate) mod prim_socket;
@@ -137,6 +138,25 @@ impl SocketFd {
                 None => libc::send(self.as_raw_fd(), data.as_ptr().cast(), data.len(), flags),
             }
         })
+    }
+
+    pub(super) fn send_vectored(&self, chunks: &[io::IoSlice<'_>]) -> io::Result<usize> {
+        match chunks {
+            [] => self.send(&[], 0, None),
+            [bytes] => self.send(bytes, 0, None),
+            _ => {
+                // IoSlice has the platform iovec ABI. sendmsg reads the array
+                // and its byte slices synchronously and retains no pointer.
+                let mut msg: libc::msghdr = unsafe { std::mem::zeroed() };
+                msg.msg_iov = chunks.as_ptr().cast_mut().cast();
+                msg.msg_iovlen = chunks.len() as _;
+                #[cfg(any(target_os = "linux", target_os = "openbsd"))]
+                let flags = libc::MSG_NOSIGNAL;
+                #[cfg(target_os = "macos")]
+                let flags = 0;
+                cv_size(|| unsafe { libc::sendmsg(self.as_raw_fd(), &msg, flags) })
+            }
+        }
     }
 
     pub(crate) fn recv(&self, data: &mut [u8], flags: i32) -> io::Result<usize> {

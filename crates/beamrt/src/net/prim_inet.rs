@@ -2,15 +2,17 @@
 //! The stock Erlang module owns the public API; this driver owns its fd,
 //! framing and pending operations.
 
+use super::inet_iodata::{Iodata, VECTOR_COUNT};
 use super::{errno, would_block, Address, SocketFd};
 use crate::bif::Exc;
+use crate::dist::etf;
 use crate::heap::{self, HeapFrag};
 use crate::io_poller::{self, Interest, Timer};
 use crate::nif::heap::{self as nh, View};
 use crate::packet::{self, Length, Ty};
 use crate::{scheduler, Eterm};
 use std::collections::{HashMap, VecDeque};
-use std::io;
+use std::io::{self, IoSlice};
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV6};
 use std::os::fd::AsRawFd;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -46,6 +48,9 @@ const MODE: u8 = 24;
 const LINGER: u8 = 3;
 const PACKET_SIZE: u8 = 32;
 const LINE_DELIMITER: u8 = 40;
+// Version, reference tag, count, small UTF-8 atom tag and byte count,
+// maximum small atom, creation and the two ID words.
+const MAX_INLINE_SEND_HEADER: usize = 6 + 255 + 4 + 8;
 
 type Result<T> = std::result::Result<T, &'static str>;
 
@@ -116,7 +121,7 @@ struct Operation {
     serial: u64,
     caller: Eterm,
     length: usize,
-    _timer: Option<Timer>,
+    timer: Option<Timer>,
 }
 
 impl Operation {
@@ -145,22 +150,82 @@ struct Write {
     reference: u64,
     data: Vec<u8>,
     sent: usize,
+    stat_len: usize,
     destination: Option<Address>,
 }
 
 impl Write {
     fn reply(self, port: Eterm, result: Result<()>) {
-        if self.who == Eterm::NIL {
-            return;
+        write_reply(self.who, self.reference, port, result);
+    }
+}
+
+fn write_reply(who: Eterm, id: u64, port: Eterm, result: Result<()>) {
+    if who == Eterm::NIL {
+        return;
+    }
+    scheduler::send_external(who, |f| {
+        let reference = heap::make_ref(f, id, 0);
+        let result = match result {
+            Ok(()) => Eterm::OK,
+            Err(reason) => error_term(f, reason),
+        };
+        heap::make_tuple(f, &[crate::atom!("inet_reply"), port, result, reference])
+    });
+}
+
+// The runtime encoder emits this form for local reference IDs. Keep other ETF
+// forms, including resource references, on the general decoder path.
+fn decode_send_ref(header: &[u8]) -> std::result::Result<u64, Exc> {
+    if let Some(id) = read_local_ref_id(header) {
+        return Ok(id);
+    }
+    let mut heap = nh::Heap::new();
+    let reference = etf::decode(header, &mut heap).map_err(|_| Exc::badarg())?;
+    let View::LocalRef(words) = nh::view(reference) else {
+        return Err(Exc::badarg());
+    };
+    let lo = words.first().copied().unwrap_or(0);
+    let hi = words.get(1).copied().unwrap_or(0);
+    Ok((lo & 0xffff_ffff) | ((hi & 0xffff_ffff) << 32))
+}
+
+fn read_local_ref_id(header: &[u8]) -> Option<u64> {
+    let [etf::VERSION, etf::NEWER_REFERENCE_EXT, 0, 2, etf::SMALL_ATOM_UTF8_EXT, len, rest @ ..] =
+        header
+    else {
+        return None;
+    };
+    let (name, rest) = rest.split_at_checked(usize::from(*len))?;
+    let [creation @ .., lo0, lo1, lo2, lo3, hi0, hi1, hi2, hi3] = rest else {
+        return None;
+    };
+    let (local, local_creation) = etf::local_node();
+    let creation = u32::from_be_bytes(creation.try_into().ok()?);
+    if creation != local_creation || nh::atom_text(local)?.as_bytes() != name {
+        return None;
+    }
+    let lo = u32::from_be_bytes([*lo0, *lo1, *lo2, *lo3]);
+    let hi = u32::from_be_bytes([*hi0, *hi1, *hi2, *hi3]);
+    Some(u64::from(lo) | (u64::from(hi) << 32))
+}
+
+fn packet_prefix(packet: u32, len: usize, prefix: &mut [u8; 4]) -> Result<usize> {
+    match packet {
+        1 if len <= u8::MAX as usize => {
+            prefix[0] = len as u8;
+            Ok(1)
         }
-        scheduler::send_external(self.who, |f| {
-            let reference = heap::make_ref(f, self.reference, 0);
-            let result = match result {
-                Ok(()) => Eterm::OK,
-                Err(reason) => error_term(f, reason),
-            };
-            heap::make_tuple(f, &[crate::atom!("inet_reply"), port, result, reference])
-        });
+        2 if len <= u16::MAX as usize => {
+            prefix[..2].copy_from_slice(&(len as u16).to_be_bytes());
+            Ok(2)
+        }
+        3 if len <= u32::MAX as usize => {
+            *prefix = (len as u32).to_be_bytes();
+            Ok(4)
+        }
+        1..=3 => Err("emsgsize"),
+        _ => Ok(0),
     }
 }
 
@@ -196,6 +261,8 @@ struct State {
     family: u8,
     opts: Options,
     next_ref: u16,
+    next_watch: u64,
+    armed: [Option<u64>; 3],
     accepts: VecDeque<Operation>,
     recv: Option<Operation>,
     connecting: Option<Operation>,
@@ -227,6 +294,8 @@ impl Driver {
                 family: 0,
                 opts: Options::default(),
                 next_ref: 0,
+                next_watch: 0,
+                armed: [None; 3],
                 accepts: VecDeque::new(),
                 recv: None,
                 connecting: None,
@@ -300,6 +369,7 @@ impl Driver {
         st.out.push_back(Write {
             who: Eterm::NIL,
             reference: 0,
+            stat_len: data.len(),
             data,
             sent: 0,
             destination: None,
@@ -326,6 +396,7 @@ impl Driver {
     pub(crate) fn close(&self) {
         let mut st = self.state();
         st.phase = Phase::Closed;
+        st.armed = [None; 3];
         if let Some(mut fd) = st.fd.take() {
             fd.detach();
             if st.opts.linger.0 != 0 && st.opts.linger.1 != 0 {
@@ -498,10 +569,18 @@ impl Driver {
                 }
                 let time = b.u32()?;
                 let length = b.u32()? as usize;
-                let op = self.operation(&mut st, caller, length, time)?;
+                let op = Self::reserve_operation(&mut st, caller, length)?;
                 out.extend(op.reference.to_be_bytes());
                 st.recv = Some(op);
+                // Buffered frames and the nonblocking read can complete the
+                // receive without touching the timer or readiness queues.
                 self.pump_read(&mut st);
+                if let Some(op) = st.recv.as_mut() {
+                    if let Err(reason) = self.arm_timeout(op, time) {
+                        st.recv = None;
+                        return Err(reason);
+                    }
+                }
                 self.schedule_read(&mut st)?;
             }
             TCP_UNRECV => {
@@ -530,6 +609,12 @@ impl Driver {
         length: usize,
         time: u32,
     ) -> Result<Operation> {
+        let mut op = Self::reserve_operation(st, caller, length)?;
+        self.arm_timeout(&mut op, time)?;
+        Ok(op)
+    }
+
+    fn reserve_operation(st: &mut State, caller: Eterm, length: usize) -> Result<Operation> {
         if st.accepts.len() == usize::from(u16::MAX) {
             return Err("system_limit");
         }
@@ -545,28 +630,30 @@ impl Driver {
                 break;
             }
         }
-        let serial = scheduler::new_ref_id();
-        let timer = if time == u32::MAX {
-            None
-        } else {
+        Ok(Operation {
+            reference: st.next_ref,
+            serial: scheduler::new_ref_id(),
+            caller,
+            length,
+            timer: None,
+        })
+    }
+
+    fn arm_timeout(self: &Arc<Self>, op: &mut Operation, time: u32) -> Result<()> {
+        if time != u32::MAX {
             let driver = Arc::downgrade(self);
+            let serial = op.serial;
             let poller = io_poller::shared().map_err(|e| errno(&e))?;
-            Some(poller.timeout(
+            op.timer = Some(poller.timeout(
                 Duration::from_millis(u64::from(time)),
                 Box::new(move || {
                     if let Some(driver) = driver.upgrade() {
                         driver.timed_out(serial);
                     }
                 }),
-            ))
-        };
-        Ok(Operation {
-            reference: st.next_ref,
-            serial,
-            caller,
-            length,
-            _timer: timer,
-        })
+            ));
+        }
+        Ok(())
     }
 
     fn timed_out(&self, serial: u64) {
@@ -575,25 +662,19 @@ impl Driver {
             if let Some(op) = st.recv.take() {
                 op.error(self.port, "timeout");
             }
-            if let Some(fd) = &st.fd {
-                fd.cancel(Interest::Read);
-            }
+            Self::cancel_watch(&mut st, Interest::Read);
         } else if st.connecting.as_ref().is_some_and(|x| x.serial == serial) {
             if let Some(op) = st.connecting.take() {
                 op.error(self.port, "timeout");
             }
             st.phase = Phase::Bound;
-            if let Some(fd) = &st.fd {
-                fd.cancel(Interest::Write);
-            }
+            Self::cancel_watch(&mut st, Interest::Write);
         } else if let Some(i) = st.accepts.iter().position(|x| x.serial == serial) {
             if let Some(op) = st.accepts.remove(i) {
                 op.error(self.port, "timeout");
             }
             if st.accepts.is_empty() {
-                if let Some(fd) = &st.fd {
-                    fd.cancel(Interest::Read);
-                }
+                Self::cancel_watch(&mut st, Interest::Read);
             }
         }
     }
@@ -624,27 +705,50 @@ impl Driver {
         )
     }
 
+    fn cancel_watch(st: &mut State, interest: Interest) {
+        if st.armed[interest as usize].take().is_some() {
+            if let Some(fd) = &st.fd {
+                fd.cancel(interest);
+            }
+        }
+    }
+
     fn watch(self: &Arc<Self>, st: &mut State, interest: Interest, needed: bool) -> Result<()> {
+        if !needed {
+            Self::cancel_watch(st, interest);
+            return Ok(());
+        }
+        let slot = interest as usize;
+        if st.armed[slot].is_some() {
+            return Ok(());
+        }
         let Some(fd) = st.fd.as_mut() else {
             return Ok(());
         };
-        if !needed {
-            fd.cancel(interest);
-            return Ok(());
-        }
+        st.next_watch = st.next_watch.wrapping_add(1);
+        let id = st.next_watch;
         let driver = Arc::downgrade(self);
         socket_result(fd.watch(
             interest,
             Box::new(move || {
                 if let Some(driver) = driver.upgrade() {
-                    driver.ready(interest);
+                    driver.ready(interest, id);
                 }
             }),
-        ))
+        ))?;
+        st.armed[slot] = Some(id);
+        Ok(())
     }
 
-    fn ready(self: &Arc<Self>, interest: Interest) {
+    fn ready(self: &Arc<Self>, interest: Interest, id: u64) {
         let mut st = self.state();
+        let armed = &mut st.armed[interest as usize];
+        // Cancellation may race with a callback already taken by the poller.
+        // A stale callback cannot clear or consume a newer registration.
+        if *armed != Some(id) {
+            return;
+        }
+        *armed = None;
         if matches!(interest, Interest::Read) {
             if st.phase == Phase::Listen {
                 self.accept_ready(&mut st);
@@ -885,9 +989,27 @@ impl Driver {
     pub(crate) fn command(
         self: &Arc<Self>,
         who: Eterm,
-        bytes: &[u8],
+        term: Eterm,
         nosuspend: bool,
     ) -> std::result::Result<bool, Exc> {
+        let mut flat = Vec::new();
+        let data = if self.protocol == Protocol::Tcp {
+            Iodata::borrow(term).filter(|data| {
+                let mut size = [0; 2];
+                data.copy_at(0, &mut size).is_some()
+                    && usize::from(u16::from_be_bytes(size)) <= MAX_INLINE_SEND_HEADER
+            })
+        } else {
+            None
+        };
+        let data = match data {
+            Some(data) => data,
+            None => {
+                crate::binary::flatten_iolist(term, &mut flat).map_err(|_| Exc::badarg())?;
+                Iodata::contiguous(&flat)
+            }
+        };
+
         let mut st = self.state();
         if st.phase == Phase::Closed {
             return Err(Exc::badarg());
@@ -898,60 +1020,99 @@ impl Driver {
         if nosuspend && busy {
             return Ok(false);
         }
-        let mut b = Bytes(bytes);
-        let header = u16::from_be_bytes(b.fixed().map_err(|_| Exc::badarg())?);
-        let header = b.take(usize::from(header)).map_err(|_| Exc::badarg())?;
-        let mut heap = nh::Heap::new();
-        let reference = crate::dist::etf::decode(header, &mut heap).map_err(|_| Exc::badarg())?;
-        let View::LocalRef(words) = nh::view(reference) else {
-            return Err(Exc::badarg());
+
+        let mut size = [0; 2];
+        data.copy_at(0, &mut size).ok_or_else(Exc::badarg)?;
+        let header_len = usize::from(u16::from_be_bytes(size));
+        let mut header = [0; MAX_INLINE_SEND_HEADER];
+        let header = if header_len <= header.len() {
+            let header = &mut header[..header_len];
+            data.copy_at(size.len(), header).ok_or_else(Exc::badarg)?;
+            header
+        } else {
+            flat.get(size.len()..size.len() + header_len)
+                .ok_or_else(Exc::badarg)?
         };
-        let lo = words.first().copied().unwrap_or(0);
-        let hi = words.get(1).copied().unwrap_or(0);
-        let reference = (lo & 0xffff_ffff) | ((hi & 0xffff_ffff) << 32);
-        let destination = if self.protocol == Protocol::Udp {
-            let addr = b.address(st.family).map_err(|_| Exc::badarg())?;
-            let ancillary = b.u32().map_err(|_| Exc::badarg())?;
-            if ancillary != 0 {
+        let reference = decode_send_ref(header)?;
+        let offset = size.len() + header_len;
+        let immediate = st.out.is_empty() && st.connecting.is_none();
+        if self.protocol == Protocol::Tcp {
+            let mut prefix = [0; 4];
+            let payload_len = data.len - offset;
+            let prefix_len = match packet_prefix(st.opts.packet, payload_len, &mut prefix) {
+                Ok(n) => n,
+                Err(reason) => {
+                    write_reply(who, reference, self.port, Err(reason));
+                    return Ok(true);
+                }
+            };
+            let mut vectors = [IoSlice::new(&[]); VECTOR_COUNT];
+            let count = data.vectors(offset, &prefix[..prefix_len], &mut vectors);
+            let vectors = &vectors[..count];
+            let stat_len = payload_len + prefix_len;
+            let mut sent = 0;
+            if immediate {
+                if let Some(fd) = &st.fd {
+                    match fd.send_vectored(vectors) {
+                        Ok(n) if n == stat_len => {
+                            st.send_stat.add(stat_len);
+                            write_reply(who, reference, self.port, Ok(()));
+                            return Ok(true);
+                        }
+                        Ok(n) => sent = n,
+                        Err(error) if would_block(&error) => {}
+                        Err(error) => {
+                            Self::disconnect_distribution(&mut st);
+                            write_reply(who, reference, self.port, Err(errno(&error)));
+                            return Ok(true);
+                        }
+                    }
+                }
+            }
+            let mut pending = Vec::with_capacity(stat_len - sent);
+            for chunk in vectors {
+                let consumed = sent.min(chunk.len());
+                pending.extend_from_slice(&chunk[consumed..]);
+                sent -= consumed;
+            }
+            st.out.push_back(Write {
+                who,
+                reference,
+                stat_len,
+                data: pending,
+                sent: 0,
+                destination: None,
+            });
+        } else {
+            let mut payload = Bytes(&flat[offset..]);
+            let destination = payload.address(st.family).map_err(|_| Exc::badarg())?;
+            if payload.u32().map_err(|_| Exc::badarg())? != 0 {
                 return Err(Exc::badarg());
             }
-            Some(addr)
-        } else {
-            None
-        };
-        let mut data = Vec::new();
-        let len = b.0.len();
-        match st.opts.packet {
-            1 if len <= u8::MAX as usize => data.push(len as u8),
-            2 if len <= u16::MAX as usize => data.extend((len as u16).to_be_bytes()),
-            3 if len <= u32::MAX as usize => data.extend((len as u32).to_be_bytes()),
-            1..=3 => {
-                Write {
-                    who,
-                    reference,
-                    data,
-                    sent: 0,
-                    destination,
+            let mut prefix = [0; 4];
+            let prefix_len = match packet_prefix(st.opts.packet, payload.0.len(), &mut prefix) {
+                Ok(n) => n,
+                Err(reason) => {
+                    write_reply(who, reference, self.port, Err(reason));
+                    return Ok(true);
                 }
-                .reply(self.port, Err("emsgsize"));
-                return Ok(true);
+            };
+            let mut data = Vec::with_capacity(prefix_len + payload.0.len());
+            data.extend_from_slice(&prefix[..prefix_len]);
+            data.extend_from_slice(payload.0);
+            st.out.push_back(Write {
+                who,
+                reference,
+                stat_len: data.len(),
+                data,
+                sent: 0,
+                destination: Some(destination),
+            });
+            if immediate {
+                self.pump_write(&mut st);
             }
-            _ => {}
         }
-        data.extend_from_slice(b.0);
-        let immediate = st.out.is_empty() && st.connecting.is_none();
-        st.out.push_back(Write {
-            who,
-            reference,
-            data,
-            sent: 0,
-            destination,
-        });
-        if immediate {
-            // The common write fits in the kernel buffer. Retry or a short
-            // write leaves the rest in the queue for EPOLLOUT / EVFILT_WRITE.
-            self.pump_write(&mut st);
-        }
+
         let queued = if let Err(reason) = self.schedule_write(&mut st) {
             self.fail_write(&mut st, reason);
             false
@@ -980,7 +1141,7 @@ impl Driver {
                         break;
                     }
                     if let Some(write) = st.out.pop_front() {
-                        st.send_stat.add(write.data.len());
+                        st.send_stat.add(write.stat_len);
                         write.reply(self.port, Ok(()));
                     }
                 }
@@ -1347,4 +1508,95 @@ mod tests {
         let reply = driver.control(Eterm::NIL, CONTROL_MAGIC + TCP_SENDFILE, &[]);
         assert_eq!(reply, b"\x00enotsup");
     }
+
+    #[test]
+    fn send_ref_fast_path_agrees_with_etf_and_checks_the_whole_header() {
+        let mut heap = HeapFrag::new();
+        let id = 0xfeed_1234_9876_aaaa;
+        let term = heap::make_ref(&mut heap, id, 0);
+        let bytes = etf::encode(term.0).unwrap();
+        assert_eq!(read_local_ref_id(&bytes), Some(id));
+        assert_eq!(decode_send_ref(&bytes).unwrap(), id);
+        assert!(read_local_ref_id(&bytes[..bytes.len() - 1]).is_none());
+        let mut trailing = bytes.clone();
+        trailing.push(0);
+        assert!(decode_send_ref(&trailing).is_err());
+
+        let mut mismatched = bytes.clone();
+        let name_start = 6;
+        mismatched[name_start] = if mismatched[name_start] == b'a' { b'b' } else { b'a' };
+        assert!(read_local_ref_id(&mismatched).is_none());
+
+        let words = [7, 9, 11];
+        let three_word = crate::term::make_local_ref_words(&mut heap, &words);
+        let bytes = etf::encode(three_word.0).unwrap();
+        assert!(read_local_ref_id(&bytes).is_none());
+        assert_eq!(decode_send_ref(&bytes).unwrap(), 7 | (9 << 32));
+    }
+
+    #[test]
+    fn short_tcp_write_sends_only_the_unsent_suffix_before_next_frame() {
+        use std::io::Read;
+        use std::net::{TcpListener, TcpStream};
+
+        let listen = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let client = TcpStream::connect(listen.local_addr().unwrap()).unwrap();
+        let (mut peer, _) = listen.accept().unwrap();
+        peer.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+
+        let fd = SocketFd::from_existing(client.as_raw_fd(), true).unwrap();
+        fd.set_int(libc::SOL_SOCKET, libc::SO_SNDBUF, 4096).unwrap();
+        let driver = Driver::new(Eterm::NIL, Eterm::NIL, Protocol::Tcp);
+        {
+            let mut st = driver.state();
+            st.fd = Some(fd);
+            st.phase = Phase::Connected;
+            st.opts.packet = 3;
+        }
+
+        let mut heap = HeapFrag::new();
+        let reference = heap::make_ref(&mut heap, 42, 0);
+        let reference = etf::encode(reference.0).unwrap();
+        let header_length = (reference.len() as u16).to_be_bytes();
+        let first = Eterm::small(i64::from(header_length[0]));
+        let second = heap::make_binary(&mut heap, &header_length[1..]);
+        let ref_first = heap::make_binary(&mut heap, &reference[..3]);
+        let ref_rest = heap::make_binary(&mut heap, &reference[3..]);
+        let large = vec![b'x'; 512 * 1024];
+        let body = heap::make_binary(&mut heap, &large);
+        let inner = heap::make_list(&mut heap, &[ref_first, ref_rest, body]);
+        let command = heap::make_list(&mut heap, &[first, second, inner]);
+        assert!(driver.command(Eterm::NIL, command, false).unwrap());
+        {
+            let st = driver.state();
+            let first = st.out.front().expect("the receiver has not read any data");
+            assert_eq!(first.stat_len, large.len() + 4);
+            assert!(first.data.len() < first.stat_len);
+        }
+
+        let tail = heap::make_binary(&mut heap, b"tail");
+        let command = heap::make_list(&mut heap, &[first, second, ref_first, ref_rest, tail]);
+        assert!(driver.command(Eterm::NIL, command, false).unwrap());
+
+        let mut wire = vec![0; large.len() + 12];
+        peer.read_exact(&mut wire).unwrap();
+        assert_eq!(&wire[..4], &(large.len() as u32).to_be_bytes());
+        assert_eq!(&wire[4..4 + large.len()], &large);
+        assert_eq!(&wire[4 + large.len()..], b"\0\0\0\x04tail");
+        let st = driver.state();
+        assert_eq!(st.send_stat.count, 2);
+        assert_eq!(st.send_stat.bytes, wire.len() as u64);
+    }
+
+    #[test]
+    fn cancelled_callback_cannot_consume_the_rearmed_interest() {
+        let driver = Driver::new(Eterm::NIL, Eterm::NIL, Protocol::Tcp);
+        let slot = Interest::Write as usize;
+        driver.state().armed[slot] = Some(2);
+        driver.ready(Interest::Write, 1);
+        assert_eq!(driver.state().armed[slot], Some(2));
+        driver.ready(Interest::Write, 2);
+        assert_eq!(driver.state().armed[slot], None);
+    }
+
 }
