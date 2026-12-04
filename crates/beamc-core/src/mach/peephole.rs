@@ -1463,17 +1463,27 @@ fn peephole_local(
                 }
             }
             MachOp::CmpRI { a, imm: 0 } if target == Target::LinuxX86_64 => {
-                // `lea` does not modify x86-64 flags; look past one `Lea { dst != a }`.
-                let prev_flag_op = match out.last() {
-                    Some(MachOp::Lea { dst, .. }) if dst != a => {
-                        if out.len() >= 2 {
-                            Some(&out[out.len() - 2])
-                        } else {
-                            None
+                // `lea`, `load`, `store`, and `mov r, r` do not modify x86-64 flags;
+                // look past any intervening flag-preserving ops that do not clobber `a`.
+                let mut prev_flag_op = None;
+                let mut back = out.len();
+                while back > 0 {
+                    back -= 1;
+                    match &out[back] {
+                        MachOp::Lea { dst, .. }
+                        | MachOp::Load { dst, .. }
+                        | MachOp::MovRR { dst, .. }
+                            if dst != a =>
+                        {
+                            continue;
+                        }
+                        MachOp::Store { .. } => continue,
+                        op_prev => {
+                            prev_flag_op = Some(op_prev);
+                            break;
                         }
                     }
-                    other => other,
-                };
+                }
                 // Logical ops set all tested flags identically to `cmp a, 0`.
                 let logic_prev = matches!(
                     prev_flag_op,
