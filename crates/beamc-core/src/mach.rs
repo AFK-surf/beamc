@@ -2476,7 +2476,9 @@ fn prepare_rt_args(s: &mut Sel, args: &[RtArg]) -> Result<(), CompileError> {
     Ok(())
 }
 
-/// Registers holding values live across the current (cold) safepoint.
+/// Registers holding values live across the current (cold) safepoint,
+/// sorted by frame save-slot offset so cold-copy pooling and AArch64 `stp`/`ldp`
+/// pairing see canonical, adjacent slot order.
 fn cold_live_regs(s: &Sel) -> Vec<u8> {
     let across = across_set(s.f, &s.det, s.cur_b, s.cur_k);
     let mut regs = Vec::new();
@@ -2486,6 +2488,19 @@ fn cold_live_regs(s: &Sel) -> Vec<u8> {
             regs.push(r);
         }
         i += 1;
+    }
+    // Insertion sort by `save_off[r]` (tiny vector, Aeneas-subset friendly).
+    let mut a = 1;
+    while a < regs.len() {
+        let key = regs[a];
+        let key_off = s.save_off[key as usize];
+        let mut b = a;
+        while b > 0 && s.save_off[regs[b - 1] as usize] > key_off {
+            regs[b] = regs[b - 1];
+            b -= 1;
+        }
+        regs[b] = key;
+        a += 1;
     }
     regs
 }
@@ -2534,6 +2549,17 @@ fn emit_saves(s: &mut Sel, regs: &[u8]) {
         );
         i += 1;
     }
+}
+
+fn regs_contains(regs: &[u8], r: u8) -> bool {
+    let mut i = 0;
+    while i < regs.len() {
+        if regs[i] == r {
+            return true;
+        }
+        i += 1;
+    }
+    false
 }
 
 fn emit_restores(s: &mut Sel, regs: &[u8]) {
@@ -2999,10 +3025,15 @@ fn sel_arith_term(
         emit_saves(s, &regs);
         call_rt(s, sym, &[RtArg::Ctx, a1, a2], sp)?;
         let cret = s.ri.cret;
-        emit(s, MachOp::MovRR { dst: s0, src: cret });
+        let res_reg = if regs_contains(&regs, cret) {
+            emit(s, MachOp::MovRR { dst: s0, src: cret });
+            s0
+        } else {
+            cret
+        };
         emit_restores(s, &regs);
-        exc_check(s, Some(s0), None);
-        put(s, dst, s0)?;
+        exc_check(s, Some(res_reg), None);
+        put(s, dst, res_reg)?;
         emit(s, MachOp::Jmp { label: done });
         s.in_cold = false;
     }
@@ -3745,15 +3776,16 @@ fn sel_prim_staged(
     let ctx = s.ri.ctx;
     let mut i = 0;
     while i < dsts.len() {
+        let d = dst_reg(s, dsts[i], s0)?;
         emit(
             s,
             MachOp::Load {
-                dst: s0,
+                dst: d,
                 base: ctx,
                 off: CTX_OFF_X_REGS + 8 * (i as i32),
             },
         );
-        put(s, dsts[i], s0)?;
+        put(s, dsts[i], d)?;
         i += 1;
     }
     Ok(())
@@ -4979,7 +5011,12 @@ fn sel_float_trunc(
         sp1,
     )?;
     let cret = s.ri.cret;
-    let lexc = new_label(s);
+    let target = exc_target(s, fail);
+    let lexc = if fail.is_some() && !regs.is_empty() {
+        new_label(s)
+    } else {
+        target
+    };
     emit(s, MachOp::CmpRI { a: cret, imm: 0 });
     emit(
         s,
@@ -5016,13 +5053,17 @@ fn sel_float_trunc(
         },
     );
     let r0 = s.ri.rets[0];
-    emit(s, MachOp::MovRR { dst: s0, src: r0 });
+    let res_reg = if regs_contains(&regs, r0) {
+        emit(s, MachOp::MovRR { dst: s0, src: r0 });
+        s0
+    } else {
+        r0
+    };
     emit_restores(s, &regs);
-    let target = exc_target(s, fail);
     emit(
         s,
         MachOp::CmpRI {
-            a: s0,
+            a: res_reg,
             imm: TERM_THE_NON_VALUE as i32,
         },
     );
@@ -5033,11 +5074,13 @@ fn sel_float_trunc(
             label: target,
         },
     );
-    put(s, dsts[0], s0)?;
+    put(s, dsts[0], res_reg)?;
     emit(s, MachOp::Jmp { label: ldone });
-    emit(s, MachOp::Label(lexc));
-    emit_restores(s, &regs);
-    emit(s, MachOp::Jmp { label: target });
+    if lexc != target {
+        emit(s, MachOp::Label(lexc));
+        emit_restores(s, &regs);
+        emit(s, MachOp::Jmp { label: target });
+    }
     s.in_cold = false;
     Ok(())
 }
@@ -5100,7 +5143,12 @@ fn sel_bif(
         sp1,
     )?;
     let cret = s.ri.cret;
-    let lexc = new_label(s);
+    let target = exc_target(s, fail);
+    let lexc = if fail.is_some() && !regs.is_empty() {
+        new_label(s)
+    } else {
+        target
+    };
     emit(s, MachOp::CmpRI { a: cret, imm: 0 });
     emit(
         s,
@@ -5118,13 +5166,17 @@ fn sel_bif(
     );
     let s0 = s.ri.s0;
     let r0 = s.ri.rets[0];
-    emit(s, MachOp::MovRR { dst: s0, src: r0 });
+    let res_reg = if regs_contains(&regs, r0) {
+        emit(s, MachOp::MovRR { dst: s0, src: r0 });
+        s0
+    } else {
+        r0
+    };
     emit_restores(s, &regs);
-    let target = exc_target(s, fail);
     emit(
         s,
         MachOp::CmpRI {
-            a: s0,
+            a: res_reg,
             imm: TERM_THE_NON_VALUE as i32,
         },
     );
@@ -5135,11 +5187,13 @@ fn sel_bif(
             label: target,
         },
     );
-    put(s, dsts[0], s0)?;
+    put(s, dsts[0], res_reg)?;
     emit(s, MachOp::Jmp { label: ldone });
-    emit(s, MachOp::Label(lexc));
-    emit_restores(s, &regs);
-    emit(s, MachOp::Jmp { label: target });
+    if lexc != target {
+        emit(s, MachOp::Label(lexc));
+        emit_restores(s, &regs);
+        emit(s, MachOp::Jmp { label: target });
+    }
     s.in_cold = false;
     Ok(())
 }
@@ -6133,7 +6187,7 @@ fn update_bs_bound(s: &mut Sel, ins: &SsaInstr) {
 /// runtime match context (from code using the generic primitives) is converted through the
 /// generic runtime: start (resume) it, take its tail, start on the tail.
 fn sel_bs_start(s: &mut Sel, ctx_v: ValId, bin: ValId, fail: Option<BlockId>) -> Result<(), CompileError> {
-    let (s0, cret, ctx) = (s.ri.s0, s.ri.cret, s.ri.ctx);
+    let (cret, ctx) = (s.ri.cret, s.ri.ctx);
     let ms = ms_off(s, ctx_v);
     let fail_l = exc_target(s, fail);
     let regs = cold_live_regs(s);
@@ -6151,16 +6205,19 @@ fn sel_bs_start(s: &mut Sel, ctx_v: ValId, bin: ValId, fail: Option<BlockId>) ->
         sp0,
     )?;
     let lslow = new_label(s);
-    let lback = new_label(s);
-    emit(s, MachOp::MovRR { dst: s0, src: cret });
-    emit(s, MachOp::CmpRI { a: s0, imm: ATOM_TRUE_TERM as i32 });
+    let lrestore = new_label(s);
+    emit(s, MachOp::CmpRI { a: cret, imm: ATOM_TRUE_TERM as i32 });
     emit(s, MachOp::Jcc { cond: Cond::Ne, label: lslow });
+    emit(s, MachOp::Label(lrestore));
     emit_restores(s, &regs);
-    emit(s, MachOp::Label(lback));
     bs_off_sync_in(s, ctx_v);
     let was = s.in_cold;
     s.in_cold = true;
-    let lfail = new_label(s);
+    let lfail = if fail.is_some() && !regs.is_empty() {
+        new_label(s)
+    } else {
+        fail_l
+    };
     emit(s, MachOp::Label(lslow));
     let start_desc = register_primitive(s, &PrimOp::BsStartMatch);
     let nargs = hot_path::prim_nargs(s, &PrimOp::BsStartMatch, 1, fail);
@@ -6178,14 +6235,14 @@ fn sel_bs_start(s: &mut Sel, ctx_v: ValId, bin: ValId, fail: Option<BlockId>) ->
         &[RtArg::Ctx, RtArg::FrameAddr(ms), RtArg::XReg(0)],
         sp3,
     )?;
-    emit(s, MachOp::MovRR { dst: s0, src: cret });
-    emit(s, MachOp::CmpRI { a: s0, imm: ATOM_TRUE_TERM as i32 });
+    emit(s, MachOp::CmpRI { a: cret, imm: ATOM_TRUE_TERM as i32 });
     emit(s, MachOp::Jcc { cond: Cond::Ne, label: lfail });
-    emit_restores(s, &regs);
-    emit(s, MachOp::Jmp { label: lback });
-    emit(s, MachOp::Label(lfail));
-    emit_restores(s, &regs);
-    emit(s, MachOp::Jmp { label: fail_l });
+    emit(s, MachOp::Jmp { label: lrestore });
+    if lfail != fail_l {
+        emit(s, MachOp::Label(lfail));
+        emit_restores(s, &regs);
+        emit(s, MachOp::Jmp { label: fail_l });
+    }
     s.in_cold = was;
     let _ = (ctx, ATOM_FALSE_TERM_BITS, MS_BIN);
     Ok(())
