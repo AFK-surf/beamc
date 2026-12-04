@@ -26,6 +26,7 @@ pub mod binary;
 mod closed_world_bifs;
 mod code_reg;
 mod ddll;
+mod dirty;
 pub mod dist;
 mod erts_debug;
 pub mod ets;

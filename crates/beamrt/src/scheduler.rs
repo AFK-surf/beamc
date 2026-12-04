@@ -1500,8 +1500,7 @@ pub(crate) fn on_normal_scheduler() -> bool {
 
 pub struct DirtyPool {
     pub io: bool,
-    q: Mutex<VecDeque<ProcRef>>,
-    cv: Condvar,
+    queue: crate::dirty::DirtyQueue<ProcRef>,
     pub executed: AtomicU64,
     pub(crate) wall_time: Vec<crate::scheduler_diag::WallTime>,
 }
@@ -1510,18 +1509,13 @@ impl DirtyPool {
     fn new(io: bool, threads: usize) -> Self {
         DirtyPool {
             io,
-            q: Mutex::new(VecDeque::new()),
-            cv: Condvar::new(),
+            queue: crate::dirty::DirtyQueue::new(crate::bif::logical_cpus() > 1),
             executed: AtomicU64::new(0),
             wall_time: (0..threads).map(|_| Default::default()).collect(),
         }
     }
     fn push(&self, pr: ProcRef) {
-        self.q
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .push_back(pr);
-        self.cv.notify_one();
+        self.queue.push(pr);
     }
 }
 
@@ -1533,16 +1527,9 @@ fn spawn_dirty_thread(io: bool, i: usize) {
         .spawn(move || {
             let rt = runtime();
             let pool = if io { &rt.dirty_io } else { &rt.dirty_cpu };
+            let mut worker = crate::dirty::DirtyWorker::default();
             loop {
-                let pr = {
-                    let mut q = pool.q.lock().unwrap_or_else(|e| e.into_inner());
-                    loop {
-                        if let Some(p) = q.pop_front() {
-                            break p;
-                        }
-                        q = pool.cv.wait(q).unwrap_or_else(|e| e.into_inner());
-                    }
-                };
+                let pr = pool.queue.pop(&mut worker);
                 pool.executed.fetch_add(1, Ordering::Relaxed);
                 pool.wall_time[i].begin();
                 let p = unsafe { pr.proc_mut() };
