@@ -51,6 +51,74 @@ fn suspend(ctx: *mut ProcessCtx, args: [u64; 3]) -> ! {
 const _: () =
     assert!(crate::atom::MAX_ATOMS == beamc_core::abi_names::direct_bif::MODULE_LIMIT as usize);
 
+/// Process-stack zero-allocation leaf fast path for arity-1 direct BIFs.
+///
+/// Called from `beamrt_call_bif_direct` only after `!gc_wanted` and
+/// `!nif_override(module)` have been verified. Returns a valid tagged term
+/// (always non-zero), or `0` (`TERM_THE_NON_VALUE`) to bail to
+/// `call_direct_on_os` for exceptions or non-leaf cases.
+pub(crate) extern "C" fn fast_leaf_direct(id: u32, arg0: u64) -> u64 {
+    use crate::term::Eterm;
+    let a = Eterm(arg0);
+    match id {
+        30 => {
+            if a == Eterm::TRUE {
+                Eterm::FALSE.0
+            } else if a == Eterm::FALSE {
+                Eterm::TRUE.0
+            } else {
+                0
+            }
+        }
+        157 => {
+            if a.is_bitstring() {
+                Eterm::small(crate::binary::byte_size(a) as i64).0
+            } else {
+                0
+            }
+        }
+        159 => {
+            if a.is_tuple() {
+                Eterm::small(a.arity() as i64).0
+            } else {
+                0
+            }
+        }
+        160 => {
+            if a.is_map() {
+                Eterm::small(crate::map::size(a) as i64).0
+            } else {
+                0
+            }
+        }
+        161 => {
+            if a.is_cons() {
+                a.head().0
+            } else {
+                0
+            }
+        }
+        162 => {
+            if a.is_cons() {
+                a.tail().0
+            } else {
+                0
+            }
+        }
+        165 => Eterm::from_bool(a.is_atom()).0,
+        166 => Eterm::from_bool(a.is_binary()).0,
+        168 => Eterm::from_bool(a.is_boolean()).0,
+        172 => Eterm::from_bool(a.is_integer()).0,
+        174 => Eterm::from_bool(a.is_list()).0,
+        175 => Eterm::from_bool(a.is_map()).0,
+        176 => Eterm::from_bool(a.is_number()).0,
+        177 => Eterm::from_bool(a.is_pid()).0,
+        179 => Eterm::from_bool(a.is_ref()).0,
+        180 => Eterm::from_bool(a.is_tuple()).0,
+        _ => 0,
+    }
+}
+
 /// The compiled thunk has synchronized the heap and reductions and saved the
 /// return PC. A regular call holds its only copies of the arguments on the OS
 /// stack, so only BIFs that cannot collect synchronously may use this entry.

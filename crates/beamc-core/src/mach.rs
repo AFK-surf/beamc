@@ -3772,7 +3772,7 @@ fn sel_make_fun(
         sp,
     )?;
     let cret = s.ri.cret;
-    exc_check(s, Some(cret), None);
+    // `beamrt_make_fun` always returns a freshly boxed closure and never raises.
     put(s, dst, cret)
 }
 

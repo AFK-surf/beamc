@@ -1066,9 +1066,22 @@ thread_local! {
 }
 
 /// Interned closure descriptor for x-entry `code` (`arity` user arguments, `nfree` free vars).
+pub(crate) const PUB_FUN_CACHE_SIZE: usize = 2048;
+
+/// Lock-free global direct-mapped cache of leaked `&'static FunEntry` pointers,
+/// read directly by `beamrt_make_fun_thunk` on the process stack.
+pub(crate) static PUB_FUN_CACHE: [AtomicUsize; PUB_FUN_CACHE_SIZE] =
+    [const { AtomicUsize::new(0) }; PUB_FUN_CACHE_SIZE];
+
+#[inline]
+pub(crate) const fn pub_fun_cache_index(code: usize, arity: u32, nfree: u32) -> usize {
+    ((code >> 3) ^ (code >> 14) ^ ((arity as usize) << 5) ^ (nfree as usize))
+        & (PUB_FUN_CACHE_SIZE - 1)
+}
+
 pub fn fun_entry(code: usize, arity: u32, nfree: u32) -> &'static FunEntry {
     let hash = (code >> 3) ^ (code >> 16) ^ (arity as usize).wrapping_mul(0x9E37) ^ nfree as usize;
-    FUN_CACHE
+    let entry = FUN_CACHE
         .try_with(|cache| {
             let slot = &cache[hash & (FUN_CACHE_SIZE - 1)];
             if let Some(entry) = slot.get() {
@@ -1081,7 +1094,10 @@ pub fn fun_entry(code: usize, arity: u32, nfree: u32) -> &'static FunEntry {
             slot.set(Some(entry));
             entry
         })
-        .unwrap_or_else(|_| intern_fun_entry(code, arity, nfree))
+        .unwrap_or_else(|_| intern_fun_entry(code, arity, nfree));
+    PUB_FUN_CACHE[pub_fun_cache_index(code, arity, nfree)]
+        .store(entry as *const FunEntry as usize, Ordering::Release);
+    entry
 }
 
 #[cold]
@@ -1113,7 +1129,12 @@ fn intern_fun_entry(code: usize, arity: u32, nfree: u32) -> &'static FunEntry {
     })
 }
 
-extern "C" fn make_fun_impl(ctx: *mut ProcessCtx, xentry: u64, arity: u64, nfree: u64) -> u64 {
+pub(crate) extern "C" fn make_fun_impl(
+    ctx: *mut ProcessCtx,
+    xentry: u64,
+    arity: u64,
+    nfree: u64,
+) -> u64 {
     let p = unsafe { from_ctx(ctx) };
     let nfree = (nfree as usize).min(abi::CTX_X_MAX_ARGS);
     let fe = fun_entry(xentry as usize, arity as u32, nfree as u32);
