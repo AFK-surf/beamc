@@ -54,26 +54,28 @@ pub unsafe fn make_resource<A: TermAlloc + ?Sized>(
 /// `Y_DIRTY_DONE` and finishes on a normal scheduler. Meanwhile the normal scheduler
 /// thread keeps running other BEAM processes.
 pub fn call_nif_xregs(p: &mut Process, nif: &Arc<NifExport>, arity: usize) -> u64 {
-    let call = match p.nif_call.take() {
-        Some(c) => c,
-        None => {
-            let pid = p.pid().0;
-            let ctx = p.ctx_ptr();
-            let mut c = NifCall::new(
-                nif,
-                Caller {
-                    pid: Some(pid),
-                    ctx,
-                },
-            );
-            let args: Vec<nh::Term> = (0..arity)
-                .map(|i| to_nif(p.x(i), &mut c.arg_heap))
-                .collect();
-            c.set_args(args);
-            c
-        }
-    };
-    step_nif(p, call)
+    if let Some(call) = p.nif_call.take() {
+        return step_nif(p, call);
+    }
+
+    let pid = p.pid().0;
+    let ctx = p.ctx_ptr();
+    let mut call = NifCall::prepare(
+        nif,
+        Caller {
+            pid: Some(pid),
+            ctx,
+        },
+    );
+    let args = (0..arity)
+        .map(|index| to_nif(p.x(index), &mut call.arg_heap))
+        .collect();
+    call.set_args(args);
+
+    if let Some(out) = call.run_here(None) {
+        return finish_nif(p, call, out);
+    }
+    park_nif(p, Box::new(call))
 }
 
 /// Continues the NIF call parked in `Process::nif_call` (a resolver re-entered after a
@@ -109,30 +111,33 @@ fn step_nif(p: &mut Process, mut call: Box<NifCall>) -> u64 {
             p.yield_reason = Y_DIRTY_DONE;
             BLOCK
         }
-        None => match call.next_kind() {
-            Some(k) => {
-                call.phase = NifPhase::ToDirty(k);
-                p.nif_call = Some(call);
-                p.dirty = Some(DirtyCall {
-                    io: k == DirtyKind::Io,
-                    f: Box::new(|_| 0),
-                    result: 0,
-                });
-                p.yield_reason = Y_DIRTY;
-                BLOCK
-            }
-            None => {
-                // A dirty step scheduled a normal continuation: migrate back first.
-                call.phase = NifPhase::Normal;
-                p.nif_call = Some(call);
-                p.yield_reason = Y_DIRTY_DONE;
-                BLOCK
-            }
-        },
+        None => park_nif(p, call),
     }
 }
 
-fn finish_nif(p: &mut Process, call: Box<NifCall>, out: NifOutcome) -> u64 {
+fn park_nif(p: &mut Process, mut call: Box<NifCall>) -> u64 {
+    match call.next_kind() {
+        Some(kind) => {
+            call.phase = NifPhase::ToDirty(kind);
+            p.dirty = Some(DirtyCall {
+                io: kind == DirtyKind::Io,
+                f: Box::new(|_| 0),
+                result: 0,
+            });
+            p.yield_reason = Y_DIRTY;
+        }
+        None => {
+            // A dirty step scheduled a normal continuation: migrate back first.
+            call.phase = NifPhase::Normal;
+            p.yield_reason = Y_DIRTY_DONE;
+        }
+    }
+    p.nif_call = Some(call);
+    BLOCK
+}
+
+// The call owns the argument and environment arenas that can hold the outcome.
+fn finish_nif(p: &mut Process, call: impl std::borrow::Borrow<NifCall>, out: NifOutcome) -> u64 {
     match out {
         NifOutcome::Return(t) => {
             let v = from_nif(t, p);
