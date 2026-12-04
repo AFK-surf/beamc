@@ -31,9 +31,10 @@ thread_local! {
     static SCHEDULER_MASK: Cell<Option<libc::sigset_t>> = const { Cell::new(None) };
 }
 
-fn change_mask(how: i32, set: &libc::sigset_t) -> io::Result<libc::sigset_t> {
+fn change_mask(how: i32, set: Option<&libc::sigset_t>) -> io::Result<libc::sigset_t> {
     let mut old = core::mem::MaybeUninit::uninit();
     // pthread_sigmask returns the error number directly and initializes old on success.
+    let set = set.map_or(core::ptr::null(), core::ptr::from_ref);
     let error = unsafe { libc::pthread_sigmask(how, set, old.as_mut_ptr()) };
     if error == 0 {
         Ok(unsafe { old.assume_init() })
@@ -52,7 +53,7 @@ pub(crate) fn block_on_scheduler() -> io::Result<()> {
             libc::sigaddset(&mut set, signal);
         }
     }
-    let inherited = change_mask(libc::SIG_BLOCK, &set)?;
+    let inherited = change_mask(libc::SIG_BLOCK, Some(&set))?;
     // Remember only the signals this runtime blocked, so children keep any blocks set by the host.
     unsafe {
         for &(_, signal) in SIGNALS {
@@ -66,20 +67,24 @@ pub(crate) fn block_on_scheduler() -> io::Result<()> {
 }
 
 /// External ports inherit the host mask rather than the scheduler's additional blocks.
-pub(crate) fn inherit_child_mask(command: &mut std::process::Command) {
-    use std::os::unix::process::CommandExt;
-    if let Some(blocked) = SCHEDULER_MASK.get() {
-        // SAFETY: the child only calls async-signal-safe sigprocmask and returns its errno.
+pub(crate) fn child_mask() -> io::Result<Option<libc::sigset_t>> {
+    let Some(blocked) = SCHEDULER_MASK.get() else {
+        return Ok(None);
+    };
+    let mut mask = change_mask(libc::SIG_SETMASK, None)?;
+    for &(_, signal) in SIGNALS {
+        // Both sets are initialized, and all signal numbers come from SIGNALS.
         unsafe {
-            command.pre_exec(move || {
-                if libc::sigprocmask(libc::SIG_UNBLOCK, &blocked, core::ptr::null_mut()) == 0 {
-                    Ok(())
-                } else {
-                    Err(io::Error::last_os_error())
-                }
-            });
+            if libc::sigismember(&blocked, signal) == 1 {
+                libc::sigdelset(&mut mask, signal);
+            }
         }
     }
+    Ok(Some(mask))
+}
+
+pub(crate) fn set_child_mask(mask: &libc::sigset_t) -> io::Result<()> {
+    change_mask(libc::SIG_SETMASK, Some(mask)).map(|_| ())
 }
 
 static RELAY: Mutex<Option<PipeWriter>> = Mutex::new(None);
@@ -164,7 +169,7 @@ fn start_relay() -> io::Result<()> {
         .name("beamrt-signals".into())
         .spawn(move || {
             if let Some(blocked) = blocked {
-                change_mask(libc::SIG_UNBLOCK, &blocked).expect("restore signal relay mask");
+                change_mask(libc::SIG_UNBLOCK, Some(&blocked)).expect("restore signal relay mask");
             }
             forward(read);
         })?;
@@ -224,7 +229,6 @@ pub fn set_signal(_: &mut Process, args: &[Eterm]) -> BifResult {
     install_disposition(signal, disposition).map_err(|_| Exc::badarg())?;
     Ok(Eterm::OK)
 }
-
 
 #[cfg(test)]
 mod tests {
