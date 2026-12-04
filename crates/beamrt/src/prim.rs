@@ -1397,7 +1397,7 @@ fn dispatch_cold(p: &mut Process, op: u32, mut rd: Rd, nargs: usize, branch_only
 fn nif_loaded(m: Eterm, f: Eterm, arity: Eterm) -> bool {
     match arity.as_small() {
         Some(n) if m.is_atom() && f.is_atom() && (0..=255).contains(&n) => {
-            crate::nif::lookup(m.atom_id(), f.atom_id(), n as u32).is_some()
+            crate::nif::lookup_export(m.atom_id(), f.atom_id(), n as u32).is_some()
         }
         _ => false,
     }

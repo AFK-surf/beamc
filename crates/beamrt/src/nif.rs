@@ -267,7 +267,8 @@ pub struct NifModule {
     pub(crate) on_halt: Mutex<Option<unsafe extern "C" fn(*mut c_void)>>,
     pub(crate) on_unload_thread: Mutex<Option<unsafe extern "C" fn(*mut c_void)>>,
     pub(crate) delay_halt: std::sync::atomic::AtomicBool,
-    exports: OnceLock<Vec<Arc<NifExport>>>,
+    exports: OnceLock<ModuleExports>,
+    next_in_bucket: AtomicPtr<NifModule>,
 }
 
 // SAFETY: the entry table and dl handle are immutable after load.
@@ -279,10 +280,48 @@ impl NifModule {
         self.priv_data.load(Ordering::Acquire)
     }
     pub fn exports(&self) -> &[Arc<NifExport>] {
-        self.exports.get().map_or(&[], |v| v.as_slice())
+        self.exports.get().map_or(&[], |exports| &exports.entries)
     }
     pub fn is_dynamic(&self) -> bool {
         !self.handle.is_null()
+    }
+}
+
+struct ModuleExports {
+    entries: Vec<Arc<NifExport>>,
+    // Keep the library's declaration order for NifModule::exports().
+    by_mfa: Box<[u32]>,
+}
+
+impl ModuleExports {
+    fn new(entries: Vec<Arc<NifExport>>) -> Self {
+        let by_mfa = if entries.len() <= 1 {
+            Box::default()
+        } else {
+            // The validated function table length is a nonnegative c_int.
+            let mut indices: Box<[_]> = (0..entries.len() as u32).collect();
+            indices.sort_unstable_by_key(|&index| {
+                let entry = &entries[index as usize];
+                (entry.name, entry.arity, index)
+            });
+            indices
+        };
+        Self { entries, by_mfa }
+    }
+
+    fn lookup(&self, function: u32, arity: u32) -> Option<&Arc<NifExport>> {
+        let wanted = (function, arity);
+        if let [only] = self.entries.as_slice() {
+            return ((only.name, only.arity) == wanted).then_some(only);
+        }
+        // Repeated exports have always used the last declaration.
+        let end = self.by_mfa.partition_point(|&index| {
+            let entry = &self.entries[index as usize];
+            (entry.name, entry.arity) <= wanted
+        });
+        let &index = self.by_mfa.get(end.checked_sub(1)?)?;
+        let entry = &self.entries[index as usize];
+        ((entry.name, entry.arity) == wanted).then_some(entry)
     }
 }
 
@@ -336,7 +375,6 @@ impl std::error::Error for NifLoadError {}
 #[derive(Default)]
 struct Registry {
     modules: HashMap<String, Arc<NifModule>>,
-    exports: HashMap<(u32, u32, u32), Arc<NifExport>>,
     statics: HashMap<String, usize>,
 }
 
@@ -597,8 +635,9 @@ fn install(
         on_unload_thread: Mutex::new(None),
         delay_halt: std::sync::atomic::AtomicBool::new(false),
         exports: OnceLock::new(),
+        next_in_bucket: AtomicPtr::new(core::ptr::null_mut()),
     });
-    // Hold the registry write lock across `load` so concurrent loads of the same module serialize.
+    // Serialize the publication of successful loads.
     let mut reg = registry().write().unwrap_or_else(|e| e.into_inner());
     if reg.modules.contains_key(module) {
         return Err(NifLoadError::Reload);
@@ -635,14 +674,16 @@ fn install(
             })
         })
         .collect();
-    for x in &exports {
-        reg.exports
-            .insert((mod_atom, x.name, x.arity), Arc::clone(x));
-    }
     let has_exports = !exports.is_empty();
-    let _ = m.exports.set(exports);
+    let _ = m.exports.set(ModuleExports::new(exports));
     reg.modules.insert(module.to_owned(), Arc::clone(&m));
     if has_exports {
+        // Writers hold the registry lock. The registry keeps every published module
+        // alive, and each link is immutable after its module is published.
+        let bucket = export_bucket(mod_atom);
+        m.next_in_bucket
+            .store(bucket.load(Ordering::Relaxed), Ordering::Relaxed);
+        bucket.store(Arc::as_ptr(&m).cast_mut(), Ordering::Release);
         let (word, mask) = module_bit(mod_atom);
         NIF_MODULES[word].fetch_or(mask, Ordering::Release);
     }
@@ -650,6 +691,15 @@ fn install(
 }
 
 // A loaded module and its exports stay registered for the lifetime of the runtime.
+const NIF_EXPORT_BUCKETS: usize = 1024;
+static NIF_EXPORTS_BY_MODULE: [AtomicPtr<NifModule>; NIF_EXPORT_BUCKETS] =
+    [const { AtomicPtr::new(core::ptr::null_mut()) }; NIF_EXPORT_BUCKETS];
+
+#[inline]
+fn export_bucket(module: u32) -> &'static AtomicPtr<NifModule> {
+    &NIF_EXPORTS_BY_MODULE[module as usize % NIF_EXPORT_BUCKETS]
+}
+
 pub(crate) const NIF_MODULE_WORDS: usize = crate::atom::MAX_ATOMS.div_ceil(u64::BITS as usize);
 pub(crate) static NIF_MODULES: crate::pad::CachePadded<[AtomicU64; NIF_MODULE_WORDS]> =
     crate::pad::CachePadded::new([const { AtomicU64::new(0) }; NIF_MODULE_WORDS]);
@@ -663,6 +713,16 @@ fn module_bit(module: u32) -> (usize, u64) {
 /// Looks up the NIF implementing `module:function/arity`.
 #[inline]
 pub fn lookup(module: u32, function: u32, arity: u32) -> Option<Arc<NifExport>> {
+    lookup_export(module, function, arity).cloned()
+}
+
+/// Borrows a NIF export from a permanently registered module.
+#[inline]
+pub(crate) fn lookup_export(
+    module: u32,
+    function: u32,
+    arity: u32,
+) -> Option<&'static Arc<NifExport>> {
     if module_may_override(module) {
         lookup_slow(module, function, arity)
     } else {
@@ -679,13 +739,17 @@ pub(crate) fn module_may_override(module: u32) -> bool {
 }
 
 #[inline(never)]
-fn lookup_slow(module: u32, function: u32, arity: u32) -> Option<Arc<NifExport>> {
-    registry()
-        .read()
-        .unwrap_or_else(|e| e.into_inner())
-        .exports
-        .get(&(module, function, arity))
-        .cloned()
+fn lookup_slow(module: u32, function: u32, arity: u32) -> Option<&'static Arc<NifExport>> {
+    let mut next = export_bucket(module).load(Ordering::Acquire);
+    // SAFETY: published pointers are owned by the permanent registry. The acquire
+    // reads the fully initialized head and the immutable links to older entries.
+    while let Some(entry) = unsafe { next.as_ref() } {
+        if entry.atom == module {
+            return entry.exports.get()?.lookup(function, arity);
+        }
+        next = entry.next_in_bucket.load(Ordering::Relaxed);
+    }
+    None
 }
 
 /// Looks up by names.
@@ -1011,12 +1075,12 @@ pub extern "C" fn beamrt_nif_lookup(
     if !heap::is_atom(module_atom) || !heap::is_atom(function_atom) {
         return core::ptr::null();
     }
-    match lookup(
+    match lookup_export(
         heap::atom_id(module_atom),
         heap::atom_id(function_atom),
         arity,
     ) {
-        Some(e) => Arc::as_ptr(&e),
+        Some(e) => Arc::as_ptr(e),
         None => core::ptr::null(),
     }
 }
@@ -1060,4 +1124,80 @@ pub unsafe extern "C" fn beamrt_nif_call(
     };
     LAST_RESULT.with(|slot| *slot.borrow_mut() = Some(r.env));
     out
+}
+
+#[cfg(test)]
+mod registry_tests {
+    use super::*;
+
+    fn return_nil(_env: &mut ErlNifEnv, _args: &[Term]) -> Result<Term, &'static str> {
+        Ok(heap::NIL)
+    }
+
+    unsafe extern "C" fn load_if_requested(
+        _env: *mut ErlNifEnv,
+        _priv_data: *mut *mut c_void,
+        info: ErlNifTerm,
+    ) -> c_int {
+        if info as Term == heap::NIL {
+            1
+        } else {
+            0
+        }
+    }
+
+    #[test]
+    fn exports_stay_invisible_after_failed_load_and_remain_readable_during_writes() {
+        const NAME: &str = "beamrt_test_export_publication";
+        let entry = builtin::entry!(c"beamrt_test_export_publication", Some(load_if_requested);
+            c"ready"/0 => return_nil, 0;
+            c"ready"/1 => return_nil, ERL_NIF_DIRTY_JOB_IO_BOUND;
+            c"ready"/0 => return_nil, ERL_NIF_DIRTY_JOB_CPU_BOUND;
+        );
+        let module = atom::atom(NAME);
+        let function = atom::atom("ready");
+        assert!(matches!(
+            load_static(NAME, entry, heap::NIL),
+            Err(NifLoadError::Load(1))
+        ));
+        assert!(lookup_export(module, function, 0).is_none());
+
+        let loaded = load_static(NAME, entry, heap::small(1)).expect("load succeeds on retry");
+        assert_eq!(
+            loaded
+                .exports()
+                .iter()
+                .map(|entry| entry.arity)
+                .collect::<Vec<_>>(),
+            [0, 1, 0]
+        );
+        assert!(Arc::ptr_eq(
+            lookup_export(module, function, 0).expect("ready/0"),
+            &loaded.exports()[2],
+        ));
+        assert!(Arc::ptr_eq(
+            lookup_export(module, function, 1).expect("ready/1"),
+            &loaded.exports()[1],
+        ));
+        assert!(lookup_export(module, function, 2).is_none());
+        assert!(lookup_export(atom::atom("beamrt_test_other_module"), function, 0).is_none());
+        assert!(matches!(
+            load_static(NAME, entry, heap::small(1)),
+            Err(NifLoadError::Reload)
+        ));
+
+        std::thread::scope(|scope| {
+            let registry_writer = registry()
+                .write()
+                .unwrap_or_else(|error| error.into_inner());
+            let (sender, receiver) = mpsc::channel();
+            scope.spawn(move || {
+                let export = lookup_export(module, function, 0).map(|entry| entry.dirty());
+                let _ = sender.send(export);
+            });
+            let result = receiver.recv_timeout(std::time::Duration::from_secs(5));
+            drop(registry_writer);
+            assert_eq!(result, Ok(Some(Some(DirtyKind::Cpu))));
+        });
+    }
 }
