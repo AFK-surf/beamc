@@ -25,6 +25,7 @@ enum Tail {
     Yield,
     GcAlloc(u32),
     Raise(u64),
+    RaiseReg(u64, u8),
     BifDirect(u32),
 }
 
@@ -65,6 +66,11 @@ impl Tail {
                 symbol.push('e');
                 push_hex(symbol, class, 16);
             }
+            Self::RaiseReg(class, reg) => {
+                symbol.push('R');
+                push_hex(symbol, class, 16);
+                push_hex(symbol, u64::from(reg), 2);
+            }
             Self::BifDirect(key) => {
                 symbol.push('d');
                 push_hex(symbol, u64::from(key), 8);
@@ -80,6 +86,14 @@ impl Tail {
             b'g' if rest.len() >= 8 =>
                 Some((Self::GcAlloc(parse_hex(&rest[..8])? as u32), &rest[8..])),
             b'e' if rest.len() >= 16 => Some((Self::Raise(parse_hex(&rest[..16])?), &rest[16..])),
+            b'R' if rest.len() >= 18 => {
+                let class = parse_hex(&rest[..16])?;
+                let reg = parse_hex(&rest[16..18])? as u8;
+                if reg >= FPR_BASE || reg == X86_REGS.args[2] {
+                    return None;
+                }
+                Some((Self::RaiseReg(class, reg), &rest[18..]))
+            }
             b'd' if rest.len() >= 8 =>
                 Some((Self::BifDirect(parse_hex(&rest[..8])? as u32), &rest[8..])),
             _ => None,
@@ -96,6 +110,11 @@ impl Tail {
             Self::Yield => (NativeThunk::Yield, None, true),
             Self::GcAlloc(words) => (NativeThunk::GcAlloc, Some(u64::from(words)), true),
             Self::Raise(class) => (NativeThunk::Raise, Some(class), true),
+            Self::RaiseReg(class, reg) => {
+                // Move reason before clobbering args[0] (rdi) with ctx.
+                e.mov_rr(X86_REGS.args[2], reg);
+                (NativeThunk::Raise, Some(class), true)
+            }
             Self::BifDirect(key) => (NativeThunk::CallBifDirect, Some(u64::from(key)), false),
         };
         if needs_ctx {
@@ -210,6 +229,34 @@ impl<'a> Sites<'a> {
                     }
                     return 2;
                 }
+            }
+        }
+        if let [
+            MachOp::MovRR { dst: rdst, src: rsrc },
+            MachOp::MovRR { dst: cdst, src: csrc },
+            MachOp::MovRI { dst: kdst, imm: class },
+            MachOp::CallRt { sym: RtSym::Raise, safepoint },
+            MachOp::Jmp { label: propagate },
+            ..,
+        ] = ops
+        {
+            if *rdst == X86_REGS.args[2]
+                && *rsrc < FPR_BASE
+                && *rsrc != X86_REGS.args[2]
+                && *cdst == X86_REGS.args[0]
+                && *csrc == X86_REGS.ctx
+                && *kdst == X86_REGS.args[1]
+                && (self.in_cold || self.min_nonentry_label < *propagate)
+            {
+                let mut symbol = String::with_capacity(PREFIX.len() + 20);
+                symbol.push_str(PREFIX);
+                symbol.push('s');
+                Tail::RaiseReg(*class, *rsrc).write_key(&mut symbol);
+                self.emit_site_call(e, symbol);
+                if let Some(pc) = sp_pcs.get_mut(*safepoint as usize) {
+                    *pc = e.buf.len() as u32;
+                }
+                return 4;
             }
         }
         if !matches!(ops[0], MachOp::MovRR { dst, src }
@@ -684,5 +731,32 @@ mod tests {
         assert_eq!(call_target(&emitter.buf, pcs[0]), call_target(&emitter.buf, pcs[1]));
         assert_eq!(relocs.len(), 1);
         assert_eq!(relocs[0].symbol, "beamrt_call_bif_direct");
+    }
+
+    #[test]
+    fn raise_reg_shares_stub_and_moves_reason_before_ctx() {
+        let mut emitter = X86Emitter::new();
+        let mut relocs = Vec::new();
+        let mut pcs = [u32::MAX; 2];
+        let mut sites = Sites::new(16, &mut relocs);
+        sites.in_cold = true;
+        for safepoint in 0..2 {
+            let ops = [
+                MachOp::MovRR { dst: X86_REGS.args[2], src: X86_REGS.args[0] },
+                MachOp::MovRR { dst: X86_REGS.args[0], src: X86_REGS.ctx },
+                MachOp::MovRI { dst: X86_REGS.args[1], imm: 2 },
+                MachOp::CallRt { sym: RtSym::Raise, safepoint },
+                MachOp::Jmp { label: 9 },
+            ];
+            assert_eq!(sites.emit(&mut emitter, &mut pcs, &ops, 0), 4);
+        }
+        assert_eq!(pcs, [5, 10]);
+        resolve(&mut emitter, &mut relocs).unwrap();
+        let stub = call_target(&emitter.buf, pcs[0]);
+        assert_eq!(stub, call_target(&emitter.buf, pcs[1]));
+        // `mov %rdi, %rdx` (48 89 fa) must precede `mov %r15, %rdi` (4c 89 ff).
+        assert_eq!(&emitter.buf[stub..stub + 6], &[0x48, 0x89, 0xfa, 0x4c, 0x89, 0xff]);
+        assert_eq!(relocs.len(), 1);
+        assert_eq!(relocs[0].symbol, "beamrt_raise_thunk");
     }
 }
