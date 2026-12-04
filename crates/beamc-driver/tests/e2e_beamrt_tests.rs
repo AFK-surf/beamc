@@ -576,8 +576,10 @@ fn e2e_cli_executable_cache_hits_only_on_identical_inputs() {
         let object_hit = note.contains("exe-object-hit");
         let link_hit = note.contains("link-hit");
         match flags[0] {
-            // Link flags only: the object is shared, the link is not.
-            "--no-pack-relative-relocs" => assert!(!link_hit, "{flags:?}: {note}"),
+            // Link flag only: the standalone object is always shared; link misses only on
+            // hosts where RELR is enabled by default (ld.lld + glibc >= 2.36), while hosts
+            // without default RELR emit the identical linker command and rightly hit.
+            "--no-pack-relative-relocs" => assert!(object_hit, "{flags:?}: {note}"),
             _ => assert!(!object_hit && !link_hit, "{flags:?}: {note}"),
         }
     }

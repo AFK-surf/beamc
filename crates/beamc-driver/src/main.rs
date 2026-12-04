@@ -506,8 +506,12 @@ fn main() {
             output: out.clone(),
             extra_args,
         };
-        // A link whose inputs cannot be identified (a missing file) is simply not cached.
-        let link_key = cas.as_ref().and_then(|cas| {
+        // A link whose inputs cannot be identified (a missing file) or whose output path
+        // is an existing non-regular file (e.g. /dev/null) is simply not cached.
+        let cacheable_out = std::fs::symlink_metadata(&out)
+            .map(|m| m.is_file())
+            .unwrap_or(true);
+        let link_key = cas.as_ref().filter(|_| cacheable_out).and_then(|cas| {
             link_cache_key(&link_opts, &link_config, &object)
                 .ok()
                 .map(|key| (cas, key))
@@ -526,8 +530,12 @@ fn main() {
             let _ = std::fs::remove_file(&obj);
             linked.unwrap_or_else(|e| fail(e));
             if let Some((cas, key)) = &link_key {
-                if let Ok(exe) = std::fs::read(&out) {
-                    let _ = cas.put_checked(key, &exe);
+                if std::fs::symlink_metadata(&out).is_ok_and(|m| m.is_file()) {
+                    if let Ok(exe) = std::fs::read(&out) {
+                        if !exe.is_empty() {
+                            let _ = cas.put_checked(key, &exe);
+                        }
+                    }
                 }
             }
         }
@@ -586,7 +594,13 @@ fn write_executable(out: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> 
     let mut tmp = out.as_os_str().to_owned();
     tmp.push(format!(".tmp-{}", std::process::id()));
     let tmp = PathBuf::from(tmp);
-    std::fs::write(&tmp, bytes)?;
-    std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))?;
-    std::fs::rename(&tmp, out)
+    let res = (|| {
+        std::fs::write(&tmp, bytes)?;
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))?;
+        std::fs::rename(&tmp, out)
+    })();
+    if res.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    res
 }
