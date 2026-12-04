@@ -113,6 +113,19 @@ structure RuntimeReplayInputs (p : ssa.SsaProgram) (w : Slice witness.FuncFactsW
       block.instrs.val[column]? = some (.Prim dsts (.TypeTest .Float) args fail) →
       FloatTestOperandIsBoxed code runtime row column args table
 
+theorem RuntimeReplayInputs.installed_checks {p : ssa.SsaProgram} {w : Slice witness.FuncFactsWitness}
+    {facts : opt.facts.Facts} {run : opt.facts.CheckRun}
+    (checks : RuntimeReplayInputs p w facts runtime program)
+    (bounds : FactReadScope.IndexBounds p) (structural : opt.wf.check_program p = ok (.Ok ()))
+    (trace : CheckerRun p w run facts) {state : State World}
+    (active : InstalledActivation p run.facts runtime program state) : InstalledReplayChecks active := by
+  have checkedFunction := WellFormed.program_function_checks structural active.source
+  obtain ⟨_, graph, _, _, _, _, _, builtGraph, _⟩ := checkedFunction.definitions
+  exact ⟨checks.verified active.source, bounds.instructions _ (List.mem_of_getElem? active.source),
+    (production_block_count_fits builtGraph).le, checks.edges active.source,
+    checks.transfers active.source, checks.builtins active.source,
+    fun atRow atInstruction => checks.float trace active.source active.stored atRow atInstruction⟩
+
 /-- Every reachable machine state carries a checked active frame and every
 suspended continuation, using the same production fact table throughout. -/
 theorem runtime_stack_sound {p : ssa.SsaProgram} {w : Slice witness.FuncFactsWitness}
@@ -131,12 +144,7 @@ theorem runtime_stack_sound {p : ssa.SsaProgram} {w : Slice witness.FuncFactsWit
   intro state reached
   refine installed_execution_reachable built closed (program_function_indices bounds structural) installed ?_ reached
   intro state active
-  have checkedFunction := WellFormed.program_function_checks structural active.source
-  obtain ⟨_, graph, _, _, _, _, _, builtGraph, _⟩ := checkedFunction.definitions
-  exact ⟨checks.verified active.source, bounds.instructions _ (List.mem_of_getElem? active.source),
-    (production_block_count_fits builtGraph).le, checks.edges active.source,
-    checks.transfers active.source, checks.builtins active.source,
-    fun atRow atInstruction => checks.float trace active.source active.stored atRow atInstruction⟩
+  exact checks.installed_checks bounds structural trace active
 
 private theorem weaken_slot_values {realized : Nat → Nat → FullVal → Prop}
     {before after : opt.facts.Facts} (weak : FactValidation.WeakenedValues before after)

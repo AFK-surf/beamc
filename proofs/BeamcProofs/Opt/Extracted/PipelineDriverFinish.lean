@@ -9,7 +9,7 @@ namespace BeamcProofs.Opt.Extracted.Pipeline
 open Aeneas Aeneas.Std Result BeamcCore.Opt
 open BeamcProofs.Spec FullMachine FullSsa FullPassSound
 open ProgramSimulation (PairedReachable Relocation StateAgreement MatchStep observable_trace_refines_paired)
-open FullPassSound.Gvn (ReferenceEditCode RelatedExecution linked_reference_function)
+open FullPassSound.Gvn (RelatedExecution)
 
 variable {World : Type} {runtime : Runtime World} {ctx : DriverProjection World}
 
@@ -43,29 +43,56 @@ private theorem replacement_selected {p : ssa.SsaProgram} {f : ssa.SsaFunction} 
   simp only [replaceFunction, alloc.vec.Vec.set_val_eq,
     List.getElem?_set_self (List.getElem?_eq_some_iff.mp read).1]
 
+private theorem dce_target_translation {p q : ssa.SsaProgram} {i : Usize} {edit : Dce.DceExecution p q i}
+    (domain : Dce.DceInputDomain edit (ctx.program p))
+    (source : CoreToFullSsa.program p (ctx.external p) = some (ctx.program p))
+    (exports : ctx.external q = edit.edit.pcLayout.exports (ctx.external p)) :
+    CoreToFullSsa.program q (edit.edit.pcLayout.exports (ctx.external p)) = some (ctx.program q) := by
+  obtain ⟨target, lowered⟩ := edit.reference_lowering source domain.blocksFit domain.declarations
+  have atProjection : CoreToFullSsa.program q (ctx.external q) = some target := by
+    rw [exports]
+    exact lowered
+  rw [ctx.program_eq atProjection]
+  exact lowered
+
 structure DceSite (ctx : DriverProjection World) (runtime : Runtime World)
     {p q : ssa.SsaProgram} {i : Usize} (edit : Dce.DceExecution p q i) where
   domain : Dce.DceInputDomain edit (ctx.program p)
   source : CoreToFullSsa.program p (ctx.external p) = some (ctx.program p)
-  target : CoreToFullSsa.program q (edit.edit.pcLayout.exports (ctx.external p)) = some (ctx.program q)
+  targetExports : ctx.external q = edit.edit.pcLayout.exports (ctx.external p)
   exports : Gvn.ReferenceExternalEntries p (ctx.external p)
-  code : ReferenceEditCode edit.edit (ctx.program p) (ctx.program q)
-  entry : RelatedExecution (edit.reference domain (ctx.external p) source target exports)
+  entry : RelatedExecution
+    (edit.reference domain (ctx.external p) source (dce_target_translation domain source targetExports) exports)
     runtime (ctx.initial p) (ctx.initial q)
+
+private theorem dce_has_entry {f g : ssa.SsaFunction} (ran : opt.rewrite.dce f = ok g)
+    (changed : f ≠ g) : ∃ entry, f.blocks.val[0]? = some entry := by
+  cases blocks : f.blocks.val with
+  | cons head rest => exact ⟨head, rfl⟩
+  | nil =>
+    obtain ⟨_, _, swept, _, ⟨sameLength, _⟩, compacted, header⟩ := InstDce.dce_sweep_stage ran
+    have length := congrArg List.length (InstDce.parameter_rewrite_frame compacted)
+    change (g.blocks.val.map _).length = (swept.val.map _).length at length
+    simp only [List.length_map] at length
+    have empty : g.blocks.val = [] := List.length_eq_zero_iff.mp (by
+      rw [length, sameLength, blocks]
+      rfl)
+    have sameBlocks : g.blocks = f.blocks := alloc.vec.Vec.ext _ _ (empty.trans blocks.symm)
+    exact (changed (by rw [header, sameBlocks])).elim
 
 private theorem dce_function_refines {p : ssa.SsaProgram} {i : Usize} {f g : ssa.SsaFunction}
     (selected : p.functions.val[i.val]? = some f) (ran : opt.rewrite.dce f = ok g)
-    (linked : CoreToFullSsa.program p (ctx.external p) = some (ctx.program p))
+    (changed : f ≠ g)
     (sites : ∀ edit : Dce.DceExecution p (replaceFunction p i g) i,
       Nonempty (DceSite ctx runtime edit)) : Between runtime ctx.program ctx.initial p (replaceFunction p i g) := by
-  obtain ⟨_, code, _, _⟩ := linked_reference_function linked (List.mem_of_getElem? selected)
-  have entry := code.entryRead
-  rw [List.head?_eq_getElem?] at entry
+  obtain ⟨_, entry⟩ := dce_has_entry ran changed
   obtain ⟨edit⟩ := Dce.dce_execution selected entry ran
   obtain ⟨site⟩ := sites edit
+  have target := dce_target_translation site.domain site.source site.targetExports
+  obtain ⟨code⟩ := edit.selected_code site.source target
   exact refines_of_simulation
-    ((edit.reference site.domain (ctx.external p) site.source site.target site.exports).simulationOfReplay
-      (Dce.replay site.code)) site.entry
+    ((edit.reference site.domain (ctx.external p) site.source target site.exports).simulationOfReplay
+      (Dce.replay code)) site.entry
 
 /-- Cleanup uses the exact unreachable-code, merge, and DCE edits. For the
 scheduler, the local obligations refer to one actual adjacent arithmetic
@@ -85,9 +112,6 @@ structure CleanupSites (ctx : DriverProjection World) (runtime : Runtime World)
       (fun layout s t => ∀ output : MergeBlocks.Output f g n,
         MergeBlocks.Site runtime (ctx.program (replaceFunction p i f))
           (ctx.program (replaceFunction p i g)) layout output s t))
-  dceSource : ∀ {f g}, opt.rewrite.dce f = ok g → f ≠ g →
-    CoreToFullSsa.program (replaceFunction p i f) (ctx.external (replaceFunction p i f)) =
-      some (ctx.program (replaceFunction p i f))
   dce : ∀ {f g} (edit : Dce.DceExecution (replaceFunction p i f)
       (replaceFunction (replaceFunction p i f) i g) i),
     Nonempty (DceSite ctx runtime edit)
@@ -131,8 +155,8 @@ theorem cleanup_function_refines {p : ssa.SsaProgram} {i : Usize} {f g : ssa.Ssa
       by_cases same : before = after
       · subst after
         exact refines_refl runtime _ _
-      · have refined := dce_function_refines (replacement_selected selected before) pass
-          (sites.dceSource pass same) (sites.dce (f := before) (g := after))
+      · have refined := dce_function_refines (replacement_selected selected before) pass same
+          (sites.dce (f := before) (g := after))
         simpa only [replaceFunction_twice] using refined)
     (schedule := fun pass => swap_history_refines sites (ScheduleArithmetic.schedule_history pass))
   simpa only [program, initial, replaceFunction_self selected] using result
