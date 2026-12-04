@@ -1538,6 +1538,13 @@ fn peephole_local(
                         st.reg_slot[su] = *off;
                         st.record_slot_from_reg(*off, su);
                     }
+                } else if *base == ri.ctx {
+                    // ProcessCtx fields (x_regs, etc.) never alias heap headers or stack slots.
+                    out.push(op.clone());
+                } else if *base == ri.heap {
+                    // Young-heap writes never alias process stack frame slots.
+                    out.push(op.clone());
+                    st.clear_hdrs();
                 } else {
                     out.push(op.clone());
                     st.clear_hdrs();

@@ -91,3 +91,5 @@ pub const FLATMAP_SLOW: u64 = 0;
 pub const FLATMAP_GET_MISS: u64 = 4;
 /// Canonical boxed header subtag for maps, re-exported for process-stack flat-map thunks.
 pub const FLATMAP_HDR_SUBTAG: i32 = crate::abi::HDR_MAP as i32;
+/// Canonical boxed header subtag for local fun closures, re-exported for process-stack `MakeFun`.
+pub const FUN_HDR_SUBTAG: i32 = crate::abi::HDR_FUN as i32;
