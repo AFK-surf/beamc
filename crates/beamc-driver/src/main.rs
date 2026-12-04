@@ -14,9 +14,11 @@ use beamc_driver::{
     decode_beam, entry_xentry_symbol, write_object, Timings,
 };
 
+const VERSION: &str = env!("BEAMC_VERSION");
+
 const USAGE: &str = "usage: beamc [--target linux-x86_64|linux-aarch64|macos-aarch64|openbsd-x86_64|openbsd-aarch64] [-o out] \
 [--emit obj|exe] [--entry mod:fun[/1]] [--no-opt] [--cache-dir DIR] [--runtime libbeamrt.a]... \
-[--link-extra file]... [--timings] <module.beam>...
+[--link-extra file]... [--timings] [-V|--version] <module.beam>...
 
   --emit exe --entry mod:fun[/1]  standalone executable: runs mod:fun() (or mod:fun(Argv),
                                Argv = command-line arguments as strings) in the first process
@@ -35,7 +37,8 @@ const USAGE: &str = "usage: beamc [--target linux-x86_64|linux-aarch64|macos-aar
                                object exists it is returned without re-running V3 at all.
                                Produces a single closed-world ELF/Mach-O object (never an ar
                                archive) — one atom table, one export table, zero duplicate
-                               globals (CORPUS_AUDIT.md §5, R2 P0 #1).";
+                               globals (CORPUS_AUDIT.md §5, R2 P0 #1).
+  -V, --version                print compiler version and exit";
 
 fn fail(msg: impl std::fmt::Display) -> ! {
     eprintln!("beamc: {msg}");
@@ -48,6 +51,10 @@ fn main() {
     if args.is_empty() || args.iter().any(|a| a == "-h" || a == "--help") {
         eprintln!("{USAGE}");
         std::process::exit(2);
+    }
+    if args.iter().any(|a| a == "-V" || a == "--version") {
+        println!("beamc {VERSION}");
+        return;
     }
     let mut target = host_target();
     let mut output: Option<PathBuf> = None;

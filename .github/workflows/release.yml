@@ -1,0 +1,301 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v[0-9]*.[0-9]*.[0-9]*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version string for dry-run build (e.g. v2026.12.1)"
+        required: false
+        default: "v2026.12.0-dryrun"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-x86_64
+            triple: x86_64-unknown-linux-gnu
+            os: ubuntu-22.04
+            cross_openbsd: false
+          - target: linux-aarch64
+            triple: aarch64-unknown-linux-gnu
+            os: ubuntu-24.04-arm
+            cross_openbsd: false
+          - target: macos-aarch64
+            triple: aarch64-apple-darwin
+            os: macos-14
+            cross_openbsd: false
+          - target: openbsd-x86_64
+            triple: x86_64-unknown-openbsd
+            os: ubuntu-24.04
+            cross_openbsd: true
+            openbsd_arch: amd64
+            openbsd_release: "8.0"
+            openbsd_ver: "80"
+            openbsd_base_sha256: ec4957f6fd81756412265a6d2f394268d61927c953ef0677a8a2b7dc1cd6afd2
+            openbsd_comp_sha256: 96b7bc6fbc1343383e643601a9a6bb25753cd3207add4e9a124f27dd44565b8f
+          - target: openbsd-aarch64
+            triple: aarch64-unknown-openbsd
+            os: ubuntu-24.04
+            cross_openbsd: true
+            openbsd_arch: arm64
+            openbsd_release: "8.0"
+            openbsd_ver: "80"
+            openbsd_base_sha256: 92cfeda3da21d14f10f0687d194a3a6ec99fbf89140f927369e37f917ca35ed9
+            openbsd_comp_sha256: 7552eaf6ee6c607a3fb174e0a77efcd40aa6c62540884069cf2dffc7b8c0c10d
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Determine release version
+        id: version
+        shell: bash
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            VERSION="${GITHUB_REF_NAME}"
+          else
+            VERSION="${{ inputs.version }}"
+            VERSION="${VERSION:-v2026.12.0-dryrun}"
+          fi
+          echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
+          echo "BEAMC_VERSION=${VERSION}" >> "${GITHUB_ENV}"
+          echo "Resolved release version: ${VERSION}"
+
+      - name: Install Rust toolchain (native)
+        if: ${{ !matrix.cross_openbsd }}
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.triple }}
+
+      - name: Install Rust toolchain (OpenBSD cross)
+        if: ${{ matrix.cross_openbsd }}
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rust-src
+
+      - name: Prepare OpenBSD sysroot and cross-linker
+        if: ${{ matrix.cross_openbsd }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang llvm binutils
+
+          SYSROOT="${RUNNER_TEMP}/openbsd-sysroot-${{ matrix.openbsd_arch }}"
+          DL_DIR="${RUNNER_TEMP}/openbsd-sets-${{ matrix.openbsd_arch }}"
+          mkdir -p "${SYSROOT}" "${DL_DIR}"
+
+          BASE_URL="https://cdn.openbsd.org/pub/OpenBSD/${{ matrix.openbsd_release }}/${{ matrix.openbsd_arch }}"
+          BASE_TGZ="base${{ matrix.openbsd_ver }}.tgz"
+          COMP_TGZ="comp${{ matrix.openbsd_ver }}.tgz"
+
+          curl -fsSL --retry 3 -o "${DL_DIR}/${BASE_TGZ}" "${BASE_URL}/${BASE_TGZ}"
+          curl -fsSL --retry 3 -o "${DL_DIR}/${COMP_TGZ}" "${BASE_URL}/${COMP_TGZ}"
+
+          printf '%s  %s\n%s  %s\n' \
+            "${{ matrix.openbsd_base_sha256 }}" "${DL_DIR}/${BASE_TGZ}" \
+            "${{ matrix.openbsd_comp_sha256 }}" "${DL_DIR}/${COMP_TGZ}" | sha256sum -c -
+
+          tar -xzf "${DL_DIR}/${BASE_TGZ}" -C "${SYSROOT}" ./usr/lib ./usr/libexec/ld.so
+          tar -xzf "${DL_DIR}/${COMP_TGZ}" -C "${SYSROOT}" ./usr/lib
+
+          # OpenBSD installs versioned DSOs without unversioned .so links; add symlinks
+          # so clang/lld resolves -lc, -lpthread, -lm, -lutil, -lc++abi to their SONAMEs.
+          shopt -s nullglob
+          for lib in $(printf '%s\n' "${SYSROOT}"/usr/lib/lib*.so.[0-9]* | sort -V); do
+            base=$(basename "${lib}")
+            unver="${base%%.so.*}.so"
+            ln -sf "${base}" "${SYSROOT}/usr/lib/${unver}"
+          done
+
+          RUST_SYSROOT=$(rustc --print sysroot)
+          RUST_HOST=$(rustc -vV | awk '/^host:/ { print $2 }')
+          RUST_LLD="${RUST_SYSROOT}/lib/rustlib/${RUST_HOST}/bin/gcc-ld/ld.lld"
+          if [[ ! -x "${RUST_LLD}" ]]; then
+            RUST_LLD="${RUST_SYSROOT}/lib/rustlib/${RUST_HOST}/bin/rust-lld"
+          fi
+          test -x "${RUST_LLD}"
+
+          chmod +x scripts/openbsd-cross-link.sh
+          {
+            echo "OPENBSD_TARGET_TRIPLE=${{ matrix.triple }}"
+            echo "OPENBSD_SYSROOT=${SYSROOT}"
+            echo "OPENBSD_LD_PATH=${RUST_LLD}"
+          } >> "${GITHUB_ENV}"
+
+      - name: Build beamc and libbeamrt.a (native)
+        if: ${{ !matrix.cross_openbsd }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --locked --release --bin beamc --target "${{ matrix.triple }}"
+          cargo build --locked --release --lib -p beamrt --target "${{ matrix.triple }}"
+
+      - name: Build beamc and libbeamrt.a (OpenBSD cross)
+        if: ${{ matrix.cross_openbsd }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          LINKER_ENV="CARGO_TARGET_$(echo "${{ matrix.triple }}" | tr 'a-z-' 'A-Z_')_LINKER"
+          export "${LINKER_ENV}=${PWD}/scripts/openbsd-cross-link.sh"
+          export RUSTC_BOOTSTRAP=1
+          export CARGO_PROFILE_RELEASE_PANIC=abort
+          cargo build --locked --release --bin beamc --target "${{ matrix.triple }}" -Z build-std=std,panic_abort
+          bash scripts/build-cross-runtime.sh "${{ matrix.target }}"
+
+      - name: Stage and smoke-test release package
+        shell: bash
+        run: |
+          set -euo pipefail
+          PKG_NAME="beamc-${BEAMC_VERSION}-${{ matrix.target }}"
+          STAGE="${RUNNER_TEMP}/stage/${PKG_NAME}"
+          mkdir -p "${STAGE}/bin" "${STAGE}/lib/beamc/${{ matrix.target }}" "${STAGE}/docs"
+
+          cp "target/${{ matrix.triple }}/release/beamc" "${STAGE}/bin/beamc"
+          cp "target/${{ matrix.triple }}/release/libbeamrt.a" "${STAGE}/lib/beamc/${{ matrix.target }}/libbeamrt.a"
+          cp LICENSE README.md "${STAGE}/"
+          cp docs/CROSS_COMPILATION.md "${STAGE}/docs/"
+
+          if [[ "${{ matrix.cross_openbsd }}" == "true" ]]; then
+            llvm-strip "${STAGE}/bin/beamc"
+            file "${STAGE}/bin/beamc"
+            llvm-readelf -hl "${STAGE}/bin/beamc" | grep -F "/usr/libexec/ld.so"
+            llvm-readelf -l "${STAGE}/bin/beamc" | grep -E "OPENBSD_NOBTCFI|0x65a3dbe7"
+            grep -aF "${BEAMC_VERSION}" "${STAGE}/bin/beamc" > /dev/null
+          else
+            if [[ "${RUNNER_OS}" == "macOS" ]]; then
+              strip -x "${STAGE}/bin/beamc"
+            else
+              strip "${STAGE}/bin/beamc"
+            fi
+
+            GOT_LONG=$("${STAGE}/bin/beamc" --version)
+            GOT_SHORT=$("${STAGE}/bin/beamc" -V)
+            EXPECTED="beamc ${BEAMC_VERSION}"
+            echo "beamc --version -> ${GOT_LONG}"
+            test "${GOT_LONG}" = "${EXPECTED}"
+            test "${GOT_SHORT}" = "${EXPECTED}"
+
+            # End-to-end smoke test: compile, link against packaged ../lib/beamc/<target>/libbeamrt.a, and run.
+            SMOKE_DIR="${RUNNER_TEMP}/smoke"
+            mkdir -p "${SMOKE_DIR}"
+            CLBG="crates/beamc-driver/tests/clbg_fixtures"
+            "${STAGE}/bin/beamc" --emit exe --entry fannkuchredux:main/1 \
+              -o "${SMOKE_DIR}/fannkuchredux" \
+              "${CLBG}/fannkuchredux.beam" \
+              "${CLBG}/otp29/lists.beam" \
+              "${CLBG}/otp29/io_lib.beam" \
+              "${CLBG}/otp29/io_lib_format.beam" \
+              "${CLBG}/otp29/io_lib_pretty.beam" \
+              "${CLBG}/otp29/epp.beam" \
+              "${CLBG}/otp29/io_real.beam"
+            "${SMOKE_DIR}/fannkuchredux" 7 > "${SMOKE_DIR}/fannkuchredux.out"
+            diff -u "${CLBG}/expected/fannkuchredux.out" "${SMOKE_DIR}/fannkuchredux.out"
+            echo "Native E2E smoke test OK (${{ matrix.target }})"
+          fi
+
+          mkdir -p dist/packages "dist/runtimes/${{ matrix.target }}"
+          tar -C "${RUNNER_TEMP}/stage" -czf "dist/packages/${PKG_NAME}.tar.gz" "${PKG_NAME}"
+          cp "${STAGE}/lib/beamc/${{ matrix.target }}/libbeamrt.a" "dist/runtimes/${{ matrix.target }}/libbeamrt.a"
+          ls -lh "dist/packages/${PKG_NAME}.tar.gz" "dist/runtimes/${{ matrix.target }}/libbeamrt.a"
+
+      - name: Upload target package
+        uses: actions/upload-artifact@v4
+        with:
+          name: package-${{ matrix.target }}
+          path: dist/packages/*.tar.gz
+          if-no-files-found: error
+
+      - name: Upload target runtime archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: runtime-${{ matrix.target }}
+          path: dist/runtimes/${{ matrix.target }}/libbeamrt.a
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Determine release version
+        shell: bash
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            VERSION="${GITHUB_REF_NAME}"
+          else
+            VERSION="${{ inputs.version }}"
+            VERSION="${VERSION:-v2026.12.0-dryrun}"
+          fi
+          echo "BEAMC_VERSION=${VERSION}" >> "${GITHUB_ENV}"
+
+      - name: Download all platform packages
+        uses: actions/download-artifact@v4
+        with:
+          pattern: package-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Download all cross-compilation runtimes
+        uses: actions/download-artifact@v4
+        with:
+          pattern: runtime-*
+          path: runtime-stage/lib/beamc
+
+      - name: Bundle all-target runtimes archive and SHA256SUMS
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Normalize runtime-stage/lib/beamc/runtime-<target>/libbeamrt.a -> lib/beamc/<target>/libbeamrt.a
+          mkdir -p runtimes-bundle/lib/beamc
+          for d in runtime-stage/lib/beamc/runtime-*; do
+            target="${d##*/runtime-}"
+            mkdir -p "runtimes-bundle/lib/beamc/${target}"
+            mv "${d}/libbeamrt.a" "runtimes-bundle/lib/beamc/${target}/libbeamrt.a"
+          done
+          tar -C runtimes-bundle -czf "release-assets/beamc-${BEAMC_VERSION}-runtimes.tar.gz" lib
+          (
+            cd release-assets
+            sha256sum *.tar.gz > SHA256SUMS.txt
+            cat SHA256SUMS.txt
+            ls -lh
+          )
+
+      - name: Create or update GitHub Release
+        if: ${{ startsWith(github.ref, 'refs/tags/') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view "${BEAMC_VERSION}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release upload "${BEAMC_VERSION}" release-assets/* --clobber --repo "${GITHUB_REPOSITORY}"
+          else
+            gh release create "${BEAMC_VERSION}" release-assets/* \
+              --repo "${GITHUB_REPOSITORY}" \
+              --title "${BEAMC_VERSION}" \
+              --generate-notes
+          fi
+
+      - name: Upload dry-run release bundle
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-dryrun-${{ env.BEAMC_VERSION }}
+          path: release-assets/*
+          if-no-files-found: error
