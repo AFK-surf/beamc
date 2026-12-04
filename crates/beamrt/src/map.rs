@@ -1012,34 +1012,116 @@ fn emit_edited_node<A: TermAlloc + ?Sized>(
     node
 }
 
+/// Single-key exact update `M#{K := V}`; returns `Err(K)` if `K` is absent.
+pub(crate) fn put_exact1<A: TermAlloc + ?Sized>(
+    a: &mut A,
+    m: Eterm,
+    k: Eterm,
+    v: Eterm,
+) -> Result<Eterm, Eterm> {
+    let (kind, n) = meta(m);
+    if kind == KIND_FLAT {
+        let n = n as usize;
+        if n == 0 {
+            return Err(k);
+        }
+        let payload = m.payload();
+        let ks = &payload[1..1 + n];
+        let vs = &payload[1 + n..1 + 2 * n];
+        let is_lit = n > 1 && heap::is_literal(m.ptr_addr());
+        let index = if !is_lit && k.is_small() && small_key_bounds(ks) {
+            ordered_small_key_index(ks, k)
+        } else {
+            flat_key_index(ks, k)
+        }
+        .ok_or(k)?;
+        if !is_lit || has_ordered_flat_parts(m) {
+            return Ok(if vs[index] == v.0 {
+                m
+            } else {
+                replace_flat(a, m, n, core::iter::once((index, v)))
+            });
+        }
+        return put_many(a, m, &[(k, v)], true);
+    }
+    if kind == KIND_ROOT {
+        let h = key_hash(k);
+        if hamt_get(m, k).is_none() {
+            return Err(k);
+        }
+        return Ok(hamt_put(a, m, k, v, h));
+    }
+    put_many(a, m, &[(k, v)], true)
+}
+
 /// `M#{K => V}`.
 pub fn put<A: TermAlloc + ?Sized>(a: &mut A, m: Eterm, k: Eterm, v: Eterm) -> Eterm {
     let (kind, n) = meta(m);
     if kind == KIND_FLAT {
-        let m = if has_ordered_flat_parts(m) {
+        let n = n as usize;
+        if n == 0 {
+            let p = alloc_flat(a, 1);
+            unsafe {
+                *p.add(2) = k.0;
+                *p.add(3) = v.0;
+            }
+            return Eterm::make_boxed(p);
+        }
+        let m = if n <= 1 || !heap::is_literal(m.ptr_addr()) || has_ordered_flat_parts(m) {
             m
         } else {
             // A copy of a literal becomes a runtime map, so order its keys first.
             make_flat(a, &sorted_entries(m))
         };
-        let n = n as usize;
-        let ks = flat_keys(m);
-        let vs = flat_vals(m);
-        if let Some(i) = flat_key_index(ks, k) {
-            if vs[i] == v.0 {
-                return m;
+        let payload = m.payload();
+        let ks = &payload[1..1 + n];
+        let vs = &payload[1 + n..1 + 2 * n];
+        let pos = if k.is_small() && Eterm(ks[0]).is_small() && Eterm(ks[n - 1]).is_small() {
+            let kw = k.0 as i64;
+            if kw > ks[n - 1] as i64 {
+                n
+            } else if kw < ks[0] as i64 {
+                0
+            } else {
+                let p = ks.partition_point(|&word| (word as i64) < kw);
+                if p < n && ks[p] == k.0 {
+                    return if vs[p] == v.0 {
+                        m
+                    } else {
+                        replace_flat(a, m, n, core::iter::once((p, v)))
+                    };
+                }
+                p
             }
-            return replace_flat(a, m, n, core::iter::once((i, v)));
-        }
-        let pos = ks.partition_point(|&word| term::cmp_exact(Eterm(word), k) == Ordering::Less);
+        } else {
+            if let Some(i) = flat_key_index(ks, k) {
+                return if vs[i] == v.0 {
+                    m
+                } else {
+                    replace_flat(a, m, n, core::iter::once((i, v)))
+                };
+            }
+            if term::cmp_exact(Eterm(ks[n - 1]), k) == Ordering::Less {
+                n
+            } else {
+                ks.partition_point(|&word| term::cmp_exact(Eterm(word), k) == Ordering::Less)
+            }
+        };
         if n < FLAT_MAX {
             let p = alloc_flat(a, n + 1);
             unsafe {
-                for (dst, src, word) in [(p.add(2), ks, k.0), (p.add(3 + n), vs, v.0)] {
-                    let (before, after) = src.split_at(pos);
-                    std::ptr::copy_nonoverlapping(before.as_ptr(), dst, before.len());
-                    *dst.add(pos) = word;
-                    std::ptr::copy_nonoverlapping(after.as_ptr(), dst.add(pos + 1), after.len());
+                let dk = p.add(2);
+                let dv = p.add(3 + n);
+                if pos > 0 {
+                    std::ptr::copy_nonoverlapping(ks.as_ptr(), dk, pos);
+                    std::ptr::copy_nonoverlapping(vs.as_ptr(), dv, pos);
+                }
+                *dk.add(pos) = k.0;
+                *dv.add(pos) = v.0;
+                let tail = n - pos;
+                if tail > 0 {
+                    std::ptr::copy_nonoverlapping(ks.as_ptr().add(pos), dk.add(pos + 1), tail);
+                    std::ptr::copy_nonoverlapping(vs.as_ptr().add(pos), dv.add(pos + 1), tail);
                 }
             }
             return Eterm::make_boxed(p);
@@ -1068,7 +1150,8 @@ fn hamt_put<A: TermAlloc + ?Sized>(
     value: Eterm,
     hash: u64,
 ) -> Eterm {
-    let mut path = [(Eterm::NIL, 0u32, 0usize); MAX_DEPTH as usize];
+    // `(parent_node, parent_bitmap, bit, child_pos)`
+    let mut path = [(Eterm::NIL, 0u32, 0u32, 0usize); MAX_DEPTH as usize];
     let mut depth = 0;
     let mut node = map;
     let (mut replacement, added) = loop {
@@ -1101,7 +1184,7 @@ fn hamt_put<A: TermAlloc + ?Sized>(
         let bitmap = x as u32;
         let bit = 1u32 << ((hash >> (depth as u32 * BITS)) & 31);
         let pos = (bitmap & (bit - 1)).count_ones() as usize;
-        path[depth] = (node, bit, pos);
+        path[depth] = (node, bitmap, bit, pos);
         depth += 1;
         if bitmap & bit == 0 {
             break (heap::make_cons(a, key, value), true);
@@ -1122,11 +1205,25 @@ fn hamt_put<A: TermAlloc + ?Sized>(
         node = child;
     };
 
-    let n = size(map) + usize::from(added);
-    for &(parent, bit, pos) in path[..depth].iter().rev() {
-        let (kind, x) = meta(parent);
-        let bitmap = x as u32;
-        let root = kind == KIND_ROOT;
+    if !added {
+        // Updating an existing key preserves every node's bitmap and root size:
+        // copy each ancestor in one shot and overwrite just the edited child slot.
+        for (idx, &(parent, _, _, pos)) in path[..depth].iter().enumerate().rev() {
+            let extra = if idx == 0 { 2 } else { 1 };
+            let words = 1 + parent.arity();
+            let p = a.alloc_words(words);
+            unsafe {
+                std::ptr::copy_nonoverlapping(parent.boxed_ptr(), p, words);
+                *p.add(1 + extra + pos) = replacement.0;
+            }
+            replacement = Eterm::make_boxed(p);
+        }
+        return replacement;
+    }
+
+    let n = map.word_term(MAP_ROOT_SIZE - 1).small_value() as usize + 1;
+    for (idx, &(parent, bitmap, bit, pos)) in path[..depth].iter().enumerate().rev() {
+        let root = idx == 0;
         let old = &parent.payload()[1 + usize::from(root)..];
         let suffix = pos + usize::from(bitmap & bit != 0);
         replacement = emit_edited_node(

@@ -166,9 +166,10 @@ mod tests {
             let slow = ops.iter().position(|op| matches!(op, MachOp::Label(l) if *l == label))
                 .expect("retain the runtime fallback for an invalid offset");
             let packed_id = crate::abi_names::native_thunk::NativeThunk::ApplyMfaPacked.func_id();
+            let direct_id = crate::abi_names::native_thunk::NativeThunk::CallBifDirect.func_id();
             assert!(ops[slow..].iter().any(|op| {
                 matches!(op, MachOp::CallRt { sym: RtSym::ApplyMfa, .. })
-                    || matches!(op, MachOp::CallFunc { func, .. } if *func == packed_id)
+                    || matches!(op, MachOp::CallFunc { func, .. } if *func == packed_id || *func == direct_id)
             }));
         }
     }

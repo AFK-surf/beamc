@@ -2825,6 +2825,7 @@ fn b_counters_new(p: &mut Process, args: &[Eterm]) -> BifResult {
 // Registry
 // ------------------------------------------------------------------------------------------
 
+#[derive(Clone, Copy)]
 pub struct BifEntry {
     pub module: &'static str,
     pub name: &'static str,
@@ -3300,16 +3301,17 @@ pub(crate) fn lookup_atoms(m: u32, f: u32, arity: usize) -> Option<usize> {
 }
 
 /// Resolves each static ABI entry against the ordinary registry at build time.
-pub(crate) static DIRECT_BIFS: [&BifEntry; beamc_core::abi_names::direct_bif::MFAS.len()] = {
+/// Stored by value so direct BIF calls read `(arity, f)` in one cache line.
+pub(crate) static DIRECT_BIFS: [BifEntry; beamc_core::abi_names::direct_bif::MFAS.len()] = {
     let specs = beamc_core::abi_names::direct_bif::MFAS;
-    let mut entries = [&BIFS[0]; beamc_core::abi_names::direct_bif::MFAS.len()];
+    let mut entries = [BIFS[0]; beamc_core::abi_names::direct_bif::MFAS.len()];
     let mut i = 0;
     while i < specs.len() {
         let (module, name, arity) = specs[i];
         let mut found = None;
         let mut j = 0;
         while j < BIFS.len() {
-            let entry = &BIFS[j];
+            let entry = BIFS[j];
             if entry.arity == arity && same_name(entry.module, module) && same_name(entry.name, name)
             {
                 assert!(found.is_none(), "duplicate direct BIF in registry");
@@ -3347,13 +3349,20 @@ pub fn call(p: &mut Process, idx: usize, args: &[Eterm]) -> BifResult {
     call_entry(p, &BIFS[idx], args)
 }
 
-#[inline]
-pub(crate) fn call_entry(p: &mut Process, b: &BifEntry, args: &[Eterm]) -> BifResult {
+#[cold]
+fn record_call_history(p: &mut Process, b: &BifEntry) {
     if let Some(history) = p.call_history.as_mut() {
         if history.calls.len() == history.size {
             history.calls.pop_front();
         }
         history.calls.push_back((b.module, b.name, b.arity));
+    }
+}
+
+#[inline]
+pub(crate) fn call_entry(p: &mut Process, b: &BifEntry, args: &[Eterm]) -> BifResult {
+    if p.call_history.is_some() {
+        record_call_history(p, b);
     }
     charge(p, 1);
     (b.f)(p, args)

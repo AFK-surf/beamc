@@ -67,6 +67,48 @@ const _: () = {
     assert!(MAILBOX_OFFSET < 4096);
 };
 
+const DIRECT_ID_LENGTH: u32 = 13;
+const DIRECT_ID_NEX: u32 = 22;
+const DIRECT_ID_EQX: u32 = 23;
+const DIRECT_ID_SELF: u32 = 38;
+const DIRECT_FAST_MASK: u64 = (1u64 << DIRECT_ID_LENGTH)
+    | (1u64 << DIRECT_ID_NEX)
+    | (1u64 << DIRECT_ID_EQX)
+    | (1u64 << DIRECT_ID_SELF);
+const DIRECT_TERM_TRUE: u64 = crate::term::Eterm::TRUE.0;
+const DIRECT_TERM_FALSE: u64 = crate::term::Eterm::FALSE.0;
+const CONS_TAIL_OFF: i32 = 8 - abi::TAG_PRIMARY_LIST as i32;
+
+const _: () = {
+    const fn eq_str(a: &str, b: &str) -> bool {
+        let (a, b) = (a.as_bytes(), b.as_bytes());
+        if a.len() != b.len() {
+            return false;
+        }
+        let mut i = 0;
+        while i < a.len() {
+            if a[i] != b[i] {
+                return false;
+            }
+            i += 1;
+        }
+        true
+    }
+    let mfas = beamc_core::abi_names::direct_bif::MFAS;
+    assert!(eq_str(mfas[DIRECT_ID_LENGTH as usize].0, "erlang"));
+    assert!(eq_str(mfas[DIRECT_ID_LENGTH as usize].1, "length"));
+    assert!(mfas[DIRECT_ID_LENGTH as usize].2 == 1);
+    assert!(eq_str(mfas[DIRECT_ID_NEX as usize].0, "erlang"));
+    assert!(eq_str(mfas[DIRECT_ID_NEX as usize].1, "=/="));
+    assert!(mfas[DIRECT_ID_NEX as usize].2 == 2);
+    assert!(eq_str(mfas[DIRECT_ID_EQX as usize].0, "erlang"));
+    assert!(eq_str(mfas[DIRECT_ID_EQX as usize].1, "=:="));
+    assert!(mfas[DIRECT_ID_EQX as usize].2 == 2);
+    assert!(eq_str(mfas[DIRECT_ID_SELF as usize].0, "erlang"));
+    assert!(eq_str(mfas[DIRECT_ID_SELF as usize].1, "self"));
+    assert!(mfas[DIRECT_ID_SELF as usize].2 == 0);
+};
+
 const STACK_MAP_FLAGS: i32 = libc::MAP_PRIVATE | libc::MAP_ANON | STACK_MAP_EXTRA;
 #[cfg(target_os = "linux")]
 const STACK_MAP_EXTRA: i32 = libc::MAP_NORESERVE;
@@ -1905,6 +1947,217 @@ macro_rules! compiled_thunks {
             );
         }
     };
+    (@callee $name:ident, bif_fast::call_direct) => {
+        compiled_thunks!(@os_body [] call_direct_on_os, crate::bif_fast::call_direct);
+
+        /// Direct BIF call thunk with process-stack fast paths for `erlang:self/0`,
+        /// short `erlang:length/1` (0..=15 elements), `erlang:=:=/2`, and `erlang:=/=/2`.
+        ///
+        /// Every fast path verifies `!gc_wanted` (`heap_top != heap_limit`) and
+        /// `!nif_override(module)` and charges 1 reduction; all other BIFs or slow cases
+        /// fall straight through to `call_direct_on_os` with argument registers intact.
+        ///
+        /// # Safety
+        /// Requires the pinned BEAM registers and the direct-BIF argument registers.
+        #[unsafe(naked)]
+        #[no_mangle]
+        pub unsafe extern "C" fn $name() {
+            #[cfg(target_arch = "x86_64")]
+            core::arch::naked_asm!(
+                ".p2align 6",
+                "mov eax, esi",
+                "shr eax, 20",
+                "cmp eax, 64",
+                "jae 9f",
+                "movabs r10, {fast_mask}",
+                "bt r10, rax",
+                "jnc 9f",
+                // Bail to OS stack if GC is pending (`heap_top == heap_limit`).
+                "cmp r13, [r15 + {heap_limit}]",
+                "je 9f",
+                // Bail to OS stack if this module has a NIF override.
+                "mov r10d, esi",
+                "and r10d, {mod_mask}",
+                "mov r11, [r15 + {nif_ptr}]",
+                "mov r9d, r10d",
+                "shr r9d, 6",
+                "mov r11, [r11 + r9 * 8]",
+                "bt r11, r10",
+                "jc 9f",
+                // Dispatch by direct BIF id (`eax`).
+                "cmp eax, {id_self}",
+                "jne 2f",
+                "sub r14, 1",
+                "mov rax, [r15 + {pid_off}]",
+                "ret",
+                "2:",
+                "cmp eax, {id_length}",
+                "jne 4f",
+                "mov r9, rdx",
+                "xor eax, eax",
+                "3:",
+                "mov r10d, r9d",
+                "and r10d, {primary_mask}",
+                "cmp r10d, {primary_list}",
+                "jne 31f",
+                "cmp eax, 15",
+                "je 9f",
+                "mov r9, [r9 + {cons_tail}]",
+                "add eax, 1",
+                "jmp 3b",
+                "31:",
+                "cmp r9, {term_nil}",
+                "jne 9f",
+                "sub r14, 1",
+                "shl rax, {small_shift}",
+                "or eax, {tag_small}",
+                "ret",
+                "4:",
+                // `eax` is `DIRECT_ID_EQX` or `DIRECT_ID_NEX`.
+                "cmp rdx, rcx",
+                "je 5f",
+                "mov r9d, edx",
+                "and r9d, {word_immed}",
+                "cmp r9d, {word_immed}",
+                "je 6f",
+                "mov r9d, ecx",
+                "and r9d, {word_immed}",
+                "cmp r9d, {word_immed}",
+                "jne 9f",
+                "6:",
+                "sub r14, 1",
+                "cmp eax, {id_eqx}",
+                "mov eax, {term_false}",
+                "mov r9d, {term_true}",
+                "cmovne eax, r9d",
+                "ret",
+                "5:",
+                "sub r14, 1",
+                "cmp eax, {id_eqx}",
+                "mov eax, {term_true}",
+                "mov r9d, {term_false}",
+                "cmovne eax, r9d",
+                "ret",
+                "9:",
+                "jmp {slow}",
+                fast_mask = const DIRECT_FAST_MASK,
+                heap_limit = const abi::CTX_OFF_HEAP_LIMIT,
+                mod_mask = const (beamc_core::abi_names::direct_bif::MODULE_LIMIT - 1),
+                nif_ptr = const beamc_core::abi_names::nif::NIF_MODULES_PTR,
+                id_self = const DIRECT_ID_SELF,
+                id_length = const DIRECT_ID_LENGTH,
+                id_eqx = const DIRECT_ID_EQX,
+                pid_off = const abi::CTX_OFF_PID,
+                primary_mask = const abi::TAG_PRIMARY_MASK as i32,
+                primary_list = const abi::TAG_PRIMARY_LIST as i32,
+                cons_tail = const CONS_TAIL_OFF,
+                term_nil = const abi::TERM_NIL as i32,
+                small_shift = const abi::SMALL_SHIFT,
+                tag_small = const abi::TAG_SMALL as i32,
+                word_immed = const WORD_IMMED_MASK as i32,
+                term_true = const DIRECT_TERM_TRUE as i32,
+                term_false = const DIRECT_TERM_FALSE as i32,
+                slow = sym call_direct_on_os,
+            );
+            #[cfg(target_arch = "aarch64")]
+            core::arch::naked_asm!(
+                ".p2align 6",
+                "lsr w9, w1, #20",
+                "cmp w9, #64",
+                "b.hs 9f",
+                "mov x10, #{fast_mask_lo}",
+                "movk x10, #{fast_mask_mid}, lsl #16",
+                "movk x10, #{fast_mask_hi}, lsl #32",
+                "lsr x10, x10, x9",
+                "tbz x10, #0, 9f",
+                // Bail to OS stack if GC is pending (`heap_top == heap_limit`).
+                "ldr x10, [x28, #{heap_limit}]",
+                "cmp x26, x10",
+                "b.eq 9f",
+                // Bail to OS stack if this module has a NIF override.
+                "and w10, w1, #{mod_mask}",
+                "ldr x11, [x28, #{nif_ptr}]",
+                "lsr w12, w10, #6",
+                "ldr x11, [x11, x12, lsl #3]",
+                "lsr x11, x11, x10",
+                "tbnz x11, #0, 9f",
+                // Dispatch by direct BIF id (`w9`).
+                "cmp w9, #{id_self}",
+                "b.ne 2f",
+                "sub x27, x27, #1",
+                "ldr x0, [x28, #{pid_off}]",
+                "ret",
+                "2:",
+                "cmp w9, #{id_length}",
+                "b.ne 4f",
+                "mov x10, x2",
+                "mov x11, #0",
+                "3:",
+                "and x12, x10, #{primary_mask}",
+                "cmp x12, #{primary_list}",
+                "b.ne 31f",
+                "cmp x11, #15",
+                "b.eq 9f",
+                "ldur x10, [x10, #{cons_tail}]",
+                "add x11, x11, #1",
+                "b 3b",
+                "31:",
+                "cmp x10, #{term_nil}",
+                "b.ne 9f",
+                "sub x27, x27, #1",
+                "mov x12, #{tag_small}",
+                "add x0, x12, x11, lsl #{small_shift}",
+                "ret",
+                "4:",
+                // `w9` is `DIRECT_ID_EQX` or `DIRECT_ID_NEX`.
+                "cmp x2, x3",
+                "b.eq 5f",
+                "mov w12, #{word_immed}",
+                "and w10, w2, w12",
+                "cmp w10, w12",
+                "b.eq 6f",
+                "and w10, w3, w12",
+                "cmp w10, w12",
+                "b.ne 9f",
+                "6:",
+                "sub x27, x27, #1",
+                "mov x10, #{term_false}",
+                "mov x11, #{term_true}",
+                "cmp w9, #{id_eqx}",
+                "csel x0, x10, x11, eq",
+                "ret",
+                "5:",
+                "sub x27, x27, #1",
+                "mov x10, #{term_true}",
+                "mov x11, #{term_false}",
+                "cmp w9, #{id_eqx}",
+                "csel x0, x10, x11, eq",
+                "ret",
+                "9:",
+                "b {slow}",
+                fast_mask_lo = const (DIRECT_FAST_MASK & 0xFFFF),
+                fast_mask_mid = const ((DIRECT_FAST_MASK >> 16) & 0xFFFF),
+                fast_mask_hi = const ((DIRECT_FAST_MASK >> 32) & 0xFFFF),
+                heap_limit = const abi::CTX_OFF_HEAP_LIMIT,
+                mod_mask = const (beamc_core::abi_names::direct_bif::MODULE_LIMIT - 1),
+                nif_ptr = const beamc_core::abi_names::nif::NIF_MODULES_PTR,
+                id_self = const DIRECT_ID_SELF,
+                id_length = const DIRECT_ID_LENGTH,
+                id_eqx = const DIRECT_ID_EQX,
+                pid_off = const abi::CTX_OFF_PID,
+                primary_mask = const abi::TAG_PRIMARY_MASK,
+                primary_list = const abi::TAG_PRIMARY_LIST,
+                cons_tail = const CONS_TAIL_OFF,
+                term_nil = const abi::TERM_NIL,
+                small_shift = const abi::SMALL_SHIFT,
+                tag_small = const abi::TAG_SMALL,
+                word_immed = const WORD_IMMED_MASK,
+                term_true = const DIRECT_TERM_TRUE,
+                term_false = const DIRECT_TERM_FALSE,
+                slow = sym call_direct_on_os,
+            );
+        }
+    };
     (@callee $name:ident, bif_fast::apply_mfa) => {
         compiled_thunks!(@os_body [] apply_mfa_on_os, crate::bif_fast::apply_mfa);
         compiled_thunks!(@os_body [] apply_cached_bif_on_os, crate::bif_fast::apply_cached_bif);
@@ -3247,5 +3500,98 @@ mod tests {
             assert_eq!(*(base.add(MAILBOX_OFFSET + scan::ORD) as *const u32), 42);
             assert_eq!(*(base.add(MAILBOX_OFFSET + scan::PEEKED)), scan::NONE);
         }
+    }
+
+    #[test]
+    fn call_direct_fast_paths_stay_on_process_stack() {
+        let stack = alloc_stack(64 * 1024);
+        let mut p = crate::process::Process::new(
+            77,
+            crate::process::Entry::Compiled(0),
+            crate::process::MIN_HEAP_SIZE,
+            stack,
+        );
+        // Null out `sched_os_sp` so any accidental OS-stack switch would fault immediately.
+        p.ctx.sched_os_sp = core::ptr::null_mut();
+        let erlang_mod = crate::atom::atom("erlang").atom_id();
+        let make_key = |id: u32| (id << 20) | erlang_mod;
+        let run = |p: &mut crate::process::Process, key: u32, a0: u64, a1: u64| -> (u64, i64) {
+            let ctx = &mut p.ctx as *mut ProcessCtx;
+            let heap = p.ctx.heap_top;
+            let reds_in: i64 = 100;
+            let ret: u64;
+            let reds_out: i64;
+            #[cfg(target_arch = "x86_64")]
+            unsafe {
+                core::arch::asm!(
+                    "push r15", "push r14", "push r13",
+                    "mov r15, {ctx}",
+                    "mov r14, {reds}",
+                    "mov r13, {heap}",
+                    "call {thunk}",
+                    "mov {reds_out}, r14",
+                    "pop r13", "pop r14", "pop r15",
+                    ctx = in(reg) ctx,
+                    reds = in(reg) reds_in,
+                    heap = in(reg) heap,
+                    in("rsi") key as u64,
+                    in("rdx") a0,
+                    in("rcx") a1,
+                    thunk = sym beamrt_call_bif_direct,
+                    lateout("rax") ret,
+                    reds_out = lateout(reg) reds_out,
+                    out("rdi") _, out("r8") _, out("r9") _, out("r10") _, out("r11") _,
+                );
+            }
+            #[cfg(target_arch = "aarch64")]
+            unsafe {
+                core::arch::asm!(
+                    "stp x26, x27, [sp, #-32]!",
+                    "str x28, [sp, #16]",
+                    "mov x28, x0",
+                    "mov x27, {reds}",
+                    "mov x26, {heap}",
+                    "bl {thunk}",
+                    "mov {reds_out}, x27",
+                    "ldr x28, [sp, #16]",
+                    "ldp x26, x27, [sp], #32",
+                    reds = in(reg) reds_in,
+                    heap = in(reg) heap,
+                    in("x0") ctx,
+                    in("x1") key as u64,
+                    in("x2") a0,
+                    in("x3") a1,
+                    thunk = sym beamrt_call_bif_direct,
+                    lateout("x0") ret,
+                    reds_out = lateout(reg) reds_out,
+                    out("x9") _, out("x10") _, out("x11") _, out("x12") _, out("x30") _,
+                );
+            }
+            (ret, reds_out)
+        };
+
+        // 1. erlang:self/0
+        assert_eq!(run(&mut p, make_key(DIRECT_ID_SELF), 0, 0), (p.pid().0, 99));
+
+        // 2. erlang:length/1 for 0, 1, and 15 elements
+        assert_eq!(
+            run(&mut p, make_key(DIRECT_ID_LENGTH), crate::term::Eterm::NIL.0, 0),
+            (crate::term::Eterm::small(0).0, 99)
+        );
+        let list15 = crate::heap::make_list(&mut p, &[crate::term::Eterm::small(1); 15]);
+        assert_eq!(
+            run(&mut p, make_key(DIRECT_ID_LENGTH), list15.0, 0),
+            (crate::term::Eterm::small(15).0, 99)
+        );
+
+        // 3. erlang:=:=/2 and erlang:=/=/2
+        let s1 = crate::term::Eterm::small(42).0;
+        let s2 = crate::term::Eterm::small(43).0;
+        assert_eq!(run(&mut p, make_key(DIRECT_ID_EQX), s1, s1), (DIRECT_TERM_TRUE, 99));
+        assert_eq!(run(&mut p, make_key(DIRECT_ID_EQX), s1, s2), (DIRECT_TERM_FALSE, 99));
+        assert_eq!(run(&mut p, make_key(DIRECT_ID_NEX), s1, s1), (DIRECT_TERM_FALSE, 99));
+        assert_eq!(run(&mut p, make_key(DIRECT_ID_NEX), s1, s2), (DIRECT_TERM_TRUE, 99));
+
+        free_stack(p.stack.take().unwrap());
     }
 }
