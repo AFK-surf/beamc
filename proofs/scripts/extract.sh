@@ -193,9 +193,17 @@ slice_starts() {
       echo "crate::opt::specret::spec_return"
       ;;
     opt-stages)
-      # Stage boundaries shared by the sequential optimizer and the parallel driver.
-      # The structural verifier reached by the checked driver has nested borrows
-      # that the current Aeneas version cannot translate.
+      # Stages shared with the parallel driver and the checked sequential driver.
+      echo "crate::opt::optimize_program"
+      echo "crate::opt::optimize_program_with_stats"
+      echo "crate::opt::opt_begin"
+      echo "crate::opt::opt_begin_checked"
+      echo "crate::opt::opt_begin_with_facts"
+      echo "crate::opt::opt_checkpoint"
+      echo "crate::opt::scalar_round"
+      echo "crate::opt::add_scalar_stats"
+      echo "crate::opt::opt_finish"
+      echo "crate::opt::opt_verify_final"
       echo "crate::opt::opt_fold"
       echo "crate::opt::opt_fold_done"
       echo "crate::opt::opt_fail"
@@ -255,10 +263,11 @@ extract_opt_stages() {
     rewrite::cleanup rewrite::forward_single_pred_params inline::inline_site tco::tco \
     bsm::hoist_starts sroa::sroa sroa::sroa_phis dualabi::dual_abi dualabi::redirect_all \
     unbox::unbox spec::spec_loops gvn::gvn licm::licm sink::sink_boxes specret::spec_return \
-    escape::sanitize_flags; do
+    escape::apply escape::sanitize_flags inline::resolve wf::check_program facts::check; do
     args+=(--opaque "crate::opt::$leaf")
   done
-  args+=(--include 'core::option::{impl core::clone::Clone for core::option::Option<_>}::clone')
+  args+=(--opaque crate::ssa::verify::verify_code
+    --include 'core::option::{impl core::clone::Clone for core::option::Option<_>}::clone')
   (cd "$CRATE" && charon cargo --preset=aeneas --sysroot default "${args[@]}" \
     --dest-file "$WORK/opt-stages.llbc") >"$log" 2>&1 || { cat "$log" >&2; return 1; }
   rm -rf "$raw"
@@ -287,9 +296,19 @@ external = (generated / "FunsExternal_Template.lean").read_text()
 if missing := set(re.findall(r"^axiom ([\w.]+)", external, re.M)) - known:
     raise SystemExit("Unresolved Opt stage externals: " + ", ".join(sorted(missing)))
 
-output = []
+# These direct and transitive callers receive the verifier results as explicit
+# parameters. Keep the generated order, arguments and Result branches intact.
+check_calls = (
+    "opt.wf.check_program", "opt.facts.check", "opt.opt_begin_checked",
+    "opt.opt_begin", "opt.opt_checkpoint", "opt.opt_verify_final",
+    "opt.opt_finish", "opt.optimize_program_with_stats",
+)
+check_call = re.compile(r"(?<![\w.])(?<!def )(" +
+                        "|".join(map(re.escape, check_calls)) + r")(?![\w.])")
+
 emitted = set()
 for filename in ("Types.lean", "Funs.lean"):
+    output = []
     source = (generated / filename).read_text()
     header, body = source.split("\nnamespace BeamcCore.Opt\n", 1)
     if not body.endswith("end BeamcCore.Opt\n"):
@@ -307,17 +326,32 @@ for filename in ("Types.lean", "Funs.lean"):
         if any(name.startswith("opt.opt_end_round_skipping") for name in names):
             # Aeneas emits this Rust local without escaping the Lean keyword.
             block = re.sub(r"\bgiven\b", "«given»", block)
+        if any(name.startswith("opt.opt_begin") for name in names):
+            # The generated witness argument shadows the Rust type namespace.
+            block = re.sub(r"(?<![\w.])witness\.([A-Z]\w+)",
+                           r"_root_.BeamcCore.Opt.witness.\1", block)
+        if filename == "Funs.lean":
+            block = check_call.sub(r"\1 checks", block)
         output.append(block.rstrip())
         emitted.update(names)
 
-imports = "public import BeamcCore.Opt.Types\npublic import BeamcCore.Opt.FunsExternal"
-if imports not in header:
-    raise SystemExit("Unexpected Aeneas Opt stage imports")
-header = header.replace(imports, "public import BeamcCore.Opt.StagesExternal")
-destination.write_text(
-    header.rstrip() + "\n\nnamespace BeamcCore.Opt\n\n"
-    + "\n\n".join(output) + "\n\nend BeamcCore.Opt\n"
-)
+    if filename == "Types.lean":
+        if "public import Aeneas\n" not in header:
+            raise SystemExit("Unexpected Aeneas Opt stage type imports")
+        header = header.replace("public import Aeneas\n", "public import BeamcCore.Opt.Funs\n")
+        dest = "StagesTypes.lean"
+        parameters = ""
+    else:
+        imports = "public import BeamcCore.Opt.Types\npublic import BeamcCore.Opt.FunsExternal"
+        if imports not in header:
+            raise SystemExit("Unexpected Aeneas Opt stage function imports")
+        header = header.replace(imports, "public import BeamcCore.Opt.StagesExternal")
+        dest = "Stages.lean"
+        parameters = "variable (checks : OptimizerChecks)\n\n"
+    (destination / dest).write_text(
+        header.rstrip() + "\n\nnamespace BeamcCore.Opt\n\n" + parameters
+        + "\n\n".join(output) + "\n\nend BeamcCore.Opt\n"
+    )
 PY
 }
 
@@ -333,17 +367,20 @@ mkdir -p "$WORK"
 STATUS=0
 for s in "${SLICES[@]}"; do
   if [ "$s" = opt-stages ]; then
-    stages="$HERE/BeamcCore/Opt/Stages.lean"
-    extract_opt_stages "$(dirname "$stages")" "$WORK/Stages.lean"
+    stages="$HERE/BeamcCore/Opt"
+    generated="$WORK/opt-stages"
+    mkdir -p "$generated"
+    extract_opt_stages "$stages" "$generated"
     if [ "$CHECK" -eq 1 ]; then
-      if diff -u "$stages" "$WORK/Stages.lean"; then
+      if diff -u "$stages/StagesTypes.lean" "$generated/StagesTypes.lean" &&
+        diff -u "$stages/Stages.lean" "$generated/Stages.lean"; then
         echo "extract.sh: opt-stages up to date"
       else
         STATUS=1
       fi
     else
-      cp "$WORK/Stages.lean" "$stages"
-      echo "extract.sh: opt-stages -> proofs/BeamcCore/Opt/Stages.lean"
+      cp "$generated/StagesTypes.lean" "$generated/Stages.lean" "$stages/"
+      echo "extract.sh: opt-stages -> proofs/BeamcCore/Opt"
     fi
     continue
   fi
@@ -409,7 +446,7 @@ for s in "${SLICES[@]}"; do
   done
   if [ "$s" = opt ]; then
     cp "$dst/StagesExternal.lean" "$out/BeamcCore/$dir/StagesExternal.lean"
-    extract_opt_stages "$out/BeamcCore/$dir" "$out/BeamcCore/$dir/Stages.lean"
+    extract_opt_stages "$out/BeamcCore/$dir" "$out/BeamcCore/$dir"
   fi
   t1=$(date +%s.%N)
   if [ "$CHECK" -eq 1 ]; then

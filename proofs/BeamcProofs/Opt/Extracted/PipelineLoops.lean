@@ -7,14 +7,14 @@ open Aeneas Aeneas.Std Result ControlFlow BeamcCore.Opt
 open BeamcProofs.Ssa (bind_eq_ok)
 open BeamcProofs.Spec FullMachine FullSsa
 
-private abbrev RunResult :=
+abbrev RunResult :=
   alloc.vec.Vec String × alloc.vec.Vec ssa.SsaFunction ×
     alloc.vec.Vec (U32 × U32 × U32 × ssa.FuncId) × alloc.vec.Vec ssa.LitNode ×
     alloc.vec.Vec ssa.FuncId × alloc.vec.Vec ssa.SsaRecordDef × opt.facts.Facts ×
     opt.OptStats × alloc.vec.Vec U32 × opt.util.BitSet × alloc.vec.Vec opt.inline.InlineKey ×
     alloc.vec.Vec opt.dualabi.Spec × opt.util.BitSet × Bool × Bool
 
-private def resultProgram : RunResult → ssa.SsaProgram
+def resultProgram : RunResult → ssa.SsaProgram
   | (atoms, functions, exports, literals, onLoad, records, _, _, _, _, _, _, _, _, _) =>
     ⟨atoms, functions, exports, literals, onLoad, records⟩
 
