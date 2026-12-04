@@ -1984,6 +1984,23 @@ mod tests {
     const TEST_READER_PID: u64 = TEST_OWNER_PID + 1;
 
     #[test]
+    fn structural_keys_spread_across_write_shards() {
+        for (shape, make_key) in crate::term::HASH_TEST_KEYS {
+            let mut source = rt_heap::HeapFrag::new();
+            let mut counts = [0; SHARDS_WRITE_CONCURRENT];
+            for i in 0..1_024 {
+                let key = make_key(&mut source, i);
+                let shard = shard_of(key_hash(key.0), counts.len());
+                counts[shard] += 1;
+            }
+            assert!(
+                counts.iter().all(|&n| (1..=40).contains(&n)),
+                "{shape} keys had an uneven shard distribution: {counts:?}"
+            );
+        }
+    }
+
+    #[test]
     fn direct_reads_copy_only_selected_fields_and_preserve_bag_order() -> Result<(), EtsError> {
         let caller = Eterm::from_pid(TEST_OWNER_PID).0;
         let opts = TableOpts {

@@ -1485,6 +1485,29 @@ mod tests {
     use crate::heap::HeapFrag;
 
     #[test]
+    fn structural_keys_fill_hamt_root_branches() {
+        for (shape, make_key) in term::HASH_TEST_KEYS {
+            let mut source = HeapFrag::new();
+            let pairs: Vec<_> = (0..1_024)
+                .map(|i| (make_key(&mut source, i), Eterm::small(i)))
+                .collect();
+            let map = from_pairs(&mut source, &pairs);
+            let (kind, bitmap) = meta(map);
+            assert_eq!(kind, KIND_ROOT);
+            assert!(
+                bitmap.count_ones() >= 30,
+                "{shape} keys occupied only {} root branches",
+                bitmap.count_ones()
+            );
+
+            let mut queries = HeapFrag::new();
+            for i in 0..1_024 {
+                assert_eq!(get(map, make_key(&mut queries, i)), Some(Eterm::small(i)));
+            }
+        }
+    }
+
+    #[test]
     fn ordered_small_maps_handle_signed_keys_and_gaps() {
         let mut heap = HeapFrag::new();
         let dense = core::array::from_fn::<_, 18, _>(|i| i as i64 - 9);

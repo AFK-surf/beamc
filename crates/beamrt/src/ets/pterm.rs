@@ -100,10 +100,7 @@ fn empty_snapshot() -> Snapshot {
 }
 
 fn key_hash(snapshot: &Snapshot, key: Eterm) -> u64 {
-    let hash = term::hash_term(key, snapshot.hasher().seed);
-    // The table picks buckets from the low bits; fold the high half in.
-    let wide = u128::from(hash) * 0x9E37_79B9_7F4A_7C15_u128;
-    (wide as u64) ^ ((wide >> 64) as u64)
+    term::hash_term(key, snapshot.hasher().seed)
 }
 
 const STRIPES: usize = 64;
