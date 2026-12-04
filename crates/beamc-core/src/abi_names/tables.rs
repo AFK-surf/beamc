@@ -102,6 +102,84 @@ table_record!(StackMapDescriptor, 8, {
     root_count: u16 = 6,
 });
 
+/// The tagged-term byte range precedes the binary-match-base byte range.
+pub const SCALED_STACK_MAP_BINARY_BASE: u8 = 192;
+pub const STACK_MAP_SLOT_SCALE: u16 = 8;
+pub const COMPACT_STACK_MAP_BLOCK_ROWS: usize = 128;
+pub const STACK_MAP_WIDE_ROOT: u32 = 1 << 31;
+
+// Follows PackedStackMapHeader in the compact format. After the stream are
+// compact descriptors, overflow descriptors, wide roots, and scaled roots.
+// TableHeader's root count describes the wide roots.
+table_record!(CompactStackMapHeader, 16, {
+    overflow_descriptors: u32 = 0,
+    scaled_roots: u32 = 4,
+    frame_scale: u32 = 8,
+    reserved: u32 = 12,
+});
+
+// The first 19 bits index the selected root array. The next bit selects
+// wide roots, then five bits count roots and seven bits store frame units.
+// All ones in the frame field selects an indexed full-size descriptor.
+table_record!(CompactStackMapDescriptor, 4, {
+    bits: u32 = 0,
+});
+
+impl CompactStackMapDescriptor {
+    const ROOT_BITS: u32 = 19;
+    const ROOT_MASK: u32 = (1 << Self::ROOT_BITS) - 1;
+    const WIDE: u32 = 1 << Self::ROOT_BITS;
+    const COUNT_SHIFT: u32 = Self::ROOT_BITS + 1;
+    const COUNT_MASK: u32 = 31;
+    const FRAME_SHIFT: u32 = Self::COUNT_SHIFT + 5;
+    const FRAME_ESCAPE: u32 = u32::MAX >> Self::FRAME_SHIFT;
+    const ESCAPE_BITS: u32 = Self::FRAME_ESCAPE << Self::FRAME_SHIFT;
+
+    pub fn encode(desc: &StackMapDescriptor, frame_scale: u16) -> Option<Self> {
+        let frame = u32::from(desc.frame_size.checked_div(frame_scale)?);
+        let count = u32::from(desc.root_count);
+        let first = desc.first_root & !STACK_MAP_WIDE_ROOT;
+        if !desc.frame_size.is_multiple_of(frame_scale)
+            || frame >= Self::FRAME_ESCAPE
+            || count > Self::COUNT_MASK
+            || first > Self::ROOT_MASK
+        {
+            return None;
+        }
+        let wide = (desc.first_root >> 31) << Self::ROOT_BITS;
+        Some(Self {
+            bits: first | wide | (count << Self::COUNT_SHIFT) | (frame << Self::FRAME_SHIFT),
+        })
+    }
+
+    pub fn escape(index: u32) -> Option<Self> {
+        if index >= 1 << Self::FRAME_SHIFT {
+            return None;
+        }
+        Some(Self {
+            bits: Self::ESCAPE_BITS | index,
+        })
+    }
+
+    pub fn overflow_index(&self) -> Option<usize> {
+        if self.bits >= Self::ESCAPE_BITS {
+            Some((self.bits & !Self::ESCAPE_BITS) as usize)
+        } else {
+            None
+        }
+    }
+
+    /// Read an ordinary descriptor after checking for an overflow index.
+    pub fn decode(&self, frame_scale: u16) -> StackMapDescriptor {
+        let wide = (self.bits & Self::WIDE) << (31 - Self::ROOT_BITS);
+        StackMapDescriptor {
+            first_root: (self.bits & Self::ROOT_MASK) | wide,
+            frame_size: (self.bits >> Self::FRAME_SHIFT) as u16 * frame_scale,
+            root_count: ((self.bits >> Self::COUNT_SHIFT) & Self::COUNT_MASK) as u16,
+        }
+    }
+}
+
 table_record!(PclnTableEntry, 24, {
     pc_offset: u32 = 0,
     mod_atom: u32 = 4,
@@ -130,6 +208,9 @@ pub const PROGRAM_DESC_MAGIC_DELTA_PCLN: u64 = u64::from_le_bytes(*b"beamc\0\0\x
 
 /// Startup metadata supporting compact exports and byte-column literals.
 pub const PROGRAM_DESC_MAGIC_COMPACT_METADATA: u64 = u64::from_le_bytes(*b"beamc\0\0\x07");
+
+/// Compact metadata and directly decoded stack-map descriptors and roots.
+pub const PROGRAM_DESC_MAGIC_COMPACT_STACK_MAPS: u64 = u64::from_le_bytes(*b"beamc\0\0\x08");
 
 /// In a paged descriptor this flag accompanies `COMPACT_PCLN`.
 pub const PAGED_PCLN: u32 = 1 << 30;

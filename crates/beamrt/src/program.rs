@@ -24,9 +24,9 @@ use beamc_core::abi_names::tables::{
     CODE_EXPORT_REFLECTION, CODE_OFFSET_TABLE, COMPACT_PCLN, COMPACT_STACK_MAPS,
     ON_LOAD_DIGEST_LEN, ON_LOAD_MODULE_TABLE, ON_LOAD_OTP_BOOT_TABLE, PACKED_ATOMS, PACKED_PCLN,
     PACKED_STACK_MAPS, PAGED_PCLN, PROGRAM_DESC_MAGIC_COMPACT_METADATA,
-    PROGRAM_DESC_MAGIC_DELTA_PCLN, PROGRAM_DESC_MAGIC_PACKED_STACK_MAPS,
-    PROGRAM_DESC_MAGIC_PACKED_STARTUP, PROGRAM_DESC_MAGIC_PAGED_PCLN, RECORD_DEFAULT_RELRO,
-    RECORD_DEFAULT_RODATA,
+    PROGRAM_DESC_MAGIC_COMPACT_STACK_MAPS, PROGRAM_DESC_MAGIC_DELTA_PCLN,
+    PROGRAM_DESC_MAGIC_PACKED_STACK_MAPS, PROGRAM_DESC_MAGIC_PACKED_STARTUP,
+    PROGRAM_DESC_MAGIC_PAGED_PCLN, RECORD_DEFAULT_RELRO, RECORD_DEFAULT_RODATA,
 };
 use core::mem::{offset_of, size_of};
 use std::borrow::Cow;
@@ -250,7 +250,8 @@ unsafe fn compact_export_rows(addr: usize, table: &TableHeader) -> Option<CodeEx
 pub unsafe fn register(d: &ProgramDesc) -> Result<Program, RegisterError> {
     use beamc_core::abi_names::PROGRAM_DESC_MAGIC_PAGED_STACK_MAPS;
     let delta_pcln = d.magic == PROGRAM_DESC_MAGIC_DELTA_PCLN;
-    let compact_metadata = d.magic == PROGRAM_DESC_MAGIC_COMPACT_METADATA;
+    let compact_stack_maps = d.magic == PROGRAM_DESC_MAGIC_COMPACT_STACK_MAPS;
+    let compact_metadata = d.magic == PROGRAM_DESC_MAGIC_COMPACT_METADATA || compact_stack_maps;
     let packed_startup = compact_metadata
         || delta_pcln
         || matches!(
@@ -267,6 +268,7 @@ pub unsafe fn register(d: &ProgramDesc) -> Result<Program, RegisterError> {
             | PROGRAM_DESC_MAGIC_PACKED_STACK_MAPS
             | PROGRAM_DESC_MAGIC_DELTA_PCLN
             | PROGRAM_DESC_MAGIC_COMPACT_METADATA
+            | PROGRAM_DESC_MAGIC_COMPACT_STACK_MAPS
     ) {
         return Err(RegisterError("bad beamc_program_desc magic".into()));
     }
@@ -282,10 +284,14 @@ pub unsafe fn register(d: &ProgramDesc) -> Result<Program, RegisterError> {
         || ((delta_pcln || compact_metadata)
             && (*stackmap_header).extra & (COMPACT_STACK_MAPS | PACKED_STACK_MAPS)
                 == PACKED_STACK_MAPS);
-    let stack_maps = crate::stackmap::StaticStackMaps::from_raw(stackmap_header, packed_stack_maps)
-        .ok_or_else(|| {
-            RegisterError("stack map table does not match the program descriptor version".into())
-        })?;
+    let stack_maps = crate::stackmap::StaticStackMaps::from_raw(
+        stackmap_header,
+        packed_stack_maps,
+        compact_stack_maps,
+    )
+    .ok_or_else(|| {
+        RegisterError("stack map table does not match the program descriptor version".into())
+    })?;
     // 1. Atoms: program ids are global ids.
     if packed_startup && rd32(d.atom_table + offset_of!(TableHeader, extra)) == PACKED_ATOMS {
         packed_atoms::register(d)?;

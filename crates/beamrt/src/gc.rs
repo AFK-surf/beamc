@@ -34,7 +34,10 @@ use crate::process::{
 };
 use crate::term::{header_arity, header_subtag, Eterm};
 use beamc_core::abi::{self, GcLocKind, GcRootKind, PclnEntry, StackMapEntry, StackMapRoot};
-use beamc_core::abi_names::tables::{PclnFunction, PclnParent, PclnTableEntry, StackMapTableRoot, PCLN_INLINE_LIMIT};
+use beamc_core::abi_names::tables::{
+    PclnFunction, PclnParent, PclnTableEntry, StackMapTableRoot, PCLN_INLINE_LIMIT,
+    SCALED_STACK_MAP_BINARY_BASE, STACK_MAP_SLOT_SCALE,
+};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 
@@ -90,6 +93,7 @@ struct RegisteredCodeModule {
 enum FrameRoots<'a> {
     Owned(core::slice::Iter<'a, StackMapRoot>),
     Static(core::slice::Iter<'a, StackMapTableRoot>),
+    Scaled(core::slice::Iter<'a, u8>),
 }
 
 impl Iterator for FrameRoots<'_> {
@@ -112,6 +116,21 @@ impl Iterator for FrameRoots<'_> {
                 },
                 reg_or_slot: raw.reg_or_slot,
             }),
+            Self::Scaled(roots) => roots.next().map(|&raw| {
+                let (kind, units) = if raw < SCALED_STACK_MAP_BINARY_BASE {
+                    (GcRootKind::TaggedTerm, raw)
+                } else {
+                    (
+                        GcRootKind::BinaryMatchBase,
+                        raw - SCALED_STACK_MAP_BINARY_BASE,
+                    )
+                };
+                StackMapRoot {
+                    loc_kind: GcLocKind::StackSlot,
+                    root_kind: kind,
+                    reg_or_slot: i16::from(units) * STACK_MAP_SLOT_SCALE as i16,
+                }
+            }),
         }
     }
 }
@@ -132,7 +151,10 @@ impl<'a> StackMapFrame<'a> {
     fn roots(&self) -> FrameRoots<'a> {
         match self {
             Self::Owned(entry) => FrameRoots::Owned(entry.roots.iter()),
-            Self::Static(entry) => FrameRoots::Static(entry.roots.iter()),
+            Self::Static(entry) => match entry.roots {
+                crate::stackmap::StaticRoots::Wide(roots) => FrameRoots::Static(roots.iter()),
+                crate::stackmap::StaticRoots::Scaled(roots) => FrameRoots::Scaled(roots.iter()),
+            },
         }
     }
 }
@@ -259,6 +281,26 @@ mod code_table_tests {
             .expect("code published");
         assert_eq!(frame(8), None);
         assert_eq!(frame(16), Some(32));
+    }
+
+    #[test]
+    fn scaled_stack_roots_preserve_order_and_binary_match_bases() {
+        let raw = [SCALED_STACK_MAP_BINARY_BASE + 3, 0, 191, 255, 5];
+        let roots: Vec<_> = FrameRoots::Scaled(raw.iter())
+            .map(|root| (root.loc_kind, root.root_kind, root.reg_or_slot))
+            .collect();
+        use GcLocKind::StackSlot;
+        use GcRootKind::{BinaryMatchBase, TaggedTerm};
+        assert_eq!(
+            roots,
+            [
+                (StackSlot, BinaryMatchBase, 24),
+                (StackSlot, TaggedTerm, 0),
+                (StackSlot, TaggedTerm, 1528),
+                (StackSlot, BinaryMatchBase, 504),
+                (StackSlot, TaggedTerm, 40),
+            ]
+        );
     }
 
     #[test]
