@@ -11,8 +11,8 @@
 use crate::obj_elf::{pad_native_text, TEXT_ALIGN, TEXT_ALIGN_LOG2};
 use crate::obj_literals::LiteralStream;
 use crate::obj_pcln::PackedPcln;
-use crate::obj_stackmap::{SharedStackRoots, metadata_descriptor};
-use crate::obj_startup::write_metadata_version;
+use crate::obj_stackmap::{metadata_descriptor, SharedStackRoots};
+use crate::obj_startup::{has_compact_exports, write_metadata_version};
 use beamc_core::encode::{CompiledProgram, RelocKind, SymSection};
 use beamc_core::Target;
 
@@ -74,7 +74,7 @@ pub fn write_macho(p: &CompiledProgram) -> Result<Vec<u8>, String> {
     }
     let metadata = metadata_descriptor(p);
     let level = crate::standalone_metadata_compression(metadata.is_some());
-    let literal_stream = LiteralStream::compress(p, level);
+    let literal_stream = LiteralStream::compress(p, level, metadata.is_some());
     let stream = literal_stream.as_ref();
     let packed_pcln = PackedPcln::compress(p, level, metadata.is_some());
     let pcln = packed_pcln.as_ref();
@@ -364,7 +364,15 @@ pub fn write_macho(p: &CompiledProgram) -> Result<Vec<u8>, String> {
     LiteralStream::write_rodata(stream, pcln, stack, &p.rodata, &mut out);
     out.resize(fileoff + data_addr, 0);
     LiteralStream::write_relro(stream, &relro, &mut out);
-    write_metadata_version(metadata, pcln, stack, &mut out[fileoff + data_addr..]);
+    let compact_metadata = metadata.is_some()
+        && (has_compact_exports(p) || stream.is_some_and(LiteralStream::uses_literal_columns));
+    write_metadata_version(
+        metadata,
+        pcln,
+        stack,
+        compact_metadata,
+        &mut out[fileoff + data_addr..],
+    );
     out.resize(reloc_text_off, 0);
     out.extend_from_slice(&text_relocs);
     out.extend_from_slice(&data_relocs);

@@ -6,8 +6,9 @@ use std::mem::{offset_of, size_of};
 
 use beamc_core::abi::{SYM_EXPORT_TABLE, SYM_LITERALS, SYM_RECORD_TABLE};
 use beamc_core::abi_names::tables::{
-    PackedLiteralAreaHeader, TableHeader, CODE_EXPORT_LOCAL_FUNS, CODE_EXPORT_PACKED_REFLECTION, CODE_EXPORT_REFLECTION,
-    PACKED_LITERAL_DEFLATE_TABLE, PACKED_LITERAL_OFFSET_TABLE,
+    PackedLiteralAreaHeader, TableHeader, CODE_EXPORT_FLAGS, CODE_EXPORT_REFLECTION,
+    PACKED_LITERAL_COLUMN_DEFLATE_TABLE, PACKED_LITERAL_COLUMN_WORDS, PACKED_LITERAL_DEFLATE_TABLE,
+    PACKED_LITERAL_OFFSET_TABLE,
 };
 use beamc_core::encode::{CompiledProgram, DefinedSymbol, RelocKind, SymSection};
 use flate2::{write::ZlibEncoder, Compression};
@@ -23,11 +24,16 @@ pub(crate) struct LiteralStream {
     encoded_len_at: usize,
     reflection: Option<(usize, u32)>,
     compressed: Vec<u8>,
+    format: u32,
     saved: usize,
 }
 
 impl LiteralStream {
-    pub(crate) fn compress(p: &CompiledProgram, level: Compression) -> Option<Self> {
+    pub(crate) fn compress(
+        p: &CompiledProgram,
+        level: Compression,
+        standalone: bool,
+    ) -> Option<Self> {
         if p.literal_bss_size == 0 {
             return None;
         }
@@ -65,9 +71,23 @@ impl LiteralStream {
         {
             return None;
         }
+        let raw = p.rodata.get(start..end)?;
         let mut encoder = ZlibEncoder::new(Vec::new(), level);
-        encoder.write_all(p.rodata.get(start..end)?).ok()?;
-        let compressed = encoder.finish().ok()?;
+        encoder.write_all(raw).ok()?;
+        let mut compressed = encoder.finish().ok()?;
+        let mut format = PACKED_LITERAL_DEFLATE_TABLE;
+        let storage_len = u32_at(
+            &p.relro,
+            header + offset_of!(PackedLiteralAreaHeader, storage_len),
+        )?;
+        if standalone && raw.len() >= PACKED_LITERAL_COLUMN_WORDS && storage_len.is_multiple_of(8) {
+            if let Some(columns) = compress_literal_columns(raw, storage_len as usize / 8, level) {
+                if columns.len().next_multiple_of(8) < compressed.len().next_multiple_of(8) {
+                    compressed = columns;
+                    format = PACKED_LITERAL_COLUMN_DEFLATE_TABLE;
+                }
+            }
+        }
         let saved = (record - start).checked_sub(compressed.len().next_multiple_of(8))?;
         if saved < MIN_SAVING {
             return None;
@@ -81,7 +101,7 @@ impl LiteralStream {
             let marker = export + offset_of!(TableHeader, extra);
             let extra = u32_at(&p.rodata, marker)?;
             if extra & CODE_EXPORT_REFLECTION != 0 {
-                let flags = CODE_EXPORT_REFLECTION | CODE_EXPORT_LOCAL_FUNS | CODE_EXPORT_PACKED_REFLECTION;
+                let flags = CODE_EXPORT_FLAGS;
                 let displacement = (extra & !flags) as usize;
                 let target = export.checked_add(displacement)?;
                 if marker + size_of::<u32>() > start
@@ -99,8 +119,13 @@ impl LiteralStream {
             encoded_len_at,
             reflection,
             compressed,
+            format,
             saved,
         })
+    }
+
+    pub(crate) fn uses_literal_columns(&self) -> bool {
+        self.format == PACKED_LITERAL_COLUMN_DEFLATE_TABLE
     }
 
     pub(crate) fn rodata_len(
@@ -162,11 +187,7 @@ impl LiteralStream {
             let new_record = section_start + record - s.saved - stack_saved;
             out.resize(new_record, 0);
             out.extend_from_slice(&rodata[s.record..]);
-            put_u32(
-                out,
-                new_record + offset_of!(TableHeader, extra),
-                PACKED_LITERAL_DEFLATE_TABLE,
-            );
+            put_u32(out, new_record + offset_of!(TableHeader, extra), s.format);
             if let Some((marker, value)) = s.reflection {
                 let marker = pcln.map_or(marker, |p| p.shift(marker));
                 put_u32(out, section_start + marker - stack_saved, value);
@@ -184,6 +205,59 @@ impl LiteralStream {
             put_u32(out, start + s.encoded_len_at, s.compressed.len() as u32);
         }
     }
+}
+
+fn compress_literal_columns(
+    mut raw: &[u8],
+    word_count: usize,
+    level: Compression,
+) -> Option<Vec<u8>> {
+    let mut encoder = ZlibEncoder::new(Vec::new(), level);
+    let mut immediate = Vec::new();
+    let mut pointers = Vec::new();
+    let mut low = Vec::new();
+    let mut columns = Vec::new();
+    let mut remaining = word_count;
+    while remaining != 0 {
+        let block = remaining.min(PACKED_LITERAL_COLUMN_WORDS);
+        immediate.clear();
+        pointers.clear();
+        low.clear();
+        columns.clear();
+        for group in (0..block).step_by(64) {
+            let (head, rest) = raw.split_first_chunk::<8>()?;
+            raw = rest;
+            columns.extend_from_slice(head);
+            let mut bitmap = u64::from_le_bytes(*head);
+            for _ in 0..(block - group).min(64) {
+                let (width, words) = if bitmap & 1 == 0 {
+                    (8, &mut immediate)
+                } else {
+                    (4, &mut pointers)
+                };
+                let (word, rest) = raw.split_at_checked(width)?;
+                raw = rest;
+                words.extend_from_slice(word);
+                low.push(word[0]);
+                bitmap >>= 1;
+            }
+            if bitmap != 0 {
+                return None;
+            }
+        }
+        for (width, words) in [(8, &immediate), (4, &pointers)] {
+            for lane in 1..width {
+                columns.extend(words.iter().skip(lane).step_by(width).copied());
+            }
+        }
+        columns.extend_from_slice(&low);
+        encoder.write_all(&columns).ok()?;
+        remaining -= block;
+    }
+    if !raw.is_empty() {
+        return None;
+    }
+    encoder.finish().ok()
 }
 
 fn u32_at(bytes: &[u8], at: usize) -> Option<u32> {
@@ -257,7 +331,8 @@ mod tests {
     fn compresses_stream_and_rewrites_layout_without_moving_leaves() {
         let encoded = vec![0x35; 8193];
         let p = program(&encoded);
-        let stream = LiteralStream::compress(&p, Compression::fast()).expect("compressible stream");
+        let stream =
+            LiteralStream::compress(&p, Compression::fast(), false).expect("compressible stream");
         let mut rodata = Vec::new();
         LiteralStream::write_rodata(Some(&stream), None, None, &p.rodata, &mut rodata);
         assert_eq!(rodata.len(), LiteralStream::rodata_len(Some(&stream), None, None, &p));
@@ -295,7 +370,7 @@ mod tests {
             .collect();
         for raw in [&[0; 64][..], &opaque] {
             let p = program(raw);
-            assert!(LiteralStream::compress(&p, Compression::fast()).is_none());
+            assert!(LiteralStream::compress(&p, Compression::fast(), false).is_none());
             let object = crate::obj_elf::write_elf(&p).unwrap();
             assert_eq!(
                 crate::obj_elf::read_section(&object, ".rodata"),
@@ -308,7 +383,7 @@ mod tests {
     fn preserves_export_relative_reflection_and_local_fun_flag() {
         let mut p = program(&[0; 4096]);
         let original_reflection = p.rodata.len() as u32;
-        let flags = CODE_EXPORT_REFLECTION | CODE_EXPORT_LOCAL_FUNS;
+        let flags = CODE_EXPORT_REFLECTION | beamc_core::abi_names::tables::CODE_EXPORT_LOCAL_FUNS;
         put_u32(
             &mut p.rodata,
             offset_of!(TableHeader, extra),

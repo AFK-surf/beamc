@@ -2,7 +2,8 @@ use super::{ProgramDesc, RegisterError};
 use crate::heap;
 use beamc_core::abi;
 use beamc_core::abi_names::tables::{
-    LiteralAreaHeader, PackedLiteralAreaHeader, LITERAL_OFFSET_TABLE, PACKED_LITERAL_DEFLATE_TABLE,
+    LiteralAreaHeader, PackedLiteralAreaHeader, LITERAL_OFFSET_TABLE,
+    PACKED_LITERAL_COLUMN_DEFLATE_TABLE, PACKED_LITERAL_COLUMN_WORDS, PACKED_LITERAL_DEFLATE_TABLE,
     PACKED_LITERAL_OFFSET_TABLE, PACKED_LITERAL_READONLY,
 };
 use core::mem::size_of;
@@ -18,16 +19,22 @@ pub(super) struct LiteralBases {
 // first registration may already be in use, so only the first call may write.
 static MATERIALIZED: Mutex<Vec<u64>> = Mutex::new(Vec::new());
 
-pub(super) unsafe fn register(d: &ProgramDesc, format: u32) -> Result<LiteralBases, RegisterError> {
+pub(super) unsafe fn register(
+    d: &ProgramDesc,
+    format: u32,
+    compact_metadata: bool,
+) -> Result<LiteralBases, RegisterError> {
     let (readonly, storage) = match format {
-        PACKED_LITERAL_OFFSET_TABLE | PACKED_LITERAL_DEFLATE_TABLE => {
+        PACKED_LITERAL_COLUMN_DEFLATE_TABLE if !compact_metadata => {
+            return Err(RegisterError(
+                "column literals require a compact metadata descriptor".into(),
+            ));
+        }
+        PACKED_LITERAL_OFFSET_TABLE
+        | PACKED_LITERAL_DEFLATE_TABLE
+        | PACKED_LITERAL_COLUMN_DEFLATE_TABLE => {
             let area = &*(d.literals as *const PackedLiteralAreaHeader);
-            materialize(
-                area,
-                format == PACKED_LITERAL_DEFLATE_TABLE,
-                &MATERIALIZED,
-                discard_packed_pages,
-            )?;
+            materialize(area, format, &MATERIALIZED, discard_packed_pages)?;
             heap::register_literal_area(area.ro_base as usize, area.ro_len as usize);
             heap::register_literal_area(area.storage_base as usize, area.storage_len as usize);
             (area.ro_base, area.storage_base)
@@ -63,7 +70,7 @@ pub(super) unsafe fn register(d: &ProgramDesc, format: u32) -> Result<LiteralBas
 
 unsafe fn materialize(
     area: &PackedLiteralAreaHeader,
-    compressed: bool,
+    format: u32,
     materialized: &Mutex<Vec<u64>>,
     discard: impl FnOnce(&[u8]),
 ) -> Result<(), RegisterError> {
@@ -93,10 +100,19 @@ unsafe fn materialize(
         area.storage_base as *mut u64,
         area.storage_len as usize / 8,
     );
-    let restored = if compressed {
-        restore_deflate(encoded, words, area.ro_base, area.ro_len, area.storage_base)
-    } else {
-        restore(encoded, words, area.ro_base, area.ro_len, area.storage_base)
+    let restored = match format {
+        PACKED_LITERAL_OFFSET_TABLE => {
+            restore(encoded, words, area.ro_base, area.ro_len, area.storage_base)
+        }
+        PACKED_LITERAL_DEFLATE_TABLE | PACKED_LITERAL_COLUMN_DEFLATE_TABLE => restore_deflate(
+            encoded,
+            words,
+            area.ro_base,
+            area.ro_len,
+            area.storage_base,
+            format == PACKED_LITERAL_COLUMN_DEFLATE_TABLE,
+        ),
+        _ => None,
     };
     if restored.is_none() {
         return Err(invalid());
@@ -285,6 +301,7 @@ fn restore_deflate(
     readonly: u64,
     ro_len: u32,
     storage: u64,
+    columns: bool,
 ) -> Option<()> {
     let input = Inflated {
         compressed: encoded,
@@ -294,7 +311,77 @@ fn restore_deflate(
         end: 0,
         finished: false,
     };
-    restore(input, words, readonly, ro_len, storage)
+    if columns {
+        restore_columns(input, words, readonly, ro_len, storage)
+    } else {
+        restore(input, words, readonly, ro_len, storage)
+    }
+}
+
+fn restore_pointer(
+    pointer: u32,
+    readonly: u64,
+    ro_len: u32,
+    storage: u64,
+    written: u32,
+) -> Option<u64> {
+    let offset = pointer & !PACKED_LITERAL_READONLY;
+    let tag = u64::from(offset) & abi::TAG_PRIMARY_MASK;
+    if tag != abi::TAG_PRIMARY_LIST && tag != abi::TAG_PRIMARY_BOXED {
+        return None;
+    }
+    let (base, limit) = if pointer & PACKED_LITERAL_READONLY != 0 {
+        (readonly, ro_len)
+    } else {
+        (storage, written)
+    };
+    if offset >= limit {
+        return None;
+    }
+    base.checked_add(u64::from(offset))
+}
+
+fn restore_columns(
+    mut encoded: impl PackedInput,
+    words: &mut [u64],
+    readonly: u64,
+    ro_len: u32,
+    storage: u64,
+) -> Option<()> {
+    let mut written = 0;
+    for block in words.chunks_mut(PACKED_LITERAL_COLUMN_WORDS) {
+        // Until the low bytes arrive, bit zero is a temporary pointer marker.
+        // The literal storage is private during restoration.
+        for group in block.chunks_mut(64) {
+            let mut bitmap = u64::from_le_bytes(encoded.take()?);
+            for word in group {
+                *word = bitmap & 1;
+                bitmap >>= 1;
+            }
+            if bitmap != 0 {
+                return None;
+            }
+        }
+        for (marker, width) in [(0, 8), (1, 4)] {
+            for lane in 1..width {
+                let shift = lane * 8;
+                for word in block.iter_mut().filter(|word| **word & 1 == marker) {
+                    *word |= u64::from(encoded.take::<1>()?[0]) << shift;
+                }
+            }
+        }
+        for word in block {
+            let is_pointer = *word & 1 != 0;
+            let raw = (*word & !0xff) | u64::from(encoded.take::<1>()?[0]);
+            *word = if is_pointer {
+                restore_pointer(raw as u32, readonly, ro_len, storage, written)?
+            } else {
+                raw
+            };
+            written += 8;
+        }
+    }
+    encoded.finish()
 }
 
 fn restore(
@@ -312,20 +399,7 @@ fn restore(
                 u64::from_le_bytes(encoded.take()?)
             } else {
                 let pointer = u32::from_le_bytes(encoded.take()?);
-                let offset = pointer & !PACKED_LITERAL_READONLY;
-                let tag = u64::from(offset) & abi::TAG_PRIMARY_MASK;
-                if tag != abi::TAG_PRIMARY_LIST && tag != abi::TAG_PRIMARY_BOXED {
-                    return None;
-                }
-                let (base, limit) = if pointer & PACKED_LITERAL_READONLY != 0 {
-                    (readonly, ro_len)
-                } else {
-                    (storage, written)
-                };
-                if offset >= limit {
-                    return None;
-                }
-                base.checked_add(u64::from(offset))?
+                restore_pointer(pointer, readonly, ro_len, storage, written)?
             };
             bitmap >>= 1;
             written += 8;
@@ -375,6 +449,58 @@ mod tests {
     }
 
     #[test]
+    fn literal_columns_restore_pointer_tags_across_blocks() {
+        let immediate: u64 = 0xfedcba9876543203;
+        let mut raw = Vec::new();
+        for _ in 0..PACKED_LITERAL_COLUMN_WORDS / 64 {
+            raw.extend_from_slice(&0u64.to_le_bytes());
+        }
+        for byte in &immediate.to_le_bytes()[1..] {
+            raw.extend(std::iter::repeat_n(*byte, PACKED_LITERAL_COLUMN_WORDS));
+        }
+        raw.extend(std::iter::repeat_n(
+            immediate as u8,
+            PACKED_LITERAL_COLUMN_WORDS,
+        ));
+
+        // A short final block with one immediate, one read-only pointer and
+        // one pointer back into the preceding block.
+        let prior = 8 + abi::TAG_PRIMARY_LIST as u32;
+        let leaf = abi::TAG_PRIMARY_BOXED as u32 | PACKED_LITERAL_READONLY;
+        raw.extend_from_slice(&6u64.to_le_bytes());
+        raw.extend_from_slice(&immediate.to_le_bytes()[1..]);
+        for lane in 1..4 {
+            raw.push(leaf.to_le_bytes()[lane]);
+            raw.push(prior.to_le_bytes()[lane]);
+        }
+        raw.extend_from_slice(&[immediate as u8, leaf as u8, prior as u8]);
+
+        let mut words = vec![0; PACKED_LITERAL_COLUMN_WORDS + 3];
+        let encoded = zlib(&raw);
+        assert_eq!(
+            restore_deflate(&encoded, &mut words, 0x1000, 8, 0x2000, true),
+            Some(())
+        );
+        assert!(words[..PACKED_LITERAL_COLUMN_WORDS]
+            .iter()
+            .all(|&x| x == immediate));
+        assert_eq!(
+            &words[PACKED_LITERAL_COLUMN_WORDS..],
+            &[immediate, 0x1002, 0x2009]
+        );
+
+        assert_eq!(
+            restore_columns(&raw[..raw.len() - 1], &mut words, 0x1000, 8, 0x2000),
+            None
+        );
+        *raw.last_mut().unwrap() = 0;
+        assert_eq!(
+            restore_columns(raw.as_slice(), &mut words, 0x1000, 8, 0x2000),
+            None
+        );
+    }
+
+    #[test]
     fn failed_restore_retains_input_for_retry() {
         let encoded = [0, 42];
         let mut storage = [0];
@@ -382,7 +508,7 @@ mod tests {
         let materialized = Mutex::new(Vec::new());
         area.encoded_len -= 1;
         let result = unsafe {
-            materialize(&area, false, &materialized, |_| {
+            materialize(&area, PACKED_LITERAL_OFFSET_TABLE, &materialized, |_| {
                 panic!("discard after error")
             })
         };
@@ -390,7 +516,7 @@ mod tests {
         assert!(materialized.lock().unwrap().is_empty());
 
         area.encoded_len += 1;
-        unsafe { materialize(&area, false, &materialized, |_| {}) }.unwrap();
+        unsafe { materialize(&area, PACKED_LITERAL_OFFSET_TABLE, &materialized, |_| {}) }.unwrap();
         assert_eq!(storage, [42]);
     }
 
@@ -422,7 +548,7 @@ mod tests {
             let mut area = packed_area(&encoded, &mut storage);
             area.encoded_len = bytes.len() as u32;
             let result = unsafe {
-                materialize(&area, true, &materialized, |_| {
+                materialize(&area, PACKED_LITERAL_DEFLATE_TABLE, &materialized, |_| {
                     panic!("discard after error")
                 })
             };
@@ -434,9 +560,12 @@ mod tests {
         let mut area = packed_area(&encoded, &mut storage);
         area.encoded_len = valid.len() as u32;
         unsafe {
-            materialize(&area, true, &materialized, |removed| {
-                assert_eq!(removed, valid)
-            })
+            materialize(
+                &area,
+                PACKED_LITERAL_DEFLATE_TABLE,
+                &materialized,
+                |removed| assert_eq!(removed, valid),
+            )
         }
         .unwrap();
         assert_eq!(storage, [42]);
@@ -463,10 +592,15 @@ mod tests {
                 scope.spawn(|| {
                     start.wait();
                     unsafe {
-                        materialize(&area, true, &materialized, |bytes| {
-                            assert_eq!(bytes, stream);
-                            discards.fetch_add(1, Ordering::Relaxed);
-                        })
+                        materialize(
+                            &area,
+                            PACKED_LITERAL_DEFLATE_TABLE,
+                            &materialized,
+                            |bytes| {
+                                assert_eq!(bytes, stream);
+                                discards.fetch_add(1, Ordering::Relaxed);
+                            },
+                        )
                     }
                     .unwrap();
                 });
@@ -477,7 +611,12 @@ mod tests {
 
         // A second registration must not try to decode this empty stream.
         area.encoded_len = 0;
-        unsafe { materialize(&area, true, &materialized, |_| panic!("repeated discard")) }.unwrap();
+        unsafe {
+            materialize(&area, PACKED_LITERAL_DEFLATE_TABLE, &materialized, |_| {
+                panic!("repeated discard")
+            })
+        }
+        .unwrap();
     }
 
     #[cfg(target_os = "linux")]
@@ -571,7 +710,7 @@ mod tests {
         let mut words = vec![0; expected.len()];
         let stream = zlib(&packed);
         assert_eq!(
-            restore_deflate(&stream, &mut words, 0x1000, 8, 0x2000),
+            restore_deflate(&stream, &mut words, 0x1000, 8, 0x2000, false),
             Some(())
         );
         assert_eq!(words, expected);

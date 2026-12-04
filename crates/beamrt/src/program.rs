@@ -12,19 +12,21 @@
 //! * `beamc_on_load_table`: x-entries of `-on_load` functions (run before the entry).
 //! * `beamc_prim_table`: `beamrt_prim` descriptors. `beamc_literals`: the literal area.
 
-use crate::exports::CodeExports;
+use crate::exports::{CodeExportRows, CodeExports};
 use crate::term::{Eterm, FunEntry};
 use crate::{atom, gc, record};
 use beamc_core::abi;
 use beamc_core::abi_names::tables::{
-    AtomTableEntry, CodeExportEntry, ExportTableEntry, LocalFunEntry,
-    ModuleReflectionEntry, OnLoadEntry, PclnTableEntry, RecordTableEntry, RecordTableField,
-    TableHeader, CODE_EXPORT_LOCAL_FUNS, CODE_EXPORT_PACKED_REFLECTION, CODE_EXPORT_REFLECTION,
-    CODE_OFFSET_TABLE, COMPACT_PCLN,
-    ON_LOAD_DIGEST_LEN, ON_LOAD_MODULE_TABLE, ON_LOAD_OTP_BOOT_TABLE, PACKED_PCLN, PAGED_PCLN,
-    COMPACT_STACK_MAPS, PACKED_ATOMS, PACKED_STACK_MAPS, PROGRAM_DESC_MAGIC_DELTA_PCLN,
-    PROGRAM_DESC_MAGIC_PACKED_STACK_MAPS, PROGRAM_DESC_MAGIC_PACKED_STARTUP,
-    PROGRAM_DESC_MAGIC_PAGED_PCLN, RECORD_DEFAULT_RELRO, RECORD_DEFAULT_RODATA,
+    AtomTableEntry, CodeExportEntry, CompactExportEntry, CompactExportHeader, CompactExportModule,
+    ExportTableEntry, LocalFunEntry, ModuleReflectionEntry, OnLoadEntry, PclnTableEntry,
+    RecordTableEntry, RecordTableField, TableHeader, CODE_EXPORT_COMPACT_ENTRIES,
+    CODE_EXPORT_FLAGS, CODE_EXPORT_LOCAL_FUNS, CODE_EXPORT_PACKED_REFLECTION,
+    CODE_EXPORT_REFLECTION, CODE_OFFSET_TABLE, COMPACT_PCLN, COMPACT_STACK_MAPS,
+    ON_LOAD_DIGEST_LEN, ON_LOAD_MODULE_TABLE, ON_LOAD_OTP_BOOT_TABLE, PACKED_ATOMS, PACKED_PCLN,
+    PACKED_STACK_MAPS, PAGED_PCLN, PROGRAM_DESC_MAGIC_COMPACT_METADATA,
+    PROGRAM_DESC_MAGIC_DELTA_PCLN, PROGRAM_DESC_MAGIC_PACKED_STACK_MAPS,
+    PROGRAM_DESC_MAGIC_PACKED_STARTUP, PROGRAM_DESC_MAGIC_PAGED_PCLN, RECORD_DEFAULT_RELRO,
+    RECORD_DEFAULT_RODATA,
 };
 use core::mem::{offset_of, size_of};
 use std::borrow::Cow;
@@ -202,6 +204,42 @@ pub unsafe fn read_atoms(t: usize) -> Vec<String> {
         .collect()
 }
 
+/// The descriptor's export pointer and reflection displacement bound these read-only rows.
+unsafe fn compact_export_rows(addr: usize, table: &TableHeader) -> Option<CodeExportRows> {
+    let count = table.count as usize;
+    let offset = (table.extra & !CODE_EXPORT_FLAGS) as usize;
+    let header_len = size_of::<TableHeader>() + size_of::<CompactExportHeader>();
+    if offset < header_len || count == 0 {
+        return None;
+    }
+    let header = &*((addr + size_of::<TableHeader>()) as *const CompactExportHeader);
+    let module_count = header.module_count as usize;
+    if header.reserved != 0 || module_count == 0 || module_count > count {
+        return None;
+    }
+    let entries_at =
+        header_len.checked_add(module_count.checked_mul(size_of::<CompactExportModule>())?)?;
+    let end = entries_at.checked_add(count.checked_mul(size_of::<CompactExportEntry>())?)?;
+    if end > offset {
+        return None;
+    }
+    let modules = core::slice::from_raw_parts(
+        (addr + header_len) as *const CompactExportModule,
+        module_count,
+    );
+    if modules[0].first != 0
+        || modules[module_count - 1].first >= table.count
+        || modules
+            .windows(2)
+            .any(|pair| pair[0].mod_atom >= pair[1].mod_atom || pair[0].first >= pair[1].first)
+    {
+        return None;
+    }
+    let entries =
+        core::slice::from_raw_parts((addr + entries_at) as *const CompactExportEntry, count);
+    Some(CodeExportRows::Compact { modules, entries })
+}
+
 /// Registers every table of a compiled program. Must run before any runtime-internal atom
 /// is interned (it is the first thing `beamrt_entry_main` does).
 ///
@@ -212,14 +250,23 @@ pub unsafe fn read_atoms(t: usize) -> Vec<String> {
 pub unsafe fn register(d: &ProgramDesc) -> Result<Program, RegisterError> {
     use beamc_core::abi_names::PROGRAM_DESC_MAGIC_PAGED_STACK_MAPS;
     let delta_pcln = d.magic == PROGRAM_DESC_MAGIC_DELTA_PCLN;
-    let packed_startup = delta_pcln
-        || matches!(d.magic, PROGRAM_DESC_MAGIC_PACKED_STACK_MAPS | PROGRAM_DESC_MAGIC_PACKED_STARTUP);
+    let compact_metadata = d.magic == PROGRAM_DESC_MAGIC_COMPACT_METADATA;
+    let packed_startup = compact_metadata
+        || delta_pcln
+        || matches!(
+            d.magic,
+            PROGRAM_DESC_MAGIC_PACKED_STACK_MAPS | PROGRAM_DESC_MAGIC_PACKED_STARTUP
+        );
     let paged_pcln = packed_startup || d.magic == PROGRAM_DESC_MAGIC_PAGED_PCLN;
     if !matches!(
         d.magic,
-        PROGRAM_DESC_MAGIC | PROGRAM_DESC_MAGIC_PAGED_STACK_MAPS | PROGRAM_DESC_MAGIC_PAGED_PCLN
-            | PROGRAM_DESC_MAGIC_PACKED_STARTUP | PROGRAM_DESC_MAGIC_PACKED_STACK_MAPS
+        PROGRAM_DESC_MAGIC
+            | PROGRAM_DESC_MAGIC_PAGED_STACK_MAPS
+            | PROGRAM_DESC_MAGIC_PAGED_PCLN
+            | PROGRAM_DESC_MAGIC_PACKED_STARTUP
+            | PROGRAM_DESC_MAGIC_PACKED_STACK_MAPS
             | PROGRAM_DESC_MAGIC_DELTA_PCLN
+            | PROGRAM_DESC_MAGIC_COMPACT_METADATA
     ) {
         return Err(RegisterError("bad beamc_program_desc magic".into()));
     }
@@ -232,11 +279,13 @@ pub unsafe fn register(d: &ProgramDesc) -> Result<Program, RegisterError> {
     }
     let stackmap_header = d.stackmap_table as *const TableHeader;
     let packed_stack_maps = d.magic == PROGRAM_DESC_MAGIC_PACKED_STACK_MAPS
-        || (delta_pcln
-            && (*stackmap_header).extra & (COMPACT_STACK_MAPS | PACKED_STACK_MAPS) == PACKED_STACK_MAPS);
-    let stack_maps = crate::stackmap::StaticStackMaps::from_raw(
-        stackmap_header, packed_stack_maps,
-    ).ok_or_else(|| RegisterError("stack map table does not match the program descriptor version".into()))?;
+        || ((delta_pcln || compact_metadata)
+            && (*stackmap_header).extra & (COMPACT_STACK_MAPS | PACKED_STACK_MAPS)
+                == PACKED_STACK_MAPS);
+    let stack_maps = crate::stackmap::StaticStackMaps::from_raw(stackmap_header, packed_stack_maps)
+        .ok_or_else(|| {
+            RegisterError("stack map table does not match the program descriptor version".into())
+        })?;
     // 1. Atoms: program ids are global ids.
     if packed_startup && rd32(d.atom_table + offset_of!(TableHeader, extra)) == PACKED_ATOMS {
         packed_atoms::register(d)?;
@@ -249,16 +298,30 @@ pub unsafe fn register(d: &ProgramDesc) -> Result<Program, RegisterError> {
 
     // 2. Publish native literal storage before any compiled entry point can run.
     let record_header = &*(d.record_table as *const TableHeader);
-    let literals = literals::register(d, record_header.extra)?;
+    let literals = literals::register(d, record_header.extra, compact_metadata)?;
     // 3. Exports: borrow the sorted relative table, or index an older absolute table.
     let export_header = &*(d.export_table as *const TableHeader);
-    let reflection = if export_header.extra & CODE_EXPORT_REFLECTION != 0 {
-        let flags = CODE_EXPORT_REFLECTION | CODE_EXPORT_LOCAL_FUNS | CODE_EXPORT_PACKED_REFLECTION;
+    let compact_exports = export_header.extra & CODE_EXPORT_COMPACT_ENTRIES != 0;
+    let reflected_exports = export_header.extra & CODE_EXPORT_REFLECTION != 0;
+    let compact_rows = if compact_exports {
+        if !compact_metadata || !reflected_exports {
+            return Err(RegisterError(
+                "compact exports require a compact metadata descriptor".into(),
+            ));
+        }
+        Some(
+            compact_export_rows(d.export_table, export_header)
+                .ok_or_else(|| RegisterError("invalid compact export directory".into()))?,
+        )
+    } else {
+        None
+    };
+    let reflection = if reflected_exports {
         let packed = export_header.extra & CODE_EXPORT_PACKED_REFLECTION != 0;
         if packed && !packed_startup {
             return Err(RegisterError("packed reflection requires a packed startup descriptor".into()));
         }
-        let offset = (export_header.extra & !flags) as usize;
+        let offset = (export_header.extra & !CODE_EXPORT_FLAGS) as usize;
         let (entries, len, data) = table(d.export_table + offset);
         let local_funs = if export_header.extra & CODE_EXPORT_LOCAL_FUNS != 0 {
             let start = (data as usize + len).next_multiple_of(8);
@@ -278,11 +341,13 @@ pub unsafe fn register(d: &ProgramDesc) -> Result<Program, RegisterError> {
         None
     };
     let (code_exports, absolute_exports) = if export_header.extra == CODE_OFFSET_TABLE
-        || reflection.is_some() {
-        let (entries, _, _) = table::<CodeExportEntry>(d.export_table);
+        || reflection.is_some()
+    {
+        let rows = compact_rows
+            .unwrap_or_else(|| CodeExportRows::Legacy(table::<CodeExportEntry>(d.export_table).0));
         let code = CodeExports {
             base: d.code_start,
-            entries,
+            rows,
         };
         crate::exports::register_program_exports(code);
         (Some(code), &[][..])
@@ -294,7 +359,8 @@ pub unsafe fn register(d: &ProgramDesc) -> Result<Program, RegisterError> {
     // 4. Code module: stack maps, line info and the compact module inventory.
     let (pcln, modules) = if packed_pcln {
         let (lines, modules) =
-            crate::pcln::read_packed(pcln_header, delta_pcln).map_err(|error| RegisterError(error.into()))?;
+            crate::pcln::read_packed(pcln_header, delta_pcln || compact_metadata)
+                .map_err(|error| RegisterError(error.into()))?;
         (gc::PclnTable::Packed(lines), Cow::Borrowed(modules))
     } else if (*pcln_header).extra & COMPACT_PCLN != 0 {
         let (pcln, modules) = crate::pcln::read_compact(pcln_header, paged_pcln)
@@ -516,14 +582,7 @@ pub(crate) fn module_exports(module: u32) -> Vec<(u32, u32)> {
         return Vec::new();
     };
     if let Some(code) = program.code_exports {
-        let first = code
-            .entries
-            .partition_point(|entry| entry.mod_atom < module);
-        return code.entries[first..]
-            .iter()
-            .take_while(|entry| entry.mod_atom == module)
-            .map(|entry| (entry.fun_atom, entry.arity))
-            .collect();
+        return code.module_exports(module);
     }
     program
         .absolute_exports
