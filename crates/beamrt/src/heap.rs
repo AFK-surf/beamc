@@ -1009,12 +1009,16 @@ enum SizeFrame {
 
 /// Number of words `copy_term` will allocate for `t` (no sharing preservation).
 pub fn size_of_term(t: Eterm) -> usize {
+    size_term_from(t, 0)
+}
+
+#[inline]
+fn size_term_from(t: Eterm, mut total: usize) -> usize {
     if !needs_copy(t) {
-        return 0;
+        return total;
     }
     if t.is_cons() {
         let mut list = t;
-        let mut total = 0;
         loop {
             if needs_copy(list.head()) {
                 return size_compound(list, &[], total);
@@ -1029,14 +1033,17 @@ pub fn size_of_term(t: Eterm) -> usize {
             }
         }
     }
-    size_boxed(t, 0)
+    size_boxed(t, total)
 }
 
 #[inline]
 fn size_boxed(t: Eterm, total: usize) -> usize {
     let header = t.header();
-    let mut total = total + 1 + header_arity(header);
-    let mut children = boxed_children(t, header);
+    size_children(boxed_children(t, header), total + 1 + header_arity(header))
+}
+
+#[inline]
+fn size_children(mut children: &'static [u64], mut total: usize) -> usize {
     while let Some((&word, rest)) = children.split_first() {
         let child = Eterm(word);
         if needs_copy(child) {
@@ -1187,14 +1194,146 @@ pub(crate) unsafe fn scan_range(from: *mut u64, to: *mut u64, fix: &mut dyn FnMu
 
 /// Deep-copies `t` into a single pre-sized fragment.
 pub fn copy_to_frag(t: Eterm) -> (Eterm, HeapFrag) {
-    let size = size_of_term(t);
-    if size == 0 {
+    if !needs_copy(t) {
         return (t, HeapFrag::new());
     }
+    if let Some(rest) = linear_cons_rest(t) {
+        return copy_to_frag_sized(t, size_term_from(rest, 4));
+    }
+    plan_fragment_copy(t)
+}
+
+/// Two consecutive copied cons cells with shared or immediate heads can use
+/// the existing linear sizer without storing a plan entry for each cell.
+#[inline]
+fn linear_cons_rest(t: Eterm) -> Option<Eterm> {
+    if t.is_cons() && !needs_copy(t.head()) {
+        let next = t.tail();
+        if next.is_cons() && needs_copy(next) && !needs_copy(next.head()) {
+            return Some(next.tail());
+        }
+    }
+    None
+}
+
+fn copy_to_frag_sized(t: Eterm, size: usize) -> (Eterm, HeapFrag) {
     let mut frag = HeapFrag::with_capacity(size);
     let root = copy_sized_term(t, &mut frag, size);
     debug_assert_eq!(frag.used_words(), size);
     (root, frag)
+}
+
+/// Records each small message object's destination while sizing the copy. Once
+/// the exact space is reserved, the copy can install references without walking
+/// or reclassifying children again. If the plan fills, finish sizing only the
+/// child ranges it has not visited, then use the streaming copier.
+fn plan_fragment_copy(t: Eterm) -> (Eterm, HeapFrag) {
+    use core::mem::MaybeUninit;
+
+    const MAX_WORDS: usize = 64;
+
+    #[derive(Clone, Copy)]
+    struct Object {
+        term: Eterm,
+        words: usize,
+        start: usize,
+        link: usize,
+    }
+
+    impl Object {
+        fn new(term: Eterm, start: usize, link: usize) -> Self {
+            let words = if term.is_cons() {
+                2
+            } else {
+                1 + header_arity(term.header())
+            };
+            Self {
+                term,
+                words,
+                start,
+                link,
+            }
+        }
+
+        fn children(self) -> (&'static [u64], usize) {
+            if self.term.is_cons() {
+                // SAFETY: a cons has exactly two live term slots.
+                (unsafe { core::slice::from_raw_parts(self.term.cons_ptr(), 2) }, 0)
+            } else {
+                let slots = boxed_child_words(self.term.header());
+                let first = 1 + slots.start;
+                (&self.term.payload()[slots], first)
+            }
+        }
+    }
+
+    let root = Object::new(t, 0, 0);
+    if root.words > MAX_WORDS {
+        return copy_to_frag_sized(t, size_children(root.children().0, root.words));
+    }
+    let mut entries = [MaybeUninit::uninit(); 8];
+    entries[0].write(root);
+    let mut words = root.words;
+    let mut tail = 1;
+    let mut head = 0;
+    while head < tail {
+        // Entries are initialized before extending tail.
+        let entry = unsafe { entries[head].assume_init_read() };
+        let (children, first_slot) = entry.children();
+        for (slot, &word) in children.iter().enumerate() {
+            let child = Eterm(word);
+            if !needs_copy(child) {
+                continue;
+            }
+            if let Some(rest) = linear_cons_rest(child) {
+                words = size_term_from(rest, words + 4);
+            } else {
+                let next = Object::new(child, words, entry.start + first_slot + slot);
+                words += next.words;
+                if tail < entries.len() && words <= MAX_WORDS {
+                    entries[tail].write(next);
+                    tail += 1;
+                    continue;
+                }
+                words = size_children(next.children().0, words);
+            }
+            // Earlier slots and queued object headers are already counted.
+            words = size_children(&children[slot + 1..], words);
+            for queued in &entries[head + 1..tail] {
+                // SAFETY: all entries before tail have been initialized.
+                let queued = unsafe { queued.assume_init_read() };
+                words = size_children(queued.children().0, words);
+            }
+            return copy_to_frag_sized(t, words);
+        }
+        head += 1;
+    }
+
+    let mut frag = HeapFrag::with_capacity(words);
+    let base = frag.alloc_words(words);
+    let mut copied = t;
+    // SAFETY: every copied object and every link occupies its assigned space
+    // in this fragment. Input objects remain live and separate during the copy.
+    unsafe {
+        for (index, slot) in entries[..tail].iter().enumerate() {
+            let entry = slot.assume_init_read();
+            let dest = base.add(entry.start);
+            let term = if entry.term.is_cons() {
+                core::ptr::copy_nonoverlapping(entry.term.cons_ptr(), dest, 2);
+                Eterm::make_cons(dest)
+            } else {
+                core::ptr::copy_nonoverlapping(entry.term.boxed_ptr(), dest, entry.words);
+                retain_copied_offheap_with_header(&mut frag, dest, *dest);
+                Eterm::make_boxed(dest)
+            };
+            if index == 0 {
+                copied = term;
+            } else {
+                base.add(entry.link).write(term.0);
+            }
+        }
+    }
+    (copied, frag)
 }
 
 /// Deep-copies `t` into `a`. The allocator must hand out one contiguous region for the
@@ -1393,6 +1532,24 @@ mod tests {
         assert_eq!(unsafe { (*rc).refc.load(Ordering::Relaxed) }, 2);
         drop(frag);
         assert_eq!(unsafe { (*rc).refc.load(Ordering::Relaxed) }, 1);
+    }
+
+    #[test]
+    fn copy_fragment_finishes_sizing_when_the_plan_fills() {
+        let mut source = HeapFrag::new();
+        let binary = make_binary(&mut source, &[9; 256]);
+        let queued = make_tuple(&mut source, &[binary]);
+        let long = make_list(&mut source, &[binary; 12]);
+        let wide = make_tuple(&mut source, &[binary; 72]);
+        let linear = make_list_with_tail(&mut source, &[Eterm::small(1); 24], binary);
+
+        for (overflow, references) in [(long, 12), (wide, 72), (linear, 1)] {
+            let term = make_tuple(&mut source, &[queued, overflow, queued]);
+            let (copy, fragment) = copy_to_frag(term);
+            assert!(term::eq_exact(copy, term));
+            assert_eq!(fragment.used_words(), size_of_term(term));
+            assert_eq!(fragment.mso.len(), references + 2);
+        }
     }
 
     #[test]
