@@ -668,6 +668,30 @@ mod literal_tests {
 // Construction helpers
 // ------------------------------------------------------------------------------------------
 
+/// A copy of `tuple` with element `index` (0-based, in range) replaced by `value`, and
+/// `extra` appended: `setelement/3` and `append_element/2` without a temporary buffer.
+pub fn copy_tuple_with<A: TermAlloc + ?Sized>(
+    a: &mut A,
+    tuple: Eterm,
+    replace: Option<(usize, Eterm)>,
+    extra: Option<Eterm>,
+) -> Eterm {
+    let elems = tuple.tuple_elems();
+    let n = elems.len() + usize::from(extra.is_some());
+    let p = a.alloc_words(1 + n);
+    unsafe {
+        *p = header(abi::HDR_TUPLE, n);
+        core::ptr::copy_nonoverlapping(elems.as_ptr().cast::<u64>(), p.add(1), elems.len());
+        if let Some((i, v)) = replace {
+            *p.add(1 + i) = v.0;
+        }
+        if let Some(v) = extra {
+            *p.add(n) = v.0;
+        }
+    }
+    Eterm::make_boxed(p)
+}
+
 pub fn make_tuple<A: TermAlloc + ?Sized>(a: &mut A, elems: &[Eterm]) -> Eterm {
     let p = a.alloc_words(1 + elems.len());
     unsafe {
@@ -739,6 +763,50 @@ pub fn copy_list_prefix<A: TermAlloc + ?Sized>(
         }
     }
     Eterm::make_cons(p)
+}
+
+/// Builds a list front to back while its elements are produced, one cons cell at a time,
+/// without collecting them first: each new cell is linked from the previous one's tail.
+/// Allocation never collects, so the cells stay put until [`ListBuilder::finish`].
+pub struct ListBuilder {
+    head: Eterm,
+    last: *mut u64,
+}
+
+impl Default for ListBuilder {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ListBuilder {
+    pub fn new() -> Self {
+        ListBuilder {
+            head: Eterm::NIL,
+            last: core::ptr::null_mut(),
+        }
+    }
+    pub fn push<A: TermAlloc + ?Sized>(&mut self, a: &mut A, elem: Eterm) {
+        let c = a.alloc_words(2);
+        unsafe {
+            *c = elem.0;
+            *c.add(1) = Eterm::NIL.0;
+            if self.last.is_null() {
+                self.head = Eterm::make_cons(c);
+            } else {
+                *self.last.add(1) = Eterm::make_cons(c).0;
+            }
+        }
+        self.last = c;
+    }
+    /// The list built so far, ending in `tail`.
+    pub fn finish(self, tail: Eterm) -> Eterm {
+        if self.last.is_null() {
+            return tail;
+        }
+        unsafe { *self.last.add(1) = tail.0 };
+        self.head
+    }
 }
 
 pub fn make_list<A: TermAlloc + ?Sized>(a: &mut A, elems: &[Eterm]) -> Eterm {

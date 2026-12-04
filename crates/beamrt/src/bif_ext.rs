@@ -1304,18 +1304,39 @@ fn search_opts(t: Option<Eterm>, n: usize) -> Result<SearchOpts, Exc> {
     Ok(o)
 }
 
-/// All (or the first) non-overlapping matches inside the scope.
-fn matches_in(hay: &[u8], pats: &[&[u8]], o: &SearchOpts) -> Vec<(usize, usize)> {
-    let mut out = Vec::new();
-    let mut i = o.scope.0;
-    while let Some((pos, len)) = find_any(hay, pats, i, o.scope.1) {
-        out.push((pos, len));
-        if !o.global {
-            break;
+/// All (or the first) non-overlapping matches inside the scope, found lazily: one pattern
+/// is searched with `memchr::memmem`, several leftmost-longest by [`find_any`].
+fn matches_in<'a>(
+    hay: &'a [u8],
+    pats: &'a [&'a [u8]],
+    o: &SearchOpts,
+) -> impl Iterator<Item = (usize, usize)> + 'a {
+    let finder = match pats {
+        [pat] => Some(memchr::memmem::Finder::new(*pat)),
+        _ => None,
+    };
+    let (mut i, end, global) = (o.scope.0, o.scope.1, o.global);
+    let mut done = false;
+    core::iter::from_fn(move || {
+        if done || i > end {
+            return None;
         }
-        i = pos + len;
-    }
-    out
+        let found = match &finder {
+            Some(f) => f.find(&hay[i..end]).map(|at| (i + at, f.needle().len())),
+            None => find_any(hay, pats, i, end),
+        };
+        match found {
+            Some((pos, len)) => {
+                i = pos + len;
+                done = !global;
+                Some((pos, len))
+            }
+            None => {
+                done = true;
+                None
+            }
+        }
+    })
 }
 
 pub fn binary_split(p: &mut Process, x: &[Eterm]) -> BifResult {
@@ -1323,22 +1344,37 @@ pub fn binary_split(p: &mut Process, x: &[Eterm]) -> BifResult {
     let pats = patterns(x[1])?;
     let o = search_opts(x.get(2).copied(), hay.len())?;
     charge(p, hay.len());
-    let mut parts: Vec<&[u8]> = Vec::new();
+    // Parts go straight onto the heap as they are found. `trim` drops trailing empty
+    // parts: empty parts are held back (counted) until a non-empty one follows.
+    let mut list = heap::ListBuilder::new();
+    let mut held_empty = 0usize;
     let mut last = 0;
-    for (pos, len) in matches_in(hay, &pats, &o) {
-        parts.push(&hay[last..pos]);
-        last = pos + len;
+    let ends = matches_in(hay, &pats, &o)
+        .map(|(pos, len)| (pos, pos + len))
+        .chain(core::iter::once((hay.len(), hay.len())));
+    for (pos, next) in ends {
+        let part = &hay[last..pos];
+        last = next;
+        if part.is_empty() {
+            if !o.trim_all {
+                held_empty += 1;
+            }
+            continue;
+        }
+        for _ in 0..core::mem::take(&mut held_empty) {
+            let empty = heap::make_binary(p, &[]);
+            list.push(p, empty);
+        }
+        let bin = heap::make_binary(p, part);
+        list.push(p, bin);
     }
-    parts.push(&hay[last..]);
-    if o.trim_all {
-        parts.retain(|s| !s.is_empty());
-    } else if o.trim {
-        while parts.last().is_some_and(|s| s.is_empty()) {
-            parts.pop();
+    if !o.trim {
+        for _ in 0..held_empty {
+            let empty = heap::make_binary(p, &[]);
+            list.push(p, empty);
         }
     }
-    let items: Vec<Eterm> = parts.into_iter().map(|s| heap::make_binary(p, s)).collect();
-    Ok(heap::make_list(p, &items))
+    Ok(list.finish(Eterm::NIL))
 }
 
 pub fn binary_match(p: &mut Process, x: &[Eterm]) -> BifResult {
@@ -1347,8 +1383,9 @@ pub fn binary_match(p: &mut Process, x: &[Eterm]) -> BifResult {
     let mut o = search_opts(x.get(2).copied(), hay.len())?;
     o.global = false;
     charge(p, hay.len());
-    Ok(match matches_in(hay, &pats, &o).first() {
-        Some(&(pos, len)) => {
+    let first = matches_in(hay, &pats, &o).next();
+    Ok(match first {
+        Some((pos, len)) => {
             heap::make_tuple(p, &[Eterm::small(pos as i64), Eterm::small(len as i64)])
         }
         None => a("nomatch"),
@@ -1361,13 +1398,12 @@ pub fn binary_matches(p: &mut Process, x: &[Eterm]) -> BifResult {
     let mut o = search_opts(x.get(2).copied(), hay.len())?;
     o.global = true;
     charge(p, hay.len());
-    let items: Vec<Eterm> = matches_in(hay, &pats, &o)
-        .into_iter()
-        .map(|(pos, len)| {
-            heap::make_tuple(p, &[Eterm::small(pos as i64), Eterm::small(len as i64)])
-        })
-        .collect();
-    Ok(heap::make_list(p, &items))
+    let mut list = heap::ListBuilder::new();
+    for (pos, len) in matches_in(hay, &pats, &o) {
+        let m = heap::make_tuple(p, &[Eterm::small(pos as i64), Eterm::small(len as i64)]);
+        list.push(p, m);
+    }
+    Ok(list.finish(Eterm::NIL))
 }
 
 pub fn binary_replace(p: &mut Process, x: &[Eterm]) -> BifResult {
