@@ -19,7 +19,8 @@ use crate::term::{self, Eterm};
 use crate::{bif_apps, bif_ext, closed_world_bifs, code_reg, exports, process_request};
 use beamc_core::abi;
 use std::collections::HashMap;
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicPtr, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 /// Internal exception class used to request a trap (never visible to Erlang code).
 pub const EXC_TRAP: u64 = 0x7F;
@@ -2832,7 +2833,69 @@ pub struct BifEntry {
     pub module: &'static str,
     pub name: &'static str,
     pub arity: u8,
+    /// A direct-call slot standing in for a BIF of a [`BifFamily`]: the call resolves it
+    /// through the registry (see [`resolve_family_direct`]).
+    pub family: bool,
     pub f: BifFn,
+}
+
+/// The BIFs of one module that an executable links only when its program can call them
+/// (`beamc_core::abi_names::bif_family`). The registry is [`BIFS`] followed by the linked
+/// families, in link order.
+pub struct BifFamily {
+    pub module: &'static str,
+    pub entries: &'static [BifEntry],
+}
+
+/// Every family this runtime defines, in `beamc_core::abi_names::bif_family::FAMILIES` order.
+static ALL_BIF_FAMILIES: [&BifFamily; 1] = [&crate::re::BIF_FAMILY];
+
+const _: () = {
+    let specs = beamc_core::abi_names::bif_family::FAMILIES;
+    assert!(specs.len() == ALL_BIF_FAMILIES.len());
+    let mut i = 0;
+    while i < specs.len() {
+        assert!(same_name(specs[i].0, ALL_BIF_FAMILIES[i].module));
+        let mut j = 0;
+        while j < ALL_BIF_FAMILIES[i].entries.len() {
+            assert!(same_name(ALL_BIF_FAMILIES[i].entries[j].module, specs[i].0));
+            j += 1;
+        }
+        i += 1;
+    }
+};
+
+/// Families linked so far (append-only, so registry indices stay valid).
+static LINKED_FAMILIES: Mutex<Vec<&'static BifFamily>> = Mutex::new(Vec::new());
+
+/// Links BIF families into the registry. Standalone executables link the families their
+/// program descriptor lists before running any code; adding a family later rebuilds the
+/// index and invalidates cached call resolutions.
+pub fn link_bif_families(families: &[&'static BifFamily]) {
+    let mut linked = LINKED_FAMILIES.lock().unwrap_or_else(|e| e.into_inner());
+    let before = linked.len();
+    for &family in families {
+        if !linked.iter().any(|f| core::ptr::eq(*f, family)) {
+            linked.push(family);
+        }
+    }
+    if linked.len() != before && !INDEX.load(Ordering::Acquire).is_null() {
+        let index = Box::leak(Box::new(BifIndex::build(&linked)));
+        // The previous index stays alive (leaked): concurrent readers may still hold it.
+        INDEX.store(index, Ordering::Release);
+        crate::exports::invalidate_call_cache();
+    }
+}
+
+/// Links every BIF family this runtime defines: what a Rust embedder (or a test) that calls
+/// BIFs by name without a compiled program descriptor wants.
+pub fn link_all_bif_families() {
+    link_bif_families(&ALL_BIF_FAMILIES);
+}
+
+/// Every registered BIF: [`BIFS`] and the linked families.
+pub fn registered() -> &'static [BifEntry] {
+    &index().entries
 }
 
 macro_rules! bifs {
@@ -2841,8 +2904,8 @@ macro_rules! bifs {
         $( $om:literal : $on:literal / $oa:literal => $of:path ),* $(,)?
     ) => {
         pub static BIFS: &[BifEntry] = &[
-            $( BifEntry { module: $m, name: $n, arity: $a, f: $f }, )*
-            $( BifEntry { module: $om, name: $on, arity: $oa, f: $of }, )*
+            $( BifEntry { module: $m, name: $n, arity: $a, family: false, f: $f }, )*
+            $( BifEntry { module: $om, name: $on, arity: $oa, family: false, f: $of }, )*
         ];
     };
 }
@@ -2999,12 +3062,7 @@ beamc_core::closed_world_overrides! { bifs,
     "unicode":"characters_to_binary"/2 => crate::bif_ext::unicode_characters_to_binary, "unicode":"characters_to_binary"/3 => crate::bif_ext::unicode_characters_to_binary,
     "os":"system_time"/0 => b_system_time, "os":"timestamp"/0 => b_timestamp,
     // ---- Track 8A: `re` (pure-Rust regex), group leaders and the `user` I/O server ----
-    "re":"compile"/1 => crate::re::compile, "re":"compile"/2 => crate::re::compile,
-    "re":"import"/1 => crate::re::import,
-    "re":"inspect"/2 => crate::re::inspect, "re":"internal_run"/4 => crate::re::internal_run,
-    "re":"run"/2 => crate::re::run, "re":"run"/3 => crate::re::run,
-    "re":"replace"/3 => crate::re::replace, "re":"replace"/4 => crate::re::replace,
-    "re":"split"/2 => crate::re::split, "re":"split"/3 => crate::re::split, "re":"version"/0 => crate::re::version,
+    // `re` is a BIF family (`crate::re::BIF_FAMILY`), linked only when the program needs it.
     "erlang":"group_leader"/0 => crate::stdio::group_leader0, "erlang":"group_leader"/2 => crate::stdio::group_leader2,
     "net_kernel":"dflag_unicode_io"/1 => crate::stdio::dflag_unicode_io, "io":"printable_range"/0 => crate::stdio::printable_range,
     // ---- Track 11A: BIFs popular apps need (`bif_apps`, `packet`) ----
@@ -3220,6 +3278,7 @@ beamc_core::closed_world_overrides! { bifs,
 struct BifIndex {
     shift: u32,
     slots: Box<[u64]>,
+    entries: Box<[BifEntry]>,
 }
 
 impl BifIndex {
@@ -3237,12 +3296,17 @@ impl BifIndex {
         (key.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> shift) as usize
     }
 
-    fn build() -> BifIndex {
-        const { assert!(BIFS.len() as u64 <= u64::MAX >> BifIndex::KEY_BITS) };
-        let n = (BIFS.len() * 2).next_power_of_two().max(16);
+    fn build(families: &[&'static BifFamily]) -> BifIndex {
+        let entries: Box<[BifEntry]> = BIFS
+            .iter()
+            .chain(families.iter().flat_map(|f| f.entries))
+            .copied()
+            .collect();
+        assert!(entries.len() as u64 <= u64::MAX >> BifIndex::KEY_BITS);
+        let n = (entries.len() * 2).next_power_of_two().max(16);
         let shift = u64::BITS - n.ilog2();
         let mut slots = vec![0u64; n].into_boxed_slice();
-        for (i, b) in BIFS.iter().enumerate() {
+        for (i, b) in entries.iter().enumerate() {
             let key = Self::key(atom::intern(b.module), atom::intern(b.name), b.arity);
             let mut h = Self::hash(key, shift);
             loop {
@@ -3257,6 +3321,7 @@ impl BifIndex {
         BifIndex {
             shift,
             slots,
+            entries,
         }
     }
 
@@ -3277,12 +3342,32 @@ impl BifIndex {
     }
 }
 
+// Read by every dynamic / BIF call: alone on its cache lines (it used to share one with
+// the ETS registry lock, written by every `ets:new/2` / `delete/1`).
+static INDEX: crate::pad::CachePadded<AtomicPtr<BifIndex>> =
+    crate::pad::CachePadded::new(AtomicPtr::new(core::ptr::null_mut()));
+
+#[inline]
 fn index() -> &'static BifIndex {
-    // Read by every dynamic / BIF call: alone on its cache lines (it used to share one with
-    // the ETS registry lock, written by every `ets:new/2` / `delete/1`).
-    static IDX: crate::pad::CachePadded<OnceLock<BifIndex>> =
-        crate::pad::CachePadded::new(OnceLock::new());
-    IDX.get_or_init(BifIndex::build)
+    let index = INDEX.load(Ordering::Acquire);
+    if index.is_null() {
+        return build_index();
+    }
+    // SAFETY: published indices are leaked, never freed.
+    unsafe { &*index }
+}
+
+#[cold]
+fn build_index() -> &'static BifIndex {
+    let linked = LINKED_FAMILIES.lock().unwrap_or_else(|e| e.into_inner());
+    let current = INDEX.load(Ordering::Acquire);
+    if !current.is_null() {
+        // SAFETY: as above.
+        return unsafe { &*current };
+    }
+    let index: &'static BifIndex = Box::leak(Box::new(BifIndex::build(&linked)));
+    INDEX.store(index as *const BifIndex as *mut BifIndex, Ordering::Release);
+    index
 }
 
 /// BIF index for `{M, F, A}` (atoms), used by compiled code through `beamrt_call_bif`.
@@ -3323,12 +3408,33 @@ pub(crate) static DIRECT_BIFS: [BifEntry; beamc_core::abi_names::direct_bif::MFA
         }
         entries[i] = match found {
             Some(entry) => entry,
-            None => panic!("direct BIF missing from registry"),
+            None => {
+                assert!(is_family_module(module), "direct BIF missing from registry");
+                BifEntry {
+                    module,
+                    name,
+                    arity,
+                    family: true,
+                    f: family_not_linked,
+                }
+            }
         };
         i += 1;
     }
     entries
 };
+
+const fn is_family_module(module: &str) -> bool {
+    let specs = beamc_core::abi_names::bif_family::FAMILIES;
+    let mut i = 0;
+    while i < specs.len() {
+        if same_name(specs[i].0, module) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
 
 const fn same_name(a: &str, b: &str) -> bool {
     let a = a.as_bytes();
@@ -3348,7 +3454,24 @@ const fn same_name(a: &str, b: &str) -> bool {
 
 /// Calls BIF `idx` once (may return a trap request).
 pub fn call(p: &mut Process, idx: usize, args: &[Eterm]) -> BifResult {
-    call_entry(p, &BIFS[idx], args)
+    call_entry(p, &index().entries[idx], args)
+}
+
+/// The registry entry behind a direct-call slot of a family BIF. A direct call names its
+/// module, so a program making one links the family; the slot's own function (`undef`)
+/// only runs if it was not.
+#[cold]
+pub(crate) fn resolve_family_direct(slot: &'static BifEntry) -> &'static BifEntry {
+    let module = atom::intern(slot.module);
+    let name = atom::intern(slot.name);
+    match lookup_atoms(module, name, slot.arity as usize) {
+        Some(idx) => &index().entries[idx],
+        None => slot,
+    }
+}
+
+fn family_not_linked(_: &mut Process, _: &[Eterm]) -> BifResult {
+    Err(Exc::error(Eterm::from_atom(abi::ATOM_UNDEF)))
 }
 
 #[cold]
@@ -3389,12 +3512,13 @@ mod tests {
 
     #[test]
     fn bif_index_matches_all_registry_entries() {
-        for (i, entry) in BIFS.iter().enumerate() {
+        link_all_bif_families();
+        for (i, entry) in registered().iter().enumerate() {
             let m = atom::atom(entry.module);
             let f = atom::atom(entry.name);
             let index = lookup(m, f, entry.arity as usize).expect("registered MFA");
             assert!(index >= i);
-            let found = &BIFS[index];
+            let found = &registered()[index];
             assert_eq!(
                 (found.module, found.name, found.arity),
                 (entry.module, entry.name, entry.arity)
@@ -3408,6 +3532,37 @@ mod tests {
             lookup(Eterm::from_atom(u32::MAX), crate::atom!("length"), 1),
             None
         );
+    }
+
+    #[test]
+    fn families_extend_the_registry_and_back_direct_calls() {
+        link_all_bif_families();
+        let re_run = lookup(crate::atom!("re"), atom::atom("run"), 2).expect("re:run/2");
+        assert_eq!(registered()[re_run].module, "re");
+        assert!(re_run >= BIFS.len(), "families follow the core registry");
+        // Core BIFs keep their indices; linking again changes nothing.
+        let length = lookup(crate::atom!("erlang"), crate::atom!("length"), 1).unwrap();
+        link_all_bif_families();
+        assert_eq!(
+            lookup(crate::atom!("erlang"), crate::atom!("length"), 1),
+            Some(length)
+        );
+        // Direct-call slots of family BIFs dispatch through the registry.
+        for (id, &(module, name, arity)) in
+            beamc_core::abi_names::direct_bif::MFAS.iter().enumerate()
+        {
+            let entry = &DIRECT_BIFS[id];
+            assert_eq!((entry.module, entry.name, entry.arity), (module, name, arity));
+            assert_eq!(entry.family, is_family_module(module));
+            if entry.family {
+                let resolved = resolve_family_direct(entry);
+                assert!(!resolved.family);
+                assert_eq!(
+                    (resolved.module, resolved.name, resolved.arity),
+                    (module, name, arity)
+                );
+            }
+        }
     }
 
     #[test]

@@ -847,6 +847,122 @@ fn link_cli_arithmetic(exe: &Path, flags: &[&str]) {
     );
 }
 
+/// `beamc --emit exe` of one fixture; returns the executable's size and output lines.
+fn cli_exe(dir: &TempDir, module: &str) -> (u64, Vec<String>) {
+    cli_exe_env(dir, module, &[])
+}
+
+fn cli_exe_env(dir: &TempDir, module: &str, envs: &[(&str, &str)]) -> (u64, Vec<String>) {
+    let exe = dir.join(module);
+    let out = Command::new(env!("CARGO_BIN_EXE_beamc"))
+        .args([
+            "--emit",
+            "exe",
+            "--entry",
+            &format!("{module}:main"),
+            "--runtime",
+        ])
+        .arg(libbeamrt())
+        .arg("-o")
+        .arg(&exe)
+        .arg(e2e_fixture(&format!("{module}.beam")))
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "beamc failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let size = std::fs::metadata(&exe).unwrap().len();
+    let lines = lines(&run_exe(&exe, envs))
+        .into_iter()
+        .map(str::to_string)
+        .collect();
+    (size, lines)
+}
+
+#[test]
+fn e2e_bif_families_link_only_when_the_program_can_reach_them() {
+    let dir = TempDir::new("e2e-bif-families");
+    // `re` named statically, as an apply target, or made at run time by an atom source:
+    // the family is linked and every call works.
+    let (with_re, out) = cli_exe(&dir, "e2e_family_re_static");
+    assert_eq!(out, ["{match,[[{1,1}],[{4,1}]]}"]);
+    let (_, out) = cli_exe(&dir, "e2e_family_re_apply");
+    assert_eq!(out, ["{match,[{1,1}]}"]);
+    let (_, out) = cli_exe(&dir, "e2e_family_re_list_to_atom");
+    assert_eq!(out, ["{match,[{2,1}]}"]);
+    let (_, out) = cli_exe(&dir, "e2e_family_re_binary_to_term");
+    assert_eq!(out, ["{match,[{0,1}]}"]);
+    // Named only in a module attribute, read back through `module_info(attributes)`.
+    let (_, out) = cli_exe(&dir, "e2e_family_re_attr");
+    assert_eq!(out, ["re", "{match,[{1,1}]}"]);
+    // Made by a NIF (`enif_make_atom`).
+    let nif = build_named_nif_so("e2e_family_re_nif");
+    let (_, out) = cli_exe_env(
+        &dir,
+        "e2e_family_re_nif",
+        &[("E2E_FAMILY_NIF_PATH", nif.to_str().unwrap())],
+    );
+    assert_eq!(out, ["ok", "re", "{match,[{1,1}]}"]);
+    // A program that can never name `re` leaves the regex engines out of the executable.
+    let (without_re, out) = cli_exe(&dir, "e2e_family_none");
+    assert_eq!(out, ["hello"]);
+    assert!(
+        with_re > without_re + 1_000_000,
+        "re family not dropped: {with_re} vs {without_re} bytes"
+    );
+    // A program big enough for compacted startup metadata (the descriptor's version is
+    // rewritten while the object is written): the family flag must survive that.
+    let clbg = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/clbg_fixtures");
+    let exe = dir.join("regexredux");
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_beamc"));
+    cmd.args(["--emit", "exe", "--entry", "regexredux:main/1", "--runtime"])
+        .arg(libbeamrt())
+        .arg("-o")
+        .arg(&exe)
+        .arg(clbg.join("regexredux.beam"));
+    for m in [
+        "lists",
+        "io_lib",
+        "io_lib_format",
+        "io_real",
+        "io_lib_pretty",
+        "epp",
+    ] {
+        cmd.arg(clbg.join("otp29").join(format!("{m}.beam")));
+    }
+    let out = cmd.output().unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let run = Command::new(&exe)
+        .arg("0")
+        .stdin(std::fs::File::open(clbg.join("regexredux-input.txt")).unwrap())
+        .output()
+        .unwrap();
+    let expected = std::fs::read_to_string(clbg.join("expected/regexredux.out")).unwrap();
+    assert_eq!(String::from_utf8_lossy(&run.stdout), expected);
+    // The descriptor names exactly the reachable families.
+    let atoms = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+    assert!(beamc_driver::bif_families(&atoms(&["e2e_family_none", "main"])).is_empty());
+    assert_eq!(
+        beamc_driver::bif_families(&atoms(&["m", "re", "run"])),
+        ["beamrt_bif_family_re"]
+    );
+    for source in beamc_core::abi_names::bif_family::ATOM_SOURCES {
+        assert_eq!(
+            beamc_driver::bif_families(&atoms(&["m", source])),
+            ["beamrt_bif_family_re"],
+            "{source}"
+        );
+    }
+    assert!(beamc_core::abi_names::bif_family::ATOM_SOURCES.contains(&"load_nif"));
+    assert!(beamc_core::abi_names::bif_family::ATOM_SOURCES.contains(&"dist_ext_to_term"));
+}
+
 #[test]
 fn e2e_backtrace_depth_bounds_exception_stacktraces() {
     let exe = build_exe(

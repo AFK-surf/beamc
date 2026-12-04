@@ -62,7 +62,37 @@ pub struct ProgramDesc {
     pub entry_arity: u64,
 }
 
-// The driver emits this descriptor as fourteen consecutive 64-bit words.
+/// Links the BIF families the descriptor lists and returns it with
+/// [`PROGRAM_DESC_FLAG_BIF_FAMILIES`] cleared. A descriptor without the flag comes from a
+/// `beamc` older than this runtime: it is rejected rather than run without the families
+/// its program may call (linking every family here instead would make every executable
+/// keep them all, this function being on every executable's startup path).
+///
+/// # Safety
+/// `d` must be a descriptor emitted by `beamc_driver::append_entry_glue`: with the flag, a
+/// fifteenth word follows it, the address of a `beamc_bif_families` table (`u64` count,
+/// then that many addresses of [`crate::bif::BifFamily`] statics).
+pub unsafe fn link_bif_families(d: &ProgramDesc) -> Result<ProgramDesc, RegisterError> {
+    use beamc_core::abi_names::PROGRAM_DESC_FLAG_BIF_FAMILIES;
+    let mut desc = *d;
+    if d.magic & PROGRAM_DESC_FLAG_BIF_FAMILIES == 0 {
+        return Err(RegisterError(
+            "beamc_program_desc lists no BIF families: the object was compiled by a beamc \
+             older than this runtime"
+                .into(),
+        ));
+    }
+    desc.magic &= !PROGRAM_DESC_FLAG_BIF_FAMILIES;
+    let table = *(d as *const ProgramDesc).add(1).cast::<*const u64>();
+    let count = *table as usize;
+    let families =
+        core::slice::from_raw_parts(table.add(1).cast::<&'static crate::bif::BifFamily>(), count);
+    crate::bif::link_bif_families(families);
+    Ok(desc)
+}
+
+// The driver emits this descriptor as fourteen consecutive 64-bit words, followed by the
+// `beamc_bif_families` address (see `link_bif_families`).
 const _: () = {
     assert!(size_of::<ProgramDesc>() == 112);
     assert!(offset_of!(ProgramDesc, magic) == 0);

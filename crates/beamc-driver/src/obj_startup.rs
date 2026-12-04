@@ -13,6 +13,7 @@ use beamc_core::abi_names::tables::{
     PROGRAM_DESC_MAGIC_COMPACT_STACK_MAPS, PROGRAM_DESC_MAGIC_DELTA_PCLN, REFLECTION_BLOCK_BYTES,
     REFLECTION_RAW_BLOCK,
 };
+use beamc_core::abi_names::PROGRAM_DESC_FLAG_BIF_FAMILIES;
 use beamc_core::encode::{CompiledProgram, DefinedSymbol, SymSection};
 use flate2::{write::ZlibEncoder, Compression};
 
@@ -29,6 +30,21 @@ pub(crate) fn write_metadata_version(
     relro: &mut [u8],
 ) {
     let Some(offset) = descriptor else { return };
+    // The version rewrites below replace the whole magic: keep its feature flags.
+    let magic = |relro: &[u8]| u64::from_le_bytes(relro[offset..offset + 8].try_into().unwrap());
+    let flags = magic(relro) & PROGRAM_DESC_FLAG_BIF_FAMILIES;
+    write_version(offset, pcln, stack, compact_metadata, relro);
+    let versioned = magic(relro) | flags;
+    relro[offset..offset + 8].copy_from_slice(&versioned.to_le_bytes());
+}
+
+fn write_version(
+    offset: usize,
+    pcln: Option<&PackedPcln>,
+    stack: Option<&SharedStackRoots>,
+    compact_metadata: bool,
+    relro: &mut [u8],
+) {
     if stack.is_some_and(SharedStackRoots::is_compact) {
         relro[offset..offset + 8]
             .copy_from_slice(&PROGRAM_DESC_MAGIC_COMPACT_STACK_MAPS.to_le_bytes());
@@ -338,4 +354,28 @@ fn pack_exports(program: &mut CompiledProgram) -> Option<()> {
     }
     program.symbols[index].size = replace(program, start..end, bytes)?;
     Some(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use beamc_core::abi_names::PROGRAM_DESC_MAGIC;
+
+    #[test]
+    fn metadata_version_rewrite_keeps_descriptor_flags() {
+        let mut relro = vec![0u8; 16];
+        let flagged = PROGRAM_DESC_MAGIC | PROGRAM_DESC_FLAG_BIF_FAMILIES;
+        relro[8..16].copy_from_slice(&flagged.to_le_bytes());
+        write_metadata_version(Some(8), None, None, true, &mut relro);
+        let magic = u64::from_le_bytes(relro[8..16].try_into().unwrap());
+        assert_eq!(
+            magic,
+            PROGRAM_DESC_MAGIC_COMPACT_METADATA | PROGRAM_DESC_FLAG_BIF_FAMILIES
+        );
+        // Without the flag nothing is added.
+        relro[8..16].copy_from_slice(&PROGRAM_DESC_MAGIC.to_le_bytes());
+        write_metadata_version(Some(8), None, None, true, &mut relro);
+        let magic = u64::from_le_bytes(relro[8..16].try_into().unwrap());
+        assert_eq!(magic, PROGRAM_DESC_MAGIC_COMPACT_METADATA);
+    }
 }

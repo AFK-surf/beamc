@@ -51,6 +51,13 @@ pub const PROGRAM_DESC_SYMBOL: &str = "beamc_program_desc";
 /// Little-endian magic for the v1 program descriptor (`beamc\0\0\x01`).
 pub const PROGRAM_DESC_MAGIC: u64 = u64::from_le_bytes(*b"beamc\0\0\x01");
 
+/// Bit in byte 6 of a program descriptor's magic: the descriptor has one more word after
+/// `entry_arity`, the address of the program's `beamc_bif_families` table (see
+/// [`bif_family`]). Without it the runtime links no BIF family (it never references one
+/// itself, so that the linker can drop every family a program does not list).
+pub const PROGRAM_DESC_FLAG_BIF_FAMILIES: u64 = 1 << 48;
+
+pub mod bif_family;
 pub mod tables;
 pub mod term_layout;
 pub mod native_thunk;

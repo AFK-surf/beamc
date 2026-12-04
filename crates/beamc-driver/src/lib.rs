@@ -836,9 +836,10 @@ pub use beamc_core::abi_names::{PROGRAM_DESC_MAGIC, PROGRAM_DESC_SYMBOL};
 /// Symbols (in order) whose addresses follow `{magic, text_len}` in `beamc_program_desc`.
 /// Layout (all u64, matching `beamrt::exports::ProgramDesc`):
 /// `magic, text_len, code_start, atom_table, export_table, record_table, stackmap_table,
-/// pcln_table, on_load_table, prim_table, literals, xret, entry_xentry, entry_arity`
-/// (`entry_arity` 0: `mod:fun()`; 1: `mod:fun(Argv)` with the command-line arguments as a
-/// list of strings).
+/// pcln_table, on_load_table, prim_table, literals, xret, entry_xentry, entry_arity,
+/// bif_families` (`entry_arity` 0: `mod:fun()`; 1: `mod:fun(Argv)` with the command-line
+/// arguments as a list of strings; `bif_families`, present with
+/// `PROGRAM_DESC_FLAG_BIF_FAMILIES` in the magic: the `beamc_bif_families` table).
 pub const PROGRAM_DESC_TABLES: [&str; 10] = [
     abi::SYM_CODE_START,
     abi::SYM_ATOM_TABLE,
@@ -885,6 +886,20 @@ pub fn entry_xentry_symbol(
     Ok(x)
 }
 
+/// Symbols of the runtime BIF families a program with this atom table can call
+/// (`beamc_core::abi_names::bif_family`): a family whose module atom it holds, or every
+/// family when it can make atoms at run time.
+pub fn bif_families(atoms: &[String]) -> Vec<&'static str> {
+    use beamc_core::abi_names::bif_family::{ATOM_SOURCES, FAMILIES};
+    let has = |name: &str| atoms.iter().any(|a| a == name);
+    let mints_atoms = ATOM_SOURCES.iter().any(|f| has(f));
+    FAMILIES
+        .iter()
+        .filter(|(module, _)| mints_atoms || has(module))
+        .map(|&(_, symbol)| symbol)
+        .collect()
+}
+
 fn align_vec(v: &mut Vec<u8>, a: usize, fill: u8) {
     while !v.len().is_multiple_of(a) {
         v.push(fill);
@@ -917,6 +932,7 @@ pub fn append_entry_glue(
     if magic == PROGRAM_DESC_MAGIC_PAGED_PCLN && obj_startup::compress(p) {
         magic = PROGRAM_DESC_MAGIC_PACKED_STARTUP;
     }
+    magic |= beamc_core::abi_names::PROGRAM_DESC_FLAG_BIF_FAMILIES;
     let text_len = p.text.len() as u64;
     // Descriptor in relro.
     align_vec(&mut p.relro, 8, 0);
@@ -934,12 +950,48 @@ pub fn append_entry_glue(
     }
     p.relro
         .extend_from_slice(&(entry_arity as u64).to_le_bytes());
+    use beamc_core::abi_names::bif_family::TABLE_SYMBOL;
+    p.relro_relocs.push(Relocation {
+        offset: p.relro.len() as u32,
+        symbol: TABLE_SYMBOL.into(),
+        kind: RelocKind::Abs64,
+        addend: 0,
+    });
+    p.relro.extend_from_slice(&0u64.to_le_bytes());
     p.symbols.push(DefinedSymbol {
         name: PROGRAM_DESC_SYMBOL.into(),
         section: SymSection::Relro,
         offset: desc_off,
         size: p.relro.len() as u32 - desc_off,
         global: true,
+        is_func: false,
+    });
+    // The runtime BIF families this program can reach: the linker keeps exactly these.
+    let atoms: Vec<String> = p
+        .atom_table
+        .iter()
+        .chain(&p.reflection_atoms)
+        .cloned()
+        .collect();
+    let families = bif_families(&atoms);
+    let table_off = p.relro.len() as u32;
+    p.relro
+        .extend_from_slice(&(families.len() as u64).to_le_bytes());
+    for symbol in families {
+        p.relro_relocs.push(Relocation {
+            offset: p.relro.len() as u32,
+            symbol: symbol.into(),
+            kind: RelocKind::Abs64,
+            addend: 0,
+        });
+        p.relro.extend_from_slice(&0u64.to_le_bytes());
+    }
+    p.symbols.push(DefinedSymbol {
+        name: TABLE_SYMBOL.into(),
+        section: SymSection::Relro,
+        offset: table_off,
+        size: p.relro.len() as u32 - table_off,
+        global: false,
         is_func: false,
     });
     // `main`.
