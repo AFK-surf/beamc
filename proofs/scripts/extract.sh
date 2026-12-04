@@ -263,7 +263,7 @@ extract_opt_stages() {
     rewrite::cleanup rewrite::forward_single_pred_params inline::inline_site tco::tco \
     bsm::hoist_starts sroa::sroa sroa::sroa_phis dualabi::dual_abi dualabi::redirect_all \
     unbox::unbox spec::spec_loops gvn::gvn licm::licm sink::sink_boxes specret::spec_return \
-    escape::apply escape::sanitize_flags inline::resolve facts::check_function; do
+    escape::apply escape::sanitize_flags inline::resolve; do
     args+=(--opaque "crate::opt::$leaf")
   done
   args+=(--opaque crate::ssa::verify::verify_code
