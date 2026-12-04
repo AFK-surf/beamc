@@ -7892,7 +7892,16 @@ pub(crate) fn find_cold_start(ops: &[MachOp], ret0: u8, has_trailing_trap: bool)
                 break;
             }
             let slice = &ops[prev_start..start];
-            let is_cold_stub = matches!(slice.first(), Some(MachOp::Label(l)) if *l > p)
+            let ends_raise_to_p = match slice {
+                [.., MachOp::Jmp { label }] if *label == p => true,
+                [.., MachOp::Jmp { label }, MachOp::Trap] if has_trailing_trap && *label == p => true,
+                _ => false,
+            };
+            let is_cold_stub = (matches!(slice.first(), Some(MachOp::Label(l)) if *l > p)
+                || (ends_raise_to_p
+                    && slice
+                        .iter()
+                        .any(|op| matches!(op, MachOp::CallRt { sym: RtSym::Raise, .. }))))
                 && !slice.iter().any(|op| {
                     matches!(
                         op,
