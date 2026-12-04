@@ -1346,27 +1346,27 @@ fn collect_inner(p: &mut Process, need: usize, force_major: bool, retries: u32) 
             .map(|b| (b.end() as usize - p.heap.old_top) / 8)
             .unwrap_or(0);
         if p.heap.old.is_none() {
-            new_old_words = next_heap_size(promote_bound.max(p.heap.young.words()));
+            // Young space can include a one-off evacuation or allocation reserve.
+            // Size the first old block from promotable words and the adaptive target.
+            new_old_words = next_heap_size(promote_bound.max(p.heap.young_target));
         } else if free_old < promote_bound {
             major = true;
         }
     }
 
-    // `last_live` only counts what the previous collection left in the young heap. A major
-    // collection also copies the old generation, so size its to-space from both: sized
-    // from the young part alone, a fullsweep right after a promoting minor spills most of
-    // the old data into survivor fragments, and those (promoted on the next minor, still
-    // pointing into the young heap) force yet another fullsweep.
-    let live_estimate = if major {
-        p.heap.last_live + p.heap.old_used_words()
-    } else {
-        p.heap.last_live
-    };
+    // A fullsweep needs room to evacuate the old generation. Its allocated words are
+    // an upper bound on the copy, including garbage that accumulated between fullsweeps.
+    // Reserve that bound once and use the observed young survivors to size growth headroom.
+    let young_live = p.heap.last_live;
+    let mut target = 2 * young_live;
+    if major {
+        target = target.max(young_live + p.heap.old_used_words());
+    }
     let size = next_heap_size(
         p.heap
             .min_heap
             .max(p.heap.young_target)
-            .max(2 * live_estimate + need),
+            .max(target + need),
     );
     if p.max_heap.size() != 0
         && !p.max_heap.allow_collection(p, size.saturating_add(new_old_words))
@@ -1855,9 +1855,11 @@ mod mailbox_collection_tests {
             p.heap.last_live < 1_000,
             "young live set is small after promotion"
         );
+        let evacuation_words = p.heap.old_used_words() + p.heap.last_live;
         collect(&mut p, 0, true);
         assert!(p.heap.survivors.is_empty(), "fullsweep spilled its copy");
         assert!(p.heap.old.is_none());
+        assert_eq!(p.heap.young.words(), next_heap_size(evacuation_words));
         let mut t = p.roots[0];
         for i in (0..50_000).rev() {
             assert_eq!(t.head(), Eterm::small(i));
@@ -1878,6 +1880,21 @@ mod mailbox_collection_tests {
         assert_eq!(p.raw_trace.as_ptr(), buffer);
         assert!(p.raw_trace.capacity() >= 32);
         assert!(capture_trace(&p, 0).is_empty());
+    }
+
+    #[test]
+    fn initial_old_heap_does_not_inherit_a_large_young_reservation() {
+        let mut p = test_process();
+        let list = heap::make_list(&mut p, &[Eterm::small(1), Eterm::small(2)]);
+        p.roots.push(list);
+        collect(&mut p, 100_000, true);
+        assert!(p.heap.young.words() >= 100_000);
+
+        collect(&mut p, 0, false);
+        let old = p.heap.old.as_ref().expect("promoted live list");
+        assert_eq!(old.words(), p.heap.young_target);
+        assert_eq!(p.roots[0].head(), Eterm::small(1));
+        assert_eq!(p.roots[0].tail().head(), Eterm::small(2));
     }
 
     #[test]
