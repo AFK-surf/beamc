@@ -79,7 +79,7 @@ pub struct Runtime {
     /// steal scans on the 99.99% normal-priority path).
     urgent_total: AtomicUsize,
     names: Mutex<HashMap<u32, Eterm>>,
-    registry: Box<[RwLock<HashMap<u64, ProcRef>>]>,
+    registry: Box<[RwLock<ProcTable>]>,
     rr: AtomicUsize,
     timer_refs: Mutex<HashMap<u64, TimerRef>>,
 }
@@ -96,6 +96,36 @@ static RT: OnceLock<Runtime> = OnceLock::new();
 static NEXT_REF: crate::pad::CachePadded<AtomicU64> =
     crate::pad::CachePadded::new(AtomicU64::new(1));
 const REG_SHARDS: usize = 64;
+
+/// One shard of the process table. Pids are runtime-generated sequential ids, never
+/// attacker-chosen keys, so the table hashes them with an integer finalizer instead of
+/// SipHash (~3% of a message-passing benchmark on every `send`/`lookup`).
+type ProcTable = HashMap<u64, ProcRef, std::hash::BuildHasherDefault<PidHasher>>;
+
+#[derive(Default)]
+struct PidHasher(u64);
+
+impl std::hash::Hasher for PidHasher {
+    /// hashbrown indexes buckets with the low bits and tags with the top 7, and a shard
+    /// holds only ids `≡ k (mod REG_SHARDS)`, whose low bits a plain multiply would keep
+    /// equal: the splitmix64 finalizer mixes every input bit into every output bit.
+    #[inline]
+    fn write_u64(&mut self, id: u64) {
+        let mut x = id;
+        x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        self.0 = x ^ (x >> 31);
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.write_u64((self.0 << 8) | u64::from(b));
+        }
+    }
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0
+    }
+}
 
 thread_local! {
     static SCHED_ID: Cell<usize> = const { Cell::new(usize::MAX) };
@@ -121,7 +151,7 @@ pub fn start(config: Config) -> &'static Runtime {
             urgent_total: AtomicUsize::new(0),
             names: Mutex::new(HashMap::new()),
             registry: (0..REG_SHARDS)
-                .map(|_| RwLock::new(HashMap::new()))
+                .map(|_| RwLock::new(ProcTable::default()))
                 .collect(),
             rr: AtomicUsize::new(0),
             timer_refs: Mutex::new(HashMap::new()),
@@ -167,7 +197,7 @@ impl Runtime {
     pub fn now_ns(&self) -> u64 {
         self.start.elapsed().as_nanos() as u64 + 1
     }
-    fn shard(&self, id: u64) -> &RwLock<HashMap<u64, ProcRef>> {
+    fn shard(&self, id: u64) -> &RwLock<ProcTable> {
         &self.registry[(id as usize) % REG_SHARDS]
     }
     pub fn process_count(&self) -> usize {
@@ -2859,6 +2889,26 @@ pub fn total_context_switches() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pid_hashes_spread_within_a_registry_shard() {
+        use std::hash::{BuildHasher, BuildHasherDefault};
+        let hasher = BuildHasherDefault::<PidHasher>::default();
+        for k in [0u64, 1, 7, 63] {
+            // The ids one shard holds: `k + 64 j`.
+            let ids: Vec<u64> = (0..64).map(|j| k + REG_SHARDS as u64 * j).collect();
+            let low: std::collections::HashSet<u64> =
+                ids.iter().map(|&id| hasher.hash_one(id) & 63).collect();
+            let tags: std::collections::HashSet<u64> =
+                ids.iter().map(|&id| hasher.hash_one(id) >> 57).collect();
+            assert!(
+                low.len() >= 32,
+                "shard {k}: {} distinct bucket indices",
+                low.len()
+            );
+            assert!(tags.len() >= 32, "shard {k}: {} distinct tags", tags.len());
+        }
+    }
 
     fn receive_timer(deadline: u64, pid: u64) -> Timer {
         Timer {
