@@ -1,4 +1,7 @@
 import BeamcProofs.Opt.Extracted.PipelineDriverFinish
+import BeamcProofs.Opt.Extracted.PipelineDriverChecks
+import BeamcProofs.Opt.Extracted.WellFormed
+import BeamcProofs.Opt.Extracted.FactReadScope
 import BeamcProofs.Opt.Extracted.SinkSimulation
 import BeamcProofs.Opt.FullPassSound.Gvn.ProgramPass
 import BeamcProofs.Opt.FullPassSound.Licm.ProgramPass
@@ -10,7 +13,8 @@ open Aeneas Aeneas.Std Result BeamcCore.Opt
 open BeamcProofs.Spec FullMachine FullSsa FullPassSound
 open FullPassSound.Gvn (GvnExecution GvnInputDomain LinkedGvn ReferenceExternalEntries)
 open FullPassSound.Licm (HoistRound HoistRounds HoistRoundDomain HoistRoundSilence LinkedHoistRound)
-open FullPassSound.Fold (PeepholeExecution PeepholeCoordinates LinkedPeephole PeepholeReplay)
+open FullPassSound.Fold (PeepholeExecution PeepholeCoordinates LinkedPeephole PeepholeReplay
+  PeepholeAliasFunctionWf PeepholeFloatAliasSlots IntegerLiteralWf FloatLiteralResultsAreRaw PeepholeSourceFacts)
 
 /-- The driver's selected states are the entry states of the same exported
 call in the two reference programs. -/
@@ -90,22 +94,86 @@ theorem licm_driver_refines {World : Type} {ctx : DriverProjection World}
     obtain ⟨site⟩ := sites round
     exact prior.trans site.refines
 
+noncomputable def peepholeCoordinates {p q : ssa.SsaProgram} {i : Usize} {facts next : opt.facts.Facts}
+    (run : PeepholeExecution p q i facts next) : PeepholeCoordinates run :=
+  Classical.choice run.coordinates
+
 structure PeepholeDriverSite {World : Type} (ctx : DriverProjection World)
     (runtime : Runtime World) {p q : ssa.SsaProgram} {i : Usize} {facts next : opt.facts.Facts}
     (run : PeepholeExecution p q i facts next) where
-  coordinates : PeepholeCoordinates run
-  lowered : LinkedPeephole run coordinates (ctx.program p) (ctx.program q) (ctx.external p)
+  lowered : LinkedPeephole run (peepholeCoordinates run) (ctx.program p) (ctx.program q) (ctx.external p)
   replay : PeepholeReplay lowered runtime
   entry : replay.simulation.related (ctx.initial q) (ctx.initial p)
+
+structure PeepholeReplayConditions {World : Type} {runtime : Runtime World}
+    {p q : ssa.SsaProgram} {i : Usize} {facts next : opt.facts.Facts}
+    {run : PeepholeExecution p q i facts next} {source target : Program} {external : Exports}
+    (lowered : LinkedPeephole run (peepholeCoordinates run) source target external) where
+  edgesFit : ∀ g, ssa.verify.build_segments run.original = ok g → g.slist.val.length < 2 ^ 32
+  targetEdgesFit : ∀ g, ssa.verify.build_segments run.updated = ok g → g.slist.val.length < 2 ^ 32
+  tableFit : run.scanned.val_types.val.length ≤ 2 ^ 32
+  sourceAliasWf : PeepholeAliasFunctionWf run.original
+  targetAliasWf : PeepholeAliasFunctionWf run.updated
+  floatAliasSlots : PeepholeFloatAliasSlots lowered
+  integerLiteral : IntegerLiteralWf run.original
+  floatLiteralTypes : FloatLiteralResultsAreRaw (peepholeCoordinates run)
+  sourceFacts : PeepholeSourceFacts lowered runtime
+
+/-- Source and target verification are recovered from the exact scan
+results. The caller supplies the machine representation conditions. -/
+theorem PeepholeDriverSite.of_checked {World : Type} {runtime : Runtime World} {ctx : DriverProjection World}
+    {p q : ssa.SsaProgram} {i : Usize} {facts next : opt.facts.Facts}
+    (run : PeepholeExecution p q i facts next)
+    (before : CoreToFullSsa.program p (ctx.external p) = some (ctx.program p))
+    (after : CoreToFullSsa.program q ((peepholeCoordinates run).layout.exports (ctx.external p)) =
+      some (ctx.program q))
+    (exports : ReferenceExternalEntries p (ctx.external p))
+    (closures : Dce.checkClosureDeclarations p q = true)
+    (wellFormed : opt.wf.check_program p = ok (.Ok ()))
+    (verifiedBefore : opt.verify_all p = ok true)
+    (verifiedAfter : opt.verify_all q = ok true)
+    (sourceBounds : FactReadScope.IndexBounds p) (targetBounds : FactReadScope.IndexBounds q)
+    (replay : ∀ lowered : LinkedPeephole run (peepholeCoordinates run) (ctx.program p) (ctx.program q) (ctx.external p),
+      Nonempty (PeepholeReplayConditions (runtime := runtime) lowered))
+    (entry : ∀ {lowered : LinkedPeephole run (peepholeCoordinates run) (ctx.program p) (ctx.program q)
+      (ctx.external p)} (proof : PeepholeReplay lowered runtime),
+      proof.simulation.related (ctx.initial q) (ctx.initial p)) :
+    Nonempty (PeepholeDriverSite ctx runtime run) := by
+  have updated : q.functions.val[i.val]? = some run.updated := by
+    rw [congrArg ssa.SsaProgram.functions run.outputIs, alloc.vec.Vec.set_val_eq,
+      List.getElem?_set_self (List.getElem?_eq_some_iff.mp run.originalAt).1]
+  obtain ⟨_, _, _, _, _, _, _, graph, _⟩ := (WellFormed.program_function_checks wellFormed run.originalAt).definitions
+  obtain ⟨lowered⟩ := Fold.linked_peephole (peepholeCoordinates run) before after exports closures
+  obtain ⟨supplied⟩ := replay lowered
+  let proof : PeepholeReplay lowered runtime := {
+    verified := verify_all_function verifiedBefore run.originalAt
+    targetVerified := verify_all_function verifiedAfter updated
+    codeFit := sourceBounds.instructions _ (List.mem_of_getElem? run.originalAt)
+    targetCodeFit := targetBounds.instructions _ (List.mem_of_getElem? updated)
+    rowsFit := FullPassSound.Gvn.production_block_count_fits graph
+    edgesFit := supplied.edgesFit
+    targetEdgesFit := supplied.targetEdgesFit
+    tableFit := supplied.tableFit
+    sourceAliasWf := supplied.sourceAliasWf
+    targetAliasWf := supplied.targetAliasWf
+    floatAliasSlots := supplied.floatAliasSlots
+    integerLiteral := supplied.integerLiteral
+    floatLiteralTypes := supplied.floatLiteralTypes
+    sourceFacts := supplied.sourceFacts
+  }
+  exact ⟨⟨lowered, proof, entry proof⟩⟩
 
 theorem peephole_driver_refines {World : Type} {ctx : DriverProjection World}
     {runtime : Runtime World} {p q : ssa.SsaProgram} {i : Usize} {facts next : opt.facts.Facts}
     (ran : opt.fold.peephole p i facts = ok (q, next))
-    (sites : ∀ run : PeepholeExecution p q i facts next,
+    (sites : ∀ run : PeepholeExecution p q i facts next, p ≠ q →
       Nonempty (PeepholeDriverSite ctx runtime run)) :
     Between runtime ctx.program ctx.initial p q := by
+  by_cases unchanged : p = q
+  · subst q
+    exact refines_refl runtime _ _
   obtain ⟨run⟩ := Fold.peephole_execution ran
-  obtain ⟨site⟩ := sites run
+  obtain ⟨site⟩ := sites run unchanged
   exact refines_of_simulation site.replay.simulation site.entry
 
 end BeamcProofs.Opt.Extracted.Pipeline

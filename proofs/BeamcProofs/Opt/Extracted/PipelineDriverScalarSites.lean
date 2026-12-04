@@ -45,12 +45,12 @@ structure ScalarDriverSites {World : Type} (ctx : DriverProjection World)
   version : ∀ {p q i header worker body preheader facts next}
     (edit : SpecLoop.Version p q i header worker body preheader facts next),
     Nonempty (SpecLoop.Linked runtime (ctx.program p) (ctx.program q) (ctx.initial p) (ctx.initial q) edit)
-  peephole : ∀ {p q i facts next} (run : PeepholeExecution p q i facts next),
+  peephole : ∀ {p q i facts next} (run : PeepholeExecution p q i facts next), p ≠ q →
     Nonempty (PeepholeDriverSite ctx runtime run)
   gvn : ∀ {p q i n} (run : GvnExecution p q i n), Nonempty (GvnDriverSite ctx runtime run)
   licm : ∀ {p q i facts next} (round : HoistRound i p q facts next),
     Nonempty (LicmDriverSite ctx runtime round)
-  sink : ∀ {p i f g count} (sweep : SinkLayout.Sweep f g count),
+  sink : ∀ {p i f g count} (sweep : SinkLayout.Sweep f g count), f ≠ g →
     let before := replaceFunction p i f
     let after := replaceFunction p i g
     Nonempty (RelocatedSites runtime (ctx.program before) (ctx.program after)
@@ -71,9 +71,18 @@ private theorem sink_driver_refines {World : Type} {ctx : DriverProjection World
     Between runtime ctx.program ctx.initial p (replaceFunction p i g) := by
   let code f := ctx.program (replaceFunction p i f)
   let initial f := ctx.initial (replaceFunction p i f)
-  have result := SinkSimulation.semantic_refinement ran runtime code initial (fun sweep => by
-    obtain ⟨linked⟩ := sites.sink (p := p) (i := i) sweep
-    exact ⟨linked.layout, linked.entry, linked.atSite⟩)
+  have result : ForwardRewrite.Refines runtime (code f) (code g) (initial f) (initial g) := by
+    have history := SinkLayout.sweeps ran
+    clear ran
+    induction history with
+    | initial => exact refines_refl runtime _ _
+    | @next input output _ _ _ _ sweep _ earlier =>
+      by_cases same : input = output
+      · subst output
+        exact earlier
+      · obtain ⟨linked⟩ := sites.sink (p := p) (i := i) sweep same
+        exact earlier.trans
+          (SinkSimulation.sweep_semantic_refinement sweep runtime _ _ linked.layout _ _ linked.entry linked.atSite)
   simpa only [code, initial, replaceFunction_self selected] using result
 
 /-- Compose the concrete replay and linking obligations in the order of the

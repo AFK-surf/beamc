@@ -72,6 +72,39 @@ private theorem OptimizerResult.refines {World : Type} {ctx : DriverProjection W
   | plain ran => exact optimize_program_refines_linked inputs ran before after
   | withStats ran => exact optimize_program_with_stats_refines_linked inputs ran before after
 
+/-- A certificate is tied to one successful production invocation, both of
+its checked CoreSSA projections, and the actual states at those entries.
+The frontend may assign different PCs and slots than the optimizer projection. -/
+structure VerifiedOptimizerRun {World : Type} (runtime : Runtime World)
+    (p : BeamcCore.Opt.ssa.SsaProgram) (plan : BeamcCore.Opt.witness.ProgramWitness)
+    (q : BeamcCore.Opt.ssa.SsaProgram) (source target : FullSsa.Program) (start finish : State World) :
+    Prop where
+  run : OptimizerResult p plan q
+  linked : ∃ (externalBefore externalAfter : FullMachine.Exports) (input : FullSsa.Program) (entry : State World),
+    CoreToFullSsa.program p externalBefore = some input ∧
+    CoreToFullSsa.program q externalAfter = some target ∧
+    ForwardRewrite.Refines runtime source input start entry ∧
+    ForwardRewrite.Refines runtime input target entry finish
+
+theorem VerifiedOptimizerRun.refines {World : Type} {runtime : Runtime World}
+    {p plan q source target} {start finish : State World}
+    (checked : VerifiedOptimizerRun runtime p plan q source target start finish) :
+    ForwardRewrite.Refines runtime source target start finish := by
+  obtain ⟨_, _, _, _, _, _, frontend, optimized⟩ := checked.linked
+  exact frontend.trans optimized
+
+/-- The uniform production-site proof remains available as a constructor for
+the certificate. Its frontend bridge may be reflexive for identical projections. -/
+theorem VerifiedOptimizerRun.of_driver {World : Type} {runtime : Runtime World}
+    {ctx : DriverProjection World} (inputs : ProductionDriverInputs ctx runtime)
+    {p plan q source input target} {start : State World} (ran : OptimizerResult p plan q)
+    (before : CoreToFullSsa.program p (ctx.external p) = some input)
+    (after : CoreToFullSsa.program q (ctx.external q) = some target)
+    (frontend : ForwardRewrite.Refines runtime source input start (ctx.entry input)) :
+    VerifiedOptimizerRun runtime p plan q source target start (ctx.entry target) :=
+  ⟨ran, ctx.external p, ctx.external q, input, ctx.entry input, before, after, frontend,
+    ran.refines inputs before after⟩
+
 /-- The decoded BEAM source and its entry describe the same execution in
 the finite-prefix and terminating-run guarantees. -/
 structure SelectedBeamRefinement {World : Type} {isa : Mach.LTS} {abi : EventABI isa.St World}
@@ -163,13 +196,11 @@ private theorem link_selection {World : Type} {ops : List mach.MachOp} {runtime 
 /-- Compose the extracted optimizer with the exact x86-64 bytes emitted
 from the selected Mach operations. The source projection ties the decoded
 BEAM program to the input of that optimizer invocation. -/
-theorem beam_opt_to_x86_refines {World : Type} {ctx : DriverProjection World}
-    {runtime : Runtime World} (inputs : ProductionDriverInputs ctx runtime)
-    {p q plan} (ran : OptimizerResult p plan q)
-    {source : FullBeam.Program} {target : FullSsa.Program} {link bytes}
+theorem beam_opt_to_x86_refines {World : Type} {runtime : Runtime World}
+    {p q plan} {source : FullBeam.Program} {target : FullSsa.Program}
+    {start optimizedStart : State World} {link bytes}
     (decoded : ByteProgram link bytes source)
-    (before : CoreToFullSsa.program p (ctx.external p) = some (compile source))
-    (after : CoreToFullSsa.program q (ctx.external q) = some target)
+    (checked : VerifiedOptimizerRun runtime p plan q (compile source) target start optimizedStart)
     (e0 : encode.x86_64.X86Emitter) (ops : Slice mach.MachOp)
     (labels : U32) (safepoints : Usize) (base : U32)
     (fragment : ∀ (i : Nat) op, ops.val[i]? = some op → FragX86 op)
@@ -179,7 +210,7 @@ theorem beam_opt_to_x86_refines {World : Type} {ctx : DriverProjection World}
     (abi : EventABI X86St World) (layout : SsaToMach.FullTrace.Placement)
     (selection : MachOpSelection ops.val runtime (SsaToMach.FullTrace.step runtime target layout))
     (machine : MState) (startPc : machine.pc = 0) (initialFlags : machine.mulOverflow = none)
-    (entry : selection.represents (ctx.entry target) (machine, (ctx.entry target).process.world))
+    (entry : selection.represents optimizedStart (machine, optimizedStart.process.world))
     (links : ∀ address, SelectionABI selection abi (X86Match address)) :
     ∃ out e address,
       ∃ selected : TraceSelection (x86LTS e.buf.val) abi runtime (x86RedsBackend e.buf.val) (fun _ => none)
@@ -188,25 +219,23 @@ theorem beam_opt_to_x86_refines {World : Type} {ctx : DriverProjection World}
         out.bad = false ∧ (x86Init address machine).pc = e0.buf.val.length ∧
         ForwardSim (machLTS ops.val) (x86LTS e.buf.val) (X86Match address) ∧
         EmitsSelection selection (X86Match address) selected ∧
-        SelectedBeamRefinement selected ⟨x86Init address machine, (ctx.entry target).process.world⟩
-          link bytes source (ctx.entry (compile source)) := by
-  obtain ⟨out, e, address, emitted, success, start, simulation⟩ :=
+        SelectedBeamRefinement selected ⟨x86Init address machine, optimizedStart.process.world⟩
+          link bytes source start := by
+  obtain ⟨out, e, address, emitted, success, origin, simulation⟩ :=
     x86_emit_ops_sim e0 ops labels safepoints base fragment localLabels bufferFit offsetFit
   obtain ⟨selected, initial, groups⟩ :=
     link_selection (reds := x86RedsBackend e.buf.val) (links address) simulation entry
       (x86Init_match address machine initialFlags)
-  exact ⟨out, e, address, selected, emitted, success, by simpa only [x86Init, startPc] using start,
-    simulation, groups, selected_optimized_beam_refines decoded (ran.refines inputs before after) selected initial⟩
+  exact ⟨out, e, address, selected, emitted, success, by simpa only [x86Init, startPc] using origin,
+    simulation, groups, selected_optimized_beam_refines decoded checked.refines selected initial⟩
 
 /-- AArch64 uses the same optimizer and Mach group argument. The encoder
 proof accounts for any pending compare/branch fusion between groups. -/
-theorem beam_opt_to_a64_refines {World : Type} {ctx : DriverProjection World}
-    {runtime : Runtime World} (inputs : ProductionDriverInputs ctx runtime)
-    {p q plan} (ran : OptimizerResult p plan q)
-    {source : FullBeam.Program} {target : FullSsa.Program} {link bytes}
+theorem beam_opt_to_a64_refines {World : Type} {runtime : Runtime World}
+    {p q plan} {source : FullBeam.Program} {target : FullSsa.Program}
+    {start optimizedStart : State World} {link bytes}
     (decoded : ByteProgram link bytes source)
-    (before : CoreToFullSsa.program p (ctx.external p) = some (compile source))
-    (after : CoreToFullSsa.program q (ctx.external q) = some target)
+    (checked : VerifiedOptimizerRun runtime p plan q (compile source) target start optimizedStart)
     (e0 : encode.aarch64.A64Emitter) (ops : Slice mach.MachOp)
     (labels : U32) (safepoints : Usize) (base : U32)
     (fragment : ∀ (i : Nat) op, ops.val[i]? = some op → FragA64 op)
@@ -216,7 +245,7 @@ theorem beam_opt_to_a64_refines {World : Type} {ctx : DriverProjection World}
     (abi : EventABI A64St World) (layout : SsaToMach.FullTrace.Placement)
     (selection : MachOpSelection ops.val runtime (SsaToMach.FullTrace.step runtime target layout))
     (machine : MState) (startPc : machine.pc = 0) (initialFlags : machine.mulOverflow = none)
-    (entry : selection.represents (ctx.entry target) (machine, (ctx.entry target).process.world))
+    (entry : selection.represents optimizedStart (machine, optimizedStart.process.world))
     (links : ∀ (address : Nat → Nat) pending, pending 0 = none → pending ops.val.length = none →
       SelectionABI selection abi (A64FusedMatch address pending)) :
     ∃ out e address pending,
@@ -227,16 +256,16 @@ theorem beam_opt_to_a64_refines {World : Type} {ctx : DriverProjection World}
         pending ops.val.length = none ∧
         ForwardSim (machLTS ops.val) (a64LTS e.buf.val) (A64FusedMatch address pending) ∧
         EmitsSelection selection (A64FusedMatch address pending) selected ∧
-        SelectedBeamRefinement selected ⟨a64Init address machine, (ctx.entry target).process.world⟩
-          link bytes source (ctx.entry (compile source)) := by
-  obtain ⟨out, e, address, pending, emitted, success, start, first, last, simulation⟩ :=
+        SelectedBeamRefinement selected ⟨a64Init address machine, optimizedStart.process.world⟩
+          link bytes source start := by
+  obtain ⟨out, e, address, pending, emitted, success, origin, first, last, simulation⟩ :=
     a64_emit_ops_sim e0 ops labels safepoints base fragment localLabels bufferFit offsetFit
   have aligned : A64FusedMatch address pending machine (a64Init address machine) :=
     (a64_fused_match_boundary (startPc ▸ first)).mpr (a64Init_match address machine initialFlags)
   obtain ⟨selected, initial, groups⟩ :=
     link_selection (reds := a64RedsBackend e.buf.val) (links address pending first last) simulation entry aligned
-  exact ⟨out, e, address, pending, selected, emitted, success, by simpa only [a64Init, startPc] using start,
+  exact ⟨out, e, address, pending, selected, emitted, success, by simpa only [a64Init, startPc] using origin,
     first, last, simulation, groups,
-    selected_optimized_beam_refines decoded (ran.refines inputs before after) selected initial⟩
+    selected_optimized_beam_refines decoded checked.refines selected initial⟩
 
 end BeamcProofs.Sim.EndToEnd

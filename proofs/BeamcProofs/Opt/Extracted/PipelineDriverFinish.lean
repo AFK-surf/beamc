@@ -187,8 +187,13 @@ structure FinishSites (ctx : DriverProjection World) (runtime : Runtime World)
 
 theorem finish_function_refines {p : ssa.SsaProgram} {i : Usize} {f g : ssa.SsaFunction}
     (selected : p.functions.val[i.val]? = some f) (ran : opt.finish_one f = ok g)
-    (cleanup : CleanupLink runtime ctx.program ctx.initial) (sites : FinishSites ctx runtime p i) :
+    (cleanup : CleanupLink runtime ctx.program ctx.initial) (cover : f ≠ g → FinishSites ctx runtime p i) :
     Between runtime ctx.program ctx.initial p (replaceFunction p i g) := by
+  by_cases unchanged : f = g
+  · subst g
+    rw [replaceFunction_self selected]
+    exact refines_refl runtime _ _
+  have sites := cover unchanged
   let program (fn : ssa.SsaFunction) := ctx.program (replaceFunction p i fn)
   let initial (fn : ssa.SsaFunction) := ctx.initial (replaceFunction p i fn)
   have result := finish_one_refines runtime ran program initial

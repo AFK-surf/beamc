@@ -22,15 +22,12 @@ structure ProductionDriverInputs {World : Type} (ctx : DriverProjection World)
     Nonempty (ReachableSites runtime (ctx.program p) (ctx.program q) (ctx.initial p) (ctx.initial q)
       (fun related s t => ∀ edit : InlineSite.Production p q facts next key,
         InlineRefinement.Site runtime (ctx.program p) (ctx.program q) edit related s t))
-  tco : ∀ {p q i facts next count}, opt.tco.tco p i facts = ok (count, q, next) →
-    q ≠ p → Nonempty (TcoSites ctx runtime p q i)
-  hoist : ∀ {p f g i facts next count}, p.functions.val[i.val]? = some f →
-    opt.bsm.hoist_starts f facts i = ok (count, g, next) →
-    ∀ {source target old new header} (edit : Bsm.Hoist source target old new i header),
-      Nonempty (Bsm.Linked runtime
+  tco : ∀ {p q i} (output : TcoOutput p q i), Nonempty (TcoSites ctx runtime output)
+  hoist : ∀ {p i source target old new header} (edit : Bsm.Hoist source target old new i header),
+      i.val < p.functions.val.length → Nonempty (Bsm.Linked runtime
         (ctx.program (replaceFunction p i source)) (ctx.program (replaceFunction p i target))
         (ctx.initial (replaceFunction p i source)) (ctx.initial (replaceFunction p i target)) edit)
-  finish : ∀ {p i f g}, p.functions.val[i.val]? = some f → opt.finish_one f = ok g →
+  finish : ∀ {p i f g}, p.functions.val[i.val]? = some f → opt.finish_one f = ok g → f ≠ g →
     FinishSites ctx runtime p i
   sroa : ∀ {p q i arity} (edit : Sroa.AppliedOne p q i arity),
     Nonempty (Sroa.ApplicationLink runtime (ctx.program p) (ctx.program q) (ctx.initial p) (ctx.initial q) edit)
@@ -57,8 +54,10 @@ theorem ProductionDriverInputs.driver {World : Type} {ctx : DriverProjection Wor
     fold := fun ran => fold_refines runtime ran ctx.program ctx.initial
       (fun ran => fold_function_refines ran inputs.fold) cleanup
     inlineTco := fun ran => inline_tco_refines runtime ran ctx.program ctx.initial inline
-      (fun ran => tco_function_refines ran (inputs.tco ran))
-      (fun selected ran => hoist_function_refines selected ran (inputs.hoist selected ran)) cleanup
+      (fun ran => tco_function_refines ran inputs.tco)
+      (fun {p _ _ i _ _ _} selected ran =>
+        hoist_function_refines selected ran (fun edit => inputs.hoist (p := p) (i := i) edit
+          (List.getElem?_eq_some_iff.mp selected).1)) cleanup
     sroaDualAbi := fun ran => sroa_dualabi_refines runtime ran ctx.program ctx.initial inputs.sroa inputs.dualAbi
     scalar := inputs.scalar.stages inputs.fold cleanup
     finish := {
