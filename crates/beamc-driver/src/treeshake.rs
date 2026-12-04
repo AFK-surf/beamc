@@ -739,13 +739,102 @@ pub fn parse_app_file(src: &str, origin: &str) -> Result<AppSpec, CompileError> 
     Ok(spec)
 }
 
+fn ebin_lib_root_with_cwd(parent: &Path, cwd: Option<&Path>) -> Option<PathBuf> {
+    if parent.file_name().and_then(|n| n.to_str()) != Some("ebin") {
+        return None;
+    }
+    if let Some(app_dir) = parent.parent().filter(|p| p.file_name().is_some()) {
+        let lib_root = app_dir
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        return Some(lib_root.to_path_buf());
+    }
+    let resolved = std::fs::canonicalize(parent).ok().or_else(|| {
+        let mut rel = parent;
+        while let Ok(stripped) = rel.strip_prefix(".") {
+            rel = stripped;
+        }
+        cwd.map(|c| c.join(rel))
+    })?;
+    let app_dir = resolved.parent().filter(|p| p.file_name().is_some())?;
+    let lib_root = app_dir.parent().filter(|p| !p.as_os_str().is_empty())?;
+    Some(lib_root.to_path_buf())
+}
+
+fn scan_lib_root_ebins(
+    lib_root: &Path,
+    seen_roots: &mut HashSet<PathBuf>,
+    seen: &mut HashSet<PathBuf>,
+    dirs: &mut Vec<PathBuf>,
+) {
+    if !seen_roots.insert(lib_root.to_path_buf()) {
+        return;
+    }
+    let Ok(rd) = std::fs::read_dir(lib_root) else {
+        return;
+    };
+    let mut children: Vec<PathBuf> = rd.filter_map(|e| e.ok().map(|e| e.path())).collect();
+    children.sort();
+    for child in children {
+        let ebin = child.join("ebin");
+        if ebin.is_dir() && seen.insert(ebin.clone()) {
+            dirs.push(ebin);
+        }
+    }
+}
+
 /// Collect unique directories to search for `<app>.app` files from the input `.beam` paths.
 ///
-/// Includes each input file's parent directory (typically `ebin/`) and, if a parent directory
-/// is not named `ebin` and contains an `ebin/` subdirectory, that subdirectory as well.
+/// Equivalent to [`collect_app_search_dirs_with_extra`] with no explicit `--app-dir` entries.
 pub fn collect_app_search_dirs(beam_inputs: &[PathBuf]) -> Vec<PathBuf> {
+    collect_app_search_dirs_with_extra(beam_inputs, &[])
+}
+
+/// Collect unique directories to search for `<app>.app` files from explicit `--app-dir` roots
+/// and input `.beam` paths.
+///
+/// Search priority is two-pass so explicit inputs always win over auto-discovered siblings:
+/// 1. Explicit `app_dir` directories (plus `<app_dir>/ebin` and sorted `<app_dir>/*/ebin`
+///    when not itself named `ebin`), followed by every input `.beam` file's direct parent
+///    directory (plus `<parent>/ebin` for non-`ebin` parents).
+/// 2. Sibling `.../<sibling>/ebin` directories for every `.../<app>/ebin` input layout, so
+///    0-`.beam` applications (e.g. pure C-library apps whose `ebin/` contains only `<app>.app`)
+///    are discovered without extra flags while never shadowing explicit input `.beam` parents.
+///    Non-`ebin` input directories do not scan unrelated siblings.
+pub fn collect_app_search_dirs_with_extra(
+    beam_inputs: &[PathBuf],
+    app_dirs: &[PathBuf],
+) -> Vec<PathBuf> {
+    let cwd = std::env::current_dir().ok();
+    collect_app_search_dirs_inner(beam_inputs, app_dirs, cwd.as_deref())
+}
+
+fn collect_app_search_dirs_inner(
+    beam_inputs: &[PathBuf],
+    app_dirs: &[PathBuf],
+    cwd: Option<&Path>,
+) -> Vec<PathBuf> {
     let mut seen = HashSet::new();
+    let mut seen_lib_roots = HashSet::new();
     let mut dirs = Vec::new();
+    let mut sibling_lib_roots = Vec::new();
+
+    // Pass 1a: explicit `--app-dir` directories.
+    for app_dir in app_dirs {
+        if seen.insert(app_dir.clone()) {
+            dirs.push(app_dir.clone());
+        }
+        if app_dir.file_name().and_then(|n| n.to_str()) != Some("ebin") {
+            let ebin = app_dir.join("ebin");
+            if ebin.is_dir() && seen.insert(ebin.clone()) {
+                dirs.push(ebin);
+            }
+            scan_lib_root_ebins(app_dir, &mut seen_lib_roots, &mut seen, &mut dirs);
+        }
+    }
+
+    // Pass 1b: direct parent directories of all input `.beam` files.
     for input in beam_inputs {
         let parent = input
             .parent()
@@ -754,13 +843,23 @@ pub fn collect_app_search_dirs(beam_inputs: &[PathBuf]) -> Vec<PathBuf> {
         if seen.insert(parent.to_path_buf()) {
             dirs.push(parent.to_path_buf());
         }
-        if parent.file_name().and_then(|n| n.to_str()) != Some("ebin") {
+        if parent.file_name().and_then(|n| n.to_str()) == Some("ebin") {
+            if let Some(lib_root) = ebin_lib_root_with_cwd(parent, cwd) {
+                sibling_lib_roots.push(lib_root);
+            }
+        } else {
             let ebin = parent.join("ebin");
             if ebin.is_dir() && seen.insert(ebin.clone()) {
                 dirs.push(ebin);
             }
         }
     }
+
+    // Pass 2: auto-discovered sibling `ebin/` directories (lower priority than explicit inputs).
+    for lib_root in sibling_lib_roots {
+        scan_lib_root_ebins(&lib_root, &mut seen_lib_roots, &mut seen, &mut dirs);
+    }
+
     dirs
 }
 
@@ -840,7 +939,7 @@ pub fn resolve_keep_apps(
                 return Err(CompileError::new(
                     "treeshake",
                     format!(
-                        "--keep-app: could not find '{app}.app' in {} input search dir(s)",
+                        "--keep-app: could not find '{app}.app' in {} search dir(s) (pass --app-dir DIR to add search directories)",
                         extra_dirs.len()
                     ),
                 ));
@@ -1385,5 +1484,190 @@ mod tests {
         ] {
             assert!(parse_app_file(bad, "bad.app").is_err(), "expected error for {bad}");
         }
+    }
+
+    #[test]
+    fn keep_app_discovers_zero_beam_sibling_ebin() {
+        let dir = std::env::temp_dir().join(format!(
+            "beamc_keep_app_sibling_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let lib_root = dir.join("lib");
+        let ebin_web = lib_root.join("web_app-0.1.0/ebin");
+        let ebin_native = lib_root.join("native_dep-0.5.2/ebin");
+        std::fs::create_dir_all(&ebin_web).unwrap();
+        std::fs::create_dir_all(&ebin_native).unwrap();
+
+        std::fs::write(
+            ebin_web.join("web_app.app"),
+            r#"{application, web_app, [
+                {mod, {'Elixir.WebApp.Application', []}},
+                {applications, [native_dep]}
+            ]}."#,
+        )
+        .unwrap();
+        // Zero-`.beam` pure C-library app: only `native_dep.app` exists in its `ebin/`.
+        std::fs::write(
+            ebin_native.join("native_dep.app"),
+            r#"{application, native_dep, [{modules, []}, {applications, []}]}."#,
+        )
+        .unwrap();
+
+        let search_dirs = collect_app_search_dirs(&[ebin_web.join("Elixir.WebApp.beam")]);
+        assert!(
+            search_dirs.contains(&ebin_native),
+            "expected sibling 0-.beam ebin {} in {:?}",
+            ebin_native.display(),
+            search_dirs
+        );
+        let mods = resolve_keep_apps(&["web_app".into()], &search_dirs).unwrap();
+        assert_eq!(mods, vec!["Elixir.WebApp.Application"]);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn keep_app_prefers_explicit_input_parent_over_sibling_ebin() {
+        let dir = std::env::temp_dir().join(format!(
+            "beamc_keep_app_priority_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let lib_root = dir.join("lib");
+        let ebin_bar = lib_root.join("bar-1.0/ebin");
+        let ebin_foo_v1 = lib_root.join("foo-1.0/ebin");
+        let ebin_foo_v2 = lib_root.join("foo-2.0/ebin");
+        std::fs::create_dir_all(&ebin_bar).unwrap();
+        std::fs::create_dir_all(&ebin_foo_v1).unwrap();
+        std::fs::create_dir_all(&ebin_foo_v2).unwrap();
+
+        // Stale older version on disk sorts before foo-2.0 alphabetically.
+        std::fs::write(
+            ebin_foo_v1.join("foo.app"),
+            r#"{application, foo, [{mod, {foo_v1_mod, []}}]}."#,
+        )
+        .unwrap();
+        std::fs::write(
+            ebin_foo_v2.join("foo.app"),
+            r#"{application, foo, [{mod, {foo_v2_mod, []}}]}."#,
+        )
+        .unwrap();
+
+        // bar-1.0 comes first, triggering lib_root discovery; explicit foo-2.0 must still win.
+        let search_dirs = collect_app_search_dirs(&[
+            ebin_bar.join("bar.beam"),
+            ebin_foo_v2.join("foo_v2_mod.beam"),
+        ]);
+        let mods = resolve_keep_apps(&["foo".into()], &search_dirs).unwrap();
+        assert_eq!(mods, vec!["foo_v2_mod"]);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn keep_app_relative_ebin_discovers_sibling_with_cwd() {
+        let dir = std::env::temp_dir().join(format!(
+            "beamc_keep_app_rel_ebin_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let lib_root = dir.join("lib");
+        let app_dir = lib_root.join("web_app-0.1.0");
+        let ebin_native = lib_root.join("native_dep-0.5.2/ebin");
+        std::fs::create_dir_all(app_dir.join("ebin")).unwrap();
+        std::fs::create_dir_all(&ebin_native).unwrap();
+        std::fs::write(
+            ebin_native.join("native_dep.app"),
+            r#"{application, native_dep, [{modules, []}, {applications, []}]}."#,
+        )
+        .unwrap();
+
+        for rel in [PathBuf::from("ebin/x.beam"), PathBuf::from("./ebin/x.beam")] {
+            let search_dirs = collect_app_search_dirs_inner(&[rel], &[], Some(&app_dir));
+            assert!(
+                search_dirs.contains(&ebin_native),
+                "relative ebin input failed to discover sibling {} in {:?}",
+                ebin_native.display(),
+                search_dirs
+            );
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn keep_app_explicit_app_dir_ebin_and_lib_root() {
+        let dir = std::env::temp_dir().join(format!(
+            "beamc_keep_app_explicit_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let direct_ebin = dir.join("direct/ebin");
+        let extra_lib = dir.join("extra_lib");
+        let nested_ebin = extra_lib.join("nested_dep-1.0.0/ebin");
+        std::fs::create_dir_all(&direct_ebin).unwrap();
+        std::fs::create_dir_all(&nested_ebin).unwrap();
+
+        std::fs::write(
+            direct_ebin.join("top_app.app"),
+            r#"{application, top_app, [{mod, {top_mod, []}}, {applications, [nested_dep]}]}."#,
+        )
+        .unwrap();
+        std::fs::write(
+            nested_ebin.join("nested_dep.app"),
+            r#"{application, nested_dep, [{mod, {nested_mod, []}}]}."#,
+        )
+        .unwrap();
+
+        let search_dirs = collect_app_search_dirs_with_extra(&[], &[direct_ebin, extra_lib]);
+        let mods = resolve_keep_apps(&["top_app".into()], &search_dirs).unwrap();
+        assert_eq!(mods, vec!["top_mod", "nested_mod"]);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn keep_app_non_ebin_layout_does_not_scan_siblings() {
+        let dir = std::env::temp_dir().join(format!(
+            "beamc_keep_app_non_ebin_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let flat_a = dir.join("dir_a");
+        let unrelated_sibling_ebin = dir.join("dir_b/ebin");
+        std::fs::create_dir_all(&flat_a).unwrap();
+        std::fs::create_dir_all(&unrelated_sibling_ebin).unwrap();
+
+        std::fs::write(
+            unrelated_sibling_ebin.join("unrelated.app"),
+            r#"{application, unrelated, [{mod, {unrelated_mod, []}}]}."#,
+        )
+        .unwrap();
+
+        let search_dirs = collect_app_search_dirs(&[flat_a.join("foo.beam")]);
+        assert!(
+            !search_dirs.contains(&unrelated_sibling_ebin),
+            "non-ebin input layout must not scan sibling dirs: {:?}",
+            search_dirs
+        );
+        assert!(resolve_keep_apps(&["unrelated".into()], &search_dirs).is_err());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

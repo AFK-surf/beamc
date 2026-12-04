@@ -10,7 +10,7 @@ use beamc_driver::link::{
 use beamc_driver::obj_elf::prune_executable_symbols;
 use beamc_driver::target::{host_target, BuildTarget};
 use beamc_driver::treeshake::{
-    collect_app_search_dirs, resolve_keep_apps, tree_shake_beams, TreeShakeConfig,
+    collect_app_search_dirs_with_extra, resolve_keep_apps, tree_shake_beams, TreeShakeConfig,
 };
 use beamc_driver::{
     append_entry_glue_for_link, compile_beams_cas_timed_with_options,
@@ -21,7 +21,7 @@ const VERSION: &str = env!("BEAMC_VERSION");
 
 const USAGE: &str = "usage: beamc [--target linux-x86_64|linux-aarch64|macos-aarch64|openbsd-x86_64|openbsd-aarch64] [-o out] \
 [--emit obj|exe] [--entry mod:fun[/1]] [--tree-shake|--no-tree-shake] [--keep-module mod[,...]]... \
-[--keep-app app[,...]]... [--keep-boot file.boot]... [--no-opt] [--cache-dir DIR] [--runtime libbeamrt.a]... \
+[--keep-app app[,...]]... [--app-dir DIR]... [--keep-boot file.boot]... [--no-opt] [--cache-dir DIR] [--runtime libbeamrt.a]... \
 [--link-extra file]... [--timings] [-V|--version] <module.beam>...
 
   --emit exe --entry mod:fun[/1]  standalone executable: runs mod:fun() (or mod:fun(Argv),
@@ -33,9 +33,13 @@ const USAGE: &str = "usage: beamc [--target linux-x86_64|linux-aarch64|macos-aar
                                trailing `*` prefix wildcard, e.g. `rabbit_*`; implies
                                --tree-shake unless --no-tree-shake is given)
   --keep-app APP[,APP...]      resolve `<app>.app` (and transitive `applications`,
-                               `included_applications`, `optional_applications`) from input
-                               directories and keep each `{mod, {AppMod, _}}` as a tree-shake
+                               `included_applications`, `optional_applications`) from explicit
+                               `--app-dir` directories, input directories, and sibling `ebin/`
+                               directories, keeping each `{mod, {AppMod, _}}` as a tree-shake
                                root (implies --tree-shake unless --no-tree-shake is given)
+  --app-dir DIR                additional directory to search for `<app>.app` files (an `ebin`
+                               directory, an app root with `ebin/`, or a `lib` root containing
+                               `*/ebin`; repeatable)
   --keep-boot FILE             keep all modules referenced in an OTP `.boot` ETF script as
                                tree-shake roots (implies --tree-shake unless --no-tree-shake)
   --runtime PATH               use a specific runtime archive
@@ -89,6 +93,7 @@ fn main() {
     let mut tree_shake: Option<bool> = None;
     let mut keep_modules: Vec<String> = Vec::new();
     let mut keep_apps: Vec<String> = Vec::new();
+    let mut app_dirs: Vec<PathBuf> = Vec::new();
     let mut keep_boots: Vec<PathBuf> = Vec::new();
     let mut use_oracle = true;
     let mut timings = Timings::from_env();
@@ -182,6 +187,17 @@ fn main() {
                 }
                 i += 2;
             }
+            "--app-dir" => {
+                let dir = PathBuf::from(next());
+                if !dir.is_dir() {
+                    fail(format!(
+                        "--app-dir: '{}' is not an existing directory",
+                        dir.display()
+                    ));
+                }
+                app_dirs.push(dir);
+                i += 2;
+            }
             "--keep-boot" => {
                 keep_boots.push(PathBuf::from(next()));
                 i += 2;
@@ -265,7 +281,7 @@ fn main() {
             roots.push(m.clone());
         }
         if !keep_apps.is_empty() {
-            let search_dirs = collect_app_search_dirs(&inputs);
+            let search_dirs = collect_app_search_dirs_with_extra(&inputs, &app_dirs);
             let app_roots = resolve_keep_apps(&keep_apps, &search_dirs)
                 .unwrap_or_else(|e| fail(format!("tree-shake error [{}]: {}", e.stage, e.message)));
             roots.extend(app_roots);
