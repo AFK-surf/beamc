@@ -1985,7 +1985,7 @@ mod tests {
 
     #[test]
     fn structural_keys_spread_across_write_shards() {
-        for (shape, make_key) in crate::term::HASH_TEST_KEYS {
+        for (shape, make_key) in crate::term::tests::HASH_TEST_KEYS {
             let mut source = rt_heap::HeapFrag::new();
             let mut counts = [0; SHARDS_WRITE_CONCURRENT];
             for i in 0..1_024 {

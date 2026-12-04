@@ -210,7 +210,7 @@ impl ProcDict {
 mod tests {
     use super::*;
     use crate::heap::{self, HeapFrag};
-    use crate::term::HASH_TEST_KEYS;
+    use crate::term::tests::HASH_TEST_KEYS;
 
     #[test]
     fn structural_keys_keep_probe_chains_short() {

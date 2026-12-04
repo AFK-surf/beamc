@@ -7,6 +7,10 @@ license.workspace = true
 [lib]
 crate-type = ["rlib", "staticlib"]
 
+[features]
+# Opt in for embedders that need the complete registry without a program descriptor.
+all-bif-families = []
+
 [dependencies]
 beamc-core = { path = "../beamc-core" }
 # Pure-Rust regular expressions for `re` (no PCRE / C library on any target).

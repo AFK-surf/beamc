@@ -13,7 +13,11 @@
 //! addresses of the linked families' `beamrt::bif::BifFamily` statics.
 
 /// `(module, symbol of its runtime `BifFamily` static)`.
-pub const FAMILIES: &[(&str, &str)] = &[("re", "beamrt_bif_family_re")];
+pub const FAMILIES: &[(&str, &str)] = &[
+    ("re", "beamrt_bif_family_re"),
+    ("ets", "beamrt_bif_family_ets"),
+    ("prim_file", "beamrt_bif_family_prim_file"),
+];
 
 /// Functions whose results can hold atoms the program does not contain: atom and ETF
 /// decoding, distribution, NIF libraries (`enif_make_atom`, `enif_binary_to_term`) and

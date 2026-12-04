@@ -1540,29 +1540,6 @@ fn finalize_hash(hash: u64) -> u64 {
     (wide as u64) ^ ((wide >> 64) as u64)
 }
 
-#[cfg(test)]
-type MakeHashTestKey = fn(&mut crate::heap::HeapFrag, i64) -> Eterm;
-
-#[cfg(test)]
-pub(crate) const HASH_TEST_KEYS: [(&str, MakeHashTestKey); 5] = {
-    use crate::heap::{make_binary, make_float, make_tuple};
-
-    [
-        ("big-endian binary", |heap, i| {
-            make_binary(heap, &i.to_be_bytes())
-        }),
-        ("prefixed binary", |heap, i| {
-            make_binary(heap, format!("user_config_{i:04}").as_bytes())
-        }),
-        ("float", |heap, i| make_float(heap, i as f64)),
-        ("tuple with binary tail", |heap, i| {
-            let tail = make_binary(heap, &i.to_be_bytes());
-            make_tuple(heap, &[Eterm::small(7), tail])
-        }),
-        ("small integer", |_, i| Eterm::small(i)),
-    ]
-};
-
 #[inline]
 fn hash_term_raw(t: Eterm, seed: u64) -> u64 {
     let init = seed ^ 0xA076_1D64_78BD_642F;
@@ -2153,8 +2130,29 @@ impl fmt::Display for Eterm {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    type MakeHashTestKey = fn(&mut crate::heap::HeapFrag, i64) -> Eterm;
+
+    pub(crate) const HASH_TEST_KEYS: [(&str, MakeHashTestKey); 5] = {
+        use crate::heap::{make_binary, make_float, make_tuple};
+
+        [
+            ("big-endian binary", |heap, i| {
+                make_binary(heap, &i.to_be_bytes())
+            }),
+            ("prefixed binary", |heap, i| {
+                make_binary(heap, format!("user_config_{i:04}").as_bytes())
+            }),
+            ("float", |heap, i| make_float(heap, i as f64)),
+            ("tuple with binary tail", |heap, i| {
+                let tail = make_binary(heap, &i.to_be_bytes());
+                make_tuple(heap, &[Eterm::small(7), tail])
+            }),
+            ("small integer", |_, i| Eterm::small(i)),
+        ]
+    };
 
     #[test]
     fn equality_fast_paths_match_the_structural_order() {

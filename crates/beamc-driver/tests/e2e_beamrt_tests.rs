@@ -904,14 +904,33 @@ fn e2e_bif_families_link_only_when_the_program_can_reach_them() {
         "e2e_family_re_nif",
         &[("E2E_FAMILY_NIF_PATH", nif.to_str().unwrap())],
     );
-    assert_eq!(out, ["ok", "re", "{match,[{1,1}]}"]);
+    assert_eq!(out, ["ok", "re", "{match,[{1,1}]}", "nif_families_ok"]);
     // A program that can never name `re` leaves the regex engines out of the executable.
     let (without_re, out) = cli_exe(&dir, "e2e_family_none");
     assert_eq!(out, ["hello"]);
-    assert!(
-        with_re > without_re + 1_000_000,
-        "re family not dropped: {with_re} vs {without_re} bytes"
-    );
+    // The all-bif-families feature is an explicit embedder opt-in. The driver
+    // and the test executable normally use the same Cargo-built runtime.
+    let all_linked = beamrt::bif::registered().iter().any(|bif| bif.module == "re");
+    if !all_linked {
+        assert!(
+            with_re > without_re + 1_000_000,
+            "re family not dropped: {with_re} vs {without_re} bytes"
+        );
+    }
+    let (with_ets, out) = cli_exe(&dir, "e2e_family_ets_static");
+    assert_eq!(out, ["ets_ok"]);
+    let (with_file, out) = cli_exe(&dir, "e2e_family_file_apply");
+    assert_eq!(out, ["file_ok"]);
+    let (_, out) = cli_exe(&dir, "e2e_family_ets_file_attr");
+    assert_eq!(out, ["attr_ok"]);
+    if !all_linked {
+        for (family, with) in [("ets", with_ets), ("prim_file", with_file)] {
+            assert!(
+                with > without_re + 64_000,
+                "{family} family not dropped: {with} vs {without_re} bytes"
+            );
+        }
+    }
     // A program big enough for compacted startup metadata (the descriptor's version is
     // rewritten while the object is written): the family flag must survive that.
     let clbg = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/clbg_fixtures");
@@ -952,10 +971,22 @@ fn e2e_bif_families_link_only_when_the_program_can_reach_them() {
         beamc_driver::bif_families(&atoms(&["m", "re", "run"])),
         ["beamrt_bif_family_re"]
     );
+    assert_eq!(
+        beamc_driver::bif_families(&atoms(&["m", "ets", "lookup"])),
+        ["beamrt_bif_family_ets"]
+    );
+    assert_eq!(
+        beamc_driver::bif_families(&atoms(&["m", "prim_file", "internal_normalize_utf8"])),
+        ["beamrt_bif_family_prim_file"]
+    );
+    let symbols: Vec<_> = beamc_core::abi_names::bif_family::FAMILIES
+        .iter()
+        .map(|&(_, symbol)| symbol)
+        .collect();
     for source in beamc_core::abi_names::bif_family::ATOM_SOURCES {
         assert_eq!(
             beamc_driver::bif_families(&atoms(&["m", source])),
-            ["beamrt_bif_family_re"],
+            symbols,
             "{source}"
         );
     }
