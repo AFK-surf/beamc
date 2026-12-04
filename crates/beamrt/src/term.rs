@@ -1460,15 +1460,6 @@ fn hash_atom_into(mut h: u64, id: u32) -> u64 {
 }
 
 #[inline]
-fn hash_immed(h: u64, term: Eterm) -> u64 {
-    if term.is_atom() {
-        hash_atom_into(h, term.atom_id())
-    } else {
-        mix(h, term.0)
-    }
-}
-
-#[inline]
 fn hash_tuple_header(h: u64, subtag: u64, arity: usize) -> u64 {
     mix(h, subtag | ((arity as u64) << 8))
 }
@@ -1535,12 +1526,13 @@ fn hash_bitstring(h: u64, term: Eterm) -> u64 {
     h
 }
 
-/// Structural 64-bit hash: equal (`=:=`) terms hash equally regardless of heap location.
+/// VM-local structural 64-bit hash: equal (`=:=`) terms hash equally regardless of heap location.
+/// Immediate atoms use their interned IDs, which are stable within the VM.
 /// The explicit work stack spills for deep terms, so nesting cannot overflow the OS stack.
 pub fn hash_term(t: Eterm, seed: u64) -> u64 {
     let init = seed ^ 0xA076_1D64_78BD_642F;
     if t.is_immed() {
-        return hash_immed(init, t);
+        return mix(init, t.0);
     }
     if t.is_bitstring() {
         return hash_bitstring(init, t);
@@ -1551,7 +1543,7 @@ pub fn hash_term(t: Eterm, seed: u64) -> u64 {
         while let Some((&word, rest)) = words.split_first() {
             let child = Eterm(word);
             if child.is_immed() {
-                h = hash_immed(h, child);
+                h = mix(h, word);
             } else if child.is_bitstring() {
                 h = hash_bitstring(h, child);
             } else {
@@ -1651,7 +1643,7 @@ fn hash_compound(t: Eterm, mut siblings: &'static [u64], init: u64, mut h: u64) 
             }
         };
         if term.is_immed() {
-            h = hash_immed(h, term);
+            h = mix(h, term.0);
             continue;
         }
         if term.is_cons() {
@@ -1662,7 +1654,7 @@ fn hash_compound(t: Eterm, mut siblings: &'static [u64], init: u64, mut h: u64) 
                 let hd = list.head();
                 let tl = list.tail();
                 if hd.is_immed() {
-                    h = hash_immed(h, hd);
+                    h = mix(h, hd.0);
                     if tl.is_cons() {
                         list = tl;
                         continue;
@@ -1696,7 +1688,7 @@ fn hash_compound(t: Eterm, mut siblings: &'static [u64], init: u64, mut h: u64) 
                     // Creation-zero identifiers can compare equal to immediates.
                     // Omit the node from this hash so changing the local node
                     // name also leaves existing hash-table entries reachable.
-                    h = hash_immed(h, Eterm::from_pid(id));
+                    h = mix(h, Eterm::from_pid(id).0);
                 } else {
                     h = mix(h, st);
                     h = hash_atom_into(h, node.atom_id());
@@ -1707,7 +1699,7 @@ fn hash_compound(t: Eterm, mut siblings: &'static [u64], init: u64, mut h: u64) 
             abi::HDR_EXT_PORT => {
                 let (node, id, creation) = ext_port_parts(term);
                 if creation == 0 {
-                    h = hash_immed(h, Eterm::from_port(id));
+                    h = mix(h, Eterm::from_port(id).0);
                 } else {
                     h = mix(h, st);
                     h = hash_atom_into(h, node.atom_id());
@@ -2233,9 +2225,10 @@ mod tests {
 
     #[test]
     fn flat_tuple_hash_matches_the_compound_walker() {
-        use crate::{heap, map};
+        use crate::{atom, heap, map};
         let mut arena = heap::HeapFrag::new();
         let small = Eterm::small(-19);
+        let interned = atom::atom("flat_tuple_hash_matches_the_compound_walker");
         let pid = Eterm::from_pid(42);
         let bin = heap::make_binary(&mut arena, b"test");
         let refc = heap::make_binary(&mut arena, &[0x51; 129]);
@@ -2245,6 +2238,7 @@ mod tests {
         let immeds_and_bits = [
             small,
             Eterm::TRUE,
+            interned,
             Eterm::NIL,
             pid,
             bin,
