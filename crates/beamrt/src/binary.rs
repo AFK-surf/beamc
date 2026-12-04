@@ -324,27 +324,68 @@ pub fn byte_size(t: Eterm) -> u64 {
 }
 
 /// Zero-copy byte view when the bitstring is byte-aligned and a whole number of bytes.
-#[inline]
+/// Handles `HDR_HEAP_BIN`, 1-level `HDR_SUB_BIN -> HEAP/REFC`, and `HDR_REFC_BIN` directly
+/// without entering `parts()`; deeper sub-binary chains fall back to `as_bytes_chain`.
 pub fn as_bytes(t: Eterm) -> Option<&'static [u8]> {
-    if t.is_boxed() && t.subtag() == abi::HDR_HEAP_BIN {
-        let bits = t.word(0);
-        if bits & 7 != 0 {
-            return None;
-        }
-        let len = (bits >> 3) as usize;
-        return Some(if len == 0 {
-            &[]
-        } else {
-            unsafe {
-                core::slice::from_raw_parts(t.boxed_ptr().add(HEAP_BIN_DATA) as *const u8, len)
-            }
-        });
+    if !t.is_boxed() {
+        return None;
     }
-    as_bytes_slow(t)
+    match t.subtag() {
+        abi::HDR_HEAP_BIN => {
+            let bits = t.word(0);
+            if bits & 7 != 0 {
+                return None;
+            }
+            let len = (bits >> 3) as usize;
+            Some(if len == 0 {
+                &[]
+            } else {
+                unsafe {
+                    core::slice::from_raw_parts(t.boxed_ptr().add(HEAP_BIN_DATA) as *const u8, len)
+                }
+            })
+        }
+        abi::HDR_SUB_BIN => {
+            let size = t.word(SUB_BIN_SIZE - 1);
+            let off = t.word(SUB_BIN_OFFSET - 1) & !MATCH_CTX_FLAG;
+            if (size | off) & 7 == 0 {
+                let orig = t.word_term(SUB_BIN_ORIG - 1);
+                if orig.is_boxed() {
+                    let base = match orig.subtag() {
+                        abi::HDR_HEAP_BIN => unsafe {
+                            orig.boxed_ptr().add(HEAP_BIN_DATA) as *const u8
+                        },
+                        abi::HDR_REFC_BIN => unsafe {
+                            (*(orig.word(REFC_BIN_BLOB - 1) as *const RcBinary)).data
+                        },
+                        _ => return as_bytes_chain(t),
+                    };
+                    let len = (size >> 3) as usize;
+                    return Some(if len == 0 {
+                        &[]
+                    } else {
+                        unsafe { core::slice::from_raw_parts(base.add((off >> 3) as usize), len) }
+                    });
+                }
+            }
+            as_bytes_chain(t)
+        }
+        abi::HDR_REFC_BIN => {
+            let len = t.word(0) as usize;
+            let rc = t.word(REFC_BIN_BLOB - 1) as *const RcBinary;
+            Some(if len == 0 {
+                &[]
+            } else {
+                unsafe { core::slice::from_raw_parts((*rc).data, len) }
+            })
+        }
+        _ => None,
+    }
 }
 
+#[cold]
 #[inline(never)]
-fn as_bytes_slow(t: Eterm) -> Option<&'static [u8]> {
+fn as_bytes_chain(t: Eterm) -> Option<&'static [u8]> {
     let (b, off, size) = parts(t);
     if off % 8 != 0 || size % 8 != 0 {
         return None;
@@ -461,35 +502,7 @@ pub fn cmp_bitstrings(a: Eterm, b: Eterm) -> Ordering {
     sa.cmp(&sb)
 }
 
-#[inline]
 pub(crate) fn eq_bitstrings(a: Eterm, b: Eterm) -> bool {
-    if a.is_boxed()
-        && b.is_boxed()
-        && a.subtag() == abi::HDR_HEAP_BIN
-        && b.subtag() == abi::HDR_HEAP_BIN
-    {
-        let ba = a.word(0);
-        let bb = b.word(0);
-        if ba != bb {
-            return false;
-        }
-        if ba & 7 == 0 {
-            let len = (ba >> 3) as usize;
-            if len == 0 {
-                return true;
-            }
-            let pa = unsafe { a.boxed_ptr().add(HEAP_BIN_DATA) as *const u8 };
-            let pb = unsafe { b.boxed_ptr().add(HEAP_BIN_DATA) as *const u8 };
-            return unsafe {
-                core::slice::from_raw_parts(pa, len) == core::slice::from_raw_parts(pb, len)
-            };
-        }
-    }
-    eq_bitstrings_slow(a, b)
-}
-
-#[inline(never)]
-fn eq_bitstrings_slow(a: Eterm, b: Eterm) -> bool {
     match (as_bytes(a), as_bytes(b)) {
         (Some(a), Some(b)) => a == b,
         _ => cmp_bitstrings(a, b) == Ordering::Equal,
@@ -1792,5 +1805,47 @@ mod tests {
             bs_match(&mut f, &mut ms, BSM_GET_INTEGER, 100, BS_FLAG_SIGNED),
             Some(Eterm::small(-1))
         );
+    }
+
+    #[test]
+    fn sub_binary_as_bytes_and_flat_list_equality_fast_paths() {
+        let mut f = HeapFrag::new();
+
+        // 1-level sub-binary over heap binary and refc binary, plus 2-level sub-binary chain.
+        let heap_parent = heap::make_binary(&mut f, b"0123456789abcdef");
+        let sub_heap = heap::make_sub_binary(&mut f, heap_parent, 3 * 8, 5 * 8);
+        let sub_heap2 = heap::make_sub_binary(&mut f, sub_heap, 8, 3 * 8);
+        let sub_unaligned = heap::make_sub_binary(&mut f, heap_parent, 1, 16);
+        assert_eq!(as_bytes(sub_heap), Some(&b"34567"[..]));
+        assert_eq!(as_bytes(sub_heap2), Some(&b"456"[..]));
+        assert_eq!(as_bytes(sub_unaligned), None);
+
+        let refc_bytes = vec![b'x'; 128];
+        let refc_parent = heap::make_binary(&mut f, &refc_bytes);
+        let sub_refc = heap::make_sub_binary(&mut f, refc_parent, 10 * 8, 5 * 8);
+        assert_eq!(as_bytes(refc_parent), Some(refc_bytes.as_slice()));
+        assert_eq!(as_bytes(sub_refc), Some(&b"xxxxx"[..]));
+
+        let lit_34567 = heap::make_binary(&mut f, b"34567");
+        assert!(eq_bitstrings(sub_heap, lit_34567));
+        assert!(eq_bitstrings(lit_34567, sub_heap));
+        assert!(!eq_bitstrings(sub_heap, sub_refc));
+
+        // Flat list equality fast path: immediate lists, == vs =:= on floats, improper tails.
+        let l1 = heap::make_list(
+            &mut f,
+            &[Eterm::small(1), Eterm::small(2), Eterm::small(3)],
+        );
+        let l2 = heap::make_list(
+            &mut f,
+            &[Eterm::small(1), Eterm::small(2), Eterm::small(3)],
+        );
+        let f2 = heap::make_float(&mut f, 2.0);
+        let l_flt = heap::make_list(&mut f, &[Eterm::small(1), f2, Eterm::small(3)]);
+        let l_imp = heap::make_cons(&mut f, Eterm::small(1), Eterm::small(2));
+        assert!(crate::term::eq_exact(l1, l2));
+        assert!(crate::term::eq(l1, l_flt));
+        assert!(!crate::term::eq_exact(l1, l_flt));
+        assert!(!crate::term::eq_exact(l1, l_imp));
     }
 }

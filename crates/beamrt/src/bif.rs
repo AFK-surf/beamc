@@ -910,6 +910,9 @@ fn b_integer_to_list(p: &mut Process, a: &[Eterm]) -> BifResult {
 fn b_integer_to_binary(p: &mut Process, a: &[Eterm]) -> BifResult {
     let r = radix_arg(a)?;
     if let Some(i) = a[0].as_small() {
+        if r == 10 && (0..=9).contains(&i) {
+            return Ok(heap::make_binary(p, &[b'0' + i as u8]));
+        }
         let mut buf = [0; SMALL_INT_TEXT];
         return Ok(heap::make_binary(p, small_int_text(i, r, &mut buf)));
     }
@@ -960,6 +963,27 @@ fn b_list_to_integer(p: &mut Process, a: &[Eterm]) -> BifResult {
     parse_int(p, &s, r)
 }
 fn parse_integer_bytes(p: &mut Process, bytes: &[u8], radix: u32) -> BifResult {
+    // Up to 17 decimal digits (99_999_999_999_999_999 < 2^59 - 1 = MAX_SMALL) always fit in a
+    // tagged small integer without UTF-8 validation or generic radix parsing.
+    if radix == 10 && !bytes.is_empty() && bytes.len() <= 17 {
+        let (neg, digits) = match bytes[0] {
+            b'-' => (true, &bytes[1..]),
+            b'+' => (false, &bytes[1..]),
+            _ => (false, bytes),
+        };
+        if !digits.is_empty() {
+            let mut acc = 0i64;
+            for &b in digits {
+                let d = b.wrapping_sub(b'0');
+                if d > 9 {
+                    return Err(Exc::badarg());
+                }
+                acc = acc * 10 + d as i64;
+            }
+            return Ok(Eterm::small(if neg { -acc } else { acc }));
+        }
+        return Err(Exc::badarg());
+    }
     let text = std::str::from_utf8(bytes).map_err(|_| Exc::badarg())?;
     parse_int(p, text, radix)
 }

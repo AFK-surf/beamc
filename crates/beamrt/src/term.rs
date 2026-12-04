@@ -989,6 +989,33 @@ fn equal_flat_map(a: Eterm, b: Eterm, exact: bool) -> bool {
     true
 }
 
+/// Strictly iterative fast path for flat cons spines without setting up `CompareStack`.
+/// Any non-identical compound/boxed head delegates immediately to iterative `equal_compound`.
+fn equal_list(mut a: Eterm, mut b: Eterm, exact: bool) -> bool {
+    while a.is_cons() && b.is_cons() {
+        if a == b {
+            return true;
+        }
+        let ha = a.head();
+        let hb = b.head();
+        if ha != hb {
+            if exact && ha.is_immed() && hb.is_immed() {
+                return false;
+            }
+            return equal_compound(a, b, exact);
+        }
+        a = a.tail();
+        b = b.tail();
+    }
+    if a == b {
+        return true;
+    }
+    if exact && a.is_immed() && b.is_immed() {
+        return false;
+    }
+    equal_compound(a, b, exact)
+}
+
 fn equal_compound(a: Eterm, b: Eterm, exact: bool) -> bool {
     cmp_impl::<true>(a, b, exact, None) == Ordering::Equal
 }
@@ -1023,7 +1050,7 @@ fn eq_pair<const EXPAND_TUPLE: bool>(a: Eterm, b: Eterm, exact: bool) -> bool {
         return false;
     }
     if !a.is_boxed() {
-        return equal_compound(a, b, exact);
+        return equal_list(a, b, exact);
     }
 
     let (ha, hb) = (a.header(), b.header());
