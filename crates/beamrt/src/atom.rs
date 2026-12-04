@@ -1,9 +1,9 @@
 //! Global, thread-safe atom table.
 //!
 //! Atom ids `0..WELL_KNOWN_ATOM_COUNT` are pre-assigned by `beamc_core::abi` and seeded
-//! here in exactly that order. A compiled program registers its own atom table right
-//! after the well-known atoms (`register_program_atoms`) so that atom immediates baked
-//! into machine code keep the ids the compiler chose. Runtime-internal atoms (e.g.
+//! here in exactly that order. An executable publishes an immutable atom prefix
+//! (`register_static_program_atoms`) so that atom immediates baked into machine
+//! code keep the ids the compiler chose. Runtime-internal atoms (e.g.
 //! `'EXIT'`, `'DOWN'`) are interned lazily through [`atom!`] so they never shift program ids.
 //!
 //! Atoms are never garbage collected (same as OTP). Program names borrow the executable's
@@ -14,17 +14,88 @@ pub use beamc_core::abi_names::WELL_KNOWN_ATOM_NAMES as WELL_KNOWN_ATOMS;
 use std::cell::Cell;
 use std::cmp::Ordering;
 use std::collections::HashMap;
-use std::sync::{OnceLock, RwLock};
+use std::hash::{BuildHasher, RandomState};
+use std::sync::{LazyLock, OnceLock, RwLock};
 
 /// OTP default `+t` atom table limit.
 pub const MAX_ATOMS: usize = 1_048_576;
 /// Maximum atom length in characters (OTP limit).
 pub const MAX_ATOM_CHARS: usize = 255;
 
-// The prefix is published after the executable's ids have been validated. Its
-// entries borrow the existing atom strings and never need the interning lock.
-static PROGRAM_NAMES: OnceLock<Box<[&'static str]>> = OnceLock::new();
-static PROGRAM_ATOM_RANKS: OnceLock<Box<[u32]>> = OnceLock::new();
+// Atom IDs fit in an occupied slot without using the empty sentinel.
+const EMPTY_SLOT: u32 = u32::MAX;
+const SLOT_ID_BITS: u32 = (MAX_ATOMS - 1).ilog2() + 1;
+const SLOT_ID_MASK: u32 = (1 << SLOT_ID_BITS) - 1;
+const SLOT_TAG_BITS: u32 = u32::BITS - 1 - SLOT_ID_BITS;
+const _: () = assert!(SLOT_TAG_BITS > 0);
+
+struct ProgramAtoms {
+    names: Box<[&'static str]>,
+    slots: Box<[u32]>,
+    ranks: Box<[u32]>,
+}
+
+impl ProgramAtoms {
+    fn new(names: impl ExactSizeIterator<Item = &'static str>) -> Result<Self, String> {
+        let len = names.len();
+        if len > MAX_ATOMS {
+            return Err("program atom table exceeds the atom limit".into());
+        }
+        let names: Box<[_]> = names.collect();
+        // Power-of-two capacity with at most 75% occupancy. Names always
+        // stay in compiler order, so each slot needs only an ID and a tag.
+        let capacity = (len + len.div_ceil(3)).next_power_of_two();
+        let mut program = Self {
+            names,
+            slots: vec![EMPTY_SLOT; capacity].into_boxed_slice(),
+            ranks: Box::new([]),
+        };
+        for (expected, &name) in program.names.iter().enumerate() {
+            if !name_length_ok(name) {
+                return Err(format!("program atom {expected} exceeds the length limit"));
+            }
+            let (slot, tag) = program.slot(name, name_hash(name));
+            let word = program.slots[slot];
+            if word != EMPTY_SLOT {
+                return Err(id_mismatch(name, expected, Some(word & SLOT_ID_MASK)));
+            }
+            program.slots[slot] = tag | expected as u32;
+        }
+        program.ranks = program_atom_ranks(&program.names);
+        Ok(program)
+    }
+
+    #[inline]
+    fn slot(&self, name: &str, hash: u64) -> (usize, u32) {
+        let mask = self.slots.len() - 1;
+        // The 11 high hash bits avoid reading a different atom's string on
+        // almost every collision. Keep the top bit clear for the sentinel.
+        let tag = ((hash >> (u64::BITS - SLOT_TAG_BITS)) as u32) << SLOT_ID_BITS;
+        let mut slot = hash as usize & mask;
+        loop {
+            let word = self.slots[slot];
+            if word == EMPTY_SLOT
+                || (word & !SLOT_ID_MASK == tag
+                    && self.names[(word & SLOT_ID_MASK) as usize] == name)
+            {
+                return (slot, tag);
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
+
+    #[inline]
+    fn find(&self, name: &str, hash: u64) -> Option<NameEntry> {
+        let word = self.slots[self.slot(name, hash).0];
+        if word == EMPTY_SLOT {
+            return None;
+        }
+        let id = word & SLOT_ID_MASK;
+        Some((self.names[id as usize], id))
+    }
+}
+
+static TABLE: AtomTable = AtomTable::new();
 
 fn program_atom_ranks(names: &[&str]) -> Box<[u32]> {
     // Compiler ids are retained. This auxiliary index orders the immutable
@@ -40,37 +111,161 @@ fn program_atom_ranks(names: &[&str]) -> Box<[u32]> {
 
 #[inline]
 pub(crate) fn cmp_program_atoms(a: u32, b: u32) -> Option<Ordering> {
-    let ranks = PROGRAM_ATOM_RANKS.get()?;
+    let ranks = &TABLE.program.get()?.ranks;
     let a = ranks.get(a as usize)?;
     let b = ranks.get(b as usize)?;
     Some(a.cmp(b))
 }
 
 struct Inner {
+    first_id: usize,
     names: Vec<&'static str>,
     index: HashMap<&'static str, u32>,
 }
 
 impl Inner {
+    fn new() -> RwLock<Self> {
+        let mut inner = Self {
+            first_id: 0,
+            names: Vec::with_capacity(WELL_KNOWN_ATOMS.len()),
+            index: HashMap::with_capacity(WELL_KNOWN_ATOMS.len()),
+        };
+        for name in WELL_KNOWN_ATOMS {
+            inner.insert(name);
+        }
+        RwLock::new(inner)
+    }
+
+    fn count(&self) -> usize {
+        self.first_id + self.names.len()
+    }
+
+    fn name(&self, id: usize) -> Option<&'static str> {
+        self.names.get(id.checked_sub(self.first_id)?).copied()
+    }
+
+    fn find(&self, name: &str) -> Option<NameEntry> {
+        self.index
+            .get_key_value(name)
+            .map(|(&known, &id)| (known, id))
+    }
+
     fn insert(&mut self, name: &'static str) -> u32 {
-        let id = self.names.len() as u32;
+        let id = self.count() as u32;
         self.names.push(name);
         self.index.insert(name, id);
         id
     }
 }
 
-fn table() -> &'static RwLock<Inner> {
-    static TABLE: OnceLock<RwLock<Inner>> = OnceLock::new();
-    TABLE.get_or_init(|| {
-        let mut names = Vec::with_capacity(4096);
-        let mut index = HashMap::with_capacity(4096);
-        for (i, n) in WELL_KNOWN_ATOMS.iter().enumerate() {
-            names.push(*n);
-            index.insert(*n, i as u32);
+struct AtomTable {
+    program: OnceLock<ProgramAtoms>,
+    dynamic: LazyLock<RwLock<Inner>>,
+}
+
+impl AtomTable {
+    const fn new() -> Self {
+        Self {
+            program: OnceLock::new(),
+            dynamic: LazyLock::new(Inner::new),
         }
-        RwLock::new(Inner { names, index })
-    })
+    }
+
+    #[inline]
+    fn find(&self, name: &str, hash: u64) -> Option<NameEntry> {
+        let program = self.program.get();
+        if let Some(entry) = program.and_then(|program| program.find(name, hash)) {
+            return Some(entry);
+        }
+
+        let dynamic = self.dynamic.read().unwrap_or_else(|e| e.into_inner());
+        // A registration can publish while we are taking the lock. The
+        // promoted entries have already been removed from the dynamic table.
+        if program.is_none() {
+            if let Some(entry) = self
+                .program
+                .get()
+                .and_then(|program| program.find(name, hash))
+            {
+                return Some(entry);
+            }
+        }
+        dynamic.find(name)
+    }
+
+    #[cold]
+    fn create(&self, name: &str, hash: u64) -> Option<NameEntry> {
+        let mut dynamic = self.dynamic.write().unwrap_or_else(|e| e.into_inner());
+        if let Some(entry) = self
+            .program
+            .get()
+            .and_then(|program| program.find(name, hash))
+        {
+            return Some(entry);
+        }
+        if let Some(entry) = dynamic.find(name) {
+            return Some(entry);
+        }
+        if dynamic.count() >= MAX_ATOMS {
+            return None;
+        }
+        let known = Box::leak(name.to_owned().into_boxed_str());
+        Some((known, dynamic.insert(known)))
+    }
+
+    #[inline]
+    fn program_name(&self, id: usize) -> Option<&'static str> {
+        self.program.get()?.names.get(id).copied()
+    }
+
+    #[cold]
+    fn dynamic_name(&self, id: usize) -> Option<&'static str> {
+        let dynamic = self.dynamic.read().unwrap_or_else(|e| e.into_inner());
+        dynamic.name(id).or_else(|| self.program_name(id))
+    }
+
+    fn register(&self, names: impl ExactSizeIterator<Item = &'static str>) -> Result<(), String> {
+        let program = ProgramAtoms::new(names)?;
+        let mut dynamic = self.dynamic.write().unwrap_or_else(|e| e.into_inner());
+        let current = self.program.get();
+        let existing = dynamic.count().min(program.names.len());
+        for (expected, &name) in program.names[..existing].iter().enumerate() {
+            let known = self
+                .program_name(expected)
+                .or_else(|| dynamic.name(expected));
+            if known != Some(name) {
+                let actual = current
+                    .and_then(|prefix| prefix.find(name, name_hash(name)))
+                    .or_else(|| dynamic.find(name));
+                return Err(id_mismatch(name, expected, actual.map(|(_, id)| id)));
+            }
+        }
+        if current.is_some() {
+            // Keep the first published prefix immutable. A subsequent
+            // registration may validate existing IDs and extend the tail.
+            for &name in &program.names[existing..] {
+                dynamic.insert(name);
+            }
+        } else {
+            let tail = dynamic.names.split_off(existing);
+            dynamic.names = tail;
+            dynamic.first_id = program.names.len();
+            dynamic.index = dynamic
+                .names
+                .iter()
+                .enumerate()
+                .map(|(offset, &name)| (name, (dynamic.first_id + offset) as u32))
+                .collect();
+            // Readers taking the fallback lock see the publication before
+            // they can access the shortened dynamic table.
+            self.program.get_or_init(|| program);
+        }
+        Ok(())
+    }
+}
+
+fn id_mismatch(name: &str, expected: usize, actual: Option<u32>) -> String {
+    format!("atom id mismatch for {name:?}: expected {expected}, got {actual:?}")
 }
 
 /// Error returned when the atom table is full or a name is too long.
@@ -92,10 +287,11 @@ fn name_length_ok(name: &str) -> bool {
 }
 
 #[inline]
-fn name_cache_index(name: &str) -> usize {
+fn name_hash(name: &str) -> u64 {
     const MIX: u64 = 0x9E37_79B9_7F4A_7C15;
     let (words, rest) = name.as_bytes().as_chunks::<8>();
-    let mut hash = name.len() as u64;
+    static SEED: LazyLock<u64> = LazyLock::new(|| RandomState::new().hash_one(0u8));
+    let mut hash = *SEED ^ name.len() as u64;
     for &word in words {
         hash = (hash.rotate_left(5) ^ u64::from_le_bytes(word)).wrapping_mul(MIX);
     }
@@ -104,12 +300,17 @@ fn name_cache_index(name: &str) -> usize {
         .rev()
         .fold(0u64, |word, &byte| (word << 8) | u64::from(byte));
     hash = (hash.rotate_left(5) ^ last).wrapping_mul(MIX);
-    (hash >> (64 - NAME_CACHE_SIZE.ilog2())) as usize
+    // The static index uses low bits for the bucket and high bits for the
+    // tag. Mix both ends after processing strings with common prefixes.
+    let hash = (hash ^ (hash >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    let hash = (hash ^ (hash >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    hash ^ (hash >> 31)
 }
 
 #[inline]
-fn lookup_cached(name: &str, miss: impl FnOnce() -> Option<NameEntry>) -> Option<u32> {
-    let index = name_cache_index(name);
+fn lookup_cached(name: &str, miss: impl FnOnce(u64) -> Option<NameEntry>) -> Option<u32> {
+    let hash = name_hash(name);
+    let index = (hash >> (64 - NAME_CACHE_SIZE.ilog2())) as usize;
     if let Ok(Some(id)) = NAME_CACHE.try_with(|cache| {
         let (known, id) = cache[index].get()?;
         (known == name).then_some(id)
@@ -118,27 +319,9 @@ fn lookup_cached(name: &str, miss: impl FnOnce() -> Option<NameEntry>) -> Option
     }
     // Atom entries are immutable. A miss can become a hit as soon as another
     // thread interns the name, so only successful lookups populate the cache.
-    let entry = miss()?;
+    let entry = miss(hash)?;
     let _ = NAME_CACHE.try_with(|cache| cache[index].set(Some(entry)));
     Some(entry.1)
-}
-
-fn find_name(name: &str) -> Option<NameEntry> {
-    let t = table().read().unwrap_or_else(|e| e.into_inner());
-    t.index.get_key_value(name).map(|(&name, &id)| (name, id))
-}
-
-#[cold]
-fn create_name(name: &str) -> Option<NameEntry> {
-    let mut t = table().write().unwrap_or_else(|e| e.into_inner());
-    if let Some((&known, &id)) = t.index.get_key_value(name) {
-        return Some((known, id));
-    }
-    if t.names.len() >= MAX_ATOMS {
-        return None;
-    }
-    let known = Box::leak(name.to_owned().into_boxed_str());
-    Some((known, t.insert(known)))
 }
 
 /// Interns `name`, returning its atom id.
@@ -146,7 +329,10 @@ pub fn try_intern(name: &str) -> Result<u32, AtomLimit> {
     if !name_length_ok(name) {
         return Err(AtomLimit);
     }
-    lookup_cached(name, || find_name(name).or_else(|| create_name(name))).ok_or(AtomLimit)
+    lookup_cached(name, |hash| {
+        TABLE.find(name, hash).or_else(|| TABLE.create(name, hash))
+    })
+    .ok_or(AtomLimit)
 }
 
 /// Interns `name` (panics only if the atom table overflows, which OTP treats as fatal too).
@@ -164,35 +350,27 @@ pub fn lookup(name: &str) -> Option<u32> {
     if name.len() > MAX_ATOM_CHARS * 4 {
         return None;
     }
-    lookup_cached(name, || find_name(name))
+    lookup_cached(name, |hash| TABLE.find(name, hash))
 }
 
 /// Returns the text of atom `id`.
 #[inline]
 pub fn name(id: u32) -> Option<&'static str> {
     let i = id as usize;
-    if let Some(&name) = PROGRAM_NAMES.get().and_then(|names| names.get(i)) {
-        return Some(name);
-    }
-    if let Some(&name) = WELL_KNOWN_ATOMS.get(i) {
-        return Some(name);
-    }
-    dynamic_name(i)
-}
-
-#[cold]
-fn dynamic_name(i: usize) -> Option<&'static str> {
-    let t = table().read().unwrap_or_else(|e| e.into_inner());
-    t.names.get(i).copied()
+    WELL_KNOWN_ATOMS
+        .get(i)
+        .copied()
+        .or_else(|| TABLE.program_name(i))
+        .or_else(|| TABLE.dynamic_name(i))
 }
 
 /// Number of atoms currently interned.
 pub fn count() -> usize {
-    table()
+    TABLE
+        .dynamic
         .read()
         .unwrap_or_else(|e| e.into_inner())
-        .names
-        .len()
+        .count()
 }
 
 /// Error from [`register_program_atoms`]: the atom already exists with a different id.
@@ -224,33 +402,7 @@ pub fn register_program_atoms(first_id: u32, names: &[&str]) -> Result<(), AtomI
 pub(crate) fn register_static_program_atoms(
     names: impl ExactSizeIterator<Item = &'static str>,
 ) -> Result<(), String> {
-    let len = names.len();
-    if len > MAX_ATOMS {
-        return Err("program atom table exceeds the atom limit".into());
-    }
-    let mut t = table().write().unwrap_or_else(|e| e.into_inner());
-    let additional = len.saturating_sub(t.names.len());
-    t.names.reserve(additional);
-    t.index.reserve(additional);
-    for (expected, name) in names.enumerate() {
-        if !name_length_ok(name) {
-            return Err(format!("program atom {expected} exceeds the length limit"));
-        }
-        match t.index.get(name).copied() {
-            Some(actual) if actual as usize == expected => {}
-            None if t.names.len() == expected => {
-                t.insert(name);
-            }
-            actual => {
-                return Err(format!(
-                    "atom id mismatch for {name:?}: expected {expected}, got {actual:?}"
-                ));
-            }
-        }
-    }
-    PROGRAM_NAMES.get_or_init(|| t.names[..len].into());
-    PROGRAM_ATOM_RANKS.get_or_init(|| program_atom_ranks(&t.names[..len]));
-    Ok(())
+    TABLE.register(names)
 }
 
 /// Lazily interned runtime atom: `atom!("EXIT")` evaluates to an `Eterm`.
@@ -266,6 +418,156 @@ macro_rules! atom {
 mod tests {
     use super::*;
     use beamc_core::abi;
+
+    fn program_names(extra: &[&'static str]) -> Vec<&'static str> {
+        let mut names = WELL_KNOWN_ATOMS.to_vec();
+        names.extend_from_slice(extra);
+        names
+    }
+
+    #[test]
+    fn matching_program_tags_still_require_equal_names() {
+        let program = ProgramAtoms::new(["first", "second"].into_iter()).unwrap();
+        let hash = name_hash("first");
+        assert_eq!(program.find("first", hash), Some(("first", 0)));
+        assert_eq!(program.find("unrelated", hash), None);
+        assert_eq!(
+            program.find("second", name_hash("second")),
+            Some(("second", 1))
+        );
+    }
+
+    #[test]
+    fn registration_promotes_existing_atoms_and_keeps_the_dynamic_tail() {
+        let table = AtomTable::new();
+        let first = WELL_KNOWN_ATOMS.len() as u32;
+        assert_eq!(table.create("東京", name_hash("東京")).unwrap().1, first);
+        assert_eq!(
+            table.create("tail", name_hash("tail")).unwrap().1,
+            first + 1
+        );
+        let names = program_names(&["東京"]);
+        table.register(names.iter().copied()).unwrap();
+        table.register(names.iter().copied()).unwrap();
+
+        let prefix = table.program.get().unwrap();
+        for (id, &name) in names.iter().enumerate() {
+            assert_eq!(prefix.find(name, name_hash(name)), Some((name, id as u32)));
+            assert_eq!(table.program_name(id), Some(name));
+        }
+        assert_eq!(
+            table.find("tail", name_hash("tail")),
+            Some(("tail", first + 1))
+        );
+        assert_eq!(table.dynamic_name((first + 1) as usize), Some("tail"));
+        let dynamic = table.dynamic.read().unwrap();
+        assert_eq!(dynamic.names, ["tail"]);
+        assert_eq!(dynamic.index.len(), 1);
+        assert_eq!(dynamic.count(), first as usize + 2);
+        drop(dynamic);
+
+        let extension = program_names(&["東京", "tail", "extended"]);
+        table.register(extension.into_iter()).unwrap();
+        assert_eq!(
+            table.find("extended", name_hash("extended")),
+            Some(("extended", first + 2))
+        );
+        assert_eq!(
+            table.create("later", name_hash("later")).unwrap().1,
+            first + 3
+        );
+        assert_eq!(prefix.names.len(), first as usize + 1);
+    }
+
+    #[test]
+    fn registration_rejects_invalid_ids_and_names_before_publishing() {
+        let table = AtomTable::new();
+        let first = WELL_KNOWN_ATOMS.len();
+        let duplicates = program_names(&["repeat", "repeat"]);
+        let err = table.register(duplicates.into_iter()).unwrap_err();
+        assert_eq!(err, id_mismatch("repeat", first + 1, Some(first as u32)));
+        assert!(table.register(["true"].into_iter()).is_err());
+        let too_long = Box::leak("a".repeat(MAX_ATOM_CHARS + 1).into_boxed_str());
+        assert!(table
+            .register(program_names(&[too_long]).into_iter())
+            .is_err());
+        assert!(table.program.get().is_none());
+        assert_eq!(table.dynamic.read().unwrap().count(), first);
+
+        table
+            .register(program_names(&["registered"]).into_iter())
+            .unwrap();
+        assert!(table
+            .register(program_names(&["mismatch"]).into_iter())
+            .is_err());
+        assert_eq!(
+            table.find("registered", name_hash("registered")),
+            Some(("registered", first as u32))
+        );
+        assert_eq!(table.find("mismatch", name_hash("mismatch")), None);
+    }
+
+    #[test]
+    fn atom_limit_includes_the_program_prefix() {
+        let table = AtomTable::new();
+        assert!(table
+            .register(std::iter::repeat_n("", MAX_ATOMS + 1))
+            .is_err());
+        // Model the two slots at the end of a large table without allocating
+        // a million strings during every unit-test run.
+        *table.dynamic.write().unwrap() = Inner {
+            first_id: MAX_ATOMS - 1,
+            names: Vec::new(),
+            index: HashMap::new(),
+        };
+        assert_eq!(
+            table.create("last", name_hash("last")),
+            Some(("last", (MAX_ATOMS - 1) as u32))
+        );
+        assert_eq!(table.create("overflow", name_hash("overflow")), None);
+        assert_eq!(
+            table.create("last", name_hash("last")),
+            Some(("last", (MAX_ATOMS - 1) as u32))
+        );
+        assert_eq!(table.dynamic.read().unwrap().count(), MAX_ATOMS);
+    }
+
+    #[test]
+    fn concurrent_readers_keep_the_same_ids_during_publication() {
+        use std::sync::Barrier;
+
+        let table = AtomTable::new();
+        let first = WELL_KNOWN_ATOMS.len() as u32;
+        assert_eq!(
+            table.create("promoted", name_hash("promoted")).unwrap().1,
+            first
+        );
+        let start = Barrier::new(9);
+        std::thread::scope(|scope| {
+            for _ in 0..8 {
+                scope.spawn(|| {
+                    start.wait();
+                    for _ in 0..200 {
+                        assert_eq!(
+                            table.find("promoted", name_hash("promoted")),
+                            Some(("promoted", first))
+                        );
+                        assert_eq!(table.dynamic_name(first as usize), Some("promoted"));
+                        assert_eq!(
+                            table.create("tail", name_hash("tail")).unwrap().1,
+                            first + 1
+                        );
+                    }
+                });
+            }
+            start.wait();
+            table
+                .register(program_names(&["promoted"]).into_iter())
+                .unwrap();
+        });
+        assert_eq!(table.program_name(first as usize), Some("promoted"));
+        assert_eq!(table.dynamic.read().unwrap().names, ["tail"]);
+    }
 
     #[test]
     fn program_atom_ranks_follow_lexical_order() {
