@@ -1033,11 +1033,22 @@ fn e2e_bif_families_link_only_when_the_program_can_reach_them() {
         beamc_driver::bif_families(&atoms(&["m", "prim_file", "internal_normalize_utf8"])),
         ["beamrt_bif_family_prim_file", "beamrt_bif_family_load_nif"]
     );
+    for (atom, family) in [
+        ("erts_debug", "beamrt_bif_family_erts_debug"),
+        ("system_monitor", "beamrt_bif_family_trace_control"),
+        ("nodes", "beamrt_bif_family_dist_control"),
+    ] {
+        assert_eq!(beamc_driver::bif_families(&atoms(&["erlang", atom])), [family]);
+    }
     use beamc_core::abi_names::bif_family::{FAMILIES, LOAD_NIF_FAMILY_SYMBOL};
     let symbols: Vec<_> = beamc_core::abi_names::bif_family::FAMILIES
         .iter()
         .map(|family| family.symbol)
-        .chain([LOAD_NIF_FAMILY_SYMBOL])
+        .chain([
+            "beamrt_bif_family_dist_control",
+            "beamrt_bif_family_trace_control",
+            LOAD_NIF_FAMILY_SYMBOL,
+        ])
         .collect();
     for family in FAMILIES.iter().filter(|family| family.preloaded_nif) {
         assert_eq!(

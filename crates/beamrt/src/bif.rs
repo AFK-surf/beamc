@@ -2930,30 +2930,71 @@ bif_family!("beamrt_bif_family_load_nif", LOAD_NIF_FAMILY, "erlang", None;
     "load_nif"/2 => b_load_nif,
 );
 
+bif_family!("beamrt_bif_family_erts_debug", ERTS_DEBUG_FAMILY, "erts_debug", None;
+    "same"/2 => crate::erts_debug::same,
+    "flat_size"/1 => crate::erts_debug::size::<false>,
+    "size_shared"/1 => crate::erts_debug::size::<true>,
+    "copy_shared"/2 => crate::erts_debug::copy_shared,
+    "unaligned_bitstring"/2 => crate::erts_debug::unaligned_bitstring,
+    "map_info"/1 => crate::erts_debug::map_info,
+    "dist_ext_to_term"/2 => crate::erts_debug::dist_ext_to_term,
+    "dirty"/3 => crate::erts_debug::dirty,
+    "dirty_cpu"/2 => crate::erts_debug::dirty_cpu,
+    "dirty_io"/2 => crate::erts_debug::dirty_io,
+    "set_internal_state"/2 => crate::erts_debug::set_internal_state,
+    "get_internal_state"/1 => crate::erts_debug::get_internal_state,
+    "instructions"/0 => crate::erts_debug::instructions,
+    "interpreter_size"/0 => crate::erts_debug::interpreter_size,
+    "breakpoint"/2 => crate::erts_debug::breakpoint,
+    "disassemble"/1 => crate::erts_debug::disassemble,
+    "lcnt_clear"/0 => crate::erts_debug::lcnt_disabled,
+    "lcnt_collect"/0 => crate::erts_debug::lcnt_disabled,
+);
+
+macro_rules! control_families {
+    ($( $family:ident, $symbol:literal; $( $m:literal : $n:literal / $a:literal => $f:path ),+ $(,)? );+ $(;)?) => {
+        $(
+            #[export_name = $symbol]
+            static $family: BifFamily = BifFamily {
+                module: "erlang",
+                preloaded_nif: None,
+                entries: &[
+                    $( BifEntry { module: $m, name: $n, arity: $a, family: false, f: $f }, )+
+                ],
+            };
+        )+
+        const CONTROL_FAMILIES: &[&BifFamily] = &[$(&$family),+];
+    };
+}
+
+beamc_core::control_bif_families!(control_families, crate);
+
 /// Module families in ABI order, followed by the dynamic NIF loader.
-static ALL_BIF_FAMILIES: [&BifFamily; 6] = [
+static MODULE_BIF_FAMILIES: [&BifFamily; 7] = [
     &crate::re::BIF_FAMILY,
     &ETS_FAMILY,
     &PRIM_FILE_FAMILY,
     &PRIM_BUFFER_FAMILY,
     &ZLIB_FAMILY,
+    &ERTS_DEBUG_FAMILY,
     &LOAD_NIF_FAMILY,
 ];
 
 const _: () = {
     let specs = beamc_core::abi_names::bif_family::FAMILIES;
-    assert!(specs.len() + 1 == ALL_BIF_FAMILIES.len());
+    assert!(specs.len() + 1 == MODULE_BIF_FAMILIES.len());
     assert!(same_name(specs[1].symbol, "beamrt_bif_family_ets"));
     assert!(same_name(specs[2].symbol, "beamrt_bif_family_prim_file"));
     assert!(same_name(specs[3].symbol, "beamrt_bif_family_prim_buffer"));
     assert!(same_name(specs[4].symbol, "beamrt_bif_family_zlib"));
+    assert!(same_name(specs[5].symbol, "beamrt_bif_family_erts_debug"));
     assert!(same_name(
         beamc_core::abi_names::bif_family::LOAD_NIF_FAMILY_SYMBOL,
         "beamrt_bif_family_load_nif"
     ));
     let mut i = 0;
-    while i < ALL_BIF_FAMILIES.len() {
-        let family = ALL_BIF_FAMILIES[i];
+    while i < MODULE_BIF_FAMILIES.len() {
+        let family = MODULE_BIF_FAMILIES[i];
         if i < specs.len() {
             assert!(same_name(specs[i].module, family.module));
             assert!(specs[i].preloaded_nif == family.preloaded_nif.is_some());
@@ -2973,7 +3014,7 @@ static LINKED_FAMILIES: Mutex<Vec<&'static BifFamily>> = Mutex::new(Vec::new());
 
 #[cfg(feature = "all-bif-families")]
 static LINKED_FAMILIES: std::sync::LazyLock<Mutex<Vec<&'static BifFamily>>> =
-    std::sync::LazyLock::new(|| Mutex::new(ALL_BIF_FAMILIES.to_vec()));
+    std::sync::LazyLock::new(|| Mutex::new([MODULE_BIF_FAMILIES.as_slice(), CONTROL_FAMILIES].concat()));
 
 /// Links BIF families into the registry. Standalone executables link the families their
 /// program descriptor lists before running any code; adding a family later rebuilds the
@@ -2997,7 +3038,8 @@ pub fn link_bif_families(families: &[&'static BifFamily]) {
 /// Links every BIF family this runtime defines: what a Rust embedder (or a test) that calls
 /// BIFs by name without a compiled program descriptor wants.
 pub fn link_all_bif_families() {
-    link_bif_families(&ALL_BIF_FAMILIES);
+    link_bif_families(&MODULE_BIF_FAMILIES);
+    link_bif_families(CONTROL_FAMILIES);
 }
 
 pub(crate) fn linked_bif_families() -> Vec<&'static BifFamily> {
@@ -3196,23 +3238,6 @@ beamc_core::closed_world_overrides! { bifs,
     "erlang":"monitor"/3 => crate::bif_apps::monitor3,
     "erlang":"cancel_timer"/2 => crate::bif_apps::cancel_timer2, "erlang":"read_timer"/2 => crate::bif_apps::read_timer2,
     "erlang":"send_after"/4 => crate::bif_apps::send_after4, "erlang":"start_timer"/4 => crate::bif_apps::start_timer4,
-    "erlang":"nodes"/0 => crate::dist::control::nodes,
-    "erlang":"nodes"/1 => crate::dist::control::nodes,
-    "erlang":"nodes"/2 => crate::dist::control::nodes,
-    "erlang":"setnode"/2 => crate::dist::control::setnode,
-    "erlang":"dist_get_stat"/1 => crate::dist::control::get_stat,
-    "erlang":"dist_ctrl_get_data"/1 => crate::dist::control::get_data,
-    "erlang":"dist_ctrl_get_data_notification"/1 => crate::dist::control::get_data_notification,
-    "erlang":"dist_ctrl_get_opt"/2 => crate::dist::control::get_opt,
-    "erlang":"dist_ctrl_input_handler"/2 => crate::dist::control::input_handler,
-    "erlang":"dist_ctrl_put_data"/2 => crate::dist::control::put_data,
-    "erlang":"dist_ctrl_set_opt"/3 => crate::dist::control::set_opt,
-    "erts_internal":"abort_pending_connection"/2 => crate::dist::control::abort_pending,
-    "erts_internal":"create_dist_channel"/3 => crate::dist::control::create_channel,
-    "erts_internal":"dist_spawn_request"/4 => crate::dist::control::spawn_request,
-    "erts_internal":"get_creation"/0 => crate::dist::control::get_creation,
-    "erts_internal":"get_dflags"/0 => crate::dist::control::get_dflags,
-    "erts_internal":"new_connection"/1 => crate::dist::control::new_connection,
     "erlang":"monitor_node"/2 => crate::bif_apps::monitor_node, "erlang":"monitor_node"/3 => crate::bif_apps::monitor_node,
     "erlang":"decode_packet"/3 => crate::packet::decode_packet,
     "erlang":"make_tuple"/3 => b_make_tuple,
@@ -3277,52 +3302,6 @@ beamc_core::closed_world_overrides! { bifs,
     "erlang":"statistics"/1 => crate::bif_apps::statistics, "erlang":"system_flag"/2 => b_system_flag, "erlang":"get_keys"/1 => crate::bif_apps::get_keys1,
     "erts_internal":"mc_iterator"/1 => crate::bif_apps::mc_iterator, "erts_internal":"mc_refill"/1 => crate::bif_apps::mc_refill,
 
-    "erts_debug":"same"/2 => crate::erts_debug::same,
-    "erts_debug":"flat_size"/1 => crate::erts_debug::size::<false>,
-    "erts_debug":"size_shared"/1 => crate::erts_debug::size::<true>,
-    "erts_debug":"copy_shared"/2 => crate::erts_debug::copy_shared,
-    "erts_debug":"unaligned_bitstring"/2 => crate::erts_debug::unaligned_bitstring,
-    "erts_debug":"map_info"/1 => crate::erts_debug::map_info,
-    "erts_debug":"dist_ext_to_term"/2 => crate::erts_debug::dist_ext_to_term,
-    "erts_debug":"dirty"/3 => crate::erts_debug::dirty,
-    "erts_debug":"dirty_cpu"/2 => crate::erts_debug::dirty_cpu,
-    "erts_debug":"dirty_io"/2 => crate::erts_debug::dirty_io,
-    "erts_debug":"set_internal_state"/2 => crate::erts_debug::set_internal_state,
-    "erts_debug":"get_internal_state"/1 => crate::erts_debug::get_internal_state,
-    "erts_debug":"instructions"/0 => crate::erts_debug::instructions,
-    "erts_debug":"interpreter_size"/0 => crate::erts_debug::interpreter_size,
-    "erts_debug":"breakpoint"/2 => crate::erts_debug::breakpoint,
-    "erts_debug":"disassemble"/1 => crate::erts_debug::disassemble,
-    "erts_debug":"lcnt_clear"/0 => crate::erts_debug::lcnt_disabled,
-    "erts_debug":"lcnt_collect"/0 => crate::erts_debug::lcnt_disabled,
-    "erlang":"trace_delivered"/1 => crate::trace::delivered,
-    "erlang":"trace_info"/2 => crate::trace::trace_info,
-    "erlang":"seq_trace"/2 => crate::trace::seq_trace,
-    "erlang":"seq_trace_info"/1 => crate::trace::seq_trace_info,
-    "erlang":"seq_trace_print"/1 => crate::trace::seq_trace_print,
-    "erlang":"seq_trace_print"/2 => crate::trace::seq_trace_print,
-    "erlang":"dt_get_tag"/0 => crate::trace::dt_get_tag,
-    "erlang":"dt_get_tag_data"/0 => crate::trace::dt_get_tag,
-    "erlang":"dt_put_tag"/1 => crate::trace::dt_get_tag,
-    "erlang":"dt_restore_tag"/1 => crate::trace::dt_restore_tag,
-    "erlang":"dt_spread_tag"/1 => crate::trace::dt_spread_tag,
-    "erlang":"dt_append_vm_tag_data"/1 => crate::trace::dt_tag_data,
-    "erlang":"dt_prepend_vm_tag_data"/1 => crate::trace::dt_tag_data,
-    "erlang":"system_monitor"/0 => crate::trace::legacy_system_monitor,
-    "erlang":"system_monitor"/1 => crate::trace::legacy_system_monitor,
-    "erlang":"system_monitor"/2 => crate::trace::legacy_system_monitor,
-    "erlang":"system_profile"/0 => crate::trace::system_profile,
-    "erlang":"system_profile"/2 => crate::trace::system_profile,
-    "erts_internal":"trace"/3 => crate::trace::trace,
-    "erts_internal":"trace"/4 => crate::trace::trace,
-    "erts_internal":"trace_info"/3 => crate::trace::session_info,
-    "erts_internal":"trace_pattern"/3 => crate::trace::trace_pattern,
-    "erts_internal":"trace_pattern"/4 => crate::trace::trace_pattern,
-    "erts_internal":"trace_session_create"/3 => crate::trace::session_create,
-    "erts_internal":"trace_session_destroy"/1 => crate::trace::session_destroy,
-    "erts_internal":"system_monitor"/1 => crate::trace::system_monitor,
-    "erts_internal":"system_monitor"/3 => crate::trace::system_monitor,
-    "erts_trace_cleaner":"check"/0 => crate::trace::cleaner_check,
     "erl_ddll":"loaded_drivers"/0 => crate::ddll::loaded_drivers,
     "erl_ddll":"info"/2 => crate::ddll::info,
     "erl_ddll":"format_error_int"/1 => crate::ddll::format_error,

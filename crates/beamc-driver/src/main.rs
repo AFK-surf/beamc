@@ -452,6 +452,9 @@ fn main() {
         }
         if trim_runtime && target == BuildTarget::MacOSAArch64 {
             extra_args.push("-Wl,-dead_strip".into());
+            if !exports_nifs {
+                extra_args.push("-Wl,-exported_symbol,_main".into());
+            }
         } else if trim_runtime && target.is_linux() {
             extra_args.push("-Wl,--gc-sections".into());
         }
