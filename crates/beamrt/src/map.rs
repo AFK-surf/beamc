@@ -189,7 +189,15 @@ pub(crate) fn key_eq(a: Eterm, b: Eterm) -> bool {
 fn flat_key_index(keys: &[u64], k: Eterm) -> Option<usize> {
     if k.is_word_only_immed() {
         keys.iter().position(|&word| word == k.0)
-    } else if k.is_bitstring() {
+    } else {
+        flat_key_index_by_value(keys, k)
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn flat_key_index_by_value(keys: &[u64], k: Eterm) -> Option<usize> {
+    if k.is_bitstring() {
         if let Some(kb) = crate::binary::as_bytes(k) {
             let k_len = kb.len();
             let k_prefix = read_prefix8(kb);
@@ -207,10 +215,8 @@ fn flat_key_index(keys: &[u64], k: Eterm) -> Option<usize> {
                 b.len() == k_len && read_prefix8(b) == k_prefix && (k_len <= 8 || b[8..] == kb[8..])
             });
         }
-        keys.iter().position(|&word| key_eq(Eterm(word), k))
-    } else {
-        keys.iter().position(|&word| key_eq(Eterm(word), k))
     }
+    keys.iter().position(|&word| key_eq(Eterm(word), k))
 }
 
 #[inline]
@@ -681,6 +687,13 @@ pub(crate) fn put_many<A: TermAlloc + ?Sized>(
         }
         return Ok(result);
     };
+    if keys.is_empty() {
+        return if exact {
+            Err(pairs[0].0)
+        } else {
+            Ok(from_pairs(a, pairs))
+        };
+    }
     if let [(key, value)] = pairs {
         let index = flat_key_index(keys, *key).ok_or(*key)?;
         if has_ordered_flat_parts(m) {
@@ -760,7 +773,7 @@ pub(crate) fn put_many<A: TermAlloc + ?Sized>(
     }
 
     // SAFETY: the slice only covers the nadded initialized insertions.
-    let added = unsafe { core::slice::from_raw_parts_mut(added.as_mut_ptr().cast(), nadded) };
+    let added = unsafe { core::slice::from_raw_parts(added.as_ptr().cast(), nadded) };
     let updated = updated_pairs(keys, values, &replacements, changed);
     if ordered {
         return Ok(merge_flat(a, keys, updated, added));
@@ -783,10 +796,15 @@ fn merge_flat(
     a: &mut (impl TermAlloc + ?Sized),
     mut keys: &[u64],
     mut old: impl ExactSizeIterator<Item = (Eterm, Eterm)>,
-    added: &mut [(Eterm, Eterm)],
+    added: &[(Eterm, Eterm)],
 ) -> Eterm {
-    added.sort_unstable_by(|left, right| term::cmp_exact(left.0, right.0));
-    let n = old.len() + added.len();
+    let mut order = [0u8; FLAT_MAX];
+    let kept = if added.len() > 1 {
+        sort_flat_pairs_indices(added, &mut order)
+    } else {
+        added.len()
+    };
+    let n = old.len() + kept;
     let p = alloc_flat(a, n);
     let mut index = 0;
     let mut write = |entry| {
@@ -794,7 +812,8 @@ fn merge_flat(
         unsafe { write_flat_entry(p, n, index, entry) };
         index += 1;
     };
-    for &new in added.iter() {
+    for &added_index in &order[..kept] {
+        let new = added[added_index as usize];
         let goes_before = |&key: &u64| term::cmp_exact(Eterm(key), new.0) != Ordering::Greater;
         let prefix = if keys.last().is_some_and(goes_before) {
             keys.len()
@@ -1519,6 +1538,36 @@ mod tests {
         let used = heap.used_words();
         assert_eq!(put_many(&mut heap, original, &missing, true), Err(key(99)));
         assert_eq!(heap.used_words(), used);
+    }
+
+    #[test]
+    fn batch_update_from_empty_keeps_last_value_and_promotes_on_unique_count() {
+        let mut heap = HeapFrag::new();
+        let empty = from_pairs(&mut heap, &[]);
+        let key = Eterm::small;
+        let mut edits: Vec<_> = (0..FLAT_MAX as i64)
+            .rev()
+            .map(|n| (key(n), Eterm::NIL))
+            .collect();
+        let first = edits[0].0;
+        edits.push((first, Eterm::TRUE));
+        assert_eq!(put_many(&mut heap, empty, &[], true), Ok(empty));
+        assert_eq!(put_many(&mut heap, empty, &edits, true), Err(first));
+
+        let flat = put_many(&mut heap, empty, &edits, false).unwrap();
+        assert_eq!(flat_parts(flat).unwrap().0.len(), FLAT_MAX);
+        assert_eq!(get(flat, first), Some(Eterm::TRUE));
+
+        let new_key = key(FLAT_MAX as i64);
+        edits.extend([(new_key, Eterm::TRUE), (new_key, Eterm::FALSE)]);
+        let hamt = put_many(&mut heap, empty, &edits, false).unwrap();
+        assert!(flat_parts(hamt).is_none());
+        assert_eq!(size(hamt), FLAT_MAX + 1);
+        let mut sequential = empty;
+        for (key, value) in edits {
+            sequential = put(&mut heap, sequential, key, value);
+        }
+        assert!(term::eq_exact(hamt, sequential));
     }
 
     #[test]
