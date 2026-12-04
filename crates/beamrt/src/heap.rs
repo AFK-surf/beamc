@@ -488,6 +488,8 @@ pub trait TermAlloc {
 /// Off-heap fragment (MBUF). Holds one or more chunks.
 pub struct HeapFrag {
     chunks: FragChunks,
+    /// Sum of the chunks' used words, so that the per-call GC check stays O(1).
+    used: usize,
     /// Refc-binary/resource objects living in this fragment that still own a reference.
     pub mso: Vec<*mut u64>,
 }
@@ -558,6 +560,7 @@ impl HeapFrag {
     pub fn new() -> Self {
         HeapFrag {
             chunks: FragChunks::Empty,
+            used: 0,
             mso: Vec::new(),
         }
     }
@@ -569,8 +572,13 @@ impl HeapFrag {
         f
     }
     /// Total words in use.
+    #[inline]
     pub fn used_words(&self) -> usize {
-        self.chunks.as_slice().iter().map(|(_, u)| *u).sum()
+        debug_assert_eq!(
+            self.used,
+            self.chunks.as_slice().iter().map(|(_, u)| *u).sum::<usize>()
+        );
+        self.used
     }
     pub(crate) fn allocated_bytes(&self) -> usize {
         let chunks = self.chunks.as_slice();
@@ -611,10 +619,12 @@ impl HeapFrag {
         } else {
             self.chunks = FragChunks::Empty;
         }
+        self.used = 0;
     }
     /// Moves `other`'s chunks and MSO entries into `self`.
     pub fn absorb(&mut self, mut other: HeapFrag) {
         self.chunks.append(core::mem::replace(&mut other.chunks, FragChunks::Empty));
+        self.used += core::mem::take(&mut other.used);
         self.mso.append(&mut other.mso);
     }
     /// Takes the MSO list (ownership of the off-heap references moves to the caller).
@@ -629,6 +639,7 @@ impl TermAlloc for HeapFrag {
             if *used + words <= b.words() {
                 let p = unsafe { b.start().add(*used) };
                 *used += words;
+                self.used += words;
                 return p;
             }
         }
@@ -637,6 +648,7 @@ impl TermAlloc for HeapFrag {
         let b = Block::new_fragment(size);
         let p = b.start();
         self.chunks.push((b, words));
+        self.used += words;
         p
     }
     fn track_offheap(&mut self, obj: *mut u64) {

@@ -129,14 +129,41 @@ pub(crate) extern "C" fn call_direct(
     arg1: u64,
     arg2: u64,
 ) -> u64 {
-    use crate::term::Eterm;
-
     let (module, id) = beamc_core::abi_names::direct_bif::split_key(key);
-    let mut entry = &crate::bif::DIRECT_BIFS[id];
-    if entry.family {
-        entry = crate::bif::resolve_family_direct(id, entry);
+    let slot = &crate::bif::DIRECT_BIFS[id];
+    if slot.family {
+        return call_family_direct(ctx, module, id, slot, [arg0, arg1, arg2]);
     }
-    let args = [Eterm(arg0), Eterm(arg1), Eterm(arg2)];
+    dispatch_direct(ctx, module, slot, [arg0, arg1, arg2])
+}
+
+/// A family slot resolves through the registry. Keeping this off the hot path
+/// lets the core slots hold their entry in a register across the call.
+#[cold]
+#[inline(never)]
+fn call_family_direct(
+    ctx: *mut ProcessCtx,
+    module: u32,
+    id: usize,
+    slot: &'static crate::bif::BifEntry,
+    args: [u64; 3],
+) -> u64 {
+    dispatch_direct(
+        ctx,
+        module,
+        crate::bif::resolve_family_direct(id, slot),
+        args,
+    )
+}
+
+#[inline(always)]
+fn dispatch_direct(
+    ctx: *mut ProcessCtx,
+    module: u32,
+    entry: &'static crate::bif::BifEntry,
+    args: [u64; 3],
+) -> u64 {
+    let args = args.map(crate::term::Eterm);
     let args = &args[..usize::from(entry.arity)];
     let p = unsafe { from_ctx(ctx) };
     if crate::nif::module_may_override(module) || p.gc_wanted() {
