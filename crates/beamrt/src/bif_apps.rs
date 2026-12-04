@@ -1411,6 +1411,13 @@ fn process_cpu_ms() -> i64 {
 
 static BACKTRACE_DEPTH: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(8);
 
+/// `erlang:system_flag(backtrace_depth, _)`: frames kept in an exception's stacktrace.
+pub(crate) fn backtrace_depth() -> usize {
+    BACKTRACE_DEPTH
+        .load(std::sync::atomic::Ordering::Relaxed)
+        .max(0) as usize
+}
+
 /// `erlang:system_flag/2` (the flags libraries set at startup); returns the old value.
 pub fn system_flag(p: &mut Process, x: &[Eterm]) -> BifResult {
     use std::sync::atomic::Ordering;

@@ -300,7 +300,7 @@ fn raise_with(p: &mut Process, class: u64, reason: Eterm, stack: Eterm) -> u64 {
     p.ctx.exc_reason = reason.0;
     p.ctx.exc_trace = stack.0;
     if stack.is_nil() {
-        p.raw_trace = gc::capture_trace(p);
+        gc::record_exception_trace(p);
     } else {
         p.raw_trace.clear();
     }
