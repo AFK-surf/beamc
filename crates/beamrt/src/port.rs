@@ -849,11 +849,11 @@ fn frame_out(opts: &PortOpts, data: &[u8]) -> Result<Vec<u8>, Exc> {
 }
 
 fn enqueue_command(port: &Port, sender: Eterm, data: Eterm, nosuspend: bool) -> Result<bool, Exc> {
+    if let Some(driver) = &port.inet {
+        return driver.command(sender, data, nosuspend);
+    }
     let mut bytes = Vec::new();
     crate::binary::flatten_iolist(data, &mut bytes).map_err(|_| Exc::badarg())?;
-    if let Some(driver) = &port.inet {
-        return driver.command(sender, &bytes, nosuspend);
-    }
     let mut st = port.st.lock().unwrap_or_else(|e| e.into_inner());
     if st.closed {
         return Err(Exc::badarg());
