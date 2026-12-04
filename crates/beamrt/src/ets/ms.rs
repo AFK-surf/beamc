@@ -5,11 +5,12 @@
 //! `ets:match_spec_run_r/3`, `erlang:match_spec_test/3`).
 //!
 //! All traversals (head variable collection, groundness checks, guard/body
-//! validation, pattern matching, and expression evaluation) use explicit heap
-//! work stacks with zero OS-stack recursion and a per-object step budget.
+//! validation, pattern matching, and expression evaluation) use explicit work
+//! stacks with zero OS-stack recursion and a per-object step budget.
 
 use crate::nif::atom;
 use crate::nif::heap::{self, Heap, OwnedTerm, Term, View, NIL};
+use crate::term::InlineStack;
 use core::cmp::Ordering;
 use std::collections::HashSet;
 
@@ -410,10 +411,21 @@ impl MatchSpec {
 
     /// Full execution returning match status, result, and trace flags (`erlang:match_spec_test/3`).
     pub fn run_outcome(&self, obj: Term, out: &mut Heap, self_pid: Term) -> MatchOutcome {
+        let mut inline_vars = [None; 8];
+        let mut spill_vars = Vec::new();
         for c in &self.clauses {
+            let nvars = c.head_vars.len();
+            let vars = if nvars <= inline_vars.len() {
+                inline_vars[..nvars].fill(None);
+                &mut inline_vars[..nvars]
+            } else {
+                spill_vars.clear();
+                spill_vars.resize(nvars, None);
+                spill_vars.as_mut_slice()
+            };
             let mut ev = Eval {
                 clause: c,
-                vars: vec![None; c.head_vars.len()],
+                vars,
                 obj,
                 self_pid,
                 mode: self.mode,
@@ -471,6 +483,7 @@ impl MatchSpec {
     }
 }
 
+#[derive(Clone, Copy)]
 enum EvalFrame<'a> {
     Eval(Term),
     BuildTuple(usize),
@@ -478,13 +491,13 @@ enum EvalFrame<'a> {
     BuildMap(usize),
     Call { f: &'a str, arity: usize },
     TraceAction { f: &'a str, arity: usize },
-    AndAlso(Vec<Term>),
-    OrElse(Vec<Term>),
+    AndAlso(&'a [Term]),
+    OrElse(&'a [Term]),
 }
 
 struct Eval<'c> {
     clause: &'c Clause,
-    vars: Vec<Option<Term>>,
+    vars: &'c mut [Option<Term>],
     obj: Term,
     self_pid: Term,
     mode: MatchSpecMode,
@@ -500,9 +513,10 @@ impl Eval<'_> {
         self.steps <= STEP_LIMIT
     }
 
-    /// Iterative pattern matching using an explicit heap work stack.
+    /// Iterative pattern matching using a work stack that spills for wide terms.
     fn matches(&mut self, root_pat: Term, root_t: Term) -> bool {
-        let mut stack = vec![(root_pat, root_t)];
+        let mut stack = InlineStack::new();
+        stack.push((root_pat, root_t));
         while let Some((pat, t)) = stack.pop() {
             if !self.tick() {
                 return false;
@@ -558,7 +572,8 @@ impl Eval<'_> {
 
     /// Iterative guard/body evaluator using explicit frame and value stacks.
     fn eval(&mut self, root: Term, out: &mut Heap, in_body: bool) -> Option<Term> {
-        let mut frames: Vec<EvalFrame<'_>> = vec![EvalFrame::Eval(root)];
+        let mut frames = InlineStack::new();
+        frames.push(EvalFrame::Eval(root));
         let mut vals: Vec<Term> = Vec::new();
         while let Some(frame) = frames.pop() {
             if !self.tick() {
@@ -620,16 +635,14 @@ impl Eval<'_> {
                                     if args.is_empty() {
                                         return None;
                                     }
-                                    let rest: Vec<Term> = args[1..].iter().rev().copied().collect();
-                                    frames.push(EvalFrame::AndAlso(rest));
+                                    frames.push(EvalFrame::AndAlso(&args[1..]));
                                     frames.push(EvalFrame::Eval(args[0]));
                                 }
                                 "orelse" => {
                                     if args.is_empty() {
                                         return None;
                                     }
-                                    let rest: Vec<Term> = args[1..].iter().rev().copied().collect();
-                                    frames.push(EvalFrame::OrElse(rest));
+                                    frames.push(EvalFrame::OrElse(&args[1..]));
                                     frames.push(EvalFrame::Eval(args[0]));
                                 }
                                 _ => {
@@ -716,26 +729,26 @@ impl Eval<'_> {
                     let r = self.run_trace_action(f, &args, out)?;
                     vals.push(r);
                 }
-                EvalFrame::AndAlso(mut rest) => {
+                EvalFrame::AndAlso(args) => {
                     let v = vals.pop()?;
                     if v == heap::false_term() {
                         vals.push(v);
                     } else if v != heap::true_term() {
                         return None;
-                    } else if let Some(next) = rest.pop() {
+                    } else if let Some((&next, rest)) = args.split_first() {
                         frames.push(EvalFrame::AndAlso(rest));
                         frames.push(EvalFrame::Eval(next));
                     } else {
                         vals.push(heap::true_term());
                     }
                 }
-                EvalFrame::OrElse(mut rest) => {
+                EvalFrame::OrElse(args) => {
                     let v = vals.pop()?;
                     if v == heap::true_term() {
                         vals.push(v);
                     } else if v != heap::false_term() {
                         return None;
-                    } else if let Some(next) = rest.pop() {
+                    } else if let Some((&next, rest)) = args.split_first() {
                         frames.push(EvalFrame::OrElse(rest));
                         frames.push(EvalFrame::Eval(next));
                     } else {
@@ -1058,7 +1071,7 @@ mod tests {
         };
         let mut ev = Eval {
             clause: &dummy_clause,
-            vars: vec![None],
+            vars: &mut [None],
             obj: deep_val,
             self_pid: 0,
             mode: MatchSpecMode::Table,
@@ -1094,6 +1107,32 @@ mod tests {
         let ms2 = h.list(&[clause2]);
         let compiled2 = MatchSpec::compile(ms2).expect("deep expr compiles");
         assert_eq!(compiled2.run(heap::small(0), &mut out), Some(heap::small(1_000)));
+    }
+
+    #[test]
+    fn clause_bindings_reset_and_wide_heads_keep_guard_order() {
+        let mut h = Heap::new();
+        let first = h.tuple(&[atom("$1"), atom("blocked")]);
+        let second = h.tuple(&[atom("_"), atom("$1")]);
+        let body = h.list(&[atom("$1")]);
+        let first_clause = h.tuple(&[first, NIL, body]);
+        let second_clause = h.tuple(&[second, NIL, body]);
+        let spec = MatchSpec::compile(h.list(&[first_clause, second_clause])).unwrap();
+        let input = h.tuple(&[heap::small(7), heap::small(9)]);
+        let mut out = Heap::new();
+        assert_eq!(spec.run(input, &mut out), Some(heap::small(9)));
+
+        let variables: Vec<_> = (1..=20).map(|i| atom(&format!("${i}"))).collect();
+        let head = h.tuple(&variables);
+        let fail = h.tuple(&[atom("div"), heap::small(1), heap::small(0)]);
+        let either = h.tuple(&[atom("orelse"), heap::true_term(), fail]);
+        let both = h.tuple(&[atom("andalso"), heap::true_term(), either]);
+        let guards = h.list(&[both]);
+        let body = h.list(&[atom("$20")]);
+        let clause = h.tuple(&[head, guards, body]);
+        let spec = MatchSpec::compile(h.list(&[clause])).unwrap();
+        let values: Vec<_> = (1..=20).map(heap::small).collect();
+        assert_eq!(spec.run(h.tuple(&values), &mut out), Some(heap::small(20)));
     }
 
     #[test]
