@@ -3,10 +3,11 @@
 use alloc::vec::Vec;
 
 use crate::encode::aarch64::{b, OpsState, RelocReq};
-use crate::encode::{enc_err, read_u32, PrimFixup, Relocation};
+use crate::encode::{enc_err, patch_u32, read_u32, PrimFixup, Relocation};
 use crate::CompileError;
 
 pub(crate) const SHORT_REACH: u32 = 1 << 20;
+pub(crate) const TBZ_REACH: u32 = 1 << 15;
 const INSN_BYTES: u32 = 4;
 
 fn displaced(pc: u32, expanded: &[u32]) -> u32 {
@@ -17,19 +18,33 @@ fn displaced(pc: u32, expanded: &[u32]) -> u32 {
 }
 
 fn invert_short(word: u32) -> Result<u32, CompileError> {
-    let inverted = if word & 0xFF00_0010 == 0x5400_0000 && word & 0xF < 14 {
-        word ^ 1 // B.cond
+    if word & 0xFF00_0010 == 0x5400_0000 && word & 0xF < 14 {
+        Ok(((word ^ 1) & 0xFF00_001F) | (2 << 5)) // B.cond
     } else if word & 0x7E00_0000 == 0x3400_0000 {
-        word ^ (1 << 24) // CBZ / CBNZ
+        Ok(((word ^ (1 << 24)) & 0xFF00_001F) | (2 << 5)) // CBZ / CBNZ
+    } else if word & 0x7E00_0000 == 0x3600_0000 {
+        Ok(((word ^ (1 << 24)) & 0xFFF8_001F) | (2 << 5)) // TBZ / TBNZ
     } else {
-        return Err(enc_err("aarch64: invalid conditional branch fixup"));
-    };
-    Ok((inverted & 0xFF00_001F) | (2 << 5))
+        Err(enc_err("aarch64: invalid conditional branch fixup"))
+    }
 }
 
+#[cfg(test)]
 pub(crate) fn relax(
     text: &mut Vec<u8>,
     st: &mut OpsState,
+    table_offsets: &mut [u32],
+    relocs: &mut [Relocation],
+    prim_fixups: &mut [PrimFixup],
+    long_kind: u8,
+) -> Result<(), CompileError> {
+    relax_with_tbz(text, st, &[], table_offsets, relocs, prim_fixups, long_kind)
+}
+
+pub(crate) fn relax_with_tbz(
+    text: &mut Vec<u8>,
+    st: &mut OpsState,
+    tbz_fixups: &[(u32, u32)],
     table_offsets: &mut [u32],
     relocs: &mut [Relocation],
     prim_fixups: &mut [PrimFixup],
@@ -51,6 +66,19 @@ pub(crate) fn relax(
                 }
             }
         }
+        for &(pos, label) in tbz_fixups.iter() {
+            if expanded.binary_search(&pos).is_err() {
+                let target = st.labels.get(label as usize).copied().unwrap_or(u32::MAX);
+                if target != u32::MAX {
+                    let delta = i64::from(displaced(target, &expanded))
+                        - i64::from(displaced(pos, &expanded));
+                    let reach = i64::from(TBZ_REACH);
+                    if !(-reach..reach).contains(&delta) {
+                        pending.push(pos);
+                    }
+                }
+            }
+        }
         if pending.is_empty() {
             break;
         }
@@ -63,52 +91,78 @@ pub(crate) fn relax(
         expanded.append(&mut pending);
         expanded.sort_unstable();
     }
-    if expanded.is_empty() {
-        return Ok(());
-    }
-
-    let mut output = Vec::with_capacity(text.len() + INSN_BYTES as usize * expanded.len());
-    let mut cursor = 0;
-    for &pos in &expanded {
-        let pos = pos as usize;
-        let inverted = invert_short(read_u32(text, pos))?;
-        output.extend_from_slice(&text[cursor..pos]);
-        output.extend_from_slice(&inverted.to_le_bytes());
-        output.extend_from_slice(&b(0).to_le_bytes());
-        cursor = pos + INSN_BYTES as usize;
-    }
-    output.extend_from_slice(&text[cursor..]);
-    *text = output;
-
-    // The original fixup loop patches the new B and all other local branches.
-    for (pos, kind) in st.fix_pos.iter_mut().zip(&mut st.fix_kind) {
-        let old = *pos;
-        *pos = displaced(old, &expanded);
-        if expanded.binary_search(&old).is_ok() {
-            *pos += INSN_BYTES;
-            *kind = long_kind;
+    let mut remaining_tbz = Vec::new();
+    if !expanded.is_empty() {
+        let mut output = Vec::with_capacity(text.len() + INSN_BYTES as usize * expanded.len());
+        let mut cursor = 0;
+        for &pos in &expanded {
+            let pos = pos as usize;
+            let inverted = invert_short(read_u32(text, pos))?;
+            output.extend_from_slice(&text[cursor..pos]);
+            output.extend_from_slice(&inverted.to_le_bytes());
+            output.extend_from_slice(&b(0).to_le_bytes());
+            cursor = pos + INSN_BYTES as usize;
         }
+        output.extend_from_slice(&text[cursor..]);
+        *text = output;
+
+        // The original fixup loop patches the new B and all other local branches.
+        for (pos, kind) in st.fix_pos.iter_mut().zip(&mut st.fix_kind) {
+            let old = *pos;
+            *pos = displaced(old, &expanded);
+            if expanded.binary_search(&old).is_ok() {
+                *pos += INSN_BYTES;
+                *kind = long_kind;
+            }
+        }
+        for &(old, label) in tbz_fixups.iter() {
+            let new_pos = displaced(old, &expanded);
+            if expanded.binary_search(&old).is_ok() {
+                st.fix_pos.push(new_pos + INSN_BYTES);
+                st.fix_label.push(label);
+                st.fix_kind.push(long_kind);
+            } else {
+                remaining_tbz.push((new_pos, label));
+            }
+        }
+        for pc in st.labels.iter_mut().chain(&mut st.sp_pcs).chain(table_offsets) {
+            *pc = displaced(*pc, &expanded);
+        }
+        for fixup in &mut st.func_fixups {
+            fixup.pos = displaced(fixup.pos, &expanded);
+        }
+        for fixup in prim_fixups {
+            fixup.pos = displaced(fixup.pos, &expanded);
+        }
+        for req in &mut st.relocs {
+            let pos = match req {
+                RelocReq::RtCall { pos, .. }
+                | RelocReq::GrowStack { pos }
+                | RelocReq::SymPage { pos, .. }
+                | RelocReq::SymLo12 { pos, .. } => pos,
+            };
+            *pos = displaced(*pos, &expanded);
+        }
+        for relocation in relocs {
+            relocation.offset = displaced(relocation.offset, &expanded);
+        }
+    } else {
+        remaining_tbz.extend_from_slice(tbz_fixups);
     }
-    for pc in st.labels.iter_mut().chain(&mut st.sp_pcs).chain(table_offsets) {
-        *pc = displaced(*pc, &expanded);
-    }
-    for fixup in &mut st.func_fixups {
-        fixup.pos = displaced(fixup.pos, &expanded);
-    }
-    for fixup in prim_fixups {
-        fixup.pos = displaced(fixup.pos, &expanded);
-    }
-    for req in &mut st.relocs {
-        let pos = match req {
-            RelocReq::RtCall { pos, .. }
-            | RelocReq::GrowStack { pos }
-            | RelocReq::SymPage { pos, .. }
-            | RelocReq::SymLo12 { pos, .. } => pos,
-        };
-        *pos = displaced(*pos, &expanded);
-    }
-    for relocation in relocs {
-        relocation.offset = displaced(relocation.offset, &expanded);
+
+    // Patch all in-range TBZ/TBNZ branches in place before returning to the
+    // outer FIX_B19/FIX_B26 fixup loop.
+    for (pos, label) in remaining_tbz {
+        let target = st.labels.get(label as usize).copied().unwrap_or(u32::MAX);
+        if target == u32::MAX {
+            return Err(enc_err("aarch64: undefined or out-of-range label"));
+        }
+        let delta = (i64::from(target) - i64::from(pos)) / 4;
+        if !(-(1 << 13)..(1 << 13)).contains(&delta) {
+            return Err(enc_err("aarch64: undefined or out-of-range label"));
+        }
+        let word = read_u32(text, pos as usize);
+        patch_u32(text, pos as usize, (word & 0xFFF8_001F) | ((delta as u32 & 0x3FFF) << 5));
     }
     Ok(())
 }
@@ -171,5 +225,39 @@ mod tests {
     fn preserves_register_and_width_when_inverting_compare_and_branch() {
         assert_eq!(invert_short(0xB400_0003).unwrap(), 0xB500_0043);
         assert_eq!(invert_short(0x3500_0007).unwrap(), 0x3400_0047);
+        // TBZ x5, #63 -> TBNZ x5, #63, +2 (preserves b5=1, b40=31, rt=5)
+        assert_eq!(invert_short(0xB6F8_0005).unwrap(), 0xB7F8_0045);
+        // TBNZ x2, #4 -> TBZ x2, #4, +2
+        assert_eq!(invert_short(0x3720_0002).unwrap(), 0x3620_0042);
+    }
+
+    #[test]
+    fn relaxes_out_of_range_tbz_and_patches_in_range_tbz() {
+        let mut text = vec![0; TBZ_REACH as usize + 12];
+        patch_u32(&mut text, 0, 0xB6F8_0005); // tbz x5, #63 -> label 1 (out of range)
+        patch_u32(&mut text, 4, 0x3720_0002); // tbnz x2, #4 -> label 0 (in range)
+        patch_u32(&mut text, 8, RET);
+        patch_u32(&mut text, TBZ_REACH as usize + 8, RET);
+        let mut st = OpsState {
+            labels: vec![8, TBZ_REACH + 8],
+            fix_pos: Vec::new(),
+            fix_label: Vec::new(),
+            fix_kind: Vec::new(),
+            sp_pcs: Vec::new(),
+            relocs: Vec::new(),
+            func_fixups: Vec::new(),
+            bad: false,
+        };
+        let tbz = [(0, 1), (4, 0)];
+        relax_with_tbz(&mut text, &mut st, &tbz, &mut [], &mut [], &mut [], 0)
+            .expect("relax tbz");
+        // First tbz expanded to tbnz +2 + b target (FIX_B26 at offset 4).
+        assert_eq!(read_u32(&text, 0), 0xB7F8_0045);
+        assert_eq!(read_u32(&text, 4), b(0));
+        assert_eq!(st.fix_pos, [4]);
+        assert_eq!(st.fix_label, [1]);
+        assert_eq!(st.fix_kind, [0]);
+        // Second tbnz moved to offset 8, label 0 moved to offset 12 -> delta = +1 insn.
+        assert_eq!(read_u32(&text, 8), 0x3720_0022);
     }
 }

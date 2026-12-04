@@ -7792,14 +7792,10 @@ fn rejoin_lookup(table: &[usize], l: u32) -> usize {
     }
 }
 
-/// Straight-line-speculation barrier (x86-64): a trap after every hot `ret` / unconditional jump
-/// and after cold `ret` / indirect tail-jumps. Cold direct `jmp` / `tail_jmp_func` stubs are
-/// rarely executed and do not need a 2-byte `ud2` tail barrier.
-/// AMD cores speculatively execute the bytes after an unconditional transfer before it
-/// resolves; with the next block being a cold path (another `ret`, a stack switch and a runtime
-/// `call`), that wrong-path code pops / pushes the return stack buffer and costs return
-/// mispredictions on call-heavy code (measured: `fib(38)` 175 -> 152 ms in isolation).
-fn sls_cold_start(ops: &[MachOp]) -> usize {
+/// Locates the start of the out-of-line cold section in `ops` without requiring `MachOp::GrowStack`.
+/// Never classifies any hot block as cold. Shared by x86-64 SLS barrier pruning, x86-64 cold copy
+/// outlining, and AArch64 cold-only `STP` pairing.
+pub(crate) fn find_cold_start(ops: &[MachOp], ret0: u8, has_trailing_trap: bool) -> usize {
     if let Some(g) = ops.iter().position(|op| matches!(op, MachOp::GrowStack { .. })) {
         return g;
     }
@@ -7822,7 +7818,24 @@ fn sls_cold_start(ops: &[MachOp]) -> usize {
         }
     }
     let mut propagate_label: Option<u32> = None;
-    if ops.len() >= 4 {
+    if has_trailing_trap {
+        if ops.len() >= 5 {
+            let p_idx = ops.len() - 5;
+            if let [
+                MachOp::Label(p),
+                MachOp::MovRI { dst, imm },
+                MachOp::FrameExit { .. },
+                MachOp::Ret,
+                MachOp::Trap,
+            ] = &ops[p_idx..]
+            {
+                if *dst == ret0 && *imm == TERM_THE_NON_VALUE {
+                    propagate_label = Some(*p);
+                    first_cold = first_cold.min(p_idx);
+                }
+            }
+        }
+    } else if ops.len() >= 4 {
         let p_idx = ops.len() - 4;
         if let [
             MachOp::Label(p),
@@ -7831,7 +7844,7 @@ fn sls_cold_start(ops: &[MachOp]) -> usize {
             MachOp::Ret,
         ] = &ops[p_idx..]
         {
-            if *dst == X86_REGS.rets[0] && *imm == TERM_THE_NON_VALUE {
+            if *dst == ret0 && *imm == TERM_THE_NON_VALUE {
                 propagate_label = Some(*p);
                 first_cold = first_cold.min(p_idx);
             }
@@ -7900,8 +7913,15 @@ fn sls_cold_start(ops: &[MachOp]) -> usize {
     start
 }
 
+/// Straight-line-speculation barrier (x86-64): a trap after every hot `ret` / unconditional jump
+/// and after cold `ret` / indirect tail-jumps. Cold direct `jmp` / `tail_jmp_func` stubs are
+/// rarely executed and do not need a 2-byte `ud2` tail barrier.
+/// AMD cores speculatively execute the bytes after an unconditional transfer before it
+/// resolves; with the next block being a cold path (another `ret`, a stack switch and a runtime
+/// `call`), that wrong-path code pops / pushes the return stack buffer and costs return
+/// mispredictions on call-heavy code (measured: `fib(38)` 175 -> 152 ms in isolation).
 fn sls_barriers(ops: &[MachOp]) -> Vec<MachOp> {
-    let cold_start = sls_cold_start(ops);
+    let cold_start = find_cold_start(ops, X86_REGS.rets[0], false);
     let mut out = Vec::with_capacity(ops.len() + ops.len() / 4);
     let mut i = 0;
     while i < ops.len() {

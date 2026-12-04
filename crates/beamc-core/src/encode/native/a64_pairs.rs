@@ -1,17 +1,87 @@
 //! Pair adjacent ordinary 64-bit loads, cold-only 64-bit stores, compare-and-branch
-//! (`cbz`/`cbnz`), reduction-check `subs`, and compact small frames in the native AArch64 emitter.
+//! (`cbz`/`cbnz`), test-bit-and-branch (`tbz`/`tbnz`), flag-setting ALU (`ands`/`subs`),
+//! and compact small frames in the native AArch64 emitter.
 
-use crate::mach::{AluOp, Cond, MachOp, A64_REGS, FPR_BASE};
+use alloc::vec::Vec;
+
+use crate::mach::{AluOp, Cond, MachOp, ShiftOp, A64_REGS, FPR_BASE};
 
 use super::super::aarch64::{
-    A64Emitter, LR, OpsState, SP, XZR, addsub_imm, ldp_off, ldp_post, stp_off, stp_pre,
+    A64Emitter, LR, OpsState, SP, XZR, addsub_imm, encode_bitmask, ldp_off, ldp_post,
+    logic_imm_enc, stp_off, stp_pre,
 };
 
 const FIX_B19: u8 = 1;
 
+fn reads_flags(op: Option<&MachOp>) -> bool {
+    matches!(op, Some(MachOp::Jcc { .. } | MachOp::SetCC { .. }))
+}
+
+fn tbz_op(ne: bool, rt: u8, bit: u32) -> u32 {
+    let b5 = (bit >> 5) & 1;
+    let b40 = bit & 0x1F;
+    0x3600_0000
+        | (b5 << 31)
+        | (u32::from(ne) << 24)
+        | (b40 << 19)
+        | u32::from(rt)
+}
+
+/// Returns `true` when `reg` is a non-allocatable scratch register (`s0`/`s1`) and is
+/// provably overwritten or hits a control/label boundary before any read on the fallthrough path.
+fn is_scratch_dead_after(reg: u8, rest: &[MachOp]) -> bool {
+    if reg != A64_REGS.s0 && reg != A64_REGS.s1 {
+        return false;
+    }
+    let mut steps = 0usize;
+    while steps < rest.len() && steps < 16 {
+        match &rest[steps] {
+            MachOp::Label(_)
+            | MachOp::Ret
+            | MachOp::Jmp { .. }
+            | MachOp::TailJmpFunc { .. }
+            | MachOp::TailJmpInd { .. }
+            | MachOp::CallFunc { .. }
+            | MachOp::CallRt { .. }
+            | MachOp::CallInd { .. }
+            | MachOp::Trap
+            | MachOp::FrameExit { .. }
+            | MachOp::GrowStack { .. } => return true,
+            MachOp::MovRI { dst, .. }
+            | MachOp::PrimDesc { dst, .. }
+            | MachOp::SetCC { dst, .. }
+                if *dst == reg =>
+            {
+                return true;
+            }
+            MachOp::MovRR { dst, src } if *dst == reg && *src != reg => return true,
+            MachOp::Load { dst, base, .. } | MachOp::Lea { dst, base, .. }
+                if *dst == reg && *base != reg =>
+            {
+                return true;
+            }
+            MachOp::MovRI { .. }
+            | MachOp::PrimDesc { .. }
+            | MachOp::SetCC { .. }
+            | MachOp::Jcc { .. } => {}
+            MachOp::MovRR { src, .. } if *src != reg => {}
+            MachOp::Load { base, .. } | MachOp::Lea { base, .. } if *base != reg => {}
+            MachOp::Store { src, base, .. } if *src != reg && *base != reg => {}
+            MachOp::CmpRI { a, .. } if *a != reg => {}
+            MachOp::CmpRR { a, b } if *a != reg && *b != reg => {}
+            MachOp::AluRI { dst, .. } | MachOp::Shift { dst, .. } if *dst != reg => {}
+            MachOp::AluRR { dst, src, .. } if *dst != reg && *src != reg => {}
+            _ => return false,
+        }
+        steps += 1;
+    }
+    false
+}
+
 pub(in crate::encode) fn emit_pair(
     e: &mut A64Emitter,
     st: &mut OpsState,
+    tbz_fixups: &mut Vec<(u32, u32)>,
     ops: &[MachOp],
     in_cold: bool,
 ) -> usize {
@@ -26,6 +96,102 @@ pub(in crate::encode) fn emit_pair(
             e.w(ldp_post(XZR, LR, SP, 16));
             return 1;
         }
+        // Fuse `[MovRR?, Shift Shr amt, And 1, CmpRI 0, Jcc(Eq|Ne)]` -> `tbz/tbnz src, #amt, label`
+        [
+            MachOp::MovRR { dst, src },
+            MachOp::Shift { op: ShiftOp::Shr, dst: d1, amt },
+            MachOp::AluRI { op: AluOp::And, dst: d2, imm: 1 },
+            MachOp::CmpRI { a, imm: 0 },
+            MachOp::Jcc { cond: cond @ (Cond::Eq | Cond::Ne), label },
+            rest @ ..,
+        ] if dst == d1
+            && dst == d2
+            && dst == a
+            && *src < SP
+            && *amt < 64
+            && !reads_flags(rest.first())
+            && is_scratch_dead_after(*dst, rest) =>
+        {
+            tbz_fixups.push((e.pos(), *label));
+            e.w(tbz_op(*cond == Cond::Ne, *src, u32::from(*amt)));
+            return 5;
+        }
+        [
+            MachOp::Shift { op: ShiftOp::Shr, dst, amt },
+            MachOp::AluRI { op: AluOp::And, dst: d2, imm: 1 },
+            MachOp::CmpRI { a, imm: 0 },
+            MachOp::Jcc { cond: cond @ (Cond::Eq | Cond::Ne), label },
+            rest @ ..,
+        ] if dst == d2
+            && dst == a
+            && *dst < SP
+            && *amt < 64
+            && !reads_flags(rest.first())
+            && is_scratch_dead_after(*dst, rest) =>
+        {
+            tbz_fixups.push((e.pos(), *label));
+            e.w(tbz_op(*cond == Cond::Ne, *dst, u32::from(*amt)));
+            return 4;
+        }
+        // Fuse `[MovRR?, And (1 << b), CmpRI 0, Jcc(Eq|Ne)]` -> `tbz/tbnz src, #b, label`
+        [
+            MachOp::MovRR { dst, src },
+            MachOp::AluRI { op: AluOp::And, dst: d2, imm },
+            MachOp::CmpRI { a, imm: 0 },
+            MachOp::Jcc { cond: cond @ (Cond::Eq | Cond::Ne), label },
+            rest @ ..,
+        ] if dst == d2
+            && dst == a
+            && *src < SP
+            && *imm > 0
+            && (*imm as u32).is_power_of_two()
+            && !reads_flags(rest.first())
+            && is_scratch_dead_after(*dst, rest) =>
+        {
+            tbz_fixups.push((e.pos(), *label));
+            e.w(tbz_op(*cond == Cond::Ne, *src, (*imm as u32).trailing_zeros()));
+            return 4;
+        }
+        [
+            MachOp::AluRI { op: AluOp::And, dst, imm },
+            MachOp::CmpRI { a, imm: 0 },
+            MachOp::Jcc { cond: cond @ (Cond::Eq | Cond::Ne), label },
+            rest @ ..,
+        ] if dst == a
+            && *dst < SP
+            && *imm > 0
+            && (*imm as u32).is_power_of_two()
+            && !reads_flags(rest.first())
+            && is_scratch_dead_after(*dst, rest) =>
+        {
+            tbz_fixups.push((e.pos(), *label));
+            e.w(tbz_op(*cond == Cond::Ne, *dst, (*imm as u32).trailing_zeros()));
+            return 3;
+        }
+        // Fuse `[MovRR?, And #imm, CmpRI 0, SetCC(Eq|Ne)]` -> `ands dst, src, #imm` + `cset`
+        [
+            MachOp::MovRR { dst, src },
+            MachOp::AluRI { op: AluOp::And, dst: d2, imm },
+            MachOp::CmpRI { a, imm: 0 },
+            MachOp::SetCC { cond: Cond::Eq | Cond::Ne, .. },
+            rest @ ..,
+        ] if dst == d2 && dst == a && *dst < SP && *src < SP && !reads_flags(rest.first()) => {
+            if let Some(bm) = encode_bitmask((*imm as i64) as u64) {
+                e.w(logic_imm_enc(3, *dst, *src, bm));
+                return 3;
+            }
+        }
+        [
+            MachOp::AluRI { op: AluOp::And, dst, imm },
+            MachOp::CmpRI { a, imm: 0 },
+            MachOp::SetCC { cond: Cond::Eq | Cond::Ne, .. },
+            rest @ ..,
+        ] if dst == a && *dst < SP && !reads_flags(rest.first()) => {
+            if let Some(bm) = encode_bitmask((*imm as i64) as u64) {
+                e.w(logic_imm_enc(3, *dst, *dst, bm));
+                return 2;
+            }
+        }
         // Fuse `cmp x, #0; b.eq/b.ne label` into `cbz/cbnz x, label` whenever NZCV flags
         // are not consumed by a subsequent flag-reading instruction. Uses the same 19-bit
         // signed PC-relative offset (`FIX_B19`, ±1 MiB) and relaxation as `b.cond`.
@@ -33,7 +199,7 @@ pub(in crate::encode) fn emit_pair(
             MachOp::CmpRI { a, imm: 0 },
             MachOp::Jcc { cond: cond @ (Cond::Eq | Cond::Ne), label },
             rest @ ..,
-        ] if *a < SP && !matches!(rest.first(), Some(MachOp::Jcc { .. } | MachOp::SetCC { .. })) =>
+        ] if *a < SP && !reads_flags(rest.first()) =>
         {
             let opcode = if *cond == Cond::Eq { 0xB400_0000 } else { 0xB500_0000 };
             st.fix_pos.push(e.pos());
@@ -53,7 +219,7 @@ pub(in crate::encode) fn emit_pair(
         ] if *dst == A64_REGS.reds
             && *a == A64_REGS.reds
             && (1..=4095).contains(imm)
-            && !matches!(rest.first(), Some(MachOp::Jcc { .. } | MachOp::SetCC { .. })) =>
+            && !reads_flags(rest.first()) =>
         {
             e.w(addsub_imm(true, true, *dst, *dst, *imm as u32, false));
             return 2;
@@ -159,12 +325,13 @@ mod tests {
     fn load_pair_keeps_registers_and_signed_offset() {
         let mut emitter = A64Emitter::new();
         let mut st = empty_state();
+        let mut tbz = Vec::new();
         let base = A64_REGS.heap;
         let ops = [
             MachOp::Load { dst: 2, base, off: -256 },
             MachOp::Load { dst: 4, base, off: -248 },
         ];
-        assert_eq!(emit_pair(&mut emitter, &mut st, &ops, false), 2);
+        assert_eq!(emit_pair(&mut emitter, &mut st, &mut tbz, &ops, false), 2);
         assert_eq!(emitter.read(0), 0xa970_1002 | (u32::from(base) << 5));
     }
 
@@ -172,19 +339,20 @@ mod tests {
     fn load_pair_requires_two_distinct_destinations_and_preserves_the_address() {
         let mut emitter = A64Emitter::new();
         let mut st = empty_state();
+        let mut tbz = Vec::new();
         let base = 12;
         for dst in [base, 4] {
             let ops = [
                 MachOp::Load { dst, base, off: 504 },
                 MachOp::Load { dst: 4, base, off: 512 },
             ];
-            assert_eq!(emit_pair(&mut emitter, &mut st, &ops, false), 0);
+            assert_eq!(emit_pair(&mut emitter, &mut st, &mut tbz, &ops, false), 0);
         }
         let ops = [
             MachOp::Load { dst: 3, base, off: 504 },
             MachOp::Load { dst: 4, base, off: 512 },
         ];
-        assert_eq!(emit_pair(&mut emitter, &mut st, &ops, false), 2);
+        assert_eq!(emit_pair(&mut emitter, &mut st, &mut tbz, &ops, false), 2);
         assert_eq!(emitter.read(0), 0xa95f_9003 | (u32::from(base) << 5));
     }
 
@@ -192,50 +360,54 @@ mod tests {
     fn pairing_respects_access_range_and_labels() {
         let mut emitter = A64Emitter::new();
         let mut st = empty_state();
+        let mut tbz = Vec::new();
         let base = A64_REGS.sp;
         let first = MachOp::Load { dst: 3, base, off: 504 };
         let second = MachOp::Load { dst: 4, base, off: 512 };
         let outside = MachOp::Load { dst: 5, base, off: 520 };
-        assert_eq!(emit_pair(&mut emitter, &mut st, &[second.clone(), outside], false), 0);
-        assert_eq!(emit_pair(&mut emitter, &mut st, &[first, MachOp::Label(1), second], false), 0);
+        assert_eq!(emit_pair(&mut emitter, &mut st, &mut tbz, &[second.clone(), outside], false), 0);
+        assert_eq!(emit_pair(&mut emitter, &mut st, &mut tbz, &[first, MachOp::Label(1), second], false), 0);
     }
 
     #[test]
     fn descending_loads_keep_each_destination_and_the_original_base() {
         let mut emitter = A64Emitter::new();
         let mut st = empty_state();
+        let mut tbz = Vec::new();
         let ops = [
             MachOp::Load { dst: 9, base: 12, off: 16 },
             MachOp::Load { dst: 12, base: 12, off: 8 },
         ];
-        assert_eq!(emit_pair(&mut emitter, &mut st, &ops, false), 2);
+        assert_eq!(emit_pair(&mut emitter, &mut st, &mut tbz, &ops, false), 2);
         assert_eq!(emitter.read(0), ldp_off(12, 9, 12, 8));
         let dependent = [ops[1].clone(), ops[0].clone()];
-        assert_eq!(emit_pair(&mut emitter, &mut st, &dependent, false), 0);
+        assert_eq!(emit_pair(&mut emitter, &mut st, &mut tbz, &dependent, false), 0);
     }
 
     #[test]
     fn sixteen_byte_frame_keeps_link_register_at_old_sp_minus_eight() {
         let mut emitter = A64Emitter::new();
         let mut st = empty_state();
-        assert_eq!(emit_pair(&mut emitter, &mut st, &[MachOp::FrameEnter { frame: 16 }], false), 1);
-        assert_eq!(emit_pair(&mut emitter, &mut st, &[MachOp::FrameExit { frame: 16 }], false), 1);
+        let mut tbz = Vec::new();
+        assert_eq!(emit_pair(&mut emitter, &mut st, &mut tbz, &[MachOp::FrameEnter { frame: 16 }], false), 1);
+        assert_eq!(emit_pair(&mut emitter, &mut st, &mut tbz, &[MachOp::FrameExit { frame: 16 }], false), 1);
         assert_eq!(emitter.read(0), 0xa9bf_7bff);
         assert_eq!(emitter.read(4), 0xa8c1_7bff);
-        assert_eq!(emit_pair(&mut emitter, &mut st, &[MachOp::FrameEnter { frame: 32 }], false), 0);
+        assert_eq!(emit_pair(&mut emitter, &mut st, &mut tbz, &[MachOp::FrameEnter { frame: 32 }], false), 0);
     }
 
     #[test]
     fn store_pair_only_fires_in_cold_blocks_and_respects_order_and_range() {
         let mut emitter = A64Emitter::new();
         let mut st = empty_state();
+        let mut tbz = Vec::new();
         let ctx = A64_REGS.ctx;
         let pair = [
             MachOp::Store { src: 2, base: ctx, off: 64 },
             MachOp::Store { src: 3, base: ctx, off: 72 },
         ];
-        assert_eq!(emit_pair(&mut emitter, &mut st, &pair, false), 0);
-        assert_eq!(emit_pair(&mut emitter, &mut st, &pair, true), 2);
+        assert_eq!(emit_pair(&mut emitter, &mut st, &mut tbz, &pair, false), 0);
+        assert_eq!(emit_pair(&mut emitter, &mut st, &mut tbz, &pair, true), 2);
         assert_eq!(emitter.read(0), stp_off(2, 3, ctx, 64));
 
         // Duplicate source register and descending offsets are valid for cold STP.
@@ -243,7 +415,7 @@ mod tests {
             MachOp::Store { src: 5, base: SP, off: 16 },
             MachOp::Store { src: 5, base: SP, off: 8 },
         ];
-        assert_eq!(emit_pair(&mut emitter, &mut st, &dup_desc, true), 2);
+        assert_eq!(emit_pair(&mut emitter, &mut st, &mut tbz, &dup_desc, true), 2);
         assert_eq!(emitter.read(4), stp_off(5, 5, SP, 8));
 
         // FP stores pair in cold blocks only.
@@ -251,8 +423,8 @@ mod tests {
             MachOp::Store { src: FPR_BASE + 1, base: SP, off: 24 },
             MachOp::Store { src: FPR_BASE + 2, base: SP, off: 32 },
         ];
-        assert_eq!(emit_pair(&mut emitter, &mut st, &fp_pair_ops, false), 0);
-        assert_eq!(emit_pair(&mut emitter, &mut st, &fp_pair_ops, true), 2);
+        assert_eq!(emit_pair(&mut emitter, &mut st, &mut tbz, &fp_pair_ops, false), 0);
+        assert_eq!(emit_pair(&mut emitter, &mut st, &mut tbz, &fp_pair_ops, true), 2);
         assert_eq!(emitter.read(8), fp_pair(false, 1, 2, SP, 24));
 
         // SP as store source or out-of-range offset must not pair.
@@ -260,6 +432,7 @@ mod tests {
             emit_pair(
                 &mut emitter,
                 &mut st,
+                &mut tbz,
                 &[
                     MachOp::Store { src: SP, base: ctx, off: 0 },
                     MachOp::Store { src: 2, base: ctx, off: 8 },
@@ -272,6 +445,7 @@ mod tests {
             emit_pair(
                 &mut emitter,
                 &mut st,
+                &mut tbz,
                 &[
                     MachOp::Store { src: 2, base: ctx, off: 512 },
                     MachOp::Store { src: 3, base: ctx, off: 520 },
@@ -286,12 +460,13 @@ mod tests {
     fn cbz_cbnz_fuses_zero_compare_only_when_flags_are_dead() {
         let mut emitter = A64Emitter::new();
         let mut st = empty_state();
+        let mut tbz = Vec::new();
         let eq_ops = [
             MachOp::CmpRI { a: 5, imm: 0 },
             MachOp::Jcc { cond: Cond::Eq, label: 7 },
             MachOp::Ret,
         ];
-        assert_eq!(emit_pair(&mut emitter, &mut st, &eq_ops, false), 2);
+        assert_eq!(emit_pair(&mut emitter, &mut st, &mut tbz, &eq_ops, false), 2);
         assert_eq!(emitter.read(0), 0xB400_0005);
         assert_eq!(st.fix_pos, [0]);
         assert_eq!(st.fix_label, [7]);
@@ -301,7 +476,7 @@ mod tests {
             MachOp::CmpRI { a: 9, imm: 0 },
             MachOp::Jcc { cond: Cond::Ne, label: 11 },
         ];
-        assert_eq!(emit_pair(&mut emitter, &mut st, &ne_ops, false), 2);
+        assert_eq!(emit_pair(&mut emitter, &mut st, &mut tbz, &ne_ops, false), 2);
         assert_eq!(emitter.read(4), 0xB500_0009);
         assert_eq!(st.fix_pos, [0, 4]);
         assert_eq!(st.fix_label, [7, 11]);
@@ -313,19 +488,20 @@ mod tests {
             MachOp::Jcc { cond: Cond::Eq, label: 7 },
             MachOp::Jcc { cond: Cond::Lt, label: 8 },
         ];
-        assert_eq!(emit_pair(&mut emitter, &mut st, &live_jcc, false), 0);
+        assert_eq!(emit_pair(&mut emitter, &mut st, &mut tbz, &live_jcc, false), 0);
         let live_setcc = [
             MachOp::CmpRI { a: 5, imm: 0 },
             MachOp::Jcc { cond: Cond::Eq, label: 7 },
             MachOp::SetCC { cond: Cond::Ne, dst: 1 },
         ];
-        assert_eq!(emit_pair(&mut emitter, &mut st, &live_setcc, false), 0);
+        assert_eq!(emit_pair(&mut emitter, &mut st, &mut tbz, &live_setcc, false), 0);
     }
 
     #[test]
     fn reds_sub_cmp_zero_fuses_into_subs() {
         let mut emitter = A64Emitter::new();
         let mut st = empty_state();
+        let mut tbz = Vec::new();
         let reds = A64_REGS.reds;
         let ops = [
             MachOp::AluRI { op: AluOp::Sub, dst: reds, imm: 1 },
@@ -333,7 +509,7 @@ mod tests {
             MachOp::Jcc { cond: Cond::Le, label: 3 },
             MachOp::Ret,
         ];
-        assert_eq!(emit_pair(&mut emitter, &mut st, &ops, false), 2);
+        assert_eq!(emit_pair(&mut emitter, &mut st, &mut tbz, &ops, false), 2);
         assert_eq!(emitter.read(0), addsub_imm(true, true, reds, reds, 1, false));
 
         // Non-reds register must NOT fuse signed SUBS.
@@ -342,6 +518,56 @@ mod tests {
             MachOp::CmpRI { a: 2, imm: 0 },
             MachOp::Jcc { cond: Cond::Le, label: 3 },
         ];
-        assert_eq!(emit_pair(&mut emitter, &mut st, &non_reds, false), 0);
+        assert_eq!(emit_pair(&mut emitter, &mut st, &mut tbz, &non_reds, false), 0);
+    }
+
+    #[test]
+    fn tbz_tbnz_fuses_single_bit_tests_only_when_scratch_and_flags_are_dead() {
+        let mut emitter = A64Emitter::new();
+        let mut st = empty_state();
+        let mut tbz = Vec::new();
+        let s0 = A64_REGS.s0;
+
+        // MovRR + And(1<<4) + CmpRI(0) + Jcc(Ne) -> tbnz x2, #4, label 9
+        let mov_and = [
+            MachOp::MovRR { dst: s0, src: 2 },
+            MachOp::AluRI { op: AluOp::And, dst: s0, imm: 16 },
+            MachOp::CmpRI { a: s0, imm: 0 },
+            MachOp::Jcc { cond: Cond::Ne, label: 9 },
+            MachOp::MovRI { dst: s0, imm: 0 },
+        ];
+        assert_eq!(emit_pair(&mut emitter, &mut st, &mut tbz, &mov_and, false), 4);
+        assert_eq!(emitter.read(0), tbz_op(true, 2, 4));
+        assert_eq!(tbz, [(0, 9)]);
+
+        // Shift(Shr, 63) + And(1) + CmpRI(0) + Jcc(Eq) -> tbz s0, #63, label 12
+        let shr_and = [
+            MachOp::Shift { op: ShiftOp::Shr, dst: s0, amt: 63 },
+            MachOp::AluRI { op: AluOp::And, dst: s0, imm: 1 },
+            MachOp::CmpRI { a: s0, imm: 0 },
+            MachOp::Jcc { cond: Cond::Eq, label: 12 },
+            MachOp::Ret,
+        ];
+        assert_eq!(emit_pair(&mut emitter, &mut st, &mut tbz, &shr_and, false), 4);
+        assert_eq!(emitter.read(4), tbz_op(false, s0, 63));
+        assert_eq!(tbz, [(0, 9), (4, 12)]);
+
+        // Live scratch (read after branch) must NOT fuse into tbz/tbnz.
+        let live_scratch = [
+            MachOp::AluRI { op: AluOp::And, dst: s0, imm: 1 },
+            MachOp::CmpRI { a: s0, imm: 0 },
+            MachOp::Jcc { cond: Cond::Eq, label: 12 },
+            MachOp::MovRR { dst: 3, src: s0 },
+        ];
+        assert_eq!(emit_pair(&mut emitter, &mut st, &mut tbz, &live_scratch, false), 0);
+
+        // Non-scratch allocatable register must NOT fuse (may be live on taken edge).
+        let non_scratch = [
+            MachOp::AluRI { op: AluOp::And, dst: 2, imm: 1 },
+            MachOp::CmpRI { a: 2, imm: 0 },
+            MachOp::Jcc { cond: Cond::Eq, label: 12 },
+            MachOp::Ret,
+        ];
+        assert_eq!(emit_pair(&mut emitter, &mut st, &mut tbz, &non_scratch, false), 0);
     }
 }
