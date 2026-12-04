@@ -51,6 +51,7 @@ struct ScanExit {
     advance: u32,
     scalar: u32,
     full_batch: Option<u32>,
+    partial_prefix: Option<u32>,
 }
 
 pub(super) fn select(s: &mut Sel, block: usize) -> Result<(), CompileError> {
@@ -295,11 +296,26 @@ fn emit_scan(
     emit(s, MachOp::Jcc { cond: Cond::Le, label: short });
     emit(s, MachOp::LoadIdx { dst: word, base, index: word, size: BATCH as u8 });
     let disjoint = !scan.class.ranges.is_empty();
+    let fused_ascii = !disjoint
+        && scan.class.padding().is_some()
+        && scan.class.upper < 128
+        && (scan.class.omitted.is_empty() || aux.is_some());
+    let high_bits_reg = (ctx != s.ri.s1).then_some(s.ri.s1);
+    let partial_prefix = fused_ascii.then(|| new_label(s));
     if disjoint {
         // Test every lane against the whole class from one bounded load.
         emit(s, MachOp::Jmp { label: partial });
     } else {
-        byte_checks(s, word, data, temp, &scan, partial);
+        if let Some(prefix_label) = partial_prefix {
+            // Compute the per-lane ASCII rejection mask once: `data == 0` accepts
+            // all 8 lanes in one branch, and `data != 0` jumps straight to the
+            // prefix binary search without recomputing the mask on the cold path.
+            compute_ascii_bad_mask(s, word, data, temp, aux, high_bits_reg, &scan.class);
+            emit(s, MachOp::CmpRI { a: data, imm: 0 });
+            emit(s, MachOp::Jcc { cond: Cond::Ne, label: prefix_label });
+        } else {
+            byte_checks(s, word, data, temp, &scan, partial);
+        }
 
         get_into(s, scan.counter, data)?;
         tag_check(s, data, word, TAG_SMALL_MASK as i32, TAG_SMALL as i32, scalar);
@@ -329,8 +345,13 @@ fn emit_scan(
     emit(s, MachOp::Jcc { cond: Cond::Ult, label: scalar });
     emit_short_word(s, &scan, base, temp, data, partial, advance);
     emit(s, MachOp::Label(partial));
-    let exit = ScanExit { advance, scalar, full_batch: disjoint.then_some(batch.unwrap_or(block)) };
-    let result = emit_partial_word(s, &scan, ctx, data, temp, aux, exit);
+    let exit = ScanExit {
+        advance,
+        scalar,
+        full_batch: disjoint.then_some(batch.unwrap_or(block)),
+        partial_prefix,
+    };
+    let result = emit_partial_word(s, &scan, ctx, data, temp, aux, high_bits_reg, exit);
     s.in_cold = was_cold;
     result
 }
@@ -384,9 +405,10 @@ fn emit_partial_word(
     count: u8,
     temp: u8,
     aux: Option<u8>,
+    high_bits_reg: Option<u8>,
     exit: ScanExit,
 ) -> Result<(), CompileError> {
-    let ScanExit { advance, scalar, full_batch } = exit;
+    let ScanExit { advance, scalar, full_batch, partial_prefix } = exit;
     // The checked load is still in the scratch register. Count its accepted
     // prefix so an exception near the end of a word only probes it once.
     let word = s.ri.s0;
@@ -400,7 +422,10 @@ fn emit_partial_word(
     {
         // Compute a single per-lane rejection mask and binary-search the first
         // rejected lane (3 branches instead of up to 32 per-byte checks).
-        compute_ascii_bad_mask(s, word, count, temp, aux, &scan.class);
+        compute_ascii_bad_mask(s, word, count, temp, aux, high_bits_reg, &scan.class);
+        if let Some(prefix_label) = partial_prefix {
+            emit(s, MachOp::Label(prefix_label));
+        }
         emit_mask_prefix(s, word, count, temp);
     } else if needs_prefix {
         for lane in 0..BATCH {
@@ -498,6 +523,7 @@ fn compute_ascii_bad_mask(
     bad: u8,
     temp: u8,
     aux: Option<u8>,
+    high_bits_reg: Option<u8>,
     class: &ByteClass,
 ) {
     emit(s, MachOp::MovRR { dst: bad, src: word });
@@ -518,17 +544,29 @@ fn compute_ascii_bad_mask(
         emit(s, MachOp::AluRR { op: AluOp::Add, dst: temp, src: word });
         emit(s, MachOp::AluRR { op: AluOp::Or, dst: bad, src: temp });
     }
+    let reuse_hb = high_bits_reg.filter(|_| aux.is_some() && !class.omitted.is_empty());
+    if let Some(hb) = reuse_hb {
+        emit(s, MachOp::MovRI { dst: hb, imm: HIGH_BITS });
+    }
     if let Some(aux) = aux {
         for &byte in &class.omitted {
             emit(s, MachOp::MovRI { dst: temp, imm: LANES * u64::from(byte) });
             emit(s, MachOp::AluRR { op: AluOp::Xor, dst: temp, src: word });
-            emit(s, MachOp::MovRI { dst: aux, imm: HIGH_BITS });
+            if let Some(hb) = reuse_hb {
+                emit(s, MachOp::MovRR { dst: aux, src: hb });
+            } else {
+                emit(s, MachOp::MovRI { dst: aux, imm: HIGH_BITS });
+            }
             emit(s, MachOp::AluRR { op: AluOp::Sub, dst: aux, src: temp });
             emit(s, MachOp::AluRR { op: AluOp::Or, dst: bad, src: aux });
         }
     }
-    emit(s, MachOp::MovRI { dst: temp, imm: HIGH_BITS });
-    emit(s, MachOp::AluRR { op: AluOp::And, dst: bad, src: temp });
+    if let Some(hb) = reuse_hb {
+        emit(s, MachOp::AluRR { op: AluOp::And, dst: bad, src: hb });
+    } else {
+        emit(s, MachOp::MovRI { dst: temp, imm: HIGH_BITS });
+        emit(s, MachOp::AluRR { op: AluOp::And, dst: bad, src: temp });
+    }
 }
 
 /// Find the index (0..=7) of the lowest non-zero lane in a non-zero `HIGH_BITS`-masked
@@ -754,6 +792,178 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn unified_ascii_scan_reuses_high_bits_and_jumps_directly_to_prefix_search() {
+        use crate::lower_rt::{LowProgram, lower_function};
+        use crate::ssa::{CallConv, SsaBlock, verify_function};
+
+        // Minimal JSON-string byte-scan loop: accept ASCII 0x20..=0x7F except `"` and `\`.
+        let mut cases = Vec::new();
+        for b in 0x20u8..=0x7F {
+            if b == b'"' || b == b'\\' {
+                continue;
+            }
+            cases.push(SwitchCase {
+                key: SwitchKey::Small(i64::from(b)),
+                target: BlockId(3),
+                args: alloc::vec![],
+            });
+        }
+        let val_types = alloc::vec![
+            ValType::Term, // v0: source binary / match ctx
+            ValType::Term, // v1: counter
+            ValType::Term, // v2: b0 param source
+            ValType::Term, // v3: b0 param counter
+            ValType::Term, // v4: bs_start_match ctx
+            ValType::Term, // v5: bs_get_position snapshot
+            ValType::Bool, // v6: bs_ensure_at_least
+            ValType::Term, // v7: const 8 (bits)
+            ValType::Term, // v8: read byte
+            ValType::Term, // v9: const 1
+            ValType::Term, // v10: counter + 1
+        ];
+        let f = SsaFunction {
+            id: FuncId(0),
+            mod_atom: 0,
+            fun_atom: 0,
+            arity: 2,
+            conv: CallConv::Boxed,
+            param_types: alloc::vec![ValType::Term, ValType::Term],
+            ret_types: alloc::vec![ValType::Term],
+            blocks: alloc::vec![
+                SsaBlock {
+                    id: BlockId(0),
+                    params: alloc::vec![ValId(0), ValId(1)],
+                    instrs: alloc::vec![
+                        SsaInstr::ConstSmall { dst: ValId(7), val: 8 },
+                        SsaInstr::ConstSmall { dst: ValId(9), val: 1 },
+                    ],
+                    term: SsaTerm::Jump {
+                        target: BlockId(1),
+                        args: alloc::vec![ValId(0), ValId(1)],
+                    },
+                },
+                SsaBlock {
+                    id: BlockId(1),
+                    params: alloc::vec![ValId(2), ValId(3)],
+                    instrs: alloc::vec![
+                        SsaInstr::RedsCheck { cost: 1 },
+                        SsaInstr::Prim {
+                            dsts: alloc::vec![ValId(4)],
+                            op: PrimOp::BsStartMatch,
+                            args: alloc::vec![ValId(2)],
+                            fail: None,
+                        },
+                        SsaInstr::Prim {
+                            dsts: alloc::vec![ValId(5)],
+                            op: PrimOp::BsGetPosition,
+                            args: alloc::vec![ValId(4)],
+                            fail: None,
+                        },
+                        SsaInstr::Prim {
+                            dsts: alloc::vec![ValId(6)],
+                            op: PrimOp::BsEnsureAtLeast { bits: 8, unit: 1 },
+                            args: alloc::vec![ValId(4)],
+                            fail: None,
+                        },
+                    ],
+                    term: SsaTerm::Branch {
+                        cond: ValId(6),
+                        then_bb: BlockId(2),
+                        then_args: alloc::vec![],
+                        else_bb: BlockId(4),
+                        else_args: alloc::vec![],
+                    },
+                },
+                SsaBlock {
+                    id: BlockId(2),
+                    params: alloc::vec![],
+                    instrs: alloc::vec![SsaInstr::Prim {
+                        dsts: alloc::vec![ValId(8)],
+                        op: PrimOp::BsGet {
+                            kind: BsKind::Integer,
+                            unit: 1,
+                            flags: 0,
+                        },
+                        args: alloc::vec![ValId(4), ValId(7)],
+                        fail: None,
+                    }],
+                    term: SsaTerm::Switch {
+                        val: ValId(8),
+                        kind: SwitchKind::Exact,
+                        cases,
+                        default: BlockId(4),
+                        default_args: alloc::vec![],
+                    },
+                },
+                SsaBlock {
+                    id: BlockId(3),
+                    params: alloc::vec![],
+                    instrs: alloc::vec![SsaInstr::Add {
+                        dst: ValId(10),
+                        lhs: ValId(3),
+                        rhs: ValId(9),
+                        overflow: None,
+                    }],
+                    term: SsaTerm::Jump {
+                        target: BlockId(1),
+                        args: alloc::vec![ValId(4), ValId(10)],
+                    },
+                },
+                SsaBlock {
+                    id: BlockId(4),
+                    params: alloc::vec![],
+                    instrs: alloc::vec![],
+                    // Return the match context so it stays a heap match context (`BS_WEB_NONE`).
+                    term: SsaTerm::Return(alloc::vec![ValId(4)]),
+                },
+            ],
+            val_types,
+        };
+        verify_function(&f).expect("valid byte-scan SSA");
+        let prog = LowProgram {
+            atom_table: alloc::vec![],
+            functions: alloc::vec![lower_function(&f).expect("lower byte-scan")],
+            exports: alloc::vec![],
+            literals: alloc::vec![],
+            on_load: alloc::vec![],
+            records: alloc::vec![],
+        };
+        for target in [Target::LinuxX86_64, Target::LinuxAArch64] {
+            let ri = reg_info(target);
+            let ops = select_function(&prog, 0, target, &[], &[false])
+                .expect("select byte-scan")
+                .ops;
+            // `HIGH_BITS` is hoisted into `s.ri.s1` once in the hot batch and once in
+            // the cold short-load path (2 total), instead of per-check materialization.
+            let hb_loads = ops
+                .iter()
+                .filter(|op| matches!(op, MachOp::MovRI { dst, imm } if *dst == ri.s1 && *imm == HIGH_BITS))
+                .count();
+            assert_eq!(hb_loads, 2, "expected 2 hoisted HIGH_BITS loads on {target:?}, got {hb_loads}");
+            // The hot mask check branches directly to `partial_prefix` (whose next
+            // step is the `Shl 32` binary search), bypassing the cold mask recompute.
+            let has_direct_prefix_branch = ops.windows(2).any(|w| {
+                let target_lbl = match w {
+                    [MachOp::AluRR { op: AluOp::And, src, .. }, MachOp::Jcc { cond: Cond::Ne, label }]
+                        if *src == ri.s1 => Some(*label),
+                    [MachOp::CmpRI { imm: 0, .. }, MachOp::Jcc { cond: Cond::Ne, label }] => Some(*label),
+                    _ => None,
+                };
+                target_lbl.is_some_and(|lbl| {
+                    ops.windows(5).any(|win| {
+                        matches!(win[0], MachOp::Label(l) if l == lbl)
+                            && win[1..].iter().any(|op| matches!(op, MachOp::Shift { op: ShiftOp::Shl, amt: 32, .. }))
+                    })
+                })
+            });
+            assert!(
+                has_direct_prefix_branch,
+                "hot ASCII mask check must branch straight to emit_mask_prefix on {target:?}"
+            );
         }
     }
 }
