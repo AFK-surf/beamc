@@ -137,7 +137,7 @@ pub(crate) fn has_ordered_flat_parts(m: Eterm) -> bool {
         || flat_keys(m).windows(2).all(|keys| {
             matches!(
                 term::simple_key_order(Eterm(keys[0]), Eterm(keys[1])),
-                Some(Ordering::Less | Ordering::Equal)
+                Some(Ordering::Less)
             )
         })
 }
@@ -522,6 +522,7 @@ fn merge_ordered_flat_pairs(
     rv: &[u64],
     out: &mut [core::mem::MaybeUninit<(Eterm, Eterm)>; FLAT_MAX],
 ) -> Option<usize> {
+    assert!(lk.len() == lv.len() && rk.len() == rv.len());
     let (mut i, mut j, mut n) = (0usize, 0usize, 0usize);
     while i < lk.len() && j < rk.len() {
         if n == FLAT_MAX {
