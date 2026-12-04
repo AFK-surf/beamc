@@ -526,6 +526,83 @@ fn e2e_cas_assisted_multi_module_compile_links_and_runs() {
     let _ = regs; // regs is the vector returned from the IRC-cached allocation above.
 }
 
+/// `beamc --emit exe --cache-dir`: an unchanged rebuild reuses the cached object and the
+/// cached link, and a change to anything either depends on (a constant in a module, the
+/// entry, an option, the runtime archive's path or contents) misses.
+#[test]
+fn e2e_cli_executable_cache_hits_only_on_identical_inputs() {
+    let work = TempDir::new("e2e-exe-cache");
+    let cache = work.join("cache");
+    let v1 = e2e_fixture("cache_const/v1/e2e_cache_const.beam");
+    let v2 = e2e_fixture("cache_const/v2/e2e_cache_const.beam");
+    let runtime_copy = work.join("libbeamrt-copy.a");
+    std::fs::copy(libbeamrt(), &runtime_copy).unwrap();
+    let mut n = 0;
+    let mut build = |runtime: &Path, flags: &[&str], beam: &Path| -> (PathBuf, String) {
+        n += 1;
+        let exe = work.join(format!("exe{n}"));
+        let out = Command::new(env!("CARGO_BIN_EXE_beamc"))
+            .args(["--emit", "exe", "--entry", "e2e_cache_const:main", "--runtime"])
+            .arg(runtime)
+            .arg("--cache-dir")
+            .arg(&cache)
+            .args(flags)
+            .arg("-o")
+            .arg(&exe)
+            .arg(beam)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(out.status.success(), "beamc {flags:?}: {stderr}");
+        let note = stderr.lines().last().unwrap_or_default().to_string();
+        (exe, note)
+    };
+    let rt = libbeamrt();
+    let (cold, note) = build(rt, &[], &v1);
+    assert!(!note.contains("hit"), "cold build: {note}");
+    assert_eq!(lines(&run_exe(&cold, &[])), ["1"]);
+
+    let (warm, note) = build(rt, &[], &v1);
+    assert!(note.contains("exe-object-hit, link-hit"), "unchanged rebuild: {note}");
+    assert_eq!(std::fs::read(&warm).unwrap(), std::fs::read(&cold).unwrap());
+    assert_eq!(lines(&run_exe(&warm, &[])), ["1"]);
+
+    let (changed, note) = build(rt, &[], &v2);
+    assert!(!note.contains("hit"), "changed constant: {note}");
+    assert_eq!(lines(&run_exe(&changed, &[])), ["2"]);
+
+    for flags in [&["--no-opt"][..], &["--keep-symbols"], &["--no-pack-relative-relocs"]] {
+        let (_, note) = build(rt, flags, &v1);
+        let object_hit = note.contains("exe-object-hit");
+        let link_hit = note.contains("link-hit");
+        match flags[0] {
+            // Link flag only: the standalone object is always shared; link misses only on
+            // hosts where RELR is enabled by default (ld.lld + glibc >= 2.36), while hosts
+            // without default RELR emit the identical linker command and rightly hit.
+            "--no-pack-relative-relocs" => assert!(object_hit, "{flags:?}: {note}"),
+            _ => assert!(!object_hit && !link_hit, "{flags:?}: {note}"),
+        }
+    }
+
+    let (_, note) = build(&runtime_copy, &[], &v1);
+    assert!(note.contains("exe-object-hit") && !note.contains("link-hit"), "runtime path: {note}");
+    let (_, note) = build(&runtime_copy, &[], &v1);
+    assert!(note.contains("link-hit"), "same runtime copy: {note}");
+    // A rebuilt runtime archive (here: the same bytes, written a minute later) is linked
+    // again.
+    let later = std::fs::metadata(&runtime_copy).unwrap().modified().unwrap()
+        + std::time::Duration::from_secs(60);
+    std::fs::File::options()
+        .write(true)
+        .open(&runtime_copy)
+        .unwrap()
+        .set_modified(later)
+        .unwrap();
+    let (relinked, note) = build(&runtime_copy, &[], &v1);
+    assert!(!note.contains("link-hit"), "rebuilt runtime: {note}");
+    assert_eq!(lines(&run_exe(&relinked, &[])), ["1"]);
+}
+
 #[test]
 fn e2e_arith_fib_loops_bignums_and_exceptions() {
     let beams = [repo_fixture("arith.beam"), e2e_fixture("e2e_arith.beam")];

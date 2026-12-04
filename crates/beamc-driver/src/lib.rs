@@ -760,6 +760,24 @@ pub fn compile_beams_cas_timed(
     compile_beams_cas_timed_with_options(raw, target, use_oracle, cache, program_salt, true, t)
 }
 
+/// Whole-program cache key of `raw` compiled for `target` under `program_salt`.
+pub fn program_cache_key(
+    raw: &[&[u8]],
+    target: Target,
+    emit_cabi_wrappers: bool,
+    program_salt: &[u8],
+) -> cas::CacheKey {
+    let keys: Vec<cas::CacheKey> = raw
+        .iter()
+        .map(|m| cas::module_key(target, m, b""))
+        .collect();
+    // Output policy changes whole-program objects, but per-function code is shared.
+    let mut salt = Vec::with_capacity(1 + program_salt.len());
+    salt.push(u8::from(emit_cabi_wrappers));
+    salt.extend_from_slice(program_salt);
+    cas::program_key(target, &keys, &salt)
+}
+
 pub fn compile_beams_cas_timed_with_options(
     raw: &[&[u8]],
     target: Target,
@@ -769,15 +787,7 @@ pub fn compile_beams_cas_timed_with_options(
     emit_cabi_wrappers: bool,
     t: &mut Timings,
 ) -> Result<(Vec<u8>, CacheSummary), String> {
-    let keys: Vec<cas::CacheKey> = raw
-        .iter()
-        .map(|m| cas::module_key(target, m, b""))
-        .collect();
-    // Output policy changes whole-program objects, but per-function code is shared.
-    let mut salt = Vec::with_capacity(1 + program_salt.len());
-    salt.push(u8::from(emit_cabi_wrappers));
-    salt.extend_from_slice(program_salt);
-    let program_key = cas::program_key(target, &keys, &salt);
+    let program_key = program_cache_key(raw, target, emit_cabi_wrappers, program_salt);
     if let Some(bytes) = cache.get_checked(&program_key) {
         t.mark("cas.program_lookup");
         return Ok((

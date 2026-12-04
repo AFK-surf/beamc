@@ -5,7 +5,8 @@ use std::path::PathBuf;
 
 use beamc_driver::cas::Cas;
 use beamc_driver::link::{
-    find_runtime, link_with_config, standalone_export_args, LinkConfig, LinkOptions,
+    find_runtime, link_cache_key, link_with_config, standalone_export_args, LinkConfig,
+    LinkOptions,
 };
 use beamc_driver::obj_elf::prune_executable_symbols;
 use beamc_driver::target::{host_target, BuildTarget, OperatingSystem};
@@ -13,7 +14,7 @@ use beamc_driver::treeshake::{
     collect_app_search_dirs_with_extra, resolve_keep_apps, tree_shake_beams, TreeShakeConfig,
 };
 use beamc_driver::{
-    append_entry_glue_for_link, compile_beams_cas_timed_with_options,
+    append_entry_glue_for_link, compile_beams_cas_timed_with_options, program_cache_key,
     compile_beams_timed_with_options, decode_beam, entry_xentry_symbol, write_object, Timings,
 };
 
@@ -354,46 +355,72 @@ fn main() {
                 .unwrap_or_else(|e| fail(e));
         }
     };
-    let (object, cache_note) = match &cache_dir {
-        Some(dir) => {
-            let cas = Cas::open(dir).unwrap_or_else(|e| fail(format!("cache: {e}")));
+    let cas = cache_dir
+        .as_ref()
+        .map(|dir| Cas::open(dir).unwrap_or_else(|e| fail(format!("cache: {e}"))));
+    let (object, cache_note) = match &cas {
+        Some(cas) => {
             if entry.is_some() || default_entry.is_some() {
-                // Startup-glue appended builds don't share objects with headless ones, so the
-                // IRC-witness cache still helps but the whole-program cache is bypassed —
-                // run the IRC-cache path and append glue by hand.
-                let mut compiled = compile_beams_timed_with_options(
-                    &slices,
-                    core_target,
-                    use_oracle,
-                    Some(&cas),
-                    defer_on_load,
-                    emit_cabi_wrappers,
-                    &mut timings,
-                )
-                .unwrap_or_else(|e| fail(format!("compile error [{}]: {}", e.stage, e.message)))
-                .program;
-                eprintln!(
-                    "beamc: compiled {} modules ({} bytes .text, {} stack maps) for {}",
-                    slices.len(),
-                    compiled.text.len(),
-                    compiled.stack_maps.len(),
-                    target
-                );
-                add_entry_glue(&mut compiled);
-                if standalone && !keep_symbols {
-                    prune_executable_symbols(&mut compiled);
+                // Startup glue and symbol pruning make this object differ from a headless
+                // build's, so it has a whole-program entry of its own. The flag byte in
+                // front records whether the glue exports the NIF API (link arguments).
+                let mut exe_salt = salt.clone();
+                if let Some((m, a)) = &default_entry {
+                    exe_salt.extend_from_slice(format!("default={m}/{a};").as_bytes());
                 }
-                let bytes = write_object(&compiled).unwrap_or_else(|e| fail(e));
-                // The process exits right after writing: skip the destructor.
-                std::mem::forget(compiled);
-                timings.mark("write_object");
-                (bytes, "cas irc-per-function".to_string())
+                exe_salt.extend_from_slice(&[
+                    u8::from(defer_on_load),
+                    u8::from(native_inputs),
+                    u8::from(standalone && !keep_symbols),
+                ]);
+                let program_key =
+                    program_cache_key(&slices, core_target, emit_cabi_wrappers, &exe_salt);
+                let exe_key = beamc_driver::cas::build_key(b"exe-object", &[&program_key.0]);
+                let cached = cas.get_checked(&exe_key);
+                timings.mark("cas.exe_object_lookup");
+                if let Some((&flag, bytes)) = cached.as_deref().and_then(<[u8]>::split_first) {
+                    exports_nifs = flag != 0;
+                    (bytes.to_vec(), "cas exe-object-hit".to_string())
+                } else {
+                    let mut compiled = compile_beams_timed_with_options(
+                        &slices,
+                        core_target,
+                        use_oracle,
+                        Some(cas),
+                        defer_on_load,
+                        emit_cabi_wrappers,
+                        &mut timings,
+                    )
+                    .unwrap_or_else(|e| fail(format!("compile error [{}]: {}", e.stage, e.message)))
+                    .program;
+                    eprintln!(
+                        "beamc: compiled {} modules ({} bytes .text, {} stack maps) for {}",
+                        slices.len(),
+                        compiled.text.len(),
+                        compiled.stack_maps.len(),
+                        target
+                    );
+                    add_entry_glue(&mut compiled);
+                    if standalone && !keep_symbols {
+                        prune_executable_symbols(&mut compiled);
+                    }
+                    let bytes = write_object(&compiled).unwrap_or_else(|e| fail(e));
+                    // The process exits right after writing: skip the destructor.
+                    std::mem::forget(compiled);
+                    timings.mark("write_object");
+                    let mut entry_bytes = Vec::with_capacity(1 + bytes.len());
+                    entry_bytes.push(u8::from(exports_nifs));
+                    entry_bytes.extend_from_slice(&bytes);
+                    let _ = cas.put_checked(&exe_key, &entry_bytes);
+                    timings.mark("cas.store");
+                    (bytes, "cas irc-per-function".to_string())
+                }
             } else {
                 let (bytes, summary) = compile_beams_cas_timed_with_options(
                     &slices,
                     core_target,
                     use_oracle,
-                    &cas,
+                    cas,
                     &salt,
                     emit_cabi_wrappers,
                     &mut timings,
@@ -444,9 +471,9 @@ fn main() {
         }
     };
     let out = output.unwrap_or_else(|| PathBuf::from(if emit_exe { "a.out" } else { "a.o" }));
+    let mut cache_note = cache_note;
     if emit_exe {
         let obj = out.with_extension("beamc.o");
-        std::fs::write(&obj, &object).unwrap_or_else(|e| fail(e));
         // The standalone object keeps its compiled code in one section. The
         // linker can discard unused runtime sections while rooting NIF exports.
         let trim_runtime = standalone && !keep_symbols && extra.is_empty();
@@ -472,19 +499,46 @@ fn main() {
             extra_args.push("-Wl,--gc-sections".into());
         }
         link_config.pack_relative_relocs = pack_relative_relocs;
-        let linked = link_with_config(
-            &LinkOptions {
-                target,
-                inputs,
-                runtime_libs,
-                output: out.clone(),
-                extra_args,
-            },
-            &link_config,
-        );
-        // The object is only the linker's input: never leave it next to the executable.
-        let _ = std::fs::remove_file(&obj);
-        linked.unwrap_or_else(|e| fail(e));
+        let link_opts = LinkOptions {
+            target,
+            inputs,
+            runtime_libs,
+            output: out.clone(),
+            extra_args,
+        };
+        // A link whose inputs cannot be identified (a missing file) or whose output path
+        // is an existing non-regular file (e.g. /dev/null) is simply not cached.
+        let cacheable_out = std::fs::symlink_metadata(&out)
+            .map(|m| m.is_file())
+            .unwrap_or(true);
+        let link_key = cas.as_ref().filter(|_| cacheable_out).and_then(|cas| {
+            link_cache_key(&link_opts, &link_config, &object)
+                .ok()
+                .map(|key| (cas, key))
+        });
+        let cached = link_key
+            .as_ref()
+            .and_then(|(cas, key)| cas.get_checked(key));
+        timings.mark("cas.link_lookup");
+        if let Some(exe) = cached {
+            write_executable(&out, &exe).unwrap_or_else(|e| fail(e));
+            cache_note.push_str(", link-hit");
+        } else {
+            std::fs::write(&obj, &object).unwrap_or_else(|e| fail(e));
+            let linked = link_with_config(&link_opts, &link_config);
+            // The object is only the linker's input: never leave it next to the executable.
+            let _ = std::fs::remove_file(&obj);
+            linked.unwrap_or_else(|e| fail(e));
+            if let Some((cas, key)) = &link_key {
+                if std::fs::symlink_metadata(&out).is_ok_and(|m| m.is_file()) {
+                    if let Ok(exe) = std::fs::read(&out) {
+                        if !exe.is_empty() {
+                            let _ = cas.put_checked(key, &exe);
+                        }
+                    }
+                }
+            }
+        }
     } else {
         std::fs::write(&out, &object).unwrap_or_else(|e| fail(e));
     }
@@ -492,6 +546,7 @@ fn main() {
     if timings.enabled {
         eprint!("{}", timings.report());
     }
+    let cache_note = cache_note.trim_start_matches(", ");
     if cache_note.is_empty() {
         eprintln!("beamc: wrote {}", out.display());
     } else {
@@ -532,3 +587,20 @@ fn disable_transparent_huge_pages() {
 #[cfg(not(target_os = "openbsd"))]
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
+/// Writes a cached executable as the linker would: replaced atomically, mode 0755.
+fn write_executable(out: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let mut tmp = out.as_os_str().to_owned();
+    tmp.push(format!(".tmp-{}", std::process::id()));
+    let tmp = PathBuf::from(tmp);
+    let res = (|| {
+        std::fs::write(&tmp, bytes)?;
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))?;
+        std::fs::rename(&tmp, out)
+    })();
+    if res.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    res
+}
