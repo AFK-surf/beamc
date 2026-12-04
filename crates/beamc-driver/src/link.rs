@@ -559,6 +559,21 @@ pub fn nif_export_args(target: impl Into<BuildTarget>) -> Vec<String> {
     }
 }
 
+/// Standalone export roots. A dead-stripped Mach-O without NIFs only exports its entry.
+pub fn standalone_export_args(
+    target: BuildTarget,
+    exports_nifs: bool,
+    trim_runtime: bool,
+) -> Vec<String> {
+    if exports_nifs {
+        nif_export_args(target)
+    } else if trim_runtime && target.os() == OperatingSystem::MacOs {
+        vec!["-Wl,-exported_symbol,_main".into()]
+    } else {
+        Vec::new()
+    }
+}
+
 /// Link a standalone executable with startup glue. An opaque object may need the
 /// dynamic NIF API, so this entry point always exports it.
 pub fn link_executable(
@@ -609,6 +624,22 @@ mod tests {
     impl Drop for Scratch {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn standalone_export_roots_follow_nif_reachability_and_runtime_trimming() {
+        for target in BuildTarget::ALL {
+            for trim_runtime in [false, true] {
+                let with_nifs = standalone_export_args(target, true, trim_runtime);
+                assert_eq!(with_nifs, nif_export_args(target));
+                let without_nifs = standalone_export_args(target, false, trim_runtime);
+                if target.os() == OperatingSystem::MacOs && trim_runtime {
+                    assert_eq!(without_nifs, ["-Wl,-exported_symbol,_main"]);
+                } else {
+                    assert!(without_nifs.is_empty(), "{target}: {without_nifs:?}");
+                }
+            }
         }
     }
 
