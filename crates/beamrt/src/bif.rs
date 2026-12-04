@@ -572,16 +572,21 @@ fn b_tuple_to_list(p: &mut Process, a: &[Eterm]) -> BifResult {
     let e = a[0].tuple_elems().to_vec();
     Ok(heap::make_list(p, &e))
 }
+/// OTP `MAX_ARITYVAL` (`(1 << 24) - 1 = 16_777_215`): maximum tuple arity.
+const MAX_TUPLE_ARITY: usize = (1 << 24) - 1;
+
 fn b_list_to_tuple(p: &mut Process, a: &[Eterm]) -> BifResult {
-    if a[0].proper_list_len().is_none() {
+    let len = a[0].proper_list_len().ok_or_else(Exc::badarg)?;
+    if len > MAX_TUPLE_ARITY {
         return Err(Exc::badarg());
     }
-    let e: Vec<Eterm> = a[0].list_iter().collect();
+    let mut e = Vec::with_capacity(len);
+    e.extend(a[0].list_iter());
     Ok(heap::make_tuple(p, &e))
 }
 fn b_make_tuple(p: &mut Process, a: &[Eterm]) -> BifResult {
     let n = as_usize(a[0])?;
-    if n > (1 << 24) {
+    if n > MAX_TUPLE_ARITY {
         return Err(Exc::badarg());
     }
     let mut elements = vec![a[1]; n];
@@ -606,10 +611,16 @@ fn b_make_tuple(p: &mut Process, a: &[Eterm]) -> BifResult {
     Ok(heap::make_tuple(p, &elements))
 }
 fn b_append_element(p: &mut Process, a: &[Eterm]) -> BifResult {
-    if !a[0].is_tuple() {
+    if !a[0].is_tuple() || a[0].tuple_elems().len() >= MAX_TUPLE_ARITY {
         return Err(Exc::badarg());
     }
     Ok(heap::copy_tuple_with(p, a[0], None, Some(a[1])))
+}
+fn b_insert_element(p: &mut Process, a: &[Eterm]) -> BifResult {
+    if !a[1].is_tuple() || a[1].tuple_elems().len() >= MAX_TUPLE_ARITY {
+        return Err(Exc::badarg());
+    }
+    crate::bif_apps::insert_element(p, a)
 }
 
 // ---- lists (preemptible) ----
@@ -3285,7 +3296,7 @@ beamc_core::closed_world_overrides! { bifs,
     "erlang":"localtime_to_universaltime"/1 => crate::bif_apps::localtime_to_universaltime,
     "erlang":"localtime_to_universaltime"/2 => crate::bif_apps::localtime_to_universaltime,
     "erlang":"is_integer"/3 => crate::bif_apps::is_integer3,
-    "erlang":"delete_element"/2 => crate::bif_apps::delete_element, "erlang":"insert_element"/3 => crate::bif_apps::insert_element,
+    "erlang":"delete_element"/2 => crate::bif_apps::delete_element, "erlang":"insert_element"/3 => b_insert_element,
     "maps":"from_keys"/2 => crate::bif_apps::maps_from_keys,
     "erlang":"bitstring_to_list"/1 => crate::bif_apps::bitstring_to_list,
     "binary":"referenced_byte_size"/1 => crate::bif_apps::referenced_byte_size,
@@ -4028,5 +4039,22 @@ mod tests {
                 Err(Exc::badarg())
             );
         }
+    }
+
+    #[test]
+    fn tuple_bifs_reject_arity_above_otp_max_arityval() {
+        let mut p = Process::new(
+            1,
+            crate::process::Entry::Rust(None),
+            crate::process::MIN_HEAP_SIZE,
+            crate::asm_ctx::alloc_stack(64 * 1024),
+        );
+        let over = Eterm::small((MAX_TUPLE_ARITY + 1) as i64);
+        assert_eq!(b_make_tuple(&mut p, &[over, Eterm::NIL]), Err(Exc::badarg()));
+        assert_eq!(
+            b_make_tuple(&mut p, &[over, Eterm::NIL, Eterm::NIL]),
+            Err(Exc::badarg())
+        );
+        assert_eq!(MAX_TUPLE_ARITY, 16_777_215);
     }
 }

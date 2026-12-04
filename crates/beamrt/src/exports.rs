@@ -610,21 +610,26 @@ const _: () = assert!(
 extern "C" fn grow_stack_impl(ctx: *mut ProcessCtx, need: u64) -> u64 {
     let p = unsafe { from_ctx(ctx) };
     let limit = p.ctx.stack_limit as usize;
-    let used = (p.stack_hi & !15) - limit;
-    let grow = (need as usize).max(used).next_multiple_of(16);
-    let new_limit = limit.saturating_sub(grow);
-    if new_limit < p.stack_lo + STACK_GUARD {
+    let min_limit = p.stack_lo.saturating_add(STACK_GUARD);
+    let avail = limit.saturating_sub(min_limit) & !15;
+    let need_aligned = (need as usize).next_multiple_of(16);
+    if need_aligned > avail {
         if p.ctx.saved_pc != 0 && !p.is_rust_native() {
             // beamc code does not check the result: the process cannot continue, so it
             // exits with `system_limit` (instead of running off its reservation).
-            p.pending_exit = crate::process::PendingExit::Some(OwnedTerm::immediate(Eterm::from_atom(
-                abi::ATOM_SYSTEM_LIMIT,
-            )));
+            p.pending_exit = crate::process::PendingExit::Some(OwnedTerm::immediate(
+                Eterm::from_atom(abi::ATOM_SYSTEM_LIMIT),
+            ));
             scheduler::die_now(p);
         }
         fail(p, Exc::system_limit());
         return 0;
     }
+    let used = (p.stack_hi & !15).saturating_sub(limit);
+    // Double the committed window while room remains, clamping to `avail` so `used > reserve/2`
+    // can still commit the upper half of the virtual stack reservation instead of faulting early.
+    let grow = need_aligned.max(used.next_multiple_of(16)).min(avail);
+    let new_limit = limit - grow;
     p.ctx.stack_limit = new_limit as *mut u64;
     new_limit as u64
 }
@@ -2015,5 +2020,33 @@ mod resolve_call_tests {
         assert_eq!(entry3, 0, "resolve_call must return 0 on apply/3 improper list");
         assert_eq!(p.ctx.exc_class, abi::EXC_ERROR);
         assert_eq!(Eterm(p.ctx.exc_reason), Eterm::from_atom(abi::ATOM_BADARG));
+    }
+
+    #[test]
+    fn grow_stack_clamps_to_available_reservation_past_halfway() {
+        let mut p = test_proc();
+        let reserve = 64 * 1024;
+        p.stack_lo = 0x1000_0000;
+        p.stack_hi = p.stack_lo + reserve;
+        // Simulate already using > 50% of the virtual stack reservation (40 KiB of 64 KiB).
+        let used = 40 * 1024;
+        p.ctx.stack_limit = (p.stack_hi - used) as *mut u64;
+        let expected_min = p.stack_lo + STACK_GUARD;
+
+        // Doubling `used` (40 KiB) would overshoot `stack_lo + STACK_GUARD`, so `grow_stack_impl`
+        // must clamp to the remaining available window instead of failing with `system_limit`.
+        let new_limit = grow_stack_impl(&mut p.ctx, 256);
+        assert_eq!(new_limit as usize, expected_min);
+        assert_eq!(p.ctx.stack_limit as usize, expected_min);
+        assert_eq!(p.ctx.exc_class, abi::EXC_NONE);
+
+        // Once the window is exhausted, requesting any more bytes must fail with `system_limit`.
+        let fail_limit = grow_stack_impl(&mut p.ctx, 16);
+        assert_eq!(fail_limit, 0);
+        assert_eq!(p.ctx.exc_class, abi::EXC_ERROR);
+        assert_eq!(
+            Eterm(p.ctx.exc_reason),
+            Eterm::from_atom(abi::ATOM_SYSTEM_LIMIT)
+        );
     }
 }
