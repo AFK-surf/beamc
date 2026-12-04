@@ -76,12 +76,17 @@ For the sysroot, specify `--sysroot DIR`, `BEAMC_SYSROOT_<TARGET>`, or
 | macOS arm64 | `ld64.lld` with an Apple macOS SDK on a foreign host. The link includes a macOS deployment version and an ad-hoc signature. |
 | OpenBSD | OpenBSD's `ld.lld` or LLVM LLD 23+ on a foreign host. Extract `usr/lib` from the matching architecture and release's verified OpenBSD base and comp sets. Include `crt0.o`, `crtbegin.o`, `crtend.o`, `libcompiler_rt.a`, and the versioned `libc`, `libm`, `libpthread`, and `libc++abi` DSOs. |
 
-The native default is `cc`. Override the linker with `--linker PATH`,
-`BEAMC_LINKER_<TARGET>`, or `BEAMC_CC`, in that order. An explicit wrapper
-should accept C compiler driver arguments and configure the selected target.
+The native default is `cc`; on a Linux host with `ld.lld` on `PATH` it is
+`cc -fuse-ld=lld` (several times faster than GNU ld on the runtime archive).
+Override the linker with `--linker PATH`, `BEAMC_LINKER_<TARGET>`, or
+`BEAMC_CC`, in that order. An explicit wrapper should accept C compiler driver
+arguments and configure the selected target.
 A runtime dynamically loading a native NIF needs a shared library for the same
 OS and architecture as the executable. The linker exports the `enif_*` API
-for these libraries. `--pack-relative-relocs` is available for Linux targets.
+for these libraries. `--pack-relative-relocs` (DT_RELR) is available for Linux
+targets; it is the default for native links through `ld.lld` on a host with
+glibc 2.36 or newer, and `--no-pack-relative-relocs` turns it off for
+executables that must load on an older glibc.
 
 OpenBSD charges writable anonymous stack reservations to `RLIMIT_DATA`.
 Compiled processes reserve 1 MiB each and the standalone init process
