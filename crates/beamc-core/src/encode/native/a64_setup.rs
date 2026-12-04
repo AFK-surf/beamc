@@ -17,6 +17,7 @@ const RAISE: &str = "$beamc.raise.setup.v1";
 const YIELD: &str = "$beamc.yield.setup.v1";
 const GC_ALLOC: &str = "$beamc.gc_alloc.setup.v1";
 const BIF_CMP: &str = "$beamc.bif_cmp.setup.v1";
+const BIF_CMP_NO_CTX: &str = "$beamc.bif_cmp_no_ctx.setup.v1";
 const GROW_STACK: &str = "$beamc.grow_stack.setup.v1";
 const PRIM: &str = "$beamc.prim.setup.v1";
 const BIF_DIRECT: &str = "$beamc.bif_direct.setup.v1";
@@ -86,6 +87,7 @@ enum Tail {
     Yield,
     GcAlloc(u64),
     BifCmp(u64),
+    BifCmpNoCtx(u64),
     GrowStack(u32),
     Prim(u64),
     BifDirect(u32),
@@ -105,6 +107,7 @@ impl Tail {
             Self::Yield => (YIELD, 0),
             Self::GcAlloc(words) => (GC_ALLOC, words as i64),
             Self::BifCmp(exact) => (BIF_CMP, exact as i64),
+            Self::BifCmpNoCtx(exact) => (BIF_CMP_NO_CTX, exact as i64),
             Self::GrowStack(frame) => (GROW_STACK, i64::from(frame)),
             Self::Prim(nargs) => (PRIM, nargs as i64),
             Self::BifDirect(key) => (BIF_DIRECT, i64::from(key)),
@@ -118,7 +121,7 @@ impl Tail {
 
     fn emit(self, e: &mut A64Emitter, relocs: &mut Vec<Relocation>) -> Result<(), CompileError> {
         // GrowStack must see the incoming BEAM arguments intact.
-        if !matches!(self, Self::GrowStack(_) | Self::Propagate(_)) {
+        if !matches!(self, Self::GrowStack(_) | Self::Propagate(_) | Self::BifCmpNoCtx(_)) {
             e.w(mov_reg(A64_REGS.args[0], A64_REGS.ctx));
         }
         let thunk = match self {
@@ -131,7 +134,7 @@ impl Tail {
                 e.mov_imm(A64_REGS.args[1], words);
                 NativeThunk::GcAlloc
             }
-            Self::BifCmp(exact) => {
+            Self::BifCmp(exact) | Self::BifCmpNoCtx(exact) => {
                 e.mov_imm(A64_REGS.args[3], exact);
                 NativeThunk::BifCmp
             }
@@ -239,6 +242,20 @@ struct Site {
 }
 
 fn site(ops: &[MachOp]) -> Option<Site> {
+    if let [MachOp::MovRI { dst, imm }, MachOp::CallRt {
+        sym: RtSym::BifCmp,
+        safepoint,
+    }, ..] = ops
+    {
+        if *dst == A64_REGS.args[3] && *imm <= 1 {
+            return Some(Site {
+                tail: Tail::BifCmpNoCtx(*imm),
+                reason: None,
+                safepoint: *safepoint,
+                consumed: 2,
+            });
+        }
+    }
     let [MachOp::MovRR { dst, src }, rest @ ..] = ops else {
         return None;
     };
@@ -327,10 +344,16 @@ pub(in crate::encode) fn emit(
     pcs: &mut [u32],
     ops: &[MachOp],
 ) -> usize {
+    if ops.len() == 3 {
+        let prop = emit_propagate(e, relocs, ops);
+        if prop != 0 {
+            return prop;
+        }
+    }
     let (saves, count) = Saves::take(ops);
     let Some(site) = site(&ops[count..]) else { return 0 };
     // Only outline frame saves around the explicit runtime slow paths.
-    if count != 0 && matches!(site.tail, Tail::Raise(_) | Tail::BifDirect(_)) {
+    if count != 0 && matches!(site.tail, Tail::Raise(_) | Tail::BifDirect(_) | Tail::BifCmpNoCtx(_)) {
         return 0;
     }
     if let Some(reason) = site.reason {
@@ -352,7 +375,7 @@ fn take_sites(relocs: &mut Vec<Relocation>) -> Result<Vec<(Setup, u32)>, Compile
         }
         let (marker, suffix) = r.symbol.rsplit_once('.').unwrap_or((&r.symbol, ""));
         let (marker, suffix) = match r.symbol.as_str() {
-            RAISE | YIELD | GC_ALLOC | BIF_CMP | GROW_STACK | PRIM | BIF_DIRECT | PROPAGATE => (r.symbol.as_str(), ""),
+            RAISE | YIELD | GC_ALLOC | BIF_CMP | BIF_CMP_NO_CTX | GROW_STACK | PRIM | BIF_DIRECT | PROPAGATE => (r.symbol.as_str(), ""),
             _ => (marker, suffix),
         };
         let tail = match marker {
@@ -360,6 +383,7 @@ fn take_sites(relocs: &mut Vec<Relocation>) -> Result<Vec<(Setup, u32)>, Compile
             YIELD => Tail::Yield,
             GC_ALLOC => Tail::GcAlloc(r.addend as u64),
             BIF_CMP => Tail::BifCmp(r.addend as u64),
+            BIF_CMP_NO_CTX => Tail::BifCmpNoCtx(r.addend as u64),
             GROW_STACK => Tail::GrowStack(r.addend as u32),
             PRIM => Tail::Prim(r.addend as u64),
             BIF_DIRECT => Tail::BifDirect(r.addend as u32),
@@ -377,6 +401,7 @@ fn take_sites(relocs: &mut Vec<Relocation>) -> Result<Vec<(Setup, u32)>, Compile
         valid &= r.kind == RelocKind::AArch64Call26;
         valid &= !matches!(tail, Tail::Yield) || r.addend == 0;
         valid &= !matches!(tail, Tail::BifCmp(_)) || (0..=1).contains(&r.addend);
+        valid &= !matches!(tail, Tail::BifCmpNoCtx(_)) || ((0..=1).contains(&r.addend) && saves.0 == 0);
         valid &= !matches!(tail, Tail::GrowStack(_) | Tail::Propagate(_) | Tail::BifDirect(_))
             || (u32::try_from(r.addend).is_ok() && saves.0 == 0);
         valid &= !matches!(tail, Tail::Prim(_)) || saves.0 == 0;
@@ -406,7 +431,7 @@ pub(in crate::encode) fn resolve(
             return Err(enc_err("invalid AArch64 setup stub branch"));
         }
         if previous != Some(setup) {
-            if setup.saves.0 == 0 {
+            if matches!(setup.tail, Tail::BifDirect(_)) {
                 while !e.pos().is_multiple_of(16) {
                     e.w(BRK0);
                 }
@@ -714,5 +739,30 @@ mod tests {
         args.mov_imm(A64_REGS.args[1], 8);
         assert_eq!(emitter.read(layouts[1].start + 4), args.read(0));
         assert_eq!(emitter.read(layouts[2].start + 4), args.read(4));
+    }
+
+    #[test]
+    fn bif_cmp_without_adjacent_ctx_and_leaf_propagate_share_stubs() {
+        let mut e = A64Emitter::new();
+        let mut relocs = Vec::new();
+        let mut pcs = [u32::MAX; 2];
+        let cmp = [
+            MachOp::MovRI { dst: A64_REGS.args[3], imm: 1 },
+            MachOp::CallRt { sym: RtSym::BifCmp, safepoint: 0 },
+        ];
+        assert_eq!(emit(&mut e, &mut relocs, &mut pcs, &cmp), 2);
+        let prop = [
+            MachOp::MovRI { dst: A64_REGS.rets[0], imm: TERM_THE_NON_VALUE },
+            MachOp::FrameExit { frame: 32 },
+            MachOp::Ret,
+        ];
+        assert_eq!(emit(&mut e, &mut relocs, &mut pcs, &prop), 3);
+        let mut layouts = Vec::new();
+        let mut fixups = Vec::new();
+        resolve(&mut e, &mut relocs, &mut fixups, &mut layouts).unwrap();
+        assert_eq!(pcs[0], 4);
+        assert_eq!(layouts.len(), 2);
+        assert_eq!(relocs.len(), 1);
+        assert_eq!(relocs[0].symbol, "beamrt_bif_cmp_thunk");
     }
 }

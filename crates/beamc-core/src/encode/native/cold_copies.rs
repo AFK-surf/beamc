@@ -15,7 +15,7 @@ use super::super::{enc_err, patch_u32, x86_64::X86Emitter, PrimFixup, RelocKind,
 // carry their copy sequence through the existing relocation representation.
 const PREFIX: &str = "$beamc.x86.cold_copy.v3.";
 const CALL_BYTES: usize = 8;
-const MIN_INLINE_BYTES: usize = 10;
+const MIN_INLINE_BYTES: usize = 9;
 const HEX: &[u8; 16] = b"0123456789abcdef";
 const _: () = assert!(X86_REGS.stack_slack as usize >= CALL_BYTES);
 
@@ -137,7 +137,7 @@ impl<'a> Sites<'a> {
     ) -> usize {
         if !self.in_cold {
             if i == 0 {
-                self.cold_start = find_cold_start(ops);
+                self.cold_start = find_cold_start(ops, X86_REGS.rets[0], true);
             }
             if matches!(ops[i], MachOp::GrowStack { .. }) || i >= self.cold_start {
                 self.in_cold = true;
@@ -234,9 +234,6 @@ impl<'a> Sites<'a> {
             bytes += copy_size(reg, offset);
             end += 1;
         }
-        if end - i < 2 || bytes < MIN_INLINE_BYTES {
-            return 0;
-        }
         // If the save leads immediately to the existing runtime call, the
         // shared body can set up its arguments and tail-jump to that thunk.
         // Only the single fused call pushes a continuation in that case.
@@ -245,6 +242,9 @@ impl<'a> Sites<'a> {
         } else {
             Tail::match_call(&ops[end..])
         };
+        if call.is_none() && (end - i < 2 || bytes < MIN_INLINE_BYTES) {
+            return 0;
+        }
         let mut symbol = String::with_capacity(PREFIX.len() + 10 + 6 * (end - i));
         symbol.push_str(PREFIX);
         symbol.push(if load { 'l' } else { 's' });
@@ -315,7 +315,7 @@ fn block_start_label(ops: &[MachOp], mut idx: usize) -> Option<usize> {
 
 /// Locates the start of the out-of-line cold section in `ops` without requiring `MachOp::GrowStack`.
 /// Never classifies any hot block as cold.
-fn find_cold_start(ops: &[MachOp]) -> usize {
+pub(in crate::encode) fn find_cold_start(ops: &[MachOp], ret0: u8, has_trailing_trap: bool) -> usize {
     if let Some(g) = ops.iter().position(|op| matches!(op, MachOp::GrowStack { .. })) {
         return g;
     }
@@ -338,17 +338,33 @@ fn find_cold_start(ops: &[MachOp]) -> usize {
         }
     }
     let mut propagate_label: Option<u32> = None;
-    if ops.len() >= 5 {
-        let p_idx = ops.len() - 5;
+    if has_trailing_trap {
+        if ops.len() >= 5 {
+            let p_idx = ops.len() - 5;
+            if let [
+                MachOp::Label(p),
+                MachOp::MovRI { dst, imm },
+                MachOp::FrameExit { .. },
+                MachOp::Ret,
+                MachOp::Trap,
+            ] = &ops[p_idx..]
+            {
+                if *dst == ret0 && *imm == crate::abi::TERM_THE_NON_VALUE {
+                    propagate_label = Some(*p);
+                    first_cold = first_cold.min(p_idx);
+                }
+            }
+        }
+    } else if ops.len() >= 4 {
+        let p_idx = ops.len() - 4;
         if let [
             MachOp::Label(p),
             MachOp::MovRI { dst, imm },
             MachOp::FrameExit { .. },
             MachOp::Ret,
-            MachOp::Trap,
         ] = &ops[p_idx..]
         {
-            if *dst == X86_REGS.rets[0] && *imm == crate::abi::TERM_THE_NON_VALUE {
+            if *dst == ret0 && *imm == crate::abi::TERM_THE_NON_VALUE {
                 propagate_label = Some(*p);
                 first_cold = first_cold.min(p_idx);
             }
@@ -446,8 +462,8 @@ fn emit_copy_body(
     relocs: &mut Vec<Relocation>,
 ) -> Result<(), CompileError> {
     let (chunks, remainder) = key.as_chunks::<6>();
-    let setup_only = chunks.is_empty() && !load && !matches!(tail, Tail::Return);
-    if (!setup_only && chunks.len() < 2) || !remainder.is_empty() {
+    let fused_call = !load && !matches!(tail, Tail::Return);
+    if (!fused_call && chunks.len() < 2) || !remainder.is_empty() {
         return Err(enc_err("invalid frame-copy thunk size"));
     }
     let sp = X86_REGS.sp;
@@ -517,7 +533,7 @@ pub(in crate::encode) fn resolve(
                 .ok_or_else(|| enc_err("invalid frame-copy tail"))?;
             let move_bytes = moves.len();
             if body.starts_with(key) && move_bytes.is_multiple_of(6)
-                && (move_bytes >= 12 || (move_bytes == 0 && !load && !matches!(tail, Tail::Return)))
+                && (move_bytes >= 12 || (!load && !matches!(tail, Tail::Return)))
             {
                 dest = entries[entries.len() - 1 - move_bytes / 6];
             } else {
@@ -653,7 +669,7 @@ mod tests {
             MachOp::CallRt { sym: RtSym::Yield, safepoint: 0 },
             MachOp::Jmp { label: 0 },
         ];
-        assert_eq!(find_cold_start(&ops), 6);
+        assert_eq!(find_cold_start(&ops, X86_REGS.rets[0], true), 6);
         // Hot stores at index 2 must NOT be outlined.
         assert_eq!(sites.emit(&mut emitter, &mut pcs, &ops, 0), 0);
         assert_eq!(sites.emit(&mut emitter, &mut pcs, &ops, 2), 0);
@@ -692,7 +708,7 @@ mod tests {
             MachOp::Jmp { label: 0 },
         ];
         // Must NOT enter cold at Label(1) (idx 3); must enter at Label(5) (idx 10).
-        assert_eq!(find_cold_start(&ops), 10);
+        assert_eq!(find_cold_start(&ops, X86_REGS.rets[0], true), 10);
         assert_eq!(sites.emit(&mut emitter, &mut pcs, &ops, 0), 0);
         assert_eq!(sites.emit(&mut emitter, &mut pcs, &ops, 3), 0);
         assert_eq!(sites.emit(&mut emitter, &mut pcs, &ops, 4), 0);
@@ -700,5 +716,32 @@ mod tests {
         assert_eq!(sites.emit(&mut emitter, &mut pcs, &ops, 10), 0);
         assert!(sites.in_cold);
         assert_eq!(sites.emit(&mut emitter, &mut pcs, &ops, 11), 4);
+    }
+
+    #[test]
+    fn single_save_before_yield_shares_suffix_with_two_save_stub() {
+        let mut emitter = X86Emitter::new();
+        let mut relocs = Vec::new();
+        let mut pcs = [u32::MAX; 2];
+        let mut sites = Sites::new(16, &mut relocs);
+        let ops = [
+            MachOp::GrowStack { frame: 16 },
+            MachOp::Store { src: 0, base: X86_REGS.sp, off: 0 },
+            MachOp::Store { src: 3, base: X86_REGS.sp, off: 8 },
+            CTX_ARG,
+            MachOp::CallRt { sym: RtSym::Yield, safepoint: 0 },
+            MachOp::Store { src: 3, base: X86_REGS.sp, off: 8 },
+            CTX_ARG,
+            MachOp::CallRt { sym: RtSym::Yield, safepoint: 1 },
+        ];
+        assert_eq!(sites.emit(&mut emitter, &mut pcs, &ops, 0), 0);
+        assert_eq!(sites.emit(&mut emitter, &mut pcs, &ops, 1), 4);
+        assert_eq!(sites.emit(&mut emitter, &mut pcs, &ops, 5), 3);
+        assert_eq!(pcs, [5, 10]);
+        resolve(&mut emitter, &mut relocs).unwrap();
+        let two_save = call_target(&emitter.buf, pcs[0]);
+        let one_save = call_target(&emitter.buf, pcs[1]);
+        assert!(one_save > two_save);
+        assert_eq!(relocs.len(), 1);
     }
 }

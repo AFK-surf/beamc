@@ -16,6 +16,7 @@ const GROW_STACK: &str = "$beamc.x86.setup.grow_stack.v1";
 const PROPAGATE: &str = "$beamc.x86.setup.propagate.v1";
 const PRIM: &str = "$beamc.x86.setup.prim.v1";
 const BIF_CMP: &str = "$beamc.x86.setup.bif_cmp.v1";
+const BIF_CMP_CTX: &str = "$beamc.x86.setup.bif_cmp_ctx.v1";
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Setup {
@@ -23,6 +24,7 @@ enum Setup {
     Propagate(u32),
     Prim(u32),
     BifCmp(u32),
+    BifCmpWithCtx(u32),
 }
 
 impl Setup {
@@ -32,6 +34,7 @@ impl Setup {
             Self::Propagate(frame) => (PROPAGATE, frame),
             Self::Prim(nargs) => (PRIM, nargs),
             Self::BifCmp(exact) => (BIF_CMP, exact),
+            Self::BifCmpWithCtx(exact) => (BIF_CMP_CTX, exact),
         }
     }
 
@@ -74,6 +77,11 @@ impl Setup {
                 e.mov_ri(X86_REGS.args[3], u64::from(exact));
                 NativeThunk::BifCmp
             }
+            Self::BifCmpWithCtx(exact) => {
+                e.mov_rr(X86_REGS.args[0], X86_REGS.ctx);
+                e.mov_ri(X86_REGS.args[3], u64::from(exact));
+                NativeThunk::BifCmp
+            }
         };
         let symbol = NativeThunk::func_symbol(thunk.func_id())
             .ok_or_else(|| enc_err("missing x86-64 cold setup thunk symbol"))?;
@@ -109,6 +117,13 @@ pub(in crate::encode) fn emit(
             emit_primitive_id(e, prim_fixups, *desc, *local);
             (Setup::Prim(nargs), 4, Some(*safepoint))
         }
+        [MachOp::MovRR { dst: ctx_dst, src: ctx_src }, MachOp::MovRI { dst, imm },
+            MachOp::CallRt { sym: RtSym::BifCmp, safepoint }, ..]
+            if *ctx_dst == X86_REGS.args[0] && *ctx_src == X86_REGS.ctx
+                && *dst == X86_REGS.args[3] && *imm <= 1 =>
+        {
+            (Setup::BifCmpWithCtx(*imm as u32), 3, Some(*safepoint))
+        }
         [MachOp::MovRI { dst, imm }, MachOp::CallRt { sym: RtSym::BifCmp, safepoint }, ..]
             if *dst == X86_REGS.args[3] && *imm <= 1 =>
         {
@@ -132,10 +147,11 @@ pub(in crate::encode) fn resolve(e: &mut X86Emitter, relocs: &mut Vec<Relocation
             PROPAGATE => Setup::Propagate(r.addend as u32),
             PRIM => Setup::Prim(r.addend as u32),
             BIF_CMP => Setup::BifCmp(r.addend as u32),
+            BIF_CMP_CTX => Setup::BifCmpWithCtx(r.addend as u32),
             _ => return true,
         };
         invalid |= r.kind != RelocKind::X86PcRel32 || u32::try_from(r.addend).is_err();
-        invalid |= matches!(setup, Setup::BifCmp(exact) if exact > 1);
+        invalid |= matches!(setup, Setup::BifCmp(exact) | Setup::BifCmpWithCtx(exact) if exact > 1);
         entries.push((setup, r.offset as usize));
         false
     });
@@ -235,5 +251,30 @@ mod tests {
         assert_eq!(&e.buf[20..29], &[0x4c, 0x89, 0xff, 0xba, 2, 0, 0, 0, 0xe9]);
         assert_eq!(relocs.len(), 1);
         assert_eq!(relocs[0].symbol, "beamrt_prim_thunk");
+    }
+
+    #[test]
+    fn bif_cmp_with_ctx_shares_ctx_move_in_stub() {
+        let mut e = X86Emitter::new();
+        let mut relocs = Vec::new();
+        let mut prims = Vec::new();
+        let mut pcs = [u32::MAX; 2];
+        let with_ctx = [
+            MachOp::MovRR { dst: X86_REGS.args[0], src: X86_REGS.ctx },
+            MachOp::MovRI { dst: X86_REGS.args[3], imm: 1 },
+            MachOp::CallRt { sym: RtSym::BifCmp, safepoint: 0 },
+        ];
+        assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &with_ctx), 3);
+        let no_ctx = [
+            MachOp::MovRI { dst: X86_REGS.args[3], imm: 1 },
+            MachOp::CallRt { sym: RtSym::BifCmp, safepoint: 1 },
+        ];
+        assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &no_ctx), 2);
+        assert_eq!(pcs, [5, 10]);
+        resolve(&mut e, &mut relocs).unwrap();
+        assert_eq!(relocs.len(), 2);
+        assert!(relocs.iter().all(|r| r.symbol == "beamrt_bif_cmp_thunk"));
+        let stub_with_ctx = target(&e, 0);
+        assert_eq!(&e.buf[stub_with_ctx..stub_with_ctx + 3], &[0x4c, 0x89, 0xff]);
     }
 }
