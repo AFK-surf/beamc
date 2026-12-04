@@ -769,12 +769,18 @@ fn b_keysearch(p: &mut Process, a: &[Eterm]) -> BifResult {
     }
     Ok(heap::make_tuple(p, &[crate::atom!("value"), r]))
 }
+/// `erlang:'++'/2`, as in ERTS: measure the left list (it must be proper), then copy its
+/// cells straight onto the process heap ending in the right operand. `L ++ []` is `L`
+/// itself. Charged one reduction per `ELEMS_PER_RED` cells walked.
 fn b_append(p: &mut Process, a: &[Eterm]) -> BifResult {
-    if a[0].proper_list_len().is_none() {
+    let Some(len) = a[0].proper_list_len() else {
         return Err(Exc::badarg());
+    };
+    charge(p, (len / ELEMS_PER_RED) as i64);
+    if a[1].is_nil() {
+        return Ok(a[0]);
     }
-    let e: Vec<Eterm> = a[0].list_iter().collect();
-    Ok(heap::make_list_with_tail(p, &e, a[1]))
+    Ok(heap::copy_list_prefix(p, a[0], len, a[1]))
 }
 fn b_subtract(p: &mut Process, a: &[Eterm]) -> BifResult {
     if a[0].proper_list_len().is_none() || a[1].proper_list_len().is_none() {

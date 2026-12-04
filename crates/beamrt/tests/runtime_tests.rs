@@ -1911,6 +1911,52 @@ fn bin(p: &mut Proc, s: &[u8]) -> Eterm {
 }
 
 #[test]
+fn append_copies_left_cells_onto_heap_and_charges_reductions() {
+    let r = run(|p| {
+        let one = Eterm::small(1);
+        let l = p.list(&[one, Eterm::small(2), Eterm::small(3)]);
+        let r = p.list(&[Eterm::small(4)]);
+        assert_eq!(ok(p, "erlang", "++", &[l, r]), "[1,2,3,4]");
+        // Right operand shared as the tail, improper tails allowed.
+        assert_eq!(ok(p, "erlang", "++", &[l, a("x")]), "[1,2,3|x]");
+        assert_eq!(ok(p, "erlang", "++", &[Eterm::NIL, a("x")]), "x");
+        assert_eq!(ok(p, "erlang", "append", &[l, Eterm::NIL]), "[1,2,3]");
+        // `L ++ []` is `L` itself; otherwise the left cells are fresh copies.
+        let same = p.call_bif("erlang", "++", &[l, Eterm::NIL]).unwrap();
+        assert_eq!(same, l);
+        let joined = p.call_bif("erlang", "++", &[l, r]).unwrap();
+        assert_ne!(joined, l);
+        assert_eq!(joined.tail().tail().tail(), r);
+        // The left operand must be a proper list.
+        let improper = p.cons(one, a("x"));
+        assert_eq!(
+            bif(p, "erlang", "++", &[improper, r]),
+            Err("error:badarg".into())
+        );
+        assert_eq!(bif(p, "erlang", "++", &[one, r]), Err("error:badarg".into()));
+
+        // A long left list is charged per cell walked (soft real-time), and the result
+        // survives a collection intact.
+        let long: Vec<Eterm> = (0..10_000).map(Eterm::small).collect();
+        let long = p.list(&long);
+        let before = p.process().ctx.reds_left;
+        let joined = p.call_bif("erlang", "++", &[long, r]).unwrap();
+        let charged = before - p.process().ctx.reds_left;
+        assert!(charged >= 10_000 / 16, "charged {charged} reductions");
+        let root = p.push_root(joined);
+        p.gc(true);
+        let joined = p.root(root);
+        let mut t = joined;
+        for i in 0..10_000 {
+            assert_eq!(t.head(), Eterm::small(i));
+            t = t.tail();
+        }
+        assert_eq!(format!("{t}"), "[4]");
+    });
+    assert_eq!(r, "normal");
+}
+
+#[test]
 fn bif_registry_has_no_duplicate_mfas() {
     let mut seen = std::collections::HashSet::new();
     for b in beamrt::bif::BIFS {
