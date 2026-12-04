@@ -280,6 +280,13 @@ pub struct ProcHeap {
 }
 
 impl ProcHeap {
+    /// Words allocated in the old generation (live or not until the next fullsweep).
+    pub(crate) fn old_used_words(&self) -> usize {
+        self.old
+            .as_ref()
+            .map_or(0, |b| (self.old_top - b.start() as usize) / 8)
+    }
+
     pub(crate) fn attach_frag(&mut self, mut frag: HeapFrag) {
         if frag.is_empty() {
             return;

@@ -1362,7 +1362,14 @@ fn after_switch_out(pr: ProcRef, on_dirty: bool) {
         }
         _ => {
             // Y_YIELD, Y_DIRTY_DONE, Y_NONE: runnable again.
-            let _ = on_dirty;
+            // Runtime helpers (map updates, BIFs) allocate in the overflow fragment once the
+            // young heap is full and only lower `heap_limit`, so a loop whose compiled code
+            // never allocates itself would never reach `beamrt_gc_alloc`: its garbage would
+            // pile up for the whole loop. A reduction yield is a mapped safepoint, so collect
+            // there when the heap asks for it (ERTS likewise collects at schedule-out).
+            if !on_dirty && p.yield_reason == Y_YIELD && p.gc_wanted() {
+                crate::gc::collect_at_suspend(p, false);
+            }
             pr.sh.state.store(ST_RUNNABLE, Ordering::SeqCst);
             enqueue(pr);
         }

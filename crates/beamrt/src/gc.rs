@@ -1263,14 +1263,17 @@ pub(crate) fn sweep_at_suspend(p: &mut Process) {
 /// `YOUNG_GROW_GCS_PER_SLICE` times within one scheduling slice gets a young target one
 /// heap-size step larger, up to `YOUNG_ADAPT_MAX`; the first GC of a later slice after a
 /// slice with fewer than two GCs steps it back down (an idle or slow process returns to
-/// `min_heap` as it keeps collecting), and a requested fullsweep (`garbage_collect/0`, a
-/// forced major collection, `fullsweep_after`) resets it. Processes that collect at most once per slice (message
+/// `min_heap` as it keeps collecting), and a requested fullsweep (`garbage_collect/0`,
+/// hibernation, an idle-heap collection, `fullsweep_after`; a request deferred to the next
+/// safepoint arrives as `fullsweep_after`) resets it. Fullsweeps the collector starts on
+/// its own (binary heap pressure, a full old generation, a promotion that left an
+/// old-to-young edge) say nothing about the allocation rate and keep the target. Processes that collect at most once per slice (message
 /// passing rings, servers) never grow. A GC pause copies live data only, so a larger young
 /// heap never lengthens a pause: soft real-time is unchanged.
-fn adapt_young_target(p: &mut Process, force_major: bool) {
+fn adapt_young_target(p: &mut Process, requested_major: bool) {
     let slice = p.context_switches;
     let h = &mut p.heap;
-    if force_major || h.minor_since_major >= h.fullsweep_after {
+    if requested_major || h.minor_since_major >= h.fullsweep_after {
         h.young_target = h.min_heap;
         h.gc_slice = slice;
         h.slice_gcs = 1;
@@ -1309,10 +1312,10 @@ fn collect_inner(p: &mut Process, need: usize, force_major: bool, retries: u32) 
     } else {
         None
     };
-    let force_major = force_major || p.heap.binary_gc_due() || retired.is_some();
     if retries == 0 {
         adapt_young_target(p, force_major);
     }
+    let force_major = force_major || p.heap.binary_gc_due() || retired.is_some();
     let young_start = p.heap.young.start() as usize;
     let htop = p.ctx.heap_top as usize;
     let high_water = p.heap.high_water.clamp(young_start, htop);
@@ -1339,11 +1342,21 @@ fn collect_inner(p: &mut Process, need: usize, force_major: bool, retries: u32) 
         }
     }
 
+    // `last_live` only counts what the previous collection left in the young heap. A major
+    // collection also copies the old generation, so size its to-space from both: sized
+    // from the young part alone, a fullsweep right after a promoting minor spills most of
+    // the old data into survivor fragments, and those (promoted on the next minor, still
+    // pointing into the young heap) force yet another fullsweep.
+    let live_estimate = if major {
+        p.heap.last_live + p.heap.old_used_words()
+    } else {
+        p.heap.last_live
+    };
     let size = next_heap_size(
         p.heap
             .min_heap
             .max(p.heap.young_target)
-            .max(2 * p.heap.last_live + need),
+            .max(2 * live_estimate + need),
     );
     if p.max_heap.size() != 0
         && !p.max_heap.allow_collection(p, size.saturating_add(new_old_words))
@@ -1780,6 +1793,38 @@ mod mailbox_collection_tests {
             let nested = heap::make_tuple(heap, &[Eterm::small(id), Eterm::NIL]);
             heap::make_tuple(heap, &[nested])
         })
+    }
+
+    #[test]
+    fn fullsweep_after_promotion_fits_old_data_in_one_pass() {
+        // A long-lived list promoted to the old generation, then a fullsweep: its to-space
+        // must be sized for the old data too, not just the (tiny) young live set of the
+        // last minor collection, or the copy spills into survivor fragments.
+        let mut p = test_process();
+        let mut list = Eterm::NIL;
+        for i in 0..50_000 {
+            list = heap::make_list_with_tail(&mut p, &[Eterm::small(i)], list);
+        }
+        p.roots.push(list);
+        collect(&mut p, 0, false);
+        collect(&mut p, 0, false);
+        assert!(
+            p.heap.old_used_words() >= 100_000,
+            "list promoted to the old generation"
+        );
+        assert!(
+            p.heap.last_live < 1_000,
+            "young live set is small after promotion"
+        );
+        collect(&mut p, 0, true);
+        assert!(p.heap.survivors.is_empty(), "fullsweep spilled its copy");
+        assert!(p.heap.old.is_none());
+        let mut t = p.roots[0];
+        for i in (0..50_000).rev() {
+            assert_eq!(t.head(), Eterm::small(i));
+            t = t.tail();
+        }
+        assert!(t.is_nil());
     }
 
     #[test]
