@@ -1403,56 +1403,59 @@ fn copy_to_frag_sized(t: Eterm, size: usize) -> (Eterm, HeapFrag) {
 fn plan_fragment_copy(t: Eterm) -> (Eterm, HeapFrag) {
     use core::mem::MaybeUninit;
 
-    const MAX_WORDS: usize = 64;
+    // Match `SMALL_DEPOT`'s 256-word ceiling so medium-sized OTP/broker messages
+    // (tuples/records/maps with up to 48 sub-objects) copy in a single pass instead
+    // of overflowing to two-pass `size_compound` + `copy_sized_term`.
+    const MAX_WORDS: usize = 256;
+    const MAX_ENTRIES: usize = 48;
 
     #[derive(Clone, Copy)]
     struct Object {
         term: Eterm,
-        words: usize,
-        start: usize,
-        link: usize,
+        words: u16,
+        start: u16,
+        link: u16,
     }
 
-    impl Object {
-        fn new(term: Eterm, start: usize, link: usize) -> Self {
-            let words = if term.is_cons() {
-                2
-            } else {
-                1 + header_arity(term.header())
-            };
-            Self {
-                term,
-                words,
-                start,
-                link,
-            }
-        }
-
-        fn children(self) -> (&'static [u64], usize) {
-            if self.term.is_cons() {
-                // SAFETY: a cons has exactly two live term slots.
-                (unsafe { core::slice::from_raw_parts(self.term.cons_ptr(), 2) }, 0)
-            } else {
-                let slots = boxed_child_words(self.term.header());
-                let first = 1 + slots.start;
-                (&self.term.payload()[slots], first)
-            }
+    #[inline(always)]
+    fn object_words(term: Eterm) -> usize {
+        if term.is_cons() {
+            2
+        } else {
+            1 + header_arity(term.header())
         }
     }
 
-    let root = Object::new(t, 0, 0);
-    if root.words > MAX_WORDS {
-        return copy_to_frag_sized(t, size_children(root.children().0, root.words));
+    #[inline(always)]
+    fn object_children(term: Eterm) -> (&'static [u64], usize) {
+        if term.is_cons() {
+            // SAFETY: a cons has exactly two live term slots.
+            (unsafe { core::slice::from_raw_parts(term.cons_ptr(), 2) }, 0)
+        } else {
+            let slots = boxed_child_words(term.header());
+            let first = 1 + slots.start;
+            (&term.payload()[slots], first)
+        }
     }
-    let mut entries = [MaybeUninit::uninit(); 8];
-    entries[0].write(root);
-    let mut words = root.words;
+
+    let root_words = object_words(t);
+    if root_words > MAX_WORDS {
+        return copy_to_frag_sized(t, size_children(object_children(t).0, root_words));
+    }
+    let mut entries = [MaybeUninit::<Object>::uninit(); MAX_ENTRIES];
+    entries[0].write(Object {
+        term: t,
+        words: root_words as u16,
+        start: 0,
+        link: 0,
+    });
+    let mut words = root_words;
     let mut tail = 1;
     let mut head = 0;
     while head < tail {
         // Entries are initialized before extending tail.
         let entry = unsafe { entries[head].assume_init_read() };
-        let (children, first_slot) = entry.children();
+        let (children, first_slot) = object_children(entry.term);
         for (slot, &word) in children.iter().enumerate() {
             let child = Eterm(word);
             if !needs_copy(child) {
@@ -1461,21 +1464,27 @@ fn plan_fragment_copy(t: Eterm) -> (Eterm, HeapFrag) {
             if let Some(rest) = linear_cons_rest(child) {
                 words = size_term_from(rest, words + 4);
             } else {
-                let next = Object::new(child, words, entry.start + first_slot + slot);
-                words += next.words;
-                if tail < entries.len() && words <= MAX_WORDS {
-                    entries[tail].write(next);
+                let next_words = object_words(child);
+                let next_start = words;
+                words += next_words;
+                if tail < MAX_ENTRIES && words <= MAX_WORDS {
+                    entries[tail].write(Object {
+                        term: child,
+                        words: next_words as u16,
+                        start: next_start as u16,
+                        link: (entry.start as usize + first_slot + slot) as u16,
+                    });
                     tail += 1;
                     continue;
                 }
-                words = size_children(next.children().0, words);
+                words = size_children(object_children(child).0, words);
             }
             // Earlier slots and queued object headers are already counted.
             words = size_children(&children[slot + 1..], words);
             for queued in &entries[head + 1..tail] {
                 // SAFETY: all entries before tail have been initialized.
                 let queued = unsafe { queued.assume_init_read() };
-                words = size_children(queued.children().0, words);
+                words = size_children(object_children(queued.term).0, words);
             }
             return copy_to_frag_sized(t, words);
         }
@@ -1490,19 +1499,19 @@ fn plan_fragment_copy(t: Eterm) -> (Eterm, HeapFrag) {
     unsafe {
         for (index, slot) in entries[..tail].iter().enumerate() {
             let entry = slot.assume_init_read();
-            let dest = base.add(entry.start);
+            let dest = base.add(entry.start as usize);
             let term = if entry.term.is_cons() {
                 core::ptr::copy_nonoverlapping(entry.term.cons_ptr(), dest, 2);
                 Eterm::make_cons(dest)
             } else {
-                core::ptr::copy_nonoverlapping(entry.term.boxed_ptr(), dest, entry.words);
+                core::ptr::copy_nonoverlapping(entry.term.boxed_ptr(), dest, entry.words as usize);
                 retain_copied_offheap_with_header(&mut frag, dest, *dest);
                 Eterm::make_boxed(dest)
             };
             if index == 0 {
                 copied = term;
             } else {
-                base.add(entry.link).write(term.0);
+                base.add(entry.link as usize).write(term.0);
             }
         }
     }
@@ -1922,5 +1931,50 @@ mod tests {
         crate::gc::collect(&mut dest, 0, true);
         assert!(dest.heap.mso.is_empty() && dest.heap.old_mso.is_empty());
         assert_eq!(refcounts(), [1, 1]);
+    }
+
+    #[test]
+    fn copy_to_frag_plans_medium_graphs_and_falls_back_above_budget() {
+        let mut src = HeapFrag::new();
+        // 16 nested 5-tuples (~113 words, 17 objects): exercises the expanded single-pass
+        // `plan_fragment_copy` path (>8 objects and >64..<=256 words).
+        let medium_elems: Vec<Eterm> = (0..16)
+            .map(|i| {
+                make_tuple(
+                    &mut src,
+                    &[
+                        Eterm::small(i),
+                        Eterm::small(i + 1),
+                        Eterm::small(i + 2),
+                        Eterm::small(i + 3),
+                        Eterm::small(i + 4),
+                    ],
+                )
+            })
+            .collect();
+        let medium = make_tuple(&mut src, &medium_elems);
+        let medium_words = size_compound(medium, &[], 0);
+        assert!((65..=256).contains(&medium_words));
+
+        // 60 nested 2-tuples (>48 objects): exercises the entry-count overflow fallback.
+        let many_elems: Vec<Eterm> = (0..60)
+            .map(|i| make_tuple(&mut src, &[Eterm::small(i), Eterm::small(-i)]))
+            .collect();
+        let many_objs = make_tuple(&mut src, &many_elems);
+
+        // 40 nested 8-tuples (>256 words): exercises the word-budget overflow fallback.
+        let large_elems: Vec<Eterm> = (0..40)
+            .map(|i| make_tuple(&mut src, &[Eterm::small(i); 8]))
+            .collect();
+        let large_words = make_tuple(&mut src, &large_elems);
+        assert!(size_compound(large_words, &[], 0) > 256);
+
+        for root in [medium, many_objs, large_words] {
+            let expected = size_compound(root, &[], 0);
+            assert_eq!(size_of_term(root), expected);
+            let (copy, frag) = copy_to_frag(root);
+            assert_eq!(frag.used_words(), expected);
+            assert!(term::eq_exact(root, copy));
+        }
     }
 }

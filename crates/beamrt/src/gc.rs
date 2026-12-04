@@ -837,6 +837,7 @@ struct Collector {
     promote_limit: usize,
     young_start: usize,
     young_bytes: usize,
+    to_start: usize,
     to: ToSpace,
     old_top: *mut u64,
     old_end: *mut u64,
@@ -858,6 +859,12 @@ impl Collector {
         if addr.wrapping_sub(self.from_start) >= self.from_bytes || self.from.len() <= 1 {
             return None;
         }
+        if addr.wrapping_sub(self.old_start) < (self.old_top as usize).wrapping_sub(self.old_start) {
+            return None;
+        }
+        if addr.wrapping_sub(self.to_start) < (self.to.top as usize).wrapping_sub(self.to_start) {
+            return None;
+        }
         self.lookup_from_many_ro(addr).map(|r| r.2)
     }
 
@@ -872,11 +879,19 @@ impl Collector {
         if addr.wrapping_sub(self.from_start) >= self.from_bytes || self.from.len() <= 1 {
             return None;
         }
+        // Reject pointers into the surviving old generation (empty in major GC where
+        // `old_start == old_top == 0`) or freshly evacuated to-space before searching
+        // scattered message-fragment ranges.
+        if addr.wrapping_sub(self.old_start) < (self.old_top as usize).wrapping_sub(self.old_start) {
+            return None;
+        }
+        if addr.wrapping_sub(self.to_start) < (self.to.top as usize).wrapping_sub(self.to_start) {
+            return None;
+        }
         self.lookup_from_many(addr)
     }
 
-    #[cold]
-    #[inline(never)]
+    #[inline]
     fn lookup_from_many_ro(&self, addr: usize) -> Option<(usize, usize, bool)> {
         let from = self.from.as_slice();
         if from.len() <= 8 {
@@ -895,7 +910,6 @@ impl Collector {
         (addr < r.1).then_some(r)
     }
 
-    #[cold]
     #[inline(never)]
     fn lookup_from_many(&mut self, addr: usize) -> Option<bool> {
         let r = self.lookup_from_many_ro(addr)?;
@@ -1410,16 +1424,25 @@ fn collect_inner(p: &mut Process, need: usize, force_major: bool, retries: u32) 
         }
     }
     from.retain(|r| r.1 > r.0);
-    from.sort_unstable_by_key(|r| r.0);
-    let (from_start, from_bytes) = from
-        .first()
-        .zip(from.last())
-        .map_or((0, 0), |(first, last)| (first.0, last.1 - first.0));
-    let (last_from_start, last_from_bytes, last_from_promote) = from
-        .iter()
-        .copied()
-        .max_by_key(|r| r.1 - r.0)
-        .map_or((0, 0, false), |r| (r.0, r.1 - r.0, r.2));
+    let (from_start, from_bytes, last_from_start, last_from_bytes, last_from_promote) =
+        match from.as_mut_slice() {
+            [] => (0, 0, 0, 0, false),
+            [r] => (r.0, r.1 - r.0, r.0, r.1 - r.0, r.2),
+            [a, b] => {
+                if a.0 > b.0 {
+                    core::mem::swap(a, b);
+                }
+                let best = if (a.1 - a.0) >= (b.1 - b.0) { *a } else { *b };
+                (a.0, b.1 - a.0, best.0, best.1 - best.0, best.2)
+            }
+            slice => {
+                slice.sort_unstable_by_key(|r| r.0);
+                let first = slice[0];
+                let last = slice[slice.len() - 1];
+                let best = slice.iter().copied().max_by_key(|r| r.1 - r.0).unwrap();
+                (first.0, last.1 - first.0, best.0, best.1 - best.0, best.2)
+            }
+        };
     let young_bytes = htop - young_start;
     let before_words = young_bytes / 8 + from.iter().map(|r| (r.1 - r.0) / 8).sum::<usize>();
 
@@ -1440,6 +1463,7 @@ fn collect_inner(p: &mut Process, need: usize, force_major: bool, retries: u32) 
         promote_limit: if major { 0 } else { high_water },
         young_start,
         young_bytes,
+        to_start: top as usize,
         to: ToSpace {
             block,
             top,
@@ -2017,6 +2041,7 @@ mod mailbox_collection_tests {
             promote_limit: base as usize + words * 8,
             young_start: base as usize,
             young_bytes: words * 8,
+            to_start: top as usize,
             to: ToSpace {
                 block,
                 top,
@@ -2243,6 +2268,7 @@ mod mailbox_collection_tests {
             promote_limit: 0x2000,
             young_start: 0x1000,
             young_bytes: 0x2000,
+            to_start: top as usize,
             to: ToSpace {
                 block,
                 top,
@@ -2271,5 +2297,14 @@ mod mailbox_collection_tests {
             assert_eq!(c.lookup_mut(base + 0x400), None); // gap right after range
             assert_eq!(c.lookup(base + 0x100), Some(i % 2 == 0));
         }
+        // Old-gen and to-space ranges lying inside `[from_start, from_end)` must fast-reject.
+        c.old_start = 0x10_2500;
+        c.old_top = 0x10_2900 as *mut u64;
+        assert_eq!(c.lookup_mut(0x10_2600), None);
+        assert_eq!(c.lookup(0x10_2600), None);
+        c.to_start = 0x10_4500;
+        c.to.top = 0x10_4900 as *mut u64;
+        assert_eq!(c.lookup_mut(0x10_4600), None);
+        assert_eq!(c.lookup(0x10_4600), None);
     }
 }
