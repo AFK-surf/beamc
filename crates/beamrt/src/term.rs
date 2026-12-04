@@ -914,6 +914,17 @@ pub fn cmp(a: Eterm, b: Eterm) -> Ordering {
     cmp_impl::<false>(a, b, false, None)
 }
 
+/// Sorts `entries` by key in the exact term order of map keys ([`cmp_exact`]), keeping
+/// entries with equal keys in their original order.
+///
+/// The one instance of the standard sort for term-keyed pairs: every caller (generic ones
+/// over a term allocator included) shares it instead of monomorphizing its own driftsort
+/// per closure and allocator type.
+#[inline(never)]
+pub fn sort_pairs_by_key_exact(entries: &mut [(Eterm, Eterm)]) {
+    entries.sort_by(|a, b| cmp_exact(a.0, b.0));
+}
+
 /// Total order used for map keys, including exact numeric types.
 #[inline]
 pub fn cmp_exact(a: Eterm, b: Eterm) -> Ordering {
@@ -1070,7 +1081,7 @@ pub(crate) fn sort_map_entries(entries: &mut [(Eterm, Eterm)]) {
     while let Some((t, after_children)) = pending.pop() {
         if after_children {
             let mut nested = crate::map::entries(t);
-            nested.sort_by(|a, b| cmp_impl::<false>(a.0, b.0, true, Some(&orders)));
+            sort_in_map_order(&mut nested, &orders);
             orders.insert(t, nested);
         } else if (t.is_boxed() || t.is_cons()) && visited.insert(t) {
             if t.is_map() {
@@ -1085,7 +1096,13 @@ pub(crate) fn sort_map_entries(entries: &mut [(Eterm, Eterm)]) {
             }
         }
     }
-    entries.sort_by(|a, b| cmp_impl::<false>(a.0, b.0, true, Some(&orders)));
+    sort_in_map_order(entries, &orders);
+}
+
+/// Sorts entries by key in map order, nested map keys ordered by `orders` (one instance of
+/// the standard sort for both of `sort_map_entries`' sorts).
+fn sort_in_map_order(entries: &mut [(Eterm, Eterm)], orders: &MapOrders) {
+    entries.sort_by(|a, b| cmp_impl::<false>(a.0, b.0, true, Some(orders)));
 }
 
 #[cold]
@@ -2051,7 +2068,7 @@ fn fmt_term(t: Eterm, f: &mut impl fmt::Write, depth: usize, lim: &mut PrintLimi
             f.write_str("#{")?;
             let mut entries = Vec::new();
             crate::map::for_each(t, &mut |k, v| entries.push((k, v)));
-            entries.sort_by(|a, b| cmp_exact(a.0, b.0));
+            sort_pairs_by_key_exact(&mut entries);
             for (i, (k, v)) in entries.iter().enumerate() {
                 if i > 0 {
                     f.write_str(",")?;

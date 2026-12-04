@@ -27,6 +27,11 @@ pub struct RecordDesc {
 }
 
 impl RecordDesc {
+    /// Definition indices of the fields, in field-name atom id order.
+    pub fn indices_by_atom_id(&self) -> impl DoubleEndedIterator<Item = usize> + Clone + '_ {
+        self.sorted.iter().map(|&(_, index)| index)
+    }
+
     pub fn field_index(&self, field: Eterm) -> Option<usize> {
         if !field.is_atom() {
             return None;

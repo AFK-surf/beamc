@@ -535,10 +535,11 @@ impl<A: TermAlloc> TermHeap<A> {
     /// unless `reject_dups`.
     pub fn map(&mut self, pairs: &[(Term, Term)], reject_dups: bool) -> Option<Term> {
         if reject_dups && pairs.len() > 1 {
-            let mut ks: Vec<Eterm> = pairs.iter().map(|&(k, _)| Eterm(k)).collect();
-            ks.sort_by(|&a, &b| term::cmp_exact(a, b));
+            let mut ks: Vec<(Eterm, Eterm)> =
+                pairs.iter().map(|&(k, _)| (Eterm(k), Eterm::NIL)).collect();
+            term::sort_pairs_by_key_exact(&mut ks);
             for w in ks.windows(2) {
-                if term::cmp_exact(w[0], w[1]) == Ordering::Equal {
+                if term::cmp_exact(w[0].0, w[1].0) == Ordering::Equal {
                     return None;
                 }
             }
