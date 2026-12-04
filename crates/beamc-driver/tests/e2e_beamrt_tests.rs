@@ -848,6 +848,17 @@ fn link_cli_arithmetic(exe: &Path, flags: &[&str]) {
 }
 
 #[test]
+fn e2e_backtrace_depth_bounds_exception_stacktraces() {
+    let exe = build_exe(
+        "e2e_backtrace_depth",
+        &[e2e_fixture("e2e_backtrace_depth.beam")],
+        "e2e_backtrace_depth",
+        true,
+    );
+    assert_eq!(lines(&run_exe(&exe, &[])), ["{true,true,true}"]);
+}
+
+#[test]
 fn e2e_beamc_cli_emits_standalone_executable() {
     let dir = TempDir::new("e2e-cli-arith");
     let exe = dir.join("cli_arith");

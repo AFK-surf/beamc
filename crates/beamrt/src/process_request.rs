@@ -130,8 +130,10 @@ pub(crate) fn process_flag(caller: &mut Process, args: &[Eterm]) -> BifResult {
 }
 
 fn display_backtrace(target: &mut Process) -> Eterm {
-    let frames = crate::gc::capture_trace(target);
-    let trace = crate::gc::build_stacktrace(target, &frames);
+    // A diagnostic dump: deeper than an exception's `backtrace_depth`.
+    const DISPLAY_DEPTH: usize = 64;
+    let frames = crate::gc::capture_trace(target, DISPLAY_DEPTH);
+    let trace = crate::gc::build_stacktrace_limited(target, &frames, DISPLAY_DEPTH);
     eprintln!("Process {} backtrace: {trace}", target.pid());
     Eterm::TRUE
 }
@@ -197,12 +199,12 @@ fn info_value(process: &mut Process, key: &str, inspecting_self: bool) -> Option
     let value = match key {
         "registered_name" => scheduler::registered_name(process.pid()).unwrap_or(Eterm::NIL),
         "current_stacktrace" => {
-            let frames = crate::gc::capture_trace(process);
+            let frames = crate::gc::capture_trace(process, crate::bif_apps::backtrace_depth());
             crate::gc::build_stacktrace(process, &frames)
         }
         "current_function" | "initial_call" => {
             let frames = (key == "current_function").then(|| {
-                let pcs = crate::gc::capture_trace(process);
+                let pcs = crate::gc::capture_trace(process, 1);
                 crate::gc::symbolize(&pcs)
             });
             let (module, function, arity) = frames

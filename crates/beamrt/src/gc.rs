@@ -652,6 +652,14 @@ fn next_frame(sp: usize, frame_size: usize) -> (usize, usize) {
 
 /// Visits every compiled frame of `p` from its walk anchor: `f(entry, sp, is_top)`.
 fn walk_frame_views(p: &Process, mut f: impl FnMut(StackMapFrame<'_>, usize, bool)) {
+    walk_frame_views_while(p, |frame, sp, top| {
+        f(frame, sp, top);
+        true
+    });
+}
+
+/// [`walk_frame_views`] that stops as soon as `f` returns `false`.
+fn walk_frame_views_while(p: &Process, mut f: impl FnMut(StackMapFrame<'_>, usize, bool) -> bool) {
     if p.ctx.saved_pc == 0 {
         return;
     }
@@ -668,7 +676,9 @@ fn walk_frame_views(p: &Process, mut f: impl FnMut(StackMapFrame<'_>, usize, boo
                     break;
                 }
                 let frame_size = e.frame_size();
-                f(e, sp, top);
+                if !f(e, sp, top) {
+                    break;
+                }
                 let (r, s) = next_frame(sp, frame_size);
                 pc = r;
                 sp = s;
@@ -1667,18 +1677,36 @@ fn scan_stack_roots(p: &mut Process, c: &mut Collector, rebase: &mut Vec<(usize,
 // Stacktraces
 // ------------------------------------------------------------------------------------------
 
-/// Captures raw return addresses of the compiled frames (cheap; materialized lazily).
-pub fn capture_trace(p: &Process) -> Vec<usize> {
-    let mut v = Vec::new();
-    if p.ctx.saved_pc != 0 {
-        v.push(p.ctx.saved_pc);
+/// Captures the raw return addresses of the innermost `limit` compiled frames (cheap;
+/// materialized lazily), walking no further than that.
+pub fn capture_trace(p: &Process, limit: usize) -> Vec<usize> {
+    let mut v = Vec::with_capacity(limit.min(64));
+    capture_trace_into(p, limit, &mut v);
+    v
+}
+
+fn capture_trace_into(p: &Process, limit: usize, v: &mut Vec<usize>) {
+    v.clear();
+    if p.ctx.saved_pc == 0 || limit == 0 {
+        return;
     }
-    walk_frame_views(p, |e, sp, _| {
+    v.push(p.ctx.saved_pc);
+    walk_frame_views_while(p, |e, sp, _| {
+        if v.len() >= limit {
+            return false;
+        }
         let (ret, _) = next_frame(sp, e.frame_size());
         v.push(ret);
+        true
     });
-    v.truncate(64);
-    v
+}
+
+/// Records the raw trace of a new exception in `p.raw_trace`, reusing its buffer, bounded
+/// by `erlang:system_flag(backtrace_depth, _)` like an ERTS stacktrace.
+pub(crate) fn record_exception_trace(p: &mut Process) {
+    let mut v = std::mem::take(&mut p.raw_trace);
+    capture_trace_into(p, crate::bif_apps::backtrace_depth(), &mut v);
+    p.raw_trace = v;
 }
 
 /// A symbolic frame `{Module, Function, Arity, Line}`.
@@ -1737,7 +1765,18 @@ fn symbolize_in(mods: &[Arc<RegisteredCodeModule>], pcs: &[usize]) -> Vec<Frame>
 
 /// Builds the Erlang stacktrace term `[{M, F, A, [{line, L}]}]`.
 pub fn build_stacktrace<A: TermAlloc + ?Sized>(a: &mut A, pcs: &[usize]) -> Eterm {
-    let frames = symbolize(pcs);
+    // Inlined calls unfold into extra frames: the depth bounds the symbolic trace.
+    build_stacktrace_limited(a, pcs, crate::bif_apps::backtrace_depth())
+}
+
+/// [`build_stacktrace`] keeping at most `limit` symbolic frames.
+pub fn build_stacktrace_limited<A: TermAlloc + ?Sized>(
+    a: &mut A,
+    pcs: &[usize],
+    limit: usize,
+) -> Eterm {
+    let mut frames = symbolize(pcs);
+    frames.truncate(limit);
     let line = crate::atom!("line");
     let mut terms = Vec::with_capacity(frames.len());
     for f in frames {
@@ -1825,6 +1864,20 @@ mod mailbox_collection_tests {
             t = t.tail();
         }
         assert!(t.is_nil());
+    }
+
+    #[test]
+    fn exception_traces_reuse_the_raw_trace_buffer() {
+        let mut p = test_process();
+        p.raw_trace = Vec::with_capacity(32);
+        p.raw_trace.extend([1, 2, 3]);
+        let buffer = p.raw_trace.as_ptr();
+        // No compiled frames (`saved_pc == 0`): an empty trace in the same allocation.
+        record_exception_trace(&mut p);
+        assert!(p.raw_trace.is_empty());
+        assert_eq!(p.raw_trace.as_ptr(), buffer);
+        assert!(p.raw_trace.capacity() >= 32);
+        assert!(capture_trace(&p, 0).is_empty());
     }
 
     #[test]

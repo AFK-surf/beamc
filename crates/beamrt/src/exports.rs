@@ -45,7 +45,7 @@ pub(crate) fn fail(p: &mut Process, e: Exc) -> u64 {
     p.ctx.exc_class = e.class;
     p.ctx.exc_reason = e.reason.0;
     p.ctx.exc_trace = Eterm::NIL.0;
-    p.raw_trace = gc::capture_trace(p);
+    gc::record_exception_trace(p);
     NON_VALUE
 }
 
@@ -636,7 +636,7 @@ extern "C" fn raise_impl(ctx: *mut ProcessCtx, class: u64, reason: u64) -> u64 {
         p.ctx.exc_reason = reason;
     }
     p.ctx.exc_trace = Eterm::NIL.0;
-    p.raw_trace = gc::capture_trace(p);
+    gc::record_exception_trace(p);
     NON_VALUE
 }
 crate::gc_thunk!(
