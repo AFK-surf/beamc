@@ -134,7 +134,7 @@ fn verify_all(p: &SsaProgram) -> bool {
     let mut ok = true;
     let mut i = 0;
     while i < p.functions.len() {
-        if crate::ssa::verify_function(&p.functions[i]).is_err() {
+        if crate::ssa::verify::verify_code(&p.functions[i]) != crate::ssa::verify::VERIFY_OK {
             ok = false;
         }
         i += 1;
@@ -296,8 +296,9 @@ pub fn opt_checkpoint(run: &mut OptRun) {
     if skip(run) {
         return;
     }
-    if wf::check_program(&run.p).is_err() {
-        run.fell_back = true;
+    match wf::check_program(&run.p) {
+        Ok(()) => {}
+        Err(_) => run.fell_back = true,
     }
 }
 
@@ -588,10 +589,21 @@ pub fn opt_finish(
         i += 1;
     }
     opt_finish_flags(&mut run, witness);
-    let valid = wf::check_program(&run.p).is_ok()
-        && verify_all(&run.p)
-        && soft_rt_preserved(&run.input_bad, &run.p, &run.origin);
+    let valid = opt_verify_final(&run);
     opt_result(run, prog, valid)
+}
+
+fn opt_verify_final(run: &OptRun) -> bool {
+    match wf::check_program(&run.p) {
+        Err(_) => false,
+        Ok(()) => {
+            if verify_all(&run.p) {
+                soft_rt_preserved(&run.input_bad, &run.p, &run.origin)
+            } else {
+                false
+            }
+        }
+    }
 }
 
 /// One scalar round, sequentially (the reference order the parallel driver reproduces).

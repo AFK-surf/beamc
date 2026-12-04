@@ -67,34 +67,49 @@ pub fn is_nif_stub(f: &SsaFunction) -> bool {
 
 /// Direct callees of each function (deduplicated not required).
 pub fn callees(p: &SsaProgram) -> Vec<Vec<u32>> {
-    let mut out: Vec<Vec<u32>> = Vec::with_capacity(p.functions.len());
+    let nf = p.functions.len();
+    let mut out: Vec<Vec<u32>> = Vec::with_capacity(nf);
     let mut fi = 0;
-    while fi < p.functions.len() {
-        let f = &p.functions[fi];
-        let mut cs: Vec<u32> = Vec::new();
-        let mut b = 0;
-        while b < f.blocks.len() {
-            let blk = &f.blocks[b];
-            let mut i = 0;
-            while i < blk.instrs.len() {
-                if let SsaInstr::CallDirect { callee, .. } = &blk.instrs[i] {
-                    if (callee.0 as usize) < p.functions.len() {
-                        cs.push(callee.0);
-                    }
-                }
-                i += 1;
-            }
-            if let SsaTerm::TailCallDirect { callee, .. } = &blk.term {
-                if (callee.0 as usize) < p.functions.len() {
-                    cs.push(callee.0);
-                }
-            }
-            b += 1;
-        }
-        out.push(cs);
+    while fi < nf {
+        out.push(function_callees(&p.functions[fi], nf));
         fi += 1;
     }
     out
+}
+
+fn function_callees(f: &SsaFunction, nf: usize) -> Vec<u32> {
+    let mut cs = Vec::new();
+    let mut b = 0;
+    while b < f.blocks.len() {
+        append_block_callees(&f.blocks[b], nf, &mut cs);
+        b += 1;
+    }
+    cs
+}
+
+fn append_block_callees(blk: &crate::ssa::SsaBlock, nf: usize, out: &mut Vec<u32>) {
+    let mut i = 0;
+    while i < blk.instrs.len() {
+        push_instr_callee(&blk.instrs[i], nf, out);
+        i += 1;
+    }
+    push_tail_callee(&blk.term, nf, out);
+}
+
+fn push_instr_callee(instr: &SsaInstr, nf: usize, out: &mut Vec<u32>) {
+    if let SsaInstr::CallDirect { callee, .. } = instr {
+        if (callee.0 as usize) < nf {
+            out.push(callee.0);
+        }
+    }
+}
+
+fn push_tail_callee(term: &SsaTerm, nf: usize, out: &mut Vec<u32>) {
+    if let SsaTerm::TailCallDirect { callee, .. } = term {
+        if (callee.0 as usize) < nf {
+            out.push(callee.0);
+        }
+    }
 }
 
 /// Functions that lie on a call-graph cycle (non-trivial SCC or self loop), computed
