@@ -60,10 +60,7 @@ structure MultiReturnSite (runtime : Runtime World) (source target : Program)
   width : elements.length = arity.val
   blockIndex : Nat
   oldRow : ssa.SsaBlock
-  workerRow : ssa.SsaBlock
   original : out.original.blocks.val[blockIndex]? = some oldRow
-  worker : out.worker.blocks.val[blockIndex]? = some workerRow
-  rewrite : WorkerReturn out.original out.candidate.definitions arity oldRow workerRow
   sourceOperands : List Operand
   targetOperands : List Operand
   sourceCode : CoreToFullSsa.codeAt source s = some (.control (.retMany sourceOperands))
@@ -84,6 +81,17 @@ structure MultiReturnSite (runtime : Runtime World) (source target : Program)
     (targetCaller.workerDsts.getD [targetCaller.dst]) elements = some targetRegs
   joined : related ⟨{ sourceCaller.frame with regs := sourceRegs }, sourceRest, s.process⟩
     ⟨{ targetCaller.frame with regs := targetRegs }, targetRest, t.process⟩
+
+/-- The worker row and its structural rewrite are already certified by
+the actual SROA application. The reachable site supplies the original
+row and the runtime correspondence for that return. -/
+theorem MultiReturnSite.worker_rewrite {runtime : Runtime World} {source target : Program}
+    {p q : ssa.SsaProgram} {fi : Usize} {arity : U32} {out : AppliedOne p q fi arity}
+    {related : State World → State World → Prop} {s t : State World}
+    (site : MultiReturnSite runtime source target out related s t) :
+    ∃ row, out.worker.blocks.val[site.blockIndex]? = some row ∧
+      WorkerReturn out.original out.candidate.definitions arity site.oldRow row :=
+  out.returnRows _ _ site.original
 
 theorem MultiReturnSite.matches {runtime : Runtime World} {source target : Program}
     {p q : ssa.SsaProgram} {fi : Usize} {arity : U32} {out : AppliedOne p q fi arity}
