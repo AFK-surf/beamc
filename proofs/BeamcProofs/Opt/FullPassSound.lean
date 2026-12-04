@@ -27,3 +27,6 @@ import BeamcProofs.Opt.FullPassSound.All12.BranchAndExitWitnesses
 import BeamcProofs.Opt.FullPassSound.All12.RealOptimizeProgram
 import BeamcProofs.Opt.FullPassSound.All12.InlineAndTcoCbv
 import BeamcProofs.Opt.FullPassSound.All12.InlineAndTcoWitnesses
+import BeamcProofs.Opt.FullPassSound.All12.SroaGvnCbv
+import BeamcProofs.Opt.FullPassSound.All12.DualAbiUnboxCbv
+import BeamcProofs.Opt.FullPassSound.All12.SroaGvnAndDualAbiWitnesses
