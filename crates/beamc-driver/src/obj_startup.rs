@@ -10,7 +10,8 @@ use beamc_core::abi_names::tables::{
     ModuleReflectionEntry, PackedAtomHeader, ReflectionBlock, TableHeader,
     CODE_EXPORT_COMPACT_ENTRIES, CODE_EXPORT_FLAGS, CODE_EXPORT_PACKED_REFLECTION,
     CODE_EXPORT_REFLECTION, PACKED_ATOMS, PROGRAM_DESC_MAGIC_COMPACT_METADATA,
-    PROGRAM_DESC_MAGIC_DELTA_PCLN, REFLECTION_BLOCK_BYTES, REFLECTION_RAW_BLOCK,
+    PROGRAM_DESC_MAGIC_COMPACT_STACK_MAPS, PROGRAM_DESC_MAGIC_DELTA_PCLN, REFLECTION_BLOCK_BYTES,
+    REFLECTION_RAW_BLOCK,
 };
 use beamc_core::encode::{CompiledProgram, DefinedSymbol, SymSection};
 use flate2::{write::ZlibEncoder, Compression};
@@ -28,7 +29,10 @@ pub(crate) fn write_metadata_version(
     relro: &mut [u8],
 ) {
     let Some(offset) = descriptor else { return };
-    if compact_metadata {
+    if stack.is_some_and(SharedStackRoots::is_compact) {
+        relro[offset..offset + 8]
+            .copy_from_slice(&PROGRAM_DESC_MAGIC_COMPACT_STACK_MAPS.to_le_bytes());
+    } else if compact_metadata {
         relro[offset..offset + 8]
             .copy_from_slice(&PROGRAM_DESC_MAGIC_COMPACT_METADATA.to_le_bytes());
     } else if pcln.is_some_and(|table| table.has_delta_blocks) {

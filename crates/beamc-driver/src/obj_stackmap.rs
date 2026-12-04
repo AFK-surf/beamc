@@ -1,15 +1,17 @@
 //! Share contiguous root prefixes in the encoder's paged stack-map table.
 
 use std::cmp::Reverse;
-use std::mem::size_of;
+use std::mem::{offset_of, size_of};
 
-use beamc_core::abi::SYM_STACKMAP_TABLE;
+use beamc_core::abi::{GcLocKind, GcRootKind, SYM_STACKMAP_TABLE};
 use beamc_core::abi_names::tables::{
-    COMPACT_STACK_MAPS, PACKED_STACK_MAPS, PACKED_STACK_MAP_BLOCK_ROWS,
-    PACKED_STACK_MAP_WORD_PCS, PackedStackMapBlock, PackedStackMapHeader,
-    PROGRAM_DESC_MAGIC_PACKED_STACK_MAPS, PROGRAM_DESC_MAGIC_PACKED_STARTUP,
-    PROGRAM_DESC_MAGIC_PAGED_PCLN,
-    STACK_MAP_DESCRIPTOR_BITS, STACK_MAP_DESCRIPTOR_MASK, StackMapDescriptor, TableHeader,
+    CompactStackMapDescriptor, CompactStackMapHeader, PackedStackMapBlock, PackedStackMapHeader,
+    StackMapDescriptor, StackMapTableRoot, TableHeader, COMPACT_STACK_MAPS,
+    COMPACT_STACK_MAP_BLOCK_ROWS, PACKED_STACK_MAPS, PACKED_STACK_MAP_BLOCK_ROWS,
+    PACKED_STACK_MAP_WORD_PCS, PROGRAM_DESC_MAGIC_PACKED_STACK_MAPS,
+    PROGRAM_DESC_MAGIC_PACKED_STARTUP, PROGRAM_DESC_MAGIC_PAGED_PCLN, SCALED_STACK_MAP_BINARY_BASE,
+    STACK_MAP_DESCRIPTOR_BITS, STACK_MAP_DESCRIPTOR_MASK, STACK_MAP_SLOT_SCALE,
+    STACK_MAP_WIDE_ROOT,
 };
 use beamc_core::encode::{CompiledProgram, DefinedSymbol, SymSection};
 
@@ -19,6 +21,7 @@ pub(crate) struct SharedStackRoots {
     pub(crate) bytes: Vec<u8>,
     table_size: u32,
     packed: bool,
+    compact: bool,
 }
 
 fn word(bytes: &[u8], offset: usize) -> Option<u32> {
@@ -46,8 +49,10 @@ impl SharedStackRoots {
         if !matches!(magic, PROGRAM_DESC_MAGIC_PAGED_PCLN | PROGRAM_DESC_MAGIC_PACKED_STARTUP) {
             return shared;
         }
-        let input = shared.as_ref().map_or(input, |table| &table.bytes[..table.table_size as usize]);
-        let Some(mut bytes) = pack_rows(input) else {
+        let input = shared
+            .as_ref()
+            .map_or(input, |table| &table.bytes[..table.table_size as usize]);
+        let Some((mut bytes, compact)) = pack_rows(input, true) else {
             return shared;
         };
         let padded = bytes.len().next_multiple_of(8);
@@ -56,7 +61,14 @@ impl SharedStackRoots {
         }
         let table_size = u32::try_from(bytes.len()).ok()?;
         bytes.resize(padded, 0);
-        Some(Self { start, end, bytes, table_size, packed: true })
+        Some(Self {
+            start,
+            end,
+            bytes,
+            table_size,
+            packed: true,
+            compact,
+        })
     }
 
     fn share_prefixes(input: &[u8], start: usize, end: usize) -> Option<Self> {
@@ -87,20 +99,14 @@ impl SharedStackRoots {
             })
             .collect::<Option<_>>()?;
         let mut root_order: Vec<_> = (0..descriptor_count).collect();
-        root_order.sort_unstable_by_key(|&id| root_ranges[id]);
-        let mut pooled = Vec::new();
         let mut first_roots = vec![0; descriptor_count];
-        let mut previous: &[u8] = &[];
-        let mut first_root = 0;
-        for id in root_order.into_iter().rev() {
-            let slice = root_ranges[id];
-            if !previous.starts_with(slice) {
-                first_root = u32::try_from(pooled.len() / 4).ok()?;
-                pooled.extend_from_slice(slice);
-                previous = slice;
-            }
-            first_roots[id] = if slice.is_empty() { 0 } else { first_root };
-        }
+        let pooled = pool_prefixes(
+            &root_ranges,
+            &mut root_order,
+            &mut first_roots,
+            size_of::<StackMapTableRoot>(),
+            0,
+        )?;
         let table_size = u32::try_from(roots.checked_add(pooled.len())?).ok()?;
         let padded = (table_size as usize).next_multiple_of(8);
         if padded >= end - start {
@@ -122,7 +128,12 @@ impl SharedStackRoots {
             bytes,
             table_size,
             packed: false,
+            compact: false,
         })
+    }
+
+    pub(crate) fn is_compact(&self) -> bool {
+        self.compact
     }
 
     pub(crate) fn write_descriptor_version(&self, offset: usize, relro: &mut [u8]) {
@@ -152,7 +163,158 @@ impl SharedStackRoots {
     }
 }
 
-fn pack_rows(input: &[u8]) -> Option<Vec<u8>> {
+fn pool_prefixes(
+    ranges: &[&[u8]],
+    order: &mut [usize],
+    first_roots: &mut [u32],
+    width: usize,
+    flag: u32,
+) -> Option<Vec<u8>> {
+    order.sort_unstable_by_key(|&id| ranges[id]);
+    let mut pool = Vec::new();
+    let mut previous: &[u8] = &[];
+    let mut first = 0;
+    for &id in order.iter().rev() {
+        let roots = ranges[id];
+        if !previous.starts_with(roots) {
+            first = u32::try_from(pool.len() / width).ok()?;
+            pool.extend_from_slice(roots);
+            previous = roots;
+        }
+        *first_roots.get_mut(id)? = if roots.is_empty() { 0 } else { first | flag };
+    }
+    Some(pool)
+}
+
+fn scaled_root(root: &[u8; size_of::<StackMapTableRoot>()]) -> Option<u8> {
+    if root[offset_of!(StackMapTableRoot, loc_kind)] != GcLocKind::StackSlot as u8 {
+        return None;
+    }
+    let offset = offset_of!(StackMapTableRoot, reg_or_slot);
+    let slot = u16::try_from(i16::from_le_bytes([root[offset], root[offset + 1]])).ok()?;
+    if !slot.is_multiple_of(STACK_MAP_SLOT_SCALE) {
+        return None;
+    }
+    let index = u8::try_from(slot / STACK_MAP_SLOT_SCALE).ok()?;
+    match root[offset_of!(StackMapTableRoot, root_kind)] {
+        k if k == GcRootKind::TaggedTerm as u8 && index < SCALED_STACK_MAP_BINARY_BASE => {
+            Some(index)
+        }
+        k if k == GcRootKind::BinaryMatchBase as u8 => {
+            index.checked_add(SCALED_STACK_MAP_BINARY_BASE)
+        }
+        _ => None,
+    }
+}
+
+struct CompactFrames {
+    header: CompactStackMapHeader,
+    wide_roots: u32,
+    bytes: Vec<u8>,
+}
+
+fn compact_frames(
+    descriptors: &[[u8; size_of::<StackMapDescriptor>()]],
+    roots: &[u8],
+    order: &[usize],
+) -> Option<CompactFrames> {
+    const ROOT_SIZE: usize = size_of::<StackMapTableRoot>();
+    let mut ranges = Vec::with_capacity(descriptors.len());
+    let mut frames = Vec::with_capacity(descriptors.len());
+    for bytes in descriptors {
+        let frame_size = u16::from_le_bytes([bytes[4], bytes[5]]);
+        let root_count = u16::from_le_bytes([bytes[6], bytes[7]]);
+        let first = word(bytes, 0)? as usize * ROOT_SIZE;
+        ranges.push(roots.get(first..first.checked_add(root_count as usize * ROOT_SIZE)?)?);
+        frames.push(StackMapDescriptor {
+            first_root: 0,
+            frame_size,
+            root_count,
+        });
+    }
+    let frame_scale = if frames.iter().all(|desc| desc.frame_size.is_multiple_of(16)) {
+        16
+    } else {
+        8
+    };
+
+    let mut scaled = Vec::with_capacity(ranges.len());
+    let mut short_ids = Vec::new();
+    let mut wide_ids = Vec::new();
+    for (id, range) in ranges.iter().enumerate() {
+        let (roots, _) = range.as_chunks::<ROOT_SIZE>();
+        let encoded = roots.iter().map(scaled_root).collect::<Option<Vec<_>>>();
+        if encoded.is_some() {
+            short_ids.push(id);
+        } else {
+            wide_ids.push(id);
+        }
+        scaled.push(encoded);
+    }
+    let short_ranges: Vec<_> = scaled
+        .iter()
+        .map(|range| range.as_deref().unwrap_or_default())
+        .collect();
+    let mut first_roots = vec![0; descriptors.len()];
+    let short_pool = pool_prefixes(&short_ranges, &mut short_ids, &mut first_roots, 1, 0)?;
+    let wide_pool = pool_prefixes(
+        &ranges,
+        &mut wide_ids,
+        &mut first_roots,
+        ROOT_SIZE,
+        STACK_MAP_WIDE_ROOT,
+    )?;
+
+    let mut overflow = Vec::new();
+    let mut bytes = Vec::new();
+    for &id in order {
+        let desc = &mut frames[id];
+        desc.first_root = first_roots[id];
+        if let Some(compact) = CompactStackMapDescriptor::encode(desc, frame_scale) {
+            compact.write_to(&mut bytes);
+        } else {
+            let index = u32::try_from(overflow.len()).ok()?;
+            CompactStackMapDescriptor::escape(index)?.write_to(&mut bytes);
+            overflow.push(StackMapDescriptor {
+                first_root: desc.first_root,
+                frame_size: desc.frame_size,
+                root_count: desc.root_count,
+            });
+        }
+    }
+
+    let header = CompactStackMapHeader {
+        overflow_descriptors: u32::try_from(overflow.len()).ok()?,
+        scaled_roots: u32::try_from(short_pool.len()).ok()?,
+        frame_scale: u32::from(frame_scale),
+        reserved: 0,
+    };
+    let wide_roots = u32::try_from(wide_pool.len() / ROOT_SIZE).ok()?;
+    if wide_roots >= PACKED_STACK_MAPS {
+        return None;
+    }
+    let old_size = size_of_val(descriptors) + roots.len();
+    let new_size = size_of::<CompactStackMapHeader>()
+        + bytes.len()
+        + size_of_val(overflow.as_slice())
+        + wide_pool.len()
+        + short_pool.len();
+    if old_size.checked_sub(new_size)? < 1024 {
+        return None;
+    }
+    for desc in overflow {
+        desc.write_to(&mut bytes);
+    }
+    bytes.extend_from_slice(&wide_pool);
+    bytes.extend_from_slice(&short_pool);
+    Some(CompactFrames {
+        header,
+        wide_roots,
+        bytes,
+    })
+}
+
+fn pack_rows(input: &[u8], allow_compact: bool) -> Option<(Vec<u8>, bool)> {
     use crate::obj_startup::leb128;
     let count = word(input, 0)?;
     let flags = word(input, 4)?;
@@ -192,13 +354,27 @@ fn pack_rows(input: &[u8]) -> Option<Vec<u8>> {
         rank[id] = key as u32;
     }
 
+    let descriptors = input[desc_at..roots_at]
+        .as_chunks::<{ size_of::<StackMapDescriptor>() }>()
+        .0;
+    let compact = if allow_compact {
+        compact_frames(descriptors, &input[roots_at..], &order)
+    } else {
+        None
+    };
+    let max_rows = if compact.is_some() {
+        COMPACT_STACK_MAP_BLOCK_ROWS
+    } else {
+        PACKED_STACK_MAP_BLOCK_ROWS
+    };
+
     let mut directory = Vec::with_capacity(pages.len());
     let mut blocks = Vec::new();
     let mut stream = Vec::new();
     for page in pages.windows(2) {
         directory.push(u32::try_from(blocks.len()).ok()?);
         let mut previous_page_pc = None;
-        for chunk in rows.get(page[0]..page[1])?.chunks(PACKED_STACK_MAP_BLOCK_ROWS) {
+        for chunk in rows.get(page[0]..page[1])?.chunks(max_rows) {
             let first_pc = u32::from_le_bytes(chunk[0]) >> STACK_MAP_DESCRIPTOR_BITS;
             blocks.push(PackedStackMapBlock {
                 offset: u32::try_from(stream.len()).ok()?,
@@ -232,13 +408,25 @@ fn pack_rows(input: &[u8]) -> Option<Vec<u8>> {
     }
     directory.push(block_count);
     let mut out = Vec::with_capacity(input.len());
-    TableHeader { count, extra: PACKED_STACK_MAPS | root_count }.write_to(&mut out);
+    let wire_root_count = compact
+        .as_ref()
+        .map_or(root_count, |table| table.wide_roots);
+    TableHeader {
+        count,
+        extra: PACKED_STACK_MAPS | wire_root_count,
+    }
+    .write_to(&mut out);
     PackedStackMapHeader {
         page_count,
         block_count: block_count | if pc_scale == 4 { PACKED_STACK_MAP_WORD_PCS } else { 0 },
         stream_bytes: u32::try_from(stream.len()).ok()?,
         descriptor_count,
-    }.write_to(&mut out);
+    }
+    .write_to(&mut out);
+    let compact_body = compact.map(|table| {
+        table.header.write_to(&mut out);
+        table.bytes
+    });
     for page in directory {
         out.extend_from_slice(&page.to_le_bytes());
     }
@@ -247,12 +435,15 @@ fn pack_rows(input: &[u8]) -> Option<Vec<u8>> {
     }
     out.extend_from_slice(&stream);
     out.resize(out.len().next_multiple_of(4), 0);
-    let descriptors = input[desc_at..roots_at].as_chunks::<{size_of::<StackMapDescriptor>()}>().0;
+    if let Some(bytes) = compact_body {
+        out.extend_from_slice(&bytes);
+        return Some((out, true));
+    }
     for id in order {
         out.extend_from_slice(&descriptors[id]);
     }
     out.extend_from_slice(&input[roots_at..]);
-    Some(out)
+    Some((out, false))
 }
 
 /// Bare objects have no version record for external consumers of their tables.
@@ -281,7 +472,8 @@ mod tests {
         for frame_size in [8, 16] {
             StackMapDescriptor { first_root: 0, frame_size, root_count: 0 }.write_to(&mut bytes);
         }
-        let packed = pack_rows(&bytes).unwrap();
+        let (packed, compact) = pack_rows(&bytes, false).unwrap();
+        assert!(!compact);
         assert_eq!(word(&packed, 4), Some(PACKED_STACK_MAPS));
         assert_eq!(word(&packed, 12), Some(1 | PACKED_STACK_MAP_WORD_PCS));
         assert_eq!(word(&packed, 16), Some(5));

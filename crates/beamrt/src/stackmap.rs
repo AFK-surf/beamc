@@ -3,11 +3,11 @@
 use core::slice;
 
 use beamc_core::abi_names::tables::{
-    COMPACT_STACK_MAPS, PACKED_STACK_MAPS, PACKED_STACK_MAP_BLOCK_ROWS,
-    PACKED_STACK_MAP_WORD_PCS, PackedStackMapBlock, PackedStackMapHeader,
-    STACK_MAP_DESCRIPTOR_BITS, STACK_MAP_DESCRIPTOR_MASK, STACK_MAP_PAGE_SHIFT,
-    STACK_MAP_PC_MASK, StackMapDescriptor, StackMapIndexHeader, StackMapTableEntry, StackMapTableRoot,
-    TableHeader,
+    CompactStackMapDescriptor, CompactStackMapHeader, PackedStackMapBlock, PackedStackMapHeader,
+    StackMapDescriptor, StackMapIndexHeader, StackMapTableEntry, StackMapTableRoot, TableHeader,
+    COMPACT_STACK_MAPS, COMPACT_STACK_MAP_BLOCK_ROWS, PACKED_STACK_MAPS,
+    PACKED_STACK_MAP_BLOCK_ROWS, PACKED_STACK_MAP_WORD_PCS, STACK_MAP_DESCRIPTOR_BITS,
+    STACK_MAP_DESCRIPTOR_MASK, STACK_MAP_PAGE_SHIFT, STACK_MAP_PC_MASK, STACK_MAP_WIDE_ROOT,
 };
 
 pub(crate) enum StaticStackMaps {
@@ -29,22 +29,102 @@ pub(crate) enum StaticStackMaps {
         roots: &'static [StackMapTableRoot],
         pc_scale: u32,
     },
+    Compact {
+        pages: &'static [u32],
+        blocks: &'static [PackedStackMapBlock],
+        stream: &'static [u8],
+        frames: CompactFrames,
+        pc_scale: u32,
+    },
+}
+
+pub(crate) struct CompactFrames {
+    bytes: &'static [u8],
+    overflow_start: u32,
+    wide_start: u32,
+    scaled_start: u32,
+    frame_scale: u16,
+}
+
+impl CompactFrames {
+    #[inline]
+    fn frame(&self, index: usize, pc_offset: u32) -> Option<StaticStackMapFrame> {
+        let bytes = self.bytes;
+        let overflow_start = self.overflow_start as usize;
+        let wide_start = self.wide_start as usize;
+        let scaled_start = self.scaled_start as usize;
+        // The loader checked the contiguous buffer and its four-byte alignment.
+        // All of these records consist exclusively of integer wire fields.
+        let descriptors = unsafe {
+            slice::from_raw_parts(
+                bytes.as_ptr().cast::<CompactStackMapDescriptor>(),
+                overflow_start / size_of::<CompactStackMapDescriptor>(),
+            )
+        };
+        let packed = descriptors.get(index)?;
+        let desc = if let Some(i) = packed.overflow_index() {
+            let overflow = unsafe {
+                slice::from_raw_parts(
+                    bytes
+                        .as_ptr()
+                        .add(overflow_start)
+                        .cast::<StackMapDescriptor>(),
+                    (wide_start - overflow_start) / size_of::<StackMapDescriptor>(),
+                )
+            };
+            let old = overflow.get(i)?;
+            StackMapDescriptor {
+                first_root: old.first_root,
+                frame_size: old.frame_size,
+                root_count: old.root_count,
+            }
+        } else {
+            packed.decode(self.frame_scale)
+        };
+        let start = (desc.first_root & !STACK_MAP_WIDE_ROOT) as usize;
+        let range = start..start + desc.root_count as usize;
+        let roots = if desc.first_root & STACK_MAP_WIDE_ROOT != 0 {
+            let wide_roots = unsafe {
+                slice::from_raw_parts(
+                    bytes.as_ptr().add(wide_start).cast::<StackMapTableRoot>(),
+                    (scaled_start - wide_start) / size_of::<StackMapTableRoot>(),
+                )
+            };
+            StaticRoots::Wide(wide_roots.get(range)?)
+        } else {
+            StaticRoots::Scaled(bytes[scaled_start..].get(range)?)
+        };
+        Some(StaticStackMapFrame {
+            pc_offset,
+            frame_size: desc.frame_size,
+            roots,
+        })
+    }
+}
+
+pub(crate) enum StaticRoots {
+    Wide(&'static [StackMapTableRoot]),
+    Scaled(&'static [u8]),
 }
 
 pub(crate) struct StaticStackMapFrame {
     pub pc_offset: u32,
     pub frame_size: u16,
-    pub roots: &'static [StackMapTableRoot],
+    pub roots: StaticRoots,
 }
 
 impl StaticStackMaps {
     /// # Safety
     /// `table` points to a complete, aligned stack map table emitted by beamc.
     /// The linked object and its table must stay loaded for the process lifetime.
-    pub(crate) unsafe fn from_raw(table: *const TableHeader, packed: bool) -> Option<Self> {
+    pub(crate) unsafe fn from_raw(
+        table: *const TableHeader,
+        packed: bool,
+        compact: bool,
+    ) -> Option<Self> {
         let header = &*table;
         let body = table.add(1);
-        if packed {
+        if packed || compact {
             if header.extra & (COMPACT_STACK_MAPS | PACKED_STACK_MAPS) != PACKED_STACK_MAPS {
                 return None;
             }
@@ -53,10 +133,14 @@ impl StaticStackMaps {
             if block_count == 0 || block_count > header.count {
                 return None;
             }
-            let pages = slice::from_raw_parts(
-                body.cast::<PackedStackMapHeader>().add(1).cast::<u32>(),
-                index.page_count as usize + 1,
-            );
+            let after_index = body.cast::<PackedStackMapHeader>().add(1);
+            let compact_header = compact.then(|| &*after_index.cast::<CompactStackMapHeader>());
+            let page_start = if compact {
+                after_index.cast::<CompactStackMapHeader>().add(1).cast()
+            } else {
+                after_index.cast::<u32>()
+            };
+            let pages = slice::from_raw_parts(page_start, index.page_count as usize + 1);
             let blocks = slice::from_raw_parts(
                 pages.as_ptr().add(pages.len()).cast::<PackedStackMapBlock>(),
                 block_count as usize,
@@ -64,16 +148,59 @@ impl StaticStackMaps {
             let stream_start = blocks.as_ptr().add(blocks.len()).cast::<u8>();
             let stream_len = index.stream_bytes as usize;
             let stream = slice::from_raw_parts(stream_start, stream_len);
+            let descriptor_start = stream_start.add(stream_len.next_multiple_of(4));
+            let descriptor_count = index.descriptor_count as usize;
+            let wide_count = (header.extra & !PACKED_STACK_MAPS) as usize;
+            let pc_scale = if index.block_count & PACKED_STACK_MAP_WORD_PCS == 0 {
+                1
+            } else {
+                4
+            };
+
+            if let Some(header) = compact_header {
+                if !matches!(header.frame_scale, 8 | 16)
+                    || header.reserved != 0
+                    || header.overflow_descriptors as usize > descriptor_count
+                {
+                    return None;
+                }
+                let overflow_start = descriptor_count * size_of::<CompactStackMapDescriptor>();
+                let wide_start = overflow_start
+                    + header.overflow_descriptors as usize * size_of::<StackMapDescriptor>();
+                let scaled_start = wide_start + wide_count * size_of::<StackMapTableRoot>();
+                let len = scaled_start + header.scaled_roots as usize;
+                let frames = CompactFrames {
+                    overflow_start: overflow_start.try_into().ok()?,
+                    wide_start: wide_start.try_into().ok()?,
+                    scaled_start: scaled_start.try_into().ok()?,
+                    frame_scale: header.frame_scale as u16,
+                    bytes: slice::from_raw_parts(descriptor_start, len),
+                };
+                return Some(Self::Compact {
+                    pages,
+                    blocks,
+                    stream,
+                    frames,
+                    pc_scale,
+                });
+            }
+
             let descriptors = slice::from_raw_parts(
-                stream_start.add(stream_len.next_multiple_of(4)).cast::<StackMapDescriptor>(),
-                index.descriptor_count as usize,
+                descriptor_start.cast::<StackMapDescriptor>(),
+                descriptor_count,
             );
             let roots = slice::from_raw_parts(
                 descriptors.as_ptr().add(descriptors.len()).cast(),
-                (header.extra & !PACKED_STACK_MAPS) as usize,
+                wide_count,
             );
-            let pc_scale = if index.block_count & PACKED_STACK_MAP_WORD_PCS == 0 { 1 } else { 4 };
-            return Some(Self::Packed { pages, blocks, stream, descriptors, roots, pc_scale });
+            return Some(Self::Packed {
+                pages,
+                blocks,
+                stream,
+                descriptors,
+                roots,
+                pc_scale,
+            });
         }
 
         let root_count = (header.extra & !COMPACT_STACK_MAPS) as usize;
@@ -121,9 +248,34 @@ impl StaticStackMaps {
                     .ok()?;
                 Some(first + relative)
             }
-            Self::Packed { pages, blocks, stream, pc_scale, .. } => {
-                packed_index(pages, blocks, stream, *pc_scale, pc)
-            }
+            Self::Packed {
+                pages,
+                blocks,
+                stream,
+                pc_scale,
+                ..
+            } => packed_index(
+                pages,
+                blocks,
+                stream,
+                *pc_scale,
+                pc,
+                PACKED_STACK_MAP_BLOCK_ROWS,
+            ),
+            Self::Compact {
+                pages,
+                blocks,
+                stream,
+                pc_scale,
+                ..
+            } => packed_index(
+                pages,
+                blocks,
+                stream,
+                *pc_scale,
+                pc,
+                COMPACT_STACK_MAP_BLOCK_ROWS,
+            ),
         }
     }
 
@@ -148,12 +300,13 @@ impl StaticStackMaps {
                 let desc = descriptors.get(index)?;
                 (roots, desc.first_root, desc.root_count, desc.frame_size)
             }
+            Self::Compact { frames, .. } => return frames.frame(index, pc_offset),
         };
         let roots = roots.get(first as usize..first as usize + count as usize)?;
         Some(StaticStackMapFrame {
             pc_offset,
             frame_size,
-            roots,
+            roots: StaticRoots::Wide(roots),
         })
     }
 }
@@ -168,6 +321,7 @@ fn packed_index(
     stream: &[u8],
     pc_scale: u32,
     pc: u32,
+    max_rows: usize,
 ) -> Option<usize> {
     let page = (pc >> STACK_MAP_PAGE_SHIFT) as usize;
     let low = pc & STACK_MAP_PC_MASK;
@@ -183,7 +337,7 @@ fn packed_index(
     let mut bytes = stream.get(block.offset as usize..end)?;
     let mut position = u32::from(block.first_pc);
     let mut descriptor = None;
-    for _ in 0..usize::from(block.rows).min(PACKED_STACK_MAP_BLOCK_ROWS) {
+    for _ in 0..usize::from(block.rows).min(max_rows) {
         let token = read_uleb128(&mut bytes)?;
         position = position.checked_add((token >> 1).checked_mul(pc_scale)?)?;
         if position > low {
@@ -228,6 +382,89 @@ mod tests {
     use super::*;
 
     #[test]
+    fn compact_table_locates_late_rows_and_preserves_full_descriptors() {
+        let mut stream = vec![1, 0];
+        stream.extend(std::iter::repeat_n(2, 64));
+        stream.extend_from_slice(&[3, 1]);
+        let mut wire = Vec::new();
+        TableHeader {
+            count: 66,
+            extra: PACKED_STACK_MAPS | 1,
+        }
+        .write_to(&mut wire);
+        PackedStackMapHeader {
+            page_count: 1,
+            block_count: 1 | PACKED_STACK_MAP_WORD_PCS,
+            stream_bytes: stream.len() as u32,
+            descriptor_count: 2,
+        }
+        .write_to(&mut wire);
+        CompactStackMapHeader {
+            overflow_descriptors: 1,
+            scaled_roots: 3,
+            frame_scale: 16,
+            reserved: 0,
+        }
+        .write_to(&mut wire);
+        wire.extend_from_slice(&0u32.to_le_bytes());
+        wire.extend_from_slice(&1u32.to_le_bytes());
+        PackedStackMapBlock {
+            offset: 0,
+            first_pc: 0,
+            rows: 66,
+        }
+        .write_to(&mut wire);
+        wire.extend_from_slice(&stream);
+        wire.resize(wire.len().next_multiple_of(4), 0);
+
+        let short = StackMapDescriptor {
+            first_root: 0,
+            frame_size: 64,
+            root_count: 3,
+        };
+        CompactStackMapDescriptor::encode(&short, 16)
+            .unwrap()
+            .write_to(&mut wire);
+        CompactStackMapDescriptor::escape(0)
+            .unwrap()
+            .write_to(&mut wire);
+        StackMapDescriptor {
+            first_root: STACK_MAP_WIDE_ROOT,
+            frame_size: 4096,
+            root_count: 1,
+        }
+        .write_to(&mut wire);
+        StackMapTableRoot {
+            loc_kind: 0,
+            root_kind: 1,
+            reg_or_slot: 9,
+        }
+        .write_to(&mut wire);
+        wire.extend_from_slice(&[23, 193, 3]);
+        wire.resize(wire.len().next_multiple_of(4), 0);
+        let words: Vec<_> = wire
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|word| u32::from_le_bytes(*word))
+            .collect();
+        let words = Box::leak(words.into_boxed_slice());
+        let table = words.as_ptr().cast::<TableHeader>();
+        let maps = unsafe { StaticStackMaps::from_raw(table, true, true) }.unwrap();
+        let frame = maps.frame(maps.index(256).unwrap(), 256).unwrap();
+        assert_eq!(frame.frame_size, 64);
+        assert!(matches!(frame.roots, StaticRoots::Scaled([23, 193, 3])));
+        let frame = maps.frame(maps.index(260).unwrap(), 260).unwrap();
+        assert_eq!(frame.frame_size, 4096);
+        let StaticRoots::Wide([root]) = frame.roots else {
+            panic!("legacy root")
+        };
+        assert_eq!((root.loc_kind, root.root_kind, root.reg_or_slot), (0, 1, 9));
+        assert!(maps.index(257).is_none());
+        assert!(maps.index(264).is_none());
+    }
+
+    #[test]
     fn packed_lookup_returns_a_descriptor_across_blocks_and_pages() {
         static PAGES: [u32; 4] = [0, 2, 2, 3];
         static BLOCKS: [PackedStackMapBlock; 3] = [
@@ -251,7 +488,13 @@ mod tests {
             let id = maps.index(pc).unwrap();
             assert_eq!(id, 1);
             let frame = maps.frame(id, pc).unwrap();
-            assert_eq!((frame.pc_offset, frame.frame_size, frame.roots.len()), (pc, 16, 1));
+            let StaticRoots::Wide(roots) = frame.roots else {
+                panic!("legacy roots")
+            };
+            assert_eq!(
+                (frame.pc_offset, frame.frame_size, roots.len()),
+                (pc, 16, 1)
+            );
         }
         assert_eq!(maps.index(264), Some(0));
         assert_eq!(maps.index(8192), Some(0));
@@ -301,9 +544,11 @@ mod tests {
                 0 | 8192 => {
                     let frame = frame.expect("shared descriptor");
                     assert_eq!((frame.pc_offset, frame.frame_size), (pc, 40));
+                    let StaticRoots::Wide(roots) = frame.roots else {
+                        panic!("paged roots")
+                    };
                     assert_eq!(
-                        frame
-                            .roots
+                        roots
                             .iter()
                             .map(|r| (r.loc_kind, r.root_kind, r.reg_or_slot))
                             .collect::<Vec<_>>(),
@@ -313,7 +558,7 @@ mod tests {
                 STACK_MAP_PC_MASK => {
                     let frame = frame.expect("last byte of page");
                     assert_eq!((frame.pc_offset, frame.frame_size), (pc, 8));
-                    assert!(frame.roots.is_empty());
+                    assert!(matches!(frame.roots, StaticRoots::Wide([])));
                 }
                 _ => assert!(frame.is_none(), "non-safepoint {pc}"),
             }
