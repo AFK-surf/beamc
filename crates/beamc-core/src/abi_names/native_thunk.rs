@@ -27,6 +27,7 @@ macro_rules! native_thunks {
             BsMatch => beamrt_bs_match_thunk, exports::beamrt_bs_match;
             @native
             CallBifDirect => beamrt_call_bif_direct, bif_fast::call_direct;
+            ApplyMfaPacked => beamrt_apply_mfa_packed_thunk, bif_fast::apply_mfa_packed;
             RecvNext => beamrt_recv_next_thunk, exports::beamrt_recv_next;
             FlatMapPut1 => beamrt_flatmap_put1_thunk, map::flatmap_put1_thunk;
             FlatMapGet1 => beamrt_flatmap_get1_thunk, map::flatmap_get1_thunk;
@@ -70,6 +71,11 @@ macro_rules! native_thunk_ids {
     };
 }
 native_thunks!(native_thunk_ids);
+
+/// Resolves a reserved `CallFunc` id to its native runtime thunk symbol name.
+pub fn native_thunk_symbol(func: u32) -> Option<&'static str> {
+    NativeThunk::func_symbol(func)
+}
 
 /// Frame size in the x86-64 prologue's scratch register.
 pub const X86_GROW_FRAME: u8 = 10;

@@ -1351,24 +1351,24 @@ macro_rules! compiled_thunks {
             #[cfg(target_arch = "x86_64")]
             core::arch::naked_asm!(
                 ".p2align 6",
-                "cmp qword ptr [rdi + {hint}], 0",
+                "cmp qword ptr [r15 + {hint}], 0",
                 "jne 2f",
-                "cmp byte ptr [rdi + {exit}], {no_exit}",
+                "cmp byte ptr [r15 + {exit}], {no_exit}",
                 "jne 2f",
-                "cmp qword ptr [rdi + {prio_len}], 0",
+                "cmp qword ptr [r15 + {prio_len}], 0",
                 "jne 2f",
-                "mov r10d, [rdi + {ord}]",
+                "mov r10d, [r15 + {ord}]",
                 "cmp r10d, {nil}",
                 "je 2f",
                 "shl r10, {node_shift}",
-                "add r10, [rdi + {nodes}]",
+                "add r10, [r15 + {nodes}]",
                 "mov rax, [r10 + {term}]",
                 "cmp rax, {non_value}",
                 "je 2f",
                 "mov r10d, [r10 + {node_next}]",
-                "mov [rdi + {next}], r10d",
-                "mov byte ptr [rdi + {peeked}], {ordinary}",
-                "inc qword ptr [rdi + {examined}]",
+                "mov [r15 + {next}], r10d",
+                "mov byte ptr [r15 + {peeked}], {ordinary}",
+                "inc qword ptr [r15 + {examined}]",
                 "ret",
                 "2:",
                 "jmp {slow}",
@@ -1393,13 +1393,13 @@ macro_rules! compiled_thunks {
             #[cfg(target_arch = "aarch64")]
             core::arch::naked_asm!(
                 ".p2align 6",
-                "add x9, x0, #{hint}",
+                "add x9, x28, #{hint}",
                 "ldar x9, [x9]",
                 "cbnz x9, 2f",
-                "ldrb w9, [x0, #{exit}]",
+                "ldrb w9, [x28, #{exit}]",
                 "cmp w9, #{no_exit}",
                 "b.ne 2f",
-                "add x9, x0, #{mailbox}",
+                "add x9, x28, #{mailbox}",
                 "ldr x10, [x9, #{prio_len}]",
                 "cbnz x10, 2f",
                 "ldr w10, [x9, #{ord}]",
@@ -1455,20 +1455,20 @@ macro_rules! compiled_thunks {
             #[cfg(target_arch = "x86_64")]
             core::arch::naked_asm!(
                 ".p2align 6",
-                "movzx eax, byte ptr [rdi + {peeked}]",
+                "movzx eax, byte ptr [r15 + {peeked}]",
                 "cmp eax, {ordinary}",
                 "jne 2f",
-                "mov r10d, [rdi + {next}]",
-                "mov [rdi + {ord}], r10d",
-                "mov byte ptr [rdi + {peeked}], {none}",
+                "mov r10d, [r15 + {next}]",
+                "mov [r15 + {ord}], r10d",
+                "mov byte ptr [r15 + {peeked}], {none}",
                 "xor eax, eax",
                 "ret",
                 "2:",
                 "cmp eax, {none}",
                 "je 3f",
-                "mov r10d, [rdi + {next}]",
-                "mov [rdi + {prio}], r10d",
-                "mov byte ptr [rdi + {peeked}], {none}",
+                "mov r10d, [r15 + {next}]",
+                "mov [r15 + {prio}], r10d",
+                "mov byte ptr [r15 + {peeked}], {none}",
                 "3:",
                 "xor eax, eax",
                 "ret",
@@ -1482,7 +1482,7 @@ macro_rules! compiled_thunks {
             #[cfg(target_arch = "aarch64")]
             core::arch::naked_asm!(
                 ".p2align 6",
-                "add x9, x0, #{mailbox}",
+                "add x9, x28, #{mailbox}",
                 "ldrb w10, [x9, #{peeked}]",
                 "cmp w10, #{ordinary}",
                 "b.ne 2f",
@@ -1921,9 +1921,10 @@ macro_rules! compiled_thunks {
             // Option<Box<NifCall>> uses a null pointer for None.
             #[cfg(target_arch = "x86_64")]
             core::arch::naked_asm!(
-                "cmp r13, [rdi + {limit}]",
+                ".p2align 6",
+                "cmp r13, [r15 + {limit}]",
                 "jae 4f",
-                "cmp qword ptr [rdi + {nif_call}], 0",
+                "cmp qword ptr [r15 + {nif_call}], 0",
                 "jne 4f",
                 "cmp rcx, {max_args}",
                 "jae 4f",
@@ -1932,7 +1933,7 @@ macro_rules! compiled_thunks {
                 "jz 4f",
                 "shr rax, {atom_bits}",
                 "jnz 4f",
-                "mov r8, [rdi + {cache_ptr}]",
+                "mov r8, [r15 + {cache_ptr}]",
                 "test r8, r8",
                 "jz 4f",
                 "mov r9, rdx",
@@ -1952,7 +1953,7 @@ macro_rules! compiled_thunks {
                 "cmp [rax + {key}], r9",
                 "jne 5f",
                 "mov rax, [rax + {xentry}]",
-                "mov r10, [rdi + {nif_modules}]",
+                "mov r10, [r15 + {nif_modules}]",
                 "mov r11, rsi",
                 "shr r11, {atom_shift}",
                 "bt qword ptr [r10], r11",
@@ -1964,7 +1965,7 @@ macro_rules! compiled_thunks {
                 "bts r9, {bif_bit}",
                 "cmp [rax + {key}], r9",
                 "jne 4b",
-                "mov r10, [rdi + {nif_modules}]",
+                "mov r10, [r15 + {nif_modules}]",
                 "mov r11, rsi",
                 "shr r11, {atom_shift}",
                 "bt qword ptr [r10], r11",
@@ -1993,10 +1994,11 @@ macro_rules! compiled_thunks {
             );
             #[cfg(target_arch = "aarch64")]
             core::arch::naked_asm!(
-                "ldr x9, [x0, #{limit}]",
+                ".p2align 6",
+                "ldr x9, [x28, #{limit}]",
                 "cmp x26, x9",
                 "b.hs 4f",
-                "ldr x9, [x0, #{nif_call}]",
+                "ldr x9, [x28, #{nif_call}]",
                 "cbnz x9, 4f",
                 "cmp x3, #{max_args}",
                 "b.hs 4f",
@@ -2004,7 +2006,7 @@ macro_rules! compiled_thunks {
                 "cbz x9, 4f",
                 "lsr x9, x9, #{atom_bits}",
                 "cbnz x9, 4f",
-                "ldr x12, [x0, #{cache_ptr}]",
+                "ldr x12, [x28, #{cache_ptr}]",
                 "cbz x12, 4f",
                 mfa_generation_address!(),
                 "ldar x9, [x9]",
@@ -2024,7 +2026,7 @@ macro_rules! compiled_thunks {
                 "ldr x14, [x13, #{key}]",
                 "cmp x14, x10",
                 "b.ne 5f",
-                "ldr x10, [x0, #{nif_modules}]",
+                "ldr x10, [x28, #{nif_modules}]",
                 "lsr x9, x1, #{word_shift}",
                 "add x10, x10, x9, lsl #3",
                 "ldar x10, [x10]",
@@ -2039,7 +2041,7 @@ macro_rules! compiled_thunks {
                 "orr x10, x10, #{bif_mask}",
                 "cmp x14, x10",
                 "b.ne 4b",
-                "ldr x10, [x0, #{nif_modules}]",
+                "ldr x10, [x28, #{nif_modules}]",
                 "lsr x9, x1, #{word_shift}",
                 "add x10, x10, x9, lsl #3",
                 "ldar x10, [x10]",
@@ -2071,6 +2073,48 @@ macro_rules! compiled_thunks {
                 generation = sym crate::exports::EXPORT_GENERATION,
                 slow = sym apply_mfa_on_os,
                 cached_bif = sym apply_cached_bif_on_os,
+            );
+        }
+    };
+    (@callee $name:ident, bif_fast::apply_mfa_packed) => {
+        /// Unpack a 48-bit `(mod_id: u16) | (fun_id: u16 << 16) | (arity: u16 << 32)`
+        /// descriptor into tagged atom terms and tail-jump to `beamrt_apply_mfa_thunk`.
+        ///
+        /// # Safety
+        /// Requires the pinned BEAM registers and the packed MFA key in `rsi` / `x1`.
+        #[unsafe(naked)]
+        #[no_mangle]
+        pub unsafe extern "C" fn $name() {
+            #[cfg(target_arch = "x86_64")]
+            core::arch::naked_asm!(
+                ".p2align 6",
+                "mov rcx, rsi",
+                "shr rcx, 32",
+                "mov edx, esi",
+                "shr edx, 16",
+                "shl rdx, {shift}",
+                "or rdx, {atom}",
+                "movzx esi, si",
+                "shl rsi, {shift}",
+                "or rsi, {atom}",
+                "jmp {target}",
+                shift = const abi::IMMED2_SHIFT,
+                atom = const abi::TAG_ATOM,
+                target = sym beamrt_apply_mfa_thunk,
+            );
+            #[cfg(target_arch = "aarch64")]
+            core::arch::naked_asm!(
+                ".p2align 6",
+                "lsr x3, x1, #32",
+                "ubfx x2, x1, #16, #16",
+                "and x1, x1, #0xFFFF",
+                "mov x9, #{atom}",
+                "add x2, x9, x2, lsl #{shift}",
+                "add x1, x9, x1, lsl #{shift}",
+                "b {target}",
+                shift = const abi::IMMED2_SHIFT,
+                atom = const abi::TAG_ATOM,
+                target = sym beamrt_apply_mfa_thunk,
             );
         }
     };
@@ -2116,7 +2160,7 @@ macro_rules! compiled_thunks {
                 "je 4f",
                 "test r10, r10",
                 "je 3f",
-                "lea r9, [rdi + rdx * 8 + {xregs}]",
+                "lea r9, [r15 + rdx * 8 + {xregs}]",
                 "lea r11, [rsi + {free}]",
                 "2:",
                 "mov rcx, [r11]",
@@ -2165,7 +2209,7 @@ macro_rules! compiled_thunks {
                 "ldr x10, [x11, #{code}]",
                 "cbz x10, 4f",
                 "cbz x9, 3f",
-                "add x11, x0, #{xregs}",
+                "add x11, x28, #{xregs}",
                 "add x11, x11, x2, lsl #3",
                 "add x12, x1, #{free}",
                 "2:",
@@ -2209,6 +2253,7 @@ macro_rules! compiled_thunks {
         $($declaration)* unsafe extern "C" fn $name() {
             #[cfg(target_arch = "x86_64")]
             core::arch::naked_asm!(
+                ".p2align 6",
                 "pop r11",
                 "mov [r15 + {spc}], r11",
                 "mov [r15 + {ssp}], rsp",
@@ -2216,6 +2261,7 @@ macro_rules! compiled_thunks {
                 "mov [r15 + {reds}], r14",
                 "mov rsp, [r15 + {os_sp}]",
                 "and rsp, -16",
+                "mov rdi, r15",
                 "call {helper}",
                 "jmp {resume}",
                 spc = const abi::CTX_OFF_SAVED_PC,
@@ -2228,6 +2274,7 @@ macro_rules! compiled_thunks {
             );
             #[cfg(target_arch = "aarch64")]
             core::arch::naked_asm!(
+                ".p2align 6",
                 "str x30, [x28, #{spc}]",
                 "mov x9, sp",
                 "str x9, [x28, #{ssp}]",
@@ -2235,6 +2282,7 @@ macro_rules! compiled_thunks {
                 "str x27, [x28, #{reds}]",
                 "ldr x9, [x28, #{os_sp}]",
                 "mov sp, x9",
+                "mov x0, x28",
                 "bl {helper}",
                 "b {resume}",
                 spc = const abi::CTX_OFF_SAVED_PC,
@@ -3153,5 +3201,51 @@ mod tests {
         assert_eq!(r_full, FLATMAP_SLOW);
         assert_eq!(h_full, after_heap);
         assert_eq!([ctx.x_regs[0], ctx.x_regs[1], ctx.x_regs[2]], [map_term, k1, v_new]);
+    }
+
+    #[test]
+    fn implicit_ctx_recv_next_ignores_poisoned_arg0() {
+        let mut buf = vec![0u8; MAILBOX_OFFSET + 256];
+        let base = buf.as_mut_ptr();
+        unsafe {
+            *(base.add(MAILBOX_OFFSET + scan::PEEKED)) = scan::ORDINARY;
+            *(base.add(MAILBOX_OFFSET + scan::NEXT) as *mut u32) = 42;
+            *(base.add(MAILBOX_OFFSET + scan::ORD) as *mut u32) = 7;
+        }
+        let ret: u64;
+        let poison: u64 = 0xDEAD_BEEF_CAFE_BABEu64;
+        #[cfg(target_arch = "x86_64")]
+        unsafe {
+            core::arch::asm!(
+                "push r15",
+                "mov r15, rax",
+                "call {thunk}",
+                "pop r15",
+                in("rax") base,
+                in("rdi") poison,
+                thunk = sym beamrt_recv_next_thunk,
+                lateout("rax") ret,
+                out("r10") _, out("r11") _,
+            );
+        }
+        #[cfg(target_arch = "aarch64")]
+        unsafe {
+            core::arch::asm!(
+                "str x28, [sp, #-16]!",
+                "mov x28, x1",
+                "bl {thunk}",
+                "ldr x28, [sp], #16",
+                in("x0") poison,
+                in("x1") base,
+                thunk = sym beamrt_recv_next_thunk,
+                lateout("x0") ret,
+                out("x9") _, out("x10") _, out("x11") _, out("x30") _,
+            );
+        }
+        assert_eq!(ret, 0);
+        unsafe {
+            assert_eq!(*(base.add(MAILBOX_OFFSET + scan::ORD) as *const u32), 42);
+            assert_eq!(*(base.add(MAILBOX_OFFSET + scan::PEEKED)), scan::NONE);
+        }
     }
 }

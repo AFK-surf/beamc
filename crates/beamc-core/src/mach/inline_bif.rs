@@ -113,7 +113,9 @@ fn call_direct(s: &mut Sel, key: u32, args: &[ValId]) -> Result<(), CompileError
     }
     // Only the prefix for this arity is read by the runtime. The thunk
     // records this call site for exceptions, collection and suspension.
-    prepare_rt_args(s, &regs[..2 + args.len()])?;
+    // On x86-64 `beamrt_call_bif_direct` injects `ctx` from `r15`; on AArch64 keep
+    // `MovRR x0, x28` so `encode/native/a64_setup.rs` outlines the call setup.
+    prepare_rt_args_inner(s, &regs[..2 + args.len()], s.target == Target::LinuxX86_64)?;
     let safepoint = next_safepoint(s);
     emit(s, MachOp::CallFunc {
         func: NativeThunk::CallBifDirect.func_id(),
@@ -395,7 +397,9 @@ fn sel_is_map_key(
     emit(s, MachOp::Label(slow));
     // `args[1]` holds `map`, `args[2]` holds `key`. Stage `(ctx, key_id, key, map)`
     // directly for `CallBifDirect` (`args[2]` is already `key`).
-    emit(s, MachOp::MovRR { dst: s.ri.args[0], src: s.ri.ctx });
+    if s.target != Target::LinuxX86_64 {
+        emit(s, MachOp::MovRR { dst: s.ri.args[0], src: s.ri.ctx });
+    }
     emit(s, MachOp::MovRR { dst: s.ri.args[3], src: s.ri.args[1] });
     emit(s, MachOp::MovRI { dst: s.ri.args[1], imm: u64::from(direct_key_id) });
     let safepoint = next_safepoint(s);

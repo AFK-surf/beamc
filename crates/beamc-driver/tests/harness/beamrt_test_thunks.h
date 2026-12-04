@@ -23,6 +23,7 @@ _Static_assert(offsetof(ProcessCtx, saved_sp) == 0x58, "abi");
             "movq %r14, 0x20(%r15)\n" \
             "movq 0x18(%r15), %rsp\n" \
             "andq $-16, %rsp\n" \
+            "movq %r15, %rdi\n" \
             "call " #helper "\n" \
             "jmp .Lbeamrt_test_return\n");
 
@@ -66,6 +67,20 @@ __asm__(".text\n"
         "pushq %r11\n"
         "ret\n"
         "ud2\n");
+
+__asm__(".text\n"
+        ".globl beamrt_apply_mfa_packed_thunk\n"
+        "beamrt_apply_mfa_packed_thunk:\n"
+        "movq %rsi, %rcx\n"
+        "shrq $32, %rcx\n"
+        "movl %esi, %edx\n"
+        "shrl $16, %edx\n"
+        "shlq $6, %rdx\n"
+        "orq $0x0B, %rdx\n"
+        "movzwl %si, %esi\n"
+        "shlq $6, %rsi\n"
+        "orq $0x0B, %rsi\n"
+        "jmp beamrt_apply_mfa_thunk\n");
 #elif defined(__aarch64__)
 #if defined(__APPLE__)
 #define BEAMRT_TEST_SYMBOL(name) "_" #name
@@ -84,6 +99,7 @@ __asm__(".text\n"
             "str x27, [x28, #0x20]\n" \
             "ldr x9, [x28, #0x18]\n" \
             "mov sp, x9\n" \
+            "mov x0, x28\n" \
             "bl " BEAMRT_TEST_SYMBOL(helper) "\n" \
             "b Lbeamrt_test_return\n");
 
@@ -121,6 +137,18 @@ __asm__(".text\n"
         "mov sp, x11\n"
         "br x17\n"
         "brk #0\n");
+
+__asm__(".text\n"
+        ".p2align 2\n"
+        ".globl " BEAMRT_TEST_SYMBOL(beamrt_apply_mfa_packed_thunk) "\n"
+        BEAMRT_TEST_SYMBOL(beamrt_apply_mfa_packed_thunk) ":\n"
+        "lsr x3, x1, #32\n"
+        "ubfx x2, x1, #16, #16\n"
+        "and x1, x1, #0xFFFF\n"
+        "mov x9, #0x0B\n"
+        "add x2, x9, x2, lsl #6\n"
+        "add x1, x9, x1, lsl #6\n"
+        "b " BEAMRT_TEST_SYMBOL(beamrt_apply_mfa_thunk) "\n");
 #endif
 
 #ifdef BEAMRT_TEST_THUNK

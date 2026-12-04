@@ -286,6 +286,30 @@ fn simplify_cfg(
         i += 1;
     }
 
+    let is_dispatch = is_dispatch_table(jump_tables, num_labels);
+    let mut ret_target = vec![false; n];
+    let mut trap_target = vec![false; n];
+    let mut i = 0;
+    while i < ops.len() {
+        if let MachOp::Label(l) = ops[i] {
+            let lu = l as usize;
+            if lu < n && !is_dispatch[lu] {
+                let mut k = i + 1;
+                while k < ops.len() && matches!(ops[k], MachOp::Label(_)) {
+                    k += 1;
+                }
+                if k < ops.len() {
+                    if matches!(ops[k], MachOp::Ret) {
+                        ret_target[lu] = true;
+                    } else if matches!(ops[k], MachOp::Trap) {
+                        trap_target[lu] = true;
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+
     let mut out = Vec::with_capacity(ops.len());
     let mut changed = false;
     i = 0;
@@ -312,6 +336,19 @@ fn simplify_cfg(
         // Rule B: `Jmp(L)` directly followed by `Label(L)`.
         if let MachOp::Jmp { label } = ops[i] {
             if label_follows(ops, i + 1, label) {
+                changed = true;
+                i += 1;
+                continue;
+            }
+            let lu = label as usize;
+            if lu < n && ret_target[lu] {
+                out.push(MachOp::Ret);
+                changed = true;
+                i += 1;
+                continue;
+            }
+            if lu < n && trap_target[lu] {
+                out.push(MachOp::Trap);
                 changed = true;
                 i += 1;
                 continue;
@@ -822,6 +859,29 @@ fn peephole_local(
     let mut i = 0;
     while i < ops.len() {
         let op = &ops[i];
+        // Elide pure register writes into dead scratch (`s0`/`s1`) or immediately overwritten
+        // by the next op without being read (never touching `args[0]` setup before calls).
+        if let Some(d) = match op {
+            MachOp::MovRR { dst, .. }
+            | MachOp::MovRI { dst, .. }
+            | MachOp::Lea { dst, .. }
+            | MachOp::LeaSym { dst, .. } => Some(*dst),
+            MachOp::Load { dst, base, .. } if *base == ri.sp => Some(*dst),
+            _ => None,
+        } {
+            let is_dead_scratch = (d == ri.s0 || d == ri.s1)
+                && scratch_dead_after(ops, i + 1, d, ri, &label_pos);
+            let overwritten_next = if i + 1 < ops.len() && d != ri.args[0] {
+                let mut all = false;
+                !op_reads_reg(&ops[i + 1], d) && op_writes(&ops[i + 1], &mut all) == Some(d)
+            } else {
+                false
+            };
+            if is_dead_scratch || overwritten_next {
+                i += 1;
+                continue;
+            }
+        }
         match op {
             // Pattern: register tag guard
             // `MovRR t, r; And t, M; [CmpRI t, V;] Jcc Ne, fail`
@@ -2696,5 +2756,35 @@ mod tests {
         let out = run(&ops, &mut tables, &mut nl, &ri, Target::LinuxX86_64);
         assert_eq!(out.iter().filter(|op| matches!(op, MachOp::Load { base, off: 8, .. } if *base == ri.sp)).count(), 0);
         assert_eq!(out.iter().filter(|op| matches!(op, MachOp::Store { base, off: 8, .. } if *base == ri.sp)).count(), 1);
+    }
+
+    #[test]
+    fn replaces_jmp_to_ret_or_trap_and_elides_dead_defs() {
+        let ri = reg_info(Target::LinuxX86_64);
+        let r0 = ri.args[0];
+        let r1 = ri.args[1];
+        let ops = vec![
+            // Dead scratch write + overwritten register write are both elided.
+            MachOp::MovRI { dst: ri.s0, imm: 123 },
+            MachOp::MovRI { dst: r1, imm: 456 },
+            MachOp::MovRI { dst: r1, imm: 789 },
+            MachOp::CmpRI { a: r0, imm: 0 },
+            MachOp::Jcc { cond: Cond::Eq, label: 1 },
+            MachOp::MovRR { dst: ri.rets[0], src: r1 },
+            MachOp::Jmp { label: 2 },
+            MachOp::Label(1),
+            MachOp::Jmp { label: 3 },
+            MachOp::Label(2),
+            MachOp::Ret,
+            MachOp::Label(3),
+            MachOp::Trap,
+        ];
+        let mut tables = Vec::new();
+        let mut nl = 4;
+        let out = run(&ops, &mut tables, &mut nl, &ri, Target::LinuxX86_64);
+        assert!(!out.iter().any(|op| matches!(op, MachOp::MovRI { imm: 123 | 456, .. })));
+        assert!(!out.iter().any(|op| matches!(op, MachOp::Jmp { .. })));
+        assert!(out.iter().any(|op| matches!(op, MachOp::Ret)));
+        assert!(out.iter().any(|op| matches!(op, MachOp::Trap)));
     }
 }
