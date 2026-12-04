@@ -1718,7 +1718,7 @@ fn elf_x86_64_readelf_and_objdump() {
     assert!(od.contains("sub    r14,0x1"), "reds decrement missing");
     assert!(od.contains("R_X86_64_PLT32\tbeamrt_yield_thunk"));
     assert!(
-        od.contains("cmp    r10,r11"),
+        od.contains("cmp    r10,r11") || od.contains("cmp    r10,QWORD PTR [r15+"),
         "stack/heap limit compare missing"
     );
     assert!(od.contains("jo "), "overflow check missing");

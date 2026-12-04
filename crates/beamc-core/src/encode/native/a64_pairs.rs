@@ -255,19 +255,25 @@ pub(in crate::encode) fn emit_pair(
                 return 2;
             }
         }
-        // Pair stores in out-of-line cold blocks and on fresh young-heap allocations (`x26`),
-        // which are write-once immutable cells and never suffer stack store-forwarding stalls.
-        [MachOp::Store { src: first, base, off }, MachOp::Store { src: second, base: other, off: next }, ..]
-            if (in_cold || *base == A64_REGS.heap) && base == other && *base <= SP =>
+        // Pair 64-bit stores in cold blocks, on fresh young-heap allocations (`x26`), on
+        // pre-call `ctx` (`x28`) argument writes, and on `sp` slots not immediately reloaded.
+        [MachOp::Store { src: first, base, off }, MachOp::Store { src: second, base: other, off: next }, rest @ ..]
+            if base == other && *base <= SP =>
         {
-            if *first < SP && *second < SP {
+            if *first < SP
+                && *second < SP
+                && (in_cold
+                    || *base == A64_REGS.heap
+                    || *base == A64_REGS.ctx
+                    || (*base == SP && sp_pair_safe(rest, *off, *next)))
+            {
                 let Some((lo, hi, offset)) = ordered_pair(*first, *off, *second, *next) else {
                     return 0;
                 };
                 e.w(stp_off(lo, hi, *base, offset));
                 return 2;
             }
-            if is_fp(*first) && is_fp(*second) {
+            if (in_cold || *base == A64_REGS.heap) && is_fp(*first) && is_fp(*second) {
                 let Some((lo, hi, offset)) = ordered_pair(*first, *off, *second, *next) else {
                     return 0;
                 };
@@ -278,6 +284,31 @@ pub(in crate::encode) fn emit_pair(
         _ => {}
     }
     0
+}
+
+/// Returns `true` when neither `[sp, #off0]` nor `[sp, #off1]` is reloaded before a call/control
+/// boundary or within the next 8 ops, avoiding 128-bit `stp` -> 64-bit `ldr` forwarding stalls.
+fn sp_pair_safe(rest: &[MachOp], off0: i32, off1: i32) -> bool {
+    for op in rest.iter().take(8) {
+        match op {
+            MachOp::CallFunc { .. }
+            | MachOp::CallRt { .. }
+            | MachOp::CallInd { .. }
+            | MachOp::TailJmpFunc { .. }
+            | MachOp::TailJmpInd { .. }
+            | MachOp::Ret
+            | MachOp::Jmp { .. }
+            | MachOp::Jcc { .. }
+            | MachOp::Label(_)
+            | MachOp::FrameExit { .. }
+            | MachOp::Trap => return true,
+            MachOp::Load { base, off, .. } if *base == SP && (*off == off0 || *off == off1) => {
+                return false;
+            }
+            _ => {}
+        }
+    }
+    true
 }
 
 fn is_fp(reg: u8) -> bool {
@@ -400,28 +431,35 @@ mod tests {
     }
 
     #[test]
-    fn store_pair_only_fires_in_cold_blocks_and_respects_order_and_range() {
+    fn store_pair_respects_base_reload_safety_order_and_range() {
         let mut emitter = A64Emitter::new();
         let mut st = empty_state();
         let mut tbz = Vec::new();
         let ctx = A64_REGS.ctx;
+        // Hot ctx stores (pre-call x_regs writes) pair directly into STP.
         let pair = [
             MachOp::Store { src: 2, base: ctx, off: 64 },
             MachOp::Store { src: 3, base: ctx, off: 72 },
         ];
-        assert_eq!(emit_pair(&mut emitter, &mut st, &mut tbz, &pair, false), 0);
-        assert_eq!(emit_pair(&mut emitter, &mut st, &mut tbz, &pair, true), 2);
+        assert_eq!(emit_pair(&mut emitter, &mut st, &mut tbz, &pair, false), 2);
         assert_eq!(emitter.read(0), stp_off(2, 3, ctx, 64));
 
-        // Duplicate source register and descending offsets are valid for cold STP.
+        // Hot SP stores with immediate reload must NOT pair; pre-call SP stores DO pair.
+        let sp_reloaded = [
+            MachOp::Store { src: 5, base: SP, off: 16 },
+            MachOp::Store { src: 6, base: SP, off: 8 },
+            MachOp::Load { dst: 7, base: SP, off: 8 },
+        ];
+        assert_eq!(emit_pair(&mut emitter, &mut st, &mut tbz, &sp_reloaded, false), 0);
         let dup_desc = [
             MachOp::Store { src: 5, base: SP, off: 16 },
             MachOp::Store { src: 5, base: SP, off: 8 },
+            MachOp::CallFunc { func: 0, safepoint: 0 },
         ];
-        assert_eq!(emit_pair(&mut emitter, &mut st, &mut tbz, &dup_desc, true), 2);
+        assert_eq!(emit_pair(&mut emitter, &mut st, &mut tbz, &dup_desc, false), 2);
         assert_eq!(emitter.read(4), stp_off(5, 5, SP, 8));
 
-        // FP stores pair in cold blocks only.
+        // Hot non-heap FP stores stay unpaired; cold FP stores pair.
         let fp_pair_ops = [
             MachOp::Store { src: FPR_BASE + 1, base: SP, off: 24 },
             MachOp::Store { src: FPR_BASE + 2, base: SP, off: 32 },
