@@ -1462,6 +1462,10 @@ fn peephole_local(
                     }
                 }
             }
+            MachOp::Lea { dst, base, off: 0 } if dst == base => {
+                i += 1;
+                continue;
+            }
             MachOp::CmpRI { a, imm: 0 } if target == Target::LinuxX86_64 => {
                 // `lea`, `load`, `store`, and `mov r, r` do not modify x86-64 flags;
                 // look past any intervening flag-preserving ops that do not clobber `a`.

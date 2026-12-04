@@ -23,6 +23,14 @@ const APPLY_FUN: &str = "$beamc.x86.setup.apply_fun.v1";
 const APPLY_MFA: &str = "$beamc.x86.setup.apply_mfa.v1";
 const BIF_ADD: &str = "$beamc.x86.setup.bif_add.v1";
 const BIF_SUB: &str = "$beamc.x86.setup.bif_sub.v1";
+const BIF_MUL: &str = "$beamc.x86.setup.bif_mul.v1";
+const SEND: &str = "$beamc.x86.setup.send.v1";
+const RECV_WAIT: &str = "$beamc.x86.setup.recv_wait.v1";
+const BS_MATCH: &str = "$beamc.x86.setup.bs_match.v1";
+const GC_ALLOC: &str = "$beamc.x86.setup.gc_alloc.v1";
+const GC_ALLOC_DYN: &str = "$beamc.x86.setup.gc_alloc_dyn.v1";
+const YIELD: &str = "$beamc.x86.setup.yield.v1";
+const FRAME_EXIT_RET: &str = "$beamc.x86.setup.frame_exit_ret.v1";
 
 const MAX_PACKED_MFA: u64 = 0xFFFF_FFFF_FFFF;
 
@@ -30,6 +38,7 @@ const MAX_PACKED_MFA: u64 = 0xFFFF_FFFF_FFFF;
 enum Setup {
     GrowStack(u32),
     Propagate(u32),
+    FrameExitRet(u32),
     Prim(u32),
     BifCmp(u32),
     BifCmpWithCtx(u32),
@@ -39,6 +48,13 @@ enum Setup {
     ApplyMfa(u32),
     BifAdd(u32),
     BifSub(u32),
+    BifMul(u32),
+    Send(u32),
+    RecvWait(u32),
+    BsMatch(u32),
+    GcAlloc(u32),
+    GcAllocDyn,
+    Yield,
 }
 
 impl Setup {
@@ -46,6 +62,7 @@ impl Setup {
         match self {
             Self::GrowStack(frame) => (GROW_STACK, i64::from(frame)),
             Self::Propagate(frame) => (PROPAGATE, i64::from(frame)),
+            Self::FrameExitRet(frame) => (FRAME_EXIT_RET, i64::from(frame)),
             Self::Prim(nargs) => (PRIM, i64::from(nargs)),
             Self::BifCmp(exact) => (BIF_CMP, i64::from(exact)),
             Self::BifCmpWithCtx(exact) => (BIF_CMP_CTX, i64::from(exact)),
@@ -55,12 +72,23 @@ impl Setup {
             Self::ApplyMfa(arity) => (APPLY_MFA, i64::from(arity)),
             Self::BifAdd(imm) => (BIF_ADD, i64::from(imm)),
             Self::BifSub(imm) => (BIF_SUB, i64::from(imm)),
+            Self::BifMul(imm) => (BIF_MUL, i64::from(imm)),
+            Self::Send(flags) => (SEND, i64::from(flags)),
+            Self::RecvWait(ignore) => (RECV_WAIT, i64::from(ignore)),
+            Self::BsMatch(packed) => (BS_MATCH, i64::from(packed)),
+            Self::GcAlloc(words) => (GC_ALLOC, i64::from(words)),
+            Self::GcAllocDyn => (GC_ALLOC_DYN, 0),
+            Self::Yield => (YIELD, 0),
         }
+    }
+
+    fn is_tail_jump(self) -> bool {
+        matches!(self, Self::Propagate(_) | Self::FrameExitRet(_))
     }
 
     fn record(self, e: &mut X86Emitter, relocs: &mut Vec<Relocation>) {
         let (marker, addend) = self.marker();
-        let pos = if matches!(self, Self::Propagate(_)) {
+        let pos = if self.is_tail_jump() {
             let pos = e.jmp32();
             e.ud2();
             pos
@@ -79,6 +107,12 @@ impl Setup {
         let thunk = match self {
             Self::Propagate(frame) => {
                 e.mov_ri(X86_REGS.rets[0], TERM_THE_NON_VALUE);
+                e.alu_ri(AluOp::Add, X86_REGS.sp, frame as i32);
+                e.ret();
+                e.ud2();
+                return Ok(());
+            }
+            Self::FrameExitRet(frame) => {
                 e.alu_ri(AluOp::Add, X86_REGS.sp, frame as i32);
                 e.ret();
                 e.ud2();
@@ -127,6 +161,37 @@ impl Setup {
                 e.mov_ri(X86_REGS.args[2], u64::from(imm));
                 NativeThunk::BifSub
             }
+            Self::BifMul(imm) => {
+                e.mov_ri(X86_REGS.args[2], u64::from(imm));
+                NativeThunk::BifMul
+            }
+            Self::Send(flags) => {
+                e.mov_ri(X86_REGS.args[3], u64::from(flags));
+                NativeThunk::Send
+            }
+            Self::RecvWait(ignore) => {
+                e.mov_ri(X86_REGS.args[2], u64::from(ignore));
+                NativeThunk::RecvWait
+            }
+            Self::BsMatch(packed) => {
+                e.mov_ri(X86_REGS.args[2], u64::from(packed >> 24));
+                e.mov_ri(X86_REGS.args[3], u64::from((packed >> 8) & 0xFFFF));
+                e.mov_ri(X86_REGS.args[4], u64::from(packed & 0xFF));
+                NativeThunk::BsMatch
+            }
+            Self::GcAlloc(words) => {
+                e.mov_rr(X86_REGS.args[0], X86_REGS.ctx);
+                e.mov_ri(X86_REGS.args[1], u64::from(words));
+                NativeThunk::GcAlloc
+            }
+            Self::GcAllocDyn => {
+                e.mov_rr(X86_REGS.args[0], X86_REGS.ctx);
+                NativeThunk::GcAlloc
+            }
+            Self::Yield => {
+                e.mov_rr(X86_REGS.args[0], X86_REGS.ctx);
+                NativeThunk::Yield
+            }
         };
         let symbol = NativeThunk::func_symbol(thunk.func_id())
             .ok_or_else(|| enc_err("missing x86-64 cold setup thunk symbol"))?;
@@ -153,6 +218,9 @@ pub(in crate::encode) fn emit(
             MachOp::Ret, MachOp::Trap] if in_cold && *dst == X86_REGS.rets[0] =>
         {
             (Setup::Propagate(*frame), 4, None)
+        }
+        [MachOp::FrameExit { frame }, MachOp::Ret, MachOp::Trap, ..] if *frame >= 128 => {
+            (Setup::FrameExitRet(*frame), 3, None)
         }
         [MachOp::MovRR { dst, src }, MachOp::PrimDesc { dst: desc, local },
             MachOp::MovRI { dst: nargs, imm }, MachOp::CallRt { sym: RtSym::Prim, safepoint }, ..]
@@ -191,6 +259,16 @@ pub(in crate::encode) fn emit(
             let packed = ((*arity as u32) << 16) | (*num_free as u32);
             (Setup::MakeFun(packed), 3, Some(*safepoint))
         }
+        [MachOp::MovRI { dst: d2, imm: arity }, MachOp::MovRR { dst: d3, src: s3 },
+            MachOp::CallRt { sym: RtSym::MakeFun, safepoint }, ..]
+            if *d2 == X86_REGS.args[2]
+                && *d3 == X86_REGS.args[3]
+                && *s3 == *d2
+                && *arity <= 0xFFFF =>
+        {
+            let a = *arity as u32;
+            (Setup::MakeFun((a << 16) | a), 3, Some(*safepoint))
+        }
         [MachOp::MovRI { dst, imm }, MachOp::CallRt { sym: RtSym::ApplyFun, safepoint }, ..]
             if *dst == X86_REGS.args[2] && *imm <= 0xFFFF =>
         {
@@ -211,6 +289,52 @@ pub(in crate::encode) fn emit(
         {
             (Setup::BifSub(*imm as u32), 2, Some(*safepoint))
         }
+        [MachOp::MovRI { dst, imm }, MachOp::CallRt { sym: RtSym::BifMul, safepoint }, ..]
+            if *dst == X86_REGS.args[2] && *imm <= 0xFFF && (*imm & 0xF) == 0xF =>
+        {
+            (Setup::BifMul(*imm as u32), 2, Some(*safepoint))
+        }
+        [MachOp::MovRI { dst, imm }, MachOp::CallRt { sym: RtSym::Send, safepoint }, ..]
+            if *dst == X86_REGS.args[3] && *imm <= 1 =>
+        {
+            (Setup::Send(*imm as u32), 2, Some(*safepoint))
+        }
+        [MachOp::MovRI { dst, imm }, MachOp::CallRt { sym: RtSym::RecvWait, safepoint }, ..]
+            if *dst == X86_REGS.args[2] && *imm <= 1 =>
+        {
+            (Setup::RecvWait(*imm as u32), 2, Some(*safepoint))
+        }
+        [MachOp::MovRI { dst: d2, imm: code }, MachOp::MovRI { dst: d3, imm: bits },
+            MachOp::MovRI { dst: d4, imm: flags }, MachOp::CallRt { sym: RtSym::BsMatch, safepoint }, ..]
+            if *d2 == X86_REGS.args[2]
+                && *d3 == X86_REGS.args[3]
+                && *d4 == X86_REGS.args[4]
+                && *code <= 0xFF
+                && *bits <= 0xFFFF
+                && *flags <= 0xFF =>
+        {
+            let packed = ((*code as u32) << 24) | ((*bits as u32) << 8) | (*flags as u32);
+            (Setup::BsMatch(packed), 4, Some(*safepoint))
+        }
+        [MachOp::MovRR { dst: ctx_dst, src: ctx_src }, MachOp::MovRI { dst: words, imm },
+            MachOp::CallRt { sym: RtSym::GcAlloc, safepoint }, ..]
+            if *ctx_dst == X86_REGS.args[0] && *ctx_src == X86_REGS.ctx && *words == X86_REGS.args[1] =>
+        {
+            let Ok(words) = u32::try_from(*imm) else { return 0 };
+            (Setup::GcAlloc(words), 3, Some(*safepoint))
+        }
+        [MachOp::MovRR { dst: ctx_dst, src: ctx_src },
+            MachOp::CallRt { sym: RtSym::GcAlloc, safepoint }, ..]
+            if *ctx_dst == X86_REGS.args[0] && *ctx_src == X86_REGS.ctx =>
+        {
+            (Setup::GcAllocDyn, 2, Some(*safepoint))
+        }
+        [MachOp::MovRR { dst: ctx_dst, src: ctx_src },
+            MachOp::CallRt { sym: RtSym::Yield, safepoint }, ..]
+            if *ctx_dst == X86_REGS.args[0] && *ctx_src == X86_REGS.ctx =>
+        {
+            (Setup::Yield, 2, Some(*safepoint))
+        }
         _ => return 0,
     };
     setup.record(e, relocs);
@@ -227,6 +351,7 @@ pub(in crate::encode) fn resolve(e: &mut X86Emitter, relocs: &mut Vec<Relocation
         let setup = match r.symbol.as_str() {
             GROW_STACK => Setup::GrowStack(r.addend as u32),
             PROPAGATE => Setup::Propagate(r.addend as u32),
+            FRAME_EXIT_RET => Setup::FrameExitRet(r.addend as u32),
             PRIM => Setup::Prim(r.addend as u32),
             BIF_CMP => Setup::BifCmp(r.addend as u32),
             BIF_CMP_CTX => Setup::BifCmpWithCtx(r.addend as u32),
@@ -236,6 +361,13 @@ pub(in crate::encode) fn resolve(e: &mut X86Emitter, relocs: &mut Vec<Relocation
             APPLY_MFA => Setup::ApplyMfa(r.addend as u32),
             BIF_ADD => Setup::BifAdd(r.addend as u32),
             BIF_SUB => Setup::BifSub(r.addend as u32),
+            BIF_MUL => Setup::BifMul(r.addend as u32),
+            SEND => Setup::Send(r.addend as u32),
+            RECV_WAIT => Setup::RecvWait(r.addend as u32),
+            BS_MATCH => Setup::BsMatch(r.addend as u32),
+            GC_ALLOC => Setup::GcAlloc(r.addend as u32),
+            GC_ALLOC_DYN => Setup::GcAllocDyn,
+            YIELD => Setup::Yield,
             _ => return true,
         };
         invalid |= r.kind != RelocKind::X86PcRel32;
@@ -244,9 +376,14 @@ pub(in crate::encode) fn resolve(e: &mut X86Emitter, relocs: &mut Vec<Relocation
         } else {
             invalid |= u32::try_from(r.addend).is_err();
         }
-        invalid |= matches!(setup, Setup::BifCmp(exact) | Setup::BifCmpWithCtx(exact) if exact > 1);
+        invalid |= matches!(
+            setup,
+            Setup::BifCmp(v) | Setup::BifCmpWithCtx(v) | Setup::Send(v) | Setup::RecvWait(v)
+                if v > 1
+        );
+        invalid |= matches!(setup, Setup::GcAllocDyn | Setup::Yield) && r.addend != 0;
         invalid |= matches!(setup, Setup::ApplyFun(a) | Setup::ApplyMfa(a) if a > 0xFFFF);
-        invalid |= matches!(setup, Setup::BifAdd(imm) | Setup::BifSub(imm) if imm > 0xFFF);
+        invalid |= matches!(setup, Setup::BifAdd(imm) | Setup::BifSub(imm) | Setup::BifMul(imm) if imm > 0xFFF);
         entries.push((setup, r.offset as usize));
         false
     });
@@ -258,7 +395,7 @@ pub(in crate::encode) fn resolve(e: &mut X86Emitter, relocs: &mut Vec<Relocation
     let mut previous = None;
     let mut target = 0;
     for (setup, pos) in entries {
-        let opcode = if matches!(setup, Setup::Propagate(_)) { 0xe9 } else { 0xe8 };
+        let opcode = if setup.is_tail_jump() { 0xe9 } else { 0xe8 };
         if pos == 0 || pos.saturating_add(4) > body_end || e.buf[pos - 1] != opcode {
             return Err(enc_err("invalid x86-64 cold setup branch"));
         }
@@ -402,5 +539,41 @@ mod tests {
         assert_eq!(relocs.len(), 2);
         assert_eq!(relocs[0].symbol, "beamrt_apply_mfa_packed_thunk");
         assert_eq!(relocs[1].symbol, "beamrt_make_fun_thunk");
+    }
+
+    #[test]
+    fn make_fun_equal_arity_bs_match_gc_dyn_and_large_frame_exit_share_stubs() {
+        let mut e = X86Emitter::new();
+        let mut relocs = Vec::new();
+        let mut prims = Vec::new();
+        let mut pcs = [u32::MAX; 3];
+        let make_fun_eq = [
+            MachOp::MovRI { dst: X86_REGS.args[2], imm: 2 },
+            MachOp::MovRR { dst: X86_REGS.args[3], src: X86_REGS.args[2] },
+            MachOp::CallRt { sym: RtSym::MakeFun, safepoint: 0 },
+        ];
+        assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &make_fun_eq, false), 3);
+        let bs = [
+            MachOp::MovRI { dst: X86_REGS.args[2], imm: 0 },
+            MachOp::MovRI { dst: X86_REGS.args[3], imm: 8 },
+            MachOp::MovRI { dst: X86_REGS.args[4], imm: 0 },
+            MachOp::CallRt { sym: RtSym::BsMatch, safepoint: 1 },
+        ];
+        assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &bs, false), 4);
+        let gc_dyn = [
+            MachOp::MovRR { dst: X86_REGS.args[0], src: X86_REGS.ctx },
+            MachOp::CallRt { sym: RtSym::GcAlloc, safepoint: 2 },
+        ];
+        assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &gc_dyn, false), 2);
+        let small_exit = [MachOp::FrameExit { frame: 40 }, MachOp::Ret, MachOp::Trap];
+        assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &small_exit, false), 0);
+        let large_exit = [MachOp::FrameExit { frame: 136 }, MachOp::Ret, MachOp::Trap];
+        assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &large_exit, false), 3);
+        assert_eq!(pcs, [5, 10, 15]);
+        resolve(&mut e, &mut relocs).unwrap();
+        assert_eq!(relocs.len(), 3);
+        assert_eq!(relocs[0].symbol, "beamrt_make_fun_thunk");
+        assert_eq!(relocs[1].symbol, "beamrt_bs_match_thunk");
+        assert_eq!(relocs[2].symbol, "beamrt_gc_alloc_thunk");
     }
 }
