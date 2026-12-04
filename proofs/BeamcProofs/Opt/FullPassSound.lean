@@ -30,3 +30,7 @@ import BeamcProofs.Opt.FullPassSound.All12.InlineAndTcoWitnesses
 import BeamcProofs.Opt.FullPassSound.All12.SroaGvnCbv
 import BeamcProofs.Opt.FullPassSound.All12.DualAbiUnboxCbv
 import BeamcProofs.Opt.FullPassSound.All12.SroaGvnAndDualAbiWitnesses
+import BeamcProofs.Opt.FullPassSound.All12.CheckedFactsBridge
+import BeamcProofs.Opt.FullPassSound.All12.LicmCheckedFactsCbv
+import BeamcProofs.Opt.FullPassSound.All12.LicmOptCbv
+import BeamcProofs.Opt.FullPassSound.All12.LicmAndCheckedFactsWitnesses
