@@ -110,6 +110,7 @@ impl Tail {
 pub(in crate::encode) struct Sites<'a> {
     frame: u32,
     in_cold: bool,
+    cold_start: usize,
     min_nonentry_label: u32,
     pub(in crate::encode) saved: usize,
     relocs: &'a mut Vec<Relocation>,
@@ -117,7 +118,14 @@ pub(in crate::encode) struct Sites<'a> {
 
 impl<'a> Sites<'a> {
     pub(in crate::encode) fn new(frame: u32, relocs: &'a mut Vec<Relocation>) -> Self {
-        Self { frame, in_cold: false, min_nonentry_label: u32::MAX, saved: 0, relocs }
+        Self {
+            frame,
+            in_cold: false,
+            cold_start: usize::MAX,
+            min_nonentry_label: u32::MAX,
+            saved: 0,
+            relocs,
+        }
     }
 
     pub(in crate::encode) fn emit(
@@ -128,12 +136,15 @@ impl<'a> Sites<'a> {
         i: usize,
     ) -> usize {
         if !self.in_cold {
-            match ops[i] {
-                MachOp::GrowStack { .. } => self.in_cold = true,
-                MachOp::Label(label) if label != 0 => {
+            if i == 0 {
+                self.cold_start = find_cold_start(ops);
+            }
+            if matches!(ops[i], MachOp::GrowStack { .. }) || i >= self.cold_start {
+                self.in_cold = true;
+            } else if let MachOp::Label(label) = ops[i] {
+                if label != 0 {
                     self.min_nonentry_label = self.min_nonentry_label.min(label);
                 }
-                _ => {}
             }
         }
         if self.in_cold {
@@ -272,6 +283,114 @@ impl<'a> Sites<'a> {
             addend: -4,
         });
     }
+}
+
+fn is_unconditional_terminator(op: &MachOp) -> bool {
+    matches!(
+        op,
+        MachOp::Ret
+            | MachOp::Jmp { .. }
+            | MachOp::TailJmpFunc { .. }
+            | MachOp::TailJmpInd { .. }
+            | MachOp::Trap
+    )
+}
+
+/// Walks backwards from `idx` to the `MachOp::Label` opening the basic block containing `idx`,
+/// returning `None` if no label precedes it before an unconditional terminator or `FrameEnter`.
+fn block_start_label(ops: &[MachOp], mut idx: usize) -> Option<usize> {
+    loop {
+        if matches!(ops[idx], MachOp::Label(_)) {
+            return Some(idx);
+        }
+        if idx == 0 {
+            return None;
+        }
+        idx -= 1;
+        if is_unconditional_terminator(&ops[idx]) || matches!(ops[idx], MachOp::FrameEnter { .. }) {
+            return None;
+        }
+    }
+}
+
+/// Locates the start of the out-of-line cold section in `ops` without requiring `MachOp::GrowStack`.
+/// Never classifies any hot block as cold.
+fn find_cold_start(ops: &[MachOp]) -> usize {
+    if let Some(g) = ops.iter().position(|op| matches!(op, MachOp::GrowStack { .. })) {
+        return g;
+    }
+    let mut first_cold = ops.len();
+    for (idx, op) in ops.iter().enumerate() {
+        if matches!(
+            op,
+            MachOp::CallRt {
+                sym: RtSym::Yield
+                    | RtSym::GcAlloc
+                    | RtSym::BifAdd
+                    | RtSym::BifSub
+                    | RtSym::BifMul
+                    | RtSym::BifCmp,
+                ..
+            }
+        ) {
+            first_cold = idx;
+            break;
+        }
+    }
+    let mut propagate_label: Option<u32> = None;
+    if ops.len() >= 5 {
+        let p_idx = ops.len() - 5;
+        if let [
+            MachOp::Label(p),
+            MachOp::MovRI { dst, imm },
+            MachOp::FrameExit { .. },
+            MachOp::Ret,
+            MachOp::Trap,
+        ] = &ops[p_idx..]
+        {
+            if *dst == X86_REGS.rets[0] && *imm == crate::abi::TERM_THE_NON_VALUE {
+                propagate_label = Some(*p);
+                first_cold = first_cold.min(p_idx);
+            }
+        }
+    }
+    if first_cold >= ops.len() {
+        return ops.len();
+    }
+    let Some(mut start) = block_start_label(ops, first_cold) else {
+        return ops.len();
+    };
+    if start == 0 || !is_unconditional_terminator(&ops[start - 1]) {
+        return ops.len();
+    }
+    if let Some(p) = propagate_label {
+        while start > 1 && is_unconditional_terminator(&ops[start - 1]) {
+            let Some(prev_start) = block_start_label(ops, start - 1) else {
+                break;
+            };
+            if prev_start == 0 || !is_unconditional_terminator(&ops[prev_start - 1]) {
+                break;
+            }
+            let slice = &ops[prev_start..start];
+            let is_cold_stub = matches!(slice.first(), Some(MachOp::Label(l)) if *l > p)
+                && !slice.iter().any(|op| {
+                    matches!(
+                        op,
+                        MachOp::FrameEnter { .. }
+                            | MachOp::Ret
+                            | MachOp::TailJmpFunc { .. }
+                            | MachOp::TailJmpInd { .. }
+                    )
+                })
+                && slice.iter().any(|op| matches!(op, MachOp::CallRt { .. }));
+            if is_cold_stub {
+                start = prev_start;
+            } else {
+                break;
+            }
+        }
+    }
+    start
 }
 
 fn frame_copy(op: &MachOp, frame: u32) -> Option<(bool, u8, u16)> {
@@ -511,5 +630,75 @@ mod tests {
         assert_eq!(emitter.buf[target + setup.buf.len()], 0xe9);
         assert_eq!(relocs.len(), 1);
         assert_eq!(relocs[0].symbol, NativeThunk::func_symbol(NativeThunk::Raise.func_id()).unwrap());
+    }
+
+    #[test]
+    fn leaf_function_without_grow_stack_enters_cold_region() {
+        let mut emitter = X86Emitter::new();
+        let mut relocs = Vec::new();
+        let mut pcs = [u32::MAX; 1];
+        let mut sites = Sites::new(16, &mut relocs);
+        let ops = [
+            MachOp::FrameEnter { frame: 16 },
+            MachOp::Label(0),
+            MachOp::Store { src: 0, base: X86_REGS.sp, off: 0 },
+            MachOp::Store { src: 1, base: X86_REGS.sp, off: 8 },
+            MachOp::FrameExit { frame: 16 },
+            MachOp::Ret,
+            // Out-of-line cold stub (no GrowStack in this leaf function):
+            MachOp::Label(5),
+            MachOp::Store { src: 0, base: X86_REGS.sp, off: 8 },
+            MachOp::Store { src: FPR_BASE, base: X86_REGS.sp, off: 0 },
+            CTX_ARG,
+            MachOp::CallRt { sym: RtSym::Yield, safepoint: 0 },
+            MachOp::Jmp { label: 0 },
+        ];
+        assert_eq!(find_cold_start(&ops), 6);
+        // Hot stores at index 2 must NOT be outlined.
+        assert_eq!(sites.emit(&mut emitter, &mut pcs, &ops, 0), 0);
+        assert_eq!(sites.emit(&mut emitter, &mut pcs, &ops, 2), 0);
+        assert!(!sites.in_cold);
+        // Cold label at index 6 flips in_cold; cold saves + Yield at index 7 are fused.
+        assert_eq!(sites.emit(&mut emitter, &mut pcs, &ops, 6), 0);
+        assert!(sites.in_cold);
+        assert_eq!(sites.emit(&mut emitter, &mut pcs, &ops, 7), 4);
+        assert_eq!(pcs[0], 5);
+    }
+
+    #[test]
+    fn hot_bif_div_does_not_trigger_cold_region() {
+        let mut emitter = X86Emitter::new();
+        let mut relocs = Vec::new();
+        let mut pcs = [u32::MAX; 2];
+        let mut sites = Sites::new(16, &mut relocs);
+        let ops = [
+            MachOp::FrameEnter { frame: 16 },
+            MachOp::Label(0),
+            MachOp::Jmp { label: 1 },
+            // Hot block containing generic Term `div` (RtSym::BifDiv) after an unconditional Jmp:
+            MachOp::Label(1),
+            MachOp::Store { src: 0, base: X86_REGS.sp, off: 8 },
+            MachOp::Store { src: FPR_BASE, base: X86_REGS.sp, off: 0 },
+            CTX_ARG,
+            MachOp::CallRt { sym: RtSym::BifDiv, safepoint: 0 },
+            MachOp::FrameExit { frame: 16 },
+            MachOp::Ret,
+            // Real out-of-line cold Yield stub:
+            MachOp::Label(5),
+            MachOp::Store { src: 0, base: X86_REGS.sp, off: 8 },
+            MachOp::Store { src: FPR_BASE, base: X86_REGS.sp, off: 0 },
+            CTX_ARG,
+            MachOp::CallRt { sym: RtSym::Yield, safepoint: 1 },
+            MachOp::Jmp { label: 0 },
+        ];
+        // Must NOT enter cold at Label(1) (idx 3); must enter at Label(5) (idx 10).
+        assert_eq!(find_cold_start(&ops), 10);
+        assert_eq!(sites.emit(&mut emitter, &mut pcs, &ops, 0), 0);
+        assert_eq!(sites.emit(&mut emitter, &mut pcs, &ops, 3), 0);
+        assert_eq!(sites.emit(&mut emitter, &mut pcs, &ops, 4), 0);
+        assert!(!sites.in_cold);
+        assert_eq!(sites.emit(&mut emitter, &mut pcs, &ops, 10), 0);
+        assert!(sites.in_cold);
+        assert_eq!(sites.emit(&mut emitter, &mut pcs, &ops, 11), 4);
     }
 }

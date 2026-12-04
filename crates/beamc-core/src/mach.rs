@@ -8300,28 +8300,6 @@ fn has_nontail_beam_call(ops: &[MachOp]) -> bool {
     false
 }
 
-/// On x86-64, `encode/native/cold_copies.rs` uses `MachOp::GrowStack` to enter cold mode
-/// for outlining frame save/restore runs and multi-stub runtime call setups. Omitting
-/// `GrowStack` is a net win when `cold[3..]` is small and has no frame save/restore ops.
-fn x64_small_cold_ok(cold: &[MachOp]) -> bool {
-    if cold.len() > 14 {
-        return false;
-    }
-    let mut i = 3;
-    while i < cold.len() {
-        match cold[i] {
-            MachOp::Store { .. } | MachOp::Load { .. } => return false,
-            MachOp::CallRt {
-                sym: RtSym::BifAdd | RtSym::BifSub | RtSym::BifMul | RtSym::BifDiv | RtSym::BifRem,
-                ..
-            } => return false,
-            _ => {}
-        }
-        i += 1;
-    }
-    true
-}
-
 /// Select and validate function `fi` (one step of `select_and_validate`; reads `prog` only,
 /// so the driver can run it per function on all cores).
 pub fn select_function(
@@ -8533,8 +8511,7 @@ pub fn select_function(
     }
     let omit_grow = frame <= crate::abi_names::native_thunk::LEAF_MAX_FRAME_NO_GROW
         && !has_nontail_beam_call(&s.ops)
-        && !has_nontail_beam_call(&s.cold)
-        && (target != Target::LinuxX86_64 || x64_small_cold_ok(&s.cold));
+        && !has_nontail_beam_call(&s.cold);
     let mut all = if omit_grow {
         let mut v = Vec::with_capacity(s.ops.len() + s.cold.len() - 8);
         let mut k = 0;
