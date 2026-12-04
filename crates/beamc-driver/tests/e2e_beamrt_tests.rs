@@ -890,6 +890,10 @@ fn e2e_bif_families_link_only_when_the_program_can_reach_them() {
     assert_eq!(out, ["{match,[[{1,1}],[{4,1}]]}"]);
     let (_, out) = cli_exe(&dir, "e2e_family_re_apply");
     assert_eq!(out, ["{match,[{1,1}]}"]);
+    let atom_source = std::fs::read(e2e_fixture("e2e_family_re_list_to_atom.beam")).unwrap();
+    let module = beamc_driver::decode_beam(&atom_source).unwrap();
+    assert!(!module.atoms.iter().any(|name| name == "re"));
+    assert!(module.atoms.iter().any(|name| name == "list_to_atom"));
     let (_, out) = cli_exe(&dir, "e2e_family_re_list_to_atom");
     assert_eq!(out, ["{match,[{2,1}]}"]);
     let (_, out) = cli_exe(&dir, "e2e_family_re_binary_to_term");
@@ -908,27 +912,77 @@ fn e2e_bif_families_link_only_when_the_program_can_reach_them() {
     // A program that can never name `re` leaves the regex engines out of the executable.
     let (without_re, out) = cli_exe(&dir, "e2e_family_none");
     assert_eq!(out, ["hello"]);
-    // The all-bif-families feature is an explicit embedder opt-in. The driver
-    // and the test executable normally use the same Cargo-built runtime.
-    let all_linked = beamrt::bif::registered().iter().any(|bif| bif.module == "re");
-    if !all_linked {
-        assert!(
-            with_re > without_re + 1_000_000,
-            "re family not dropped: {with_re} vs {without_re} bytes"
-        );
-    }
+    assert!(
+        !beamrt::bif::registered()
+            .iter()
+            .any(|bif| bif.module == "re"),
+        "default E2E runtime must not unify in the all-bif-families feature"
+    );
+    assert!(
+        with_re > without_re + 1_000_000,
+        "re family not dropped: {with_re} vs {without_re} bytes"
+    );
     let (with_ets, out) = cli_exe(&dir, "e2e_family_ets_static");
     assert_eq!(out, ["ets_ok"]);
     let (with_file, out) = cli_exe(&dir, "e2e_family_file_apply");
     assert_eq!(out, ["file_ok"]);
     let (_, out) = cli_exe(&dir, "e2e_family_ets_file_attr");
     assert_eq!(out, ["attr_ok"]);
-    if !all_linked {
-        for (family, with) in [("ets", with_ets), ("prim_file", with_file)] {
-            assert!(
-                with > without_re + 64_000,
-                "{family} family not dropped: {with} vs {without_re} bytes"
-            );
+    let literal = std::fs::read(e2e_fixture("e2e_family_ets_literal.beam")).unwrap();
+    let module = beamc_driver::decode_beam(&literal).unwrap();
+    assert!(!module.atoms.iter().any(|name| name == "ets"));
+    assert!(module.literals.iter().any(|lit| {
+        let value = beamc_core::beam::etf::decode_etf(lit).unwrap();
+        value
+            .nodes
+            .iter()
+            .any(|node| matches!(node, beamc_core::beam::etf::EtfNode::Atom(a) if a == "ets"))
+    }));
+    let (_, out) = cli_exe(&dir, "e2e_family_ets_literal");
+    assert_eq!(out, ["literal_ok"]);
+    let existing = std::fs::read(e2e_fixture("e2e_family_nif_existing_atom.beam")).unwrap();
+    let module = beamc_driver::decode_beam(&existing).unwrap();
+    assert!(!module.atoms.iter().any(|name| name == "load_nif"));
+    let (_, out) = cli_exe(&dir, "e2e_family_nif_existing_atom");
+    assert_eq!(out, ["load_failed"]);
+    for (family, with) in [("ets", with_ets), ("prim_file", with_file)] {
+        assert!(
+            with > without_re + 64_000,
+            "{family} family not dropped: {with} vs {without_re} bytes"
+        );
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let mut expected: Vec<_> = beamrt::nif::ENIF_EXPORTS
+            .0
+            .iter()
+            .map(|(name, _)| *name)
+            .collect();
+        expected.sort_unstable();
+        assert_eq!(expected.len(), 180);
+        for (fixture, names) in [
+            ("e2e_family_none", &[][..]),
+            ("e2e_family_ets_literal", &[][..]),
+            ("e2e_family_re_nif", expected.as_slice()),
+            ("e2e_family_re_list_to_atom", expected.as_slice()),
+            ("e2e_family_re_binary_to_term", expected.as_slice()),
+            ("e2e_family_nif_existing_atom", expected.as_slice()),
+            ("e2e_family_file_apply", expected.as_slice()),
+        ] {
+            let output = Command::new("nm")
+                .args(["-D", "--defined-only"])
+                .arg(dir.join(fixture))
+                .output()
+                .expect("inspect standalone dynamic symbols");
+            assert!(output.status.success(), "{fixture}: {output:?}");
+            let text = String::from_utf8(output.stdout).unwrap();
+            let mut actual: Vec<_> = text
+                .lines()
+                .filter_map(|line| line.split_whitespace().last())
+                .filter(|name| name.starts_with("enif_"))
+                .collect();
+            actual.sort_unstable();
+            assert_eq!(actual, names, "{fixture} dynamic NIF API");
         }
     }
     // A program big enough for compacted startup metadata (the descriptor's version is
@@ -977,12 +1031,20 @@ fn e2e_bif_families_link_only_when_the_program_can_reach_them() {
     );
     assert_eq!(
         beamc_driver::bif_families(&atoms(&["m", "prim_file", "internal_normalize_utf8"])),
-        ["beamrt_bif_family_prim_file"]
+        ["beamrt_bif_family_prim_file", "beamrt_bif_family_load_nif"]
     );
+    use beamc_core::abi_names::bif_family::{FAMILIES, LOAD_NIF_FAMILY_SYMBOL};
     let symbols: Vec<_> = beamc_core::abi_names::bif_family::FAMILIES
         .iter()
-        .map(|&(_, symbol)| symbol)
+        .map(|family| family.symbol)
+        .chain([LOAD_NIF_FAMILY_SYMBOL])
         .collect();
+    for family in FAMILIES.iter().filter(|family| family.preloaded_nif) {
+        assert_eq!(
+            beamc_driver::bif_families(&atoms(&["m", family.module])),
+            [family.symbol, LOAD_NIF_FAMILY_SYMBOL]
+        );
+    }
     for source in beamc_core::abi_names::bif_family::ATOM_SOURCES {
         assert_eq!(
             beamc_driver::bif_families(&atoms(&["m", source])),
@@ -990,8 +1052,14 @@ fn e2e_bif_families_link_only_when_the_program_can_reach_them() {
             "{source}"
         );
     }
-    assert!(beamc_core::abi_names::bif_family::ATOM_SOURCES.contains(&"load_nif"));
-    assert!(beamc_core::abi_names::bif_family::ATOM_SOURCES.contains(&"dist_ext_to_term"));
+    for source in [
+        "load_nif",
+        "dist_ext_to_term",
+        "list_to_existing_atom",
+        "binary_to_existing_atom",
+    ] {
+        assert!(beamc_core::abi_names::bif_family::ATOM_SOURCES.contains(&source));
+    }
 }
 
 #[test]

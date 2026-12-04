@@ -433,10 +433,14 @@ fn make_command<T>(
         OperatingSystem::OpenBsd => {
             cmd.args(openbsd_tail);
         }
-        OperatingSystem::MacOs if direct => {
-            cmd.arg("-lSystem");
+        OperatingSystem::MacOs => {
+            if direct {
+                cmd.arg("-lSystem");
+            }
+            if !opts.runtime_libs.is_empty() {
+                cmd.args(["-framework", "CoreFoundation"]);
+            }
         }
-        OperatingSystem::MacOs => {}
     }
     for arg in &opts.extra_args {
         if let (true, Some(linker_args)) = (direct, arg.strip_prefix("-Wl,")) {
@@ -548,18 +552,15 @@ pub fn link_with_config<T: Into<BuildTarget> + Copy>(
 /// Export the dynamic NIF API from standalone executables.
 pub fn nif_export_args(target: impl Into<BuildTarget>) -> Vec<String> {
     match target.into().os() {
-        OperatingSystem::MacOs => vec![
-            "-Wl,-exported_symbol,_enif_*".into(),
-            "-framework".into(),
-            "CoreFoundation".into(),
-        ],
+        OperatingSystem::MacOs => vec!["-Wl,-exported_symbol,_enif_*".into()],
         OperatingSystem::Linux | OperatingSystem::OpenBsd => {
             vec!["-Wl,--export-dynamic-symbol=enif_*".into()]
         }
     }
 }
 
-/// Link a standalone executable with startup glue and the dynamic NIF API.
+/// Link a standalone executable with startup glue. An opaque object may need the
+/// dynamic NIF API, so this entry point always exports it.
 pub fn link_executable(
     target: impl Into<BuildTarget>,
     object: PathBuf,

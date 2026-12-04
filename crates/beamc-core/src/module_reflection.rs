@@ -127,8 +127,8 @@ fn record_atoms(etf: &[u8], out: &mut Vec<String>) {
             }
         }
         Err(_) => {
-            for &(module, _) in crate::abi_names::bif_family::FAMILIES {
-                out.push(String::from(module));
+            for family in crate::abi_names::bif_family::FAMILIES {
+                out.push(String::from(family.module));
             }
         }
     }

@@ -64,7 +64,7 @@ pub struct ProgramDesc {
 
 /// Links the BIF families the descriptor lists and returns it with
 /// [`PROGRAM_DESC_FLAG_BIF_FAMILIES`] cleared. A descriptor without the flag comes from a
-/// `beamc` older than this runtime: it is rejected rather than run without the families
+/// `beamc` older than this runtime: it is rejected rather than run without the NIF and BIF families
 /// its program may call (linking every family here instead would make every executable
 /// keep them all, this function being on every executable's startup path).
 ///
@@ -77,8 +77,8 @@ pub unsafe fn link_bif_families(d: &ProgramDesc) -> Result<ProgramDesc, Register
     let mut desc = *d;
     if d.magic & PROGRAM_DESC_FLAG_BIF_FAMILIES == 0 {
         return Err(RegisterError(
-            "beamc_program_desc lists no BIF families: the object was compiled by a beamc \
-             older than this runtime"
+            "beamc_program_desc has an incompatible runtime family table version: \
+             recompile with the beamc for this runtime"
                 .into(),
         ));
     }
