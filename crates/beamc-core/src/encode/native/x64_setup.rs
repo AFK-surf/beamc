@@ -17,6 +17,14 @@ const PROPAGATE: &str = "$beamc.x86.setup.propagate.v1";
 const PRIM: &str = "$beamc.x86.setup.prim.v1";
 const BIF_CMP: &str = "$beamc.x86.setup.bif_cmp.v1";
 const BIF_CMP_CTX: &str = "$beamc.x86.setup.bif_cmp_ctx.v1";
+const APPLY_MFA_PACKED: &str = "$beamc.x86.setup.apply_mfa_packed.v1";
+const MAKE_FUN: &str = "$beamc.x86.setup.make_fun.v1";
+const APPLY_FUN: &str = "$beamc.x86.setup.apply_fun.v1";
+const APPLY_MFA: &str = "$beamc.x86.setup.apply_mfa.v1";
+const BIF_ADD: &str = "$beamc.x86.setup.bif_add.v1";
+const BIF_SUB: &str = "$beamc.x86.setup.bif_sub.v1";
+
+const MAX_PACKED_MFA: u64 = 0xFFFF_FFFF_FFFF;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Setup {
@@ -25,21 +33,33 @@ enum Setup {
     Prim(u32),
     BifCmp(u32),
     BifCmpWithCtx(u32),
+    ApplyMfaPacked(u64),
+    MakeFun(u32),
+    ApplyFun(u32),
+    ApplyMfa(u32),
+    BifAdd(u32),
+    BifSub(u32),
 }
 
 impl Setup {
-    fn marker(self) -> (&'static str, u32) {
+    fn marker(self) -> (&'static str, i64) {
         match self {
-            Self::GrowStack(frame) => (GROW_STACK, frame),
-            Self::Propagate(frame) => (PROPAGATE, frame),
-            Self::Prim(nargs) => (PRIM, nargs),
-            Self::BifCmp(exact) => (BIF_CMP, exact),
-            Self::BifCmpWithCtx(exact) => (BIF_CMP_CTX, exact),
+            Self::GrowStack(frame) => (GROW_STACK, i64::from(frame)),
+            Self::Propagate(frame) => (PROPAGATE, i64::from(frame)),
+            Self::Prim(nargs) => (PRIM, i64::from(nargs)),
+            Self::BifCmp(exact) => (BIF_CMP, i64::from(exact)),
+            Self::BifCmpWithCtx(exact) => (BIF_CMP_CTX, i64::from(exact)),
+            Self::ApplyMfaPacked(packed) => (APPLY_MFA_PACKED, packed as i64),
+            Self::MakeFun(packed) => (MAKE_FUN, i64::from(packed)),
+            Self::ApplyFun(arity) => (APPLY_FUN, i64::from(arity)),
+            Self::ApplyMfa(arity) => (APPLY_MFA, i64::from(arity)),
+            Self::BifAdd(imm) => (BIF_ADD, i64::from(imm)),
+            Self::BifSub(imm) => (BIF_SUB, i64::from(imm)),
         }
     }
 
     fn record(self, e: &mut X86Emitter, relocs: &mut Vec<Relocation>) {
-        let (marker, key) = self.marker();
+        let (marker, addend) = self.marker();
         let pos = if matches!(self, Self::Propagate(_)) {
             let pos = e.jmp32();
             e.ud2();
@@ -51,7 +71,7 @@ impl Setup {
             offset: pos as u32,
             symbol: String::from(marker),
             kind: RelocKind::X86PcRel32,
-            addend: i64::from(key),
+            addend,
         });
     }
 
@@ -82,6 +102,31 @@ impl Setup {
                 e.mov_ri(X86_REGS.args[3], u64::from(exact));
                 NativeThunk::BifCmp
             }
+            Self::ApplyMfaPacked(packed) => {
+                e.mov_ri(X86_REGS.args[1], packed);
+                NativeThunk::ApplyMfaPacked
+            }
+            Self::MakeFun(packed) => {
+                e.mov_ri(X86_REGS.args[2], u64::from(packed >> 16));
+                e.mov_ri(X86_REGS.args[3], u64::from(packed & 0xFFFF));
+                NativeThunk::MakeFun
+            }
+            Self::ApplyFun(arity) => {
+                e.mov_ri(X86_REGS.args[2], u64::from(arity));
+                NativeThunk::ApplyFun
+            }
+            Self::ApplyMfa(arity) => {
+                e.mov_ri(X86_REGS.args[3], u64::from(arity));
+                NativeThunk::ApplyMfa
+            }
+            Self::BifAdd(imm) => {
+                e.mov_ri(X86_REGS.args[2], u64::from(imm));
+                NativeThunk::BifAdd
+            }
+            Self::BifSub(imm) => {
+                e.mov_ri(X86_REGS.args[2], u64::from(imm));
+                NativeThunk::BifSub
+            }
         };
         let symbol = NativeThunk::func_symbol(thunk.func_id())
             .ok_or_else(|| enc_err("missing x86-64 cold setup thunk symbol"))?;
@@ -100,12 +145,12 @@ impl Setup {
 
 pub(in crate::encode) fn emit(
     e: &mut X86Emitter, relocs: &mut Vec<Relocation>, prim_fixups: &mut Vec<PrimFixup>,
-    pcs: &mut [u32], ops: &[MachOp],
+    pcs: &mut [u32], ops: &[MachOp], in_cold: bool,
 ) -> usize {
     let (setup, width, safepoint) = match ops {
-        [MachOp::GrowStack { frame }, ..] => (Setup::GrowStack(*frame), 1, None),
+        [MachOp::GrowStack { frame }, ..] if in_cold => (Setup::GrowStack(*frame), 1, None),
         [MachOp::MovRI { dst, imm: TERM_THE_NON_VALUE }, MachOp::FrameExit { frame },
-            MachOp::Ret, MachOp::Trap] if *dst == X86_REGS.rets[0] =>
+            MachOp::Ret, MachOp::Trap] if in_cold && *dst == X86_REGS.rets[0] =>
         {
             (Setup::Propagate(*frame), 4, None)
         }
@@ -129,6 +174,43 @@ pub(in crate::encode) fn emit(
         {
             (Setup::BifCmp(*imm as u32), 2, Some(*safepoint))
         }
+        [MachOp::MovRI { dst, imm }, MachOp::CallFunc { func, safepoint }, ..]
+            if *dst == X86_REGS.args[1]
+                && *func == NativeThunk::ApplyMfaPacked.func_id()
+                && *imm <= MAX_PACKED_MFA =>
+        {
+            (Setup::ApplyMfaPacked(*imm), 2, Some(*safepoint))
+        }
+        [MachOp::MovRI { dst: d2, imm: arity }, MachOp::MovRI { dst: d3, imm: num_free },
+            MachOp::CallRt { sym: RtSym::MakeFun, safepoint }, ..]
+            if *d2 == X86_REGS.args[2]
+                && *d3 == X86_REGS.args[3]
+                && *arity <= 0xFFFF
+                && *num_free <= 0xFFFF =>
+        {
+            let packed = ((*arity as u32) << 16) | (*num_free as u32);
+            (Setup::MakeFun(packed), 3, Some(*safepoint))
+        }
+        [MachOp::MovRI { dst, imm }, MachOp::CallRt { sym: RtSym::ApplyFun, safepoint }, ..]
+            if *dst == X86_REGS.args[2] && *imm <= 0xFFFF =>
+        {
+            (Setup::ApplyFun(*imm as u32), 2, Some(*safepoint))
+        }
+        [MachOp::MovRI { dst, imm }, MachOp::CallRt { sym: RtSym::ApplyMfa, safepoint }, ..]
+            if *dst == X86_REGS.args[3] && *imm <= 0xFFFF =>
+        {
+            (Setup::ApplyMfa(*imm as u32), 2, Some(*safepoint))
+        }
+        [MachOp::MovRI { dst, imm }, MachOp::CallRt { sym: RtSym::BifAdd, safepoint }, ..]
+            if *dst == X86_REGS.args[2] && *imm <= 0xFFF && (*imm & 0xF) == 0xF =>
+        {
+            (Setup::BifAdd(*imm as u32), 2, Some(*safepoint))
+        }
+        [MachOp::MovRI { dst, imm }, MachOp::CallRt { sym: RtSym::BifSub, safepoint }, ..]
+            if *dst == X86_REGS.args[2] && *imm <= 0xFFF && (*imm & 0xF) == 0xF =>
+        {
+            (Setup::BifSub(*imm as u32), 2, Some(*safepoint))
+        }
         _ => return 0,
     };
     setup.record(e, relocs);
@@ -148,10 +230,23 @@ pub(in crate::encode) fn resolve(e: &mut X86Emitter, relocs: &mut Vec<Relocation
             PRIM => Setup::Prim(r.addend as u32),
             BIF_CMP => Setup::BifCmp(r.addend as u32),
             BIF_CMP_CTX => Setup::BifCmpWithCtx(r.addend as u32),
+            APPLY_MFA_PACKED => Setup::ApplyMfaPacked(r.addend as u64),
+            MAKE_FUN => Setup::MakeFun(r.addend as u32),
+            APPLY_FUN => Setup::ApplyFun(r.addend as u32),
+            APPLY_MFA => Setup::ApplyMfa(r.addend as u32),
+            BIF_ADD => Setup::BifAdd(r.addend as u32),
+            BIF_SUB => Setup::BifSub(r.addend as u32),
             _ => return true,
         };
-        invalid |= r.kind != RelocKind::X86PcRel32 || u32::try_from(r.addend).is_err();
+        invalid |= r.kind != RelocKind::X86PcRel32;
+        if matches!(setup, Setup::ApplyMfaPacked(_)) {
+            invalid |= r.addend < 0 || (r.addend as u64) > MAX_PACKED_MFA;
+        } else {
+            invalid |= u32::try_from(r.addend).is_err();
+        }
         invalid |= matches!(setup, Setup::BifCmp(exact) | Setup::BifCmpWithCtx(exact) if exact > 1);
+        invalid |= matches!(setup, Setup::ApplyFun(a) | Setup::ApplyMfa(a) if a > 0xFFFF);
+        invalid |= matches!(setup, Setup::BifAdd(imm) | Setup::BifSub(imm) if imm > 0xFFF);
         entries.push((setup, r.offset as usize));
         false
     });
@@ -196,7 +291,7 @@ mod tests {
         let mut pcs = [u32::MAX];
         for frame in [24, 40, 24] {
             let grow = [MachOp::GrowStack { frame }];
-            assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &grow), 1);
+            assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &grow, true), 1);
         }
         for frame in [24, 40, 24] {
             let propagate = [
@@ -205,7 +300,7 @@ mod tests {
                 MachOp::Ret,
                 MachOp::Trap,
             ];
-            assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &propagate), 4);
+            assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &propagate, true), 4);
         }
         assert_eq!(pcs, [u32::MAX]);
         resolve(&mut e, &mut relocs).unwrap();
@@ -242,7 +337,7 @@ mod tests {
                 MachOp::MovRI { dst: X86_REGS.args[2], imm: 2 },
                 MachOp::CallRt { sym: RtSym::Prim, safepoint },
             ];
-            assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &ops), 4);
+            assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &ops, false), 4);
         }
         assert_eq!(pcs, [10, 20]);
         assert_eq!(prims.iter().map(|f| (f.pos, f.local)).collect::<Vec<_>>(), [(1, 31), (11, 71)]);
@@ -264,17 +359,48 @@ mod tests {
             MachOp::MovRI { dst: X86_REGS.args[3], imm: 1 },
             MachOp::CallRt { sym: RtSym::BifCmp, safepoint: 0 },
         ];
-        assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &with_ctx), 3);
+        assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &with_ctx, false), 3);
         let no_ctx = [
             MachOp::MovRI { dst: X86_REGS.args[3], imm: 1 },
             MachOp::CallRt { sym: RtSym::BifCmp, safepoint: 1 },
         ];
-        assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &no_ctx), 2);
+        assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &no_ctx, false), 2);
         assert_eq!(pcs, [5, 10]);
         resolve(&mut e, &mut relocs).unwrap();
         assert_eq!(relocs.len(), 2);
         assert!(relocs.iter().all(|r| r.symbol == "beamrt_bif_cmp_thunk"));
         let stub_with_ctx = target(&e, 0);
         assert_eq!(&e.buf[stub_with_ctx..stub_with_ctx + 3], &[0x4c, 0x89, 0xff]);
+    }
+
+    #[test]
+    fn apply_mfa_packed_and_make_fun_share_stubs() {
+        let mut e = X86Emitter::new();
+        let mut relocs = Vec::new();
+        let mut prims = Vec::new();
+        let mut pcs = [u32::MAX; 4];
+        let mfa_key = 0x0004_003e_003b_u64;
+        for sp in 0..2 {
+            let ops = [
+                MachOp::MovRI { dst: X86_REGS.args[1], imm: mfa_key },
+                MachOp::CallFunc { func: NativeThunk::ApplyMfaPacked.func_id(), safepoint: sp },
+            ];
+            assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &ops, false), 2);
+        }
+        for sp in 2..4 {
+            let ops = [
+                MachOp::MovRI { dst: X86_REGS.args[2], imm: 1 },
+                MachOp::MovRI { dst: X86_REGS.args[3], imm: 2 },
+                MachOp::CallRt { sym: RtSym::MakeFun, safepoint: sp },
+            ];
+            assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &ops, false), 3);
+        }
+        assert_eq!(pcs, [5, 10, 15, 20]);
+        resolve(&mut e, &mut relocs).unwrap();
+        assert_eq!(target(&e, 0), target(&e, 5));
+        assert_eq!(target(&e, 10), target(&e, 15));
+        assert_eq!(relocs.len(), 2);
+        assert_eq!(relocs[0].symbol, "beamrt_apply_mfa_packed_thunk");
+        assert_eq!(relocs[1].symbol, "beamrt_make_fun_thunk");
     }
 }

@@ -22,6 +22,13 @@ const GROW_STACK: &str = "$beamc.grow_stack.setup.v1";
 const PRIM: &str = "$beamc.prim.setup.v1";
 const BIF_DIRECT: &str = "$beamc.bif_direct.setup.v1";
 const PROPAGATE: &str = "$beamc.propagate.setup.v1";
+const APPLY_MFA_PACKED: &str = "$beamc.apply_mfa_packed.setup.v1";
+const MAKE_FUN: &str = "$beamc.make_fun.setup.v1";
+const APPLY_FUN: &str = "$beamc.apply_fun.setup.v1";
+const APPLY_MFA: &str = "$beamc.apply_mfa.setup.v1";
+const BIF_ADD: &str = "$beamc.bif_add.setup.v1";
+const BIF_SUB: &str = "$beamc.bif_sub.setup.v1";
+const MAX_PACKED_MFA: u64 = 0xFFFF_FFFF_FFFF;
 // Keep the relocation key bounded. Longer runs can still use the frame-move pool.
 const MAX_SAVES: usize = 4;
 
@@ -92,6 +99,12 @@ enum Tail {
     Prim(u64),
     BifDirect(u32),
     Propagate(u32),
+    ApplyMfaPacked(u64),
+    MakeFun(u32),
+    ApplyFun(u32),
+    ApplyMfa(u32),
+    BifAdd(u32),
+    BifSub(u32),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -112,6 +125,12 @@ impl Tail {
             Self::Prim(nargs) => (PRIM, nargs as i64),
             Self::BifDirect(key) => (BIF_DIRECT, i64::from(key)),
             Self::Propagate(frame) => (PROPAGATE, i64::from(frame)),
+            Self::ApplyMfaPacked(packed) => (APPLY_MFA_PACKED, packed as i64),
+            Self::MakeFun(packed) => (MAKE_FUN, i64::from(packed)),
+            Self::ApplyFun(arity) => (APPLY_FUN, i64::from(arity)),
+            Self::ApplyMfa(arity) => (APPLY_MFA, i64::from(arity)),
+            Self::BifAdd(imm) => (BIF_ADD, i64::from(imm)),
+            Self::BifSub(imm) => (BIF_SUB, i64::from(imm)),
         }
     }
 
@@ -120,8 +139,19 @@ impl Tail {
     }
 
     fn emit(self, e: &mut A64Emitter, relocs: &mut Vec<Relocation>) -> Result<(), CompileError> {
-        // GrowStack must see the incoming BEAM arguments intact.
-        if !matches!(self, Self::GrowStack(_) | Self::Propagate(_) | Self::BifCmpNoCtx(_)) {
+        // GrowStack must see the incoming BEAM arguments intact; implicit-ctx thunks inject x28.
+        if !matches!(
+            self,
+            Self::GrowStack(_)
+                | Self::Propagate(_)
+                | Self::BifCmpNoCtx(_)
+                | Self::ApplyMfaPacked(_)
+                | Self::MakeFun(_)
+                | Self::ApplyFun(_)
+                | Self::ApplyMfa(_)
+                | Self::BifAdd(_)
+                | Self::BifSub(_)
+        ) {
             e.w(mov_reg(A64_REGS.args[0], A64_REGS.ctx));
         }
         let thunk = match self {
@@ -149,6 +179,31 @@ impl Tail {
             Self::BifDirect(key) => {
                 e.mov_imm(A64_REGS.args[1], u64::from(key));
                 NativeThunk::CallBifDirect
+            }
+            Self::ApplyMfaPacked(packed) => {
+                e.mov_imm(A64_REGS.args[1], packed);
+                NativeThunk::ApplyMfaPacked
+            }
+            Self::MakeFun(packed) => {
+                e.mov_imm(A64_REGS.args[2], u64::from(packed >> 16));
+                e.mov_imm(A64_REGS.args[3], u64::from(packed & 0xFFFF));
+                NativeThunk::MakeFun
+            }
+            Self::ApplyFun(arity) => {
+                e.mov_imm(A64_REGS.args[2], u64::from(arity));
+                NativeThunk::ApplyFun
+            }
+            Self::ApplyMfa(arity) => {
+                e.mov_imm(A64_REGS.args[3], u64::from(arity));
+                NativeThunk::ApplyMfa
+            }
+            Self::BifAdd(imm) => {
+                e.mov_imm(A64_REGS.args[2], u64::from(imm));
+                NativeThunk::BifAdd
+            }
+            Self::BifSub(imm) => {
+                e.mov_imm(A64_REGS.args[2], u64::from(imm));
+                NativeThunk::BifSub
             }
             Self::Propagate(frame) => {
                 e.mov_imm(A64_REGS.rets[0], TERM_THE_NON_VALUE);
@@ -242,12 +297,11 @@ struct Site {
 }
 
 fn site(ops: &[MachOp]) -> Option<Site> {
-    if let [MachOp::MovRI { dst, imm }, MachOp::CallRt {
-        sym: RtSym::BifCmp,
-        safepoint,
-    }, ..] = ops
-    {
-        if *dst == A64_REGS.args[3] && *imm <= 1 {
+    match ops {
+        [MachOp::MovRI { dst, imm }, MachOp::CallRt {
+            sym: RtSym::BifCmp,
+            safepoint,
+        }, ..] if *dst == A64_REGS.args[3] && *imm <= 1 => {
             return Some(Site {
                 tail: Tail::BifCmpNoCtx(*imm),
                 reason: None,
@@ -255,6 +309,74 @@ fn site(ops: &[MachOp]) -> Option<Site> {
                 consumed: 2,
             });
         }
+        [MachOp::MovRI { dst, imm }, MachOp::CallFunc { func, safepoint }, ..]
+            if *dst == A64_REGS.args[1]
+                && *func == NativeThunk::ApplyMfaPacked.func_id()
+                && *imm <= MAX_PACKED_MFA =>
+        {
+            return Some(Site {
+                tail: Tail::ApplyMfaPacked(*imm),
+                reason: None,
+                safepoint: *safepoint,
+                consumed: 2,
+            });
+        }
+        [MachOp::MovRI { dst: d2, imm: arity }, MachOp::MovRI { dst: d3, imm: num_free },
+            MachOp::CallRt { sym: RtSym::MakeFun, safepoint }, ..]
+            if *d2 == A64_REGS.args[2]
+                && *d3 == A64_REGS.args[3]
+                && *arity <= 0xFFFF
+                && *num_free <= 0xFFFF =>
+        {
+            let packed = ((*arity as u32) << 16) | (*num_free as u32);
+            return Some(Site {
+                tail: Tail::MakeFun(packed),
+                reason: None,
+                safepoint: *safepoint,
+                consumed: 3,
+            });
+        }
+        [MachOp::MovRI { dst, imm }, MachOp::CallRt { sym: RtSym::ApplyFun, safepoint }, ..]
+            if *dst == A64_REGS.args[2] && *imm <= 0xFFFF =>
+        {
+            return Some(Site {
+                tail: Tail::ApplyFun(*imm as u32),
+                reason: None,
+                safepoint: *safepoint,
+                consumed: 2,
+            });
+        }
+        [MachOp::MovRI { dst, imm }, MachOp::CallRt { sym: RtSym::ApplyMfa, safepoint }, ..]
+            if *dst == A64_REGS.args[3] && *imm <= 0xFFFF =>
+        {
+            return Some(Site {
+                tail: Tail::ApplyMfa(*imm as u32),
+                reason: None,
+                safepoint: *safepoint,
+                consumed: 2,
+            });
+        }
+        [MachOp::MovRI { dst, imm }, MachOp::CallRt { sym: RtSym::BifAdd, safepoint }, ..]
+            if *dst == A64_REGS.args[2] && *imm <= 0xFFF && (*imm & 0xF) == 0xF =>
+        {
+            return Some(Site {
+                tail: Tail::BifAdd(*imm as u32),
+                reason: None,
+                safepoint: *safepoint,
+                consumed: 2,
+            });
+        }
+        [MachOp::MovRI { dst, imm }, MachOp::CallRt { sym: RtSym::BifSub, safepoint }, ..]
+            if *dst == A64_REGS.args[2] && *imm <= 0xFFF && (*imm & 0xF) == 0xF =>
+        {
+            return Some(Site {
+                tail: Tail::BifSub(*imm as u32),
+                reason: None,
+                safepoint: *safepoint,
+                consumed: 2,
+            });
+        }
+        _ => {}
     }
     let [MachOp::MovRR { dst, src }, rest @ ..] = ops else {
         return None;
@@ -353,7 +475,20 @@ pub(in crate::encode) fn emit(
     let (saves, count) = Saves::take(ops);
     let Some(site) = site(&ops[count..]) else { return 0 };
     // Only outline frame saves around the explicit runtime slow paths.
-    if count != 0 && matches!(site.tail, Tail::Raise(_) | Tail::BifDirect(_) | Tail::BifCmpNoCtx(_)) {
+    if count != 0
+        && matches!(
+            site.tail,
+            Tail::Raise(_)
+                | Tail::BifDirect(_)
+                | Tail::BifCmpNoCtx(_)
+                | Tail::ApplyMfaPacked(_)
+                | Tail::MakeFun(_)
+                | Tail::ApplyFun(_)
+                | Tail::ApplyMfa(_)
+                | Tail::BifAdd(_)
+                | Tail::BifSub(_)
+        )
+    {
         return 0;
     }
     if let Some(reason) = site.reason {
@@ -375,7 +510,9 @@ fn take_sites(relocs: &mut Vec<Relocation>) -> Result<Vec<(Setup, u32)>, Compile
         }
         let (marker, suffix) = r.symbol.rsplit_once('.').unwrap_or((&r.symbol, ""));
         let (marker, suffix) = match r.symbol.as_str() {
-            RAISE | YIELD | GC_ALLOC | BIF_CMP | BIF_CMP_NO_CTX | GROW_STACK | PRIM | BIF_DIRECT | PROPAGATE => (r.symbol.as_str(), ""),
+            RAISE | YIELD | GC_ALLOC | BIF_CMP | BIF_CMP_NO_CTX | GROW_STACK | PRIM
+            | BIF_DIRECT | PROPAGATE | APPLY_MFA_PACKED | MAKE_FUN | APPLY_FUN | APPLY_MFA
+            | BIF_ADD | BIF_SUB => (r.symbol.as_str(), ""),
             _ => (marker, suffix),
         };
         let tail = match marker {
@@ -388,6 +525,12 @@ fn take_sites(relocs: &mut Vec<Relocation>) -> Result<Vec<(Setup, u32)>, Compile
             PRIM => Tail::Prim(r.addend as u64),
             BIF_DIRECT => Tail::BifDirect(r.addend as u32),
             PROPAGATE => Tail::Propagate(r.addend as u32),
+            APPLY_MFA_PACKED => Tail::ApplyMfaPacked(r.addend as u64),
+            MAKE_FUN => Tail::MakeFun(r.addend as u32),
+            APPLY_FUN => Tail::ApplyFun(r.addend as u32),
+            APPLY_MFA => Tail::ApplyMfa(r.addend as u32),
+            BIF_ADD => Tail::BifAdd(r.addend as u32),
+            BIF_SUB => Tail::BifSub(r.addend as u32),
             _ => return true,
         };
         let saves = if suffix.is_empty() {
@@ -402,8 +545,21 @@ fn take_sites(relocs: &mut Vec<Relocation>) -> Result<Vec<(Setup, u32)>, Compile
         valid &= !matches!(tail, Tail::Yield) || r.addend == 0;
         valid &= !matches!(tail, Tail::BifCmp(_)) || (0..=1).contains(&r.addend);
         valid &= !matches!(tail, Tail::BifCmpNoCtx(_)) || ((0..=1).contains(&r.addend) && saves.0 == 0);
-        valid &= !matches!(tail, Tail::GrowStack(_) | Tail::Propagate(_) | Tail::BifDirect(_))
-            || (u32::try_from(r.addend).is_ok() && saves.0 == 0);
+        valid &= !matches!(
+            tail,
+            Tail::GrowStack(_)
+                | Tail::Propagate(_)
+                | Tail::BifDirect(_)
+                | Tail::MakeFun(_)
+                | Tail::ApplyFun(_)
+                | Tail::ApplyMfa(_)
+                | Tail::BifAdd(_)
+                | Tail::BifSub(_)
+        ) || (u32::try_from(r.addend).is_ok() && saves.0 == 0);
+        valid &= !matches!(tail, Tail::ApplyMfaPacked(_))
+            || (r.addend >= 0 && (r.addend as u64) <= MAX_PACKED_MFA && saves.0 == 0);
+        valid &= !matches!(tail, Tail::ApplyFun(a) | Tail::ApplyMfa(a) if a > 0xFFFF);
+        valid &= !matches!(tail, Tail::BifAdd(imm) | Tail::BifSub(imm) if imm > 0xFFF);
         valid &= !matches!(tail, Tail::Prim(_)) || saves.0 == 0;
         valid &= !matches!(tail, Tail::Raise(_)) || saves.0 == 0;
         sites.push((Setup { tail, saves }, r.offset));
@@ -764,5 +920,40 @@ mod tests {
         assert_eq!(layouts.len(), 2);
         assert_eq!(relocs.len(), 1);
         assert_eq!(relocs[0].symbol, "beamrt_bif_cmp_thunk");
+    }
+
+    #[test]
+    fn apply_mfa_packed_and_make_fun_share_stubs_without_ctx_move() {
+        let mut e = A64Emitter::new();
+        let mut relocs = Vec::new();
+        let mut pcs = [u32::MAX; 4];
+        let mfa_key = 0x0004_003e_003b_u64;
+        for sp in 0..2 {
+            let ops = [
+                MachOp::MovRI { dst: A64_REGS.args[1], imm: mfa_key },
+                MachOp::CallFunc { func: NativeThunk::ApplyMfaPacked.func_id(), safepoint: sp },
+            ];
+            assert_eq!(emit(&mut e, &mut relocs, &mut pcs, &ops), 2);
+        }
+        for sp in 2..4 {
+            let ops = [
+                MachOp::MovRI { dst: A64_REGS.args[2], imm: 1 },
+                MachOp::MovRI { dst: A64_REGS.args[3], imm: 2 },
+                MachOp::CallRt { sym: RtSym::MakeFun, safepoint: sp },
+            ];
+            assert_eq!(emit(&mut e, &mut relocs, &mut pcs, &ops), 3);
+        }
+        assert_eq!(pcs, [4, 8, 12, 16]);
+        let mut layouts = Vec::new();
+        let mut fixups = Vec::new();
+        resolve(&mut e, &mut relocs, &mut fixups, &mut layouts).unwrap();
+        assert_eq!(fixups.iter().map(|f| (f.pos, f.func)).collect::<Vec<_>>(),
+                   [(0, 0), (4, 0), (8, 1), (12, 1)]);
+        assert_eq!(layouts.len(), 2);
+        assert_eq!(relocs.len(), 2);
+        assert_eq!(relocs[0].symbol, "beamrt_apply_mfa_packed_thunk");
+        assert_eq!(relocs[1].symbol, "beamrt_make_fun_thunk");
+        assert_ne!(e.read(layouts[0].start), mov_reg(A64_REGS.args[0], A64_REGS.ctx));
+        assert_ne!(e.read(layouts[1].start), mov_reg(A64_REGS.args[0], A64_REGS.ctx));
     }
 }
