@@ -6,7 +6,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use crate::abi_names::native_thunk::NativeThunk;
-use crate::mach::{MachOp, RtSym, FPR_BASE, X86_REGS};
+use crate::mach::{AluOp, MachOp, RtSym, FPR_BASE, X86_REGS};
 use crate::CompileError;
 
 use super::super::{enc_err, patch_u32, x86_64::X86Emitter, PrimFixup, RelocKind, Relocation};
@@ -26,6 +26,7 @@ enum Tail {
     GcAlloc(u32),
     Raise(u64),
     RaiseReg(u64, u8),
+    RaiseTuple(u64, u8),
     BifDirect(u32),
 }
 
@@ -71,6 +72,11 @@ impl Tail {
                 push_hex(symbol, class, 16);
                 push_hex(symbol, u64::from(reg), 2);
             }
+            Self::RaiseTuple(class, arity) => {
+                symbol.push('T');
+                push_hex(symbol, class, 16);
+                push_hex(symbol, u64::from(arity), 2);
+            }
             Self::BifDirect(key) => {
                 symbol.push('d');
                 push_hex(symbol, u64::from(key), 8);
@@ -94,6 +100,14 @@ impl Tail {
                 }
                 Some((Self::RaiseReg(class, reg), &rest[18..]))
             }
+            b'T' if rest.len() >= 18 => {
+                let class = parse_hex(&rest[..16])?;
+                let arity = parse_hex(&rest[16..18])? as u8;
+                if !(1..=15).contains(&arity) {
+                    return None;
+                }
+                Some((Self::RaiseTuple(class, arity), &rest[18..]))
+            }
             b'd' if rest.len() >= 8 =>
                 Some((Self::BifDirect(parse_hex(&rest[..8])? as u32), &rest[8..])),
             _ => None,
@@ -113,6 +127,13 @@ impl Tail {
             Self::RaiseReg(class, reg) => {
                 // Move reason before clobbering args[0] (rdi) with ctx.
                 e.mov_rr(X86_REGS.args[2], reg);
+                (NativeThunk::Raise, Some(class), true)
+            }
+            Self::RaiseTuple(class, arity) => {
+                e.op_mem(true, &[0xC7], 0, X86_REGS.heap, 0);
+                e.buf.extend_from_slice(&(i32::from(arity) << 6).to_le_bytes());
+                e.lea(X86_REGS.args[2], X86_REGS.heap, 2);
+                e.alu_ri(AluOp::Add, X86_REGS.heap, i32::from(arity + 1) * 8);
                 (NativeThunk::Raise, Some(class), true)
             }
             Self::BifDirect(key) => (NativeThunk::CallBifDirect, Some(u64::from(key)), false),
@@ -228,6 +249,62 @@ impl<'a> Sites<'a> {
                         *pc = e.buf.len() as u32;
                     }
                     return 2;
+                }
+            }
+        }
+        if let [
+            MachOp::MovRI { dst: hreg, imm: hdr },
+            MachOp::Store { src: sreg, base: sbase, off: 0 },
+            MachOp::Lea { dst: tup, base: lbase, off: 2 },
+            MachOp::AluRI { op: AluOp::Add, dst: hdst, imm: bytes },
+            rest @ ..,
+        ] = ops
+        {
+            if (*hreg == X86_REGS.s0 || *hreg == X86_REGS.s1)
+                && hreg == sreg
+                && *sbase == X86_REGS.heap
+                && *lbase == X86_REGS.heap
+                && *hdst == X86_REGS.heap
+                && (*hdr & 0x3F) == 0
+                && (1..=15).contains(&(*hdr >> 6))
+                && *bytes == (((*hdr >> 6) + 1) * 8) as i32
+                && matches!(*tup, 0 | 1 | 2 | 6 | 7 | 8 | 9 | 10 | 11)
+            {
+                let arity = (*hdr >> 6) as u8;
+                let (after_move, extra) = if *tup == X86_REGS.args[2] {
+                    (rest, 0)
+                } else if let [MachOp::MovRR { dst: rdst, src: rsrc }, tail @ ..] = rest {
+                    if *rdst == X86_REGS.args[2] && rsrc == tup {
+                        (tail, 1)
+                    } else {
+                        (&[][..], 0)
+                    }
+                } else {
+                    (&[][..], 0)
+                };
+                if let [
+                    MachOp::MovRR { dst: cdst, src: csrc },
+                    MachOp::MovRI { dst: kdst, imm: class },
+                    MachOp::CallRt { sym: RtSym::Raise, safepoint },
+                    MachOp::Jmp { label: propagate },
+                    ..,
+                ] = after_move
+                {
+                    if *cdst == X86_REGS.args[0]
+                        && *csrc == X86_REGS.ctx
+                        && *kdst == X86_REGS.args[1]
+                        && (self.in_cold || self.min_nonentry_label < *propagate)
+                    {
+                        let mut symbol = String::with_capacity(PREFIX.len() + 20);
+                        symbol.push_str(PREFIX);
+                        symbol.push('s');
+                        Tail::RaiseTuple(*class, arity).write_key(&mut symbol);
+                        self.emit_site_call(e, symbol);
+                        if let Some(pc) = sp_pcs.get_mut(*safepoint as usize) {
+                            *pc = e.buf.len() as u32;
+                        }
+                        return 7 + extra;
+                    }
                 }
             }
         }
@@ -756,6 +833,46 @@ mod tests {
         assert_eq!(stub, call_target(&emitter.buf, pcs[1]));
         // `mov %rdi, %rdx` (48 89 fa) must precede `mov %r15, %rdi` (4c 89 ff).
         assert_eq!(&emitter.buf[stub..stub + 6], &[0x48, 0x89, 0xfa, 0x4c, 0x89, 0xff]);
+        assert_eq!(relocs.len(), 1);
+        assert_eq!(relocs[0].symbol, "beamrt_raise_thunk");
+    }
+
+    #[test]
+    fn raise_tuple_finalizes_header_heap_and_raises_in_one_shared_stub() {
+        let mut emitter = X86Emitter::new();
+        let mut relocs = Vec::new();
+        let mut pcs = [u32::MAX; 2];
+        let mut sites = Sites::new(16, &mut relocs);
+        sites.in_cold = true;
+        let site_a = [
+            MachOp::MovRI { dst: X86_REGS.s0, imm: 0x80 },
+            MachOp::Store { src: X86_REGS.s0, base: X86_REGS.heap, off: 0 },
+            MachOp::Lea { dst: X86_REGS.rets[0], base: X86_REGS.heap, off: 2 },
+            MachOp::AluRI { op: AluOp::Add, dst: X86_REGS.heap, imm: 24 },
+            MachOp::MovRR { dst: X86_REGS.args[2], src: X86_REGS.rets[0] },
+            MachOp::MovRR { dst: X86_REGS.args[0], src: X86_REGS.ctx },
+            MachOp::MovRI { dst: X86_REGS.args[1], imm: 2 },
+            MachOp::CallRt { sym: RtSym::Raise, safepoint: 0 },
+            MachOp::Jmp { label: 9 },
+        ];
+        let site_b = [
+            MachOp::MovRI { dst: X86_REGS.s0, imm: 0x80 },
+            MachOp::Store { src: X86_REGS.s0, base: X86_REGS.heap, off: 0 },
+            MachOp::Lea { dst: X86_REGS.args[2], base: X86_REGS.heap, off: 2 },
+            MachOp::AluRI { op: AluOp::Add, dst: X86_REGS.heap, imm: 24 },
+            MachOp::MovRR { dst: X86_REGS.args[0], src: X86_REGS.ctx },
+            MachOp::MovRI { dst: X86_REGS.args[1], imm: 2 },
+            MachOp::CallRt { sym: RtSym::Raise, safepoint: 1 },
+            MachOp::Jmp { label: 9 },
+        ];
+        assert_eq!(sites.emit(&mut emitter, &mut pcs, &site_a, 0), 8);
+        assert_eq!(sites.emit(&mut emitter, &mut pcs, &site_b, 0), 7);
+        assert_eq!(pcs, [5, 10]);
+        resolve(&mut emitter, &mut relocs).unwrap();
+        let stub = call_target(&emitter.buf, pcs[0]);
+        assert_eq!(stub, call_target(&emitter.buf, pcs[1]));
+        // Stub starts with `movq $0x80, 0(%r13)` (49 c7 45 00 80 00 00 00)
+        assert_eq!(&emitter.buf[stub..stub + 8], &[0x49, 0xc7, 0x45, 0x00, 0x80, 0x00, 0x00, 0x00]);
         assert_eq!(relocs.len(), 1);
         assert_eq!(relocs[0].symbol, "beamrt_raise_thunk");
     }
