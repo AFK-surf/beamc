@@ -1469,16 +1469,6 @@ pub fn cmp_maps(a: Eterm, b: Eterm, exact: bool) -> Ordering {
     Ordering::Equal
 }
 
-pub fn hash_map(m: Eterm, seed: u64, h: u64) -> u64 {
-    let mut acc = 0u64;
-    for_each(m, &mut |k, v| {
-        let hk = term::hash_term(k, seed);
-        let hv = term::hash_term(v, seed);
-        acc = acc.wrapping_add((hk ^ hv.rotate_left(17)).wrapping_mul(0x9E37_79B9_7F4A_7C15));
-    });
-    h ^ acc ^ (size(m) as u64)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1486,7 +1476,7 @@ mod tests {
 
     #[test]
     fn structural_keys_fill_hamt_root_branches() {
-        for (shape, make_key) in term::HASH_TEST_KEYS {
+        for (shape, make_key) in term::tests::HASH_TEST_KEYS {
             let mut source = HeapFrag::new();
             let pairs: Vec<_> = (0..1_024)
                 .map(|i| (make_key(&mut source, i), Eterm::small(i)))

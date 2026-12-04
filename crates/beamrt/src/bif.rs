@@ -2846,12 +2846,91 @@ pub struct BifFamily {
     pub entries: &'static [BifEntry],
 }
 
+macro_rules! bif_family {
+    ($symbol:literal, $family:ident, $module:literal, $( $name:literal / $arity:literal => $f:path ),+ $(,)?) => {
+        #[export_name = $symbol]
+        pub static $family: BifFamily = BifFamily {
+            module: $module,
+            entries: &[
+                $( BifEntry { module: $module, name: $name, arity: $arity, family: false, f: $f }, )+
+            ],
+        };
+    };
+}
+
+bif_family!("beamrt_bif_family_ets", ETS_FAMILY, "ets",
+    "new"/2 => crate::bif_ext::ets_new,
+    "insert"/2 => crate::bif_ext::ets_insert,
+    "insert_new"/2 => crate::bif_ext::ets_insert_new,
+    "lookup"/2 => crate::bif_ext::ets_lookup,
+    "lookup_element"/3 => crate::bif_ext::ets_lookup_element,
+    "lookup_element"/4 => crate::bif_ext::ets_lookup_element,
+    "member"/2 => crate::bif_ext::ets_member,
+    "delete"/1 => crate::bif_ext::ets_delete,
+    "delete"/2 => crate::bif_ext::ets_delete,
+    "delete_object"/2 => crate::bif_ext::ets_delete_object,
+    "delete_all_objects"/1 => crate::bif_ext::ets_delete_all_objects,
+    "take"/2 => crate::bif_ext::ets_take,
+    "update_counter"/3 => crate::bif_ext::ets_update_counter,
+    "update_counter"/4 => crate::bif_ext::ets_update_counter,
+    "update_element"/3 => crate::bif_ext::ets_update_element,
+    "update_element"/4 => crate::bif_ext::ets_update_element,
+    "info"/1 => crate::bif_ext::ets_info,
+    "info"/2 => crate::bif_ext::ets_info,
+    "tab2list"/1 => crate::bif_ext::ets_tab2list,
+    "first"/1 => crate::bif_ext::ets_first,
+    "last"/1 => crate::bif_ext::ets_last,
+    "next"/2 => crate::bif_ext::ets_next,
+    "prev"/2 => crate::bif_ext::ets_prev,
+    "first_lookup"/1 => crate::bif_ext::ets_first_lookup,
+    "last_lookup"/1 => crate::bif_ext::ets_last_lookup,
+    "next_lookup"/2 => crate::bif_ext::ets_next_lookup,
+    "prev_lookup"/2 => crate::bif_ext::ets_prev_lookup,
+    "select"/1 => crate::bif_ext::ets_select_cont,
+    "select"/2 => crate::bif_ext::ets_select,
+    "select"/3 => crate::bif_ext::ets_select3,
+    "select_reverse"/1 => crate::bif_ext::ets_select_cont,
+    "select_reverse"/2 => crate::bif_ext::ets_select_reverse2,
+    "select_reverse"/3 => crate::bif_ext::ets_select_reverse3,
+    "select_replace"/2 => crate::bif_ext::ets_select_replace,
+    "select_count"/2 => crate::bif_ext::ets_select_count,
+    "select_delete"/2 => crate::bif_ext::ets_select_delete,
+    "internal_select_delete"/2 => crate::bif_ext::ets_select_delete,
+    "match"/1 => crate::bif_ext::ets_select_cont,
+    "match"/2 => crate::bif_ext::ets_match,
+    "match"/3 => crate::bif_ext::ets_match3,
+    "match_object"/1 => crate::bif_ext::ets_select_cont,
+    "match_object"/2 => crate::bif_ext::ets_match_object,
+    "match_object"/3 => crate::bif_ext::ets_match_object3,
+    "match_spec_compile"/1 => crate::bif_ext::ets_match_spec_compile,
+    "is_compiled_ms"/1 => crate::bif_ext::ets_is_compiled_ms,
+    "match_spec_run_r"/3 => crate::bif_ext::ets_match_spec_run_r,
+    "internal_delete_all"/2 => crate::bif_ext::ets_internal_delete_all,
+    "internal_request_all"/0 => crate::bif_ext::ets_internal_request_all,
+    "rename"/2 => crate::bif_ext::ets_rename,
+    "setopts"/2 => crate::bif_ext::ets_setopts,
+    "slot"/2 => crate::bif_ext::ets_slot,
+    "whereis"/1 => crate::bif_ext::ets_whereis,
+    "give_away"/3 => crate::bif_ext::ets_give_away,
+    "all"/0 => crate::bif_ext::ets_all,
+    "safe_fixtable"/2 => crate::bif_ext::ets_safe_fixtable,
+);
+
+bif_family!("beamrt_bif_family_prim_file", PRIM_FILE_FAMILY, "prim_file",
+    "internal_name2native"/1 => crate::prim_file::name_to_native,
+    "internal_native2name"/1 => crate::prim_file::native_to_name,
+    "internal_normalize_utf8"/1 => crate::prim_file::normalize_utf8,
+    "is_translatable"/1 => crate::prim_file::is_translatable,
+);
+
 /// Every family this runtime defines, in `beamc_core::abi_names::bif_family::FAMILIES` order.
-static ALL_BIF_FAMILIES: [&BifFamily; 1] = [&crate::re::BIF_FAMILY];
+static ALL_BIF_FAMILIES: [&BifFamily; 3] = [&crate::re::BIF_FAMILY, &ETS_FAMILY, &PRIM_FILE_FAMILY];
 
 const _: () = {
     let specs = beamc_core::abi_names::bif_family::FAMILIES;
     assert!(specs.len() == ALL_BIF_FAMILIES.len());
+    assert!(same_name(specs[1].1, "beamrt_bif_family_ets"));
+    assert!(same_name(specs[2].1, "beamrt_bif_family_prim_file"));
     let mut i = 0;
     while i < specs.len() {
         assert!(same_name(specs[i].0, ALL_BIF_FAMILIES[i].module));
@@ -2865,7 +2944,12 @@ const _: () = {
 };
 
 /// Families linked so far (append-only, so registry indices stay valid).
+#[cfg(not(feature = "all-bif-families"))]
 static LINKED_FAMILIES: Mutex<Vec<&'static BifFamily>> = Mutex::new(Vec::new());
+
+#[cfg(feature = "all-bif-families")]
+static LINKED_FAMILIES: std::sync::LazyLock<Mutex<Vec<&'static BifFamily>>> =
+    std::sync::LazyLock::new(|| Mutex::new(ALL_BIF_FAMILIES.to_vec()));
 
 /// Links BIF families into the registry. Standalone executables link the families their
 /// program descriptor lists before running any code; adding a family later rebuilds the
@@ -3005,31 +3089,11 @@ beamc_core::closed_world_overrides! { bifs,
     "erlang":"spawn_opt"/2 => crate::exports::b_spawn_opt, "erlang":"spawn_opt"/4 => crate::exports::b_spawn_opt,
     "erlang":"function_exported"/3 => crate::exports::b_function_exported,
     // ---- Track 6D: runtime library BIFs (`bif_ext`) ----
-    "ets":"new"/2 => crate::bif_ext::ets_new, "ets":"insert"/2 => crate::bif_ext::ets_insert, "ets":"insert_new"/2 => crate::bif_ext::ets_insert_new,
-    "ets":"lookup"/2 => crate::bif_ext::ets_lookup, "ets":"lookup_element"/3 => crate::bif_ext::ets_lookup_element, "ets":"lookup_element"/4 => crate::bif_ext::ets_lookup_element,
-    "ets":"member"/2 => crate::bif_ext::ets_member, "ets":"delete"/1 => crate::bif_ext::ets_delete, "ets":"delete"/2 => crate::bif_ext::ets_delete,
-    "ets":"delete_object"/2 => crate::bif_ext::ets_delete_object, "ets":"delete_all_objects"/1 => crate::bif_ext::ets_delete_all_objects, "ets":"take"/2 => crate::bif_ext::ets_take,
-    "ets":"update_counter"/3 => crate::bif_ext::ets_update_counter, "ets":"update_counter"/4 => crate::bif_ext::ets_update_counter, "ets":"update_element"/3 => crate::bif_ext::ets_update_element,
-    "ets":"update_element"/4 => crate::bif_ext::ets_update_element, "ets":"info"/1 => crate::bif_ext::ets_info, "ets":"info"/2 => crate::bif_ext::ets_info,
-    "ets":"tab2list"/1 => crate::bif_ext::ets_tab2list, "ets":"first"/1 => crate::bif_ext::ets_first, "ets":"last"/1 => crate::bif_ext::ets_last,
-    "ets":"next"/2 => crate::bif_ext::ets_next, "ets":"prev"/2 => crate::bif_ext::ets_prev,
-    "ets":"first_lookup"/1 => crate::bif_ext::ets_first_lookup, "ets":"last_lookup"/1 => crate::bif_ext::ets_last_lookup,
-    "ets":"next_lookup"/2 => crate::bif_ext::ets_next_lookup, "ets":"prev_lookup"/2 => crate::bif_ext::ets_prev_lookup,
-    "ets":"select"/1 => crate::bif_ext::ets_select_cont, "ets":"select"/2 => crate::bif_ext::ets_select, "ets":"select"/3 => crate::bif_ext::ets_select3,
-    "ets":"select_reverse"/1 => crate::bif_ext::ets_select_cont, "ets":"select_reverse"/2 => crate::bif_ext::ets_select_reverse2, "ets":"select_reverse"/3 => crate::bif_ext::ets_select_reverse3,
-    "ets":"select_replace"/2 => crate::bif_ext::ets_select_replace,
-    "ets":"select_count"/2 => crate::bif_ext::ets_select_count, "ets":"select_delete"/2 => crate::bif_ext::ets_select_delete, "ets":"internal_select_delete"/2 => crate::bif_ext::ets_select_delete,
-    "ets":"match"/1 => crate::bif_ext::ets_select_cont, "ets":"match"/2 => crate::bif_ext::ets_match, "ets":"match"/3 => crate::bif_ext::ets_match3,
-    "ets":"match_object"/1 => crate::bif_ext::ets_select_cont, "ets":"match_object"/2 => crate::bif_ext::ets_match_object, "ets":"match_object"/3 => crate::bif_ext::ets_match_object3,
-    "ets":"match_spec_compile"/1 => crate::bif_ext::ets_match_spec_compile, "ets":"is_compiled_ms"/1 => crate::bif_ext::ets_is_compiled_ms, "ets":"match_spec_run_r"/3 => crate::bif_ext::ets_match_spec_run_r,
-    "ets":"internal_delete_all"/2 => crate::bif_ext::ets_internal_delete_all, "ets":"internal_request_all"/0 => crate::bif_ext::ets_internal_request_all,
-    "ets":"rename"/2 => crate::bif_ext::ets_rename, "ets":"setopts"/2 => crate::bif_ext::ets_setopts, "ets":"slot"/2 => crate::bif_ext::ets_slot,
     "erlang":"match_spec_test"/3 => crate::bif_ext::erlang_match_spec_test,
     "erts_internal":"ets_lookup_binary_info"/2 => crate::bif_ext::erts_internal_ets_lookup_binary_info,
     "erts_internal":"ets_raw_first"/1 => crate::bif_ext::ets_first, "erts_internal":"ets_raw_next"/2 => crate::bif_ext::ets_next,
     "erts_internal":"ets_super_user"/1 => crate::bif_ext::erts_internal_ets_super_user,
-    "ets":"whereis"/1 => crate::bif_ext::ets_whereis, "ets":"give_away"/3 => crate::bif_ext::ets_give_away,
-    "ets":"all"/0 => crate::bif_ext::ets_all, "persistent_term":"get"/1 => crate::bif_ext::pt_get, "persistent_term":"get"/2 => crate::bif_ext::pt_get,
+    "persistent_term":"get"/1 => crate::bif_ext::pt_get, "persistent_term":"get"/2 => crate::bif_ext::pt_get,
     "persistent_term":"get"/0 => crate::bif_ext::pt_get_all, "persistent_term":"put"/2 => crate::bif_ext::pt_put, "persistent_term":"erase"/1 => crate::bif_ext::pt_erase,
     "persistent_term":"info"/0 => crate::bif_ext::pt_info, "atomics":"new"/2 => crate::bif_ext::atomics_new, "atomics":"get"/2 => crate::bif_ext::atomics_get,
     "atomics":"put"/3 => crate::bif_ext::atomics_put, "atomics":"add"/3 => crate::bif_ext::atomics_add, "atomics":"add_get"/3 => crate::bif_ext::atomics_add_get,
@@ -3177,14 +3241,10 @@ beamc_core::closed_world_overrides! { bifs,
     "erlang":"list_to_port"/1 => crate::bif_apps::list_to_port, "erlang":"list_to_ref"/1 => crate::bif_apps::list_to_ref,
     "erlang":"ports"/0 => crate::port::ports,
     "erlang":"port_get_data"/1 => crate::port::get_data, "erlang":"port_set_data"/2 => crate::port::set_data,
+    // code:is_loaded/1 can return the file atom even when the program does not name it.
     "file":"native_name_encoding"/0 => crate::prim_file::native_name_encoding,
-    "prim_file":"internal_name2native"/1 => crate::prim_file::name_to_native,
-    "prim_file":"internal_native2name"/1 => crate::prim_file::native_to_name,
-    "prim_file":"internal_normalize_utf8"/1 => crate::prim_file::normalize_utf8,
-    "prim_file":"is_translatable"/1 => crate::prim_file::is_translatable,
     "erlang":"statistics"/1 => crate::bif_apps::statistics, "erlang":"system_flag"/2 => b_system_flag, "erlang":"get_keys"/1 => crate::bif_apps::get_keys1,
     "erts_internal":"mc_iterator"/1 => crate::bif_apps::mc_iterator, "erts_internal":"mc_refill"/1 => crate::bif_apps::mc_refill,
-    "ets":"safe_fixtable"/2 => crate::bif_ext::ets_safe_fixtable,
 
     "erts_debug":"same"/2 => crate::erts_debug::same,
     "erts_debug":"flat_size"/1 => crate::erts_debug::size::<false>,
@@ -3278,6 +3338,7 @@ struct BifIndex {
     shift: u32,
     slots: Box<[u64]>,
     entries: Box<[BifEntry]>,
+    direct_families: Box<[Option<usize>]>,
 }
 
 impl BifIndex {
@@ -3317,11 +3378,25 @@ impl BifIndex {
                 h = (h + 1) & (n - 1);
             }
         }
-        BifIndex {
+        let mut index = BifIndex {
             shift,
             slots,
             entries,
-        }
+            direct_families: Box::new([]),
+        };
+        index.direct_families = DIRECT_BIFS
+            .iter()
+            .map(|slot| {
+                if !slot.family {
+                    return None;
+                }
+                // Do not intern the name of an unlinked family.
+                let module = atom::lookup(slot.module)?;
+                let name = atom::lookup(slot.name)?;
+                index.get(Self::key(module, name, slot.arity))
+            })
+            .collect();
+        index
     }
 
     #[inline]
@@ -3459,12 +3534,11 @@ pub fn call(p: &mut Process, idx: usize, args: &[Eterm]) -> BifResult {
 /// The registry entry behind a direct-call slot of a family BIF. A direct call names its
 /// module, so a program making one links the family; the slot's own function (`undef`)
 /// only runs if it was not.
-#[cold]
-pub(crate) fn resolve_family_direct(slot: &'static BifEntry) -> &'static BifEntry {
-    let module = atom::intern(slot.module);
-    let name = atom::intern(slot.name);
-    match lookup_atoms(module, name, slot.arity as usize) {
-        Some(idx) => &index().entries[idx],
+#[inline]
+pub(crate) fn resolve_family_direct(id: usize, slot: &'static BifEntry) -> &'static BifEntry {
+    let index = index();
+    match index.direct_families[id] {
+        Some(idx) => &index.entries[idx],
         None => slot,
     }
 }
@@ -3554,7 +3628,7 @@ mod tests {
             assert_eq!((entry.module, entry.name, entry.arity), (module, name, arity));
             assert_eq!(entry.family, is_family_module(module));
             if entry.family {
-                let resolved = resolve_family_direct(entry);
+                let resolved = resolve_family_direct(id, entry);
                 assert!(!resolved.family);
                 assert_eq!(
                     (resolved.module, resolved.name, resolved.arity),

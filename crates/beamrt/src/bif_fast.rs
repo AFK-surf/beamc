@@ -134,7 +134,7 @@ pub(crate) extern "C" fn call_direct(
     let (module, id) = beamc_core::abi_names::direct_bif::split_key(key);
     let mut entry = &crate::bif::DIRECT_BIFS[id];
     if entry.family {
-        entry = crate::bif::resolve_family_direct(entry);
+        entry = crate::bif::resolve_family_direct(id, entry);
     }
     let args = [Eterm(arg0), Eterm(arg1), Eterm(arg2)];
     let args = &args[..usize::from(entry.arity)];

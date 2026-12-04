@@ -258,6 +258,7 @@ fn otp29_bif_registry() {
         return;
     }
 
+    beamrt::bif::link_all_bif_families();
     for &(module, function, arity) in beamc_core::ssa::bifs::BIFS {
         let registered = beamrt::bif::lookup(
             beamrt::atom::atom(module),

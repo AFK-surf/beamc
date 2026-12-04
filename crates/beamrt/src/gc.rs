@@ -252,6 +252,21 @@ mod code_table_tests {
     use super::*;
 
     #[test]
+    fn zero_cache_slot_becomes_a_negative_entry_on_lookup() {
+        let cache = [const { std::cell::Cell::new(EMPTY_STACK_MAP) }; STACK_MAP_CACHE_SIZE];
+        let empty = cache[0].get();
+        assert_eq!(
+            (empty.generation, empty.pc, empty.module, empty.record),
+            (0, 0, 0, 0)
+        );
+        // PC zero hashes to slot zero. A generation-one reader must miss even
+        // though the stored PC matches, and publish a real negative entry.
+        assert!(stack_map_for_with_cache(Some(&cache), 1, &[], 0).is_none());
+        let negative = cache[0].get();
+        assert_eq!((negative.generation, negative.module), (1, STACK_MAP_NONE));
+    }
+
+    #[test]
     fn stack_map_cache_tracks_replacement_and_negative_entries() {
         let storage = Box::leak(Box::new([0u8; 64]));
         let base = storage.as_ptr() as usize;
@@ -559,10 +574,12 @@ struct CachedStackMap {
 
 const STACK_MAP_CACHE_SIZE: usize = 1024;
 const STACK_MAP_NONE: u32 = u32::MAX;
+// CODE_GEN starts at one, so an all-zero slot cannot be a hit. This keeps the
+// cache in zero-fill TLS until a lookup publishes an entry for a generation.
 const EMPTY_STACK_MAP: CachedStackMap = CachedStackMap {
     generation: 0,
     pc: 0,
-    module: STACK_MAP_NONE,
+    module: 0,
     record: 0,
 };
 

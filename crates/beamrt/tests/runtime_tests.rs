@@ -19,7 +19,13 @@ fn heavy() -> std::sync::MutexGuard<'static, ()> {
     HEAVY.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+fn init_bif_families() {
+    static INIT: std::sync::Once = std::sync::Once::new();
+    INIT.call_once(beamrt::bif::link_all_bif_families);
+}
+
 fn run(f: impl FnOnce(&mut Proc) + Send + 'static) -> String {
+    init_bif_families();
     let r = scheduler::spawn_and_wait(f, SpawnOpts::default());
     format!("{}", r.term)
 }
@@ -2073,8 +2079,9 @@ fn maps_update_replaces_present_keys_and_rejects_absent_ones_without_allocating(
 }
 #[test]
 fn bif_registry_has_no_duplicate_mfas() {
+    init_bif_families();
     let mut seen = std::collections::HashSet::new();
-    for b in beamrt::bif::BIFS {
+    for b in beamrt::bif::registered() {
         assert!(
             seen.insert((b.module, b.name, b.arity)),
             "duplicate BIF {}:{}/{}",
@@ -2104,7 +2111,7 @@ fn bif_registry_has_no_duplicate_mfas() {
             "{m}:{f}/{ar} not registered"
         );
     }
-    eprintln!("bif_registry: {} BIF entries", beamrt::bif::BIFS.len());
+    eprintln!("bif_registry: {} BIF entries", beamrt::bif::registered().len());
 }
 
 #[test]
@@ -3313,6 +3320,7 @@ fn bs_skip_large_segments_is_o1_without_heap_allocation() {
 
 #[test]
 fn t11a_bifs_registered_and_resolvable() {
+    init_bif_families();
     for (m, f, ar) in [
         ("erlang", "float_to_list", 2),
         ("erlang", "float_to_binary", 2),
