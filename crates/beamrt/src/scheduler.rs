@@ -693,6 +693,9 @@ pub struct Scheduler {
     /// Queued `max` + `high` processes (checked by peers for priority stealing).
     urgent: AtomicUsize,
     sleeping: AtomicBool,
+    /// Set by [`wake_spinner`] together with unparking this scheduler: the wake-up also handed
+    /// it one `Runtime::spinners` slot (it starts spinning instead of being counted again).
+    spin_handoff: AtomicBool,
     /// A process is executing on this scheduler right now.
     running: AtomicBool,
     /// [`Runtime::now_ns`] of the last push onto this run queue.
@@ -715,6 +718,7 @@ impl Scheduler {
             len: AtomicUsize::new(0),
             urgent: AtomicUsize::new(0),
             sleeping: AtomicBool::new(false),
+            spin_handoff: AtomicBool::new(false),
             running: AtomicBool::new(false),
             last_push_ns: AtomicU64::new(0),
             thread: OnceLock::new(),
@@ -902,6 +906,25 @@ impl Scheduler {
         false
     }
 
+    /// Like [`Scheduler::wake`], but the woken scheduler inherits a spinner slot the caller
+    /// already counted in `Runtime::spinners`. The flag is published before the unpark, so the
+    /// thread observes it on its next pass through the loop at the latest.
+    fn wake_as_spinner(&self) -> bool {
+        if self
+            .sleeping
+            .compare_exchange(true, false, Ordering::SeqCst, Ordering::Relaxed)
+            .is_ok()
+        {
+            runtime().sleepers.fetch_sub(1, Ordering::SeqCst);
+            self.spin_handoff.store(true, Ordering::SeqCst);
+            if let Some(t) = self.thread.get() {
+                t.unpark();
+            }
+            return true;
+        }
+        false
+    }
+
     pub fn add_recv_timer(&self, deadline: u64, pid: u64, gen: u64) {
         let mut wheel = self.timers.lock().unwrap_or_else(|e| e.into_inner());
         wheel.insert(Timer {
@@ -1057,8 +1080,19 @@ impl Scheduler {
         let mfa_cache_ptr = &raw mut *mfa_cache;
         let rt = runtime();
         let mut idle_parked = false;
+        // Holds one `Runtime::spinners` slot: from entering the busy-wait window (or being
+        // woken by `wake_spinner`) until it finds work or gives up and parks.
+        let mut spinning = false;
         let mut release_heap_blocks_at = None;
         loop {
+            if self.spin_handoff.swap(false, Ordering::SeqCst) {
+                if spinning {
+                    // A late hand-off while already spinning: give the extra slot back.
+                    rt.spinners.fetch_sub(1, Ordering::SeqCst);
+                }
+                spinning = true;
+                idle_parked = false;
+            }
             pterm::reap();
             self.run_controls();
             self.run_timers(rt);
@@ -1076,6 +1110,10 @@ impl Scheduler {
                 next = self.steal(rt, false);
             }
             if let Some(pr) = next {
+                if spinning {
+                    spinning = false;
+                    self.stop_spinning(rt);
+                }
                 // Busy until the queue drains: a lone process this scheduler just woke stays
                 // here (warm caches) instead of being stolen mid-hop, see `stealable`.
                 self.running.store(true, Ordering::Relaxed);
@@ -1090,9 +1128,11 @@ impl Scheduler {
             // Idle: busy-wait for a short window (bounded number of concurrent spinners) so
             // that a wake-up arriving within it costs no OS futex wake / C-state exit, then
             // park until work or the next timer (idle CPU returns to ~0%).
-            // Only right after running work (not after a timed-out park): a long-idle
-            // scheduler that wakes for its periodic timer check goes straight back to sleep.
-            if !idle_parked && self.spin_for_work(rt) {
+            // Only right after running work or when woken to spin (not after a timed-out park):
+            // a long-idle scheduler that wakes for its periodic timer check goes straight back
+            // to sleep. A scheduler that gives up spinning has released its slot before the
+            // `sleepers`/`work_available` re-check below (Dekker pair with `wake_spinner`).
+            if (spinning || !idle_parked) && self.spin_for_work(rt, &mut spinning) {
                 continue;
             }
             // Increment `sleepers` before publishing `sleeping = true` so a racing `wake()`
@@ -1135,32 +1175,43 @@ impl Scheduler {
         }
     }
 
-    /// Busy-waits up to `config.spin_ns` for runnable work; true when some was found.
-    /// At most half of the schedulers (at least one) spin at a time.
-    fn spin_for_work(&self, rt: &Runtime) -> bool {
+    /// Busy-waits up to `config.spin_ns` for runnable work; true when some was found (the
+    /// caller then still holds its spinner slot, released by [`Scheduler::stop_spinning`] once
+    /// it picks the work up). Without a slot it first takes one, Go-style: at most half of the
+    /// schedulers spin, and spinners stay fewer than half of the schedulers not parked, so an
+    /// idle runtime with one busy scheduler keeps a single spinner instead of a herd.
+    fn spin_for_work(&self, rt: &Runtime, spinning: &mut bool) -> bool {
         if rt.config.spin_ns == 0 {
+            if std::mem::take(spinning) {
+                rt.spinners.fetch_sub(1, Ordering::SeqCst);
+            }
             return self.work_available(rt);
         }
-        let max_spinners = (rt.schedulers.len() / 2).max(1);
-        if rt.spinners.fetch_add(1, Ordering::SeqCst) >= max_spinners {
-            rt.spinners.fetch_sub(1, Ordering::SeqCst);
-            return self.work_available(rt);
+        if !*spinning {
+            let n = rt.schedulers.len();
+            let max_spinners = (n / 2).max(1);
+            let awake = n.saturating_sub(rt.sleepers.load(Ordering::SeqCst));
+            if 2 * rt.spinners.load(Ordering::SeqCst) >= awake {
+                return self.work_available(rt);
+            }
+            if rt.spinners.fetch_add(1, Ordering::SeqCst) >= max_spinners {
+                rt.spinners.fetch_sub(1, Ordering::SeqCst);
+                return self.work_available(rt);
+            }
+            *spinning = true;
         }
         let deadline = rt.now_ns() + rt.config.spin_ns;
-        let mut found = false;
         let mut iter = 0u32;
         loop {
             if self.work_available(rt) {
-                found = true;
-                break;
+                return true;
             }
             iter = iter.wrapping_add(1);
             if iter & 3 == 0 {
                 if self.timer_count.load(Ordering::Relaxed) > 0
                     && self.next_timer().is_some_and(|d| d <= rt.now_ms())
                 {
-                    found = true;
-                    break;
+                    return true;
                 }
                 if rt.now_ns() >= deadline {
                     break;
@@ -1170,8 +1221,19 @@ impl Scheduler {
                 std::hint::spin_loop();
             }
         }
+        *spinning = false;
         rt.spinners.fetch_sub(1, Ordering::SeqCst);
-        found
+        false
+    }
+
+    /// Releases this scheduler's spinner slot after it found work. The last spinner to leave
+    /// hands the search on (Go's `resetspinning`): if more work is still queued or stealable,
+    /// it wakes one parked peer as the new spinner, so parallelism ramps up one wake at a time
+    /// while there is a backlog instead of one wake per enqueue.
+    fn stop_spinning(&self, rt: &Runtime) {
+        if rt.spinners.fetch_sub(1, Ordering::SeqCst) == 1 && self.work_available(rt) {
+            wake_spinner(rt);
+        }
     }
 
     fn run(&self, pr: ProcRef, mfa_cache: *mut crate::exports::fast_mfa::Cache) {
@@ -1372,17 +1434,37 @@ pub fn enqueue(pr: ProcRef) {
         s.wake();
         return;
     }
-    // Backlog, urgent work, or a remote enqueue onto a busy scheduler: wake one sleeping peer
-    // so it can steal.
-    if rt.sleepers.load(Ordering::SeqCst) > 0
-        && (urgent || !local || s.len.load(Ordering::Relaxed) > 1)
+    // Backlog, urgent work, or a remote enqueue onto a busy scheduler: make sure some idle
+    // peer looks for it so it can steal.
+    if urgent || !local || s.len.load(Ordering::Relaxed) > 1 {
+        wake_spinner(rt);
+    }
+}
+
+/// Gets one idle scheduler searching for work, unless one already is (Go's `wakep`): a
+/// spinning scheduler is bound to see the work just pushed, and a sleeper woken here starts
+/// out spinning, holding the slot taken by the `0 -> 1` claim below, so at most one such wake
+/// is in flight at a time. Lost-wakeup freedom: the enqueuer pushes (`SeqCst` `len`) before it
+/// reads `spinners`/`sleepers`; a spinner releases its slot (`SeqCst`) and a parking scheduler
+/// bumps `sleepers` and publishes `sleeping` before re-checking `work_available` — whichever
+/// side comes second in the total order sees the other's write.
+fn wake_spinner(rt: &Runtime) {
+    if rt.sleepers.load(Ordering::SeqCst) == 0 || rt.spinners.load(Ordering::SeqCst) != 0 {
+        return;
+    }
+    if rt
+        .spinners
+        .compare_exchange(0, 1, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
     {
-        for x in &rt.schedulers {
-            if x.sleeping.load(Ordering::SeqCst) && x.wake() {
-                break;
-            }
+        return;
+    }
+    for x in &rt.schedulers {
+        if x.sleeping.load(Ordering::SeqCst) && x.wake_as_spinner() {
+            return;
         }
     }
+    rt.spinners.fetch_sub(1, Ordering::SeqCst);
 }
 
 fn wake_process(c: &ProcRef) {
