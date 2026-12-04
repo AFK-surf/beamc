@@ -1098,6 +1098,17 @@ fn dispatch(p: &mut Process, op: u32, mut rd: Rd, nargs: usize, branch_only: boo
         OP_UPDATE_RECORD => return update_record(p, rd, nargs),
         OP_BS_EQUAL => return bs_equal_fast(p, rd, nargs),
         OP_BS_MATCH_STRING => return bs_match_string_fast(p, rd, nargs),
+        OP_BS_GET => {
+            let kind = rd.u32();
+            let unit = rd.u32();
+            let flags = rd.u32();
+            let a0 = x(p, 0);
+            let args = [a0, x(p, 1)];
+            return match bs_get(p, kind, unit, flags, &args[..nargs.min(2)]) {
+                Some(v) => ok1(p, v),
+                None => match_failure(p, branch_only, abi::ATOM_BADMATCH, a0),
+            };
+        }
         OP_BS_CREATE_BIN => {
             return match bs_create(p, rd, nargs) {
                 Ok(t) => ok1(p, t),
@@ -1365,15 +1376,6 @@ fn dispatch_cold(p: &mut Process, op: u32, mut rd: Rd, nargs: usize, branch_only
         OP_RAISE => {
             let class = rd.u64();
             raise_with(p, class, a(0), Eterm::NIL)
-        }
-        OP_BS_GET => {
-            let kind = rd.u32();
-            let unit = rd.u32();
-            let flags = rd.u32();
-            match bs_get(p, kind, unit, flags, args) {
-                Some(v) => ok1(p, v),
-                None => match_failure(p, branch_only, abi::ATOM_BADMATCH, a(0)),
-            }
         }
         OP_BS_SKIP => {
             let kind = rd.u32();
