@@ -52,10 +52,17 @@ fn small_usize(t: Eterm) -> Result<usize, Exc> {
         .ok_or_else(Exc::badarg)
 }
 
+#[inline]
 fn int_i128(t: Eterm) -> Result<i128, Exc> {
-    if let Some(v) = t.as_small() {
-        return Ok(v as i128);
+    match t.as_small() {
+        Some(v) => Ok(v as i128),
+        None => big_i128(t),
     }
+}
+
+#[cold]
+#[inline(never)]
+fn big_i128(t: Eterm) -> Result<i128, Exc> {
     let i = Int::from_term(t).ok_or_else(Exc::badarg)?;
     if i.mag.len() > 2 {
         return Err(Exc::badarg());
