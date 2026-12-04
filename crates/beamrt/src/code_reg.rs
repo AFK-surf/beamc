@@ -5,7 +5,7 @@ use crate::bif::{BifResult, Exc};
 use crate::heap;
 use crate::process::Process;
 use crate::{atom, program, Eterm};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
@@ -152,6 +152,10 @@ fn release_info(root: &Path) -> Option<(Option<PathBuf>, Option<u32>)> {
 }
 
 /// OTP's code server takes the initial module locations once at startup.
+/// Closed-world modules are already linked into the executable; report
+/// `embedded` instead of issuing per-module `stat` calls and allocating a
+/// full `.beam` charlist path for every module. `code:which/1` and
+/// `code:is_loaded/1` still resolve on-disk `.beam` paths on demand.
 pub(crate) fn fetch_loaded(p: &mut Process, _: &[Eterm]) -> BifResult {
     let Some(release) = RELEASE.get() else {
         return Ok(Eterm::NIL);
@@ -160,57 +164,18 @@ pub(crate) fn fetch_loaded(p: &mut Process, _: &[Eterm]) -> BifResult {
         return Ok(Eterm::NIL);
     }
     let modules = program::modules();
-    let dirs: Vec<_> = release
-        .path
-        .iter()
-        .map(|dir| (dir, boot_dir_index(dir)))
-        .collect();
+    let embedded = atom::atom("embedded");
     let mut entries = Vec::with_capacity(modules.len());
     for module in modules {
         if !crate::on_load::is_available(Eterm::from_atom(module)) {
             continue;
         }
-        if let Some(name) = atom::name(module).filter(|name| !OTP_PRELOADS.contains(name)) {
-            let path = beam_filename(name).and_then(|file| {
-                let folded = file.to_ascii_lowercase();
-                dirs.iter()
-                    .filter(|(_, index)| {
-                        !file.is_ascii()
-                            || index
-                                .as_ref()
-                                .is_none_or(|files| files.contains(folded.as_bytes()))
-                    })
-                    .map(|(dir, _)| dir.join(&file))
-                    .find(|path| path.is_file())
-            });
-            let location = location_term(p, path);
-            if location.is_list() {
-                let entry = heap::make_tuple(p, &[Eterm::from_atom(module), location]);
-                entries.push(entry);
-            }
+        if atom::name(module).is_some_and(|name| !OTP_PRELOADS.contains(&name)) {
+            let entry = heap::make_tuple(p, &[Eterm::from_atom(module), embedded]);
+            entries.push(entry);
         }
     }
     Ok(heap::make_list(p, &entries))
-}
-
-// Bootstrap is a one-time snapshot. Inventory names once so every missing .beam
-// need not issue a stat in each directory. Fold ASCII case to keep possible hits
-// on case-insensitive volumes, and use ordinary lookup for non-ASCII or incomplete
-// inventories. The final stat still checks permissions, symlinks and file types.
-fn boot_dir_index(dir: &Path) -> Option<HashSet<Vec<u8>>> {
-    let mut files = HashSet::new();
-    for item in std::fs::read_dir(dir).ok()? {
-        let file = item.ok()?.file_name();
-        let bytes = file.as_encoded_bytes();
-        if !bytes.is_ascii() || bytes.ends_with(b".") || bytes.ends_with(b" ") {
-            return None;
-        }
-        let folded = bytes.to_ascii_lowercase();
-        if folded.ends_with(b".beam") {
-            files.insert(folded);
-        }
-    }
-    Some(files)
 }
 
 fn discover_apps(lib: &Path) -> BTreeMap<String, PathBuf> {
