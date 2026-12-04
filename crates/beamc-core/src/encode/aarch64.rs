@@ -25,7 +25,7 @@
 use crate::abi::{CTX_OFF_X_EXTRA, CTX_OFF_X_REGS, CTX_X_MAX_ARGS, CTX_X_REG_COUNT};
 use crate::encode::{
     CTX_OFF_HEAP_TOP, CTX_OFF_REDS_LEFT, CTX_OFF_SAVED_PC, CTX_OFF_SAVED_SP, CTX_OFF_SCHED_OS_SP,
-    assemble_functions, enc_err, finish_program, sym_ref_name, CompiledProgram, FuncCode,
+    enc_err, finish_program, sym_ref_name, CompiledProgram, FuncCode,
     FuncFixup, FuncLayout, RelocKind, Relocation,
 };
 use crate::mach::{
@@ -1292,6 +1292,7 @@ fn encode_body(
         prim_fixups: Vec::new(),
     };
     let layout = encode_function(&mut p, prog, &prog.functions[fi], outline, wide_prim_ids)?;
+    let align = super::function_alignment(&prog.functions[fi], fi, Target::LinuxAArch64, 4) as u8;
     Ok(FuncCode {
         text: p.e.buf,
         relocs: p.relocs,
@@ -1300,6 +1301,7 @@ fn encode_body(
         sym_fixups: Vec::new(),
         layout,
         meta: crate::encode::empty_meta(),
+        align,
     })
 }
 
@@ -1323,7 +1325,7 @@ pub(super) fn assemble_code_with_entries(
 ) -> Result<CompiledProgram, CompileError> {
     let b = BRK0.to_le_bytes();
     let cold_calls = cold_pool::append(&mut codes)?;
-    let a = assemble_functions(codes, b);
+    let a = super::assemble_functions(codes, b);
     let mut layouts = a.layouts;
     let mut metas = a.metas;
     let mut e = A64Emitter::new();

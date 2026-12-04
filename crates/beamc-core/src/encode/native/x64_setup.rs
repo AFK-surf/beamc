@@ -96,7 +96,9 @@ impl Setup {
         let (marker, addend) = self.marker();
         let pos = if self.is_tail_jump() {
             let pos = e.jmp32();
-            e.ud2();
+            if !matches!(self, Self::Propagate(_)) {
+                e.ud2();
+            }
             pos
         } else {
             e.call32()
@@ -231,10 +233,16 @@ pub(in crate::encode) fn emit(
 ) -> usize {
     let (setup, width, safepoint) = match ops {
         [MachOp::GrowStack { frame }, ..] if in_cold => (Setup::GrowStack(*frame), 1, None),
+        // Retained alongside the 3-op arm for callers/tests that include a trailing `Trap`.
         [MachOp::MovRI { dst, imm: TERM_THE_NON_VALUE }, MachOp::FrameExit { frame },
             MachOp::Ret, MachOp::Trap] if in_cold && *dst == X86_REGS.rets[0] =>
         {
             (Setup::Propagate(*frame), 4, None)
+        }
+        [MachOp::MovRI { dst, imm: TERM_THE_NON_VALUE }, MachOp::FrameExit { frame },
+            MachOp::Ret] if in_cold && *dst == X86_REGS.rets[0] =>
+        {
+            (Setup::Propagate(*frame), 3, None)
         }
         [MachOp::FrameExit { frame }, MachOp::Ret, MachOp::Trap, ..] if *frame >= 128 => {
             (Setup::FrameExitRet(*frame), 3, None)
@@ -753,10 +761,9 @@ mod tests {
         resolve(&mut e, &mut relocs).unwrap();
         for (i, frame) in [24, 40, 24].into_iter().enumerate() {
             let call = 5 * i;
-            let jump = 15 + 7 * i;
+            let jump = 15 + 5 * i;
             assert_eq!(e.buf[call], 0xe8);
             assert_eq!(e.buf[jump], 0xe9);
-            assert_eq!(&e.buf[jump + 5..jump + 7], &[0x0f, 0x0b]);
             let growth = target(&e, call);
             let exit = target(&e, jump);
             assert_eq!(&e.buf[growth..growth + 2], &[0x41, 0xba]);
@@ -766,7 +773,7 @@ mod tests {
                 &[0xb8, 0x13, 0, 0, 0, 0x48, 0x83, 0xc4, frame, 0xc3, 0x0f, 0x0b]);
         }
         assert_eq!(target(&e, 0), target(&e, 10));
-        assert_eq!(target(&e, 15), target(&e, 29));
+        assert_eq!(target(&e, 15), target(&e, 25));
         assert_eq!(relocs.len(), 2);
         assert!(relocs.iter().all(|r| r.symbol == "beamrt_grow_stack_thunk" && r.addend == -4));
     }

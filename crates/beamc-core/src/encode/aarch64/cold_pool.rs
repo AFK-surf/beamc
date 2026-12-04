@@ -109,7 +109,8 @@ fn append_group(
 ) -> Result<(), CompileError> {
     let mut sites = Vec::new();
     for code in &mut *codes {
-        let base = text_end.next_multiple_of(16);
+        let align = u64::from(code.align.max(1));
+        let base = text_end.next_multiple_of(align);
         take_sites(code, base, &mut sites)?;
         *text_end = base + code.text.len() as u64;
     }
@@ -200,6 +201,7 @@ mod tests {
             sym_fixups: Vec::new(),
             layout: FuncLayout { start: 0, len: 4, safepoint_pcs: Vec::new() },
             meta: empty_meta(),
+            align: 16,
         }
     }
 

@@ -56,7 +56,7 @@ use crate::pipeline::{par_map, Timings};
 use crate::v3_cache::Enc;
 
 /// Bump when the key derivation or the entry codec changes.
-pub const BACKEND_CAS_SCHEMA: &str = "beamc-backend-cas-v8";
+pub const BACKEND_CAS_SCHEMA: &str = "beamc-backend-cas-v9";
 /// Pack namespace: code key -> encoded function.
 pub const CODE_PACK: &str = "bk-code";
 
@@ -1075,7 +1075,7 @@ fn get_regalloc_source(r: &mut R) -> Option<RegAllocSource> {
     })
 }
 
-const ENTRY_MAGIC: &[u8] = b"bk3\0";
+const ENTRY_MAGIC: &[u8] = b"bk4\0";
 
 /// A cached function: the parts of its `PhysMachFunction` assembly reads (scalars, primitive
 /// descriptors, and its literal `LeaSym`s as the only ops), and its code.
@@ -1132,7 +1132,9 @@ fn encode_entry(f: &PhysMachFunction, c: &FuncCode) -> Vec<u8> {
         sym_fixups,
         layout,
         meta,
+        align,
     } = c;
+    w.u8(*align);
     w.bytes(text);
     w.u32(relocs.len() as u32);
     for Relocation {
@@ -1268,6 +1270,7 @@ fn decode_entry(b: &[u8]) -> Option<CachedFunc> {
         regalloc_source,
         prims,
     };
+    let align = r.u8()?;
     let text = r.bytes()?;
     let n = r.len()?;
     let mut relocs = Vec::with_capacity(n);
@@ -1355,6 +1358,7 @@ fn decode_entry(b: &[u8]) -> Option<CachedFunc> {
                 pcln,
                 missing_safepoint,
             },
+            align,
         },
     })
 }
@@ -1896,6 +1900,7 @@ mod tests {
                 }],
                 missing_safepoint: false,
             },
+            align: 16,
         };
         let b = encode_entry(&f, &c);
         let d = decode_entry(&b).unwrap();
