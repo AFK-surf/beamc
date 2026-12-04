@@ -1842,6 +1842,12 @@ pub unsafe extern "C" fn beamrt_entry_main(
     *PLAIN_ARGS.lock().unwrap_or_else(|e| e.into_inner()) = args;
     scheduler::runtime();
     crate::nif_bridge::install_hooks();
+    if prog.otp_boot {
+        if let Err(error) = crate::os_signals::install_otp_defaults() {
+            eprintln!("beamrt: cannot initialize OTP OS signal handling: {error}");
+            return 2;
+        }
+    }
     let reason = scheduler::spawn_compiled_and_wait(
         boot_entry as *const () as usize,
         &[],
