@@ -29,7 +29,9 @@ use crate::scheduler::{self, SpawnOpts};
 use crate::term::{Eterm, FunEntry};
 use crate::{atom, gc, map, record};
 use beamc_core::abi;
-use beamc_core::abi_names::tables::{CodeExportEntry, ExportTableEntry};
+use beamc_core::abi_names::tables::{
+    CodeExportEntry, CompactExportEntry, CompactExportModule, ExportTableEntry,
+};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -62,18 +64,53 @@ fn ret(p: &mut Process, r: Result<Eterm, Exc>) -> u64 {
 type ExportKey = (u32, u32, u32);
 
 #[derive(Clone, Copy, Debug)]
+pub(crate) enum CodeExportRows {
+    Legacy(&'static [CodeExportEntry]),
+    Compact {
+        modules: &'static [CompactExportModule],
+        entries: &'static [CompactExportEntry],
+    },
+}
+
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct CodeExports {
     pub base: usize,
-    pub entries: &'static [CodeExportEntry],
+    pub rows: CodeExportRows,
+}
+
+fn compact_module_rows(
+    module: u32,
+    modules: &[CompactExportModule],
+    entries: &'static [CompactExportEntry],
+) -> Option<&'static [CompactExportEntry]> {
+    let index = modules
+        .binary_search_by_key(&module, |row| row.mod_atom)
+        .ok()?;
+    let first = modules[index].first as usize;
+    let end = modules
+        .get(index + 1)
+        .map_or(entries.len(), |row| row.first as usize);
+    entries.get(first..end)
 }
 
 impl CodeExports {
     fn lookup(self, key: ExportKey) -> Option<usize> {
-        let i = self
-            .entries
-            .binary_search_by_key(&key, CodeExportEntry::key)
-            .ok()?;
-        let off = self.entries[i].xentry;
+        let off = match self.rows {
+            CodeExportRows::Legacy(entries) => {
+                let i = entries
+                    .binary_search_by_key(&key, CodeExportEntry::key)
+                    .ok()?;
+                entries[i].xentry
+            }
+            CodeExportRows::Compact { modules, entries } => {
+                let packed = CompactExportEntry::pack_key(key.1, key.2)?;
+                let rows = compact_module_rows(key.0, modules, entries)?;
+                let i = rows
+                    .binary_search_by_key(&packed, |row| row.packed_key)
+                    .ok()?;
+                rows[i].xentry
+            }
+        };
         (off != 0).then_some(self.base + off as usize)
     }
 
@@ -82,10 +119,38 @@ impl CodeExports {
         if off == 0 {
             return None;
         }
-        self.entries
-            .iter()
-            .find(|e| e.xentry == off)
-            .map(|e| (e.mod_atom, e.fun_atom))
+        match self.rows {
+            CodeExportRows::Legacy(entries) => entries
+                .iter()
+                .find(|e| e.xentry == off)
+                .map(|e| (e.mod_atom, e.fun_atom)),
+            CodeExportRows::Compact { modules, entries } => {
+                let index = entries.iter().position(|e| e.xentry == off)?;
+                let index_in_modules = modules.partition_point(|m| m.first as usize <= index);
+                let module = &modules[index_in_modules.checked_sub(1)?];
+                Some((module.mod_atom, entries[index].key().0))
+            }
+        }
+    }
+
+    pub(crate) fn module_exports(self, module: u32) -> Vec<(u32, u32)> {
+        match self.rows {
+            CodeExportRows::Legacy(entries) => {
+                let first = entries.partition_point(|entry| entry.mod_atom < module);
+                entries[first..]
+                    .iter()
+                    .take_while(|entry| entry.mod_atom == module)
+                    .map(|entry| (entry.fun_atom, entry.arity))
+                    .collect()
+            }
+            CodeExportRows::Compact { modules, entries } => {
+                compact_module_rows(module, modules, entries)
+                    .unwrap_or_default()
+                    .iter()
+                    .map(CompactExportEntry::key)
+                    .collect()
+            }
+        }
     }
 }
 
@@ -1775,6 +1840,56 @@ mod resolve_call_tests {
             crate::process::MIN_HEAP_SIZE,
             crate::asm_ctx::alloc_stack(64 * 1024),
         )
+    }
+
+    #[test]
+    fn compact_exports_preserve_order_disabled_entries_and_owners() {
+        static MODULES: [CompactExportModule; 2] = [
+            CompactExportModule {
+                mod_atom: 10,
+                first: 0,
+            },
+            CompactExportModule {
+                mod_atom: 30,
+                first: 3,
+            },
+        ];
+        static ROWS: [CompactExportEntry; 4] = [
+            CompactExportEntry {
+                packed_key: (11 << 8) | 1,
+                xentry: 4,
+            },
+            CompactExportEntry {
+                packed_key: (11 << 8) | 2,
+                xentry: 8,
+            },
+            CompactExportEntry {
+                packed_key: (15 << 8) | 3,
+                xentry: 0,
+            },
+            CompactExportEntry {
+                packed_key: (11 << 8) | 1,
+                xentry: 4,
+            },
+        ];
+        let code = CodeExports {
+            base: 100,
+            rows: CodeExportRows::Compact {
+                modules: &MODULES,
+                entries: &ROWS,
+            },
+        };
+        assert_eq!(code.lookup((10, 11, 2)), Some(108));
+        assert_eq!(code.lookup((30, 11, 1)), Some(104));
+        assert_eq!(code.lookup((10, 15, 3)), None);
+        assert_eq!(code.lookup((20, 11, 1)), None);
+        assert_eq!(code.lookup((10, 11, 257)), None);
+        assert_eq!(code.lookup((10, 0x0100_000b, 1)), None);
+        assert_eq!(code.owner(104), Some((10, 11)));
+        assert_eq!(code.owner(100), None);
+        assert_eq!(code.module_exports(10), vec![(11, 1), (11, 2), (15, 3)]);
+        assert_eq!(code.module_exports(30), vec![(11, 1)]);
+        assert!(code.module_exports(1).is_empty());
     }
 
     #[test]

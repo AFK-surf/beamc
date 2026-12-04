@@ -128,6 +128,9 @@ pub const PROGRAM_DESC_MAGIC_PACKED_STACK_MAPS: u64 = u64::from_le_bytes(*b"beam
 /// Packed startup metadata with support for delta-encoded line-table blocks.
 pub const PROGRAM_DESC_MAGIC_DELTA_PCLN: u64 = u64::from_le_bytes(*b"beamc\0\0\x06");
 
+/// Startup metadata supporting compact exports and byte-column literals.
+pub const PROGRAM_DESC_MAGIC_COMPACT_METADATA: u64 = u64::from_le_bytes(*b"beamc\0\0\x07");
+
 /// In a paged descriptor this flag accompanies `COMPACT_PCLN`.
 pub const PAGED_PCLN: u32 = 1 << 30;
 pub const PCLN_PAGE_SHIFT: u32 = 12;
@@ -187,6 +190,42 @@ pub const CODE_EXPORT_LOCAL_FUNS: u32 = 1;
 
 /// The reflection blob is block-compressed. The displacement is still 8-byte aligned.
 pub const CODE_EXPORT_PACKED_REFLECTION: u32 = 1 << 1;
+/// The export rows use the standalone module directory and compact entries.
+pub const CODE_EXPORT_COMPACT_ENTRIES: u32 = 1 << 2;
+pub const CODE_EXPORT_FLAGS: u32 = CODE_EXPORT_REFLECTION
+    | CODE_EXPORT_LOCAL_FUNS
+    | CODE_EXPORT_PACKED_REFLECTION
+    | CODE_EXPORT_COMPACT_ENTRIES;
+
+// After TableHeader: this header, the module directory, then the export rows.
+// The main header counts export rows. Each module owns the rows up to the
+// next module's first index, or the total row count for the final module.
+table_record!(CompactExportHeader, 8, {
+    module_count: u32 = 0,
+    reserved: u32 = 4,
+});
+table_record!(CompactExportModule, 8, {
+    mod_atom: u32 = 0,
+    first: u32 = 4,
+});
+table_record!(CompactExportEntry, 8, {
+    packed_key: u32 = 0,
+    xentry: u32 = 4,
+});
+
+impl CompactExportEntry {
+    pub fn pack_key(fun_atom: u32, arity: u32) -> Option<u32> {
+        if fun_atom > u32::MAX >> 8 || arity > u8::MAX as u32 {
+            return None;
+        }
+        Some((fun_atom << 8) | arity)
+    }
+
+    pub fn key(&self) -> (u32, u32) {
+        (self.packed_key >> 8, self.packed_key & u8::MAX as u32)
+    }
+}
+
 pub const REFLECTION_BLOCK_BYTES: usize = 64 * 1024;
 pub const REFLECTION_RAW_BLOCK: u32 = 1 << 31;
 table_record!(ReflectionBlock, 12, {
@@ -324,6 +363,12 @@ table_record!(PackedLiteralAreaHeader, 32, {
 /// The same packed words in one zlib-wrapped DEFLATE stream. The packed
 /// header's encoded length counts the compressed bytes.
 pub const PACKED_LITERAL_DEFLATE_TABLE: u32 = 3;
+
+/// One zlib stream of fixed-size word blocks (the last may be short).
+/// Each block has all its pointer bitmaps, then immediate byte columns 1–7,
+/// pointer byte columns 1–3, and finally the low bytes in original word order.
+pub const PACKED_LITERAL_COLUMN_DEFLATE_TABLE: u32 = 4;
+pub const PACKED_LITERAL_COLUMN_WORDS: usize = 128 * 1024;
 
 /// With the paged program descriptor, the previously unused flag combination
 /// `PAGED_PCLN` without `COMPACT_PCLN` denotes the compressed line table.
