@@ -2011,28 +2011,17 @@ fn b_read_timer(_: &mut Process, a: &[Eterm]) -> BifResult {
         None => Eterm::FALSE,
     })
 }
-fn time_in_unit(p: &mut Process, unit: Option<Eterm>, ns: u128) -> BifResult {
-    let ns = heap::make_int_i128(p, ns as i128);
-    match unit {
-        Some(unit) => crate::bif_apps::convert_time_unit(p, &[ns, crate::atom!("native"), unit]),
-        None => Ok(ns),
-    }
-}
-
 fn b_monotonic_time(p: &mut Process, a: &[Eterm]) -> BifResult {
-    time_in_unit(
-        p,
-        a.first().copied(),
-        scheduler::runtime().start.elapsed().as_nanos(),
-    )
+    let ns = scheduler::runtime().start.elapsed().as_nanos() as i128;
+    crate::bif_apps::native_time_in(p, ns, a.first().copied())
 }
 
 fn b_system_time(p: &mut Process, a: &[Eterm]) -> BifResult {
     let ns = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
+        .map(|d| d.as_nanos() as i128)
         .unwrap_or(0);
-    time_in_unit(p, a.first().copied(), ns)
+    crate::bif_apps::native_time_in(p, ns, a.first().copied())
 }
 fn b_timestamp(p: &mut Process, _: &[Eterm]) -> BifResult {
     let us = std::time::SystemTime::now()

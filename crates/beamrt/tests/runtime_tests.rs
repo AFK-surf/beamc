@@ -3456,6 +3456,40 @@ fn t11a_time_bifs() {
             ok(p, "erlang", "convert_time_unit", &[big, ns, s]),
             "1180591620717"
         );
+        // A small time with a bignum unit takes the arbitrary-precision path.
+        let unit = p.call_bif("erlang", "bsl", &[Eterm::small(1), Eterm::small(80)]);
+        let unit = unit.unwrap();
+        let perf = a("perf_counter");
+        assert_eq!(
+            ok(
+                p,
+                "erlang",
+                "convert_time_unit",
+                &[Eterm::small(5), perf, unit]
+            ),
+            "6044629098073145"
+        );
+        assert_eq!(
+            ok(
+                p,
+                "erlang",
+                "convert_time_unit",
+                &[Eterm::small(-7), unit, unit]
+            ),
+            "-7"
+        );
+        // A reading in a unit agrees with the native reading converted.
+        let native = ok(p, "erlang", "monotonic_time", &[]);
+        let in_ms = ok(p, "erlang", "monotonic_time", &[ms]);
+        let (native, in_ms) = (
+            native.parse::<i128>().unwrap(),
+            in_ms.parse::<i128>().unwrap(),
+        );
+        assert!(in_ms >= native.div_euclid(1_000_000), "{in_ms} {native}");
+        let sys_s = ok(p, "erlang", "system_time", &[s]).parse::<i64>().unwrap();
+        assert!(sys_s > 1_700_000_000, "{sys_s}");
+        assert!(bif(p, "erlang", "monotonic_time", &[a("foo")]).is_err());
+        assert!(bif(p, "erlang", "system_time", &[Eterm::small(0)]).is_err());
         // Dates.
         let u = ok(p, "erlang", "universaltime", &[]);
         assert!(u.starts_with("{{20") && u.matches(',').count() == 5, "{u}");
