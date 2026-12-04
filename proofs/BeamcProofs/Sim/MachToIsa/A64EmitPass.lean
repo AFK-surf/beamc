@@ -20,6 +20,11 @@ inductive A64StraightEffect : mach.MachOp → A64PendingMove → A64PendingMove 
       (fun m => EffPre op (m.set d.val (m.regs a.val))) →
       A64StraightEffect op (some (d, a)) none ws
 
+/-- A pinned counter debit at a non-fused boundary emits one `SUBS`. -/
+def A64DebitEncoding (op : mach.MachOp) (words : List (BitVec 32)) : Prop :=
+  ∀ imm, op = .AluRI .Sub 27#u8 imm → 0 ≤ imm.val → imm.val < 4096 →
+    ∃ word, words = [word] ∧ decodeA64 word = some (.addSubImm true true false 27 27 (imm.bv.setWidth 12))
+
 /-- One recorded source op, with its exact byte image and changes to the fixup tables. -/
 inductive A64Emission :
     mach.MachOp → A64Emitter → OpsState → A64Emitter → OpsState → A64PendingMove → A64PendingMove → Prop where
@@ -33,7 +38,8 @@ inductive A64Emission :
       st'.func_fixups = st.func_fixups → st'.bad = st.bad →
       A64Emission (localBranchOp cc l) e st e' st' none none
   | straight {op e st e' ws phaseIn phaseOut} : Straight op → A64StraightEffect op phaseIn phaseOut ws → ws.length ≤ 5 →
-      e'.buf.val = e.buf.val ++ (ws.map le32).flatten → A64Emission op e st e' st phaseIn phaseOut
+      e'.buf.val = e.buf.val ++ (ws.map le32).flatten → (phaseIn = none → A64DebitEncoding op ws) →
+      A64Emission op e st e' st phaseIn phaseOut
 
 private theorem emission_bounds {op e st e' st' phaseIn phaseOut} (he : A64Emission op e st e' st' phaseIn phaseOut) :
     e'.buf.val.length ≤ e.buf.val.length + 20 ∧
@@ -44,7 +50,7 @@ private theorem emission_bounds {op e st e' st' phaseIn phaseOut} (he : A64Emiss
   cases he with
   | label hp => simp
   | branch hb _ hp hl hk hlabels _ _ _ _ => simp [hb, le32, hp, hl, hk, hlabels]
-  | straight _ _ hlen hb => simp only [hb, List.length_append, flat_len, true_and]; omega
+  | straight _ _ hlen hb _ => simp only [hb, List.length_append, flat_len, true_and]; omega
 
 private theorem a64_emit_one (e : A64Emitter) (st : OpsState) (ops : Slice mach.MachOp)
     (i : Std.Usize) (pb : Std.U32) (op : mach.MachOp)
@@ -60,7 +66,30 @@ private theorem a64_emit_one (e : A64Emitter) (st : OpsState) (ops : Slice mach.
       A64Emission op e st e' st' none none := by
   by_cases hs : Straight op
   · obtain ⟨e', ws, he, hbytes, hlen, hrun⟩ := emit_op_straight e st ops i pb op hop hs hf hnf hb
-    exact ⟨e', st, he, .straight hs (.ordinary hrun) hlen hbytes⟩
+    refine ⟨e', st, he, .straight hs (.ordinary hrun) hlen hbytes ?_⟩
+    intro _ imm same nonnegative fits
+    subst op
+    obtain ⟨emitted, word, emit, bytes, decoded⟩ :=
+      alu_ri3_addsub_spec e true 27#u8 27#u8 imm nonnegative fits (by omega)
+    have actual : encode.aarch64.emit_op e st ops i pb = ok (1#usize, emitted, st) := by
+      simp only [encode.aarch64.emit_op, slice_index_ok' ops i _ hop, bind_ok,
+        A64Emitter.alu_ri, addSubOp] at emit ⊢
+      rw [emit, bind_ok]
+    have same := congrArg (fun result : Usize × A64Emitter × OpsState => result.2.1)
+      (ok_injective (he.symm.trans actual))
+    change e' = emitted at same
+    rw [← same] at bytes
+    have flat : (ws.map le32).flatten = le32 word := List.append_cancel_left (hbytes.symm.trans bytes)
+    have size := congrArg List.length flat
+    simp only [flat_len, le32, List.length_cons, List.length_nil] at size
+    have one : ws.length = 1 := by omega
+    obtain ⟨other, rfl⟩ := List.length_eq_one_iff.mp one
+    have loaded : fetch32 (le32 other) 0 = some other := by simpa using fetch32_le32 [] [] other
+    have loadedWord : fetch32 (le32 word) 0 = some word := by simpa using fetch32_le32 [] [] word
+    have eqBytes : le32 other = le32 word := by simpa using flat
+    rw [eqBytes] at loaded
+    have matched : other = word := Option.some.inj (loaded.symm.trans loadedWord)
+    exact ⟨word, congrArg List.singleton matched, by simpa using decoded⟩
   · cases op with
     | Label l =>
       obtain ⟨st', he, p, vp, rfl⟩ := emit_op_label e st ops i pb l hop (hl _ rfl) (by omega)
@@ -131,8 +160,11 @@ private theorem a64_emit_next {e0 st0 e st} (ops : Slice mach.MachOp) (pb : Std.
         · have hi' := getSome_lt hnext
           have he := a64_emit_fused e e' st ops i pb d a next hg.1 hg.2 hget hnext hyes
           have defer := A64Emission.straight (e := e) (st := st) (e' := e) (by trivial)
-            (A64StraightEffect.defer (d := d) (a := a)) (by decide) (by simp)
-          have fused := A64Emission.straight (st := st) hs (.fused (fun c p s m hb hp hr _ => hblock c p s m hb hp hr trivial)) hlen hbytes
+            (A64StraightEffect.defer (d := d) (a := a)) (by decide) (by simp) (by
+              intro _ imm same; cases same)
+          have fused := A64Emission.straight (st := st) hs
+            (.fused (fun c p s m hb hp hr _ => hblock c p s m hb hp hr trivial)) hlen hbytes
+            (by intro impossible; cases impossible)
           exact ⟨2#usize, e', st, he, by decide, by change i.val + 2 ≤ _; omega,
             .snoc (.snoc hprefix hget defer) hnext fused⟩
     · apply one

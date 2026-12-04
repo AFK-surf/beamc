@@ -16,7 +16,8 @@ structure A64Layout (ops : List mach.MachOp) (code : List Std.U8)
     pending i = none ∧ pending (i + 1) = none ∧ addr (i + 1) = addr i
   straight : ∀ i op, ops[i]? = some op → Straight op → ∃ ws,
     CodeAt code (addr i) ws ∧ addr (i + 1) = addr i + 4 * ws.length ∧
-    A64StraightEffect op (pending i) (pending (i + 1)) ws
+    A64StraightEffect op (pending i) (pending (i + 1)) ws ∧
+    (pending i = none → A64DebitEncoding op ws)
   jmp : ∀ i l, ops[i]? = some (.Jmp l) → pending i = none ∧ ∃ w d,
     fetch32 code (addr i) = some w ∧ decodeA64 w = some (.branch false d) ∧
     ∀ k, LabelAt ops l k → brTarget (addr i) d.toInt = some (addr k)
@@ -59,7 +60,7 @@ private theorem a64_straight_match {ops code addr pending} (h : A64Layout ops co
     {op m s} (hi : ops[m.pc]? = some op) (hop : Straight op)
     (hs : A64FusedMatch addr pending m s) (hen : EffPre op m) :
     ∃ s', Star (a64LTS code) s [] s' ∧ A64FusedMatch addr pending ((effOp op m).adv) s' := by
-  obtain ⟨ws, hcode, hlen, hblock⟩ := h.straight _ _ hi hop
+  obtain ⟨ws, hcode, hlen, hblock, _⟩ := h.straight _ _ hi hop
   obtain ⟨s', hrun, hpc, hr⟩ := a64_run_straight hblock hcode hs.1 hs.2 hen
   have hp : ((effOp op m).adv).pc = m.pc + 1 := by simp [MState.adv]
   exact ⟨s', hrun, hp.symm ▸ hpc.trans hlen.symm, hp.symm ▸ hr⟩

@@ -74,7 +74,7 @@ theorem x86_movRI_block {bs i d v} (hd : d.val < 16)
   exact ⟨_, x86_run_one hf hdec (ExecX86.movRI hpfx himm), rfl,
     x86_write_regs hm d v.bv hd, hm.cmp, hm.mem, hm.overflow⟩
 
-private theorem x86_alu_rel {m s} (h : RegsRelX86 m s) (op : mach.AluOp)
+theorem x86_alu_rel {m s} (h : RegsRelX86 m s) (op : mach.AluOp)
     (d : Std.U8) (hd : d.val < 16) (b : BitVec 64) (n : Nat) :
     RegsRelX86 ((m.set d.val (aluVal op (m.regs d.val) b)).setFlags
       (aluFlags op (m.regs d.val) b)) ((s.alu op (d.bv.setWidth 4) b).adv n) := by

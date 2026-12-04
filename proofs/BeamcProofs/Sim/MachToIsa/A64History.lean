@@ -46,7 +46,7 @@ theorem A64Emission.extension {op e st e' st' phaseIn phaseOut} (h : A64Emission
   cases h with
   | label => exact ⟨[], by simp⟩
   | @branch cc _ _ _ _ _ _ hb _ _ _ _ _ _ _ _ _ => exact ⟨[a64Placeholder cc], by simpa using hb⟩
-  | @straight _ _ _ _ ws _ _ _ _ _ hb => exact ⟨ws, hb⟩
+  | @straight _ _ _ _ ws _ _ _ _ _ hb _ => exact ⟨ws, hb⟩
 
 theorem A64Emission.control_phase {op e st e' st' phaseIn phaseOut}
     (h : A64Emission op e st e' st' phaseIn phaseOut) (hcontrol : ¬ Straight op) : phaseIn = none ∧ phaseOut = none := by

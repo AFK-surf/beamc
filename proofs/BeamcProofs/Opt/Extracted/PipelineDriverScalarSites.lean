@@ -13,8 +13,43 @@ namespace BeamcProofs.Opt.Extracted.Pipeline
 open Aeneas Aeneas.Std Result BeamcCore.Opt
 open BeamcProofs.Spec FullMachine FullSsa
 open FullPassSound.Fold (FoldExecution PeepholeExecution)
-open FullPassSound.Gvn (GvnExecution)
-open FullPassSound.Licm (AppendedPreheader HoistRound)
+open FullPassSound.Gvn (GvnExecution ReferenceExternalEntries)
+open FullPassSound.Licm (AppendedPreheader HoistRound LinkedHoistRound HoistRoundSilence)
+
+/-- The verifier and the actual GVN execution supply the selected code and
+its function-local verification facts. These are the remaining inputs. -/
+structure GvnDriverInputs {World : Type} (ctx : DriverProjection World)
+    (runtime : Runtime World) {p q : ssa.SsaProgram} {i : Usize} {count : U32}
+    (run : GvnExecution p q i count) where
+  before : CoreToFullSsa.program p (ctx.external p) = some (ctx.program p)
+  after : CoreToFullSsa.program q (run.pcLayout.exports (ctx.external p)) = some (ctx.program q)
+  exports : ReferenceExternalEntries p (ctx.external p)
+  verified : opt.verify_all p = ok true
+  bounds : FactReadScope.IndexBounds p
+  gvnEdgesFit : ∀ starts edges : alloc.vec.Vec U32,
+    opt.cfg.dom_intervals (UScalar.cast .Usize run.segments.total) starts.deref edges.deref =
+      ok (run.segments.dom_pre, run.segments.dom_last) → edges.val.length < 2 ^ 32
+  verifierEdgesFit : ∀ graph, ssa.verify.build_segments run.original = ok graph →
+    graph.slist.val.length < 2 ^ 32
+  runtimeLink : (ctx.program p).RuntimeLinked runtime
+  entry : DriverCall ctx p q
+
+/-- Each LICM round uses the checker results for the program it read. Its
+graph construction supplies the row counts and their bounds. -/
+structure LicmDriverInputs {World : Type} (ctx : DriverProjection World)
+    (runtime : Runtime World) {p q : ssa.SsaProgram} {i : Usize} {facts next : opt.facts.Facts}
+    (round : HoistRound i p q facts next) where
+  lowered : LinkedHoistRound round (ctx.program p) (ctx.program q) (ctx.external p)
+  wellFormed : opt.wf.check_program p = ok (.Ok ())
+  verified : opt.verify_all p = ok true
+  bounds : FactReadScope.IndexBounds p
+  segmentsFit : ∀ graph, ssa.verify.build_segments round.source = ok graph →
+    graph.slist.val.length < 2 ^ 32
+  typesFit : round.result.val_types.val.length ≤ 2 ^ 32
+  exports : ReferenceExternalEntries p (ctx.external p)
+  quiet : HoistRoundSilence round
+  runtimeLink : (ctx.program p).RuntimeLinked runtime
+  entry : DriverCall ctx p q
 
 structure ScalarDriverSites {World : Type} (ctx : DriverProjection World)
     (runtime : Runtime World) : Prop where
@@ -47,9 +82,9 @@ structure ScalarDriverSites {World : Type} (ctx : DriverProjection World)
     Nonempty (SpecLoop.Linked runtime (ctx.program p) (ctx.program q) (ctx.initial p) (ctx.initial q) edit)
   peephole : ∀ {p q i facts next} (run : PeepholeExecution p q i facts next), p ≠ q →
     Nonempty (PeepholeDriverSite ctx runtime run)
-  gvn : ∀ {p q i n} (run : GvnExecution p q i n), p ≠ q → Nonempty (GvnDriverSite ctx runtime run)
+  gvn : ∀ {p q i n} (run : GvnExecution p q i n), p ≠ q → Nonempty (GvnDriverInputs ctx runtime run)
   licm : ∀ {p q i facts next} (round : HoistRound i p q facts next),
-    Nonempty (LicmDriverSite ctx runtime round)
+    Nonempty (LicmDriverInputs ctx runtime round)
   sink : ∀ {p i f g count} (sweep : SinkLayout.Sweep f g count), f ≠ g →
     let before := replaceFunction p i f
     let after := replaceFunction p i g
@@ -103,8 +138,14 @@ theorem ScalarDriverSites.stages {World : Type} {ctx : DriverProjection World} {
     (fun prep => spec_preparation_refines prep sites.preheader) sites.version cleanup
   post ran := scalar_post_refines runtime ran ctx.program ctx.initial
     (fun peep => peephole_driver_refines peep sites.peephole)
-    (fun gvn => gvn_driver_refines gvn sites.gvn)
-    (fun licm => licm_driver_refines licm sites.licm)
+    (fun gvn => gvn_driver_refines gvn (fun run changed => by
+      obtain ⟨site⟩ := sites.gvn run changed
+      exact GvnDriverSite.of_checked run site.before site.after site.exports site.verified site.bounds
+        site.gvnEdgesFit site.verifierEdgesFit site.runtimeLink site.entry))
+    (fun licm => licm_driver_refines licm (fun round => by
+      obtain ⟨site⟩ := sites.licm round
+      exact LicmDriverSite.of_checked round site.lowered site.wellFormed site.verified site.bounds
+        site.segmentsFit site.typesFit site.exports site.quiet site.runtimeLink site.entry))
     (sink_driver_refines sites) cleanup
   endRound ran := end_round_refines runtime ran ctx.program ctx.initial
     (fun _ done => end_round_skipping_refines runtime done ctx.program ctx.initial sites.redirect (fun edit => by

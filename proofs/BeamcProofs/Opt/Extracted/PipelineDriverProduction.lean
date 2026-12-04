@@ -9,6 +9,58 @@ namespace BeamcProofs.Opt.Extracted.Pipeline
 open Aeneas Aeneas.Std Result BeamcCore.Opt
 open BeamcProofs.Spec FullMachine FullSsa
 open FullPassSound.Fold (FoldExecution)
+open FullPassSound.Gvn (ReferenceFunctionCode linked_reference_function)
+
+/-- An actual function in an accepted specialization, with the code and
+entry arity obtained from the installed program and its checkers. -/
+structure DualAbiDriverFunction (p : ssa.SsaProgram) (i : Usize) (f : ssa.SsaFunction)
+    (program : Program) where
+  base : Nat
+  code : ReferenceFunctionCode program f base
+  link : code.link = CoreToFullSsa.programLink p
+  entryArity : code.entry.params.val.length = f.param_types.val.length
+  checks : WellFormed.FunctionChecks p i f
+  verified : ssa.verify.verify_code f = ok 0#u8
+
+private theorem checked_abi_function {p : ssa.SsaProgram} {i : Usize} {f : ssa.SsaFunction}
+    {external : Exports} {program : Program} (lowered : CoreToFullSsa.program p external = some program)
+    (stored : p.functions.val[i.val]? = some f)
+    (facts : WellFormed.FunctionChecks p i f ∧ ssa.verify.verify_code f = ok 0#u8) :
+    Nonempty (DualAbiDriverFunction p i f program) := by
+  obtain ⟨base, code, _, link⟩ := linked_reference_function lowered (List.mem_of_getElem? stored)
+  obtain ⟨entry, found, arity, _⟩ := facts.1.entry
+  have atHead : f.blocks.val.head? = some entry := by
+    rw [List.head?_eq_getElem?]
+    exact found
+  have same : code.entry = entry := Option.some.inj (code.entryRead.symm.trans atHead)
+  exact ⟨⟨base, code, link, same.symm ▸ arity, facts.1, facts.2⟩⟩
+
+/-- Supply accepted programs and relate live states. The driver chooses
+and checks the source, installed wrapper, and installed worker. -/
+structure DualAbiDriverInputs {World : Type} (ctx : DriverProjection World) (runtime : Runtime World)
+    {p q : ssa.SsaProgram} {i worker : Usize} {ps rs : Slice ssa.ValType}
+    (edit : DualAbi.Specialized p q i worker ps rs) where
+  sourceLowered : CoreToFullSsa.program p (ctx.external p) = some (ctx.program p)
+  targetLowered : CoreToFullSsa.program q (ctx.external q) = some (ctx.program q)
+  sourceWellFormed : opt.wf.check_program p = ok (.Ok ())
+  targetWellFormed : opt.wf.check_program q = ok (.Ok ())
+  sourceVerified : opt.verify_all p = ok true
+  targetVerified : opt.verify_all q = ok true
+  relate : DualAbiDriverFunction p i edit.original (ctx.program p) →
+    DualAbiDriverFunction q i edit.wrapper (ctx.program q) →
+    DualAbiDriverFunction q worker edit.worker (ctx.program q) →
+    Nonempty (DualAbi.Linked runtime (ctx.program p) (ctx.program q) (ctx.initial p) (ctx.initial q))
+
+private theorem DualAbiDriverInputs.linked {World : Type} {ctx : DriverProjection World}
+    {runtime : Runtime World} {p q : ssa.SsaProgram} {i worker : Usize} {ps rs : Slice ssa.ValType}
+    {edit : DualAbi.Specialized p q i worker ps rs} (inputs : DualAbiDriverInputs ctx runtime edit) :
+    Nonempty (DualAbi.Linked runtime (ctx.program p) (ctx.program q) (ctx.initial p) (ctx.initial q)) := by
+  obtain ⟨originalChecks, wrapperChecks, workerChecks⟩ := dualabi_function_checks edit
+    inputs.sourceWellFormed inputs.targetWellFormed inputs.sourceVerified inputs.targetVerified
+  obtain ⟨original⟩ := checked_abi_function inputs.sourceLowered edit.originalAt originalChecks
+  obtain ⟨wrapper⟩ := checked_abi_function inputs.targetLowered edit.wrapperAt wrapperChecks
+  obtain ⟨worker⟩ := checked_abi_function inputs.targetLowered edit.installed_worker workerChecks
+  exact inputs.relate original wrapper worker
 
 /-- Concrete inputs to the stages linked here. They mention the actual
 production edits and the state or fact evidence consumed by their proofs. -/
@@ -32,9 +84,8 @@ structure ProductionDriverInputs {World : Type} (ctx : DriverProjection World)
   sroa : ∀ {p q i arity} (edit : Sroa.AppliedOne p q i arity),
     Nonempty (Sroa.ApplicationLink runtime (ctx.program p) (ctx.program q) (ctx.initial p) (ctx.initial q) edit)
   dualAbi : ∀ {p q known witness wid}, opt.dualabi.valid p known witness = ok true →
-    DualAbi.Specialized p q (UScalar.cast .Usize witness.func) wid
-      witness.param_types.deref witness.ret_types.deref →
-    Nonempty (DualAbi.Linked runtime (ctx.program p) (ctx.program q) (ctx.initial p) (ctx.initial q))
+    ∀ edit : DualAbi.Specialized p q (UScalar.cast .Usize witness.func) wid
+      witness.param_types.deref witness.ret_types.deref, Nonempty (DualAbiDriverInputs ctx runtime edit)
   scalar : ScalarDriverSites ctx runtime
 
 theorem ProductionDriverInputs.driver {World : Type} {ctx : DriverProjection World}
@@ -58,7 +109,9 @@ theorem ProductionDriverInputs.driver {World : Type} {ctx : DriverProjection Wor
       (fun {p _ _ i _ _ _} selected ran =>
         hoist_function_refines selected ran (fun edit => inputs.hoist (p := p) (i := i) edit
           (List.getElem?_eq_some_iff.mp selected).1)) cleanup
-    sroaDualAbi := fun ran => sroa_dualabi_refines runtime ran ctx.program ctx.initial inputs.sroa inputs.dualAbi
+    sroaDualAbi := fun ran => sroa_dualabi_refines runtime ran ctx.program ctx.initial inputs.sroa (fun valid edit => by
+      obtain ⟨coverage⟩ := inputs.dualAbi valid edit
+      exact coverage.linked)
     scalar := inputs.scalar.stages inputs.fold cleanup
     finish := {
       one := fun selected ran => finish_function_refines selected ran cleanup (inputs.finish selected ran)

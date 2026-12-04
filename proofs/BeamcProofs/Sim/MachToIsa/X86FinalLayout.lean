@@ -8,11 +8,11 @@ namespace BeamcProofs.Sim
 open beamc_core BeamcProofs BeamcProofs.X86
 
 private theorem straight_emission {op e e' st st'} (h : X86Emission op e st e' st') (hs : Straight op) :
-    ∃ bs, e'.buf.val = e.buf.val ++ bs ∧ BlockX86 bs (effOp op) (EffPre op) := by
+    ∃ bs, e'.buf.val = e.buf.val ++ bs ∧ BlockX86 bs (effOp op) (EffPre op) ∧ X86DebitEncoding op bs := by
   cases h with
   | label => exact False.elim hs
   | @branch cc _ _ _ _ _ _ _ _ _ _ _ _ => cases cc <;> exact False.elim hs
-  | straight _ hblock _ hb => exact ⟨_, hb, hblock⟩
+  | straight _ hblock _ hb debit => exact ⟨_, hb, hblock, debit⟩
 
 theorem x86_layout_after_patch {ops start finish} (h : X86History ops ops.length start finish)
     (hlabels : LocalLabels ops start.2.labels.val.length)
@@ -49,12 +49,12 @@ theorem x86_layout_after_patch {ops start finish} (h : X86History ops ops.length
     exact hsame
   · intro i op hget hs
     have hi := getSome_lt hget
-    obtain ⟨bs, hb, hblock⟩ := straight_emission (h.step i op hi hget) hs
+    obtain ⟨bs, hb, hblock, debit⟩ := straight_emission (h.step i op hi hget) hs
     have hn : h.addr (i + 1) = h.addr i + bs.length := by
       change (h.atOp (i + 1)).1.buf.val.length = (h.atOp i).1.buf.val.length + _
       rw [hb, List.length_append]
     have hw : BytesAt finish.1.buf.val (h.addr i) bs := h.final_bytes hi hb
-    refine ⟨bs, hw.preserve hp.len ?_, hn, hblock⟩
+    refine ⟨bs, hw.preserve hp.len ?_, hn, hblock, debit⟩
     intro j hj hj'
     apply hp.unchanged
     intro k hlt hc

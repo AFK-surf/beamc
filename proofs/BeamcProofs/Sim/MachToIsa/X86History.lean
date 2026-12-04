@@ -42,7 +42,7 @@ theorem X86Emission.extension {op e st e' st'} (h : X86Emission op e st e' st') 
   cases h with
   | label => exact ⟨[], by simp⟩
   | @branch cc _ _ _ _ _ _ hb _ _ _ _ _ => exact ⟨x86BranchBytes cc 0, hb⟩
-  | @straight _ _ _ _ ws _ _ _ hb => exact ⟨ws, hb⟩
+  | @straight _ _ _ _ ws _ _ _ hb _ => exact ⟨ws, hb⟩
 
 theorem X86History.extension {ops start finish} (h : X86History ops ops.length start finish)
     {i j : Nat} (hij : i ≤ j) (hj : j ≤ ops.length) :
