@@ -723,17 +723,15 @@ fn match_failure(p: &mut Process, branch_only: bool, tag: u32, value: Eterm) -> 
     }
 }
 
-fn map_get_elements(p: &mut Process, nargs: usize, branch_only: bool) -> u64 {
-    let m = p.x(0);
-    if !m.is_map() {
-        return match_failure(p, branch_only, abi::ATOM_BADMAP, m);
-    }
-    let mut vals = [Eterm::NIL; abi::CTX_X_REG_COUNT];
-    let Some(vals) = vals.get_mut(..nargs.saturating_sub(1)) else {
+#[inline(never)]
+fn map_get_elements_many(p: &mut Process, m: Eterm, nargs: usize, branch_only: bool) -> u64 {
+    let count = nargs.saturating_sub(1);
+    if count > abi::CTX_X_REG_COUNT {
         return err(p, Exc::badarg());
-    };
+    }
+    let mut vals = [core::mem::MaybeUninit::<Eterm>::uninit(); abi::CTX_X_REG_COUNT];
     let flat = map::flat_parts(m);
-    for (i, out) in vals.iter_mut().enumerate() {
+    for (i, out) in vals[..count].iter_mut().enumerate() {
         let key = p.x(i + 1);
         let value = if let Some((keys, values)) = flat {
             map::flat_get(keys, values, key)
@@ -741,21 +739,35 @@ fn map_get_elements(p: &mut Process, nargs: usize, branch_only: bool) -> u64 {
             map::hamt_get(m, key)
         };
         match value {
-            Some(v) => *out = v,
+            Some(v) => {
+                out.write(v);
+            }
             None => return match_failure(p, branch_only, abi::ATOM_BADKEY, key),
         }
     }
-    for (i, v) in vals.iter().enumerate() {
-        p.set_x(i, *v);
+    for (i, v) in vals[..count].iter().enumerate() {
+        p.set_x(i, unsafe { v.assume_init() });
     }
     1
 }
 
-fn map_put(p: &mut Process, nargs: usize, exact: bool) -> u64 {
-    let m = if nargs == 0 { Eterm::NIL } else { p.x(0) };
+fn map_get_elements(p: &mut Process, nargs: usize, branch_only: bool) -> u64 {
+    let m = p.x(0);
     if !m.is_map() {
-        return err_tag(p, Eterm::from_atom(abi::ATOM_BADMAP), m);
+        return match_failure(p, branch_only, abi::ATOM_BADMAP, m);
     }
+    if nargs == 2 {
+        let key = p.x(1);
+        return match map::get(m, key) {
+            Some(v) => ok1(p, v),
+            None => match_failure(p, branch_only, abi::ATOM_BADKEY, key),
+        };
+    }
+    map_get_elements_many(p, m, nargs, branch_only)
+}
+
+#[inline(never)]
+fn map_put_many(p: &mut Process, m: Eterm, nargs: usize, exact: bool) -> u64 {
     let n = nargs.min(abi::CTX_X_MAX_ARGS).saturating_sub(1) / 2;
     let mut pairs = [core::mem::MaybeUninit::uninit(); (abi::CTX_X_MAX_ARGS - 1) / 2];
     for (i, slot) in pairs[..n].iter_mut().enumerate() {
@@ -769,57 +781,349 @@ fn map_put(p: &mut Process, nargs: usize, exact: bool) -> u64 {
     }
 }
 
+fn map_put(p: &mut Process, nargs: usize, exact: bool) -> u64 {
+    let m = if nargs == 0 { Eterm::NIL } else { p.x(0) };
+    if !m.is_map() {
+        return err_tag(p, Eterm::from_atom(abi::ATOM_BADMAP), m);
+    }
+    if nargs == 3 {
+        let k = p.x(1);
+        let v = p.x(2);
+        return if !exact {
+            let out = map::put(p, m, k, v);
+            ok1(p, out)
+        } else {
+            match map::put_exact1(p, m, k, v) {
+                Ok(out) => ok1(p, out),
+                Err(key) => err_tag(p, Eterm::from_atom(abi::ATOM_BADKEY), key),
+            }
+        };
+    }
+    map_put_many(p, m, nargs, exact)
+}
+
+#[inline]
+fn has_map_fields(p: &Process, nargs: usize) -> u64 {
+    let m = if nargs == 0 { Eterm::NIL } else { p.x(0) };
+    if !m.is_map() {
+        return 0;
+    }
+    let n = nargs.min(abi::CTX_X_MAX_ARGS);
+    if let Some((keys, values)) = map::flat_parts(m) {
+        for i in 1..n {
+            if map::flat_get(keys, values, p.x(i)).is_none() {
+                return 0;
+            }
+        }
+    } else {
+        for i in 1..n {
+            if map::hamt_get(m, p.x(i)).is_none() {
+                return 0;
+            }
+        }
+    }
+    1
+}
+
+#[inline]
+fn update_record(p: &mut Process, mut rd: Rd, nargs: usize) -> u64 {
+    let size = rd.u32() as usize;
+    let _inplace = rd.u32();
+    let count = rd.u32() as usize;
+    let t = if nargs == 0 { Eterm::NIL } else { p.x(0) };
+    if !t.is_tuple() || t.arity() != size {
+        return err(p, Exc::badarg());
+    }
+    let r = heap::make_tuple(p, t.tuple_elems());
+    let ptr = r.boxed_ptr();
+    for k in 0..count {
+        let index = rd.u32() as usize;
+        if index < size {
+            let val = if 1 + k < nargs { p.x(1 + k) } else { Eterm::NIL };
+            // The copy is freshly allocated, and this slot is within its payload.
+            unsafe { *ptr.add(1 + index) = val.0 };
+        }
+    }
+    ok1(p, r)
+}
+
+#[inline]
+fn bs_match_string_fast(p: &Process, mut rd: Rd, nargs: usize) -> u64 {
+    let bits = rd.u64();
+    let bytes = rd.bytes();
+    let mc = if nargs == 0 { Eterm::NIL } else { p.x(0) };
+    if !is_match_ctx(mc) {
+        return 0;
+    }
+    let st = mc_state(mc);
+    if st.remaining() < bits {
+        return 0;
+    }
+    if (st.offset & 7) == 0 && (bits & 7) == 0 {
+        let start = (st.offset >> 3) as usize;
+        let len = (bits >> 3) as usize;
+        // SAFETY: `st.remaining() >= bits` guarantees `st.base[start..start + len]` is readable.
+        let slice = unsafe { core::slice::from_raw_parts(st.base.add(start), len) };
+        if slice != &bytes[..len] {
+            return 0;
+        }
+    } else {
+        let mut i = 0u64;
+        while i < bits {
+            let n = (bits - i).min(8) as u32;
+            let have = binary::read_bits(st.base, st.offset + i, n);
+            let want = (bytes[(i / 8) as usize] as u64) >> (8 - n);
+            if have != want {
+                return 0;
+            }
+            i += 8;
+        }
+    }
+    let (pos, rem) = mc_pos(mc);
+    mc_set(mc, pos + bits, rem - bits);
+    1
+}
+
+#[inline]
+fn bs_equal_fast(p: &Process, mut rd: Rd, nargs: usize) -> u64 {
+    let bits = rd.u32();
+    let value = rd.u64();
+    let mc = if nargs == 0 { Eterm::NIL } else { p.x(0) };
+    if !is_match_ctx(mc) || bits > 64 {
+        return 0;
+    }
+    let st = mc_state(mc);
+    if st.remaining() < bits as u64 {
+        return 0;
+    }
+    let have = if (st.offset & 7) == 0 {
+        let off = (st.offset >> 3) as usize;
+        // SAFETY: `st.remaining() >= bits` guarantees `bits / 8` bytes at `st.base + off` are readable.
+        unsafe {
+            let ptr = st.base.add(off);
+            match bits {
+                8 => *ptr as u64,
+                16 => u16::from_be_bytes(ptr.cast::<[u8; 2]>().read_unaligned()) as u64,
+                32 => u32::from_be_bytes(ptr.cast::<[u8; 4]>().read_unaligned()) as u64,
+                64 => u64::from_be_bytes(ptr.cast::<[u8; 8]>().read_unaligned()),
+                _ => binary::read_bits(st.base, st.offset, bits),
+            }
+        }
+    } else {
+        binary::read_bits(st.base, st.offset, bits)
+    };
+    if have != value {
+        return 0;
+    }
+    let (pos, rem) = mc_pos(mc);
+    mc_set(mc, pos + bits as u64, rem - bits as u64);
+    1
+}
+
 fn dispatch(p: &mut Process, op: u32, mut rd: Rd, nargs: usize, branch_only: bool) -> u64 {
-    // Construction and hot map/float primitives read operands straight from the x registers.
+    let x = |p: &Process, i: usize| if i < nargs { p.x(i) } else { Eterm::NIL };
+    // Hot primitives read operands straight from `x_regs` without zero-initializing
+    // or copying an inline operand buffer on the stack.
     match op {
         OP_MAP_GET_ELEMENTS => return map_get_elements(p, nargs, branch_only),
         OP_MAP_PUT_ASSOC | OP_MAP_PUT_EXACT => return map_put(p, nargs, op == OP_MAP_PUT_EXACT),
+        OP_HAS_MAP_FIELDS => return has_map_fields(p, nargs),
+        OP_UPDATE_RECORD => return update_record(p, rd, nargs),
+        OP_BS_EQUAL => return bs_equal_fast(p, rd, nargs),
+        OP_BS_MATCH_STRING => return bs_match_string_fast(p, rd, nargs),
         OP_BS_CREATE_BIN => {
             return match bs_create(p, rd, nargs) {
                 Ok(t) => ok1(p, t),
                 Err(e) => err(p, e),
             };
         }
+        OP_TYPE_TEST => return b(type_test(rd.u32(), x(p, 0))),
+        OP_TEST_ARITY => {
+            let n = rd.u32() as usize;
+            let t = x(p, 0);
+            return b(t.is_tuple() && t.arity() == n);
+        }
+        OP_IS_TAGGED_TUPLE => {
+            let n = rd.u32() as usize;
+            let tag = Eterm::from_atom(rd.u32());
+            let t = x(p, 0);
+            return b(t.is_tuple() && t.arity() == n && n > 0 && t.word_term(0) == tag);
+        }
+        OP_CMP => {
+            let (a0, a1) = (x(p, 0), x(p, 1));
+            return b(match rd.u32() {
+                0 => term::eq_exact(a0, a1),
+                1 => !term::eq_exact(a0, a1),
+                2 => term::eq(a0, a1),
+                3 => !term::eq(a0, a1),
+                4 => term::cmp(a0, a1) == core::cmp::Ordering::Less,
+                _ => term::cmp(a0, a1) != core::cmp::Ordering::Less,
+            });
+        }
+        OP_TUPLE_SET_ELEMENT => {
+            let idx = rd.u32() as usize;
+            let t = x(p, 0);
+            if !t.is_tuple() || idx >= t.arity() {
+                return err(p, Exc::badarg());
+            }
+            let val = x(p, 1);
+            let r = heap::make_tuple(p, t.tuple_elems());
+            unsafe { *r.boxed_ptr().add(1 + idx) = val.0 };
+            return ok1(p, r);
+        }
+        OP_GET_RECORD_FIELD => {
+            let rr = rd.record_ref();
+            let f = Eterm::from_atom(rd.u32());
+            let r = x(p, 0);
+            if !record_matches(r, rr) {
+                return badrecord(p, r);
+            }
+            return match record::get(r, f) {
+                Ok(v) => ok1(p, v),
+                Err(_) => badfield(p, r, f),
+            };
+        }
+        OP_CHECK_TIMEOUT => {
+            let t = x(p, 0);
+            let ok = t == crate::atom!("infinity")
+                || t.as_small().is_some_and(|v| (0..=0xFFFF_FFFF).contains(&v));
+            return if ok {
+                1
+            } else {
+                err_tag(p, crate::atom!("timeout_value"), t)
+            };
+        }
+        OP_RECV_TIMEOUT => {
+            if p.recv_timer.take().is_some() {
+                p.shared().wait_gen.fetch_add(1, Ordering::SeqCst);
+            }
+            p.mbox.reset();
+            return 1;
+        }
+        OP_RECV_MARKER_RESERVE => {
+            crate::scheduler::fetch_signals(p);
+            let m = Eterm::small(p.mbox.marker_reserve() as i64);
+            return ok1(p, m);
+        }
+        OP_RECV_MARKER_BIND => {
+            let (m, r) = (x(p, 0), x(p, 1));
+            if r.is_local_ref() && m.is_small() {
+                p.mbox.marker_bind(m.small_value() as u64, r.word(0));
+            }
+            return 1;
+        }
+        OP_RECV_MARKER_USE => {
+            let r = x(p, 0);
+            if r.is_local_ref() {
+                p.mbox.marker_use(r.word(0));
+            }
+            return 1;
+        }
+        OP_RECV_MARKER_CLEAR => {
+            let r = x(p, 0);
+            if r.is_local_ref() {
+                p.mbox.marker_clear(r.word(0));
+            }
+            return 1;
+        }
+        OP_BS_START_MATCH => {
+            let v = x(p, 0);
+            return match start_match(p, v) {
+                Some(mc) => ok1(p, mc),
+                None => match_failure(p, branch_only, abi::ATOM_BADMATCH, v),
+            };
+        }
+        OP_BS_GET_POSITION => {
+            let mc = x(p, 0);
+            if !is_match_ctx(mc) {
+                return err(p, Exc::badarg());
+            }
+            let pos = Eterm::small(mc_pos(mc).0 as i64);
+            return ok1(p, pos);
+        }
+        OP_BS_SET_POSITION => {
+            let (mc, pos) = (x(p, 0), x(p, 1));
+            if !is_match_ctx(mc) || !pos.is_small() {
+                return err(p, Exc::badarg());
+            }
+            let (cur, rem) = mc_pos(mc);
+            let end = cur + rem;
+            let np = (pos.small_value() as u64).min(end);
+            mc_set(mc, np, end - np);
+            return 1;
+        }
+        OP_BS_GET_TAIL => {
+            let mc = x(p, 0);
+            if !is_match_ctx(mc) {
+                return err(p, Exc::badarg());
+            }
+            let mut st = mc_state(mc);
+            return match binary::bs_match(p, &mut st, binary::BSM_GET_TAIL, 0, 0) {
+                Some(t) => ok1(p, t),
+                None => err(p, Exc::badarg()),
+            };
+        }
+        OP_BS_TEST_TAIL => {
+            let bits = rd.u64();
+            let mc = x(p, 0);
+            return b(is_match_ctx(mc) && mc_pos(mc).1 == bits);
+        }
+        OP_BS_TEST_UNIT => {
+            let unit = rd.u32().max(1) as u64;
+            let mc = x(p, 0);
+            return b(is_match_ctx(mc) && mc_pos(mc).1.is_multiple_of(unit));
+        }
+        OP_BS_ENSURE_AT_LEAST => {
+            let bits = rd.u64();
+            let unit = rd.u32().max(1) as u64;
+            let mc = x(p, 0);
+            return b(is_match_ctx(mc) && {
+                let rem = mc_pos(mc).1;
+                rem >= bits && (rem - bits).is_multiple_of(unit)
+            });
+        }
+        OP_BS_ENSURE_EXACTLY => {
+            let bits = rd.u64();
+            let mc = x(p, 0);
+            return b(is_match_ctx(mc) && mc_pos(mc).1 == bits);
+        }
         OP_FLOAT_ARITH => return float_arith(p, rd.u32()),
         OP_FLOAT_UNBOX => return float_unbox(p),
         OP_FLOAT_BOX => return float_box(p),
         OP_FLOAT_FROM_TERM => return float_from_term(p),
+        OP_NIF_START if nargs == 3 => return b(nif_loaded(x(p, 0), x(p, 1), x(p, 2))),
+        OP_NIF_START => return 1,
         _ => {}
     }
+    dispatch_cold(p, op, rd, nargs, branch_only)
+}
+
+#[inline(never)]
+fn dispatch_cold(p: &mut Process, op: u32, mut rd: Rd, nargs: usize, branch_only: bool) -> u64 {
     // Operands copied out of the process (the handlers below mutate `p`). Allocation-free for
     // up to `INLINE_ARGS` operands (every fixed-arity primitive); only long variadic operand
     // lists (such as record construction) spill to a `Vec`.
     let n = nargs.min(abi::CTX_X_MAX_ARGS);
-    let mut inline = [Eterm::NIL; INLINE_ARGS];
+    let mut inline = [core::mem::MaybeUninit::<Eterm>::uninit(); INLINE_ARGS];
     let spilled: Vec<Eterm>;
     let args: &[Eterm] = if n <= INLINE_ARGS {
         // `n <= CTX_X_REG_COUNT`: straight from `x_regs` (index loop: hot in debug builds too).
         let mut i = 0;
         while i < n {
-            inline[i] = Eterm(p.ctx.x_regs[i]);
+            inline[i].write(Eterm(p.ctx.x_regs[i]));
             i += 1;
         }
-        &inline[..n]
+        // SAFETY: `inline[..n]` was just initialized.
+        unsafe { core::slice::from_raw_parts(inline.as_ptr().cast(), n) }
     } else {
         spilled = (0..n).map(|i| p.x(i)).collect();
         &spilled
     };
     let a = |i: usize| args.get(i).copied().unwrap_or(Eterm::NIL);
     match op {
-        OP_TYPE_TEST => b(type_test(rd.u32(), a(0))),
         OP_IS_FUNCTION_ARITY => b(a(1)
             .as_small()
             .is_some_and(|n| fun_arity(a(0)) == Some(n as u32))),
-        OP_TEST_ARITY => {
-            let n = rd.u32() as usize;
-            b(a(0).is_tuple() && a(0).arity() == n)
-        }
-        OP_IS_TAGGED_TUPLE => {
-            let n = rd.u32() as usize;
-            let tag = Eterm::from_atom(rd.u32());
-            let t = a(0);
-            b(t.is_tuple() && t.arity() == n && n > 0 && t.word_term(0) == tag)
-        }
         OP_IS_NATIVE_RECORD => {
             let m = Eterm::from_atom(rd.u32());
             let n = Eterm::from_atom(rd.u32());
@@ -831,51 +1135,6 @@ fn dispatch(p: &mut Process, op: u32, mut rd: Rd, nargs: usize, branch_only: boo
                 let d = record::desc_of(r);
                 d.exported || d.module == a(1)
             })
-        }
-        OP_CMP => {
-            let (x, y) = (a(0), a(1));
-            b(match rd.u32() {
-                0 => term::eq_exact(x, y),
-                1 => !term::eq_exact(x, y),
-                2 => term::eq(x, y),
-                3 => !term::eq(x, y),
-                4 => term::cmp(x, y) == core::cmp::Ordering::Less,
-                _ => term::cmp(x, y) != core::cmp::Ordering::Less,
-            })
-        }
-        OP_HAS_MAP_FIELDS => {
-            let m = a(0);
-            b(m.is_map() && args[1..].iter().all(|k| map::get(m, *k).is_some()))
-        }
-        OP_TUPLE_SET_ELEMENT => {
-            let idx = rd.u32() as usize;
-            let t = a(0);
-            if !t.is_tuple() || idx >= t.arity() {
-                return err(p, Exc::badarg());
-            }
-            let mut es = t.tuple_elems().to_vec();
-            es[idx] = a(1);
-            let r = heap::make_tuple(p, &es);
-            ok1(p, r)
-        }
-        OP_UPDATE_RECORD => {
-            let size = rd.u32() as usize;
-            let _inplace = rd.u32();
-            let count = rd.u32() as usize;
-            let t = a(0);
-            if !t.is_tuple() || t.arity() != size {
-                return err(p, Exc::badarg());
-            }
-            let r = heap::make_tuple(p, t.tuple_elems());
-            for k in 0..count {
-                let index = rd.u32() as usize;
-                if index < size {
-                    // The copy is freshly allocated, and this slot is
-                    // within its payload. The original may still be shared.
-                    unsafe { *r.boxed_ptr().add(1 + index) = a(1 + k).0 };
-                }
-            }
-            ok1(p, r)
         }
         OP_PUT_RECORD => put_record(p, &mut rd, args),
         OP_GET_RECORD_ELEMENTS => {
@@ -895,18 +1154,6 @@ fn dispatch(p: &mut Process, op: u32, mut rd: Rd, nargs: usize, branch_only: boo
                 p.set_x(i, v);
             }
             1
-        }
-        OP_GET_RECORD_FIELD => {
-            let rr = rd.record_ref();
-            let f = Eterm::from_atom(rd.u32());
-            let r = a(0);
-            if !record_matches(r, rr) {
-                return badrecord(p, r);
-            }
-            match record::get(r, f) {
-                Ok(v) => ok1(p, v),
-                Err(_) => badfield(p, r, f),
-            }
         }
         OP_GET_EXCEPTION => {
             let class = p.ctx.exc_class;
@@ -952,144 +1199,6 @@ fn dispatch(p: &mut Process, op: u32, mut rd: Rd, nargs: usize, branch_only: boo
             let class = rd.u64();
             raise_with(p, class, a(0), Eterm::NIL)
         }
-        OP_CHECK_TIMEOUT => {
-            let t = a(0);
-            let ok = t == crate::atom!("infinity")
-                || t.as_small().is_some_and(|v| (0..=0xFFFF_FFFF).contains(&v));
-            if ok {
-                1
-            } else {
-                err_tag(p, crate::atom!("timeout_value"), t)
-            }
-        }
-        OP_RECV_TIMEOUT => {
-            if p.recv_timer.take().is_some() {
-                p.shared().wait_gen.fetch_add(1, Ordering::SeqCst);
-            }
-            p.mbox.reset();
-            1
-        }
-        OP_RECV_MARKER_RESERVE => {
-            crate::scheduler::fetch_signals(p);
-            let m = Eterm::small(p.mbox.marker_reserve() as i64);
-            ok1(p, m)
-        }
-        OP_RECV_MARKER_BIND => {
-            let (m, r) = (a(0), a(1));
-            if r.is_local_ref() && m.is_small() {
-                p.mbox.marker_bind(m.small_value() as u64, r.word(0));
-            }
-            1
-        }
-        OP_RECV_MARKER_USE => {
-            let r = a(0);
-            if r.is_local_ref() {
-                p.mbox.marker_use(r.word(0));
-            }
-            1
-        }
-        OP_RECV_MARKER_CLEAR => {
-            let r = a(0);
-            if r.is_local_ref() {
-                p.mbox.marker_clear(r.word(0));
-            }
-            1
-        }
-        OP_BS_START_MATCH => match start_match(p, a(0)) {
-            Some(mc) => ok1(p, mc),
-            None => match_failure(p, branch_only, abi::ATOM_BADMATCH, a(0)),
-        },
-        OP_BS_GET_POSITION => {
-            let mc = a(0);
-            if !is_match_ctx(mc) {
-                return err(p, Exc::badarg());
-            }
-            let pos = Eterm::small(mc_pos(mc).0 as i64);
-            ok1(p, pos)
-        }
-        OP_BS_SET_POSITION => {
-            let (mc, pos) = (a(0), a(1));
-            if !is_match_ctx(mc) || !pos.is_small() {
-                return err(p, Exc::badarg());
-            }
-            let (cur, rem) = mc_pos(mc);
-            let end = cur + rem;
-            let np = (pos.small_value() as u64).min(end);
-            mc_set(mc, np, end - np);
-            1
-        }
-        OP_BS_GET_TAIL => {
-            let mc = a(0);
-            if !is_match_ctx(mc) {
-                return err(p, Exc::badarg());
-            }
-            let mut st = mc_state(mc);
-            match binary::bs_match(p, &mut st, binary::BSM_GET_TAIL, 0, 0) {
-                Some(t) => ok1(p, t),
-                None => err(p, Exc::badarg()),
-            }
-        }
-        OP_BS_TEST_TAIL => {
-            let bits = rd.u64();
-            b(is_match_ctx(a(0)) && mc_pos(a(0)).1 == bits)
-        }
-        OP_BS_TEST_UNIT => {
-            let unit = rd.u32().max(1) as u64;
-            b(is_match_ctx(a(0)) && mc_pos(a(0)).1.is_multiple_of(unit))
-        }
-        OP_BS_ENSURE_AT_LEAST => {
-            let bits = rd.u64();
-            let unit = rd.u32().max(1) as u64;
-            b(is_match_ctx(a(0)) && {
-                let rem = mc_pos(a(0)).1;
-                rem >= bits && (rem - bits).is_multiple_of(unit)
-            })
-        }
-        OP_BS_ENSURE_EXACTLY => {
-            let bits = rd.u64();
-            b(is_match_ctx(a(0)) && mc_pos(a(0)).1 == bits)
-        }
-        OP_BS_MATCH_STRING => {
-            let bits = rd.u64();
-            let bytes = rd.bytes();
-            let mc = a(0);
-            if !is_match_ctx(mc) {
-                return 0;
-            }
-            let st = mc_state(mc);
-            if st.remaining() < bits {
-                return 0;
-            }
-            let mut i = 0u64;
-            while i < bits {
-                let n = (bits - i).min(8) as u32;
-                let have = binary::read_bits(st.base, st.offset + i, n);
-                let want = (bytes[(i / 8) as usize] as u64) >> (8 - n);
-                if have != want {
-                    return 0;
-                }
-                i += 8;
-            }
-            let (pos, rem) = mc_pos(mc);
-            mc_set(mc, pos + bits, rem - bits);
-            1
-        }
-        OP_BS_EQUAL => {
-            let bits = rd.u32();
-            let value = rd.u64();
-            let mc = a(0);
-            if !is_match_ctx(mc) || bits > 64 {
-                return 0;
-            }
-            let st = mc_state(mc);
-            if st.remaining() < bits as u64 || binary::read_bits(st.base, st.offset, bits) != value
-            {
-                return 0;
-            }
-            let (pos, rem) = mc_pos(mc);
-            mc_set(mc, pos + bits as u64, rem - bits as u64);
-            1
-        }
         OP_BS_GET => {
             let kind = rd.u32();
             let unit = rd.u32();
@@ -1113,9 +1222,6 @@ fn dispatch(p: &mut Process, op: u32, mut rd: Rd, nargs: usize, branch_only: boo
             let t = heap::make_binary(p, &[]);
             ok1(p, t)
         }
-        // `[M, F, Arity]` → loaded?; `[]` (legacy marker) → continue.
-        OP_NIF_START if nargs == 3 => b(nif_loaded(a(0), a(1), a(2))),
-        OP_NIF_START => 1,
         _ => err(p, Exc::badarg()),
     }
 }
