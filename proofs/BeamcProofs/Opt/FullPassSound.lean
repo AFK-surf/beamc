@@ -22,3 +22,4 @@ import BeamcProofs.Opt.FullPassSound.All12.EmittedIsa
 import BeamcProofs.Opt.FullPassSound.All12.EmittedIsaExamples
 import BeamcProofs.Opt.FullPassSound.All12.EmittedIsaYieldAndMultiPass
 import BeamcProofs.Opt.FullPassSound.All12.ProductionDriverStages
+import BeamcProofs.Opt.FullPassSound.All12.ClosedDriverAndArithWitness
