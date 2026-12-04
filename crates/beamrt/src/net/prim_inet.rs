@@ -2,7 +2,7 @@
 //! The stock Erlang module owns the public API; this driver owns its fd,
 //! framing and pending operations.
 
-use super::inet_iodata::{Iodata, VECTOR_COUNT};
+use super::inet_iodata::{Iodata, PACKED_BYTES, VECTOR_COUNT};
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use super::inet_sendfile::{self, Status as SendfileStatus, Step as SendfileStep};
 use super::{errno, would_block, Address, SocketFd};
@@ -577,8 +577,18 @@ impl Driver {
                 out.extend(status.to_be_bytes());
             }
             SETOPTS => {
-                while !b.0.is_empty() {
+                let mut set_active = false;
+                while let Some(&key) = b.0.first() {
                     self.set_option(&mut st, &mut b)?;
+                    set_active |= key == ACTIVE;
+                }
+                if set_active
+                    && self.protocol == Protocol::Tcp
+                    && st.phase == Phase::Connected
+                    && st.opts.active != Active::No
+                    && !st.eof
+                {
+                    self.pump_read(&mut st);
                 }
                 self.schedule_read(&mut st)?;
             }
@@ -888,6 +898,13 @@ impl Driver {
         let mut buffer = [std::mem::MaybeUninit::uninit(); 16384];
         match fd.recv_into_uninit(&mut buffer) {
             Ok([]) => self.fail_read(st, "closed", true),
+            Ok(bytes)
+                if st.inbuf.is_empty()
+                    && st.packet() == Ty::Raw
+                    && st.recv.as_ref().is_none_or(|op| op.length == 0) =>
+            {
+                self.deliver(st, Payload::Bytes(bytes));
+            }
             Ok(bytes) => {
                 st.inbuf.extend_from_slice(bytes);
                 self.deliver_frames(st);
@@ -1049,8 +1066,9 @@ impl Driver {
         nosuspend: bool,
     ) -> std::result::Result<bool, Exc> {
         let mut flat = Vec::new();
+        let mut packed = [std::mem::MaybeUninit::uninit(); PACKED_BYTES];
         let data = if self.protocol == Protocol::Tcp {
-            Iodata::borrow(term).filter(|data| {
+            Iodata::borrow(term, &mut packed).filter(|data| {
                 let mut size = [0; 2];
                 data.copy_at(0, &mut size).is_some()
                     && usize::from(u16::from_be_bytes(size)) <= MAX_INLINE_SEND_HEADER
@@ -1805,6 +1823,39 @@ mod tests {
         let bytes = etf::encode(three_word.0).unwrap();
         assert!(read_local_ref_id(&bytes).is_none());
         assert_eq!(decode_send_ref(&bytes).unwrap(), 7 | (9 << 32));
+    }
+
+    #[test]
+    fn active_once_reads_available_raw_bytes_without_arming_readiness() {
+        use std::io::Write;
+        use std::net::{TcpListener, TcpStream};
+
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (mut peer, _) = listener.accept().unwrap();
+        let fd = SocketFd::from_existing(client.as_raw_fd(), true).unwrap();
+        let mut readable = libc::pollfd {
+            fd: fd.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        peer.write_all(b"x").unwrap();
+        // SAFETY: readable is one initialized pollfd, valid during poll.
+        assert_eq!(unsafe { libc::poll(&mut readable, 1, 5000) }, 1);
+        let driver = Driver::new(Eterm::NIL, Eterm::NIL, Protocol::Tcp);
+        {
+            let mut st = driver.state();
+            st.fd = Some(fd);
+            st.phase = Phase::Connected;
+        }
+
+        let reply = driver.control(Eterm::NIL, CONTROL_MAGIC + SETOPTS, &[ACTIVE, 0, 0, 0, 2]);
+        assert_eq!(reply, [1]);
+        let st = driver.state();
+        assert!(st.opts.active == Active::No);
+        assert!(st.armed[Interest::Read as usize].is_none());
+        assert_eq!(st.inbuf.capacity(), 0);
+        assert_eq!(st.recv_stat.bytes, 1);
     }
 
     #[test]
