@@ -62,7 +62,10 @@ impl ProcDict {
         let mut i = hash as usize & mask;
         loop {
             let slot = self.slots[i];
-            if slot.is_empty() || (slot.hash == hash && crate::map::key_eq(slot.key, key)) {
+            if slot.key.0 == key.0
+                || slot.is_empty()
+                || (slot.hash == hash && crate::map::key_eq(slot.key, key))
+            {
                 return i;
             }
             i = (i + 1) & mask;
@@ -206,6 +209,62 @@ impl ProcDict {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::heap::{self, HeapFrag};
+    use crate::term::HASH_TEST_KEYS;
+
+    #[test]
+    fn structural_keys_keep_probe_chains_short() {
+        let mut results = Vec::new();
+
+        for (shape, make_key) in HASH_TEST_KEYS {
+            let mut source = HeapFrag::new();
+            let mut dict = ProcDict::default();
+            for i in 0..1_024 {
+                assert_eq!(dict.put(make_key(&mut source, i), Eterm::small(i)), None);
+            }
+            assert_eq!(dict.slots.len(), 2_048);
+            let mask = dict.slots.len() - 1;
+            let mut occupied = [false; 2_048];
+            let mut longest = 0;
+            let mut queries = HeapFrag::new();
+            for i in 0..1_024 {
+                let key = make_key(&mut queries, i);
+                let hash = key_hash(key);
+                let home = hash as usize & mask;
+                occupied[home] = true;
+                let slot = dict.find_slot(key, hash);
+                longest = longest.max((slot.wrapping_sub(home) & mask) + 1);
+                assert_eq!(dict.get(key), Some(Eterm::small(i)));
+            }
+            let count = occupied.into_iter().filter(|&bucket| bucket).count();
+            results.push((shape, count, longest));
+        }
+
+        assert!(
+            results.iter().all(|&(_, buckets, probes)| buckets >= 400 && probes <= 32),
+            "expected at least 400 initial buckets and at most 32 successful probes: {results:?}"
+        );
+    }
+
+    #[test]
+    fn hashed_dictionary_updates_the_same_boxed_key() {
+        let mut dict = ProcDict::default();
+        for i in 0..SMALL_CAPACITY {
+            dict.put(Eterm::small(i as i64), Eterm::NIL);
+        }
+        let mut source = HeapFrag::new();
+        let key = heap::make_binary(&mut source, b"dictionary key");
+        assert_eq!(dict.put(key, Eterm::small(1)), None);
+        assert!(!dict.is_small());
+        assert_eq!(dict.put(key, Eterm::small(2)), Some(Eterm::small(1)));
+        assert_eq!(dict.put(key, Eterm::small(3)), Some(Eterm::small(2)));
+        assert_eq!(dict.len, SMALL_CAPACITY + 1);
+
+        let mut query = HeapFrag::new();
+        let rebuilt = heap::make_binary(&mut query, b"dictionary key");
+        assert_ne!(key.0, rebuilt.0);
+        assert_eq!(dict.get(rebuilt), Some(Eterm::small(3)));
+    }
 
     #[test]
     fn top_level_local_identifiers_are_exact_keys() {

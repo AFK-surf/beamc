@@ -1530,6 +1530,41 @@ fn hash_bitstring(h: u64, term: Eterm) -> u64 {
 /// Immediate atoms use their interned IDs, which are stable within the VM.
 /// The explicit work stack spills for deep terms, so nesting cannot overflow the OS stack.
 pub fn hash_term(t: Eterm, seed: u64) -> u64 {
+    finalize_hash(hash_term_raw(t, seed))
+}
+
+#[inline]
+fn finalize_hash(hash: u64) -> u64 {
+    // Shards and HAMT levels use the low bits. Mix the upper half into them.
+    let wide = u128::from(hash) * 0x9E37_79B9_7F4A_7C15_u128;
+    (wide as u64) ^ ((wide >> 64) as u64)
+}
+
+#[cfg(test)]
+type MakeHashTestKey = fn(&mut crate::heap::HeapFrag, i64) -> Eterm;
+
+#[cfg(test)]
+pub(crate) const HASH_TEST_KEYS: [(&str, MakeHashTestKey); 5] = {
+    use crate::heap::{make_binary, make_float, make_tuple};
+
+    [
+        ("big-endian binary", |heap, i| {
+            make_binary(heap, &i.to_be_bytes())
+        }),
+        ("prefixed binary", |heap, i| {
+            make_binary(heap, format!("user_config_{i:04}").as_bytes())
+        }),
+        ("float", |heap, i| make_float(heap, i as f64)),
+        ("tuple with binary tail", |heap, i| {
+            let tail = make_binary(heap, &i.to_be_bytes());
+            make_tuple(heap, &[Eterm::small(7), tail])
+        }),
+        ("small integer", |_, i| Eterm::small(i)),
+    ]
+};
+
+#[inline]
+fn hash_term_raw(t: Eterm, seed: u64) -> u64 {
     let init = seed ^ 0xA076_1D64_78BD_642F;
     if t.is_immed() {
         return mix(init, t.0);
@@ -2218,7 +2253,11 @@ mod tests {
                     word[..chunk.len()].copy_from_slice(chunk);
                     expected = mix(expected, u64::from_le_bytes(word));
                 }
-                assert_eq!(hash_term(view, seed), expected, "offset {off}, size {bits}");
+                assert_eq!(
+                    hash_term(view, seed),
+                    finalize_hash(expected),
+                    "offset {off}, size {bits}"
+                );
             }
         }
     }
@@ -2276,7 +2315,10 @@ mod tests {
         for seed in [0, 17, u64::MAX] {
             let init = seed ^ 0xA076_1D64_78BD_642F;
             for &term in &terms {
-                assert_eq!(hash_term(term, seed), hash_compound(term, &[], init, init));
+                assert_eq!(
+                    hash_term(term, seed),
+                    finalize_hash(hash_compound(term, &[], init, init))
+                );
             }
         }
     }
@@ -2289,14 +2331,14 @@ mod tests {
         let seed = 17;
         let init = seed ^ 0xA076_1D64_78BD_642F;
         let mut nested = Eterm::small(0);
-        let mut expected = hash_term(nested, seed);
+        let mut expected = mix(init, nested.0);
+        let key_hash = mix(init, key.0);
         for _ in 0..200_000 {
             nested = map::from_pairs(&mut arena, &[(key, nested)]);
-            let pair = (hash_term(key, seed) ^ expected.rotate_left(17))
-                .wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            let pair = (key_hash ^ expected.rotate_left(17)).wrapping_mul(0x9E37_79B9_7F4A_7C15);
             expected = mix(init, abi::HDR_MAP | 1 << 8) ^ pair ^ 1;
         }
-        assert_eq!(hash_term(nested, seed), expected);
+        assert_eq!(hash_term(nested, seed), finalize_hash(expected));
 
         let pairs: Vec<_> = (0..127)
             .map(|i| (Eterm::small(i), Eterm::small(-i)))
@@ -2305,13 +2347,13 @@ mod tests {
         assert!(map::flat_parts(hamt).is_none());
         let base = mix(init, abi::HDR_MAP | (pairs.len() as u64) << 8);
         let pairs_hash = pairs.iter().fold(0u64, |sum, &(k, v)| {
-            let h = (hash_term(k, seed) ^ hash_term(v, seed).rotate_left(17))
+            let h = (mix(init, k.0) ^ mix(init, v.0).rotate_left(17))
                 .wrapping_mul(0x9E37_79B9_7F4A_7C15);
             sum.wrapping_add(h)
         });
         assert_eq!(
             hash_term(hamt, seed),
-            base ^ pairs_hash ^ pairs.len() as u64
+            finalize_hash(base ^ pairs_hash ^ pairs.len() as u64)
         );
     }
 
