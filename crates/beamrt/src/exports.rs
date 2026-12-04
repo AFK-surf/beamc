@@ -903,9 +903,9 @@ fn resolve_call(p: &mut Process, mut target: CallTarget, mut arity: u64) -> u64 
             return undef(p, m, f, arity);
         }
         let key = (m.atom_id(), f.atom_id(), arity as u32);
-        if let Some(nif) = crate::nif::lookup(key.0, key.1, key.2) {
+        if let Some(nif) = crate::nif::lookup_export(key.0, key.1, key.2) {
             if crate::on_load::can_call_nif(m, p.pid()) {
-                return crate::nif_bridge::call_nif_xregs(p, &nif, arity as usize);
+                return crate::nif_bridge::call_nif_xregs(p, nif, arity as usize);
             }
         }
         // The preloaded erlang module contains apply wrappers that re-enter the
