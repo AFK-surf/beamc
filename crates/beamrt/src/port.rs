@@ -17,11 +17,63 @@ use crate::process::Process;
 use crate::scheduler;
 use crate::term::Eterm;
 use std::collections::{HashMap, VecDeque};
-use std::io::{PipeReader, PipeWriter};
+use std::io::{self, PipeReader, PipeWriter};
 use std::os::fd::AsRawFd;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, RwLock};
+use std::sync::{mpsc, Arc, Mutex, OnceLock, RwLock};
+
+struct SpawnRequest {
+    command: Command,
+    mask: libc::sigset_t,
+    result: mpsc::Sender<io::Result<Child>>,
+}
+
+/// Start external commands on an OS stack with the caller's host signal mask.
+/// This lets Command use posix_spawn where available.
+fn spawn_child(mut command: Command) -> io::Result<Child> {
+    let Some(mask) = crate::os_signals::child_mask()? else {
+        return command.spawn();
+    };
+    static SPAWNER: Mutex<Option<mpsc::Sender<SpawnRequest>>> = Mutex::new(None);
+    let spawner = {
+        let mut slot = SPAWNER.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(spawner) = slot.as_ref() {
+            spawner.clone()
+        } else {
+            let (send, receive) = mpsc::channel::<SpawnRequest>();
+            std::thread::Builder::new()
+                .name("beamrt-spawner".into())
+                .spawn(move || {
+                    for SpawnRequest {
+                        mut command,
+                        mask,
+                        result,
+                    } in receive
+                    {
+                        let child =
+                            crate::os_signals::set_child_mask(&mask).and_then(|()| command.spawn());
+                        drop(command); // close the parent's copies of the child's pipe ends
+                        if let Err(mpsc::SendError(Ok(mut child))) = result.send(child) {
+                            let _ = child.kill();
+                            let _ = child.wait();
+                        }
+                    }
+                })?;
+            *slot = Some(send.clone());
+            send
+        }
+    };
+    let (result, receive) = mpsc::channel();
+    spawner
+        .send(SpawnRequest {
+            command,
+            mask,
+            result,
+        })
+        .map_err(|_| io::ErrorKind::BrokenPipe)?;
+    receive.recv().map_err(|_| io::ErrorKind::BrokenPipe)?
+}
 
 mod sys {
     use libc::{fcntl, F_GETFL, F_SETFL, O_NONBLOCK};
@@ -437,9 +489,7 @@ fn open_port_checked(p: &mut Process, name: Eterm, opts: Eterm) -> Result<Eterm,
         cmd.stderr(Stdio::from(out_w.try_clone().map_err(os_error)?));
     }
     cmd.stdout(Stdio::from(out_w));
-    crate::os_signals::inherit_child_mask(&mut cmd);
-    let child = cmd.spawn().map_err(os_error)?;
-    drop(cmd); // closes the parent's copies of the child's pipe ends
+    let child = spawn_child(cmd).map_err(os_error)?;
     sys::set_nonblocking(in_w.as_raw_fd());
     sys::set_nonblocking(out_r.as_raw_fd());
     let t = table();
@@ -1364,4 +1414,36 @@ pub fn debug_frame(packet: u8, data: &[u8]) -> Vec<u8> {
 /// Delivers an owned term (keeps `OwnedTerm` in the public API surface for port users).
 pub fn deliver(dest: Eterm, msg: OwnedTerm) {
     scheduler::deliver_owned(dest, msg);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::process::ExitStatusExt;
+
+    #[test]
+    fn spawner_preserves_each_callers_host_mask() {
+        let spawn_with_host_mask = |how| {
+            std::thread::spawn(move || {
+                // Change the host mask on this test thread before it acts as a scheduler.
+                unsafe {
+                    let mut mask = core::mem::zeroed();
+                    assert_eq!(libc::sigemptyset(&mut mask), 0);
+                    assert_eq!(libc::sigaddset(&mut mask, libc::SIGUSR2), 0);
+                    assert_eq!(libc::pthread_sigmask(how, &mask, core::ptr::null_mut()), 0);
+                }
+                crate::os_signals::block_on_scheduler().unwrap();
+                let mut shell = Command::new("/bin/sh");
+                shell.args(["-c", "kill -USR2 $$; exit 42"]);
+                spawn_child(shell).unwrap().wait().unwrap()
+            })
+            .join()
+            .unwrap()
+        };
+        assert_eq!(spawn_with_host_mask(libc::SIG_BLOCK).code(), Some(42));
+        assert_eq!(
+            spawn_with_host_mask(libc::SIG_UNBLOCK).signal(),
+            Some(libc::SIGUSR2)
+        );
+    }
 }

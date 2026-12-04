@@ -16,7 +16,7 @@ pub enum BuildTarget {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum OperatingSystem {
+pub enum OperatingSystem {
     Linux,
     MacOs,
     OpenBsd,
@@ -81,7 +81,7 @@ impl BuildTarget {
         matches!(self.os(), OperatingSystem::Linux)
     }
 
-    pub(crate) const fn os(self) -> OperatingSystem {
+    pub const fn os(self) -> OperatingSystem {
         match self {
             Self::LinuxX86_64 | Self::LinuxAArch64 => OperatingSystem::Linux,
             Self::MacOSAArch64 => OperatingSystem::MacOs,

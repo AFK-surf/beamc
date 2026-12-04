@@ -8,7 +8,7 @@ use beamc_driver::link::{
     find_runtime, link_with_config, standalone_export_args, LinkConfig, LinkOptions,
 };
 use beamc_driver::obj_elf::prune_executable_symbols;
-use beamc_driver::target::{host_target, BuildTarget};
+use beamc_driver::target::{host_target, BuildTarget, OperatingSystem};
 use beamc_driver::treeshake::{
     collect_app_search_dirs_with_extra, resolve_keep_apps, tree_shake_beams, TreeShakeConfig,
 };
@@ -458,7 +458,7 @@ fn main() {
             Vec::new()
         };
         if standalone {
-            if target == BuildTarget::MacOSAArch64 {
+            if target.os() == OperatingSystem::MacOs {
                 if !keep_symbols {
                     extra_args.push("-Wl,-S,-x".into());
                 }
@@ -466,7 +466,7 @@ fn main() {
                 extra_args.push("-Wl,--strip-all".into());
             }
         }
-        if trim_runtime && target == BuildTarget::MacOSAArch64 {
+        if trim_runtime && target.os() == OperatingSystem::MacOs {
             extra_args.push("-Wl,-dead_strip".into());
         } else if trim_runtime && target.is_linux() {
             extra_args.push("-Wl,--gc-sections".into());
