@@ -48,6 +48,11 @@ pub(super) fn aarch64_grow_stack(frame: u32) -> [MachOp; 3] {
 macro_rules! emit_compact_ops {
     (&mut $p:ident.e, $st:expr, $f:expr, $prim_base:expr, $emit:ident, aarch64_grow_stack, $before:expr) => {{
         let mut before = $before;
+        let cold_start = $crate::encode::native::cold_copies::find_cold_start(
+            &$f.ops,
+            $crate::mach::A64_REGS.rets[0],
+            false,
+        );
         let mut offsets = $crate::encode::native::emit_compact_ops!(
             @emit &mut $p.e, $st, $f, $prim_base, $emit, aarch64_grow_stack,
             |e: &mut $crate::encode::aarch64::A64Emitter,
@@ -55,7 +60,7 @@ macro_rules! emit_compact_ops {
              ops: &[$crate::mach::MachOp], i: usize| {
                 let consumed = before(e, st, ops, i);
                 if consumed == 0 {
-                    $crate::encode::native::a64_pairs::emit_pair(e, &ops[i..])
+                    $crate::encode::native::a64_pairs::emit_pair(e, &ops[i..], i >= cold_start)
                 } else {
                     consumed
                 }

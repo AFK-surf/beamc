@@ -5111,7 +5111,7 @@ fn sel_float_trunc(
     } else {
         r0
     };
-    let share_exc_restore = lexc != target && regs.len() >= 2 && s.ri.stack_slack == 0;
+    let share_exc_restore = lexc != target && regs.len() >= 2;
     let lrestore = if share_exc_restore {
         let l = new_label(s);
         emit(s, MachOp::Label(l));
@@ -5243,7 +5243,7 @@ fn sel_bif(
     } else {
         r0
     };
-    let share_exc_restore = lexc != target && regs.len() >= 2 && s.ri.stack_slack == 0;
+    let share_exc_restore = lexc != target && regs.len() >= 2;
     let lrestore = if share_exc_restore {
         let l = new_label(s);
         emit(s, MachOp::Label(l));
