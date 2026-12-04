@@ -1711,6 +1711,74 @@ fn scheduler_hop_latency_and_idle_cpu() {
 }
 
 // ------------------------------------------------------------------------------------------
+// Fan-out rounds: one coordinator, many short-lived wake-ups per round. Every request must be
+// answered (a lost wake-up would stall a round past the receive timeout), and idle
+// schedulers must not turn the round trips into a busy-wait herd: Go-style wake-up gating
+// keeps at most one scheduler searching per backlog instead of waking one per enqueue.
+// ------------------------------------------------------------------------------------------
+
+#[test]
+fn fanout_rounds_lose_no_wakeups_and_do_not_herd_spinners() {
+    let _g = heavy();
+    let rt = scheduler::runtime();
+    const WORKERS: usize = 128;
+    const ROUNDS: i64 = 1500;
+    let c0 = process_cpu_ns();
+    let t0 = Instant::now();
+    let r = run(move |p| {
+        let me = p.pid();
+        let workers: Vec<E> = (0..WORKERS)
+            .map(|_| {
+                p.spawn(move |q| loop {
+                    let m = q.receive_any(None).unwrap();
+                    if m == a("stop") {
+                        return;
+                    }
+                    let x = m.small_value();
+                    let reply = q.tuple(&[a("rep"), E::small(x * 3 + 1)]);
+                    q.send(me, reply);
+                    q.gc_if_needed();
+                })
+            })
+            .collect();
+        let mut sum = 0i64;
+        for x in 1..=ROUNDS {
+            for &w in &workers {
+                p.send(w, E::small(x));
+            }
+            for _ in 0..WORKERS {
+                let m = p
+                    .receive_any(Some(Duration::from_secs(10)))
+                    .expect("fan-out reply lost: a runnable process was never scheduled");
+                sum += m.tuple_elems()[1].small_value();
+            }
+            p.gc_if_needed();
+        }
+        assert_eq!(sum, WORKERS as i64 * (3 * ROUNDS * (ROUNDS + 1) / 2 + ROUNDS));
+        for &w in &workers {
+            p.send(w, a("stop"));
+        }
+    });
+    assert_eq!(r, "normal");
+    let wall = t0.elapsed();
+    let busy_cores = match (c0, process_cpu_ns()) {
+        (Some(a), Some(b)) => (b - a) as f64 / wall.as_nanos() as f64,
+        _ => 0.0,
+    };
+    let n = rt.schedulers.len();
+    eprintln!(
+        "fanout_rounds: {n} schedulers; {WORKERS} workers x {ROUNDS} rounds in {:.0} ms; {busy_cores:.2} cores busy",
+        wall.as_secs_f64() * 1e3
+    );
+    // One coordinator and its peers: a herd of spinners shows up as most schedulers busy.
+    let limit = (n as f64 / 4.0).max(4.0);
+    assert!(
+        busy_cores < limit,
+        "fan-out kept {busy_cores:.2} cores busy (limit {limit:.1}): idle schedulers spin as a herd"
+    );
+}
+
+// ------------------------------------------------------------------------------------------
 // Dirty NIFs migrate the calling process to the dirty pools (Track 6D): normal schedulers
 // keep their soft real-time latency while 16 processes sit in a 20 ms dirty C NIF.
 // ------------------------------------------------------------------------------------------
