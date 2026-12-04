@@ -319,6 +319,17 @@ pub fn program_key(target: Target, module_keys: &[CacheKey], witness_signature: 
     ])
 }
 
+/// Key of an entry only valid for the compiler build that wrote it (a linked executable,
+/// a standalone object), from its `kind` and the parts it depends on.
+pub fn build_key(kind: &[u8], parts: &[&[u8]]) -> CacheKey {
+    let mut all: Vec<&[u8]> = Vec::with_capacity(parts.len() + 3);
+    all.push(CACHE_SCHEMA.as_bytes());
+    all.push(kind);
+    all.push(crate::backend_cache::build_id());
+    all.extend_from_slice(parts);
+    keyed(&all)
+}
+
 // ---------------------------------------------------------------------------------------------
 // Store.
 // ---------------------------------------------------------------------------------------------

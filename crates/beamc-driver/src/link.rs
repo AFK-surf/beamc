@@ -517,6 +517,73 @@ fn parse_glibc_version(v: &str) -> Option<(u32, u32)> {
     Some((major, minor.parse().ok()?))
 }
 
+/// Path, size and modification time of a file the linker reads.
+fn file_identity(path: &Path) -> Result<Vec<u8>, String> {
+    use std::os::unix::fs::MetadataExt;
+    let path = path
+        .canonicalize()
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    let meta = path
+        .metadata()
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut id = path.as_os_str().as_encoded_bytes().to_vec();
+    id.extend_from_slice(&meta.len().to_le_bytes());
+    id.extend_from_slice(&meta.mtime().to_le_bytes());
+    id.extend_from_slice(&meta.mtime_nsec().to_le_bytes());
+    Ok(id)
+}
+
+/// Cache key of a link whose first input is the object `first_input`: the linker command
+/// (the resolved linker, sysroot and flags) with the first input's and the output's paths
+/// left out, the object's bytes, the identity (path, size, mtime) of the linker program
+/// and of the LLD it selects, every other input and runtime archive, and the host C
+/// library version.
+pub fn link_cache_key<T: Into<BuildTarget> + Copy>(
+    opts: &LinkOptions<T>,
+    config: &LinkConfig,
+    first_input: &[u8],
+) -> Result<crate::cas::CacheKey, String> {
+    let cmd = configured_command(opts, config)?;
+    let program = Path::new(cmd.get_program());
+    let program = if program.components().count() > 1 {
+        program.to_path_buf()
+    } else {
+        target::find_program(program).ok_or("linker not found")?
+    };
+    let object_path = opts.inputs.first().ok_or("no link inputs")?;
+    let mut parts: Vec<Vec<u8>> = vec![
+        opts.target.into().to_string().into_bytes(),
+        file_identity(&program)?,
+        format!("{:?}", glibc_version()).into_bytes(),
+        crate::cas::Sha256::digest(first_input).to_vec(),
+    ];
+    let (object_path, output) = (object_path.as_os_str(), opts.output.as_os_str());
+    for arg in cmd.get_args() {
+        // The linker the C driver hands off to is a program read like any other input.
+        let bytes = arg.as_encoded_bytes();
+        if let Some(lld) = bytes.strip_prefix(b"--ld-path=") {
+            // SAFETY: a suffix after an ASCII prefix of OS-string bytes is itself valid.
+            let lld = unsafe { std::ffi::OsStr::from_encoded_bytes_unchecked(lld) };
+            parts.push(file_identity(Path::new(lld))?);
+        } else if bytes == b"-fuse-ld=lld" {
+            let lld = target::find_program(Path::new("ld.lld")).ok_or("ld.lld not found")?;
+            parts.push(file_identity(&lld)?);
+        }
+        parts.push(if arg == object_path {
+            b"<object>".to_vec()
+        } else if arg == output {
+            b"<output>".to_vec()
+        } else {
+            arg.as_encoded_bytes().to_vec()
+        });
+    }
+    for path in opts.inputs.iter().skip(1).chain(&opts.runtime_libs) {
+        parts.push(file_identity(path)?);
+    }
+    let parts: Vec<&[u8]> = parts.iter().map(Vec::as_slice).collect();
+    Ok(crate::cas::build_key(b"link", &parts))
+}
+
 pub fn link<T: Into<BuildTarget> + Copy>(opts: &LinkOptions<T>) -> Result<(), String> {
     link_with_config(opts, &LinkConfig::default())
 }
@@ -625,6 +692,47 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn link_cache_key_follows_every_link_input_but_not_the_output_path() {
+        let Some(host) = target::host_target() else {
+            return;
+        };
+        let dir = Scratch::new();
+        let linker = dir.file("tools/cc");
+        let runtime = dir.file("libbeamrt.a");
+        std::fs::write(&runtime, b"runtime v1").unwrap();
+        let config = LinkConfig {
+            linker: Some(linker.clone()),
+            pack_relative_relocs: Some(false),
+            ..LinkConfig::default()
+        };
+        let opts = |name: &str| LinkOptions {
+            target: host,
+            inputs: vec![dir.0.join(format!("{name}.beamc.o"))],
+            runtime_libs: vec![runtime.clone()],
+            output: dir.0.join(name),
+            extra_args: vec!["-Wl,--gc-sections".into()],
+        };
+        let key = |name: &str, object: &[u8]| link_cache_key(&opts(name), &config, object).unwrap();
+        let base = key("a", b"object");
+        assert_eq!(base, key("b", b"object"), "output path is not a link input");
+        assert_ne!(base, key("a", b"object2"), "object bytes");
+        let mut stripped = opts("a");
+        stripped.extra_args.push("-Wl,--strip-all".into());
+        assert_ne!(
+            base,
+            link_cache_key(&stripped, &config, b"object").unwrap(),
+            "flags"
+        );
+        std::fs::write(&runtime, b"runtime v2 (rebuilt)").unwrap();
+        let rebuilt = key("a", b"object");
+        assert_ne!(base, rebuilt, "runtime archive");
+        std::fs::write(&linker, b"#!/bin/sh\n").unwrap();
+        assert_ne!(rebuilt, key("a", b"object"), "linker program");
+        std::fs::remove_file(&runtime).unwrap();
+        assert!(link_cache_key(&opts("a"), &config, b"object").is_err());
     }
 
     #[test]
