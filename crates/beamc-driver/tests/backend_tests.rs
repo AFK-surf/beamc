@@ -2121,6 +2121,7 @@ u64 beamrt_bif_int_div_thunk(void *c, u64 a, u64 b) { return 0x13; }
 u64 beamrt_bif_rem_thunk(void *c, u64 a, u64 b) { return 0x13; }
 long beamrt_bif_cmp_thunk(void *c, u64 a, u64 b, u64 exact) { return 0; }
 u64 beamrt_apply_mfa_thunk(void *c, u64 m, u64 f, u64 n) { return 0; }
+u64 beamrt_apply_mfa_packed_thunk(void *c, u64 packed) { return 0; }
 u64 beamrt_call_bif_direct(void *c, unsigned key, u64 a, u64 b, u64 d) { return 0; }
 u64 beamrt_apply_fun_thunk(void *c, u64 fun, u64 n) { return 0; }
 u64 beamrt_make_fun_thunk(void *c, u64 xentry, u64 arity, u64 nfree) { return 0x13; }

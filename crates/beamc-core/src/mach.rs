@@ -1813,6 +1813,7 @@ fn make_plan(f: &SsaFunction, webs: &BsWebs) -> Plan {
 struct Sel<'a> {
     prog: &'a LowProgram,
     f: &'a SsaFunction,
+    target: Target,
     ri: RegInfo,
     locs: LocTable,
     plan: Plan,
@@ -2392,13 +2393,62 @@ fn rt_val(s: &Sel, v: ValId) -> RtArg {
     }
 }
 
+/// Returns `true` when the target runtime thunk injects `ctx` from the pinned register
+/// (`r15` / `x28`) and the encoder's setup outliner does not require an explicit
+/// `MovRR args[0], ctx` at the call site.
+fn rt_uses_implicit_ctx(target: Target, sym: RtSym, args: &[RtArg]) -> bool {
+    match target {
+        Target::LinuxX86_64 => match sym {
+            // `encode/native/cold_copies.rs` pools `Yield`/`GcAlloc`/`Raise` and
+            // `x64_setup.rs` outlines `Prim` (u32 nargs) when `MovRR args[0], ctx` is present.
+            RtSym::Yield | RtSym::GcAlloc | RtSym::BifCmp | RtSym::Raise => false,
+            RtSym::Prim => !matches!(args.get(2), Some(RtArg::Imm(n)) if *n <= u32::MAX as u64),
+            _ => true,
+        },
+        Target::LinuxAArch64 | Target::MacOSAArch64 => !matches!(
+            sym,
+            RtSym::Yield | RtSym::GcAlloc | RtSym::BifCmp | RtSym::Raise | RtSym::Prim
+        ),
+    }
+}
+
 fn call_rt(s: &mut Sel, sym: RtSym, args: &[RtArg], safepoint: u32) -> Result<(), CompileError> {
-    prepare_rt_args(s, args)?;
+    if sym == RtSym::ApplyMfa {
+        if let [RtArg::Ctx, RtArg::Imm(m), RtArg::Imm(f), RtArg::Imm(a)] = args {
+            if (*m & crate::abi::TAG_IMMED2_MASK) == crate::abi::TAG_ATOM
+                && (*f & crate::abi::TAG_IMMED2_MASK) == crate::abi::TAG_ATOM
+            {
+                let mid = *m >> crate::abi::IMMED2_SHIFT;
+                let fid = *f >> crate::abi::IMMED2_SHIFT;
+                if mid <= 0xFFFF && fid <= 0xFFFF && *a <= 0xFFFF {
+                    let packed = mid | (fid << 16) | (*a << 32);
+                    emit(
+                        s,
+                        MachOp::MovRI {
+                            dst: s.ri.args[1],
+                            imm: packed,
+                        },
+                    );
+                    emit(
+                        s,
+                        MachOp::CallFunc {
+                            func: crate::abi_names::native_thunk::NativeThunk::ApplyMfaPacked
+                                .func_id(),
+                            safepoint,
+                        },
+                    );
+                    return Ok(());
+                }
+            }
+        }
+    }
+    let skip_ctx = rt_uses_implicit_ctx(s.target, sym, args);
+    prepare_rt_args_inner(s, args, skip_ctx)?;
     emit(s, MachOp::CallRt { sym, safepoint });
     Ok(())
 }
 
-fn prepare_rt_args(s: &mut Sel, args: &[RtArg]) -> Result<(), CompileError> {
+fn prepare_rt_args_inner(s: &mut Sel, args: &[RtArg], skip_ctx: bool) -> Result<(), CompileError> {
     let ri = s.ri;
     if args.len() > ri.args.len() {
         return Err(err("too many runtime helper arguments"));
@@ -2425,13 +2475,17 @@ fn prepare_rt_args(s: &mut Sel, args: &[RtArg]) -> Result<(), CompileError> {
                     imm: x,
                 },
             ),
-            RtArg::Ctx => emit(
-                s,
-                MachOp::MovRR {
-                    dst: ri.args[i],
-                    src: ri.ctx,
-                },
-            ),
+            RtArg::Ctx => {
+                if !(skip_ctx && i == 0) {
+                    emit(
+                        s,
+                        MachOp::MovRR {
+                            dst: ri.args[i],
+                            src: ri.ctx,
+                        },
+                    );
+                }
+            }
             RtArg::Sym(r) => emit(
                 s,
                 MachOp::LeaSym {
@@ -3640,7 +3694,6 @@ fn sel_dyn_tail(
     let sp = next_safepoint(s);
     call_rt(s, resolver, rt_args, sp)?;
     let cret = s.ri.cret;
-    let s0 = s.ri.s0;
     let p = s.propagate;
     emit(s, MachOp::CmpRI { a: cret, imm: 0 });
     emit(
@@ -3650,10 +3703,9 @@ fn sel_dyn_tail(
             label: p,
         },
     );
-    emit(s, MachOp::MovRR { dst: s0, src: cret });
     let frame = s.frame;
     emit(s, MachOp::FrameExit { frame });
-    emit(s, MachOp::TailJmpInd { reg: s0 });
+    emit(s, MachOp::TailJmpInd { reg: cret });
     Ok(())
 }
 
@@ -8257,6 +8309,7 @@ pub fn select_function(
     let mut s = Sel {
         prog,
         f,
+        target,
         ri,
         locs,
         plan,
@@ -9028,7 +9081,6 @@ fn omit_safepoints(ops: &mut [MachOp], safepoints: &mut Vec<MachSafepoint>, skip
 fn sel_recv_next(s: &mut Sel, dsts: &[ValId], args: &[ValId], fail: Option<BlockId>) -> Result<(), CompileError> {
     require(dsts.is_empty() && args.is_empty() && fail.is_none(), "RecvNext shape")?;
     let safepoint = next_safepoint(s);
-    emit(s, MachOp::MovRR { dst: s.ri.args[0], src: s.ri.ctx });
     emit(s, MachOp::CallFunc {
         func: crate::abi_names::native_thunk::NativeThunk::RecvNext.func_id(),
         safepoint,

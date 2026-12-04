@@ -196,11 +196,24 @@ static Eterm unsupported(ProcessCtx *c) {
     return 0;
 }
 uintptr_t beamrt_apply_mfa(ProcessCtx *c, Eterm m, Eterm f, uint64_t a) { (void)m; (void)f; (void)a; return unsupported(c); }
+#if defined(__x86_64__)
+Eterm beamrt_call_bif_direct_impl(ProcessCtx *c, uint32_t key, Eterm a, Eterm b, Eterm d) {
+    (void)key; (void)a; (void)b; (void)d;
+    unsupported(c);
+    return NONV;
+}
+__asm__(".text\n"
+        ".globl beamrt_call_bif_direct\n"
+        "beamrt_call_bif_direct:\n"
+        "movq %r15, %rdi\n"
+        "jmp beamrt_call_bif_direct_impl\n");
+#else
 Eterm beamrt_call_bif_direct(ProcessCtx *c, uint32_t key, Eterm a, Eterm b, Eterm d) {
     (void)key; (void)a; (void)b; (void)d;
     unsupported(c);
     return NONV;
 }
+#endif
 uintptr_t beamrt_apply_fun(ProcessCtx *c, Eterm f, uint64_t a) { (void)f; (void)a; return unsupported(c); }
 Eterm beamrt_make_fun(ProcessCtx *c, uintptr_t x, uint64_t a, uint64_t n) { (void)x; (void)a; (void)n; unsupported(c); return NONV; }
 Eterm beamrt_send(ProcessCtx *c, Eterm p, Eterm m, uint64_t u) { (void)p; (void)u; unsupported(c); (void)m; return NONV; }

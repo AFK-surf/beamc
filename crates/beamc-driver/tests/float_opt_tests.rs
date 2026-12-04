@@ -874,7 +874,12 @@ fn t9a_mach_selects_hardware_fp_and_inline_bifs() {
         // Cold paths only: 5 `badarith` raises (+, -, *, /, sqrt), the `fconv` and unbox
         // fallbacks; 7 BIF fallbacks through the resolver.
         assert_eq!(count(&|o| matches!(o, MachOp::CallRt { sym: RtSym::Prim, .. })), 7, "{target:?}");
-        assert_eq!(count(&|o| matches!(o, MachOp::CallRt { sym: RtSym::ApplyMfa, .. })), 7, "{target:?}");
+        assert_eq!(
+            count(&|o| matches!(o, MachOp::CallRt { sym: RtSym::ApplyMfa, .. })
+                || matches!(o, MachOp::CallFunc { func, .. } if beamc_core::abi_names::native_thunk::native_thunk_symbol(*func) == Some("beamrt_apply_mfa_packed_thunk"))),
+            7,
+            "{target:?}"
+        );
         assert_eq!(count(&|o| matches!(o, MachOp::CallInd { .. })), 7, "{target:?}");
         assert!(mf.prims.iter().all(|p| !matches!(p, PrimOp::FloatArith(FloatOp::Sqrt) | PrimOp::Bif { .. })));
         beamc_core::encode::encode_program(&m, target).unwrap();
