@@ -1373,8 +1373,14 @@ pub fn statistics(p: &mut Process, x: &[Eterm]) -> BifResult {
         Some("reductions" | "exact_reductions") => two(p, p.reductions as i64, 0),
         Some("context_switches") => two(p, scheduler::total_context_switches() as i64, 0),
         Some("garbage_collection") => {
-            let z = Eterm::small(0);
-            heap::make_tuple(p, &[z, z, z])
+            // `{NumberOfGCs, WordsReclaimed, 0}` over all processes, as in ERTS.
+            use crate::gc::{GC_MAJOR, GC_MINOR, GC_WORDS_RECLAIMED};
+            use std::sync::atomic::Ordering::Relaxed;
+            let gcs = GC_MINOR.load(Relaxed) + GC_MAJOR.load(Relaxed);
+            let reclaimed = GC_WORDS_RECLAIMED.load(Relaxed);
+            let gcs = heap::make_int(p, gcs as i64);
+            let reclaimed = heap::make_int(p, reclaimed as i64);
+            heap::make_tuple(p, &[gcs, reclaimed, Eterm::small(0)])
         }
         Some("io") => {
             let z = Eterm::small(0);

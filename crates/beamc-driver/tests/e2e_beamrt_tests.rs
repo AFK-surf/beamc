@@ -815,6 +815,20 @@ fn e2e_magic_resource_is_reference() {
     assert_eq!(lines(&run_exe(&exe, &[])), ["true"]);
 }
 
+#[test]
+fn e2e_runtime_allocations_are_collected_at_reduction_yields() {
+    // The loop's map updates allocate only inside the runtime (overflow fragment); its
+    // compiled code never reaches `beamrt_gc_alloc`, so the heap must be collected at its
+    // reduction yields instead of growing by every update's garbage (~18M words here).
+    let exe = build_exe(
+        "e2e_map_loop_gc",
+        &[e2e_fixture("e2e_map_loop_gc.beam")],
+        "e2e_map_loop_gc",
+        true,
+    );
+    assert_eq!(lines(&run_exe(&exe, &[])), ["195", "true"]);
+}
+
 fn link_cli_arithmetic(exe: &Path, flags: &[&str]) {
     let out = Command::new(env!("CARGO_BIN_EXE_beamc"))
         .args(["--emit", "exe", "--entry", "e2e_arith:main", "--runtime"])
