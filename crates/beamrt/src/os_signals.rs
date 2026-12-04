@@ -4,6 +4,7 @@
 use crate::bif::{BifResult, Exc};
 use crate::process::Process;
 use crate::term::Eterm;
+use std::cell::Cell;
 use std::io::{self, PipeReader, PipeWriter, Read};
 use std::os::fd::AsRawFd;
 use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
@@ -25,6 +26,61 @@ const SIGNALS: &[(&str, i32)] = &[
     #[cfg(any(target_os = "macos", target_os = "openbsd"))]
     ("siginfo", libc::SIGINFO),
 ];
+
+thread_local! {
+    static SCHEDULER_MASK: Cell<Option<libc::sigset_t>> = const { Cell::new(None) };
+}
+
+fn change_mask(how: i32, set: &libc::sigset_t) -> io::Result<libc::sigset_t> {
+    let mut old = core::mem::MaybeUninit::uninit();
+    // pthread_sigmask returns the error number directly and initializes old on success.
+    let error = unsafe { libc::pthread_sigmask(how, set, old.as_mut_ptr()) };
+    if error == 0 {
+        Ok(unsafe { old.assume_init() })
+    } else {
+        Err(io::Error::from_raw_os_error(error))
+    }
+}
+
+/// Block managed asynchronous signals before this thread can enter an Erlang stack.
+/// The entry thread waits on its OS stack and keeps the process's inherited mask.
+pub(crate) fn block_on_scheduler() -> io::Result<()> {
+    let mut set: libc::sigset_t = unsafe { core::mem::zeroed() };
+    unsafe {
+        libc::sigemptyset(&mut set);
+        for &(_, signal) in SIGNALS {
+            libc::sigaddset(&mut set, signal);
+        }
+    }
+    let inherited = change_mask(libc::SIG_BLOCK, &set)?;
+    // Remember only the signals this runtime blocked, so children keep any blocks set by the host.
+    unsafe {
+        for &(_, signal) in SIGNALS {
+            if libc::sigismember(&inherited, signal) == 1 {
+                libc::sigdelset(&mut set, signal);
+            }
+        }
+    }
+    SCHEDULER_MASK.set(Some(set));
+    Ok(())
+}
+
+/// External ports inherit the host mask rather than the scheduler's additional blocks.
+pub(crate) fn inherit_child_mask(command: &mut std::process::Command) {
+    use std::os::unix::process::CommandExt;
+    if let Some(blocked) = SCHEDULER_MASK.get() {
+        // SAFETY: the child only calls async-signal-safe sigprocmask and returns its errno.
+        unsafe {
+            command.pre_exec(move || {
+                if libc::sigprocmask(libc::SIG_UNBLOCK, &blocked, core::ptr::null_mut()) == 0 {
+                    Ok(())
+                } else {
+                    Err(io::Error::last_os_error())
+                }
+            });
+        }
+    }
+}
 
 static RELAY: Mutex<Option<PipeWriter>> = Mutex::new(None);
 static RELAY_FD: AtomicI32 = AtomicI32::new(-1);
@@ -103,9 +159,15 @@ fn start_relay() -> io::Result<()> {
             return Err(io::Error::last_os_error());
         }
     }
+    let blocked = SCHEDULER_MASK.get();
     std::thread::Builder::new()
         .name("beamrt-signals".into())
-        .spawn(move || forward(read))?;
+        .spawn(move || {
+            if let Some(blocked) = blocked {
+                change_mask(libc::SIG_UNBLOCK, &blocked).expect("restore signal relay mask");
+            }
+            forward(read);
+        })?;
     *relay = Some(write);
     RELAY_FD.store(fd, Ordering::Release);
     Ok(())
@@ -161,4 +223,42 @@ pub fn set_signal(_: &mut Process, args: &[Eterm]) -> BifResult {
     };
     install_disposition(signal, disposition).map_err(|_| Exc::badarg())?;
     Ok(Eterm::OK)
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn stack_thread_mask_is_safe() -> bool {
+        let mut mask = core::mem::MaybeUninit::uninit();
+        unsafe {
+            assert_eq!(
+                libc::pthread_sigmask(libc::SIG_BLOCK, core::ptr::null(), mask.as_mut_ptr()),
+                0
+            );
+            let mask = mask.assume_init();
+            SIGNALS.iter().all(|&(_, signal)| {
+                // SIGSTOP cannot be blocked.
+                signal == libc::SIGSTOP || libc::sigismember(&mask, signal) == 1
+            })
+        }
+    }
+
+    #[test]
+    fn normal_and_dirty_schedulers_block_managed_signals() {
+        let result = crate::scheduler::spawn_and_wait(
+            |proc| {
+                assert!(stack_thread_mask_is_safe());
+                for io in [false, true] {
+                    assert_eq!(
+                        proc.run_dirty(io, |_| u64::from(stack_thread_mask_is_safe())),
+                        1
+                    );
+                }
+            },
+            crate::scheduler::SpawnOpts::default(),
+        );
+        assert_eq!(result.term, Eterm::NORMAL);
+    }
 }

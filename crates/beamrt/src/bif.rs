@@ -2842,6 +2842,7 @@ pub struct BifEntry {
 /// (`beamc_core::abi_names::bif_family`). The registry is [`BIFS`] followed by the linked
 /// families, in link order.
 pub struct BifFamily {
+    /// Preloaded NIF module name. Control families may span several BIF modules.
     pub module: &'static str,
     pub entries: &'static [BifEntry],
     pub(crate) preloaded_nif: Option<fn() -> &'static crate::nif::ffi::ErlNifEntry>,

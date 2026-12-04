@@ -887,8 +887,8 @@ pub fn entry_xentry_symbol(
 }
 
 /// Symbols of the runtime BIF families a program with this atom table can call
-/// (`beamc_core::abi_names::bif_family`): a family whose module atom it holds, or every
-/// family when it can make atoms at run time.
+/// (`beamc_core::abi_names::bif_family`). Module families match the module atom and
+/// control families match the BIF name. Atom sources retain every family.
 pub fn bif_families(atoms: &[String]) -> Vec<&'static str> {
     select_bif_families(|name| atoms.iter().any(|a| a == name), false).0
 }

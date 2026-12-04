@@ -188,6 +188,7 @@ struct SmallDepot {
     classes: [DepotClass; SMALL_CLASSES],
 }
 
+#[repr(align(64))]
 struct DepotClass {
     blocks: Mutex<Vec<BlockAllocation>>,
     /// Words parked in this class (read without the lock to skip it while empty).
@@ -1403,10 +1404,11 @@ fn copy_to_frag_sized(t: Eterm, size: usize) -> (Eterm, HeapFrag) {
 fn plan_fragment_copy(t: Eterm) -> (Eterm, HeapFrag) {
     use core::mem::MaybeUninit;
 
-    // Match `SMALL_DEPOT`'s 256-word ceiling so medium-sized OTP/broker messages
+    // Match the fragment pool ceiling so medium-sized OTP/broker messages
     // (tuples/records/maps with up to 48 sub-objects) copy in a single pass instead
     // of overflowing to two-pass `size_compound` + `copy_sized_term`.
-    const MAX_WORDS: usize = 256;
+    const MAX_WORDS: usize = FRAG_POOL_MAX_WORDS;
+    const _: () = assert!(MAX_WORDS <= u16::MAX as usize);
     const MAX_ENTRIES: usize = 48;
 
     #[derive(Clone, Copy)]

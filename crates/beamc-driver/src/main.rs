@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use beamc_driver::cas::Cas;
 use beamc_driver::link::{
-    find_runtime, link_with_config, nif_export_args, LinkConfig, LinkOptions,
+    find_runtime, link_with_config, standalone_export_args, LinkConfig, LinkOptions,
 };
 use beamc_driver::obj_elf::prune_executable_symbols;
 use beamc_driver::target::{host_target, BuildTarget};
@@ -436,8 +436,8 @@ fn main() {
         let trim_runtime = standalone && !keep_symbols && extra.is_empty();
         let mut inputs = vec![obj.clone()];
         inputs.extend(extra);
-        let mut extra_args = if standalone && exports_nifs {
-            nif_export_args(target)
+        let mut extra_args = if standalone {
+            standalone_export_args(target, exports_nifs, trim_runtime)
         } else {
             Vec::new()
         };
@@ -452,9 +452,6 @@ fn main() {
         }
         if trim_runtime && target == BuildTarget::MacOSAArch64 {
             extra_args.push("-Wl,-dead_strip".into());
-            if !exports_nifs {
-                extra_args.push("-Wl,-exported_symbol,_main".into());
-            }
         } else if trim_runtime && target.is_linux() {
             extra_args.push("-Wl,--gc-sections".into());
         }

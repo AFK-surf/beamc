@@ -953,7 +953,11 @@ fn otp29_start_clean_sigterm_graceful_shutdown() {
             if let Some(status) = child.try_wait().unwrap() {
                 return status;
             }
-            assert!(Instant::now() < deadline, "child did not exit within {limit:?}");
+            if Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("child did not exit within {limit:?}");
+            }
             thread::sleep(Duration::from_millis(10));
         }
     };
@@ -979,8 +983,8 @@ fn otp29_start_clean_sigterm_graceful_shutdown() {
             line.clear();
             let n = reader.read_line(&mut line).unwrap();
             assert!(n > 0, "EOF before {needle}");
-            if line.contains(needle) {
-                return;
+            if line.starts_with(needle) {
+                return line;
             }
         }
     };
@@ -1009,19 +1013,35 @@ fn otp29_start_clean_sigterm_graceful_shutdown() {
     let status = wait_within(&mut child, Duration::from_secs(2));
     assert_eq!(status.code(), Some(0), "OTP SIGQUIT should exit 0, got {status:?}");
 
-    // 3. os:set_signal(sigterm, ignore) suppresses SIGTERM, then os:set_signal(sigterm, handle)
-    //    restores graceful init:stop/0 shutdown.
+    // The stock SIGUSR1 handler exits with its slogan.
+    let mut child = spawn_otp("io:format(\"READY~n\"), receive after infinity -> ok end.");
+    let mut out = BufReader::new(child.stdout.take().unwrap());
+    wait_line(&mut out, "READY");
+    send_sig(child.id(), "-USR1");
+    let status = wait_within(&mut child, Duration::from_secs(2));
+    assert_eq!(status.code(), Some(1), "OTP SIGUSR1 should exit 1, got {status:?}");
+    let output = child.wait_with_output().unwrap();
+    assert!(String::from_utf8_lossy(&output.stderr).contains("Received SIGUSR1"));
+
+    // Ignore is active before the marker. The peer connects only after kill(2) has sent
+    // SIGTERM, so accept cannot return and re-enable handling too early.
     let mut child = spawn_otp(
         "ok = os:set_signal(sigterm, ignore), \
-         io:format(\"READY_IGNORE~n\"), \
-         timer:sleep(150), \
+         {ok, L} = gen_tcp:listen(0, [{ip, {127,0,0,1}}, {active, false}]), \
+         {ok, Port} = inet:port(L), \
+         io:format(\"READY_IGNORE ~B~n\", [Port]), \
+         {ok, S} = gen_tcp:accept(L), \
+         gen_tcp:close(S), gen_tcp:close(L), \
          ok = os:set_signal(sigterm, handle), \
          io:format(\"READY_HANDLE~n\"), \
          receive after infinity -> ok end.",
     );
     let mut out = BufReader::new(child.stdout.take().unwrap());
-    wait_line(&mut out, "READY_IGNORE");
+    let ready = wait_line(&mut out, "READY_IGNORE ");
+    let port: u16 = ready.trim_start_matches("READY_IGNORE ").trim().parse().unwrap();
     send_sig(child.id(), "-TERM");
+    let peer = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+    let _peer = std::net::TcpStream::connect_timeout(&peer, Duration::from_secs(2)).unwrap();
     wait_line(&mut out, "READY_HANDLE");
     send_sig(child.id(), "-TERM");
     let status = wait_within(&mut child, Duration::from_secs(2));

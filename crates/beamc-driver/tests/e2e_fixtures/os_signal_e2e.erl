@@ -4,6 +4,14 @@
 main(["default"]) ->
     erlang:display(ready_default),
     receive after infinity -> ok end;
+main(["child"]) ->
+    Port = open_port({spawn_executable, "/bin/sh"},
+                     [{args, ["-c", "kill -TERM $$; exit 42"]}, exit_status]),
+    receive
+        {Port, {exit_status, Status}} -> erlang:display(Status)
+    after 5000 ->
+        erlang:halt(5)
+    end;
 main(["lifecycle"]) ->
     register(erl_signal_server, self()),
     ok = os:set_signal(sigterm, ignore),

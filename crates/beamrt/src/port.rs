@@ -437,6 +437,7 @@ fn open_port_checked(p: &mut Process, name: Eterm, opts: Eterm) -> Result<Eterm,
         cmd.stderr(Stdio::from(out_w.try_clone().map_err(os_error)?));
     }
     cmd.stdout(Stdio::from(out_w));
+    crate::os_signals::inherit_child_mask(&mut cmd);
     let child = cmd.spawn().map_err(os_error)?;
     drop(cmd); // closes the parent's copies of the child's pipe ends
     sys::set_nonblocking(in_w.as_raw_fd());

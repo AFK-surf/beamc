@@ -1105,6 +1105,7 @@ impl Scheduler {
     }
 
     fn run_loop(&self) {
+        crate::os_signals::block_on_scheduler().expect("block scheduler signals");
         SCHED_ID.with(|s| s.set(self.id));
         let mut mfa_cache = Box::new(crate::exports::fast_mfa::Cache::new());
         let mfa_cache_ptr = &raw mut *mfa_cache;
@@ -1562,6 +1563,7 @@ fn spawn_dirty_thread(io: bool, i: usize) {
         .name(name)
         .stack_size(runtime().config.os_stack)
         .spawn(move || {
+            crate::os_signals::block_on_scheduler().expect("block dirty scheduler signals");
             let rt = runtime();
             let pool = if io { &rt.dirty_io } else { &rt.dirty_cpu };
             let mut worker = crate::dirty::DirtyWorker::default();

@@ -881,6 +881,39 @@ fn cli_exe_env(dir: &TempDir, module: &str, envs: &[(&str, &str)]) -> (u64, Vec<
     (size, lines)
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn assert_nif_exports(exe: &Path, expected: &[&str]) {
+    let flags = if cfg!(target_os = "macos") {
+        &["-gU"][..]
+    } else {
+        &["-D", "--defined-only"][..]
+    };
+    let output = Command::new("nm")
+        .args(flags)
+        .arg(exe)
+        .output()
+        .expect("inspect standalone dynamic symbols");
+    assert!(output.status.success(), "{}: {output:?}", exe.display());
+    let table = String::from_utf8(output.stdout).unwrap();
+    let mut actual: Vec<_> = table
+        .lines()
+        .filter_map(|line| line.split_whitespace().last())
+        .map(|name| name.trim_start_matches('_'))
+        .filter(|name| name.starts_with("enif_"))
+        .collect();
+    actual.sort_unstable();
+    assert_eq!(actual, expected, "{} dynamic NIF API", exe.display());
+}
+
+#[test]
+fn e2e_standalone_control_bifs_do_not_require_nif_exports() {
+    let dir = TempDir::new("e2e-bif-controls");
+    let (_, out) = cli_exe(&dir, "e2e_family_controls");
+    assert_eq!(out, ["control_ok"]);
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    assert_nif_exports(&dir.join("e2e_family_controls"), &[]);
+}
+
 #[test]
 fn e2e_bif_families_link_only_when_the_program_can_reach_them() {
     let dir = TempDir::new("e2e-bif-families");
@@ -969,20 +1002,7 @@ fn e2e_bif_families_link_only_when_the_program_can_reach_them() {
             ("e2e_family_nif_existing_atom", expected.as_slice()),
             ("e2e_family_file_apply", expected.as_slice()),
         ] {
-            let output = Command::new("nm")
-                .args(["-D", "--defined-only"])
-                .arg(dir.join(fixture))
-                .output()
-                .expect("inspect standalone dynamic symbols");
-            assert!(output.status.success(), "{fixture}: {output:?}");
-            let text = String::from_utf8(output.stdout).unwrap();
-            let mut actual: Vec<_> = text
-                .lines()
-                .filter_map(|line| line.split_whitespace().last())
-                .filter(|name| name.starts_with("enif_"))
-                .collect();
-            actual.sort_unstable();
-            assert_eq!(actual, names, "{fixture} dynamic NIF API");
+            assert_nif_exports(&dir.join(fixture), names);
         }
     }
     // A program big enough for compacted startup metadata (the descriptor's version is
@@ -1033,22 +1053,29 @@ fn e2e_bif_families_link_only_when_the_program_can_reach_them() {
         beamc_driver::bif_families(&atoms(&["m", "prim_file", "internal_normalize_utf8"])),
         ["beamrt_bif_family_prim_file", "beamrt_bif_family_load_nif"]
     );
-    for (atom, family) in [
-        ("erts_debug", "beamrt_bif_family_erts_debug"),
-        ("system_monitor", "beamrt_bif_family_trace_control"),
-        ("nodes", "beamrt_bif_family_dist_control"),
-    ] {
-        assert_eq!(beamc_driver::bif_families(&atoms(&["erlang", atom])), [family]);
+    assert_eq!(
+        beamc_driver::bif_families(&atoms(&["erts_debug"])),
+        ["beamrt_bif_family_erts_debug"]
+    );
+    macro_rules! control_family_symbols {
+        ($( $family:ident, $symbol:literal; $( $m:literal : $n:literal / $a:literal => $f:path ),+ $(,)? );+ $(;)?) => {
+            const CONTROL_FAMILIES: &[(&str, &[&str])] = &[$(($symbol, &[$($n),+])),+];
+        };
+    }
+    beamc_core::control_bif_families!(control_family_symbols, crate);
+    for &(symbol, names) in CONTROL_FAMILIES {
+        for &name in names {
+            if !beamc_core::abi_names::bif_family::ATOM_SOURCES.contains(&name) {
+                assert_eq!(beamc_driver::bif_families(&atoms(&[name])), [symbol]);
+            }
+        }
     }
     use beamc_core::abi_names::bif_family::{FAMILIES, LOAD_NIF_FAMILY_SYMBOL};
-    let symbols: Vec<_> = beamc_core::abi_names::bif_family::FAMILIES
+    let symbols: Vec<_> = FAMILIES
         .iter()
         .map(|family| family.symbol)
-        .chain([
-            "beamrt_bif_family_dist_control",
-            "beamrt_bif_family_trace_control",
-            LOAD_NIF_FAMILY_SYMBOL,
-        ])
+        .chain(CONTROL_FAMILIES.iter().map(|&(symbol, _)| symbol))
+        .chain([LOAD_NIF_FAMILY_SYMBOL])
         .collect();
     for family in FAMILIES.iter().filter(|family| family.preloaded_nif) {
         assert_eq!(
@@ -1933,6 +1960,12 @@ fn standalone_os_signal_default_and_lifecycle() {
     send_sig(child.id(), "-TERM");
     let status = wait_within(&mut child, Duration::from_secs(2));
     assert_eq!(status.signal(), Some(15), "standalone default SIGTERM: {status:?}");
+
+    // A spawned OS command keeps default SIGTERM too. If the scheduler's mask
+    // leaked into the child, the shell would survive its self-signal and return 42.
+    let shell = Command::new(&exe).arg("child").output().unwrap();
+    assert!(shell.status.success(), "{shell:?}");
+    assert_eq!(shell.stdout, b"143\n");
 
     // 2. Explicit os:set_signal(sigterm, ignore -> handle -> default) lifecycle.
     let mut child = Command::new(&exe)
