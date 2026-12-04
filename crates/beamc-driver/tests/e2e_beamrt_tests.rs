@@ -815,25 +815,89 @@ fn e2e_magic_resource_is_reference() {
     assert_eq!(lines(&run_exe(&exe, &[])), ["true"]);
 }
 
-#[test]
-fn e2e_beamc_cli_emits_standalone_executable() {
-    let dir = TempDir::new("e2e-cli-arith");
-    let exe = dir.join("cli_arith");
+fn link_cli_arithmetic(exe: &Path, flags: &[&str]) {
     let out = Command::new(env!("CARGO_BIN_EXE_beamc"))
         .args(["--emit", "exe", "--entry", "e2e_arith:main", "--runtime"])
         .arg(libbeamrt())
+        .args(flags)
         .arg("-o")
-        .arg(&exe)
+        .arg(exe)
         .arg(repo_fixture("arith.beam"))
         .arg(e2e_fixture("e2e_arith.beam"))
         .output()
         .unwrap();
     assert!(
         out.status.success(),
-        "beamc failed: {}",
+        "beamc failed for {flags:?}: {}",
         String::from_utf8_lossy(&out.stderr)
     );
+}
+
+#[test]
+fn e2e_beamc_cli_emits_standalone_executable() {
+    let dir = TempDir::new("e2e-cli-arith");
+    let exe = dir.join("cli_arith");
+    link_cli_arithmetic(&exe, &[]);
     assert_eq!(lines(&run_exe(&exe, &[])), ARITH_EXPECTED);
+    assert!(!exe.with_extension("beamc.o").exists());
+}
+
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[test]
+fn e2e_beamc_cli_native_lld_packs_relative_relocations() {
+    let Ok(lld) = Command::new("ld.lld").arg("--version").output() else {
+        eprintln!("native linker: skipped; ld.lld is unavailable");
+        return;
+    };
+    assert!(lld.status.success());
+    let glibc = Command::new("getconf")
+        .arg("GNU_LIBC_VERSION")
+        .output()
+        .unwrap();
+    assert!(glibc.status.success());
+    let version = String::from_utf8(glibc.stdout).unwrap();
+    let mut numbers = version.trim().strip_prefix("glibc ").unwrap().split('.');
+    let major = numbers.next().unwrap().parse::<u32>().unwrap();
+    let minor = numbers.next().unwrap().parse::<u32>().unwrap();
+    if (major, minor) < (2, 36) {
+        eprintln!("native linker: skipped; glibc {major}.{minor} cannot load DT_RELR");
+        return;
+    }
+    eprintln!(
+        "native linker: glibc {major}.{minor}, {}",
+        String::from_utf8_lossy(&lld.stdout).trim()
+    );
+
+    let dir = TempDir::new("e2e-cli-native-lld");
+    for (name, flags, expect_relr) in [
+        ("default", &[][..], true),
+        ("enabled", &["--pack-relative-relocs"][..], true),
+        ("disabled", &["--no-pack-relative-relocs"][..], false),
+    ] {
+        let exe = dir.join(name);
+        link_cli_arithmetic(&exe, flags);
+        assert_eq!(lines(&run_exe(&exe, &[])), ARITH_EXPECTED);
+        let elf = Command::new("readelf")
+            .args(["--dynamic", "--string-dump=.comment"])
+            .arg(&exe)
+            .output()
+            .unwrap();
+        assert!(
+            elf.status.success(),
+            "{name}: {}",
+            String::from_utf8_lossy(&elf.stderr)
+        );
+        let elf = String::from_utf8_lossy(&elf.stdout);
+        let used_lld = elf
+            .lines()
+            .filter_map(|line| line.split_once("Linker: "))
+            .any(|(_, version)| version.split_whitespace().any(|word| word == "LLD"));
+        assert!(used_lld, "{name}: {elf}");
+        for tag in ["(RELR)", "(RELRSZ)", "(RELRENT)"] {
+            assert_eq!(elf.contains(tag), expect_relr, "{name}: {tag}");
+        }
+        assert!(!exe.with_extension("beamc.o").exists(), "{name}");
+    }
 }
 
 #[test]
@@ -852,9 +916,12 @@ fn e2e_entry_stubs_preserve_indirect_calls_and_on_load() {
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     assert_eq!(lines(&run_exe(&exe, &[])), &["loaded", "ok"]);
 
-    let object = std::fs::read(exe.with_extension("beamc.o")).unwrap();
+    // `--keep-symbols` keeps the symbol table: the unused C ABI wrapper must not be there.
+    let linked = std::fs::read(&exe).unwrap();
     let wrapper = b"beamc_cabi__entry_5fstubs__main__0\0";
-    assert!(!object.windows(wrapper.len()).any(|w| w == wrapper));
+    assert!(!linked.windows(wrapper.len()).any(|w| w == wrapper));
+    // The intermediate object is removed once linked.
+    assert!(!exe.with_extension("beamc.o").exists());
 }
 
 #[test]

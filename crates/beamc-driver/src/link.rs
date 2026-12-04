@@ -21,6 +21,10 @@ pub struct LinkOptions<T = Target> {
 pub struct LinkConfig {
     pub sysroot: Option<PathBuf>,
     pub linker: Option<PathBuf>,
+    /// Pack relative relocations as DT_RELR (Linux executables). `None` enables them only
+    /// where both ends are known to support it: the auto-selected native `ld.lld` and a host
+    /// glibc >= 2.36 that will load the executable.
+    pub pack_relative_relocs: Option<bool>,
 }
 
 /// The native object ABI. Use [`target::host_target`] for the executable platform.
@@ -168,6 +172,9 @@ fn resolve_sysroot(
 #[derive(Debug, Eq, PartialEq)]
 enum Linker {
     Cc(PathBuf),
+    /// The native C driver with LLD as its linker (`cc -fuse-ld=lld`): same libraries, CRT
+    /// files and defaults as `Cc`, several times faster than GNU ld on the runtime archive.
+    CcLld(PathBuf),
     Clang(PathBuf, Option<PathBuf>),
     Lld(PathBuf),
     Ld64(PathBuf),
@@ -222,6 +229,10 @@ fn select_linker(
         };
     }
     if native {
+        // `-fuse-ld=lld` resolves `ld.lld` through the same `PATH` searched here.
+        if target.is_linux() && find("ld.lld").is_some() {
+            return Ok(Linker::CcLld("cc".into()));
+        }
         return Ok(Linker::Cc("cc".into()));
     }
     match target.os() {
@@ -306,6 +317,12 @@ fn make_command<T>(
             if target.os() == OperatingSystem::MacOs {
                 cmd.args(["-arch", "arm64"]);
             }
+            driver_sysroot(&mut cmd, target, sysroot);
+            (cmd, false)
+        }
+        Linker::CcLld(path) => {
+            let mut cmd = Command::new(path);
+            cmd.arg("-fuse-ld=lld");
             driver_sysroot(&mut cmd, target, sysroot);
             (cmd, false)
         }
@@ -455,7 +472,45 @@ fn configured_command<T: Into<BuildTarget> + Copy>(
             .or_else(|| target_env(target, "BEAMC_LINKER", "BEAMC_CC", getenv)),
         |name| target::find_program(name),
     )?;
-    make_command(opts, target, host, &linker, sysroot.as_deref())
+    let mut cmd = make_command(opts, target, host, &linker, sysroot.as_deref())?;
+    let relr = config
+        .pack_relative_relocs
+        .unwrap_or_else(|| default_relr(&linker, glibc_version()));
+    if relr && target.is_linux() {
+        cmd.arg("-Wl,-z,pack-relative-relocs");
+    }
+    Ok(cmd)
+}
+
+/// DT_RELR by default only with the auto-selected native `ld.lld` (known to support it),
+/// when the host glibc (whose loader runs native executables) is 2.36 or newer.
+fn default_relr(linker: &Linker, host_glibc: Option<(u32, u32)>) -> bool {
+    matches!(linker, Linker::CcLld(_)) && host_glibc.is_some_and(|v| v >= (2, 36))
+}
+
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn glibc_version() -> Option<(u32, u32)> {
+    unsafe extern "C" {
+        fn gnu_get_libc_version() -> *const std::ffi::c_char;
+    }
+    // SAFETY: returns a pointer to a static NUL-terminated version string.
+    let v = unsafe { std::ffi::CStr::from_ptr(gnu_get_libc_version()) };
+    parse_glibc_version(v.to_str().ok()?)
+}
+
+#[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+fn glibc_version() -> Option<(u32, u32)> {
+    None
+}
+
+#[cfg(any(test, all(target_os = "linux", target_env = "gnu")))]
+fn parse_glibc_version(v: &str) -> Option<(u32, u32)> {
+    let mut parts = v.split('.');
+    let major = parts.next()?.parse().ok()?;
+    let minor = parts
+        .next()?
+        .trim_end_matches(|c: char| !c.is_ascii_digit());
+    Some((major, minor.parse().ok()?))
 }
 
 pub fn link<T: Into<BuildTarget> + Copy>(opts: &LinkOptions<T>) -> Result<(), String> {
@@ -639,6 +694,7 @@ mod tests {
                     }
                     OperatingSystem::Linux | OperatingSystem::OpenBsd => {
                         assert!(args.contains(&"-Wl,--export-dynamic-symbol=enif_*"));
+                        assert_eq!(args.contains(&"-fuse-ld=lld"), target.is_linux());
                     }
                     OperatingSystem::MacOs => {
                         assert!(args.contains(&"-Wl,-exported_symbol,_enif_*"));
@@ -740,6 +796,50 @@ mod tests {
                 .unwrap_err()
                 .contains("is not a directory")
         );
+    }
+
+    #[test]
+    fn native_linux_prefers_lld_and_packs_relocs_on_new_glibc() {
+        let lld = |name: &str| (name == "ld.lld").then(|| PathBuf::from("/usr/bin/ld.lld"));
+        for target in [BuildTarget::LinuxX86_64, BuildTarget::LinuxAArch64] {
+            let linker = select_linker(target, true, None, lld).unwrap();
+            assert_eq!(linker, Linker::CcLld("cc".into()));
+            let opts = LinkOptions {
+                target,
+                inputs: vec!["program.o".into()],
+                runtime_libs: vec!["libbeamrt.a".into()],
+                output: "program".into(),
+                extra_args: vec![],
+            };
+            let cmd = make_command(&opts, target, Some(target), &linker, None).unwrap();
+            assert_eq!(cmd.get_program(), "cc");
+            assert!(cmd.get_args().any(|a| a == "-fuse-ld=lld"));
+            // Without ld.lld on PATH: the plain C driver, as before.
+            assert_eq!(
+                select_linker(target, true, None, |_| None).unwrap(),
+                Linker::Cc("cc".into())
+            );
+            // An explicit linker always wins over the lld preference.
+            assert_eq!(
+                select_linker(target, true, Some("/opt/cc".into()), lld).unwrap(),
+                Linker::Cc("/opt/cc".into())
+            );
+        }
+        // macOS keeps its native driver.
+        let mac = select_linker(BuildTarget::MacOSAArch64, true, None, lld).unwrap();
+        assert_eq!(mac, Linker::Cc("cc".into()));
+
+        let cc_lld = Linker::CcLld("cc".into());
+        assert!(default_relr(&cc_lld, Some((2, 36))));
+        assert!(default_relr(&cc_lld, Some((2, 41))));
+        assert!(default_relr(&cc_lld, Some((3, 0))));
+        assert!(!default_relr(&cc_lld, Some((2, 35))));
+        assert!(!default_relr(&cc_lld, None));
+        assert!(!default_relr(&Linker::Cc("cc".into()), Some((2, 41))));
+        assert_eq!(parse_glibc_version("2.41"), Some((2, 41)));
+        assert_eq!(parse_glibc_version("2.36.9000"), Some((2, 36)));
+        assert_eq!(parse_glibc_version("2.39+git"), Some((2, 39)));
+        assert_eq!(parse_glibc_version("garbage"), None);
     }
 
     #[test]

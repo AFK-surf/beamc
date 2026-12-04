@@ -27,7 +27,9 @@ const USAGE: &str = "usage: beamc [--target linux-x86_64|linux-aarch64|macos-aar
   --sysroot DIR                target system libraries or macOS SDK
   --linker PATH                use a specific linker or C compiler driver
   --keep-symbols               retain debugging symbols in a standalone executable
-  --pack-relative-relocs       use DT_RELR on Linux (requires linker and loader support)
+  --pack-relative-relocs       use DT_RELR on Linux (requires linker and loader support;
+                               default with the native ld.lld on a glibc >= 2.36 host)
+  --no-pack-relative-relocs    never use DT_RELR (executables for glibc < 2.36)
   --timings                    per-stage wall-time breakdown on stderr (also BEAMC_TIMINGS=1;
                                BEAMC_THREADS=N caps the worker threads)
   --no-opt                     skip the beamc-oracle witnesses (A/B baseline, debugging)
@@ -60,7 +62,7 @@ fn main() {
     let mut output: Option<PathBuf> = None;
     let mut emit_exe = false;
     let mut keep_symbols = false;
-    let mut pack_relative_relocs = false;
+    let mut pack_relative_relocs = None;
     let mut cache_dir: Option<PathBuf> = None;
     let mut runtime_libs = Vec::new();
     let mut runtime_dir = None;
@@ -119,7 +121,11 @@ fn main() {
                 i += 1;
             }
             "--pack-relative-relocs" => {
-                pack_relative_relocs = true;
+                pack_relative_relocs = Some(true);
+                i += 1;
+            }
+            "--no-pack-relative-relocs" => {
+                pack_relative_relocs = Some(false);
                 i += 1;
             }
             "--timings" => {
@@ -162,7 +168,7 @@ fn main() {
     }
     let target = target.unwrap_or_else(|| fail("unsupported host platform; pass --target"));
     let core_target = target.core_target();
-    if pack_relative_relocs && (!emit_exe || !target.is_linux()) {
+    if pack_relative_relocs == Some(true) && (!emit_exe || !target.is_linux()) {
         fail("--pack-relative-relocs requires a Linux --emit exe target");
     }
     let owned: Vec<Vec<u8>> = inputs
@@ -331,7 +337,7 @@ fn main() {
         // The standalone object keeps its compiled code in one section. The
         // linker can discard unused runtime sections while rooting NIF exports.
         let trim_runtime = standalone && !keep_symbols && extra.is_empty();
-        let mut inputs = vec![obj];
+        let mut inputs = vec![obj.clone()];
         inputs.extend(extra);
         let mut extra_args = Vec::new();
         if standalone {
@@ -349,10 +355,8 @@ fn main() {
         } else if trim_runtime && target.is_linux() {
             extra_args.push("-Wl,--gc-sections".into());
         }
-        if pack_relative_relocs {
-            extra_args.push("-Wl,-z,pack-relative-relocs".into());
-        }
-        link_with_config(
+        link_config.pack_relative_relocs = pack_relative_relocs;
+        let linked = link_with_config(
             &LinkOptions {
                 target,
                 inputs,
@@ -361,8 +365,10 @@ fn main() {
                 extra_args,
             },
             &link_config,
-        )
-        .unwrap_or_else(|e| fail(e));
+        );
+        // The object is only the linker's input: never leave it next to the executable.
+        let _ = std::fs::remove_file(&obj);
+        linked.unwrap_or_else(|e| fail(e));
     } else {
         std::fs::write(&out, &object).unwrap_or_else(|e| fail(e));
     }
