@@ -1515,10 +1515,9 @@ fn b_maps_update(p: &mut Process, a: &[Eterm]) -> BifResult {
     if !a[2].is_map() {
         return Err(badmap(p, a[2]));
     }
-    if map::get(a[2], a[0]).is_none() {
-        return Err(Exc::error2(p, Eterm::from_atom(abi::ATOM_BADKEY), a[0]));
-    }
-    Ok(map::put(p, a[2], a[0], a[1]))
+    // One walk: an absent key fails before anything is allocated.
+    map::put_exact1(p, a[2], a[0], a[1])
+        .map_err(|key| Exc::error2(p, Eterm::from_atom(abi::ATOM_BADKEY), key))
 }
 fn b_maps_remove(p: &mut Process, a: &[Eterm]) -> BifResult {
     if !a[1].is_map() {

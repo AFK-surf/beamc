@@ -2026,6 +2026,52 @@ fn append_copies_left_cells_onto_heap_and_charges_reductions() {
 }
 
 #[test]
+fn maps_update_replaces_present_keys_and_rejects_absent_ones_without_allocating() {
+    let r = run(|p| {
+        let small = p.call_bif("maps", "from_list", &[Eterm::NIL]).unwrap();
+        let k = a("k");
+        let small = p
+            .call_bif("maps", "put", &[k, Eterm::small(1), small])
+            .unwrap();
+        // A HAMT (more than 32 keys) as well as a flat map.
+        let mut big = small;
+        for i in 0..100 {
+            big = p
+                .call_bif("maps", "put", &[Eterm::small(i), Eterm::small(i), big])
+                .unwrap();
+        }
+        for m in [small, big] {
+            let updated = p
+                .call_bif("maps", "update", &[k, Eterm::small(2), m])
+                .unwrap();
+            assert_eq!(ok(p, "maps", "get", &[k, updated]), "2");
+            assert_eq!(
+                ok(p, "maps", "get", &[k, m]),
+                "1",
+                "the original map is untouched"
+            );
+            let same = p
+                .call_bif("maps", "update", &[k, Eterm::small(1), m])
+                .unwrap();
+            assert_eq!(same, m, "an identical value returns the same map");
+            let missing = a("missing");
+            let top = p.process().ctx.heap_top;
+            assert_eq!(
+                bif(p, "maps", "update", &[missing, Eterm::small(3), m]),
+                Err("error:{badkey,missing}".into())
+            );
+            // Only the `{badkey, K}` tuple was allocated (3 words), not a map copy.
+            let used = (p.process().ctx.heap_top as usize - top as usize) / 8;
+            assert!(used <= 3, "{used} words allocated for a missing key");
+        }
+        assert_eq!(
+            bif(p, "maps", "update", &[k, Eterm::small(1), a("nomap")]),
+            Err("error:{badmap,nomap}".into())
+        );
+    });
+    assert_eq!(r, "normal");
+}
+#[test]
 fn bif_registry_has_no_duplicate_mfas() {
     let mut seen = std::collections::HashSet::new();
     for b in beamrt::bif::BIFS {

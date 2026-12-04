@@ -181,59 +181,89 @@ impl BlockPool {
 /// fan-in one thread's pool only drains and another's only fills, so without a way back
 /// every message cost a `malloc` on one side and a `free` on the other (contended across
 /// glibc arenas). Full pools hand half their blocks to this depot, and an empty pool refills
-/// up to half a pool of the size it misses, each in one short lock; the depot's budget keeps
-/// the parked memory bounded.
+/// up to half a pool of the size it misses. The depot has one bucket per small size class,
+/// each with its own lock, word count and budget, so sizes neither contend for a lock nor
+/// crowd each other out.
 struct SmallDepot {
-    classes: Mutex<Vec<(usize, Vec<BlockAllocation>)>>,
-    /// Words parked in the depot (read without the lock to skip it while empty).
+    classes: [DepotClass; SMALL_CLASSES],
+}
+
+struct DepotClass {
+    blocks: Mutex<Vec<BlockAllocation>>,
+    /// Words parked in this class (read without the lock to skip it while empty).
     words: AtomicUsize,
 }
 
-const SMALL_DEPOT_MAX_WORDS: usize = 1024 * 1024; // 8 MiB
+/// Small size classes: the powers of two of fragments (4..=256 words) and the heap-size
+/// ladder below the large-block threshold.
+const SMALL_POW2_CLASSES: usize = 7;
+const SMALL_CLASSES: usize = SMALL_POW2_CLASSES + crate::process::SMALL_LADDER_SIZES;
+const _: () = assert!(4 << (SMALL_POW2_CLASSES - 1) == FRAG_POOL_MAX_WORDS);
+// `process::SMALL_LADDER_SIZES` counts the ladder sizes below this threshold.
+const _: () = assert!(POOL_MIN_WORDS == 16 * 1024);
+
+/// Budget of each class (8 MiB over all of them).
+const SMALL_DEPOT_CLASS_MAX_WORDS: usize = 1024 * 1024 / SMALL_CLASSES;
 
 static SMALL_DEPOT: SmallDepot = SmallDepot {
-    classes: Mutex::new(Vec::new()),
-    words: AtomicUsize::new(0),
+    classes: [const {
+        DepotClass {
+            blocks: Mutex::new(Vec::new()),
+            words: AtomicUsize::new(0),
+        }
+    }; SMALL_CLASSES],
 };
+
+/// The depot class of a pooled small block size.
+fn small_class(words: usize) -> Option<usize> {
+    if (4..=FRAG_POOL_MAX_WORDS).contains(&words) && words.is_power_of_two() {
+        return Some(words.trailing_zeros() as usize - 2);
+    }
+    crate::process::ladder_index(words)
+        .filter(|&i| i < crate::process::SMALL_LADDER_SIZES)
+        .map(|i| SMALL_POW2_CLASSES + i)
+}
 
 impl SmallDepot {
     fn put_batch(&self, blocks: impl Iterator<Item = BlockAllocation>) {
         let mut overflow = Vec::new();
-        let mut classes = self.classes.lock().unwrap_or_else(|e| e.into_inner());
-        let mut words = self.words.load(Ordering::Relaxed);
         for block in blocks {
-            if words + block.words > SMALL_DEPOT_MAX_WORDS {
+            let Some(class) = small_class(block.words).map(|c| &self.classes[c]) else {
+                overflow.push(block);
+                continue;
+            };
+            let words = block.words;
+            let mut parked = class.blocks.lock().unwrap_or_else(|e| e.into_inner());
+            if class.words.load(Ordering::Relaxed) + words > SMALL_DEPOT_CLASS_MAX_WORDS {
+                drop(parked);
                 overflow.push(block);
                 continue;
             }
-            words += block.words;
-            match classes.iter_mut().find(|(size, _)| *size == block.words) {
-                Some((_, class)) => class.push(block),
-                None => classes.push((block.words, vec![block])),
-            }
+            parked.push(block);
+            class.words.fetch_add(words, Ordering::Relaxed);
         }
-        self.words.store(words, Ordering::Relaxed);
-        drop(classes);
-        // Freed outside the lock.
+        // Freed outside the locks.
         drop(overflow);
     }
     /// One block of `words`, after moving up to half a pool more of that size into `pool`.
     fn refill(&self, pool: &mut BlockPool, words: usize) -> Option<BlockAllocation> {
-        if words == 0 || self.words.load(Ordering::Relaxed) < words {
+        let class = &self.classes[small_class(words)?];
+        if class.words.load(Ordering::Relaxed) < words {
             return None;
         }
-        let mut classes = self.classes.lock().unwrap_or_else(|e| e.into_inner());
-        let (_, class) = classes.iter_mut().find(|(size, _)| *size == words)?;
-        let block = class.pop()?;
+        let mut parked = class.blocks.lock().unwrap_or_else(|e| e.into_inner());
+        let block = parked.pop()?;
         // At most half a pool, and only what fits beside the pool's other blocks: a refill
         // must not leave the pool full, or the next free would hand half straight back.
         let room_blocks = (SMALL_POOL_MAX_BLOCKS / 2).saturating_sub(pool.blocks.len());
         let room_words = (SMALL_POOL_MAX_WORDS / 2).saturating_sub(pool.words) / words;
-        let extra = class.len().min(room_blocks).min(room_words);
-        let start = class.len() - extra;
+        let extra = parked.len().min(room_blocks).min(room_words);
+        let start = parked.len() - extra;
         pool.words += extra * words;
-        pool.blocks.extend(class.drain(start..));
-        self.words.fetch_sub((extra + 1) * words, Ordering::Relaxed);
+        pool.blocks.extend(parked.drain(start..));
+        class
+            .words
+            .fetch_sub((extra + 1) * words, Ordering::Relaxed);
         Some(block)
     }
 }
@@ -1598,6 +1628,58 @@ pub fn binary_bytes(t: Eterm) -> Option<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn depot_classes_keep_separate_budgets() {
+        // Classes do not crowd each other out: filling one size's budget leaves another
+        // size's bucket accepting blocks (a private depot: other tests use the shared one).
+        let a = super::small_class(256).unwrap();
+        let b = super::small_class(233).unwrap();
+        assert_ne!(a, b);
+        assert_eq!(super::small_class(4), Some(0));
+        assert_eq!(super::small_class(10946), Some(super::SMALL_CLASSES - 1));
+        assert_eq!(super::small_class(17711), None);
+        assert_eq!(super::small_class(100), None);
+        std::thread::spawn(move || {
+            let depot = super::SmallDepot {
+                classes: [const {
+                    super::DepotClass {
+                        blocks: std::sync::Mutex::new(Vec::new()),
+                        words: std::sync::atomic::AtomicUsize::new(0),
+                    }
+                }; super::SMALL_CLASSES],
+            };
+            let n = super::SMALL_DEPOT_CLASS_MAX_WORDS / 256 + 8;
+            depot.put_batch((0..n).map(|_| super::BlockAllocation::new(256)));
+            let full = depot.classes[a]
+                .words
+                .load(std::sync::atomic::Ordering::Relaxed);
+            assert!(full <= super::SMALL_DEPOT_CLASS_MAX_WORDS);
+            assert!(
+                full + 256 > super::SMALL_DEPOT_CLASS_MAX_WORDS,
+                "class filled"
+            );
+            depot.put_batch((0..4).map(|_| super::BlockAllocation::new(233)));
+            assert_eq!(
+                depot.classes[b]
+                    .words
+                    .load(std::sync::atomic::Ordering::Relaxed),
+                4 * 233
+            );
+            // A refill takes from its own class only.
+            let mut pool = super::BlockPool::new();
+            let got = depot.refill(&mut pool, 233).unwrap();
+            assert_eq!(got.words, 233);
+            assert!(pool.blocks.iter().all(|blk| blk.words == 233));
+            assert_eq!(
+                depot.classes[a]
+                    .words
+                    .load(std::sync::atomic::Ordering::Relaxed),
+                full
+            );
+        })
+        .join()
+        .unwrap();
+    }
     #[test]
     fn small_blocks_freed_on_one_thread_are_reused_on_another() {
         // A producer thread allocates message-sized blocks, a consumer thread frees them
