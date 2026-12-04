@@ -859,11 +859,7 @@ fn invoke(env: &mut ErlNifEnv, fptr: NifFptr, args: &[Term], dirty: Option<Dirty
 
 /// Calls `nif` with `args` (which must stay valid for the call) on behalf of `caller`.
 pub fn call_nif(nif: &NifExport, args: &[Term], caller: Caller) -> NifCallResult {
-    let mut env = Box::new(ErlNifEnv::for_process(
-        nif.module_ptr,
-        caller.pid,
-        caller.ctx,
-    ));
+    let mut env = ErlNifEnv::boxed_for_process(nif.module_ptr, caller.pid, caller.ctx);
     let mut fptr = nif.fptr;
     let mut flags = nif.flags;
     let mut owned_args: Vec<Term>;
@@ -951,11 +947,7 @@ impl NifCall {
     /// Prepares a call on the scheduler stack until it needs to migrate.
     pub(crate) fn prepare(nif: &NifExport, caller: Caller) -> Self {
         Self {
-            env: Box::new(ErlNifEnv::for_process(
-                nif.module_ptr,
-                caller.pid,
-                caller.ctx,
-            )),
+            env: ErlNifEnv::boxed_for_process(nif.module_ptr, caller.pid, caller.ctx),
             arg_heap: heap::Heap::new(),
             fptr: nif.fptr,
             flags: nif.flags,

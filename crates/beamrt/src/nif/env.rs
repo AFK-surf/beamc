@@ -69,6 +69,15 @@ impl ErlNifEnv {
         e
     }
 
+    #[inline]
+    pub(crate) fn boxed_for_process(
+        module: *const NifModule,
+        pid: Option<Term>,
+        ctx: *mut ProcessCtx,
+    ) -> Box<Self> {
+        Box::write(Box::new_uninit(), Self::for_process(module, pid, ctx))
+    }
+
     pub fn module(&self) -> Option<&NifModule> {
         // SAFETY: registered modules are never freed.
         unsafe { self.module.as_ref() }
