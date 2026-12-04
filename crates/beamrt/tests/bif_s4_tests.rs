@@ -13,6 +13,7 @@ use std::time::Duration;
 static TRACE_GLOBALS: Mutex<()> = Mutex::new(());
 
 fn run(test: impl FnOnce(&mut Proc) + Send + 'static) {
+    beamrt::bif::link_all_bif_families();
     let exit = spawn_and_wait(test, SpawnOpts::default());
     assert_eq!(
         exit.term,

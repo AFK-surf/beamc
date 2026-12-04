@@ -232,6 +232,7 @@ fn external_port_roundtrips_full_v4_nc_identifier() {
 
 #[test]
 fn distribution_process_controller_io_and_generation() {
+    beamrt::bif::link_all_bif_families();
     use beamrt::dist::{etf, Control, BEAMRT_DFLAGS};
     use beamrt::nif::heap::{self as nh, Heap};
     use beamrt::term::eq_exact;
@@ -439,6 +440,7 @@ fn distribution_process_controller_io_and_generation() {
 
 #[test]
 fn distribution_tcp_port_uses_inet_packet_four() {
+    beamrt::bif::link_all_bif_families();
     use beamrt::dist::{etf, Control, BEAMRT_DFLAGS};
     use beamrt::nif::heap::{self as nh, Heap};
     use std::io::Read as _;

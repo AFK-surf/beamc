@@ -43,6 +43,11 @@ pub const FAMILIES: &[FamilySpec] = &[
         symbol: "beamrt_bif_family_zlib",
         preloaded_nif: true,
     },
+    FamilySpec {
+        module: "erts_debug",
+        symbol: "beamrt_bif_family_erts_debug",
+        preloaded_nif: false,
+    },
 ];
 
 /// The optional `erlang:load_nif/2` family. Its loader keeps the full C NIF API linked.
@@ -66,3 +71,61 @@ pub const ATOM_SOURCES: &[&str] = &[
 
 /// Symbol of the program's family table (emitted by `beamc-driver` with the descriptor).
 pub const TABLE_SYMBOL: &str = "beamc_bif_families";
+
+/// Control BIFs share modules with always-linked BIFs. Their function names select
+/// their families; the driver and runtime consume the same MFA list.
+#[macro_export]
+macro_rules! control_bif_families {
+    ($declare:ident, $runtime:ident) => {
+        $declare! {
+            DIST_CONTROL_FAMILY, "beamrt_bif_family_dist_control";
+            "erlang":"nodes"/0 => $runtime::dist::control::nodes,
+            "erlang":"nodes"/1 => $runtime::dist::control::nodes,
+            "erlang":"nodes"/2 => $runtime::dist::control::nodes,
+            "erlang":"setnode"/2 => $runtime::dist::control::setnode,
+            "erlang":"dist_get_stat"/1 => $runtime::dist::control::get_stat,
+            "erlang":"dist_ctrl_get_data"/1 => $runtime::dist::control::get_data,
+            "erlang":"dist_ctrl_get_data_notification"/1 => $runtime::dist::control::get_data_notification,
+            "erlang":"dist_ctrl_get_opt"/2 => $runtime::dist::control::get_opt,
+            "erlang":"dist_ctrl_input_handler"/2 => $runtime::dist::control::input_handler,
+            "erlang":"dist_ctrl_put_data"/2 => $runtime::dist::control::put_data,
+            "erlang":"dist_ctrl_set_opt"/3 => $runtime::dist::control::set_opt,
+            "erts_internal":"abort_pending_connection"/2 => $runtime::dist::control::abort_pending,
+            "erts_internal":"create_dist_channel"/3 => $runtime::dist::control::create_channel,
+            "erts_internal":"dist_spawn_request"/4 => $runtime::dist::control::spawn_request,
+            "erts_internal":"get_creation"/0 => $runtime::dist::control::get_creation,
+            "erts_internal":"get_dflags"/0 => $runtime::dist::control::get_dflags,
+            "erts_internal":"new_connection"/1 => $runtime::dist::control::new_connection,
+            ;
+            TRACE_CONTROL_FAMILY, "beamrt_bif_family_trace_control";
+            "erlang":"trace_delivered"/1 => $runtime::trace::delivered,
+            "erlang":"trace_info"/2 => $runtime::trace::trace_info,
+            "erlang":"seq_trace"/2 => $runtime::trace::seq_trace,
+            "erlang":"seq_trace_info"/1 => $runtime::trace::seq_trace_info,
+            "erlang":"seq_trace_print"/1 => $runtime::trace::seq_trace_print,
+            "erlang":"seq_trace_print"/2 => $runtime::trace::seq_trace_print,
+            "erlang":"dt_get_tag"/0 => $runtime::trace::dt_get_tag,
+            "erlang":"dt_get_tag_data"/0 => $runtime::trace::dt_get_tag,
+            "erlang":"dt_put_tag"/1 => $runtime::trace::dt_get_tag,
+            "erlang":"dt_restore_tag"/1 => $runtime::trace::dt_restore_tag,
+            "erlang":"dt_spread_tag"/1 => $runtime::trace::dt_spread_tag,
+            "erlang":"dt_append_vm_tag_data"/1 => $runtime::trace::dt_tag_data,
+            "erlang":"dt_prepend_vm_tag_data"/1 => $runtime::trace::dt_tag_data,
+            "erlang":"system_monitor"/0 => $runtime::trace::legacy_system_monitor,
+            "erlang":"system_monitor"/1 => $runtime::trace::legacy_system_monitor,
+            "erlang":"system_monitor"/2 => $runtime::trace::legacy_system_monitor,
+            "erlang":"system_profile"/0 => $runtime::trace::system_profile,
+            "erlang":"system_profile"/2 => $runtime::trace::system_profile,
+            "erts_internal":"trace"/3 => $runtime::trace::trace,
+            "erts_internal":"trace"/4 => $runtime::trace::trace,
+            "erts_internal":"trace_info"/3 => $runtime::trace::session_info,
+            "erts_internal":"trace_pattern"/3 => $runtime::trace::trace_pattern,
+            "erts_internal":"trace_pattern"/4 => $runtime::trace::trace_pattern,
+            "erts_internal":"trace_session_create"/3 => $runtime::trace::session_create,
+            "erts_internal":"trace_session_destroy"/1 => $runtime::trace::session_destroy,
+            "erts_internal":"system_monitor"/1 => $runtime::trace::system_monitor,
+            "erts_internal":"system_monitor"/3 => $runtime::trace::system_monitor,
+            "erts_trace_cleaner":"check"/0 => $runtime::trace::cleaner_check,
+        }
+    };
+}

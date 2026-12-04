@@ -908,11 +908,26 @@ fn select_bif_families(
             exports_nifs |= family.preloaded_nif;
         }
     }
+    for &(symbol, names) in CONTROL_BIF_FAMILIES {
+        if all || names.iter().copied().any(&has_atom) {
+            families.push(symbol);
+        }
+    }
     if exports_nifs {
         families.push(LOAD_NIF_FAMILY_SYMBOL);
     }
     (families, exports_nifs)
 }
+
+macro_rules! control_family_names {
+    ($( $family:ident, $symbol:literal; $( $m:literal : $n:literal / $a:literal => $f:path ),+ $(,)? );+ $(;)?) => {
+        const CONTROL_BIF_FAMILIES: &[(&str, &[&str])] = &[
+            $( ($symbol, &[$($n),+]), )+
+        ];
+    };
+}
+
+beamc_core::control_bif_families!(control_family_names, crate);
 
 fn align_vec(v: &mut Vec<u8>, a: usize, fill: u8) {
     while !v.len().is_multiple_of(a) {

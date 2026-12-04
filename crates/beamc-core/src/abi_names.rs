@@ -51,10 +51,9 @@ pub const PROGRAM_DESC_SYMBOL: &str = "beamc_program_desc";
 /// Little-endian magic for the v1 program descriptor (`beamc\0\0\x01`).
 pub const PROGRAM_DESC_MAGIC: u64 = u64::from_le_bytes(*b"beamc\0\0\x01");
 
-/// Version bit for the family table after `entry_arity` (see [`bif_family`]). Bit 48
-/// was used by compilers that listed only optional BIFs. Reject those descriptors
-/// since they omit the NIF families now needed at startup.
-pub const PROGRAM_DESC_FLAG_BIF_FAMILIES: u64 = 1 << 49;
+/// Version bit for the family table after `entry_arity` (see [`bif_family`]).
+/// Older descriptors omit the debug and control families.
+pub const PROGRAM_DESC_FLAG_BIF_FAMILIES: u64 = 1 << 50;
 
 pub mod bif_family;
 pub mod tables;

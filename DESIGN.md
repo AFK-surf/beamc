@@ -43,7 +43,7 @@ See `crates/beamc-core/src/abi.rs` for authoritative bit-level constants:
   - x86-64: `r15 = ProcessCtx*`, `r14 = reds_left`, `r13 = heap_top`
   - AArch64: `x28 = ProcessCtx*`, `x27 = reds_left`, `x26 = heap_top` (never touch `x18` on Darwin)
 - **`#[repr(C)] ProcessCtx`**: Frozen byte offsets `0x00..0xE8` defined in `abi.rs` and statically asserted in `beamrt::process`.
-- **Program descriptor (`beamc_program_desc`)**: fourteen 64-bit words (`beamrt::program::ProgramDesc`). Bit 49 of the magic (`PROGRAM_DESC_FLAG_BIF_FAMILIES`) adds a fifteenth word: the address of `beamc_bif_families` (`u64 count`, then that many addresses of `beamrt::bif::BifFamily` statics).
+- **Program descriptor (`beamc_program_desc`)**: fourteen 64-bit words (`beamrt::program::ProgramDesc`). Bit 50 of the magic (`PROGRAM_DESC_FLAG_BIF_FAMILIES`) adds a fifteenth word: the address of `beamc_bif_families` (`u64 count`, then that many addresses of `beamrt::bif::BifFamily` statics).
 
 ## 4. BIF and NIF families (`beamc_core::abi_names::bif_family`)
 
@@ -51,4 +51,4 @@ A standalone program lists the families it can reach in `beamc_bif_families`. Th
 
 The driver retains every family when the program contains an atom source or supplies native link inputs. In addition to atom creation, ETF decoding, distribution, `load_nif`, and `erts_debug:dist_ext_to_term/2`, this includes `list_to_existing_atom` and `binary_to_existing_atom`. These conversions can retrieve a name already interned by the runtime registry, including `load_nif` itself. Programs that reach a preloaded NIF or require full family retention also link the `erlang:load_nif/2` family and export the full 180-symbol `enif_*` C API.
 
-The runtime rejects descriptors whose family table predates bit 49. Rust embedders without a program descriptor can call `beamrt::bif::link_all_bif_families()` or enable the opt-in `beamrt/all-bif-families` feature.
+The runtime rejects descriptors whose family table predates bit 50. The `erts_debug` family is selected by module name. Trace and distribution control BIFs share core modules and select their families by function name. Rust embedders without a program descriptor can call `beamrt::bif::link_all_bif_families()` or enable the opt-in `beamrt/all-bif-families` feature.
