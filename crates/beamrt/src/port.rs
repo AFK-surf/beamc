@@ -684,7 +684,7 @@ fn flush_partial_input(pt: &Port, st: &mut PortState) {
 /// program's output and exit, an `{fd, In, _}` reader): with none, processes
 /// blocked in `receive` without a timer can never be woken by I/O.
 pub fn may_deliver() -> bool {
-    if FD_READERS.load(Ordering::SeqCst) != 0 {
+    if FD_READERS.load(Ordering::SeqCst) != 0 || crate::net::prim_inet::sendfile_may_deliver() {
         return true;
     }
     table()

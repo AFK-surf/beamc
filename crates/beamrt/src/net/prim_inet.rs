@@ -3,6 +3,8 @@
 //! framing and pending operations.
 
 use super::inet_iodata::{Iodata, VECTOR_COUNT};
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use super::inet_sendfile::{self, Status as SendfileStatus, Step as SendfileStep};
 use super::{errno, would_block, Address, SocketFd};
 use crate::bif::Exc;
 use crate::dist::etf;
@@ -145,6 +147,46 @@ impl Operation {
     }
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+struct Sendfile {
+    caller: Eterm,
+    id: u64,
+    handles: Arc<SendfileHandles>,
+    offset: u64,
+    remaining: u64,
+    sent: u64,
+    // Bytes queued at the time of the command run first. Subsequent writes
+    // stay behind the file while it is waiting or in progress.
+    preceding_writes: usize,
+    in_flight: bool,
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+struct SendfileHandles {
+    file: std::fs::File,
+    socket: std::os::fd::OwnedFd,
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+impl Sendfile {
+    fn reply(self, port: Eterm, result: Result<u64>) {
+        scheduler::send_external(self.caller, |heap| {
+            let status = match result {
+                Ok(sent) => heap::make_tuple(
+                    heap,
+                    &[
+                        Eterm::OK,
+                        Eterm::small(i64::from(sent as u32)),
+                        Eterm::small((sent >> 32) as i64),
+                    ],
+                ),
+                Err(reason) => error_term(heap, reason),
+            };
+            heap::make_tuple(heap, &[crate::atom!("sendfile"), port, status])
+        });
+    }
+}
+
 struct Write {
     who: Eterm,
     reference: u64,
@@ -267,6 +309,8 @@ struct State {
     recv: Option<Operation>,
     connecting: Option<Operation>,
     out: VecDeque<Write>,
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    sendfile: Option<Sendfile>,
     flush_waiters: Vec<Eterm>,
     inbuf: Vec<u8>,
     http_headers: bool,
@@ -274,6 +318,14 @@ struct State {
     recv_stat: Counters,
     send_stat: Counters,
     distribution: Option<DistributionInput>,
+}
+
+/// A dirty sendfile job can wake a process even with no armed socket waiter.
+pub(crate) fn sendfile_may_deliver() -> bool {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    return inet_sendfile::may_deliver();
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    false
 }
 
 pub(crate) struct Driver {
@@ -300,6 +352,8 @@ impl Driver {
                 recv: None,
                 connecting: None,
                 out: VecDeque::new(),
+                #[cfg(any(target_os = "linux", target_os = "macos"))]
+                sendfile: None,
                 flush_waiters: Vec::new(),
                 inbuf: Vec::new(),
                 http_headers: false,
@@ -399,6 +453,12 @@ impl Driver {
         st.armed = [None; 3];
         if let Some(mut fd) = st.fd.take() {
             fd.detach();
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            if st.sendfile.as_ref().is_some_and(|transfer| transfer.in_flight) {
+                // A worker still owns a duplicate. Shutdown stops writes on
+                // that duplicate as well, including a worker about to start.
+                let _ = fd.shutdown(libc::SHUT_RDWR);
+            }
             if st.opts.linger.0 != 0 && st.opts.linger.1 != 0 {
                 crate::nif::submit_dirty(crate::nif::DirtyKind::Io, move || drop(fd));
             }
@@ -596,7 +656,12 @@ impl Driver {
                 }
                 socket_result(st.fd()?.shutdown(how))?;
             }
-            TCP_SENDFILE => return Err("enotsup"),
+            TCP_SENDFILE => {
+                #[cfg(any(target_os = "linux", target_os = "macos"))]
+                self.begin_sendfile(&mut st, caller, bytes)?;
+                #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+                return Err("enotsup");
+            }
             _ => return Err("einval"),
         }
         Ok(())
@@ -693,11 +758,7 @@ impl Driver {
     }
 
     fn schedule_write(self: &Arc<Self>, st: &mut State) -> Result<()> {
-        self.watch(
-            st,
-            Interest::Write,
-            st.connecting.is_some() || !st.out.is_empty(),
-        )
+        self.watch(st, Interest::Write, st.needs_write())
     }
 
     fn cancel_watch(st: &mut State, interest: Interest) {
@@ -1030,7 +1091,7 @@ impl Driver {
         };
         let reference = decode_send_ref(header)?;
         let offset = size.len() + header_len;
-        let immediate = st.out.is_empty() && st.connecting.is_none();
+        let immediate = st.out.is_empty() && st.connecting.is_none() && !st.sending_file();
         if self.protocol == Protocol::Tcp {
             let mut prefix = [0; 4];
             let payload_len = data.len - offset;
@@ -1124,8 +1185,13 @@ impl Driver {
         Ok(true)
     }
 
-    fn pump_write(&self, st: &mut State) {
+    fn pump_write(self: &Arc<Self>, st: &mut State) {
         for _ in 0..32 {
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            if st.sendfile.as_ref().is_some_and(|transfer| transfer.preceding_writes == 0) {
+                self.dispatch_sendfile(st);
+                break;
+            }
             let (Some(fd), Some(packet)) = (&st.fd, st.out.front_mut()) else {
                 break;
             };
@@ -1135,7 +1201,7 @@ impl Driver {
                     if packet.sent < packet.data.len() {
                         break;
                     }
-                    if let Some(write) = st.out.pop_front() {
+                    if let Some(write) = st.pop_write() {
                         st.send_stat.add(write.stat_len);
                         write.reply(self.port, Ok(()));
                     }
@@ -1143,13 +1209,13 @@ impl Driver {
                 Err(e) if would_block(&e) => break,
                 Err(e) => {
                     Self::disconnect_distribution(st);
-                    if let Some(write) = st.out.pop_front() {
+                    if let Some(write) = st.pop_write() {
                         write.reply(self.port, Err(errno(&e)));
                     }
                 }
             }
         }
-        if st.out.is_empty() {
+        if st.out.is_empty() && !st.sending_file() {
             for pid in st.flush_waiters.drain(..) {
                 scheduler::send_external(pid, |f| {
                     heap::make_tuple(f, &[crate::atom!("empty_out_q"), self.port])
@@ -1165,6 +1231,117 @@ impl Driver {
         }
         for write in st.out.drain(..) {
             write.reply(self.port, Err(reason));
+        }
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        if let Some(transfer) = st.sendfile.take() {
+            transfer.reply(self.port, Err(reason));
+        }
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn begin_sendfile(self: &Arc<Self>, st: &mut State, caller: Eterm, bytes: &[u8]) -> Result<()> {
+        if self.protocol != Protocol::Tcp || st.distribution.is_some() {
+            return Err("enotsup");
+        }
+        if st.phase != Phase::Connected {
+            return Err("enotconn");
+        }
+        if caller != st.owner {
+            return Err("not_owner");
+        }
+        if st.sending_file() {
+            return Err("ebusy");
+        }
+
+        // The native file NIF returns an opaque resource id. An fd integer
+        // from before this support cannot be used safely.
+        if bytes.len() != 24 {
+            return Err("enotsup");
+        }
+        let mut args = Bytes(bytes);
+        let source = u64::from_be_bytes(args.fixed()?);
+        let offset = u64::from_be_bytes(args.fixed()?);
+        let length = u64::from_be_bytes(args.fixed()?);
+        let max = i64::MAX as u64;
+        if offset > max || length > max {
+            return Err("einval");
+        }
+        let file = socket_result(crate::prim_file::duplicate_sendfile_source(source, caller))?;
+        let socket = socket_result(st.fd()?.duplicate_for_sendfile())?;
+        st.sendfile = Some(Sendfile {
+            caller,
+            id: scheduler::new_ref_id(),
+            handles: Arc::new(SendfileHandles { file, socket }),
+            offset,
+            remaining: if length == 0 { max } else { length },
+            sent: 0,
+            preceding_writes: st.out.len(),
+            in_flight: false,
+        });
+        if st.out.is_empty() {
+            self.dispatch_sendfile(st);
+        }
+        if let Err(reason) = self.schedule_write(st) {
+            st.sendfile = None;
+            return Err(reason);
+        }
+        Ok(())
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn dispatch_sendfile(self: &Arc<Self>, st: &mut State) {
+        let transfer = st.sendfile.as_mut().expect("pending sendfile");
+        if transfer.in_flight {
+            return;
+        }
+        transfer.in_flight = true;
+        let handles = Arc::clone(&transfer.handles);
+        let offset = transfer.offset as i64;
+        let count = transfer.remaining.min(inet_sendfile::CHUNK_SIZE);
+        let id = transfer.id;
+        let driver = Arc::downgrade(self);
+        let pending = inet_sendfile::Pending::new();
+        // Kernel I/O may wait on the source file even for nonblocking TCP.
+        crate::nif::submit_dirty(crate::nif::DirtyKind::Io, move || {
+            let _pending = pending;
+            let step = inet_sendfile::send(
+                handles.socket.as_raw_fd(),
+                handles.file.as_raw_fd(),
+                offset,
+                count,
+            );
+            if let Some(driver) = driver.upgrade() {
+                driver.finish_sendfile(id, step);
+            }
+        });
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn finish_sendfile(self: &Arc<Self>, id: u64, step: SendfileStep) {
+        let mut st = self.state();
+        let Some(transfer) = st.sendfile.as_mut().filter(|transfer| transfer.id == id) else {
+            return;
+        };
+        transfer.in_flight = false;
+        transfer.offset += step.bytes;
+        transfer.remaining -= step.bytes;
+        transfer.sent += step.bytes;
+        let result = match step.result {
+            Ok(SendfileStatus::Eof) => Some(Ok(transfer.sent)),
+            Ok(_) if transfer.remaining == 0 => Some(Ok(transfer.sent)),
+            Ok(_) => None,
+            Err(error) => Some(Err(inet_sendfile::error_reason(&error, transfer.sent))),
+        };
+        if let Some(result) = result {
+            if let Ok(sent) = result {
+                st.send_stat.add(sent as usize);
+            }
+            let transfer = st.sendfile.take().expect("completed sendfile");
+            transfer.reply(self.port, result);
+            self.pump_write(&mut st);
+        }
+        if let Err(error) = self.schedule_write(&mut st) {
+            self.fail_write(&mut st, error);
         }
     }
 
@@ -1243,10 +1420,39 @@ impl State {
         }
     }
 
+    fn needs_write(&self) -> bool {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        if let Some(transfer) = &self.sendfile {
+            return !transfer.in_flight;
+        }
+        self.connecting.is_some() || !self.out.is_empty()
+    }
+
+    fn sending_file(&self) -> bool {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        return self.sendfile.is_some();
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        false
+    }
+
+    fn pop_write(&mut self) -> Option<Write> {
+        let write = self.out.pop_front()?;
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        if let Some(transfer) = &mut self.sendfile {
+            transfer.preceding_writes -= 1;
+        }
+        Some(write)
+    }
+
     fn write_size(&self) -> u32 {
-        self.out.iter().fold(0u32, |total, p| {
+        let bytes = self.out.iter().fold(0u32, |total, p| {
             total.saturating_add((p.data.len() - p.sent).min(u32::MAX as usize) as u32)
-        })
+        });
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        if let Some(transfer) = &self.sendfile {
+            return bytes.saturating_add(transfer.remaining.min(u64::from(u32::MAX)) as u32);
+        }
+        bytes
     }
 
     fn stats(&self, keys: &[u8], out: &mut Vec<u8>) -> Result<()> {
@@ -1497,11 +1703,83 @@ fn address_bytes(address: &Address, out: &mut Vec<u8>) {
 mod tests {
     use super::*;
 
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     #[test]
     fn tcp_sendfile_control_reports_enotsup_for_file_fallback() {
         let driver = Driver::new(Eterm::NIL, Eterm::NIL, Protocol::Tcp);
         let reply = driver.control(Eterm::NIL, CONTROL_MAGIC + TCP_SENDFILE, &[]);
         assert_eq!(reply, b"\x00enotsup");
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn native_sendfile_preserves_queued_tcp_writes_and_source_position() {
+        use std::fs::OpenOptions;
+        use std::io::{Read, Seek, SeekFrom, Write as _};
+        use std::net::{TcpListener, TcpStream};
+
+        let path = std::env::temp_dir().join(format!(
+            "beamrt-sendfile-{}-{}",
+            std::process::id(),
+            scheduler::new_ref_id()
+        ));
+        let mut file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .unwrap();
+        std::fs::remove_file(path).unwrap();
+        const SIZE: usize = 256 * 1024;
+        let source = vec![b'f'; SIZE];
+        file.write_all(b"skip").unwrap();
+        file.write_all(&source).unwrap();
+        file.seek(SeekFrom::Start(2)).unwrap();
+
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (mut peer, _) = listener.accept().unwrap();
+        peer.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let fd = SocketFd::from_existing(client.as_raw_fd(), true).unwrap();
+        fd.set_int(libc::SOL_SOCKET, libc::SO_SNDBUF, 4096).unwrap();
+        let socket = fd.duplicate_for_sendfile().unwrap();
+        let mut file_position = file.try_clone().unwrap();
+        let driver = Driver::new(Eterm::NIL, Eterm::NIL, Protocol::Tcp);
+        let prefix = vec![b'p'; SIZE];
+        {
+            let mut st = driver.state();
+            st.fd = Some(fd);
+            st.phase = Phase::Connected;
+            for data in [&prefix[..], b"suffix"] {
+                st.out.push_back(Write {
+                    who: Eterm::NIL,
+                    reference: 0,
+                    data: data.to_vec(),
+                    sent: 0,
+                    stat_len: data.len(),
+                    destination: None,
+                });
+            }
+            st.sendfile = Some(Sendfile {
+                caller: Eterm::NIL,
+                id: scheduler::new_ref_id(),
+                handles: Arc::new(SendfileHandles { file, socket }),
+                offset: 4,
+                remaining: SIZE as u64,
+                sent: 0,
+                preceding_writes: 1,
+                in_flight: false,
+            });
+            driver.pump_write(&mut st);
+            driver.schedule_write(&mut st).unwrap();
+        }
+        let mut received = vec![0; SIZE * 2 + 6];
+        peer.read_exact(&mut received).unwrap();
+        assert_eq!(&received[..SIZE], &prefix);
+        assert_eq!(&received[SIZE..2 * SIZE], &source);
+        assert_eq!(&received[2 * SIZE..], b"suffix");
+        assert_eq!(file_position.stream_position().unwrap(), 2);
+        driver.close();
     }
 
     #[test]

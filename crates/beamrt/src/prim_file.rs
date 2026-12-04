@@ -18,11 +18,15 @@ use std::os::unix::fs::{FileExt, FileTypeExt, MetadataExt, OpenOptionsExt, Permi
 use std::path::Path;
 use std::sync::Mutex;
 
-struct Handle(Mutex<Option<File>>);
+struct Handle {
+    file: Mutex<Option<File>>,
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    owner: Eterm,
+}
 
 impl Drop for Handle {
     fn drop(&mut self) {
-        if let Some(file) = self.0.get_mut().unwrap_or_else(|e| e.into_inner()).take() {
+        if let Some(file) = self.file.get_mut().unwrap_or_else(|e| e.into_inner()).take() {
             // Releasing a file can block, including when GC drops the last term.
             nif::submit_dirty(DirtyKind::Io, move || drop(file));
         }
@@ -124,7 +128,12 @@ fn new_handle(env: &mut ErlNifEnv, file: io::Result<File>) -> Result {
     match file {
         Ok(file) => {
             // This library's load callback registers Handle as its resource.
-            let handle = unsafe { builtin::make_resource(env, Handle(Mutex::new(Some(file)))) }?;
+            let handle = Handle {
+                file: Mutex::new(Some(file)),
+                #[cfg(any(target_os = "linux", target_os = "macos"))]
+                owner: Eterm(env.self_pid),
+            };
+            let handle = unsafe { builtin::make_resource(env, handle) }?;
             Ok(ok(env, handle))
         }
         Err(e) => Ok(errno(env, e)),
@@ -137,7 +146,7 @@ fn with_handle<T>(
     f: impl FnOnce(&mut File) -> io::Result<T>,
 ) -> builtin::Result<io::Result<T>> {
     let handle = unsafe { builtin::get_resource::<Handle>(env, arg) }?;
-    let mut file = handle.0.lock().unwrap_or_else(|e| e.into_inner());
+    let mut file = handle.file.lock().unwrap_or_else(|e| e.into_inner());
     Ok(match file.as_mut() {
         Some(file) => f(file),
         None => Err(raw_error(libc::EINVAL)),
@@ -195,7 +204,7 @@ fn from_fd(env: &mut ErlNifEnv, args: &[Term]) -> Result {
 
 fn close(env: &mut ErlNifEnv, args: &[Term]) -> Result {
     let file = unsafe { builtin::get_resource::<Handle>(env, &args[0]) }?
-        .0
+        .file
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .take();
@@ -208,9 +217,58 @@ fn close(env: &mut ErlNifEnv, args: &[Term]) -> Result {
     status(env, result)
 }
 
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn get_handle(env: &mut ErlNifEnv, args: &[Term]) -> Result {
     let result = with_handle(env, &args[0], |f| Ok(f.as_raw_fd()))?;
     reply(env, result, |env, fd| env.heap.binary(&fd.to_ne_bytes()))
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn get_handle(env: &mut ErlNifEnv, args: &[Term]) -> Result {
+    use crate::nif::resource;
+
+    let handle = unsafe { builtin::get_resource::<Handle>(env, &args[0]) }?;
+    if handle.owner != Eterm(env.self_pid)
+        || handle.file.lock().unwrap_or_else(|e| e.into_inner()).is_none()
+    {
+        return Err("badarg");
+    }
+    let heap::View::Resource(header) = heap::view(args[0]) else {
+        return Err("badarg");
+    };
+    // SAFETY: get_resource verified the live file term on this NIF's heap.
+    let id = unsafe { resource::serial_id(header) };
+    Ok(env.heap.binary(&id.to_be_bytes()))
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(crate) fn duplicate_sendfile_source(id: u64, caller: Eterm) -> io::Result<File> {
+    use crate::nif::resource;
+
+    let module = nif::loaded_module("prim_file").ok_or_else(|| raw_error(libc::EINVAL))?;
+    let header = resource::acquire_ref(id).ok_or_else(|| raw_error(libc::EBADF))?;
+    // SAFETY: acquire_ref pins the resource. The built-in module's resource
+    // type is exclusively used for Handle objects. The file lock serializes
+    // duplication and close so a reused descriptor cannot be duplicated.
+    let result = unsafe {
+        if (*header).rtype.cast::<core::ffi::c_void>() != module.priv_data() {
+            Err(raw_error(libc::EBADF))
+        } else {
+            let handle = &*resource::obj_of(header).cast::<Handle>();
+            if !caller.is_local_pid() || handle.owner != caller {
+                Err(raw_error(libc::EPERM))
+            } else {
+                let file = handle.file.lock().unwrap_or_else(|e| e.into_inner());
+                match file.as_ref() {
+                    Some(file) => file.try_clone(),
+                    None => Err(raw_error(libc::EBADF)),
+                }
+            }
+        }
+    };
+    // SAFETY: release the reference taken by acquire_ref.
+    unsafe { resource::release(header) };
+    result
 }
 
 // File offsets and sizes that fail integer/range conversion have an errno
