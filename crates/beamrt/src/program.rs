@@ -305,8 +305,12 @@ pub unsafe fn register(d: &ProgramDesc) -> Result<Program, RegisterError> {
     let pcln_header = d.pcln_table as *const TableHeader;
     let line_flags = COMPACT_PCLN | PAGED_PCLN;
     let flags = (*pcln_header).extra & line_flags;
+    let has_paged_pcln = flags == line_flags;
     let packed_pcln = paged_pcln && flags == PACKED_PCLN;
-    if !packed_pcln && (delta_pcln || paged_pcln != (flags == line_flags)) {
+    // Wide line numbers (> PCLN_LINE_MASK) keep a non-paged COMPACT_PCLN table even when
+    // compact metadata or compact stack maps upgrade the program descriptor version.
+    let non_paged_compact_pcln = compact_metadata && flags == COMPACT_PCLN;
+    if !packed_pcln && !non_paged_compact_pcln && (delta_pcln || paged_pcln != has_paged_pcln) {
         return Err(RegisterError("line table does not match the program descriptor version".into()));
     }
     let stackmap_header = d.stackmap_table as *const TableHeader;
@@ -399,7 +403,7 @@ pub unsafe fn register(d: &ProgramDesc) -> Result<Program, RegisterError> {
                 .map_err(|error| RegisterError(error.into()))?;
         (gc::PclnTable::Packed(lines), Cow::Borrowed(modules))
     } else if (*pcln_header).extra & COMPACT_PCLN != 0 {
-        let (pcln, modules) = crate::pcln::read_compact(pcln_header, paged_pcln)
+        let (pcln, modules) = crate::pcln::read_compact(pcln_header, has_paged_pcln)
             .map_err(|error| RegisterError(error.into()))?;
         (pcln, Cow::Borrowed(modules))
     } else {
