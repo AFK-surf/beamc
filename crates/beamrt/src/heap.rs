@@ -1636,11 +1636,11 @@ mod tests {
     #[test]
     fn idle_reclaim_preserves_live_blocks_and_small_pool() {
         std::thread::spawn(|| {
-            drop(Block::new(4));
             let live = Block::new(POOL_MIN_WORDS + 1);
             // SAFETY: the live block has at least one word.
             unsafe { live.start().write(42) };
             BLOCK_POOL.with(|pool| {
+                pool.borrow_mut().0.put_small(BlockAllocation::new(4));
                 pool.borrow_mut().1.put(
                     BlockAllocation::new(POOL_MIN_WORDS),
                     POOL_MAX_BLOCKS,
