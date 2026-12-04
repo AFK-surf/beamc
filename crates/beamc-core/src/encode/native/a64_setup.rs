@@ -5,16 +5,17 @@ use alloc::vec::Vec;
 
 use crate::abi::TERM_THE_NON_VALUE;
 use crate::abi_names::native_thunk::{NativeThunk, A64_GROW_FRAME, A64_GROW_LINK};
-use crate::mach::{MachOp, RtSym, A64_REGS};
+use crate::mach::{AluOp, MachOp, RtSym, A64_REGS};
 use crate::CompileError;
 
-use crate::encode::aarch64::{b, bl, mov_reg, stp_off, A64Emitter, BRK0, LR, RET};
+use crate::encode::aarch64::{addsub_imm, b, bl, mov_reg, stp_off, A64Emitter, BRK0, LR, RET};
 use crate::encode::{enc_err, FuncFixup, FuncLayout, RelocKind, Relocation};
 
 // These markers are local to cached function fragments. Assembly replaces
 // them with text-local fixups to stubs keyed by their constant argument.
 const RAISE: &str = "$beamc.raise.setup.v1";
 const RAISE_REG: &str = "$beamc.raise_reg.setup.v1";
+const RAISE_TUPLE: &str = "$beamc.raise_tuple.setup.v1";
 const YIELD: &str = "$beamc.yield.setup.v1";
 const GC_ALLOC: &str = "$beamc.gc_alloc.setup.v1";
 const BIF_CMP: &str = "$beamc.bif_cmp.setup.v1";
@@ -100,6 +101,7 @@ impl Saves {
 enum Tail {
     Raise(u64),
     RaiseReg(u64, u8),
+    RaiseTuple(u64, u8),
     Yield,
     GcAlloc(u64),
     BifCmp(u64),
@@ -134,6 +136,7 @@ impl Tail {
         match self {
             Self::Raise(class) => (RAISE, class as i64),
             Self::RaiseReg(class, reg) => (RAISE_REG, ((class << 5) | u64::from(reg)) as i64),
+            Self::RaiseTuple(class, arity) => (RAISE_TUPLE, ((class << 4) | u64::from(arity)) as i64),
             Self::Yield => (YIELD, 0),
             Self::GcAlloc(words) => (GC_ALLOC, words as i64),
             Self::GcAllocDyn => (GC_ALLOC_DYN, 0),
@@ -167,6 +170,7 @@ impl Tail {
         if !matches!(
             self,
             Self::RaiseReg(_, _)
+                | Self::RaiseTuple(_, _)
                 | Self::BifCmpFromRet(_)
                 | Self::GrowStack(_)
                 | Self::Propagate(_)
@@ -192,6 +196,22 @@ impl Tail {
             }
             Self::RaiseReg(class, reg) => {
                 e.w(mov_reg(A64_REGS.args[2], reg));
+                e.w(mov_reg(A64_REGS.args[0], A64_REGS.ctx));
+                e.mov_imm(A64_REGS.args[1], class);
+                NativeThunk::Raise
+            }
+            Self::RaiseTuple(class, arity) => {
+                e.mov_imm(A64_REGS.s0, u64::from(arity) << 6);
+                e.store(A64_REGS.s0, A64_REGS.heap, 0);
+                e.w(addsub_imm(false, false, A64_REGS.args[2], A64_REGS.heap, 2, false));
+                e.w(addsub_imm(
+                    false,
+                    false,
+                    A64_REGS.heap,
+                    A64_REGS.heap,
+                    u32::from(arity + 1) * 8,
+                    false,
+                ));
                 e.w(mov_reg(A64_REGS.args[0], A64_REGS.ctx));
                 e.mov_imm(A64_REGS.args[1], class);
                 NativeThunk::Raise
@@ -366,6 +386,58 @@ struct Site {
 
 fn site(ops: &[MachOp]) -> Option<Site> {
     match ops {
+        // Cold exception tuple finalize + raise:
+        // `[MovRI(s0, arity<<6), Store(s0, heap, 0), Lea(tup, heap, 2), AluRI(Add, heap, (arity+1)*8),
+        //   MovRR?(args[2], tup), MovRR(args[0], ctx), MovRI(args[1], class), CallRt(Raise)]`
+        [
+            MachOp::MovRI { dst: hreg, imm: hdr },
+            MachOp::Store { src: sreg, base: sbase, off: 0 },
+            MachOp::Lea { dst: tup, base: lbase, off: 2 },
+            MachOp::AluRI { op: AluOp::Add, dst: hdst, imm: bytes },
+            rest @ ..,
+        ] if (*hreg == A64_REGS.s0 || *hreg == A64_REGS.s1)
+            && hreg == sreg
+            && *sbase == A64_REGS.heap
+            && *lbase == A64_REGS.heap
+            && *hdst == A64_REGS.heap
+            && (*hdr & 0x3F) == 0
+            && (1..=15).contains(&(*hdr >> 6))
+            && *bytes == (((*hdr >> 6) + 1) * 8) as i32
+            && *tup < 18 =>
+        {
+            let arity = (*hdr >> 6) as u8;
+            let (after_move, extra) = if *tup == A64_REGS.args[2] {
+                (rest, 0)
+            } else if let [MachOp::MovRR { dst: rdst, src: rsrc }, tail @ ..] = rest {
+                if *rdst == A64_REGS.args[2] && rsrc == tup {
+                    (tail, 1)
+                } else {
+                    (&[][..], 0)
+                }
+            } else {
+                (&[][..], 0)
+            };
+            if let [
+                MachOp::MovRR { dst: cdst, src: csrc },
+                MachOp::MovRI { dst: kdst, imm: class },
+                MachOp::CallRt { sym: RtSym::Raise, safepoint },
+                ..,
+            ] = after_move
+            {
+                if *cdst == A64_REGS.args[0]
+                    && *csrc == A64_REGS.ctx
+                    && *kdst == A64_REGS.args[1]
+                    && *class <= 0xFF
+                {
+                    return Some(Site {
+                        tail: Tail::RaiseTuple(*class, arity),
+                        reason: None,
+                        safepoint: *safepoint,
+                        consumed: 7 + extra,
+                    });
+                }
+            }
+        }
         [
             MachOp::MovRR { dst: rdst, src: rsrc },
             MachOp::MovRR { dst: cdst, src: csrc },
@@ -653,6 +725,7 @@ pub(in crate::encode) fn emit(
             site.tail,
             Tail::Raise(_)
                 | Tail::RaiseReg(_, _)
+                | Tail::RaiseTuple(_, _)
                 | Tail::BifDirect(_)
                 | Tail::BifCmpFromRet(_)
                 | Tail::BifCmpNoCtx(_)
@@ -690,10 +763,10 @@ fn take_sites(relocs: &mut Vec<Relocation>) -> Result<Vec<(Setup, u32)>, Compile
         }
         let (marker, suffix) = r.symbol.rsplit_once('.').unwrap_or((&r.symbol, ""));
         let (marker, suffix) = match r.symbol.as_str() {
-            RAISE | RAISE_REG | YIELD | GC_ALLOC | GC_ALLOC_DYN | BIF_CMP | BIF_CMP_FROM_RET
-            | BIF_CMP_NO_CTX | GROW_STACK | PRIM | BIF_DIRECT | PROPAGATE | FRAME_EXIT_RET
-            | APPLY_MFA_PACKED | MAKE_FUN | APPLY_FUN | APPLY_MFA | BIF_ADD | BIF_SUB
-            | BIF_MUL | SEND | RECV_WAIT | BS_MATCH => (r.symbol.as_str(), ""),
+            RAISE | RAISE_REG | RAISE_TUPLE | YIELD | GC_ALLOC | GC_ALLOC_DYN | BIF_CMP
+            | BIF_CMP_FROM_RET | BIF_CMP_NO_CTX | GROW_STACK | PRIM | BIF_DIRECT | PROPAGATE
+            | FRAME_EXIT_RET | APPLY_MFA_PACKED | MAKE_FUN | APPLY_FUN | APPLY_MFA | BIF_ADD
+            | BIF_SUB | BIF_MUL | SEND | RECV_WAIT | BS_MATCH => (r.symbol.as_str(), ""),
             _ => (marker, suffix),
         };
         let tail = match marker {
@@ -701,6 +774,10 @@ fn take_sites(relocs: &mut Vec<Relocation>) -> Result<Vec<(Setup, u32)>, Compile
             RAISE_REG => {
                 let raw = r.addend as u64;
                 Tail::RaiseReg(raw >> 5, (raw & 31) as u8)
+            }
+            RAISE_TUPLE => {
+                let raw = r.addend as u64;
+                Tail::RaiseTuple(raw >> 4, (raw & 15) as u8)
             }
             YIELD => Tail::Yield,
             GC_ALLOC => Tail::GcAlloc(r.addend as u64),
@@ -739,6 +816,7 @@ fn take_sites(relocs: &mut Vec<Relocation>) -> Result<Vec<(Setup, u32)>, Compile
         valid &= !matches!(tail, Tail::BifCmpFromRet(_) | Tail::BifCmpNoCtx(_) | Tail::Send(_) | Tail::RecvWait(_))
             || ((0..=1).contains(&r.addend) && saves.0 == 0);
         valid &= !matches!(tail, Tail::RaiseReg(c, reg) if r.addend < 0 || c > 0xFF || !A64_REGS.alloc.contains(&reg) || reg == A64_REGS.args[2] || saves.0 != 0);
+        valid &= !matches!(tail, Tail::RaiseTuple(c, arity) if r.addend < 0 || c > 0xFF || !(1..=15).contains(&arity) || saves.0 != 0);
         valid &= !matches!(
             tail,
             Tail::GrowStack(_)
@@ -1224,5 +1302,43 @@ mod tests {
         assert_eq!(relocs.len(), 2);
         assert_eq!(relocs[0].symbol, "beamrt_raise_thunk");
         assert_eq!(relocs[1].symbol, "beamrt_bif_cmp_thunk");
+    }
+
+    #[test]
+    fn raise_tuple_finalizes_header_heap_and_raises_in_one_shared_stub() {
+        let mut e = A64Emitter::new();
+        let mut relocs = Vec::new();
+        let mut pcs = [u32::MAX; 2];
+        // Case A: tup = x0, followed by MovRR(x2, x0)
+        let site_a = [
+            MachOp::MovRI { dst: A64_REGS.s0, imm: 0x80 },
+            MachOp::Store { src: A64_REGS.s0, base: A64_REGS.heap, off: 0 },
+            MachOp::Lea { dst: 0, base: A64_REGS.heap, off: 2 },
+            MachOp::AluRI { op: AluOp::Add, dst: A64_REGS.heap, imm: 24 },
+            MachOp::MovRR { dst: A64_REGS.args[2], src: 0 },
+            MachOp::MovRR { dst: A64_REGS.args[0], src: A64_REGS.ctx },
+            MachOp::MovRI { dst: A64_REGS.args[1], imm: 2 },
+            MachOp::CallRt { sym: RtSym::Raise, safepoint: 0 },
+        ];
+        // Case B: tup = x2 directly (no MovRR)
+        let site_b = [
+            MachOp::MovRI { dst: A64_REGS.s0, imm: 0x80 },
+            MachOp::Store { src: A64_REGS.s0, base: A64_REGS.heap, off: 0 },
+            MachOp::Lea { dst: A64_REGS.args[2], base: A64_REGS.heap, off: 2 },
+            MachOp::AluRI { op: AluOp::Add, dst: A64_REGS.heap, imm: 24 },
+            MachOp::MovRR { dst: A64_REGS.args[0], src: A64_REGS.ctx },
+            MachOp::MovRI { dst: A64_REGS.args[1], imm: 2 },
+            MachOp::CallRt { sym: RtSym::Raise, safepoint: 1 },
+        ];
+        assert_eq!(emit(&mut e, &mut relocs, &mut pcs, &site_a), 8);
+        assert_eq!(emit(&mut e, &mut relocs, &mut pcs, &site_b), 7);
+        assert_eq!(pcs, [4, 8]);
+        let mut layouts = Vec::new();
+        let mut fixups = Vec::new();
+        resolve(&mut e, &mut relocs, &mut fixups, &mut layouts).unwrap();
+        assert_eq!(layouts.len(), 1);
+        assert_eq!(fixups[0].func, fixups[1].func);
+        assert_eq!(relocs.len(), 1);
+        assert_eq!(relocs[0].symbol, "beamrt_raise_thunk");
     }
 }

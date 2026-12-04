@@ -473,7 +473,6 @@ fn flags_dead_after(ops: &[MachOp], start: usize) -> bool {
             | MachOp::CmpRR { .. }
             | MachOp::AluRI { .. }
             | MachOp::AluRR { .. }
-            | MachOp::Shift { .. }
             | MachOp::FloatCmp { .. }
             | MachOp::CallFunc { .. }
             | MachOp::CallRt { .. }
@@ -485,6 +484,8 @@ fn flags_dead_after(ops: &[MachOp], start: usize) -> bool {
             | MachOp::GrowStack { .. }
             | MachOp::FrameEnter { .. }
             | MachOp::FrameExit { .. } => return true,
+            MachOp::Shift { amt, .. } if (*amt & 63) != 0 => return true,
+            MachOp::Shift { .. } => {}
             MachOp::MovRI { .. }
             | MachOp::MovRR { .. }
             | MachOp::Load { .. }
@@ -933,6 +934,20 @@ mod tests {
             emit_mem_pair(
                 &mut e,
                 &[MachOp::MovRI { dst: 0, imm: 0 }, MachOp::Jcc { cond: crate::mach::Cond::Eq, label: 0 }],
+                0,
+                &[]
+            ),
+            0
+        );
+        // Count-0 shift does not modify RFLAGS (Intel SDM), so a following Jcc still reads flags.
+        assert_eq!(
+            emit_mem_pair(
+                &mut e,
+                &[
+                    MachOp::MovRI { dst: 0, imm: 0 },
+                    MachOp::Shift { op: crate::mach::ShiftOp::Shl, dst: 1, amt: 0 },
+                    MachOp::Jcc { cond: crate::mach::Cond::Eq, label: 0 },
+                ],
                 0,
                 &[]
             ),
