@@ -1,4 +1,6 @@
 import BeamcProofs.Opt.Extracted.PipelineFunction
+import BeamcProofs.Opt.Extracted.PipelineDriverChecks
+import BeamcProofs.Opt.Extracted.WellFormed
 import BeamcProofs.Opt.Extracted.SroaRefinement
 import BeamcProofs.Opt.Extracted.DualAbiRefinement
 
@@ -52,6 +54,21 @@ private theorem dualabi_origins_preserve_program {p : ssa.SsaProgram} {rows : Or
   · cases ok_injective stop
     cases p
     rfl
+
+/-- Use an actual specialization to select the functions checked by the
+program verifiers. In particular, the fresh worker is read from the final
+arena after both the optional generic copy and the wrapper write. -/
+theorem dualabi_function_checks {p q : ssa.SsaProgram} {i worker : Usize} {ps rs : Slice ssa.ValType}
+    (edit : DualAbi.Specialized p q i worker ps rs)
+    (before : opt.wf.check_program p = ok (.Ok ())) (after : opt.wf.check_program q = ok (.Ok ()))
+    (verifiedBefore : opt.verify_all p = ok true) (verifiedAfter : opt.verify_all q = ok true) :
+    (WellFormed.FunctionChecks p i edit.original ∧ ssa.verify.verify_code edit.original = ok 0#u8) ∧
+    (WellFormed.FunctionChecks q i edit.wrapper ∧ ssa.verify.verify_code edit.wrapper = ok 0#u8) ∧
+    (WellFormed.FunctionChecks q worker edit.worker ∧ ssa.verify.verify_code edit.worker = ok 0#u8) := by
+  have installed := edit.installed_worker
+  exact ⟨⟨WellFormed.program_function_checks before edit.originalAt, verify_all_function verifiedBefore edit.originalAt⟩,
+    ⟨WellFormed.program_function_checks after edit.wrapperAt, verify_all_function verifiedAfter edit.wrapperAt⟩,
+    ⟨WellFormed.program_function_checks after installed, verify_all_function verifiedAfter installed⟩⟩
 
 /-- Refinement follows the actual SROA witnesses and ABI specializations.
 The two intervening origin loops carry the program through unchanged. -/

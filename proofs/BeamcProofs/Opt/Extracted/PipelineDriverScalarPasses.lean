@@ -9,7 +9,8 @@ import BeamcProofs.Opt.FullPassSound.Fold.PeepholeProgramPass
 
 namespace BeamcProofs.Opt.Extracted.Pipeline
 
-open Aeneas Aeneas.Std Result BeamcCore.Opt
+open Aeneas Aeneas.Std Result ControlFlow BeamcCore.Opt
+open BeamcProofs.Ssa (add1_ok bind_eq_ok push_ok vidx_ok)
 open BeamcProofs.Spec FullMachine FullSsa FullPassSound
 open FullPassSound.Gvn (GvnExecution GvnInputDomain LinkedGvn ReferenceExternalEntries)
 open FullPassSound.Licm (HoistRound HoistRounds HoistRoundDomain HoistRoundSilence LinkedHoistRound)
@@ -50,13 +51,37 @@ structure GvnDriverSite {World : Type} (ctx : DriverProjection World)
   runtimeLink : (ctx.program p).RuntimeLinked runtime
   entry : DriverCall ctx p q
 
+/-- Recover verification and width conditions at the function GVN actually
+read. The remaining bounds concern the two distinct extracted edge tables. -/
+theorem GvnDriverSite.of_checked {World : Type} {ctx : DriverProjection World}
+    {runtime : Runtime World} {p q : ssa.SsaProgram} {i : Usize} {count : U32}
+    (run : GvnExecution p q i count)
+    (before : CoreToFullSsa.program p (ctx.external p) = some (ctx.program p))
+    (after : CoreToFullSsa.program q (run.pcLayout.exports (ctx.external p)) = some (ctx.program q))
+    (exports : ReferenceExternalEntries p (ctx.external p))
+    (verified : opt.verify_all p = ok true) (bounds : FactReadScope.IndexBounds p)
+    (gvnEdgesFit : ∀ starts edges : alloc.vec.Vec U32,
+      opt.cfg.dom_intervals (UScalar.cast .Usize run.segments.total) starts.deref edges.deref =
+        ok (run.segments.dom_pre, run.segments.dom_last) → edges.val.length < 2 ^ 32)
+    (verifierEdgesFit : ∀ graph, ssa.verify.build_segments run.original = ok graph →
+      graph.slist.val.length < 2 ^ 32)
+    (runtimeLink : (ctx.program p).RuntimeLinked runtime) (entry : DriverCall ctx p q) :
+    Nonempty (GvnDriverSite ctx runtime run) := by
+  obtain ⟨selected⟩ := run.selected_code before after
+  exact ⟨⟨⟨ctx.external p, before, after, exports, selected⟩,
+    ⟨verify_all_function verified run.sourceAt, bounds.instructions _ (List.mem_of_getElem? run.sourceAt),
+      gvnEdgesFit, verifierEdgesFit⟩, runtimeLink, entry⟩⟩
+
 theorem gvn_driver_refines {World : Type} {ctx : DriverProjection World}
     {runtime : Runtime World} {p q : ssa.SsaProgram} {i : Usize} {count : U32}
     (ran : opt.gvn.gvn p i = ok (count, q))
-    (sites : ∀ run : GvnExecution p q i count, Nonempty (GvnDriverSite ctx runtime run)) :
+    (sites : ∀ run : GvnExecution p q i count, p ≠ q → Nonempty (GvnDriverSite ctx runtime run)) :
     Between runtime ctx.program ctx.initial p q := by
+  by_cases same : p = q
+  · subst q
+    exact refines_refl runtime _ _
   obtain ⟨run⟩ := Gvn.production_gvn_execution ran
-  obtain ⟨site⟩ := sites run
+  obtain ⟨site⟩ := sites run same
   exact site.entry.refines (site.lowered.programPass site.domain)
     (site.lowered.programPass_apply site.domain) site.runtimeLink
 
@@ -69,6 +94,81 @@ structure LicmDriverSite {World : Type} (ctx : DriverProjection World)
   quiet : HoistRoundSilence round
   runtimeLink : (ctx.program p).RuntimeLinked runtime
   entry : DriverCall ctx p q
+
+private theorem successor_rows {f : ssa.SsaFunction} {rows : alloc.vec.Vec (alloc.vec.Vec U32)}
+    (built : opt.cfg.all_succs f = ok rows) :
+    rows.val.length = f.blocks.val.length := by
+  unfold opt.cfg.all_succs at built
+  obtain ⟨_, _, built⟩ := (bind_eq_ok _ _ _).mp built
+  unfold opt.cfg.all_succs_loop at built
+  let aligned (s : alloc.vec.Vec (alloc.vec.Vec U32) × opt.cfg.Dedup × Usize) : Prop :=
+    s.1.val.length = s.2.2.val ∧ s.2.2.val ≤ f.blocks.val.length
+  refine loop_partial _ aligned (fun out => out.val.length = f.blocks.val.length) ?_ _
+    ⟨rfl, Nat.zero_le _⟩ _ built
+  rintro ⟨soFar, dedup, cursor⟩ alignedAt
+  change soFar.val.length = cursor.val ∧ cursor.val ≤ f.blocks.val.length at alignedAt
+  constructor
+  · intro result stopped
+    simp only [opt.cfg.all_succs_loop.body] at stopped
+    split at stopped
+    · simp [bind_eq_ok] at stopped
+    · rename_i outOfRange
+      have reached : f.blocks.val.length ≤ cursor.val := by simpa using outOfRange
+      cases ok_injective stopped
+      exact alignedAt.1.trans (Nat.le_antisymm alignedAt.2 reached)
+  · rintro ⟨nextRows, _, next⟩ advanced
+    simp only [opt.cfg.all_succs_loop.body] at advanced
+    split at advanced
+    · rename_i inRange
+      have inside : cursor.val < f.blocks.val.length := by simpa using inRange
+      obtain ⟨⟨row, _⟩, _, advanced⟩ := (bind_eq_ok _ _ _).mp advanced
+      obtain ⟨_, pushed, advanced⟩ := (bind_eq_ok _ _ _).mp advanced
+      obtain ⟨_, increased, advanced⟩ := (bind_eq_ok _ _ _).mp advanced
+      cases ok_injective advanced
+      change nextRows.val.length = next.val ∧ next.val ≤ f.blocks.val.length
+      rw [push_ok _ _ _ pushed, List.length_append, List.length_singleton, add1_ok _ _ increased,
+        alignedAt.1]
+      exact ⟨rfl, Nat.succ_le_of_lt inside⟩
+    · cases ok_injective advanced
+
+/-- The current program's structural checker and verifier give the LICM
+source domain. The only residual widths here concern the verifier's
+edge table and the newly extended result type table. -/
+theorem LicmDriverSite.of_checked {World : Type} {ctx : DriverProjection World}
+    {runtime : Runtime World} {p q : ssa.SsaProgram} {i : Usize} {facts next : opt.facts.Facts}
+    (round : HoistRound i p q facts next)
+    (lowered : LinkedHoistRound round (ctx.program p) (ctx.program q) (ctx.external p))
+    (wellFormed : opt.wf.check_program p = ok (.Ok ()))
+    (verified : opt.verify_all p = ok true) (bounds : FactReadScope.IndexBounds p)
+    (segmentsFit : ∀ graph, ssa.verify.build_segments round.source = ok graph →
+      graph.slist.val.length < 2 ^ 32)
+    (typesFit : round.result.val_types.val.length ≤ 2 ^ 32)
+    (external : ReferenceExternalEntries p (ctx.external p))
+    (quiet : HoistRoundSilence round)
+    (runtimeLink : (ctx.program p).RuntimeLinked runtime) (entry : DriverCall ctx p q) :
+    Nonempty (LicmDriverSite ctx runtime round) := by
+  obtain ⟨inside, found⟩ := vidx_ok _ _ _ round.sourceRead
+  have stored : p.functions.val[i.val]? = some round.source :=
+    (List.getElem?_eq_getElem inside).trans (congrArg some found.symm)
+  have function := WellFormed.program_function_checks wellFormed stored
+  obtain ⟨row, atEntry, _⟩ := function.entry
+  obtain ⟨_, graph, _, _, _, _, _, built, _⟩ := function.definitions
+  have rowsFit := Gvn.production_block_count_fits built
+  obtain ⟨successors, ordered, _⟩ := Gvn.production_cfg_arrays round.built
+  have rows := successor_rows successors
+  have nonempty : 0 < round.graph.succs.val.length :=
+    rows ▸ (List.getElem?_eq_some_iff.mp atEntry).1
+  have graphFits : round.graph.succs.val.length ≤ opt.cfg.NONE.val := by
+    rw [rows]
+    have sentinel : opt.cfg.NONE.val = 2 ^ 32 - 1 := by
+      unfold opt.cfg.NONE core.num.U32.MAX
+      rfl
+    rw [sentinel]
+    omega
+  have orderFits : round.graph.rpo.val.length < 2 ^ 32 :=
+    (Gvn.production_block_rpo_length ordered successors).trans_lt (rows ▸ rowsFit)
+  exact ⟨⟨lowered, ⟨verify_all_function verified stored, bounds.instructions _ (List.mem_of_getElem? stored),
+    rowsFit, orderFits, segmentsFit, nonempty, graphFits, typesFit⟩, external, quiet, runtimeLink, entry⟩⟩
 
 private theorem LicmDriverSite.refines {World : Type} {ctx : DriverProjection World}
     {runtime : Runtime World} {p q : ssa.SsaProgram} {i : Usize} {facts next : opt.facts.Facts}

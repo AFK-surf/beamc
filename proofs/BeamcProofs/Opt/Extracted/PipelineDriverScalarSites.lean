@@ -47,7 +47,7 @@ structure ScalarDriverSites {World : Type} (ctx : DriverProjection World)
     Nonempty (SpecLoop.Linked runtime (ctx.program p) (ctx.program q) (ctx.initial p) (ctx.initial q) edit)
   peephole : ∀ {p q i facts next} (run : PeepholeExecution p q i facts next), p ≠ q →
     Nonempty (PeepholeDriverSite ctx runtime run)
-  gvn : ∀ {p q i n} (run : GvnExecution p q i n), Nonempty (GvnDriverSite ctx runtime run)
+  gvn : ∀ {p q i n} (run : GvnExecution p q i n), p ≠ q → Nonempty (GvnDriverSite ctx runtime run)
   licm : ∀ {p q i facts next} (round : HoistRound i p q facts next),
     Nonempty (LicmDriverSite ctx runtime round)
   sink : ∀ {p i f g count} (sweep : SinkLayout.Sweep f g count), f ≠ g →

@@ -55,6 +55,7 @@ import BeamcProofs.Sim.EndToEnd
 import BeamcProofs.Sim.EndToEnd.FullTrace
 import BeamcProofs.Sim.EndToEnd.Optimizer
 import BeamcProofs.Sim.EndToEnd.OptimizerWitness
+import BeamcProofs.Sim.EndToEnd.OptimizerChargedWitness
 import BeamcProofs.Sim.EndToEnd.NativeNifProvenance
 import BeamcProofs.Sim.MachToIsa.A64BranchIsland
 import BeamcProofs.Sim.EndToEnd.LinkedExamples

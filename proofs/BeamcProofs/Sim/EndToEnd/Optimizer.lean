@@ -118,7 +118,7 @@ structure SelectedBeamRefinement {World : Type} {isa : Mach.LTS} {abi : EventABI
     ∃ fuel events, TracedStep.run (FullBeam.step runtime source) fuel start = (events, some (.inl final)) ∧
       eraseRuntimeEvents events = eraseRuntimeEvents trace
 
-private theorem selected_optimized_beam_refines {World : Type} {runtime : Runtime World}
+theorem selected_optimized_beam_refines {World : Type} {runtime : Runtime World}
     {isa : Mach.LTS} {abi : EventABI isa.St World} {reds : RedsBackend isa.St} {costs layout}
     {source : FullBeam.Program} {target : FullSsa.Program} {start optimizedStart : State World}
     {link bytes} (decoded : ByteProgram link bytes source)
