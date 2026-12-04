@@ -74,11 +74,11 @@ private theorem reset_vals {facts : opt.facts.Facts} {target : Usize}
           i (show i < cursor.val by omega) v stored
     · cases Result.ok_injective advanced
 
-theorem downgrade_defaults {p : ssa.SsaProgram} {before after : opt.facts.Facts} {target : Usize}
-    (defaults : DefaultValues before)
+/-- Downgrade clears acceptance and resets every value in its target row. -/
+theorem downgrade_target_defaults {p : ssa.SsaProgram} {before after : opt.facts.Facts} {target : Usize}
     (ran : opt.facts.Facts.downgrade before p target = ok after) :
-    bmem after.accepted target.val = false ∧ DefaultValues after := by
-  have lowered := ran
+    bmem after.accepted target.val = false ∧
+      ∀ row : ValRow, after.vals.val[target.val]? = some row → ∀ v ∈ row.val, v = .Any := by
   simp only [opt.facts.Facts.downgrade] at ran
   obtain ⟨_, _, ran⟩ := (bind_eq_ok _ _ _).mp ran
   obtain ⟨⟨_, _, _, flags⟩, clearedVals, ran⟩ := (bind_eq_ok _ _ _).mp ran
@@ -92,15 +92,24 @@ theorem downgrade_defaults {p : ssa.SsaProgram} {before after : opt.facts.Facts}
   have rejected : bmem nextFlags target.val = false := by
     rw [Result.ok_injective (changed.symm.trans cleared), bits]
     simp
+  exact ⟨rejected, (reset_vals clearedVals).2⟩
+
+theorem downgrade_defaults {p : ssa.SsaProgram} {before after : opt.facts.Facts} {target : Usize}
+    (defaults : DefaultValues before)
+    (ran : opt.facts.Facts.downgrade before p target = ok after) :
+    bmem after.accepted target.val = false ∧ DefaultValues after := by
+  obtain ⟨rejected, reset⟩ := downgrade_target_defaults ran
   refine ⟨rejected, fun fi notAccepted row found v item => ?_⟩
   by_cases same : fi = target.val
   · subst fi
-    exact (reset_vals clearedVals).2 row found v item
-  · obtain ⟨values, _, _, accepted⟩ := downgrade_other lowered (Ne.symm same)
+    exact reset row found v item
+  · obtain ⟨values, _, _, accepted⟩ := downgrade_other ran (Ne.symm same)
     exact defaults fi (accepted.trans notAccepted) row (values.trans found) v item
 
-private theorem initialization {p : ssa.SsaProgram} {facts : opt.facts.Facts}
-    (ran : opt.facts.Facts.all_any p = ok facts) : DefaultValues facts := by
+/-- Every installed value starts with the unrestricted claim. -/
+theorem all_any_values {p : ssa.SsaProgram} {facts : opt.facts.Facts}
+    (ran : opt.facts.Facts.all_any p = ok facts) :
+    ∀ row ∈ facts.vals.val, ∀ v ∈ row.val, v = .Any := by
   simp only [opt.facts.Facts.all_any] at ran
   obtain ⟨⟨_, _, _⟩, populated, ran⟩ := (bind_eq_ok _ _ _).mp ran
   obtain ⟨_, _, ran⟩ := (bind_eq_ok _ _ _).mp ran
@@ -146,7 +155,11 @@ private theorem initialization {p : ssa.SsaProgram} {facts : opt.facts.Facts}
             exact List.eq_of_mem_replicate stored
         · cases Result.ok_injective advanced)
     _ (by simp [alloc.vec.Vec.with_capacity]) _ populated
-  exact fun _ _ row read => allDefault row (List.mem_of_getElem? read)
+  exact allDefault
+
+private theorem initialization {p : ssa.SsaProgram} {facts : opt.facts.Facts}
+    (ran : opt.facts.Facts.all_any p = ok facts) : DefaultValues facts :=
+  fun _ _ row read => all_any_values ran row (List.mem_of_getElem? read)
 
 private theorem writes_preserve {before after : opt.facts.Facts} {fi : Usize}
     {claim : witness.FuncFactsWitness}
