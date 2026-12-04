@@ -704,19 +704,46 @@ pub(crate) fn put_many<A: TermAlloc + ?Sized>(
             flat_key_index(keys, key)
         }
     };
-    if exact && ordered {
-        let mut values_to_write = [core::mem::MaybeUninit::uninit(); FLAT_MAX];
-        let mut changed = 0u32;
-        for &(key, value) in pairs {
-            let index = key_index(key).ok_or(key)?;
+    let mut replacements = [core::mem::MaybeUninit::uninit(); FLAT_MAX];
+    let mut changed = 0u32;
+    let mut added = [core::mem::MaybeUninit::uninit(); FLAT_MAX];
+    let mut nadded = 0;
+    for (pos, &(key, value)) in pairs.iter().enumerate() {
+        if let Some(index) = key_index(key) {
             let bit = 1 << index;
             if values[index] == value.0 {
                 changed &= !bit;
             } else {
-                values_to_write[index].write(value);
+                replacements[index].write(value);
                 changed |= bit;
             }
+            continue;
         }
+        if exact {
+            return Err(key);
+        }
+        // SAFETY: additions are written before nadded advances. The slice only covers
+        // that initialized prefix, including earlier duplicate operands.
+        let added_prefix: &mut [(Eterm, Eterm)] =
+            unsafe { core::slice::from_raw_parts_mut(added.as_mut_ptr().cast(), nadded) };
+        if let Some(entry) = added_prefix.iter_mut().find(|entry| key_eq(entry.0, key)) {
+            entry.1 = value;
+        } else if keys.len() + nadded == FLAT_MAX {
+            let entries = updated_pairs(keys, values, &replacements, changed)
+                .chain(added_prefix.iter().copied())
+                .chain(core::iter::once((key, value)));
+            let mut result = promote_flat(a, entries);
+            for &(key, value) in &pairs[pos + 1..] {
+                result = put(a, result, key, value);
+            }
+            return Ok(result);
+        } else {
+            added[nadded].write((key, value));
+            nadded += 1;
+        }
+    }
+
+    if ordered && nadded == 0 {
         if changed == 0 {
             return Ok(m);
         }
@@ -726,73 +753,27 @@ pub(crate) fn put_many<A: TermAlloc + ?Sized>(
             }
             let index = changed.trailing_zeros() as usize;
             changed &= changed - 1;
-            // Setting an index's bit follows initialization of its value.
-            Some((index, unsafe { values_to_write[index].assume_init() }))
+            // SAFETY: the bit was set only after writing this replacement.
+            Some((index, unsafe { replacements[index].assume_init() }))
         });
         return Ok(replace_flat(a, m, keys.len(), edits));
     }
 
-    let mut replaced = [None; FLAT_MAX];
-    let mut added = [(Eterm::NIL, Eterm::NIL); FLAT_MAX];
-    let mut nadded = 0;
-    for (pos, &(key, value)) in pairs.iter().enumerate() {
-        if let Some(i) = key_index(key) {
-            replaced[i] = Some(value);
-        } else if exact {
-            return Err(key);
-        } else if let Some(entry) = added[..nadded]
-            .iter_mut()
-            .find(|entry| key_eq(entry.0, key))
-        {
-            entry.1 = value;
-        } else if keys.len() + nadded == FLAT_MAX {
-            let entries = updated_pairs(keys, values, &replaced)
-                .chain(added[..nadded].iter().copied())
-                .chain(core::iter::once((key, value)));
-            let mut result = promote_flat(a, entries);
-            for &(key, value) in &pairs[pos + 1..] {
-                result = put(a, result, key, value);
-            }
-            return Ok(result);
-        } else {
-            added[nadded] = (key, value);
-            nadded += 1;
-        }
+    // SAFETY: the slice only covers the nadded initialized insertions.
+    let added = unsafe { core::slice::from_raw_parts_mut(added.as_mut_ptr().cast(), nadded) };
+    let updated = updated_pairs(keys, values, &replacements, changed);
+    if ordered {
+        return Ok(merge_flat(a, keys, updated, added));
     }
 
-    if !exact && ordered {
-        if nadded == 0 {
-            if replaced[..keys.len()]
-                .iter()
-                .zip(values)
-                .all(|(new, &old)| new.is_none_or(|value| value.0 == old))
-            {
-                return Ok(m);
-            }
-            let edits = replaced[..keys.len()]
-                .iter()
-                .enumerate()
-                .filter_map(|(i, v)| Some((i, (*v)?)));
-            return Ok(replace_flat(a, m, keys.len(), edits));
-        }
-        return Ok(merge_flat(
-            a,
-            keys,
-            updated_pairs(keys, values, &replaced),
-            &mut added[..nadded],
-        ));
-    }
-
-    let mut entries = [(Eterm::NIL, Eterm::NIL); FLAT_MAX];
+    let mut entries = [core::mem::MaybeUninit::uninit(); FLAT_MAX];
     let n = keys.len() + nadded;
-    for (dst, entry) in entries
-        .iter_mut()
-        .zip(updated_pairs(keys, values, &replaced))
-    {
-        *dst = entry;
+    for (slot, entry) in entries.iter_mut().zip(updated.chain(added.iter().copied())) {
+        slot.write(entry);
     }
-    entries[keys.len()..n].copy_from_slice(&added[..nadded]);
-    let entries = &mut entries[..n];
+    // SAFETY: the iterators supplied keys.len() + nadded entries, all written above.
+    let entries: &mut [(Eterm, Eterm)] =
+        unsafe { core::slice::from_raw_parts_mut(entries.as_mut_ptr().cast(), n) };
     entries.sort_unstable_by(|left, right| term::cmp_exact(left.0, right.0));
     Ok(make_flat(a, entries))
 }
@@ -835,12 +816,21 @@ fn merge_flat(
 fn updated_pairs<'a>(
     keys: &'a [u64],
     values: &'a [u64],
-    replaced: &'a [Option<Eterm>],
+    replacements: &'a [core::mem::MaybeUninit<Eterm>; FLAT_MAX],
+    changed: u32,
 ) -> impl ExactSizeIterator<Item = (Eterm, Eterm)> + 'a {
     keys.iter()
         .zip(values)
-        .zip(replaced)
-        .map(|((&key, &value), &new)| (Eterm(key), new.unwrap_or(Eterm(value))))
+        .enumerate()
+        .map(move |(index, (&key, &value))| {
+            let value = if changed & (1 << index) != 0 {
+                // SAFETY: the bit was set only after writing this replacement.
+                unsafe { replacements[index].assume_init() }
+            } else {
+                Eterm(value)
+            };
+            (Eterm(key), value)
+        })
 }
 
 fn replace_flat(
@@ -1532,6 +1522,25 @@ mod tests {
     }
 
     #[test]
+    fn batch_assoc_restoring_last_key_leaves_original_map() {
+        let mut heap = HeapFrag::new();
+        let key = Eterm::small;
+        let pairs = core::array::from_fn::<_, FLAT_MAX, _>(|i| (key(i as i64), Eterm::NIL));
+        let original = from_pairs(&mut heap, &pairs);
+        let last = pairs[FLAT_MAX - 1].0;
+        let changes = [(last, Eterm::TRUE), (last, Eterm::NIL)];
+        let used = heap.used_words();
+        assert_eq!(put_many(&mut heap, original, &changes, false), Ok(original));
+        assert_eq!(heap.used_words(), used);
+
+        let changes = [(last, Eterm::TRUE), (last, Eterm::FALSE)];
+        let updated = put_many(&mut heap, original, &changes, false).unwrap();
+        assert_eq!(get(updated, last), Some(Eterm::FALSE));
+        assert_eq!(get(original, last), Some(Eterm::NIL));
+        assert_eq!(heap.used_words() - used, 2 + 2 * FLAT_MAX);
+    }
+
+    #[test]
     fn batch_assoc_handles_duplicates_and_crossing_the_flat_limit() {
         let mut heap = HeapFrag::new();
         let pairs: Vec<_> = (0..31).map(|n| (Eterm::small(n), Eterm::NIL)).collect();
@@ -1564,6 +1573,71 @@ mod tests {
         assert_eq!(heap.used_words() - used, 2 + 2 * expected.len());
         assert_eq!(entries(result), expected);
         assert_eq!(entries(original), pairs);
+    }
+
+    #[test]
+    fn batch_assoc_boxed_keys_and_values_survive_collection_and_promotion() {
+        use crate::process::{Entry, Process, MIN_HEAP_SIZE};
+
+        let mut process = Process::new(
+            1,
+            Entry::Rust(None),
+            MIN_HEAP_SIZE,
+            crate::asm_ctx::alloc_stack(64 * 1024),
+        );
+        let pairs: Vec<_> = (0..FLAT_MAX - 1)
+            .map(|n| (Eterm::small(n as i64), Eterm::NIL))
+            .collect();
+        let original = from_pairs(&mut process, &pairs);
+        let inserted = heap::make_binary(&mut process, b"new key");
+        let old_value = heap::make_binary(&mut process, b"earlier write");
+        let new_value = heap::make_binary(&mut process, b"last write");
+        let flat = put_many(
+            &mut process,
+            original,
+            &[(inserted, old_value), (inserted, new_value)],
+            false,
+        )
+        .expect("flat associative update");
+        assert_eq!(size(flat), FLAT_MAX);
+        assert!(flat_parts(flat).is_some());
+        process.set_x(0, flat);
+        process.set_x(1, inserted);
+        crate::gc::collect(&mut process, 0, true);
+
+        let flat = process.x(0);
+        let inserted = process.x(1);
+        let value = get(flat, inserted).expect("copied flat entry");
+        assert_eq!(
+            crate::binary::as_bytes(value),
+            Some(b"last write".as_slice())
+        );
+
+        let added = heap::make_binary(&mut process, b"promoted key");
+        let joined = heap::make_tuple(&mut process, &[added, value]);
+        let hamt = put_many(
+            &mut process,
+            flat,
+            &[(inserted, joined), (added, joined)],
+            false,
+        )
+        .expect("promoting associative update");
+        assert_eq!(size(hamt), FLAT_MAX + 1);
+        assert!(flat_parts(hamt).is_none());
+        process.set_x(0, hamt);
+        process.set_x(1, inserted);
+        process.set_x(2, added);
+        crate::gc::collect(&mut process, 0, true);
+
+        let hamt = process.x(0);
+        let added = process.x(2);
+        let joined = get(hamt, process.x(1)).expect("updated entry");
+        assert_eq!(get(hamt, added), Some(joined));
+        assert!(term::eq_exact(joined.word_term(0), added));
+        assert_eq!(
+            crate::binary::as_bytes(joined.word_term(1)),
+            Some(b"last write".as_slice())
+        );
     }
 
     #[test]
