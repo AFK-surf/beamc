@@ -2252,9 +2252,11 @@ macro_rules! compiled_thunks {
                 "pop rsi",
                 "add rsp, 8",
                 "test rax, rax",
-                "jz 9f",
+                "jz 8f",
                 "sub r14, 1",
                 "ret",
+                "8:",
+                "mov rdi, r15",
                 "9:",
                 "jmp {slow}",
                 fast_mask = const DIRECT_FAST_MASK,
@@ -3765,7 +3767,7 @@ mod tests {
         let mut p = crate::process::Process::new(
             77,
             crate::process::Entry::Compiled(0),
-            crate::process::MIN_HEAP_SIZE,
+            4096,
             stack,
         );
         // Null out `sched_os_sp` so any accidental OS-stack switch would fault immediately.
@@ -3773,6 +3775,10 @@ mod tests {
         let erlang_mod = crate::atom::atom("erlang").atom_id();
         let make_key = |id: u32| (id << 20) | erlang_mod;
         let run = |p: &mut crate::process::Process, key: u32, a0: u64, a1: u64| -> (u64, i64) {
+            assert!(
+                p.ctx.heap_top < p.ctx.heap_limit,
+                "test setup must leave young-heap headroom so gc_wanted is false"
+            );
             let ctx = &mut p.ctx as *mut ProcessCtx;
             let heap = p.ctx.heap_top;
             let reds_in: i64 = 100;
@@ -3781,23 +3787,22 @@ mod tests {
             #[cfg(target_arch = "x86_64")]
             unsafe {
                 core::arch::asm!(
-                    "push r15", "push r14", "push r13",
-                    "mov r15, {ctx}",
-                    "mov r14, {reds}",
-                    "mov r13, {heap}",
+                    "push r15", "push r14", "push r13", "sub rsp, 8",
+                    "mov r15, rdi",
+                    "mov r14, r8",
+                    "mov r13, r9",
                     "call {thunk}",
-                    "mov {reds_out}, r14",
-                    "pop r13", "pop r14", "pop r15",
-                    ctx = in(reg) ctx,
-                    reds = in(reg) reds_in,
-                    heap = in(reg) heap,
+                    "mov r8, r14",
+                    "add rsp, 8", "pop r13", "pop r14", "pop r15",
+                    in("rdi") ctx,
                     in("rsi") key as u64,
                     in("rdx") a0,
                     in("rcx") a1,
+                    inout("r8") reds_in => reds_out,
+                    in("r9") heap,
                     thunk = sym beamrt_call_bif_direct,
                     lateout("rax") ret,
-                    reds_out = lateout(reg) reds_out,
-                    out("rdi") _, out("r8") _, out("r9") _, out("r10") _, out("r11") _,
+                    clobber_abi("C"),
                 );
             }
             #[cfg(target_arch = "aarch64")]
@@ -3806,22 +3811,20 @@ mod tests {
                     "stp x26, x27, [sp, #-32]!",
                     "str x28, [sp, #16]",
                     "mov x28, x0",
-                    "mov x27, {reds}",
-                    "mov x26, {heap}",
+                    "mov x27, x4",
+                    "mov x26, x5",
                     "bl {thunk}",
-                    "mov {reds_out}, x27",
+                    "mov x4, x27",
                     "ldr x28, [sp, #16]",
                     "ldp x26, x27, [sp], #32",
-                    reds = in(reg) reds_in,
-                    heap = in(reg) heap,
-                    in("x0") ctx,
+                    inout("x0") ctx => ret,
                     in("x1") key as u64,
                     in("x2") a0,
                     in("x3") a1,
+                    inout("x4") reds_in => reds_out,
+                    in("x5") heap,
                     thunk = sym beamrt_call_bif_direct,
-                    lateout("x0") ret,
-                    reds_out = lateout(reg) reds_out,
-                    out("x9") _, out("x10") _, out("x11") _, out("x12") _, out("x30") _,
+                    clobber_abi("C"),
                 );
             }
             (ret, reds_out)
@@ -3920,20 +3923,19 @@ mod tests {
         unsafe {
             core::arch::asm!(
                 "push r15", "push r13",
-                "mov r15, {ctx}",
-                "mov r13, {heap}",
+                "mov r15, rdi",
+                "mov r13, r8",
                 "call {thunk}",
-                "mov {heap_out}, r13",
+                "mov r8, r13",
                 "pop r13", "pop r15",
-                ctx = in(reg) ctx,
-                heap = in(reg) heap_in,
+                in("rdi") ctx,
                 in("rsi") fake_code as u64,
                 in("rdx") arity as u64,
                 in("rcx") nfree as u64,
+                inout("r8") heap_in => heap_out,
                 thunk = sym beamrt_make_fun_thunk,
                 lateout("rax") fun_word,
-                heap_out = lateout(reg) heap_out,
-                out("rdi") _, out("r8") _, out("r9") _, out("r10") _, out("r11") _,
+                clobber_abi("C"),
             );
         }
         #[cfg(target_arch = "aarch64")]
@@ -3941,19 +3943,17 @@ mod tests {
             core::arch::asm!(
                 "stp x26, x28, [sp, #-16]!",
                 "mov x28, x0",
-                "mov x26, {heap}",
+                "mov x26, x4",
                 "bl {thunk}",
-                "mov {heap_out}, x26",
+                "mov x4, x26",
                 "ldp x26, x28, [sp], #16",
-                heap = in(reg) heap_in,
-                in("x0") ctx,
+                inout("x0") ctx => fun_word,
                 in("x1") fake_code as u64,
                 in("x2") arity as u64,
                 in("x3") nfree as u64,
+                inout("x4") heap_in => heap_out,
                 thunk = sym beamrt_make_fun_thunk,
-                lateout("x0") fun_word,
-                heap_out = lateout(reg) heap_out,
-                out("x9") _, out("x10") _, out("x11") _, out("x12") _, out("x13") _, out("x14") _, out("x30") _,
+                clobber_abi("C"),
             );
         }
         p.ctx.heap_top = heap_out;
