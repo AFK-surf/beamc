@@ -17,6 +17,7 @@ const PROPAGATE: &str = "$beamc.x86.setup.propagate.v1";
 const PRIM: &str = "$beamc.x86.setup.prim.v1";
 const BIF_CMP: &str = "$beamc.x86.setup.bif_cmp.v1";
 const BIF_CMP_CTX: &str = "$beamc.x86.setup.bif_cmp_ctx.v1";
+const BIF_CMP_FROM_RET: &str = "$beamc.x86.setup.bif_cmp_from_ret.v1";
 const APPLY_MFA_PACKED: &str = "$beamc.x86.setup.apply_mfa_packed.v1";
 const MAKE_FUN: &str = "$beamc.x86.setup.make_fun.v1";
 const APPLY_FUN: &str = "$beamc.x86.setup.apply_fun.v1";
@@ -42,6 +43,7 @@ enum Setup {
     Prim(u32),
     BifCmp(u32),
     BifCmpWithCtx(u32),
+    BifCmpFromRet(u32),
     ApplyMfaPacked(u64),
     MakeFun(u32),
     ApplyFun(u32),
@@ -66,6 +68,7 @@ impl Setup {
             Self::Prim(nargs) => (PRIM, i64::from(nargs)),
             Self::BifCmp(exact) => (BIF_CMP, i64::from(exact)),
             Self::BifCmpWithCtx(exact) => (BIF_CMP_CTX, i64::from(exact)),
+            Self::BifCmpFromRet(exact) => (BIF_CMP_FROM_RET, i64::from(exact)),
             Self::ApplyMfaPacked(packed) => (APPLY_MFA_PACKED, packed as i64),
             Self::MakeFun(packed) => (MAKE_FUN, i64::from(packed)),
             Self::ApplyFun(arity) => (APPLY_FUN, i64::from(arity)),
@@ -132,6 +135,12 @@ impl Setup {
                 NativeThunk::BifCmp
             }
             Self::BifCmpWithCtx(exact) => {
+                e.mov_rr(X86_REGS.args[0], X86_REGS.ctx);
+                e.mov_ri(X86_REGS.args[3], u64::from(exact));
+                NativeThunk::BifCmp
+            }
+            Self::BifCmpFromRet(exact) => {
+                e.mov_rr(X86_REGS.args[2], X86_REGS.rets[0]);
                 e.mov_rr(X86_REGS.args[0], X86_REGS.ctx);
                 e.mov_ri(X86_REGS.args[3], u64::from(exact));
                 NativeThunk::BifCmp
@@ -229,6 +238,14 @@ pub(in crate::encode) fn emit(
             let Ok(nargs) = u32::try_from(*imm) else { return 0 };
             emit_primitive_id(e, prim_fixups, *desc, *local);
             (Setup::Prim(nargs), 4, Some(*safepoint))
+        }
+        [MachOp::MovRR { dst: rdst, src: rsrc }, MachOp::MovRR { dst: ctx_dst, src: ctx_src },
+            MachOp::MovRI { dst, imm }, MachOp::CallRt { sym: RtSym::BifCmp, safepoint }, ..]
+            if *rdst == X86_REGS.args[2] && *rsrc == X86_REGS.rets[0]
+                && *ctx_dst == X86_REGS.args[0] && *ctx_src == X86_REGS.ctx
+                && *dst == X86_REGS.args[3] && *imm <= 1 =>
+        {
+            (Setup::BifCmpFromRet(*imm as u32), 4, Some(*safepoint))
         }
         [MachOp::MovRR { dst: ctx_dst, src: ctx_src }, MachOp::MovRI { dst, imm },
             MachOp::CallRt { sym: RtSym::BifCmp, safepoint }, ..]
@@ -446,6 +463,41 @@ fn is_x64_scratch_dead_after(ops: &[MachOp], start: usize, reg: u8, label_pos: &
     is_x64_scratch_dead_depth(ops, start, reg, label_pos, 2)
 }
 
+fn flags_dead_after(ops: &[MachOp], start: usize) -> bool {
+    let limit = ops.len().min(start + 16);
+    let mut k = start;
+    while k < limit {
+        match &ops[k] {
+            MachOp::Jcc { .. } | MachOp::SetCC { .. } => return false,
+            MachOp::CmpRI { .. }
+            | MachOp::CmpRR { .. }
+            | MachOp::AluRI { .. }
+            | MachOp::AluRR { .. }
+            | MachOp::Shift { .. }
+            | MachOp::FloatCmp { .. }
+            | MachOp::CallFunc { .. }
+            | MachOp::CallRt { .. }
+            | MachOp::CallInd { .. }
+            | MachOp::TailJmpFunc { .. }
+            | MachOp::TailJmpInd { .. }
+            | MachOp::Ret
+            | MachOp::Trap
+            | MachOp::GrowStack { .. }
+            | MachOp::FrameEnter { .. }
+            | MachOp::FrameExit { .. } => return true,
+            MachOp::MovRI { .. }
+            | MachOp::MovRR { .. }
+            | MachOp::Load { .. }
+            | MachOp::Store { .. }
+            | MachOp::Lea { .. }
+            | MachOp::PrimDesc { .. } => {}
+            _ => return false,
+        }
+        k += 1;
+    }
+    false
+}
+
 /// Fuse scratch-register memory-operand ops and compact zero comparisons on x86-64.
 pub(super) fn emit_mem_pair(
     e: &mut X86Emitter,
@@ -528,6 +580,13 @@ pub(super) fn emit_mem_pair(
             e.op_rr(true, &[0x85], *a, *a, false);
             return 1;
         }
+        // `mov $0, r32` (5-6 B) -> `xor r32, r32` (2-3 B) when RFLAGS are dead.
+        [MachOp::MovRI { dst, imm: 0 }, ..]
+            if *dst < FPR_BASE && flags_dead_after(ops, i + 1) =>
+        {
+            e.op_rr(false, &[0x31], *dst, *dst, false);
+            return 1;
+        }
         _ => {}
     }
     0
@@ -544,6 +603,7 @@ pub(in crate::encode) fn resolve(e: &mut X86Emitter, relocs: &mut Vec<Relocation
             PRIM => Setup::Prim(r.addend as u32),
             BIF_CMP => Setup::BifCmp(r.addend as u32),
             BIF_CMP_CTX => Setup::BifCmpWithCtx(r.addend as u32),
+            BIF_CMP_FROM_RET => Setup::BifCmpFromRet(r.addend as u32),
             APPLY_MFA_PACKED => Setup::ApplyMfaPacked(r.addend as u64),
             MAKE_FUN => Setup::MakeFun(r.addend as u32),
             APPLY_FUN => Setup::ApplyFun(r.addend as u32),
@@ -567,7 +627,7 @@ pub(in crate::encode) fn resolve(e: &mut X86Emitter, relocs: &mut Vec<Relocation
         }
         invalid |= matches!(
             setup,
-            Setup::BifCmp(v) | Setup::BifCmpWithCtx(v) | Setup::Send(v) | Setup::RecvWait(v)
+            Setup::BifCmp(v) | Setup::BifCmpWithCtx(v) | Setup::BifCmpFromRet(v) | Setup::Send(v) | Setup::RecvWait(v)
                 if v > 1
         );
         invalid |= matches!(setup, Setup::GcAllocDyn | Setup::Yield) && r.addend != 0;
@@ -857,5 +917,26 @@ mod tests {
         e.buf.clear();
         assert_eq!(emit_mem_pair(&mut e, &[MachOp::CmpRI { a: X86_REGS.s0, imm: 0 }], 0, &[]), 1);
         assert_eq!(&e.buf, &[0x4D, 0x85, 0xD2]);
+
+        // 8. MovRI(dst, 0) -> xor r32, r32 when flags are dead, NOT when Jcc/SetCC follows.
+        e.buf.clear();
+        assert_eq!(emit_mem_pair(&mut e, &[MachOp::MovRI { dst: 0, imm: 0 }, MachOp::Ret], 0, &[]), 1);
+        assert_eq!(&e.buf, &[0x31, 0xC0]);
+        e.buf.clear();
+        assert_eq!(
+            emit_mem_pair(&mut e, &[MachOp::MovRI { dst: X86_REGS.s0, imm: 0 }, MachOp::Ret], 0, &[]),
+            1
+        );
+        assert_eq!(&e.buf, &[0x45, 0x31, 0xD2]);
+        e.buf.clear();
+        assert_eq!(
+            emit_mem_pair(
+                &mut e,
+                &[MachOp::MovRI { dst: 0, imm: 0 }, MachOp::Jcc { cond: crate::mach::Cond::Eq, label: 0 }],
+                0,
+                &[]
+            ),
+            0
+        );
     }
 }
