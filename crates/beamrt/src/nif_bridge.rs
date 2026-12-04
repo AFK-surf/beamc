@@ -68,7 +68,14 @@ pub fn call_nif_xregs(p: &mut Process, nif: &Arc<NifExport>, arity: usize) -> u6
         },
     );
     let args = (0..arity)
-        .map(|index| to_nif(p.x(index), &mut call.arg_heap))
+        .map(|index| {
+            let arg = p.x(index);
+            if arg.is_immed() {
+                arg.0
+            } else {
+                to_nif(arg, call.arg_heap_mut())
+            }
+        })
         .collect();
     call.set_args(args);
 
@@ -207,6 +214,7 @@ mod env_reuse_tests {
 
     thread_local! {
         static CALL_ENV_ADDRESS: Cell<usize> = const { Cell::new(0) };
+        static DIRTY_ARG: Cell<ErlNifTerm> = const { Cell::new(0) };
     }
 
     fn process(id: u64) -> Process {
@@ -359,5 +367,63 @@ mod env_reuse_tests {
         call_nif_xregs(&mut other, &check, 0);
         assert_eq!(other.x(0), other.pid());
         assert_eq!(CALL_ENV_ADDRESS.get(), other_address);
+    }
+
+    unsafe extern "C" fn return_first_arg(
+        _env: *mut ErlNifEnv,
+        argc: i32,
+        argv: *const ErlNifTerm,
+    ) -> ErlNifTerm {
+        if argc == 1 {
+            // SAFETY: a NIF with one argument receives one live term in argv.
+            let arg = unsafe { *argv };
+            DIRTY_ARG.set(arg);
+            arg
+        } else {
+            nh::NIL as ErlNifTerm
+        }
+    }
+
+    #[test]
+    fn dirty_nif_owns_boxed_arguments_and_preserves_immediate_words() {
+        let mut p = process(1);
+        let mut nif = export(return_first_arg);
+        let decl = Arc::get_mut(&mut nif).unwrap();
+        decl.flags = ERL_NIF_DIRTY_JOB_CPU_BOUND;
+        decl.arity = 1;
+        let boxed = heap::make_tuple(&mut p, &[Eterm::small(7), Eterm::NIL]);
+
+        for arg in [
+            Eterm::small(-19),
+            crate::atom!("ok"),
+            Eterm::NIL,
+            p.pid(),
+            boxed,
+        ] {
+            p.set_x(0, arg);
+            assert_eq!(call_nif_xregs(&mut p, &nif, 1), BLOCK);
+            p.set_x(0, Eterm::small(0));
+            std::thread::scope(|scope| {
+                scope
+                    .spawn(|| {
+                        assert_eq!(resume_nif_xregs(&mut p), BLOCK);
+                        let dirty_arg = DIRTY_ARG.get() as u64;
+                        if arg.is_immed() {
+                            assert_eq!(dirty_arg, arg.0);
+                        } else {
+                            assert_ne!(dirty_arg, arg.0);
+                        }
+                    })
+                    .join()
+                    .unwrap();
+            });
+            resume_nif_xregs(&mut p);
+            let value = p.x(0);
+            if arg.is_immed() {
+                assert_eq!(value, arg);
+            } else {
+                assert_eq!(value.tuple_elems(), &[Eterm::small(7), Eterm::NIL]);
+            }
+        }
     }
 }
