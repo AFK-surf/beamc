@@ -7,6 +7,8 @@ use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 
 mod inet_iodata;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod inet_sendfile;
 pub(crate) mod prim_inet;
 pub(crate) mod prim_net;
 pub(crate) mod prim_socket;
@@ -54,6 +56,15 @@ impl SocketFd {
         socket.get_int(libc::SOL_SOCKET, libc::SO_TYPE)?;
         set_nonblocking(socket.as_raw_fd())?;
         Ok(socket)
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    pub(super) fn duplicate_for_sendfile(&self) -> io::Result<OwnedFd> {
+        let Descriptor::Owned(fd) = &self.fd else {
+            // A borrowed fd can be closed or reassigned by its owner.
+            return Err(io::Error::from_raw_os_error(libc::ENOTSUP));
+        };
+        fd.try_clone()
     }
 
     pub(crate) fn watch(&mut self, interest: Interest, cb: Callback) -> io::Result<()> {
