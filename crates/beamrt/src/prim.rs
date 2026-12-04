@@ -332,21 +332,31 @@ fn mc_set(mc: Eterm, pos: u64, remaining: u64) {
     }
 }
 
-/// Temporary `BsMatchState` view of a match context.
-fn mc_state(mc: Eterm) -> BsMatchState {
+/// Temporary `BsMatchState` view of a match context plus its underlying `off0`.
+#[inline(always)]
+fn mc_state_with_off0(mc: Eterm) -> (BsMatchState, u64) {
     let orig = mc.word_term(SUB_BIN_ORIG - 1);
     let (base, off0, _) = binary::parts(orig);
     let (pos, rem) = mc_pos(mc);
-    BsMatchState {
-        bin: orig.0,
-        base,
-        offset: off0 + pos,
-        end: off0 + pos + rem,
-    }
+    (
+        BsMatchState {
+            bin: orig.0,
+            base,
+            offset: off0 + pos,
+            end: off0 + pos + rem,
+        },
+        off0,
+    )
 }
 
-fn mc_commit(mc: Eterm, st: &BsMatchState) {
-    let (_, off0, _) = binary::parts(mc.word_term(SUB_BIN_ORIG - 1));
+/// Temporary `BsMatchState` view of a match context.
+#[inline(always)]
+fn mc_state(mc: Eterm) -> BsMatchState {
+    mc_state_with_off0(mc).0
+}
+
+#[inline(always)]
+fn mc_commit_with_off0(mc: Eterm, st: &BsMatchState, off0: u64) {
     mc_set(mc, st.offset - off0, st.end - st.offset);
 }
 
@@ -384,8 +394,31 @@ fn bs_get(p: &mut Process, kind: u32, unit: u32, flags: u32, args: &[Eterm]) -> 
     if !is_match_ctx(mc) {
         return None;
     }
-    let mut st = mc_state(mc);
+    let (mut st, off0) = mc_state_with_off0(mc);
     let rem = st.remaining();
+    if kind == BSK_INTEGER && flags == 0 {
+        let n = seg_bits(*args.get(1)?, unit)?;
+        if n <= rem && (st.offset & 7) == 0 && matches!(n, 8 | 16 | 32 | 64) {
+            let ptr = unsafe { st.base.add((st.offset >> 3) as usize) };
+            let val: u64 = unsafe {
+                match n {
+                    8 => *ptr as u64,
+                    16 => u16::from_be(core::ptr::read_unaligned(ptr as *const u16)) as u64,
+                    32 => u32::from_be(core::ptr::read_unaligned(ptr as *const u32)) as u64,
+                    64 => u64::from_be(core::ptr::read_unaligned(ptr as *const u64)),
+                    _ => unreachable!(),
+                }
+            };
+            if n < 64 || val < (1u64 << 59) {
+                st.offset += n;
+                mc_commit_with_off0(mc, &st, off0);
+                return Some(Eterm::small(val as i64));
+            }
+        }
+        let r = binary::bs_match(p, &mut st, binary::BSM_GET_INTEGER, n, 0)?;
+        mc_commit_with_off0(mc, &st, off0);
+        return Some(r);
+    }
     let fl = rt_flags(flags);
     let r = match kind {
         BSK_INTEGER => {
@@ -413,7 +446,7 @@ fn bs_get(p: &mut Process, kind: u32, unit: u32, flags: u32, args: &[Eterm]) -> 
         BSK_UTF32 => binary::bs_match(p, &mut st, binary::BSM_GET_UTF32, 0, fl),
         _ => None,
     }?;
-    mc_commit(mc, &st);
+    mc_commit_with_off0(mc, &st, off0);
     Some(r)
 }
 
@@ -517,6 +550,11 @@ impl Iterator for BsInputs<'_> {
 fn bs_create(p: &mut Process, mut rd: Rd, nargs: usize) -> Result<Eterm, Exc> {
     let _unit = rd.u32();
     let remaining = rd.u32() as usize;
+    if remaining > 0 {
+        if let Some(t) = bs_create_small_aligned(p, rd, nargs, remaining) {
+            return Ok(t);
+        }
+    }
     // Read the descriptors and registers while the process heap is unchanged.
     let inputs = BsInputs {
         proc: p,
@@ -527,6 +565,135 @@ fn bs_create(p: &mut Process, mut rd: Rd, nargs: usize) -> Result<Eterm, Exc> {
     };
     let output = binary::bs_prepare(inputs).map_err(|_| Exc::badarg())?;
     Ok(output.finish(p))
+}
+
+/// Stack-buffered fast path for non-append byte-aligned binary construction (up to 128 bytes)
+/// avoiding `BitWriter`'s heap `Vec` allocation for common AMQP/HTTP/protocol headers.
+/// Bails out (`None`) on any append, unaligned, non-small, exotic flag, or error case so
+/// `binary::bs_prepare` handles the full semantics and exact `badarg` diagnostics.
+fn bs_create_small_aligned(
+    p: &mut Process,
+    mut rd: Rd,
+    nargs: usize,
+    remaining: usize,
+) -> Option<Eterm> {
+    let mut buf = [0u8; 128];
+    let mut len = 0usize;
+    let mut next_arg = 0usize;
+    let registers = &p.ctx.x_regs;
+    for _ in 0..remaining {
+        let kind = rd.u32();
+        let unit = rd.u32().max(1) as u64;
+        let flags = rd.u32();
+        if kind == BSK_STRING {
+            let bytes = rd.bytes();
+            let bits = (bytes.len() as u64).checked_mul(8)?;
+            if bits % unit != 0 || len + bytes.len() > buf.len() {
+                return None;
+            }
+            buf[len..len + bytes.len()].copy_from_slice(bytes);
+            len += bytes.len();
+            continue;
+        }
+        if flags != 0 {
+            return None;
+        }
+        rd.skip_bytes();
+        if next_arg + 2 > nargs {
+            return None;
+        }
+        let (val, size) = if next_arg + 1 < registers.len() {
+            (Eterm(registers[next_arg]), Eterm(registers[next_arg + 1]))
+        } else {
+            (p.x(next_arg), p.x(next_arg + 1))
+        };
+        next_arg += 2;
+        match kind {
+            BSK_INTEGER => {
+                let s = size.as_small()?;
+                if s < 0 {
+                    return None;
+                }
+                let bits = (s as u64).checked_mul(unit)?;
+                let v = val.as_small()? as u64;
+                match bits {
+                    0 => {}
+                    8 => {
+                        if len + 1 > buf.len() {
+                            return None;
+                        }
+                        buf[len] = v as u8;
+                        len += 1;
+                    }
+                    16 => {
+                        if len + 2 > buf.len() {
+                            return None;
+                        }
+                        buf[len..len + 2].copy_from_slice(&(v as u16).to_be_bytes());
+                        len += 2;
+                    }
+                    32 => {
+                        if len + 4 > buf.len() {
+                            return None;
+                        }
+                        buf[len..len + 4].copy_from_slice(&(v as u32).to_be_bytes());
+                        len += 4;
+                    }
+                    64 => {
+                        if len + 8 > buf.len() {
+                            return None;
+                        }
+                        buf[len..len + 8].copy_from_slice(&v.to_be_bytes());
+                        len += 8;
+                    }
+                    _ => return None,
+                }
+            }
+            BSK_BINARY => {
+                if !val.is_bitstring() {
+                    return None;
+                }
+                let (ptr, bit_off, bit_len) = binary::parts(val);
+                if (bit_off & 7) != 0 {
+                    return None;
+                }
+                let want_bits = if size == Eterm::from_atom(abi::ATOM_UNDEFINED)
+                    || size == crate::atom!("all")
+                {
+                    if (bit_len & 7) != 0 || bit_len % unit != 0 {
+                        return None;
+                    }
+                    bit_len
+                } else {
+                    let s = size.as_small()?;
+                    if s < 0 {
+                        return None;
+                    }
+                    let wb = (s as u64).checked_mul(unit)?;
+                    if (wb & 7) != 0 || wb > bit_len {
+                        return None;
+                    }
+                    wb
+                };
+                let nbytes = (want_bits >> 3) as usize;
+                if len + nbytes > buf.len() {
+                    return None;
+                }
+                if nbytes > 0 {
+                    unsafe {
+                        core::ptr::copy_nonoverlapping(
+                            ptr.add((bit_off >> 3) as usize),
+                            buf.as_mut_ptr().add(len),
+                            nbytes,
+                        );
+                    }
+                    len += nbytes;
+                }
+            }
+            _ => return None,
+        }
+    }
+    Some(heap::make_binary(p, &buf[..len]))
 }
 
 // ------------------------------------------------------------------------------------------

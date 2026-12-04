@@ -93,3 +93,7 @@ pub const FLATMAP_GET_MISS: u64 = 4;
 pub const FLATMAP_HDR_SUBTAG: i32 = crate::abi::HDR_MAP as i32;
 /// Canonical boxed header subtag for local fun closures, re-exported for process-stack `MakeFun`.
 pub const FUN_HDR_SUBTAG: i32 = crate::abi::HDR_FUN as i32;
+/// Maximum stack frame size (bytes) for which a provably leaf / tail-only function
+/// (no non-tail BEAM calls) may omit its prologue `GrowStack` check, relying on the
+/// runtime's `STACK_GUARD` margin above `STACK_LOW_WATER`.
+pub const LEAF_MAX_FRAME_NO_GROW: u32 = 512;

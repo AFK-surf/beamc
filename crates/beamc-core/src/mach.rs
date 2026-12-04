@@ -5111,6 +5111,14 @@ fn sel_float_trunc(
     } else {
         r0
     };
+    let share_exc_restore = lexc != target && regs.len() >= 2 && s.ri.stack_slack == 0;
+    let lrestore = if share_exc_restore {
+        let l = new_label(s);
+        emit(s, MachOp::Label(l));
+        l
+    } else {
+        0
+    };
     emit_restores(s, &regs);
     emit(
         s,
@@ -5130,8 +5138,19 @@ fn sel_float_trunc(
     emit(s, MachOp::Jmp { label: ldone });
     if lexc != target {
         emit(s, MachOp::Label(lexc));
-        emit_restores(s, &regs);
-        emit(s, MachOp::Jmp { label: target });
+        if share_exc_restore {
+            emit(
+                s,
+                MachOp::MovRI {
+                    dst: res_reg,
+                    imm: TERM_THE_NON_VALUE,
+                },
+            );
+            emit(s, MachOp::Jmp { label: lrestore });
+        } else {
+            emit_restores(s, &regs);
+            emit(s, MachOp::Jmp { label: target });
+        }
     }
     s.in_cold = false;
     Ok(())
@@ -5224,6 +5243,14 @@ fn sel_bif(
     } else {
         r0
     };
+    let share_exc_restore = lexc != target && regs.len() >= 2 && s.ri.stack_slack == 0;
+    let lrestore = if share_exc_restore {
+        let l = new_label(s);
+        emit(s, MachOp::Label(l));
+        l
+    } else {
+        0
+    };
     emit_restores(s, &regs);
     emit(
         s,
@@ -5243,8 +5270,19 @@ fn sel_bif(
     emit(s, MachOp::Jmp { label: ldone });
     if lexc != target {
         emit(s, MachOp::Label(lexc));
-        emit_restores(s, &regs);
-        emit(s, MachOp::Jmp { label: target });
+        if share_exc_restore {
+            emit(
+                s,
+                MachOp::MovRI {
+                    dst: res_reg,
+                    imm: TERM_THE_NON_VALUE,
+                },
+            );
+            emit(s, MachOp::Jmp { label: lrestore });
+        } else {
+            emit_restores(s, &regs);
+            emit(s, MachOp::Jmp { label: target });
+        }
     }
     s.in_cold = false;
     Ok(())
@@ -8242,6 +8280,48 @@ fn map_safepoints(
     Ok(out)
 }
 
+/// Returns `true` if `ops` contains any non-tail call to a BEAM function (direct or indirect).
+/// Reserved `NativeThunk` calls run on the OS stack or bounded leaf helpers and never re-enter
+/// BEAM code on the process stack.
+fn has_nontail_beam_call(ops: &[MachOp]) -> bool {
+    let mut i = 0;
+    while i < ops.len() {
+        match ops[i] {
+            MachOp::CallInd { .. } => return true,
+            MachOp::CallFunc { func, .. } => {
+                if crate::abi_names::native_thunk::native_thunk_symbol(func).is_none() {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    false
+}
+
+/// On x86-64, `encode/native/cold_copies.rs` uses `MachOp::GrowStack` to enter cold mode
+/// for outlining frame save/restore runs and multi-stub runtime call setups. Omitting
+/// `GrowStack` is a net win when `cold[3..]` is small and has no frame save/restore ops.
+fn x64_small_cold_ok(cold: &[MachOp]) -> bool {
+    if cold.len() > 14 {
+        return false;
+    }
+    let mut i = 3;
+    while i < cold.len() {
+        match cold[i] {
+            MachOp::Store { .. } | MachOp::Load { .. } => return false,
+            MachOp::CallRt {
+                sym: RtSym::BifAdd | RtSym::BifSub | RtSym::BifMul | RtSym::BifDiv | RtSym::BifRem,
+                ..
+            } => return false,
+            _ => {}
+        }
+        i += 1;
+    }
+    true
+}
+
 /// Select and validate function `fi` (one step of `select_and_validate`; reads `prog` only,
 /// so the driver can run it per function on all cores).
 pub fn select_function(
@@ -8345,6 +8425,7 @@ pub fn select_function(
     s.propagate = new_label(&mut s);
     emit_entry_fast_return(&mut s);
     // Prologue: stack-limit check before touching the frame.
+    let grow_hot_start = s.ops.len();
     let lgrow = new_label(&mut s);
     let lgrow_back = new_label(&mut s);
     emit(
@@ -8450,8 +8531,33 @@ pub fn select_function(
     if !sp_ok || sp_base[f.blocks.len()] as usize != safepoints.len() {
         return Err(err("internal: safepoint numbering mismatch"));
     }
-    let mut all = s.ops;
-    all.append(&mut s.cold);
+    let omit_grow = frame <= crate::abi_names::native_thunk::LEAF_MAX_FRAME_NO_GROW
+        && !has_nontail_beam_call(&s.ops)
+        && !has_nontail_beam_call(&s.cold)
+        && (target != Target::LinuxX86_64 || x64_small_cold_ok(&s.cold));
+    let mut all = if omit_grow {
+        let mut v = Vec::with_capacity(s.ops.len() + s.cold.len() - 8);
+        let mut k = 0;
+        while k < grow_hot_start {
+            v.push(s.ops[k].clone());
+            k += 1;
+        }
+        let mut k = grow_hot_start + 5;
+        while k < s.ops.len() {
+            v.push(s.ops[k].clone());
+            k += 1;
+        }
+        let mut k = 3;
+        while k < s.cold.len() {
+            v.push(s.cold[k].clone());
+            k += 1;
+        }
+        v
+    } else {
+        let mut v = s.ops;
+        v.append(&mut s.cold);
+        v
+    };
     if s.propagate_used {
         all.push(MachOp::Label(s.propagate));
         all.push(MachOp::MovRI {
