@@ -344,19 +344,45 @@ pub(in crate::encode) fn emit(
     width
 }
 
-fn scratch_dead_straight(ops: &[MachOp], start: usize, reg: u8) -> bool {
-    let limit = ops.len().min(start + 12);
+fn is_x64_scratch_dead_depth(
+    ops: &[MachOp],
+    start: usize,
+    reg: u8,
+    label_pos: &[usize],
+    depth: u8,
+) -> bool {
+    let limit = ops.len().min(start + 48);
     let mut k = start;
     while k < limit {
         match &ops[k] {
-            MachOp::FrameExit { .. } | MachOp::Label(_) => {}
+            MachOp::FrameEnter { .. } | MachOp::FrameExit { .. } | MachOp::Label(_) => {}
             MachOp::Ret
             | MachOp::Trap
             | MachOp::TailJmpFunc { .. }
             | MachOp::CallFunc { .. }
-            | MachOp::CallRt { .. } => return true,
+            | MachOp::CallRt { .. }
+            | MachOp::GrowStack { .. } => return true,
             MachOp::CallInd { reg: target, .. } | MachOp::TailJmpInd { reg: target, .. } => {
                 return *target != reg;
+            }
+            MachOp::Jmp { label } => {
+                if depth == 0 {
+                    return false;
+                }
+                let lu = *label as usize;
+                return lu < label_pos.len()
+                    && label_pos[lu] != usize::MAX
+                    && is_x64_scratch_dead_depth(ops, label_pos[lu] + 1, reg, label_pos, depth - 1);
+            }
+            MachOp::Jcc { label, .. } => {
+                if depth == 0 {
+                    return false;
+                }
+                let lu = *label as usize;
+                return lu < label_pos.len()
+                    && label_pos[lu] != usize::MAX
+                    && is_x64_scratch_dead_depth(ops, k + 1, reg, label_pos, depth - 1)
+                    && is_x64_scratch_dead_depth(ops, label_pos[lu] + 1, reg, label_pos, depth - 1);
             }
             MachOp::MovRI { dst, .. }
             | MachOp::PrimDesc { dst, .. }
@@ -417,88 +443,10 @@ fn is_x64_scratch_dead_after(ops: &[MachOp], start: usize, reg: u8, label_pos: &
     if reg != X86_REGS.s0 && reg != X86_REGS.s1 {
         return false;
     }
-    let limit = ops.len().min(start + 12);
-    let mut k = start;
-    while k < limit {
-        match &ops[k] {
-            MachOp::FrameExit { .. } | MachOp::Label(_) => {}
-            MachOp::Ret
-            | MachOp::Trap
-            | MachOp::TailJmpFunc { .. }
-            | MachOp::CallFunc { .. }
-            | MachOp::CallRt { .. } => return true,
-            MachOp::CallInd { reg: target, .. } | MachOp::TailJmpInd { reg: target, .. } => {
-                return *target != reg;
-            }
-            MachOp::Jmp { label } => {
-                let lu = *label as usize;
-                return lu < label_pos.len()
-                    && label_pos[lu] != usize::MAX
-                    && scratch_dead_straight(ops, label_pos[lu] + 1, reg);
-            }
-            MachOp::Jcc { label, .. } => {
-                let lu = *label as usize;
-                return lu < label_pos.len()
-                    && label_pos[lu] != usize::MAX
-                    && scratch_dead_straight(ops, k + 1, reg)
-                    && scratch_dead_straight(ops, label_pos[lu] + 1, reg);
-            }
-            MachOp::MovRI { dst, .. }
-            | MachOp::PrimDesc { dst, .. }
-            | MachOp::SetCC { dst, .. } => {
-                if *dst == reg {
-                    return true;
-                }
-            }
-            MachOp::MovRR { dst, src } => {
-                if *src == reg {
-                    return false;
-                }
-                if *dst == reg {
-                    return true;
-                }
-            }
-            MachOp::Load { dst, base, .. } | MachOp::Lea { dst, base, .. } => {
-                if *base == reg {
-                    return false;
-                }
-                if *dst == reg {
-                    return true;
-                }
-            }
-            MachOp::Store { src, base, .. } => {
-                if *src == reg || *base == reg {
-                    return false;
-                }
-            }
-            MachOp::CmpRI { a, .. } => {
-                if *a == reg {
-                    return false;
-                }
-            }
-            MachOp::CmpRR { a, b } => {
-                if *a == reg || *b == reg {
-                    return false;
-                }
-            }
-            MachOp::AluRI { dst, .. } | MachOp::Shift { dst, .. } => {
-                if *dst == reg {
-                    return false;
-                }
-            }
-            MachOp::AluRR { dst, src, .. } => {
-                if *dst == reg || *src == reg {
-                    return false;
-                }
-            }
-            _ => return false,
-        }
-        k += 1;
-    }
-    false
+    is_x64_scratch_dead_depth(ops, start, reg, label_pos, 2)
 }
 
-/// Fuse scratch-register memory-immediate store and memory-operand compares on x86-64.
+/// Fuse scratch-register memory-operand ops and compact zero comparisons on x86-64.
 pub(super) fn emit_mem_pair(
     e: &mut X86Emitter,
     ops: &[MachOp],
@@ -554,6 +502,31 @@ pub(super) fn emit_mem_pair(
                 e.op_mem(true, &[0x3B], *a, *base, *off);
             }
             return 2;
+        }
+        // `mov [base+off], s; alu adst, s` -> `aluq [base+off], adst`
+        [MachOp::Load { dst, base, off }, MachOp::AluRR { op, dst: adst, src: asrc }, ..]
+            if dst == asrc
+                && adst != dst
+                && *dst < FPR_BASE
+                && *base < FPR_BASE
+                && *adst < FPR_BASE
+                && is_x64_scratch_dead_after(ops, i + 2, *dst, label_pos) =>
+        {
+            let opcode: &[u8] = match op {
+                AluOp::Add => &[0x03],
+                AluOp::Sub => &[0x2B],
+                AluOp::And => &[0x23],
+                AluOp::Or => &[0x0B],
+                AluOp::Xor => &[0x33],
+                AluOp::Mul => &[0x0F, 0xAF],
+            };
+            e.op_mem(true, opcode, *adst, *base, *off);
+            return 2;
+        }
+        // `cmpq $0, r` (4 B) -> `testq r, r` (3 B); identical CF=0, OF=0, SF, ZF, PF.
+        [MachOp::CmpRI { a, imm: 0 }, ..] if *a < FPR_BASE => {
+            e.op_rr(true, &[0x85], *a, *a, false);
+            return 1;
         }
         _ => {}
     }
@@ -852,5 +825,37 @@ mod tests {
         ];
         assert_eq!(emit_mem_pair(&mut e, &load_cmpr_a, 0, &[]), 2);
         assert_eq!(&e.buf, &[0x4D, 0x39, 0x57, 0x18]);
+
+        // 5. Stack-check pattern: Jcc to GrowStack + fallthrough FrameEnter fuses Load+CmpRR
+        e.buf.clear();
+        let stack_check = [
+            MachOp::Load { dst: X86_REGS.s1, base: X86_REGS.ctx, off: 24 },
+            MachOp::CmpRR { a: X86_REGS.s0, b: X86_REGS.s1 },
+            MachOp::Jcc { cond: crate::mach::Cond::Ult, label: 0 },
+            MachOp::FrameEnter { frame: 32 },
+            MachOp::Ret,
+            MachOp::Label(0),
+            MachOp::GrowStack { frame: 32 },
+        ];
+        assert_eq!(emit_mem_pair(&mut e, &stack_check, 0, &[5]), 2);
+        assert_eq!(&e.buf, &[0x4D, 0x3B, 0x57, 0x18]);
+
+        // 6. Load + AluRR -> aluq [base+off], adst (andq 8(%rsp), %rax -> 48 23 44 24 08)
+        e.buf.clear();
+        let load_and = [
+            MachOp::Load { dst: X86_REGS.s0, base: X86_REGS.sp, off: 8 },
+            MachOp::AluRR { op: AluOp::And, dst: X86_REGS.rets[0], src: X86_REGS.s0 },
+            MachOp::Ret,
+        ];
+        assert_eq!(emit_mem_pair(&mut e, &load_and, 0, &[]), 2);
+        assert_eq!(&e.buf, &[0x48, 0x23, 0x44, 0x24, 0x08]);
+
+        // 7. CmpRI(a, 0) -> testq a, a (3 B): rax -> 48 85 C0, r10 -> 4D 85 D2
+        e.buf.clear();
+        assert_eq!(emit_mem_pair(&mut e, &[MachOp::CmpRI { a: 0, imm: 0 }], 0, &[]), 1);
+        assert_eq!(&e.buf, &[0x48, 0x85, 0xC0]);
+        e.buf.clear();
+        assert_eq!(emit_mem_pair(&mut e, &[MachOp::CmpRI { a: X86_REGS.s0, imm: 0 }], 0, &[]), 1);
+        assert_eq!(&e.buf, &[0x4D, 0x85, 0xD2]);
     }
 }
