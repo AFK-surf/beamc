@@ -13,6 +13,8 @@ beamc-core = { path = "../beamc-core" }
 regex = { version = "1", default-features = false, features = ["std", "perf", "unicode"] }
 fancy-regex = { version = "0.14", default-features = false, features = ["std", "perf", "unicode"] }
 libc = "0.2"
+# Substring search for `binary:split/match/matches/replace` (already in the tree via `regex`).
+memchr = "2"
 sha2 = { version = "0.10.9", default-features = false }
 unicode-normalization = "0.1"
 zlib-rs = { version = "=0.6.9", features = ["__internal-api"] }

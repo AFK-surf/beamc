@@ -547,12 +547,10 @@ fn b_setelement(p: &mut Process, a: &[Eterm]) -> BifResult {
     if !a[1].is_tuple() {
         return Err(Exc::badarg());
     }
-    let mut e = a[1].tuple_elems().to_vec();
-    if i == 0 || i > e.len() {
+    if i == 0 || i > a[1].tuple_elems().len() {
         return Err(Exc::badarg());
     }
-    e[i - 1] = a[2];
-    Ok(heap::make_tuple(p, &e))
+    Ok(heap::copy_tuple_with(p, a[1], Some((i - 1, a[2])), None))
 }
 fn b_tuple_size(_: &mut Process, a: &[Eterm]) -> BifResult {
     if !a[0].is_tuple() {
@@ -610,9 +608,7 @@ fn b_append_element(p: &mut Process, a: &[Eterm]) -> BifResult {
     if !a[0].is_tuple() {
         return Err(Exc::badarg());
     }
-    let mut e = a[0].tuple_elems().to_vec();
-    e.push(a[1]);
-    Ok(heap::make_tuple(p, &e))
+    Ok(heap::copy_tuple_with(p, a[0], None, Some(a[1])))
 }
 
 // ---- lists (preemptible) ----

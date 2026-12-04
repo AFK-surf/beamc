@@ -2364,6 +2364,100 @@ fn bifs_etf_errors_bitstrings() {
 }
 
 #[test]
+fn binary_split_streams_parts_with_otp_trim_semantics() {
+    let r = run(|p| {
+        let comma = bin(p, b",");
+        let g = p.list(&[a("global")]);
+        let gt = p.list(&[a("global"), a("trim")]);
+        let gta = p.list(&[a("global"), a("trim_all")]);
+        let s = bin(p, b",,a,,");
+        // Interior empty parts survive `trim`; only the trailing ones go (OTP 29 output).
+        assert_eq!(
+            ok(p, "binary", "split", &[s, comma, gt]),
+            "[<<>>,<<>>,<<\"a\">>]"
+        );
+        assert_eq!(ok(p, "binary", "split", &[s, comma, gta]), "[<<\"a\">>]");
+        let e = bin(p, b"");
+        assert_eq!(ok(p, "binary", "split", &[e, comma, g]), "[<<>>]");
+        assert_eq!(ok(p, "binary", "split", &[e, comma, gt]), "[]");
+        // Matches stay inside the scope, parts cover the whole subject.
+        let abcd = bin(p, b"a,b,c,d");
+        let sc = p.tuple(&[Eterm::small(2), Eterm::small(3)]);
+        let sco = p.tuple(&[a("scope"), sc]);
+        let gs = p.list(&[a("global"), sco]);
+        assert_eq!(
+            ok(p, "binary", "split", &[abcd, comma, gs]),
+            "[<<\"a,b\">>,<<\"c,d\">>]"
+        );
+        // Non-overlapping, left to right.
+        let aaa = bin(p, b"aaa");
+        let aa = bin(p, b"aa");
+        assert_eq!(ok(p, "binary", "split", &[aaa, aa, g]), "[<<>>,<<\"a\">>]");
+        assert_eq!(ok(p, "binary", "matches", &[aaa, aa]), "[{0,2}]");
+
+        // A large split: 100k parts built straight on the heap, intact after a collection.
+        let mut text = Vec::new();
+        for i in 0..100_000 {
+            if i > 0 {
+                text.push(b' ');
+            }
+            text.extend_from_slice(format!("w{i}").as_bytes());
+        }
+        let big = bin(p, &text);
+        let space = bin(p, b" ");
+        let parts = p.call_bif("binary", "split", &[big, space, g]).unwrap();
+        let root = p.push_root(parts);
+        p.gc(true);
+        let mut t = p.root(root);
+        for i in 0..100_000 {
+            assert_eq!(format!("{}", t.head()), format!("<<\"w{i}\">>"));
+            t = t.tail();
+        }
+        assert!(t.is_nil());
+    });
+    assert_eq!(r, "normal");
+}
+
+#[test]
+fn setelement_and_append_element_copy_without_temporaries() {
+    let r = run(|p| {
+        let t = p.tuple(&[Eterm::small(1), Eterm::small(2), Eterm::small(3)]);
+        assert_eq!(
+            ok(p, "erlang", "setelement", &[Eterm::small(2), t, a("x")]),
+            "{1,x,3}"
+        );
+        assert_eq!(
+            ok(p, "erlang", "setelement", &[Eterm::small(3), t, a("x")]),
+            "{1,2,x}"
+        );
+        assert_eq!(format!("{t}"), "{1,2,3}", "the original tuple is untouched");
+        for i in [0, 4] {
+            assert_eq!(
+                bif(p, "erlang", "setelement", &[Eterm::small(i), t, a("x")]),
+                Err("error:badarg".into())
+            );
+        }
+        assert_eq!(
+            bif(
+                p,
+                "erlang",
+                "setelement",
+                &[Eterm::small(1), a("t"), a("x")]
+            ),
+            Err("error:badarg".into())
+        );
+        assert_eq!(ok(p, "erlang", "append_element", &[t, a("y")]), "{1,2,3,y}");
+        let empty = p.tuple(&[]);
+        assert_eq!(ok(p, "erlang", "append_element", &[empty, a("y")]), "{y}");
+        assert_eq!(
+            bif(p, "erlang", "append_element", &[a("t"), a("y")]),
+            Err("error:badarg".into())
+        );
+    });
+    assert_eq!(r, "normal");
+}
+
+#[test]
 fn bifs_binary_module() {
     let r = run(|p| {
         let s = bin(p, b"a,b,,c,");
