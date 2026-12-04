@@ -42,7 +42,7 @@ pub const STACK_INITIAL: usize = 2048;
 pub const STACK_RESERVE_DEFAULT: usize = 1 << 20;
 /// Rust-native bodies switching out closer than this to the reservation bottom abort
 /// (compiled code is bounded by `ctx.stack_limit` checks instead).
-const STACK_LOW_WATER: usize = 16 * 1024;
+pub(crate) const STACK_LOW_WATER: usize = 16 * 1024;
 const MAILBOX_OFFSET: usize = core::mem::offset_of!(crate::process::Process, mbox);
 
 /// Mask matching exactly word-only immediates (`TAG_ATOM`, `TERM_NIL`, `TAG_SMALL`)

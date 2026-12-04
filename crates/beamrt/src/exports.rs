@@ -590,8 +590,17 @@ crate::gc_thunk!(
     beamrt_gc_alloc, beamrt_gc_alloc_legacy => gc_alloc_impl; (ctx: *mut ProcessCtx, need: u64)
 );
 
-/// Hard per-process stack ceiling kept below the reservation top.
-const STACK_GUARD: usize = 16 * 1024;
+/// Hard per-process stack ceiling kept above `stack_lo` and at least 4 KiB above
+/// `STACK_LOW_WATER`, so provably leaf / tail-only functions with
+/// `frame <= LEAF_MAX_FRAME_NO_GROW` can omit prologue `GrowStack` checks without ever
+/// reaching `STACK_LOW_WATER` or the guard page.
+const STACK_GUARD: usize = crate::asm_ctx::STACK_LOW_WATER + 4096;
+const _: () = assert!(
+    STACK_GUARD
+        >= crate::asm_ctx::STACK_LOW_WATER
+            + (beamc_core::abi_names::native_thunk::LEAF_MAX_FRAME_NO_GROW as usize)
+            + 1024
+);
 
 extern "C" fn grow_stack_impl(ctx: *mut ProcessCtx, need: u64) -> u64 {
     let p = unsafe { from_ctx(ctx) };
