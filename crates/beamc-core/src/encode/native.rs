@@ -60,7 +60,7 @@ macro_rules! emit_compact_ops {
              ops: &[$crate::mach::MachOp], i: usize| {
                 let consumed = before(e, st, ops, i);
                 if consumed == 0 {
-                    $crate::encode::native::a64_pairs::emit_pair(e, &ops[i..], i >= cold_start)
+                    $crate::encode::native::a64_pairs::emit_pair(e, st, &ops[i..], i >= cold_start)
                 } else {
                     consumed
                 }

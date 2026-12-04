@@ -7792,19 +7792,130 @@ fn rejoin_lookup(table: &[usize], l: u32) -> usize {
     }
 }
 
-/// Straight-line-speculation barrier (x86-64): a trap after every `ret` and unconditional jump.
+/// Straight-line-speculation barrier (x86-64): a trap after every hot `ret` / unconditional jump
+/// and after cold `ret` / indirect tail-jumps. Cold direct `jmp` / `tail_jmp_func` stubs are
+/// rarely executed and do not need a 2-byte `ud2` tail barrier.
 /// AMD cores speculatively execute the bytes after an unconditional transfer before it
 /// resolves; with the next block being a cold path (another `ret`, a stack switch and a runtime
 /// `call`), that wrong-path code pops / pushes the return stack buffer and costs return
 /// mispredictions on call-heavy code (measured: `fib(38)` 175 -> 152 ms in isolation).
+fn sls_cold_start(ops: &[MachOp]) -> usize {
+    if let Some(g) = ops.iter().position(|op| matches!(op, MachOp::GrowStack { .. })) {
+        return g;
+    }
+    let mut first_cold = ops.len();
+    for (idx, op) in ops.iter().enumerate() {
+        if matches!(
+            op,
+            MachOp::CallRt {
+                sym: RtSym::Yield
+                    | RtSym::GcAlloc
+                    | RtSym::BifAdd
+                    | RtSym::BifSub
+                    | RtSym::BifMul
+                    | RtSym::BifCmp,
+                ..
+            }
+        ) {
+            first_cold = idx;
+            break;
+        }
+    }
+    let mut propagate_label: Option<u32> = None;
+    if ops.len() >= 4 {
+        let p_idx = ops.len() - 4;
+        if let [
+            MachOp::Label(p),
+            MachOp::MovRI { dst, imm },
+            MachOp::FrameExit { .. },
+            MachOp::Ret,
+        ] = &ops[p_idx..]
+        {
+            if *dst == X86_REGS.rets[0] && *imm == TERM_THE_NON_VALUE {
+                propagate_label = Some(*p);
+                first_cold = first_cold.min(p_idx);
+            }
+        }
+    }
+    if first_cold >= ops.len() {
+        return ops.len();
+    }
+    let is_uncond = |op: &MachOp| {
+        matches!(
+            op,
+            MachOp::Ret
+                | MachOp::Jmp { .. }
+                | MachOp::TailJmpFunc { .. }
+                | MachOp::TailJmpInd { .. }
+                | MachOp::Trap
+        )
+    };
+    let block_start = |mut idx: usize| -> Option<usize> {
+        loop {
+            if matches!(ops[idx], MachOp::Label(_)) {
+                return Some(idx);
+            }
+            if idx == 0 {
+                return None;
+            }
+            idx -= 1;
+            if is_uncond(&ops[idx]) || matches!(ops[idx], MachOp::FrameEnter { .. }) {
+                return None;
+            }
+        }
+    };
+    let Some(mut start) = block_start(first_cold) else {
+        return ops.len();
+    };
+    if start == 0 || !is_uncond(&ops[start - 1]) {
+        return ops.len();
+    }
+    if let Some(p) = propagate_label {
+        while start > 1 && is_uncond(&ops[start - 1]) {
+            let Some(prev_start) = block_start(start - 1) else {
+                break;
+            };
+            if prev_start == 0 || !is_uncond(&ops[prev_start - 1]) {
+                break;
+            }
+            let slice = &ops[prev_start..start];
+            let is_cold_stub = matches!(slice.first(), Some(MachOp::Label(l)) if *l > p)
+                && !slice.iter().any(|op| {
+                    matches!(
+                        op,
+                        MachOp::FrameEnter { .. }
+                            | MachOp::Ret
+                            | MachOp::TailJmpFunc { .. }
+                            | MachOp::TailJmpInd { .. }
+                    )
+                })
+                && slice.iter().any(|op| matches!(op, MachOp::CallRt { .. }));
+            if is_cold_stub {
+                start = prev_start;
+            } else {
+                break;
+            }
+        }
+    }
+    start
+}
+
 fn sls_barriers(ops: &[MachOp]) -> Vec<MachOp> {
+    let cold_start = sls_cold_start(ops);
     let mut out = Vec::with_capacity(ops.len() + ops.len() / 4);
     let mut i = 0;
     while i < ops.len() {
         out.push(ops[i].clone());
-        let transfer = match &ops[i] {
-            MachOp::Ret | MachOp::Jmp { .. } | MachOp::TailJmpFunc { .. } | MachOp::TailJmpInd { .. } => true,
-            _ => false,
+        let transfer = if i >= cold_start {
+            matches!(&ops[i], MachOp::Ret | MachOp::TailJmpInd { .. })
+        } else {
+            matches!(
+                &ops[i],
+                MachOp::Ret
+                    | MachOp::Jmp { .. }
+                    | MachOp::TailJmpFunc { .. }
+                    | MachOp::TailJmpInd { .. }
+            )
         };
         let mut next = i + 1;
         while transfer && matches!(ops.get(next), Some(MachOp::Label(_))) {
