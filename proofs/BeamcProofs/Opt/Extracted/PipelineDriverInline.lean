@@ -5,34 +5,36 @@ namespace BeamcProofs.Opt.Extracted.Pipeline
 
 open Aeneas Aeneas.Std Result BeamcCore.Opt
 open BeamcProofs.Spec FullMachine FullSsa
-open ProgramSimulation (PairedReachable Relocation StateAgreement)
+open ProgramSimulation (PairedReachable Relocation StateAgreement MatchStep observable_trace_refines_paired)
 
 variable {World : Type} {runtime : Runtime World} {ctx : DriverProjection World}
 
 /-- Evidence for the actual tail-call edit, including its entry relocation,
 backedge arguments and any reduction charge inserted by production TCO. -/
 structure TcoSites (ctx : DriverProjection World) (runtime : Runtime World)
-    (p q : ssa.SsaProgram) (i : Usize) where
-  external : Exports
-  source : CoreToFullSsa.program p external = some (ctx.program p)
-  target : CoreToFullSsa.program q external = some (ctx.program q)
+    {p q : ssa.SsaProgram} {i : Usize} (output : TcoOutput p q i) where
   layout : Relocation
   entry : StateAgreement layout (ctx.initial p) (ctx.initial q)
-  sites : ∀ (output : TcoOutput p q i) s t,
+  sites : ∀ s t,
     PairedReachable (step runtime (ctx.program p)) (step runtime (ctx.program q))
       (ctx.initial p) (ctx.initial q) s t →
     StateAgreement layout s t → NativeTco.NativeSite runtime (ctx.program p) (ctx.program q) output layout s t
 
 theorem tco_function_refines {p q : ssa.SsaProgram} {facts next : opt.facts.Facts} {i : Usize} {n : U32}
     (ran : opt.tco.tco p i facts = ok (n, q, next))
-    (sites : q ≠ p → Nonempty (TcoSites ctx runtime p q i)) :
+    (sites : ∀ output : TcoOutput p q i, Nonempty (TcoSites ctx runtime output)) :
     Between runtime ctx.program ctx.initial p q := by
-  by_cases same : q = p
-  · subst q
-    exact refines_refl runtime _ _
-  · obtain ⟨site⟩ := sites same
-    exact NativeTco.tco_semantic_refinement runtime ran site.source site.target site.layout
-      (ctx.initial p) (ctx.initial q) site.entry (fun eq => by rw [eq]) site.sites
+  rcases tco_output ran with ⟨_, rfl, _⟩ | changed
+  · exact refines_refl runtime _ _
+  · obtain ⟨output⟩ := changed
+    obtain ⟨site⟩ := sites output
+    have matched (s t) (reached : PairedReachable
+        (step runtime (ctx.program p)) (step runtime (ctx.program q)) (ctx.initial p) (ctx.initial q) s t)
+        (related : StateAgreement site.layout s t) :
+        MatchStep (step runtime (ctx.program p)) (StateAgreement site.layout) s
+          (step runtime (ctx.program q) t) := (site.sites s t reached related).match related
+    exact ⟨observable_trace_refines_paired runtime _ _ _ _ _ site.entry matched,
+      fun _ _ _ done => NativeTco.matched_final_run matched ⟨[], [], .refl _, .refl _, rfl⟩ site.entry done⟩
 
 theorem hoist_function_refines {p : ssa.SsaProgram} {f g : ssa.SsaFunction}
     {i : Usize} {facts next : opt.facts.Facts} {n : U32}
