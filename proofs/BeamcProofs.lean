@@ -81,6 +81,7 @@ import BeamcProofs.Opt.Extracted.ForwardRewrite
 import BeamcProofs.Opt.Extracted.RematConsts
 import BeamcProofs.Opt.Extracted.SinkSimulation
 import BeamcProofs.Opt.Extracted.UnrollSimulation
+import BeamcProofs.Opt.Extracted.UnrollBitstring
 import BeamcProofs.Opt.Extracted.InlineRefinement
 import BeamcProofs.Opt.Extracted.SpecretRewrite
 import BeamcProofs.Opt.Extracted.SpecretRefinement

@@ -72,6 +72,7 @@ inductive Prim where
   | buildStacktrace
   | bsStartMatch
   | bsEnsure (width : Nat) (unit : Option Nat)
+  | bsEnsureAtLeast (width unit : Nat) (boxed : Bool)
   | bsGetInteger (unit : Nat) (endian : Endian) (signed : Bool)
   | bsGetBinary (unit : Nat)
   | bsGetPosition
@@ -337,6 +338,12 @@ private def integerFloatBits (value : Int) : Option UInt64 :=
         | none => ctx.remaining == width
         | some u => width ≤ ctx.remaining && (ctx.remaining - width) % max 1 u == 0
       if ok then .values [] process else .failed badarg process
+  | .bsEnsureAtLeast width unit boxed, [ref] =>
+    match getCtx process ref with
+    | none => .failed badarg process
+    | some (_, ctx) =>
+      let enough := decide (width ≤ ctx.remaining) && ((ctx.remaining - width) % max 1 unit == 0)
+      .values [if boxed then .atom (if enough then atomTrue else atomFalse) else .bool enough] process
   | .bsGetInteger unit endian signed, [ref, size] =>
     consume process ref (fun _ => segmentWidth size unit) fun bits => [.int (bits.integer endian signed)]
   | .bsGetBinary unit, [ref, size] =>
@@ -462,6 +469,23 @@ def Prim.eval (runtime : Runtime World) (caller : Nat) (process : Process World)
     | .returned val => .values [val] updated [ev]
     | .raised exc => .failed exc updated [ev]
   | _ => evalIndependent runtime process op args
+
+/-- On a live context the production-style test returns a Boolean value and
+leaves the match cursor and the process unchanged. -/
+theorem Prim.eval_bsEnsureAtLeast (runtime : Runtime World) (caller : Nat)
+    {process : Process World} {address width unit : Nat} {ctx : MatchCtx} (boxed : Bool)
+    (live : process.heap[address]? = some ctx) :
+    let enough := decide (width ≤ ctx.remaining) && ((ctx.remaining - width) % max 1 unit == 0)
+    Prim.eval runtime caller process (.bsEnsureAtLeast width unit boxed) [.matchCtx address] =
+      .values [if boxed then .atom (if enough then atomTrue else atomFalse) else .bool enough] process := by
+  simp only [Prim.eval, evalIndependent, getCtx, live, Option.map_some]
+
+theorem Prim.eval_bsEnsureAtLeast_missing (runtime : Runtime World) (caller : Nat)
+    {process : Process World} {address width unit : Nat} (boxed : Bool)
+    (missing : process.heap[address]? = none) :
+    Prim.eval runtime caller process (.bsEnsureAtLeast width unit boxed) [.matchCtx address] =
+      .failed ⟨.error, .atom atomBadarg, .nil⟩ process := by
+  simp only [Prim.eval, evalIndependent, getCtx, missing, Option.map_none, badarg]
 
 theorem Prim.eval_callBitstringSize (runtime : Runtime World) (caller : Nat)
     (process : Process World) (modAtom funAtom : Nat) (args : List FullVal) :
