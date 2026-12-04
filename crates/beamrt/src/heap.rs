@@ -276,12 +276,22 @@ struct SharedBlockPool {
 }
 
 impl SharedBlockPool {
+    /// The smallest cached block of `words..=2 * words` words, most recently freed among
+    /// equals. A heap block only needs at least the requested capacity, and handing out a
+    /// warm cached block one ladder step larger beats faulting in a fresh mapping while
+    /// that block sits idle in the cache.
     fn take(&mut self, words: usize) -> Option<BlockAllocation> {
-        let index = self
-            .blocks
-            .iter()
-            .rposition(|(_, block)| block.words == words)?;
-        self.words -= words;
+        let limit = words.saturating_mul(2);
+        let mut best: Option<(usize, usize)> = None;
+        for (index, (_, block)) in self.blocks.iter().enumerate() {
+            if (words..=limit).contains(&block.words)
+                && best.is_none_or(|(_, size)| block.words <= size)
+            {
+                best = Some((index, block.words));
+            }
+        }
+        let (index, size) = best?;
+        self.words -= size;
         self.blocks.remove(index).map(|(_, block)| block)
     }
 
