@@ -60,15 +60,17 @@ struct Pool {
 
 struct PoolState {
     epoch: u64,
+    /// The current job, until its caller has finished its own run of it.
     job: Option<JobPtr>,
-    /// Workers `0..want` run the current job.
+    /// Workers `0..want` may run the current job.
     want: usize,
+    /// Workers that picked up the current job and have not finished it.
     running: usize,
     panicked: bool,
 }
 
 /// A borrowed job with its lifetime erased: `broadcast` does not return before every worker
-/// that received it has finished running it.
+/// that picked it up has finished running it.
 #[derive(Clone, Copy)]
 struct JobPtr(*const (dyn Fn() + Sync));
 // SAFETY: the pointee is `Sync` and outlives every use (see `broadcast`).
@@ -114,11 +116,11 @@ fn worker_loop(pool: &'static Pool, id: usize) {
                 st = pool.start.wait(st).unwrap();
             }
             seen = st.epoch;
-            if id < st.want {
-                st.job
-            } else {
-                None
+            let job = if id < st.want { st.job } else { None };
+            if job.is_some() {
+                st.running += 1;
             }
+            job
         };
         if let Some(j) = job {
             // SAFETY: `broadcast` keeps the job alive until `running` drops to zero.
@@ -135,9 +137,13 @@ fn worker_loop(pool: &'static Pool, id: usize) {
     }
 }
 
-/// Run `job` on `threads` threads at once (the caller's included) and wait for all of
-/// them: the pooled equivalent of spawning `threads` scoped threads that each run `job`.
-/// A panic in any of them is re-raised here.
+/// Run `job` on the caller and on up to `threads - 1` pooled workers, and wait for every
+/// run to finish. A panic in any of them is re-raised here.
+///
+/// `job` must drain shared work (take items until none are left): a worker that has not
+/// picked it up by the time the caller's own run returns (the work is gone) never starts
+/// it, so the caller waits only for the workers already running. On a busy host a woken
+/// worker can take milliseconds to be scheduled; small sections no longer wait for it.
 pub fn broadcast(threads: usize, job: &(dyn Fn() + Sync)) {
     if threads <= 1 {
         job();
@@ -164,7 +170,7 @@ pub fn broadcast(threads: usize, job: &(dyn Fn() + Sync)) {
         let ptr: *const (dyn Fn() + Sync + '_) = job;
         st.job = Some(JobPtr(unsafe { std::mem::transmute::<*const (dyn Fn() + Sync + '_), *const (dyn Fn() + Sync + 'static)>(ptr) }));
         st.want = want;
-        st.running = want;
+        st.running = 0;
         st.panicked = false;
         st.epoch += 1;
         pool.start.notify_all();
@@ -172,10 +178,12 @@ pub fn broadcast(threads: usize, job: &(dyn Fn() + Sync)) {
     let mine = catch_unwind(AssertUnwindSafe(job));
     let panicked = {
         let mut st = pool.state.lock().unwrap();
+        // The caller's run returned, so the work is drained: workers yet to pick the job up
+        // skip it.
+        st.job = None;
         while st.running > 0 {
             st = pool.done.wait(st).unwrap();
         }
-        st.job = None;
         st.panicked
     };
     drop(guard);
@@ -266,6 +274,24 @@ mod pool_tests {
         let theirs = h.join().unwrap();
         assert!(mine.iter().enumerate().all(|(i, x)| *x == i * 3));
         assert!(theirs.iter().enumerate().all(|(i, x)| *x == i * 2));
+    }
+
+    #[test]
+    fn broadcast_runs_the_caller_and_at_most_the_requested_workers() {
+        for _ in 0..200 {
+            let runs = AtomicUsize::new(0);
+            let cursor = AtomicUsize::new(0);
+            let done = AtomicUsize::new(0);
+            broadcast(4, &|| {
+                runs.fetch_add(1, Ordering::Relaxed);
+                while cursor.fetch_add(1, Ordering::Relaxed) < 3 {
+                    done.fetch_add(1, Ordering::Relaxed);
+                }
+            });
+            assert_eq!(done.into_inner(), 3, "every item exactly once");
+            let runs = runs.into_inner();
+            assert!((1..=4).contains(&runs), "{runs} runs");
+        }
     }
 
     #[test]
