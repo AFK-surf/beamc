@@ -9,6 +9,7 @@ use beamc_driver::link::{
 };
 use beamc_driver::obj_elf::prune_executable_symbols;
 use beamc_driver::target::{host_target, BuildTarget};
+use beamc_driver::treeshake::{tree_shake_beams, TreeShakeConfig};
 use beamc_driver::{
     append_entry_glue, compile_beams_cas_timed_with_options, compile_beams_timed_with_options,
     decode_beam, entry_xentry_symbol, write_object, Timings,
@@ -17,11 +18,20 @@ use beamc_driver::{
 const VERSION: &str = env!("BEAMC_VERSION");
 
 const USAGE: &str = "usage: beamc [--target linux-x86_64|linux-aarch64|macos-aarch64|openbsd-x86_64|openbsd-aarch64] [-o out] \
-[--emit obj|exe] [--entry mod:fun[/1]] [--no-opt] [--cache-dir DIR] [--runtime libbeamrt.a]... \
+[--emit obj|exe] [--entry mod:fun[/1]] [--tree-shake|--no-tree-shake] [--keep-module mod[,...]]... \
+[--keep-boot file.boot]... [--no-opt] [--cache-dir DIR] [--runtime libbeamrt.a]... \
 [--link-extra file]... [--timings] [-V|--version] <module.beam>...
 
   --emit exe --entry mod:fun[/1]  standalone executable: runs mod:fun() (or mod:fun(Argv),
                                Argv = command-line arguments as strings) in the first process
+  --tree-shake                 prune input .beam modules unreachable from roots (--entry /
+                               default main / --keep-module / --keep-boot + runtime hooks)
+  --no-tree-shake              disable module tree-shaking (default)
+  --keep-module PAT[,PAT...]   keep matching modules as tree-shake roots (exact name or
+                               trailing `*` prefix wildcard, e.g. `rabbit_*`; implies
+                               --tree-shake unless --no-tree-shake is given)
+  --keep-boot FILE             keep all modules referenced in an OTP `.boot` ETF script as
+                               tree-shake roots (implies --tree-shake unless --no-tree-shake)
   --runtime PATH               use a specific runtime archive
   --runtime-dir DIR            search DIR/<target>/libbeamrt.a
   --sysroot DIR                target system libraries or macOS SDK
@@ -70,6 +80,9 @@ fn main() {
     let mut extra = Vec::new();
     let mut inputs = Vec::new();
     let mut entry: Option<(String, String, u16)> = None;
+    let mut tree_shake: Option<bool> = None;
+    let mut keep_modules: Vec<String> = Vec::new();
+    let mut keep_boots: Vec<PathBuf> = Vec::new();
     let mut use_oracle = true;
     let mut timings = Timings::from_env();
     let mut i = 0;
@@ -136,6 +149,27 @@ fn main() {
                 use_oracle = false;
                 i += 1;
             }
+            "--tree-shake" => {
+                tree_shake = Some(true);
+                i += 1;
+            }
+            "--no-tree-shake" => {
+                tree_shake = Some(false);
+                i += 1;
+            }
+            "--keep-module" => {
+                for pat in next().split(',') {
+                    let pat = pat.trim();
+                    if !pat.is_empty() {
+                        keep_modules.push(pat.to_string());
+                    }
+                }
+                i += 2;
+            }
+            "--keep-boot" => {
+                keep_boots.push(PathBuf::from(next()));
+                i += 2;
+            }
             "--cache-dir" => {
                 cache_dir = Some(PathBuf::from(next()));
                 i += 2;
@@ -178,7 +212,7 @@ fn main() {
                 .unwrap_or_else(|e| fail(format!("failed to read {}: {e}", p.display())))
         })
         .collect();
-    let slices: Vec<&[u8]> = owned.iter().map(|v| v.as_slice()).collect();
+    let mut slices: Vec<&[u8]> = owned.iter().map(|v| v.as_slice()).collect();
     timings.mark("read_inputs");
     // `--emit exe` without `--entry` (and without a C harness via `--link-extra`): the first
     // module's exported `main/1` (argv) or `main/0`.
@@ -205,6 +239,41 @@ fn main() {
     } else {
         None
     };
+    let do_tree_shake = tree_shake.unwrap_or(!keep_modules.is_empty() || !keep_boots.is_empty());
+    if do_tree_shake {
+        let mut roots = Vec::new();
+        if let Some((m, _, _)) = &entry {
+            roots.push(m.clone());
+        } else if let Some((m, _)) = &default_entry {
+            roots.push(m.clone());
+        }
+        let boot_etf: Vec<Vec<u8>> = keep_boots
+            .iter()
+            .map(|p| {
+                std::fs::read(p)
+                    .unwrap_or_else(|e| fail(format!("failed to read --keep-boot {}: {e}", p.display())))
+            })
+            .collect();
+        if roots.is_empty() && keep_modules.is_empty() && boot_etf.is_empty() {
+            fail("--tree-shake requires --entry, a default main module (--emit exe), --keep-module, or --keep-boot");
+        }
+        let report = tree_shake_beams(
+            &slices,
+            &TreeShakeConfig {
+                roots,
+                keep_patterns: keep_modules,
+                boot_etf,
+                include_runtime_hooks: true,
+            },
+        )
+        .unwrap_or_else(|e| fail(format!("tree-shake error [{}]: {}", e.stage, e.message)));
+        slices = report.kept_indices.iter().map(|&idx| slices[idx]).collect();
+        timings.mark("tree_shake");
+        eprintln!(
+            "beamc: tree-shook {} -> {} modules (pruned {})",
+            report.total_modules, report.kept_modules, report.pruned_modules
+        );
+    }
     // Compile the closed-world program. With `--cache-dir` we route through
     // `compile_beams_cas`: whole-program key short-circuits the entire pipeline on an
     // unchanged program, and on a miss the IRC regalloc step consults the per-function

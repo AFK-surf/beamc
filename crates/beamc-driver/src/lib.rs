@@ -16,6 +16,7 @@ mod obj_startup;
 pub mod obj_macho;
 mod otp_boot;
 pub mod pipeline;
+pub mod treeshake;
 pub mod v3_cache;
 
 pub use pipeline::Timings;
