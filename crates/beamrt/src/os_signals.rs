@@ -111,6 +111,36 @@ fn start_relay() -> io::Result<()> {
     Ok(())
 }
 
+/// Signals routed to `erl_signal_server` by default when booting OTP, matching ERTS.
+const OTP_DEFAULT_HANDLED: &[i32] = &[libc::SIGTERM, libc::SIGQUIT, libc::SIGUSR1];
+
+fn install_disposition(signal: i32, disposition: libc::sighandler_t) -> io::Result<()> {
+    // OTP accepts sigstop, whose disposition POSIX fixes.
+    if signal == libc::SIGSTOP {
+        return Ok(());
+    }
+    let mut action: libc::sigaction = unsafe { core::mem::zeroed() };
+    action.sa_sigaction = disposition;
+    action.sa_flags = libc::SA_RESTART;
+    unsafe {
+        libc::sigemptyset(&mut action.sa_mask);
+        if libc::sigaction(signal, &action, core::ptr::null_mut()) != 0 {
+            return Err(io::Error::last_os_error());
+        }
+    }
+    Ok(())
+}
+
+/// Installs ERTS's default `erl_signal_server` signal handlers for OTP-booted executables.
+pub(crate) fn install_otp_defaults() -> io::Result<()> {
+    start_relay()?;
+    let handler = handle as *const () as libc::sighandler_t;
+    for &signal in OTP_DEFAULT_HANDLED {
+        install_disposition(signal, handler)?;
+    }
+    Ok(())
+}
+
 pub fn set_signal(_: &mut Process, args: &[Eterm]) -> BifResult {
     let name = crate::atom::name(args[0].atom_id())
         .filter(|_| args[0].is_atom())
@@ -129,17 +159,6 @@ pub fn set_signal(_: &mut Process, args: &[Eterm]) -> BifResult {
     } else {
         return Err(Exc::badarg());
     };
-    // OTP accepts sigstop, whose disposition POSIX fixes.
-    if signal != libc::SIGSTOP {
-        let mut action: libc::sigaction = unsafe { core::mem::zeroed() };
-        action.sa_sigaction = disposition;
-        action.sa_flags = libc::SA_RESTART;
-        unsafe {
-            libc::sigemptyset(&mut action.sa_mask);
-            if libc::sigaction(signal, &action, core::ptr::null_mut()) != 0 {
-                return Err(Exc::badarg());
-            }
-        }
-    }
+    install_disposition(signal, disposition).map_err(|_| Exc::badarg())?;
     Ok(Eterm::OK)
 }

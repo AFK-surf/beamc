@@ -892,3 +892,154 @@ fn otp29_release_runs_on_load_after_application_controller() {
         )
     );
 }
+
+#[cfg(unix)]
+#[test]
+#[ignore = "requires an installed OTP 29.1.2 (BEAMC_OTP29)"]
+fn otp29_start_clean_sigterm_graceful_shutdown() {
+    use std::io::{BufRead, BufReader};
+    use std::os::unix::process::ExitStatusExt;
+
+    let otp = PathBuf::from(std::env::var_os("BEAMC_OTP29").expect("set BEAMC_OTP29"));
+    let scratch = Scratch::new("otp-start-clean-sigterm");
+    let exe = scratch.0.join("app-shaken");
+    let bindir = std::fs::read_dir(&otp)
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.path().join("bin"))
+        .find(|dir| dir.join("beam.smp").is_file())
+        .expect("OTP ERTS bin directory");
+    let boot_base = otp.join("releases/29/start_clean");
+    let boot_file = boot_base.with_extension("boot");
+    assert!(boot_file.is_file(), "missing {}", boot_file.display());
+
+    let mut compiler = Command::new(env!("CARGO_BIN_EXE_beamc"));
+    compiler
+        .args([
+            "--emit",
+            "exe",
+            "--entry",
+            "init:boot/1",
+            "--tree-shake",
+            "--keep-boot",
+        ])
+        .arg(&boot_file)
+        .args(["--no-opt", "--runtime"])
+        .arg(runtime_archive())
+        .arg("-o")
+        .arg(&exe);
+    for app in ["erts", "kernel", "stdlib"] {
+        let mut modules: Vec<_> = std::fs::read_dir(app_ebin(&otp, app))
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "beam"))
+            .collect();
+        modules.sort_unstable();
+        compiler.args(modules);
+    }
+    run(&mut compiler);
+
+    let send_sig = |pid: u32, sig: &str| {
+        let st = Command::new("kill")
+            .args([sig, &pid.to_string()])
+            .status()
+            .expect("invoke kill");
+        assert!(st.success(), "kill {sig} {pid} failed: {st:?}");
+    };
+    let wait_within = |child: &mut std::process::Child, limit: Duration| {
+        let deadline = Instant::now() + limit;
+        loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                return status;
+            }
+            assert!(Instant::now() < deadline, "child did not exit within {limit:?}");
+            thread::sleep(Duration::from_millis(10));
+        }
+    };
+    let spawn_otp = |eval: &str| {
+        Command::new(&exe)
+            .env("BEAMRT_RELEASE_ROOT", &otp)
+            .env("BEAMRT_SCHEDULERS", "2")
+            .args(["--", "-root"])
+            .arg(&otp)
+            .arg("-bindir")
+            .arg(&bindir)
+            .arg("-boot")
+            .arg(&boot_base)
+            .args(["-noshell", "-eval", eval])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+    let wait_line = |reader: &mut BufReader<_>, needle: &str| {
+        let mut line = String::new();
+        loop {
+            line.clear();
+            let n = reader.read_line(&mut line).unwrap();
+            assert!(n > 0, "EOF before {needle}");
+            if line.contains(needle) {
+                return;
+            }
+        }
+    };
+
+    // 1. Default OTP boot with active TCP listener: SIGTERM triggers graceful init:stop/0 -> exit 0.
+    let mut child = spawn_otp(
+        "{ok, L} = gen_tcp:listen(0, [binary, {active, false}]), \
+         spawn(fun() -> gen_tcp:accept(L) end), \
+         io:format(\"READY~n\"), \
+         receive after infinity -> ok end.",
+    );
+    let mut out = BufReader::new(child.stdout.take().unwrap());
+    wait_line(&mut out, "READY");
+    let t0 = Instant::now();
+    send_sig(child.id(), "-TERM");
+    let status = wait_within(&mut child, Duration::from_secs(2));
+    let elapsed = t0.elapsed();
+    assert_eq!(status.code(), Some(0), "OTP SIGTERM should exit 0, got {status:?}");
+    assert!(elapsed < Duration::from_secs(2), "SIGTERM shutdown took {elapsed:?}");
+
+    // 2. Default OTP boot: SIGQUIT triggers erl_signal_handler -> erlang:halt/0 -> exit 0.
+    let mut child = spawn_otp("io:format(\"READY~n\"), receive after infinity -> ok end.");
+    let mut out = BufReader::new(child.stdout.take().unwrap());
+    wait_line(&mut out, "READY");
+    send_sig(child.id(), "-QUIT");
+    let status = wait_within(&mut child, Duration::from_secs(2));
+    assert_eq!(status.code(), Some(0), "OTP SIGQUIT should exit 0, got {status:?}");
+
+    // 3. os:set_signal(sigterm, ignore) suppresses SIGTERM, then os:set_signal(sigterm, handle)
+    //    restores graceful init:stop/0 shutdown.
+    let mut child = spawn_otp(
+        "ok = os:set_signal(sigterm, ignore), \
+         io:format(\"READY_IGNORE~n\"), \
+         timer:sleep(150), \
+         ok = os:set_signal(sigterm, handle), \
+         io:format(\"READY_HANDLE~n\"), \
+         receive after infinity -> ok end.",
+    );
+    let mut out = BufReader::new(child.stdout.take().unwrap());
+    wait_line(&mut out, "READY_IGNORE");
+    send_sig(child.id(), "-TERM");
+    wait_line(&mut out, "READY_HANDLE");
+    send_sig(child.id(), "-TERM");
+    let status = wait_within(&mut child, Duration::from_secs(2));
+    assert_eq!(status.code(), Some(0), "re-enabled handle SIGTERM should exit 0: {status:?}");
+
+    // 4. os:set_signal(sigterm, default) restores POSIX default termination.
+    let mut child = spawn_otp(
+        "ok = os:set_signal(sigterm, default), \
+         io:format(\"READY_DEFAULT~n\"), \
+         receive after infinity -> ok end.",
+    );
+    let mut out = BufReader::new(child.stdout.take().unwrap());
+    wait_line(&mut out, "READY_DEFAULT");
+    send_sig(child.id(), "-TERM");
+    let status = wait_within(&mut child, Duration::from_secs(2));
+    assert_eq!(
+        status.signal(),
+        Some(15),
+        "os:set_signal(sigterm, default) should terminate with SIGTERM: {status:?}"
+    );
+}

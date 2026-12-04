@@ -1799,3 +1799,78 @@ fn e2e_inline_bif_fast_paths_and_boundaries() {
         a64_lines[6]
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn standalone_os_signal_default_and_lifecycle() {
+    use std::io::{BufRead, BufReader};
+    use std::os::unix::process::ExitStatusExt;
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
+
+    let target = host_target();
+    let raw = std::fs::read(e2e_fixture("os_signal_e2e.beam")).unwrap();
+    let mut prog = compile_beams(&[raw.as_slice()], target, false).unwrap();
+    let x = entry_xentry_symbol(&prog, "os_signal_e2e", "main", 1).unwrap();
+    append_entry_glue(&mut prog, &x, 1).unwrap();
+    let dir = TempDir::new("e2e-os-signal");
+    let obj = dir.join("os_signal_e2e.o");
+    let exe = dir.join("os_signal_e2e");
+    std::fs::write(&obj, write_object(&prog).unwrap()).unwrap();
+    link_executable(target, obj, libbeamrt().to_path_buf(), exe.clone(), Vec::new()).unwrap();
+
+    let send_sig = |pid: u32, sig: &str| {
+        let st = Command::new("kill")
+            .args([sig, &pid.to_string()])
+            .status()
+            .expect("invoke kill");
+        assert!(st.success(), "kill {sig} {pid} failed: {st:?}");
+    };
+    let read_line = |reader: &mut BufReader<_>| -> String {
+        let mut line = String::new();
+        reader.read_line(&mut line).expect("read child stdout");
+        line.trim().to_string()
+    };
+    let wait_within = |child: &mut std::process::Child, limit: Duration| {
+        let deadline = Instant::now() + limit;
+        loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                return status;
+            }
+            assert!(Instant::now() < deadline, "child did not exit within {limit:?}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+
+    // 1. Non-OTP standalone executable keeps POSIX default SIGTERM (terminates with signal 15).
+    let mut child = Command::new(&exe)
+        .arg("default")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut out = BufReader::new(child.stdout.take().unwrap());
+    assert_eq!(read_line(&mut out), "ready_default");
+    send_sig(child.id(), "-TERM");
+    let status = wait_within(&mut child, Duration::from_secs(2));
+    assert_eq!(status.signal(), Some(15), "standalone default SIGTERM: {status:?}");
+
+    // 2. Explicit os:set_signal(sigterm, ignore -> handle -> default) lifecycle.
+    let mut child = Command::new(&exe)
+        .arg("lifecycle")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut out = BufReader::new(child.stdout.take().unwrap());
+    assert_eq!(read_line(&mut out), "ready_ignore");
+    send_sig(child.id(), "-TERM");
+    send_sig(child.id(), "-USR1");
+    assert_eq!(read_line(&mut out), "ready_handle");
+    send_sig(child.id(), "-TERM");
+    assert_eq!(read_line(&mut out), "got_sigterm");
+    assert_eq!(read_line(&mut out), "ready_restore_default");
+    send_sig(child.id(), "-TERM");
+    let status = wait_within(&mut child, Duration::from_secs(2));
+    assert_eq!(status.signal(), Some(15), "restored default SIGTERM: {status:?}");
+}
