@@ -35,6 +35,71 @@ structure witness.FuncFactsWitness where
   vals : alloc.vec.Vec witness.ValFact
   rets : alloc.vec.Vec witness.ValFact
 
+/-- [beamc_core::opt::facts::Worklist]
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1537:0-1541:1 -/
+structure opt.facts.Worklist where
+  queue : alloc.vec.Vec Std.U32
+  head : Std.Usize
+  in_queue : opt.util.BitSet
+
+/-- [beamc_core::opt::facts::Callers]
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1561:0-1564:1 -/
+structure opt.facts.Callers where
+  start : alloc.vec.Vec Std.U32
+  list : alloc.vec.Vec Std.U32
+
+/-- [beamc_core::opt::facts::FunctionCalls]
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1056:0-1060:1
+    Visibility: public -/
+structure opt.facts.FunctionCalls where
+  fi : Std.U32
+  calls : alloc.vec.Vec (Std.U32 × Std.U32)
+  made : alloc.vec.Vec Std.U32
+
+/-- [beamc_core::opt::facts::CallInfo]
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1103:0-1107:1
+    Visibility: public -/
+structure opt.facts.CallInfo where
+  calls : alloc.vec.Vec opt.facts.FunctionCalls
+  callers : opt.facts.Callers
+  roots : opt.util.BitSet
+
+/-- [beamc_core::opt::facts::FunctionMarks]
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1221:0-1225:1
+    Visibility: public -/
+structure opt.facts.FunctionMarks where
+  fi : Std.U32
+  version : Std.U32
+  list : alloc.vec.Vec Std.U32
+
+/-- [beamc_core::opt::facts::CheckRun]
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1204:0-1217:1
+    Visibility: public -/
+structure opt.facts.CheckRun where
+  facts : opt.facts.Facts
+  defs_all : alloc.vec.Vec (alloc.vec.Vec opt.cfg.DefSite)
+  info : opt.facts.CallInfo
+  wl : opt.facts.Worklist
+  live : opt.util.BitSet
+  marks : opt.facts.Marks
+  version : Std.U32
+  dirty : opt.util.BitSet
+
+/-- [beamc_core::opt::wf::DominanceIssue]
+    Source: 'crates/beamc-core/src/opt/wf.rs', lines 544:0-548:1 -/
+@[discriminant isize]
+inductive opt.wf.DominanceIssue where
+| None : opt.wf.DominanceIssue
+| Instruction : opt.wf.DominanceIssue
+| Terminator : opt.wf.DominanceIssue
+
+/-- [beamc_core::opt::wf::Ctx]
+    Source: 'crates/beamc-core/src/opt/wf.rs', lines 68:0-72:1 -/
+structure opt.wf.Ctx where
+  p : ssa.SsaProgram
+  f : ssa.SsaFunction
+  fid : Std.U32
+
 /-- [beamc_core::opt::OptStats]
     Source: 'crates/beamc-core/src/opt.rs', lines 66:0-88:1
     Visibility: public -/

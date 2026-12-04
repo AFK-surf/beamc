@@ -127,10 +127,10 @@ theorem PassRefinements.driver {World : Type} {runtime : Runtime World}
 /-- The whole-driver theorem with the existing pass-level semantic obligations. -/
 theorem optimize_program_refines_of_passes {World : Type} (runtime : Runtime World)
     {program : ssa.SsaProgram → Program} {initial : ssa.SsaProgram → State World}
-    (passes : PassRefinements runtime program initial) (checks : OptimizerChecks)
+    (passes : PassRefinements runtime program initial)
     {p q : ssa.SsaProgram} {plan : witness.ProgramWitness}
-    (ran : opt.optimize_program checks p plan = ok (core.result.Result.Ok q)) :
+    (ran : opt.optimize_program p plan = ok (core.result.Result.Ok q)) :
     Between runtime program initial p q :=
-  optimize_program_refines runtime program initial passes.driver checks ran
+  optimize_program_refines runtime program initial passes.driver ran
 
 end BeamcProofs.Opt.Extracted.Pipeline

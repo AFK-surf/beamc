@@ -6,23 +6,21 @@ open Aeneas.Std
 
 namespace BeamcCore.Opt
 
-/-- Results of the Rust verification leaves used by the extracted optimizer.
-Instantiate these fields with the production results to specialize the driver.
-The structural verifier and the whole-program facts worklist remain extraction
-boundaries until their Rust bodies can be translated. -/
-structure OptimizerChecks where
-  checkProgram : ssa.SsaProgram → Result (core.result.Result Unit CompileError)
-  checkFacts : ssa.SsaProgram → Slice witness.FuncFactsWitness → Result opt.facts.Facts
+def alloc.string.String.push_str (text : String) (suffix : Str) : Result String :=
+  _root_.alloc.string.String.push_str text suffix
 
-def opt.wf.check_program (checks : OptimizerChecks) :
-    ssa.SsaProgram → Result (core.result.Result Unit CompileError) :=
-  checks.checkProgram
+def alloc.string.String.push (text : String) (character : Char) : Result String :=
+  _root_.alloc.string.String.push text character
 
-def opt.facts.check (checks : OptimizerChecks) :
-    ssa.SsaProgram → Slice witness.FuncFactsWitness → Result opt.facts.Facts :=
-  checks.checkFacts
+def alloc.string.String.Insts.CoreConvertFromShared0Str.from (text : Str) : Result String :=
+  _root_.alloc.string.String.Insts.CoreConvertFromShared0Str.from text
 
 def alloc.string.String.Insts.CoreCloneClone.clone (text : String) : Result String :=
   _root_.alloc.string.String.Insts.CoreCloneClone.clone text
+
+/-- The extracted vector model stores its elements without allocator capacity. -/
+def alloc.vec.Vec.clear {T : Type _} (_allocator : Type _) (_values : alloc.vec.Vec T) :
+    Result (alloc.vec.Vec T) :=
+  Result.ok (alloc.vec.Vec.new T)
 
 end BeamcCore.Opt

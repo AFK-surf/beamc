@@ -263,7 +263,7 @@ extract_opt_stages() {
     rewrite::cleanup rewrite::forward_single_pred_params inline::inline_site tco::tco \
     bsm::hoist_starts sroa::sroa sroa::sroa_phis dualabi::dual_abi dualabi::redirect_all \
     unbox::unbox spec::spec_loops gvn::gvn licm::licm sink::sink_boxes specret::spec_return \
-    escape::apply escape::sanitize_flags inline::resolve wf::check_program facts::check; do
+    escape::apply escape::sanitize_flags inline::resolve facts::check_function; do
     args+=(--opaque "crate::opt::$leaf")
   done
   args+=(--opaque crate::ssa::verify::verify_code
@@ -285,7 +285,7 @@ import sys
 
 generated, model, destination = map(Path, sys.argv[1:])
 declaration = re.compile(
-    r"^(?:@\[[^\n]*\] +)?(?:def|structure|inductive|abbrev|instance) ([\w.]+)", re.M,
+    r"^(?:@\[[^\n]*\] +)?(?:def|impl_def|structure|inductive|abbrev|instance) ([\w.]+)", re.M,
 )
 known = {
     name
@@ -295,16 +295,6 @@ known = {
 external = (generated / "FunsExternal_Template.lean").read_text()
 if missing := set(re.findall(r"^axiom ([\w.]+)", external, re.M)) - known:
     raise SystemExit("Unresolved Opt stage externals: " + ", ".join(sorted(missing)))
-
-# These direct and transitive callers receive the verifier results as explicit
-# parameters. Keep the generated order, arguments and Result branches intact.
-check_calls = (
-    "opt.wf.check_program", "opt.facts.check", "opt.opt_begin_checked",
-    "opt.opt_begin", "opt.opt_checkpoint", "opt.opt_verify_final",
-    "opt.opt_finish", "opt.optimize_program_with_stats",
-)
-check_call = re.compile(r"(?<![\w.])(?<!def )(" +
-                        "|".join(map(re.escape, check_calls)) + r")(?![\w.])")
 
 emitted = set()
 for filename in ("Types.lean", "Funs.lean"):
@@ -323,16 +313,15 @@ for filename in ("Types.lean", "Funs.lean"):
             continue
         if names & known:
             raise SystemExit(f"Opt stage declaration group overlaps with existing model: {names}")
-        if any(name.startswith("opt.opt_end_round_skipping") for name in names):
+        if any(name.startswith(("opt.opt_end_round_skipping", "opt.facts.CallInfo.new"))
+               for name in names):
             # Aeneas emits this Rust local without escaping the Lean keyword.
             block = re.sub(r"\bgiven\b", "«given»", block)
         if any(name.startswith("opt.opt_begin") for name in names):
             # The generated witness argument shadows the Rust type namespace.
             block = re.sub(r"(?<![\w.])witness\.([A-Z]\w+)",
                            r"_root_.BeamcCore.Opt.witness.\1", block)
-        if filename == "Funs.lean":
-            block = check_call.sub(r"\1 checks", block)
-        output.append(block.rstrip())
+        output.append("\n".join(line.rstrip() for line in block.rstrip().splitlines()))
         emitted.update(names)
 
     if filename == "Types.lean":
@@ -340,16 +329,14 @@ for filename in ("Types.lean", "Funs.lean"):
             raise SystemExit("Unexpected Aeneas Opt stage type imports")
         header = header.replace("public import Aeneas\n", "public import BeamcCore.Opt.Funs\n")
         dest = "StagesTypes.lean"
-        parameters = ""
     else:
         imports = "public import BeamcCore.Opt.Types\npublic import BeamcCore.Opt.FunsExternal"
         if imports not in header:
             raise SystemExit("Unexpected Aeneas Opt stage function imports")
         header = header.replace(imports, "public import BeamcCore.Opt.StagesExternal")
         dest = "Stages.lean"
-        parameters = "variable (checks : OptimizerChecks)\n\n"
     (destination / dest).write_text(
-        header.rstrip() + "\n\nnamespace BeamcCore.Opt\n\n" + parameters
+        header.rstrip() + "\n\nnamespace BeamcCore.Opt\n\n"
         + "\n\n".join(output) + "\n\nend BeamcCore.Opt\n"
     )
 PY

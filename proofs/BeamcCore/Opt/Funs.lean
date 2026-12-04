@@ -11746,7 +11746,7 @@ def opt.bsm.hoist_starts
     }, fx1)
 
 /-- [beamc_core::opt::callgraph::is_nif_stub]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/callgraph.rs', lines 57:8-62:9
+    Source: 'crates/beamc-core/src/opt/callgraph.rs', lines 61:8-66:9
     Visibility: public -/
 @[rust_loop_body]
 def opt.callgraph.is_nif_stub_loop0_loop0.body
@@ -11855,7 +11855,7 @@ def opt.callgraph.is_nif_stub_loop0_loop0.body
   else ok (done found)
 
 /-- [beamc_core::opt::callgraph::is_nif_stub]: loop 1:
-    Source: 'crates/beamc-core/src/opt/callgraph.rs', lines 57:8-62:9
+    Source: 'crates/beamc-core/src/opt/callgraph.rs', lines 61:8-66:9
     Visibility: public -/
 @[rust_loop]
 def opt.callgraph.is_nif_stub_loop0_loop0
@@ -11869,7 +11869,7 @@ def opt.callgraph.is_nif_stub_loop0_loop0
     (found, i)
 
 /-- [beamc_core::opt::callgraph::is_nif_stub]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/callgraph.rs', lines 55:4-64:5
+    Source: 'crates/beamc-core/src/opt/callgraph.rs', lines 59:4-68:5
     Visibility: public -/
 @[rust_loop_body]
 def opt.callgraph.is_nif_stub_loop0.body
@@ -11886,7 +11886,7 @@ def opt.callgraph.is_nif_stub_loop0.body
   else ok (done found)
 
 /-- [beamc_core::opt::callgraph::is_nif_stub]: loop 0:
-    Source: 'crates/beamc-core/src/opt/callgraph.rs', lines 55:4-64:5
+    Source: 'crates/beamc-core/src/opt/callgraph.rs', lines 59:4-68:5
     Visibility: public -/
 @[rust_loop]
 def opt.callgraph.is_nif_stub_loop0
@@ -11896,7 +11896,7 @@ def opt.callgraph.is_nif_stub_loop0
     (found, b)
 
 /-- [beamc_core::opt::callgraph::is_nif_stub]:
-    Source: 'crates/beamc-core/src/opt/callgraph.rs', lines 52:0-66:1
+    Source: 'crates/beamc-core/src/opt/callgraph.rs', lines 56:0-70:1
     Visibility: public -/
 @[reducible]
 def opt.callgraph.is_nif_stub (f : ssa.SsaFunction) : Result Bool := do
@@ -26295,7 +26295,7 @@ def opt.facts.Facts.reset_exec_one
   ok { vals := v, rets := v1, exec := v3, accepted := bs }
 
 /-- [beamc_core::opt::facts::{beamc_core::opt::facts::Marks}::mark]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1495:12-1500:13 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1513:12-1518:13 -/
 @[rust_loop_body]
 def opt.facts.Marks.mark_loop.body
   (v : alloc.vec.Vec Std.U32) (f : Std.Usize) (seen : Bool) (k : Std.Usize) :
@@ -26315,7 +26315,7 @@ def opt.facts.Marks.mark_loop.body
   else ok (done seen)
 
 /-- [beamc_core::opt::facts::{beamc_core::opt::facts::Marks}::mark]: loop 0:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1495:12-1500:13 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1513:12-1518:13 -/
 @[rust_loop]
 def opt.facts.Marks.mark_loop
   (v : alloc.vec.Vec Std.U32) (f : Std.Usize) (seen : Bool) (k : Std.Usize) :
@@ -26326,7 +26326,7 @@ def opt.facts.Marks.mark_loop
     (seen, k)
 
 /-- [beamc_core::opt::facts::{beamc_core::opt::facts::Marks}::mark]:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1487:4-1505:5 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1505:4-1523:5 -/
 def opt.facts.Marks.mark
   (self : opt.facts.Marks) (f : Std.Usize) : Result opt.facts.Marks := do
   if self.dense
@@ -26348,7 +26348,7 @@ def opt.facts.Marks.mark
       ok { self with list := v }
 
 /-- [beamc_core::opt::facts::params_ok]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1745:4-1750:5 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1798:4-1803:5 -/
 @[rust_loop_body]
 def opt.facts.params_ok_loop.body
   (callee : Std.Usize) (args : Slice ssa.ValId) (vals : Slice witness.ValFact)
@@ -26377,7 +26377,7 @@ def opt.facts.params_ok_loop.body
   else ok (done ok1)
 
 /-- [beamc_core::opt::facts::params_ok]: loop 0:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1745:4-1750:5 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1798:4-1803:5 -/
 @[rust_loop]
 def opt.facts.params_ok_loop
   (callee : Std.Usize) (args : Slice ssa.ValId) (vals : Slice witness.ValFact)
@@ -26391,7 +26391,7 @@ def opt.facts.params_ok_loop
     (ok1, k)
 
 /-- [beamc_core::opt::facts::params_ok]:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1731:0-1752:1 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1784:0-1805:1 -/
 def opt.facts.params_ok
   (p : ssa.SsaProgram) (callee : Std.Usize) (args : Slice ssa.ValId)
   (vals : Slice witness.ValFact) (facts : opt.facts.Facts) :
@@ -26412,7 +26412,7 @@ def opt.facts.params_ok
     opt.facts.params_ok_loop callee args vals facts sb.params (i = i1) 0#usize
 
 /-- [beamc_core::opt::facts::edge_ok]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1767:4-1776:5 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1820:4-1829:5 -/
 @[rust_loop_body]
 def opt.facts.edge_ok_loop.body
   (args : Slice ssa.ValId) (r : Option opt.facts.EdgeRefine)
@@ -26448,7 +26448,7 @@ def opt.facts.edge_ok_loop.body
   else ok (done ok1)
 
 /-- [beamc_core::opt::facts::edge_ok]: loop 0:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1767:4-1776:5 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1820:4-1829:5 -/
 @[rust_loop]
 def opt.facts.edge_ok_loop
   (args : Slice ssa.ValId) (r : Option opt.facts.EdgeRefine)
@@ -26461,7 +26461,7 @@ def opt.facts.edge_ok_loop
     (ok1, k)
 
 /-- [beamc_core::opt::facts::edge_ok]:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1754:0-1778:1 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1807:0-1831:1 -/
 def opt.facts.edge_ok
   (f : ssa.SsaFunction) (target : Std.Usize) (args : Slice ssa.ValId)
   (r : Option opt.facts.EdgeRefine) (vals : Slice witness.ValFact) :
@@ -26479,7 +26479,7 @@ def opt.facts.edge_ok
     opt.facts.edge_ok_loop args r vals sb.params (i1 = i2) 0#usize
 
 /-- [beamc_core::opt::facts::accepted_callee]:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 2029:0-2031:1 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 2082:0-2084:1 -/
 def opt.facts.accepted_callee
   (p : ssa.SsaProgram) (facts : opt.facts.Facts) (c : Std.Usize) :
   Result Bool
@@ -26490,7 +26490,7 @@ def opt.facts.accepted_callee
   else ok false
 
 /-- [beamc_core::opt::facts::instr_calls_accepted]:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 2034:0-2039:1 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 2087:0-2092:1 -/
 def opt.facts.instr_calls_accepted
   (p : ssa.SsaProgram) (facts : opt.facts.Facts) (ins : ssa.SsaInstr) :
   Result Bool
@@ -26532,7 +26532,7 @@ def opt.facts.instr_calls_accepted
   | ssa.SsaInstr.Prim _ _ _ _ => ok false
 
 /-- [beamc_core::opt::facts::block_calls_accepted]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 2045:4-2050:5 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 2098:4-2103:5 -/
 @[rust_loop_body]
 def opt.facts.block_calls_accepted_loop.body
   (p : ssa.SsaProgram) (blk : ssa.SsaBlock) (facts : opt.facts.Facts)
@@ -26554,7 +26554,7 @@ def opt.facts.block_calls_accepted_loop.body
   else ok (done (blk.term, found))
 
 /-- [beamc_core::opt::facts::block_calls_accepted]: loop 0:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 2045:4-2050:5 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 2098:4-2103:5 -/
 @[rust_loop]
 def opt.facts.block_calls_accepted_loop
   (p : ssa.SsaProgram) (blk : ssa.SsaBlock) (facts : opt.facts.Facts)
@@ -26567,7 +26567,7 @@ def opt.facts.block_calls_accepted_loop
     (found, i)
 
 /-- [beamc_core::opt::facts::block_calls_accepted]:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 2042:0-2057:1 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 2095:0-2110:1 -/
 def opt.facts.block_calls_accepted
   (p : ssa.SsaProgram) (blk : ssa.SsaBlock) (facts : opt.facts.Facts) :
   Result Bool
@@ -26592,7 +26592,7 @@ def opt.facts.block_calls_accepted
   | ssa.SsaTerm.TailCallBif _ _ _ => ok found
 
 /-- [beamc_core::opt::facts::any_accepted_callee]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 2006:4-2011:5 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 2059:4-2064:5 -/
 @[rust_loop_body]
 def opt.facts.any_accepted_callee_loop.body
   (v : alloc.vec.Vec String) (v1 : alloc.vec.Vec ssa.SsaFunction)
@@ -26628,7 +26628,7 @@ def opt.facts.any_accepted_callee_loop.body
   else ok (done found)
 
 /-- [beamc_core::opt::facts::any_accepted_callee]: loop 0:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 2006:4-2011:5 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 2059:4-2064:5 -/
 @[rust_loop]
 def opt.facts.any_accepted_callee_loop
   (v : alloc.vec.Vec String) (v1 : alloc.vec.Vec ssa.SsaFunction)
@@ -26644,7 +26644,7 @@ def opt.facts.any_accepted_callee_loop
     (found, b)
 
 /-- [beamc_core::opt::facts::any_accepted_callee]:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 2002:0-2013:1 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 2055:0-2066:1 -/
 def opt.facts.any_accepted_callee
   (p : ssa.SsaProgram) (fi : Std.Usize) (facts : opt.facts.Facts) :
   Result Bool
@@ -26657,7 +26657,7 @@ def opt.facts.any_accepted_callee
     p.literals p.on_load p.records fi facts n false 0#usize
 
 /-- [beamc_core::opt::facts::all_any]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 2019:4-2024:5 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 2072:4-2077:5 -/
 @[rust_loop_body]
 def opt.facts.all_any_loop.body
   (rets : Slice witness.ValFact) (ok1 : Bool) (k : Std.Usize) :
@@ -26684,7 +26684,7 @@ def opt.facts.all_any_loop.body
   else ok (done ok1)
 
 /-- [beamc_core::opt::facts::all_any]: loop 0:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 2019:4-2024:5 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 2072:4-2077:5 -/
 @[rust_loop]
 def opt.facts.all_any_loop
   (rets : Slice witness.ValFact) (ok1 : Bool) (k : Std.Usize) :
@@ -26695,13 +26695,13 @@ def opt.facts.all_any_loop
     (ok1, k)
 
 /-- [beamc_core::opt::facts::all_any]:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 2016:0-2026:1 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 2069:0-2079:1 -/
 @[reducible]
 def opt.facts.all_any (rets : Slice witness.ValFact) : Result Bool := do
   opt.facts.all_any_loop rets true 0#usize
 
 /-- [beamc_core::opt::facts::check_term_facts]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1958:12-1964:13 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 2011:12-2017:13 -/
 @[rust_loop_body]
 def opt.facts.check_term_facts_loop0.body
   (fi : Std.Usize) (vs : alloc.vec.Vec ssa.ValId)
@@ -26741,7 +26741,7 @@ def opt.facts.check_term_facts_loop0.body
   else ok (done (marked, bad))
 
 /-- [beamc_core::opt::facts::check_term_facts]: loop 0:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1958:12-1964:13 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 2011:12-2017:13 -/
 @[rust_loop]
 def opt.facts.check_term_facts_loop0
   (fi : Std.Usize) (vs : alloc.vec.Vec ssa.ValId)
@@ -26755,7 +26755,7 @@ def opt.facts.check_term_facts_loop0
     (bad, marked, k)
 
 /-- [beamc_core::opt::facts::check_term_facts]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1983:16-1994:17 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 2036:16-2047:17 -/
 @[rust_loop_body]
 def opt.facts.check_term_facts_loop1.body
   (fi : Std.Usize) (v : alloc.vec.Vec (alloc.vec.Vec witness.ValFact))
@@ -26794,7 +26794,7 @@ def opt.facts.check_term_facts_loop1.body
   else ok (done (marked, bad))
 
 /-- [beamc_core::opt::facts::check_term_facts]: loop 1:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1983:16-1994:17 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 2036:16-2047:17 -/
 @[rust_loop]
 def opt.facts.check_term_facts_loop1
   (fi : Std.Usize) (v : alloc.vec.Vec (alloc.vec.Vec witness.ValFact))
@@ -26807,7 +26807,7 @@ def opt.facts.check_term_facts_loop1
     (bad, marked, k)
 
 /-- [beamc_core::opt::facts::check_term_facts]:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1946:0-2000:1 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1999:0-2053:1 -/
 def opt.facts.check_term_facts
   (p : ssa.SsaProgram) (fi : Std.Usize) (t : ssa.SsaTerm)
   (facts : opt.facts.Facts) (bad : opt.facts.Marks) :
@@ -26876,7 +26876,7 @@ def opt.facts.check_term_facts
          ok (true, bad1)
 
 /-- [beamc_core::opt::facts::no_args_edge_ok]:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1848:0-1851:1 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1901:0-1904:1 -/
 def opt.facts.no_args_edge_ok
   (f : ssa.SsaFunction) (target : Std.Usize) (rf : opt.facts.EdgeRefine)
   (vals : Slice witness.ValFact) :
@@ -26886,7 +26886,7 @@ def opt.facts.no_args_edge_ok
   opt.facts.edge_ok f target s (some rf) vals
 
 /-- [beamc_core::opt::facts::arm_edge_ok]:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1816:0-1845:1 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1869:0-1898:1 -/
 def opt.facts.arm_edge_ok
   (f : ssa.SsaFunction) (t : ssa.SsaTerm) (arm : Std.U32) (target : Std.Usize)
   (rf : opt.facts.EdgeRefine) (vals : Slice witness.ValFact) :
@@ -26942,7 +26942,7 @@ def opt.facts.arm_edge_ok
   | ssa.SsaTerm.TailCallBif _ _ _ => opt.facts.no_args_edge_ok f target rf vals
 
 /-- [beamc_core::opt::facts::check_edges]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1933:4-1941:5 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1986:4-1994:5 -/
 @[rust_loop_body]
 def opt.facts.check_edges_loop.body
   (f : ssa.SsaFunction) (fi : Std.Usize) (t : ssa.SsaTerm)
@@ -26975,7 +26975,7 @@ def opt.facts.check_edges_loop.body
   else ok (done (marked, bad))
 
 /-- [beamc_core::opt::facts::check_edges]: loop 0:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1933:4-1941:5 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1986:4-1994:5 -/
 @[rust_loop]
 def opt.facts.check_edges_loop
   (f : ssa.SsaFunction) (fi : Std.Usize) (t : ssa.SsaTerm)
@@ -26990,7 +26990,7 @@ def opt.facts.check_edges_loop
     (bad, marked, k)
 
 /-- [beamc_core::opt::facts::check_edges]:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1921:0-1943:1 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1974:0-1996:1 -/
 def opt.facts.check_edges
   (f : ssa.SsaFunction) (fi : Std.Usize) (t : ssa.SsaTerm)
   (defs : Slice opt.cfg.DefSite) (vals : Slice witness.ValFact)
@@ -27001,7 +27001,7 @@ def opt.facts.check_edges
   opt.facts.check_edges_loop f fi t defs vals bad false arms 0#usize
 
 /-- [beamc_core::opt::facts::check_instr_facts]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1899:4-1906:5 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1952:4-1959:5 -/
 @[rust_loop_body]
 def opt.facts.check_instr_facts_loop.body
   (fi : Std.Usize) (bs : opt.util.BitSet)
@@ -27042,7 +27042,7 @@ def opt.facts.check_instr_facts_loop.body
   else ok (done (bad, marked))
 
 /-- [beamc_core::opt::facts::check_instr_facts]: loop 0:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1899:4-1906:5 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1952:4-1959:5 -/
 @[rust_loop]
 def opt.facts.check_instr_facts_loop
   (fi : Std.Usize) (bs : opt.util.BitSet) (bad : opt.facts.Marks)
@@ -27057,7 +27057,7 @@ def opt.facts.check_instr_facts_loop
     (bad, marked, k)
 
 /-- [beamc_core::opt::facts::check_instr_facts]:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1884:0-1918:1 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1937:0-1971:1 -/
 def opt.facts.check_instr_facts
   (p : ssa.SsaProgram) (fi : Std.Usize) (ins : ssa.SsaInstr)
   (facts : opt.facts.Facts) (bad : opt.facts.Marks) :
@@ -27129,7 +27129,7 @@ def opt.facts.check_instr_facts
   | ssa.SsaInstr.Prim _ _ _ _ => ok (marked, bad1)
 
 /-- [beamc_core::opt::facts::check_block_facts]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1866:4-1871:5 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1919:4-1924:5 -/
 @[rust_loop_body]
 def opt.facts.check_block_facts_loop.body
   (v : alloc.vec.Vec String) (v1 : alloc.vec.Vec ssa.SsaFunction)
@@ -27167,7 +27167,7 @@ def opt.facts.check_block_facts_loop.body
   else ok (done (blk.term, bad, marked))
 
 /-- [beamc_core::opt::facts::check_block_facts]: loop 0:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1866:4-1871:5 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1919:4-1924:5 -/
 @[rust_loop]
 def opt.facts.check_block_facts_loop
   (v : alloc.vec.Vec String) (v1 : alloc.vec.Vec ssa.SsaFunction)
@@ -27186,7 +27186,7 @@ def opt.facts.check_block_facts_loop
     (bad, marked, i)
 
 /-- [beamc_core::opt::facts::check_block_facts]:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1854:0-1880:1 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1907:0-1933:1 -/
 def opt.facts.check_block_facts
   (p : ssa.SsaProgram) (fi : Std.Usize) (blk : ssa.SsaBlock)
   (defs : Slice opt.cfg.DefSite) (facts : opt.facts.Facts)
@@ -27221,7 +27221,7 @@ def opt.facts.check_block_facts
   else ok (marked1, bad3)
 
 /-- [beamc_core::opt::facts::check_block_at]:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1806:0-1812:1 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1859:0-1865:1 -/
 def opt.facts.check_block_at
   (p : ssa.SsaProgram) (fi : Std.Usize) (b : Std.Usize)
   (defs : Slice opt.cfg.DefSite) (facts : opt.facts.Facts)
@@ -27244,7 +27244,7 @@ def opt.facts.check_block_at
   else ok (false, bad)
 
 /-- [beamc_core::opt::facts::check_function]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1796:4-1801:5 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1849:4-1854:5 -/
 @[rust_loop_body]
 def opt.facts.check_function_loop.body
   (v : alloc.vec.Vec String) (v1 : alloc.vec.Vec ssa.SsaFunction)
@@ -27279,7 +27279,7 @@ def opt.facts.check_function_loop.body
   else ok (done (marked, bad))
 
 /-- [beamc_core::opt::facts::check_function]: loop 0:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1796:4-1801:5 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1849:4-1854:5 -/
 @[rust_loop]
 def opt.facts.check_function_loop
   (v : alloc.vec.Vec String) (v1 : alloc.vec.Vec ssa.SsaFunction)
@@ -27299,7 +27299,7 @@ def opt.facts.check_function_loop
     (bad, marked, b)
 
 /-- [beamc_core::opt::facts::check_function]:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1782:0-1803:1 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1835:0-1856:1 -/
 def opt.facts.check_function
   (p : ssa.SsaProgram) (fi : Std.Usize) (defs : Slice opt.cfg.DefSite)
   (facts : opt.facts.Facts) (bad : opt.facts.Marks) :

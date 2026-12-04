@@ -1062,29 +1062,39 @@ pub struct FunctionCalls {
 /// `FunctionCalls` of function `fi` (reads that function only).
 pub fn function_calls(p: &SsaProgram, fi: usize) -> FunctionCalls {
     let f = &p.functions[fi];
-    let mut calls: Vec<(u32, u32)> = Vec::new();
-    let mut made: Vec<u32> = Vec::new();
+    let mut result = FunctionCalls {
+        fi: fi as u32,
+        calls: Vec::new(),
+        made: Vec::new(),
+    };
     let mut b = 0;
     while b < f.blocks.len() {
-        let blk = &f.blocks[b];
-        let mut k = 0;
-        while k < blk.instrs.len() {
-            match &blk.instrs[k] {
-                SsaInstr::CallDirect { callee, .. } => calls.push((b as u32, callee.0)),
-                SsaInstr::MakeFun { callee, .. } => made.push(callee.0),
-                _ => {}
-            }
-            k += 1;
-        }
-        if let SsaTerm::TailCallDirect { callee, .. } = &blk.term {
-            calls.push((b as u32, callee.0));
-        }
+        collect_block_calls(&f.blocks[b], b as u32, &mut result);
         b += 1;
     }
-    FunctionCalls {
-        fi: fi as u32,
-        calls,
-        made,
+    result
+}
+
+fn collect_block_calls(block: &SsaBlock, index: u32, result: &mut FunctionCalls) {
+    let mut k = 0;
+    while k < block.instrs.len() {
+        collect_instruction_call(&block.instrs[k], index, result);
+        k += 1;
+    }
+    collect_tail_call(&block.term, index, result);
+}
+
+fn collect_instruction_call(instr: &SsaInstr, block: u32, result: &mut FunctionCalls) {
+    match instr {
+        SsaInstr::CallDirect { callee, .. } => result.calls.push((block, callee.0)),
+        SsaInstr::MakeFun { callee, .. } => result.made.push(callee.0),
+        _ => {}
+    }
+}
+
+fn collect_tail_call(term: &SsaTerm, block: u32, result: &mut FunctionCalls) {
+    if let SsaTerm::TailCallDirect { callee, .. } = term {
+        result.calls.push((block, callee.0));
     }
 }
 
@@ -1403,48 +1413,7 @@ fn install(p: &SsaProgram, w: &[FuncFactsWitness], exported: &BitSet) -> Facts {
             if !seen.insert(fi) {
                 dup.insert(fi);
             } else {
-                let fun = &p.functions[fi];
-                let mut ok = w[k].vals.len() == fun.val_types.len()
-                    && w[k].rets.len() == fun.ret_types.len();
-                let mut v = 0;
-                while ok && v < w[k].vals.len() {
-                    if !well_formed(w[k].vals[v]) {
-                        ok = false;
-                    }
-                    v += 1;
-                }
-                let mut r = 0;
-                while ok && r < w[k].rets.len() {
-                    if !well_formed(w[k].rets[r]) {
-                        ok = false;
-                    }
-                    r += 1;
-                }
-                if ok && super::callgraph::is_nif_stub(fun) {
-                    // A loaded NIF replaces the body: its results are unknown.
-                    let mut r2 = 0;
-                    while r2 < w[k].rets.len() {
-                        if w[k].rets[r2] != ValFact::Any {
-                            ok = false;
-                        }
-                        r2 += 1;
-                    }
-                }
-                if ok && exported.contains(fi) && !fun.blocks.is_empty() {
-                    let ps = &fun.blocks[0].params;
-                    let mut q = 0;
-                    while q < ps.len() {
-                        if get(&w[k].vals, ps[q]) != ValFact::Any {
-                            ok = false;
-                        }
-                        q += 1;
-                    }
-                }
-                if ok {
-                    facts.vals[fi] = w[k].vals.clone();
-                    facts.rets[fi] = w[k].rets.clone();
-                    facts.accepted.insert(fi);
-                }
+                install_claim(&p.functions[fi], &w[k], exported, fi, &mut facts);
             }
         }
         k += 1;
@@ -1457,6 +1426,55 @@ fn install(p: &SsaProgram, w: &[FuncFactsWitness], exported: &BitSet) -> Facts {
         d += 1;
     }
     facts
+}
+
+fn install_claim(
+    fun: &SsaFunction,
+    claim: &FuncFactsWitness,
+    exported: &BitSet,
+    fi: usize,
+    facts: &mut Facts,
+) {
+    let mut ok = claim.vals.len() == fun.val_types.len() && claim.rets.len() == fun.ret_types.len();
+    let mut v = 0;
+    while ok && v < claim.vals.len() {
+        if !well_formed(claim.vals[v]) {
+            ok = false;
+        }
+        v += 1;
+    }
+    let mut r = 0;
+    while ok && r < claim.rets.len() {
+        if !well_formed(claim.rets[r]) {
+            ok = false;
+        }
+        r += 1;
+    }
+    if ok && super::callgraph::is_nif_stub(fun) {
+        // A loaded NIF replaces the body: its results are unknown.
+        let mut r = 0;
+        while r < claim.rets.len() {
+            if claim.rets[r] != ValFact::Any {
+                ok = false;
+            }
+            r += 1;
+        }
+    }
+    if ok && exported.contains(fi) && !fun.blocks.is_empty() {
+        let params = &fun.blocks[0].params;
+        let mut q = 0;
+        while q < params.len() {
+            if get(&claim.vals, params[q]) != ValFact::Any {
+                ok = false;
+            }
+            q += 1;
+        }
+    }
+    if ok {
+        facts.vals[fi] = claim.vals.clone();
+        facts.rets[fi] = claim.rets.clone();
+        facts.accepted.insert(fi);
+    }
 }
 
 /// Functions marked violated by `check_function` (set for dedup, list in marking order).
@@ -1674,14 +1692,17 @@ pub fn live_functions(p: &SsaProgram, facts: &Facts) -> BitSet {
     live
 }
 
+fn def_block(def: DefSite) -> usize {
+    match def {
+        DefSite::Param { block, .. } | DefSite::Instr { block, .. } => block as usize,
+        _ => usize::MAX,
+    }
+}
+
 fn clear_dead_vals(p: &SsaProgram, fi: usize, defs: &[DefSite], facts: &mut Facts) {
     let mut v = 0;
     while v < defs.len() && v < facts.vals[fi].len() {
-        let blk = match defs[v] {
-            DefSite::Param { block, .. } => block as usize,
-            DefSite::Instr { block, .. } => block as usize,
-            _ => usize::MAX,
-        };
+        let blk = def_block(defs[v]);
         if blk == usize::MAX || !facts.exec[fi].contains(blk) {
             facts.vals[fi][v] = ValFact::Any;
         }
@@ -1705,27 +1726,59 @@ pub fn executable(p: &SsaProgram, fi: usize, defs: &[DefSite], facts: &Facts) ->
     while !st.is_empty() {
         let b = st.take() as usize;
         let blk = &f.blocks[b];
-        let mut i = 0;
-        while i < blk.instrs.len() {
-            if let Some(t) = ir::instr_side_exit(&blk.instrs[i]) {
-                if (t.0 as usize) < n && ex.insert(t.0 as usize) {
-                    st.push(t.0);
-                }
-            }
-            i += 1;
-        }
-        let mut arms: Vec<(u32, BlockId)> = Vec::new();
-        ir::term_arms(&blk.term, &mut arms);
-        let mut k = 0;
-        while k < arms.len() {
-            let (arm, t) = arms[k];
-            if (t.0 as usize) < n && refine_arm(f, defs, vals, &blk.term, arm).feasible && ex.insert(t.0 as usize) {
-                st.push(t.0);
-            }
-            k += 1;
-        }
+        queue_executable_side_exits(&blk.instrs, n, &mut ex, &mut st);
+        queue_executable_arms(f, defs, vals, &blk.term, &mut ex, &mut st);
     }
     ex
+}
+
+fn queue_executable_side_exits(instrs: &[SsaInstr], n: usize, ex: &mut BitSet, st: &mut Stack<u32>) {
+    let mut i = 0;
+    while i < instrs.len() {
+        queue_executable_side_exit(&instrs[i], n, ex, st);
+        i += 1;
+    }
+}
+
+fn queue_executable_side_exit(instr: &SsaInstr, n: usize, ex: &mut BitSet, st: &mut Stack<u32>) {
+    if let Some(t) = ir::instr_side_exit(instr) {
+        if (t.0 as usize) < n && ex.insert(t.0 as usize) {
+            st.push(t.0);
+        }
+    }
+}
+
+fn queue_executable_arms(
+    f: &SsaFunction,
+    defs: &[DefSite],
+    vals: &[ValFact],
+    term: &SsaTerm,
+    ex: &mut BitSet,
+    st: &mut Stack<u32>,
+) {
+    let mut arms = Vec::new();
+    ir::term_arms(term, &mut arms);
+    let mut k = 0;
+    while k < arms.len() {
+        queue_executable_arm(f, defs, vals, term, arms[k], ex, st);
+        k += 1;
+    }
+}
+
+fn queue_executable_arm(
+    f: &SsaFunction,
+    defs: &[DefSite],
+    vals: &[ValFact],
+    term: &SsaTerm,
+    edge: (u32, BlockId),
+    ex: &mut BitSet,
+    st: &mut Stack<u32>,
+) {
+    let (arm, target) = edge;
+    let index = target.0 as usize;
+    if index < f.blocks.len() && refine_arm(f, defs, vals, term, arm).feasible && ex.insert(index) {
+        st.push(target.0);
+    }
 }
 
 fn params_ok(

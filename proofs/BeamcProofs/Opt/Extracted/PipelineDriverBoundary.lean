@@ -60,9 +60,9 @@ theorem begin_with_facts_refines {World : Type} (runtime : Runtime World)
 
 private theorem begin_checked_refines {World : Type} (runtime : Runtime World)
     (program : ssa.SsaProgram → Program) (initial : ssa.SsaProgram → State World)
-    (escape : EscapeLink runtime program initial) (checks : OptimizerChecks)
+    (escape : EscapeLink runtime program initial)
     {p : ssa.SsaProgram} {plan : witness.ProgramWitness} {run : opt.OptRun}
-    (ran : opt.opt_begin_checked checks p plan = ok run) :
+    (ran : opt.opt_begin_checked p plan = ok run) :
     Between runtime program initial p run.p := by
   unfold opt.opt_begin_checked at ran
   obtain ⟨_, _, started⟩ := (bind_eq_ok _ _ _).mp ran
@@ -70,9 +70,9 @@ private theorem begin_checked_refines {World : Type} (runtime : Runtime World)
 
 theorem begin_refines {World : Type} (runtime : Runtime World)
     (program : ssa.SsaProgram → Program) (initial : ssa.SsaProgram → State World)
-    (escape : EscapeLink runtime program initial) (checks : OptimizerChecks)
+    (escape : EscapeLink runtime program initial)
     {p : ssa.SsaProgram} {plan : witness.ProgramWitness} {run : opt.OptRun}
-    (ran : opt.opt_begin checks p plan = ok (core.result.Result.Ok run)) :
+    (ran : opt.opt_begin p plan = ok (core.result.Result.Ok run)) :
     Between runtime program initial p run.p := by
   unfold opt.opt_begin at ran
   obtain ⟨checked, _, ran⟩ := (bind_eq_ok _ _ _).mp ran
@@ -82,14 +82,14 @@ theorem begin_refines {World : Type} (runtime : Runtime World)
     simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at ran
     obtain ⟨_, started, saved⟩ := (bind_eq_ok _ _ _).mp ran
     cases ok_injective saved
-    exact begin_checked_refines runtime program initial escape checks started
+    exact begin_checked_refines runtime program initial escape started
   | Err err =>
     simp [core.result.Result.Insts.CoreOpsTry.branch,
       core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
       bind_ok] at ran
 
-theorem checkpoint_preserves_program (checks : OptimizerChecks) {run out : opt.OptRun}
-    (ran : opt.opt_checkpoint checks run = ok out) : out.p = run.p := by
+theorem checkpoint_preserves_program {run out : opt.OptRun}
+    (ran : opt.opt_checkpoint run = ok out) : out.p = run.p := by
   unfold opt.opt_checkpoint at ran
   obtain ⟨_, _, ran⟩ := (bind_eq_ok _ _ _).mp ran
   split at ran
@@ -100,16 +100,16 @@ theorem checkpoint_preserves_program (checks : OptimizerChecks) {run out : opt.O
 
 /-- A skipped checkpoint preserves its run. A rejected active checkpoint sets the
 fallback flag while preserving the program that the finishing stage may discard. -/
-theorem checkpoint_rejects (checks : OptimizerChecks) (run : opt.OptRun)
+theorem checkpoint_rejects (run : opt.OptRun)
     {err : CompileError} (active : opt.skip run = ok false)
-    (rejected : opt.wf.check_program checks run.p = ok (core.result.Result.Err err)) :
-    opt.opt_checkpoint checks run = ok { run with fell_back := true } := by
+    (rejected : opt.wf.check_program run.p = ok (core.result.Result.Err err)) :
+    opt.opt_checkpoint run = ok { run with fell_back := true } := by
   simp [opt.opt_checkpoint, active, rejected, bind_ok]
 
 /-- The final validator accepts only when all three production gates accept in order. -/
-theorem verify_final_iff (checks : OptimizerChecks) (run : opt.OptRun) :
-    opt.opt_verify_final checks run = ok true ↔
-      opt.wf.check_program checks run.p = ok (core.result.Result.Ok ()) ∧
+theorem verify_final_iff (run : opt.OptRun) :
+    opt.opt_verify_final run = ok true ↔
+      opt.wf.check_program run.p = ok (core.result.Result.Ok ()) ∧
       opt.verify_all run.p = ok true ∧
       opt.soft_rt_preserved run.input_bad run.p (alloc.vec.Vec.deref run.origin) = ok true := by
   constructor
@@ -173,10 +173,10 @@ private theorem finish_loop_refines {World : Type} (runtime : Runtime World)
 
 theorem finish_refines {World : Type} (runtime : Runtime World)
     (program : ssa.SsaProgram → Program) (initial : ssa.SsaProgram → State World)
-    (finish : FinishStageRefinements runtime program initial) (checks : OptimizerChecks)
+    (finish : FinishStageRefinements runtime program initial)
     {run : opt.OptRun} {plan : witness.ProgramWitness} {original output : ssa.SsaProgram}
     {stats : opt.OptStats} (prior : Between runtime program initial original run.p)
-    (ran : opt.opt_finish checks run original plan = ok (output, stats)) :
+    (ran : opt.opt_finish run original plan = ok (output, stats)) :
     Between runtime program initial original output := by
   unfold opt.opt_finish at ran
   obtain ⟨_, _, ran⟩ := (bind_eq_ok _ _ _).mp ran
@@ -190,22 +190,22 @@ theorem finish_refines {World : Type} (runtime : Runtime World)
       prior.trans ((finish_loop_refines runtime program initial finish loopRun).trans
         (finish.flags flags)))
 
-theorem finish_fallback (checks : OptimizerChecks) (run : opt.OptRun) (original : ssa.SsaProgram)
+theorem finish_fallback (run : opt.OptRun) (original : ssa.SsaProgram)
     (plan : witness.ProgramWitness) (nonempty : run.empty = false) (failed : run.fell_back = true) :
-    opt.opt_finish checks run original plan = ok (original, { run.st with fell_back := true }) := by
+    opt.opt_finish run original plan = ok (original, { run.st with fell_back := true }) := by
   simpa [opt.opt_finish, opt.skip, failed, bind_ok] using
     result_fallback run original true nonempty (.inl failed)
 
 /-- A final rejection discards the exact program returned by cleanup and flag
 sanitization and returns the original, including all program metadata. -/
-theorem finish_final_rejection (checks : OptimizerChecks)
+theorem finish_final_rejection
     {run prepared : opt.OptRun} {rows : RunResult} {original : ssa.SsaProgram}
     {plan : witness.ProgramWitness} (active : opt.skip run = ok false)
     (cleanup : opt.opt_finish_loop run 0#usize = ok rows)
     (flags : opt.opt_finish_flags (finishLoopRun rows) plan = ok prepared)
     (nonempty : prepared.empty = false)
-    (rejected : opt.opt_verify_final checks prepared = ok false) :
-    opt.opt_finish checks run original plan =
+    (rejected : opt.opt_verify_final prepared = ok false) :
+    opt.opt_finish run original plan =
       ok (original, { prepared.st with fell_back := true }) := by
   rcases rows with ⟨atoms, functions, exports, literals, onLoad, records, facts, stats, origin,
     inputBad, keys, specs, noSpec, fellBack, empty⟩
@@ -214,7 +214,7 @@ theorem finish_final_rejection (checks : OptimizerChecks)
     (opt.opt_finish_flags
       (finishLoopRun (atoms, functions, exports, literals, onLoad, records, facts, stats, origin,
         inputBad, keys, specs, noSpec, fellBack, empty)) plan)
-    (fun finalRun => Std.bind (opt.opt_verify_final checks finalRun)
+    (fun finalRun => Std.bind (opt.opt_verify_final finalRun)
       (opt.opt_result finalRun original)) = _
   rw [flags, bind_ok, rejected, bind_ok]
   exact result_fallback prepared original false nonempty (.inr rfl)

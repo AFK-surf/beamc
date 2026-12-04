@@ -33,11 +33,7 @@ pub fn address_taken(p: &SsaProgram) -> BitSet {
         while b < f.blocks.len() {
             let mut i = 0;
             while i < f.blocks[b].instrs.len() {
-                if let SsaInstr::MakeFun { callee, .. } = &f.blocks[b].instrs[i] {
-                    if (callee.0 as usize) < nf {
-                        s.insert(callee.0 as usize);
-                    }
-                }
+                mark_closure_target(&f.blocks[b].instrs[i], nf, &mut s);
                 i += 1;
             }
             b += 1;
@@ -45,6 +41,14 @@ pub fn address_taken(p: &SsaProgram) -> BitSet {
         fi += 1;
     }
     s
+}
+
+fn mark_closure_target(instr: &SsaInstr, nf: usize, targets: &mut BitSet) {
+    if let SsaInstr::MakeFun { callee, .. } = instr {
+        if (callee.0 as usize) < nf {
+            targets.insert(callee.0 as usize);
+        }
+    }
 }
 
 /// A `-nifs` stub: a loaded NIF may replace the body at `PrimOp::NifStart`, so core never

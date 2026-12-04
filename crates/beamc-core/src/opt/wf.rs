@@ -21,22 +21,7 @@ fn err(msg: &str, f: u32) -> CompileError {
 }
 
 pub fn push_u32(s: &mut String, v: u32) {
-    let mut digits = [0u8; 10];
-    let mut n = v;
-    let mut k = 0;
-    if n == 0 {
-        s.push('0');
-    } else {
-        while n > 0 {
-            digits[k] = (n % 10) as u8;
-            n /= 10;
-            k += 1;
-        }
-        while k > 0 {
-            k -= 1;
-            s.push((b'0' + digits[k]) as char);
-        }
-    }
+    crate::beam::reader::push_u64(s, v as u64);
 }
 
 pub fn check_program(p: &SsaProgram) -> Result<(), CompileError> {
@@ -54,26 +39,32 @@ pub fn check_program(p: &SsaProgram) -> Result<(), CompileError> {
 pub fn check_program_globals(p: &SsaProgram) -> Result<(), CompileError> {
     let at = super::callgraph::address_taken(p);
     let mut f = 0;
-    while f < p.functions.len() {
-        if at.contains(f) && p.functions[f].conv != CallConv::Boxed {
-            return Err(err("address-taken function must use the Boxed ABI", f as u32));
-        }
+    while f < p.functions.len() && (!at.contains(f) || p.functions[f].conv == CallConv::Boxed) {
         f += 1;
     }
+    if f < p.functions.len() {
+        return Err(err("address-taken function must use the Boxed ABI", f as u32));
+    }
     let mut e = 0;
-    while e < p.exports.len() {
+    while e < p.exports.len() && boxed_export(p, p.exports[e].3) {
+        e += 1;
+    }
+    if e < p.exports.len() {
         let fid = p.exports[e].3;
         if fid.0 as usize >= p.functions.len() {
             return Err(err("export refers to unknown function", fid.0));
         }
-        if p.functions[fid.0 as usize].conv != CallConv::Boxed {
-            return Err(err("exported function must use the Boxed ABI", fid.0));
-        }
-        e += 1;
+        return Err(err("exported function must use the Boxed ABI", fid.0));
     }
     Ok(())
 }
 
+fn boxed_export(p: &SsaProgram, fid: FuncId) -> bool {
+    let index = fid.0 as usize;
+    index < p.functions.len() && p.functions[index].conv == CallConv::Boxed
+}
+
+#[derive(Clone, Copy)]
 struct Ctx<'a> {
     p: &'a SsaProgram,
     f: &'a SsaFunction,
@@ -81,7 +72,7 @@ struct Ctx<'a> {
 }
 
 impl<'a> Ctx<'a> {
-    fn ty(&self, v: ValId) -> Result<ValType, CompileError> {
+    fn ty(self, v: ValId) -> Result<ValType, CompileError> {
         if (v.0 as usize) < self.f.val_types.len() {
             Ok(self.f.val_types[v.0 as usize])
         } else {
@@ -89,21 +80,63 @@ impl<'a> Ctx<'a> {
         }
     }
 
-    fn want(&self, v: ValId, t: ValType) -> Result<(), CompileError> {
+    fn want(self, v: ValId, t: ValType) -> Result<(), CompileError> {
+        self.want_type(v, t, "operand type mismatch")
+    }
+
+    fn want_type(self, v: ValId, t: ValType, message: &'static str) -> Result<(), CompileError> {
         if self.ty(v)? == t {
             Ok(())
         } else {
-            Err(err("operand type mismatch", self.fid))
+            Err(err(message, self.fid))
         }
     }
 
-    fn want_all(&self, vs: &[ValId], t: ValType) -> Result<(), CompileError> {
+    fn want_types(
+        self,
+        values: &[ValId],
+        types: &[ValType],
+        message: &'static str,
+    ) -> Result<(), CompileError> {
+        let actual = &self.f.val_types;
+        let mut k = 0;
+        let mut bad = false;
+        while k < values.len() && !bad {
+            let value = values[k].0 as usize;
+            if value >= actual.len() || actual[value] != types[k] {
+                bad = true;
+            } else {
+                k += 1;
+            }
+        }
+        if bad {
+            self.want_type(values[k], types[k], message)
+        } else {
+            Ok(())
+        }
+    }
+
+    fn want_value_ids(self, values: &[ValId]) -> Result<(), CompileError> {
+        let mut k = 0;
+        let mut valid = true;
+        while k < values.len() && valid {
+            valid = (values[k].0 as usize) < self.f.val_types.len();
+            k += 1;
+        }
+        if valid {
+            Ok(())
+        } else {
+            Err(err("value id out of range", self.fid))
+        }
+    }
+
+    fn want_all(self, vs: &[ValId], t: ValType) -> Result<(), CompileError> {
+        let types = &self.f.val_types;
         let mut k = 0;
         let mut ok = true;
         while k < vs.len() {
-            if (vs[k].0 as usize) >= self.f.val_types.len()
-                || self.f.val_types[vs[k].0 as usize] != t
-            {
+            let value = vs[k].0 as usize;
+            if value >= types.len() || types[value] != t {
                 ok = false;
             }
             k += 1;
@@ -115,7 +148,7 @@ impl<'a> Ctx<'a> {
         }
     }
 
-    fn side_target(&self, b: BlockId) -> Result<(), CompileError> {
+    fn side_target(self, b: BlockId) -> Result<(), CompileError> {
         let i = b.0 as usize;
         if i >= self.f.blocks.len() {
             Err(err("side-exit target out of range", self.fid))
@@ -129,7 +162,7 @@ impl<'a> Ctx<'a> {
         }
     }
 
-    fn edge(&self, b: BlockId, args: &[ValId]) -> Result<(), CompileError> {
+    fn edge(self, b: BlockId, args: &[ValId]) -> Result<(), CompileError> {
         let i = b.0 as usize;
         if i >= self.f.blocks.len() {
             return Err(err("branch target out of range", self.fid));
@@ -138,22 +171,30 @@ impl<'a> Ctx<'a> {
         if ps.len() != args.len() {
             return Err(err("block argument count mismatch", self.fid));
         }
+        let types = &self.f.val_types;
         let mut k = 0;
+        let mut valid = true;
         let mut ok = true;
-        while k < ps.len() {
-            if self.ty(args[k])? != self.ty(ps[k])? {
+        while k < ps.len() && valid {
+            let arg = args[k].0 as usize;
+            let param = ps[k].0 as usize;
+            if arg >= types.len() || param >= types.len() {
+                valid = false;
+            } else if types[arg] != types[param] {
                 ok = false;
             }
             k += 1;
         }
-        if ok {
+        if !valid {
+            Err(err("value id out of range", self.fid))
+        } else if ok {
             Ok(())
         } else {
             Err(err("block argument type mismatch", self.fid))
         }
     }
 
-    fn callee(&self, c: FuncId, args: &[ValId]) -> Result<&'a SsaFunction, CompileError> {
+    fn callee(self, c: FuncId, args: &[ValId]) -> Result<(), CompileError> {
         if c.0 as usize >= self.p.functions.len() {
             return Err(err("callee out of range", self.fid));
         }
@@ -161,26 +202,18 @@ impl<'a> Ctx<'a> {
         if g.param_types.len() != args.len() {
             return Err(err("call argument count mismatch", self.fid));
         }
-        let mut k = 0;
-        let mut ok = true;
-        while k < args.len() {
-            if self.ty(args[k])? != g.param_types[k] {
-                ok = false;
-            }
-            k += 1;
-        }
-        if ok {
-            Ok(g)
-        } else {
+        if !all_call_args_match(&self.f.val_types, args, &g.param_types, self.fid)? {
             Err(err("call argument type mismatch", self.fid))
+        } else {
+            Ok(())
         }
     }
 
-    fn int_like(&self, t: ValType) -> bool {
+    fn int_like(self, t: ValType) -> bool {
         t == ValType::Term || t == ValType::I64
     }
 
-    fn instr(&self, i: &SsaInstr) -> Result<(), CompileError> {
+    fn instr(self, i: &SsaInstr) -> Result<(), CompileError> {
         if let Some(t) = ir::instr_side_exit(i) {
             self.side_target(t)?;
         }
@@ -251,17 +284,12 @@ impl<'a> Ctx<'a> {
             SsaInstr::CallDirect {
                 dsts, callee, args, ..
             } => {
-                let g = self.callee(*callee, args)?;
+                self.callee(*callee, args)?;
+                let g = &self.p.functions[callee.0 as usize];
                 if g.ret_types.len() != dsts.len() {
                     return Err(err("call result count mismatch", self.fid));
                 }
-                let mut k = 0;
-                while k < dsts.len() {
-                    if self.ty(dsts[k])? != g.ret_types[k] {
-                        return Err(err("call result type mismatch", self.fid));
-                    }
-                    k += 1;
-                }
+                self.want_types(dsts, &g.ret_types, "call result type mismatch")?;
             }
             SsaInstr::CallBif { dst, args, .. } => {
                 self.want(*dst, ValType::Term)?;
@@ -319,16 +347,8 @@ impl<'a> Ctx<'a> {
                 self.want_all(args, ValType::Term)?;
             }
             SsaInstr::Prim { op, dsts, args, .. } => {
-                let mut k = 0;
-                while k < dsts.len() {
-                    self.ty(dsts[k])?;
-                    k += 1;
-                }
-                k = 0;
-                while k < args.len() {
-                    self.ty(args[k])?;
-                    k += 1;
-                }
+                self.want_value_ids(dsts)?;
+                self.want_value_ids(args)?;
                 match op {
                     PrimOp::Bif {
                         bif:
@@ -359,19 +379,13 @@ impl<'a> Ctx<'a> {
         Ok(())
     }
 
-    fn term(&self, t: &SsaTerm) -> Result<(), CompileError> {
+    fn term(self, t: &SsaTerm) -> Result<(), CompileError> {
         match t {
             SsaTerm::Return(vs) => {
                 if vs.len() != self.f.ret_types.len() {
                     return Err(err("return arity mismatch", self.fid));
                 }
-                let mut k = 0;
-                while k < vs.len() {
-                    if self.ty(vs[k])? != self.f.ret_types[k] {
-                        return Err(err("return type mismatch", self.fid));
-                    }
-                    k += 1;
-                }
+                self.want_types(vs, &self.f.ret_types, "return type mismatch")?;
             }
             SsaTerm::Jump { target, args } => self.edge(*target, args)?,
             SsaTerm::Branch {
@@ -389,7 +403,8 @@ impl<'a> Ctx<'a> {
                 self.edge(*else_bb, else_args)?;
             }
             SsaTerm::TailCallDirect { callee, args } => {
-                let g = self.callee(*callee, args)?;
+                self.callee(*callee, args)?;
+                let g = &self.p.functions[callee.0 as usize];
                 if g.ret_types != self.f.ret_types {
                     return Err(err("tail call return convention mismatch", self.fid));
                 }
@@ -420,6 +435,69 @@ impl<'a> Ctx<'a> {
     }
 }
 
+fn check_instructions(
+    p: &SsaProgram,
+    f: &SsaFunction,
+    fid: u32,
+    instrs: &[SsaInstr],
+) -> Result<(), CompileError> {
+    let mut i = 0;
+    while i < instrs.len() {
+        (Ctx { p, f, fid }).instr(&instrs[i])?;
+        i += 1;
+    }
+    Ok(())
+}
+
+fn check_block(
+    p: &SsaProgram,
+    f: &SsaFunction,
+    fid: u32,
+    block: &crate::ssa::SsaBlock,
+    index: usize,
+) -> Result<(), CompileError> {
+    if block.id.0 as usize != index {
+        return Err(err("block id does not match its index", fid));
+    }
+    check_instructions(p, f, fid, &block.instrs)?;
+    (Ctx { p, f, fid }).term(&block.term)
+}
+
+fn check_blocks(p: &SsaProgram, f: &SsaFunction, fid: u32) -> Result<(), CompileError> {
+    let mut b = 0;
+    while b < f.blocks.len() {
+        check_block(p, f, fid, &f.blocks[b], b)?;
+        b += 1;
+    }
+    Ok(())
+}
+
+// An invalid value ID takes precedence over a type mismatch anywhere in the argument list.
+fn all_call_args_match(
+    actual: &[ValType],
+    args: &[ValId],
+    expected: &[ValType],
+    fid: u32,
+) -> Result<bool, CompileError> {
+    let mut k = 0;
+    let mut valid = true;
+    let mut matches = true;
+    while k < args.len() && valid {
+        let arg = args[k].0 as usize;
+        if arg >= actual.len() {
+            valid = false;
+        } else if actual[arg] != expected[k] {
+            matches = false;
+        }
+        k += 1;
+    }
+    if valid {
+        Ok(matches)
+    } else {
+        Err(err("value id out of range", fid))
+    }
+}
+
 pub fn check_function(p: &SsaProgram, idx: usize) -> Result<(), CompileError> {
     let f = &p.functions[idx];
     let fid = idx as u32;
@@ -429,79 +507,74 @@ pub fn check_function(p: &SsaProgram, idx: usize) -> Result<(), CompileError> {
     if f.blocks.is_empty() {
         return Err(err("function has no blocks", fid));
     }
-    let cx = Ctx { p, f, fid };
     let entry = &f.blocks[0];
     if entry.params.len() != f.param_types.len() {
         return Err(err("entry block params do not match param_types", fid));
     }
-    let mut k = 0;
-    while k < entry.params.len() {
-        if cx.ty(entry.params[k])? != f.param_types[k] {
-            return Err(err("entry param type mismatch", fid));
-        }
-        k += 1;
-    }
-    // Per-block typing (no early return from nested loops: Aeneas subset).
-    let mut res: Result<(), CompileError> = Ok(());
-    let mut b = 0;
-    while b < f.blocks.len() && res.is_ok() {
-        let blk = &f.blocks[b];
-        if blk.id.0 as usize != b {
-            res = Err(err("block id does not match its index", fid));
-        }
-        let mut i = 0;
-        while i < blk.instrs.len() && res.is_ok() {
-            res = cx.instr(&blk.instrs[i]);
-            i += 1;
-        }
-        if res.is_ok() {
-            res = cx.term(&blk.term);
-        }
-        b += 1;
-    }
-    res?;
+    (Ctx { p, f, fid }).want_types(&entry.params, &f.param_types, "entry param type mismatch")?;
+    check_blocks(p, f, fid)?;
     // Single definition + dominance of every use.
     let defs = cfg::def_sites(f);
     if defs.len() != f.val_types.len() {
         return Err(err("value defined beyond val_types", fid));
     }
     let mut v = 0;
-    while v < defs.len() {
-        if defs[v] == DefSite::Multi {
-            return Err(err("value defined more than once", fid));
-        }
+    while v < defs.len() && defs[v] != DefSite::Multi {
         v += 1;
+    }
+    if v < defs.len() {
+        return Err(err("value defined more than once", fid));
     }
     let sg = cfg::build_seg(f);
     let mut uses: Vec<ValId> = Vec::new();
-    let mut bad: Option<&'static str> = None;
-    b = 0;
-    while b < f.blocks.len() && bad.is_none() {
-        if sg.block_reachable(b) {
-            let blk = &f.blocks[b];
-            let mut i = 0;
-            while i < blk.instrs.len() && bad.is_none() {
-                uses.clear();
-                ir::instr_uses(&blk.instrs[i], &mut uses);
-                if !all_dominated(f, &defs, &sg, &uses, b as u32, i as u32) {
-                    bad = Some("use not dominated by its definition");
-                }
-                i += 1;
-            }
-            uses.clear();
-            ir::term_uses(&blk.term, &mut uses);
-            if bad.is_none()
-                && !all_dominated(f, &defs, &sg, &uses, b as u32, blk.instrs.len() as u32)
-            {
-                bad = Some("terminator use not dominated by its definition");
-            }
-        }
+    let mut issue = DominanceIssue::None;
+    let mut b = 0;
+    while b < f.blocks.len() && issue == DominanceIssue::None {
+        issue = block_dominance(f, &defs, &sg, &mut uses, b);
         b += 1;
     }
-    if let Some(m) = bad {
-        return Err(err(m, fid));
+    match issue {
+        DominanceIssue::None => Ok(()),
+        DominanceIssue::Instruction => Err(err("use not dominated by its definition", fid)),
+        DominanceIssue::Terminator => Err(err("terminator use not dominated by its definition", fid)),
     }
-    Ok(())
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DominanceIssue {
+    None,
+    Instruction,
+    Terminator,
+}
+
+fn block_dominance(
+    f: &SsaFunction,
+    defs: &[DefSite],
+    sg: &cfg::SegCfg,
+    uses: &mut Vec<ValId>,
+    index: usize,
+) -> DominanceIssue {
+    if !sg.block_reachable(index) {
+        return DominanceIssue::None;
+    }
+    let block = &f.blocks[index];
+    let mut i = 0;
+    let mut valid = true;
+    while i < block.instrs.len() && valid {
+        uses.clear();
+        ir::instr_uses(&block.instrs[i], uses);
+        valid = all_dominated(f, defs, sg, uses, index as u32, i as u32);
+        i += 1;
+    }
+    uses.clear();
+    ir::term_uses(&block.term, uses);
+    if !valid {
+        DominanceIssue::Instruction
+    } else if !all_dominated(f, defs, sg, uses, index as u32, block.instrs.len() as u32) {
+        DominanceIssue::Terminator
+    } else {
+        DominanceIssue::None
+    }
 }
 
 fn all_dominated(
@@ -560,6 +633,44 @@ mod tests {
             functions: vec![f],
             ..SsaProgram::default()
         })
+    }
+
+    #[test]
+    fn typing_diagnostics_keep_their_error_priority() {
+        let valid_params = [ValId(0), ValId(1)];
+        let invalid_params = [ValId(2), ValId(u32::MAX)];
+        for (params, args, message) in [
+            (invalid_params, valid_params, "entry param type mismatch (func 0)"),
+            (valid_params, invalid_params, "value id out of range (func 0)"),
+            (valid_params, [ValId(2), ValId(1)], "call argument type mismatch (func 0)"),
+        ] {
+            let function = SsaFunction {
+                id: FuncId(0),
+                mod_atom: 0,
+                fun_atom: 0,
+                arity: 2,
+                conv: CallConv::Boxed,
+                param_types: vec![ValType::Term, ValType::Term],
+                ret_types: vec![],
+                blocks: vec![SsaBlock {
+                    id: BlockId(0),
+                    params: params.to_vec(),
+                    instrs: vec![],
+                    term: SsaTerm::TailCallDirect {
+                        callee: FuncId(0),
+                        args: args.to_vec(),
+                    },
+                }],
+                val_types: vec![ValType::Term, ValType::Term, ValType::I64],
+            };
+            let error = check_program(&SsaProgram {
+                functions: vec![function],
+                ..SsaProgram::default()
+            })
+            .unwrap_err();
+            assert_eq!(error.stage, "opt_wf");
+            assert_eq!(error.message, message);
+        }
     }
 
     #[test]
