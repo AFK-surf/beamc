@@ -3,8 +3,9 @@ import BeamcProofs.Sim.EndToEnd.OptimizerEmittedCharged
 import BeamcProofs.Sim.EndToEnd.OptimizerWitness
 
 /-!
-The folded BEAM program supplies the verified source run. The Mach fragment
-and its selection are specified for this example. Both byte buffers come from
+The production fold supplies the checked FullSsa constant and return.
+The reference lowering materializes that result and inserts one budget check.
+Both byte buffers come from
 the extracted emitters. Termination is observed through the return ABI at the
 selected boundary, and the rank covers quiet runs from the emitted entry.
 -/
@@ -16,85 +17,30 @@ open BeamcProofs.Spec FullMachine
 open Opt.FullPassSound (MachOpSelection)
 open Opt.FullPassSound.ProductionDriverStages
 open OptimizerWitness (arithVerified optimizerEntry sourceEntry foldedLayout returnAbi)
+open SsaToMach.CheckedReturn (Site entryCPU atEntry atReturn)
 
 private abbrev referenceStep := SsaToMach.FullTrace.step arithConstRuntime arithFoldAfterFullSsa foldedLayout
 
-private def returnsFrom : State Unit :=
-  (optimizerEntry.withRegs (optimizerEntry.frame.regs.write 6 (.int 27))).advance
+def foldedReturnSite : Site arithFoldAfterFullSsa optimizerEntry where
+  expr := .constSmall 27
+  slot := 6
+  fits := by decide
+  body := rfl
+  terminal := .inr rfl
+  outermost := rfl
 
-private def entryCPU (reg : U8) : MState := exampleMachine.set reg.val 2
-private def valueCPU (reg : U8) : MState := ((entryCPU reg).set 0 27).adv
-private def returnCPU (reg : U8) : MState := (machDebit reg 1#i32 (valueCPU reg)).adv
+private abbrev returnCPU (reg : U8) : MState := SsaToMach.CheckedReturn.returnCPU reg foldedReturnSite.word
+private abbrev entryState := atEntry
+private abbrev returnState := atReturn foldedReturnSite.word
 
-private def entryState (m : MState) : Prop := m.pc = 0 ∧ m.regs 0 = 0
-private def returnState (m : MState) : Prop := m.pc = 3 ∧ m.regs 0 = 27
+private theorem at_entry {reg : U8} (nonzero : reg.val ≠ 0) : entryState (entryCPU reg) :=
+  SsaToMach.CheckedReturn.before nonzero
 
-private theorem at_entry {reg : U8} (nonzero : reg.val ≠ 0) : entryState (entryCPU reg) := by
-  exact ⟨rfl, by simp [entryCPU, exampleMachine, MState.set, Function.update, Ne.symm nonzero]⟩
+private theorem at_return {reg : U8} (nonzero : reg.val ≠ 0) : returnState (returnCPU reg) :=
+  SsaToMach.CheckedReturn.returned foldedReturnSite.word nonzero
 
-private theorem at_return {reg : U8} (nonzero : reg.val ≠ 0) : returnState (returnCPU reg) := by
-  exact ⟨rfl, by simp [returnCPU, valueCPU, machDebit, effOp, effAluRI, effAluRI3, MState.setFlags,
-    MState.adv, MState.set, Function.update, Ne.symm nonzero]⟩
-
-private theorem moved (reg : U8) :
-    (machLTS (chargedReturnOps reg).val).step (entryCPU reg) none (valueCPU reg) :=
-  ⟨rfl, .movRI (d := 0#u8) (imm := 27#u64) rfl (by unfold IsGpr; decide)⟩
-
-private theorem debit_check {reg : U8} (nonzero : reg.val ≠ 0) :
-    MachReduction (chargedReturnOps reg).val reg 1#i32 (valueCPU reg) false (returnCPU reg) := by
-  refine ⟨by decide, by decide, rfl, ⟨0#u32, rfl, rfl⟩, ?_⟩
-  have counter : (valueCPU reg).regs reg.val = 2 := by
-    simp [valueCPU, entryCPU, MState.adv, MState.set, Function.update, nonzero]
-  change cmpCond .Le ((valueCPU reg).regs reg.val) ((1#i32).bv.signExtend 64) = some false
-  rw [counter]
-  rfl
-
-private theorem return_run {reg : U8} (tracked : IsGpr reg) (nonzero : reg.val ≠ 0) :
-    Mach.Star (machLTS (chargedReturnOps reg).val) (entryCPU reg) [] (returnCPU reg) := by
-  have sub : (machLTS (chargedReturnOps reg).val).step (valueCPU reg) none
-      (machDebit reg 1#i32 (valueCPU reg)) := ⟨rfl, .aluRI (op := .Sub) rfl tracked⟩
-  have branch : (machLTS (chargedReturnOps reg).val).step (machDebit reg 1#i32 (valueCPU reg)) none
-      (returnCPU reg) := ⟨rfl, .jccNot (c := .Le) (l := 0#u32) rfl (debit_check nonzero).condition⟩
-  exact .step (moved reg) (.step sub (.step branch (.refl _)))
-
-private def returnSelection (reg : U8) (tracked : IsGpr reg) (nonzero : reg.val ≠ 0) :
-    MachOpSelection (chargedReturnOps reg).val arithConstRuntime referenceStep where
-  represents s m := (s = optimizerEntry ∧ entryState m.1) ∨ (s = returnsFrom ∧ returnState m.1)
-  group m trace n := m.1 = entryCPU reg ∧ n.1 = returnCPU reg ∧ trace = []
-  stops m trace final := returnState m.1 ∧ trace = [.evReturn (.int 27)] ∧ final = .returned (.int 27)
-  groupPath m _ n group := by
-    obtain ⟨first, last, rfl⟩ := group
-    exact ⟨rfl, Subsingleton.elim _ _, first.symm ▸ last.symm ▸ return_run tracked nonzero⟩
-  stopFinal _ _ _ stopped := by
-    obtain ⟨_, rfl, rfl⟩ := stopped
-    exact .inl ⟨.int 27, rfl, rfl⟩
-  step _ _ _ _ related group := by
-    obtain ⟨first, last, rfl⟩ := group
-    rcases related with ⟨rfl, _⟩ | ⟨_, ready⟩
-    · exact ⟨returnsFrom, [], by rw [referenceStep, SsaToMach.FullTrace.step_correct]; rfl,
-        .inr ⟨rfl, last.symm ▸ at_return nonzero⟩, rfl⟩
-    · rw [first] at ready
-      exact ((by decide : (0 : Nat) ≠ 3) ready.1).elim
-  finish _ _ _ _ related stopped := by
-    obtain ⟨ready, rfl, rfl⟩ := stopped
-    rcases related with ⟨_, entry⟩ | ⟨rfl, _⟩
-    · exact ((by decide : (0 : Nat) ≠ 3) (entry.1.symm.trans ready.1)).elim
-    · exact ⟨[.evReturn (.int 27)], by rw [referenceStep, SsaToMach.FullTrace.step_correct]; rfl, rfl⟩
-
-private def returnGroups (reg : U8) (tracked : IsGpr reg) (nonzero : reg.val ≠ 0) :
-    MachReductionGroups (returnSelection reg tracked nonzero) reg where
-  index := 1
-  cost := 1#i32
-  positive := by decide
-  split := by
-    intro m n _ _ _ group
-    have first : m = entryCPU reg := group.1
-    have last : n = returnCPU reg := group.2.1
-    refine ⟨valueCPU reg, ?_, ?_⟩
-    · rw [first]
-      exact star_one (moved reg)
-    · rw [last]
-      exact .check rfl (debit_check nonzero)
+private abbrev returnSelection := foldedReturnSite.selection arithConstRuntime foldedLayout
+private abbrev returnGroups := foldedReturnSite.groups arithConstRuntime foldedLayout
 
 private theorem selectionLinks {S : Type} (value : S → BitVec 64) {agrees : MState → S → Prop}
     {reg : U8} {tracked : IsGpr reg} {nonzero : reg.val ≠ 0}
@@ -129,7 +75,8 @@ private theorem op_index {reg : U8} {i : Nat} {op : mach.MachOp}
     (i = 0 ∧ op = .MovRI 0#u8 27#u64) ∨ (i = 1 ∧ op = .AluRI .Sub reg 1#i32) ∨
     (i = 2 ∧ op = .Jcc .Le 0#u32) ∨ (i = 3 ∧ op = .Jmp 0#u32) ∨ (i = 4 ∧ op = .Label 0#u32) := by
   have inside : i < 5 := getSome_lt found
-  interval_cases i <;> simpa [chargedReturnOps] using found.symm
+  interval_cases i <;>
+    simpa [chargedReturnOps, SsaToMach.CheckedReturn.returnOps, SsaToMach.CheckedControl.reductionOps] using found.symm
 
 private theorem label_index {reg : U8} {i : Nat} {label : U32}
     (found : LabelAt (chargedReturnOps reg).val label i) : i = 4 ∧ label = 0#u32 := by
@@ -178,7 +125,7 @@ private theorem termination {I : Mach.LTS} {reds : RedsBackend I.St} {costs : Na
     {initial : I.St} (matched : agrees (entryCPU reg) initial) :
     ∃ events, SelectedTermination native.group native.stops ⟨initial, ()⟩ events (.returned (.int 27)) := by
   obtain ⟨last, trace, group, matching⟩ := coverage.group (m := entryCPU reg) (n := returnCPU reg)
-    (w := ()) (w' := ()) (trace := []) ⟨rfl, rfl, rfl⟩ matched
+    (w := ()) (w' := ()) (trace := []) ⟨rfl, rfl, rfl, rfl⟩ matched
   have stop := coverage.stop (w := ()) (trace := [.evReturn (.int 27)]) (final := .returned (.int 27))
     ⟨at_return nonzero, rfl, rfl⟩ matching
   exact ⟨trace ++ [.evReturn (.int 27)], .step group (.finish stop)⟩
@@ -247,19 +194,22 @@ an unconditional quiet-step bound for runs from this entry. -/
 theorem x86_charged_return :
     ∃ out e address, ∃ native : TraceSelection (x86LTS e.buf.val) (returnAbi (·.r 0)) arithConstRuntime
         (x86RedsBackend e.buf.val) (x86Groups.costs address) referenceStep,
-      encode.x86_64.emit_ops ⟨alloc.vec.Vec.new _⟩ (chargedReturnOps 14#u8) 1#u32 0#usize 0#u32 = ok (out, e) ∧
+      encode.x86_64.emit_ops ⟨alloc.vec.Vec.new _⟩ (foldedReturnSite.ops 14#u8) 1#u32 0#usize 0#u32 = ok (out, e) ∧
       out.bad = false ∧ e.buf.val = x86ReturnCode ∧ address 1 = 5 ∧
       SelectedBeamRefinement native ⟨x86Init address (entryCPU 14#u8), ()⟩
         arithConstLinkage arithConstBytes arithConstFullBeam sourceEntry ∧
       (∃ events, SelectedTermination native.group native.stops ⟨x86Init address (entryCPU 14#u8), ()⟩
         events (.returned (.int 27))) ∧
+      (∃ last, EventReductionRun (x86RedsBackend e.buf.val) (x86Groups.costs address)
+        2 (x86Init address (entryCPU 14#u8)) [] last ∧
+        InstructionRun (x86LTS e.buf.val) 3 (x86Init address (entryCPU 14#u8)) last ∧ last.r 0 = 27) ∧
       ∀ {n trace last}, EventReductionRun (x86RedsBackend e.buf.val) (x86Groups.costs address)
         n (x86Init address (entryCPU 14#u8)) trace last → Event.evYield ∉ trace →
         n ≤ 62 ∧ ∃ instructions, instructions ≤ 2 * n ∧
           InstructionRun (x86LTS e.buf.val) instructions (x86Init address (entryCPU 14#u8)) last := by
   have nonzero : (14#u8).val ≠ 0 := by decide
   obtain ⟨out, e, address, native, emitted, valid, origin, layout, covers, sound, _⟩ :=
-    beam_opt_to_x86_emitted_charged_refines decoded arithVerified ⟨alloc.vec.Vec.new _⟩ (chargedReturnOps 14#u8)
+    beam_opt_to_x86_emitted_charged_refines decoded arithVerified ⟨alloc.vec.Vec.new _⟩ (foldedReturnSite.ops 14#u8)
       1#u32 0#usize 0#u32 fragmentsX86 (returnLabels _) (by change 50 < U32.max; scalar_tac) (by decide)
       (returnAbi (·.r 0)) foldedLayout x86ReturnSelection x86Groups (entryCPU 14#u8) rfl rfl (.inl ⟨rfl, at_entry nonzero⟩)
       (fun address => selectionLinks (fun s : X86St => s.r 0) (agrees := X86Match address)
@@ -268,33 +218,40 @@ theorem x86_charged_return :
   have site : address 1 = 5 := x86_return_debit_address (bytes ▸ layout)
   have startIn : x86ReturnPCs (x86Init address (entryCPU 14#u8)).pc := by rw [origin]; decide
   refine ⟨out, e, address, native, emitted, valid, bytes, site, sound,
-    termination covers (x86Init_match _ _ rfl), ?_⟩
-  intro n trace last run quiet
-  rw [bytes] at run ⊢
-  exact advancing_code_preemption (I := x86LTS x86ReturnCode) (reds := x86RedsBackend x86ReturnCode)
-    (inside := x86ReturnPCs) (limit := 20) (by intro p hp; simp [x86ReturnPCs] at hp; omega)
-    x86_return_advances (x86Groups.costs_pos address)
-    (by rintro _ _ ⟨bs, op, fetched, decoded, _, executed⟩; exact x86_step fetched decoded executed)
-    (fun _ _ _ => x86_reduction_steps) run startIn quiet
+    termination covers (x86Init_match _ _ rfl), ?_, ?_⟩
+  · rw [bytes]
+    exact x86_return_execution origin rfl
+      (by simp [MachReductionGroups.costs, x86Groups, Site.groups, site])
+      (by simp [MachReductionGroups.costs, x86Groups, Site.groups, site])
+  · intro n trace last run quiet
+    rw [bytes] at run ⊢
+    exact advancing_code_preemption (I := x86LTS x86ReturnCode) (reds := x86RedsBackend x86ReturnCode)
+      (inside := x86ReturnPCs) (limit := 20) (by intro p hp; simp [x86ReturnPCs] at hp; omega)
+      x86_return_advances (x86Groups.costs_pos address)
+      (by rintro _ _ ⟨bs, op, fetched, decoded, _, executed⟩; exact x86_step fetched decoded executed)
+      (fun _ _ _ => x86_reduction_steps) run startIn quiet
 
 /-- The AArch64 counterpart executes the actual `x27` debit and returns 27.
 Its bounded run refers to the local graph of the actual emitted bytes. -/
 theorem a64_charged_return :
     ∃ out e address, ∃ native : TraceSelection (a64LTS e.buf.val) (returnAbi (·.x 0)) arithConstRuntime
         (a64RedsBackend e.buf.val) (a64Groups.costs address) referenceStep,
-      encode.aarch64.emit_ops ⟨alloc.vec.Vec.new _⟩ (chargedReturnOps 27#u8) 1#u32 0#usize 0#u32 = ok (out, e) ∧
+      encode.aarch64.emit_ops ⟨alloc.vec.Vec.new _⟩ (foldedReturnSite.ops 27#u8) 1#u32 0#usize 0#u32 = ok (out, e) ∧
       out.bad = false ∧ e.buf.val = a64ReturnCode ∧ address 1 = 4 ∧
       SelectedBeamRefinement native ⟨a64Init address (entryCPU 27#u8), ()⟩
         arithConstLinkage arithConstBytes arithConstFullBeam sourceEntry ∧
       (∃ events, SelectedTermination native.group native.stops ⟨a64Init address (entryCPU 27#u8), ()⟩
         events (.returned (.int 27))) ∧
+      (∃ last, EventReductionRun (a64RedsBackend e.buf.val) (a64Groups.costs address)
+        2 (a64Init address (entryCPU 27#u8)) [] last ∧
+        InstructionRun (a64LTS e.buf.val) 3 (a64Init address (entryCPU 27#u8)) last ∧ last.x 0 = 27) ∧
       ∀ {n trace last}, EventReductionRun (a64RedsBackend e.buf.val) (a64Groups.costs address)
         n (a64Init address (entryCPU 27#u8)) trace last → Event.evYield ∉ trace →
         n ≤ 50 ∧ ∃ instructions, instructions ≤ 2 * n ∧
           InstructionRun (a64LTS e.buf.val) instructions (a64Init address (entryCPU 27#u8)) last := by
   have nonzero : (27#u8).val ≠ 0 := by decide
-  have links : ∀ code address pending, A64Layout (chargedReturnOps 27#u8).val code address pending →
-      pending 0 = none → pending (chargedReturnOps 27#u8).val.length = none →
+  have links : ∀ code address pending, A64Layout (foldedReturnSite.ops 27#u8).val code address pending →
+      pending 0 = none → pending (foldedReturnSite.ops 27#u8).val.length = none →
       SelectionABI a64ReturnSelection (returnAbi (·.x 0)) (A64FusedMatch address pending) := by
     intro _ _ pending placed before _
     apply selectionLinks (fun s : A64St => s.x 0)
@@ -303,7 +260,7 @@ theorem a64_charged_return :
       (fun atPc => atPc.symm ▸ a64_after_phase placed)
     exact ((a64_fused_match_boundary noMove).mp matched).2.1 0 (.inl (by unfold A64Reg; decide))
   obtain ⟨out, e, address, pending, native, emitted, valid, origin, pendingStart, _, layout, covers, sound, _⟩ :=
-    beam_opt_to_a64_emitted_charged_refines decoded arithVerified ⟨alloc.vec.Vec.new _⟩ (chargedReturnOps 27#u8)
+    beam_opt_to_a64_emitted_charged_refines decoded arithVerified ⟨alloc.vec.Vec.new _⟩ (foldedReturnSite.ops 27#u8)
       1#u32 0#usize 0#u32 fragmentsA64 (returnLabels _) (by change 100 < U32.max; scalar_tac) (by decide)
       (returnAbi (·.x 0)) foldedLayout a64ReturnSelection a64Groups (entryCPU 27#u8) rfl rfl (.inl ⟨rfl, at_entry nonzero⟩) links
       (fun _ _ _ => a64_return_phase) (fun _ _ _ _ => a64_prefix)
@@ -311,13 +268,17 @@ theorem a64_charged_return :
   have site : address 1 = 4 := a64_return_debit_address (bytes ▸ layout)
   have startIn : a64ReturnPCs (a64Init address (entryCPU 27#u8)).pc := by rw [origin]; decide
   refine ⟨out, e, address, native, emitted, valid, bytes, site, sound,
-    termination covers ((a64_fused_match_boundary pendingStart).mpr (a64Init_match _ _ rfl)), ?_⟩
-  intro n trace last run quiet
-  rw [bytes] at run ⊢
-  exact advancing_code_preemption (I := a64LTS a64ReturnCode) (reds := a64RedsBackend a64ReturnCode)
-    (inside := a64ReturnPCs) (limit := 16) (by intro p hp; simp [a64ReturnPCs] at hp; omega)
-    a64_return_advances (a64Groups.costs_pos address)
-    (by rintro _ _ ⟨word, op, fetched, decoded, _, executed⟩; exact a64_step fetched decoded executed)
-    (fun _ _ _ => a64_reduction_steps) run startIn quiet
+    termination covers ((a64_fused_match_boundary pendingStart).mpr (a64Init_match _ _ rfl)), ?_, ?_⟩
+  · rw [bytes]
+    exact a64_return_execution origin rfl
+      (by simp [MachReductionGroups.costs, a64Groups, Site.groups, site])
+      (by simp [MachReductionGroups.costs, a64Groups, Site.groups, site])
+  · intro n trace last run quiet
+    rw [bytes] at run ⊢
+    exact advancing_code_preemption (I := a64LTS a64ReturnCode) (reds := a64RedsBackend a64ReturnCode)
+      (inside := a64ReturnPCs) (limit := 16) (by intro p hp; simp [a64ReturnPCs] at hp; omega)
+      a64_return_advances (a64Groups.costs_pos address)
+      (by rintro _ _ ⟨word, op, fetched, decoded, _, executed⟩; exact a64_step fetched decoded executed)
+      (fun _ _ _ => a64_reduction_steps) run startIn quiet
 
 end BeamcProofs.Sim.EndToEnd.OptimizerChargedWitness

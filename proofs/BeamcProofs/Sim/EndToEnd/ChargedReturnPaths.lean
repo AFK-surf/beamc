@@ -7,6 +7,7 @@ open Aeneas.Std
 namespace BeamcProofs.Sim.EndToEnd.OptimizerChargedWitness
 
 open BeamcProofs.Spec
+open beamc_core
 open Mach (LTS Star)
 
 def x86ReturnPCs (pc : Nat) : Prop := pc ∈ [0, 5, 9, 15, 20]
@@ -120,6 +121,85 @@ theorem a64_return_advances {s t : A64St} (inside : a64ReturnPCs s.pc)
   rcases possible with ⟨atPc, rfl⟩ | ⟨atPc, rfl⟩ | ⟨atPc, rfl⟩ | ⟨atPc, rfl⟩
   all_goals
     cases executed <;> simp_all [a64ReturnPCs, A64St.adv, A64St.wz, A64St.setF, brTarget]
+
+/-- The return prefix comprises one ordinary move and one reduction check. -/
+theorem x86_return_execution {first : X86St} {costs : Nat → Option Nat}
+    (origin : first.pc = 0) (budget : first.r 14 = 2)
+    (free : costs 0 = none) (charged : costs 5 = some 1) :
+    ∃ last, EventReductionRun (x86RedsBackend x86ReturnCode) costs 2 first [] last ∧
+      InstructionRun (x86LTS x86ReturnCode) 3 first last ∧ last.r 0 = 27 := by
+  let move : List U8 := [0xB8#u8, 27#u8, 0#u8, 0#u8, 0#u8]
+  let sub : List U8 := [0x49#u8, 0x83#u8, 0xEE#u8, 1#u8]
+  let branch : List U8 := [0x0F#u8, 0x8E#u8, 5#u8, 0#u8, 0#u8, 0#u8]
+  let jump : List U8 := [0xE9#u8, 0#u8, 0#u8, 0#u8, 0#u8]
+  let mid := (first.write 0 27).adv 5
+  let debited := (mid.alu .Sub 14 1).adv 4
+  let last := debited.adv 6
+  have movedPc : mid.pc = 5 := by simp [mid, X86St.adv, X86St.write, origin]
+  have kept : mid.r 14 = 2 := by simp [mid, X86St.adv, X86St.write, Function.update, budget]
+  have readMove : X86BytesAt x86ReturnCode first.pc move := ⟨[], sub ++ branch ++ jump, rfl, origin.symm⟩
+  have moveExec : ExecX86 move.length first x86Move mid :=
+    .movRI (d := 0) (v := 27) rfl (by decide)
+  have safeMove : ¬ X86Writes x86Move 14 := by
+    intro writes
+    generalize equation : x86Move = op at writes
+    cases writes <;> simp_all [x86Move, X86.movImm, x86RegAlu, X86.aluOpcode]
+    subst op
+    simp_all
+  have ordinary : X86Ordinary x86ReturnCode first mid :=
+    ⟨move, x86Move, readMove, by decide, safeMove, moveExec⟩
+  have readSub : X86BytesAt x86ReturnCode mid.pc sub := ⟨move, branch ++ jump, rfl, movedPc.symm⟩
+  have readBranch : X86BytesAt x86ReturnCode (mid.pc + sub.length) branch :=
+    ⟨move ++ sub, jump, rfl, by rw [movedPc]; rfl⟩
+  have falls : x86CondHolds debited.flags 14 = some false := by
+    change x86CondHolds (x86AluFlags .Sub (mid.r 14) 1) 14 = some false
+    rw [kept]
+    decide
+  have spend : X86Reduction x86ReturnCode mid 1 false last := by
+    refine ⟨sub, branch, 0x83, [1], 5, 0, 0, 0, by decide, by decide, readSub,
+      by decide, readBranch, by decide, falls, ?_⟩
+    exact ExecX86.jccNot (n := 6) (cc := 14) (by decide) falls
+  have entryStep : RedsStep (x86RedsBackend x86ReturnCode) costs first none mid :=
+    .ordinary (by change costs first.pc = none; rw [origin]; exact free) ordinary
+  have reductionStep : RedsStep (x86RedsBackend x86ReturnCode) costs mid (redsEvent false) last :=
+    .check (by change costs mid.pc = some 1; rw [movedPc]; exact charged) spend
+  obtain ⟨afterSub, debit, continued⟩ := x86_reduction_steps spend
+  refine ⟨last, .cons (taken := false) entryStep (.cons (taken := false) reductionStep (.nil _)),
+    .step (x86_step readMove (by decide) moveExec) (.step debit (.step continued (.zero _))), ?_⟩
+  simp [last, debited, mid, X86St.adv, X86St.alu, X86St.write, Function.update]
+
+set_option maxRecDepth 4096 in
+/-- The AArch64 move and the fused accounting step represent three raw instructions. -/
+theorem a64_return_execution {first : A64St} {costs : Nat → Option Nat}
+    (origin : first.pc = 0) (budget : first.x 27 = 2)
+    (free : costs 0 = none) (charged : costs 4 = some 1) :
+    ∃ last, EventReductionRun (a64RedsBackend a64ReturnCode) costs 2 first [] last ∧
+      InstructionRun (a64LTS a64ReturnCode) 3 first last ∧ last.x 0 = 27 := by
+  let mid := (first.wz 0 27).adv
+  let debited := ((mid.wz 27 (mid.x 27 - 1)).setF (subFlags (mid.x 27) 1)).adv
+  let last := debited.adv
+  have movedPc : mid.pc = 4 := by simp [mid, A64St.adv, A64St.wz, origin]
+  have kept : mid.x 27 = 2 := by simp [mid, A64St.adv, A64St.wz, Function.update, budget]
+  have fetched : fetch32 a64ReturnCode first.pc = some 0xD2800360#32 := by rw [origin]; decide
+  have decoded : A64.decodeA64 0xD2800360#32 = some a64Move := by decide
+  have moveExec : ExecA64 first a64Move mid := .movWide (.inl ⟨rfl, rfl⟩)
+  have ordinary : A64Ordinary a64ReturnCode first mid := ⟨_, _, fetched, decoded, by decide, moveExec⟩
+  have falls : condHolds debited.nzcv 13 = false := by
+    change condHolds (subFlags (mid.x 27) 1) 13 = false
+    rw [kept]
+    decide
+  have spend : A64Reduction a64ReturnCode mid 1 false last := by
+    refine ⟨1, 2, 0xF100077B, 0x5400004D, rfl, by rw [movedPc]; decide, by decide,
+      by rw [movedPc]; decide, by decide, falls.symm, ?_⟩
+    exact ExecA64.bcondNot (s := debited) (cond := 13) (imm19 := 2) falls
+  have entryStep : RedsStep (a64RedsBackend a64ReturnCode) costs first none mid :=
+    .ordinary (by change costs first.pc = none; rw [origin]; exact free) ordinary
+  have reductionStep : RedsStep (a64RedsBackend a64ReturnCode) costs mid (redsEvent false) last :=
+    .check (by change costs mid.pc = some 1; rw [movedPc]; exact charged) spend
+  obtain ⟨afterSub, debit, continued⟩ := a64_reduction_steps spend
+  refine ⟨last, .cons (taken := false) entryStep (.cons (taken := false) reductionStep (.nil _)),
+    .step (a64_step fetched decoded moveExec) (.step debit (.step continued (.zero _))), ?_⟩
+  simp [last, debited, mid, A64St.adv, A64St.wz, A64St.setF, Function.update]
 
 theorem charged_return_prefix_quiet {I : LTS} (pc : I.St → Nat) {inside : Nat → Prop}
     (advances : ∀ {s t}, inside (pc s) → I.step s none t → inside (pc t) ∧ pc s < pc t)

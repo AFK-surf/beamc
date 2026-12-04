@@ -436,6 +436,10 @@ private def moduleLayout (p : ssa.SsaProgram) (modAtom : Nat) :
     List (ssa.SsaFunction × Nat) :=
   placeFunctions (p.functions.val.filter (fun f => f.mod_atom.val == modAtom)) 0
 
+/-- The function occupies this base PC in the translation of its module. -/
+def ModuleFunctionAt (p : ssa.SsaProgram) (f : ssa.SsaFunction) (base : Nat) : Prop :=
+  (f, base) ∈ moduleLayout p f.mod_atom.val
+
 private def findEntry (layout : List (ssa.SsaFunction × Nat)) (id : ssa.FuncId) : Option Nat :=
   layout.findSome? fun (f, base) => if f.id.val = id.val then some base else none
 

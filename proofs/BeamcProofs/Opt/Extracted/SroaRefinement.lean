@@ -13,10 +13,6 @@ open FullPassSound.Gvn (ReferenceFunctionCode linked_reference_function_at)
 
 variable {World : Type}
 
-local elab "sroaModuleLayout" : term => do
-  let owner := `BeamcProofs.Opt.Extracted.CoreToFullSsa
-  Lean.mkConstWithLevelParams (Lean.mkPrivateNameCore owner (owner.append `moduleLayout))
-
 private def entryParameters (f : ssa.SsaFunction) : List ssa.ValId :=
   (f.blocks.val.head?.map (·.params.val)).getD []
 
@@ -112,8 +108,8 @@ structure InstalledReturnSite (runtime : Runtime World) (source target : Program
   targetExternal : Exports
   sourceLowered : CoreToFullSsa.program p sourceExternal = some source
   targetLowered : CoreToFullSsa.program q targetExternal = some target
-  sourceLayout : (out.original, originalBase) ∈ sroaModuleLayout p out.original.mod_atom.val
-  targetLayout : (out.worker, workerBase) ∈ sroaModuleLayout q out.worker.mod_atom.val
+  sourceLayout : CoreToFullSsa.ModuleFunctionAt p out.original originalBase
+  targetLayout : CoreToFullSsa.ModuleFunctionAt q out.worker workerBase
   sourceModule : s.currentModule = out.original.mod_atom.val
   targetModule : t.currentModule = out.worker.mod_atom.val
   sourcePc : s.frame.point.pc = CoreToFullSsa.blockPc out.original originalBase blockIndex +
