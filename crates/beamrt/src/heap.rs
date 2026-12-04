@@ -20,7 +20,7 @@ use beamc_core::abi_names::term_layout::{
 use std::alloc::{alloc, dealloc, Layout};
 use std::collections::VecDeque;
 use std::mem::ManuallyDrop;
-use std::sync::atomic::{AtomicPtr, Ordering};
+use std::sync::atomic::{AtomicPtr, AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -160,6 +160,82 @@ impl BlockPool {
         self.words += block.words;
         self.blocks.push(block);
     }
+    /// Keeps a freed small block. A full pool hands its older half to [`SMALL_DEPOT`] in one
+    /// batch instead of freeing blocks one by one.
+    fn put_small(&mut self, block: BlockAllocation) {
+        if self.blocks.len() >= SMALL_POOL_MAX_BLOCKS
+            || self.words + block.words > SMALL_POOL_MAX_WORDS
+        {
+            let n = self.blocks.len().div_ceil(2);
+            let moved: usize = self.blocks[..n].iter().map(|b| b.words).sum();
+            self.words -= moved;
+            SMALL_DEPOT.put_batch(self.blocks.drain(..n));
+        }
+        self.words += block.words;
+        self.blocks.push(block);
+    }
+}
+
+/// Small blocks (message fragments, small heaps) travel between threads: a message is
+/// allocated on the sender's scheduler and freed by the receiver's GC. Under fan-out or
+/// fan-in one thread's pool only drains and another's only fills, so without a way back
+/// every message cost a `malloc` on one side and a `free` on the other (contended across
+/// glibc arenas). Full pools hand half their blocks to this depot, and an empty pool refills
+/// up to half a pool of the size it misses, each in one short lock; the depot's budget keeps
+/// the parked memory bounded.
+struct SmallDepot {
+    classes: Mutex<Vec<(usize, Vec<BlockAllocation>)>>,
+    /// Words parked in the depot (read without the lock to skip it while empty).
+    words: AtomicUsize,
+}
+
+const SMALL_DEPOT_MAX_WORDS: usize = 1024 * 1024; // 8 MiB
+
+static SMALL_DEPOT: SmallDepot = SmallDepot {
+    classes: Mutex::new(Vec::new()),
+    words: AtomicUsize::new(0),
+};
+
+impl SmallDepot {
+    fn put_batch(&self, blocks: impl Iterator<Item = BlockAllocation>) {
+        let mut overflow = Vec::new();
+        let mut classes = self.classes.lock().unwrap_or_else(|e| e.into_inner());
+        let mut words = self.words.load(Ordering::Relaxed);
+        for block in blocks {
+            if words + block.words > SMALL_DEPOT_MAX_WORDS {
+                overflow.push(block);
+                continue;
+            }
+            words += block.words;
+            match classes.iter_mut().find(|(size, _)| *size == block.words) {
+                Some((_, class)) => class.push(block),
+                None => classes.push((block.words, vec![block])),
+            }
+        }
+        self.words.store(words, Ordering::Relaxed);
+        drop(classes);
+        // Freed outside the lock.
+        drop(overflow);
+    }
+    /// One block of `words`, after moving up to half a pool more of that size into `pool`.
+    fn refill(&self, pool: &mut BlockPool, words: usize) -> Option<BlockAllocation> {
+        if words == 0 || self.words.load(Ordering::Relaxed) < words {
+            return None;
+        }
+        let mut classes = self.classes.lock().unwrap_or_else(|e| e.into_inner());
+        let (_, class) = classes.iter_mut().find(|(size, _)| *size == words)?;
+        let block = class.pop()?;
+        // At most half a pool, and only what fits beside the pool's other blocks: a refill
+        // must not leave the pool full, or the next free would hand half straight back.
+        let room_blocks = (SMALL_POOL_MAX_BLOCKS / 2).saturating_sub(pool.blocks.len());
+        let room_words = (SMALL_POOL_MAX_WORDS / 2).saturating_sub(pool.words) / words;
+        let extra = class.len().min(room_blocks).min(room_words);
+        let start = class.len() - extra;
+        pool.words += extra * words;
+        pool.blocks.extend(class.drain(start..));
+        self.words.fetch_sub((extra + 1) * words, Ordering::Relaxed);
+        Some(block)
+    }
 }
 
 /// An exact-size cache for large segments, local spillover and frees on other threads.
@@ -265,6 +341,7 @@ impl Block {
                         p.1.take(words)
                     } else {
                         p.0.take(words)
+                            .or_else(|| SMALL_DEPOT.refill(&mut p.0, words))
                     }
                 })
                 .ok()
@@ -355,9 +432,7 @@ impl Drop for Block {
                     if large {
                         pools.1.put(block, POOL_MAX_BLOCKS, POOL_MAX_WORDS);
                     } else {
-                        pools
-                            .0
-                            .put(block, SMALL_POOL_MAX_BLOCKS, SMALL_POOL_MAX_WORDS);
+                        pools.0.put_small(block);
                     }
                 }
             });
@@ -1523,6 +1598,39 @@ pub fn binary_bytes(t: Eterm) -> Option<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn small_blocks_freed_on_one_thread_are_reused_on_another() {
+        // A producer thread allocates message-sized blocks, a consumer thread frees them
+        // (fan-out): the consumer's full pool hands its surplus to the depot, and a third
+        // thread allocating the same size gets those blocks back instead of new memory.
+        struct Blocks(Vec<super::Block>);
+        unsafe impl Send for Blocks {}
+        const WORDS: usize = 128;
+        const N: usize = 4 * super::SMALL_POOL_MAX_BLOCKS;
+        let made =
+            std::thread::spawn(|| Blocks((0..N).map(|_| super::Block::new(WORDS)).collect()))
+                .join()
+                .unwrap();
+        let freed: std::collections::HashSet<usize> =
+            made.0.iter().map(|b| b.start() as usize).collect();
+        std::thread::spawn(move || drop(made)).join().unwrap();
+        let reused = std::thread::spawn(move || {
+            let again: Vec<super::Block> = (0..N).map(|_| super::Block::new(WORDS)).collect();
+            let hits = again
+                .iter()
+                .filter(|b| freed.contains(&(b.start() as usize)))
+                .count();
+            drop(again);
+            hits
+        })
+        .join()
+        .unwrap();
+        assert!(
+            reused >= super::SMALL_POOL_MAX_BLOCKS,
+            "only {reused} of {N} blocks came back through the depot"
+        );
+    }
+
     use super::*;
 
     #[test]
