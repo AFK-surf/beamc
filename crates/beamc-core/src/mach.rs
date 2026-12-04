@@ -7818,31 +7818,19 @@ pub(crate) fn find_cold_start(ops: &[MachOp], ret0: u8, has_trailing_trap: bool)
         }
     }
     let mut propagate_label: Option<u32> = None;
-    if has_trailing_trap {
-        if ops.len() >= 5 {
-            let p_idx = ops.len() - 5;
-            if let [
-                MachOp::Label(p),
-                MachOp::MovRI { dst, imm },
-                MachOp::FrameExit { .. },
-                MachOp::Ret,
-                MachOp::Trap,
-            ] = &ops[p_idx..]
-            {
-                if *dst == ret0 && *imm == TERM_THE_NON_VALUE {
-                    propagate_label = Some(*p);
-                    first_cold = first_cold.min(p_idx);
-                }
-            }
-        }
-    } else if ops.len() >= 4 {
-        let p_idx = ops.len() - 4;
+    let tail_end = if has_trailing_trap && matches!(ops.last(), Some(MachOp::Trap)) {
+        ops.len() - 1
+    } else {
+        ops.len()
+    };
+    if tail_end >= 4 {
+        let p_idx = tail_end - 4;
         if let [
             MachOp::Label(p),
             MachOp::MovRI { dst, imm },
             MachOp::FrameExit { .. },
             MachOp::Ret,
-        ] = &ops[p_idx..]
+        ] = &ops[p_idx..tail_end]
         {
             if *dst == ret0 && *imm == TERM_THE_NON_VALUE {
                 propagate_label = Some(*p);
@@ -7922,36 +7910,54 @@ pub(crate) fn find_cold_start(ops: &[MachOp], ret0: u8, has_trailing_trap: bool)
     start
 }
 
-/// Straight-line-speculation barrier (x86-64): a trap after every hot `ret` / unconditional jump
-/// and after cold `ret` / indirect tail-jumps. Cold direct `jmp` / `tail_jmp_func` stubs are
-/// rarely executed and do not need a 2-byte `ud2` tail barrier.
+/// Straight-line-speculation barrier (x86-64): a trap after every hot `ret`, `tail_jmp_func`,
+/// `tail_jmp_ind`, hot-to-cold `jmp` (or `jmp` immediately before a `call`/`ret`/`grow_stack`),
+/// and cold `tail_jmp_ind` / non-final `ret`. Hot-to-hot direct `jmp` and cold-tail function-end
+/// `ret` (`propagate`) do not need a 2-byte `ud2` tail barrier.
 /// AMD cores speculatively execute the bytes after an unconditional transfer before it
 /// resolves; with the next block being a cold path (another `ret`, a stack switch and a runtime
 /// `call`), that wrong-path code pops / pushes the return stack buffer and costs return
 /// mispredictions on call-heavy code (measured: `fib(38)` 175 -> 152 ms in isolation).
 fn sls_barriers(ops: &[MachOp]) -> Vec<MachOp> {
     let cold_start = find_cold_start(ops, X86_REGS.rets[0], false);
-    let mut out = Vec::with_capacity(ops.len() + ops.len() / 4);
+    let mut out = Vec::with_capacity(ops.len() + ops.len() / 8);
     let mut i = 0;
     while i < ops.len() {
         out.push(ops[i].clone());
-        let transfer = if i >= cold_start {
-            matches!(&ops[i], MachOp::Ret | MachOp::TailJmpInd { .. })
-        } else {
-            matches!(
-                &ops[i],
-                MachOp::Ret
-                    | MachOp::Jmp { .. }
-                    | MachOp::TailJmpFunc { .. }
-                    | MachOp::TailJmpInd { .. }
-            )
-        };
         let mut next = i + 1;
-        while transfer && matches!(ops.get(next), Some(MachOp::Label(_))) {
+        while matches!(ops.get(next), Some(MachOp::Label(_))) {
             next += 1;
         }
         let next_trap = matches!(ops.get(next), Some(MachOp::Trap));
-        if transfer && !next_trap {
+        let need_barrier = if next_trap {
+            false
+        } else if i >= cold_start {
+            // In cold code, only guard indirect tail-jumps or non-final `ret`s.
+            matches!(&ops[i], MachOp::TailJmpInd { .. })
+                || (matches!(&ops[i], MachOp::Ret) && next < ops.len())
+        } else {
+            // In hot code, always guard `ret` / tail-jumps (RSB & SLS protection on AMD cores),
+            // and guard direct `jmp` only when straight-line speculation would fall into the
+            // cold tail or an immediate call/ret/grow_stack.
+            match &ops[i] {
+                MachOp::Ret | MachOp::TailJmpInd { .. } | MachOp::TailJmpFunc { .. } => true,
+                MachOp::Jmp { .. } => {
+                    next >= cold_start
+                        || matches!(
+                            ops.get(next),
+                            Some(
+                                MachOp::Ret
+                                    | MachOp::CallFunc { .. }
+                                    | MachOp::CallInd { .. }
+                                    | MachOp::CallRt { .. }
+                                    | MachOp::GrowStack { .. }
+                            )
+                        )
+                }
+                _ => false,
+            }
+        };
+        if need_barrier {
             out.push(MachOp::Trap);
         }
         i += 1;
@@ -9360,3 +9366,60 @@ fn compact_witness_spills(
 
 mod branch_fusion;
 mod peephole;
+
+#[cfg(test)]
+mod sls_cold_tests {
+    use super::*;
+
+    #[test]
+    fn sls_barriers_and_find_cold_start_agree_on_raise_propagate_tail() {
+        let ret0 = X86_REGS.rets[0];
+        // Hot body with hot->hot Jmp, hot Ret, hot TailJmpFunc, hot TailJmpInd,
+        // hot->cold Jmp, followed by cold raise stub + propagate tail.
+        let ops = alloc::vec![
+            MachOp::FrameEnter { frame: 24 },
+            MachOp::Jmp { label: 1 }, // hot -> hot (next is MovRR)
+            MachOp::Label(1),
+            MachOp::MovRR { dst: ret0, src: X86_REGS.args[0] },
+            MachOp::Ret, // hot Ret -> keeps Trap
+            MachOp::Label(2),
+            MachOp::TailJmpFunc { func: 7 }, // hot TailJmpFunc -> keeps Trap
+            MachOp::Label(3),
+            MachOp::TailJmpInd { reg: X86_REGS.args[0] }, // hot TailJmpInd -> keeps Trap
+            MachOp::Label(4),
+            MachOp::Jmp { label: 1 }, // hot -> cold boundary -> keeps Trap
+            // Cold raise stub jumping to propagate label 5
+            MachOp::Label(6),
+            MachOp::CallRt { sym: RtSym::Raise, safepoint: 0 },
+            MachOp::Jmp { label: 5 },
+            // Cold propagate tail at end of function
+            MachOp::Label(5),
+            MachOp::MovRI { dst: ret0, imm: TERM_THE_NON_VALUE },
+            MachOp::FrameExit { frame: 24 },
+            MachOp::Ret, // cold final Ret -> omits Trap
+        ];
+
+        let before_cold = find_cold_start(&ops, ret0, false);
+        assert_eq!(ops[before_cold], MachOp::Label(6));
+
+        let with_sls = sls_barriers(&ops);
+        let after_cold = find_cold_start(&with_sls, ret0, true);
+        assert_eq!(with_sls[after_cold], MachOp::Label(6));
+
+        // Hot -> hot Jmp does NOT get a Trap.
+        assert_eq!(with_sls[1], MachOp::Jmp { label: 1 });
+        assert_eq!(with_sls[2], MachOp::Label(1));
+
+        // Hot Ret, TailJmpFunc, TailJmpInd, and hot->cold Jmp DO get a Trap.
+        let ret_pos = with_sls.iter().position(|op| matches!(op, MachOp::Ret)).unwrap();
+        assert_eq!(with_sls[ret_pos + 1], MachOp::Trap);
+        let tjf_pos = with_sls.iter().position(|op| matches!(op, MachOp::TailJmpFunc { .. })).unwrap();
+        assert_eq!(with_sls[tjf_pos + 1], MachOp::Trap);
+        let tji_pos = with_sls.iter().position(|op| matches!(op, MachOp::TailJmpInd { .. })).unwrap();
+        assert_eq!(with_sls[tji_pos + 1], MachOp::Trap);
+        assert_eq!(with_sls[after_cold - 1], MachOp::Trap);
+
+        // Cold final Ret omits trailing Trap.
+        assert_eq!(with_sls.last(), Some(&MachOp::Ret));
+    }
+}

@@ -144,7 +144,7 @@ pub fn encode_program(
 
 /// The machine code of one function, encoded on its own (Track 8B): positions (`text`
 /// offsets of relocations, call fixups and safepoint pcs, `layout.start == 0`) are relative to
-/// the function's first byte, which is 16-byte aligned in the final `.text`. Encoding a
+/// the function's first byte, which is aligned to `FuncCode::align` in the final `.text`. Encoding a
 /// function reads its body and the encoding context, so the driver can encode functions
 /// concurrently before `assemble_program` lays them out in order.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -157,6 +157,9 @@ pub struct FuncCode {
     pub sym_fixups: Vec<(u32, SymRef)>,
     pub layout: FuncLayout,
     pub meta: FuncMeta,
+    /// Required `.text` entry alignment in bytes (`16` for hot looping/recursive functions,
+    /// `4` for jump-table or AArch64 cold functions, `1` for x86-64 cold functions).
+    pub align: u8,
 }
 
 /// A function's symbol and its StackMap / Pcln entries (pcs relative to the function's
@@ -313,14 +316,58 @@ pub struct Assembly {
     pub metas: Vec<FuncMeta>,
 }
 
-/// Append every function's code at the next 16-byte boundary (padding with the 4-byte
-/// pattern `fill`, e.g. `int3` ×4 or `brk #0`), relocating its positions; the same bytes the
-/// whole-program encoders produce when they emit the functions back to back.
+/// Choose the `.text` entry alignment for function `fi`:
+/// - `16` bytes if the hot body (`0..cold_start`) contains a backward branch (loop backedge)
+///   or calls/tail-jumps itself (recursion), preserving front-end fetch/decode alignment on
+///   hot loops (ignoring cold-tail rejoin jumps from `GrowStack` / `Yield` / `GcAlloc` stubs);
+/// - at least `4` bytes if the function contains inline 4-byte jump tables;
+/// - `min_align` otherwise (`1` on x86-64, `4` on AArch64).
+pub(super) fn function_alignment(
+    f: &PhysMachFunction,
+    fi: usize,
+    target: Target,
+    min_align: usize,
+) -> usize {
+    let ret0 = crate::mach::reg_info(target).rets[0];
+    let cold_start = crate::mach::find_cold_start(&f.ops, ret0, target == Target::LinuxX86_64);
+    let mut seen = alloc::vec![false; f.num_labels as usize];
+    let mut i = 0;
+    while i < cold_start {
+        match f.ops[i] {
+            MachOp::Label(l) => {
+                if (l as usize) < seen.len() {
+                    seen[l as usize] = true;
+                }
+            }
+            MachOp::Jmp { label } | MachOp::Jcc { label, .. } => {
+                if (label as usize) < seen.len() && seen[label as usize] {
+                    return 16;
+                }
+            }
+            MachOp::CallFunc { func, .. } | MachOp::TailJmpFunc { func, .. } => {
+                if func as usize == fi {
+                    return 16;
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    if !f.jump_tables.is_empty() && min_align < 4 {
+        4
+    } else {
+        min_align.max(1)
+    }
+}
+
+/// Append every function's code at its required `FuncCode::align` boundary (padding with the
+/// 4-byte pattern `fill`, e.g. `int3` ×4 or `brk #0`), relocating its positions.
 pub fn assemble_functions(mut codes: Vec<FuncCode>, fill: [u8; 4]) -> Assembly {
     let mut total = 0usize;
     let mut i = 0;
     while i < codes.len() {
-        total += codes[i].text.len() + 15;
+        let align = usize::from(codes[i].align.max(1));
+        total += codes[i].text.len() + (align - 1);
         i += 1;
     }
     let mut a = Assembly {
@@ -333,7 +380,8 @@ pub fn assemble_functions(mut codes: Vec<FuncCode>, fill: [u8; 4]) -> Assembly {
     };
     i = 0;
     while i < codes.len() {
-        while a.text.len() % 16 != 0 {
+        let align = usize::from(codes[i].align.max(1));
+        while !a.text.len().is_multiple_of(align) {
             let k = a.text.len() % 4;
             a.text.push(fill[k]);
         }
@@ -1688,3 +1736,100 @@ fn table_uses_flags(program: &CompiledProgram, symbol: &str, flags: u32) -> bool
 
 mod entries;
 pub use entries::{assemble_program_with_options, AssemblyOptions};
+
+#[cfg(test)]
+mod align_tests {
+    use super::*;
+    use crate::mach::{JumpTable, RegAllocSource, RtSym};
+    use crate::ssa::FuncId;
+    use crate::witness::FuncRegAllocWitness;
+
+    fn dummy_func(ops: Vec<MachOp>, num_labels: u32, jump_tables: Vec<JumpTable>) -> PhysMachFunction {
+        PhysMachFunction {
+            id: FuncId(0),
+            mod_atom: 0,
+            fun_atom: 0,
+            arity: 0,
+            nparams: 0,
+            nrets: 1,
+            frame_size: 24,
+            num_labels,
+            ops,
+            jump_tables,
+            safepoints: Vec::new(),
+            regalloc: FuncRegAllocWitness {
+                func: FuncId(0),
+                frame_size: 24,
+                assignments: Vec::new(),
+            },
+            regalloc_source: RegAllocSource::Baseline,
+            prims: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn hot_loop_and_self_recursion_align_to_16() {
+        let loop_fn = dummy_func(
+            alloc::vec![
+                MachOp::Label(0),
+                MachOp::Jmp { label: 0 },
+            ],
+            1,
+            Vec::new(),
+        );
+        assert_eq!(function_alignment(&loop_fn, 0, Target::LinuxX86_64, 1), 16);
+        assert_eq!(function_alignment(&loop_fn, 0, Target::LinuxAArch64, 4), 16);
+
+        let rec_fn = dummy_func(
+            alloc::vec![
+                MachOp::TailJmpFunc { func: 3 },
+            ],
+            0,
+            Vec::new(),
+        );
+        assert_eq!(function_alignment(&rec_fn, 3, Target::LinuxX86_64, 1), 16);
+        assert_eq!(function_alignment(&rec_fn, 3, Target::LinuxAArch64, 4), 16);
+    }
+
+    #[test]
+    fn cold_rejoin_jumps_do_not_force_16_and_jump_tables_require_4() {
+        // Cold GrowStack stub jumping back to hot rejoin label 0 must NOT trigger 16B alignment.
+        let cold_rejoin_fn = dummy_func(
+            alloc::vec![
+                MachOp::Label(0),
+                MachOp::Ret,
+                MachOp::Label(1),
+                MachOp::GrowStack { frame: 24 },
+                MachOp::Jmp { label: 0 },
+            ],
+            2,
+            Vec::new(),
+        );
+        assert_eq!(function_alignment(&cold_rejoin_fn, 0, Target::LinuxX86_64, 1), 1);
+        assert_eq!(function_alignment(&cold_rejoin_fn, 0, Target::LinuxAArch64, 4), 4);
+
+        // Cold Yield stub jumping back to hot rejoin label 0 must NOT trigger 16B alignment.
+        let yield_rejoin_fn = dummy_func(
+            alloc::vec![
+                MachOp::Label(0),
+                MachOp::Ret,
+                MachOp::Label(1),
+                MachOp::CallRt { sym: RtSym::Yield, safepoint: 0 },
+                MachOp::Jmp { label: 0 },
+            ],
+            2,
+            Vec::new(),
+        );
+        assert_eq!(function_alignment(&yield_rejoin_fn, 0, Target::LinuxX86_64, 1), 1);
+        assert_eq!(function_alignment(&yield_rejoin_fn, 0, Target::LinuxAArch64, 4), 4);
+
+        // Non-looping function with a jump table requires >= 4B alignment on x86-64.
+        let jt_fn = dummy_func(
+            alloc::vec![MachOp::Ret],
+            0,
+            alloc::vec![JumpTable { dispatch: 0, targets: alloc::vec![0] }],
+        );
+        assert_eq!(function_alignment(&jt_fn, 0, Target::LinuxX86_64, 1), 4);
+        assert_eq!(function_alignment(&jt_fn, 0, Target::LinuxAArch64, 4), 4);
+    }
+}

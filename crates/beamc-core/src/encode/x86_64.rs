@@ -25,7 +25,7 @@ use crate::abi::{CTX_OFF_X_EXTRA, CTX_OFF_X_REGS, CTX_X_MAX_ARGS, CTX_X_REG_COUN
 use crate::encode::{
     CTX_OFF_HEAP_TOP, CTX_OFF_REDS_LEFT, CTX_OFF_SAVED_PC, CTX_OFF_SAVED_SP, CTX_OFF_SCHED_OS_SP,
     X86_ARGS,
-    assemble_functions, enc_err, finish_program, patch_u32, put_u32, put_u64, sym_ref_name,
+    enc_err, finish_program, patch_u32, put_u32, put_u64, sym_ref_name,
     CompiledProgram, FuncCode, FuncFixup, FuncLayout, RelocKind, Relocation,
 };
 use crate::mach::{
@@ -800,10 +800,6 @@ fn encode_function(
             }
         }
     );
-    // Function assembly aligns every entry to 16 bytes. Retain its
-    // original position within a 32-byte instruction decode boundary.
-    let padding = copies.saved % 32;
-    p.e.buf.resize(p.e.buf.len() + padding, 0xcc);
     if st.bad {
         return Err(enc_err("x86-64: undefined or out-of-range label"));
     }
@@ -919,9 +915,6 @@ fn encode_wrapper(p: &mut Prog, fi: usize, f: &PhysMachFunction) -> (u32, u32) {
 
 /// x-entry: load the BEAM-ABI arguments from `ctx.x_regs` and jump to the function.
 fn encode_xentry(p: &mut Prog, fi: usize, f: &PhysMachFunction) -> (u32, u32) {
-    while p.e.buf.len() % 4 != 0 {
-        p.e.buf.push(0xCC);
-    }
     let start = p.e.buf.len() as u32;
     let n = f.nparams as usize;
     let nreg = X86_ARGS.len();
@@ -992,6 +985,7 @@ pub fn encode_function_code(
         prim_fixups: Vec::new(),
     };
     let layout = encode_function(&mut p, prog, &prog.functions[fi])?;
+    let align = super::function_alignment(&prog.functions[fi], fi, Target::LinuxX86_64, 1) as u8;
     Ok(FuncCode {
         text: p.e.buf,
         relocs: p.relocs,
@@ -1000,6 +994,7 @@ pub fn encode_function_code(
         sym_fixups: p.sym_fixups,
         layout,
         meta: crate::encode::empty_meta(),
+        align,
     })
 }
 
@@ -1019,7 +1014,7 @@ pub(super) fn assemble_code_with_entries(
     emit_cabi_wrappers: bool,
     needed_xentries: Option<&[bool]>,
 ) -> Result<CompiledProgram, CompileError> {
-    let a = assemble_functions(codes, [0xCC, 0xCC, 0xCC, 0xCC]);
+    let a = super::assemble_functions(codes, [0xCC, 0xCC, 0xCC, 0xCC]);
     let layouts = a.layouts;
     let metas = a.metas;
     let mut e = X86Emitter::new();
