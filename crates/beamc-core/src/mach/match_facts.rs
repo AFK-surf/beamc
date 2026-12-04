@@ -50,6 +50,42 @@ pub(super) fn verify(s: &Sel, context: ValId, minimum: Option<u64>) -> bool {
     check.prove(Request { block: s.cur_b, end: s.cur_k, context, minimum, true_cond: None })
 }
 
+fn defines_val(ins: &SsaInstr, v: ValId) -> bool {
+    match ins {
+        SsaInstr::ConstSmall { dst, .. }
+        | SsaInstr::ConstAtom { dst, .. }
+        | SsaInstr::ConstNil { dst }
+        | SsaInstr::ConstFloatBits { dst, .. }
+        | SsaInstr::BoxI64 { dst, .. }
+        | SsaInstr::UnboxI64 { dst, .. }
+        | SsaInstr::Add { dst, .. }
+        | SsaInstr::Sub { dst, .. }
+        | SsaInstr::Mul { dst, .. }
+        | SsaInstr::IntDiv { dst, .. }
+        | SsaInstr::IntRem { dst, .. }
+        | SsaInstr::CmpEq { dst, .. }
+        | SsaInstr::CmpLt { dst, .. }
+        | SsaInstr::MakeTuple { dst, .. }
+        | SsaInstr::TupleGet { dst, .. }
+        | SsaInstr::MakeCons { dst, .. }
+        | SsaInstr::ConsHead { dst, .. }
+        | SsaInstr::ConsTail { dst, .. }
+        | SsaInstr::CallBif { dst, .. }
+        | SsaInstr::CallApply { dst, .. }
+        | SsaInstr::Send { dst, .. }
+        | SsaInstr::ConstLiteral { dst, .. }
+        | SsaInstr::MakeFun { dst, .. }
+        | SsaInstr::CallFun { dst, .. } => *dst == v,
+        SsaInstr::RecvPeek { dst, has_msg } => *dst == v || *has_msg == v,
+        SsaInstr::CallDirect { dsts, .. } | SsaInstr::Prim { dsts, .. } => dsts.contains(&v),
+        SsaInstr::RecvWait { .. }
+        | SsaInstr::RecvRemove
+        | SsaInstr::RedsCheck { .. }
+        | SsaInstr::HeapCheck { .. }
+        | SsaInstr::Line { .. } => false,
+    }
+}
+
 impl Verifier<'_> {
     fn charge(&mut self, cost: usize) -> bool {
         let Some(left) = self.budget.checked_sub(cost) else { return false };
@@ -103,6 +139,12 @@ impl Verifier<'_> {
     // input has a different SSA name.
     fn check_instr(&self, request: &mut Request, ins: &SsaInstr) -> Option<bool> {
         let SsaInstr::Prim { dsts, op, args, fail } = ins else {
+            if request.minimum.is_none() {
+                // Type-only query (`is context a heap MATCH_CTX?`): SSA values keep
+                // their term tag/header across calls and GC; only reject if this
+                // instruction defines `request.context` as a non-MATCH_CTX value.
+                return if defines_val(ins, request.context) { Some(false) } else { None };
+            }
             // These operations do not call user code or mutate the logical
             // match state. GC updates the Eterm root, not its position or size.
             return match ins {
@@ -171,7 +213,13 @@ impl Verifier<'_> {
                 }
                 None
             }
-            _ => Some(false),
+            _ => {
+                if request.minimum.is_none() && !dsts.contains(&request.context) {
+                    None
+                } else {
+                    Some(false)
+                }
+            }
         }
     }
 
@@ -376,12 +424,17 @@ mod tests {
         assert!(!at_exit(&f, 3, 5, Some(8)));
         assert!(at_exit(&f, 3, 5, None));
         f.blocks[3].instrs.push(SsaInstr::CallDirect {
-            dsts: vec![],
+            dsts: vec![ValId(7)],
             callee: FuncId(1),
             args: vec![ValId(1)],
             exc: None,
         });
-        assert!(!at_exit(&f, 3, 5, None));
+        // An opaque call invalidates remaining-bit bounds (the callee may advance
+        // an aliased context), but never clears the immutable MATCH_CTX tag of an
+        // already-proven SSA context. A value defined by the call itself is not proven.
+        assert!(!at_exit(&f, 3, 5, Some(8)));
+        assert!(at_exit(&f, 3, 5, None));
+        assert!(!at_exit(&f, 3, 7, None));
     }
 
     #[test]
