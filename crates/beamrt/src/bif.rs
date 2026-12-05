@@ -18,7 +18,6 @@ use crate::scheduler;
 use crate::term::{self, Eterm};
 use crate::{bif_apps, bif_ext, closed_world_bifs, code_reg, exports, process_request};
 use beamc_core::abi;
-use std::collections::HashMap;
 use std::sync::atomic::{AtomicPtr, Ordering};
 use std::sync::{Mutex, OnceLock};
 
@@ -1512,7 +1511,7 @@ fn short_iolist_to_binary_medium(
         }
     }
     let complete = unsafe {
-        walk_bounded_iolist::<INLINE_IOLIST_BYTES, INLINE_IOLIST_TAILS, false>(
+        walk_bounded_iolist::<INLINE_IOLIST_BYTES, INLINE_IOLIST_TAILS, true>(
             prefix.as_mut_ptr().cast(),
             &mut tails,
             &mut tail_count,
@@ -2246,7 +2245,7 @@ pub(crate) fn b_start_timer(p: &mut Process, a: &[Eterm]) -> BifResult {
         .insert(tref, real);
     Ok(heap::make_ref(p, tref, 0))
 }
-static TIMER_ALIAS: std::sync::LazyLock<std::sync::Mutex<HashMap<u64, u64>>> =
+static TIMER_ALIAS: std::sync::LazyLock<std::sync::Mutex<crate::pad::FastIdMap<u64, u64>>> =
     std::sync::LazyLock::new(Default::default);
 pub(crate) fn timer_id(r: Eterm) -> Result<u64, Exc> {
     if !r.is_local_ref() {

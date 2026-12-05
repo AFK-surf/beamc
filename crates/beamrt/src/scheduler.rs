@@ -81,7 +81,7 @@ pub struct Runtime {
     names: Mutex<HashMap<u32, Eterm>>,
     registry: Box<[RwLock<ProcTable>]>,
     rr: AtomicUsize,
-    timer_refs: Mutex<HashMap<u64, TimerRef>>,
+    timer_refs: Mutex<crate::pad::FastIdMap<u64, TimerRef>>,
 }
 
 /// Default idle busy-wait window before an idle scheduler parks.
@@ -113,34 +113,9 @@ static NEXT_REF: crate::pad::CachePadded<AtomicU64> =
 const REG_SHARDS: usize = 64;
 
 /// One shard of the process table. Pids are runtime-generated sequential ids, never
-/// attacker-chosen keys, so the table hashes them with an integer finalizer instead of
-/// SipHash (~3% of a message-passing benchmark on every `send`/`lookup`).
-type ProcTable = HashMap<u64, ProcRef, std::hash::BuildHasherDefault<PidHasher>>;
-
-#[derive(Default)]
-struct PidHasher(u64);
-
-impl std::hash::Hasher for PidHasher {
-    /// hashbrown indexes buckets with the low bits and tags with the top 7, and a shard
-    /// holds only ids `≡ k (mod REG_SHARDS)`, whose low bits a plain multiply would keep
-    /// equal: the splitmix64 finalizer mixes every input bit into every output bit.
-    #[inline]
-    fn write_u64(&mut self, id: u64) {
-        let mut x = id;
-        x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        self.0 = x ^ (x >> 31);
-    }
-    fn write(&mut self, bytes: &[u8]) {
-        for &b in bytes {
-            self.write_u64((self.0 << 8) | u64::from(b));
-        }
-    }
-    #[inline]
-    fn finish(&self) -> u64 {
-        self.0
-    }
-}
+/// attacker-chosen keys, so the table hashes them with [`crate::pad::FastIdHasher<6>`]
+/// (rotating past the 6 shard-selector bits of `REG_SHARDS = 64`) instead of SipHash.
+type ProcTable = crate::pad::FastIdMap<u64, ProcRef, 6>;
 
 thread_local! {
     static SCHED_ID: Cell<usize> = const { Cell::new(usize::MAX) };
@@ -169,7 +144,7 @@ pub fn start(config: Config) -> &'static Runtime {
                 .map(|_| RwLock::new(ProcTable::default()))
                 .collect(),
             rr: AtomicUsize::new(0),
-            timer_refs: Mutex::new(HashMap::new()),
+            timer_refs: Mutex::new(crate::pad::FastIdMap::default()),
             config,
         }
     });
@@ -2511,14 +2486,14 @@ fn down_msg(
 /// Custom `'DOWN'` tags (`{tag, Tag}`), by monitor ref id. Looked up when
 /// the `'DOWN'` message is built (by whichever process detects the exit); `MON_TAGS_N`
 /// keeps the common tag-less case lock-free.
-static MON_TAGS: Mutex<Option<HashMap<u64, OwnedTerm>>> = Mutex::new(None);
+static MON_TAGS: Mutex<Option<crate::pad::FastIdMap<u64, OwnedTerm>>> = Mutex::new(None);
 static MON_TAGS_N: AtomicUsize = AtomicUsize::new(0);
 
 fn install_monitor_tag(ref_id: u64, tag: Eterm) {
     let previous = MON_TAGS
         .lock()
         .unwrap_or_else(|error| error.into_inner())
-        .get_or_insert_with(HashMap::new)
+        .get_or_insert_with(crate::pad::FastIdMap::default)
         .insert(ref_id, OwnedTerm::copy_of(tag));
     debug_assert!(previous.is_none(), "a monitor ref can only be installed once");
     MON_TAGS_N.fetch_add(1, Ordering::AcqRel);
@@ -3344,7 +3319,7 @@ mod tests {
     #[test]
     fn pid_hashes_spread_within_a_registry_shard() {
         use std::hash::{BuildHasher, BuildHasherDefault};
-        let hasher = BuildHasherDefault::<PidHasher>::default();
+        let hasher = BuildHasherDefault::<crate::pad::FastIdHasher<6>>::default();
         for k in [0u64, 1, 7, 63] {
             // The ids one shard holds: `k + 64 j`.
             let ids: Vec<u64> = (0..64).map(|j| k + REG_SHARDS as u64 * j).collect();
