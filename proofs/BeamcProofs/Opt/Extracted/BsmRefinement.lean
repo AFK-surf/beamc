@@ -3938,7 +3938,7 @@ inductive HoistStateRel {before after : ssa.SsaFunction} {facts next : opt.facts
         (if b = h.val ∧ edit.index.val < row then row - 1 else row) →
       ValuesExcept edit.rest (HoistExemptMain before edit) beforeEntry afterEntry s.frame.regs t.frame.regs →
       HoistStateRel edit baseBefore baseAfter beforeEntry afterEntry extLayout s t
-  | predHoisted (inFail : Bool) (pred row : Nat) (nm : ssa.ValId) (pending : Option BitSlice)
+  | predHoisted (inFail : Bool) (pred row : Nat) (origArg nm : ssa.ValId) (pending : Option BitSlice)
       (origVal : FullVal) (addr : Nat) {s t : State World} :
       HoistFrameMeta edit baseBefore baseAfter beforeEntry afterEntry extLayout s t →
       HoistProcessRel pending s.process t.process →
@@ -3946,6 +3946,7 @@ inductive HoistStateRel {before after : ssa.SsaFunction} {facts next : opt.facts
       s.frame.point.pc = CoreToFullSsa.blockPc before baseBefore pred + row →
       t.frame.point.pc = CoreToFullSsa.blockPc after baseAfter pred + (row + 1) →
       ValuesExcept edit.rest (HoistExemptBy before edit inFail) beforeEntry afterEntry s.frame.regs t.frame.regs →
+      (CoreToFullSsa.operand beforeEntry origArg).read s.frame.regs = some origVal →
       (CoreToFullSsa.operand afterEntry nm).read t.frame.regs = some (.matchCtx addr) →
       HoistStateRel edit baseBefore baseAfter beforeEntry afterEntry extLayout s t
   | headerPrefix (k : Nat) (hk : k ≤ edit.index.val) (pending : Option BitSlice)
@@ -3983,7 +3984,7 @@ theorem hoistStateRel_inserted_step {before after : ssa.SsaFunction}
     (edit : Hoist before after facts next fi h) (inFail : Bool)
     {baseBefore baseAfter : Nat} {beforeEntry afterEntry : List ssa.ValId}
     {extLayout : Relocation}
-    {pred row : Nat} {nm : ssa.ValId} {origVal : FullVal} {addr : Nat} {proc : Process World}
+    {pred row : Nat} {origArg nm : ssa.ValId} {origVal : FullVal} {addr : Nat} {proc : Process World}
     {s t : State World}
     (hmeta : HoistFrameMeta edit baseBefore baseAfter beforeEntry afterEntry extLayout s t)
     (hproc : SameProcess s.process t.process)
@@ -3991,6 +3992,7 @@ theorem hoistStateRel_inserted_step {before after : ssa.SsaFunction}
     (hpcT : t.frame.point.pc = CoreToFullSsa.blockPc after baseAfter pred + row)
     (hvals : ValuesExcept edit.rest (HoistExemptBy before edit inFail) beforeEntry afterEntry s.frame.regs t.frame.regs)
     (hfresh : ∀ id, ¬ HoistExemptBy before edit inFail id → edit.rest.val[id.val]?.getD id ≠ nm)
+    (horigRead : (CoreToFullSsa.operand beforeEntry origArg).read s.frame.regs = some origVal)
     (hst : Started t.process origVal addr proc) :
     ∃ pending,
       HoistStateRel edit baseBefore baseAfter beforeEntry afterEntry extLayout
@@ -4014,15 +4016,15 @@ theorem hoistStateRel_inserted_step {before after : ssa.SsaFunction}
       ⟨{ s.process with heap := s.process.heap.push ⟨slice, 0⟩ },
         Or.inl ⟨slice, rfl, congrArg Array.size hheapEq.symm, rfl⟩, hpushSame⟩
     exact ⟨some slice,
-      HoistStateRel.predHoisted inFail pred row nm (some slice) (.bitstring slice) t.process.heap.size
-        hmeta' (.cursorPushed slice hpushSame) hstUp hpcS hpcT' hvals' hnm,
+      HoistStateRel.predHoisted inFail pred row origArg nm (some slice) (.bitstring slice) t.process.heap.size
+        hmeta' (.cursorPushed slice hpushSame) hstUp hpcS hpcT' hvals' horigRead hnm,
       .cursorPushed slice hpushSame⟩
   · have hliveS : s.process.heap[addr]?.isSome = true := by rw [hEq]; exact hlive
     have hstUp : StartedUpToReds s.process (.matchCtx addr) addr t.process :=
       ⟨s.process, Or.inr ⟨rfl, hliveS, rfl⟩, hproc⟩
     exact ⟨none,
-      HoistStateRel.predHoisted inFail pred row nm none (.matchCtx addr) addr
-        hmeta' (.exact hproc) hstUp hpcS hpcT' hvals' hnm,
+      HoistStateRel.predHoisted inFail pred row origArg nm none (.matchCtx addr) addr
+        hmeta' (.exact hproc) hstUp hpcS hpcT' hvals' horigRead hnm,
       .exact hproc⟩
 
 /-- **Full-State Phase 2 (`predHoisted inFail → headerPrefix 0`, `Site.hoistedJump_of_soleUse`):**
