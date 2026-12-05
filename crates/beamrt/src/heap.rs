@@ -1341,6 +1341,61 @@ unsafe fn retain_copied_offheap_with_header<A: TermAlloc + ?Sized>(
     }
 }
 
+#[cold]
+#[inline(never)]
+unsafe fn copy_words_bulk(src: *const u64, dst: *mut u64, words: usize) {
+    unsafe { core::ptr::copy_nonoverlapping(src, dst, words) };
+}
+
+/// Copies a boxed heap object of `n` words (`n >= 1`) whose header word was already loaded.
+/// Small objects (`n <= 8`: floats, 2..7-tuples, refs, refc/sub binaries, small maps) copy
+/// inline without a dynamic `libc memmove`/`memcpy` call; larger objects call the cold bulk
+/// helper so register allocation in hot loops (`Collector::scan`, `plan_fragment_copy`) is not
+/// polluted by `memcpy` clobbers.
+///
+/// # Safety
+/// - `n >= 1` and `header == *src`.
+/// - `src` and `dst` must be 8-byte aligned, valid for reads/writes of `n` `u64` words, and
+///   non-overlapping.
+#[inline(always)]
+pub(crate) unsafe fn copy_boxed_words(src: *const u64, dst: *mut u64, header: u64, n: usize) {
+    debug_assert!(n >= 1);
+    unsafe {
+        *dst = header;
+        match n {
+            1 => {}
+            2 => {
+                *dst.add(1) = *src.add(1);
+            }
+            3 => {
+                *dst.add(1) = *src.add(1);
+                *dst.add(2) = *src.add(2);
+            }
+            4 => {
+                *dst.add(1) = *src.add(1);
+                *dst.add(2) = *src.add(2);
+                *dst.add(3) = *src.add(3);
+            }
+            5..=8 => {
+                *dst.add(1) = *src.add(1);
+                *dst.add(2) = *src.add(2);
+                *dst.add(3) = *src.add(3);
+                *dst.add(4) = *src.add(4);
+                if n >= 6 {
+                    *dst.add(5) = *src.add(5);
+                }
+                if n >= 7 {
+                    *dst.add(6) = *src.add(6);
+                }
+                if n >= 8 {
+                    *dst.add(7) = *src.add(7);
+                }
+            }
+            _ => copy_words_bulk(src.add(1), dst.add(1), n - 1),
+        }
+    }
+}
+
 /// Copies one object shallowly into `a` (children still point at the source).
 pub(crate) fn copy_shallow<A: TermAlloc + ?Sized>(t: Eterm, a: &mut A) -> Eterm {
     if !needs_copy(t) {
@@ -1349,15 +1404,16 @@ pub(crate) fn copy_shallow<A: TermAlloc + ?Sized>(t: Eterm, a: &mut A) -> Eterm 
     unsafe {
         if t.is_cons() {
             let p = a.alloc_words(2);
-            *p = *t.cons_ptr();
-            *p.add(1) = *t.cons_ptr().add(1);
+            let src = t.cons_ptr();
+            *p = *src;
+            *p.add(1) = *src.add(1);
             return Eterm::make_cons(p);
         }
         let src = t.boxed_ptr();
         let header = *src;
         let n = 1 + header_arity(header);
         let p = a.alloc_words(n);
-        std::ptr::copy_nonoverlapping(src, p, n);
+        copy_boxed_words(src, p, header, n);
         retain_copied_offheap_with_header(a, p, header);
         Eterm::make_boxed(p)
     }
@@ -1533,11 +1589,15 @@ fn plan_fragment_copy(t: Eterm) -> (Eterm, HeapFrag) {
             let entry = slot.assume_init_read();
             let dest = base.add(entry.start as usize);
             let term = if entry.term.is_cons() {
-                core::ptr::copy_nonoverlapping(entry.term.cons_ptr(), dest, 2);
+                let src = entry.term.cons_ptr();
+                *dest = *src;
+                *dest.add(1) = *src.add(1);
                 Eterm::make_cons(dest)
             } else {
-                core::ptr::copy_nonoverlapping(entry.term.boxed_ptr(), dest, entry.words as usize);
-                retain_copied_offheap_with_header(&mut frag, dest, *dest);
+                let src = entry.term.boxed_ptr();
+                let header = *src;
+                copy_boxed_words(src, dest, header, entry.words as usize);
+                retain_copied_offheap_with_header(&mut frag, dest, header);
                 Eterm::make_boxed(dest)
             };
             if index == 0 {
@@ -2036,6 +2096,46 @@ mod tests {
             let (copy, frag) = copy_to_frag(root);
             assert_eq!(frag.used_words(), expected);
             assert!(term::eq_exact(root, copy));
+        }
+    }
+
+    #[test]
+    fn copy_boxed_words_and_plan_fragment_copy_cover_all_inline_and_bulk_arities() {
+        let mut src = HeapFrag::new();
+        let big = make_binary(&mut src, &[0x5au8; 128]);
+        let rc = unsafe { offheap_of(big.boxed_ptr()) };
+        assert_eq!(unsafe { (*rc).refc.load(Ordering::Relaxed) }, 1);
+
+        // Exercise every inline arity (`n = 1..=8`) plus bulk (`n = 9..=13`) through both
+        // `plan_fragment_copy` (`copy_to_frag`) and `copy_shallow` (`copy_term`).
+        for arity in 0..=12usize {
+            let elems: Vec<Eterm> = (0..arity)
+                .map(|i| {
+                    if i == 0 && arity > 0 {
+                        big
+                    } else {
+                        Eterm::small(i as i64 * 17)
+                    }
+                })
+                .collect();
+            let tup = make_tuple(&mut src, &elems);
+            let pair = make_cons(&mut src, tup, Eterm::small(arity as i64));
+
+            let (frag_copy, frag) = copy_to_frag(pair);
+            assert!(term::eq_exact(pair, frag_copy));
+            assert_eq!(frag.used_words(), size_of_term(pair));
+            let expected_rc = if arity > 0 { 2 } else { 1 };
+            assert_eq!(unsafe { (*rc).refc.load(Ordering::Relaxed) }, expected_rc);
+            drop(frag);
+            assert_eq!(unsafe { (*rc).refc.load(Ordering::Relaxed) }, 1);
+
+            let mut dst = HeapFrag::new();
+            let direct_copy = copy_term(pair, &mut dst);
+            assert!(term::eq_exact(pair, direct_copy));
+            assert_eq!(dst.used_words(), size_of_term(pair));
+            assert_eq!(unsafe { (*rc).refc.load(Ordering::Relaxed) }, expected_rc);
+            drop(dst);
+            assert_eq!(unsafe { (*rc).refc.load(Ordering::Relaxed) }, 1);
         }
     }
 }

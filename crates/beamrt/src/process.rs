@@ -178,6 +178,8 @@ const SIZES: [usize; 23] = [
 
 /// Ladder sizes below the large-block threshold (`heap::POOL_MIN_WORDS`, 16 Ki words).
 pub(crate) const SMALL_LADDER_SIZES: usize = 9;
+/// Largest heap-ladder size served by the small-block pool (below `heap::POOL_MIN_WORDS`).
+pub(crate) const SMALL_LADDER_MAX_WORDS: usize = SIZES[SMALL_LADDER_SIZES - 1];
 const _: () =
     assert!(SIZES[SMALL_LADDER_SIZES - 1] < 16 * 1024 && SIZES[SMALL_LADDER_SIZES] >= 16 * 1024);
 
