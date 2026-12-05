@@ -1520,3 +1520,134 @@ fn ets_public_set_concurrent_update_counter_and_insert() {
     assert_eq!(tab.size(), keys as usize);
     assert_eq!(total, (threads * per) as i128);
 }
+
+fn concurrent_opts(ty: TableType) -> TableOpts {
+    TableOpts {
+        ty,
+        access: Access::Public,
+        read_concurrency: true,
+        write_concurrency: true,
+        ..TableOpts::default()
+    }
+}
+
+#[test]
+fn ets_concurrent_writes_keep_the_decentralized_size_exact() {
+    use std::sync::atomic::AtomicBool;
+    let owner = fresh_pid();
+    for ty in [TableType::Set, TableType::OrderedSet, TableType::Bag] {
+        let tab = ets::new_table(a("conc_size"), concurrent_opts(ty), owner).unwrap();
+        let stop = AtomicBool::new(false);
+        let kept = std::thread::scope(|threads| {
+            // `member` and `info(size)` readers run against every write.
+            let readers: Vec<_> = (0..2)
+                .map(|_| {
+                    threads.spawn(|| {
+                        while !stop.load(Ordering::Relaxed) {
+                            assert!(tab.size() <= 4 * 2_000);
+                            let _ = tab.member(owner, heap::small(5)).unwrap();
+                        }
+                    })
+                })
+                .collect();
+            let writers: Vec<_> = (0..4i64)
+                .map(|w| {
+                    let tab = &tab;
+                    threads.spawn(move || {
+                        let mut h = Heap::new();
+                        let mut kept = 0usize;
+                        for i in 0..2_000 {
+                            let key = heap::small(w * 10_000 + i);
+                            let row = h.tuple(&[key, key]);
+                            tab.insert(owner, &[row]).unwrap();
+                            if i % 3 == 0 {
+                                tab.delete(owner, key).unwrap();
+                            } else {
+                                kept += 1;
+                            }
+                        }
+                        kept
+                    })
+                })
+                .collect();
+            let kept: usize = writers.into_iter().map(|w| w.join().unwrap()).sum();
+            stop.store(true, Ordering::Relaxed);
+            readers.into_iter().for_each(|r| r.join().unwrap());
+            kept
+        });
+        assert_eq!(tab.size(), kept, "{ty:?}");
+        let mut out = Heap::new();
+        let mut objects = 0;
+        for w in 0..4i64 {
+            for i in 0..2_000 {
+                objects += tab.lookup(owner, heap::small(w * 10_000 + i), &mut out).unwrap().len();
+            }
+        }
+        assert_eq!(objects, kept, "{ty:?}");
+        ets::delete_table(&tab, owner).unwrap();
+    }
+}
+
+#[test]
+fn ets_delete_frees_objects_while_other_threads_cache_the_table() {
+    use std::sync::atomic::AtomicBool;
+    let owner = fresh_pid();
+    for ty in [TableType::Set, TableType::OrderedSet] {
+        let tab = ets::new_table(a("conc_delete"), concurrent_opts(ty), owner).unwrap();
+        let tid = heap::small(tab.tid as i64);
+        let mut h = Heap::new();
+        let blob = h.binary(&[7; 48]);
+        for i in 0..2_000 {
+            let row = h.tuple(&[heap::small(i), blob]);
+            tab.insert(owner, &[row]).unwrap();
+        }
+        assert!(tab.memory_words() > 2_000);
+        let (cached_tx, cached_rx) = std::sync::mpsc::channel();
+        let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+        let stop = AtomicBool::new(false);
+        std::thread::scope(|threads| {
+            // Owned here so a failed assertion below releases the caching thread.
+            let done_tx = done_tx;
+            // Another thread resolves the table (its whereis cache now holds it) and stays.
+            threads.spawn(move || {
+                assert!(ets::whereis(tid).is_some());
+                cached_tx.send(()).unwrap();
+                let _ = done_rx.recv();
+                // Its cache entry is stale now.
+                assert!(ets::whereis(tid).is_none());
+            });
+            // Writers race the deletion through their own references.
+            let racers: Vec<_> = (0..3i64)
+                .map(|w| {
+                    let (tab, stop) = (&tab, &stop);
+                    threads.spawn(move || {
+                        let mut h = Heap::new();
+                        let mut i = 0;
+                        while !stop.load(Ordering::Relaxed) {
+                            let key = heap::small(100_000 * (w + 1) + i % 512);
+                            let row = h.tuple(&[key, key]);
+                            match tab.insert(owner, &[row]) {
+                                Ok(()) | Err(ets::EtsError::NoTable) => {}
+                                Err(e) => panic!("{e:?}"),
+                            }
+                            i += 1;
+                            if i % 512 == 0 {
+                                h.clear();
+                            }
+                        }
+                    })
+                })
+                .collect();
+            cached_rx.recv().unwrap();
+            ets::delete_table(&tab, owner).unwrap();
+            stop.store(true, Ordering::Relaxed);
+            racers.into_iter().for_each(|r| r.join().unwrap());
+            // The other thread still caches the table, yet its objects are gone.
+            assert!(Arc::strong_count(&tab) >= 2, "{ty:?}");
+            assert_eq!(tab.memory_words(), 0, "{ty:?}");
+            assert_eq!(tab.size(), 0, "{ty:?}");
+            assert_eq!(tab.member(owner, heap::small(1)), Err(ets::EtsError::NoTable));
+            done_tx.send(()).unwrap();
+        });
+    }
+}

@@ -89,11 +89,11 @@ fn ets_err(_: EtsError) -> Exc {
     Exc::badarg()
 }
 
-fn table(t: Eterm) -> Result<Arc<Table>, Exc> {
+fn table(t: Eterm) -> Result<ets::TableRef, Exc> {
     if !(t.is_atom() || t.as_small().is_some()) {
         return Err(Exc::badarg());
     }
-    ets::whereis(t.0).ok_or_else(Exc::badarg)
+    ets::whereis_ref(t.0).ok_or_else(Exc::badarg)
 }
 
 fn caller(p: &Process) -> nh::Term {
@@ -505,6 +505,7 @@ pub fn ets_select3(p: &mut Process, x: &[Eterm]) -> BifResult {
     let spec = Arc::new(match_spec(x[1], &mut h)?);
     charge(p, limit);
     let chunk = tab
+        .to_arc()
         .select_chunk_start(caller(p), spec, limit, false, &mut h)
         .map_err(ets_err)?;
     chunk_out(p, chunk)
@@ -541,6 +542,7 @@ pub fn ets_select_reverse3(p: &mut Process, x: &[Eterm]) -> BifResult {
     let spec = Arc::new(match_spec(x[1], &mut h)?);
     charge(p, limit);
     let chunk = tab
+        .to_arc()
         .select_chunk_start(caller(p), spec, limit, true, &mut h)
         .map_err(ets_err)?;
     chunk_out(p, chunk)
@@ -590,6 +592,7 @@ pub fn ets_match3(p: &mut Process, x: &[Eterm]) -> BifResult {
     let spec = Arc::new(MatchSpec::from_match_pattern(pat).map_err(|_| Exc::badarg())?);
     charge(p, limit);
     let chunk = tab
+        .to_arc()
         .select_chunk_start(caller(p), spec, limit, false, &mut h)
         .map_err(ets_err)?;
     chunk_out(p, chunk)
@@ -612,6 +615,7 @@ pub fn ets_match_object3(p: &mut Process, x: &[Eterm]) -> BifResult {
     let spec = Arc::new(MatchSpec::from_object_pattern(pat).map_err(|_| Exc::badarg())?);
     charge(p, limit);
     let chunk = tab
+        .to_arc()
         .select_chunk_start(caller(p), spec, limit, false, &mut h)
         .map_err(ets_err)?;
     chunk_out(p, chunk)
@@ -651,7 +655,7 @@ pub fn ets_internal_request_all(p: &mut Process, _: &[Eterm]) -> BifResult {
 
 pub fn ets_rename(p: &mut Process, x: &[Eterm]) -> BifResult {
     let tab = table(x[0])?;
-    let res = tab.rename(caller(p), x[1].0).map_err(ets_err)?;
+    let res = tab.to_arc().rename(caller(p), x[1].0).map_err(ets_err)?;
     Ok(Eterm(res))
 }
 
