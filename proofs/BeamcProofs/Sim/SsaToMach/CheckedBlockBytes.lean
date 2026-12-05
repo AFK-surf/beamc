@@ -103,16 +103,17 @@ private theorem storePhase {src base : U8} {off : I32} {before after words}
 /-- A byte run consists of the actual debit and branch, the modeled runtime
 return on the taken edge, and actual instructions up to the return boundary.
 The cold run saves its live word before Yield and restores it after Yield.
-The trace records the scheduling observation from the decoded branch. -/
+The source trace charges the full cost. The decoded branch uses the clipped
+native immediate, and the language observations agree after erasing yields. -/
 def Site.Refines (site : Site p runtime entry) (placement : FullTrace.Placement) (value : Bool)
     (I : Mach.LTS) (reds : RedsBackend I.St) (reload : I.St → I.St)
     (result : I.St → BitVec 64) (address : Nat → Nat) (cpu : I.St) : Prop :=
-  let taken := decide (entry.process.reds ≤ site.cost.val.toNat)
+  let taken := decide (entry.process.reds ≤ site.nativeCost)
   let ret := FullVal.int (site.word value).bv.toInt
   ∃ trace debit saved last,
     TracedStep.run (FullTrace.step runtime p placement) 4 entry =
       (trace ++ [.evReturn ret], some (.inl (.returned ret))) ∧
-    reds.check cpu site.cost.val.toNat taken debit ∧
+    reds.check cpu site.nativeCost taken debit ∧
     reds.pc debit = address (if taken then 6 else 2) ∧
     Mach.Star I debit [] saved ∧
     reds.pc saved = address (if taken then 8 else 2) ∧
@@ -120,7 +121,7 @@ def Site.Refines (site : Site p runtime entry) (placement : FullTrace.Placement)
     Mach.Star I (if taken then reload saved else saved) [] last ∧
     reds.pc last = address 16 ∧ result last = (site.word value).bv ∧
     eraseYields trace = eraseYields (yieldTrace taken) ∧
-    (entry.process.reds ≠ site.cost.val.toNat → trace = yieldTrace taken)
+    trace = yieldTrace (decide (entry.process.reds < site.cost.val))
 
 private theorem Site.linkBytes (site : Site p runtime entry) (placement : FullTrace.Placement)
     (clobber : Nat → BitVec 64) (stack : StackWindow)
@@ -132,15 +133,15 @@ private theorem Site.linkBytes (site : Site p runtime entry) (placement : FullTr
     (reloadMatch : ∀ {m cpu}, m.pc = 8 → agree m cpu → agree (refill reds clobber stack m) (reload cpu))
     (reloadCounter : ∀ cpu, backend.counter (reload cpu) = abi.CONTEXT_REDS.bv)
     (check : ∀ {m n cpu taken}, m.pc = 0 → agree m cpu →
-      MachReduction (site.ops reds).val reds site.cost m taken n →
-      ∃ last, backend.check cpu site.cost.val.toNat taken last ∧ agree n last)
+      MachReduction (site.ops reds).val reds site.debit m taken n →
+      ∃ last, backend.check cpu site.nativeCost taken last ∧ agree n last)
     {m : MState} {cpu : I.St} {value : Bool}
     (initial : m.pc = 0) (matched : agree m cpu)
     (counter : (m.regs reds.val).toInt = entry.process.reds) (counterReg : reds.val ≠ 1)
     (stackNe : (stackReg reds).val ≠ reds.val)
     (tested : site.condition.read entry.frame.regs = some (.bool value)) (encoded : m.regs 1 = boolWord value) :
     site.Refines placement value I backend reload result address cpu := by
-  let taken := decide (entry.process.reds ≤ site.cost.val.toNat)
+  let taken := decide (entry.process.reds ≤ site.nativeCost)
   obtain ⟨trace, debited, stored, final, source, reduced, atDebit, saveMach, atStore,
       continueMach, atFinal, returned, quiet, exactTrace⟩ :=
     site.execute placement initial counter counterReg stackNe clobber stack tested encoded
@@ -180,7 +181,8 @@ theorem Site.x86 (site : Site p runtime entry) (placement : FullTrace.Placement)
     (fun _ => by simp [x86RedsBackend, x86Reload, refillReg]) ?_ initial
     (x86Init_match address m flags) counter (by decide) (by unfold stackReg; decide) tested encoded
   intro before after cpu taken _ matching reduced
-  change ∃ last, X86Reduction e.buf.val cpu site.cost.val.toNat taken last ∧ X86Match address after last
+  change ∃ last, X86Reduction e.buf.val cpu site.nativeCost taken last ∧ X86Match address after last
+  rw [← site.debit_val]
   exact placed.reduction matching reduced
 
 set_option maxRecDepth 4096 in
@@ -212,7 +214,8 @@ theorem Site.a64 (site : Site p runtime entry) (placement : FullTrace.Placement)
     ?_ initial ((a64_fused_match_boundary (initial.symm ▸ first)).mpr (a64Init_match address m flags))
     counter (by decide) (by unfold stackReg; decide) tested encoded
   intro before after cpu taken pos matching reduced
-  change ∃ last, A64Reduction e.buf.val cpu site.cost.val.toNat taken last ∧ A64FusedMatch address pending after last
+  change ∃ last, A64Reduction e.buf.val cpu site.nativeCost taken last ∧ A64FusedMatch address pending after last
+  rw [← site.debit_val]
   exact placed.reduction (pos.symm ▸ first) matching reduced
 
 end BeamcProofs.Sim.SsaToMach.CheckedBlock

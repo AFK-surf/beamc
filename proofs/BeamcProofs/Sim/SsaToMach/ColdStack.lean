@@ -21,6 +21,65 @@ def coldStack (stack : StackWindow) (sp : BitVec 64) (mem : Memory) : Memory := 
   if 0 < distance ∧ distance ≤ stack.depth then stack.bytes (stack.depth - distance)
   else mem address
 
+theorem coldStack_empty (sp : BitVec 64) (mem : Memory) :
+    coldStack StackWindow.empty sp mem = mem := by
+  funext address
+  apply ite_eq_right
+  change 0 < (sp - address).toNat ∧ (sp - address).toNat ≤ 0 → _
+  omega
+
+private theorem call_distance (sp : BitVec 64) {i : Nat} (hi : i < 8) :
+    (sp - (sp - 8 + BitVec.ofNat 64 i)).toNat = 8 - i := by
+  have cancel : sp - (sp - 8 + BitVec.ofNat 64 i) = 8 - BitVec.ofNat 64 i := by abel
+  rw [cancel]
+  interval_cases i <;> decide
+
+private theorem call_byte (mem : Memory) (base word : BitVec 64) {i : Nat} (hi : i < 8) :
+    (mem.write64 base word) (base + BitVec.ofNat 64 i) = word.extractLsb' (8 * i) 8 := by
+  have different {a b : BitVec 64} (h : a ≠ b) : base + a ≠ base + b :=
+    fun same => h (add_left_cancel same)
+  interval_cases i <;> simp [Memory.write64, List.range_succ, Function.update, different]
+
+theorem coldStack_callSlot (sp word : BitVec 64) (mem : Memory) :
+    coldStack (StackWindow.callSlot word) sp mem = mem.write64 (sp - 8) word := by
+  funext address
+  change (if 0 < (sp - address).toNat ∧ (sp - address).toNat ≤ 8
+    then word.extractLsb' (8 * (8 - (sp - address).toNat)) 8 else mem address) = _
+  split
+  · rename_i inside
+    generalize hd : (sp - address).toNat = d at inside ⊢
+    let i := 8 - d
+    have hi : i < 8 := by dsimp [i]; omega
+    have distance := call_distance sp hi
+    have equal : sp - (sp - 8 + BitVec.ofNat 64 i) = sp - address := by
+      apply BitVec.eq_of_toNat_eq
+      rw [distance, hd]
+      dsimp [i]
+      omega
+    have atByte : address = sp - 8 + BitVec.ofNat 64 i := by
+      calc
+        address = sp - (sp - address) := by abel
+        _ = _ := by rw [← equal]; abel
+    change word.extractLsb' (8 * i) 8 = _
+    rw [atByte]
+    exact (call_byte mem (sp - 8) word hi).symm
+  · rename_i outside
+    unfold Memory.write64
+    have separate : ∀ i ∈ List.range 8, address ≠ sp - 8 + BitVec.ofNat 64 i := by
+      intro i member equal
+      have hi := List.mem_range.mp member
+      apply outside
+      rw [equal, call_distance sp hi]
+      omega
+    generalize List.range 8 = offsets at *
+    induction offsets generalizing mem with
+    | nil => rfl
+    | cons i rest ih =>
+      simp only [List.foldl_cons]
+      rw [← ih (Function.update mem (sp - 8 + BitVec.ofNat 64 i) (word.extractLsb' (8 * i) 8))
+        (fun j member => separate j (List.mem_cons_of_mem _ member))]
+      exact (Function.update_of_ne (separate i (List.mem_cons_self ..)) _ mem).symm
+
 theorem coldStack_read64 (stack : StackWindow) (sp : BitVec 64) (mem : Memory) :
     (coldStack stack sp mem).read64 (sp + 16) = mem.read64 (sp + 16) := by
   have keep (offset : BitVec 64) (bounded : offset.toNat < 8) :
