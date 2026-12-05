@@ -12,6 +12,8 @@ selected boundary, and the rank covers quiet runs from the emitted entry.
 
 namespace BeamcProofs.Sim.EndToEnd.OptimizerChargedWitness
 
+open SsaToMach (foldedReturnSite)
+
 open Aeneas Aeneas.Std Result beamc_core
 open BeamcProofs.Spec FullMachine
 open Opt.FullPassSound (MachOpSelection)

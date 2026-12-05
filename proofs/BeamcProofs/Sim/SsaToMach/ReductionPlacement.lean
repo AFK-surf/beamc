@@ -131,6 +131,16 @@ private theorem unpaid_initial {edges blocks order node}
   by_contra paid
   simp [cycleCost, paid] at unpaid
 
+/-- A strict rank along each edge rules out a nonempty cycle. -/
+theorem noCycle_of_rank {Vertex Rank : Type} [Preorder Rank] {edge : Vertex → Vertex → Prop}
+    (rank : Vertex → Rank) (ordered : ∀ {a b}, edge a b → rank a < rank b)
+    {node : Vertex} (cycle : Relation.TransGen edge node node) : False := by
+  have increasing {a b} (path : Relation.TransGen edge a b) : rank a < rank b := by
+    induction path with
+    | single step => exact ordered step
+    | tail _ step ih => exact ih.trans (ordered step)
+  exact lt_irrefl _ (increasing cycle)
+
 /-- The local DFS facts suffice to rule out cycles with no charged block.
 An edge either points to an active ancestor or decreases finish time. Every
 uncharged edge left after placement must take the latter case. -/
@@ -147,12 +157,7 @@ theorem noUnchargedCycle {edges blocks order node}
       have toInitial := unpaid_initial toFree
       simp [cycleCost, toInitial, marked] at toFree
     · exact forward
-  have along {source target} (path : Relation.TransGen (UnchargedEdge edges blocks order) source target) :
-      order.finished target < order.finished source := by
-    induction path with
-    | single edge => exact less edge
-    | tail _ edge ih => exact (less edge).trans ih
-  exact (Nat.lt_irrefl _) (along cycle)
+  exact noCycle_of_rank (Rank := OrderDual Nat) order.finished less cycle
 
 /-- The selector bounds the debit to the largest twelve-bit immediate. -/
 def emittedCost (cost : Nat) : Nat := min cost 4095

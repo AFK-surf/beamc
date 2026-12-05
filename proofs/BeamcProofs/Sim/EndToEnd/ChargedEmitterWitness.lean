@@ -3,6 +3,8 @@ import BeamcProofs.Sim.SsaToMach.FoldedReturnSite
 
 namespace BeamcProofs.Sim.EndToEnd.OptimizerChargedWitness
 
+open SsaToMach (foldedReturnSite)
+
 open Aeneas Aeneas.Std Result beamc_core
 
 def a64Ops : Slice mach.MachOp :=

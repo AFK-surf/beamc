@@ -1,11 +1,11 @@
 import BeamcProofs.Sim.SsaToMach.CheckedReturn
 import BeamcProofs.Sim.EndToEnd.OptimizerWitness
 
-namespace BeamcProofs.Sim.EndToEnd.OptimizerChargedWitness
+namespace BeamcProofs.Sim.SsaToMach
 
 open Opt.FullPassSound.ProductionDriverStages (arithFoldAfterFullSsa)
-open OptimizerWitness (optimizerEntry)
-open SsaToMach.CheckedReturn (Site)
+open EndToEnd.OptimizerWitness (optimizerEntry)
+open CheckedReturn (Site)
 
 /-- Shared description of the two return rows in the actual Fold output. -/
 def foldedReturnSite : Site arithFoldAfterFullSsa optimizerEntry where
@@ -16,4 +16,4 @@ def foldedReturnSite : Site arithFoldAfterFullSsa optimizerEntry where
   terminal := .inr rfl
   outermost := rfl
 
-end BeamcProofs.Sim.EndToEnd.OptimizerChargedWitness
+end BeamcProofs.Sim.SsaToMach

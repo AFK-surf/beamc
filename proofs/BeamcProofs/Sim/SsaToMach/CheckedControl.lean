@@ -1,5 +1,6 @@
 import BeamcProofs.Sim.MachToIsa.ChargedLayout
 import BeamcProofs.Sim.SsaToMach.FullTrace
+import BeamcProofs.Sim.SsaToMach.ReductionPlacement
 
 namespace BeamcProofs.Sim.SsaToMach.CheckedControl
 
@@ -36,6 +37,35 @@ theorem reduction {ops rest : List mach.MachOp} {m : MState} {reg : U8} {cost : 
   · rfl
   · exact ⟨target, coldAt, rfl⟩
 
+private theorem charge_step {World : Type} {runtime : Runtime World} {p : FullSsa.Program}
+    {layout : FullTrace.Placement} {s : FullMachine.State World} {cost : Nat}
+    (read : (p.blocks s.currentModule)[s.frame.point.pc]? = some (.control (.checkReductions cost))) :
+    FullTrace.step runtime p layout s =
+      .next (yieldTrace (decide (s.process.reds < cost))) (s.charge runtime cost).2.advance := by
+  rw [FullTrace.step_correct]
+  change (match (p.blocks s.currentModule)[s.frame.point.pc]? with
+    | none => TracedStep.stuck
+    | some block => FullSsa.exec runtime p s block) = _
+  rw [read]
+  by_cases low : s.process.reds < cost
+  all_goals simp [FullSsa.exec, FullSsa.execTerm, FullMachine.State.charge, Spec.charge, yieldTrace, low]
+
+private theorem debit_condition {m : MState} {reg : U8} {cost : I32} {budget : Nat}
+    (positive : 0 < cost.val) (fits : cost.val < 4096)
+    (counter : (m.regs reg.val).toInt = budget) :
+    (machDebit reg cost m).condition .Le = some (decide (budget ≤ cost.val.toNat)) := by
+  have signed : (cost.bv.signExtend 64).toInt = cost.val := by
+    rw [BitVec.toInt_signExtend]
+    change cost.val.bmod (2 ^ 32) = cost.val
+    apply Int.bmod_eq_of_le <;> norm_num <;> omega
+  change some (decide ((m.regs reg.val).toInt ≤ (cost.bv.signExtend 64).toInt)) = _
+  rw [counter, signed]
+  have agrees : ((budget : Int) ≤ cost.val) ↔ budget ≤ cost.val.toNat := by omega
+  simp only [agrees]
+
+private theorem erase_yield (b : Bool) : eraseYields (yieldTrace b) = [] := by
+  cases b <;> rfl
+
 /-- The native check branches when spending reaches zero. The source yields
 only when the current budget is insufficient. Both checks have the same
 language trace, and their yield observations agree away from equality. A
@@ -57,30 +87,41 @@ theorem source_reduction {World : Type} {runtime : Runtime World} {p : FullSsa.P
       (s.process.reds ≠ cost.val.toNat → trace = yieldTrace taken) := by
   let taken := decide (s.process.reds ≤ cost.val.toNat)
   let yielded := decide (s.process.reds < cost.val.toNat)
-  have signed : (cost.bv.signExtend 64).toInt = cost.val := by
-    rw [BitVec.toInt_signExtend]
-    change cost.val.bmod (2 ^ 32) = cost.val
-    apply Int.bmod_eq_of_le <;> norm_num <;> omega
-  have condition : (machDebit reg cost m).condition .Le = some taken := by
-    change some (decide ((m.regs reg.val).toInt ≤ (cost.bv.signExtend 64).toInt)) = some taken
-    rw [counter, signed]
-    have agrees : ((s.process.reds : Int) ≤ cost.val) ↔ s.process.reds ≤ cost.val.toNat := by omega
-    simp only [taken, agrees]
-  have source : FullTrace.step runtime p layout s =
-      .next (yieldTrace yielded) (s.charge runtime cost.val.toNat).2.advance := by
-    rw [FullTrace.step_correct]
-    change (match (p.blocks s.currentModule)[s.frame.point.pc]? with
-      | none => TracedStep.stuck
-      | some block => FullSsa.exec runtime p s block) = _
-    rw [read]
-    by_cases low : s.process.reds < cost.val.toNat
-    all_goals simp [FullSsa.exec, FullSsa.execTerm, FullMachine.State.charge, Spec.charge, yieldTrace, yielded, low]
-  refine ⟨_, source, reduction compiled coldAt positive fits condition, ?_, ?_⟩
-  · have quiet (b : Bool) : eraseYields (yieldTrace b) = [] := by cases b <;> rfl
-    exact (quiet yielded).trans (quiet taken).symm
+  refine ⟨_, charge_step read, reduction compiled coldAt positive fits
+    (debit_condition positive fits counter), ?_, ?_⟩
+  · exact (erase_yield yielded).trans (erase_yield taken).symm
   · intro different
     have agrees : s.process.reds < cost.val.toNat ↔ s.process.reds ≤ cost.val.toNat := by omega
-    simp only [yielded, agrees]
+    simp only [agrees]
+
+/-- Source charging consumes the full placed cost. The native check spends
+4095 when that cost exceeds its immediate field. Their scheduling observations
+can differ, while the language traces agree after erasure. -/
+theorem source_reduction_clamped {World : Type} {runtime : Runtime World} {p : FullSsa.Program}
+    {layout : FullTrace.Placement} {s : FullMachine.State World}
+    {ops rest : List mach.MachOp} {m : MState} {reg : U8} {cost : Nat}
+    {cold : U32} {target : Nat}
+    (large : 4095 < cost)
+    (read : (p.blocks s.currentModule)[s.frame.point.pc]? = some (.control (.checkReductions cost)))
+    (compiled : ops.drop m.pc = reductionOps reg (ReductionPlacement.debitImmediate cost) cold ++ rest)
+    (coldAt : LabelAt ops cold target)
+    (counter : (m.regs reg.val).toInt = s.process.reds) :
+    let debit := ReductionPlacement.debitImmediate cost
+    let taken := decide (s.process.reds ≤ 4095)
+    ∃ trace, FullTrace.step runtime p layout s = .next trace (s.charge runtime cost).2.advance ∧
+      debit.val = 4095 ∧
+      MachReduction ops reg debit m taken
+        (if taken then (machDebit reg debit m).goto target else (machDebit reg debit m).adv) ∧
+      eraseYields trace = eraseYields (yieldTrace taken) := by
+  have immediate : (ReductionPlacement.debitImmediate cost).val = 4095 := by
+    rw [ReductionPlacement.debitImmediate_val, ReductionPlacement.emittedCost_large (by omega)]
+    rfl
+  have positive : 0 < (ReductionPlacement.debitImmediate cost).val := by rw [immediate]; decide
+  have fits : (ReductionPlacement.debitImmediate cost).val < 4096 := by rw [immediate]; decide
+  have tested := debit_condition positive fits counter
+  rw [immediate] at tested
+  exact ⟨_, charge_step read, immediate, reduction compiled coldAt positive fits tested,
+    (erase_yield _).trans (erase_yield _).symm⟩
 
 /-- A supported forward conditional selects the same successor in the source
 and in the emitted compare, conditional jump, and fallthrough jump. -/

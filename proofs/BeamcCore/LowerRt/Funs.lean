@@ -2,7 +2,7 @@
 -- [beamc_core]: function definitions
 module
 public import Aeneas
-public import BeamcCore.Opt.Funs
+public import BeamcCore.Opt.Stages
 @[expose] public section
 open Aeneas Aeneas.Std Result ControlFlow Error
 set_option linter.dupNamespace false
@@ -22,6 +22,488 @@ set_option maxRecDepth 2048
 namespace BeamcCore.LowerRt
 
 open BeamcCore.Opt
+
+/-- [beamc_core::lower_rt::EdgeList]
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2152:0-2156:1 -/
+structure lower_rt.EdgeList where
+  «from» : alloc.vec.Vec Std.U32
+  «to» : alloc.vec.Vec Std.U32
+  exit : alloc.vec.Vec Std.U32
+
+/-- [beamc_core::lower_rt::err]:
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 81:0-83:1 -/
+def lower_rt.err (msg : Str) : Result CompileError := do
+  let s ← alloc.string.String.Insts.CoreConvertFromShared0Str.from msg
+  CompileError.new (toStr "lower_rt") s
+
+/-- [beamc_core::lower_rt::first_reds_check]: loop body 0:
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2194:4-2203:5 -/
+@[rust_loop_body]
+def lower_rt.first_reds_check_loop.body
+  (blk : ssa.SsaBlock) (k : Std.Usize) (found : Std.U32) :
+  Result (ControlFlow (Std.Usize × Std.U32) Std.U32)
+  := do
+  let i := alloc.vec.Vec.len blk.instrs
+  if k < i
+  then
+    let found1 ←
+      if found = core.num.U32.MAX
+      then
+        do
+        let si ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            ssa.SsaInstr) blk.instrs k
+        match si with
+        | ssa.SsaInstr.ConstSmall _ _ => ok found
+        | ssa.SsaInstr.ConstAtom _ _ => ok found
+        | ssa.SsaInstr.ConstNil _ => ok found
+        | ssa.SsaInstr.ConstFloatBits _ _ => ok found
+        | ssa.SsaInstr.BoxI64 _ _ => ok found
+        | ssa.SsaInstr.UnboxI64 _ _ _ => ok found
+        | ssa.SsaInstr.Add _ _ _ _ => ok found
+        | ssa.SsaInstr.Sub _ _ _ _ => ok found
+        | ssa.SsaInstr.Mul _ _ _ _ => ok found
+        | ssa.SsaInstr.IntDiv _ _ _ _ => ok found
+        | ssa.SsaInstr.IntRem _ _ _ _ => ok found
+        | ssa.SsaInstr.CmpEq _ _ _ => ok found
+        | ssa.SsaInstr.CmpLt _ _ _ => ok found
+        | ssa.SsaInstr.MakeTuple _ _ _ => ok found
+        | ssa.SsaInstr.TupleGet _ _ _ => ok found
+        | ssa.SsaInstr.MakeCons _ _ _ => ok found
+        | ssa.SsaInstr.ConsHead _ _ => ok found
+        | ssa.SsaInstr.ConsTail _ _ => ok found
+        | ssa.SsaInstr.CallDirect _ _ _ _ => ok found
+        | ssa.SsaInstr.CallBif _ _ _ _ _ => ok found
+        | ssa.SsaInstr.CallApply _ _ _ _ _ => ok found
+        | ssa.SsaInstr.Send _ _ _ _ => ok found
+        | ssa.SsaInstr.RecvPeek _ _ => ok found
+        | ssa.SsaInstr.RecvWait _ _ => ok found
+        | ssa.SsaInstr.RecvRemove => ok found
+        | ssa.SsaInstr.RedsCheck cost =>
+          if cost > 0#u32
+          then ok (UScalar.cast .U32 k)
+          else ok found
+        | ssa.SsaInstr.HeapCheck _ => ok found
+        | ssa.SsaInstr.Line _ => ok found
+        | ssa.SsaInstr.ConstLiteral _ _ => ok found
+        | ssa.SsaInstr.MakeFun _ _ _ => ok found
+        | ssa.SsaInstr.CallFun _ _ _ _ => ok found
+        | ssa.SsaInstr.Prim _ _ _ _ => ok found
+      else ok found
+    let k1 ← k + 1#usize
+    ok (cont (k1, found1))
+  else ok (done found)
+
+/-- [beamc_core::lower_rt::first_reds_check]: loop 0:
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2194:4-2203:5 -/
+@[rust_loop]
+def lower_rt.first_reds_check_loop
+  (blk : ssa.SsaBlock) (k : Std.Usize) (found : Std.U32) : Result Std.U32 := do
+  loop
+    (fun (k1, found1) => lower_rt.first_reds_check_loop.body blk k1 found1)
+    (k, found)
+
+/-- [beamc_core::lower_rt::first_reds_check]:
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2191:0-2205:1 -/
+@[reducible]
+def lower_rt.first_reds_check (blk : ssa.SsaBlock) : Result Std.U32 := do
+  lower_rt.first_reds_check_loop blk 0#usize core.num.U32.MAX
+
+/-- [beamc_core::lower_rt::verify_cycle_reductions]: loop body 0:
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2216:4-2219:5
+    Visibility: public -/
+@[rust_loop_body]
+def lower_rt.verify_cycle_reductions_loop0.body
+  (v : alloc.vec.Vec ssa.SsaBlock) (nb : Std.Usize)
+  (first : alloc.vec.Vec Std.U32) (b : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × Std.Usize) (alloc.vec.Vec
+    Std.U32))
+  := do
+  if b < nb
+  then
+    let sb ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
+        v b
+    let i ← lower_rt.first_reds_check sb
+    let first1 ← alloc.vec.Vec.push first i
+    let b1 ← b + 1#usize
+    ok (cont (first1, b1))
+  else ok (done first)
+
+/-- [beamc_core::lower_rt::verify_cycle_reductions]: loop 0:
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2216:4-2219:5
+    Visibility: public -/
+@[rust_loop]
+def lower_rt.verify_cycle_reductions_loop0
+  (v : alloc.vec.Vec ssa.SsaBlock) (nb : Std.Usize)
+  (first : alloc.vec.Vec Std.U32) (b : Std.Usize) :
+  Result (alloc.vec.Vec Std.U32)
+  := do
+  loop
+    (fun (first1, b1) => lower_rt.verify_cycle_reductions_loop0.body v nb
+      first1 b1)
+    (first, b)
+
+/-- [beamc_core::lower_rt::verify_cycle_reductions]: loop body 1:
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2227:4-2235:5
+    Visibility: public -/
+@[rust_loop_body]
+def lower_rt.verify_cycle_reductions_loop1.body
+  (e : lower_rt.EdgeList) (first : alloc.vec.Vec Std.U32)
+  (indeg : alloc.vec.Vec Std.U32) (out_start : alloc.vec.Vec Std.U32)
+  (keep : alloc.vec.Vec Bool) (i : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32) ×
+    (alloc.vec.Vec Bool) × Std.Usize) ((alloc.vec.Vec Std.U32) ×
+    (alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32) × (alloc.vec.Vec
+    Std.U32) × (alloc.vec.Vec Bool)))
+  := do
+  let i1 := alloc.vec.Vec.len e.from
+  if i < i1
+  then
+    let i2 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        e.from i
+    let i3 ← lift (UScalar.cast .Usize i2)
+    let i4 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) first
+        i3
+    let i5 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        e.exit i
+    let keep1 ← alloc.vec.Vec.push keep (¬ (i4 < i5))
+    let (indeg1, out_start1) ←
+      if i4 < i5
+      then ok (indeg, out_start)
+      else
+        do
+        let i6 ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+            e.to i
+        let i7 ← lift (UScalar.cast .Usize i6)
+        let (i8, index_mut_back) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+            Std.U32) indeg i7
+        let i9 ← i8 + 1#u32
+        let i10 ← lift (UScalar.cast .Usize i2)
+        let i11 ← i10 + 1#usize
+        let (i12, index_mut_back1) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+            Std.U32) out_start i11
+        let i13 ← i12 + 1#u32
+        let out_start2 := index_mut_back1 i13
+        let indeg2 := index_mut_back i9
+        ok (indeg2, out_start2)
+    let i6 ← i + 1#usize
+    ok (cont (indeg1, out_start1, keep1, i6))
+  else ok (done (e.from, e.to, indeg, out_start, keep))
+
+/-- [beamc_core::lower_rt::verify_cycle_reductions]: loop 1:
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2227:4-2235:5
+    Visibility: public -/
+@[rust_loop]
+def lower_rt.verify_cycle_reductions_loop1
+  (e : lower_rt.EdgeList) (first : alloc.vec.Vec Std.U32)
+  (indeg : alloc.vec.Vec Std.U32) (out_start : alloc.vec.Vec Std.U32)
+  (keep : alloc.vec.Vec Bool) (i : Std.Usize) :
+  Result ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32) × (alloc.vec.Vec
+    Std.U32) × (alloc.vec.Vec Std.U32) × (alloc.vec.Vec Bool))
+  := do
+  loop
+    (fun (indeg1, out_start1, keep1, i1) =>
+      lower_rt.verify_cycle_reductions_loop1.body e first indeg1 out_start1
+      keep1 i1)
+    (indeg, out_start, keep, i)
+
+/-- [beamc_core::lower_rt::verify_cycle_reductions]: loop body 2:
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2237:4-2240:5
+    Visibility: public -/
+@[rust_loop_body]
+def lower_rt.verify_cycle_reductions_loop2.body
+  (nb : Std.Usize) (out_start : alloc.vec.Vec Std.U32) (c : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × Std.Usize) (alloc.vec.Vec
+    Std.U32))
+  := do
+  if c < nb
+  then
+    let i ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        out_start c
+    let i1 ← c + 1#usize
+    let (i2, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        out_start i1
+    let i3 ← i2 + i
+    let out_start1 := index_mut_back i3
+    ok (cont (out_start1, i1))
+  else ok (done out_start)
+
+/-- [beamc_core::lower_rt::verify_cycle_reductions]: loop 2:
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2237:4-2240:5
+    Visibility: public -/
+@[rust_loop]
+def lower_rt.verify_cycle_reductions_loop2
+  (nb : Std.Usize) (out_start : alloc.vec.Vec Std.U32) (c : Std.Usize) :
+  Result (alloc.vec.Vec Std.U32)
+  := do
+  loop
+    (fun (out_start1, c1) => lower_rt.verify_cycle_reductions_loop2.body nb
+      out_start1 c1)
+    (out_start, c)
+
+/-- [beamc_core::lower_rt::verify_cycle_reductions]: loop body 3:
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2246:4-2253:5
+    Visibility: public -/
+@[rust_loop_body]
+def lower_rt.verify_cycle_reductions_loop3.body
+  (v : alloc.vec.Vec Std.U32) (v1 : alloc.vec.Vec Std.U32)
+  (out_start : alloc.vec.Vec Std.U32) (keep : alloc.vec.Vec Bool)
+  (i : Std.Usize) (fill : alloc.vec.Vec Std.U32) (adj : alloc.vec.Vec Std.U32)
+  :
+  Result (ControlFlow (Std.Usize × (alloc.vec.Vec Std.U32) × (alloc.vec.Vec
+    Std.U32)) (alloc.vec.Vec Std.U32))
+  := do
+  let i1 := alloc.vec.Vec.len v
+  if i < i1
+  then
+    let b ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Bool) keep i
+    let (fill1, adj1) ←
+      if b
+      then
+        do
+        let i2 ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) v
+            i
+        let fr ← lift (UScalar.cast .Usize i2)
+        let i3 ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+            v1 i
+        let i4 ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+            out_start fr
+        let i5 ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+            fill fr
+        let i6 ← i4 + i5
+        let i7 ← lift (UScalar.cast .Usize i6)
+        let (_, index_mut_back) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+            Std.U32) adj i7
+        let (i8, index_mut_back1) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+            Std.U32) fill fr
+        let i9 ← i8 + 1#u32
+        let fill2 := index_mut_back1 i9
+        let adj2 := index_mut_back i3
+        ok (fill2, adj2)
+      else ok (fill, adj)
+    let i2 ← i + 1#usize
+    ok (cont (i2, fill1, adj1))
+  else ok (done adj)
+
+/-- [beamc_core::lower_rt::verify_cycle_reductions]: loop 3:
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2246:4-2253:5
+    Visibility: public -/
+@[rust_loop]
+def lower_rt.verify_cycle_reductions_loop3
+  (v : alloc.vec.Vec Std.U32) (v1 : alloc.vec.Vec Std.U32)
+  (out_start : alloc.vec.Vec Std.U32) (keep : alloc.vec.Vec Bool)
+  (i : Std.Usize) (fill : alloc.vec.Vec Std.U32) (adj : alloc.vec.Vec Std.U32)
+  :
+  Result (alloc.vec.Vec Std.U32)
+  := do
+  loop
+    (fun (i1, fill1, adj1) => lower_rt.verify_cycle_reductions_loop3.body v v1
+      out_start keep i1 fill1 adj1)
+    (i, fill, adj)
+
+/-- [beamc_core::lower_rt::verify_cycle_reductions]: loop body 4:
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2256:4-2261:5
+    Visibility: public -/
+@[rust_loop_body]
+def lower_rt.verify_cycle_reductions_loop4.body
+  (nb : Std.Usize) (indeg : alloc.vec.Vec Std.U32) (b : Std.Usize)
+  (queue : alloc.vec.Vec Std.U32) :
+  Result (ControlFlow (Std.Usize × (alloc.vec.Vec Std.U32)) (alloc.vec.Vec
+    Std.U32))
+  := do
+  if b < nb
+  then
+    let i ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) indeg
+        b
+    let queue1 ←
+      if i = 0#u32
+      then do
+           let i1 ← lift (UScalar.cast .U32 b)
+           alloc.vec.Vec.push queue i1
+      else ok queue
+    let b1 ← b + 1#usize
+    ok (cont (b1, queue1))
+  else ok (done queue)
+
+/-- [beamc_core::lower_rt::verify_cycle_reductions]: loop 4:
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2256:4-2261:5
+    Visibility: public -/
+@[rust_loop]
+def lower_rt.verify_cycle_reductions_loop4
+  (nb : Std.Usize) (b : Std.Usize) (indeg : alloc.vec.Vec Std.U32)
+  (queue : alloc.vec.Vec Std.U32) :
+  Result (alloc.vec.Vec Std.U32)
+  := do
+  loop
+    (fun (b1, queue1) => lower_rt.verify_cycle_reductions_loop4.body nb indeg
+      b1 queue1)
+    (b, queue)
+
+/-- [beamc_core::lower_rt::verify_cycle_reductions]: loop body 6:
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2267:8-2274:9
+    Visibility: public -/
+@[rust_loop_body]
+def lower_rt.verify_cycle_reductions_loop5_loop0.body
+  (out_start : alloc.vec.Vec Std.U32) (adj : alloc.vec.Vec Std.U32)
+  (n : Std.Usize) (indeg : alloc.vec.Vec Std.U32)
+  (queue : alloc.vec.Vec Std.U32) (j : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32) ×
+    Std.Usize) ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32)))
+  := do
+  let i ← n + 1#usize
+  let i1 ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+      out_start i
+  let i2 ← lift (UScalar.cast .Usize i1)
+  if j < i2
+  then
+    let i3 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) adj j
+    let t ← lift (UScalar.cast .Usize i3)
+    let (i4, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        indeg t
+    let i5 ← i4 - 1#u32
+    let indeg1 := index_mut_back i5
+    let i6 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        indeg1 t
+    let queue1 ←
+      if i6 = 0#u32
+      then do
+           let i7 ← lift (UScalar.cast .U32 t)
+           alloc.vec.Vec.push queue i7
+      else ok queue
+    let j1 ← j + 1#usize
+    ok (cont (indeg1, queue1, j1))
+  else ok (done (indeg, queue))
+
+/-- [beamc_core::lower_rt::verify_cycle_reductions]: loop 6:
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2267:8-2274:9
+    Visibility: public -/
+@[rust_loop]
+def lower_rt.verify_cycle_reductions_loop5_loop0
+  (indeg : alloc.vec.Vec Std.U32) (out_start : alloc.vec.Vec Std.U32)
+  (adj : alloc.vec.Vec Std.U32) (queue : alloc.vec.Vec Std.U32) (n : Std.Usize)
+  (j : Std.Usize) :
+  Result ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32))
+  := do
+  loop
+    (fun (indeg1, queue1, j1) =>
+      lower_rt.verify_cycle_reductions_loop5_loop0.body out_start adj n indeg1
+      queue1 j1)
+    (indeg, queue, j)
+
+/-- [beamc_core::lower_rt::verify_cycle_reductions]: loop body 5:
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2263:4-2275:5
+    Visibility: public -/
+@[rust_loop_body]
+def lower_rt.verify_cycle_reductions_loop5.body
+  (out_start : alloc.vec.Vec Std.U32) (adj : alloc.vec.Vec Std.U32)
+  (indeg : alloc.vec.Vec Std.U32) (queue : alloc.vec.Vec Std.U32)
+  (head : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32) ×
+    Std.Usize) (alloc.vec.Vec Std.U32))
+  := do
+  let i := alloc.vec.Vec.len queue
+  if head < i
+  then
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) queue
+        head
+    let n ← lift (UScalar.cast .Usize i1)
+    let head1 ← head + 1#usize
+    let i2 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        out_start n
+    let j ← lift (UScalar.cast .Usize i2)
+    let (indeg1, queue1) ←
+      lower_rt.verify_cycle_reductions_loop5_loop0 indeg out_start adj queue n
+        j
+    ok (cont (indeg1, queue1, head1))
+  else ok (done queue)
+
+/-- [beamc_core::lower_rt::verify_cycle_reductions]: loop 5:
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2263:4-2275:5
+    Visibility: public -/
+@[rust_loop]
+def lower_rt.verify_cycle_reductions_loop5
+  (indeg : alloc.vec.Vec Std.U32) (out_start : alloc.vec.Vec Std.U32)
+  (adj : alloc.vec.Vec Std.U32) (queue : alloc.vec.Vec Std.U32)
+  (head : Std.Usize) :
+  Result (alloc.vec.Vec Std.U32)
+  := do
+  loop
+    (fun (indeg1, queue1, head1) => lower_rt.verify_cycle_reductions_loop5.body
+      out_start adj indeg1 queue1 head1)
+    (indeg, queue, head)
+
+/-- [beamc_core::lower_rt::verify_cycle_reductions]:
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2211:0-2282:1
+    Visibility: public -/
+def lower_rt.verify_cycle_reductions
+  (collectEdges : ssa.SsaFunction → Result lower_rt.EdgeList)
+  (f : ssa.SsaFunction) : Result (core.result.Result Unit CompileError) := do
+  let nb := alloc.vec.Vec.len f.blocks
+  let e ← collectEdges f
+  let first ←
+    lower_rt.verify_cycle_reductions_loop0 f.blocks nb (alloc.vec.Vec.new
+      Std.U32) 0#usize
+  let indeg ←
+    alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new Std.U32) nb
+      0#u32
+  let i ← nb + 1#usize
+  let out_start ←
+    alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new Std.U32) i
+      0#u32
+  let (v, v1, indeg1, out_start1, keep) ←
+    lower_rt.verify_cycle_reductions_loop1 e first indeg out_start
+      (alloc.vec.Vec.new Bool) 0#usize
+  let out_start2 ←
+    lower_rt.verify_cycle_reductions_loop2 nb out_start1 0#usize
+  let fill ←
+    alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new Std.U32) nb
+      0#u32
+  let i1 ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+      out_start2 nb
+  let i2 ← lift (UScalar.cast .Usize i1)
+  let adj ←
+    alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new Std.U32) i2
+      0#u32
+  let adj1 ←
+    lower_rt.verify_cycle_reductions_loop3 v v1 out_start2 keep 0#usize fill
+      adj
+  let queue ←
+    lower_rt.verify_cycle_reductions_loop4 nb 0#usize indeg1 (alloc.vec.Vec.new
+      Std.U32)
+  let queue1 ←
+    lower_rt.verify_cycle_reductions_loop5 indeg1 out_start2 adj1 queue 0#usize
+  let i3 := alloc.vec.Vec.len queue1
+  if i3 != nb
+  then
+    let ce ←
+      lower_rt.err (toStr
+        "CFG cycle without a reduction check (soft real-time violation)")
+    ok (core.result.Result.Err ce)
+  else ok (core.result.Result.Ok ())
 
 /-- [beamc_core::lower_rt::block_reds_cost]: loop body 0:
     Source: 'crates/beamc-core/src/lower_rt.rs', lines 2288:4-2293:5 -/
