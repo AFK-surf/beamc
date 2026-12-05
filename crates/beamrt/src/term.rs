@@ -122,6 +122,7 @@ pub(crate) mod cmp_fast_layout {
     pub const REF_SUBTAG: u64 = abi::HDR_REF;
     pub const REFC_BIN_SUBTAG: u64 = abi::HDR_REFC_BIN;
     pub const HEAP_BIN_SUBTAG: u64 = abi::HDR_HEAP_BIN;
+    pub const SUB_BIN_SUBTAG: u64 = abi::HDR_SUB_BIN;
     pub const HEAP_BIN_OFF: u64 = abi::HDR_HEAP_BIN - abi::HDR_REFC_BIN;
     pub const BIN_SUBTAG_SPAN: u64 = abi::HDR_SUB_BIN - abi::HDR_REFC_BIN;
     pub const REF_2_HEADER: u64 = header(abi::HDR_REF, 2);

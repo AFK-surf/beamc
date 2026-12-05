@@ -151,7 +151,6 @@ impl<T> DirtyQueue<T> {
                 .wait_while(state, |state| state.jobs.is_empty())
                 .unwrap_or_else(|e| e.into_inner());
             state.sleepers -= 1;
-            job_start = None;
         }
 
         let job = state.jobs.pop_front().expect("dirty work available");

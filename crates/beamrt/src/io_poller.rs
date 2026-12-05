@@ -846,16 +846,17 @@ mod tests {
         tx.write_all(&[42]).unwrap();
         assert_eq!(delivered.recv_timeout(Duration::from_secs(2)).unwrap(), 1);
         // After delivery, the epitem stays registered with mask == 0 so re-arm uses EPOLL_CTL_MOD.
-        {
-            let state = poller.state.lock().unwrap();
-            let entry = state.entries.get(&fd).expect("persistent entry kept");
-            assert!(entry.registered);
-            assert_eq!(entry.mask(), 0);
-            assert_eq!(
-                state.active_entries,
-                state.entries.values().filter(|e| e.mask() != 0).count()
-            );
-        }
+        let snapshot = {
+            let state = poller.state.lock().unwrap_or_else(|e| e.into_inner());
+            let entry = state.entries.get(&fd).map(|e| (e.registered, e.mask()));
+            let active = state.active_entries;
+            let counted = state.entries.values().filter(|e| e.mask() != 0).count();
+            (entry, active, counted)
+        };
+        let (registered, mask) = snapshot.0.expect("persistent entry kept");
+        assert!(registered);
+        assert_eq!(mask, 0);
+        assert_eq!(snapshot.1, snapshot.2);
         // Re-arm via EPOLL_CTL_MOD and receive a second readiness event.
         let second = sent.clone();
         poller
@@ -878,15 +879,38 @@ mod tests {
 
         // stop(fd) on a disarmed persistent entry must remove it cleanly.
         poller.stop(fd);
-        assert!(!poller.state.lock().unwrap().entries.contains_key(&fd));
+        let still_present = poller
+            .state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entries
+            .contains_key(&fd);
+        assert!(!still_present);
         drop(rx);
         drop(tx);
     }
 
     #[cfg(target_os = "linux")]
+    fn new_unspawned_poller() -> io::Result<Poller> {
+        let (wake_reader, wake_writer) = UnixStream::pair()?;
+        wake_reader.set_nonblocking(true)?;
+        wake_writer.set_nonblocking(true)?;
+        Ok(Poller {
+            queue: platform::open()?,
+            state: Mutex::new(State::default()),
+            timers: Mutex::new(BTreeMap::new()),
+            wake_reader,
+            wake_writer,
+            delivering: AtomicBool::new(false),
+        })
+    }
+
+    #[cfg(target_os = "linux")]
     #[test]
     fn linux_persistent_level_triggered_read_stays_armed_and_handles_write_transition() {
-        let poller = shared().unwrap();
+        // Use a dedicated unspawned poller so no background epoll_wait thread can race
+        // with EPOLLOUT readiness on the empty UnixStream pair while checking transitions.
+        let poller = new_unspawned_poller().unwrap();
         let (rx, _tx) = UnixStream::pair().unwrap();
         let fd = rx.as_raw_fd();
         let driver = std::sync::Arc::new(crate::net::prim_inet::Driver::new(
@@ -899,14 +923,17 @@ mod tests {
         poller
             .watch_inet_persistent(fd, std::sync::Arc::downgrade(&driver), 7)
             .unwrap();
-        let token = {
+        let snap1 = {
             let state = poller.state.lock().unwrap();
-            let entry = state.entries.get(&fd).expect("entry registered");
-            assert!(entry.persistent_read);
-            assert!(entry.armed_persistent);
-            assert_eq!(entry.mask(), Interest::Read.bit());
-            entry.token
+            state
+                .entries
+                .get(&fd)
+                .map(|e| (e.persistent_read, e.armed_persistent, e.mask(), e.token))
         };
+        let (persistent_read, armed_persistent, mask, token) = snap1.expect("entry registered");
+        assert!(persistent_read);
+        assert!(armed_persistent);
+        assert_eq!(mask, Interest::Read.bit());
 
         // Firing Read while armed_persistent must clone InetPersistent and keep the watch armed.
         let (removed, waiters) = poller.remove(fd, Interest::Read.bit(), Some(token));
@@ -915,45 +942,59 @@ mod tests {
             waiters[Interest::Read as usize],
             Some(Waiter::InetPersistent(_, 7))
         ));
-        {
+        let snap2 = {
             let state = poller.state.lock().unwrap();
-            let entry = state.entries.get(&fd).expect("persistent entry stays");
-            assert!(entry.persistent_read);
-            assert!(entry.armed_persistent);
-            assert_eq!(entry.mask(), Interest::Read.bit());
-        }
+            state
+                .entries
+                .get(&fd)
+                .map(|e| (e.persistent_read, e.armed_persistent, e.mask()))
+        };
+        let (persistent_read, armed_persistent, mask) = snap2.expect("persistent entry stays");
+        assert!(persistent_read);
+        assert!(armed_persistent);
+        assert_eq!(mask, Interest::Read.bit());
 
         // Adding Write switches the kernel registration to EPOLLONESHOT (armed_persistent = false),
         // while preserving persistent_read intent so cancelling Write returns to persistent mode.
         poller
             .watch_inet(fd, Interest::Write, std::sync::Arc::downgrade(&driver), 8)
             .unwrap();
-        {
+        let snap3 = {
             let state = poller.state.lock().unwrap();
-            let entry = state.entries.get(&fd).unwrap();
-            assert!(entry.persistent_read);
-            assert!(!entry.armed_persistent);
-            assert_eq!(entry.mask(), Interest::Read.bit() | Interest::Write.bit());
-        }
+            state
+                .entries
+                .get(&fd)
+                .map(|e| (e.persistent_read, e.armed_persistent, e.mask()))
+        };
+        let (persistent_read, armed_persistent, mask) = snap3.expect("write transition entry");
+        assert!(persistent_read);
+        assert!(!armed_persistent);
+        assert_eq!(mask, Interest::Read.bit() | Interest::Write.bit());
+
         assert!(poller.cancel(fd, Interest::Write));
-        {
+        let snap4 = {
             let state = poller.state.lock().unwrap();
-            let entry = state.entries.get(&fd).unwrap();
-            assert!(entry.persistent_read);
-            assert!(entry.armed_persistent);
-            assert_eq!(entry.mask(), Interest::Read.bit());
-        }
+            state
+                .entries
+                .get(&fd)
+                .map(|e| (e.persistent_read, e.armed_persistent, e.mask()))
+        };
+        let (persistent_read, armed_persistent, mask) = snap4.expect("restored persistent entry");
+        assert!(persistent_read);
+        assert!(armed_persistent);
+        assert_eq!(mask, Interest::Read.bit());
 
         // Cancelling Read must disarm and remove the entry cleanly.
         assert!(poller.cancel(fd, Interest::Read));
-        assert!(!poller.state.lock().unwrap().entries.contains_key(&fd));
+        let still_present = poller.state.lock().unwrap().entries.contains_key(&fd);
+        assert!(!still_present);
         drop(rx);
     }
 
     #[cfg(target_os = "linux")]
     #[test]
     fn linux_stop_if_token_ignores_stale_token_after_fd_reuse() {
-        let poller = shared().unwrap();
+        let poller = new_unspawned_poller().unwrap();
         let (rx, _tx) = UnixStream::pair().unwrap();
         let fd = rx.as_raw_fd();
         let driver1 = std::sync::Arc::new(crate::net::prim_inet::Driver::new(
@@ -982,23 +1023,29 @@ mod tests {
 
         // Stale token must NOT remove the newer registration.
         poller.stop_if_token(fd, stale_token);
-        {
+        let snap1 = {
             let state = poller.state.lock().unwrap();
-            let entry = state.entries.get(&fd).expect("live entry must survive stale stop");
-            assert_eq!(entry.token, live_token);
-            assert!(entry.armed_persistent);
-        }
+            state
+                .entries
+                .get(&fd)
+                .map(|e| (e.token, e.armed_persistent))
+        };
+        let (token, armed_persistent) = snap1.expect("live entry must survive stale stop");
+        assert_eq!(token, live_token);
+        assert!(armed_persistent);
 
         // Matching live token removes the entry and keeps active_entries consistent.
         poller.stop_if_token(fd, live_token);
-        {
+        let (present, active, counted) = {
             let state = poller.state.lock().unwrap();
-            assert!(!state.entries.contains_key(&fd));
-            assert_eq!(
+            (
+                state.entries.contains_key(&fd),
                 state.active_entries,
-                state.entries.values().filter(|e| e.mask() != 0).count()
-            );
-        }
+                state.entries.values().filter(|e| e.mask() != 0).count(),
+            )
+        };
+        assert!(!present);
+        assert_eq!(active, counted);
         drop(rx);
     }
 }
