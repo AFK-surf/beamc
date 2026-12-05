@@ -1091,7 +1091,7 @@ upgrading finite-only `Between` to `BetweenFullTrace` (`FullTraceRefines`) and
 connecting directly to the constructor-dispatched `*RankedSite` bridges. -/
 structure PassFullTraceRefinements {World : Type} (runtime : Runtime World)
     (program : ssa.SsaProgram → Program) (initial : ssa.SsaProgram → State World) : Prop where
-  projection : ∀ {p q}, EscapeFlags.RefinesOnProjection p q →
+  projection : ∀ {p q}, EscapeFlags.ProgramRows EscapeFlags.SameOperands p q →
     BetweenFullTrace runtime program initial p q
   cleanup : CleanupFullTraceLink runtime program initial
   fold : ∀ {p q facts next i aggressive},
@@ -1162,12 +1162,25 @@ private theorem finish_one_at_fullTraceRefines {World : Type} (runtime : Runtime
   rw [replace_same_slot_ft] at cleanup
   exact (links.cleanup selected first).trans (forward.trans cleanup)
 
+private theorem finish_flags_program_rows {before after : opt.OptRun} {plan : witness.ProgramWitness}
+    (run : opt.opt_finish_flags before plan = ok after) :
+    EscapeFlags.ProgramRows EscapeFlags.SameOperands before.p after.p := by
+  unfold opt.opt_finish_flags at run
+  obtain ⟨_, _, next⟩ := (bind_eq_ok _ _ _).mp run
+  split at next
+  · cases ok_injective next
+    exact ⟨rfl, List.forall₂_same.mpr (fun f _ =>
+      EscapeFlags.FunctionRows.refl (r := EscapeFlags.SameOperands) (fun _ => rfl) f)⟩
+  · obtain ⟨⟨_, _⟩, sanitized, saved⟩ := (bind_eq_ok _ _ _).mp next
+    cases ok_injective saved
+    exact (EscapeFlags.sanitize_flags_rows sanitized).1.weaken (fun _ _ h => h.1)
+
 /-- Assemble the full-trace driver stage contract from pass-level `PassFullTraceRefinements`. -/
 theorem PassFullTraceRefinements.driver {World : Type} {runtime : Runtime World}
     {program : ssa.SsaProgram → Program} {initial : ssa.SsaProgram → State World}
     (links : PassFullTraceRefinements runtime program initial) :
     DriverStageFullTraceRefinements runtime program initial where
-  escape ran := links.projection (EscapeFlags.apply_refines ran)
+  escape ran := links.projection (EscapeFlags.apply_rows ran).1
   fold ran := fold_fullTraceRefines runtime ran program initial links.fold links.cleanup
   inlineTco ran := inline_tco_fullTraceRefines runtime ran program initial
     (fun run => inline_fullTraceRefines runtime run program initial links.inlineSite)
@@ -1187,7 +1200,7 @@ theorem PassFullTraceRefinements.driver {World : Type} {runtime : Runtime World}
   }
   finish := {
     one := finish_one_at_fullTraceRefines runtime links
-    flags := fun ran => links.projection (finish_flags_refines ran)
+    flags := fun ran => links.projection (finish_flags_program_rows ran)
   }
 
 /-- End-to-end **`FullTraceRefines`** (finite `ObservableTraceRefines` + infinite
@@ -1302,15 +1315,15 @@ def coreInitial {World : Type} (external : Exports) (fallback : Program)
     (entry : Program → State World) (p : ssa.SsaProgram) : State World :=
   entry (coreProgram external fallback p)
 
-/-- Under `coreProgram` + `coreInitial`, `opt.escape.apply` preserves the projected
-`FullSsa.Program` identically (`EscapeFlags.program_projection`), automatically
-discharging `EscapeFullTraceLink` with **zero caller obligation**. -/
-theorem escape_apply_core_fullTraceRefines {World : Type} (runtime : Runtime World)
-    (external : Exports) (fallback : Program) (entry : Program → State World) :
-    EscapeFullTraceLink runtime (coreProgram external fallback)
-      (coreInitial external fallback entry) := by
-  intro p q facts hints noescape stats ran
-  have hproj := EscapeFlags.program_projection (EscapeFlags.apply_rows ran).1 external
+/-- Under `coreProgram` + `coreInitial`, any `EscapeFlags.ProgramRows SameOperands`
+preserves the projected `FullSsa.Program` identically (`EscapeFlags.program_projection`),
+directly discharging `PassFullTraceRefinements.projection` with **zero caller obligation**. -/
+theorem projection_core_fullTraceRefines {World : Type} (runtime : Runtime World)
+    (external : Exports) (fallback : Program) (entry : Program → State World)
+    {p q : ssa.SsaProgram} (rows : EscapeFlags.ProgramRows EscapeFlags.SameOperands p q) :
+    BetweenFullTrace runtime (coreProgram external fallback)
+      (coreInitial external fallback entry) p q := by
+  have hproj := EscapeFlags.program_projection rows external
   have hprog : coreProgram external fallback p = coreProgram external fallback q := by
     simp only [coreProgram, hproj]
   have hinit : coreInitial external fallback entry p = coreInitial external fallback entry q := by
@@ -1318,6 +1331,16 @@ theorem escape_apply_core_fullTraceRefines {World : Type} (runtime : Runtime Wor
   unfold BetweenFullTrace
   rw [hprog, hinit]
   exact FullTraceRefines.refl runtime _ _
+
+/-- Under `coreProgram` + `coreInitial`, `opt.escape.apply` preserves the projected
+`FullSsa.Program` identically (`EscapeFlags.program_projection`), automatically
+discharging `EscapeFullTraceLink` with **zero caller obligation**. -/
+theorem escape_apply_core_fullTraceRefines {World : Type} (runtime : Runtime World)
+    (external : Exports) (fallback : Program) (entry : Program → State World) :
+    EscapeFullTraceLink runtime (coreProgram external fallback)
+      (coreInitial external fallback entry) :=
+  fun ran => projection_core_fullTraceRefines runtime external fallback entry
+    (EscapeFlags.apply_rows ran).1
 
 /-- Under `coreProgram` + `coreInitial`, `opt.opt_finish_flags` preserves the
 projected `FullSsa.Program` identically (`EscapeFlags.program_projection`),
@@ -1327,25 +1350,9 @@ theorem finish_flags_core_fullTraceRefines {World : Type} (runtime : Runtime Wor
     {before after : opt.OptRun} {plan : witness.ProgramWitness}
     (ran : opt.opt_finish_flags before plan = ok after) :
     BetweenFullTrace runtime (coreProgram external fallback)
-      (coreInitial external fallback entry) before.p after.p := by
-  unfold opt.opt_finish_flags at ran
-  obtain ⟨_, _, next⟩ := (bind_eq_ok _ _ _).mp ran
-  split at next
-  · cases ok_injective next
-    exact FullTraceRefines.refl runtime _ _
-  · obtain ⟨⟨_, outProg⟩, sanitized, saved⟩ := (bind_eq_ok _ _ _).mp next
-    cases ok_injective saved
-    have hproj := EscapeFlags.program_projection
-      ((EscapeFlags.sanitize_flags_rows sanitized).1.weaken (fun _ _ h => h.1)) external
-    have hprog : coreProgram external fallback before.p = coreProgram external fallback outProg := by
-      simp only [coreProgram, hproj]
-    have hinit : coreInitial external fallback entry before.p =
-        coreInitial external fallback entry outProg := by
-      simp only [coreInitial, hprog]
-    unfold BetweenFullTrace
-    dsimp only
-    rw [hprog, hinit]
-    exact FullTraceRefines.refl runtime _ _
+      (coreInitial external fallback entry) before.p after.p :=
+  projection_core_fullTraceRefines runtime external fallback entry
+    (finish_flags_program_rows ran)
 
 /-- Under `coreProgram` + `coreInitial`, `opt.fold.canon_cmps` is a no-op on every
 projected `CoreSSA` program (`CanonCmps.unchanged_on_projection`), automatically
