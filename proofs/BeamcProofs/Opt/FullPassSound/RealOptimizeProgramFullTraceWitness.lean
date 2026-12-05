@@ -27,6 +27,14 @@ theorems, explicitly separating three distinct facts:
    (`witness_productionOptStage_ofRealOptimizeProgramWithStatsFullTrace`):
    instantiates `ProductionOptStage.ofRealOptimizeProgramWithStatsFullTrace` on
    `CoreToFullSsa.program witnessEmptyCoreProg witnessEmptyExports`.
+4. **Non-empty 1-function, 1-export `SsaProgram` concrete `CoreToFullSsa.program`
+   lowering + real `ExportedCall` execution witness**
+   (`witnessConst42Prog`, `witnessConst42_lowered`, `witnessConst42_exportedCall_executes`):
+   breaks through the 0-function / empty-export / constant-map boundary by
+   constructing a real 1-function, 1-export `ssa.SsaProgram` (`functions.val.length = 1`,
+   `exports.val.length = 1`), lowering it purely symbolically (0 `cbv`) through
+   `CoreToFullSsa.program`, resolving a real `ExportedCall` (`m:f/0`) to `some ⟨0, 0⟩`,
+   and executing the lowered `FullSsa.Program` to `[Event.evReturn (.int 42)]`.
 -/
 
 namespace BeamcProofs.Opt.FullPassSound.RealOptimizeProgramFullTraceWitness
@@ -649,5 +657,98 @@ theorem witness_productionOptStage_ofRealOptimizeProgramWithStatsFullTrace
       exact ⟨fun _ => State.initial _ process call.args, rfl, rfl,
         identity_passFullTraceRefinements runtime full
           (State.initial _ process call.args)⟩)⟩
+
+/-! ## Section 4: Non-Empty 1-Function, 1-Export `SsaProgram` Real `CoreToFullSsa` + `ExportedCall` Witness -/
+
+/-- Single basic block `b0`: `v0 := ConstSmall 42; return v0`. -/
+def witnessConst42Block : ssa.SsaBlock where
+  id := 0#u32
+  params := alloc.vec.Vec.new _
+  instrs := alloc.vec.Vec.from [.ConstSmall 0#u32 42#i64] (by scalar_tac)
+  term := .Return (alloc.vec.Vec.from [0#u32] (by scalar_tac))
+
+/-- Concrete boxed 0-arity exported function `m:f/0` returning integer `42`. -/
+def witnessConst42Fn : ssa.SsaFunction where
+  id := 0#u32
+  mod_atom := 0#u32
+  fun_atom := 1#u32
+  arity := 0#u16
+  conv := .Boxed
+  param_types := alloc.vec.Vec.new _
+  ret_types := alloc.vec.Vec.from [.Term] (by scalar_tac)
+  blocks := alloc.vec.Vec.from [witnessConst42Block] (by scalar_tac)
+  val_types := alloc.vec.Vec.from [.Term] (by scalar_tac)
+
+/-- Concrete non-empty `ssa.SsaProgram` with 1 function (`m:f/0`) and 1 export. -/
+def witnessConst42Prog : ssa.SsaProgram where
+  atom_table := alloc.vec.Vec.from ["m", "f"] (by scalar_tac)
+  functions := alloc.vec.Vec.from [witnessConst42Fn] (by scalar_tac)
+  exports := alloc.vec.Vec.from [(0#u32, 1#u32, 0#u32, 0#u32)] (by scalar_tac)
+  literals := alloc.vec.Vec.new _
+  on_load := alloc.vec.Vec.new _
+  records := alloc.vec.Vec.new _
+
+/-- Real exported call `m:f/0` targeting `witnessConst42Prog`. -/
+def witnessConst42Call : ExportedCall where
+  modAtom := 0
+  funAtom := 1
+  args := []
+
+theorem witnessConst42Prog_nonempty :
+    witnessConst42Prog.functions.val.length = 1 ∧
+    witnessConst42Prog.exports.val.length = 1 := ⟨rfl, rfl⟩
+
+/-- Purely symbolic (0 `cbv`) `CoreToFullSsa.program` lowering of the non-empty
+1-function, 1-export `witnessConst42Prog`, exposing the actual lowered `FullSsa`
+blocks and real `ExportedCall` entry resolution (`some ⟨0, 0⟩`). -/
+theorem witnessConst42_lowered :
+    ∃ full : Program,
+      CoreToFullSsa.program witnessConst42Prog witnessEmptyExports = some full ∧
+      full.blocks 0 =
+        #[.prim ⟨.move, [.constant (.int 42)], [CoreToFullSsa.slot [] 0#u32], none⟩,
+          .control (.retMany [CoreToFullSsa.operand [] 0#u32])] ∧
+      witnessConst42Call.ValidFor full ∧
+      witnessConst42Call.entry full = some ⟨0, 0⟩ := by
+  have hSome : (CoreToFullSsa.program witnessConst42Prog witnessEmptyExports).isSome = true := rfl
+  let full := (CoreToFullSsa.program witnessConst42Prog witnessEmptyExports).get hSome
+  refine ⟨full, (Option.some_get hSome).symm, rfl, (fun _ h => by cases h), rfl⟩
+
+/-- End-to-end pure-symbolic (0 `cbv`) non-empty execution witness:
+`witnessConst42Prog` lowers via `CoreToFullSsa.program` (not a constant map) to
+a real `FullSsa.Program` whose exported call `m:f/0` resolves to `⟨0, 0⟩`, is
+`ProgramReachable`, and executes in 2 machine steps to `[Event.evReturn (.int 42)]`. -/
+theorem witnessConst42_exportedCall_executes
+    {World : Type} (runtime : Runtime World) (process : Process World) :
+    ∃ full : Program,
+      CoreToFullSsa.program witnessConst42Prog witnessEmptyExports = some full ∧
+      witnessConst42Call.ValidFor full ∧
+      witnessConst42Call.entry full = some ⟨0, 0⟩ ∧
+      ProgramReachable runtime full (State.initial ⟨0, 0⟩ process witnessConst42Call.args) ∧
+      executionTraces runtime full (State.initial ⟨0, 0⟩ process witnessConst42Call.args)
+        [Event.evReturn (.int 42)] := by
+  obtain ⟨full, hlow, hblocks, hvalid, hentry⟩ := witnessConst42_lowered
+  refine ⟨full, hlow, hvalid, hentry, .entry witnessConst42Call process ⟨0, 0⟩ hvalid hentry, ?_⟩
+  let s0 : State World := State.initial ⟨0, 0⟩ process []
+  let r0 : Nat := CoreToFullSsa.slot [] 0#u32
+  let s1 : State World := s0.advance.withRegs (s0.frame.regs.write r0 (.int 42))
+  have hstep0 : FullSsa.step runtime full s0 = .next [] s1 := by
+    unfold FullSsa.step
+    change (match (full.blocks 0)[0]? with
+      | none => TracedStep.stuck
+      | some block => FullSsa.exec runtime full s0 block) = _
+    rw [hblocks]
+    simp [FullSsa.exec, FullSsa.execPrim, Operand.read, Prim.eval, bindResults, s0, s1, r0]
+  have hstep1 : FullSsa.step runtime full s1 =
+      .done [Event.evReturn (.int 42)] (.returned (.int 42)) := by
+    unfold FullSsa.step
+    change (match (full.blocks 0)[1]? with
+      | none => TracedStep.stuck
+      | some block => FullSsa.exec runtime full s1 block) = _
+    rw [hblocks]
+    simp [FullSsa.exec, FullSsa.execTerm, CoreToFullSsa.operand, Operand.read,
+      RegFile.write, returnValues, s1, s0, r0, State.advance, State.atPc,
+      State.withRegs, State.initial]
+  change executionTraces runtime full s0 [Event.evReturn (.int 42)]
+  exact ⟨2, by simp [TracedStep.run, hstep0, hstep1]⟩
 
 end BeamcProofs.Opt.FullPassSound.RealOptimizeProgramFullTraceWitness
