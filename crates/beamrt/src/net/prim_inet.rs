@@ -1135,81 +1135,166 @@ impl Driver {
         }
         // Drain up to 4 full 32 KiB TCP chunks (128 KiB cap for cross-socket fairness) under one
         // driver lock and one batched owner wakeup; break immediately on any short read so
-        // light/uncontended traffic pays zero extra `recv` syscalls. Use a thread-local 32 KiB
-        // buffer (allocated once on `beamrt-io`, L1d-friendly and 0 OS stack pressure) to cut
-        // `recv` syscalls and `{tcp, Port, Bin}` mailbox traffic by 2x on large-frame streams.
+        // light/uncontended traffic pays zero extra `recv` syscalls. Use a 1-slot thread-local
+        // `Vec<u8>` (0 OS stack pressure, cold 16 KiB fallback on re-entry/teardown): large raw
+        // binary chunks (>= 16 KiB) hand off zero-copy into `RcBinary::from_vec`, while smaller
+        // chunks reuse the cached buffer without memory bloat.
         const MAX_TCP_READ_ITERS: usize = 4;
         const READ_BUF_LEN: usize = 32768;
         thread_local! {
-            static TCP_READ_BUF: std::cell::RefCell<Box<[std::mem::MaybeUninit<u8>; READ_BUF_LEN]>> =
-                std::cell::RefCell::new(Box::new([std::mem::MaybeUninit::uninit(); READ_BUF_LEN]));
+            static TCP_READ_VEC: std::cell::RefCell<Vec<u8>> =
+                std::cell::RefCell::new(Vec::with_capacity(READ_BUF_LEN));
         }
         let mut batch_owner: BatchOwner = None;
-        TCP_READ_BUF.with(|cell| {
-            let mut fallback = [std::mem::MaybeUninit::uninit(); 16384];
-            let mut guard = cell.try_borrow_mut().ok();
-            let buf: &mut [std::mem::MaybeUninit<u8>] = match guard.as_deref_mut() {
-                Some(b) => b.as_mut_slice(),
-                None => fallback.as_mut_slice(),
-            };
-            let buf_len = buf.len();
-            for _ in 0..MAX_TCP_READ_ITERS {
-                if st.recv.is_none() && st.opts.active == Active::No {
-                    break;
-                }
-                let Some(fd) = st.fd.as_ref() else { break };
-                match fd.recv_into_uninit(buf) {
-                    Ok([]) => {
-                        flush_batched(&mut batch_owner);
-                        self.fail_read(st, "closed", true);
+        let used_tls = TCP_READ_VEC
+            .try_with(|cell| {
+                let Ok(mut slot) = cell.try_borrow_mut() else {
+                    return false;
+                };
+                for _ in 0..MAX_TCP_READ_ITERS {
+                    if st.recv.is_none() && st.opts.active == Active::No {
                         break;
                     }
-                    Ok(bytes) => {
-                        let full = bytes.len() == buf_len;
-                        if st.inbuf.is_empty()
-                            && st.packet() == Ty::Raw
-                            && st.recv.as_ref().is_none_or(|op| op.length == 0)
-                        {
-                            self.deliver(
-                                st,
-                                Payload::Bytes(bytes),
-                                caller_proc.as_deref_mut(),
-                                Some(&mut batch_owner),
-                            );
-                        } else if st.inbuf.is_empty() {
-                            // Frame directly from the recv buffer without copying into `st.inbuf`;
-                            // only a trailing partial frame (if any) is buffered.
-                            let consumed = self.deliver_slice_batched(
-                                st,
-                                bytes,
-                                caller_proc.as_deref_mut(),
-                                &mut batch_owner,
-                            );
-                            if consumed < bytes.len() {
-                                st.inbuf.extend_from_slice(&bytes[consumed..]);
-                            }
-                        } else {
-                            st.inbuf.extend_from_slice(bytes);
-                            self.deliver_frames_batched(
-                                st,
-                                caller_proc.as_deref_mut(),
-                                &mut batch_owner,
-                            );
+                    let Some(fd) = st.fd.as_ref() else { break };
+                    let mut vec = std::mem::take(&mut *slot);
+                    if vec.capacity() < READ_BUF_LEN {
+                        vec = Vec::with_capacity(READ_BUF_LEN);
+                    }
+                    let cap = vec.capacity();
+                    let res = fd
+                        .recv_into_uninit(vec.spare_capacity_mut())
+                        .map(|b| b.len());
+                    match res {
+                        Ok(0) => {
+                            *slot = vec;
+                            flush_batched(&mut batch_owner);
+                            self.fail_read(st, "closed", true);
+                            break;
                         }
-                        if !full {
+                        Ok(n) => {
+                            let full = n == cap;
+                            // SAFETY: `recv_into_uninit` initialized `n` bytes at the start of
+                            // `vec`'s spare capacity (offset 0 since `vec.len() == 0`).
+                            unsafe { vec.set_len(n) };
+                            let raw_bin = st.inbuf.is_empty()
+                                && st.packet() == Ty::Raw
+                                && st.recv.as_ref().is_none_or(|op| op.length == 0);
+                            if raw_bin
+                                && st.opts.binary
+                                && st.distribution.is_none()
+                                && n >= cap / 2
+                            {
+                                self.deliver(
+                                    st,
+                                    Payload::OwnedBytes(vec),
+                                    caller_proc.as_deref_mut(),
+                                    Some(&mut batch_owner),
+                                );
+                            } else {
+                                self.deliver_tcp_slice(
+                                    st,
+                                    &vec,
+                                    raw_bin,
+                                    caller_proc.as_deref_mut(),
+                                    &mut batch_owner,
+                                );
+                                vec.clear();
+                                *slot = vec;
+                            }
+                            if !full {
+                                break;
+                            }
+                        }
+                        Err(e) if would_block(&e) => {
+                            *slot = vec;
+                            break;
+                        }
+                        Err(e) => {
+                            *slot = vec;
+                            flush_batched(&mut batch_owner);
+                            self.fail_read(st, errno(&e), true);
                             break;
                         }
                     }
-                    Err(e) if would_block(&e) => break,
-                    Err(e) => {
-                        flush_batched(&mut batch_owner);
-                        self.fail_read(st, errno(&e), true);
+                }
+                true
+            })
+            .unwrap_or(false);
+        if !used_tls {
+            self.pump_read_tcp_fallback(st, caller_proc, &mut batch_owner);
+        }
+        flush_batched(&mut batch_owner);
+    }
+
+    fn deliver_tcp_slice(
+        &self,
+        st: &mut State,
+        bytes: &[u8],
+        raw_bin: bool,
+        caller_proc: Option<&mut Process>,
+        batch_owner: &mut BatchOwner,
+    ) {
+        if raw_bin {
+            self.deliver(st, Payload::Bytes(bytes), caller_proc, Some(batch_owner));
+        } else if st.inbuf.is_empty() {
+            // Frame directly from the recv buffer without copying into `st.inbuf`;
+            // only a trailing partial frame (if any) is buffered.
+            let consumed = self.deliver_slice_batched(st, bytes, caller_proc, batch_owner);
+            if consumed < bytes.len() {
+                st.inbuf.extend_from_slice(&bytes[consumed..]);
+            }
+        } else {
+            st.inbuf.extend_from_slice(bytes);
+            self.deliver_frames_batched(st, caller_proc, batch_owner);
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn pump_read_tcp_fallback(
+        &self,
+        st: &mut State,
+        mut caller_proc: Option<&mut Process>,
+        batch_owner: &mut BatchOwner,
+    ) {
+        const MAX_TCP_READ_ITERS: usize = 4;
+        let mut fallback = [std::mem::MaybeUninit::uninit(); 16384];
+        let buf_len = fallback.len();
+        for _ in 0..MAX_TCP_READ_ITERS {
+            if st.recv.is_none() && st.opts.active == Active::No {
+                break;
+            }
+            let Some(fd) = st.fd.as_ref() else { break };
+            match fd.recv_into_uninit(&mut fallback) {
+                Ok([]) => {
+                    flush_batched(batch_owner);
+                    self.fail_read(st, "closed", true);
+                    break;
+                }
+                Ok(bytes) => {
+                    let full = bytes.len() == buf_len;
+                    let raw_bin = st.inbuf.is_empty()
+                        && st.packet() == Ty::Raw
+                        && st.recv.as_ref().is_none_or(|op| op.length == 0);
+                    self.deliver_tcp_slice(
+                        st,
+                        bytes,
+                        raw_bin,
+                        caller_proc.as_deref_mut(),
+                        batch_owner,
+                    );
+                    if !full {
                         break;
                     }
                 }
+                Err(e) if would_block(&e) => break,
+                Err(e) => {
+                    flush_batched(batch_owner);
+                    self.fail_read(st, errno(&e), true);
+                    break;
+                }
             }
-        });
-        flush_batched(&mut batch_owner);
+        }
     }
 
     // Keep the full datagram buffer off the common TCP read stack.
@@ -1316,6 +1401,7 @@ impl Driver {
     ) {
         let size = match &payload {
             Payload::Bytes(b) | Payload::Http(b, _) | Payload::Datagram(_, b) => b.len(),
+            Payload::OwnedBytes(v) => v.len(),
         };
         st.recv_stat.add(size);
         if let (Some(input), Payload::Bytes(bytes)) = (&mut st.distribution, &payload) {
@@ -2103,6 +2189,7 @@ fn ip_term<A: TermAlloc + ?Sized>(f: &mut A, address: SocketAddr) -> Eterm {
 
 enum Payload<'a> {
     Bytes(&'a [u8]),
+    OwnedBytes(Vec<u8>),
     Http(&'a [u8], bool),
     Datagram(Address, &'a [u8]),
 }
@@ -2110,7 +2197,7 @@ enum Payload<'a> {
 impl Payload<'_> {
     fn tag(&self) -> Eterm {
         match self {
-            Self::Bytes(_) => crate::atom!("tcp"),
+            Self::Bytes(_) | Self::OwnedBytes(_) => crate::atom!("tcp"),
             Self::Http(..) => crate::atom!("http"),
             Self::Datagram(..) => crate::atom!("udp"),
         }
@@ -2125,6 +2212,13 @@ impl Payload<'_> {
     ) -> Eterm {
         match self {
             Self::Bytes(b) => data_term(f, b, binary),
+            Self::OwnedBytes(v) => {
+                if binary {
+                    heap::make_binary_from_vec(f, v)
+                } else {
+                    data_term(f, &v, false)
+                }
+            }
             Self::Http(b, bin) => packet::http_parse(f, b, &mut st.http_headers, bin),
             Self::Datagram(addr, bytes) => {
                 let data = data_term(f, bytes, binary);
@@ -2770,7 +2864,7 @@ mod tests {
             st.opts.active = Active::Yes;
             driver.schedule_read(&mut st).unwrap();
         }
-        assert!(io_poller::shared().unwrap().has_entry(raw_fd));
+        assert!(io_poller::for_fd(raw_fd).unwrap().has_entry(raw_fd));
 
         // Deliver two separate writes through the real epoll_wait -> ready_persistent path.
         peer.write_all(b"ping1").unwrap();
@@ -2793,7 +2887,7 @@ mod tests {
 
         let m1 = wait_msg(crate::atom!("tcp"));
         assert_eq!(crate::binary::as_bytes(m1[2]), Some(&b"ping1"[..]));
-        assert!(io_poller::shared().unwrap().has_entry(raw_fd));
+        assert!(io_poller::for_fd(raw_fd).unwrap().has_entry(raw_fd));
 
         peer.write_all(b"ping2").unwrap();
         peer.flush().unwrap();
@@ -2807,7 +2901,7 @@ mod tests {
         assert_eq!(closed[1], port);
 
         let deadline = Instant::now() + Duration::from_secs(2);
-        while io_poller::shared().unwrap().has_entry(raw_fd) {
+        while io_poller::for_fd(raw_fd).unwrap().has_entry(raw_fd) {
             assert!(
                 Instant::now() < deadline,
                 "persistent epoll entry was not removed after EOF"
@@ -3066,14 +3160,22 @@ mod tests {
         let (server, _) = listener.accept().unwrap();
         server.set_nonblocking(true).unwrap();
 
-        // Constrain SO_SNDBUF so a 256 KiB burst forces a partial/EAGAIN short write.
-        let sndbuf: libc::c_int = 4096;
+        // Constrain SO_SNDBUF on server and SO_RCVBUF on peer so a 256 KiB burst forces a
+        // partial/EAGAIN short write reliably on both Linux and macOS.
+        let buf_sz: libc::c_int = 16384;
         unsafe {
             libc::setsockopt(
                 server.as_raw_fd(),
                 libc::SOL_SOCKET,
                 libc::SO_SNDBUF,
-                (&sndbuf as *const libc::c_int).cast(),
+                (&buf_sz as *const libc::c_int).cast(),
+                std::mem::size_of::<libc::c_int>() as libc::socklen_t,
+            );
+            libc::setsockopt(
+                peer.as_raw_fd(),
+                libc::SOL_SOCKET,
+                libc::SO_RCVBUF,
+                (&buf_sz as *const libc::c_int).cast(),
                 std::mem::size_of::<libc::c_int>() as libc::socklen_t,
             );
         }
@@ -3221,5 +3323,228 @@ mod tests {
         peer.read_exact(&mut received).unwrap();
         assert_eq!(&received, b"pkt-0;pkt-1;");
         driver.close();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_duplex_persistent_write_eagain_drains_and_stops_spinning() {
+        use std::io::Read;
+        use std::net::{TcpListener, TcpStream};
+        use std::time::{Duration, Instant};
+
+        let owner = crate::scheduler::TestProcGuard::register(990_316);
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let mut peer = TcpStream::connect(addr).unwrap();
+        peer.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let (server, _) = listener.accept().unwrap();
+        server.set_nonblocking(true).unwrap();
+
+        let buf_sz: libc::c_int = 16384;
+        unsafe {
+            libc::setsockopt(
+                server.as_raw_fd(),
+                libc::SOL_SOCKET,
+                libc::SO_SNDBUF,
+                (&buf_sz as *const libc::c_int).cast(),
+                std::mem::size_of::<libc::c_int>() as libc::socklen_t,
+            );
+            libc::setsockopt(
+                peer.as_raw_fd(),
+                libc::SOL_SOCKET,
+                libc::SO_RCVBUF,
+                (&buf_sz as *const libc::c_int).cast(),
+                std::mem::size_of::<libc::c_int>() as libc::socklen_t,
+            );
+        }
+
+        let fd = SocketFd::from_existing(server.as_raw_fd(), true).unwrap();
+        let raw_fd = fd.as_raw_fd();
+        let port = Eterm::from_port(990_316);
+        let driver = Driver::new(port, owner.pid(), Protocol::Tcp);
+
+        let n_writes = 64u64;
+        let total_len = (n_writes as usize) * 4096;
+        {
+            let mut st = driver.state();
+            st.fd = Some(fd);
+            st.phase = Phase::Connected;
+            st.opts.binary = true;
+            st.opts.active = Active::Yes;
+            driver.schedule_read(&mut st).unwrap();
+            for i in 0..n_writes {
+                let data = vec![(i % 251) as u8; 4096];
+                st.out.push_back(Write {
+                    who: owner.pid(),
+                    reference: 1200 + i,
+                    data,
+                    sent: 0,
+                    stat_len: 4096,
+                    destination: None,
+                });
+            }
+            driver.pump_write(&mut st);
+            assert!(
+                !st.out.is_empty(),
+                "constrained buffers must force EAGAIN with unsent writes"
+            );
+            driver.schedule_write(&mut st).unwrap();
+        }
+
+        let poller = io_poller::for_fd(raw_fd).unwrap();
+        let reader = std::thread::spawn(move || {
+            let mut buf = vec![0u8; total_len];
+            peer.read_exact(&mut buf).unwrap();
+            peer
+        });
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let empty = driver.state().out.is_empty();
+            if empty {
+                break;
+            }
+            assert!(Instant::now() < deadline, "timed out draining via epoll_wait");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let _peer = reader.join().unwrap();
+
+        // Once drained, Write must be disarmed while Read remains persistently armed.
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            if poller.entry_snapshot(raw_fd) == Some((1 << (Interest::Read as u8), true)) {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "expected persistent Read-only after write drain, got {:?}",
+                poller.entry_snapshot(raw_fd)
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+
+        // Verify zero busy-spinning on epoll_wait for this fd after draining.
+        let w0 = poller.entry_wakeups(raw_fd);
+        std::thread::sleep(Duration::from_millis(30));
+        let w1 = poller.entry_wakeups(raw_fd);
+        assert_eq!(
+            w0, w1,
+            "poller spun on raw_fd after duplex write drain: wakeups {w0} -> {w1}"
+        );
+        driver.close();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_duplex_peer_half_close_eof_with_pending_write_converges_without_spin() {
+        use std::io::Read;
+        use std::net::{Shutdown, TcpListener, TcpStream};
+        use std::time::{Duration, Instant};
+
+        let owner = crate::scheduler::TestProcGuard::register(990_317);
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let mut peer = TcpStream::connect(addr).unwrap();
+        peer.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let (server, _) = listener.accept().unwrap();
+        server.set_nonblocking(true).unwrap();
+
+        let buf_sz: libc::c_int = 16384;
+        unsafe {
+            libc::setsockopt(
+                server.as_raw_fd(),
+                libc::SOL_SOCKET,
+                libc::SO_SNDBUF,
+                (&buf_sz as *const libc::c_int).cast(),
+                std::mem::size_of::<libc::c_int>() as libc::socklen_t,
+            );
+            libc::setsockopt(
+                peer.as_raw_fd(),
+                libc::SOL_SOCKET,
+                libc::SO_RCVBUF,
+                (&buf_sz as *const libc::c_int).cast(),
+                std::mem::size_of::<libc::c_int>() as libc::socklen_t,
+            );
+        }
+
+        let fd = SocketFd::from_existing(server.as_raw_fd(), true).unwrap();
+        let raw_fd = fd.as_raw_fd();
+        let port = Eterm::from_port(990_317);
+        let driver = Driver::new(port, owner.pid(), Protocol::Tcp);
+
+        let n_writes = 64u64;
+        let total_len = (n_writes as usize) * 4096;
+        {
+            let mut st = driver.state();
+            st.fd = Some(fd);
+            st.phase = Phase::Connected;
+            st.opts.binary = true;
+            st.opts.active = Active::Yes;
+            driver.schedule_read(&mut st).unwrap();
+            for i in 0..n_writes {
+                let data = vec![(i % 251) as u8; 4096];
+                st.out.push_back(Write {
+                    who: owner.pid(),
+                    reference: 1300 + i,
+                    data,
+                    sent: 0,
+                    stat_len: 4096,
+                    destination: None,
+                });
+            }
+            driver.pump_write(&mut st);
+            assert!(!st.out.is_empty());
+            driver.schedule_write(&mut st).unwrap();
+        }
+
+        // Peer half-closes its write side (FIN -> server gets Read EOF) while not reading yet.
+        peer.shutdown(Shutdown::Write).unwrap();
+
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            if driver.state().eof {
+                break;
+            }
+            assert!(Instant::now() < deadline, "timed out observing Read EOF");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+
+        // Now peer drains all bytes written by server; pending writes must finish cleanly and
+        // remove the epoll registration without spinning.
+        let reader = std::thread::spawn(move || {
+            let mut buf = vec![0u8; total_len];
+            peer.read_exact(&mut buf).unwrap();
+            peer
+        });
+        let _peer = reader.join().unwrap();
+
+        let poller = io_poller::for_fd(raw_fd).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            let disarmed = poller
+                .entry_snapshot(raw_fd)
+                .is_none_or(|(mask, armed)| mask == 0 && !armed);
+            if driver.state().out.is_empty() && disarmed {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "half-close write did not converge: out_len={} snap={:?}",
+                driver.state().out.len(),
+                poller.entry_snapshot(raw_fd)
+            );
+            std::thread::sleep(Duration::from_millis(2));
+        }
+
+        // Verify zero busy-spinning on epoll_wait for raw_fd after half-close convergence.
+        let w0 = poller.entry_wakeups(raw_fd);
+        std::thread::sleep(Duration::from_millis(30));
+        let w1 = poller.entry_wakeups(raw_fd);
+        assert_eq!(
+            w0, w1,
+            "poller spun on raw_fd after half-close convergence: wakeups {w0} -> {w1}"
+        );
+        driver.close();
+        assert!(!poller.has_entry(raw_fd));
     }
 }

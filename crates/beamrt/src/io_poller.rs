@@ -80,6 +80,8 @@ struct Entry {
     /// `mask() != 0` and every armed interest in `mask()` is also set in `persistent_mask`).
     #[cfg(target_os = "linux")]
     armed_persistent: bool,
+    #[cfg(all(test, target_os = "linux"))]
+    wakeups: usize,
 }
 
 impl Entry {
@@ -112,7 +114,26 @@ pub(crate) struct Poller {
 }
 
 const WAKE_TOKEN: u64 = u64::MAX;
-static POLLER: OnceLock<Result<Poller, io::Error>> = OnceLock::new();
+static POLLERS: OnceLock<Result<Box<[Poller]>, io::Error>> = OnceLock::new();
+
+fn poller_count() -> usize {
+    if let Ok(v) = std::env::var("BEAMRT_IO_POLLERS") {
+        if let Ok(n) = v.parse::<usize>() {
+            return n.clamp(1, 8);
+        }
+    }
+    let schedulers = std::env::var("BEAMRT_SCHEDULERS")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or_else(|| {
+            std::thread::available_parallelism()
+                .map(|n| n.get())
+                .unwrap_or(1)
+        });
+    // Cap at 4 poller shards so multi-connection TCP workloads scale across cores without
+    // spawning excessive idle threads on high-core-count hosts.
+    schedulers.clamp(1, 4)
+}
 
 impl Poller {
     fn new_unspawned() -> io::Result<Self> {
@@ -130,31 +151,53 @@ impl Poller {
     }
 }
 
-pub(crate) fn shared() -> io::Result<&'static Poller> {
-    let result = POLLER.get_or_init(|| {
-        let poller = Poller::new_unspawned()?;
-        platform::update(
-            poller.queue.as_raw_fd(),
-            poller.wake_reader.as_raw_fd(),
-            0,
-            Interest::Read.bit(),
-            WAKE_TOKEN,
-        )?;
-        std::thread::Builder::new()
-            .name("beamrt-io".into())
-            .spawn(|| {
-                if let Ok(poller) = POLLER.wait() {
+fn pollers() -> io::Result<&'static [Poller]> {
+    let result = POLLERS.get_or_init(|| {
+        let count = poller_count();
+        let mut shards = Vec::with_capacity(count);
+        for _ in 0..count {
+            let poller = Poller::new_unspawned()?;
+            platform::update(
+                poller.queue.as_raw_fd(),
+                poller.wake_reader.as_raw_fd(),
+                0,
+                Interest::Read.bit(),
+                WAKE_TOKEN,
+            )?;
+            shards.push(poller);
+        }
+        let shards = shards.into_boxed_slice();
+        for idx in 0..count {
+            let name = if count == 1 {
+                "beamrt-io".to_string()
+            } else {
+                format!("beamrt-io-{idx}")
+            };
+            std::thread::Builder::new().name(name).spawn(move || {
+                if let Ok(shards) = POLLERS.wait() {
+                    let poller = &shards[idx];
                     platform::run(poller, poller.queue.as_raw_fd());
                 }
             })?;
-        Ok(poller)
+        }
+        Ok(shards)
     });
-    result.as_ref().map_err(|err| {
+    result.as_deref().map_err(|err| {
         err.raw_os_error().map_or_else(
             || io::Error::new(err.kind(), err.to_string()),
             io::Error::from_raw_os_error,
         )
     })
+}
+
+pub(crate) fn shared() -> io::Result<&'static Poller> {
+    Ok(&pollers()?[0])
+}
+
+pub(crate) fn for_fd(fd: RawFd) -> io::Result<&'static Poller> {
+    let shards = pollers()?;
+    let idx = (fd.max(0) as usize) % shards.len();
+    Ok(&shards[idx])
 }
 
 pub(crate) struct PollStats {
@@ -174,14 +217,19 @@ pub(crate) fn stats() -> PollStats {
                 .min(libc::c_int::MAX as u64 + 1)
         })
     };
-    let watched_fds = POLLER.get().and_then(|poller| {
-        let state = poller
-            .as_ref()
-            .ok()?
-            .state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        Some(state.active_entries)
+    let watched_fds = POLLERS.get().and_then(|shards| {
+        let shards = shards.as_ref().ok()?;
+        let total: usize = shards
+            .iter()
+            .map(|poller| {
+                poller
+                    .state
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .active_entries
+            })
+            .sum();
+        Some(total)
     });
     PollStats {
         backend: platform::NAME,
@@ -191,13 +239,15 @@ pub(crate) fn stats() -> PollStats {
 }
 
 pub(crate) fn may_deliver() -> bool {
-    let Some(Ok(poller)) = POLLER.get() else {
+    let Some(Ok(shards)) = POLLERS.get() else {
         return false;
     };
-    let state = poller.state.lock().unwrap_or_else(|e| e.into_inner());
-    state.active_entries > 0
-        || poller.has_timers()
-        || poller.delivering.load(Ordering::Acquire)
+    shards.iter().any(|poller| {
+        let state = poller.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.active_entries > 0
+            || poller.has_timers()
+            || poller.delivering.load(Ordering::Acquire)
+    })
 }
 
 pub(crate) struct Timer {
@@ -477,8 +527,34 @@ impl Poller {
             .contains_key(&fd)
     }
 
+    #[cfg(all(test, target_os = "linux"))]
+    pub(crate) fn entry_snapshot(&self, fd: RawFd) -> Option<(u8, bool)> {
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entries
+            .get(&fd)
+            .map(|e| (e.mask(), e.armed_persistent))
+    }
+
+    #[cfg(all(test, target_os = "linux"))]
+    pub(crate) fn entry_wakeups(&self, fd: RawFd) -> usize {
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entries
+            .get(&fd)
+            .map_or(0, |e| e.wakeups)
+    }
+
     fn remove(&self, fd: RawFd, mask: u8, fired: Option<u64>) -> (u8, Waiters) {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        #[cfg(all(test, target_os = "linux"))]
+        if fired.is_some() {
+            if let Some(entry) = state.entries.get_mut(&fd) {
+                entry.wakeups = entry.wakeups.saturating_add(1);
+            }
+        }
         let Some(entry) = state.entries.get(&fd) else {
             return (0, Waiters::default());
         };

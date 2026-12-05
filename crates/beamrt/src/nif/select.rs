@@ -74,7 +74,7 @@ unsafe fn do_select(
     }
     let hdr = resource::hdr_of(obj);
     let cbs = (*(*hdr).rtype).callbacks();
-    let Ok(poller) = io_poller::shared() else {
+    let Ok(poller) = io_poller::for_fd(e) else {
         return FAIL | ERL_NIF_SELECT_FAILED;
     };
     let mut selected = events().lock().unwrap_or_else(|e| e.into_inner());
