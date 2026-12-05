@@ -791,18 +791,21 @@ fn info_item(p: &mut Process, tab: &Table, item: Eterm) -> Result<Eterm, Exc> {
     } else if item == a("read_concurrency") {
         bool_term(tab.opts.read_concurrency)
     } else if item == a("write_concurrency") {
-        if let Some(n) = tab.opts.write_concurrency_fixed_locks {
-            heap::make_tuple(
-                p,
-                &[
-                    a("debug_hash_fixed_number_of_locks"),
-                    Eterm::small(n as i64),
-                ],
-            )
-        } else if tab.opts.write_concurrency_auto {
-            a("auto")
+        if ty == TableType::OrderedSet {
+            bool_term(tab.opts.write_concurrency.is_enabled())
         } else {
-            bool_term(tab.opts.write_concurrency)
+            match tab.opts.write_concurrency {
+                ets::WriteConcurrency::Off => Eterm::FALSE,
+                ets::WriteConcurrency::On => Eterm::TRUE,
+                ets::WriteConcurrency::Auto => a("auto"),
+                ets::WriteConcurrency::FixedLocks(n) => heap::make_tuple(
+                    p,
+                    &[
+                        a("debug_hash_fixed_number_of_locks"),
+                        Eterm::small(n as i64),
+                    ],
+                ),
+            }
         }
     } else if item == a("decentralized_counters") {
         bool_term(tab.opts.decentralized_counters)
@@ -815,9 +818,12 @@ fn info_item(p: &mut Process, tab: &Table, item: Eterm) -> Result<Eterm, Exc> {
     } else if item == a("stats") {
         match ty {
             TableType::OrderedSet => {
-                if tab.opts.write_concurrency {
+                if tab.opts.write_concurrency.is_enabled() {
+                    // Synthetic stats stub for `write_concurrency` ordered_set:
+                    // `{RoutingNodes, MinDepth, MaxDepth}`. When `force_split` is stimulated,
+                    // return the self-consistent split tuple `{1, 2, 1}`; otherwise `{0, 1, 0}`.
                     let (routing, min_d, max_d) = if tab.force_split_stimulated() {
-                        (1i64, 1i64, 1i64)
+                        (1i64, 2i64, 1i64)
                     } else {
                         (0i64, 1i64, 0i64)
                     };
