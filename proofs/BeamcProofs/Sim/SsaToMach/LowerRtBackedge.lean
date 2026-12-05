@@ -120,7 +120,7 @@ private def BackedgeLayout.project {S : Type} {native : RedsBackend S} {cost lat
       simpa only [notEntry, atEntry, ite_false, ite_true] using And.intro back free
     | check amount _ => simp [backedgeCosts, notEntry] at amount
 
-private theorem x86_jump_pc {n : Nat} {s t : X86St} {a b c d : BitVec 8} {target : Nat}
+theorem x86_jump_pc {n : Nat} {s t : X86St} {a b c d : BitVec 8} {target : Nat}
     (exec : ExecX86 n s ⟨0, false, [0xE9], 0, none, [a, b, c, d]⟩ t)
     (destination : x86Target s.pc n (X86.le32val a b c d) = some target) : t.pc = target := by
   generalize eq : (⟨0, false, [0xE9], 0, none, [a, b, c, d]⟩ : X86.Inst) = ins at exec
@@ -128,7 +128,7 @@ private theorem x86_jump_pc {n : Nat} {s t : X86St} {a b c d : BitVec 8} {target
   · subst ins
     simp [X86.movImm] at *
 
-private theorem x86_check_pc {n : Nat} {s t : X86St} {a b c d : BitVec 8}
+theorem x86_check_pc {n : Nat} {s t : X86St} {a b c d : BitVec 8}
     (exec : ExecX86 n s ⟨0, false, [0x0F, 0x8E], 0, none, [a, b, c, d]⟩ t)
     (falls : x86CondHolds s.flags 14 = some false) : t.pc = s.pc + n := by
   generalize eq : (⟨0, false, [0x0F, 0x8E], 0, none, [a, b, c, d]⟩ : X86.Inst) = ins at exec
@@ -239,7 +239,6 @@ structure HoistedBackedge (f : ssa.SsaFunction) (cost : U32) where
   latch : U32
   headerValid : header.val < f.blocks.val.length
   latchValid : latch.val < f.blocks.val.length
-  distinct : header ≠ latch
   positive : 0 < cost.val
   input : ssa.SsaBlock
   hoisted : lower_rt.hoist_reds input cost = ok f.blocks.val[header.val].instrs

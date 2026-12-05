@@ -23,7 +23,7 @@ private theorem locatedLabel (site : Site p runtime entry) {reds : U8} {i : Nat}
   unfold LabelAt at atLabel
   interval_cases i <;> change some _ = some (mach.MachOp.Label l) at atLabel <;> cases atLabel <;> decide
 
-private theorem labels (site : Site p runtime entry) (reds : U8) :
+theorem labels (site : Site p runtime entry) (reds : U8) :
     LocalLabels (site.ops reds).val 5 := by
   constructor
   · intro _ _ found
@@ -36,7 +36,7 @@ private theorem labels (site : Site p runtime entry) (reds : U8) :
       cases cc <;> unfold localBranchOp at found <;> cases found <;>
       first | exact ⟨2, rfl⟩ | exact ⟨6, rfl⟩ | exact ⟨10, rfl⟩ | exact ⟨13, rfl⟩ | exact ⟨16, rfl⟩
 
-private theorem x86Fragment (site : Site p runtime entry) (i : Nat) (op : mach.MachOp)
+theorem x86Fragment (site : Site p runtime entry) (i : Nat) (op : mach.MachOp)
     (found : (site.ops 14#u8).val[i]? = some op) : FragX86 op := by
   have bound : i < 17 := getSome_lt found
   interval_cases i <;> change some _ = some op at found <;> cases found <;>
@@ -45,7 +45,7 @@ private theorem x86Fragment (site : Site p runtime entry) (i : Nat) (op : mach.M
       exact (by decide : (14 : Nat) < 16) |
       exact (show X86Tracked 1 ∧ (4 : Nat) < 16 from ⟨.inl (by decide), by decide⟩)
 
-private theorem a64Fragment (site : Site p runtime entry) (i : Nat) (op : mach.MachOp)
+theorem a64Fragment (site : Site p runtime entry) (i : Nat) (op : mach.MachOp)
     (found : (site.ops 27#u8).val[i]? = some op) : FragA64 op := by
   have bound : i < 17 := getSome_lt found
   interval_cases i <;> change some _ = some op at found <;> cases found <;>
@@ -159,6 +159,25 @@ private theorem Site.linkBytes (site : Site p runtime entry) (placement : FullTr
     continueNative, (pc finalMatch).trans (congrArg address atFinal),
     (returnReg atFinal finalMatch).trans returned, quiet, exactTrace⟩
 
+theorem Site.x86_refines_layout (site : Site p runtime entry) (placement : FullTrace.Placement)
+    (m : MState) (value : Bool) (clobber : Nat → BitVec 64) (coldFlags : X86Flags) (stack : StackWindow)
+    (initial : m.pc = 0) (flags : m.mulOverflow = none)
+    (counter : (m.regs 14).toInt = entry.process.reds)
+    (tested : site.condition.read entry.frame.regs = some (.bool value)) (encoded : m.regs 1 = boolWord value)
+    {code : List U8} {address : Nat → Nat}
+    (placed : X86Layout (site.ops 14#u8).val code address) :
+    site.Refines placement value (x86LTS code) (x86RedsBackend code) (x86Reload clobber coldFlags stack)
+        (fun cpu => cpu.r 0) address (x86Init address m) := by
+  refine site.linkBytes (reds := 14#u8) (backend := x86RedsBackend code) (reload := x86Reload clobber coldFlags stack)
+    placement clobber stack (sim_x86_of_layout placed) (fun h => h.1)
+    (fun _ h => h.2.regs 0 (by decide)) (fun _ h => x86Reload_match clobber coldFlags stack h)
+    (fun _ => by simp [x86RedsBackend, x86Reload, refillReg]) ?_ initial
+    (x86Init_match address m flags) counter (by decide) (by unfold stackReg; decide) tested encoded
+  intro before after cpu taken _ matching reduced
+  change ∃ last, X86Reduction code cpu site.nativeCost taken last ∧ X86Match address after last
+  rw [← site.debit_val]
+  exact placed.reduction matching reduced
+
 /-- Successful extraction of the x86 emitter layout supplies the debit and
 branch bytes and the remaining instruction path. -/
 theorem Site.x86 (site : Site p runtime entry) (placement : FullTrace.Placement)
@@ -174,18 +193,37 @@ theorem Site.x86 (site : Site p runtime entry) (placement : FullTrace.Placement)
   obtain ⟨out, e, address, emitted, valid, _, placed⟩ :=
     x86_emit_ops_layout ⟨alloc.vec.Vec.new _⟩ (site.ops 14#u8) 5#u32 0#usize 0#u32
       (x86Fragment site) (labels site _) (by change 170 < U32.max; scalar_tac) (by change 170 < 2147483648; decide)
-  refine ⟨out, e, address, emitted, valid, ?_⟩
-  refine site.linkBytes (reds := 14#u8) (backend := x86RedsBackend e.buf.val) (reload := x86Reload clobber coldFlags stack)
-    placement clobber stack (sim_x86_of_layout placed) (fun h => h.1)
-    (fun _ h => h.2.regs 0 (by decide)) (fun _ h => x86Reload_match clobber coldFlags stack h)
-    (fun _ => by simp [x86RedsBackend, x86Reload, refillReg]) ?_ initial
-    (x86Init_match address m flags) counter (by decide) (by unfold stackReg; decide) tested encoded
-  intro before after cpu taken _ matching reduced
-  change ∃ last, X86Reduction e.buf.val cpu site.nativeCost taken last ∧ X86Match address after last
-  rw [← site.debit_val]
-  exact placed.reduction matching reduced
+  exact ⟨out, e, address, emitted, valid,
+    site.x86_refines_layout placement m value clobber coldFlags stack initial flags counter tested encoded placed⟩
 
 set_option maxRecDepth 4096 in
+theorem Site.a64_refines_layout (site : Site p runtime entry) (placement : FullTrace.Placement)
+    (m : MState) (value : Bool) (clobber : Nat → BitVec 64) (coldFlags : NZCV) (stack : StackWindow)
+    (initial : m.pc = 0) (flags : m.mulOverflow = none)
+    (counter : (m.regs 27).toInt = entry.process.reds)
+    (tested : site.condition.read entry.frame.regs = some (.bool value)) (encoded : m.regs 1 = boolWord value)
+    {code : List U8} {address : Nat → Nat} {pending : Nat → A64PendingMove}
+    (first : pending 0 = none)
+    (placed : A64Layout (site.ops 27#u8).val code address pending) :
+    site.Refines placement value (a64LTS code) (a64RedsBackend code) (a64Reload clobber coldFlags stack)
+        (fun cpu => cpu.x 0) address (a64Init address m) := by
+  obtain ⟨_, _, _, store, _⟩ :=
+    placed.straight 7 (.Store 1#u8 (stackReg 27#u8) saveOffset) rfl trivial
+  have afterSave : pending 8 = none := storePhase store
+  have finish : pending 16 = none := (placed.label 16 4#u32 rfl).1
+  refine site.linkBytes (reds := 27#u8) (backend := a64RedsBackend code) (reload := a64Reload clobber coldFlags stack)
+    placement clobber stack (sim_a64_of_layout placed) (fun h => h.1)
+    (fun pos h => ((a64_fused_match_boundary (pos.symm ▸ finish)).mp h).2.regs 0 (by unfold A64Reg; decide))
+    (fun pos h => a64Reload_match clobber coldFlags stack (pos.symm ▸ afterSave) h)
+    (fun _ => by simp [a64RedsBackend, a64Reload, refillReg])
+    ?_ initial ((a64_fused_match_boundary (initial.symm ▸ first)).mpr (a64Init_match address m flags))
+    counter (by decide) (by unfold stackReg; decide) tested encoded
+  intro before after cpu taken pos matching reduced
+  change ∃ last, A64Reduction code cpu site.nativeCost taken last ∧ A64FusedMatch address pending after last
+  rw [← site.debit_val]
+  exact placed.reduction (pos.symm ▸ first) matching reduced
+
+set_option maxRecDepth 2048 in
 /-- The AArch64 layout starts, suspends, and returns outside a fused move. -/
 theorem Site.a64 (site : Site p runtime entry) (placement : FullTrace.Placement)
     (m : MState) (value : Bool) (clobber : Nat → BitVec 64) (coldFlags : NZCV) (stack : StackWindow)
@@ -201,21 +239,7 @@ theorem Site.a64 (site : Site p runtime entry) (placement : FullTrace.Placement)
     a64_emit_ops_layout ⟨alloc.vec.Vec.new _⟩ (site.ops 27#u8) 5#u32 0#usize 0#u32
       (a64Fragment site) (labels site _) (by change 340 < U32.max; scalar_tac)
       (by change 340 < 1048576; decide)
-  obtain ⟨_, _, _, store, _⟩ :=
-    placed.straight 7 (.Store 1#u8 (stackReg 27#u8) saveOffset) rfl trivial
-  have afterSave : pending 8 = none := storePhase store
-  have finish : pending 16 = none := (placed.label 16 4#u32 rfl).1
-  refine ⟨out, e, address, emitted, valid, ?_⟩
-  refine site.linkBytes (reds := 27#u8) (backend := a64RedsBackend e.buf.val) (reload := a64Reload clobber coldFlags stack)
-    placement clobber stack (sim_a64_of_layout placed) (fun h => h.1)
-    (fun pos h => ((a64_fused_match_boundary (pos.symm ▸ finish)).mp h).2.regs 0 (by unfold A64Reg; decide))
-    (fun pos h => a64Reload_match clobber coldFlags stack (pos.symm ▸ afterSave) h)
-    (fun _ => by simp [a64RedsBackend, a64Reload, refillReg])
-    ?_ initial ((a64_fused_match_boundary (initial.symm ▸ first)).mpr (a64Init_match address m flags))
-    counter (by decide) (by unfold stackReg; decide) tested encoded
-  intro before after cpu taken pos matching reduced
-  change ∃ last, A64Reduction e.buf.val cpu site.nativeCost taken last ∧ A64FusedMatch address pending after last
-  rw [← site.debit_val]
-  exact placed.reduction (pos.symm ▸ first) matching reduced
+  exact ⟨out, e, address, emitted, valid,
+    site.a64_refines_layout placement m value clobber coldFlags stack initial flags counter tested encoded first placed⟩
 
 end BeamcProofs.Sim.SsaToMach.CheckedBlock

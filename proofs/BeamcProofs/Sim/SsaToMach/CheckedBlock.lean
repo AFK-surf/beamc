@@ -18,11 +18,9 @@ open Aeneas.Std beamc_core
 open BeamcProofs.Spec FullMachine
 open Opt.FullPassSound (eraseYields)
 
-structure Site (p : FullSsa.Program) (runtime : Runtime World) (entry : FullMachine.State World) where
+structure SiteBody (p : FullSsa.Program) (runtime : Runtime World) (entry : FullMachine.State World) where
   cost : U32
   positive : 0 < cost.val
-  check : (p.blocks entry.currentModule)[entry.frame.point.pc]? =
-    some (.control (.checkReductions cost.val))
   condition : FullSsa.Operand
   yes : Nat
   no : Nat
@@ -32,6 +30,11 @@ structure Site (p : FullSsa.Program) (runtime : Runtime World) (entry : FullMach
     some (.control (.condBr condition ⟨yes, []⟩ ⟨no, []⟩))
   yesReturn : CheckedReturn.Site p ((entry.charge runtime cost.val).2.atPc yes)
   noReturn : CheckedReturn.Site p ((entry.charge runtime cost.val).2.atPc no)
+
+structure Site (p : FullSsa.Program) (runtime : Runtime World) (entry : FullMachine.State World)
+    extends SiteBody p runtime entry where
+  check : (p.blocks entry.currentModule)[entry.frame.point.pc]? =
+    some (.control (.checkReductions cost.val))
 
 def Site.debit (site : Site p runtime entry) : I32 :=
   ReductionPlacement.debitImmediate site.cost.val
