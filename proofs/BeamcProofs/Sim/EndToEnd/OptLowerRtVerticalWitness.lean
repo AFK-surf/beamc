@@ -432,15 +432,13 @@ theorem fixture_finite (runtime : Runtime World) (process : Process World) :
       (Opt.FullPassSound.executionTraces runtime fullProgram (entry process))
       (Opt.FullPassSound.executionTraces runtime splitFullProgram (entry process)) := by
   have atSlot : splitProgram.functions.val[0]? = some splitFixture := rfl
-  exact (placed process).finite (slot := 0#usize) atSlot fixture_checked_lowering
+  exact (placed process).finite_small (slot := 0#usize) atSlot fixture_checked_lowering
     (redsProgram := fullProgram) (redsEntry := entry process)
     (heapProgram := fullProgram) (heapEntry := entry process) projected projected
     (fun _ _ _ different => by cases different)
     (EntryAgreement.initial_zero .reductions atSlot fixture 0 process [.bool true])
     (EntryAgreement.initial_zero .heap (replacement_at atSlot fixture) fixture 0 process [.bool true])
-    (fun _ => rfl) (fun guard => by
-      rw [fixture_small_pool] at guard
-      exact Bool.noConfusion (Result.ok_injective guard))
+    fixture_small_pool rfl
 
 private def body (runtime : Runtime World) (process : Process World) : SiteBody fullProgram runtime (entry process) where
   cost := 1#u32

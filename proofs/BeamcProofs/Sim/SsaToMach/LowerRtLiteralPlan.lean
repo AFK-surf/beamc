@@ -376,6 +376,35 @@ private theorem record_uses_records {initial uses output} {block first : Usize}
   · exact (Nat.lt_irrefl _ different).elim
   · omega
 
+private def SiteOrigins (site : List UseSite) (origin : Nat → Usize → Usize → Prop) : Prop :=
+  ∀ j b i, site[j]? = some (.OneBlock b i) → origin j b i
+
+private theorem record_uses_origin {initial uses output} {block first : Usize}
+    (run : lower_rt.literal_placement.record_uses initial uses block first = ok output)
+    {origin : Nat → Usize → Usize → Prop} (old : SiteOrigins initial.val origin)
+    (new : ∀ j ∈ uses.val.map (·.val), origin j block first) :
+    SiteOrigins output.val origin := by
+  intro j b i present
+  have lookup := record_uses_lookup run j
+  rw [present] at lookup
+  cases prior : initial.val[j]? with
+  | none => simp [prior] at lookup
+  | some previous =>
+    rw [prior, Option.map_some] at lookup
+    split at lookup
+    · rename_i membership
+      cases previous with
+      | None =>
+        obtain ⟨rfl, rfl⟩ := UseSite.OneBlock.inj (Option.some.inj lookup)
+        exact new j membership
+      | MultipleBlocks => cases Option.some.inj lookup
+      | OneBlock recorded atPosition =>
+        simp only [markUse] at lookup
+        split at lookup
+        · exact old j b i (prior.trans (congrArg some (Option.some.inj lookup).symm))
+        · cases Option.some.inj lookup
+    · exact old j b i (prior.trans (congrArg some (Option.some.inj lookup).symm))
+
 private abbrev enumerated {α : Type} (slice : Slice α) (index : Usize) :
     core.iter.adapters.enumerate.Enumerate (core.slice.iter.Iter α) :=
   ⟨⟨slice, index.val⟩, index⟩
@@ -407,32 +436,50 @@ def InstructionUses (block : ssa.SsaBlock) (index : Nat) (value : ssa.ValId) : P
 def TerminatorUses (block : ssa.SsaBlock) (value : ssa.ValId) : Prop :=
   ∃ uses, BeamcCore.Opt.lower_rt.term_uses block.term (alloc.vec.Vec.new _) = ok uses ∧ value ∈ uses.val
 
+def UseAt (blocks : List ssa.SsaBlock) (value : Nat) (block first : Usize) : Prop :=
+  ∃ row, blocks[block.val]? = some row ∧
+    ∃ v : ssa.ValId, v.val = value ∧
+      (InstructionUses row first.val v ∨
+        first.val = row.instrs.val.length ∧ TerminatorUses row v)
+
 private def RetainsUses (before after : List UseSite) : Prop :=
   ∀ b i v, CoversRead before b i v → CoversRead after b i v
 
+def InstructionScan (sites : List UseSite) (block : Usize) (body : ssa.SsaBlock)
+    (i : Nat) : Prop :=
+  ∀ instruction, body.instrs.val[i]? = some instruction →
+    ∃ uses, BeamcCore.Opt.lower_rt.instr_uses instruction (alloc.vec.Vec.new _) = ok uses ∧
+      ∀ v ∈ uses.val, CoversRead sites block i v
+
+def TerminatorScan (sites : List UseSite) (block : Usize) (body : ssa.SsaBlock) : Prop :=
+  ∃ uses, BeamcCore.Opt.lower_rt.term_uses body.term (alloc.vec.Vec.new _) = ok uses ∧
+    ∀ v ∈ uses.val, CoversRead sites block body.instrs.val.length v
+
 private theorem scan_instructions {block : Usize} {body : ssa.SsaBlock}
     {initial output : alloc.vec.Vec UseSite} {scratch remaining : alloc.vec.Vec ssa.ValId}
+    {blocks : List ssa.SsaBlock} (atBlock : blocks[block.val]? = some body)
     (before : SitesBefore initial.val block 0)
+    (origins : SiteOrigins initial.val (UseAt blocks))
     (run : lower_rt.literal_placement.plan_loop0_loop0 (enumerated body.instrs.deref 0#usize)
       initial scratch block = ok (output, remaining)) :
-    SitesBefore output.val block body.instrs.val.length ∧ RetainsUses initial.val output.val ∧
-      ∀ i v, InstructionUses body i v → CoversRead output.val block i v := by
+    SitesBefore output.val block body.instrs.val.length ∧ SiteOrigins output.val (UseAt blocks) ∧ RetainsUses initial.val output.val ∧
+      ∀ i, InstructionScan output.val block body i := by
   unfold lower_rt.literal_placement.plan_loop0_loop0 at run
   let scanned (sites : alloc.vec.Vec UseSite) (k : Nat) :=
-    SitesBefore sites.val block k ∧ RetainsUses initial.val sites.val ∧
-      ∀ i < k, ∀ v, InstructionUses body i v → CoversRead sites.val block i v
+    SitesBefore sites.val block k ∧ SiteOrigins sites.val (UseAt blocks) ∧ RetainsUses initial.val sites.val ∧
+      ∀ i < k, InstructionScan sites.val block body i
   refine loop_partial _
     (fun (iter, sites, _) => ∃ k, iter = enumerated body.instrs.deref k ∧
       k.val ≤ body.instrs.val.length ∧ scanned sites k.val)
     (fun (sites, _) => SitesBefore sites.val block body.instrs.val.length ∧
-      RetainsUses initial.val sites.val ∧ ∀ i v, InstructionUses body i v → CoversRead sites.val block i v)
-    ?_ _ ⟨0#usize, rfl, Nat.zero_le _, before, fun _ _ _ h => h, by simp⟩ _ run
-  rintro ⟨_, sites, uses⟩ ⟨k, rfl, bounded, before, keeps, covered⟩
+      SiteOrigins sites.val (UseAt blocks) ∧ RetainsUses initial.val sites.val ∧ ∀ i, InstructionScan sites.val block body i)
+    ?_ _ ⟨0#usize, rfl, Nat.zero_le _, before, origins, fun _ _ _ h => h, by simp⟩ _ run
+  rintro ⟨_, sites, uses⟩ ⟨k, rfl, bounded, before, origins, keeps, covered⟩
   have one result (run : lower_rt.literal_placement.plan_loop0_loop0.body block
       (enumerated body.instrs.deref k) sites uses = ok result) :
       match result with
       | .done (sites, _) => SitesBefore sites.val block body.instrs.val.length ∧
-          RetainsUses initial.val sites.val ∧ ∀ i v, InstructionUses body i v → CoversRead sites.val block i v
+          SiteOrigins sites.val (UseAt blocks) ∧ RetainsUses initial.val sites.val ∧ ∀ i, InstructionScan sites.val block body i
       | .cont (iter, sites, _) => ∃ j, iter = enumerated body.instrs.deref j ∧
           j.val ≤ body.instrs.val.length ∧ scanned sites j.val := by
     simp only [lower_rt.literal_placement.plan_loop0_loop0.body] at run
@@ -443,11 +490,9 @@ private theorem scan_instructions {block : Usize} {body : ssa.SsaBlock}
         have endAt : body.instrs.val.length ≤ k.val := by
           simpa only [alloc.vec.Vec.deref, Slice.from_val] using finished
         omega
-      refine ⟨by rwa [← finish], keeps, ?_⟩
-      intro i v used
-      obtain ⟨instruction, args, found, computed, member⟩ := used
-      exact covered i (by rw [finish]; exact (List.getElem?_eq_some_iff.mp found).1) v
-        ⟨instruction, args, found, computed, member⟩
+      refine ⟨by rwa [← finish], origins, keeps, ?_⟩
+      intro i instruction present
+      exact covered i (by rw [finish]; exact (List.getElem?_eq_some_iff.mp present).1) instruction present
     · have atInstruction : body.instrs.val[k.val]? = some instruction := by
         simpa only [alloc.vec.Vec.deref, Slice.from_val] using read
       simp only [LiteralPlacementModel.clearUses, alloc.vec.Vec.deref_mut, lift, bind_ok] at run
@@ -455,57 +500,62 @@ private theorem scan_instructions {block : Usize} {body : ssa.SsaBlock}
       obtain ⟨updated, recorded, run⟩ := (bind_eq_ok _ _ _).mp run
       cases Result.ok_injective run
       refine ⟨j, rfl, by rw [succ]; exact (List.getElem?_eq_some_iff.mp atInstruction).1, ?_⟩
-      change SitesBefore updated.val block j.val ∧ RetainsUses initial.val updated.val ∧ _
+      change SitesBefore updated.val block j.val ∧ SiteOrigins updated.val (UseAt blocks) ∧ RetainsUses initial.val updated.val ∧ _
       refine ⟨by rw [succ]; exact record_uses_before recorded before,
+        record_uses_origin recorded origins ?_,
         fun b i v old => record_uses_keeps recorded (keeps b i v old), ?_⟩
-      intro i earlier v use
+      · intro v member
+        obtain ⟨id, read, rfl⟩ := List.mem_map.mp member
+        refine ⟨body, atBlock, id, rfl, .inl ⟨instruction, collected, atInstruction, scanned, ?_⟩⟩
+        simpa only [alloc.vec.Vec.deref, Slice.from_val] using read
+      intro i earlier actual present
       have beforeNext : i < k.val + 1 := succ ▸ earlier
       by_cases same : i < k.val
-      · exact record_uses_keeps recorded (covered i same v use)
+      · obtain ⟨args, computed, coveredArgs⟩ := covered i same actual present
+        exact ⟨args, computed, fun v used => record_uses_keeps recorded (coveredArgs v used)⟩
       · have atIndex : i = k.val := by omega
         subst i
-        obtain ⟨actual, args, present, lookedUp, used⟩ := use
         have instrEq := Option.some.inj (present.symm.trans atInstruction)
         subst actual
-        have argsEq := Result.ok_injective (lookedUp.symm.trans scanned)
-        subst args
-        exact record_uses_records recorded before (by
-          simpa only [alloc.vec.Vec.deref, Slice.from_val] using used)
+        refine ⟨collected, scanned, fun v used => record_uses_records recorded before ?_⟩
+        simpa only [alloc.vec.Vec.deref, Slice.from_val] using used
   exact ⟨fun result run => by rcases result with ⟨_, _⟩; exact one _ run,
     fun result run => by rcases result with ⟨_, _, _⟩; exact one _ run⟩
 
 def BlockUsesCovered (sites : List UseSite) (block : Usize)
     (body : ssa.SsaBlock) : Prop :=
-  (∀ i v, InstructionUses body i v → CoversRead sites block i v) ∧
-  (∀ v, TerminatorUses body v → CoversRead sites block body.instrs.val.length v)
+  (∀ i, InstructionScan sites block body i) ∧ TerminatorScan sites block body
 
 private theorem scan_blocks {blocks : alloc.vec.Vec ssa.SsaBlock}
     {initial output : alloc.vec.Vec UseSite} {scratch : alloc.vec.Vec ssa.ValId}
     (before : SitesBefore initial.val 0#usize 0)
+    (origins : SiteOrigins initial.val (UseAt blocks.val))
     (run : lower_rt.literal_placement.plan_loop0 (enumerated blocks.deref 0#usize)
       initial scratch = ok output) :
-    ∀ (b : Usize) body, blocks.val[b.val]? = some body → BlockUsesCovered output.val b body := by
+    SiteOrigins output.val (UseAt blocks.val) ∧
+      ∀ (b : Usize) body, blocks.val[b.val]? = some body → BlockUsesCovered output.val b body := by
   unfold lower_rt.literal_placement.plan_loop0 at run
   let covered (sites : alloc.vec.Vec UseSite) (k : Nat) :=
     ∀ (b : Usize) body, b.val < k → blocks.val[b.val]? = some body →
       BlockUsesCovered sites.val b body
   refine loop_partial _
     (fun (iter, sites, _) => ∃ k, iter = enumerated blocks.deref k ∧
-      SitesBefore sites.val k 0 ∧ covered sites k.val)
-    (fun (sites : alloc.vec.Vec UseSite) => ∀ (b : Usize) body, blocks.val[b.val]? = some body →
+      SitesBefore sites.val k 0 ∧ SiteOrigins sites.val (UseAt blocks.val) ∧ covered sites k.val)
+    (fun (sites : alloc.vec.Vec UseSite) => SiteOrigins sites.val (UseAt blocks.val) ∧ ∀ (b : Usize) body, blocks.val[b.val]? = some body →
       BlockUsesCovered sites.val b body)
-    ?_ _ ⟨0#usize, rfl, before, fun _ _ impossible => (Nat.not_lt_zero _ impossible).elim⟩ _ run
-  rintro ⟨_, sites, uses⟩ ⟨k, rfl, before, coveredEarlier⟩
+    ?_ _ ⟨0#usize, rfl, before, origins, fun _ _ impossible => (Nat.not_lt_zero _ impossible).elim⟩ _ run
+  rintro ⟨_, sites, uses⟩ ⟨k, rfl, before, origins, coveredEarlier⟩
   have one result (run : lower_rt.literal_placement.plan_loop0.body
       (enumerated blocks.deref k) sites uses = ok result) :
       match result with
-      | .done sites => ∀ (b : Usize) body, blocks.val[b.val]? = some body → BlockUsesCovered sites.val b body
+      | .done sites => SiteOrigins sites.val (UseAt blocks.val) ∧ ∀ (b : Usize) body, blocks.val[b.val]? = some body → BlockUsesCovered sites.val b body
       | .cont (iter, sites, _) => ∃ j, iter = enumerated blocks.deref j ∧
-          SitesBefore sites.val j 0 ∧ covered sites j.val := by
+          SitesBefore sites.val j 0 ∧ SiteOrigins sites.val (UseAt blocks.val) ∧ covered sites j.val := by
     simp only [lower_rt.literal_placement.plan_loop0.body] at run
     obtain ⟨⟨found, next⟩, taken, run⟩ := (bind_eq_ok _ _ _).mp run
     rcases enumerate_next taken with ⟨rfl, finished⟩ | ⟨body, j, rfl, read, rfl, succ⟩
     · cases Result.ok_injective run
+      refine ⟨origins, ?_⟩
       intro b body present
       apply coveredEarlier b body _ present
       have endAt : blocks.val.length ≤ k.val := by
@@ -516,36 +566,44 @@ private theorem scan_blocks {blocks : alloc.vec.Vec ssa.SsaBlock}
       simp only [core.slice.Slice.iter, core.iter.traits.iterator.Iterator.enumerate.trait_default,
         core.iter.traits.iterator.Iterator.enumerate.default, bind_ok] at run
       obtain ⟨⟨updated, buffer⟩, scannedRows, run⟩ := (bind_eq_ok _ _ _).mp run
-      obtain ⟨bounded, retains, coversRows⟩ := scan_instructions before scannedRows
+      obtain ⟨bounded, updatedOrigins, retains, coversRows⟩ := scan_instructions atBlock before origins scannedRows
       simp only [LiteralPlacementModel.clearUses, alloc.vec.Vec.deref_mut, lift, bind_ok] at run
       obtain ⟨args, scannedTerm, run⟩ := (bind_eq_ok _ _ _).mp run
       obtain ⟨final, recorded, run⟩ := (bind_eq_ok _ _ _).mp run
       cases Result.ok_injective run
       have termPosition : body.instrs.len.val = body.instrs.val.length := by simp
-      refine ⟨j, rfl, ?_, ?_⟩
+      refine ⟨j, rfl, ?_, record_uses_origin recorded updatedOrigins ?_, ?_⟩
       · intro v b first present
         have nextBound := record_uses_before recorded (by rwa [termPosition]) v b first present
         rw [succ]
         rcases nextBound with earlier | ⟨same, _⟩
         · exact .inl (by omega)
         · exact .inl (by rw [same]; omega)
+      · intro v membership
+        obtain ⟨id, read, rfl⟩ := List.mem_map.mp membership
+        refine ⟨body, atBlock, id, rfl, .inr ⟨termPosition, args, scannedTerm, ?_⟩⟩
+        simpa only [alloc.vec.Vec.deref, Slice.from_val] using read
       · intro b block earlier present
         by_cases within : b.val < k.val
         · obtain ⟨rows, terminator⟩ := coveredEarlier b block within present
-          exact ⟨fun i v use => record_uses_keeps recorded (retains b i v (rows i v use)),
-            fun v use => record_uses_keeps recorded (retains b _ v (terminator v use))⟩
+          refine ⟨?_, ?_⟩
+          · intro i instruction atInstr
+            obtain ⟨args, computed, uses⟩ := rows i instruction atInstr
+            exact ⟨args, computed, fun v hv => record_uses_keeps recorded (retains b i v (uses v hv))⟩
+          · obtain ⟨args, computed, uses⟩ := terminator
+            exact ⟨args, computed, fun v hv => record_uses_keeps recorded (retains b _ v (uses v hv))⟩
         · have equal : b = k := UScalar.eq_of_val_eq (by omega)
           subst b
           have same := Option.some.inj (present.symm.trans atBlock)
           subst block
-          refine ⟨fun i v use => record_uses_keeps recorded (coversRows i v use), ?_⟩
-          intro v use
-          obtain ⟨actual, analyzed, member⟩ := use
-          have sameArgs := Result.ok_injective (analyzed.symm.trans scannedTerm)
-          subst actual
-          rw [← termPosition]
-          exact record_uses_records recorded (by rwa [termPosition]) (by
-            simpa only [alloc.vec.Vec.deref, Slice.from_val] using member)
+          refine ⟨?_, args, scannedTerm, ?_⟩
+          · intro i instruction atInstr
+            obtain ⟨args, computed, uses⟩ := coversRows i instruction atInstr
+            exact ⟨args, computed, fun v hv => record_uses_keeps recorded (uses v hv)⟩
+          · intro v use
+            rw [← termPosition]
+            exact record_uses_records recorded (by rwa [termPosition]) (by
+              simpa only [alloc.vec.Vec.deref, Slice.from_val] using use)
   exact ⟨fun result run => one (.done result) run,
     fun result run => by rcases result with ⟨_, _, _⟩; exact one _ run⟩
 
@@ -584,10 +642,11 @@ private theorem collect_moves {blocks : alloc.vec.Vec ssa.SsaBlock}
 
 /-- The actual planner returns ordered moves and a consistent skip bitmap.
 Its origin and target evidence is indexed by the actual use scan. -/
-theorem plan_moves {f : ssa.SsaFunction} {moves : alloc.vec.Vec Move} {flags : alloc.vec.Vec Bool}
+private theorem plan_moves_with_sites {f : ssa.SsaFunction} {moves : alloc.vec.Vec Move} {flags : alloc.vec.Vec Bool}
     (large : lower_rt.literal_placement.has_large_pool f = ok true)
     (run : lower_rt.literal_placement.plan f = ok (moves, flags)) :
     ∃ sites : alloc.vec.Vec UseSite,
+      SiteOrigins sites.val (UseAt f.blocks.val) ∧
       (∀ (b : Usize) body, f.blocks.val[b.val]? = some body → BlockUsesCovered sites.val b body) ∧
       (∀ move ∈ moves.val, MoveFrom f.blocks.val sites.val move) ∧
       MoveFlags moves.val flags.val ∧
@@ -614,23 +673,46 @@ theorem plan_moves {f : ssa.SsaFunction} {moves : alloc.vec.Vec Move} {flags : a
     split <;> simp
   obtain ⟨origins, bitmap⟩ := collect_moves allFalse generated
   have perm := LiteralPlacementModel.sortMoves_permutation sorted
-  have starting : SitesBefore initial.val 0#usize 0 := by
+  have noSites (j : Nat) (b i : Usize) : initial.val[j]? ≠ some (.OneBlock b i) := by
     have spec := alloc.vec.Vec.resize_spec
       lower_rt.literal_placement.UseSite.Insts.CoreCloneClone (alloc.vec.Vec.new UseSite)
       f.val_types.len .None rfl
     rw [initialized] at spec
     have contents : initial.val = List.replicate f.val_types.len.val UseSite.None := by
       simpa [List.resize] using (WP.spec_ok initial).mp spec
-    intro j b i read
+    intro read
     rw [contents, List.getElem?_replicate] at read
     split at read <;> cases read
-  refine ⟨sites, scan_blocks starting scanned, ?_, ?_, LiteralPlacementModel.sortMoves_ordered sorted⟩
+  obtain ⟨recorded, covered⟩ := scan_blocks (fun j b i h => (noSites j b i h).elim)
+    (fun j b i h => (noSites j b i h).elim) scanned
+  refine ⟨sites, recorded, covered, ?_, ?_, LiteralPlacementModel.sortMoves_ordered sorted⟩
   · intro move membership
     exact origins move (perm.mem_iff.mp membership)
   · intro j
     rw [bitmap j]
     exact ⟨fun ⟨m, hm, h⟩ => ⟨m, perm.mem_iff.mpr hm, h⟩,
       fun ⟨m, hm, h⟩ => ⟨m, perm.mem_iff.mp hm, h⟩⟩
+
+theorem plan_moves {f : ssa.SsaFunction} {moves : alloc.vec.Vec Move} {flags : alloc.vec.Vec Bool}
+    (large : lower_rt.literal_placement.has_large_pool f = ok true)
+    (run : lower_rt.literal_placement.plan f = ok (moves, flags)) :
+    ∃ sites : alloc.vec.Vec UseSite,
+      (∀ (b : Usize) body, f.blocks.val[b.val]? = some body → BlockUsesCovered sites.val b body) ∧
+      (∀ move ∈ moves.val, MoveFrom f.blocks.val sites.val move) ∧
+      MoveFlags moves.val flags.val ∧
+      moves.val.Pairwise (fun first second => LiteralPlacementModel.moveLE first second) := by
+  obtain ⟨sites, _, covered, origins, bitmap, order⟩ := plan_moves_with_sites large run
+  exact ⟨sites, covered, origins, bitmap, order⟩
+
+/-- Every moved literal has an actual first read at its planned position. -/
+theorem move_first_read {f : ssa.SsaFunction} {moves : alloc.vec.Vec Move} {flags : alloc.vec.Vec Bool}
+    (large : lower_rt.literal_placement.has_large_pool f = ok true)
+    (run : lower_rt.literal_placement.plan f = ok (moves, flags))
+    {move : Move} (planned : move ∈ moves.val) :
+    UseAt f.blocks.val move.2.2.1.val move.1 move.2.1 := by
+  obtain ⟨_, atSite, _, origins, _, _⟩ := plan_moves_with_sites large run
+  obtain ⟨_, _, _, _, point, _⟩ := origins move planned
+  exact atSite _ _ _ point
 
 /-- The planner places a moved definition no later than every use of its value.
 This includes a value first read by the target block's terminator. -/
@@ -644,6 +726,14 @@ theorem move_reads {f : ssa.SsaFunction} {moves : alloc.vec.Vec Move} {flags : a
   obtain ⟨_, uses, origins, _, _⟩ := plan_moves large run
   obtain ⟨_, _, _, _, site, _⟩ := origins move planned
   have ⟨instructions, terminator⟩ := uses b body row
-  exact ⟨fun i used => instructions i _ used _ site, fun used => terminator _ used _ site⟩
+  constructor
+  · rintro i ⟨instruction, uses, found, collected, member⟩
+    obtain ⟨computed, ran, contains⟩ := instructions i instruction found
+    cases Result.ok_injective (collected.symm.trans ran)
+    exact contains _ member _ site
+  · rintro ⟨uses, collected, member⟩
+    obtain ⟨computed, ran, contains⟩ := terminator
+    cases Result.ok_injective (collected.symm.trans ran)
+    exact contains _ member _ site
 
 end BeamcProofs.Sim.SsaToMach.LowerRtLiteralPlan

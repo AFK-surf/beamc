@@ -11,7 +11,7 @@ open BeamcProofs.Opt.FullPassSound Gvn BeamcProofs.Opt.Extracted
 open CoreToFullSsa (blockPc slot operand)
 open BeamcProofs.Spec FullMachine FullSsa
 
-private theorem linked_literal_translation {f : ssa.SsaFunction} {base : Nat}
+theorem linked_literal_translation {f : ssa.SsaFunction} {base : Nat}
     {entry : List ssa.ValId} {dst : ssa.ValId} {lit : U32} {link : CoreToFullSsa.Link}
     {actual : Block}
     (translated : CoreToFullSsa.instr f base entry (.ConstLiteral dst lit) link = some actual) :
