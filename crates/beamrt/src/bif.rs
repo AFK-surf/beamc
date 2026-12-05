@@ -2712,8 +2712,7 @@ impl MemorySnapshot {
         let (_, pterm_bytes) = crate::ets::pterm::info();
         let code = pterm_bytes as u64;
         let proc_count = scheduler::runtime().process_count().max(1) as u64;
-        let self_heap =
-            (p.ctx.heap_limit as usize).saturating_sub(p.heap.young.start() as usize) as u64;
+        let self_heap = p.memory_bytes() as u64;
         let processes_used = proc_count.saturating_mul(4096).max(self_heap);
         let processes = processes_used;
         let system = atom
@@ -2835,7 +2834,26 @@ fn b_system_info(p: &mut Process, a: &[Eterm]) -> BifResult {
                 }
                 let mut allocs = Vec::new();
                 for opt in opts.list_iter() {
-                    if !opt.is_atom() {
+                    let Some(name) = atom::name(opt.atom_id()).filter(|_| opt.is_atom()) else {
+                        return Err(Exc::badarg());
+                    };
+                    if !matches!(
+                        name,
+                        "temp_alloc"
+                            | "eheap_alloc"
+                            | "binary_alloc"
+                            | "ets_alloc"
+                            | "driver_alloc"
+                            | "sl_alloc"
+                            | "ll_alloc"
+                            | "fix_alloc"
+                            | "std_alloc"
+                            | "sys_alloc"
+                            | "mseg_alloc"
+                            | "literal_alloc"
+                            | "test_alloc"
+                            | "exec_alloc"
+                    ) {
                         return Err(Exc::badarg());
                     }
                     allocs.push(opt);
@@ -2982,7 +3000,10 @@ fn b_system_info(p: &mut Process, a: &[Eterm]) -> BifResult {
             "check_io" => return Ok(check_io(p)),
             "nif_version" => return Ok(heap::make_charlist(p, "2.18")),
             "driver_version" => return Ok(heap::make_charlist(p, "3.3")),
-            "os_version" => return Ok(heap::make_tuple(p, &[n(0), n(0), n(0)])),
+            "os_version" => {
+                let (maj, min, patch) = os_version_tuple();
+                return Ok(heap::make_tuple(p, &[n(maj), n(min), n(patch)]));
+            }
             "process_limit" => return Ok(n(1 << 27)),
             "port_limit" => return Ok(n(1 << 16)),
             "atom_limit" => return Ok(n(1 << 20)),
@@ -3063,11 +3084,66 @@ fn b_port_command(p: &mut Process, a: &[Eterm]) -> BifResult {
 fn b_port_control(p: &mut Process, a: &[Eterm]) -> BifResult {
     crate::port::port_control(p, a[0], a[1], a[2])
 }
-fn b_port_info(p: &mut Process, a: &[Eterm]) -> BifResult {
-    match crate::port::internal_info(p, a)? {
-        value if value == Eterm::BADARG || value == crate::atom!("badtype") => Err(Exc::badarg()),
-        value => Ok(value),
+fn parse_os_version(release: &str) -> (usize, usize, usize) {
+    let mut parts = [0usize; 3];
+    for (slot, seg) in parts.iter_mut().zip(release.split('.')) {
+        let digits: String = seg.chars().take_while(|c| c.is_ascii_digit()).collect();
+        if digits.is_empty() {
+            break;
+        }
+        *slot = digits.parse().unwrap_or(0);
     }
+    (parts[0], parts[1], parts[2])
+}
+
+fn os_version_tuple() -> (usize, usize, usize) {
+    #[cfg(unix)]
+    {
+        let mut uts: libc::utsname = unsafe { core::mem::zeroed() };
+        if unsafe { libc::uname(&mut uts) } == 0 {
+            let release = unsafe { core::ffi::CStr::from_ptr(uts.release.as_ptr()) };
+            if let Ok(s) = release.to_str() {
+                return parse_os_version(s);
+            }
+        }
+    }
+    (0, 0, 0)
+}
+
+fn b_port_info(p: &mut Process, a: &[Eterm]) -> BifResult {
+    let value = match crate::port::internal_info(p, a)? {
+        v if v == Eterm::BADARG || v == crate::atom!("badtype") => return Err(Exc::badarg()),
+        v => v,
+    };
+    if a.len() == 1 && value.is_cons() {
+        let os_pid_atom = crate::atom!("os_pid");
+        let name_atom = crate::atom!("name");
+        let reg_pair =
+            match crate::port::internal_info(p, &[a[0], crate::atom!("registered_name")]) {
+                Ok(pair) if pair.is_tuple() && pair.tuple_elems().len() == 2 => Some(pair),
+                _ => None,
+            };
+        let mut items = Vec::with_capacity(8);
+        for item in value.list_iter() {
+            if item.is_tuple() {
+                if let &[k, v] = item.tuple_elems() {
+                    if k == os_pid_atom && v == Eterm::UNDEFINED {
+                        continue;
+                    }
+                    items.push(item);
+                    if k == name_atom {
+                        if let Some(reg) = reg_pair {
+                            items.push(reg);
+                        }
+                    }
+                    continue;
+                }
+            }
+            items.push(item);
+        }
+        return Ok(heap::make_list(p, &items));
+    }
+    Ok(value)
 }
 fn b_port_close(p: &mut Process, a: &[Eterm]) -> BifResult {
     crate::port::port_close(p, a[0])?;
@@ -3393,7 +3469,7 @@ beamc_core::closed_world_overrides! { bifs,
     "erlang":"erase"/1 => b_erase1, "erlang":"erase"/0 => b_erase0,
     "erlang":"open_port"/2 => b_open_port, "erlang":"port_command"/2 => b_port_command,
     "erlang":"port_command"/3 => b_port_command, "erlang":"port_control"/3 => b_port_control,
-    "erlang":"port_info"/2 => b_port_info,
+    "erlang":"port_info"/1 => b_port_info, "erlang":"port_info"/2 => b_port_info,
     "erlang":"port_close"/1 => b_port_close, "erlang":"port_connect"/2 => b_port_connect,
     "maps":"get"/2 => b_maps_get, "maps":"get"/3 => b_maps_get, "maps":"find"/2 => b_maps_find, "maps":"is_key"/2 => b_is_map_key,
     "maps":"put"/3 => b_maps_put, "maps":"update"/3 => b_maps_update, "maps":"remove"/2 => b_maps_remove, "maps":"take"/2 => b_maps_take,
@@ -4279,5 +4355,24 @@ mod tests {
         assert_eq!(b_memory1(&mut p, &[crate::atom!("bogus")]), Err(Exc::badarg()));
         let improper = heap::make_cons(&mut p, crate::atom!("ets"), crate::atom!("total"));
         assert_eq!(b_memory1(&mut p, &[improper]), Err(Exc::badarg()));
+
+        // `{memory_internal, Ref, Opts}` rejects unknown allocator atoms.
+        let r = heap::make_ref(&mut p, 1, 0);
+        let bad_allocs = heap::make_list(&mut p, &[crate::atom!("bogus_alloc")]);
+        let bad_req = heap::make_tuple(&mut p, &[crate::atom!("memory_internal"), r, bad_allocs]);
+        assert_eq!(b_system_info(&mut p, &[bad_req]), Err(Exc::badarg()));
+
+        // `os_version` parses standard Unix uname release strings.
+        assert_eq!(parse_os_version("6.12.118+deb13-amd64"), (6, 12, 118));
+        assert_eq!(parse_os_version("24.3.0"), (24, 3, 0));
+        assert_eq!(parse_os_version("7.6"), (7, 6, 0));
+        assert_eq!(parse_os_version("unknown"), (0, 0, 0));
+
+        // `port_info/1` returns `undefined` for unregistered atoms and `badarg` for non-ports.
+        assert_eq!(
+            b_port_info(&mut p, &[crate::atom!("no_such_port_test")]),
+            Ok(Eterm::UNDEFINED)
+        );
+        assert_eq!(b_port_info(&mut p, &[Eterm::small(123)]), Err(Exc::badarg()));
     }
 }
