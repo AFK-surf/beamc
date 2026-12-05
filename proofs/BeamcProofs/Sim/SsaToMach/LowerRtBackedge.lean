@@ -80,7 +80,8 @@ private theorem BackedgeLayout.closed {S : Type} {native : RedsBackend S} {cost 
       exact Or.inr (layout.continues entry (exactCost ▸ reduced))
     · cases silent
 
-private def localPoints (f : ssa.SsaFunction) : Mach.RedsMachine where
+/-- The graph of CoreSSA instruction positions and positive charge sites. -/
+def localPoints (f : ssa.SsaFunction) : Mach.RedsMachine where
   St := Unit
   step _ _ _ := False
   pc _ := 0
@@ -273,6 +274,12 @@ private theorem HoistedBackedge.free {f cost} (region : HoistedBackedge f cost) 
   rw [region.latchEmpty] at within
   exact Nat.not_lt_zero _ within
 
+/-- The latch jump consumes the strict decrease from the checked cycle rank. -/
+theorem HoistedBackedge.rank_decreases {f cost} (region : HoistedBackedge f cost)
+    (certificate : Mach.ReductionCertificate (localPoints f) (functionRankBound f)) :
+    certificate.rank (pp region.header.val 0) < certificate.rank (pp region.latch.val 0) :=
+  certificate.decreasing _ _ region.back region.free
+
 /-- The accepted CoreSSA path starts with the hoisted debit, branches to
 the other block and returns via its uncharged terminator. -/
 theorem HoistedBackedge.source_loop {f cost} (region : HoistedBackedge f cost) :
@@ -308,24 +315,22 @@ private theorem a64_frag (cost : U32) (i : Nat) (op : beamc_core.mach.MachOp)
   interval_cases i <;> change some _ = some op at found <;> cases found <;>
     first | trivial | exact (by exact Or.inr (fun _ _ => rfl) : MachIntCond .Le)
 
-section Accepted
-
-variable {f : ssa.SsaFunction} {cost : U32}
-  (shaped : lower_rt.verify_function_shape f = ok (.Ok ()))
-  (accepted : lower_rt.verify_cycle_reductions f = ok (.Ok ()))
-
-include shaped accepted
-
-/-- The real x86 emitter supplies the latch and the decoded backedge. The
-constructed projection transfers the accepted function's rank to the two
-reachable byte boundaries for every admissible counter value. -/
-theorem x86_hoisted_backedge (region : HoistedBackedge f cost) :
+def X86BackedgeEmitted (f : ssa.SsaFunction) (cost : U32) : Prop :=
     ∃ out e address,
       encode.x86_64.emit_ops ⟨alloc.vec.Vec.new _⟩ (backedgeOps 14#u8 cost) 2#u32 0#usize 0#u32 = ok (out, e) ∧
       out.bad = false ∧ address 0 = 0 ∧ 0 < address 3 ∧
       X86Layout (backedgeOps 14#u8 cost).val e.buf.val address ∧
       ReachableBoundedPreemption (x86LTS e.buf.val) (x86RedsBackend e.buf.val) (backedgeCosts cost)
-        (backedgeBoundaries (address 3)) (functionRankBound f) := by
+        (backedgeBoundaries (address 3)) (functionRankBound f)
+
+/-- The real x86 emitter supplies the latch and the decoded backedge. The
+constructed projection transfers the accepted function's rank to the two
+reachable byte boundaries for every admissible counter value. -/
+theorem x86_hoisted_backedge {f : ssa.SsaFunction} {cost : U32}
+    (region : HoistedBackedge f cost)
+    (certificate : Mach.ReductionCertificate (localPoints f) (functionRankBound f)) :
+    X86BackedgeEmitted f cost := by
+  unfold X86BackedgeEmitted
   obtain ⟨out, e, address, emitted, valid, origin, laidOut⟩ :=
     x86_emit_ops_layout ⟨alloc.vec.Vec.new _⟩ (backedgeOps 14#u8 cost) 2#u32 0#usize 0#u32
       (x86_frag cost) (backedge_labels _ _) (by change 50 < U32.max; scalar_tac)
@@ -334,22 +339,27 @@ theorem x86_hoisted_backedge (region : HoistedBackedge f cost) :
   let phase := layout.project region.back region.free
   have bounded : ReachableBoundedPreemption (x86LTS e.buf.val) (x86RedsBackend e.buf.val)
       (backedgeCosts cost) (backedgeBoundaries (address 3)) (phase.bound (functionRankBound f)) :=
-    verify_cycle_x86_preemption shaped accepted
-      (source := localPoints f) (fun _ _ h => h) (fun _ h => h)
-      (fun seen stepped => layout.closed seen stepped) phase (costs_positive region.positive)
+    x86_reachable_preemption (fun seen stepped => layout.closed seen stepped)
+      (costs_positive region.positive) (phase.liftCertificate certificate)
   have rank : phase.bound (functionRankBound f) = functionRankBound f := by
     simp [PhaseProjection.bound, phase, BackedgeLayout.project]
   exact ⟨out, e, address, emitted, valid, origin, Nat.pos_of_ne_zero layout.separated, laidOut, rank ▸ bounded⟩
 
-/-- AArch64 has the same two quiet boundaries, with the latch eight bytes
-after entry. The phase projection comes from those decoded edges. -/
-theorem a64_hoisted_backedge (region : HoistedBackedge f cost) :
+def A64BackedgeEmitted (f : ssa.SsaFunction) (cost : U32) : Prop :=
     ∃ out e address pending,
       encode.aarch64.emit_ops ⟨alloc.vec.Vec.new _⟩ (backedgeOps 27#u8 cost) 2#u32 0#usize 0#u32 = ok (out, e) ∧
       out.bad = false ∧ address 0 = 0 ∧ address 3 = 8 ∧
       A64Layout (backedgeOps 27#u8 cost).val e.buf.val address pending ∧
       ReachableBoundedPreemption (a64LTS e.buf.val) (a64RedsBackend e.buf.val) (backedgeCosts cost)
-        (backedgeBoundaries 8) (functionRankBound f) := by
+        (backedgeBoundaries 8) (functionRankBound f)
+
+/-- AArch64 has the same two quiet boundaries, with the latch eight bytes
+after entry. The phase projection comes from those decoded edges. -/
+theorem a64_hoisted_backedge {f : ssa.SsaFunction} {cost : U32}
+    (region : HoistedBackedge f cost)
+    (certificate : Mach.ReductionCertificate (localPoints f) (functionRankBound f)) :
+    A64BackedgeEmitted f cost := by
+  unfold A64BackedgeEmitted
   obtain ⟨out, e, address, pending, emitted, valid, origin, _, _, laidOut⟩ :=
     a64_emit_ops_layout ⟨alloc.vec.Vec.new _⟩ (backedgeOps 27#u8 cost) 2#u32 0#usize 0#u32
       (a64_frag cost) (backedge_labels _ _) (by change 100 < U32.max; scalar_tac)
@@ -358,13 +368,10 @@ theorem a64_hoisted_backedge (region : HoistedBackedge f cost) :
   let phase := layout.project region.back region.free
   have bounded : ReachableBoundedPreemption (a64LTS e.buf.val) (a64RedsBackend e.buf.val)
       (backedgeCosts cost) (backedgeBoundaries 8) (phase.bound (functionRankBound f)) :=
-    verify_cycle_a64_preemption shaped accepted
-      (source := localPoints f) (fun _ _ h => h) (fun _ h => h)
-      (fun seen stepped => layout.closed seen stepped) phase (costs_positive region.positive)
+    a64_reachable_preemption (fun seen stepped => layout.closed seen stepped)
+      (costs_positive region.positive) (phase.liftCertificate certificate)
   have rank : phase.bound (functionRankBound f) = functionRankBound f := by
     simp [PhaseProjection.bound, phase, BackedgeLayout.project]
   exact ⟨out, e, address, pending, emitted, valid, origin, latch, laidOut, rank ▸ bounded⟩
-
-end Accepted
 
 end BeamcProofs.Sim.SsaToMach.CycleReductions

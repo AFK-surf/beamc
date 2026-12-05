@@ -23,7 +23,9 @@ private theorem check_isCharge {row : ssa.SsaInstr} (positive : positiveCheck ro
   cases row <;> simp [positiveCheck] at positive
   exact ⟨_, rfl, positive⟩
 
-private theorem checked_reduction_certificate {f : ssa.SsaFunction}
+/-- The accepted cycle check and a bound on block identifiers supply a
+program-point rank for any machine that follows the checked edges. -/
+theorem checked_reduction_certificate {f : ssa.SsaFunction}
     (vertices : f.blocks.val.length ≤ UScalar.max .U32 + 1)
     (accepted : lower_rt.verify_cycle_reductions f = ok (.Ok ()))
     (machine : RedsMachine)

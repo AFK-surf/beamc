@@ -3,7 +3,7 @@ import BeamcProofs.Sim.SsaToMach.LowerRtBackedge
 namespace BeamcProofs.Sim.SsaToMach.CycleReductions
 
 open Aeneas Aeneas.Std Result ControlFlow BeamcCore.Opt BeamcCore.LowerRt
-open BeamcProofs.Ssa (spec_iff_ok cast_usize)
+open BeamcProofs.Ssa (pp spec_iff_ok cast_usize)
 open BeamcProofs.Spec
 open beamc_core
 
@@ -455,10 +455,10 @@ private theorem empty_operand_defs :
     show ¬ 0#usize < noValues.len by decide, ite_false, bind_ok]
 
 private theorem empty_jump_uses (target : U32) :
-    BeamcCore.LowerRt.lower_rt.term_uses (.Jump target noValues) (alloc.vec.Vec.new _) = ok noValues := by
-  simp only [BeamcCore.LowerRt.lower_rt.term_uses, BeamcCore.LowerRt.lower_rt.push_all, BeamcCore.LowerRt.lower_rt.push_all_loop]
+    BeamcCore.Opt.lower_rt.term_uses (.Jump target noValues) (alloc.vec.Vec.new _) = ok noValues := by
+  simp only [BeamcCore.Opt.lower_rt.term_uses, BeamcCore.Opt.lower_rt.push_all, BeamcCore.Opt.lower_rt.push_all_loop]
   rw [loop.eq_1]
-  simp only [BeamcCore.LowerRt.lower_rt.push_all_loop.body, show ¬ 0#usize < noValues.deref.len by decide,
+  simp only [BeamcCore.Opt.lower_rt.push_all_loop.body, show ¬ 0#usize < noValues.deref.len by decide,
     ite_false, bind_ok]
   rfl
 
@@ -473,8 +473,8 @@ private theorem fixture_instr_shape {blk : ssa.SsaBlock} (cases : blk = header �
         lower_rt.verify_block_shape_loop1.body fixture.id fixture.mod_atom fixture.fun_atom fixture.arity
           fixture.conv fixture.param_types fixture.ret_types fixture.blocks fixture.val_types
           header.instrs noDefs.deref 0#usize true = ok (cont (noDefs.deref, 1#usize, true)) := by
-      have defs : BeamcCore.LowerRt.lower_rt.instr_defs (.RedsCheck 1#u32) (alloc.vec.Vec.new _) = ok noValues := rfl
-      have uses : BeamcCore.LowerRt.lower_rt.instr_uses (.RedsCheck 1#u32) (alloc.vec.Vec.new _) = ok noValues := rfl
+      have defs : BeamcCore.Opt.lower_rt.instr_defs (.RedsCheck 1#u32) (alloc.vec.Vec.new _) = ok noValues := rfl
+      have uses : BeamcCore.Opt.lower_rt.instr_uses (.RedsCheck 1#u32) (alloc.vec.Vec.new _) = ok noValues := rfl
       have edge : BeamcCore.Opt.lower_rt.instr_side_exit (.RedsCheck 1#u32) = ok none := rfl
       simp only [lower_rt.verify_block_shape_loop1.body, show 0#usize < header.instrs.len by decide, ite_true,
         read_vec header.instrs 0#usize (.RedsCheck 1#u32) rfl, bind_ok, defs, uses,
@@ -602,6 +602,16 @@ theorem hoisted_backedge_witness :
       lower_rt.verify_cycle_reductions f = ok (.Ok ()) ∧ Nonempty (HoistedBackedge f 1#u32) :=
   ⟨fixture, fixtureEdges, rfl, fixture_collected, fixture_shaped, candidate_accepted, fixture_hoisted⟩
 
+/-- The accepted two-block fixture has a real, uncharged return edge. -/
+theorem fixture_backedge_rank :
+    ∃ (region : HoistedBackedge fixture 1#u32)
+      (rank : Mach.ReductionCertificate (localPoints fixture) (functionRankBound fixture)),
+      rank.rank (pp region.header.val 0) < rank.rank (pp region.latch.val 0) := by
+  obtain ⟨region⟩ := fixture_hoisted
+  obtain ⟨rank⟩ := verify_cycle_reduction_certificate fixture_shaped candidate_accepted
+    (localPoints fixture) (fun _ _ edge => edge) (fun _ charge => charge)
+  exact ⟨region, rank, region.rank_decreases rank⟩
+
 theorem fixture_rank_bound : functionRankBound fixture = 9 := rfl
 
 theorem x86_hoisted_backedge_witness :
@@ -613,7 +623,9 @@ theorem x86_hoisted_backedge_witness :
         (backedgeBoundaries (address 3)) 9 := by
   rw [← fixture_rank_bound]
   obtain ⟨region⟩ := fixture_hoisted
-  exact x86_hoisted_backedge fixture_shaped candidate_accepted region
+  obtain ⟨rank⟩ := verify_cycle_reduction_certificate fixture_shaped candidate_accepted
+    (localPoints fixture) (fun _ _ edge => edge) (fun _ charge => charge)
+  exact x86_hoisted_backedge region rank
 
 theorem a64_hoisted_backedge_witness :
     ∃ out e address pending,
@@ -624,6 +636,8 @@ theorem a64_hoisted_backedge_witness :
         (backedgeBoundaries 8) 9 := by
   rw [← fixture_rank_bound]
   obtain ⟨region⟩ := fixture_hoisted
-  exact a64_hoisted_backedge fixture_shaped candidate_accepted region
+  obtain ⟨rank⟩ := verify_cycle_reduction_certificate fixture_shaped candidate_accepted
+    (localPoints fixture) (fun _ _ edge => edge) (fun _ charge => charge)
+  exact a64_hoisted_backedge region rank
 
 end BeamcProofs.Sim.SsaToMach.CycleReductions
