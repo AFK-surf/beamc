@@ -50,7 +50,7 @@ theorem source_reduction {World : Type} {runtime : Runtime World} {p : FullSsa.P
     (positive : 0 < cost.val) (fits : cost.val < 4096)
     (counter : (m.regs reg.val).toInt = s.process.reds) :
     let taken := decide (s.process.reds ≤ cost.val.toNat)
-    ∃ trace next, FullTrace.step runtime p layout s = .next trace next ∧
+    ∃ trace, FullTrace.step runtime p layout s = .next trace (s.charge runtime cost.val.toNat).2.advance ∧
       MachReduction ops reg cost m taken
         (if taken then (machDebit reg cost m).goto target else (machDebit reg cost m).adv) ∧
       eraseYields trace = eraseYields (yieldTrace taken) ∧
@@ -75,7 +75,7 @@ theorem source_reduction {World : Type} {runtime : Runtime World} {p : FullSsa.P
     rw [read]
     by_cases low : s.process.reds < cost.val.toNat
     all_goals simp [FullSsa.exec, FullSsa.execTerm, FullMachine.State.charge, Spec.charge, yieldTrace, yielded, low]
-  refine ⟨_, _, source, reduction compiled coldAt positive fits condition, ?_, ?_⟩
+  refine ⟨_, source, reduction compiled coldAt positive fits condition, ?_, ?_⟩
   · have quiet (b : Bool) : eraseYields (yieldTrace b) = [] := by cases b <;> rfl
     exact (quiet yielded).trans (quiet taken).symm
   · intro different
