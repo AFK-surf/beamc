@@ -18,7 +18,7 @@ private abbrev Literals := alloc.vec.Vec ssa.LitNode
 open BeamcCore.Lift.ssa.program
   (append_lifted_function append_nodes append_nodes_loop collect_on_load lift_prepare lift_prepare_with_on_load lift_program
     lift_program_functions lift_program_functions_loop program_tables)
-open BeamcCore.Lift.ssa.lift (lift_function)
+open BeamcCore.Lift.ssa.lift (LiftInput lift_function)
 
 /-- Both modes of the actual preparation retain the input program in the
 plan. Import resolution and the preparation of metadata cannot replace it. -/
@@ -708,7 +708,8 @@ theorem sequential_parallel_of_related_emissions
     (emission : ∀ (i : Usize) (pool : Literals) (delta : U32), i.val < plan.ctx.funcs.val.length →
       pool.val = LiftAssembly.poolPrefix plan.literals (alloc.vec.Vec.deref locals) i.val →
       UScalar.cast .U32 (alloc.vec.Vec.len pool) - UScalar.cast .U32 (alloc.vec.Vec.len plan.literals) = ok delta →
-      LiftLiteral.EmissionsRelocated plan.ctx (alloc.vec.Vec.deref plan.literals) (alloc.vec.Vec.deref pool)
+      LiftLiteral.EmissionsRelocated plan.prog plan.ctx (UScalar.cast .U32 i)
+        (alloc.vec.Vec.deref plan.literals) (alloc.vec.Vec.deref pool)
         (UScalar.cast .U32 (alloc.vec.Vec.len plan.literals)) delta)
     (plannedLift : ∀ (i : Usize) f localLits,
       planned.val[i.val]? = some f → locals.val[i.val]? = some localLits →
@@ -717,6 +718,54 @@ theorem sequential_parallel_of_related_emissions
   intro i pool inside prefixEq first moved localLits movedLocals delta lifted shifted offset
   exact LiftLiteral.lift_function_relocated_of_emission (planned_function_verified lifted).1 shifted
     (emission i pool delta inside prefixEq offset)
+
+/-- The sequential and parallel programs agree once relocation is proved
+for the selected function's module and context rows. The growing pool
+is the prepared pool followed by the preceding functions' local literals. -/
+theorem sequential_parallel_of_related_dispatch
+    {prog : BeamcCore.Lift.beam.BeamProgram} {plan : Plan} {planned : Functions}
+    {locals : alloc.vec.Vec Literals} {seq parallel : ssa.SsaProgram}
+    (prepared : lift_prepare prog = ok (.Ok plan))
+    (sequential : lift_program prog = ok (.Ok seq))
+    (finished : BeamcCore.Lift.ssa.program.lift_finish plan planned locals = ok (.Ok parallel))
+    (dispatch : ∀ (i : Usize) (pool : Literals) (delta : U32),
+      i.val < plan.ctx.funcs.val.length →
+      pool.val = LiftAssembly.poolPrefix plan.literals (alloc.vec.Vec.deref locals) i.val →
+      UScalar.cast .U32 (alloc.vec.Vec.len pool) - UScalar.cast .U32 (alloc.vec.Vec.len plan.literals) = ok delta →
+      ∀ info m mc,
+        plan.ctx.funcs.val[(UScalar.cast .U32 i).val]? = some info →
+        prog.modules.val[info.module.val]? = some m →
+        plan.ctx.mods.val[info.module.val]? = some mc →
+        ∀ extension : List ssa.LitNode,
+          (alloc.vec.Vec.deref pool).val = (alloc.vec.Vec.deref plan.literals).val ++ extension →
+          let input : LiftInput :=
+            ⟨alloc.vec.Vec.deref plan.ctx.atoms.names, plan.ctx.extra, m, mc, alloc.vec.Vec.deref plan.literals⟩
+          LiftLiteral.DispatchRelocated input { input with lits := alloc.vec.Vec.deref pool }
+            (UScalar.cast .U32 (alloc.vec.Vec.len plan.literals)) delta)
+    (plannedLift : ∀ (i : Usize) f localLits,
+      planned.val[i.val]? = some f → locals.val[i.val]? = some localLits →
+        BeamcCore.Lift.ssa.program.lift_planned plan i = ok (.Ok (f, localLits))) :
+    seq = parallel := by
+  apply sequential_parallel_of_related_emissions prepared sequential finished _ plannedLift
+  intro i pool delta inside prefixEq offset
+  have width (values : Literals) : Slice.len (alloc.vec.Vec.deref values) = alloc.vec.Vec.len values := by
+    apply UScalar.eq_of_val_eq
+    exact congrArg List.length (BeamcProofs.Ssa.deref_val values)
+  have source := prepared_program (deferOnLoad := false) prepared
+  let extension := ((alloc.vec.Vec.deref locals).val.take i.val).flatMap (·.val)
+  have extended : (alloc.vec.Vec.deref pool).val =
+      (alloc.vec.Vec.deref plan.literals).val ++ extension := by
+    simpa only [LiftAssembly.poolPrefix, BeamcProofs.Ssa.deref_val, extension] using prefixEq
+  have result := LiftLiteral.emissions_relocated_of_dispatch
+    (prog := plan.prog) (ctx := plan.ctx) (id := UScalar.cast .U32 i)
+    (lits := alloc.vec.Vec.deref plan.literals) (movedLits := alloc.vec.Vec.deref pool)
+    (by rw [width, width]; exact offset)
+    (fun info m mc foundInfo foundModule foundCtx => by
+      dsimp only
+      rw [width]
+      exact dispatch i pool delta inside prefixEq offset info m mc foundInfo (source ▸ foundModule)
+        foundCtx extension extended)
+  rwa [width] at result
 
 /-- When every function starts at the prepared literal base, the production
 entry points yield exactly the same program. The last function may add any

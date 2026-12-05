@@ -250,6 +250,102 @@ theorem apply_hstack_fields {state after : FnLift} {input : LiftInput} {index : 
     rw [effEq, stackEq] at apply
     exact ⟨shape.symm ▸ rfl, effect, read, by rwa [← shape]⟩
 
+/-- A handler end applies the static handler effect after clearing its resolved
+register, if any. The production dispatcher consumes no extra operands. -/
+theorem handler_end_dispatch_fields {state after : FnLift} {input : LiftInput}
+    {index block skip : Usize} {ins : beam.BeamInstr}
+    (atIndex : input.m.code.val[index.val]? = some ins)
+    (opcode : ins.opcode = 63#u16 ∨ ins.opcode = 105#u16)
+    (run : FnLift.lift_instr state input index block = ok (.Ok skip, after)) :
+    0#usize = skip ∧ ∃ operand slot, ins.args.val[0]? = some operand ∧
+      FnLift.rid state operand = ok slot ∧
+      (∀ r, slot = some r → r.val < state.regs.val.length) ∧
+      FnLift.apply_hstack (match slot with
+        | none => state
+        | some r => { state with regs := state.regs.set (UScalar.cast .Usize r) none })
+        input index = ok (.Ok (), after) := by
+  have indexed := LiftRegisters.indexed_of_getElem? input.m.code index ins atIndex
+  let operands := alloc.vec.Vec.deref ins.args
+  have dispatch :
+      FnLift.lift_instr state input index block = (do
+        let (result, next) ← FnLift.lift_exception state input operands ins.opcode index
+        let flow ← core.result.Result.Insts.CoreOpsTry.branch result
+        match flow with
+        | .Continue _ => ok (core.result.Result.Ok 0#usize, next)
+        | .Break residual =>
+          let err ← core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            Usize (core.convert.FromSame CompileError) residual
+          ok (err, next)) := by
+    rw [FnLift.lift_instr, indexed, bind_ok]
+    rcases opcode with opcode | opcode <;> rw [opcode] <;> rfl
+  rw [dispatch] at run
+  obtain ⟨⟨outcome, next⟩, ending, run⟩ := (bind_eq_ok _ _ _).mp run
+  cases outcome with
+  | Err err => simp [core.result.Result.Insts.CoreOpsTry.branch,
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+  | Ok result =>
+    cases result
+    simp [core.result.Result.Insts.CoreOpsTry.branch] at run
+    obtain ⟨skipEq, nextEq⟩ := run
+    subst next
+    let pop (cleared : FnLift) : Result (core.result.Result Unit CompileError × FnLift) := do
+      let (outcome, next) ← FnLift.apply_hstack cleared input index
+      let flow ← core.result.Result.Insts.CoreOpsTry.branch outcome
+      match flow with
+      | .Continue _ => ok (core.result.Result.Ok (), next)
+      | .Break residual =>
+        let err ← core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          Unit (core.convert.FromSame CompileError) residual
+        ok (err, next)
+    have shape : FnLift.lift_exception state input operands ins.opcode index = (do
+      let arg ← Slice.index_usize operands 0#usize
+      let slot ← FnLift.rid state arg
+      let cleared ← match slot with
+        | none => ok state
+        | some slot => do
+          let index ← lift (UScalar.cast .Usize slot)
+          let (_, update) ← alloc.vec.Vec.index_mut
+            (core.slice.index.SliceIndexUsizeSlice (Option ssa.ValId)) state.regs index
+          ok { state with regs := update none }
+      pop cleared) := by
+      rcases opcode with opcode | opcode <;> rw [opcode] <;> rfl
+    rw [shape] at ending
+    obtain ⟨operand, operandAt, ending⟩ := (bind_eq_ok _ _ _).mp ending
+    have first : ins.args.val[0]? = some operand := by
+      cases firstArg : ins.args.val[0]? with
+      | none => simp [operands, Slice.index_usize, firstArg] at operandAt
+      | some arg =>
+        have equal : arg = operand := by
+          simpa [operands, Slice.index_usize, firstArg] using operandAt
+        rw [equal]
+    obtain ⟨slot, resolved, ending⟩ := (bind_eq_ok _ _ _).mp ending
+    have applied (cleared : FnLift) (finished : pop cleared = ok (.Ok (), after)) :
+        FnLift.apply_hstack cleared input index = ok (.Ok (), after) := by
+      unfold pop at finished
+      obtain ⟨⟨result, next⟩, ran, finished⟩ := (bind_eq_ok _ _ _).mp finished
+      cases result with
+      | Err err => simp [core.result.Result.Insts.CoreOpsTry.branch,
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at finished
+      | Ok value =>
+        cases value
+        simp [core.result.Result.Insts.CoreOpsTry.branch] at finished
+        subst next
+        exact ran
+    refine ⟨skipEq, operand, slot, first, resolved, ?_⟩
+    cases slot with
+    | none =>
+      exact ⟨by simp, applied state (by simpa only [bind_ok] using ending)⟩
+    | some slot =>
+      simp only [lift, bind_ok, Std.bind_assoc] at ending
+      obtain ⟨⟨_, _⟩, written, ending⟩ := (bind_eq_ok _ _ _).mp ending
+      obtain ⟨inside, _, rfl⟩ := BeamcProofs.Opt.Escape.vidx_mut_ok _ _ _ _ written
+      change Std.bind (ok { state with regs := state.regs.set (UScalar.cast .Usize slot) none }) pop =
+        ok (.Ok (), after) at ending
+      rw [bind_ok] at ending
+      refine ⟨fun r equal => ?_, applied _ ending⟩
+      obtain rfl := Option.some.inj equal
+      simpa only [cast_usize] using inside
+
 /-- The checked dispatch for OP_TRY_CASE reads its Y operand, applies the
 static pop, emits the three-result exception read and replaces the X names. -/
 theorem try_case_dispatch_fields {state after : FnLift} {input : LiftInput}
