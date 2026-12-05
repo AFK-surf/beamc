@@ -63,6 +63,96 @@ impl Default for Config {
     }
 }
 
+/// Runtime-wide oversubscription detector shared across all normal schedulers.
+/// Tracks slow park->unpark scheduling delays and mid-spin OS preemption to suppress
+/// wasteful idle busy-waiting when cores are contended.
+struct OversubscriptionBackoff {
+    /// [`Runtime::now_ns`] deadline until which idle schedulers skip normal busy-waiting.
+    spin_backoff_until_ns: crate::pad::CachePadded<AtomicU64>,
+    /// Timestamp of the last slow (`> WAKE_OVERSUB_THRESHOLD_NS`) park-wakeup; a second slow
+    /// wake within `WAKE_OVERSUB_WINDOW_NS` activates `spin_backoff_until_ns` runtime-wide
+    /// (filtering out isolated deep C-state exits on quiet hosts).
+    last_slow_wake_ns: AtomicU64,
+}
+
+impl OversubscriptionBackoff {
+    fn new() -> Self {
+        Self {
+            spin_backoff_until_ns: crate::pad::CachePadded::new(AtomicU64::new(0)),
+            last_slow_wake_ns: AtomicU64::new(0),
+        }
+    }
+
+    #[inline]
+    fn is_active(&self, now_ns: u64) -> bool {
+        now_ns < self.spin_backoff_until_ns.load(Ordering::Relaxed)
+    }
+
+    /// Activates the runtime-wide idle-spin backoff window after observing OS preemption or
+    /// oversubscribed wakeup latency so sibling schedulers yield cores instead of busy-waiting.
+    #[inline]
+    fn note_oversubscription(&self, now_ns: u64) {
+        self.spin_backoff_until_ns.fetch_max(
+            now_ns.saturating_add(SPIN_BACKOFF_COOLDOWN_NS),
+            Ordering::Relaxed,
+        );
+    }
+
+    /// Records a completed park->unpark scheduling delay and activates runtime-wide spin
+    /// backoff when repeated (`> WAKE_OVERSUB_THRESHOLD_NS` within `WAKE_OVERSUB_WINDOW_NS`)
+    /// or severe (`> WAKE_OVERSUB_SEVERE_NS`) runqueue delays are observed. Returns the
+    /// measured wakeup latency in nanoseconds.
+    #[inline]
+    fn observe_wake_latency(&self, wake_now_ns: u64, sent_ns: u64) -> u64 {
+        let wake_lat = wake_now_ns.saturating_sub(sent_ns);
+        if wake_lat > WAKE_OVERSUB_SEVERE_NS {
+            self.last_slow_wake_ns.store(wake_now_ns, Ordering::Relaxed);
+            self.note_oversubscription(wake_now_ns);
+        } else if wake_lat > WAKE_OVERSUB_THRESHOLD_NS {
+            let prev = self.last_slow_wake_ns.swap(wake_now_ns, Ordering::Relaxed);
+            if prev != 0 && wake_now_ns.saturating_sub(prev) <= WAKE_OVERSUB_WINDOW_NS {
+                self.note_oversubscription(wake_now_ns);
+            }
+        }
+        wake_lat
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SpinOutcome {
+    FoundWork,
+    TimedOut,
+    Skipped,
+}
+
+/// Handles post-park wakeup accounting for a single sleep cycle. Ignores skipped parks
+/// (`!did_park`) and stale wakeup timestamps (`sent_ns < park_start_ns`), records valid
+/// wakeup delays into `oversub`, and returns `true` when `spin_misses` should reset to 0.
+#[inline]
+fn observe_park_wakeup(
+    oversub: &OversubscriptionBackoff,
+    did_park: bool,
+    sent_ns: u64,
+    park_start_ns: u64,
+    wake_now_ns: u64,
+    spin_ns: u64,
+) -> bool {
+    if !did_park || sent_ns < park_start_ns {
+        return false;
+    }
+    let wake_lat = oversub.observe_wake_latency(wake_now_ns, sent_ns);
+    should_reset_spin_misses(wake_lat, sent_ns, park_start_ns, spin_ns)
+}
+
+/// Returns true when a completed park wakeup indicates spinning would be productive again:
+/// either the OS woke the thread quickly (`< FAST_WAKE_RESET_NS`), or new work arrived
+/// within one spin window of parking (`sent_ns - park_start_ns < spin_ns`, preventing
+/// permanent spin-miss lockout on platforms whose baseline wake latency is 25–100 us).
+#[inline]
+fn should_reset_spin_misses(wake_lat: u64, sent_ns: u64, park_start_ns: u64, spin_ns: u64) -> bool {
+    wake_lat < FAST_WAKE_RESET_NS || sent_ns.saturating_sub(park_start_ns) < spin_ns
+}
+
 pub struct Runtime {
     pub config: Config,
     pub schedulers: Vec<Scheduler>,
@@ -75,13 +165,8 @@ pub struct Runtime {
     sleepers: AtomicUsize,
     /// Idle schedulers currently in their busy-wait window.
     spinners: AtomicUsize,
-    /// Runtime-wide [`Runtime::now_ns`] deadline until which idle schedulers skip busy-waiting
-    /// after any scheduler observes OS preemption or oversubscribed wakeup latency.
-    spin_backoff_until_ns: crate::pad::CachePadded<AtomicU64>,
-    /// Timestamp of the last slow (`> WAKE_OVERSUB_THRESHOLD_NS`) park-wakeup; a second slow
-    /// wake within `WAKE_OVERSUB_WINDOW_NS` activates `spin_backoff_until_ns` runtime-wide
-    /// (filtering out isolated deep C-state exits on quiet hosts).
-    last_slow_wake_ns: AtomicU64,
+    /// Runtime-wide oversubscription backoff state shared across schedulers.
+    oversub: OversubscriptionBackoff,
     /// Total queued `max`/`high` priority processes across all schedulers (skips O(N) urgent
     /// steal scans on the 99.99% normal-priority path).
     urgent_total: AtomicUsize,
@@ -159,8 +244,7 @@ pub fn start(config: Config) -> &'static Runtime {
             spawned: AtomicU64::new(0),
             sleepers: AtomicUsize::new(0),
             spinners: AtomicUsize::new(0),
-            spin_backoff_until_ns: crate::pad::CachePadded::new(AtomicU64::new(0)),
-            last_slow_wake_ns: AtomicU64::new(0),
+            oversub: OversubscriptionBackoff::new(),
             urgent_total: AtomicUsize::new(0),
             names: Mutex::new(HashMap::new()),
             registry: (0..REG_SHARDS)
@@ -209,31 +293,6 @@ impl Runtime {
     /// Nanoseconds since the runtime started (never 0 once running).
     pub fn now_ns(&self) -> u64 {
         self.start.elapsed().as_nanos() as u64 + 1
-    }
-    /// Activates the runtime-wide idle-spin backoff window after observing OS preemption or
-    /// oversubscribed wakeup latency so sibling schedulers yield cores instead of busy-waiting.
-    #[inline]
-    fn note_oversubscription(&self, now_ns: u64) {
-        self.spin_backoff_until_ns
-            .fetch_max(now_ns.saturating_add(SPIN_BACKOFF_COOLDOWN_NS), Ordering::Relaxed);
-    }
-    /// Records a completed park->unpark scheduling delay and activates runtime-wide spin
-    /// backoff when repeated (`> WAKE_OVERSUB_THRESHOLD_NS` within `WAKE_OVERSUB_WINDOW_NS`)
-    /// or severe (`> WAKE_OVERSUB_SEVERE_NS`) runqueue delays are observed. Returns the
-    /// measured wakeup latency in nanoseconds.
-    #[inline]
-    fn observe_wake_latency(&self, wake_now_ns: u64, sent_ns: u64) -> u64 {
-        let wake_lat = wake_now_ns.saturating_sub(sent_ns);
-        if wake_lat > WAKE_OVERSUB_SEVERE_NS {
-            self.last_slow_wake_ns.store(wake_now_ns, Ordering::Relaxed);
-            self.note_oversubscription(wake_now_ns);
-        } else if wake_lat > WAKE_OVERSUB_THRESHOLD_NS {
-            let prev = self.last_slow_wake_ns.swap(wake_now_ns, Ordering::Relaxed);
-            if prev != 0 && wake_now_ns.saturating_sub(prev) <= WAKE_OVERSUB_WINDOW_NS {
-                self.note_oversubscription(wake_now_ns);
-            }
-        }
-        wake_lat
     }
     fn shard(&self, id: u64) -> &RwLock<ProcTable> {
         &self.registry[(id as usize) % REG_SHARDS]
@@ -1388,14 +1447,21 @@ impl Scheduler {
             // `sleepers`/`work_available` re-check below (Dekker pair with `wake_spinner`).
             if spinning || !idle_parked {
                 let budget_ns = effective_spin_budget_ns(rt.config.spin_ns, spin_misses);
-                if self.spin_for_work_budget(rt, &mut spinning, &mut spin_deadline_ns, budget_ns) {
-                    spin_misses = 0;
-                    continue;
-                }
-                if budget_ns > 0 {
-                    spin_misses = spin_misses.saturating_add(1).min(SPIN_MISS_CUTOFF);
+                match self.spin_for_work_budget(rt, &mut spinning, &mut spin_deadline_ns, budget_ns)
+                {
+                    SpinOutcome::FoundWork => {
+                        spin_misses = 0;
+                        continue;
+                    }
+                    SpinOutcome::TimedOut => {
+                        spin_misses = spin_misses.saturating_add(1).min(SPIN_MISS_CUTOFF);
+                    }
+                    SpinOutcome::Skipped => {}
                 }
             }
+            // Clear any stale wakeup timestamp before publishing `sleeping = true` so only a
+            // wake issued for this sleep cycle can contribute to oversubscription detection.
+            self.wake_sent_ns.store(0, Ordering::Relaxed);
             // Increment `sleepers` before publishing `sleeping = true` so a racing `wake()`
             // claiming `true -> false` can never underflow `rt.sleepers`. Both are `SeqCst`
             // before re-checking `work_available(rt)` (Dekker pair with `push()`/`wake()`).
@@ -1449,14 +1515,21 @@ impl Scheduler {
             if self.sleeping.swap(false, Ordering::SeqCst) {
                 rt.sleepers.fetch_sub(1, Ordering::SeqCst);
             }
-            if did_park {
-                let sent = self.wake_sent_ns.swap(0, Ordering::Relaxed);
-                if sent != 0 {
-                    let wake_lat = rt.observe_wake_latency(rt.now_ns(), sent);
-                    if wake_lat < FAST_WAKE_RESET_NS {
-                        spin_misses = 0;
-                    }
-                }
+            // Always drain `wake_sent_ns` so a `wake()` racing a skipped park (`WorkAvailable`)
+            // or a timed-out park can never leak a stale timestamp into a future sleep cycle.
+            let sent = self.wake_sent_ns.swap(0, Ordering::Relaxed);
+            if did_park
+                && sent >= now_ns
+                && observe_park_wakeup(
+                    &rt.oversub,
+                    did_park,
+                    sent,
+                    now_ns,
+                    rt.now_ns(),
+                    rt.config.spin_ns,
+                )
+            {
+                spin_misses = 0;
             }
         }
     }
@@ -1464,75 +1537,87 @@ impl Scheduler {
     #[cfg(test)]
     fn spin_for_work(&self, rt: &Runtime, spinning: &mut bool, spin_deadline_ns: &mut u64) -> bool {
         self.spin_for_work_budget(rt, spinning, spin_deadline_ns, rt.config.spin_ns)
+            == SpinOutcome::FoundWork
     }
 
-    /// Busy-waits up to `budget_ns` for runnable work; true when some was found (the
-    /// caller then still holds its spinner slot, released by [`Scheduler::stop_spinning`] once
-    /// it picks the work up). Without a slot it first takes one, Go-style: at most half of the
-    /// schedulers spin, and spinners stay fewer than half of the schedulers not parked, so an
-    /// idle runtime with one busy scheduler keeps a single spinner instead of a herd.
-    /// When a short (`<= DIRTY_SHORT_JOB_LIMIT_NS`) dirty-CPU job is actively in flight, at
-    /// most `dirty_cpu.in_flight` spinners extend their wait up to `DIRTY_HANDOFF_SPIN_NS` and
-    /// exit early once `in_flight` drains past the base `budget_ns` window. If a single spin step
-    /// jumps by `> SPIN_PREEMPT_THRESHOLD_NS` (OS preemption / CPU oversubscription), spinning
-    /// aborts immediately and activates the runtime-wide `SPIN_BACKOFF_COOLDOWN_NS` cooldown.
+    /// Busy-waits up to `budget_ns` for runnable work; returns `FoundWork` when some was found
+    /// (the caller then still holds its spinner slot, released by [`Scheduler::stop_spinning`]
+    /// once it picks the work up), `TimedOut` only when a non-zero normal spin ran to its
+    /// deadline without finding work, and `Skipped` when spinning was bypassed (cooldown, zero
+    /// budget, spinner cap, or mid-spin OS preemption). Without a slot it first takes one,
+    /// Go-style: at most half of the schedulers spin, and spinners stay fewer than half of the
+    /// schedulers not parked, so an idle runtime with one busy scheduler keeps a single spinner
+    /// instead of a herd. When a short (`<= DIRTY_SHORT_JOB_LIMIT_NS`) dirty-CPU job is actively
+    /// in flight, at most `dirty_cpu.in_flight` spinners extend their wait up to
+    /// `DIRTY_HANDOFF_SPIN_NS` and exit early once `in_flight` drains past the base `budget_ns`
+    /// window. If a single spin step jumps by `> SPIN_PREEMPT_THRESHOLD_NS` (OS preemption / CPU
+    /// oversubscription), spinning aborts immediately and activates the runtime-wide
+    /// `SPIN_BACKOFF_COOLDOWN_NS` cooldown.
     fn spin_for_work_budget(
         &self,
         rt: &Runtime,
         spinning: &mut bool,
         spin_deadline_ns: &mut u64,
         budget_ns: u64,
-    ) -> bool {
+    ) -> SpinOutcome {
         let now = rt.now_ns();
         // Direct mid-spin OS preemption on this scheduler (`self.spin_backoff_until_ns`) or
         // `config.spin_ns == 0` always skips spinning. Runtime-wide oversubscription backoff
-        // (`rt.spin_backoff_until_ns`) and consecutive spin-miss decay (`budget_ns == 0`) skip
-        // normal idle spinning, while still permitting bounded `DIRTY_HANDOFF_SPIN_NS` when a
-        // short dirty-CPU job is actively in flight (which itself aborts immediately on
-        // mid-spin preemption).
+        // (`rt.oversub`) and consecutive spin-miss decay (`budget_ns == 0`) skip normal idle
+        // spinning, while still permitting bounded `DIRTY_HANDOFF_SPIN_NS` when a short
+        // dirty-CPU job is actively in flight (which itself aborts immediately on mid-spin
+        // preemption).
         if rt.config.spin_ns == 0 || now < self.spin_backoff_until_ns.load(Ordering::Relaxed) {
             if self.work_available_at(rt, now) {
-                return true;
+                return SpinOutcome::FoundWork;
             }
             if std::mem::take(spinning) {
                 *spin_deadline_ns = 0;
                 rt.spinners.fetch_sub(1, Ordering::SeqCst);
             }
-            return false;
+            return SpinOutcome::Skipped;
         }
-        let normal_budget_ns = if now < rt.spin_backoff_until_ns.load(Ordering::Relaxed) {
+        let normal_budget_ns = if rt.oversub.is_active(now) {
             0
         } else {
             budget_ns
         };
-        let _dirty_handoff_guard = rt.dirty_cpu.try_acquire_handoff_spinner(now);
-        let dirty_handoff = _dirty_handoff_guard.is_some();
-        if normal_budget_ns == 0 && !dirty_handoff {
+        if normal_budget_ns == 0 && rt.dirty_cpu.in_flight.load(Ordering::Relaxed) == 0 {
             if self.work_available_at(rt, now) {
-                return true;
+                return SpinOutcome::FoundWork;
             }
             if std::mem::take(spinning) {
                 *spin_deadline_ns = 0;
                 rt.spinners.fetch_sub(1, Ordering::SeqCst);
             }
-            return false;
+            return SpinOutcome::Skipped;
         }
         if !*spinning {
             let n = rt.schedulers.len();
             let max_spinners = (n / 2).max(1);
             let awake = n.saturating_sub(rt.sleepers.load(Ordering::SeqCst));
             if 2 * rt.spinners.load(Ordering::SeqCst) >= awake {
-                return self.work_available_at(rt, now);
+                return if self.work_available_at(rt, now) {
+                    SpinOutcome::FoundWork
+                } else {
+                    SpinOutcome::Skipped
+                };
             }
             if rt.spinners.fetch_add(1, Ordering::SeqCst) >= max_spinners {
                 rt.spinners.fetch_sub(1, Ordering::SeqCst);
-                return self.work_available_at(rt, now);
+                return if self.work_available_at(rt, now) {
+                    SpinOutcome::FoundWork
+                } else {
+                    SpinOutcome::Skipped
+                };
             }
             *spinning = true;
             *spin_deadline_ns = now + normal_budget_ns;
         } else if *spin_deadline_ns == 0 {
             *spin_deadline_ns = now + normal_budget_ns;
         }
+        let _dirty_handoff_guard = rt.dirty_cpu.try_acquire_handoff_spinner(now);
+        let dirty_handoff = _dirty_handoff_guard.is_some();
         let base_deadline = *spin_deadline_ns;
         let deadline = if dirty_handoff {
             base_deadline.max(now + DIRTY_HANDOFF_SPIN_NS)
@@ -1541,30 +1626,32 @@ impl Scheduler {
         };
         if now >= deadline {
             if self.work_available_at(rt, now) {
-                return true;
+                return SpinOutcome::FoundWork;
             }
             *spinning = false;
             *spin_deadline_ns = 0;
             rt.spinners.fetch_sub(1, Ordering::SeqCst);
-            return false;
+            return SpinOutcome::Skipped;
         }
         let mut prev_ns = now;
         let mut iter = 0u32;
+        let mut preempted = false;
         loop {
             if self.work_available_at(rt, prev_ns) {
-                return true;
+                return SpinOutcome::FoundWork;
             }
             iter = iter.wrapping_add(1);
             if iter & 3 == 0 {
                 let next_d = self.next_timer_deadline.load(Ordering::Relaxed);
                 if next_d != NO_TIMER_DEADLINE && next_d <= rt.now_ms() {
-                    return true;
+                    return SpinOutcome::FoundWork;
                 }
                 let cur = rt.now_ns();
                 if cur.saturating_sub(prev_ns) > SPIN_PREEMPT_THRESHOLD_NS {
                     self.spin_backoff_until_ns
                         .store(cur + SPIN_BACKOFF_COOLDOWN_NS, Ordering::Relaxed);
-                    rt.note_oversubscription(cur);
+                    rt.oversub.note_oversubscription(cur);
+                    preempted = true;
                     break;
                 }
                 prev_ns = cur;
@@ -1583,7 +1670,11 @@ impl Scheduler {
         *spinning = false;
         *spin_deadline_ns = 0;
         rt.spinners.fetch_sub(1, Ordering::SeqCst);
-        false
+        if !preempted && normal_budget_ns > 0 && prev_ns >= base_deadline {
+            SpinOutcome::TimedOut
+        } else {
+            SpinOutcome::Skipped
+        }
     }
 
     /// Releases this scheduler's spinner slot after it found work. The last spinner to leave
@@ -4022,41 +4113,78 @@ mod tests {
 
     #[test]
     fn runtime_oversubscription_backoff_triggers_on_repeated_or_severe_slow_wakes() {
-        let rt = runtime();
-        let saved_backoff = rt.spin_backoff_until_ns.swap(0, Ordering::Relaxed);
-        let saved_last = rt.last_slow_wake_ns.swap(0, Ordering::Relaxed);
+        let oversub = OversubscriptionBackoff::new();
+        let base = 1_000_000_000u64;
 
-        let base = rt.now_ns().saturating_add(1_000_000_000);
         // 1. Fast wake (< 100 us) must NOT arm backoff.
-        assert_eq!(rt.observe_wake_latency(base + 5_000, base), 5_000);
-        assert_eq!(rt.spin_backoff_until_ns.load(Ordering::Relaxed), 0);
+        assert_eq!(oversub.observe_wake_latency(base + 5_000, base), 5_000);
+        assert!(!oversub.is_active(base + 5_000));
 
         // 2. Single moderate slow wake (120 us, e.g. isolated C-state exit) must NOT arm backoff.
-        assert_eq!(rt.observe_wake_latency(base + 120_000, base), 120_000);
-        assert_eq!(rt.spin_backoff_until_ns.load(Ordering::Relaxed), 0);
+        assert_eq!(oversub.observe_wake_latency(base + 120_000, base), 120_000);
+        assert!(!oversub.is_active(base + 120_000));
 
-        // 3. Second moderate slow wake within WAKE_OVERSUB_WINDOW_NS MUST arm runtime-wide backoff.
+        // 3. Second moderate slow wake within WAKE_OVERSUB_WINDOW_NS MUST arm backoff.
         let t2 = base + 500_000;
-        assert_eq!(rt.observe_wake_latency(t2 + 120_000, t2), 120_000);
-        assert!(
-            rt.spin_backoff_until_ns.load(Ordering::Relaxed)
-                >= t2 + 120_000 + SPIN_BACKOFF_COOLDOWN_NS
-        );
+        assert_eq!(oversub.observe_wake_latency(t2 + 120_000, t2), 120_000);
+        assert!(oversub.is_active(t2 + 120_000 + SPIN_BACKOFF_COOLDOWN_NS - 1));
+        assert!(!oversub.is_active(t2 + 120_000 + SPIN_BACKOFF_COOLDOWN_NS));
 
-        // 4. Single severe slow wake (> 250 us) MUST arm runtime-wide backoff immediately.
-        rt.spin_backoff_until_ns.store(0, Ordering::Relaxed);
-        rt.last_slow_wake_ns.store(0, Ordering::Relaxed);
+        // 4. Single severe slow wake (> 250 us) MUST arm backoff immediately.
+        let oversub2 = OversubscriptionBackoff::new();
         let t3 = base + 50_000_000;
-        assert_eq!(rt.observe_wake_latency(t3 + 300_000, t3), 300_000);
-        assert!(
-            rt.spin_backoff_until_ns.load(Ordering::Relaxed)
-                >= t3 + 300_000 + SPIN_BACKOFF_COOLDOWN_NS
-        );
+        assert_eq!(oversub2.observe_wake_latency(t3 + 300_000, t3), 300_000);
+        assert!(oversub2.is_active(t3 + 300_000 + SPIN_BACKOFF_COOLDOWN_NS - 1));
 
-        // Restore global runtime fields so other tests are unaffected.
-        rt.spin_backoff_until_ns
-            .store(saved_backoff, Ordering::Relaxed);
-        rt.last_slow_wake_ns.store(saved_last, Ordering::Relaxed);
+        // 5. Stale `wake_sent_ns` (skipped park or timestamp predating this sleep cycle) must
+        //    never arm oversubscription backoff even when `wake_now - sent` is arbitrarily huge.
+        let oversub3 = OversubscriptionBackoff::new();
+        assert!(!observe_park_wakeup(
+            &oversub3,
+            false,
+            base,
+            base,
+            base + 10_000_000,
+            50_000
+        ));
+        assert!(!observe_park_wakeup(
+            &oversub3,
+            true,
+            base - 1,
+            base,
+            base + 10_000_000,
+            50_000
+        ));
+        assert!(!oversub3.is_active(base + 10_000_000));
+
+        // 6. `should_reset_spin_misses`: resets on fast wake OR when work arrived within
+        //    one spin window of parking (preventing permanent spin=0 lockout on VMs/macOS).
+        assert!(should_reset_spin_misses(10_000, 1_000_000, 500_000, 50_000));
+        assert!(should_reset_spin_misses(60_000, 520_000, 500_000, 50_000));
+        assert!(!should_reset_spin_misses(60_000, 700_000, 500_000, 50_000));
+    }
+
+    #[test]
+    fn spin_for_work_returns_skipped_under_cooldown_without_counting_miss() {
+        let rt = runtime();
+        let sched = Scheduler::new(96);
+        let now = rt.now_ns();
+        sched
+            .spin_backoff_until_ns
+            .store(now + 60_000_000_000, Ordering::Relaxed);
+        let mut spinning = false;
+        let mut spin_deadline_ns = 0u64;
+        let outcome = sched.spin_for_work_budget(rt, &mut spinning, &mut spin_deadline_ns, 50_000);
+        assert_ne!(
+            outcome,
+            SpinOutcome::TimedOut,
+            "cooldown skip must never be miscounted as a spin timeout miss"
+        );
+        assert!(!spinning);
+        // Zero budget with no dirty work also returns Skipped (or FoundWork if another test queued work).
+        sched.spin_backoff_until_ns.store(0, Ordering::Relaxed);
+        let outcome_zero = sched.spin_for_work_budget(rt, &mut spinning, &mut spin_deadline_ns, 0);
+        assert_ne!(outcome_zero, SpinOutcome::TimedOut);
     }
 
     #[test]
