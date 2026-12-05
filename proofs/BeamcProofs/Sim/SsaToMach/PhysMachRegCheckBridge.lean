@@ -547,6 +547,114 @@ theorem validate_regalloc_w_defs_have_witnessLoc
   refine ⟨fun p hp => resolve p (hdef.1 p hp), fun k hk d hd => ?_⟩
   exact resolve d (hdef.2 k (blk.instrs.val[k]'hk) (List.getElem?_eq_getElem hk) d hd)
 
+private theorem lower_rt_push_all_nil_spec (s : Slice ssa.ValId) :
+    ∃ out, lower_rt.push_all (alloc.vec.Vec.new ssa.ValId) s = ok out ∧ out.val = s.val := by
+  have hspec : lower_rt.push_all (alloc.vec.Vec.new ssa.ValId) s ⦃ out => out.val = s.val ⦄ := by
+    unfold lower_rt.push_all lower_rt.push_all_loop
+    apply loop.spec_decr_nat (fun (x : alloc.vec.Vec ssa.ValId × Usize) => s.val.length - x.2.val)
+      (fun x => x.2.val ≤ s.val.length ∧ x.1.val = s.val.take x.2.val)
+    · rintro ⟨out, i⟩ ⟨hiLe, hout⟩
+      simp only [lower_rt.push_all_loop.body]
+      split
+      · rename_i hlt
+        have hiLt : i.val < s.val.length := by scalar_tac
+        dsimp only at hiLe hout
+        have hlenOut : out.val.length < Usize.max := by
+          have : out.val.length = i.val := by rw [hout, List.length_take]; omega
+          have : s.val.length ≤ Usize.max := s.property
+          omega
+        step as ⟨v, hv⟩
+        step as ⟨out1, hout1⟩
+        step as ⟨i1, hi1⟩
+        have hout1Eq : out1.val = s.val.take i1.val := by
+          have hi1v : i1.val = i.val + 1 := by scalar_tac
+          rw [hout1, hout, hv, hi1v, List.take_succ_eq_append_getElem hiLt]
+        exact ⟨by scalar_tac, hout1Eq, by scalar_tac⟩
+      · rename_i hge
+        have hiEq : i.val = s.val.length := by scalar_tac
+        simp only [WP.spec_ok]
+        simpa only [hiEq, List.take_length] using hout
+    · exact ⟨Nat.zero_le _, rfl⟩
+  exact (RegProofs.spec_iff_ok _ _).mp hspec
+
+private theorem opt_ir_push_all_val {s : Slice ssa.ValId} {init out : alloc.vec.Vec ssa.ValId}
+    (hrun : opt.ir.push_all s init = ok out) : out.val = init.val ++ s.val := by
+  unfold opt.ir.push_all opt.ir.push_all_loop at hrun
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun (o, k) => o.val ++ s.val.drop k.val = init.val ++ s.val)
+    (fun o => o.val = init.val ++ s.val) ?_ ?_ _ _ (by simp) hrun
+  · rintro ⟨o, k⟩ ⟨o1, k1⟩ hinv hstep
+    simp only [opt.ir.push_all_loop.body] at hstep
+    split at hstep
+    · obtain ⟨v, hv, hstep⟩ := (bind_eq_ok _ _ _).mp hstep
+      obtain ⟨_, hpush, hstep⟩ := (bind_eq_ok _ _ _).mp hstep
+      obtain ⟨_, hadd, hstep⟩ := (bind_eq_ok _ _ _).mp hstep
+      cases Result.ok_injective hstep
+      obtain ⟨hkLt, hvEq⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hv
+      change o1.val ++ s.val.drop k1.val = _
+      rw [BeamcProofs.Ssa.push_ok _ _ _ hpush, BeamcProofs.Ssa.add1_ok _ _ hadd,
+        List.append_assoc, List.singleton_append, hvEq, ← List.drop_eq_getElem_cons hkLt]
+      exact hinv
+    · cases Result.ok_injective hstep
+  · rintro ⟨o, k⟩ fin hinv hstep
+    simp only [opt.ir.push_all_loop.body] at hstep
+    split at hstep
+    · iterate 3
+        obtain ⟨_, _, hstep⟩ := (bind_eq_ok _ _ _).mp hstep
+      cases Result.ok_injective hstep
+    · rename_i hge
+      cases Result.ok_injective hstep
+      change ¬ k.val < s.val.length at hge
+      simpa only [List.drop_of_length_le (Nat.le_of_not_lt hge), List.append_nil] using hinv
+
+/-- **Carbon #447 P3-1 Bridge (`defsOf` ↔ `MachLowerDefinitions.Defines`):**
+Every SSA value index `d ∈ defsOf ins` (from `opt.ir.instr_defs`) is also a production
+`MachLowerDefinitions.Defines ins id` (from `lower_rt.instr_defs`) with `id.val = d`. -/
+theorem defsOf_implies_machLower_defines {ins : ssa.SsaInstr} {d : Nat}
+    (hd : d ∈ defsOf ins) :
+    ∃ id : ssa.ValId, id.val = d ∧ MachLowerDefinitions.Defines ins id := by
+  unfold defsOf at hd
+  split at hd
+  · rename_i hex
+    set ds := hex.choose
+    have hds : opt.ir.instr_defs ins (alloc.vec.Vec.new ssa.ValId) = ok ds := hex.choose_spec
+    simp only [dsN, List.mem_map] at hd
+    obtain ⟨id, hidMem, rfl⟩ := hd
+    refine ⟨id, rfl, ?_⟩
+    cases ins with
+    | CallDirect dsts _ _ _ =>
+      simp only [opt.ir.instr_defs] at hds
+      have hval := opt_ir_push_all_val hds
+      rw [hval] at hidMem
+      have hidS : id ∈ dsts.deref.val := by simpa [alloc.vec.Vec.new] using hidMem
+      obtain ⟨out, hout, houtVal⟩ := lower_rt_push_all_nil_spec dsts.deref
+      exact ⟨out, by simp only [lower_rt.instr_defs]; exact hout, houtVal.symm ▸ hidS⟩
+    | Prim dsts _ _ _ =>
+      simp only [opt.ir.instr_defs] at hds
+      have hval := opt_ir_push_all_val hds
+      rw [hval] at hidMem
+      have hidS : id ∈ dsts.deref.val := by simpa [alloc.vec.Vec.new] using hidMem
+      obtain ⟨out, hout, houtVal⟩ := lower_rt_push_all_nil_spec dsts.deref
+      exact ⟨out, by simp only [lower_rt.instr_defs]; exact hout, houtVal.symm ▸ hidS⟩
+    | _ =>
+      exact ⟨ds, by simpa only [lower_rt.instr_defs, opt.ir.instr_defs] using hds, hidMem⟩
+  · cases hd
+
+/-- Production `mach.validate_regalloc_w` directly guarantees that EVERY `d ∈ defsOf blk.instrs[k]`
+(in EVERY block `blk` of `f`) has an in-range `ValId` and a valid `witnessLoc w d` — enabling
+`PhysInstrExecData.locEq` to be constructed directly from `cfg.hval`! -/
+theorem validate_regalloc_w_defsOf_have_witnessLoc
+    {f : ssa.SsaFunction} {live : lower_rt.Liveness} {webs : lower_rt.BsWebs}
+    {t : Target} {w : witness.FuncRegAllocWitness}
+    {locs : alloc.vec.Vec (Option witness.PhysLoc)}
+    (hval : mach.validate_regalloc_w f live webs t w = ok (.Ok locs))
+    {b : Nat} {blk : ssa.SsaBlock} (hblk : f.blocks.val[b]? = some blk)
+    {k : Nat} (hk : k < blk.instrs.val.length) {d : Nat}
+    (hd : d ∈ defsOf (blk.instrs.val[k]'hk)) :
+    d < f.val_types.val.length ∧ ∃ l, witnessLoc w d = some l := by
+  obtain ⟨id, rfl, hdef⟩ := defsOf_implies_machLower_defines hd
+  exact (validate_regalloc_w_defs_have_witnessLoc hval hblk).2 k hk id hdef
+
 private theorem physMach_lift_cfg_block_bridge
     {vt : List ssa.ValType} {w : witness.FuncRegAllocWitness} {t : Target}
     (hall : ∀ k < w.assignments.val.length, MachAssignOK vt w t k)
