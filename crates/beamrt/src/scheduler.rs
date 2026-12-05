@@ -1628,6 +1628,7 @@ pub struct SpawnOpts {
     pub monitor: bool,
     pub monitor_alias: Option<AliasMode>,
     pub monitor_tag: Option<Eterm>,
+    pub monitor_priority: bool,
     pub priority: Priority,
     pub min_heap: usize,
     pub stack_reserve: usize,
@@ -1646,6 +1647,7 @@ impl Default for SpawnOpts {
             monitor: false,
             monitor_alias: None,
             monitor_tag: None,
+            monitor_priority: false,
             priority: Priority::Normal,
             min_heap: MIN_HEAP_SIZE,
             stack_reserve: asm_ctx::STACK_RESERVE_DEFAULT,
@@ -1756,16 +1758,18 @@ fn make_process(
                 install_monitor_tag(rid, tag);
             }
             if let Some(mode) = opts.monitor_alias {
-                install_monitor_alias(parent, rid, mode);
+                install_monitor_alias(parent, rid, mode, opts.monitor_priority);
             }
             parent.monitors.push(MonEntry::Out {
                 ref_id: rid,
                 target: p.pid(),
                 registered_name: None,
+                priority: opts.monitor_priority,
             });
             p.monitors.push(MonEntry::In {
                 ref_id: rid,
                 watcher: parent.pid(),
+                priority: opts.monitor_priority,
             });
             mon = Some(heap::make_ref(parent, rid, parent.id));
         }
@@ -2068,10 +2072,16 @@ fn exit_msg(from: Eterm, reason: Eterm) -> OwnedTerm {
 }
 
 pub(crate) fn port_down(pid: Eterm, reference: u64, port: Eterm, reason: Eterm) {
-    send_monitor_down(pid, reference, port, reason);
+    send_monitor_down(pid, reference, port, reason, false);
 }
 
-fn send_monitor_down(watcher: Eterm, ref_id: u64, target: Eterm, reason: Eterm) {
+fn send_monitor_down(
+    watcher: Eterm,
+    ref_id: u64,
+    target: Eterm,
+    reason: Eterm,
+    priority: bool,
+) {
     if let Some(process) = lookup(watcher.pid_id()) {
         push_signal(
             &process,
@@ -2080,7 +2090,7 @@ fn send_monitor_down(watcher: Eterm, ref_id: u64, target: Eterm, reason: Eterm) 
                 target,
                 reason: OwnedTerm::copy_of(reason),
             },
-            false,
+            priority,
         );
     }
 }
@@ -2129,8 +2139,13 @@ fn install_monitor_tag(ref_id: u64, tag: Eterm) {
     MON_TAGS_N.fetch_add(1, Ordering::AcqRel);
 }
 
-pub(crate) fn install_monitor_alias(process: &mut Process, ref_id: u64, mode: AliasMode) {
-    process.aliases.push((ref_id, false));
+pub(crate) fn install_monitor_alias(
+    process: &mut Process,
+    ref_id: u64,
+    mode: AliasMode,
+    priority: bool,
+) {
+    process.aliases.push((ref_id, priority));
     process.monitor_aliases.push((ref_id, mode));
 }
 
@@ -2200,11 +2215,16 @@ fn handle_signal(p: &mut Process, s: Signal) {
                 }
             }
         }
-        Signal::PrioMsg { alias, msg } => match p.aliases.iter().find(|a| a.0 == alias) {
-            Some(&(_, true)) => p.mbox.push(msg, true),
-            Some(&(_, false)) => p.mbox.push(msg, false),
-            None => {}
-        },
+        Signal::PrioMsg { alias, msg } => {
+            if let Some(&(_, alias_priority)) = p.aliases.iter().find(|a| a.0 == alias) {
+                p.mbox.push(msg, alias_priority);
+                if p.monitor_aliases
+                    .contains(&(alias, AliasMode::ReplyDemonitor))
+                {
+                    demonitor_id(p, alias);
+                }
+            }
+        }
         Signal::Exit { from, reason, kind } => {
             let (linked, priority, kill_self_on_normal) = match kind {
                 ExitKind::Link => {
@@ -2242,9 +2262,14 @@ fn handle_signal(p: &mut Process, s: Signal) {
         Signal::Unlink { from } => {
             p.remove_link(from);
         }
-        Signal::Monitor { from, ref_id } => p.monitors.push(MonEntry::In {
+        Signal::Monitor {
+            from,
+            ref_id,
+            priority,
+        } => p.monitors.push(MonEntry::In {
             ref_id,
             watcher: from,
+            priority,
         }),
         Signal::MonitorDown {
             ref_id,
@@ -2252,11 +2277,13 @@ fn handle_signal(p: &mut Process, s: Signal) {
             reason,
         } => {
             if let Some(MonEntry::Out {
-                registered_name, ..
+                registered_name,
+                priority,
+                ..
             }) = remove_monitor(p, ref_id)
             {
                 let msg = down_msg(ref_id, p.id, target, registered_name, reason.term);
-                p.mbox.push(msg, false);
+                p.mbox.push(msg, priority);
             }
         }
         Signal::Demonitor { ref_id, .. } => p
@@ -2273,8 +2300,12 @@ pub fn answer_dead_signals(id: u64, sigs: Vec<Signal>) {
         match s {
             Signal::ProcessRequest(request) | Signal::SystemTask(request) => request.run(None),
             Signal::Link { from } => send_exit(me, from, noproc, true),
-            Signal::Monitor { from, ref_id } if from.is_local_pid() => {
-                send_monitor_down(from, ref_id, me, noproc);
+            Signal::Monitor {
+                from,
+                ref_id,
+                priority,
+            } if from.is_local_pid() => {
+                send_monitor_down(from, ref_id, me, noproc, priority);
             }
             _ => {}
         }
@@ -2333,12 +2364,17 @@ pub(crate) fn is_process_monitor_target(target: Eterm) -> bool {
 
 /// `monitor(process, Target)`; returns the monitor reference.
 pub fn monitor(p: &mut Process, target: Eterm) -> Eterm {
-    monitor_tagged(p, target, None)
+    monitor_tagged(p, target, None, false)
 }
 
-/// `monitor(process, Target)`, with the `'DOWN'` message tagged `tag` (`monitor/3`
-/// `{tag, Tag}`) instead of `'DOWN'`.
-pub fn monitor_tagged(p: &mut Process, target: Eterm, tag: Option<Eterm>) -> Eterm {
+/// `monitor(process, Target)`, with optional custom `'DOWN'` tag (`{tag, Tag}`)
+/// and EEP-76 `priority` delivery.
+pub fn monitor_tagged(
+    p: &mut Process,
+    target: Eterm,
+    tag: Option<Eterm>,
+    priority: bool,
+) -> Eterm {
     let rid = new_ref_id();
     if let Some(tag) = tag {
         install_monitor_tag(rid, tag);
@@ -2352,6 +2388,7 @@ pub fn monitor_tagged(p: &mut Process, target: Eterm, tag: Option<Eterm>) -> Ete
         ref_id: rid,
         target: resolved,
         registered_name,
+        priority,
     });
     let alive = if resolved.is_local_port() {
         crate::port::monitor(resolved, p.pid(), rid)
@@ -2364,6 +2401,7 @@ pub fn monitor_tagged(p: &mut Process, target: Eterm, tag: Option<Eterm>) -> Ete
                         Signal::Monitor {
                             from: p.pid(),
                             ref_id: rid,
+                            priority,
                         },
                         false,
                     )
@@ -2373,7 +2411,7 @@ pub fn monitor_tagged(p: &mut Process, target: Eterm, tag: Option<Eterm>) -> Ete
     if !alive {
         p.monitors.pop();
         let m = down_msg(rid, p.id, resolved, registered_name, crate::atom!("noproc"));
-        p.mbox.push(m, false);
+        p.mbox.push(m, priority);
     }
     mref
 }
@@ -2628,9 +2666,13 @@ fn finalize(pr: ProcRef, reason: OwnedTerm) {
     }
     for m in std::mem::take(&mut p.monitors) {
         match m {
-            MonEntry::In { ref_id, watcher } => {
+            MonEntry::In {
+                ref_id,
+                watcher,
+                priority,
+            } => {
                 if watcher.is_local_pid() {
-                    send_monitor_down(watcher, ref_id, me, r);
+                    send_monitor_down(watcher, ref_id, me, r, priority);
                 }
             }
             MonEntry::Out { ref_id, target, .. } => {
@@ -3210,6 +3252,105 @@ mod tests {
                     )
                     .expect("the linked port exit is reachable after the ordinary message");
                 assert_eq!(exit.tuple_elems()[2], Eterm::NORMAL);
+            },
+            SpawnOpts::default(),
+        );
+        assert_eq!(result.term, Eterm::NORMAL);
+    }
+
+    #[test]
+    fn priority_monitor_down_and_reply_demonitor_preempt_normal_messages() {
+        let result = spawn_and_wait(
+            move |proc| {
+                // 1. Priority 'DOWN' from a live target preempts an ordinary queued message.
+                let spawned = spawn_rust_ex(
+                    Box::new(|_child| {}),
+                    SpawnOpts {
+                        monitor: true,
+                        monitor_priority: true,
+                        ..Default::default()
+                    },
+                    Some(proc.process()),
+                );
+                let mref = spawned.monitor.expect("spawn monitor ref");
+                let mref_id = mref.word(0);
+                proc.process()
+                    .mbox
+                    .push(OwnedTerm::immediate(Eterm::small(1)), false);
+                while has_monitor(proc.process(), mref_id) {
+                    proc.yield_now();
+                    fetch_signals(proc.process());
+                }
+                let first = proc
+                    .receive(|_| true, Some(std::time::Duration::ZERO))
+                    .expect("priority DOWN preempts ordinary message");
+                assert!(first.is_tuple() && first.tuple_elems()[0] == crate::atom!("DOWN"));
+                assert_eq!(first.tuple_elems()[1].word(0), mref_id);
+                let second = proc
+                    .receive(|_| true, Some(std::time::Duration::ZERO))
+                    .expect("ordinary message after priority DOWN");
+                assert_eq!(second, Eterm::small(1));
+
+                // 2. Priority noproc 'DOWN' also preempts ordinary messages.
+                let p = proc.process();
+                p.mbox.push(OwnedTerm::immediate(Eterm::small(2)), false);
+                let dead_ref =
+                    monitor_tagged(p, crate::atom!("nonexistent_prio_mon_target"), None, true);
+                let dead_ref_id = dead_ref.word(0);
+                let first = proc
+                    .receive(|_| true, Some(std::time::Duration::ZERO))
+                    .expect("priority noproc DOWN");
+                assert!(first.is_tuple() && first.tuple_elems()[0] == crate::atom!("DOWN"));
+                assert_eq!(first.tuple_elems()[1].word(0), dead_ref_id);
+                assert_eq!(first.tuple_elems()[4], crate::atom!("noproc"));
+                let second = proc
+                    .receive(|_| true, Some(std::time::Duration::ZERO))
+                    .expect("ordinary message after priority noproc DOWN");
+                assert_eq!(second, Eterm::small(2));
+
+                // 3. [{alias, reply_demonitor}, priority]: priority reply preempts normal message
+                // and automatically demonitors so child exit produces no 'DOWN'.
+                let parent_pid = proc.pid();
+                let sent_both = Arc::new(AtomicBool::new(false));
+                let sent_both_child = sent_both.clone();
+                let spawned2 = spawn_rust_ex(
+                    Box::new(move |child| {
+                        let alias = child
+                            .receive(|_| true, Some(std::time::Duration::from_secs(2)))
+                            .expect("alias ref from parent");
+                        child.send(parent_pid, Eterm::small(10));
+                        child.send_priority(alias, Eterm::small(99));
+                        sent_both_child.store(true, Ordering::Release);
+                    }),
+                    SpawnOpts {
+                        monitor: true,
+                        monitor_alias: Some(AliasMode::ReplyDemonitor),
+                        monitor_priority: true,
+                        ..Default::default()
+                    },
+                    Some(proc.process()),
+                );
+                let alias_ref = spawned2.monitor.expect("alias monitor ref");
+                let alias_id = alias_ref.word(0);
+                proc.send(spawned2.pid, alias_ref);
+                while !sent_both.load(Ordering::Acquire) {
+                    proc.yield_now();
+                }
+                fetch_signals(proc.process());
+                let first = proc
+                    .receive(|_| true, Some(std::time::Duration::ZERO))
+                    .expect("priority reply preempts ordinary message");
+                assert_eq!(first, Eterm::small(99));
+                let second = proc
+                    .receive(|_| true, Some(std::time::Duration::ZERO))
+                    .expect("ordinary message after priority reply");
+                assert_eq!(second, Eterm::small(10));
+                assert!(!has_monitor(proc.process(), alias_id));
+                let down = proc.receive(
+                    |t| t.is_tuple() && t.tuple_elems()[0] == crate::atom!("DOWN"),
+                    Some(std::time::Duration::from_millis(50)),
+                );
+                assert_eq!(down, None);
             },
             SpawnOpts::default(),
         );

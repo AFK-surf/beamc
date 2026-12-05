@@ -71,6 +71,9 @@ fn otp29_harness_manifest_and_cli_smoke() {
         "ct.erl",
         "test_server.erl",
         "native_adapters/application.erl",
+        "native_adapters/erts_debug.erl",
+        "native_adapters/logger.erl",
+        "native_adapters/error_logger.erl",
         "erts_debug_shim/erts_debug.erl",
     ] {
         let path = tools.join(rel);

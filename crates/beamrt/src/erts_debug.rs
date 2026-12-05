@@ -7,7 +7,7 @@ use crate::process::{Process, ST_EXITED, ST_RUNNABLE, ST_RUNNING, ST_WAITING};
 use crate::{binary, scheduler, Eterm};
 use beamc_core::abi;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 
 pub(crate) fn same(_: &mut Process, args: &[Eterm]) -> BifResult {
     Ok(Eterm::from_bool(args[0] == args[1]))
@@ -240,6 +240,8 @@ pub(crate) fn map_info(p: &mut Process, args: &[Eterm]) -> BifResult {
 }
 
 static INTERNAL_STATE: AtomicBool = AtomicBool::new(false);
+const DEFAULT_UNICODE_LOOP_LIMIT: i64 = 40_000;
+static UNICODE_LOOP_LIMIT: AtomicI64 = AtomicI64::new(DEFAULT_UNICODE_LOOP_LIMIT);
 
 fn atom_name(term: Eterm) -> &'static str {
     if term.is_atom() {
@@ -249,6 +251,42 @@ fn atom_name(term: Eterm) -> &'static str {
     }
 }
 
+fn alloc_blocks_size_bytes(p: &mut Process, kind: Eterm) -> BifResult {
+    if !kind.is_atom() {
+        return Err(Exc::badarg());
+    }
+    match atom_name(kind) {
+        "ets_alloc" => {
+            let bytes = crate::ets::all_tables()
+                .iter()
+                .fold(0u64, |acc, table| {
+                    acc.saturating_add((table.memory_words() as u64).saturating_mul(8))
+                });
+            Ok(make_uint(p, bytes))
+        }
+        "literal_alloc" => {
+            let (_, bytes) = crate::ets::pterm::info();
+            Ok(make_uint(p, bytes as u64))
+        }
+        "binary_alloc"
+        | "driver_alloc"
+        | "eheap_alloc"
+        | "fix_alloc"
+        | "ll_alloc"
+        | "mseg_alloc"
+        | "sl_alloc"
+        | "std_alloc"
+        | "sys_alloc"
+        | "temp_alloc"
+        | "test_alloc" => Ok(Eterm::UNDEFINED),
+        _ => Ok(Eterm::UNDEFINED),
+    }
+}
+
+pub(crate) fn alloc_blocks_size(p: &mut Process, args: &[Eterm]) -> BifResult {
+    alloc_blocks_size_bytes(p, args[0])
+}
+
 pub(crate) fn get_internal_state(p: &mut Process, args: &[Eterm]) -> BifResult {
     if !INTERNAL_STATE.load(Ordering::Acquire) {
         return Err(Exc::error(atom("undef")));
@@ -256,6 +294,12 @@ pub(crate) fn get_internal_state(p: &mut Process, args: &[Eterm]) -> BifResult {
     match atom_name(args[0]) {
         "available_internal_state" => return Ok(Eterm::TRUE),
         "reds_left" => return Ok(Eterm::small(p.ctx.reds_left.max(0))),
+        "persistent_term" => {
+            let (count, _) = crate::ets::pterm::info();
+            let capacity = count.max(1).next_power_of_two().max(64) as u64;
+            let pairs = [(atom("table"), make_uint(p, capacity))];
+            return Ok(crate::map::from_pairs(p, &pairs));
+        }
         _ => {}
     }
     let query = if args[0].is_tuple() {
@@ -263,12 +307,12 @@ pub(crate) fn get_internal_state(p: &mut Process, args: &[Eterm]) -> BifResult {
     } else {
         &[]
     };
-    if let [key, pid] = query {
-        if *key != atom("process_status") || !pid.is_local_pid() {
+    if let [key, arg] = query {
+        if *key != atom("process_status") || !arg.is_local_pid() {
             return Err(Exc::badarg());
         }
         let status =
-            scheduler::lookup(pid.pid_id()).map(|target| target.sh.state.load(Ordering::Acquire));
+            scheduler::lookup(arg.pid_id()).map(|target| target.sh.state.load(Ordering::Acquire));
         return Ok(match status {
             Some(ST_RUNNING) => atom("running"),
             Some(ST_RUNNABLE) => atom("runnable"),
@@ -303,6 +347,25 @@ pub(crate) fn set_internal_state(p: &mut Process, args: &[Eterm]) -> BifResult {
             }
             Ok(Eterm::TRUE)
         }
+        "unicode_loop_limit" => {
+            // beamrt's AOT unicode BIFs run iteratively without ERTS trapping; this
+            // control tracks the configured positive limit (or resets to OTP's 40000
+            // default) without chunking unicode BIF execution.
+            let next = if value == atom("default") {
+                DEFAULT_UNICODE_LOOP_LIMIT
+            } else {
+                crate::bignum::Int::from_term(value)
+                    .and_then(|n| n.to_i64())
+                    .filter(|&n| n > 0)
+                    .ok_or_else(Exc::badarg)?
+            };
+            let prev = UNICODE_LOOP_LIMIT.swap(next, Ordering::AcqRel);
+            Ok(make_uint(p, prev as u64))
+        }
+        "wait" => match atom_name(value) {
+            "deallocations" | "timer_cancellations" => Ok(Eterm::OK),
+            _ => Err(Exc::badarg()),
+        },
         "mbuf" => {
             let (copy, fragment) = heap::copy_to_frag(value);
             p.attach_frag(fragment);
@@ -454,5 +517,86 @@ fn dirty_operation(
             Err(Exc::error(atom("notsup")))
         }
         _ => Err(Exc::badarg()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::process::{Entry, Process, MIN_HEAP_SIZE};
+
+    fn test_proc() -> Process {
+        Process::new(
+            1,
+            Entry::Rust(None),
+            MIN_HEAP_SIZE,
+            crate::asm_ctx::alloc_stack(64 * 1024),
+        )
+    }
+
+    #[test]
+    fn internal_state_introspection_and_controls() {
+        struct GlobalStateGuard {
+            prev_internal_state: bool,
+            prev_unicode_limit: i64,
+        }
+        impl Drop for GlobalStateGuard {
+            fn drop(&mut self) {
+                INTERNAL_STATE.store(self.prev_internal_state, Ordering::Release);
+                UNICODE_LOOP_LIMIT.store(self.prev_unicode_limit, Ordering::Release);
+            }
+        }
+        let _guard = GlobalStateGuard {
+            prev_internal_state: INTERNAL_STATE.load(Ordering::Acquire),
+            prev_unicode_limit: UNICODE_LOOP_LIMIT.load(Ordering::Acquire),
+        };
+
+        let mut p = test_proc();
+        // alloc_blocks_size/1 works even when available_internal_state is false.
+        INTERNAL_STATE.store(false, Ordering::Release);
+        let ets_bytes = alloc_blocks_size(&mut p, &[atom("ets_alloc")])
+            .expect("alloc_blocks_size(ets_alloc) without internal state");
+        assert!(ets_bytes.as_small().is_some_and(|n| n >= 0));
+        assert_eq!(
+            alloc_blocks_size(&mut p, &[atom("fix_alloc")]).expect("fix_alloc"),
+            Eterm::UNDEFINED
+        );
+        assert!(alloc_blocks_size(&mut p, &[Eterm::small(1)]).is_err());
+
+        let prev = set_internal_state(&mut p, &[atom("available_internal_state"), Eterm::TRUE])
+            .expect("enable internal state");
+        assert_eq!(prev, Eterm::FALSE);
+
+        // persistent_term returns #{table => Capacity} with power-of-two capacity >= 64.
+        let pt = get_internal_state(&mut p, &[atom("persistent_term")])
+            .expect("get_internal_state(persistent_term)");
+        assert!(pt.is_map());
+        let cap = crate::map::get(pt, atom("table"))
+            .and_then(|v| v.as_small())
+            .expect("table capacity small int");
+        assert!(cap >= 64 && (cap as usize).is_power_of_two());
+
+        // unicode_loop_limit tracks previous value, resets on `default`, and rejects <= 0.
+        let old = set_internal_state(&mut p, &[atom("unicode_loop_limit"), Eterm::small(10)])
+            .expect("set unicode_loop_limit");
+        assert_eq!(old, Eterm::small(DEFAULT_UNICODE_LOOP_LIMIT));
+        let prev_custom =
+            set_internal_state(&mut p, &[atom("unicode_loop_limit"), atom("default")])
+                .expect("reset unicode_loop_limit");
+        assert_eq!(prev_custom, Eterm::small(10));
+        assert!(set_internal_state(&mut p, &[atom("unicode_loop_limit"), Eterm::small(0)]).is_err());
+        assert!(set_internal_state(&mut p, &[atom("unicode_loop_limit"), Eterm::small(-1)]).is_err());
+
+        // wait deallocations / timer_cancellations succeed synchronously; unknown wait fails with badarg.
+        assert_eq!(
+            set_internal_state(&mut p, &[atom("wait"), atom("deallocations")]).expect("wait dealloc"),
+            Eterm::OK
+        );
+        assert_eq!(
+            set_internal_state(&mut p, &[atom("wait"), atom("timer_cancellations")])
+                .expect("wait timer_cancellations"),
+            Eterm::OK
+        );
+        assert!(set_internal_state(&mut p, &[atom("wait"), atom("unknown_wait")]).is_err());
     }
 }

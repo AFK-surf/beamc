@@ -3035,6 +3035,7 @@ bif_family!("beamrt_bif_family_erts_debug", ERTS_DEBUG_FAMILY, "erts_debug", Non
     "disassemble"/1 => crate::erts_debug::disassemble,
     "lcnt_clear"/0 => crate::erts_debug::lcnt_disabled,
     "lcnt_collect"/0 => crate::erts_debug::lcnt_disabled,
+    "alloc_blocks_size"/1 => crate::erts_debug::alloc_blocks_size,
 );
 
 macro_rules! control_families {

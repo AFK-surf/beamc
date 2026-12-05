@@ -420,9 +420,14 @@ pub enum MonEntry {
         ref_id: u64,
         target: Eterm,
         registered_name: Option<Eterm>,
+        priority: bool,
     },
     /// `watcher` monitors this process.
-    In { ref_id: u64, watcher: Eterm },
+    In {
+        ref_id: u64,
+        watcher: Eterm,
+        priority: bool,
+    },
 }
 
 /// When the alias of a `monitor/3` monitor (`{alias, Mode}`) is deactivated besides an
