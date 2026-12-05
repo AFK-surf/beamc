@@ -242,9 +242,41 @@ struct Write {
     destination: Option<Address>,
 }
 
+type BatchOwner = Option<(Eterm, Option<ProcRef>, bool)>;
+
+fn push_batched(batch: &mut BatchOwner, target: Eterm, msg: OwnedTerm) {
+    let entry = match batch {
+        Some(entry) if entry.0 == target => entry,
+        slot => {
+            if let Some((_, Some(prev), true)) = slot.take() {
+                scheduler::wake_proc(&prev);
+            }
+            slot.insert((target, scheduler::lookup_local_pid(target), false))
+        }
+    };
+    if let Some(cell) = &entry.1 {
+        scheduler::push_msg_no_wake(cell, msg);
+        entry.2 = true;
+    }
+}
+
+fn flush_batched(batch: &mut BatchOwner) {
+    if let Some((_, Some(cell), true)) = batch.take() {
+        scheduler::wake_proc(&cell);
+    }
+}
+
 impl Write {
     fn reply(self, port: Eterm, result: Result<()>) {
         write_reply(self.who, self.reference, port, result);
+    }
+
+    fn reply_batched(self, port: Eterm, result: Result<()>, batch: &mut BatchOwner) {
+        if self.who == Eterm::NIL {
+            return;
+        }
+        let msg = OwnedTerm::build(|f| build_write_reply(f, self.reference, port, result));
+        push_batched(batch, self.who, msg);
     }
 }
 
@@ -1073,32 +1105,74 @@ impl Driver {
             self.pump_udp(st, caller_proc);
             return;
         }
-        let Some(fd) = st.fd.as_ref() else { return };
-        let mut buffer = [std::mem::MaybeUninit::uninit(); 16384];
-        match fd.recv_into_uninit(&mut buffer) {
-            Ok([]) => self.fail_read(st, "closed", true),
-            Ok(bytes)
-                if st.inbuf.is_empty()
-                    && st.packet() == Ty::Raw
-                    && st.recv.as_ref().is_none_or(|op| op.length == 0) =>
-            {
-                self.deliver(st, Payload::Bytes(bytes), caller_proc, None);
+        // Drain up to 4 full 16 KiB TCP chunks (64 KiB cap for cross-socket fairness) under one
+        // driver lock and one batched owner wakeup; break immediately on any short read so
+        // light/uncontended traffic pays zero extra `recv` syscalls.
+        const MAX_TCP_READ_ITERS: usize = 4;
+        const READ_BUF_LEN: usize = 16384;
+        let mut buffer = [std::mem::MaybeUninit::uninit(); READ_BUF_LEN];
+        let mut batch_owner: BatchOwner = None;
+        for _ in 0..MAX_TCP_READ_ITERS {
+            if st.recv.is_none() && st.opts.active == Active::No {
+                break;
             }
-            Ok(bytes) if st.inbuf.is_empty() => {
-                // Frame directly from the stack recv buffer without copying into `st.inbuf`;
-                // only a trailing partial frame (if any) is buffered.
-                let consumed = self.deliver_slice(st, bytes, caller_proc);
-                if consumed < bytes.len() {
-                    st.inbuf.extend_from_slice(&bytes[consumed..]);
+            if st.eof {
+                flush_batched(&mut batch_owner);
+                self.fail_read(st, "closed", true);
+                break;
+            }
+            let Some(fd) = st.fd.as_ref() else { break };
+            match fd.recv_into_uninit(&mut buffer) {
+                Ok([]) => {
+                    flush_batched(&mut batch_owner);
+                    self.fail_read(st, "closed", true);
+                    break;
+                }
+                Ok(bytes) => {
+                    let full = bytes.len() == READ_BUF_LEN;
+                    if st.inbuf.is_empty()
+                        && st.packet() == Ty::Raw
+                        && st.recv.as_ref().is_none_or(|op| op.length == 0)
+                    {
+                        self.deliver(
+                            st,
+                            Payload::Bytes(bytes),
+                            caller_proc.as_deref_mut(),
+                            Some(&mut batch_owner),
+                        );
+                    } else if st.inbuf.is_empty() {
+                        // Frame directly from the stack recv buffer without copying into `st.inbuf`;
+                        // only a trailing partial frame (if any) is buffered.
+                        let consumed = self.deliver_slice_batched(
+                            st,
+                            bytes,
+                            caller_proc.as_deref_mut(),
+                            &mut batch_owner,
+                        );
+                        if consumed < bytes.len() {
+                            st.inbuf.extend_from_slice(&bytes[consumed..]);
+                        }
+                    } else {
+                        st.inbuf.extend_from_slice(bytes);
+                        self.deliver_frames_batched(
+                            st,
+                            caller_proc.as_deref_mut(),
+                            &mut batch_owner,
+                        );
+                    }
+                    if !full {
+                        break;
+                    }
+                }
+                Err(e) if would_block(&e) => break,
+                Err(e) => {
+                    flush_batched(&mut batch_owner);
+                    self.fail_read(st, errno(&e), true);
+                    break;
                 }
             }
-            Ok(bytes) => {
-                st.inbuf.extend_from_slice(bytes);
-                self.deliver_frames(st, caller_proc);
-            }
-            Err(e) if would_block(&e) => {}
-            Err(e) => self.fail_read(st, errno(&e), true),
         }
+        flush_batched(&mut batch_owner);
     }
 
     // Keep the full datagram buffer off the common TCP read stack.
@@ -1114,25 +1188,36 @@ impl Driver {
     }
 
     fn deliver_frames(&self, st: &mut State, caller_proc: Option<&mut Process>) {
+        let mut batch_owner: BatchOwner = None;
+        self.deliver_frames_batched(st, caller_proc, &mut batch_owner);
+        flush_batched(&mut batch_owner);
+    }
+
+    fn deliver_frames_batched(
+        &self,
+        st: &mut State,
+        caller_proc: Option<&mut Process>,
+        batch_owner: &mut BatchOwner,
+    ) {
         if st.inbuf.is_empty() {
             return;
         }
         let mut remaining = std::mem::take(&mut st.inbuf);
-        let offset = self.deliver_slice(st, &remaining, caller_proc);
+        let offset = self.deliver_slice_batched(st, &remaining, caller_proc, batch_owner);
         remaining.drain(..offset);
         st.inbuf = remaining;
     }
 
-    fn deliver_slice(
+    fn deliver_slice_batched(
         &self,
         st: &mut State,
         buf: &[u8],
         mut caller_proc: Option<&mut Process>,
+        batch_owner: &mut BatchOwner,
     ) -> usize {
         let mut offset = 0;
         let packet_size = st.opts.numeric.get(&PACKET_SIZE).copied().unwrap_or(0);
         let line_delim = st.opts.numeric.get(&LINE_DELIMITER).copied().unwrap_or(10) as u8;
-        let mut batch_owner: Option<(Eterm, Option<ProcRef>, bool)> = None;
         while offset < buf.len() && (st.recv.is_some() || st.opts.active != Active::No) {
             let bytes = &buf[offset..];
             // Re-read `st.packet()` per frame: `Ty::Http` carries `st.http_headers`, which
@@ -1152,6 +1237,7 @@ impl Driver {
                 match packet::get_length(ty, bytes, packet_size, 0, line_delim) {
                     Length::Packet(n) if n <= bytes.len() => n,
                     Length::Error => {
+                        flush_batched(batch_owner);
                         self.fail_read(st, "emsgsize", true);
                         offset = buf.len();
                         break;
@@ -1166,7 +1252,7 @@ impl Driver {
                         st,
                         Payload::Http(frame, bin),
                         caller_proc.as_deref_mut(),
-                        Some(&mut batch_owner),
+                        Some(batch_owner),
                     );
                 }
                 _ => {
@@ -1175,14 +1261,11 @@ impl Driver {
                         st,
                         Payload::Bytes(&frame[start..start + len]),
                         caller_proc.as_deref_mut(),
-                        Some(&mut batch_owner),
+                        Some(batch_owner),
                     );
                 }
             }
             offset += total;
-        }
-        if let Some((_, Some(cell), true)) = batch_owner {
-            scheduler::wake_proc(&cell);
         }
         offset
     }
@@ -1236,30 +1319,15 @@ impl Driver {
         });
         let owner = st.owner;
         if let Some(batch) = batch_owner {
-            let entry = match batch {
-                Some(entry) if entry.0 == owner => entry,
-                slot => {
-                    if let Some((_, Some(prev), true)) = slot.take() {
-                        scheduler::wake_proc(&prev);
-                    }
-                    slot.insert((owner, scheduler::lookup_local_pid(owner), false))
-                }
-            };
-            if let Some(cell) = &entry.1 {
-                scheduler::push_msg_no_wake(cell, msg);
-                entry.2 = true;
-            }
+            push_batched(batch, owner, msg);
             match st.opts.active {
                 Active::Once => st.opts.active = Active::No,
                 Active::Count(n) if n <= 1 => {
                     st.opts.active = Active::No;
-                    if let Some(cell) = &entry.1 {
-                        let passive_msg = OwnedTerm::build(|f| {
-                            heap::make_tuple(f, &[self.protocol.passive(), self.port])
-                        });
-                        scheduler::push_msg_no_wake(cell, passive_msg);
-                        entry.2 = true;
-                    }
+                    let passive_msg = OwnedTerm::build(|f| {
+                        heap::make_tuple(f, &[self.protocol.passive(), self.port])
+                    });
+                    push_batched(batch, owner, passive_msg);
                 }
                 Active::Count(n) => st.opts.active = Active::Count(n - 1),
                 _ => {}
@@ -1483,31 +1551,114 @@ impl Driver {
     }
 
     fn pump_write(self: &Arc<Self>, st: &mut State) {
-        for _ in 0..32 {
+        let mut batch_owner: BatchOwner = None;
+        if self.protocol == Protocol::Tcp {
+            self.pump_write_tcp(st, &mut batch_owner);
+        } else {
+            self.pump_write_udp(st, &mut batch_owner);
+        }
+        flush_batched(&mut batch_owner);
+        if st.out.is_empty() && !st.sending_file() {
+            for pid in st.flush_waiters.drain(..) {
+                scheduler::send_external(pid, |f| {
+                    heap::make_tuple(f, &[crate::atom!("empty_out_q"), self.port])
+                });
+            }
+        }
+    }
+
+    fn pump_write_tcp(self: &Arc<Self>, st: &mut State, batch_owner: &mut BatchOwner) {
+        const WRITEV_BATCH_MAX: usize = 16;
+        // Cap each vectored sendmsg at 16 KiB (always taking at least the head packet) so small
+        // queued frames coalesce into one syscall while large frames on tight SO_SNDBUF sockets
+        // do not provoke partial-segment TCP delayed-ACK stalls.
+        const WRITEV_MAX_BYTES: usize = 16 * 1024;
+        // Up to 8 vectored batches (up to 128 queued TCP writes) per readiness callback.
+        for _ in 0..8 {
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             if st.sendfile.as_ref().is_some_and(|transfer| transfer.preceding_writes == 0) {
                 self.dispatch_sendfile(st);
                 break;
             }
-            let (Some(fd), Some(packet)) = (&st.fd, st.out.front_mut()) else {
+            while st
+                .out
+                .front()
+                .is_some_and(|packet| packet.sent >= packet.data.len())
+            {
+                if let Some(write) = st.pop_write() {
+                    st.send_stat.add(write.stat_len);
+                    write.reply_batched(self.port, Ok(()), batch_owner);
+                }
+                #[cfg(any(target_os = "linux", target_os = "macos"))]
+                if st.sendfile.as_ref().is_some_and(|transfer| transfer.preceding_writes == 0) {
+                    self.dispatch_sendfile(st);
+                    return;
+                }
+            }
+            if st.out.is_empty() || st.fd.is_none() {
                 break;
+            }
+            let max_packets = {
+                #[cfg(any(target_os = "linux", target_os = "macos"))]
+                {
+                    st.sendfile
+                        .as_ref()
+                        .map_or(WRITEV_BATCH_MAX, |t| t.preceding_writes.min(WRITEV_BATCH_MAX))
+                }
+                #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+                {
+                    WRITEV_BATCH_MAX
+                }
             };
-            match fd.send(&packet.data[packet.sent..], 0, packet.destination.as_ref()) {
-                Ok(n) => {
-                    packet.sent += n;
-                    if packet.sent < packet.data.len() {
+            if max_packets == 0 {
+                break;
+            }
+            let send_res = {
+                let Some(fd) = st.fd.as_ref() else { break };
+                let mut slices = [IoSlice::new(&[]); WRITEV_BATCH_MAX];
+                let mut count = 0usize;
+                let mut batch_bytes = 0usize;
+                for packet in st.out.iter().take(max_packets) {
+                    let rem = &packet.data[packet.sent..];
+                    if rem.is_empty() {
                         break;
                     }
-                    if let Some(write) = st.pop_write() {
-                        st.send_stat.add(write.stat_len);
-                        write.reply(self.port, Ok(()));
+                    if count > 0 && batch_bytes.saturating_add(rem.len()) > WRITEV_MAX_BYTES {
+                        break;
+                    }
+                    slices[count] = IoSlice::new(rem);
+                    batch_bytes += rem.len();
+                    count += 1;
+                }
+                if count == 0 {
+                    break;
+                }
+                fd.send_vectored(&slices[..count])
+            };
+            match send_res {
+                Ok(0) => break,
+                Ok(mut written) => {
+                    while written > 0 {
+                        let Some(packet) = st.out.front_mut() else {
+                            break;
+                        };
+                        let left = packet.data.len() - packet.sent;
+                        if written >= left {
+                            written -= left;
+                            if let Some(write) = st.pop_write() {
+                                st.send_stat.add(write.stat_len);
+                                write.reply_batched(self.port, Ok(()), batch_owner);
+                            }
+                        } else {
+                            packet.sent += written;
+                            written = 0;
+                        }
                     }
                 }
                 Err(e) if would_block(&e) => break,
                 Err(e) => {
                     let err = errno(&e);
-                    let is_tcp_reset =
-                        self.protocol == Protocol::Tcp && matches!(err, "epipe" | "econnreset");
+                    let is_tcp_reset = matches!(err, "epipe" | "econnreset");
                     let reply_err = if is_tcp_reset {
                         if err == "econnreset"
                             && st.opts.numeric.get(&39).copied().unwrap_or(0) != 0
@@ -1520,8 +1671,9 @@ impl Driver {
                         err
                     };
                     if let Some(write) = st.pop_write() {
-                        write.reply(self.port, Err(reply_err));
+                        write.reply_batched(self.port, Err(reply_err), batch_owner);
                     }
+                    flush_batched(batch_owner);
                     if is_tcp_reset {
                         if err == "econnreset" {
                             self.deliver_frames(st, None);
@@ -1535,11 +1687,33 @@ impl Driver {
                 }
             }
         }
-        if st.out.is_empty() && !st.sending_file() {
-            for pid in st.flush_waiters.drain(..) {
-                scheduler::send_external(pid, |f| {
-                    heap::make_tuple(f, &[crate::atom!("empty_out_q"), self.port])
-                });
+    }
+
+    fn pump_write_udp(self: &Arc<Self>, st: &mut State, batch_owner: &mut BatchOwner) {
+        for _ in 0..32 {
+            let (Some(fd), Some(packet)) = (&st.fd, st.out.front_mut()) else {
+                break;
+            };
+            match fd.send(&packet.data[packet.sent..], 0, packet.destination.as_ref()) {
+                Ok(n) => {
+                    packet.sent += n;
+                    if packet.sent < packet.data.len() {
+                        break;
+                    }
+                    if let Some(write) = st.pop_write() {
+                        st.send_stat.add(write.stat_len);
+                        write.reply_batched(self.port, Ok(()), batch_owner);
+                    }
+                }
+                Err(e) if would_block(&e) => break,
+                Err(e) => {
+                    let err = errno(&e);
+                    if let Some(write) = st.pop_write() {
+                        write.reply_batched(self.port, Err(err), batch_owner);
+                    }
+                    flush_batched(batch_owner);
+                    Self::disconnect_distribution(st);
+                }
             }
         }
     }
@@ -2599,6 +2773,129 @@ mod tests {
             assert!(st.eof);
             assert!(st.armed[Interest::Read as usize].is_none());
         }
+        driver.close();
+    }
+
+    #[test]
+    fn pump_write_tcp_batches_multiple_writes_and_preserves_order() {
+        use std::io::Read;
+        use std::net::{TcpListener, TcpStream};
+        use std::time::Duration;
+
+        let owner = crate::scheduler::TestProcGuard::register(990_311);
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let mut peer = TcpStream::connect(addr).unwrap();
+        peer.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let (server, _) = listener.accept().unwrap();
+        server.set_nonblocking(true).unwrap();
+
+        let fd = SocketFd::from_existing(server.as_raw_fd(), true).unwrap();
+        let port = Eterm::from_port(990_311);
+        let driver = Driver::new(port, owner.pid(), Protocol::Tcp);
+
+        let mut expected = Vec::new();
+        {
+            let mut st = driver.state();
+            st.fd = Some(fd);
+            st.phase = Phase::Connected;
+            // Queue 20 writes (> WRITEV_BATCH_MAX = 16) plus a 0-byte write in the middle.
+            for i in 0..20u64 {
+                let data = if i == 10 {
+                    Vec::new()
+                } else {
+                    format!("frame-{i:02}-payload;").into_bytes()
+                };
+                let stat_len = data.len();
+                expected.extend_from_slice(&data);
+                st.out.push_back(Write {
+                    who: owner.pid(),
+                    reference: 700 + i,
+                    data,
+                    sent: 0,
+                    stat_len,
+                    destination: None,
+                });
+            }
+            driver.pump_write(&mut st);
+            assert!(st.out.is_empty(), "all 20 queued writes should flush");
+            assert_eq!(st.send_stat.bytes as usize, expected.len());
+        }
+
+        let mut received = vec![0u8; expected.len()];
+        peer.read_exact(&mut received).unwrap();
+        assert_eq!(received, expected);
+
+        let p = unsafe { owner.cell.proc_mut() };
+        scheduler::fetch_signals(p);
+        let mut replies = 0usize;
+        while let Some(msg) = p.mbox.peek() {
+            let elems = msg.tuple_elems();
+            assert_eq!(elems[0], crate::atom!("inet_reply"));
+            assert_eq!(elems[1], port);
+            assert_eq!(elems[2], Eterm::OK);
+            let _ = p.mbox.remove();
+            replies += 1;
+        }
+        assert_eq!(replies, 20, "each queued write must emit an inet_reply");
+        driver.close();
+    }
+
+    #[test]
+    fn pump_read_drains_multi_chunk_raw_stream_in_order() {
+        use std::io::Write as _;
+        use std::net::{TcpListener, TcpStream};
+        use std::time::{Duration, Instant};
+
+        let owner = crate::scheduler::TestProcGuard::register(990_312);
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let mut peer = TcpStream::connect(addr).unwrap();
+        let (server, _) = listener.accept().unwrap();
+        server.set_nonblocking(true).unwrap();
+
+        let fd = SocketFd::from_existing(server.as_raw_fd(), true).unwrap();
+        let port = Eterm::from_port(990_312);
+        let driver = Driver::new(port, owner.pid(), Protocol::Tcp);
+
+        {
+            let mut st = driver.state();
+            st.fd = Some(fd);
+            st.phase = Phase::Connected;
+            st.opts.binary = true;
+            st.opts.active = Active::Yes;
+        }
+
+        let payload: Vec<u8> = (0..(40 * 1024)).map(|i| (i % 251) as u8).collect();
+        peer.write_all(&payload).unwrap();
+        peer.flush().unwrap();
+
+        // Wait briefly for loopback delivery into the kernel recv buffer, then drain via pump_read.
+        let mut collected = Vec::with_capacity(payload.len());
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut pump_calls = 0usize;
+        while collected.len() < payload.len() {
+            assert!(Instant::now() < deadline, "timed out draining 40 KiB");
+            {
+                let mut st = driver.state();
+                driver.pump_read(&mut st, None);
+            }
+            pump_calls += 1;
+            let p = unsafe { owner.cell.proc_mut() };
+            scheduler::fetch_signals(p);
+            while let Some(msg) = p.mbox.peek() {
+                let elems = msg.tuple_elems();
+                assert_eq!(elems[0], crate::atom!("tcp"));
+                assert_eq!(elems[1], port);
+                collected.extend_from_slice(crate::binary::as_bytes(elems[2]).unwrap());
+                let _ = p.mbox.remove();
+            }
+            if collected.len() < payload.len() {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+        assert_eq!(collected, payload);
+        assert!(pump_calls >= 1);
         driver.close();
     }
 }
