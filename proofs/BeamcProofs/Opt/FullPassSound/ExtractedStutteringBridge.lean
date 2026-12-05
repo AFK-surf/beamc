@@ -173,21 +173,21 @@ abbrev _root_.BeamcProofs.Opt.FullPassSound.ProductionOptStage.ofSinkFullTrace :
 
 /-! ## Section 2: Constructor-Dispatched `specLoopSite_progress` & `opt.spec.spec_loops` Bridge -/
 
-private theorem eraseRuntimeEvents_charge_fst (slice reds cost : Nat) :
+theorem eraseRuntimeEvents_charge_fst (slice reds cost : Nat) :
     eraseRuntimeEvents (Spec.charge slice reds cost).1 = [] := by
   unfold Spec.charge
   split <;> rfl
 
-private theorem unrollSegment_to_fullSegment {World : Type} {runtime : Runtime World}
+theorem unrollSegment_to_fullSegment {World : Type} {runtime : Runtime World}
     {source : Program} {s replayed : State World} {costs : List Nat}
     (path : UnrollSimulation.Segment runtime source s costs replayed) :
     ∃ n trace,
       Segment (FullSsa.step runtime source) s n trace replayed ∧
       eraseRuntimeEvents trace = [] ∧
-      (n = 0 → replayed = s ∧ trace = []) := by
+      (n = 0 → costs = [] ∧ replayed = s ∧ trace = []) := by
   induction path with
   | refl state =>
-    exact ⟨0, [], Segment.nil state, rfl, fun _ => ⟨rfl, rfl⟩⟩
+    exact ⟨0, [], Segment.nil state, rfl, fun _ => ⟨rfl, rfl, rfl⟩⟩
   | pure first _ _ ih =>
     obtain ⟨n, trace, seg, hobs, _⟩ := ih
     exact ⟨n + 1, [] ++ trace, Segment.cons first seg, by simpa using hobs, fun h => by cases h⟩
@@ -197,7 +197,7 @@ private theorem unrollSegment_to_fullSegment {World : Type} {runtime : Runtime W
       Segment.cons first.step_eq seg, ?_, fun h => by cases h⟩
     rw [eraseRuntimeEvents_append, eraseRuntimeEvents_charge_fst, List.nil_append, hobs]
 
-private theorem replayStep_progress {World : Type} {runtime : Runtime World}
+theorem replayStep_progress {World : Type} {runtime : Runtime World}
     {source target : Program} {related : State World → State World → Prop}
     {rank : State World → State World → Nat} {s t next : State World}
     {output : Trace} {t' : State World}

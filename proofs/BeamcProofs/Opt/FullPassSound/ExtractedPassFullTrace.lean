@@ -37,18 +37,6 @@ open Opt.Extracted.ProgramSimulation Opt.Extracted.LiftCfgSimulation
 open BeamcProofs.Opt.FullPassSound
 open BeamcProofs.Opt.FullPassSound.ExtractedStutteringBridge
 
-private theorem eraseRuntimeEvents_charge_fst (slice reds cost : Nat) :
-    eraseRuntimeEvents (Spec.charge slice reds cost).1 = [] := by
-  unfold Spec.charge
-  split <;> rfl
-
-private theorem replayStep_exact {World : Type} {runtime : Runtime World}
-    {target : Program} {t next : State World}
-    (h : Specret.ReplayStep runtime target t next) :
-    ∃ ev, FullSsa.step runtime target t = .next ev next ∧ eraseRuntimeEvents ev = [] := by
-  obtain ⟨ev, hstep, hobs⟩ := h.transition
-  exact ⟨ev, hstep, hobs⟩
-
 /-! ## Section 1: Real Extracted `opt.bsm.hoist_starts` -/
 
 /-- Constructor-dispatched ranked site for real Aeneas-extracted `Bsm.Site`:
@@ -109,15 +97,6 @@ theorem BsmRankedSite.toSite {World : Type} {runtime : Runtime World}
   | removed row rd st m => exact .removed row rd st m
   | retained m _ => exact .retained m
 
-private theorem segment_append {World : Type} {Step : State World → TracedStep (State World)}
-    {s₁ s₂ s₃ : State World} {n₁ n₂ : Nat} {tr₁ tr₂ : Trace}
-    (h₁ : Segment Step s₁ n₁ tr₁ s₂) (h₂ : Segment Step s₂ n₂ tr₂ s₃) :
-    Segment Step s₁ (n₁ + n₂) (tr₁ ++ tr₂) s₃ := by
-  induction h₁ with
-  | nil _ => simpa [Nat.zero_add] using h₂
-  | @cons a b c n e tr hstep _ ih =>
-    simpa [Nat.succ_add, List.append_assoc] using Segment.cons hstep (ih h₂)
-
 theorem bsmSite_progress {World : Type} {runtime : Runtime World}
     {source target : Program} {before after : ssa.SsaFunction}
     {facts next : opt.facts.Facts} {fi h : Usize}
@@ -151,7 +130,7 @@ theorem bsmSite_progress {World : Type} {runtime : Runtime World}
           (if old.failPC ≤ atHeader.frame.point.pc then 1 else 0)).1 ++ [])
         (Bsm.startFailureState runtime atHeader old.failPC) :=
       Segment.cons hLate.step_eq (.nil _)
-    refine ⟨n + 1, _, _, segment_append preSeg lateSeg, joined, ?_, fun h => by omega⟩
+    refine ⟨n + 1, _, _, Segment.append preSeg lateSeg, joined, ?_, fun h => by omega⟩
     rw [List.append_nil, eraseRuntimeEvents_append, UnrollSimulation.erase_charges,
       eraseRuntimeEvents_charge_fst, eraseRuntimeEvents_charge_fst, List.nil_append]
   | removed row read started matched =>
@@ -368,10 +347,7 @@ theorem dualAbiSite_progress {World : Type} {runtime : Runtime World}
       fun h => by omega⟩
     rw [eraseRuntimeEvents_charge_fst, eraseRuntimeEvents_charge_fst]
   | wrapper hstep joined hrank =>
-    obtain ⟨ev, hT, hobs⟩ := replayStep_exact hstep
-    rw [hT, TracedStep.next.injEq] at targetStep
-    obtain ⟨rfl, rfl⟩ := targetStep
-    exact ⟨0, [], s, .nil s, joined, hobs.symm, fun _ => hrank⟩
+    exact replayStep_progress hstep joined hrank targetStep
   | retained _ progress =>
     exact progress targetStep
 
@@ -623,16 +599,10 @@ theorem unboxSite_progress {World : Type} {runtime : Runtime World}
   cases site with
   | box placed dst arg read joined hrank =>
     have code := placed.projection.trans (Unbox.box_projection _ placed.base placed.entry _ dst arg)
-    obtain ⟨ev, hT, hobs⟩ := replayStep_exact (Unbox.float_box_step (runtime := runtime) code read)
-    rw [hT, TracedStep.next.injEq] at targetStep
-    obtain ⟨rfl, rfl⟩ := targetStep
-    exact ⟨0, [], s, .nil s, joined, hobs.symm, fun _ => hrank⟩
+    exact replayStep_progress (Unbox.float_box_step (runtime := runtime) code read) joined hrank targetStep
   | literal placed typed joined hrank =>
     have code := placed.projection.trans (Unbox.raw_literal_projection placed.base placed.entry _ _ typed)
-    obtain ⟨ev, hT, hobs⟩ := replayStep_exact (Unbox.float_literal_step (runtime := runtime) _ code)
-    rw [hT, TracedStep.next.injEq] at targetStep
-    obtain ⟨rfl, rfl⟩ := targetStep
-    exact ⟨0, [], s, .nil s, joined, hobs.symm, fun _ => hrank⟩
+    exact replayStep_progress (Unbox.float_literal_step (runtime := runtime) _ code) joined hrank targetStep
   | edge e =>
     have hS : FullSsa.step runtime source s =
         .next (Spec.charge runtime.sliceReds s.process.reds
@@ -689,6 +659,15 @@ theorem unbox_linked_infinite {World : Type} {runtime : Runtime World}
     InfiniteTraceRefinesAt (FullSsa.step runtime target) (FullSsa.step runtime source) t₀ s₀ :=
   infinite_refines_of_paired_stutter linked.initial (fun s t hreach hrel {_ _} hstep =>
     unboxSite_progress (linked.sites s t hreach hrel) hstep)
+
+theorem extracted_unbox_linked_fullTraceRefines {World : Type} {runtime : Runtime World}
+    {source target : Program} {s₀ t₀ : State World}
+    {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.facts.Facts} {count : U32}
+    {edit : Unbox.Rewrite p q fi facts next count}
+    (linked : UnboxRankedLinked runtime source target s₀ t₀ edit) :
+    FullTraceRefines runtime source target s₀ t₀ where
+  finite := linked.toLinked.refines.1
+  infinite := unbox_linked_infinite linked
 
 theorem unboxFloats_infinite {World : Type} (runtime : Runtime World)
     {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.facts.Facts} {count : U32}
@@ -824,6 +803,54 @@ private theorem sroa_multiReturn_progress {World : Type} {runtime : Runtime Worl
     fun h => by omega⟩
   rw [eraseRuntimeEvents_charge_fst, eraseRuntimeEvents_charge_fst]
 
+/-- Project an `Sroa.InstalledReturnSite` to an `Sroa.MultiReturnSite` without
+modifying `SroaRefinement.lean` (which is a transitive dependency of legacy `*Cbv`). -/
+private theorem installedReturn_toMultiReturn {World : Type} {runtime : Runtime World}
+    {source target : Program} {p q : ssa.SsaProgram} {fi : Usize} {arity : U32}
+    {out : Sroa.AppliedOne p q fi arity}
+    {related : State World → State World → Prop} {s t : State World}
+    (site : Sroa.InstalledReturnSite runtime source target out related s t) :
+    Nonempty (Sroa.MultiReturnSite runtime source target out related s t) := by
+  obtain ⟨originalCode, _, _⟩ := FullPassSound.Gvn.linked_reference_function_at site.sourceLowered
+    (List.mem_of_getElem? out.originalAt) site.sourceLayout
+  obtain ⟨workerCode, _, _⟩ := FullPassSound.Gvn.linked_reference_function_at site.targetLowered
+    (List.mem_of_getElem? site.installed) site.targetLayout
+  have sourceParams : originalCode.entry.params.val =
+      (out.original.blocks.val.head?.map (·.params.val)).getD [] := by
+    simp [originalCode.entryRead]
+  have targetParams : workerCode.entry.params.val =
+      (out.worker.blocks.val.head?.map (·.params.val)).getD [] := by
+    simp [workerCode.entryRead]
+  obtain ⟨row, stored, rewritten⟩ := Sroa.MultiReturnSite.worker_rewrite out site.original
+  obtain ⟨_, originalOperands, originalTerm, singleton⟩ := Sroa.return_value_sound site.returnsTuple
+  obtain ⟨original, originalAt, loweredOriginal⟩ := originalCode.terminator_at site.original
+  rw [originalTerm] at loweredOriginal
+  have decodedSource : original = .retMany [CoreToFullSsa.operand
+      ((out.original.blocks.val.head?.map (·.params.val)).getD []) site.tuple] := by
+    simpa only [CoreToFullSsa.term, singleton, List.map_cons, List.map_nil, Option.some.injEq,
+      sourceParams] using loweredOriginal.symm
+  have sourceCode : CoreToFullSsa.codeAt source s =
+      some (.control (.retMany [CoreToFullSsa.operand
+        ((out.original.blocks.val.head?.map (·.params.val)).getD []) site.tuple])) := by
+    simpa only [CoreToFullSsa.codeAt, site.sourceModule, site.sourcePc, decodedSource] using originalAt
+  cases rewritten with
+  | retained skipped =>
+    simp [site.returnsTuple] at skipped
+  | @elements tuple values operands term single found _ =>
+    have sameValues := ssa.SsaTerm.Return.inj (originalTerm.symm.trans term)
+    have same : originalOperands.val = [tuple] := by rw [sameValues, single]
+    have sameTuple : site.tuple = tuple := (List.cons.inj (singleton.symm.trans same)).1
+    have reads := site.values operands (sameTuple.symm ▸ found)
+    obtain ⟨worker, workerAt, loweredWorker⟩ := workerCode.terminator_at stored
+    have decodedWorker : worker = .retMany (operands.val.map (CoreToFullSsa.operand
+        ((out.worker.blocks.val.head?.map (·.params.val)).getD []))) := by
+      exact (Option.some.inj loweredWorker.symm).trans (by rw [targetParams])
+    have targetCode : CoreToFullSsa.codeAt target t =
+        some (.control (.retMany (operands.val.map (CoreToFullSsa.operand
+          ((out.worker.blocks.val.head?.map (·.params.val)).getD []))))) := by
+      simpa only [CoreToFullSsa.codeAt, site.targetModule, site.targetPc, decodedWorker] using workerAt
+    exact ⟨⟨site.blockIndex, site.oldRow, site.original, _, _, sourceCode, targetCode, reads⟩⟩
+
 theorem sroaSite_progress {World : Type} {runtime : Runtime World}
     {source target : Program} {p q : ssa.SsaProgram} {fi : Usize} {arity : U32}
     {out : Sroa.AppliedOne p q fi arity}
@@ -851,59 +878,13 @@ theorem sroaSite_progress {World : Type} {runtime : Runtime World}
   | returns site =>
     exact sroa_multiReturn_progress site targetStep
   | installedReturn site =>
-    have hmatch := site.matches
-    -- Reuse `InstalledReturnSite.matches` structure: target is a `retMany`, source takes 1 `retMany` step.
-    obtain ⟨originalCode, _, _⟩ := FullPassSound.Gvn.linked_reference_function_at site.sourceLowered
-      (List.mem_of_getElem? out.originalAt) site.sourceLayout
-    obtain ⟨workerCode, _, _⟩ := FullPassSound.Gvn.linked_reference_function_at site.targetLowered
-      (List.mem_of_getElem? site.installed) site.targetLayout
-    have sourceParams : originalCode.entry.params.val =
-        (out.original.blocks.val.head?.map (·.params.val)).getD [] := by
-      simp [originalCode.entryRead]
-    have targetParams : workerCode.entry.params.val =
-        (out.worker.blocks.val.head?.map (·.params.val)).getD [] := by
-      simp [workerCode.entryRead]
-    obtain ⟨row, stored, rewritten⟩ := Sroa.MultiReturnSite.worker_rewrite out site.original
-    obtain ⟨_, originalOperands, originalTerm, singleton⟩ := Sroa.return_value_sound site.returnsTuple
-    obtain ⟨original, originalAt, loweredOriginal⟩ := originalCode.terminator_at site.original
-    rw [originalTerm] at loweredOriginal
-    have decodedSource : original = .retMany [CoreToFullSsa.operand
-        ((out.original.blocks.val.head?.map (·.params.val)).getD []) site.tuple] := by
-      simpa only [CoreToFullSsa.term, singleton, List.map_cons, List.map_nil, Option.some.injEq,
-        sourceParams] using loweredOriginal.symm
-    have sourceCode : CoreToFullSsa.codeAt source s =
-        some (.control (.retMany [CoreToFullSsa.operand
-          ((out.original.blocks.val.head?.map (·.params.val)).getD []) site.tuple])) := by
-      simpa only [CoreToFullSsa.codeAt, site.sourceModule, site.sourcePc, decodedSource] using originalAt
-    cases rewritten with
-    | retained skipped =>
-      simp [site.returnsTuple] at skipped
-    | @elements tuple values operands term single found _ =>
-      have sameValues := ssa.SsaTerm.Return.inj (originalTerm.symm.trans term)
-      have same : originalOperands.val = [tuple] := by rw [sameValues, single]
-      have sameTuple : site.tuple = tuple := (List.cons.inj (singleton.symm.trans same)).1
-      have reads := site.values operands (sameTuple.symm ▸ found)
-      obtain ⟨worker, workerAt, loweredWorker⟩ := workerCode.terminator_at stored
-      have decodedWorker : worker = .retMany (operands.val.map (CoreToFullSsa.operand
-          ((out.worker.blocks.val.head?.map (·.params.val)).getD []))) := by
-        exact (Option.some.inj loweredWorker.symm).trans (by rw [targetParams])
-      have targetCode : CoreToFullSsa.codeAt target t =
-          some (.control (.retMany (operands.val.map (CoreToFullSsa.operand
-            ((out.worker.blocks.val.head?.map (·.params.val)).getD []))))) := by
-        simpa only [CoreToFullSsa.codeAt, site.targetModule, site.targetPc, decodedWorker] using workerAt
-      exact sroa_multiReturn_progress
-        ⟨site.blockIndex, site.oldRow, site.original, _, _, sourceCode, targetCode, reads⟩ targetStep
+    obtain ⟨mr⟩ := installedReturn_toMultiReturn site
+    exact sroa_multiReturn_progress mr targetStep
   | reconstruct site hrank =>
     have built := Sroa.reconstruction_step (runtime := runtime) site.targetLayout site.targetValues
-    obtain ⟨ev, hT, hobs⟩ := replayStep_exact built.1
-    rw [hT, TracedStep.next.injEq] at targetStep
-    obtain ⟨rfl, rfl⟩ := targetStep
-    exact ⟨0, [], s, .nil s, site.joined, hobs.symm, fun _ => hrank⟩
+    exact replayStep_progress built.1 site.joined hrank targetStep
   | internal hstep joined hrank =>
-    obtain ⟨ev, hT, hobs⟩ := replayStep_exact hstep
-    rw [hT, TracedStep.next.injEq] at targetStep
-    obtain ⟨rfl, rfl⟩ := targetStep
-    exact ⟨0, [], s, .nil s, joined, hobs.symm, fun _ => hrank⟩
+    exact replayStep_progress hstep joined hrank targetStep
   | retained _ progress =>
     exact progress targetStep
 

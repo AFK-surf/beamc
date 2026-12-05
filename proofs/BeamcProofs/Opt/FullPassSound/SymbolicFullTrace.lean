@@ -5,6 +5,7 @@ import BeamcProofs.Opt.FullPassSound.TcoStuttering
 import BeamcProofs.Opt.FullPassSound.InlineStuttering
 import BeamcProofs.Opt.FullPassSound.ExtractedStutteringBridge
 import BeamcProofs.Opt.FullPassSound.ExtractedPassFullTrace
+import BeamcProofs.Opt.FullPassSound.ExtractedPassFullTraceComplete
 import BeamcProofs.Opt.FullPassSound.FullTracePipeline
 
 /-! # Pure-Symbolic `FullTraceRefines` Top-Level Aggregator
