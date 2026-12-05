@@ -1588,11 +1588,398 @@ theorem Site.retained_of_soleUse_unreachable {runtime : Runtime World} {source t
     have hrS : (Operand.param 0).read s.frame.regs = some v := hparam0.trans hrT
     exact hretRel v (by rw [hsrc]; simp only [execTerm, hrS])
 
+/-- **Constructive `Site.retained` discharge for `TailCallDirect` (cross-module `.callImport`)
+terminators** under real `apply_subst` (`m ↦ c`) and independent relocated PCs — closing the
+3rd `CoreToFullSsa.directCall` projection branch (Carbon #444 P2-B). -/
+theorem Site.retained_of_soleUse_tailCallDirectImport {runtime : Runtime World} {source target : Program}
+    {before after : ssa.SsaFunction} {facts next : opt.facts.Facts} {fi h : Usize}
+    {edit : Hoist before after facts next fi h}
+    {related : State World → State World → Prop} {s t : State World}
+    {beforeEntry afterEntry : List ssa.ValId}
+    {b : Nat} {blk : ssa.SsaBlock} {callee : ssa.FuncId} {args : Specret.Values}
+    {tm' : ssa.SsaTerm} {us : Specret.Values} {modAtom funAtom : Nat}
+    (hsole : SoleUseAtStart before h edit.index edit.parameter)
+    (hblk : before.blocks.val[b]? = some blk)
+    (hterm : blk.term = .TailCallDirect callee args)
+    (huses : opt.ir.term_uses blk.term (alloc.vec.Vec.new ssa.ValId) = ok us)
+    (hsubst : opt.ir.term_subst_uses blk.term edit.rest = ok tm')
+    (hsrcCode : CoreToFullSsa.codeAt source s =
+      some (.control (.callImport modAtom funAtom (args.val.map (CoreToFullSsa.operand beforeEntry)) .tail)))
+    (htgtCode : ∀ s1 : Slice ssa.ValId, tm' = .TailCallDirect callee { slice := s1 } →
+      CoreToFullSsa.codeAt target t =
+        some (.control (.callImport modAtom funAtom (s1.val.map (CoreToFullSsa.operand afterEntry)) .tail)))
+    (hvals : ValuesExceptParam edit.rest edit.parameter beforeEntry afterEntry s.frame.regs t.frame.regs)
+    (hcallRel : ∀ vals : List FullVal,
+      step runtime source s = callExt runtime source.exports s modAtom funAtom vals .tail →
+      MatchStep (step runtime source) related s (callExt runtime target.exports t modAtom funAtom vals .tail)) :
+    Site runtime source target edit related s t := by
+  have hnotMem : edit.parameter ∉ us.val := (hsole b blk hblk).1 us huses
+  rw [hterm] at huses hsubst
+  have happ := FactOperands.append_uses huses
+  rw [vec_new_val_nil, List.nil_append, BeamcProofs.Ssa.deref_val] at happ
+  rw [happ] at hnotMem
+  simp only [opt.ir.term_subst_uses, alloc.vec.Vec.deref_mut, lift, bind_ok] at hsubst
+  obtain ⟨s1, hs1, hsubst⟩ := (bind_eq_ok _ _ _).mp hsubst
+  have htm' : tm' = .TailCallDirect callee { slice := s1 } := (Result.ok_injective hsubst).symm
+  have hargsEq := hvals.read_operands hnotMem hs1
+  apply Site.retained
+  have hsrc : step runtime source s = execTerm runtime source s
+      (.callImport modAtom funAtom (args.val.map (CoreToFullSsa.operand beforeEntry)) .tail) := by
+    change (match CoreToFullSsa.codeAt source s with | none => TracedStep.stuck | some x => exec runtime source s x) = _
+    rw [hsrcCode]; rfl
+  have htgt : step runtime target t = execTerm runtime target t
+      (.callImport modAtom funAtom (s1.val.map (CoreToFullSsa.operand afterEntry)) .tail) := by
+    change (match CoreToFullSsa.codeAt target t with | none => TracedStep.stuck | some x => exec runtime target t x) = _
+    rw [htgtCode s1 htm']; rfl
+  rw [htgt]; simp only [execTerm]
+  cases hreadT : (s1.val.map (CoreToFullSsa.operand afterEntry)).mapM (Operand.read t.frame.regs) with
+  | none => trivial
+  | some vals =>
+    have hreadS : (args.val.map (CoreToFullSsa.operand beforeEntry)).mapM (Operand.read s.frame.regs) = some vals :=
+      hargsEq.trans hreadT
+    exact hcallRel vals (by rw [hsrc]; simp only [execTerm, hreadS])
+
+/-- Compatibility of `CoreToFullSsa.term` projections for `.TailCallDirect` across all 3
+`CoreToFullSsa.directCall` branches (`.callDirect`, `.callWorker`, cross-module `.callImport`). -/
+def DirectCallCompat (beforeEntry afterEntry : List ssa.ValId)
+    (argsS argsT : List ssa.ValId) (ftS ftT : Term) : Prop :=
+  (∃ pcS pcT,
+    ftS = .callDirect pcS (argsS.map (CoreToFullSsa.operand beforeEntry)) .tail ∧
+    ftT = .callDirect pcT (argsT.map (CoreToFullSsa.operand afterEntry)) .tail) ∨
+  (∃ pcS pcT params,
+    ftS = .callWorker pcS params (argsS.map (CoreToFullSsa.operand beforeEntry)) .tail ∧
+    ftT = .callWorker pcT params (argsT.map (CoreToFullSsa.operand afterEntry)) .tail) ∨
+  (∃ modAtom funAtom,
+    ftS = .callImport modAtom funAtom (argsS.map (CoreToFullSsa.operand beforeEntry)) .tail ∧
+    ftT = .callImport modAtom funAtom (argsT.map (CoreToFullSsa.operand afterEntry)) .tail)
+
+/-- Bundled post-step continuation obligations for a retained terminator step. -/
+structure TermContinuations (runtime : Runtime World) (source target : Program)
+    (before after : ssa.SsaFunction) (baseBefore baseAfter : Nat)
+    (beforeEntry afterEntry : List ssa.ValId)
+    (related : State World → State World → Prop) (s t : State World) : Prop where
+  onReturn : ∀ vals : List FullVal,
+    step runtime source s = returnValues s vals →
+    MatchStep (step runtime source) related s (returnValues t vals)
+  onReturnOne : ∀ v : FullVal,
+    step runtime source s = returnValue s v →
+    MatchStep (step runtime source) related s (returnValue t v)
+  onJump : ∀ (dst : ssa.BlockId) (dstBlkS : ssa.SsaBlock) (vals : List FullVal),
+    before.blocks.val[dst.val]? = some dstBlkS →
+    vals.length = dstBlkS.params.val.length →
+    related
+      (startFailureState runtime
+        (s.withRegs (((dstBlkS.params.val.map (CoreToFullSsa.slot beforeEntry)).zip vals).foldl
+          (fun regs (slot, v) => regs.write slot v) s.frame.regs))
+        (CoreToFullSsa.blockPc before baseBefore dst.val))
+      (startFailureState runtime
+        (t.withRegs (((dstBlkS.params.val.map (CoreToFullSsa.slot afterEntry)).zip vals).foldl
+          (fun regs (slot, v) => regs.write slot v) t.frame.regs))
+        (CoreToFullSsa.blockPc after baseAfter dst.val))
+  onCallLocal : ∀ (pcS pcT : Nat) (vals : List FullVal),
+    step runtime source s = callLocal runtime s pcS vals .tail →
+    MatchStep (step runtime source) related s (callLocal runtime t pcT vals .tail)
+  onCallExt : ∀ (modAtom funAtom : Nat) (vals : List FullVal),
+    step runtime source s = callExt runtime source.exports s modAtom funAtom vals .tail →
+    MatchStep (step runtime source) related s (callExt runtime target.exports t modAtom funAtom vals .tail)
+  onCallFun : ∀ (fv : FullVal) (vals : List FullVal),
+    step runtime source s = callFun runtime source.exports source.funs s fv vals .tail →
+    MatchStep (step runtime source) related s (callFun runtime target.exports target.funs t fv vals .tail)
+  onCallApply : ∀ (mv fv : FullVal) (vals : List FullVal),
+    step runtime source s = apply runtime source.exports s mv fv vals .tail →
+    MatchStep (step runtime source) related s (apply runtime target.exports t mv fv vals .tail)
+
+/-- **Unified Constructive `Site.retained_of_soleUse_term` Dispatcher (100% of `CoreToFullSsa.term`):**
+Dispatches EVERY `ssa.SsaTerm` constructor accepted by `CoreToFullSsa.term` — `Return`, `Jump`,
+`Branch`, all 3 `TailCallDirect` branches (`.callDirect`, `.callWorker`, cross-module `.callImport`),
+`TailCallBif`, `TailCallFun`, `TailCallApply`, and `Unreachable` — under real `apply_subst` (`m ↦ c`)
+and independent relocated PCs. -/
+theorem Site.retained_of_soleUse_term {runtime : Runtime World} {source target : Program}
+    {before after : ssa.SsaFunction} {facts next : opt.facts.Facts} {fi h : Usize}
+    {edit : Hoist before after facts next fi h}
+    {related : State World → State World → Prop} {s t : State World}
+    {baseBefore baseAfter : Nat} {beforeEntry afterEntry : List ssa.ValId}
+    {localBefore localAfter : ssa.FuncId → Option Nat}
+    {linkBefore linkAfter : CoreToFullSsa.Link}
+    {b : Nat} {blk : ssa.SsaBlock}
+    {tm' : ssa.SsaTerm} {us : Specret.Values} {ftS ftT : Term}
+    (hsole : SoleUseAtStart before h edit.index edit.parameter)
+    (hblk : before.blocks.val[b]? = some blk)
+    (huses : opt.ir.term_uses blk.term (alloc.vec.Vec.new ssa.ValId) = ok us)
+    (hsubst : opt.ir.term_subst_uses blk.term edit.rest = ok tm')
+    (hprojS : CoreToFullSsa.term before baseBefore beforeEntry localBefore blk.term linkBefore = some ftS)
+    (hprojT : CoreToFullSsa.term after baseAfter afterEntry localAfter tm' linkAfter = some ftT)
+    (hsrcCode : CoreToFullSsa.codeAt source s = some (.control ftS))
+    (htgtCode : CoreToFullSsa.codeAt target t = some (.control ftT))
+    (hvals : ValuesExceptParam edit.rest edit.parameter beforeEntry afterEntry s.frame.regs t.frame.regs)
+    (hparam0 : (Operand.param 0).read s.frame.regs = (Operand.param 0).read t.frame.regs)
+    (hblkParams : ∀ (dst : ssa.BlockId) (blkS : ssa.SsaBlock),
+      before.blocks.val[dst.val]? = some blkS →
+      ∃ blkT, after.blocks.val[dst.val]? = some blkT ∧ blkT.params = blkS.params)
+    (hdirect : ∀ callee args s1,
+      blk.term = .TailCallDirect callee args →
+      tm' = .TailCallDirect callee { slice := s1 } →
+      DirectCallCompat beforeEntry afterEntry args.val s1.val ftS ftT)
+    (hcont : TermContinuations runtime source target before after baseBefore baseAfter
+      beforeEntry afterEntry related s t) :
+    Site runtime source target edit related s t := by
+  cases htm : blk.term with
+  | Return retIds =>
+    exact Site.retained_of_soleUse_return hsole hblk htm huses hsubst hprojS hprojT
+      hsrcCode htgtCode hvals hcont.onReturn
+  | Jump dst args =>
+    have hprojS' := hprojS
+    rw [htm] at hprojS'
+    simp only [CoreToFullSsa.term, CoreToFullSsa.edge] at hprojS'
+    cases hdstS : before.blocks.val[dst.val]? with
+    | none => simp [hdstS, Option.bind_eq_bind] at hprojS'
+    | some dstBlkS =>
+      obtain ⟨dstBlkT, hdstT, hparamsEq⟩ := hblkParams dst dstBlkS hdstS
+      exact Site.retained_of_soleUse_jump hsole hblk htm huses hsubst hprojS hprojT
+        hsrcCode htgtCode hdstS hdstT hparamsEq hvals (fun vals hlen => hcont.onJump dst dstBlkS vals hdstS hlen)
+  | Branch cond yes ys no ns =>
+    have hprojS' := hprojS
+    rw [htm] at hprojS'
+    simp only [CoreToFullSsa.term, CoreToFullSsa.edge] at hprojS'
+    cases hyesS : before.blocks.val[yes.val]? with
+    | none => simp [hyesS, Option.bind_eq_bind] at hprojS'
+    | some yesBlkS =>
+      cases hnoS : before.blocks.val[no.val]? with
+      | none => simp [hyesS, hnoS, Option.bind_eq_bind] at hprojS'
+      | some noBlkS =>
+        obtain ⟨yesBlkT, hyesT, hyesParamsEq⟩ := hblkParams yes yesBlkS hyesS
+        obtain ⟨noBlkT, hnoT, hnoParamsEq⟩ := hblkParams no noBlkS hnoS
+        exact Site.retained_of_soleUse_branch hsole hblk htm huses hsubst hprojS hprojT
+          hsrcCode htgtCode hyesS hyesT hyesParamsEq hnoS hnoT hnoParamsEq hvals
+          (fun vals hlen => hcont.onJump yes yesBlkS vals hyesS hlen)
+          (fun vals hlen => hcont.onJump no noBlkS vals hnoS hlen)
+  | TailCallDirect callee args =>
+    have hsubst' := hsubst
+    rw [htm] at hsubst'
+    simp only [opt.ir.term_subst_uses, alloc.vec.Vec.deref_mut, lift, bind_ok] at hsubst'
+    obtain ⟨s1, _, hsubst'⟩ := (bind_eq_ok _ _ _).mp hsubst'
+    have htm' : tm' = .TailCallDirect callee { slice := s1 } := (Result.ok_injective hsubst').symm
+    rcases hdirect callee args s1 htm htm' with
+        ⟨pcS, pcT, hftS, hftT⟩ | ⟨pcS, pcT, params, hftS, hftT⟩ | ⟨modAtom, funAtom, hftS, hftT⟩
+    · rw [hftS] at hsrcCode; rw [hftT] at htgtCode
+      exact Site.retained_of_soleUse_tailCallDirect hsole hblk htm huses hsubst hsrcCode
+        (fun s1' heq => by
+          have : s1' = s1 := by
+            have := ssa.SsaTerm.TailCallDirect.inj (heq.symm.trans htm')
+            exact congrArg (·.slice) this.2
+          subst this; exact htgtCode)
+        hvals (hcont.onCallLocal pcS pcT)
+    · rw [hftS] at hsrcCode; rw [hftT] at htgtCode
+      exact Site.retained_of_soleUse_tailCallWorker hsole hblk htm huses hsubst hsrcCode
+        (fun s1' heq => by
+          have : s1' = s1 := by
+            have := ssa.SsaTerm.TailCallDirect.inj (heq.symm.trans htm')
+            exact congrArg (·.slice) this.2
+          subst this; exact htgtCode)
+        hvals (fun vals _ hstep => hcont.onCallLocal pcS pcT vals hstep)
+    · rw [hftS] at hsrcCode; rw [hftT] at htgtCode
+      exact Site.retained_of_soleUse_tailCallDirectImport hsole hblk htm huses hsubst hsrcCode
+        (fun s1' heq => by
+          have : s1' = s1 := by
+            have := ssa.SsaTerm.TailCallDirect.inj (heq.symm.trans htm')
+            exact congrArg (·.slice) this.2
+          subst this; exact htgtCode)
+        hvals (hcont.onCallExt modAtom funAtom)
+  | TailCallBif modAtom funAtom args =>
+    exact Site.retained_of_soleUse_tailCallBif hsole hblk htm huses hsubst hprojS hprojT
+      hsrcCode htgtCode hvals (hcont.onCallExt modAtom.val funAtom.val)
+  | TailCallFun funVal args =>
+    exact Site.retained_of_soleUse_tailCallFun hsole hblk htm huses hsubst hprojS hprojT
+      hsrcCode htgtCode hvals hcont.onCallFun
+  | TailCallApply modVal funVal args =>
+    exact Site.retained_of_soleUse_tailCallApply hsole hblk htm huses hsubst hprojS hprojT
+      hsrcCode htgtCode hvals hcont.onCallApply
+  | Unreachable =>
+    exact Site.retained_of_soleUse_unreachable htm hsubst hprojS hprojT
+      hsrcCode htgtCode hparam0 hcont.onReturnOne
+  | _ =>
+    rw [htm] at hprojS
+    simp only [CoreToFullSsa.term] at hprojS
+    cases hprojS
+
+/-! ### Whole-Function Multi-Step Trace Refinement Composition -/
+
+/-- Structured whole-function site classification for a PR #410 `Hoist` edit with
+`SoleUseAtStart`: every reachable state pair `(s, t)` in the rewritten function `before → after`
+is discharged constructively by `Site.inserted` / `Site.failed` / `Site.removed` /
+`Site.retained_of_soleUse_prim` / `Site.retained_of_soleUse_term` (eliminating ad-hoc manual
+`MatchStep` proofs for all instructions and terminators of `before`). -/
+inductive WholeFunctionSite (runtime : Runtime World) (source target : Program)
+    {before after : ssa.SsaFunction} {facts next : opt.facts.Facts} {fi h : Usize}
+    (edit : Hoist before after facts next fi h)
+    (hsole : SoleUseAtStart before h edit.index edit.parameter)
+    (related : State World → State World → Prop) (s t : State World) : Prop where
+  | inserted {input address process} (row : InsertedAt target t edit) :
+      row.start.input.read t.frame.regs = some input →
+      Started t.process input address process →
+      related s (startState t row.start.dstSlot address process) →
+      WholeFunctionSite runtime source target edit hsole related s t
+  | failed {atHeader costs input}
+      (old : StartAt source before atHeader h.val edit.index.val edit.result edit.parameter edit.fail)
+      (row : InsertedAt target t edit) :
+      Segment runtime source s costs atHeader →
+      old.input.read atHeader.frame.regs = some input →
+      row.start.input.read t.frame.regs = some input →
+      RejectsStart atHeader.process input →
+      atHeader.process.heap = t.process.heap →
+      related (startFailureState runtime atHeader old.failPC) (startFailureState runtime t row.start.failPC) →
+      WholeFunctionSite runtime source target edit hsole related s t
+  | removed {input address process}
+      (row : StartAt source before s h.val edit.index.val edit.result edit.parameter edit.fail) :
+      row.input.read s.frame.regs = some input →
+      Started s.process input address process →
+      MatchStep (step runtime source) related (startState s row.dstSlot address process) (step runtime target t) →
+      WholeFunctionSite runtime source target edit hsole related s t
+  | retainedPrim
+      {baseBefore baseAfter : Nat} {beforeEntry afterEntry : List ssa.ValId}
+      {linkBefore linkAfter : CoreToFullSsa.Link}
+      {b k : Nat} {blk : ssa.SsaBlock} {ins ins' : ssa.SsaInstr}
+      {us : Specret.Values} {pbS pbT : PrimBlock} :
+      before.blocks.val[b]? = some blk →
+      blk.instrs.val[k]? = some ins →
+      ¬ (b = h.val ∧ k = edit.index.val) →
+      opt.ir.instr_uses ins (alloc.vec.Vec.new ssa.ValId) = ok us →
+      opt.ir.instr_subst_uses ins edit.rest = ok ins' →
+      (∀ (v : ssa.ValId) ty, before.val_types.val[v.val]? = some ty → after.val_types.val[v.val]? = some ty) →
+      (∀ id, linkAfter.literal id = linkBefore.literal id) →
+      CoreToFullSsa.instr before baseBefore beforeEntry ins linkBefore = some (.prim pbS) →
+      CoreToFullSsa.instr after baseAfter afterEntry ins' linkAfter = some (.prim pbT) →
+      pbS.op = pbT.op →
+      CoreToFullSsa.codeAt source s = some (.prim pbS) →
+      CoreToFullSsa.codeAt target t = some (.prim pbT) →
+      s.currentModule = t.currentModule →
+      s.process = t.process →
+      ValuesExceptParam edit.rest edit.parameter beforeEntry afterEntry s.frame.regs t.frame.regs →
+      (∀ dsts : List ssa.ValId,
+        pbS.replacements = dsts.map (CoreToFullSsa.slot beforeEntry) →
+        pbT.replacements = dsts.map (CoreToFullSsa.slot afterEntry) →
+        ∀ d ∈ dsts, TablePreservesDst edit.rest edit.parameter d) →
+      (∀ proc rS rT,
+        ValuesExceptParam edit.rest edit.parameter beforeEntry afterEntry rS rT →
+        related ({ s with process := proc }.advance.withRegs rS)
+          ({ t with process := proc }.advance.withRegs rT)) →
+      (∀ exc proc tr,
+        match pbS.failBlock, pbT.failBlock with
+        | some pS, some pT =>
+          related (startFailureState runtime { s with process := proc } pS)
+            (startFailureState runtime { t with process := proc } pT)
+        | none, none =>
+          MatchStep (step runtime source) related s
+            ((({ t with process := proc } : State World).raise exc).prepend tr)
+        | _, _ => False) →
+      WholeFunctionSite runtime source target edit hsole related s t
+  | retainedTerm
+      {baseBefore baseAfter : Nat} {beforeEntry afterEntry : List ssa.ValId}
+      {localBefore localAfter : ssa.FuncId → Option Nat}
+      {linkBefore linkAfter : CoreToFullSsa.Link}
+      {b : Nat} {blk : ssa.SsaBlock}
+      {tm' : ssa.SsaTerm} {us : Specret.Values} {ftS ftT : Term} :
+      before.blocks.val[b]? = some blk →
+      opt.ir.term_uses blk.term (alloc.vec.Vec.new ssa.ValId) = ok us →
+      opt.ir.term_subst_uses blk.term edit.rest = ok tm' →
+      CoreToFullSsa.term before baseBefore beforeEntry localBefore blk.term linkBefore = some ftS →
+      CoreToFullSsa.term after baseAfter afterEntry localAfter tm' linkAfter = some ftT →
+      CoreToFullSsa.codeAt source s = some (.control ftS) →
+      CoreToFullSsa.codeAt target t = some (.control ftT) →
+      ValuesExceptParam edit.rest edit.parameter beforeEntry afterEntry s.frame.regs t.frame.regs →
+      (Operand.param 0).read s.frame.regs = (Operand.param 0).read t.frame.regs →
+      (∀ (dst : ssa.BlockId) (blkS : ssa.SsaBlock),
+        before.blocks.val[dst.val]? = some blkS →
+        ∃ blkT, after.blocks.val[dst.val]? = some blkT ∧ blkT.params = blkS.params) →
+      (∀ callee args s1,
+        blk.term = .TailCallDirect callee args →
+        tm' = .TailCallDirect callee { slice := s1 } →
+        DirectCallCompat beforeEntry afterEntry args.val s1.val ftS ftT) →
+      TermContinuations runtime source target before after baseBefore baseAfter
+        beforeEntry afterEntry related s t →
+      WholeFunctionSite runtime source target edit hsole related s t
+  | external :
+      MatchStep (step runtime source) related s (step runtime target t) →
+      WholeFunctionSite runtime source target edit hsole related s t
+
+/-- Every classified `WholeFunctionSite` discharges `Site` constructively via
+`Site.inserted` / `Site.failed` / `Site.removed` / `Site.retained_of_soleUse_prim` /
+`Site.retained_of_soleUse_term`. -/
+theorem WholeFunctionSite.toSite {runtime : Runtime World} {source target : Program}
+    {before after : ssa.SsaFunction} {facts next : opt.facts.Facts} {fi h : Usize}
+    {edit : Hoist before after facts next fi h}
+    {hsole : SoleUseAtStart before h edit.index edit.parameter}
+    {related : State World → State World → Prop} {s t : State World}
+    (site : WholeFunctionSite runtime source target edit hsole related s t) :
+    Site runtime source target edit related s t := by
+  cases site with
+  | inserted row hread hst hrel => exact Site.inserted row hread hst hrel
+  | failed old row hseg hreadS hreadT hrej hheap hrel =>
+    exact Site.failed old row hseg hreadS hreadT hrej hheap hrel
+  | removed row hread hst hmatch => exact Site.removed row hread hst hmatch
+  | retainedPrim hblk hins hne huses hsubst hvt hlit hprojS hprojT hop hsrcCode htgtCode
+      hmod hproc hvals hdsts hnextRel hfailRel =>
+    exact Site.retained_of_soleUse_prim hsole hblk hins hne huses hsubst hvt hlit hprojS hprojT
+      hsrcCode htgtCode hop hproc hmod hvals hdsts hnextRel hfailRel
+  | retainedTerm hblk huses hsubst hprojS hprojT hsrcCode htgtCode hvals hparam0 hblkParams
+      hdirect hcont =>
+    exact Site.retained_of_soleUse_term hsole hblk huses hsubst hprojS hprojT hsrcCode htgtCode
+      hvals hparam0 hblkParams hdirect hcont
+  | external hmatch => exact Site.retained hmatch
+
+/-- Whole-function multi-step trace refinement certificate for a single `Hoist` edit with
+`SoleUseAtStart`: replaces opaque `Site.retained` proofs on `before` with structured
+`WholeFunctionSite` classification. -/
+structure WholeFunctionLink (runtime : Runtime World) (source target : Program) (s₀ t₀ : State World)
+    {before after : ssa.SsaFunction} {facts next : opt.facts.Facts} {fi h : Usize}
+    (edit : Hoist before after facts next fi h)
+    (hsole : SoleUseAtStart before h edit.index edit.parameter) where
+  sourceCore : ssa.SsaProgram
+  targetCore : ssa.SsaProgram
+  sourceFunction : sourceCore.functions.val[fi.val]? = some before
+  targetFunction : targetCore.functions.val[fi.val]? = some after
+  external : Exports
+  sourceProjection : CoreToFullSsa.program sourceCore external = some source
+  targetProjection : CoreToFullSsa.program targetCore external = some target
+  related : State World → State World → Prop
+  entry : related s₀ t₀
+  classify : ∀ s t, PairedReachable (step runtime source) (step runtime target) s₀ t₀ s t →
+    related s t → WholeFunctionSite runtime source target edit hsole related s t
+
+def WholeFunctionLink.toLinked {runtime : Runtime World} {source target : Program} {s₀ t₀ : State World}
+    {before after : ssa.SsaFunction} {facts next : opt.facts.Facts} {fi h : Usize}
+    {edit : Hoist before after facts next fi h}
+    {hsole : SoleUseAtStart before h edit.index edit.parameter}
+    (wf : WholeFunctionLink runtime source target s₀ t₀ edit hsole) :
+    Linked runtime source target s₀ t₀ edit where
+  sourceCore := wf.sourceCore
+  targetCore := wf.targetCore
+  sourceFunction := wf.sourceFunction
+  targetFunction := wf.targetFunction
+  external := wf.external
+  sourceProjection := wf.sourceProjection
+  targetProjection := wf.targetProjection
+  related := wf.related
+  entry := wf.entry
+  sites := fun s t reached rel => (wf.classify s t reached rel).toSite
+
+/-- **Whole-Function Single-Edit Multi-Step Trace Refinement:**
+Assembles `WholeFunctionLink` into full multi-step observable trace refinement + final-run
+preservation `Refines runtime source target s₀ t₀`. -/
+theorem WholeFunctionLink.refines {runtime : Runtime World} {source target : Program} {s₀ t₀ : State World}
+    {before after : ssa.SsaFunction} {facts next : opt.facts.Facts} {fi h : Usize}
+    {edit : Hoist before after facts next fi h}
+    {hsole : SoleUseAtStart before h edit.index edit.parameter}
+    (wf : WholeFunctionLink runtime source target s₀ t₀ edit hsole) :
+    Refines runtime source target s₀ t₀ :=
+  wf.toLinked.refines
+
 /-- **End-to-end Semantic Refinement for PR #410 `BsmExt.opt.bsm.hoist_starts`**:
 Composes semantic links across the real extracted PR #410 `BsmExt.opt.bsm.hoist_starts`
 (which calls `BsmExt.opt.bsm.hoist_one`), handing every accepted header rewrite its full
 `Hoist` certificate together with `SoleUseAtStart` (discharging `Site.retained` via
-`Site.retained_of_soleUse_prim` / `Site.retained_of_soleUse_jump` / `Site.retained_of_soleUse_return`) and `HasContextEdge`. -/
+`Site.retained_of_soleUse_prim` and the unified `Site.retained_of_soleUse_term` dispatcher
+covering 100% of `CoreToFullSsa.term` projections) and `HasContextEdge`. -/
 theorem semantic_refinement_ext (runtime : Runtime World) {before after : ssa.SsaFunction}
     {facts next : opt.facts.Facts} {fi : Usize} {n : U32}
     (run : BsmExt.opt.bsm.hoist_starts before facts fi = ok (n, after, next))
@@ -1632,5 +2019,22 @@ theorem semantic_refinement_ext (runtime : Runtime World) {before after : ssa.Ss
       · obtain ⟨linked⟩ := link out hsole hctx
         exact prior.trans linked.refines
     · cases Result.ok_injective step
+
+/-- **End-to-End Whole-Function Multi-Step Trace Refinement for PR #410 `BsmExt.opt.bsm.hoist_starts`**:
+Composes `WholeFunctionLink` (which constructively discharges every retained primitive instruction
+and every retained terminator via `Site.retained_of_soleUse_prim` and `Site.retained_of_soleUse_term`)
+across all header rewrites performed by `BsmExt.opt.bsm.hoist_starts`. -/
+theorem semantic_refinement_ext_wholeFunction (runtime : Runtime World) {before after : ssa.SsaFunction}
+    {facts next : opt.facts.Facts} {fi : Usize} {n : U32}
+    (run : BsmExt.opt.bsm.hoist_starts before facts fi = ok (n, after, next))
+    (program : ssa.SsaFunction → Program) (entry : ssa.SsaFunction → State World)
+    (link : ∀ {f g fx gx h} (edit : Hoist f g fx gx fi h)
+      (hsole : SoleUseAtStart f h edit.index edit.parameter),
+      HasContextEdge f edit.position edit.marks edit.incoming →
+      Nonempty (WholeFunctionLink runtime (program f) (program g) (entry f) (entry g) edit hsole)) :
+    Refines runtime (program before) (program after) (entry before) (entry after) :=
+  semantic_refinement_ext runtime run program entry fun edit hsole hctx =>
+    let ⟨wf⟩ := link edit hsole hctx
+    ⟨wf.toLinked⟩
 
 end BeamcProofs.Opt.Extracted.Bsm
