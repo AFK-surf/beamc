@@ -144,6 +144,45 @@ private theorem move_span {ops : Slice mach.MachOp} {start finish : A64Emitter �
   apply movrun_linear (executes 0).1 _ executed
   exact List.getElem_mem (by omega)
 
+private theorem load_pc {s t : A64St} {rt rn : Reg} {off : BitVec 12}
+    (executed : ExecA64 s (.ldStImm true false rt rn off) t) : t.pc = s.pc + 4 := by
+  cases executed
+  simp [A64St.transfer64, A64St.adv, write_zero_pc]
+
+private theorem emit_load {ops : Slice mach.MachOp} {i : Usize}
+    {e out : A64Emitter} {st : OpsState}
+    (row : ops.val[i.val]? = some (.Load 1#u8 31#u8 saveOffset))
+    (emitted : encode.aarch64.A64Emitter.load e 1#u8 31#u8 saveOffset = ok out) :
+    encode.aarch64.emit_op e st ops i 0#u32 = ok (1#usize, out, st) := by
+  simp only [encode.aarch64.emit_op, slice_index_ok' ops i _ row, bind_ok, emitted]
+
+private theorem load_span {ops : Slice mach.MachOp} {start finish : A64Emitter × OpsState}
+    (h : A64History ops.val ops.val.length start finish) (plan : A64Plan h)
+    {code} (patched : A64Patched plan.fixups finish.2.fix_pos.val.length code)
+    {i : Usize} (row : ops.val[i.val]? = some (.Load 1#u8 31#u8 saveOffset))
+    (room : (h.atOp i.val).1.buf.val.length + 4 ≤ U32.max)
+    (run : encode.aarch64.emit_op (h.atOp i.val).1 (h.atOp i.val).2 ops i 0#u32 =
+      ok (1#usize, (h.atOp (i.val + 1)).1, (h.atOp (i.val + 1)).2)) :
+    h.addr i.val < h.addr (i.val + 1) ∧
+      ∀ s t : A64St, s.pc = h.addr i.val → A64Ordinary code s t → t.pc = h.addr (i.val + 1) := by
+  obtain ⟨out, w, step, image, decoded⟩ :=
+    load_scaled_spec (h.atOp i.val).1 1#u8 31#u8 saveOffset (by decide) (by unfold ScaledOff; decide) room
+  have selected := emit_load (ops := ops) (i := i) (e := (h.atOp i.val).1)
+    (out := out) (st := (h.atOp i.val).2) row step
+  have state :
+      (1#usize, (h.atOp (i.val + 1)).1, (h.atOp (i.val + 1)).2) =
+        (1#usize, out, (h.atOp i.val).2) := Result.ok_injective (run.symm.trans selected)
+  have same : (h.atOp (i.val + 1)).1.buf.val = out.buf.val :=
+    congrArg (fun state : Usize × A64Emitter × OpsState => state.2.1.buf.val) state
+  obtain ⟨fetched, next⟩ := A64Recorded.straight_bytes h plan patched (i := i.val)
+    (op := mach.MachOp.Load 1#u8 31#u8 saveOffset) row trivial (ws := [w]) (same.trans image)
+  have width : h.addr (i.val + 1) = h.addr i.val + 4 := next
+  refine ⟨by omega, ?_⟩
+  intro s t pc ordinary
+  have here : fetch32 code s.pc = some w := by rw [pc]; exact codeAt_head fetched
+  exact (load_pc (selected_word ordinary here decoded)).trans
+    ((congrArg (· + 4) pc).trans width.symm)
+
 private theorem jump_pc {ops code address pending i label dest}
     (layout : A64Layout ops code address pending) (row : ops[i]? = some (.Jmp label))
     (target : LabelAt ops label dest) {s t : A64St}
@@ -202,15 +241,45 @@ private def arm (start stop pc : Nat) : Prop :=
 
 private def hotA64 (a : Nat → Nat) (pc : Nat) : Prop :=
   pc = a 0 ∨ pc = a 3 ∨ pc = a 4 ∨ pc = a 5 ∨
-    arm (a 11) (a 12) pc ∨ arm (a 14) (a 15) pc ∨ pc = a 16
+    arm (a 11) (a 12) pc ∨ arm (a 14) (a 15) pc ∨ pc = a 16 ∨ pc = a 8 ∨ pc = a 9
 
 private def rankA64 (a : Nat → Nat) (pc : Nat) : Nat :=
-  if pc ≤ a 3 then 8
+  if pc < a 3 then 10
+  else if pc ≤ a 3 then 8
+  else if pc = a 8 then 10
+  else if pc = a 9 then 9
   else if pc ≤ a 4 then 7
   else if pc ≤ a 5 then 6
   else if a 11 ≤ pc ∧ pc ≤ a 12 then 1 + (a 12 - pc) / 4
   else if a 14 ≤ pc ∧ pc ≤ a 15 then 1 + (a 15 - pc) / 4
   else 0
+
+private theorem rank_facts (a : Nat → Nat) (beforeHot : a 0 < a 3)
+    (order : a 3 < a 4 ∧ a 4 < a 5 ∧ a 5 < a 11 ∧ a 12 < a 14 ∧ a 15 < a 16)
+    (coldOrder : a 5 < a 8 ∧ a 8 < a 9 ∧ a 9 < a 11)
+    (yesOrder : a 11 ≤ a 12) (noOrder : a 14 ≤ a 15) :
+    rankA64 a (a 0) = 10 ∧ rankA64 a (a 3) = 8 ∧ rankA64 a (a 4) = 7 ∧ rankA64 a (a 5) = 6 ∧
+    rankA64 a (a 8) = 10 ∧ rankA64 a (a 9) = 9 ∧
+    (∀ pc, a 11 ≤ pc → pc ≤ a 12 → rankA64 a pc = 1 + (a 12 - pc) / 4) ∧
+    (∀ pc, a 14 ≤ pc → pc ≤ a 15 → rankA64 a pc = 1 + (a 15 - pc) / 4) ∧
+    rankA64 a (a 16) = 0 := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · simp [rankA64, beforeHot]
+  · simp [rankA64]
+  · unfold rankA64; split_ifs <;> omega
+  · unfold rankA64; split_ifs <;> omega
+  · unfold rankA64; split_ifs <;> omega
+  · unfold rankA64; split_ifs <;> omega
+  · intro pc lo hi
+    unfold rankA64; split_ifs <;> omega
+  · intro pc lo hi
+    unfold rankA64; split_ifs <;> omega
+  · unfold rankA64; split_ifs <;> omega
+
+private theorem rank_bounded (a : Nat → Nat) (pc : Nat)
+    (yesWidth : a 12 ≤ a 11 + 16) (noWidth : a 15 ≤ a 14 + 16) : rankA64 a pc < 11 := by
+  unfold rankA64
+  split_ifs <;> omega
 
 private theorem a64_site_quiet (site : Site p runtime entry) {code}
     {start finish : A64Emitter × OpsState}
@@ -221,7 +290,8 @@ private theorem a64_site_quiet (site : Site p runtime entry) {code}
       encode.aarch64.emit_op (h.atOp i.val).1 (h.atOp i.val).2 (site.ops 27#u8) i 0#u32 =
         ok (1#usize, (h.atOp (i.val + 1)).1, (h.atOp (i.val + 1)).2))
     (layout : A64Layout (site.ops 27#u8).val code h.addr h.pending) :
-    Nonempty (QuietLayout (a64RedsBackend code) (site.byteCosts h.addr) (h.addr 0) 9) := by
+    ∃ quiet : QuietLayout (a64RedsBackend code) (site.byteCosts h.addr) (h.addr 0) 11,
+        quiet.inside (h.addr 3) ∧ quiet.inside (h.addr 8) ∧ quiet.inside (h.addr 9) ∧ quiet.rank (h.addr 3) = 8 := by
   let a := h.addr
   have limit (i : Nat) (hi : i ≤ 17) : a i ≤ 340 := by
     have order := h.addr_mono (i := i) (j := 17) hi (by change 17 ≤ 17; omega)
@@ -237,6 +307,10 @@ private theorem a64_site_quiet (site : Site p runtime entry) {code}
     (by change a 11 + 16 ≤ U32.max; have := limit 11 (by omega); omega) (recorded 11#usize (by change 11 < 17; decide))
   obtain ⟨noWords, noBound, noWidth, noStep⟩ := move_span h plan patched (i := 14#usize) rfl
     (by change a 14 + 16 ≤ U32.max; have := limit 14 (by omega); omega) (recorded 14#usize (by change 14 < 17; decide))
+  obtain ⟨loadWidth, loadStep⟩ := load_span h plan patched (i := 8#usize) rfl
+    (by change a 8 + 4 ≤ U32.max; have := limit 8 (by omega); omega)
+    (recorded 8#usize (by change 8 < 17; decide))
+  change a 8 < a 9 at loadWidth
   change a 4 = a 3 + 4 at cmpWidth
   change a 12 = a 11 + 4 * yesWords at yesWidth
   change a 15 = a 14 + 4 * noWords at noWidth
@@ -254,29 +328,28 @@ private theorem a64_site_quiet (site : Site p runtime entry) {code}
     have := after 6 11 (by omega) (by omega)
     have := after 13 14 (by omega) (by omega)
     omega
+  have beforeHot : a 0 < a 3 := by
+    obtain ⟨_, _, _, _, _, _, width, _⟩ := layout.jcc 1 .Le 1#u32 rfl
+    have first := after 0 1 (by decide) (by decide)
+    have label : a 3 = a 2 := (layout.label 2 0#u32 rfl).2.2
+    change a 2 = a 1 + 4 at width
+    omega
+  have coldOrder : a 5 < a 8 ∧ a 8 < a 9 ∧ a 9 < a 11 := by
+    have jump9 := A64Recorded.jump_width h (i := 9) (l := 0#u32) rfl
+    change a 6 = a 5 + 4 at jump5
+    change a 10 = a 9 + 4 at jump9
+    have := after 6 8 (by decide) (by decide)
+    have := after 10 11 (by decide) (by decide)
+    omega
   have yesLabel : a 11 = a 10 := (layout.label 10 2#u32 rfl).2.2
   have noLabel : a 14 = a 13 := (layout.label 13 3#u32 rfl).2.2
-  have rankAt3 : rankA64 a (a 3) = 8 := by simp [rankA64]
-  have rankAt4 : rankA64 a (a 4) = 7 := by simp [rankA64, Nat.not_le.mpr order.1]
-  have rankAt5 : rankA64 a (a 5) = 6 := by
-    have b : ¬ a 5 ≤ a 3 := by omega
-    simp [rankA64, b, Nat.not_le.mpr order.2.1]
-  have rankYes (pc : Nat) (lo : a 11 ≤ pc) (hi : pc ≤ a 12) :
-      rankA64 a pc = 1 + (a 12 - pc) / 4 := by
-    unfold rankA64
-    split_ifs <;> omega
-  have rankNo (pc : Nat) (lo : a 14 ≤ pc) (hi : pc ≤ a 15) :
-      rankA64 a pc = 1 + (a 15 - pc) / 4 := by
-    unfold rankA64
-    split_ifs <;> omega
-  have rankEnd : rankA64 a (a 16) = 0 := by
-    unfold rankA64
-    split_ifs <;> omega
+  obtain ⟨rankAt0, rankAt3, rankAt4, rankAt5, rankAt8, rankAt9, rankYes, rankNo, rankEnd⟩ :=
+    rank_facts a beforeHot order coldOrder (by omega) (by omega)
   have rankYesEntry : rankA64 a (a 11) < 6 := by rw [rankYes _ (by omega) (by omega)]; omega
   have rankNoEntry : rankA64 a (a 14) < 6 := by rw [rankNo _ (by omega) (by omega)]; omega
   have ordinary {s t : A64St} (inside : hotA64 a s.pc) (free : site.byteCosts a s.pc = none)
       (moved : A64Ordinary code s t) : hotA64 a t.pc ∧ rankA64 a t.pc < rankA64 a s.pc := by
-    rcases inside with init | compare | cond | jmpNo | yes | no | done
+    rcases inside with init | compare | cond | jmpNo | yes | no | done | restore | retry
     · simp [Site.byteCosts, init] at free
     · have next : t.pc = a 4 := cmpStep s t compare moved
       simp [hotA64, next, compare, rankAt4, rankAt3]
@@ -321,10 +394,19 @@ private theorem a64_site_quiet (site : Site p runtime entry) {code}
         omega
     · obtain ⟨_, _, fetched, decoded, _, executed⟩ := moved
       exact (no_a64_end_step (done.trans atEnd) (a64_step fetched decoded executed)).elim
-  refine ⟨⟨hotA64 a, Or.inl rfl, rankA64 a, ?_, ?_, ?_⟩⟩
+    · have next : t.pc = a 9 := loadStep s t restore moved
+      simp [hotA64, next, restore, rankAt9, rankAt8]
+    · have dest := jump_pc layout (i := 9) (label := 0#u32) (dest := 2) rfl rfl retry moved
+      change t.pc = a 2 at dest
+      have hotLabel : a 3 = a 2 := (layout.label 2 0#u32 rfl).2.2
+      rw [← hotLabel] at dest
+      simp [hotA64, dest, retry, rankAt3, rankAt9]
+  refine ⟨⟨hotA64 a, Or.inl rfl, rankA64 a, ?_, ?_, ?_⟩,
+    by change hotA64 a (a 3); simp only [hotA64, true_or, or_true],
+    by change hotA64 a (a 8); simp only [hotA64, true_or, or_true],
+    by change hotA64 a (a 9); simp only [hotA64, or_true], rankAt3⟩
   · intro pc
-    unfold rankA64
-    split_ifs <;> omega
+    exact rank_bounded a pc (by omega) (by omega)
   · intro s t inside moved
     generalize eq : (none : Option Mach.Obs) = event at moved
     cases moved with
@@ -340,11 +422,29 @@ private theorem a64_site_quiet (site : Site p runtime entry) {code}
         have arrived := debit_fallthrough site h.firstPending layout entryPC checked
         exact Or.inr (Or.inl arrived)
       · cases eq
-  · intro s t inside moved free
+  · intro s t inside moved
     generalize eq : (none : Option Mach.Obs) = event at moved
     cases moved with
-    | ordinary _ step => exact (ordinary inside free step).2
-    | check someCost _ => rw [free] at someCost; cases someCost
+    | ordinary free step =>
+      have shrinks := (ordinary inside free step).2
+      change site.byteCosts a s.pc = none at free
+      change rankA64 a t.pc + (if (site.byteCosts a s.pc).isSome then 2 else 1) ≤ rankA64 a s.pc
+      rw [free]
+      exact shrinks
+    | @check _ cost taken whereCost checked =>
+      cases taken
+      · have entryPC : s.pc = a 0 := by
+          change site.byteCosts a s.pc = some cost at whereCost
+          unfold Site.byteCosts at whereCost
+          split at whereCost
+          · assumption
+          · cases whereCost
+        have arrived := debit_fallthrough site h.firstPending layout entryPC checked
+        change site.byteCosts a s.pc = some cost at whereCost
+        change rankA64 a t.pc + (if (site.byteCosts a s.pc).isSome then 2 else 1) ≤ rankA64 a s.pc
+        rw [whereCost, arrived, entryPC, rankAt3, rankAt0]
+        rfl
+      · cases eq
 
 private theorem site_unfused (site : Site p runtime entry) (i : Nat) (d s : U8) :
     (site.ops 27#u8).val[i]? ≠ some (mach.MachOp.MovRR d s) := by
@@ -353,14 +453,15 @@ private theorem site_unfused (site : Site p runtime entry) (i : Nat) (d s : U8) 
   interval_cases i <;> change some _ = some (mach.MachOp.MovRR d s) at impossible <;> cases impossible
 
 set_option maxRecDepth 2048 in
-/-- The AArch64 emitter constructs the hot instruction graph, including
+/-- The AArch64 emitter constructs the quiet graph, including cold reload and
 each word of the up-to-four-instruction return value materialization. -/
 theorem Site.a64_quiet_layout (site : Site p runtime entry) :
     ∃ out e address pending,
       encode.aarch64.emit_ops ⟨alloc.vec.Vec.new _⟩ (site.ops 27#u8) 5#u32 0#usize 0#u32 = ok (out, e) ∧
       out.bad = false ∧ address 16 = e.buf.val.length ∧ pending 0 = none ∧
       A64Layout (site.ops 27#u8).val e.buf.val address pending ∧
-      Nonempty (QuietLayout (a64RedsBackend e.buf.val) (site.byteCosts address) (address 0) 9) := by
+      ∃ quiet : QuietLayout (a64RedsBackend e.buf.val) (site.byteCosts address) (address 0) 11,
+        quiet.inside (address 3) ∧ quiet.inside (address 8) ∧ quiet.inside (address 9) ∧ quiet.rank (address 3) = 8 := by
   obtain ⟨out, e, _, _, _, emitted, valid, size, history, plan, patched, layout, recorded⟩ :=
     A64Recorded.a64_emit_ops_recorded ⟨alloc.vec.Vec.new _⟩ (site.ops 27#u8) 5#u32 0#usize 0#u32
       (a64Fragment site) (site_unfused site) (labels site _) (by change 340 < U32.max; scalar_tac)

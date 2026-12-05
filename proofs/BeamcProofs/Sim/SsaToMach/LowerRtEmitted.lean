@@ -1,4 +1,3 @@
-import BeamcProofs.Sim.SsaToMach.LowerRtPreemption
 import BeamcProofs.Sim.SsaToMach.LowerRtPlacement
 import BeamcProofs.Sim.SsaToMach.CheckedX86Quiet
 import BeamcProofs.Sim.SsaToMach.CheckedA64Quiet
@@ -7,9 +6,7 @@ namespace BeamcProofs.Sim.SsaToMach.CheckedBlock
 
 open Aeneas.Std Result BeamcCore.Opt BeamcCore.LowerRt beamc_core
 open BeamcProofs.Spec
-open BeamcProofs.Ssa (ppEdge ppReds)
-open CycleReductions (Collects ReachableBoundedPreemption functionRankBound verify_cycle_x86_preemption verify_cycle_a64_preemption)
-open EndToEnd (PhaseProjection reachableQuietMachine x86Init a64Init)
+open EndToEnd (x86Init a64Init)
 
 theorem Site.byteCosts_positive (site : Site p runtime entry) (address : Nat → Nat) :
     ∀ pc cost, site.byteCosts address pc = some cost → 1 ≤ cost := by
@@ -64,41 +61,31 @@ theorem Site.hoisted_byte_step {World : Type} {runtime : Runtime World}
   exact ⟨head, _, debit, CheckedControl.charge_step site.check,
     .check (atEntry.symm ▸ site.byteCosts_at_entry address) check, quiet⟩
 
-section CheckedFunction
-
-variable {f : ssa.SsaFunction} {collectEdges : ssa.SsaFunction → Aeneas.Std.Result lower_rt.EdgeList}
-  (collects : ∀ edges, collectEdges f = ok edges → ∃ rows, Collects f edges rows)
-  (vertices : f.blocks.val.length ≤ UScalar.max .U32 + 1)
-  (instrs : ∀ block ∈ f.blocks.val, block.instrs.val.length ≤ U32.max)
-  (accepted : lower_rt.verify_cycle_reductions collectEdges f = ok (.Ok ()))
-  {source : Mach.RedsMachine}
-  (projects : ∀ u v, source.edge u v → ppEdge f u v)
-  (charges : ∀ u, ppReds f u → source.isRedsNode u)
-
-include collects vertices instrs accepted projects charges
-
 /-- The emitted x86 block has its source trace and cold-return semantics,
-and a quiet-run bound on the same bytes and check address. Its decoded hot
-paths determine the phase projection. -/
+and tight instruction bounds on the emitted bytes. The quiet region covers
+the comparison, both branch arms and the restored cold path. -/
 theorem Site.x86_with_preemption (site : Site p runtime entry) (placement : FullTrace.Placement)
     (m : MState) (value : Bool) (clobber : Nat → BitVec 64) (coldFlags : X86Flags) (stack : StackWindow)
     (initial : m.pc = 0) (flags : m.mulOverflow = none)
     (counter : (m.regs 14).toInt = entry.process.reds)
     (tested : site.condition.read entry.frame.regs = some (.bool value)) (encoded : m.regs 1 = boolWord value) :
-    ∃ out e address, ∃ hot : QuietLayout (x86RedsBackend e.buf.val) (site.byteCosts address) (address 0) 6,
+    ∃ out e address, ∃ hot : QuietLayout (x86RedsBackend e.buf.val) (site.byteCosts address) (address 0) 8,
       encode.x86_64.emit_ops ⟨alloc.vec.Vec.new _⟩ (site.ops 14#u8) 5#u32 0#usize 0#u32 = ok (out, e) ∧
       out.bad = false ∧ address 16 = e.buf.val.length ∧
       site.Refines placement value (x86LTS e.buf.val) (x86RedsBackend e.buf.val)
         (x86Reload clobber coldFlags stack) (fun cpu => cpu.r 0) address (x86Init address m) ∧
-      ReachableBoundedPreemption (x86LTS e.buf.val) (x86RedsBackend e.buf.val) (site.byteCosts address) hot.inside
-        (6 * functionRankBound f + 5) := by
-  obtain ⟨out, e, address, emitted, valid, stop, layout, ⟨hot⟩⟩ :=
+      hot.inside (address 3) ∧ hot.inside (address 8) ∧ hot.inside (address 9) ∧
+      SiteQuietBounds (x86LTS e.buf.val) (x86RedsBackend e.buf.val) (site.byteCosts address) hot.inside
+        (address 3) 5 7 := by
+  obtain ⟨out, e, address, emitted, valid, stop, layout, hot, atCompare, atLoad, atRetry, rank⟩ :=
     site.x86_quiet_layout
   have execution := site.x86_refines_layout placement m value clobber coldFlags stack
     initial flags counter tested encoded layout
-  refine ⟨out, e, address, hot, emitted, valid, stop, execution, ?_⟩
-  exact verify_cycle_x86_preemption collects vertices instrs accepted projects charges
-    (fun inside move => hot.closed inside move) (hot.project source) (site.byteCosts_positive address)
+  refine ⟨out, e, address, hot, emitted, valid, stop, execution, atCompare, atLoad, atRetry, ?_⟩
+  refine hot.site_bounds (L := x86LTS e.buf.val) rank ?_ (fun check => x86_reduction_steps check)
+  intro s t ordinary
+  obtain ⟨_, _, fetch, decode, _, executed⟩ := ordinary
+  exact x86_step fetch decode executed
 
 /-- The AArch64 emitter gives the corresponding cold-return refinement
 and quiet-run bound for the same emitted prefix. -/
@@ -107,22 +94,23 @@ theorem Site.a64_with_preemption (site : Site p runtime entry) (placement : Full
     (initial : m.pc = 0) (flags : m.mulOverflow = none)
     (counter : (m.regs 27).toInt = entry.process.reds)
     (tested : site.condition.read entry.frame.regs = some (.bool value)) (encoded : m.regs 1 = boolWord value) :
-    ∃ out e address, ∃ hot : QuietLayout (a64RedsBackend e.buf.val) (site.byteCosts address) (address 0) 9,
+    ∃ out e address, ∃ hot : QuietLayout (a64RedsBackend e.buf.val) (site.byteCosts address) (address 0) 11,
       encode.aarch64.emit_ops ⟨alloc.vec.Vec.new _⟩ (site.ops 27#u8) 5#u32 0#usize 0#u32 = ok (out, e) ∧
       out.bad = false ∧ address 16 = e.buf.val.length ∧
       site.Refines placement value (a64LTS e.buf.val) (a64RedsBackend e.buf.val)
         (a64Reload clobber coldFlags stack) (fun cpu => cpu.x 0) address (a64Init address m) ∧
-      ReachableBoundedPreemption (a64LTS e.buf.val) (a64RedsBackend e.buf.val) (site.byteCosts address) hot.inside
-        (9 * functionRankBound f + 8) := by
-  obtain ⟨out, e, address, _, emitted, valid, stop, first, layout, ⟨hot⟩⟩ :=
+      hot.inside (address 3) ∧ hot.inside (address 8) ∧ hot.inside (address 9) ∧
+      SiteQuietBounds (a64LTS e.buf.val) (a64RedsBackend e.buf.val) (site.byteCosts address) hot.inside
+        (address 3) 8 10 := by
+  obtain ⟨out, e, address, _, emitted, valid, stop, first, layout, hot, atCompare, atLoad, atRetry, rank⟩ :=
     site.a64_quiet_layout
   have execution := site.a64_refines_layout placement m value clobber coldFlags stack
     initial flags counter tested encoded first layout
-  refine ⟨out, e, address, hot, emitted, valid, stop, execution, ?_⟩
-  exact verify_cycle_a64_preemption collects vertices instrs accepted projects charges
-    (fun inside move => hot.closed inside move) (hot.project source) (site.byteCosts_positive address)
-
-end CheckedFunction
+  refine ⟨out, e, address, hot, emitted, valid, stop, execution, atCompare, atLoad, atRetry, ?_⟩
+  refine hot.site_bounds (L := a64LTS e.buf.val) rank ?_ (fun check => a64_reduction_steps check)
+  intro s t ordinary
+  obtain ⟨_, _, fetch, decode, _, executed⟩ := ordinary
+  exact a64_step fetch decode executed
 
 end BeamcProofs.Sim.SsaToMach.CheckedBlock
 

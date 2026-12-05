@@ -1,4 +1,5 @@
 import BeamcProofs.Sim.SsaToMach.CycleReductionsEdges
+import BeamcProofs.Sim.SsaToMach.CycleReductionsCollector
 
 namespace BeamcProofs.Sim.SsaToMach.CycleReductions
 
@@ -6,20 +7,6 @@ open Aeneas Aeneas.Std Result BeamcCore.Opt BeamcCore.LowerRt
 open BeamcProofs.Ssa (bind_eq_ok edgeOf termTargets add1_ok cast_usize)
 
 private abbrev Counts := alloc.vec.Vec U32
-
-/-- CFG edges carry an exit position. For a terminator it is the length of
-the instruction row. For an instruction it is the position of its side exit. -/
-def SourceExit (block : ssa.SsaBlock) (exit target : Nat) : Prop :=
-  (∃ row, block.instrs.val[exit]? = some row ∧ ∃ id, edgeOf row = some id ∧ id.val = target) ∨
-  (exit = block.instrs.val.length ∧ ∃ id ∈ termTargets block.term, id.val = target)
-
-/-- This contract is the production edge-collector boundary. In particular,
-it requires that every real exit be represented in the extracted verifier input. -/
-structure Collects (f : ssa.SsaFunction) (edges : lower_rt.EdgeList) (rows : List EdgeRow) : Prop where
-  columns : EdgeRows edges rows
-  endpoints : ∀ row ∈ rows, row.source.val < f.blocks.val.length
-  contains : ∀ {src exit target block}, f.blocks.val[src]? = some block → SourceExit block exit target →
-    ∃ row ∈ rows, row.source.val = src ∧ row.exit.val = exit ∧ row.target.val = target
 
 def UnchargedExit (f : ssa.SsaFunction) (src target : Nat) : Prop :=
   ∃ block exit, f.blocks.val[src]? = some block ∧ SourceExit block exit target ∧
@@ -111,19 +98,17 @@ private theorem graph_of_adjacency {size : Nat} {starts adj : Counts} {kept : Li
   · rw [ite_eq_right inRow, List.getElem?_eq_none (by omega)]
 
 /-- Every successful run of the generated cycle verifier yields a strict
-rank on the uncharged CoreSSA graph. The edge collector is supplied through
-its coverage contract, and indices must fit the production u32 representation. -/
+rank on the uncharged CoreSSA graph. Indices must fit the production u32
+edge columns. -/
 theorem verify_cycle_reductions_bounded_rank {f : ssa.SsaFunction}
-    {collectEdges : ssa.SsaFunction → Result lower_rt.EdgeList}
-    (collects : ∀ edges, collectEdges f = ok edges → ∃ rows, Collects f edges rows)
     (vertices : f.blocks.val.length ≤ UScalar.max .U32 + 1)
     (instrs : ∀ block ∈ f.blocks.val, block.instrs.val.length ≤ U32.max)
-    (accepted : lower_rt.verify_cycle_reductions collectEdges f = ok (.Ok ())) :
+    (accepted : lower_rt.verify_cycle_reductions f = ok (.Ok ())) :
     ∃ rank : Nat → Nat, (∀ b, rank b ≤ f.blocks.val.length) ∧
       (∀ {src target}, UnchargedExit f src target → rank src < rank target) := by
   unfold lower_rt.verify_cycle_reductions at accepted
   obtain ⟨edges, collected, rest⟩ := (bind_eq_ok _ _ _).mp accepted
-  obtain ⟨rows, realEdges⟩ := collects edges collected
+  obtain ⟨rows, realEdges⟩ := collect_edges_collects vertices instrs collected
   obtain ⟨first, firstRun, rest⟩ := (bind_eq_ok _ _ _).mp rest
   obtain ⟨initialIn, zeroIn, rest⟩ := (bind_eq_ok _ _ _).mp rest
   obtain ⟨widthSize, widthSizeRun, rest⟩ := (bind_eq_ok _ _ _).mp rest
@@ -187,23 +172,19 @@ theorem verify_cycle_reductions_bounded_rank {f : ssa.SsaFunction}
   exact List.mem_map.mpr ⟨row, List.mem_filter.mpr ⟨present, by simp [fromRow]⟩, rfl⟩
 
 theorem verify_cycle_reductions_rank {f : ssa.SsaFunction}
-    {collectEdges : ssa.SsaFunction → Result lower_rt.EdgeList}
-    (collects : ∀ edges, collectEdges f = ok edges → ∃ rows, Collects f edges rows)
     (vertices : f.blocks.val.length ≤ UScalar.max .U32 + 1)
     (instrs : ∀ block ∈ f.blocks.val, block.instrs.val.length ≤ U32.max)
-    (accepted : lower_rt.verify_cycle_reductions collectEdges f = ok (.Ok ())) :
+    (accepted : lower_rt.verify_cycle_reductions f = ok (.Ok ())) :
     ∃ rank : Nat → Nat, ∀ {src target}, UnchargedExit f src target → rank src < rank target := by
-  obtain ⟨rank, _, order⟩ := verify_cycle_reductions_bounded_rank collects vertices instrs accepted
+  obtain ⟨rank, _, order⟩ := verify_cycle_reductions_bounded_rank vertices instrs accepted
   exact ⟨rank, order⟩
 
 theorem verify_cycle_reductions_noCycle {f : ssa.SsaFunction}
-    {collectEdges : ssa.SsaFunction → Result lower_rt.EdgeList}
-    (collects : ∀ edges, collectEdges f = ok edges → ∃ rows, Collects f edges rows)
     (vertices : f.blocks.val.length ≤ UScalar.max .U32 + 1)
     (instrs : ∀ block ∈ f.blocks.val, block.instrs.val.length ≤ U32.max)
-    (accepted : lower_rt.verify_cycle_reductions collectEdges f = ok (.Ok ()))
+    (accepted : lower_rt.verify_cycle_reductions f = ok (.Ok ()))
     {root : Nat} (cycle : Relation.TransGen (UnchargedExit f) root root) : False := by
-  obtain ⟨rank, _, order⟩ := verify_cycle_reductions_bounded_rank collects vertices instrs accepted
+  obtain ⟨rank, _, order⟩ := verify_cycle_reductions_bounded_rank vertices instrs accepted
   exact ReductionPlacement.noCycle_of_rank rank order cycle
 
 end BeamcProofs.Sim.SsaToMach.CycleReductions

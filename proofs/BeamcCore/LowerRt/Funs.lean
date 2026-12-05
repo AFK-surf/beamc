@@ -36,8 +36,138 @@ def lower_rt.err (msg : Str) : Result CompileError := do
   let s ← alloc.string.String.Insts.CoreConvertFromShared0Str.from msg
   CompileError.new (toStr "lower_rt") s
 
+/-- [beamc_core::lower_rt::collect_block_edges]: loop body 0:
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2160:4-2167:5 -/
+@[rust_loop_body]
+def lower_rt.collect_block_edges_loop0.body
+  (blk : ssa.SsaBlock) (b : Std.Usize) (e : lower_rt.EdgeList) (k : Std.Usize)
+  :
+  Result (ControlFlow (lower_rt.EdgeList × Std.Usize) ((alloc.vec.Vec
+    ssa.SsaInstr) × ssa.SsaTerm × lower_rt.EdgeList))
+  := do
+  let i := alloc.vec.Vec.len blk.instrs
+  if k < i
+  then
+    let si ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaInstr)
+        blk.instrs k
+    let o ← lower_rt.instr_side_exit si
+    let e1 ←
+      match o with
+      | none => ok e
+      | some t =>
+        do
+        let i1 ← lift (UScalar.cast .U32 b)
+        let v ← alloc.vec.Vec.push e.from i1
+        let v1 ← alloc.vec.Vec.push e.to t
+        let i2 ← lift (UScalar.cast .U32 k)
+        let v2 ← alloc.vec.Vec.push e.exit i2
+        ok ({ «from» := v, «to» := v1, exit := v2 } : lower_rt.EdgeList)
+    let k1 ← k + 1#usize
+    ok (cont (e1, k1))
+  else ok (done (blk.instrs, blk.term, e))
+
+/-- [beamc_core::lower_rt::collect_block_edges]: loop 0:
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2160:4-2167:5 -/
+@[rust_loop]
+def lower_rt.collect_block_edges_loop0
+  (blk : ssa.SsaBlock) (b : Std.Usize) (e : lower_rt.EdgeList) (k : Std.Usize)
+  :
+  Result ((alloc.vec.Vec ssa.SsaInstr) × ssa.SsaTerm × lower_rt.EdgeList)
+  := do
+  loop
+    (fun (e1, k1) => lower_rt.collect_block_edges_loop0.body blk b e1 k1)
+    (e, k)
+
+/-- [beamc_core::lower_rt::collect_block_edges]: loop body 1:
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2171:4-2176:5 -/
+@[rust_loop_body]
+def lower_rt.collect_block_edges_loop1.body
+  (v : alloc.vec.Vec ssa.SsaInstr) (b : Std.Usize)
+  (succs : alloc.vec.Vec ssa.BlockId) (e : lower_rt.EdgeList) (s : Std.Usize) :
+  Result (ControlFlow (lower_rt.EdgeList × Std.Usize) lower_rt.EdgeList)
+  := do
+  let i := alloc.vec.Vec.len succs
+  if s < i
+  then
+    let i1 ← lift (UScalar.cast .U32 b)
+    let v1 ← alloc.vec.Vec.push e.from i1
+    let bi ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.BlockId)
+        succs s
+    let v2 ← alloc.vec.Vec.push e.to bi
+    let i2 := alloc.vec.Vec.len v
+    let i3 ← lift (UScalar.cast .U32 i2)
+    let v3 ← alloc.vec.Vec.push e.exit i3
+    let s1 ← s + 1#usize
+    ok (cont ({ «from» := v1, «to» := v2, exit := v3 }, s1))
+  else ok (done e)
+
+/-- [beamc_core::lower_rt::collect_block_edges]: loop 1:
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2171:4-2176:5 -/
+@[rust_loop]
+def lower_rt.collect_block_edges_loop1
+  (v : alloc.vec.Vec ssa.SsaInstr) (b : Std.Usize) (e : lower_rt.EdgeList)
+  (succs : alloc.vec.Vec ssa.BlockId) (s : Std.Usize) :
+  Result lower_rt.EdgeList
+  := do
+  loop
+    (fun (e1, s1) => lower_rt.collect_block_edges_loop1.body v b succs e1 s1)
+    (e, s)
+
+/-- [beamc_core::lower_rt::collect_block_edges]:
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2158:0-2177:1 -/
+def lower_rt.collect_block_edges
+  (blk : ssa.SsaBlock) (b : Std.Usize) (e : lower_rt.EdgeList) :
+  Result lower_rt.EdgeList
+  := do
+  let (v, st, e1) ← lower_rt.collect_block_edges_loop0 blk b e 0#usize
+  let succs ← lower_rt.term_succs st (alloc.vec.Vec.new ssa.BlockId)
+  lower_rt.collect_block_edges_loop1 v b e1 succs 0#usize
+
+/-- [beamc_core::lower_rt::collect_edges]: loop body 0:
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2186:4-2189:5 -/
+@[rust_loop_body]
+def lower_rt.collect_edges_loop.body
+  (f : ssa.SsaFunction) (e : lower_rt.EdgeList) (b : Std.Usize) :
+  Result (ControlFlow (lower_rt.EdgeList × Std.Usize) lower_rt.EdgeList)
+  := do
+  let i := alloc.vec.Vec.len f.blocks
+  if b < i
+  then
+    let sb ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
+        f.blocks b
+    let e1 ← lower_rt.collect_block_edges sb b e
+    let b1 ← b + 1#usize
+    ok (cont (e1, b1))
+  else ok (done e)
+
+/-- [beamc_core::lower_rt::collect_edges]: loop 0:
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2186:4-2189:5 -/
+@[rust_loop]
+def lower_rt.collect_edges_loop
+  (f : ssa.SsaFunction) (e : lower_rt.EdgeList) (b : Std.Usize) :
+  Result lower_rt.EdgeList
+  := do
+  loop
+    (fun (e1, b1) => lower_rt.collect_edges_loop.body f e1 b1)
+    (e, b)
+
+/-- [beamc_core::lower_rt::collect_edges]:
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2179:0-2191:1 -/
+@[reducible]
+def lower_rt.collect_edges
+  (f : ssa.SsaFunction) : Result lower_rt.EdgeList := do
+  lower_rt.collect_edges_loop f
+    {
+      «from» := (alloc.vec.Vec.new Std.U32),
+      «to» := (alloc.vec.Vec.new Std.U32),
+      exit := (alloc.vec.Vec.new Std.U32)
+    } 0#usize
+
 /-- [beamc_core::lower_rt::first_reds_check]: loop body 0:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2194:4-2203:5 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2197:4-2206:5 -/
 @[rust_loop_body]
 def lower_rt.first_reds_check_loop.body
   (blk : ssa.SsaBlock) (k : Std.Usize) (found : Std.U32) :
@@ -95,7 +225,7 @@ def lower_rt.first_reds_check_loop.body
   else ok (done found)
 
 /-- [beamc_core::lower_rt::first_reds_check]: loop 0:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2194:4-2203:5 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2197:4-2206:5 -/
 @[rust_loop]
 def lower_rt.first_reds_check_loop
   (blk : ssa.SsaBlock) (k : Std.Usize) (found : Std.U32) : Result Std.U32 := do
@@ -104,13 +234,13 @@ def lower_rt.first_reds_check_loop
     (k, found)
 
 /-- [beamc_core::lower_rt::first_reds_check]:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2191:0-2205:1 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2194:0-2208:1 -/
 @[reducible]
 def lower_rt.first_reds_check (blk : ssa.SsaBlock) : Result Std.U32 := do
   lower_rt.first_reds_check_loop blk 0#usize core.num.U32.MAX
 
 /-- [beamc_core::lower_rt::verify_cycle_reductions]: loop body 0:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2216:4-2219:5
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2219:4-2222:5
     Visibility: public -/
 @[rust_loop_body]
 def lower_rt.verify_cycle_reductions_loop0.body
@@ -131,7 +261,7 @@ def lower_rt.verify_cycle_reductions_loop0.body
   else ok (done first)
 
 /-- [beamc_core::lower_rt::verify_cycle_reductions]: loop 0:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2216:4-2219:5
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2219:4-2222:5
     Visibility: public -/
 @[rust_loop]
 def lower_rt.verify_cycle_reductions_loop0
@@ -145,7 +275,7 @@ def lower_rt.verify_cycle_reductions_loop0
     (first, b)
 
 /-- [beamc_core::lower_rt::verify_cycle_reductions]: loop body 1:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2227:4-2235:5
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2230:4-2238:5
     Visibility: public -/
 @[rust_loop_body]
 def lower_rt.verify_cycle_reductions_loop1.body
@@ -198,7 +328,7 @@ def lower_rt.verify_cycle_reductions_loop1.body
   else ok (done (e.from, e.to, indeg, out_start, keep))
 
 /-- [beamc_core::lower_rt::verify_cycle_reductions]: loop 1:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2227:4-2235:5
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2230:4-2238:5
     Visibility: public -/
 @[rust_loop]
 def lower_rt.verify_cycle_reductions_loop1
@@ -215,7 +345,7 @@ def lower_rt.verify_cycle_reductions_loop1
     (indeg, out_start, keep, i)
 
 /-- [beamc_core::lower_rt::verify_cycle_reductions]: loop body 2:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2237:4-2240:5
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2240:4-2243:5
     Visibility: public -/
 @[rust_loop_body]
 def lower_rt.verify_cycle_reductions_loop2.body
@@ -238,7 +368,7 @@ def lower_rt.verify_cycle_reductions_loop2.body
   else ok (done out_start)
 
 /-- [beamc_core::lower_rt::verify_cycle_reductions]: loop 2:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2237:4-2240:5
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2240:4-2243:5
     Visibility: public -/
 @[rust_loop]
 def lower_rt.verify_cycle_reductions_loop2
@@ -251,7 +381,7 @@ def lower_rt.verify_cycle_reductions_loop2
     (out_start, c)
 
 /-- [beamc_core::lower_rt::verify_cycle_reductions]: loop body 3:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2246:4-2253:5
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2249:4-2256:5
     Visibility: public -/
 @[rust_loop_body]
 def lower_rt.verify_cycle_reductions_loop3.body
@@ -302,7 +432,7 @@ def lower_rt.verify_cycle_reductions_loop3.body
   else ok (done adj)
 
 /-- [beamc_core::lower_rt::verify_cycle_reductions]: loop 3:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2246:4-2253:5
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2249:4-2256:5
     Visibility: public -/
 @[rust_loop]
 def lower_rt.verify_cycle_reductions_loop3
@@ -318,7 +448,7 @@ def lower_rt.verify_cycle_reductions_loop3
     (i, fill, adj)
 
 /-- [beamc_core::lower_rt::verify_cycle_reductions]: loop body 4:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2256:4-2261:5
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2259:4-2264:5
     Visibility: public -/
 @[rust_loop_body]
 def lower_rt.verify_cycle_reductions_loop4.body
@@ -343,7 +473,7 @@ def lower_rt.verify_cycle_reductions_loop4.body
   else ok (done queue)
 
 /-- [beamc_core::lower_rt::verify_cycle_reductions]: loop 4:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2256:4-2261:5
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2259:4-2264:5
     Visibility: public -/
 @[rust_loop]
 def lower_rt.verify_cycle_reductions_loop4
@@ -357,7 +487,7 @@ def lower_rt.verify_cycle_reductions_loop4
     (b, queue)
 
 /-- [beamc_core::lower_rt::verify_cycle_reductions]: loop body 6:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2267:8-2274:9
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2270:8-2277:9
     Visibility: public -/
 @[rust_loop_body]
 def lower_rt.verify_cycle_reductions_loop5_loop0.body
@@ -396,7 +526,7 @@ def lower_rt.verify_cycle_reductions_loop5_loop0.body
   else ok (done (indeg, queue))
 
 /-- [beamc_core::lower_rt::verify_cycle_reductions]: loop 6:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2267:8-2274:9
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2270:8-2277:9
     Visibility: public -/
 @[rust_loop]
 def lower_rt.verify_cycle_reductions_loop5_loop0
@@ -412,7 +542,7 @@ def lower_rt.verify_cycle_reductions_loop5_loop0
     (indeg, queue, j)
 
 /-- [beamc_core::lower_rt::verify_cycle_reductions]: loop body 5:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2263:4-2275:5
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2266:4-2278:5
     Visibility: public -/
 @[rust_loop_body]
 def lower_rt.verify_cycle_reductions_loop5.body
@@ -441,7 +571,7 @@ def lower_rt.verify_cycle_reductions_loop5.body
   else ok (done queue)
 
 /-- [beamc_core::lower_rt::verify_cycle_reductions]: loop 5:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2263:4-2275:5
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2266:4-2278:5
     Visibility: public -/
 @[rust_loop]
 def lower_rt.verify_cycle_reductions_loop5
@@ -456,13 +586,12 @@ def lower_rt.verify_cycle_reductions_loop5
     (indeg, queue, head)
 
 /-- [beamc_core::lower_rt::verify_cycle_reductions]:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2211:0-2282:1
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2214:0-2285:1
     Visibility: public -/
 def lower_rt.verify_cycle_reductions
-  (collectEdges : ssa.SsaFunction → Result lower_rt.EdgeList)
   (f : ssa.SsaFunction) : Result (core.result.Result Unit CompileError) := do
   let nb := alloc.vec.Vec.len f.blocks
-  let e ← collectEdges f
+  let e ← lower_rt.collect_edges f
   let first ←
     lower_rt.verify_cycle_reductions_loop0 f.blocks nb (alloc.vec.Vec.new
       Std.U32) 0#usize
@@ -506,7 +635,7 @@ def lower_rt.verify_cycle_reductions
   else ok (core.result.Result.Ok ())
 
 /-- [beamc_core::lower_rt::block_reds_cost]: loop body 0:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2288:4-2293:5 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2291:4-2296:5 -/
 @[rust_loop_body]
 def lower_rt.block_reds_cost_loop.body
   (blk : ssa.SsaBlock) (total : Std.U32) (k : Std.Usize) :
@@ -558,7 +687,7 @@ def lower_rt.block_reds_cost_loop.body
   else ok (done total)
 
 /-- [beamc_core::lower_rt::block_reds_cost]: loop 0:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2288:4-2293:5 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2291:4-2296:5 -/
 @[rust_loop]
 def lower_rt.block_reds_cost_loop
   (blk : ssa.SsaBlock) (total : Std.U32) (k : Std.Usize) : Result Std.U32 := do
@@ -567,13 +696,13 @@ def lower_rt.block_reds_cost_loop
     (total, k)
 
 /-- [beamc_core::lower_rt::block_reds_cost]:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2285:0-2295:1 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2288:0-2298:1 -/
 @[reducible]
 def lower_rt.block_reds_cost (blk : ssa.SsaBlock) : Result Std.U32 := do
   lower_rt.block_reds_cost_loop blk 0#u32 0#usize
 
 /-- [beamc_core::lower_rt::hoist_reds]: loop body 0:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2306:4-2315:5 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2309:4-2318:5 -/
 @[rust_loop_body]
 def lower_rt.hoist_reds_loop.body
   (old : alloc.vec.Vec ssa.SsaInstr) (ni : alloc.vec.Vec ssa.SsaInstr)
@@ -633,7 +762,7 @@ def lower_rt.hoist_reds_loop.body
   else ok (done ni)
 
 /-- [beamc_core::lower_rt::hoist_reds]: loop 0:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2306:4-2315:5 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2309:4-2318:5 -/
 @[rust_loop]
 def lower_rt.hoist_reds_loop
   (old : alloc.vec.Vec ssa.SsaInstr) (ni : alloc.vec.Vec ssa.SsaInstr)
@@ -645,7 +774,7 @@ def lower_rt.hoist_reds_loop
     (ni, k)
 
 /-- [beamc_core::lower_rt::hoist_reds]:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2299:0-2317:1 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2302:0-2320:1 -/
 def lower_rt.hoist_reds
   (blk : ssa.SsaBlock) (cost : Std.U32) :
   Result (alloc.vec.Vec ssa.SsaInstr)

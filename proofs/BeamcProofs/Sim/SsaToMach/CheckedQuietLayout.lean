@@ -7,7 +7,6 @@ namespace BeamcProofs.Sim.SsaToMach.CheckedBlock
 
 open Aeneas.Std
 open BeamcProofs.Spec
-open EndToEnd (PhaseProjection reachableQuietMachine)
 
 def Site.byteCosts (site : Site p runtime entry) (address : Nat → Nat) (pc : Nat) : Option Nat :=
   if pc = address 0 then some site.nativeCost else none
@@ -20,24 +19,57 @@ structure QuietLayout {S : Type} (native : RedsBackend S) (costs : Nat → Optio
   bounded : ∀ pc, rank pc < width
   closed : ∀ {s t}, inside (native.pc s) → RedsStep native costs s none t → inside (native.pc t)
   decreases : ∀ {s t}, inside (native.pc s) → RedsStep native costs s none t →
-    costs (native.pc s) = none → rank (native.pc t) < rank (native.pc s)
+    rank (native.pc t) + (if (costs (native.pc s)).isSome then 2 else 1) ≤ rank (native.pc s)
 
-def QuietLayout.project {S : Type} {native : RedsBackend S} {costs origin width}
-    (layout : QuietLayout native costs origin width) (source : Mach.RedsMachine) :
-    PhaseProjection source (reachableQuietMachine (native.machine costs) layout.inside) where
-  width := width
-  positive := (Nat.zero_le _).trans_lt (layout.bounded origin)
-  point _ := 0
-  phase := layout.rank
-  bounded := layout.bounded
-  edges := by
-    rintro _ _ ⟨s, t, rfl, rfl, within, stepped⟩ uncharged
-    have free : costs (native.pc s) = none := by
-      change ¬ (costs (native.pc s)).isSome = true at uncharged
-      cases given : costs (native.pc s) with
-      | none => rfl
-      | some _ => simp [given] at uncharged
-    exact Or.inl ⟨rfl, layout.decreases within stepped free⟩
+/-- The rank counts ISA instructions. An ordinary step costs one and a grouped
+debit costs two. The remaining rank can also bound a suffix from any boundary. -/
+theorem QuietLayout.instruction_bound {L : Mach.LTS} {native : RedsBackend L.St} {costs origin width}
+    (layout : QuietLayout native costs origin width)
+    (ordinary : ∀ {s t}, native.ordinary s t → L.step s none t)
+    (debit : ∀ {s t cost}, native.check s cost false t →
+      ∃ mid, L.step s none mid ∧ L.step mid none t)
+    {n s t} (run : Mach.QuietRun (native.machine costs) n s t)
+    (inside : layout.inside (native.pc s)) :
+    ∃ insns, n ≤ insns ∧ insns + layout.rank (native.pc t) ≤ layout.rank (native.pc s) ∧
+      InstructionRun L insns s t := by
+  induction run with
+  | zero s => exact ⟨0, Nat.le_refl _, by simp, .zero s⟩
+  | @succ n s mid t step _ ih =>
+    have decrease := layout.decreases inside step
+    obtain ⟨count, lower, upper, tail⟩ := ih (layout.closed inside step)
+    change RedsStep native costs s none mid at step
+    generalize eq : (none : Option Mach.Obs) = event at step
+    cases step with
+    | ordinary free moved =>
+      simp only [free, Option.isSome_none, Bool.false_eq_true, ite_false] at decrease
+      exact ⟨count + 1, by omega, by omega, .step (ordinary moved) tail⟩
+    | @check _ cost taken found checked =>
+      cases taken
+      · simp only [found, Option.isSome_some, ite_true] at decrease
+        obtain ⟨branch, first, second⟩ := debit checked
+        exact ⟨count + 1 + 1, by omega, by omega, .step first (.step second tail)⟩
+      · cases eq
+
+/-- Tight bounds from the hot comparison and from the entire region, which
+also includes the restored cold path and the grouped debit at entry. -/
+def SiteQuietBounds (L : Mach.LTS) (native : RedsBackend L.St) (costs : Nat → Option Nat)
+    (inside : Nat → Prop) (compare hot total : Nat) : Prop :=
+  ∀ {n s t}, inside (native.pc s) → Mach.QuietRun (native.machine costs) n s t →
+    ∃ insns, n ≤ insns ∧ insns ≤ total ∧
+      (native.pc s = compare → insns ≤ hot) ∧ InstructionRun L insns s t
+
+theorem QuietLayout.site_bounds {L : Mach.LTS} {native : RedsBackend L.St} {costs origin width hot compare}
+    (layout : QuietLayout native costs origin width) (rankAtCompare : layout.rank compare = hot)
+    (ordinary : ∀ {s t}, native.ordinary s t → L.step s none t)
+    (debit : ∀ {s t cost}, native.check s cost false t →
+      ∃ mid, L.step s none mid ∧ L.step mid none t) :
+    SiteQuietBounds L native costs layout.inside compare hot (width - 1) := by
+  intro n s t inside run
+  obtain ⟨insns, lower, upper, executed⟩ := layout.instruction_bound ordinary debit run inside
+  refine ⟨insns, lower, by have := layout.bounded (native.pc s); omega, ?_, executed⟩
+  intro atCompare
+  rw [atCompare, rankAtCompare] at upper
+  omega
 
 theorem x86_linear_pc {n : Nat} {s t : X86St} {inst : X86.Inst}
     (decode : inst.op ≠ [0xE8] ∧ inst.op ≠ [0xE9] ∧ inst.op ≠ [0xC3] ∧

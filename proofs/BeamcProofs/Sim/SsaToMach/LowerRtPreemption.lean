@@ -1,3 +1,4 @@
+import BeamcProofs.Sim.SsaToMach.LowerRtShape
 import BeamcProofs.Sim.SsaToMach.CycleReductionsSound
 import BeamcProofs.Sim.EndToEnd.Rank
 import BeamcProofs.Sim.EndToEnd.ReachablePreemption
@@ -25,18 +26,16 @@ private theorem check_isCharge {row : ssa.SsaInstr} (positive : positiveCheck ro
 first check follows the strict block order. An exit after a check moves
 from the post-check layer into the target block's pre-check layer. -/
 theorem verify_cycle_reduction_certificate {f : ssa.SsaFunction}
-    {collectEdges : ssa.SsaFunction → Aeneas.Std.Result lower_rt.EdgeList}
-    (collects : ∀ edges, collectEdges f = ok edges → ∃ rows, Collects f edges rows)
-    (vertices : f.blocks.val.length ≤ UScalar.max .U32 + 1)
+    (shaped : lower_rt.verify_function_shape f = ok (.Ok ()))
     (instrs : ∀ block ∈ f.blocks.val, block.instrs.val.length ≤ U32.max)
-    (accepted : lower_rt.verify_cycle_reductions collectEdges f = ok (.Ok ()))
+    (accepted : lower_rt.verify_cycle_reductions f = ok (.Ok ()))
     (machine : RedsMachine)
     (projects : ∀ u v, machine.edge u v → ppEdge f u v)
     (charges : ∀ u, ppReds f u → machine.isRedsNode u) :
     Nonempty (ReductionCertificate machine (functionRankBound f)) := by
   classical
   obtain ⟨order, orderBound, forward⟩ :=
-    verify_cycle_reductions_bounded_rank collects vertices instrs accepted
+    verify_cycle_reductions_bounded_rank (LowerRtShape.function_vertex_bound shaped) instrs accepted
   let P := f.blocks.val.length + 1
   let L := totalLen f
   let rank : Nat → Nat := fun u =>
@@ -97,33 +96,29 @@ theorem verify_cycle_reduction_certificate {f : ssa.SsaFunction}
 /-- An accepted function allows only finitely many steps between yields
 in every machine that follows its local program points and honors the debit. -/
 theorem verify_cycle_bounded_preemption {f : ssa.SsaFunction}
-    {collectEdges : ssa.SsaFunction → Aeneas.Std.Result lower_rt.EdgeList}
-    (collects : ∀ edges, collectEdges f = ok edges → ∃ rows, Collects f edges rows)
-    (vertices : f.blocks.val.length ≤ UScalar.max .U32 + 1)
+    (shaped : lower_rt.verify_function_shape f = ok (.Ok ()))
     (instrs : ∀ block ∈ f.blocks.val, block.instrs.val.length ≤ U32.max)
-    (accepted : lower_rt.verify_cycle_reductions collectEdges f = ok (.Ok ()))
+    (accepted : lower_rt.verify_cycle_reductions f = ok (.Ok ()))
     (machine : RedsMachine)
     (projects : ∀ u v, machine.edge u v → ppEdge f u v)
     (charges : ∀ u, ppReds f u → machine.isRedsNode u) (contract : RedsContract machine) :
     ∀ n s t, QuietRun machine n s t →
       n ≤ machine.reds s * (functionRankBound f + 1) + functionRankBound f := by
-  obtain ⟨certificate⟩ := verify_cycle_reduction_certificate collects vertices instrs accepted machine projects charges
+  obtain ⟨certificate⟩ := verify_cycle_reduction_certificate shaped instrs accepted machine projects charges
   exact Mach.mach_bounded_preemption _ _ certificate contract
 
 /-- Transfer the accepted function's certificate through a finite native
 phase projection, which accounts for multi-instruction source steps. -/
 theorem verify_cycle_emitted_rank {f : ssa.SsaFunction}
-    {collectEdges : ssa.SsaFunction → Aeneas.Std.Result lower_rt.EdgeList}
-    (collects : ∀ edges, collectEdges f = ok edges → ∃ rows, Collects f edges rows)
-    (vertices : f.blocks.val.length ≤ UScalar.max .U32 + 1)
+    (shaped : lower_rt.verify_function_shape f = ok (.Ok ()))
     (instrs : ∀ block ∈ f.blocks.val, block.instrs.val.length ≤ U32.max)
-    (accepted : lower_rt.verify_cycle_reductions collectEdges f = ok (.Ok ()))
+    (accepted : lower_rt.verify_cycle_reductions f = ok (.Ok ()))
     {source native : RedsMachine}
     (projects : ∀ u v, source.edge u v → ppEdge f u v)
     (charges : ∀ u, ppReds f u → source.isRedsNode u)
     (phase : PhaseProjection source native) :
     Nonempty (ReductionCertificate native (phase.bound (functionRankBound f))) := by
-  obtain ⟨certificate⟩ := verify_cycle_reduction_certificate collects vertices instrs accepted source projects charges
+  obtain ⟨certificate⟩ := verify_cycle_reduction_certificate shaped instrs accepted source projects charges
   exact ⟨phase.liftCertificate certificate⟩
 
 /-- The checked interval starts at a valid instruction boundary and preserves
@@ -175,11 +170,9 @@ theorem a64_reachable_preemption {code costs inside rankBound}
 
 /-- The x86-64 bound is restricted to reachable instruction boundaries. -/
 theorem verify_cycle_x86_preemption {f : ssa.SsaFunction}
-    {collectEdges : ssa.SsaFunction → Aeneas.Std.Result lower_rt.EdgeList}
-    (collects : ∀ edges, collectEdges f = ok edges → ∃ rows, Collects f edges rows)
-    (vertices : f.blocks.val.length ≤ UScalar.max .U32 + 1)
+    (shaped : lower_rt.verify_function_shape f = ok (.Ok ()))
     (instrs : ∀ block ∈ f.blocks.val, block.instrs.val.length ≤ U32.max)
-    (accepted : lower_rt.verify_cycle_reductions collectEdges f = ok (.Ok ()))
+    (accepted : lower_rt.verify_cycle_reductions f = ok (.Ok ()))
     {source : RedsMachine} {code : List U8} {costs : Nat → Option Nat} {inside : Nat → Prop}
     (projects : ∀ u v, source.edge u v → ppEdge f u v)
     (charges : ∀ u, ppReds f u → source.isRedsNode u)
@@ -188,16 +181,14 @@ theorem verify_cycle_x86_preemption {f : ssa.SsaFunction}
     (positive : ∀ pc cost, costs pc = some cost → 1 ≤ cost) :
     ReachableBoundedPreemption (x86LTS code) (x86RedsBackend code) costs inside
       (phase.bound (functionRankBound f)) := by
-  obtain ⟨rank⟩ := verify_cycle_emitted_rank collects vertices instrs accepted projects charges phase
+  obtain ⟨rank⟩ := verify_cycle_emitted_rank shaped instrs accepted projects charges phase
   exact x86_reachable_preemption closed positive rank
 
 /-- The AArch64 bound is restricted to reachable instruction boundaries. -/
 theorem verify_cycle_a64_preemption {f : ssa.SsaFunction}
-    {collectEdges : ssa.SsaFunction → Aeneas.Std.Result lower_rt.EdgeList}
-    (collects : ∀ edges, collectEdges f = ok edges → ∃ rows, Collects f edges rows)
-    (vertices : f.blocks.val.length ≤ UScalar.max .U32 + 1)
+    (shaped : lower_rt.verify_function_shape f = ok (.Ok ()))
     (instrs : ∀ block ∈ f.blocks.val, block.instrs.val.length ≤ U32.max)
-    (accepted : lower_rt.verify_cycle_reductions collectEdges f = ok (.Ok ()))
+    (accepted : lower_rt.verify_cycle_reductions f = ok (.Ok ()))
     {source : RedsMachine} {code : List U8} {costs : Nat → Option Nat} {inside : Nat → Prop}
     (projects : ∀ u v, source.edge u v → ppEdge f u v)
     (charges : ∀ u, ppReds f u → source.isRedsNode u)
@@ -206,7 +197,7 @@ theorem verify_cycle_a64_preemption {f : ssa.SsaFunction}
     (positive : ∀ pc cost, costs pc = some cost → 1 ≤ cost) :
     ReachableBoundedPreemption (a64LTS code) (a64RedsBackend code) costs inside
       (phase.bound (functionRankBound f)) := by
-  obtain ⟨rank⟩ := verify_cycle_emitted_rank collects vertices instrs accepted projects charges phase
+  obtain ⟨rank⟩ := verify_cycle_emitted_rank shaped instrs accepted projects charges phase
   exact a64_reachable_preemption closed positive rank
 
 end BeamcProofs.Sim.SsaToMach.CycleReductions

@@ -2155,6 +2155,27 @@ struct EdgeList {
     exit: Vec<u32>,
 }
 
+fn collect_block_edges(blk: &SsaBlock, b: usize, e: &mut EdgeList) {
+    let mut k = 0;
+    while k < blk.instrs.len() {
+        if let Some(t) = instr_side_exit(&blk.instrs[k]) {
+            e.from.push(b as u32);
+            e.to.push(t.0);
+            e.exit.push(k as u32);
+        }
+        k += 1;
+    }
+    let mut succs = Vec::new();
+    term_succs(&blk.term, &mut succs);
+    let mut s = 0;
+    while s < succs.len() {
+        e.from.push(b as u32);
+        e.to.push(succs[s].0);
+        e.exit.push(blk.instrs.len() as u32);
+        s += 1;
+    }
+}
+
 fn collect_edges(f: &SsaFunction) -> EdgeList {
     let mut e = EdgeList {
         from: Vec::new(),
@@ -2163,25 +2184,7 @@ fn collect_edges(f: &SsaFunction) -> EdgeList {
     };
     let mut b = 0;
     while b < f.blocks.len() {
-        let blk = &f.blocks[b];
-        let mut k = 0;
-        while k < blk.instrs.len() {
-            if let Some(t) = instr_side_exit(&blk.instrs[k]) {
-                e.from.push(b as u32);
-                e.to.push(t.0);
-                e.exit.push(k as u32);
-            }
-            k += 1;
-        }
-        let mut succs = Vec::new();
-        term_succs(&blk.term, &mut succs);
-        let mut s = 0;
-        while s < succs.len() {
-            e.from.push(b as u32);
-            e.to.push(succs[s].0);
-            e.exit.push(blk.instrs.len() as u32);
-            s += 1;
-        }
+        collect_block_edges(&f.blocks[b], b, &mut e);
         b += 1;
     }
     e
