@@ -707,25 +707,23 @@ fn sort_flat_pairs_indices(pairs: &[(Eterm, Eterm)], out: &mut [u8; FLAT_MAX]) -
         let mut kept = 0usize;
         let mut all_aligned = true;
         for (i, &pair) in pairs.iter().enumerate() {
-            if pair.0.is_bitstring() {
-                if let Some(bytes) = crate::binary::as_bytes(pair.0) {
-                    if let Ok(len) = u32::try_from(bytes.len()) {
-                        let entry = BinKeyEntry {
-                            prefix: read_prefix8(bytes),
-                            len,
-                            idx: i as u32,
-                        };
-                        insert_sorted_dedup(&mut sorted, &mut kept, entry, |l, r| {
-                            if l.prefix != r.prefix {
-                                l.prefix.cmp(&r.prefix)
-                            } else if l.len <= 8 || r.len <= 8 {
-                                l.len.cmp(&r.len)
-                            } else {
-                                cmp_bin_tail(pairs, l.idx, r.idx)
-                            }
-                        });
-                        continue;
-                    }
+            if let Some(bytes) = crate::binary::as_bytes(pair.0) {
+                if let Ok(len) = u32::try_from(bytes.len()) {
+                    let entry = BinKeyEntry {
+                        prefix: read_prefix8(bytes),
+                        len,
+                        idx: i as u32,
+                    };
+                    insert_sorted_dedup(&mut sorted, &mut kept, entry, |l, r| {
+                        if l.prefix != r.prefix {
+                            l.prefix.cmp(&r.prefix)
+                        } else if l.len <= 8 || r.len <= 8 {
+                            l.len.cmp(&r.len)
+                        } else {
+                            cmp_bin_tail(pairs, l.idx, r.idx)
+                        }
+                    });
+                    continue;
                 }
             }
             all_aligned = false;

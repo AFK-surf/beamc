@@ -305,6 +305,26 @@ pub fn alloc_heap_binary<A: TermAlloc + ?Sized>(a: &mut A, byte_size: usize) -> 
     }
 }
 
+/// Finalizes a canonical `HDR_HEAP_BIN` whose `byte_size` bytes (`<= HEAP_BIN_LIMIT`) have
+/// already been written into `base.add(2)`, zeroing any trailing padding bytes in the last word
+/// and returning `(term, total_words)`.
+///
+/// # Safety
+/// `base..base.add(2 + byte_size.div_ceil(8))` must be writable nursery memory owned by the
+/// caller, with `byte_size` initialized bytes at `base.add(2)`.
+#[inline(always)]
+pub(crate) unsafe fn commit_heap_binary(base: *mut u64, byte_size: usize) -> (Eterm, usize) {
+    let words = byte_size.div_ceil(8);
+    *base = crate::term::header(abi::HDR_HEAP_BIN, 1 + words);
+    *base.add(1) = (byte_size as u64) * 8;
+    let rem = byte_size & 7;
+    if rem != 0 {
+        let dst = base.add(2) as *mut u8;
+        core::ptr::write_bytes(dst.add(byte_size), 0, 8 - rem);
+    }
+    (Eterm::make_boxed(base), 2 + words)
+}
+
 /// Returns the root heap/refc binary term and accumulated bit offset of `t`.
 pub fn unwrap_root(mut t: Eterm) -> (Eterm, u64) {
     let mut off = 0u64;
@@ -326,6 +346,7 @@ pub fn byte_size(t: Eterm) -> u64 {
 /// Zero-copy byte view when the bitstring is byte-aligned and a whole number of bytes.
 /// Handles `HDR_HEAP_BIN`, 1-level `HDR_SUB_BIN -> HEAP/REFC`, and `HDR_REFC_BIN` directly
 /// without entering `parts()`; deeper sub-binary chains fall back to `as_bytes_chain`.
+#[inline]
 pub fn as_bytes(t: Eterm) -> Option<&'static [u8]> {
     if !t.is_boxed() {
         return None;
@@ -502,6 +523,7 @@ pub fn cmp_bitstrings(a: Eterm, b: Eterm) -> Ordering {
     sa.cmp(&sb)
 }
 
+#[inline]
 pub(crate) fn eq_bitstrings(a: Eterm, b: Eterm) -> bool {
     match (as_bytes(a), as_bytes(b)) {
         (Some(a), Some(b)) => a == b,
