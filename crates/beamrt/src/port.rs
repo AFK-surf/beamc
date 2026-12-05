@@ -16,7 +16,7 @@ use crate::net::prim_inet::{Driver, Protocol};
 use crate::process::Process;
 use crate::scheduler;
 use crate::term::Eterm;
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 use std::io::{self, PipeReader, PipeWriter};
 use std::os::fd::AsRawFd;
 use std::process::{Child, Command, Stdio};
@@ -128,7 +128,7 @@ struct PortOpts {
 struct PortState {
     owner: Eterm,
     links: Vec<Eterm>,
-    monitors: HashMap<u64, Eterm>,
+    monitors: crate::pad::FastIdMap<u64, Eterm>,
     data: Option<OwnedTerm>,
     stdin: Option<PipeWriter>,
     stdout: Option<PipeReader>,
@@ -149,7 +149,7 @@ impl PortState {
         Self {
             owner,
             links: vec![owner],
-            monitors: HashMap::new(),
+            monitors: crate::pad::FastIdMap::default(),
             data: None,
             stdin: None,
             stdout: None,
@@ -179,33 +179,7 @@ pub struct Port {
 
 const PORT_SHARDS: usize = 32;
 
-/// Fast non-cryptographic hasher for monotonic `u64` port IDs (avoids SipHash-1-3 on every
-/// `port::get` / `gen_tcp:send`).
-#[derive(Default)]
-struct PortIdHasher(u64);
-
-impl std::hash::Hasher for PortIdHasher {
-    #[inline]
-    fn finish(&self) -> u64 {
-        self.0
-    }
-    #[inline]
-    fn write(&mut self, bytes: &[u8]) {
-        for &b in bytes {
-            self.0 = self.0.wrapping_mul(0x9e37_79b9_7f4a_7c15).wrapping_add(u64::from(b));
-        }
-    }
-    #[inline]
-    fn write_u64(&mut self, i: u64) {
-        // Rotate past the 5 shard-selector bits (`PORT_SHARDS = 32`) before Fibonacci
-        // multiplication, then fold upper bits down so same-shard IDs distribute evenly
-        // across both low-bit hashbrown bucket indices and high-7-bit h2 SIMD tags.
-        let h = i.rotate_right(5).wrapping_mul(0x9e37_79b9_7f4a_7c15);
-        self.0 = h ^ (h >> 32);
-    }
-}
-
-type PortMap = HashMap<u64, Arc<Port>, std::hash::BuildHasherDefault<PortIdHasher>>;
+type PortMap = crate::pad::FastIdMap<u64, Arc<Port>, 5>;
 
 #[repr(align(64))]
 struct PortShard(RwLock<PortMap>);
@@ -1530,7 +1504,7 @@ mod tests {
         use std::collections::HashSet;
         use std::hash::{BuildHasher, BuildHasherDefault};
 
-        let bh = BuildHasherDefault::<PortIdHasher>::default();
+        let bh = BuildHasherDefault::<crate::pad::FastIdHasher<5>>::default();
         for shard in 0..PORT_SHARDS as u64 {
             let low_buckets: HashSet<u64> = (0..16u64)
                 .map(|k| bh.hash_one(shard + k * (PORT_SHARDS as u64)) & 31)

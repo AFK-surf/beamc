@@ -188,9 +188,9 @@ pub unsafe fn release(hdr: *mut ResourceHdr) {
     unsafe { crate::heap::offheap_decref(hdr.cast()) }
 }
 
-fn ref_table() -> &'static Mutex<HashMap<u64, usize>> {
-    static REFS: OnceLock<Mutex<HashMap<u64, usize>>> = OnceLock::new();
-    REFS.get_or_init(|| Mutex::new(HashMap::new()))
+fn ref_table() -> &'static Mutex<crate::pad::FastIdMap<u64, usize>> {
+    static REFS: OnceLock<Mutex<crate::pad::FastIdMap<u64, usize>>> = OnceLock::new();
+    REFS.get_or_init(|| Mutex::new(crate::pad::FastIdMap::default()))
 }
 
 /// Publishes a magic reference's id when it leaves the opaque term as text or

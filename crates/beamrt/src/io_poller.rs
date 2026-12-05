@@ -2,7 +2,8 @@
 //! The kernel wait and all delivery callbacks run outside the registration lock.
 
 use crate::net::prim_inet::Driver;
-use std::collections::{BTreeMap, HashMap};
+use crate::pad::FastIdMap;
+use std::collections::BTreeMap;
 use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::net::UnixStream;
@@ -92,7 +93,7 @@ impl Entry {
 
 #[derive(Default)]
 struct State {
-    entries: HashMap<RawFd, Entry>,
+    entries: FastIdMap<RawFd, Entry>,
     /// Number of entries in `entries` with `mask() != 0`, maintained in O(1) so `stats()`
     /// and `may_deliver()` never linearly scan disarmed persistent entries.
     active_entries: usize,

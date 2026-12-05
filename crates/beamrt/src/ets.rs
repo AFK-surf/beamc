@@ -381,7 +381,7 @@ pub struct Table {
 }
 
 struct Registry {
-    by_tid: HashMap<u64, Arc<Table>>,
+    by_tid: crate::pad::FastIdMap<u64, Arc<Table>>,
     by_name: HashMap<u32, Arc<Table>>,
 }
 
@@ -389,7 +389,7 @@ fn registry() -> &'static RwLock<Registry> {
     static R: OnceLock<RwLock<Registry>> = OnceLock::new();
     R.get_or_init(|| {
         RwLock::new(Registry {
-            by_tid: HashMap::new(),
+            by_tid: crate::pad::FastIdMap::default(),
             by_name: HashMap::new(),
         })
     })
