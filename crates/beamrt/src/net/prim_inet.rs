@@ -965,6 +965,17 @@ impl Driver {
             && (st.opts.active == Active::Yes || matches!(st.opts.active, Active::Count(n) if n > 1))
     }
 
+    fn wants_persistent_write(&self, st: &State) -> bool {
+        // Persistent EPOLLOUT avoids downgrading an already-armed persistent Read back to
+        // EPOLLONESHOT on full-duplex sockets. Write-only (`{active, false}`) sockets stay on
+        // EPOLLONESHOT so finishing a burst disarms with zero `epoll_ctl` (avoiding DEL+ADD).
+        st.armed[Interest::Read as usize].is_some()
+            && self.wants_persistent_read(st)
+            && st.connecting.is_none()
+            && !st.sending_file()
+            && !st.out.is_empty()
+    }
+
     fn watch(self: &Arc<Self>, st: &mut State, interest: Interest, needed: bool) -> Result<()> {
         if !needed {
             Self::cancel_watch(st, interest);
@@ -974,14 +985,18 @@ impl Driver {
         if st.armed[slot].is_some() {
             return Ok(());
         }
-        let persistent = matches!(interest, Interest::Read) && self.wants_persistent_read(st);
+        let persistent = match interest {
+            Interest::Read => self.wants_persistent_read(st),
+            Interest::Write => self.wants_persistent_write(st),
+            Interest::Error => false,
+        };
         let Some(fd) = st.fd.as_mut() else {
             return Ok(());
         };
         st.next_watch = st.next_watch.wrapping_add(1);
         let id = st.next_watch;
         if persistent {
-            socket_result(fd.watch_inet_persistent(Arc::downgrade(self), id))?;
+            socket_result(fd.watch_inet_persistent(interest, Arc::downgrade(self), id))?;
         } else {
             socket_result(fd.watch_inet(interest, Arc::downgrade(self), id))?;
         }
@@ -990,22 +1005,35 @@ impl Driver {
     }
 
     #[cfg(target_os = "linux")]
-    pub(crate) fn ready_persistent(self: &Arc<Self>, id: u64) {
+    pub(crate) fn ready_persistent(self: &Arc<Self>, interest: Interest, id: u64) {
         let mut st = self.state();
-        if st.armed[Interest::Read as usize] != Some(id) {
+        if st.armed[interest as usize] != Some(id) {
             return;
         }
-        self.pump_read(&mut st, None);
-        if self.wants_persistent_read(&st) {
-            // Still active and readable: keep the persistent epoll registration armed with
-            // zero `epoll_ctl` syscalls and zero `io_poller` lock acquisitions.
-            return;
-        }
-        // Transitioned out of persistent mode (EOF, error, or active dropped to No/Once/1):
-        // disarm the persistent registration, then schedule one-shot if still needed.
-        Self::cancel_watch(&mut st, Interest::Read);
-        if let Err(reason) = self.schedule_read(&mut st) {
-            self.fail_read(&mut st, reason, true);
+        if matches!(interest, Interest::Read) {
+            self.pump_read(&mut st, None);
+            if self.wants_persistent_read(&st) {
+                // Still active and readable: keep the persistent epoll registration armed with
+                // zero `epoll_ctl` syscalls and zero `io_poller` lock acquisitions.
+                return;
+            }
+            // Transitioned out of persistent mode (EOF, error, or active dropped to No/Once/1):
+            // disarm the persistent registration, then schedule one-shot if still needed.
+            Self::cancel_watch(&mut st, Interest::Read);
+            if let Err(reason) = self.schedule_read(&mut st) {
+                self.fail_read(&mut st, reason, true);
+            }
+        } else if matches!(interest, Interest::Write) {
+            self.pump_write(&mut st);
+            if self.wants_persistent_write(&st) {
+                // More queued writes remain (either EAGAIN or per-callback fairness cap): keep
+                // the persistent EPOLLOUT registration armed with zero `epoll_ctl` syscalls.
+                return;
+            }
+            Self::cancel_watch(&mut st, Interest::Write);
+            if let Err(reason) = self.schedule_write(&mut st) {
+                self.fail_write(&mut st, reason);
+            }
         }
     }
 
@@ -1105,73 +1133,82 @@ impl Driver {
             self.pump_udp(st, caller_proc);
             return;
         }
-        // Drain up to 4 full 16 KiB TCP chunks (64 KiB cap for cross-socket fairness) under one
+        // Drain up to 4 full 32 KiB TCP chunks (128 KiB cap for cross-socket fairness) under one
         // driver lock and one batched owner wakeup; break immediately on any short read so
-        // light/uncontended traffic pays zero extra `recv` syscalls.
+        // light/uncontended traffic pays zero extra `recv` syscalls. Use a thread-local 32 KiB
+        // buffer (allocated once on `beamrt-io`, L1d-friendly and 0 OS stack pressure) to cut
+        // `recv` syscalls and `{tcp, Port, Bin}` mailbox traffic by 2x on large-frame streams.
         const MAX_TCP_READ_ITERS: usize = 4;
-        const READ_BUF_LEN: usize = 16384;
-        let mut buffer = [std::mem::MaybeUninit::uninit(); READ_BUF_LEN];
+        const READ_BUF_LEN: usize = 32768;
+        thread_local! {
+            static TCP_READ_BUF: std::cell::RefCell<Box<[std::mem::MaybeUninit<u8>; READ_BUF_LEN]>> =
+                std::cell::RefCell::new(Box::new([std::mem::MaybeUninit::uninit(); READ_BUF_LEN]));
+        }
         let mut batch_owner: BatchOwner = None;
-        for _ in 0..MAX_TCP_READ_ITERS {
-            if st.recv.is_none() && st.opts.active == Active::No {
-                break;
-            }
-            if st.eof {
-                flush_batched(&mut batch_owner);
-                self.fail_read(st, "closed", true);
-                break;
-            }
-            let Some(fd) = st.fd.as_ref() else { break };
-            match fd.recv_into_uninit(&mut buffer) {
-                Ok([]) => {
-                    flush_batched(&mut batch_owner);
-                    self.fail_read(st, "closed", true);
+        TCP_READ_BUF.with(|cell| {
+            let mut fallback = [std::mem::MaybeUninit::uninit(); 16384];
+            let mut guard = cell.try_borrow_mut().ok();
+            let buf: &mut [std::mem::MaybeUninit<u8>] = match guard.as_deref_mut() {
+                Some(b) => b.as_mut_slice(),
+                None => fallback.as_mut_slice(),
+            };
+            let buf_len = buf.len();
+            for _ in 0..MAX_TCP_READ_ITERS {
+                if st.recv.is_none() && st.opts.active == Active::No {
                     break;
                 }
-                Ok(bytes) => {
-                    let full = bytes.len() == READ_BUF_LEN;
-                    if st.inbuf.is_empty()
-                        && st.packet() == Ty::Raw
-                        && st.recv.as_ref().is_none_or(|op| op.length == 0)
-                    {
-                        self.deliver(
-                            st,
-                            Payload::Bytes(bytes),
-                            caller_proc.as_deref_mut(),
-                            Some(&mut batch_owner),
-                        );
-                    } else if st.inbuf.is_empty() {
-                        // Frame directly from the stack recv buffer without copying into `st.inbuf`;
-                        // only a trailing partial frame (if any) is buffered.
-                        let consumed = self.deliver_slice_batched(
-                            st,
-                            bytes,
-                            caller_proc.as_deref_mut(),
-                            &mut batch_owner,
-                        );
-                        if consumed < bytes.len() {
-                            st.inbuf.extend_from_slice(&bytes[consumed..]);
-                        }
-                    } else {
-                        st.inbuf.extend_from_slice(bytes);
-                        self.deliver_frames_batched(
-                            st,
-                            caller_proc.as_deref_mut(),
-                            &mut batch_owner,
-                        );
+                let Some(fd) = st.fd.as_ref() else { break };
+                match fd.recv_into_uninit(buf) {
+                    Ok([]) => {
+                        flush_batched(&mut batch_owner);
+                        self.fail_read(st, "closed", true);
+                        break;
                     }
-                    if !full {
+                    Ok(bytes) => {
+                        let full = bytes.len() == buf_len;
+                        if st.inbuf.is_empty()
+                            && st.packet() == Ty::Raw
+                            && st.recv.as_ref().is_none_or(|op| op.length == 0)
+                        {
+                            self.deliver(
+                                st,
+                                Payload::Bytes(bytes),
+                                caller_proc.as_deref_mut(),
+                                Some(&mut batch_owner),
+                            );
+                        } else if st.inbuf.is_empty() {
+                            // Frame directly from the recv buffer without copying into `st.inbuf`;
+                            // only a trailing partial frame (if any) is buffered.
+                            let consumed = self.deliver_slice_batched(
+                                st,
+                                bytes,
+                                caller_proc.as_deref_mut(),
+                                &mut batch_owner,
+                            );
+                            if consumed < bytes.len() {
+                                st.inbuf.extend_from_slice(&bytes[consumed..]);
+                            }
+                        } else {
+                            st.inbuf.extend_from_slice(bytes);
+                            self.deliver_frames_batched(
+                                st,
+                                caller_proc.as_deref_mut(),
+                                &mut batch_owner,
+                            );
+                        }
+                        if !full {
+                            break;
+                        }
+                    }
+                    Err(e) if would_block(&e) => break,
+                    Err(e) => {
+                        flush_batched(&mut batch_owner);
+                        self.fail_read(st, errno(&e), true);
                         break;
                     }
                 }
-                Err(e) if would_block(&e) => break,
-                Err(e) => {
-                    flush_batched(&mut batch_owner);
-                    self.fail_read(st, errno(&e), true);
-                    break;
-                }
             }
-        }
+        });
         flush_batched(&mut batch_owner);
     }
 
@@ -1275,7 +1312,7 @@ impl Driver {
         st: &mut State,
         payload: Payload<'_>,
         caller_proc: Option<&mut Process>,
-        batch_owner: Option<&mut Option<(Eterm, Option<ProcRef>, bool)>>,
+        batch_owner: Option<&mut BatchOwner>,
     ) {
         let size = match &payload {
             Payload::Bytes(b) | Payload::Http(b, _) | Payload::Datagram(_, b) => b.len(),
@@ -1573,8 +1610,16 @@ impl Driver {
         // queued frames coalesce into one syscall while large frames on tight SO_SNDBUF sockets
         // do not provoke partial-segment TCP delayed-ACK stalls.
         const WRITEV_MAX_BYTES: usize = 16 * 1024;
-        // Up to 8 vectored batches (up to 128 queued TCP writes) per readiness callback.
-        for _ in 0..8 {
+        // Dual syscall/byte fairness budget per readiness callback: up to 32 vectored syscalls
+        // and up to 512 KiB written, preserving full throughput for 64 B, 4 KiB, 16 KiB, and
+        // 64 KiB+ frames without starving sibling sockets on the shared poller thread.
+        const MAX_PUMP_SYSCALLS: usize = 32;
+        const MAX_PUMP_BYTES: usize = 512 * 1024;
+        let mut total_written = 0usize;
+        for _ in 0..MAX_PUMP_SYSCALLS {
+            if total_written >= MAX_PUMP_BYTES {
+                break;
+            }
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             if st.sendfile.as_ref().is_some_and(|transfer| transfer.preceding_writes == 0) {
                 self.dispatch_sendfile(st);
@@ -1638,6 +1683,7 @@ impl Driver {
             match send_res {
                 Ok(0) => break,
                 Ok(mut written) => {
+                    total_written += written;
                     while written > 0 {
                         let Some(packet) = st.out.front_mut() else {
                             break;
@@ -2866,36 +2912,314 @@ mod tests {
             st.opts.active = Active::Yes;
         }
 
-        let payload: Vec<u8> = (0..(40 * 1024)).map(|i| (i % 251) as u8).collect();
+        let payload: Vec<u8> = (0..(80 * 1024)).map(|i| (i % 251) as u8).collect();
         peer.write_all(&payload).unwrap();
         peer.flush().unwrap();
 
-        // Wait briefly for loopback delivery into the kernel recv buffer, then drain via pump_read.
-        let mut collected = Vec::with_capacity(payload.len());
+        // Wait until all 80 KiB are queued in the kernel recv buffer, then verify a SINGLE
+        // `pump_read` invocation drains all 3 chunks (32 KiB + 32 KiB + 16 KiB) in order.
         let deadline = Instant::now() + Duration::from_secs(2);
-        let mut pump_calls = 0usize;
-        while collected.len() < payload.len() {
-            assert!(Instant::now() < deadline, "timed out draining 40 KiB");
-            {
-                let mut st = driver.state();
-                driver.pump_read(&mut st, None);
+        let raw_fd = server.as_raw_fd();
+        loop {
+            let mut avail: libc::c_int = 0;
+            let rc = unsafe { libc::ioctl(raw_fd, libc::FIONREAD, &mut avail) };
+            if rc == 0 && (avail as usize) >= payload.len() {
+                break;
             }
-            pump_calls += 1;
-            let p = unsafe { owner.cell.proc_mut() };
-            scheduler::fetch_signals(p);
-            while let Some(msg) = p.mbox.peek() {
-                let elems = msg.tuple_elems();
-                assert_eq!(elems[0], crate::atom!("tcp"));
-                assert_eq!(elems[1], port);
-                collected.extend_from_slice(crate::binary::as_bytes(elems[2]).unwrap());
-                let _ = p.mbox.remove();
-            }
-            if collected.len() < payload.len() {
-                std::thread::sleep(Duration::from_millis(1));
-            }
+            assert!(Instant::now() < deadline, "timed out waiting for FIONREAD");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+
+        {
+            let mut st = driver.state();
+            driver.pump_read(&mut st, None);
+        }
+
+        let mut collected = Vec::with_capacity(payload.len());
+        let mut msg_count = 0usize;
+        let p = unsafe { owner.cell.proc_mut() };
+        scheduler::fetch_signals(p);
+        while let Some(msg) = p.mbox.peek() {
+            let elems = msg.tuple_elems();
+            assert_eq!(elems[0], crate::atom!("tcp"));
+            assert_eq!(elems[1], port);
+            collected.extend_from_slice(crate::binary::as_bytes(elems[2]).unwrap());
+            let _ = p.mbox.remove();
+            msg_count += 1;
         }
         assert_eq!(collected, payload);
-        assert!(pump_calls >= 1);
+        assert!(
+            msg_count >= 3,
+            "single pump_read should drain multiple 32 KiB chunks, got {msg_count} messages"
+        );
+        driver.close();
+    }
+
+    #[test]
+    fn pump_read_active_once_and_count_stop_after_exact_chunk() {
+        use std::io::Write as _;
+        use std::net::{TcpListener, TcpStream};
+        use std::time::{Duration, Instant};
+
+        let owner = crate::scheduler::TestProcGuard::register(990_313);
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let mut peer = TcpStream::connect(addr).unwrap();
+        let (server, _) = listener.accept().unwrap();
+        server.set_nonblocking(true).unwrap();
+
+        let fd = SocketFd::from_existing(server.as_raw_fd(), true).unwrap();
+        let port = Eterm::from_port(990_313);
+        let driver = Driver::new(port, owner.pid(), Protocol::Tcp);
+
+        let payload: Vec<u8> = (0..(96 * 1024)).map(|i| (i % 241) as u8).collect();
+        let peer_payload = payload.clone();
+        let writer = std::thread::spawn(move || {
+            peer.write_all(&peer_payload).unwrap();
+            peer.flush().unwrap();
+            peer
+        });
+
+        let raw_fd = server.as_raw_fd();
+        let wait_avail = |min_bytes: usize| {
+            let deadline = Instant::now() + Duration::from_secs(2);
+            loop {
+                let mut avail: libc::c_int = 0;
+                let rc = unsafe { libc::ioctl(raw_fd, libc::FIONREAD, &mut avail) };
+                if rc == 0 && (avail as usize) >= min_bytes {
+                    break;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "timed out waiting for {min_bytes} bytes in FIONREAD (got {avail})"
+                );
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        };
+
+        // 1. Active::Once must stop after exactly one 32 KiB chunk even with >32 KiB buffered.
+        wait_avail(32768 + 1024);
+        {
+            let mut st = driver.state();
+            st.fd = Some(fd);
+            st.phase = Phase::Connected;
+            st.opts.binary = true;
+            st.opts.active = Active::Once;
+            driver.pump_read(&mut st, None);
+            assert!(st.opts.active == Active::No);
+        }
+        let p = unsafe { owner.cell.proc_mut() };
+        scheduler::fetch_signals(p);
+        let first = p.mbox.peek().expect("first 32 KiB chunk");
+        let elems = first.tuple_elems();
+        assert_eq!(elems[0], crate::atom!("tcp"));
+        assert_eq!(
+            crate::binary::as_bytes(elems[2]).unwrap(),
+            &payload[..32768]
+        );
+        let _ = p.mbox.remove();
+        assert!(
+            p.mbox.peek().is_none(),
+            "Active::Once must not deliver more than one chunk"
+        );
+
+        // 2. Active::Count(1) must deliver exactly one more 32 KiB chunk + tcp_passive,
+        // leaving the remaining data unread in the kernel buffer.
+        wait_avail(32768 + 1024);
+        {
+            let mut st = driver.state();
+            st.opts.active = Active::Count(1);
+            driver.pump_read(&mut st, None);
+            assert!(st.opts.active == Active::No);
+        }
+        scheduler::fetch_signals(p);
+        let second = p.mbox.peek().expect("second 32 KiB chunk");
+        let elems = second.tuple_elems();
+        assert_eq!(elems[0], crate::atom!("tcp"));
+        assert_eq!(
+            crate::binary::as_bytes(elems[2]).unwrap(),
+            &payload[32768..65536]
+        );
+        let _ = p.mbox.remove();
+        let passive = p.mbox.peek().expect("tcp_passive after Count(1)");
+        assert_eq!(passive.tuple_elems()[0], crate::atom!("tcp_passive"));
+        let _ = p.mbox.remove();
+        assert!(
+            p.mbox.peek().is_none(),
+            "Active::Count(1) must not read the remaining chunk"
+        );
+        driver.close();
+        let _ = writer.join();
+    }
+
+    #[test]
+    fn pump_write_tcp_advances_across_partial_short_write() {
+        use std::io::Read;
+        use std::net::{TcpListener, TcpStream};
+        use std::time::{Duration, Instant};
+
+        let owner = crate::scheduler::TestProcGuard::register(990_314);
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let mut peer = TcpStream::connect(addr).unwrap();
+        peer.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let (server, _) = listener.accept().unwrap();
+        server.set_nonblocking(true).unwrap();
+
+        // Constrain SO_SNDBUF so a 256 KiB burst forces a partial/EAGAIN short write.
+        let sndbuf: libc::c_int = 4096;
+        unsafe {
+            libc::setsockopt(
+                server.as_raw_fd(),
+                libc::SOL_SOCKET,
+                libc::SO_SNDBUF,
+                (&sndbuf as *const libc::c_int).cast(),
+                std::mem::size_of::<libc::c_int>() as libc::socklen_t,
+            );
+        }
+
+        let fd = SocketFd::from_existing(server.as_raw_fd(), true).unwrap();
+        let port = Eterm::from_port(990_314);
+        let driver = Driver::new(port, owner.pid(), Protocol::Tcp);
+
+        let mut expected = Vec::new();
+        let n_writes = 64u64;
+        {
+            let mut st = driver.state();
+            st.fd = Some(fd);
+            st.phase = Phase::Connected;
+            for i in 0..n_writes {
+                let mut data = vec![((i * 17 + 3) % 251) as u8; 4096];
+                data[0] = i as u8;
+                data[4095] = (i ^ 0xA5) as u8;
+                expected.extend_from_slice(&data);
+                st.out.push_back(Write {
+                    who: owner.pid(),
+                    reference: 900 + i,
+                    data,
+                    sent: 0,
+                    stat_len: 4096,
+                    destination: None,
+                });
+            }
+            driver.pump_write(&mut st);
+            assert!(
+                !st.out.is_empty(),
+                "constrained SO_SNDBUF should leave unsent writes after first pump"
+            );
+            assert!(
+                st.out.len() < n_writes as usize || st.out.front().is_some_and(|w| w.sent > 0),
+                "first pump should make partial forward progress"
+            );
+        }
+
+        let total_len = expected.len();
+        let reader = std::thread::spawn(move || {
+            let mut buf = vec![0u8; total_len];
+            peer.read_exact(&mut buf).unwrap();
+            buf
+        });
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let mut st = driver.state();
+            driver.pump_write(&mut st);
+            if st.out.is_empty() {
+                assert_eq!(st.send_stat.bytes as usize, total_len);
+                break;
+            }
+            drop(st);
+            assert!(Instant::now() < deadline, "timed out flushing remaining writes");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+
+        let received = reader.join().unwrap();
+        assert_eq!(received, expected);
+
+        let p = unsafe { owner.cell.proc_mut() };
+        scheduler::fetch_signals(p);
+        let mut replies = 0usize;
+        while let Some(msg) = p.mbox.peek() {
+            let elems = msg.tuple_elems();
+            assert_eq!(elems[0], crate::atom!("inet_reply"));
+            assert_eq!(elems[1], port);
+            assert_eq!(elems[2], Eterm::OK);
+            let _ = p.mbox.remove();
+            replies += 1;
+        }
+        assert_eq!(replies, n_writes as usize);
+        driver.close();
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn pump_write_tcp_respects_sendfile_preceding_writes_barrier() {
+        use std::io::Read;
+        use std::net::{TcpListener, TcpStream};
+        use std::time::Duration;
+
+        let owner = crate::scheduler::TestProcGuard::register(990_315);
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let mut peer = TcpStream::connect(addr).unwrap();
+        peer.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let (server, _) = listener.accept().unwrap();
+        server.set_nonblocking(true).unwrap();
+
+        let fd = SocketFd::from_existing(server.as_raw_fd(), true).unwrap();
+        let port = Eterm::from_port(990_315);
+        let driver = Driver::new(port, owner.pid(), Protocol::Tcp);
+
+        let dev_null = std::fs::File::open("/dev/null").unwrap();
+        let dup_sock: std::os::fd::OwnedFd = server.try_clone().unwrap().into();
+
+        {
+            let mut st = driver.state();
+            st.fd = Some(fd);
+            st.phase = Phase::Connected;
+            for i in 0..4u64 {
+                let data = format!("pkt-{i};").into_bytes();
+                let stat_len = data.len();
+                st.out.push_back(Write {
+                    who: owner.pid(),
+                    reference: 1100 + i,
+                    data,
+                    sent: 0,
+                    stat_len,
+                    destination: None,
+                });
+            }
+            // Mark sendfile as in_flight so dispatch_sendfile is a no-op once the 2 preceding
+            // writes finish; writes 2 and 3 MUST stay queued behind the sendfile barrier.
+            st.sendfile = Some(Sendfile {
+                caller: owner.pid(),
+                id: 1,
+                handles: Arc::new(SendfileHandles {
+                    file: dev_null,
+                    socket: dup_sock,
+                }),
+                offset: 0,
+                remaining: 16,
+                sent: 0,
+                preceding_writes: 2,
+                in_flight: true,
+            });
+            driver.pump_write(&mut st);
+            assert_eq!(st.out.len(), 2, "writes after sendfile barrier must not flush");
+            assert_eq!(
+                st.sendfile.as_ref().unwrap().preceding_writes,
+                0,
+                "preceding_writes must decrement to 0"
+            );
+            assert_eq!(st.out[0].data, b"pkt-2;");
+            assert_eq!(st.out[1].data, b"pkt-3;");
+            // Clear sendfile before close so it doesn't emit an unexpected reply.
+            st.sendfile = None;
+        }
+
+        let mut received = vec![0u8; b"pkt-0;pkt-1;".len()];
+        peer.read_exact(&mut received).unwrap();
+        assert_eq!(&received, b"pkt-0;pkt-1;");
         driver.close();
     }
 }
