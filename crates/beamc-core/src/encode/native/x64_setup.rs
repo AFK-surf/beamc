@@ -789,8 +789,9 @@ mod tests {
         assert_eq!(relocs.len(), 2);
         assert!(relocs.iter().any(|r| r.symbol == "beamrt_prim_thunk"));
         assert!(relocs.iter().any(|r| r.symbol == "beamrt_recv_remove_thunk"));
-        // Verify `CallWithCtx` stub body starts with `mov rdi, r15` (`4C 89 FF`) + `jmp rel32` (`E9`).
+        // Verify `CallWithCtx` stub body is `mov rdi, r15` (`4C 89 FF`) + `jmp rel32` (`E9`) + `ud2` (`0F 0B`).
         let cw_stub = target(&e, cw_start);
         assert_eq!(&e.buf[cw_stub..cw_stub + 4], &[0x4C, 0x89, 0xFF, 0xE9]);
+        assert_eq!(&e.buf[cw_stub + 8..cw_stub + 10], &[0x0F, 0x0B]);
     }
 }

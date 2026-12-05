@@ -14,9 +14,50 @@ use beamc_core::encode::{CompiledProgram, DefinedSymbol, RelocKind, SymSection};
 use flate2::{write::ZlibEncoder, Compression};
 
 use crate::obj_pcln::PackedPcln;
-use crate::obj_stackmap::SharedStackRoots;
+use crate::obj_stackmap::{metadata_descriptor, SharedStackRoots};
 
 const MIN_SAVING: usize = 1024;
+
+pub(crate) struct CompressedMetadata {
+    pub(crate) metadata: Option<usize>,
+    pub(crate) literal_stream: Option<LiteralStream>,
+    pub(crate) packed_pcln: Option<PackedPcln>,
+    pub(crate) shared_roots: Option<SharedStackRoots>,
+}
+
+/// Compress the object's literal stream, pcln table, and shared stack-root table.
+///
+/// When `worker_threads() > 1`, `LiteralStream::compress` (up to 2 threads, no `par_map`)
+/// overlaps with `PackedPcln::compress` followed by `SharedStackRoots::encode`, each of which
+/// runs on the shared `par_map` pool without competing for it.
+pub(crate) fn compress_object_metadata(p: &CompiledProgram) -> CompressedMetadata {
+    let metadata = metadata_descriptor(p);
+    let standalone = metadata.is_some();
+    let level = crate::standalone_metadata_compression(standalone);
+    let (literal_stream, packed_pcln, shared_roots) = if crate::pipeline::worker_threads() > 1 {
+        std::thread::scope(|s| {
+            let lit_h = s.spawn(|| LiteralStream::compress(p, level, standalone));
+            let pcln = PackedPcln::compress(p, level, standalone);
+            let stack = metadata.and_then(|descriptor| SharedStackRoots::encode(p, descriptor));
+            let lit = lit_h
+                .join()
+                .unwrap_or_else(|e| std::panic::resume_unwind(e));
+            (lit, pcln, stack)
+        })
+    } else {
+        (
+            LiteralStream::compress(p, level, standalone),
+            PackedPcln::compress(p, level, standalone),
+            metadata.and_then(|descriptor| SharedStackRoots::encode(p, descriptor)),
+        )
+    };
+    CompressedMetadata {
+        metadata,
+        literal_stream,
+        packed_pcln,
+        shared_roots,
+    }
+}
 
 pub(crate) struct LiteralStream {
     start: usize,
@@ -87,7 +128,9 @@ impl LiteralStream {
             std::thread::scope(|s| {
                 let col_h = s.spawn(|| compress_literal_columns(raw, storage_len as usize / 8, level));
                 let plain = deflate_plain();
-                let cols = col_h.join().ok().flatten();
+                let cols = col_h
+                    .join()
+                    .unwrap_or_else(|e| std::panic::resume_unwind(e));
                 (plain, cols)
             })
         } else {

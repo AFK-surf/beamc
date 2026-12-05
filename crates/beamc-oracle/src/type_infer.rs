@@ -3,13 +3,13 @@
 //! the `beamc-core` checker, so a converged fixpoint is accepted by `facts::check`;
 //! widening jumps to thresholds collected from compare constants and `Type` chunk bounds.
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeSet, HashMap};
+use std::sync::Mutex;
 
 use beamc_core::opt::cfg::{self, DefSite};
 use beamc_core::opt::{facts, ir};
-use std::collections::HashMap;
 
-use beamc_core::ssa::{SsaFunction, SsaInstr, SsaProgram, SsaTerm, ValId};
+use beamc_core::ssa::{BlockId, SsaFunction, SsaInstr, SsaProgram, SsaTerm, ValId};
 use beamc_core::witness::{FuncFactsWitness, ValFact};
 
 /// Number of plain joins on a value before widening kicks in.
@@ -100,11 +100,34 @@ fn add_seeds(seeds: &[i64], s: &mut BTreeSet<i64>) {
 /// value with `T ~ program size`; a per-function set keeps `T` proportional to the
 /// function itself, so inference stays linear in the program.
 pub fn function_thresholds(f: &SsaFunction, seeds: &[i64], module_seeds: &[i64]) -> Vec<i64> {
-    let mut s: BTreeSet<i64> = [facts::FIX_MIN, -1, 0, 1, facts::FIX_MAX].into_iter().collect();
-    add_function_constants(f, &mut s);
-    add_seeds(seeds, &mut s);
-    add_seeds(module_seeds, &mut s);
-    s.into_iter().collect()
+    let mut v = Vec::with_capacity(8 + seeds.len() + module_seeds.len());
+    v.extend_from_slice(&[facts::FIX_MIN, -1, 0, 1, facts::FIX_MAX]);
+    for b in &f.blocks {
+        for i in &b.instrs {
+            if let SsaInstr::ConstSmall { val, .. } = i {
+                for d in [-1i64, 0, 1] {
+                    if let Some(x) = val.checked_add(d) {
+                        if (facts::FIX_MIN..=facts::FIX_MAX).contains(&x) {
+                            v.push(x);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    for &x in seeds {
+        if (facts::FIX_MIN..=facts::FIX_MAX).contains(&x) {
+            v.push(x);
+        }
+    }
+    for &x in module_seeds {
+        if (facts::FIX_MIN..=facts::FIX_MAX).contains(&x) {
+            v.push(x);
+        }
+    }
+    v.sort_unstable();
+    v.dedup();
+    v
 }
 
 /// What processing each instruction and each block terminator reads (Track 10B): the
@@ -264,67 +287,72 @@ fn index_users(bi: &mut Inputs, nv: usize, pos: &[u32]) {
     bi.users = users;
 }
 
-struct Solver<'a> {
-    p: &'a SsaProgram,
-    st: Inference,
-    /// Change clock (Track 10B): bumped on every change of a value's fact / known-ness
-    /// (`vstamp`) or of a function's return facts (`rstamp`). `bstamp[fi][b]` is one past
-    /// the clock when block `b` was last processed (0 = never). An instruction or terminator none
-    /// of whose inputs (`inputs`) changed since is skipped: re-processing it would only
-    /// re-mark executable blocks and re-apply the same joins, all no-ops (`update` is
-    /// idempotent for an unchanged argument, facts only grow), so the fixpoint, the
-    /// widening counts and the work order are exactly those of the full scan.
-    clock: u32,
-    vstamp: Vec<Vec<u32>>,
-    rstamp: Vec<u32>,
-    bstamp: Vec<Vec<u32>>,
-    inputs: Vec<Inputs>,
-    /// Blocks to visit (Track 10B), a bitset over RPO positions per function: set for
-    /// every block at the start and whenever one of its inputs changes (`touch_val`,
-    /// `touch_ret`), cleared when the block is processed. A block whose bit is clear has no
-    /// changed input, so the sweep skips it exactly as the per-input check would.
-    pending: Vec<Vec<u64>>,
-    /// Blocks reading the return facts of a function: `(caller, RPO position)`.
-    ret_readers: Csr<(u32, u32)>,
-    counts: Vec<Vec<u32>>,
-    ret_counts: Vec<Vec<u32>>,
-    defs: Vec<Vec<DefSite>>,
-    rpo: Vec<Vec<u32>>,
-    /// Callers of each function, in increasing order, without duplicates.
-    callers: Csr<u32>,
-    /// Per-function widening thresholds (see `function_thresholds`).
-    thresholds: Vec<Vec<i64>>,
-    work: VecDeque<usize>,
-    queued: Vec<bool>,
+/// Per-function local solver state, mutated exclusively by whichever worker owns `fi` in a
+/// bulk-synchronous parallel round.
+struct FuncState {
+    vals: Vec<ValFact>,
+    known: Vec<bool>,
+    rets: Vec<ValFact>,
+    rets_known: Vec<bool>,
+    exec: Vec<bool>,
+    counts: Vec<u32>,
+    ret_counts: Vec<u32>,
+    /// Local change clock for `vstamp` / `bstamp`.
+    vclock: u32,
+    vstamp: Vec<u32>,
+    bstamp: Vec<u32>,
+    /// BSP round + 1 when block `b` was last processed (0 = never).
+    bround: Vec<u32>,
+    /// Blocks to visit (Track 10B), a bitset over RPO positions.
+    pending: Vec<u64>,
+    defs: Vec<DefSite>,
+    rpo: Vec<u32>,
+    inputs: Inputs,
+    /// Per-function widening thresholds, computed lazily on the first widen.
+    thresholds: Vec<i64>,
 }
 
-impl<'a> Solver<'a> {
-    fn tick(&mut self) -> u32 {
-        self.clock += 1;
-        self.clock
-    }
+/// Reusable scratch buffers for `FuncState::run_local` (one per worker per round).
+struct RunScratch {
+    out: Vec<ValFact>,
+    ds: Vec<ValId>,
+    arms: Vec<(u32, BlockId)>,
+}
 
-    fn touch_val(&mut self, fi: usize, i: usize) {
-        let c = self.tick();
-        self.vstamp[fi][i] = c;
-        let bi = &self.inputs[fi];
-        let pend = &mut self.pending[fi];
+impl RunScratch {
+    fn new() -> Self {
+        Self {
+            out: Vec::new(),
+            ds: Vec::new(),
+            arms: Vec::new(),
+        }
+    }
+}
+
+/// Cross-function effects collected by a worker for a contiguous chunk of `frontier`,
+/// merged deterministically in ascending `fi` order at the end of the round.
+#[derive(Default)]
+struct ChunkOut {
+    /// Functions in this chunk whose return facts changed.
+    ret_changed: Vec<u32>,
+    /// Outgoing `(callee, args_start, args_len)` to non-root callees.
+    calls: Vec<(u32, u32, u32)>,
+    /// Flat argument facts referenced by `calls`.
+    call_args: Vec<ValFact>,
+}
+
+impl FuncState {
+    fn touch_val(&mut self, i: usize) {
+        self.vclock += 1;
+        self.vstamp[i] = self.vclock;
+        let bi = &self.inputs;
         for &p in &bi.users[bi.users_start[i] as usize..bi.users_start[i + 1] as usize] {
-            pend[(p >> 6) as usize] |= 1u64 << (p & 63);
+            self.pending[(p >> 6) as usize] |= 1u64 << (p & 63);
         }
     }
 
-    fn touch_ret(&mut self, fi: usize) {
-        let c = self.tick();
-        self.rstamp[fi] = c;
-        for &(caller, p) in self.ret_readers.get(fi) {
-            self.pending[caller as usize][(p >> 6) as usize] |= 1u64 << (p & 63);
-        }
-    }
-
-    /// The first pending RPO position `>= r` of `fi`, or `NONE`.
-    fn next_pending(&self, fi: usize, r: usize) -> u32 {
-        let pend = &self.pending[fi];
+    fn next_pending(&self, r: usize) -> u32 {
+        let pend = &self.pending;
         let mut w = r >> 6;
         if w >= pend.len() {
             return NONE;
@@ -342,141 +370,164 @@ impl<'a> Solver<'a> {
         }
     }
 
-    /// Has any of `vals` or the return facts of `callee` changed at or after `since`?
-    fn changed_since(&self, fi: usize, vals: &[u32], callee: u32, since: u32) -> bool {
-        let vs = &self.vstamp[fi];
+    fn changed_since(
+        &self,
+        vals: &[u32],
+        callee: u32,
+        since_v: u32,
+        since_r: u32,
+        rstamp: &[u32],
+    ) -> bool {
         for &v in vals {
-            if vs[v as usize] >= since {
+            if self.vstamp[v as usize] >= since_v {
                 return true;
             }
         }
-        callee != NONE && self.rstamp[callee as usize] >= since
+        callee != NONE && rstamp[callee as usize] >= since_r
     }
 
-    fn enqueue(&mut self, f: usize) {
-        if !self.queued[f] {
-            self.queued[f] = true;
-            self.work.push_back(f);
+    fn ensure_thresholds(
+        &mut self,
+        f: &SsaFunction,
+        seeds: &[i64],
+        module_seeds: &HashMap<u32, Vec<i64>>,
+    ) {
+        if self.thresholds.is_empty() {
+            let ms = module_seeds.get(&f.mod_atom).map(|v| v.as_slice()).unwrap_or(&[]);
+            self.thresholds = function_thresholds(f, seeds, ms);
         }
     }
 
-    fn enqueue_callers(&mut self, fi: usize) {
-        for k in self.callers.start[fi]..self.callers.start[fi + 1] {
-            let c = self.callers.items[k as usize] as usize;
-            self.enqueue(c);
-        }
-    }
-
-    /// Join `x` into value `v` of function `fi`; returns `true` on change.
-    fn update(&mut self, fi: usize, v: ValId, x: ValFact) -> bool {
+    fn update(
+        &mut self,
+        f: &SsaFunction,
+        v: ValId,
+        x: ValFact,
+        seeds: &[i64],
+        module_seeds: &HashMap<u32, Vec<i64>>,
+    ) -> bool {
         let i = v.0 as usize;
-        if !self.st.known[fi][i] {
-            self.st.known[fi][i] = true;
-            self.st.vals[fi][i] = x;
-            self.touch_val(fi, i);
+        if !self.known[i] {
+            self.known[i] = true;
+            self.vals[i] = x;
+            self.touch_val(i);
             return true;
         }
-        let old = self.st.vals[fi][i];
+        let old = self.vals[i];
         if facts::leq(x, old) {
             return false;
         }
-        self.counts[fi][i] += 1;
-        let new = if self.counts[fi][i] > WIDEN_AFTER {
-            facts::widen(old, x, &self.thresholds[fi])
+        self.counts[i] += 1;
+        let new = if self.counts[i] > WIDEN_AFTER {
+            self.ensure_thresholds(f, seeds, module_seeds);
+            facts::widen(old, x, &self.thresholds)
         } else {
             facts::join(old, x)
         };
-        self.st.vals[fi][i] = new;
+        self.vals[i] = new;
         if new != old {
-            self.touch_val(fi, i);
+            self.touch_val(i);
         }
         new != old
     }
 
-    fn update_ret(&mut self, fi: usize, k: usize, x: ValFact) -> bool {
-        if !self.st.rets_known[fi][k] {
-            self.st.rets_known[fi][k] = true;
-            self.st.rets[fi][k] = x;
-            self.touch_ret(fi);
+    fn update_ret(
+        &mut self,
+        f: &SsaFunction,
+        k: usize,
+        x: ValFact,
+        seeds: &[i64],
+        module_seeds: &HashMap<u32, Vec<i64>>,
+    ) -> bool {
+        if !self.rets_known[k] {
+            self.rets_known[k] = true;
+            self.rets[k] = x;
             return true;
         }
-        let old = self.st.rets[fi][k];
+        let old = self.rets[k];
         if facts::leq(x, old) {
             return false;
         }
-        self.ret_counts[fi][k] += 1;
-        let new = if self.ret_counts[fi][k] > WIDEN_AFTER {
-            facts::widen(old, x, &self.thresholds[fi])
+        self.ret_counts[k] += 1;
+        let new = if self.ret_counts[k] > WIDEN_AFTER {
+            self.ensure_thresholds(f, seeds, module_seeds);
+            facts::widen(old, x, &self.thresholds)
         } else {
             facts::join(old, x)
         };
-        self.st.rets[fi][k] = new;
-        if new != old {
-            self.touch_ret(fi);
-        }
+        self.rets[k] = new;
         new != old
     }
 
-    fn known_all(&self, fi: usize, vs: &[ValId]) -> bool {
-        vs.iter().all(|v| self.st.known[fi][v.0 as usize])
+    fn known_all(&self, vs: &[ValId]) -> bool {
+        vs.iter().all(|v| self.known[v.0 as usize])
     }
 
-    fn mark_exec(&mut self, fi: usize, b: usize) -> bool {
-        if self.st.exec[fi][b] {
+    fn mark_exec(&mut self, b: usize) -> bool {
+        if self.exec[b] {
             false
         } else {
-            self.st.exec[fi][b] = true;
+            self.exec[b] = true;
             true
         }
     }
 
-    fn call_args(&mut self, fi: usize, callee: usize, args: &[ValId]) {
-        if !self.known_all(fi, args) {
-            return;
+    fn edge(
+        &mut self,
+        f: &SsaFunction,
+        target: usize,
+        args: &[ValId],
+        refine: Option<&facts::EdgeRefine>,
+        seeds: &[i64],
+        module_seeds: &HashMap<u32, Vec<i64>>,
+    ) -> bool {
+        if !self.known_all(args) {
+            return self.mark_exec(target);
         }
-        let p: &'a SsaProgram = self.p;
-        let ps = &p.functions[callee].blocks[0].params;
-        let mut changed = !self.st.live[callee];
-        self.st.live[callee] = true;
-        changed |= self.mark_exec(callee, 0);
-        for (k, a) in args.iter().enumerate() {
-            let x = self.st.vals[fi][a.0 as usize];
-            if self.update(callee, ps[k], x) {
-                changed = true;
-            }
-        }
-        if changed {
-            self.enqueue(callee);
-        }
-    }
-
-    fn edge(&mut self, fi: usize, target: usize, args: &[ValId], refine: Option<&facts::EdgeRefine>) -> bool {
-        if !self.known_all(fi, args) {
-            return self.mark_exec(fi, target);
-        }
-        let mut changed = self.mark_exec(fi, target);
-        let p: &'a SsaProgram = self.p;
-        let ps = &p.functions[fi].blocks[target].params;
+        let mut changed = self.mark_exec(target);
+        let ps = &f.blocks[target].params;
         for (k, a) in args.iter().enumerate() {
             let x = match refine {
-                Some(r) => facts::edge_arg_fact(r, &self.st.vals[fi], *a),
-                None => self.st.vals[fi][a.0 as usize],
+                Some(r) => facts::edge_arg_fact(r, &self.vals, *a),
+                None => self.vals[a.0 as usize],
             };
-            if self.update(fi, ps[k], x) {
+            if self.update(f, ps[k], x, seeds, module_seeds) {
                 changed = true;
             }
         }
         changed
     }
 
-    /// Process one function until locally stable.
-    fn run_function(&mut self, fi: usize) {
-        let p: &'a SsaProgram = self.p;
+    fn record_call(&self, callee: usize, args: &[ValId], roots: &[bool], out: &mut ChunkOut) {
+        if roots[callee] || !self.known_all(args) {
+            return;
+        }
+        let start = out.call_args.len() as u32;
+        for a in args {
+            out.call_args.push(self.vals[a.0 as usize]);
+        }
+        out.calls.push((callee as u32, start, args.len() as u32));
+    }
+
+    /// Process one function until locally stable against the read-only return-fact snapshot
+    /// of the current BSP round. Returns `true` if this function's own return facts changed.
+    #[allow(clippy::too_many_arguments)]
+    fn run_local(
+        &mut self,
+        p: &SsaProgram,
+        fi: usize,
+        round: u32,
+        rets_snap: &[Vec<ValFact>],
+        rets_known_snap: &[Vec<bool>],
+        rstamp: &[u32],
+        roots: &[bool],
+        seeds: &[i64],
+        module_seeds: &HashMap<u32, Vec<i64>>,
+        scratch: &mut RunScratch,
+        chunk_out: &mut ChunkOut,
+    ) -> bool {
         let f = &p.functions[fi];
-        let mut out = Vec::new();
-        let mut ds = Vec::new();
-        let mut arms = Vec::new();
-        let no_args: Vec<ValId> = Vec::new();
+        let mut any_ret_changed = false;
         let mut changed = true;
         let mut guard = 0;
         while changed && guard < 10_000 {
@@ -484,122 +535,292 @@ impl<'a> Solver<'a> {
             guard += 1;
             let mut r = 0usize;
             loop {
-                let np = self.next_pending(fi, r);
+                let np = self.next_pending(r);
                 if np == NONE {
                     break;
                 }
                 r = np as usize + 1;
-                let b = self.rpo[fi][np as usize] as usize;
-                if !self.st.exec[fi][b] {
+                let b = self.rpo[np as usize] as usize;
+                if !self.exec[b] {
                     continue;
                 }
-                self.pending[fi][(np >> 6) as usize] &= !(1u64 << (np & 63));
-                let since = self.bstamp[fi][b];
-                self.bstamp[fi][b] = self.clock + 1;
+                self.pending[(np >> 6) as usize] &= !(1u64 << (np & 63));
+                let since_v = self.bstamp[b];
+                let since_r = self.bround[b];
+                self.bstamp[b] = self.vclock + 1;
+                self.bround[b] = round + 1;
                 let blk = &f.blocks[b];
-                let bi = &self.inputs[fi];
-                let base = bi.ins_base[b] as usize;
+                let base = self.inputs.ins_base[b] as usize;
                 for (i, ins) in blk.instrs.iter().enumerate() {
-                    // The instruction's uses, precomputed (`ir::instr_uses` order).
                     let n = base + i;
-                    let (ulo, uhi) = (self.inputs[fi].ins_vals[n] as usize, self.inputs[fi].ins_vals[n + 1] as usize);
-                    if since != 0 {
-                        let bi = &self.inputs[fi];
-                        if !self.changed_since(fi, &bi.vals[ulo..uhi], bi.ins_callee[n], since) {
+                    let (ulo, uhi) = (
+                        self.inputs.ins_vals[n] as usize,
+                        self.inputs.ins_vals[n + 1] as usize,
+                    );
+                    if since_v != 0 {
+                        let vals = &self.inputs.vals[ulo..uhi];
+                        if !self.changed_since(
+                            vals,
+                            self.inputs.ins_callee[n],
+                            since_v,
+                            since_r,
+                            rstamp,
+                        ) {
                             continue;
                         }
                     }
                     if let Some(t) = ir::instr_side_exit(ins) {
-                        changed |= self.mark_exec(fi, t.0 as usize);
+                        changed |= self.mark_exec(t.0 as usize);
                     }
                     if let SsaInstr::CallDirect { callee, args, .. } = ins {
-                        self.call_args(fi, callee.0 as usize, args);
-                        if !self.st.rets_known[callee.0 as usize].iter().all(|k| *k) {
+                        let c = callee.0 as usize;
+                        self.record_call(c, args, roots, chunk_out);
+                        if !rets_known_snap[c].iter().all(|k| *k) {
                             continue;
                         }
                     }
-                    let known = &self.st.known[fi];
-                    if !self.inputs[fi].vals[ulo..uhi].iter().all(|&v| known[v as usize]) {
+                    if !self.inputs.vals[ulo..uhi]
+                        .iter()
+                        .all(|&v| self.known[v as usize])
+                    {
                         continue;
                     }
-                    out.clear();
-                    ds.clear();
-                    facts::transfer(f, &self.p.literals, ins, &self.st.vals[fi], &self.st.rets, &mut out);
-                    ir::instr_defs(ins, &mut ds);
-                    for k in 0..ds.len().min(out.len()) {
-                        changed |= self.update(fi, ds[k], out[k]);
+                    scratch.out.clear();
+                    scratch.ds.clear();
+                    facts::transfer(f, &p.literals, ins, &self.vals, rets_snap, &mut scratch.out);
+                    ir::instr_defs(ins, &mut scratch.ds);
+                    let n_defs = scratch.ds.len().min(scratch.out.len());
+                    for k in 0..n_defs {
+                        changed |= self.update(f, scratch.ds[k], scratch.out[k], seeds, module_seeds);
                     }
                 }
-                if since != 0 {
-                    let bi = &self.inputs[fi];
-                    let vs = &bi.tvals[bi.term_vals[b] as usize..bi.term_vals[b + 1] as usize];
-                    if !self.changed_since(fi, vs, bi.term_callee[b], since) {
+                if since_v != 0 {
+                    let tl = self.inputs.term_vals[b] as usize;
+                    let th = self.inputs.term_vals[b + 1] as usize;
+                    let vs = &self.inputs.tvals[tl..th];
+                    if !self.changed_since(vs, self.inputs.term_callee[b], since_v, since_r, rstamp) {
                         continue;
                     }
                 }
-                // Normal edges (Jump / Branch / Switch), refined like the core checker.
-                let guard = match &blk.term {
-                    SsaTerm::Branch { cond, .. } => self.st.known[fi][cond.0 as usize],
-                    SsaTerm::Switch { val, .. } => self.st.known[fi][val.0 as usize],
+                let term_guard = match &blk.term {
+                    SsaTerm::Branch { cond, .. } => self.known[cond.0 as usize],
+                    SsaTerm::Switch { val, .. } => self.known[val.0 as usize],
                     _ => true,
                 };
-                if guard {
-                    arms.clear();
-                    ir::term_arms(&blk.term, &mut arms);
-                    for &(arm, tb) in &arms {
-                        let rf = facts::refine_arm(f, &self.defs[fi], &self.st.vals[fi], &blk.term, arm);
+                if term_guard {
+                    scratch.arms.clear();
+                    ir::term_arms(&blk.term, &mut scratch.arms);
+                    for &(arm, tb) in &scratch.arms {
+                        let rf = facts::refine_arm(f, &self.defs, &self.vals, &blk.term, arm);
                         if rf.feasible {
-                            let args = ir::arm_args(&blk.term, arm).unwrap_or(&no_args);
-                            changed |= self.edge(fi, tb.0 as usize, args, Some(&rf));
+                            let args = ir::arm_args(&blk.term, arm).map_or(&[][..], Vec::as_slice);
+                            changed |= self.edge(f, tb.0 as usize, args, Some(&rf), seeds, module_seeds);
                         }
                     }
                 }
                 match &blk.term {
                     SsaTerm::Return(vs) => {
-                        if self.known_all(fi, vs) {
-                            let mut rc = false;
+                        if self.known_all(vs) {
                             for (k, v) in vs.iter().enumerate() {
-                                let x = self.st.vals[fi][v.0 as usize];
-                                rc |= self.update_ret(fi, k, x);
-                            }
-                            if rc {
-                                self.enqueue_callers(fi);
+                                let x = self.vals[v.0 as usize];
+                                any_ret_changed |= self.update_ret(f, k, x, seeds, module_seeds);
                             }
                         }
                     }
                     SsaTerm::TailCallDirect { callee, args } => {
                         let c = callee.0 as usize;
-                        self.call_args(fi, c, args);
-                        if self.st.rets_known[c].iter().all(|k| *k) {
-                            let mut rc = false;
-                            for k in 0..self.st.rets[fi].len() {
-                                let x = self.st.rets[c][k];
-                                rc |= self.update_ret(fi, k, x);
-                            }
-                            if rc {
-                                self.enqueue_callers(fi);
+                        self.record_call(c, args, roots, chunk_out);
+                        if rets_known_snap[c].iter().all(|k| *k) {
+                            let n_rets = self.rets.len();
+                            for (k, &x) in rets_snap[c].iter().enumerate().take(n_rets) {
+                                any_ret_changed |= self.update_ret(f, k, x, seeds, module_seeds);
                             }
                         }
                     }
-                    SsaTerm::TailCallApply { .. } | SsaTerm::TailCallFun { .. } | SsaTerm::TailCallBif { .. } => {
-                        let mut rc = false;
-                        for k in 0..self.st.rets[fi].len() {
-                            rc |= self.update_ret(fi, k, ValFact::Any);
-                        }
-                        if rc {
-                            self.enqueue_callers(fi);
+                    SsaTerm::TailCallApply { .. }
+                    | SsaTerm::TailCallFun { .. }
+                    | SsaTerm::TailCallBif { .. } => {
+                        for k in 0..self.rets.len() {
+                            any_ret_changed |= self.update_ret(f, k, ValFact::Any, seeds, module_seeds);
                         }
                     }
                     _ => {}
                 }
             }
         }
+        any_ret_changed
+    }
+}
+
+struct Solver<'a> {
+    p: &'a SsaProgram,
+    seeds: &'a [i64],
+    module_seeds: &'a HashMap<u32, Vec<i64>>,
+    states: Vec<FuncState>,
+    live: Vec<bool>,
+    roots: Vec<bool>,
+    /// Read-only return-fact snapshots visible during a BSP round; updated in the merge phase.
+    rets_snap: Vec<Vec<ValFact>>,
+    rets_known_snap: Vec<Vec<bool>>,
+    /// BSP round + 1 when a function's return facts last changed.
+    rstamp: Vec<u32>,
+    round: u32,
+    /// Blocks reading the return facts of a function: `(caller, RPO position)`.
+    ret_readers: Csr<(u32, u32)>,
+    /// Callers of each function, in increasing order, without duplicates.
+    callers: Csr<u32>,
+    frontier: Vec<usize>,
+    next_frontier: Vec<usize>,
+    in_next: Vec<bool>,
+}
+
+impl<'a> Solver<'a> {
+    fn mark_next(&mut self, f: usize) {
+        if !self.in_next[f] {
+            self.in_next[f] = true;
+            self.next_frontier.push(f);
+        }
     }
 
+    fn publish_ret_change(&mut self, fi: usize, stamp: u32) {
+        self.rets_snap[fi].copy_from_slice(&self.states[fi].rets);
+        self.rets_known_snap[fi].copy_from_slice(&self.states[fi].rets_known);
+        self.rstamp[fi] = stamp;
+        for &(caller, p) in self.ret_readers.get(fi) {
+            self.states[caller as usize].pending[(p >> 6) as usize] |= 1u64 << (p & 63);
+        }
+        for k in self.callers.start[fi]..self.callers.start[fi + 1] {
+            let c = self.callers.items[k as usize] as usize;
+            self.mark_next(c);
+        }
+    }
+
+    /// Bulk-synchronous parallel fixpoint: every round runs all functions in `self.frontier`
+    /// concurrently against the immutable return-fact snapshot from before the round, then
+    /// merges return-fact updates and non-root call arguments in ascending function order.
+    /// The result is deterministic and independent of thread count.
     fn solve(&mut self) {
-        while let Some(f) = self.work.pop_front() {
-            self.queued[f] = false;
-            self.run_function(f);
+        let threads = crate::parallel::threads();
+        while !self.frontier.is_empty() {
+            self.round += 1;
+            let round = self.round;
+            let chunk_outs: Vec<ChunkOut> = if threads <= 1 || self.frontier.len() <= 32 {
+                let mut scratch = RunScratch::new();
+                let mut out = ChunkOut::default();
+                for &fi in &self.frontier {
+                    if self.states[fi].run_local(
+                        self.p,
+                        fi,
+                        round,
+                        &self.rets_snap,
+                        &self.rets_known_snap,
+                        &self.rstamp,
+                        &self.roots,
+                        self.seeds,
+                        self.module_seeds,
+                        &mut scratch,
+                        &mut out,
+                    ) {
+                        out.ret_changed.push(fi as u32);
+                    }
+                }
+                vec![out]
+            } else {
+                let nf = self.states.len();
+                let chunk_len = (nf / (threads * 4)).max(64);
+                let mut tasks: Vec<(usize, usize, &mut [FuncState], &[usize])> = Vec::new();
+                let mut f_pos = 0usize;
+                for (ci, slice) in self.states.chunks_mut(chunk_len).enumerate() {
+                    let lo = ci * chunk_len;
+                    let hi = lo + slice.len();
+                    let start = f_pos;
+                    while f_pos < self.frontier.len() && self.frontier[f_pos] < hi {
+                        f_pos += 1;
+                    }
+                    if start < f_pos {
+                        tasks.push((tasks.len(), lo, slice, &self.frontier[start..f_pos]));
+                    }
+                }
+                let n_tasks = tasks.len();
+                let queue = Mutex::new(tasks);
+                let outs: Vec<Mutex<ChunkOut>> =
+                    (0..n_tasks).map(|_| Mutex::new(ChunkOut::default())).collect();
+                let p = self.p;
+                let rets_snap = &self.rets_snap;
+                let rets_known_snap = &self.rets_known_snap;
+                let rstamp = &self.rstamp;
+                let roots = &self.roots;
+                let seeds = self.seeds;
+                let module_seeds = self.module_seeds;
+                crate::parallel::broadcast(threads.min(n_tasks), &|| {
+                    let mut scratch = RunScratch::new();
+                    loop {
+                        let task = {
+                            let mut q = queue.lock().unwrap();
+                            q.pop()
+                        };
+                        let Some((idx, base, slice, sub_frontier)) = task else {
+                            break;
+                        };
+                        let mut out = ChunkOut::default();
+                        for &fi in sub_frontier {
+                            if slice[fi - base].run_local(
+                                p,
+                                fi,
+                                round,
+                                rets_snap,
+                                rets_known_snap,
+                                rstamp,
+                                roots,
+                                seeds,
+                                module_seeds,
+                                &mut scratch,
+                                &mut out,
+                            ) {
+                                out.ret_changed.push(fi as u32);
+                            }
+                        }
+                        *outs[idx].lock().unwrap() = out;
+                    }
+                });
+                outs.into_iter().map(|m| m.into_inner().unwrap()).collect()
+            };
+
+            let stamp = round + 1;
+            for co in chunk_outs {
+                for fi in co.ret_changed {
+                    self.publish_ret_change(fi as usize, stamp);
+                }
+                for (callee, start, len) in co.calls {
+                    let c = callee as usize;
+                    let args = &co.call_args[start as usize..(start + len) as usize];
+                    let ps = &self.p.functions[c].blocks[0].params;
+                    let mut changed = !self.live[c];
+                    self.live[c] = true;
+                    changed |= self.states[c].mark_exec(0);
+                    for (k, &x) in args.iter().enumerate() {
+                        if self.states[c].update(
+                            &self.p.functions[c],
+                            ps[k],
+                            x,
+                            self.seeds,
+                            self.module_seeds,
+                        ) {
+                            changed = true;
+                        }
+                    }
+                    if changed {
+                        self.mark_next(c);
+                    }
+                }
+            }
+
+            self.frontier.clear();
+            std::mem::swap(&mut self.frontier, &mut self.next_frontier);
+            self.frontier.sort_unstable();
+            for &fi in &self.frontier {
+                self.in_next[fi] = false;
+            }
         }
     }
 
@@ -607,25 +828,22 @@ impl<'a> Solver<'a> {
     /// during the optimistic phase, e.g. calls to functions that always raise) become
     /// `Any`, so the certificate stays closed under the checker's own exec rules.
     fn repair(&mut self) -> bool {
-        // Each function's repair reads and writes only its own state, so the scan for
-        // unknown values runs on all cores and the fixes are applied in function order
-        // (Track 10B), exactly as the sequential loop did.
-        let (p, st) = (self.p, &self.st);
+        let (p, states, live) = (self.p, &self.states, &self.live);
         let found = crate::parallel::par_map_n(p.functions.len(), |fi| {
             let mut fix: Vec<ValId> = Vec::new();
             let mut ret_fix = false;
-            if !st.live[fi] {
+            if !live[fi] {
                 return (fix, ret_fix);
             }
             let f = &p.functions[fi];
-            let known = &st.known[fi];
+            let fs = &states[fi];
             let mut ds = Vec::new();
             for (b, blk) in f.blocks.iter().enumerate() {
-                if !st.exec[fi][b] {
+                if !fs.exec[b] {
                     continue;
                 }
                 for v in &blk.params {
-                    if !known[v.0 as usize] {
+                    if !fs.known[v.0 as usize] {
                         fix.push(*v);
                     }
                 }
@@ -633,38 +851,50 @@ impl<'a> Solver<'a> {
                     ds.clear();
                     ir::instr_defs(ins, &mut ds);
                     for d in &ds {
-                        if !known[d.0 as usize] {
+                        if !fs.known[d.0 as usize] {
                             fix.push(*d);
                         }
                     }
                 }
             }
-            if st.rets_known[fi].iter().any(|k| !*k) {
-                ret_fix = has_return(f, &st.exec[fi]);
+            if fs.rets_known.iter().any(|k| !*k) {
+                ret_fix = has_return(f, &fs.exec);
             }
             (fix, ret_fix)
         });
         let mut any = false;
+        let stamp = self.round + 1;
         for (fi, (fix, ret_fix)) in found.into_iter().enumerate() {
             if !fix.is_empty() {
                 for v in fix {
-                    self.st.known[fi][v.0 as usize] = true;
-                    self.st.vals[fi][v.0 as usize] = ValFact::Any;
-                    self.touch_val(fi, v.0 as usize);
+                    self.states[fi].known[v.0 as usize] = true;
+                    self.states[fi].vals[v.0 as usize] = ValFact::Any;
+                    self.states[fi].touch_val(v.0 as usize);
                 }
                 any = true;
-                self.enqueue(fi);
+                self.mark_next(fi);
             }
             if ret_fix {
-                for k in 0..self.st.rets[fi].len() {
-                    if !self.st.rets_known[fi][k] {
-                        self.st.rets_known[fi][k] = true;
-                        self.st.rets[fi][k] = ValFact::Any;
-                        self.touch_ret(fi);
-                        any = true;
-                        self.enqueue_callers(fi);
+                let mut rc = false;
+                for k in 0..self.states[fi].rets.len() {
+                    if !self.states[fi].rets_known[k] {
+                        self.states[fi].rets_known[k] = true;
+                        self.states[fi].rets[k] = ValFact::Any;
+                        rc = true;
                     }
                 }
+                if rc {
+                    any = true;
+                    self.publish_ret_change(fi, stamp);
+                }
+            }
+        }
+        if any {
+            self.frontier.clear();
+            std::mem::swap(&mut self.frontier, &mut self.next_frontier);
+            self.frontier.sort_unstable();
+            for &fi in &self.frontier {
+                self.in_next[fi] = false;
             }
         }
         any
@@ -674,10 +904,17 @@ impl<'a> Solver<'a> {
 /// Does `f` have an executable block ending in a return (or a tail call)?
 fn has_return(f: &SsaFunction, exec: &[bool]) -> bool {
     f.blocks.iter().enumerate().any(|(b, blk)| {
-        exec[b] && !matches!(blk.term, SsaTerm::Raise { .. } | SsaTerm::Unreachable | SsaTerm::Jump { .. } | SsaTerm::Branch { .. } | SsaTerm::Switch { .. })
+        exec[b]
+            && !matches!(
+                blk.term,
+                SsaTerm::Raise { .. }
+                    | SsaTerm::Unreachable
+                    | SsaTerm::Jump { .. }
+                    | SsaTerm::Branch { .. }
+                    | SsaTerm::Switch { .. }
+            )
     })
 }
-
 
 /// Run the whole-program inference. `seeds` are extra widening thresholds.
 pub fn infer(p: &SsaProgram, seeds: &[i64]) -> Inference {
@@ -691,25 +928,10 @@ pub fn infer_seeded(
     module_seeds: &HashMap<u32, Vec<i64>>,
 ) -> Inference {
     let nf = p.functions.len();
-    // Per-function solver state, built and allocated on all cores (Track 9B / 10B),
-    // gathered in function order.
     struct Per {
-        defs: Vec<DefSite>,
-        rpo: Vec<u32>,
-        thresholds: Vec<i64>,
-        inputs: Inputs,
+        state: FuncState,
         /// `MakeFun` targets (address-taken functions).
         made: Vec<u32>,
-        vals: Vec<ValFact>,
-        known: Vec<bool>,
-        rets: Vec<ValFact>,
-        rets_known: Vec<bool>,
-        exec: Vec<bool>,
-        counts: Vec<u32>,
-        ret_counts: Vec<u32>,
-        vstamp: Vec<u32>,
-        bstamp: Vec<u32>,
-        pending: Vec<u64>,
         /// `(callee, (this function, RPO position))` of every block reading a callee's
         /// return facts (callees `< nf` only).
         reads_ret: Vec<(u32, (u32, u32))>,
@@ -718,7 +940,6 @@ pub fn infer_seeded(
     }
     let per = crate::parallel::par_map_n(nf, |fi| {
         let f = &p.functions[fi];
-        let ms = module_seeds.get(&f.mod_atom).map(|v| v.as_slice()).unwrap_or(&[]);
         let defs = cfg::def_sites(f);
         let mut inputs = inputs_of(f, &defs);
         let rpo = cfg::rpo(f);
@@ -733,15 +954,21 @@ pub fn infer_seeded(
                 continue;
             }
             let lo = inputs.ins_base[b] as usize;
-            let hi = if b + 1 < pos.len() { inputs.ins_base[b + 1] as usize } else { inputs.ins_callee.len() };
+            let hi = if b + 1 < pos.len() {
+                inputs.ins_base[b + 1] as usize
+            } else {
+                inputs.ins_callee.len()
+            };
             let first = reads_ret.len();
-            for &c in inputs.ins_callee[lo..hi].iter().chain(std::iter::once(&inputs.term_callee[b])) {
+            for &c in inputs.ins_callee[lo..hi]
+                .iter()
+                .chain(std::iter::once(&inputs.term_callee[b]))
+            {
                 if (c as usize) < nf && !reads_ret[first..].contains(&(c, (fi as u32, p))) {
                     reads_ret.push((c, (fi as u32, p)));
                 }
             }
         }
-        // Every direct callee (also from blocks outside the RPO, as `callgraph::callees`).
         let mut cs: Vec<u32> = inputs
             .ins_callee
             .iter()
@@ -768,45 +995,30 @@ pub fn infer_seeded(
         let nr = f.ret_types.len();
         let nb = f.blocks.len();
         Per {
-            thresholds: function_thresholds(f, seeds, ms),
-            rpo,
-            pending,
+            state: FuncState {
+                vals: vec![ValFact::Any; nv],
+                known: vec![false; nv],
+                rets: vec![ValFact::Any; nr],
+                rets_known: vec![false; nr],
+                exec: vec![false; nb],
+                counts: vec![0u32; nv],
+                ret_counts: vec![0u32; nr],
+                vclock: 0,
+                vstamp: vec![0u32; nv],
+                bstamp: vec![0u32; nb],
+                bround: vec![0u32; nb],
+                pending,
+                defs,
+                rpo,
+                inputs,
+                thresholds: Vec::new(),
+            },
+            made,
             reads_ret,
             callees,
-            defs,
-            inputs,
-            made,
-            vals: vec![ValFact::Any; nv],
-            known: vec![false; nv],
-            rets: vec![ValFact::Any; nr],
-            rets_known: vec![false; nr],
-            exec: vec![false; nb],
-            counts: vec![0u32; nv],
-            ret_counts: vec![0u32; nr],
-            vstamp: vec![0u32; nv],
-            bstamp: vec![0u32; nb],
         }
     });
-    let mut st = Inference {
-        vals: Vec::with_capacity(nf),
-        known: Vec::with_capacity(nf),
-        rets: Vec::with_capacity(nf),
-        rets_known: Vec::with_capacity(nf),
-        exec: Vec::with_capacity(nf),
-        live: vec![false; nf],
-    };
-    let mut counts = Vec::with_capacity(nf);
-    let mut ret_counts = Vec::with_capacity(nf);
-    let mut defs = Vec::with_capacity(nf);
-    let mut rpo = Vec::with_capacity(nf);
-    let mut thresholds = Vec::with_capacity(nf);
-    let mut vstamp = Vec::with_capacity(nf);
-    let mut bstamp = Vec::with_capacity(nf);
-    let mut inputs = Vec::with_capacity(nf);
-    let mut pending = Vec::with_capacity(nf);
-    // Callers (from the same callee lists as `callgraph::callees`: `CallDirect` targets in
-    // block / instruction order, then the block's `TailCallDirect`) and address-taken roots
-    // (`callgraph::address_taken`: exports, `on_load`, `MakeFun` targets).
+
     let mut roots = vec![false; nf];
     for e in &p.exports {
         if (e.3 .0 as usize) < nf {
@@ -818,59 +1030,63 @@ pub fn infer_seeded(
             roots[o.0 as usize] = true;
         }
     }
-    let callers = Csr::build(nf, per.iter().map(|x| x.callees.as_slice()));
-    let ret_readers = Csr::build(nf, per.iter().map(|x| x.reads_ret.as_slice()));
+    let (callers, ret_readers) = if crate::parallel::threads() > 1 {
+        std::thread::scope(|s| {
+            let rr = s.spawn(|| Csr::build(nf, per.iter().map(|x| x.reads_ret.as_slice())));
+            let c = Csr::build(nf, per.iter().map(|x| x.callees.as_slice()));
+            let rr = rr.join().unwrap_or_else(|e| std::panic::resume_unwind(e));
+            (c, rr)
+        })
+    } else {
+        (
+            Csr::build(nf, per.iter().map(|x| x.callees.as_slice())),
+            Csr::build(nf, per.iter().map(|x| x.reads_ret.as_slice())),
+        )
+    };
+
+    let mut states = Vec::with_capacity(nf);
+    let mut rets_snap = Vec::with_capacity(nf);
+    let mut rets_known_snap = Vec::with_capacity(nf);
     for x in per.into_iter() {
         for &c in &x.made {
             if (c as usize) < nf {
                 roots[c as usize] = true;
             }
         }
-        st.vals.push(x.vals);
-        st.known.push(x.known);
-        st.rets.push(x.rets);
-        st.rets_known.push(x.rets_known);
-        st.exec.push(x.exec);
-        counts.push(x.counts);
-        ret_counts.push(x.ret_counts);
-        defs.push(x.defs);
-        rpo.push(x.rpo);
-        thresholds.push(x.thresholds);
-        vstamp.push(x.vstamp);
-        bstamp.push(x.bstamp);
-        inputs.push(x.inputs);
-        pending.push(x.pending);
+        let nr = x.state.rets.len();
+        rets_snap.push(vec![ValFact::Any; nr]);
+        rets_known_snap.push(vec![false; nr]);
+        states.push(x.state);
         drop(x.made);
     }
+
     let mut s = Solver {
         p,
-        st,
-        counts,
-        ret_counts,
-        defs,
-        rpo,
-        callers,
-        thresholds,
-        work: VecDeque::new(),
-        queued: vec![false; nf],
-        clock: 0,
-        vstamp,
+        seeds,
+        module_seeds,
+        states,
+        live: vec![false; nf],
+        roots,
+        rets_snap,
+        rets_known_snap,
         rstamp: vec![0u32; nf],
-        bstamp,
-        inputs,
-        pending,
+        round: 0,
         ret_readers,
+        callers,
+        frontier: Vec::new(),
+        next_frontier: Vec::new(),
+        in_next: vec![false; nf],
     };
     for fi in 0..nf {
-        if roots[fi] && !p.functions[fi].blocks.is_empty() {
-            s.st.live[fi] = true;
-            s.st.exec[fi][0] = true;
-            for v in p.functions[fi].blocks[0].params.clone() {
-                s.st.known[fi][v.0 as usize] = true;
-                s.st.vals[fi][v.0 as usize] = ValFact::Any;
-                s.touch_val(fi, v.0 as usize);
+        if s.roots[fi] && !p.functions[fi].blocks.is_empty() {
+            s.live[fi] = true;
+            s.states[fi].exec[0] = true;
+            for &v in &p.functions[fi].blocks[0].params {
+                s.states[fi].known[v.0 as usize] = true;
+                s.states[fi].vals[v.0 as usize] = ValFact::Any;
+                s.states[fi].touch_val(v.0 as usize);
             }
-            s.enqueue(fi);
+            s.frontier.push(fi);
         }
     }
     s.solve();
@@ -879,9 +1095,67 @@ pub fn infer_seeded(
         s.solve();
         rounds += 1;
     }
-    // Freeing the solver's ~10 per-function tables is tens of milliseconds of `free` on a
-    // large program: hand it to a helper thread instead of the critical path (Track 10B).
-    let Solver { st, counts, ret_counts, defs, rpo, callers, thresholds, vstamp, bstamp, inputs, pending, ret_readers, .. } = s;
-    std::thread::spawn(move || drop((counts, ret_counts, defs, rpo, callers, thresholds, vstamp, bstamp, inputs, pending, ret_readers)));
+
+    let Solver {
+        states,
+        live,
+        roots,
+        rets_snap,
+        rets_known_snap,
+        rstamp,
+        ret_readers,
+        callers,
+        frontier,
+        next_frontier,
+        in_next,
+        ..
+    } = s;
+    let mut vals = Vec::with_capacity(nf);
+    let mut known = Vec::with_capacity(nf);
+    let mut rets = Vec::with_capacity(nf);
+    let mut rets_known = Vec::with_capacity(nf);
+    let mut exec = Vec::with_capacity(nf);
+    let mut garbage = Vec::with_capacity(nf);
+    for fs in states {
+        vals.push(fs.vals);
+        known.push(fs.known);
+        rets.push(fs.rets);
+        rets_known.push(fs.rets_known);
+        exec.push(fs.exec);
+        garbage.push((
+            fs.counts,
+            fs.ret_counts,
+            fs.vstamp,
+            fs.bstamp,
+            fs.bround,
+            fs.pending,
+            fs.defs,
+            fs.rpo,
+            fs.inputs,
+            fs.thresholds,
+        ));
+    }
+    let st = Inference {
+        vals,
+        known,
+        rets,
+        rets_known,
+        exec,
+        live,
+    };
+    std::thread::spawn(move || {
+        drop((
+            garbage,
+            roots,
+            rets_snap,
+            rets_known_snap,
+            rstamp,
+            ret_readers,
+            callers,
+            frontier,
+            next_frontier,
+            in_next,
+        ))
+    });
     st
 }
