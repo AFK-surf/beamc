@@ -8,21 +8,30 @@ open Opt.FullPassSound.Licm (withBudget observedResult)
 
 variable {World : Type}
 
-/-- The instructions removed by compaction are exactly the explicit charge
-operations. Out-of-range PCs are retained so that they still get stuck. -/
-def keep (program : FullSsa.Program) (m pc : Nat) : Bool :=
-  match (program.blocks m)[pc]? with
-  | some (.control (.checkReductions _)) => false
-  | _ => true
+/-- FullSsa's two runtime checks are invisible after runtime-event erasure.
+A heap check reads no registers, binds no results, and has no failure edge. -/
+inductive ErasableCheck : FullSsa.Block → Prop where
+  | reductions (cost : Nat) : ErasableCheck (.control (.checkReductions cost))
+  | heap (words : Nat) : ErasableCheck (.prim ⟨.gcSafepoint words, [], [], none⟩)
 
 def layout (retained : Nat → Nat → Bool) : PcLayout := fun m => Compaction.position (retained m)
 
 def compact (retained : Nat → Nat → Bool) (program : FullSsa.Program) : FullSsa.Program :=
   Compaction.apply retained (fun _ _ => id) program
 
-/-- A policy can omit only an explicit reduction charge. -/
-def RemovesOnlyCharges (retained : Nat → Nat → Bool) (program : FullSsa.Program) : Prop :=
-  ∀ m pc, retained m pc = false → keep program m pc = false
+/-- A policy can omit only an existing, erasable runtime check. -/
+def RemovesOnlyChecks (retained : Nat → Nat → Bool) (program : FullSsa.Program) : Prop :=
+  ∀ m pc, retained m pc = false →
+    ∃ block, (program.blocks m)[pc]? = some block ∧ ErasableCheck block
+
+theorem RemovesOnlyChecks.keep_outside {retained : Nat → Nat → Bool} {program : FullSsa.Program}
+    (safe : RemovesOnlyChecks retained program) (m pc : Nat)
+    (outside : (program.blocks m).size ≤ pc) : retained m pc = true := by
+  cases flag : retained m pc
+  · obtain ⟨_, read, _⟩ := safe m pc flag
+    rw [Array.getElem?_eq_none outside] at read
+    contradiction
+  · rfl
 
 /-- All code belongs to the instruction fragment supported by CoreToFullSsa. -/
 def ReferenceCode (program : FullSsa.Program) : Prop :=
@@ -96,29 +105,30 @@ private theorem observed_finite (runtime : Runtime World) {p q : FullSsa.Program
     rw [observed_run runtime pRef, erase_twice]⟩
   exact ⟨_, ⟨k, rfl⟩, by simpa only [observed_run runtime qRef, erase_twice] using matchTrace⟩
 
-private theorem keep_outside (program : FullSsa.Program) (m pc : Nat)
-    (outside : (program.blocks m).size ≤ pc) : keep program m pc = true := by
-  simp [keep, Array.getElem?_eq_none outside]
-
 private theorem omitted_step (runtime : Runtime World) (program : FullSsa.Program) (state : State World)
-    (omitted : keep program state.currentModule state.frame.point.pc = false) :
+    {block : FullSsa.Block}
+    (atPc : (program.blocks state.currentModule)[state.frame.point.pc]? = some block)
+    (omitted : ErasableCheck block) :
     observedStep runtime program state = .next [] (withBudget state.advance 0) := by
-  unfold keep at omitted
-  cases lookup : (program.blocks state.currentModule)[state.frame.point.pc]? with
-  | none => simp [lookup] at omitted
-  | some block =>
-    cases block with
-    | prim body => simp [lookup] at omitted
-    | control term =>
-      cases term <;> simp only [lookup, reduceCtorEq] at omitted
-      case checkReductions cost =>
-        simp only [observedStep, FullSsa.step, lookup, FullSsa.exec, FullSsa.execTerm,
-          State.charge, observedResult]
-        have silent : eraseRuntimeEvents (Spec.charge runtime.sliceReds state.process.reds cost).1 = [] := by
-          unfold Spec.charge
-          split <;> rfl
-        rw [silent]
-        rfl
+  cases omitted with
+  | reductions cost =>
+    simp only [observedStep, FullSsa.step, atPc, FullSsa.exec, FullSsa.execTerm,
+      State.charge, observedResult]
+    have silent : eraseRuntimeEvents (Spec.charge runtime.sliceReds state.process.reds cost).1 = [] := by
+      unfold Spec.charge
+      split <;> rfl
+    rw [silent]
+    rfl
+  | heap words =>
+    simp only [observedStep, FullSsa.step, atPc, FullSsa.exec]
+    rfl
+
+private theorem skipped_step (runtime : Runtime World) (program : FullSsa.Program)
+    {retained : Nat → Nat → Bool} (safe : RemovesOnlyChecks retained program) (state : State World)
+    (skipped : retained state.currentModule state.frame.point.pc = false) :
+    observedStep runtime program state = .next [] (withBudget state.advance 0) := by
+  obtain ⟨_, atPc, omitted⟩ := safe _ _ skipped
+  exact omitted_step runtime program state atPc omitted
 
 private theorem observed_layout (place : PcLayout) (result : TracedStep (State World)) :
     observedResult (place.result result) = place.result (observedResult result) := by
@@ -135,7 +145,7 @@ private theorem retained_step (runtime : Runtime World) (program : FullSsa.Progr
 
 private def forward (runtime : Runtime World) (program : FullSsa.Program)
     (reference : ReferenceCode program) (retained : Nat → Nat → Bool)
-    (safe : RemovesOnlyCharges retained program) :
+    (safe : RemovesOnlyChecks retained program) :
     StutteringSimulation (observedStep runtime program) (observedStep runtime (compact retained program)) where
   related := fun t s => s = (layout retained).state (withBudget t 0)
   rank := fun t _ => (program.blocks t.currentModule).size - t.frame.point.pc
@@ -144,15 +154,13 @@ private def forward (runtime : Runtime World) (program : FullSsa.Program)
     subst s
     cases flag : retained t.currentModule t.frame.point.pc with
     | false =>
-      rw [omitted_step runtime program t (safe _ _ flag), TracedStep.next.injEq] at takes
+      rw [skipped_step runtime program safe t flag, TracedStep.next.injEq] at takes
       obtain ⟨rfl, rfl⟩ := takes
       have same := Compaction.omitted_advance (retained) (withBudget t 0) flag
       refine ⟨0, [], _, .nil _, same.symm, rfl, fun _ => ?_⟩
       have inside : t.frame.point.pc < (program.blocks t.currentModule).size := by
         by_contra outside
-        have rejected := safe _ _ flag
-        rw [keep_outside program _ _ (by omega)] at rejected
-        contradiction
+        exact Bool.noConfusion (flag.symm.trans (safe.keep_outside _ _ (by omega)))
       change (program.blocks t.currentModule).size - (t.frame.point.pc + 1) <
         (program.blocks t.currentModule).size - t.frame.point.pc
       omega
@@ -166,7 +174,7 @@ private def forward (runtime : Runtime World) (program : FullSsa.Program)
   finished := by
     rintro t _ ⟨rfl⟩ out final takes
     cases flag : retained t.currentModule t.frame.point.pc with
-    | false => rw [omitted_step runtime program t (safe _ _ flag)] at takes; contradiction
+    | false => rw [skipped_step runtime program safe t flag] at takes; contradiction
     | true =>
       have kept := retained_step runtime program retained (withBudget t 0) flag
       rw [observed_budget runtime reference, takes] at kept
@@ -174,7 +182,7 @@ private def forward (runtime : Runtime World) (program : FullSsa.Program)
   suspended := by
     rintro t _ ⟨rfl⟩ out t' takes
     cases flag : retained t.currentModule t.frame.point.pc with
-    | false => rw [omitted_step runtime program t (safe _ _ flag)] at takes; contradiction
+    | false => rw [skipped_step runtime program safe t flag] at takes; contradiction
     | true =>
       have kept := retained_step runtime program retained (withBudget t 0) flag
       rw [observed_budget runtime reference, takes] at kept
@@ -184,19 +192,14 @@ private def forward (runtime : Runtime World) (program : FullSsa.Program)
 
 private def backward (runtime : Runtime World) (program : FullSsa.Program)
     (reference : ReferenceCode program) (retained : Nat → Nat → Bool)
-    (safe : RemovesOnlyCharges retained program) :
+    (safe : RemovesOnlyChecks retained program) :
     StutteringSimulation (observedStep runtime (compact retained program)) (observedStep runtime program) := by
   classical
   refine StutteringSimulation.ofSourceReplay
     (fun state => (layout retained).state (withBudget state 0)) (fun _ => True) ?_
   intro state _
   have existsKept : ∃ i, retained state.currentModule (state.frame.point.pc + i) = true :=
-    ⟨(program.blocks state.currentModule).size, by
-      cases atEnd : retained state.currentModule (state.frame.point.pc + (program.blocks state.currentModule).size)
-      · have rejected := safe _ _ atEnd
-        rw [keep_outside program _ _ (Nat.le_add_left _ _)] at rejected
-        contradiction
-      · rfl⟩
+    ⟨(program.blocks state.currentModule).size, safe.keep_outside _ _ (Nat.le_add_left _ _)⟩
   let distance := Nat.find existsKept
   have kept := Nat.find_spec existsKept
   have before : ∀ i < distance, retained state.currentModule (state.frame.point.pc + i) = false :=
@@ -204,7 +207,7 @@ private def backward (runtime : Runtime World) (program : FullSsa.Program)
   obtain ⟨ready, path, _, mapped, sameModule, pc⟩ :=
     Compaction.replayOmitted (observedStep runtime program) (retained)
       (fun s => (layout retained).state (withBudget s 0)) (fun _ => True)
-      (fun s _ skipped => ⟨_, omitted_step runtime program s (safe _ _ skipped), trivial,
+      (fun s _ skipped => ⟨_, skipped_step runtime program safe s skipped, trivial,
         Compaction.omitted_advance (retained) (withBudget s 0) skipped, rfl, rfl⟩)
       distance state trivial before
   refine ⟨distance, ready, path, ?_⟩
@@ -219,13 +222,13 @@ private def backward (runtime : Runtime World) (program : FullSsa.Program)
   all_goals simp only [PcLayout.result] at matched
   all_goals first | exact ⟨by simpa only [normalized] using matched, trivial⟩ | exact matched
 
-/-- Two linked programs with the same reduction-free compacted code have
+/-- Two linked programs with the same compacted code after check erasure have
 the same finite observations from corresponding entries. The relocation
 also maps the active handlers and every saved continuation. -/
 theorem finite_of_compact_eq (runtime : Runtime World) {source target : FullSsa.Program}
     (sourceRef : ReferenceCode source) (targetRef : ReferenceCode target)
     {sourceKeep targetKeep : Nat → Nat → Bool}
-    (sourceSafe : RemovesOnlyCharges sourceKeep source) (targetSafe : RemovesOnlyCharges targetKeep target)
+    (sourceSafe : RemovesOnlyChecks sourceKeep source) (targetSafe : RemovesOnlyChecks targetKeep target)
     (code : compact targetKeep target = compact sourceKeep source) {s t : State World}
     (entry : (layout targetKeep).state (withBudget t 0) = (layout sourceKeep).state (withBudget s 0)) :
     ObservableTraceRefines (executionTraces runtime target t) (executionTraces runtime source s) := by
