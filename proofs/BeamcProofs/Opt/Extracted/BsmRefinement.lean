@@ -917,6 +917,7 @@ theorem Site.retained_of_soleUse_jump {runtime : Runtime World} {source target :
     (hexempt : ∀ u ∈ us.val, u ≠ edit.parameter → ¬ exempt u)
     (hjumpRel : ∀ vals : List FullVal,
       vals.length = dstBlkS.params.val.length →
+      (args.val.map (CoreToFullSsa.operand beforeEntry)).mapM (Operand.read s.frame.regs) = some vals →
       related
         (startFailureState runtime
           (s.withRegs (((dstBlkS.params.val.map (CoreToFullSsa.slot beforeEntry)).zip vals).foldl
@@ -1036,7 +1037,7 @@ theorem Site.retained_of_soleUse_jump {runtime : Runtime World} {source target :
         rw [hzipMapM beforeEntry s.frame.regs dstBlkS.params.val args.val hlen, hreadS]
         exact hjS
       rw [hjT]
-      exact ⟨_, _, Steps.next hstepS (.refl _), by simp [hevS, hevT], hjumpRel vals hvalsLen⟩
+      exact ⟨_, _, Steps.next hstepS (.refl _), by simp [hevS, hevT], hjumpRel vals hvalsLen hreadS⟩
   · simp [hlen, Option.bind_eq_bind] at hprojS
 
 /-- **Constructive `Site.retained` discharge for `Return` terminators** under real
@@ -1168,6 +1169,7 @@ theorem Site.retained_of_soleUse_branch {runtime : Runtime World} {source target
     (hexempt : ∀ u ∈ us.val, u ≠ edit.parameter → ¬ exempt u)
     (hyesRel : ∀ vals : List FullVal,
       vals.length = yesBlkS.params.val.length →
+      (yesArgs.val.map (CoreToFullSsa.operand beforeEntry)).mapM (Operand.read s.frame.regs) = some vals →
       related
         (startFailureState runtime
           (s.withRegs (((yesBlkS.params.val.map (CoreToFullSsa.slot beforeEntry)).zip vals).foldl
@@ -1179,6 +1181,7 @@ theorem Site.retained_of_soleUse_branch {runtime : Runtime World} {source target
           (CoreToFullSsa.blockPc after baseAfter yes.val)))
     (hnoRel : ∀ vals : List FullVal,
       vals.length = noBlkS.params.val.length →
+      (noArgs.val.map (CoreToFullSsa.operand beforeEntry)).mapM (Operand.read s.frame.regs) = some vals →
       related
         (startFailureState runtime
           (s.withRegs (((noBlkS.params.val.map (CoreToFullSsa.slot beforeEntry)).zip vals).foldl
@@ -1281,7 +1284,7 @@ theorem Site.retained_of_soleUse_branch {runtime : Runtime World} {source target
                 rw [edge_zipMapM beforeEntry s.frame.regs yesBlkS.params.val yesArgs.val hlenY, hreadS]
                 exact hjS
               rw [hjT]
-              exact ⟨_, _, Steps.next hstepS (.refl _), by simp [hevS, hevT], hyesRel vals hvalsLen⟩
+              exact ⟨_, _, Steps.next hstepS (.refl _), by simp [hevS, hevT], hyesRel vals hvalsLen hreadS⟩
           | false =>
             simp only [Bool.false_eq_true, ↓reduceIte, execEdge]
             rw [edge_zipMapM afterEntry t.frame.regs noBlkS.params.val ns1.val hlenNT]
@@ -1311,7 +1314,7 @@ theorem Site.retained_of_soleUse_branch {runtime : Runtime World} {source target
                 rw [edge_zipMapM beforeEntry s.frame.regs noBlkS.params.val noArgs.val hlenN, hreadS]
                 exact hjS
               rw [hjT]
-              exact ⟨_, _, Steps.next hstepS (.refl _), by simp [hevS, hevT], hnoRel vals hvalsLen⟩
+              exact ⟨_, _, Steps.next hstepS (.refl _), by simp [hevS, hevT], hnoRel vals hvalsLen hreadS⟩
         | _ => trivial
     · simp [hlenY, hlenN, Option.bind_eq_bind] at hprojS
   · simp [hlenY, Option.bind_eq_bind] at hprojS
@@ -1733,10 +1736,21 @@ def DirectCallCompat (beforeEntry afterEntry : List ssa.ValId)
     ftS = .callImport modAtom funAtom (argsS.map (CoreToFullSsa.operand beforeEntry)) .tail ∧
     ftT = .callImport modAtom funAtom (argsT.map (CoreToFullSsa.operand afterEntry)) .tail)
 
+/-- An actual outgoing block-argument edge of a terminator `tm`. -/
+inductive TermJumpEdge : ssa.SsaTerm → ssa.BlockId → List ssa.ValId → Prop where
+  | jump {dst : ssa.BlockId} {args : Specret.Values} :
+      TermJumpEdge (.Jump dst args) dst args.val
+  | branchYes {cond : ssa.ValId} {yes : ssa.BlockId} {ys : Specret.Values}
+      {no : ssa.BlockId} {ns : Specret.Values} :
+      TermJumpEdge (.Branch cond yes ys no ns) yes ys.val
+  | branchNo {cond : ssa.ValId} {yes : ssa.BlockId} {ys : Specret.Values}
+      {no : ssa.BlockId} {ns : Specret.Values} :
+      TermJumpEdge (.Branch cond yes ys no ns) no ns.val
+
 /-- Bundled post-step continuation obligations for a retained terminator step. -/
 structure TermContinuations (runtime : Runtime World) (source target : Program)
     (before after : ssa.SsaFunction) (baseBefore baseAfter : Nat)
-    (beforeEntry afterEntry : List ssa.ValId)
+    (beforeEntry afterEntry : List ssa.ValId) (tm : ssa.SsaTerm)
     (related : State World → State World → Prop) (s t : State World) : Prop where
   onReturn : ∀ vals : List FullVal,
     step runtime source s = returnValues s vals →
@@ -1744,9 +1758,11 @@ structure TermContinuations (runtime : Runtime World) (source target : Program)
   onReturnOne : ∀ v : FullVal,
     step runtime source s = returnValue s v →
     MatchStep (step runtime source) related s (returnValue t v)
-  onJump : ∀ (dst : ssa.BlockId) (dstBlkS : ssa.SsaBlock) (vals : List FullVal),
+  onJump : ∀ (dst : ssa.BlockId) (args : List ssa.ValId) (dstBlkS : ssa.SsaBlock) (vals : List FullVal),
+    TermJumpEdge tm dst args →
     before.blocks.val[dst.val]? = some dstBlkS →
     vals.length = dstBlkS.params.val.length →
+    (args.map (CoreToFullSsa.operand beforeEntry)).mapM (Operand.read s.frame.regs) = some vals →
     related
       (startFailureState runtime
         (s.withRegs (((dstBlkS.params.val.map (CoreToFullSsa.slot beforeEntry)).zip vals).foldl
@@ -1802,7 +1818,7 @@ theorem Site.retained_of_soleUse_term {runtime : Runtime World} {source target :
       tm' = .TailCallDirect callee { slice := s1 } →
       DirectCallCompat beforeEntry afterEntry args.val s1.val ftS ftT)
     (hcont : TermContinuations runtime source target before after baseBefore baseAfter
-      beforeEntry afterEntry related s t) :
+      beforeEntry afterEntry blk.term related s t) :
     Site runtime source target edit related s t := by
   cases htm : blk.term with
   | Return retIds =>
@@ -1818,7 +1834,7 @@ theorem Site.retained_of_soleUse_term {runtime : Runtime World} {source target :
       obtain ⟨dstBlkT, hdstT, hparamsEq⟩ := hblkParams dst dstBlkS hdstS
       exact Site.retained_of_soleUse_jump hsole hblk htm huses hsubst hprojS hprojT
         hsrcCode htgtCode hdstS hdstT hparamsEq hvals hexempt
-        (fun vals hlen => hcont.onJump dst dstBlkS vals hdstS hlen)
+        (fun vals hlen hreadS => hcont.onJump dst args.val dstBlkS vals (htm ▸ TermJumpEdge.jump) hdstS hlen hreadS)
   | Branch cond yes ys no ns =>
     have hprojS' := hprojS
     rw [htm] at hprojS'
@@ -1833,8 +1849,8 @@ theorem Site.retained_of_soleUse_term {runtime : Runtime World} {source target :
         obtain ⟨noBlkT, hnoT, hnoParamsEq⟩ := hblkParams no noBlkS hnoS
         exact Site.retained_of_soleUse_branch hsole hblk htm huses hsubst hprojS hprojT
           hsrcCode htgtCode hyesS hyesT hyesParamsEq hnoS hnoT hnoParamsEq hvals hexempt
-          (fun vals hlen => hcont.onJump yes yesBlkS vals hyesS hlen)
-          (fun vals hlen => hcont.onJump no noBlkS vals hnoS hlen)
+          (fun vals hlen hreadS => hcont.onJump yes ys.val yesBlkS vals (htm ▸ TermJumpEdge.branchYes) hyesS hlen hreadS)
+          (fun vals hlen hreadS => hcont.onJump no ns.val noBlkS vals (htm ▸ TermJumpEdge.branchNo) hnoS hlen hreadS)
   | TailCallDirect callee args =>
     have hsubst' := hsubst
     rw [htm] at hsubst'
@@ -2759,7 +2775,7 @@ inductive WholeFunctionSite (runtime : Runtime World) (source target : Program)
         tm' = .TailCallDirect callee { slice := s1 } →
         DirectCallCompat beforeEntry afterEntry args.val s1.val ftS ftT) →
       TermContinuations runtime source target before after baseBefore baseAfter
-        beforeEntry afterEntry related s t →
+        beforeEntry afterEntry blk.term related s t →
       WholeFunctionSite runtime source target edit hsole related s t
   | external :
       MatchStep (step runtime source) related s (step runtime target t) →
@@ -4841,9 +4857,11 @@ theorem hoistStateRel_retainedTerm_site {runtime : Runtime World} {source target
       blkS.term = .TailCallDirect callee args →
       tm' = .TailCallDirect callee { slice := s1 } →
       DirectCallCompat entryBlkS.params.val entryBlkT.params.val args.val s1.val ftS ftT)
-    (hjumpData : ∀ (dst : ssa.BlockId) (dstBlkS : ssa.SsaBlock) (vals : List FullVal),
+    (hjumpData : ∀ (dst : ssa.BlockId) (args : List ssa.ValId) (dstBlkS : ssa.SsaBlock) (vals : List FullVal),
+      TermJumpEdge blkS.term dst args →
       before.blocks.val[dst.val]? = some dstBlkS →
       (hlen : vals.length = dstBlkS.params.val.length) →
+      (args.map (CoreToFullSsa.operand entryBlkS.params.val)).mapM (Operand.read s.frame.regs) = some vals →
       (inFail = true → (UScalar.cast .Usize dst : Usize) ≠ h →
         ∃ succ, opt.cfg.block_succs before b = ok succ ∧ dst ∈ succ.val) ∧
       (UScalar.cast .Usize dst : Usize).val = dst.val ∧
@@ -4894,8 +4912,9 @@ theorem hoistStateRel_retainedTerm_site {runtime : Runtime World} {source target
     exact hoistStateRel_return_match edit hmeta hproc hretS
   · intro v hretS
     exact hoistStateRel_return_match edit hmeta hproc hretS
-  · intro dst dstBlkS vals hdstBlk hlen
-    obtain ⟨hsuccEdge, hdstCast, hnonHeader, hheaderCase⟩ := hjumpData dst dstBlkS vals hdstBlk hlen
+  · intro dst args dstBlkS vals hedge hdstBlk hlen hreadArgs
+    obtain ⟨hsuccEdge, hdstCast, hnonHeader, hheaderCase⟩ :=
+      hjumpData dst args dstBlkS vals hedge hdstBlk hlen hreadArgs
     exact hoistStateRel_jump_step edit inFail hfailReach hmeta hproc hvals hlen
       hsuccEdge hdstCast hnonHeader hheaderCase
 
