@@ -548,11 +548,6 @@ impl Driver {
         st.flush_waiters.clear();
     }
 
-    #[allow(dead_code)]
-    pub(crate) fn control(self: &Arc<Self>, caller: Eterm, command: u32, bytes: &[u8]) -> Vec<u8> {
-        self.control_with_proc(caller, None, command, bytes)
-    }
-
     pub(crate) fn control_with_proc(
         self: &Arc<Self>,
         caller: Eterm,
@@ -1103,12 +1098,14 @@ impl Driver {
         mut caller_proc: Option<&mut Process>,
     ) -> usize {
         let mut offset = 0;
-        let ty = st.packet();
         let packet_size = st.opts.numeric.get(&PACKET_SIZE).copied().unwrap_or(0);
         let line_delim = st.opts.numeric.get(&LINE_DELIMITER).copied().unwrap_or(10) as u8;
         let mut batch_owner: Option<(Eterm, Option<ProcRef>, bool)> = None;
         while offset < buf.len() && (st.recv.is_some() || st.opts.active != Active::No) {
             let bytes = &buf[offset..];
+            // Re-read `st.packet()` per frame: `Ty::Http` carries `st.http_headers`, which
+            // flips between request/status line, headers (incl. obs-fold), and `http_eoh`.
+            let ty = st.packet();
             let len = if ty == Ty::Raw {
                 st.recv.as_ref().map_or(0, |op| op.length)
             } else {
@@ -1286,16 +1283,6 @@ impl Driver {
         }
     }
 
-    #[allow(dead_code)]
-    pub(crate) fn command(
-        self: &Arc<Self>,
-        who: Eterm,
-        term: Eterm,
-        nosuspend: bool,
-    ) -> std::result::Result<bool, Exc> {
-        self.command_with_proc(who, None, term, nosuspend)
-    }
-
     pub(crate) fn command_with_proc(
         self: &Arc<Self>,
         who: Eterm,
@@ -1388,6 +1375,9 @@ impl Driver {
                             } else {
                                 err
                             };
+                            // Emit `inet_reply` before `deliver_frames`/`fail_read` so the
+                            // caller sees the write error before `tcp_closed`; `write_reply_to`
+                            // takes no locks on its direct path (`try_deliver_self_direct`).
                             write_reply_to(caller_proc, who, reference, self.port, Err(reply_err));
                             if err == "econnreset" {
                                 self.deliver_frames(&mut st, None);
@@ -2039,7 +2029,7 @@ mod tests {
     #[test]
     fn tcp_sendfile_control_reports_enotsup_for_file_fallback() {
         let driver = Driver::new(Eterm::NIL, Eterm::NIL, Protocol::Tcp);
-        let reply = driver.control(Eterm::NIL, CONTROL_MAGIC + TCP_SENDFILE, &[]);
+        let reply = driver.control_with_proc(Eterm::NIL, None, CONTROL_MAGIC + TCP_SENDFILE, &[]);
         assert_eq!(reply, b"\x00enotsup");
     }
 
@@ -2163,7 +2153,12 @@ mod tests {
             st.phase = Phase::Connected;
         }
 
-        let reply = driver.control(Eterm::NIL, CONTROL_MAGIC + SETOPTS, &[ACTIVE, 0, 0, 0, 2]);
+        let reply = driver.control_with_proc(
+            Eterm::NIL,
+            None,
+            CONTROL_MAGIC + SETOPTS,
+            &[ACTIVE, 0, 0, 0, 2],
+        );
         assert_eq!(reply, [1]);
         let st = driver.state();
         assert!(st.opts.active == Active::No);
@@ -2235,7 +2230,9 @@ mod tests {
         let body = heap::make_binary(&mut heap, &large);
         let inner = heap::make_list(&mut heap, &[ref_first, ref_rest, body]);
         let command = heap::make_list(&mut heap, &[first, second, inner]);
-        assert!(driver.command(Eterm::NIL, command, false).unwrap());
+        assert!(driver
+            .command_with_proc(Eterm::NIL, None, command, false)
+            .unwrap());
         {
             let st = driver.state();
             let first = st.out.front().expect("the receiver has not read any data");
@@ -2245,7 +2242,9 @@ mod tests {
 
         let tail = heap::make_binary(&mut heap, b"tail");
         let command = heap::make_list(&mut heap, &[first, second, ref_first, ref_rest, tail]);
-        assert!(driver.command(Eterm::NIL, command, false).unwrap());
+        assert!(driver
+            .command_with_proc(Eterm::NIL, None, command, false)
+            .unwrap());
 
         let mut wire = vec![0; large.len() + 12];
         peer.read_exact(&mut wire).unwrap();
@@ -2285,14 +2284,14 @@ mod tests {
         payload.extend(dup_fd.to_be_bytes());
         payload.extend(1u32.to_be_bytes());
         assert_eq!(
-            driver1.control(Eterm::NIL, CONTROL_MAGIC + FDOPEN, &payload),
+            driver1.control_with_proc(Eterm::NIL, None, CONTROL_MAGIC + FDOPEN, &payload),
             [1]
         );
         assert!(driver1.state().phase == Phase::Connected);
         let private_fd = driver1.state().fd.as_ref().unwrap().as_raw_fd();
         assert_ne!(private_fd, dup_fd);
         assert_eq!(
-            driver1.control(Eterm::NIL, CONTROL_MAGIC + IGNOREFD, &[1]),
+            driver1.control_with_proc(Eterm::NIL, None, CONTROL_MAGIC + IGNOREFD, &[1]),
             [1]
         );
         driver1.close();
@@ -2306,7 +2305,7 @@ mod tests {
         bad_payload.extend(1u32.to_be_bytes());
         let bad_driver = Driver::new(Eterm::NIL, Eterm::NIL, Protocol::Tcp);
         assert_eq!(
-            bad_driver.control(Eterm::NIL, CONTROL_MAGIC + FDOPEN, &bad_payload),
+            bad_driver.control_with_proc(Eterm::NIL, None, CONTROL_MAGIC + FDOPEN, &bad_payload),
             b"\x00einval"
         );
         bad_driver.close();
@@ -2314,8 +2313,9 @@ mod tests {
         // [P1-1] OPEN + IGNOREFD(1) + close() relinquishes the opened fd without closing it.
         let owned_driver = Driver::new(Eterm::NIL, Eterm::NIL, Protocol::Tcp);
         assert_eq!(
-            owned_driver.control(
+            owned_driver.control_with_proc(
                 Eterm::NIL,
+                None,
                 CONTROL_MAGIC + OPEN,
                 &[1, Protocol::Tcp.kind() as u8, 1],
             ),
@@ -2323,7 +2323,7 @@ mod tests {
         );
         let opened_fd = owned_driver.state().fd.as_ref().unwrap().as_raw_fd();
         assert_eq!(
-            owned_driver.control(Eterm::NIL, CONTROL_MAGIC + IGNOREFD, &[1]),
+            owned_driver.control_with_proc(Eterm::NIL, None, CONTROL_MAGIC + IGNOREFD, &[1]),
             [1]
         );
         owned_driver.close();
@@ -2336,22 +2336,34 @@ mod tests {
         // [P1-3] AF_UNIX SETOPTS/GETOPTS ignores TCP_NODELAY (10) both before and after OPEN.
         let unix_driver = Driver::new(Eterm::NIL, Eterm::NIL, Protocol::Tcp);
         assert_eq!(
-            unix_driver.control(Eterm::NIL, CONTROL_MAGIC + SETOPTS, &[10, 0, 0, 0, 1]),
+            unix_driver.control_with_proc(
+                Eterm::NIL,
+                None,
+                CONTROL_MAGIC + SETOPTS,
+                &[10, 0, 0, 0, 1],
+            ),
             [1]
         );
         assert_eq!(
-            unix_driver.control(
+            unix_driver.control_with_proc(
                 Eterm::NIL,
+                None,
                 CONTROL_MAGIC + OPEN,
                 &[5, Protocol::Tcp.kind() as u8, 0],
             ),
             [1]
         );
         assert_eq!(
-            unix_driver.control(Eterm::NIL, CONTROL_MAGIC + SETOPTS, &[10, 0, 0, 0, 1]),
+            unix_driver.control_with_proc(
+                Eterm::NIL,
+                None,
+                CONTROL_MAGIC + SETOPTS,
+                &[10, 0, 0, 0, 1],
+            ),
             [1]
         );
-        let opts_reply = unix_driver.control(Eterm::NIL, CONTROL_MAGIC + GETOPTS, &[10, 1]);
+        let opts_reply =
+            unix_driver.control_with_proc(Eterm::NIL, None, CONTROL_MAGIC + GETOPTS, &[10, 1]);
         assert_eq!(opts_reply.len(), 6);
         assert_eq!(opts_reply[0], 1);
         assert_eq!(opts_reply[1], 1);
@@ -2389,4 +2401,94 @@ mod tests {
         driver.close();
     }
 
+    #[test]
+    fn active_http_bin_multi_frame_updates_header_state_per_frame() {
+        use std::io::Write;
+        use std::net::{TcpListener, TcpStream};
+
+        let owner = scheduler::TestProcGuard::register(990_101);
+        let port = Eterm::from_port(990_101);
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (mut peer, _) = listener.accept().unwrap();
+        let fd = SocketFd::from_existing(client.as_raw_fd(), true).unwrap();
+
+        // Single TCP write containing:
+        // 1) request line (headers: false -> true)
+        // 2) folded Host header (obs-fold requires headers == true)
+        // 3) empty line -> http_eoh (headers: true -> false)
+        // 4) pipelined second request line at buffer tail (must not stall as More)
+        let wire = b"GET / HTTP/1.1\r\nHost: a\r\n b\r\n\r\nGET /next HTTP/1.1\r\n";
+        peer.write_all(wire).unwrap();
+        let mut readable = libc::pollfd {
+            fd: fd.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        assert_eq!(unsafe { libc::poll(&mut readable, 1, 5000) }, 1);
+
+        let driver = Driver::new(port, owner.pid(), Protocol::Tcp);
+        {
+            let mut st = driver.state();
+            st.fd = Some(fd);
+            st.phase = Phase::Connected;
+            st.opts.active = Active::Yes;
+            st.opts.packet = 13; // http_bin
+            st.opts.binary = true;
+            driver.pump_read(&mut st, None);
+            assert!(
+                st.inbuf.is_empty(),
+                "all 4 HTTP frames (incl. trailing pipelined request) must be consumed"
+            );
+            assert!(
+                st.http_headers,
+                "second request line must flip http_headers back to true"
+            );
+        }
+
+        let p = unsafe { owner.cell.proc_mut() };
+        scheduler::fetch_signals(p);
+        let mut frames = Vec::new();
+        while let Some(msg) = p.mbox.peek() {
+            let elems = msg.tuple_elems();
+            assert_eq!(elems.len(), 3);
+            assert_eq!(elems[0], crate::atom!("http"));
+            assert_eq!(elems[1], port);
+            frames.push(elems[2]);
+            let _ = p.mbox.remove();
+        }
+        assert_eq!(frames.len(), 4, "expected request, folded header, eoh, 2nd request");
+
+        // Frame 1: {http_request, 'GET', {abs_path, <<"/">>}, {1, 1}}
+        let f0 = frames[0].tuple_elems();
+        assert_eq!(f0[0], crate::atom!("http_request"));
+        assert_eq!(f0[1], crate::atom!("GET"));
+        assert_eq!(crate::binary::as_bytes(f0[2].tuple_elems()[1]), Some(&b"/"[..]));
+
+        // Frame 2: {http_header, _, 'Host', _, <<"a\r\n b">>} (folded header)
+        let f1 = frames[1].tuple_elems();
+        assert_eq!(f1[0], crate::atom!("http_header"));
+        assert_eq!(f1[2], crate::atom!("Host"));
+        let host_val = crate::binary::as_bytes(f1[4]).expect("binary header value");
+        assert!(
+            host_val.starts_with(b"a") && host_val.ends_with(b"b"),
+            "folded header value mismatch: {:?}",
+            String::from_utf8_lossy(host_val)
+        );
+
+        // Frame 3: http_eoh
+        assert_eq!(frames[2], crate::atom!("http_eoh"));
+
+        // Frame 4: {http_request, 'GET', {abs_path, <<"/next">>}, {1, 1}}
+        let f3 = frames[3].tuple_elems();
+        assert_eq!(f3[0], crate::atom!("http_request"));
+        assert_eq!(f3[1], crate::atom!("GET"));
+        assert_eq!(
+            crate::binary::as_bytes(f3[2].tuple_elems()[1]),
+            Some(&b"/next"[..])
+        );
+
+        drop(peer);
+        driver.close();
+    }
 }

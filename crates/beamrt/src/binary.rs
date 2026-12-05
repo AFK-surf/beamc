@@ -1356,6 +1356,11 @@ impl BsMatchState {
     }
     /// Re-derives `base` after the GC moved `bin` (keeps the relative position).
     pub fn rebase(&mut self, new_bin: Eterm) {
+        debug_assert_ne!(
+            new_bin.subtag(),
+            abi::HDR_SUB_BIN,
+            "BsMatchState::rebase expects a root binary, not HDR_SUB_BIN"
+        );
         let (_, old_off, old_size) = parts(Eterm(self.bin));
         let rel = self.offset.saturating_sub(old_off);
         let rel_end = self.end.saturating_sub(old_off);

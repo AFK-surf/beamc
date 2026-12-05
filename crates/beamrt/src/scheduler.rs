@@ -2274,6 +2274,63 @@ pub(crate) fn wake_proc(c: &ProcRef) {
     wake_process(c);
 }
 
+#[cfg(test)]
+pub(crate) struct TestProcGuard {
+    id: u64,
+    pub(crate) cell: ProcRef,
+}
+
+#[cfg(test)]
+impl TestProcGuard {
+    pub(crate) fn register(id: u64) -> Self {
+        let proc = Process::new(
+            id,
+            crate::process::Entry::Rust(None),
+            crate::process::MIN_HEAP_SIZE,
+            crate::asm_ctx::alloc_stack(64 * 1024),
+        );
+        let cell = Arc::new(ProcCell {
+            p: UnsafeCell::new(proc),
+            sh: Shared {
+                id,
+                state: AtomicU32::new(ST_RUNNING),
+                inbound: Default::default(),
+                prio_hint: AtomicUsize::new(0),
+                timed_out: AtomicU64::new(0),
+                wait_gen: AtomicU64::new(0),
+                idle_heap_deadline: AtomicU64::new(0),
+                priority: AtomicU8::new(2),
+                home: AtomicUsize::new(0),
+                alive: AtomicBool::new(true),
+                system: AtomicBool::new(false),
+                literal_generation: AtomicU64::new(pterm::NO_BORROW),
+                group_leader: Mutex::new(None),
+            },
+        });
+        runtime()
+            .shard(id)
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(id, cell.clone());
+        Self { id, cell }
+    }
+
+    pub(crate) fn pid(&self) -> Eterm {
+        Eterm::from_pid(self.id)
+    }
+}
+
+#[cfg(test)]
+impl Drop for TestProcGuard {
+    fn drop(&mut self) {
+        runtime()
+            .shard(self.id)
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.id);
+    }
+}
+
 pub fn push_signal(c: &ProcRef, sig: Signal, priority: bool) {
     // Priority messages travel in the same ordered signal queue (EEP-76 keeps signal order;
     // only the insertion point in the message queue changes); the hint makes the receiver
@@ -3974,6 +4031,12 @@ mod tests {
         // Off-heap mailbox data must decline so GC does not miss unfragmented terms.
         p.mbox.set_data(crate::mailbox::MessageQueueData::OffHeap);
         assert!(!try_deliver_self_direct(p, |_| Eterm::small(3)));
+
+        // Pending exit must decline so messages are not pushed onto an exiting process.
+        p.mbox.set_data(crate::mailbox::MessageQueueData::OnHeap);
+        p.pending_exit = crate::process::PendingExit::Some(OwnedTerm::immediate(Eterm::NORMAL));
+        assert!(!try_deliver_self_direct(p, |_| Eterm::small(4)));
+        p.pending_exit = crate::process::PendingExit::None;
     }
 
     #[test]
