@@ -2813,4 +2813,627 @@ theorem semantic_refinement_ext_wholeFunction (runtime : Runtime World) {before 
     let ⟨wf⟩ := link edit hsole hctx
     ⟨wf.toLinked⟩
 
+/-! ### Phase-Invariant Transitions (`HoistRel`) & `CoreToFullSsa.codeAt` Layout Alignment -/
+
+/-- Exemption predicate for normal execution (outside the header prefix `0 ≤ k < edit.index`):
+exempts ONLY `edit.parameter` and target-only fresh values `id.val ≥ before.val_types.val.length`
+(such as `nm = emitted.fresh` written by `Site.inserted`). -/
+def HoistExemptMain (before : ssa.SsaFunction) {after : ssa.SsaFunction}
+    {facts next : opt.facts.Facts} {fi h : Usize}
+    (edit : Hoist before after facts next fi h) (id : ssa.ValId) : Prop :=
+  id = edit.parameter ∨ before.val_types.val.length ≤ id.val
+
+/-- Exemption predicate for the header prefix `0 ≤ k ≤ edit.index` (after `hoistedJump` enters `h`,
+before `Site.removed` executes `edit.result := BsStartMatch(edit.parameter, edit.fail)`):
+additionally exempts not-yet-defined `edit.result`. -/
+def HoistExemptPrefix (before : ssa.SsaFunction) {after : ssa.SsaFunction}
+    {facts next : opt.facts.Facts} {fi h : Usize}
+    (edit : Hoist before after facts next fi h) (id : ssa.ValId) : Prop :=
+  id = edit.parameter ∨ id = edit.result ∨ before.val_types.val.length ≤ id.val
+
+theorem valuesExcept_main_to_prefix {before after : ssa.SsaFunction}
+    {facts next : opt.facts.Facts} {fi h : Usize}
+    {edit : Hoist before after facts next fi h}
+    {beforeEntry afterEntry : List ssa.ValId} {rS rT : RegFile}
+    (hvals : ValuesExcept edit.rest (HoistExemptMain before edit) beforeEntry afterEntry rS rT) :
+    ValuesExcept edit.rest (HoistExemptPrefix before edit) beforeEntry afterEntry rS rT := by
+  intro id hne
+  apply hvals id
+  rintro (h1 | h2)
+  · exact hne (Or.inl h1)
+  · exact hne (Or.inr (Or.inr h2))
+
+/-- **Phase 1 (`main → predHoisted`, `Site.inserted`):**
+Executing the hoisted `BsStartMatch` on a plain predecessor `pred` writes fresh `nm`
+(`before.val_types.val.length ≤ nm.val`) into `t.frame.regs` without disturbing
+`ValuesExcept edit.rest (HoistExemptMain before edit)` — provided no non-exempt source value
+aliases `nm` under `edit.rest`. -/
+theorem hoistRel_inserted_step {before after : ssa.SsaFunction}
+    {facts next : opt.facts.Facts} {fi h : Usize}
+    (edit : Hoist before after facts next fi h)
+    {beforeEntry afterEntry : List ssa.ValId} {s t : State World}
+    {nm : ssa.ValId} {addr : Nat} {proc : Process World}
+    (hvals : ValuesExcept edit.rest (HoistExemptMain before edit) beforeEntry afterEntry s.frame.regs t.frame.regs)
+    (hfresh : ∀ id, ¬ HoistExemptMain before edit id → edit.rest.val[id.val]?.getD id ≠ nm) :
+    ValuesExcept edit.rest (HoistExemptMain before edit) beforeEntry afterEntry
+      s.frame.regs (startState t (CoreToFullSsa.slot afterEntry nm) addr proc).frame.regs ∧
+    (CoreToFullSsa.operand afterEntry nm).read
+      (startState t (CoreToFullSsa.slot afterEntry nm) addr proc).frame.regs =
+      some (.matchCtx addr) := by
+  refine ⟨?_, ?_⟩
+  · simpa [startState, State.withRegs, State.advance] using
+      hvals.write_target_exempt hfresh (.matchCtx addr)
+  · simp [startState, State.withRegs, State.advance, CoreToFullSsa.operand, Operand.read, RegFile.write]
+
+private theorem foldl_write_preserve_except {table : Slice ssa.ValId} {exempt : ssa.ValId → Prop}
+    {beforeEntry afterEntry : List ssa.ValId} {rS rT : RegFile}
+    (hvals : ValuesExcept table exempt beforeEntry afterEntry rS rT)
+    (ps : List ssa.ValId) (vsS vsT : List FullVal)
+    (hSameLen : vsS.length = ps.length) (hSameLenT : vsT.length = ps.length)
+    (hStep : ∀ j (hj : j < ps.length),
+      (ps[j]'hj ≠ ps[j]'hj → False) ∧
+      (exempt (ps[j]'hj) ∨
+        (TablePreservesDstExcept table exempt (ps[j]'hj) ∧
+          vsS[j]'(hSameLen.symm ▸ hj) = vsT[j]'(hSameLenT.symm ▸ hj))) ∧
+      (exempt (ps[j]'hj) →
+        (∀ id, ¬ exempt id → id ≠ ps[j]'hj) ∧
+        (∀ id, ¬ exempt id → table.val[id.val]?.getD id ≠ ps[j]'hj))) :
+    ValuesExcept table exempt beforeEntry afterEntry
+      (((ps.map (CoreToFullSsa.slot beforeEntry)).zip vsS).foldl
+        (fun regs (slot, v) => regs.write slot v) rS)
+      (((ps.map (CoreToFullSsa.slot afterEntry)).zip vsT).foldl
+        (fun regs (slot, v) => regs.write slot v) rT) := by
+  induction ps generalizing vsS vsT rS rT with
+  | nil => exact hvals
+  | cons p ps ih =>
+    cases vsS with
+    | nil => cases hSameLen
+    | cons vS vsS =>
+      cases vsT with
+      | nil => cases hSameLenT
+      | cons vT vsT =>
+        simp only [List.map_cons, List.zip_cons_cons, List.foldl_cons]
+        have h0 := hStep 0 (Nat.zero_lt_succ ps.length)
+        have hnext : ValuesExcept table exempt beforeEntry afterEntry
+            (rS.write (CoreToFullSsa.slot beforeEntry p) vS)
+            (rT.write (CoreToFullSsa.slot afterEntry p) vT) := by
+          rcases h0.2.1 with hex | ⟨hpres, hveq⟩
+          · obtain ⟨hneId, hneTab⟩ := h0.2.2 hex
+            intro id hid
+            have hslotB : CoreToFullSsa.slot beforeEntry id ≠ CoreToFullSsa.slot beforeEntry p :=
+              fun heq => hneId id hid (CoreToFullSsa.slot_injective beforeEntry heq)
+            have hslotA : CoreToFullSsa.slot afterEntry (table.val[id.val]?.getD id) ≠
+                CoreToFullSsa.slot afterEntry p :=
+              fun heq => hneTab id hid (CoreToFullSsa.slot_injective afterEntry heq)
+            simpa only [CoreToFullSsa.operand, Operand.read, RegFile.write, hslotB, hslotA,
+              hslotB.symm, hslotA.symm, ↓reduceIte] using hvals id hid
+          · subst hveq
+            exact hvals.write hpres vS
+        exact ih hnext vsS vsT (Nat.succ.inj hSameLen) (Nat.succ.inj hSameLenT)
+          (fun j hj => hStep (j + 1) (Nat.succ_lt_succ hj))
+
+private theorem foldl_write_get_unique {entry : List ssa.ValId} {regs : RegFile}
+    {ps : List ssa.ValId} {vs : List FullVal} {p : ssa.ValId} {v : FullVal}
+    {idx : Nat} (hidx : idx < ps.length) (hlen : vs.length = ps.length)
+    (hpAt : ps[idx]'hidx = p) (hvAt : vs[idx]'(hlen.symm ▸ hidx) = v)
+    (huniq : ∀ j (hj : j < ps.length), idx < j → ps[j]'hj ≠ p) :
+    (CoreToFullSsa.operand entry p).read
+      (((ps.map (CoreToFullSsa.slot entry)).zip vs).foldl
+        (fun r (slot, val) => r.write slot val) regs) = some v := by
+  induction ps generalizing vs regs idx with
+  | nil => cases hidx
+  | cons q ps ih =>
+    cases vs with
+    | nil => cases hlen
+    | cons w vs =>
+      simp only [List.map_cons, List.zip_cons_cons, List.foldl_cons]
+      cases idx with
+      | zero =>
+        have hqp : q = p := hpAt
+        have hwv : w = v := hvAt
+        subst hqp; subst hwv
+        have hnotIn : ∀ j (hj : j < ps.length), ps[j]'hj ≠ q := fun j hj =>
+          huniq (j + 1) (Nat.succ_lt_succ hj) (Nat.zero_lt_succ j)
+        have hpres : ∀ (rs : List ssa.ValId) (ws : List FullVal) (r : RegFile),
+            (∀ j (hj : j < rs.length), rs[j]'hj ≠ q) →
+            (CoreToFullSsa.operand entry q).read
+              (((rs.map (CoreToFullSsa.slot entry)).zip ws).foldl
+                (fun r (slot, val) => r.write slot val) r) =
+            (CoreToFullSsa.operand entry q).read r := by
+          intro rs
+          induction rs with
+          | nil => intro _ _ _; rfl
+          | cons x xs ihx =>
+            intro ws r hne
+            cases ws with
+            | nil => rfl
+            | cons y ys =>
+              simp only [List.map_cons, List.zip_cons_cons, List.foldl_cons]
+              rw [ihx ys _ (fun j hj => hne (j + 1) (Nat.succ_lt_succ hj))]
+              have hxq : x ≠ q := hne 0 (Nat.zero_lt_succ xs.length)
+              have hslot : CoreToFullSsa.slot entry q ≠ CoreToFullSsa.slot entry x :=
+                fun heq => hxq (CoreToFullSsa.slot_injective entry heq).symm
+              simp only [CoreToFullSsa.operand, Operand.read, RegFile.write, hslot.symm, ↓reduceIte]
+        rw [hpres ps vs _ hnotIn]
+        simp only [CoreToFullSsa.operand, Operand.read, RegFile.write, ↓reduceIte]
+      | succ k =>
+        exact ih (Nat.lt_of_succ_lt_succ hidx) (Nat.succ.inj hlen) hpAt hvAt
+          (fun j hj hlt => huniq (j + 1) (Nat.succ_lt_succ hj) (Nat.succ_lt_succ hlt))
+
+/-- **Phase 2 (`predHoisted → headerPrefix 0`, `Site.hoistedJump_of_soleUse`):**
+Crossing a plain predecessor's rewritten `Jump h` edge establishes the header-prefix invariant
+at `(h, 0)`:
+1. `ValuesExcept edit.rest (HoistExemptPrefix before edit)` holds on the updated registers;
+2. `edit.parameter` holds `origVal` in source and `valsT[edit.position]` (the hoisted cursor)
+   in target! -/
+theorem hoistRel_hoistedJump_to_headerPrefix {before after : ssa.SsaFunction}
+    {facts next : opt.facts.Facts} {fi h : Usize}
+    (edit : Hoist before after facts next fi h)
+    {beforeEntry afterEntry : List ssa.ValId} {rS rT : RegFile}
+    {hdrBlk : ssa.SsaBlock} {valsT : List FullVal} {origVal : FullVal}
+    (hvals : ValuesExcept edit.rest (HoistExemptMain before edit) beforeEntry afterEntry rS rT)
+    (hlen : valsT.length = hdrBlk.params.val.length)
+    (hpidx : edit.position.val < hdrBlk.params.val.length)
+    (hparamAt : hdrBlk.params.val[edit.position.val]'hpidx = edit.parameter)
+    (hparamLast : ∀ j (hj : j < hdrBlk.params.val.length), edit.position.val < j →
+      hdrBlk.params.val[j]'hj ≠ edit.parameter)
+    (hotherPres : ∀ j (hj : j < hdrBlk.params.val.length), j ≠ edit.position.val →
+      hdrBlk.params.val[j]'hj ≠ edit.parameter →
+      TablePreservesDstExcept edit.rest (HoistExemptPrefix before edit) (hdrBlk.params.val[j]'hj))
+    (hparamNotAliased : ∀ id, ¬ HoistExemptPrefix before edit id →
+      edit.rest.val[id.val]?.getD id ≠ edit.parameter) :
+    let rS' := ((hdrBlk.params.val.map (CoreToFullSsa.slot beforeEntry)).zip
+      (valsT.set edit.position.val origVal)).foldl (fun regs (slot, v) => regs.write slot v) rS
+    let rT' := ((hdrBlk.params.val.map (CoreToFullSsa.slot afterEntry)).zip valsT).foldl
+      (fun regs (slot, v) => regs.write slot v) rT
+    ValuesExcept edit.rest (HoistExemptPrefix before edit) beforeEntry afterEntry rS' rT' ∧
+    (CoreToFullSsa.operand beforeEntry edit.parameter).read rS' = some origVal ∧
+    (CoreToFullSsa.operand afterEntry edit.parameter).read rT' =
+      some (valsT[edit.position.val]'(hlen.symm ▸ hpidx)) := by
+  have hvalsPref := valuesExcept_main_to_prefix hvals
+  have hsetLen : (valsT.set edit.position.val origVal).length = hdrBlk.params.val.length := by
+    rw [List.length_set, hlen]
+  refine ⟨?_, ?_, ?_⟩
+  · refine foldl_write_preserve_except hvalsPref hdrBlk.params.val
+      (valsT.set edit.position.val origVal) valsT hsetLen hlen (fun j hj => ?_)
+    refine ⟨fun h => h rfl, ?_, ?_⟩
+    · by_cases hjp : hdrBlk.params.val[j]'hj = edit.parameter
+      · exact Or.inl (Or.inl hjp)
+      · have hjNe : j ≠ edit.position.val := fun heq => by subst heq; exact hjp hparamAt
+        refine Or.inr ⟨hotherPres j hj hjNe hjp, ?_⟩
+        rw [List.getElem_set_ne (Ne.symm hjNe)]
+    · intro hex
+      by_cases hjp : hdrBlk.params.val[j]'hj = edit.parameter
+      · rw [hjp]
+        exact ⟨fun id hid heq => hid (Or.inl heq), hparamNotAliased⟩
+      · have hjNe : j ≠ edit.position.val := fun heq => by subst heq; exact hjp hparamAt
+        have hpr := hotherPres j hj hjNe hjp
+        exact ⟨fun id hid heq => hid (heq ▸ hex), fun id hid => hpr.2 id hid (fun heq => hid (heq ▸ hex))⟩
+  · refine foldl_write_get_unique hpidx hsetLen hparamAt ?_ hparamLast
+    rw [List.getElem_set_self]
+  · exact foldl_write_get_unique hpidx hlen hparamAt rfl hparamLast
+
+/-- **Phase 3 (`headerPrefix k → headerPrefix (k + 1)` for `k < edit.index`):**
+Any retained instruction in the header prefix `0 ≤ k < edit.index` whose destinations exclude
+`edit.parameter` and satisfy `TablePreservesDstExcept edit.rest (HoistExemptPrefix before edit)`
+preserves BOTH `ValuesExcept edit.rest (HoistExemptPrefix before edit)` AND the bitstring/cursor
+values held in `edit.parameter` on source and target! -/
+theorem hoistRel_headerPrefix_step {before after : ssa.SsaFunction}
+    {facts next : opt.facts.Facts} {fi h : Usize}
+    (edit : Hoist before after facts next fi h)
+    {beforeEntry afterEntry : List ssa.ValId} {rS rT : RegFile}
+    {origVal ctxVal : FullVal} {dsts : List ssa.ValId} {vals : List FullVal}
+    (hvals : ValuesExcept edit.rest (HoistExemptPrefix before edit) beforeEntry afterEntry rS rT)
+    (hparamS : (CoreToFullSsa.operand beforeEntry edit.parameter).read rS = some origVal)
+    (hparamT : (CoreToFullSsa.operand afterEntry edit.parameter).read rT = some ctxVal)
+    (hnoParam : edit.parameter ∉ dsts)
+    (hpres : ∀ d ∈ dsts, TablePreservesDstExcept edit.rest (HoistExemptPrefix before edit) d) :
+    let rS' := ((dsts.map (CoreToFullSsa.slot beforeEntry)).zip vals).foldl
+      (fun regs (slot, v) => regs.write slot v) rS
+    let rT' := ((dsts.map (CoreToFullSsa.slot afterEntry)).zip vals).foldl
+      (fun regs (slot, v) => regs.write slot v) rT
+    ValuesExcept edit.rest (HoistExemptPrefix before edit) beforeEntry afterEntry rS' rT' ∧
+    (CoreToFullSsa.operand beforeEntry edit.parameter).read rS' = some origVal ∧
+    (CoreToFullSsa.operand afterEntry edit.parameter).read rT' = some ctxVal := by
+  have keepParam : ∀ (entry : List ssa.ValId) (r : RegFile) (ds : List ssa.ValId) (vs : List FullVal),
+      edit.parameter ∉ ds →
+      (CoreToFullSsa.operand entry edit.parameter).read
+        (((ds.map (CoreToFullSsa.slot entry)).zip vs).foldl (fun acc (slot, v) => acc.write slot v) r) =
+      (CoreToFullSsa.operand entry edit.parameter).read r := by
+    intro entry r ds vs hnm
+    induction ds generalizing r vs with
+    | nil => rfl
+    | cons d ds ih =>
+      cases vs with
+      | nil => rfl
+      | cons v vs =>
+        simp only [List.map_cons, List.zip_cons_cons, List.foldl_cons]
+        rw [ih _ vs (fun hm => hnm (List.mem_cons_of_mem _ hm))]
+        have hne : edit.parameter ≠ d := fun heq => hnm (heq ▸ List.mem_cons_self ..)
+        have hslot : CoreToFullSsa.slot entry edit.parameter ≠ CoreToFullSsa.slot entry d :=
+          fun heq => hne (CoreToFullSsa.slot_injective entry heq)
+        simp only [CoreToFullSsa.operand, Operand.read, RegFile.write, hslot.symm, ↓reduceIte]
+  exact ⟨hvals.foldl_write dsts vals hpres,
+    (keepParam beforeEntry rS dsts vals hnoParam).trans hparamS,
+    (keepParam afterEntry rT dsts vals hnoParam).trans hparamT⟩
+
+/-- **Phase 4 (`headerPrefix edit.index → main`, `Site.removed`):**
+When `Site.removed` executes the removed `edit.result := BsStartMatch(edit.parameter, edit.fail)`
+on source (writing `.matchCtx addr` into `edit.result` while target already holds `.matchCtx addr`
+in `edit.parameter = edit.rest[edit.result]`), **`edit.result` is brought back into agreement**
+and the full `ValuesExcept edit.rest (HoistExemptMain before edit)` invariant is restored! -/
+theorem hoistRel_removed_to_main {before after : ssa.SsaFunction}
+    {facts next : opt.facts.Facts} {fi h : Usize}
+    (edit : Hoist before after facts next fi h)
+    {beforeEntry afterEntry : List ssa.ValId} {s t : State World}
+    {addr : Nat} {proc : Process World}
+    (hvals : ValuesExcept edit.rest (HoistExemptPrefix before edit) beforeEntry afterEntry s.frame.regs t.frame.regs)
+    (hparamT : (CoreToFullSsa.operand afterEntry edit.parameter).read t.frame.regs = some (.matchCtx addr))
+    (hmapRes : edit.rest.val[edit.result.val]?.getD edit.result = edit.parameter) :
+    ValuesExcept edit.rest (HoistExemptMain before edit) beforeEntry afterEntry
+      (startState s (CoreToFullSsa.slot beforeEntry edit.result) addr proc).frame.regs
+      t.frame.regs := by
+  intro id hnotMain
+  by_cases hidRes : id = edit.result
+  · subst hidRes
+    simp only [startState, State.withRegs, State.advance, CoreToFullSsa.operand, Operand.read,
+      RegFile.write, ↓reduceIte, hmapRes]
+    exact hparamT.symm
+  · have hnotPref : ¬ HoistExemptPrefix before edit id := by
+      rintro (h1 | h2 | h3)
+      · exact hnotMain (Or.inl h1)
+      · exact hidRes h2
+      · exact hnotMain (Or.inr h3)
+    have hslot : CoreToFullSsa.slot beforeEntry id ≠ CoreToFullSsa.slot beforeEntry edit.result :=
+      fun heq => hidRes (CoreToFullSsa.slot_injective beforeEntry heq)
+    simpa only [startState, State.withRegs, State.advance, CoreToFullSsa.operand, Operand.read,
+      RegFile.write, hslot, hslot.symm, ↓reduceIte] using hvals id hnotPref
+
+/-- **Phase 5 (`main → main`):**
+Any retained instruction or normal jump edge in `main` writing destinations satisfying
+`TablePreservesDstExcept edit.rest (HoistExemptMain before edit)` preserves
+`ValuesExcept edit.rest (HoistExemptMain before edit)`. -/
+theorem hoistRel_main_write_step {before after : ssa.SsaFunction}
+    {facts next : opt.facts.Facts} {fi h : Usize}
+    (edit : Hoist before after facts next fi h)
+    {beforeEntry afterEntry : List ssa.ValId} {rS rT : RegFile}
+    {dsts : List ssa.ValId} {vals : List FullVal}
+    (hvals : ValuesExcept edit.rest (HoistExemptMain before edit) beforeEntry afterEntry rS rT)
+    (hpres : ∀ d ∈ dsts, TablePreservesDstExcept edit.rest (HoistExemptMain before edit) d) :
+    ValuesExcept edit.rest (HoistExemptMain before edit) beforeEntry afterEntry
+      (((dsts.map (CoreToFullSsa.slot beforeEntry)).zip vals).foldl
+        (fun regs (slot, v) => regs.write slot v) rS)
+      (((dsts.map (CoreToFullSsa.slot afterEntry)).zip vals).foldl
+        (fun regs (slot, v) => regs.write slot v) rT) :=
+  hvals.foldl_write dsts vals hpres
+
+private theorem filter_zipIdx_ne_eq {α : Type _} (l : List α) (idx : Nat) :
+    (l.zipIdx.filter (fun p => p.2 != idx)).map Prod.fst = l.eraseIdx idx := by
+  have aux : ∀ (xs : List α) (off : Nat),
+      ((xs.zipIdx off).filter (fun p => p.2 != off + idx)).map Prod.fst = xs.eraseIdx idx := by
+    intro xs
+    induction xs generalizing idx with
+    | nil => intro _; simp [List.zipIdx, List.eraseIdx]
+    | cons x xs ih =>
+      intro off
+      cases idx with
+      | zero =>
+        simp only [List.zipIdx_cons, List.filter_cons, Nat.add_zero, bne_self_eq_false,
+          Bool.false_eq_true, ↓reduceIte, List.eraseIdx_zero]
+        have hno : ∀ (ys : List α) (n : Nat), off < n →
+            ((ys.zipIdx n).filter (fun p => p.2 != off)).map Prod.fst = ys := by
+          intro ys
+          induction ys with
+          | nil => intro _ _; rfl
+          | cons y ys ihy =>
+            intro n hn
+            have hne : (n != off) = true := by simp; omega
+            simp only [List.zipIdx_cons, List.filter_cons, hne, ↓reduceIte, List.map_cons]
+            exact congrArg (y :: ·) (ihy (n + 1) (by omega))
+        exact hno xs (off + 1) (Nat.lt_succ_self off)
+      | succ k =>
+        have hne : (off != off + (k + 1)) = true := by simp
+        simp only [List.zipIdx_cons, List.filter_cons, hne, ↓reduceIte, List.map_cons,
+          List.eraseIdx_cons_succ]
+        have hstep : off + (k + 1) = (off + 1) + k := by omega
+        rw [hstep]
+        exact congrArg (x :: ·) (ih k (off + 1))
+  simpa using aux l 0
+
+/-- **Header Row Index Alignment (`k < edit.index`, directly from `edit.removed`):**
+For every instruction row `k < edit.index.val` in the header block `h`, `edit.trimmed[k]`
+equals `edit.insertedHeader.instrs[k]`. -/
+theorem hoist_trimmed_getElem_lt {before after : ssa.SsaFunction}
+    {facts next : opt.facts.Facts} {fi h : Usize}
+    (edit : Hoist before after facts next fi h)
+    {k : Nat} (hk : k < edit.index.val) :
+    edit.trimmed.val[k]? = edit.insertedHeader.instrs.val[k]? := by
+  rw [edit.removed, filter_zipIdx_ne_eq, List.getElem?_eraseIdx_of_lt hk]
+
+/-- **Header Row Index Alignment (`edit.index ≤ k`, directly from `edit.removed`):**
+For every instruction row `k ≥ edit.index.val` in `edit.trimmed`, `edit.trimmed[k]`
+equals `edit.insertedHeader.instrs[k + 1]` (shifted by -1 after removing `edit.index`). -/
+theorem hoist_trimmed_getElem_ge {before after : ssa.SsaFunction}
+    {facts next : opt.facts.Facts} {fi h : Usize}
+    (edit : Hoist before after facts next fi h)
+    {k : Nat} (hk : edit.index.val ≤ k) :
+    edit.trimmed.val[k]? = edit.insertedHeader.instrs.val[k + 1]? := by
+  rw [edit.removed, filter_zipIdx_ne_eq, List.getElem?_eraseIdx_of_ge hk]
+
+private theorem flatten_blocks_getElem {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
+    {localEntry : ssa.FuncId → Option Nat} {link : CoreToFullSsa.Link}
+    {bs : List ssa.SsaBlock} {proj : List (List Block)}
+    (hmap : bs.mapM (fun b => CoreToFullSsa.block f base entry localEntry b link) = some proj) :
+    ∃ (hlen : proj.length = bs.length),
+      ∀ (i : Nat) (hi : i < bs.length),
+        (proj[i]'(hlen.symm ▸ hi)).length = (bs[i]'hi).instrs.val.length + 1 ∧
+        ∀ (off : Nat), off < (proj[i]'(hlen.symm ▸ hi)).length →
+          proj.flatten[(bs.take i).foldl (fun acc b => acc + b.instrs.val.length + 1) 0 + off]? =
+            (proj[i]'(hlen.symm ▸ hi))[off]? := by
+  induction bs generalizing proj with
+  | nil =>
+    cases Option.some.inj hmap
+    exact ⟨rfl, fun _ hi => False.elim (Nat.not_lt_zero _ hi)⟩
+  | cons b bs ih =>
+    simp only [List.mapM_cons] at hmap
+    obtain ⟨pb, hpb, hmap⟩ := option_bind_some_of hmap
+    obtain ⟨pbs, hpbs, hmap⟩ := option_bind_some_of hmap
+    cases Option.some.inj hmap
+    have hpbLen : pb.length = b.instrs.val.length + 1 := by
+      simp only [CoreToFullSsa.block] at hpb
+      obtain ⟨body, hbody, hpb⟩ := option_bind_some_of hpb
+      obtain ⟨last, _, hpb⟩ := option_bind_some_of hpb
+      cases Option.some.inj hpb
+      have hblen : body.length = b.instrs.val.length := by
+        have aux : ∀ {α β : Type _} (l : List α) (g : α → Option β) (r : List β),
+            l.mapM g = some r → r.length = l.length := by
+          intro α β l g
+          induction l with
+          | nil => intro r hr; cases Option.some.inj hr; rfl
+          | cons x xs ihx =>
+            intro r hr
+            simp only [List.mapM_cons] at hr
+            obtain ⟨_, _, hr⟩ := option_bind_some_of hr
+            obtain ⟨rs, hrs, hr⟩ := option_bind_some_of hr
+            cases Option.some.inj hr
+            simp [ihx rs hrs]
+        exact aux b.instrs.val _ body hbody
+      simp [hblen]
+    obtain ⟨hpbsLen, hrec⟩ := ih hpbs
+    refine ⟨by simp [hpbsLen], fun i hi => ?_⟩
+    cases i with
+    | zero =>
+      refine ⟨hpbLen, fun off hoff => ?_⟩
+      simp only [List.take_zero, List.foldl_nil, Nat.zero_add, List.flatten_cons, List.getElem_cons_zero] at hoff ⊢
+      rw [List.getElem?_append_left hoff]
+    | succ i' =>
+      have hi' : i' < bs.length := Nat.lt_of_succ_lt_succ hi
+      obtain ⟨hlenI, hgetI⟩ := hrec i' hi'
+      refine ⟨hlenI, fun off hoff => ?_⟩
+      have hfold : ((b :: bs).take (i' + 1)).foldl (fun acc x => acc + x.instrs.val.length + 1) 0 =
+          pb.length + (bs.take i').foldl (fun acc x => acc + x.instrs.val.length + 1) 0 := by
+        have hshift : ∀ (l : List ssa.SsaBlock) (n : Nat),
+            l.foldl (fun acc x => acc + x.instrs.val.length + 1) n =
+            n + l.foldl (fun acc x => acc + x.instrs.val.length + 1) 0 := by
+          intro l
+          induction l with
+          | nil => intro n; simp
+          | cons x xs ihs =>
+            intro n
+            simp only [List.foldl_cons]
+            rw [ihs (n + x.instrs.val.length + 1), ihs (0 + x.instrs.val.length + 1)]
+            omega
+        simp only [List.take_succ_cons, List.foldl_cons, Nat.zero_add]
+        rw [hshift (bs.take i') (b.instrs.val.length + 1), hpbLen]
+      rw [hfold, Nat.add_assoc, List.flatten_cons, List.getElem?_append_right (Nat.le_add_right _ _),
+        Nat.add_sub_cancel_left]
+      exact hgetI off hoff
+
+/-- **`CoreToFullSsa.codeAt` Layout Alignment for Any Projected Instruction:**
+If `CoreToFullSsa.function f base localEntry link = some arr` is placed in `program.blocks` at
+`base`, then at `pc = CoreToFullSsa.blockPc f base b + k` (`k < blk.instrs.val.length`),
+`CoreToFullSsa.codeAt program s` equals `CoreToFullSsa.instr f base entry blk.instrs.val[k] link`! -/
+theorem codeAt_instr_of_function {program : Program} {f : ssa.SsaFunction}
+    {base : Nat} {localEntry : ssa.FuncId → Option Nat} {link : CoreToFullSsa.Link}
+    {arr : Array Block} {entryBlk blk : ssa.SsaBlock} {b k : Nat} {s : State World}
+    (hfunc : CoreToFullSsa.function f base localEntry link = some arr)
+    (hplaced : ∀ off (hoff : off < arr.size), (program.blocks s.currentModule)[base + off]? = some (arr[off]'hoff))
+    (hentry : f.blocks.val.head? = some entryBlk)
+    (hblk : f.blocks.val[b]? = some blk)
+    (hk : k < blk.instrs.val.length)
+    (hpc : s.frame.point.pc = CoreToFullSsa.blockPc f base b + k) :
+    CoreToFullSsa.codeAt program s =
+      CoreToFullSsa.instr f base entryBlk.params.val (blk.instrs.val[k]'hk) link := by
+  simp only [CoreToFullSsa.function, hentry] at hfunc
+  obtain ⟨e, he, hfunc⟩ := option_bind_some_of hfunc
+  cases Option.some.inj he
+  obtain ⟨proj, hmap, hfunc⟩ := option_bind_some_of hfunc
+  cases Option.some.inj hfunc
+  obtain ⟨hprojLen, hflat⟩ := flatten_blocks_getElem hmap
+  have hbLt : b < f.blocks.val.length := (List.getElem?_eq_some_iff.mp hblk).1
+  have hblkEq : f.blocks.val[b]'hbLt = blk :=
+    Option.some.inj ((List.getElem?_eq_getElem hbLt).symm.trans hblk)
+  obtain ⟨hpbLen, hget⟩ := hflat b hbLt
+  have hkLen : k < (proj[b]'(by omega)).length := by rw [hpbLen, hblkEq]; omega
+  have hpcEq : CoreToFullSsa.blockPc f base b =
+      base + (f.blocks.val.take b).foldl (fun acc x => acc + x.instrs.val.length + 1) 0 := by
+    have hshift : ∀ (l : List ssa.SsaBlock) (n : Nat),
+        l.foldl (fun acc x => acc + x.instrs.val.length + 1) n =
+        n + l.foldl (fun acc x => acc + x.instrs.val.length + 1) 0 := by
+      intro l
+      induction l with
+      | nil => intro n; simp
+      | cons x xs ihs =>
+        intro n; simp only [List.foldl_cons]
+        rw [ihs (n + x.instrs.val.length + 1), ihs (0 + x.instrs.val.length + 1)]; omega
+    exact hshift (f.blocks.val.take b) base
+  have hflatGet := hget k hkLen
+  have hoffLt : (f.blocks.val.take b).foldl (fun acc x => acc + x.instrs.val.length + 1) 0 + k <
+      proj.flatten.length := by
+    have hsome : proj.flatten[(f.blocks.val.take b).foldl (fun acc x => acc + x.instrs.val.length + 1) 0 + k]? =
+        some ((proj[b]'(by omega))[k]'hkLen) := by
+      rw [hflatGet, List.getElem?_eq_getElem hkLen]
+    exact (List.getElem?_eq_some_iff.mp hsome).1
+  have hcode : CoreToFullSsa.codeAt program s = some ((proj[b]'(by omega))[k]'hkLen) := by
+    unfold CoreToFullSsa.codeAt
+    rw [hpc, hpcEq, Nat.add_assoc]
+    have hp := hplaced _ (by simpa using hoffLt)
+    rw [hp]
+    have hsome : proj.flatten[(f.blocks.val.take b).foldl (fun acc x => acc + x.instrs.val.length + 1) 0 + k]? =
+        some ((proj[b]'(by omega))[k]'hkLen) := by
+      rw [hflatGet, List.getElem?_eq_getElem hkLen]
+    simpa [List.getElem?_eq_getElem hoffLt] using hsome
+  -- Connect `(proj[b])[k]` to `CoreToFullSsa.instr` via `List.mapM_getElem`:
+  have hmapAt : CoreToFullSsa.block f base entryBlk.params.val localEntry blk link =
+      some (proj[b]'(by omega)) := by
+    have aux : ∀ {α β : Type _} (l : List α) (g : α → Option β) (r : List β) (i : Nat),
+        l.mapM g = some r → (hi : i < l.length) → (hr : i < r.length) → g (l[i]'hi) = some (r[i]'hr) := by
+      intro α β l g
+      induction l with
+      | nil => intro _ _ _ hi; cases hi
+      | cons x xs ihx =>
+        intro r i hm hi hr
+        simp only [List.mapM_cons] at hm
+        obtain ⟨y, hy, hm⟩ := option_bind_some_of hm
+        obtain ⟨ys, hys, hm⟩ := option_bind_some_of hm
+        cases Option.some.inj hm
+        cases i with
+        | zero => exact hy
+        | succ i' => exact ihx ys i' hys (Nat.lt_of_succ_lt_succ hi) (Nat.lt_of_succ_lt_succ hr)
+    simpa only [hblkEq] using aux f.blocks.val _ proj b hmap hbLt (by omega)
+  simp only [CoreToFullSsa.block] at hmapAt
+  obtain ⟨body, hbody, hmapAt⟩ := option_bind_some_of hmapAt
+  obtain ⟨last, _, hmapAt⟩ := option_bind_some_of hmapAt
+  have hprojBEq : proj[b]'(by omega) = body ++ [.control last] := (Option.some.inj hmapAt).symm
+  have hbodyLen : body.length = blk.instrs.val.length := by
+    have aux : ∀ {α β : Type _} (l : List α) (g : α → Option β) (r : List β),
+        l.mapM g = some r → r.length = l.length := by
+      intro α β l g
+      induction l with
+      | nil => intro r hr; cases Option.some.inj hr; rfl
+      | cons x xs ihx =>
+        intro r hr
+        simp only [List.mapM_cons] at hr
+        obtain ⟨_, _, hr⟩ := option_bind_some_of hr
+        obtain ⟨rs, hrs, hr⟩ := option_bind_some_of hr
+        cases Option.some.inj hr
+        simp [ihx rs hrs]
+    exact aux blk.instrs.val _ body hbody
+  have hinsAt : CoreToFullSsa.instr f base entryBlk.params.val (blk.instrs.val[k]'hk) link =
+      some (body[k]'(by omega)) := by
+    have aux : ∀ {α β : Type _} (l : List α) (g : α → Option β) (r : List β) (i : Nat),
+        l.mapM g = some r → (hi : i < l.length) → (hr : i < r.length) → g (l[i]'hi) = some (r[i]'hr) := by
+      intro α β l g
+      induction l with
+      | nil => intro _ _ _ hi; cases hi
+      | cons x xs ihx =>
+        intro r i hm hi hr
+        simp only [List.mapM_cons] at hm
+        obtain ⟨y, hy, hm⟩ := option_bind_some_of hm
+        obtain ⟨ys, hys, hm⟩ := option_bind_some_of hm
+        cases Option.some.inj hm
+        cases i with
+        | zero => exact hy
+        | succ i' => exact ihx ys i' hys (Nat.lt_of_succ_lt_succ hi) (Nat.lt_of_succ_lt_succ hr)
+    exact aux blk.instrs.val _ body k hbody hk (by omega)
+  rw [hcode, hinsAt]
+  congr 1
+  simp only [hprojBEq, List.getElem_append_left (by omega : k < body.length)]
+
+/-- **`CoreToFullSsa.codeAt` Layout Alignment for Any Projected Terminator:**
+If `CoreToFullSsa.function f base localEntry link = some arr` is placed in `program.blocks` at
+`base`, then at `pc = CoreToFullSsa.blockPc f base b + blk.instrs.val.length`,
+`CoreToFullSsa.codeAt program s` equals
+`(CoreToFullSsa.term f base entry blk.term link).map Block.control`! -/
+theorem codeAt_term_of_function {program : Program} {f : ssa.SsaFunction}
+    {base : Nat} {localEntry : ssa.FuncId → Option Nat} {link : CoreToFullSsa.Link}
+    {arr : Array Block} {entryBlk blk : ssa.SsaBlock} {b : Nat} {s : State World}
+    (hfunc : CoreToFullSsa.function f base localEntry link = some arr)
+    (hplaced : ∀ off (hoff : off < arr.size), (program.blocks s.currentModule)[base + off]? = some (arr[off]'hoff))
+    (hentry : f.blocks.val.head? = some entryBlk)
+    (hblk : f.blocks.val[b]? = some blk)
+    (hpc : s.frame.point.pc = CoreToFullSsa.blockPc f base b + blk.instrs.val.length) :
+    CoreToFullSsa.codeAt program s =
+      (CoreToFullSsa.term f base entryBlk.params.val localEntry blk.term link).map Block.control := by
+  simp only [CoreToFullSsa.function, hentry] at hfunc
+  obtain ⟨e, he, hfunc⟩ := option_bind_some_of hfunc
+  cases Option.some.inj he
+  obtain ⟨proj, hmap, hfunc⟩ := option_bind_some_of hfunc
+  cases Option.some.inj hfunc
+  obtain ⟨hprojLen, hflat⟩ := flatten_blocks_getElem hmap
+  have hbLt : b < f.blocks.val.length := (List.getElem?_eq_some_iff.mp hblk).1
+  have hblkEq : f.blocks.val[b]'hbLt = blk :=
+    Option.some.inj ((List.getElem?_eq_getElem hbLt).symm.trans hblk)
+  obtain ⟨hpbLen, hget⟩ := hflat b hbLt
+  have hkLen : blk.instrs.val.length < (proj[b]'(by omega)).length := by rw [hpbLen, hblkEq]; omega
+  have hpcEq : CoreToFullSsa.blockPc f base b =
+      base + (f.blocks.val.take b).foldl (fun acc x => acc + x.instrs.val.length + 1) 0 := by
+    have hshift : ∀ (l : List ssa.SsaBlock) (n : Nat),
+        l.foldl (fun acc x => acc + x.instrs.val.length + 1) n =
+        n + l.foldl (fun acc x => acc + x.instrs.val.length + 1) 0 := by
+      intro l
+      induction l with
+      | nil => intro n; simp
+      | cons x xs ihs =>
+        intro n; simp only [List.foldl_cons]
+        rw [ihs (n + x.instrs.val.length + 1), ihs (0 + x.instrs.val.length + 1)]; omega
+    exact hshift (f.blocks.val.take b) base
+  have hflatGet := hget blk.instrs.val.length hkLen
+  have hoffLt : (f.blocks.val.take b).foldl (fun acc x => acc + x.instrs.val.length + 1) 0 +
+      blk.instrs.val.length < proj.flatten.length := by
+    have hsome : proj.flatten[(f.blocks.val.take b).foldl (fun acc x => acc + x.instrs.val.length + 1) 0 +
+        blk.instrs.val.length]? = some ((proj[b]'(by omega))[blk.instrs.val.length]'hkLen) := by
+      rw [hflatGet, List.getElem?_eq_getElem hkLen]
+    exact (List.getElem?_eq_some_iff.mp hsome).1
+  have hcode : CoreToFullSsa.codeAt program s =
+      some ((proj[b]'(by omega))[blk.instrs.val.length]'hkLen) := by
+    unfold CoreToFullSsa.codeAt
+    rw [hpc, hpcEq, Nat.add_assoc]
+    have hp := hplaced _ (by simpa using hoffLt)
+    rw [hp]
+    have hsome : proj.flatten[(f.blocks.val.take b).foldl (fun acc x => acc + x.instrs.val.length + 1) 0 +
+        blk.instrs.val.length]? = some ((proj[b]'(by omega))[blk.instrs.val.length]'hkLen) := by
+      rw [hflatGet, List.getElem?_eq_getElem hkLen]
+    simpa [List.getElem?_eq_getElem hoffLt] using hsome
+  have hmapAt : CoreToFullSsa.block f base entryBlk.params.val localEntry blk link =
+      some (proj[b]'(by omega)) := by
+    have aux : ∀ {α β : Type _} (l : List α) (g : α → Option β) (r : List β) (i : Nat),
+        l.mapM g = some r → (hi : i < l.length) → (hr : i < r.length) → g (l[i]'hi) = some (r[i]'hr) := by
+      intro α β l g
+      induction l with
+      | nil => intro _ _ _ hi; cases hi
+      | cons x xs ihx =>
+        intro r i hm hi hr
+        simp only [List.mapM_cons] at hm
+        obtain ⟨y, hy, hm⟩ := option_bind_some_of hm
+        obtain ⟨ys, hys, hm⟩ := option_bind_some_of hm
+        cases Option.some.inj hm
+        cases i with
+        | zero => exact hy
+        | succ i' => exact ihx ys i' hys (Nat.lt_of_succ_lt_succ hi) (Nat.lt_of_succ_lt_succ hr)
+    simpa only [hblkEq] using aux f.blocks.val _ proj b hmap hbLt (by omega)
+  simp only [CoreToFullSsa.block] at hmapAt
+  obtain ⟨body, hbody, hmapAt⟩ := option_bind_some_of hmapAt
+  obtain ⟨last, hlast, hmapAt⟩ := option_bind_some_of hmapAt
+  have hprojBEq : proj[b]'(by omega) = body ++ [.control last] := (Option.some.inj hmapAt).symm
+  have hbodyLen : body.length = blk.instrs.val.length := by
+    have aux : ∀ {α β : Type _} (l : List α) (g : α → Option β) (r : List β),
+        l.mapM g = some r → r.length = l.length := by
+      intro α β l g
+      induction l with
+      | nil => intro r hr; cases Option.some.inj hr; rfl
+      | cons x xs ihx =>
+        intro r hr
+        simp only [List.mapM_cons] at hr
+        obtain ⟨_, _, hr⟩ := option_bind_some_of hr
+        obtain ⟨rs, hrs, hr⟩ := option_bind_some_of hr
+        cases Option.some.inj hr
+        simp [ihx rs hrs]
+    exact aux blk.instrs.val _ body hbody
+  rw [hcode, hlast]
+  simp only [Option.map_some]
+  congr 1
+  simp only [hprojBEq, List.getElem_append_right (Nat.le_of_eq hbodyLen), hbodyLen, Nat.sub_self,
+    List.getElem_cons_zero]
+
 end BeamcProofs.Opt.Extracted.Bsm
