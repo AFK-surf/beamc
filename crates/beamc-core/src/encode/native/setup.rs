@@ -19,6 +19,7 @@ pub(super) enum Setup {
     Propagate(u32),
     FrameExitRet(u32),
     Yield,
+    CallWithCtx(NativeThunk),
     CallImm { thunk: NativeThunk, with_ctx: bool, arg_idx: u8, imm: u64 },
     CallImm2 { thunk: NativeThunk, with_ctx: bool, a1: u8, v1: u32, a2: u8, v2: u32 },
     BsMatch(u32),
@@ -47,7 +48,6 @@ impl MatchedSite {
 pub(super) struct MatchCfg {
     pub(super) is_a64: bool,
     pub(super) in_cold: bool,
-    pub(super) min_nonentry_label: u32,
 }
 
 impl MatchCfg {
@@ -55,12 +55,9 @@ impl MatchCfg {
         if self.is_a64 { &A64_REGS } else { &X86_REGS }
     }
 
-    fn raise_allowed(self, rest: &[MachOp]) -> bool {
-        self.is_a64
-            || matches!(
-                rest.first(),
-                Some(MachOp::Jmp { label }) if self.in_cold || self.min_nonentry_label < *label
-            )
+    fn raise_allowed(self, _rest: &[MachOp]) -> bool {
+        // `Raise` never returns normally on either architecture; always outline its setup.
+        true
     }
 }
 
@@ -135,8 +132,9 @@ const IMM1_RULES: &[Imm1Rule] = &[
     imm1(CallTarget::Thunk(NativeThunk::CallBifDirect), 1, u32::MAX as u64, false, CtxMode::ArchBifDirect),
     imm1(CallTarget::Rt(RtSym::ApplyFun), 2, 0xFFFF, false, CtxMode::Never),
     imm1(CallTarget::Rt(RtSym::ApplyMfa), 3, 0xFFFF, false, CtxMode::Never),
-    imm1(CallTarget::Rt(RtSym::BifAdd), 2, 0xFFF, true, CtxMode::Never),
-    imm1(CallTarget::Rt(RtSym::BifSub), 2, 0xFFF, true, CtxMode::Never),
+    imm1(CallTarget::Rt(RtSym::BifAdd), 2, 0xFFF, true, CtxMode::Optional),
+    imm1(CallTarget::Rt(RtSym::BifSub), 2, 0xFFF, true, CtxMode::Optional),
+    imm1(CallTarget::Rt(RtSym::BifMul), 2, 0xFFF, true, CtxMode::Optional),
     imm1(CallTarget::Rt(RtSym::Send), 3, 1, false, CtxMode::Never),
     imm1(CallTarget::Rt(RtSym::RecvWait), 2, 1, false, CtxMode::Never),
     imm1(CallTarget::Rt(RtSym::GcAlloc), 1, u32::MAX as u64, false, CtxMode::Require),
@@ -347,12 +345,12 @@ pub(super) fn match_site(ops: &[MachOp], cfg: MatchCfg) -> Option<MatchedSite> {
         }
         // x64 4-op arm retained for callers/tests with a trailing `Trap`.
         [MachOp::MovRI { dst, imm: TERM_THE_NON_VALUE }, MachOp::FrameExit { frame }, MachOp::Ret, MachOp::Trap]
-            if !is_a64 && cfg.in_cold && *dst == regs.rets[0] =>
+            if !is_a64 && *dst == regs.rets[0] =>
         {
             return Some(MatchedSite::plain(Setup::Propagate(*frame), 4, None));
         }
         [MachOp::MovRI { dst, imm: TERM_THE_NON_VALUE }, MachOp::FrameExit { frame }, MachOp::Ret]
-            if (is_a64 || cfg.in_cold) && *dst == regs.rets[0] =>
+            if *dst == regs.rets[0] =>
         {
             return Some(MatchedSite::plain(Setup::Propagate(*frame), 3, None));
         }
@@ -374,10 +372,9 @@ pub(super) fn match_site(ops: &[MachOp], cfg: MatchCfg) -> Option<MatchedSite> {
             MachOp::CallRt { sym: RtSym::Prim, safepoint },
             ..,
         ] if [*dst, *desc, *nargs] == regs.args[..3] && *src == regs.ctx => {
-            let nargs = u32::try_from(*imm).ok()?;
             return Some(MatchedSite {
                 setup: Setup::CallImm {
-                    thunk: NativeThunk::Prim, with_ctx: true, arg_idx: 2, imm: u64::from(nargs),
+                    thunk: NativeThunk::Prim, with_ctx: true, arg_idx: 2, imm: *imm,
                 },
                 consumed: 4,
                 safepoint: Some(*safepoint),
@@ -391,10 +388,9 @@ pub(super) fn match_site(ops: &[MachOp], cfg: MatchCfg) -> Option<MatchedSite> {
             MachOp::CallRt { sym: RtSym::Prim, safepoint },
             ..,
         ] if !is_a64 && *desc == regs.args[1] && *nargs == regs.args[2] => {
-            let nargs = u32::try_from(*imm).ok()?;
             return Some(MatchedSite {
                 setup: Setup::CallImm {
-                    thunk: NativeThunk::Prim, with_ctx: true, arg_idx: 2, imm: u64::from(nargs),
+                    thunk: NativeThunk::Prim, with_ctx: true, arg_idx: 2, imm: *imm,
                 },
                 consumed: 3,
                 safepoint: Some(*safepoint),
@@ -496,27 +492,39 @@ pub(super) fn match_site(ops: &[MachOp], cfg: MatchCfg) -> Option<MatchedSite> {
         [MachOp::MovRR { dst, src }, tail @ ..] if *dst == regs.args[0] && *src == regs.ctx => (true, tail),
         _ => (false, ops),
     };
-    let [MachOp::MovRI { dst, imm }, call_op, ..] = rest else { return None };
-    for rule in IMM1_RULES {
-        let ctx_ok = match rule.ctx_mode {
-            CtxMode::Require => with_ctx,
-            CtxMode::Optional => true,
-            CtxMode::Never => !with_ctx,
-            CtxMode::ArchBifDirect => with_ctx == is_a64,
-        };
-        if !ctx_ok || *dst != regs.args[rule.arg_idx as usize] || *imm > rule.max_imm {
-            continue;
+    if let [MachOp::MovRI { dst, imm }, call_op, ..] = rest {
+        for rule in IMM1_RULES {
+            let ctx_ok = match rule.ctx_mode {
+                CtxMode::Require => with_ctx,
+                CtxMode::Optional => true,
+                CtxMode::Never => !with_ctx,
+                CtxMode::ArchBifDirect => with_ctx == is_a64,
+            };
+            if !ctx_ok || *dst != regs.args[rule.arg_idx as usize] || *imm > rule.max_imm {
+                continue;
+            }
+            if rule.tag_0xf && (*imm & 0xF) != 0xF {
+                continue;
+            }
+            if let Some(safepoint) = rule.target.matches_op(call_op) {
+                return Some(MatchedSite::plain(
+                    Setup::CallImm {
+                        thunk: rule.target.thunk(), with_ctx, arg_idx: rule.arg_idx, imm: *imm,
+                    },
+                    2 + usize::from(with_ctx),
+                    Some(safepoint),
+                ));
+            }
         }
-        if rule.tag_0xf && (*imm & 0xF) != 0xF {
-            continue;
-        }
-        if let Some(safepoint) = rule.target.matches_op(call_op) {
+    }
+
+    // 5. Generic `[MovRR(args[0], ctx), CallRt(sym)]` outlining (saves 3 B on x86-64, 4 B on AArch64).
+    if with_ctx {
+        if let [MachOp::CallRt { sym, safepoint }, ..] = rest {
             return Some(MatchedSite::plain(
-                Setup::CallImm {
-                    thunk: rule.target.thunk(), with_ctx, arg_idx: rule.arg_idx, imm: *imm,
-                },
-                2 + usize::from(with_ctx),
-                Some(safepoint),
+                Setup::CallWithCtx(NativeThunk::from_rt(*sym)),
+                2,
+                Some(*safepoint),
             ));
         }
     }
@@ -532,6 +540,7 @@ impl Setup {
         matches!(
             self,
             Self::Yield
+                | Self::CallWithCtx(_)
                 | Self::CallImm { thunk: NativeThunk::GcAlloc | NativeThunk::BifCmp, with_ctx: true, .. }
         )
     }
@@ -542,6 +551,7 @@ impl Setup {
             Self::Propagate(f) => (String::from("$beamc.s2.pr"), i64::from(f)),
             Self::FrameExitRet(f) => (String::from("$beamc.s2.fr"), i64::from(f)),
             Self::Yield => (String::from("$beamc.s2.y"), 0),
+            Self::CallWithCtx(thunk) => (format!("{PREFIX}cw.{:02x}", thunk as u8), 0),
             Self::BifCmpFromRet(exact) => (String::from("$beamc.s2.cr"), i64::from(exact)),
             Self::BsMatch(packed) => (String::from("$beamc.s2.bs"), i64::from(packed)),
             Self::CallImm { thunk, with_ctx, arg_idx, imm } => (
@@ -570,7 +580,7 @@ impl Setup {
     pub(super) fn decode_reloc(symbol: &str, addend: i64, is_a64: bool) -> Option<(Self, u64)> {
         let rest = symbol.strip_prefix(PREFIX)?;
         let (head, saves_hex) = match rest.split_once('.') {
-            Some((tag @ ("i1" | "i2"), after)) => match after.split_once('.') {
+            Some((tag @ ("i1" | "i2" | "cw"), after)) => match after.split_once('.') {
                 Some((spec, sv)) => ((tag, spec), Some(sv)),
                 None => ((tag, after), None),
             },
@@ -588,6 +598,10 @@ impl Setup {
             ("pr", "") => Self::Propagate(u32::try_from(addend).ok()?),
             ("fr", "") => Self::FrameExitRet(u32::try_from(addend).ok()?),
             ("y", "") if addend == 0 => Self::Yield,
+            ("cw", spec) if spec.len() == 2 && addend == 0 => {
+                let thunk = NativeThunk::from_index(u8::from_str_radix(spec, 16).ok()?)?;
+                Self::CallWithCtx(thunk)
+            }
             ("cr", "") if (0..=1).contains(&addend) => Self::BifCmpFromRet(addend as u8),
             ("bs", "") => Self::BsMatch(u32::try_from(addend).ok()?),
             ("i1", spec) if spec.len() == 4 => {
@@ -646,6 +660,9 @@ mod tests {
             (Setup::Propagate(32), 0, true),
             (Setup::FrameExitRet(144), 0, false),
             (Setup::Yield, 0x0001_0002, true),
+            (Setup::CallWithCtx(NativeThunk::RecvRemove), 0, false),
+            (Setup::CallWithCtx(NativeThunk::BsStartMatch), 0x0001_0002, true),
+            (Setup::CallImm { thunk: NativeThunk::Prim, with_ctx: true, arg_idx: 2, imm: (1u64 << 32) | 2 }, 0, false),
             (Setup::CallImm { thunk: NativeThunk::GcAlloc, with_ctx: true, arg_idx: 1, imm: 12 }, 0x1234, true),
             (Setup::CallImm { thunk: NativeThunk::Raise, with_ctx: true, arg_idx: 1, imm: 0x1234_5678_9abc_def0 }, 0, false),
             (Setup::CallImm2 { thunk: NativeThunk::MakeFun, with_ctx: false, a1: 2, v1: 3, a2: 3, v2: 5 }, 0, false),
@@ -673,7 +690,7 @@ mod tests {
             MachOp::MovRI { dst: X86_REGS.args[2], imm: 3 },
             MachOp::CallRt { sym: RtSym::Prim, safepoint: 9 },
         ];
-        let cfg = MatchCfg { is_a64: false, in_cold: true, min_nonentry_label: 0 };
+        let cfg = MatchCfg { is_a64: false, in_cold: true };
         let site = match_site(&ops, cfg).expect("3-op Prim should match on x86-64");
         assert_eq!(site.consumed, 3);
         assert_eq!(site.caller_prim_local, Some(7));

@@ -105,7 +105,6 @@ pub(in crate::encode) struct Sites<'a> {
     frame: u32,
     in_cold: bool,
     cold_start: usize,
-    min_nonentry_label: u32,
     label_pos: Vec<usize>,
     relocs: &'a mut Vec<Relocation>,
 }
@@ -116,7 +115,6 @@ impl<'a> Sites<'a> {
             frame,
             in_cold: false,
             cold_start: usize::MAX,
-            min_nonentry_label: u32::MAX,
             label_pos: Vec::new(),
             relocs,
         }
@@ -148,10 +146,6 @@ impl<'a> Sites<'a> {
             }
             if matches!(ops[i], MachOp::GrowStack { .. }) || i >= self.cold_start {
                 self.in_cold = true;
-            } else if let MachOp::Label(label) = ops[i] {
-                if label != 0 {
-                    self.min_nonentry_label = self.min_nonentry_label.min(label);
-                }
             }
         }
         if self.in_cold {
@@ -179,7 +173,6 @@ impl<'a> Sites<'a> {
             sp_pcs,
             &ops[i..],
             self.in_cold,
-            self.min_nonentry_label,
         );
         if setup != 0 {
             return setup;

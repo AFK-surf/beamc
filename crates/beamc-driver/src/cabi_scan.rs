@@ -604,15 +604,10 @@ mod tests {
         // `.gnu.lto_*` section name in shstrtab also triggers fail-open.
         let mut obj = make_elf64_obj(&[(b"enif_alloc", SHN_UNDEF)]);
         let sh_off = u64::from_le_bytes(obj[40..48].try_into().unwrap()) as usize;
-        // Replace strtab at shdr[2] with a shstrtab containing `.gnu.lto_.symtab\0`
-        // and point e_shstrndx = 2, shdr[1].sh_name = 1.
-        let s1 = sh_off + 64;
-        let s2 = sh_off + 128;
-        let str_off = u64::from_le_bytes(obj[s2 + 24..s2 + 32].try_into().unwrap()) as usize;
         let lto_sec = b"\0.gnu.lto_.symtab\0";
         let new_str_off = obj.len();
         obj.extend_from_slice(lto_sec);
-        // Add a 4th section (shdr[3]) as shstrtab; easiest is to point e_shstrndx = 3.
+        // Add a 4th section (shdr[3]) as shstrtab and point e_shstrndx = 3.
         let new_sh_off = obj.len().next_multiple_of(8);
         obj.resize(new_sh_off + 4 * 64, 0);
         let old_sh = obj[sh_off..sh_off + 3 * 64].to_vec();
@@ -627,7 +622,6 @@ mod tests {
         obj[40..48].copy_from_slice(&(new_sh_off as u64).to_le_bytes());
         obj[60..62].copy_from_slice(&4u16.to_le_bytes()); // e_shnum = 4
         obj[62..64].copy_from_slice(&3u16.to_le_bytes()); // e_shstrndx = 3
-        let _ = (s1, str_off);
         assert!(bytes_need_cabi_wrappers(&obj));
     }
 

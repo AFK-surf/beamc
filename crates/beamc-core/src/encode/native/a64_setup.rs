@@ -127,6 +127,10 @@ fn emit_stub(setup: Setup, e: &mut A64Emitter, relocs: &mut Vec<Relocation>) -> 
             e.w(mov_reg(A64_REGS.args[0], A64_REGS.ctx));
             NativeThunk::Yield
         }
+        Setup::CallWithCtx(thunk) => {
+            e.w(mov_reg(A64_REGS.args[0], A64_REGS.ctx));
+            thunk
+        }
         Setup::CallImm { thunk, with_ctx, arg_idx, imm } => {
             if with_ctx {
                 e.w(mov_reg(A64_REGS.args[0], A64_REGS.ctx));
@@ -207,7 +211,7 @@ pub(in crate::encode) fn emit_propagate(
     ops.len()
 }
 
-pub(in crate::encode) fn prim_site(ops: &[MachOp]) -> Option<(u32, u64, u32)> {
+pub(in crate::encode) fn prim_site(ops: &[MachOp]) -> Option<(u32, u64, u32, usize)> {
     match ops {
         [
             MachOp::MovRR { dst: ctx, src },
@@ -216,7 +220,15 @@ pub(in crate::encode) fn prim_site(ops: &[MachOp]) -> Option<(u32, u64, u32)> {
             MachOp::CallRt { sym: RtSym::Prim, safepoint },
             ..
         ] if [*ctx, *desc, *args] == A64_REGS.args[..3] && *src == A64_REGS.ctx => {
-            Some((*local, *imm, *safepoint))
+            Some((*local, *imm, *safepoint, 4))
+        }
+        [
+            MachOp::PrimDesc { dst: desc, local },
+            MachOp::MovRI { dst: args, imm },
+            MachOp::CallRt { sym: RtSym::Prim, safepoint },
+            ..
+        ] if *desc == A64_REGS.args[1] && *args == A64_REGS.args[2] => {
+            Some((*local, *imm, *safepoint, 3))
         }
         _ => None,
     }
@@ -246,7 +258,7 @@ pub(in crate::encode) fn emit(
     pcs: &mut [u32],
     ops: &[MachOp],
 ) -> usize {
-    let cfg = MatchCfg { is_a64: true, in_cold: true, min_nonentry_label: 0 };
+    let cfg = MatchCfg { is_a64: true, in_cold: true };
     if ops.len() == 3 {
         let prop = emit_propagate(e, relocs, ops);
         if prop != 0 {
@@ -355,7 +367,7 @@ mod tests {
                 MachOp::MovRI { dst: A64_REGS.args[2], imm: 2 },
                 MachOp::CallRt { sym: RtSym::Prim, safepoint },
             ];
-            assert_eq!(prim_site(&ops), Some((local, 2, safepoint)));
+            assert_eq!(prim_site(&ops), Some((local, 2, safepoint, 4)));
             e.mov_imm(A64_REGS.args[1], u64::from(local));
             emit_prim(&mut e, &mut relocs, &mut pcs, 2, safepoint);
         }
