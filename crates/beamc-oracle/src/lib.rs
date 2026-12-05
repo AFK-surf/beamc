@@ -15,6 +15,7 @@
 //! optimizer runs **once** per build (Track 6E: eliminates the 74% double-run reported
 //! in `docs/CORPUS_AUDIT.md` §1).
 
+pub mod fbip;
 pub mod escape;
 pub mod parallel;
 pub mod plan;
