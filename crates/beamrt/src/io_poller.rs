@@ -114,19 +114,25 @@ pub(crate) struct Poller {
 const WAKE_TOKEN: u64 = u64::MAX;
 static POLLER: OnceLock<Result<Poller, io::Error>> = OnceLock::new();
 
-pub(crate) fn shared() -> io::Result<&'static Poller> {
-    let result = POLLER.get_or_init(|| {
+impl Poller {
+    fn new_unspawned() -> io::Result<Self> {
         let (wake_reader, wake_writer) = UnixStream::pair()?;
         wake_reader.set_nonblocking(true)?;
         wake_writer.set_nonblocking(true)?;
-        let poller = Poller {
+        Ok(Poller {
             queue: platform::open()?,
             state: Mutex::new(State::default()),
             timers: Mutex::new(BTreeMap::new()),
             wake_reader,
             wake_writer,
             delivering: AtomicBool::new(false),
-        };
+        })
+    }
+}
+
+pub(crate) fn shared() -> io::Result<&'static Poller> {
+    let result = POLLER.get_or_init(|| {
+        let poller = Poller::new_unspawned()?;
         platform::update(
             poller.queue.as_raw_fd(),
             poller.wake_reader.as_raw_fd(),
@@ -891,26 +897,11 @@ mod tests {
     }
 
     #[cfg(target_os = "linux")]
-    fn new_unspawned_poller() -> io::Result<Poller> {
-        let (wake_reader, wake_writer) = UnixStream::pair()?;
-        wake_reader.set_nonblocking(true)?;
-        wake_writer.set_nonblocking(true)?;
-        Ok(Poller {
-            queue: platform::open()?,
-            state: Mutex::new(State::default()),
-            timers: Mutex::new(BTreeMap::new()),
-            wake_reader,
-            wake_writer,
-            delivering: AtomicBool::new(false),
-        })
-    }
-
-    #[cfg(target_os = "linux")]
     #[test]
     fn linux_persistent_level_triggered_read_stays_armed_and_handles_write_transition() {
         // Use a dedicated unspawned poller so no background epoll_wait thread can race
         // with EPOLLOUT readiness on the empty UnixStream pair while checking transitions.
-        let poller = new_unspawned_poller().unwrap();
+        let poller = Poller::new_unspawned().unwrap();
         let (rx, _tx) = UnixStream::pair().unwrap();
         let fd = rx.as_raw_fd();
         let driver = std::sync::Arc::new(crate::net::prim_inet::Driver::new(
@@ -994,7 +985,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn linux_stop_if_token_ignores_stale_token_after_fd_reuse() {
-        let poller = new_unspawned_poller().unwrap();
+        let poller = Poller::new_unspawned().unwrap();
         let (rx, _tx) = UnixStream::pair().unwrap();
         let fd = rx.as_raw_fd();
         let driver1 = std::sync::Arc::new(crate::net::prim_inet::Driver::new(

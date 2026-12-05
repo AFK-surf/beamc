@@ -2182,6 +2182,7 @@ macro_rules! compiled_thunks {
                 "mov r10, [rsi + {sub_off}]",
                 "test r10b, 7",
                 "jnz 5f",
+                "btr r10, {match_ctx_bit}",
                 "shr r10, 3",
                 "mov rax, [rsi + {sub_orig}]",
                 "mov ecx, [rax - {boxed}]",
@@ -2208,6 +2209,7 @@ macro_rules! compiled_thunks {
                 "mov r11, [rdx + {sub_off}]",
                 "test r11b, 7",
                 "jnz 1299f",
+                "btr r11, {match_ctx_bit}",
                 "shr r11, 3",
                 "mov rax, [rdx + {sub_orig}]",
                 "mov ecx, [rax - {boxed}]",
@@ -2685,6 +2687,7 @@ macro_rules! compiled_thunks {
                 "ldur x15, [x1, #{sub_off}]",
                 "tst x15, #7",
                 "b.ne 5f",
+                "and x15, x15, #{match_ctx_clear}",
                 "lsr x15, x15, #3",
                 "ldur x17, [x1, #{sub_orig}]",
                 "ldur x3, [x17, #-{boxed}]",
@@ -2713,6 +2716,7 @@ macro_rules! compiled_thunks {
                 "ldur x16, [x2, #{sub_off}]",
                 "tst x16, #7",
                 "b.ne 1299f",
+                "and x16, x16, #{match_ctx_clear}",
                 "lsr x16, x16, #3",
                 "ldur x17, [x2, #{sub_orig}]",
                 "ldur x3, [x17, #-{boxed}]",
@@ -4196,10 +4200,24 @@ mod tests {
         let sub_3a = crate::heap::make_sub_binary(&mut p, t_refc_src, 2 * 8, 3 * 8);
         let sub_5a = crate::heap::make_sub_binary(&mut p, t_refc_src, 2 * 8, 5 * 8);
         let sub_7a = crate::heap::make_sub_binary(&mut p, t_refc_src, 2 * 8, 7 * 8);
+        // Sub-binaries with MATCH_CTX_FLAG (bit 62) set in the offset word (orig = REFC and HEAP):
+        // the process-stack exact==0 fast path must mask MATCH_CTX_FLAG before shifting bit_off >> 3.
+        let sub_mc_r = crate::heap::make_sub_binary(
+            &mut p,
+            t_refc_src,
+            (46 * 8) | beamc_core::abi_names::term_layout::MATCH_CTX_FLAG,
+            16,
+        );
+        let sub_mc_h = crate::heap::make_sub_binary(
+            &mut p,
+            t_heap_src,
+            (20 * 8) | beamc_core::abi_names::term_layout::MATCH_CTX_FLAG,
+            16,
+        );
         let sub_items = [
             sub_empty, sub_a, sub_ab_r, sub_ac_r, sub_ab_h, sub_hi, sub_lo, sub_l1, sub_l2, sub_l3,
-            sub_l1_h, sub_3a, sub_5a, sub_7a, hb_empty, hb_a, hb_ab, hb_ac, hb_long1, hb_long2,
-            hb_long3,
+            sub_l1_h, sub_3a, sub_5a, sub_7a, sub_mc_r, sub_mc_h, hb_empty, hb_a, hb_ab, hb_ac,
+            hb_long1, hb_long2, hb_long3,
         ];
         for &x in &sub_items {
             for &y in &sub_items {
@@ -4413,6 +4431,30 @@ mod tests {
 
         assert_eq!(call_thunk(refc160_a, refc160_b, 1), 0, "equal 160B refc via SIMD fallback");
         assert_eq!(call_thunk(refc160_a, sub160, 1), 0, "equal 160B refc vs sub via SIMD fallback");
+
+        // exact == 0 slow-path fallbacks: 2-level sub-bin, non-byte-aligned offset/len, and direct
+        // HDR_REFC_BIN must restore exact=0 at label 1299: and match term::cmp ordering.
+        for (a, b) in [
+            (sub2, heap_eq),
+            (heap_eq, sub2),
+            (sub2, heap_ne),
+            (heap_ne, sub2),
+            (unaligned_off, heap_eq),
+            (heap_eq, unaligned_off),
+            (unaligned_len, heap_eq),
+            (heap_eq, unaligned_len),
+            (refc_a, heap_eq),
+            (heap_eq, refc_a),
+            (sub1, refc_a),
+            (refc_a, sub1),
+        ] {
+            let exp = match crate::term::cmp(a, b) {
+                core::cmp::Ordering::Less => (-1i64) as u64,
+                core::cmp::Ordering::Equal => 0u64,
+                core::cmp::Ordering::Greater => 1u64,
+            };
+            assert_eq!(call_thunk(a, b, 0), exp, "exact==0 slow-path fallback ordering");
+        }
         assert_eq!(call_thunk(sub160, refc160_a, 1), 0, "equal 160B sub vs refc via SIMD fallback");
         for pos in [0usize, 19, 20, 80, 159] {
             unsafe { *(*rc160_b).data.add(pos) ^= 0x01; }

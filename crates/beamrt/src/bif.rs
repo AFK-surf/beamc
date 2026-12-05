@@ -1382,7 +1382,10 @@ unsafe fn walk_bounded_iolist<
                             break 'walk false;
                         }
                         if n != 0 {
-                            let src = head.boxed_ptr().add(2) as *const u8;
+                            let src = head
+                                .boxed_ptr()
+                                .add(beamc_core::abi_names::term_layout::HEAP_BIN_DATA)
+                                as *const u8;
                             if SMALL_COPY {
                                 copy_small_bytes(src, dst.add(*len), n);
                             } else {
