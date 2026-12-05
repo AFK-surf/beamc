@@ -1,5 +1,6 @@
 import BeamcProofs.Sim.BeamToSsa.LiftFunction
 import BeamcProofs.Sim.BeamToSsa.LiftLiteral
+import BeamcProofs.Sim.BeamToSsa.LiftLiteralArena
 import BeamcProofs.Opt.Extracted.ProgramTables
 import BeamcProofs.Opt.EscapeLoop
 import BeamcProofs.Opt.FullPassSound.Fold.Cloning
@@ -719,6 +720,46 @@ theorem sequential_parallel_of_related_emissions
   exact LiftLiteral.lift_function_relocated_of_emission (planned_function_verified lifted).1 shifted
     (emission i pool delta inside prefixEq offset)
 
+/-- A literal root read through an installed production module context
+is within the original pool. The bound uses the pool's natural length. -/
+theorem prepared_lit_root_of_decoder {prog : BeamcCore.Lift.beam.BeamProgram} {plan : Plan}
+    {input : LiftInput} {state : BeamcCore.Lift.ssa.lift.FnLift} {k root : U32}
+    (decoder : LiftLiteralArena.DecoderRootsInBounds)
+    (prepared : lift_prepare prog = ok (.Ok plan))
+    (selected : input.mc ∈ plan.ctx.mods.val)
+    (read : BeamcCore.Lift.ssa.lift.FnLift.lit_root state input k = ok root) :
+    root.val < plan.literals.val.length := by
+  unfold BeamcCore.Lift.ssa.lift.FnLift.lit_root at read
+  simp only [lift, bind_ok] at read
+  obtain ⟨inside, item⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ read
+  exact LiftLiteralArena.prepared_module_roots_of_decoder decoder prepared selected root
+    (item ▸ List.getElem_mem inside)
+
+/-- For a representable prepared pool, the root bound applies to the actual
+`U32` literal base used by MOVE emission. -/
+theorem prepared_move_dispatch_relocated_of_decoder {prog : BeamcCore.Lift.beam.BeamProgram} {plan : Plan}
+    {source shifted after movedAfter : BeamcCore.Lift.ssa.lift.FnLift} {input : LiftInput}
+    {delta : U32} {index block skip movedSkip : Usize} {ins : beam.BeamInstr}
+    {pool : Slice ssa.LitNode}
+    (decoder : LiftLiteralArena.DecoderRootsInBounds)
+    (prepared : lift_prepare prog = ok (.Ok plan))
+    (selected : input.mc ∈ plan.ctx.mods.val)
+    (fits : plan.literals.val.length < 2 ^ 32)
+    (related : LiftLiteral.RelatedStates (UScalar.cast .U32 (alloc.vec.Vec.len plan.literals)) delta source shifted)
+    (found : input.m.code.val[index.val]? = some ins) (opcode : ins.opcode = 64#u16)
+    (run : BeamcCore.Lift.ssa.lift.FnLift.lift_instr source input index block = ok (.Ok skip, after))
+    (movedRun : BeamcCore.Lift.ssa.lift.FnLift.lift_instr shifted { input with lits := pool } index block =
+      ok (.Ok movedSkip, movedAfter)) :
+    movedSkip = skip ∧ LiftLiteral.RelatedStates
+      (UScalar.cast .U32 (alloc.vec.Vec.len plan.literals)) delta after movedAfter := by
+  refine LiftLiteral.move_dispatch_relocated (input := input) (shiftedInput := { input with lits := pool })
+    related rfl rfl ?_ found opcode run movedRun
+  intro k root read
+  rw [UScalar.cast_val_eq]
+  change root.val < plan.literals.val.length % 2 ^ 32
+  rw [Nat.mod_eq_of_lt fits]
+  exact prepared_lit_root_of_decoder decoder prepared selected read
+
 /-- The sequential and parallel programs agree once relocation is proved
 for the selected function's module and context rows. The growing pool
 is the prepared pool followed by the preceding functions' local literals. -/
@@ -740,7 +781,7 @@ theorem sequential_parallel_of_related_dispatch
           (alloc.vec.Vec.deref pool).val = (alloc.vec.Vec.deref plan.literals).val ++ extension →
           let input : LiftInput :=
             ⟨alloc.vec.Vec.deref plan.ctx.atoms.names, plan.ctx.extra, m, mc, alloc.vec.Vec.deref plan.literals⟩
-          LiftLiteral.DispatchRelocated input { input with lits := alloc.vec.Vec.deref pool }
+          LiftLiteral.RemainingDispatchRelocated input { input with lits := alloc.vec.Vec.deref pool }
             (UScalar.cast .U32 (alloc.vec.Vec.len plan.literals)) delta)
     (plannedLift : ∀ (i : Usize) f localLits,
       planned.val[i.val]? = some f → locals.val[i.val]? = some localLits →
@@ -763,8 +804,12 @@ theorem sequential_parallel_of_related_dispatch
     (fun info m mc foundInfo foundModule foundCtx => by
       dsimp only
       rw [width]
-      exact dispatch i pool delta inside prefixEq offset info m mc foundInfo (source ▸ foundModule)
-        foundCtx extension extended)
+      let input : LiftInput :=
+        ⟨alloc.vec.Vec.deref plan.ctx.atoms.names, plan.ctx.extra, m, mc, alloc.vec.Vec.deref plan.literals⟩
+      exact LiftLiteral.dispatch_relocated_of_remaining (input := input)
+        (shiftedInput := { input with lits := alloc.vec.Vec.deref pool }) rfl rfl
+        (dispatch i pool delta inside prefixEq offset info m mc foundInfo (source ▸ foundModule)
+          foundCtx extension extended))
   rwa [width] at result
 
 /-- When every function starts at the prepared literal base, the production

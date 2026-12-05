@@ -3599,6 +3599,461 @@ theorem comparison_dispatch_relocated {base delta : U32} {source shifted after m
   exact ⟨rfl, branch_on_relocated (emit_relocated allocated (by rfl) emit mEmit)
     sameCode branch mBranch⟩
 
+private theorem call_target_relocated {base delta : U32} {source shifted after movedAfter : FnLift}
+    {callee : ssa.program.Callee} {target movedTarget : ssa.lift.CallTarget}
+    (related : RelatedStates base delta source shifted)
+    (run : FnLift.call_target source callee = ok (target, after))
+    (movedRun : FnLift.call_target shifted callee = ok (movedTarget, movedAfter)) :
+    target = movedTarget ∧ RelatedStates base delta after movedAfter := by
+  cases callee with
+  | Direct id | Bif m f =>
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective movedRun)
+    exact ⟨rfl, related⟩
+  | Apply m f =>
+    simp only [FnLift.call_target, FnLift.const_atom_g] at run movedRun
+    obtain ⟨⟨mv, ms⟩, modAtom, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨⟨fv, fs⟩, funAtom, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨⟨mv', ms'⟩, modAtom', movedRun⟩ := (bind_eq_ok _ _ _).mp movedRun
+    obtain ⟨⟨fv', fs'⟩, funAtom', movedRun⟩ := (bind_eq_ok _ _ _).mp movedRun
+    obtain ⟨rfl, pair⟩ := emit_constant_relocated (constant := .Atom m) (relocated := .Atom m)
+      related (fun _ => rfl) modAtom modAtom'
+    obtain ⟨rfl, pair⟩ := emit_constant_relocated (constant := .Atom f) (relocated := .Atom f)
+      pair (fun _ => rfl) funAtom funAtom'
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective movedRun)
+    exact ⟨rfl, pair⟩
+
+private theorem clobber_x_relocated {base delta : U32} {source shifted after movedAfter : FnLift}
+    (related : RelatedStates base delta source shifted)
+    (run : FnLift.clobber_x source = ok after) (movedRun : FnLift.clobber_x shifted = ok movedAfter) :
+    RelatedStates base delta after movedAfter := by
+  obtain ⟨shape, width, kept, cleared⟩ := LiftFrame.clobber_x_fields run
+  obtain ⟨movedShape, movedWidth, movedKept, movedCleared⟩ := LiftFrame.clobber_x_fields movedRun
+  have sameLayout := congrArg FnLift.lay related.fields
+  change shifted.lay = source.lay at sameLayout
+  have sameRegs := congrArg FnLift.regs related.fields
+  change shifted.regs = source.regs at sameRegs
+  have registers : movedAfter.regs = after.regs := by
+    apply alloc.vec.Vec.ext
+    apply List.ext_getElem?
+    intro i
+    by_cases inside : i < source.lay.nx.val
+    · rw [movedCleared i (sameLayout.symm ▸ inside), cleared i inside]
+    · rw [movedKept i (sameLayout.symm ▸ Nat.le_of_not_gt inside),
+        kept i (Nat.le_of_not_gt inside), sameRegs]
+  have fields := congrArg (fun state : FnLift => { state with regs := after.regs }) related.fields
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩
+  · rw [shape]; exact related.originalBase
+  · rw [movedShape]; exact related.shiftedBase
+  · rw [movedShape, shape]
+    rw [registers]
+    exact fields
+  · rw [shape, movedShape]; exact related.blockCount
+  · rw [shape, movedShape]; exact related.blocks
+
+private def tailTerm (target : ssa.lift.CallTarget) (args : alloc.vec.Vec ssa.ValId) : ssa.SsaTerm :=
+  match target with
+  | .Direct id => .TailCallDirect id args
+  | .Import m f => .TailCallBif m f args
+  | .Apply m f => .TailCallApply m f args
+  | .Closure f => .TailCallFun f args
+
+private theorem tail_emission_eq (state : FnLift) (target : ssa.lift.CallTarget) (args : alloc.vec.Vec ssa.ValId) :
+    (do
+      let (blocks, restore) := alloc.vec.Vec.deref_mut state.blocks
+      let (updated, cur) ← ssa.lift.finish_tail_call blocks state.cur target args
+      ok (core.result.Result.Ok (E := CompileError) (), { state with blocks := restore updated, cur })) =
+      (do let after ← FnLift.terminate state (tailTerm target args)
+          ok (.Ok (), after)) := by
+  let close := ssa.lift.terminate_block state.blocks.slice state.cur (tailTerm target args)
+  let update (p : Slice ssa.SsaBlock × Option U32) : FnLift :=
+    { state with blocks := alloc.slice.Slice.into_vec p.1, cur := p.2 }
+  have endCall : ssa.lift.finish_tail_call state.blocks.slice state.cur target args = close := by
+    cases target <;> simp only [ssa.lift.finish_tail_call, close, tailTerm, bind_ok]
+  have terminate : FnLift.terminate state (tailTerm target args) =
+      Std.bind close (fun p => ok (update p)) := by
+    simp only [FnLift.terminate, alloc.vec.Vec.deref_mut, lift, bind_ok]
+    rfl
+  change Std.bind (ssa.lift.finish_tail_call state.blocks.slice state.cur target args)
+    (fun p => ok (core.result.Result.Ok (E := CompileError) (), update p)) =
+      Std.bind (FnLift.terminate state (tailTerm target args))
+        (fun result => ok (core.result.Result.Ok (E := CompileError) (), result))
+  rw [endCall, terminate, Std.bind_assoc]
+  simp only [bind_ok]
+
+private theorem tail_terminate_relocated {base delta : U32} {source shifted after movedAfter : FnLift}
+    {term : ssa.SsaTerm} (related : RelatedStates base delta source shifted)
+    (run : FnLift.terminate source term = ok after)
+    (movedRun : FnLift.terminate shifted term = ok movedAfter) :
+    RelatedStates base delta after movedAfter := by
+  have cur := congrArg FnLift.cur related.fields
+  change shifted.cur = source.cur at cur
+  cases active : source.cur with
+  | some id => exact terminate_relocated related active (terminate_active_in_range active run) run movedRun
+  | none =>
+    have movedActive := cur.trans active
+    have unchanged {state : FnLift} (clear : state.cur = none) : FnLift.terminate state term = ok state := by
+      simp only [FnLift.terminate, alloc.vec.Vec.deref_mut, lift, bind_ok, clear, ssa.lift.terminate_block]
+      cases state
+      simp_all
+    rw [unchanged active] at run
+    rw [unchanged movedActive] at movedRun
+    obtain rfl := Result.ok_injective run
+    obtain rfl := Result.ok_injective movedRun
+    exact related
+
+private def keepCall (state : FnLift) (target : ssa.lift.CallTarget) (args : alloc.vec.Vec ssa.ValId)
+    (exc : Option ssa.BlockId) (dst : ssa.ValId) :
+    Result (core.result.Result Unit CompileError × FnLift) := do
+  let ins ← ssa.lift.call_instr dst target args exc
+  let emitted ← FnLift.emit state ins
+  let cleared ← FnLift.clobber_x emitted
+  let (_, write) ← alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice (Option ssa.ValId))
+    cleared.regs 0#usize
+  ok (.Ok (), { cleared with regs := write (some dst) })
+
+private theorem keep_call_relocated {base delta : U32} {source shifted after movedAfter : FnLift}
+    {target : ssa.lift.CallTarget} {args : alloc.vec.Vec ssa.ValId} {exc : Option ssa.BlockId} {dst : ssa.ValId}
+    (related : RelatedStates base delta source shifted)
+    (run : keepCall source target args exc dst = ok (.Ok (), after))
+    (movedRun : keepCall shifted target args exc dst = ok (.Ok (), movedAfter)) :
+    RelatedStates base delta after movedAfter := by
+  unfold keepCall at run movedRun
+  obtain ⟨ins, make, run⟩ := (bind_eq_ok _ _ _).mp run
+  rw [make, bind_ok] at movedRun
+  have same : RebasedInstr base delta ins ins := by
+    cases target with
+    | Direct =>
+      simp only [ssa.lift.call_instr] at make
+      obtain ⟨_, _, make⟩ := (bind_eq_ok _ _ _).mp make
+      obtain rfl := (Result.ok_injective make).symm
+      rfl
+    | Import | Apply | Closure =>
+      obtain rfl := (Result.ok_injective make).symm
+      rfl
+  obtain ⟨emitted, emit, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨movedEmitted, movedEmit, movedRun⟩ := (bind_eq_ok _ _ _).mp movedRun
+  obtain ⟨cleared, clear, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨movedCleared, movedClear, movedRun⟩ := (bind_eq_ok _ _ _).mp movedRun
+  have paired := clobber_x_relocated (emit_relocated related same emit movedEmit) clear movedClear
+  have regs := congrArg FnLift.regs paired.fields
+  change movedCleared.regs = cleared.regs at regs
+  obtain ⟨written, write, run⟩ := (bind_eq_ok _ _ _).mp run
+  rw [regs, write, bind_ok] at movedRun
+  obtain rfl := (Prod.mk.inj (Result.ok_injective run)).2.symm
+  obtain rfl := (Prod.mk.inj (Result.ok_injective movedRun)).2.symm
+  exact ⟨paired.originalBase, paired.shiftedBase,
+    congrArg (fun s : FnLift => { s with regs := written.2 (some dst) }) paired.fields,
+    paired.blockCount, paired.blocks⟩
+
+private theorem x_args_eq {base delta : U32} {source shifted : FnLift}
+    {input movedInput : LiftInput} (related : RelatedStates base delta source shifted)
+    (sameCode : input.m = movedInput.m) (n : U32) (index : Usize) :
+    FnLift.x_args source input n index = FnLift.x_args shifted movedInput n index := by
+  have regs := congrArg FnLift.regs related.fields
+  change shifted.regs = source.regs at regs
+  simp only [FnLift.x_args, regs]
+  apply congrArg (fun k => Std.bind _ k)
+  funext result
+  cases result <;> simp [core.result.Result.map_err, FnLift.x_args.closure.Insts.CoreOpsFunctionFnOnceTupleRegisterReadErrorCompileError.call_once,
+    FnLift.register_error, FnLift.err, sameCode]
+
+private theorem local_callee_eq (source shifted : FnLift) (input movedInput : LiftInput)
+    (sameCode : input.m = movedInput.m) (sameContext : input.mc = movedInput.mc) (label : U32) (index : Usize) :
+    FnLift.local_callee source input label index = FnLift.local_callee shifted movedInput label index := by
+  simp only [FnLift.local_callee, sameCode, sameContext, FnLift.err]
+
+/-- The named call dispatcher covers local and external calls, their tail
+forms, and the zero-argument BIF. -/
+def NamedCallOpcode (opcode : U16) : Prop :=
+  (opcode = 4#u16 ∨ opcode = 5#u16 ∨ opcode = 6#u16 ∨
+    opcode = 7#u16 ∨ opcode = 8#u16 ∨ opcode = 78#u16) ∨ opcode = 9#u16
+
+private theorem native_call_dispatch_parts {source after : FnLift} {input : LiftInput}
+    {index block skip : Usize} {ins : beam.BeamInstr}
+    (found : input.m.code.val[index.val]? = some ins)
+    (opcode : NamedCallOpcode ins.opcode)
+    (run : FnLift.lift_instr source input index block = ok (.Ok skip, after)) :
+    0#usize = skip ∧
+      FnLift.lift_named_call source input (alloc.vec.Vec.deref ins.args) ins.opcode index = ok (.Ok (), after) := by
+  have shape : FnLift.lift_instr source input index block = (do
+      let (r, next) ← FnLift.lift_named_call source input (alloc.vec.Vec.deref ins.args) ins.opcode index
+      let flow ← core.result.Result.Insts.CoreOpsTry.branch r
+      match flow with
+      | .Continue _ => ok (core.result.Result.Ok 0#usize, next)
+      | .Break residual =>
+        let err ← core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          Usize (core.convert.FromSame CompileError) residual
+        ok (err, next)) := by
+    rw [FnLift.lift_instr, LiftRegisters.indexed_of_getElem? input.m.code index ins found, bind_ok]
+    rcases opcode with (h | h | h | h | h | h) | h <;> rw [h] <;> rfl
+  rw [shape] at run
+  obtain ⟨⟨res, next⟩, call, run⟩ := (bind_eq_ok _ _ _).mp run
+  cases res with
+  | Err err =>
+    simp [core.result.Result.Insts.CoreOpsTry.branch,
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+  | Ok value =>
+    cases value
+    simp [core.result.Result.Insts.CoreOpsTry.branch] at run
+    obtain ⟨skipEq, eq⟩ := run
+    subst next
+    exact ⟨skipEq, call⟩
+
+private theorem named_tail_relocated {base delta : U32} {source shifted after movedAfter : FnLift}
+    {input movedInput : LiftInput} {index : Usize} {args : Slice beam.BeamArg} {op : U16}
+    (related : RelatedStates base delta source shifted) (sameCode : input.m = movedInput.m)
+    (sameContext : input.mc = movedInput.mc)
+    (which : op = 5#u16 ∨ op = 6#u16 ∨ op = 8#u16 ∨ op = 78#u16)
+    (run : FnLift.lift_named_call source input args op index = ok (.Ok (), after))
+    (other : FnLift.lift_named_call shifted movedInput args op index = ok (.Ok (), movedAfter)) :
+    RelatedStates base delta after movedAfter := by
+  have finish {state moved : FnLift} {target : ssa.lift.CallTarget} {values : alloc.vec.Vec ssa.ValId}
+      (pair : RelatedStates base delta state moved)
+      (run : (do
+        let out ← FnLift.terminate state (tailTerm target values)
+        ok (core.result.Result.Ok (E := CompileError) (), out)) = ok (.Ok (), after))
+      (other : (do
+        let out ← FnLift.terminate moved (tailTerm target values)
+        ok (core.result.Result.Ok (E := CompileError) (), out)) = ok (.Ok (), movedAfter)) :
+      RelatedStates base delta after movedAfter := by
+    obtain ⟨_, ended, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨_, movedEnded, other⟩ := (bind_eq_ok _ _ _).mp other
+    obtain rfl := (Prod.mk.inj (Result.ok_injective run)).2
+    obtain rfl := (Prod.mk.inj (Result.ok_injective other)).2
+    exact tail_terminate_relocated pair ended movedEnded
+  rcases which with h | h | h | h
+  all_goals rw [h] at run other
+  all_goals unfold FnLift.lift_named_call at run other
+  all_goals
+    change Std.bind (Slice.index_usize args 0#usize) _ = _ at run other
+    obtain ⟨_, nArg, run⟩ := (bind_eq_ok _ _ _).mp run
+    rw [nArg, bind_ok] at other
+    obtain ⟨arity, nValue, run⟩ := (bind_eq_ok _ _ _).mp run
+    rw [nValue, bind_ok] at other
+    simp only [lift, bind_ok] at run other
+  all_goals
+    first
+    | change Std.bind (Slice.index_usize args 1#usize) _ = _ at run
+      obtain ⟨_, labArg, run⟩ := (bind_eq_ok _ _ _).mp run
+      rw [labArg, bind_ok] at other
+      obtain ⟨label, labValue, run⟩ := (bind_eq_ok _ _ _).mp run
+      rw [labValue, bind_ok, ← local_callee_eq source shifted input movedInput sameCode sameContext label index] at other
+      obtain ⟨result, calleeRead, run⟩ := (bind_eq_ok _ _ _).mp run
+      rw [calleeRead, bind_ok] at other
+      cases result with
+      | Err e => simp [core.result.Result.Insts.CoreOpsTry.branch,
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+      | Ok callee =>
+        simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run other
+        rw [← x_args_eq related sameCode] at other
+        obtain ⟨result, collected, run⟩ := (bind_eq_ok _ _ _).mp run
+        rw [collected, bind_ok] at other
+        cases result with
+        | Err e => simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+        | Ok values =>
+          simp only [bind_ok] at run other
+          exact finish (target := .Direct callee) (values := values) related
+            (by rwa [← tail_emission_eq]) (by rwa [← tail_emission_eq])
+    | change Std.bind (FnLift.x_args source input (UScalar.cast .U32 arity) index) _ = _ at run
+      rw [← x_args_eq related sameCode] at other
+      obtain ⟨result, collected, run⟩ := (bind_eq_ok _ _ _).mp run
+      rw [collected, bind_ok] at other
+      cases result with
+      | Err e => simp [core.result.Result.Insts.CoreOpsTry.branch,
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+      | Ok values =>
+        simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run other
+        obtain ⟨operand, importArg, run⟩ := (bind_eq_ok _ _ _).mp run
+        rw [importArg, bind_ok] at other
+        obtain ⟨callee, imported, run⟩ := (bind_eq_ok _ _ _).mp run
+        have imported' : FnLift.import shifted movedInput operand = ok callee := by
+          simpa only [FnLift.import, ← sameContext] using imported
+        rw [imported', bind_ok] at other
+        obtain ⟨⟨target, st⟩, selected, run⟩ := (bind_eq_ok _ _ _).mp run
+        obtain ⟨⟨mTarget, mSt⟩, mSelected, other⟩ := (bind_eq_ok _ _ _).mp other
+        obtain ⟨rfl, pair⟩ := call_target_relocated related selected mSelected
+        exact finish (target := target) (values := values) pair
+          (by rwa [← tail_emission_eq]) (by rwa [← tail_emission_eq])
+
+set_option maxHeartbeats 900000 in
+private theorem named_keep_relocated {base delta : U32} {source shifted after movedAfter : FnLift}
+    {input movedInput : LiftInput} {index : Usize} {args : Slice beam.BeamArg} {op : U16}
+    (related : RelatedStates base delta source shifted) (sameCode : input.m = movedInput.m)
+    (sameContext : input.mc = movedInput.mc) (which : op = 4#u16 ∨ op = 7#u16)
+    (run : FnLift.lift_named_call source input args op index = ok (.Ok (), after))
+    (other : FnLift.lift_named_call shifted movedInput args op index = ok (.Ok (), movedAfter)) :
+    RelatedStates base delta after movedAfter := by
+  rcases which with h | h
+  all_goals rw [h] at run other
+  all_goals unfold FnLift.lift_named_call at run other
+  all_goals
+    change Std.bind (Slice.index_usize args 0#usize) _ = _ at run other
+    obtain ⟨_, nArg, run⟩ := (bind_eq_ok _ _ _).mp run
+    rw [nArg, bind_ok] at other
+    obtain ⟨arity, nValue, run⟩ := (bind_eq_ok _ _ _).mp run
+    rw [nValue, bind_ok] at other
+    simp only [lift, bind_ok] at run other
+  case inl =>
+    obtain ⟨_, labArg, run⟩ := (bind_eq_ok _ _ _).mp run
+    rw [labArg, bind_ok] at other
+    obtain ⟨label, labValue, run⟩ := (bind_eq_ok _ _ _).mp run
+    rw [labValue, bind_ok, ← local_callee_eq source shifted input movedInput sameCode sameContext label index] at other
+    obtain ⟨result, calleeRead, run⟩ := (bind_eq_ok _ _ _).mp run
+    rw [calleeRead, bind_ok] at other
+    cases result with
+    | Err err => simp [core.result.Result.Insts.CoreOpsTry.branch,
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+    | Ok callee =>
+      simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run other
+      rw [← x_args_eq related sameCode] at other
+      obtain ⟨result, collected, run⟩ := (bind_eq_ok _ _ _).mp run
+      rw [collected, bind_ok] at other
+      cases result with
+      | Err err => simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+      | Ok values =>
+        simp only [bind_ok] at run other
+        obtain ⟨⟨res, state⟩, edge, run⟩ := (bind_eq_ok _ _ _).mp run
+        obtain ⟨⟨mRes, mState⟩, mEdge, other⟩ := (bind_eq_ok _ _ _).mp other
+        cases res with
+        | Err err => simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+        | Ok exc =>
+          cases mRes with
+          | Err err => simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at other
+          | Ok mExc =>
+            obtain ⟨rfl, pair⟩ := exception_edge_relocated related sameCode edge mEdge
+            change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue mExc)) _ = _ at run other
+            rw [bind_ok] at run other
+            obtain ⟨⟨dst, ready⟩, allocated, run⟩ := (bind_eq_ok _ _ _).mp run
+            obtain ⟨⟨mDst, mReady⟩, mAllocated, other⟩ := (bind_eq_ok _ _ _).mp other
+            obtain ⟨sameDst, pair⟩ := new_value_relocated pair allocated mAllocated
+            subst mDst
+            exact keep_call_relocated (target := .Direct callee) (args := values)
+              (exc := mExc) (dst := dst) pair run other
+  case inr =>
+    rw [← x_args_eq related sameCode] at other
+    obtain ⟨result, collected, run⟩ := (bind_eq_ok _ _ _).mp run
+    rw [collected, bind_ok] at other
+    cases result with
+    | Err err => simp [core.result.Result.Insts.CoreOpsTry.branch,
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+    | Ok values =>
+      simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run other
+      obtain ⟨⟨res, state⟩, edge, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨⟨mRes, mState⟩, mEdge, other⟩ := (bind_eq_ok _ _ _).mp other
+      cases res with
+      | Err err => simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+      | Ok exc =>
+        cases mRes with
+        | Err err => simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at other
+        | Ok mExc =>
+          obtain ⟨rfl, pair⟩ := exception_edge_relocated related sameCode edge mEdge
+          change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue mExc)) _ = _ at run other
+          rw [bind_ok] at run other
+          obtain ⟨⟨dst, ready⟩, allocated, run⟩ := (bind_eq_ok _ _ _).mp run
+          obtain ⟨⟨mDst, mReady⟩, mAllocated, other⟩ := (bind_eq_ok _ _ _).mp other
+          obtain ⟨sameDst, pair⟩ := new_value_relocated pair allocated mAllocated
+          subst mDst
+          obtain ⟨operand, importArg, run⟩ := (bind_eq_ok _ _ _).mp run
+          change Std.bind (Slice.index_usize args 1#usize) _ = _ at other
+          rw [importArg, bind_ok] at other
+          obtain ⟨callee, imported, run⟩ := (bind_eq_ok _ _ _).mp run
+          have imported' : FnLift.import mReady movedInput operand = ok callee := by
+            simpa only [FnLift.import, ← sameContext] using imported
+          rw [imported', bind_ok] at other
+          obtain ⟨⟨target, selected⟩, choose, run⟩ := (bind_eq_ok _ _ _).mp run
+          obtain ⟨⟨mTarget, mSelected⟩, mChoose, other⟩ := (bind_eq_ok _ _ _).mp other
+          obtain ⟨rfl, pair⟩ := call_target_relocated pair choose mChoose
+          exact keep_call_relocated (target := target) (args := values) (exc := mExc) (dst := dst) pair run other
+
+/-- The six named call dispatches keep the same call destination, arguments,
+continuation and exception edge when lifting behind a larger literal pool. -/
+theorem named_call_dispatch_relocated {base delta : U32} {source shifted after movedAfter : FnLift}
+    {input movedInput : LiftInput} {index block skip movedSkip : Usize} {ins : beam.BeamInstr}
+    (related : RelatedStates base delta source shifted) (sameCode : input.m = movedInput.m)
+    (sameContext : input.mc = movedInput.mc)
+    (found : input.m.code.val[index.val]? = some ins)
+    (opcode : ins.opcode = 4#u16 ∨ ins.opcode = 5#u16 ∨ ins.opcode = 6#u16 ∨
+      ins.opcode = 7#u16 ∨ ins.opcode = 8#u16 ∨ ins.opcode = 78#u16)
+    (run : FnLift.lift_instr source input index block = ok (.Ok skip, after))
+    (movedRun : FnLift.lift_instr shifted movedInput index block = ok (.Ok movedSkip, movedAfter)) :
+    movedSkip = skip ∧ RelatedStates base delta after movedAfter := by
+  obtain ⟨rfl, call⟩ := native_call_dispatch_parts found (.inl opcode) run
+  obtain ⟨rfl, movedCall⟩ := native_call_dispatch_parts (sameCode ▸ found) (.inl opcode) movedRun
+  refine ⟨rfl, ?_⟩
+  rcases opcode with h | h | h | h | h | h
+  · exact named_keep_relocated related sameCode sameContext (.inl h) call movedCall
+  · exact named_tail_relocated related sameCode sameContext (.inl h) call movedCall
+  · exact named_tail_relocated related sameCode sameContext (.inr (.inl h)) call movedCall
+  · exact named_keep_relocated related sameCode sameContext (.inr h) call movedCall
+  · exact named_tail_relocated related sameCode sameContext (.inr (.inr (.inl h))) call movedCall
+  · exact named_tail_relocated related sameCode sameContext (.inr (.inr (.inr h))) call movedCall
+
+private theorem bif_mfa_eq (left right : FnLift) (input movedInput : LiftInput)
+    (sameCode : input.m = movedInput.m) (sameContext : input.mc = movedInput.mc)
+    (operand : beam.BeamArg) (index : Usize) :
+    FnLift.bif_mfa left input operand index = FnLift.bif_mfa right movedInput operand index := by
+  simp only [FnLift.bif_mfa, sameCode, sameContext, FnLift.err]
+
+private theorem named_bif0_relocated {base delta : U32} {source shifted after movedAfter : FnLift}
+    {input movedInput : LiftInput} {index : Usize} {args : Slice beam.BeamArg}
+    (related : RelatedStates base delta source shifted) (sameCode : input.m = movedInput.m)
+    (sameContext : input.mc = movedInput.mc)
+    (run : FnLift.lift_named_call source input args 9#u16 index = ok (.Ok (), after))
+    (other : FnLift.lift_named_call shifted movedInput args 9#u16 index = ok (.Ok (), movedAfter)) :
+    RelatedStates base delta after movedAfter := by
+  unfold FnLift.lift_named_call at run other
+  change Std.bind (Slice.index_usize args 0#usize) _ = _ at run other
+  obtain ⟨operand, read, run⟩ := (bind_eq_ok _ _ _).mp run
+  rw [read, bind_ok, ← bif_mfa_eq source shifted input movedInput sameCode sameContext operand index] at other
+  obtain ⟨mfa, resolved, run⟩ := (bind_eq_ok _ _ _).mp run
+  rw [resolved, bind_ok] at other
+  cases mfa with
+  | Err err => simp [core.result.Result.Insts.CoreOpsTry.branch,
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+  | Ok mfa =>
+    obtain ⟨m, f⟩ := mfa
+    simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run other
+    obtain ⟨⟨dst, ready⟩, allocated, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨⟨mDst, mReady⟩, mAllocated, other⟩ := (bind_eq_ok _ _ _).mp other
+    obtain ⟨sameDst, pair⟩ := new_value_relocated related allocated mAllocated
+    subst mDst
+    obtain ⟨_, emitted, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨_, mEmitted, other⟩ := (bind_eq_ok _ _ _).mp other
+    have pair := emit_relocated pair (by rfl) emitted mEmitted
+    obtain ⟨dstOperand, read, run⟩ := (bind_eq_ok _ _ _).mp run
+    rw [read, bind_ok] at other
+    obtain ⟨⟨status, _⟩, written, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨⟨mStatus, _⟩, mWritten, other⟩ := (bind_eq_ok _ _ _).mp other
+    cases status with
+    | Err err => simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+    | Ok value =>
+      cases mStatus with
+      | Err err => simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at other
+      | Ok mValue =>
+        cases value
+        cases mValue
+        simp at run other
+        subst after movedAfter
+        exact write_register_relocated pair written mWritten
+
+/-- The production zero-argument BIF uses the same resolved atom pair and
+continues with the same destination register after relocation. -/
+theorem bif0_dispatch_relocated {base delta : U32} {source shifted after movedAfter : FnLift}
+    {input movedInput : LiftInput} {index block skip movedSkip : Usize} {ins : beam.BeamInstr}
+    (related : RelatedStates base delta source shifted) (sameCode : input.m = movedInput.m)
+    (sameContext : input.mc = movedInput.mc)
+    (found : input.m.code.val[index.val]? = some ins)
+    (opcode : ins.opcode = 9#u16)
+    (run : FnLift.lift_instr source input index block = ok (.Ok skip, after))
+    (movedRun : FnLift.lift_instr shifted movedInput index block = ok (.Ok movedSkip, movedAfter)) :
+    movedSkip = skip ∧ RelatedStates base delta after movedAfter := by
+  obtain ⟨rfl, call⟩ := native_call_dispatch_parts found (Or.inr opcode) run
+  obtain ⟨rfl, movedCall⟩ := native_call_dispatch_parts (sameCode ▸ found) (Or.inr opcode) movedRun
+  rw [opcode] at call movedCall
+  exact ⟨rfl, named_bif0_relocated related sameCode sameContext call movedCall⟩
+
 /-- Both synthetic entry jumps use the same label and ordered SSA arguments.
 The new parameter register bindings and reduction check are already related
 when the jump replaces the synthetic entry block's terminator. -/
@@ -5649,6 +6104,39 @@ def DispatchRelocated (input shiftedInput : LiftInput) (base delta : U32) : Prop
     FnLift.lift_instr before input index block = ok (.Ok skip, output) →
     FnLift.lift_instr moved shiftedInput index block = ok (.Ok movedSkip, movedOutput) →
     skip = movedSkip ∧ RelatedStates base delta output movedOutput
+
+/-- A successful pair whose source instruction is outside the named call
+family is the only remaining obligation for the dispatch induction. -/
+def RemainingDispatchRelocated (input shiftedInput : LiftInput) (base delta : U32) : Prop :=
+  ∀ index block ins before moved output movedOutput skip movedSkip,
+    input.m.code.val[index.val]? = some ins →
+    ¬ NamedCallOpcode ins.opcode →
+    RelatedStates base delta before moved →
+    FnLift.lift_instr before input index block = ok (.Ok skip, output) →
+    FnLift.lift_instr moved shiftedInput index block = ok (.Ok movedSkip, movedOutput) →
+    skip = movedSkip ∧ RelatedStates base delta output movedOutput
+
+/-- Discharge the covered cases at the instruction selected by production. -/
+theorem dispatch_relocated_of_remaining {input shiftedInput : LiftInput} {base delta : U32}
+    (sameCode : input.m = shiftedInput.m) (sameContext : input.mc = shiftedInput.mc)
+    (remaining : RemainingDispatchRelocated input shiftedInput base delta) :
+    DispatchRelocated input shiftedInput base delta := by
+  intro index block before moved output movedOutput skip movedSkip related run movedRun
+  have indexed := run
+  unfold FnLift.lift_instr at indexed
+  obtain ⟨ins, read, _⟩ := (bind_eq_ok _ _ _).mp indexed
+  obtain ⟨inside, item⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ read
+  have found : input.m.code.val[index.val]? = some ins :=
+    (List.getElem?_eq_getElem inside).trans (congrArg some item.symm)
+  by_cases covered : NamedCallOpcode ins.opcode
+  · rcases covered with call | zeroArg
+    · obtain ⟨advance, after⟩ :=
+        named_call_dispatch_relocated related sameCode sameContext found call run movedRun
+      exact ⟨advance.symm, after⟩
+    · obtain ⟨advance, after⟩ :=
+        bif0_dispatch_relocated related sameCode sameContext found zeroArg run movedRun
+      exact ⟨advance.symm, after⟩
+  · exact remaining index block ins before moved output movedOutput skip movedSkip found covered related run movedRun
 
 /-- Preparation, synthetic entry, and the complete production block loop
 reduce paired `lift_all` relocation to the executed opcode dispatches. -/
