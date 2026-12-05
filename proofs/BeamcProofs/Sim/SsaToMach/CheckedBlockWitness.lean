@@ -21,10 +21,12 @@ open Opt.FullPassSound (eraseRuntimeEvents eraseRuntimeEvents_append)
 open CheckedBlock (Site x86Reload a64Reload)
 open CheckedReturn (IntExpr)
 
+private def entryBlock : List FullSsa.Block :=
+  [.control (.checkReductions 1), .control (.checkReductions 2),
+    .control (.condBr (.param 1) ⟨2, []⟩ ⟨4, []⟩)]
+
 private def head : List FullSsa.Block :=
-  ReductionPlacement.place true
-    [.control (.checkReductions 1), .control (.checkReductions 2),
-      .control (.condBr (.param 1) ⟨2, []⟩ ⟨4, []⟩)]
+  ReductionPlacement.place true entryBlock
 
 private def foldedRows : List FullSsa.Block :=
   (arithFoldAfterFullSsa.blocks optimizerEntry.currentModule).toList.take 2
@@ -41,9 +43,9 @@ def entry (budget : Nat) (value : Bool) : FullMachine.State Unit :=
   FullMachine.State.initial optimizerEntry.frame.point { optimizerEntry.process with reds := budget } [.bool value]
 
 def site (budget : Nat) (value : Bool) : Site program arithConstRuntime (entry budget value) where
-  cost := 3#i32
-  positive := by decide
-  encodable := by decide
+  cost := ReductionPlacement.debitImmediate (ReductionPlacement.entryCost true entryBlock)
+  positive := by change 0 < (3 : Int); decide
+  encodable := by change (3 : Int) < 4096; decide
   check := rfl
   condition := .param 1
   yes := 2
@@ -92,11 +94,12 @@ private theorem originalReturn :
 def BeamReturn (budget : Nat) (I : Mach.LTS) (reds : RedsBackend I.St)
     (reload : I.St → I.St) (result : I.St → BitVec 64) (cpu : I.St) : Prop :=
   BeamToSsa.ByteProgram arithConstLinkage arithConstBytes arithConstFullBeam ∧
-  ∃ debit last fuel events,
+  ∃ debit saved last fuel events,
     let taken := decide (budget ≤ 3)
     let ret := FullVal.int (result last).toInt
     reds.check cpu 3 taken debit ∧
-    Mach.Star I (if taken then reload debit else debit) [] last ∧
+    Mach.Star I debit [] saved ∧
+    Mach.Star I (if taken then reload saved else saved) [] last ∧
     ret = .int 27 ∧
     TracedStep.run (FullBeam.step arithConstRuntime arithConstFullBeam) fuel sourceEntry =
       (events, some (.inl (.returned ret))) ∧
@@ -109,12 +112,12 @@ theorem matches_beam {budget value} {I : Mach.LTS} {reds : RedsBackend I.St}
     {reload : I.St → I.St} {result : I.St → BitVec 64} {address : Nat → Nat} {cpu : I.St}
     (run : (site budget value).Refines foldedLayout value I reds reload result address cpu) :
     BeamReturn budget I reds reload result cpu := by
-  obtain ⟨_, debit, last, _, check, _, _, suffix, _, valueAtReturn, _, _⟩ := run
+  obtain ⟨_, debit, saved, last, _, check, _, save, _, _, suffix, _, valueAtReturn, _, _⟩ := run
   obtain ⟨fuel, events, observed, trace⟩ := originalReturn
   have same : result last = foldedReturnSite.word.bv :=
     valueAtReturn.trans ((returnedValue budget value).trans (show foldedReturnSite.word.bv = 27 from rfl).symm)
   refine ⟨⟨arithConstBeamModule, arithConstBytes_decode, arithConstBeamModule_representable⟩,
-    debit, last, fuel, events, check, suffix, ?_, ?_, ?_⟩
+    debit, saved, last, fuel, events, check, save, suffix, ?_, ?_, ?_⟩
   · rw [same]
     rfl
   · rw [same]
@@ -125,37 +128,38 @@ theorem matches_beam {budget value} {I : Mach.LTS} {reds : RedsBackend I.St}
 def machine (reds : U8) (budget : BitVec 64) (value : Bool) : MState :=
   (exampleMachine.set 1 (boolWord value)).set reds.val budget
 
-private theorem budgetMatches {reg : U8} (budget : BitVec 64) (value : Bool) (positive : 2 ≤ budget.toInt) :
+private theorem budgetMatches {reg : U8} (budget : BitVec 64) (value : Bool) (nonnegative : 0 ≤ budget.toInt) :
     ((machine reg budget value).regs reg.val).toInt = (entry budget.toInt.toNat value).process.reds := by
-  have nonnegative : 0 ≤ budget.toInt := by omega
   simp [machine, MState.set, entry, FullMachine.State.initial, Int.toNat_of_nonneg nonnegative]
 
-theorem x86 (budget : BitVec 64) (value : Bool) (positive : 2 ≤ budget.toInt) :
+theorem x86 (budget : BitVec 64) (value : Bool) (clobber : Nat → BitVec 64)
+    (coldFlags : X86Flags) (nonnegative : 0 ≤ budget.toInt) :
     let region := site budget.toInt.toNat value
     ∃ out e address,
       encode.x86_64.emit_ops ⟨alloc.vec.Vec.new _⟩ (region.ops 14#u8) 5#u32 0#usize 0#u32 = ok (out, e) ∧
       out.bad = false ∧
-      region.Refines foldedLayout value (x86LTS e.buf.val) (x86RedsBackend e.buf.val) x86Reload
+      region.Refines foldedLayout value (x86LTS e.buf.val) (x86RedsBackend e.buf.val) (x86Reload clobber coldFlags)
         (fun cpu => cpu.r 0) address (x86Init address (machine 14#u8 budget value)) ∧
-      BeamReturn budget.toInt.toNat (x86LTS e.buf.val) (x86RedsBackend e.buf.val) x86Reload
+      BeamReturn budget.toInt.toNat (x86LTS e.buf.val) (x86RedsBackend e.buf.val) (x86Reload clobber coldFlags)
         (fun cpu => cpu.r 0) (x86Init address (machine 14#u8 budget value)) := by
   obtain ⟨out, e, address, emitted, valid, execution⟩ :=
-    (site budget.toInt.toNat value).x86 foldedLayout (machine 14#u8 budget value) value rfl rfl
-      (budgetMatches budget value positive) rfl rfl
+    (site budget.toInt.toNat value).x86 foldedLayout (machine 14#u8 budget value) value clobber coldFlags rfl rfl
+      (budgetMatches budget value nonnegative) rfl rfl
   exact ⟨out, e, address, emitted, valid, execution, matches_beam execution⟩
 
-theorem a64 (budget : BitVec 64) (value : Bool) (positive : 2 ≤ budget.toInt) :
+theorem a64 (budget : BitVec 64) (value : Bool) (clobber : Nat → BitVec 64)
+    (coldFlags : NZCV) (nonnegative : 0 ≤ budget.toInt) :
     let region := site budget.toInt.toNat value
     ∃ out e address,
       encode.aarch64.emit_ops ⟨alloc.vec.Vec.new _⟩ (region.ops 27#u8) 5#u32 0#usize 0#u32 = ok (out, e) ∧
       out.bad = false ∧
-      region.Refines foldedLayout value (a64LTS e.buf.val) (a64RedsBackend e.buf.val) a64Reload
+      region.Refines foldedLayout value (a64LTS e.buf.val) (a64RedsBackend e.buf.val) (a64Reload clobber coldFlags)
         (fun cpu => cpu.x 0) address (a64Init address (machine 27#u8 budget value)) ∧
-      BeamReturn budget.toInt.toNat (a64LTS e.buf.val) (a64RedsBackend e.buf.val) a64Reload
+      BeamReturn budget.toInt.toNat (a64LTS e.buf.val) (a64RedsBackend e.buf.val) (a64Reload clobber coldFlags)
         (fun cpu => cpu.x 0) (a64Init address (machine 27#u8 budget value)) := by
   obtain ⟨out, e, address, emitted, valid, execution⟩ :=
-    (site budget.toInt.toNat value).a64 foldedLayout (machine 27#u8 budget value) value rfl rfl
-      (budgetMatches budget value positive) rfl rfl
+    (site budget.toInt.toNat value).a64 foldedLayout (machine 27#u8 budget value) value clobber coldFlags rfl rfl
+      (budgetMatches budget value nonnegative) rfl rfl
   exact ⟨out, e, address, emitted, valid, execution, matches_beam execution⟩
 
 end BeamcProofs.Sim.SsaToMach.CheckedBlockWitness

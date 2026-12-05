@@ -21,14 +21,6 @@ open SsaToMach.CheckedReturn (Site entryCPU atEntry atReturn)
 
 private abbrev referenceStep := SsaToMach.FullTrace.step arithConstRuntime arithFoldAfterFullSsa foldedLayout
 
-def foldedReturnSite : Site arithFoldAfterFullSsa optimizerEntry where
-  expr := .constSmall 27
-  slot := 6
-  fits := by decide
-  body := rfl
-  terminal := .inr rfl
-  outermost := rfl
-
 private abbrev returnCPU (reg : U8) : MState := SsaToMach.CheckedReturn.returnCPU reg foldedReturnSite.word
 private abbrev entryState := atEntry
 private abbrev returnState := atReturn foldedReturnSite.word
@@ -72,11 +64,11 @@ private theorem selectionLinks {S : Type} (value : S → BitVec 64) {agrees : MS
 
 private theorem op_index {reg : U8} {i : Nat} {op : mach.MachOp}
     (found : (chargedReturnOps reg).val[i]? = some op) :
-    (i = 0 ∧ op = .MovRI 0#u8 27#u64) ∨ (i = 1 ∧ op = .AluRI .Sub reg 1#i32) ∨
+    (i = 0 ∧ op = .MovRI 0#u8 foldedReturnSite.word) ∨ (i = 1 ∧ op = .AluRI .Sub reg 1#i32) ∨
     (i = 2 ∧ op = .Jcc .Le 0#u32) ∨ (i = 3 ∧ op = .Jmp 0#u32) ∨ (i = 4 ∧ op = .Label 0#u32) := by
   have inside : i < 5 := getSome_lt found
   interval_cases i <;>
-    simpa [chargedReturnOps, SsaToMach.CheckedReturn.returnOps, SsaToMach.CheckedControl.reductionOps] using found.symm
+    simpa [chargedReturnOps, Site.ops, SsaToMach.CheckedReturn.returnOps, SsaToMach.CheckedControl.reductionOps] using found.symm
 
 private theorem label_index {reg : U8} {i : Nat} {label : U32}
     (found : LabelAt (chargedReturnOps reg).val label i) : i = 4 ∧ label = 0#u32 := by
