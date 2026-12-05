@@ -1186,6 +1186,9 @@ pub(crate) fn parse_monitor_options(
 ) -> Result<(Option<AliasMode>, Option<Eterm>), Exc> {
     let (mut alias, mut tag) = (None, None);
     for o in list(options)? {
+        if o == a("priority") {
+            continue;
+        }
         match pair(o) {
             Some((k, v)) if k == a("alias") => {
                 alias = Some(match atom::name(v.atom_id()).filter(|_| v.is_atom()) {
