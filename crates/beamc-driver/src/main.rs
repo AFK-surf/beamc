@@ -355,9 +355,7 @@ fn main() {
                 .unwrap_or_else(|e| fail(e));
         }
     };
-    if std::env::var_os("BEAMC_FBIP_STATS").is_some() && cache_dir.is_some() {
-        fail("BEAMC_FBIP_STATS requires a full compile without --cache-dir");
-    }
+    beamc_driver::fbip_stats_path(cache_dir.is_some()).unwrap_or_else(|e| fail(e.message));
     let cas = cache_dir
         .as_ref()
         .map(|dir| Cas::open(dir).unwrap_or_else(|e| fail(format!("cache: {e}"))));

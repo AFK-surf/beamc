@@ -257,22 +257,67 @@ pub fn compile_beams_timed_with_options(
     Ok(out)
 }
 
-/// `compile_beams_timed` whose cache writes may still be running: the caller joins the
-/// returned threads (Track 11B-2: they overlap with writing the object).
+/// Resolves the optional report destination. Checked before any object or executable
+/// cache lookup, since a hit skips the SSA census.
+pub fn fbip_stats_path(cache_enabled: bool) -> Result<Option<std::path::PathBuf>, CompileError> {
+    let path = std::env::var_os("BEAMC_FBIP_STATS")
+        .filter(|value| !value.is_empty())
+        .map(std::path::PathBuf::from);
+    if cache_enabled && path.is_some() {
+        return Err(CompileError::new(
+            "fbip_stats",
+            "BEAMC_FBIP_STATS requires a full compile without a cache (--cache-dir)".into(),
+        ));
+    }
+    Ok(path)
+}
+
+fn write_fbip_report(path: &std::path::Path, report: &str) -> std::io::Result<()> {
+    use std::io::{ErrorKind, Write as _};
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) if !metadata.is_file() => return std::fs::write(path, report),
+        Err(error) if error.kind() != ErrorKind::NotFound => return Err(error),
+        _ => {}
+    }
+
+    static SEQUENCE: AtomicU64 = AtomicU64::new(0);
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(format!(
+        ".tmp-{}-{}",
+        std::process::id(),
+        SEQUENCE.fetch_add(1, Ordering::Relaxed),
+    ));
+    let tmp = std::path::PathBuf::from(tmp);
+    let mut file = std::fs::File::create_new(&tmp)?;
+    let written = file.write_all(report.as_bytes());
+    drop(file);
+    let result = written.and_then(|()| std::fs::rename(&tmp, path));
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
+}
+
 fn write_fbip_stats(
-    path: Option<std::ffi::OsString>,
+    path: Option<&std::path::Path>,
     ssa: &SsaProgram,
     verified: u32,
+    timings: &mut Timings,
 ) -> Result<(), CompileError> {
     if let Some(path) = path {
         let mut report = beamc_oracle::fbip::census(ssa);
         report.inplace_reuse_verified = u64::from(verified);
-        std::fs::write(path, report.to_json())
-            .map_err(|e| CompileError::new("fbip_stats", e.to_string()))?;
+        write_fbip_report(path, &report.to_json())
+            .map_err(|e| CompileError::new("fbip_stats", format!("{}: {e}", path.display())))?;
+        timings.mark("fbip_stats");
     }
     Ok(())
 }
 
+/// `compile_beams_timed` whose cache writes may still be running: the caller joins the
+/// returned threads (Track 11B-2: they overlap with writing the object).
 fn compile_beams_deferred(
     raw: &[&[u8]],
     target: Target,
@@ -282,6 +327,7 @@ fn compile_beams_deferred(
     emit_cabi_wrappers: bool,
     t: &mut Timings,
 ) -> Result<(BuildOutput, Vec<std::thread::JoinHandle<()>>), CompileError> {
+    let fbip_path = fbip_stats_path(cache.is_some())?;
     let mut v3s = V3CacheStats::default();
     let mut flushes: Vec<std::thread::JoinHandle<()>> = Vec::new();
     // Track 11B-2: the backend packs (the largest, ~60 MB of machine code at OTP scale) load
@@ -296,7 +342,6 @@ fn compile_beams_deferred(
         .transpose()?;
     t.mark("decode");
     let ssa = pipeline::lift_program_par_timed_with_mode(&beam, defer_on_load, t)?;
-    let fbip_path = std::env::var_os("BEAMC_FBIP_STATS");
     let mut fbip_verified = 0;
     let (opt, witness, hits, misses) = if use_oracle {
         // Plan once (no regalloc), then V3 once, then IRC with the optional cache.
@@ -359,7 +404,7 @@ fn compile_beams_deferred(
             prune_unreachable_functions(&mut opt, &beam);
             t.mark("prune_functions");
         }
-        write_fbip_stats(fbip_path, &ssa, fbip_verified)?;
+        write_fbip_stats(fbip_path.as_deref(), &ssa, fbip_verified, t)?;
         drop_in_background((beam, ssa, inf));
         let (regs, hits, misses) = match irc_pack {
             Some(pack) => {
@@ -394,7 +439,7 @@ fn compile_beams_deferred(
             prune_unreachable_functions(&mut o, &beam);
             t.mark("prune_functions");
         }
-        write_fbip_stats(fbip_path, &ssa, fbip_verified)?;
+        write_fbip_stats(fbip_path.as_deref(), &ssa, fbip_verified, t)?;
         drop_in_background((beam, ssa));
         (o, w, 0, 0)
     };
@@ -808,6 +853,7 @@ pub fn compile_beams_cas_timed_with_options(
     emit_cabi_wrappers: bool,
     t: &mut Timings,
 ) -> Result<(Vec<u8>, CacheSummary), String> {
+    fbip_stats_path(true).map_err(|e| e.message)?;
     let program_key = program_cache_key(raw, target, emit_cabi_wrappers, program_salt);
     if let Some(bytes) = cache.get_checked(&program_key) {
         t.mark("cas.program_lookup");
