@@ -612,9 +612,11 @@ extern "C" fn grow_stack_impl(ctx: *mut ProcessCtx, need: u64) -> u64 {
     let limit = p.ctx.stack_limit as usize;
     let min_limit = p.stack_lo.saturating_add(STACK_GUARD);
     let avail = limit.saturating_sub(min_limit) & !15;
-    let need_aligned = (need as usize).next_multiple_of(16);
-    if need_aligned > avail {
-        if p.ctx.saved_pc != 0 && !p.is_rust_native() {
+    let need_aligned = usize::try_from(need)
+        .ok()
+        .and_then(|n| n.checked_next_multiple_of(16));
+    let Some(need_aligned) = need_aligned.filter(|&n| n <= avail) else {
+        if !p.ctx.sched_os_sp.is_null() && !p.is_rust_native() {
             // beamc code does not check the result: the process cannot continue, so it
             // exits with `system_limit` (instead of running off its reservation).
             p.pending_exit = crate::process::PendingExit::Some(OwnedTerm::immediate(
@@ -624,11 +626,12 @@ extern "C" fn grow_stack_impl(ctx: *mut ProcessCtx, need: u64) -> u64 {
         }
         fail(p, Exc::system_limit());
         return 0;
-    }
+    };
     let used = (p.stack_hi & !15).saturating_sub(limit);
     // Double the committed window while room remains, clamping to `avail` so `used > reserve/2`
     // can still commit the upper half of the virtual stack reservation instead of faulting early.
-    let grow = need_aligned.max(used.next_multiple_of(16)).min(avail);
+    let doubled = used.checked_next_multiple_of(16).unwrap_or(avail);
+    let grow = need_aligned.max(doubled).min(avail);
     let new_limit = limit - grow;
     p.ctx.stack_limit = new_limit as *mut u64;
     new_limit as u64
@@ -644,9 +647,11 @@ extern "C" fn raise_impl(ctx: *mut ProcessCtx, class: u64, reason: u64) -> u64 {
     if class != abi::EXC_NONE {
         p.ctx.exc_class = class;
         p.ctx.exc_reason = reason;
+        p.ctx.exc_trace = Eterm::NIL.0;
+        gc::record_exception_trace(p);
+    } else if Eterm(p.ctx.exc_trace).is_nil() && p.raw_trace.is_empty() {
+        gc::record_exception_trace(p);
     }
-    p.ctx.exc_trace = Eterm::NIL.0;
-    gc::record_exception_trace(p);
     NON_VALUE
 }
 crate::gc_thunk!(
@@ -771,9 +776,101 @@ pub(crate) fn bif_failure(p: &mut Process, e: Exc) -> u64 {
         bif::EXC_TRAP => p.yield_reason = Y_YIELD,
         bif::EXC_WAIT => p.yield_reason = Y_WAIT,
         bif::EXC_HIBERNATE => p.yield_reason = Y_HIBERNATE,
-        _ => return fail(p, e),
+        _ => {
+            let r = fail(p, e);
+            if let Some(failed) = bif::take_last_bif_failure(p.id) {
+                attach_bif_stacktrace(p, &failed, e);
+            }
+            return r;
+        }
     }
     BLOCK
+}
+
+fn error_info_from_options(options: Eterm) -> Option<Eterm> {
+    options.proper_list_len()?;
+    let key = crate::atom!("error_info");
+    for item in options.list_iter() {
+        if item.is_tuple() {
+            if let &[k, map_term] = item.tuple_elems() {
+                if k == key && map_term.is_map() {
+                    return Some(map_term);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn attach_bif_stacktrace(p: &mut Process, failed: &bif::FailingBif, e: Exc) {
+    // `erlang:error/2` and `erlang:error/3` annotate the caller's top frame with
+    // the explicit `Args` list and optional `{error_info, Map}` location entry.
+    if failed.module == "erlang"
+        && failed.name == "error"
+        && (failed.arity == 2 || failed.arity == 3)
+    {
+        let pcs = std::mem::take(&mut p.raw_trace);
+        let built = gc::build_stacktrace(p, &pcs);
+        if built.is_cons() {
+            let top = built.head();
+            let tail = built.tail();
+            if top.is_tuple() {
+                if let &[tm, tf, tarity, tloc] = top.tuple_elems() {
+                    let new_arity = if failed.args[1].is_nil() || failed.args[1].is_cons() {
+                        failed.args[1]
+                    } else {
+                        tarity
+                    };
+                    let new_loc = if failed.arity == 3 {
+                        if let Some(info_map) = error_info_from_options(failed.args[2]) {
+                            let info_pair =
+                                heap::make_tuple(p, &[crate::atom!("error_info"), info_map]);
+                            heap::make_cons(p, info_pair, tloc)
+                        } else {
+                            tloc
+                        }
+                    } else {
+                        tloc
+                    };
+                    let new_top = heap::make_tuple(p, &[tm, tf, new_arity, new_loc]);
+                    p.ctx.exc_trace = heap::make_cons(p, new_top, tail).0;
+                }
+            }
+        }
+        p.raw_trace = pcs;
+        return;
+    }
+    if e.class != abi::EXC_ERROR {
+        return;
+    }
+    let err_mod = match (failed.module, failed.name) {
+        ("maps", _) => Some(crate::atom!("erl_stdlib_errors")),
+        (
+            "erlang",
+            "map_get" | "map_size" | "is_map_key" | "spawn_request" | "suspend_process",
+        ) => Some(crate::atom!("erl_erts_errors")),
+        _ => None,
+    };
+    let Some(err_mod) = err_mod else {
+        return;
+    };
+    let depth = crate::bif_apps::backtrace_depth();
+    if depth == 0 {
+        p.raw_trace.clear();
+        p.ctx.exc_trace = Eterm::NIL.0;
+        return;
+    }
+    let pcs = std::mem::take(&mut p.raw_trace);
+    let m = crate::atom::atom(failed.module);
+    let f = crate::atom::atom(failed.name);
+    let args_list = heap::make_list(p, &failed.args);
+    let info_map = map::from_pairs(p, &[(crate::atom!("module"), err_mod)]);
+    let info_pair = heap::make_tuple(p, &[crate::atom!("error_info"), info_map]);
+    let extra = heap::make_list(p, &[info_pair]);
+    let frame = heap::make_tuple(p, &[m, f, args_list, extra]);
+    let rest = gc::build_stacktrace_limited(p, &pcs, depth - 1);
+    p.ctx.exc_trace = heap::make_cons(p, frame, rest).0;
+    p.raw_trace = pcs;
 }
 crate::blocking_thunk!(
     /// `beamrt_call_bif(ctx, bif_index, args) -> result`; long BIFs trap (the process yields
@@ -1667,20 +1764,16 @@ pub fn b_spawn_opt(p: &mut Process, args: &[Eterm]) -> Result<Eterm, Exc> {
     })
 }
 
-pub(crate) fn spawn_request(p: &mut Process, args: &[Eterm]) -> Result<Eterm, Exc> {
-    let mut opts = SpawnOpts::default();
-    let target = match spawn_target(p, &args[..3], &mut opts) {
-        Ok(target) => target,
-        Err(error) => return Ok(error.reason),
-    };
+fn parse_spawn_request_opts(
+    opts_term: Eterm,
+    opts: &mut SpawnOpts,
+) -> Option<(Eterm, bool, bool, bool)> {
+    opts_term.proper_list_len()?;
     let mut tag = crate::atom!("spawn_reply");
     let (mut on_success, mut on_error) = (true, true);
     let mut badopt = false;
     let atom = crate::atom::atom;
-    if args[3].proper_list_len().is_none() {
-        return Ok(atom("badopt"));
-    }
-    for option in args[3].list_iter() {
+    for option in opts_term.list_iter() {
         if option.is_tuple() {
             if let &[key, value] = option.tuple_elems() {
                 if key == atom("reply_tag") {
@@ -1699,12 +1792,87 @@ pub(crate) fn spawn_request(p: &mut Process, args: &[Eterm]) -> Result<Eterm, Ex
                 }
             }
         }
-        badopt |= !matches!(spawn_option(&mut opts, option), Ok(true));
+        badopt |= !matches!(spawn_option(opts, option), Ok(true));
     }
+    Some((tag, on_success, on_error, badopt))
+}
+
+pub(crate) fn spawn_request(p: &mut Process, args: &[Eterm]) -> Result<Eterm, Exc> {
+    let mut opts = SpawnOpts::default();
+    let target = match spawn_target(p, &args[..3], &mut opts) {
+        Ok(target) => target,
+        Err(error) => return Ok(error.reason),
+    };
+    let atom = crate::atom::atom;
+    let Some((tag, on_success, on_error, badopt)) = parse_spawn_request_opts(args[3], &mut opts)
+    else {
+        return Ok(atom("badopt"));
+    };
     if badopt {
         let reference = heap::make_ref(p, scheduler::new_ref_id(), 0);
         if on_error {
             scheduler::send_spawn_reply(p, tag, reference, Err(atom("badopt")));
+        }
+        return Ok(reference);
+    }
+    Ok(scheduler::spawn_compiled_request(
+        apply_entry as *const () as usize,
+        target,
+        opts,
+        p,
+        on_success.then_some(tag),
+    ))
+}
+
+/// Public `erlang:spawn_request/1..5` BIFs reusing `spawn_target` + `spawn_compiled_request`.
+pub(crate) fn erlang_spawn_request(p: &mut Process, args: &[Eterm]) -> Result<Eterm, Exc> {
+    let local_node = crate::term::local_node();
+    let (node, target_args, opts_term) = match args.len() {
+        1 => (local_node, &args[..1], Eterm::NIL),
+        2 => {
+            if args[0].is_atom() {
+                (args[0], &args[1..2], Eterm::NIL)
+            } else {
+                (local_node, &args[..1], args[1])
+            }
+        }
+        3 => {
+            if args[1].is_fun() {
+                (args[0], &args[1..2], args[2])
+            } else {
+                (local_node, &args[..3], Eterm::NIL)
+            }
+        }
+        4 => {
+            if args[2].is_atom() {
+                (args[0], &args[1..4], Eterm::NIL)
+            } else {
+                (local_node, &args[..3], args[3])
+            }
+        }
+        5 => (args[0], &args[1..4], args[4]),
+        _ => return Err(Exc::badarg()),
+    };
+    if !node.is_atom() {
+        return Err(Exc::badarg());
+    }
+    let mut opts = SpawnOpts::default();
+    let target = spawn_target(p, target_args, &mut opts)?;
+    let Some((tag, on_success, on_error, badopt)) = parse_spawn_request_opts(opts_term, &mut opts)
+    else {
+        return Err(Exc::badarg());
+    };
+    if badopt {
+        let reference = heap::make_ref(p, scheduler::new_ref_id(), 0);
+        if on_error {
+            scheduler::send_spawn_reply(p, tag, reference, Err(crate::atom!("badopt")));
+        }
+        return Ok(reference);
+    }
+    if node != local_node {
+        let reference = heap::make_ref(p, scheduler::new_ref_id(), 0);
+        if on_error {
+            scheduler::send_spawn_reply(p, tag, reference, Err(crate::atom!("noconnection")));
         }
         return Ok(reference);
     }
@@ -2049,6 +2217,47 @@ mod resolve_call_tests {
         assert_eq!(
             Eterm(p.ctx.exc_reason),
             Eterm::from_atom(abi::ATOM_SYSTEM_LIMIT)
+        );
+
+        // Extreme `need` near `u64::MAX` must not panic or wrap in alignment rounding.
+        p.ctx.stack_limit = (p.stack_hi - used) as *mut u64;
+        p.ctx.exc_class = abi::EXC_NONE;
+        let overflow_limit = grow_stack_impl(&mut p.ctx, u64::MAX);
+        assert_eq!(overflow_limit, 0);
+        assert_eq!(p.ctx.exc_class, abi::EXC_ERROR);
+        assert_eq!(
+            Eterm(p.ctx.exc_reason),
+            Eterm::from_atom(abi::ATOM_SYSTEM_LIMIT)
+        );
+    }
+
+    #[test]
+    fn maps_bif_failure_attaches_top_frame_and_error_info() {
+        let mut p = test_proc();
+        let idx = bif::lookup(crate::atom!("maps"), crate::atom!("find"), 2).unwrap();
+        let argv = [crate::atom!("k"), crate::atom!("not_a_map")];
+        let err = bif::call(&mut p, idx, &argv).unwrap_err();
+        let res = bif_failure(&mut p, err);
+        assert_eq!(res, NON_VALUE);
+        let trace = Eterm(p.ctx.exc_trace);
+        assert!(trace.is_cons());
+        let top = trace.head();
+        assert!(top.is_tuple());
+        let &[m, f, args, extra] = top.tuple_elems() else {
+            panic!("expected 4-tuple stack frame");
+        };
+        assert_eq!(m, crate::atom!("maps"));
+        assert_eq!(f, crate::atom!("find"));
+        assert_eq!(args.proper_list_len(), Some(2));
+        assert!(extra.is_cons());
+        let info_pair = extra.head();
+        let &[tag, info_map] = info_pair.tuple_elems() else {
+            panic!("expected {{error_info, Map}}");
+        };
+        assert_eq!(tag, crate::atom!("error_info"));
+        assert_eq!(
+            map::get(info_map, crate::atom!("module")),
+            Some(crate::atom!("erl_stdlib_errors"))
         );
     }
 }

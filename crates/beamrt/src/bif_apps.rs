@@ -710,6 +710,9 @@ pub fn insert_element(p: &mut Process, x: &[Eterm]) -> BifResult {
         return Err(Exc::badarg());
     }
     let e = t.tuple_elems();
+    if e.len() >= crate::bif::MAX_TUPLE_ARITY {
+        return Err(Exc::badarg());
+    }
     let i = i
         .filter(|i| (1..=e.len() as i64 + 1).contains(i))
         .ok_or_else(Exc::badarg)? as usize;

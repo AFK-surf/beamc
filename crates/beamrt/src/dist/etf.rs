@@ -722,6 +722,9 @@ impl<'a, 'h, A: TermAlloc> Decoder<'a, 'h, A> {
                     if n > self.data.len() - self.pos {
                         return Err(EtfError::Truncated);
                     }
+                    if n > crate::bif::MAX_TUPLE_ARITY {
+                        return Err(EtfError::BadTag(tag));
+                    }
                     if n == 0 {
                         self.heap.tuple(&[])
                     } else {
@@ -1044,5 +1047,16 @@ mod tests {
         let t = decode(otp, &mut h).unwrap();
         assert_eq!(heap::format_term(t), "#rec_etf_test:pt{x = 10,y = 20}");
         assert_eq!(encode(t).unwrap(), otp);
+    }
+
+    #[test]
+    fn rejects_large_tuple_above_max_arity() {
+        let count = crate::bif::MAX_TUPLE_ARITY + 1;
+        let over = (count as u32).to_be_bytes();
+        let mut bytes = Vec::with_capacity(6 + count);
+        bytes.extend_from_slice(&[VERSION, LARGE_TUPLE_EXT, over[0], over[1], over[2], over[3]]);
+        bytes.resize(6 + count, NIL_EXT);
+        let mut h = Heap::new();
+        assert_eq!(decode(&bytes, &mut h), Err(EtfError::BadTag(LARGE_TUPLE_EXT)));
     }
 }

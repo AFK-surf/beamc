@@ -573,7 +573,7 @@ fn b_tuple_to_list(p: &mut Process, a: &[Eterm]) -> BifResult {
     Ok(heap::make_list(p, &e))
 }
 /// OTP `MAX_ARITYVAL` (`(1 << 24) - 1 = 16_777_215`): maximum tuple arity.
-const MAX_TUPLE_ARITY: usize = (1 << 24) - 1;
+pub(crate) const MAX_TUPLE_ARITY: usize = (1 << 24) - 1;
 
 fn b_list_to_tuple(p: &mut Process, a: &[Eterm]) -> BifResult {
     let len = a[0].proper_list_len().ok_or_else(Exc::badarg)?;
@@ -616,12 +616,6 @@ fn b_append_element(p: &mut Process, a: &[Eterm]) -> BifResult {
     }
     Ok(heap::copy_tuple_with(p, a[0], None, Some(a[1])))
 }
-fn b_insert_element(p: &mut Process, a: &[Eterm]) -> BifResult {
-    if !a[1].is_tuple() || a[1].tuple_elems().len() >= MAX_TUPLE_ARITY {
-        return Err(Exc::badarg());
-    }
-    crate::bif_apps::insert_element(p, a)
-}
 
 // ---- lists (preemptible) ----
 struct LenState {
@@ -636,6 +630,57 @@ const BIF_KEYFIND: usize = 3;
 const BIF_IOLIST: usize = 4;
 pub(crate) const BIF_PROCESS_INFO: usize = 5;
 pub(crate) const BIF_GARBAGE_COLLECT: usize = 6;
+const BIF_SUSPEND_PROCESS: usize = 7;
+
+struct SuspendTrap {
+    ref_id: u64,
+}
+
+fn b_suspend_process1(p: &mut Process, a: &[Eterm]) -> BifResult {
+    let ref_id = if let Some(state) = take_trap::<SuspendTrap>(p, BIF_SUSPEND_PROCESS) {
+        state.ref_id
+    } else {
+        let res = crate::process_request::suspend_process(p, &[a[0], Eterm::NIL])?;
+        if res == Eterm::TRUE || res == Eterm::FALSE {
+            return Ok(res);
+        }
+        if res == Eterm::SYSTEM_LIMIT {
+            return Err(Exc::system_limit());
+        }
+        if !res.is_local_ref() {
+            return Err(Exc::badarg());
+        }
+        res.word(0)
+    };
+    scheduler::fetch_signals(p);
+    p.mbox.reset();
+    let mut found = None;
+    while let Some(msg) = p.mbox.peek() {
+        if msg.is_tuple() {
+            if let &[tag, val] = msg.tuple_elems() {
+                if tag.is_local_ref() && tag.word(0) == ref_id {
+                    let _ = p.mbox.remove();
+                    found = Some(val);
+                    break;
+                }
+            }
+        }
+        p.mbox.advance();
+    }
+    p.mbox.reset();
+    if let Some(val) = found {
+        if val == Eterm::TRUE || val == Eterm::FALSE {
+            return Ok(val);
+        }
+        if val == Eterm::SYSTEM_LIMIT {
+            return Err(Exc::system_limit());
+        }
+        return Err(Exc::badarg());
+    }
+    let mut trap = set_trap(p, BIF_SUSPEND_PROCESS, SuspendTrap { ref_id });
+    trap.class = EXC_WAIT;
+    Err(trap)
+}
 
 pub(crate) fn take_trap<T: 'static>(p: &mut Process, id: usize) -> Option<Box<T>> {
     match p.trap.take() {
@@ -3261,7 +3306,7 @@ beamc_core::closed_world_overrides! { bifs,
     "atomics":"compare_exchange"/4 => crate::bif_ext::atomics_compare_exchange, "atomics":"info"/1 => crate::bif_ext::atomics_info,
     "erlang":"term_to_binary"/1 => crate::bif_ext::term_to_binary,
     "erlang":"term_to_binary"/2 => crate::bif_ext::term_to_binary, "erlang":"binary_to_term"/1 => crate::bif_ext::binary_to_term, "erlang":"binary_to_term"/2 => crate::bif_ext::binary_to_term,
-    "erlang":"error"/2 => crate::bif_ext::error_2, "erlang":"error"/3 => crate::bif_ext::error_2, "erlang":"list_to_bitstring"/1 => crate::bif_ext::list_to_bitstring,
+    "erlang":"error"/2 => b_error, "erlang":"error"/3 => b_error, "erlang":"list_to_bitstring"/1 => crate::bif_ext::list_to_bitstring,
     "binary":"split"/2 => crate::bif_ext::binary_split, "binary":"split"/3 => crate::bif_ext::binary_split, "binary":"match"/2 => crate::bif_ext::binary_match, "binary":"compile_pattern"/1 => crate::bif_ext::binary_compile_pattern,
     "erts_internal":"map_next"/3 => crate::bif_ext::erts_internal_map_next, "erts_internal":"cmp_term"/2 => crate::bif_ext::erts_internal_cmp_term,
     "binary":"match"/3 => crate::bif_ext::binary_match, "binary":"matches"/2 => crate::bif_ext::binary_matches, "binary":"matches"/3 => crate::bif_ext::binary_matches,
@@ -3297,7 +3342,7 @@ beamc_core::closed_world_overrides! { bifs,
     "erlang":"localtime_to_universaltime"/1 => crate::bif_apps::localtime_to_universaltime,
     "erlang":"localtime_to_universaltime"/2 => crate::bif_apps::localtime_to_universaltime,
     "erlang":"is_integer"/3 => crate::bif_apps::is_integer3,
-    "erlang":"delete_element"/2 => crate::bif_apps::delete_element, "erlang":"insert_element"/3 => b_insert_element,
+    "erlang":"delete_element"/2 => crate::bif_apps::delete_element, "erlang":"insert_element"/3 => crate::bif_apps::insert_element,
     "maps":"from_keys"/2 => crate::bif_apps::maps_from_keys,
     "erlang":"bitstring_to_list"/1 => crate::bif_apps::bitstring_to_list,
     "binary":"referenced_byte_size"/1 => crate::bif_apps::referenced_byte_size,
@@ -3366,7 +3411,13 @@ beamc_core::closed_world_overrides! { bifs,
     "erts_internal":"processes_next"/1 => crate::scheduler::processes_next,
     "erts_internal":"no_aux_work_threads"/0 => crate::scheduler::no_aux_work_threads,
     "erts_internal":"suspend_process"/2 => crate::process_request::suspend_process,
+    "erlang":"suspend_process"/1 => b_suspend_process1,
     "erlang":"resume_process"/1 => crate::process_request::resume_process,
+    "erlang":"spawn_request"/1 => crate::exports::erlang_spawn_request,
+    "erlang":"spawn_request"/2 => crate::exports::erlang_spawn_request,
+    "erlang":"spawn_request"/3 => crate::exports::erlang_spawn_request,
+    "erlang":"spawn_request"/4 => crate::exports::erlang_spawn_request,
+    "erlang":"spawn_request"/5 => crate::exports::erlang_spawn_request,
     "erlang":"spawn_request_abandon"/1 => crate::exports::spawn_request_abandon,
     "erts_internal":"spawn_request"/4 => crate::exports::spawn_request,
     "erts_internal":"spawn_system_process"/3 => crate::exports::spawn_system_process,
@@ -3654,13 +3705,55 @@ fn record_call_history(p: &mut Process, b: &BifEntry) {
     }
 }
 
+pub(crate) struct FailingBif {
+    pub proc_id: u64,
+    pub module: &'static str,
+    pub name: &'static str,
+    pub arity: u8,
+    pub args: Vec<Eterm>,
+}
+
+thread_local! {
+    static LAST_BIF_FAILURE: std::cell::RefCell<Option<FailingBif>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cold]
+fn record_bif_failure(proc_id: u64, b: &BifEntry, args: &[Eterm]) {
+    LAST_BIF_FAILURE.with(|slot| {
+        *slot.borrow_mut() = Some(FailingBif {
+            proc_id,
+            module: b.module,
+            name: b.name,
+            arity: b.arity,
+            args: args.to_vec(),
+        });
+    });
+}
+
+pub(crate) fn take_last_bif_failure(proc_id: u64) -> Option<FailingBif> {
+    LAST_BIF_FAILURE.with(|slot| {
+        let mut guard = slot.borrow_mut();
+        match guard.as_ref() {
+            Some(f) if f.proc_id == proc_id => guard.take(),
+            _ => None,
+        }
+    })
+}
+
 #[inline]
 pub(crate) fn call_entry(p: &mut Process, b: &BifEntry, args: &[Eterm]) -> BifResult {
     if p.call_history.is_some() {
         record_call_history(p, b);
     }
     charge(p, 1);
-    (b.f)(p, args)
+    let res = (b.f)(p, args);
+    if let Err(e) = &res {
+        if e.class != EXC_TRAP && e.class != EXC_WAIT && e.class != EXC_HIBERNATE {
+            record_bif_failure(p.id, b, args);
+        }
+    }
+    res
 }
 
 /// Calls a BIF by name from a Rust-native process, yielding through traps.
