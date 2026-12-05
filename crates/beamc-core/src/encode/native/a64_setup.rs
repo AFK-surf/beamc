@@ -19,7 +19,7 @@ struct Saves(u64);
 
 impl Saves {
     fn take(ops: &[MachOp]) -> (Self, usize) {
-        let mut key = 0;
+        let mut items = [(0u8, 0i32); MAX_SAVES];
         let mut count = 0;
         for op in ops.iter().take(MAX_SAVES) {
             let MachOp::Store { src, base, off } = *op else { break };
@@ -32,9 +32,17 @@ impl Saves {
             {
                 break;
             }
-            let slot = (u64::from(src) + 1) | ((off as u64 / 8) << 5);
-            key |= slot << (16 * count);
+            if items[..count].iter().any(|&(_, prev_off)| prev_off == off) {
+                break;
+            }
+            items[count] = (src, off);
             count += 1;
+        }
+        items[..count].sort_unstable_by_key(|&(src, off)| (off, src));
+        let mut key = 0;
+        for (idx, &(src, off)) in items[..count].iter().enumerate() {
+            let slot = (u64::from(src) + 1) | ((off as u64 / 8) << 5);
+            key |= slot << (16 * idx);
         }
         (Self(key), count)
     }

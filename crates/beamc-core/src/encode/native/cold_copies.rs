@@ -15,7 +15,7 @@ use super::super::{enc_err, patch_u32, x86_64::X86Emitter, PrimFixup, RelocKind,
 // carry their copy sequence through the existing relocation representation.
 const PREFIX: &str = "$beamc.x86.cold_copy.v3.";
 const CALL_BYTES: usize = 8;
-const MIN_INLINE_BYTES: usize = 9;
+const MIN_INLINE_BYTES: usize = 8;
 const HEX: &[u8; 16] = b"0123456789abcdef";
 const _: () = assert!(X86_REGS.stack_slack as usize >= CALL_BYTES);
 
@@ -194,15 +194,29 @@ impl<'a> Sites<'a> {
         ops: &[MachOp],
         i: usize,
     ) -> usize {
-        let Some((load, _, _)) = frame_copy(&ops[i], self.frame) else { return 0 };
-        let mut end = i;
-        let mut bytes = 0;
-        while let Some((move_load, reg, offset)) =
+        let Some((load, first_ctx, first_reg, first_off)) = frame_copy(&ops[i], self.frame) else {
+            return 0;
+        };
+        let mut moves: Vec<(bool, u16, u8)> = Vec::new();
+        moves.push((first_ctx, first_off, first_reg));
+        let mut bytes = copy_size(first_reg, first_off);
+        let mut end = i + 1;
+        while let Some((move_load, is_ctx, reg, offset)) =
             ops.get(end).and_then(|op| frame_copy(op, self.frame))
         {
             if move_load != load {
                 break;
             }
+            // Stop before any aliasing move so canonical sorting is exact.
+            let aliases = if load {
+                moves.iter().any(|&(_, _, r)| r == reg)
+            } else {
+                moves.iter().any(|&(c, o, _)| c == is_ctx && o == offset)
+            };
+            if aliases {
+                break;
+            }
+            moves.push((is_ctx, offset, reg));
             bytes += copy_size(reg, offset);
             end += 1;
         }
@@ -214,16 +228,18 @@ impl<'a> Sites<'a> {
         if call.is_none() && (end - i < 2 || bytes < MIN_INLINE_BYTES) {
             return 0;
         }
-        let mut symbol = String::with_capacity(PREFIX.len() + 10 + 6 * (end - i));
+        // Canonicalize independent moves in descending offset order so smaller frame-copy sets
+        // share exact suffixes with larger ones in the pool.
+        moves.sort_unstable_by(|a, b| b.cmp(a));
+        let mut symbol = String::with_capacity(PREFIX.len() + 10 + 6 * moves.len());
         symbol.push_str(PREFIX);
         symbol.push(if load { 'l' } else { 's' });
         tail.write_key(&mut symbol);
         // Reverse the key so equal suffixes sort together at assembly.
-        for op in ops[i..end].iter().rev() {
-            if let Some((_, reg, offset)) = frame_copy(op, self.frame) {
-                push_hex(&mut symbol, u64::from(reg), 2);
-                push_hex(&mut symbol, u64::from(offset), 4);
-            }
+        for &(is_ctx, offset, reg) in moves.iter().rev() {
+            let encoded_reg = reg | if is_ctx { 0x80 } else { 0 };
+            push_hex(&mut symbol, u64::from(encoded_reg), 2);
+            push_hex(&mut symbol, u64::from(offset), 4);
         }
         self.emit_site_call(e, symbol);
         if let Some((width, safepoint)) = call {
@@ -245,21 +261,28 @@ impl<'a> Sites<'a> {
     }
 }
 
-fn frame_copy(op: &MachOp, frame: u32) -> Option<(bool, u8, u16)> {
+fn frame_copy(op: &MachOp, frame: u32) -> Option<(bool, bool, u8, u16)> {
     let (load, reg, base, offset) = match *op {
         MachOp::Load { dst, base, off } => (true, dst, base, off),
         MachOp::Store { src, base, off } => (false, src, base, off),
         _ => return None,
     };
     let offset = u16::try_from(offset).ok()?;
-    if base != X86_REGS.sp || !valid_reg(reg) || u32::from(offset) + 8 > frame {
+    if !valid_reg(reg) {
         return None;
     }
-    Some((load, reg, offset))
+    if base == X86_REGS.sp && u32::from(offset) + 8 <= frame {
+        Some((load, false, reg, offset))
+    } else if base == X86_REGS.ctx && offset <= 504 && offset.is_multiple_of(8) {
+        Some((load, true, reg, offset))
+    } else {
+        None
+    }
 }
 
 fn valid_reg(reg: u8) -> bool {
-    (reg < 16 && reg != X86_REGS.sp) || (FPR_BASE..FPR_BASE + 16).contains(&reg)
+    (reg < 16 && reg != X86_REGS.sp && reg != X86_REGS.ctx)
+        || (FPR_BASE..FPR_BASE + 16).contains(&reg)
 }
 
 fn copy_size(reg: u8, offset: u16) -> usize {
@@ -303,22 +326,31 @@ fn emit_copy_body(
         return Err(enc_err("invalid frame-copy thunk size"));
     }
     let sp = X86_REGS.sp;
+    let ctx = X86_REGS.ctx;
     entries.clear();
     for copy in chunks.iter().rev() {
-        let reg = parse_hex(&copy[..2])
+        let raw_reg = parse_hex(&copy[..2])
             .and_then(|bits| u8::try_from(bits).ok())
-            .filter(|&reg| valid_reg(reg))
             .ok_or_else(|| enc_err("invalid frame-copy thunk register"))?;
+        let is_ctx = (raw_reg & 0x80) != 0;
+        let reg = raw_reg & 0x7F;
+        if !valid_reg(reg) {
+            return Err(enc_err("invalid frame-copy thunk register"));
+        }
         let offset = parse_hex(&copy[2..])
             .and_then(|bits| u16::try_from(bits).ok())
             .ok_or_else(|| enc_err("invalid frame-copy thunk offset"))?;
-        let offset = i32::from(offset) + CALL_BYTES as i32;
+        let (base, offset) = if is_ctx {
+            (ctx, i32::from(offset))
+        } else {
+            (sp, i32::from(offset) + CALL_BYTES as i32)
+        };
         entries.push(e.buf.len());
         match (load, reg >= FPR_BASE) {
-            (true, false) => e.load(reg, sp, offset),
-            (false, false) => e.store(reg, sp, offset),
-            (true, true) => e.movsd_load(reg, sp, offset),
-            (false, true) => e.movsd_store(reg, sp, offset),
+            (true, false) => e.load(reg, base, offset),
+            (false, false) => e.store(reg, base, offset),
+            (true, true) => e.movsd_load(reg, base, offset),
+            (false, true) => e.movsd_store(reg, base, offset),
         }
     }
     entries.push(e.buf.len());
@@ -481,7 +513,7 @@ mod tests {
             MachOp::Store { src: 3, base: X86_REGS.sp, off: 8 },
             CTX_ARG,
             MachOp::CallRt { sym: RtSym::Yield, safepoint: 0 },
-            MachOp::Store { src: 3, base: X86_REGS.sp, off: 8 },
+            MachOp::Store { src: 0, base: X86_REGS.sp, off: 0 },
             CTX_ARG,
             MachOp::CallRt { sym: RtSym::Yield, safepoint: 1 },
         ];
@@ -491,5 +523,33 @@ mod tests {
         resolve(&mut emitter, &mut relocs).unwrap();
         assert!(call_target(&emitter.buf, pcs[1]) > call_target(&emitter.buf, pcs[0]));
         assert_eq!(relocs.len(), 2);
+    }
+
+    #[test]
+    fn cold_ctx_stores_outline_and_canonicalize_without_sp_shift() {
+        let mut emitter = X86Emitter::new();
+        let mut relocs = Vec::new();
+        let mut prims = Vec::new();
+        let mut pcs = [u32::MAX; 1];
+        let mut sites = Sites::new(16, &mut relocs);
+        let ops = [
+            MachOp::GrowStack { frame: 16 },
+            MachOp::Store { src: 1, base: X86_REGS.ctx, off: 0x70 },
+            MachOp::Store { src: 0, base: X86_REGS.ctx, off: 0x68 },
+            MachOp::Store { src: 0, base: X86_REGS.ctx, off: 0x68 },
+            MachOp::Store { src: 1, base: X86_REGS.ctx, off: 0x70 },
+        ];
+        assert_eq!(sites.emit(&mut emitter, &mut prims, &mut pcs, &ops, 0), 1);
+        assert_eq!(sites.emit(&mut emitter, &mut prims, &mut pcs, &ops, 1), 2);
+        assert_eq!(sites.emit(&mut emitter, &mut prims, &mut pcs, &ops, 3), 2);
+        // Both runs canonicalize to the exact same cold_copy symbol.
+        assert_eq!(relocs[1].symbol, relocs[2].symbol);
+        resolve(&mut emitter, &mut relocs).unwrap();
+        // Only the GrowStack reloc remains; both cold_copy calls resolve to the same target.
+        assert_eq!(relocs.len(), 1);
+        assert_eq!(
+            call_target(&emitter.buf, 10),
+            call_target(&emitter.buf, 15)
+        );
     }
 }
