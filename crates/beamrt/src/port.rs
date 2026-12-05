@@ -179,12 +179,40 @@ pub struct Port {
 
 const PORT_SHARDS: usize = 32;
 
+/// Fast non-cryptographic hasher for monotonic `u64` port IDs (avoids SipHash-1-3 on every
+/// `port::get` / `gen_tcp:send`).
+#[derive(Default)]
+struct PortIdHasher(u64);
+
+impl std::hash::Hasher for PortIdHasher {
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.0 = self.0.wrapping_mul(0x9e37_79b9_7f4a_7c15).wrapping_add(u64::from(b));
+        }
+    }
+    #[inline]
+    fn write_u64(&mut self, i: u64) {
+        // Rotate past the 5 shard-selector bits (`PORT_SHARDS = 32`) before Fibonacci
+        // multiplication, then fold upper bits down so same-shard IDs distribute evenly
+        // across both low-bit hashbrown bucket indices and high-7-bit h2 SIMD tags.
+        let h = i.rotate_right(5).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        self.0 = h ^ (h >> 32);
+    }
+}
+
+type PortMap = HashMap<u64, Arc<Port>, std::hash::BuildHasherDefault<PortIdHasher>>;
+
 #[repr(align(64))]
-struct PortShard(RwLock<HashMap<u64, Arc<Port>>>);
+struct PortShard(RwLock<PortMap>);
 
 impl PortShard {
     fn new() -> Self {
-        Self(RwLock::new(HashMap::new()))
+        Self(RwLock::new(PortMap::default()))
     }
 }
 
@@ -198,7 +226,7 @@ struct PortTable {
 
 impl PortTable {
     #[inline]
-    fn shard(&self, id: u64) -> &RwLock<HashMap<u64, Arc<Port>>> {
+    fn shard(&self, id: u64) -> &RwLock<PortMap> {
         &self.ports[(id as usize) & (PORT_SHARDS - 1)].0
     }
 
@@ -809,10 +837,11 @@ pub fn internal_connect(p: &mut Process, args: &[Eterm]) -> BifResult {
 pub fn internal_command(p: &mut Process, args: &[Eterm]) -> BifResult {
     let mut options = args[2];
     let mut force = false;
+    let mut nosuspend = false;
     while options.is_cons() {
         match options.head() {
             head if head == crate::atom!("force") => force = true,
-            head if head == crate::atom!("nosuspend") => {}
+            head if head == crate::atom!("nosuspend") => nosuspend = true,
             _ => return Ok(crate::atom!("badopt")),
         }
         options = options.tail();
@@ -821,11 +850,14 @@ pub fn internal_command(p: &mut Process, args: &[Eterm]) -> BifResult {
         return Ok(crate::atom!("badopt"));
     }
     let port = port_id(args[0]);
-    if force && is_open(port) {
-        // The supported drivers do not advertise ERL_DRV_FLAG_SOFT_BUSY.
-        return Ok(crate::atom!("notsup"));
+    if force {
+        if is_open(port) {
+            // The supported drivers do not advertise ERL_DRV_FLAG_SOFT_BUSY.
+            return Ok(crate::atom!("notsup"));
+        }
+        return Ok(Eterm::BADARG);
     }
-    Ok(port_command_opts(p, port, args[1], args[2]).map_or(Eterm::BADARG, Eterm::from_bool))
+    Ok(enqueue_port_command(p, port, args[1], nosuspend).map_or(Eterm::BADARG, Eterm::from_bool))
 }
 
 /// The runtime's native fd and spawn drivers expose byte I/O and have no call or
@@ -1004,13 +1036,24 @@ pub fn port_command(p: &mut Process, port: Eterm, data: Eterm) -> Result<(), Exc
     port_command_opts(p, port, data, Eterm::NIL).map(|_| ())
 }
 
+#[inline]
+fn enqueue_port_command(
+    p: &mut Process,
+    port: Eterm,
+    data: Eterm,
+    nosuspend: bool,
+) -> Result<bool, Exc> {
+    let pt = get(port).ok_or_else(Exc::badarg)?;
+    let pid = p.pid();
+    enqueue_command(&pt, pid, Some(p), data, nosuspend)
+}
+
 pub(crate) fn port_command_opts(
     p: &mut Process,
     port: Eterm,
     data: Eterm,
     opts: Eterm,
 ) -> Result<bool, Exc> {
-    let pt = get(port_id(port)).ok_or_else(Exc::badarg)?;
     if opts.proper_list_len().is_none() {
         return Err(Exc::badarg());
     }
@@ -1022,8 +1065,7 @@ pub(crate) fn port_command_opts(
             _ => return Err(Exc::badarg()),
         }
     }
-    let pid = p.pid();
-    enqueue_command(&pt, pid, Some(p), data, nosuspend)
+    enqueue_port_command(p, port_id(port), data, nosuspend)
 }
 
 /// `port_close(Port)`.
@@ -1481,5 +1523,23 @@ mod tests {
             spawn_with_host_mask(libc::SIG_UNBLOCK).signal(),
             Some(libc::SIGUSR2)
         );
+    }
+
+    #[test]
+    fn port_id_hasher_distributes_same_shard_ids_across_low_buckets() {
+        use std::collections::HashSet;
+        use std::hash::{BuildHasher, BuildHasherDefault};
+
+        let bh = BuildHasherDefault::<PortIdHasher>::default();
+        for shard in 0..PORT_SHARDS as u64 {
+            let low_buckets: HashSet<u64> = (0..16u64)
+                .map(|k| bh.hash_one(shard + k * (PORT_SHARDS as u64)) & 31)
+                .collect();
+            assert!(
+                low_buckets.len() >= 10,
+                "same-shard IDs must not collide into the same low-5-bit bucket (shard={shard}, distinct={})",
+                low_buckets.len()
+            );
+        }
     }
 }
