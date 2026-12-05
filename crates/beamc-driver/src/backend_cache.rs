@@ -1518,6 +1518,7 @@ pub(crate) fn compile_ssa_with_packs_and_options(
         }
         nt
     };
+    t.mark("V5.nothrow");
     let compact_cold = {
         let ccs: Vec<CompactColdSummary> = sums
             .iter_mut()
@@ -1539,7 +1540,7 @@ pub(crate) fn compile_ssa_with_packs_and_options(
         }
         cc
     };
-    t.mark("V5.nothrow");
+    t.mark("V5.compact_cold");
     let mut exported = vec![false; n];
     for e in &prog.exports {
         if let Some(x) = exported.get_mut(e.3 .0 as usize) {
