@@ -213,72 +213,89 @@ theorem retained_sites_never_read_hoisted_param {before after : ssa.SsaFunction}
 
 /-! ### Constructive, Substitution- and PC-Relocation-Aware `Site.retained` Discharge -/
 
-/-- Substitution-aware register agreement exempting ONLY the hoisted header parameter `forb`
-(`edit.parameter`), which carries a `.bitstring` in `before` and a `.matchCtx` in `after`.
-For every `id ≠ forb` — in particular `id = edit.result` mapped by `edit.rest` to `edit.parameter`,
-as well as every untouched SSA value `id ∉ {edit.result, edit.parameter}` — source and target
-register reads agree. -/
-def ValuesExceptParam (table : Slice ssa.ValId) (forb : ssa.ValId)
+/-- Substitution-aware register agreement exempting any `id` satisfying `exempt id`
+(in particular `edit.parameter`, fresh target-only values `nm` with `nm.val ≥ before.val_types.val.length`
+written by `Site.inserted`, and `edit.result` prior to `edit.index` in the header block).
+For every `¬ exempt id`, source and target register reads agree under `table`. -/
+def ValuesExcept (table : Slice ssa.ValId) (exempt : ssa.ValId → Prop)
     (beforeEntry afterEntry : List ssa.ValId) (before after : RegFile) : Prop :=
-  ∀ id, id ≠ forb →
+  ∀ id, ¬ exempt id →
     (CoreToFullSsa.operand beforeEntry id).read before =
     (CoreToFullSsa.operand afterEntry (table.val[id.val]?.getD id)).read after
 
-/-- A destination value `dst` is preserved by `table` (and cannot alias any other `id ≠ forb`
+/-- Special case of `ValuesExcept` exempting only the single hoisted header parameter `forb`. -/
+abbrev ValuesExceptParam (table : Slice ssa.ValId) (forb : ssa.ValId)
+    (beforeEntry afterEntry : List ssa.ValId) (before after : RegFile) : Prop :=
+  ValuesExcept table (· = forb) beforeEntry afterEntry before after
+
+/-- A destination value `dst` is preserved by `table` (and cannot alias any other non-exempt `id`
 through `table`), as holds for every SSA destination `dst ∉ {edit.result, edit.parameter}`
 under `Hoist`'s `m ↦ c` substitution table. -/
-def TablePreservesDst (table : Slice ssa.ValId) (forb dst : ssa.ValId) : Prop :=
+def TablePreservesDstExcept (table : Slice ssa.ValId) (exempt : ssa.ValId → Prop)
+    (dst : ssa.ValId) : Prop :=
   table.val[dst.val]?.getD dst = dst ∧
-  ∀ id, id ≠ forb → id ≠ dst → table.val[id.val]?.getD id ≠ dst
+  ∀ id, ¬ exempt id → id ≠ dst → table.val[id.val]?.getD id ≠ dst
+
+/-- Special case of `TablePreservesDstExcept` for a single exempted value `forb`. -/
+abbrev TablePreservesDst (table : Slice ssa.ValId) (forb dst : ssa.ValId) : Prop :=
+  TablePreservesDstExcept table (· = forb) dst
 
 /-- Under a single-alias substitution `m ↦ c` (leaving all `id ≠ m` unchanged), every
-destination `dst ∉ {m, c}` satisfies `TablePreservesDst`. -/
-theorem tablePreservesDst_of_alias {table : Slice ssa.ValId} {m c dst : ssa.ValId}
+destination `dst ∉ {m, c}` satisfies `TablePreservesDstExcept` for ANY `exempt`. -/
+theorem tablePreservesDstExcept_of_alias {table : Slice ssa.ValId} {exempt : ssa.ValId → Prop}
+    {m c dst : ssa.ValId}
     (hm : table.val[m.val]?.getD m = c)
     (hother : ∀ id, id ≠ m → table.val[id.val]?.getD id = id)
     (hdm : dst ≠ m) (hdc : dst ≠ c) :
-    TablePreservesDst table c dst := by
+    TablePreservesDstExcept table exempt dst := by
   refine ⟨hother dst hdm, fun id _ hid => ?_⟩
   by_cases him : id = m
   · subst him; rw [hm]; exact Ne.symm hdc
   · rw [hother id him]; exact hid
 
-theorem ValuesExceptParam.read_replacement {table : Slice ssa.ValId} {forb : ssa.ValId}
+theorem tablePreservesDst_of_alias {table : Slice ssa.ValId} {m c dst : ssa.ValId}
+    (hm : table.val[m.val]?.getD m = c)
+    (hother : ∀ id, id ≠ m → table.val[id.val]?.getD id = id)
+    (hdm : dst ≠ m) (hdc : dst ≠ c) :
+    TablePreservesDst table c dst :=
+  tablePreservesDstExcept_of_alias hm hother hdm hdc
+
+theorem ValuesExcept.read_replacement {table : Slice ssa.ValId} {exempt : ssa.ValId → Prop}
     {beforeEntry afterEntry : List ssa.ValId} {before after : RegFile}
-    (hvals : ValuesExceptParam table forb beforeEntry afterEntry before after)
-    {id rep : ssa.ValId} (hne : id ≠ forb) (hrun : opt.ir.r id table = ok rep) :
+    (hvals : ValuesExcept table exempt beforeEntry afterEntry before after)
+    {id rep : ssa.ValId} (hne : ¬ exempt id) (hrun : opt.ir.r id table = ok rep) :
     (CoreToFullSsa.operand beforeEntry id).read before =
     (CoreToFullSsa.operand afterEntry rep).read after := by
   rw [RewriteSubst.lookup] at hrun
   cases Result.ok_injective hrun
   exact hvals id hne
 
-theorem ValuesExceptParam.read_operands {table : Slice ssa.ValId} {forb : ssa.ValId}
+theorem ValuesExcept.read_operands {table : Slice ssa.ValId} {exempt : ssa.ValId → Prop}
     {beforeIds afterIds : Slice ssa.ValId} {beforeEntry afterEntry : List ssa.ValId}
     {before after : RegFile}
-    (hvals : ValuesExceptParam table forb beforeEntry afterEntry before after)
-    (hnot : forb ∉ beforeIds.val)
+    (hvals : ValuesExcept table exempt beforeEntry afterEntry before after)
+    (hnot : ∀ u ∈ beforeIds.val, ¬ exempt u)
     (hrun : opt.ir.r_all beforeIds table = ok afterIds) :
     (beforeIds.val.map (CoreToFullSsa.operand beforeEntry)).mapM (Operand.read before) =
     (afterIds.val.map (CoreToFullSsa.operand afterEntry)).mapM (Operand.read after) := by
   rw [RewriteSubst.operand_rows hrun]
-  have aux (ids : List ssa.ValId) (hn : forb ∉ ids) :
+  have aux (ids : List ssa.ValId) (hn : ∀ u ∈ ids, ¬ exempt u) :
       (ids.map (CoreToFullSsa.operand beforeEntry)).mapM (Operand.read before) =
       ((ids.map fun id => table.val[id.val]?.getD id).map (CoreToFullSsa.operand afterEntry)).mapM
         (Operand.read after) := by
     induction ids with
     | nil => rfl
     | cons id rest ih =>
-      have hne : id ≠ forb := fun heq => hn (heq ▸ List.mem_cons_self ..)
-      have hrest : forb ∉ rest := fun hmem => hn (List.mem_cons_of_mem _ hmem)
+      have hne : ¬ exempt id := hn id (List.mem_cons_self ..)
+      have hrest : ∀ u ∈ rest, ¬ exempt u := fun u hm => hn u (List.mem_cons_of_mem _ hm)
       simp only [List.map_cons, List.mapM_cons, hvals id hne, ih hrest]
   exact aux beforeIds.val hnot
 
-theorem ValuesExceptParam.write {table : Slice ssa.ValId} {forb dst : ssa.ValId}
+theorem ValuesExcept.write {table : Slice ssa.ValId} {exempt : ssa.ValId → Prop} {dst : ssa.ValId}
     {beforeEntry afterEntry : List ssa.ValId} {before after : RegFile}
-    (hvals : ValuesExceptParam table forb beforeEntry afterEntry before after)
-    (hpres : TablePreservesDst table forb dst) (val : FullVal) :
-    ValuesExceptParam table forb beforeEntry afterEntry
+    (hvals : ValuesExcept table exempt beforeEntry afterEntry before after)
+    (hpres : TablePreservesDstExcept table exempt dst) (val : FullVal) :
+    ValuesExcept table exempt beforeEntry afterEntry
       (before.write (CoreToFullSsa.slot beforeEntry dst) val)
       (after.write (CoreToFullSsa.slot afterEntry dst) val) := by
   intro id hne
@@ -293,12 +310,29 @@ theorem ValuesExceptParam.write {table : Slice ssa.ValId} {forb dst : ssa.ValId}
     simpa only [CoreToFullSsa.operand, Operand.read, RegFile.write, hslotB, hslotA,
       hslotB.symm, hslotA.symm, ↓reduceIte] using hvals id hne
 
-theorem ValuesExceptParam.foldl_write {table : Slice ssa.ValId} {forb : ssa.ValId}
+/-- Writing a target-only fresh value `nm` (such as `Site.inserted`'s `BsStartMatch` result
+with `nm.val ≥ before.val_types.val.length`) preserves `ValuesExcept` whenever no non-exempt
+source value maps to `nm` under `table`. -/
+theorem ValuesExcept.write_target_exempt {table : Slice ssa.ValId} {exempt : ssa.ValId → Prop}
     {beforeEntry afterEntry : List ssa.ValId} {before after : RegFile}
-    (hvals : ValuesExceptParam table forb beforeEntry afterEntry before after)
+    (hvals : ValuesExcept table exempt beforeEntry afterEntry before after)
+    {nm : ssa.ValId} (hfresh : ∀ id, ¬ exempt id → table.val[id.val]?.getD id ≠ nm)
+    (val : FullVal) :
+    ValuesExcept table exempt beforeEntry afterEntry
+      before (after.write (CoreToFullSsa.slot afterEntry nm) val) := by
+  intro id hne
+  have hslotA : CoreToFullSsa.slot afterEntry (table.val[id.val]?.getD id) ≠
+      CoreToFullSsa.slot afterEntry nm :=
+    fun heq => hfresh id hne (CoreToFullSsa.slot_injective afterEntry heq)
+  simpa only [CoreToFullSsa.operand, Operand.read, RegFile.write, hslotA, hslotA.symm,
+    ↓reduceIte] using hvals id hne
+
+theorem ValuesExcept.foldl_write {table : Slice ssa.ValId} {exempt : ssa.ValId → Prop}
+    {beforeEntry afterEntry : List ssa.ValId} {before after : RegFile}
+    (hvals : ValuesExcept table exempt beforeEntry afterEntry before after)
     (dsts : List ssa.ValId) (vals : List FullVal)
-    (hpres : ∀ d ∈ dsts, TablePreservesDst table forb d) :
-    ValuesExceptParam table forb beforeEntry afterEntry
+    (hpres : ∀ d ∈ dsts, TablePreservesDstExcept table exempt d) :
+    ValuesExcept table exempt beforeEntry afterEntry
       (((dsts.map (CoreToFullSsa.slot beforeEntry)).zip vals).foldl
         (fun regs (slot, v) => regs.write slot v) before)
       (((dsts.map (CoreToFullSsa.slot afterEntry)).zip vals).foldl
@@ -349,35 +383,33 @@ substituted image `ins'` (`opt.ir.instr_subst_uses ins table = ok ins'`) both pr
 theorem prim_subst_operands_and_dsts {before after : ssa.SsaFunction}
     {baseBefore baseAfter : Nat} {beforeEntry afterEntry : List ssa.ValId}
     {linkBefore linkAfter : CoreToFullSsa.Link}
-    {table : Slice ssa.ValId} {forb : ssa.ValId}
+    {table : Slice ssa.ValId} {exempt : ssa.ValId → Prop}
     {ins ins' : ssa.SsaInstr} {us : Specret.Values} {pbS pbT : PrimBlock}
     {rS rT : RegFile}
     (huses : opt.ir.instr_uses ins (alloc.vec.Vec.new ssa.ValId) = ok us)
-    (hnot : forb ∉ us.val)
+    (hnot : ∀ u ∈ us.val, ¬ exempt u)
     (hsubst : opt.ir.instr_subst_uses ins table = ok ins')
     (hvt : ∀ (v : ssa.ValId) ty, before.val_types.val[v.val]? = some ty → after.val_types.val[v.val]? = some ty)
     (hlit : ∀ id, linkAfter.literal id = linkBefore.literal id)
     (hprojS : CoreToFullSsa.instr before baseBefore beforeEntry ins linkBefore = some (.prim pbS))
     (hprojT : CoreToFullSsa.instr after baseAfter afterEntry ins' linkAfter = some (.prim pbT))
-    (hvals : ValuesExceptParam table forb beforeEntry afterEntry rS rT) :
+    (hvals : ValuesExcept table exempt beforeEntry afterEntry rS rT) :
     pbS.args.mapM (Operand.read rS) = pbT.args.mapM (Operand.read rT) ∧
     ∃ dsts : List ssa.ValId,
       pbS.replacements = dsts.map (CoreToFullSsa.slot beforeEntry) ∧
       pbT.replacements = dsts.map (CoreToFullSsa.slot afterEntry) := by
   have push1 : ∀ {x : ssa.ValId} {v : Specret.Values},
-      alloc.vec.Vec.push (alloc.vec.Vec.new ssa.ValId) x = ok v → forb ∉ v.val → x ≠ forb := by
-    intro x v hp hnc heq
-    subst heq
+      alloc.vec.Vec.push (alloc.vec.Vec.new ssa.ValId) x = ok v → (∀ u ∈ v.val, ¬ exempt u) → ¬ exempt x := by
+    intro x v hp hnc
     have hv := BeamcProofs.Ssa.push_ok _ _ _ hp
-    exact hnc (by rw [hv]; simp)
+    exact hnc x (by rw [hv]; simp)
   have push2 : ∀ {x y : ssa.ValId} {v1 v2 : Specret.Values},
       alloc.vec.Vec.push (alloc.vec.Vec.new ssa.ValId) x = ok v1 →
-      alloc.vec.Vec.push v1 y = ok v2 → forb ∉ v2.val → x ≠ forb ∧ y ≠ forb := by
+      alloc.vec.Vec.push v1 y = ok v2 → (∀ u ∈ v2.val, ¬ exempt u) → ¬ exempt x ∧ ¬ exempt y := by
     intro x y v1 v2 hp1 hp2 hnc
     have hv1 := BeamcProofs.Ssa.push_ok _ _ _ hp1
     have hv2 := BeamcProofs.Ssa.push_ok _ _ _ hp2
-    rw [hv2, hv1] at hnc
-    exact ⟨fun heq => hnc (by subst heq; simp), fun heq => hnc (by subst heq; simp)⟩
+    exact ⟨hnc x (by rw [hv2, hv1]; simp), hnc y (by rw [hv2, hv1]; simp)⟩
   cases ins with
   | ConstSmall dst n =>
     cases Result.ok_injective hsubst
@@ -734,7 +766,7 @@ theorem Site.retained_of_soleUse_prim {runtime : Runtime World} {source target :
     {baseBefore baseAfter : Nat} {beforeEntry afterEntry : List ssa.ValId}
     {linkBefore linkAfter : CoreToFullSsa.Link}
     {b k : Nat} {blk : ssa.SsaBlock} {ins ins' : ssa.SsaInstr} {us : Specret.Values}
-    {pbS pbT : PrimBlock}
+    {pbS pbT : PrimBlock} {exempt : ssa.ValId → Prop}
     (hsole : SoleUseAtStart before h edit.index edit.parameter)
     (hblk : before.blocks.val[b]? = some blk)
     (hins : blk.instrs.val[k]? = some ins)
@@ -750,12 +782,13 @@ theorem Site.retained_of_soleUse_prim {runtime : Runtime World} {source target :
     (hop : pbS.op = pbT.op)
     (hproc : s.process = t.process)
     (hmod : s.currentModule = t.currentModule)
-    (hvals : ValuesExceptParam edit.rest edit.parameter beforeEntry afterEntry s.frame.regs t.frame.regs)
+    (hvals : ValuesExcept edit.rest exempt beforeEntry afterEntry s.frame.regs t.frame.regs)
+    (hexempt : ∀ u ∈ us.val, u ≠ edit.parameter → ¬ exempt u)
     (hdsts : ∀ (dsts : List ssa.ValId), pbS.replacements = dsts.map (CoreToFullSsa.slot beforeEntry) →
       pbT.replacements = dsts.map (CoreToFullSsa.slot afterEntry) →
-      ∀ d ∈ dsts, TablePreservesDst edit.rest edit.parameter d)
+      ∀ d ∈ dsts, TablePreservesDstExcept edit.rest exempt d)
     (hnextRel : ∀ proc rS rT,
-      ValuesExceptParam edit.rest edit.parameter beforeEntry afterEntry rS rT →
+      ValuesExcept edit.rest exempt beforeEntry afterEntry rS rT →
       related ({ s with process := proc }.advance.withRegs rS)
         ({ t with process := proc }.advance.withRegs rT))
     (hfailRel : ∀ exc proc tr,
@@ -769,8 +802,9 @@ theorem Site.retained_of_soleUse_prim {runtime : Runtime World} {source target :
       | _, _ => False) :
     Site runtime source target edit related s t := by
   have hnotMem : edit.parameter ∉ us.val := (hsole b blk hblk).2 k ins hins hne us huses
+  have hnotEx : ∀ u ∈ us.val, ¬ exempt u := fun u hu => hexempt u hu (fun heq => hnotMem (heq ▸ hu))
   obtain ⟨hargs, dsts, hrepS, hrepT⟩ :=
-    prim_subst_operands_and_dsts huses hnotMem hsubst hvt hlit hprojS hprojT hvals
+    prim_subst_operands_and_dsts huses hnotEx hsubst hvt hlit hprojS hprojT hvals
   have hpres := hdsts dsts hrepS hrepT
   apply Site.retained
   have hsrc : step runtime source s = execPrim runtime s pbS := by
@@ -836,7 +870,7 @@ theorem Site.retained_of_soleUse_jump {runtime : Runtime World} {source target :
     {linkBefore linkAfter : CoreToFullSsa.Link}
     {b : Nat} {blk : ssa.SsaBlock} {dst : ssa.BlockId} {args : Specret.Values}
     {tm' : ssa.SsaTerm} {us : Specret.Values} {ftS ftT : Term}
-    {dstBlkS dstBlkT : ssa.SsaBlock}
+    {dstBlkS dstBlkT : ssa.SsaBlock} {exempt : ssa.ValId → Prop}
     (hsole : SoleUseAtStart before h edit.index edit.parameter)
     (hblk : before.blocks.val[b]? = some blk)
     (hterm : blk.term = .Jump dst args)
@@ -849,7 +883,8 @@ theorem Site.retained_of_soleUse_jump {runtime : Runtime World} {source target :
     (hdstS : before.blocks.val[dst.val]? = some dstBlkS)
     (hdstT : after.blocks.val[dst.val]? = some dstBlkT)
     (hparams : dstBlkT.params = dstBlkS.params)
-    (hvals : ValuesExceptParam edit.rest edit.parameter beforeEntry afterEntry s.frame.regs t.frame.regs)
+    (hvals : ValuesExcept edit.rest exempt beforeEntry afterEntry s.frame.regs t.frame.regs)
+    (hexempt : ∀ u ∈ us.val, u ≠ edit.parameter → ¬ exempt u)
     (hjumpRel : ∀ vals : List FullVal,
       vals.length = dstBlkS.params.val.length →
       related
@@ -863,14 +898,15 @@ theorem Site.retained_of_soleUse_jump {runtime : Runtime World} {source target :
           (CoreToFullSsa.blockPc after baseAfter dst.val))) :
     Site runtime source target edit related s t := by
   have hnotMem : edit.parameter ∉ us.val := (hsole b blk hblk).1 us huses
+  have hnotEx : ∀ u ∈ us.val, ¬ exempt u := fun u hu => hexempt u hu (fun heq => hnotMem (heq ▸ hu))
   rw [hterm] at huses hsubst hprojS
   have happ := FactOperands.append_uses huses
   rw [vec_new_val_nil, List.nil_append, BeamcProofs.Ssa.deref_val] at happ
-  rw [happ] at hnotMem
+  rw [happ] at hnotEx
   simp only [opt.ir.term_subst_uses, alloc.vec.Vec.deref_mut, lift, bind_ok] at hsubst
   obtain ⟨s1, hs1, hsubst⟩ := (bind_eq_ok _ _ _).mp hsubst
   cases Result.ok_injective hsubst
-  have hargsEq := hvals.read_operands hnotMem hs1
+  have hargsEq := hvals.read_operands hnotEx hs1
   simp only [CoreToFullSsa.term, CoreToFullSsa.edge, hdstS, hdstT] at hprojS hprojT
   have hlenEq : s1.val.length = args.val.length := by
     rw [RewriteSubst.operand_rows hs1, List.length_map]; rfl
@@ -985,7 +1021,7 @@ theorem Site.retained_of_soleUse_return {runtime : Runtime World} {source target
     {localBefore localAfter : ssa.FuncId → Option Nat}
     {linkBefore linkAfter : CoreToFullSsa.Link}
     {b : Nat} {blk : ssa.SsaBlock} {retIds : Specret.Values}
-    {tm' : ssa.SsaTerm} {us : Specret.Values} {ftS ftT : Term}
+    {tm' : ssa.SsaTerm} {us : Specret.Values} {ftS ftT : Term} {exempt : ssa.ValId → Prop}
     (hsole : SoleUseAtStart before h edit.index edit.parameter)
     (hblk : before.blocks.val[b]? = some blk)
     (hterm : blk.term = .Return retIds)
@@ -995,20 +1031,22 @@ theorem Site.retained_of_soleUse_return {runtime : Runtime World} {source target
     (hprojT : CoreToFullSsa.term after baseAfter afterEntry localAfter tm' linkAfter = some ftT)
     (hsrcCode : CoreToFullSsa.codeAt source s = some (.control ftS))
     (htgtCode : CoreToFullSsa.codeAt target t = some (.control ftT))
-    (hvals : ValuesExceptParam edit.rest edit.parameter beforeEntry afterEntry s.frame.regs t.frame.regs)
+    (hvals : ValuesExcept edit.rest exempt beforeEntry afterEntry s.frame.regs t.frame.regs)
+    (hexempt : ∀ u ∈ us.val, u ≠ edit.parameter → ¬ exempt u)
     (hretRel : ∀ vals : List FullVal,
       step runtime source s = returnValues s vals →
       MatchStep (step runtime source) related s (returnValues t vals)) :
     Site runtime source target edit related s t := by
   have hnotMem : edit.parameter ∉ us.val := (hsole b blk hblk).1 us huses
+  have hnotEx : ∀ u ∈ us.val, ¬ exempt u := fun u hu => hexempt u hu (fun heq => hnotMem (heq ▸ hu))
   rw [hterm] at huses hsubst hprojS
   have happ := FactOperands.append_uses huses
   rw [vec_new_val_nil, List.nil_append, BeamcProofs.Ssa.deref_val] at happ
-  rw [happ] at hnotMem
+  rw [happ] at hnotEx
   simp only [opt.ir.term_subst_uses, alloc.vec.Vec.deref_mut, lift, bind_ok] at hsubst
   obtain ⟨s1, hs1, hsubst⟩ := (bind_eq_ok _ _ _).mp hsubst
   cases Result.ok_injective hsubst
-  have hargsEq := hvals.read_operands hnotMem hs1
+  have hargsEq := hvals.read_operands hnotEx hs1
   simp only [CoreToFullSsa.term, Option.some.injEq] at hprojS hprojT
   subst ftS; subst ftT
   apply Site.retained
@@ -1080,7 +1118,7 @@ theorem Site.retained_of_soleUse_branch {runtime : Runtime World} {source target
     {b : Nat} {blk : ssa.SsaBlock} {cond : ssa.ValId}
     {yes no : ssa.BlockId} {yesArgs noArgs : Specret.Values}
     {tm' : ssa.SsaTerm} {us : Specret.Values} {ftS ftT : Term}
-    {yesBlkS yesBlkT noBlkS noBlkT : ssa.SsaBlock}
+    {yesBlkS yesBlkT noBlkS noBlkT : ssa.SsaBlock} {exempt : ssa.ValId → Prop}
     (hsole : SoleUseAtStart before h edit.index edit.parameter)
     (hblk : before.blocks.val[b]? = some blk)
     (hterm : blk.term = .Branch cond yes yesArgs no noArgs)
@@ -1096,7 +1134,8 @@ theorem Site.retained_of_soleUse_branch {runtime : Runtime World} {source target
     (hnoS : before.blocks.val[no.val]? = some noBlkS)
     (hnoT : after.blocks.val[no.val]? = some noBlkT)
     (hnoParams : noBlkT.params = noBlkS.params)
-    (hvals : ValuesExceptParam edit.rest edit.parameter beforeEntry afterEntry s.frame.regs t.frame.regs)
+    (hvals : ValuesExcept edit.rest exempt beforeEntry afterEntry s.frame.regs t.frame.regs)
+    (hexempt : ∀ u ∈ us.val, u ≠ edit.parameter → ¬ exempt u)
     (hyesRel : ∀ vals : List FullVal,
       vals.length = yesBlkS.params.val.length →
       related
@@ -1121,6 +1160,7 @@ theorem Site.retained_of_soleUse_branch {runtime : Runtime World} {source target
           (CoreToFullSsa.blockPc after baseAfter no.val))) :
     Site runtime source target edit related s t := by
   have hnotMem : edit.parameter ∉ us.val := (hsole b blk hblk).1 us huses
+  have hnotEx : ∀ u ∈ us.val, ¬ exempt u := fun u hu => hexempt u hu (fun heq => hnotMem (heq ▸ hu))
   rw [hterm] at huses hsubst hprojS
   simp only [opt.ir.term_uses] at huses
   obtain ⟨u1, hu1, huses⟩ := (bind_eq_ok _ _ _).mp huses
@@ -1131,13 +1171,10 @@ theorem Site.retained_of_soleUse_branch {runtime : Runtime World} {source target
   rw [vec_new_val_nil, List.nil_append] at hu1v
   rw [hu1v, BeamcProofs.Ssa.deref_val] at hu2v
   rw [hu2v, BeamcProofs.Ssa.deref_val] at hu3v
-  rw [hu3v] at hnotMem
-  have hcondNe : cond ≠ edit.parameter := fun heq =>
-    hnotMem (by subst heq; simp)
-  have hyesNot : edit.parameter ∉ yesArgs.val := fun hmem =>
-    hnotMem (by simp [hmem])
-  have hnoNot : edit.parameter ∉ noArgs.val := fun hmem =>
-    hnotMem (by simp [hmem])
+  rw [hu3v] at hnotEx
+  have hcondNe : ¬ exempt cond := hnotEx cond (by simp)
+  have hyesNot : ∀ u ∈ yesArgs.val, ¬ exempt u := fun u hmem => hnotEx u (by simp [hmem])
+  have hnoNot : ∀ u ∈ noArgs.val, ¬ exempt u := fun u hmem => hnotEx u (by simp [hmem])
   simp only [opt.ir.term_subst_uses, alloc.vec.Vec.deref_mut, lift, bind_ok] at hsubst
   obtain ⟨cond1, hcond1, hsubst⟩ := (bind_eq_ok _ _ _).mp hsubst
   obtain ⟨ys1, hys1, hsubst⟩ := (bind_eq_ok _ _ _).mp hsubst
@@ -1257,7 +1294,7 @@ theorem Site.retained_of_soleUse_tailCallDirect {runtime : Runtime World} {sourc
     {related : State World → State World → Prop} {s t : State World}
     {beforeEntry afterEntry : List ssa.ValId}
     {b : Nat} {blk : ssa.SsaBlock} {callee : ssa.FuncId} {args : Specret.Values}
-    {tm' : ssa.SsaTerm} {us : Specret.Values} {pcS pcT : Nat}
+    {tm' : ssa.SsaTerm} {us : Specret.Values} {pcS pcT : Nat} {exempt : ssa.ValId → Prop}
     (hsole : SoleUseAtStart before h edit.index edit.parameter)
     (hblk : before.blocks.val[b]? = some blk)
     (hterm : blk.term = .TailCallDirect callee args)
@@ -1268,20 +1305,22 @@ theorem Site.retained_of_soleUse_tailCallDirect {runtime : Runtime World} {sourc
     (htgtCode : ∀ s1 : Slice ssa.ValId, tm' = .TailCallDirect callee { slice := s1 } →
       CoreToFullSsa.codeAt target t =
         some (.control (.callDirect pcT (s1.val.map (CoreToFullSsa.operand afterEntry)) .tail)))
-    (hvals : ValuesExceptParam edit.rest edit.parameter beforeEntry afterEntry s.frame.regs t.frame.regs)
+    (hvals : ValuesExcept edit.rest exempt beforeEntry afterEntry s.frame.regs t.frame.regs)
+    (hexempt : ∀ u ∈ us.val, u ≠ edit.parameter → ¬ exempt u)
     (hcallRel : ∀ vals : List FullVal,
       step runtime source s = callLocal runtime s pcS vals .tail →
       MatchStep (step runtime source) related s (callLocal runtime t pcT vals .tail)) :
     Site runtime source target edit related s t := by
   have hnotMem : edit.parameter ∉ us.val := (hsole b blk hblk).1 us huses
+  have hnotEx : ∀ u ∈ us.val, ¬ exempt u := fun u hu => hexempt u hu (fun heq => hnotMem (heq ▸ hu))
   rw [hterm] at huses hsubst
   have happ := FactOperands.append_uses huses
   rw [vec_new_val_nil, List.nil_append, BeamcProofs.Ssa.deref_val] at happ
-  rw [happ] at hnotMem
+  rw [happ] at hnotEx
   simp only [opt.ir.term_subst_uses, alloc.vec.Vec.deref_mut, lift, bind_ok] at hsubst
   obtain ⟨s1, hs1, hsubst⟩ := (bind_eq_ok _ _ _).mp hsubst
   have htm' : tm' = .TailCallDirect callee { slice := s1 } := (Result.ok_injective hsubst).symm
-  have hargsEq := hvals.read_operands hnotMem hs1
+  have hargsEq := hvals.read_operands hnotEx hs1
   apply Site.retained
   have hsrc : step runtime source s = execTerm runtime source s
       (.callDirect pcS (args.val.map (CoreToFullSsa.operand beforeEntry)) .tail) := by
@@ -1308,6 +1347,7 @@ theorem Site.retained_of_soleUse_tailCallWorker {runtime : Runtime World} {sourc
     {beforeEntry afterEntry : List ssa.ValId}
     {b : Nat} {blk : ssa.SsaBlock} {callee : ssa.FuncId} {args : Specret.Values}
     {tm' : ssa.SsaTerm} {us : Specret.Values} {pcS pcT : Nat} {params : List CallRep}
+    {exempt : ssa.ValId → Prop}
     (hsole : SoleUseAtStart before h edit.index edit.parameter)
     (hblk : before.blocks.val[b]? = some blk)
     (hterm : blk.term = .TailCallDirect callee args)
@@ -1318,21 +1358,23 @@ theorem Site.retained_of_soleUse_tailCallWorker {runtime : Runtime World} {sourc
     (htgtCode : ∀ s1 : Slice ssa.ValId, tm' = .TailCallDirect callee { slice := s1 } →
       CoreToFullSsa.codeAt target t =
         some (.control (.callWorker pcT params (s1.val.map (CoreToFullSsa.operand afterEntry)) .tail)))
-    (hvals : ValuesExceptParam edit.rest edit.parameter beforeEntry afterEntry s.frame.regs t.frame.regs)
+    (hvals : ValuesExcept edit.rest exempt beforeEntry afterEntry s.frame.regs t.frame.regs)
+    (hexempt : ∀ u ∈ us.val, u ≠ edit.parameter → ¬ exempt u)
     (hcallRel : ∀ vals : List FullVal,
       CallRep.acceptsAll params vals = true →
       step runtime source s = callLocal runtime s pcS vals .tail →
       MatchStep (step runtime source) related s (callLocal runtime t pcT vals .tail)) :
     Site runtime source target edit related s t := by
   have hnotMem : edit.parameter ∉ us.val := (hsole b blk hblk).1 us huses
+  have hnotEx : ∀ u ∈ us.val, ¬ exempt u := fun u hu => hexempt u hu (fun heq => hnotMem (heq ▸ hu))
   rw [hterm] at huses hsubst
   have happ := FactOperands.append_uses huses
   rw [vec_new_val_nil, List.nil_append, BeamcProofs.Ssa.deref_val] at happ
-  rw [happ] at hnotMem
+  rw [happ] at hnotEx
   simp only [opt.ir.term_subst_uses, alloc.vec.Vec.deref_mut, lift, bind_ok] at hsubst
   obtain ⟨s1, hs1, hsubst⟩ := (bind_eq_ok _ _ _).mp hsubst
   have htm' : tm' = .TailCallDirect callee { slice := s1 } := (Result.ok_injective hsubst).symm
-  have hargsEq := hvals.read_operands hnotMem hs1
+  have hargsEq := hvals.read_operands hnotEx hs1
   apply Site.retained
   have hsrc : step runtime source s = execTerm runtime source s
       (.callWorker pcS params (args.val.map (CoreToFullSsa.operand beforeEntry)) .tail) := by
@@ -1363,7 +1405,7 @@ theorem Site.retained_of_soleUse_tailCallBif {runtime : Runtime World} {source t
     {localBefore localAfter : ssa.FuncId → Option Nat}
     {linkBefore linkAfter : CoreToFullSsa.Link}
     {b : Nat} {blk : ssa.SsaBlock} {modAtom funAtom : U32} {args : Specret.Values}
-    {tm' : ssa.SsaTerm} {us : Specret.Values} {ftS ftT : Term}
+    {tm' : ssa.SsaTerm} {us : Specret.Values} {ftS ftT : Term} {exempt : ssa.ValId → Prop}
     (hsole : SoleUseAtStart before h edit.index edit.parameter)
     (hblk : before.blocks.val[b]? = some blk)
     (hterm : blk.term = .TailCallBif modAtom funAtom args)
@@ -1373,20 +1415,22 @@ theorem Site.retained_of_soleUse_tailCallBif {runtime : Runtime World} {source t
     (hprojT : CoreToFullSsa.term after baseAfter afterEntry localAfter tm' linkAfter = some ftT)
     (hsrcCode : CoreToFullSsa.codeAt source s = some (.control ftS))
     (htgtCode : CoreToFullSsa.codeAt target t = some (.control ftT))
-    (hvals : ValuesExceptParam edit.rest edit.parameter beforeEntry afterEntry s.frame.regs t.frame.regs)
+    (hvals : ValuesExcept edit.rest exempt beforeEntry afterEntry s.frame.regs t.frame.regs)
+    (hexempt : ∀ u ∈ us.val, u ≠ edit.parameter → ¬ exempt u)
     (hcallRel : ∀ vals : List FullVal,
       step runtime source s = callExt runtime source.exports s modAtom.val funAtom.val vals .tail →
       MatchStep (step runtime source) related s (callExt runtime target.exports t modAtom.val funAtom.val vals .tail)) :
     Site runtime source target edit related s t := by
   have hnotMem : edit.parameter ∉ us.val := (hsole b blk hblk).1 us huses
+  have hnotEx : ∀ u ∈ us.val, ¬ exempt u := fun u hu => hexempt u hu (fun heq => hnotMem (heq ▸ hu))
   rw [hterm] at huses hsubst hprojS
   have happ := FactOperands.append_uses huses
   rw [vec_new_val_nil, List.nil_append, BeamcProofs.Ssa.deref_val] at happ
-  rw [happ] at hnotMem
+  rw [happ] at hnotEx
   simp only [opt.ir.term_subst_uses, alloc.vec.Vec.deref_mut, lift, bind_ok] at hsubst
   obtain ⟨s1, hs1, hsubst⟩ := (bind_eq_ok _ _ _).mp hsubst
   cases Result.ok_injective hsubst
-  have hargsEq := hvals.read_operands hnotMem hs1
+  have hargsEq := hvals.read_operands hnotEx hs1
   simp only [CoreToFullSsa.term, Option.some.injEq] at hprojS hprojT
   subst ftS; subst ftT
   apply Site.retained
@@ -1416,7 +1460,7 @@ theorem Site.retained_of_soleUse_tailCallFun {runtime : Runtime World} {source t
     {localBefore localAfter : ssa.FuncId → Option Nat}
     {linkBefore linkAfter : CoreToFullSsa.Link}
     {b : Nat} {blk : ssa.SsaBlock} {funVal : ssa.ValId} {args : Specret.Values}
-    {tm' : ssa.SsaTerm} {us : Specret.Values} {ftS ftT : Term}
+    {tm' : ssa.SsaTerm} {us : Specret.Values} {ftS ftT : Term} {exempt : ssa.ValId → Prop}
     (hsole : SoleUseAtStart before h edit.index edit.parameter)
     (hblk : before.blocks.val[b]? = some blk)
     (hterm : blk.term = .TailCallFun funVal args)
@@ -1426,12 +1470,14 @@ theorem Site.retained_of_soleUse_tailCallFun {runtime : Runtime World} {source t
     (hprojT : CoreToFullSsa.term after baseAfter afterEntry localAfter tm' linkAfter = some ftT)
     (hsrcCode : CoreToFullSsa.codeAt source s = some (.control ftS))
     (htgtCode : CoreToFullSsa.codeAt target t = some (.control ftT))
-    (hvals : ValuesExceptParam edit.rest edit.parameter beforeEntry afterEntry s.frame.regs t.frame.regs)
+    (hvals : ValuesExcept edit.rest exempt beforeEntry afterEntry s.frame.regs t.frame.regs)
+    (hexempt : ∀ u ∈ us.val, u ≠ edit.parameter → ¬ exempt u)
     (hcallRel : ∀ (fv : FullVal) (vals : List FullVal),
       step runtime source s = callFun runtime source.exports source.funs s fv vals .tail →
       MatchStep (step runtime source) related s (callFun runtime target.exports target.funs t fv vals .tail)) :
     Site runtime source target edit related s t := by
   have hnotMem : edit.parameter ∉ us.val := (hsole b blk hblk).1 us huses
+  have hnotEx : ∀ u ∈ us.val, ¬ exempt u := fun u hu => hexempt u hu (fun heq => hnotMem (heq ▸ hu))
   rw [hterm] at huses hsubst hprojS
   simp only [opt.ir.term_uses] at huses
   obtain ⟨u1, hu1, huses⟩ := (bind_eq_ok _ _ _).mp huses
@@ -1439,9 +1485,9 @@ theorem Site.retained_of_soleUse_tailCallFun {runtime : Runtime World} {source t
   have hu2v := FactOperands.append_uses huses
   rw [vec_new_val_nil, List.nil_append] at hu1v
   rw [hu1v, BeamcProofs.Ssa.deref_val] at hu2v
-  rw [hu2v] at hnotMem
-  have hfunNe : funVal ≠ edit.parameter := fun heq => hnotMem (by subst heq; simp)
-  have hargsNot : edit.parameter ∉ args.val := fun hmem => hnotMem (by simp [hmem])
+  rw [hu2v] at hnotEx
+  have hfunNe : ¬ exempt funVal := hnotEx funVal (by simp)
+  have hargsNot : ∀ u ∈ args.val, ¬ exempt u := fun u hmem => hnotEx u (by simp [hmem])
   simp only [opt.ir.term_subst_uses, alloc.vec.Vec.deref_mut, lift, bind_ok] at hsubst
   obtain ⟨fun1, hfun1, hsubst⟩ := (bind_eq_ok _ _ _).mp hsubst
   obtain ⟨s1, hs1, hsubst⟩ := (bind_eq_ok _ _ _).mp hsubst
@@ -1481,7 +1527,7 @@ theorem Site.retained_of_soleUse_tailCallApply {runtime : Runtime World} {source
     {localBefore localAfter : ssa.FuncId → Option Nat}
     {linkBefore linkAfter : CoreToFullSsa.Link}
     {b : Nat} {blk : ssa.SsaBlock} {modVal funVal : ssa.ValId} {args : Specret.Values}
-    {tm' : ssa.SsaTerm} {us : Specret.Values} {ftS ftT : Term}
+    {tm' : ssa.SsaTerm} {us : Specret.Values} {ftS ftT : Term} {exempt : ssa.ValId → Prop}
     (hsole : SoleUseAtStart before h edit.index edit.parameter)
     (hblk : before.blocks.val[b]? = some blk)
     (hterm : blk.term = .TailCallApply modVal funVal args)
@@ -1491,12 +1537,14 @@ theorem Site.retained_of_soleUse_tailCallApply {runtime : Runtime World} {source
     (hprojT : CoreToFullSsa.term after baseAfter afterEntry localAfter tm' linkAfter = some ftT)
     (hsrcCode : CoreToFullSsa.codeAt source s = some (.control ftS))
     (htgtCode : CoreToFullSsa.codeAt target t = some (.control ftT))
-    (hvals : ValuesExceptParam edit.rest edit.parameter beforeEntry afterEntry s.frame.regs t.frame.regs)
+    (hvals : ValuesExcept edit.rest exempt beforeEntry afterEntry s.frame.regs t.frame.regs)
+    (hexempt : ∀ u ∈ us.val, u ≠ edit.parameter → ¬ exempt u)
     (hcallRel : ∀ (mv fv : FullVal) (vals : List FullVal),
       step runtime source s = apply runtime source.exports s mv fv vals .tail →
       MatchStep (step runtime source) related s (apply runtime target.exports t mv fv vals .tail)) :
     Site runtime source target edit related s t := by
   have hnotMem : edit.parameter ∉ us.val := (hsole b blk hblk).1 us huses
+  have hnotEx : ∀ u ∈ us.val, ¬ exempt u := fun u hu => hexempt u hu (fun heq => hnotMem (heq ▸ hu))
   rw [hterm] at huses hsubst hprojS
   simp only [opt.ir.term_uses] at huses
   obtain ⟨u1, hu1, huses⟩ := (bind_eq_ok _ _ _).mp huses
@@ -1507,10 +1555,10 @@ theorem Site.retained_of_soleUse_tailCallApply {runtime : Runtime World} {source
   rw [vec_new_val_nil, List.nil_append] at hu1v
   rw [hu1v] at hu2v
   rw [hu2v, BeamcProofs.Ssa.deref_val] at hu3v
-  rw [hu3v] at hnotMem
-  have hmodNe : modVal ≠ edit.parameter := fun heq => hnotMem (by subst heq; simp)
-  have hfunNe : funVal ≠ edit.parameter := fun heq => hnotMem (by subst heq; simp)
-  have hargsNot : edit.parameter ∉ args.val := fun hmem => hnotMem (by simp [hmem])
+  rw [hu3v] at hnotEx
+  have hmodNe : ¬ exempt modVal := hnotEx modVal (by simp)
+  have hfunNe : ¬ exempt funVal := hnotEx funVal (by simp)
+  have hargsNot : ∀ u ∈ args.val, ¬ exempt u := fun u hmem => hnotEx u (by simp [hmem])
   simp only [opt.ir.term_subst_uses, alloc.vec.Vec.deref_mut, lift, bind_ok] at hsubst
   obtain ⟨mod1, hmod1, hsubst⟩ := (bind_eq_ok _ _ _).mp hsubst
   obtain ⟨fun1, hfun1, hsubst⟩ := (bind_eq_ok _ _ _).mp hsubst
@@ -1597,7 +1645,7 @@ theorem Site.retained_of_soleUse_tailCallDirectImport {runtime : Runtime World} 
     {related : State World → State World → Prop} {s t : State World}
     {beforeEntry afterEntry : List ssa.ValId}
     {b : Nat} {blk : ssa.SsaBlock} {callee : ssa.FuncId} {args : Specret.Values}
-    {tm' : ssa.SsaTerm} {us : Specret.Values} {modAtom funAtom : Nat}
+    {tm' : ssa.SsaTerm} {us : Specret.Values} {modAtom funAtom : Nat} {exempt : ssa.ValId → Prop}
     (hsole : SoleUseAtStart before h edit.index edit.parameter)
     (hblk : before.blocks.val[b]? = some blk)
     (hterm : blk.term = .TailCallDirect callee args)
@@ -1608,20 +1656,22 @@ theorem Site.retained_of_soleUse_tailCallDirectImport {runtime : Runtime World} 
     (htgtCode : ∀ s1 : Slice ssa.ValId, tm' = .TailCallDirect callee { slice := s1 } →
       CoreToFullSsa.codeAt target t =
         some (.control (.callImport modAtom funAtom (s1.val.map (CoreToFullSsa.operand afterEntry)) .tail)))
-    (hvals : ValuesExceptParam edit.rest edit.parameter beforeEntry afterEntry s.frame.regs t.frame.regs)
+    (hvals : ValuesExcept edit.rest exempt beforeEntry afterEntry s.frame.regs t.frame.regs)
+    (hexempt : ∀ u ∈ us.val, u ≠ edit.parameter → ¬ exempt u)
     (hcallRel : ∀ vals : List FullVal,
       step runtime source s = callExt runtime source.exports s modAtom funAtom vals .tail →
       MatchStep (step runtime source) related s (callExt runtime target.exports t modAtom funAtom vals .tail)) :
     Site runtime source target edit related s t := by
   have hnotMem : edit.parameter ∉ us.val := (hsole b blk hblk).1 us huses
+  have hnotEx : ∀ u ∈ us.val, ¬ exempt u := fun u hu => hexempt u hu (fun heq => hnotMem (heq ▸ hu))
   rw [hterm] at huses hsubst
   have happ := FactOperands.append_uses huses
   rw [vec_new_val_nil, List.nil_append, BeamcProofs.Ssa.deref_val] at happ
-  rw [happ] at hnotMem
+  rw [happ] at hnotEx
   simp only [opt.ir.term_subst_uses, alloc.vec.Vec.deref_mut, lift, bind_ok] at hsubst
   obtain ⟨s1, hs1, hsubst⟩ := (bind_eq_ok _ _ _).mp hsubst
   have htm' : tm' = .TailCallDirect callee { slice := s1 } := (Result.ok_injective hsubst).symm
-  have hargsEq := hvals.read_operands hnotMem hs1
+  have hargsEq := hvals.read_operands hnotEx hs1
   apply Site.retained
   have hsrc : step runtime source s = execTerm runtime source s
       (.callImport modAtom funAtom (args.val.map (CoreToFullSsa.operand beforeEntry)) .tail) := by
@@ -1702,7 +1752,7 @@ theorem Site.retained_of_soleUse_term {runtime : Runtime World} {source target :
     {localBefore localAfter : ssa.FuncId → Option Nat}
     {linkBefore linkAfter : CoreToFullSsa.Link}
     {b : Nat} {blk : ssa.SsaBlock}
-    {tm' : ssa.SsaTerm} {us : Specret.Values} {ftS ftT : Term}
+    {tm' : ssa.SsaTerm} {us : Specret.Values} {ftS ftT : Term} {exempt : ssa.ValId → Prop}
     (hsole : SoleUseAtStart before h edit.index edit.parameter)
     (hblk : before.blocks.val[b]? = some blk)
     (huses : opt.ir.term_uses blk.term (alloc.vec.Vec.new ssa.ValId) = ok us)
@@ -1711,7 +1761,8 @@ theorem Site.retained_of_soleUse_term {runtime : Runtime World} {source target :
     (hprojT : CoreToFullSsa.term after baseAfter afterEntry localAfter tm' linkAfter = some ftT)
     (hsrcCode : CoreToFullSsa.codeAt source s = some (.control ftS))
     (htgtCode : CoreToFullSsa.codeAt target t = some (.control ftT))
-    (hvals : ValuesExceptParam edit.rest edit.parameter beforeEntry afterEntry s.frame.regs t.frame.regs)
+    (hvals : ValuesExcept edit.rest exempt beforeEntry afterEntry s.frame.regs t.frame.regs)
+    (hexempt : ∀ u ∈ us.val, u ≠ edit.parameter → ¬ exempt u)
     (hparam0 : (Operand.param 0).read s.frame.regs = (Operand.param 0).read t.frame.regs)
     (hblkParams : ∀ (dst : ssa.BlockId) (blkS : ssa.SsaBlock),
       before.blocks.val[dst.val]? = some blkS →
@@ -1726,7 +1777,7 @@ theorem Site.retained_of_soleUse_term {runtime : Runtime World} {source target :
   cases htm : blk.term with
   | Return retIds =>
     exact Site.retained_of_soleUse_return hsole hblk htm huses hsubst hprojS hprojT
-      hsrcCode htgtCode hvals hcont.onReturn
+      hsrcCode htgtCode hvals hexempt hcont.onReturn
   | Jump dst args =>
     have hprojS' := hprojS
     rw [htm] at hprojS'
@@ -1736,7 +1787,8 @@ theorem Site.retained_of_soleUse_term {runtime : Runtime World} {source target :
     | some dstBlkS =>
       obtain ⟨dstBlkT, hdstT, hparamsEq⟩ := hblkParams dst dstBlkS hdstS
       exact Site.retained_of_soleUse_jump hsole hblk htm huses hsubst hprojS hprojT
-        hsrcCode htgtCode hdstS hdstT hparamsEq hvals (fun vals hlen => hcont.onJump dst dstBlkS vals hdstS hlen)
+        hsrcCode htgtCode hdstS hdstT hparamsEq hvals hexempt
+        (fun vals hlen => hcont.onJump dst dstBlkS vals hdstS hlen)
   | Branch cond yes ys no ns =>
     have hprojS' := hprojS
     rw [htm] at hprojS'
@@ -1750,7 +1802,7 @@ theorem Site.retained_of_soleUse_term {runtime : Runtime World} {source target :
         obtain ⟨yesBlkT, hyesT, hyesParamsEq⟩ := hblkParams yes yesBlkS hyesS
         obtain ⟨noBlkT, hnoT, hnoParamsEq⟩ := hblkParams no noBlkS hnoS
         exact Site.retained_of_soleUse_branch hsole hblk htm huses hsubst hprojS hprojT
-          hsrcCode htgtCode hyesS hyesT hyesParamsEq hnoS hnoT hnoParamsEq hvals
+          hsrcCode htgtCode hyesS hyesT hyesParamsEq hnoS hnoT hnoParamsEq hvals hexempt
           (fun vals hlen => hcont.onJump yes yesBlkS vals hyesS hlen)
           (fun vals hlen => hcont.onJump no noBlkS vals hnoS hlen)
   | TailCallDirect callee args =>
@@ -1768,7 +1820,7 @@ theorem Site.retained_of_soleUse_term {runtime : Runtime World} {source target :
             have := ssa.SsaTerm.TailCallDirect.inj (heq.symm.trans htm')
             exact congrArg (·.slice) this.2
           subst this; exact htgtCode)
-        hvals (hcont.onCallLocal pcS pcT)
+        hvals hexempt (hcont.onCallLocal pcS pcT)
     · rw [hftS] at hsrcCode; rw [hftT] at htgtCode
       exact Site.retained_of_soleUse_tailCallWorker hsole hblk htm huses hsubst hsrcCode
         (fun s1' heq => by
@@ -1776,7 +1828,7 @@ theorem Site.retained_of_soleUse_term {runtime : Runtime World} {source target :
             have := ssa.SsaTerm.TailCallDirect.inj (heq.symm.trans htm')
             exact congrArg (·.slice) this.2
           subst this; exact htgtCode)
-        hvals (fun vals _ hstep => hcont.onCallLocal pcS pcT vals hstep)
+        hvals hexempt (fun vals _ hstep => hcont.onCallLocal pcS pcT vals hstep)
     · rw [hftS] at hsrcCode; rw [hftT] at htgtCode
       exact Site.retained_of_soleUse_tailCallDirectImport hsole hblk htm huses hsubst hsrcCode
         (fun s1' heq => by
@@ -1784,16 +1836,16 @@ theorem Site.retained_of_soleUse_term {runtime : Runtime World} {source target :
             have := ssa.SsaTerm.TailCallDirect.inj (heq.symm.trans htm')
             exact congrArg (·.slice) this.2
           subst this; exact htgtCode)
-        hvals (hcont.onCallExt modAtom funAtom)
+        hvals hexempt (hcont.onCallExt modAtom funAtom)
   | TailCallBif modAtom funAtom args =>
     exact Site.retained_of_soleUse_tailCallBif hsole hblk htm huses hsubst hprojS hprojT
-      hsrcCode htgtCode hvals (hcont.onCallExt modAtom.val funAtom.val)
+      hsrcCode htgtCode hvals hexempt (hcont.onCallExt modAtom.val funAtom.val)
   | TailCallFun funVal args =>
     exact Site.retained_of_soleUse_tailCallFun hsole hblk htm huses hsubst hprojS hprojT
-      hsrcCode htgtCode hvals hcont.onCallFun
+      hsrcCode htgtCode hvals hexempt hcont.onCallFun
   | TailCallApply modVal funVal args =>
     exact Site.retained_of_soleUse_tailCallApply hsole hblk htm huses hsubst hprojS hprojT
-      hsrcCode htgtCode hvals hcont.onCallApply
+      hsrcCode htgtCode hvals hexempt hcont.onCallApply
   | Unreachable =>
     exact Site.retained_of_soleUse_unreachable htm hsubst hprojS hprojT
       hsrcCode htgtCode hparam0 hcont.onReturnOne
@@ -1802,13 +1854,664 @@ theorem Site.retained_of_soleUse_term {runtime : Runtime World} {source target :
     simp only [CoreToFullSsa.term] at hprojS
     cases hprojS
 
+/-! ### Plain Predecessor Rewritten Edge (`hoistedJump`) & Non-Tail `.control` Instructions (`retainedControlInstr`) -/
+
+private theorem read_operands_set_at {table : Slice ssa.ValId} {exempt : ssa.ValId → Prop}
+    {beforeEntry afterEntry : List ssa.ValId} {rS rT : RegFile}
+    (hvals : ValuesExcept table exempt beforeEntry afterEntry rS rT)
+    {args : List ssa.ValId} {argsRewritten : Slice ssa.ValId} {argsAfter : Slice ssa.ValId}
+    {pidx : Nat} {origArg : ssa.ValId} {origVal : FullVal} {valsT : List FullVal}
+    (hnot : ∀ u ∈ args, ¬ exempt u)
+    (hlen : argsRewritten.val.length = args.length)
+    (hother : ∀ j, j ≠ pidx → argsRewritten.val[j]? = args[j]?)
+    (hpidxLt : pidx < args.length)
+    (horigAt : args[pidx]? = some origArg)
+    (horigRead : (CoreToFullSsa.operand beforeEntry origArg).read rS = some origVal)
+    (hsubst : opt.ir.r_all argsRewritten table = ok argsAfter)
+    (hreadT : (argsAfter.val.map (CoreToFullSsa.operand afterEntry)).mapM (Operand.read rT) = some valsT) :
+    (args.map (CoreToFullSsa.operand beforeEntry)).mapM (Operand.read rS) = some (valsT.set pidx origVal) := by
+  have hrew := RewriteSubst.operand_rows hsubst
+  rw [hrew] at hreadT
+  have hlenT : valsT.length = args.length := by
+    have hm := mapM_read_length rT _ valsT hreadT
+    rw [List.length_map, List.length_map, hlen] at hm
+    exact hm
+  have haux : ∀ (xs bs : List ssa.ValId) (vs : List FullVal) (k : Nat),
+      (∀ u ∈ xs, ¬ exempt u) →
+      bs.length = xs.length →
+      vs.length = xs.length →
+      (∀ j, j ≠ k → bs[j]? = xs[j]?) →
+      k < xs.length →
+      xs[k]? = some origArg →
+      ((bs.map fun id => table.val[id.val]?.getD id).map (CoreToFullSsa.operand afterEntry)).mapM
+        (Operand.read rT) = some vs →
+      (xs.map (CoreToFullSsa.operand beforeEntry)).mapM (Operand.read rS) = some (vs.set k origVal) := by
+    intro xs
+    induction xs with
+    | nil => intro _ _ _ _ _ _ _ hk; cases hk
+    | cons a xs ih =>
+      intro bs vs k hn hbl hvl hoth hk hat hrt
+      cases bs with
+      | nil => cases hbl
+      | cons b bs =>
+        cases vs with
+        | nil => cases hvl
+        | cons v vs =>
+          simp only [List.map_cons, List.mapM_cons] at hrt ⊢
+          cases hhead : (CoreToFullSsa.operand afterEntry (table.val[b.val]?.getD b)).read rT with
+          | none => rw [hhead] at hrt; cases hrt
+          | some vh =>
+            rw [hhead] at hrt
+            cases htail : ((bs.map fun id => table.val[id.val]?.getD id).map
+                (CoreToFullSsa.operand afterEntry)).mapM (Operand.read rT) with
+            | none => rw [htail] at hrt; cases hrt
+            | some vt =>
+              rw [htail] at hrt
+              obtain ⟨hvEq, hvsEq⟩ := List.cons.inj (Option.some.inj hrt)
+              subst hvEq; subst hvsEq
+              have hnotTail : ∀ u ∈ xs, ¬ exempt u := fun u hm => hn u (List.mem_cons_of_mem _ hm)
+              cases k with
+              | zero =>
+                have haEq : a = origArg := Option.some.inj hat
+                subst haEq
+                simp only [horigRead, List.set_cons_zero]
+                have htailEq : (xs.map (CoreToFullSsa.operand beforeEntry)).mapM (Operand.read rS) = some vt := by
+                  have hsame : bs = xs := by
+                    apply List.ext_getElem (Nat.succ.inj hbl)
+                    intro j hj1 hj2
+                    have h := hoth (j + 1) (Nat.succ_ne_zero j)
+                    simpa [List.getElem?_eq_getElem hj1, List.getElem?_eq_getElem hj2] using h
+                  rw [hsame] at htail
+                  have heq : ∀ (l : List ssa.ValId), (∀ u ∈ l, ¬ exempt u) →
+                      (l.map (CoreToFullSsa.operand beforeEntry)).mapM (Operand.read rS) =
+                      ((l.map fun id => table.val[id.val]?.getD id).map (CoreToFullSsa.operand afterEntry)).mapM
+                        (Operand.read rT) := by
+                    intro l
+                    induction l with
+                    | nil => intro _; rfl
+                    | cons x ys ihx =>
+                      intro hnx
+                      have hxne : ¬ exempt x := hnx x (List.mem_cons_self ..)
+                      have hnxs : ∀ u ∈ ys, ¬ exempt u := fun u hm => hnx u (List.mem_cons_of_mem _ hm)
+                      simp only [List.map_cons, List.mapM_cons, hvals x hxne, ihx hnxs]
+                  rw [heq xs hnotTail, htail]
+                rw [htailEq]; rfl
+              | succ k' =>
+                have hba : b = a := by
+                  have h := hoth 0 (Nat.zero_ne_add_one k')
+                  exact Option.some.inj h
+                rw [hba] at hhead
+                have hane : ¬ exempt a := hn a (List.mem_cons_self ..)
+                have haRead : (CoreToFullSsa.operand beforeEntry a).read rS = some vh :=
+                  (hvals a hane).trans hhead
+                have hrest := ih bs vt k' hnotTail (Nat.succ.inj hbl) (Nat.succ.inj hvl)
+                  (fun j hj => hoth (j + 1) (by omega)) (Nat.lt_of_succ_lt_succ hk)
+                  (by simpa using hat) htail
+                simp only [haRead, hrest, List.set_cons_succ]; rfl
+  exact haux args argsRewritten.val valsT pidx hnot hlen hlenT hother hpidxLt horigAt hreadT
+
+/-- **Constructive `Site` discharge for a plain predecessor's rewritten `Jump h` edge**
+(`crates/beamc-core/src/opt/bsm.rs:384-386`, Carbon #447 P2-1):
+On a plain predecessor `pred` (`!is_ctx[a]`), `hoist_one` replaces `args[edit.position]` with the
+fresh `BsStartMatch` result `nm` before running `apply_subst` (`edit.rest`).
+- Every other argument `j ≠ edit.position` is untouched by the edge rewrite and does not read
+  `edit.parameter` (by `SoleUseAtStart`), so `ValuesExceptParam` proves identical reads in source
+  and target;
+- At `j = edit.position`, source passes the original bitstring `origVal` while target passes the
+  hoisted match-context cursor `valsT[edit.position]`. -/
+theorem Site.hoistedJump_of_soleUse {runtime : Runtime World} {source target : Program}
+    {before after : ssa.SsaFunction} {facts next : opt.facts.Facts} {fi h : Usize}
+    {edit : Hoist before after facts next fi h}
+    {related : State World → State World → Prop} {s t : State World}
+    {baseBefore baseAfter : Nat} {beforeEntry afterEntry : List ssa.ValId}
+    {localBefore localAfter : ssa.FuncId → Option Nat}
+    {linkBefore linkAfter : CoreToFullSsa.Link}
+    {pred : Nat} {blk : ssa.SsaBlock} {args argsRewritten : Specret.Values}
+    {origArg : ssa.ValId} {origVal : FullVal}
+    {tm' : ssa.SsaTerm} {us : Specret.Values} {ftS ftT : Term}
+    {hdrBlkS hdrBlkT : ssa.SsaBlock} {exempt : ssa.ValId → Prop}
+    (hsole : SoleUseAtStart before h edit.index edit.parameter)
+    (hblk : before.blocks.val[pred]? = some blk)
+    (hterm : blk.term = .Jump (UScalar.cast .U32 h) args)
+    (huses : opt.ir.term_uses blk.term (alloc.vec.Vec.new ssa.ValId) = ok us)
+    (hlenRew : argsRewritten.val.length = args.val.length)
+    (hotherRew : ∀ j, j ≠ edit.position.val → argsRewritten.val[j]? = args.val[j]?)
+    (hpidxLt : edit.position.val < args.val.length)
+    (horigAt : args.val[edit.position.val]? = some origArg)
+    (horigRead : (CoreToFullSsa.operand beforeEntry origArg).read s.frame.regs = some origVal)
+    (hsubst : opt.ir.term_subst_uses (.Jump (UScalar.cast .U32 h) argsRewritten) edit.rest = ok tm')
+    (hprojS : CoreToFullSsa.term before baseBefore beforeEntry localBefore blk.term linkBefore = some ftS)
+    (hprojT : CoreToFullSsa.term after baseAfter afterEntry localAfter tm' linkAfter = some ftT)
+    (hsrcCode : CoreToFullSsa.codeAt source s = some (.control ftS))
+    (htgtCode : CoreToFullSsa.codeAt target t = some (.control ftT))
+    (hhdrS : before.blocks.val[(UScalar.cast .U32 h : ssa.BlockId).val]? = some hdrBlkS)
+    (hhdrT : after.blocks.val[(UScalar.cast .U32 h : ssa.BlockId).val]? = some hdrBlkT)
+    (hparamsEq : hdrBlkT.params = hdrBlkS.params)
+    (hvals : ValuesExcept edit.rest exempt beforeEntry afterEntry s.frame.regs t.frame.regs)
+    (hexempt : ∀ u ∈ us.val, u ≠ edit.parameter → ¬ exempt u)
+    (hjumpRel : ∀ valsT : List FullVal, valsT.length = hdrBlkS.params.val.length →
+      related
+        (startFailureState runtime
+          (s.withRegs (((hdrBlkS.params.val.map (CoreToFullSsa.slot beforeEntry)).zip
+            (valsT.set edit.position.val origVal)).foldl
+            (fun regs (slot, v) => regs.write slot v) s.frame.regs))
+          (CoreToFullSsa.blockPc before baseBefore (UScalar.cast .U32 h : ssa.BlockId).val))
+        (startFailureState runtime
+          (t.withRegs (((hdrBlkS.params.val.map (CoreToFullSsa.slot afterEntry)).zip valsT).foldl
+            (fun regs (slot, v) => regs.write slot v) t.frame.regs))
+          (CoreToFullSsa.blockPc after baseAfter (UScalar.cast .U32 h : ssa.BlockId).val))) :
+    Site runtime source target edit related s t := by
+  have hnotMem : edit.parameter ∉ us.val := (hsole pred blk hblk).1 us huses
+  have hnotEx : ∀ u ∈ us.val, ¬ exempt u := fun u hu => hexempt u hu (fun heq => hnotMem (heq ▸ hu))
+  rw [hterm] at huses hprojS
+  have happ := FactOperands.append_uses huses
+  rw [vec_new_val_nil, List.nil_append, BeamcProofs.Ssa.deref_val] at happ
+  rw [happ] at hnotEx
+  simp only [opt.ir.term_subst_uses, alloc.vec.Vec.deref_mut, lift, bind_ok] at hsubst
+  obtain ⟨s1, hs1, hsubst⟩ := (bind_eq_ok _ _ _).mp hsubst
+  cases Result.ok_injective hsubst
+  simp only [CoreToFullSsa.term, CoreToFullSsa.edge, hhdrS, hhdrT] at hprojS hprojT
+  have hlenEq : s1.val.length = args.val.length := by
+    rw [RewriteSubst.operand_rows hs1, List.length_map]; exact hlenRew
+  have hlenEqV : (({ slice := s1 } : alloc.vec.Vec ssa.ValId).val).length = args.val.length := hlenEq
+  by_cases hlen : hdrBlkS.params.val.length = args.val.length
+  · have hlenT : hdrBlkS.params.val.length = s1.val.length := hlen.trans hlenEq.symm
+    simp [hlen, hlenEqV, hparamsEq] at hprojS hprojT
+    subst ftS; subst ftT
+    apply Site.retained
+    have hsrc : step runtime source s = execTerm runtime source s
+        (.condBr (.constant (.bool true))
+          ⟨CoreToFullSsa.blockPc before baseBefore (UScalar.cast .U32 h : ssa.BlockId).val,
+            (hdrBlkS.params.val.zip args.val).map (fun (d, a) => (CoreToFullSsa.slot beforeEntry d, CoreToFullSsa.operand beforeEntry a))⟩
+          ⟨CoreToFullSsa.blockPc before baseBefore (UScalar.cast .U32 h : ssa.BlockId).val,
+            (hdrBlkS.params.val.zip args.val).map (fun (d, a) => (CoreToFullSsa.slot beforeEntry d, CoreToFullSsa.operand beforeEntry a))⟩) := by
+      change (match CoreToFullSsa.codeAt source s with | none => TracedStep.stuck | some x => exec runtime source s x) = _
+      rw [hsrcCode]; simp [exec]
+    have htgt : step runtime target t = execTerm runtime target t
+        (.condBr (.constant (.bool true))
+          ⟨CoreToFullSsa.blockPc after baseAfter (UScalar.cast .U32 h : ssa.BlockId).val,
+            (hdrBlkS.params.val.zip s1.val).map (fun (d, a) => (CoreToFullSsa.slot afterEntry d, CoreToFullSsa.operand afterEntry a))⟩
+          ⟨CoreToFullSsa.blockPc after baseAfter (UScalar.cast .U32 h : ssa.BlockId).val,
+            (hdrBlkS.params.val.zip s1.val).map (fun (d, a) => (CoreToFullSsa.slot afterEntry d, CoreToFullSsa.operand afterEntry a))⟩) := by
+      change (match CoreToFullSsa.codeAt target t with | none => TracedStep.stuck | some x => exec runtime target t x) = _
+      rw [htgtCode]; simp [exec]; rfl
+    rw [htgt]
+    change MatchStep (step runtime source) related s (execEdge runtime t
+      ⟨CoreToFullSsa.blockPc after baseAfter (UScalar.cast .U32 h : ssa.BlockId).val,
+        (hdrBlkS.params.val.zip s1.val).map (fun (d, a) => (CoreToFullSsa.slot afterEntry d, CoreToFullSsa.operand afterEntry a))⟩)
+    unfold execEdge
+    rw [edge_zipMapM afterEntry t.frame.regs hdrBlkS.params.val s1.val hlenT]
+    cases hreadT : (s1.val.map (CoreToFullSsa.operand afterEntry)).mapM (Operand.read t.frame.regs) with
+    | none => trivial
+    | some valsT =>
+      have hreadS := read_operands_set_at hvals hnotEx hlenRew hotherRew hpidxLt horigAt horigRead hs1 hreadT
+      have hvalsLen : valsT.length = hdrBlkS.params.val.length := by
+        have hm := mapM_read_length t.frame.regs _ valsT hreadT
+        rw [List.length_map] at hm; omega
+      simp only [Option.map_some]
+      obtain ⟨trS, hjS, hevS⟩ := jump_step_eq runtime
+        (s.withRegs (((hdrBlkS.params.val.map (CoreToFullSsa.slot beforeEntry)).zip
+          (valsT.set edit.position.val origVal)).foldl
+          (fun regs (slot, v) => regs.write slot v) s.frame.regs))
+        (CoreToFullSsa.blockPc before baseBefore (UScalar.cast .U32 h : ssa.BlockId).val)
+      obtain ⟨trT, hjT, hevT⟩ := jump_step_eq runtime
+        (t.withRegs (((hdrBlkS.params.val.map (CoreToFullSsa.slot afterEntry)).zip valsT).foldl
+          (fun regs (slot, v) => regs.write slot v) t.frame.regs))
+        (CoreToFullSsa.blockPc after baseAfter (UScalar.cast .U32 h : ssa.BlockId).val)
+      have hstepS : step runtime source s =
+          .next trS (startFailureState runtime
+            (s.withRegs (((hdrBlkS.params.val.map (CoreToFullSsa.slot beforeEntry)).zip
+              (valsT.set edit.position.val origVal)).foldl
+              (fun regs (slot, v) => regs.write slot v) s.frame.regs))
+            (CoreToFullSsa.blockPc before baseBefore (UScalar.cast .U32 h : ssa.BlockId).val)) := by
+        rw [hsrc]
+        change execEdge runtime s
+          ⟨CoreToFullSsa.blockPc before baseBefore (UScalar.cast .U32 h : ssa.BlockId).val,
+            (hdrBlkS.params.val.zip args.val).map (fun (d, a) => (CoreToFullSsa.slot beforeEntry d, CoreToFullSsa.operand beforeEntry a))⟩ = _
+        unfold execEdge
+        rw [edge_zipMapM beforeEntry s.frame.regs hdrBlkS.params.val args.val hlen, hreadS]
+        exact hjS
+      rw [hjT]
+      exact ⟨_, _, Steps.next hstepS (.refl _), by simp [hevS, hevT], hjumpRel valsT hvalsLen⟩
+  · simp [hlen, Option.bind_eq_bind] at hprojS
+
+/-- Compatibility of `CoreToFullSsa.instr` projections for non-tail `.CallDirect` across all 3
+`CoreToFullSsa.directCall` branches (`.callDirect`, `.callWorker`, cross-module `.callImport`)
+with `.keepMany` return destination slots. -/
+def DirectCallKeepManyCompat (beforeEntry afterEntry : List ssa.ValId)
+    (dsts : List ssa.ValId) (argsS argsT : List ssa.ValId) (ctS ctT : Term) : Prop :=
+  (∃ pcS pcT,
+    ctS = .callDirect pcS (argsS.map (CoreToFullSsa.operand beforeEntry))
+      (.keepMany (dsts.map (CoreToFullSsa.slot beforeEntry))) ∧
+    ctT = .callDirect pcT (argsT.map (CoreToFullSsa.operand afterEntry))
+      (.keepMany (dsts.map (CoreToFullSsa.slot afterEntry)))) ∨
+  (∃ pcS pcT params,
+    ctS = .callWorker pcS params (argsS.map (CoreToFullSsa.operand beforeEntry))
+      (.keepMany (dsts.map (CoreToFullSsa.slot beforeEntry))) ∧
+    ctT = .callWorker pcT params (argsT.map (CoreToFullSsa.operand afterEntry))
+      (.keepMany (dsts.map (CoreToFullSsa.slot afterEntry)))) ∨
+  (∃ modAtom funAtom,
+    ctS = .callImport modAtom funAtom (argsS.map (CoreToFullSsa.operand beforeEntry))
+      (.keepMany (dsts.map (CoreToFullSsa.slot beforeEntry))) ∧
+    ctT = .callImport modAtom funAtom (argsT.map (CoreToFullSsa.operand afterEntry))
+      (.keepMany (dsts.map (CoreToFullSsa.slot afterEntry))))
+
+/-- Bundled post-step continuation obligations for a retained non-tail `.control` instruction
+(`CallDirect`, `CallBif`, `CallApply`, `CallFun`, `.Prim (.Bif ..)`, `RedsCheck`). -/
+structure ControlInstrContinuations (runtime : Runtime World) (source target : Program)
+    (beforeEntry afterEntry : List ssa.ValId)
+    (related : State World → State World → Prop) (s t : State World) : Prop where
+  onCallLocalKeepMany : ∀ (pcS pcT : Nat) (dsts : List ssa.ValId) (vals : List FullVal),
+    step runtime source s = callLocal runtime s pcS vals (.keepMany (dsts.map (CoreToFullSsa.slot beforeEntry))) →
+    MatchStep (step runtime source) related s
+      (callLocal runtime t pcT vals (.keepMany (dsts.map (CoreToFullSsa.slot afterEntry))))
+  onCallExtKeepMany : ∀ (modAtom funAtom : Nat) (dsts : List ssa.ValId) (vals : List FullVal),
+    step runtime source s = callExt runtime source.exports s modAtom funAtom vals
+      (.keepMany (dsts.map (CoreToFullSsa.slot beforeEntry))) →
+    MatchStep (step runtime source) related s
+      (callExt runtime target.exports t modAtom funAtom vals (.keepMany (dsts.map (CoreToFullSsa.slot afterEntry))))
+  onCallExtKeep : ∀ (modAtom funAtom : Nat) (dst : ssa.ValId) (vals : List FullVal),
+    step runtime source s = callExt runtime source.exports s modAtom funAtom vals (.keep (CoreToFullSsa.slot beforeEntry dst)) →
+    MatchStep (step runtime source) related s
+      (callExt runtime target.exports t modAtom funAtom vals (.keep (CoreToFullSsa.slot afterEntry dst)))
+  onCallFunKeep : ∀ (dst : ssa.ValId) (fv : FullVal) (vals : List FullVal),
+    step runtime source s = callFun runtime source.exports source.funs s fv vals (.keep (CoreToFullSsa.slot beforeEntry dst)) →
+    MatchStep (step runtime source) related s
+      (callFun runtime target.exports target.funs t fv vals (.keep (CoreToFullSsa.slot afterEntry dst)))
+  onCallApplyKeep : ∀ (dst : ssa.ValId) (mv fv : FullVal) (vals : List FullVal),
+    step runtime source s = apply runtime source.exports s mv fv vals (.keep (CoreToFullSsa.slot beforeEntry dst)) →
+    MatchStep (step runtime source) related s
+      (apply runtime target.exports t mv fv vals (.keep (CoreToFullSsa.slot afterEntry dst)))
+  onRedsCheck : ∀ (cost : Nat),
+    step runtime source s =
+      (let (trS, nextS) := s.charge runtime cost; .next trS nextS.advance) →
+    MatchStep (step runtime source) related s
+      (let (trT, nextT) := t.charge runtime cost; .next trT nextT.advance)
+
+/-- **Unified Constructive `Site.retained_of_soleUse_controlInstr` Dispatcher (100% of non-tail
+`.control` instructions in `CoreToFullSsa.instr`, Carbon #447 P2-1):**
+Dispatches EVERY `ssa.SsaInstr` constructor that `CoreToFullSsa.instr` projects to `some (.control ct)` —
+`.Prim (.Bif ..)`, all 3 `.CallDirect` branches (`.callDirect`, `.callWorker`, cross-module `.callImport`),
+`.CallBif`, `.CallApply`, `.CallFun`, and `.RedsCheck` — under `SoleUseAtStart` + `ValuesExceptParam`
+and real `apply_subst` (`m ↦ c`). -/
+theorem Site.retained_of_soleUse_controlInstr {runtime : Runtime World} {source target : Program}
+    {before after : ssa.SsaFunction} {facts next : opt.facts.Facts} {fi h : Usize}
+    {edit : Hoist before after facts next fi h}
+    {related : State World → State World → Prop} {s t : State World}
+    {baseBefore baseAfter : Nat} {beforeEntry afterEntry : List ssa.ValId}
+    {linkBefore linkAfter : CoreToFullSsa.Link}
+    {b k : Nat} {blk : ssa.SsaBlock} {ins ins' : ssa.SsaInstr}
+    {us : Specret.Values} {ctS ctT : Term} {exempt : ssa.ValId → Prop}
+    (hsole : SoleUseAtStart before h edit.index edit.parameter)
+    (hblk : before.blocks.val[b]? = some blk)
+    (hins : blk.instrs.val[k]? = some ins)
+    (hne : ¬ (b = h.val ∧ k = edit.index.val))
+    (huses : opt.ir.instr_uses ins (alloc.vec.Vec.new ssa.ValId) = ok us)
+    (hsubst : opt.ir.instr_subst_uses ins edit.rest = ok ins')
+    (hprojS : CoreToFullSsa.instr before baseBefore beforeEntry ins linkBefore = some (.control ctS))
+    (hprojT : CoreToFullSsa.instr after baseAfter afterEntry ins' linkAfter = some (.control ctT))
+    (hsrcCode : CoreToFullSsa.codeAt source s = some (.control ctS))
+    (htgtCode : CoreToFullSsa.codeAt target t = some (.control ctT))
+    (hvals : ValuesExcept edit.rest exempt beforeEntry afterEntry s.frame.regs t.frame.regs)
+    (hexempt : ∀ u ∈ us.val, u ≠ edit.parameter → ¬ exempt u)
+    (hdirect : ∀ dsts callee args s1,
+      ins = .CallDirect dsts callee args none →
+      ins' = .CallDirect dsts callee { slice := s1 } none →
+      DirectCallKeepManyCompat beforeEntry afterEntry dsts.val args.val s1.val ctS ctT)
+    (hcont : ControlInstrContinuations runtime source target beforeEntry afterEntry related s t) :
+    Site runtime source target edit related s t := by
+  have hnotMem : edit.parameter ∉ us.val := (hsole b blk hblk).2 k ins hins hne us huses
+  have hnotEx : ∀ u ∈ us.val, ¬ exempt u := fun u hu => hexempt u hu (fun heq => hnotMem (heq ▸ hu))
+  cases ins with
+  | Prim dsts op args fail =>
+    cases op with
+    | Bif idx modAtom funAtom =>
+      cases fail with
+      | some _ =>
+        simp only [CoreToFullSsa.instr, CoreToFullSsa.prim] at hprojS
+        cases hprojS
+      | none =>
+        simp only [CoreToFullSsa.instr] at hprojS
+        cases hdsts : dsts.val with
+        | nil => simp [hdsts] at hprojS
+        | cons dst rest =>
+          cases rest with
+          | cons _ _ => simp [hdsts] at hprojS
+          | nil =>
+            simp only [hdsts, Option.some.injEq, Block.control.injEq] at hprojS
+            subst ctS
+            have happ := FactOperands.append_uses huses
+            rw [vec_new_val_nil, List.nil_append, BeamcProofs.Ssa.deref_val] at happ
+            rw [happ] at hnotEx
+            simp only [opt.ir.instr_subst_uses, alloc.vec.Vec.deref_mut, lift, bind_ok] at hsubst
+            obtain ⟨s1, hs1, hsubst⟩ := (bind_eq_ok _ _ _).mp hsubst
+            cases Result.ok_injective hsubst
+            simp only [CoreToFullSsa.instr, hdsts, Option.some.injEq, Block.control.injEq] at hprojT
+            subst ctT
+            have hargsEq : (args.val.map (CoreToFullSsa.operand beforeEntry)).mapM (Operand.read s.frame.regs) =
+                (s1.val.map (CoreToFullSsa.operand afterEntry)).mapM (Operand.read t.frame.regs) :=
+              hvals.read_operands hnotEx hs1
+            apply Site.retained
+            have hsrc : step runtime source s = execTerm runtime source s
+                (.callImport modAtom.val funAtom.val (args.val.map (CoreToFullSsa.operand beforeEntry))
+                  (.keep (CoreToFullSsa.slot beforeEntry dst))) := by
+              change (match CoreToFullSsa.codeAt source s with | none => TracedStep.stuck | some x => exec runtime source s x) = _
+              rw [hsrcCode]; rfl
+            have htgt : step runtime target t = execTerm runtime target t
+                (.callImport modAtom.val funAtom.val (s1.val.map (CoreToFullSsa.operand afterEntry))
+                  (.keep (CoreToFullSsa.slot afterEntry dst))) := by
+              change (match CoreToFullSsa.codeAt target t with | none => TracedStep.stuck | some x => exec runtime target t x) = _
+              rw [htgtCode]; rfl
+            rw [htgt]; simp only [execTerm]
+            cases hreadT : (s1.val.map (CoreToFullSsa.operand afterEntry)).mapM (Operand.read t.frame.regs) with
+            | none => trivial
+            | some vals =>
+              have hreadS : (args.val.map (CoreToFullSsa.operand beforeEntry)).mapM (Operand.read s.frame.regs) = some vals :=
+                hargsEq.trans hreadT
+              exact hcont.onCallExtKeep modAtom.val funAtom.val dst vals (by rw [hsrc]; simp only [execTerm, hreadS])
+    | _ =>
+      simp only [CoreToFullSsa.instr] at hprojS
+      obtain ⟨_, _, hprojS⟩ := option_bind_some_of hprojS
+      obtain ⟨_, _, hprojS⟩ := option_bind_some_of hprojS
+      cases hprojS
+  | CallDirect dsts callee args fail =>
+    cases fail with
+    | some _ => simp only [CoreToFullSsa.instr] at hprojS; cases hprojS
+    | none =>
+      have happ := FactOperands.append_uses huses
+      rw [vec_new_val_nil, List.nil_append, BeamcProofs.Ssa.deref_val] at happ
+      rw [happ] at hnotEx
+      simp only [opt.ir.instr_subst_uses, alloc.vec.Vec.deref_mut, lift, bind_ok] at hsubst
+      obtain ⟨s1, hs1, hsubst⟩ := (bind_eq_ok _ _ _).mp hsubst
+      have hins' : ins' = .CallDirect dsts callee { slice := s1 } none := (Result.ok_injective hsubst).symm
+      have hargsEq := hvals.read_operands hnotEx hs1
+      rcases hdirect dsts callee args s1 rfl hins' with
+          ⟨pcS, pcT, hctS, hctT⟩ | ⟨pcS, pcT, params, hctS, hctT⟩ | ⟨modAtom, funAtom, hctS, hctT⟩
+      · subst ctS; subst ctT
+        apply Site.retained
+        have hsrc : step runtime source s = execTerm runtime source s
+            (.callDirect pcS (args.val.map (CoreToFullSsa.operand beforeEntry))
+              (.keepMany (dsts.val.map (CoreToFullSsa.slot beforeEntry)))) := by
+          change (match CoreToFullSsa.codeAt source s with | none => TracedStep.stuck | some x => exec runtime source s x) = _
+          rw [hsrcCode]; rfl
+        have htgt : step runtime target t = execTerm runtime target t
+            (.callDirect pcT (s1.val.map (CoreToFullSsa.operand afterEntry))
+              (.keepMany (dsts.val.map (CoreToFullSsa.slot afterEntry)))) := by
+          change (match CoreToFullSsa.codeAt target t with | none => TracedStep.stuck | some x => exec runtime target t x) = _
+          rw [htgtCode]; rfl
+        rw [htgt]; simp only [execTerm]
+        cases hreadT : (s1.val.map (CoreToFullSsa.operand afterEntry)).mapM (Operand.read t.frame.regs) with
+        | none => trivial
+        | some vals =>
+          have hreadS : (args.val.map (CoreToFullSsa.operand beforeEntry)).mapM (Operand.read s.frame.regs) = some vals :=
+            hargsEq.trans hreadT
+          exact hcont.onCallLocalKeepMany pcS pcT dsts.val vals (by rw [hsrc]; simp only [execTerm, hreadS])
+      · subst ctS; subst ctT
+        apply Site.retained
+        have hsrc : step runtime source s = execTerm runtime source s
+            (.callWorker pcS params (args.val.map (CoreToFullSsa.operand beforeEntry))
+              (.keepMany (dsts.val.map (CoreToFullSsa.slot beforeEntry)))) := by
+          change (match CoreToFullSsa.codeAt source s with | none => TracedStep.stuck | some x => exec runtime source s x) = _
+          rw [hsrcCode]; rfl
+        have htgt : step runtime target t = execTerm runtime target t
+            (.callWorker pcT params (s1.val.map (CoreToFullSsa.operand afterEntry))
+              (.keepMany (dsts.val.map (CoreToFullSsa.slot afterEntry)))) := by
+          change (match CoreToFullSsa.codeAt target t with | none => TracedStep.stuck | some x => exec runtime target t x) = _
+          rw [htgtCode]; rfl
+        rw [htgt]; simp only [execTerm]
+        cases hreadT : (s1.val.map (CoreToFullSsa.operand afterEntry)).mapM (Operand.read t.frame.regs) with
+        | none => trivial
+        | some vals =>
+          have hreadS : (args.val.map (CoreToFullSsa.operand beforeEntry)).mapM (Operand.read s.frame.regs) = some vals :=
+            hargsEq.trans hreadT
+          by_cases hacc : CallRep.acceptsAll params vals = true
+          · simp only [hacc, ↓reduceIte]
+            exact hcont.onCallLocalKeepMany pcS pcT dsts.val vals
+              (by rw [hsrc]; simp only [execTerm, hreadS, hacc, ↓reduceIte])
+          · simp only [hacc, Bool.false_eq_true, ↓reduceIte]; trivial
+      · subst ctS; subst ctT
+        apply Site.retained
+        have hsrc : step runtime source s = execTerm runtime source s
+            (.callImport modAtom funAtom (args.val.map (CoreToFullSsa.operand beforeEntry))
+              (.keepMany (dsts.val.map (CoreToFullSsa.slot beforeEntry)))) := by
+          change (match CoreToFullSsa.codeAt source s with | none => TracedStep.stuck | some x => exec runtime source s x) = _
+          rw [hsrcCode]; rfl
+        have htgt : step runtime target t = execTerm runtime target t
+            (.callImport modAtom funAtom (s1.val.map (CoreToFullSsa.operand afterEntry))
+              (.keepMany (dsts.val.map (CoreToFullSsa.slot afterEntry)))) := by
+          change (match CoreToFullSsa.codeAt target t with | none => TracedStep.stuck | some x => exec runtime target t x) = _
+          rw [htgtCode]; rfl
+        rw [htgt]; simp only [execTerm]
+        cases hreadT : (s1.val.map (CoreToFullSsa.operand afterEntry)).mapM (Operand.read t.frame.regs) with
+        | none => trivial
+        | some vals =>
+          have hreadS : (args.val.map (CoreToFullSsa.operand beforeEntry)).mapM (Operand.read s.frame.regs) = some vals :=
+            hargsEq.trans hreadT
+          exact hcont.onCallExtKeepMany modAtom funAtom dsts.val vals (by rw [hsrc]; simp only [execTerm, hreadS])
+  | CallBif dst modAtom funAtom args fail =>
+    cases fail with
+    | some _ => simp only [CoreToFullSsa.instr] at hprojS; cases hprojS
+    | none =>
+      have happ := FactOperands.append_uses huses
+      rw [vec_new_val_nil, List.nil_append, BeamcProofs.Ssa.deref_val] at happ
+      rw [happ] at hnotEx
+      simp only [opt.ir.instr_subst_uses, alloc.vec.Vec.deref_mut, lift, bind_ok] at hsubst
+      obtain ⟨s1, hs1, hsubst⟩ := (bind_eq_ok _ _ _).mp hsubst
+      cases Result.ok_injective hsubst
+      simp only [CoreToFullSsa.instr, Option.some.injEq, Block.control.injEq] at hprojS hprojT
+      subst ctS; subst ctT
+      have hargsEq := hvals.read_operands hnotEx hs1
+      apply Site.retained
+      have hsrc : step runtime source s = execTerm runtime source s
+          (.callImport modAtom.val funAtom.val (args.val.map (CoreToFullSsa.operand beforeEntry))
+            (.keep (CoreToFullSsa.slot beforeEntry dst))) := by
+        change (match CoreToFullSsa.codeAt source s with | none => TracedStep.stuck | some x => exec runtime source s x) = _
+        rw [hsrcCode]; rfl
+      have htgt : step runtime target t = execTerm runtime target t
+          (.callImport modAtom.val funAtom.val (s1.val.map (CoreToFullSsa.operand afterEntry))
+            (.keep (CoreToFullSsa.slot afterEntry dst))) := by
+        change (match CoreToFullSsa.codeAt target t with | none => TracedStep.stuck | some x => exec runtime target t x) = _
+        rw [htgtCode]; rfl
+      rw [htgt]; simp only [execTerm]
+      cases hreadT : (s1.val.map (CoreToFullSsa.operand afterEntry)).mapM (Operand.read t.frame.regs) with
+      | none => trivial
+      | some vals =>
+        have hreadS : (args.val.map (CoreToFullSsa.operand beforeEntry)).mapM (Operand.read s.frame.regs) = some vals :=
+          hargsEq.trans hreadT
+        exact hcont.onCallExtKeep modAtom.val funAtom.val dst vals (by rw [hsrc]; simp only [execTerm, hreadS])
+  | CallApply dst modVal funVal args fail =>
+    cases fail with
+    | some _ => simp only [CoreToFullSsa.instr] at hprojS; cases hprojS
+    | none =>
+      simp only [opt.ir.instr_uses] at huses
+      obtain ⟨u1, hu1, huses⟩ := (bind_eq_ok _ _ _).mp huses
+      obtain ⟨u2, hu2, huses⟩ := (bind_eq_ok _ _ _).mp huses
+      have hu1v := vec_push_val hu1
+      have hu2v := vec_push_val hu2
+      have hu3v := FactOperands.append_uses huses
+      rw [vec_new_val_nil, List.nil_append] at hu1v
+      rw [hu1v] at hu2v
+      rw [hu2v, BeamcProofs.Ssa.deref_val] at hu3v
+      rw [hu3v] at hnotEx
+      have hmodNe : ¬ exempt modVal := hnotEx modVal (by simp)
+      have hfunNe : ¬ exempt funVal := hnotEx funVal (by simp)
+      have hargsNot : ∀ u ∈ args.val, ¬ exempt u := fun u hm => hnotEx u (by simp [hm])
+      simp only [opt.ir.instr_subst_uses, alloc.vec.Vec.deref_mut, lift, bind_ok] at hsubst
+      obtain ⟨mod1, hmod1, hsubst⟩ := (bind_eq_ok _ _ _).mp hsubst
+      obtain ⟨fun1, hfun1, hsubst⟩ := (bind_eq_ok _ _ _).mp hsubst
+      obtain ⟨s1, hs1, hsubst⟩ := (bind_eq_ok _ _ _).mp hsubst
+      cases Result.ok_injective hsubst
+      simp only [CoreToFullSsa.instr, Option.some.injEq, Block.control.injEq] at hprojS hprojT
+      subst ctS; subst ctT
+      have hmodEq := hvals.read_replacement hmodNe hmod1
+      have hfunEq := hvals.read_replacement hfunNe hfun1
+      have hargsEq := hvals.read_operands hargsNot hs1
+      apply Site.retained
+      have hsrc : step runtime source s = execTerm runtime source s
+          (.callApply (CoreToFullSsa.operand beforeEntry modVal) (CoreToFullSsa.operand beforeEntry funVal)
+            (args.val.map (CoreToFullSsa.operand beforeEntry)) (.keep (CoreToFullSsa.slot beforeEntry dst))) := by
+        change (match CoreToFullSsa.codeAt source s with | none => TracedStep.stuck | some x => exec runtime source s x) = _
+        rw [hsrcCode]; rfl
+      have htgt : step runtime target t = execTerm runtime target t
+          (.callApply (CoreToFullSsa.operand afterEntry mod1) (CoreToFullSsa.operand afterEntry fun1)
+            (s1.val.map (CoreToFullSsa.operand afterEntry)) (.keep (CoreToFullSsa.slot afterEntry dst))) := by
+        change (match CoreToFullSsa.codeAt target t with | none => TracedStep.stuck | some x => exec runtime target t x) = _
+        rw [htgtCode]; rfl
+      rw [htgt]; simp only [execTerm]
+      cases hmodT : (CoreToFullSsa.operand afterEntry mod1).read t.frame.regs with
+      | none => trivial
+      | some mv =>
+        cases hfunT : (CoreToFullSsa.operand afterEntry fun1).read t.frame.regs with
+        | none => trivial
+        | some fv =>
+          cases hreadT : (s1.val.map (CoreToFullSsa.operand afterEntry)).mapM (Operand.read t.frame.regs) with
+          | none => trivial
+          | some vals =>
+            have hmodS := hmodEq.trans hmodT
+            have hfunS := hfunEq.trans hfunT
+            have hreadS : (args.val.map (CoreToFullSsa.operand beforeEntry)).mapM (Operand.read s.frame.regs) = some vals :=
+            hargsEq.trans hreadT
+            exact hcont.onCallApplyKeep dst mv fv vals (by rw [hsrc]; simp only [execTerm, hmodS, hfunS, hreadS])
+  | CallFun dst funVal args fail =>
+    cases fail with
+    | some _ => simp only [CoreToFullSsa.instr] at hprojS; cases hprojS
+    | none =>
+      simp only [opt.ir.instr_uses] at huses
+      obtain ⟨u1, hu1, huses⟩ := (bind_eq_ok _ _ _).mp huses
+      have hu1v := vec_push_val hu1
+      have hu2v := FactOperands.append_uses huses
+      rw [vec_new_val_nil, List.nil_append] at hu1v
+      rw [hu1v, BeamcProofs.Ssa.deref_val] at hu2v
+      rw [hu2v] at hnotEx
+      have hfunNe : ¬ exempt funVal := hnotEx funVal (by simp)
+      have hargsNot : ∀ u ∈ args.val, ¬ exempt u := fun u hm => hnotEx u (by simp [hm])
+      simp only [opt.ir.instr_subst_uses, alloc.vec.Vec.deref_mut, lift, bind_ok] at hsubst
+      obtain ⟨fun1, hfun1, hsubst⟩ := (bind_eq_ok _ _ _).mp hsubst
+      obtain ⟨s1, hs1, hsubst⟩ := (bind_eq_ok _ _ _).mp hsubst
+      cases Result.ok_injective hsubst
+      simp only [CoreToFullSsa.instr, Option.some.injEq, Block.control.injEq] at hprojS hprojT
+      subst ctS; subst ctT
+      have hfunEq := hvals.read_replacement hfunNe hfun1
+      have hargsEq := hvals.read_operands hargsNot hs1
+      apply Site.retained
+      have hsrc : step runtime source s = execTerm runtime source s
+          (.callClosure (CoreToFullSsa.operand beforeEntry funVal)
+            (args.val.map (CoreToFullSsa.operand beforeEntry)) (.keep (CoreToFullSsa.slot beforeEntry dst))) := by
+        change (match CoreToFullSsa.codeAt source s with | none => TracedStep.stuck | some x => exec runtime source s x) = _
+        rw [hsrcCode]; rfl
+      have htgt : step runtime target t = execTerm runtime target t
+          (.callClosure (CoreToFullSsa.operand afterEntry fun1)
+            (s1.val.map (CoreToFullSsa.operand afterEntry)) (.keep (CoreToFullSsa.slot afterEntry dst))) := by
+        change (match CoreToFullSsa.codeAt target t with | none => TracedStep.stuck | some x => exec runtime target t x) = _
+        rw [htgtCode]; rfl
+      rw [htgt]; simp only [execTerm]
+      cases hfunT : (CoreToFullSsa.operand afterEntry fun1).read t.frame.regs with
+      | none => trivial
+      | some fv =>
+        cases hreadT : (s1.val.map (CoreToFullSsa.operand afterEntry)).mapM (Operand.read t.frame.regs) with
+        | none => trivial
+        | some vals =>
+          have hfunS := hfunEq.trans hfunT
+          have hreadS : (args.val.map (CoreToFullSsa.operand beforeEntry)).mapM (Operand.read s.frame.regs) = some vals :=
+            hargsEq.trans hreadT
+          exact hcont.onCallFunKeep dst fv vals (by rw [hsrc]; simp only [execTerm, hfunS, hreadS])
+  | RedsCheck cost =>
+    simp only [opt.ir.instr_subst_uses] at hsubst
+    cases Result.ok_injective hsubst
+    simp only [CoreToFullSsa.instr, Option.some.injEq, Block.control.injEq] at hprojS hprojT
+    subst ctS; subst ctT
+    apply Site.retained
+    have hsrc : step runtime source s =
+        (let (trS, nextS) := s.charge runtime cost.val; .next trS nextS.advance) := by
+      change (match CoreToFullSsa.codeAt source s with | none => TracedStep.stuck | some x => exec runtime source s x) = _
+      rw [hsrcCode]; rfl
+    have htgt : step runtime target t =
+        (let (trT, nextT) := t.charge runtime cost.val; .next trT nextT.advance) := by
+      change (match CoreToFullSsa.codeAt target t with | none => TracedStep.stuck | some x => exec runtime target t x) = _
+      rw [htgtCode]; rfl
+    rw [htgt]
+    exact hcont.onRedsCheck cost.val hsrc
+  | ConstSmall _ _ | UnboxI64 _ _ _ | Add _ _ _ _ | Sub _ _ _ _ | Mul _ _ _ _ =>
+    simp only [CoreToFullSsa.instr] at hprojS
+    obtain ⟨_, _, hprojS⟩ := option_bind_some_of hprojS
+    cases hprojS
+  | ConstAtom _ _ | ConstNil _ | BoxI64 _ _ | MakeTuple _ _ _ | TupleGet _ _ _
+  | ConsHead _ _ | ConsTail _ _ | Send _ _ _ _ | RecvRemove | HeapCheck _ | Line _
+  | MakeCons _ _ _ | RecvPeek _ _ | RecvWait _ _ =>
+    simp only [CoreToFullSsa.instr] at hprojS
+    cases hprojS
+  | ConstLiteral _ _ =>
+    simp only [CoreToFullSsa.instr] at hprojS
+    obtain ⟨vt, _, hprojS⟩ := option_bind_some_of hprojS
+    cases vt <;> try cases hprojS
+    obtain ⟨_, _, hprojS⟩ := option_bind_some_of hprojS
+    cases hprojS
+  | ConstFloatBits _ _ =>
+    simp only [CoreToFullSsa.instr] at hprojS
+    split at hprojS <;> cases hprojS
+  | IntDiv dst lhs rhs fail =>
+    simp only [CoreToFullSsa.instr] at hprojS
+    have hdiv :
+        (do
+          let raw ← match before.val_types.val[dst.val]?, before.val_types.val[lhs.val]?, before.val_types.val[rhs.val]? with
+            | some .Term, some .Term, some .Term => some false
+            | some .I64, some .I64, some .I64 => some true
+            | _, _, _ => none
+          let exit ← (do
+            let b ← before.blocks.val[fail.val]?
+            if b.params.val.isEmpty then some (some (CoreToFullSsa.blockPc before baseBefore fail.val)) else none)
+          let prim := if false then Prim.intRem raw else Prim.intDiv raw
+          return Block.prim ⟨prim,
+            [CoreToFullSsa.operand beforeEntry lhs, CoreToFullSsa.operand beforeEntry rhs],
+            [CoreToFullSsa.slot beforeEntry dst], exit⟩) = some (.control ctS) := hprojS
+    simp only [Option.bind_eq_bind, pure] at hdiv
+    split at hdiv
+    · simp only [Option.bind_some] at hdiv
+      obtain ⟨_, _, hEq⟩ := option_bind_some_of hdiv; cases hEq
+    · simp only [Option.bind_some] at hdiv
+      obtain ⟨_, _, hEq⟩ := option_bind_some_of hdiv; cases hEq
+    · simp only [Option.bind_none] at hdiv; cases hdiv
+  | IntRem dst lhs rhs fail =>
+    simp only [CoreToFullSsa.instr] at hprojS
+    have hdiv :
+        (do
+          let raw ← match before.val_types.val[dst.val]?, before.val_types.val[lhs.val]?, before.val_types.val[rhs.val]? with
+            | some .Term, some .Term, some .Term => some false
+            | some .I64, some .I64, some .I64 => some true
+            | _, _, _ => none
+          let exit ← (do
+            let b ← before.blocks.val[fail.val]?
+            if b.params.val.isEmpty then some (some (CoreToFullSsa.blockPc before baseBefore fail.val)) else none)
+          let prim := if true then Prim.intRem raw else Prim.intDiv raw
+          return Block.prim ⟨prim,
+            [CoreToFullSsa.operand beforeEntry lhs, CoreToFullSsa.operand beforeEntry rhs],
+            [CoreToFullSsa.slot beforeEntry dst], exit⟩) = some (.control ctS) := hprojS
+    simp only [Option.bind_eq_bind, pure] at hdiv
+    split at hdiv
+    · simp only [Option.bind_some] at hdiv
+      obtain ⟨_, _, hEq⟩ := option_bind_some_of hdiv; cases hEq
+    · simp only [Option.bind_some] at hdiv
+      obtain ⟨_, _, hEq⟩ := option_bind_some_of hdiv; cases hEq
+    · simp only [Option.bind_none] at hdiv; cases hdiv
+  | CmpEq _ _ _ | CmpLt _ _ _ =>
+    simp only [CoreToFullSsa.instr] at hprojS
+    split at hprojS
+    · obtain ⟨_, _, hprojS⟩ := Option.map_eq_some_iff.mp hprojS
+      cases hprojS
+    · cases hprojS
+  | MakeFun _ _ _ =>
+    simp only [CoreToFullSsa.instr] at hprojS
+    obtain ⟨_, _, hprojS⟩ := option_bind_some_of hprojS
+    obtain ⟨_, _, hprojS⟩ := option_bind_some_of hprojS
+    split at hprojS <;> cases hprojS
+
 /-! ### Whole-Function Multi-Step Trace Refinement Composition -/
 
 /-- Structured whole-function site classification for a PR #410 `Hoist` edit with
 `SoleUseAtStart`: every reachable state pair `(s, t)` in the rewritten function `before → after`
-is discharged constructively by `Site.inserted` / `Site.failed` / `Site.removed` /
-`Site.retained_of_soleUse_prim` / `Site.retained_of_soleUse_term` (eliminating ad-hoc manual
-`MatchStep` proofs for all instructions and terminators of `before`). -/
+is discharged constructively — covering 100% of `before`'s instructions (`.prim` and non-tail
+`.control`) and terminators (both retained terminators and plain-predecessor rewritten `hoistedJump`
+edges) without falling back to `external` inside `before`! -/
 inductive WholeFunctionSite (runtime : Runtime World) (source target : Program)
     {before after : ssa.SsaFunction} {facts next : opt.facts.Facts} {fi h : Usize}
     (edit : Hoist before after facts next fi h)
@@ -1835,11 +2538,49 @@ inductive WholeFunctionSite (runtime : Runtime World) (source target : Program)
       Started s.process input address process →
       MatchStep (step runtime source) related (startState s row.dstSlot address process) (step runtime target t) →
       WholeFunctionSite runtime source target edit hsole related s t
+  | hoistedJump
+      {baseBefore baseAfter : Nat} {beforeEntry afterEntry : List ssa.ValId}
+      {localBefore localAfter : ssa.FuncId → Option Nat}
+      {linkBefore linkAfter : CoreToFullSsa.Link}
+      {pred : Nat} {blk : ssa.SsaBlock} {args argsRewritten : Specret.Values}
+      {origArg : ssa.ValId} {origVal : FullVal}
+      {tm' : ssa.SsaTerm} {us : Specret.Values} {ftS ftT : Term}
+      {hdrBlkS hdrBlkT : ssa.SsaBlock} {exempt : ssa.ValId → Prop} :
+      before.blocks.val[pred]? = some blk →
+      blk.term = .Jump (UScalar.cast .U32 h) args →
+      opt.ir.term_uses blk.term (alloc.vec.Vec.new ssa.ValId) = ok us →
+      argsRewritten.val.length = args.val.length →
+      (∀ j, j ≠ edit.position.val → argsRewritten.val[j]? = args.val[j]?) →
+      edit.position.val < args.val.length →
+      args.val[edit.position.val]? = some origArg →
+      (CoreToFullSsa.operand beforeEntry origArg).read s.frame.regs = some origVal →
+      opt.ir.term_subst_uses (.Jump (UScalar.cast .U32 h) argsRewritten) edit.rest = ok tm' →
+      CoreToFullSsa.term before baseBefore beforeEntry localBefore blk.term linkBefore = some ftS →
+      CoreToFullSsa.term after baseAfter afterEntry localAfter tm' linkAfter = some ftT →
+      CoreToFullSsa.codeAt source s = some (.control ftS) →
+      CoreToFullSsa.codeAt target t = some (.control ftT) →
+      before.blocks.val[(UScalar.cast .U32 h : ssa.BlockId).val]? = some hdrBlkS →
+      after.blocks.val[(UScalar.cast .U32 h : ssa.BlockId).val]? = some hdrBlkT →
+      hdrBlkT.params = hdrBlkS.params →
+      ValuesExcept edit.rest exempt beforeEntry afterEntry s.frame.regs t.frame.regs →
+      (∀ u ∈ us.val, u ≠ edit.parameter → ¬ exempt u) →
+      (∀ valsT : List FullVal, valsT.length = hdrBlkS.params.val.length →
+        related
+          (startFailureState runtime
+            (s.withRegs (((hdrBlkS.params.val.map (CoreToFullSsa.slot beforeEntry)).zip
+              (valsT.set edit.position.val origVal)).foldl
+              (fun regs (slot, v) => regs.write slot v) s.frame.regs))
+            (CoreToFullSsa.blockPc before baseBefore (UScalar.cast .U32 h : ssa.BlockId).val))
+          (startFailureState runtime
+            (t.withRegs (((hdrBlkS.params.val.map (CoreToFullSsa.slot afterEntry)).zip valsT).foldl
+              (fun regs (slot, v) => regs.write slot v) t.frame.regs))
+            (CoreToFullSsa.blockPc after baseAfter (UScalar.cast .U32 h : ssa.BlockId).val))) →
+      WholeFunctionSite runtime source target edit hsole related s t
   | retainedPrim
       {baseBefore baseAfter : Nat} {beforeEntry afterEntry : List ssa.ValId}
       {linkBefore linkAfter : CoreToFullSsa.Link}
       {b k : Nat} {blk : ssa.SsaBlock} {ins ins' : ssa.SsaInstr}
-      {us : Specret.Values} {pbS pbT : PrimBlock} :
+      {us : Specret.Values} {pbS pbT : PrimBlock} {exempt : ssa.ValId → Prop} :
       before.blocks.val[b]? = some blk →
       blk.instrs.val[k]? = some ins →
       ¬ (b = h.val ∧ k = edit.index.val) →
@@ -1854,13 +2595,14 @@ inductive WholeFunctionSite (runtime : Runtime World) (source target : Program)
       CoreToFullSsa.codeAt target t = some (.prim pbT) →
       s.currentModule = t.currentModule →
       s.process = t.process →
-      ValuesExceptParam edit.rest edit.parameter beforeEntry afterEntry s.frame.regs t.frame.regs →
+      ValuesExcept edit.rest exempt beforeEntry afterEntry s.frame.regs t.frame.regs →
+      (∀ u ∈ us.val, u ≠ edit.parameter → ¬ exempt u) →
       (∀ dsts : List ssa.ValId,
         pbS.replacements = dsts.map (CoreToFullSsa.slot beforeEntry) →
         pbT.replacements = dsts.map (CoreToFullSsa.slot afterEntry) →
-        ∀ d ∈ dsts, TablePreservesDst edit.rest edit.parameter d) →
+        ∀ d ∈ dsts, TablePreservesDstExcept edit.rest exempt d) →
       (∀ proc rS rT,
-        ValuesExceptParam edit.rest edit.parameter beforeEntry afterEntry rS rT →
+        ValuesExcept edit.rest exempt beforeEntry afterEntry rS rT →
         related ({ s with process := proc }.advance.withRegs rS)
           ({ t with process := proc }.advance.withRegs rT)) →
       (∀ exc proc tr,
@@ -1873,12 +2615,34 @@ inductive WholeFunctionSite (runtime : Runtime World) (source target : Program)
             ((({ t with process := proc } : State World).raise exc).prepend tr)
         | _, _ => False) →
       WholeFunctionSite runtime source target edit hsole related s t
+  | retainedControlInstr
+      {baseBefore baseAfter : Nat} {beforeEntry afterEntry : List ssa.ValId}
+      {linkBefore linkAfter : CoreToFullSsa.Link}
+      {b k : Nat} {blk : ssa.SsaBlock} {ins ins' : ssa.SsaInstr}
+      {us : Specret.Values} {ctS ctT : Term} {exempt : ssa.ValId → Prop} :
+      before.blocks.val[b]? = some blk →
+      blk.instrs.val[k]? = some ins →
+      ¬ (b = h.val ∧ k = edit.index.val) →
+      opt.ir.instr_uses ins (alloc.vec.Vec.new ssa.ValId) = ok us →
+      opt.ir.instr_subst_uses ins edit.rest = ok ins' →
+      CoreToFullSsa.instr before baseBefore beforeEntry ins linkBefore = some (.control ctS) →
+      CoreToFullSsa.instr after baseAfter afterEntry ins' linkAfter = some (.control ctT) →
+      CoreToFullSsa.codeAt source s = some (.control ctS) →
+      CoreToFullSsa.codeAt target t = some (.control ctT) →
+      ValuesExcept edit.rest exempt beforeEntry afterEntry s.frame.regs t.frame.regs →
+      (∀ u ∈ us.val, u ≠ edit.parameter → ¬ exempt u) →
+      (∀ dsts callee args s1,
+        ins = .CallDirect dsts callee args none →
+        ins' = .CallDirect dsts callee { slice := s1 } none →
+        DirectCallKeepManyCompat beforeEntry afterEntry dsts.val args.val s1.val ctS ctT) →
+      ControlInstrContinuations runtime source target beforeEntry afterEntry related s t →
+      WholeFunctionSite runtime source target edit hsole related s t
   | retainedTerm
       {baseBefore baseAfter : Nat} {beforeEntry afterEntry : List ssa.ValId}
       {localBefore localAfter : ssa.FuncId → Option Nat}
       {linkBefore linkAfter : CoreToFullSsa.Link}
       {b : Nat} {blk : ssa.SsaBlock}
-      {tm' : ssa.SsaTerm} {us : Specret.Values} {ftS ftT : Term} :
+      {tm' : ssa.SsaTerm} {us : Specret.Values} {ftS ftT : Term} {exempt : ssa.ValId → Prop} :
       before.blocks.val[b]? = some blk →
       opt.ir.term_uses blk.term (alloc.vec.Vec.new ssa.ValId) = ok us →
       opt.ir.term_subst_uses blk.term edit.rest = ok tm' →
@@ -1886,7 +2650,8 @@ inductive WholeFunctionSite (runtime : Runtime World) (source target : Program)
       CoreToFullSsa.term after baseAfter afterEntry localAfter tm' linkAfter = some ftT →
       CoreToFullSsa.codeAt source s = some (.control ftS) →
       CoreToFullSsa.codeAt target t = some (.control ftT) →
-      ValuesExceptParam edit.rest edit.parameter beforeEntry afterEntry s.frame.regs t.frame.regs →
+      ValuesExcept edit.rest exempt beforeEntry afterEntry s.frame.regs t.frame.regs →
+      (∀ u ∈ us.val, u ≠ edit.parameter → ¬ exempt u) →
       (Operand.param 0).read s.frame.regs = (Operand.param 0).read t.frame.regs →
       (∀ (dst : ssa.BlockId) (blkS : ssa.SsaBlock),
         before.blocks.val[dst.val]? = some blkS →
@@ -1903,7 +2668,8 @@ inductive WholeFunctionSite (runtime : Runtime World) (source target : Program)
       WholeFunctionSite runtime source target edit hsole related s t
 
 /-- Every classified `WholeFunctionSite` discharges `Site` constructively via
-`Site.inserted` / `Site.failed` / `Site.removed` / `Site.retained_of_soleUse_prim` /
+`Site.inserted` / `Site.failed` / `Site.removed` / `Site.hoistedJump_of_soleUse` /
+`Site.retained_of_soleUse_prim` / `Site.retained_of_soleUse_controlInstr` /
 `Site.retained_of_soleUse_term`. -/
 theorem WholeFunctionSite.toSite {runtime : Runtime World} {source target : Program}
     {before after : ssa.SsaFunction} {facts next : opt.facts.Facts} {fi h : Usize}
@@ -1917,14 +2683,22 @@ theorem WholeFunctionSite.toSite {runtime : Runtime World} {source target : Prog
   | failed old row hseg hreadS hreadT hrej hheap hrel =>
     exact Site.failed old row hseg hreadS hreadT hrej hheap hrel
   | removed row hread hst hmatch => exact Site.removed row hread hst hmatch
+  | hoistedJump hblk hterm huses hlenRew hotherRew hpidxLt horigAt horigRead hsubst hprojS hprojT
+      hsrcCode htgtCode hhdrS hhdrT hparamsEq hvals hexempt hjumpRel =>
+    exact Site.hoistedJump_of_soleUse hsole hblk hterm huses hlenRew hotherRew hpidxLt horigAt
+      horigRead hsubst hprojS hprojT hsrcCode htgtCode hhdrS hhdrT hparamsEq hvals hexempt hjumpRel
   | retainedPrim hblk hins hne huses hsubst hvt hlit hprojS hprojT hop hsrcCode htgtCode
-      hmod hproc hvals hdsts hnextRel hfailRel =>
+      hmod hproc hvals hexempt hdsts hnextRel hfailRel =>
     exact Site.retained_of_soleUse_prim hsole hblk hins hne huses hsubst hvt hlit hprojS hprojT
-      hsrcCode htgtCode hop hproc hmod hvals hdsts hnextRel hfailRel
-  | retainedTerm hblk huses hsubst hprojS hprojT hsrcCode htgtCode hvals hparam0 hblkParams
+      hsrcCode htgtCode hop hproc hmod hvals hexempt hdsts hnextRel hfailRel
+  | retainedControlInstr hblk hins hne huses hsubst hprojS hprojT hsrcCode htgtCode hvals hexempt
+      hdirect hcont =>
+    exact Site.retained_of_soleUse_controlInstr hsole hblk hins hne huses hsubst hprojS hprojT
+      hsrcCode htgtCode hvals hexempt hdirect hcont
+  | retainedTerm hblk huses hsubst hprojS hprojT hsrcCode htgtCode hvals hexempt hparam0 hblkParams
       hdirect hcont =>
     exact Site.retained_of_soleUse_term hsole hblk huses hsubst hprojS hprojT hsrcCode htgtCode
-      hvals hparam0 hblkParams hdirect hcont
+      hvals hexempt hparam0 hblkParams hdirect hcont
   | external hmatch => exact Site.retained hmatch
 
 /-- Whole-function multi-step trace refinement certificate for a single `Hoist` edit with
@@ -2021,9 +2795,11 @@ theorem semantic_refinement_ext (runtime : Runtime World) {before after : ssa.Ss
     · cases Result.ok_injective step
 
 /-- **End-to-End Whole-Function Multi-Step Trace Refinement for PR #410 `BsmExt.opt.bsm.hoist_starts`**:
-Composes `WholeFunctionLink` (which constructively discharges every retained primitive instruction
-and every retained terminator via `Site.retained_of_soleUse_prim` and `Site.retained_of_soleUse_term`)
-across all header rewrites performed by `BsmExt.opt.bsm.hoist_starts`. -/
+Composes `WholeFunctionLink` (which constructively discharges every plain-predecessor rewritten edge
+via `Site.hoistedJump_of_soleUse`, every retained primitive instruction via
+`Site.retained_of_soleUse_prim`, every retained non-tail `.control` instruction via
+`Site.retained_of_soleUse_controlInstr`, and every retained terminator via
+`Site.retained_of_soleUse_term`) across all header rewrites performed by `BsmExt.opt.bsm.hoist_starts`. -/
 theorem semantic_refinement_ext_wholeFunction (runtime : Runtime World) {before after : ssa.SsaFunction}
     {facts next : opt.facts.Facts} {fi : Usize} {n : U32}
     (run : BsmExt.opt.bsm.hoist_starts before facts fi = ok (n, after, next))
