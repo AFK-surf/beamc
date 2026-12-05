@@ -19,7 +19,7 @@
 use super::facts::Facts;
 use super::ir;
 use super::rewrite;
-use crate::ssa::{PrimOp, SsaFunction, SsaInstr, SsaTerm, ValId, ValType};
+use crate::ssa::{PrimOp, SsaBlock, SsaFunction, SsaInstr, SsaTerm, ValId, ValType};
 use crate::witness::ValFact;
 use alloc::vec::Vec;
 
@@ -246,6 +246,31 @@ fn contains_val(vals: &[ValId], target: ValId) -> bool {
     found
 }
 
+fn instr_uses_val(instr: &SsaInstr, target: ValId) -> bool {
+    let mut us: Vec<ValId> = Vec::new();
+    ir::instr_uses(instr, &mut us);
+    contains_val(&us, target)
+}
+
+fn term_uses_val(term: &SsaTerm, target: ValId) -> bool {
+    let mut us: Vec<ValId> = Vec::new();
+    ir::term_uses(term, &mut us);
+    contains_val(&us, target)
+}
+
+fn block_has_other_use(blk: &SsaBlock, is_header: bool, si: usize, c: ValId) -> bool {
+    let mut found = term_uses_val(&blk.term, c);
+    let mut k = 0;
+    while k < blk.instrs.len() {
+        let used = instr_uses_val(&blk.instrs[k], c);
+        if used && !(is_header && k == si) {
+            found = true;
+        }
+        k += 1;
+    }
+    found
+}
+
 /// Is `f.blocks[h].instrs[si]` the only use of `c` in the entire function?
 ///
 /// Hoisting `BsStartMatch(c)` onto incoming edges replaces `c`'s incoming value (the
@@ -254,27 +279,11 @@ fn contains_val(vals: &[ValId], target: ValId) -> bool {
 /// instead of the original binary.
 fn sole_use_at_start(f: &SsaFunction, h: usize, si: usize, c: ValId) -> bool {
     let mut ok = true;
-    let mut us: Vec<ValId> = Vec::new();
     let mut b = 0;
-    while b < f.blocks.len() && ok {
-        let blk = &f.blocks[b];
-        let mut k = 0;
-        while k < blk.instrs.len() && ok {
-            if !(b == h && k == si) {
-                us.resize(0, ValId(0));
-                ir::instr_uses(&blk.instrs[k], &mut us);
-                if contains_val(&us, c) {
-                    ok = false;
-                }
-            }
-            k += 1;
-        }
-        if ok {
-            us.resize(0, ValId(0));
-            ir::term_uses(&blk.term, &mut us);
-            if contains_val(&us, c) {
-                ok = false;
-            }
+    while b < f.blocks.len() {
+        let other = block_has_other_use(&f.blocks[b], b == h, si, c);
+        if other {
+            ok = false;
         }
         b += 1;
     }

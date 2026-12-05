@@ -441,10 +441,10 @@ GPRs and FPRs:
   new value (with pairwise distinct `PhysLoc`s so multi-result writes never collide);
 - therefore `EnvAgreement` is preserved from `stepSet nv live_in ins A` to `A`. -/
 theorem stepInstr_preserves_agreement_normal {Val : Type}
-    {vt : List ssa.ValType} {w : witness.FuncRegAllocWitness} {t : Target}
+    {vt : List ssa.ValType} {w : witness.FuncRegAllocWitness}
     {loc : List U32} {is_spill : List Bool} {live_in : List opt.util.BitSet}
     {ins : ssa.SsaInstr} {call : Bool} {A : Nat → Bool}
-    (hall : ∀ k < w.assignments.val.length, AssignOK vt w t k)
+    (hdom : ∀ v l, witnessLoc w v = some l → v < vt.length)
     (htab : LocTableAgrees w loc is_spill)
     (hsafe : InstrSafe vt.length loc is_spill live_in ins call A)
     {ssaEnv : SsaEnv Val} {machEnv : MachEnv Val}
@@ -509,7 +509,7 @@ theorem stepInstr_preserves_agreement_normal {Val : Type}
     have hPre : stepSet vt.length live_in ins A v = true := by
       unfold stepSet; simp [hvA, hvDef]
     obtain ⟨lv, hlv, hread⟩ := hag v hPre
-    obtain ⟨hvLt, _⟩ := witnessLoc_locOK hall hlv
+    have hvLt : v < vt.length := hdom v lv hlv
     have hnotWriteSsa : ∀ p ∈ defWrites.map (fun p => (p.1, p.2.2)), p.1 ≠ v := by
       intro p hp heq
       obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hp
@@ -1000,11 +1000,11 @@ every prefix `k ≤ blk.instrs.val.length`:
    reads the exact same value from `m_end` as from `s_end`, AND for every successor
    `s ∈ succ`, `EnvAgreement w (bmem live_in[s])` holds! -/
 theorem execBlock_preserves_agreement {Val : Type}
-    {f : ssa.SsaFunction} {w : witness.FuncRegAllocWitness} {t : Target}
+    {f : ssa.SsaFunction} {w : witness.FuncRegAllocWitness}
     {nlocs : Usize} {loc : Slice U32} {is_spill : Slice Bool}
     {live_in : Slice opt.util.BitSet} {rpo : Slice U32}
     {calls : Slice (alloc.vec.Vec Bool)}
-    (hall : ∀ k < w.assignments.val.length, AssignOK f.val_types.val w t k)
+    (hdom : ∀ v l, witnessLoc w v = some l → v < f.val_types.val.length)
     (htab : LocTableAgrees w loc.val is_spill.val)
     (hll : loc.val.length ≤ U32.max)
     (hnv : f.val_types.val.length ≤ U32.max + 1)
@@ -1059,7 +1059,7 @@ theorem execBlock_preserves_agreement {Val : Type}
       have hgetD : (calls.val[rpo.val[r].val]).val.getD k false = (calls.val[rpo.val[r].val]).val[k] := by
         simp [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hc']
       let d := stepData k hkLt
-      have hnext := stepInstr_preserves_agreement_normal hall htab hsafeK hagK
+      have hnext := stepInstr_preserves_agreement_normal hdom htab hsafeK hagK
         d.callClobberGpr d.callClobberFpr d.defWrites d.lenEq d.idEq d.locEq
       simpa only [execPrefix, hgetD] using hnext
   refine ⟨hprefix, ?_, ?_, ?_⟩
@@ -1102,6 +1102,77 @@ writing block parameters `blk.params` in parallel and executing every instructio
 `0..blk.instrs.length` (with arbitrary full GPR/FPR clobbers on call-like instructions)
 preserves `EnvAgreement` at every instruction operand read, every terminator operand
 read, and into `live_in[s]` for EVERY successor `s` of `b`! -/
+theorem regcheck_cfg_sound_of_tab {Val : Type}
+    {f : ssa.SsaFunction} {w : witness.FuncRegAllocWitness}
+    {nlocs : Usize} {loc : Slice U32} {is_spill : Slice Bool}
+    {live_in : Slice opt.util.BitSet} {rpo : Slice U32}
+    {calls : Slice (alloc.vec.Vec Bool)}
+    (hdom : ∀ v l, witnessLoc w v = some l → v < f.val_types.val.length)
+    (htab : LocTableAgrees w loc.val is_spill.val)
+    (hpost : opt.regcheck.liveness_is_postfix f live_in rpo = ok true)
+    (hll : loc.val.length ≤ U32.max)
+    (hnv : f.val_types.val.length ≤ U32.max + 1)
+    (hinterf : opt.regcheck.check_interference f nlocs loc is_spill live_in rpo calls = ok 0#u8)
+    {r : Nat} (hr : r < rpo.val.length) :
+    ∃ (hb : rpo.val[r].val < f.blocks.val.length)
+      (hc : rpo.val[r].val < calls.val.length)
+      (hbIn : rpo.val[r].val < live_in.val.length)
+      (succ : alloc.vec.Vec ssa.BlockId) (tu : alloc.vec.Vec ssa.ValId),
+      opt.ir.term_succs (f.blocks.val[rpo.val[r].val]).term (alloc.vec.Vec.new ssa.BlockId) = ok succ ∧
+      opt.ir.term_uses (f.blocks.val[rpo.val[r].val]).term (alloc.vec.Vec.new ssa.ValId) = ok tu ∧
+      let blk := f.blocks.val[rpo.val[r].val]
+      ∀ (paramWrites : List (Nat × witness.PhysLoc × Val))
+        (hPLen : paramWrites.length = blk.params.val.length),
+        (∀ k (hk : k < paramWrites.length),
+          paramWrites[k].1 = (blk.params.val[k]'(hPLen ▸ hk)).val) →
+        (∀ k (hk : k < paramWrites.length),
+          witnessLoc w paramWrites[k].1 = some paramWrites[k].2.1) →
+        ∀ (stepData : ∀ k (hk : k < blk.instrs.val.length), InstrExecData Val w blk.instrs.val[k])
+        (ssaEnv : SsaEnv Val) (machEnv : MachEnv Val),
+        EnvAgreement w (bmem live_in.val[rpo.val[r].val]) ssaEnv machEnv →
+        let ssa0 := ssaWriteMany ssaEnv (paramWrites.map (fun p => (p.1, p.2.2)))
+        let mach0 := machEnv.writeMany (paramWrites.map (fun p => (p.2.1, p.2.2)))
+        let stEnd := execPrefix blk (calls.val[rpo.val[r].val]).val stepData ssa0 mach0
+            blk.instrs.val.length le_rfl
+        (∀ k (hk : k < blk.instrs.val.length),
+          let st := execPrefix blk (calls.val[rpo.val[r].val]).val stepData ssa0 mach0 k (Nat.le_of_lt hk)
+          (∀ u ∈ usesOf blk.instrs.val[k],
+            ∃ l, witnessLoc w u = some l ∧ st.2.read l = st.1 u) ∧
+          (∀ tgt, sideOf blk.instrs.val[k] = some tgt → ∀ (htgtLt : tgt.val < live_in.val.length),
+            let stNext := execPrefix blk (calls.val[rpo.val[r].val]).val stepData ssa0 mach0 (k + 1) hk
+            ∀ x, x < f.val_types.val.length → bmem live_in.val[tgt.val] x = true →
+              x ∉ defsOf blk.instrs.val[k] →
+              ∃ l, witnessLoc w x = some l ∧ stNext.2.read l = st.1 x)) ∧
+        (∀ u ∈ dsN tu, ∃ l, witnessLoc w u = some l ∧ stEnd.2.read l = stEnd.1 u) ∧
+        (∀ s ∈ succ.val, ∀ hs : s.val < live_in.val.length,
+          EnvAgreement w (bmem live_in.val[s.val]) stEnd.1 stEnd.2) := by
+  have hpf := liveness_is_postfix_sound f live_in rpo hpost r hr
+  obtain ⟨li, hli, hbInCast, hsub⟩ := hpf
+  have hbIn : rpo.val[r].val < live_in.val.length := by simpa [cast_usize] using hbInCast
+  obtain ⟨hb, hc, succ, tu, hsucc, htu, _, _, _, hparams⟩ :=
+    check_interference_sound f nlocs loc is_spill live_in rpo calls hll hnv hinterf r hr
+  obtain ⟨hb', hc', succ', tu', hsucc', htu', hblock⟩ :=
+    execBlock_preserves_agreement (Val := Val) hdom htab hll hnv hinterf hr
+  have hsuccEq : succ' = succ := ok_injective (hsucc'.symm.trans hsucc)
+  have htuEq : tu' = tu := ok_injective (htu'.symm.trans htu)
+  subst succ' tu'
+  refine ⟨hb, hc, hbIn, succ, tu, hsucc, htu, ?_⟩
+  intro blk paramWrites hPLen hPId hPLoc stepData ssaEnv machEnv hagIn
+  have hagEntry : EnvAgreement w
+      (fun j => walk f.val_types.val.length live_in.val (f.blocks.val[rpo.val[r].val]).instrs.val
+        (fun x => unionAt live_in.val succ.val x || decide (x ∈ dsN tu)) 0 j &&
+        decide (j ∉ (f.blocks.val[rpo.val[r].val]).params.val.map (·.val)))
+      ssaEnv machEnv := by
+    have hcov := block_live_in_covers_walk (b := UScalar.cast .Usize rpo.val[r]) hli
+      (hb := by simpa [cast_usize] using hb)
+      (by simpa [cast_usize] using hsucc)
+      (by simpa [cast_usize] using htu)
+    refine hagIn.mono (fun j hj => ?_)
+    have h1 := hsub j (by simpa [cast_usize] using hcov j (by simpa [cast_usize] using hj))
+    simpa [cast_usize] using h1
+  have hag0 := enterBlock_preserves_agreement htab hparams hagEntry paramWrites hPLen hPId hPLoc
+  exact (hblock stepData _ _ hag0).2
+
 theorem regcheck_cfg_sound {Val : Type}
     {f : ssa.SsaFunction} {w : witness.FuncRegAllocWitness} {t : Target}
     {nlocs : Usize} {loc : Slice U32} {is_spill : Slice Bool}
@@ -1151,31 +1222,7 @@ theorem regcheck_cfg_sound {Val : Type}
     have hspec := check_assignments_spec (alloc.vec.Vec.deref f.val_types) w t
     rw [hassign] at hspec
     simpa only [deref_val] using (Aeneas.Std.WP.spec_ok _).mp hspec rfl
-  have hpf := liveness_is_postfix_sound f live_in rpo hpost r hr
-  obtain ⟨li, hli, hbInCast, hsub⟩ := hpf
-  have hbIn : rpo.val[r].val < live_in.val.length := by simpa [cast_usize] using hbInCast
-  obtain ⟨hb, hc, succ, tu, hsucc, htu, _, _, _, hparams⟩ :=
-    check_interference_sound f nlocs loc is_spill live_in rpo calls hll hnv hinterf r hr
-  obtain ⟨hb', hc', succ', tu', hsucc', htu', hblock⟩ :=
-    execBlock_preserves_agreement (Val := Val) hall htab hll hnv hinterf hr
-  have hsuccEq : succ' = succ := ok_injective (hsucc'.symm.trans hsucc)
-  have htuEq : tu' = tu := ok_injective (htu'.symm.trans htu)
-  subst succ' tu'
-  refine ⟨hb, hc, hbIn, succ, tu, hsucc, htu, ?_⟩
-  intro blk paramWrites hPLen hPId hPLoc stepData ssaEnv machEnv hagIn
-  have hagEntry : EnvAgreement w
-      (fun j => walk f.val_types.val.length live_in.val (f.blocks.val[rpo.val[r].val]).instrs.val
-        (fun x => unionAt live_in.val succ.val x || decide (x ∈ dsN tu)) 0 j &&
-        decide (j ∉ (f.blocks.val[rpo.val[r].val]).params.val.map (·.val)))
-      ssaEnv machEnv := by
-    have hcov := block_live_in_covers_walk (b := UScalar.cast .Usize rpo.val[r]) hli
-      (hb := by simpa [cast_usize] using hb)
-      (by simpa [cast_usize] using hsucc)
-      (by simpa [cast_usize] using htu)
-    refine hagIn.mono (fun j hj => ?_)
-    have h1 := hsub j (by simpa [cast_usize] using hcov j (by simpa [cast_usize] using hj))
-    simpa [cast_usize] using h1
-  have hag0 := enterBlock_preserves_agreement htab hparams hagEntry paramWrites hPLen hPId hPLoc
-  exact (hblock stepData _ _ hag0).2
+  exact regcheck_cfg_sound_of_tab (fun _ _ hl => (witnessLoc_locOK hall hl).1)
+    htab hpost hll hnv hinterf hr
 
 end BeamcProofs.Sim.SsaToMach.RegAllocSound

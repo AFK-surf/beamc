@@ -86,7 +86,7 @@ structure opt.facts.CheckRun where
   dirty : opt.util.BitSet
 
 /-- [beamc_core::opt::wf::DominanceIssue]
-    Source: 'crates/beamc-core/src/opt/wf.rs', lines 544:0-548:1 -/
+    Source: 'crates/beamc-core/src/opt/wf.rs', lines 714:0-718:1 -/
 @[discriminant isize]
 inductive opt.wf.DominanceIssue where
 | None : opt.wf.DominanceIssue

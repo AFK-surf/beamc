@@ -18,6 +18,11 @@ def alloc.string.String.Insts.CoreConvertFromShared0Str.from (text : Str) : Resu
 def alloc.string.String.Insts.CoreCloneClone.clone (text : String) : Result String :=
   _root_.alloc.string.String.Insts.CoreCloneClone.clone text
 
+def alloc.string.String.Insts.CoreCmpPartialEqShared0Str.eq (text : String) (other : Str) :
+    Result Bool := do
+  let otherStr ← _root_.alloc.string.String.Insts.CoreConvertFromShared0Str.from other
+  Result.ok (text == otherStr)
+
 /-- The extracted vector model stores its elements without allocator capacity. -/
 def alloc.vec.Vec.clear {T : Type _} (_allocator : Type _) (_values : alloc.vec.Vec T) :
     Result (alloc.vec.Vec T) :=

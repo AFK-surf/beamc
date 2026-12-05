@@ -1,6 +1,8 @@
 import BeamcProofs.Opt.Extracted.BsmProduction
 import BeamcProofs.Opt.Extracted.BsmFailureUses
 import BeamcProofs.Opt.Extracted.BsmSimulation
+import BeamcProofs.Opt.Extracted.BsmSoleUse
+import BeamcProofs.Opt.Extracted.FactOperands
 
 namespace BeamcProofs.Opt.Extracted.Bsm
 
@@ -187,6 +189,885 @@ theorem semantic_refinement (runtime : Runtime World) {before after : ssa.SsaFun
       rcases hoist_one edit with ⟨_, rfl, _⟩ | ⟨_, ⟨out⟩⟩
       · exact prior
       · obtain ⟨linked⟩ := link out
+        exact prior.trans linked.refines
+    · cases Result.ok_injective step
+
+/-- **PR #410 `Site.retained` Non-Interference Discharge (Blocks `bs_repro5` Miscompilation):**
+For any rewrite accepted by the real extracted PR #410 `BsmExt.opt.bsm.hoist_one`,
+`sole_use_at_start` guarantees that NO retained instruction `(b, k) ≠ (h, idx)` and
+NO terminator in `before` reads the hoisted header parameter `c`. -/
+theorem retained_sites_never_read_hoisted_param {before after : ssa.SsaFunction}
+    {facts next : opt.facts.Facts} {fi h : Usize}
+    (hrun : BsmExt.opt.bsm.hoist_one before facts fi h = ok (true, after, next)) :
+    ∃ (blk : ssa.SsaBlock) (idx : Usize) (dsts args : Specret.Values) (m c : ssa.ValId)
+      (fail : ssa.BlockId),
+      before.blocks.val[h.val]? = some blk ∧
+      blk.instrs.val[idx.val]? = some (.Prim dsts .BsStartMatch args (some fail)) ∧
+      dsts.val[0]? = some m ∧
+      args.val[0]? = some c ∧
+      SoleUseAtStart before h idx c := by
+  obtain ⟨blk, idx, dsts, args, m, c, fail, _, _, _, hblk, hins, hm, hc, hsole, _, _⟩ :=
+    hoist_one_ext_sole_use hrun
+  exact ⟨blk, idx, dsts, args, m, c, fail, hblk, hins, hm, hc, hsole⟩
+
+
+/-! ### Constructive, Substitution- and PC-Relocation-Aware `Site.retained` Discharge -/
+
+/-- Substitution-aware register agreement exempting ONLY the hoisted header parameter `forb`
+(`edit.parameter`), which carries a `.bitstring` in `before` and a `.matchCtx` in `after`.
+For every `id ≠ forb` — in particular `id = edit.result` mapped by `edit.rest` to `edit.parameter`,
+as well as every untouched SSA value `id ∉ {edit.result, edit.parameter}` — source and target
+register reads agree. -/
+def ValuesExceptParam (table : Slice ssa.ValId) (forb : ssa.ValId)
+    (beforeEntry afterEntry : List ssa.ValId) (before after : RegFile) : Prop :=
+  ∀ id, id ≠ forb →
+    (CoreToFullSsa.operand beforeEntry id).read before =
+    (CoreToFullSsa.operand afterEntry (table.val[id.val]?.getD id)).read after
+
+/-- A destination value `dst` is preserved by `table` (and cannot alias any other `id ≠ forb`
+through `table`), as holds for every SSA destination `dst ∉ {edit.result, edit.parameter}`
+under `Hoist`'s `m ↦ c` substitution table. -/
+def TablePreservesDst (table : Slice ssa.ValId) (forb dst : ssa.ValId) : Prop :=
+  table.val[dst.val]?.getD dst = dst ∧
+  ∀ id, id ≠ forb → id ≠ dst → table.val[id.val]?.getD id ≠ dst
+
+/-- Under a single-alias substitution `m ↦ c` (leaving all `id ≠ m` unchanged), every
+destination `dst ∉ {m, c}` satisfies `TablePreservesDst`. -/
+theorem tablePreservesDst_of_alias {table : Slice ssa.ValId} {m c dst : ssa.ValId}
+    (hm : table.val[m.val]?.getD m = c)
+    (hother : ∀ id, id ≠ m → table.val[id.val]?.getD id = id)
+    (hdm : dst ≠ m) (hdc : dst ≠ c) :
+    TablePreservesDst table c dst := by
+  refine ⟨hother dst hdm, fun id _ hid => ?_⟩
+  by_cases him : id = m
+  · subst him; rw [hm]; exact Ne.symm hdc
+  · rw [hother id him]; exact hid
+
+theorem ValuesExceptParam.read_replacement {table : Slice ssa.ValId} {forb : ssa.ValId}
+    {beforeEntry afterEntry : List ssa.ValId} {before after : RegFile}
+    (hvals : ValuesExceptParam table forb beforeEntry afterEntry before after)
+    {id rep : ssa.ValId} (hne : id ≠ forb) (hrun : opt.ir.r id table = ok rep) :
+    (CoreToFullSsa.operand beforeEntry id).read before =
+    (CoreToFullSsa.operand afterEntry rep).read after := by
+  rw [RewriteSubst.lookup] at hrun
+  cases Result.ok_injective hrun
+  exact hvals id hne
+
+theorem ValuesExceptParam.read_operands {table : Slice ssa.ValId} {forb : ssa.ValId}
+    {beforeIds afterIds : Slice ssa.ValId} {beforeEntry afterEntry : List ssa.ValId}
+    {before after : RegFile}
+    (hvals : ValuesExceptParam table forb beforeEntry afterEntry before after)
+    (hnot : forb ∉ beforeIds.val)
+    (hrun : opt.ir.r_all beforeIds table = ok afterIds) :
+    (beforeIds.val.map (CoreToFullSsa.operand beforeEntry)).mapM (Operand.read before) =
+    (afterIds.val.map (CoreToFullSsa.operand afterEntry)).mapM (Operand.read after) := by
+  rw [RewriteSubst.operand_rows hrun]
+  have aux (ids : List ssa.ValId) (hn : forb ∉ ids) :
+      (ids.map (CoreToFullSsa.operand beforeEntry)).mapM (Operand.read before) =
+      ((ids.map fun id => table.val[id.val]?.getD id).map (CoreToFullSsa.operand afterEntry)).mapM
+        (Operand.read after) := by
+    induction ids with
+    | nil => rfl
+    | cons id rest ih =>
+      have hne : id ≠ forb := fun heq => hn (heq ▸ List.mem_cons_self ..)
+      have hrest : forb ∉ rest := fun hmem => hn (List.mem_cons_of_mem _ hmem)
+      simp only [List.map_cons, List.mapM_cons, hvals id hne, ih hrest]
+  exact aux beforeIds.val hnot
+
+theorem ValuesExceptParam.write {table : Slice ssa.ValId} {forb dst : ssa.ValId}
+    {beforeEntry afterEntry : List ssa.ValId} {before after : RegFile}
+    (hvals : ValuesExceptParam table forb beforeEntry afterEntry before after)
+    (hpres : TablePreservesDst table forb dst) (val : FullVal) :
+    ValuesExceptParam table forb beforeEntry afterEntry
+      (before.write (CoreToFullSsa.slot beforeEntry dst) val)
+      (after.write (CoreToFullSsa.slot afterEntry dst) val) := by
+  intro id hne
+  by_cases hsame : id = dst
+  · subst hsame
+    simp only [hpres.1, CoreToFullSsa.operand, Operand.read, RegFile.write, ↓reduceIte]
+  · have hslotB : CoreToFullSsa.slot beforeEntry id ≠ CoreToFullSsa.slot beforeEntry dst :=
+      fun heq => hsame (CoreToFullSsa.slot_injective beforeEntry heq)
+    have hslotA : CoreToFullSsa.slot afterEntry (table.val[id.val]?.getD id) ≠
+        CoreToFullSsa.slot afterEntry dst :=
+      fun heq => hpres.2 id hne hsame (CoreToFullSsa.slot_injective afterEntry heq)
+    simpa only [CoreToFullSsa.operand, Operand.read, RegFile.write, hslotB, hslotA,
+      hslotB.symm, hslotA.symm, ↓reduceIte] using hvals id hne
+
+theorem ValuesExceptParam.foldl_write {table : Slice ssa.ValId} {forb : ssa.ValId}
+    {beforeEntry afterEntry : List ssa.ValId} {before after : RegFile}
+    (hvals : ValuesExceptParam table forb beforeEntry afterEntry before after)
+    (dsts : List ssa.ValId) (vals : List FullVal)
+    (hpres : ∀ d ∈ dsts, TablePreservesDst table forb d) :
+    ValuesExceptParam table forb beforeEntry afterEntry
+      (((dsts.map (CoreToFullSsa.slot beforeEntry)).zip vals).foldl
+        (fun regs (slot, v) => regs.write slot v) before)
+      (((dsts.map (CoreToFullSsa.slot afterEntry)).zip vals).foldl
+        (fun regs (slot, v) => regs.write slot v) after) := by
+  induction dsts generalizing vals before after with
+  | nil => exact hvals
+  | cons d ds ih =>
+    cases vals with
+    | nil => exact hvals
+    | cons v vs =>
+      simp only [List.map_cons, List.zip_cons_cons, List.foldl_cons]
+      exact ih (hvals.write (hpres d (List.mem_cons_self ..)) v) vs
+        (fun x hx => hpres x (List.mem_cons_of_mem _ hx))
+
+private theorem vec_new_val_nil : (alloc.vec.Vec.new ssa.ValId).val = [] := rfl
+
+private theorem option_bind_some_of {α β : Type} {x : Option α} {f : α → Option β} {y : β}
+    (h : x.bind f = some y) : ∃ a, x = some a ∧ f a = some y := by
+  cases x with
+  | none => cases h
+  | some a => exact ⟨a, rfl, h⟩
+
+private theorem option_map_some_of {α β : Type} {x : Option α} {f : α → β} {y : β}
+    (h : x.map f = some y) : ∃ a, x = some a ∧ f a = y := by
+  cases x with
+  | none => cases h
+  | some a => exact ⟨a, rfl, Option.some.inj h⟩
+
+private theorem jump_step_eq (runtime : Runtime World) (s : State World) (tgt : Nat) :
+    ∃ tr, jump runtime s tgt = .next tr (startFailureState runtime s tgt) ∧
+      eraseRuntimeEvents tr = [] := by
+  unfold jump startFailureState
+  by_cases hback : tgt ≤ s.frame.point.pc
+  · simp only [hback, ↓reduceIte]
+    refine ⟨(s.charge runtime 1).1, rfl, ?_⟩
+    simp only [State.charge, Spec.charge]
+    split <;> rfl
+  · simp only [hback, ↓reduceIte]
+    exact ⟨[], rfl, rfl⟩
+
+/-- For any retained `SsaInstr` `ins` whose `opt.ir.instr_uses` omits `forb` and whose
+substituted image `ins'` (`opt.ir.instr_subst_uses ins table = ok ins'`) both project to
+`FullSsa.PrimBlock`s (`pbS` in `before`, `pbT` in `after`), `ValuesExceptParam` guarantees:
+1. `pbS.args.mapM (Operand.read rS) = pbT.args.mapM (Operand.read rT)` (handling both `m ↦ c`
+   substituted operands and untouched operands);
+2. `pbS.replacements` and `pbT.replacements` write the exact same SSA destination list `dsts`
+   under `beforeEntry` and `afterEntry`. -/
+theorem prim_subst_operands_and_dsts {before after : ssa.SsaFunction}
+    {baseBefore baseAfter : Nat} {beforeEntry afterEntry : List ssa.ValId}
+    {linkBefore linkAfter : CoreToFullSsa.Link}
+    {table : Slice ssa.ValId} {forb : ssa.ValId}
+    {ins ins' : ssa.SsaInstr} {us : Specret.Values} {pbS pbT : PrimBlock}
+    {rS rT : RegFile}
+    (huses : opt.ir.instr_uses ins (alloc.vec.Vec.new ssa.ValId) = ok us)
+    (hnot : forb ∉ us.val)
+    (hsubst : opt.ir.instr_subst_uses ins table = ok ins')
+    (hvt : ∀ (v : ssa.ValId) ty, before.val_types.val[v.val]? = some ty → after.val_types.val[v.val]? = some ty)
+    (hlit : ∀ id, linkAfter.literal id = linkBefore.literal id)
+    (hprojS : CoreToFullSsa.instr before baseBefore beforeEntry ins linkBefore = some (.prim pbS))
+    (hprojT : CoreToFullSsa.instr after baseAfter afterEntry ins' linkAfter = some (.prim pbT))
+    (hvals : ValuesExceptParam table forb beforeEntry afterEntry rS rT) :
+    pbS.args.mapM (Operand.read rS) = pbT.args.mapM (Operand.read rT) ∧
+    ∃ dsts : List ssa.ValId,
+      pbS.replacements = dsts.map (CoreToFullSsa.slot beforeEntry) ∧
+      pbT.replacements = dsts.map (CoreToFullSsa.slot afterEntry) := by
+  have push1 : ∀ {x : ssa.ValId} {v : Specret.Values},
+      alloc.vec.Vec.push (alloc.vec.Vec.new ssa.ValId) x = ok v → forb ∉ v.val → x ≠ forb := by
+    intro x v hp hnc heq
+    subst heq
+    have hv := BeamcProofs.Ssa.push_ok _ _ _ hp
+    exact hnc (by rw [hv]; simp)
+  have push2 : ∀ {x y : ssa.ValId} {v1 v2 : Specret.Values},
+      alloc.vec.Vec.push (alloc.vec.Vec.new ssa.ValId) x = ok v1 →
+      alloc.vec.Vec.push v1 y = ok v2 → forb ∉ v2.val → x ≠ forb ∧ y ≠ forb := by
+    intro x y v1 v2 hp1 hp2 hnc
+    have hv1 := BeamcProofs.Ssa.push_ok _ _ _ hp1
+    have hv2 := BeamcProofs.Ssa.push_ok _ _ _ hp2
+    rw [hv2, hv1] at hnc
+    exact ⟨fun heq => hnc (by subst heq; simp), fun heq => hnc (by subst heq; simp)⟩
+  cases ins with
+  | ConstSmall dst n =>
+    cases Result.ok_injective hsubst
+    simp only [CoreToFullSsa.instr] at hprojS hprojT
+    obtain ⟨vS, hvS, hprojS⟩ := option_bind_some_of hprojS
+    obtain ⟨vT, hvT, hprojT⟩ := option_bind_some_of hprojT
+    have hvS' :
+        (match before.val_types.val[dst.val]? with
+          | some .Term => some (FullVal.int n.val)
+          | some .I64 => some (FullVal.i64 (Int64.ofInt n.val))
+          | some .Bool => if n.val = 0 then some (FullVal.bool false) else if n.val = 1 then some (FullVal.bool true) else none
+          | _ => none) = some vS := hvS
+    have hvT' :
+        (match after.val_types.val[dst.val]? with
+          | some .Term => some (FullVal.int n.val)
+          | some .I64 => some (FullVal.i64 (Int64.ofInt n.val))
+          | some .Bool => if n.val = 0 then some (FullVal.bool false) else if n.val = 1 then some (FullVal.bool true) else none
+          | _ => none) = some vT := hvT
+    cases hty : before.val_types.val[dst.val]? with
+    | none => simp [hty] at hvS'
+    | some ty =>
+      have htyA := hvt dst ty hty
+      rw [hty] at hvS'; rw [htyA] at hvT'
+      have hveq : vS = vT := Option.some.inj (hvS'.symm.trans hvT')
+      subst hveq
+      cases Block.prim.inj (Option.some.inj hprojS)
+      cases Block.prim.inj (Option.some.inj hprojT)
+      exact ⟨rfl, [dst], rfl, rfl⟩
+  | ConstAtom dst atom =>
+    cases Result.ok_injective hsubst
+    simp only [CoreToFullSsa.instr] at hprojS hprojT
+    cases Block.prim.inj (Option.some.inj hprojS)
+    cases Block.prim.inj (Option.some.inj hprojT)
+    exact ⟨rfl, [dst], rfl, rfl⟩
+  | ConstNil dst =>
+    cases Result.ok_injective hsubst
+    simp only [CoreToFullSsa.instr] at hprojS hprojT
+    cases Block.prim.inj (Option.some.inj hprojS)
+    cases Block.prim.inj (Option.some.inj hprojT)
+    exact ⟨rfl, [dst], rfl, rfl⟩
+  | ConstLiteral dst id =>
+    cases Result.ok_injective hsubst
+    simp only [CoreToFullSsa.instr] at hprojS hprojT
+    obtain ⟨vtS, hvtS, hprojS⟩ := option_bind_some_of hprojS
+    cases vtS <;> try cases hprojS
+    obtain ⟨vS, hvS, hprojS⟩ := option_bind_some_of hprojS
+    obtain ⟨vtT, _, hprojT⟩ := option_bind_some_of hprojT
+    cases vtT <;> try cases hprojT
+    obtain ⟨vT, hvT, hprojT⟩ := option_bind_some_of hprojT
+    have hveq : vS = vT := Option.some.inj (hvS.symm.trans ((hlit id.val).symm.trans hvT))
+    subst hveq
+    cases Block.prim.inj (Option.some.inj hprojS)
+    cases Block.prim.inj (Option.some.inj hprojT)
+    exact ⟨rfl, [dst], rfl, rfl⟩
+  | ConstFloatBits dst bits =>
+    cases Result.ok_injective hsubst
+    simp only [CoreToFullSsa.instr] at hprojS hprojT
+    have hS :
+        (match before.val_types.val[dst.val]? with
+          | some .Term => some (Block.prim ⟨.move, [.constant (.floatBits (UInt64.ofNat bits.val))], [CoreToFullSsa.slot beforeEntry dst], none⟩)
+          | some .F64 => some (Block.prim ⟨.move, [.constant (.f64 (UInt64.ofNat bits.val))], [CoreToFullSsa.slot beforeEntry dst], none⟩)
+          | _ => none) = some (.prim pbS) := hprojS
+    have hT :
+        (match after.val_types.val[dst.val]? with
+          | some .Term => some (Block.prim ⟨.move, [.constant (.floatBits (UInt64.ofNat bits.val))], [CoreToFullSsa.slot afterEntry dst], none⟩)
+          | some .F64 => some (Block.prim ⟨.move, [.constant (.f64 (UInt64.ofNat bits.val))], [CoreToFullSsa.slot afterEntry dst], none⟩)
+          | _ => none) = some (.prim pbT) := hprojT
+    cases hty : before.val_types.val[dst.val]? with
+    | none => simp [hty] at hS
+    | some ty =>
+      have htyA := hvt dst ty hty
+      cases ty <;> simp [hty, htyA] at hS hT
+      · cases hS; cases hT; exact ⟨rfl, [dst], rfl, rfl⟩
+      · cases hS; cases hT; exact ⟨rfl, [dst], rfl, rfl⟩
+  | BoxI64 dst src =>
+    have hne := push1 huses hnot
+    obtain ⟨src1, hsrc1, hsubst⟩ := (bind_eq_ok _ _ _).mp hsubst
+    cases Result.ok_injective hsubst
+    simp only [CoreToFullSsa.instr] at hprojS hprojT
+    cases Block.prim.inj (Option.some.inj hprojS)
+    cases Block.prim.inj (Option.some.inj hprojT)
+    refine ⟨?_, [dst], rfl, rfl⟩
+    simp only [List.mapM_cons, List.mapM_nil, hvals.read_replacement hne hsrc1]
+  | UnboxI64 dst src fail =>
+    have hne := push1 huses hnot
+    obtain ⟨src1, hsrc1, hsubst⟩ := (bind_eq_ok _ _ _).mp hsubst
+    cases Result.ok_injective hsubst
+    simp only [CoreToFullSsa.instr] at hprojS hprojT
+    obtain ⟨_, _, hprojS⟩ := option_bind_some_of hprojS
+    obtain ⟨_, _, hprojT⟩ := option_bind_some_of hprojT
+    cases Block.prim.inj (Option.some.inj hprojS)
+    cases Block.prim.inj (Option.some.inj hprojT)
+    refine ⟨?_, [dst], rfl, rfl⟩
+    simp only [List.mapM_cons, List.mapM_nil, hvals.read_replacement hne hsrc1]
+  | Add dst lhs rhs fail | Sub dst lhs rhs fail | Mul dst lhs rhs fail =>
+    obtain ⟨v1, hp1, hp2⟩ := (bind_eq_ok _ _ _).mp huses
+    obtain ⟨hl, hr⟩ := push2 hp1 hp2 hnot
+    obtain ⟨lhs1, hlhs1, hsubst⟩ := (bind_eq_ok _ _ _).mp hsubst
+    obtain ⟨rhs1, hrhs1, hsubst⟩ := (bind_eq_ok _ _ _).mp hsubst
+    cases Result.ok_injective hsubst
+    simp only [CoreToFullSsa.instr] at hprojS hprojT
+    obtain ⟨_, _, hprojS⟩ := option_bind_some_of hprojS
+    obtain ⟨_, _, hprojT⟩ := option_bind_some_of hprojT
+    cases Block.prim.inj (Option.some.inj hprojS)
+    cases Block.prim.inj (Option.some.inj hprojT)
+    refine ⟨?_, [dst], rfl, rfl⟩
+    simp only [List.mapM_cons, List.mapM_nil,
+      hvals.read_replacement hl hlhs1, hvals.read_replacement hr hrhs1]
+  | IntDiv dst lhs rhs fail =>
+    obtain ⟨v1, hp1, hp2⟩ := (bind_eq_ok _ _ _).mp huses
+    obtain ⟨hl, hr⟩ := push2 hp1 hp2 hnot
+    obtain ⟨lhs1, hlhs1, hsubst⟩ := (bind_eq_ok _ _ _).mp hsubst
+    obtain ⟨rhs1, hrhs1, hsubst⟩ := (bind_eq_ok _ _ _).mp hsubst
+    cases Result.ok_injective hsubst
+    simp only [CoreToFullSsa.instr] at hprojS hprojT
+    have hdivS :
+        (do
+          let raw ← match before.val_types.val[dst.val]?, before.val_types.val[lhs.val]?, before.val_types.val[rhs.val]? with
+            | some .Term, some .Term, some .Term => some false
+            | some .I64, some .I64, some .I64 => some true
+            | _, _, _ => none
+          let exit ← (do
+            let b ← before.blocks.val[fail.val]?
+            if b.params.val.isEmpty then some (some (CoreToFullSsa.blockPc before baseBefore fail.val)) else none)
+          let prim := if false then Prim.intRem raw else Prim.intDiv raw
+          return Block.prim ⟨prim, [CoreToFullSsa.operand beforeEntry lhs, CoreToFullSsa.operand beforeEntry rhs],
+            [CoreToFullSsa.slot beforeEntry dst], exit⟩) = some (.prim pbS) := hprojS
+    have hdivT :
+        (do
+          let raw ← match after.val_types.val[dst.val]?, after.val_types.val[lhs1.val]?, after.val_types.val[rhs1.val]? with
+            | some .Term, some .Term, some .Term => some false
+            | some .I64, some .I64, some .I64 => some true
+            | _, _, _ => none
+          let exit ← (do
+            let b ← after.blocks.val[fail.val]?
+            if b.params.val.isEmpty then some (some (CoreToFullSsa.blockPc after baseAfter fail.val)) else none)
+          let prim := if false then Prim.intRem raw else Prim.intDiv raw
+          return Block.prim ⟨prim, [CoreToFullSsa.operand afterEntry lhs1, CoreToFullSsa.operand afterEntry rhs1],
+            [CoreToFullSsa.slot afterEntry dst], exit⟩) = some (.prim pbT) := hprojT
+    simp only [Option.bind_eq_bind, pure] at hdivS hdivT
+    have hS : pbS.args = [CoreToFullSsa.operand beforeEntry lhs, CoreToFullSsa.operand beforeEntry rhs] ∧
+        pbS.replacements = [CoreToFullSsa.slot beforeEntry dst] := by
+      split at hdivS
+      · simp only [Option.bind_some] at hdivS
+        obtain ⟨_, _, hEq⟩ := option_bind_some_of hdivS
+        cases Block.prim.inj (Option.some.inj hEq); exact ⟨rfl, rfl⟩
+      · simp only [Option.bind_some] at hdivS
+        obtain ⟨_, _, hEq⟩ := option_bind_some_of hdivS
+        cases Block.prim.inj (Option.some.inj hEq); exact ⟨rfl, rfl⟩
+      · simp only [Option.bind_none] at hdivS; cases hdivS
+    have hT : pbT.args = [CoreToFullSsa.operand afterEntry lhs1, CoreToFullSsa.operand afterEntry rhs1] ∧
+        pbT.replacements = [CoreToFullSsa.slot afterEntry dst] := by
+      split at hdivT
+      · simp only [Option.bind_some] at hdivT
+        obtain ⟨_, _, hEq⟩ := option_bind_some_of hdivT
+        cases Block.prim.inj (Option.some.inj hEq); exact ⟨rfl, rfl⟩
+      · simp only [Option.bind_some] at hdivT
+        obtain ⟨_, _, hEq⟩ := option_bind_some_of hdivT
+        cases Block.prim.inj (Option.some.inj hEq); exact ⟨rfl, rfl⟩
+      · simp only [Option.bind_none] at hdivT; cases hdivT
+    rw [hS.1, hT.1, hS.2, hT.2]
+    refine ⟨?_, [dst], rfl, rfl⟩
+    simp only [List.mapM_cons, List.mapM_nil,
+      hvals.read_replacement hl hlhs1, hvals.read_replacement hr hrhs1]
+  | IntRem dst lhs rhs fail =>
+    obtain ⟨v1, hp1, hp2⟩ := (bind_eq_ok _ _ _).mp huses
+    obtain ⟨hl, hr⟩ := push2 hp1 hp2 hnot
+    obtain ⟨lhs1, hlhs1, hsubst⟩ := (bind_eq_ok _ _ _).mp hsubst
+    obtain ⟨rhs1, hrhs1, hsubst⟩ := (bind_eq_ok _ _ _).mp hsubst
+    cases Result.ok_injective hsubst
+    simp only [CoreToFullSsa.instr] at hprojS hprojT
+    have hdivS :
+        (do
+          let raw ← match before.val_types.val[dst.val]?, before.val_types.val[lhs.val]?, before.val_types.val[rhs.val]? with
+            | some .Term, some .Term, some .Term => some false
+            | some .I64, some .I64, some .I64 => some true
+            | _, _, _ => none
+          let exit ← (do
+            let b ← before.blocks.val[fail.val]?
+            if b.params.val.isEmpty then some (some (CoreToFullSsa.blockPc before baseBefore fail.val)) else none)
+          let prim := if true then Prim.intRem raw else Prim.intDiv raw
+          return Block.prim ⟨prim, [CoreToFullSsa.operand beforeEntry lhs, CoreToFullSsa.operand beforeEntry rhs],
+            [CoreToFullSsa.slot beforeEntry dst], exit⟩) = some (.prim pbS) := hprojS
+    have hdivT :
+        (do
+          let raw ← match after.val_types.val[dst.val]?, after.val_types.val[lhs1.val]?, after.val_types.val[rhs1.val]? with
+            | some .Term, some .Term, some .Term => some false
+            | some .I64, some .I64, some .I64 => some true
+            | _, _, _ => none
+          let exit ← (do
+            let b ← after.blocks.val[fail.val]?
+            if b.params.val.isEmpty then some (some (CoreToFullSsa.blockPc after baseAfter fail.val)) else none)
+          let prim := if true then Prim.intRem raw else Prim.intDiv raw
+          return Block.prim ⟨prim, [CoreToFullSsa.operand afterEntry lhs1, CoreToFullSsa.operand afterEntry rhs1],
+            [CoreToFullSsa.slot afterEntry dst], exit⟩) = some (.prim pbT) := hprojT
+    simp only [Option.bind_eq_bind, pure] at hdivS hdivT
+    have hS : pbS.args = [CoreToFullSsa.operand beforeEntry lhs, CoreToFullSsa.operand beforeEntry rhs] ∧
+        pbS.replacements = [CoreToFullSsa.slot beforeEntry dst] := by
+      split at hdivS
+      · simp only [Option.bind_some] at hdivS
+        obtain ⟨_, _, hEq⟩ := option_bind_some_of hdivS
+        cases Block.prim.inj (Option.some.inj hEq); exact ⟨rfl, rfl⟩
+      · simp only [Option.bind_some] at hdivS
+        obtain ⟨_, _, hEq⟩ := option_bind_some_of hdivS
+        cases Block.prim.inj (Option.some.inj hEq); exact ⟨rfl, rfl⟩
+      · simp only [Option.bind_none] at hdivS; cases hdivS
+    have hT : pbT.args = [CoreToFullSsa.operand afterEntry lhs1, CoreToFullSsa.operand afterEntry rhs1] ∧
+        pbT.replacements = [CoreToFullSsa.slot afterEntry dst] := by
+      split at hdivT
+      · simp only [Option.bind_some] at hdivT
+        obtain ⟨_, _, hEq⟩ := option_bind_some_of hdivT
+        cases Block.prim.inj (Option.some.inj hEq); exact ⟨rfl, rfl⟩
+      · simp only [Option.bind_some] at hdivT
+        obtain ⟨_, _, hEq⟩ := option_bind_some_of hdivT
+        cases Block.prim.inj (Option.some.inj hEq); exact ⟨rfl, rfl⟩
+      · simp only [Option.bind_none] at hdivT; cases hdivT
+    rw [hS.1, hT.1, hS.2, hT.2]
+    refine ⟨?_, [dst], rfl, rfl⟩
+    simp only [List.mapM_cons, List.mapM_nil,
+      hvals.read_replacement hl hlhs1, hvals.read_replacement hr hrhs1]
+  | CmpEq dst lhs rhs | CmpLt dst lhs rhs =>
+    obtain ⟨v1, hp1, hp2⟩ := (bind_eq_ok _ _ _).mp huses
+    obtain ⟨hl, hr⟩ := push2 hp1 hp2 hnot
+    obtain ⟨lhs1, hlhs1, hsubst⟩ := (bind_eq_ok _ _ _).mp hsubst
+    obtain ⟨rhs1, hrhs1, hsubst⟩ := (bind_eq_ok _ _ _).mp hsubst
+    cases Result.ok_injective hsubst
+    simp only [CoreToFullSsa.instr] at hprojS hprojT
+    split at hprojS <;> try cases hprojS
+    split at hprojT <;> try cases hprojT
+    obtain ⟨_, _, hEqS⟩ := option_map_some_of hprojS
+    obtain ⟨_, _, hEqT⟩ := option_map_some_of hprojT
+    cases Block.prim.inj hEqS; cases Block.prim.inj hEqT
+    refine ⟨?_, [dst], rfl, rfl⟩
+    simp only [List.mapM_cons, List.mapM_nil,
+      hvals.read_replacement hl hlhs1, hvals.read_replacement hr hrhs1]
+  | Prim dsts op args fail =>
+    have happ := FactOperands.append_uses huses
+    rw [vec_new_val_nil, List.nil_append, BeamcProofs.Ssa.deref_val] at happ
+    rw [happ] at hnot
+    simp only [opt.ir.instr_subst_uses, alloc.vec.Vec.deref_mut, lift, bind_ok] at hsubst
+    obtain ⟨s1, hs1, hsubst⟩ := (bind_eq_ok _ _ _).mp hsubst
+    cases Result.ok_injective hsubst
+    simp only [CoreToFullSsa.instr] at hprojS hprojT
+    split at hprojS
+    · cases hdv : dsts.val <;> rw [hdv] at hprojS
+      · cases hprojS
+      · rename_i d ds; cases ds <;> cases hprojS
+    · split at hprojT
+      · cases hdv : dsts.val <;> rw [hdv] at hprojT
+        · cases hprojT
+        · rename_i d ds; cases ds <;> cases hprojT
+      · obtain ⟨_, _, hprojS⟩ := option_bind_some_of hprojS
+        obtain ⟨_, _, hprojS⟩ := option_bind_some_of hprojS
+        obtain ⟨_, _, hprojT⟩ := option_bind_some_of hprojT
+        obtain ⟨_, _, hprojT⟩ := option_bind_some_of hprojT
+        cases Block.prim.inj (Option.some.inj hprojS)
+        cases Block.prim.inj (Option.some.inj hprojT)
+        exact ⟨hvals.read_operands hnot hs1, dsts.val, rfl, rfl⟩
+  | MakeFun dst id free =>
+    have happ := FactOperands.append_uses huses
+    rw [vec_new_val_nil, List.nil_append, BeamcProofs.Ssa.deref_val] at happ
+    rw [happ] at hnot
+    simp only [opt.ir.instr_subst_uses, alloc.vec.Vec.deref_mut, lift, bind_ok] at hsubst
+    obtain ⟨s1, hs1, hsubst⟩ := (bind_eq_ok _ _ _).mp hsubst
+    cases Result.ok_injective hsubst
+    simp only [CoreToFullSsa.instr] at hprojS hprojT
+    obtain ⟨⟨calS, _⟩, _, hprojS⟩ := option_bind_some_of hprojS
+    obtain ⟨fnS, _, hprojS⟩ := option_bind_some_of hprojS
+    by_cases hlenS : fnS.signature.captures = free.val.length
+    · simp only [hlenS, ↓reduceIte] at hprojS
+      obtain ⟨⟨calT, _⟩, _, hprojT⟩ := option_bind_some_of hprojT
+      obtain ⟨fnT, _, hprojT⟩ := option_bind_some_of hprojT
+      by_cases hlenT : fnT.signature.captures = (({ slice := s1 } : alloc.vec.Vec ssa.ValId).val).length
+      · simp only [hlenT, ↓reduceIte] at hprojT
+        cases Block.prim.inj (Option.some.inj hprojS)
+        cases Block.prim.inj (Option.some.inj hprojT)
+        exact ⟨hvals.read_operands hnot hs1, [dst], rfl, rfl⟩
+      · simp [hlenT] at hprojT
+    · simp [hlenS] at hprojS
+  | MakeTuple dst args _ =>
+    have happ := FactOperands.append_uses huses
+    rw [vec_new_val_nil, List.nil_append, BeamcProofs.Ssa.deref_val] at happ
+    rw [happ] at hnot
+    simp only [opt.ir.instr_subst_uses, alloc.vec.Vec.deref_mut, lift, bind_ok] at hsubst
+    obtain ⟨s1, hs1, hsubst⟩ := (bind_eq_ok _ _ _).mp hsubst
+    cases Result.ok_injective hsubst
+    simp only [CoreToFullSsa.instr] at hprojS hprojT
+    cases Block.prim.inj (Option.some.inj hprojS)
+    cases Block.prim.inj (Option.some.inj hprojT)
+    exact ⟨hvals.read_operands hnot hs1, [dst], rfl, rfl⟩
+  | TupleGet dst src _ | ConsHead dst src | ConsTail dst src =>
+    have hne := push1 huses hnot
+    obtain ⟨src1, hsrc1, hsubst⟩ := (bind_eq_ok _ _ _).mp hsubst
+    cases Result.ok_injective hsubst
+    simp only [CoreToFullSsa.instr] at hprojS hprojT
+    cases Block.prim.inj (Option.some.inj hprojS)
+    cases Block.prim.inj (Option.some.inj hprojT)
+    refine ⟨?_, [dst], rfl, rfl⟩
+    simp only [List.mapM_cons, List.mapM_nil, hvals.read_replacement hne hsrc1]
+  | Send dst pid msg _ =>
+    obtain ⟨v1, hp1, hp2⟩ := (bind_eq_ok _ _ _).mp huses
+    obtain ⟨hp, hm⟩ := push2 hp1 hp2 hnot
+    obtain ⟨pid1, hpid1, hsubst⟩ := (bind_eq_ok _ _ _).mp hsubst
+    obtain ⟨msg1, hmsg1, hsubst⟩ := (bind_eq_ok _ _ _).mp hsubst
+    cases Result.ok_injective hsubst
+    simp only [CoreToFullSsa.instr] at hprojS hprojT
+    cases Block.prim.inj (Option.some.inj hprojS)
+    cases Block.prim.inj (Option.some.inj hprojT)
+    refine ⟨?_, [dst], rfl, rfl⟩
+    simp only [List.mapM_cons, List.mapM_nil,
+      hvals.read_replacement hp hpid1, hvals.read_replacement hm hmsg1]
+  | RecvRemove =>
+    cases Result.ok_injective hsubst
+    simp only [CoreToFullSsa.instr] at hprojS hprojT
+    cases Block.prim.inj (Option.some.inj hprojS)
+    cases Block.prim.inj (Option.some.inj hprojT)
+    exact ⟨rfl, [], rfl, rfl⟩
+  | HeapCheck _ =>
+    cases Result.ok_injective hsubst
+    simp only [CoreToFullSsa.instr] at hprojS hprojT
+    cases Block.prim.inj (Option.some.inj hprojS)
+    cases Block.prim.inj (Option.some.inj hprojT)
+    exact ⟨rfl, [], rfl, rfl⟩
+  | Line _ =>
+    cases Result.ok_injective hsubst
+    simp only [CoreToFullSsa.instr] at hprojS hprojT
+    cases Block.prim.inj (Option.some.inj hprojS)
+    cases Block.prim.inj (Option.some.inj hprojT)
+    exact ⟨rfl, [], rfl, rfl⟩
+  | CallDirect _ _ _ fail =>
+    cases fail with
+    | some _ => simp [CoreToFullSsa.instr] at hprojS
+    | none =>
+      simp only [CoreToFullSsa.instr] at hprojS
+      obtain ⟨_, _, hEq⟩ := option_map_some_of hprojS
+      cases hEq
+  | CallBif _ _ _ _ fail | CallApply _ _ _ _ fail | CallFun _ _ _ fail =>
+    cases fail <;> simp [CoreToFullSsa.instr] at hprojS
+  | RedsCheck _ | MakeCons _ _ _ | RecvPeek _ _ | RecvWait _ _ =>
+    simp [CoreToFullSsa.instr] at hprojS
+
+/-- **Constructive `Site.retained` discharge for retained primitive instructions** under real
+`apply_subst` (`m ↦ c`) and independent relocated PCs (`s.frame.point` vs `t.frame.point`):
+- `SoleUseAtStart` proves no operand of `ins` is `edit.parameter`;
+- `ValuesExceptParam` (which enforces `s.regs[m] = t.regs[c]` and agreement on all other SSA
+  values) guarantees `pbS.args` and the substituted `pbT.args` read identical `FullVal`s;
+- `TablePreservesDst` preserves `ValuesExceptParam` across the resulting `bindResults` writes;
+- `charge_events` discharges backward-edge reduction-charge silence on fail-block jumps even
+  when PC relocation flips jump direction. -/
+theorem Site.retained_of_soleUse_prim {runtime : Runtime World} {source target : Program}
+    {before after : ssa.SsaFunction} {facts next : opt.facts.Facts} {fi h : Usize}
+    {edit : Hoist before after facts next fi h}
+    {related : State World → State World → Prop} {s t : State World}
+    {baseBefore baseAfter : Nat} {beforeEntry afterEntry : List ssa.ValId}
+    {linkBefore linkAfter : CoreToFullSsa.Link}
+    {b k : Nat} {blk : ssa.SsaBlock} {ins ins' : ssa.SsaInstr} {us : Specret.Values}
+    {pbS pbT : PrimBlock}
+    (hsole : SoleUseAtStart before h edit.index edit.parameter)
+    (hblk : before.blocks.val[b]? = some blk)
+    (hins : blk.instrs.val[k]? = some ins)
+    (hne : ¬ (b = h.val ∧ k = edit.index.val))
+    (huses : opt.ir.instr_uses ins (alloc.vec.Vec.new ssa.ValId) = ok us)
+    (hsubst : opt.ir.instr_subst_uses ins edit.rest = ok ins')
+    (hvt : ∀ (v : ssa.ValId) ty, before.val_types.val[v.val]? = some ty → after.val_types.val[v.val]? = some ty)
+    (hlit : ∀ id, linkAfter.literal id = linkBefore.literal id)
+    (hprojS : CoreToFullSsa.instr before baseBefore beforeEntry ins linkBefore = some (.prim pbS))
+    (hprojT : CoreToFullSsa.instr after baseAfter afterEntry ins' linkAfter = some (.prim pbT))
+    (hsrcCode : CoreToFullSsa.codeAt source s = some (.prim pbS))
+    (htgtCode : CoreToFullSsa.codeAt target t = some (.prim pbT))
+    (hop : pbS.op = pbT.op)
+    (hproc : s.process = t.process)
+    (hmod : s.currentModule = t.currentModule)
+    (hvals : ValuesExceptParam edit.rest edit.parameter beforeEntry afterEntry s.frame.regs t.frame.regs)
+    (hdsts : ∀ (dsts : List ssa.ValId), pbS.replacements = dsts.map (CoreToFullSsa.slot beforeEntry) →
+      pbT.replacements = dsts.map (CoreToFullSsa.slot afterEntry) →
+      ∀ d ∈ dsts, TablePreservesDst edit.rest edit.parameter d)
+    (hnextRel : ∀ proc rS rT,
+      ValuesExceptParam edit.rest edit.parameter beforeEntry afterEntry rS rT →
+      related ({ s with process := proc }.advance.withRegs rS)
+        ({ t with process := proc }.advance.withRegs rT))
+    (hfailRel : ∀ exc proc tr,
+      match pbS.failBlock, pbT.failBlock with
+      | some pS, some pT =>
+        related (startFailureState runtime { s with process := proc } pS)
+          (startFailureState runtime { t with process := proc } pT)
+      | none, none =>
+        MatchStep (step runtime source) related s
+          ((({ t with process := proc } : State World).raise exc).prepend tr)
+      | _, _ => False) :
+    Site runtime source target edit related s t := by
+  have hnotMem : edit.parameter ∉ us.val := (hsole b blk hblk).2 k ins hins hne us huses
+  obtain ⟨hargs, dsts, hrepS, hrepT⟩ :=
+    prim_subst_operands_and_dsts huses hnotMem hsubst hvt hlit hprojS hprojT hvals
+  have hpres := hdsts dsts hrepS hrepT
+  apply Site.retained
+  have hsrc : step runtime source s = execPrim runtime s pbS := by
+    change (match CoreToFullSsa.codeAt source s with | none => TracedStep.stuck | some x => exec runtime source s x) = _
+    rw [hsrcCode]; rfl
+  have htgt : step runtime target t = execPrim runtime t pbT := by
+    change (match CoreToFullSsa.codeAt target t with | none => TracedStep.stuck | some x => exec runtime target t x) = _
+    rw [htgtCode]; rfl
+  rw [htgt]
+  unfold execPrim
+  cases hreadT : pbT.args.mapM (Operand.read t.frame.regs) with
+  | none => trivial
+  | some args =>
+    dsimp only
+    have hreadS : pbS.args.mapM (Operand.read s.frame.regs) = some args := hargs.trans hreadT
+    cases heval : pbT.op.eval runtime t.currentModule t.process args with
+    | malformed => trivial
+    | values defs proc tr =>
+      dsimp only [bindResults]
+      by_cases hlen : pbT.replacements.length = defs.length
+      · have hlenS : pbS.replacements.length = defs.length := by
+          rw [hrepS, List.length_map]; rw [hrepT, List.length_map] at hlen; exact hlen
+        simp only [hlen, ↓reduceIte]
+        have hstepS : step runtime source s =
+            .next tr ({ s with process := proc }.advance.withRegs
+              ((pbS.replacements.zip defs).foldl (fun v (slot, x) => v.write slot x) s.frame.regs)) := by
+          rw [hsrc]
+          simp only [execPrim, hreadS, hop, hmod, hproc, heval, bindResults, hlenS, ↓reduceIte]
+        refine ⟨_, _, Steps.next hstepS (.refl _), by simp, ?_⟩
+        rw [hrepS, hrepT]
+        exact hnextRel proc _ _ (hvals.foldl_write dsts defs hpres)
+      · simp only [hlen, ↓reduceIte]; trivial
+    | failed exc proc tr =>
+      dsimp only
+      have hfail := hfailRel exc proc tr
+      cases hfbS : pbS.failBlock <;> cases hfbT : pbT.failBlock <;>
+        rw [hfbS, hfbT] at hfail
+      · exact hfail
+      · exact False.elim hfail
+      · exact False.elim hfail
+      · rename_i pS pT
+        obtain ⟨trS, hjS, hevS⟩ := jump_step_eq runtime { s with process := proc } pS
+        obtain ⟨trT, hjT, hevT⟩ := jump_step_eq runtime { t with process := proc } pT
+        have hstepS : step runtime source s =
+            .next (tr ++ trS) (startFailureState runtime { s with process := proc } pS) := by
+          rw [hsrc]
+          simp only [execPrim, hreadS, hop, hmod, hproc, heval, hfbS, hjS, TracedStep.prepend]
+        simp only [hjT, TracedStep.prepend]
+        exact ⟨_, startFailureState runtime { s with process := proc } pS,
+          Steps.next hstepS (.refl _),
+          by simp only [List.append_nil, eraseRuntimeEvents_append, hevS, hevT], hfail⟩
+
+/-- **Constructive `Site.retained` discharge for `Jump` terminators** under real
+`apply_subst` (`m ↦ c`) and independent relocated PCs: `SoleUseAtStart` guarantees `args`
+does not read `edit.parameter`, so `ValuesExceptParam` proves the source and substituted
+target edge arguments evaluate to the exact same `FullVal` list. -/
+theorem Site.retained_of_soleUse_jump {runtime : Runtime World} {source target : Program}
+    {before after : ssa.SsaFunction} {facts next : opt.facts.Facts} {fi h : Usize}
+    {edit : Hoist before after facts next fi h}
+    {related : State World → State World → Prop} {s t : State World}
+    {baseBefore baseAfter : Nat} {beforeEntry afterEntry : List ssa.ValId}
+    {localBefore localAfter : ssa.FuncId → Option Nat}
+    {linkBefore linkAfter : CoreToFullSsa.Link}
+    {b : Nat} {blk : ssa.SsaBlock} {dst : ssa.BlockId} {args : Specret.Values}
+    {tm' : ssa.SsaTerm} {us : Specret.Values} {ftS ftT : Term}
+    {dstBlkS dstBlkT : ssa.SsaBlock}
+    (hsole : SoleUseAtStart before h edit.index edit.parameter)
+    (hblk : before.blocks.val[b]? = some blk)
+    (hterm : blk.term = .Jump dst args)
+    (huses : opt.ir.term_uses blk.term (alloc.vec.Vec.new ssa.ValId) = ok us)
+    (hsubst : opt.ir.term_subst_uses blk.term edit.rest = ok tm')
+    (hprojS : CoreToFullSsa.term before baseBefore beforeEntry localBefore blk.term linkBefore = some ftS)
+    (hprojT : CoreToFullSsa.term after baseAfter afterEntry localAfter tm' linkAfter = some ftT)
+    (hsrcCode : CoreToFullSsa.codeAt source s = some (.control ftS))
+    (htgtCode : CoreToFullSsa.codeAt target t = some (.control ftT))
+    (hdstS : before.blocks.val[dst.val]? = some dstBlkS)
+    (hdstT : after.blocks.val[dst.val]? = some dstBlkT)
+    (hparams : dstBlkT.params = dstBlkS.params)
+    (hvals : ValuesExceptParam edit.rest edit.parameter beforeEntry afterEntry s.frame.regs t.frame.regs)
+    (hjumpRel : ∀ vals : List FullVal,
+      vals.length = dstBlkS.params.val.length →
+      related
+        (startFailureState runtime
+          (s.withRegs (((dstBlkS.params.val.map (CoreToFullSsa.slot beforeEntry)).zip vals).foldl
+            (fun regs (slot, v) => regs.write slot v) s.frame.regs))
+          (CoreToFullSsa.blockPc before baseBefore dst.val))
+        (startFailureState runtime
+          (t.withRegs (((dstBlkS.params.val.map (CoreToFullSsa.slot afterEntry)).zip vals).foldl
+            (fun regs (slot, v) => regs.write slot v) t.frame.regs))
+          (CoreToFullSsa.blockPc after baseAfter dst.val))) :
+    Site runtime source target edit related s t := by
+  have hnotMem : edit.parameter ∉ us.val := (hsole b blk hblk).1 us huses
+  rw [hterm] at huses hsubst hprojS
+  have happ := FactOperands.append_uses huses
+  rw [vec_new_val_nil, List.nil_append, BeamcProofs.Ssa.deref_val] at happ
+  rw [happ] at hnotMem
+  simp only [opt.ir.term_subst_uses, alloc.vec.Vec.deref_mut, lift, bind_ok] at hsubst
+  obtain ⟨s1, hs1, hsubst⟩ := (bind_eq_ok _ _ _).mp hsubst
+  cases Result.ok_injective hsubst
+  have hargsEq := hvals.read_operands hnotMem hs1
+  simp only [CoreToFullSsa.term, CoreToFullSsa.edge, hdstS, hdstT] at hprojS hprojT
+  have hlenEq : s1.val.length = args.val.length := by
+    rw [RewriteSubst.operand_rows hs1, List.length_map]; rfl
+  have hlenEqV : (({ slice := s1 } : alloc.vec.Vec ssa.ValId).val).length = args.val.length := hlenEq
+  by_cases hlen : dstBlkS.params.val.length = args.val.length
+  · have hlenT : dstBlkS.params.val.length = s1.val.length := hlen.trans hlenEq.symm
+    simp [hlen, hlenEqV, hparams] at hprojS hprojT
+    subst ftS; subst ftT
+    apply Site.retained
+    have hsrc : step runtime source s = execTerm runtime source s
+        (.condBr (.constant (.bool true))
+          ⟨CoreToFullSsa.blockPc before baseBefore dst.val,
+            (dstBlkS.params.val.zip args.val).map (fun (d, a) => (CoreToFullSsa.slot beforeEntry d, CoreToFullSsa.operand beforeEntry a))⟩
+          ⟨CoreToFullSsa.blockPc before baseBefore dst.val,
+            (dstBlkS.params.val.zip args.val).map (fun (d, a) => (CoreToFullSsa.slot beforeEntry d, CoreToFullSsa.operand beforeEntry a))⟩) := by
+      change (match CoreToFullSsa.codeAt source s with | none => TracedStep.stuck | some x => exec runtime source s x) = _
+      rw [hsrcCode]; rfl
+    have htgt : step runtime target t = execTerm runtime target t
+        (.condBr (.constant (.bool true))
+          ⟨CoreToFullSsa.blockPc after baseAfter dst.val,
+            (dstBlkS.params.val.zip s1.val).map (fun (d, a) => (CoreToFullSsa.slot afterEntry d, CoreToFullSsa.operand afterEntry a))⟩
+          ⟨CoreToFullSsa.blockPc after baseAfter dst.val,
+            (dstBlkS.params.val.zip s1.val).map (fun (d, a) => (CoreToFullSsa.slot afterEntry d, CoreToFullSsa.operand afterEntry a))⟩) := by
+      change (match CoreToFullSsa.codeAt target t with | none => TracedStep.stuck | some x => exec runtime target t x) = _
+      rw [htgtCode]; rfl
+    rw [htgt]
+    change MatchStep (step runtime source) related s
+      (execEdge runtime t
+        ⟨CoreToFullSsa.blockPc after baseAfter dst.val,
+          (dstBlkS.params.val.zip s1.val).map (fun (d, a) => (CoreToFullSsa.slot afterEntry d, CoreToFullSsa.operand afterEntry a))⟩)
+    unfold execEdge
+    have hzipMapM : ∀ (entry : List ssa.ValId) (regs : RegFile) (ps argsL : List ssa.ValId),
+        ps.length = argsL.length →
+        ((ps.zip argsL).map (fun (d, a) => (CoreToFullSsa.slot entry d, CoreToFullSsa.operand entry a))).mapM
+          (fun (d, o) => (o.read regs).map (d, ·)) =
+        ((argsL.map (CoreToFullSsa.operand entry)).mapM (Operand.read regs)).map
+          (fun vs => (ps.map (CoreToFullSsa.slot entry)).zip vs) := by
+      intro entry regs ps argsL hEq
+      induction ps generalizing argsL with
+      | nil => cases argsL with | nil => rfl | cons _ _ => cases hEq
+      | cons p ps ih =>
+        cases argsL with
+        | nil => cases hEq
+        | cons a argsL =>
+          simp only [List.zip_cons_cons, List.map_cons, List.mapM_cons]
+          cases hread : (CoreToFullSsa.operand entry a).read regs with
+          | none => rfl
+          | some v =>
+            simp only [Option.map_some]
+            rw [ih argsL (Nat.succ.inj hEq)]
+            cases (argsL.map (CoreToFullSsa.operand entry)).mapM (Operand.read regs) <;> rfl
+    rw [hzipMapM afterEntry t.frame.regs dstBlkS.params.val s1.val hlenT]
+    cases hreadT : (s1.val.map (CoreToFullSsa.operand afterEntry)).mapM (Operand.read t.frame.regs) with
+    | none => trivial
+    | some vals =>
+      have hreadS : (args.val.map (CoreToFullSsa.operand beforeEntry)).mapM (Operand.read s.frame.regs) = some vals :=
+        hargsEq.trans hreadT
+      have hvalsLen : vals.length = dstBlkS.params.val.length := by
+        have hmapLen : ∀ (l : List Operand) (vs : List FullVal),
+            l.mapM (Operand.read t.frame.regs) = some vs → vs.length = l.length := by
+          intro l
+          induction l with
+          | nil => intro vs hv; cases Option.some.inj hv; rfl
+          | cons o os ih =>
+            intro vs hv
+            simp only [List.mapM_cons] at hv
+            cases h1 : o.read t.frame.regs with
+            | none => rw [h1] at hv; cases hv
+            | some v =>
+              cases h2 : os.mapM (Operand.read t.frame.regs) with
+              | none => simp [h1, h2] at hv
+              | some vs' =>
+                simp [h1, h2] at hv
+                subst vs
+                simp [ih vs' h2]
+        have hm := hmapLen _ vals hreadT
+        rw [List.length_map] at hm; omega
+      simp only [Option.map_some]
+      obtain ⟨trS, hjS, hevS⟩ := jump_step_eq runtime
+        (s.withRegs (((dstBlkS.params.val.map (CoreToFullSsa.slot beforeEntry)).zip vals).foldl
+          (fun regs (slot, v) => regs.write slot v) s.frame.regs))
+        (CoreToFullSsa.blockPc before baseBefore dst.val)
+      obtain ⟨trT, hjT, hevT⟩ := jump_step_eq runtime
+        (t.withRegs (((dstBlkS.params.val.map (CoreToFullSsa.slot afterEntry)).zip vals).foldl
+          (fun regs (slot, v) => regs.write slot v) t.frame.regs))
+        (CoreToFullSsa.blockPc after baseAfter dst.val)
+      have hstepS : step runtime source s =
+          .next trS (startFailureState runtime
+            (s.withRegs (((dstBlkS.params.val.map (CoreToFullSsa.slot beforeEntry)).zip vals).foldl
+              (fun regs (slot, v) => regs.write slot v) s.frame.regs))
+            (CoreToFullSsa.blockPc before baseBefore dst.val)) := by
+        rw [hsrc]
+        change execEdge runtime s
+          ⟨CoreToFullSsa.blockPc before baseBefore dst.val,
+            (dstBlkS.params.val.zip args.val).map (fun (d, a) => (CoreToFullSsa.slot beforeEntry d, CoreToFullSsa.operand beforeEntry a))⟩ = _
+        unfold execEdge
+        rw [hzipMapM beforeEntry s.frame.regs dstBlkS.params.val args.val hlen, hreadS]
+        exact hjS
+      rw [hjT]
+      exact ⟨_, _, Steps.next hstepS (.refl _), by simp [hevS, hevT], hjumpRel vals hvalsLen⟩
+  · simp [hlen, Option.bind_eq_bind] at hprojS
+
+/-- **Constructive `Site.retained` discharge for `Return` terminators** under real
+`apply_subst` (`m ↦ c`) and independent relocated PCs: `SoleUseAtStart` guarantees `vals`
+does not read `edit.parameter`, so `ValuesExceptParam` proves the source and substituted
+target return values are identical. -/
+theorem Site.retained_of_soleUse_return {runtime : Runtime World} {source target : Program}
+    {before after : ssa.SsaFunction} {facts next : opt.facts.Facts} {fi h : Usize}
+    {edit : Hoist before after facts next fi h}
+    {related : State World → State World → Prop} {s t : State World}
+    {baseBefore baseAfter : Nat} {beforeEntry afterEntry : List ssa.ValId}
+    {localBefore localAfter : ssa.FuncId → Option Nat}
+    {linkBefore linkAfter : CoreToFullSsa.Link}
+    {b : Nat} {blk : ssa.SsaBlock} {retIds : Specret.Values}
+    {tm' : ssa.SsaTerm} {us : Specret.Values} {ftS ftT : Term}
+    (hsole : SoleUseAtStart before h edit.index edit.parameter)
+    (hblk : before.blocks.val[b]? = some blk)
+    (hterm : blk.term = .Return retIds)
+    (huses : opt.ir.term_uses blk.term (alloc.vec.Vec.new ssa.ValId) = ok us)
+    (hsubst : opt.ir.term_subst_uses blk.term edit.rest = ok tm')
+    (hprojS : CoreToFullSsa.term before baseBefore beforeEntry localBefore blk.term linkBefore = some ftS)
+    (hprojT : CoreToFullSsa.term after baseAfter afterEntry localAfter tm' linkAfter = some ftT)
+    (hsrcCode : CoreToFullSsa.codeAt source s = some (.control ftS))
+    (htgtCode : CoreToFullSsa.codeAt target t = some (.control ftT))
+    (hvals : ValuesExceptParam edit.rest edit.parameter beforeEntry afterEntry s.frame.regs t.frame.regs)
+    (hretRel : ∀ vals : List FullVal,
+      step runtime source s = returnValues s vals →
+      MatchStep (step runtime source) related s (returnValues t vals)) :
+    Site runtime source target edit related s t := by
+  have hnotMem : edit.parameter ∉ us.val := (hsole b blk hblk).1 us huses
+  rw [hterm] at huses hsubst hprojS
+  have happ := FactOperands.append_uses huses
+  rw [vec_new_val_nil, List.nil_append, BeamcProofs.Ssa.deref_val] at happ
+  rw [happ] at hnotMem
+  simp only [opt.ir.term_subst_uses, alloc.vec.Vec.deref_mut, lift, bind_ok] at hsubst
+  obtain ⟨s1, hs1, hsubst⟩ := (bind_eq_ok _ _ _).mp hsubst
+  cases Result.ok_injective hsubst
+  have hargsEq := hvals.read_operands hnotMem hs1
+  simp only [CoreToFullSsa.term, Option.some.injEq] at hprojS hprojT
+  subst ftS; subst ftT
+  apply Site.retained
+  have hsrc : step runtime source s = execTerm runtime source s (.retMany (retIds.val.map (CoreToFullSsa.operand beforeEntry))) := by
+    change (match CoreToFullSsa.codeAt source s with | none => TracedStep.stuck | some x => exec runtime source s x) = _
+    rw [hsrcCode]; rfl
+  have htgt : step runtime target t = execTerm runtime target t (.retMany (s1.val.map (CoreToFullSsa.operand afterEntry))) := by
+    change (match CoreToFullSsa.codeAt target t with | none => TracedStep.stuck | some x => exec runtime target t x) = _
+    rw [htgtCode]; rfl
+  rw [htgt]; simp only [execTerm]
+  cases hreadT : (s1.val.map (CoreToFullSsa.operand afterEntry)).mapM (Operand.read t.frame.regs) with
+  | none => trivial
+  | some vals =>
+    have hreadS : (retIds.val.map (CoreToFullSsa.operand beforeEntry)).mapM (Operand.read s.frame.regs) = some vals :=
+      hargsEq.trans hreadT
+    exact hretRel vals (by rw [hsrc]; simp [execTerm, hreadS])
+
+/-- **End-to-end Semantic Refinement for PR #410 `BsmExt.opt.bsm.hoist_starts`**:
+Composes semantic links across the real extracted PR #410 `BsmExt.opt.bsm.hoist_starts`
+(which calls `BsmExt.opt.bsm.hoist_one`), handing every accepted header rewrite its full
+`Hoist` certificate together with `SoleUseAtStart` (discharging `Site.retained` via
+`Site.retained_of_soleUse_prim` / `Site.retained_of_soleUse_jump` / `Site.retained_of_soleUse_return`) and `HasContextEdge`. -/
+theorem semantic_refinement_ext (runtime : Runtime World) {before after : ssa.SsaFunction}
+    {facts next : opt.facts.Facts} {fi : Usize} {n : U32}
+    (run : BsmExt.opt.bsm.hoist_starts before facts fi = ok (n, after, next))
+    (program : ssa.SsaFunction → Program) (entry : ssa.SsaFunction → State World)
+    (link : ∀ {f g fx gx h} (edit : Hoist f g fx gx fi h),
+      SoleUseAtStart f h edit.index edit.parameter →
+      HasContextEdge f edit.position edit.marks edit.incoming →
+      Nonempty (Linked runtime (program f) (program g) (entry f) (entry g) edit)) :
+    Refines runtime (program before) (program after) (entry before) (entry after) := by
+  unfold BsmExt.opt.bsm.hoist_starts at run
+  obtain ⟨⟨_, _, _, _, _, _, _, _, _, _, _⟩, pass, run⟩ := (bind_eq_ok _ _ _).mp run
+  cases Result.ok_injective run
+  unfold BsmExt.opt.bsm.hoist_starts_loop at pass
+  refine loop_partial _ (fun (f, _, _, _) =>
+      Refines runtime (program before) (program f) (entry before) (entry f))
+    (fun (id, modAtom, funAtom, arity, conv, pt, rt, blocks, vt, _, _) =>
+      let f : ssa.SsaFunction := ⟨id, modAtom, funAtom, arity, conv, pt, rt, blocks, vt⟩
+      Refines runtime (program before) (program f) (entry before) (entry f))
+    ?_ _ (unchanged_refines runtime _ _) _ pass
+  rintro ⟨f, fx, n, h⟩ prior
+  constructor
+  · rintro ⟨_, _, _, _, _, _, _, _, _, _, _⟩ stop
+    simp only [BsmExt.opt.bsm.hoist_starts_loop.body] at stop
+    split at stop
+    · simp [bind_eq_ok] at stop
+    · cases Result.ok_injective stop
+      exact prior
+  · rintro ⟨g, gx, count, j⟩ step
+    simp only [BsmExt.opt.bsm.hoist_starts_loop.body] at step
+    split at step
+    · obtain ⟨⟨changed, _, _⟩, edit, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      cases Result.ok_injective step
+      rcases hoist_one_ext edit with ⟨_, rfl, _⟩ | ⟨_, _, out, hsole, hctx⟩
+      · exact prior
+      · obtain ⟨linked⟩ := link out hsole hctx
         exact prior.trans linked.refines
     · cases Result.ok_injective step
 
