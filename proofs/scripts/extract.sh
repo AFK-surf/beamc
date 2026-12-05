@@ -6,6 +6,7 @@
 #   bash proofs/scripts/extract.sh --slice opt-stages # driver stages using the current Opt model
 #   bash proofs/scripts/extract.sh --slice lift   # production BEAM-to-SSA lifter
 #   bash proofs/scripts/extract.sh --slice lower-rt   # lowering kernels sharing Opt SSA types
+#   bash proofs/scripts/extract.sh --slice mach       # production register validation and Mach kernels
 #   bash proofs/scripts/extract.sh --check         # fail if the committed files are stale
 #
 # Every slice is a `charon cargo --preset=aeneas --start-from ...` call graph (so it extracts
@@ -36,7 +37,7 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
-ALL_SLICES=(abi encode opt beam lower-rt lift)
+ALL_SLICES=(abi encode opt beam lower-rt lift mach)
 if [ ${#SLICES[@]} -eq 0 ]; then SLICES=("${ALL_SLICES[@]}"); fi
 
 # --- Slice definitions: output directory + Charon start points. ---------------------------
@@ -384,6 +385,36 @@ extract_lift() {
   fi
 }
 
+# The production Mach kernels exercise the ABI, SSA and emitter types already
+# owned by other slices. The projection checks and reuses those declarations.
+extract_mach() {
+  local raw="$WORK/out-mach" generated="$WORK/mach" dst="$HERE/BeamcCore/Mach"
+  local llbc="$WORK/mach.llbc" log="$WORK/mach.log"
+  local root args=()
+  for root in validate_regalloc_w reg_allowed freg_allowed find_witness parallel_move \
+    map_safepoints frame_size_for reg_info arg_loc ret_loc; do
+    args+=(--start-from "crate::mach::$root")
+  done
+  (cd "$CRATE" && charon cargo --preset=aeneas --sysroot default "${args[@]}" \
+    --dest-file "$llbc") >"$log" 2>&1 || { cat "$log" >&2; return 1; }
+  rm -rf "$raw"
+  if ! aeneas -backend lean -split-files -no-progress-bar -sequential \
+    -dest "$raw" -subdir BeamcCore/Mach -namespace BeamcCore.Mach "$llbc" >>"$log" 2>&1 ||
+    grep -q 'Error' "$log"; then
+    cat "$log" >&2
+    return 1
+  fi
+  mkdir -p "$generated"
+  python3 "$HERE/scripts/project-mach.py" "$raw/BeamcCore/Mach" "$HERE/BeamcCore" "$generated" ||
+    return 1
+  if [ "$CHECK" -eq 1 ]; then
+    diff -r "$dst" "$generated"
+  else
+    mkdir -p "$dst"
+    cp "$generated/Types.lean" "$generated/Funs.lean" "$dst/"
+  fi
+}
+
 # --- Toolchain. ---------------------------------------------------------------------------
 if [ ! -x "$DEPS/bin/charon" ] || [ ! -x "$DEPS/bin/aeneas" ]; then
   bash "$HERE/scripts/setup-aeneas.sh"
@@ -395,6 +426,14 @@ export PATH="$DEPS/bin:$HOME/.cargo/bin:$PATH"
 mkdir -p "$WORK"
 STATUS=0
 for s in "${SLICES[@]}"; do
+  if [ "$s" = mach ]; then
+    if extract_mach; then
+      echo "extract.sh: mach -> proofs/BeamcCore/Mach"
+    else
+      STATUS=1
+    fi
+    continue
+  fi
   if [ "$s" = lift ]; then
     if extract_lift; then
       echo "extract.sh: lift -> proofs/BeamcCore/Lift"

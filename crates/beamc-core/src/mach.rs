@@ -547,23 +547,19 @@ fn err(msg: &str) -> CompileError {
 }
 
 fn reg_allowed(ri: &RegInfo, r: u8) -> bool {
-    let mut i = 0;
-    let mut found = false;
-    while i < ri.alloc.len() {
-        if ri.alloc[i] == r {
-            found = true;
-        }
-        i += 1;
-    }
-    found
+    register_allowed(ri.alloc, r)
 }
 
 /// Is `r` an allocatable FP register of the target?
 fn freg_allowed(ri: &RegInfo, r: u8) -> bool {
+    register_allowed(ri.falloc, r)
+}
+
+fn register_allowed(registers: &[u8], r: u8) -> bool {
     let mut i = 0;
     let mut found = false;
-    while i < ri.falloc.len() {
-        if ri.falloc[i] == r {
+    while i < registers.len() {
+        if registers[i] == r {
             found = true;
         }
         i += 1;
@@ -1160,15 +1156,11 @@ fn validate_block(
 ) -> bool {
     let blk = &f.blocks[b];
     let det: BlockLive = block_live_detail(f, lv, b);
-    let mut ok = true;
     // Block entry: parameters and live-in values are simultaneously live.
     stamp_next(stamp);
-    if !stamp_set(stamp, locs, lv.live_in(b), &[]) {
-        ok = false;
-    }
-    if !stamp_vals(stamp, locs, &blk.params) {
-        ok = false;
-    }
+    let live_ok = stamp_set(stamp, locs, lv.live_in(b), &[]);
+    let params_ok = stamp_vals(stamp, locs, &blk.params);
+    let mut ok = live_ok & params_ok;
     let mut k = 0;
     while k < blk.instrs.len() {
         let ins = &blk.instrs[k];
@@ -1178,12 +1170,9 @@ fn validate_block(
             // Every def must differ from every other value live after it (fall-through or side exit).
             let live_after = union_sorted(det.after(k), det.side(k));
             stamp_next(stamp);
-            if !stamp_set(stamp, locs, &live_after, &defs) {
-                ok = false;
-            }
-            if !stamp_vals(stamp, locs, &defs) {
-                ok = false;
-            }
+            let live_ok = stamp_set(stamp, locs, &live_after, &defs);
+            let defs_ok = stamp_vals(stamp, locs, &defs);
+            ok &= live_ok & defs_ok;
         }
         if instr_forces_spill_w(f, webs, ins) {
             let across = across_set(f, &det, b, k);
@@ -1223,6 +1212,8 @@ pub fn validate_regalloc_w(
     if w.frame_size % 8 != 0 || w.frame_size > MAX_SPILL_BYTES {
         return Err(err("regalloc witness: invalid spill frame size"));
     }
+    let alloc = ri.alloc;
+    let falloc = ri.falloc;
     let nv = f.val_types.len();
     let mut locs: LocTable = Vec::new();
     locs.resize(nv, None);
@@ -1236,16 +1227,17 @@ pub fn validate_regalloc_w(
             ok = false;
         } else {
             prev = v.0 as i64;
+            let value_type = f.val_types[v.0 as usize];
             match l {
                 PhysLoc::Reg(r) => {
                     // FP registers hold unboxed `F64` values only; an `F64` value may also
                     // sit in a GPR (bit pattern: the selector moves it with `movq` / `fmov`).
                     if is_fpr(r) {
-                        if !freg_allowed(&ri, r) || f.val_types[v.0 as usize] != ValType::F64 {
-                            fpr = true;
-                        }
-                    } else if !reg_allowed(&ri, r) {
-                        ok = false;
+                        let allowed = register_allowed(falloc, r);
+                        fpr |= !allowed | (value_type != ValType::F64);
+                    } else {
+                        let allowed = register_allowed(alloc, r);
+                        ok &= allowed;
                     }
                 }
                 PhysLoc::SpillSlot(o) => {
@@ -2064,54 +2056,59 @@ fn emit_const_bits(s: &mut Sel, d: u8, bits: u64) {
     }
 }
 
-fn emit_move(s: &mut Sel, src: MLoc, dst: MLoc) {
-    let sp = s.ri.sp;
-    let ctx = s.ri.ctx;
-    let s0 = s.ri.s0;
+#[derive(Clone, Copy)]
+struct MoveRegs {
+    sp: u8,
+    ctx: u8,
+    s0: u8,
+    s1: u8,
+}
+
+impl MoveRegs {
+    fn new(ri: &RegInfo) -> Self {
+        Self {
+            sp: ri.sp,
+            ctx: ri.ctx,
+            s0: ri.s0,
+            s1: ri.s1,
+        }
+    }
+}
+
+fn emit_move_into(ops: &mut Vec<MachOp>, regs: MoveRegs, src: MLoc, dst: MLoc) {
+    let MoveRegs { sp, ctx, s0, s1 } = regs;
     let src_reg = match src {
         MLoc::Reg(r) => r,
         MLoc::Slot(o) => {
             if let MLoc::Reg(d) = dst {
-                emit(
-                    s,
-                    MachOp::Load {
-                        dst: d,
-                        base: sp,
-                        off: o,
-                    },
-                );
-                return;
-            }
-            emit(
-                s,
-                MachOp::Load {
-                    dst: s0,
+                ops.push(MachOp::Load {
+                    dst: d,
                     base: sp,
                     off: o,
-                },
-            );
+                });
+                return;
+            }
+            ops.push(MachOp::Load {
+                dst: s0,
+                base: sp,
+                off: o,
+            });
             s0
         }
         MLoc::Ctx(o) => {
             if let MLoc::Reg(d) = dst {
-                emit(
-                    s,
-                    MachOp::Load {
-                        dst: d,
-                        base: ctx,
-                        off: o,
-                    },
-                );
-                return;
-            }
-            emit(
-                s,
-                MachOp::Load {
-                    dst: s0,
+                ops.push(MachOp::Load {
+                    dst: d,
                     base: ctx,
                     off: o,
-                },
-            );
+                });
+                return;
+            }
+            ops.push(MachOp::Load {
+                dst: s0,
+                base: ctx,
+                off: o,
+            });
             s0
         }
         MLoc::XExtra(o) => {
@@ -2120,65 +2117,47 @@ fn emit_move(s: &mut Sel, src: MLoc, dst: MLoc) {
                 MLoc::Reg(d) if !is_fpr(d) => d,
                 _ => s0,
             };
-            emit(
-                s,
-                MachOp::Load {
-                    dst: r,
-                    base: ctx,
-                    off: CTX_OFF_X_EXTRA,
-                },
-            );
+            ops.push(MachOp::Load {
+                dst: r,
+                base: ctx,
+                off: CTX_OFF_X_EXTRA,
+            });
             if let MLoc::Reg(d) = dst {
-                emit(
-                    s,
-                    MachOp::Load {
-                        dst: d,
-                        base: r,
-                        off: o,
-                    },
-                );
-                return;
-            }
-            emit(
-                s,
-                MachOp::Load {
-                    dst: r,
+                ops.push(MachOp::Load {
+                    dst: d,
                     base: r,
                     off: o,
-                },
-            );
+                });
+                return;
+            }
+            ops.push(MachOp::Load {
+                dst: r,
+                base: r,
+                off: o,
+            });
             r
         }
     };
     match dst {
         MLoc::Reg(d) => {
             if d != src_reg {
-                emit(
-                    s,
-                    MachOp::MovRR {
-                        dst: d,
-                        src: src_reg,
-                    },
-                );
+                ops.push(MachOp::MovRR {
+                    dst: d,
+                    src: src_reg,
+                });
             }
         }
-        MLoc::Slot(o) => emit(
-            s,
-            MachOp::Store {
-                src: src_reg,
-                base: sp,
-                off: o,
-            },
-        ),
-        MLoc::Ctx(o) => emit(
-            s,
-            MachOp::Store {
-                src: src_reg,
-                base: ctx,
-                off: o,
-            },
-        ),
-        MLoc::XExtra(o) => store_x_extra(s, src_reg, o),
+        MLoc::Slot(o) => ops.push(MachOp::Store {
+            src: src_reg,
+            base: sp,
+            off: o,
+        }),
+        MLoc::Ctx(o) => ops.push(MachOp::Store {
+            src: src_reg,
+            base: ctx,
+            off: o,
+        }),
+        MLoc::XExtra(o) => store_x_extra_into(ops, ctx, s1, src_reg, o),
     }
 }
 
@@ -2187,22 +2166,20 @@ fn emit_move(s: &mut Sel, src: MLoc, dst: MLoc) {
 fn store_x_extra(s: &mut Sel, src: u8, off: i32) {
     let s1 = s.ri.s1;
     let ctx = s.ri.ctx;
-    emit(
-        s,
-        MachOp::Load {
-            dst: s1,
-            base: ctx,
-            off: CTX_OFF_X_EXTRA,
-        },
-    );
-    emit(
-        s,
-        MachOp::Store {
-            src,
-            base: s1,
-            off,
-        },
-    );
+    if s.in_cold {
+        store_x_extra_into(&mut s.cold, ctx, s1, src, off);
+    } else {
+        store_x_extra_into(&mut s.ops, ctx, s1, src, off);
+    }
+}
+
+fn store_x_extra_into(ops: &mut Vec<MachOp>, ctx: u8, s1: u8, src: u8, off: i32) {
+    ops.push(MachOp::Load {
+        dst: s1,
+        base: ctx,
+        off: CTX_OFF_X_EXTRA,
+    });
+    ops.push(MachOp::Store { src, base: s1, off });
 }
 
 fn is_x_extra(l: MLoc) -> bool {
@@ -2223,7 +2200,16 @@ fn is_pending_src(srcs: &[MLoc], done: &[bool], loc: MLoc, except: usize) -> boo
 
 /// Sequentialize a parallel move (destinations must be distinct). Memory-to-memory moves use
 /// `S0`; cycles are broken through `S1`.
-fn parallel_move(s: &mut Sel, srcs_in: &[MLoc], dsts: &[MLoc]) {
+fn parallel_move(s: &mut Sel, srcs: &[MLoc], dsts: &[MLoc]) {
+    let regs = MoveRegs::new(&s.ri);
+    if s.in_cold {
+        parallel_move_into(&mut s.cold, regs, srcs, dsts);
+    } else {
+        parallel_move_into(&mut s.ops, regs, srcs, dsts);
+    }
+}
+
+fn parallel_move_into(ops: &mut Vec<MachOp>, regs: MoveRegs, srcs_in: &[MLoc], dsts: &[MLoc]) {
     let n = srcs_in.len();
     let mut srcs: Vec<MLoc> = Vec::with_capacity(n);
     let mut done: Vec<bool> = Vec::with_capacity(n);
@@ -2244,7 +2230,7 @@ fn parallel_move(s: &mut Sel, srcs_in: &[MLoc], dsts: &[MLoc]) {
     i = 0;
     while i < n {
         if !done[i] && is_x_extra(dsts[i]) {
-            emit_move(s, srcs[i], dsts[i]);
+            emit_move_into(ops, regs, srcs[i], dsts[i]);
             done[i] = true;
             remaining -= 1;
         }
@@ -2260,7 +2246,7 @@ fn parallel_move(s: &mut Sel, srcs_in: &[MLoc], dsts: &[MLoc]) {
         }
         i += 1;
     }
-    let tmp = MLoc::Reg(s.ri.s1);
+    let tmp = MLoc::Reg(regs.s1);
     // `blockers[j]`: pending moves other than `j` that still read `dsts[j]` (what
     // `is_pending_src` scanned for on every sweep: O(n) per check made wide edges, e.g. EEx
     // blocks with ~90 parameters, cost O(n^2) per sweep).
@@ -2288,7 +2274,7 @@ fn parallel_move(s: &mut Sel, srcs_in: &[MLoc], dsts: &[MLoc]) {
             let mut j = 0;
             while j < n {
                 if !done[j] && blockers[j] == 0 {
-                    emit_move(s, srcs[j], dsts[j]);
+                    emit_move_into(ops, regs, srcs[j], dsts[j]);
                     done[j] = true;
                     remaining -= 1;
                     progress = true;
@@ -2315,7 +2301,7 @@ fn parallel_move(s: &mut Sel, srcs_in: &[MLoc], dsts: &[MLoc]) {
                 j += 1;
             }
             let victim = dsts[pick];
-            emit_move(s, victim, tmp);
+            emit_move_into(ops, regs, victim, tmp);
             let mut r = 0;
             while r < n {
                 if !done[r] && srcs[r] == victim {
@@ -2339,7 +2325,7 @@ fn parallel_move(s: &mut Sel, srcs_in: &[MLoc], dsts: &[MLoc]) {
     let mut k = 0;
     while k < deferred.len() {
         let j = deferred[k];
-        emit_move(s, srcs[j], dsts[j]);
+        emit_move_into(ops, regs, srcs[j], dsts[j]);
         k += 1;
     }
 }
@@ -8326,14 +8312,70 @@ pub fn find_witness(ws: &[FuncRegAllocWitness], id: FuncId) -> Option<usize> {
         return Some(at);
     }
     let mut i = 0;
-    let mut found = None;
     while i < ws.len() {
-        if found.is_none() && ws[i].func == id {
-            found = Some(i);
+        if ws[i].func == id {
+            break;
         }
         i += 1;
     }
-    found
+    if i < ws.len() { Some(i) } else { None }
+}
+
+/// Record the first occurrence of each inline match state in a safepoint.
+fn record_match_root(
+    roots: &mut Vec<StackMapRoot>,
+    web_seen: &mut [bool],
+    web_base: u32,
+    web: u32,
+) {
+    if web == BS_WEB_NONE {
+        return;
+    }
+    let seen = web_seen[web as usize];
+    web_seen[web as usize] = true;
+    if !seen {
+        roots.push(StackMapRoot {
+            loc_kind: GcLocKind::StackSlot,
+            root_kind: GcRootKind::BinaryMatchBase,
+            reg_or_slot: (web_base + 32 * web) as i16,
+        });
+    }
+}
+
+fn skip_raw_root(raw_pos: &[bool], i: usize, web: u32) -> bool {
+    web != BS_WEB_NONE || raw_pos[i]
+}
+
+fn record_value_root(
+    roots: &mut Vec<StackMapRoot>,
+    locs: &[Option<PhysLoc>],
+    save_off: &[i32],
+    i: usize,
+    kind: GcRootKind,
+    skip: bool,
+    cold: bool,
+) -> bool {
+    if skip {
+        return true;
+    }
+    let location = locs[i];
+    let offset = match location {
+        Some(PhysLoc::SpillSlot(offset)) => offset,
+        Some(PhysLoc::Reg(reg)) => {
+            let offset = save_off[(reg & 63) as usize];
+            if !cold || offset < 0 {
+                return false;
+            }
+            offset
+        }
+        None => return false,
+    };
+    roots.push(StackMapRoot {
+        loc_kind: GcLocKind::StackSlot,
+        root_kind: kind,
+        reg_or_slot: offset as i16,
+    });
+    true
 }
 
 /// Is the instruction at `(b, k)` a cold safepoint (register-saving slow path)?
@@ -8429,47 +8471,13 @@ fn map_safepoints(
         while r < sp.roots.len() {
             let (v, kind) = sp.roots[r];
             let w = webs.of(v);
-            if w != BS_WEB_NONE {
-                // An inline match context: its frame `BsMatchState` is the root (the GC
-                // relocates `bin` and rebases `base`); the value's own location is unused.
-                if !web_seen[w as usize] {
-                    web_seen[w as usize] = true;
-                    roots.push(StackMapRoot {
-                        loc_kind: GcLocKind::StackSlot,
-                        root_kind: GcRootKind::BinaryMatchBase,
-                        reg_or_slot: (web_base + 32 * w) as i16,
-                    });
-                }
-            }
+            // The GC relocates `bin` and rebases `base` in the frame's `BsMatchState`.
+            record_match_root(&mut roots, &mut web_seen, web_base, w);
             // Constants are immediates (never heap pointers) and may never be materialized.
-            let not_root = w != BS_WEB_NONE || raw_pos[v.0 as usize];
-            let loc = if consts[v.0 as usize].is_some() || not_root {
-                None
-            } else {
-                locs[v.0 as usize]
-            };
-            let is_const = consts[v.0 as usize].is_some() || not_root;
-            match loc {
-                _ if is_const => {}
-                Some(PhysLoc::SpillSlot(o)) => roots.push(StackMapRoot {
-                    loc_kind: GcLocKind::StackSlot,
-                    root_kind: kind,
-                    reg_or_slot: o as i16,
-                }),
-                Some(PhysLoc::Reg(reg)) => {
-                    let so = save_off[(reg & 63) as usize];
-                    if cold && so >= 0 {
-                        roots.push(StackMapRoot {
-                            loc_kind: GcLocKind::StackSlot,
-                            root_kind: kind,
-                            reg_or_slot: so as i16,
-                        });
-                    } else {
-                        ok = false;
-                    }
-                }
-                None => ok = false,
-            }
+            let index = v.0 as usize;
+            let not_root = skip_raw_root(raw_pos, index, w);
+            let skip = consts[index].is_some() | not_root;
+            ok &= record_value_root(&mut roots, locs, save_off, index, kind, skip, cold);
             r += 1;
         }
         out.push(MachSafepoint {
