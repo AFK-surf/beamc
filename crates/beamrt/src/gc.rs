@@ -755,54 +755,6 @@ impl ToSpace {
     }
 }
 
-#[cold]
-#[inline(never)]
-unsafe fn copy_boxed_bulk(src: *const u64, dst: *mut u64, words: usize) {
-    unsafe { std::ptr::copy_nonoverlapping(src, dst, words) };
-}
-
-/// Copies a boxed heap object of `n` words (`n >= 1`) whose header word was already loaded.
-/// Small objects (`n <= 8`: floats, 2..7-tuples, refs, refc/sub binaries, small maps) are copied
-/// inline without a dynamic `libc memmove`/`memcpy` call; larger objects call the cold bulk helper
-/// so register allocation in `Collector::scan` is not polluted by `memcpy` clobbers.
-#[inline(always)]
-unsafe fn copy_boxed_words(src: *const u64, dst: *mut u64, header: u64, n: usize) {
-    unsafe {
-        *dst = header;
-        match n {
-            1 => {}
-            2 => {
-                *dst.add(1) = *src.add(1);
-            }
-            3 => {
-                *dst.add(1) = *src.add(1);
-                *dst.add(2) = *src.add(2);
-            }
-            4 => {
-                *dst.add(1) = *src.add(1);
-                *dst.add(2) = *src.add(2);
-                *dst.add(3) = *src.add(3);
-            }
-            5..=8 => {
-                *dst.add(1) = *src.add(1);
-                *dst.add(2) = *src.add(2);
-                *dst.add(3) = *src.add(3);
-                *dst.add(4) = *src.add(4);
-                if n >= 6 {
-                    *dst.add(5) = *src.add(5);
-                }
-                if n >= 7 {
-                    *dst.add(6) = *src.add(6);
-                }
-                if n >= 8 {
-                    *dst.add(7) = *src.add(7);
-                }
-            }
-            _ => copy_boxed_bulk(src.add(1), dst.add(1), n - 1),
-        }
-    }
-}
-
 impl TermAlloc for ToSpace {
     fn alloc_words(&mut self, words: usize) -> *mut u64 {
         self.alloc(words)
@@ -992,7 +944,7 @@ impl Collector {
                     }
                     let n = 1 + header_arity(h);
                     let dst = self.dest_alloc(promote, n);
-                    copy_boxed_words(src, dst, h, n);
+                    heap::copy_boxed_words(src, dst, h, n);
                     let nt = Eterm::make_boxed(dst).0;
                     *src = nt;
                     *slot = nt;
@@ -1136,10 +1088,10 @@ fn sweep_old_mso(
 /// Collects `p`'s heap so that at least `need` words are free in the young heap afterwards.
 pub fn collect(p: &mut Process, need: usize, force_major: bool) {
     if crate::trace::system::gc_enabled() {
-        crate::trace::system::collect(p, |p| collect_inner(p, need, force_major, 0));
+        crate::trace::system::collect(p, |p| collect_inner(p, need, force_major, 0, false));
         return;
     }
-    collect_inner(p, need, force_major, 0);
+    collect_inner(p, need, force_major, 0, false);
 }
 
 /// Collects at a dynamic-call safepoint (`beamrt_apply_mfa`, Track 9C) when the heap asks
@@ -1334,7 +1286,13 @@ fn adapt_young_target(p: &mut Process, requested_major: bool) {
     }
 }
 
-fn collect_inner(p: &mut Process, need: usize, force_major: bool, retries: u32) {
+fn collect_inner(
+    p: &mut Process,
+    need: usize,
+    force_major: bool,
+    retries: u32,
+    repack_minor: bool,
+) {
     let mailbox_roots = p.mbox.data() == crate::mailbox::MessageQueueData::OnHeap;
     if mailbox_roots {
         let heap = &mut p.heap;
@@ -1360,14 +1318,22 @@ fn collect_inner(p: &mut Process, need: usize, force_major: bool, retries: u32) 
     let young_start = p.heap.young.start() as usize;
     let htop = p.ctx.heap_top as usize;
     let high_water = p.heap.high_water.clamp(young_start, htop);
-    let promote_bound = (high_water - young_start) / 8
-        + p.heap
-            .survivors
-            .iter()
-            .map(|f| f.used_words())
-            .sum::<usize>();
+    // A minor repack pass (`repack_minor`) re-evacuates young survivors after an undersized
+    // initial minor pass at the same safepoint: age-1 objects were already promoted in pass 0,
+    // so suppress promotion here to keep age-0 survivors in young space with accurate `last_live`.
+    let promote_bound = if repack_minor {
+        0
+    } else {
+        (high_water - young_start) / 8
+            + p.heap
+                .survivors
+                .iter()
+                .map(|f| f.used_words())
+                .sum::<usize>()
+    };
 
-    let mut major = force_major || p.heap.minor_since_major >= p.heap.fullsweep_after;
+    let mut major =
+        force_major || (!repack_minor && p.heap.minor_since_major >= p.heap.fullsweep_after);
     let mut new_old_words = 0;
     if !major && promote_bound > 0 {
         let free_old = p
@@ -1378,8 +1344,16 @@ fn collect_inner(p: &mut Process, need: usize, force_major: bool, retries: u32) 
             .unwrap_or(0);
         if p.heap.old.is_none() {
             // Young space can include a one-off evacuation or allocation reserve.
-            // Size the first old block from promotable words and the adaptive target.
-            new_old_words = next_heap_size(promote_bound.max(p.heap.young_target));
+            // Give the first old block 2x headroom for multiple promotions so steady-state
+            // message/queue processes do not hit `free_old < promote_bound` on the very
+            // next minor collection, but cap the speculative headroom at the top of the
+            // small-block pool (`SMALL_LADDER_MAX_WORDS`, below `POOL_MIN_WORDS`) so it
+            // never crosses into `mmap`ed large blocks.
+            let old_headroom = promote_bound
+                .saturating_mul(2)
+                .min(crate::process::SMALL_LADDER_MAX_WORDS)
+                .max(promote_bound);
+            new_old_words = next_heap_size(old_headroom.max(p.heap.young_target));
         } else if free_old < promote_bound {
             major = true;
         }
@@ -1415,8 +1389,9 @@ fn collect_inner(p: &mut Process, need: usize, force_major: bool, retries: u32) 
     from.clear();
     from.extend(p.heap.frags.ranges().map(|(s, e)| (s, e, false)));
     from.extend(p.heap.overflow.ranges().map(|(s, e)| (s, e, false)));
+    let promote_survivors = !major && !repack_minor;
     for f in &p.heap.survivors {
-        from.extend(f.ranges().map(|(s, e)| (s, e, !major)));
+        from.extend(f.ranges().map(|(s, e)| (s, e, promote_survivors)));
     }
     if major {
         if let Some(b) = &p.heap.old {
@@ -1460,7 +1435,7 @@ fn collect_inner(p: &mut Process, need: usize, force_major: bool, retries: u32) 
         last_from_start,
         last_from_bytes,
         last_from_promote,
-        promote_limit: if major { 0 } else { high_water },
+        promote_limit: if major || repack_minor { 0 } else { high_water },
         young_start,
         young_bytes,
         to_start: top as usize,
@@ -1612,7 +1587,9 @@ fn collect_inner(p: &mut Process, need: usize, force_major: bool, retries: u32) 
             p.heap.old_top = new_old_top as usize;
         }
         GC_MINOR.add(1);
-        p.heap.minor_since_major += 1;
+        if !repack_minor {
+            p.heap.minor_since_major += 1;
+        }
     }
     p.heap.frags.clear_attached_chunks();
     p.heap.frag_words = 0;
@@ -1643,13 +1620,13 @@ fn collect_inner(p: &mut Process, need: usize, force_major: bool, retries: u32) 
     if (needs_old_rescan || p.heap_free() < need) && retries < 2 {
         // A promotion may leave an old-to-young edge. Fullsweep before exposing the
         // resulting heap to another minor collection, which does not scan old parents.
-        // Spilled survivors or a low estimate can also require an exact-size fullsweep.
-        // A minor pass
-        // only measures young live data, so the first fullsweep can still spill when the old
-        // heap holds more; the second is sized from the fullsweep's own (complete) live count.
-        // Callers (`beamrt_gc_alloc`) bump-allocate `need` words right after: returning
-        // short would write past the young block.
-        collect_inner(p, need, true, retries + 1);
+        // If pass 0 was already major, stay major; when `!major && !needs_old_rescan`,
+        // a first retry (`retries == 0`) repacks young survivors into a properly sized
+        // young block without premature promotion (`repack_minor = true`); the second
+        // retry forces an exact-size fullsweep so callers (`beamrt_gc_alloc`) are
+        // guaranteed at least `need` free words.
+        let retry_major = major || needs_old_rescan || retries >= 1;
+        collect_inner(p, need, retry_major, retries + 1, !retry_major);
     }
 }
 
@@ -2306,5 +2283,133 @@ mod mailbox_collection_tests {
         c.to.top = 0x10_4900 as *mut u64;
         assert_eq!(c.lookup_mut(0x10_4600), None);
         assert_eq!(c.lookup(0x10_4600), None);
+    }
+
+    #[test]
+    fn minor_retry_repacks_young_without_premature_promotion() {
+        use crate::process::{Entry, Process, SMALL_LADDER_MAX_WORDS};
+
+        let mut p = Process::new(
+            1,
+            Entry::Rust(None),
+            233,
+            crate::asm_ctx::alloc_stack(65536),
+        );
+        // Attach an incoming age-0 message fragment larger than the initial 233-word young heap.
+        let mut frag = HeapFrag::new();
+        let elems: Vec<Eterm> = (0..180)
+            .map(|i| heap::make_tuple(&mut frag, &[Eterm::small(i), Eterm::small(-i)]))
+            .collect();
+        let msg = heap::make_tuple(&mut frag, &elems);
+        let msg_words = frag.used_words();
+        assert!(msg_words > 700 && msg_words * 2 <= SMALL_LADDER_MAX_WORDS);
+        p.heap.attach_frag(frag);
+        p.ctx.x_regs[0] = msg.0;
+        p.live_x = 1;
+
+        // Pass 0 spills on the initial 233-word target, then retries as a minor repack
+        // (`repack_minor = true`) without prematurely promoting age-0 survivors into `old`,
+        // without double-counting `minor_since_major`, and preserving accurate `last_live`.
+        collect(&mut p, 32, false);
+        assert!(p.heap.old.is_none());
+        assert!(p.heap.last_live >= msg_words);
+        assert_eq!(p.heap.minor_since_major, 1);
+        assert!(p.heap.survivors.is_empty());
+        assert!(p.heap_free() >= 32);
+    }
+
+    #[test]
+    fn first_old_headroom_2x_and_small_ladder_cap() {
+        use crate::process::{Entry, Process, SMALL_LADDER_MAX_WORDS};
+
+        // Small age-1 promotion gets 2x headroom within the small-block pool.
+        let mut p = Process::new(
+            1,
+            Entry::Rust(None),
+            233,
+            crate::asm_ctx::alloc_stack(65536),
+        );
+        let mut frag = HeapFrag::new();
+        let elems: Vec<Eterm> = (0..180)
+            .map(|i| heap::make_tuple(&mut frag, &[Eterm::small(i), Eterm::small(-i)]))
+            .collect();
+        let msg = heap::make_tuple(&mut frag, &elems);
+        let msg_words = frag.used_words();
+        assert!(msg_words > 700 && msg_words * 2 <= SMALL_LADDER_MAX_WORDS);
+        p.heap.attach_frag(frag);
+        p.ctx.x_regs[0] = msg.0;
+        p.live_x = 1;
+
+        collect(&mut p, 0, false);
+        assert!(p.heap.old.is_none());
+        collect(&mut p, 0, false);
+        let old = p.heap.old.as_ref().expect("old generation allocated on age-1 promotion");
+        assert!(
+            old.words() >= msg_words * 2 && old.words() <= SMALL_LADDER_MAX_WORDS,
+            "small first old block ({}) should get 2x headroom within small-block pool (msg={})",
+            old.words(),
+            msg_words
+        );
+
+        // Speculative 2x headroom must cap at `SMALL_LADDER_MAX_WORDS` (10,946) instead of
+        // crossing into `mmap`ed large blocks (`POOL_MIN_WORDS = 16,384`).
+        let mut p2 = Process::new(
+            2,
+            Entry::Rust(None),
+            SMALL_LADDER_MAX_WORDS,
+            crate::asm_ctx::alloc_stack(65536),
+        );
+        let mut big_frag = HeapFrag::new();
+        let big_elems: Vec<Eterm> = (0..1600)
+            .map(|i| heap::make_tuple(&mut big_frag, &[Eterm::small(i), Eterm::small(-i)]))
+            .collect();
+        let big_msg = heap::make_tuple(&mut big_frag, &big_elems);
+        let big_words = big_frag.used_words();
+        assert!(big_words > SMALL_LADDER_MAX_WORDS / 2 && big_words < SMALL_LADDER_MAX_WORDS);
+        p2.heap.attach_frag(big_frag);
+        p2.ctx.x_regs[0] = big_msg.0;
+        p2.live_x = 1;
+
+        collect(&mut p2, 0, false);
+        assert!(p2.heap.old.is_none());
+        collect(&mut p2, 0, false);
+        let old2 = p2.heap.old.as_ref().expect("old generation allocated");
+        assert_eq!(
+            old2.words(),
+            SMALL_LADDER_MAX_WORDS,
+            "speculative 2x headroom must cap at SMALL_LADDER_MAX_WORDS ({})",
+            SMALL_LADDER_MAX_WORDS
+        );
+    }
+
+    #[test]
+    fn major_spill_retry_stays_major_with_no_old_generation() {
+        use crate::process::{Entry, Process};
+
+        let mut p = Process::new(
+            3,
+            Entry::Rust(None),
+            233,
+            crate::asm_ctx::alloc_stack(65536),
+        );
+        let mut frag = HeapFrag::new();
+        let elems: Vec<Eterm> = (0..180)
+            .map(|i| heap::make_tuple(&mut frag, &[Eterm::small(i), Eterm::small(-i)]))
+            .collect();
+        let msg = heap::make_tuple(&mut frag, &elems);
+        let msg_words = frag.used_words();
+        assert!(msg_words > 700);
+        p.heap.attach_frag(frag);
+        p.ctx.x_regs[0] = msg.0;
+        p.live_x = 1;
+
+        // A forced major collection that spills on pass 0 must retry as major rather than
+        // downgrading to a minor collection (which would allocate `old` and bump `minor_since_major`).
+        collect(&mut p, 32, true);
+        assert!(p.heap.old.is_none());
+        assert_eq!(p.heap.minor_since_major, 0);
+        assert!(p.heap.survivors.is_empty());
+        assert!(p.heap.last_live >= msg_words);
+        assert!(p.heap_free() >= 32);
     }
 }
