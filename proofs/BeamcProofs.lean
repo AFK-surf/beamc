@@ -45,6 +45,7 @@ import BeamcProofs.Sim.SsaToMach.MachLowerParallelEncode
 import BeamcProofs.Sim.SsaToMach.MachLowerSafepoints
 import BeamcProofs.Sim.SsaToMach.MachLowerStackMap
 import BeamcProofs.Sim.SsaToMach.MachLowerWitness
+import BeamcProofs.Sim.SsaToMach.PhysMachRegCheckBridge
 import BeamcProofs.Frontend
 import BeamcProofs.Frontend.DecodeParserFacts
 import BeamcProofs.Frontend.DecodeSoundness
