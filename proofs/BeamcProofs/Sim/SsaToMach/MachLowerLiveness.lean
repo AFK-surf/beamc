@@ -175,6 +175,39 @@ private theorem phys_reg_injective {r q : U8}
   simp only [physLocToMachLoc] at same
   split at same <;> split at same <;> simp_all <;> apply UScalar.eq_of_val_eq <;> omega
 
+private theorem save_read_spill {saved : Slice I32} {copies : List (U8 × I32)}
+    {layout : MachFrameLayout} (area : RegisterSaveArea layout saved)
+    (fromTable : ∀ r off, (r, off) ∈ copies → saved.val[r.val]? = some off ∧ 0 ≤ off.val)
+    {off : I32} (below : off.val.toNat + 8 ≤ layout.spillBytes) (m : PhysMach) :
+    (saveLiveRegisters copies m).read (.slot off.val.toNat) = m.read (.slot off.val.toNat) := by
+  apply read_write_many _ (.inl rfl)
+  intro v written
+  obtain ⟨⟨reg, slot⟩, member, atSlot⟩ := List.mem_map.mp written
+  have ⟨indexed, nonnegative⟩ := fromTable reg slot member
+  have range := (area.fits reg.val slot indexed nonnegative).1
+  have equals := congrArg Prod.fst atSlot
+  simp only [Loc.slot.injEq] at equals
+  omega
+
+private theorem save_read_reg (copies : List (U8 × I32)) (m : PhysMach) (reg : U8) :
+    (saveLiveRegisters copies m).read (physLocToMachLoc (.Reg reg)) =
+      m.read (physLocToMachLoc (.Reg reg)) := by
+  apply read_write_many _ (.inl rfl)
+  intro v written
+  obtain ⟨⟨other, off⟩, _, written⟩ := List.mem_map.mp written
+  have same := congrArg Prod.fst written
+  simp only [physLocToMachLoc] at same
+  split at same <;> cases same
+
+private theorem restore_read_other {copies : List (U8 × I32)} {loc : Loc}
+    (untouched : ∀ r off, (r, off) ∈ copies → physLocToMachLoc (.Reg r) ≠ loc)
+    (m : PhysMach) :
+    (restoreLiveRegisters copies m).read loc = m.read loc := by
+  apply read_write_many _ (.inl rfl)
+  intro v written
+  obtain ⟨⟨reg, off⟩, member, atLoc⟩ := List.mem_map.mp written
+  exact (untouched reg off member (congrArg Prod.fst atLoc)).elim
+
 theorem cold_save_live {f : ssa.SsaFunction} {t : Target} {frame : U32} {locs : Table}
     {values : List ssa.ValId} {saved : Slice I32} {copies : List (U8 × I32)}
     {layout : MachFrameLayout} (area : RegisterSaveArea layout saved) (spill : frame.val ≤ layout.spillBytes)
@@ -188,16 +221,8 @@ theorem cold_save_live {f : ssa.SsaFunction} {t : Target} {frame : U32} {locs : 
     obtain ⟨_, _, accepted⟩ := locations id.val _ found
     have below := spill_disjoint_saveArea spill accepted
     refine ⟨_, _, found, .spill off, ?_⟩
-    rw [← matching]
-    congr 1
-    apply read_write_many _ (.inl rfl)
-    intro v written
-    obtain ⟨⟨reg, slot⟩, member, atSlot⟩ := List.mem_map.mp written
-    have ⟨indexed, nonnegative⟩ := plan.fromTable reg slot member
-    have range := (area.fits reg.val slot indexed nonnegative).1
-    have equals := congrArg Prod.fst atSlot
-    simp only [Loc.slot.injEq] at equals
-    omega
+    rw [show physLocToMachLoc (.SpillSlot off) = .slot off.val.toNat from rfl] at matching
+    rwa [save_read_spill area plan.fromTable below]
   | Reg reg =>
     obtain ⟨off, written⟩ := plan.covers id live reg found
     obtain ⟨indexed, nonnegative⟩ := plan.fromTable reg off written
@@ -229,14 +254,12 @@ theorem cold_restore_live {locs : Table} {values : List ssa.ValId} {saved : Slic
   refine ⟨loc, found, ?_⟩
   cases savedAt with
   | spill off =>
-    rw [← value]
-    congr 1
-    apply read_write_many _ (.inl rfl)
-    intro v written
-    obtain ⟨⟨reg, source⟩, _, atSlot⟩ := List.mem_map.mp written
-    have equals := congrArg Prod.fst atSlot
-    simp only [physLocToMachLoc] at equals
-    split at equals <;> cases equals
+    change some ((restoreLiveRegisters copies m).read (.slot off.val.toNat)) = env id.val
+    rw [restore_read_other _ m]
+    · exact value
+    · intro r pos _ eq
+      simp only [physLocToMachLoc] at eq
+      split at eq <;> cases eq
   | @register reg off lookup nonnegative =>
     rw [← value]
     congr 1
@@ -327,5 +350,132 @@ theorem cold_save_clobber_restore {f : ssa.SsaFunction} {t : Target} {frame : U3
     PhysLive locs values env (restoreLiveRegisters copies
       (physMachClobberRegs (saveLiveRegisters copies m) newGpr newFpr)) :=
   cold_restore_live plan validRegs ((cold_save_live area spill accepted plan before).clobber newGpr newFpr)
+
+
+/-- The compare thunk can overwrite its first four argument registers and
+its C return register. This is the filter used by `cold_live_bif_cmp_regs`. -/
+def bifCmpClobbers (ri : beamc_core.mach.RegInfo) : List U8 :=
+  ri.cret :: ri.args.val.take 4
+
+/-- Save exactly the live subset selected by the helper's clobber set. Stores
+and reloads use the same offsets as the full cold-save path. -/
+structure PartialColdSavePlan (locs : Table) (values : List ssa.ValId) (saved : Slice I32)
+    (clobbers : List U8) (copies : List (U8 × I32)) : Prop where
+  fromTable : ∀ r off, (r, off) ∈ copies → saved.val[r.val]? = some off ∧ 0 ≤ off.val
+  selected : ∀ r off, (r, off) ∈ copies →
+    r ∈ clobbers ∧ ∃ id ∈ values, locs.val[id.val]? = some (some (.Reg r))
+  covers : ∀ id ∈ values, ∀ r ∈ clobbers, locs.val[id.val]? = some (some (.Reg r)) →
+    ∃ off, (r, off) ∈ copies
+
+/-- Non-collecting helpers preserve all frame slots and all registers outside
+their clobber set. These are exactly the reads the restore sequence relies on. -/
+def PreservesOutsideClobbers (clobbers : List U8) (before after : PhysMach) : Prop :=
+  ∀ loc, (∀ r ∈ clobbers, physLocToMachLoc (.Reg r) ≠ loc) →
+    after.read loc = before.read loc
+
+theorem cold_partial_save_restore {f : ssa.SsaFunction} {t : Target} {frame : U32}
+    {locs : Table} {values : List ssa.ValId} {saved : Slice I32} {copies : List (U8 × I32)}
+    {clobbers : List U8} {layout : MachFrameLayout}
+    (area : RegisterSaveArea layout saved) (spill : frame.val ≤ layout.spillBytes)
+    (accepted : LocationsOK t frame f.val_types locs)
+    (plan : PartialColdSavePlan locs values saved clobbers copies)
+    (boundedClobbers : ∀ reg ∈ clobbers, reg.val < 64)
+    {env : SsaEnv UInt64} {before returned : PhysMach} (live : PhysLive locs values env before)
+    (helper : PreservesOutsideClobbers clobbers (saveLiveRegisters copies before) returned) :
+    PhysLive locs values env (restoreLiveRegisters copies returned) := by
+  have noSlot (off : Nat) (reg : U8) : physLocToMachLoc (.Reg reg) ≠ .slot off := by
+    simp only [physLocToMachLoc]
+    split <;> simp
+  have readSlot (off : Nat) : returned.read (.slot off) = (saveLiveRegisters copies before).read (.slot off) :=
+    helper _ (fun r _ => noSlot off r)
+  have regFits {id : ssa.ValId} {r : U8} (row : locs.val[id.val]? = some (some (.Reg r))) : r.val < 64 := by
+    obtain ⟨_, _, valid⟩ := accepted id.val _ row
+    exact machLocOK_reg_lt_64 valid
+  have copiesFit (r : U8) (off : I32) (member : (r, off) ∈ copies) : r.val < 64 := by
+    obtain ⟨_, id, _, atLoc⟩ := plan.selected r off member
+    exact regFits atLoc
+  intro id member
+  obtain ⟨loc, atLoc, original⟩ := live id member
+  cases loc with
+  | SpillSlot off =>
+    obtain ⟨_, _, valid⟩ := accepted id.val _ atLoc
+    have below := spill_disjoint_saveArea spill valid
+    refine ⟨_, atLoc, ?_⟩
+    change some ((restoreLiveRegisters copies returned).read (.slot off.val.toNat)) = env id.val
+    rw [restore_read_other (fun r _ _ => noSlot _ r), readSlot, save_read_spill area plan.fromTable below]
+    exact original
+  | Reg r =>
+    by_cases changed : r ∈ clobbers
+    · have single : ColdSavePlan locs [id] saved copies := by
+        refine ⟨plan.fromTable, ?_⟩
+        intro val selected reg row
+        have equal : val = id := List.mem_singleton.mp selected
+        subst val
+        have equal : reg = r := by
+          have same := Option.some.inj (Option.some.inj (row.symm.trans atLoc))
+          cases same
+          rfl
+        subst reg
+        exact plan.covers id member r changed atLoc
+      have one : PhysLive locs [id] env before := by
+        intro other selected
+        obtain rfl := List.mem_singleton.mp selected
+        exact ⟨_, atLoc, original⟩
+      have savedLive := cold_save_live area spill accepted single one
+      have afterCall : ColdPhysLive locs [id] saved env returned := by
+        intro other selected
+        obtain ⟨where_, slot, row, savedAt, sameValue⟩ := savedLive other selected
+        refine ⟨where_, slot, row, savedAt, ?_⟩
+        cases savedAt <;> rwa [readSlot]
+      exact cold_restore_live single copiesFit afterCall id List.mem_cons_self
+    · have untouched (reg : U8) (marked : reg ∈ clobbers) (bounded : reg.val < 64) :
+          physLocToMachLoc (.Reg reg) ≠ physLocToMachLoc (.Reg r) :=
+        fun same => changed (phys_reg_injective bounded (regFits atLoc) same ▸ marked)
+      refine ⟨_, atLoc, ?_⟩
+      rw [restore_read_other (fun reg off inCopies =>
+        untouched reg (plan.selected reg off inCopies).1 (copiesFit reg off inCopies)),
+        helper _ (fun reg marked => untouched reg marked (boundedClobbers reg marked)), save_read_reg]
+      exact original
+
+
+theorem bif_cmp_clobbers_bounded {t : Target} {ri : beamc_core.mach.RegInfo}
+    (regInfo : mach.reg_info t = ok ri) : ∀ r ∈ bifCmpClobbers ri, r.val < 64 := by
+  intro r member
+  have inIndices := List.mem_map_of_mem (f := UScalar.val) member
+  cases t <;> simp only [mach.reg_info] at regInfo <;> cases Result.ok_injective regInfo <;>
+    simp [bifCmpClobbers, beamc_core.mach.X86_REGS, beamc_core.mach.A64_REGS,
+      beamc_core.mach.X86_ARGS, beamc_core.mach.A64_ARGS, Array.make, Array.to_slice] at inIndices <;> omega
+
+/-- The production cold point uses its actual across set and the compare
+thunk's ABI subset. The non-GC helper preserves unselected locations. -/
+theorem validated_lower_rt_bif_cmp_point {low : BeamcCore.Mach.lower_rt.LowFunction}
+    {live : lower_rt.Liveness} {webs : lower_rt.BsWebs} {consts : alloc.vec.Vec (Option U64)}
+    {t : Target} {w : witness.FuncRegAllocWitness} {locs : Table} {ri : beamc_core.mach.RegInfo}
+    (liveness : lower_rt.compute_liveness low.ssa = ok live)
+    (matchedWebs : lower_rt.bs_webs_impl low.ssa (some live) = ok webs)
+    (constants : lower_rt.const_table low.ssa = ok consts)
+    (accepted : mach.validate_regalloc_w low.ssa live webs t w = ok (.Ok locs))
+    (regInfo : mach.reg_info t = ok ri)
+    {b i : Usize} {body : ssa.SsaBlock} {ins : ssa.SsaInstr}
+    (atBlock : low.ssa.blocks.val[b.val]? = some body) (atInstr : body.instrs.val[i.val]? = some ins)
+    (cold : mach.is_cold_safepoint low.ssa consts.deref webs b i = ok true)
+    {detail : lower_rt.BlockLive} {across : alloc.vec.Vec ssa.ValId}
+    (computed : lower_rt.block_live_detail low.ssa live b = ok detail)
+    (liveAcross : lower_rt.across_set low.ssa detail b i = ok across)
+    {layout : MachFrameLayout} {saved : Slice I32} {copies : List (U8 × I32)}
+    (area : RegisterSaveArea layout saved) (spill : w.frame_size.val ≤ layout.spillBytes)
+    (plan : PartialColdSavePlan locs across.val saved (bifCmpClobbers ri) copies) :
+    lower_rt.instr_forces_spill_w low.ssa webs ins = ok false ∧
+      lower_rt.across_set low.ssa detail b i = ok across ∧
+      InstructionAllocation low.ssa webs locs detail b i ins ∧
+      ∀ env before returned, PhysLive locs across.val env before →
+        PreservesOutsideClobbers (bifCmpClobbers ri) (saveLiveRegisters copies before) returned →
+        PhysLive locs across.val env (restoreLiveRegisters copies returned) := by
+  obtain ⟨_, _, detailRun, _, _, instruction, _, _, _⟩ :=
+    validated_lower_rt_point liveness matchedWebs constants accepted atBlock atInstr
+  cases Result.ok_injective (computed.symm.trans detailRun)
+  obtain ⟨_, _, _, locations, _, _⟩ := validate_regalloc_w_sound accepted
+  exact ⟨(cold_safepoint_classification atBlock atInstr cold).2, liveAcross, instruction,
+    fun _ _ _ => cold_partial_save_restore area spill locations plan (bif_cmp_clobbers_bounded regInfo)⟩
 
 end BeamcProofs.Sim.SsaToMach.MachLowerLiveness
