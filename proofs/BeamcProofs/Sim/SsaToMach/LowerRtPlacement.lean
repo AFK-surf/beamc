@@ -344,55 +344,107 @@ theorem hoist_reds_large_debit {block : ssa.SsaBlock} {cost : U32} {out : alloc.
   · rw [ReductionPlacement.debitImmediate_val, ReductionPlacement.emittedCost_large (by omega)]
     rfl
 
-private theorem insert_rows_block_count {rows : alloc.vec.Vec ssa.SsaBlock}
-    {count cursor : Usize} {costs : alloc.vec.Vec U32} {needs : alloc.vec.Vec Bool}
-    {initial out : ssa.SsaFunction}
-    (run : lower_rt.insert_cycle_reductions_loop5 rows count costs cursor needs initial = ok out) :
-    out.blocks.val.length = initial.blocks.val.length := by
+/-- Runtime reduction accounting is erased from CoreSSA instruction rows. -/
+def keepInstruction : ssa.SsaInstr → Bool
+  | .RedsCheck _ => false
+  | _ => true
+
+/-- The part of a production block preserved by reduction placement. -/
+def blockWithoutReductions (block : ssa.SsaBlock) :
+    ssa.BlockId × alloc.vec.Vec ssa.ValId × ssa.SsaTerm × List ssa.SsaInstr :=
+  (block.id, block.params, block.term, block.instrs.val.filter keepInstruction)
+
+private theorem hoist_reds_filter {block : ssa.SsaBlock} {charge : U32}
+    {out : alloc.vec.Vec ssa.SsaInstr} (run : lower_rt.hoist_reds block charge = ok out) :
+    out.val.filter keepInstruction = block.instrs.val.filter keepInstruction := by
+  rw [hoist_reds_rows_of_ok run, List.filter_append, List.filter_filter]
+  have combine (i : ssa.SsaInstr) : (keepInstruction i && !charging i) = keepInstruction i := by
+    cases i <;> simp [charging, keepInstruction]
+  simp only [combine]
+  split <;> rfl
+
+/-- Erase only the instruction storage from the function record. -/
+def functionHeader (f : ssa.SsaFunction) : ssa.SsaFunction :=
+  { f with blocks := alloc.vec.Vec.new _ }
+
+private theorem insert_rows_preserved {count cursor : Usize} {costs : alloc.vec.Vec U32}
+    {needs : alloc.vec.Vec Bool} {initial out : ssa.SsaFunction}
+    (run : lower_rt.insert_cycle_reductions_loop5 initial.blocks count costs cursor needs initial =
+      ok out) :
+    functionHeader out = functionHeader initial ∧
+      out.blocks.val.map blockWithoutReductions = initial.blocks.val.map blockWithoutReductions := by
   unfold lower_rt.insert_cycle_reductions_loop5 at run
-  refine loop_partial _ (fun (_, _, f) => f.blocks.val.length = initial.blocks.val.length)
-    (fun f => f.blocks.val.length = initial.blocks.val.length) ?_ _ rfl _ run
-  rintro ⟨cost, b, current⟩ length
+  refine loop_partial _
+    (fun (_, _, f) => functionHeader f = functionHeader initial ∧
+      f.blocks.val.map blockWithoutReductions =
+      initial.blocks.val.map blockWithoutReductions)
+    (fun f => functionHeader f = functionHeader initial ∧
+      f.blocks.val.map blockWithoutReductions =
+      initial.blocks.val.map blockWithoutReductions) ?_ _ ⟨rfl, rfl⟩ _ run
+  rintro ⟨cost, b, current⟩ ⟨header, preserved⟩
   constructor
   · intro result finished
     simp only [lower_rt.insert_cycle_reductions_loop5.body] at finished
     split at finished
-    · obtain ⟨_, _, rest⟩ := (bind_eq_ok _ _ _).mp finished
-      obtain ⟨_, _, rest⟩ := (bind_eq_ok _ _ _).mp rest
-      obtain ⟨_, _, rest⟩ := (bind_eq_ok _ _ _).mp rest
-      obtain ⟨_, _, rest⟩ := (bind_eq_ok _ _ _).mp rest
-      obtain ⟨_, _, rest⟩ := (bind_eq_ok _ _ _).mp rest
-      obtain ⟨⟨_, _⟩, _, rest⟩ := (bind_eq_ok _ _ _).mp rest
+    · iterate 5
+        obtain ⟨_, _, finished⟩ := (bind_eq_ok _ _ _).mp finished
+      obtain ⟨⟨_, _⟩, _, rest⟩ := (bind_eq_ok _ _ _).mp finished
       obtain ⟨_, _, advanced⟩ := (bind_eq_ok _ _ _).mp rest
       cases Result.ok_injective advanced
     · cases Result.ok_injective finished
-      exact length
+      exact ⟨header, preserved⟩
   · rintro ⟨nextCost, nextIndex, next⟩ continued
     simp only [lower_rt.insert_cycle_reductions_loop5.body] at continued
     split at continued
     · obtain ⟨_, _, rest⟩ := (bind_eq_ok _ _ _).mp continued
       obtain ⟨_, _, rest⟩ := (bind_eq_ok _ _ _).mp rest
+      obtain ⟨original, read, rest⟩ := (bind_eq_ok _ _ _).mp rest
       obtain ⟨_, _, rest⟩ := (bind_eq_ok _ _ _).mp rest
-      obtain ⟨_, _, rest⟩ := (bind_eq_ok _ _ _).mp rest
-      obtain ⟨_, _, rest⟩ := (bind_eq_ok _ _ _).mp rest
+      obtain ⟨rows, hoisted, rest⟩ := (bind_eq_ok _ _ _).mp rest
       obtain ⟨⟨block, write⟩, opened, rest⟩ := (bind_eq_ok _ _ _).mp rest
       obtain ⟨_, _, advanced⟩ := (bind_eq_ok _ _ _).mp rest
       have same := congrArg (fun st : alloc.vec.Vec U32 × Usize × ssa.SsaFunction => st.2.2)
         (ControlFlow.cont.inj (Result.ok_injective advanced))
       dsimp only at same
       subst next
-      obtain ⟨_, _, rfl⟩ := vidx_mut_ok _ _ _ _ opened
-      simpa only [alloc.vec.Vec.set_val_eq, List.length_set] using length
+      obtain ⟨originalBound, rfl⟩ := vidx_ok _ _ _ read
+      obtain ⟨currentBound, rfl, rfl⟩ := vidx_mut_ok _ _ _ _ opened
+      have row := congrArg (fun xs => xs[b.val]?) preserved
+      simp only [List.getElem?_map, List.getElem?_eq_getElem originalBound,
+        List.getElem?_eq_getElem currentBound, Option.map_some, Option.some.injEq] at row
+      have updated :
+          blockWithoutReductions { current.blocks.val[b.val] with instrs := rows } =
+            blockWithoutReductions current.blocks.val[b.val] := by
+        have instrs := congrArg (fun view => view.2.2.2) row
+        simp only [blockWithoutReductions] at instrs ⊢
+        rw [hoist_reds_filter hoisted, instrs]
+      refine ⟨header, ?_⟩
+      dsimp only
+      rw [alloc.vec.Vec.set_val_eq, List.map_set, updated]
+      apply List.ext_getElem?
+      intro j
+      by_cases atSlot : j = b.val
+      · subst j
+        rw [List.getElem?_set_self (by simpa), ← preserved]
+        simp [List.getElem?_eq_getElem currentBound]
+      · rw [List.getElem?_set_ne (Ne.symm atSlot), preserved]
     · cases Result.ok_injective continued
 
-/-- The production placement pass clones the function and updates the
-instruction lists in its existing block slots. -/
-theorem insert_cycle_reductions_block_count {f out : ssa.SsaFunction}
+/-- The real pass preserves block order, ids, parameters, terminators and
+all instructions other than reduction checks. -/
+theorem insert_cycle_reductions_layout {f out : ssa.SsaFunction}
     (run : lower_rt.insert_cycle_reductions f = ok out) :
-    out.blocks.val.length = f.blocks.val.length := by
+    functionHeader out = functionHeader f ∧
+      out.blocks.val.map blockWithoutReductions = f.blocks.val.map blockWithoutReductions := by
   simp only [lower_rt.insert_cycle_reductions, clone_function, lift, bind_ok] at run
   iterate 18
     obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
-  exact insert_rows_block_count run
+  exact insert_rows_preserved run
+
+/-- The production placement pass updates instructions in existing block slots. -/
+theorem insert_cycle_reductions_block_count {f out : ssa.SsaFunction}
+    (run : lower_rt.insert_cycle_reductions f = ok out) :
+    out.blocks.val.length = f.blocks.val.length := by
+  simpa only [List.length_map] using congrArg List.length (insert_cycle_reductions_layout run).2
 
 end BeamcProofs.Sim.SsaToMach.LowerRtPlacement

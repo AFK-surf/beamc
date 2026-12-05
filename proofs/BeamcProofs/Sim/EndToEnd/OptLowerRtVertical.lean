@@ -1,6 +1,7 @@
 import BeamcProofs.Opt.FullPassSound.SymbolicFullTrace
 import BeamcProofs.Opt.FullPassSound.Gvn.ReferenceLink
 import BeamcProofs.Sim.SsaToMach.LowerRtHeap
+import BeamcProofs.Sim.SsaToMach.LowerRtReductionLink
 import BeamcProofs.Sim.SsaToMach.LowerRtBackedge
 import BeamcProofs.Sim.SsaToMach.LowerRtEmitted
 
@@ -17,29 +18,26 @@ open SsaToMach.CheckedBlock
 open SsaToMach.CycleReductions (localPoints HoistedBackedge X86BackedgeEmitted A64BackedgeEmitted
   x86_hoisted_backedge a64_hoisted_backedge)
 open SsaToMach.LowerRtPlacement (CheckedLowering)
+open SsaToMach.LowerRtReductionLink (ExternalOutside EntryAgreement inserted_finite)
 
 /-- Locate the selected entry in the actual projection of the optimizer's
-output with the checked function installed in its original slot. The
-finite trace bridge is the semantic obligation for that lowering. -/
-structure PlacedEntry {World : Type} (runtime : Runtime World)
+output with the checked function installed in its original slot. -/
+structure PlacedEntry {World : Type}
     (q : ssa.SsaProgram) (slot : Usize) (withHeap : ssa.SsaFunction) (external : FullMachine.Exports)
-    (optimized lowered : FullSsa.Program) (start entry : FullMachine.State World)
+    (optimized lowered : FullSsa.Program) (entry : FullMachine.State World)
     (base block : Nat) : Prop where
   optimizedProgram : CoreToFullSsa.program q external = some optimized
   loweredProgram : CoreToFullSsa.program (replaceFunction q slot withHeap) external = some lowered
   functionAt : CoreToFullSsa.ModuleFunctionAt (replaceFunction q slot withHeap) withHeap base
   blockInFunction : block < withHeap.blocks.val.length
   entryAt : entry.frame.point = ⟨withHeap.mod_atom.val, CoreToFullSsa.blockPc withHeap base block⟩
-  finite : ∀ projected, CoreToFullSsa.program q external = some projected →
-    ObservableTraceRefines (executionTraces runtime lowered entry)
-      (executionTraces runtime projected start)
 
 /-- The selected reduction check is read from the linked code at the PC
 of the actual CoreSSA block in the replacement function. -/
 def PlacedEntry.site {World : Type} {runtime : Runtime World}
     {q : ssa.SsaProgram} {slot : Usize} {withHeap : ssa.SsaFunction} {external : FullMachine.Exports}
-    {optimized lowered : FullSsa.Program} {start entry : FullMachine.State World} {base block : Nat}
-    (linked : PlacedEntry runtime q slot withHeap external optimized lowered start entry base block)
+    {optimized lowered : FullSsa.Program} {entry : FullMachine.State World} {base block : Nat}
+    (linked : PlacedEntry q slot withHeap external optimized lowered entry base block)
     (found : slot.val < q.functions.val.length) (body : SiteBody lowered runtime entry)
     (head : (withHeap.blocks.val[block]'linked.blockInFunction).instrs.val[0]? =
       some (.RedsCheck body.cost)) : Site lowered runtime entry where
@@ -70,6 +68,26 @@ private theorem Site.source_return {World : Type} {runtime : Runtime World}
   rw [eraseRuntimeEvents_append, exactTrace]
   cases decide (entry.process.reds < site.cost.val) <;> rfl
 
+/-- The residual finite-trace proof starts after reduction placement. The
+first production stage is supplied by its general linked simulation. -/
+theorem PlacedEntry.finite {World : Type} {runtime : Runtime World}
+    {q : ssa.SsaProgram} {slot : Usize} {withReds withHeap : ssa.SsaFunction}
+    {external : FullMachine.Exports} {optimized lowered redsProgram : FullSsa.Program}
+    {start redsEntry entry : FullMachine.State World} {base block : Nat}
+    (linked : PlacedEntry q slot withHeap external optimized lowered entry base block)
+    {f : ssa.SsaFunction} (atSlot : q.functions.val[slot.val]? = some f)
+    (inserted : BeamcCore.LowerRt.lower_rt.insert_cycle_reductions f = ok withReds)
+    (redProjection : CoreToFullSsa.program (replaceFunction q slot withReds) external = some redsProgram)
+    (outside : ExternalOutside external f.mod_atom.val)
+    (related : EntryAgreement atSlot withReds start redsEntry)
+    (remaining : ObservableTraceRefines (executionTraces runtime lowered entry)
+      (executionTraces runtime redsProgram redsEntry)) :
+    ObservableTraceRefines (executionTraces runtime lowered entry)
+      (executionTraces runtime optimized start) := by
+  have reductions := inserted_finite runtime atSlot inserted outside linked.optimizedProgram
+    redProjection related
+  exact fun _ trace => reductions _ (remaining _ trace)
+
 /-- Link the real optimizer invocation, the checked lowering of its selected
 function and the emitted conditional-return and backedge regions. The input
 to `CheckedLowering` is already split or has no wide operations. Conditional
@@ -86,7 +104,13 @@ theorem optimize_with_stats_to_native_site
     (checks : CheckedLowering q.functions.val[slot.val] withReds rebuilt floated withHeap)
     {external : FullMachine.Exports} {lowered : FullSsa.Program} {entry : FullMachine.State World}
     {base block : Nat}
-    (linked : PlacedEntry runtime q slot withHeap external (program q) lowered (initial q) entry base block)
+    (linked : PlacedEntry q slot withHeap external (program q) lowered entry base block)
+    {redsProgram : FullSsa.Program} {redsEntry : FullMachine.State World}
+    (redProjection : CoreToFullSsa.program (replaceFunction q slot withReds) external = some redsProgram)
+    (outside : ExternalOutside external (q.functions.val[slot.val]'found).mod_atom.val)
+    (related : EntryAgreement (List.getElem?_eq_getElem found) withReds (initial q) redsEntry)
+    (remaining : ObservableTraceRefines (executionTraces runtime lowered entry)
+      (executionTraces runtime redsProgram redsEntry))
     (body : SiteBody lowered runtime entry)
     (head : (withHeap.blocks.val[block]'linked.blockInFunction).instrs.val[0]? =
       some (.RedsCheck body.cost))
@@ -127,7 +151,9 @@ theorem optimize_with_stats_to_native_site
     site.x86_with_preemption placement m value clobber x86Flags stack atStart flags x86Counter tested encoded
   obtain ⟨aout, ae, aaddr, aquiet, aemit, aok, aend, arun, _, _, _, abound⟩ :=
     site.a64_with_preemption placement m value clobber a64Flags stack atStart flags a64Counter tested encoded
-  exact ⟨optRefines, optRefines.finite _ (linked.finite _ linked.optimizedProgram _
+  have lowerRefines := linked.finite (List.getElem?_eq_getElem found) checks.inserted
+    redProjection outside related remaining
+  exact ⟨optRefines, optRefines.finite _ (lowerRefines _
       (Site.source_return site placement value xrun)),
     ⟨xout, xe, xaddr, xquiet, xemit, xok, xend, xrun, xbound⟩,
     ⟨aout, ae, aaddr, aquiet, aemit, aok, aend, arun, abound⟩,
