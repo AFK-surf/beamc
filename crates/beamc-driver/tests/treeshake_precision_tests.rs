@@ -1,0 +1,504 @@
+//! End-to-end and adversarial soundness tests for function-level `--tree-shake` precision.
+//!
+//! 1. `hello_io_tree_shake_e2e_zero_link_extra`: compiles and runs a minimal `io:format("hello~n")`
+//!    program against the full OTP `erts`/`kernel`/`stdlib` `.beam` set with `--tree-shake` and
+//!    zero extra linker flags, verifying `zstd` is pruned and the executable prints `hello\n`.
+//! 2. `hello_pure_tree_shake_e2e_minimal_modules`: verifies a pure `main() -> ok.` program prunes
+//!    almost all of OTP and runs cleanly with zero extra linker flags.
+//! 3. `adversarial_dynamic_dispatch_and_behaviours_not_pruned`: verifies with real `erlc`-compiled
+//!    `.beam` modules that `apply/3`, `?MODULE` callbacks (`gen_server`), external behaviour
+//!    callbacks, `supervisor` map child specs, escaping 2-tuples (`gen_event`), Elixir Protocol
+//!    dispatch, embedded `.app` literals, arity-scoped `OP_APPLY`, static `spawn(M, F, Args)`, and
+//!    discarded local 2-tuple tags all behave soundly and accurately.
+
+mod common;
+
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::OnceLock;
+
+use beamc_driver::link::{host_target, link_executable};
+use beamc_driver::treeshake::{tree_shake_beams, TreeShakeConfig};
+use beamc_driver::{append_entry_glue, compile_beams, entry_xentry_symbol, write_object};
+use common::TempDir;
+
+fn libbeamrt() -> &'static Path {
+    static LIB: OnceLock<PathBuf> = OnceLock::new();
+    LIB.get_or_init(|| {
+        if let Some(p) = std::env::var_os("BEAMRT_LIB") {
+            return PathBuf::from(p);
+        }
+        let exe = std::env::current_exe().unwrap();
+        let mut cands: Vec<PathBuf> = Vec::new();
+        let mut scan = |dir: &Path, prefix: &str| {
+            if let Ok(rd) = std::fs::read_dir(dir) {
+                for e in rd.flatten() {
+                    let n = e.file_name().to_string_lossy().into_owned();
+                    if n.starts_with(prefix) && n.ends_with(".a") {
+                        cands.push(e.path());
+                    }
+                }
+            }
+        };
+        for dir in exe.ancestors() {
+            if matches!(
+                dir.file_name().and_then(|n| n.to_str()),
+                Some("debug" | "release")
+            ) {
+                scan(dir, "libbeamrt");
+                scan(&dir.join("deps"), "libbeamrt-");
+                if let Ok(rd) = std::fs::read_dir(dir.join("build").join("beamrt")) {
+                    for e in rd.flatten() {
+                        scan(&e.path().join("out"), "libbeamrt-");
+                    }
+                }
+                break;
+            }
+        }
+        cands
+            .into_iter()
+            .max_by_key(|p| p.metadata().and_then(|m| m.modified()).ok())
+            .expect("libbeamrt.a not found (beamrt is a dev-dependency; or set BEAMRT_LIB)")
+    })
+}
+
+fn find_tool(env_var: &str, name: &str) -> Option<PathBuf> {
+    if let Ok(p) = std::env::var(env_var) {
+        let pb = PathBuf::from(p);
+        if pb.is_file() {
+            return Some(pb);
+        }
+    }
+    std::env::var_os("PATH").and_then(|paths| {
+        std::env::split_paths(&paths)
+            .map(|d| d.join(name))
+            .find(|p| p.is_file())
+    })
+}
+
+fn otp_core_beams() -> Option<Vec<(String, Vec<u8>)>> {
+    let erl = find_tool("BEAMC_ERL", "erl")?;
+    let out = Command::new(erl)
+        .args(["-noshell", "-eval", "io:format(\"~s\",[code:root_dir()]), halt()."])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let root = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
+    let lib_dir = root.join("lib");
+    let mut paths = Vec::new();
+    for entry in std::fs::read_dir(&lib_dir).ok()?.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with("erts-")
+            || name.starts_with("kernel-")
+            || name.starts_with("stdlib-")
+        {
+            let ebin = entry.path().join("ebin");
+            if let Ok(rd) = std::fs::read_dir(&ebin) {
+                for f in rd.flatten() {
+                    let p = f.path();
+                    if p.extension().and_then(|e| e.to_str()) == Some("beam") {
+                        paths.push(p);
+                    }
+                }
+            }
+        }
+    }
+    paths.sort();
+    let mut beams = Vec::with_capacity(paths.len());
+    for p in paths {
+        let stem = p.file_stem()?.to_string_lossy().into_owned();
+        let bytes = std::fs::read(&p).ok()?;
+        beams.push((stem, bytes));
+    }
+    Some(beams)
+}
+
+fn compile_erl_sources(dir: &Path, sources: &[(&str, &str)]) -> Option<Vec<(String, Vec<u8>)>> {
+    let erlc = find_tool("BEAMC_ERLC", "erlc")?;
+    let mut erl_paths = Vec::with_capacity(sources.len());
+    for (mod_name, src) in sources {
+        let erl_path = dir.join(format!("{mod_name}.erl"));
+        std::fs::write(&erl_path, src).expect("write .erl fixture");
+        erl_paths.push(erl_path);
+    }
+    let out = Command::new(erlc)
+        .arg("-o")
+        .arg(dir)
+        .args(&erl_paths)
+        .output()
+        .expect("invoke erlc");
+    assert!(
+        out.status.success(),
+        "erlc failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let mut beams = Vec::with_capacity(sources.len());
+    for (mod_name, _) in sources {
+        let beam_path = dir.join(format!("{mod_name}.beam"));
+        let bytes = std::fs::read(&beam_path).expect("read compiled .beam");
+        beams.push(((*mod_name).to_owned(), bytes));
+    }
+    Some(beams)
+}
+
+#[test]
+fn hello_io_tree_shake_e2e_zero_link_extra() {
+    let Some(mut all_beams) = otp_core_beams() else {
+        eprintln!("skipping hello_io_tree_shake_e2e_zero_link_extra: erl not found");
+        return;
+    };
+    let dir = TempDir::new("treeshake-hello-io");
+    let Some(user_beams) = compile_erl_sources(
+        dir.path(),
+        &[(
+            "hello_io_ts",
+            "-module(hello_io_ts).\n-export([main/0]).\nmain() -> io:format(\"hello~n\").\n",
+        )],
+    ) else {
+        eprintln!("skipping hello_io_tree_shake_e2e_zero_link_extra: erlc not found");
+        return;
+    };
+
+    let has_zstd_input = all_beams.iter().any(|(n, _)| n == "zstd");
+    all_beams.extend(user_beams);
+    let raw_slices: Vec<&[u8]> = all_beams.iter().map(|(_, b)| b.as_slice()).collect();
+
+    let report = tree_shake_beams(
+        &raw_slices,
+        &TreeShakeConfig {
+            entry_mfas: vec![("hello_io_ts".to_owned(), "main".to_owned(), 0)],
+            ..Default::default()
+        },
+    )
+    .expect("tree_shake_beams");
+
+    if has_zstd_input {
+        assert!(
+            report.pruned_names.iter().any(|n| n == "zstd"),
+            "zstd must be pruned from hello_io (kept {} of {})",
+            report.kept_modules,
+            report.total_modules
+        );
+    }
+    assert!(
+        report.kept_modules < 80,
+        "expected hello_io to keep < 80 modules, got {} of {}",
+        report.kept_modules,
+        report.total_modules
+    );
+
+    let kept_slices: Vec<&[u8]> = report.kept_indices.iter().map(|&i| raw_slices[i]).collect();
+    let target = host_target();
+    let mut prog = compile_beams(&kept_slices, target, true).expect("compile_beams");
+    let x = entry_xentry_symbol(&prog, "hello_io_ts", "main", 0).expect("entry symbol");
+    append_entry_glue(&mut prog, &x, 0).expect("entry glue");
+    let obj_bytes = write_object(&prog).expect("write_object");
+    let obj = dir.join("hello_io_ts.o");
+    std::fs::write(&obj, obj_bytes).unwrap();
+    let exe = dir.join("hello_io_ts");
+    // Link with ZERO extra linker flags (no -lzstd, etc.).
+    link_executable(
+        target,
+        obj,
+        libbeamrt().to_path_buf(),
+        exe.clone(),
+        Vec::new(),
+    )
+    .expect("link_executable with zero extra_link_args");
+
+    let run = Command::new(&exe).output().expect("run hello_io_ts");
+    let stdout = String::from_utf8_lossy(&run.stdout);
+    let stderr = String::from_utf8_lossy(&run.stderr);
+    assert!(
+        run.status.success(),
+        "hello_io_ts failed ({:?})\nstdout: {stdout}\nstderr: {stderr}",
+        run.status
+    );
+    assert_eq!(stdout.replace("\r\n", "\n"), "hello\n");
+}
+
+#[test]
+fn hello_pure_tree_shake_e2e_minimal_modules() {
+    let Some(mut all_beams) = otp_core_beams() else {
+        eprintln!("skipping hello_pure_tree_shake_e2e_minimal_modules: erl not found");
+        return;
+    };
+    let dir = TempDir::new("treeshake-hello-pure");
+    let Some(user_beams) = compile_erl_sources(
+        dir.path(),
+        &[(
+            "hello_pure_ts",
+            "-module(hello_pure_ts).\n-export([main/0]).\nmain() -> ok.\n",
+        )],
+    ) else {
+        eprintln!("skipping hello_pure_tree_shake_e2e_minimal_modules: erlc not found");
+        return;
+    };
+
+    all_beams.extend(user_beams);
+    let raw_slices: Vec<&[u8]> = all_beams.iter().map(|(_, b)| b.as_slice()).collect();
+
+    let report = tree_shake_beams(
+        &raw_slices,
+        &TreeShakeConfig {
+            entry_mfas: vec![("hello_pure_ts".to_owned(), "main".to_owned(), 0)],
+            ..Default::default()
+        },
+    )
+    .expect("tree_shake_beams");
+
+    assert!(
+        report.kept_modules <= 10,
+        "expected hello_pure to keep <= 10 modules, got {} of {}",
+        report.kept_modules,
+        report.total_modules
+    );
+
+    let kept_slices: Vec<&[u8]> = report.kept_indices.iter().map(|&i| raw_slices[i]).collect();
+    let target = host_target();
+    let mut prog = compile_beams(&kept_slices, target, true).expect("compile_beams");
+    let x = entry_xentry_symbol(&prog, "hello_pure_ts", "main", 0).expect("entry symbol");
+    append_entry_glue(&mut prog, &x, 0).expect("entry glue");
+    let obj_bytes = write_object(&prog).expect("write_object");
+    let obj = dir.join("hello_pure_ts.o");
+    std::fs::write(&obj, obj_bytes).unwrap();
+    let exe = dir.join("hello_pure_ts");
+    link_executable(
+        target,
+        obj,
+        libbeamrt().to_path_buf(),
+        exe.clone(),
+        Vec::new(),
+    )
+    .expect("link_executable");
+
+    let run = Command::new(&exe).output().expect("run hello_pure_ts");
+    assert!(
+        run.status.success(),
+        "hello_pure_ts failed ({:?})\nstderr: {}",
+        run.status,
+        String::from_utf8_lossy(&run.stderr)
+    );
+}
+
+#[test]
+fn adversarial_dynamic_dispatch_and_behaviours_not_pruned() {
+    let dir = TempDir::new("treeshake-adversarial");
+    let sources: &[(&str, &str)] = &[
+        (
+            "ts_entry",
+            r#"-module(ts_entry).
+-export([main/0]).
+main() ->
+    Mod = get_dyn_mod(),
+    _ = apply(Mod, ping, []),
+    _ = ts_gen_srv:start_self(),
+    _ = ts_runner:run_cb(ts_ext_cb),
+    _ = ts_sup:child_spec(),
+    _ = ts_event:get_handler(42),
+    _ = ts_proto:impl_for(123),
+    _ = ts_app_lit:spec(),
+    _ = ts_arity_caller:call_one(ping),
+    _ = ts_spawn_caller:go(),
+    _ = ts_tag_caller:go(1),
+    ok.
+get_dyn_mod() -> ts_dyn_apply_target.
+"#,
+        ),
+        (
+            "ts_dyn_apply_target",
+            "-module(ts_dyn_apply_target).\n-export([ping/0]).\nping() -> pong.\n",
+        ),
+        (
+            "ts_runner",
+            "-module(ts_runner).\n-export([run_cb/1]).\nrun_cb(M) -> M:handle_call(req, from, st).\n",
+        ),
+        (
+            "ts_gen_srv",
+            r#"-module(ts_gen_srv).
+-export([start_self/0, handle_call/3]).
+start_self() -> ts_runner:run_cb(?MODULE).
+handle_call(_, _, _) -> ts_gen_srv_dep:work().
+"#,
+        ),
+        (
+            "ts_gen_srv_dep",
+            "-module(ts_gen_srv_dep).\n-export([work/0]).\nwork() -> ok.\n",
+        ),
+        (
+            "ts_ext_cb",
+            "-module(ts_ext_cb).\n-export([handle_call/3]).\nhandle_call(_, _, _) -> ts_ext_cb_dep:work().\n",
+        ),
+        (
+            "ts_ext_cb_dep",
+            "-module(ts_ext_cb_dep).\n-export([work/0]).\nwork() -> ok.\n",
+        ),
+        (
+            "ts_sup",
+            r#"-module(ts_sup).
+-export([child_spec/0]).
+child_spec() -> #{id => w, start => {ts_sup_worker, start_link, []}}.
+"#,
+        ),
+        (
+            "ts_sup_worker",
+            "-module(ts_sup_worker).\n-export([start_link/0]).\nstart_link() -> ok.\n",
+        ),
+        (
+            "ts_event",
+            "-module(ts_event).\n-export([get_handler/1]).\nget_handler(Id) -> {ts_escaping_handler, Id}.\n",
+        ),
+        (
+            "ts_escaping_handler",
+            "-module(ts_escaping_handler).\n-export([init/1]).\ninit(X) -> {ok, X}.\n",
+        ),
+        (
+            "ts_proto",
+            "-module(ts_proto).\n-export([impl_for/1]).\nimpl_for(X) when is_integer(X) -> 'Elixir.TsProto.Integer';\nimpl_for(_) -> nil.\n",
+        ),
+        (
+            "Elixir.TsProto.Integer",
+            "-module('Elixir.TsProto.Integer').\n-export([to_string/1]).\nto_string(X) -> X.\n",
+        ),
+        (
+            "ts_app_lit",
+            r#"-module(ts_app_lit).
+-export([spec/0]).
+spec() -> {application, my_app, [{modules, [ts_dead_app_mod]}, {mod, {ts_live_app_mod, []}}]}.
+"#,
+        ),
+        (
+            "ts_live_app_mod",
+            "-module(ts_live_app_mod).\n-export([start/2]).\nstart(_, _) -> ok.\n",
+        ),
+        (
+            "ts_dead_app_mod",
+            "-module(ts_dead_app_mod).\n-export([unused/0]).\nunused() -> ok.\n",
+        ),
+        (
+            "ts_arity_caller",
+            "-module(ts_arity_caller).\n-export([call_one/1]).\ncall_one(F) -> ts_arity_target:F(ok).\n",
+        ),
+        (
+            "ts_arity_target",
+            r#"-module(ts_arity_target).
+-export([ping/1, unused/3]).
+ping(X) -> ts_arity1_dep:ok(X).
+unused(A, B, C) -> ts_arity3_dead:run(A, B, C).
+"#,
+        ),
+        (
+            "ts_arity1_dep",
+            "-module(ts_arity1_dep).\n-export([ok/1]).\nok(X) -> X.\n",
+        ),
+        (
+            "ts_arity3_dead",
+            "-module(ts_arity3_dead).\n-export([run/3]).\nrun(A, B, C) -> {A, B, C}.\n",
+        ),
+        (
+            "ts_spawn_caller",
+            "-module(ts_spawn_caller).\n-export([go/0]).\ngo() -> spawn(ts_spawn_target, work, [1]).\n",
+        ),
+        (
+            "ts_spawn_target",
+            r#"-module(ts_spawn_target).
+-export([work/1, other/0]).
+work(X) -> ts_spawn_live_dep:ok(X).
+other() -> ts_spawn_dead_dep:bad().
+"#,
+        ),
+        (
+            "ts_spawn_live_dep",
+            "-module(ts_spawn_live_dep).\n-export([ok/1]).\nok(X) -> X.\n",
+        ),
+        (
+            "ts_spawn_dead_dep",
+            "-module(ts_spawn_dead_dep).\n-export([bad/0]).\nbad() -> ok.\n",
+        ),
+        (
+            "ts_tag_caller",
+            r#"-module(ts_tag_caller).
+-export([go/1]).
+go(X) ->
+    case split_tag(X) of
+        {_, V} -> V;
+        {_, _, V} -> V
+    end.
+split_tag(0) -> {archive, a, 0};
+split_tag(X) -> {ts_discarded_tag_mod, X}.
+"#,
+        ),
+        (
+            "ts_discarded_tag_mod",
+            "-module(ts_discarded_tag_mod).\n-export([unused/0]).\nunused() -> ok.\n",
+        ),
+        (
+            "ts_unrelated_dead",
+            "-module(ts_unrelated_dead).\n-export([dead/0]).\ndead() -> ok.\n",
+        ),
+    ];
+
+    let Some(beams) = compile_erl_sources(dir.path(), sources) else {
+        eprintln!("skipping adversarial_dynamic_dispatch_and_behaviours_not_pruned: erlc not found");
+        return;
+    };
+
+    let raw_slices: Vec<&[u8]> = beams.iter().map(|(_, b)| b.as_slice()).collect();
+    let report = tree_shake_beams(
+        &raw_slices,
+        &TreeShakeConfig {
+            entry_mfas: vec![("ts_entry".to_owned(), "main".to_owned(), 0)],
+            ..Default::default()
+        },
+    )
+    .expect("tree_shake_beams");
+
+    let kept: HashSet<&str> = report
+        .kept_indices
+        .iter()
+        .map(|&i| beams[i].0.as_str())
+        .collect();
+
+    let must_keep = [
+        "ts_entry",
+        "ts_dyn_apply_target",
+        "ts_runner",
+        "ts_gen_srv",
+        "ts_gen_srv_dep",
+        "ts_ext_cb",
+        "ts_ext_cb_dep",
+        "ts_sup",
+        "ts_sup_worker",
+        "ts_event",
+        "ts_escaping_handler",
+        "ts_proto",
+        "Elixir.TsProto.Integer",
+        "ts_app_lit",
+        "ts_live_app_mod",
+        "ts_arity_caller",
+        "ts_arity_target",
+        "ts_arity1_dep",
+        "ts_spawn_caller",
+        "ts_spawn_target",
+        "ts_spawn_live_dep",
+        "ts_tag_caller",
+    ];
+    for m in must_keep {
+        assert!(kept.contains(m), "soundness failure: {m} was falsely pruned! kept={kept:?}");
+    }
+
+    let must_prune = [
+        "ts_unrelated_dead",
+        "ts_dead_app_mod",
+        "ts_arity3_dead",
+        "ts_spawn_dead_dep",
+        "ts_discarded_tag_mod",
+    ];
+    for m in must_prune {
+        assert!(!kept.contains(m), "precision failure: {m} should have been pruned! kept={kept:?}");
+    }
+}

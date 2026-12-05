@@ -276,10 +276,11 @@ fn main() {
         .unwrap_or(!keep_modules.is_empty() || !keep_apps.is_empty() || !keep_boots.is_empty());
     if do_tree_shake {
         let mut roots = Vec::new();
-        if let Some((m, _, _)) = &entry {
-            roots.push(m.clone());
-        } else if let Some((m, _)) = &default_entry {
-            roots.push(m.clone());
+        let mut entry_mfas = Vec::new();
+        if let Some((m, f, a)) = &entry {
+            entry_mfas.push((m.clone(), f.clone(), u32::from(*a)));
+        } else if let Some((m, a)) = &default_entry {
+            entry_mfas.push((m.clone(), "main".to_string(), u32::from(*a)));
         }
         if !keep_apps.is_empty() {
             let search_dirs = collect_app_search_dirs_with_extra(&inputs, &app_dirs);
@@ -294,13 +295,18 @@ fn main() {
                     .unwrap_or_else(|e| fail(format!("failed to read --keep-boot {}: {e}", p.display())))
             })
             .collect();
-        if roots.is_empty() && keep_modules.is_empty() && boot_etf.is_empty() {
+        if roots.is_empty()
+            && entry_mfas.is_empty()
+            && keep_modules.is_empty()
+            && boot_etf.is_empty()
+        {
             fail("--tree-shake requires --entry, a default main module (--emit exe), --keep-module, --keep-app, or --keep-boot");
         }
         let report = tree_shake_beams(
             &slices,
             &TreeShakeConfig {
                 roots,
+                entry_mfas,
                 keep_patterns: keep_modules,
                 boot_etf,
                 include_runtime_hooks: true,
