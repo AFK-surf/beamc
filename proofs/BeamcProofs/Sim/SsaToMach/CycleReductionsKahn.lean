@@ -50,7 +50,7 @@ private theorem rank_of_complete_queue {edge : Nat → Nat → Prop} {queue : Co
     (width : queue.val.length = size) (ordered : Ordered edge queue)
     (bounds : ∀ v ∈ queue.val, v.val < size) (unique : queue.val.Nodup)
     (endpoints : ∀ {a b}, edge a b → a < size ∧ b < size) :
-    ∃ rank : Nat → Nat, ∀ {a b}, edge a b → rank a < rank b := by
+    ∃ rank : Nat → Nat, (∀ b, rank b ≤ size) ∧ (∀ {a b}, edge a b → rank a < rank b) := by
   let vertices := queue.val.map UScalar.val
   have uniqueValues : vertices.Nodup := unique.map (fun _ _ => UScalar.eq_of_val_eq)
   have size_eq : vertices.length = size := by simp [vertices, width]
@@ -67,7 +67,7 @@ private theorem rank_of_complete_queue {edge : Nat → Nat → Prop} {queue : Co
     have shorter := uniqueValues.length_le_of_subset subset
     rw [size_eq, List.length_erase_of_mem (List.mem_range.mpr inside), List.length_range] at shorter
     omega
-  refine ⟨fun v => vertices.idxOf v, ?_⟩
+  refine ⟨fun v => min size (vertices.idxOf v), fun _ => Nat.min_le_left _ _, ?_⟩
   intro a b edgeAB
   obtain ⟨ha, hb⟩ := endpoints edgeAB
   obtain ⟨idA, atQueueA, valA⟩ := List.mem_map.mp (covers ha)
@@ -79,8 +79,10 @@ private theorem rank_of_complete_queue {edge : Nat → Nat → Prop} {queue : Co
   have atValuesB : vertices[j]? = some b := by simp [vertices, List.getElem?_map, lookupB, valB]
   obtain ⟨boundA, foundA⟩ := List.getElem?_eq_some_iff.mp atValuesA
   obtain ⟨boundB, foundB⟩ := List.getElem?_eq_some_iff.mp atValuesB
-  change vertices.idxOf a < vertices.idxOf b
+  change min size (vertices.idxOf a) < min size (vertices.idxOf b)
   rw [← foundA, ← foundB, uniqueValues.idxOf_getElem i boundA, uniqueValues.idxOf_getElem j boundB]
+  rw [size_eq] at boundA boundB
+  rw [Nat.min_eq_right boundA.le, Nat.min_eq_right boundB.le]
   exact indices
 
 private theorem ready_bound {degreeTable queue : Counts} {size : Nat}
@@ -101,7 +103,7 @@ theorem kahn_rank {size : Nat} {starts adj indeg seeded final : Counts}
     (seedReady : QueueReady indeg seeded)
     (run : lower_rt.verify_cycle_reductions_loop5 indeg starts adj seeded 0#usize = ok final)
     (complete : final.val.length = size) :
-    ∃ rank : Nat → Nat, ∀ {a b}, graph.Edge a b → rank a < rank b := by
+    ∃ rank : Nat → Nat, (∀ b, rank b ≤ size) ∧ (∀ {a b}, graph.Edge a b → rank a < rank b) := by
   let good (d q : Counts) (head : Nat) :=
     head ≤ q.val.length ∧ d.val.length = size ∧ QueueReady d q ∧ Ordered graph.Edge q ∧
       ∃ todo : List Nat, todo.Nodup ∧
@@ -117,7 +119,8 @@ theorem kahn_rank {size : Nat} {starts adj indeg seeded final : Counts}
     omega
   unfold lower_rt.verify_cycle_reductions_loop5 at run
   refine loop_partial _ (fun (d, q, head) => good d q head.val)
-    (fun q => q.val.length = size → ∃ rank : Nat → Nat, ∀ {a b}, graph.Edge a b → rank a < rank b)
+    (fun q => q.val.length = size → ∃ rank : Nat → Nat,
+      (∀ b, rank b ≤ size) ∧ (∀ {a b}, graph.Edge a b → rank a < rank b))
     ?_ _ ⟨by simp, length, seedReady, seedOrder, List.range size, List.nodup_range, by simp, initial⟩ _ run complete
   rintro ⟨d, q, h⟩ ⟨headBound, sizeEq, ready, order, todo, distinct, pending, remaining⟩
   constructor

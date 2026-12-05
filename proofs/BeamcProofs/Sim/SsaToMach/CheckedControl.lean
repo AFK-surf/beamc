@@ -123,6 +123,35 @@ theorem source_reduction_clamped {World : Type} {runtime : Runtime World} {p : F
   exact ⟨_, charge_step read, immediate, reduction compiled coldAt positive fits tested,
     (erase_yield _).trans (erase_yield _).symm⟩
 
+/-- The emitted reduction immediate is positive for every positive source
+check. The language traces agree even when the native charge is capped. -/
+theorem source_reduction_placed {World : Type} {runtime : Runtime World} {p : FullSsa.Program}
+    {layout : FullTrace.Placement} {s : FullMachine.State World}
+    {ops rest : List mach.MachOp} {m : MState} {reg : U8} {cost : Nat}
+    {cold : U32} {target : Nat}
+    (positive : 0 < cost)
+    (read : (p.blocks s.currentModule)[s.frame.point.pc]? = some (.control (.checkReductions cost)))
+    (compiled : ops.drop m.pc = reductionOps reg (ReductionPlacement.debitImmediate cost) cold ++ rest)
+    (coldAt : LabelAt ops cold target)
+    (counter : (m.regs reg.val).toInt = s.process.reds) :
+    let debit := ReductionPlacement.debitImmediate cost
+    let taken := decide (s.process.reds ≤ ReductionPlacement.emittedCost cost)
+    ∃ trace, FullTrace.step runtime p layout s = .next trace (s.charge runtime cost).2.advance ∧
+      MachReduction ops reg debit m taken
+        (if taken then (machDebit reg debit m).goto target else (machDebit reg debit m).adv) ∧
+      eraseYields trace = eraseYields (yieldTrace taken) := by
+  let debit := ReductionPlacement.debitImmediate cost
+  have amount : debit.val.toNat = ReductionPlacement.emittedCost cost := by
+    rw [ReductionPlacement.debitImmediate_val]
+    rfl
+  obtain ⟨charged, small⟩ := ReductionPlacement.emittedCost_positive positive
+  have nativePositive : 0 < debit.val := by omega
+  have nativeSmall : debit.val < 4096 := by omega
+  have tested := debit_condition nativePositive nativeSmall counter
+  rw [amount] at tested
+  exact ⟨_, charge_step read, reduction compiled coldAt nativePositive nativeSmall tested,
+    (erase_yield _).trans (erase_yield _).symm⟩
+
 /-- A supported forward conditional selects the same successor in the source
 and in the emitted compare, conditional jump, and fallthrough jump. -/
 theorem source_branch {World : Type} {runtime : Runtime World} {p : FullSsa.Program}

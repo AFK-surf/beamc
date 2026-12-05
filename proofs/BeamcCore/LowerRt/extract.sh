@@ -2,6 +2,11 @@
 # Extract production placement and cycle-checking kernels using the Opt SSA types.
 set -euo pipefail
 
+if [[ $# -gt 1 || ( $# -eq 1 && "$1" != --check ) ]]; then
+  printf 'Usage: %s [--check]\n' "${0##*/}" >&2
+  exit 2
+fi
+
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../../.." && pwd)
 deps="$repo/proofs/.deps"
@@ -96,8 +101,8 @@ Path(sys.argv[2]).write_text(
 )
 PY
 
-case "$#" in
-  0) cp "$work/Funs.lean" "$here/Funs.lean" ;;
-  1) test "$1" = --check && diff -u "$here/Funs.lean" "$work/Funs.lean" ;;
-  *) exit 2 ;;
-esac
+if [[ $# -eq 1 ]]; then
+  diff -u "$here/Funs.lean" "$work/Funs.lean"
+else
+  cp "$work/Funs.lean" "$here/Funs.lean"
+fi
