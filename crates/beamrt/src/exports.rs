@@ -2287,4 +2287,39 @@ mod resolve_call_tests {
             Some(crate::atom!("erl_stdlib_errors"))
         );
     }
+
+    #[test]
+    fn memory_bif_failure_attaches_erl_erts_errors_and_error2_rejects_improper_args() {
+        let mut p = test_proc();
+        let mem_idx = bif::lookup(crate::atom!("erlang"), crate::atom!("memory"), 1).unwrap();
+        let mem_entry = &bif::registered()[mem_idx];
+        let mem_argv = [crate::atom!("bogus")];
+        let err = bif::call(&mut p, mem_idx, &mem_argv).unwrap_err();
+        assert_eq!(bif_failure_with(&mut p, err, mem_entry, &mem_argv), NON_VALUE);
+        let top = Eterm(p.ctx.exc_trace).head();
+        let &[m, f, args, extra] = top.tuple_elems() else {
+            panic!("expected 4-tuple stack frame");
+        };
+        assert_eq!(m, crate::atom!("erlang"));
+        assert_eq!(f, crate::atom!("memory"));
+        assert_eq!(args.proper_list_len(), Some(1));
+        let &[tag, info_map] = extra.head().tuple_elems() else {
+            panic!("expected {{error_info, Map}}");
+        };
+        assert_eq!(tag, crate::atom!("error_info"));
+        assert_eq!(
+            map::get(info_map, crate::atom!("module")),
+            Some(crate::atom!("erl_erts_errors"))
+        );
+
+        // `erlang:error/2` with an improper list `[a | b]` must not corrupt frame arity.
+        let improper = heap::make_cons(&mut p, crate::atom!("a"), crate::atom!("b"));
+        assert_eq!(improper.proper_list_len(), None);
+        let err2_idx = bif::lookup(crate::atom!("erlang"), crate::atom!("error"), 2).unwrap();
+        let err2_entry = &bif::registered()[err2_idx];
+        let err2_argv = [Eterm::BADARG, improper];
+        let err2 = bif::call(&mut p, err2_idx, &err2_argv).unwrap_err();
+        assert_eq!(bif_failure_with(&mut p, err2, err2_entry, &err2_argv), NON_VALUE);
+        assert_eq!(Eterm(p.ctx.exc_trace), Eterm::NIL);
+    }
 }

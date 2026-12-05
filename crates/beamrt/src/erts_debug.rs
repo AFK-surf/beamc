@@ -338,6 +338,27 @@ pub(crate) fn set_internal_state(p: &mut Process, args: &[Eterm]) -> BifResult {
     match option {
         // OTP release builds omit the compile-time ETS forced-trap facility.
         "ets_force_trap" => Ok(atom("notsup")),
+        "ets_force_split" => {
+            // beamrt's `ordered_set` uses a Rust BTreeMap (no ERTS contention-adapting
+            // routing tree), so forcing routing-tree splits is a validated no-op that
+            // matches OTP's `{OrderedSetTab, Bool} -> ok` / invalid -> `badarg` contract.
+            if !value.is_tuple() {
+                return Err(Exc::badarg());
+            }
+            let &[tab, flag] = value.tuple_elems() else {
+                return Err(Exc::badarg());
+            };
+            if !flag.is_boolean() {
+                return Err(Exc::badarg());
+            }
+            let Some(table) = crate::ets::whereis(tab.0) else {
+                return Err(Exc::badarg());
+            };
+            if table.info().0 != crate::ets::TableType::OrderedSet {
+                return Err(Exc::badarg());
+            }
+            Ok(Eterm::OK)
+        }
         "reds_left" => {
             let n = crate::bignum::Int::from_term(value)
                 .and_then(|n| n.to_i64())
@@ -598,5 +619,41 @@ mod tests {
             Eterm::OK
         );
         assert!(set_internal_state(&mut p, &[atom("wait"), atom("unknown_wait")]).is_err());
+
+        // ets_force_split validates `{OrderedSetTab, Bool}` and rejects sets / invalid args.
+        let ord = crate::ets::new_table(
+            atom("ord_force_split_test").0,
+            crate::ets::TableOpts {
+                ty: crate::ets::TableType::OrderedSet,
+                ..Default::default()
+            },
+            p.pid().0,
+        )
+        .expect("ordered_set table");
+        let ord_tid = Eterm(crate::ets::tab_id_term(&ord));
+        let set_tab = crate::ets::new_table(
+            atom("set_force_split_test").0,
+            crate::ets::TableOpts::default(),
+            p.pid().0,
+        )
+        .expect("set table");
+        let set_tid = Eterm(crate::ets::tab_id_term(&set_tab));
+        let ok_true = heap::make_tuple(&mut p, &[ord_tid, Eterm::TRUE]);
+        let ok_false = heap::make_tuple(&mut p, &[ord_tid, Eterm::FALSE]);
+        let bad_set = heap::make_tuple(&mut p, &[set_tid, Eterm::TRUE]);
+        let bad_flag = heap::make_tuple(&mut p, &[ord_tid, Eterm::small(1)]);
+        assert_eq!(
+            set_internal_state(&mut p, &[atom("ets_force_split"), ok_true]).expect("true"),
+            Eterm::OK
+        );
+        assert_eq!(
+            set_internal_state(&mut p, &[atom("ets_force_split"), ok_false]).expect("false"),
+            Eterm::OK
+        );
+        assert!(set_internal_state(&mut p, &[atom("ets_force_split"), bad_set]).is_err());
+        assert!(set_internal_state(&mut p, &[atom("ets_force_split"), bad_flag]).is_err());
+        assert!(set_internal_state(&mut p, &[atom("ets_force_split"), atom("bad")]).is_err());
+        let _ = crate::ets::delete_table(&ord, p.pid().0);
+        let _ = crate::ets::delete_table(&set_tab, p.pid().0);
     }
 }
