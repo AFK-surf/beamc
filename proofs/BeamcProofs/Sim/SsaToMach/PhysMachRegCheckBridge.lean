@@ -1,13 +1,17 @@
 /-
-  Phase 3 Front A-4:
+  Phase 3 Front A-4 / A-5:
   1. Direct alignment bridge between `opt::regcheck::check_assignments_mach` /
      `build_loc_tables` (`RegCheckExt`) and production `mach::validate_regalloc_w`
      (`BeamcCore.Mach`), proving identical per-entry acceptance (`MachAssignOK`),
-     identical location tables (`locs[v] = witnessLoc w v`), and equivalence of
-     `MachLowerLiveness.PhysLive` and `PhysMachRegAlloc.PhysMachAgreement`.
-  2. Multi-step cross-block CFG induction composing `physMach_regcheck_cfg_sound_mach`
-     with `MachLowerLiveness.validated_parallel_move_edge` over arbitrary finite
-     cross-block CFG traces on real `Spec.Mach.PhysMach`.
+     identical location tables (`locs[v] = witnessLoc w v`), direct discharge of
+     block definition coverage from `validate_regalloc_w_definitions`, and
+     equivalence of `MachLowerLiveness.PhysLive` and `PhysMachRegAlloc.PhysMachAgreement`.
+  2. Tightened `ValidatedPhysCfg` certificate chain (zero redundant `(loc, is_spill, htables)`,
+     zero parallel `def_sites`/`rpo_index`/`missing_location` assumptions, and `calls`
+     explicitly bound to production `opt.ir.is_call_like_w` / `lower_rt.instr_forces_spill_w`)
+     + multi-step cross-block CFG induction composing `regcheck_cfg_sound_of_tab` with
+     `MachLowerLiveness.validated_parallel_move_edge` over arbitrary finite cross-block
+     CFG traces on real `Spec.Mach.PhysMach`.
 
   Standard Lean axioms only; no Cbv transitive imports.
 -/
@@ -516,33 +520,148 @@ theorem physLive_iff_physMachAgreement
     refine ⟨loc, ?_, hread⟩
     rw [hMap id.val hlt, hwl]
 
+/-- Production `mach.validate_regalloc_w` directly guarantees that EVERY block parameter and
+EVERY instruction definition in EVERY block of `f` has an in-range `ValId` and a valid
+`witnessLoc w` — completely discharging `opt.cfg.def_sites` + `opt.regcheck.missing_location`
+without needing reachability (`rpo_index`) or `NoMulti` side assumptions! -/
+theorem validate_regalloc_w_defs_have_witnessLoc
+    {f : ssa.SsaFunction} {live : lower_rt.Liveness} {webs : lower_rt.BsWebs}
+    {t : Target} {w : witness.FuncRegAllocWitness}
+    {locs : alloc.vec.Vec (Option witness.PhysLoc)}
+    (hval : mach.validate_regalloc_w f live webs t w = ok (.Ok locs))
+    {b : Nat} {blk : ssa.SsaBlock} (hblk : f.blocks.val[b]? = some blk) :
+    (∀ p ∈ blk.params.val, p.val < f.val_types.val.length ∧ ∃ l, witnessLoc w p.val = some l) ∧
+    (∀ k (hk : k < blk.instrs.val.length) (d : ssa.ValId),
+      MachLowerDefinitions.Defines (blk.instrs.val[k]'hk) d →
+      d.val < f.val_types.val.length ∧ ∃ l, witnessLoc w d.val = some l) := by
+  obtain ⟨_, _, hlocsLen, hlocsMap, _⟩ := validate_regalloc_w_implies_check_assignments_mach hval
+  have hdef := MachLowerDefinitions.validate_regalloc_w_definitions hval b blk hblk
+  have resolve : ∀ id : ssa.ValId, (∃ loc, locs.val[id.val]? = some (some loc)) →
+      id.val < f.val_types.val.length ∧ ∃ l, witnessLoc w id.val = some l := by
+    rintro id ⟨loc, hloc⟩
+    have hlt : id.val < f.val_types.val.length := by
+      have h := (List.getElem?_eq_some_iff.mp hloc).1
+      omega
+    rw [hlocsMap id.val hlt] at hloc
+    exact ⟨hlt, loc, Option.some.inj hloc⟩
+  refine ⟨fun p hp => resolve p (hdef.1 p hp), fun k hk d hd => ?_⟩
+  exact resolve d (hdef.2 k (blk.instrs.val[k]'hk) (List.getElem?_eq_getElem hk) d hd)
+
+private theorem physMach_lift_cfg_block_bridge
+    {vt : List ssa.ValType} {w : witness.FuncRegAllocWitness} {t : Target}
+    (hall : ∀ k < w.assignments.val.length, MachAssignOK vt w t k)
+    {blk : ssa.SsaBlock} {callsBlk : List Bool}
+    {live_in : Slice opt.util.BitSet} {bIdx : Nat} (hbIn : bIdx < live_in.val.length)
+    {succ : alloc.vec.Vec ssa.BlockId} {tu : alloc.vec.Vec ssa.ValId}
+    (hcfg :
+      ∀ (paramWrites : List (Nat × witness.PhysLoc × UInt64))
+        (hPLen : paramWrites.length = blk.params.val.length),
+        (∀ k (hk : k < paramWrites.length),
+          paramWrites[k].1 = (blk.params.val[k]'(hPLen ▸ hk)).val) →
+        (∀ k (hk : k < paramWrites.length),
+          witnessLoc w paramWrites[k].1 = some paramWrites[k].2.1) →
+        ∀ (stepData : ∀ k (hk : k < blk.instrs.val.length), InstrExecData UInt64 w blk.instrs.val[k])
+        (ssaEnv : SsaEnv UInt64) (machEnv : MachEnv UInt64),
+        EnvAgreement w (bmem live_in.val[bIdx]) ssaEnv machEnv →
+        let ssa0 := ssaWriteMany ssaEnv (paramWrites.map (fun p => (p.1, p.2.2)))
+        let m0 := machEnv.writeMany (paramWrites.map (fun p => (p.2.1, p.2.2)))
+        let stEnd := execPrefix blk callsBlk stepData ssa0 m0 blk.instrs.val.length le_rfl
+        (∀ k (hk : k < blk.instrs.val.length),
+          let st := execPrefix blk callsBlk stepData ssa0 m0 k (Nat.le_of_lt hk)
+          (∀ u ∈ usesOf blk.instrs.val[k],
+            ∃ l, witnessLoc w u = some l ∧ st.2.read l = st.1 u) ∧
+          (∀ tgt, sideOf blk.instrs.val[k] = some tgt → ∀ (htgtLt : tgt.val < live_in.val.length),
+            let stNext := execPrefix blk callsBlk stepData ssa0 m0 (k + 1) hk
+            ∀ x, x < vt.length → bmem live_in.val[tgt.val] x = true →
+              x ∉ defsOf blk.instrs.val[k] →
+              ∃ l, witnessLoc w x = some l ∧ stNext.2.read l = st.1 x)) ∧
+        (∀ u ∈ dsN tu, ∃ l, witnessLoc w u = some l ∧ stEnd.2.read l = stEnd.1 u) ∧
+        (∀ s ∈ succ.val, ∀ hs : s.val < live_in.val.length,
+          EnvAgreement w (bmem live_in.val[s.val]) stEnd.1 stEnd.2)) :
+    PhysMachBlockSound vt w blk callsBlk live_in bIdx hbIn succ tu := by
+  intro paramWrites hPLen hPId hPLoc stepData ssaEnv m hagPhys
+  have hagEnv : EnvAgreement w (bmem live_in.val[bIdx]) ssaEnv (physMachToMachEnv m) :=
+    (physMachAgreement_iff_envAgreement hall).mp hagPhys
+  have hm0 : physMachToMachEnv
+      (physMachWriteMany m (paramWrites.map (fun p => (physLocToMachLoc p.2.1, p.2.2)))) =
+      (physMachToMachEnv m).writeMany (paramWrites.map (fun p => (p.2.1, p.2.2))) := by
+    refine physMachToMachEnv_writeMany hall m paramWrites (fun p hp => ?_)
+    obtain ⟨k, hk, rfl⟩ := List.getElem_of_mem hp
+    exact hPLoc k hk
+  have hcfg' := hcfg paramWrites hPLen hPId hPLoc
+    (fun i hi => (stepData i hi).toInstrExecData) ssaEnv (physMachToMachEnv m) hagEnv
+  have hprefEq : ∀ k (hk : k ≤ blk.instrs.val.length),
+      let stP := physMachExecPrefix blk callsBlk stepData
+        (ssaWriteMany ssaEnv (paramWrites.map (fun p => (p.1, p.2.2))))
+        (physMachWriteMany m (paramWrites.map (fun p => (physLocToMachLoc p.2.1, p.2.2)))) k hk
+      let stE := execPrefix blk callsBlk
+        (fun i hi => (stepData i hi).toInstrExecData)
+        (ssaWriteMany ssaEnv (paramWrites.map (fun p => (p.1, p.2.2))))
+        ((physMachToMachEnv m).writeMany (paramWrites.map (fun p => (p.2.1, p.2.2)))) k hk
+      stP.1 = stE.1 ∧ physMachToMachEnv stP.2 = stE.2 := by
+    intro k hk
+    have h := physMachToMachEnv_execPrefix hall blk callsBlk stepData
+      (ssaWriteMany ssaEnv (paramWrites.map (fun p => (p.1, p.2.2))))
+      (physMachWriteMany m (paramWrites.map (fun p => (physLocToMachLoc p.2.1, p.2.2)))) k hk
+    rw [hm0] at h
+    exact ⟨congrArg Prod.fst h, congrArg Prod.snd h⟩
+  obtain ⟨hInstrs, hTerm, hSuccs⟩ := hcfg'
+  refine ⟨fun k hk => ?_, fun u hu => ?_, fun s hsMem hs => ?_⟩
+  · obtain ⟨hUses, hSide⟩ := hInstrs k hk
+    obtain ⟨h1, h2⟩ := hprefEq k (Nat.le_of_lt hk)
+    obtain ⟨_, h2Next⟩ := hprefEq (k + 1) hk
+    refine ⟨fun u hu => ?_, fun tgt htgt htgtLt x hxLt hxLive hxNotDef => ?_⟩
+    · obtain ⟨l, hl, hread⟩ := hUses u hu
+      have hok := (witnessLoc_machLocOK hall hl).2
+      refine ⟨l, hl, ?_⟩
+      rw [← physMachToMachEnv_read _ hok, h2, h1]; exact hread
+    · obtain ⟨l, hl, hread⟩ := hSide tgt htgt htgtLt x hxLt hxLive hxNotDef
+      have hok := (witnessLoc_machLocOK hall hl).2
+      refine ⟨l, hl, ?_⟩
+      rw [← physMachToMachEnv_read _ hok, h2Next, h1]; exact hread
+  · obtain ⟨l, hl, hread⟩ := hTerm u hu
+    obtain ⟨h1, h2⟩ := hprefEq blk.instrs.val.length le_rfl
+    have hok := (witnessLoc_machLocOK hall hl).2
+    refine ⟨l, hl, ?_⟩
+    rw [← physMachToMachEnv_read _ hok, h2, h1]; exact hread
+  · obtain ⟨h1, h2⟩ := hprefEq blk.instrs.val.length le_rfl
+    have hagE := hSuccs s hsMem hs
+    rw [← h1, ← h2] at hagE
+    exact (physMachAgreement_iff_envAgreement hall).mpr hagE
+
 /-! ## Section 2: Multi-Step Cross-Block CFG Induction (`PhysMachRegAlloc` × `MachLowerLiveness`) -/
 
-/-- Bundled static verification certificate for a function validated by BOTH production
-`mach.validate_regalloc_w` and the extracted `opt.regcheck` CFG verifier suite.
-Notice `opt.regcheck.check_assignments_mach = ok ASSIGN_OK` is NOT an assumption —
-it is derived directly from `hval` by `validate_regalloc_w_implies_check_assignments_mach`! -/
+/-- Tightened static verification certificate for a function validated by production
+`mach.validate_regalloc_w` together with `opt.regcheck` CFG liveness/interference checks.
+Notice what is **NOT** assumed here (all derived directly from `hval`):
+- `opt.regcheck.check_assignments_mach = ok ASSIGN_OK` (via `validate_regalloc_w_implies_check_assignments_mach`);
+- `(loc, is_spill)` and `opt.regcheck.build_loc_tables = ok (loc, is_spill)` (P3-B eliminated);
+- `opt.cfg.def_sites`, `rpo_index`, `NoMulti`, and `opt.regcheck.missing_location = ok false`
+  (discharged directly for all blocks by `validate_regalloc_w_defs_have_witnessLoc`);
+- `calls` is explicitly bound by `hcallsAlign` to production `opt.ir.is_call_like_w state.f state.webs ins`
+  (definitionally `lower_rt.instr_forces_spill_w state.f state.webs ins`), preventing a trivial
+  all-`false` `calls` matrix from bypassing `physMachClobberRegs` (P2-A closed). -/
 structure ValidatedPhysCfg (state : mach.Sel) (live : lower_rt.Liveness)
     (w : witness.FuncRegAllocWitness) (regs : mach.MoveRegs) where
   nlocs : Usize
-  loc : alloc.vec.Vec U32
-  is_spill : alloc.vec.Vec Bool
-  defs : alloc.vec.Vec opt.cfg.DefSite
-  rpo_index : Slice U32
   live_in : Slice opt.util.BitSet
   rpo : Slice U32
   calls : Slice (alloc.vec.Vec Bool)
   hll : state.f.val_types.val.length ≤ U32.max
-  hbMax : state.f.blocks.val.length ≤ U32.max + 1
   hval : mach.validate_regalloc_w state.f live state.webs state.target w = ok (.Ok state.locs)
   hregInfo : mach.reg_info state.target = ok state.ri
   hregsRun : mach.MoveRegs.new state.ri = ok regs
-  htables : opt.regcheck.build_loc_tables state.f.val_types.len w = ok (loc, is_spill)
-  hdefs : opt.cfg.def_sites state.f = ok defs
-  hNoMulti : ∀ v (hv : v < defs.val.length), defs.val[v] ≠ .Multi
-  hmiss : opt.regcheck.missing_location state.f.val_types.len defs.deref rpo_index loc.deref = ok false
   hpost : opt.regcheck.liveness_is_postfix state.f live_in rpo = ok true
-  hinterf : opt.regcheck.check_interference state.f nlocs loc.deref is_spill.deref live_in rpo calls = ok 0#u8
+  hinterf : ∀ loc is_spill,
+    opt.regcheck.build_loc_tables state.f.val_types.len w = ok (loc, is_spill) →
+    opt.regcheck.check_interference state.f nlocs loc.deref is_spill.deref live_in rpo calls = ok 0#u8
+  /-- Explicit binding of `calls[b][k]` to production `opt.ir.is_call_like_w state.f state.webs ins`
+  (which is definitionally `lower_rt.instr_forces_spill_w state.f state.webs ins`). -/
+  hcallsAlign : ∀ (b : Nat) (hb : b < state.f.blocks.val.length) (hc : b < calls.val.length),
+    (calls.val[b]'hc).val.length = (state.f.blocks.val[b]'hb).instrs.val.length ∧
+    ∀ (k : Nat) (hk : k < (state.f.blocks.val[b]'hb).instrs.val.length) (c : Bool),
+      (calls.val[b]'hc).val[k]? = some c →
+      opt.ir.is_call_like_w state.f state.webs ((state.f.blocks.val[b]'hb).instrs.val[k]'hk) = ok c
   /-- Alignment between `opt.regcheck`'s bitset `live_in[b]` and `lower_rt.Liveness.live_in live b`. -/
   hliveInAlign : ∀ (b : Usize) (hbIn : b.val < live_in.val.length) (incoming : Slice ssa.ValId),
     lower_rt.Liveness.live_in live b = ok incoming →
@@ -557,15 +676,10 @@ structure CfgBlockEdgeData {state : mach.Sel} {live : lower_rt.Liveness}
   srcRpo : Nat
   hsrcRpo : srcRpo < cfg.rpo.val.length
   hsrcEq : cfg.rpo.val[srcRpo].val = srcIdx.val
-  hsrcRpoLen : srcIdx.val < cfg.rpo_index.val.length
-  hsrcRpoReach : cfg.rpo_index.val[srcIdx.val] ≠ opt.cfg.NONE
   srcBlk : ssa.SsaBlock
   destBlk : ssa.SsaBlock
   hsrcBlk : state.f.blocks.val[srcIdx.val]? = some srcBlk
   hdestBlk : state.f.blocks.val[destIdx.val]? = some destBlk
-  hsrcParamsIn : ∀ p ∈ srcBlk.params.val, p.val < state.f.val_types.val.length
-  hsrcDefsIn : ∀ k (hk : k < srcBlk.instrs.val.length),
-    ∀ d ∈ defsOf srcBlk.instrs.val[k], d < state.f.val_types.val.length
   hdestLiveInLt : destIdx.val < cfg.live_in.val.length
   srcIncoming : Slice ssa.ValId
   destIncoming : Slice ssa.ValId
@@ -593,7 +707,8 @@ structure CfgBlockEdgeData {state : mach.Sel} {live : lower_rt.Liveness}
   hparMove : mach.parallel_move state srcs dsts = ok nextState
 
 /-- Runtime soundness assertions for executing one CFG block `srcIdx` + its `parallel_move`
-edge to `destIdx` directly on real `Spec.Mach.PhysMach`. -/
+edge to `destIdx` directly on real `Spec.Mach.PhysMach`, with clobber flags provably bound
+to production `opt.ir.is_call_like_w` (`lower_rt.instr_forces_spill_w`). -/
 def CfgBlockStepSound {state : mach.Sel} {live : lower_rt.Liveness}
     {w : witness.FuncRegAllocWitness} {regs : mach.MoveRegs}
     (cfg : ValidatedPhysCfg state live w regs)
@@ -607,6 +722,11 @@ def CfgBlockStepSound {state : mach.Sel} {live : lower_rt.Liveness}
       d.srcBlk.instrs.val.length le_rfl
     let start := if state.in_cold then state.cold else state.ops
     let finish := if state.in_cold then d.nextState.cold else d.nextState.ops
+    -- Clobber flags match production `opt.ir.is_call_like_w` (= `lower_rt.instr_forces_spill_w`):
+    (cfg.calls.val[srcIdx.val]'hc).val.length = d.srcBlk.instrs.val.length ∧
+    (∀ k (hk : k < d.srcBlk.instrs.val.length) (c : Bool),
+      (cfg.calls.val[srcIdx.val]'hc).val[k]? = some c →
+      opt.ir.is_call_like_w state.f state.webs (d.srcBlk.instrs.val[k]'hk) = ok c) ∧
     opt.ir.term_succs d.srcBlk.term (alloc.vec.Vec.new ssa.BlockId) = ok succ ∧
     opt.ir.term_uses d.srcBlk.term (alloc.vec.Vec.new ssa.ValId) = ok tu ∧
     -- Every instruction operand read & side-exit in `srcBlk` matches `ssaEnv`:
@@ -628,8 +748,9 @@ def CfgBlockStepSound {state : mach.Sel} {live : lower_rt.Liveness}
     PhysLive state.locs (d.destIncoming.val ++ d.destBlk.params.val) envNext mNext
 
 /-- **Single-Step Cross-Block CFG + `parallel_move` Soundness on Real `PhysMach`:**
-Composes `physMach_regcheck_cfg_sound_mach` (with `check_assignments_mach` discharged from
-`mach.validate_regalloc_w` via P2-1) and `MachLowerLiveness.validated_parallel_move_edge`. -/
+Composes `regcheck_cfg_sound_of_tab` (with `check_assignments_mach`, `build_loc_tables`, and
+block-definition locations all discharged directly from `mach.validate_regalloc_w`) and
+`MachLowerLiveness.validated_parallel_move_edge`. -/
 theorem physMach_cfg_step_sound
     {state : mach.Sel} {live : lower_rt.Liveness}
     {w : witness.FuncRegAllocWitness} {regs : mach.MoveRegs}
@@ -641,31 +762,38 @@ theorem physMach_cfg_step_sound
       (physMachExecPrefix d.srcBlk (cfg.calls.val[srcIdx.val]).val d.stepData env0 m0
         d.srcBlk.instrs.val.length le_rfl).2 = physMachOfMoveState d.frame d.base d.mExit) :
     ∃ envNext mNext, CfgBlockStepSound cfg d env0 m0 envNext mNext := by
-  obtain ⟨hassign, hall, hlocsLen, hlocsMap, _⟩ :=
+  obtain ⟨_, hall, hlocsLen, hlocsMap, loc, is_spill, htabs, hlocLen, _, hagrees⟩ :=
     validate_regalloc_w_implies_check_assignments_mach cfg.hval
   have hsrcLt : srcIdx.val < state.f.blocks.val.length := (List.getElem?_eq_some_iff.mp d.hsrcBlk).1
   have hsrcBlkEq : state.f.blocks.val[srcIdx.val]'hsrcLt = d.srcBlk :=
     Option.some.inj ((List.getElem?_eq_getElem hsrcLt).symm.trans d.hsrcBlk)
-  obtain ⟨hb, hc, hbIn, succ, tu, hsucc, htu, hresDefs, hblkSound⟩ :=
-    physMach_regcheck_cfg_sound_mach (f := state.f) (w := w) (t := state.target)
-      (nv := state.f.val_types.len) (nlocs := cfg.nlocs) (loc := cfg.loc) (is_spill := cfg.is_spill)
-      (defs := cfg.defs) (rpo_index := cfg.rpo_index) (live_in := cfg.live_in)
-      (rpo := cfg.rpo) (calls := cfg.calls)
-      rfl cfg.hll cfg.hbMax hassign cfg.htables cfg.hdefs cfg.hNoMulti cfg.hmiss cfg.hpost cfg.hinterf
-      d.hsrcRpo (d.hsrcEq.symm ▸ d.hsrcRpoLen) (by simp only [d.hsrcEq]; exact d.hsrcRpoReach)
-      (fun _ => by simpa only [d.hsrcEq, hsrcBlkEq] using d.hsrcParamsIn)
-      (fun _ => by simpa only [d.hsrcEq, hsrcBlkEq] using d.hsrcDefsIn)
+  have hinterf := cfg.hinterf loc is_spill htabs
+  have hlocLen' : loc.deref.val.length ≤ U32.max := by
+    simpa [BeamcProofs.Ssa.deref_val, hlocLen, hlocsLen] using cfg.hll
+  have htab' : LocTableAgrees w loc.deref.val is_spill.deref.val := by
+    simpa [BeamcProofs.Ssa.deref_val] using hagrees
+  obtain ⟨hb, hc, hbIn, succ, tu, hsucc, htu, hcfg⟩ :=
+    regcheck_cfg_sound_of_tab (Val := UInt64) (fun _ _ hl => (witnessLoc_machLocOK hall hl).1)
+      htab' cfg.hpost hlocLen' (Nat.le_succ_of_le cfg.hll) hinterf d.hsrcRpo
+  have hblkSound := physMach_lift_cfg_block_bridge hall hbIn hcfg
   have hc' : srcIdx.val < cfg.calls.val.length := d.hsrcEq ▸ hc
   have hbIn' : srcIdx.val < cfg.live_in.val.length := d.hsrcEq ▸ hbIn
+  have hcallsSrc : (cfg.calls.val[srcIdx.val]'hc').val.length = d.srcBlk.instrs.val.length ∧
+      ∀ k (hk : k < d.srcBlk.instrs.val.length) (c : Bool),
+        (cfg.calls.val[srcIdx.val]'hc').val[k]? = some c →
+        opt.ir.is_call_like_w state.f state.webs (d.srcBlk.instrs.val[k]'hk) = ok c := by
+    have hca := cfg.hcallsAlign srcIdx.val hsrcLt hc'
+    simpa only [hsrcBlkEq] using hca
   have hsucc' : opt.ir.term_succs d.srcBlk.term (alloc.vec.Vec.new ssa.BlockId) = ok succ := by
     simpa only [d.hsrcEq, hsrcBlkEq] using hsucc
   have htu' : opt.ir.term_uses d.srcBlk.term (alloc.vec.Vec.new ssa.ValId) = ok tu := by
     simpa only [d.hsrcEq, hsrcBlkEq] using htu
+  have hsrcParamsIn := (validate_regalloc_w_defs_have_witnessLoc cfg.hval d.hsrcBlk).1
   have hparamLive : ∀ id ∈ d.srcBlk.params.val,
       ∃ l, witnessLoc w id.val = some l ∧ some (m0.read (physLocToMachLoc l)) = env0 id.val := by
     intro id hid
     obtain ⟨l, hl, hread⟩ := hEntryLive id (List.mem_append_right _ hid)
-    have hlt := d.hsrcParamsIn id hid
+    have hlt := (hsrcParamsIn id hid).1
     rw [hlocsMap id.val hlt] at hl
     exact ⟨l, Option.some.inj hl, hread⟩
   let pw : List (Nat × witness.PhysLoc × UInt64) :=
@@ -772,7 +900,8 @@ theorem physMach_cfg_step_sound
   obtain ⟨words, hwords, hDestLive⟩ :=
     validated_parallel_move_edge cfg.hval cfg.hregInfo cfg.hregsRun d.hdestBlk d.hdestIncoming
       d.sources d.destinations d.frame d.layout d.bases d.hparMove hExitLive
-  exact ⟨_, _, hc', succ, tu, words, hsucc', htu', hInstrs, hTerm, hwords, rfl, rfl, hDestLive⟩
+  exact ⟨_, _, hc', succ, tu, words, hcallsSrc.1, hcallsSrc.2, hsucc', htu', hInstrs, hTerm,
+    hwords, rfl, rfl, hDestLive⟩
 
 /-- Arbitrary finite-length cross-block CFG execution trace on real `Spec.Mach.PhysMach`,
 carrying per-block execution + `mach.parallel_move` edge transitions. -/
@@ -820,7 +949,7 @@ theorem physMach_cfg_trace_sound
     subst hbEq; subst hiEq
     exact hStart
   | @cons b mid fin env0 env1 env2 m0 m1 m2 edge hExitState hStep rest ih =>
-    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, hMidLive⟩ := hStep
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, hMidLive⟩ := hStep
     exact ih edge.hdestBlk edge.hdestIncoming hblkEnd hincEnd hMidLive
 
 /-- Constructive multi-step executor: given ANY finite list of valid CFG edges
@@ -870,7 +999,7 @@ theorem physMach_cfg_path_sound
       rwa [hsrcEqBlk, hsrcEqInc]
     obtain ⟨env1, m1, hStep⟩ := physMach_cfg_step_sound cfg edge hStart' hExitState
     have hMidLive : PhysLive state.locs (edge.destIncoming.val ++ edge.destBlk.params.val) env1 m1 := by
-      obtain ⟨_, _, _, _, _, _, _, _, _, _, _, hML⟩ := hStep
+      obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, hML⟩ := hStep
       exact hML
     obtain ⟨envEnd, mEnd, ⟨rest⟩, hFinalLive⟩ :=
       ih (b0 := nxt) (env0 := env1) (m0 := m1)
