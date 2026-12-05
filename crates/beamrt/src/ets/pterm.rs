@@ -76,10 +76,21 @@ struct SnapshotEntry {
     slab: Arc<PersistentSlab>,
 }
 
+impl SnapshotEntry {
+    fn new(hash: u64, slab: Arc<PersistentSlab>) -> Self {
+        Self {
+            hash,
+            key: slab.key,
+            value: slab.value,
+            shares_value: slab.shares_value(),
+            slab,
+        }
+    }
+}
+
 /// Flat open-addressed RCU snapshot keyed by `term::hash_term(key, seed)`.
 /// Storing `hash`/`key`/`value`/`shares_value` inline eliminates the `Vec` and `Arc`
 /// pointer chases on every `persistent_term:get` lookup.
-#[derive(Clone)]
 struct Snapshot {
     seed: u64,
     len: usize,
@@ -121,7 +132,14 @@ impl Snapshot {
         if self.slots.is_empty() {
             return None;
         }
-        let hash = term::hash_term(key, self.seed);
+        self.find_with_hash(key, term::hash_term(key, self.seed))
+    }
+
+    #[inline]
+    fn find_with_hash(&self, key: Eterm, hash: u64) -> Option<&SnapshotEntry> {
+        if self.slots.is_empty() {
+            return None;
+        }
         let mask = self.slots.len() - 1;
         let mut idx = (hash as usize) & mask;
         loop {
@@ -382,13 +400,7 @@ pub(crate) fn put_term(key: Eterm, value: Eterm, only_new: bool) -> bool {
             }
         }
         let slab = Arc::new(PersistentSlab::new(key, value));
-        let new_entry = SnapshotEntry {
-            hash: term::hash_term(slab.key, cur.seed),
-            key: slab.key,
-            value: slab.value,
-            shares_value: slab.shares_value(),
-            slab,
-        };
+        let new_entry = SnapshotEntry::new(term::hash_term(slab.key, cur.seed), slab);
         let mut entries: Vec<SnapshotEntry> = cur
             .entries()
             .filter(|e| prev.is_none_or(|old| !Arc::ptr_eq(&e.slab, &old.slab)))
@@ -540,13 +552,7 @@ mod tests {
                 let hash = term::hash_term(key, 0);
                 occupied[(hash & 2047) as usize] = true;
                 let slab = Arc::new(PersistentSlab::new(key, Eterm::small(i as i64)));
-                entries.push(SnapshotEntry {
-                    hash,
-                    key: slab.key,
-                    value: slab.value,
-                    shares_value: slab.shares_value(),
-                    slab,
-                });
+                entries.push(SnapshotEntry::new(hash, slab));
             }
             let snapshot = Snapshot::from_entries(0, entries);
 
@@ -858,13 +864,7 @@ mod tests {
             .enumerate()
             .map(|(i, &k)| {
                 let slab = Arc::new(PersistentSlab::new(k, Eterm::small((i + 1) as i64)));
-                SnapshotEntry {
-                    hash: forced_hash,
-                    key: slab.key,
-                    value: slab.value,
-                    shares_value: slab.shares_value(),
-                    slab,
-                }
+                SnapshotEntry::new(forced_hash, slab)
             })
             .collect();
         let snap = Snapshot::from_entries(seed, entries);
@@ -874,6 +874,13 @@ mod tests {
         assert!(snap.slots[0].is_some());
         assert!(snap.slots[1].is_some());
         assert!(snap.slots[2].is_some());
+        for (i, &k) in keys.iter().enumerate() {
+            assert_eq!(
+                snap.find_with_hash(k, forced_hash).map(|e| e.value),
+                Some(Eterm::small((i + 1) as i64))
+            );
+        }
+        assert!(snap.find_with_hash(Eterm::small(999), forced_hash).is_none());
 
         // 2. Power-of-two capacity growth across load-factor boundaries (0..=20).
         for count in [0usize, 1, 4, 5, 8, 9, 16, 17, 20] {
@@ -882,13 +889,7 @@ mod tests {
                 let k = Eterm::small(i as i64);
                 let v = Eterm::small((i * 3) as i64);
                 let slab = Arc::new(PersistentSlab::new(k, v));
-                list.push(SnapshotEntry {
-                    hash: term::hash_term(k, seed),
-                    key: slab.key,
-                    value: slab.value,
-                    shares_value: slab.shares_value(),
-                    slab,
-                });
+                list.push(SnapshotEntry::new(term::hash_term(k, seed), slab));
             }
             let s = Snapshot::from_entries(seed, list);
             assert_eq!(s.len, count);

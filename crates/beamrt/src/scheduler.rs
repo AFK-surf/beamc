@@ -619,12 +619,19 @@ impl TimerWheel {
             self.cursor = self.cursor.max(now);
             return;
         }
+        let fired_start = fired.len();
+        let full_scan = now.saturating_sub(self.cursor) > WHEEL_SLOTS as u64;
         let start = (self.cursor + 1) as usize % WHEEL_SLOTS;
         let steps = (now - self.cursor).min(WHEEL_SLOTS as u64) as usize;
         let end = start + steps;
         self.advance_range(start, end.min(WHEEL_SLOTS), now, fired);
         if end > WHEEL_SLOTS {
             self.advance_range(0, end - WHEEL_SLOTS, now, fired);
+        }
+        // When `now - cursor > WHEEL_SLOTS`, slot scan order no longer matches deadline order
+        // (e.g., `cursor + 1025` is visited before `cursor + 1024`). Restore chronological order.
+        if full_scan && fired.len() - fired_start > 1 {
+            fired[fired_start..].sort_unstable_by_key(|timer| (timer.deadline, timer.order));
         }
         self.cursor = now;
         self.release_empty_nodes();
@@ -731,6 +738,9 @@ struct RunQueues {
     normal_picks: u32,
 }
 
+/// Sentinel for [`Scheduler::next_timer_deadline`] when no timer is armed.
+const NO_TIMER_DEADLINE: u64 = u64::MAX;
+
 pub struct Scheduler {
     pub id: usize,
     rq: Mutex<RunQueues>,
@@ -750,12 +760,42 @@ pub struct Scheduler {
     spin_backoff_until_ns: AtomicU64,
     thread: OnceLock<Thread>,
     timers: Mutex<TimerWheel>,
-    timer_count: AtomicUsize,
+    /// Cached earliest deadline in `timers` (clamped to `< NO_TIMER_DEADLINE`), or
+    /// `NO_TIMER_DEADLINE` when empty. Single source of truth for timer presence and
+    /// earliest expiry; lets `run_timers`, `spin_for_work`, `next_timer`, and
+    /// `live_timer_pending` skip locking `timers` whenever no timer is due.
+    next_timer_deadline: AtomicU64,
     pub context_switches: AtomicU64,
     pub steals: AtomicU64,
     pub(crate) wall_time: crate::scheduler_diag::WallTime,
     controls: Mutex<Vec<crate::scheduler_diag::Control>>,
     controls_pending: AtomicBool,
+}
+
+/// RAII guard for [`Scheduler::timers`] that automatically republishes
+/// [`Scheduler::next_timer_deadline`] before releasing the mutex.
+struct TimersGuard<'a> {
+    sched: &'a Scheduler,
+    wheel: std::sync::MutexGuard<'a, TimerWheel>,
+}
+
+impl std::ops::Deref for TimersGuard<'_> {
+    type Target = TimerWheel;
+    fn deref(&self) -> &TimerWheel {
+        &self.wheel
+    }
+}
+
+impl std::ops::DerefMut for TimersGuard<'_> {
+    fn deref_mut(&mut self) -> &mut TimerWheel {
+        &mut self.wheel
+    }
+}
+
+impl Drop for TimersGuard<'_> {
+    fn drop(&mut self) {
+        self.sched.publish_next_deadline(&self.wheel);
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -823,7 +863,7 @@ impl Scheduler {
             spin_backoff_until_ns: AtomicU64::new(0),
             thread: OnceLock::new(),
             timers: Mutex::new(TimerWheel::new()),
-            timer_count: AtomicUsize::new(0),
+            next_timer_deadline: AtomicU64::new(NO_TIMER_DEADLINE),
             context_switches: AtomicU64::new(0),
             steals: AtomicU64::new(0),
             wall_time: Default::default(),
@@ -1050,14 +1090,30 @@ impl Scheduler {
         false
     }
 
+    #[inline]
+    fn publish_next_deadline(&self, wheel: &TimerWheel) {
+        let next = wheel
+            .next_deadline()
+            .map(|d| d.min(NO_TIMER_DEADLINE - 1))
+            .unwrap_or(NO_TIMER_DEADLINE);
+        self.next_timer_deadline.store(next, Ordering::SeqCst);
+    }
+
+    #[inline]
+    fn lock_timers(&self) -> TimersGuard<'_> {
+        TimersGuard {
+            sched: self,
+            wheel: self.timers.lock().unwrap_or_else(|e| e.into_inner()),
+        }
+    }
+
     pub fn add_recv_timer(&self, deadline: u64, pid: u64, gen: u64) {
-        let mut wheel = self.timers.lock().unwrap_or_else(|e| e.into_inner());
+        let mut wheel = self.lock_timers();
         wheel.insert(Timer {
             deadline,
             kind: TimerKind::Recv { pid, gen },
             order: 0,
         });
-        self.timer_count.fetch_add(1, Ordering::SeqCst);
         drop(wheel);
         if SCHED_ID.with(|s| s.get()) != self.id {
             self.wake();
@@ -1065,13 +1121,12 @@ impl Scheduler {
     }
 
     fn add_idle_heap_timer(&self, deadline: u64, pid: u64) {
-        let mut wheel = self.timers.lock().unwrap_or_else(|e| e.into_inner());
+        let mut wheel = self.lock_timers();
         wheel.insert(Timer {
             deadline,
             kind: TimerKind::IdleHeap { pid },
             order: 0,
         });
-        self.timer_count.fetch_add(1, Ordering::SeqCst);
         drop(wheel);
         if SCHED_ID.with(|s| s.get()) != self.id {
             self.wake();
@@ -1079,7 +1134,7 @@ impl Scheduler {
     }
 
     fn add_send_timer(&self, rt: &Runtime, deadline: u64, tref: u64, dest: Eterm, msg: OwnedTerm) {
-        let mut wheel = self.timers.lock().unwrap_or_else(|e| e.into_inner());
+        let mut wheel = self.lock_timers();
         let node = wheel.insert(Timer {
             deadline,
             kind: TimerKind::Send { tref, dest, msg },
@@ -1097,34 +1152,33 @@ impl Scheduler {
                     node,
                 },
             );
-        self.timer_count.fetch_add(1, Ordering::SeqCst);
         drop(wheel);
         self.wake();
     }
 
     fn remove_send_timer(&self, node: usize, tref: u64) {
-        let mut wheel = self.timers.lock().unwrap_or_else(|e| e.into_inner());
+        let mut wheel = self.lock_timers();
         let removed = wheel.cancel(node, tref);
-        if removed.is_some() {
-            self.timer_count.fetch_sub(1, Ordering::SeqCst);
-        }
         drop(wheel);
         drop(removed);
     }
 
     fn run_timers(&self, rt: &Runtime) {
-        if self.timer_count.load(Ordering::Relaxed) == 0 {
+        let next = self.next_timer_deadline.load(Ordering::Relaxed);
+        if next == NO_TIMER_DEADLINE {
             return;
         }
         let now = rt.now_ms();
+        if now < next {
+            return;
+        }
         let mut fired = Vec::new();
-        let mut wheel = self.timers.lock().unwrap_or_else(|e| e.into_inner());
+        let mut wheel = self.lock_timers();
         wheel.advance(now, &mut fired);
+        drop(wheel);
         if fired.is_empty() {
             return;
         }
-        self.timer_count.fetch_sub(fired.len(), Ordering::SeqCst);
-        drop(wheel);
         for t in fired {
             match t.kind {
                 TimerKind::Recv { pid, gen } => {
@@ -1199,14 +1253,9 @@ impl Scheduler {
 
     fn next_timer(&self) -> Option<u64> {
         // `SeqCst` pairs with `sleeping.store(true, SeqCst)` before parking and
-        // `timer_count.fetch_add(1, SeqCst); wake()` on timer insertion (Dekker pair).
-        if self.timer_count.load(Ordering::SeqCst) == 0 {
-            return None;
-        }
-        self.timers
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .next_deadline()
+        // `publish_next_deadline(&wheel); wake()` on timer insertion (Dekker pair).
+        let d = self.next_timer_deadline.load(Ordering::SeqCst);
+        (d != NO_TIMER_DEADLINE).then_some(d)
     }
 
     fn run_loop(&self) {
@@ -1224,7 +1273,9 @@ impl Scheduler {
         let mut spinning = false;
         let mut release_heap_blocks_at = None;
         loop {
-            if self.spin_handoff.swap(false, Ordering::SeqCst) {
+            if self.spin_handoff.load(Ordering::Acquire)
+                && self.spin_handoff.swap(false, Ordering::SeqCst)
+            {
                 if spinning {
                     // A late hand-off while already spinning: give the extra slot back.
                     rt.spinners.fetch_sub(1, Ordering::SeqCst);
@@ -1377,9 +1428,8 @@ impl Scheduler {
             }
             iter = iter.wrapping_add(1);
             if iter & 3 == 0 {
-                if self.timer_count.load(Ordering::Relaxed) > 0
-                    && self.next_timer().is_some_and(|d| d <= rt.now_ms())
-                {
+                let next_d = self.next_timer_deadline.load(Ordering::Relaxed);
+                if next_d != NO_TIMER_DEADLINE && next_d <= rt.now_ms() {
                     return true;
                 }
                 let cur = rt.now_ns();
@@ -2364,8 +2414,11 @@ pub fn fetch_signals(p: &mut Process) {
     // A consumer can drain a priority signal before its producer publishes the
     // hint. Clear that late hint even if the queue looks empty, then recheck the
     // queue so a signal published before the clear is still processed.
-    if !sh.inbound.is_empty() || sh.prio_hint.load(Ordering::SeqCst) != 0 {
-        sh.prio_hint.store(0, Ordering::SeqCst);
+    let had_hint = sh.prio_hint.load(Ordering::SeqCst) != 0;
+    if !sh.inbound.is_empty() || had_hint {
+        if had_hint {
+            sh.prio_hint.store(0, Ordering::SeqCst);
+        }
         // SAFETY: `ProcCell.sh` is disjoint from `ProcCell.p` and lives for the
         // duration of this running process; `drain_all` detaches the chain before
         // invoking `handle_signal`, so any re-entrant `inbound.push` is lock-free.
@@ -2991,7 +3044,7 @@ fn live_timer_pending(rt: &Runtime) -> bool {
     let mut recv: Vec<(u64, u64)> = Vec::new();
     let mut send: Vec<u64> = Vec::new();
     for s in &rt.schedulers {
-        if s.timer_count.load(Ordering::SeqCst) == 0 {
+        if s.next_timer().is_none() {
             continue;
         }
         let w = s.timers.lock().unwrap_or_else(|e| e.into_inner());
@@ -3311,21 +3364,16 @@ mod tests {
         let mut wheel = TimerWheel::new();
         let mut pending = Vec::new();
         let mut fired = Vec::new();
-        let mut cursor = 0;
         for pid in 0..4096 {
             let deadline = 1 + (pid * 139) % 5000;
             wheel.insert(receive_timer(deadline, pid));
             pending.push((deadline, pid));
         }
         for now in [1, 64, 1024, 1030, 1500, 4000, 5001] {
-            let mut expected = Vec::new();
-            for offset in 1..=(now - cursor).min(WHEEL_SLOTS as u64) {
-                let slot = (cursor + offset) % WHEEL_SLOTS as u64;
-                expected.extend(pending.extract_if(.., |entry| {
-                    let deadline = entry.0;
-                    deadline <= now && deadline % WHEEL_SLOTS as u64 == slot
-                }));
-            }
+            let mut expected: Vec<_> = pending
+                .extract_if(.., |entry| entry.0 <= now)
+                .collect();
+            expected.sort_by_key(|&(deadline, pid)| (deadline, pid));
             wheel.advance(now, &mut fired);
             let observed: Vec<_> = fired
                 .drain(..)
@@ -3339,7 +3387,6 @@ mod tests {
                 wheel.next_deadline(),
                 pending.iter().map(|&(deadline, _)| deadline).min()
             );
-            cursor = now;
         }
         assert!(pending.is_empty());
     }
@@ -3739,5 +3786,83 @@ mod tests {
             spinning,
             "spinner slot must stay owned for stop_spinning -> wake_spinner cascade"
         );
+    }
+
+    #[test]
+    fn next_timer_deadline_tracks_insert_cancel_and_expiry_without_locking() {
+        let rt = runtime();
+        let sched = Scheduler::new(98);
+        assert_eq!(sched.next_timer(), None);
+
+        let now = rt.now_ms().max(1);
+        let d_far = now + 60_000;
+        let d_mid = now + 30_000;
+        let d_near = now + 10_000;
+
+        // Out-of-order inserts track the earliest deadline without locking `timers`.
+        sched.add_send_timer(rt, d_far, 9_000_001, Eterm::NIL, OwnedTerm::immediate(Eterm::NIL));
+        assert_eq!(sched.next_timer(), Some(d_far));
+        sched.add_recv_timer(d_mid, 0, 1);
+        assert_eq!(sched.next_timer(), Some(d_mid));
+        let near_node = {
+            let mut wheel = sched.lock_timers();
+            wheel.insert(Timer {
+                deadline: d_near,
+                kind: TimerKind::Send {
+                    tref: 9_000_002,
+                    dest: Eterm::NIL,
+                    msg: OwnedTerm::immediate(Eterm::NIL),
+                },
+                order: 0,
+            })
+        };
+        assert_eq!(sched.next_timer(), Some(d_near));
+
+        // Cancelling the earliest timer advances `next_timer_deadline` to the next minimum.
+        sched.remove_send_timer(near_node, 9_000_002);
+        assert_eq!(sched.next_timer(), Some(d_mid));
+
+        // An already-due timer fires via `run_timers` and restores `next_timer` to `d_mid`.
+        sched.add_recv_timer(now, 0, 2);
+        assert_eq!(sched.next_timer(), Some(now));
+        sched.run_timers(rt);
+        assert_eq!(sched.next_timer(), Some(d_mid));
+
+        // Clamping `u64::MAX` never collides with `NO_TIMER_DEADLINE`.
+        let max_sched = Scheduler::new(97);
+        max_sched.add_recv_timer(u64::MAX, 0, 3);
+        assert_eq!(max_sched.next_timer(), Some(NO_TIMER_DEADLINE - 1));
+
+        // Clean up the global timer_refs entry inserted above.
+        rt.timer_refs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&9_000_001);
+    }
+
+    #[test]
+    fn timer_wheel_full_scan_orders_wrapped_deadlines_before_later_slots() {
+        let mut wheel = TimerWheel::new();
+        let mut fired = Vec::new();
+        let c = 100u64;
+        wheel.advance(c, &mut fired);
+        assert!(fired.is_empty());
+
+        let d1 = c + WHEEL_SLOTS as u64;
+        let d2 = d1 + 1;
+        // Insert d2 first so slot `(c + 1) % 1024` is populated before slot `c % 1024`.
+        wheel.insert(Timer {
+            deadline: d2,
+            kind: TimerKind::Recv { pid: 2, gen: 2 },
+            order: 0,
+        });
+        wheel.insert(Timer {
+            deadline: d1,
+            kind: TimerKind::Recv { pid: 1, gen: 1 },
+            order: 0,
+        });
+        wheel.advance(d2, &mut fired);
+        let deadlines: Vec<u64> = fired.iter().map(|t| t.deadline).collect();
+        assert_eq!(deadlines, vec![d1, d2]);
     }
 }
