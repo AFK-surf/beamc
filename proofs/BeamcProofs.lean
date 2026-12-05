@@ -66,6 +66,7 @@ import BeamcProofs.Sim.BeamToSsa.LiftFrame
 import BeamcProofs.Sim.BeamToSsa.LiftFunction
 import BeamcProofs.Sim.BeamToSsa.LiftGuard
 import BeamcProofs.Sim.BeamToSsa.LiftLiteral
+import BeamcProofs.Sim.BeamToSsa.LiftMixed
 import BeamcProofs.Sim.BeamToSsa.LiftProgram
 import BeamcProofs.Sim.BeamToSsa.LiftRegisters
 import BeamcProofs.Sim.BeamToSsa.LiftScan
