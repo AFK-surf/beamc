@@ -422,13 +422,42 @@ impl Poller {
             #[cfg(target_os = "linux")]
             if let Waiter::InetPersistent(ref driver, _) = callback {
                 if driver.strong_count() == 0 {
-                    self.stop(fd);
+                    self.stop_if_token(fd, token);
                     continue;
                 }
             }
             callback.deliver();
         }
         self.delivering.store(false, Ordering::Release);
+    }
+
+    /// Removes `fd` from epoll only if its current registration still matches `token`.
+    /// Prevents a stale persistent delivery for a dropped `Driver` from ever unlinking a
+    /// newer socket that reused the same numeric `fd`.
+    #[cfg(target_os = "linux")]
+    fn stop_if_token(&self, fd: RawFd, token: u64) {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(entry) = state.entries.get(&fd) else {
+            return;
+        };
+        if entry.token != token {
+            return;
+        }
+        let had_active = entry.mask() != 0;
+        let _ = platform::del_fd(self.queue.as_raw_fd(), fd);
+        state.entries.remove(&fd);
+        if had_active {
+            state.active_entries -= 1;
+        }
+    }
+
+    #[cfg(all(test, target_os = "linux"))]
+    pub(crate) fn has_entry(&self, fd: RawFd) -> bool {
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entries
+            .contains_key(&fd)
     }
 
     fn remove(&self, fd: RawFd, mask: u8, fired: Option<u64>) -> (u8, Waiters) {
@@ -917,6 +946,58 @@ mod tests {
         // Cancelling Read must disarm and remove the entry cleanly.
         assert!(poller.cancel(fd, Interest::Read));
         assert!(!poller.state.lock().unwrap().entries.contains_key(&fd));
+        drop(rx);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_stop_if_token_ignores_stale_token_after_fd_reuse() {
+        let poller = shared().unwrap();
+        let (rx, _tx) = UnixStream::pair().unwrap();
+        let fd = rx.as_raw_fd();
+        let driver1 = std::sync::Arc::new(crate::net::prim_inet::Driver::new(
+            crate::Eterm::NIL,
+            crate::Eterm::NIL,
+            crate::net::prim_inet::Protocol::Tcp,
+        ));
+        let driver2 = std::sync::Arc::new(crate::net::prim_inet::Driver::new(
+            crate::Eterm::NIL,
+            crate::Eterm::NIL,
+            crate::net::prim_inet::Protocol::Tcp,
+        ));
+
+        poller
+            .watch_inet_persistent(fd, std::sync::Arc::downgrade(&driver1), 1)
+            .unwrap();
+        let stale_token = poller.state.lock().unwrap().entries[&fd].token;
+        poller.stop(fd);
+
+        // Simulate fd reuse by registering a newer watch with a fresh token on the same fd.
+        poller
+            .watch_inet_persistent(fd, std::sync::Arc::downgrade(&driver2), 2)
+            .unwrap();
+        let live_token = poller.state.lock().unwrap().entries[&fd].token;
+        assert_ne!(stale_token, live_token);
+
+        // Stale token must NOT remove the newer registration.
+        poller.stop_if_token(fd, stale_token);
+        {
+            let state = poller.state.lock().unwrap();
+            let entry = state.entries.get(&fd).expect("live entry must survive stale stop");
+            assert_eq!(entry.token, live_token);
+            assert!(entry.armed_persistent);
+        }
+
+        // Matching live token removes the entry and keeps active_entries consistent.
+        poller.stop_if_token(fd, live_token);
+        {
+            let state = poller.state.lock().unwrap();
+            assert!(!state.entries.contains_key(&fd));
+            assert_eq!(
+                state.active_entries,
+                state.entries.values().filter(|e| e.mask() != 0).count()
+            );
+        }
         drop(rx);
     }
 }

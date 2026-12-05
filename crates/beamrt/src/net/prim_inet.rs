@@ -2523,4 +2523,82 @@ mod tests {
         drop(peer);
         driver.close();
     }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_active_true_persistent_read_delivers_data_and_disarms_on_eof() {
+        use std::io::Write;
+        use std::net::{Shutdown, TcpListener, TcpStream};
+        use std::time::{Duration, Instant};
+
+        let owner = crate::scheduler::TestProcGuard::register(990_310);
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let mut peer = TcpStream::connect(addr).unwrap();
+        let (server, _) = listener.accept().unwrap();
+        server.set_nonblocking(true).unwrap();
+
+        let fd = SocketFd::from_existing(server.as_raw_fd(), true).unwrap();
+        let raw_fd = fd.as_raw_fd();
+        let port = Eterm::from_port(990_310);
+        let driver = Driver::new(port, owner.pid(), Protocol::Tcp);
+        {
+            let mut st = driver.state();
+            st.fd = Some(fd);
+            st.phase = Phase::Connected;
+            st.opts.binary = true;
+            st.opts.active = Active::Yes;
+            driver.schedule_read(&mut st).unwrap();
+        }
+        assert!(io_poller::shared().unwrap().has_entry(raw_fd));
+
+        // Deliver two separate writes through the real epoll_wait -> ready_persistent path.
+        peer.write_all(b"ping1").unwrap();
+        peer.flush().unwrap();
+        let wait_msg = |expected_tag: Eterm| -> Vec<Eterm> {
+            let deadline = Instant::now() + Duration::from_secs(2);
+            let p = unsafe { owner.cell.proc_mut() };
+            loop {
+                scheduler::fetch_signals(p);
+                if let Some(msg) = p.mbox.peek() {
+                    let elems = msg.tuple_elems().to_vec();
+                    let _ = p.mbox.remove();
+                    assert_eq!(elems[0], expected_tag);
+                    return elems;
+                }
+                assert!(Instant::now() < deadline, "timed out waiting for message");
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        };
+
+        let m1 = wait_msg(crate::atom!("tcp"));
+        assert_eq!(crate::binary::as_bytes(m1[2]), Some(&b"ping1"[..]));
+        assert!(io_poller::shared().unwrap().has_entry(raw_fd));
+
+        peer.write_all(b"ping2").unwrap();
+        peer.flush().unwrap();
+        let m2 = wait_msg(crate::atom!("tcp"));
+        assert_eq!(crate::binary::as_bytes(m2[2]), Some(&b"ping2"[..]));
+
+        // Close peer (EOF): ready_persistent must deliver tcp_closed and remove the epoll entry.
+        peer.shutdown(Shutdown::Both).unwrap();
+        drop(peer);
+        let closed = wait_msg(crate::atom!("tcp_closed"));
+        assert_eq!(closed[1], port);
+
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while io_poller::shared().unwrap().has_entry(raw_fd) {
+            assert!(
+                Instant::now() < deadline,
+                "persistent epoll entry was not removed after EOF"
+            );
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        {
+            let st = driver.state();
+            assert!(st.eof);
+            assert!(st.armed[Interest::Read as usize].is_none());
+        }
+        driver.close();
+    }
 }
