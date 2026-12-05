@@ -756,13 +756,11 @@ pub fn bitstring_to_list(p: &mut Process, x: &[Eterm]) -> BifResult {
 
 /// `binary:referenced_byte_size(Binary)`: size of the buffer the binary points into.
 pub fn referenced_byte_size(_: &mut Process, x: &[Eterm]) -> BifResult {
-    let mut t = x[0];
+    let t = x[0];
     if !t.is_bitstring() {
         return Err(Exc::badarg());
     }
-    if t.subtag() == abi::HDR_SUB_BIN {
-        t = t.word_term(2);
-    }
+    let (t, _) = crate::binary::unwrap_root(t);
     let n = if t.subtag() == abi::HDR_REFC_BIN {
         let rc = t.word(1) as *const crate::binary::RcBinary;
         // SAFETY: a live refc binary term keeps its payload alive.

@@ -49,8 +49,19 @@ pub unsafe fn make_resource<A: TermAlloc + ?Sized>(
 /// `Y_DIRTY_DONE` and finishes on a normal scheduler. Meanwhile the normal scheduler
 /// thread keeps running other BEAM processes.
 pub fn call_nif_xregs(p: &mut Process, nif: &Arc<NifExport>, arity: usize) -> u64 {
+    call_nif_xregs_ref(p, nif, arity)
+}
+
+pub(crate) fn call_nif_xregs_ref(p: &mut Process, nif: &NifExport, arity: usize) -> u64 {
     if let Some(call) = p.nif_call.take() {
         return step_nif(p, call);
+    }
+
+    if nif.dirty().is_none() && arity <= 16 {
+        return match NifCall::run_normal_inline(nif, p, arity) {
+            Ok(out) => finish_nif(p, out),
+            Err(call) => park_nif(p, call),
+        };
     }
 
     let mut call = NifCall::prepare(nif, p, arity);
@@ -311,6 +322,43 @@ mod tests {
         assert_ne!(resume_nif_xregs(&mut p), 0);
         assert_eq!(p.x(0).0, result);
         assert_eq!(p.x(0).tuple_elems()[0], original);
+        assert!(p.nif_call.is_none());
+    }
+
+    unsafe extern "C" fn schedule_normal_chain(
+        env: *mut ErlNifEnv,
+        argc: i32,
+        _argv: *const ErlNifTerm,
+    ) -> ErlNifTerm {
+        if argc != 1 {
+            return api::enif_make_badarg(env);
+        }
+        let next_arg = api::enif_make_int64(env, 42);
+        api::enif_schedule_nif(
+            env,
+            c"normal_cont".as_ptr(),
+            0,
+            Some(return_on_normal),
+            1,
+            &next_arg,
+        )
+    }
+
+    #[test]
+    fn normal_nif_schedule_nif_continuation_via_cached_dispatch() {
+        let mut p = process();
+        p.set_x(0, Eterm::small(7));
+        let exp = export(schedule_normal_chain, 1);
+        let nif_ptr = Arc::as_ptr(&exp) as usize;
+        let entry = crate::bif_fast::apply_cached_nif(
+            &mut p.ctx,
+            Eterm::OK.0,
+            Eterm::OK.0,
+            1,
+            nif_ptr,
+        );
+        assert_eq!(entry, xret_addr() as u64);
+        assert_eq!(p.x(0), Eterm::small(42));
         assert!(p.nif_call.is_none());
     }
 

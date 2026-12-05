@@ -287,11 +287,13 @@ pub(crate) mod fast_mfa {
     const SLOTS: usize = 512;
     pub(crate) const BIF_BIT: u32 = 63;
     const BIF: u64 = 1 << BIF_BIT;
+    pub(crate) const NIF_BIT: u32 = 62;
+    const NIF: u64 = 1 << NIF_BIT;
     pub(crate) const INDEX_SHIFT: u32 = u64::BITS - SLOTS.trailing_zeros();
     const _: () = {
         assert!(crate::atom::MAX_ATOMS.is_power_of_two());
         assert!(SLOTS.is_power_of_two());
-        assert!(2 * ATOM_BITS + abi::CTX_X_MAX_ARGS.next_power_of_two().trailing_zeros() <= BIF_BIT);
+        assert!(2 * ATOM_BITS + abi::CTX_X_MAX_ARGS.next_power_of_two().trailing_zeros() <= NIF_BIT);
         assert!(core::mem::size_of::<Entry>().is_power_of_two());
         assert!(core::mem::offset_of!(crate::pad::CachePadded<std::sync::atomic::AtomicU64>, 0) == 0);
     };
@@ -328,6 +330,27 @@ pub(crate) mod fast_mfa {
                 generation: 0,
                 entries: [Entry::EMPTY; SLOTS],
             }
+        }
+
+        /// Records a permanently published NIF export. Callers must check
+        /// `on_load::is_available(m)` first: `on_load::State::Loaded` is strictly
+        /// monotonic (once a module's `blocked` bit is cleared, it never reverts),
+        /// so cached NIF entries remain valid for every process thereafter.
+        pub(super) fn insert_nif(&mut self, m: Eterm, f: Eterm, arity: u64, nif_ptr: usize) {
+            if (m.0 | f.0) >> ATOM_BITS != 0 || !READY.load(Ordering::Acquire) {
+                return;
+            }
+            let generation = EXPORT_GENERATION.load(Ordering::Acquire);
+            let packed = m.0 | (f.0 << ATOM_BITS) | (arity << (2 * ATOM_BITS));
+            let index = (packed.wrapping_mul(HASH) >> INDEX_SHIFT) as usize;
+            if self.generation != generation {
+                self.entries.fill(Entry::EMPTY);
+                self.generation = generation;
+            }
+            self.entries[index] = Entry {
+                key: packed | NIF,
+                xentry: nif_ptr,
+            };
         }
 
         pub(super) fn resolve(
@@ -1019,7 +1042,12 @@ fn resolve_call(p: &mut Process, mut target: CallTarget, mut arity: u64) -> u64 
         let key = (m.atom_id(), f.atom_id(), arity as u32);
         if let Some(nif) = crate::nif::lookup_export(key.0, key.1, key.2) {
             if crate::on_load::can_call_nif(m, p.pid()) {
-                return crate::nif_bridge::call_nif_xregs(p, nif, arity as usize);
+                if crate::on_load::is_available(m) {
+                    if let Some(cache) = unsafe { p.fast_mfa_cache.as_mut() } {
+                        cache.insert_nif(m, f, arity, Arc::as_ptr(nif) as usize);
+                    }
+                }
+                return crate::nif_bridge::call_nif_xregs_ref(p, nif, arity as usize);
             }
         }
         // The preloaded erlang module contains apply wrappers that re-enter the

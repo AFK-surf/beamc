@@ -37,6 +37,29 @@ pub(crate) extern "C" fn apply_cached_bif(
     entry
 }
 
+// The compiled thunk has checked the cache generation, key, and call-safepoint
+// guards before passing the permanent `&'static NifExport` pointer.
+pub(crate) extern "C" fn apply_cached_nif(
+    ctx: *mut ProcessCtx,
+    module: u64,
+    name: u64,
+    arity: u64,
+    nif_ptr: usize,
+) -> u64 {
+    let p = unsafe { from_ctx(ctx) };
+    if p.gc_wanted() {
+        return apply_mfa(ctx, module, name, arity);
+    }
+    // SAFETY: `fast_mfa::Cache::insert_nif` only records permanent `&'static NifExport`
+    // pointers after `on_load::is_available(module)` is true.
+    let nif = unsafe { &*(nif_ptr as *const crate::nif::NifExport) };
+    let entry = crate::nif_bridge::call_nif_xregs_ref(p, nif, arity as usize);
+    if entry == BLOCK {
+        suspend(ctx, [module, name, arity]);
+    }
+    entry
+}
+
 #[cold]
 fn suspend(ctx: *mut ProcessCtx, args: [u64; 3]) -> ! {
     // The compiled thunk has recorded this call's stack-walk anchor.
