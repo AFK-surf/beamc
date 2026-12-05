@@ -197,7 +197,11 @@ impl std::hash::Hasher for PortIdHasher {
     }
     #[inline]
     fn write_u64(&mut self, i: u64) {
-        self.0 = i.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        // Rotate past the 5 shard-selector bits (`PORT_SHARDS = 32`) before Fibonacci
+        // multiplication, then fold upper bits down so same-shard IDs distribute evenly
+        // across both low-bit hashbrown bucket indices and high-7-bit h2 SIMD tags.
+        let h = i.rotate_right(5).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        self.0 = h ^ (h >> 32);
     }
 }
 
@@ -1050,7 +1054,6 @@ pub(crate) fn port_command_opts(
     data: Eterm,
     opts: Eterm,
 ) -> Result<bool, Exc> {
-    let pt = get(port_id(port)).ok_or_else(Exc::badarg)?;
     if opts.proper_list_len().is_none() {
         return Err(Exc::badarg());
     }
@@ -1062,8 +1065,7 @@ pub(crate) fn port_command_opts(
             _ => return Err(Exc::badarg()),
         }
     }
-    let pid = p.pid();
-    enqueue_command(&pt, pid, Some(p), data, nosuspend)
+    enqueue_port_command(p, port_id(port), data, nosuspend)
 }
 
 /// `port_close(Port)`.
@@ -1521,5 +1523,23 @@ mod tests {
             spawn_with_host_mask(libc::SIG_UNBLOCK).signal(),
             Some(libc::SIGUSR2)
         );
+    }
+
+    #[test]
+    fn port_id_hasher_distributes_same_shard_ids_across_low_buckets() {
+        use std::collections::HashSet;
+        use std::hash::{BuildHasher, BuildHasherDefault};
+
+        let bh = BuildHasherDefault::<PortIdHasher>::default();
+        for shard in 0..PORT_SHARDS as u64 {
+            let low_buckets: HashSet<u64> = (0..16u64)
+                .map(|k| bh.hash_one(shard + k * (PORT_SHARDS as u64)) & 31)
+                .collect();
+            assert!(
+                low_buckets.len() >= 10,
+                "same-shard IDs must not collide into the same low-5-bit bucket (shard={shard}, distinct={})",
+                low_buckets.len()
+            );
+        }
     }
 }

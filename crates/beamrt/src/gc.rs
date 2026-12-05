@@ -1255,8 +1255,9 @@ pub(crate) fn sweep_at_suspend(p: &mut Process) {
 /// (stack walk, block swap), 50-70% of their run time. A process that collects
 /// `YOUNG_GROW_GCS_PER_SLICE` times within one scheduling slice gets a young target one
 /// heap-size step larger, up to `YOUNG_ADAPT_MAX`; the first GC of a later slice after a
-/// slice with fewer than two GCs steps it back down (an idle or slow process returns to
-/// `min_heap` as it keeps collecting), and a requested fullsweep (`garbage_collect/0`,
+/// slice with fewer than two GCs steps it back down (with `YOUNG_GROW_GCS_PER_SLICE = 2`, a
+/// steady-state allocator alternating 2 GCs/slice and 1 GC/slice intentionally oscillates by
+/// one bounded step without diverging, while idle/slow processes return to `min_heap`), and a requested fullsweep (`garbage_collect/0`,
 /// hibernation, an idle-heap collection, `fullsweep_after`; a request deferred to the next
 /// safepoint arrives as `fullsweep_after`) resets it. Fullsweeps the collector starts on
 /// its own (binary heap pressure, a full old generation, a promotion that left an
@@ -1917,7 +1918,7 @@ mod mailbox_collection_tests {
 
         collect(&mut p, 0, false);
         let old = p.heap.old.as_ref().expect("promoted live list");
-        assert_eq!(old.words(), p.heap.young_target);
+        assert_eq!(old.words(), p.heap.min_heap);
         assert_eq!(p.roots[0].head(), Eterm::small(1));
         assert_eq!(p.roots[0].tail().head(), Eterm::small(2));
     }
