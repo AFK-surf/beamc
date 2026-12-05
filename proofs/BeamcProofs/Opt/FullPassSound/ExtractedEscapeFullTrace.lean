@@ -12,6 +12,16 @@ Lifts all four real Aeneas-extracted escape flag passes from
 **zero legacy `*Cbv` transitive dependencies**, **zero rank functions**, and
 **zero site hypotheses**, since `EscapeFlags.program_projection` proves
 `CoreToFullSsa.program p external = CoreToFullSsa.program q external`.
+
+**Scope note on `CoreToFullSsa` erasure**: `CoreToFullSsa.instr` erases the
+low-level `stack_alloc` (`MakeTuple`) and `move_unique` (`Send`) annotation bits
+when projecting `CoreSSA` to `FullSsa` (which models observable BEAM semantics).
+Consequently, `FullTraceRefines` captures observable semantic preservation
+across flag updates, while low-level stack-allocation / unique-send memory
+safety of those flags is separately guaranteed by the `EscapeFlags` soundness
+theorems (`EscapeFlags.apply_with_live_rows`, `EscapeFlags.sanitize_flags_rows`).
+(Note: `ExtractedStutteringBridge` is imported solely because it defines
+`FullTraceRefines` and `FullTraceRefines.refl`.)
 -/
 
 namespace BeamcProofs.Opt.FullPassSound.ExtractedEscapeFullTrace
