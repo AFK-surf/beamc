@@ -1573,7 +1573,23 @@ fn count_imm_moves(consts: &[Option<u64>], vals: &[ValId], folded: &mut [u32]) {
     }
 }
 
-fn make_plan(f: &SsaFunction, webs: &BsWebs) -> Plan {
+/// Whether rematerializing a spilled immediate constant `bits` on each use is at least as
+/// compact as spilling it to the stack (`Store [sp+off]` at def + `Load [sp+off]` at uses).
+fn spilled_const_remat_ok(target: Target, bits: u64, uses: u32) -> bool {
+    if uses <= 1 {
+        return true;
+    }
+    match target {
+        Target::LinuxX86_64 => {
+            bits <= 0xFFFF_FFFF || ((bits as i64) >= -(1i64 << 31) && (bits as i64) < (1i64 << 31))
+        }
+        Target::LinuxAArch64 | Target::MacOSAArch64 => {
+            bits <= 0xFFFF || (bits <= 0xFFFF_FFFF && uses <= 2)
+        }
+    }
+}
+
+fn make_plan(f: &SsaFunction, webs: &BsWebs, locs: &LocTable, target: Target) -> Plan {
     let consts = const_table(f);
     let nv = f.val_types.len();
     let mut total: Vec<u32> = Vec::new();
@@ -1624,6 +1640,14 @@ fn make_plan(f: &SsaFunction, webs: &BsWebs) -> Plan {
                 count_imm_moves(&consts, then_args, &mut folded);
                 count_imm_moves(&consts, else_args, &mut folded);
             }
+            SsaTerm::Switch { cases, default_args, .. } => {
+                let mut ci = 0;
+                while ci < cases.len() {
+                    count_imm_moves(&consts, &cases[ci].args, &mut folded);
+                    ci += 1;
+                }
+                count_imm_moves(&consts, default_args, &mut folded);
+            }
             _ => {}
         }
         b += 1;
@@ -1632,8 +1656,11 @@ fn make_plan(f: &SsaFunction, webs: &BsWebs) -> Plan {
     skip_def.resize(nv, false);
     let mut v = 0;
     while v < nv {
-        if consts[v].is_some() && total[v] == folded[v] {
-            skip_def[v] = true;
+        if let Some(bits) = consts[v] {
+            let is_spilled = matches!(locs[v], Some(PhysLoc::SpillSlot(_)));
+            if total[v] == folded[v] || (is_spilled && spilled_const_remat_ok(target, bits, total[v])) {
+                skip_def[v] = true;
+            }
         }
         // Inline match contexts live in their frame `BsMatchState`, never in their location.
         if webs.of(ValId(v as u32)) != BS_WEB_NONE {
@@ -1896,8 +1923,14 @@ fn vtype(s: &Sel, v: ValId) -> ValType {
     s.f.val_types[v.0 as usize]
 }
 
-/// Register holding `v`, loading it into `scratch` if spilled.
+/// Register holding `v`, loading it into `scratch` if spilled (or rematerializing if skipped).
 fn get(s: &mut Sel, v: ValId, scratch: u8) -> Result<u8, CompileError> {
+    if s.plan.skip_def[v.0 as usize] {
+        if let Some(bits) = s.plan.consts[v.0 as usize] {
+            emit_const_bits(s, scratch, bits);
+            return Ok(scratch);
+        }
+    }
     match vloc(s, v)? {
         MLoc::Reg(r) => Ok(r),
         MLoc::Slot(o) => {
@@ -1918,6 +1951,12 @@ fn get(s: &mut Sel, v: ValId, scratch: u8) -> Result<u8, CompileError> {
 
 /// Copy `v` into register `r`.
 fn get_into(s: &mut Sel, v: ValId, r: u8) -> Result<(), CompileError> {
+    if s.plan.skip_def[v.0 as usize] {
+        if let Some(bits) = s.plan.consts[v.0 as usize] {
+            emit_const_bits(s, r, bits);
+            return Ok(());
+        }
+    }
     match vloc(s, v)? {
         MLoc::Reg(x) => {
             if x != r {
@@ -1977,6 +2016,12 @@ fn put(s: &mut Sel, v: ValId, r: u8) -> Result<(), CompileError> {
 /// FP register holding the `F64` value `v`: its own FP register, else `v` loaded (from its
 /// spill slot, or moved from a GPR) into the FP scratch register `fscratch`.
 fn fget(s: &mut Sel, v: ValId, fscratch: u8) -> Result<u8, CompileError> {
+    if s.plan.skip_def[v.0 as usize] {
+        if let Some(bits) = s.plan.consts[v.0 as usize] {
+            emit_const_bits(s, fscratch, bits);
+            return Ok(fscratch);
+        }
+    }
     match vloc(s, v)? {
         MLoc::Reg(r) if is_fpr(r) => Ok(r),
         MLoc::Reg(r) => {
@@ -2459,15 +2504,28 @@ fn prepare_rt_args_inner(s: &mut Sel, args: &[RtArg], skip_ctx: bool) -> Result<
     let mut n = 0;
     for (i, arg) in args.iter().enumerate() {
         if let RtArg::Val(v) = *arg {
-            srcs[n] = vloc(s, v)?;
-            dsts[n] = MLoc::Reg(ri.args[i]);
-            n += 1;
+            if !(s.plan.skip_def[v.0 as usize] && s.plan.consts[v.0 as usize].is_some()) {
+                srcs[n] = vloc(s, v)?;
+                dsts[n] = MLoc::Reg(ri.args[i]);
+                n += 1;
+            }
         }
     }
     parallel_move(s, &srcs[..n], &dsts[..n]);
     let mut i = 0;
     while i < args.len() {
         match args[i] {
+            RtArg::Val(v) if s.plan.skip_def[v.0 as usize] => {
+                if let Some(x) = s.plan.consts[v.0 as usize] {
+                    emit(
+                        s,
+                        MachOp::MovRI {
+                            dst: ri.args[i],
+                            imm: x,
+                        },
+                    );
+                }
+            }
             RtArg::Imm(x) => emit(
                 s,
                 MachOp::MovRI {
@@ -8486,7 +8544,7 @@ pub fn select_function(
             }
         }
     };
-    let plan = make_plan(f, &webs);
+    let plan = make_plan(f, &webs, &locs, target);
     let phantom = phantom_values(f, &plan);
     let (wit, locs) = recolor(f, &lv, &webs, target, wit, locs, &phantom);
     let spill = wit.frame_size;
@@ -9421,5 +9479,77 @@ mod sls_cold_tests {
 
         // Cold final Ret omits trailing Trap.
         assert_eq!(with_sls.last(), Some(&MachOp::Ret));
+    }
+
+    #[test]
+    fn spilled_compact_constants_rematerialize_and_switch_args_fold() {
+        // Policy thresholds: single-use always remats; multi-use remats 32-bit imms on x86-64
+        // and 16-bit (or 2-use 32-bit) imms on AArch64.
+        assert!(spilled_const_remat_ok(Target::LinuxX86_64, 0x1_0000_0000_0000, 1));
+        assert!(!spilled_const_remat_ok(Target::LinuxX86_64, 0x1_0000_0000_0000, 2));
+        assert!(spilled_const_remat_ok(Target::LinuxX86_64, 0xFFFF_FFFF, 5));
+        assert!(spilled_const_remat_ok(Target::LinuxX86_64, (-16i64) as u64, 5));
+        assert!(spilled_const_remat_ok(Target::LinuxAArch64, 0xFFFF, 5));
+        assert!(spilled_const_remat_ok(Target::LinuxAArch64, 0x1_0000, 2));
+        assert!(!spilled_const_remat_ok(Target::LinuxAArch64, 0x1_0000, 3));
+
+        // Build a minimal SSA function with:
+        // - v0: param (discriminant)
+        // - v1: ConstSmall(42) spilled, used twice in Switch cases -> skip_def = true
+        // - v2: ConstSmall(7) in a register, used only in Switch default_args -> folded, skip_def = true
+        let f = SsaFunction {
+            id: FuncId(0),
+            mod_atom: 0,
+            fun_atom: 0,
+            arity: 1,
+            conv: crate::ssa::CallConv::Boxed,
+            param_types: alloc::vec![ValType::Term],
+            ret_types: alloc::vec![ValType::Term],
+            val_types: alloc::vec![ValType::Term, ValType::Term, ValType::Term, ValType::Term],
+            blocks: alloc::vec![
+                SsaBlock {
+                    id: BlockId(0),
+                    params: alloc::vec![ValId(0)],
+                    instrs: alloc::vec![
+                        SsaInstr::ConstSmall { dst: ValId(1), val: 42 },
+                        SsaInstr::ConstSmall { dst: ValId(2), val: 7 },
+                    ],
+                    term: SsaTerm::Switch {
+                        val: ValId(0),
+                        kind: crate::ssa::SwitchKind::Exact,
+                        cases: alloc::vec![
+                            crate::ssa::SwitchCase {
+                                key: crate::ssa::SwitchKey::Small(1),
+                                target: BlockId(1),
+                                args: alloc::vec![ValId(1)],
+                            },
+                            crate::ssa::SwitchCase {
+                                key: crate::ssa::SwitchKey::Small(2),
+                                target: BlockId(1),
+                                args: alloc::vec![ValId(1)],
+                            },
+                        ],
+                        default: BlockId(1),
+                        default_args: alloc::vec![ValId(2)],
+                    },
+                },
+                SsaBlock {
+                    id: BlockId(1),
+                    params: alloc::vec![ValId(3)],
+                    instrs: alloc::vec![],
+                    term: SsaTerm::Return(alloc::vec![ValId(3)]),
+                },
+            ],
+        };
+        let webs = BsWebs::empty();
+        let locs = alloc::vec![
+            Some(PhysLoc::Reg(X86_REGS.args[0])),
+            Some(PhysLoc::SpillSlot(0)),
+            Some(PhysLoc::Reg(X86_REGS.alloc[0])),
+            Some(PhysLoc::Reg(X86_REGS.rets[0])),
+        ];
+        let plan = make_plan(&f, &webs, &locs, Target::LinuxX86_64);
+        assert!(plan.skip_def[1], "spilled compact constant should rematerialize");
+        assert!(plan.skip_def[2], "Switch default_args constant should fold");
     }
 }

@@ -671,26 +671,34 @@ fn uf_find(parent: &mut [u32], mut x: u32) -> u32 {
 ///    claim low offsets (`0..120`, x86-64 `disp8` instead of `disp32`).
 ///
 /// Returns the number of allocated 8-byte spill slots.
-fn color_spill_slots(ig: &Interference, loc: &mut [Option<PhysLoc>]) -> u32 {
+fn color_spill_slots(ig: &Interference, constants: &[Option<u64>], loc: &mut [Option<PhysLoc>]) -> u32 {
     const MAX_SPILL_CLASS: usize = 64;
     let nv = loc.len();
-    let mut is_spilled = vec![false; nv];
+    let mut spill_id = vec![u32::MAX; nv];
     let mut spilled_nodes = Vec::new();
     for v in 0..nv {
         if ig.present[v] && loc[v].is_none() {
-            is_spilled[v] = true;
+            spill_id[v] = spilled_nodes.len() as u32;
             spilled_nodes.push(v as u32);
         }
     }
-    if spilled_nodes.is_empty() {
+    let ns = spilled_nodes.len();
+    if ns == 0 {
         return 0;
     }
-    let mut parent: Vec<u32> = (0..nv as u32).collect();
-    let mut members: Vec<Vec<u32>> = vec![Vec::new(); nv];
-    let mut class_cost: Vec<f64> = vec![0.0; nv];
+    let mut parent: Vec<u32> = (0..ns as u32).collect();
+    let mut members: Vec<Vec<u32>> = Vec::with_capacity(ns);
+    let mut class_cost: Vec<f64> = Vec::with_capacity(ns);
     for &v in &spilled_nodes {
-        members[v as usize].push(v);
-        class_cost[v as usize] = ig.cost[v as usize];
+        members.push(vec![v]);
+        // Rematerialized immediate constants do not touch their stack slot at runtime, so
+        // give them zero priority and let real Y-registers claim low `disp8` offsets first.
+        let c = if constants.get(v as usize).and_then(|x| *x).is_some() {
+            0.0
+        } else {
+            ig.cost[v as usize]
+        };
+        class_cost.push(c);
     }
     // Aggregate candidate spill-to-spill moves deterministically by `(min(a,b), max(a,b))`.
     let mut spill_moves: Vec<(u32, u32)> = ig
@@ -698,8 +706,8 @@ fn color_spill_slots(ig: &Interference, loc: &mut [Option<PhysLoc>]) -> u32 {
         .iter()
         .filter_map(|&(a, b)| {
             if a != b
-                && is_spilled[a as usize]
-                && is_spilled[b as usize]
+                && spill_id[a as usize] != u32::MAX
+                && spill_id[b as usize] != u32::MAX
                 && !ig.interferes(a, b)
             {
                 Some(if a < b { (a, b) } else { (b, a) })
@@ -730,8 +738,8 @@ fn color_spill_slots(ig: &Interference, loc: &mut [Option<PhysLoc>]) -> u32 {
             .then_with(|| a.2.cmp(&b.2))
     });
     for &(_, a, b) in &weighted_moves {
-        let ra = uf_find(&mut parent, a);
-        let rb = uf_find(&mut parent, b);
+        let ra = uf_find(&mut parent, spill_id[a as usize]);
+        let rb = uf_find(&mut parent, spill_id[b as usize]);
         if ra == rb {
             continue;
         }
@@ -756,17 +764,15 @@ fn color_spill_slots(ig: &Interference, loc: &mut [Option<PhysLoc>]) -> u32 {
         let moved = std::mem::take(&mut members[src as usize]);
         members[dst as usize].extend(moved);
     }
-    let mut spill_roots: Vec<u32> = spilled_nodes
-        .iter()
-        .copied()
-        .filter(|&v| parent[v as usize] == v)
+    let mut spill_roots: Vec<u32> = (0..ns as u32)
+        .filter(|&si| parent[si as usize] == si)
         .collect();
     spill_roots.sort_unstable_by(|&a, &b| {
         class_cost[b as usize]
             .max(0.0)
             .to_bits()
             .cmp(&class_cost[a as usize].max(0.0).to_bits())
-            .then_with(|| a.cmp(&b))
+            .then_with(|| spilled_nodes[a as usize].cmp(&spilled_nodes[b as usize]))
     });
     let mut slot_of: Vec<Option<u32>> = vec![None; nv];
     let mut nslots = 0u32;
@@ -824,7 +830,8 @@ pub fn allocate_function(f: &SsaFunction, target: Target) -> (FuncRegAllocWitnes
             }
         }
     }
-    let nslots = color_spill_slots(&ig, &mut loc);
+    let constants = lower_rt::const_table(f);
+    let nslots = color_spill_slots(&ig, &constants, &mut loc);
     let frame_size = (nslots * 8).div_ceil(16) * 16;
     let mut assignments = Vec::new();
     for (v, l) in loc.iter().enumerate() {
@@ -892,7 +899,7 @@ mod tests {
             ig.add(v, 4);
         }
         let mut loc = vec![None; 5];
-        let nslots = color_spill_slots(&ig, &mut loc);
+        let nslots = color_spill_slots(&ig, &[], &mut loc);
         assert_eq!(nslots, 3);
         // Hottest spilled value (4) claims lowest offset 0 (disp8 priority).
         assert_eq!(loc[4], Some(PhysLoc::SpillSlot(0)));
@@ -919,10 +926,33 @@ mod tests {
         };
         ig.add(0, 2);
         let mut loc = vec![None; 3];
-        let nslots = color_spill_slots(&ig, &mut loc);
+        let nslots = color_spill_slots(&ig, &[], &mut loc);
         assert_eq!(nslots, 2);
         assert_eq!(loc[0], Some(PhysLoc::SpillSlot(0)));
         assert_eq!(loc[1], Some(PhysLoc::SpillSlot(0)));
+        assert_eq!(loc[2], Some(PhysLoc::SpillSlot(8)));
+    }
+
+    #[test]
+    fn rematerialized_spilled_constants_yield_low_disp8_slots_to_real_spills() {
+        // v0, v1 live in registers (testing dense spill indexing);
+        // v2 is a spilled constant with high raw cost; v3 is a real spilled value interfering
+        // with v2. v3 must claim SpillSlot(0) ahead of v2.
+        let mut ig = Interference {
+            edges: HashSet::new(),
+            adj: vec![Vec::new(); 4],
+            must_spill: vec![false, false, true, true],
+            moves: Vec::new(),
+            cost: vec![10.0, 10.0, 500.0, 5.0],
+            present: vec![true; 4],
+            block_weights: Vec::new(),
+        };
+        ig.add(2, 3);
+        let mut loc = vec![Some(PhysLoc::Reg(0)), Some(PhysLoc::Reg(1)), None, None];
+        let constants = vec![None, None, Some(0x3b), None];
+        let nslots = color_spill_slots(&ig, &constants, &mut loc);
+        assert_eq!(nslots, 2);
+        assert_eq!(loc[3], Some(PhysLoc::SpillSlot(0)));
         assert_eq!(loc[2], Some(PhysLoc::SpillSlot(8)));
     }
 }
