@@ -35,6 +35,11 @@ import BeamcProofs.Spec.MachSpec
 import BeamcProofs.Sim.SsaToMach
 import BeamcProofs.Sim.SsaToMach.RegAllocSound
 import BeamcProofs.Sim.SsaToMach.PhysMachRegAlloc
+import BeamcProofs.Sim.SsaToMach.MachLowerEncode
+import BeamcProofs.Sim.SsaToMach.MachLowerFrame
+import BeamcProofs.Sim.SsaToMach.MachLowerLocations
+import BeamcProofs.Sim.SsaToMach.MachLowerMoves
+import BeamcProofs.Sim.SsaToMach.MachLowerSafepoints
 import BeamcProofs.Frontend
 import BeamcProofs.Frontend.DecodeParserFacts
 import BeamcProofs.Frontend.DecodeSoundness
