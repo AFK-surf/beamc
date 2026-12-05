@@ -1,5 +1,5 @@
 import BeamcProofs.Sim.MachToIsa.ChargedLayout
-import BeamcProofs.Sim.SsaToMach.CheckedReturn
+import BeamcProofs.Sim.SsaToMach.FoldedReturnSite
 
 namespace BeamcProofs.Sim.EndToEnd.OptimizerChargedWitness
 
@@ -81,7 +81,7 @@ theorem x86_emits :
   rcases System.Platform.numBits_eq with bits | bits <;> cbv
 
 def chargedReturnOps (reg : U8) : Slice mach.MachOp :=
-  SsaToMach.CheckedReturn.returnOps reg 27#u64
+  foldedReturnSite.ops reg
 
 def a64ReturnCode : List U8 :=
   [0x60#u8, 0x03#u8, 0x80#u8, 0xD2#u8, 0x7B#u8, 0x07#u8, 0x00#u8, 0xF1#u8,

@@ -58,6 +58,7 @@ import BeamcProofs.Sim.EndToEnd.OptimizerWitness
 import BeamcProofs.Sim.EndToEnd.OptimizerChargedWitness
 import BeamcProofs.Sim.EndToEnd.ChargedReturnWitness
 import BeamcProofs.Sim.SsaToMach.CheckedBlockWitness
+import BeamcProofs.Sim.SsaToMach.LowerRtPlacement
 import BeamcProofs.Sim.EndToEnd.NativeNifProvenance
 import BeamcProofs.Sim.MachToIsa.A64BranchIsland
 import BeamcProofs.Sim.EndToEnd.LinkedExamples
