@@ -713,3 +713,126 @@ fn adversarial_get_module_info_on_other_module_not_pruned() {
     );
     assert!(!kept.contains("ts_info_dead"));
 }
+
+#[test]
+fn adversarial_try_send_with_arg_call_not_pruned() {
+    // Regression for R2 P1-A: a `try` block containing a call with arguments before sending
+    // to an unregistered process name must NOT defer the call's argument atoms.
+    let dir = TempDir::new("treeshake-try-send-call");
+    let sources: &[(&str, &str)] = &[
+        (
+            "ts_try_entry",
+            r#"-module(ts_try_entry).
+-export([main/0]).
+main() ->
+    try
+        _ = ts_try_starter:start(ts_try_worker, [], []),
+        ts_unregistered_dbg_proc ! ok
+    catch
+        _:_ -> ok
+    end,
+    ok.
+"#,
+        ),
+        (
+            "ts_try_starter",
+            "-module(ts_try_starter).\n-export([start/3]).\nstart(M, A, _Opts) -> apply(M, init, [A]).\n",
+        ),
+        (
+            "ts_try_worker",
+            "-module(ts_try_worker).\n-export([init/1]).\ninit(_) -> ok.\n",
+        ),
+        (
+            "ts_try_dead",
+            "-module(ts_try_dead).\n-export([dead/0]).\ndead() -> ok.\n",
+        ),
+    ];
+
+    let Some(beams) = compile_erl_sources(dir.path(), sources) else {
+        eprintln!("skipping adversarial_try_send_with_arg_call_not_pruned: erlc not found");
+        return;
+    };
+
+    let raw_slices: Vec<&[u8]> = beams.iter().map(|(_, b)| b.as_slice()).collect();
+    let report = tree_shake_beams(
+        &raw_slices,
+        &TreeShakeConfig {
+            entry_mfas: vec![("ts_try_entry".to_owned(), "main".to_owned(), 0)],
+            ..Default::default()
+        },
+    )
+    .expect("tree_shake_beams");
+
+    let kept: HashSet<&str> = report
+        .kept_indices
+        .iter()
+        .map(|&i| beams[i].0.as_str())
+        .collect();
+    assert!(
+        kept.contains("ts_try_worker"),
+        "soundness failure: ts_try_worker passed to call inside try..send was pruned! kept={kept:?}"
+    );
+    assert!(!kept.contains("ts_try_dead"));
+}
+
+#[test]
+fn adversarial_yecc_throw_self_module_format_error_not_pruned() {
+    // Regression for R2 P1-B: `yecc`-style parsers `throw({error, {Loc, ?MODULE, Msg}})`
+    // and callers catch it and call `Mod:format_error(Msg)`.
+    let dir = TempDir::new("treeshake-yecc-throw");
+    let sources: &[(&str, &str)] = &[
+        (
+            "ts_yecc_entry",
+            r#"-module(ts_yecc_entry).
+-export([main/0]).
+main() ->
+    case catch ts_yecc_parser:parse(bad) of
+        {error, {_Loc, Mod, Msg}} -> Mod:format_error(Msg);
+        Ok -> Ok
+    end.
+"#,
+        ),
+        (
+            "ts_yecc_parser",
+            r#"-module(ts_yecc_parser).
+-export([parse/1, format_error/1]).
+parse(Msg) -> throw({error, {1, ?MODULE, Msg}}).
+format_error(Msg) -> ts_yecc_fmt_dep:fmt(Msg).
+"#,
+        ),
+        (
+            "ts_yecc_fmt_dep",
+            "-module(ts_yecc_fmt_dep).\n-export([fmt/1]).\nfmt(M) -> M.\n",
+        ),
+        (
+            "ts_yecc_dead",
+            "-module(ts_yecc_dead).\n-export([dead/0]).\ndead() -> ok.\n",
+        ),
+    ];
+
+    let Some(beams) = compile_erl_sources(dir.path(), sources) else {
+        eprintln!("skipping adversarial_yecc_throw_self_module_format_error_not_pruned: erlc not found");
+        return;
+    };
+
+    let raw_slices: Vec<&[u8]> = beams.iter().map(|(_, b)| b.as_slice()).collect();
+    let report = tree_shake_beams(
+        &raw_slices,
+        &TreeShakeConfig {
+            entry_mfas: vec![("ts_yecc_entry".to_owned(), "main".to_owned(), 0)],
+            ..Default::default()
+        },
+    )
+    .expect("tree_shake_beams");
+
+    let kept: HashSet<&str> = report
+        .kept_indices
+        .iter()
+        .map(|&i| beams[i].0.as_str())
+        .collect();
+    assert!(
+        kept.contains("ts_yecc_fmt_dep"),
+        "soundness failure: ts_yecc_fmt_dep (reached via throw({{error, {{1, ?MODULE, Msg}}}})) was pruned! kept={kept:?}"
+    );
+    assert!(!kept.contains("ts_yecc_dead"));
+}

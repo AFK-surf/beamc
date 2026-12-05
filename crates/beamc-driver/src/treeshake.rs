@@ -514,14 +514,25 @@ fn is_immediate_return(body: &[BeamInstr], i: usize) -> bool {
     matches!(body.get(j), Some(ins) if ins.opcode == opcodes::OP_RETURN)
 }
 
-/// Returns `true` when `body[start_idx]` is inside a straight-line term-construction sequence
-/// (no labels, branches, sends, or other calls) that terminates directly in
-/// `erlang:exit/1` or `erlang:error/1,2,3`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ErrorExitKind {
+    ExitOrError,
+    Error3,
+}
+
+/// Returns `Some(...)` when `body[start_idx]` is inside a straight-line term-construction
+/// sequence (no labels, branches, sends, or other calls) that terminates directly in
+/// `erlang:exit/1` or `erlang:error/1,2,3` (never `erlang:throw/1`, since parsers such as
+/// `yecc` throw `{error, {Loc, ?MODULE, Msg}}` and invoke `Mod:format_error/1` after `catch`).
 ///
-/// Used solely to recognize self-module error tags (e.g. `{'DOWN', ?MODULE, Reason}` or
-/// `{?MODULE, Reason}` inside `error_info`) without dropping real self-module references
-/// in child specs, MFA tuples, literals, or callbacks.
-fn is_straight_line_error_exit(body: &[BeamInstr], start_idx: usize, m: &BeamModule) -> bool {
+/// Heuristic boundary: used solely to filter self-module error tags (e.g.
+/// `{'DOWN', ?MODULE, Reason}` or `{?MODULE, Reason}` inside `error_info`) and to narrow
+/// EEP-54 `erlang:error/3` options lists `[{error_info, #{module => M}}]` to `M:format_error/2`.
+fn straight_line_error_exit_kind(
+    body: &[BeamInstr],
+    start_idx: usize,
+    m: &BeamModule,
+) -> Option<ErrorExitKind> {
     let mut k = start_idx + 1;
     let limit = (start_idx + 12).min(body.len());
     while k < limit {
@@ -547,21 +558,22 @@ fn is_straight_line_error_exit(body: &[BeamInstr], start_idx: usize, m: &BeamMod
                         if let (Some(im), Some(ifun)) =
                             (atom_str(m, imp.mod_atom), atom_str(m, imp.fun_atom))
                         {
-                            return matches!(
-                                (im, ifun, imp.arity),
-                                ("erlang", "exit", 1)
-                                    | ("erlang", "error", 1..=3)
-                                    | ("erlang", "throw", 1)
-                            );
+                            return match (im, ifun, imp.arity) {
+                                ("erlang", "error", 3) => Some(ErrorExitKind::Error3),
+                                ("erlang", "exit", 1) | ("erlang", "error", 1 | 2) => {
+                                    Some(ErrorExitKind::ExitOrError)
+                                }
+                                _ => None,
+                            };
                         }
                     }
                 }
-                return false;
+                return None;
             }
-            _ => return false,
+            _ => return None,
         }
     }
-    false
+    None
 }
 
 /// If `term` is an EEP-54 `erlang:error/3` options list `[{error_info, #{module => M, ...}}]`
@@ -671,8 +683,9 @@ fn find_try_send_block(
     m: &BeamModule,
 ) -> Option<(usize, String)> {
     let try_y = body[try_idx].args.first().and_then(yreg_num)?;
-    let mut written_y: HashSet<u32> = HashSet::new();
-    let mut cleared_y: HashSet<u32> = HashSet::new();
+    // Track `y` registers written inside the block in execution order: writing inserts `y`,
+    // `OP_INIT_YREGS` removes `y`; at `OP_SEND`, `live_written_y` must be empty.
+    let mut live_written_y: HashSet<u32> = HashSet::new();
     let mut last_x0_atom: Option<String> = None;
     let limit = (try_idx + 32).min(body.len());
     let mut k = try_idx + 1;
@@ -686,7 +699,7 @@ fn find_try_send_block(
             opcodes::OP_MOVE => {
                 if let [src, dst] = ins.args.as_slice() {
                     if let Some(y) = yreg_num(dst) {
-                        written_y.insert(y);
+                        live_written_y.insert(y);
                     }
                     if is_x0(dst) {
                         last_x0_atom = match src {
@@ -701,7 +714,7 @@ fn find_try_send_block(
             opcodes::OP_PUT_MAP_ASSOC | opcodes::OP_PUT_MAP_EXACT => {
                 if let Some(dst) = ins.args.get(2) {
                     if let Some(y) = yreg_num(dst) {
-                        written_y.insert(y);
+                        live_written_y.insert(y);
                     }
                     if is_x0(dst) {
                         last_x0_atom = None;
@@ -711,7 +724,7 @@ fn find_try_send_block(
             opcodes::OP_PUT_TUPLE2 => {
                 if let Some(dst) = ins.args.first() {
                     if let Some(y) = yreg_num(dst) {
-                        written_y.insert(y);
+                        live_written_y.insert(y);
                     }
                     if is_x0(dst) {
                         last_x0_atom = None;
@@ -721,7 +734,7 @@ fn find_try_send_block(
             opcodes::OP_PUT_LIST | opcodes::OP_BIF0 => {
                 if let Some(dst) = ins.args.last() {
                     if let Some(y) = yreg_num(dst) {
-                        written_y.insert(y);
+                        live_written_y.insert(y);
                     }
                     if is_x0(dst) {
                         last_x0_atom = None;
@@ -729,22 +742,48 @@ fn find_try_send_block(
                 }
             }
             opcodes::OP_CALL_EXT => {
-                // Allow pure read-only calls inside message construction (e.g. `group_leader/0`,
-                // `os:system_time/1`); `call_ext` clobbers `x0`.
+                // Only allow 0-arity calls (no argument atoms can be deferred, e.g.
+                // `erlang:group_leader/0`) or pure read-only time-unit BIFs whose sole arg is a
+                // time unit (`os:system_time/1`, `erlang:system_time/1`, `erlang:monotonic_time/1`).
+                // Any other call with arguments aborts so call arguments are never deferred.
+                let allowed = match ins.args.get(1) {
+                    Some(BeamArg::Unsigned(imp_idx)) => {
+                        m.imports.get(*imp_idx as usize).is_some_and(|imp| {
+                            if imp.arity == 0 {
+                                true
+                            } else if let (Some(im), Some(ifun)) =
+                                (atom_str(m, imp.mod_atom), atom_str(m, imp.fun_atom))
+                            {
+                                matches!(
+                                    (im, ifun, imp.arity),
+                                    ("os", "system_time", 1)
+                                        | ("erlang", "system_time", 1)
+                                        | ("erlang", "monotonic_time", 1)
+                                )
+                            } else {
+                                false
+                            }
+                        })
+                    }
+                    _ => false,
+                };
+                if !allowed {
+                    return None;
+                }
                 last_x0_atom = None;
             }
             opcodes::OP_INIT_YREGS => {
                 if let Some(BeamArg::List(items)) = ins.args.first() {
                     for it in items {
                         if let Some(y) = yreg_num(it) {
-                            cleared_y.insert(y);
+                            live_written_y.remove(&y);
                         }
                     }
                 }
             }
             opcodes::OP_SEND => {
                 let reg_name = last_x0_atom?;
-                if !written_y.iter().all(|y| cleared_y.contains(y)) {
+                if !live_written_y.is_empty() {
                     return None;
                 }
                 let next = body.get(k + 1)?;
@@ -1207,7 +1246,10 @@ fn extract_module_index(raw: &[u8]) -> Result<ModuleIndex, CompileError> {
                             i += 1;
                             continue;
                         }
-                        if reg == 2 && is_straight_line_error_exit(body, i, &m) {
+                        if reg == 2
+                            && straight_line_error_exit_kind(body, i, &m)
+                                == Some(ErrorExitKind::Error3)
+                        {
                             if let Some(Some(term)) = decoded_lits.get(*lit_idx as usize) {
                                 if let Some(mfa) = extract_error_info_mfa(term) {
                                     ext_calls.insert(mfa);
@@ -1446,7 +1488,8 @@ fn extract_module_index(raw: &[u8]) -> Result<ModuleIndex, CompileError> {
                                 continue;
                             }
                         }
-                        let skip_self_error_tag = is_straight_line_error_exit(body, i, &m);
+                        let skip_self_error_tag =
+                            straight_line_error_exit_kind(body, i, &m).is_some();
                         for e in elems {
                             if skip_self_error_tag
                                 && matches!(e, BeamArg::Atom(ai) if atom_str(&m, *ai) == Some(m.name.as_str()))
@@ -1479,6 +1522,14 @@ fn extract_module_index(raw: &[u8]) -> Result<ModuleIndex, CompileError> {
                 }
             }
             i += 1;
+        }
+
+        // If `erlang:register/2` appears as an indirect export literal (`fun erlang:register/2`)
+        // without a direct constant-name `call_ext`, conservatively mark dynamic registration.
+        if registered_names.is_empty()
+            && ext_calls.contains(&("erlang".to_owned(), "register".to_owned(), 2))
+        {
+            has_dynamic_register = true;
         }
 
         functions.push(FuncSummary {
@@ -2466,8 +2517,13 @@ pub fn tree_shake_beams(
         .map(|m| vec![false; m.functions.len()])
         .collect();
     let mut worklist: VecDeque<WorkItem> = VecDeque::new();
-    let mut registered_names: HashSet<String> = HashSet::new();
-    registered_names.insert("user".to_owned());
+    // Native/built-in registered process names in `beamrt` (`crates/beamrt/src/stdio.rs:41`
+    // registers `"user"`; `"standard_io"` and `"standard_error"` are standard OTP I/O aliases;
+    // OTP boot additionally registers `"init"`, `"code_server"`, `"erts_code_purger"`).
+    let mut registered_names: HashSet<String> = ["user", "standard_io", "standard_error"]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
     let mut dynamic_register = false;
     let mut pending_guarded_sends: HashMap<String, Vec<String>> = HashMap::new();
 
@@ -2598,6 +2654,9 @@ pub fn tree_shake_beams(
             && config.boot_etf.is_empty()
             && !config.entry_mfas.is_empty();
         if otp_boot {
+            for &rn in &["init", "code_server", "erts_code_purger"] {
+                registered_names.insert(rn.to_owned());
+            }
             for &hook in CORE_RUNTIME_HOOKS {
                 enqueue_module(hook, &name_to_indices, &mut all_exports_queued, &mut worklist);
             }
@@ -2695,6 +2754,19 @@ pub fn tree_shake_beams(
                 }
             }
             WorkItem::ModuleAllExports(mod_idx) => {
+                if modules[mod_idx].name == "erlang" && !dynamic_register {
+                    dynamic_register = true;
+                    for (_, deferred) in pending_guarded_sends.drain() {
+                        for a in deferred {
+                            enqueue_module(
+                                a.as_str(),
+                                &name_to_indices,
+                                &mut all_exports_queued,
+                                &mut worklist,
+                            );
+                        }
+                    }
+                }
                 mark_module_visited(
                     mod_idx,
                     &modules,
@@ -2773,6 +2845,19 @@ pub fn tree_shake_beams(
                     );
                 }
                 for (am, arity) in &f.arity_calls {
+                    if am == "erlang" && *arity == 2 && !dynamic_register {
+                        dynamic_register = true;
+                        for (_, deferred) in pending_guarded_sends.drain() {
+                            for a in deferred {
+                                enqueue_module(
+                                    a.as_str(),
+                                    &name_to_indices,
+                                    &mut all_exports_queued,
+                                    &mut worklist,
+                                );
+                            }
+                        }
+                    }
                     if let Some(indices) = name_to_indices.get(am.as_str()) {
                         for &idx in indices {
                             let tm = &modules[idx];
@@ -2805,6 +2890,19 @@ pub fn tree_shake_beams(
                     }
                 }
                 for (am, af) in &f.mod_fun_calls {
+                    if am == "erlang" && af == "register" && !dynamic_register {
+                        dynamic_register = true;
+                        for (_, deferred) in pending_guarded_sends.drain() {
+                            for a in deferred {
+                                enqueue_module(
+                                    a.as_str(),
+                                    &name_to_indices,
+                                    &mut all_exports_queued,
+                                    &mut worklist,
+                                );
+                            }
+                        }
+                    }
                     if let Some(indices) = name_to_indices.get(am.as_str()) {
                         for &idx in indices {
                             let tm = &modules[idx];
