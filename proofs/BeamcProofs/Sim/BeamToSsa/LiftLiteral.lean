@@ -3240,21 +3240,523 @@ theorem handler_analysis_relocated {base delta : U32} {source shifted after shif
         rw [sameModule] at shiftedRun
         exact handler_analysis_walk_relocated complete sameModule run shiftedRun
 
-/-- Relocation through the actual preparation pipeline reduces to the
-worklist that mutates guard facts. -/
+private theorem related_effect_update {base delta : U32} {source shifted : FnLift}
+    (related : RelatedStates base delta source shifted) (effects : alloc.vec.Vec BeamcCore.Lift.ssa.lift.Eff) :
+    RelatedStates base delta { source with effs := effects } { shifted with effs := effects } :=
+  ⟨related.originalBase, related.shiftedBase, congrArg (fun (s : FnLift) => { s with effs := effects }) related.fields,
+    related.blockCount, related.blocks⟩
+
+private theorem transfer_types_relocated {base delta : U32} {source shifted : FnLift}
+    {input shiftedInput : LiftInput} (related : RelatedStates base delta source shifted)
+    (sameModule : input.m = shiftedInput.m) (index : Usize)
+    (e : BeamcCore.Lift.ssa.lift.Eff) (types : Slice U16) :
+    FnLift.transfer_types shifted shiftedInput index e types = FnLift.transfer_types source input index e types := by
+  rw [related.fields]
+  simp only [FnLift.transfer_types, FnLift.move_source_type, FnLift.move_destination,
+    FnLift.tested_register, FnLift.rid, ← sameModule]
+
+private abbrev GuardEntries := Slice (Option (alloc.vec.Vec U16))
+private abbrev GuardQueue := alloc.vec.Vec Usize
+private abbrev InstructionTypeCursor := GuardEntries × GuardQueue × Usize
+private abbrev GuardEffect := BeamcCore.Lift.ssa.lift.Eff
+
+private def instructionTypesBody (state : FnLift) (input : LiftInput) (index : Usize)
+    (unknown types : Slice U16) (ei : Usize) (effect : GuardEffect) (total : Bool)
+    (branchTypes : Slice U16) (cursor : InstructionTypeCursor) :=
+  FnLift.propagate_instruction_types_loop.body state.new_lits state.lit_base state.fi.module
+    state.fi.start state.fi.info_idx state.fi.end state.fi.fun_atom state.fi.arity state.lay
+    state.bstart state.bend state.label_block state.effs state.entry_state state.live state.blocks
+    state.val_types state.ssa_of state.param_regs state.regs state.cur state.hstack
+    input.atoms input.extra input.m input.mc input.lits index unknown types ei effect.uses
+    effect.defs effect.kills effect.kill_x effect.kill_y effect.trim effect.edges effect.raises
+    effect.bif_type effect.bif_total effect.terminator effect.push effect.pop total branchTypes
+    cursor.1 cursor.2.1 cursor.2.2
+
+private theorem instruction_types_body_relocated {base delta : U32} {source shifted : FnLift}
+    {input shiftedInput : LiftInput} (related : RelatedStates base delta source shifted)
+    (sameModule : input.m = shiftedInput.m) (index : Usize) (unknown types : Slice U16)
+    (ei : Usize) (effect : GuardEffect) (total : Bool) (branchTypes : Slice U16) :
+    instructionTypesBody shifted shiftedInput index unknown types ei effect total branchTypes =
+      instructionTypesBody source input index unknown types ei effect total branchTypes := by
+  funext cursor
+  have effects := congrArg FnLift.effs related.fields
+  change shifted.effs = source.effs at effects
+  have label := fun lab => handler_label_relocated related sameModule lab index
+  have transfer := fun e => transfer_types_relocated related sameModule index e types
+  simp only [instructionTypesBody, FnLift.propagate_instruction_types_loop.body]
+  simp only [label, transfer]
+  rw [effects]
+
+/-- The actual instruction transfer visits the same failure labels, updates
+the same type facts and writes the same guard-total flag in both runs. -/
+theorem propagate_instruction_types_relocated {base delta : U32} {source shifted after : FnLift}
+    {input shiftedInput : LiftInput} {index : Usize} {unknown types nextTypes : Slice U16}
+    {entries nextEntries : GuardEntries} {work nextWork : GuardQueue} {status}
+    (related : RelatedStates base delta source shifted) (sameModule : input.m = shiftedInput.m)
+    (run : FnLift.propagate_instruction_types source input index unknown types entries work =
+      ok (status, after, nextTypes, nextEntries, nextWork)) :
+    ∃ moved, FnLift.propagate_instruction_types shifted shiftedInput index unknown types entries work =
+      ok (status, moved, nextTypes, nextEntries, nextWork) ∧ RelatedStates base delta after moved := by
+  have effects := congrArg FnLift.effs related.fields
+  change shifted.effs = source.effs at effects
+  have info := congrArg FnLift.fi related.fields
+  change shifted.fi = source.fi at info
+  unfold FnLift.propagate_instruction_types at run ⊢
+  rw [info, effects]
+  obtain ⟨ei, indexed, run⟩ := (bind_eq_ok _ _ _).mp run
+  rw [indexed, bind_ok]
+  obtain ⟨effect, effectAt, run⟩ := (bind_eq_ok _ _ _).mp run
+  rw [effectAt, bind_ok]
+  obtain ⟨⟨bifType, total⟩, checked, run⟩ := (bind_eq_ok _ _ _).mp run
+  rw [checked, bind_ok]
+  dsimp only at ⊢
+  obtain ⟨branchTypes, branch, run⟩ := (bind_eq_ok _ _ _).mp run
+  let row : GuardEffect := { effect with bif_type := bifType }
+  let first := instructionTypesBody source input index unknown types ei row total branchTypes
+  let second := instructionTypesBody shifted shiftedInput index unknown types ei row total branchTypes
+  change Std.bind (loop first (entries, work, 0#usize)) _ = _ at run
+  have aligned : first = second :=
+    (instruction_types_body_relocated related sameModule index unknown types ei row total branchTypes).symm
+  obtain ⟨⟨result, facts, types', entries', work'⟩, evaluated, final⟩ := (bind_eq_ok _ _ _).mp run
+  cases Result.ok_injective final
+  refine ⟨{ shifted with effs := facts }, ?_, related_effect_update related facts⟩
+  have movedRun : loop second (entries, work, 0#usize) =
+      ok (status, facts, nextTypes, nextEntries, nextWork) := aligned ▸ evaluated
+  unfold second instructionTypesBody at movedRun
+  rw [info, effects] at movedRun
+  exact (bind_eq_ok _ _ _).mpr ⟨branchTypes, branch,
+    (bind_eq_ok _ _ _).mpr ⟨(status, facts, nextTypes, nextEntries, nextWork), movedRun, by rw [info]; rfl⟩⟩
+
+private inductive RelatedFlow {α β : Type} (cursor : α → α → Prop) (result : β → β → Prop) :
+    ControlFlow α β → ControlFlow α β → Prop
+  | cont {a b} : cursor a b → RelatedFlow cursor result (.cont a) (.cont b)
+  | done {a b} : result a b → RelatedFlow cursor result (.done a) (.done b)
+
+section
+
+unseal Result
+
+private theorem paired_loop_success {α β : Type} (first second : α → Result (ControlFlow α β))
+    (cursor : α → α → Prop) (result : β → β → Prop)
+    (step : ∀ x x' flow, cursor x x' → first x = ok flow →
+      ∃ flow', second x' = ok flow' ∧ RelatedFlow cursor result flow flow')
+    {start shifted : α} {out : β} (related : cursor start shifted)
+    (run : loop first start = ok out) :
+    ∃ movedOut, loop second shifted = ok movedOut ∧ result out movedOut := by
+  have liftRun : ∀ x x' y, cursor x x' → loop first x = ok y →
+      ∃ y', loop second x' = ok y' ∧ result y y' := by
+    refine loop.fixpoint_induct first (fun run => ∀ x x' y, cursor x x' → run x = ok y →
+      ∃ y', loop second x' = ok y' ∧ result y y') ?_ ?_
+    · refine Lean.Order.admissible_pi_apply
+        (fun x (r : Result β) => ∀ x' y, cursor x x' → r = ok y →
+          ∃ y', loop second x' = ok y' ∧ result y y') ?_
+      intro x chain hchain good x' y rel run'
+      have member := Aeneas.Data.Coinductive.ITree.csup_ret_mem
+        (E := RustEffect) (R := β) (c := chain) (value := y) hchain run'
+      exact good _ member x' y rel rfl
+    · intro recursive ih x x' y rel run'
+      obtain ⟨flow, took, run'⟩ := (bind_eq_ok _ _ _).mp run'
+      obtain ⟨flow', took', same⟩ := step x x' flow rel took
+      cases same with
+      | cont more =>
+        obtain ⟨y', rest, matched⟩ := ih _ _ y more run'
+        refine ⟨y', ?_, matched⟩
+        rw [loop.eq_1, took', bind_ok]
+        exact rest
+      | done final =>
+        cases Result.ok_injective run'
+        refine ⟨_, ?_, final⟩
+        rw [loop.eq_1, took', bind_ok]
+  exact liftRun start shifted out related run
+
+end
+
+private abbrev BlockTypeCursor := FnLift × GuardEntries × GuardQueue × alloc.vec.Vec U16 × Usize × Bool
+private abbrev BlockTypeResult := core.result.Result Unit CompileError × FnLift × GuardEntries × GuardQueue
+
+private def blockTypesBody (input : LiftInput) (block : Usize) (unknown : Slice U16)
+    (cursor : BlockTypeCursor) :=
+  FnLift.propagate_types_loop.body input.atoms input.extra input.m input.mc input.lits block unknown
+    cursor.1 cursor.2.1 cursor.2.2.1 cursor.2.2.2.1 cursor.2.2.2.2.1 cursor.2.2.2.2.2
+
+private def BlockTypeCursor.Rel (base delta : U32) (a b : BlockTypeCursor) : Prop :=
+  RelatedStates base delta a.1 b.1 ∧ a.2 = b.2
+
+private def BlockTypeResult.Rel (base delta : U32) (a b : BlockTypeResult) : Prop :=
+  a.1 = b.1 ∧ RelatedStates base delta a.2.1 b.2.1 ∧ a.2.2 = b.2.2
+
+private theorem block_types_body_relocated {base delta : U32} {input shiftedInput : LiftInput}
+    (sameModule : input.m = shiftedInput.m) (block : Usize) (unknown : Slice U16)
+    (a b : BlockTypeCursor) (flow : ControlFlow BlockTypeCursor BlockTypeResult)
+    (rel : BlockTypeCursor.Rel base delta a b) (step : blockTypesBody input block unknown a = ok flow) :
+    ∃ moved, blockTypesBody shiftedInput block unknown b = ok moved ∧
+      RelatedFlow (BlockTypeCursor.Rel base delta) (BlockTypeResult.Rel base delta) flow moved := by
+  rcases a with ⟨source, shared⟩
+  rcases b with ⟨shifted, movedShared⟩
+  obtain ⟨paired, rfl⟩ := rel
+  rcases shared with ⟨entries, work, types, i, fallthrough⟩
+  have ends := congrArg FnLift.bend paired.fields
+  change shifted.bend = source.bend at ends
+  simp only [blockTypesBody, FnLift.propagate_types_loop.body] at step ⊢
+  obtain ⟨limit, indexed, step⟩ := (bind_eq_ok _ _ _).mp step
+  rw [ends, indexed, bind_ok]
+  cases fallthrough with
+  | false =>
+    simp only [Bool.false_eq_true, ite_false, ite_self] at step ⊢
+    obtain rfl := (Result.ok_injective step).symm
+    exact ⟨.done (.Ok (), shifted, entries, work), rfl, .done ⟨rfl, paired, rfl⟩⟩
+  | true =>
+    by_cases inside : i < limit
+    · simp only [ite_eq_left inside, ite_true, lift, bind_ok] at step ⊢
+      rcases deref : alloc.vec.Vec.deref_mut types with ⟨view, back⟩
+      simp only [deref] at step ⊢
+      obtain ⟨⟨status, current, facts, entries', nextWork⟩, ran, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨movedState, aligned, statePair⟩ :=
+        propagate_instruction_types_relocated (input := input) (shiftedInput := shiftedInput)
+          paired sameModule ran
+      cases status with
+      | Err err =>
+        change Std.bind (ok (core.ops.control_flow.ControlFlow.Break
+          (.Err err : core.result.Result Never CompileError))) _ = _ at step
+        rw [bind_ok] at step
+        change Std.bind (Std.bind (ok err) (fun e => ok (.Err e : core.result.Result Unit CompileError))) _ =
+          _ at step
+        simp only [bind_ok] at step
+        obtain rfl := (Result.ok_injective step).symm
+        refine ⟨.done (.Err err, movedState, entries', nextWork), ?_, .done ⟨rfl, statePair, rfl⟩⟩
+        refine (bind_eq_ok _ _ _).mpr ⟨_, aligned, ?_⟩
+        change Std.bind (ok (core.ops.control_flow.ControlFlow.Break
+          (.Err err : core.result.Result Never CompileError))) _ = _
+        rw [bind_ok]
+        change Std.bind (Std.bind (ok err) (fun e => ok (.Err e : core.result.Result Unit CompileError))) _ = _
+        simp only [bind_ok]
+      | Ok cont =>
+        change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue cont :
+          core.ops.control_flow.ControlFlow _ _)) _ = _ at step
+        rw [bind_ok] at step
+        change Std.bind (i + 1#usize) _ = _ at step
+        obtain ⟨next, increment, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain rfl := (Result.ok_injective step).symm
+        refine ⟨.cont (movedState, entries', nextWork, back facts, next, cont),
+          ?_, .cont ⟨statePair, rfl⟩⟩
+        refine (bind_eq_ok _ _ _).mpr ⟨_, aligned, ?_⟩
+        change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue cont :
+          core.ops.control_flow.ControlFlow _ _)) _ = _
+        rw [bind_ok]
+        change Std.bind (i + 1#usize) _ = _
+        rw [increment, bind_ok]
+    · simp only [ite_eq_right inside, ite_true] at step ⊢
+      obtain ⟨next, advanced, step⟩ := (bind_eq_ok _ _ _).mp step
+      rw [advanced, bind_ok]
+      by_cases existsEntry : next < Slice.len entries
+      · simp only [ite_eq_left existsEntry] at step ⊢
+        obtain ⟨⟨old, back⟩, entryAt, step⟩ := (bind_eq_ok _ _ _).mp step
+        rw [entryAt, bind_ok]
+        obtain ⟨⟨updated, scheduled⟩, merged, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain rfl := (Result.ok_injective step).symm
+        refine ⟨.done (.Ok (), shifted, back updated, scheduled), ?_, .done ⟨rfl, paired, rfl⟩⟩
+        exact (bind_eq_ok _ _ _).mpr ⟨_, merged, rfl⟩
+      · simp only [ite_eq_right existsEntry] at step ⊢
+        obtain rfl := (Result.ok_injective step).symm
+        exact ⟨.done (.Ok (), shifted, entries, work), rfl, .done ⟨rfl, paired, rfl⟩⟩
+
+private theorem propagate_types_relocated {base delta : U32} {source shifted after : FnLift}
+    {input shiftedInput : LiftInput} {block : Usize} {unknown : Slice U16}
+    {entries nextEntries : GuardEntries} {work nextWork : GuardQueue} {status}
+    (related : RelatedStates base delta source shifted) (sameModule : input.m = shiftedInput.m)
+    (run : FnLift.propagate_types source input block unknown entries work =
+      ok (status, after, nextEntries, nextWork)) :
+    ∃ moved, FnLift.propagate_types shifted shiftedInput block unknown entries work =
+      ok (status, moved, nextEntries, nextWork) ∧ RelatedStates base delta after moved := by
+  have start := congrArg FnLift.bstart related.fields
+  change shifted.bstart = source.bstart at start
+  unfold FnLift.propagate_types at run ⊢
+  rw [start]
+  obtain ⟨entry, entryAt, run⟩ := (bind_eq_ok _ _ _).mp run
+  rw [entryAt, bind_ok]
+  obtain ⟨present, presentAt, run⟩ := (bind_eq_ok _ _ _).mp run
+  rw [presentAt, bind_ok]
+  obtain ⟨facts, factsAt, run⟩ := (bind_eq_ok _ _ _).mp run
+  rw [factsAt, bind_ok]
+  obtain ⟨cloned, cloneRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  rw [cloneRun, bind_ok]
+  obtain ⟨index, indexAt, run⟩ := (bind_eq_ok _ _ _).mp run
+  rw [indexAt, bind_ok]
+  change loop (blockTypesBody input block unknown) (source, entries, work, cloned, index, true) = _ at run
+  obtain ⟨⟨status', moved, entries', work'⟩, evaluated, statusEq, statePair, queueEq⟩ := paired_loop_success
+    (blockTypesBody input block unknown) (blockTypesBody shiftedInput block unknown)
+    (BlockTypeCursor.Rel base delta) (BlockTypeResult.Rel base delta)
+    (block_types_body_relocated sameModule block unknown)
+    (start := (source, entries, work, cloned, index, true))
+    (shifted := (shifted, entries, work, cloned, index, true))
+    ⟨related, rfl⟩ run
+  change status = status' at statusEq
+  change (nextEntries, nextWork) = (entries', work') at queueEq
+  cases Prod.mk.inj queueEq with
+  | intro first second =>
+    subst status' entries' work'
+    exact ⟨moved, evaluated, statePair⟩
+
+private def pruneFields (s : FnLift) :=
+  (s.new_lits, s.lit_base, s.fi, s.lay, s.bstart, s.bend, s.label_block, s.effs,
+    s.entry_state, s.live, s.blocks, s.val_types, s.ssa_of, s.param_regs, s.regs, s.cur, s.hstack)
+
+private def pruneScanFields (s : FnLift) (i : Usize) :=
+  (s.new_lits, s.lit_base, s.fi, s.lay, s.bstart, s.bend, s.label_block, s.effs,
+    s.entry_state, s.live, s.blocks, s.val_types, s.ssa_of, s.param_regs, s.regs, s.cur, s.hstack, i)
+
+private theorem guard_scan_relocated {base delta : U32} {source moved : FnLift} {i : Usize} {out}
+    (related : RelatedStates base delta source moved)
+    (run : FnLift.prune_guard_failures_loop0 source i = ok out) :
+    ∃ j, out = pruneScanFields source j ∧
+      FnLift.prune_guard_failures_loop0 moved i = ok (pruneScanFields moved j) := by
+  let post x y := ∃ j, x = pruneScanFields source j ∧ y = pruneScanFields moved j
+  have effects := congrArg FnLift.effs related.fields
+  change moved.effs = source.effs at effects
+  change loop (FnLift.prune_guard_failures_loop0.body source) i = ok out at run
+  have pairedStep : ∀ x y flow, x = y → FnLift.prune_guard_failures_loop0.body source x = ok flow →
+      ∃ other, FnLift.prune_guard_failures_loop0.body moved y = ok other ∧ RelatedFlow Eq post flow other := by
+    intro atIndex movedIndex flow rfl step
+    simp only [FnLift.prune_guard_failures_loop0.body] at step ⊢
+    rw [effects]
+    by_cases inside : atIndex < source.effs.len
+    · simp only [ite_eq_left inside] at step ⊢
+      obtain ⟨effect, indexed, step⟩ := (bind_eq_ok _ _ _).mp step
+      rw [indexed, bind_ok]
+      by_cases missing : core.option.Option.is_none effect.bif_type = true
+      · simp only [ite_eq_left missing] at step ⊢
+        obtain ⟨next, advanced, step⟩ := (bind_eq_ok _ _ _).mp step
+        rw [advanced, bind_ok]
+        obtain rfl := (Result.ok_injective step).symm
+        exact ⟨_, rfl, .cont rfl⟩
+      · simp only [ite_eq_right missing] at step ⊢
+        obtain rfl := (Result.ok_injective step).symm
+        refine ⟨.done (pruneScanFields moved atIndex), ?_, .done ⟨atIndex, rfl, rfl⟩⟩
+        unfold pruneScanFields
+        rw [effects]
+    · simp only [ite_eq_right inside] at step ⊢
+      obtain rfl := (Result.ok_injective step).symm
+      refine ⟨.done (pruneScanFields moved atIndex), ?_, .done ⟨atIndex, rfl, rfl⟩⟩
+      unfold pruneScanFields
+      rw [effects]
+  obtain ⟨movedOut, movedRun, j, original, revised⟩ := paired_loop_success
+    (FnLift.prune_guard_failures_loop0.body source) (FnLift.prune_guard_failures_loop0.body moved)
+    Eq post pairedStep (start := i) (shifted := i) rfl run
+  exact ⟨j, original, revised ▸ movedRun⟩
+
+private theorem guard_erase_relocated {base delta : U32} {source moved : FnLift} {i : Usize} {out}
+    (related : RelatedStates base delta source moved)
+    (run : FnLift.prune_guard_failures_loop1_loop0 source i = ok out) :
+    ∃ after shiftedAfter, out = pruneFields after ∧
+      FnLift.prune_guard_failures_loop1_loop0 moved i = ok (pruneFields shiftedAfter) ∧
+      RelatedStates base delta after shiftedAfter := by
+  let body (p : FnLift × Usize) := FnLift.prune_guard_failures_loop1_loop0.body p.1 p.2
+  let inv (x y : FnLift × Usize) := RelatedStates base delta x.1 y.1 ∧ x.2 = y.2
+  let post x y := ∃ a b, x = pruneFields a ∧ y = pruneFields b ∧ RelatedStates base delta a b
+  change loop body (source, i) = ok out at run
+  have pairedStep : ∀ x y flow, inv x y → body x = ok flow →
+      ∃ other, body y = ok other ∧ RelatedFlow inv post flow other := by
+    rintro ⟨state, j⟩ ⟨shifted, k⟩ flow ⟨paired, indices⟩ step
+    change j = k at indices
+    subst k
+    have effects := congrArg FnLift.effs paired.fields
+    change shifted.effs = state.effs at effects
+    simp only [body, FnLift.prune_guard_failures_loop1_loop0.body] at step ⊢
+    rw [effects]
+    by_cases inside : j < state.effs.len
+    · simp only [ite_eq_left inside] at step ⊢
+      obtain ⟨⟨row, back⟩, indexed, step⟩ := (bind_eq_ok _ _ _).mp step
+      rw [indexed, bind_ok]
+      obtain ⟨⟨edges, raises⟩, updated, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨next, advanced, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain rfl := (Result.ok_injective step).symm
+      refine ⟨.cont ({ shifted with effs := back { row with edges, raises } }, next),
+        ?_, .cont ⟨related_effect_update paired _, rfl⟩⟩
+      exact (bind_eq_ok _ _ _).mpr ⟨_, updated, (bind_eq_ok _ _ _).mpr ⟨_, advanced, rfl⟩⟩
+    · simp only [ite_eq_right inside] at step ⊢
+      obtain rfl := (Result.ok_injective step).symm
+      refine ⟨.done (pruneFields shifted), ?_, .done ⟨state, shifted, rfl, rfl, paired⟩⟩
+      unfold pruneFields
+      rw [effects]
+  obtain ⟨movedOut, checked, after, shiftedAfter, sourceOut, targetOut, final⟩ :=
+    paired_loop_success body body inv post pairedStep (start := (source, i)) (shifted := (moved, i)) ⟨related, rfl⟩ run
+  exact ⟨after, shiftedAfter, sourceOut, targetOut ▸ checked, final⟩
+
+private abbrev GuardWorkCursor := FnLift × alloc.vec.Vec (Option (alloc.vec.Vec U16)) × GuardQueue × Usize
+private abbrev GuardWorkResult := core.result.Result Unit CompileError × FnLift
+
+private def guardWorkBody (input : LiftInput) (unknown : alloc.vec.Vec U16) (cursor : GuardWorkCursor) :=
+  FnLift.prune_guard_failures_loop1.body input.atoms input.extra input.m.name input.m.atoms input.m.exports
+    input.m.imports input.m.funs input.m.literals input.m.records input.m.lines input.m.type_chunk
+    input.m.code input.m.max_opcode input.m.label_count input.m.function_count input.m.locals
+    input.m.strings input.m.line_files input.m.meta_chunk input.m.attr_chunk input.m.cinf_chunk
+    input.m.on_load input.m.nifs input.m.code_format input.mc input.lits unknown
+    cursor.1 cursor.2.1 cursor.2.2.1 cursor.2.2.2
+
+/-- Both production guard-analysis worklists visit the same blocks and agree
+on the pruned instruction effects, retaining their respective literal bases. -/
+theorem guard_worklist_relocated {base delta : U32} {source moved after : FnLift}
+    {input movedInput : LiftInput} {unknown : alloc.vec.Vec U16}
+    {entries : alloc.vec.Vec (Option (alloc.vec.Vec U16))} {work : GuardQueue} {i : Usize}
+    (related : RelatedStates base delta source moved) (sameModule : input.m = movedInput.m)
+    (run : loop (guardWorkBody input unknown) (source, entries, work, i) = ok (.Ok (), after)) :
+    ∃ shiftedAfter, loop (guardWorkBody movedInput unknown) (moved, entries, work, i) =
+      ok (.Ok (), shiftedAfter) ∧ RelatedStates base delta after shiftedAfter := by
+  let inv (a b : GuardWorkCursor) := RelatedStates base delta a.1 b.1 ∧ a.2 = b.2
+  let post (a b : GuardWorkResult) := a.1 = b.1 ∧ RelatedStates base delta a.2 b.2
+  have pairedStep : ∀ x y flow, inv x y → guardWorkBody input unknown x = ok flow →
+      ∃ other, guardWorkBody movedInput unknown y = ok other ∧ RelatedFlow inv post flow other := by
+    rintro ⟨state, shared⟩ ⟨shifted, movedShared⟩ flow ⟨paired, sharedEq⟩ step
+    change shared = movedShared at sharedEq
+    subst movedShared
+    rcases shared with ⟨currentEntries, queue, wi⟩
+    simp only [guardWorkBody, FnLift.prune_guard_failures_loop1.body] at step ⊢
+    by_cases visit : wi < queue.len
+    · simp only [ite_eq_left visit] at step ⊢
+      obtain ⟨block, indexed, step⟩ := (bind_eq_ok _ _ _).mp step
+      rw [indexed, bind_ok]
+      obtain ⟨next, increment, step⟩ := (bind_eq_ok _ _ _).mp step
+      rw [increment, bind_ok]
+      simp only [lift, bind_ok] at step ⊢
+      obtain ⟨⟨status, current, facts, nextWork⟩, visited, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨movedState, movedVisited, propagated⟩ :=
+        propagate_types_relocated (input := input) (shiftedInput := movedInput) paired sameModule visited
+      cases status with
+      | Ok result =>
+        cases result
+        change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue () :
+          core.ops.control_flow.ControlFlow _ _)) _ = _ at step
+        rw [bind_ok] at step
+        obtain rfl := (Result.ok_injective step).symm
+        refine ⟨.cont (movedState, (currentEntries.deref_mut).2 facts, nextWork, next),
+          ?_, .cont ⟨propagated, rfl⟩⟩
+        refine (bind_eq_ok _ _ _).mpr ⟨_, movedVisited, ?_⟩
+        change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue () :
+          core.ops.control_flow.ControlFlow _ _)) _ = _
+        rw [bind_ok]
+        rfl
+      | Err err =>
+        change Std.bind (ok (core.ops.control_flow.ControlFlow.Break
+          (.Err err : core.result.Result Never CompileError))) _ = _ at step
+        rw [bind_ok] at step
+        change Std.bind (Std.bind (ok err) (fun e => ok (.Err e : core.result.Result Unit CompileError))) _ =
+          _ at step
+        simp only [bind_ok] at step
+        obtain rfl := (Result.ok_injective step).symm
+        refine ⟨.done (.Err err, movedState), ?_, .done ⟨rfl, propagated⟩⟩
+        refine (bind_eq_ok _ _ _).mpr ⟨_, movedVisited, ?_⟩
+        change Std.bind (ok (core.ops.control_flow.ControlFlow.Break
+          (.Err err : core.result.Result Never CompileError))) _ = _
+        rw [bind_ok]
+        change Std.bind (Std.bind (ok err) (fun e => ok (.Err e : core.result.Result Unit CompileError))) _ = _
+        simp only [bind_ok]
+    · simp only [ite_eq_right visit] at step ⊢
+      obtain ⟨out, erased, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨after, shiftedAfter, rfl, shiftedErased, final⟩ := guard_erase_relocated paired erased
+      obtain rfl := (Result.ok_injective step).symm
+      refine ⟨.done (.Ok (), shiftedAfter), ?_, .done ⟨rfl, final⟩⟩
+      exact (bind_eq_ok _ _ _).mpr ⟨_, shiftedErased, rfl⟩
+  obtain ⟨⟨status, shiftedAfter⟩, shiftedRun, sameStatus, relation⟩ := paired_loop_success
+    (guardWorkBody input unknown) (guardWorkBody movedInput unknown) inv post pairedStep
+    (start := (source, entries, work, i)) (shifted := (moved, entries, work, i)) ⟨related, rfl⟩ run
+  change .Ok () = status at sameStatus
+  subst status
+  exact ⟨shiftedAfter, shiftedRun, relation⟩
+
+/-- Guard pruning depends on the decoded module and shared compiler effects,
+and preserves the paired literal layout and emitted blocks. -/
+theorem guard_pruning_relocated {base delta : U32} {source shifted after : FnLift}
+    {input shiftedInput : LiftInput} (related : RelatedStates base delta source shifted)
+    (sameModule : input.m = shiftedInput.m)
+    (run : FnLift.prune_guard_failures source input = ok (.Ok (), after)) :
+    ∃ moved, FnLift.prune_guard_failures shifted shiftedInput = ok (.Ok (), moved) ∧
+      RelatedStates base delta after moved := by
+  have effects := congrArg FnLift.effs related.fields
+  have layout := congrArg FnLift.lay related.fields
+  have begins := congrArg FnLift.bstart related.fields
+  have info := congrArg FnLift.fi related.fields
+  change shifted.effs = source.effs at effects
+  change shifted.lay = source.lay at layout
+  change shifted.bstart = source.bstart at begins
+  change shifted.fi = source.fi at info
+  unfold FnLift.prune_guard_failures at run ⊢
+  obtain ⟨scanned, scannedRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨g, rfl, movedScan⟩ := guard_scan_relocated related scannedRun
+  simp only [movedScan, bind_ok]
+  change (if g = source.effs.len then ok ((.Ok () : core.result.Result Unit CompileError), source) else _) = _ at run
+  change ∃ moved, (if g = shifted.effs.len then ok ((.Ok () : core.result.Result Unit CompileError), shifted) else _) =
+    ok (.Ok (), moved) ∧ RelatedStates base delta after moved
+  by_cases allClear : g = source.effs.len
+  · rw [ite_eq_left allClear] at run
+    have shiftedClear : g = shifted.effs.len := by rwa [effects]
+    simp only [ite_eq_left shiftedClear]
+    have stateEq : source = after := congrArg Prod.snd (Result.ok_injective run)
+    rw [← stateEq]
+    exact ⟨shifted, rfl, related⟩
+  · have shiftedGuard : g ≠ shifted.effs.len := by rwa [effects]
+    rw [ite_eq_right allClear] at run
+    simp only [ite_eq_right shiftedGuard, layout, begins, info, ← sameModule]
+    obtain ⟨width, widthRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    simp only [widthRun, bind_ok]
+    simp only [lift, bind_ok] at run ⊢
+    obtain ⟨unknown, allocated, run⟩ := (bind_eq_ok _ _ _).mp run
+    simp only [allocated, bind_ok]
+    obtain ⟨entries, allocatedEntries, run⟩ := (bind_eq_ok _ _ _).mp run
+    simp only [allocatedEntries, bind_ok]
+    obtain ⟨entry, entryIndex, run⟩ := (bind_eq_ok _ _ _).mp run
+    simp only [entryIndex, bind_ok]
+    obtain ⟨instr, indexedInstr, run⟩ := (bind_eq_ok _ _ _).mp run
+    simp only [indexedInstr, bind_ok]
+    obtain ⟨arg, indexedArg, run⟩ := (bind_eq_ok _ _ _).mp run
+    simp only [indexedArg, bind_ok]
+    obtain ⟨label, decoded, run⟩ := (bind_eq_ok _ _ _).mp run
+    simp only [decoded, bind_ok]
+    let target := UScalar.cast .U32 label
+    have resolves := handler_label_relocated related sameModule target entry
+    have movedResolve : FnLift.block_of_label
+        { shifted with fi := source.fi, lay := source.lay, bstart := source.bstart }
+        shiftedInput target entry = FnLift.block_of_label source input target entry := by
+      rw [← info, ← layout, ← begins]
+      exact resolves
+    have movedResolve' : FnLift.block_of_label
+        { shifted with fi := source.fi, lay := source.lay, bstart := source.bstart }
+        shiftedInput (UScalar.cast .U32 label) entry =
+      FnLift.block_of_label source input (UScalar.cast .U32 label) entry := movedResolve
+    erw [movedResolve']
+    obtain ⟨status, located, run⟩ := (bind_eq_ok _ _ _).mp run
+    simp only [located, bind_ok]
+    cases status with
+    | Err err =>
+      simp [core.result.Result.Insts.CoreOpsTry.branch,
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual, bind_ok] at run
+    | Ok block =>
+      simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run ⊢
+      obtain ⟨⟨first, firstBack⟩, indexedFirst, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨⟨seed, work⟩, seeded, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨⟨entryFacts, entryBack⟩, indexedEntry, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨⟨initialFacts, initialWork⟩, merged, run⟩ := (bind_eq_ok _ _ _).mp run
+      change loop (guardWorkBody input unknown) (source, entryBack initialFacts, initialWork, 0#usize) = _ at run
+      obtain ⟨moved, computed, final⟩ := guard_worklist_relocated related sameModule run
+      refine ⟨moved, ?_, final⟩
+      refine (bind_eq_ok _ _ _).mpr ⟨_, indexedFirst, ?_⟩
+      refine (bind_eq_ok _ _ _).mpr ⟨_, seeded, ?_⟩
+      refine (bind_eq_ok _ _ _).mpr ⟨_, indexedEntry, ?_⟩
+      refine (bind_eq_ok _ _ _).mpr ⟨_, merged, ?_⟩
+      change loop (guardWorkBody { shiftedInput with m := input.m } unknown)
+        ({ shifted with fi := source.fi, lay := source.lay, bstart := source.bstart },
+          entryBack initialFacts, initialWork, 0#usize) = _
+      rw [← info, ← layout, ← begins, sameModule]
+      exact computed
+
+/-- Successful runs of the production preparation pipeline preserve literal
+relocation through layout, effects, guard pruning, handler analysis and liveness. -/
 theorem prepared_states_relocated {input shiftedInput : LiftInput} {info : ssa.program.FuncInfo}
     {ready movedReady : FnLift} {delta : U32}
     (sameModule : input.m = shiftedInput.m)
     (offset : UScalar.cast .U32 (Slice.len shiftedInput.lits) -
       UScalar.cast .U32 (Slice.len input.lits) = ok delta)
     (prepared : LiftFunction.Prepared input info ready)
-    (shiftedPrepared : LiftFunction.Prepared shiftedInput info movedReady)
-    (prune : ∀ source shifted after shiftedAfter,
-      RelatedStates (UScalar.cast .U32 (Slice.len input.lits)) delta source shifted →
-      FnLift.prune_guard_failures source input = ok (.Ok (), after) →
-      FnLift.prune_guard_failures shifted shiftedInput = ok (.Ok (), shiftedAfter) →
-      RelatedStates (UScalar.cast .U32 (Slice.len input.lits)) delta after shiftedAfter)
- :
+    (shiftedPrepared : LiftFunction.Prepared shiftedInput info movedReady) :
     RelatedStates (UScalar.cast .U32 (Slice.len input.lits)) delta ready movedReady := by
   obtain ⟨labels, split, layout, effects, pruned, handled, labelRun, splitRun, layoutRun, effectRun,
     pruneRun, handlerRun, liveRun⟩ := prepared
@@ -3266,7 +3768,10 @@ theorem prepared_states_relocated {input shiftedInput : LiftInput} {info : ssa.p
   have splitAgreement := split_blocks_relocated initialized sameModule splitRun movedSplitRun
   have layoutAgreement := layout_relocated splitAgreement sameModule layoutRun movedLayoutRun
   have effectAgreement := effects_relocated layoutAgreement sameModule effectRun movedEffectRun
-  have pruneAgreement := prune _ _ _ _ effectAgreement pruneRun movedPruneRun
+  obtain ⟨shiftedPruned, shiftedPrune, pruneAgreement⟩ :=
+    guard_pruning_relocated (shiftedInput := shiftedInput) effectAgreement sameModule pruneRun
+  rw [movedPruneRun] at shiftedPrune
+  obtain rfl := (Prod.mk.inj (Result.ok_injective shiftedPrune)).2
   have handlerAgreement := handler_analysis_relocated pruneAgreement sameModule handlerRun movedHandlerRun
   exact liveness_relocated handlerAgreement liveRun movedLiveRun
 
