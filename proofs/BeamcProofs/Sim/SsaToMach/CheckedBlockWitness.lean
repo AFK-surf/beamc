@@ -13,7 +13,6 @@ open Aeneas.Std Result beamc_core
 open BeamcProofs.Spec
 open BeamcProofs.Sim.EndToEnd (exampleMachine x86Init a64Init)
 open BeamcProofs.Sim.EndToEnd.OptimizerWitness (optimizerEntry foldedLayout sourceEntry arithVerified)
-open BeamcProofs.Sim.EndToEnd.OptimizerChargedWitness (foldedReturnSite)
 open Opt.FullPassSound.ProductionDriverStages
   (arithConstRuntime arithFoldAfterFullSsa arithConstLinkage arithConstBytes arithConstFullBeam
     arithConstBeamModule arithConstBytes_decode arithConstBeamModule_representable)
@@ -133,17 +132,17 @@ private theorem budgetMatches {reg : U8} (budget : BitVec 64) (value : Bool) (no
   simp [machine, MState.set, entry, FullMachine.State.initial, Int.toNat_of_nonneg nonnegative]
 
 theorem x86 (budget : BitVec 64) (value : Bool) (clobber : Nat → BitVec 64)
-    (coldFlags : X86Flags) (nonnegative : 0 ≤ budget.toInt) :
+    (coldFlags : X86Flags) (returnAddr : BitVec 64) (nonnegative : 0 ≤ budget.toInt) :
     let region := site budget.toInt.toNat value
     ∃ out e address,
       encode.x86_64.emit_ops ⟨alloc.vec.Vec.new _⟩ (region.ops 14#u8) 5#u32 0#usize 0#u32 = ok (out, e) ∧
       out.bad = false ∧
-      region.Refines foldedLayout value (x86LTS e.buf.val) (x86RedsBackend e.buf.val) (x86Reload clobber coldFlags)
+      region.Refines foldedLayout value (x86LTS e.buf.val) (x86RedsBackend e.buf.val) (x86Reload clobber coldFlags returnAddr)
         (fun cpu => cpu.r 0) address (x86Init address (machine 14#u8 budget value)) ∧
-      BeamReturn budget.toInt.toNat (x86LTS e.buf.val) (x86RedsBackend e.buf.val) (x86Reload clobber coldFlags)
+      BeamReturn budget.toInt.toNat (x86LTS e.buf.val) (x86RedsBackend e.buf.val) (x86Reload clobber coldFlags returnAddr)
         (fun cpu => cpu.r 0) (x86Init address (machine 14#u8 budget value)) := by
   obtain ⟨out, e, address, emitted, valid, execution⟩ :=
-    (site budget.toInt.toNat value).x86 foldedLayout (machine 14#u8 budget value) value clobber coldFlags rfl rfl
+    (site budget.toInt.toNat value).x86 foldedLayout (machine 14#u8 budget value) value clobber coldFlags returnAddr rfl rfl
       (budgetMatches budget value nonnegative) rfl rfl
   exact ⟨out, e, address, emitted, valid, execution, matches_beam execution⟩
 

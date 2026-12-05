@@ -67,8 +67,20 @@ def refillReg (reds : U8) (clobber : Nat → BitVec 64) (r : Nat) (old : BitVec 
   else if r ≠ (stackReg reds).val && callerSaved reds r then clobber r
   else old
 
-def refill (reds : U8) (clobber : Nat → BitVec 64) (saved : MState) : MState :=
-  { saved with regs := fun r => refillReg reds clobber r (saved.regs r), flags := none, mulOverflow := none }
+/-- An x86 call may overwrite the return-address slot. The other ABI
+passes none because its return address is in the link register. -/
+def coldStack (returnAddr : Option (BitVec 64)) (sp : BitVec 64) (mem : Memory) : Memory :=
+  match returnAddr with
+  | some word => mem.write64 (sp - 8) word
+  | none => mem
+
+def refill (reds : U8) (clobber : Nat → BitVec 64) (returnAddr : Option (BitVec 64))
+    (saved : MState) : MState :=
+  { saved with
+    regs := fun r => refillReg reds clobber r (saved.regs r)
+    flags := none
+    mulOverflow := none
+    mem := coldStack returnAddr (saved.regs (stackReg reds).val) saved.mem }
 
 private theorem stackGpr (reds : U8) : IsGpr (stackReg reds) := by
   unfold stackReg
@@ -123,16 +135,21 @@ private theorem restorePath (site : Site p runtime entry) {reds : U8} {m : MStat
     ⟨rfl, .jmp jumpAt (show LabelAt _ 0#u32 2 from rfl)⟩
   exact .step loadStep (.step jumpStep (.refl _))
 
-private theorem restoredWord (reds : U8) (clobber : Nat → BitVec 64) (m : MState)
+private theorem restoredWord (reds : U8) (clobber : Nat → BitVec 64)
+    (returnAddr : Option (BitVec 64)) (m : MState)
     (stackNe : (stackReg reds).val ≠ reds.val) :
-    (restored reds (refill reds clobber (saved reds m))).regs 1 = m.regs 1 := by
-  have addr : (refill reds clobber (saved reds m)).addr (stackReg reds).val saveOffset =
+    (restored reds (refill reds clobber returnAddr (saved reds m))).regs 1 = m.regs 1 := by
+  have addr : (refill reds clobber returnAddr (saved reds m)).addr (stackReg reds).val saveOffset =
       m.addr (stackReg reds).val saveOffset := by
     simp only [MState.addr, refill, saved, MState.adv, MState.store64, refillStack clobber stackNe]
-  have mem : (refill reds clobber (saved reds m)).mem =
-      m.mem.write64 (m.addr (stackReg reds).val saveOffset) (m.regs 1) := rfl
-  simp only [restored, MState.adv, MState.load64, MState.set, Function.update_self, addr, mem,
-    Memory.read64_write64_same]
+  have read : (refill reds clobber returnAddr (saved reds m)).mem.read64
+      (m.addr (stackReg reds).val saveOffset) = m.regs 1 := by
+    let sp := m.regs (stackReg reds).val
+    change (coldStack returnAddr sp (m.mem.write64 (sp + 16) (m.regs 1))).read64 (sp + 16) = _
+    cases returnAddr with
+    | none => exact Memory.read64_write64_same _ _ _
+    | some word => rw [coldStack, Memory.read64_write64_callSlot, Memory.read64_write64_same]
+  simp only [restored, MState.adv, MState.load64, MState.set, Function.update_self, addr, read]
 
 private theorem returnArm (site : Site p runtime entry) {reds : U8} (value : Bool)
     {m : MState} (position : m.pc = (if value then 10 else 13)) :
@@ -167,7 +184,7 @@ theorem Site.execute (site : Site p runtime entry) (placement : FullTrace.Placem
     (initial : m.pc = 0)
     (counter : (m.regs reds.val).toInt = entry.process.reds)
     (counterReg : reds.val ≠ 1) (stackNe : (stackReg reds).val ≠ reds.val)
-    (clobber : Nat → BitVec 64)
+    (clobber : Nat → BitVec 64) (returnAddr : Option (BitVec 64))
     (tested : site.condition.read entry.frame.regs = some (.bool value))
     (encoded : m.regs 1 = boolWord value) :
     let taken := decide (entry.process.reds ≤ site.cost.val.toNat)
@@ -179,7 +196,7 @@ theorem Site.execute (site : Site p runtime entry) (placement : FullTrace.Placem
       (if taken then debit.pc = 6 else debit.pc = 2) ∧
       Mach.Star (Sim.machLTS (site.ops reds).val) debit [] savedState ∧
       savedState.pc = (if taken then 8 else 2) ∧
-      Mach.Star (Sim.machLTS (site.ops reds).val) (if taken then refill reds clobber savedState else savedState) [] last ∧
+      Mach.Star (Sim.machLTS (site.ops reds).val) (if taken then refill reds clobber returnAddr savedState else savedState) [] last ∧
       last.pc = 16 ∧ last.regs 0 = (site.word value).bv ∧
       eraseYields trace = eraseYields (yieldTrace taken) ∧
       (entry.process.reds ≠ site.cost.val.toNat → trace = yieldTrace taken) := by
@@ -188,7 +205,7 @@ theorem Site.execute (site : Site p runtime entry) (placement : FullTrace.Placem
   let debit := if taken then debited.goto 6 else debited.adv
   let checked := (entry.charge runtime site.cost.val.toNat).2.advance
   let stored := if taken then saved reds debit else debit
-  let start := if taken then refill reds clobber stored else stored
+  let start := if taken then refill reds clobber returnAddr stored else stored
   let branch := (if taken then restored reds start else start).goto 2
   let compare := branch.adv
   have checkOps : (site.ops reds).val.drop m.pc =
@@ -225,7 +242,7 @@ theorem Site.execute (site : Site p runtime entry) (placement : FullTrace.Placem
     cases h : taken
     · simpa [compare, branch, start, stored, h, MState.goto, MState.adv] using debitedWord
     · simpa [compare, branch, start, stored, h, MState.goto, MState.adv,
-        restoredWord reds clobber debit stackNe] using debitedWord
+        restoredWord reds clobber returnAddr debit stackNe] using debitedWord
   have consume : (site.ops reds).val.drop compare.pc =
       CheckedControl.branchOps 1#u8 2#u32 3#u32 ++ (site.ops reds).val.drop 6 := rfl
   obtain ⟨branchStep, arm, branchPath, armPc⟩ := CheckedControl.source_branch

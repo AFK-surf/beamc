@@ -4,6 +4,7 @@
 #   bash proofs/scripts/extract.sh                 # regenerate every slice in place
 #   bash proofs/scripts/extract.sh --slice abi     # one slice (repeatable)
 #   bash proofs/scripts/extract.sh --slice opt-stages # driver stages using the current Opt model
+#   bash proofs/scripts/extract.sh --slice lower-rt   # lowering kernels sharing Opt SSA types
 #   bash proofs/scripts/extract.sh --check         # fail if the committed files are stale
 #
 # Every slice is a `charon cargo --preset=aeneas --start-from ...` call graph (so it extracts
@@ -34,7 +35,7 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
-ALL_SLICES=(abi encode opt beam)
+ALL_SLICES=(abi encode opt beam lower-rt)
 if [ ${#SLICES[@]} -eq 0 ]; then SLICES=("${ALL_SLICES[@]}"); fi
 
 # --- Slice definitions: output directory + Charon start points. ---------------------------
@@ -353,6 +354,16 @@ export PATH="$DEPS/bin:$HOME/.cargo/bin:$PATH"
 mkdir -p "$WORK"
 STATUS=0
 for s in "${SLICES[@]}"; do
+  if [ "$s" = lower-rt ]; then
+    lower_args=()
+    if [ "$CHECK" -eq 1 ]; then lower_args+=(--check); fi
+    if bash "$HERE/BeamcCore/LowerRt/extract.sh" "${lower_args[@]}"; then
+      echo "extract.sh: lower-rt -> proofs/BeamcCore/LowerRt"
+    else
+      STATUS=1
+    fi
+    continue
+  fi
   if [ "$s" = opt-stages ]; then
     stages="$HERE/BeamcCore/Opt"
     generated="$WORK/opt-stages"

@@ -52,26 +52,34 @@ private theorem a64Fragment (site : Site p runtime entry) (i : Nat) (op : mach.M
     first | exact .inr (fun _ _ => rfl) | trivial |
       exact (show A64Tracked 1 ∧ A64Base 31 from ⟨.inl (by unfold A64Reg; decide), .inr rfl⟩)
 
-def x86Reload (clobber : Nat → BitVec 64) (flags : X86Flags) (cpu : X86St) : X86St :=
-  { cpu with r := fun r => refillReg 14#u8 clobber r (cpu.r r), flags }
+def x86Reload (clobber : Nat → BitVec 64) (flags : X86Flags)
+    (returnAddr : BitVec 64) (cpu : X86St) : X86St :=
+  { cpu with
+    r := fun r => refillReg 14#u8 clobber r (cpu.r r)
+    flags
+    mem := coldStack (some returnAddr) (cpu.r 4) cpu.mem }
 
 def a64Reload (clobber : Nat → BitVec 64) (flags : NZCV) (cpu : A64St) : A64St :=
   { cpu with x := fun r => refillReg 27#u8 clobber r (cpu.x r), nzcv := flags }
 
-private theorem x86Reload_match (clobber : Nat → BitVec 64) (flags : X86Flags) {address m cpu}
+private theorem x86Reload_match (clobber : Nat → BitVec 64) (flags : X86Flags)
+    (returnAddr : BitVec 64) {address m cpu}
     (matched : X86Match address m cpu) :
-    X86Match address (refill 14#u8 clobber m) (x86Reload clobber flags cpu) := by
-  refine ⟨matched.1, fun r tracked => ?_, ?_, matched.2.mem, ?_⟩
+    X86Match address (refill 14#u8 clobber (some returnAddr) m) (x86Reload clobber flags returnAddr cpu) := by
+  refine ⟨matched.1, fun r tracked => ?_, ?_, ?_, ?_⟩
   · change refillReg 14#u8 clobber r (cpu.r r) = refillReg 14#u8 clobber r (m.regs r)
     rw [matched.2.tracked r tracked]
   · simp [refill]
+  · change coldStack (some returnAddr) (cpu.r 4) cpu.mem =
+      coldStack (some returnAddr) (m.regs 4) m.mem
+    rw [matched.2.regs 4 (by decide), matched.2.mem]
   · simp [refill]
 
 private theorem a64Reload_match (clobber : Nat → BitVec 64) (flags : NZCV) {address pending m cpu}
     (phase : pending m.pc = none) (matched : A64FusedMatch address pending m cpu) :
-    A64FusedMatch address pending (refill 27#u8 clobber m) (a64Reload clobber flags cpu) := by
+    A64FusedMatch address pending (refill 27#u8 clobber none m) (a64Reload clobber flags cpu) := by
   have ordinary := (a64_fused_match_boundary phase).mp matched
-  apply (a64_fused_match_boundary (m := refill 27#u8 clobber m) (s := a64Reload clobber flags cpu) phase).mpr
+  apply (a64_fused_match_boundary (m := refill 27#u8 clobber none m) (s := a64Reload clobber flags cpu) phase).mpr
   refine ⟨ordinary.1, fun r tracked => ?_, ?_, ?_, ordinary.2.mem, ?_⟩
   · change refillReg 27#u8 clobber r (cpu.x r) = refillReg 27#u8 clobber r (m.regs r)
     rw [ordinary.2.tracked r tracked]
@@ -109,13 +117,13 @@ def Site.Refines (site : Site p runtime entry) (placement : FullTrace.Placement)
     (entry.process.reds ≠ site.cost.val.toNat → trace = yieldTrace taken)
 
 private theorem Site.linkBytes (site : Site p runtime entry) (placement : FullTrace.Placement)
-    (clobber : Nat → BitVec 64)
+    (clobber : Nat → BitVec 64) (returnAddr : Option (BitVec 64))
     {I : Mach.LTS} {reds : U8} {backend : RedsBackend I.St} {address : Nat → Nat}
     {agree : MState → I.St → Prop} {reload : I.St → I.St} {result : I.St → BitVec 64}
     (sim : Mach.ForwardSim (Sim.machLTS (site.ops reds).val) I agree)
     (pc : ∀ {m cpu}, agree m cpu → backend.pc cpu = address m.pc)
     (returnReg : ∀ {m cpu}, m.pc = 16 → agree m cpu → result cpu = m.regs 0)
-    (reloadMatch : ∀ {m cpu}, m.pc = 8 → agree m cpu → agree (refill reds clobber m) (reload cpu))
+    (reloadMatch : ∀ {m cpu}, m.pc = 8 → agree m cpu → agree (refill reds clobber returnAddr m) (reload cpu))
     (reloadCounter : ∀ cpu, backend.counter (reload cpu) = abi.CONTEXT_REDS.bv)
     (check : ∀ {m n cpu taken}, m.pc = 0 → agree m cpu →
       MachReduction (site.ops reds).val reds site.cost m taken n →
@@ -129,11 +137,11 @@ private theorem Site.linkBytes (site : Site p runtime entry) (placement : FullTr
   let taken := decide (entry.process.reds ≤ site.cost.val.toNat)
   obtain ⟨trace, debited, stored, final, source, reduced, atDebit, saveMach, atStore,
       continueMach, atFinal, returned, quiet, exactTrace⟩ :=
-    site.execute placement initial counter counterReg stackNe clobber tested encoded
+    site.execute placement initial counter counterReg stackNe clobber returnAddr tested encoded
   obtain ⟨debit, decoded, debitMatch⟩ := check initial matched reduced
   obtain ⟨saved, saveNative, savedMatch⟩ := sim.trace_preserved saveMach debit debitMatch
   have position : debited.pc = if taken then 6 else 2 := by cases h : taken <;> simpa [taken, h] using atDebit
-  have follows : agree (if taken then refill reds clobber stored else stored)
+  have follows : agree (if taken then refill reds clobber returnAddr stored else stored)
       (if taken then reload saved else saved) := by
     cases h : taken
     · simpa [h] using savedMatch
@@ -147,22 +155,22 @@ private theorem Site.linkBytes (site : Site p runtime entry) (placement : FullTr
 /-- Successful extraction of the x86 emitter layout supplies the debit and
 branch bytes and the remaining instruction path. -/
 theorem Site.x86 (site : Site p runtime entry) (placement : FullTrace.Placement)
-    (m : MState) (value : Bool) (clobber : Nat → BitVec 64) (coldFlags : X86Flags)
+    (m : MState) (value : Bool) (clobber : Nat → BitVec 64) (coldFlags : X86Flags) (returnAddr : BitVec 64)
     (initial : m.pc = 0) (flags : m.mulOverflow = none)
     (counter : (m.regs 14).toInt = entry.process.reds)
     (tested : site.condition.read entry.frame.regs = some (.bool value)) (encoded : m.regs 1 = boolWord value) :
     ∃ out e address,
       encode.x86_64.emit_ops ⟨alloc.vec.Vec.new _⟩ (site.ops 14#u8) 5#u32 0#usize 0#u32 = ok (out, e) ∧
       out.bad = false ∧
-      site.Refines placement value (x86LTS e.buf.val) (x86RedsBackend e.buf.val) (x86Reload clobber coldFlags)
+      site.Refines placement value (x86LTS e.buf.val) (x86RedsBackend e.buf.val) (x86Reload clobber coldFlags returnAddr)
         (fun cpu => cpu.r 0) address (x86Init address m) := by
   obtain ⟨out, e, address, emitted, valid, _, placed⟩ :=
     x86_emit_ops_layout ⟨alloc.vec.Vec.new _⟩ (site.ops 14#u8) 5#u32 0#usize 0#u32
       (x86Fragment site) (labels site _) (by change 170 < U32.max; scalar_tac) (by change 170 < 2147483648; decide)
   refine ⟨out, e, address, emitted, valid, ?_⟩
-  refine site.linkBytes (reds := 14#u8) (backend := x86RedsBackend e.buf.val) (reload := x86Reload clobber coldFlags)
-    placement clobber (sim_x86_of_layout placed) (fun h => h.1)
-    (fun _ h => h.2.regs 0 (by decide)) (fun _ h => x86Reload_match clobber coldFlags h)
+  refine site.linkBytes (reds := 14#u8) (backend := x86RedsBackend e.buf.val) (reload := x86Reload clobber coldFlags returnAddr)
+    placement clobber (some returnAddr) (sim_x86_of_layout placed) (fun h => h.1)
+    (fun _ h => h.2.regs 0 (by decide)) (fun _ h => x86Reload_match clobber coldFlags returnAddr h)
     (fun _ => by simp [x86RedsBackend, x86Reload, refillReg]) ?_ initial
     (x86Init_match address m flags) counter (by decide) (by unfold stackReg; decide) tested encoded
   intro before after cpu taken _ matching reduced
@@ -191,7 +199,7 @@ theorem Site.a64 (site : Site p runtime entry) (placement : FullTrace.Placement)
   have finish : pending 16 = none := (placed.label 16 4#u32 rfl).1
   refine ⟨out, e, address, emitted, valid, ?_⟩
   refine site.linkBytes (reds := 27#u8) (backend := a64RedsBackend e.buf.val) (reload := a64Reload clobber coldFlags)
-    placement clobber (sim_a64_of_layout placed) (fun h => h.1)
+    placement clobber none (sim_a64_of_layout placed) (fun h => h.1)
     (fun pos h => ((a64_fused_match_boundary (pos.symm ▸ finish)).mp h).2.regs 0 (by unfold A64Reg; decide))
     (fun pos h => a64Reload_match clobber coldFlags (pos.symm ▸ afterSave) h)
     (fun _ => by simp [a64RedsBackend, a64Reload, refillReg])

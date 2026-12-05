@@ -5,7 +5,7 @@ import BeamcProofs.Sim.SsaToMach.ReductionPlacement
 namespace BeamcProofs.Sim.SsaToMach.LowerRtPlacement
 
 open Aeneas Aeneas.Std Result ControlFlow BeamcCore.Opt BeamcCore.LowerRt
-open BeamcProofs.Ssa (bind_eq_ok vidx_ok push_ok add1_ok)
+open BeamcProofs.Ssa (bind_eq_ok vidx_ok push_ok add1_ok spec_iff_ok)
 open BeamcProofs.Opt.Extracted (loop_partial)
 open BeamcProofs.Opt.Extracted.MergeBlocks (clone_instr)
 open BeamcProofs.Spec
@@ -128,7 +128,7 @@ private theorem charging_row (instr : ssa.SsaInstr) :
     ReductionPlacement.positiveCheck (checkRow instr) = charging instr := by cases instr <;> rfl
 
 /-- The successful extracted production run computes the reference u32 cost. -/
-theorem block_reds_cost {block : ssa.SsaBlock} {out : U32}
+theorem block_reds_cost_of_ok {block : ssa.SsaBlock} {out : U32}
     (run : lower_rt.block_reds_cost block = ok out) :
     out.val = ReductionPlacement.blockCost (block.instrs.val.map checkRow) := by
   rw [costLoop run]
@@ -136,7 +136,7 @@ theorem block_reds_cost {block : ssa.SsaBlock} {out : U32}
 
 /-- The production result keeps each other CoreSSA row in order and replaces
 the positive checks with the one passed to hoist_reds. -/
-theorem hoist_reds_rows {block : ssa.SsaBlock} {charge : U32} {out : alloc.vec.Vec ssa.SsaInstr}
+theorem hoist_reds_rows_of_ok {block : ssa.SsaBlock} {charge : U32} {out : alloc.vec.Vec ssa.SsaInstr}
     (run : lower_rt.hoist_reds block charge = ok out) :
     out.val = (if 0 < charge.val then [.RedsCheck charge] else []) ++
       block.instrs.val.filter (fun i => !charging i) := by
@@ -160,7 +160,7 @@ theorem hoist_reds {block : ssa.SsaBlock} {charge : U32} {out : alloc.vec.Vec ss
     (run : lower_rt.hoist_reds block charge = ok out) :
     out.val.map checkRow = ReductionPlacement.placeCost charge.val (block.instrs.val.map checkRow) := by
   unfold ReductionPlacement.placeCost
-  rw [hoist_reds_rows run, List.map_append, List.filter_map]
+  rw [hoist_reds_rows_of_ok run, List.map_append, List.filter_map]
   simp only [Function.comp_def, charging_row]
   by_cases zero : charge.val = 0
   · simp [zero]
@@ -173,11 +173,139 @@ theorem place_entry {block : ssa.SsaBlock} {total : U32} {out : alloc.vec.Vec ss
     (entry : Bool) (summed : lower_rt.block_reds_cost block = ok total)
     (hoisted : lower_rt.hoist_reds block (if entry && total.val == 0 then 1#u32 else total) = ok out) :
     out.val.map checkRow = ReductionPlacement.place entry (block.instrs.val.map checkRow) := by
-  have computed := block_reds_cost summed
+  have computed := block_reds_cost_of_ok summed
   have selected : (if entry && total.val == 0 then (1#u32 : U32) else total).val =
       ReductionPlacement.entryCost entry (block.instrs.val.map checkRow) := by
     rw [ReductionPlacement.entryCost, ← computed]
     split <;> rfl
   rw [hoist_reds hoisted, ReductionPlacement.place, selected]
+
+private theorem loop_terminates {State Output : Type}
+    (body : State → Result (ControlFlow State Output)) (remaining : State → Nat)
+    (invariant : State → Prop)
+    (step : ∀ state, invariant state →
+      (∃ out, body state = ok (.done out)) ∨
+        (∃ next, body state = ok (.cont next) ∧ invariant next ∧ remaining next < remaining state)) :
+    ∀ state, invariant state → ∃ out, loop body state = ok out := by
+  intro state
+  induction rank : remaining state using Nat.strong_induction_on generalizing state with
+  | _ n ih =>
+    intro valid
+    rw [loop.eq_1]
+    obtain ⟨out, finished⟩ | ⟨next, continued, nextValid, decreases⟩ := step state valid
+    · exact ⟨out, by simp only [finished, bind_ok]⟩
+    · obtain ⟨out, run⟩ := ih (remaining next) (rank ▸ decreases) next rfl nextValid
+      exact ⟨out, by simp only [continued, bind_ok, run]⟩
+
+private theorem read_instruction {rows : alloc.vec.Vec ssa.SsaInstr} {i : Usize}
+    (inside : i < rows.len) :
+    ∃ instr, alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaInstr) rows i = ok instr := by
+  rw [alloc.vec.Vec.index_slice_index]
+  obtain ⟨instr, read, _⟩ := (spec_iff_ok _ _).mp (alloc.vec.Vec.index_usize_spec rows i inside)
+  exact ⟨instr, read⟩
+
+private theorem next_index (i : Usize) (room : i.val < Usize.max) :
+    ∃ next, i + 1#usize = ok next ∧ next.val = i.val + 1 := by
+  simpa using (spec_iff_ok _ _).mp (Usize.add_spec (x := i) (y := 1#usize) (by simp; omega))
+
+/-- The production accumulation terminates for every extracted block.
+The vector's own length bound suffices for all index increments. -/
+theorem block_reds_cost (block : ssa.SsaBlock) :
+    ∃ out, lower_rt.block_reds_cost block = ok out ∧
+      out.val = ReductionPlacement.blockCost (block.instrs.val.map checkRow) := by
+  have terminates : ∃ out, lower_rt.block_reds_cost block = ok out := by
+    unfold lower_rt.block_reds_cost lower_rt.block_reds_cost_loop
+    refine loop_terminates _ (fun state => block.instrs.val.length - state.2.val)
+      (fun _ => True) ?_ _ trivial
+    rintro ⟨total, cursor⟩ _
+    by_cases inside : cursor < block.instrs.len
+    · have within : cursor.val < block.instrs.val.length := inside
+      obtain ⟨instr, read⟩ := read_instruction inside
+      obtain ⟨next, advanced, index⟩ := next_index cursor (within.trans_le block.instrs.property)
+      right
+      refine ⟨(bump total instr, next), ?_, trivial, ?_⟩
+      · simp only [lower_rt.block_reds_cost_loop.body, inside, ite_true, read, bind_ok]
+        cases instr <;> simp only [bump, advanced, bind_ok]
+      · change block.instrs.val.length - next.val < block.instrs.val.length - cursor.val
+        omega
+    · exact Or.inl ⟨total, by simp only [lower_rt.block_reds_cost_loop.body, inside, ite_false]⟩
+  obtain ⟨out, run⟩ := terminates
+  exact ⟨out, run, block_reds_cost_of_ok run⟩
+
+private theorem hoist_terminates (rows : alloc.vec.Vec ssa.SsaInstr) (room : rows.val.length < Usize.max)
+    (initial : alloc.vec.Vec ssa.SsaInstr) (small : initial.val.length ≤ 1) :
+    ∃ out, lower_rt.hoist_reds_loop rows initial 0#usize = ok out := by
+  unfold lower_rt.hoist_reds_loop
+  refine loop_terminates _ (fun state => rows.val.length - state.2.val)
+    (fun state => state.1.val.length ≤ state.2.val + 1) ?_ _ (by simpa using small)
+  rintro ⟨saved, cursor⟩ length
+  by_cases inside : cursor < rows.len
+  · have within : cursor.val < rows.val.length := inside
+    have currentRoom : cursor.val < Usize.max := by omega
+    obtain ⟨instr, read⟩ := read_instruction inside
+    obtain ⟨next, advanced, index⟩ := next_index cursor currentRoom
+    have tested : lower_rt.hoist_reds_loop.body rows saved cursor =
+        (do
+          let updated ← if charging instr then ok saved else alloc.vec.Vec.push saved instr
+          let i ← cursor + 1#usize
+          ok (.cont (updated, i))) := by
+      simp only [lower_rt.hoist_reds_loop.body, inside, ite_true, read, bind_ok]
+      cases instr <;> simp only [charging, clone_instr, bind_ok] <;> rfl
+    have decreases : rows.val.length - next.val < rows.val.length - cursor.val := by omega
+    right
+    by_cases positive : charging instr = true
+    · refine ⟨(saved, next), by simp only [tested, positive, ite_true, bind_ok, advanced], ?_, decreases⟩
+      change saved.val.length ≤ next.val + 1
+      change saved.val.length ≤ cursor.val + 1 at length
+      omega
+    · change saved.val.length ≤ cursor.val + 1 at length
+      obtain ⟨updated, pushed, size⟩ := (spec_iff_ok _ _).mp
+        (alloc.vec.Vec.push_spec saved instr (by omega))
+      refine ⟨(updated, next), by
+        simp only [tested, Bool.eq_false_of_not_eq_true positive, Bool.false_eq_true,
+          ite_false, pushed, bind_ok, advanced], ?_, decreases⟩
+      change updated.val.length ≤ next.val + 1
+      rw [size, List.length_append]
+      simp only [List.length_cons, List.length_nil]
+      omega
+  · exact Or.inl ⟨saved, by simp only [lower_rt.hoist_reds_loop.body, inside, ite_false]⟩
+
+/-- The allocation request and every push fit when one extra row fits.
+The production pass terminates and preserves every noncharging row in order. -/
+theorem hoist_reds_rows (block : ssa.SsaBlock) (charge : U32)
+    (room : block.instrs.val.length < Usize.max) :
+    ∃ out, lower_rt.hoist_reds block charge = ok out ∧
+      out.val = (if 0 < charge.val then [.RedsCheck charge] else []) ++
+        block.instrs.val.filter (fun i => !charging i) := by
+  obtain ⟨capacity, capacityOk, _⟩ := next_index block.instrs.len room
+  let empty := alloc.vec.Vec.with_capacity ssa.SsaInstr capacity
+  have emptyRows : empty.val = [] := rfl
+  have first : ∃ initial,
+      (if charge > 0#u32 then alloc.vec.Vec.push empty (.RedsCheck charge) else ok empty) = ok initial ∧
+      initial.val.length ≤ 1 := by
+    split
+    · obtain ⟨initial, pushed, size⟩ := (spec_iff_ok _ _).mp
+        (alloc.vec.Vec.push_spec empty (.RedsCheck charge) (by rw [emptyRows]; scalar_tac))
+      exact ⟨initial, pushed, by simp [size, emptyRows]⟩
+    · exact ⟨empty, rfl, by simp [emptyRows]⟩
+  obtain ⟨initial, started, small⟩ := first
+  obtain ⟨out, finished⟩ := hoist_terminates block.instrs room initial small
+  have run : lower_rt.hoist_reds block charge = ok out := by
+    simp only [lower_rt.hoist_reds, capacityOk, bind_ok, ← show empty =
+      alloc.vec.Vec.with_capacity ssa.SsaInstr capacity from rfl, started, finished]
+  exact ⟨out, run, hoist_reds_rows_of_ok run⟩
+
+/-- A successfully hoisted large charge selects a positive twelve-bit debit.
+The source retains its full charge at the resulting entry check. -/
+theorem hoist_reds_large_debit {block : ssa.SsaBlock} {cost : U32} {out : alloc.vec.Vec ssa.SsaInstr}
+    (run : lower_rt.hoist_reds block cost = ok out) (large : 4095 < cost.val) :
+    (out.val.map checkRow).head? = some (.control (.checkReductions cost.val)) ∧
+    (ReductionPlacement.debitImmediate cost.val).val = 4095 := by
+  have nonzero : cost.val ≠ 0 := by omega
+  constructor
+  · rw [hoist_reds run]
+    simp [ReductionPlacement.placeCost, nonzero]
+  · rw [ReductionPlacement.debitImmediate_val, ReductionPlacement.emittedCost_large (by omega)]
+    rfl
 
 end BeamcProofs.Sim.SsaToMach.LowerRtPlacement
