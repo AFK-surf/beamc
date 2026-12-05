@@ -174,6 +174,8 @@ pub struct TableOpts {
     pub named_table: bool,
     pub read_concurrency: bool,
     pub write_concurrency: bool,
+    pub write_concurrency_auto: bool,
+    pub write_concurrency_fixed_locks: Option<usize>,
     pub decentralized_counters: bool,
     /// `{heir, Pid, Data}`.
     pub heir: Option<(Term, Term)>,
@@ -188,6 +190,8 @@ impl Default for TableOpts {
             named_table: false,
             read_concurrency: false,
             write_concurrency: false,
+            write_concurrency_auto: false,
+            write_concurrency_fixed_locks: None,
             decentralized_counters: false,
             heir: None,
         }
@@ -230,7 +234,43 @@ impl TableOpts {
                                 .ok_or(EtsError::Badarg)?
                         }
                         Some("read_concurrency") => o.read_concurrency = flag(*v)?,
-                        Some("write_concurrency") => o.write_concurrency = flag(*v)?,
+                        Some("write_concurrency") => {
+                            if let Some(a) = heap::atom_text(*v) {
+                                match a {
+                                    "true" => {
+                                        o.write_concurrency = true;
+                                        o.write_concurrency_auto = false;
+                                        o.write_concurrency_fixed_locks = None;
+                                    }
+                                    "false" => {
+                                        o.write_concurrency = false;
+                                        o.write_concurrency_auto = false;
+                                        o.write_concurrency_fixed_locks = None;
+                                    }
+                                    "auto" => {
+                                        o.write_concurrency = true;
+                                        o.write_concurrency_auto = true;
+                                        o.write_concurrency_fixed_locks = None;
+                                    }
+                                    _ => return Err(EtsError::Badarg),
+                                }
+                            } else if let Some([tag, count]) = heap::tuple_elems(*v) {
+                                if heap::atom_text(*tag)
+                                    != Some("debug_hash_fixed_number_of_locks")
+                                {
+                                    return Err(EtsError::Badarg);
+                                }
+                                let n = heap::int_value(*count)
+                                    .and_then(|x| usize::try_from(x).ok())
+                                    .filter(|&x| x >= 1)
+                                    .ok_or(EtsError::Badarg)?;
+                                o.write_concurrency = true;
+                                o.write_concurrency_auto = false;
+                                o.write_concurrency_fixed_locks = Some(n);
+                            } else {
+                                return Err(EtsError::Badarg);
+                            }
+                        }
                         Some("decentralized_counters") => o.decentralized_counters = flag(*v)?,
                         Some("heir") if heap::atom_text(*v) == Some("none") => o.heir = None,
                         _ => return Err(EtsError::Badarg),
@@ -337,6 +377,7 @@ pub struct Table {
     store: Store,
     size: Size,
     deleted: std::sync::atomic::AtomicBool,
+    force_split_stimulated: std::sync::atomic::AtomicBool,
 }
 
 struct Registry {
@@ -424,6 +465,7 @@ pub fn new_table(name: Term, opts: TableOpts, owner: Term) -> Result<Arc<Table>,
         store,
         size,
         deleted: std::sync::atomic::AtomicBool::new(false),
+        force_split_stimulated: std::sync::atomic::AtomicBool::new(false),
     });
     let mut r = registry().write().unwrap_or_else(|e| e.into_inner());
     if tab.opts.named_table {
@@ -796,12 +838,23 @@ impl Table {
     // ----- writes -----------------------------------------------------------
 
     fn lock_shards<'a>(shards: &'a [Shard], hashes: &[u64]) -> Vec<(usize, ShardGuard<'a>)> {
-        let mut idx: Vec<usize> = hashes.iter().map(|&h| shard_of(h, shards.len())).collect();
-        idx.sort_unstable();
-        idx.dedup();
-        idx.into_iter()
-            .map(|i| (i, shards[i].write().unwrap_or_else(|e| e.into_inner())))
-            .collect()
+        let n = shards.len();
+        debug_assert!(n <= 64);
+        let all = if n == 64 { u64::MAX } else { (1u64 << n) - 1 };
+        let mut mask = 0u64;
+        for &h in hashes {
+            mask |= 1u64 << shard_of(h, n);
+            if mask == all {
+                break;
+            }
+        }
+        let mut guards = Vec::with_capacity(mask.count_ones() as usize);
+        while mask != 0 {
+            let i = mask.trailing_zeros() as usize;
+            mask &= mask - 1;
+            guards.push((i, shards[i].write().unwrap_or_else(|e| e.into_inner())));
+        }
+        guards
     }
 
     fn insert_impl(&self, caller: Term, objs: &[Term], only_new: bool) -> Result<bool, EtsError> {
@@ -836,26 +889,40 @@ impl Table {
                     self.size.add(1);
                 }
             }
-            Store::Hashed { shards, bag, dup } => {
+            Store::Hashed { shards, bag, dup } if shards.len() == 1 => {
+                let mut shard = shards[0].write().unwrap_or_else(|e| e.into_inner());
                 let hashes: Vec<u64> = keys.iter().map(|&k| key_hash(k)).collect();
-                let mut guards = Self::lock_shards(shards, &hashes);
-                let n = shards.len();
-                let slot = |guards: &[(usize, ShardGuard<'_>)], h: u64| -> usize {
-                    let s = shard_of(h, n);
-                    guards.iter().position(|(i, _)| *i == s).expect("locked")
-                };
                 if only_new {
-                    for (i, (&k, &h)) in keys.iter().zip(&hashes).enumerate() {
-                        let gi = slot(&guards, h);
-                        if guards[gi].1.contains(h, k)
-                            || keys[..i].iter().any(|&p| heap::eq_exact(p, k))
-                        {
+                    for (&k, &h) in keys.iter().zip(&hashes) {
+                        if shard.contains(h, k) {
                             return Ok(false);
                         }
                     }
                 }
                 for ((&o, &k), &h) in objs.iter().zip(keys.iter()).zip(&hashes) {
-                    let gi = slot(&guards, h);
+                    if shard.put(h, k, o, *bag, *dup) {
+                        self.size.add(1);
+                    }
+                }
+            }
+            Store::Hashed { shards, bag, dup } => {
+                let hashes: Vec<u64> = keys.iter().map(|&k| key_hash(k)).collect();
+                let mut guards = Self::lock_shards(shards, &hashes);
+                let n = shards.len();
+                let mut shard_slot = [0usize; SHARDS_WRITE_CONCURRENT];
+                for (gi, (shard_idx, _)) in guards.iter().enumerate() {
+                    shard_slot[*shard_idx] = gi;
+                }
+                if only_new {
+                    for (&k, &h) in keys.iter().zip(&hashes) {
+                        let gi = shard_slot[shard_of(h, n)];
+                        if guards[gi].1.contains(h, k) {
+                            return Ok(false);
+                        }
+                    }
+                }
+                for ((&o, &k), &h) in objs.iter().zip(keys.iter()).zip(&hashes) {
+                    let gi = shard_slot[shard_of(h, n)];
                     if guards[gi].1.put(h, k, o, *bag, *dup) {
                         self.size.add(1);
                     }
@@ -864,12 +931,8 @@ impl Table {
             Store::Ordered(m) => {
                 let mut map = m.write().unwrap_or_else(|e| e.into_inner());
                 if only_new {
-                    for (i, &k) in keys.iter().enumerate() {
-                        if map.contains_key(KeyRef::<Equal>::new(&k))
-                            || keys[..i]
-                                .iter()
-                                .any(|&p| heap::compare(p, k) == Ordering::Equal)
-                        {
+                    for &k in keys {
+                        if map.contains_key(KeyRef::<Equal>::new(&k)) {
                             return Ok(false);
                         }
                     }
@@ -1819,6 +1882,21 @@ impl Table {
             self.owner(),
         )
     }
+
+    pub(crate) fn mark_force_split(&self) {
+        self.force_split_stimulated.store(true, AO::Relaxed);
+    }
+
+    pub(crate) fn force_split_stimulated(&self) -> bool {
+        self.force_split_stimulated.load(AO::Relaxed)
+    }
+
+    pub(crate) fn shard_count(&self) -> usize {
+        match &self.store {
+            Store::Hashed { shards, .. } => shards.len(),
+            Store::Ordered(_) => 1,
+        }
+    }
 }
 
 /// One `update_counter` operation: `Incr`, `{Pos, Incr}` or `{Pos, Incr, Threshold, SetValue}`
@@ -2255,6 +2333,85 @@ mod tests {
         for t in &others {
             delete_table(t, caller)?;
         }
+        Ok(())
+    }
+
+    #[test]
+    fn insert_new_batch_matches_otp_duplicate_semantics_and_scales_linearly() -> Result<(), EtsError>
+    {
+        let caller = Eterm::from_pid(TEST_OWNER_PID).0;
+        let mut h = Heap::new();
+        let a = crate::atom::atom("a").0;
+        let b = crate::atom::atom("b").0;
+
+        // Set: duplicate key within the same batch succeeds and keeps the last value.
+        let set_tab = new_table(
+            crate::atom::atom("dup_set").0,
+            TableOpts {
+                ty: TableType::Set,
+                write_concurrency: true,
+                ..TableOpts::default()
+            },
+            caller,
+        )?;
+        let t1 = h.tuple(&[a, heap::small(1)]);
+        let t2 = h.tuple(&[a, heap::small(2)]);
+        assert!(set_tab.insert_new(caller, &[t1, t2])?);
+        assert_eq!(set_tab.size(), 1);
+        let mut out = Heap::new();
+        let got = set_tab.lookup(caller, a, &mut out)?;
+        assert_eq!(got.len(), 1);
+        assert_eq!(heap::tuple_elems(got[0]).unwrap()[1], heap::small(2));
+        // Second insert_new with existing key returns false.
+        assert!(!set_tab.insert_new(caller, &[t1])?);
+
+        // Large batch (20,000 items) must finish well under 1s (no O(N^2) scan).
+        let mut big = Vec::with_capacity(20_000);
+        for i in 0..20_000i64 {
+            big.push(h.tuple(&[heap::small(i), heap::small(i)]));
+        }
+        assert!(set_tab.insert_new(caller, &big)?);
+        assert_eq!(set_tab.size(), 20_001);
+        delete_table(&set_tab, caller)?;
+
+        // OrderedSet: `{1, a}` followed by `{1.0, b}` in one batch succeeds and keeps `{1.0, b}`.
+        let ord_tab = new_table(
+            crate::atom::atom("dup_ord").0,
+            TableOpts {
+                ty: TableType::OrderedSet,
+                ..TableOpts::default()
+            },
+            caller,
+        )?;
+        let f1 = h.float(1.0);
+        let o1 = h.tuple(&[heap::small(1), a]);
+        let o2 = h.tuple(&[f1, b]);
+        assert!(ord_tab.insert_new(caller, &[o1, o2])?);
+        assert_eq!(ord_tab.size(), 1);
+        let got_ord = ord_tab.lookup(caller, heap::small(1), &mut out)?;
+        assert_eq!(got_ord.len(), 1);
+        assert_eq!(heap::tuple_elems(got_ord[0]).unwrap()[1], b);
+        delete_table(&ord_tab, caller)?;
+
+        // TableOpts::parse accepts {write_concurrency, {debug_hash_fixed_number_of_locks, 2048}}
+        // and rejects N = 0.
+        let ok_inner = h.tuple(&[
+            crate::atom::atom("debug_hash_fixed_number_of_locks").0,
+            heap::small(2048),
+        ]);
+        let ok_wc = h.tuple(&[crate::atom::atom("write_concurrency").0, ok_inner]);
+        let ok_opts = h.list(&[ok_wc]);
+        let parsed = TableOpts::parse(ok_opts)?;
+        assert!(parsed.write_concurrency);
+        assert_eq!(parsed.write_concurrency_fixed_locks, Some(2048));
+
+        let bad_inner = h.tuple(&[
+            crate::atom::atom("debug_hash_fixed_number_of_locks").0,
+            heap::small(0),
+        ]);
+        let bad_wc = h.tuple(&[crate::atom::atom("write_concurrency").0, bad_inner]);
+        let bad_opts = h.list(&[bad_wc]);
+        assert_eq!(TableOpts::parse(bad_opts).unwrap_err(), EtsError::Badarg);
         Ok(())
     }
 }

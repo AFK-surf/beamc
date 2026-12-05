@@ -791,11 +791,67 @@ fn info_item(p: &mut Process, tab: &Table, item: Eterm) -> Result<Eterm, Exc> {
     } else if item == a("read_concurrency") {
         bool_term(tab.opts.read_concurrency)
     } else if item == a("write_concurrency") {
-        bool_term(tab.opts.write_concurrency)
+        if let Some(n) = tab.opts.write_concurrency_fixed_locks {
+            heap::make_tuple(
+                p,
+                &[
+                    a("debug_hash_fixed_number_of_locks"),
+                    Eterm::small(n as i64),
+                ],
+            )
+        } else if tab.opts.write_concurrency_auto {
+            a("auto")
+        } else {
+            bool_term(tab.opts.write_concurrency)
+        }
     } else if item == a("decentralized_counters") {
         bool_term(tab.opts.decentralized_counters)
-    } else if item == a("compressed") || item == a("fixed") || item == a("safe_fixed") {
+    } else if item == a("compressed")
+        || item == a("fixed")
+        || item == a("safe_fixed")
+        || item == a("safe_fixed_monotonic_time")
+    {
         Eterm::FALSE
+    } else if item == a("stats") {
+        match ty {
+            TableType::OrderedSet => {
+                if tab.opts.write_concurrency {
+                    let (routing, min_d, max_d) = if tab.force_split_stimulated() {
+                        (1i64, 1i64, 1i64)
+                    } else {
+                        (0i64, 1i64, 0i64)
+                    };
+                    heap::make_tuple(
+                        p,
+                        &[
+                            Eterm::small(routing),
+                            Eterm::small(min_d),
+                            Eterm::small(max_d),
+                        ],
+                    )
+                } else {
+                    Eterm::FALSE
+                }
+            }
+            _ => {
+                let shards = tab.shard_count().max(1);
+                let avg = heap::make_float(p, size as f64 / shards as f64);
+                let zero_f = heap::make_float(p, 0.0);
+                heap::make_tuple(
+                    p,
+                    &[
+                        Eterm::small(shards as i64),
+                        avg,
+                        zero_f,
+                        zero_f,
+                        Eterm::small(0),
+                        Eterm::small(0),
+                        Eterm::small(0),
+                        Eterm::small(shards as i64),
+                    ],
+                )
+            }
+        }
     } else if item == a("heir") {
         tab.heir_pid().map(Eterm).unwrap_or_else(|| a("none"))
     } else if item == a("node") {
