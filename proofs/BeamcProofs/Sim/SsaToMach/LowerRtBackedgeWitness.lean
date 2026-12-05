@@ -3,7 +3,7 @@ import BeamcProofs.Sim.SsaToMach.LowerRtBackedge
 namespace BeamcProofs.Sim.SsaToMach.CycleReductions
 
 open Aeneas Aeneas.Std Result ControlFlow BeamcCore.Opt BeamcCore.LowerRt
-open BeamcProofs.Ssa (spec_iff_ok)
+open BeamcProofs.Ssa (spec_iff_ok cast_usize)
 open BeamcProofs.Spec
 open beamc_core
 
@@ -13,13 +13,13 @@ private def vec (xs : List α) (size : xs.length ≤ Usize.max) : alloc.vec.Vec 
 private def inputHeader : ssa.SsaBlock :=
   ⟨0#u32, alloc.vec.Vec.new _, alloc.vec.Vec.new _, .Jump 1#u32 (alloc.vec.Vec.new _)⟩
 
-private def header : ssa.SsaBlock :=
+def header : ssa.SsaBlock :=
   { inputHeader with instrs := vec [.RedsCheck 1#u32] (by change 1 ≤ Usize.max; scalar_tac) }
 
-private def latch : ssa.SsaBlock :=
+def latch : ssa.SsaBlock :=
   ⟨1#u32, alloc.vec.Vec.new _, alloc.vec.Vec.new _, .Jump 0#u32 (alloc.vec.Vec.new _)⟩
 
-private def fixture : ssa.SsaFunction :=
+def fixture : ssa.SsaFunction :=
   ⟨0#u32, 0#u32, 0#u32, 0#u16, .Boxed, alloc.vec.Vec.new _, alloc.vec.Vec.new _,
     vec [header, latch] (by change 2 ≤ Usize.max; scalar_tac), alloc.vec.Vec.new _⟩
 
@@ -66,8 +66,7 @@ private theorem cursor12 : (1#usize : Usize) + 1#usize = ok 2#usize :=
 private def firstChecks : alloc.vec.Vec U32 := counters [0#u32, core.num.U32.MAX]
 
 private theorem fixture_first :
-    lower_rt.verify_cycle_reductions_loop0 fixture.blocks 2#usize (alloc.vec.Vec.new _) 0#usize =
-      ok firstChecks := by
+    lower_rt.checked_first_reds fixture = ok (.Ok firstChecks) := by
   have firstHeader : lower_rt.first_reds_check header = ok 0#u32 := by
     unfold lower_rt.first_reds_check lower_rt.first_reds_check_loop
     rw [loop.eq_1]
@@ -88,28 +87,38 @@ private theorem fixture_first :
     unfold lower_rt.first_reds_check lower_rt.first_reds_check_loop
     rw [loop.eq_1]
     simp only [lower_rt.first_reds_check_loop.body, show ¬ 0#usize < latch.instrs.len by decide, ite_false, bind_ok]
-  unfold lower_rt.verify_cycle_reductions_loop0
+  have limit : (UScalar.cast .Usize core.num.U32.MAX).val = U32.max := by
+    rw [cast_usize]
+    simp [core.num.U32.MAX, U32.max, U32.rMax, U32.numBits]
+  have headerFits : ¬ header.instrs.len > UScalar.cast .Usize core.num.U32.MAX := by
+    change ¬ (UScalar.cast .Usize core.num.U32.MAX).val < 1
+    rw [limit]
+    scalar_tac
+  have latchFits : ¬ latch.instrs.len > UScalar.cast .Usize core.num.U32.MAX := by
+    change ¬ (UScalar.cast .Usize core.num.U32.MAX).val < 0
+    omega
+  unfold lower_rt.checked_first_reds lower_rt.checked_first_reds_loop
   rw [loop.eq_1]
-  have atHeader : lower_rt.verify_cycle_reductions_loop0.body fixture.blocks 2#usize (alloc.vec.Vec.new _) 0#usize =
+  have atHeader : lower_rt.checked_first_reds_loop.body fixture (alloc.vec.Vec.new _) 0#usize =
       ok (cont (counters [0#u32], 1#usize)) := by
     have row : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
         fixture.blocks 0#usize = ok header := by rfl
-    simp only [lower_rt.verify_cycle_reductions_loop0.body, row, firstHeader,
-      show (0#usize : Usize) < 2#usize by decide, ite_true, bind_ok]
+    simp only [lower_rt.checked_first_reds_loop.body, row, firstHeader,
+      show 0#usize < fixture.blocks.len by decide, ite_true, bind_ok, lift, headerFits, ite_false]
     rw [append_vec _ _ (counters [0#u32]) rfl (by change 0 < Usize.max; scalar_tac), bind_ok, cursor01, bind_ok]
   simp only [atHeader, bind_ok]
   rw [loop.eq_1]
-  have atLatch : lower_rt.verify_cycle_reductions_loop0.body fixture.blocks 2#usize (counters [0#u32]) 1#usize =
+  have atLatch : lower_rt.checked_first_reds_loop.body fixture (counters [0#u32]) 1#usize =
       ok (cont (counters [0#u32, core.num.U32.MAX], 2#usize)) := by
     have row : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
         fixture.blocks 1#usize = ok latch := by rfl
-    simp only [lower_rt.verify_cycle_reductions_loop0.body, row, firstLatch,
-      show (1#usize : Usize) < 2#usize by decide, ite_true, bind_ok]
+    simp only [lower_rt.checked_first_reds_loop.body, row, firstLatch,
+      show 1#usize < fixture.blocks.len by decide, ite_true, bind_ok, lift, latchFits, ite_false]
     rw [append_vec _ _ (counters [0#u32, core.num.U32.MAX]) rfl (by change 1 < Usize.max; scalar_tac), bind_ok, cursor12, bind_ok]
   simp only [atLatch, bind_ok]
   rw [loop.eq_1]
-  simp only [lower_rt.verify_cycle_reductions_loop0.body,
-    show ¬ (2#usize : Usize) < 2#usize by decide, ite_false, bind_ok]
+  simp only [lower_rt.checked_first_reds_loop.body,
+    show ¬ 2#usize < fixture.blocks.len by decide, ite_false, bind_ok]
   rfl
 
 private def zeros : alloc.vec.Vec U32 := counters [0#u32, 0#u32]
@@ -167,12 +176,12 @@ private theorem zero_resize (n : Usize) (out : alloc.vec.Vec U32)
   exact same ▸ resized
 
 private theorem twoClassified :
-    lower_rt.verify_cycle_reductions_loop1 fixtureEdges firstChecks zeros
+    lower_rt.verify_cycle_reductions_loop0 firstChecks fixtureEdges zeros
       emptyStarts (alloc.vec.Vec.new _) 0#usize =
       ok (fixtureEdges.from, fixtureEdges.to, indegree, starts, kept) := by
-  have step1 : lower_rt.verify_cycle_reductions_loop1.body fixtureEdges firstChecks zeros
+  have step1 : lower_rt.verify_cycle_reductions_loop0.body firstChecks fixtureEdges zeros
       emptyStarts (alloc.vec.Vec.new _) 0#usize = ok (cont (zeros, emptyStarts, skipCharged, 1#usize)) := by
-    simp only [lower_rt.verify_cycle_reductions_loop1.body,
+    simp only [lower_rt.verify_cycle_reductions_loop0.body,
       show 0#usize < fixtureEdges.from.len by decide, ite_true, lift, bind_ok,
       read_vec fixtureEdges.from 0#usize 0#u32 rfl, castWide 0#u32 0#usize rfl,
       read_vec firstChecks 0#usize 0#u32 rfl, read_vec fixtureEdges.exit 0#usize 1#u32 rfl,
@@ -180,9 +189,9 @@ private theorem twoClassified :
     change Std.bind ((alloc.vec.Vec.new Bool).push false)
       (fun k => ok (cont (zeros, emptyStarts, k, 1#usize))) = _
     rw [append_vec (alloc.vec.Vec.new _) false skipCharged rfl (by change 0 < Usize.max; scalar_tac), bind_ok]
-  have step2 : lower_rt.verify_cycle_reductions_loop1.body fixtureEdges firstChecks zeros
+  have step2 : lower_rt.verify_cycle_reductions_loop0.body firstChecks fixtureEdges zeros
       emptyStarts skipCharged 1#usize = ok (cont (indegree, starts, kept, 2#usize)) := by
-    simp only [lower_rt.verify_cycle_reductions_loop1.body,
+    simp only [lower_rt.verify_cycle_reductions_loop0.body,
       show 1#usize < fixtureEdges.from.len by decide, ite_true, lift, bind_ok,
       read_vec fixtureEdges.from 1#usize 1#u32 rfl, castWide 1#u32 1#usize rfl,
       read_vec firstChecks 1#usize core.num.U32.MAX rfl, read_vec fixtureEdges.exit 1#usize 0#u32 rfl,
@@ -197,48 +206,48 @@ private theorem twoClassified :
     rw [append_vec skipCharged true kept rfl (by change 1 < Usize.max; scalar_tac)]
     simp only [bind_ok, taken01]
     rfl
-  unfold lower_rt.verify_cycle_reductions_loop1
+  unfold lower_rt.verify_cycle_reductions_loop0
   rw [loop.eq_1]
   simp only [step1, bind_ok]
   rw [loop.eq_1]
   simp only [step2, bind_ok]
   rw [loop.eq_1]
-  simp only [lower_rt.verify_cycle_reductions_loop1.body,
+  simp only [lower_rt.verify_cycle_reductions_loop0.body,
     show ¬ 2#usize < fixtureEdges.from.len by decide, ite_false, bind_ok]
 
-private theorem twoOffsets : lower_rt.verify_cycle_reductions_loop2 2#usize starts 0#usize = ok starts := by
+private theorem twoOffsets : lower_rt.verify_cycle_reductions_loop1 2#usize starts 0#usize = ok starts := by
   have update (i j : Usize) (inside : i < 2#usize)
       (advance : i + 1#usize = ok j) (previous : starts.val[i.val]? = some 0#u32)
       (n : U32) (next : starts.val[j.val]? = some n) (stable : starts.set j n = starts) :
-      lower_rt.verify_cycle_reductions_loop2.body 2#usize starts i = ok (cont (starts, j)) := by
-    simp only [lower_rt.verify_cycle_reductions_loop2.body, inside, ite_true, bind_ok,
+      lower_rt.verify_cycle_reductions_loop1.body 2#usize starts i = ok (cont (starts, j)) := by
+    simp only [lower_rt.verify_cycle_reductions_loop1.body, inside, ite_true, bind_ok,
       read_vec starts i 0#u32 previous, advance, edit_vec starts j n next]
     change Std.bind (n + 0#u32) (fun n' => ok (cont (starts.set j n', j))) = _
     rw [plusZero, bind_ok, stable]
   have at0 := update 0#usize 1#usize (by decide) cursor01 rfl 0#u32 rfl rfl
   have at1 := update 1#usize 2#usize (by decide) cursor12 rfl 1#u32 rfl rfl
-  unfold lower_rt.verify_cycle_reductions_loop2
+  unfold lower_rt.verify_cycle_reductions_loop1
   rw [loop.eq_1]
   simp only [at0, bind_ok]
   rw [loop.eq_1]
   simp only [at1, bind_ok]
   rw [loop.eq_1]
-  simp only [lower_rt.verify_cycle_reductions_loop2.body,
+  simp only [lower_rt.verify_cycle_reductions_loop1.body,
     show ¬ (2#usize : Usize) < 2#usize by decide, ite_false, bind_ok]
 
 private theorem adjacency_filled :
-    lower_rt.verify_cycle_reductions_loop3 fixtureEdges.from fixtureEdges.to starts kept 0#usize zeros adjacency =
+    lower_rt.verify_cycle_reductions_loop2 fixtureEdges.from fixtureEdges.to starts kept 0#usize zeros adjacency =
       ok adjacency := by
   let filled := counters [0#u32, 1#u32]
-  have skip : lower_rt.verify_cycle_reductions_loop3.body fixtureEdges.from fixtureEdges.to starts kept
+  have skip : lower_rt.verify_cycle_reductions_loop2.body fixtureEdges.from fixtureEdges.to starts kept
       0#usize zeros adjacency = ok (cont (1#usize, zeros, adjacency)) := by
-    simp only [lower_rt.verify_cycle_reductions_loop3.body,
+    simp only [lower_rt.verify_cycle_reductions_loop2.body,
       show 0#usize < fixtureEdges.from.len by decide, ite_true, bind_ok,
       read_vec kept 0#usize false rfl, Bool.false_eq_true, ite_false, cursor01]
     rfl
-  have fill : lower_rt.verify_cycle_reductions_loop3.body fixtureEdges.from fixtureEdges.to starts kept
+  have fill : lower_rt.verify_cycle_reductions_loop2.body fixtureEdges.from fixtureEdges.to starts kept
       1#usize zeros adjacency = ok (cont (2#usize, filled, adjacency)) := by
-    simp only [lower_rt.verify_cycle_reductions_loop3.body,
+    simp only [lower_rt.verify_cycle_reductions_loop2.body,
       show 1#usize < fixtureEdges.from.len by decide, ite_true, lift, bind_ok,
       read_vec kept 1#usize true rfl, read_vec fixtureEdges.from 1#usize 1#u32 rfl,
       castWide 1#u32 1#usize rfl, read_vec fixtureEdges.to 1#usize 0#u32 rfl,
@@ -250,46 +259,46 @@ private theorem adjacency_filled :
       (fun state => ok (cont (2#usize, state.1, state.2))) = _
     simp only [taken01, bind_ok]
     rfl
-  unfold lower_rt.verify_cycle_reductions_loop3
+  unfold lower_rt.verify_cycle_reductions_loop2
   rw [loop.eq_1]
   simp only [skip, bind_ok]
   rw [loop.eq_1]
   simp only [fill, bind_ok]
   rw [loop.eq_1]
-  simp only [lower_rt.verify_cycle_reductions_loop3.body,
+  simp only [lower_rt.verify_cycle_reductions_loop2.body,
     show ¬ 2#usize < fixtureEdges.from.len by decide, ite_false, bind_ok]
 
 private def ready : alloc.vec.Vec U32 := counters [1#u32]
 private def ordered : alloc.vec.Vec U32 := counters [1#u32, 0#u32]
 
 private theorem queue_seeded :
-    lower_rt.verify_cycle_reductions_loop4 2#usize 0#usize indegree (alloc.vec.Vec.new _) = ok ready := by
-  have at0 : lower_rt.verify_cycle_reductions_loop4.body 2#usize indegree 0#usize (alloc.vec.Vec.new _) =
-      ok (cont (1#usize, alloc.vec.Vec.new _)) := by
-    simp only [lower_rt.verify_cycle_reductions_loop4.body, show (0#usize : Usize) < 2#usize by decide,
+    lower_rt.verify_cycle_reductions_loop3 2#usize indegree (alloc.vec.Vec.new _) 0#usize = ok ready := by
+  have at0 : lower_rt.verify_cycle_reductions_loop3.body 2#usize indegree (alloc.vec.Vec.new _) 0#usize =
+      ok (cont (alloc.vec.Vec.new _, 1#usize)) := by
+    simp only [lower_rt.verify_cycle_reductions_loop3.body, show (0#usize : Usize) < 2#usize by decide,
       ite_true, ite_false, bind_ok, read_vec indegree 0#usize 1#u32 rfl,
       show (1#u32 : U32) ≠ 0#u32 by decide, cursor01]
-  have at1 : lower_rt.verify_cycle_reductions_loop4.body 2#usize indegree 1#usize (alloc.vec.Vec.new _) =
-      ok (cont (2#usize, ready)) := by
-    simp only [lower_rt.verify_cycle_reductions_loop4.body, show (1#usize : Usize) < 2#usize by decide,
+  have at1 : lower_rt.verify_cycle_reductions_loop3.body 2#usize indegree (alloc.vec.Vec.new _) 1#usize =
+      ok (cont (ready, 2#usize)) := by
+    simp only [lower_rt.verify_cycle_reductions_loop3.body, show (1#usize : Usize) < 2#usize by decide,
       ite_true, lift, bind_ok, read_vec indegree 1#usize 0#u32 rfl, castNarrow 1#usize 1#u32 rfl,
       append_vec (alloc.vec.Vec.new _) 1#u32 ready rfl (by change 0 < Usize.max; scalar_tac), cursor12]
-  unfold lower_rt.verify_cycle_reductions_loop4
+  unfold lower_rt.verify_cycle_reductions_loop3
   rw [loop.eq_1]
   simp only [at0, bind_ok]
   rw [loop.eq_1]
   simp only [at1, bind_ok]
   rw [loop.eq_1]
-  simp only [lower_rt.verify_cycle_reductions_loop4.body,
+  simp only [lower_rt.verify_cycle_reductions_loop3.body,
     show ¬ (2#usize : Usize) < 2#usize by decide, ite_false, bind_ok]
 
 private theorem consume_edge :
-    lower_rt.verify_cycle_reductions_loop5_loop0 indegree starts adjacency ready 1#usize 0#usize =
+    lower_rt.verify_cycle_reductions_loop4_loop0 indegree starts adjacency ready 1#usize 0#usize =
       ok (zeros, ordered) := by
-  have added : lower_rt.verify_cycle_reductions_loop5_loop0.body starts adjacency 1#usize indegree ready 0#usize =
+  have added : lower_rt.verify_cycle_reductions_loop4_loop0.body starts adjacency 1#usize indegree ready 0#usize =
       ok (cont (zeros, ordered, 1#usize)) := by
     have reset : indegree.set 0#usize 0#u32 = zeros := rfl
-    simp only [lower_rt.verify_cycle_reductions_loop5_loop0.body, cursor12, lift, bind_ok,
+    simp only [lower_rt.verify_cycle_reductions_loop4_loop0.body, cursor12, lift, bind_ok,
       read_vec starts 2#usize 1#u32 rfl, castWide 1#u32 1#usize rfl,
       show (0#usize : Usize) < 1#usize by decide, ite_true, read_vec adjacency 0#usize 0#u32 rfl,
       castWide 0#u32 0#usize rfl, edit_vec indegree 0#usize 1#u32 rfl]
@@ -301,44 +310,44 @@ private theorem consume_edge :
     simp only [subtractOne, bind_ok, reset, read_vec zeros 0#usize 0#u32 rfl, ite_true,
       castNarrow 0#usize 0#u32 rfl,
       append_vec ready 0#u32 ordered rfl (by change 1 < Usize.max; scalar_tac), cursor01]
-  unfold lower_rt.verify_cycle_reductions_loop5_loop0
+  unfold lower_rt.verify_cycle_reductions_loop4_loop0
   rw [loop.eq_1]
   simp only [added, bind_ok]
   rw [loop.eq_1]
-  simp only [lower_rt.verify_cycle_reductions_loop5_loop0.body, cursor12, lift, bind_ok,
+  simp only [lower_rt.verify_cycle_reductions_loop4_loop0.body, cursor12, lift, bind_ok,
     read_vec starts 2#usize 1#u32 rfl, castWide 1#u32 1#usize rfl,
     show ¬ (1#usize : Usize) < 1#usize by decide, ite_false]
 
 private theorem no_edge :
-    lower_rt.verify_cycle_reductions_loop5_loop0 zeros starts adjacency ordered 0#usize 0#usize =
+    lower_rt.verify_cycle_reductions_loop4_loop0 zeros starts adjacency ordered 0#usize 0#usize =
       ok (zeros, ordered) := by
-  unfold lower_rt.verify_cycle_reductions_loop5_loop0
+  unfold lower_rt.verify_cycle_reductions_loop4_loop0
   rw [loop.eq_1]
-  simp only [lower_rt.verify_cycle_reductions_loop5_loop0.body, cursor01, lift, bind_ok,
+  simp only [lower_rt.verify_cycle_reductions_loop4_loop0.body, cursor01, lift, bind_ok,
     read_vec starts 1#usize 0#u32 rfl, castWide 0#u32 0#usize rfl,
     show ¬ (0#usize : Usize) < 0#usize by decide, ite_false]
 
 private theorem queue_drained :
-    lower_rt.verify_cycle_reductions_loop5 indegree starts adjacency ready 0#usize = ok ordered := by
-  have at0 : lower_rt.verify_cycle_reductions_loop5.body starts adjacency indegree ready 0#usize =
+    lower_rt.verify_cycle_reductions_loop4 indegree starts adjacency ready 0#usize = ok ordered := by
+  have at0 : lower_rt.verify_cycle_reductions_loop4.body starts adjacency indegree ready 0#usize =
       ok (cont (zeros, ordered, 1#usize)) := by
-    simp only [lower_rt.verify_cycle_reductions_loop5.body, show 0#usize < ready.len by decide,
+    simp only [lower_rt.verify_cycle_reductions_loop4.body, show 0#usize < ready.len by decide,
       ite_true, lift, bind_ok, read_vec ready 0#usize 1#u32 rfl, castWide 1#u32 1#usize rfl,
       cursor01, read_vec starts 1#usize 0#u32 rfl, castWide 0#u32 0#usize rfl, consume_edge]
     rfl
-  have at1 : lower_rt.verify_cycle_reductions_loop5.body starts adjacency zeros ordered 1#usize =
+  have at1 : lower_rt.verify_cycle_reductions_loop4.body starts adjacency zeros ordered 1#usize =
       ok (cont (zeros, ordered, 2#usize)) := by
-    simp only [lower_rt.verify_cycle_reductions_loop5.body, show 1#usize < ordered.len by decide,
+    simp only [lower_rt.verify_cycle_reductions_loop4.body, show 1#usize < ordered.len by decide,
       ite_true, lift, bind_ok, read_vec ordered 1#usize 0#u32 rfl, castWide 0#u32 0#usize rfl,
       cursor12, read_vec starts 0#usize 0#u32 rfl, no_edge]
     rfl
-  unfold lower_rt.verify_cycle_reductions_loop5
+  unfold lower_rt.verify_cycle_reductions_loop4
   rw [loop.eq_1]
   simp only [at0, bind_ok]
   rw [loop.eq_1]
   simp only [at1, bind_ok]
   rw [loop.eq_1]
-  simp only [lower_rt.verify_cycle_reductions_loop5.body,
+  simp only [lower_rt.verify_cycle_reductions_loop4.body,
     show ¬ 2#usize < ordered.len by decide, ite_false, bind_ok]
 
 private def emptyEdges : lower_rt.EdgeList :=
@@ -466,7 +475,7 @@ private theorem fixture_instr_shape {blk : ssa.SsaBlock} (cases : blk = header �
           header.instrs noDefs.deref 0#usize true = ok (cont (noDefs.deref, 1#usize, true)) := by
       have defs : BeamcCore.LowerRt.lower_rt.instr_defs (.RedsCheck 1#u32) (alloc.vec.Vec.new _) = ok noValues := rfl
       have uses : BeamcCore.LowerRt.lower_rt.instr_uses (.RedsCheck 1#u32) (alloc.vec.Vec.new _) = ok noValues := rfl
-      have edge : BeamcCore.LowerRt.lower_rt.instr_side_exit (.RedsCheck 1#u32) = ok none := rfl
+      have edge : BeamcCore.Opt.lower_rt.instr_side_exit (.RedsCheck 1#u32) = ok none := rfl
       simp only [lower_rt.verify_block_shape_loop1.body, show 0#usize < header.instrs.len by decide, ite_true,
         read_vec header.instrs 0#usize (.RedsCheck 1#u32) rfl, bind_ok, defs, uses,
         empty_vals, empty_operand_defs, edge, cursor01]
@@ -563,17 +572,18 @@ private theorem candidate_accepted :
   have blockCount : fixture.blocks.len = 2#usize := rfl
   have width : (2#usize : Usize) + 1#usize = ok 3#usize :=
     next_cursor _ _ rfl (by change 2 < Usize.max; scalar_tac)
-  simp only [lower_rt.verify_cycle_reductions, fixture_collected, blockCount, bind_ok, fixture_first,
+  simp only [lower_rt.verify_cycle_reductions, fixture_first, bind_ok, core.result.Result.Insts.CoreOpsTry.branch,
+    fixture_collected, blockCount,
     zero_resize 2#usize zeros rfl, width, zero_resize 3#usize emptyStarts rfl,
     twoClassified]
-  change Std.bind (lower_rt.verify_cycle_reductions_loop2 2#usize starts 0#usize) (fun offsets =>
+  change Std.bind (lower_rt.verify_cycle_reductions_loop1 2#usize starts 0#usize) (fun offsets =>
     Std.bind (alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U32) offsets 2#usize) (fun bound =>
       Std.bind (lift (UScalar.cast .Usize bound)) (fun size =>
         Std.bind (alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new _) size 0#u32) (fun graph =>
-          Std.bind (lower_rt.verify_cycle_reductions_loop3 fixtureEdges.from fixtureEdges.to offsets kept
+          Std.bind (lower_rt.verify_cycle_reductions_loop2 fixtureEdges.from fixtureEdges.to offsets kept
             0#usize zeros graph) (fun edges =>
-            Std.bind (lower_rt.verify_cycle_reductions_loop4 2#usize 0#usize indegree (alloc.vec.Vec.new _)) (fun queue =>
-              Std.bind (lower_rt.verify_cycle_reductions_loop5 indegree offsets edges queue 0#usize) (fun finished =>
+            Std.bind (lower_rt.verify_cycle_reductions_loop3 2#usize indegree (alloc.vec.Vec.new _) 0#usize) (fun queue =>
+              Std.bind (lower_rt.verify_cycle_reductions_loop4 indegree offsets edges queue 0#usize) (fun finished =>
                 if finished.len != 2#usize then
                   Std.bind (lower_rt.err (toStr "CFG cycle without a reduction check (soft real-time violation)"
                     (by rw [String.size_toByteArray, U32.max_eq]; decide))) (fun error => ok (core.result.Result.Err error))
@@ -592,15 +602,7 @@ theorem hoisted_backedge_witness :
       lower_rt.verify_cycle_reductions f = ok (.Ok ()) ∧ Nonempty (HoistedBackedge f 1#u32) :=
   ⟨fixture, fixtureEdges, rfl, fixture_collected, fixture_shaped, candidate_accepted, fixture_hoisted⟩
 
-private theorem fixture_instrs : ∀ block ∈ fixture.blocks.val, block.instrs.val.length ≤ U32.max := by
-  intro block membership
-  change block ∈ [header, latch] at membership
-  simp only [List.mem_cons, List.not_mem_nil, or_false] at membership
-  rcases membership with rfl | rfl
-  · change 1 ≤ U32.max
-    scalar_tac
-  · change 0 ≤ U32.max
-    omega
+theorem fixture_rank_bound : functionRankBound fixture = 9 := rfl
 
 theorem x86_hoisted_backedge_witness :
     ∃ out e address,
@@ -608,9 +610,10 @@ theorem x86_hoisted_backedge_witness :
       out.bad = false ∧ address 0 = 0 ∧ 0 < address 3 ∧
       X86Layout (backedgeOps 14#u8 1#u32).val e.buf.val address ∧
       ReachableBoundedPreemption (x86LTS e.buf.val) (x86RedsBackend e.buf.val) (backedgeCosts 1#u32)
-        (backedgeBoundaries (address 3)) (functionRankBound fixture) := by
+        (backedgeBoundaries (address 3)) 9 := by
+  rw [← fixture_rank_bound]
   obtain ⟨region⟩ := fixture_hoisted
-  exact x86_hoisted_backedge fixture_shaped fixture_instrs candidate_accepted region
+  exact x86_hoisted_backedge fixture_shaped candidate_accepted region
 
 theorem a64_hoisted_backedge_witness :
     ∃ out e address pending,
@@ -618,8 +621,9 @@ theorem a64_hoisted_backedge_witness :
       out.bad = false ∧ address 0 = 0 ∧ address 3 = 8 ∧
       A64Layout (backedgeOps 27#u8 1#u32).val e.buf.val address pending ∧
       ReachableBoundedPreemption (a64LTS e.buf.val) (a64RedsBackend e.buf.val) (backedgeCosts 1#u32)
-        (backedgeBoundaries 8) (functionRankBound fixture) := by
+        (backedgeBoundaries 8) 9 := by
+  rw [← fixture_rank_bound]
   obtain ⟨region⟩ := fixture_hoisted
-  exact a64_hoisted_backedge fixture_shaped fixture_instrs candidate_accepted region
+  exact a64_hoisted_backedge fixture_shaped candidate_accepted region
 
 end BeamcProofs.Sim.SsaToMach.CycleReductions

@@ -69,20 +69,20 @@ theorem Site.x86_with_preemption (site : Site p runtime entry) (placement : Full
     (initial : m.pc = 0) (flags : m.mulOverflow = none)
     (counter : (m.regs 14).toInt = entry.process.reds)
     (tested : site.condition.read entry.frame.regs = some (.bool value)) (encoded : m.regs 1 = boolWord value) :
-    ∃ out e address, ∃ hot : QuietLayout (x86RedsBackend e.buf.val) (site.byteCosts address) (address 0) 8,
+    ∃ out e address, ∃ quiet : QuietLayout (x86RedsBackend e.buf.val) (site.byteCosts address) (address 0) 8,
       encode.x86_64.emit_ops ⟨alloc.vec.Vec.new _⟩ (site.ops 14#u8) 5#u32 0#usize 0#u32 = ok (out, e) ∧
       out.bad = false ∧ address 16 = e.buf.val.length ∧
       site.Refines placement value (x86LTS e.buf.val) (x86RedsBackend e.buf.val)
         (x86Reload clobber coldFlags stack) (fun cpu => cpu.r 0) address (x86Init address m) ∧
-      hot.inside (address 3) ∧ hot.inside (address 8) ∧ hot.inside (address 9) ∧
-      SiteQuietBounds (x86LTS e.buf.val) (x86RedsBackend e.buf.val) (site.byteCosts address) hot.inside
+      quiet.inside (address 3) ∧ quiet.inside (address 8) ∧ quiet.inside (address 9) ∧
+      SiteQuietBounds (x86LTS e.buf.val) (x86RedsBackend e.buf.val) (site.byteCosts address) quiet.inside
         (address 3) 5 7 := by
-  obtain ⟨out, e, address, emitted, valid, stop, layout, hot, atCompare, atLoad, atRetry, rank⟩ :=
+  obtain ⟨out, e, address, emitted, valid, stop, layout, quiet, atCompare, atLoad, atRetry, rank⟩ :=
     site.x86_quiet_layout
   have execution := site.x86_refines_layout placement m value clobber coldFlags stack
     initial flags counter tested encoded layout
-  refine ⟨out, e, address, hot, emitted, valid, stop, execution, atCompare, atLoad, atRetry, ?_⟩
-  refine hot.site_bounds (L := x86LTS e.buf.val) rank ?_ (fun check => x86_reduction_steps check)
+  refine ⟨out, e, address, quiet, emitted, valid, stop, execution, atCompare, atLoad, atRetry, ?_⟩
+  refine quiet.site_bounds (L := x86LTS e.buf.val) rank ?_ (fun check => x86_reduction_steps check)
   intro s t ordinary
   obtain ⟨_, _, fetch, decode, _, executed⟩ := ordinary
   exact x86_step fetch decode executed
@@ -94,20 +94,20 @@ theorem Site.a64_with_preemption (site : Site p runtime entry) (placement : Full
     (initial : m.pc = 0) (flags : m.mulOverflow = none)
     (counter : (m.regs 27).toInt = entry.process.reds)
     (tested : site.condition.read entry.frame.regs = some (.bool value)) (encoded : m.regs 1 = boolWord value) :
-    ∃ out e address, ∃ hot : QuietLayout (a64RedsBackend e.buf.val) (site.byteCosts address) (address 0) 11,
+    ∃ out e address, ∃ quiet : QuietLayout (a64RedsBackend e.buf.val) (site.byteCosts address) (address 0) 11,
       encode.aarch64.emit_ops ⟨alloc.vec.Vec.new _⟩ (site.ops 27#u8) 5#u32 0#usize 0#u32 = ok (out, e) ∧
       out.bad = false ∧ address 16 = e.buf.val.length ∧
       site.Refines placement value (a64LTS e.buf.val) (a64RedsBackend e.buf.val)
         (a64Reload clobber coldFlags stack) (fun cpu => cpu.x 0) address (a64Init address m) ∧
-      hot.inside (address 3) ∧ hot.inside (address 8) ∧ hot.inside (address 9) ∧
-      SiteQuietBounds (a64LTS e.buf.val) (a64RedsBackend e.buf.val) (site.byteCosts address) hot.inside
+      quiet.inside (address 3) ∧ quiet.inside (address 8) ∧ quiet.inside (address 9) ∧
+      SiteQuietBounds (a64LTS e.buf.val) (a64RedsBackend e.buf.val) (site.byteCosts address) quiet.inside
         (address 3) 8 10 := by
-  obtain ⟨out, e, address, _, emitted, valid, stop, first, layout, hot, atCompare, atLoad, atRetry, rank⟩ :=
+  obtain ⟨out, e, address, _, emitted, valid, stop, first, layout, quiet, atCompare, atLoad, atRetry, rank⟩ :=
     site.a64_quiet_layout
   have execution := site.a64_refines_layout placement m value clobber coldFlags stack
     initial flags counter tested encoded first layout
-  refine ⟨out, e, address, hot, emitted, valid, stop, execution, atCompare, atLoad, atRetry, ?_⟩
-  refine hot.site_bounds (L := a64LTS e.buf.val) rank ?_ (fun check => a64_reduction_steps check)
+  refine ⟨out, e, address, quiet, emitted, valid, stop, execution, atCompare, atLoad, atRetry, ?_⟩
+  refine quiet.site_bounds (L := a64LTS e.buf.val) rank ?_ (fun check => a64_reduction_steps check)
   intro s t ordinary
   obtain ⟨_, _, fetch, decode, _, executed⟩ := ordinary
   exact a64_step fetch decode executed

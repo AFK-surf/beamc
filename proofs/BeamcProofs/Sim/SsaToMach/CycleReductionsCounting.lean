@@ -74,7 +74,7 @@ theorem classify_edges {edges : lower_rt.EdgeList} {rows : List EdgeRow}
     {first indeg outStart sources targets counts widths : Counts} {keep : alloc.vec.Vec Bool}
     (zipped : EdgeRows edges rows)
     (initIn : ∀ n, degree indeg n = 0) (initOut : ∀ n, degree outStart n = 0)
-    (run : lower_rt.verify_cycle_reductions_loop1 edges first indeg outStart (alloc.vec.Vec.new Bool) 0#usize =
+    (run : lower_rt.verify_cycle_reductions_loop0 first edges indeg outStart (alloc.vec.Vec.new Bool) 0#usize =
       ok (sources, targets, counts, widths, keep)) :
     sources = edges.from ∧ targets = edges.to ∧
     keep.val = rows.map (keepEdge first) ∧ counts.val.length = indeg.val.length ∧
@@ -91,7 +91,7 @@ theorem classify_edges {edges : lower_rt.EdgeList} {rows : List EdgeRow}
     degree w 0 = 0 ∧
     ∀ edge ∈ (rows.take cursor).filter (keepEdge first), edge.target.val < indeg.val.length
   have length : edges.from.val.length = rows.length := by rw [zipped.1, List.length_map]
-  unfold lower_rt.verify_cycle_reductions_loop1 at run
+  unfold lower_rt.verify_cycle_reductions_loop0 at run
   refine loop_partial _ (fun (d, w, k, i) => good d w k i.val)
     (fun (src, dst, d, w, k) => src = edges.from ∧ dst = edges.to ∧
       k.val = rows.map (keepEdge first) ∧ d.val.length = indeg.val.length ∧
@@ -105,7 +105,7 @@ theorem classify_edges {edges : lower_rt.EdgeList} {rows : List EdgeRow}
   rintro ⟨d, w, k, i⟩ ⟨inside, mask, indegLen, widthsLen, indegEq, widthsEq, zero, targetBounds⟩
   constructor
   · rintro ⟨sources, targets, d', w', k'⟩ stopped
-    simp only [lower_rt.verify_cycle_reductions_loop1.body] at stopped
+    simp only [lower_rt.verify_cycle_reductions_loop0.body] at stopped
     split at stopped
     · simp [bind_eq_ok] at stopped
     · rename_i final
@@ -115,7 +115,7 @@ theorem classify_edges {edges : lower_rt.EdgeList} {rows : List EdgeRow}
       cases Result.ok_injective stopped
       exact ⟨rfl, rfl, mask, indegLen, widthsLen, indegEq, widthsEq, zero, targetBounds⟩
   · rintro ⟨d', w', k', i'⟩ stepped
-    simp only [lower_rt.verify_cycle_reductions_loop1.body, lift, bind_ok] at stepped
+    simp only [lower_rt.verify_cycle_reductions_loop0.body, lift, bind_ok] at stepped
     split at stepped
     · rename_i more
       have rowBound : i.val < rows.length := by change i.val < edges.from.val.length at more; omega
@@ -225,20 +225,20 @@ theorem rowStart_next (kept : List EdgeRow) (vertex : Nat) :
 theorem prefix_offsets {nb : Usize} {widths starts : Counts} {kept : List EdgeRow}
     (initial : degree widths 0 = 0)
     (width : ∀ n, degree widths (n + 1) = (outgoing kept n).length)
-    (run : lower_rt.verify_cycle_reductions_loop2 nb widths 0#usize = ok starts) :
+    (run : lower_rt.verify_cycle_reductions_loop1 nb widths 0#usize = ok starts) :
     starts.val.length = widths.val.length ∧ ∀ n ≤ nb.val, degree starts n = rowStart kept n := by
   let good (offsets : Counts) (cursor : Nat) :=
     cursor ≤ nb.val ∧ offsets.val.length = widths.val.length ∧
       (∀ n ≤ cursor, degree offsets n = rowStart kept n) ∧
       ∀ n, cursor < n → degree offsets n = degree widths n
-  unfold lower_rt.verify_cycle_reductions_loop2 at run
+  unfold lower_rt.verify_cycle_reductions_loop1 at run
   refine loop_partial _ (fun (offsets, cursor) => good offsets cursor.val)
     (fun offsets => offsets.val.length = widths.val.length ∧ ∀ n ≤ nb.val, degree offsets n = rowStart kept n)
     ?_ _ ?_ _ run
   · rintro ⟨offsets, i⟩ ⟨limit, size, summed, untouched⟩
     constructor
     · intro result stopped
-      simp only [lower_rt.verify_cycle_reductions_loop2.body] at stopped
+      simp only [lower_rt.verify_cycle_reductions_loop1.body] at stopped
       split at stopped
       · simp [bind_eq_ok] at stopped
       · rename_i final
@@ -248,7 +248,7 @@ theorem prefix_offsets {nb : Usize} {widths starts : Counts} {kept : List EdgeRo
         rw [same] at summed
         exact ⟨size, summed⟩
     · rintro ⟨result, next⟩ stepped
-      simp only [lower_rt.verify_cycle_reductions_loop2.body] at stepped
+      simp only [lower_rt.verify_cycle_reductions_loop1.body] at stepped
       split at stepped
       · rename_i inBounds
         change i.val < nb.val at inBounds

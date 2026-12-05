@@ -26,6 +26,7 @@ export CARGO_TARGET_DIR="$work/target"
     --start-from crate::lower_rt::verify_cycle_reductions \
     --start-from crate::lower_rt::block_reds_cost \
     --start-from crate::lower_rt::hoist_reds \
+    --start-from crate::lower_rt::insert_cycle_reductions \
     --include 'core::option::{impl core::clone::Clone for core::option::Option<_>}::clone' \
     --dest-file "$work/lower-rt.llbc")
 aeneas -backend lean -split-files -no-progress-bar -sequential -dest "$work/out" \
@@ -48,13 +49,14 @@ def split(path):
 
 
 def select(chunks, declaration, names):
-    selected = []
+    selected = {}
     for chunk in chunks:
-        match = re.search(rf"^{declaration} ([^\s]+)", chunk, re.M)
+        match = re.search(rf"^(?:@\[[^\n]+\] )?{declaration} ([^\s]+)", chunk, re.M)
         if match and match[1] in names:
-            selected.append((match[1], chunk))
-    assert [name for name, _ in selected] == list(names)
-    return ["\n".join(line.rstrip() for line in chunk.rstrip().splitlines()) for _, chunk in selected]
+            assert match[1] not in selected, match[1]
+            selected[match[1]] = chunk
+    assert selected.keys() == set(names), (set(names) - selected.keys(), selected.keys() - set(names))
+    return ["\n".join(line.rstrip() for line in selected[name].rstrip().splitlines()) for name in names]
 
 
 # The Rust edge collector now extracts along with the verifier. The shared
@@ -72,20 +74,27 @@ names = [
     "lower_rt.collect_block_edges", "lower_rt.collect_edges_loop.body",
     "lower_rt.collect_edges_loop", "lower_rt.collect_edges",
 ]
-for stem in (
-    "first_reds_check", "verify_cycle_reductions_loop0", "verify_cycle_reductions_loop1",
-    "verify_cycle_reductions_loop2", "verify_cycle_reductions_loop3", "verify_cycle_reductions_loop4",
-    "verify_cycle_reductions_loop5_loop0", "verify_cycle_reductions_loop5",
-):
-    if stem == "first_reds_check":
-        names.extend(("lower_rt.first_reds_check_loop.body", "lower_rt.first_reds_check_loop",
-                      "lower_rt.first_reds_check"))
-    else:
-        names.extend((f"lower_rt.{stem}.body", f"lower_rt.{stem}"))
+names.extend(("lower_rt.first_reds_check_loop.body", "lower_rt.first_reds_check_loop",
+              "lower_rt.first_reds_check", "lower_rt.checked_first_reds_loop.body",
+              "lower_rt.checked_first_reds_loop", "lower_rt.checked_first_reds"))
+for stem in ("loop0", "loop1", "loop2", "loop3", "loop4_loop0", "loop4"):
+    names.extend((f"lower_rt.verify_cycle_reductions_{stem}.body",
+                  f"lower_rt.verify_cycle_reductions_{stem}"))
 names.extend(("lower_rt.verify_cycle_reductions", "lower_rt.block_reds_cost_loop.body",
               "lower_rt.block_reds_cost_loop", "lower_rt.block_reds_cost",
               "lower_rt.hoist_reds_loop.body", "lower_rt.hoist_reds_loop", "lower_rt.hoist_reds"))
 selected = select(functions, "def", names)
+insert_stems = (
+    "insert_cycle_reductions_loop0", "insert_cycle_reductions_loop1",
+    "insert_cycle_reductions_loop2", "insert_cycle_reductions_loop3",
+    "insert_cycle_reductions_loop4_loop0", "insert_cycle_reductions_loop4",
+    "insert_cycle_reductions_loop5",
+)
+insert_names = ["lower_rt.INSERTED_REDS_COST"]
+for stem in insert_stems:
+    insert_names.extend((f"lower_rt.{stem}.body", f"lower_rt.{stem}"))
+insert_names.append("lower_rt.insert_cycle_reductions")
+selected += select(functions, "def", insert_names)
 imports = "public import BeamcCore.LowerRt.Types\npublic import BeamcCore.LowerRt.FunsExternal\n"
 assert header.count(imports) == 1
 header = header.replace(imports, "public import BeamcCore.Opt.Stages\n")

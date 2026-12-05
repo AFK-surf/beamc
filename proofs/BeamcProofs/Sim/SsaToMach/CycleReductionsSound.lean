@@ -97,94 +97,110 @@ private theorem graph_of_adjacency {size : Nat} {starts adj : Counts} {kept : Li
     rw [found, stored _ _ _ inside found]
   · rw [ite_eq_right inRow, List.getElem?_eq_none (by omega)]
 
+/-- The cycle checker validates the width of exit positions on the same
+function whose uncharged edges it checks. -/
+theorem function_instrs_bound {f : ssa.SsaFunction}
+    (accepted : lower_rt.verify_cycle_reductions f = ok (.Ok ())) :
+    ∀ block ∈ f.blocks.val, block.instrs.val.length ≤ U32.max := by
+  unfold lower_rt.verify_cycle_reductions at accepted
+  obtain ⟨scan, scanned, rest⟩ := (bind_eq_ok _ _ _).mp accepted
+  cases scan with
+  | Ok first => exact (first_check_table scanned).2.1
+  | Err problem =>
+    simp [core.result.Result.Insts.CoreOpsTry.branch,
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at rest
+
 /-- Every successful run of the generated cycle verifier yields a strict
 rank on the uncharged CoreSSA graph. Indices must fit the production u32
 edge columns. -/
 theorem verify_cycle_reductions_bounded_rank {f : ssa.SsaFunction}
     (vertices : f.blocks.val.length ≤ UScalar.max .U32 + 1)
-    (instrs : ∀ block ∈ f.blocks.val, block.instrs.val.length ≤ U32.max)
     (accepted : lower_rt.verify_cycle_reductions f = ok (.Ok ())) :
     ∃ rank : Nat → Nat, (∀ b, rank b ≤ f.blocks.val.length) ∧
       (∀ {src target}, UnchargedExit f src target → rank src < rank target) := by
   unfold lower_rt.verify_cycle_reductions at accepted
-  obtain ⟨edges, collected, rest⟩ := (bind_eq_ok _ _ _).mp accepted
-  obtain ⟨rows, realEdges⟩ := collect_edges_collects vertices instrs collected
-  obtain ⟨first, firstRun, rest⟩ := (bind_eq_ok _ _ _).mp rest
-  obtain ⟨initialIn, zeroIn, rest⟩ := (bind_eq_ok _ _ _).mp rest
-  obtain ⟨widthSize, widthSizeRun, rest⟩ := (bind_eq_ok _ _ _).mp rest
-  obtain ⟨initialOut, zeroOut, rest⟩ := (bind_eq_ok _ _ _).mp rest
-  obtain ⟨⟨srcs, dsts, indeg, widths, keep⟩, countsRun, rest⟩ := (bind_eq_ok _ _ _).mp rest
-  obtain ⟨starts, startsRun, rest⟩ := (bind_eq_ok _ _ _).mp rest
-  obtain ⟨fill, zeroFill, rest⟩ := (bind_eq_ok _ _ _).mp rest
-  obtain ⟨_, _, rest⟩ := (bind_eq_ok _ _ _).mp rest
-  simp only [lift, bind_ok] at rest
-  obtain ⟨scratch, _, rest⟩ := (bind_eq_ok _ _ _).mp rest
-  obtain ⟨adj, adjRun, rest⟩ := (bind_eq_ok _ _ _).mp rest
-  obtain ⟨seeds, seedsRun, rest⟩ := (bind_eq_ok _ _ _).mp rest
-  obtain ⟨final, finalRun, done⟩ := (bind_eq_ok _ _ _).mp rest
-  have complete : final.val.length = f.blocks.val.length := by
-    split at done
-    · obtain ⟨_, _, impossible⟩ := (bind_eq_ok _ _ _).mp done
-      cases Result.ok_injective impossible
-    · rename_i succeeds
-      simpa using succeeds
-  obtain ⟨lenIn, inZero⟩ := initial_zeros zeroIn
-  obtain ⟨lenOut, outZero⟩ := initial_zeros zeroOut
-  obtain ⟨_, fillZero⟩ := initial_zeros zeroFill
-  obtain ⟨src, dst, mask, indegLen, widthsLen, counted, rowWidths, atZero, targetBounds⟩ :=
-    classify_edges realEdges.columns inZero outZero countsRun
-  subst srcs
-  subst dsts
-  obtain ⟨startsLen, offsets⟩ := prefix_offsets atZero rowWidths startsRun
-  have size : starts.val.length = f.blocks.val.length + 1 := by
-    rw [startsLen, widthsLen, lenOut, add1_ok _ _ widthSizeRun]
-    rfl
-  obtain ⟨graph, targets⟩ := graph_of_adjacency size offsets
-    (fill_adjacency realEdges.columns mask realEdges.endpoints
-      offsets fillZero adjRun)
-  have exactIndeg (v : Nat) :
-      degree indeg v = rowDegree graph.targets (List.range f.blocks.val.length) v := by
-    rw [targets, outgoing_counts _ _ (fun row member =>
-      realEdges.endpoints _ (List.mem_filter.mp member).1) _, counted]
-  obtain ⟨rank, bounded, order⟩ := kahn_rank graph (indegLen.trans lenIn) exactIndeg
-    (seeds_ready (nb := f.blocks.len) vertices seedsRun) finalRun complete
-  obtain ⟨firstSize, firstCorrect⟩ := first_check_table instrs firstRun
-  refine ⟨rank, bounded, ?_⟩
-  intro source target edge
-  obtain ⟨block, exit, atBlock, exitAt, noCharge⟩ := edge
-  obtain ⟨row, inRows, fromRow, exitRow, toRow⟩ := realEdges.contains atBlock exitAt
-  have fromBound := realEdges.endpoints row inRows
-  have checkBound : source < first.val.length := by rw [firstSize, ← fromRow]; exact fromBound
-  let check := first.val[source]
-  have checkAt : first.val[source]? = some check := List.getElem?_eq_getElem checkBound
-  have free : ¬check.val < exit :=
-    fun before => noCharge ((firstCorrect _ _ _ atBlock checkAt exit (exit_bound exitAt)).mp before)
-  have present : row ∈ rows.filter (keepEdge first) := by
-    apply List.mem_filter.mpr
-    refine ⟨inRows, ?_⟩
-    simp only [keepEdge, fromRow, checkAt, Option.getD_some, exitRow, decide_eq_true_eq]
-    omega
-  have toBound := targetBounds row present
-  rw [lenIn] at toBound
-  apply order
-  refine ⟨fromRow ▸ fromBound, toRow ▸ toBound, row.target, ?_, toRow⟩
-  rw [targets]
-  exact List.mem_map.mpr ⟨row, List.mem_filter.mpr ⟨present, by simp [fromRow]⟩, rfl⟩
+  obtain ⟨scan, scanned, rest⟩ := (bind_eq_ok _ _ _).mp accepted
+  cases scan with
+  | Err problem =>
+    simp [core.result.Result.Insts.CoreOpsTry.branch,
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at rest
+  | Ok first =>
+    simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at rest
+    obtain ⟨firstSize, instrs, firstCorrect⟩ := first_check_table scanned
+    obtain ⟨edges, collected, rest⟩ := (bind_eq_ok _ _ _).mp rest
+    obtain ⟨rows, realEdges⟩ := collect_edges_collects vertices instrs collected
+    obtain ⟨initialIn, zeroIn, rest⟩ := (bind_eq_ok _ _ _).mp rest
+    obtain ⟨widthSize, widthSizeRun, rest⟩ := (bind_eq_ok _ _ _).mp rest
+    obtain ⟨initialOut, zeroOut, rest⟩ := (bind_eq_ok _ _ _).mp rest
+    obtain ⟨⟨srcs, dsts, indeg, widths, keep⟩, countsRun, rest⟩ := (bind_eq_ok _ _ _).mp rest
+    obtain ⟨starts, startsRun, rest⟩ := (bind_eq_ok _ _ _).mp rest
+    obtain ⟨fill, zeroFill, rest⟩ := (bind_eq_ok _ _ _).mp rest
+    obtain ⟨_, _, rest⟩ := (bind_eq_ok _ _ _).mp rest
+    simp only [lift, bind_ok] at rest
+    obtain ⟨scratch, _, rest⟩ := (bind_eq_ok _ _ _).mp rest
+    obtain ⟨adj, adjRun, rest⟩ := (bind_eq_ok _ _ _).mp rest
+    obtain ⟨seeds, seedsRun, rest⟩ := (bind_eq_ok _ _ _).mp rest
+    obtain ⟨final, finalRun, done⟩ := (bind_eq_ok _ _ _).mp rest
+    have complete : final.val.length = f.blocks.val.length := by
+      split at done
+      · obtain ⟨_, _, impossible⟩ := (bind_eq_ok _ _ _).mp done
+        cases Result.ok_injective impossible
+      · rename_i succeeds
+        simpa using succeeds
+    obtain ⟨lenIn, inZero⟩ := initial_zeros zeroIn
+    obtain ⟨lenOut, outZero⟩ := initial_zeros zeroOut
+    obtain ⟨_, fillZero⟩ := initial_zeros zeroFill
+    obtain ⟨src, dst, mask, indegLen, widthsLen, counted, rowWidths, atZero, targetBounds⟩ :=
+      classify_edges realEdges.columns inZero outZero countsRun
+    subst srcs
+    subst dsts
+    obtain ⟨startsLen, offsets⟩ := prefix_offsets atZero rowWidths startsRun
+    have size : starts.val.length = f.blocks.val.length + 1 := by
+      rw [startsLen, widthsLen, lenOut, add1_ok _ _ widthSizeRun]
+      rfl
+    obtain ⟨graph, targets⟩ := graph_of_adjacency size offsets
+      (fill_adjacency realEdges.columns mask realEdges.endpoints
+        offsets fillZero adjRun)
+    have exactIndeg (v : Nat) :
+        degree indeg v = rowDegree graph.targets (List.range f.blocks.val.length) v := by
+      rw [targets, outgoing_counts _ _ (fun row member =>
+        realEdges.endpoints _ (List.mem_filter.mp member).1) _, counted]
+    obtain ⟨rank, bounded, order⟩ := kahn_rank graph (indegLen.trans lenIn) exactIndeg
+      (seeds_ready (nb := f.blocks.len) vertices seedsRun) finalRun complete
+    refine ⟨rank, bounded, ?_⟩
+    intro source target edge
+    obtain ⟨block, exit, atBlock, exitAt, noCharge⟩ := edge
+    obtain ⟨row, inRows, fromRow, exitRow, toRow⟩ := realEdges.contains atBlock exitAt
+    have fromBound := realEdges.endpoints row inRows
+    have checkBound : source < first.val.length := by rw [firstSize, ← fromRow]; exact fromBound
+    let check := first.val[source]
+    have checkAt : first.val[source]? = some check := List.getElem?_eq_getElem checkBound
+    have free : ¬check.val < exit :=
+      fun before => noCharge ((firstCorrect _ _ _ atBlock checkAt exit (exit_bound exitAt)).mp before)
+    have present : row ∈ rows.filter (keepEdge first) := by
+      apply List.mem_filter.mpr
+      refine ⟨inRows, ?_⟩
+      simp only [keepEdge, fromRow, checkAt, Option.getD_some, exitRow, decide_eq_true_eq]
+      omega
+    have toBound := targetBounds row present
+    rw [lenIn] at toBound
+    apply order
+    refine ⟨fromRow ▸ fromBound, toRow ▸ toBound, row.target, ?_, toRow⟩
+    rw [targets]
+    exact List.mem_map.mpr ⟨row, List.mem_filter.mpr ⟨present, by simp [fromRow]⟩, rfl⟩
 
 theorem verify_cycle_reductions_rank {f : ssa.SsaFunction}
     (vertices : f.blocks.val.length ≤ UScalar.max .U32 + 1)
-    (instrs : ∀ block ∈ f.blocks.val, block.instrs.val.length ≤ U32.max)
     (accepted : lower_rt.verify_cycle_reductions f = ok (.Ok ())) :
     ∃ rank : Nat → Nat, ∀ {src target}, UnchargedExit f src target → rank src < rank target := by
-  obtain ⟨rank, _, order⟩ := verify_cycle_reductions_bounded_rank vertices instrs accepted
+  obtain ⟨rank, _, order⟩ := verify_cycle_reductions_bounded_rank vertices accepted
   exact ⟨rank, order⟩
 
 theorem verify_cycle_reductions_noCycle {f : ssa.SsaFunction}
     (vertices : f.blocks.val.length ≤ UScalar.max .U32 + 1)
-    (instrs : ∀ block ∈ f.blocks.val, block.instrs.val.length ≤ U32.max)
     (accepted : lower_rt.verify_cycle_reductions f = ok (.Ok ()))
     {root : Nat} (cycle : Relation.TransGen (UnchargedExit f) root root) : False := by
-  obtain ⟨rank, _, order⟩ := verify_cycle_reductions_bounded_rank vertices instrs accepted
+  obtain ⟨rank, _, order⟩ := verify_cycle_reductions_bounded_rank vertices accepted
   exact ReductionPlacement.noCycle_of_rank rank order cycle
 
 end BeamcProofs.Sim.SsaToMach.CycleReductions

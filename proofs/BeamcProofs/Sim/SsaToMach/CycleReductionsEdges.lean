@@ -53,7 +53,7 @@ theorem fill_adjacency {size : Nat} {edges : lower_rt.EdgeList} {rows : List Edg
     (valid : ∀ e ∈ rows, e.source.val < size)
     (offsets : ∀ n ≤ size, degree starts n = rowStart (rows.filter (keepEdge first)) n)
     (zeroFill : ∀ n, degree fill n = 0)
-    (run : lower_rt.verify_cycle_reductions_loop3 edges.from edges.to starts keep 0#usize fill initial = ok adj) :
+    (run : lower_rt.verify_cycle_reductions_loop2 edges.from edges.to starts keep 0#usize fill initial = ok adj) :
     ∀ n j x, n < size → (outgoing (rows.filter (keepEdge first)) n)[j]? = some x →
       adj.val[rowStart (rows.filter (keepEdge first)) n + j]? = some x := by
   let marked := keepEdge first
@@ -65,7 +65,7 @@ theorem fill_adjacency {size : Nat} {edges : lower_rt.EdgeList} {rows : List Edg
   let good (i : Nat) (f a : Counts) :=
     i ≤ rows.length ∧ (∀ n, degree f n = (row i n).length) ∧ records a i
   have columnLength : edges.from.val.length = rows.length := by rw [zipped.1, List.length_map]
-  unfold lower_rt.verify_cycle_reductions_loop3 at run
+  unfold lower_rt.verify_cycle_reductions_loop2 at run
   refine loop_partial _ (fun (i, f, a) => good i.val f a)
     (fun a => ∀ (n j : Nat) (x : U32), n < size → (outgoing kept n)[j]? = some x →
       a.val[rowStart kept n + j]? = some x)
@@ -73,7 +73,7 @@ theorem fill_adjacency {size : Nat} {edges : lower_rt.EdgeList} {rows : List Edg
   rintro ⟨i, f, a⟩ ⟨bounded, consumed, written⟩
   constructor
   · intro result stopped
-    simp only [lower_rt.verify_cycle_reductions_loop3.body] at stopped
+    simp only [lower_rt.verify_cycle_reductions_loop2.body] at stopped
     split at stopped
     · simp [bind_eq_ok] at stopped
     · rename_i full
@@ -82,7 +82,7 @@ theorem fill_adjacency {size : Nat} {edges : lower_rt.EdgeList} {rows : List Edg
       cases Result.ok_injective stopped
       simpa only [records, row, complete, List.take_length] using written
   · rintro ⟨next, fNext, aNext⟩ stepped
-    simp only [lower_rt.verify_cycle_reductions_loop3.body, lift, bind_ok] at stepped
+    simp only [lower_rt.verify_cycle_reductions_loop2.body, lift, bind_ok] at stepped
     split at stepped
     · rename_i more
       have inside : i.val < rows.length := by change i.val < edges.from.val.length at more; omega

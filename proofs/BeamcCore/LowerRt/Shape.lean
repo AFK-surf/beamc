@@ -195,45 +195,6 @@ def lower_rt.instr_uses
     let s := alloc.vec.Vec.deref args
     lower_rt.push_all out s
 
-/-- [beamc_core::lower_rt::instr_side_exit]:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 213:0-228:1
-    Visibility: public -/
-def lower_rt.instr_side_exit
-  (i : ssa.SsaInstr) : Result (Option ssa.BlockId) := do
-  match i with
-  | ssa.SsaInstr.ConstSmall _ _ => ok none
-  | ssa.SsaInstr.ConstAtom _ _ => ok none
-  | ssa.SsaInstr.ConstNil _ => ok none
-  | ssa.SsaInstr.ConstFloatBits _ _ => ok none
-  | ssa.SsaInstr.BoxI64 _ _ => ok none
-  | ssa.SsaInstr.UnboxI64 _ _ fail1 => ok (some fail1)
-  | ssa.SsaInstr.Add _ _ _ overflow => ok overflow
-  | ssa.SsaInstr.Sub _ _ _ overflow => ok overflow
-  | ssa.SsaInstr.Mul _ _ _ overflow => ok overflow
-  | ssa.SsaInstr.IntDiv _ _ _ fail1 => ok (some fail1)
-  | ssa.SsaInstr.IntRem _ _ _ fail1 => ok (some fail1)
-  | ssa.SsaInstr.CmpEq _ _ _ => ok none
-  | ssa.SsaInstr.CmpLt _ _ _ => ok none
-  | ssa.SsaInstr.MakeTuple _ _ _ => ok none
-  | ssa.SsaInstr.TupleGet _ _ _ => ok none
-  | ssa.SsaInstr.MakeCons _ _ _ => ok none
-  | ssa.SsaInstr.ConsHead _ _ => ok none
-  | ssa.SsaInstr.ConsTail _ _ => ok none
-  | ssa.SsaInstr.CallDirect _ _ _ exc => ok exc
-  | ssa.SsaInstr.CallBif _ _ _ _ exc => ok exc
-  | ssa.SsaInstr.CallApply _ _ _ _ exc => ok exc
-  | ssa.SsaInstr.Send _ _ _ _ => ok none
-  | ssa.SsaInstr.RecvPeek _ _ => ok none
-  | ssa.SsaInstr.RecvWait _ timeout_bb => ok timeout_bb
-  | ssa.SsaInstr.RecvRemove => ok none
-  | ssa.SsaInstr.RedsCheck _ => ok none
-  | ssa.SsaInstr.HeapCheck _ => ok none
-  | ssa.SsaInstr.Line _ => ok none
-  | ssa.SsaInstr.ConstLiteral _ _ => ok none
-  | ssa.SsaInstr.MakeFun _ _ _ => ok none
-  | ssa.SsaInstr.CallFun _ _ _ exc => ok exc
-  | ssa.SsaInstr.Prim _ _ _ fail1 => ok fail1
-
 /-- [beamc_core::lower_rt::term_uses]: loop body 0:
     Source: 'crates/beamc-core/src/lower_rt.rs', lines 257:12-260:13
     Visibility: public -/

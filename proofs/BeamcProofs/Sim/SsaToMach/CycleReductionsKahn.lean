@@ -101,7 +101,7 @@ theorem kahn_rank {size : Nat} {starts adj indeg seeded final : Counts}
     (graph : Adjacency size starts adj) (length : indeg.val.length = size)
     (initial : ∀ v, degree indeg v = rowDegree graph.targets (List.range size) v)
     (seedReady : QueueReady indeg seeded)
-    (run : lower_rt.verify_cycle_reductions_loop5 indeg starts adj seeded 0#usize = ok final)
+    (run : lower_rt.verify_cycle_reductions_loop4 indeg starts adj seeded 0#usize = ok final)
     (complete : final.val.length = size) :
     ∃ rank : Nat → Nat, (∀ b, rank b ≤ size) ∧ (∀ {a b}, graph.Edge a b → rank a < rank b) := by
   let good (d q : Counts) (head : Nat) :=
@@ -117,7 +117,7 @@ theorem kahn_rank {size : Nat} {starts adj indeg seeded final : Counts}
     have positive := contribute (List.mem_range.mpr edge.1) edge.2.2
     rw [zero] at positive
     omega
-  unfold lower_rt.verify_cycle_reductions_loop5 at run
+  unfold lower_rt.verify_cycle_reductions_loop4 at run
   refine loop_partial _ (fun (d, q, head) => good d q head.val)
     (fun q => q.val.length = size → ∃ rank : Nat → Nat,
       (∀ b, rank b ≤ size) ∧ (∀ {a b}, graph.Edge a b → rank a < rank b))
@@ -125,14 +125,14 @@ theorem kahn_rank {size : Nat} {starts adj indeg seeded final : Counts}
   rintro ⟨d, q, h⟩ ⟨headBound, sizeEq, ready, order, todo, distinct, pending, remaining⟩
   constructor
   · intro out stopped completed
-    simp only [lower_rt.verify_cycle_reductions_loop5.body] at stopped
+    simp only [lower_rt.verify_cycle_reductions_loop4.body] at stopped
     split at stopped
     · simp [bind_eq_ok] at stopped
     · cases Result.ok_injective stopped
       exact rank_of_complete_queue completed order
         (fun _ m => ready_bound sizeEq ready m) ready.1 (fun edge => ⟨edge.1, edge.2.1⟩)
   · rintro ⟨after, queued, k⟩ stepped
-    simp only [lower_rt.verify_cycle_reductions_loop5.body] at stepped
+    simp only [lower_rt.verify_cycle_reductions_loop4.body] at stepped
     split at stepped
     · obtain ⟨node, nodeRead, rest⟩ := (bind_eq_ok _ _ _).mp stepped
       simp only [lift, bind_ok] at rest

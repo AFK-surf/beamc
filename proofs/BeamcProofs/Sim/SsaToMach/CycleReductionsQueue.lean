@@ -27,12 +27,12 @@ private theorem sub_one {before after : U32} (ran : before - 1#u32 = ok after) :
 /-- One successful iteration of the extracted adjacency scan removes one
 incoming edge and enqueues its destination exactly at zero. -/
 theorem decrement_step {starts adj degrees queue nextDegrees nextQueue : Counts} {node cursor next : Usize}
-    (step : lower_rt.verify_cycle_reductions_loop5_loop0.body starts adj node degrees queue cursor =
+    (step : lower_rt.verify_cycle_reductions_loop4_loop0.body starts adj node degrees queue cursor =
       ok (.cont (nextDegrees, nextQueue, next))) :
     ∃ target before after, adj.val[cursor.val]? = some target ∧ degrees.val[target.val]? = some before ∧
       before.val = after.val + 1 ∧ nextDegrees.val = degrees.val.set target.val after ∧
       nextQueue.val = (if after = 0#u32 then queue.val ++ [target] else queue.val) ∧ next.val = cursor.val + 1 := by
-  simp only [lower_rt.verify_cycle_reductions_loop5_loop0.body] at step
+  simp only [lower_rt.verify_cycle_reductions_loop4_loop0.body] at step
   obtain ⟨_, _, input⟩ := (bind_eq_ok _ _ _).mp step
   obtain ⟨stop, _, input⟩ := (bind_eq_ok _ _ _).mp input
   simp only [lift, bind_ok] at input
@@ -83,7 +83,7 @@ def QueueReady (table queue : Counts) : Prop :=
   queue.val.Nodup ∧ ∀ target ∈ queue.val, table.val[target.val]? = some 0#u32
 
 private theorem decrement_ready {starts adj degrees queue nextDegrees nextQueue : Counts} {node cursor next : Usize}
-    (step : lower_rt.verify_cycle_reductions_loop5_loop0.body starts adj node degrees queue cursor =
+    (step : lower_rt.verify_cycle_reductions_loop4_loop0.body starts adj node degrees queue cursor =
       ok (.cont (nextDegrees, nextQueue, next)))
     (ready : QueueReady degrees queue) :
     QueueReady nextDegrees nextQueue ∧ queue.val <+: nextQueue.val ∧
@@ -126,7 +126,7 @@ private theorem decrement_ready {starts adj degrees queue nextDegrees nextQueue 
     exact unchanged (queued ▸ member)
 
 private theorem decrement_degree {starts adj degrees queue nextDegrees nextQueue : Counts} {node cursor next : Usize}
-    (step : lower_rt.verify_cycle_reductions_loop5_loop0.body starts adj node degrees queue cursor =
+    (step : lower_rt.verify_cycle_reductions_loop4_loop0.body starts adj node degrees queue cursor =
       ok (.cont (nextDegrees, nextQueue, next))) :
     ∃ target, adj.val[cursor.val]? = some target ∧ next.val = cursor.val + 1 ∧
       ∀ v, degree degrees v = degree nextDegrees v + (if v = target.val then 1 else 0) := by
@@ -145,7 +145,7 @@ statement counts duplicates separately, as the generated decrement does. -/
 theorem adjacency_scan {starts adj degrees queue nextDegrees nextQueue : Counts} {node start : Usize} {stop : U32}
     (stopAt : starts.val[node.val + 1]? = some stop)
     (ordered : start.val ≤ stop.val)
-    (run : lower_rt.verify_cycle_reductions_loop5_loop0 degrees starts adj queue node start =
+    (run : lower_rt.verify_cycle_reductions_loop4_loop0 degrees starts adj queue node start =
       ok (nextDegrees, nextQueue))
     (ready : QueueReady degrees queue) :
     QueueReady nextDegrees nextQueue ∧ queue.val <+: nextQueue.val ∧
@@ -157,16 +157,16 @@ theorem adjacency_scan {starts adj degrees queue nextDegrees nextQueue : Counts}
     queue.val <+: waiting.val ∧ current.val.length = degrees.val.length ∧
     ∀ v, degree degrees v = degree current v +
       ((adj.val.drop start.val).take (cursor - start.val)).countP (fun t => t.val == v)
-  unfold lower_rt.verify_cycle_reductions_loop5_loop0 at run
+  unfold lower_rt.verify_cycle_reductions_loop4_loop0 at run
   refine loop_partial _ (fun (d, q, j) => good d q j.val) (fun (d, q) =>
     QueueReady d q ∧ queue.val <+: q.val ∧ d.val.length = degrees.val.length ∧
       ∀ v, degree degrees v = degree d v +
         ((adj.val.drop start.val).take (stop.val - start.val)).countP (fun t => t.val == v))
     ?_ _ ⟨Nat.le_refl _, ordered, ready, ⟨[], by simp⟩, rfl, by simp⟩ _ run
   rintro ⟨d, q, j⟩ ⟨low, high, waiting, retained, size, residual⟩
-  have beforeStop {r} (executed : lower_rt.verify_cycle_reductions_loop5_loop0.body starts adj node d q j = ok r) :
+  have beforeStop {r} (executed : lower_rt.verify_cycle_reductions_loop4_loop0.body starts adj node d q j = ok r) :
       (∃ next, r = .cont next ∧ j.val < stop.val) ∨ (r = .done (d, q) ∧ j.val = stop.val) := by
-    simp only [lower_rt.verify_cycle_reductions_loop5_loop0.body] at executed
+    simp only [lower_rt.verify_cycle_reductions_loop4_loop0.body] at executed
     obtain ⟨index, added, rest⟩ := (bind_eq_ok _ _ _).mp executed
     obtain ⟨limit, looked, rest⟩ := (bind_eq_ok _ _ _).mp rest
     have indexVal := add1_ok _ _ added
@@ -229,28 +229,28 @@ theorem adjacency_scan {starts adj degrees queue nextDegrees nextQueue : Counts}
 u32 range bound prevents wrapping an index when the queue stores it. -/
 theorem seeds_ready {degrees queue : Counts} {nb : Usize}
     (fits : nb.val ≤ UScalar.max .U32 + 1)
-    (run : lower_rt.verify_cycle_reductions_loop4 nb 0#usize degrees (alloc.vec.Vec.new U32) = ok queue) :
+    (run : lower_rt.verify_cycle_reductions_loop3 nb degrees (alloc.vec.Vec.new U32) 0#usize = ok queue) :
     QueueReady degrees queue := by
   let allBelow (list : Counts) (cursor : Nat) := ∀ node ∈ list.val, node.val < cursor
-  unfold lower_rt.verify_cycle_reductions_loop4 at run
-  refine loop_partial _ (fun (cursor, list) => QueueReady degrees list ∧ allBelow list cursor.val)
+  unfold lower_rt.verify_cycle_reductions_loop3 at run
+  refine loop_partial _ (fun (list, cursor) => QueueReady degrees list ∧ allBelow list cursor.val)
     (QueueReady degrees) ?_ _ ⟨by simp [QueueReady, alloc.vec.Vec.new], by simp [allBelow, alloc.vec.Vec.new]⟩ _ run
-  rintro ⟨k, list⟩ ⟨ready, below⟩
+  rintro ⟨list, k⟩ ⟨ready, below⟩
   constructor
   · intro finished stopped
-    simp only [lower_rt.verify_cycle_reductions_loop4.body] at stopped
+    simp only [lower_rt.verify_cycle_reductions_loop3.body] at stopped
     split at stopped
     · simp [bind_eq_ok] at stopped
     · cases Result.ok_injective stopped
       exact ready
-  · rintro ⟨next, result⟩ step
-    simp only [lower_rt.verify_cycle_reductions_loop4.body] at step
+  · rintro ⟨result, next⟩ step
+    simp only [lower_rt.verify_cycle_reductions_loop3.body] at step
     split at step
     · rename_i within
       obtain ⟨value, read, rest⟩ := (bind_eq_ok _ _ _).mp step
       obtain ⟨updated, appendRun, rest⟩ := (bind_eq_ok _ _ _).mp rest
       obtain ⟨advanced, added, continued⟩ := (bind_eq_ok _ _ _).mp rest
-      obtain ⟨sameIndex, sameQueue⟩ := Prod.mk.inj (ControlFlow.cont.inj (Result.ok_injective continued))
+      obtain ⟨sameQueue, sameIndex⟩ := Prod.mk.inj (ControlFlow.cont.inj (Result.ok_injective continued))
       subst next
       subst result
       have newIndex := add1_ok _ _ added

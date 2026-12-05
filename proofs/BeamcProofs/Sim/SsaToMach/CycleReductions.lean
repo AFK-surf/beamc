@@ -5,7 +5,7 @@ import BeamcProofs.Opt.Nothrow.Csr
 namespace BeamcProofs.Sim.SsaToMach.CycleReductions
 
 open Aeneas Aeneas.Std Result ControlFlow BeamcCore.Opt
-open BeamcProofs.Ssa (bind_eq_ok vidx_ok push_ok add1_ok)
+open BeamcProofs.Ssa (bind_eq_ok vidx_ok push_ok add1_ok cast_usize)
 open BeamcProofs.Opt.Extracted (loop_partial)
 open BeamcCore.Opt.NothrowProofs (cast_val)
 
@@ -133,64 +133,88 @@ theorem first_reds_check_spec {block : ssa.SsaBlock} {first : U32}
     subst exit
     simp [ChargedBefore]
 
-/-- The first phase computes the earliest positive reduction check of
-every block, so a side exit at that check itself remains uncharged. -/
+/-- A successful scan supplies both the exact first-check table and the bound
+needed to read every exit position from the production u32 columns. -/
 theorem first_check_table {f : ssa.SsaFunction} {first : U32Vec}
-    (sizes : ∀ block ∈ f.blocks.val, block.instrs.val.length ≤ U32.max)
-    (run : BeamcCore.LowerRt.lower_rt.verify_cycle_reductions_loop0 f.blocks f.blocks.len
-      (alloc.vec.Vec.new U32) 0#usize = ok first) :
+    (run : BeamcCore.LowerRt.lower_rt.checked_first_reds f = ok (.Ok first)) :
     first.val.length = f.blocks.val.length ∧
-    ∀ (index : Nat) (block : ssa.SsaBlock) (check : U32), f.blocks.val[index]? = some block → first.val[index]? = some check →
+    (∀ block ∈ f.blocks.val, block.instrs.val.length ≤ U32.max) ∧
+    ∀ (index : Nat) (block : ssa.SsaBlock) (check : U32),
+      f.blocks.val[index]? = some block → first.val[index]? = some check →
       ∀ exit ≤ block.instrs.val.length, check.val < exit ↔ ChargedBefore block.instrs.val exit := by
   let rows (table : U32Vec) :=
-    ∀ (index : Nat) (block : ssa.SsaBlock) (check : U32), f.blocks.val[index]? = some block → table.val[index]? = some check →
+    ∀ (index : Nat) (block : ssa.SsaBlock) (check : U32),
+      f.blocks.val[index]? = some block → table.val[index]? = some check →
+      block.instrs.val.length ≤ U32.max ∧
       ∀ exit ≤ block.instrs.val.length, check.val < exit ↔ ChargedBefore block.instrs.val exit
-  unfold BeamcCore.LowerRt.lower_rt.verify_cycle_reductions_loop0 at run
-  refine loop_partial _
-    (fun (table, cursor) => table.val.length = cursor.val ∧ cursor.val ≤ f.blocks.val.length ∧ rows table)
-    (fun table => table.val.length = f.blocks.val.length ∧ rows table) ?_ _
-    ⟨by simp, by simp, by simp [rows, alloc.vec.Vec.new]⟩ _ run
-  rintro ⟨table, cursor⟩ ⟨length, within, entries⟩
-  constructor
-  · intro output stopped
-    simp only [BeamcCore.LowerRt.lower_rt.verify_cycle_reductions_loop0.body] at stopped
-    split at stopped
-    · simp [bind_eq_ok] at stopped
-    · rename_i border
-      change ¬ cursor.val < f.blocks.val.length at border
-      cases Result.ok_injective stopped
-      exact ⟨by omega, entries⟩
-  · rintro ⟨output, next⟩ advanced
-    simp only [BeamcCore.LowerRt.lower_rt.verify_cycle_reductions_loop0.body] at advanced
-    split at advanced
-    · obtain ⟨block, read, rest⟩ := (bind_eq_ok _ _ _).mp advanced
-      obtain ⟨found, lookup, rest⟩ := (bind_eq_ok _ _ _).mp rest
-      obtain ⟨added, push, rest⟩ := (bind_eq_ok _ _ _).mp rest
-      obtain ⟨i, increment, continued⟩ := (bind_eq_ok _ _ _).mp rest
-      obtain ⟨sameTable, sameIndex⟩ := Prod.mk.inj (ControlFlow.cont.inj (Result.ok_injective continued))
+  have scanned : first.val.length = f.blocks.val.length ∧ rows first := by
+    unfold BeamcCore.LowerRt.lower_rt.checked_first_reds
+      BeamcCore.LowerRt.lower_rt.checked_first_reds_loop at run
+    refine loop_partial _
+      (fun (table, cursor) => table.val.length = cursor.val ∧ cursor.val ≤ f.blocks.val.length ∧ rows table)
+      (fun out => ∀ table, out = .Ok table → table.val.length = f.blocks.val.length ∧ rows table) ?_ _
+      ⟨by simp, by simp, by simp [rows, alloc.vec.Vec.new]⟩ _ run first rfl
+    rintro ⟨table, cursor⟩ ⟨length, within, entries⟩
+    constructor
+    · intro output stopped answer successful
       subst output
-      subst next
-      obtain ⟨inside, actual⟩ := vidx_ok _ _ _ read
-      have atRow : f.blocks.val[cursor.val]? = some block := by
-        rw [List.getElem?_eq_getElem inside, ← actual]
-      have step := add1_ok _ _ increment
-      have appended := push_ok _ _ _ push
-      refine ⟨by simp [appended, length, step], by omega, ?_⟩
-      intro index b check atBlock inOutput
-      have indexBound := (List.getElem?_eq_some_iff.mp inOutput).1
-      rw [appended, List.length_append, length] at indexBound
-      simp only [List.length_cons, List.length_nil] at indexBound
-      by_cases old : index < cursor.val
-      · rw [appended, List.getElem?_append_left (by omega)] at inOutput
-        exact entries index b check atBlock inOutput
-      · have same : index = cursor.val := by omega
-        subst index
-        rw [appended, List.getElem?_append_right (by omega), length, Nat.sub_self] at inOutput
-        change some found = some check at inOutput
-        cases Option.some.inj inOutput
-        rw [atRow] at atBlock
-        cases Option.some.inj atBlock
-        exact first_reds_check_spec (sizes block (List.mem_iff_getElem?.mpr ⟨cursor.val, atRow⟩)) lookup
-    · cases Result.ok_injective advanced
+      simp only [BeamcCore.LowerRt.lower_rt.checked_first_reds_loop.body] at stopped
+      split at stopped
+      · obtain ⟨block, _, rest⟩ := (bind_eq_ok _ _ _).mp stopped
+        simp only [lift, bind_ok] at rest
+        split at rest
+        · obtain ⟨_, _, rejected⟩ := (bind_eq_ok _ _ _).mp rest
+          cases ControlFlow.done.inj (Result.ok_injective rejected)
+        · simp [bind_eq_ok] at rest
+      · rename_i border
+        change ¬ cursor.val < f.blocks.val.length at border
+        cases core.result.Result.Ok.inj (ControlFlow.done.inj (Result.ok_injective stopped))
+        exact ⟨by omega, entries⟩
+    · rintro ⟨output, next⟩ advanced
+      simp only [BeamcCore.LowerRt.lower_rt.checked_first_reds_loop.body] at advanced
+      split at advanced
+      · obtain ⟨block, read, rest⟩ := (bind_eq_ok _ _ _).mp advanced
+        simp only [lift, bind_ok] at rest
+        split at rest
+        · obtain ⟨_, _, rejected⟩ := (bind_eq_ok _ _ _).mp rest
+          cases Result.ok_injective rejected
+        · rename_i bounded
+          change ¬ (UScalar.cast .Usize core.num.U32.MAX).val < block.instrs.val.length at bounded
+          rw [cast_usize, noneFound_val] at bounded
+          have size : block.instrs.val.length ≤ U32.max := Nat.le_of_not_lt bounded
+          obtain ⟨found, lookup, rest⟩ := (bind_eq_ok _ _ _).mp rest
+          obtain ⟨added, push, rest⟩ := (bind_eq_ok _ _ _).mp rest
+          obtain ⟨i, increment, continued⟩ := (bind_eq_ok _ _ _).mp rest
+          obtain ⟨sameTable, sameIndex⟩ := Prod.mk.inj (ControlFlow.cont.inj (Result.ok_injective continued))
+          subst output
+          subst next
+          obtain ⟨inside, actual⟩ := vidx_ok _ _ _ read
+          have atRow : f.blocks.val[cursor.val]? = some block := by
+            rw [List.getElem?_eq_getElem inside, ← actual]
+          have step := add1_ok _ _ increment
+          have appended := push_ok _ _ _ push
+          refine ⟨by simp [appended, length, step], by omega, ?_⟩
+          intro index b check atBlock inOutput
+          have indexBound := (List.getElem?_eq_some_iff.mp inOutput).1
+          rw [appended, List.length_append, length] at indexBound
+          simp only [List.length_cons, List.length_nil] at indexBound
+          by_cases old : index < cursor.val
+          · rw [appended, List.getElem?_append_left (by omega)] at inOutput
+            exact entries index b check atBlock inOutput
+          · have same : index = cursor.val := by omega
+            subst index
+            rw [appended, List.getElem?_append_right (by omega), length, Nat.sub_self] at inOutput
+            change some found = some check at inOutput
+            cases Option.some.inj inOutput
+            rw [atRow] at atBlock
+            cases Option.some.inj atBlock
+            exact ⟨size, first_reds_check_spec size lookup⟩
+      · cases Result.ok_injective advanced
+
+  refine ⟨scanned.1, ?_, fun i block check atBlock atCheck => (scanned.2 i block check atBlock atCheck).2⟩
+  intro block present
+  obtain ⟨i, found⟩ := List.mem_iff_getElem?.mp present
+  have within : i < first.val.length := scanned.1.symm ▸ (List.getElem?_eq_some_iff.mp found).1
+  exact (scanned.2 i block first.val[i] found (List.getElem?_eq_getElem within)).1
 
 end BeamcProofs.Sim.SsaToMach.CycleReductions
