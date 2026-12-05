@@ -29,9 +29,10 @@ whole-driver `PairedStepProgress` external premise**.
    `ProductionOptStage.ofRealOptimizeProgramFullTrace`, eliminating the
    whole-driver `PairedStepProgress` external premise of
    `All12/RealOptimizeProgram.lean`.
-4. `coreProgram`, `coreInitial`, `escape_apply_core_fullTraceRefines`,
-   `finish_flags_core_fullTraceRefines`, and `canon_cmps_core_fullTraceRefines`
-   (unconditional/projection-guarded `CoreToFullSsa` auto-discharge lemmas).
+4. `coreProgram`, `coreInitial`, `projection_core_fullTraceRefines`,
+   `escape_apply_core_fullTraceRefines`, `finish_flags_core_fullTraceRefines`,
+   and `canon_cmps_core_fullTraceRefines` (unconditional/projection-guarded
+   `CoreToFullSsa` auto-discharge lemmas).
 -/
 
 namespace BeamcProofs.Opt.FullPassSound.RealOptimizeProgramFullTrace

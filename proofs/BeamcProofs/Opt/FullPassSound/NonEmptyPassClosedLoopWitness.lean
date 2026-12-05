@@ -210,6 +210,58 @@ private theorem emptyClaims_len : Slice.len emptyClaims = 0#usize := rfl
 private theorem emptyCidx_len :
     alloc.vec.Vec.len (alloc.vec.Vec.new (alloc.vec.Vec (U32 × U32))) = 0#usize := rfl
 
+private theorem vec_push_singleton {T : Type} (x : T) :
+    alloc.vec.Vec.push (alloc.vec.Vec.new T) x =
+      ok (alloc.vec.Vec.from [x] (by scalar_tac)) := by
+  have hlt : (alloc.vec.Vec.new T).length < Usize.max := by
+    change 0 < Usize.max; scalar_tac
+  have h := alloc.vec.Vec.push_spec (alloc.vec.Vec.new T) x hlt
+  cases hp : alloc.vec.Vec.push (alloc.vec.Vec.new T) x with
+  | ret v =>
+    rw [hp] at h
+    have hv := (Aeneas.Std.WP.spec_ok v).mp h
+    apply congrArg ok
+    apply alloc.vec.Vec.ext
+    rw [hv]; rfl
+  | vis e f => rw [hp] at h; exact ((Aeneas.Std.WP.spec_vis e f).mp h).elim
+  | div => rw [hp] at h; exact (Aeneas.Std.WP.spec_div.mp h).elim
+
+private def singletonEmptyCidx : alloc.vec.Vec (alloc.vec.Vec (U32 × U32)) :=
+  alloc.vec.Vec.from [alloc.vec.Vec.new (U32 × U32)] (by scalar_tac)
+
+private theorem emptyClaims_build_claim_index_one :
+    opt.escape.build_claim_index emptyClaims 1#usize = ok singletonEmptyCidx := by
+  have hbc0 : opt.escape.build_claim_index_loop0 1#usize
+      (alloc.vec.Vec.new (alloc.vec.Vec (U32 × U32))) = ok singletonEmptyCidx := by
+    unfold opt.escape.build_claim_index_loop0
+    rw [loop.eq_1]
+    simp only [opt.escape.build_claim_index_loop0.body, emptyCidx_len,
+      UScalar.lt_equiv, UScalar.ofNatCore_val_eq, Nat.zero_lt_one, ↓reduceIte,
+      vec_push_singleton, bind_ok]
+    rw [loop.eq_1]
+    have hlen1 : alloc.vec.Vec.len
+        (alloc.vec.Vec.from [alloc.vec.Vec.new (U32 × U32)] (by scalar_tac)) = 1#usize := rfl
+    simp only [hlen1, UScalar.ofNatCore_val_eq, Nat.lt_irrefl, ↓reduceIte, bind_ok]
+    rfl
+  have hbc1 : opt.escape.build_claim_index_loop1 emptyClaims 1#usize singletonEmptyCidx 0#usize =
+      ok singletonEmptyCidx := by
+    unfold opt.escape.build_claim_index_loop1
+    rw [loop.eq_1]
+    simp only [opt.escape.build_claim_index_loop1.body, emptyClaims_len,
+      UScalar.lt_equiv, UScalar.ofNatCore_val_eq, Nat.lt_irrefl, ↓reduceIte, bind_ok]
+  unfold opt.escape.build_claim_index
+  rw [hbc0, bind_ok, hbc1]
+
+private theorem emptyClaims_full_claim_index_one :
+    opt.escape.full_claim_index emptyClaims 1#usize = ok singletonEmptyCidx := by
+  have hfcLoop : opt.escape.full_claim_index_loop emptyClaims 1#usize 0#usize = ok 1#usize := by
+    unfold opt.escape.full_claim_index_loop
+    rw [loop.eq_1]
+    simp only [opt.escape.full_claim_index_loop.body, emptyClaims_len,
+      UScalar.lt_equiv, UScalar.ofNatCore_val_eq, Nat.lt_irrefl, ↓reduceIte, bind_ok]
+  unfold opt.escape.full_claim_index
+  rw [hfcLoop, bind_ok, emptyClaims_build_claim_index_one]
+
 /-- Purely symbolic (0 `cbv`) evaluation of the real Aeneas-extracted
 `BeamcCore.Opt.opt.escape.apply_with_live` on the non-empty 1-function, 1-export
 program `witnessConst42Prog` for any `fx : opt.facts.Facts`. -/
@@ -217,50 +269,10 @@ theorem witnessConst42_escape_apply_with_live_run (fx : opt.facts.Facts) :
     ∃ st : opt.escape.EscapeStats,
       opt.escape.apply_with_live witnessConst42Prog fx emptyHints emptyClaims emptyLive =
         ok (st, witnessConst42Prog) := by
-  have hfcLoop : opt.escape.full_claim_index_loop emptyClaims 1#usize 0#usize = ok 1#usize := by
-    unfold opt.escape.full_claim_index_loop
-    rw [loop.eq_1]
-    simp only [opt.escape.full_claim_index_loop.body, emptyClaims_len,
-      UScalar.lt_equiv, UScalar.ofNatCore_val_eq, Nat.lt_irrefl, ↓reduceIte, bind_ok]
-  have hpush : ∃ v1 : alloc.vec.Vec (alloc.vec.Vec (U32 × U32)),
-      alloc.vec.Vec.push (alloc.vec.Vec.new (alloc.vec.Vec (U32 × U32)))
-        (alloc.vec.Vec.new (U32 × U32)) = ok v1 ∧ alloc.vec.Vec.len v1 = 1#usize := by
-    have hlt : (alloc.vec.Vec.new (alloc.vec.Vec (U32 × U32))).length < Usize.max := by
-      change 0 < Usize.max; scalar_tac
-    have h := alloc.vec.Vec.push_spec (alloc.vec.Vec.new (alloc.vec.Vec (U32 × U32)))
-      (alloc.vec.Vec.new (U32 × U32)) hlt
-    cases hp : alloc.vec.Vec.push (alloc.vec.Vec.new (alloc.vec.Vec (U32 × U32)))
-        (alloc.vec.Vec.new (U32 × U32)) with
-    | ret v1 =>
-      rw [hp] at h
-      have hv := (Aeneas.Std.WP.spec_ok v1).mp h
-      refine ⟨v1, rfl, UScalar.eq_of_val_eq ?_⟩
-      change v1.val.length = 1
-      rw [hv]; rfl
-    | vis e f => rw [hp] at h; exact ((Aeneas.Std.WP.spec_vis e f).mp h).elim
-    | div => rw [hp] at h; exact (Aeneas.Std.WP.spec_div.mp h).elim
-  obtain ⟨cidx1, hcidxPush, hcidxLen⟩ := hpush
-  have hbc0 : opt.escape.build_claim_index_loop0 1#usize
-      (alloc.vec.Vec.new (alloc.vec.Vec (U32 × U32))) = ok cidx1 := by
-    unfold opt.escape.build_claim_index_loop0
-    rw [loop.eq_1]
-    simp only [opt.escape.build_claim_index_loop0.body, emptyCidx_len,
-      UScalar.lt_equiv, UScalar.ofNatCore_val_eq, Nat.zero_lt_one, ↓reduceIte,
-      hcidxPush, bind_ok]
-    rw [loop.eq_1]
-    simp only [hcidxLen, UScalar.ofNatCore_val_eq, Nat.lt_irrefl, ↓reduceIte, bind_ok]
-  have hbc1 : opt.escape.build_claim_index_loop1 emptyClaims 1#usize cidx1 0#usize = ok cidx1 := by
-    unfold opt.escape.build_claim_index_loop1
-    rw [loop.eq_1]
-    simp only [opt.escape.build_claim_index_loop1.body, emptyClaims_len,
-      UScalar.lt_equiv, UScalar.ofNatCore_val_eq, Nat.lt_irrefl, ↓reduceIte, bind_ok]
-  have hci : opt.escape.full_claim_index emptyClaims 1#usize = ok cidx1 := by
-    unfold opt.escape.full_claim_index opt.escape.build_claim_index
-    rw [hfcLoop, bind_ok, hbc0, bind_ok, hbc1]
   obtain ⟨st, hstEq⟩ : ∃ st, opt.escape.EscapeStats.Insts.CoreDefaultDefault.default = ok st :=
     ⟨_, rfl⟩
   have hmain : opt.escape.apply_with_live_loop witnessConst42Prog.functions fx
-      emptyHints emptyLive cidx1 st 0#usize = ok (witnessConst42Prog.functions, st) := by
+      emptyHints emptyLive singletonEmptyCidx st 0#usize = ok (witnessConst42Prog.functions, st) := by
     unfold opt.escape.apply_with_live_loop
     rw [loop.eq_1]
     simp only [opt.escape.apply_with_live_loop.body, emptyHints_len,
@@ -269,7 +281,7 @@ theorem witnessConst42_escape_apply_with_live_run (fx : opt.facts.Facts) :
   unfold opt.escape.apply_with_live
   rw [w42_fns_len]
   dsimp only
-  rw [hci, bind_ok, hstEq, bind_ok, hmain, bind_ok]
+  rw [emptyClaims_full_claim_index_one, bind_ok, hstEq, bind_ok, hmain, bind_ok]
   rfl
 
 /-- **End-to-end non-empty 1-function, 1-export closed-loop witness for real
@@ -415,22 +427,6 @@ private theorem vec_index_mut_zero {T : Type} (v : alloc.vec.Vec T) (x : T) (h :
   | vis e f => rw [hm] at hspec; exact ((Aeneas.Std.WP.spec_vis e f).mp hspec).elim
   | div => rw [hm] at hspec; exact (Aeneas.Std.WP.spec_div.mp hspec).elim
 
-private theorem vec_push_singleton {T : Type} (x : T) :
-    alloc.vec.Vec.push (alloc.vec.Vec.new T) x =
-      ok (alloc.vec.Vec.from [x] (by scalar_tac)) := by
-  have hlt : (alloc.vec.Vec.new T).length < Usize.max := by
-    change 0 < Usize.max; scalar_tac
-  have h := alloc.vec.Vec.push_spec (alloc.vec.Vec.new T) x hlt
-  cases hp : alloc.vec.Vec.push (alloc.vec.Vec.new T) x with
-  | ret v =>
-    rw [hp] at h
-    have hv := (Aeneas.Std.WP.spec_ok v).mp h
-    apply congrArg ok
-    apply alloc.vec.Vec.ext
-    rw [hv]; rfl
-  | vis e f => rw [hp] at h; exact ((Aeneas.Std.WP.spec_vis e f).mp h).elim
-  | div => rw [hp] at h; exact (Aeneas.Std.WP.spec_div.mp h).elim
-
 private theorem loop_cont {α β : Type} (body : α → Result (ControlFlow α β)) (x y : α)
     (h : body x = ok (cont y)) : loop body x = loop body y := by
   rw [loop.eq_1, h, bind_ok]
@@ -548,27 +544,9 @@ private theorem witnessStackTuple_verify_noescape :
     rw [loop.eq_1]
     simp only [opt.escape.NoescapeRun.with_calls_loop0.body, emptyClaims_len,
       UScalar.lt_equiv, UScalar.ofNatCore_val_eq, Nat.lt_irrefl, ↓reduceIte, bind_ok]
-  let cidx1 : alloc.vec.Vec (alloc.vec.Vec (U32 × U32)) :=
-    alloc.vec.Vec.from [alloc.vec.Vec.new (U32 × U32)] (by scalar_tac)
-  have hbc : opt.escape.build_claim_index emptyClaims 1#usize = ok cidx1 := by
-    have hbc0 : opt.escape.build_claim_index_loop0 1#usize
-        (alloc.vec.Vec.new (alloc.vec.Vec (U32 × U32))) = ok cidx1 := by
-      unfold opt.escape.build_claim_index_loop0
-      rw [loop.eq_1]
-      simp only [opt.escape.build_claim_index_loop0.body, emptyCidx_len,
-        UScalar.lt_equiv, UScalar.ofNatCore_val_eq, Nat.zero_lt_one, ↓reduceIte,
-        vec_push_singleton, bind_ok]
-      rw [loop.eq_1]
-      have hlen1 : alloc.vec.Vec.len (alloc.vec.Vec.from [alloc.vec.Vec.new (U32 × U32)] (by scalar_tac)) = 1#usize := rfl
-      simp only [hlen1, UScalar.ofNatCore_val_eq, Nat.lt_irrefl, ↓reduceIte, bind_ok]
-      rfl
-    have hbc1 : opt.escape.build_claim_index_loop1 emptyClaims 1#usize cidx1 0#usize = ok cidx1 := by
-      unfold opt.escape.build_claim_index_loop1
-      rw [loop.eq_1]
-      simp only [opt.escape.build_claim_index_loop1.body, emptyClaims_len,
-        UScalar.lt_equiv, UScalar.ofNatCore_val_eq, Nat.lt_irrefl, ↓reduceIte, bind_ok]
-    unfold opt.escape.build_claim_index
-    rw [hbc0, bind_ok, hbc1]
+  let cidx1 := singletonEmptyCidx
+  have hbc : opt.escape.build_claim_index emptyClaims 1#usize = ok cidx1 :=
+    emptyClaims_build_claim_index_one
   let out1 : alloc.vec.Vec (alloc.vec.Vec U32) :=
     alloc.vec.Vec.from [alloc.vec.Vec.new U32] (by scalar_tac)
   have hcallers : opt.escape.callers_from_targets witnessStackTupleProg calls1 = ok out1 := by
@@ -846,32 +824,9 @@ that it traverses `verify_noescape` → `call_targets` → `sanitize_function_fl
 theorem witnessStackTuple_sanitize_flags_run (fx : opt.facts.Facts) :
     opt.escape.sanitize_flags witnessStackTupleProg fx emptyClaims =
       ok (1#u32, witnessHeapTupleProg) := by
-  let cidx1 : alloc.vec.Vec (alloc.vec.Vec (U32 × U32)) :=
-    alloc.vec.Vec.from [alloc.vec.Vec.new (U32 × U32)] (by scalar_tac)
-  have hci : opt.escape.full_claim_index emptyClaims 1#usize = ok cidx1 := by
-    have hfcLoop : opt.escape.full_claim_index_loop emptyClaims 1#usize 0#usize = ok 1#usize := by
-      unfold opt.escape.full_claim_index_loop
-      rw [loop.eq_1]
-      simp only [opt.escape.full_claim_index_loop.body, emptyClaims_len,
-        UScalar.lt_equiv, UScalar.ofNatCore_val_eq, Nat.lt_irrefl, ↓reduceIte, bind_ok]
-    have hbc0 : opt.escape.build_claim_index_loop0 1#usize
-        (alloc.vec.Vec.new (alloc.vec.Vec (U32 × U32))) = ok cidx1 := by
-      unfold opt.escape.build_claim_index_loop0
-      rw [loop.eq_1]
-      simp only [opt.escape.build_claim_index_loop0.body, emptyCidx_len,
-        UScalar.lt_equiv, UScalar.ofNatCore_val_eq, Nat.zero_lt_one, ↓reduceIte,
-        vec_push_singleton, bind_ok]
-      rw [loop.eq_1]
-      have hlen1 : alloc.vec.Vec.len (alloc.vec.Vec.from [alloc.vec.Vec.new (U32 × U32)] (by scalar_tac)) = 1#usize := rfl
-      simp only [hlen1, UScalar.ofNatCore_val_eq, Nat.lt_irrefl, ↓reduceIte, bind_ok]
-      rfl
-    have hbc1 : opt.escape.build_claim_index_loop1 emptyClaims 1#usize cidx1 0#usize = ok cidx1 := by
-      unfold opt.escape.build_claim_index_loop1
-      rw [loop.eq_1]
-      simp only [opt.escape.build_claim_index_loop1.body, emptyClaims_len,
-        UScalar.lt_equiv, UScalar.ofNatCore_val_eq, Nat.lt_irrefl, ↓reduceIte, bind_ok]
-    unfold opt.escape.full_claim_index opt.escape.build_claim_index
-    rw [hfcLoop, bind_ok, hbc0, bind_ok, hbc1]
+  let cidx1 := singletonEmptyCidx
+  have hci : opt.escape.full_claim_index emptyClaims 1#usize = ok cidx1 :=
+    emptyClaims_full_claim_index_one
   have hsanFn : opt.escape.sanitize_function_flags witnessStackTupleFn 0#usize fx cidx1
       (alloc.vec.Vec.deref (alloc.vec.Vec.new Bool)) = ok (1#u32, witnessHeapTupleFn) := by
     obtain ⟨defs, hdefs⟩ := witnessStackTuple_def_sites
@@ -961,14 +916,20 @@ theorem witnessStackTuple_sanitize_flags_run (fx : opt.facts.Facts) :
   rw [hci, bind_ok, hsanLoop, bind_ok]
   rfl
 
+/-- Dedicated exported call `m:f/0` targeting `witnessStackTupleProg` / `witnessHeapTupleProg`. -/
+def witnessStackTupleCall : ExportedCall where
+  modAtom := 0
+  funAtom := 1
+  args := []
+
 private theorem witnessStackTuple_lowered :
     ∃ full : Program,
       CoreToFullSsa.program witnessStackTupleProg witnessEmptyExports = some full ∧
       full.blocks 0 =
         #[.prim ⟨.makeTuple, [], [CoreToFullSsa.slot [] 0#u32], none⟩,
           .control (.retMany [CoreToFullSsa.operand [] 0#u32])] ∧
-      witnessConst42Call.ValidFor full ∧
-      witnessConst42Call.entry full = some ⟨0, 0⟩ := by
+      witnessStackTupleCall.ValidFor full ∧
+      witnessStackTupleCall.entry full = some ⟨0, 0⟩ := by
   have hSome : (CoreToFullSsa.program witnessStackTupleProg witnessEmptyExports).isSome = true := rfl
   let full := (CoreToFullSsa.program witnessStackTupleProg witnessEmptyExports).get hSome
   refine ⟨full, (Option.some_get hSome).symm, rfl, (fun _ h => by cases h), rfl⟩
@@ -977,9 +938,9 @@ private theorem witnessStackTuple_exportedCall_executes
     {World : Type} (runtime : Runtime World) (process : Process World) :
     ∃ full : Program,
       CoreToFullSsa.program witnessStackTupleProg witnessEmptyExports = some full ∧
-      witnessConst42Call.ValidFor full ∧
-      witnessConst42Call.entry full = some ⟨0, 0⟩ ∧
-      executionTraces runtime full (State.initial ⟨0, 0⟩ process witnessConst42Call.args)
+      witnessStackTupleCall.ValidFor full ∧
+      witnessStackTupleCall.entry full = some ⟨0, 0⟩ ∧
+      executionTraces runtime full (State.initial ⟨0, 0⟩ process witnessStackTupleCall.args)
         [Event.evReturn (.tuple [])] := by
   obtain ⟨full, hlow, hblocks, hvalid, hentry⟩ := witnessStackTuple_lowered
   refine ⟨full, hlow, hvalid, hentry, ?_⟩
@@ -1023,16 +984,16 @@ theorem witnessStackTuple_sanitize_flags_nonidentity_closed_loop
       q ≠ witnessStackTupleProg ∧
       CoreToFullSsa.program witnessStackTupleProg witnessEmptyExports = some source ∧
       CoreToFullSsa.program q witnessEmptyExports = some target ∧
-      witnessConst42Call.ValidFor target ∧
-      witnessConst42Call.entry target = some ⟨0, 0⟩ ∧
+      witnessStackTupleCall.ValidFor target ∧
+      witnessStackTupleCall.entry target = some ⟨0, 0⟩ ∧
       FullTraceRefines runtime source target
-        (State.initial ⟨0, 0⟩ process witnessConst42Call.args)
-        (State.initial ⟨0, 0⟩ process witnessConst42Call.args) ∧
+        (State.initial ⟨0, 0⟩ process witnessStackTupleCall.args)
+        (State.initial ⟨0, 0⟩ process witnessStackTupleCall.args) ∧
       executionTraces runtime target
-        (State.initial ⟨0, 0⟩ process witnessConst42Call.args)
+        (State.initial ⟨0, 0⟩ process witnessStackTupleCall.args)
         [Event.evReturn (.tuple [])] ∧
       observableTraces
-        (executionTraces runtime source (State.initial ⟨0, 0⟩ process witnessConst42Call.args))
+        (executionTraces runtime source (State.initial ⟨0, 0⟩ process witnessStackTupleCall.args))
         [Event.evReturn (.tuple [])] := by
   have hrun := witnessStackTuple_sanitize_flags_run fx
   obtain ⟨full, hlow, hvalid, hentry, hexec⟩ :=
@@ -1042,7 +1003,7 @@ theorem witnessStackTuple_sanitize_flags_nonidentity_closed_loop
       ((EscapeFlags.sanitize_flags_rows hrun).1.weaken (fun _ _ h => h.1)) witnessEmptyExports]
     exact hlow
   have hft := extracted_escape_sanitize_flags_fullTraceRefines hrun hlow hlowQ runtime
-    (State.initial ⟨0, 0⟩ process witnessConst42Call.args)
+    (State.initial ⟨0, 0⟩ process witnessStackTupleCall.args)
   exact ⟨witnessHeapTupleProg, full, full, hrun, witnessHeapTupleProg_ne_witnessStackTupleProg,
     hlow, hlowQ, hvalid, hentry, hft, hexec,
     hft.finite [Event.evReturn (.tuple [])] ⟨[Event.evReturn (.tuple [])], hexec, rfl⟩⟩

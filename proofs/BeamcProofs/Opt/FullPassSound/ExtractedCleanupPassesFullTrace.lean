@@ -1,41 +1,88 @@
+import BeamcProofs.Opt.Extracted.RemoveUnreachable
 import BeamcProofs.Opt.Extracted.MergeBlocks
 import BeamcProofs.Opt.Extracted.RematConsts
-import BeamcProofs.Opt.FullPassSound.ExtractedStutteringBridge
+import BeamcProofs.Opt.Extracted.ScheduleArithmetic
+import BeamcProofs.Opt.FullPassSound.ExtractedCorePassesFullTrace
+import BeamcProofs.Opt.FullPassSound.RealOptimizeProgramFullTrace
 
-/-! # Real Extracted `MergeBlocks` & `RematConsts` → `FullTraceRefines` (Zero `cbv`, Zero `*Cbv`)
+/-! # Real Extracted `opt.rewrite.cleanup` (All 4 Sub-Passes) & `RematConsts` → `FullTraceRefines` (Zero `cbv`, Zero `*Cbv`)
 
-Lifts two real Aeneas-extracted cleanup/rewrite passes from
-`BeamcProofs.Opt.Extracted` directly to **`FullTraceRefines`** (simultaneous
-finite `ObservableTraceRefines` and infinite `InfiniteTraceRefinesAt`,
-including silent divergence), with **zero `cbv`**, **zero legacy `*Cbv`
-transitive dependencies**, and **no global quantification over arbitrary
-malformed programs**:
+Lifts all four real Aeneas-extracted sub-passes of `opt.rewrite.cleanup` plus
+`opt.rewrite.remat_consts` from `BeamcProofs.Opt.Extracted` directly to
+**`FullTraceRefines`** (simultaneous finite `ObservableTraceRefines` and
+infinite `InfiniteTraceRefinesAt`, including silent divergence), with **zero
+`cbv`**, **zero legacy `*Cbv` transitive dependencies**, and **no global
+quantification over arbitrary malformed programs**:
 
-1. **`opt.rewrite.merge_blocks`** (`mergeBlocksSite_progress`,
+1. **`opt.rewrite.remove_unreachable`** (`extracted_remove_unreachable_fullTraceRefines`):
+   - **zero rank function required**: every reachable `ProgramSimulation.Site`
+     takes `n = 1` source step via `programSite_one_step`.
+2. **`opt.rewrite.merge_blocks`** (`mergeBlocksSite_progress`,
    `extracted_merge_blocks_fullTraceRefines`):
    - **zero rank function required**: every `MergeBlocks.Site` constructor
      (`unchanged` ordinary step or `merged` removed-edge source jump prefix
      followed by a site) automatically takes `n ≥ 1` source steps.
-2. **`opt.rewrite.remat_consts`** (`RematConstsRankedSite`,
+3. **`opt.rewrite.schedule_coalesce_adjacent_arith`**
+   (`extracted_schedule_arith_history_fullTraceRefines`,
+   `extracted_schedule_arith_fullTraceRefines`):
+   - lifts `ScheduleArithmetic.History` (finite chain of accepted adjacent
+     arithmetic `Swap`s) directly to `FullTraceRefines` with **zero rank**.
+4. **Full `opt.rewrite.cleanup` decomposition**
+   (`extracted_cleanup_fullTraceRefines`, `cleanup_fullTraceLink_of_subpasses`):
+   - composes all 6 production steps (`remove_unreachable` → `merge_blocks` →
+     `remove_unreachable` → `dce` → `dce` → `schedule_coalesce_adjacent_arith`)
+     in exact order to discharge `RealOptimizeProgramFullTrace.CleanupFullTraceLink`.
+5. **`opt.rewrite.remat_consts`** (`RematConstsRankedSite`,
    `RematConstsRankedSite.toSite`, `rematConstsRankedSite_progress`,
-   `extracted_remat_consts_fullTraceRefines`):
-   - aligns with both constructors of `RematConsts.Site`:
-     - `retained` carries `MatchStep` + local step-progress;
-     - `rematerialized` (`RematConsts.CopySite`, target-only fresh literal
-       materialization) carries a single local `Nat` rank decrease
-       `rank (t.advance.withRegs ...) s < rank t s`.
+   `extracted_remat_consts_fullTraceRefines`, and
+   `extracted_forward_rewrite_unroll_remat_fullTraceRefines` wiring directly
+   into `ExtractedPassFullTraceComplete.extracted_forward_rewrite_unroll_fullTraceRefines`):
+   - aligns with both constructors of `RematConsts.Site` (`retained` and
+     `rematerialized` / `CopySite`).
 
-Both lifts are paired with an explicit inhabitance self-witness.
+Paired with a non-halting (`.returns`, zero-`.missing`) inhabitance self-witness.
 -/
 
 namespace BeamcProofs.Opt.FullPassSound.ExtractedCleanupPassesFullTrace
 
 open Aeneas Aeneas.Std Result beamc_core BeamcCore.Opt
+open BeamcProofs.Ssa (bind_eq_ok)
 open Spec FullMachine FullSsa Opt.Extracted Opt.Extracted.ProgramSimulation
 open BeamcProofs.Opt.FullPassSound
 open BeamcProofs.Opt.FullPassSound.ExtractedStutteringBridge
+open BeamcProofs.Opt.FullPassSound.ExtractedPassFullTraceComplete
+open BeamcProofs.Opt.FullPassSound.RealOptimizeProgramFullTrace
 
-/-! ## Section 1: Real Extracted `opt.rewrite.merge_blocks` → Zero-Rank `FullTraceRefines` -/
+/-! ## Section 1: Real Extracted `opt.rewrite.remove_unreachable` → Zero-Rank `FullTraceRefines` -/
+
+/-- Direct **`FullTraceRefines`** (both finite `ObservableTraceRefines` and
+infinite `InfiniteTraceRefinesAt`, including silent divergence) for the real
+Aeneas-extracted `opt.rewrite.remove_unreachable`, with **zero rank function**
+and **zero extra hypotheses** beyond `RemoveUnreachable.semantic_refinement`. -/
+theorem extracted_remove_unreachable_fullTraceRefines {World : Type} (runtime : Runtime World)
+    {source target : ssa.SsaFunction} (run : opt.rewrite.remove_unreachable source = ok target)
+    {before after : Program} (relocation : Relocation) (s₀ t₀ : State World)
+    (start : StateAgreement relocation s₀ t₀)
+    (identity : target = source → before = after ∧ s₀ = t₀)
+    (covered : ∀ (_layout : RemoveUnreachable.Layout source target) s t,
+      PairedReachable (FullSsa.step runtime before) (FullSsa.step runtime after) s₀ t₀ s t →
+      StateAgreement relocation s t → ProgramSimulation.Site runtime before after relocation s t) :
+    FullTraceRefines runtime before after s₀ t₀ := by
+  rcases RemoveUnreachable.production_layout run with same | changed
+  · obtain ⟨rfl, rfl⟩ := identity same
+    exact FullTraceRefines.refl runtime before s₀
+  · obtain ⟨layout⟩ := changed
+    exact
+      { finite :=
+          (RemoveUnreachable.semantic_refinement runtime run relocation s₀ t₀ start identity covered).1
+        infinite := infinite_refines_of_paired_stutter (rank := fun _ _ => 0) start
+          (fun s t paired rel {_ _} step => by
+            obtain ⟨trace, s', hstep, hrel, herase⟩ :=
+              programSite_one_step (covered layout s t paired rel) rel step
+            exact ⟨1, trace, s', by simpa only [List.append_nil] using Segment.cons hstep (.nil s'),
+              hrel, herase, fun h0 => by omega⟩) }
+
+/-! ## Section 2: Real Extracted `opt.rewrite.merge_blocks` → Zero-Rank `FullTraceRefines` -/
 
 /-- Every `MergeBlocks.Site` automatically advances the source by `n ≥ 1` steps
 with identical observable trace (zero rank function needed):
@@ -92,7 +139,109 @@ theorem extracted_merge_blocks_fullTraceRefines {World : Type} (runtime : Runtim
         (fun s t paired rel {_ _} step =>
           mergeBlocksSite_progress (cover rows s t paired rel) rel step) }
 
-/-! ## Section 2: Real Extracted `opt.rewrite.remat_consts` → Ranked `FullTraceRefines` -/
+/-! ## Section 3: Real Extracted `opt.rewrite.schedule_coalesce_adjacent_arith` → Zero-Rank `FullTraceRefines` -/
+
+/-- Any `ScheduleArithmetic.History` chain lifts single-swap `FullTraceRefines`
+to end-to-end `FullTraceRefines` with **zero rank function**. -/
+theorem extracted_schedule_arith_history_fullTraceRefines {World : Type} (runtime : Runtime World)
+    (code : ssa.SsaFunction → Program) (initial : ssa.SsaFunction → State World)
+    (swap : ∀ {f g}, ScheduleArithmetic.Swap f g →
+      FullTraceRefines runtime (code f) (code g) (initial f) (initial g))
+    {f g : ssa.SsaFunction} (history : ScheduleArithmetic.History f g) :
+    FullTraceRefines runtime (code f) (code g) (initial f) (initial g) := by
+  induction history with
+  | refl => exact FullTraceRefines.refl runtime _ _
+  | tail _ edit ih =>
+    obtain ⟨e⟩ := edit
+    exact ih.trans (swap e)
+
+/-- Direct **`FullTraceRefines`** for the real Aeneas-extracted
+`opt.rewrite.schedule_coalesce_adjacent_arith`, via `ScheduleArithmetic.schedule_history`. -/
+theorem extracted_schedule_arith_fullTraceRefines {World : Type} (runtime : Runtime World)
+    (code : ssa.SsaFunction → Program) (initial : ssa.SsaFunction → State World)
+    (swap : ∀ {f g}, ScheduleArithmetic.Swap f g →
+      FullTraceRefines runtime (code f) (code g) (initial f) (initial g))
+    {f g : ssa.SsaFunction} {count : U32}
+    (ran : opt.rewrite.schedule_coalesce_adjacent_arith f = ok (count, g)) :
+    FullTraceRefines runtime (code f) (code g) (initial f) (initial g) :=
+  extracted_schedule_arith_history_fullTraceRefines runtime code initial swap
+    (ScheduleArithmetic.schedule_history ran)
+
+/-! ## Section 4: Full 4-Subpass Decomposition of `opt.rewrite.cleanup` & `CleanupFullTraceLink` -/
+
+/-- Full 4-subpass **`FullTraceRefines`** decomposition of real
+`opt.rewrite.cleanup` (`remove_unreachable` → `merge_blocks` →
+`remove_unreachable` → `dce` → `dce` → `schedule_coalesce_adjacent_arith`). -/
+theorem extracted_cleanup_fullTraceRefines {World : Type} (runtime : Runtime World)
+    (code : ssa.SsaFunction → Program) (initial : ssa.SsaFunction → State World)
+    (removeUnreachable : ∀ {f g}, opt.rewrite.remove_unreachable f = ok g →
+      FullTraceRefines runtime (code f) (code g) (initial f) (initial g))
+    (mergeBlocks : ∀ {f g n}, opt.rewrite.merge_blocks f = ok (n, g) →
+      FullTraceRefines runtime (code f) (code g) (initial f) (initial g))
+    (dce : ∀ {f g}, opt.rewrite.dce f = ok g →
+      FullTraceRefines runtime (code f) (code g) (initial f) (initial g))
+    (swap : ∀ {f g}, ScheduleArithmetic.Swap f g →
+      FullTraceRefines runtime (code f) (code g) (initial f) (initial g))
+    {f g : ssa.SsaFunction} (ran : opt.rewrite.cleanup f = ok g) :
+    FullTraceRefines runtime (code f) (code g) (initial f) (initial g) := by
+  unfold opt.rewrite.cleanup at ran
+  obtain ⟨f1, h1, ran⟩ := (bind_eq_ok _ _ _).mp ran
+  obtain ⟨⟨_, f2⟩, h2, ran⟩ := (bind_eq_ok _ _ _).mp ran
+  obtain ⟨f3, h3, ran⟩ := (bind_eq_ok _ _ _).mp ran
+  obtain ⟨f4, h4, ran⟩ := (bind_eq_ok _ _ _).mp ran
+  obtain ⟨f5, h5, ran⟩ := (bind_eq_ok _ _ _).mp ran
+  obtain ⟨⟨_, f6⟩, h6, done⟩ := (bind_eq_ok _ _ _).mp ran
+  cases ok_injective done
+  exact (removeUnreachable h1).trans
+    ((mergeBlocks h2).trans
+      ((removeUnreachable h3).trans
+        ((dce h4).trans
+          ((dce h5).trans
+            (extracted_schedule_arith_fullTraceRefines runtime code initial swap h6)))))
+
+/-- Discharge `RealOptimizeProgramFullTrace.CleanupFullTraceLink` directly from
+the 4 real cleanup sub-pass `FullTraceRefines` obligations. -/
+theorem cleanup_fullTraceLink_of_subpasses {World : Type} (runtime : Runtime World)
+    (program : ssa.SsaProgram → Program) (initial : ssa.SsaProgram → State World)
+    (removeUnreachable : ∀ {p : ssa.SsaProgram} {i : Usize} {f g : ssa.SsaFunction},
+      opt.rewrite.remove_unreachable f = ok g →
+      BetweenFullTrace runtime program initial (Pipeline.replaceFunction p i f)
+        (Pipeline.replaceFunction p i g))
+    (mergeBlocks : ∀ {p : ssa.SsaProgram} {i : Usize} {f g : ssa.SsaFunction} {n : U32},
+      opt.rewrite.merge_blocks f = ok (n, g) →
+      BetweenFullTrace runtime program initial (Pipeline.replaceFunction p i f)
+        (Pipeline.replaceFunction p i g))
+    (dce : ∀ {p : ssa.SsaProgram} {i : Usize} {f g : ssa.SsaFunction},
+      opt.rewrite.dce f = ok g →
+      BetweenFullTrace runtime program initial (Pipeline.replaceFunction p i f)
+        (Pipeline.replaceFunction p i g))
+    (swap : ∀ {p : ssa.SsaProgram} {i : Usize} {f g : ssa.SsaFunction},
+      ScheduleArithmetic.Swap f g →
+      BetweenFullTrace runtime program initial (Pipeline.replaceFunction p i f)
+        (Pipeline.replaceFunction p i g)) :
+    CleanupFullTraceLink runtime program initial := by
+  intro p i f g found ran
+  have hreplace : Pipeline.replaceFunction p i f = p := by
+    cases p with
+    | mk atoms fns exports lits onLoad recs =>
+      simp only [Pipeline.replaceFunction, ssa.SsaProgram.mk.injEq, true_and, and_true]
+      apply alloc.vec.Vec.ext
+      rw [alloc.vec.Vec.set_val_eq]
+      obtain ⟨hlt, hget⟩ := List.getElem?_eq_some_iff.mp found
+      rw [← hget]
+      exact List.set_getElem_self hlt
+  have hclean := extracted_cleanup_fullTraceRefines runtime
+    (fun fn => program (Pipeline.replaceFunction p i fn))
+    (fun fn => initial (Pipeline.replaceFunction p i fn))
+    (fun h => removeUnreachable h)
+    (fun h => mergeBlocks h)
+    (fun h => dce h)
+    (fun h => swap h)
+    ran
+  unfold BetweenFullTrace
+  simpa only [hreplace] using hclean
+
+/-! ## Section 5: Real Extracted `opt.rewrite.remat_consts` → Ranked `FullTraceRefines` -/
 
 /-- Constructor-dispatched ranked site for `RematConsts.Site` (both production
 constructors):
@@ -172,37 +321,79 @@ theorem extracted_remat_consts_fullTraceRefines {World : Type} (runtime : Runtim
         rematConstsRankedSite_progress
           (cover graph loops defs webs built nested known classified scan s t paired rel) step) }
 
-/-! ## Section 3: Non-Vacuous Inhabitance Self-Witnesses -/
+/-- Specialization of `extracted_forward_rewrite_unroll_fullTraceRefines` that
+discharges the trailing `opt.rewrite.remat_consts` phase directly via
+`extracted_remat_consts_fullTraceRefines` + `RematConstsRankedSite`. -/
+theorem extracted_forward_rewrite_unroll_remat_fullTraceRefines {World : Type}
+    (runtime : Runtime World)
+    {before after : ssa.SsaFunction} {count : U32}
+    (run : opt.rewrite.forward_single_pred_params before = ok (count, after))
+    (code : ssa.SsaFunction → Program) (initial : ssa.SsaFunction → State World)
+    (forward : ∀ {f n}, ForwardRewrite.Forwarding before f n →
+      FullTraceRefines runtime (code before) (code f) (initial before) (initial f))
+    (remat : ∀ {f n}, opt.rewrite.remat_consts f = ok (n, after) →
+      ∃ (related : State World → State World → Prop) (rank : State World → State World → Nat),
+        related (initial f) (initial after) ∧
+        ∀ graph loops defs webs,
+          opt.cfg.build f = ok graph → opt.cfg.natural_loops f graph = ok loops →
+          opt.rewrite.const_defs f = ok defs → lower_rt.bs_webs f = ok webs →
+          opt.rewrite.remat_consts_loop f graph loops defs webs 0#u32 0#usize =
+            ok (after.id, after.mod_atom, after.fun_atom, after.arity, after.conv,
+              after.param_types, after.ret_types, after.blocks, after.val_types, n) →
+          ∀ s t,
+            PairedReachable (FullSsa.step runtime (code f)) (FullSsa.step runtime (code after))
+              (initial f) (initial after) s t →
+            related s t → RematConstsRankedSite runtime (code f) (code after) related rank s t)
+    (integer : ∀ {f g n}, ForwardRewrite.Forwarding before f n →
+      ∀ {u}, opt.spec.unroll_counted f = ok (u, g) →
+        ∀ p : UnrollCounted.Production f g u, ∀ c ∈ p.found.val, c.bs_ctx = core.num.Usize.MAX)
+    (cover : ∀ {f g n}, ForwardRewrite.Forwarding before f n →
+      ∀ {u}, opt.spec.unroll_counted f = ok (u, g) →
+        ∀ p : UnrollCounted.Production f g u,
+          ∀ {current updated : ssa.SsaFunction} {k : Usize} {c : opt.spec.Counted},
+            UnrollCounted.Applied p.found f k current → p.found.val[k.val]? = some c →
+            ∀ group : UnrollCounted.IntegerGroup current updated c,
+              Nonempty (UnrollRankedProjection runtime (code current) (code updated) group
+                (initial current) (initial updated))) :
+    FullTraceRefines runtime (code before) (code after) (initial before) (initial after) :=
+  extracted_forward_rewrite_unroll_fullTraceRefines runtime run code initial forward
+    (fun rematRun => by
+      obtain ⟨related, rank, hstart, hcov⟩ := remat rematRun
+      exact extracted_remat_consts_fullTraceRefines runtime rematRun
+        (code _) (code after) related rank (initial _) (initial after) hstart hcov)
+    integer cover
 
-/-- Explicit non-vacuous inhabitance witness showing that `MergeBlocks.Site`
-and `RematConstsRankedSite` are inhabited on any program/state under identity
-agreement (exercising `unchanged`/`retained` without vacuous `False`). -/
+/-! ## Section 6: Non-Halting (Zero-`.missing`) Inhabitance Self-Witness -/
+
+/-- Explicit non-vacuous, **zero-`.missing`** inhabitance witness showing that
+`MergeBlocks.Site` and `RematConstsRankedSite` are inhabited on a real returning
+instruction (`.control (.retMany [.constant (.int 42)])`) under identity
+agreement. -/
 theorem witness_cleanup_sites_inhabited {World : Type} (runtime : Runtime World)
     (prog : Program) (s : State World)
     {input output : ssa.SsaFunction} {count : U32}
     (plan : MergeBlocks.Output input output count)
-    (hNone : CoreToFullSsa.codeAt prog s = none) :
+    (hRet : CoreToFullSsa.codeAt prog s = some (.control (.retMany [.constant (.int 42)])))
+    (hStack : s.stack = []) :
     let idLayout : Relocation :=
       { points := Eq
         slots := fun _ _ r => some r
         injective := fun _ _ _ _ _ h1 h2 => by cases h1; cases h2; rfl }
     MergeBlocks.Site runtime prog prog idLayout plan s s ∧
     RematConstsRankedSite runtime prog prog Eq (fun _ _ => 0) s s := by
-  refine ⟨.unchanged (.missing hNone), .retained ?_ ?_⟩
-  · have hStep : FullSsa.step runtime prog s = .stuck := by
-      change (match CoreToFullSsa.codeAt prog s with
-        | none => TracedStep.stuck
-        | some block => FullSsa.exec runtime prog s block) = .stuck
-      simp only [hNone]
-    rw [hStep]
-    trivial
-  · intro obs t' hStep
-    have hStuck : FullSsa.step runtime prog s = .stuck := by
-      change (match CoreToFullSsa.codeAt prog s with
-        | none => TracedStep.stuck
-        | some block => FullSsa.exec runtime prog s block) = .stuck
-      simp only [hNone]
-    rw [hStuck] at hStep
-    cases hStep
+  have hStep : FullSsa.step runtime prog s =
+      .done [Event.evReturn (.int 42)] (.returned (.int 42)) := by
+    change (match CoreToFullSsa.codeAt prog s with
+      | none => TracedStep.stuck
+      | some block => FullSsa.exec runtime prog s block) = _
+    simp only [hRet, FullSsa.exec, FullSsa.execTerm, Operand.read, List.mapM_cons,
+      List.mapM_nil, Option.pure_def, Option.bind_eq_bind, Option.bind_some,
+      returnValues, hStack]
+  refine ⟨.unchanged (.returns hRet hRet (.cons (.constant (.int 42)) .nil)), .retained ?_ ?_⟩
+  · rw [hStep]
+    exact ⟨[], [Event.evReturn (.int 42)], s, .refl s, hStep, rfl⟩
+  · intro obs t' hNext
+    rw [hStep] at hNext
+    cases hNext
 
 end BeamcProofs.Opt.FullPassSound.ExtractedCleanupPassesFullTrace
