@@ -1202,24 +1202,38 @@ fn bin_bytes(t: Eterm) -> Result<&'static [u8], Exc> {
     binary::as_bytes(t).ok_or_else(Exc::badarg)
 }
 
+/// Search patterns of `binary:match/split/...`.
+enum Pats {
+    One(&'static [u8]),
+    Many(Vec<&'static [u8]>),
+}
+
+impl Pats {
+    fn as_slice(&self) -> &[&'static [u8]] {
+        match self {
+            Pats::One(p) => core::slice::from_ref(p),
+            Pats::Many(v) => v,
+        }
+    }
+}
+
 /// Search patterns: a non-empty binary, a non-empty list of non-empty binaries, or a
 /// `binary:compile_pattern/1` result (`{bm | ac, Pattern}`).
-fn patterns(t: Eterm) -> Result<Vec<&'static [u8]>, Exc> {
+fn patterns(t: Eterm) -> Result<Pats, Exc> {
     let t = compiled_pattern_source(t).unwrap_or(t);
-    let v: Vec<Eterm> = if t.is_binary() { vec![t] } else { list_vec(t)? };
-    if v.is_empty() {
+    let pat = |b: Eterm| match bin_bytes(b)? {
+        [] => Err(Exc::badarg()),
+        s => Ok(s),
+    };
+    if t.is_binary() {
+        return Ok(Pats::One(pat(t)?));
+    }
+    if t.proper_list_len().ok_or_else(Exc::badarg)? == 0 {
         return Err(Exc::badarg());
     }
-    v.into_iter()
-        .map(|b| {
-            let s = bin_bytes(b)?;
-            if s.is_empty() {
-                Err(Exc::badarg())
-            } else {
-                Ok(s)
-            }
-        })
-        .collect()
+    Ok(Pats::Many(
+        t.list_iter().map(pat).collect::<Result<_, _>>()?,
+    ))
 }
 
 /// `{scope, {Start, Len}}` as a byte range of `n`.
@@ -1246,22 +1260,57 @@ fn part_range(n: usize, pos: Eterm, len: Eterm) -> Result<(usize, usize), Exc> {
     Ok((s as usize, e as usize))
 }
 
-/// Leftmost-longest match of any pattern in `hay[from..to]`: `(pos, len)`.
-fn find_any(hay: &[u8], pats: &[&[u8]], from: usize, to: usize) -> Option<(usize, usize)> {
-    let mut i = from;
-    while i < to {
-        let mut best: Option<usize> = None;
+/// Leftmost-longest matcher for several patterns: candidate positions are found by the
+/// patterns' first bytes (`memchr` for up to three distinct ones, a byte table otherwise).
+struct AnyFinder<'a> {
+    pats: &'a [&'a [u8]],
+    firsts: Vec<u8>,
+    table: [bool; 256],
+}
+
+impl<'a> AnyFinder<'a> {
+    fn new(pats: &'a [&'a [u8]]) -> Self {
+        let mut table = [false; 256];
+        let mut firsts = Vec::new();
         for pat in pats {
-            if i + pat.len() <= to && &hay[i..i + pat.len()] == *pat {
-                best = Some(best.map_or(pat.len(), |b: usize| b.max(pat.len())));
+            let b = pat[0];
+            if !table[b as usize] {
+                table[b as usize] = true;
+                firsts.push(b);
             }
         }
-        if let Some(l) = best {
-            return Some((i, l));
+        AnyFinder {
+            pats,
+            firsts,
+            table,
         }
-        i += 1;
     }
-    None
+
+    /// Leftmost-longest match inside `hay[from..to]`: `(pos, len)`.
+    fn find(&self, hay: &[u8], from: usize, to: usize) -> Option<(usize, usize)> {
+        let mut i = from;
+        while i < to {
+            let window = &hay[i..to];
+            let at = match *self.firsts.as_slice() {
+                [a] => memchr::memchr(a, window),
+                [a, b] => memchr::memchr2(a, b, window),
+                [a, b, c] => memchr::memchr3(a, b, c, window),
+                _ => window.iter().position(|b| self.table[*b as usize]),
+            }?;
+            let c = i + at;
+            let longest = self
+                .pats
+                .iter()
+                .filter(|pat| c + pat.len() <= to && hay[c..c + pat.len()] == ***pat)
+                .map(|pat| pat.len())
+                .max();
+            if let Some(len) = longest {
+                return Some((c, len));
+            }
+            i = c + 1;
+        }
+        None
+    }
 }
 
 struct SearchOpts {
@@ -1283,18 +1332,19 @@ fn search_opts(t: Option<Eterm>, n: usize) -> Result<SearchOpts, Exc> {
     let Some(t) = t else {
         return Ok(o);
     };
-    for opt in list_vec(t)? {
-        if opt == a("global") {
+    t.proper_list_len().ok_or_else(Exc::badarg)?;
+    for opt in t.list_iter() {
+        if opt == crate::atom!("global") {
             o.global = true;
-        } else if opt == a("trim") {
+        } else if opt == crate::atom!("trim") {
             o.trim = true;
-        } else if opt == a("trim_all") {
+        } else if opt == crate::atom!("trim_all") {
             o.trim_all = true;
         } else if opt.is_tuple() && opt.tuple_elems().len() == 2 {
             let [k, v] = [opt.tuple_elems()[0], opt.tuple_elems()[1]];
-            if k == a("scope") {
+            if k == crate::atom!("scope") {
                 o.scope = scope_of(v, n)?;
-            } else if k == a("insert_replaced") {
+            } else if k == crate::atom!("insert_replaced") {
                 if v.as_small().is_some() {
                     o.insert_at = vec![small_usize(v)?];
                 } else {
@@ -1314,15 +1364,15 @@ fn search_opts(t: Option<Eterm>, n: usize) -> Result<SearchOpts, Exc> {
 }
 
 /// All (or the first) non-overlapping matches inside the scope, found lazily: one pattern
-/// is searched with `memchr::memmem`, several leftmost-longest by [`find_any`].
+/// is searched with `memchr::memmem`, several leftmost-longest by [`AnyFinder`].
 fn matches_in<'a>(
     hay: &'a [u8],
     pats: &'a [&'a [u8]],
     o: &SearchOpts,
 ) -> impl Iterator<Item = (usize, usize)> + 'a {
-    let finder = match pats {
-        [pat] => Some(memchr::memmem::Finder::new(*pat)),
-        _ => None,
+    let (finder, any) = match pats {
+        [pat] => (Some(memchr::memmem::Finder::new(*pat)), None),
+        _ => (None, Some(AnyFinder::new(pats))),
     };
     let (mut i, end, global) = (o.scope.0, o.scope.1, o.global);
     let mut done = false;
@@ -1332,7 +1382,7 @@ fn matches_in<'a>(
         }
         let found = match &finder {
             Some(f) => f.find(&hay[i..end]).map(|at| (i + at, f.needle().len())),
-            None => find_any(hay, pats, i, end),
+            None => any.as_ref().and_then(|f| f.find(hay, i, end)),
         };
         match found {
             Some((pos, len)) => {
@@ -1348,6 +1398,18 @@ fn matches_in<'a>(
     })
 }
 
+/// Bytes `[s, e)` of the binary `t` whose bytes are `hay`: a heap binary when small (so no
+/// small part keeps a large parent alive), otherwise a sub-binary sharing `t`'s storage,
+/// as ERTS does.
+fn byte_part(p: &mut Process, t: Eterm, hay: &[u8], s: usize, e: usize) -> Eterm {
+    if e - s <= crate::term::HEAP_BIN_LIMIT {
+        return heap::make_binary(p, &hay[s..e]);
+    }
+    // `hay` is a byte-aligned view (`bin_bytes`), so the root offset is whole bytes.
+    let (root, off) = binary::unwrap_root(t);
+    heap::make_sub_binary(p, root, off + 8 * s as u64, 8 * (e - s) as u64)
+}
+
 pub fn binary_split(p: &mut Process, x: &[Eterm]) -> BifResult {
     let hay = bin_bytes(x[0])?;
     let pats = patterns(x[1])?;
@@ -1356,34 +1418,41 @@ pub fn binary_split(p: &mut Process, x: &[Eterm]) -> BifResult {
     // Parts go straight onto the heap as they are found. `trim` drops trailing empty
     // parts: empty parts are held back (counted) until a non-empty one follows.
     let mut list = heap::ListBuilder::new();
+    let mut empty = Eterm::NIL;
     let mut held_empty = 0usize;
     let mut last = 0;
-    let ends = matches_in(hay, &pats, &o)
+    let ends = matches_in(hay, pats.as_slice(), &o)
         .map(|(pos, len)| (pos, pos + len))
         .chain(core::iter::once((hay.len(), hay.len())));
     for (pos, next) in ends {
-        let part = &hay[last..pos];
+        let (start, end) = (last, pos);
         last = next;
-        if part.is_empty() {
+        if start == end {
             if !o.trim_all {
                 held_empty += 1;
             }
             continue;
         }
-        for _ in 0..core::mem::take(&mut held_empty) {
-            let empty = heap::make_binary(p, &[]);
-            list.push(p, empty);
+        if held_empty > 0 {
+            push_empty_parts(p, &mut list, &mut empty, core::mem::take(&mut held_empty));
         }
-        let bin = heap::make_binary(p, part);
-        list.push(p, bin);
+        let part = byte_part(p, x[0], hay, start, end);
+        list.push(p, part);
     }
     if !o.trim {
-        for _ in 0..held_empty {
-            let empty = heap::make_binary(p, &[]);
-            list.push(p, empty);
-        }
+        push_empty_parts(p, &mut list, &mut empty, held_empty);
     }
     Ok(list.finish(Eterm::NIL))
+}
+
+/// Pushes `n` empty binaries, sharing one immutable `<<>>` term.
+fn push_empty_parts(p: &mut Process, list: &mut heap::ListBuilder, empty: &mut Eterm, n: usize) {
+    if n > 0 && empty.is_nil() {
+        *empty = heap::make_binary(p, &[]);
+    }
+    for _ in 0..n {
+        list.push(p, *empty);
+    }
 }
 
 pub fn binary_match(p: &mut Process, x: &[Eterm]) -> BifResult {
@@ -1392,7 +1461,7 @@ pub fn binary_match(p: &mut Process, x: &[Eterm]) -> BifResult {
     let mut o = search_opts(x.get(2).copied(), hay.len())?;
     o.global = false;
     charge(p, hay.len());
-    let first = matches_in(hay, &pats, &o).next();
+    let first = matches_in(hay, pats.as_slice(), &o).next();
     Ok(match first {
         Some((pos, len)) => {
             heap::make_tuple(p, &[Eterm::small(pos as i64), Eterm::small(len as i64)])
@@ -1408,7 +1477,7 @@ pub fn binary_matches(p: &mut Process, x: &[Eterm]) -> BifResult {
     o.global = true;
     charge(p, hay.len());
     let mut list = heap::ListBuilder::new();
-    for (pos, len) in matches_in(hay, &pats, &o) {
+    for (pos, len) in matches_in(hay, pats.as_slice(), &o) {
         let m = heap::make_tuple(p, &[Eterm::small(pos as i64), Eterm::small(len as i64)]);
         list.push(p, m);
     }
@@ -1426,7 +1495,7 @@ pub fn binary_replace(p: &mut Process, x: &[Eterm]) -> BifResult {
     charge(p, hay.len());
     let mut out = Vec::with_capacity(hay.len());
     let mut last = 0;
-    for (pos, len) in matches_in(hay, &pats, &o) {
+    for (pos, len) in matches_in(hay, pats.as_slice(), &o) {
         out.extend_from_slice(&hay[last..pos]);
         let mut prev = 0;
         let mut ins = o.insert_at.clone();
@@ -1450,7 +1519,7 @@ pub fn binary_part(p: &mut Process, x: &[Eterm]) -> BifResult {
     } else {
         part_range(hay.len(), x[1], x[2])?
     };
-    Ok(heap::make_binary(p, &hay[s..e]))
+    Ok(byte_part(p, x[0], hay, s, e))
 }
 
 pub fn binary_at(_: &mut Process, x: &[Eterm]) -> BifResult {
@@ -1471,7 +1540,7 @@ fn compiled_pattern_source(t: Eterm) -> Option<Eterm> {
 /// `{ac, P}` (several), accepted by `match`/`matches`/`split`/`replace`. Matching is done on
 /// demand, so the "compiled" form only carries the validated source pattern.
 pub fn binary_compile_pattern(p: &mut Process, x: &[Eterm]) -> BifResult {
-    let n = patterns(x[0])?.len();
+    let n = patterns(x[0])?.as_slice().len();
     let src = compiled_pattern_source(x[0]).unwrap_or(x[0]);
     let kind = if n == 1 {
         crate::atom!("bm")
