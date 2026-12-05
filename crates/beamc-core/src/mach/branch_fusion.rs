@@ -134,6 +134,13 @@ pub(super) fn eq_branches(
         branch_cond(s, Cond::Eq, equal, unequal, next);
         return Ok(());
     }
+    if s.compact_cold {
+        let regs = cold_live_bif_cmp_regs(s);
+        call_bif_cmp_compact(s, lhs, rhs, mode, &regs)?;
+        emit_restores(s, &regs);
+        branch_cond(s, Cond::Eq, equal, unequal, next);
+        return Ok(());
+    }
     let slow = new_label(s);
     let sp = next_safepoint(s);
     let regs = cold_live_bif_cmp_regs(s);
@@ -241,7 +248,7 @@ mod tests {
             on_load: vec![],
             records: vec![],
         };
-        select_function(&prog, 0, target, &[], &[false])
+        select_function(&prog, 0, target, &[], &[false], false)
             .expect("select fused prim branch")
             .ops
     }
@@ -276,6 +283,84 @@ mod tests {
             assert!(
                 ops.iter().any(|op| matches!(op, MachOp::SetCC { .. })),
                 "multi-use IsFunctionArity must materialize Bool via SetCC on {target:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn compact_cold_eq_branches_emits_direct_bif_cmp() {
+        use crate::lower_rt::{lower_function, LowProgram};
+        use crate::ssa::{verify_function, BlockId, CallConv, FuncId, SsaBlock, SsaFunction, SsaInstr, SsaTerm, ValId, ValType};
+        use alloc::vec;
+        let f = SsaFunction {
+            id: FuncId(0),
+            mod_atom: 0,
+            fun_atom: 0,
+            arity: 2,
+            conv: CallConv::Boxed,
+            param_types: vec![ValType::Term, ValType::Term],
+            ret_types: vec![ValType::Term],
+            val_types: vec![ValType::Term, ValType::Term, ValType::Bool],
+            blocks: vec![
+                SsaBlock {
+                    id: BlockId(0),
+                    params: vec![ValId(0), ValId(1)],
+                    instrs: vec![SsaInstr::CmpEq {
+                        dst: ValId(2),
+                        lhs: ValId(0),
+                        rhs: ValId(1),
+                    }],
+                    term: SsaTerm::Branch {
+                        cond: ValId(2),
+                        then_bb: BlockId(1),
+                        then_args: vec![],
+                        else_bb: BlockId(2),
+                        else_args: vec![],
+                    },
+                },
+                SsaBlock {
+                    id: BlockId(1),
+                    params: vec![],
+                    instrs: vec![],
+                    term: SsaTerm::Return(vec![ValId(0)]),
+                },
+                SsaBlock {
+                    id: BlockId(2),
+                    params: vec![],
+                    instrs: vec![],
+                    term: SsaTerm::Return(vec![ValId(1)]),
+                },
+            ],
+        };
+        verify_function(&f).expect("valid SSA");
+        let prog = LowProgram {
+            atom_table: vec![],
+            functions: vec![lower_function(&f).expect("lower")],
+            exports: vec![],
+            literals: vec![],
+            on_load: vec![],
+            records: vec![],
+        };
+        for target in [Target::LinuxX86_64, Target::LinuxAArch64] {
+            let hot = select_function(&prog, 0, target, &[], &[false], false)
+                .expect("hot select")
+                .ops;
+            let cold = select_function(&prog, 0, target, &[], &[false], true)
+                .expect("cold select")
+                .ops;
+            assert!(
+                cold.iter().any(|op| matches!(op, MachOp::CallRt { sym: RtSym::BifCmp, .. })),
+                "compact_cold eq_branches must call BifCmp directly on {target:?}"
+            );
+            assert!(
+                !cold.iter().any(|op| matches!(op, MachOp::SetCC { .. })),
+                "compact_cold eq_branches must remain fused without SetCC on {target:?}"
+            );
+            assert!(
+                cold.len() < hot.len(),
+                "compact_cold eq_branches ({}) should be shorter than hot ({}) on {target:?}",
+                cold.len(),
+                hot.len()
             );
         }
     }

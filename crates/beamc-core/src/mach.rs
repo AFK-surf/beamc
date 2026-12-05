@@ -1878,6 +1878,9 @@ struct Sel<'a> {
     /// Labels where a cold runtime path (`sel_cold_runtime`) rejoins, with the registers it
     /// restores (see `forward_spill_loads`).
     rejoin: Vec<(u32, u64)>,
+    /// True for large cold functions (per `compute_compact_cold`) that prefer compact
+    /// out-of-line runtime calls over speculative inline fast paths and cold slow-path stubs.
+    compact_cold: bool,
 }
 
 fn emit(s: &mut Sel, op: MachOp) {
@@ -2948,6 +2951,48 @@ fn emit_compare_lt_term(s: &mut Sel, ins: &SsaInstr) -> Result<Cond, CompileErro
     Ok(if ge { Cond::Ge } else { Cond::Lt })
 }
 
+/// Save `regs`, invoke `call_rt`, preserve `cret` into `s0` if `cret` is in `regs`,
+/// restore `regs`, and return the register holding the call result.
+fn call_rt_preserving(
+    s: &mut Sel,
+    sym: RtSym,
+    args: &[RtArg],
+    sp: u32,
+    regs: &[u8],
+) -> Result<u8, CompileError> {
+    emit_saves(s, regs);
+    call_rt(s, sym, args, sp)?;
+    let cret = s.ri.cret;
+    let res_reg = if regs_contains(regs, cret) {
+        let s0 = s.ri.s0;
+        emit(s, MachOp::MovRR { dst: s0, src: cret });
+        s0
+    } else {
+        cret
+    };
+    emit_restores(s, regs);
+    Ok(res_reg)
+}
+
+/// Emit a compact inline `BifCmp` call (saving `regs` beforehand) and compare its return
+/// value against 0; caller emits any `SetCC` and `emit_restores(s, regs)`.
+fn call_bif_cmp_compact(
+    s: &mut Sel,
+    lhs: ValId,
+    rhs: ValId,
+    mode: TermCmp,
+    regs: &[u8],
+) -> Result<(), CompileError> {
+    let sp = next_safepoint(s);
+    let a1 = rt_val(s, lhs);
+    let a2 = rt_val(s, rhs);
+    let exact = if mode == TermCmp::Exact { 1 } else { 0 };
+    emit_saves(s, regs);
+    call_rt(s, RtSym::BifCmp, &[RtArg::Ctx, a1, a2, RtArg::Imm(exact)], sp)?;
+    emit(s, MachOp::CmpRI { a: s.ri.cret, imm: 0 });
+    Ok(())
+}
+
 fn sel_arith_term(
     s: &mut Sel,
     ins: &SsaInstr,
@@ -2963,6 +3008,20 @@ fn sel_arith_term(
     )?;
     let s0 = s.ri.s0;
     let s1 = s.ri.s1;
+    if s.compact_cold && overflow.is_none() {
+        let sym = match op {
+            AluOp::Add => RtSym::BifAdd,
+            AluOp::Sub => RtSym::BifSub,
+            _ => RtSym::BifMul,
+        };
+        let sp = next_safepoint(s);
+        let regs = cold_live_regs(s);
+        let a1 = rt_val(s, lhs);
+        let a2 = rt_val(s, rhs);
+        let res_reg = call_rt_preserving(s, sym, &[RtArg::Ctx, a1, a2], sp, &regs)?;
+        exc_check(s, Some(res_reg), None);
+        return put(s, dst, res_reg);
+    }
     let slow = match overflow {
         Some(bb) => bb.0,
         None => new_label(s),
@@ -3499,6 +3558,19 @@ fn sel_term_cmp(
     let s0 = s.ri.s0;
     let s1 = s.ri.s1;
     let cret = s.ri.cret;
+    if s.compact_cold {
+        let regs = cold_live_bif_cmp_regs(s);
+        call_bif_cmp_compact(s, lhs, rhs, mode, &regs)?;
+        let cond = match (mode, negate) {
+            (TermCmp::Lt, false) => Cond::Lt,
+            (TermCmp::Lt, true) => Cond::Ge,
+            (_, false) => Cond::Eq,
+            (_, true) => Cond::Ne,
+        };
+        emit(s, MachOp::SetCC { cond, dst: s0 });
+        emit_restores(s, &regs);
+        return finish_bool(s, dst, s0);
+    }
     let lbool = new_label(s);
     let lslow = new_label(s);
     let sp = next_safepoint(s);
@@ -5231,6 +5303,9 @@ fn sel_bif(
             && all_type(s, args, ValType::Term),
         "inline BIF operands must be Term",
     )?;
+    if s.compact_cold && !matches!(bif, InlineBif::MathSqrt) {
+        return sel_bif_dynamic(s, mod_atom, fun_atom, args, dsts[0], fail, None);
+    }
     let lslow = new_label(s);
     let ldone = new_label(s);
     let inline = bif_fast_path(s, bif, args, dsts[0], lslow)?;
@@ -5239,11 +5314,38 @@ fn sel_bif(
     }
     emit(s, MachOp::Label(ldone));
     // Cold: the BIF through the dynamic resolver (exact OTP results and exceptions).
+    sel_bif_dynamic(
+        s,
+        mod_atom,
+        fun_atom,
+        args,
+        dsts[0],
+        fail,
+        Some((lslow, ldone)),
+    )
+}
+
+/// Call a BIF through the dynamic resolver (`ApplyMfa` + `CallInd`).
+/// When `cold_labels` is `Some((lslow, ldone))`, emits the call in the function's cold
+/// section at `lslow` and jumps back to `ldone`; when `None`, emits it inline for
+/// `compact_cold` functions.
+fn sel_bif_dynamic(
+    s: &mut Sel,
+    mod_atom: u32,
+    fun_atom: u32,
+    args: &[ValId],
+    dst: ValId,
+    fail: Option<BlockId>,
+    cold_labels: Option<(u32, u32)>,
+) -> Result<(), CompileError> {
     let sp1 = next_safepoint(s);
     let sp2 = next_safepoint(s);
     let regs = cold_live_regs(s);
-    s.in_cold = true;
-    emit(s, MachOp::Label(lslow));
+    let was_cold = s.in_cold;
+    if let Some((lslow, _)) = cold_labels {
+        s.in_cold = true;
+        emit(s, MachOp::Label(lslow));
+    }
     emit_saves(s, &regs);
     store_xargs(s, args)?;
     call_rt(
@@ -5310,9 +5412,12 @@ fn sel_bif(
             label: target,
         },
     );
-    put(s, dsts[0], res_reg)?;
-    emit(s, MachOp::Jmp { label: ldone });
+    put(s, dst, res_reg)?;
+    if let Some((_, ldone)) = cold_labels {
+        emit(s, MachOp::Jmp { label: ldone });
+    }
     if lexc != target {
+        s.in_cold = true;
         emit(s, MachOp::Label(lexc));
         if share_exc_restore {
             emit(
@@ -5328,7 +5433,7 @@ fn sel_bif(
             emit(s, MachOp::Jmp { label: target });
         }
     }
-    s.in_cold = false;
+    s.in_cold = was_cold;
     Ok(())
 }
 
@@ -8520,6 +8625,7 @@ pub fn select_function(
     target: Target,
     regalloc: &[FuncRegAllocWitness],
     nothrow: &[bool],
+    compact_cold: bool,
 ) -> Result<PhysMachFunction, CompileError> {
     let low = &prog.functions[fi];
     let f = &low.ssa;
@@ -8611,9 +8717,12 @@ pub fn select_function(
         leaf_skip: u32::MAX,
         elide_leaf: false,
         rejoin: Vec::new(),
+        compact_cold,
     };
     s.propagate = new_label(&mut s);
-    emit_entry_fast_return(&mut s);
+    if !s.compact_cold {
+        emit_entry_fast_return(&mut s);
+    }
     // Prologue: stack-limit check before touching the frame.
     let grow_hot_start = s.ops.len();
     let lgrow = new_label(&mut s);
@@ -9266,6 +9375,211 @@ pub fn compute_nothrow_from_summaries(sums: &[NothrowSummary]) -> Vec<bool> {
     nt
 }
 
+/// Small functions (`<= COMPACT_COLD_MIN_INSTRS` SSA instructions + terminators) stay
+/// fast-pathed even when cold, protecting thin hot wrappers without module-name heuristics.
+pub const COMPACT_COLD_MIN_INSTRS: usize = 16;
+
+/// Per-function summary used by `compute_compact_cold_from_summaries` so a cached backend
+/// can compute whole-program coldness without loading unchanged function bodies.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompactColdSummary {
+    pub small: bool,
+    pub has_loop: bool,
+    pub callees: Vec<u32>,
+    pub make_funs: Vec<u32>,
+}
+
+/// Extract `CompactColdSummary` for one lowered SSA function.
+pub fn compact_cold_summary(f: &SsaFunction) -> CompactColdSummary {
+    let mut ninstr: usize = 0;
+    let mut callees: Vec<u32> = Vec::new();
+    let mut make_funs: Vec<u32> = Vec::new();
+    let mut b = 0usize;
+    while b < f.blocks.len() {
+        let blk = &f.blocks[b];
+        ninstr += blk.instrs.len() + 1;
+        let mut k = 0usize;
+        while k < blk.instrs.len() {
+            match &blk.instrs[k] {
+                SsaInstr::CallDirect { callee, .. } => callees.push(callee.0),
+                SsaInstr::MakeFun { callee, .. } => make_funs.push(callee.0),
+                _ => {}
+            }
+            k += 1;
+        }
+        if let SsaTerm::TailCallDirect { callee, .. } = &blk.term {
+            callees.push(callee.0);
+        }
+        b += 1;
+    }
+    let g = crate::opt::cfg::build(f);
+    let loops = crate::opt::cfg::natural_loops(f, &g);
+    let mut has_loop = false;
+    let mut lb = 0usize;
+    while lb < loops.depth.len() {
+        if loops.depth[lb] > 0 {
+            has_loop = true;
+        }
+        lb += 1;
+    }
+    CompactColdSummary {
+        small: ninstr <= COMPACT_COLD_MIN_INSTRS,
+        has_loop,
+        callees,
+        make_funs,
+    }
+}
+
+/// Whole-program O(V + E) call-graph coldness analysis from per-function summaries.
+///
+/// Marks a function as a **hot seed** if it has a natural loop, self-recursion, or lies on a
+/// mutual-recursion cycle (`|SCC| > 1`, computed with iterative Tarjan SCC). Propagates
+/// hotness 1 hop along direct calls from hot seeds, and marks `MakeFun` closure bodies hot
+/// when constructed by a hot function or by any direct caller of a hot seed (e.g. a wrapper
+/// passing a closure to `lists:map` / `lists:foldl`). Remaining functions with
+/// `ninstr > COMPACT_COLD_MIN_INSTRS` are marked `compact_cold = true`.
+pub fn compute_compact_cold_from_summaries(sums: &[CompactColdSummary]) -> Vec<bool> {
+    let n = sums.len();
+    let none = u32::MAX;
+    let mut index: Vec<u32> = Vec::new();
+    index.resize(n, none);
+    let mut low: Vec<u32> = Vec::new();
+    low.resize(n, 0);
+    let mut on_stack = crate::opt::util::BitSet::new(n);
+    let mut scc_stack: crate::opt::util::Stack<u32> = crate::opt::util::Stack::new();
+    let mut hot_seed = crate::opt::util::BitSet::new(n);
+    let mut counter: u32 = 0;
+
+    // 1. Mark natural-loop seeds and run iterative Tarjan SCC for self/mutual recursion.
+    let mut root = 0usize;
+    while root < n {
+        if sums[root].has_loop {
+            hot_seed.insert(root);
+        }
+        if index[root] == none {
+            let mut work: crate::opt::util::Stack<(u32, u32)> = crate::opt::util::Stack::new();
+            work.push((root as u32, 0));
+            index[root] = counter;
+            low[root] = counter;
+            counter += 1;
+            scc_stack.push(root as u32);
+            on_stack.insert(root);
+            while !work.is_empty() {
+                let top = work.top_mut();
+                let (v, k) = *top;
+                let vu = v as usize;
+                let cs = &sums[vu].callees;
+                if (k as usize) < cs.len() {
+                    top.1 = k + 1;
+                    let w = cs[k as usize] as usize;
+                    if w < n {
+                        if w == vu {
+                            hot_seed.insert(vu);
+                        }
+                        if index[w] == none {
+                            index[w] = counter;
+                            low[w] = counter;
+                            counter += 1;
+                            scc_stack.push(w as u32);
+                            on_stack.insert(w);
+                            work.push((w as u32, 0));
+                        } else if on_stack.contains(w) && index[w] < low[vu] {
+                            low[vu] = index[w];
+                        }
+                    }
+                } else {
+                    work.take();
+                    if !work.is_empty() {
+                        let parent = work.top_mut().0 as usize;
+                        if low[vu] < low[parent] {
+                            low[parent] = low[vu];
+                        }
+                    }
+                    if low[vu] == index[vu] {
+                        let mut members: Vec<u32> = Vec::new();
+                        let mut done = false;
+                        while !done {
+                            let x = scc_stack.take();
+                            on_stack.clear_bit(x as usize);
+                            members.push(x);
+                            if x as usize == vu {
+                                done = true;
+                            }
+                        }
+                        if members.len() > 1 {
+                            let mut m = 0usize;
+                            while m < members.len() {
+                                hot_seed.insert(members[m] as usize);
+                                m += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        root += 1;
+    }
+
+    // 2. Propagate 1 hop along direct calls from hot seeds, and protect MakeFun closure
+    //    bodies created by hot functions or by direct callers of hot seeds.
+    let mut hot = crate::opt::util::BitSet::new(n);
+    let mut u = 0usize;
+    while u < n {
+        let is_seed = hot_seed.contains(u);
+        if is_seed {
+            hot.insert(u);
+        }
+        let cs = &sums[u].callees;
+        let mut calls_seed = false;
+        let mut k = 0usize;
+        while k < cs.len() {
+            let c = cs[k] as usize;
+            if c < n {
+                if is_seed {
+                    hot.insert(c);
+                }
+                if hot_seed.contains(c) {
+                    calls_seed = true;
+                }
+            }
+            k += 1;
+        }
+        if is_seed || calls_seed {
+            let mfs = &sums[u].make_funs;
+            let mut m = 0usize;
+            while m < mfs.len() {
+                let mf = mfs[m] as usize;
+                if mf < n {
+                    hot.insert(mf);
+                }
+                m += 1;
+            }
+        }
+        u += 1;
+    }
+
+    // 3. Large non-hot functions use compact cold codegen.
+    let mut cold: Vec<bool> = Vec::with_capacity(n);
+    let mut i = 0usize;
+    while i < n {
+        cold.push(!hot.contains(i) && !sums[i].small);
+        i += 1;
+    }
+    cold
+}
+
+/// Whole-program O(V + E) call-graph coldness analysis over `prog`.
+pub fn compute_compact_cold(prog: &LowProgram) -> Vec<bool> {
+    let n = prog.functions.len();
+    let mut sums: Vec<CompactColdSummary> = Vec::with_capacity(n);
+    let mut i = 0usize;
+    while i < n {
+        sums.push(compact_cold_summary(&prog.functions[i].ssa));
+        i += 1;
+    }
+    compute_compact_cold_from_summaries(&sums)
+}
+
 pub fn select_and_validate(
     prog: &LowProgram,
     target: Target,
@@ -9273,9 +9587,17 @@ pub fn select_and_validate(
 ) -> Result<PhysMachProgram, CompileError> {
     let mut functions = Vec::with_capacity(prog.functions.len());
     let nothrow = compute_nothrow(prog);
+    let compact_cold = compute_compact_cold(prog);
     let mut i = 0;
     while i < prog.functions.len() {
-        functions.push(select_function(prog, i, target, regalloc, &nothrow)?);
+        functions.push(select_function(
+            prog,
+            i,
+            target,
+            regalloc,
+            &nothrow,
+            compact_cold[i],
+        )?);
         i += 1;
     }
     Ok(PhysMachProgram {
@@ -9319,7 +9641,9 @@ fn select_block(s: &mut Sel, b: usize) -> Result<(), CompileError> {
     let fused = s.plan.fused[b];
     s.bs_bound = entry_bs_bound(s, b);
     s.heap_context = None;
-    byte_scan::select(s, b)?;
+    if !s.compact_cold {
+        byte_scan::select(s, b)?;
+    }
     let mut k = 0;
     while k < blk.instrs.len() {
         s.cur_k = k;
@@ -9559,5 +9883,227 @@ mod sls_cold_tests {
         let plan = make_plan(&f, &webs, &locs, Target::LinuxX86_64);
         assert!(plan.skip_def[1], "spilled compact constant should rematerialize");
         assert!(plan.skip_def[2], "Switch default_args constant should fold");
+    }
+
+    #[test]
+    fn compact_cold_sel_arith_term_emits_direct_rt_call() {
+        use crate::lower_rt::{lower_function, LowProgram};
+        use crate::ssa::{verify_function, BlockId, CallConv, FuncId, SsaBlock, SsaFunction, SsaInstr, SsaTerm, ValId, ValType};
+        let f = SsaFunction {
+            id: FuncId(0),
+            mod_atom: 0,
+            fun_atom: 0,
+            arity: 2,
+            conv: CallConv::Boxed,
+            param_types: alloc::vec![ValType::Term, ValType::Term],
+            ret_types: alloc::vec![ValType::Term],
+            val_types: alloc::vec![ValType::Term, ValType::Term, ValType::Term],
+            blocks: alloc::vec![SsaBlock {
+                id: BlockId(0),
+                params: alloc::vec![ValId(0), ValId(1)],
+                instrs: alloc::vec![SsaInstr::Add {
+                    dst: ValId(2),
+                    lhs: ValId(0),
+                    rhs: ValId(1),
+                    overflow: None,
+                }],
+                term: SsaTerm::Return(alloc::vec![ValId(2)]),
+            }],
+        };
+        verify_function(&f).expect("valid SSA");
+        let prog = LowProgram {
+            atom_table: alloc::vec![],
+            functions: alloc::vec![lower_function(&f).expect("lower")],
+            exports: alloc::vec![],
+            literals: alloc::vec![],
+            on_load: alloc::vec![],
+            records: alloc::vec![],
+        };
+        for target in [Target::LinuxX86_64, Target::LinuxAArch64] {
+            let hot = select_function(&prog, 0, target, &[], &[false], false)
+                .expect("hot")
+                .ops;
+            let cold = select_function(&prog, 0, target, &[], &[false], true)
+                .expect("cold")
+                .ops;
+            assert!(
+                cold.iter().any(|op| matches!(op, MachOp::CallRt { sym: RtSym::BifAdd, .. })),
+                "compact_cold Term Add must call BifAdd on {target:?}"
+            );
+            assert!(
+                cold.len() < hot.len(),
+                "compact_cold Term Add ({}) should be shorter than hot ({}) on {target:?}",
+                cold.len(),
+                hot.len()
+            );
+        }
+    }
+
+    #[test]
+    fn compact_cold_sel_term_cmp_handles_lt_and_negation() {
+        use crate::lower_rt::{lower_function, LowProgram};
+        use crate::ssa::{verify_function, BlockId, CallConv, FuncId, PrimOp, SsaBlock, SsaFunction, SsaInstr, SsaTerm, ValId, ValType};
+        let mk_prog = |instr: SsaInstr| {
+            let f = SsaFunction {
+                id: FuncId(0),
+                mod_atom: 0,
+                fun_atom: 0,
+                arity: 2,
+                conv: CallConv::Boxed,
+                param_types: alloc::vec![ValType::Term, ValType::Term],
+                ret_types: alloc::vec![ValType::Bool],
+                val_types: alloc::vec![ValType::Term, ValType::Term, ValType::Bool],
+                blocks: alloc::vec![SsaBlock {
+                    id: BlockId(0),
+                    params: alloc::vec![ValId(0), ValId(1)],
+                    instrs: alloc::vec![instr],
+                    term: SsaTerm::Return(alloc::vec![ValId(2)]),
+                }],
+            };
+            verify_function(&f).expect("valid SSA");
+            LowProgram {
+                atom_table: alloc::vec![],
+                functions: alloc::vec![lower_function(&f).expect("lower")],
+                exports: alloc::vec![],
+                literals: alloc::vec![],
+                on_load: alloc::vec![],
+                records: alloc::vec![],
+            }
+        };
+        let p_lt = mk_prog(SsaInstr::CmpLt {
+            dst: ValId(2),
+            lhs: ValId(0),
+            rhs: ValId(1),
+        });
+        let p_ge = mk_prog(SsaInstr::Prim {
+            dsts: alloc::vec![ValId(2)],
+            op: PrimOp::Cmp(crate::ssa::CmpOp::Ge),
+            args: alloc::vec![ValId(0), ValId(1)],
+            fail: None,
+        });
+        for target in [Target::LinuxX86_64, Target::LinuxAArch64] {
+            let ops_lt = select_function(&p_lt, 0, target, &[], &[false], true)
+                .expect("cold lt")
+                .ops;
+            assert!(ops_lt.iter().any(|op| matches!(op, MachOp::CallRt { sym: RtSym::BifCmp, .. })));
+            assert!(
+                ops_lt.iter().any(|op| matches!(op, MachOp::SetCC { cond: Cond::Lt, .. })),
+                "compact_cold CmpLt must emit SetCC(Lt) on {target:?}"
+            );
+            let ops_ge = select_function(&p_ge, 0, target, &[], &[false], true)
+                .expect("cold ge")
+                .ops;
+            assert!(ops_ge.iter().any(|op| matches!(op, MachOp::CallRt { sym: RtSym::BifCmp, .. })));
+            assert!(
+                ops_ge.iter().any(|op| matches!(op, MachOp::SetCC { cond: Cond::Ge, .. })),
+                "compact_cold TermGe (negated Lt) must emit SetCC(Ge) on {target:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn compact_cold_sel_bif_with_fail_and_live_regs_restores_on_exception() {
+        use crate::lower_rt::{lower_function, LowProgram};
+        use crate::ssa::{verify_function, BlockId, CallConv, FuncId, PrimOp, SsaBlock, SsaFunction, SsaInstr, SsaTerm, ValId, ValType};
+        // Two live params (ValId(0), ValId(1)) survive across a failing BIF into the `fail` block.
+        let f = SsaFunction {
+            id: FuncId(0),
+            mod_atom: 0,
+            fun_atom: 1,
+            arity: 2,
+            conv: CallConv::Boxed,
+            param_types: alloc::vec![ValType::Term, ValType::Term],
+            ret_types: alloc::vec![ValType::Term],
+            val_types: alloc::vec![ValType::Term, ValType::Term, ValType::Term, ValType::Term],
+            blocks: alloc::vec![
+                SsaBlock {
+                    id: BlockId(0),
+                    params: alloc::vec![ValId(0), ValId(1)],
+                    instrs: alloc::vec![SsaInstr::Prim {
+                        dsts: alloc::vec![ValId(2)],
+                        op: PrimOp::Bif {
+                            mod_atom: 0,
+                            fun_atom: 1,
+                            bif: crate::ssa::InlineBif::ByteSize,
+                        },
+                        args: alloc::vec![ValId(0)],
+                        fail: Some(BlockId(1)),
+                    }],
+                    term: SsaTerm::Return(alloc::vec![ValId(2)]),
+                },
+                SsaBlock {
+                    id: BlockId(1),
+                    params: alloc::vec![],
+                    instrs: alloc::vec![SsaInstr::Add {
+                        dst: ValId(3),
+                        lhs: ValId(0),
+                        rhs: ValId(1),
+                        overflow: None,
+                    }],
+                    term: SsaTerm::Return(alloc::vec![ValId(3)]),
+                },
+            ],
+        };
+        verify_function(&f).expect("valid SSA");
+        let prog = LowProgram {
+            atom_table: alloc::vec![alloc::string::String::from("erlang"), alloc::string::String::from("length")],
+            functions: alloc::vec![lower_function(&f).expect("lower")],
+            exports: alloc::vec![],
+            literals: alloc::vec![],
+            on_load: alloc::vec![],
+            records: alloc::vec![],
+        };
+        for target in [Target::LinuxX86_64, Target::LinuxAArch64] {
+            let hot = select_function(&prog, 0, target, &[], &[false], false)
+                .expect("hot bif with fail")
+                .ops;
+            let ops = select_function(&prog, 0, target, &[], &[false], true)
+                .expect("cold bif with fail")
+                .ops;
+            let apply_thunk =
+                crate::abi_names::native_thunk::NativeThunk::ApplyMfaPacked.func_id();
+            assert!(
+                ops.iter().any(|op| {
+                    matches!(op, MachOp::CallRt { sym: RtSym::ApplyMfa, .. })
+                        || matches!(op, MachOp::CallFunc { func, .. } if *func == apply_thunk)
+                }),
+                "compact_cold sel_bif must resolve via ApplyMfa/ApplyMfaPacked on {target:?}"
+            );
+            assert!(
+                ops.iter().any(|op| matches!(op, MachOp::CallInd { .. })),
+                "compact_cold sel_bif must invoke resolved BIF via CallInd on {target:?}"
+            );
+            assert!(
+                ops.iter().any(|op| matches!(op, MachOp::Jcc { cond: Cond::Eq, label: 1 })),
+                "compact_cold sel_bif must branch to fail block 1 on exception on {target:?}"
+            );
+            assert!(
+                ops.len() < hot.len(),
+                "compact_cold sel_bif ({}) should be shorter than hot ({}) on {target:?}",
+                ops.len(),
+                hot.len()
+            );
+        }
+    }
+
+    #[test]
+    fn compute_compact_cold_protects_mutual_rec_hot_callees_and_make_funs() {
+        // 0 <-> 1: mutual recursion SCC (both large -> hot seeds)
+        // 2: large 1-hop callee of 0 -> hot
+        // 3: large MakeFun closure constructed by 4 (which calls hot seed 0) -> hot
+        // 4: large non-looping wrapper calling hot seed 0 -> compact_cold (not a seed or 1-hop callee)
+        // 5: small cold function -> NOT compact_cold
+        // 6: large truly-cold function -> compact_cold
+        let sums = alloc::vec![
+            CompactColdSummary { small: false, has_loop: false, callees: alloc::vec![1, 2], make_funs: alloc::vec![] },
+            CompactColdSummary { small: false, has_loop: false, callees: alloc::vec![0], make_funs: alloc::vec![] },
+            CompactColdSummary { small: false, has_loop: false, callees: alloc::vec![], make_funs: alloc::vec![] },
+            CompactColdSummary { small: false, has_loop: false, callees: alloc::vec![], make_funs: alloc::vec![] },
+            CompactColdSummary { small: false, has_loop: false, callees: alloc::vec![0], make_funs: alloc::vec![3] },
+            CompactColdSummary { small: true, has_loop: false, callees: alloc::vec![], make_funs: alloc::vec![] },
+            CompactColdSummary { small: false, has_loop: false, callees: alloc::vec![5], make_funs: alloc::vec![] },
+        ];
+        let cold = compute_compact_cold_from_summaries(&sums);
+        assert_eq!(cold, alloc::vec![false, false, false, false, true, false, true]);
     }
 }

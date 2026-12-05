@@ -954,7 +954,7 @@ mod tests {
         };
         for target in [Target::LinuxX86_64, Target::LinuxAArch64] {
             let ri = reg_info(target);
-            let ops = select_function(&prog, 0, target, &[], &[false])
+            let ops = select_function(&prog, 0, target, &[], &[false], false)
                 .expect("select byte-scan")
                 .ops;
             // `HIGH_BITS` is hoisted into `s.ri.s1` once in the hot batch and once in
@@ -1142,7 +1142,7 @@ mod tests {
             records: alloc::vec![],
         };
         for target in [Target::LinuxX86_64, Target::LinuxAArch64] {
-            let ops = select_function(&prog, 0, target, &[], &[false])
+            let ops = select_function(&prog, 0, target, &[], &[false], false)
                 .expect("select dominated byte-scan")
                 .ops;
             // With `BsStartMatch` dominating block 1, `heap_bs_aligned_position`

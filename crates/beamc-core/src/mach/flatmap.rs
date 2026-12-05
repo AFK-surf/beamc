@@ -714,7 +714,7 @@ mod tests {
             on_load: vec![],
             records: vec![],
         };
-        select_function(&prog, 0, target, &[], &[false])
+        select_function(&prog, 0, target, &[], &[false], false)
             .expect("select map match")
             .ops
     }
