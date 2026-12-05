@@ -128,9 +128,78 @@ impl<const ROT: u32> std::hash::Hasher for FastIdHasher<ROT> {
     }
 }
 
+mod sealed {
+    pub trait FastIdKey {}
+    impl FastIdKey for u64 {}
+    impl FastIdKey for i64 {}
+    impl FastIdKey for u32 {}
+    impl FastIdKey for i32 {}
+    impl FastIdKey for usize {}
+}
+
+/// Sealed marker trait for integer ID types hashed directly by [`FastIdHasher`].
+/// Prevents composite keys or byte slices from silently falling back to byte-by-byte
+/// `Hasher::write`.
+pub(crate) trait FastIdKey: sealed::FastIdKey {}
+impl<T: sealed::FastIdKey> FastIdKey for T {}
+
 /// `HashMap` keyed by internal monotonic integer IDs using [`FastIdHasher`].
-pub(crate) type FastIdMap<K, V, const ROT: u32 = 0> =
-    std::collections::HashMap<K, V, std::hash::BuildHasherDefault<FastIdHasher<ROT>>>;
+///
+/// Wrapped as a transparent newtype so the [`FastIdKey`] bound is enforced at compile time.
+#[repr(transparent)]
+pub(crate) struct FastIdMap<K: FastIdKey, V, const ROT: u32 = 0>(
+    std::collections::HashMap<K, V, std::hash::BuildHasherDefault<FastIdHasher<ROT>>>,
+);
+
+impl<K: FastIdKey, V, const ROT: u32> Default for FastIdMap<K, V, ROT> {
+    #[inline]
+    fn default() -> Self {
+        Self(std::collections::HashMap::default())
+    }
+}
+
+impl<K: FastIdKey, V, const ROT: u32> Deref for FastIdMap<K, V, ROT> {
+    type Target =
+        std::collections::HashMap<K, V, std::hash::BuildHasherDefault<FastIdHasher<ROT>>>;
+    #[inline(always)]
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl<K: FastIdKey, V, const ROT: u32> std::ops::DerefMut for FastIdMap<K, V, ROT> {
+    #[inline(always)]
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl<K: FastIdKey, V, const ROT: u32> IntoIterator for FastIdMap<K, V, ROT> {
+    type Item = (K, V);
+    type IntoIter = std::collections::hash_map::IntoIter<K, V>;
+    #[inline(always)]
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
+impl<'a, K: FastIdKey, V, const ROT: u32> IntoIterator for &'a FastIdMap<K, V, ROT> {
+    type Item = (&'a K, &'a V);
+    type IntoIter = std::collections::hash_map::Iter<'a, K, V>;
+    #[inline(always)]
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
+impl<'a, K: FastIdKey, V, const ROT: u32> IntoIterator for &'a mut FastIdMap<K, V, ROT> {
+    type Item = (&'a K, &'a mut V);
+    type IntoIter = std::collections::hash_map::IterMut<'a, K, V>;
+    #[inline(always)]
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter_mut()
+    }
+}
 
 #[cfg(test)]
 mod tests {

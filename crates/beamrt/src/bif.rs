@@ -2237,27 +2237,14 @@ pub(crate) fn b_start_timer(p: &mut Process, a: &[Eterm]) -> BifResult {
         let m = heap::copy_term(a[2], f);
         heap::make_tuple(f, &[crate::atom!("timeout"), r, m])
     });
-    let real = scheduler::send_after(ms, dest, msg);
-    // Alias the user-visible ref to the scheduled timer id.
-    TIMER_ALIAS
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .insert(tref, real);
+    scheduler::send_after_with_id(tref, ms, dest, msg);
     Ok(heap::make_ref(p, tref, 0))
 }
-static TIMER_ALIAS: std::sync::LazyLock<std::sync::Mutex<crate::pad::FastIdMap<u64, u64>>> =
-    std::sync::LazyLock::new(Default::default);
 pub(crate) fn timer_id(r: Eterm) -> Result<u64, Exc> {
     if !r.is_local_ref() {
         return Err(Exc::badarg());
     }
-    let id = r.word(0);
-    Ok(TIMER_ALIAS
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .get(&id)
-        .copied()
-        .unwrap_or(id))
+    Ok(r.word(0))
 }
 fn b_cancel_timer(_: &mut Process, a: &[Eterm]) -> BifResult {
     Ok(match scheduler::cancel_timer(timer_id(a[0])?) {
