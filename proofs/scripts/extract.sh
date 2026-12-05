@@ -415,6 +415,64 @@ extract_mach() {
   fi
 }
 
+# Incremental regcheck extension (`check_assignments_mach`, `build_loc_tables`)
+# reusing the canonical `BeamcCore.Opt` model in seconds.
+extract_regcheck_ext() {
+  local raw="$WORK/out-regcheck-ext" dst="$HERE/BeamcCore/Opt/RegCheckExt.lean"
+  local llbc="$WORK/regcheck-ext.llbc" log="$WORK/regcheck-ext.log"
+  local generated="$WORK/RegCheckExt.lean"
+  (cd "$CRATE" && charon cargo --preset=aeneas --sysroot default \
+    --start-from crate::opt::regcheck::check_assignments_mach \
+    --start-from crate::opt::regcheck::build_loc_tables \
+    --dest-file "$llbc") >"$log" 2>&1 || { cat "$log" >&2; return 1; }
+  rm -rf "$raw"
+  if ! aeneas -backend lean -split-files -no-progress-bar -sequential \
+    -dest "$raw" -subdir BeamcCore/Opt -namespace BeamcCore.Opt "$llbc" >>"$log" 2>&1 ||
+    grep -q 'Error' "$log"; then
+    cat "$log" >&2
+    return 1
+  fi
+  python3 "$HERE/scripts/project-opt-ext.py" "$raw/BeamcCore/Opt" "$HERE/BeamcCore/Opt" \
+    "$generated" BeamcCore.Opt strict || return 1
+  if [ "$CHECK" -eq 1 ]; then
+    diff -u "$dst" "$generated"
+  else
+    cp "$generated" "$dst"
+  fi
+}
+
+# Incremental bsm extension (PR #410 `sole_use_at_start` + updated `hoist_one`/`hoist_starts`)
+# reusing unchanged helpers from `BeamcCore.Opt` in seconds.
+extract_bsm_ext() {
+  local raw="$WORK/out-bsm-ext" dst="$HERE/BeamcCore/Opt/BsmExt.lean"
+  local llbc="$WORK/bsm-ext.llbc" log="$WORK/bsm-ext.log"
+  local generated="$WORK/BsmExt.lean"
+  (cd "$CRATE" && charon cargo --preset=aeneas --sysroot default \
+    --start-from crate::opt::bsm::sole_use_at_start \
+    --start-from crate::opt::bsm::hoist_one \
+    --start-from crate::opt::bsm::hoist_starts \
+    --opaque crate::opt::bsm::ctx_values \
+    --opaque crate::opt::bsm::fail_region_clean \
+    --opaque crate::opt::rewrite::in_edges \
+    --opaque crate::opt::rewrite::apply_subst \
+    --include 'core::option::{impl core::clone::Clone for core::option::Option<_>}::clone' \
+    --dest-file "$llbc") >"$log" 2>&1 || { cat "$log" >&2; return 1; }
+  rm -rf "$raw"
+  if ! aeneas -backend lean -split-files -no-progress-bar -sequential \
+    -dest "$raw" -subdir BeamcCore/Opt -namespace BeamcCore.Opt.BsmExt "$llbc" >>"$log" 2>&1 ||
+    grep -q 'Error' "$log"; then
+    cat "$log" >&2
+    return 1
+  fi
+  python3 "$HERE/scripts/project-opt-ext.py" "$raw/BeamcCore/Opt" "$HERE/BeamcCore/Opt" \
+    "$generated" BeamcCore.Opt.BsmExt allow-changed || return 1
+  if [ "$CHECK" -eq 1 ]; then
+    diff -u "$dst" "$generated"
+  else
+    cp "$generated" "$dst"
+  fi
+}
+
 # --- Toolchain. ---------------------------------------------------------------------------
 if [ ! -x "$DEPS/bin/charon" ] || [ ! -x "$DEPS/bin/aeneas" ]; then
   bash "$HERE/scripts/setup-aeneas.sh"
@@ -426,6 +484,22 @@ export PATH="$DEPS/bin:$HOME/.cargo/bin:$PATH"
 mkdir -p "$WORK"
 STATUS=0
 for s in "${SLICES[@]}"; do
+  if [ "$s" = regcheck-ext ]; then
+    if extract_regcheck_ext; then
+      echo "extract.sh: regcheck-ext -> proofs/BeamcCore/Opt/RegCheckExt.lean"
+    else
+      STATUS=1
+    fi
+    continue
+  fi
+  if [ "$s" = bsm-ext ]; then
+    if extract_bsm_ext; then
+      echo "extract.sh: bsm-ext -> proofs/BeamcCore/Opt/BsmExt.lean"
+    else
+      STATUS=1
+    fi
+    continue
+  fi
   if [ "$s" = mach ]; then
     if extract_mach; then
       echo "extract.sh: mach -> proofs/BeamcCore/Mach"

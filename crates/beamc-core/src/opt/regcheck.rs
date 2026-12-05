@@ -261,6 +261,84 @@ fn check_assignments(val_types: &[ValType], w: &FuncRegAllocWitness, target: Tar
     res
 }
 
+/// Machine-backend assignment check (mirrors `mach::validate_regalloc_w`): like
+/// `check_assignment`, except an unboxed `F64` value may sit in either an allocatable
+/// FP register (`r >= 32`) or an allocatable GPR (`r < 32`), while non-`F64` values
+/// must sit in an allocatable GPR.
+fn check_assignment_mach(
+    val_types: &[ValType],
+    w: &FuncRegAllocWitness,
+    target: Target,
+    k: usize,
+) -> u8 {
+    let (v, l) = w.assignments[k];
+    if k > 0 && w.assignments[k - 1].0 .0 >= v.0 {
+        ASSIGN_UNSORTED
+    } else if v.0 as usize >= val_types.len() {
+        ASSIGN_UNKNOWN
+    } else {
+        match l {
+            PhysLoc::Reg(r) => {
+                if r >= 32 {
+                    if value_in_fpr(val_types[v.0 as usize]) && in_set(allocatable(target, true), r)
+                    {
+                        ASSIGN_OK
+                    } else {
+                        ASSIGN_BAD_REG
+                    }
+                } else if in_set(allocatable(target, false), r) {
+                    ASSIGN_OK
+                } else {
+                    ASSIGN_BAD_REG
+                }
+            }
+            PhysLoc::SpillSlot(off) => {
+                if off < 0 || off % 8 != 0 || (off as u64) + 8 > w.frame_size as u64 {
+                    ASSIGN_BAD_SLOT
+                } else {
+                    ASSIGN_OK
+                }
+            }
+        }
+    }
+}
+
+/// Machine-backend table check (first failing assignment in table order, `ASSIGN_OK` if none).
+pub fn check_assignments_mach(
+    val_types: &[ValType],
+    w: &FuncRegAllocWitness,
+    target: Target,
+) -> u8 {
+    let mut res = ASSIGN_OK;
+    let mut k = 0;
+    while k < w.assignments.len() {
+        if res == ASSIGN_OK {
+            res = check_assignment_mach(val_types, w, target, k);
+        }
+        k += 1;
+    }
+    res
+}
+
+/// Build dense per-value `(loc, is_spill)` lookup tables of length `nv` from `w.assignments`.
+/// Pure Aeneas-extractable core of `validate_function`.
+pub fn build_loc_tables(nv: usize, w: &FuncRegAllocWitness) -> (Vec<u32>, Vec<bool>) {
+    let mut loc: Vec<u32> = Vec::new();
+    loc.resize(nv, LOC_NONE);
+    let mut is_spill: Vec<bool> = Vec::new();
+    is_spill.resize(nv, false);
+    let mut k = 0;
+    while k < w.assignments.len() {
+        let (v, l) = w.assignments[k];
+        if let PhysLoc::SpillSlot(_) = l {
+            is_spill[v.0 as usize] = true;
+        }
+        loc[v.0 as usize] = loc_index(l);
+        k += 1;
+    }
+    (loc, is_spill)
+}
+
 /// Validate one function's witness. O(N · live) with dense tables (no hashing).
 pub fn validate_function(
     f: &SsaFunction,
@@ -279,19 +357,7 @@ pub fn validate_function(
         ASSIGN_BAD_REG => return Err(fail("register not allocatable for this value/target", f)),
         _ => return Err(fail("spill slot outside frame", f)),
     }
-    let mut loc: Vec<u32> = Vec::new();
-    loc.resize(nv, LOC_NONE);
-    let mut is_spill: Vec<bool> = Vec::new();
-    is_spill.resize(nv, false);
-    let mut k = 0;
-    while k < w.assignments.len() {
-        let (v, l) = w.assignments[k];
-        if let PhysLoc::SpillSlot(_) = l {
-            is_spill[v.0 as usize] = true;
-        }
-        loc[v.0 as usize] = loc_index(l);
-        k += 1;
-    }
+    let (loc, is_spill) = build_loc_tables(nv, w);
     let g = cfg::build(f);
     let defs = cfg::def_sites(f);
     if missing_location(nv, &defs, &g.rpo_index, &loc) {
@@ -776,6 +842,37 @@ mod tests {
             };
             assert!(validate_function(&f_side_exit, &good_side, target).is_ok());
             assert!(mach::validate_regalloc_w(&f_side_exit, &lv_b, &webs_b, target, &good_side).is_ok());
+        }
+    }
+
+    #[test]
+    fn check_assignments_mach_allows_f64_in_gpr_and_builds_tables() {
+        let vt = vec![ValType::Term, ValType::F64, ValType::F64];
+        let w = FuncRegAllocWitness {
+            func: FuncId(0),
+            frame_size: 16,
+            assignments: vec![
+                (ValId(0), PhysLoc::Reg(0)),
+                (ValId(1), PhysLoc::Reg(1)),  // F64 in GPR: allowed by mach
+                (ValId(2), PhysLoc::SpillSlot(8)),
+            ],
+        };
+        for target in [Target::LinuxX86_64, Target::LinuxAArch64, Target::MacOSAArch64] {
+            assert_eq!(check_assignments_mach(&vt, &w, target), ASSIGN_OK);
+            assert_eq!(check_assignments(&vt, &w, target), ASSIGN_BAD_REG);
+        }
+        let (loc, is_spill) = build_loc_tables(3, &w);
+        assert_eq!(loc, vec![0, 1, 65]);
+        assert_eq!(is_spill, vec![false, false, true]);
+
+        // Non-F64 in FPR must be rejected by check_assignments_mach.
+        let bad = FuncRegAllocWitness {
+            func: FuncId(0),
+            frame_size: 16,
+            assignments: vec![(ValId(0), PhysLoc::Reg(32))],
+        };
+        for target in [Target::LinuxX86_64, Target::LinuxAArch64, Target::MacOSAArch64] {
+            assert_eq!(check_assignments_mach(&vt, &bad, target), ASSIGN_BAD_REG);
         }
     }
 }

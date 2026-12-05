@@ -661,6 +661,31 @@ fn term_escapes_ctx(term: &SsaTerm, is_ctx: &[bool]) -> bool {
 /// consumed by binary-match primitives (as their context operand `args[0]`), read-only
 /// `byte_size`/`bit_size` guards, CFG edges, or local direct calls — never leaked into
 /// tuples, cons cells, closures, messages, returns, raises, or arbitrary BIFs.
+fn block_escapes_ctx(
+    p: &SsaProgram,
+    f: &SsaFunction,
+    sg: &cfg::SegCfg,
+    is_ctx: &[bool],
+    uses: &mut Vec<ValId>,
+    b: usize,
+) -> bool {
+    if !sg.block_reachable(b) {
+        return false;
+    }
+    let blk = &f.blocks[b];
+    let mut escaped = false;
+    let mut k = 0;
+    while k < blk.instrs.len() && !escaped {
+        escaped = instr_escapes_ctx(p, &blk.instrs[k], is_ctx, uses);
+        k += 1;
+    }
+    if escaped {
+        true
+    } else {
+        term_escapes_ctx(&blk.term, is_ctx)
+    }
+}
+
 fn check_bs_ctx_no_escape(
     p: &SsaProgram,
     f: &SsaFunction,
@@ -675,19 +700,7 @@ fn check_bs_ctx_no_escape(
     let mut escaped = false;
     let mut b = 0;
     while b < f.blocks.len() && !escaped {
-        if sg.block_reachable(b) {
-            let blk = &f.blocks[b];
-            let mut k = 0;
-            while k < blk.instrs.len() && !escaped {
-                if instr_escapes_ctx(p, &blk.instrs[k], &is_ctx, &mut uses) {
-                    escaped = true;
-                }
-                k += 1;
-            }
-            if !escaped && term_escapes_ctx(&blk.term, &is_ctx) {
-                escaped = true;
-            }
-        }
+        escaped = block_escapes_ctx(p, f, sg, &is_ctx, &mut uses, b);
         b += 1;
     }
     if escaped {

@@ -4696,7 +4696,7 @@ def opt.wf.err (msg : Str) (f : Std.U32) : Result CompileError := do
   CompileError.new (toStr "opt_wf") s3
 
 /-- [beamc_core::opt::wf::all_dominated]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/wf.rs', lines 590:4-596:5 -/
+    Source: 'crates/beamc-core/src/opt/wf.rs', lines 760:4-766:5 -/
 @[rust_loop_body]
 def opt.wf.all_dominated_loop.body
   (f : ssa.SsaFunction) (defs : Slice opt.cfg.DefSite) (sg : opt.cfg.SegCfg)
@@ -4725,7 +4725,7 @@ def opt.wf.all_dominated_loop.body
   else ok (done ok1)
 
 /-- [beamc_core::opt::wf::all_dominated]: loop 0:
-    Source: 'crates/beamc-core/src/opt/wf.rs', lines 590:4-596:5 -/
+    Source: 'crates/beamc-core/src/opt/wf.rs', lines 760:4-766:5 -/
 @[rust_loop]
 def opt.wf.all_dominated_loop
   (f : ssa.SsaFunction) (defs : Slice opt.cfg.DefSite) (sg : opt.cfg.SegCfg)
@@ -4739,7 +4739,7 @@ def opt.wf.all_dominated_loop
     (ok1, k)
 
 /-- [beamc_core::opt::wf::all_dominated]:
-    Source: 'crates/beamc-core/src/opt/wf.rs', lines 580:0-598:1 -/
+    Source: 'crates/beamc-core/src/opt/wf.rs', lines 750:0-768:1 -/
 @[reducible]
 def opt.wf.all_dominated
   (f : ssa.SsaFunction) (defs : Slice opt.cfg.DefSite) (sg : opt.cfg.SegCfg)
@@ -4749,7 +4749,7 @@ def opt.wf.all_dominated
   opt.wf.all_dominated_loop f defs sg uses ub ui true 0#usize
 
 /-- [beamc_core::opt::wf::block_dominance]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/wf.rs', lines 563:4-568:5 -/
+    Source: 'crates/beamc-core/src/opt/wf.rs', lines 733:4-738:5 -/
 @[rust_loop_body]
 def opt.wf.block_dominance_loop.body
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
@@ -4794,7 +4794,7 @@ def opt.wf.block_dominance_loop.body
   else ok (done (uses, block.instrs, block.term, valid))
 
 /-- [beamc_core::opt::wf::block_dominance]: loop 0:
-    Source: 'crates/beamc-core/src/opt/wf.rs', lines 563:4-568:5 -/
+    Source: 'crates/beamc-core/src/opt/wf.rs', lines 733:4-738:5 -/
 @[rust_loop]
 def opt.wf.block_dominance_loop
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
@@ -4812,7 +4812,7 @@ def opt.wf.block_dominance_loop
     (uses, i3, valid)
 
 /-- [beamc_core::opt::wf::block_dominance]:
-    Source: 'crates/beamc-core/src/opt/wf.rs', lines 550:0-578:1 -/
+    Source: 'crates/beamc-core/src/opt/wf.rs', lines 720:0-748:1 -/
 def opt.wf.block_dominance
   (f : ssa.SsaFunction) (defs : Slice opt.cfg.DefSite) (sg : opt.cfg.SegCfg)
   (uses : alloc.vec.Vec ssa.ValId) (index : Std.Usize) :
@@ -4844,7 +4844,7 @@ def opt.wf.block_dominance
   else ok (opt.wf.DominanceIssue.None, uses)
 
 /-- [beamc_core::opt::wf::{impl core::cmp::PartialEq<beamc_core::opt::wf::DominanceIssue> for beamc_core::opt::wf::DominanceIssue}::eq]:
-    Source: 'crates/beamc-core/src/opt/wf.rs', lines 543:22-543:31
+    Source: 'crates/beamc-core/src/opt/wf.rs', lines 713:22-713:31
     Visibility: public -/
 def opt.wf.DominanceIssue.Insts.CoreCmpPartialEqDominanceIssue.eq
   (self : opt.wf.DominanceIssue) (other : opt.wf.DominanceIssue) :
@@ -4853,6 +4853,2050 @@ def opt.wf.DominanceIssue.Insts.CoreCmpPartialEqDominanceIssue.eq
   let self1 := read_discriminant self
   let other1 := read_discriminant other
   ok (self1 = other1)
+
+/-- [beamc_core::opt::wf::any_ctx]: loop body 0:
+    Source: 'crates/beamc-core/src/opt/wf.rs', lines 569:4-575:5 -/
+@[rust_loop_body]
+def opt.wf.any_ctx_loop.body
+  (vals : Slice ssa.ValId) (is_ctx : Slice Bool) (hit : Bool) (i : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i1 := Slice.len vals
+  if i < i1
+  then
+    let vi ← Slice.index_usize vals i
+    let idx ← lift (UScalar.cast .Usize vi)
+    let i2 := Slice.len is_ctx
+    let hit1 ←
+      if idx < i2
+      then
+        do
+        let b ← Slice.index_usize is_ctx idx
+        if b
+        then ok true
+        else ok hit
+      else ok hit
+    let i3 ← i + 1#usize
+    ok (cont (hit1, i3))
+  else ok (done hit)
+
+/-- [beamc_core::opt::wf::any_ctx]: loop 0:
+    Source: 'crates/beamc-core/src/opt/wf.rs', lines 569:4-575:5 -/
+@[rust_loop]
+def opt.wf.any_ctx_loop
+  (vals : Slice ssa.ValId) (is_ctx : Slice Bool) (hit : Bool) (i : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (hit1, i1) => opt.wf.any_ctx_loop.body vals is_ctx hit1 i1)
+    (hit, i)
+
+/-- [beamc_core::opt::wf::any_ctx]:
+    Source: 'crates/beamc-core/src/opt/wf.rs', lines 566:0-577:1 -/
+@[reducible]
+def opt.wf.any_ctx
+  (vals : Slice ssa.ValId) (is_ctx : Slice Bool) : Result Bool := do
+  opt.wf.any_ctx_loop vals is_ctx false 0#usize
+
+/-- [beamc_core::opt::wf::term_escapes_ctx]:
+    Source: 'crates/beamc-core/src/opt/wf.rs', lines 626:0-658:1 -/
+def opt.wf.term_escapes_ctx
+  (term : ssa.SsaTerm) (is_ctx : Slice Bool) : Result Bool := do
+  match term with
+  | ssa.SsaTerm.Return vs =>
+    let s := alloc.vec.Vec.deref vs
+    opt.wf.any_ctx s is_ctx
+  | ssa.SsaTerm.Jump _ _ => ok false
+  | ssa.SsaTerm.Branch cond _ _ _ _ =>
+    let idx ← lift (UScalar.cast .Usize cond)
+    let i := Slice.len is_ctx
+    if idx < i
+    then Slice.index_usize is_ctx idx
+    else ok false
+  | ssa.SsaTerm.TailCallDirect _ _ => ok false
+  | ssa.SsaTerm.Raise _ reason =>
+    let ri ← lift (UScalar.cast .Usize reason)
+    let i := Slice.len is_ctx
+    if ri < i
+    then Slice.index_usize is_ctx ri
+    else ok false
+  | ssa.SsaTerm.Unreachable => ok false
+  | ssa.SsaTerm.Switch val _ _ _ _ =>
+    let idx ← lift (UScalar.cast .Usize val)
+    let i := Slice.len is_ctx
+    if idx < i
+    then Slice.index_usize is_ctx idx
+    else ok false
+  | ssa.SsaTerm.TailCallApply mod_val fun_val args =>
+    let mi ← lift (UScalar.cast .Usize mod_val)
+    let fi ← lift (UScalar.cast .Usize fun_val)
+    let i := Slice.len is_ctx
+    if mi < i
+    then
+      let b ← Slice.index_usize is_ctx mi
+      if b
+      then ok true
+      else
+        let i1 := Slice.len is_ctx
+        if fi < i1
+        then
+          let b1 ← Slice.index_usize is_ctx fi
+          if b1
+          then ok true
+          else let s := alloc.vec.Vec.deref args
+               opt.wf.any_ctx s is_ctx
+        else let s := alloc.vec.Vec.deref args
+             opt.wf.any_ctx s is_ctx
+    else
+      let i1 := Slice.len is_ctx
+      if fi < i1
+      then
+        let b ← Slice.index_usize is_ctx fi
+        if b
+        then ok true
+        else let s := alloc.vec.Vec.deref args
+             opt.wf.any_ctx s is_ctx
+      else let s := alloc.vec.Vec.deref args
+           opt.wf.any_ctx s is_ctx
+  | ssa.SsaTerm.TailCallFun fun_val args =>
+    let fi ← lift (UScalar.cast .Usize fun_val)
+    let i := Slice.len is_ctx
+    if fi < i
+    then
+      let b ← Slice.index_usize is_ctx fi
+      if b
+      then ok true
+      else let s := alloc.vec.Vec.deref args
+           opt.wf.any_ctx s is_ctx
+    else let s := alloc.vec.Vec.deref args
+         opt.wf.any_ctx s is_ctx
+  | ssa.SsaTerm.TailCallBif _ _ vs =>
+    let s := alloc.vec.Vec.deref vs
+    opt.wf.any_ctx s is_ctx
+
+/-- [beamc_core::opt::wf::is_bs_size_call_bif]:
+    Source: 'crates/beamc-core/src/opt/wf.rs', lines 579:0-587:1 -/
+def opt.wf.is_bs_size_call_bif
+  (p : ssa.SsaProgram) (mod_atom : Std.U32) (fun_atom : Std.U32)
+  (nargs : Std.Usize) :
+  Result Bool
+  := do
+  let m ← lift (UScalar.cast .Usize mod_atom)
+  let f ← lift (UScalar.cast .Usize fun_atom)
+  if nargs = 1#usize
+  then
+    let i := alloc.vec.Vec.len p.atom_table
+    if m < i
+    then
+      let i1 := alloc.vec.Vec.len p.atom_table
+      if f < i1
+      then
+        let s ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice String)
+            p.atom_table m
+        let b ←
+          alloc.string.String.Insts.CoreCmpPartialEqShared0Str.eq s (toStr
+            "erlang")
+        if b
+        then
+          let s1 ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice String)
+              p.atom_table f
+          let b1 ←
+            alloc.string.String.Insts.CoreCmpPartialEqShared0Str.eq s1 (toStr
+              "byte_size")
+          if b1
+          then ok true
+          else
+            alloc.string.String.Insts.CoreCmpPartialEqShared0Str.eq s1 (toStr
+              "bit_size")
+        else ok false
+      else ok false
+    else ok false
+  else ok false
+
+/-- [beamc_core::opt::wf::instr_escapes_ctx]:
+    Source: 'crates/beamc-core/src/opt/wf.rs', lines 589:0-624:1 -/
+def opt.wf.instr_escapes_ctx
+  (p : ssa.SsaProgram) (ins : ssa.SsaInstr) (is_ctx : Slice Bool)
+  (uses : alloc.vec.Vec ssa.ValId) :
+  Result (Bool × (alloc.vec.Vec ssa.ValId))
+  := do
+  match ins with
+  | ssa.SsaInstr.ConstSmall _ _ =>
+    let uses1 ←
+      alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize 0#u32
+    let uses2 ← opt.ir.instr_uses ins uses1
+    let s := alloc.vec.Vec.deref uses2
+    let b ← opt.wf.any_ctx s is_ctx
+    ok (b, uses2)
+  | ssa.SsaInstr.ConstAtom _ _ =>
+    let uses1 ←
+      alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize 0#u32
+    let uses2 ← opt.ir.instr_uses ins uses1
+    let s := alloc.vec.Vec.deref uses2
+    let b ← opt.wf.any_ctx s is_ctx
+    ok (b, uses2)
+  | ssa.SsaInstr.ConstNil _ =>
+    let uses1 ←
+      alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize 0#u32
+    let uses2 ← opt.ir.instr_uses ins uses1
+    let s := alloc.vec.Vec.deref uses2
+    let b ← opt.wf.any_ctx s is_ctx
+    ok (b, uses2)
+  | ssa.SsaInstr.ConstFloatBits _ _ =>
+    let uses1 ←
+      alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize 0#u32
+    let uses2 ← opt.ir.instr_uses ins uses1
+    let s := alloc.vec.Vec.deref uses2
+    let b ← opt.wf.any_ctx s is_ctx
+    ok (b, uses2)
+  | ssa.SsaInstr.BoxI64 _ _ =>
+    let uses1 ←
+      alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize 0#u32
+    let uses2 ← opt.ir.instr_uses ins uses1
+    let s := alloc.vec.Vec.deref uses2
+    let b ← opt.wf.any_ctx s is_ctx
+    ok (b, uses2)
+  | ssa.SsaInstr.UnboxI64 _ _ _ =>
+    let uses1 ←
+      alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize 0#u32
+    let uses2 ← opt.ir.instr_uses ins uses1
+    let s := alloc.vec.Vec.deref uses2
+    let b ← opt.wf.any_ctx s is_ctx
+    ok (b, uses2)
+  | ssa.SsaInstr.Add _ _ _ _ =>
+    let uses1 ←
+      alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize 0#u32
+    let uses2 ← opt.ir.instr_uses ins uses1
+    let s := alloc.vec.Vec.deref uses2
+    let b ← opt.wf.any_ctx s is_ctx
+    ok (b, uses2)
+  | ssa.SsaInstr.Sub _ _ _ _ =>
+    let uses1 ←
+      alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize 0#u32
+    let uses2 ← opt.ir.instr_uses ins uses1
+    let s := alloc.vec.Vec.deref uses2
+    let b ← opt.wf.any_ctx s is_ctx
+    ok (b, uses2)
+  | ssa.SsaInstr.Mul _ _ _ _ =>
+    let uses1 ←
+      alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize 0#u32
+    let uses2 ← opt.ir.instr_uses ins uses1
+    let s := alloc.vec.Vec.deref uses2
+    let b ← opt.wf.any_ctx s is_ctx
+    ok (b, uses2)
+  | ssa.SsaInstr.IntDiv _ _ _ _ =>
+    let uses1 ←
+      alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize 0#u32
+    let uses2 ← opt.ir.instr_uses ins uses1
+    let s := alloc.vec.Vec.deref uses2
+    let b ← opt.wf.any_ctx s is_ctx
+    ok (b, uses2)
+  | ssa.SsaInstr.IntRem _ _ _ _ =>
+    let uses1 ←
+      alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize 0#u32
+    let uses2 ← opt.ir.instr_uses ins uses1
+    let s := alloc.vec.Vec.deref uses2
+    let b ← opt.wf.any_ctx s is_ctx
+    ok (b, uses2)
+  | ssa.SsaInstr.CmpEq _ _ _ =>
+    let uses1 ←
+      alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize 0#u32
+    let uses2 ← opt.ir.instr_uses ins uses1
+    let s := alloc.vec.Vec.deref uses2
+    let b ← opt.wf.any_ctx s is_ctx
+    ok (b, uses2)
+  | ssa.SsaInstr.CmpLt _ _ _ =>
+    let uses1 ←
+      alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize 0#u32
+    let uses2 ← opt.ir.instr_uses ins uses1
+    let s := alloc.vec.Vec.deref uses2
+    let b ← opt.wf.any_ctx s is_ctx
+    ok (b, uses2)
+  | ssa.SsaInstr.MakeTuple _ _ _ =>
+    let uses1 ←
+      alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize 0#u32
+    let uses2 ← opt.ir.instr_uses ins uses1
+    let s := alloc.vec.Vec.deref uses2
+    let b ← opt.wf.any_ctx s is_ctx
+    ok (b, uses2)
+  | ssa.SsaInstr.TupleGet _ _ _ =>
+    let uses1 ←
+      alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize 0#u32
+    let uses2 ← opt.ir.instr_uses ins uses1
+    let s := alloc.vec.Vec.deref uses2
+    let b ← opt.wf.any_ctx s is_ctx
+    ok (b, uses2)
+  | ssa.SsaInstr.MakeCons _ _ _ =>
+    let uses1 ←
+      alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize 0#u32
+    let uses2 ← opt.ir.instr_uses ins uses1
+    let s := alloc.vec.Vec.deref uses2
+    let b ← opt.wf.any_ctx s is_ctx
+    ok (b, uses2)
+  | ssa.SsaInstr.ConsHead _ _ =>
+    let uses1 ←
+      alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize 0#u32
+    let uses2 ← opt.ir.instr_uses ins uses1
+    let s := alloc.vec.Vec.deref uses2
+    let b ← opt.wf.any_ctx s is_ctx
+    ok (b, uses2)
+  | ssa.SsaInstr.ConsTail _ _ =>
+    let uses1 ←
+      alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize 0#u32
+    let uses2 ← opt.ir.instr_uses ins uses1
+    let s := alloc.vec.Vec.deref uses2
+    let b ← opt.wf.any_ctx s is_ctx
+    ok (b, uses2)
+  | ssa.SsaInstr.CallDirect _ _ _ _ => ok (false, uses)
+  | ssa.SsaInstr.CallBif _ mod_atom fun_atom args _ =>
+    let i := alloc.vec.Vec.len args
+    let b ← opt.wf.is_bs_size_call_bif p mod_atom fun_atom i
+    if b
+    then ok (false, uses)
+    else
+      let uses1 ←
+        alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize 0#u32
+      let uses2 ← opt.ir.instr_uses ins uses1
+      let s := alloc.vec.Vec.deref uses2
+      let b1 ← opt.wf.any_ctx s is_ctx
+      ok (b1, uses2)
+  | ssa.SsaInstr.CallApply _ _ _ _ _ =>
+    let uses1 ←
+      alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize 0#u32
+    let uses2 ← opt.ir.instr_uses ins uses1
+    let s := alloc.vec.Vec.deref uses2
+    let b ← opt.wf.any_ctx s is_ctx
+    ok (b, uses2)
+  | ssa.SsaInstr.Send _ _ _ _ =>
+    let uses1 ←
+      alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize 0#u32
+    let uses2 ← opt.ir.instr_uses ins uses1
+    let s := alloc.vec.Vec.deref uses2
+    let b ← opt.wf.any_ctx s is_ctx
+    ok (b, uses2)
+  | ssa.SsaInstr.RecvPeek _ _ =>
+    let uses1 ←
+      alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize 0#u32
+    let uses2 ← opt.ir.instr_uses ins uses1
+    let s := alloc.vec.Vec.deref uses2
+    let b ← opt.wf.any_ctx s is_ctx
+    ok (b, uses2)
+  | ssa.SsaInstr.RecvWait _ _ =>
+    let uses1 ←
+      alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize 0#u32
+    let uses2 ← opt.ir.instr_uses ins uses1
+    let s := alloc.vec.Vec.deref uses2
+    let b ← opt.wf.any_ctx s is_ctx
+    ok (b, uses2)
+  | ssa.SsaInstr.RecvRemove =>
+    let uses1 ←
+      alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize 0#u32
+    let uses2 ← opt.ir.instr_uses ssa.SsaInstr.RecvRemove uses1
+    let s := alloc.vec.Vec.deref uses2
+    let b ← opt.wf.any_ctx s is_ctx
+    ok (b, uses2)
+  | ssa.SsaInstr.RedsCheck _ =>
+    let uses1 ←
+      alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize 0#u32
+    let uses2 ← opt.ir.instr_uses ins uses1
+    let s := alloc.vec.Vec.deref uses2
+    let b ← opt.wf.any_ctx s is_ctx
+    ok (b, uses2)
+  | ssa.SsaInstr.HeapCheck _ =>
+    let uses1 ←
+      alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize 0#u32
+    let uses2 ← opt.ir.instr_uses ins uses1
+    let s := alloc.vec.Vec.deref uses2
+    let b ← opt.wf.any_ctx s is_ctx
+    ok (b, uses2)
+  | ssa.SsaInstr.Line _ =>
+    let uses1 ←
+      alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize 0#u32
+    let uses2 ← opt.ir.instr_uses ins uses1
+    let s := alloc.vec.Vec.deref uses2
+    let b ← opt.wf.any_ctx s is_ctx
+    ok (b, uses2)
+  | ssa.SsaInstr.ConstLiteral _ _ =>
+    let uses1 ←
+      alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize 0#u32
+    let uses2 ← opt.ir.instr_uses ins uses1
+    let s := alloc.vec.Vec.deref uses2
+    let b ← opt.wf.any_ctx s is_ctx
+    ok (b, uses2)
+  | ssa.SsaInstr.MakeFun _ _ _ =>
+    let uses1 ←
+      alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize 0#u32
+    let uses2 ← opt.ir.instr_uses ins uses1
+    let s := alloc.vec.Vec.deref uses2
+    let b ← opt.wf.any_ctx s is_ctx
+    ok (b, uses2)
+  | ssa.SsaInstr.CallFun _ _ _ _ =>
+    let uses1 ←
+      alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize 0#u32
+    let uses2 ← opt.ir.instr_uses ins uses1
+    let s := alloc.vec.Vec.deref uses2
+    let b ← opt.wf.any_ctx s is_ctx
+    ok (b, uses2)
+  | ssa.SsaInstr.Prim _ po args _ =>
+    match po with
+    | ssa.PrimOp.TypeTest _ =>
+      let b ← lower_rt.is_bs_op po
+      if b
+      then
+        let i := alloc.vec.Vec.len args
+        if i > 1#usize
+        then
+          let s ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexRangeFromUsizeSlice
+              ssa.ValId) args { start := 1#usize }
+          let b1 ← opt.wf.any_ctx s is_ctx
+          ok (b1, uses)
+        else ok (false, uses)
+      else
+        let uses1 ←
+          alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize
+            0#u32
+        let uses2 ← opt.ir.instr_uses ins uses1
+        let s := alloc.vec.Vec.deref uses2
+        let b1 ← opt.wf.any_ctx s is_ctx
+        ok (b1, uses2)
+    | ssa.PrimOp.IsFunctionArity =>
+      let b ← lower_rt.is_bs_op ssa.PrimOp.IsFunctionArity
+      if b
+      then
+        let i := alloc.vec.Vec.len args
+        if i > 1#usize
+        then
+          let s ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexRangeFromUsizeSlice
+              ssa.ValId) args { start := 1#usize }
+          let b1 ← opt.wf.any_ctx s is_ctx
+          ok (b1, uses)
+        else ok (false, uses)
+      else
+        let uses1 ←
+          alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize
+            0#u32
+        let uses2 ← opt.ir.instr_uses ins uses1
+        let s := alloc.vec.Vec.deref uses2
+        let b1 ← opt.wf.any_ctx s is_ctx
+        ok (b1, uses2)
+    | ssa.PrimOp.TestArity _ =>
+      let b ← lower_rt.is_bs_op po
+      if b
+      then
+        let i := alloc.vec.Vec.len args
+        if i > 1#usize
+        then
+          let s ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexRangeFromUsizeSlice
+              ssa.ValId) args { start := 1#usize }
+          let b1 ← opt.wf.any_ctx s is_ctx
+          ok (b1, uses)
+        else ok (false, uses)
+      else
+        let uses1 ←
+          alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize
+            0#u32
+        let uses2 ← opt.ir.instr_uses ins uses1
+        let s := alloc.vec.Vec.deref uses2
+        let b1 ← opt.wf.any_ctx s is_ctx
+        ok (b1, uses2)
+    | ssa.PrimOp.IsTaggedTuple _ _ =>
+      let b ← lower_rt.is_bs_op po
+      if b
+      then
+        let i := alloc.vec.Vec.len args
+        if i > 1#usize
+        then
+          let s ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexRangeFromUsizeSlice
+              ssa.ValId) args { start := 1#usize }
+          let b1 ← opt.wf.any_ctx s is_ctx
+          ok (b1, uses)
+        else ok (false, uses)
+      else
+        let uses1 ←
+          alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize
+            0#u32
+        let uses2 ← opt.ir.instr_uses ins uses1
+        let s := alloc.vec.Vec.deref uses2
+        let b1 ← opt.wf.any_ctx s is_ctx
+        ok (b1, uses2)
+    | ssa.PrimOp.IsNativeRecord _ =>
+      let b ← lower_rt.is_bs_op po
+      if b
+      then
+        let i := alloc.vec.Vec.len args
+        if i > 1#usize
+        then
+          let s ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexRangeFromUsizeSlice
+              ssa.ValId) args { start := 1#usize }
+          let b1 ← opt.wf.any_ctx s is_ctx
+          ok (b1, uses)
+        else ok (false, uses)
+      else
+        let uses1 ←
+          alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize
+            0#u32
+        let uses2 ← opt.ir.instr_uses ins uses1
+        let s := alloc.vec.Vec.deref uses2
+        let b1 ← opt.wf.any_ctx s is_ctx
+        ok (b1, uses2)
+    | ssa.PrimOp.IsRecordAccessible =>
+      let b ← lower_rt.is_bs_op ssa.PrimOp.IsRecordAccessible
+      if b
+      then
+        let i := alloc.vec.Vec.len args
+        if i > 1#usize
+        then
+          let s ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexRangeFromUsizeSlice
+              ssa.ValId) args { start := 1#usize }
+          let b1 ← opt.wf.any_ctx s is_ctx
+          ok (b1, uses)
+        else ok (false, uses)
+      else
+        let uses1 ←
+          alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize
+            0#u32
+        let uses2 ← opt.ir.instr_uses ins uses1
+        let s := alloc.vec.Vec.deref uses2
+        let b1 ← opt.wf.any_ctx s is_ctx
+        ok (b1, uses2)
+    | ssa.PrimOp.Cmp _ =>
+      let b ← lower_rt.is_bs_op po
+      if b
+      then
+        let i := alloc.vec.Vec.len args
+        if i > 1#usize
+        then
+          let s ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexRangeFromUsizeSlice
+              ssa.ValId) args { start := 1#usize }
+          let b1 ← opt.wf.any_ctx s is_ctx
+          ok (b1, uses)
+        else ok (false, uses)
+      else
+        let uses1 ←
+          alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize
+            0#u32
+        let uses2 ← opt.ir.instr_uses ins uses1
+        let s := alloc.vec.Vec.deref uses2
+        let b1 ← opt.wf.any_ctx s is_ctx
+        ok (b1, uses2)
+    | ssa.PrimOp.HasMapFields =>
+      let b ← lower_rt.is_bs_op ssa.PrimOp.HasMapFields
+      if b
+      then
+        let i := alloc.vec.Vec.len args
+        if i > 1#usize
+        then
+          let s ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexRangeFromUsizeSlice
+              ssa.ValId) args { start := 1#usize }
+          let b1 ← opt.wf.any_ctx s is_ctx
+          ok (b1, uses)
+        else ok (false, uses)
+      else
+        let uses1 ←
+          alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize
+            0#u32
+        let uses2 ← opt.ir.instr_uses ins uses1
+        let s := alloc.vec.Vec.deref uses2
+        let b1 ← opt.wf.any_ctx s is_ctx
+        ok (b1, uses2)
+    | ssa.PrimOp.TupleSetElement _ =>
+      let b ← lower_rt.is_bs_op po
+      if b
+      then
+        let i := alloc.vec.Vec.len args
+        if i > 1#usize
+        then
+          let s ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexRangeFromUsizeSlice
+              ssa.ValId) args { start := 1#usize }
+          let b1 ← opt.wf.any_ctx s is_ctx
+          ok (b1, uses)
+        else ok (false, uses)
+      else
+        let uses1 ←
+          alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize
+            0#u32
+        let uses2 ← opt.ir.instr_uses ins uses1
+        let s := alloc.vec.Vec.deref uses2
+        let b1 ← opt.wf.any_ctx s is_ctx
+        ok (b1, uses2)
+    | ssa.PrimOp.UpdateRecord _ _ _ =>
+      let b ← lower_rt.is_bs_op po
+      if b
+      then
+        let i := alloc.vec.Vec.len args
+        if i > 1#usize
+        then
+          let s ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexRangeFromUsizeSlice
+              ssa.ValId) args { start := 1#usize }
+          let b1 ← opt.wf.any_ctx s is_ctx
+          ok (b1, uses)
+        else ok (false, uses)
+      else
+        let uses1 ←
+          alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize
+            0#u32
+        let uses2 ← opt.ir.instr_uses ins uses1
+        let s := alloc.vec.Vec.deref uses2
+        let b1 ← opt.wf.any_ctx s is_ctx
+        ok (b1, uses2)
+    | ssa.PrimOp.MapGetElements =>
+      let b ← lower_rt.is_bs_op ssa.PrimOp.MapGetElements
+      if b
+      then
+        let i := alloc.vec.Vec.len args
+        if i > 1#usize
+        then
+          let s ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexRangeFromUsizeSlice
+              ssa.ValId) args { start := 1#usize }
+          let b1 ← opt.wf.any_ctx s is_ctx
+          ok (b1, uses)
+        else ok (false, uses)
+      else
+        let uses1 ←
+          alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize
+            0#u32
+        let uses2 ← opt.ir.instr_uses ins uses1
+        let s := alloc.vec.Vec.deref uses2
+        let b1 ← opt.wf.any_ctx s is_ctx
+        ok (b1, uses2)
+    | ssa.PrimOp.MapPutAssoc =>
+      let b ← lower_rt.is_bs_op ssa.PrimOp.MapPutAssoc
+      if b
+      then
+        let i := alloc.vec.Vec.len args
+        if i > 1#usize
+        then
+          let s ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexRangeFromUsizeSlice
+              ssa.ValId) args { start := 1#usize }
+          let b1 ← opt.wf.any_ctx s is_ctx
+          ok (b1, uses)
+        else ok (false, uses)
+      else
+        let uses1 ←
+          alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize
+            0#u32
+        let uses2 ← opt.ir.instr_uses ins uses1
+        let s := alloc.vec.Vec.deref uses2
+        let b1 ← opt.wf.any_ctx s is_ctx
+        ok (b1, uses2)
+    | ssa.PrimOp.MapPutExact =>
+      let b ← lower_rt.is_bs_op ssa.PrimOp.MapPutExact
+      if b
+      then
+        let i := alloc.vec.Vec.len args
+        if i > 1#usize
+        then
+          let s ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexRangeFromUsizeSlice
+              ssa.ValId) args { start := 1#usize }
+          let b1 ← opt.wf.any_ctx s is_ctx
+          ok (b1, uses)
+        else ok (false, uses)
+      else
+        let uses1 ←
+          alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize
+            0#u32
+        let uses2 ← opt.ir.instr_uses ins uses1
+        let s := alloc.vec.Vec.deref uses2
+        let b1 ← opt.wf.any_ctx s is_ctx
+        ok (b1, uses2)
+    | ssa.PrimOp.PutRecord _ _ _ =>
+      let b ← lower_rt.is_bs_op po
+      if b
+      then
+        let i := alloc.vec.Vec.len args
+        if i > 1#usize
+        then
+          let s ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexRangeFromUsizeSlice
+              ssa.ValId) args { start := 1#usize }
+          let b1 ← opt.wf.any_ctx s is_ctx
+          ok (b1, uses)
+        else ok (false, uses)
+      else
+        let uses1 ←
+          alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize
+            0#u32
+        let uses2 ← opt.ir.instr_uses ins uses1
+        let s := alloc.vec.Vec.deref uses2
+        let b1 ← opt.wf.any_ctx s is_ctx
+        ok (b1, uses2)
+    | ssa.PrimOp.GetRecordElements _ =>
+      let b ← lower_rt.is_bs_op po
+      if b
+      then
+        let i := alloc.vec.Vec.len args
+        if i > 1#usize
+        then
+          let s ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexRangeFromUsizeSlice
+              ssa.ValId) args { start := 1#usize }
+          let b1 ← opt.wf.any_ctx s is_ctx
+          ok (b1, uses)
+        else ok (false, uses)
+      else
+        let uses1 ←
+          alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize
+            0#u32
+        let uses2 ← opt.ir.instr_uses ins uses1
+        let s := alloc.vec.Vec.deref uses2
+        let b1 ← opt.wf.any_ctx s is_ctx
+        ok (b1, uses2)
+    | ssa.PrimOp.GetRecordField _ _ =>
+      let b ← lower_rt.is_bs_op po
+      if b
+      then
+        let i := alloc.vec.Vec.len args
+        if i > 1#usize
+        then
+          let s ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexRangeFromUsizeSlice
+              ssa.ValId) args { start := 1#usize }
+          let b1 ← opt.wf.any_ctx s is_ctx
+          ok (b1, uses)
+        else ok (false, uses)
+      else
+        let uses1 ←
+          alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize
+            0#u32
+        let uses2 ← opt.ir.instr_uses ins uses1
+        let s := alloc.vec.Vec.deref uses2
+        let b1 ← opt.wf.any_ctx s is_ctx
+        ok (b1, uses2)
+    | ssa.PrimOp.GetException =>
+      let b ← lower_rt.is_bs_op ssa.PrimOp.GetException
+      if b
+      then
+        let i := alloc.vec.Vec.len args
+        if i > 1#usize
+        then
+          let s ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexRangeFromUsizeSlice
+              ssa.ValId) args { start := 1#usize }
+          let b1 ← opt.wf.any_ctx s is_ctx
+          ok (b1, uses)
+        else ok (false, uses)
+      else
+        let uses1 ←
+          alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize
+            0#u32
+        let uses2 ← opt.ir.instr_uses ins uses1
+        let s := alloc.vec.Vec.deref uses2
+        let b1 ← opt.wf.any_ctx s is_ctx
+        ok (b1, uses2)
+    | ssa.PrimOp.CatchValue =>
+      let b ← lower_rt.is_bs_op ssa.PrimOp.CatchValue
+      if b
+      then
+        let i := alloc.vec.Vec.len args
+        if i > 1#usize
+        then
+          let s ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexRangeFromUsizeSlice
+              ssa.ValId) args { start := 1#usize }
+          let b1 ← opt.wf.any_ctx s is_ctx
+          ok (b1, uses)
+        else ok (false, uses)
+      else
+        let uses1 ←
+          alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize
+            0#u32
+        let uses2 ← opt.ir.instr_uses ins uses1
+        let s := alloc.vec.Vec.deref uses2
+        let b1 ← opt.wf.any_ctx s is_ctx
+        ok (b1, uses2)
+    | ssa.PrimOp.BuildStacktrace =>
+      let b ← lower_rt.is_bs_op ssa.PrimOp.BuildStacktrace
+      if b
+      then
+        let i := alloc.vec.Vec.len args
+        if i > 1#usize
+        then
+          let s ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexRangeFromUsizeSlice
+              ssa.ValId) args { start := 1#usize }
+          let b1 ← opt.wf.any_ctx s is_ctx
+          ok (b1, uses)
+        else ok (false, uses)
+      else
+        let uses1 ←
+          alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize
+            0#u32
+        let uses2 ← opt.ir.instr_uses ins uses1
+        let s := alloc.vec.Vec.deref uses2
+        let b1 ← opt.wf.any_ctx s is_ctx
+        ok (b1, uses2)
+    | ssa.PrimOp.RawRaise =>
+      let b ← lower_rt.is_bs_op ssa.PrimOp.RawRaise
+      if b
+      then
+        let i := alloc.vec.Vec.len args
+        if i > 1#usize
+        then
+          let s ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexRangeFromUsizeSlice
+              ssa.ValId) args { start := 1#usize }
+          let b1 ← opt.wf.any_ctx s is_ctx
+          ok (b1, uses)
+        else ok (false, uses)
+      else
+        let uses1 ←
+          alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize
+            0#u32
+        let uses2 ← opt.ir.instr_uses ins uses1
+        let s := alloc.vec.Vec.deref uses2
+        let b1 ← opt.wf.any_ctx s is_ctx
+        ok (b1, uses2)
+    | ssa.PrimOp.ReRaise =>
+      let b ← lower_rt.is_bs_op ssa.PrimOp.ReRaise
+      if b
+      then
+        let i := alloc.vec.Vec.len args
+        if i > 1#usize
+        then
+          let s ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexRangeFromUsizeSlice
+              ssa.ValId) args { start := 1#usize }
+          let b1 ← opt.wf.any_ctx s is_ctx
+          ok (b1, uses)
+        else ok (false, uses)
+      else
+        let uses1 ←
+          alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize
+            0#u32
+        let uses2 ← opt.ir.instr_uses ins uses1
+        let s := alloc.vec.Vec.deref uses2
+        let b1 ← opt.wf.any_ctx s is_ctx
+        ok (b1, uses2)
+    | ssa.PrimOp.Raise _ =>
+      let b ← lower_rt.is_bs_op po
+      if b
+      then
+        let i := alloc.vec.Vec.len args
+        if i > 1#usize
+        then
+          let s ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexRangeFromUsizeSlice
+              ssa.ValId) args { start := 1#usize }
+          let b1 ← opt.wf.any_ctx s is_ctx
+          ok (b1, uses)
+        else ok (false, uses)
+      else
+        let uses1 ←
+          alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize
+            0#u32
+        let uses2 ← opt.ir.instr_uses ins uses1
+        let s := alloc.vec.Vec.deref uses2
+        let b1 ← opt.wf.any_ctx s is_ctx
+        ok (b1, uses2)
+    | ssa.PrimOp.FloatFromTerm =>
+      let b ← lower_rt.is_bs_op ssa.PrimOp.FloatFromTerm
+      if b
+      then
+        let i := alloc.vec.Vec.len args
+        if i > 1#usize
+        then
+          let s ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexRangeFromUsizeSlice
+              ssa.ValId) args { start := 1#usize }
+          let b1 ← opt.wf.any_ctx s is_ctx
+          ok (b1, uses)
+        else ok (false, uses)
+      else
+        let uses1 ←
+          alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize
+            0#u32
+        let uses2 ← opt.ir.instr_uses ins uses1
+        let s := alloc.vec.Vec.deref uses2
+        let b1 ← opt.wf.any_ctx s is_ctx
+        ok (b1, uses2)
+    | ssa.PrimOp.FloatUnbox =>
+      let b ← lower_rt.is_bs_op ssa.PrimOp.FloatUnbox
+      if b
+      then
+        let i := alloc.vec.Vec.len args
+        if i > 1#usize
+        then
+          let s ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexRangeFromUsizeSlice
+              ssa.ValId) args { start := 1#usize }
+          let b1 ← opt.wf.any_ctx s is_ctx
+          ok (b1, uses)
+        else ok (false, uses)
+      else
+        let uses1 ←
+          alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize
+            0#u32
+        let uses2 ← opt.ir.instr_uses ins uses1
+        let s := alloc.vec.Vec.deref uses2
+        let b1 ← opt.wf.any_ctx s is_ctx
+        ok (b1, uses2)
+    | ssa.PrimOp.FloatBox =>
+      let b ← lower_rt.is_bs_op ssa.PrimOp.FloatBox
+      if b
+      then
+        let i := alloc.vec.Vec.len args
+        if i > 1#usize
+        then
+          let s ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexRangeFromUsizeSlice
+              ssa.ValId) args { start := 1#usize }
+          let b1 ← opt.wf.any_ctx s is_ctx
+          ok (b1, uses)
+        else ok (false, uses)
+      else
+        let uses1 ←
+          alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize
+            0#u32
+        let uses2 ← opt.ir.instr_uses ins uses1
+        let s := alloc.vec.Vec.deref uses2
+        let b1 ← opt.wf.any_ctx s is_ctx
+        ok (b1, uses2)
+    | ssa.PrimOp.FloatArith _ =>
+      let b ← lower_rt.is_bs_op po
+      if b
+      then
+        let i := alloc.vec.Vec.len args
+        if i > 1#usize
+        then
+          let s ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexRangeFromUsizeSlice
+              ssa.ValId) args { start := 1#usize }
+          let b1 ← opt.wf.any_ctx s is_ctx
+          ok (b1, uses)
+        else ok (false, uses)
+      else
+        let uses1 ←
+          alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize
+            0#u32
+        let uses2 ← opt.ir.instr_uses ins uses1
+        let s := alloc.vec.Vec.deref uses2
+        let b1 ← opt.wf.any_ctx s is_ctx
+        ok (b1, uses2)
+    | ssa.PrimOp.FloatArithUnchecked _ =>
+      let b ← lower_rt.is_bs_op po
+      if b
+      then
+        let i := alloc.vec.Vec.len args
+        if i > 1#usize
+        then
+          let s ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexRangeFromUsizeSlice
+              ssa.ValId) args { start := 1#usize }
+          let b1 ← opt.wf.any_ctx s is_ctx
+          ok (b1, uses)
+        else ok (false, uses)
+      else
+        let uses1 ←
+          alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize
+            0#u32
+        let uses2 ← opt.ir.instr_uses ins uses1
+        let s := alloc.vec.Vec.deref uses2
+        let b1 ← opt.wf.any_ctx s is_ctx
+        ok (b1, uses2)
+    | ssa.PrimOp.FloatCmp _ =>
+      let b ← lower_rt.is_bs_op po
+      if b
+      then
+        let i := alloc.vec.Vec.len args
+        if i > 1#usize
+        then
+          let s ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexRangeFromUsizeSlice
+              ssa.ValId) args { start := 1#usize }
+          let b1 ← opt.wf.any_ctx s is_ctx
+          ok (b1, uses)
+        else ok (false, uses)
+      else
+        let uses1 ←
+          alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize
+            0#u32
+        let uses2 ← opt.ir.instr_uses ins uses1
+        let s := alloc.vec.Vec.deref uses2
+        let b1 ← opt.wf.any_ctx s is_ctx
+        ok (b1, uses2)
+    | ssa.PrimOp.FloatTrunc _ _ =>
+      let b ← lower_rt.is_bs_op po
+      if b
+      then
+        let i := alloc.vec.Vec.len args
+        if i > 1#usize
+        then
+          let s ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexRangeFromUsizeSlice
+              ssa.ValId) args { start := 1#usize }
+          let b1 ← opt.wf.any_ctx s is_ctx
+          ok (b1, uses)
+        else ok (false, uses)
+      else
+        let uses1 ←
+          alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize
+            0#u32
+        let uses2 ← opt.ir.instr_uses ins uses1
+        let s := alloc.vec.Vec.deref uses2
+        let b1 ← opt.wf.any_ctx s is_ctx
+        ok (b1, uses2)
+    | ssa.PrimOp.Bif ib _ _ =>
+      match ib with
+      | ssa.InlineBif.Element =>
+        let b ← lower_rt.is_bs_op po
+        if b
+        then
+          let i := alloc.vec.Vec.len args
+          if i > 1#usize
+          then
+            let s ←
+              alloc.vec.Vec.index
+                (core.slice.index.SliceIndexRangeFromUsizeSlice ssa.ValId) args
+                { start := 1#usize }
+            let b1 ← opt.wf.any_ctx s is_ctx
+            ok (b1, uses)
+          else ok (false, uses)
+        else
+          let uses1 ←
+            alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize
+              0#u32
+          let uses2 ← opt.ir.instr_uses ins uses1
+          let s := alloc.vec.Vec.deref uses2
+          let b1 ← opt.wf.any_ctx s is_ctx
+          ok (b1, uses2)
+      | ssa.InlineBif.TupleSize =>
+        let b ← lower_rt.is_bs_op po
+        if b
+        then
+          let i := alloc.vec.Vec.len args
+          if i > 1#usize
+          then
+            let s ←
+              alloc.vec.Vec.index
+                (core.slice.index.SliceIndexRangeFromUsizeSlice ssa.ValId) args
+                { start := 1#usize }
+            let b1 ← opt.wf.any_ctx s is_ctx
+            ok (b1, uses)
+          else ok (false, uses)
+        else
+          let uses1 ←
+            alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize
+              0#u32
+          let uses2 ← opt.ir.instr_uses ins uses1
+          let s := alloc.vec.Vec.deref uses2
+          let b1 ← opt.wf.any_ctx s is_ctx
+          ok (b1, uses2)
+      | ssa.InlineBif.Hd =>
+        let b ← lower_rt.is_bs_op po
+        if b
+        then
+          let i := alloc.vec.Vec.len args
+          if i > 1#usize
+          then
+            let s ←
+              alloc.vec.Vec.index
+                (core.slice.index.SliceIndexRangeFromUsizeSlice ssa.ValId) args
+                { start := 1#usize }
+            let b1 ← opt.wf.any_ctx s is_ctx
+            ok (b1, uses)
+          else ok (false, uses)
+        else
+          let uses1 ←
+            alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize
+              0#u32
+          let uses2 ← opt.ir.instr_uses ins uses1
+          let s := alloc.vec.Vec.deref uses2
+          let b1 ← opt.wf.any_ctx s is_ctx
+          ok (b1, uses2)
+      | ssa.InlineBif.Tl =>
+        let b ← lower_rt.is_bs_op po
+        if b
+        then
+          let i := alloc.vec.Vec.len args
+          if i > 1#usize
+          then
+            let s ←
+              alloc.vec.Vec.index
+                (core.slice.index.SliceIndexRangeFromUsizeSlice ssa.ValId) args
+                { start := 1#usize }
+            let b1 ← opt.wf.any_ctx s is_ctx
+            ok (b1, uses)
+          else ok (false, uses)
+        else
+          let uses1 ←
+            alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize
+              0#u32
+          let uses2 ← opt.ir.instr_uses ins uses1
+          let s := alloc.vec.Vec.deref uses2
+          let b1 ← opt.wf.any_ctx s is_ctx
+          ok (b1, uses2)
+      | ssa.InlineBif.ByteSize => ok (false, uses)
+      | ssa.InlineBif.BitSize => ok (false, uses)
+      | ssa.InlineBif.MathSqrt =>
+        let b ← lower_rt.is_bs_op po
+        if b
+        then
+          let i := alloc.vec.Vec.len args
+          if i > 1#usize
+          then
+            let s ←
+              alloc.vec.Vec.index
+                (core.slice.index.SliceIndexRangeFromUsizeSlice ssa.ValId) args
+                { start := 1#usize }
+            let b1 ← opt.wf.any_ctx s is_ctx
+            ok (b1, uses)
+          else ok (false, uses)
+        else
+          let uses1 ←
+            alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize
+              0#u32
+          let uses2 ← opt.ir.instr_uses ins uses1
+          let s := alloc.vec.Vec.deref uses2
+          let b1 ← opt.wf.any_ctx s is_ctx
+          ok (b1, uses2)
+      | ssa.InlineBif.Trunc =>
+        let b ← lower_rt.is_bs_op po
+        if b
+        then
+          let i := alloc.vec.Vec.len args
+          if i > 1#usize
+          then
+            let s ←
+              alloc.vec.Vec.index
+                (core.slice.index.SliceIndexRangeFromUsizeSlice ssa.ValId) args
+                { start := 1#usize }
+            let b1 ← opt.wf.any_ctx s is_ctx
+            ok (b1, uses)
+          else ok (false, uses)
+        else
+          let uses1 ←
+            alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize
+              0#u32
+          let uses2 ← opt.ir.instr_uses ins uses1
+          let s := alloc.vec.Vec.deref uses2
+          let b1 ← opt.wf.any_ctx s is_ctx
+          ok (b1, uses2)
+      | ssa.InlineBif.Rem =>
+        let b ← lower_rt.is_bs_op po
+        if b
+        then
+          let i := alloc.vec.Vec.len args
+          if i > 1#usize
+          then
+            let s ←
+              alloc.vec.Vec.index
+                (core.slice.index.SliceIndexRangeFromUsizeSlice ssa.ValId) args
+                { start := 1#usize }
+            let b1 ← opt.wf.any_ctx s is_ctx
+            ok (b1, uses)
+          else ok (false, uses)
+        else
+          let uses1 ←
+            alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize
+              0#u32
+          let uses2 ← opt.ir.instr_uses ins uses1
+          let s := alloc.vec.Vec.deref uses2
+          let b1 ← opt.wf.any_ctx s is_ctx
+          ok (b1, uses2)
+      | ssa.InlineBif.Div =>
+        let b ← lower_rt.is_bs_op po
+        if b
+        then
+          let i := alloc.vec.Vec.len args
+          if i > 1#usize
+          then
+            let s ←
+              alloc.vec.Vec.index
+                (core.slice.index.SliceIndexRangeFromUsizeSlice ssa.ValId) args
+                { start := 1#usize }
+            let b1 ← opt.wf.any_ctx s is_ctx
+            ok (b1, uses)
+          else ok (false, uses)
+        else
+          let uses1 ←
+            alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize
+              0#u32
+          let uses2 ← opt.ir.instr_uses ins uses1
+          let s := alloc.vec.Vec.deref uses2
+          let b1 ← opt.wf.any_ctx s is_ctx
+          ok (b1, uses2)
+      | ssa.InlineBif.Band =>
+        let b ← lower_rt.is_bs_op po
+        if b
+        then
+          let i := alloc.vec.Vec.len args
+          if i > 1#usize
+          then
+            let s ←
+              alloc.vec.Vec.index
+                (core.slice.index.SliceIndexRangeFromUsizeSlice ssa.ValId) args
+                { start := 1#usize }
+            let b1 ← opt.wf.any_ctx s is_ctx
+            ok (b1, uses)
+          else ok (false, uses)
+        else
+          let uses1 ←
+            alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize
+              0#u32
+          let uses2 ← opt.ir.instr_uses ins uses1
+          let s := alloc.vec.Vec.deref uses2
+          let b1 ← opt.wf.any_ctx s is_ctx
+          ok (b1, uses2)
+      | ssa.InlineBif.Bor =>
+        let b ← lower_rt.is_bs_op po
+        if b
+        then
+          let i := alloc.vec.Vec.len args
+          if i > 1#usize
+          then
+            let s ←
+              alloc.vec.Vec.index
+                (core.slice.index.SliceIndexRangeFromUsizeSlice ssa.ValId) args
+                { start := 1#usize }
+            let b1 ← opt.wf.any_ctx s is_ctx
+            ok (b1, uses)
+          else ok (false, uses)
+        else
+          let uses1 ←
+            alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize
+              0#u32
+          let uses2 ← opt.ir.instr_uses ins uses1
+          let s := alloc.vec.Vec.deref uses2
+          let b1 ← opt.wf.any_ctx s is_ctx
+          ok (b1, uses2)
+      | ssa.InlineBif.Bxor =>
+        let b ← lower_rt.is_bs_op po
+        if b
+        then
+          let i := alloc.vec.Vec.len args
+          if i > 1#usize
+          then
+            let s ←
+              alloc.vec.Vec.index
+                (core.slice.index.SliceIndexRangeFromUsizeSlice ssa.ValId) args
+                { start := 1#usize }
+            let b1 ← opt.wf.any_ctx s is_ctx
+            ok (b1, uses)
+          else ok (false, uses)
+        else
+          let uses1 ←
+            alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize
+              0#u32
+          let uses2 ← opt.ir.instr_uses ins uses1
+          let s := alloc.vec.Vec.deref uses2
+          let b1 ← opt.wf.any_ctx s is_ctx
+          ok (b1, uses2)
+      | ssa.InlineBif.Bsl =>
+        let b ← lower_rt.is_bs_op po
+        if b
+        then
+          let i := alloc.vec.Vec.len args
+          if i > 1#usize
+          then
+            let s ←
+              alloc.vec.Vec.index
+                (core.slice.index.SliceIndexRangeFromUsizeSlice ssa.ValId) args
+                { start := 1#usize }
+            let b1 ← opt.wf.any_ctx s is_ctx
+            ok (b1, uses)
+          else ok (false, uses)
+        else
+          let uses1 ←
+            alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize
+              0#u32
+          let uses2 ← opt.ir.instr_uses ins uses1
+          let s := alloc.vec.Vec.deref uses2
+          let b1 ← opt.wf.any_ctx s is_ctx
+          ok (b1, uses2)
+      | ssa.InlineBif.Bsr =>
+        let b ← lower_rt.is_bs_op po
+        if b
+        then
+          let i := alloc.vec.Vec.len args
+          if i > 1#usize
+          then
+            let s ←
+              alloc.vec.Vec.index
+                (core.slice.index.SliceIndexRangeFromUsizeSlice ssa.ValId) args
+                { start := 1#usize }
+            let b1 ← opt.wf.any_ctx s is_ctx
+            ok (b1, uses)
+          else ok (false, uses)
+        else
+          let uses1 ←
+            alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize
+              0#u32
+          let uses2 ← opt.ir.instr_uses ins uses1
+          let s := alloc.vec.Vec.deref uses2
+          let b1 ← opt.wf.any_ctx s is_ctx
+          ok (b1, uses2)
+      | ssa.InlineBif.Bnot =>
+        let b ← lower_rt.is_bs_op po
+        if b
+        then
+          let i := alloc.vec.Vec.len args
+          if i > 1#usize
+          then
+            let s ←
+              alloc.vec.Vec.index
+                (core.slice.index.SliceIndexRangeFromUsizeSlice ssa.ValId) args
+                { start := 1#usize }
+            let b1 ← opt.wf.any_ctx s is_ctx
+            ok (b1, uses)
+          else ok (false, uses)
+        else
+          let uses1 ←
+            alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize
+              0#u32
+          let uses2 ← opt.ir.instr_uses ins uses1
+          let s := alloc.vec.Vec.deref uses2
+          let b1 ← opt.wf.any_ctx s is_ctx
+          ok (b1, uses2)
+    | ssa.PrimOp.CheckTimeout =>
+      let b ← lower_rt.is_bs_op ssa.PrimOp.CheckTimeout
+      if b
+      then
+        let i := alloc.vec.Vec.len args
+        if i > 1#usize
+        then
+          let s ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexRangeFromUsizeSlice
+              ssa.ValId) args { start := 1#usize }
+          let b1 ← opt.wf.any_ctx s is_ctx
+          ok (b1, uses)
+        else ok (false, uses)
+      else
+        let uses1 ←
+          alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize
+            0#u32
+        let uses2 ← opt.ir.instr_uses ins uses1
+        let s := alloc.vec.Vec.deref uses2
+        let b1 ← opt.wf.any_ctx s is_ctx
+        ok (b1, uses2)
+    | ssa.PrimOp.RecvNext =>
+      let b ← lower_rt.is_bs_op ssa.PrimOp.RecvNext
+      if b
+      then
+        let i := alloc.vec.Vec.len args
+        if i > 1#usize
+        then
+          let s ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexRangeFromUsizeSlice
+              ssa.ValId) args { start := 1#usize }
+          let b1 ← opt.wf.any_ctx s is_ctx
+          ok (b1, uses)
+        else ok (false, uses)
+      else
+        let uses1 ←
+          alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize
+            0#u32
+        let uses2 ← opt.ir.instr_uses ins uses1
+        let s := alloc.vec.Vec.deref uses2
+        let b1 ← opt.wf.any_ctx s is_ctx
+        ok (b1, uses2)
+    | ssa.PrimOp.RecvTimeout =>
+      let b ← lower_rt.is_bs_op ssa.PrimOp.RecvTimeout
+      if b
+      then
+        let i := alloc.vec.Vec.len args
+        if i > 1#usize
+        then
+          let s ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexRangeFromUsizeSlice
+              ssa.ValId) args { start := 1#usize }
+          let b1 ← opt.wf.any_ctx s is_ctx
+          ok (b1, uses)
+        else ok (false, uses)
+      else
+        let uses1 ←
+          alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize
+            0#u32
+        let uses2 ← opt.ir.instr_uses ins uses1
+        let s := alloc.vec.Vec.deref uses2
+        let b1 ← opt.wf.any_ctx s is_ctx
+        ok (b1, uses2)
+    | ssa.PrimOp.RecvMarkerReserve =>
+      let b ← lower_rt.is_bs_op ssa.PrimOp.RecvMarkerReserve
+      if b
+      then
+        let i := alloc.vec.Vec.len args
+        if i > 1#usize
+        then
+          let s ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexRangeFromUsizeSlice
+              ssa.ValId) args { start := 1#usize }
+          let b1 ← opt.wf.any_ctx s is_ctx
+          ok (b1, uses)
+        else ok (false, uses)
+      else
+        let uses1 ←
+          alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize
+            0#u32
+        let uses2 ← opt.ir.instr_uses ins uses1
+        let s := alloc.vec.Vec.deref uses2
+        let b1 ← opt.wf.any_ctx s is_ctx
+        ok (b1, uses2)
+    | ssa.PrimOp.RecvMarkerBind =>
+      let b ← lower_rt.is_bs_op ssa.PrimOp.RecvMarkerBind
+      if b
+      then
+        let i := alloc.vec.Vec.len args
+        if i > 1#usize
+        then
+          let s ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexRangeFromUsizeSlice
+              ssa.ValId) args { start := 1#usize }
+          let b1 ← opt.wf.any_ctx s is_ctx
+          ok (b1, uses)
+        else ok (false, uses)
+      else
+        let uses1 ←
+          alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize
+            0#u32
+        let uses2 ← opt.ir.instr_uses ins uses1
+        let s := alloc.vec.Vec.deref uses2
+        let b1 ← opt.wf.any_ctx s is_ctx
+        ok (b1, uses2)
+    | ssa.PrimOp.RecvMarkerUse =>
+      let b ← lower_rt.is_bs_op ssa.PrimOp.RecvMarkerUse
+      if b
+      then
+        let i := alloc.vec.Vec.len args
+        if i > 1#usize
+        then
+          let s ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexRangeFromUsizeSlice
+              ssa.ValId) args { start := 1#usize }
+          let b1 ← opt.wf.any_ctx s is_ctx
+          ok (b1, uses)
+        else ok (false, uses)
+      else
+        let uses1 ←
+          alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize
+            0#u32
+        let uses2 ← opt.ir.instr_uses ins uses1
+        let s := alloc.vec.Vec.deref uses2
+        let b1 ← opt.wf.any_ctx s is_ctx
+        ok (b1, uses2)
+    | ssa.PrimOp.RecvMarkerClear =>
+      let b ← lower_rt.is_bs_op ssa.PrimOp.RecvMarkerClear
+      if b
+      then
+        let i := alloc.vec.Vec.len args
+        if i > 1#usize
+        then
+          let s ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexRangeFromUsizeSlice
+              ssa.ValId) args { start := 1#usize }
+          let b1 ← opt.wf.any_ctx s is_ctx
+          ok (b1, uses)
+        else ok (false, uses)
+      else
+        let uses1 ←
+          alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize
+            0#u32
+        let uses2 ← opt.ir.instr_uses ins uses1
+        let s := alloc.vec.Vec.deref uses2
+        let b1 ← opt.wf.any_ctx s is_ctx
+        ok (b1, uses2)
+    | ssa.PrimOp.BsStartMatch =>
+      let b ← lower_rt.is_bs_op ssa.PrimOp.BsStartMatch
+      if b
+      then
+        let i := alloc.vec.Vec.len args
+        if i > 1#usize
+        then
+          let s ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexRangeFromUsizeSlice
+              ssa.ValId) args { start := 1#usize }
+          let b1 ← opt.wf.any_ctx s is_ctx
+          ok (b1, uses)
+        else ok (false, uses)
+      else
+        let uses1 ←
+          alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize
+            0#u32
+        let uses2 ← opt.ir.instr_uses ins uses1
+        let s := alloc.vec.Vec.deref uses2
+        let b1 ← opt.wf.any_ctx s is_ctx
+        ok (b1, uses2)
+    | ssa.PrimOp.BsGetPosition =>
+      let b ← lower_rt.is_bs_op ssa.PrimOp.BsGetPosition
+      if b
+      then
+        let i := alloc.vec.Vec.len args
+        if i > 1#usize
+        then
+          let s ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexRangeFromUsizeSlice
+              ssa.ValId) args { start := 1#usize }
+          let b1 ← opt.wf.any_ctx s is_ctx
+          ok (b1, uses)
+        else ok (false, uses)
+      else
+        let uses1 ←
+          alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize
+            0#u32
+        let uses2 ← opt.ir.instr_uses ins uses1
+        let s := alloc.vec.Vec.deref uses2
+        let b1 ← opt.wf.any_ctx s is_ctx
+        ok (b1, uses2)
+    | ssa.PrimOp.BsSetPosition =>
+      let b ← lower_rt.is_bs_op ssa.PrimOp.BsSetPosition
+      if b
+      then
+        let i := alloc.vec.Vec.len args
+        if i > 1#usize
+        then
+          let s ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexRangeFromUsizeSlice
+              ssa.ValId) args { start := 1#usize }
+          let b1 ← opt.wf.any_ctx s is_ctx
+          ok (b1, uses)
+        else ok (false, uses)
+      else
+        let uses1 ←
+          alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize
+            0#u32
+        let uses2 ← opt.ir.instr_uses ins uses1
+        let s := alloc.vec.Vec.deref uses2
+        let b1 ← opt.wf.any_ctx s is_ctx
+        ok (b1, uses2)
+    | ssa.PrimOp.BsGetTail =>
+      let b ← lower_rt.is_bs_op ssa.PrimOp.BsGetTail
+      if b
+      then
+        let i := alloc.vec.Vec.len args
+        if i > 1#usize
+        then
+          let s ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexRangeFromUsizeSlice
+              ssa.ValId) args { start := 1#usize }
+          let b1 ← opt.wf.any_ctx s is_ctx
+          ok (b1, uses)
+        else ok (false, uses)
+      else
+        let uses1 ←
+          alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize
+            0#u32
+        let uses2 ← opt.ir.instr_uses ins uses1
+        let s := alloc.vec.Vec.deref uses2
+        let b1 ← opt.wf.any_ctx s is_ctx
+        ok (b1, uses2)
+    | ssa.PrimOp.BsTestTail _ =>
+      let b ← lower_rt.is_bs_op po
+      if b
+      then
+        let i := alloc.vec.Vec.len args
+        if i > 1#usize
+        then
+          let s ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexRangeFromUsizeSlice
+              ssa.ValId) args { start := 1#usize }
+          let b1 ← opt.wf.any_ctx s is_ctx
+          ok (b1, uses)
+        else ok (false, uses)
+      else
+        let uses1 ←
+          alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize
+            0#u32
+        let uses2 ← opt.ir.instr_uses ins uses1
+        let s := alloc.vec.Vec.deref uses2
+        let b1 ← opt.wf.any_ctx s is_ctx
+        ok (b1, uses2)
+    | ssa.PrimOp.BsTestUnit _ =>
+      let b ← lower_rt.is_bs_op po
+      if b
+      then
+        let i := alloc.vec.Vec.len args
+        if i > 1#usize
+        then
+          let s ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexRangeFromUsizeSlice
+              ssa.ValId) args { start := 1#usize }
+          let b1 ← opt.wf.any_ctx s is_ctx
+          ok (b1, uses)
+        else ok (false, uses)
+      else
+        let uses1 ←
+          alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize
+            0#u32
+        let uses2 ← opt.ir.instr_uses ins uses1
+        let s := alloc.vec.Vec.deref uses2
+        let b1 ← opt.wf.any_ctx s is_ctx
+        ok (b1, uses2)
+    | ssa.PrimOp.BsEnsureAtLeast _ _ =>
+      let b ← lower_rt.is_bs_op po
+      if b
+      then
+        let i := alloc.vec.Vec.len args
+        if i > 1#usize
+        then
+          let s ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexRangeFromUsizeSlice
+              ssa.ValId) args { start := 1#usize }
+          let b1 ← opt.wf.any_ctx s is_ctx
+          ok (b1, uses)
+        else ok (false, uses)
+      else
+        let uses1 ←
+          alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize
+            0#u32
+        let uses2 ← opt.ir.instr_uses ins uses1
+        let s := alloc.vec.Vec.deref uses2
+        let b1 ← opt.wf.any_ctx s is_ctx
+        ok (b1, uses2)
+    | ssa.PrimOp.BsEnsureExactly _ =>
+      let b ← lower_rt.is_bs_op po
+      if b
+      then
+        let i := alloc.vec.Vec.len args
+        if i > 1#usize
+        then
+          let s ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexRangeFromUsizeSlice
+              ssa.ValId) args { start := 1#usize }
+          let b1 ← opt.wf.any_ctx s is_ctx
+          ok (b1, uses)
+        else ok (false, uses)
+      else
+        let uses1 ←
+          alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize
+            0#u32
+        let uses2 ← opt.ir.instr_uses ins uses1
+        let s := alloc.vec.Vec.deref uses2
+        let b1 ← opt.wf.any_ctx s is_ctx
+        ok (b1, uses2)
+    | ssa.PrimOp.BsMatchString _ _ =>
+      let b ← lower_rt.is_bs_op po
+      if b
+      then
+        let i := alloc.vec.Vec.len args
+        if i > 1#usize
+        then
+          let s ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexRangeFromUsizeSlice
+              ssa.ValId) args { start := 1#usize }
+          let b1 ← opt.wf.any_ctx s is_ctx
+          ok (b1, uses)
+        else ok (false, uses)
+      else
+        let uses1 ←
+          alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize
+            0#u32
+        let uses2 ← opt.ir.instr_uses ins uses1
+        let s := alloc.vec.Vec.deref uses2
+        let b1 ← opt.wf.any_ctx s is_ctx
+        ok (b1, uses2)
+    | ssa.PrimOp.BsEqual _ _ =>
+      let b ← lower_rt.is_bs_op po
+      if b
+      then
+        let i := alloc.vec.Vec.len args
+        if i > 1#usize
+        then
+          let s ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexRangeFromUsizeSlice
+              ssa.ValId) args { start := 1#usize }
+          let b1 ← opt.wf.any_ctx s is_ctx
+          ok (b1, uses)
+        else ok (false, uses)
+      else
+        let uses1 ←
+          alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize
+            0#u32
+        let uses2 ← opt.ir.instr_uses ins uses1
+        let s := alloc.vec.Vec.deref uses2
+        let b1 ← opt.wf.any_ctx s is_ctx
+        ok (b1, uses2)
+    | ssa.PrimOp.BsGet _ _ _ =>
+      let b ← lower_rt.is_bs_op po
+      if b
+      then
+        let i := alloc.vec.Vec.len args
+        if i > 1#usize
+        then
+          let s ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexRangeFromUsizeSlice
+              ssa.ValId) args { start := 1#usize }
+          let b1 ← opt.wf.any_ctx s is_ctx
+          ok (b1, uses)
+        else ok (false, uses)
+      else
+        let uses1 ←
+          alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize
+            0#u32
+        let uses2 ← opt.ir.instr_uses ins uses1
+        let s := alloc.vec.Vec.deref uses2
+        let b1 ← opt.wf.any_ctx s is_ctx
+        ok (b1, uses2)
+    | ssa.PrimOp.BsSkip _ _ _ =>
+      let b ← lower_rt.is_bs_op po
+      if b
+      then
+        let i := alloc.vec.Vec.len args
+        if i > 1#usize
+        then
+          let s ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexRangeFromUsizeSlice
+              ssa.ValId) args { start := 1#usize }
+          let b1 ← opt.wf.any_ctx s is_ctx
+          ok (b1, uses)
+        else ok (false, uses)
+      else
+        let uses1 ←
+          alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize
+            0#u32
+        let uses2 ← opt.ir.instr_uses ins uses1
+        let s := alloc.vec.Vec.deref uses2
+        let b1 ← opt.wf.any_ctx s is_ctx
+        ok (b1, uses2)
+    | ssa.PrimOp.BsInitWritable =>
+      let b ← lower_rt.is_bs_op ssa.PrimOp.BsInitWritable
+      if b
+      then
+        let i := alloc.vec.Vec.len args
+        if i > 1#usize
+        then
+          let s ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexRangeFromUsizeSlice
+              ssa.ValId) args { start := 1#usize }
+          let b1 ← opt.wf.any_ctx s is_ctx
+          ok (b1, uses)
+        else ok (false, uses)
+      else
+        let uses1 ←
+          alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize
+            0#u32
+        let uses2 ← opt.ir.instr_uses ins uses1
+        let s := alloc.vec.Vec.deref uses2
+        let b1 ← opt.wf.any_ctx s is_ctx
+        ok (b1, uses2)
+    | ssa.PrimOp.BsCreateBin _ _ =>
+      let b ← lower_rt.is_bs_op po
+      if b
+      then
+        let i := alloc.vec.Vec.len args
+        if i > 1#usize
+        then
+          let s ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexRangeFromUsizeSlice
+              ssa.ValId) args { start := 1#usize }
+          let b1 ← opt.wf.any_ctx s is_ctx
+          ok (b1, uses)
+        else ok (false, uses)
+      else
+        let uses1 ←
+          alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize
+            0#u32
+        let uses2 ← opt.ir.instr_uses ins uses1
+        let s := alloc.vec.Vec.deref uses2
+        let b1 ← opt.wf.any_ctx s is_ctx
+        ok (b1, uses2)
+    | ssa.PrimOp.NifStart =>
+      let b ← lower_rt.is_bs_op ssa.PrimOp.NifStart
+      if b
+      then
+        let i := alloc.vec.Vec.len args
+        if i > 1#usize
+        then
+          let s ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexRangeFromUsizeSlice
+              ssa.ValId) args { start := 1#usize }
+          let b1 ← opt.wf.any_ctx s is_ctx
+          ok (b1, uses)
+        else ok (false, uses)
+      else
+        let uses1 ←
+          alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize
+            0#u32
+        let uses2 ← opt.ir.instr_uses ins uses1
+        let s := alloc.vec.Vec.deref uses2
+        let b1 ← opt.wf.any_ctx s is_ctx
+        ok (b1, uses2)
+
+/-- [beamc_core::opt::wf::block_escapes_ctx]: loop body 0:
+    Source: 'crates/beamc-core/src/opt/wf.rs', lines 678:4-681:5 -/
+@[rust_loop_body]
+def opt.wf.block_escapes_ctx_loop.body
+  (p : ssa.SsaProgram) (is_ctx : Slice Bool) (blk : ssa.SsaBlock)
+  (uses : alloc.vec.Vec ssa.ValId) (escaped : Bool) (k : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec ssa.ValId) × Bool × Std.Usize)
+    ((alloc.vec.Vec ssa.ValId) × ssa.SsaTerm × Bool))
+  := do
+  let i := alloc.vec.Vec.len blk.instrs
+  if k < i
+  then
+    if escaped
+    then ok (done (uses, blk.term, escaped))
+    else
+      let si ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          ssa.SsaInstr) blk.instrs k
+      let (escaped1, uses1) ← opt.wf.instr_escapes_ctx p si is_ctx uses
+      let k1 ← k + 1#usize
+      ok (cont (uses1, escaped1, k1))
+  else ok (done (uses, blk.term, escaped))
+
+/-- [beamc_core::opt::wf::block_escapes_ctx]: loop 0:
+    Source: 'crates/beamc-core/src/opt/wf.rs', lines 678:4-681:5 -/
+@[rust_loop]
+def opt.wf.block_escapes_ctx_loop
+  (p : ssa.SsaProgram) (is_ctx : Slice Bool) (uses : alloc.vec.Vec ssa.ValId)
+  (blk : ssa.SsaBlock) (escaped : Bool) (k : Std.Usize) :
+  Result ((alloc.vec.Vec ssa.ValId) × ssa.SsaTerm × Bool)
+  := do
+  loop
+    (fun (uses1, escaped1, k1) => opt.wf.block_escapes_ctx_loop.body p is_ctx
+      blk uses1 escaped1 k1)
+    (uses, escaped, k)
+
+/-- [beamc_core::opt::wf::block_escapes_ctx]:
+    Source: 'crates/beamc-core/src/opt/wf.rs', lines 664:0-687:1 -/
+def opt.wf.block_escapes_ctx
+  (p : ssa.SsaProgram) (f : ssa.SsaFunction) (sg : opt.cfg.SegCfg)
+  (is_ctx : Slice Bool) (uses : alloc.vec.Vec ssa.ValId) (b : Std.Usize) :
+  Result (Bool × (alloc.vec.Vec ssa.ValId))
+  := do
+  let b1 ← opt.cfg.SegCfg.block_reachable sg b
+  if b1
+  then
+    let blk ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
+        f.blocks b
+    let (uses1, st, escaped) ←
+      opt.wf.block_escapes_ctx_loop p is_ctx uses blk false 0#usize
+    if escaped
+    then ok (true, uses1)
+    else let b2 ← opt.wf.term_escapes_ctx st is_ctx
+         ok (b2, uses1)
+  else ok (false, uses)
+
+/-- [beamc_core::opt::wf::has_bs_start_match]: loop body 1:
+    Source: 'crates/beamc-core/src/opt/wf.rs', lines 549:8-560:9 -/
+@[rust_loop_body]
+def opt.wf.has_bs_start_match_loop0_loop0.body
+  (instrs : alloc.vec.Vec ssa.SsaInstr) (found : Bool) (k : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i := alloc.vec.Vec.len instrs
+  if k < i
+  then
+    if found
+    then ok (done found)
+    else
+      let si ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          ssa.SsaInstr) instrs k
+      let b ←
+        match si with
+        | ssa.SsaInstr.ConstSmall _ _ => ok false
+        | ssa.SsaInstr.ConstAtom _ _ => ok false
+        | ssa.SsaInstr.ConstNil _ => ok false
+        | ssa.SsaInstr.ConstFloatBits _ _ => ok false
+        | ssa.SsaInstr.BoxI64 _ _ => ok false
+        | ssa.SsaInstr.UnboxI64 _ _ _ => ok false
+        | ssa.SsaInstr.Add _ _ _ _ => ok false
+        | ssa.SsaInstr.Sub _ _ _ _ => ok false
+        | ssa.SsaInstr.Mul _ _ _ _ => ok false
+        | ssa.SsaInstr.IntDiv _ _ _ _ => ok false
+        | ssa.SsaInstr.IntRem _ _ _ _ => ok false
+        | ssa.SsaInstr.CmpEq _ _ _ => ok false
+        | ssa.SsaInstr.CmpLt _ _ _ => ok false
+        | ssa.SsaInstr.MakeTuple _ _ _ => ok false
+        | ssa.SsaInstr.TupleGet _ _ _ => ok false
+        | ssa.SsaInstr.MakeCons _ _ _ => ok false
+        | ssa.SsaInstr.ConsHead _ _ => ok false
+        | ssa.SsaInstr.ConsTail _ _ => ok false
+        | ssa.SsaInstr.CallDirect _ _ _ _ => ok false
+        | ssa.SsaInstr.CallBif _ _ _ _ _ => ok false
+        | ssa.SsaInstr.CallApply _ _ _ _ _ => ok false
+        | ssa.SsaInstr.Send _ _ _ _ => ok false
+        | ssa.SsaInstr.RecvPeek _ _ => ok false
+        | ssa.SsaInstr.RecvWait _ _ => ok false
+        | ssa.SsaInstr.RecvRemove => ok false
+        | ssa.SsaInstr.RedsCheck _ => ok false
+        | ssa.SsaInstr.HeapCheck _ => ok false
+        | ssa.SsaInstr.Line _ => ok false
+        | ssa.SsaInstr.ConstLiteral _ _ => ok false
+        | ssa.SsaInstr.MakeFun _ _ _ => ok false
+        | ssa.SsaInstr.CallFun _ _ _ _ => ok false
+        | ssa.SsaInstr.Prim _ po _ _ =>
+          match po with
+          | ssa.PrimOp.TypeTest _ => ok false
+          | ssa.PrimOp.IsFunctionArity => ok false
+          | ssa.PrimOp.TestArity _ => ok false
+          | ssa.PrimOp.IsTaggedTuple _ _ => ok false
+          | ssa.PrimOp.IsNativeRecord _ => ok false
+          | ssa.PrimOp.IsRecordAccessible => ok false
+          | ssa.PrimOp.Cmp _ => ok false
+          | ssa.PrimOp.HasMapFields => ok false
+          | ssa.PrimOp.TupleSetElement _ => ok false
+          | ssa.PrimOp.UpdateRecord _ _ _ => ok false
+          | ssa.PrimOp.MapGetElements => ok false
+          | ssa.PrimOp.MapPutAssoc => ok false
+          | ssa.PrimOp.MapPutExact => ok false
+          | ssa.PrimOp.PutRecord _ _ _ => ok false
+          | ssa.PrimOp.GetRecordElements _ => ok false
+          | ssa.PrimOp.GetRecordField _ _ => ok false
+          | ssa.PrimOp.GetException => ok false
+          | ssa.PrimOp.CatchValue => ok false
+          | ssa.PrimOp.BuildStacktrace => ok false
+          | ssa.PrimOp.RawRaise => ok false
+          | ssa.PrimOp.ReRaise => ok false
+          | ssa.PrimOp.Raise _ => ok false
+          | ssa.PrimOp.FloatFromTerm => ok false
+          | ssa.PrimOp.FloatUnbox => ok false
+          | ssa.PrimOp.FloatBox => ok false
+          | ssa.PrimOp.FloatArith _ => ok false
+          | ssa.PrimOp.FloatArithUnchecked _ => ok false
+          | ssa.PrimOp.FloatCmp _ => ok false
+          | ssa.PrimOp.FloatTrunc _ _ => ok false
+          | ssa.PrimOp.Bif _ _ _ => ok false
+          | ssa.PrimOp.CheckTimeout => ok false
+          | ssa.PrimOp.RecvNext => ok false
+          | ssa.PrimOp.RecvTimeout => ok false
+          | ssa.PrimOp.RecvMarkerReserve => ok false
+          | ssa.PrimOp.RecvMarkerBind => ok false
+          | ssa.PrimOp.RecvMarkerUse => ok false
+          | ssa.PrimOp.RecvMarkerClear => ok false
+          | ssa.PrimOp.BsStartMatch => ok true
+          | ssa.PrimOp.BsGetPosition => ok false
+          | ssa.PrimOp.BsSetPosition => ok false
+          | ssa.PrimOp.BsGetTail => ok false
+          | ssa.PrimOp.BsTestTail _ => ok false
+          | ssa.PrimOp.BsTestUnit _ => ok false
+          | ssa.PrimOp.BsEnsureAtLeast _ _ => ok false
+          | ssa.PrimOp.BsEnsureExactly _ => ok false
+          | ssa.PrimOp.BsMatchString _ _ => ok false
+          | ssa.PrimOp.BsEqual _ _ => ok false
+          | ssa.PrimOp.BsGet _ _ _ => ok false
+          | ssa.PrimOp.BsSkip _ _ _ => ok false
+          | ssa.PrimOp.BsInitWritable => ok false
+          | ssa.PrimOp.BsCreateBin _ _ => ok false
+          | ssa.PrimOp.NifStart => ok false
+      let found1 ← if b
+                     then ok true
+                     else ok found
+      let k1 ← k + 1#usize
+      ok (cont (found1, k1))
+  else ok (done found)
+
+/-- [beamc_core::opt::wf::has_bs_start_match]: loop 1:
+    Source: 'crates/beamc-core/src/opt/wf.rs', lines 549:8-560:9 -/
+@[rust_loop]
+def opt.wf.has_bs_start_match_loop0_loop0
+  (found : Bool) (instrs : alloc.vec.Vec ssa.SsaInstr) (k : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (found1, k1) => opt.wf.has_bs_start_match_loop0_loop0.body instrs
+      found1 k1)
+    (found, k)
+
+/-- [beamc_core::opt::wf::has_bs_start_match]: loop body 0:
+    Source: 'crates/beamc-core/src/opt/wf.rs', lines 546:4-562:5 -/
+@[rust_loop_body]
+def opt.wf.has_bs_start_match_loop0.body
+  (f : ssa.SsaFunction) (found : Bool) (b : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i := alloc.vec.Vec.len f.blocks
+  if b < i
+  then
+    if found
+    then ok (done found)
+    else
+      let sb ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          ssa.SsaBlock) f.blocks b
+      let found1 ←
+        opt.wf.has_bs_start_match_loop0_loop0 found sb.instrs 0#usize
+      let b1 ← b + 1#usize
+      ok (cont (found1, b1))
+  else ok (done found)
+
+/-- [beamc_core::opt::wf::has_bs_start_match]: loop 0:
+    Source: 'crates/beamc-core/src/opt/wf.rs', lines 546:4-562:5 -/
+@[rust_loop]
+def opt.wf.has_bs_start_match_loop0
+  (f : ssa.SsaFunction) (found : Bool) (b : Std.Usize) : Result Bool := do
+  loop
+    (fun (found1, b1) => opt.wf.has_bs_start_match_loop0.body f found1 b1)
+    (found, b)
+
+/-- [beamc_core::opt::wf::has_bs_start_match]:
+    Source: 'crates/beamc-core/src/opt/wf.rs', lines 543:0-564:1 -/
+@[reducible]
+def opt.wf.has_bs_start_match (f : ssa.SsaFunction) : Result Bool := do
+  opt.wf.has_bs_start_match_loop0 f false 0#usize
+
+/-- [beamc_core::opt::wf::check_bs_ctx_no_escape]: loop body 0:
+    Source: 'crates/beamc-core/src/opt/wf.rs', lines 702:4-705:5 -/
+@[rust_loop_body]
+def opt.wf.check_bs_ctx_no_escape_loop.body
+  (p : ssa.SsaProgram) (f : ssa.SsaFunction) (sg : opt.cfg.SegCfg)
+  (is_ctx : alloc.vec.Vec Bool) (uses : alloc.vec.Vec ssa.ValId)
+  (escaped : Bool) (b : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec ssa.ValId) × Bool × Std.Usize) Bool)
+  := do
+  let i := alloc.vec.Vec.len f.blocks
+  if b < i
+  then
+    if escaped
+    then ok (done escaped)
+    else
+      let s := alloc.vec.Vec.deref is_ctx
+      let (escaped1, uses1) ← opt.wf.block_escapes_ctx p f sg s uses b
+      let b1 ← b + 1#usize
+      ok (cont (uses1, escaped1, b1))
+  else ok (done escaped)
+
+/-- [beamc_core::opt::wf::check_bs_ctx_no_escape]: loop 0:
+    Source: 'crates/beamc-core/src/opt/wf.rs', lines 702:4-705:5 -/
+@[rust_loop]
+def opt.wf.check_bs_ctx_no_escape_loop
+  (p : ssa.SsaProgram) (f : ssa.SsaFunction) (sg : opt.cfg.SegCfg)
+  (is_ctx : alloc.vec.Vec Bool) (uses : alloc.vec.Vec ssa.ValId)
+  (escaped : Bool) (b : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (uses1, escaped1, b1) => opt.wf.check_bs_ctx_no_escape_loop.body p f
+      sg is_ctx uses1 escaped1 b1)
+    (uses, escaped, b)
+
+/-- [beamc_core::opt::wf::check_bs_ctx_no_escape]:
+    Source: 'crates/beamc-core/src/opt/wf.rs', lines 689:0-711:1 -/
+def opt.wf.check_bs_ctx_no_escape
+  (p : ssa.SsaProgram) (f : ssa.SsaFunction) (sg : opt.cfg.SegCfg)
+  (fid : Std.U32) :
+  Result (core.result.Result Unit CompileError)
+  := do
+  let b ← opt.wf.has_bs_start_match f
+  if b
+  then
+    let is_ctx ← opt.bsm.ctx_values f
+    let escaped ←
+      opt.wf.check_bs_ctx_no_escape_loop p f sg is_ctx (alloc.vec.Vec.new
+        ssa.ValId) false 0#usize
+    if escaped
+    then
+      let ce ←
+        opt.wf.err (toStr "binary match context escapes to non-match use") fid
+      ok (core.result.Result.Err ce)
+    else ok (core.result.Result.Ok ())
+  else ok (core.result.Result.Ok ())
 
 /-- [beamc_core::opt::wf::{beamc_core::opt::wf::Ctx<'a>}::int_like]:
     Source: 'crates/beamc-core/src/opt/wf.rs', lines 212:4-214:5 -/
@@ -7728,7 +9772,8 @@ def opt.wf.check_function
                     f.val_types defs sg (alloc.vec.Vec.new ssa.ValId)
                     opt.wf.DominanceIssue.None 0#usize
                 match issue with
-                | opt.wf.DominanceIssue.None => ok (core.result.Result.Ok ())
+                | opt.wf.DominanceIssue.None =>
+                  opt.wf.check_bs_ctx_no_escape p f sg fid
                 | opt.wf.DominanceIssue.Instruction =>
                   let ce ←
                     opt.wf.err (toStr "use not dominated by its definition")

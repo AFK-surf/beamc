@@ -1,6 +1,7 @@
 import BeamcProofs.Opt.Extracted.BsmProduction
 import BeamcProofs.Opt.Extracted.BsmFailureUses
 import BeamcProofs.Opt.Extracted.BsmSimulation
+import BeamcProofs.Opt.Extracted.BsmSoleUse
 
 namespace BeamcProofs.Opt.Extracted.Bsm
 
@@ -189,5 +190,24 @@ theorem semantic_refinement (runtime : Runtime World) {before after : ssa.SsaFun
       · obtain ⟨linked⟩ := link out
         exact prior.trans linked.refines
     · cases Result.ok_injective step
+
+/-- **PR #410 `Site.retained` Non-Interference Discharge (Blocks `bs_repro5` Miscompilation):**
+For any rewrite accepted by the real extracted PR #410 `BsmExt.opt.bsm.hoist_one`,
+`sole_use_at_start` guarantees that NO retained instruction `(b, k) ≠ (h, idx)` and
+NO terminator in `before` reads the hoisted header parameter `c`. Thus replacing `c`'s
+incoming binary with the mutable match context cannot be observed by any retained site. -/
+theorem retained_sites_never_read_hoisted_param {before after : ssa.SsaFunction}
+    {facts next : opt.facts.Facts} {fi h : Usize}
+    (hrun : BsmExt.opt.bsm.hoist_one before facts fi h = ok (true, after, next)) :
+    ∃ (blk : ssa.SsaBlock) (idx : Usize) (dsts args : Specret.Values) (m c : ssa.ValId)
+      (fail : ssa.BlockId),
+      before.blocks.val[h.val]? = some blk ∧
+      blk.instrs.val[idx.val]? = some (.Prim dsts .BsStartMatch args (some fail)) ∧
+      dsts.val[0]? = some m ∧
+      args.val[0]? = some c ∧
+      SoleUseAtStart before h idx c := by
+  obtain ⟨blk, idx, dsts, args, m, c, fail, _, _, _, hblk, hins, hm, hc, hsole, _, _⟩ :=
+    hoist_one_ext_sole_use hrun
+  exact ⟨blk, idx, dsts, args, m, c, fail, hblk, hins, hm, hc, hsole⟩
 
 end BeamcProofs.Opt.Extracted.Bsm
