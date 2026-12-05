@@ -4,7 +4,7 @@ import BeamcProofs.Opt.Extracted.LiftControl
 
 namespace BeamcProofs.Sim.BeamToSsa.LiftGuard
 
-open Aeneas Aeneas.Std Result beamc_core BeamcCore.Opt
+open Aeneas Aeneas.Std Result beamc_core BeamcCore.Opt Spec FullMachine
 open BeamcCore.Lift.ssa.lift (FnLift LiftInput)
 open BeamcProofs.Opt.Extracted
 
@@ -135,6 +135,27 @@ def TypeGuard.primitive : TypeGuard → LiftSsaExt.Primitive
   | .nonemptyList => .isCons
   | .tuple => .isTuple
   | .tupleArity arity => .tupleArity (UScalar.cast .U32 arity).val
+
+/-- Source arities retain the full encoded natural number. The compiler
+primitive takes a U32, so its cast agreement is checked separately. -/
+def TypeGuard.test : TypeGuard → FullVal → Bool
+  | .atom, .atom _ => true
+  | .nil, .nil => true
+  | .nonemptyList, .cons _ _ => true
+  | .tuple, .tuple _ => true
+  | .tupleArity arity, .tuple fields => fields.length == arity.val
+  | _, _ => false
+
+def TypeGuard.CastSound : TypeGuard → Prop
+  | .tupleArity arity => (UScalar.cast .U32 arity).val = arity.val
+  | _ => True
+
+theorem TypeGuard.target_eval (guard : TypeGuard) (sound : guard.CastSound)
+    (runtime : Runtime World) (caller : Nat) (process : Process World) (value : FullVal) :
+    guard.primitive.eval runtime caller process [value] =
+      .values [.bool (guard.test value)] process [] := by
+  cases guard <;> cases value <;>
+    simp_all [TypeGuard.CastSound, TypeGuard.test, TypeGuard.primitive, LiftSsaExt.Primitive.eval]
 
 private def TypeGuard.arityOperand (guard : TypeGuard) (args : alloc.vec.Vec beam.BeamArg) : Prop :=
   match guard with
@@ -279,25 +300,27 @@ theorem type_guard_instruction {f : ssa.SsaFunction} {base : Nat} {entry : List 
     rw [singletonArgument_values, outputs]
     rfl
 
-open Spec FullMachine
 
 structure SourceGuard where
   guard : TypeGuard
   subject : FullBeam.Src
   failure : Nat
 
+private def decodeTypeGuardKind (ins : beam.BeamInstr) : Option (TypeGuard × Nat) :=
+  match ins.opcode.val with
+  | 48 => some (.atom, 2)
+  | 52 => some (.nil, 2)
+  | 56 => some (.nonemptyList, 2)
+  | 57 => some (.tuple, 2)
+  | 58 => do
+    let .Unsigned arity ← ins.args.val[2]? | none
+    if arity.val ≤ U32.max then some (.tupleArity arity, 3) else none
+  | _ => none
+
 /-- Decode the production type guards whose source semantics extend the
 frozen FullBEAM instruction set. -/
 def decodeTypeGuard (ctx : Frontend.Context) (ins : beam.BeamInstr) : Option SourceGuard := do
-  let (guard, count) ← match ins.opcode.val with
-    | 48 => some (TypeGuard.atom, 2)
-    | 52 => some (.nil, 2)
-    | 56 => some (.nonemptyList, 2)
-    | 57 => some (.tuple, 2)
-    | 58 => do
-      let .Unsigned arity ← ins.args.val[2]? | none
-      if arity.val ≤ U32.max then some (.tupleArity arity, 3) else none
-    | _ => none
+  let (guard, count) ← decodeTypeGuardKind ins
   if ins.args.val.length != count then none else
   let subject ← ctx.src (← ins.args.val[1]?)
   let failure ← (← ctx.failTarget (← ins.args.val[0]?))
@@ -312,23 +335,54 @@ theorem decoded_tuple_arity {ctx : Frontend.Context} {ins : beam.BeamInstr} {ari
     ins.args.val.length = 3 ∧ (UScalar.cast .U32 arity).val = arity.val := by
   have bounded : arity.val ≤ U32.max := by
     by_contra outside
-    simp [decodeTypeGuard, opcode, arityAt, outside] at decoded
+    simp [decodeTypeGuard, decodeTypeGuardKind, opcode, arityAt, outside] at decoded
   have operands : ins.args.val.length = 3 := by
     by_contra wrongLength
-    simp [decodeTypeGuard, opcode, arityAt, wrongLength] at decoded
+    simp [decodeTypeGuard, decodeTypeGuardKind, opcode, arityAt, bounded, wrongLength] at decoded
   refine ⟨operands, UScalar.cast_val_mod_pow_of_inBounds_eq .U32 arity ?_⟩
   rw [U32.max_eq] at bounded
   exact Nat.lt_succ_of_le bounded
+
+theorem decoded_type_guard_cast {ctx : Frontend.Context} {ins : beam.BeamInstr} {guard : SourceGuard}
+    (decoded : decodeTypeGuard ctx ins = some guard) : guard.guard.CastSound := by
+  have actual := decoded
+  unfold decodeTypeGuard at actual
+  obtain ⟨⟨kind, width⟩, op, rest⟩ := Option.bind_eq_some_iff.mp actual
+  have kindEq : guard.guard = kind := by
+    by_cases widthOk : ins.args.val.length = width
+    · simp [widthOk, Option.bind_eq_some_iff] at rest
+      obtain ⟨_, _, _, _, _, _, _, _, _, rfl⟩ := rest
+      rfl
+    · simp [widthOk] at rest
+  rw [kindEq]
+  unfold decodeTypeGuardKind at op
+  split at op
+  · obtain rfl := (Prod.mk.inj (Option.some.inj op)).1
+    trivial
+  · obtain rfl := (Prod.mk.inj (Option.some.inj op)).1
+    trivial
+  · obtain rfl := (Prod.mk.inj (Option.some.inj op)).1
+    trivial
+  · obtain rfl := (Prod.mk.inj (Option.some.inj op)).1
+    trivial
+  · rename_i opcode
+    obtain ⟨operand, atOperand, op⟩ := Option.bind_eq_some_iff.mp op
+    cases operand <;> simp only at op
+    all_goals try cases op
+    rename_i arity
+    split at op
+    · obtain rfl := (Prod.mk.inj (Option.some.inj op)).1
+      exact (decoded_tuple_arity opcode atOperand decoded).2
+    · cases op
+  · cases op
 
 def SourceGuard.step (runtime : Runtime World) (source : State World)
     (instruction : SourceGuard) : TracedStep (State World) :=
   match instruction.subject.read source.frame.regs with
   | none => .stuck
   | some value =>
-    match instruction.guard.primitive.eval runtime source.currentModule source.process [value] with
-    | .values [.bool true] _ _ => .next [] source.advance
-    | .values [.bool false] _ _ => jump runtime source instruction.failure
-    | _ => .stuck
+    if instruction.guard.test value then .next [] source.advance
+    else jump runtime source instruction.failure
 
 inductive SourceInstruction where
   | reference (instruction : FullBeam.Instr)
@@ -344,6 +398,36 @@ def sourcePieces (ctx : Frontend.Context) : Option (List (List SourceInstruction
   ctx.module.code.val.zipIdx.mapM fun (ins, index) => do
     let pc ← ctx.offsets[index]?
     lowerSource ctx pc ins
+
+private theorem lowered_guard_cast {ctx : Frontend.Context} {pc : Nat} {ins : beam.BeamInstr}
+    {row : List SourceInstruction} {guard : SourceGuard}
+    (lowered : lowerSource ctx pc ins = some row) (member : .guard guard ∈ row) :
+    guard.guard.CastSound := by
+  unfold lowerSource at lowered
+  split at lowered
+  · cases lowered
+    simp at member
+  · obtain ⟨actual, decoded, equal⟩ := Option.map_eq_some_iff.mp lowered
+    subst row
+    have same : guard = actual := by simpa using member
+    subst actual
+    exact decoded_type_guard_cast decoded
+
+private theorem source_pieces_guard_cast {ctx : Frontend.Context}
+    {pieces : List (List SourceInstruction)} {guard : SourceGuard}
+    (lowered : sourcePieces ctx = some pieces) (member : .guard guard ∈ pieces.flatten) :
+    guard.guard.CastSound := by
+  unfold sourcePieces at lowered
+  have paired := List.mapM_eq_some_iff_forall₂.mp lowered
+  clear lowered
+  generalize ctx.module.code.val.zipIdx = inputs at paired
+  induction paired with
+  | nil => simp at member
+  | @cons input row inputs rows first _ ih =>
+    rcases List.mem_append.mp member with inRow | inRest
+    · obtain ⟨pc, _, decoded⟩ := Option.bind_eq_some_iff.mp first
+      exact lowered_guard_cast (pc := pc) (ins := input.1) decoded inRow
+    · exact ih inRest
 
 inductive SourceProgram where
   | reference (program : FullBeam.Program)
@@ -442,6 +526,31 @@ def SourceProgram.fetch (program : SourceProgram) (point : Point) : Option Sourc
 def SourceProgram.tables : SourceProgram → FullBeam.Program
   | .reference code | .extended code _ => code
 
+/-- The cast needed by a target guard follows from source projection. -/
+theorem project_source_guard_cast {link : Frontend.Linkage} {module : beam.BeamModule}
+    {literals : List (Option FullVal)} {program : SourceProgram} {point : Point}
+    {guard : SourceGuard} (projected : projectSource link module literals = some program)
+    (fetched : program.fetch point = some (.guard guard)) : guard.guard.CastSound := by
+  unfold projectSource at projected
+  split at projected
+  · cases projected
+    simp [SourceProgram.fetch, Option.map_eq_some_iff] at fetched
+  unfold extendedModule at projected
+  split at projected
+  · cases projected
+  obtain ⟨ctx, _, projected⟩ := Option.bind_eq_some_iff.mp projected
+  obtain ⟨pieces, lowered, projected⟩ := Option.bind_eq_some_iff.mp projected
+  obtain ⟨_, _, projected⟩ := Option.bind_eq_some_iff.mp projected
+  obtain ⟨_, _, projected⟩ := Option.bind_eq_some_iff.mp projected
+  split at projected
+  · cases projected
+  · cases projected
+    by_cases atModule : point.modAtom = ctx.modAtom
+    · have present : pieces.flatten[point.pc]? = some (.guard guard) := by
+        simpa [SourceProgram.fetch, atModule] using fetched
+      exact source_pieces_guard_cast lowered (List.mem_of_getElem? present)
+    · simp [SourceProgram.fetch, atModule] at fetched
+
 theorem source_fetch_reference (runtime : Runtime World) (p : SourceProgram) (s : State World)
     {ins : FullBeam.Instr} (fetched : p.fetch s.frame.point = some (.reference ins)) :
     sourceStep runtime p s = FullBeam.exec runtime p.tables s ins := by
@@ -457,7 +566,8 @@ theorem source_fetch_reference (runtime : Runtime World) (p : SourceProgram) (s 
 decision for any operand value, with independent source and target slots. -/
 theorem type_guard_steps (runtime : Runtime World) (tables : FullSsa.Program)
     (blocks : Nat → Array LiftSsaExt.Block) (source target : State World)
-    (guard : SourceGuard) {operand : FullSsa.Operand} {subject : FullVal}
+    (guard : SourceGuard) (castSound : guard.guard.CastSound)
+    {operand : FullSsa.Operand} {subject : FullVal}
     {dst : Nat} {yes no : FullSsa.Edge}
     (typeAt : (blocks target.currentModule)[target.frame.point.pc]? =
       some (.primitive guard.guard.primitive [operand] [dst] none))
@@ -476,17 +586,13 @@ theorem type_guard_steps (runtime : Runtime World) (tables : FullSsa.Program)
       ProgramSimulation.Steps (LiftSsaExt.step runtime (.extended tables blocks)) target []
         ((target.withRegs (values.foldl (fun regs (slot, value) => regs.write slot value)
           (target.frame.regs.write dst (.bool passes)))).atPc (if passes then yes else no).target) := by
-  have evals : ∃ passes,
-      guard.guard.primitive.eval runtime source.currentModule source.process [subject] =
-        .values [.bool passes] source.process [] ∧
-      guard.guard.primitive.eval runtime target.currentModule target.process [subject] =
-        .values [.bool passes] target.process [] := by
-    cases guard.guard <;> exact ⟨_, rfl, rfl⟩
-  obtain ⟨passes, sourceEval, targetEval⟩ := evals
+  let passes := guard.guard.test subject
+  have targetEval := guard.guard.target_eval castSound runtime target.currentModule target.process subject
   obtain ⟨values, arguments⟩ := readEdge passes
   refine ⟨passes, values, ?_, LiftSsaExt.boolean_branch_steps runtime tables blocks target
     typeAt branchAt (by simp [targetRead]) targetEval (targetForward passes) arguments⟩
-  cases passes <;> simp [SourceGuard.step, sourceRead, sourceEval, jump, Nat.not_le.mpr sourceForward]
+  by_cases decision : guard.guard.test subject = true <;>
+    simp [SourceGuard.step, sourceRead, passes, jump, Nat.not_le.mpr sourceForward, decision]
 
 /-- The last tested value and its branch retain consecutive PCs through
 compaction and whole-program projection. The branch arguments and arm
@@ -573,7 +679,7 @@ theorem linked_type_guard_steps (runtime : Runtime World)
     (fits : blocks.val.length < ssa.verify.NONE.val)
     (compacted : ssa.verify.compact_and_mark_loops_core blocks = ok (.Ok f.blocks))
     {i index : Nat} {original : ssa.SsaBlock} {instruction : ssa.SsaInstr}
-    (guard : SourceGuard) {condition subject : ssa.ValId}
+    (guard : SourceGuard) (castSound : guard.guard.CastSound) {condition subject : ssa.ValId}
     {yes no : ssa.BlockId} {yesArgs noArgs : alloc.vec.Vec ssa.ValId}
     (row : blocks.val[i]? = some original) (reached : LiftReachability.Reachable blocks i)
     (read : original.instrs.val[index]? = some instruction)
@@ -615,7 +721,7 @@ theorem linked_type_guard_steps (runtime : Runtime World)
         yesEdge noEdge))) := by
     rw [targetModule]
     exact atBranch
-  exact type_guard_steps runtime tables code source (target.atPc pc) guard testCode branchCode
+  exact type_guard_steps runtime tables code source (target.atPc pc) guard castSound testCode branchCode
     sourceRead related forward targetForward edgeArguments
 
 /-- The production comparison emitter shares the same linked conditional

@@ -300,7 +300,7 @@ theorem frame_move_registers (source target : RegFile)
     (agree : RegistersAgree state entry source target) :
     ∃ after,
       FnLift.lift_instr state input index block = ok (.Ok 0#usize, after) ∧
-      after.blocks = state.blocks ∧
+      after = { state with regs := after.regs } ∧
       RegistersAgree after entry (source.write dst.beamSlot value) target := by
   have read : FnLift.read state input src.operand index = ok (.Ok id, state) := by
     cases src <;>
@@ -376,7 +376,8 @@ theorem frame_move (runtime : Runtime World) (beamProgram : FullBeam.Program)
   obtain ⟨after, emitted, blocks, related⟩ := frame_move_registers source.frame.regs target.frame.regs
     state input index block entry atIndex opcode arguments srcRange dstRange xFits srcMapped dstMapped
     binding inside sourceRead agree
-  exact ⟨after, emitted, blocks,
+  have sameBlocks := congrArg FnLift.blocks blocks
+  exact ⟨after, emitted, sameBlocks,
     LiftBridge.move_step runtime beamProgram source src.beamSlot dst.beamSlot value sourceAt sourceRead,
     .refl _, related⟩
 

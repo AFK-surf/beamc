@@ -560,11 +560,116 @@ private theorem header_rows_rebased {base delta : U32} {source moved final moved
     · simp only [ite_eq_right check]
       exact related.2.2 i instruction found
 
+private theorem rebase_discovery {base delta : U32}
+    {original moved : alloc.vec.Vec ssa.SsaBlock}
+    (width : moved.val.length = original.val.length)
+    (rows : ∀ (i : Nat) (b : ssa.SsaBlock), original.val[i]? = some b →
+      ∃ movedBlock, moved.val[i]? = some movedBlock ∧ RebasedBlock base delta b movedBlock)
+    (n : Usize) (map order : alloc.vec.Vec U32) :
+    ssa.verify.compact_and_mark_loops_core_loop0 original n map order 0#usize false =
+      ssa.verify.compact_and_mark_loops_core_loop0 moved n map order 0#usize false := by
+  have successors (index : Usize) :
+      (do
+        let row ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock) original index
+        ssa.verify.block_succs row (alloc.vec.Vec.new U32)) =
+      (do
+        let row ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock) moved index
+        ssa.verify.block_succs row (alloc.vec.Vec.new U32)) := by
+    cases found : original.val[index.val]? with
+    | none =>
+      have outside := List.getElem?_eq_none_iff.mp found
+      have movedAbsent : moved.val[index.val]? = none := List.getElem?_eq_none (width.symm ▸ outside)
+      simp [alloc.vec.Vec.index_slice_index, alloc.vec.Vec.index_usize, found, movedAbsent]
+    | some row =>
+      obtain ⟨movedRow, movedAt, related⟩ := rows _ _ found
+      have get (items : alloc.vec.Vec ssa.SsaBlock) (item : ssa.SsaBlock)
+          (found : items.val[index.val]? = some item) :
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock) items index = ok item := by
+        simp [alloc.vec.Vec.index_slice_index, alloc.vec.Vec.index_usize, found]
+      simp only [get _ _ found, get _ _ movedAt, bind_ok]
+      exact (bind_ok row _).trans (rebased_block_successors related _)
+  have body : (fun (map, order, wi, bad) =>
+      ssa.verify.compact_and_mark_loops_core_loop0.body original n map order wi bad) =
+    (fun (map, order, wi, bad) =>
+      ssa.verify.compact_and_mark_loops_core_loop0.body moved n map order wi bad) := by
+    funext ⟨map, order, wi, bad⟩
+    simp only [ssa.verify.compact_and_mark_loops_core_loop0.body]
+    split
+    · split
+      · rfl
+      · congr 1
+        funext item
+        simp only [lift, bind_ok]
+        congr 1
+        funext next
+        split
+        · rfl
+        · have same := successors (UScalar.cast .Usize item)
+          exact (Std.bind_assoc _ _ _).symm.trans
+            ((congrArg (fun (result : Result (alloc.vec.Vec U32)) => do
+              let edges ← result
+              let (m, o, b) ← ssa.verify.compact_and_mark_loops_core_loop0_loop0 n map order bad edges 0#usize
+              ok (ControlFlow.cont (β := alloc.vec.Vec U32 × Bool) (m, o, next, b))) same).trans
+              (Std.bind_assoc _ _ _))
+    · rfl
+  unfold ssa.verify.compact_and_mark_loops_core_loop0
+  rw [body]
+
+private theorem compaction_phases {source output : alloc.vec.Vec ssa.SsaBlock}
+    (run : ssa.verify.compact_and_mark_loops_core source = ok (.Ok output)) :
+    ∃ (initial order visited ids : alloc.vec.Vec U32) (count : U32)
+      (dense : alloc.vec.Vec ssa.SsaBlock) (flags : alloc.vec.Vec Bool),
+      alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new U32) (alloc.vec.Vec.len source)
+        ssa.verify.NONE = ok initial ∧
+      alloc.vec.Vec.push (alloc.vec.Vec.new U32) 0#u32 = ok order ∧
+      ssa.verify.compact_and_mark_loops_core_loop0 source (alloc.vec.Vec.len source)
+        (initial.set 0#usize 0#u32) order 0#usize false = ok (visited, false) ∧
+      ssa.verify.compact_ids (alloc.vec.Vec.deref visited) = ok (ids, count) ∧
+      LiftLayout.DenseLayout ids source dense source.val.length ∧
+      LiftCompaction.HeaderDecisions dense flags ∧ LiftCompaction.BlocksMarked flags dense output := by
+  simp only [ssa.verify.compact_and_mark_loops_core, lift, bind_ok] at run
+  split at run
+  · cases Result.ok_injective run
+  · obtain ⟨map, resize, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨⟨_, _⟩, atZero, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨_, _, rfl⟩ := vidx_mut_ok _ _ _ _ atZero
+    obtain ⟨order, pushed, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨⟨visited, bad⟩, discovery, run⟩ := (bind_eq_ok _ _ _).mp run
+    cases bad with
+    | true => simp at run
+    | false =>
+      obtain ⟨⟨ids, count⟩, number, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨dense, moved, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨colors, emptyColors, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨flags, emptyFlags, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨successors, readSuccessors, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨stack, startStack, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨⟨_, _⟩, startAt, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨_, _, rfl⟩ := vidx_mut_ok _ _ _ _ startAt
+      obtain ⟨headers, scan, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨result, didMark, run⟩ := (bind_eq_ok _ _ _).mp run
+      have same : result = output := by simpa using run
+      subst result
+      have colorSpec := alloc.vec.Vec.resize_spec core.clone.CloneU8 (alloc.vec.Vec.new U8)
+        dense.len 0#u8 rfl
+      rw [emptyColors] at colorSpec
+      have flagSpec := alloc.vec.Vec.resize_spec core.clone.CloneBool (alloc.vec.Vec.new Bool)
+        dense.len false rfl
+      rw [emptyFlags] at flagSpec
+      have colorValues : colors.val = List.replicate dense.val.length 0#u8 := by
+        simpa [List.resize, alloc.vec.Vec.len] using (WP.spec_ok colors).mp colorSpec
+      have flagValues : flags.val = List.replicate dense.val.length false := by
+        simpa [List.resize, alloc.vec.Vec.len] using (WP.spec_ok flags).mp flagSpec
+      have headersFound : LiftCompaction.HeaderDecisions dense headers :=
+        ⟨successors, colors.set 0#usize 1#u8, flags, stack, LiftCompaction.successor_cache_spec readSuccessors,
+          by rw [alloc.vec.Vec.set_val_eq, colorValues]; rfl, flagValues, push_ok _ _ _ startStack, scan⟩
+      exact ⟨map, order, visited, ids, count, dense, headers, resize, pushed, discovery, number,
+        LiftLayout.remap_blocks rfl moved, headersFound, LiftCompaction.mark_all_headers_spec didMark⟩
+
 /-- Literal relocation commutes with the real compactor, including edge
 renumbering, deletion of unreachable blocks and insertion of loop checks. -/
 theorem relocated_compaction {base delta : U32}
     {original moved final movedFinal : alloc.vec.Vec ssa.SsaBlock}
-    (small : original.val.length < ssa.verify.NONE.val)
     (width : moved.val.length = original.val.length)
     (rows : ∀ (i : Nat) b, original.val[i]? = some b →
       ∃ movedBlock, moved.val[i]? = some movedBlock ∧ RebasedBlock base delta b movedBlock)
@@ -573,25 +678,38 @@ theorem relocated_compaction {base delta : U32}
     movedFinal.val.length = final.val.length ∧
     ∀ (i : Nat) b, final.val[i]? = some b →
       ∃ updated, movedFinal.val[i]? = some updated ∧ RebasedBlock base delta b updated := by
-  obtain ⟨visited, ids, _, dense, flags, visitedSize, _, reachable, number, layout, headers, marked⟩ :=
-    LiftLayout.compact_and_mark_loop_layout small compact
-  obtain ⟨movedVisited, movedIds, _, movedDense, movedFlags, movedVisitedSize, _, movedReachable,
-    movedNumber, movedLayout, movedHeaders, movedMarked⟩ :=
-    LiftLayout.compact_and_mark_loop_layout (width.symm ▸ small) compactMoved
-  have visitWidth := visitedSize.trans (width.symm.trans movedVisitedSize.symm)
-  have visitMarks (i : Nat) : BeamcProofs.Ssa.marked visited.val i ↔
-      BeamcProofs.Ssa.marked movedVisited.val i :=
-    (reachable i).trans ((rebased_reachable width rows i).trans (movedReachable i).symm)
-  have sameIds := equal_numbering visitWidth visitMarks number movedNumber
+  obtain ⟨initial, order, visited, ids, _, dense, flags, resized, pushed, discover,
+    number, layout, headers, marked⟩ := compaction_phases compact
+  obtain ⟨movedInitial, movedOrder, movedVisited, movedIds, _, movedDense, movedFlags, movedResized,
+    movedPushed, movedDiscover, movedNumber, movedLayout, movedHeaders, movedMarked⟩ := compaction_phases compactMoved
+  have lengthEq : alloc.vec.Vec.len moved = alloc.vec.Vec.len original := UScalar.eq_of_val_eq width
+  rw [lengthEq, resized] at movedResized
+  obtain rfl := (Result.ok_injective movedResized).symm
+  rw [pushed] at movedPushed
+  obtain rfl := (Result.ok_injective movedPushed).symm
+  rw [lengthEq, ← rebase_discovery width rows, discover] at movedDiscover
+  have visitEq : movedVisited = visited := ((Prod.mk.inj (Result.ok_injective movedDiscover)).1).symm
+  subst movedVisited
+  rw [number] at movedNumber
+  have idsEq : movedIds = ids := ((Prod.mk.inj (Result.ok_injective movedNumber)).1).symm
   subst movedIds
   have denseWidth := layout.1.trans (width.symm ▸ movedLayout.1.symm)
   have denseRows (i : Nat) b (found : dense.val[i]? = some b) :
       ∃ updated, movedDense.val[i]? = some updated ∧ RebasedBlock base delta b updated := by
-    have bound : original.val.length ≤ ids.val.length := by
-      rw [(LiftNumbering.compact_ids_rank number).1, BeamcProofs.Ssa.deref_val, visitedSize]
-    have inside : i < LiftNumbering.reachableRank ids.val original.val.length :=
-      layout.1 ▸ (List.getElem?_eq_some_iff.mp found).1
-    obtain ⟨j, prior, inIds, present, rank⟩ := LiftNumbering.rank_origin ids.val _ bound i inside
+    let cap := min original.val.length ids.val.length
+    have rankEq : LiftNumbering.reachableRank ids.val cap =
+        LiftNumbering.reachableRank ids.val original.val.length := by
+      unfold LiftNumbering.reachableRank
+      by_cases short : original.val.length ≤ ids.val.length
+      · simp [cap, Nat.min_eq_left short]
+      · have exceeds : ids.val.length ≤ original.val.length := by omega
+        rw [show cap = ids.val.length from Nat.min_eq_right exceeds, List.take_of_length_le (Nat.le_refl _),
+          List.take_of_length_le exceeds]
+    have inside : i < LiftNumbering.reachableRank ids.val cap :=
+      rankEq ▸ (layout.1 ▸ (List.getElem?_eq_some_iff.mp found).1)
+    obtain ⟨j, earlier, inIds, present, rank⟩ :=
+      LiftNumbering.rank_origin ids.val cap (Nat.min_le_right _ _) i inside
+    have prior := Nat.lt_of_lt_of_le earlier (Nat.min_le_left original.val.length ids.val.length)
     have foundId := List.getElem?_eq_getElem inIds
     have live : ids.val[j] ≠ ssa.verify.NONE := by simpa [foundId] using present
     obtain ⟨movedBlock, movedAt, related⟩ := rows j original.val[j] (List.getElem?_eq_getElem prior)
@@ -629,6 +747,144 @@ structure RelatedStates (base delta : U32) (source shifted : FnLift) : Prop wher
   blockCount : shifted.blocks.val.length = source.blocks.val.length
   blocks : ∀ (i : Nat) b, source.blocks.val[i]? = some b →
     ∃ revised, shifted.blocks.val[i]? = some revised ∧ RebasedBlock base delta b revised
+
+/-- Allocating a compiler block appends the same empty row and uses the
+same index in both runs. The two already emitted block tables stay related. -/
+theorem new_block_relocated {base delta : U32} {source shifted after shiftedAfter : FnLift}
+    {id movedId : U32} (related : RelatedStates base delta source shifted)
+    (run : FnLift.new_block source = ok (id, after))
+    (movedRun : FnLift.new_block shifted = ok (movedId, shiftedAfter)) :
+    movedId = id ∧ RelatedStates base delta after shiftedAfter := by
+  have size : alloc.vec.Vec.len shifted.blocks = alloc.vec.Vec.len source.blocks :=
+    UScalar.eq_of_val_eq related.blockCount
+  simp only [FnLift.new_block, lift, bind_ok, size] at run movedRun
+  obtain ⟨blocks, pushed, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨movedBlocks, movedPushed, movedRun⟩ := (bind_eq_ok _ _ _).mp movedRun
+  have shape := Prod.mk.inj (Result.ok_injective run)
+  have movedShape := Prod.mk.inj (Result.ok_injective movedRun)
+  let appended : ssa.SsaBlock := {
+    id := id, params := alloc.vec.Vec.new ssa.ValId,
+    instrs := alloc.vec.Vec.new ssa.SsaInstr, term := .Unreachable }
+  rw [shape.1] at pushed movedPushed
+  have rows : blocks.val = source.blocks.val ++ [appended] := push_ok _ _ _ pushed
+  have movedRows : movedBlocks.val = shifted.blocks.val ++ [appended] := push_ok _ _ _ movedPushed
+  rw [← shape.2, ← movedShape.2]
+  refine ⟨movedShape.1.symm.trans shape.1, related.originalBase, related.shiftedBase, ?_, ?_, ?_⟩
+  · exact congrArg (fun s : FnLift => { s with blocks := movedBlocks }) related.fields
+  · change movedBlocks.val.length = blocks.val.length
+    simp [rows, movedRows, related.blockCount]
+  · intro i row found
+    change blocks.val[i]? = some row at found
+    rw [rows] at found
+    by_cases prior : i < source.blocks.val.length
+    · rw [List.getElem?_append_left prior] at found
+      obtain ⟨movedRow, movedAt, rowRelation⟩ := related.blocks i row found
+      refine ⟨movedRow, ?_, rowRelation⟩
+      change movedBlocks.val[i]? = some movedRow
+      rwa [movedRows, List.getElem?_append_left (related.blockCount ▸ prior)]
+    · have here : i = source.blocks.val.length := by
+        have bound := (List.getElem?_eq_some_iff.mp found).1
+        simp only [List.length_append, List.length_singleton] at bound
+        omega
+      subst i
+      rw [List.getElem?_append_right (Nat.le_refl _)] at found
+      have same : row = appended := by simpa using found.symm
+      subst row
+      refine ⟨appended, ?_, rfl, rfl, ?_⟩
+      · change movedBlocks.val[source.blocks.val.length]? = some appended
+        rw [movedRows, ← related.blockCount, List.getElem?_append_right (Nat.le_refl _)]
+        simp
+      · intro i instruction unexpected
+        change ([] : List ssa.SsaInstr)[i]? = some instruction at unexpected
+        simp at unexpected
+
+/-- The first three operations of the production `lift_all` entry path. -/
+def allocateEntryBlock (state : FnLift) : Result (U32 × FnLift) := do
+  let total ← BeamcCore.Lift.ssa.lift.Layout.total state.lay
+  let regs ← alloc.vec.Vec.resize (core.option.Option.Insts.CoreCloneClone
+    ssa.ValId.Insts.CoreCloneClone) state.regs (UScalar.cast .Usize total) none
+  FnLift.new_block { state with regs }
+
+private theorem entry_block_allocation_relocated {base delta : U32}
+    {source shifted after shiftedAfter : FnLift} {entry movedEntry : U32}
+    (related : RelatedStates base delta source shifted)
+    (run : allocateEntryBlock source = ok (entry, after))
+    (movedRun : allocateEntryBlock shifted = ok (movedEntry, shiftedAfter)) :
+    movedEntry = entry ∧ RelatedStates base delta after shiftedAfter := by
+  have sameLayout := congrArg FnLift.lay related.fields
+  have sameRegs := congrArg FnLift.regs related.fields
+  change shifted.lay = source.lay at sameLayout
+  change shifted.regs = source.regs at sameRegs
+  unfold allocateEntryBlock at run movedRun
+  obtain ⟨total, read, alloc⟩ := (bind_eq_ok _ _ _).mp run
+  rw [sameLayout, read, bind_ok, sameRegs] at movedRun
+  obtain ⟨regs, resized, alloc⟩ := (bind_eq_ok _ _ _).mp alloc
+  rw [resized, bind_ok] at movedRun
+  rw [← sameLayout] at movedRun
+  exact new_block_relocated (source := { source with regs }) (shifted := { shifted with regs })
+    ⟨related.originalBase, related.shiftedBase, congrArg (fun s : FnLift => { s with regs }) related.fields,
+      related.blockCount, related.blocks⟩ alloc movedRun
+
+private theorem lift_all_entry_allocation {state emitted : FnLift} {input : LiftInput}
+    (run : FnLift.lift_all state input = ok (.Ok (), emitted)) :
+    ∃ entry after, allocateEntryBlock state = ok (entry, after) := by
+  simp only [FnLift.lift_all, lift, bind_ok] at run
+  obtain ⟨_, total, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨_, resize, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨⟨entry, after⟩, allocated, _⟩ := (bind_eq_ok _ _ _).mp run
+  exact ⟨entry, after, by simp only [allocateEntryBlock, total, resize, bind_ok, allocated]⟩
+
+/-- Each successful production `lift_all` allocates the same synthetic entry
+in a paired run, leaving related states for parameter allocation. -/
+theorem lift_all_entry_allocation_relocated {base delta : U32}
+    {source shifted emitted shiftedEmitted : FnLift} {input shiftedInput : LiftInput}
+    (related : RelatedStates base delta source shifted)
+    (run : FnLift.lift_all source input = ok (.Ok (), emitted))
+    (movedRun : FnLift.lift_all shifted shiftedInput = ok (.Ok (), shiftedEmitted)) :
+    ∃ (entry : U32) (after shiftedAfter : FnLift),
+      allocateEntryBlock source = ok (entry, after) ∧
+      allocateEntryBlock shifted = ok (entry, shiftedAfter) ∧
+      RelatedStates base delta after shiftedAfter := by
+  obtain ⟨entry, after, first⟩ := lift_all_entry_allocation run
+  obtain ⟨movedEntry, shiftedAfter, second⟩ := lift_all_entry_allocation movedRun
+  obtain ⟨sameEntry, paired⟩ := entry_block_allocation_relocated related first second
+  subst movedEntry
+  exact ⟨entry, after, shiftedAfter, first, second, paired⟩
+
+/-- The static handler-stack update uses only the current effects and stack;
+literal-pool growth and relocated emitted blocks do not affect its result. -/
+theorem apply_hstack_relocated {base delta : U32} {source shifted after shiftedAfter : FnLift}
+    {input shiftedInput : LiftInput} {index : Usize}
+    (related : RelatedStates base delta source shifted)
+    (run : FnLift.apply_hstack source input index = ok (.Ok (), after))
+    (movedRun : FnLift.apply_hstack shifted shiftedInput index = ok (.Ok (), shiftedAfter)) :
+    RelatedStates base delta after shiftedAfter := by
+  have sameEffects := congrArg FnLift.effs related.fields
+  have sameStack := congrArg FnLift.hstack related.fields
+  have sameInfo := congrArg FnLift.fi related.fields
+  change shifted.effs = source.effs at sameEffects
+  change shifted.hstack = source.hstack at sameStack
+  change shifted.fi = source.fi at sameInfo
+  simp only [FnLift.apply_hstack, FnLift.eff, sameEffects, sameStack, sameInfo] at run movedRun
+  obtain ⟨effect, read, run⟩ := (bind_eq_ok _ _ _).mp run
+  rw [read, bind_ok] at movedRun
+  obtain ⟨copiedEffect, copied, run⟩ := (bind_eq_ok _ _ _).mp run
+  rw [copied, bind_ok] at movedRun
+  obtain ⟨stack, readStack, run⟩ := (bind_eq_ok _ _ _).mp run
+  rw [readStack, bind_ok] at movedRun
+  obtain ⟨⟨valid, next⟩, stepped, run⟩ := (bind_eq_ok _ _ _).mp run
+  rw [stepped, bind_ok] at movedRun
+  cases valid
+  · simp [bind_eq_ok] at run
+  · change ok (core.result.Result.Ok (E := CompileError) (), { source with hstack := next }) = _ at run
+    rw [← sameEffects, ← sameInfo] at movedRun
+    change ok (core.result.Result.Ok (E := CompileError) (), { shifted with hstack := next }) = _ at movedRun
+    have original := (Prod.mk.inj (Result.ok_injective run)).2
+    have moved := (Prod.mk.inj (Result.ok_injective movedRun)).2
+    rw [← original, ← moved]
+    exact ⟨related.originalBase, related.shiftedBase,
+      congrArg (fun s : FnLift => { s with hstack := next }) related.fields,
+      related.blockCount, related.blocks⟩
 
 private theorem emit_fields {state after : FnLift} {instruction : ssa.SsaInstr}
     (run : FnLift.emit state instruction = ok after) :
@@ -1453,6 +1709,96 @@ theorem tuple_dispatch_relocated {base delta : U32} {source shifted after shifte
     subst instr
     rfl
   exact ⟨rfl, write_register_relocated (emit_relocated allocatedRelated fixed emit movedEmit) write movedWrite⟩
+
+set_option maxHeartbeats 800000 in
+private theorem cons_lift_parts {state after : FnLift} {input : LiftInput}
+    {index block skip : Usize} {instruction : beam.BeamInstr}
+    (found : input.m.code.val[index.val]? = some instruction)
+    (opcode : instruction.opcode = 69#u16)
+    (run : FnLift.lift_instr state input index block = ok (.Ok skip, after)) :
+    ∃ (head tail dst : beam.BeamArg) (first second : FnLift) (headId tailId value : ssa.ValId)
+      (allocated emitted : FnLift),
+      Slice.index_usize (alloc.vec.Vec.deref instruction.args) 0#usize = ok head ∧
+      Slice.index_usize (alloc.vec.Vec.deref instruction.args) 1#usize = ok tail ∧
+      Slice.index_usize (alloc.vec.Vec.deref instruction.args) 2#usize = ok dst ∧
+      FnLift.read state input head index = ok (.Ok headId, first) ∧
+      FnLift.read first input tail index = ok (.Ok tailId, second) ∧
+      FnLift.new_val second .Term = ok (value, allocated) ∧
+      FnLift.emit allocated (.MakeCons value headId tailId) = ok emitted ∧
+      FnLift.write emitted input dst value index = ok (.Ok (), after) ∧ skip = 0#usize := by
+  have indexed : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beam.BeamInstr)
+      input.m.code index = ok instruction := by
+    simp [alloc.vec.Vec.index_slice_index, alloc.vec.Vec.index_usize, found]
+  unfold FnLift.lift_instr at run
+  rw [indexed, bind_ok, opcode] at run
+  obtain ⟨⟨result, output⟩, data, done⟩ := (bind_eq_ok _ _ _).mp run
+  cases result with
+  | Err err =>
+    simp [core.result.Result.Insts.CoreOpsTry.branch,
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual, bind_ok] at done
+  | Ok result =>
+    cases result
+    simp [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at done
+    obtain ⟨eqSkip, rfl⟩ := done
+    simp only [FnLift.lift_data] at data
+    obtain ⟨head, headAt, data⟩ := (bind_eq_ok _ _ _).mp data
+    obtain ⟨⟨r, first⟩, headRead, data⟩ := (bind_eq_ok _ _ _).mp data
+    cases r with
+    | Err err =>
+      simp [core.result.Result.Insts.CoreOpsTry.branch,
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual, bind_ok] at data
+    | Ok headId =>
+      change Std.bind (core.result.Result.Insts.CoreOpsTry.branch
+        (core.result.Result.Ok (E := CompileError) headId)) _ = _ at data
+      rw [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at data
+      obtain ⟨tail, tailAt, data⟩ := (bind_eq_ok _ _ _).mp data
+      obtain ⟨⟨r, second⟩, tailRead, data⟩ := (bind_eq_ok _ _ _).mp data
+      cases r with
+      | Err err =>
+        simp [core.result.Result.Insts.CoreOpsTry.branch,
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual, bind_ok] at data
+      | Ok tailId =>
+        change Std.bind (core.result.Result.Insts.CoreOpsTry.branch
+          (core.result.Result.Ok (E := CompileError) tailId)) _ = _ at data
+        rw [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at data
+        obtain ⟨⟨value, allocated⟩, alloc, data⟩ := (bind_eq_ok _ _ _).mp data
+        obtain ⟨emitted, emit, data⟩ := (bind_eq_ok _ _ _).mp data
+        obtain ⟨dst, dstAt, data⟩ := (bind_eq_ok _ _ _).mp data
+        obtain ⟨⟨r, final⟩, write, data⟩ := (bind_eq_ok _ _ _).mp data
+        cases r with
+        | Err err =>
+          simp [core.result.Result.Insts.CoreOpsTry.branch,
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual, bind_ok] at data
+        | Ok written =>
+          cases written
+          simp [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at data
+          subst final
+          exact ⟨head, tail, dst, first, second, headId, tailId, value, allocated, emitted,
+            headAt, tailAt, dstAt, headRead, tailRead, alloc, emit, write, eqSkip.symm⟩
+
+/-- Production cons construction relocates both reads, including when either
+operand appends a boxed literal, and keeps the resulting SSA IDs. -/
+theorem cons_dispatch_relocated {base delta : U32} {source shifted after shiftedAfter : FnLift}
+    {input shiftedInput : LiftInput} {index block skip movedSkip : Usize} {instruction : beam.BeamInstr}
+    (related : RelatedStates base delta source shifted) (sameCode : input.m = shiftedInput.m)
+    (sameModule : input.mc = shiftedInput.mc)
+    (prepared : ∀ i root, FnLift.lit_root source input i = ok root → root.val < base.val)
+    (found : input.m.code.val[index.val]? = some instruction) (opcode : instruction.opcode = 69#u16)
+    (run : FnLift.lift_instr source input index block = ok (.Ok skip, after))
+    (movedRun : FnLift.lift_instr shifted shiftedInput index block = ok (.Ok movedSkip, shiftedAfter)) :
+    movedSkip = skip ∧ RelatedStates base delta after shiftedAfter := by
+  obtain ⟨head, tail, dst, first, second, headId, tailId, value, allocated, emitted, headAt,
+    tailAt, dstAt, headRead, tailRead, alloc, emit, write, rfl⟩ := cons_lift_parts found opcode run
+  obtain ⟨mHead, mTail, mDst, mFirst, mSecond, mHeadId, mTailId, mValue, mAllocated, mEmitted,
+    mHeadAt, mTailAt, mDstAt, mHeadRead, mTailRead, mAlloc, mEmit, mWrite, rfl⟩ :=
+    cons_lift_parts (sameCode ▸ found) opcode movedRun
+  obtain rfl := Result.ok_injective (mHeadAt.symm.trans headAt)
+  obtain rfl := Result.ok_injective (mTailAt.symm.trans tailAt)
+  obtain rfl := Result.ok_injective (mDstAt.symm.trans dstAt)
+  obtain ⟨rfl, firstRelated⟩ := read_relocated related sameModule prepared headRead mHeadRead
+  obtain ⟨rfl, secondRelated⟩ := read_relocated firstRelated sameModule prepared tailRead mTailRead
+  obtain ⟨rfl, values⟩ := new_value_relocated secondRelated alloc mAlloc
+  exact ⟨rfl, write_register_relocated (emit_relocated values (by rfl) emit mEmit) write mWrite⟩
 
 private theorem kill_y_relocated {base delta : U32} {source shifted after shiftedAfter : FnLift}
     (state : RelatedStates base delta source shifted)
@@ -2711,7 +3057,7 @@ def EmissionsRelocated (ctx : BeamcCore.Lift.ssa.program.ProgCtx)
       LiftFunction.Prepared shiftedInput info movedBefore →
       FnLift.lift_all before input = ok (.Ok (), first) →
       FnLift.lift_all movedBefore shiftedInput = ok (.Ok (), second) →
-      first.blocks.val.length < ssa.verify.NONE.val ∧ RelatedStates base delta first second
+      RelatedStates base delta first second
 
 /-- The per-function relocation proof can stop at the final emission state.
 Function metadata, local literals, edge numbering and loop checks then
@@ -2740,12 +3086,12 @@ theorem lift_function_relocated_of_emission
   obtain rfl := Option.some.inj movedFoundModule
   rw [foundCtx] at movedFoundCtx
   obtain rfl := Option.some.inj movedFoundCtx
-  obtain ⟨fits, related⟩ := emission emitted movedEmitted info m mc ready movedReady prepared movedPrepared lifted movedLifted
+  have related := emission emitted movedEmitted info m mc ready movedReady prepared movedPrepared lifted movedLifted
   have sameLocals : movedLocals = locals := movedAdded.trans ((congrArg FnLift.new_lits related.fields).trans added.symm)
   have sameTypes : moved.val_types = f.val_types := movedTypes.trans ((congrArg FnLift.val_types related.fields).trans types.symm)
   have paramEq := (alloc.vec.Vec.eq_iff _ _).mpr (movedParams.trans params.symm)
   have retEq := (alloc.vec.Vec.eq_iff _ _).mpr (movedRets.trans rets.symm)
-  refine ⟨sameLocals, ?_, relocated_compaction fits related.blockCount related.blocks compacted movedCompacted⟩
+  refine ⟨sameLocals, ?_, relocated_compaction related.blockCount related.blocks compacted movedCompacted⟩
   cases f
   cases moved
   simp only [ssa.SsaFunction.mk.injEq] at *
