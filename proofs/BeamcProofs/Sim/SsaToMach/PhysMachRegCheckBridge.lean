@@ -836,8 +836,9 @@ structure ValidatedPhysCfg (state : mach.Sel) (live : lower_rt.Liveness)
     ∀ v, bmem live_in.val[b.val] v = true ↔ ∃ id ∈ incoming.val, id.val = v
 
 /-- Per-block execution payload & post-block parallel-move edge transition on real `PhysMach`.
-Notice `PhysInstrExecData.locEq` and `args` range bounds are **NOT** assumed here — they are
-derived automatically from `cfg.hval` (`validate_regalloc_w_defsOf_have_witnessLoc`) and
+Notice `PhysInstrExecData.locEq`, `srcIncoming`/`destIncoming` liveness slices, and `args` range
+bounds are **NOT** assumed here — they are derived automatically from `cfg.hval`
+(`validate_regalloc_w_defsOf_have_witnessLoc`, `validate_regalloc_w_live_in_sound`) and
 `EdgeMoveLocations`! -/
 structure CfgBlockEdgeData {state : mach.Sel} {live : lower_rt.Liveness}
     {w : witness.FuncRegAllocWitness} {regs : mach.MoveRegs}
@@ -851,10 +852,6 @@ structure CfgBlockEdgeData {state : mach.Sel} {live : lower_rt.Liveness}
   hsrcBlk : state.f.blocks.val[srcIdx.val]? = some srcBlk
   hdestBlk : state.f.blocks.val[destIdx.val]? = some destBlk
   hdestLiveInLt : destIdx.val < cfg.live_in.val.length
-  srcIncoming : Slice ssa.ValId
-  destIncoming : Slice ssa.ValId
-  hsrcIncoming : lower_rt.Liveness.live_in live srcIdx = ok srcIncoming
-  hdestIncoming : lower_rt.Liveness.live_in live destIdx = ok destIncoming
   stepVals : ∀ k (hk : k < srcBlk.instrs.val.length), PhysInstrValues (srcBlk.instrs.val[k]'hk)
   args : List ssa.ValId
   /-- Edge destination is a CFG successor of `srcBlk.term`, and edge `args` are in `term_uses`. -/
@@ -874,6 +871,50 @@ structure CfgBlockEdgeData {state : mach.Sel} {live : lower_rt.Liveness}
   layout : BatchLayout regs base srcs.val dsts.val
   bases : MoveBaseAgreement regs base mExit
   hparMove : mach.parallel_move state srcs dsts = ok nextState
+
+/-- Derived `lower_rt.Liveness.live_in live srcIdx` slice, discharged directly from `cfg.hval`. -/
+noncomputable def CfgBlockEdgeData.srcIncoming {state : mach.Sel} {live : lower_rt.Liveness}
+    {w : witness.FuncRegAllocWitness} {regs : mach.MoveRegs}
+    {cfg : ValidatedPhysCfg state live w regs} {srcIdx destIdx : Usize}
+    (d : CfgBlockEdgeData cfg srcIdx destIdx) : Slice ssa.ValId :=
+  (validate_regalloc_w_live_in_sound cfg.hval (List.getElem?_eq_some_iff.mp d.hsrcBlk).1).choose
+
+theorem CfgBlockEdgeData.hsrcIncoming {state : mach.Sel} {live : lower_rt.Liveness}
+    {w : witness.FuncRegAllocWitness} {regs : mach.MoveRegs}
+    {cfg : ValidatedPhysCfg state live w regs} {srcIdx destIdx : Usize}
+    (d : CfgBlockEdgeData cfg srcIdx destIdx) :
+    lower_rt.Liveness.live_in live srcIdx = ok d.srcIncoming :=
+  (validate_regalloc_w_live_in_sound cfg.hval (List.getElem?_eq_some_iff.mp d.hsrcBlk).1).choose_spec.1
+
+theorem CfgBlockEdgeData.hsrcIncomingInRange {state : mach.Sel} {live : lower_rt.Liveness}
+    {w : witness.FuncRegAllocWitness} {regs : mach.MoveRegs}
+    {cfg : ValidatedPhysCfg state live w regs} {srcIdx destIdx : Usize}
+    (d : CfgBlockEdgeData cfg srcIdx destIdx) :
+    ∀ id ∈ d.srcIncoming.val, id.val < state.f.val_types.val.length := fun id hid =>
+  ((validate_regalloc_w_live_in_sound cfg.hval (List.getElem?_eq_some_iff.mp d.hsrcBlk).1).choose_spec.2
+    id hid).1
+
+/-- Derived `lower_rt.Liveness.live_in live destIdx` slice, discharged directly from `cfg.hval`. -/
+noncomputable def CfgBlockEdgeData.destIncoming {state : mach.Sel} {live : lower_rt.Liveness}
+    {w : witness.FuncRegAllocWitness} {regs : mach.MoveRegs}
+    {cfg : ValidatedPhysCfg state live w regs} {srcIdx destIdx : Usize}
+    (d : CfgBlockEdgeData cfg srcIdx destIdx) : Slice ssa.ValId :=
+  (validate_regalloc_w_live_in_sound cfg.hval (List.getElem?_eq_some_iff.mp d.hdestBlk).1).choose
+
+theorem CfgBlockEdgeData.hdestIncoming {state : mach.Sel} {live : lower_rt.Liveness}
+    {w : witness.FuncRegAllocWitness} {regs : mach.MoveRegs}
+    {cfg : ValidatedPhysCfg state live w regs} {srcIdx destIdx : Usize}
+    (d : CfgBlockEdgeData cfg srcIdx destIdx) :
+    lower_rt.Liveness.live_in live destIdx = ok d.destIncoming :=
+  (validate_regalloc_w_live_in_sound cfg.hval (List.getElem?_eq_some_iff.mp d.hdestBlk).1).choose_spec.1
+
+theorem CfgBlockEdgeData.hdestIncomingInRange {state : mach.Sel} {live : lower_rt.Liveness}
+    {w : witness.FuncRegAllocWitness} {regs : mach.MoveRegs}
+    {cfg : ValidatedPhysCfg state live w regs} {srcIdx destIdx : Usize}
+    (d : CfgBlockEdgeData cfg srcIdx destIdx) :
+    ∀ id ∈ d.destIncoming.val, id.val < state.f.val_types.val.length := fun id hid =>
+  ((validate_regalloc_w_live_in_sound cfg.hval (List.getElem?_eq_some_iff.mp d.hdestBlk).1).choose_spec.2
+    id hid).1
 
 /-- Derived `PhysInstrExecData` for every instruction in `d.srcBlk`, discharging `locEq`
 directly from production `mach.validate_regalloc_w` (`cfg.hval`). -/
@@ -1043,13 +1084,8 @@ theorem physMach_cfg_step_sound
         exact ih (fun q hq => hp q (List.mem_cons_of_mem _ hq))
     exact hnoopM d.srcBlk.params.val (fun p hp => let ⟨l, hl, _⟩ := hparamLive p hp; ⟨l, hl⟩)
   have hsrcAlign := cfg.hliveInAlign srcIdx hbIn' d.srcIncoming d.hsrcIncoming
-  have hsrcInRange : ∀ id ∈ d.srcIncoming.val, id.val < state.f.val_types.val.length := by
-    obtain ⟨inc', hinc', hinR⟩ := validate_regalloc_w_live_in_sound cfg.hval hsrcLt
-    have hEq := Result.ok_injective (d.hsrcIncoming.symm.trans hinc')
-    intro id hid
-    exact (hinR id (hEq ▸ hid)).1
   have hEntryAg : PhysMachAgreement w (bmem cfg.live_in.val[srcIdx.val]) env0 m0 :=
-    (physLive_iff_physMachAgreement hall hlocsMap hsrcAlign hsrcInRange).mp
+    (physLive_iff_physMachAgreement hall hlocsMap hsrcAlign d.hsrcIncomingInRange).mp
       (fun id hid => hEntryLive id (List.mem_append_left _ hid))
   have hblkSound' : PhysMachBlockSound state.f.val_types.val w d.srcBlk
       (cfg.calls.val[srcIdx.val]).val cfg.live_in srcIdx.val hbIn' succ tu := by
@@ -1064,15 +1100,9 @@ theorem physMach_cfg_step_sound
   have hDestAg : PhysMachAgreement w (bmem (cfg.live_in.val[destIdx.val]'d.hdestLiveInLt)) stEnd.1 stEnd.2 := by
     have h := hSuccs sSucc hsSuccMem hsSuccLt
     simpa only [hsSuccEq] using h
-  have hdestLt : destIdx.val < state.f.blocks.val.length := (List.getElem?_eq_some_iff.mp d.hdestBlk).1
   have hdestAlign := cfg.hliveInAlign destIdx d.hdestLiveInLt d.destIncoming d.hdestIncoming
-  have hdestInRange : ∀ id ∈ d.destIncoming.val, id.val < state.f.val_types.val.length := by
-    obtain ⟨inc', hinc', hinR⟩ := validate_regalloc_w_live_in_sound cfg.hval hdestLt
-    have hEq := Result.ok_injective (d.hdestIncoming.symm.trans hinc')
-    intro id hid
-    exact (hinR id (hEq ▸ hid)).1
   have hDestIncomingLive : PhysLive state.locs d.destIncoming.val stEnd.1 stEnd.2 :=
-    (physLive_iff_physMachAgreement hall hlocsMap hdestAlign hdestInRange).mpr hDestAg
+    (physLive_iff_physMachAgreement hall hlocsMap hdestAlign d.hdestIncomingInRange).mpr hDestAg
   have hArgsLive : PhysLive state.locs d.args stEnd.1 stEnd.2 := by
     intro id hid
     obtain ⟨idx, hidxLt, rfl⟩ := List.getElem_of_mem hid
