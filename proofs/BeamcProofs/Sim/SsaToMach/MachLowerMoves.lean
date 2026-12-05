@@ -5,7 +5,7 @@ namespace BeamcProofs.Sim.SsaToMach.MachLowerMoves
 
 open Aeneas Aeneas.Std Result ControlFlow
 open BeamcCore.Mach beamc_core
-open BeamcProofs.Ssa (bind_eq_ok push_ok)
+open BeamcProofs.Ssa (bind_eq_ok push_ok spec_iff_ok)
 open BeamcProofs.Opt.Escape (loop_success)
 
 private abbrev Ops := alloc.vec.Vec mach.MachOp
@@ -78,6 +78,92 @@ theorem emit_slot_move {a b : Ops} {regs : mach.MoveRegs} {src dst : I32}
   obtain ⟨_, load, store⟩ := (bind_eq_ok _ _ _).mp run
   rw [push_ok _ _ _ store, push_ok _ _ _ load, List.append_assoc]
   rfl
+
+private theorem xExtraOffset : abi.CTX_OFF_X_EXTRA = ok 232#i32 := by
+  have spec : abi.CTX_OFF_X_EXTRA ⦃ offset => offset.val = 232 ⦄ := by
+    simp only [abi.CTX_OFF_X_EXTRA, abi.CTX_X_REG_COUNT]
+    step*
+  obtain ⟨offset, run, value⟩ := (spec_iff_ok _ _).mp spec
+  have equal : offset = 232#i32 := IScalar.eq_of_val_eq (by simpa using value)
+  rwa [equal] at run
+
+def extraAddress (regs : mach.MoveRegs) (scratch : U8) : mach.MachOp :=
+  .Load scratch regs.ctx 232#i32
+
+def putMove (regs : mach.MoveRegs) (src : U8) : mach.MLoc → List mach.MachOp
+  | .Reg dst => if dst = src then [] else [.MovRR dst src]
+  | .Slot off => [.Store src regs.sp off]
+  | .Ctx off => [.Store src regs.ctx off]
+  | .XExtra off => [extraAddress regs regs.s1, .Store src regs.s1 off]
+
+def loadMove (regs : mach.MoveRegs) (base : U8) (off : I32)
+    (dst : mach.MLoc) : List mach.MachOp :=
+  match dst with
+  | .Reg out => [.Load out base off]
+  | _ => .Load regs.s0 base off :: putMove regs regs.s0 dst
+
+/-- The instruction sequence emitted by a single production move. -/
+def moveOps (regs : mach.MoveRegs) (src dst : mach.MLoc) : List mach.MachOp :=
+  match src with
+  | .Reg reg => putMove regs reg dst
+  | .Slot off => loadMove regs regs.sp off dst
+  | .Ctx off => loadMove regs regs.ctx off dst
+  | .XExtra off =>
+    match dst with
+    | .Reg out =>
+      let base := if mach.FPR_BASE ≤ out then regs.s0 else out
+      [extraAddress regs base, .Load out base off]
+    | _ => extraAddress regs regs.s0 :: .Load regs.s0 regs.s0 off :: putMove regs regs.s0 dst
+
+private theorem store_extra_ops {a b : Ops} {ctx temp src : U8} {off : I32}
+    (run : mach.store_x_extra_into a ctx temp src off = ok b) :
+    b.val = a.val ++ [.Load temp ctx 232#i32, .Store src temp off] := by
+  simp only [mach.store_x_extra_into, xExtraOffset, bind_ok] at run
+  obtain ⟨_, load, store⟩ := (bind_eq_ok _ _ _).mp run
+  rw [push_ok _ _ _ store, push_ok _ _ _ load, List.append_assoc]
+  rfl
+
+/-- Successful extraction gives the exact loads, stores and register operands
+used for all register, spill, context and XExtra moves. -/
+theorem emit_move_into_ops {a b : Ops} {regs : mach.MoveRegs} {src dst : mach.MLoc}
+    (run : mach.emit_move_into a regs src dst = ok b) :
+    b.val = a.val ++ moveOps regs src dst := by
+  cases src <;> cases dst <;> simp only [mach.emit_move_into, moveOps, putMove, loadMove,
+    extraAddress, xExtraOffset, bind_ok, mach.is_fpr] at run ⊢
+  case' Reg.Reg src dst =>
+    by_cases same : dst = src
+    · simp [same] at run ⊢
+      exact congrArg alloc.vec.Vec.val run.symm
+    · simp only [ite_eq_right same]
+      have different : (dst != src) = true := by simp [same]
+      rw [ite_eq_left different] at run
+      exact push_ok _ _ _ run
+  case' XExtra.Reg off dst =>
+    by_cases fp : mach.FPR_BASE ≤ dst
+    · simp [fp] at run ⊢
+      obtain ⟨_, address, loaded⟩ := (bind_eq_ok _ _ _).mp run
+      rw [push_ok _ _ _ loaded, push_ok _ _ _ address, List.append_assoc]
+      rfl
+    · simp [fp] at run ⊢
+      obtain ⟨_, address, loaded⟩ := (bind_eq_ok _ _ _).mp run
+      rw [push_ok _ _ _ loaded, push_ok _ _ _ address, List.append_assoc]
+      rfl
+  all_goals
+    first
+    | exact push_ok _ _ _ run
+    | exact store_extra_ops run
+    | obtain ⟨_, load, rest⟩ := (bind_eq_ok _ _ _).mp run
+      first
+      | rw [push_ok _ _ _ rest, push_ok _ _ _ load, List.append_assoc]
+        rfl
+      | rw [store_extra_ops rest, push_ok _ _ _ load, List.append_assoc]
+        rfl
+      | obtain ⟨_, loadValue, rest⟩ := (bind_eq_ok _ _ _).mp rest
+        first
+        | rw [push_ok _ _ _ rest, push_ok _ _ _ loadValue, push_ok _ _ _ load]
+          simp only [List.append_assoc, List.cons_append, List.nil_append]
+        | rw [store_extra_ops rest, push_ok _ _ _ loadValue, push_ok _ _ _ load]
+          simp only [List.append_assoc, List.cons_append, List.nil_append]
 
 private theorem loop_extension {α β : Type} {body : α → Result (ControlFlow α β)}
     (before : α → Ops) (after : β → Ops)

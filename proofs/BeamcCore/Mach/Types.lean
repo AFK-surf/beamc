@@ -3,7 +3,7 @@
 module
 public import BeamcCore.Abi.Funs
 public import BeamcCore.Encode.Funs
-public import BeamcCore.Opt.Stages
+public import BeamcCore.LowerRt.Funs
 @[expose] public section
 open Aeneas Aeneas.Std Result ControlFlow Error
 set_option linter.dupNamespace false
@@ -22,7 +22,7 @@ set_option maxRecDepth 2048
 
 namespace BeamcCore.Mach
 
-open beamc_core BeamcCore.Opt
+open beamc_core BeamcCore.Opt BeamcCore.LowerRt
 
 /-- [beamc_core::lower_rt::Safepoint]
     Source: 'crates/beamc-core/src/lower_rt.rs', lines 59:0-67:1

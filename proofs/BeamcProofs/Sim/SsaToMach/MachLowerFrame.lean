@@ -7,6 +7,7 @@ namespace BeamcProofs.Sim.SsaToMach.MachLowerFrame
 open Aeneas Aeneas.Std Aeneas.Std.Result Aeneas.Std.WP
 open BeamcCore.Opt (Target)
 open BeamcCore.Mach
+open beamc_core
 open beamc_core.mach (RegInfo)
 open BeamcProofs.Ssa (spec_iff_ok)
 open BeamcProofs.Sim.SsaToMach.PhysMachRegAlloc
@@ -34,6 +35,74 @@ theorem ret_loc_register (regs : RegInfo) (index : Usize) (reg : U8)
     exact (List.getElem?_eq_some_iff.mp atIndex).1
   have read : regs.rets[index]? = some reg := atIndex
   simp only [mach.ret_loc, ite_eq_left within, Slice.index_usize, read, bind_ok]
+
+/-- Positions beyond the hardware argument or return bank use the inline
+context slots first and then the XExtra overflow area. -/
+def AbiOverflowLoc (delta : Nat) : mach.MLoc → Prop
+  | .Ctx offset =>
+    delta < abi.CTX_X_REG_COUNT.val ∧
+      offset.val = abi.CTX_OFF_X_REGS.val + 8 * (delta : Int)
+  | .XExtra offset =>
+    abi.CTX_X_REG_COUNT.val ≤ delta ∧ delta < abi.CTX_X_MAX_ARGS.val ∧
+      offset.val = 8 * ((delta - abi.CTX_X_REG_COUNT.val : Nat) : Int)
+  | _ => False
+
+theorem overflow_locations (regs : RegInfo) (index : Usize) :
+    (regs.args.val.length ≤ index.val →
+      index.val - regs.args.val.length < abi.CTX_X_MAX_ARGS.val →
+      mach.arg_loc regs index ⦃ r => ∃ loc, r = .Ok loc ∧
+        AbiOverflowLoc (index.val - regs.args.val.length) loc ⦄) ∧
+    (regs.rets.val.length ≤ index.val →
+      index.val - regs.rets.val.length < abi.CTX_X_MAX_ARGS.val →
+      mach.ret_loc regs index ⦃ r => ∃ loc, r = .Ok loc ∧
+        AbiOverflowLoc (index.val - regs.rets.val.length) loc ⦄) := by
+  have inlineLimit : abi.CTX_X_REG_COUNT.val = 16 := by simp [abi.CTX_X_REG_COUNT]
+  have extraLimit : abi.CTX_X_MAX_ARGS.val = 256 := by simp [abi.CTX_X_MAX_ARGS]
+  have contextBase : abi.CTX_OFF_X_REGS.val = 104 := by simp [abi.CTX_OFF_X_REGS]
+  have castSmall (i : Usize) (bound : i.val < 256) :
+      (UScalar.hcast .I32 i).val = i.val := by
+    rw [UScalar.hcast_val_eq, IScalarTy.I32_numBits_eq]
+    apply Int.bmod_eq_of_le <;> norm_num
+    omega
+  constructor <;> intro overflow inBounds
+  · change regs.args.len.val ≤ index.val at overflow
+    change index.val - regs.args.len.val < abi.CTX_X_MAX_ARGS.val at inBounds
+    change mach.arg_loc regs index ⦃ r => ∃ loc, r = .Ok loc ∧
+      AbiOverflowLoc (index.val - regs.args.len.val) loc ⦄
+    simp only [mach.arg_loc, ite_eq_right (not_lt_of_ge (show regs.args.len ≤ index from overflow))]
+    step*
+    all_goals
+      refine ⟨_, rfl, ?_⟩
+      simp only [AbiOverflowLoc]
+      simp only [UScalar.lt_equiv, inlineLimit, extraLimit, contextBase] at *
+      subst_vars
+      simp (config := { failIfUnchanged := false }) (disch := scalar_tac) only [castSmall] at *
+      scalar_tac
+  · change regs.rets.len.val ≤ index.val at overflow
+    change index.val - regs.rets.len.val < abi.CTX_X_MAX_ARGS.val at inBounds
+    change mach.ret_loc regs index ⦃ r => ∃ loc, r = .Ok loc ∧
+      AbiOverflowLoc (index.val - regs.rets.len.val) loc ⦄
+    simp only [mach.ret_loc, ite_eq_right (not_lt_of_ge (show regs.rets.len ≤ index from overflow))]
+    step*
+    all_goals
+      refine ⟨_, rfl, ?_⟩
+      simp only [AbiOverflowLoc]
+      simp only [UScalar.lt_equiv, inlineLimit, extraLimit, contextBase] at *
+      subst_vars
+      simp (config := { failIfUnchanged := false }) (disch := scalar_tac) only [castSmall] at *
+      scalar_tac
+
+/-- AArch64 reserves at least 16 bytes beyond the frame contents. -/
+theorem a64_frame_size_for_spec (target : Target) (content : U32)
+    (arch : target ≠ .LinuxX86_64) (fits : content.val + 31 ≤ U32.max) :
+    mach.frame_size_for target content ⦃ frame =>
+      content.val + 16 ≤ frame.val ∧ frame.val % 16 = 0 ⦄ := by
+  cases target
+  · exact (arch rfl).elim
+  all_goals
+    simp only [mach.frame_size_for]
+    step*
+    omega
 
 theorem frame_size_for_spec (target : Target) (content : U32)
     (fits : content.val + 31 ≤ U32.max) :
