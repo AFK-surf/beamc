@@ -4422,6 +4422,123 @@ def lower_rt.rebuild_heap_checks_w
   let out ← ssa.SsaFunction.Insts.CoreCloneClone.clone f
   lower_rt.rebuild_heap_checks_w_loop f consts webs out 0#usize
 
+/-- [beamc_core::lower_rt::literal_placement::has_large_pool]: loop body 1:
+    Source: 'crates/beamc-core/src/lower_rt/literal_placement.rs', lines 41:8-46:9 -/
+@[rust_loop_body]
+def lower_rt.literal_placement.has_large_pool_loop0_loop0.body
+  (rows : alloc.vec.Vec ssa.SsaInstr) (count : Std.I32) (index : Std.Usize) :
+  Result (ControlFlow (Std.I32 × Std.Usize) Std.I32)
+  := do
+  let i := alloc.vec.Vec.len rows
+  if index < i
+  then
+    if count < 64#i32
+    then
+      let si ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          ssa.SsaInstr) rows index
+      let b ←
+        match si with
+        | ssa.SsaInstr.ConstSmall _ _ => ok false
+        | ssa.SsaInstr.ConstAtom _ _ => ok false
+        | ssa.SsaInstr.ConstNil _ => ok false
+        | ssa.SsaInstr.ConstFloatBits _ _ => ok false
+        | ssa.SsaInstr.BoxI64 _ _ => ok false
+        | ssa.SsaInstr.UnboxI64 _ _ _ => ok false
+        | ssa.SsaInstr.Add _ _ _ _ => ok false
+        | ssa.SsaInstr.Sub _ _ _ _ => ok false
+        | ssa.SsaInstr.Mul _ _ _ _ => ok false
+        | ssa.SsaInstr.IntDiv _ _ _ _ => ok false
+        | ssa.SsaInstr.IntRem _ _ _ _ => ok false
+        | ssa.SsaInstr.CmpEq _ _ _ => ok false
+        | ssa.SsaInstr.CmpLt _ _ _ => ok false
+        | ssa.SsaInstr.MakeTuple _ _ _ => ok false
+        | ssa.SsaInstr.TupleGet _ _ _ => ok false
+        | ssa.SsaInstr.MakeCons _ _ _ => ok false
+        | ssa.SsaInstr.ConsHead _ _ => ok false
+        | ssa.SsaInstr.ConsTail _ _ => ok false
+        | ssa.SsaInstr.CallDirect _ _ _ _ => ok false
+        | ssa.SsaInstr.CallBif _ _ _ _ _ => ok false
+        | ssa.SsaInstr.CallApply _ _ _ _ _ => ok false
+        | ssa.SsaInstr.Send _ _ _ _ => ok false
+        | ssa.SsaInstr.RecvPeek _ _ => ok false
+        | ssa.SsaInstr.RecvWait _ _ => ok false
+        | ssa.SsaInstr.RecvRemove => ok false
+        | ssa.SsaInstr.RedsCheck _ => ok false
+        | ssa.SsaInstr.HeapCheck _ => ok false
+        | ssa.SsaInstr.Line _ => ok false
+        | ssa.SsaInstr.ConstLiteral _ _ => ok true
+        | ssa.SsaInstr.MakeFun _ _ _ => ok false
+        | ssa.SsaInstr.CallFun _ _ _ _ => ok false
+        | ssa.SsaInstr.Prim _ _ _ _ => ok false
+      let count1 ← if b
+                     then count + 1#i32
+                     else ok count
+      let index1 ← index + 1#usize
+      ok (cont (count1, index1))
+    else ok (done count)
+  else ok (done count)
+
+/-- [beamc_core::lower_rt::literal_placement::has_large_pool]: loop 1:
+    Source: 'crates/beamc-core/src/lower_rt/literal_placement.rs', lines 41:8-46:9 -/
+@[rust_loop]
+def lower_rt.literal_placement.has_large_pool_loop0_loop0
+  (count : Std.I32) (rows : alloc.vec.Vec ssa.SsaInstr) (index : Std.Usize) :
+  Result Std.I32
+  := do
+  loop
+    (fun (count1, index1) =>
+      lower_rt.literal_placement.has_large_pool_loop0_loop0.body rows count1
+      index1)
+    (count, index)
+
+/-- [beamc_core::lower_rt::literal_placement::has_large_pool]: loop body 0:
+    Source: 'crates/beamc-core/src/lower_rt/literal_placement.rs', lines 38:4-48:5 -/
+@[rust_loop_body]
+def lower_rt.literal_placement.has_large_pool_loop0.body
+  (v : alloc.vec.Vec ssa.SsaBlock) (count : Std.I32) (block : Std.Usize) :
+  Result (ControlFlow (Std.I32 × Std.Usize) Std.I32)
+  := do
+  let i := alloc.vec.Vec.len v
+  if block < i
+  then
+    if count < 64#i32
+    then
+      let sb ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          ssa.SsaBlock) v block
+      let count1 ←
+        lower_rt.literal_placement.has_large_pool_loop0_loop0 count sb.instrs
+          0#usize
+      let block1 ← block + 1#usize
+      ok (cont (count1, block1))
+    else ok (done count)
+  else ok (done count)
+
+/-- [beamc_core::lower_rt::literal_placement::has_large_pool]: loop 0:
+    Source: 'crates/beamc-core/src/lower_rt/literal_placement.rs', lines 38:4-48:5 -/
+@[rust_loop]
+def lower_rt.literal_placement.has_large_pool_loop0
+  (v : alloc.vec.Vec ssa.SsaBlock) (count : Std.I32) (block : Std.Usize) :
+  Result Std.I32
+  := do
+  loop
+    (fun (count1, block1) =>
+      lower_rt.literal_placement.has_large_pool_loop0.body v count1 block1)
+    (count, block)
+
+/-- [beamc_core::lower_rt::literal_placement::has_large_pool]:
+    Source: 'crates/beamc-core/src/lower_rt/literal_placement.rs', lines 32:0-50:1 -/
+def lower_rt.literal_placement.has_large_pool
+  (f : ssa.SsaFunction) : Result Bool := do
+  let i := alloc.vec.Vec.len f.blocks
+  if i < 32#usize
+  then ok false
+  else
+    let count ←
+      lower_rt.literal_placement.has_large_pool_loop0 f.blocks 0#i32 0#usize
+    ok (count = 64#i32)
+
 /-- [beamc_core::lower_rt::literal_placement::place]: loop body 0:
     Source: 'crates/beamc-core/src/lower_rt/literal_placement.rs', lines 139:4-149:1 -/
 @[rust_loop_body]

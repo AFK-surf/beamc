@@ -29,6 +29,7 @@ export CARGO_TARGET_DIR="$work/target"
     --start-from crate::lower_rt::insert_cycle_reductions \
     --start-from crate::lower_rt::elide_float_checks \
     --start-from crate::lower_rt::rebuild_heap_checks_w \
+    --start-from crate::lower_rt::literal_placement::has_large_pool \
     --start-from crate::lower_rt::literal_placement::apply_moves \
     --include 'core::option::{impl core::clone::Clone for core::option::Option<_>}::clone' \
     --include 'core::option::{impl core::cmp::PartialEq<core::option::Option<_>> for core::option::Option<_>}::eq' \
@@ -130,6 +131,11 @@ selected += [
     re.sub(r"\babi\.(TAG_PRIMARY_MASK|TAG_PRIMARY_IMMED)\b", r"beamc_core.abi.\1", chunk)
     for chunk in select(functions, "def", heap_names)
 ]
+pool = "lower_rt.literal_placement.has_large_pool"
+selected += select(functions, "def", [
+    f"{pool}_loop0_loop0.body", f"{pool}_loop0_loop0",
+    f"{pool}_loop0.body", f"{pool}_loop0", pool,
+])
 for kernel in ("place", "apply_block", "apply_moves"):
     root = f"lower_rt.literal_placement.{kernel}"
     selected += select(functions, "def", [f"{root}_loop.body", f"{root}_loop", root])
