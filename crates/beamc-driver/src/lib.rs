@@ -259,6 +259,20 @@ pub fn compile_beams_timed_with_options(
 
 /// `compile_beams_timed` whose cache writes may still be running: the caller joins the
 /// returned threads (Track 11B-2: they overlap with writing the object).
+fn write_fbip_stats(
+    path: Option<std::ffi::OsString>,
+    ssa: &SsaProgram,
+    verified: u32,
+) -> Result<(), CompileError> {
+    if let Some(path) = path {
+        let mut report = beamc_oracle::fbip::census(ssa);
+        report.inplace_reuse_verified = u64::from(verified);
+        std::fs::write(path, report.to_json())
+            .map_err(|e| CompileError::new("fbip_stats", e.to_string()))?;
+    }
+    Ok(())
+}
+
 fn compile_beams_deferred(
     raw: &[&[u8]],
     target: Target,
@@ -282,6 +296,8 @@ fn compile_beams_deferred(
         .transpose()?;
     t.mark("decode");
     let ssa = pipeline::lift_program_par_timed_with_mode(&beam, defer_on_load, t)?;
+    let fbip_path = std::env::var_os("BEAMC_FBIP_STATS");
+    let mut fbip_verified = 0;
     let (opt, witness, hits, misses) = if use_oracle {
         // Plan once (no regalloc), then V3 once, then IRC with the optional cache.
         // Track 9B: the oracle's whole-program type inference is a sequential fixpoint;
@@ -324,7 +340,10 @@ fn compile_beams_deferred(
                 v3c.as_mut(),
                 t,
             ) {
-                Ok((p, _)) => p,
+                Ok((p, stats)) => {
+                    fbip_verified = stats.escape.inplace_reuse_verified;
+                    p
+                }
                 Err(_) => ssa.clone(),
             };
             if let Some(c) = &v3c {
@@ -340,6 +359,7 @@ fn compile_beams_deferred(
             prune_unreachable_functions(&mut opt, &beam);
             t.mark("prune_functions");
         }
+        write_fbip_stats(fbip_path, &ssa, fbip_verified)?;
         drop_in_background((beam, ssa, inf));
         let (regs, hits, misses) = match irc_pack {
             Some(pack) => {
@@ -374,6 +394,7 @@ fn compile_beams_deferred(
             prune_unreachable_functions(&mut o, &beam);
             t.mark("prune_functions");
         }
+        write_fbip_stats(fbip_path, &ssa, fbip_verified)?;
         drop_in_background((beam, ssa));
         (o, w, 0, 0)
     };
