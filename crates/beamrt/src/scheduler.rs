@@ -86,6 +86,9 @@ pub struct Runtime {
 
 /// Default idle busy-wait window before an idle scheduler parks.
 pub const DEFAULT_SPIN_US: u64 = 50;
+/// Extended busy-wait window (ns) used while a dirty-CPU job is actively in flight so the
+/// returning process is picked up without a kernel futex wake.
+const DIRTY_HANDOFF_SPIN_NS: u64 = 250_000;
 /// A lone runnable process freshly queued on a *running* scheduler (it was just woken by the
 /// process running there, which is about to block or yield) is not stolen by idle peers for
 /// this long: the owner picks it up from its warm local queue instead of bouncing every
@@ -1231,7 +1234,12 @@ impl Scheduler {
             }
             *spinning = true;
         }
-        let deadline = rt.now_ns() + rt.config.spin_ns;
+        let spin_ns = if rt.dirty_cpu.in_flight.load(Ordering::Relaxed) > 0 {
+            rt.config.spin_ns.max(DIRTY_HANDOFF_SPIN_NS)
+        } else {
+            rt.config.spin_ns
+        };
+        let deadline = rt.now_ns() + spin_ns;
         let mut iter = 0u32;
         loop {
             if self.work_available(rt) {
@@ -1540,6 +1548,7 @@ pub struct DirtyPool {
     pub io: bool,
     queue: crate::dirty::DirtyQueue<ProcRef>,
     pub executed: AtomicU64,
+    pub(crate) in_flight: AtomicUsize,
     pub(crate) wall_time: Vec<crate::scheduler_diag::WallTime>,
 }
 
@@ -1549,10 +1558,12 @@ impl DirtyPool {
             io,
             queue: crate::dirty::DirtyQueue::new(crate::bif::logical_cpus() > 1),
             executed: AtomicU64::new(0),
+            in_flight: AtomicUsize::new(0),
             wall_time: (0..threads).map(|_| Default::default()).collect(),
         }
     }
     fn push(&self, pr: ProcRef) {
+        self.in_flight.fetch_add(1, Ordering::Relaxed);
         self.queue.push(pr);
     }
 }
@@ -1577,6 +1588,7 @@ fn spawn_dirty_thread(io: bool, i: usize) {
                 p.yield_reason = Y_NONE;
                 unsafe { beamrt_ctx_switch_in(p.ctx_ptr()) };
                 after_switch_out(pr, true);
+                pool.in_flight.fetch_sub(1, Ordering::Relaxed);
                 pool.wall_time[i].end();
             }
         })

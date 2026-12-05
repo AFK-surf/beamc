@@ -6,7 +6,10 @@ use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 const INITIAL_SPIN: Duration = Duration::from_micros(50);
-const MAX_SPIN: Duration = Duration::from_micros(100);
+const MAX_SPIN: Duration = Duration::from_micros(150);
+/// Dirty jobs finishing within this duration remain eligible for a short handoff spin
+/// before parking; truly long/descheduled jobs park immediately to spare CPU.
+const SHORT_JOB_LIMIT: Duration = Duration::from_millis(2);
 
 #[derive(Default)]
 pub(crate) struct DirtyWorker {
@@ -46,7 +49,7 @@ impl<T> DirtyQueue<T> {
             state.jobs.push_back(job);
             let first = state.jobs.len() == 1;
             if first {
-                self.has_work.store(true, Ordering::SeqCst);
+                self.has_work.store(true, Ordering::Release);
             }
             // A spinner can take one job. A burst still wakes sleeping peers.
             state.sleepers != 0 && (!state.spinning || !first)
@@ -62,13 +65,18 @@ impl<T> DirtyQueue<T> {
         // A recent short call can hand off to another short call. Workers returning from a
         // long or descheduled job leave scarce CPU time to the normal schedulers.
         if let Some((_, budget)) = worker.last_job.filter(|(started, _)| {
-            state.jobs.is_empty() && !state.spinning && started.elapsed() <= MAX_SPIN
+            state.jobs.is_empty() && !state.spinning && started.elapsed() <= SHORT_JOB_LIMIT
         }) {
             state.spinning = true;
             drop(state);
             let start = Instant::now();
-            while !self.has_work.load(Ordering::SeqCst) && start.elapsed() < budget {
-                for _ in 0..8 {
+            let mut iter = 0u32;
+            while !self.has_work.load(Ordering::Acquire) {
+                iter = iter.wrapping_add(1);
+                if iter & 3 == 0 && start.elapsed() >= budget {
+                    break;
+                }
+                for _ in 0..32 {
                     std::hint::spin_loop();
                 }
             }
@@ -93,7 +101,7 @@ impl<T> DirtyQueue<T> {
 
         let job = state.jobs.pop_front().expect("dirty work available");
         if state.jobs.is_empty() {
-            self.has_work.store(false, Ordering::SeqCst);
+            self.has_work.store(false, Ordering::Release);
         }
         drop(state);
         worker.last_job = self.spin_enabled.then(|| (Instant::now(), next_budget));
@@ -161,6 +169,37 @@ mod tests {
         queue.push(2);
         assert_eq!(rx.recv_timeout(TIMEOUT).unwrap(), 1);
         assert_eq!(rx.recv_timeout(TIMEOUT).unwrap(), 2);
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn dirty_queue_spins_after_sub_2ms_job_and_parks_after_long_job() {
+        let queue = Arc::new(DirtyQueue::new(true));
+        let (tx, rx) = mpsc::channel();
+        let worker = {
+            let queue = Arc::clone(&queue);
+            thread::spawn(move || {
+                let mut worker = DirtyWorker::default();
+                let j1 = queue.pop(&mut worker);
+                // Simulate a ~150 us dirty CPU NIF (> old 100 us MAX_SPIN, < SHORT_JOB_LIMIT).
+                thread::sleep(Duration::from_micros(150));
+                tx.send(j1).unwrap();
+                let j2 = queue.pop(&mut worker);
+                // Simulate a long job (> SHORT_JOB_LIMIT) that should park immediately.
+                thread::sleep(Duration::from_millis(4));
+                tx.send(j2).unwrap();
+                let j3 = queue.pop(&mut worker);
+                tx.send(j3).unwrap();
+            })
+        };
+        wait_until_parked(&queue);
+        queue.push(1);
+        assert_eq!(rx.recv_timeout(TIMEOUT).unwrap(), 1);
+        queue.push(2);
+        assert_eq!(rx.recv_timeout(TIMEOUT).unwrap(), 2);
+        wait_until_parked(&queue);
+        queue.push(3);
+        assert_eq!(rx.recv_timeout(TIMEOUT).unwrap(), 3);
         worker.join().unwrap();
     }
 }
