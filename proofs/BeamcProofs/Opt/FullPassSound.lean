@@ -3,6 +3,8 @@ import BeamcProofs.Opt.FullPassSound.Unbox
 import BeamcProofs.Opt.FullPassSound.All12.Decode
 import BeamcProofs.Opt.FullPassSound.All12.Native
 import BeamcProofs.Opt.FullPassSound.Inline
+import BeamcProofs.Opt.FullPassSound.InlineStuttering
+import BeamcProofs.Opt.FullPassSound.TcoStuttering
 import BeamcProofs.Opt.FullPassSound.Sroa
 import BeamcProofs.Opt.FullPassSound.All12.Counterexamples
 import BeamcProofs.Opt.FullPassSound.Gvn
@@ -17,6 +19,7 @@ import BeamcProofs.Opt.FullPassSound.Layout
 import BeamcProofs.Opt.FullPassSound.DualAbi
 import BeamcProofs.Opt.FullPassSound.Spec
 import BeamcProofs.Opt.FullPassSound.SpecLoopDeopt
+import BeamcProofs.Opt.FullPassSound.ExtractedStutteringBridge
 import BeamcProofs.Opt.FullPassSound.Licm
 import BeamcProofs.Opt.FullPassSound.Fold.NumericMaterialization
 import BeamcProofs.Opt.FullPassSound.All12.ExtractedStages
