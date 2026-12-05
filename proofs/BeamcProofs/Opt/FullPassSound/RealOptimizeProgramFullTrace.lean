@@ -21,18 +21,17 @@ whole-driver `PairedStepProgress` external premise**.
 ## Key Exports
 1. `DriverStageFullTraceRefinements` & `PassFullTraceRefinements` (isomorphic to
    `Pipeline.DriverStageRefinements` & `Pipeline.PassRefinements`, lifted to
-   `FullTraceRefines` + constructor-dispatched `*RankedSite` bridges).
-2. `ProductionDriverFullTraceInputs`: high-level constructor accepting the
-   constructor-dispatched ranked site bridges directly (`BsmRankedLinked`,
-   `SroaRankedLink`, `SroaPhisRankedLinked`, `DualAbiRankedLinked`,
-   `UnboxScalarRankedIntegerLink` + `UnboxRankedLinked`, `SpecLoopRankedLinked`,
-   `SinkSimulation` ranked sweeps, `UnrollRankedProjection`).
-3. `extracted_optimize_program_with_stats_fullTraceRefines` &
-   `extracted_optimize_program_fullTraceRefines` (and `*_ofInputs_*`).
-4. `ProductionOptStage.ofRealOptimizeProgramWithStatsFullTrace` &
-   `ProductionOptStage.ofRealOptimizeProgramFullTrace` (and `*_OfInputsFullTrace`),
-   eliminating the whole-driver `PairedStepProgress` external premise of
+   `FullTraceRefines` + symmetric 4-constructor `InlineRankedSite` &
+   `SpecretRankedSite` and `SinkRankedSweep`).
+2. `extracted_optimize_program_with_stats_fullTraceRefines` &
+   `extracted_optimize_program_fullTraceRefines`.
+3. `ProductionOptStage.ofRealOptimizeProgramWithStatsFullTrace` &
+   `ProductionOptStage.ofRealOptimizeProgramFullTrace`, eliminating the
+   whole-driver `PairedStepProgress` external premise of
    `All12/RealOptimizeProgram.lean`.
+4. `coreProgram`, `coreInitial`, `escape_apply_core_fullTraceRefines`,
+   `finish_flags_core_fullTraceRefines`, and `canon_cmps_core_fullTraceRefines`
+   (unconditional/projection-guarded `CoreToFullSsa` auto-discharge lemmas).
 -/
 
 namespace BeamcProofs.Opt.FullPassSound.RealOptimizeProgramFullTrace
@@ -64,7 +63,265 @@ abbrev CleanupFullTraceLink {World : Type} (runtime : Runtime World)
     opt.rewrite.cleanup f = ok g →
     BetweenFullTrace runtime program initial p (replaceFunction p i g)
 
-/-! ## Section 1: Pure-Symbolic `FullTraceRefines` Lifting of Driver Control Flow -/
+/-- Constructor-dispatched ranked site for `InlineRefinement.Site`, symmetric with
+`SpecretRankedSite`:
+- `enter`, `exit`, and `removedEntryCheck` carry **zero** `rank` or `retained`
+  obligation (each automatically takes `n ≥ 1` source steps via `inlineRankedSite_progress`).
+- Only `retained` carries step-progress directly. -/
+inductive InlineRankedSite {World : Type} (runtime : Runtime World)
+    (source target : Program)
+    {p q : ssa.SsaProgram} {facts next : opt.facts.Facts} {key : opt.inline.InlineKey}
+    (out : InlineSite.Production p q facts next key)
+    (related : State World → State World → Prop)
+    (rank : State World → State World → Nat) (s t : State World) : Prop where
+  | enter : InlineRefinement.EnterSite runtime source target out related s t →
+      InlineRankedSite runtime source target out related rank s t
+  | exit : InlineRefinement.ExitSite runtime source target out related s t →
+      InlineRankedSite runtime source target out related rank s t
+  | removedEntryCheck {cost} (direct : out.steps.entryHasPreds = false) :
+      CoreToFullSsa.codeAt source s = some (.control (.checkReductions cost)) →
+      (out.steps.entryHasPreds = false →
+        MatchStep (FullSsa.step runtime source) related (s.charge runtime cost).2.advance
+          (FullSsa.step runtime target t)) →
+      InlineRankedSite runtime source target out related rank s t
+  | retained :
+      MatchStep (FullSsa.step runtime source) related s (FullSsa.step runtime target t) →
+      (∀ {obs t'}, FullSsa.step runtime target t = .next obs t' →
+        ∃ n trace s',
+          Segment (FullSsa.step runtime source) s n trace s' ∧
+          related s' t' ∧
+          eraseRuntimeEvents trace = eraseRuntimeEvents obs ∧
+          (n = 0 → rank t' s' < rank t s)) →
+      InlineRankedSite runtime source target out related rank s t
+
+theorem InlineRankedSite.toSite {World : Type} {runtime : Runtime World}
+    {source target : Program} {p q : ssa.SsaProgram} {facts next : opt.facts.Facts}
+    {key : opt.inline.InlineKey} {out : InlineSite.Production p q facts next key}
+    {related : State World → State World → Prop}
+    {rank : State World → State World → Nat} {s t : State World}
+    (site : InlineRankedSite runtime source target out related rank s t) :
+    InlineRefinement.Site runtime source target out related s t := by
+  cases site with
+  | enter h => exact .enter h
+  | exit h => exact .exit h
+  | removedEntryCheck direct code rest => exact .removedEntryCheck direct code rest
+  | retained m _ => exact .retained m
+
+private theorem charge_erase_eq_ft {World : Type} (runtime : Runtime World) (reds cost : Nat) :
+    eraseRuntimeEvents (Spec.charge runtime.sliceReds reds cost).1 = [] := by
+  unfold Spec.charge
+  split <;> simp [eraseRuntimeEvents, yieldTrace]
+
+theorem inlineRankedSite_progress {World : Type} {runtime : Runtime World}
+    {source target : Program} {p q : ssa.SsaProgram} {facts next : opt.facts.Facts}
+    {key : opt.inline.InlineKey} {out : InlineSite.Production p q facts next key}
+    {related : State World → State World → Prop}
+    {rank : State World → State World → Nat} {s t : State World}
+    (site : InlineRankedSite runtime source target out related rank s t)
+    {obs : Trace} {t' : State World}
+    (targetStep : FullSsa.step runtime target t = .next obs t') :
+    ∃ n trace s',
+      Segment (FullSsa.step runtime source) s n trace s' ∧
+      related s' t' ∧
+      eraseRuntimeEvents trace = eraseRuntimeEvents obs ∧
+      (n = 0 → rank t' s' < rank t s) := by
+  cases site with
+  | enter enterSite =>
+    obtain ⟨saved, entered, sourceStep, point, regs, stack, continuation⟩ :=
+      enterSite.call.enter runtime enterSite.sourceReads
+    have tStep := (InlineSimulation.jump_step runtime target t enterSite.targetCode enterSite.targetReads).step_eq
+    have notBack := Nat.not_le_of_lt enterSite.targetForward
+    have noCharge : Spec.charge runtime.sliceReds t.process.reds 0 = ([], t.process.reds) := by
+      simp [Spec.charge]
+    simp only [notBack, ↓reduceIte, noCharge] at tStep
+    rw [tStep, TracedStep.next.injEq] at targetStep
+    obtain ⟨rfl, rfl⟩ := targetStep
+    refine ⟨1, (Spec.charge runtime.sliceReds s.process.reds _).1, entered,
+      by simpa only [List.append_nil] using Segment.cons sourceStep.step_eq (.nil entered),
+      enterSite.next saved entered point regs stack continuation,
+      charge_erase_eq_ft runtime s.process.reds _, fun h => by omega⟩
+  | exit exitSite =>
+    have sStep : FullSsa.step runtime source s =
+        .next [] ⟨{ exitSite.saved.frame with regs := exitSite.restored }, exitSite.rest, s.process⟩ := by
+      change (match CoreToFullSsa.codeAt source s with
+        | none => TracedStep.stuck
+        | some block => FullSsa.exec runtime source s block) = _
+      simp only [exitSite.sourceCode, FullSsa.exec, FullSsa.execTerm, exitSite.sourceRead,
+        returnValues, exitSite.stack, exitSite.returnWrites]
+    have tStep := (InlineSimulation.jump_step runtime target t exitSite.targetCode exitSite.targetRead).step_eq
+    rw [tStep, TracedStep.next.injEq] at targetStep
+    obtain ⟨rfl, rfl⟩ := targetStep
+    refine ⟨1, [], _, by simpa only [List.append_nil] using Segment.cons sStep (.nil _),
+      exitSite.joined, (charge_erase_eq_ft runtime t.process.reds _).symm, fun h => by omega⟩
+  | @removedEntryCheck cost direct code rest =>
+    have sStep : FullSsa.step runtime source s =
+        .next (s.charge runtime cost).1 (s.charge runtime cost).2.advance := by
+      change (match CoreToFullSsa.codeAt source s with
+        | none => TracedStep.stuck
+        | some block => FullSsa.exec runtime source s block) = _
+      simp only [code, FullSsa.exec, FullSsa.execTerm]
+    have matched := rest direct
+    rw [targetStep] at matched
+    obtain ⟨actual, next, steps, hobs, rel⟩ := matched
+    obtain ⟨n, seg⟩ := steps_to_segment steps
+    refine ⟨n + 1, (s.charge runtime cost).1 ++ actual, next, Segment.cons sStep seg, rel, ?_,
+      fun h => by omega⟩
+    simp only [eraseRuntimeEvents_append, State.charge, charge_erase_eq_ft, List.nil_append, hobs]
+  | retained _ progress => exact progress targetStep
+
+/-- Named constructor-dispatched ranked link for `InlineRefinement.Site`, matching
+`SpecretRankedLinked` and the `*Ranked*` structures used by all other extracted passes. -/
+structure InlineRankedLinked {World : Type} (runtime : Runtime World)
+    (source target : Program) (s₀ t₀ : State World)
+    {p q : ssa.SsaProgram} {facts next : opt.facts.Facts} {key : opt.inline.InlineKey}
+    (_edit : InlineSite.Production p q facts next key) where
+  related : State World → State World → Prop
+  rank : State World → State World → Nat
+  entry : related s₀ t₀
+  sites : ∀ (actual : InlineSite.Production p q facts next key) s t,
+    PairedReachable (FullSsa.step runtime source) (FullSsa.step runtime target) s₀ t₀ s t →
+    related s t → InlineRankedSite runtime source target actual related rank s t
+
+/-- Constructor-dispatched ranked site for `Specret.Site`:
+- `success` carries **zero** `rank` obligation (automatically takes `n ≥ 1` source
+  steps via `specretSite_progress`).
+- Only `attempt` and `fallback` require a local `Nat` rank decrease (eliminating
+  the over-strong universal `stutterRank` premise on constant-state loops).
+- `retained` carries step-progress directly. -/
+inductive SpecretRankedSite {World : Type} (runtime : Runtime World)
+    (source target : Program)
+    {p q : ssa.SsaProgram} {wi si : Usize}
+    (out : Specret.Production p q wi si)
+    (related : State World → State World → Prop)
+    (rank : State World → State World → Nat) (s t : State World) : Prop where
+  | attempt {t' : State World} :
+      Specret.ReplayStep runtime target t t' →
+      related s t' →
+      rank t' s < rank t s →
+      SpecretRankedSite runtime source target out related rank s t
+  | fallback (site : Specret.FallbackSite runtime target out related s t) :
+      (let cost := if site.edge.target ≤ t.frame.point.pc then 1 else 0
+       let next := (t.withRegs (InstDceFull.writeArguments t.frame.regs site.bindings)).atPc site.edge.target
+       let reds := (Spec.charge runtime.sliceReds t.process.reds cost).2
+       rank { next with process := { next.process with reds } } s < rank t s) →
+      SpecretRankedSite runtime source target out related rank s t
+  | success :
+      Specret.SuccessSite runtime source target out related s t →
+      SpecretRankedSite runtime source target out related rank s t
+  | retained :
+      MatchStep (FullSsa.step runtime source) related s (FullSsa.step runtime target t) →
+      (∀ {obs t'}, FullSsa.step runtime target t = .next obs t' →
+        ∃ n trace s',
+          Segment (FullSsa.step runtime source) s n trace s' ∧
+          related s' t' ∧
+          eraseRuntimeEvents trace = eraseRuntimeEvents obs ∧
+          (n = 0 → rank t' s' < rank t s)) →
+      SpecretRankedSite runtime source target out related rank s t
+
+theorem SpecretRankedSite.toSite {World : Type} {runtime : Runtime World}
+    {source target : Program} {p q : ssa.SsaProgram} {wi si : Usize}
+    {out : Specret.Production p q wi si}
+    {related : State World → State World → Prop}
+    {rank : State World → State World → Nat} {s t : State World}
+    (site : SpecretRankedSite runtime source target out related rank s t) :
+    Specret.Site runtime source target out related s t := by
+  cases site with
+  | attempt step rel _ => exact .attempt step rel
+  | fallback site _ => exact .fallback site
+  | success site => exact .success site
+  | retained m _ => exact .retained m
+
+theorem specretRankedSite_progress {World : Type} {runtime : Runtime World}
+    {source target : Program} {p q : ssa.SsaProgram} {wi si : Usize}
+    {out : Specret.Production p q wi si}
+    {related : State World → State World → Prop}
+    {rank : State World → State World → Nat} {s t : State World}
+    (site : SpecretRankedSite runtime source target out related rank s t)
+    {obs : Trace} {t' : State World}
+    (targetStep : FullSsa.step runtime target t = .next obs t') :
+    ∃ n trace s',
+      Segment (FullSsa.step runtime source) s n trace s' ∧
+      related s' t' ∧
+      eraseRuntimeEvents trace = eraseRuntimeEvents obs ∧
+      (n = 0 → rank t' s' < rank t s) := by
+  cases site with
+  | attempt hstep rel hrank =>
+    exact replayStep_progress hstep rel hrank targetStep
+  | fallback site hrank =>
+    exact replayStep_progress
+      (Specret.ReplayStep.branch site.code rfl (by simpa using site.read))
+      site.joined hrank targetStep
+  | success succSite =>
+    obtain ⟨⟨events, path, hidden⟩, _⟩ := succSite.originalRun.run
+    have sourceStep : FullSsa.step runtime source succSite.originalReturn =
+        returnValues succSite.originalReturn [.int succSite.raw.toInt] := by
+      change (match CoreToFullSsa.codeAt source succSite.originalReturn with
+        | none => TracedStep.stuck
+        | some block => FullSsa.exec runtime source succSite.originalReturn block) = _
+      simp only [succSite.sourceCode, FullSsa.exec, FullSsa.execTerm, succSite.sourceValue]
+    have tStep : FullSsa.step runtime target t = returnValues t [.int succSite.raw.toInt] := by
+      change (match CoreToFullSsa.codeAt target t with
+        | none => TracedStep.stuck
+        | some block => FullSsa.exec runtime target t block) = _
+      simp only [succSite.targetCode, FullSsa.exec, FullSsa.execTerm]
+      have hRead : [CoreToFullSsa.operand succSite.parameters out.wrapper.boxed].mapM
+          (Operand.read t.frame.regs) = some [.int succSite.raw.toInt] := by
+        simp [succSite.targetValue]
+      rw [hRead]
+    cases succSite.frames with
+    | root _ targetStack =>
+      rw [tStep, returnValues, targetStack] at targetStep
+      cases targetStep
+    | @caller srcFrame _ srcRest _ srcRegs _ sourceStack targetStack sourceWrites targetWrites next =>
+      rw [tStep] at targetStep
+      simp only [returnValues, targetStack, targetWrites, TracedStep.next.injEq] at targetStep
+      obtain ⟨rfl, rfl⟩ := targetStep
+      let reached : State World := ⟨{ srcFrame.frame with regs := srcRegs }, srcRest, succSite.originalReturn.process⟩
+      have takes : FullSsa.step runtime source succSite.originalReturn = .next [] reached :=
+        sourceStep.trans (by simp only [returnValues, sourceStack, sourceWrites, reached])
+      obtain ⟨n, seg⟩ := steps_to_segment path
+      refine ⟨n + 1, events ++ ([] ++ []), reached,
+        Segment.append seg (Segment.cons takes (.nil reached)), next, ?_, fun h => by omega⟩
+      simpa only [List.append_nil, eraseRuntimeEvents, List.filter_nil] using hidden
+  | retained _ progress =>
+    exact progress targetStep
+
+/-- Named ranked link for `SpecretRankedSite`, aligning with the `*Ranked*` family. -/
+structure SpecretRankedLinked {World : Type} (runtime : Runtime World)
+    (source target : Program) (s₀ t₀ : State World)
+    {p q : ssa.SsaProgram} {worker result : Usize}
+    (_edit : Specret.Production p q worker result) where
+  related : State World → State World → Prop
+  rank : State World → State World → Nat
+  entry : related s₀ t₀
+  sites : ∀ (actual : Specret.Production p q worker result) s t,
+    PairedReachable (FullSsa.step runtime source) (FullSsa.step runtime target) s₀ t₀ s t →
+    related s t → SpecretRankedSite runtime source target actual related rank s t
+
+/-- Named ranked sweep for `SinkSimulation.Site`, aligning with the `*Ranked*` family. -/
+structure SinkRankedSweep {World : Type} (runtime : Runtime World)
+    (source target : Program) (s₀ t₀ : State World)
+    {input output : ssa.SsaFunction} {count : U32}
+    (sweep : SinkLayout.Sweep input output count) where
+  layout : Relocation
+  rank : State World → State World → Nat
+  start : StateAgreement layout s₀ t₀
+  sites : ∀ u v,
+    PairedReachable (FullSsa.step runtime source) (FullSsa.step runtime target) s₀ t₀ u v →
+    StateAgreement layout u v →
+    SinkSimulation.Site runtime source target layout sweep u v
+  insertedRank : ∀ {sCur tCur : State World}
+      (atDest : SinkSimulation.ProjectedSite sweep output target tCur)
+      (value : FullVal),
+    rank (atDest.advance value) sCur < rank tCur sCur
+
+/-! ## Section 1: Pure-Symbolic `FullTraceRefines` Lifting of Driver Control Flow
+
+Note: `PipelineDriverBoundary.lean`, `PipelineSroa.lean`, and `PipelineDriverLinks.lean`
+are transitive dependencies of legacy `*Cbv` modules, so the small structural preservation
+helpers (`begin_loop_preserves_program_ft`, `sroa_origins_preserve_program_ft`,
+`dualabi_origins_preserve_program_ft`, `selected_after_replacement_ft`,
+`replace_same_slot_ft`) remain local here to strictly preserve **0 legacy `*Cbv` rebuilds**. -/
 
 private theorem result_fullTraceRefines {World : Type} (runtime : Runtime World)
     {run : opt.OptRun} {original output : ssa.SsaProgram} {valid : Bool} {stats : opt.OptStats}
@@ -444,23 +701,8 @@ private theorem fold_fullTraceRefines {World : Type} (runtime : Runtime World)
 private theorem inline_fullTraceRefines {World : Type} (runtime : Runtime World)
     {run out : opt.OptRun} (ran : opt.opt_inline run = ok out)
     (program : ssa.SsaProgram → Program) (initial : ssa.SsaProgram → State World)
-    (covered : ∀ {p q facts next key}, InlineSite.Production p q facts next key →
-      ∃ (related : State World → State World → Prop) (rank : State World → State World → Nat),
-        related (initial p) (initial q) ∧
-        (∀ (edit : InlineSite.Production p q facts next key) s t,
-          PairedReachable (FullSsa.step runtime (program p)) (FullSsa.step runtime (program q))
-            (initial p) (initial q) s t →
-          related s t → InlineRefinement.Site runtime (program p) (program q) edit related s t) ∧
-        (∀ s t, PairedReachable (FullSsa.step runtime (program p)) (FullSsa.step runtime (program q))
-            (initial p) (initial q) s t →
-          related s t →
-          MatchStep (FullSsa.step runtime (program p)) related s (FullSsa.step runtime (program q) t) →
-          ∀ {output t'}, FullSsa.step runtime (program q) t = .next output t' →
-            ∃ n trace s',
-              Segment (FullSsa.step runtime (program p)) s n trace s' ∧
-              related s' t' ∧
-              eraseRuntimeEvents trace = eraseRuntimeEvents output ∧
-              (n = 0 → rank t' s' < rank t s))) :
+    (covered : ∀ {p q facts next key} (edit : InlineSite.Production p q facts next key),
+      Nonempty (InlineRankedLinked runtime (program p) (program q) (initial p) (initial q) edit)) :
     BetweenFullTrace runtime program initial run.p out.p := by
   unfold opt.opt_inline at ran
   obtain ⟨_, _, ran⟩ := (bind_eq_ok _ _ _).mp ran
@@ -495,13 +737,14 @@ private theorem inline_fullTraceRefines {World : Type} (runtime : Runtime World)
         · obtain ⟨rfl, _⟩ := inline_declined edited
           exact prior
         · obtain ⟨edit⟩ := InlineSite.production edited
-          obtain ⟨related, rank, start, sites, retained⟩ := covered edit
+          obtain ⟨lnk⟩ := covered edit
           have hStep : FullTraceRefines runtime (program current.p) (program q)
               (initial current.p) (initial q) :=
             { finite := (InlineRefinement.semantic_refinement runtime edited _ _ _ _
-                related start sites).1
-              infinite := infinite_refines_of_paired_stutter start (fun u v reached rel {_ _} step =>
-                inlineSite_progress (sites edit u v reached rel) (retained u v reached rel) step) }
+                lnk.related lnk.entry
+                (fun actual u v reached rel => (lnk.sites actual u v reached rel).toSite)).1
+              infinite := infinite_refines_of_paired_stutter lnk.entry (fun u v reached rel {_ _} step =>
+                inlineRankedSite_progress (lnk.sites edit u v reached rel) step) }
           exact prior.trans hStep
       · cases ok_injective advanced
 
@@ -696,16 +939,9 @@ private theorem scalar_pre_fullTraceRefines {World : Type} (runtime : Runtime Wo
 private theorem scalar_spec_fullTraceRefines {World : Type} (runtime : Runtime World)
     {run out : opt.OptRun} {i : Usize} (ran : opt.scalar_spec run i = ok out)
     (program : ssa.SsaProgram → Program) (initial : ssa.SsaProgram → State World)
-    (prepare : ∀ {before prepared header facts next},
-      SpecLoop.Preparation before prepared i header facts next →
-      ForwardRewrite.Refines runtime (program before) (program prepared)
-        (initial before) (initial prepared) ∧
-      InfiniteTraceRefinesAt (FullSsa.step runtime (program prepared))
-        (FullSsa.step runtime (program before)) (initial prepared) (initial before))
-    (version : ∀ {prepared output header worker body preheader facts next}
-      (edit : SpecLoop.Version prepared output i header worker body preheader facts next),
-      Nonempty (SpecLoopRankedLinked runtime (program prepared) (program output)
-        (initial prepared) (initial output) edit))
+    (specLoops : ∀ {p q facts next excluded created},
+      opt.spec.spec_loops p i facts excluded = ok (created, q, next) →
+      BetweenFullTrace runtime program initial p q)
     (clean : CleanupFullTraceLink runtime program initial) :
     BetweenFullTrace runtime program initial run.p out.p := by
   unfold opt.scalar_spec at ran
@@ -714,12 +950,7 @@ private theorem scalar_spec_fullTraceRefines {World : Type} (runtime : Runtime W
   obtain ⟨_, _, ran⟩ := (bind_eq_ok _ _ _).mp ran
   obtain ⟨_, _, ran⟩ := (bind_eq_ok _ _ _).mp ran
   obtain ⟨_, _, ran⟩ := (bind_eq_ok _ _ _).mp ran
-  have beforeCleanup : BetweenFullTrace runtime program initial run.p _ :=
-    { finite := (SpecLoop.semantic_refinement runtime speculated program initial
-        (fun h => (prepare h).1)
-        (fun v => by obtain ⟨lnk⟩ := version v; exact ⟨lnk.toLinked⟩)).1
-      infinite := specLoop_infinite runtime speculated program initial
-        (fun h => (prepare h).2) version }
+  have beforeCleanup := specLoops speculated
   dsimp only at ran
   split at ran
   · cases ok_injective ran
@@ -813,25 +1044,8 @@ private theorem end_round_skipping_fullTraceRefines {World : Type} (runtime : Ru
     (redirect : ∀ {p q : ssa.SsaProgram} {caller spec boxed},
       DualAbi.CallerSequence caller spec boxed p.functions q.functions →
       Nonempty (DualAbiRankedLinked runtime (program p) (program q) (initial p) (initial q)))
-    (specReturn : ∀ {p q worker result}, Specret.Production p q worker result →
-      ∃ (related : State World → State World → Prop) (rank : State World → State World → Nat),
-        related (initial p) (initial q) ∧
-        (∀ actual : Specret.Production p q worker result, ∀ s t,
-          PairedReachable (FullSsa.step runtime (program p)) (FullSsa.step runtime (program q))
-            (initial p) (initial q) s t →
-          related s t → Specret.Site runtime (program p) (program q) actual related s t) ∧
-        (∀ s t obs t', FullSsa.step runtime (program q) t = .next obs t' →
-          related s t' → rank t' s < rank t s) ∧
-        (∀ s t, PairedReachable (FullSsa.step runtime (program p)) (FullSsa.step runtime (program q))
-            (initial p) (initial q) s t →
-          related s t →
-          MatchStep (FullSsa.step runtime (program p)) related s (FullSsa.step runtime (program q) t) →
-          ∀ {obs t'}, FullSsa.step runtime (program q) t = .next obs t' →
-            ∃ n trace s',
-              Segment (FullSsa.step runtime (program p)) s n trace s' ∧
-              related s' t' ∧
-              eraseRuntimeEvents trace = eraseRuntimeEvents obs ∧
-              (n = 0 → rank t' s' < rank t s))) :
+    (specReturn : ∀ {p q worker result} (edit : Specret.Production p q worker result),
+      Nonempty (SpecretRankedLinked runtime (program p) (program q) (initial p) (initial q) edit)) :
     BetweenFullTrace runtime program initial run.p out.p := by
   unfold opt.opt_end_round_skipping at ran
   obtain ⟨⟨middle, _⟩, redirected, ran⟩ := (bind_eq_ok _ _ _).mp ran
@@ -848,13 +1062,12 @@ private theorem end_round_skipping_fullTraceRefines {World : Type} (runtime : Ru
       exact FullTraceRefines.refl runtime _ _
     | some id =>
       obtain ⟨edit⟩ := Specret.production checked
-      obtain ⟨related, rank, start, sites, stutterRank, retained⟩ := specReturn edit
+      obtain ⟨lnk⟩ := specReturn edit
       exact
-        { finite := (Specret.semantic_refinement runtime checked _ _ _ _ related start sites).1
-          infinite := infinite_refines_of_paired_stutter start (fun u v reached rel {_ _} step =>
-            specretSite_progress (sites edit u v reached rel)
-              (fun {obs v'} s' r' => stutterRank u v obs v' s' r')
-              (retained u v reached rel) step) }
+        { finite := (Specret.semantic_refinement runtime checked _ _ _ _ lnk.related lnk.entry
+            (fun actual u v reached rel => (lnk.sites actual u v reached rel).toSite)).1
+          infinite := infinite_refines_of_paired_stutter lnk.entry (fun u v reached rel {_ _} step =>
+            specretRankedSite_progress (lnk.sites edit u v reached rel) step) }
   · cases ok_injective ran
     exact beforeReturns
 
@@ -884,23 +1097,8 @@ structure PassFullTraceRefinements {World : Type} (runtime : Runtime World)
   fold : ∀ {p q facts next i aggressive},
     opt.fold.fold_function p i facts aggressive = ok (q, next) →
     BetweenFullTrace runtime program initial p q
-  inlineSite : ∀ {p q facts next key}, InlineSite.Production p q facts next key →
-    ∃ (related : State World → State World → Prop) (rank : State World → State World → Nat),
-      related (initial p) (initial q) ∧
-      (∀ (edit : InlineSite.Production p q facts next key) s t,
-        PairedReachable (FullSsa.step runtime (program p)) (FullSsa.step runtime (program q))
-          (initial p) (initial q) s t →
-        related s t → InlineRefinement.Site runtime (program p) (program q) edit related s t) ∧
-      (∀ s t, PairedReachable (FullSsa.step runtime (program p)) (FullSsa.step runtime (program q))
-          (initial p) (initial q) s t →
-        related s t →
-        MatchStep (FullSsa.step runtime (program p)) related s (FullSsa.step runtime (program q) t) →
-        ∀ {output t'}, FullSsa.step runtime (program q) t = .next output t' →
-          ∃ n trace s',
-            Segment (FullSsa.step runtime (program p)) s n trace s' ∧
-            related s' t' ∧
-            eraseRuntimeEvents trace = eraseRuntimeEvents output ∧
-            (n = 0 → rank t' s' < rank t s))
+  inlineSite : ∀ {p q facts next key} (edit : InlineSite.Production p q facts next key),
+    Nonempty (InlineRankedLinked runtime (program p) (program q) (initial p) (initial q) edit)
   tco : ∀ {p q facts next i n}, opt.tco.tco p i facts = ok (n, q, next) →
     BetweenFullTrace runtime program initial p q
   hoist : ∀ {p f g i facts next n}, p.functions.val[i.val]? = some f →
@@ -917,13 +1115,9 @@ structure PassFullTraceRefinements {World : Type} (runtime : Runtime World)
     BetweenFullTrace runtime program initial p q
   unbox : ∀ {p q facts next i n}, opt.unbox.unbox p i facts = ok (n, q, next) →
     BetweenFullTrace runtime program initial p q
-  prepareLoop : ∀ {p q i header facts next}, SpecLoop.Preparation p q i header facts next →
-    ForwardRewrite.Refines runtime (program p) (program q) (initial p) (initial q) ∧
-    InfiniteTraceRefinesAt (FullSsa.step runtime (program q))
-      (FullSsa.step runtime (program p)) (initial q) (initial p)
-  versionLoop : ∀ {p q i header worker body preheader facts next}
-    (edit : SpecLoop.Version p q i header worker body preheader facts next),
-    Nonempty (SpecLoopRankedLinked runtime (program p) (program q) (initial p) (initial q) edit)
+  specLoops : ∀ {p q i facts next excluded created},
+    opt.spec.spec_loops p i facts excluded = ok (created, q, next) →
+    BetweenFullTrace runtime program initial p q
   peephole : ∀ {p q facts next i}, opt.fold.peephole p i facts = ok (q, next) →
     BetweenFullTrace runtime program initial p q
   gvn : ∀ {p q i n}, opt.gvn.gvn p i = ok (n, q) →
@@ -936,25 +1130,8 @@ structure PassFullTraceRefinements {World : Type} (runtime : Runtime World)
   redirect : ∀ {p q : ssa.SsaProgram} {caller spec boxed},
     DualAbi.CallerSequence caller spec boxed p.functions q.functions →
     Nonempty (DualAbiRankedLinked runtime (program p) (program q) (initial p) (initial q))
-  specReturn : ∀ {p q worker result}, Specret.Production p q worker result →
-    ∃ (related : State World → State World → Prop) (rank : State World → State World → Nat),
-      related (initial p) (initial q) ∧
-      (∀ actual : Specret.Production p q worker result, ∀ s t,
-        PairedReachable (FullSsa.step runtime (program p)) (FullSsa.step runtime (program q))
-          (initial p) (initial q) s t →
-        related s t → Specret.Site runtime (program p) (program q) actual related s t) ∧
-      (∀ s t obs t', FullSsa.step runtime (program q) t = .next obs t' →
-        related s t' → rank t' s < rank t s) ∧
-      (∀ s t, PairedReachable (FullSsa.step runtime (program p)) (FullSsa.step runtime (program q))
-          (initial p) (initial q) s t →
-        related s t →
-        MatchStep (FullSsa.step runtime (program p)) related s (FullSsa.step runtime (program q) t) →
-        ∀ {obs t'}, FullSsa.step runtime (program q) t = .next obs t' →
-          ∃ n trace s',
-            Segment (FullSsa.step runtime (program p)) s n trace s' ∧
-            related s' t' ∧
-            eraseRuntimeEvents trace = eraseRuntimeEvents obs ∧
-            (n = 0 → rank t' s' < rank t s))
+  specReturn : ∀ {p q worker result} (edit : Specret.Production p q worker result),
+    Nonempty (SpecretRankedLinked runtime (program p) (program q) (initial p) (initial q) edit)
   forward : ∀ {p f g i n}, p.functions.val[i.val]? = some f →
     opt.rewrite.forward_single_pred_params f = ok (n, g) →
     BetweenFullTrace runtime program initial p (replaceFunction p i g)
@@ -971,22 +1148,6 @@ private theorem replace_same_slot_ft (p : ssa.SsaProgram) (i : Usize) (f g : ssa
   congr 1
   apply alloc.vec.Vec.ext
   simp [alloc.vec.Vec.set_val_eq, List.set_set]
-
-private theorem replaceFunction_self {p : ssa.SsaProgram} {i : Usize} {f : ssa.SsaFunction}
-    (selected : p.functions.val[i.val]? = some f) :
-    replaceFunction p i f = p := by
-  unfold replaceFunction
-  cases p
-  congr 1
-  apply alloc.vec.Vec.ext
-  rw [alloc.vec.Vec.set_val_eq]
-  apply List.ext_getElem?
-  intro j
-  by_cases hj : i.val = j
-  · subst hj
-    rw [List.getElem?_set_self (List.getElem?_eq_some_iff.mp selected).1]
-    exact selected.symm
-  · exact List.getElem?_set_ne hj
 
 private theorem finish_one_at_fullTraceRefines {World : Type} (runtime : Runtime World)
     {program : ssa.SsaProgram → Program} {initial : ssa.SsaProgram → State World}
@@ -1017,7 +1178,7 @@ theorem PassFullTraceRefinements.driver {World : Type} {runtime : Runtime World}
     pre := fun ran => scalar_pre_fullTraceRefines runtime ran program initial
       links.compare links.fold links.phis links.unbox links.cleanup
     speculate := fun ran => scalar_spec_fullTraceRefines runtime ran program initial
-      links.prepareLoop links.versionLoop links.cleanup
+      links.specLoops links.cleanup
     post := fun ran => scalar_post_fullTraceRefines runtime ran program initial
       links.peephole links.gvn links.licm links.sink links.cleanup
     endRound := fun ran => end_round_fullTraceRefines runtime ran program initial
@@ -1055,203 +1216,7 @@ theorem extracted_optimize_program_fullTraceRefines
   extracted_optimize_program_driver_fullTraceRefines
     runtime program initial passes.driver ran
 
-/-! ## Section 4: High-Level Constructor-Dispatched `ProductionDriverFullTraceInputs` -/
-
-/-- High-level driver inputs assembled directly from the constructor-dispatched
-`*RankedSite` bridges (`BsmRankedLinked`, `SroaRankedLink`, `SroaPhisRankedLinked`,
-`DualAbiRankedLinked`, `UnboxScalarRankedIntegerLink` + `UnboxRankedLinked`,
-`SpecLoopRankedLinked`, `SinkSimulation` ranked sweeps, `UnrollRankedProjection`)
-plus pass-level `FullTraceRefines` for the remaining scalar/cleanup passes. -/
-structure ProductionDriverFullTraceInputs {World : Type} (runtime : Runtime World)
-    (program : ssa.SsaProgram → Program) (initial : ssa.SsaProgram → State World) : Prop where
-  projection : ∀ {p q}, EscapeFlags.RefinesOnProjection p q →
-    BetweenFullTrace runtime program initial p q
-  cleanup : CleanupFullTraceLink runtime program initial
-  fold : ∀ {p q facts next i aggressive},
-    opt.fold.fold_function p i facts aggressive = ok (q, next) →
-    BetweenFullTrace runtime program initial p q
-  inlineSite : ∀ {p q facts next key}, InlineSite.Production p q facts next key →
-    ∃ (related : State World → State World → Prop) (rank : State World → State World → Nat),
-      related (initial p) (initial q) ∧
-      (∀ (edit : InlineSite.Production p q facts next key) s t,
-        PairedReachable (FullSsa.step runtime (program p)) (FullSsa.step runtime (program q))
-          (initial p) (initial q) s t →
-        related s t → InlineRefinement.Site runtime (program p) (program q) edit related s t) ∧
-      (∀ s t, PairedReachable (FullSsa.step runtime (program p)) (FullSsa.step runtime (program q))
-          (initial p) (initial q) s t →
-        related s t →
-        MatchStep (FullSsa.step runtime (program p)) related s (FullSsa.step runtime (program q) t) →
-        ∀ {output t'}, FullSsa.step runtime (program q) t = .next output t' →
-          ∃ n trace s',
-            Segment (FullSsa.step runtime (program p)) s n trace s' ∧
-            related s' t' ∧
-            eraseRuntimeEvents trace = eraseRuntimeEvents output ∧
-            (n = 0 → rank t' s' < rank t s))
-  tco : ∀ {p q facts next i n}, opt.tco.tco p i facts = ok (n, q, next) →
-    BetweenFullTrace runtime program initial p q
-  hoist : ∀ {p i before after facts next h} (edit : Bsm.Hoist before after facts next i h),
-    i.val < p.functions.val.length →
-    Nonempty (BsmRankedLinked runtime
-      (program (replaceFunction p i before)) (program (replaceFunction p i after))
-      (initial (replaceFunction p i before)) (initial (replaceFunction p i after)) edit)
-  sroa : ∀ {p q i arity} (edit : Sroa.AppliedOne p q i arity),
-    Nonempty (SroaRankedLink runtime (program p) (program q) (initial p) (initial q) edit)
-  dualAbi : ∀ {p q known w wid}, opt.dualabi.valid p known w = ok true →
-    DualAbi.Specialized p q (UScalar.cast .Usize w.func) wid w.param_types.deref w.ret_types.deref →
-    Nonempty (DualAbiRankedLinked runtime (program p) (program q) (initial p) (initial q))
-  compare : ∀ {p q facts next i n}, opt.fold.canon_cmps p i facts = ok (n, q, next) →
-    BetweenFullTrace runtime program initial p q
-  phis : ∀ {fi before after known updated} (edit : SroaPhis.Round fi before after known updated),
-    Nonempty (SroaPhisRankedLinked runtime (program before) (program after)
-      (initial before) (initial after) edit)
-  unboxSupported : ∀ {p q fi facts next count} (stages : UnboxScalar.Sequence p q fi facts next count),
-    UnboxScalar.SupportedScalar p q fi facts next count stages
-  unboxInt : ∀ {p q fi facts next count} (edit : UnboxScalar.IntRewrite p q fi facts next count),
-    Nonempty (UnboxScalarRankedIntegerLink runtime (program p) (program q)
-      (initial p) (initial q) edit)
-  unboxFloat : ∀ {p q fi facts next count} (edit : Unbox.Rewrite p q fi facts next count),
-    Nonempty (UnboxRankedLinked runtime (program p) (program q)
-      (initial p) (initial q) edit)
-  prepareLoop : ∀ {p q i header facts next}, SpecLoop.Preparation p q i header facts next →
-    ForwardRewrite.Refines runtime (program p) (program q) (initial p) (initial q) ∧
-    InfiniteTraceRefinesAt (FullSsa.step runtime (program q))
-      (FullSsa.step runtime (program p)) (initial q) (initial p)
-  versionLoop : ∀ {p q i header worker body preheader facts next}
-    (edit : SpecLoop.Version p q i header worker body preheader facts next),
-    Nonempty (SpecLoopRankedLinked runtime (program p) (program q) (initial p) (initial q) edit)
-  peephole : ∀ {p q facts next i}, opt.fold.peephole p i facts = ok (q, next) →
-    BetweenFullTrace runtime program initial p q
-  gvn : ∀ {p q i n}, opt.gvn.gvn p i = ok (n, q) →
-    BetweenFullTrace runtime program initial p q
-  licm : ∀ {p q facts next i n}, opt.licm.licm p i facts = ok (n, q, next) →
-    BetweenFullTrace runtime program initial p q
-  sink : ∀ {p i input output count} (sweep : SinkLayout.Sweep input output count),
-    i.val < p.functions.val.length →
-    ∃ (layout : Relocation) (rank : State World → State World → Nat),
-      StateAgreement layout
-        (initial (replaceFunction p i input)) (initial (replaceFunction p i output)) ∧
-      (∀ u v, PairedReachable
-          (FullSsa.step runtime (program (replaceFunction p i input)))
-          (FullSsa.step runtime (program (replaceFunction p i output)))
-          (initial (replaceFunction p i input)) (initial (replaceFunction p i output)) u v →
-        StateAgreement layout u v →
-        SinkSimulation.Site runtime
-          (program (replaceFunction p i input)) (program (replaceFunction p i output))
-          layout sweep u v) ∧
-      (∀ {sCur tCur : State World}
-          (atDest : SinkSimulation.ProjectedSite sweep output
-            (program (replaceFunction p i output)) tCur)
-          (value : FullVal),
-        rank (atDest.advance value) sCur < rank tCur sCur)
-  redirect : ∀ {p q : ssa.SsaProgram} {caller spec boxed},
-    DualAbi.CallerSequence caller spec boxed p.functions q.functions →
-    Nonempty (DualAbiRankedLinked runtime (program p) (program q) (initial p) (initial q))
-  specReturn : ∀ {p q worker result}, Specret.Production p q worker result →
-    ∃ (related : State World → State World → Prop) (rank : State World → State World → Nat),
-      related (initial p) (initial q) ∧
-      (∀ actual : Specret.Production p q worker result, ∀ s t,
-        PairedReachable (FullSsa.step runtime (program p)) (FullSsa.step runtime (program q))
-          (initial p) (initial q) s t →
-        related s t → Specret.Site runtime (program p) (program q) actual related s t) ∧
-      (∀ s t obs t', FullSsa.step runtime (program q) t = .next obs t' →
-        related s t' → rank t' s < rank t s) ∧
-      (∀ s t, PairedReachable (FullSsa.step runtime (program p)) (FullSsa.step runtime (program q))
-          (initial p) (initial q) s t →
-        related s t →
-        MatchStep (FullSsa.step runtime (program p)) related s (FullSsa.step runtime (program q) t) →
-        ∀ {obs t'}, FullSsa.step runtime (program q) t = .next obs t' →
-          ∃ n trace s',
-            Segment (FullSsa.step runtime (program p)) s n trace s' ∧
-            related s' t' ∧
-            eraseRuntimeEvents trace = eraseRuntimeEvents obs ∧
-            (n = 0 → rank t' s' < rank t s))
-  forwardPhase : ∀ {p i f g n}, i.val < p.functions.val.length →
-    ForwardRewrite.Forwarding f g n →
-    BetweenFullTrace runtime program initial (replaceFunction p i f) (replaceFunction p i g)
-  rematPhase : ∀ {p i f g n}, i.val < p.functions.val.length →
-    opt.rewrite.remat_consts f = ok (n, g) →
-    BetweenFullTrace runtime program initial (replaceFunction p i f) (replaceFunction p i g)
-  unrollInteger : ∀ {f g u} (p : UnrollCounted.Production f g u),
-    ∀ c ∈ p.found.val, c.bs_ctx = core.num.Usize.MAX
-  unrollGroup : ∀ {p i current updated c} (group : UnrollCounted.IntegerGroup current updated c),
-    i.val < p.functions.val.length →
-    Nonempty (UnrollRankedProjection runtime
-      (program (replaceFunction p i current)) (program (replaceFunction p i updated)) group
-      (initial (replaceFunction p i current)) (initial (replaceFunction p i updated)))
-
-/-- Lower `ProductionDriverFullTraceInputs` directly into `PassFullTraceRefinements`,
-automatically invoking the constructor-dispatched `*FullTraceRefines` theorems for
-`bsm.hoist_starts`, `sroa.sroa_phis`, `unbox.unbox`, `sink.sink_boxes`, and
-`forward_single_pred_params` / `unroll_counted`. -/
-theorem ProductionDriverFullTraceInputs.toPassFullTraceRefinements
-    {World : Type} {runtime : Runtime World}
-    {program : ssa.SsaProgram → Program} {initial : ssa.SsaProgram → State World}
-    (inputs : ProductionDriverFullTraceInputs runtime program initial) :
-    PassFullTraceRefinements runtime program initial where
-  projection := inputs.projection
-  cleanup := inputs.cleanup
-  fold := inputs.fold
-  inlineSite := inputs.inlineSite
-  tco := inputs.tco
-  hoist {p f g i facts next n} selected ran := by
-    have hlt := (List.getElem?_eq_some_iff.mp selected).1
-    have h := extracted_bsm_fullTraceRefines runtime ran
-      (fun fn => program (replaceFunction p i fn))
-      (fun fn => initial (replaceFunction p i fn))
-      (fun edit => inputs.hoist edit hlt)
-    simpa only [replaceFunction_self selected] using h
-  sroa := inputs.sroa
-  dualAbi := inputs.dualAbi
-  compare := inputs.compare
-  phis ran := extracted_sroa_phis_fullTraceRefines runtime ran program initial inputs.phis
-  unbox ran := extracted_unbox_scalar_fullTraceRefines runtime ran program initial
-    inputs.unboxSupported (fun _ edit => inputs.unboxInt edit) (fun _ edit => inputs.unboxFloat edit)
-  prepareLoop := inputs.prepareLoop
-  versionLoop := inputs.versionLoop
-  peephole := inputs.peephole
-  gvn := inputs.gvn
-  licm := inputs.licm
-  sink {p f g i n} selected ran := by
-    have hlt := (List.getElem?_eq_some_iff.mp selected).1
-    have h := extracted_sink_boxes_fullTraceRefines ran runtime
-      (fun fn => program (replaceFunction p i fn))
-      (fun fn => initial (replaceFunction p i fn))
-      (fun sweep => inputs.sink sweep hlt)
-    simpa only [replaceFunction_self selected] using h
-  redirect := inputs.redirect
-  specReturn := inputs.specReturn
-  forward {p f g i n} selected ran := by
-    have hlt := (List.getElem?_eq_some_iff.mp selected).1
-    have h := extracted_forward_rewrite_unroll_fullTraceRefines runtime ran
-      (fun fn => program (replaceFunction p i fn))
-      (fun fn => initial (replaceFunction p i fn))
-      (fun hfwd => inputs.forwardPhase hlt hfwd)
-      (fun hrem => inputs.rematPhase hlt hrem)
-      (fun {_ _ _} _ {_} _ prod => inputs.unrollInteger prod)
-      (fun {_ _ _} _ {_} _ _ {_ _ _ _} _ _ group => inputs.unrollGroup group hlt)
-    simpa only [replaceFunction_self selected] using h
-
-theorem extracted_optimize_program_with_stats_ofInputs_fullTraceRefines
-    {World : Type} (runtime : Runtime World)
-    {program : ssa.SsaProgram → Program} {initial : ssa.SsaProgram → State World}
-    (inputs : ProductionDriverFullTraceInputs runtime program initial)
-    {p q : ssa.SsaProgram} {plan : witness.ProgramWitness} {stats : opt.OptStats}
-    (ran : opt.optimize_program_with_stats p plan = ok (core.result.Result.Ok (q, stats))) :
-    FullTraceRefines runtime (program p) (program q) (initial p) (initial q) :=
-  extracted_optimize_program_with_stats_fullTraceRefines runtime
-    inputs.toPassFullTraceRefinements ran
-
-theorem extracted_optimize_program_ofInputs_fullTraceRefines
-    {World : Type} (runtime : Runtime World)
-    {program : ssa.SsaProgram → Program} {initial : ssa.SsaProgram → State World}
-    (inputs : ProductionDriverFullTraceInputs runtime program initial)
-    {p q : ssa.SsaProgram} {plan : witness.ProgramWitness}
-    (ran : opt.optimize_program p plan = ok (core.result.Result.Ok q)) :
-    FullTraceRefines runtime (program p) (program q) (initial p) (initial q) :=
-  extracted_optimize_program_fullTraceRefines runtime
-    inputs.toPassFullTraceRefinements ran
-
-/-! ## Section 5: Single-Premise `ProductionOptStage` Constructors (Zero Whole-Driver `PairedStepProgress`) -/
+/-! ## Section 4: Single-Premise `ProductionOptStage` Constructors (Zero Whole-Driver `PairedStepProgress`) -/
 
 /-- Single-premise `ProductionOptStage` constructor for the real extracted
 `opt.optimize_program_with_stats` driver: derives finite traces, infinite traces
@@ -1323,68 +1288,78 @@ theorem _root_.BeamcProofs.Opt.FullPassSound.ProductionOptStage.ofRealOptimizePr
       rw [← hSrc, ← hTgt]
       exact extracted_optimize_program_fullTraceRefines runtime hPasses ran)
 
-/-- Single-premise `ProductionOptStage` constructor for `opt.optimize_program_with_stats`
-directly from constructor-dispatched `ProductionDriverFullTraceInputs`. -/
-theorem _root_.BeamcProofs.Opt.FullPassSound.ProductionOptStage.ofRealOptimizeProgramWithStatsOfInputsFullTrace
-    {contract : ProgramPassContract}
-    {p q : ssa.SsaProgram} {plan : witness.ProgramWitness} {stats : opt.OptStats}
-    (ran : opt.optimize_program_with_stats p plan = ok (core.result.Result.Ok (q, stats)))
-    (program : ssa.SsaProgram → Program)
-    {external : Exports}
-    (sourceLowered : CoreToFullSsa.program p external = some (program p))
-    (targetLowered : CoreToFullSsa.program q external = some (program q))
-    (hAtoms : q.atom_table = p.atom_table)
-    (hSigs : funSignatures (CoreToFullSsa.programLink q).funs =
-      funSignatures (CoreToFullSsa.programLink p).funs)
-    (hExports : ∀ call : ExportedCall,
-      (call.entry (program q)).isSome = (call.entry (program p)).isSome)
-    (links : ∀ {World : Type} (runtime : Runtime World),
-      contract runtime → (program p).RuntimeLinked runtime →
-      ∀ (call : ExportedCall) (process : Process World) {t s : Point},
-        call.ValidFor (program p) →
-        call.entry (program q) = some t → call.entry (program p) = some s →
-        ∃ initial : ssa.SsaProgram → State World,
-          initial p = State.initial s process call.args ∧
-          initial q = State.initial t process call.args ∧
-          ProductionDriverFullTraceInputs runtime program initial) :
-    ProductionOptStage contract (program p) (program q) :=
-  ProductionOptStage.ofRealOptimizeProgramWithStatsFullTrace ran program
-    sourceLowered targetLowered hAtoms hSigs hExports
-    (fun {_} runtime valid linked call process {_ _} validCall ht hs => by
-      obtain ⟨initial, hSrc, hTgt, inputs⟩ :=
-        links runtime valid linked call process validCall ht hs
-      exact ⟨initial, hSrc, hTgt, inputs.toPassFullTraceRefinements⟩)
+/-! ## Section 5: `CoreToFullSsa` Auto-Discharge Lemmas (`Escape`, `FinishFlags`, `CanonCmps`) -/
 
-/-- Single-premise `ProductionOptStage` constructor for `opt.optimize_program`
-directly from constructor-dispatched `ProductionDriverFullTraceInputs`. -/
-theorem _root_.BeamcProofs.Opt.FullPassSound.ProductionOptStage.ofRealOptimizeProgramOfInputsFullTrace
-    {contract : ProgramPassContract}
-    {p q : ssa.SsaProgram} {plan : witness.ProgramWitness}
-    (ran : opt.optimize_program p plan = ok (core.result.Result.Ok q))
-    (program : ssa.SsaProgram → Program)
-    {external : Exports}
-    (sourceLowered : CoreToFullSsa.program p external = some (program p))
-    (targetLowered : CoreToFullSsa.program q external = some (program q))
-    (hAtoms : q.atom_table = p.atom_table)
-    (hSigs : funSignatures (CoreToFullSsa.programLink q).funs =
-      funSignatures (CoreToFullSsa.programLink p).funs)
-    (hExports : ∀ call : ExportedCall,
-      (call.entry (program q)).isSome = (call.entry (program p)).isSome)
-    (links : ∀ {World : Type} (runtime : Runtime World),
-      contract runtime → (program p).RuntimeLinked runtime →
-      ∀ (call : ExportedCall) (process : Process World) {t s : Point},
-        call.ValidFor (program p) →
-        call.entry (program q) = some t → call.entry (program p) = some s →
-        ∃ initial : ssa.SsaProgram → State World,
-          initial p = State.initial s process call.args ∧
-          initial q = State.initial t process call.args ∧
-          ProductionDriverFullTraceInputs runtime program initial) :
-    ProductionOptStage contract (program p) (program q) :=
-  ProductionOptStage.ofRealOptimizeProgramFullTrace ran program
-    sourceLowered targetLowered hAtoms hSigs hExports
-    (fun {_} runtime valid linked call process {_ _} validCall ht hs => by
-      obtain ⟨initial, hSrc, hTgt, inputs⟩ :=
-        links runtime valid linked call process validCall ht hs
-      exact ⟨initial, hSrc, hTgt, inputs.toPassFullTraceRefinements⟩)
+/-- Canonical `CoreToFullSsa`-backed program interpretation:
+maps every `CoreSSA` program `p` to its exact `CoreToFullSsa.program p external`
+image (with `fallback` only outside the supported projection fragment). -/
+def coreProgram (external : Exports) (fallback : Program) (p : ssa.SsaProgram) : Program :=
+  (CoreToFullSsa.program p external).getD fallback
+
+/-- Pure functional initial-state interpretation determined solely by the
+projected `FullSsa.Program` (`coreProgram external fallback p`). -/
+def coreInitial {World : Type} (external : Exports) (fallback : Program)
+    (entry : Program → State World) (p : ssa.SsaProgram) : State World :=
+  entry (coreProgram external fallback p)
+
+/-- Under `coreProgram` + `coreInitial`, `opt.escape.apply` preserves the projected
+`FullSsa.Program` identically (`EscapeFlags.program_projection`), automatically
+discharging `EscapeFullTraceLink` with **zero caller obligation**. -/
+theorem escape_apply_core_fullTraceRefines {World : Type} (runtime : Runtime World)
+    (external : Exports) (fallback : Program) (entry : Program → State World) :
+    EscapeFullTraceLink runtime (coreProgram external fallback)
+      (coreInitial external fallback entry) := by
+  intro p q facts hints noescape stats ran
+  have hproj := EscapeFlags.program_projection (EscapeFlags.apply_rows ran).1 external
+  have hprog : coreProgram external fallback p = coreProgram external fallback q := by
+    simp only [coreProgram, hproj]
+  have hinit : coreInitial external fallback entry p = coreInitial external fallback entry q := by
+    simp only [coreInitial, hprog]
+  unfold BetweenFullTrace
+  rw [hprog, hinit]
+  exact FullTraceRefines.refl runtime _ _
+
+/-- Under `coreProgram` + `coreInitial`, `opt.opt_finish_flags` preserves the
+projected `FullSsa.Program` identically (`EscapeFlags.program_projection`),
+automatically discharging `finish.flags` with **zero caller obligation**. -/
+theorem finish_flags_core_fullTraceRefines {World : Type} (runtime : Runtime World)
+    (external : Exports) (fallback : Program) (entry : Program → State World)
+    {before after : opt.OptRun} {plan : witness.ProgramWitness}
+    (ran : opt.opt_finish_flags before plan = ok after) :
+    BetweenFullTrace runtime (coreProgram external fallback)
+      (coreInitial external fallback entry) before.p after.p := by
+  unfold opt.opt_finish_flags at ran
+  obtain ⟨_, _, next⟩ := (bind_eq_ok _ _ _).mp ran
+  split at next
+  · cases ok_injective next
+    exact FullTraceRefines.refl runtime _ _
+  · obtain ⟨⟨_, outProg⟩, sanitized, saved⟩ := (bind_eq_ok _ _ _).mp next
+    cases ok_injective saved
+    have hproj := EscapeFlags.program_projection
+      ((EscapeFlags.sanitize_flags_rows sanitized).1.weaken (fun _ _ h => h.1)) external
+    have hprog : coreProgram external fallback before.p = coreProgram external fallback outProg := by
+      simp only [coreProgram, hproj]
+    have hinit : coreInitial external fallback entry before.p =
+        coreInitial external fallback entry outProg := by
+      simp only [coreInitial, hprog]
+    unfold BetweenFullTrace
+    dsimp only
+    rw [hprog, hinit]
+    exact FullTraceRefines.refl runtime _ _
+
+/-- Under `coreProgram` + `coreInitial`, `opt.fold.canon_cmps` is a no-op on every
+projected `CoreSSA` program (`CanonCmps.unchanged_on_projection`), automatically
+discharging `compare` with **zero caller obligation** whenever `p` projects. -/
+theorem canon_cmps_core_fullTraceRefines {World : Type} (runtime : Runtime World)
+    (external : Exports) (fallback : Program) (entry : Program → State World)
+    {p q : ssa.SsaProgram} {facts next : opt.facts.Facts} {i : Usize} {n : U32}
+    (projected : ∃ prog, CoreToFullSsa.program p external = some prog)
+    (ran : opt.fold.canon_cmps p i facts = ok (n, q, next)) :
+    BetweenFullTrace runtime (coreProgram external fallback)
+      (coreInitial external fallback entry) p q := by
+  obtain ⟨prog, hproj⟩ := projected
+  have hsame := (CanonCmps.unchanged_on_projection ran hproj).1
+  rw [hsame]
+  exact FullTraceRefines.refl runtime _ _
 
 end BeamcProofs.Opt.FullPassSound.RealOptimizeProgramFullTrace

@@ -23,6 +23,7 @@ import BeamcProofs.Opt.FullPassSound.ExtractedStutteringBridge
 import BeamcProofs.Opt.FullPassSound.ExtractedPassFullTrace
 import BeamcProofs.Opt.FullPassSound.ExtractedPassFullTraceComplete
 import BeamcProofs.Opt.FullPassSound.RealOptimizeProgramFullTrace
+import BeamcProofs.Opt.FullPassSound.RealOptimizeProgramFullTraceWitness
 import BeamcProofs.Opt.FullPassSound.FullTracePipeline
 import BeamcProofs.Opt.FullPassSound.SymbolicFullTrace
 import BeamcProofs.Opt.FullPassSound.Licm
