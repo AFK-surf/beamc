@@ -282,12 +282,15 @@ impl SharedBlockPool {
             .iter()
             .rposition(|(_, block)| block.words == words)?;
         self.words -= words;
-        self.blocks.remove(index).map(|(_, block)| block)
+        let block = self.blocks.remove(index).map(|(_, block)| block);
+        SHARED_BLOCKS_COUNT.store(self.blocks.len(), Ordering::Release);
+        block
     }
 
     fn pop_oldest(&mut self) -> Option<BlockAllocation> {
         let (_, block) = self.blocks.pop_front()?;
         self.words -= block.words;
+        SHARED_BLOCKS_COUNT.store(self.blocks.len(), Ordering::Release);
         Some(block)
     }
 }
@@ -296,6 +299,7 @@ static SHARED_BLOCKS: Mutex<SharedBlockPool> = Mutex::new(SharedBlockPool {
     blocks: VecDeque::new(),
     words: 0,
 });
+static SHARED_BLOCKS_COUNT: AtomicUsize = AtomicUsize::new(0);
 
 fn cache_shared_block(block: BlockAllocation) {
     if block.words > SHARED_MAX_WORDS {
@@ -323,6 +327,7 @@ fn cache_shared_block(block: BlockAllocation) {
     }
     shared.words += block.words;
     shared.blocks.push_back((Instant::now(), block));
+    SHARED_BLOCKS_COUNT.store(shared.blocks.len(), Ordering::Release);
 }
 
 /// `(small, large)` pools of this thread.
@@ -332,6 +337,17 @@ thread_local! {
     static BLOCK_POOL: core::cell::RefCell<Pools> = const {
         core::cell::RefCell::new((BlockPool::new(), BlockPool::new()))
     };
+}
+
+/// Returns true when this thread or the shared large-block cache currently holds cached
+/// large blocks that should be reclaimed after [`LARGE_BLOCK_IDLE_MS`].
+pub(crate) fn has_idle_large_blocks() -> bool {
+    if SHARED_BLOCKS_COUNT.load(Ordering::Acquire) > 0 {
+        return true;
+    }
+    BLOCK_POOL
+        .try_with(|p| p.try_borrow().map(|p| !p.1.blocks.is_empty()).unwrap_or(false))
+        .unwrap_or(false)
 }
 
 pub(crate) fn release_idle_large_blocks() {

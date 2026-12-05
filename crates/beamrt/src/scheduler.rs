@@ -94,6 +94,13 @@ const DIRTY_HANDOFF_SPIN_NS: u64 = 250_000;
 /// spin window (symmetric with `dirty::SHORT_JOB_LIMIT`, 2 ms). Long-running dirty NIFs fall
 /// back to the normal `spin_ns` window so schedulers do not repeatedly spin 250 us.
 const DIRTY_SHORT_JOB_LIMIT_NS: u64 = 2_000_000;
+/// Single-step wall-clock jump (4 × 32 `spin_loop()` iterations, normally < 1–2 µs) above
+/// which a spinning scheduler assumes OS preemption / CPU oversubscription and immediately
+/// aborts spinning to park.
+const SPIN_PREEMPT_THRESHOLD_NS: u64 = 20_000;
+/// Cooldown (ns) after OS preemption during which a scheduler skips spinning and parks
+/// directly so preempted peers and dirty-CPU workers get the CPU instead.
+const SPIN_BACKOFF_COOLDOWN_NS: u64 = 5_000_000;
 /// A lone runnable process freshly queued on a *running* scheduler (it was just woken by the
 /// process running there, which is about to block or yield) is not stolen by idle peers for
 /// this long: the owner picks it up from its warm local queue instead of bouncing every
@@ -738,6 +745,9 @@ pub struct Scheduler {
     running: AtomicBool,
     /// [`Runtime::now_ns`] of the last push onto this run queue.
     last_push_ns: AtomicU64,
+    /// [`Runtime::now_ns`] deadline until which this scheduler skips idle spinning after
+    /// detecting OS preemption / CPU oversubscription.
+    spin_backoff_until_ns: AtomicU64,
     thread: OnceLock<Thread>,
     timers: Mutex<TimerWheel>,
     timer_count: AtomicUsize,
@@ -746,6 +756,28 @@ pub struct Scheduler {
     pub(crate) wall_time: crate::scheduler_diag::WallTime,
     controls: Mutex<Vec<crate::scheduler_diag::Control>>,
     controls_pending: AtomicBool,
+}
+
+/// Computes the exact idle park duration for a scheduler with no immediately runnable work.
+/// Returns `None` when no timer, peer locality grace, or deferred large-block release is pending
+/// (allowing an indefinite event-driven `std::thread::park()` with zero periodic polling).
+#[inline]
+fn compute_idle_park_wait(
+    now_ms: u64,
+    next_timer_ms: Option<u64>,
+    min_grace_ns: Option<u64>,
+    release_heap_blocks_at: Option<u64>,
+) -> Option<Duration> {
+    let mut wait = next_timer_ms.map(|d| Duration::from_millis(d.saturating_sub(now_ms)));
+    if let Some(left) = min_grace_ns {
+        let grace_wait = Duration::from_nanos(left.saturating_add(1_000));
+        wait = Some(wait.map_or(grace_wait, |w| w.min(grace_wait)));
+    }
+    if let Some(release_at) = release_heap_blocks_at {
+        let rel_wait = Duration::from_millis(release_at.saturating_sub(now_ms).max(1));
+        wait = Some(wait.map_or(rel_wait, |w| w.min(rel_wait)));
+    }
+    wait
 }
 
 impl Scheduler {
@@ -759,6 +791,7 @@ impl Scheduler {
             spin_handoff: AtomicBool::new(false),
             running: AtomicBool::new(false),
             last_push_ns: AtomicU64::new(0),
+            spin_backoff_until_ns: AtomicU64::new(0),
             thread: OnceLock::new(),
             timers: Mutex::new(TimerWheel::new()),
             timer_count: AtomicUsize::new(0),
@@ -971,6 +1004,10 @@ impl Scheduler {
             order: 0,
         });
         self.timer_count.fetch_add(1, Ordering::SeqCst);
+        drop(wheel);
+        if SCHED_ID.with(|s| s.get()) != self.id {
+            self.wake();
+        }
     }
 
     fn add_idle_heap_timer(&self, deadline: u64, pid: u64) {
@@ -981,6 +1018,10 @@ impl Scheduler {
             order: 0,
         });
         self.timer_count.fetch_add(1, Ordering::SeqCst);
+        drop(wheel);
+        if SCHED_ID.with(|s| s.get()) != self.id {
+            self.wake();
+        }
     }
 
     fn add_send_timer(&self, rt: &Runtime, deadline: u64, tref: u64, dest: Eterm, msg: OwnedTerm) {
@@ -1103,7 +1144,9 @@ impl Scheduler {
     }
 
     fn next_timer(&self) -> Option<u64> {
-        if self.timer_count.load(Ordering::Relaxed) == 0 {
+        // `SeqCst` pairs with `sleeping.store(true, SeqCst)` before parking and
+        // `timer_count.fetch_add(1, SeqCst); wake()` on timer insertion (Dekker pair).
+        if self.timer_count.load(Ordering::SeqCst) == 0 {
             return None;
         }
         self.timers
@@ -1181,31 +1224,43 @@ impl Scheduler {
             self.sleeping.store(true, Ordering::SeqCst);
             if !self.work_available(rt) {
                 let now = rt.now_ms();
-                let mut wait = match self.next_timer() {
-                    Some(d) if d <= now => Duration::ZERO,
-                    Some(d) => Duration::from_millis((d - now).min(50)),
-                    None => Duration::from_millis(50),
-                };
+                let next_timer_ms = self.next_timer();
                 // Work exists but is only held back by a peer's locality grace: nap just
-                // past the grace window instead of the full idle park.
+                // past the grace window instead of parking indefinitely.
                 let now_ns = rt.now_ns();
-                if let Some(left) = rt
+                let min_grace_ns = rt
                     .schedulers
                     .iter()
                     .filter_map(|s| s.grace_left(now_ns))
-                    .min()
-                {
-                    wait = wait.min(Duration::from_nanos(left + 1_000));
-                }
-                if !wait.is_zero() {
-                    let release_at =
-                        release_heap_blocks_at.get_or_insert(now + heap::LARGE_BLOCK_IDLE_MS);
-                    if now >= *release_at {
-                        heap::release_idle_large_blocks();
-                        *release_at = now + heap::LARGE_BLOCK_IDLE_MS;
+                    .min();
+                let mut wait = compute_idle_park_wait(now, next_timer_ms, min_grace_ns, None);
+                if wait != Some(Duration::ZERO) {
+                    if let Some(release_at) = release_heap_blocks_at {
+                        if now >= release_at {
+                            heap::release_idle_large_blocks();
+                            release_heap_blocks_at = heap::has_idle_large_blocks()
+                                .then_some(now + heap::LARGE_BLOCK_IDLE_MS);
+                        }
+                    } else if heap::has_idle_large_blocks() {
+                        release_heap_blocks_at = Some(now + heap::LARGE_BLOCK_IDLE_MS);
                     }
-                    std::thread::park_timeout(wait);
-                    idle_parked = true;
+                    wait = compute_idle_park_wait(
+                        now,
+                        next_timer_ms,
+                        min_grace_ns,
+                        release_heap_blocks_at,
+                    );
+                    match wait {
+                        Some(d) if d.is_zero() => {}
+                        Some(d) => {
+                            std::thread::park_timeout(d);
+                            idle_parked = true;
+                        }
+                        None => {
+                            std::thread::park();
+                            idle_parked = true;
+                        }
+                    }
                 }
             }
             if self.sleeping.swap(false, Ordering::SeqCst) {
@@ -1219,11 +1274,14 @@ impl Scheduler {
     /// it picks the work up). Without a slot it first takes one, Go-style: at most half of the
     /// schedulers spin, and spinners stay fewer than half of the schedulers not parked, so an
     /// idle runtime with one busy scheduler keeps a single spinner instead of a herd.
-    /// When a short (`<= DIRTY_SHORT_JOB_LIMIT_NS`) dirty-CPU job is actively in flight, the
-    /// spinner extends its wait up to `DIRTY_HANDOFF_SPIN_NS` and exits early once `in_flight`
-    /// drains past the base `spin_ns` window.
+    /// When a short (`<= DIRTY_SHORT_JOB_LIMIT_NS`) dirty-CPU job is actively in flight, at
+    /// most `dirty_cpu.in_flight` spinners extend their wait up to `DIRTY_HANDOFF_SPIN_NS` and
+    /// exit early once `in_flight` drains past the base `spin_ns` window. If a single spin step
+    /// jumps by `> SPIN_PREEMPT_THRESHOLD_NS` (OS preemption / CPU oversubscription), spinning
+    /// aborts immediately and enters a short `SPIN_BACKOFF_COOLDOWN_NS` cooldown.
     fn spin_for_work(&self, rt: &Runtime, spinning: &mut bool) -> bool {
-        if rt.config.spin_ns == 0 {
+        let now = rt.now_ns();
+        if rt.config.spin_ns == 0 || now < self.spin_backoff_until_ns.load(Ordering::Relaxed) {
             if std::mem::take(spinning) {
                 rt.spinners.fetch_sub(1, Ordering::SeqCst);
             }
@@ -1242,16 +1300,15 @@ impl Scheduler {
             }
             *spinning = true;
         }
-        let now = rt.now_ns();
-        let dirty_handoff = rt.dirty_cpu.in_flight.load(Ordering::Relaxed) > 0
-            && now.saturating_sub(rt.dirty_cpu.last_push_ns.load(Ordering::Relaxed))
-                <= DIRTY_SHORT_JOB_LIMIT_NS;
+        let _dirty_handoff_guard = rt.dirty_cpu.try_acquire_handoff_spinner(now);
+        let dirty_handoff = _dirty_handoff_guard.is_some();
         let base_deadline = now + rt.config.spin_ns;
         let deadline = if dirty_handoff {
             now + rt.config.spin_ns.max(DIRTY_HANDOFF_SPIN_NS)
         } else {
             base_deadline
         };
+        let mut prev_ns = now;
         let mut iter = 0u32;
         loop {
             if self.work_available(rt) {
@@ -1265,6 +1322,12 @@ impl Scheduler {
                     return true;
                 }
                 let cur = rt.now_ns();
+                if cur.saturating_sub(prev_ns) > SPIN_PREEMPT_THRESHOLD_NS {
+                    self.spin_backoff_until_ns
+                        .store(cur + SPIN_BACKOFF_COOLDOWN_NS, Ordering::Relaxed);
+                    break;
+                }
+                prev_ns = cur;
                 if cur >= deadline
                     || (dirty_handoff
                         && cur >= base_deadline
@@ -1568,6 +1631,9 @@ pub struct DirtyPool {
     pub executed: AtomicU64,
     pub(crate) in_flight: AtomicUsize,
     pub(crate) last_push_ns: AtomicU64,
+    /// Normal schedulers currently extending their idle spin for a short dirty-CPU handoff.
+    /// Capped at `in_flight` so a single dirty job never keeps multiple schedulers spinning.
+    pub(crate) handoff_spinners: AtomicUsize,
     pub(crate) wall_time: Vec<crate::scheduler_diag::WallTime>,
 }
 
@@ -1579,6 +1645,7 @@ impl DirtyPool {
             executed: AtomicU64::new(0),
             in_flight: AtomicUsize::new(0),
             last_push_ns: AtomicU64::new(0),
+            handoff_spinners: AtomicUsize::new(0),
             wall_time: (0..threads).map(|_| Default::default()).collect(),
         }
     }
@@ -1586,6 +1653,31 @@ impl DirtyPool {
         self.last_push_ns.store(now_ns, Ordering::Relaxed);
         self.in_flight.fetch_add(1, Ordering::Relaxed);
         self.queue.push(pr);
+    }
+
+    /// Reserves an extended dirty-handoff spinner slot when a recent (`<= DIRTY_SHORT_JOB_LIMIT_NS`)
+    /// job is in flight and fewer than `in_flight` schedulers are already extending their spin.
+    fn try_acquire_handoff_spinner(&self, now_ns: u64) -> Option<InFlightGuard<'_>> {
+        let in_flight = self.in_flight.load(Ordering::Relaxed);
+        if in_flight == 0
+            || now_ns.saturating_sub(self.last_push_ns.load(Ordering::Relaxed))
+                > DIRTY_SHORT_JOB_LIMIT_NS
+        {
+            return None;
+        }
+        let mut cur = self.handoff_spinners.load(Ordering::Relaxed);
+        while cur < in_flight {
+            match self.handoff_spinners.compare_exchange_weak(
+                cur,
+                cur + 1,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => return Some(InFlightGuard(&self.handoff_spinners)),
+                Err(actual) => cur = actual,
+            }
+        }
+        None
     }
 }
 
@@ -3397,5 +3489,139 @@ mod tests {
             SpawnOpts::default(),
         );
         assert_eq!(result.term, Eterm::NORMAL);
+    }
+
+    #[test]
+    fn idle_park_wait_is_event_driven_and_respects_all_deadlines() {
+        // Fully idle (no timer, no grace, no cached large blocks) -> indefinite park().
+        assert_eq!(compute_idle_park_wait(1_000, None, None, None), None);
+        // Due timer -> immediate wake (Duration::ZERO).
+        assert_eq!(
+            compute_idle_park_wait(1_000, Some(995), None, None),
+            Some(Duration::ZERO)
+        );
+        assert_eq!(
+            compute_idle_park_wait(1_000, Some(1_000), None, None),
+            Some(Duration::ZERO)
+        );
+        // Distant timer (> 50ms) is NOT clamped to 50ms.
+        assert_eq!(
+            compute_idle_park_wait(1_000, Some(31_000), None, None),
+            Some(Duration::from_secs(30))
+        );
+        // Peer locality grace caps a distant timer.
+        assert_eq!(
+            compute_idle_park_wait(1_000, Some(31_000), Some(8_000), None),
+            Some(Duration::from_nanos(9_000))
+        );
+        // Pending large-block release caps a distant timer or indefinite park.
+        assert_eq!(
+            compute_idle_park_wait(1_000, None, None, Some(1_250)),
+            Some(Duration::from_millis(250))
+        );
+        assert_eq!(
+            compute_idle_park_wait(1_000, Some(31_000), None, Some(1_250)),
+            Some(Duration::from_millis(250))
+        );
+        // Earlier timer wins over large-block release.
+        assert_eq!(
+            compute_idle_park_wait(1_000, Some(1_040), None, Some(1_250)),
+            Some(Duration::from_millis(40))
+        );
+    }
+
+    #[test]
+    fn dirty_pool_handoff_spinner_cap_tracks_in_flight_and_age() {
+        let pool = DirtyPool::new(false, 2);
+        // No in-flight job -> no handoff spinner slot.
+        assert!(pool.try_acquire_handoff_spinner(100_000).is_none());
+        // One recent in-flight job -> exactly one scheduler may extend its spin.
+        pool.last_push_ns.store(100_000, Ordering::Relaxed);
+        pool.in_flight.store(1, Ordering::Relaxed);
+        let g1 = pool
+            .try_acquire_handoff_spinner(100_000 + 500_000)
+            .expect("first spinner allowed");
+        assert_eq!(pool.handoff_spinners.load(Ordering::Relaxed), 1);
+        assert!(
+            pool.try_acquire_handoff_spinner(100_000 + 500_000)
+                .is_none(),
+            "second spinner must not exceed in_flight=1"
+        );
+        // Increasing in_flight to 2 allows a second spinner.
+        pool.in_flight.store(2, Ordering::Relaxed);
+        let g2 = pool
+            .try_acquire_handoff_spinner(100_000 + 500_000)
+            .expect("second spinner allowed when in_flight=2");
+        assert_eq!(pool.handoff_spinners.load(Ordering::Relaxed), 2);
+        drop(g1);
+        drop(g2);
+        assert_eq!(pool.handoff_spinners.load(Ordering::Relaxed), 0);
+        // Stale push (> DIRTY_SHORT_JOB_LIMIT_NS) is rejected.
+        assert!(
+            pool.try_acquire_handoff_spinner(100_000 + DIRTY_SHORT_JOB_LIMIT_NS + 1)
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn event_driven_park_wakes_reliably_on_push_and_timers() {
+        // Exercises idle indefinite park -> timer wakeup (`receive ... after` & `send_after`)
+        // and cross-process message wakeup across repeated idle gaps (> 50ms) with 0 lost wakes.
+        let result = spawn_and_wait(
+            move |proc| {
+                let me = proc.pid();
+                for round in 0..8i64 {
+                    let tref = send_after(15, me, OwnedTerm::immediate(Eterm::small(round)));
+                    let got = proc
+                        .receive(
+                            |t| t == Eterm::small(round),
+                            Some(std::time::Duration::from_secs(2)),
+                        )
+                        .expect("send_after must wake parked scheduler");
+                    assert_eq!(got, Eterm::small(round));
+                    let _ = cancel_timer(tref);
+                }
+                // Cross-process wakeup after an idle gap > 60ms (past old 50ms poll interval).
+                let child = spawn_rust_ex(
+                    Box::new(move |c| {
+                        let _ = c.receive(|_| false, Some(std::time::Duration::from_millis(65)));
+                        c.send(me, Eterm::small(777));
+                    }),
+                    SpawnOpts::default(),
+                    Some(proc.process()),
+                );
+                let _ = child;
+                let got = proc
+                    .receive(
+                        |t| t == Eterm::small(777),
+                        Some(std::time::Duration::from_secs(2)),
+                    )
+                    .expect("cross-process send after >60ms idle must wake parked scheduler");
+                assert_eq!(got, Eterm::small(777));
+            },
+            SpawnOpts::default(),
+        );
+        assert_eq!(result.term, Eterm::NORMAL);
+    }
+
+    #[test]
+    fn spin_preemption_cooldown_suppresses_spin_until_expiry() {
+        let rt = runtime();
+        let sched = &rt.schedulers[0];
+        let mut spinning = false;
+        let now = rt.now_ns();
+        sched
+            .spin_backoff_until_ns
+            .store(now + 60_000_000_000, Ordering::Relaxed);
+        let t0 = Instant::now();
+        let _ = sched.spin_for_work(rt, &mut spinning);
+        let elapsed = t0.elapsed();
+        sched.spin_backoff_until_ns.store(0, Ordering::Relaxed);
+        assert!(!spinning, "cooldown must not acquire spinner slot");
+        assert!(
+            elapsed < Duration::from_millis(5),
+            "cooldown must skip spinning immediately, took {:?}",
+            elapsed
+        );
     }
 }
