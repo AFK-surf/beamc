@@ -46,14 +46,16 @@ def isSpillLoc : witness.PhysLoc → Bool
   | .Reg _ => false
   | .SpillSlot _ => true
 
-/-- Decode a dense `regcheck` location index into `Spec.Mach.Loc`. -/
+/-- Decode a dense `regcheck` location index into `Spec.Mach.Loc`
+(with `Loc.slot` in exact frame byte offsets `8 * (i - 64)`). -/
 def decodeLocIndex (i : Nat) : Loc :=
-  if i < 32 then .gpr i else if i < 64 then .fpr (i - 32) else .slot (i - 64)
+  if i < 32 then .gpr i else if i < 64 then .fpr (i - 32) else .slot (8 * (i - 64))
 
-/-- Map a `PhysLoc` directly into `Spec.Mach.Loc`. -/
+/-- Map a `PhysLoc` directly into `Spec.Mach.Loc`
+(`GPR 0..31`, `FPR 0..31`, and `SpillSlot` byte offset `off.val.toNat`). -/
 def physLocToMachLoc : witness.PhysLoc → Loc
   | .Reg r => if r.val < 32 then .gpr r.val else .fpr (r.val - 32)
-  | .SpillSlot off => .slot (off.val.toNat / 8)
+  | .SpillSlot off => .slot off.val.toNat
 
 theorem decodeLocIndex_injective : ∀ i j, decodeLocIndex i = decodeLocIndex j → i = j := by
   intro i j h
@@ -82,7 +84,9 @@ theorem decodeLocIndex_locIndexNat {t : Target} {fp : Bool} {fs : U32} {l : witn
     have hlt := locOK_reg_lt_64 h
     by_cases hr : r.val < 32 <;> simp [decodeLocIndex, locIndexNat, physLocToMachLoc, hlt, hr]
   | SpillSlot off =>
-    simp [decodeLocIndex, locIndexNat, physLocToMachLoc,
+    simp only [LocOK] at h
+    have hmul : 8 * (off.val.toNat / 8) = off.val.toNat := by omega
+    simp [decodeLocIndex, locIndexNat, physLocToMachLoc, hmul,
       show ¬ (64 + off.val.toNat / 8 < 32) by omega,
       show ¬ (64 + off.val.toNat / 8 < 64) by omega]
 
@@ -239,8 +243,9 @@ theorem missing_location_witnessLoc {w : witness.FuncRegAllocWitness}
 
 /-! ## Section 2: Physical `MachEnv` & `EnvAgreement` State Model -/
 
-/-- Physical machine value environment separating GPRs (`< 32`), FPRs (`32..63`),
-and 8-byte aligned frame `SpillSlot`s. -/
+/-- Physical machine value environment separating GPRs (`0..31`), FPRs (`0..31`,
+decoded from `PhysLoc.Reg r` via `r.val - 32`), and 8-byte aligned frame `SpillSlot`s
+(indexed by frame byte offset `off.val`, directly aligned with `Spec.Mach.PhysMach`). -/
 structure MachEnv (Val : Type) where
   gpr : Nat → Option Val
   fpr : Nat → Option Val
@@ -249,7 +254,7 @@ structure MachEnv (Val : Type) where
 namespace MachEnv
 
 def read {Val : Type} (env : MachEnv Val) : witness.PhysLoc → Option Val
-  | .Reg r => if r.val < 32 then env.gpr r.val else env.fpr r.val
+  | .Reg r => if r.val < 32 then env.gpr r.val else env.fpr (r.val - 32)
   | .SpillSlot off => env.stack off.val
 
 def write {Val : Type} (env : MachEnv Val) (l : witness.PhysLoc) (v : Val) : MachEnv Val :=
@@ -258,7 +263,7 @@ def write {Val : Type} (env : MachEnv Val) (l : witness.PhysLoc) (v : Val) : Mac
     if r.val < 32 then
       { env with gpr := fun k => if k = r.val then some v else env.gpr k }
     else
-      { env with fpr := fun k => if k = r.val then some v else env.fpr k }
+      { env with fpr := fun k => if k = r.val - 32 then some v else env.fpr k }
   | .SpillSlot off =>
     { env with stack := fun k => if k = off.val then some v else env.stack k }
 
@@ -291,7 +296,7 @@ theorem read_write_ne {Val : Type} (env : MachEnv Val) {l1 l2 : witness.PhysLoc}
     | Reg r2 =>
       have hr : r1.val ≠ r2.val := fun h => hne (congrArg witness.PhysLoc.Reg (UScalar.eq_of_val_eq h))
       by_cases h1 : r1.val < 32 <;> by_cases h2 : r2.val < 32 <;>
-        simp [write, read, h1, h2, Ne.symm hr]
+        simp [write, read, h1, h2, Ne.symm hr, show ¬ (r2.val < 32) → ¬ (r1.val < 32) → r2.val - 32 ≠ r1.val - 32 by omega]
     | SpillSlot off2 =>
       by_cases h1 : r1.val < 32 <;> simp [write, read, h1]
   | SpillSlot off1 =>
@@ -1021,8 +1026,13 @@ theorem execBlock_preserves_agreement {Val : Type}
           EnvAgreement w (W k) st.1 st.2) ∧
         (∀ k (hk : k < blk.instrs.val.length),
           let st := execPrefix blk (calls.val[rpo.val[r].val]).val stepData ssaEnv machEnv k (Nat.le_of_lt hk)
-          ∀ u ∈ usesOf blk.instrs.val[k],
+          (∀ u ∈ usesOf blk.instrs.val[k],
             ∃ l, witnessLoc w u = some l ∧ st.2.read l = st.1 u) ∧
+          (∀ tgt, sideOf blk.instrs.val[k] = some tgt → ∀ (htgtLt : tgt.val < live_in.val.length),
+            let stNext := execPrefix blk (calls.val[rpo.val[r].val]).val stepData ssaEnv machEnv (k + 1) hk
+            ∀ x, x < f.val_types.val.length → bmem live_in.val[tgt.val] x = true →
+              x ∉ defsOf blk.instrs.val[k] →
+              ∃ l, witnessLoc w x = some l ∧ stNext.2.read l = st.1 x)) ∧
         (let stEnd := execPrefix blk (calls.val[rpo.val[r].val]).val stepData ssaEnv machEnv
             blk.instrs.val.length le_rfl;
           (∀ u ∈ dsN tu, ∃ l, witnessLoc w u = some l ∧ stEnd.2.read l = stEnd.1 u) ∧
@@ -1053,11 +1063,22 @@ theorem execBlock_preserves_agreement {Val : Type}
         d.callClobberGpr d.callClobberFpr d.defWrites d.lenEq d.idEq d.locEq
       simpa only [execPrefix, hgetD] using hnext
   refine ⟨hprefix, ?_, ?_, ?_⟩
-  · intro k hk st u hu
+  · intro k hk st
     have hagK := hprefix k (Nat.le_of_lt hk)
     dsimp only [W] at hagK
     rw [walk_step _ _ _ _ k hk] at hagK
-    exact read_uses_agrees hagK hu
+    refine ⟨fun u hu => read_uses_agrees hagK hu, ?_⟩
+    intro tgt htgt htgtLt stNext x hxLt hxLive hxNotDef
+    obtain ⟨hc', hsafeK⟩ := hisafe k hk
+    have hgetD : (calls.val[rpo.val[r].val]).val.getD k false = (calls.val[rpo.val[r].val]).val[k] := by
+      simp [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hc']
+    have hxSide : sideIn live_in.val (sideOf blk.instrs.val[k]) x = true := by
+      simp [sideIn, htgt, bsAt, htgtLt, hxLive]
+    let d := stepData k hk
+    have hse := stepInstr_preserves_agreement_sideExit htab hsafeK hagK
+      d.callClobberGpr d.callClobberFpr d.defWrites d.lenEq d.idEq d.locEq
+      hxLt hxSide hxNotDef
+    simpa only [stNext, execPrefix, hgetD] using hse
   · intro u hu
     have hagEnd := hprefix blk.instrs.val.length le_rfl
     dsimp only [W] at hagEnd
@@ -1114,6 +1135,15 @@ theorem regcheck_cfg_sound {Val : Type}
         let mach0 := machEnv.writeMany (paramWrites.map (fun p => (p.2.1, p.2.2)))
         let stEnd := execPrefix blk (calls.val[rpo.val[r].val]).val stepData ssa0 mach0
             blk.instrs.val.length le_rfl
+        (∀ k (hk : k < blk.instrs.val.length),
+          let st := execPrefix blk (calls.val[rpo.val[r].val]).val stepData ssa0 mach0 k (Nat.le_of_lt hk)
+          (∀ u ∈ usesOf blk.instrs.val[k],
+            ∃ l, witnessLoc w u = some l ∧ st.2.read l = st.1 u) ∧
+          (∀ tgt, sideOf blk.instrs.val[k] = some tgt → ∀ (htgtLt : tgt.val < live_in.val.length),
+            let stNext := execPrefix blk (calls.val[rpo.val[r].val]).val stepData ssa0 mach0 (k + 1) hk
+            ∀ x, x < f.val_types.val.length → bmem live_in.val[tgt.val] x = true →
+              x ∉ defsOf blk.instrs.val[k] →
+              ∃ l, witnessLoc w x = some l ∧ stNext.2.read l = st.1 x)) ∧
         (∀ u ∈ dsN tu, ∃ l, witnessLoc w u = some l ∧ stEnd.2.read l = stEnd.1 u) ∧
         (∀ s ∈ succ.val, ∀ hs : s.val < live_in.val.length,
           EnvAgreement w (bmem live_in.val[s.val]) stEnd.1 stEnd.2) := by
@@ -1146,6 +1176,6 @@ theorem regcheck_cfg_sound {Val : Type}
     have h1 := hsub j (by simpa [cast_usize] using hcov j (by simpa [cast_usize] using hj))
     simpa [cast_usize] using h1
   have hag0 := enterBlock_preserves_agreement htab hparams hagEntry paramWrites hPLen hPId hPLoc
-  exact (hblock stepData _ _ hag0).2.2
+  exact (hblock stepData _ _ hag0).2
 
 end BeamcProofs.Sim.SsaToMach.RegAllocSound
