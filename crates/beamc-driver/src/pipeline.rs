@@ -206,6 +206,33 @@ pub fn par_map<T: Sync, R: Send>(items: &[T], f: impl Fn(usize, &T) -> R + Sync)
     parts.into_iter().map(|(_, r)| r).collect()
 }
 
+/// Apply `f` to disjoint mutable chunks of `items` on the shared persistent worker pool.
+pub(crate) fn par_for_each_chunk_mut<T: Send>(items: &mut [T], f: impl Fn(&mut [T]) + Sync) {
+    let n = items.len();
+    if n == 0 {
+        return;
+    }
+    let threads = worker_threads().min(n);
+    if threads <= 1 || n <= 64 {
+        f(items);
+        return;
+    }
+    let chunk_len = (n / (threads * 4)).max(64);
+    let queue: Mutex<Vec<&mut [T]>> = Mutex::new(items.chunks_mut(chunk_len).collect());
+    beamc_oracle::parallel::broadcast(threads, &|| {
+        loop {
+            let chunk = {
+                let mut q = queue.lock().unwrap();
+                q.pop()
+            };
+            let Some(chunk) = chunk else {
+                break;
+            };
+            f(chunk);
+        }
+    });
+}
+
 // ---------------------------------------------------------------------------------------------
 // Decode.
 // ---------------------------------------------------------------------------------------------

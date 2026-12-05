@@ -495,11 +495,46 @@ pub const PACK_MAX_SEGMENTS: usize = 8;
 /// to a temp file and renamed (never modified), so concurrent builds sharing a cache directory
 /// only ever see complete segments; a segment that is truncated, corrupt or deleted (by a
 /// concurrent compaction) is skipped, which only costs cache misses.
+/// Identity hasher for [`CacheKey`]: keys are already 256-bit SHA-256 digests, so reading the
+/// first 8 bytes directly avoids per-lookup SipHash overhead across hundreds of thousands of
+/// pack entries.
+#[derive(Default)]
+struct CacheKeyHasher(u64);
+
+impl std::hash::Hasher for CacheKeyHasher {
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        if bytes.len() >= 8 {
+            self.0 = u64::from_ne_bytes(bytes[..8].try_into().unwrap());
+        } else {
+            let mut buf = [0u8; 8];
+            buf[..bytes.len()].copy_from_slice(bytes);
+            self.0 = u64::from_ne_bytes(buf);
+        }
+    }
+
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0
+    }
+}
+
+#[derive(Default, Clone, Copy)]
+struct CacheKeyBuildHasher;
+
+impl std::hash::BuildHasher for CacheKeyBuildHasher {
+    type Hasher = CacheKeyHasher;
+    #[inline]
+    fn build_hasher(&self) -> CacheKeyHasher {
+        CacheKeyHasher(0)
+    }
+}
+
 pub struct Pack {
     dir: PathBuf,
     ns: String,
     data: Vec<Vec<u8>>,
-    index: HashMap<CacheKey, (u32, u32, u32)>,
+    index: HashMap<CacheKey, (u32, u32, u32), CacheKeyBuildHasher>,
     loaded: Vec<PathBuf>,
     damaged: Vec<PathBuf>,
     added: Mutex<Vec<(CacheKey, Vec<u8>)>>,
@@ -576,7 +611,7 @@ impl Pack {
             dir,
             ns: ns.to_string(),
             data: Vec::new(),
-            index: HashMap::new(),
+            index: HashMap::with_hasher(CacheKeyBuildHasher),
             loaded: Vec::new(),
             damaged: Vec::new(),
             added: Mutex::new(Vec::new()),
@@ -590,6 +625,7 @@ impl Pack {
                 continue;
             };
             let seg = pack.data.len() as u32;
+            pack.index.reserve(entries.len());
             for (k, off, len) in entries {
                 pack.index.entry(k).or_insert((seg, off, len));
             }

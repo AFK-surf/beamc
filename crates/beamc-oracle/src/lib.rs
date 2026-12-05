@@ -71,12 +71,25 @@ pub fn infer_values(
 }
 
 /// The planning steps that read the program alone (no inference, no facts): the no-escape
-/// parameter fixpoint and the SROA return candidates. The driver computes them while the
-/// (sequential) type inference runs (Track 9B).
+/// parameter fixpoint and the SROA return candidates. The driver overlaps the single-threaded
+/// no-escape fixpoint with pool-parallel type inference and SROA return scanning.
 #[derive(Debug, Clone)]
 pub struct PrePlan {
     pub noescape_params: Vec<beamc_core::witness::NoEscapeParam>,
     pub sroa_returns: Vec<beamc_core::witness::SroaReturnPlan>,
+}
+
+impl PrePlan {
+    /// Assemble a `PrePlan` from its two independently computed parts.
+    pub fn from_parts(
+        noescape_params: Vec<beamc_core::witness::NoEscapeParam>,
+        sroa_returns: Vec<beamc_core::witness::SroaReturnPlan>,
+    ) -> Self {
+        Self {
+            noescape_params,
+            sroa_returns,
+        }
+    }
 }
 
 /// `PrePlan` of `ssa` (the two analyses run concurrently).
@@ -84,12 +97,12 @@ pub fn pre_plan(ssa: &SsaProgram) -> PrePlan {
     let (noescape_params, sroa_returns) = std::thread::scope(|s| {
         let ne = s.spawn(|| escape::noescape_params(ssa));
         let sr = plan::sroa_returns(ssa);
-        (ne.join().expect("no-escape planner panicked"), sr)
+        let ne = ne
+            .join()
+            .unwrap_or_else(|e| std::panic::resume_unwind(e));
+        (ne, sr)
     });
-    PrePlan {
-        noescape_params,
-        sroa_returns,
-    }
+    PrePlan::from_parts(noescape_params, sroa_returns)
 }
 
 /// Planning step 2, given `fx = facts::check(ssa, &value_facts)` (the facts the core will
@@ -126,8 +139,12 @@ pub fn plan_with_pre(
         let esc = s.spawn(|| escape::escape_hints(ssa, fx, &noescape_params));
         let inl = s.spawn(|| plan::inline_sites(ssa, inf));
         let type_hints = plan::dual_abi(ssa, inf, &sroa_returns);
-        let hints = esc.join().expect("escape planner panicked");
-        let inline_sites = inl.join().expect("inline planner panicked");
+        let hints = esc
+            .join()
+            .unwrap_or_else(|e| std::panic::resume_unwind(e));
+        let inline_sites = inl
+            .join()
+            .unwrap_or_else(|e| std::panic::resume_unwind(e));
         (hints, type_hints, inline_sites)
     });
     mark("oracle.plan");
