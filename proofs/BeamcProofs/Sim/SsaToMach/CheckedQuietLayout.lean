@@ -71,24 +71,6 @@ theorem QuietLayout.site_bounds {L : Mach.LTS} {native : RedsBackend L.St} {cost
   rw [atCompare, rankAtCompare] at upper
   omega
 
-/-- Treat a finite native site as phases at one checked source point.
-Every quiet step stays within the site and spends at least one phase. -/
-def QuietLayout.atSourcePoint {S : Type} {native : RedsBackend S}
-    {costs origin width} (layout : QuietLayout native costs origin width)
-    (source : Mach.RedsMachine) (point : Nat) :
-    EndToEnd.PhaseProjection source (EndToEnd.reachableQuietMachine (native.machine costs) layout.inside) where
-  width := width
-  positive := Nat.zero_lt_of_lt (layout.bounded origin)
-  point := fun _ => point
-  phase := layout.rank
-  bounded := layout.bounded
-  edges := by
-    rintro _ _ ⟨s, t, rfl, rfl, inside, step⟩ _
-    have decreases := layout.decreases inside step
-    refine Or.inl ⟨rfl, ?_⟩
-    change layout.rank (native.pc t) < layout.rank (native.pc s)
-    split at decreases <;> omega
-
 theorem x86_linear_pc {n : Nat} {s t : X86St} {inst : X86.Inst}
     (decode : inst.op ≠ [0xE8] ∧ inst.op ≠ [0xE9] ∧ inst.op ≠ [0xC3] ∧
       ∀ cc, inst.op ≠ [0x0F, 0x80#8 ||| cc])

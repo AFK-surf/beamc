@@ -41,8 +41,8 @@ theorem elide_float_checks_block_count {input output : ssa.SsaFunction}
       simpa only [alloc.vec.Vec.set_val_eq, List.length_set] using same
     · cases Result.ok_injective advanced
 
-/-- The checks of the production lowering prefix, including the second
-cycle check on the final function. The heap-rebuild and literal-placement
+/-- Checks in `lower_split_function`, starting after wide operations have
+already been split or ruled out. The heap-rebuild and literal-placement
 steps enter through their block-count obligations. -/
 structure CheckedLowering (split withReds rebuilt floated withHeap : ssa.SsaFunction) : Prop where
   shaped : lower_rt.verify_function_shape split = ok (.Ok ())

@@ -47,7 +47,7 @@ end = "end BeamcCore.LowerRt\n"
 def split(path):
     header, body = path.read_text().split(namespace, 1)
     assert body.endswith(end)
-    return header, re.split(r"(?=^/-- \[)", body.removesuffix(end), flags=re.M)
+    return header, re.split(r"(?=^/-- (?:Trait implementation: )?\[)", body.removesuffix(end), flags=re.M)
 
 
 def select(chunks, declaration, names):
@@ -100,9 +100,12 @@ selected += select(functions, "def", insert_names)
 # Opt already has the generated BlockId equality method; the float pass
 # also passes its trait implementation to the extracted Option comparison.
 selected += select(functions, "impl_def", ["ssa.BlockId.Insts.CoreCmpPartialEqBlockId"])
+# These comparisons need both the extracted method and the trait value.
+for equality in ("core.option.Option.Insts.CoreCmpPartialEqOption",
+                 "ssa.FloatOp.Insts.CoreCmpPartialEqFloatOp"):
+    selected += select(functions, "def", [f"{equality}.eq"])
+    selected += select(functions, "impl_def", [equality])
 float_names = [
-    "core.option.Option.Insts.CoreCmpPartialEqOption.eq",
-    "ssa.FloatOp.Insts.CoreCmpPartialEqFloatOp.eq",
     "lower_rt.float_badarith_only", "lower_rt.float_check_transparent",
     "lower_rt.val_in_loop.body", "lower_rt.val_in_loop", "lower_rt.val_in",
     "lower_rt.elide_float_checks_block_loop0_loop0.body",

@@ -1292,13 +1292,6 @@ def lower_rt.insert_cycle_reductions
   let out ← ssa.SsaFunction.Insts.CoreCloneClone.clone f
   lower_rt.insert_cycle_reductions_loop5 f.blocks nb cost2 0#usize needs1 out
 
-/-- [beamc_core::ssa::{impl core::cmp::PartialEq<beamc_core::ssa::BlockId> for beamc_core::ssa::BlockId}::eq]:
-    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 50:29-50:38
-    Visibility: public -/
-def ssa.BlockId.Insts.CoreCmpPartialEqBlockId.eq
-  (self : ssa.BlockId) (other : ssa.BlockId) : Result Bool := do
-  ok (self = other)
-
 /-- Trait implementation: [beamc_core::ssa::{impl core::cmp::PartialEq<beamc_core::ssa::BlockId> for beamc_core::ssa::BlockId}]
     Source: 'crates/beamc-core/src/ssa/mod.rs', lines 50:29-50:38 -/
 @[reducible]
