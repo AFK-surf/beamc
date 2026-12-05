@@ -64,6 +64,10 @@ fn emit_stub(setup: Setup, e: &mut X86Emitter, relocs: &mut Vec<Relocation>) -> 
             e.mov_rr(X86_REGS.args[0], X86_REGS.ctx);
             NativeThunk::Yield
         }
+        Setup::CallWithCtx(thunk) => {
+            e.mov_rr(X86_REGS.args[0], X86_REGS.ctx);
+            thunk
+        }
         Setup::CallImm { thunk, with_ctx, arg_idx, imm } => {
             if with_ctx {
                 e.mov_rr(X86_REGS.args[0], X86_REGS.ctx);
@@ -133,9 +137,8 @@ pub(in crate::encode) fn emit(
     pcs: &mut [u32],
     ops: &[MachOp],
     in_cold: bool,
-    min_nonentry_label: u32,
 ) -> usize {
-    let cfg = MatchCfg { is_a64: false, in_cold, min_nonentry_label };
+    let cfg = MatchCfg { is_a64: false, in_cold };
     let Some(site) = match_site(ops, cfg) else { return 0 };
     if let Some(local) = site.caller_prim_local {
         emit_primitive_id(e, prim_fixups, X86_REGS.args[1], local);
@@ -288,6 +291,22 @@ fn flags_dead_after(ops: &[MachOp], start: usize) -> bool {
     false
 }
 
+fn dec_inc_flags_ok(ops: &[MachOp], next: usize) -> bool {
+    match ops.get(next) {
+        Some(
+            MachOp::Jcc {
+                cond: Cond::Eq | Cond::Ne | Cond::Lt | Cond::Le | Cond::Gt | Cond::Ge,
+                ..
+            }
+            | MachOp::SetCC {
+                cond: Cond::Eq | Cond::Ne | Cond::Lt | Cond::Le | Cond::Gt | Cond::Ge,
+                ..
+            },
+        ) => flags_dead_after(ops, next + 1),
+        _ => flags_dead_after(ops, next),
+    }
+}
+
 /// Fuse scratch-register memory-operand ops and compact zero comparisons on x86-64.
 pub(super) fn emit_mem_pair(
     e: &mut X86Emitter,
@@ -414,6 +433,15 @@ pub(super) fn emit_mem_pair(
             e.op_rr(false, &[0x31], *dst, *dst, false);
             return 1;
         }
+        // `sub/add $1, r64` (4 B) -> `dec/inc r64` (3 B) when CF is unobserved.
+        // `DEC`/`INC` set OF, SF, ZF, AF, PF identically to `SUB`/`ADD $1`, leaving CF untouched.
+        [MachOp::AluRI { op: op @ (AluOp::Add | AluOp::Sub), dst, imm: 1 }, ..]
+            if *dst < FPR_BASE && dec_inc_flags_ok(ops, i + 1) =>
+        {
+            let digit = if *op == AluOp::Add { 0 } else { 1 };
+            e.op_rr(true, &[0xFF], digit, *dst, false);
+            return 1;
+        }
         _ => {}
     }
     0
@@ -477,7 +505,7 @@ mod tests {
         let mut prims = Vec::new();
         let mut pcs = [u32::MAX];
         for frame in [24, 40, 24] {
-            assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &[MachOp::GrowStack { frame }], true, 0), 1);
+            assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &[MachOp::GrowStack { frame }], true), 1);
         }
         for frame in [24, 40, 24] {
             let propagate = [
@@ -486,7 +514,7 @@ mod tests {
                 MachOp::Ret,
                 MachOp::Trap,
             ];
-            assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &propagate, true, 0), 4);
+            assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &propagate, true), 4);
         }
         assert_eq!(pcs, [u32::MAX]);
         resolve(&mut e, &mut relocs).unwrap();
@@ -522,27 +550,27 @@ mod tests {
                 MachOp::MovRI { dst: X86_REGS.args[2], imm: 2 },
                 MachOp::CallRt { sym: RtSym::Prim, safepoint },
             ];
-            assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &ops, false, 0), 4);
+            assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &ops, false), 4);
         }
         let with_ctx = [
             MachOp::MovRR { dst: X86_REGS.args[0], src: X86_REGS.ctx },
             MachOp::MovRI { dst: X86_REGS.args[3], imm: 1 },
             MachOp::CallRt { sym: RtSym::BifCmp, safepoint: 2 },
         ];
-        assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &with_ctx, false, 0), 3);
+        assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &with_ctx, false), 3);
         let make_fun_eq = [
             MachOp::MovRI { dst: X86_REGS.args[2], imm: 2 },
             MachOp::MovRR { dst: X86_REGS.args[3], src: X86_REGS.args[2] },
             MachOp::CallRt { sym: RtSym::MakeFun, safepoint: 3 },
         ];
-        assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &make_fun_eq, false, 0), 3);
+        assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &make_fun_eq, false), 3);
         let bs = [
             MachOp::MovRI { dst: X86_REGS.args[2], imm: 0 },
             MachOp::MovRI { dst: X86_REGS.args[3], imm: 8 },
             MachOp::MovRI { dst: X86_REGS.args[4], imm: 0 },
             MachOp::CallRt { sym: RtSym::BsMatch, safepoint: 4 },
         ];
-        assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &bs, false, 0), 4);
+        assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &bs, false), 4);
         let raise_reg = [
             MachOp::MovRR { dst: X86_REGS.args[2], src: X86_REGS.args[0] },
             MachOp::MovRR { dst: X86_REGS.args[0], src: X86_REGS.ctx },
@@ -550,7 +578,7 @@ mod tests {
             MachOp::CallRt { sym: RtSym::Raise, safepoint: 5 },
             MachOp::Jmp { label: 9 },
         ];
-        assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &raise_reg, true, 0), 4);
+        assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &raise_reg, true), 4);
         let tup2_spill = [
             MachOp::Store { src: 1, base: X86_REGS.heap, off: 8 },
             MachOp::Load { dst: X86_REGS.s0, base: X86_REGS.sp, off: 16 },
@@ -565,11 +593,11 @@ mod tests {
             MachOp::CallRt { sym: RtSym::Raise, safepoint: 6 },
             MachOp::Jmp { label: 9 },
         ];
-        assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &tup2_spill, true, 0), 11);
+        assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &tup2_spill, true), 11);
         let small_exit = [MachOp::FrameExit { frame: 40 }, MachOp::Ret, MachOp::Trap];
-        assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &small_exit, false, 0), 0);
+        assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &small_exit, false), 0);
         let large_exit = [MachOp::FrameExit { frame: 136 }, MachOp::Ret, MachOp::Trap];
-        assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &large_exit, false, 0), 3);
+        assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &large_exit, false), 3);
 
         assert_eq!(prims.iter().map(|f| (f.pos, f.local)).collect::<Vec<_>>(), [(1, 31), (11, 71)]);
         resolve(&mut e, &mut relocs).unwrap();
@@ -687,5 +715,39 @@ mod tests {
             2
         );
         assert_eq!(&e.buf, &[0x48, 0x8D, 0x47, 0xF0]);
+
+        // `sub r14, 1; jle` -> `dec r14` (49 FF CE), while unsigned `jb` preserves `sub`.
+        e.buf.clear();
+        let reds = [
+            MachOp::AluRI { op: AluOp::Sub, dst: 14, imm: 1 },
+            MachOp::Jcc { cond: Cond::Le, label: 0 },
+            MachOp::Ret,
+        ];
+        assert_eq!(emit_mem_pair(&mut e, &reds, 0, &[]), 1);
+        assert_eq!(&e.buf, &[0x49, 0xFF, 0xCE]);
+
+        e.buf.clear();
+        let unsigned_sub = [
+            MachOp::AluRI { op: AluOp::Sub, dst: 14, imm: 1 },
+            MachOp::Jcc { cond: Cond::Ult, label: 0 },
+            MachOp::Ret,
+        ];
+        assert_eq!(emit_mem_pair(&mut e, &unsigned_sub, 0, &[]), 0);
+
+        // `Prim` with fail flag in bit 32 (`(1 << 32) | 2`) shares a `$beamc.s2.i1` stub.
+        e.buf.clear();
+        let mut relocs = Vec::new();
+        let mut prims = Vec::new();
+        let mut pcs = [u32::MAX];
+        let prim_fail = [
+            MachOp::MovRR { dst: X86_REGS.args[0], src: X86_REGS.ctx },
+            MachOp::PrimDesc { dst: X86_REGS.args[1], local: 5 },
+            MachOp::MovRI { dst: X86_REGS.args[2], imm: (1u64 << 32) | 2 },
+            MachOp::CallRt { sym: RtSym::Prim, safepoint: 0 },
+        ];
+        assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &prim_fail, false), 4);
+        resolve(&mut e, &mut relocs).unwrap();
+        assert_eq!(relocs.len(), 1);
+        assert_eq!(relocs[0].symbol, "beamrt_prim_thunk");
     }
 }

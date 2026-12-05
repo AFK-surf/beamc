@@ -1317,6 +1317,73 @@ int main(void) { return wrapper == 0; }
 }
 
 #[test]
+fn e2e_standalone_with_static_nif_omits_cabi_wrappers() {
+    let dir = TempDir::new("entry-stub-static-nif-gate");
+    let nif_c = dir.join("static_nif.c");
+    let nif_o = dir.join("static_nif.o");
+    let ref_c = dir.join("cabi_ref.c");
+    let ref_o = dir.join("cabi_ref.o");
+    let exe_nif = dir.join("standalone_nif");
+    let exe_ref = dir.join("standalone_cabi_ref");
+
+    // 1. Plain static native object (no `beamc_cabi__*` reference): wrappers omitted.
+    std::fs::write(&nif_c, "int beamc_test_static_nif_helper(void) { return 42; }\n").unwrap();
+    let cc = Command::new("cc")
+        .args(["-c", "-o"])
+        .arg(&nif_o)
+        .arg(&nif_c)
+        .output()
+        .unwrap();
+    assert!(cc.status.success(), "{}", String::from_utf8_lossy(&cc.stderr));
+
+    let out = Command::new(env!("CARGO_BIN_EXE_beamc"))
+        .args(["--emit", "exe", "--no-opt", "--keep-symbols", "--entry", "entry_stubs:main/0", "--link-extra"])
+        .arg(&nif_o)
+        .arg("--runtime")
+        .arg(libbeamrt())
+        .arg("-o")
+        .arg(&exe_nif)
+        .arg(e2e_fixture("entry_stubs.beam"))
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(lines(&run_exe(&exe_nif, &[])), &["loaded", "ok"]);
+    let linked = std::fs::read(&exe_nif).unwrap();
+    let wrapper = b"beamc_cabi__entry_5fstubs__main__0\0";
+    assert!(
+        !linked.windows(wrapper.len()).any(|w| w == wrapper),
+        "standalone exe with non-C-ABI --link-extra must omit beamc_cabi__* wrappers"
+    );
+
+    // 2. Standalone exe whose `--link-extra` object references a `beamc_cabi__*` symbol still links and runs.
+    std::fs::write(
+        &ref_c,
+        "#include <stdint.h>\nextern uint64_t beamc_cabi__entry_5fstubs__answer__1(void *, uint64_t);\nvoid *beamc_test_keep_cabi_ref(void) { return (void *)beamc_cabi__entry_5fstubs__answer__1; }\n",
+    )
+    .unwrap();
+    let cc2 = Command::new("cc")
+        .args(["-c", "-o"])
+        .arg(&ref_o)
+        .arg(&ref_c)
+        .output()
+        .unwrap();
+    assert!(cc2.status.success(), "{}", String::from_utf8_lossy(&cc2.stderr));
+
+    let out2 = Command::new(env!("CARGO_BIN_EXE_beamc"))
+        .args(["--emit", "exe", "--no-opt", "--entry", "entry_stubs:main/0", "--link-extra"])
+        .arg(&ref_o)
+        .arg("--runtime")
+        .arg(libbeamrt())
+        .arg("-o")
+        .arg(&exe_ref)
+        .arg(e2e_fixture("entry_stubs.beam"))
+        .output()
+        .unwrap();
+    assert!(out2.status.success(), "{}", String::from_utf8_lossy(&out2.stderr));
+    assert_eq!(lines(&run_exe(&exe_ref, &[])), &["loaded", "ok"]);
+}
+
+#[test]
 fn entry_stub_modes_share_function_cache_with_distinct_program_objects() {
     use beamc_core::Target;
     use beamc_driver::{
