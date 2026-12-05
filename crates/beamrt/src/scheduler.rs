@@ -84,6 +84,11 @@ impl OversubscriptionBackoff {
     }
 
     #[inline]
+    fn may_be_active(&self) -> bool {
+        self.spin_backoff_until_ns.load(Ordering::Relaxed) != 0
+    }
+
+    #[inline]
     fn is_active(&self, now_ns: u64) -> bool {
         now_ns < self.spin_backoff_until_ns.load(Ordering::Relaxed)
     }
@@ -203,6 +208,31 @@ const WAKE_OVERSUB_WINDOW_NS: u64 = 10_000_000;
 /// Wakeup delay (ns) below which a scheduler considers the host uncontended and resets its
 /// consecutive spin-miss backoff immediately.
 const FAST_WAKE_RESET_NS: u64 = 25_000;
+/// Minimum local run-queue age (ns) before waking a sleeping peer scheduler for a normal-priority
+/// local backlog while CPU oversubscription backoff is active. Short fanout bursts that drain in
+/// tens of microseconds on the active scheduler(s) avoid paying >=250 us CFS wakeup/preemption
+/// stalls (BEAM `+scl`-style compaction), while sustained or CPU-bound backlogs still scale out.
+const OVERSUB_WAKE_AGE_NS: u64 = 200_000;
+
+/// Returns whether a local normal-priority backlog of `len` runnable processes on an already
+/// running scheduler should wake a sleeping peer. Uncontended hosts wake immediately (`len > 1`);
+/// under oversubscription backoff, short bursts stay compact on active schedulers until the
+/// backlog has persisted for at least [`OVERSUB_WAKE_AGE_NS`] (failing open if `last_push_ns == 0`).
+#[inline]
+fn should_wake_peer_for_local_backlog(
+    len: usize,
+    oversub_active: bool,
+    now_ns: u64,
+    last_push_ns: u64,
+) -> bool {
+    if len <= 1 {
+        return false;
+    }
+    if !oversub_active || last_push_ns == 0 {
+        return true;
+    }
+    now_ns.saturating_sub(last_push_ns) >= OVERSUB_WAKE_AGE_NS
+}
 /// Consecutive spin-misses after which a scheduler drops its effective spin budget to 0 until
 /// a spin-hit or a fast (`< FAST_WAKE_RESET_NS`) wakeup indicates uncontended cores.
 const SPIN_MISS_CUTOFF: u8 = 3;
@@ -1054,6 +1084,33 @@ impl Scheduler {
             } else {
                 rq.q[pick].len().div_ceil(2)
             };
+            const STACK_STEAL_CAP: usize = 16;
+            if take <= STACK_STEAL_CAP {
+                let mut buf: [Option<ProcRef>; STACK_STEAL_CAP] = [const { None }; STACK_STEAL_CAP];
+                let mut count = 0usize;
+                for slot in buf.iter_mut().take(take) {
+                    if let Some(p) = rq.q[pick].pop_back() {
+                        *slot = Some(p);
+                        count += 1;
+                    } else {
+                        break;
+                    }
+                }
+                v.len.fetch_sub(count, Ordering::SeqCst);
+                if pick <= 1 {
+                    v.urgent.fetch_sub(count, Ordering::SeqCst);
+                    rt.urgent_total.fetch_sub(count, Ordering::Release);
+                }
+                drop(rq);
+                self.steals.fetch_add(1, Ordering::Relaxed);
+                let first = count.checked_sub(1).and_then(|i| buf[i].take());
+                for slot in buf.iter_mut().take(count.saturating_sub(1)) {
+                    if let Some(p) = slot.take() {
+                        self.push(p);
+                    }
+                }
+                return first;
+            }
             let mut stolen: Vec<ProcRef> = Vec::with_capacity(take);
             for _ in 0..take {
                 if let Some(p) = rq.q[pick].pop_back() {
@@ -1427,6 +1484,23 @@ impl Scheduler {
                     spin_deadline_ns = 0;
                     self.stop_spinning(rt);
                 }
+                // Under oversubscription compaction, `enqueue()` defers waking sleeping peers
+                // for fresh local bursts; if our local queue still has remaining runnable work
+                // past `OVERSUB_WAKE_AGE_NS` (e.g., sustained or CPU-bound tasks that do not
+                // enqueue again), wake a peer now so parallel compute still scales out.
+                if self.len.load(Ordering::Relaxed) > 0
+                    && rt.sleepers.load(Ordering::Relaxed) > 0
+                    && rt.oversub.may_be_active()
+                {
+                    let now = rt.now_ns();
+                    let last_push = self.last_push_ns.load(Ordering::Relaxed);
+                    if !rt.oversub.is_active(now)
+                        || last_push == 0
+                        || now.saturating_sub(last_push) >= OVERSUB_WAKE_AGE_NS
+                    {
+                        wake_spinner(rt);
+                    }
+                }
                 // Busy until the queue drains: a lone process this scheduler just woke stays
                 // here (warm caches) instead of being stolen mid-hop, see `stealable`.
                 self.running.store(true, Ordering::Relaxed);
@@ -1518,17 +1592,14 @@ impl Scheduler {
             // Always drain `wake_sent_ns` so a `wake()` racing a skipped park (`WorkAvailable`)
             // or a timed-out park can never leak a stale timestamp into a future sleep cycle.
             let sent = self.wake_sent_ns.swap(0, Ordering::Relaxed);
-            if did_park
-                && sent >= now_ns
-                && observe_park_wakeup(
-                    &rt.oversub,
-                    did_park,
-                    sent,
-                    now_ns,
-                    rt.now_ns(),
-                    rt.config.spin_ns,
-                )
-            {
+            if observe_park_wakeup(
+                &rt.oversub,
+                did_park,
+                sent,
+                now_ns,
+                rt.now_ns(),
+                rt.config.spin_ns,
+            ) {
                 spin_misses = 0;
             }
         }
@@ -1894,9 +1965,29 @@ pub fn enqueue(pr: ProcRef) {
         return;
     }
     // Backlog, urgent work, or a remote enqueue onto a busy scheduler: make sure some idle
-    // peer looks for it so it can steal.
-    if urgent || !local || s.len.load(Ordering::Relaxed) > 1 {
+    // peer looks for it so it can steal. Under active oversubscription backoff, compact short
+    // local normal-priority bursts onto the already-running scheduler until the backlog ages
+    // past `OVERSUB_WAKE_AGE_NS`.
+    if urgent || !local {
         wake_spinner(rt);
+    } else {
+        let len = s.len.load(Ordering::Relaxed);
+        if len > 1 && rt.sleepers.load(Ordering::Relaxed) > 0 {
+            let wake = if !rt.oversub.may_be_active() {
+                true
+            } else {
+                let now = rt.now_ns();
+                should_wake_peer_for_local_backlog(
+                    len,
+                    rt.oversub.is_active(now),
+                    now,
+                    s.last_push_ns.load(Ordering::Relaxed),
+                )
+            };
+            if wake {
+                wake_spinner(rt);
+            }
+        }
     }
 }
 
@@ -4185,6 +4276,40 @@ mod tests {
         sched.spin_backoff_until_ns.store(0, Ordering::Relaxed);
         let outcome_zero = sched.spin_for_work_budget(rt, &mut spinning, &mut spin_deadline_ns, 0);
         assert_ne!(outcome_zero, SpinOutcome::TimedOut);
+        if spinning {
+            rt.spinners.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+
+    #[test]
+    fn oversub_wake_compaction_gates_short_local_bursts_only() {
+        let push_ns = 10_000_000;
+        // len <= 1 never wakes a peer.
+        assert!(!should_wake_peer_for_local_backlog(1, false, push_ns, push_ns));
+        assert!(!should_wake_peer_for_local_backlog(
+            1,
+            true,
+            push_ns + OVERSUB_WAKE_AGE_NS,
+            push_ns
+        ));
+        // Quiet host wakes immediately on len > 1.
+        assert!(should_wake_peer_for_local_backlog(2, false, push_ns, push_ns));
+        // Under oversubscription, young burst stays compact on active scheduler.
+        assert!(!should_wake_peer_for_local_backlog(
+            32,
+            true,
+            push_ns + OVERSUB_WAKE_AGE_NS - 1,
+            push_ns
+        ));
+        // Aged backlog (>= OVERSUB_WAKE_AGE_NS) wakes a peer so compute scales out.
+        assert!(should_wake_peer_for_local_backlog(
+            2,
+            true,
+            push_ns + OVERSUB_WAKE_AGE_NS,
+            push_ns
+        ));
+        // Unrecorded push timestamp (0) fails open.
+        assert!(should_wake_peer_for_local_backlog(2, true, push_ns, 0));
     }
 
     #[test]
