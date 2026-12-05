@@ -58,6 +58,25 @@ impl SocketFd {
         Ok(socket)
     }
 
+    /// Relinquish or restore OS descriptor ownership (`prim_inet:ignorefd/2`).
+    pub(super) fn set_ignored(&mut self, ignore: bool) {
+        use std::os::fd::IntoRawFd;
+        let raw = self.as_raw_fd();
+        let prev = std::mem::replace(&mut self.fd, Descriptor::Borrowed(raw));
+        self.fd = match (prev, ignore) {
+            (Descriptor::Owned(owned), true) => {
+                let _ = owned.into_raw_fd();
+                Descriptor::Borrowed(raw)
+            }
+            (Descriptor::Owned(owned), false) => Descriptor::Owned(owned),
+            (Descriptor::Borrowed(_), true) => Descriptor::Borrowed(raw),
+            (Descriptor::Borrowed(_), false) => {
+                // SAFETY: caller explicitly restored ownership on the same fd.
+                Descriptor::Owned(unsafe { OwnedFd::from_raw_fd(raw) })
+            }
+        };
+    }
+
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub(super) fn duplicate_for_sendfile(&self) -> io::Result<OwnedFd> {
         let Descriptor::Owned(fd) = &self.fd else {
@@ -167,18 +186,213 @@ impl SocketFd {
         match chunks {
             [] => self.send(&[], 0, None),
             [bytes] => self.send(bytes, 0, None),
-            _ => {
-                // IoSlice has the platform iovec ABI. sendmsg reads the array
-                // and its byte slices synchronously and retains no pointer.
-                let mut msg: libc::msghdr = unsafe { std::mem::zeroed() };
-                msg.msg_iov = chunks.as_ptr().cast_mut().cast();
-                msg.msg_iovlen = chunks.len() as _;
-                #[cfg(any(target_os = "linux", target_os = "openbsd"))]
-                let flags = libc::MSG_NOSIGNAL;
-                #[cfg(target_os = "macos")]
-                let flags = 0;
-                cv_size(|| unsafe { libc::sendmsg(self.as_raw_fd(), &msg, flags) })
+            _ => self.sendmsg(chunks, 0, None),
+        }
+    }
+
+    pub(super) fn sendmsg(
+        &self,
+        chunks: &[io::IoSlice<'_>],
+        flags: i32,
+        to: Option<&Address>,
+    ) -> io::Result<usize> {
+        #[cfg(any(target_os = "linux", target_os = "openbsd"))]
+        let flags = flags | libc::MSG_NOSIGNAL;
+        let raw = to.map(Address::encode).transpose()?;
+        let mut msg: libc::msghdr = unsafe { std::mem::zeroed() };
+        if let Some(addr) = &raw {
+            msg.msg_name = addr.ptr().cast_mut().cast();
+            msg.msg_namelen = addr.len as _;
+        }
+        if !chunks.is_empty() {
+            // IoSlice has the platform iovec ABI. sendmsg reads the array
+            // and its byte slices synchronously and retains no pointer.
+            msg.msg_iov = chunks.as_ptr().cast_mut().cast();
+            msg.msg_iovlen = chunks.len() as _;
+        }
+        cv_size(|| unsafe { libc::sendmsg(self.as_raw_fd(), &msg, flags) })
+    }
+
+    pub(super) fn recvmsg(
+        &self,
+        data: &mut [u8],
+        flags: i32,
+    ) -> io::Result<(usize, Option<Address>, i32)> {
+        let mut raw = RawAddress::new();
+        let mut iov = libc::iovec {
+            iov_base: data.as_mut_ptr().cast(),
+            iov_len: data.len(),
+        };
+        let mut msg: libc::msghdr = unsafe { std::mem::zeroed() };
+        msg.msg_name = raw.mut_ptr().cast();
+        msg.msg_namelen = raw.len as _;
+        msg.msg_iov = &mut iov;
+        msg.msg_iovlen = 1;
+        let count = cv_size(|| unsafe { libc::recvmsg(self.as_raw_fd(), &mut msg, flags) })?;
+        raw.len = msg.msg_namelen as libc::socklen_t;
+        let addr = if raw.len > 0 {
+            raw.decode().ok()
+        } else {
+            None
+        };
+        Ok((count, addr, msg.msg_flags))
+    }
+
+    pub(super) fn sendmmsg(
+        &self,
+        msgs: &[(Vec<io::IoSlice<'_>>, Option<Address>)],
+        flags: i32,
+    ) -> io::Result<Vec<usize>> {
+        if msgs.is_empty() {
+            return Ok(Vec::new());
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let flags = flags | libc::MSG_NOSIGNAL;
+            let raw_addrs: Vec<Option<RawAddress>> = msgs
+                .iter()
+                .map(|(_, to)| to.as_ref().map(Address::encode).transpose())
+                .collect::<io::Result<_>>()?;
+            let mut hdrs: Vec<libc::mmsghdr> = Vec::with_capacity(msgs.len());
+            for ((chunks, _), raw) in msgs.iter().zip(raw_addrs.iter()) {
+                let mut hdr: libc::mmsghdr = unsafe { std::mem::zeroed() };
+                if let Some(addr) = raw {
+                    hdr.msg_hdr.msg_name = addr.ptr().cast_mut().cast();
+                    hdr.msg_hdr.msg_namelen = addr.len as _;
+                }
+                if !chunks.is_empty() {
+                    hdr.msg_hdr.msg_iov = chunks.as_ptr().cast_mut().cast();
+                    hdr.msg_hdr.msg_iovlen = chunks.len() as _;
+                }
+                hdrs.push(hdr);
             }
+            let sent = loop {
+                let rc = unsafe {
+                    libc::sendmmsg(
+                        self.as_raw_fd(),
+                        hdrs.as_mut_ptr(),
+                        hdrs.len() as libc::c_uint,
+                        flags,
+                    )
+                };
+                if rc >= 0 {
+                    break rc as usize;
+                }
+                let err = io::Error::last_os_error();
+                if err.kind() != io::ErrorKind::Interrupted {
+                    return Err(err);
+                }
+            };
+            Ok(hdrs[..sent].iter().map(|h| h.msg_len as usize).collect())
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let mut sent = Vec::with_capacity(msgs.len());
+            for (chunks, to) in msgs {
+                match self.sendmsg(chunks, flags, to.as_ref()) {
+                    Ok(n) => sent.push(n),
+                    Err(e) if would_block(&e) && !sent.is_empty() => break,
+                    Err(e) => return Err(e),
+                }
+            }
+            Ok(sent)
+        }
+    }
+
+    pub(super) fn recvmmsg(
+        &self,
+        vlen: usize,
+        buf_sz: usize,
+        flags: i32,
+    ) -> io::Result<Vec<RecvMsg>> {
+        if vlen == 0 {
+            return Ok(Vec::new());
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let mut bufs: Vec<Vec<u8>> = Vec::with_capacity(vlen);
+            for _ in 0..vlen {
+                let mut b = Vec::new();
+                b.try_reserve_exact(buf_sz)
+                    .map_err(|_| io::Error::from_raw_os_error(libc::ENOMEM))?;
+                b.resize(buf_sz, 0);
+                bufs.push(b);
+            }
+            let mut addrs: Vec<RawAddress> = (0..vlen).map(|_| RawAddress::new()).collect();
+            let mut iovs: Vec<libc::iovec> = bufs
+                .iter_mut()
+                .map(|b| libc::iovec {
+                    iov_base: b.as_mut_ptr().cast(),
+                    iov_len: b.len(),
+                })
+                .collect();
+            let mut hdrs: Vec<libc::mmsghdr> = Vec::with_capacity(vlen);
+            for i in 0..vlen {
+                let mut hdr: libc::mmsghdr = unsafe { std::mem::zeroed() };
+                hdr.msg_hdr.msg_name = addrs[i].mut_ptr().cast();
+                hdr.msg_hdr.msg_namelen = addrs[i].len as _;
+                hdr.msg_hdr.msg_iov = &mut iovs[i];
+                hdr.msg_hdr.msg_iovlen = 1;
+                hdrs.push(hdr);
+            }
+            let count = loop {
+                let rc = unsafe {
+                    libc::recvmmsg(
+                        self.as_raw_fd(),
+                        hdrs.as_mut_ptr(),
+                        vlen as libc::c_uint,
+                        flags | libc::MSG_DONTWAIT,
+                        std::ptr::null_mut(),
+                    )
+                };
+                if rc >= 0 {
+                    break rc as usize;
+                }
+                let err = io::Error::last_os_error();
+                if err.kind() != io::ErrorKind::Interrupted {
+                    return Err(err);
+                }
+            };
+            let mut out = Vec::with_capacity(count);
+            for i in 0..count {
+                let mut data = std::mem::take(&mut bufs[i]);
+                data.truncate(hdrs[i].msg_len as usize);
+                addrs[i].len = hdrs[i].msg_hdr.msg_namelen as libc::socklen_t;
+                let addr = if addrs[i].len > 0 {
+                    addrs[i].decode().ok()
+                } else {
+                    None
+                };
+                out.push(RecvMsg {
+                    data,
+                    addr,
+                    flags: hdrs[i].msg_hdr.msg_flags,
+                });
+            }
+            Ok(out)
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let mut out = Vec::with_capacity(vlen);
+            for _ in 0..vlen {
+                let mut data = Vec::new();
+                data.try_reserve_exact(buf_sz)
+                    .map_err(|_| io::Error::from_raw_os_error(libc::ENOMEM))?;
+                data.resize(buf_sz, 0);
+                match self.recvmsg(&mut data, flags) {
+                    Ok((n, addr, rflags)) => {
+                        data.truncate(n);
+                        out.push(RecvMsg {
+                            data,
+                            addr,
+                            flags: rflags,
+                        });
+                    }
+                    Err(e) if would_block(&e) && !out.is_empty() => break,
+                    Err(e) => return Err(e),
+                }
+            }
+            Ok(out)
         }
     }
 
@@ -396,6 +610,12 @@ pub(crate) enum Address {
     Local(Vec<u8>),
 }
 
+pub(super) struct RecvMsg {
+    pub(super) data: Vec<u8>,
+    pub(super) addr: Option<Address>,
+    pub(super) flags: i32,
+}
+
 pub(super) struct RawAddress {
     storage: libc::sockaddr_storage,
     pub(super) len: libc::socklen_t,
@@ -513,7 +733,11 @@ impl Address {
             Self::Local(path) => {
                 let mut a: libc::sockaddr_un = unsafe { std::mem::zeroed() };
                 let abstract_name = cfg!(target_os = "linux") && path.first() == Some(&0);
-                let count = path.len() + usize::from(!abstract_name);
+                let count = if path.is_empty() {
+                    0
+                } else {
+                    path.len() + usize::from(!abstract_name)
+                };
                 if count > a.sun_path.len() || (!abstract_name && path.contains(&0)) {
                     return Err(io::Error::from_raw_os_error(libc::EINVAL));
                 }
@@ -766,5 +990,56 @@ pub(crate) fn builtin(module: &str) -> Option<&'static crate::nif::ffi::ErlNifEn
         "prim_socket" => Some(&prim_socket::ENTRY),
         "prim_net" => Some(&prim_net::ENTRY),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+
+    #[test]
+    fn socket_fd_sendmsg_recvmsg_and_mmsg_roundtrip() {
+        let rx = SocketFd::open(libc::AF_INET, libc::SOCK_DGRAM, 0).expect("open rx");
+        let tx = SocketFd::open(libc::AF_INET, libc::SOCK_DGRAM, 0).expect("open tx");
+        let bind_addr = Address::Ip(SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0));
+        rx.bind(&bind_addr).expect("bind rx");
+        let dst = rx.name(false).expect("rx sockname");
+
+        // 1. sendmsg + recvmsg
+        let parts = [io::IoSlice::new(b"hel"), io::IoSlice::new(b"lo")];
+        let written = tx.sendmsg(&parts, 0, Some(&dst)).expect("sendmsg");
+        assert_eq!(written, 5);
+        let mut buf = [0u8; 32];
+        let (n, peer, _flags) = rx.recvmsg(&mut buf, 0).expect("recvmsg");
+        assert_eq!(&buf[..n], b"hello");
+        assert!(peer.is_some());
+
+        // 2. sendmmsg + recvmmsg batch
+        let batch = vec![
+            (vec![io::IoSlice::new(b"one")], Some(dst.clone())),
+            (
+                vec![io::IoSlice::new(b"t"), io::IoSlice::new(b"wo")],
+                Some(dst.clone()),
+            ),
+            (vec![io::IoSlice::new(b"three")], Some(dst)),
+        ];
+        let sent = tx.sendmmsg(&batch, 0).expect("sendmmsg");
+        assert_eq!(sent, vec![3, 3, 5]);
+
+        let mut received = Vec::new();
+        for _ in 0..8 {
+            if received.len() == 3 {
+                break;
+            }
+            match rx.recvmmsg(3 - received.len(), 64, 0) {
+                Ok(msgs) => received.extend(msgs),
+                Err(e) if would_block(&e) => std::thread::yield_now(),
+                Err(e) => panic!("recvmmsg failed: {e}"),
+            }
+        }
+        let payloads: Vec<&[u8]> = received.iter().map(|m| m.data.as_slice()).collect();
+        assert_eq!(payloads, vec![&b"one"[..], &b"two"[..], &b"three"[..]]);
+        assert!(received.iter().all(|m| m.addr.is_some()));
     }
 }

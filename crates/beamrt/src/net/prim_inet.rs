@@ -30,12 +30,14 @@ const SETOPTS: u32 = 7;
 const GETOPTS: u32 = 8;
 const GETSTAT: u32 = 11;
 const GETHOSTNAME: u32 = 12;
+const FDOPEN: u32 = 13;
 const GETFD: u32 = 14;
 const GETTYPE: u32 = 15;
 const GETSTATUS: u32 = 16;
 const SUBSCRIBE: u32 = 24;
 const ACCEPT: u32 = 26;
 const LISTEN: u32 = 27;
+const IGNOREFD: u32 = 28;
 const GETLADDRS: u32 = 29;
 const GETPADDRS: u32 = 30;
 const TCP_RECV: u32 = 42;
@@ -514,12 +516,70 @@ impl Driver {
                 };
                 let fd = socket_result(SocketFd::open(domain, self.protocol.kind(), protocol))?;
                 for (&key, &val) in &st.opts.numeric {
+                    if family == 5
+                        && kernel_opt(key).is_some_and(|(lvl, _)| lvl != libc::SOL_SOCKET)
+                    {
+                        continue;
+                    }
                     apply_opt(&fd, key, val)?;
                 }
                 socket_result(fd.set_linger(st.opts.linger.0 != 0, st.opts.linger.1 as i32))?;
                 st.fd = Some(fd);
                 st.phase = Phase::Open;
                 st.family = family;
+            }
+            FDOPEN => {
+                let [family, kind] = b.fixed()?;
+                if !matches!(family, 1 | 2 | 5) {
+                    return Err("eafnosupport");
+                }
+                if st.phase != Phase::Unopened || kind != self.protocol.kind() as u8 {
+                    return Err("einval");
+                }
+                let raw_fd = i32::from_be_bytes(b.fixed()?);
+                let bound = b.u32()? != 0;
+                let fd = socket_result(SocketFd::from_existing(raw_fd, true))?;
+                for (&key, &val) in &st.opts.numeric {
+                    if family == 5
+                        && kernel_opt(key).is_some_and(|(lvl, _)| lvl != libc::SOL_SOCKET)
+                    {
+                        continue;
+                    }
+                    apply_opt(&fd, key, val)?;
+                }
+                if st.opts.linger.0 != 0 || st.opts.linger.1 != 0 {
+                    socket_result(fd.set_linger(st.opts.linger.0 != 0, st.opts.linger.1 as i32))?;
+                }
+                let phase = if self.protocol == Protocol::Tcp {
+                    if fd.name(true).is_ok() {
+                        Phase::Connected
+                    } else if fd
+                        .get_int(libc::SOL_SOCKET, libc::SO_ACCEPTCONN)
+                        .is_ok_and(|v| v != 0)
+                    {
+                        Phase::Listen
+                    } else if bound {
+                        Phase::Bound
+                    } else {
+                        Phase::Open
+                    }
+                } else if bound {
+                    Phase::Bound
+                } else {
+                    Phase::Open
+                };
+                st.fd = Some(fd);
+                st.phase = phase;
+                st.family = family;
+                self.schedule_read(&mut st)?;
+            }
+            IGNOREFD => {
+                let ignore = b.byte()? != 0;
+                if let Some(fd) = st.fd.as_mut() {
+                    fd.set_ignored(ignore);
+                } else {
+                    return Err("exbadport");
+                }
             }
             BIND => {
                 let addr = b.address(st.family)?;
@@ -600,7 +660,7 @@ impl Driver {
             }
             GETOPTS => {
                 for &key in bytes {
-                    st.option(key, out)?;
+                    st.option(self.protocol, key, out)?;
                 }
             }
             SUBSCRIBE => {
@@ -1038,6 +1098,15 @@ impl Driver {
     }
 
     fn fail_read(&self, st: &mut State, reason: &str, notify_active: bool) {
+        let reason = if self.protocol == Protocol::Tcp
+            && (reason == "epipe"
+                || (reason == "econnreset"
+                    && st.opts.numeric.get(&39).copied().unwrap_or(0) == 0))
+        {
+            "closed"
+        } else {
+            reason
+        };
         st.eof = true;
         Self::disconnect_distribution(st);
         for op in st.accepts.drain(..).chain(st.recv.take()) {
@@ -1136,8 +1205,25 @@ impl Driver {
                         Ok(n) => sent = n,
                         Err(error) if would_block(&error) => {}
                         Err(error) => {
-                            Self::disconnect_distribution(&mut st);
-                            write_reply(who, reference, self.port, Err(errno(&error)));
+                            let err = errno(&error);
+                            let is_reset = matches!(err, "epipe" | "econnreset");
+                            let reply_err = if is_reset {
+                                if err == "econnreset"
+                                    && st.opts.numeric.get(&39).copied().unwrap_or(0) != 0
+                                {
+                                    "econnreset"
+                                } else {
+                                    "closed"
+                                }
+                            } else {
+                                err
+                            };
+                            write_reply(who, reference, self.port, Err(reply_err));
+                            if is_reset {
+                                self.fail_read(&mut st, err, true);
+                            } else {
+                                Self::disconnect_distribution(&mut st);
+                            }
                             return Ok(true);
                         }
                     }
@@ -1226,9 +1312,29 @@ impl Driver {
                 }
                 Err(e) if would_block(&e) => break,
                 Err(e) => {
-                    Self::disconnect_distribution(st);
+                    let err = errno(&e);
+                    let is_tcp_reset =
+                        self.protocol == Protocol::Tcp && matches!(err, "epipe" | "econnreset");
+                    let reply_err = if is_tcp_reset {
+                        if err == "econnreset"
+                            && st.opts.numeric.get(&39).copied().unwrap_or(0) != 0
+                        {
+                            "econnreset"
+                        } else {
+                            "closed"
+                        }
+                    } else {
+                        err
+                    };
                     if let Some(write) = st.pop_write() {
-                        write.reply(self.port, Err(errno(&e)));
+                        write.reply(self.port, Err(reply_err));
+                    }
+                    if is_tcp_reset {
+                        self.fail_read(st, err, true);
+                        self.fail_write(st, reply_err);
+                        break;
+                    } else {
+                        Self::disconnect_distribution(st);
                     }
                 }
             }
@@ -1408,6 +1514,13 @@ impl Driver {
                     apply_opt(fd, key, value)?;
                 }
                 st.opts.numeric.insert(key, value);
+                if key == 7 && self.protocol == Protocol::Udp {
+                    let capped = value.min(65536);
+                    let cur = st.opts.numeric.get(&20).copied().unwrap_or(8192);
+                    if capped > cur {
+                        st.opts.numeric.insert(20, capped);
+                    }
+                }
             }
             _ => return Err("einval"),
         }
@@ -1501,7 +1614,7 @@ impl State {
         Ok(())
     }
 
-    fn option(&self, key: u8, out: &mut Vec<u8>) -> Result<()> {
+    fn option(&self, proto: Protocol, key: u8, out: &mut Vec<u8>) -> Result<()> {
         let value = match key {
             LINGER => self.opts.linger.0,
             ACTIVE => match self.opts.active {
@@ -1515,9 +1628,14 @@ impl State {
             key => {
                 if let Some(&value) = self.opts.numeric.get(&key) {
                     value
+                } else if key == 20 {
+                    if proto == Protocol::Udp { 8192 } else { 1460 }
                 } else if let Some(value) = local_opt(key) {
                     value
                 } else if let Some((level, option)) = kernel_opt(key) {
+                    if self.family == 5 && level != libc::SOL_SOCKET {
+                        return Ok(());
+                    }
                     self.fd
                         .as_ref()
                         .and_then(|fd| fd.get_int(level, option).ok())
@@ -1631,6 +1749,14 @@ fn kernel_opt(key: u8) -> Option<(i32, i32)> {
         46 => (libc::IPPROTO_IP, libc::IP_TTL),
         #[cfg(not(target_os = "openbsd"))]
         47 => (libc::IPPROTO_IP, libc::IP_RECVTTL),
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        51 => (libc::IPPROTO_TCP, libc::TCP_KEEPCNT),
+        #[cfg(target_os = "linux")]
+        52 => (libc::IPPROTO_TCP, libc::TCP_KEEPIDLE),
+        #[cfg(target_os = "macos")]
+        52 => (libc::IPPROTO_TCP, libc::TCP_KEEPALIVE),
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        53 => (libc::IPPROTO_TCP, libc::TCP_KEEPINTVL),
         _ => return None,
     })
 }
@@ -1640,9 +1766,10 @@ fn local_opt(key: u8) -> Option<u32> {
         #[cfg(any(target_os = "macos", target_os = "openbsd"))]
         8 => 0,
         20 => 1460,
-        21 | 28 | 31 | 32 | 35 | 39 | 49 | 50 => 0,
+        21 | 28 | 31 | 32 | 35 | 39 | 49 | 50 | 99 => 0,
         25 | 26 => 1,
-        27 => 8192,
+        27 | 36 => 8192,
+        37 => 4096,
         30 => u32::MAX,
         33 => 5,
         40 => 10,
@@ -1952,6 +2079,57 @@ mod tests {
         assert_eq!(driver.state().armed[slot], Some(2));
         driver.ready(Interest::Write, 2);
         assert_eq!(driver.state().armed[slot], None);
+    }
+
+    #[test]
+    fn fdopen_ignorefd_and_unix_getopts_behave_like_otp() {
+        use std::net::{TcpListener, TcpStream};
+
+        let listen = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let client = TcpStream::connect(listen.local_addr().unwrap()).unwrap();
+        let _peer = listen.accept().unwrap();
+        let dup_fd = unsafe { libc::fcntl(client.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 0) };
+        assert!(dup_fd >= 0);
+
+        let driver1 = Driver::new(Eterm::NIL, Eterm::NIL, Protocol::Tcp);
+        let mut payload = vec![1u8, Protocol::Tcp.kind() as u8];
+        payload.extend(dup_fd.to_be_bytes());
+        payload.extend(1u32.to_be_bytes());
+        assert_eq!(
+            driver1.control(Eterm::NIL, CONTROL_MAGIC + FDOPEN, &payload),
+            [1]
+        );
+        assert!(driver1.state().phase == Phase::Connected);
+        assert_eq!(
+            driver1.control(Eterm::NIL, CONTROL_MAGIC + IGNOREFD, &[1]),
+            [1]
+        );
+        driver1.close();
+
+        // dup_fd must still be valid because FDOPEN duplicates it and IGNOREFD relinquishes ownership.
+        let driver2 = Driver::new(Eterm::NIL, Eterm::NIL, Protocol::Tcp);
+        assert_eq!(
+            driver2.control(Eterm::NIL, CONTROL_MAGIC + FDOPEN, &payload),
+            [1]
+        );
+        driver2.close();
+        unsafe { libc::close(dup_fd) };
+
+        // AF_UNIX GETOPTS omits TCP_NODELAY (10) while keeping SO_KEEPALIVE (1).
+        let unix_driver = Driver::new(Eterm::NIL, Eterm::NIL, Protocol::Tcp);
+        assert_eq!(
+            unix_driver.control(
+                Eterm::NIL,
+                CONTROL_MAGIC + OPEN,
+                &[5, Protocol::Tcp.kind() as u8, 0],
+            ),
+            [1]
+        );
+        let opts_reply = unix_driver.control(Eterm::NIL, CONTROL_MAGIC + GETOPTS, &[10, 1]);
+        assert_eq!(opts_reply.len(), 6);
+        assert_eq!(opts_reply[0], 1);
+        assert_eq!(opts_reply[1], 1);
+        unix_driver.close();
     }
 
 }
