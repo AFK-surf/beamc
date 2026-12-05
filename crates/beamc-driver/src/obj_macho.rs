@@ -9,9 +9,7 @@
 //! functions are resolved by the encoder, so the linker must keep `__text` contiguous.
 
 use crate::obj_elf::{pad_native_text, TEXT_ALIGN, TEXT_ALIGN_LOG2};
-use crate::obj_literals::LiteralStream;
-use crate::obj_pcln::PackedPcln;
-use crate::obj_stackmap::{metadata_descriptor, SharedStackRoots};
+use crate::obj_literals::{compress_object_metadata, LiteralStream};
 use crate::obj_startup::{has_compact_exports, write_metadata_version};
 use beamc_core::encode::{CompiledProgram, RelocKind, SymSection};
 use beamc_core::Target;
@@ -72,26 +70,12 @@ pub fn write_macho(p: &CompiledProgram) -> Result<Vec<u8>, String> {
     if p.target != Target::MacOSAArch64 {
         return Err("Mach-O writer only supports macOS AArch64".into());
     }
-    let metadata = metadata_descriptor(p);
-    let level = crate::standalone_metadata_compression(metadata.is_some());
-    let (literal_stream, packed_pcln, shared_roots) = if crate::pipeline::worker_threads() > 1 {
-        std::thread::scope(|s| {
-            let lit_h = s.spawn(|| LiteralStream::compress(p, level, metadata.is_some()));
-            let pcln_h = s.spawn(|| PackedPcln::compress(p, level, metadata.is_some()));
-            let stack = metadata.and_then(|descriptor| SharedStackRoots::encode(p, descriptor));
-            (
-                lit_h.join().expect("literal stream compression panicked"),
-                pcln_h.join().expect("pcln compression panicked"),
-                stack,
-            )
-        })
-    } else {
-        (
-            LiteralStream::compress(p, level, metadata.is_some()),
-            PackedPcln::compress(p, level, metadata.is_some()),
-            metadata.and_then(|descriptor| SharedStackRoots::encode(p, descriptor)),
-        )
-    };
+    let crate::obj_literals::CompressedMetadata {
+        metadata,
+        literal_stream,
+        packed_pcln,
+        shared_roots,
+    } = compress_object_metadata(p);
     let stream = literal_stream.as_ref();
     let pcln = packed_pcln.as_ref();
     let stack = shared_roots.as_ref();

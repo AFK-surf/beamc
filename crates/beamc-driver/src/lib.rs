@@ -376,21 +376,30 @@ fn compile_beams_deferred(
     let mut fbip_verified = 0;
     let (opt, witness, hits, misses) = if use_oracle {
         // Plan once (no regalloc), then V3 once, then IRC with the optional cache.
-        // Track 9B: the oracle's whole-program type inference is a sequential fixpoint;
-        // the work that reads the lifted program alone (the oracle's no-escape / SROA-return
-        // planning, V3's input contract check and its working copy) runs on the other cores
-        // meanwhile (all of it is timed as `oracle.type_infer`).
+        // Overlap the single-threaded work (no-escape parameter fixpoint, cache pack I/O)
+        // with the pool-parallel passes (type inference, SROA return scan, WF check, V3
+        // preparation) so parallel passes share the persistent worker pool without contending.
         let (inf, value_facts, pre, check, begin, packs) = std::thread::scope(|s| {
-            let ti = s.spawn(|| beamc_oracle::infer_values(&beam, &ssa));
+            let ne = s.spawn(|| beamc_oracle::escape::noescape_params(&ssa));
             // Track 11B: the per-function cache packs load while the oracle infers.
             let packs = cache.map(|c| {
                 s.spawn(move || (cas::Pack::load(c, v3_cache::V3_PACK), cas::Pack::load(c, IRC_PACK)))
             });
-            let pre = beamc_oracle::pre_plan(&ssa);
+            let (inf, value_facts) = beamc_oracle::infer_values(&beam, &ssa);
+            let sroa_returns = beamc_oracle::plan::sroa_returns(&ssa);
             let check = pipeline::wf_check_par(&ssa);
             let begin = pipeline::begin_prepare(&ssa);
-            let (inf, value_facts) = ti.join().expect("type inference panicked");
-            let packs = packs.map(|h| h.join().expect("pack load panicked"));
+            let noescape_params = ne
+                .join()
+                .unwrap_or_else(|e| std::panic::resume_unwind(e));
+            let packs = packs.map(|h| {
+                h.join()
+                    .unwrap_or_else(|e| std::panic::resume_unwind(e))
+            });
+            let pre = beamc_oracle::PrePlan {
+                noescape_params,
+                sroa_returns,
+            };
             (inf, value_facts, pre, check, begin, packs)
         });
         t.mark("oracle.type_infer");
