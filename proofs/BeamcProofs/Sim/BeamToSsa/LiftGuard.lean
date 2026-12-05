@@ -1,0 +1,615 @@
+import BeamcProofs.Sim.BeamToSsa.LiftSsaExt
+import BeamcProofs.Sim.BeamToSsa.LiftCfgSim
+import BeamcProofs.Opt.Extracted.LiftControl
+
+namespace BeamcProofs.Sim.BeamToSsa.LiftGuard
+
+open Aeneas Aeneas.Std Result beamc_core BeamcCore.Opt
+open BeamcCore.Lift.ssa.lift (FnLift LiftInput)
+open BeamcProofs.Opt.Extracted
+
+private def comparisonOpcode : ssa.CmpOp → U16
+  | .Lt => 39#u16
+  | .Ge => 40#u16
+  | .Eq => 41#u16
+  | .Ne => 42#u16
+  | .EqExact => 43#u16
+  | .NeExact => 44#u16
+
+/-- The six comparison opcodes enter the real comparison helper and pass the
+emitted boolean and resolved failure label to the actual branch primitive. -/
+theorem comparison_dispatch (state leftState rightState allocated compared after : FnLift)
+    (input : LiftInput) (index block : Usize)
+    {ins : beam.BeamInstr} {left right : beam.BeamArg} {failure : U32}
+    {lhs rhs condition : ssa.ValId} {kind : ssa.CmpOp} {comparison : ssa.SsaInstr}
+    (atIndex : input.m.code.val[index.val]? = some ins)
+    (opcode : ins.opcode.val = LiftCompare.comparisonOpcode kind)
+    (leftArg : ins.args.val[1]? = some left) (rightArg : ins.args.val[2]? = some right)
+    (failArg : ins.args.val[0]? = some (.Label failure))
+    (readLeft : FnLift.read state input left index = ok (.Ok lhs, leftState))
+    (readRight : FnLift.read leftState input right index = ok (.Ok rhs, rightState))
+    (allocate : FnLift.new_val rightState .Bool = ok (condition, allocated))
+    (makeCompare : ssa.lift.comparison_instr condition kind lhs rhs = ok comparison)
+    (emit : FnLift.emit allocated comparison = ok compared)
+    (branch : FnLift.branch_on compared input condition failure index = ok (.Ok (), after)) :
+    FnLift.lift_instr state input index block = ok (.Ok 0#usize, after) := by
+  have indexed : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beam.BeamInstr)
+      input.m.code index = ok ins := by
+    simp [alloc.vec.Vec.index_slice_index, alloc.vec.Vec.index_usize, atIndex]
+  let args := alloc.vec.Vec.deref ins.args
+  have readA : Slice.index_usize args 1#usize = ok left := by
+    simp [args, Slice.index_usize, leftArg]
+  have readB : Slice.index_usize args 2#usize = ok right := by
+    simp [args, Slice.index_usize, rightArg]
+  have readFail : Slice.index_usize args 0#usize = ok (.Label failure) := by
+    simp [args, Slice.index_usize, failArg]
+  have op : ins.opcode = comparisonOpcode kind := by
+    apply UScalar.eq_of_val_eq
+    cases kind <;> exact opcode
+  let guardBody (kind : ssa.CmpOp) : Result (core.result.Result Unit CompileError × FnLift) := do
+    let a := args
+    let self := state
+    let idx := index
+    let cop ← ok kind
+    let ba ← Slice.index_usize a 1#usize
+    let (r, self1) ← FnLift.read self input ba idx
+    let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+    match cf with
+    | core.ops.control_flow.ControlFlow.Continue val =>
+      let ba1 ← Slice.index_usize a 2#usize
+      let (r1, self2) ← FnLift.read self1 input ba1 idx
+      let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+      match cf1 with
+      | core.ops.control_flow.ControlFlow.Continue val1 =>
+        let (cond, self3) ← FnLift.new_val self2 ssa.ValType.Bool
+        let si ← ssa.lift.comparison_instr cond cop val val1
+        let self4 ← FnLift.emit self3 si
+        let ba2 ← Slice.index_usize a 0#usize
+        let i ← BeamcCore.Lift.ssa.lift.label_of ba2
+        let (r2, self5) ← FnLift.branch_on self4 input cond i idx
+        let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+        match cf2 with
+        | core.ops.control_flow.ControlFlow.Continue _ =>
+          ok (core.result.Result.Ok (), self5)
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          let r3 ←
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+              Unit (core.convert.FromSame CompileError) residual
+          ok (r3, self5)
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        let r2 ←
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            Unit (core.convert.FromSame CompileError) residual
+        ok (r2, self2)
+    | core.ops.control_flow.ControlFlow.Break residual =>
+      let r1 ←
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          Unit (core.convert.FromSame CompileError) residual
+      ok (r1, self1)
+  have shape : FnLift.lift_guard state input args (comparisonOpcode kind) index = guardBody kind := by
+    cases kind <;> rfl
+  have guardRun : FnLift.lift_guard state input args ins.opcode index = ok (.Ok (), after) := by
+    rw [op, shape]
+    simp [guardBody, readA, readB, readFail, readLeft, readRight, allocate, makeCompare, emit, branch,
+      BeamcCore.Lift.ssa.lift.label_of, core.result.Result.Insts.CoreOpsTry.branch]
+  unfold FnLift.lift_instr
+  rw [indexed, bind_ok, op]
+  have selected := op ▸ guardRun
+  cases kind
+  all_goals
+    change (do
+      let (outcome, next) ← FnLift.lift_guard state input args _ index
+      let flow ← core.result.Result.Insts.CoreOpsTry.branch outcome
+      match flow with
+      | .Continue _ => ok (core.result.Result.Ok 0#usize, next)
+      | .Break residual =>
+        let err ← core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          Usize (core.convert.FromSame CompileError) residual
+        ok (err, next)) = _
+    rw [selected]
+    change Std.bind (ok (core.result.Result.Ok (), after)) _ = _
+    rw [bind_ok]
+    change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue ())) _ = _
+    rw [bind_ok]
+
+inductive TypeGuard where
+  | atom | nil | nonemptyList | tuple | tupleArity (arity : U64)
+
+def TypeGuard.opcode : TypeGuard → U16
+  | .atom => 48#u16
+  | .nil => 52#u16
+  | .nonemptyList => 56#u16
+  | .tuple => 57#u16
+  | .tupleArity _ => 58#u16
+
+def TypeGuard.operation : TypeGuard → ssa.PrimOp
+  | .atom => .TypeTest .Atom
+  | .nil => .TypeTest .Nil
+  | .nonemptyList => .TypeTest .NonEmptyList
+  | .tuple => .TypeTest .Tuple
+  | .tupleArity arity => .TestArity (UScalar.cast .U32 arity)
+
+def TypeGuard.primitive : TypeGuard → LiftSsaExt.Primitive
+  | .atom => .isAtom
+  | .nil => .isNil
+  | .nonemptyList => .isCons
+  | .tuple => .isTuple
+  | .tupleArity arity => .tupleArity (UScalar.cast .U32 arity).val
+
+private def TypeGuard.arityOperand (guard : TypeGuard) (args : alloc.vec.Vec beam.BeamArg) : Prop :=
+  match guard with
+  | .tupleArity arity => args.val[2]? = some (.Unsigned arity)
+  | _ => True
+
+def singletonArgument (value : ssa.ValId) : alloc.vec.Vec ssa.ValId :=
+  alloc.slice.Slice.into_vec (Std.Array.to_slice (Array.make 1#usize [value]))
+
+private theorem singletonArgument_values (value : ssa.ValId) :
+    (singletonArgument value).val = [value] := rfl
+
+/-- The production type guards read one operand, emit a boolean primitive and
+branch on the newly allocated value. The arity guard uses the extracted cast. -/
+theorem type_guard_dispatch (state readState allocated tested after : FnLift) (input : LiftInput)
+    (index block : Usize) (guard : TypeGuard)
+    {ins : beam.BeamInstr} {source : beam.BeamArg} {failure : U32}
+    {subject condition : ssa.ValId} {instruction : ssa.SsaInstr}
+    (atIndex : input.m.code.val[index.val]? = some ins) (opcode : ins.opcode = guard.opcode)
+    (sourceArg : ins.args.val[1]? = some source) (failArg : ins.args.val[0]? = some (.Label failure))
+    (arityArg : guard.arityOperand ins.args)
+    (read : FnLift.read state input source index = ok (.Ok subject, readState))
+    (allocate : FnLift.new_val readState .Bool = ok (condition, allocated))
+    (emitShape : ssa.lift.result_primitive condition guard.operation (singletonArgument subject)
+      none = ok instruction)
+    (emit : FnLift.emit allocated instruction = ok tested)
+    (branch : FnLift.branch_on tested input condition failure index = ok (.Ok (), after)) :
+    FnLift.lift_instr state input index block = ok (.Ok 0#usize, after) := by
+  have indexed : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beam.BeamInstr)
+      input.m.code index = ok ins := by
+    simp [alloc.vec.Vec.index_slice_index, alloc.vec.Vec.index_usize, atIndex]
+  let args := alloc.vec.Vec.deref ins.args
+  have readSource : Slice.index_usize args 1#usize = ok source := by
+    simp [args, Slice.index_usize, sourceArg]
+  have readFail : Slice.index_usize args 0#usize = ok (.Label failure) := by
+    simp [args, Slice.index_usize, failArg]
+  have test : FnLift.test readState input guard.operation (singletonArgument subject) failure index =
+      ok (.Ok (), after) := by
+    simp [FnLift.test, FnLift.prim1, allocate, emitShape, emit, branch]
+  let unary (tt : ssa.TypeTest) : Result (core.result.Result Unit CompileError × FnLift) := do
+    let tt ← ok tt
+    let ba ← Slice.index_usize args 1#usize
+    let (r, self1) ← FnLift.read state input ba index
+    let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+    match cf with
+    | .Continue value =>
+      let y ← lift (Std.Array.to_slice (Array.make 1#usize [value]))
+      let operands := alloc.slice.Slice.into_vec y
+      let ba1 ← Slice.index_usize args 0#usize
+      let label ← BeamcCore.Lift.ssa.lift.label_of ba1
+      let (r1, self2) ← FnLift.test self1 input (.TypeTest tt) operands label index
+      let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+      match cf1 with
+      | .Continue _ => ok (core.result.Result.Ok (), self2)
+      | .Break residual =>
+        let err ← core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          Unit (core.convert.FromSame CompileError) residual
+        ok (err, self2)
+    | .Break residual =>
+      let err ← core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+        Unit (core.convert.FromSame CompileError) residual
+      ok (err, self1)
+  have unaryRun (tt : ssa.TypeTest)
+      (tested : FnLift.test readState input (.TypeTest tt) (singletonArgument subject) failure index =
+        ok (.Ok (), after)) : unary tt = ok (.Ok (), after) := by
+    simp only [singletonArgument] at tested
+    simp [unary, readSource, read, lift, readFail, BeamcCore.Lift.ssa.lift.label_of,
+      tested, core.result.Result.Insts.CoreOpsTry.branch]
+  have guardRun : FnLift.lift_guard state input args guard.opcode index = ok (.Ok (), after) := by
+    cases guard with
+    | atom => exact unaryRun .Atom test
+    | nil => exact unaryRun .Nil test
+    | nonemptyList => exact unaryRun .NonEmptyList test
+    | tuple => exact unaryRun .Tuple test
+    | tupleArity arity =>
+      have arityOperand : ins.args.val[2]? = some (.Unsigned arity) := arityArg
+      have readArity : Slice.index_usize args 2#usize = ok (.Unsigned arity) := by
+        simp [args, Slice.index_usize, arityOperand]
+      change (do
+        let ba ← Slice.index_usize args 1#usize
+        let (r, self1) ← FnLift.read state input ba index
+        let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+        match cf with
+        | .Continue value =>
+          let ba1 ← Slice.index_usize args 2#usize
+          let i ← BeamcCore.Lift.ssa.lift.uval ba1
+          let count ← lift (UScalar.cast .U32 i)
+          let y ← lift (Std.Array.to_slice (Array.make 1#usize [value]))
+          let operands := alloc.slice.Slice.into_vec y
+          let ba2 ← Slice.index_usize args 0#usize
+          let label ← BeamcCore.Lift.ssa.lift.label_of ba2
+          let (r1, self2) ← FnLift.test self1 input (.TestArity count) operands label index
+          let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+          match cf1 with
+          | .Continue _ => ok (core.result.Result.Ok (), self2)
+          | .Break residual =>
+            let err ← core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+              Unit (core.convert.FromSame CompileError) residual
+            ok (err, self2)
+        | .Break residual =>
+          let err ← core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            Unit (core.convert.FromSame CompileError) residual
+          ok (err, self1)) = _
+      simp only [TypeGuard.operation, singletonArgument] at test
+      simp [readSource, read, readArity, BeamcCore.Lift.ssa.lift.uval, lift, readFail,
+        BeamcCore.Lift.ssa.lift.label_of, test, core.result.Result.Insts.CoreOpsTry.branch]
+  unfold FnLift.lift_instr
+  rw [indexed, bind_ok, opcode]
+  cases guard
+  all_goals
+    change (do
+      let (outcome, next) ← FnLift.lift_guard state input args _ index
+      let flow ← core.result.Result.Insts.CoreOpsTry.branch outcome
+      match flow with
+      | .Continue _ => ok (core.result.Result.Ok 0#usize, next)
+      | .Break residual =>
+        let err ← core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          Usize (core.convert.FromSame CompileError) residual
+        ok (err, next)) = _
+    rw [guardRun]
+    change Std.bind (ok (core.result.Result.Ok (), after)) _ = _
+    rw [bind_ok]
+    change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue ())) _ = _
+    rw [bind_ok]
+
+/-- The extracted guard emitter projects to exactly the singleton test and
+condition slot used by its conditional edge. -/
+theorem type_guard_instruction {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
+    {link : CoreToFullSsa.Link} {names : List String} {guard : TypeGuard}
+    {condition subject : ssa.ValId} {instruction : ssa.SsaInstr}
+    (emitted : ssa.lift.result_primitive condition guard.operation (singletonArgument subject)
+      none = ok instruction) :
+    LiftSsaExt.instr names f base entry instruction link =
+      some (.primitive guard.primitive [CoreToFullSsa.operand entry subject]
+        [CoreToFullSsa.slot entry condition] none) := by
+  obtain ⟨dsts, rfl, outputs⟩ := LiftControl.result_primitive_spec emitted
+  cases guard
+  all_goals
+    change some (LiftSsaExt.Block.primitive _
+      ((singletonArgument subject).val.map (CoreToFullSsa.operand entry))
+      (dsts.val.map (CoreToFullSsa.slot entry)) none) = _
+    rw [singletonArgument_values, outputs]
+    rfl
+
+open Spec FullMachine
+
+structure SourceGuard where
+  guard : TypeGuard
+  subject : FullBeam.Src
+  failure : Nat
+
+/-- Decode the production type guards whose source semantics extend the
+frozen FullBEAM instruction set. -/
+def decodeTypeGuard (ctx : Frontend.Context) (ins : beam.BeamInstr) : Option SourceGuard := do
+  let guard ← match ins.opcode.val with
+    | 48 => some TypeGuard.atom
+    | 52 => some .nil
+    | 56 => some .nonemptyList
+    | 57 => some .tuple
+    | 58 => do
+      let .Unsigned arity ← ins.args.val[2]? | none
+      some (.tupleArity arity)
+    | _ => none
+  let subject ← ctx.src (← ins.args.val[1]?)
+  let failure ← (← ctx.failTarget (← ins.args.val[0]?))
+  return ⟨guard, subject, failure⟩
+
+def SourceGuard.step (runtime : Runtime World) (source : State World)
+    (instruction : SourceGuard) : TracedStep (State World) :=
+  match instruction.subject.read source.frame.regs with
+  | none => .stuck
+  | some value =>
+    match instruction.guard.primitive.eval runtime source.currentModule source.process [value] with
+    | .values [.bool true] _ _ => .next [] source.advance
+    | .values [.bool false] _ _ => jump runtime source instruction.failure
+    | _ => .stuck
+
+inductive SourceInstruction where
+  | reference (instruction : FullBeam.Instr)
+  | guard (instruction : SourceGuard)
+
+def lowerSource (ctx : Frontend.Context) (pc : Nat) (ins : beam.BeamInstr) :
+    Option (List SourceInstruction) :=
+  match Frontend.lowerInstruction ctx pc ins with
+  | some instructions => some (instructions.map SourceInstruction.reference)
+  | none => (decodeTypeGuard ctx ins).map fun guard => [.guard guard]
+
+def sourcePieces (ctx : Frontend.Context) : Option (List (List SourceInstruction)) :=
+  ctx.module.code.val.zipIdx.mapM fun (ins, index) => do
+    let pc ← ctx.offsets[index]?
+    lowerSource ctx pc ins
+
+inductive SourceProgram where
+  | reference (program : FullBeam.Program)
+  | extended (tables : FullBeam.Program) (code : Nat → Array SourceInstruction)
+
+local elab "sourceLowering%" helper:ident : term => do
+  let moduleName := `BeamcProofs.Frontend.DecodeToFullBeam
+  let qualified := `BeamcProofs.Frontend |>.append helper.getId
+  Lean.mkConstWithLevelParams (Lean.mkPrivateNameCore moduleName qualified)
+
+private def extendedModule (link : Frontend.Linkage) (module : beam.BeamModule)
+    (literals : List (Option FullVal)) : Option SourceProgram := do
+  if !Frontend.tablesAccepted module then none else
+    let ctx ← Frontend.moduleContext link module literals
+    let rows ← sourcePieces ctx
+    let exports ← (sourceLowering% exportEntries) ctx
+    let funs ← (sourceLowering% localFunEntries) ctx
+    if ¬ (exports.map Prod.fst).Nodup then none else
+      let code := rows.flatten.toArray
+      let tables : FullBeam.Program := {
+        code := fun _ => #[]
+        atomTable := link.names
+        funs := fun m i => if m = ctx.modAtom then funs.lookup i else none
+        exports := fun m n a =>
+          if m = ctx.modAtom then
+            match exports.toArray.findSome? (fun (key, pc) =>
+              if key = (n, a) then some pc else none) with
+            | some pc => .function pc
+            | none => if link.builtin m n a then .builtin else .undefined
+          else if link.builtin m n a then .builtin else .undefined
+      }
+      return .extended tables (fun m => if m = ctx.modAtom then code else #[])
+
+/-- Recognized type guards extend only the source instruction decoder.
+Functions, exports and offsets use the existing front-end tables. -/
+def projectSource (link : Frontend.Linkage) (module : beam.BeamModule)
+    (literals : List (Option FullVal)) : Option SourceProgram :=
+  match Frontend.projectModule link module literals with
+  | some original => some (.reference original)
+  | none => extendedModule link module literals
+
+theorem project_source_reference {link : Frontend.Linkage} {module : beam.BeamModule}
+    {literals : List (Option FullVal)} {p : FullBeam.Program}
+    (projected : Frontend.projectModule link module literals = some p) :
+    projectSource link module literals = some (.reference p) := by
+  simp [projectSource, projected]
+
+theorem project_source_fetch {link : Frontend.Linkage} {module : beam.BeamModule}
+    {literals : List (Option FullVal)} {tables : FullBeam.Program}
+    {code : Nat → Array SourceInstruction} {ctx : Frontend.Context}
+    {pieces : List (List SourceInstruction)} {pc : Nat} {op : SourceInstruction}
+    (projected : projectSource link module literals = some (.extended tables code))
+    (context : Frontend.moduleContext link module literals = some ctx)
+    (lowered : sourcePieces ctx = some pieces)
+    (atIndex : pieces.flatten[pc]? = some op) :
+    (code ctx.modAtom)[pc]? = some op := by
+  unfold projectSource at projected
+  split at projected
+  · cases projected
+  unfold extendedModule at projected
+  split at projected
+  · cases projected
+  obtain ⟨actualCtx, ctxAt, projected⟩ := Option.bind_eq_some_iff.mp projected
+  rw [context] at ctxAt
+  obtain rfl := Option.some.inj ctxAt
+  obtain ⟨actual, rows, finished⟩ := Option.bind_eq_some_iff.mp projected
+  change sourcePieces ctx = some actual at rows
+  rw [lowered] at rows
+  obtain rfl := Option.some.inj rows
+  obtain ⟨_, _, finished⟩ := Option.bind_eq_some_iff.mp finished
+  obtain ⟨_, _, finished⟩ := Option.bind_eq_some_iff.mp finished
+  split at finished
+  · cases finished
+  have result := (SourceProgram.extended.inj (Option.some.inj finished)).2
+  rw [← result]
+  simpa using atIndex
+
+def sourceStep (runtime : Runtime World) (program : SourceProgram)
+    (source : State World) : TracedStep (State World) :=
+  match program with
+  | .reference old => FullBeam.step runtime old source
+  | .extended tables code =>
+    match (code source.currentModule)[source.frame.point.pc]? with
+    | some (.reference ins) => FullBeam.exec runtime tables source ins
+    | some (.guard guard) => guard.step runtime source
+    | none => .stuck
+
+theorem source_step_reference (runtime : Runtime World) (p : FullBeam.Program) (s : State World) :
+    sourceStep runtime (.reference p) s = FullBeam.step runtime p s := rfl
+
+/-- The additive source guard and its two target operations use the same
+decision for any operand value, with independent source and target slots. -/
+theorem type_guard_steps (runtime : Runtime World) (tables : FullSsa.Program)
+    (blocks : Nat → Array LiftSsaExt.Block) (source target : State World)
+    (guard : SourceGuard) {operand : FullSsa.Operand} {subject : FullVal}
+    {dst : Nat} {yes no : FullSsa.Edge}
+    (typeAt : (blocks target.currentModule)[target.frame.point.pc]? =
+      some (.primitive guard.guard.primitive [operand] [dst] none))
+    (branchAt : (blocks target.currentModule)[target.frame.point.pc + 1]? =
+      some (.reference (.control (.condBr (.param (dst + 1)) yes no))))
+    (sourceRead : guard.subject.read source.frame.regs = some subject)
+    (targetRead : operand.read target.frame.regs = some subject)
+    (sourceForward : source.frame.point.pc < guard.failure)
+    (targetForward : ∀ passes : Bool,
+      target.frame.point.pc + 1 < (if passes then yes else no).target)
+    (readEdge : ∀ passes : Bool, ∃ values,
+      (if passes then yes else no).arguments.mapM (fun (slot, argument) =>
+        (argument.read (target.frame.regs.write dst (.bool passes))).map (slot, ·)) = some values) :
+    ∃ (passes : Bool) (values : List (Nat × FullVal)),
+      guard.step runtime source = .next [] (if passes then source.advance else source.atPc guard.failure) ∧
+      ProgramSimulation.Steps (LiftSsaExt.step runtime (.extended tables blocks)) target []
+        ((target.withRegs (values.foldl (fun regs (slot, value) => regs.write slot value)
+          (target.frame.regs.write dst (.bool passes)))).atPc (if passes then yes else no).target) := by
+  have evals : ∃ passes,
+      guard.guard.primitive.eval runtime source.currentModule source.process [subject] =
+        .values [.bool passes] source.process [] ∧
+      guard.guard.primitive.eval runtime target.currentModule target.process [subject] =
+        .values [.bool passes] target.process [] := by
+    cases guard.guard <;> exact ⟨_, rfl, rfl⟩
+  obtain ⟨passes, sourceEval, targetEval⟩ := evals
+  obtain ⟨values, arguments⟩ := readEdge passes
+  refine ⟨passes, values, ?_, LiftSsaExt.boolean_branch_steps runtime tables blocks target
+    typeAt branchAt (by simp [targetRead]) targetEval (targetForward passes) arguments⟩
+  cases passes <;> simp [SourceGuard.step, sourceRead, sourceEval, jump, Nat.not_le.mpr sourceForward]
+
+/-- The last tested value and its branch retain consecutive PCs through
+compaction and whole-program projection. The branch arguments and arm
+order come from the actual compactor and linker. -/
+theorem linked_guard_site {p : ssa.SsaProgram} {external : Exports}
+    {tables : FullSsa.Program} {code : Nat → Array LiftSsaExt.Block}
+    {f : ssa.SsaFunction} {blocks : alloc.vec.Vec ssa.SsaBlock}
+    (installed : f ∈ p.functions.val)
+    (projected : LiftSsaExt.program p external = some (.extended tables code))
+    (fits : blocks.val.length < ssa.verify.NONE.val)
+    (compacted : ssa.verify.compact_and_mark_loops_core blocks = ok (.Ok f.blocks))
+    {blockIndex instrIndex : Nat} {original : ssa.SsaBlock} {instruction : ssa.SsaInstr}
+    {condition : ssa.ValId} {yes no : ssa.BlockId} {yesArgs noArgs : alloc.vec.Vec ssa.ValId}
+    (row : blocks.val[blockIndex]? = some original)
+    (reached : LiftReachability.Reachable blocks blockIndex)
+    (read : original.instrs.val[instrIndex]? = some instruction)
+    (last : instrIndex + 1 = original.instrs.val.length)
+    (noEdge : ssa.verify.instr_edge instruction = ok none)
+    (branch : original.term = .Branch condition yes yesArgs no noArgs) :
+    ∃ (pc base : Nat) (entry : List ssa.ValId) (actual : LiftSsaExt.Block)
+      (yesEdge noEdge : FullSsa.Edge) (yesDense noDense : U32),
+      LiftSsaExt.instr p.atom_table.val f base entry instruction (CoreToFullSsa.programLink p) =
+        some actual ∧
+      CoreToFullSsa.edge f base entry yesDense yesArgs.val = some yesEdge ∧
+      CoreToFullSsa.edge f base entry noDense noArgs.val = some noEdge ∧
+      (code f.mod_atom.val)[pc]? = some actual ∧
+      (code f.mod_atom.val)[pc + 1]? =
+        some (.reference (.control (.condBr (CoreToFullSsa.operand entry condition) yesEdge noEdge))) := by
+  obtain ⟨dense, yesDense, noDense, final, index, finalRow, finalRead, finalLast, finalBranch⟩ :=
+    LiftCfgSim.compacted_guard_block fits compacted row reached read last noEdge branch
+  obtain ⟨base, entry, actual, term, translated, exit, atCode, atTerm⟩ :=
+    LiftSsaExt.linked_block projected installed finalRow finalRead
+  rw [finalBranch] at exit
+  change (do
+    let yesEdge ← CoreToFullSsa.edge f base entry yesDense yesArgs.val
+    let noEdge ← CoreToFullSsa.edge f base entry noDense noArgs.val
+    some (FullSsa.Term.condBr (CoreToFullSsa.operand entry condition) yesEdge noEdge)) = some term at exit
+  obtain ⟨yesEdge, yesRun, exit⟩ := Option.bind_eq_some_iff.mp exit
+  obtain ⟨noEdge, noRun, exit⟩ := Option.bind_eq_some_iff.mp exit
+  rw [← Option.some.inj exit, ← finalLast, ← Nat.add_assoc] at atTerm
+  exact ⟨CoreToFullSsa.blockPc f base dense.val + index, base, entry, actual,
+    yesEdge, noEdge, yesDense, noDense, translated, yesRun, noRun, atCode, atTerm⟩
+
+/-- A production type-guard emission yields the boolean and branch fetches
+for the real linked states, without a target-layout premise. -/
+theorem linked_type_guard_site {p : ssa.SsaProgram} {external : Exports}
+    {tables : FullSsa.Program} {code : Nat → Array LiftSsaExt.Block}
+    {f : ssa.SsaFunction} {blocks : alloc.vec.Vec ssa.SsaBlock}
+    (installed : f ∈ p.functions.val)
+    (projected : LiftSsaExt.program p external = some (.extended tables code))
+    (fits : blocks.val.length < ssa.verify.NONE.val)
+    (compacted : ssa.verify.compact_and_mark_loops_core blocks = ok (.Ok f.blocks))
+    {i index : Nat} {original : ssa.SsaBlock} {instruction : ssa.SsaInstr}
+    {guard : TypeGuard} {condition subject : ssa.ValId}
+    {yes no : ssa.BlockId} {yesArgs noArgs : alloc.vec.Vec ssa.ValId}
+    (row : blocks.val[i]? = some original) (reached : LiftReachability.Reachable blocks i)
+    (read : original.instrs.val[index]? = some instruction)
+    (last : index + 1 = original.instrs.val.length)
+    (emitted : ssa.lift.result_primitive condition guard.operation (singletonArgument subject)
+      none = ok instruction)
+    (branch : original.term = .Branch condition yes yesArgs no noArgs) :
+    ∃ (pc : Nat) (entry : List ssa.ValId) (yesEdge noEdge : FullSsa.Edge),
+      (code f.mod_atom.val)[pc]? = some (.primitive guard.primitive
+        [CoreToFullSsa.operand entry subject] [CoreToFullSsa.slot entry condition] none) ∧
+      (code f.mod_atom.val)[pc + 1]? = some (.reference (.control
+        (.condBr (CoreToFullSsa.operand entry condition) yesEdge noEdge))) := by
+  have noEdge : ssa.verify.instr_edge instruction = ok none := by
+    obtain ⟨_, rfl, _⟩ := LiftControl.result_primitive_spec emitted
+    rfl
+  obtain ⟨pc, _, entry, _, yesEdge, noEdge, _, _, lowered, _, _, atGuard, atBranch⟩ :=
+    linked_guard_site installed projected fits compacted row reached read last noEdge branch
+  rw [type_guard_instruction emitted] at lowered
+  exact ⟨pc, entry, yesEdge, noEdge, Option.some.inj lowered ▸ atGuard, atBranch⟩
+
+/-- A source type test uses the operand read by the real lift. The target
+steps start at the linked test and take the adjacent branch from the
+production condition slot. -/
+theorem linked_type_guard_steps (runtime : Runtime World)
+    {p : ssa.SsaProgram} {external : Exports}
+    {tables : FullSsa.Program} {code : Nat → Array LiftSsaExt.Block}
+    {f : ssa.SsaFunction} {blocks : alloc.vec.Vec ssa.SsaBlock}
+    (installed : f ∈ p.functions.val)
+    (projected : LiftSsaExt.program p external = some (.extended tables code))
+    (fits : blocks.val.length < ssa.verify.NONE.val)
+    (compacted : ssa.verify.compact_and_mark_loops_core blocks = ok (.Ok f.blocks))
+    {i index : Nat} {original : ssa.SsaBlock} {instruction : ssa.SsaInstr}
+    (guard : SourceGuard) {condition subject : ssa.ValId}
+    {yes no : ssa.BlockId} {yesArgs noArgs : alloc.vec.Vec ssa.ValId}
+    (row : blocks.val[i]? = some original) (reached : LiftReachability.Reachable blocks i)
+    (read : original.instrs.val[index]? = some instruction)
+    (last : index + 1 = original.instrs.val.length)
+    (emitted : ssa.lift.result_primitive condition guard.guard.operation (singletonArgument subject)
+      none = ok instruction)
+    (branch : original.term = .Branch condition yes yesArgs no noArgs)
+    (source target : State World) {value : FullVal}
+    (sourceRead : guard.subject.read source.frame.regs = some value)
+    (moduleAt : target.currentModule = f.mod_atom.val)
+    (forward : source.frame.point.pc < guard.failure) :
+    ∃ (pc : Nat) (entry : List ssa.ValId) (yesEdge noEdge : FullSsa.Edge),
+      let slot := CoreToFullSsa.slot entry condition
+      (CoreToFullSsa.operand entry subject).read target.frame.regs = some value →
+      (∀ passes : Bool, pc + 1 < (if passes then yesEdge else noEdge).target) →
+      (∀ passes : Bool, ∃ values,
+        (if passes then yesEdge else noEdge).arguments.mapM (fun (slot, argument) =>
+          (argument.read (target.frame.regs.write (CoreToFullSsa.slot entry condition)
+            (.bool passes))).map (slot, ·)) = some values) →
+      ∃ (passes : Bool) (values : List (Nat × FullVal)),
+        guard.step runtime source =
+          .next [] (if passes then source.advance else source.atPc guard.failure) ∧
+        ProgramSimulation.Steps (LiftSsaExt.step runtime (.extended tables code)) (target.atPc pc) []
+          (((target.atPc pc).withRegs (values.foldl (fun regs (dst, value) => regs.write dst value)
+            (target.frame.regs.write slot (.bool passes)))).atPc (if passes then yesEdge else noEdge).target) := by
+  obtain ⟨pc, entry, yesEdge, noEdge, atGuard, atBranch⟩ :=
+    linked_type_guard_site installed projected fits compacted row reached read last emitted branch
+  refine ⟨pc, entry, yesEdge, noEdge, ?_⟩
+  dsimp only
+  intro related targetForward edgeArguments
+  have targetModule : (target.atPc pc).currentModule = f.mod_atom.val := moduleAt
+  have testCode : (code (target.atPc pc).currentModule)[(target.atPc pc).frame.point.pc]? =
+      some (.primitive guard.guard.primitive [CoreToFullSsa.operand entry subject]
+        [CoreToFullSsa.slot entry condition] none) := by
+    rw [targetModule]
+    exact atGuard
+  have branchCode : (code (target.atPc pc).currentModule)[(target.atPc pc).frame.point.pc + 1]? =
+      some (.reference (.control (.condBr (.param (CoreToFullSsa.slot entry condition + 1))
+        yesEdge noEdge))) := by
+    rw [targetModule]
+    exact atBranch
+  exact type_guard_steps runtime tables code source (target.atPc pc) guard testCode branchCode
+    sourceRead related forward targetForward edgeArguments
+
+/-- The production comparison emitter shares the same linked conditional
+placement as the type tests. -/
+theorem linked_comparison_site {p : ssa.SsaProgram} {external : Exports}
+    {tables : FullSsa.Program} {code : Nat → Array LiftSsaExt.Block}
+    {f : ssa.SsaFunction} {blocks : alloc.vec.Vec ssa.SsaBlock}
+    (installed : f ∈ p.functions.val)
+    (projected : LiftSsaExt.program p external = some (.extended tables code))
+    (fits : blocks.val.length < ssa.verify.NONE.val)
+    (compacted : ssa.verify.compact_and_mark_loops_core blocks = ok (.Ok f.blocks))
+    {i index : Nat} {original : ssa.SsaBlock} {instruction : ssa.SsaInstr}
+    {kind : ssa.CmpOp} {condition lhs rhs : ssa.ValId}
+    {yes no : ssa.BlockId} {yesArgs noArgs : alloc.vec.Vec ssa.ValId}
+    (row : blocks.val[i]? = some original) (reached : LiftReachability.Reachable blocks i)
+    (read : original.instrs.val[index]? = some instruction)
+    (last : index + 1 = original.instrs.val.length)
+    (emitted : ssa.lift.comparison_instr condition kind lhs rhs = ok instruction)
+    (branch : original.term = .Branch condition yes yesArgs no noArgs) :
+    ∃ (pc : Nat) (entry : List ssa.ValId) (yesEdge noEdge : FullSsa.Edge),
+      (code f.mod_atom.val)[pc]? = some (.primitive (.comparison p.atom_table.val kind)
+        [CoreToFullSsa.operand entry lhs, CoreToFullSsa.operand entry rhs]
+        [CoreToFullSsa.slot entry condition] none) ∧
+      (code f.mod_atom.val)[pc + 1]? = some (.reference (.control
+        (.condBr (CoreToFullSsa.operand entry condition) yesEdge noEdge))) := by
+  have noEdge : ssa.verify.instr_edge instruction = ok none := by
+    obtain ⟨_, _, rfl, _, _⟩ := LiftCompare.comparison_emission emitted
+    rfl
+  obtain ⟨pc, _, entry, _, yesEdge, noEdge, _, _, lowered, _, _, atGuard, atBranch⟩ :=
+    linked_guard_site installed projected fits compacted row reached read last noEdge branch
+  rw [LiftSsaExt.comparison_instruction emitted] at lowered
+  exact ⟨pc, entry, yesEdge, noEdge, Option.some.inj lowered ▸ atGuard, atBranch⟩
+
+end BeamcProofs.Sim.BeamToSsa.LiftGuard
