@@ -2523,27 +2523,7 @@ pub fn verify_heap_checks_w(f: &SsaFunction, webs: &BsWebs) -> Result<(), Compil
     let mut b = 0;
     let mut ok = true;
     while b < f.blocks.len() {
-        let blk = &f.blocks[b];
-        let mut budget: u64 = 0;
-        let mut k = 0;
-        while k < blk.instrs.len() {
-            let ins = &blk.instrs[k];
-            match ins {
-                SsaInstr::HeapCheck { words } => budget = *words as u64,
-                _ => {
-                    if instr_is_safepoint_w(f, &consts, webs, ins) {
-                        budget = 0;
-                    }
-                    let w = alloc_words(f, ins) as u64;
-                    if w > budget {
-                        ok = false;
-                    } else {
-                        budget -= w;
-                    }
-                }
-            }
-            k += 1;
-        }
+        ok &= heap_block_covered(f, &consts, webs, &f.blocks[b]);
         b += 1;
     }
     if ok {
@@ -2552,6 +2532,47 @@ pub fn verify_heap_checks_w(f: &SsaFunction, webs: &BsWebs) -> Result<(), Compil
         Err(err(
             "heap allocation not covered by a HeapCheck reservation",
         ))
+    }
+}
+
+fn heap_block_covered(
+    f: &SsaFunction,
+    consts: &[Option<u64>],
+    webs: &BsWebs,
+    block: &SsaBlock,
+) -> bool {
+    let mut budget = 0;
+    let mut covered = true;
+    let mut k = 0;
+    while k < block.instrs.len() {
+        let (next, fits) = heap_budget_step(f, consts, webs, &block.instrs[k], budget);
+        budget = next;
+        covered &= fits;
+        k += 1;
+    }
+    covered
+}
+
+fn heap_budget_step(
+    f: &SsaFunction,
+    consts: &[Option<u64>],
+    webs: &BsWebs,
+    ins: &SsaInstr,
+    budget: u64,
+) -> (u64, bool) {
+    if let SsaInstr::HeapCheck { words } = ins {
+        return (*words as u64, true);
+    }
+    let available = if instr_is_safepoint_w(f, consts, webs, ins) {
+        0
+    } else {
+        budget
+    };
+    let words = alloc_words(f, ins) as u64;
+    if words > available {
+        (available, false)
+    } else {
+        (available - words, true)
     }
 }
 
