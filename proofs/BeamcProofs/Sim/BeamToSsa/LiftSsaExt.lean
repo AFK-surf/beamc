@@ -700,27 +700,69 @@ private def execPrimitive (runtime : Runtime World) (s : State World)
       | some regs => .next events { s.advance.withRegs regs with process }
     | .failed exception process events => (fail { s with process } exception).prepend events
 
-/-- The reference call routine receives a temporary handler derived from
-the instruction. Strip it from normal results and saved continuations.
-An immediate failure uses the same unwind rule and keeps the exception
-payload, callee events and updated process. -/
+/-- Install the call's local handler before entering the reference call
+routine. An entered callee retains it in its saved caller frame, where
+`unwind` can find it. Synchronous calls leave the active frame clear. -/
 private def execCaughtCall (runtime : Runtime World) (tables : FullSsa.Program) (s : State World)
     (call : FullSsa.Term) (handler : ExceptionTarget) : TracedStep (State World) :=
   if !s.frame.handlers.isEmpty then .stuck else
     let localState := { s with frame := { s.frame with handlers := [handler.handler] }, stack := [] }
     match FullSsa.execTerm runtime tables localState call with
     | .next events next =>
-      let stack := match next.stack with
-        | [] => s.stack
-        | caller :: rest => { caller with frame := { caller.frame with handlers := [] } } :: (rest ++ s.stack)
-      .next events { next with frame := { next.frame with handlers := [] }, stack }
+      .next events { next with frame := { next.frame with handlers := [] }, stack := next.stack ++ s.stack }
     | .done events value => .done events value
     | .blocked events suspended => .blocked events { suspended with stack := suspended.stack ++ s.stack }
     | .stuck => .stuck
 
-def exec (runtime : Runtime World) (tables : FullSsa.Program) (s : State World) :
+/-- A return PC points just past the call that installed the local handler.
+Remove exactly that singleton on normal return. Reference code never
+fetches an annotated call, and all other saved handlers are preserved. -/
+def Program.returnCaller (p : Program) (caller : Continuation) : Continuation :=
+  match caller.frame.point.pc, caller.frame.handlers with
+  | pc + 1, [handler] =>
+    match p.fetch ⟨caller.frame.point.modAtom, pc⟩ with
+    | some (.caughtCall _ registered) =>
+      if handler.slot = registered.handler.slot ∧ handler.target = registered.pc ∧
+          handler.kind = registered.kind then
+        { caller with frame := { caller.frame with handlers := [] } }
+      else caller
+    | _ => caller
+  | _, _ => caller
+
+theorem Program.returnCaller_clear (p : Program) (caller : Continuation)
+    (plain : caller.frame.handlers = []) : p.returnCaller caller = caller := by
+  unfold Program.returnCaller
+  rw [plain]
+  cases caller.frame.point.pc <;> rfl
+
+theorem Program.returnCaller_reference (p : FullSsa.Program) (caller : Continuation) :
+    (Program.reference p).returnCaller caller = caller := by
+  unfold Program.returnCaller
+  split
+  · simp [Program.fetch]
+  · rfl
+
+def Program.returnInput (p : Program) (s : State World) : State World :=
+  match s.stack with
+  | [] => s
+  | caller :: rest => { s with stack := p.returnCaller caller :: rest }
+
+theorem Program.returnInput_reference (p : FullSsa.Program) (s : State World) :
+    (Program.reference p).returnInput s = s := by
+  unfold Program.returnInput
+  cases members : s.stack with
+  | nil => rfl
+  | cons caller rest =>
+    change { s with stack := (Program.reference p).returnCaller caller :: rest } = s
+    rw [Program.returnCaller_reference, ← members]
+
+def exec (runtime : Runtime World) (p : Program) (s : State World) :
     Block → TracedStep (State World)
-  | .reference block => FullSsa.exec runtime tables s block
+  | .reference (.control (.ret operand)) =>
+    FullSsa.execTerm runtime p.tables (p.returnInput s) (.ret operand)
+  | .reference (.control (.retMany operands)) =>
+    FullSsa.execTerm runtime p.tables (p.returnInput s) (.retMany operands)
+  | .reference block => FullSsa.exec runtime p.tables s block
   | .primitive op args writes failure =>
     execPrimitive runtime s op args writes fun next exc =>
       match failure with
@@ -729,7 +771,7 @@ def exec (runtime : Runtime World) (tables : FullSsa.Program) (s : State World) 
   | .caughtPrimitive op args writes handler =>
     execPrimitive runtime s op args writes fun next exc =>
       exceptionEdge runtime next handler.pc handler.handler exc
-  | .caughtCall call handler => execCaughtCall runtime tables s call handler
+  | .caughtCall call handler => execCaughtCall runtime p.tables s call handler
   | .landing kind writes =>
     match s.frame.caught with
     | some (handler, exc) =>
@@ -743,25 +785,28 @@ def exec (runtime : Runtime World) (tables : FullSsa.Program) (s : State World) 
 def step (runtime : Runtime World) (p : Program) (s : State World) : TracedStep (State World) :=
   match p with
   | .reference old => FullSsa.step runtime old s
-  | .extended tables blocks =>
+  | .extended _ blocks =>
     match (blocks s.currentModule)[s.frame.point.pc]? with
     | none => .stuck
-    | some block => exec runtime tables s block
+    | some block => exec runtime p s block
 
 theorem step_reference (runtime : Runtime World) (p : FullSsa.Program) (s : State World) :
     step runtime (.reference p) s = FullSsa.step runtime p s := rfl
 
 theorem step_of_fetch (runtime : Runtime World) (p : Program) (s : State World) {block : Block}
     (fetched : p.fetch s.frame.point = some block) :
-    step runtime p s = exec runtime p.tables s block := by
+    step runtime p s = exec runtime p s block := by
   cases p with
   | reference code =>
     obtain ⟨original, atCode, equal⟩ := Option.map_eq_some_iff.mp fetched
     subst block
-    simp [step, FullSsa.step, State.currentModule, atCode, Program.tables, exec]
+    cases original with
+    | prim => simp [step, FullSsa.step, State.currentModule, atCode, Program.tables, exec]
+    | control term =>
+      cases term <;> simp [step, FullSsa.step, State.currentModule, atCode, Program.tables, exec,
+        Program.returnInput_reference, FullSsa.exec]
   | extended tables blocks =>
-    simp [step, State.currentModule, show (blocks s.frame.point.modAtom)[s.frame.point.pc]? = _ from fetched,
-      Program.tables]
+    simp [step, State.currentModule, show (blocks s.frame.point.modAtom)[s.frame.point.pc]? = _ from fetched]
 
 theorem landing_step (runtime : Runtime World) (p : Program) (s : State World)
     {handler : Handler} {exc : Exception} {kind : HandlerKind} {writes : List Nat} {regs : RegFile}
@@ -790,6 +835,20 @@ theorem caught_primitive_step (runtime : Runtime World) (p : Program) (s : State
       (exceptionEdge runtime { s with process } handler.pc handler.handler exc).prepend events := by
   rw [step_of_fetch runtime p s fetched]
   simp [exec, execPrimitive, read, eval]
+
+theorem unhandled_primitive_step (runtime : Runtime World) (p : Program) (s : State World)
+    {op : Primitive} {args : List FullSsa.Operand} {writes : List Nat} {body : Block}
+    {values : List FullVal} {exc : Exception} {process : Process World} {events : Trace}
+    (fetched : p.fetch s.frame.point = some body) (unhandled : PrimitiveBlock op args writes none body)
+    (read : args.mapM (FullSsa.Operand.read s.frame.regs) = some values)
+    (eval : op.eval runtime s.currentModule s.process values = .failed exc process events) :
+    step runtime p s = (({ s with process } : State World).raise exc).prepend events := by
+  rw [step_of_fetch runtime p s fetched]
+  cases unhandled with
+  | reference =>
+    change Spec.Prim.eval runtime s.currentModule s.process _ _ = _ at eval
+    simp [exec, FullSsa.exec, FullSsa.execPrim, read, eval]
+  | extended => simp [exec, execPrimitive, read, eval]
 
 theorem ordinary_failure_step (runtime : Runtime World) (p : Program) (s : State World)
     {op : Primitive} {args : List FullSsa.Operand} {writes : List Nat} {exit : Nat} {body : Block}
@@ -843,15 +902,135 @@ theorem caught_import_raised (runtime : Runtime World) (p : Program) (s : State 
   simp only [exec, execCaughtCall, plain, List.isEmpty_nil]
   change (match FullSsa.execTerm runtime p.tables localState (.callImport m n args (.keep dst)) with
     | .next events next =>
-      let stack := match next.stack with
-        | [] => s.stack
-        | caller :: rest => { caller with frame := { caller.frame with handlers := [] } } :: (rest ++ s.stack)
-      TracedStep.next events { next with frame := { next.frame with handlers := [] }, stack }
+      TracedStep.next events { next with frame := { next.frame with handlers := [] }, stack := next.stack ++ s.stack }
     | .done events value => TracedStep.done events value
     | .blocked events suspended => TracedStep.blocked events { suspended with stack := suspended.stack ++ s.stack }
     | .stuck => TracedStep.stuck) = _
   rw [localRun]
   simp [exceptionEdge, State.atPc, landed, State.currentModule, TracedStep.prepend, plain, charged]
+
+/-- The saved continuation carries the edge of the suspended call and its
+original return destinations. -/
+def protectedContinuation (s : State World) (edge : ExceptionTarget)
+    (dst : Nat) (workerDsts : Option (List Nat)) : Continuation :=
+  ⟨{ s.advance.frame with handlers := [edge.handler] }, dst, workerDsts⟩
+
+theorem caught_direct_entry (runtime : Runtime World) (p : Program) (s : State World)
+    {pc : Nat} {args : List FullSsa.Operand} {dsts : List Nat} {edge : ExceptionTarget}
+    {values : List FullVal}
+    (fetched : p.fetch s.frame.point = some (.caughtCall (.callDirect pc args (.keepMany dsts)) edge))
+    (plain : s.frame.handlers = [])
+    (read : args.mapM (FullSsa.Operand.read s.frame.regs) = some values) :
+    step runtime p s = .next (s.charge runtime 1).1
+      ⟨⟨⟨s.currentModule, pc⟩, fun slot => values[slot]?, [], none⟩,
+        protectedContinuation s edge 0 (some dsts) :: s.stack, (s.charge runtime 1).2.process⟩ := by
+  rw [step_of_fetch runtime p s fetched]
+  simp [exec, execCaughtCall, plain, FullSsa.execTerm, read, callLocal, enterCall, State.charge,
+    State.currentModule, State.advance, State.atPc, TracedStep.prepend, protectedContinuation]
+
+theorem caught_import_entry (runtime : Runtime World) (p : Program) (s : State World)
+    {modAtom funAtom pc dst : Nat} {args : List FullSsa.Operand} {edge : ExceptionTarget}
+    {values : List FullVal}
+    (fetched : p.fetch s.frame.point = some (.caughtCall (.callImport modAtom funAtom args (.keep dst)) edge))
+    (plain : s.frame.handlers = [])
+    (read : args.mapM (FullSsa.Operand.read s.frame.regs) = some values)
+    (resolved : p.tables.exports modAtom funAtom values.length = .function pc) :
+    step runtime p s = .next (s.charge runtime 1).1
+      ⟨⟨⟨modAtom, pc⟩, fun slot => values[slot]?, [], none⟩,
+        protectedContinuation s edge dst none :: s.stack, (s.charge runtime 1).2.process⟩ := by
+  rw [step_of_fetch runtime p s fetched]
+  simp [exec, execCaughtCall, plain, FullSsa.execTerm, read, callExt, invokeExport, resolved,
+    enterCall, State.charge, State.advance, State.atPc, TracedStep.prepend, protectedContinuation]
+
+theorem returnCaller_protected (p : Program) (s : State World) {call : FullSsa.Term}
+    {edge : ExceptionTarget} (dst : Nat) (workerDsts : Option (List Nat))
+    (fetched : p.fetch s.frame.point = some (.caughtCall call edge))
+    (plain : s.frame.handlers = []) :
+    p.returnCaller (protectedContinuation s edge dst workerDsts) =
+      ⟨s.advance.frame, dst, workerDsts⟩ := by
+  unfold Program.returnCaller
+  change (match p.fetch s.frame.point with
+    | some (.caughtCall _ registered) =>
+      if edge.handler.slot = registered.handler.slot ∧ edge.handler.target = registered.pc ∧
+          edge.handler.kind = registered.kind then
+        (⟨{ s.advance.frame with handlers := [] }, dst, workerDsts⟩ : Continuation)
+      else protectedContinuation s edge dst workerDsts
+    | _ => protectedContinuation s edge dst workerDsts) = _
+  rw [fetched]
+  simp [ExceptionTarget.handler, State.advance, State.atPc, plain]
+
+theorem caught_call_normal_return (runtime : Runtime World) (p : Program) (caller callee : State World)
+    {call : FullSsa.Term} {edge : ExceptionTarget} {dst : Nat} {workerDsts : Option (List Nat)}
+    {term : FullSsa.Term} {operands : List FullSsa.Operand}
+    {values : List FullVal} {regs : RegFile}
+    (atCall : p.fetch caller.frame.point = some (.caughtCall call edge))
+    (atReturn : p.fetch callee.frame.point = some (.reference (.control term)))
+    (returnShape : term = .retMany operands ∨ ∃ operand, term = .ret operand ∧ operands = [operand])
+    (plain : caller.frame.handlers = [])
+    (saved : callee.stack = protectedContinuation caller edge dst workerDsts :: caller.stack)
+    (read : operands.mapM (FullSsa.Operand.read callee.frame.regs) = some values)
+    (written : caller.frame.regs.writeMany (workerDsts.getD [dst]) values = some regs) :
+    step runtime p callee = .next [] ⟨{ caller.advance.frame with regs }, caller.stack, callee.process⟩ := by
+  rw [step_of_fetch runtime p callee atReturn]
+  have cleared : p.returnInput callee =
+      { callee with stack := ⟨caller.advance.frame, dst, workerDsts⟩ :: caller.stack } := by
+    simp only [Program.returnInput, saved, returnCaller_protected p caller dst workerDsts atCall plain]
+  rcases returnShape with rfl | ⟨operand, rfl, rfl⟩
+  · simp [exec, cleared, FullSsa.execTerm, read, returnValues, State.advance, State.atPc, written]
+  · cases reads : operand.read callee.frame.regs with
+    | none => simp [reads] at read
+    | some value =>
+      have equal : [value] = values := by simpa [reads] using read
+      subst values
+      simp [exec, cleared, FullSsa.execTerm, reads, returnValue, returnValues, State.advance, State.atPc, written]
+
+private theorem unwind_to_protected (caller : State World) (process : Process World) (exc : Exception)
+    (edge : ExceptionTarget) (dst : Nat) (workerDsts : Option (List Nat))
+    (skipped : List Continuation) (active : Frame) (clear : active.handlers = [])
+    (skippedClear : ∀ prior ∈ skipped, prior.frame.handlers = []) :
+    unwind process exc active
+      (skipped ++ protectedContinuation caller edge dst workerDsts :: caller.stack) =
+      .next [] ⟨{ caller.frame with
+                  point := ⟨caller.currentModule, edge.pc⟩
+                  handlers := []
+                  caught := some (edge.handler, exc) }, caller.stack, process⟩ := by
+  induction skipped generalizing active with
+  | nil =>
+    rw [List.nil_append, unwind.eq_def]
+    dsimp only
+    rw [clear]
+    change unwind process exc (protectedContinuation caller edge dst workerDsts).frame caller.stack = _
+    rw [unwind.eq_def]
+    rfl
+  | cons prior rest ih =>
+    rw [List.cons_append, unwind.eq_def]
+    dsimp only
+    rw [clear]
+    exact ih prior.frame (skippedClear prior (by simp)) (fun c hc => skippedClear c (by simp [hc]))
+
+/-- A fault in compiled code can pass any number of handler-free intervening
+continuations. The first protected call supplies the landing PC and original
+caller registers, and consumes its one-shot handler. -/
+theorem compiled_failure_unwinds_to_saved_call (runtime : Runtime World) (p : Program)
+    (caller callee : State World) {edge : ExceptionTarget} {dst : Nat}
+    {workerDsts : Option (List Nat)} {skipped : List Continuation}
+    {op : Primitive} {args : List FullSsa.Operand} {writes : List Nat} {body : Block}
+    {values : List FullVal} {exc : Exception} {process : Process World} {events : Trace}
+    (fetched : p.fetch callee.frame.point = some body)
+    (unhandled : PrimitiveBlock op args writes none body)
+    (read : args.mapM (FullSsa.Operand.read callee.frame.regs) = some values)
+    (eval : op.eval runtime callee.currentModule callee.process values = .failed exc process events)
+    (clear : callee.frame.handlers = []) (skippedClear : ∀ prior ∈ skipped, prior.frame.handlers = [])
+    (saved : callee.stack = skipped ++ protectedContinuation caller edge dst workerDsts :: caller.stack) :
+    step runtime p callee = .next events
+      ⟨{ caller.frame with
+             point := ⟨caller.currentModule, edge.pc⟩
+             handlers := []
+             caught := some (edge.handler, exc) }, caller.stack, process⟩ := by
+  rw [unhandled_primitive_step runtime p callee fetched unhandled read eval]
+  change (unwind process exc callee.frame callee.stack).prepend events = _
+  rw [saved, unwind_to_protected caller process exc edge dst workerDsts skipped callee.frame clear skippedClear]
+  simp [TracedStep.prepend]
 
 /-- The production compare instruction evaluates the boxed comparison into
 the very SSA slot consumed by its conditional terminator. -/

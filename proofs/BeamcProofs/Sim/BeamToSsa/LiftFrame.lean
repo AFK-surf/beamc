@@ -436,6 +436,17 @@ def Register.inRange (state : FnLift) : Register → Prop
   | .x index => index.val < state.lay.nx.val
   | .y index => index.val < state.lay.ny.val
 
+/-- A BEAM destination is unaliased when its reference register slot is
+outside the other bank's live range. This is a property of the destination,
+even when the compiler reserves extra X slots. -/
+def Register.unaliased (state : FnLift) : Register → Prop
+  | .x index => index.val < 1024 ∨ state.lay.ny.val ≤ index.val - 1024
+  | .y index => state.lay.nx.val ≤ 1024 + index.val
+
+theorem Register.unaliased_of_x_width {state : FnLift} {dst : Register}
+    (range : dst.inRange state) (width : state.lay.nx.val ≤ 1024) : dst.unaliased state := by
+  cases dst <;> simp only [Register.inRange, Register.unaliased] at range ⊢ <;> omega
+
 /-- The initialized emitter has room for all three register banks and the
 checked total fits the lifter's scalar register indices. -/
 def RegistersSized (state : FnLift) : Prop :=
@@ -533,9 +544,9 @@ private theorem registers_agree_iff {state : FnLift} {entry : List ssa.ValId}
 
 private theorem Register.slot_injective {state : FnLift} {a b : Register}
     (aRange : a.inRange state) (bRange : b.inRange state)
-    (xFits : state.lay.nx.val ≤ 1024) :
+    (safe : b.unaliased state) :
     (a.liftSlot state = b.liftSlot state → a = b) ∧ (a.beamSlot = b.beamSlot → a = b) := by
-  cases a <;> cases b <;> simp only [Register.liftSlot, Register.beamSlot, Register.inRange] at *
+  cases a <;> cases b <;> simp only [Register.liftSlot, Register.beamSlot, Register.inRange, Register.unaliased] at *
   all_goals constructor <;> intro equal
   all_goals first
     | congr
@@ -563,7 +574,7 @@ theorem frame_move_registers (source target : RegFile)
     {id : ssa.ValId} {value : FullVal}
     (atIndex : input.m.code.val[index.val]? = some ins) (opcode : ins.opcode = 64#u16)
     (arguments : ins.args.val = [src.operand, dst.operand])
-    (srcRange : src.inRange state) (dstRange : dst.inRange state) (xFits : state.lay.nx.val ≤ 1024)
+    (srcRange : src.inRange state) (dstRange : dst.inRange state) (aliasFree : dst.unaliased state)
     (srcMapped : FnLift.rid state src.operand = ok (some srcSlot))
     (dstMapped : FnLift.rid state dst.operand = ok (some dstSlot))
     (binding : state.regs.val[srcSlot.val]? = some (some id))
@@ -615,7 +626,7 @@ theorem frame_move_registers (source target : RegFile)
     have same := Option.some.inj (Option.some.inj nextBinding)
     subst valueId
     simp [RegFile.write, dataEq]
-  · have injects := Register.slot_injective bad dstRange xFits
+  · have injects := Register.slot_injective bad dstRange aliasFree
     rw [List.getElem?_set_ne (fun h => equal (injects.1 h.symm))] at nextBinding
     have other : dst.beamSlot ≠ register.beamSlot := fun h => equal (injects.2 h.symm)
     simp only [RegFile.write, ite_eq_right other]
@@ -630,7 +641,7 @@ theorem frame_move (runtime : Runtime World) (beamProgram : FullBeam.Program)
     {id : ssa.ValId} {value : FullVal}
     (atIndex : input.m.code.val[index.val]? = some ins) (opcode : ins.opcode = 64#u16)
     (arguments : ins.args.val = [src.operand, dst.operand])
-    (srcRange : src.inRange state) (dstRange : dst.inRange state) (xFits : state.lay.nx.val ≤ 1024)
+    (srcRange : src.inRange state) (dstRange : dst.inRange state) (aliasFree : dst.unaliased state)
     (srcMapped : FnLift.rid state src.operand = ok (some srcSlot))
     (dstMapped : FnLift.rid state dst.operand = ok (some dstSlot))
     (binding : state.regs.val[srcSlot.val]? = some (some id))
@@ -647,7 +658,7 @@ theorem frame_move (runtime : Runtime World) (beamProgram : FullBeam.Program)
       ProgramSimulation.Steps (FullSsa.step runtime ssaProgram) target [] target ∧
       RegistersAgree after entry (source.frame.regs.write dst.beamSlot value) target.frame.regs := by
   obtain ⟨after, emitted, blocks, _, related⟩ := frame_move_registers source.frame.regs target.frame.regs
-    state input index block entry atIndex opcode arguments srcRange dstRange xFits srcMapped dstMapped
+    state input index block entry atIndex opcode arguments srcRange dstRange aliasFree srcMapped dstMapped
     binding inside sourceRead agree
   have sameBlocks := congrArg FnLift.blocks blocks
   exact ⟨after, emitted, sameBlocks,
@@ -669,7 +680,7 @@ inductive FrameStep (program : FullBeam.Program) (input : LiftInput) (block : Us
       {src dst : Register} {srcSlot dstSlot : U32} {id : ssa.ValId} {value : FullVal} :
       input.m.code.val[index.val]? = some ins → ins.opcode = 64#u16 →
       ins.args.val = [src.operand, dst.operand] →
-      src.inRange first → dst.inRange first → first.lay.nx.val ≤ 1024 →
+      src.inRange first → dst.inRange first → dst.unaliased first →
       FnLift.rid first src.operand = ok (some srcSlot) →
       FnLift.rid first dst.operand = ok (some dstSlot) →
       first.regs.val[srcSlot.val]? = some (some id) → dstSlot.val < first.regs.val.length →

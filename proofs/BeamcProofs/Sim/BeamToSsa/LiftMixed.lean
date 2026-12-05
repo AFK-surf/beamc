@@ -643,7 +643,7 @@ theorem frame_move_step (runtime : Runtime World) (program : LiftGuard.SourcePro
     {id : ssa.ValId} {value : FullVal}
     (bytecode : input.m.code.val[index.val]? = some instruction) (opcode : instruction.opcode = 64#u16)
     (arguments : instruction.args.val = [src.operand, dst.operand])
-    (srcRange : src.inRange state) (dstRange : dst.inRange state) (xFits : state.lay.nx.val ≤ 1024)
+    (srcRange : src.inRange state) (dstRange : dst.inRange state) (aliasFree : dst.unaliased state)
     (srcMapped : FnLift.rid state src.operand = ok (some srcSlot))
     (dstMapped : FnLift.rid state dst.operand = ok (some dstSlot))
     (binding : state.regs.val[srcSlot.val]? = some (some id))
@@ -657,7 +657,7 @@ theorem frame_move_step (runtime : Runtime World) (program : LiftGuard.SourcePro
         .next [] (source.advance.withRegs (source.frame.regs.write dst.beamSlot value)) ∧
       LiftFrame.RegistersAgree after entry (source.frame.regs.write dst.beamSlot value) target.frame.regs := by
   obtain ⟨after, emitted, blocks, _, successor⟩ := LiftFrame.frame_move_registers source.frame.regs target.frame.regs
-    state input index block entry bytecode opcode arguments srcRange dstRange xFits srcMapped dstMapped
+    state input index block entry bytecode opcode arguments srcRange dstRange aliasFree srcMapped dstMapped
     binding inside sourceRead agree
   have sameBlocks := congrArg FnLift.blocks blocks
   refine ⟨after, emitted, sameBlocks, ?_, successor⟩
@@ -673,15 +673,17 @@ theorem return_to_caller (runtime : Runtime World) (source : LiftGuard.SourcePro
     (targetAt : program.fetch t.frame.point = some (.reference (.control (.retMany [operand]))))
     (sourceRead : s.frame.regs 0 = some value) (targetRead : operand.read t.frame.regs = some value)
     (sourceStack : s.stack = ⟨beamCaller, 0, none⟩ :: beamStack)
-    (targetStack : t.stack = ⟨ssaCaller, targetCallerDst, some [dst]⟩ :: ssaStack) :
+    (targetStack : t.stack = ⟨ssaCaller, targetCallerDst, some [dst]⟩ :: ssaStack)
+    (plainCaller : ssaCaller.handlers = []) :
     LiftGuard.sourceStep runtime source s =
       .next [] ⟨{ beamCaller with regs := beamCaller.regs.write 0 value }, beamStack, s.process⟩ ∧
     LiftSsaExt.step runtime program t =
       .next [] ⟨{ ssaCaller with regs := ssaCaller.regs.write dst value }, ssaStack, t.process⟩ := by
   rw [LiftGuard.source_fetch_reference runtime source s sourceAt]
-  simp [FullBeam.exec, FullBeam.Src.read, sourceRead, LiftSsaExt.step_of_fetch runtime program t targetAt, LiftSsaExt.exec,
-    FullSsa.exec, FullSsa.execTerm, targetRead, returnValue, returnValues, sourceStack,
-    targetStack, RegFile.writeMany]
+  have clear := program.returnCaller_clear ⟨ssaCaller, targetCallerDst, some [dst]⟩ plainCaller
+  simp [FullBeam.exec, FullBeam.Src.read, sourceRead, LiftSsaExt.step_of_fetch runtime program t targetAt,
+    LiftSsaExt.exec, FullSsa.execTerm, targetRead, returnValue, returnValues, sourceStack,
+    LiftSsaExt.Program.returnInput, targetStack, clear, RegFile.writeMany]
 
 theorem top_return (runtime : Runtime World) (source : LiftGuard.SourceProgram)
     (program : LiftSsaExt.Program) (s t : State World)
@@ -694,7 +696,7 @@ theorem top_return (runtime : Runtime World) (source : LiftGuard.SourceProgram)
     LiftSsaExt.step runtime program t = .done [.evReturn value] (.returned value) := by
   rw [LiftGuard.source_fetch_reference runtime source s sourceAt]
   simp [FullBeam.exec, FullBeam.Src.read, sourceRead, LiftSsaExt.step_of_fetch runtime program t targetAt, LiftSsaExt.exec,
-    FullSsa.exec, FullSsa.execTerm, targetRead, returnValue, returnValues, sourceStack, targetStack]
+    FullSsa.execTerm, LiftSsaExt.Program.returnInput, targetRead, returnValue, returnValues, sourceStack, targetStack]
 
 def HandlerRow (ctx : Frontend.Context) (handler : Handler) (row : U32 × U32 × Bool) : Prop :=
   handler.slot = 1024 + row.1.val ∧ ctx.pc row.2.1.val = some handler.target ∧
@@ -1072,7 +1074,8 @@ theorem production_try_case_successor {core : ssa.SsaProgram} {s t : Frame}
     (effectShape : ∀ eff, FnLift.eff site.state site.bytecode = ok eff →
       eff.push = none ∧ eff.pop = some y ∧ eff.trim = 0#u32) :
     ∃ (next : Usize) (dsts : alloc.vec.Vec ssa.ValId) (cls reason trace : ssa.ValId)
-      (prefixRow : ssa.SsaBlock) (regs : alloc.vec.Vec (Option ssa.ValId)),
+      (prefixRow : ssa.SsaBlock) (regs : alloc.vec.Vec (Option ssa.ValId)) (clearedSlot : U32),
+      clearedSlot.val = site.state.lay.nx.val + y.val ∧
       next.val = site.bytecode.val + 1 ∧ site.lifted.emitsIn site.block next after ∧
       dsts.val = [cls, reason, trace] ∧
       after.blocks.val[site.current.val]? = some prefixRow ∧
@@ -1080,9 +1083,16 @@ theorem production_try_case_successor {core : ssa.SsaProgram} {s t : Frame}
         [.Prim dsts .GetException (alloc.vec.Vec.new ssa.ValId) none] ∧
       after.regs = ((regs.set 0#usize (some cls)).set 1#usize (some reason)).set 2#usize (some trace) ∧
       (∀ i < site.state.lay.nx.val, regs.val[i]? = some none) ∧
+      after.lay = site.state.lay ∧
+      regs.val.length = site.state.regs.val.length ∧
+      after.regs.val.length = site.state.regs.val.length ∧
+      (∀ i, site.state.lay.nx.val ≤ i →
+        regs.val[i]? = (site.state.regs.val.set clearedSlot.val none)[i]?) ∧
+      (∀ i, 3 ≤ i → site.state.lay.nx.val ≤ i →
+        after.regs.val[i]? = (site.state.regs.val.set clearedSlot.val none)[i]?) ∧
       FrameHandlersAgree site.context after { s with caught := none } { t with caught := none } := by
   obtain ⟨slot, popped, allocated, emitted, clobbered, cls, reason, trace, instruction,
-    _, poppedRun, poppedBlocks, poppedCur, allocatedShape, built, append, clobber, afterShape⟩ :=
+    clearedSlot, poppedRun, poppedBlocks, poppedCur, allocatedShape, built, append, clobber, afterShape⟩ :=
     LiftFrame.try_case_dispatch_fields bytecode opcode operand dispatch
   obtain ⟨dsts, resultSlots, rfl⟩ := get_exception_destinations built
   have emittedFields := LiftLiteral.emit_fields append
@@ -1120,8 +1130,32 @@ theorem production_try_case_successor {core : ssa.SsaProgram} {s t : Frame}
     have fields := (LiftFrame.apply_hstack_fields poppedRun).1
     rw [fields]
     exact bounded
-  exact ⟨next, dsts, cls, reason, trace, _, clobbered.regs, advance, emission, resultSlots,
-    finalRow, instructions, by rw [afterShape], registers, handlerRelation⟩
+  have poppedShape := (LiftFrame.apply_hstack_fields poppedRun).1
+  have emittedRegs : emitted.regs = site.state.regs.set (UScalar.cast .Usize slot) none := by
+    rw [emittedFields.1, allocatedShape, poppedShape]
+  have emittedLayout : emitted.lay = site.state.lay := by
+    rw [emittedFields.1, allocatedShape, poppedShape]
+  have afterLayout : after.lay = site.state.lay := by
+    rw [afterShape, clobberedFields.1]
+    exact emittedLayout
+  have clobberedWidth : clobbered.regs.val.length = site.state.regs.val.length := by
+    rw [clobberedFields.2.1, emittedRegs, alloc.vec.Vec.set_val_eq, List.length_set]
+  have width : after.regs.val.length = site.state.regs.val.length := by
+    rw [afterShape]
+    simpa only [alloc.vec.Vec.set_val_eq, List.length_set] using clobberedWidth
+  have untouched (i : Nat) (outside : site.state.lay.nx.val ≤ i) :
+      clobbered.regs.val[i]? = (site.state.regs.val.set slot.val none)[i]? := by
+    rw [clobberedFields.2.2.1 i (by simpa only [emittedLayout] using outside),
+      emittedRegs, alloc.vec.Vec.set_val_eq, BeamcProofs.Ssa.cast_usize]
+  refine ⟨next, dsts, cls, reason, trace, _, clobbered.regs, slot, clearedSlot, advance, emission, resultSlots,
+    finalRow, instructions, by rw [afterShape], registers, afterLayout, clobberedWidth,
+    width, untouched, ?_, handlerRelation⟩
+  intro i bank outside
+  rw [afterShape]
+  simp only [alloc.vec.Vec.set_val_eq, show (2#usize).val = 2 from rfl, show (1#usize).val = 1 from rfl,
+    show (0#usize).val = 0 from rfl, List.getElem?_set_ne (by omega : 2 ≠ i),
+    List.getElem?_set_ne (by omega : 1 ≠ i), List.getElem?_set_ne (by omega : 0 ≠ i)]
+  exact untouched i outside
 
 /-- A checked production exception edge executes at the projected failure
 instruction. The BEAM retains the actual Y slot from the lifter stack; SSA
@@ -1144,7 +1178,9 @@ theorem matched_emitted_failure {runtime : Runtime World} {core : ssa.SsaProgram
     ∃ s' t', LiftGuard.sourceStep runtime source s = .next events s' ∧
       LiftSsaExt.step runtime program t = .next events t' ∧
       FrameHandlersAgree site.context site.state s'.frame t'.frame ∧
-      s'.stack = s.stack ∧ t'.stack = t.stack ∧ s'.process = sProcess ∧ t'.process = tProcess := by
+      s'.stack = s.stack ∧ t'.stack = t.stack ∧ s'.process = sProcess ∧ t'.process = tProcess ∧
+      s'.frame.regs = s.frame.regs ∧ t'.frame.regs = t.frame.regs ∧
+      t'.frame.point = ⟨t.currentModule, handler.pc⟩ := by
   obtain ⟨beamHandler, rest, y, label, isCatch, top, handlerRow, raised, paired⟩ :=
     emitted_exception_handler (s := { s with process := sProcess }) (t := t)
       exc emitted site.handlers clear
@@ -1152,7 +1188,7 @@ theorem matched_emitted_failure {runtime : Runtime World} {core : ssa.SsaProgram
   let arrival := t.atPc handler.pc
   let t' : State World := ⟨{ arrival.frame with caught := some (handler.handler, exc) }, t.stack, tProcess⟩
   have sameKind : handler.handler.kind = beamHandler.kind := (kind _ _ _ top).trans handlerRow.2.2.symm
-  refine ⟨s', t', ?_, ?_, ?_, rfl, rfl, rfl, rfl⟩
+  refine ⟨s', t', ?_, ?_, ?_, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   · rw [beamRun, raised]
     simp [TracedStep.prepend, s']
   · rw [LiftSsaExt.caught_primitive_step runtime program t atCode read failed]
@@ -1341,8 +1377,13 @@ theorem matched_return (runtime : Runtime World) {core : ssa.SsaProgram} (source
     LiftGuard.sourceStep runtime source s = .next [] s' ∧
       ObservedSteps core runtime source program s t [] [] s' t' ∧ StatesAgree core s' t' := by
   dsimp only
+  have saved := agreement.saved
+  rw [sourceStack, targetStack] at saved
+  obtain ⟨⟨_, _, _, _, resumed⟩, _⟩ := List.forall₂_cons.mp saved
+  obtain ⟨frame⟩ := resumed value
+  have plain : ssaCaller.handlers = [] := frame.handlers.2.1
   obtain ⟨left, right⟩ := return_to_caller runtime source program s t sourceAt targetAt
-    sourceRead targetRead sourceStack targetStack
+    sourceRead targetRead sourceStack targetStack plain
   exact ⟨left, ObservedSteps.pair_step left right rfl,
     return_preserves_agreement s t value agreement sourceStack targetStack⟩
 
@@ -1651,7 +1692,7 @@ theorem matched_in_block_move {runtime : Runtime World} {core : ssa.SsaProgram}
     (sourceAt : source.fetch s.frame.point = some (.reference (.exec .move [.reg src.beamSlot] [dst.beamSlot])))
     (sourceRead : s.frame.regs src.beamSlot = some value)
     (srcRange : src.inRange site.state) (dstRange : dst.inRange site.state)
-    (xFits : site.state.lay.nx.val ≤ 1024)
+    (aliasFree : dst.unaliased site.state)
     (srcMapped : FnLift.rid site.state src.operand = ok (some srcSlot))
     (dstMapped : FnLift.rid site.state dst.operand = ok (some dstSlot))
     (binding : site.state.regs.val[srcSlot.val]? = some (some id))
@@ -1664,7 +1705,7 @@ theorem matched_in_block_move {runtime : Runtime World} {core : ssa.SsaProgram}
   dsimp only
   obtain ⟨after, dispatch, shape, regWidth, registers⟩ := LiftFrame.frame_move_registers s.frame.regs t.frame.regs
     site.state site.lifted.input site.bytecode site.block site.entry.params.val bytecode opcode operands
-    srcRange dstRange xFits srcMapped dstMapped binding inside sourceRead site.registers
+    srcRange dstRange aliasFree srcMapped dstMapped binding inside sourceRead site.registers
   obtain ⟨next, width, emission⟩ :=
     site.lifted.emitsIn_successor site.emission site.active stopAt within dispatch
   have advance : next.val = site.bytecode.val + 1 := by simpa using width
@@ -1724,7 +1765,7 @@ inductive RegisterStepSite (source : LiftGuard.SourceProgram) {core : ssa.SsaPro
       ins.opcode = 64#u16 → ins.args.val = [src.operand, dst.operand] →
       source.fetch s.frame.point = some (.reference (.exec .move [.reg src.beamSlot] [dst.beamSlot])) →
       s.frame.regs src.beamSlot = some value →
-      src.inRange site.state → dst.inRange site.state → site.state.lay.nx.val ≤ 1024 →
+      src.inRange site.state → dst.inRange site.state → dst.unaliased site.state →
       site.state.regs.val[src.liftSlot site.state]? = some (some id) →
       site.state.bend.val[site.block.val]? = some stop → site.bytecode < stop →
       site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1) →
@@ -1751,7 +1792,7 @@ theorem RegisterStepSite.simulate {runtime : Runtime World} {source : LiftGuard.
     cases step
     exact ⟨t, observed, agrees⟩
   cases coverage with
-  | @move ins src dst id value stop bytecode opcode operands fetched read srcRange dstRange xFits
+  | @move ins src dst id value stop bytecode opcode operands fetched read srcRange dstRange aliasFree
       binding stopAt within offset =>
     have srcInside := site.registerWidth.slot_inside srcRange
     have inside := site.registerWidth.slot_inside dstRange
@@ -1760,7 +1801,7 @@ theorem RegisterStepSite.simulate {runtime : Runtime World} {source : LiftGuard.
     obtain ⟨dstSlot, dstMapped, dstAddress⟩ := register_address site.state dst
       ((Nat.le_of_lt inside).trans site.registerWidth.2)
     obtain ⟨ran, observed, agrees⟩ := matched_in_block_move (target := target) agreement site
-      bytecode opcode operands fetched read srcRange dstRange xFits srcMapped dstMapped
+      bytecode opcode operands fetched read srcRange dstRange aliasFree srcMapped dstMapped
       (by simpa only [srcAddress] using binding) (by simpa only [dstAddress] using inside) stopAt within offset
     exact finish ran observed agrees
   | reset bytecode opcode fetched stopAt within offset =>
