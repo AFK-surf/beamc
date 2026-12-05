@@ -90,7 +90,22 @@ impl OversubscriptionBackoff {
 
     #[inline]
     fn is_active(&self, now_ns: u64) -> bool {
-        now_ns < self.spin_backoff_until_ns.load(Ordering::Relaxed)
+        let until = self.spin_backoff_until_ns.load(Ordering::Relaxed);
+        if until == 0 {
+            return false;
+        }
+        if now_ns < until {
+            return true;
+        }
+        // Reset an expired deadline to 0 so long-lived runtimes return to the zero-clock
+        // quiet fast path (`may_be_active() == false`) after oversubscription subsides.
+        let _ = self.spin_backoff_until_ns.compare_exchange(
+            until,
+            0,
+            Ordering::Relaxed,
+            Ordering::Relaxed,
+        );
+        false
     }
 
     /// Activates the runtime-wide idle-spin backoff window after observing OS preemption or
@@ -212,6 +227,9 @@ const FAST_WAKE_RESET_NS: u64 = 25_000;
 /// local backlog while CPU oversubscription backoff is active. Short fanout bursts that drain in
 /// tens of microseconds on the active scheduler(s) avoid paying >=250 us CFS wakeup/preemption
 /// stalls (BEAM `+scl`-style compaction), while sustained or CPU-bound backlogs still scale out.
+/// Note: if the running process enters a non-preemptible long NIF/BIF/large-heap GC stretch while
+/// a local wake is deferred, waking a sleeping peer is bounded by the next `enqueue()` or
+/// `run_loop` pop after that stretch returns (urgent and off-scheduler enqueues are never deferred).
 const OVERSUB_WAKE_AGE_NS: u64 = 200_000;
 
 /// Returns whether a local normal-priority backlog of `len` runnable processes on an already
@@ -864,6 +882,9 @@ pub struct Scheduler {
     /// `unpark()`; read by the woken scheduler on return from `park()` to detect OS runqueue
     /// oversubscription without any extra syscall.
     wake_sent_ns: AtomicU64,
+    /// Set by `enqueue()` when oversubscription compaction suppressed a local peer wakeup, so
+    /// `run_loop` only re-checks backlog age on the pop path when a wake was actually deferred.
+    wake_deferred: AtomicBool,
     thread: OnceLock<Thread>,
     timers: Mutex<TimerWheel>,
     /// Cached earliest deadline in `timers` (clamped to `< NO_TIMER_DEADLINE`), or
@@ -978,6 +999,7 @@ impl Scheduler {
             last_push_ns: AtomicU64::new(0),
             spin_backoff_until_ns: AtomicU64::new(0),
             wake_sent_ns: AtomicU64::new(0),
+            wake_deferred: AtomicBool::new(false),
             thread: OnceLock::new(),
             timers: Mutex::new(TimerWheel::new()),
             next_timer_deadline: AtomicU64::new(NO_TIMER_DEADLINE),
@@ -1062,75 +1084,79 @@ impl Scheduler {
         let n = rt.schedulers.len();
         for k in 1..n {
             let v = &rt.schedulers[(self.id + k) % n];
-            let has = if urgent_only {
-                v.urgent.load(Ordering::Relaxed) > 0
-            } else {
-                v.stealable(rt)
-            };
-            if !has {
-                continue;
+            if let Some(first) = self.steal_from(v, rt, urgent_only) {
+                return Some(first);
             }
-            let Ok(mut rq) = v.rq.try_lock() else {
-                continue;
-            };
-            let Some(pick) = (0..4).find(|&i| !rq.q[i].is_empty()) else {
-                continue;
-            };
-            if urgent_only && pick > 1 {
-                continue;
-            }
-            let take = if urgent_only {
-                1
-            } else {
-                rq.q[pick].len().div_ceil(2)
-            };
-            const STACK_STEAL_CAP: usize = 16;
-            if take <= STACK_STEAL_CAP {
-                let mut buf: [Option<ProcRef>; STACK_STEAL_CAP] = [const { None }; STACK_STEAL_CAP];
-                let mut count = 0usize;
-                for slot in buf.iter_mut().take(take) {
-                    if let Some(p) = rq.q[pick].pop_back() {
-                        *slot = Some(p);
-                        count += 1;
-                    } else {
-                        break;
-                    }
-                }
-                v.len.fetch_sub(count, Ordering::SeqCst);
-                if pick <= 1 {
-                    v.urgent.fetch_sub(count, Ordering::SeqCst);
-                    rt.urgent_total.fetch_sub(count, Ordering::Release);
-                }
-                drop(rq);
-                self.steals.fetch_add(1, Ordering::Relaxed);
-                let first = count.checked_sub(1).and_then(|i| buf[i].take());
-                for slot in buf.iter_mut().take(count.saturating_sub(1)) {
-                    if let Some(p) = slot.take() {
-                        self.push(p);
-                    }
-                }
-                return first;
-            }
-            let mut stolen: Vec<ProcRef> = Vec::with_capacity(take);
-            for _ in 0..take {
+        }
+        None
+    }
+
+    fn steal_from(&self, v: &Scheduler, rt: &Runtime, urgent_only: bool) -> Option<ProcRef> {
+        let has = if urgent_only {
+            v.urgent.load(Ordering::Relaxed) > 0
+        } else {
+            v.stealable(rt)
+        };
+        if !has {
+            return None;
+        }
+        let Ok(mut rq) = v.rq.try_lock() else {
+            return None;
+        };
+        let pick = (0..4).find(|&i| !rq.q[i].is_empty())?;
+        if urgent_only && pick > 1 {
+            return None;
+        }
+        let take = if urgent_only {
+            1
+        } else {
+            rq.q[pick].len().div_ceil(2)
+        };
+        const STACK_STEAL_CAP: usize = 16;
+        if take <= STACK_STEAL_CAP {
+            let mut buf: [Option<ProcRef>; STACK_STEAL_CAP] = [const { None }; STACK_STEAL_CAP];
+            let mut count = 0usize;
+            for slot in buf.iter_mut().take(take) {
                 if let Some(p) = rq.q[pick].pop_back() {
-                    stolen.push(p);
+                    *slot = Some(p);
+                    count += 1;
+                } else {
+                    break;
                 }
             }
-            v.len.fetch_sub(stolen.len(), Ordering::SeqCst);
+            v.len.fetch_sub(count, Ordering::SeqCst);
             if pick <= 1 {
-                v.urgent.fetch_sub(stolen.len(), Ordering::SeqCst);
-                rt.urgent_total.fetch_sub(stolen.len(), Ordering::Release);
+                v.urgent.fetch_sub(count, Ordering::SeqCst);
+                rt.urgent_total.fetch_sub(count, Ordering::Release);
             }
             drop(rq);
             self.steals.fetch_add(1, Ordering::Relaxed);
-            let first = stolen.pop();
-            for p in stolen {
-                self.push(p);
+            let first = count.checked_sub(1).and_then(|i| buf[i].take());
+            for slot in buf.iter_mut().take(count.saturating_sub(1)) {
+                if let Some(p) = slot.take() {
+                    self.push(p);
+                }
             }
             return first;
         }
-        None
+        let mut stolen: Vec<ProcRef> = Vec::with_capacity(take);
+        for _ in 0..take {
+            if let Some(p) = rq.q[pick].pop_back() {
+                stolen.push(p);
+            }
+        }
+        v.len.fetch_sub(stolen.len(), Ordering::SeqCst);
+        if pick <= 1 {
+            v.urgent.fetch_sub(stolen.len(), Ordering::SeqCst);
+            rt.urgent_total.fetch_sub(stolen.len(), Ordering::Release);
+        }
+        drop(rq);
+        self.steals.fetch_add(1, Ordering::Relaxed);
+        let first = stolen.pop();
+        for p in stolen {
+            self.push(p);
+        }
+        first
     }
 
     /// Whether an idle peer may steal from this queue: a backlog (two or more), or a lone
@@ -1484,21 +1510,24 @@ impl Scheduler {
                     spin_deadline_ns = 0;
                     self.stop_spinning(rt);
                 }
-                // Under oversubscription compaction, `enqueue()` defers waking sleeping peers
-                // for fresh local bursts; if our local queue still has remaining runnable work
-                // past `OVERSUB_WAKE_AGE_NS` (e.g., sustained or CPU-bound tasks that do not
-                // enqueue again), wake a peer now so parallel compute still scales out.
-                if self.len.load(Ordering::Relaxed) > 0
-                    && rt.sleepers.load(Ordering::Relaxed) > 0
-                    && rt.oversub.may_be_active()
-                {
-                    let now = rt.now_ns();
-                    let last_push = self.last_push_ns.load(Ordering::Relaxed);
-                    if !rt.oversub.is_active(now)
-                        || last_push == 0
-                        || now.saturating_sub(last_push) >= OVERSUB_WAKE_AGE_NS
-                    {
-                        wake_spinner(rt);
+                // Under oversubscription compaction, `enqueue()` sets `wake_deferred` only when
+                // it actually suppressed a local peer wakeup. Re-check backlog age only in that
+                // case so quiet/recovered runtimes pay zero clock or `wake_spinner` overhead here.
+                if self.wake_deferred.load(Ordering::Relaxed) {
+                    let rem = self.len.load(Ordering::Relaxed);
+                    if rem == 0 {
+                        self.wake_deferred.store(false, Ordering::Relaxed);
+                    } else {
+                        let now = rt.now_ns();
+                        if should_wake_peer_for_local_backlog(
+                            rem + 1,
+                            rt.oversub.is_active(now),
+                            now,
+                            self.last_push_ns.load(Ordering::Relaxed),
+                        ) {
+                            self.wake_deferred.store(false, Ordering::Relaxed);
+                            wake_spinner(rt);
+                        }
                     }
                 }
                 // Busy until the queue drains: a lone process this scheduler just woke stays
@@ -1972,20 +2001,22 @@ pub fn enqueue(pr: ProcRef) {
         wake_spinner(rt);
     } else {
         let len = s.len.load(Ordering::Relaxed);
-        if len > 1 && rt.sleepers.load(Ordering::Relaxed) > 0 {
-            let wake = if !rt.oversub.may_be_active() {
-                true
-            } else {
+        if len > 1 {
+            if !rt.oversub.may_be_active() {
+                wake_spinner(rt);
+            } else if rt.sleepers.load(Ordering::SeqCst) > 0 {
                 let now = rt.now_ns();
-                should_wake_peer_for_local_backlog(
+                if should_wake_peer_for_local_backlog(
                     len,
                     rt.oversub.is_active(now),
                     now,
                     s.last_push_ns.load(Ordering::Relaxed),
-                )
-            };
-            if wake {
-                wake_spinner(rt);
+                ) {
+                    s.wake_deferred.store(false, Ordering::Relaxed);
+                    wake_spinner(rt);
+                } else {
+                    s.wake_deferred.store(true, Ordering::Relaxed);
+                }
             }
         }
     }
@@ -4310,6 +4341,75 @@ mod tests {
         ));
         // Unrecorded push timestamp (0) fails open.
         assert!(should_wake_peer_for_local_backlog(2, true, push_ns, 0));
+
+        // Expired OversubscriptionBackoff deadline resets to 0 via CAS so `may_be_active()`
+        // returns to false on long-lived runtimes once oversubscription subsides.
+        let oversub = OversubscriptionBackoff::new();
+        assert!(!oversub.may_be_active());
+        oversub.note_oversubscription(push_ns);
+        assert!(oversub.may_be_active());
+        assert!(oversub.is_active(push_ns + SPIN_BACKOFF_COOLDOWN_NS - 1));
+        assert!(oversub.may_be_active());
+        assert!(!oversub.is_active(push_ns + SPIN_BACKOFF_COOLDOWN_NS));
+        assert!(
+            !oversub.may_be_active(),
+            "expired cooldown deadline must reset to 0 so quiet fast path resumes"
+        );
+    }
+
+    #[test]
+    fn steal_from_handles_stack_cap_16_and_vec_fallback_17() {
+        let rt = runtime();
+        let make_proc = |id: u64| -> ProcRef {
+            let proc = Process::new(
+                id,
+                crate::process::Entry::Rust(None),
+                crate::process::MIN_HEAP_SIZE,
+                crate::asm_ctx::alloc_stack(64 * 1024),
+            );
+            Arc::new(ProcCell {
+                p: UnsafeCell::new(proc),
+                sh: Shared {
+                    id,
+                    state: AtomicU32::new(ST_RUNNABLE),
+                    inbound: Default::default(),
+                    prio_hint: AtomicUsize::new(0),
+                    timed_out: AtomicU64::new(0),
+                    wait_gen: AtomicU64::new(0),
+                    idle_heap_deadline: AtomicU64::new(0),
+                    priority: AtomicU8::new(2),
+                    home: AtomicUsize::new(0),
+                    alive: AtomicBool::new(true),
+                    system: AtomicBool::new(false),
+                    literal_generation: AtomicU64::new(pterm::NO_BORROW),
+                    group_leader: Mutex::new(None),
+                },
+            })
+        };
+
+        // Case 1: 32 queued -> take = 16 (exact STACK_STEAL_CAP fast path).
+        // Case 2: 34 queued -> take = 17 (Vec fallback path).
+        for (total, expected_take) in [(32usize, 16usize), (34usize, 17usize)] {
+            let victim = Scheduler::new(97);
+            let stealer = Scheduler::new(98);
+            for i in 0..total {
+                victim.push(make_proc(980_000 + (total as u64) * 100 + i as u64));
+            }
+            let first = stealer
+                .steal_from(&victim, rt, false)
+                .expect("should steal half of victim queue");
+            assert_eq!(victim.len.load(Ordering::SeqCst), total - expected_take);
+            assert_eq!(stealer.len.load(Ordering::SeqCst), expected_take - 1);
+            let mut seen = std::collections::HashSet::new();
+            assert!(seen.insert(first.sh.id));
+            while let Some(p) = stealer.pop() {
+                assert!(seen.insert(p.sh.id), "duplicate stolen pid");
+            }
+            while let Some(p) = victim.pop() {
+                assert!(seen.insert(p.sh.id), "duplicate victim pid");
+            }
+            assert_eq!(seen.len(), total, "all processes accounted for without loss");
+        }
     }
 
     #[test]
