@@ -1,21 +1,21 @@
 %% Standalone closed-world adapter for erts_debug pure-Erlang helpers in beamc executables.
-%% All erts_debug BIFs are dispatched directly to beamrt's ERTS_DEBUG_FAMILY; this module
-%% supplies the Erlang-level wrappers (size/1, alloc_blocks_size/1) backed by real beamrt
-%% runtime accounting rather than ERTS-specific alloc_util system_info tuples.
+%% Core erts_debug BIFs are dispatched directly to beamrt's ERTS_DEBUG_FAMILY; this module
+%% supplies Erlang-level wrappers such as size/1.
+%% Note: alloc_blocks_size/1 is intentionally omitted from -export and stub definitions so
+%% static calls lower to Callee::Apply and resolve via bif::lookup_atoms into beamrt's
+%% ERTS_DEBUG_FAMILY without modifying beamc-core's BIF table.
 -module(erts_debug).
 -export([size/1, size_shared/1, flat_size/1, same/2, copy_shared/2,
          unaligned_bitstring/2, map_info/1, dist_ext_to_term/2,
          dirty/3, dirty_cpu/2, dirty_io/2,
          set_internal_state/2, get_internal_state/1,
          instructions/0, interpreter_size/0, breakpoint/2, disassemble/1,
-         lcnt_clear/0, lcnt_collect/0, lcnt_control/1, lcnt_control/2,
-         alloc_blocks_size/1]).
+         lcnt_clear/0, lcnt_collect/0, lcnt_control/1, lcnt_control/2]).
 
 size(Term) ->
     erts_debug:size_shared(Term).
 
 %% BIF stubs (dispatched to beamrt ERTS_DEBUG_FAMILY).
-alloc_blocks_size(_) -> erlang:nif_error(undef).
 size_shared(_) -> erlang:nif_error(undef).
 flat_size(_) -> erlang:nif_error(undef).
 same(_, _) -> erlang:nif_error(undef).
