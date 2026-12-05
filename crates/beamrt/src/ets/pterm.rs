@@ -6,8 +6,7 @@ use crate::heap::{self, HeapFrag, TermAlloc};
 use crate::nif::heap::{Heap, Term};
 use crate::process::Process;
 use crate::term::{self, Eterm};
-use std::collections::HashMap;
-use std::hash::{BuildHasher, Hasher, RandomState};
+use std::hash::{BuildHasher, RandomState};
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -68,47 +67,83 @@ impl PersistentSlab {
     }
 }
 
-/// Bucket addresses are already hashes of BEAM terms. Generate a fresh seed
-/// for structural hashing when starting an empty table.
 #[derive(Clone)]
-struct Prehashed {
+struct SnapshotEntry {
+    hash: u64,
+    key: Eterm,
+    value: Eterm,
+    shares_value: bool,
+    slab: Arc<PersistentSlab>,
+}
+
+/// Flat open-addressed RCU snapshot keyed by `term::hash_term(key, seed)`.
+/// Storing `hash`/`key`/`value`/`shares_value` inline eliminates the `Vec` and `Arc`
+/// pointer chases on every `persistent_term:get` lookup.
+#[derive(Clone)]
+struct Snapshot {
     seed: u64,
+    len: usize,
+    /// Power-of-two table with load factor <= 0.5 (never contains tombstones).
+    slots: Vec<Option<SnapshotEntry>>,
 }
 
-struct TermHash(u64);
+impl Snapshot {
+    fn from_entries(seed: u64, entries: Vec<SnapshotEntry>) -> Self {
+        let len = entries.len();
+        if len == 0 {
+            return Self {
+                seed,
+                len: 0,
+                slots: Vec::new(),
+            };
+        }
+        let cap = (len.saturating_mul(2)).next_power_of_two().max(8);
+        debug_assert!(cap > len && cap.is_power_of_two());
+        let mask = cap - 1;
+        let mut slots: Vec<Option<SnapshotEntry>> = vec![None; cap];
+        for entry in entries {
+            let mut idx = (entry.hash as usize) & mask;
+            while slots[idx].is_some() {
+                idx = (idx + 1) & mask;
+            }
+            slots[idx] = Some(entry);
+        }
+        Self { seed, len, slots }
+    }
 
-impl BuildHasher for Prehashed {
-    type Hasher = TermHash;
+    #[inline]
+    fn is_empty(&self) -> bool {
+        self.len == 0
+    }
 
-    fn build_hasher(&self) -> TermHash {
-        TermHash(0)
+    #[inline]
+    fn find(&self, key: Eterm) -> Option<&SnapshotEntry> {
+        if self.slots.is_empty() {
+            return None;
+        }
+        let hash = term::hash_term(key, self.seed);
+        let mask = self.slots.len() - 1;
+        let mut idx = (hash as usize) & mask;
+        loop {
+            let entry = self.slots[idx].as_ref()?;
+            if entry.hash == hash && (entry.key == key || term::eq_exact(entry.key, key)) {
+                return Some(entry);
+            }
+            idx = (idx + 1) & mask;
+        }
+    }
+
+    fn entries(&self) -> impl Iterator<Item = &SnapshotEntry> {
+        self.slots.iter().flatten()
     }
 }
-
-impl Hasher for TermHash {
-    fn write(&mut self, _: &[u8]) {
-        unreachable!("persistent_term hashes use u64 keys");
-    }
-
-    fn write_u64(&mut self, word: u64) {
-        self.0 = word;
-    }
-
-    fn finish(&self) -> u64 {
-        self.0
-    }
-}
-
-type Snapshot = HashMap<u64, Vec<Arc<PersistentSlab>>, Prehashed>;
 
 fn empty_snapshot() -> Snapshot {
-    Snapshot::with_hasher(Prehashed {
+    Snapshot {
         seed: RandomState::new().hash_one(0u64),
-    })
-}
-
-fn key_hash(snapshot: &Snapshot, key: Eterm) -> u64 {
-    term::hash_term(key, snapshot.hasher().seed)
+        len: 0,
+        slots: Vec::new(),
+    }
 }
 
 const STRIPES: usize = 64;
@@ -289,24 +324,18 @@ fn update(f: impl FnOnce(&Snapshot) -> Option<(Snapshot, Vec<Arc<PersistentSlab>
     true
 }
 
-fn find(snap: &Snapshot, key: Eterm) -> Option<&Arc<PersistentSlab>> {
-    snap.get(&key_hash(snap, key))?
-        .iter()
-        .find(|slab| term::eq_exact(slab.key, key))
-}
-
 /// Borrow a value on a compiled process. Rust-native callers use the copy
 /// path since their Rust stacks do not participate in compiled stack maps.
 pub(crate) fn get_for_process(p: &mut Process, key: Eterm) -> Option<Eterm> {
     read(|snapshot| {
-        let slab = find(snapshot, key)?;
-        if slab.shares_value() {
+        let entry = snapshot.find(key)?;
+        if entry.shares_value {
             if !p.started || p.is_rust_native() {
-                return Some(heap::copy_term(slab.value, p));
+                return Some(heap::copy_term(entry.value, p));
             }
             record_borrow(p);
         }
-        Some(slab.value)
+        Some(entry.value)
     })
 }
 
@@ -321,11 +350,14 @@ fn record_borrow(p: &mut Process) {
 
 /// Compatibility entry point for native users without a BEAM process.
 pub fn get(key: Term) -> Option<Arc<PersistentSlab>> {
-    read(|s| find(s, Eterm(key)).cloned())
+    read(|s| s.find(Eterm(key)).map(|entry| Arc::clone(&entry.slab)))
 }
 
 pub fn get_into(key: Term, out: &mut Heap) -> Option<Term> {
-    read(|s| find(s, Eterm(key)).map(|slab| heap::copy_term(slab.value, out).0))
+    read(|s| {
+        s.find(Eterm(key))
+            .map(|entry| heap::copy_term(entry.value, out).0)
+    })
 }
 
 pub fn put(key: Term, value: Term) {
@@ -339,7 +371,7 @@ pub fn put_new(key: Term, value: Term) -> bool {
 pub(crate) fn put_term(key: Eterm, value: Eterm, only_new: bool) -> bool {
     let mut accepted = true;
     update(|cur| {
-        let prev = find(cur, key);
+        let prev = cur.find(key);
         if let Some(old) = prev {
             if term::eq_exact(old.value, value) {
                 return None;
@@ -349,20 +381,34 @@ pub(crate) fn put_term(key: Eterm, value: Eterm, only_new: bool) -> bool {
                 return None;
             }
         }
-        let mut next = cur.clone();
-        let bucket = next.entry(key_hash(cur, key)).or_default();
-        if let Some(old) = prev {
-            bucket.retain(|slab| !Arc::ptr_eq(slab, old));
-        }
-        bucket.push(Arc::new(PersistentSlab::new(key, value)));
-        Some((next, prev.cloned().into_iter().collect()))
+        let slab = Arc::new(PersistentSlab::new(key, value));
+        let new_entry = SnapshotEntry {
+            hash: term::hash_term(slab.key, cur.seed),
+            key: slab.key,
+            value: slab.value,
+            shares_value: slab.shares_value(),
+            slab,
+        };
+        let mut entries: Vec<SnapshotEntry> = cur
+            .entries()
+            .filter(|e| prev.is_none_or(|old| !Arc::ptr_eq(&e.slab, &old.slab)))
+            .cloned()
+            .collect();
+        entries.push(new_entry);
+        let next = Snapshot::from_entries(cur.seed, entries);
+        Some((next, prev.map(|e| Arc::clone(&e.slab)).into_iter().collect()))
     });
     accepted
 }
 
 pub fn erase_all() {
     update(|cur| {
-        (!cur.is_empty()).then(|| (empty_snapshot(), cur.values().flatten().cloned().collect()))
+        (!cur.is_empty()).then(|| {
+            (
+                empty_snapshot(),
+                cur.entries().map(|e| Arc::clone(&e.slab)).collect(),
+            )
+        })
     });
 }
 
@@ -372,26 +418,24 @@ pub fn erase(key: Term) -> bool {
 
 pub(crate) fn erase_term(key: Eterm) -> bool {
     update(|cur| {
-        let old = find(cur, key)?;
-        let mut next = cur.clone();
-        let hash = key_hash(cur, key);
-        if let Some(bucket) = next.get_mut(&hash) {
-            bucket.retain(|slab| !Arc::ptr_eq(slab, old));
-            if bucket.is_empty() {
-                next.remove(&hash);
-            }
-        }
-        Some((next, vec![Arc::clone(old)]))
+        let old = cur.find(key)?;
+        let entries: Vec<SnapshotEntry> = cur
+            .entries()
+            .filter(|e| !Arc::ptr_eq(&e.slab, &old.slab))
+            .cloned()
+            .collect();
+        let next = Snapshot::from_entries(cur.seed, entries);
+        Some((next, vec![Arc::clone(&old.slab)]))
     })
 }
 
 /// `persistent_term:info/0`: live entries and storage, excluding retired slabs.
 pub fn info() -> (usize, usize) {
     read(|s| {
-        s.values().flatten().fold((0, 0), |(count, bytes), slab| {
+        s.entries().fold((0, 0), |(count, bytes), entry| {
             (
                 count + 1,
-                bytes + size_of::<PersistentSlab>() + slab.storage.allocated_bytes(),
+                bytes + size_of::<PersistentSlab>() + entry.slab.storage.allocated_bytes(),
             )
         })
     })
@@ -405,7 +449,8 @@ pub(crate) fn get_all_for_process(p: &mut Process) -> Vec<(Eterm, Eterm)> {
     read(|snapshot| {
         let mut borrowed = false;
         let mut entries = Vec::new();
-        for slab in snapshot.values().flatten() {
+        for entry in snapshot.entries() {
+            let slab = &entry.slab;
             let key = if slab.shares(slab.key) {
                 if can_borrow {
                     borrowed = true;
@@ -437,12 +482,11 @@ pub(crate) fn get_all_for_process(p: &mut Process) -> Vec<(Eterm, Eterm)> {
 
 pub(crate) fn get_all_terms<A: TermAlloc>(out: &mut A) -> Vec<(Eterm, Eterm)> {
     read(|s| {
-        s.values()
-            .flatten()
-            .map(|slab| {
+        s.entries()
+            .map(|entry| {
                 (
-                    heap::copy_term(slab.key, out),
-                    heap::copy_term(slab.value, out),
+                    heap::copy_term(entry.key, out),
+                    heap::copy_term(entry.value, out),
                 )
             })
             .collect()
@@ -488,23 +532,30 @@ mod tests {
         ];
 
         for (shape, make_key) in shapes {
-            let mut snapshot = Snapshot::with_hasher(Prehashed { seed: 0 });
+            let mut entries = Vec::with_capacity(1024);
             let mut source = HeapFrag::new();
             let mut occupied = [false; 2048];
             for i in 0..1024 {
                 let key = make_key(&mut source, i);
-                let hash = key_hash(&snapshot, key);
+                let hash = term::hash_term(key, 0);
                 occupied[(hash & 2047) as usize] = true;
-                let slab = PersistentSlab::new(key, Eterm::small(i as i64));
-                snapshot.entry(hash).or_default().push(Arc::new(slab));
+                let slab = Arc::new(PersistentSlab::new(key, Eterm::small(i as i64)));
+                entries.push(SnapshotEntry {
+                    hash,
+                    key: slab.key,
+                    value: slab.value,
+                    shares_value: slab.shares_value(),
+                    slab,
+                });
             }
+            let snapshot = Snapshot::from_entries(0, entries);
 
             // Regenerate the keys independently of the slabs that own the index.
             let mut queries = HeapFrag::new();
             for i in 0..1024 {
                 let key = make_key(&mut queries, i);
                 assert_eq!(
-                    find(&snapshot, key).map(|slab| slab.value),
+                    snapshot.find(key).map(|entry| entry.value),
                     Some(Eterm::small(i as i64))
                 );
             }
@@ -611,7 +662,7 @@ mod tests {
                         // Exercise the compiled reader's generation protocol with
                         // Rust explicit roots so we can assert addresses and counts.
                         let term = read(|snapshot| {
-                            let slab = find(snapshot, key).unwrap();
+                            let slab = &snapshot.find(key).unwrap().slab;
                             record_borrow(proc.process());
                             slab.value
                         });
@@ -742,8 +793,8 @@ mod tests {
 
         // Record the published slab addresses for zero-copy and post-sweep assertions.
         read(|snapshot| {
-            let val_slab = find(snapshot, val_key).unwrap();
-            let key_slab = find(snapshot, box_key).unwrap();
+            let val_slab = &snapshot.find(val_key).unwrap().slab;
+            let key_slab = &snapshot.find(box_key).unwrap().slab;
             assert!(val_slab.shares_value());
             assert!(key_slab.shares_storage());
             assert!(!key_slab.shares_value());
@@ -788,5 +839,105 @@ mod tests {
         assert_eq!(GET_ALL_BORROW_RESULT.load(Ordering::Acquire), 1);
 
         assert!(erase_term(val_key));
+    }
+
+    #[test]
+    fn flat_snapshot_handles_collisions_growth_and_rebuilds_without_tombstones() {
+        // 1. Forced hash collisions wrapping around the end of the table (slot cap - 1 -> 0).
+        let seed = 0;
+        let cap_for_4 = 8usize;
+        let forced_hash = (cap_for_4 - 1) as u64;
+        let keys = [
+            Eterm::small(101),
+            Eterm::small(102),
+            Eterm::small(103),
+            Eterm::small(104),
+        ];
+        let entries: Vec<SnapshotEntry> = keys
+            .iter()
+            .enumerate()
+            .map(|(i, &k)| {
+                let slab = Arc::new(PersistentSlab::new(k, Eterm::small((i + 1) as i64)));
+                SnapshotEntry {
+                    hash: forced_hash,
+                    key: slab.key,
+                    value: slab.value,
+                    shares_value: slab.shares_value(),
+                    slab,
+                }
+            })
+            .collect();
+        let snap = Snapshot::from_entries(seed, entries);
+        assert_eq!(snap.len, 4);
+        assert_eq!(snap.slots.len(), cap_for_4);
+        assert!(snap.slots[cap_for_4 - 1].is_some());
+        assert!(snap.slots[0].is_some());
+        assert!(snap.slots[1].is_some());
+        assert!(snap.slots[2].is_some());
+
+        // 2. Power-of-two capacity growth across load-factor boundaries (0..=20).
+        for count in [0usize, 1, 4, 5, 8, 9, 16, 17, 20] {
+            let mut list = Vec::with_capacity(count);
+            for i in 0..count {
+                let k = Eterm::small(i as i64);
+                let v = Eterm::small((i * 3) as i64);
+                let slab = Arc::new(PersistentSlab::new(k, v));
+                list.push(SnapshotEntry {
+                    hash: term::hash_term(k, seed),
+                    key: slab.key,
+                    value: slab.value,
+                    shares_value: slab.shares_value(),
+                    slab,
+                });
+            }
+            let s = Snapshot::from_entries(seed, list);
+            assert_eq!(s.len, count);
+            if count == 0 {
+                assert!(s.is_empty());
+                assert!(s.slots.is_empty());
+                assert!(s.find(Eterm::small(0)).is_none());
+            } else {
+                assert!(s.slots.len().is_power_of_two());
+                assert!(s.len * 2 <= s.slots.len());
+                for i in 0..count {
+                    assert_eq!(
+                        s.find(Eterm::small(i as i64)).map(|e| e.value),
+                        Some(Eterm::small((i * 3) as i64))
+                    );
+                }
+                assert!(s.find(Eterm::small(count as i64 + 100)).is_none());
+            }
+        }
+
+        // 3. Live overwrite and erase rebuilds through the RCU store.
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let k1 = crate::atom::atom("pterm_flat_k1");
+        let k2 = crate::atom::atom("pterm_flat_k2");
+        let mut frag = HeapFrag::new();
+        let boxed_val = heap::make_tuple(&mut frag, &[Eterm::small(7), Eterm::small(8)]);
+
+        put_term(k1, Eterm::small(1), false);
+        put_term(k2, Eterm::small(2), false);
+        read(|s| {
+            let e1 = s.find(k1).unwrap();
+            assert_eq!(e1.value, Eterm::small(1));
+            assert!(!e1.shares_value);
+        });
+
+        // Overwrite immediate with boxed value -> shares_value flips to true.
+        put_term(k1, boxed_val, false);
+        read(|s| {
+            let e1 = s.find(k1).unwrap();
+            assert!(e1.shares_value);
+            assert!(term::eq_exact(e1.value, boxed_val));
+        });
+
+        // Erase k1 -> k2 remains intact with no tombstones.
+        assert!(erase_term(k1));
+        read(|s| {
+            assert!(s.find(k1).is_none());
+            assert_eq!(s.find(k2).map(|e| e.value), Some(Eterm::small(2)));
+        });
+        assert!(erase_term(k2));
     }
 }
