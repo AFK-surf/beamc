@@ -1372,6 +1372,33 @@ unsafe fn walk_bounded_iolist<
                 if *steps + 1 == limit {
                     break 'walk false;
                 }
+                // Fast path for byte-aligned HDR_HEAP_BIN (>90% of JSON/protocol iolist chunks),
+                // avoiding `binary::as_bytes` subtag dispatch on every chunk.
+                if head.is_boxed() && head.subtag() == abi::HDR_HEAP_BIN {
+                    let bits = head.word(0);
+                    if bits & 7 == 0 {
+                        let n = (bits >> 3) as usize;
+                        if n > MAX_BYTES - *len {
+                            break 'walk false;
+                        }
+                        if n != 0 {
+                            let src = head
+                                .boxed_ptr()
+                                .add(beamc_core::abi_names::term_layout::HEAP_BIN_DATA)
+                                as *const u8;
+                            if SMALL_COPY {
+                                copy_small_bytes(src, dst.add(*len), n);
+                            } else {
+                                core::ptr::copy_nonoverlapping(src, dst.add(*len), n);
+                            }
+                            *len += n;
+                        }
+                        *steps += 2;
+                        *cur = tail;
+                        continue;
+                    }
+                    break 'walk false;
+                }
                 let Some(bytes) = crate::binary::as_bytes(head) else {
                     break 'walk false;
                 };
@@ -1480,7 +1507,6 @@ fn short_iolist_to_binary(p: &mut Process, mut cur: Eterm) -> BifResult {
     short_iolist_to_binary_medium(p, prefix, pending, cur, steps, limit)
 }
 
-#[cold]
 #[inline(never)]
 fn short_iolist_to_binary_medium(
     p: &mut Process,
