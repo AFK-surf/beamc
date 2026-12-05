@@ -7,8 +7,10 @@ import BeamcProofs.Opt.FullPassSound.ExtractedStutteringBridge
 import BeamcProofs.Opt.FullPassSound.ExtractedPassFullTrace
 import BeamcProofs.Opt.FullPassSound.ExtractedPassFullTraceComplete
 import BeamcProofs.Opt.FullPassSound.ExtractedCorePassesFullTrace
+import BeamcProofs.Opt.FullPassSound.ExtractedEscapeSroaBsmFullTrace
 import BeamcProofs.Opt.FullPassSound.RealOptimizeProgramFullTrace
 import BeamcProofs.Opt.FullPassSound.RealOptimizeProgramFullTraceWitness
+import BeamcProofs.Opt.FullPassSound.NonEmptyPassClosedLoopWitness
 import BeamcProofs.Opt.FullPassSound.FullTracePipeline
 
 /-! # Pure-Symbolic `FullTraceRefines` Top-Level Aggregator
