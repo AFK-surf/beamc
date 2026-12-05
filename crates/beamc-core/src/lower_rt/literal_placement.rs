@@ -22,18 +22,37 @@ fn record_uses(sites: &mut [UseSite], uses: &[ValId], block: usize, first: usize
     }
 }
 
+type LiteralMove = (usize, usize, u32, u32);
+
 pub(super) fn sink(f: &mut SsaFunction) {
+    let (moves, moved) = plan(f);
+    apply_moves(f, &moves, &moved);
+}
+
+fn has_large_pool(f: &SsaFunction) -> bool {
+    if f.blocks.len() < 32 {
+        return false;
+    }
+    let mut count = 0;
+    let mut block = 0;
+    while block < f.blocks.len() && count < 64 {
+        let rows = &f.blocks[block].instrs;
+        let mut index = 0;
+        while index < rows.len() && count < 64 {
+            if matches!(rows[index], SsaInstr::ConstLiteral { .. }) {
+                count += 1;
+            }
+            index += 1;
+        }
+        block += 1;
+    }
+    count == 64
+}
+
+fn plan(f: &SsaFunction) -> (Vec<LiteralMove>, Vec<bool>) {
     // Only scan uses in functions with a large literal pool.
-    if f.blocks.len() < 32
-        || f.blocks
-            .iter()
-            .flat_map(|block| &block.instrs)
-            .filter(|ins| matches!(ins, SsaInstr::ConstLiteral { .. }))
-            .take(64)
-            .count()
-            < 64
-    {
-        return;
+    if !has_large_pool(f) {
+        return (Vec::new(), Vec::new());
     }
 
     let mut sites = Vec::new();
@@ -69,28 +88,50 @@ pub(super) fn sink(f: &mut SsaFunction) {
             }
         }
     }
+    moves.sort_unstable();
+    (moves, moved)
+}
+
+// Aeneas models mem::replace directly.
+#[allow(clippy::mem_replace_with_default)]
+fn apply_moves(f: &mut SsaFunction, moves: &[LiteralMove], moved: &[bool]) {
     if moves.is_empty() {
         return;
     }
-    moves.sort_unstable();
     let mut next = 0;
-    for (block, body) in f.blocks.iter_mut().enumerate() {
-        let at = core::mem::take(&mut body.instrs);
-        let count = at.len();
-        body.instrs.reserve(count);
-        for (index, instr) in at.into_iter().enumerate() {
-            place(&mut body.instrs, &moves, &mut next, block, index);
-            if !matches!(instr, SsaInstr::ConstLiteral { dst, .. } if moved[dst.0 as usize]) {
-                body.instrs.push(instr);
-            }
-        }
-        place(&mut body.instrs, &moves, &mut next, block, count);
+    let mut block = 0;
+    while block < f.blocks.len() {
+        let old = core::mem::replace(&mut f.blocks[block].instrs, Vec::new());
+        f.blocks[block].instrs = apply_block(old, moves, moved, &mut next, block);
+        block += 1;
     }
+}
+
+fn apply_block(
+    mut old: Vec<SsaInstr>,
+    moves: &[LiteralMove],
+    moved: &[bool],
+    next: &mut usize,
+    block: usize,
+) -> Vec<SsaInstr> {
+    let count = old.len();
+    let mut instrs = Vec::with_capacity(count);
+    let mut index = 0;
+    while index < count {
+        place(&mut instrs, moves, next, block, index);
+        let instr = core::mem::replace(&mut old[index], SsaInstr::RecvRemove);
+        if !matches!(instr, SsaInstr::ConstLiteral { dst, .. } if moved[dst.0 as usize]) {
+            instrs.push(instr);
+        }
+        index += 1;
+    }
+    place(&mut instrs, moves, next, block, count);
+    instrs
 }
 
 fn place(
     instrs: &mut Vec<SsaInstr>,
-    moves: &[(usize, usize, u32, u32)],
+    moves: &[LiteralMove],
     next: &mut usize,
     block: usize,
     index: usize,
