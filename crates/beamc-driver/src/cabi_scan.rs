@@ -10,6 +10,9 @@ use std::path::PathBuf;
 
 const CABI_PREFIX: &[u8] = b"beamc_cabi__";
 const CABI_PREFIX_DARWIN: &[u8] = b"_beamc_cabi__";
+const GNU_LTO_SYM_PREFIX: &[u8] = b"__gnu_lto_";
+const GNU_LTO_SEC_PREFIX: &[u8] = b".gnu.lto_";
+const SHN_XINDEX: usize = 0xFFFF;
 
 const AR_MAGIC: &[u8; 8] = b"!<arch>\n";
 const AR_HDR_LEN: usize = 60;
@@ -28,6 +31,17 @@ const LC_SYMTAB: u32 = 0x02;
 const N_STAB: u8 = 0xE0;
 const N_TYPE: u8 = 0x0E;
 const N_UNDF: u8 = 0x00;
+
+/// Policy gate for `emit_cabi_wrappers`:
+/// - Non-executable (`--emit obj`) always emits C-ABI wrappers.
+/// - Non-standalone executables (no `--entry`, e.g. C harness providing `main`
+///   that may look up `beamc_export_table.cabi`) always emit C-ABI wrappers
+///   whenever `--link-extra` is non-empty.
+/// - Standalone executables with `--link-extra` emit C-ABI wrappers only if
+///   an external object/archive references `beamc_cabi__*` (or fails open).
+pub fn should_emit_cabi_wrappers(emit_exe: bool, standalone: bool, extra: &[PathBuf]) -> bool {
+    !emit_exe || (!extra.is_empty() && (!standalone || link_extra_needs_cabi_wrappers(extra)))
+}
 
 /// Returns `true` if any `--link-extra` input references an undefined
 /// `beamc_cabi__*` (or Darwin `_beamc_cabi__*`) symbol, or if any input
@@ -138,6 +152,7 @@ fn scan_elf64_le(buf: &[u8]) -> Option<bool> {
     let e_shoff = usize::try_from(read_u64_le(buf, 40)?).ok()?;
     let e_shentsize = usize::from(read_u16_le(buf, 58)?);
     let e_shnum_raw = usize::from(read_u16_le(buf, 60)?);
+    let e_shstrndx_raw = usize::from(read_u16_le(buf, 62)?);
     if e_shoff == 0 || e_shentsize < 64 {
         return None;
     }
@@ -161,9 +176,36 @@ fn scan_elf64_le(buf: &[u8]) -> Option<bool> {
         buf.get(off..off.checked_add(e_shentsize)?)
     };
 
+    // Fail open on GCC LTO objects whose `.gnu.lto_*` sections hide real symbol refs.
+    let shstrndx = if e_shstrndx_raw == SHN_XINDEX {
+        usize::try_from(read_u32_le(shdr(0)?, 40)?).ok()?
+    } else {
+        e_shstrndx_raw
+    };
+    let shstrtab = if shstrndx != 0 && shstrndx < shnum {
+        let s = shdr(shstrndx)?;
+        if read_u32_le(s, 4)? == SHT_STRTAB {
+            let off = usize::try_from(read_u64_le(s, 24)?).ok()?;
+            let sz = usize::try_from(read_u64_le(s, 32)?).ok()?;
+            buf.get(off..off.checked_add(sz)?)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
     let mut found_symtab = false;
     for idx in 0..shnum {
         let s = shdr(idx)?;
+        if let Some(shstr) = shstrtab {
+            let sh_name = usize::try_from(read_u32_le(s, 0)?).ok()?;
+            if sh_name != 0
+                && cstr_at(shstr, sh_name).is_some_and(|n| n.starts_with(GNU_LTO_SEC_PREFIX))
+            {
+                return None;
+            }
+        }
         let sh_type = read_u32_le(s, 4)?;
         if sh_type != SHT_SYMTAB && sh_type != SHT_DYNSYM {
             continue;
@@ -190,12 +232,18 @@ fn scan_elf64_le(buf: &[u8]) -> Option<bool> {
         for i in 0..count {
             let entry = &sym_bytes[i * sym_entsize..(i + 1) * sym_entsize];
             let st_name = usize::try_from(read_u32_le(entry, 0)?).ok()?;
+            if st_name == 0 {
+                continue;
+            }
+            let name = cstr_at(strtab, st_name)?;
+            // GCC slim LTO emits `__gnu_lto_slim` (typically SHN_COMMON) while hiding
+            // actual undefined references in GIMPLE bytecode: fail open.
+            if name.starts_with(GNU_LTO_SYM_PREFIX) {
+                return None;
+            }
             let st_shndx = read_u16_le(entry, 6)?;
-            if st_shndx == SHN_UNDEF && st_name != 0 {
-                let name = cstr_at(strtab, st_name)?;
-                if is_cabi_symbol(name) {
-                    return Some(true);
-                }
+            if st_shndx == SHN_UNDEF && is_cabi_symbol(name) {
+                return Some(true);
             }
         }
     }
@@ -542,5 +590,125 @@ mod tests {
         assert!(link_extra_needs_cabi_wrappers(&[PathBuf::from(
             "/nonexistent/beamc-cabi-scan-missing.o"
         )]));
+    }
+
+    #[test]
+    fn elf_gnu_lto_slim_symbol_and_section_fail_open() {
+        // GCC slim LTO marks objects with `__gnu_lto_slim` (SHN_COMMON = 0xFFF2).
+        let lto_sym = make_elf64_obj(&[
+            (b"__gnu_lto_slim", 0xFFF2),
+            (b"enif_alloc", SHN_UNDEF),
+        ]);
+        assert!(bytes_need_cabi_wrappers(&lto_sym));
+
+        // `.gnu.lto_*` section name in shstrtab also triggers fail-open.
+        let mut obj = make_elf64_obj(&[(b"enif_alloc", SHN_UNDEF)]);
+        let sh_off = u64::from_le_bytes(obj[40..48].try_into().unwrap()) as usize;
+        // Replace strtab at shdr[2] with a shstrtab containing `.gnu.lto_.symtab\0`
+        // and point e_shstrndx = 2, shdr[1].sh_name = 1.
+        let s1 = sh_off + 64;
+        let s2 = sh_off + 128;
+        let str_off = u64::from_le_bytes(obj[s2 + 24..s2 + 32].try_into().unwrap()) as usize;
+        let lto_sec = b"\0.gnu.lto_.symtab\0";
+        let new_str_off = obj.len();
+        obj.extend_from_slice(lto_sec);
+        // Add a 4th section (shdr[3]) as shstrtab; easiest is to point e_shstrndx = 3.
+        let new_sh_off = obj.len().next_multiple_of(8);
+        obj.resize(new_sh_off + 4 * 64, 0);
+        let old_sh = obj[sh_off..sh_off + 3 * 64].to_vec();
+        obj[new_sh_off..new_sh_off + 3 * 64].copy_from_slice(&old_sh);
+        // shdr[1].sh_name = 1 -> ".gnu.lto_.symtab"
+        obj[new_sh_off + 64..new_sh_off + 68].copy_from_slice(&1u32.to_le_bytes());
+        // shdr[3]: SHT_STRTAB pointing to `lto_sec`
+        let s3 = new_sh_off + 192;
+        obj[s3 + 4..s3 + 8].copy_from_slice(&SHT_STRTAB.to_le_bytes());
+        obj[s3 + 24..s3 + 32].copy_from_slice(&(new_str_off as u64).to_le_bytes());
+        obj[s3 + 32..s3 + 40].copy_from_slice(&(lto_sec.len() as u64).to_le_bytes());
+        obj[40..48].copy_from_slice(&(new_sh_off as u64).to_le_bytes());
+        obj[60..62].copy_from_slice(&4u16.to_le_bytes()); // e_shnum = 4
+        obj[62..64].copy_from_slice(&3u16.to_le_bytes()); // e_shstrndx = 3
+        let _ = (s1, str_off);
+        assert!(bytes_need_cabi_wrappers(&obj));
+    }
+
+    #[test]
+    fn elf_dynsym_and_extended_shnum_zero() {
+        // SHT_DYNSYM (type 11) with undefined `beamc_cabi__*` must be detected.
+        let mut dynsym = make_elf64_obj(&[(b"beamc_cabi__dyn__f__1", SHN_UNDEF)]);
+        let sh_off = u64::from_le_bytes(dynsym[40..48].try_into().unwrap()) as usize;
+        dynsym[sh_off + 64 + 4..sh_off + 64 + 8].copy_from_slice(&SHT_DYNSYM.to_le_bytes());
+        assert!(bytes_need_cabi_wrappers(&dynsym));
+
+        // Extended section numbering: e_shnum == 0, real count in shdr[0].sh_size.
+        let mut ext_clean = make_elf64_obj(&[(b"enif_alloc", SHN_UNDEF)]);
+        let sh_off = u64::from_le_bytes(ext_clean[40..48].try_into().unwrap()) as usize;
+        ext_clean[60..62].copy_from_slice(&0u16.to_le_bytes());
+        ext_clean[sh_off + 32..sh_off + 40].copy_from_slice(&3u64.to_le_bytes());
+        assert!(!bytes_need_cabi_wrappers(&ext_clean));
+
+        let mut ext_dirty = make_elf64_obj(&[(b"beamc_cabi__ext__f__0", SHN_UNDEF)]);
+        let sh_off = u64::from_le_bytes(ext_dirty[40..48].try_into().unwrap()) as usize;
+        ext_dirty[60..62].copy_from_slice(&0u16.to_le_bytes());
+        ext_dirty[sh_off + 32..sh_off + 40].copy_from_slice(&3u64.to_le_bytes());
+        assert!(bytes_need_cabi_wrappers(&ext_dirty));
+    }
+
+    #[test]
+    fn macho_fat_binary_scans_all_slices() {
+        let make_fat = |slices: &[&[u8]]| -> Vec<u8> {
+            let hdr_len = 8 + slices.len() * 20;
+            let mut out = vec![0u8; hdr_len];
+            out[0..4].copy_from_slice(&FAT_MAGIC_BE.to_be_bytes());
+            out[4..8].copy_from_slice(&(slices.len() as u32).to_be_bytes());
+            for (i, s) in slices.iter().enumerate() {
+                let off = out.len() as u32;
+                let sz = s.len() as u32;
+                let base = 8 + i * 20;
+                out[base + 8..base + 12].copy_from_slice(&off.to_be_bytes());
+                out[base + 12..base + 16].copy_from_slice(&sz.to_be_bytes());
+                out.extend_from_slice(s);
+            }
+            out
+        };
+        let clean_slice = make_macho64_obj(&[(b"_enif_make_int", 0x01)]);
+        let dirty_slice = make_macho64_obj(&[(b"_beamc_cabi__fat__f__1", 0x01)]);
+
+        assert!(!bytes_need_cabi_wrappers(&make_fat(&[&clean_slice, &clean_slice])));
+        assert!(bytes_need_cabi_wrappers(&make_fat(&[&clean_slice, &dirty_slice])));
+    }
+
+    #[test]
+    fn archive_gnu_long_member_name_scans_member() {
+        let nif = make_elf64_obj(&[(b"enif_alloc", SHN_UNDEF)]);
+        let harness = make_elf64_obj(&[(b"beamc_cabi__long__f__1", SHN_UNDEF)]);
+        let longtab = b"very_long_nif_object_name.o/\nvery_long_harness_name.o/\n";
+
+        let clean = make_ar(&[(b"//", longtab), (b"/0", &nif)]);
+        assert!(!bytes_need_cabi_wrappers(&clean));
+
+        let dirty = make_ar(&[(b"//", longtab), (b"/0", &nif), (b"/29", &harness)]);
+        assert!(bytes_need_cabi_wrappers(&dirty));
+    }
+
+    #[test]
+    fn should_emit_cabi_wrappers_gates_only_standalone_exe() {
+        let tmp = std::env::temp_dir().join(format!(
+            "beamc-cabi-scan-gate-{}.o",
+            std::process::id()
+        ));
+        let nif = make_elf64_obj(&[(b"enif_inspect_binary", SHN_UNDEF)]);
+        std::fs::write(&tmp, &nif).expect("write temp nif object");
+        let extra = vec![tmp.clone()];
+
+        // Standalone exe + static NIF -> skip C-ABI wrappers.
+        assert!(!should_emit_cabi_wrappers(true, true, &extra));
+        // Non-standalone exe (e.g. C harness providing main without --entry) -> keep wrappers.
+        assert!(should_emit_cabi_wrappers(true, false, &extra));
+        // Object emission (`--emit obj`) -> always keep wrappers.
+        assert!(should_emit_cabi_wrappers(false, false, &extra));
+        // Standalone exe with no `--link-extra` -> skip wrappers.
+        assert!(!should_emit_cabi_wrappers(true, true, &[]));
+
+        let _ = std::fs::remove_file(&tmp);
     }
 }

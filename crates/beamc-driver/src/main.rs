@@ -16,7 +16,7 @@ use beamc_driver::treeshake::{
 use beamc_driver::{
     append_entry_glue_for_link, compile_beams_cas_timed_with_func_masks,
     compile_beams_timed_with_func_masks, decode_beam, encode_func_masks_salt, entry_xentry_symbol,
-    link_extra_needs_cabi_wrappers, pre_treeshake_cache_key, program_cache_key, write_object,
+    pre_treeshake_cache_key, program_cache_key, should_emit_cabi_wrappers, write_object,
     PreTreeShakeKeyInputs, Timings,
 };
 
@@ -318,8 +318,14 @@ fn main() {
         .unwrap_or_else(|e| fail(e));
         runtime_libs = vec![rt];
     }
-    let emit_cabi_wrappers =
-        !emit_exe || (!extra.is_empty() && link_extra_needs_cabi_wrappers(&extra));
+    let emit_cabi_wrappers = should_emit_cabi_wrappers(emit_exe, standalone, &extra);
+    if emit_exe && standalone && !extra.is_empty() {
+        timings.mark(if emit_cabi_wrappers {
+            "cabi_scan(emit)"
+        } else {
+            "cabi_scan(skip)"
+        });
+    }
     let defer_on_load = entry.as_ref().is_some_and(|(module, function, arity)| {
         (module.as_str(), function.as_str(), *arity) == ("init", "boot", 1)
     });

@@ -20,7 +20,7 @@ pub mod pipeline;
 pub mod treeshake;
 pub mod v3_cache;
 
-pub use cabi_scan::link_extra_needs_cabi_wrappers;
+pub use cabi_scan::{link_extra_needs_cabi_wrappers, should_emit_cabi_wrappers};
 pub use pipeline::Timings;
 
 use std::borrow::Cow;
