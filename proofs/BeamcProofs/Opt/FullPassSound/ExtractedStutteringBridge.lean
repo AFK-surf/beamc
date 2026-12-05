@@ -109,6 +109,31 @@ theorem _root_.BeamcProofs.Opt.FullPassSound.StageProgress.ofFullTraceRefines
     (fun {_} runtime valid linked call process {_ _} validCall ht hs =>
       (full runtime valid linked call process validCall ht hs).infinite)
 
+/-- Lift per-call `FullTraceRefines` together with `StageBoundary` and target
+`CoreToFullSsa.program` lowering directly into a `ProductionOptStage`
+(automatically discharging `PreemptionCertificate` via `preemption_of_core_lowering`). -/
+theorem _root_.BeamcProofs.Opt.FullPassSound.ProductionOptStage.ofFullTraceRefines
+    {contract : ProgramPassContract}
+    {core : ssa.SsaProgram} {external : Exports} {source target : Program}
+    (lowered : CoreToFullSsa.program core external = some target)
+    (boundary : StageBoundary source target)
+    (full : ∀ {World : Type} (runtime : Runtime World),
+      contract runtime → source.RuntimeLinked runtime →
+      ∀ (call : ExportedCall) (process : Process World) {t s : Point},
+        call.ValidFor source → call.entry target = some t → call.entry source = some s →
+        FullTraceRefines runtime source target
+          (State.initial s process call.args) (State.initial t process call.args)) :
+    ProductionOptStage contract source target where
+  sound := fun runtime valid =>
+    { exports := boundary.exports
+      signatures := boundary.signatures
+      atoms := boundary.atoms
+      finite := fun linked call process {_ _} validCall ht hs =>
+        (full runtime valid linked call process validCall ht hs).finite
+      infinite := fun linked call process {_ _} validCall ht hs =>
+        (full runtime valid linked call process validCall ht hs).infinite
+      preemption := fun _ _ => ⟨preemption_of_core_lowering lowered runtime⟩ }
+
 /-! ## Section 1: Bridge to Real Extracted `opt.sink.sink_boxes` (Reusing `sinkSite_progress`) -/
 
 /-- Lift a single real `SinkSimulation.Sweep` (`before → after`) to

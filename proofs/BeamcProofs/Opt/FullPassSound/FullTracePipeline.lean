@@ -124,28 +124,13 @@ theorem optimizeProgramsUnder_fullTraceRefines {contract : ProgramPassContract}
   (ProductionPipeline.ofProgramPassesUnder passes source).fullTraceRefines
     runtime valid linked call process validCall ht hs
 
-/-- Reflexivity of `FullTraceRefines`. -/
-theorem FullTraceRefines.refl {World : Type} {runtime : Runtime World}
-    (program : Program) (s : State World) :
-    FullTraceRefines runtime program program s s where
-  finite := fun _ h => h
-  infinite := InfiniteTraceRefines.refl _ _
-
-/-- Transitivity of `FullTraceRefines`. -/
-theorem FullTraceRefines.trans {World : Type} {runtime : Runtime World}
-    {p₁ p₂ p₃ : Program} {s₁ s₂ s₃ : State World}
-    (h₁₂ : FullTraceRefines runtime p₁ p₂ s₁ s₂)
-    (h₂₃ : FullTraceRefines runtime p₂ p₃ s₂ s₃) :
-    FullTraceRefines runtime p₁ p₃ s₁ s₃ where
-  finite := fun trace h => h₁₂.finite trace (h₂₃.finite trace h)
-  infinite := infinite_refines_trans h₂₃.infinite h₁₂.infinite
-
 /-- Compose any two `ProductionOptStage`s (such as `ofSinkFullTrace`,
 `ofSpecLoopFullTrace`, `ofBsmFullTrace`, `ofSroaFullTrace`, `ofSroaPhisFullTrace`,
 `ofDualAbiFullTrace`, `ofDualAbiRedirectFullTrace`, `ofUnboxFloatsFullTrace`,
 `ofUnboxScalarFullTrace`, `ofUnboxScalarOnProjectionFullTrace`,
-`ofUnrollCountedDirectFullTrace`, `ofUnrollCountedFullTrace`, or any
-zero-`PairedStepProgress` `All12` stage) directly to `FullTraceRefines`. -/
+`ofUnrollCountedDirectFullTrace`, `ofUnrollCountedFullTrace`,
+`ofRealOptimizeProgramFullTrace`, `ofRealOptimizeProgramWithStatsFullTrace`, or
+any zero-`PairedStepProgress` `All12` stage) directly to `FullTraceRefines`. -/
 theorem ProductionOptStage.comp_fullTraceRefines {contract : ProgramPassContract}
     {p₁ p₂ p₃ : Program}
     (first : ProductionOptStage contract p₁ p₂)
@@ -174,17 +159,18 @@ theorem ProductionPipeline.append_fullTraceRefines {contract : ProgramPassContra
       (State.initial s process call.args) (State.initial t process call.args) :=
   (first.append second).fullTraceRefines runtime valid linked call process validCall ht hs
 
-/-- Pure-symbolic end-to-end pipeline entry point covering the complete
-extracted optimization stage chain (`RemoveUnreachable` → `MergeBlocks` →
-`LocalFixpoint`/`CanonCmps` → `Inline`/`InlineResolve` → `NativeTco` →
-`Specret` → `Bsm` → `Sroa` → `SroaPhis` → `DualAbi`/`DualAbiRedirect` →
-`UnboxFloats`/`UnboxScalar` → `SpecLoop` → `UnrollCounted` → `SinkBoxes` →
-`Escape`), with zero `cbv` and zero `*Cbv` transitive dependency.
+/-- Generic 15-slot `ProductionPipeline` stage combinator projecting an arbitrary
+sequential composition of 15 `ProductionPipeline` phases directly to `FullTraceRefines`
+with zero `cbv` and zero `*Cbv` transitive dependency.
 
-Each phase accepts any `ProductionPipeline contract pᵢ pᵢ₊₁` (instantiated by
+Each slot accepts any `ProductionPipeline contract pᵢ pᵢ₊₁` (instantiated by
 `ProductionPipeline.nil` when a phase is skipped, `ProductionPipeline.single`
 for a single `of*FullTrace` / `of*Closed` / `ofEscape*` stage, or an arbitrary
-multi-pass sub-pipeline). -/
+multi-pass sub-pipeline). For the **actual Aeneas-extracted production driver
+schedule** (`opt.optimize_program` / `opt.optimize_program_with_stats`,
+`crates/beamc-core/src/opt.rs:254-546`), see
+`RealOptimizeProgramFullTrace.extracted_optimize_program_with_stats_fullTraceRefines`
+and `ProductionOptStage.ofRealOptimizeProgramWithStatsFullTrace`. -/
 theorem fullExtractedPipeline_fullTraceRefines {contract : ProgramPassContract}
     {p₀ p₁ p₂ p₃ p₄ p₅ p₆ p₇ p₈ p₉ p₁₀ p₁₁ p₁₂ p₁₃ p₁₄ p₁₅ : Program}
     (removeUnreachable : ProductionPipeline contract p₀ p₁)
