@@ -1168,10 +1168,7 @@ fn dispatch(p: &mut Process, op: u32, mut rd: Rd, nargs: usize, branch_only: boo
             };
         }
         OP_RECV_TIMEOUT => {
-            if p.recv_timer.take().is_some() {
-                p.shared().wait_gen.fetch_add(1, Ordering::SeqCst);
-            }
-            p.mbox.reset();
+            recv_timeout(p);
             return 1;
         }
         OP_RECV_MARKER_RESERVE => {
@@ -1401,6 +1398,14 @@ fn nif_loaded(m: Eterm, f: Eterm, arity: Eterm) -> bool {
     }
 }
 
+#[inline]
+fn recv_timeout(p: &mut Process) {
+    if p.recv_timer.take().is_some() {
+        p.shared().wait_gen.fetch_add(1, Ordering::SeqCst);
+    }
+    p.mbox.reset();
+}
+
 extern "C" fn prim_impl(ctx: *mut ProcessCtx, desc: u64, nargs: u64) -> u64 {
     let p = unsafe { from_ctx(ctx) };
     let desc = descriptor(desc);
@@ -1412,10 +1417,7 @@ extern "C" fn prim_impl(ctx: *mut ProcessCtx, desc: u64, nargs: u64) -> u64 {
         }
         if op == OP_RECV_TIMEOUT {
             // Resetting receive cursors on timeout cannot allocate, GC, or raise.
-            if p.recv_timer.take().is_some() {
-                p.shared().wait_gen.fetch_add(1, Ordering::SeqCst);
-            }
-            p.mbox.reset();
+            recv_timeout(p);
             return 1;
         }
         if op == OP_NIF_START {

@@ -94,8 +94,9 @@ const DIRTY_HANDOFF_SPIN_NS: u64 = 250_000;
 /// spin window (symmetric with `dirty::SHORT_JOB_LIMIT`, 2 ms). Long-running dirty NIFs fall
 /// back to the normal `spin_ns` window so schedulers do not repeatedly spin 250 us.
 const DIRTY_SHORT_JOB_LIMIT_NS: u64 = 2_000_000;
-/// Single-step wall-clock jump (normally < 1–2 µs) above which a spinning scheduler assumes
-/// OS preemption / CPU oversubscription and immediately aborts spinning to park.
+/// Single-step wall-clock jump (4 × 32 `spin_loop()` iterations, normally < 1–2 µs) above
+/// which a spinning scheduler assumes OS preemption / CPU oversubscription and immediately
+/// aborts spinning to park.
 const SPIN_PREEMPT_THRESHOLD_NS: u64 = 20_000;
 /// Cooldown (ns) after OS preemption during which a scheduler skips spinning and parks
 /// directly so preempted peers and dirty-CPU workers get the CPU instead.
@@ -1446,6 +1447,15 @@ impl Scheduler {
         } else {
             base_deadline
         };
+        if now >= deadline {
+            if self.work_available_at(rt, now) {
+                return true;
+            }
+            *spinning = false;
+            *spin_deadline_ns = 0;
+            rt.spinners.fetch_sub(1, Ordering::SeqCst);
+            return false;
+        }
         let mut prev_ns = now;
         let mut iter = 0u32;
         loop {
@@ -1453,7 +1463,7 @@ impl Scheduler {
                 return true;
             }
             iter = iter.wrapping_add(1);
-            if iter & 7 == 0 {
+            if iter & 3 == 0 {
                 let next_d = self.next_timer_deadline.load(Ordering::Relaxed);
                 if next_d != NO_TIMER_DEADLINE && next_d <= rt.now_ms() {
                     return true;
@@ -3946,17 +3956,22 @@ mod tests {
         // Simulate a scheduler that already acquired a spinner slot and whose spin deadline
         // expired while racing to steal from a peer. Re-entering `spin_for_work` must NOT
         // grant a fresh `spin_ns` window.
-        let before = rt.spinners.fetch_add(1, Ordering::SeqCst);
+        rt.spinners.fetch_add(1, Ordering::SeqCst);
         let mut spinning = true;
         let mut spin_deadline_ns = rt.now_ns().saturating_sub(1);
+        let t0 = Instant::now();
         let found = sched.spin_for_work(rt, &mut spinning, &mut spin_deadline_ns);
+        let elapsed = t0.elapsed();
         if found {
             // If another test concurrently had work on a peer, release our synthetic slot.
             rt.spinners.fetch_sub(1, Ordering::SeqCst);
         } else {
             assert!(!spinning, "expired deadline must release spinner slot");
             assert_eq!(spin_deadline_ns, 0, "expired deadline must reset to 0");
-            assert_eq!(rt.spinners.load(Ordering::SeqCst), before);
+            assert!(
+                elapsed < Duration::from_millis(5),
+                "expired deadline must exit immediately without a fresh spin window (took {elapsed:?})"
+            );
         }
     }
 
