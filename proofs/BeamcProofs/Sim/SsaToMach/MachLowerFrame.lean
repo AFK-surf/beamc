@@ -126,4 +126,35 @@ theorem frame_size_for_layout (target : Target) (content : U32)
     contentSize ▸ contains
   exact ⟨frame, result, ⟨_, _, _, _, _, layoutFits⟩, rfl, rfl, rfl, rfl, rfl, aligned⟩
 
+/-- Ordered half-open frame intervals for spills, saved registers, stack
+allocations, and binary-match webs. An earlier interval ends at or before
+the start of every later interval. -/
+theorem frame_regions_ordered (layout : MachFrameLayout) :
+    ([(0, layout.spillBytes), (layout.spillBytes, layout.stackBase),
+      (layout.stackBase, layout.webBase),
+      (layout.webBase, layout.webBase + 32 * layout.webCount)] :
+        List (Nat × Nat)).Pairwise (fun a b => a.2 ≤ b.1) := by
+  simp [MachFrameLayout.webBase, MachFrameLayout.stackBase]
+  omega
+
+/-- Nonnegative entries of the production save table name aligned words in
+the save region. Two register indices cannot name the same save word. -/
+structure RegisterSaveArea (layout : MachFrameLayout) (saved : Slice I32) : Prop where
+  fits : ∀ (i : Nat) (off : I32), saved.val[i]? = some off → 0 ≤ off.val →
+    (layout.spillBytes : Int) ≤ off.val ∧ off.val + 8 ≤ layout.stackBase ∧ off.val % 8 = 0
+  unique : ∀ (i j : Nat) (off : I32), saved.val[i]? = some off → saved.val[j]? = some off →
+    0 ≤ off.val → i = j
+
+/-- Accepted registers are below 64, so the stack-map lookup and the cold
+stub's direct register-index lookup select the same table entry. -/
+theorem saved_register_index {reg : U8} (valid : reg.val < 64) :
+    (UScalar.cast .Usize (reg &&& 63#u8)).val = reg.val := by
+  have masked : reg &&& 63#u8 = reg := by
+    apply UScalar.eq_of_val_eq
+    rw [UScalar.val_and, show (63#u8 : U8).val = 2 ^ 6 - 1 from rfl,
+      Nat.and_two_pow_sub_one_eq_mod]
+    exact Nat.mod_eq_of_lt valid
+  rw [masked]
+  simp
+
 end BeamcProofs.Sim.SsaToMach.MachLowerFrame

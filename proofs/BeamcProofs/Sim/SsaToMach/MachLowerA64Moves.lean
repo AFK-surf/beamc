@@ -72,10 +72,10 @@ private theorem scaled_offset (off : I32) (valid : ScaledOff off) :
   rw [toInt_cond, value]
   split <;> omega
 
-private def MoveWord (op : mach.MachOp) (word : BitVec 32) : Prop :=
+def MoveWord (op : mach.MachOp) (word : BitVec 32) : Prop :=
   ∀ m s, MoveRegsRel m s →
     ∃ inst next, decodeA64 word = some inst ∧ ExecA64 s inst next ∧
-      next.pc = s.pc + 4 ∧ MoveRegsRel (effOp op m) next
+      next.pc = s.pc + 4 ∧ next.nzcv = s.nzcv ∧ MoveRegsRel (effOp op m) next
 
 private theorem emit_mem (e : A64Emitter) (load : Bool) (r b : U8) (off : I32)
     (reg : MoveTracked r.val) (base : MoveBase b.val) (scaled : ScaledOff off)
@@ -96,7 +96,8 @@ private theorem emit_mem (e : A64Emitter) (load : Bool) (r b : U8) (off : I32)
       · exact store_scaled_spec e r b off (by omega) scaled room
       · exact load_scaled_spec e r b off (by omega) scaled room
     obtain ⟨e', w, run, bytes, decoded⟩ := emitted
-    refine ⟨e', w, run, bytes, fun m s same => ⟨_, _, decoded, ExecA64.ldStImm, ?_, ?_⟩⟩
+    refine ⟨e', w, run, bytes, fun m s same => ⟨_, _, decoded, ExecA64.ldStImm, ?_, ?_, ?_⟩⟩
+    · cases load <;> simp [A64St.transfer64, A64St.adv, wz_r5 s r gpr.1]
     · cases load <;> simp [A64St.transfer64, A64St.adv, wz_r5 s r gpr.1]
     · rw [addr m s same]
       cases load
@@ -111,7 +112,8 @@ private theorem emit_mem (e : A64Emitter) (load : Bool) (r b : U8) (off : I32)
       · exact store_d_scaled_spec e r b off fpr.1 scaled room
       · exact load_d_scaled_spec e r b off fpr.1 scaled room
     obtain ⟨e', w, run, bytes, decoded⟩ := emitted
-    refine ⟨e', w, run, bytes, fun m s same => ⟨_, _, decoded, ExecA64.ldStImmD, ?_, ?_⟩⟩
+    refine ⟨e', w, run, bytes, fun m s same => ⟨_, _, decoded, ExecA64.ldStImmD, ?_, ?_, ?_⟩⟩
+    · cases load <;> simp [A64St.transferD, A64St.adv, A64St.wd]
     · cases load <;> simp [A64St.transferD, A64St.adv, A64St.wd]
     · rw [addr m s same]
       cases load
@@ -120,18 +122,29 @@ private theorem emit_mem (e : A64Emitter) (load : Bool) (r b : U8) (off : I32)
       · simpa only [A64St.transferD, A64St.adv, ↓reduceIte, A64St.wd, d_reg5 r fpr, same.mem,
           effOp, MState.load64] using update_rel same (.inr fpr) (m.mem.read64 (m.addr b.val off))
 
-private theorem no_fusion (e : A64Emitter) (d s : U8) {op : mach.MachOp}
-    (fragment : MoveFragment op) : A64Emitter.fuse_mov e d s op = ok (false, e) := by
+/-- The follower cannot consume the preceding register move. This includes
+calls, unconditional and conditional branches, and tail jumps. -/
+def NoMoveFusion : mach.MachOp → Prop
+  | .AluRR _ _ _ | .AluRI _ _ _ | .Shift _ _ _ => False
+  | _ => True
+
+theorem fuse_mov_at_boundary (e : A64Emitter) (d s : U8) {op : mach.MachOp}
+    (boundary : NoMoveFusion op) : A64Emitter.fuse_mov e d s op = ok (false, e) := by
   cases op <;> try contradiction
   all_goals
     simp only [A64Emitter.fuse_mov]
     split <;> first | rfl | (split <;> first | rfl |
       (split <;> first | rfl | (split <;> rfl)))
 
+private theorem move_cannot_fuse {op : mach.MachOp} (fragment : MoveFragment op) :
+    NoMoveFusion op := by
+  cases op <;> first | exact trivial | contradiction
+
+
 private theorem emit_move_reg (e : A64Emitter) (st : OpsState) (ops : Slice mach.MachOp)
     (i : Usize) (pb : U32) (d s : U8) (atI : ops.val[i.val]? = some (.MovRR d s))
     (dst : MoveTracked d.val) (src : MoveTracked s.val)
-    (fragment : ∀ (j : Nat) op, ops.val[j]? = some op → MoveFragment op)
+    (following : ∀ next, ops.val[i.val + 1]? = some next → NoMoveFusion next)
     (room : e.buf.val.length + 4 ≤ U32.max) :
     ∃ e' w, encode.aarch64.emit_op e st ops i pb = ok (1#usize, e', st) ∧
       e'.buf.val = e.buf.val ++ le32 w ∧ MoveWord (.MovRR d s) w := by
@@ -144,6 +157,7 @@ private theorem emit_move_reg (e : A64Emitter) (st : OpsState) (ops : Slice mach
         have := ops.property
         rw [show (1#usize : Usize).val = 1 from rfl, UScalar.max_USize_eq]
         omega)
+      change next.val = i.val + 1 at nextVal
       have noFprD := fpr_lt d dg.1
       have noFprS := fpr_lt s sg.1
       simp only [encode.aarch64.emit_op, slice_index_ok' ops i _ atI, bind_ok, noFprD, noFprS,
@@ -152,11 +166,12 @@ private theorem emit_move_reg (e : A64Emitter) (st : OpsState) (ops : Slice mach
       · have nextInside : next.val < ops.val.length := hasNext
         have nextOp := List.getElem?_eq_getElem nextInside
         rw [ite_eq_left hasNext, slice_index_ok' ops next _ nextOp, bind_ok,
-          no_fusion e d s (fragment _ _ nextOp)]
+          fuse_mov_at_boundary e d s (following _ (by rwa [← nextVal]))]
         simp [word, written]
       · simp [hasNext, word, written]
     · intro m cpu same
-      refine ⟨_, _, decoded, ExecA64.logicReg, ?_, ?_⟩
+      refine ⟨_, _, decoded, ExecA64.logicReg, ?_, ?_, ?_⟩
+      · simp [A64St.adv, wz_r5 cpu d dg.1]
       · simp [A64St.adv, wz_r5 cpu d dg.1]
       · rw [ite_eq_right (by decide)]
         have zero : cpu.rz 31 = 0 := by simp [A64St.rz]
@@ -168,31 +183,31 @@ private theorem emit_move_reg (e : A64Emitter) (st : OpsState) (ops : Slice mach
       simp [floatInst, fpr_lt d dg.1, a64_fpr_tag s sf]
     obtain ⟨e', w, run, bytes, decoded⟩ := float_emit_op_spec e st ops i pb _ _ atI inst room
     refine ⟨e', w, run, bytes, fun m cpu same => ⟨_, _, decoded, ExecA64.fmovXD,
-      by simp [A64St.adv, wz_r5 cpu d dg.1], ?_⟩⟩
+      by simp [A64St.adv, wz_r5 cpu d dg.1], by simp [A64St.adv, wz_r5 cpu d dg.1], ?_⟩⟩
     simpa only [A64St.adv, wz_r5 cpu d dg.1, fp_rel same sf, effOp] using
       update_rel same (.inl dg) (m.regs s.val)
   · have inst : floatInst (.MovRR d s) = some (.fmovDX (d.bv.setWidth 5) (s.bv.setWidth 5)) := by
       simp [floatInst, a64_fpr_tag d df, fpr_lt s sg.1]
     obtain ⟨e', w, run, bytes, decoded⟩ := float_emit_op_spec e st ops i pb _ _ atI inst room
-    refine ⟨e', w, run, bytes, fun m cpu same => ⟨_, _, decoded, ExecA64.fmovDX, rfl, ?_⟩⟩
+    refine ⟨e', w, run, bytes, fun m cpu same => ⟨_, _, decoded, ExecA64.fmovDX, rfl, rfl, ?_⟩⟩
     simpa only [A64St.adv, A64St.wd, d_reg5 d df, reg_rel same sg, effOp] using
       update_rel same (.inr df) (m.regs s.val)
   · have inst : floatInst (.MovRR d s) = some (.fmovDD (d.bv.setWidth 5) (s.bv.setWidth 5)) := by
       simp [floatInst, a64_fpr_tag d df, a64_fpr_tag s sf]
     obtain ⟨e', w, run, bytes, decoded⟩ := float_emit_op_spec e st ops i pb _ _ atI inst room
-    refine ⟨e', w, run, bytes, fun m cpu same => ⟨_, _, decoded, ExecA64.fmovDD, rfl, ?_⟩⟩
+    refine ⟨e', w, run, bytes, fun m cpu same => ⟨_, _, decoded, ExecA64.fmovDD, rfl, rfl, ?_⟩⟩
     simpa only [A64St.adv, A64St.wd, d_reg5 d df, fp_rel same sf, effOp] using
       update_rel same (.inr df) (m.regs s.val)
 
 private theorem emit_one (e : A64Emitter) (st : OpsState) (ops : Slice mach.MachOp)
     (i : Usize) (pb : U32) (op : mach.MachOp) (atI : ops.val[i.val]? = some op)
-    (fragment : ∀ (j : Nat) op, ops.val[j]? = some op → MoveFragment op)
+    (valid : MoveFragment op)
+    (following : ∀ next, ops.val[i.val + 1]? = some next → NoMoveFusion next)
     (room : e.buf.val.length + 4 ≤ U32.max) :
     ∃ e' w, encode.aarch64.emit_op e st ops i pb = ok (1#usize, e', st) ∧
       e'.buf.val = e.buf.val ++ le32 w ∧ MoveWord op w := by
-  have valid := fragment _ _ atI
   cases op <;> try contradiction
-  case MovRR d s => exact emit_move_reg e st ops i pb d s atI valid.1 valid.2 fragment room
+  case MovRR d s => exact emit_move_reg e st ops i pb d s atI valid.1 valid.2 following room
   case Load r b off =>
     obtain ⟨e', w, run, bytes, sound⟩ := emit_mem e true r b off valid.1 valid.2.1 valid.2.2 room
     change e.load r b off = ok e' at run
@@ -203,6 +218,40 @@ private theorem emit_one (e : A64Emitter) (st : OpsState) (ops : Slice mach.Mach
     change e.store r b off = ok e' at run
     exact ⟨e', w, by simp only [encode.aarch64.emit_op, slice_index_ok' ops i _ atI, run, bind_ok],
       bytes, sound⟩
+
+/-- At any operation inside a move window, the production function
+emitter consumes one operation and appends its verified word. The final
+operation may look ahead into the following code, which must start with
+an instruction that cannot fuse with a move. -/
+theorem emit_move_window {ops : Slice mach.MachOp} {earlier moved tail : List mach.MachOp}
+    {next : mach.MachOp} (embedded : ops.val = earlier ++ moved ++ next :: tail)
+    (valid : ∀ (k : Nat) op, moved[k]? = some op → MoveFragment op)
+    (boundary : NoMoveFusion next) {i : Usize} {k : Nat} (atIndex : i.val = earlier.length + k)
+    (inWindow : k < moved.length) (e : A64Emitter) (st : OpsState) (pb : U32)
+    (room : e.buf.val.length + 4 ≤ U32.max) :
+    ∃ op e' word, moved[k]? = some op ∧
+      encode.aarch64.emit_op e st ops i pb = ok (1#usize, e', st) ∧
+      e'.buf.val = e.buf.val ++ le32 word ∧ MoveWord op word := by
+  have inMove := List.getElem?_eq_getElem inWindow
+  have earlierIndex (p : Nat) : (earlier.length + p) - earlier.length = p := by omega
+  have here : ops.val[i.val]? = some moved[k] := by
+    rw [embedded, List.append_assoc, atIndex, List.getElem?_append_right (by omega), earlierIndex,
+      List.getElem?_append_left inWindow]
+    exact inMove
+  have safeNext : ∀ op, ops.val[i.val + 1]? = some op → NoMoveFusion op := by
+    intro op found
+    have adjacent : i.val + 1 = earlier.length + (k + 1) := by omega
+    rw [embedded, List.append_assoc, adjacent, List.getElem?_append_right (by omega), earlierIndex] at found
+    by_cases inMove : k + 1 < moved.length
+    · rw [List.getElem?_append_left inMove] at found
+      exact move_cannot_fuse (valid _ _ found)
+    · have last : k + 1 = moved.length := by omega
+      rw [last, List.getElem?_append_right (by omega), Nat.sub_self] at found
+      cases Option.some.inj found
+      exact boundary
+  obtain ⟨e', word, emitted, bytes, sound⟩ := emit_one e st ops i pb _ here
+    (valid _ _ inMove) safeNext room
+  exact ⟨_, e', word, inMove, emitted, bytes, sound⟩
 
 private theorem move_words_snoc {ops : List mach.MachOp} {ws : List (BitVec 32)}
     (before : List.Forall₂ MoveWord ops ws) (next : MoveWord op w) :
@@ -238,7 +287,8 @@ private theorem emit_loop (e0 : A64Emitter) (st : OpsState) (ops : Slice mach.Ma
         have byteLength : e.buf.val.length = e0.buf.val.length + 4 * i.val := by
           rw [bytes, List.length_append, flat_len, ← prefixLength]
         obtain ⟨e', w, emitted, expanded, word⟩ :=
-          emit_one e st ops i pb _ atI fragment (by omega)
+          emit_one e st ops i pb _ atI (fragment _ _ atI)
+            (fun _ found => move_cannot_fuse (fragment _ _ found)) (by omega)
         obtain ⟨j, add, atJ⟩ := uadd_ok i 1#usize (by
           have := ops.property
           rw [show (1#usize : Usize).val = 1 from rfl, UScalar.max_USize_eq]
@@ -261,14 +311,14 @@ private theorem run_words {ops : List mach.MachOp} {ws : List (BitVec 32)}
     (paired : List.Forall₂ MoveWord ops ws) {code : List U8} {m : MState} {s : A64St}
     (bytes : CodeAt code s.pc ws) (entry : MoveRegsRel m s) :
     ∃ last, Star (a64LTS code) s [] last ∧ last.pc = s.pc + 4 * ws.length ∧
-      MoveRegsRel (applyMoveOps m ops) last := by
+      last.nzcv = s.nzcv ∧ MoveRegsRel (applyMoveOps m ops) last := by
   induction paired generalizing m s with
-  | nil => exact ⟨s, .refl _, by simp, entry⟩
+  | nil => exact ⟨s, .refl _, by simp, rfl, entry⟩
   | cons word _ ih =>
-    obtain ⟨_, middle, decoded, stepped, pc, next⟩ := word m s entry
+    obtain ⟨_, middle, decoded, stepped, pc, flags, next⟩ := word m s entry
     have first := star_one (a64_step (codeAt_head bytes) decoded stepped)
-    obtain ⟨last, rest, atLast, agreed⟩ := ih (pc ▸ codeAt_tail bytes) next
-    exact ⟨last, star_trans0 first rest, by rw [atLast, pc]; simp; omega, agreed⟩
+    obtain ⟨last, rest, atLast, lastFlags, agreed⟩ := ih (pc ▸ codeAt_tail bytes) next
+    exact ⟨last, star_trans0 first rest, by rw [atLast, pc]; simp; omega, lastFlags.trans flags, agreed⟩
 
 /-- The actual AArch64 emitter produces one instruction per local move.
 Loads and stores use the scaled immediate forms. Every word is tied to its
@@ -279,7 +329,7 @@ theorem emit_moves (e0 : A64Emitter) (ops : Slice mach.MachOp) (labels : U32) (s
     {m : MState} {cpu : A64St} (pc : cpu.pc = e0.buf.val.length) (initial : MoveRegsRel m cpu) :
     ∃ out e cpu', encode.aarch64.emit_ops e0 ops labels safepoints pb = ok (out, e) ∧
       out.bad = false ∧ Star (a64LTS e.buf.val) cpu [] cpu' ∧ cpu'.pc = e0.buf.val.length + 4 * ops.val.length ∧
-      MoveRegsRel (applyMoveOps m ops.val) cpu' := by
+      cpu'.nzcv = cpu.nzcv ∧ MoveRegsRel (applyMoveOps m ops.val) cpu' := by
   obtain ⟨ls, labelsRun, _⟩ := result_spec_ok (alloc.vec.Vec.resize_spec core.clone.CloneU32
     (alloc.vec.Vec.new U32) (UScalar.cast .Usize labels) core.num.U32.MAX rfl)
   obtain ⟨sp, safepointsRun, _⟩ := result_spec_ok (alloc.vec.Vec.resize_spec core.clone.CloneU32
@@ -293,9 +343,9 @@ theorem emit_moves (e0 : A64Emitter) (ops : Slice mach.MachOp) (labels : U32) (s
       ok (e, st.sp_pcs, st.relocs, st.func_fixups, st.bad) := by
     rw [encode.aarch64.emit_ops_loop1, loop.eq_def]
     simp [encode.aarch64.emit_ops_loop1.body, st, alloc.vec.Vec.len, alloc.vec.Vec.new]
-  obtain ⟨cpu', trace, last, agreement⟩ :=
+  obtain ⟨cpu', trace, last, flags, agreement⟩ :=
     run_words paired ⟨e0.buf.val, [], by simpa using bytes, pc.symm⟩ initial
-  refine ⟨⟨st.sp_pcs, st.relocs, st.func_fixups, st.bad⟩, e, cpu', ?_, rfl, trace, ?_, agreement⟩
+  refine ⟨⟨st.sp_pcs, st.relocs, st.func_fixups, st.bad⟩, e, cpu', ?_, rfl, trace, ?_, flags, agreement⟩
   · unfold encode.aarch64.emit_ops
     simp only [lift, bind_ok, labelsRun, safepointsRun]
     change Aeneas.Std.bind (encode.aarch64.emit_ops_loop0 e0 ops pb st 0#usize) _ = _
