@@ -5,36 +5,44 @@ import BeamcProofs.Opt.FullPassSound.Stuttering
 
 Proves universal semantic preservation (finite `ObservableTraceRefines` and
 infinite `InfiniteRun` / `VisiblePrefix`) for sinking a `BoxI64` instruction
-(`Prim.boxI64 [raw] [dst] none`) out of a hot region / loop body into an exit
-block across arbitrary `FullSsa.Program`, `Runtime World`, `State World`, and
-inputs — without any concrete `cbv` evaluation.
+(`Prim.boxI64 [raw] [dst] none`) out of a hot region / loop body into a
+single-predecessor exit block across arbitrary `FullSsa.Program`, `Runtime World`,
+`State World`, and inputs — without any concrete `cbv` evaluation.
+
+## Relationship to `Opt/Extracted/SinkSimulation.lean`
+`Opt/Extracted/SinkSimulation.lean` verifies the CoreSSA-level pass invariants on
+extracted `opt.sink.sink_boxes`; this module provides the complementary
+`FullSsa`-level `StutteringSimulation` bridge covering both finite
+`ObservableTraceRefines` and infinite-execution `InfiniteRun` / `VisiblePrefix`
+preservation (including silent divergence) under real instruction deletion
+(PC shift `-1`, no synthetic `.branch`) and exit-entry `BoxI64` insertion.
 
 ## Structure
 1. **Single-step algebraic commutation lemmas** (building on `Motion.lean`):
-   - `boxI64_step`: exact `execPrim` semantics for `BoxI64`.
+   - `boxI64_eval`, `boxI64_execPrim`: exact semantics for `BoxI64`.
    - `boxI64_sinks_across_edge`: sinking `BoxI64` across an arbitrary `Edge`
      (including reduction-charging backedges).
-   - `boxI64_sinks_across_condBr`: sinking `BoxI64` across a conditional
-     branch `.condBr`.
+   - `boxI64_sinks_across_condBr`: sinking `BoxI64` across `.condBr`.
 2. **Program-level stuttering simulation (`SinkBoxPlan`)**:
-   - Captures the general structural contract of `opt.sink.sink_boxes` on an
-     arbitrary `(source target : FullSsa.Program)` pair:
-     - Outside the deferred region (`boxPc`, `deferred`, `sunkPc`), `target`
-       and `source` execute identically (`synced` mode, `rank = 0`).
-     - At `boxPc`, `source` executes `.prim ⟨.boxI64, [raw], [dst], none⟩`
-       while `target` skips boxing via a forward jump to `boxPc + 1`, entering
-       the deferred mode (`rank = 1`) where `source` holds `dst := .int n.toInt`
-       and `target` preserves `raw = .i64 n`.
-     - Inside `deferred`, every target step preserves `raw = .i64 n` and
-       commutes with the deferred `write dst (.int n.toInt)`.
-     - At `sunkPc` (the exit block entry), `target` materializes the sunk
-       `.prim ⟨.boxI64, [raw], [dst], none⟩` (`n = 0` source steps, `rank`
-       drops `1 → 0`), re-establishing exact register & PC equality at
-       `sunkPc + 1`.
-   - `SinkBoxPlan.stutteringSimulation` derives both:
-     - `SinkBoxPlan.observableTraceRefines` (universal finite trace refinement),
-     - `SinkBoxPlan.infiniteRun_refines` (universal infinite run + `VisiblePrefix`
-       preservation, including silent divergence).
+   - Uses explicit PC-relocating state relations (`synced`, `deferred`, `atSunk`)
+     matching real `opt.sink.sink_boxes` + `CoreToFullSsa.blockPc` where the
+     original `BoxI64` is deleted directly (no fake `.branch`), subsequent
+     instructions shift by `-1`, and `BoxI64` is prepended at `sunkPc`:
+     - When `synced t s` reaches `(modId, sourceBoxPc)` in `source`, `target`
+       takes 1 step (the shifted next instruction) while `source` takes a
+       length-2 `Segment` (`BoxI64` + the matching next instruction), entering
+       `deferred` or `atSunk`.
+     - Inside `deferred`, `target` and `source` step in lockstep while `dst`'s
+       write `.int n.toInt` is deferred in `target`.
+     - At `atSunk` (`t` at `(modId, sunkPc)` with `raw = some (.i64 n)`),
+       `target` executes the prepended `BoxI64` (`n = 0` source steps, `rank`
+       drops `1 → 0`), re-establishing `synced` at `sunkPc + 1`.
+   - `SinkBoxPlan.stutteringSimulation` derives both `observableTraceRefines`
+     and `infiniteRun_refines`.
+3. **Zero-`cbv` non-vacuity witness (`sinkExample_plan`)**:
+   - Instantiates `SinkBoxPlan` on a real instruction-deletion / PC-shift
+     `FullSsa` program pair (`sinkExampleSource` → `sinkExampleTarget`) for
+     arbitrary `World` and `Runtime World`.
 -/
 
 namespace BeamcProofs.Opt.FullPassSound.SinkBoxes
@@ -123,118 +131,115 @@ theorem withRegs_withRegs (s : State World) (r₁ r₂ : RegFile) :
     (s.withRegs r₁).withRegs r₂ = s.withRegs r₂ := rfl
 
 /-- Structural specification of a general `opt.sink.sink_boxes` transformation
-between arbitrary `FullSsa.Program`s `source` and `target`.
+between arbitrary `FullSsa.Program`s `source` and `target` under real
+instruction deletion (PC shift `-1`, no synthetic `.branch`) and exit-entry
+`BoxI64` insertion.
 
-- `modId` is the module containing the sunk `BoxI64`.
-- `boxPc` is the PC where `source` executes `.prim ⟨.boxI64, [raw], [dst], none⟩`
-  and `target` replaces it with a forward skip `.control (.branch (boxPc + 1))`.
-- `sunkPc` is the exit-trampoline PC where `target` executes the sunk
-  `.prim ⟨.boxI64, [raw], [dst], none⟩` and falls through to `sunkPc + 1`
-  (where `source` is already positioned with `dst` boxed).
-- `deferred` characterizes the states between `boxPc + 1` and `sunkPc` where
-  `dst`'s write is deferred in `target`. -/
+- `synced t s` relates states outside the deferred window with arbitrary PC
+  relocation (e.g. `t.pc = pcMap s.pc` and identical registers).
+- `deferred t s n` relates target states after the deleted `BoxI64` (before
+  reaching `sunkPc`) to source states where `dst := .int n.toInt` has already
+  been written.
+- `atSunk t s n` relates target states at `(modId, sunkPc)` (where `target`
+  executes the prepended `.prim ⟨.boxI64, [raw], [dst], none⟩`) to source
+  states already at the exit block entry with `dst := .int n.toInt`. -/
 structure SinkBoxPlan {World : Type} (runtime : Runtime World)
     (source target : Program) where
   modId : Nat
-  boxPc : Nat
+  sourceBoxPc : Nat
   sunkPc : Nat
   raw : Operand
   dst : Nat
-  /-- Region of target states where the `BoxI64 dst raw` write is currently deferred. -/
-  deferred : State World → Int64 → Prop
-  /-- `boxPc` and `sunkPc` are distinct PCs. -/
-  box_ne_sunk : boxPc ≠ sunkPc
-  /-- In `source`, `boxPc` executes `BoxI64 dst raw`. -/
+  /-- Synchronized state relation (arbitrary PC relocation, outside `sunkPc`). -/
+  synced : State World → State World → Prop
+  /-- Deferred state relation (between deleted `BoxI64` and `sunkPc`, outside `sunkPc`). -/
+  deferred : State World → State World → Int64 → Prop
+  /-- Exit-entry relation where `target` is at `(modId, sunkPc)` with `raw = .i64 n`. -/
+  atSunk : State World → State World → Int64 → Prop
+  /-- In `source`, `sourceBoxPc` executes `BoxI64 dst raw`. -/
   source_at_box :
-    (source.blocks modId)[boxPc]? = some (.prim ⟨.boxI64, [raw], [dst], none⟩)
-  /-- In `target`, `boxPc` is replaced by a forward jump to `boxPc + 1` (0 events). -/
-  target_at_box :
-    (target.blocks modId)[boxPc]? = some (.control (.branch (boxPc + 1)))
-  /-- In `target`, `sunkPc` executes the sunk `BoxI64 dst raw`. -/
+    (source.blocks modId)[sourceBoxPc]? = some (.prim ⟨.boxI64, [raw], [dst], none⟩)
+  /-- In `target`, `sunkPc` executes the prepended `BoxI64 dst raw`. -/
   target_at_sunk :
     (target.blocks modId)[sunkPc]? = some (.prim ⟨.boxI64, [raw], [dst], none⟩)
-  /-- Every state reaching `boxPc` in `modId` has `raw` holding a raw `.i64`. -/
-  raw_at_box : ∀ t : State World,
-    t.currentModule = modId → t.frame.point.pc = boxPc →
-    ∃ n : Int64, raw.read t.frame.regs = some (.i64 n) ∧ deferred t.advance n
-  /-- Outside `boxPc` and `sunkPc`, synced states execute identical steps in `target` and `source`. -/
-  synced_step : ∀ t : State World,
-    ¬(t.currentModule = modId ∧ t.frame.point.pc = boxPc) →
-    ¬(t.currentModule = modId ∧ t.frame.point.pc = sunkPc) →
-    FullSsa.step runtime target t = FullSsa.step runtime source t
-  /-- Every deferred state holds `raw = some (.i64 n)`. -/
-  deferred_raw : ∀ t n, deferred t n → raw.read t.frame.regs = some (.i64 n)
-  /-- Deferred interior states are distinct from the exit trampoline `sunkPc`
-  (single-predecessor separation). -/
-  deferred_not_sunk : ∀ t n, deferred t n →
+  /-- `synced` states never sit at the exit trampoline `sunkPc`. -/
+  synced_not_sunk : ∀ {t s}, synced t s →
     ¬(t.currentModule = modId ∧ t.frame.point.pc = sunkPc)
-  /-- Single-predecessor property: synced states outside the deferred region
-  never jump directly into the exit trampoline `sunkPc`. -/
-  synced_never_enters_sunk : ∀ t out t',
-    ¬(t.currentModule = modId ∧ t.frame.point.pc = boxPc) →
-    ¬(t.currentModule = modId ∧ t.frame.point.pc = sunkPc) →
-    (FullSsa.step runtime target t = .next out t' ∨
-     FullSsa.step runtime target t = .blocked out t') →
-    ¬(t'.currentModule = modId ∧ t'.frame.point.pc = sunkPc)
-  /-- Deferred states either exit to `sunkPc`, stay in `deferred`, or resynchronize. -/
-  deferred_step : ∀ t n out t',
-    deferred t n →
-    ¬(t.currentModule = modId ∧ t.frame.point.pc = sunkPc) →
+  /-- `deferred` states never sit at `sunkPc`. -/
+  deferred_not_sunk : ∀ {t s n}, deferred t s n →
+    ¬(t.currentModule = modId ∧ t.frame.point.pc = sunkPc)
+  /-- `atSunk` states are positioned at `(modId, sunkPc)` with `raw = some (.i64 n)`,
+  and executing `BoxI64` there re-establishes `synced` at `sunkPc + 1`. -/
+  atSunk_ready : ∀ {t s n}, atSunk t s n →
+    t.currentModule = modId ∧ t.frame.point.pc = sunkPc ∧
+    raw.read t.frame.regs = some (.i64 n) ∧
+    synced (t.advance.withRegs (t.frame.regs.write dst (.int n.toInt))) s
+  /-- Continuing step from `synced t s`:
+  - If `s` is at `(modId, sourceBoxPc)`, `source` takes a 2-step `Segment`
+    (`BoxI64` at `sourceBoxPc`, then the shifted instruction matching `target`),
+    landing in `deferred`, `atSunk`, or `synced`.
+  - Otherwise `source` takes 1 matching step, staying in `synced`. -/
+  synced_step : ∀ {t s out t'}, synced t s →
     FullSsa.step runtime target t = .next out t' →
-    ∃ s',
-      FullSsa.step runtime source (t.withRegs (t.frame.regs.write dst (.int n.toInt))) = .next out s' ∧
-      ((t'.currentModule = modId ∧ t'.frame.point.pc = sunkPc ∧
-          s' = t'.advance.withRegs (t'.frame.regs.write dst (.int n.toInt)) ∧
-          raw.read t'.frame.regs = some (.i64 n)) ∨
-       (∃ n', deferred t' n' ∧
-          s' = t'.withRegs (t'.frame.regs.write dst (.int n'.toInt))) ∨
-       (t' = s' ∧ ¬(t'.currentModule = modId ∧ t'.frame.point.pc = sunkPc)))
-  /-- Terminal steps inside `deferred` do not depend on `dst`. -/
-  deferred_done : ∀ t n out final,
-    deferred t n →
-    ¬(t.currentModule = modId ∧ t.frame.point.pc = sunkPc) →
+    if s.currentModule = modId ∧ s.frame.point.pc = sourceBoxPc then
+      ∃ n sMid s',
+        raw.read s.frame.regs = some (.i64 n) ∧
+        sMid = s.advance.withRegs (s.frame.regs.write dst (.int n.toInt)) ∧
+        FullSsa.step runtime source sMid = .next out s' ∧
+        (deferred t' s' n ∨ atSunk t' s' n ∨ synced t' s')
+    else
+      ∃ s', FullSsa.step runtime source s = .next out s' ∧ synced t' s'
+  /-- Terminal step from `synced t s` (including skipping `BoxI64` at `sourceBoxPc`
+  if the shifted instruction immediately terminates). -/
+  synced_done : ∀ {t s out final}, synced t s →
     FullSsa.step runtime target t = .done out final →
-    FullSsa.step runtime source (t.withRegs (t.frame.regs.write dst (.int n.toInt))) = .done out final
-  /-- Blocked steps inside `deferred` preserve the deferred invariant. -/
-  deferred_blocked : ∀ t n out t',
-    deferred t n →
-    ¬(t.currentModule = modId ∧ t.frame.point.pc = sunkPc) →
+    if s.currentModule = modId ∧ s.frame.point.pc = sourceBoxPc then
+      ∃ n,
+        raw.read s.frame.regs = some (.i64 n) ∧
+        FullSsa.step runtime source
+          (s.advance.withRegs (s.frame.regs.write dst (.int n.toInt))) = .done out final
+    else
+      FullSsa.step runtime source s = .done out final
+  /-- Blocked step from `synced t s`. -/
+  synced_blocked : ∀ {t s out t'}, synced t s →
     FullSsa.step runtime target t = .blocked out t' →
-    FullSsa.step runtime source (t.withRegs (t.frame.regs.write dst (.int n.toInt))) =
-      .blocked out (t'.withRegs (t'.frame.regs.write dst (.int n.toInt))) ∧
-    deferred t' n
+    if s.currentModule = modId ∧ s.frame.point.pc = sourceBoxPc then
+      ∃ n s',
+        raw.read s.frame.regs = some (.i64 n) ∧
+        FullSsa.step runtime source
+          (s.advance.withRegs (s.frame.regs.write dst (.int n.toInt))) = .blocked out s' ∧
+        (deferred t' s' n ∨ atSunk t' s' n ∨ synced t' s')
+    else
+      ∃ s', FullSsa.step runtime source s = .blocked out s' ∧ synced t' s'
+  /-- Continuing step inside `deferred`: `source` matches 1-to-1 and lands in
+  `atSunk`, `deferred`, or `synced`. -/
+  deferred_step : ∀ {t s n out t'}, deferred t s n →
+    FullSsa.step runtime target t = .next out t' →
+    ∃ s', FullSsa.step runtime source s = .next out s' ∧
+      (atSunk t' s' n ∨ (∃ n', deferred t' s' n') ∨ synced t' s')
+  /-- Terminal step inside `deferred`. -/
+  deferred_done : ∀ {t s n out final}, deferred t s n →
+    FullSsa.step runtime target t = .done out final →
+    FullSsa.step runtime source s = .done out final
+  /-- Blocked step inside `deferred`. -/
+  deferred_blocked : ∀ {t s n out t'}, deferred t s n →
+    FullSsa.step runtime target t = .blocked out t' →
+    ∃ s', FullSsa.step runtime source s = .blocked out s' ∧
+      (atSunk t' s' n ∨ (∃ n', deferred t' s' n') ∨ synced t' s')
 
-/-- Simulation relation for `SinkBoxPlan`:
-- `synced`: `t = s` (not at `sunkPc`).
-- `pending`: inside `deferred t n` with `s = t.withRegs (t.frame.regs.write dst (.int n.toInt))`.
-- `atSunk`: `t` is at `(modId, sunkPc)` with `raw = some (.i64 n)` and
-  `s = t.advance.withRegs (t.frame.regs.write dst (.int n.toInt))`. -/
+/-- Combined state relation for `SinkBoxPlan`. -/
 inductive SinkBoxRel {World : Type} {runtime : Runtime World} {source target : Program}
     (plan : SinkBoxPlan runtime source target) : State World → State World → Prop where
-  | synced (t : State World)
-      (hNotSunk : ¬(t.currentModule = plan.modId ∧ t.frame.point.pc = plan.sunkPc)) :
-      SinkBoxRel plan t t
-  | pending (t : State World) (n : Int64)
-      (hdef : plan.deferred t n)
-      (hNotSunk : ¬(t.currentModule = plan.modId ∧ t.frame.point.pc = plan.sunkPc)) :
-      SinkBoxRel plan t (t.withRegs (t.frame.regs.write plan.dst (.int n.toInt)))
-  | atSunk (t : State World) (n : Int64)
-      (hmod : t.currentModule = plan.modId)
-      (hpc : t.frame.point.pc = plan.sunkPc)
-      (hraw : plan.raw.read t.frame.regs = some (.i64 n)) :
-      SinkBoxRel plan t (t.advance.withRegs (t.frame.regs.write plan.dst (.int n.toInt)))
+  | synced {t s : State World} (h : plan.synced t s) : SinkBoxRel plan t s
+  | pending {t s : State World} {n : Int64} (h : plan.deferred t s n) : SinkBoxRel plan t s
+  | atSunk {t s : State World} (n : Int64) (h : plan.atSunk t s n) : SinkBoxRel plan t s
 
-/-- Stuttering rank: `1` at `sunkPc` (target takes 1 silent `BoxI64` step while
-source takes 0 steps, dropping rank to `0`), `0` everywhere else. -/
+/-- Stuttering rank: `1` at `(modId, sunkPc)` (target executes prepended
+`BoxI64` in 1 silent step while source takes 0 steps, dropping rank to `0`),
+`0` everywhere else. -/
 def SinkBoxPlan.rank {World : Type} {runtime : Runtime World} {source target : Program}
     (plan : SinkBoxPlan runtime source target) (t _s : State World) : Nat :=
   if t.currentModule = plan.modId ∧ t.frame.point.pc = plan.sunkPc then 1 else 0
-
-/-- Forward jump `jump runtime s (pc + 1)` never charges a reduction and equals `.next [] s.advance`. -/
-theorem jump_advance (runtime : Runtime World) (s : State World) :
-    jump runtime s (s.frame.point.pc + 1) = .next [] s.advance := by
-  have hnot : ¬(s.frame.point.pc + 1 ≤ s.frame.point.pc) := by omega
-  simp [jump, hnot, State.advance, State.atPc]
 
 /-- Universal backwards `StutteringSimulation` for any `SinkBoxPlan`. -/
 def SinkBoxPlan.stutteringSimulation {World : Type} {runtime : Runtime World}
@@ -245,123 +250,321 @@ def SinkBoxPlan.stutteringSimulation {World : Type} {runtime : Runtime World}
   continuing := by
     intro t s hrel out t' hstep
     cases hrel with
-    | synced hNotSunk =>
-      by_cases hbox : t.currentModule = plan.modId ∧ t.frame.point.pc = plan.boxPc
-      · rcases hbox with ⟨hmod, hpc⟩
-        obtain ⟨n, hraw, hdef⟩ := plan.raw_at_box t hmod hpc
-        have htstep : FullSsa.step runtime target t = .next [] t.advance := by
-          simp only [FullSsa.step, hmod, hpc, plan.target_at_box, exec, execTerm]
-          rw [← hpc, jump_advance]
-        rw [htstep] at hstep
-        cases hstep
-        have hsstep : FullSsa.step runtime source t =
-            .next [] (t.advance.withRegs (t.frame.regs.write plan.dst (.int n.toInt))) := by
-          simp only [FullSsa.step, hmod, hpc, plan.source_at_box, exec]
-          exact boxI64_execPrim runtime t plan.raw plan.dst n hraw
-        exact ⟨1, [], t.advance.withRegs (t.frame.regs.write plan.dst (.int n.toInt)),
-          Segment.cons hsstep (Segment.nil _),
-          SinkBoxRel.pending t.advance n hdef (plan.deferred_not_sunk t.advance n hdef),
-          rfl, fun h0 => by cases h0⟩
-      · have hNotSunk' := plan.synced_never_enters_sunk t out t' hbox hNotSunk (Or.inl hstep)
-        have heq := plan.synced_step t hbox hNotSunk
-        rw [heq] at hstep
-        exact ⟨1, out ++ [], t', Segment.cons hstep (Segment.nil _),
-          SinkBoxRel.synced t' hNotSunk', by simp, fun h0 => by cases h0⟩
-    | pending n hdef hNotSunk =>
-      obtain ⟨s', hsstep, hpost⟩ := plan.deferred_step t n out t' hdef hNotSunk hstep
-      rcases hpost with ⟨hmod', hpc', rfl, hraw'⟩ | ⟨n', hdef', rfl⟩ | ⟨rfl, hNotSunk'⟩
-      · exact ⟨1, out ++ [], _, Segment.cons hsstep (Segment.nil _),
-          SinkBoxRel.atSunk t' n hmod' hpc' hraw', by simp, fun h0 => by cases h0⟩
-      · exact ⟨1, out ++ [], _, Segment.cons hsstep (Segment.nil _),
-          SinkBoxRel.pending t' n' hdef' (plan.deferred_not_sunk t' n' hdef'),
-          by simp, fun h0 => by cases h0⟩
-      · exact ⟨1, out ++ [], _, Segment.cons hsstep (Segment.nil _),
-          SinkBoxRel.synced t' hNotSunk', by simp, fun h0 => by cases h0⟩
-    | atSunk n hmod hpc hraw =>
+    | synced hsync =>
+      have hspec := plan.synced_step hsync hstep
+      by_cases hbox : s.currentModule = plan.modId ∧ s.frame.point.pc = plan.sourceBoxPc
+      · rw [ite_eq_left hbox] at hspec
+        obtain ⟨n, sMid, s', hraw, rfl, hstep2, hpost⟩ := hspec
+        have hstep1 : FullSsa.step runtime source s =
+            .next [] (s.advance.withRegs (s.frame.regs.write plan.dst (.int n.toInt))) := by
+          simp only [FullSsa.step, hbox.1, hbox.2, plan.source_at_box, exec]
+          exact boxI64_execPrim runtime s plan.raw plan.dst n hraw
+        have hseg : Segment (FullSsa.step runtime source) s 2 ([] ++ (out ++ [])) s' :=
+          Segment.cons hstep1 (Segment.cons hstep2 (Segment.nil _))
+        rcases hpost with hdef' | hsunk' | hsync'
+        · exact ⟨2, [] ++ (out ++ []), s', hseg, SinkBoxRel.pending hdef', by simp, fun h0 => by cases h0⟩
+        · exact ⟨2, [] ++ (out ++ []), s', hseg, SinkBoxRel.atSunk n hsunk', by simp, fun h0 => by cases h0⟩
+        · exact ⟨2, [] ++ (out ++ []), s', hseg, SinkBoxRel.synced hsync', by simp, fun h0 => by cases h0⟩
+      · rw [ite_eq_right hbox] at hspec
+        obtain ⟨s', hsstep, hsync'⟩ := hspec
+        exact ⟨1, out ++ [], s', Segment.cons hsstep (Segment.nil _),
+          SinkBoxRel.synced hsync', by simp, fun h0 => by cases h0⟩
+    | pending hdef =>
+      obtain ⟨s', hsstep, hpost⟩ := plan.deferred_step hdef hstep
+      rcases hpost with hsunk' | ⟨n', hdef'⟩ | hsync'
+      · exact ⟨1, out ++ [], s', Segment.cons hsstep (Segment.nil _),
+          SinkBoxRel.atSunk _ hsunk', by simp, fun h0 => by cases h0⟩
+      · exact ⟨1, out ++ [], s', Segment.cons hsstep (Segment.nil _),
+          SinkBoxRel.pending hdef', by simp, fun h0 => by cases h0⟩
+      · exact ⟨1, out ++ [], s', Segment.cons hsstep (Segment.nil _),
+          SinkBoxRel.synced hsync', by simp, fun h0 => by cases h0⟩
+    | atSunk n hsunk =>
+      obtain ⟨hmod, hpc, hraw, hsync'⟩ := plan.atSunk_ready hsunk
       have htstep : FullSsa.step runtime target t =
           .next [] (t.advance.withRegs (t.frame.regs.write plan.dst (.int n.toInt))) := by
         simp only [FullSsa.step, hmod, hpc, plan.target_at_sunk, exec]
         exact boxI64_execPrim runtime t plan.raw plan.dst n hraw
       rw [htstep] at hstep
       cases hstep
-      have hNotSunk' : ¬((t.advance.withRegs (t.frame.regs.write plan.dst (.int n.toInt))).currentModule = plan.modId ∧
-          (t.advance.withRegs (t.frame.regs.write plan.dst (.int n.toInt))).frame.point.pc = plan.sunkPc) := by
-        intro ⟨_, hpc'⟩
-        change t.frame.point.pc + 1 = plan.sunkPc at hpc'
-        omega
-      refine ⟨0, [], _, Segment.nil _, SinkBoxRel.synced _ hNotSunk', rfl, fun _ => ?_⟩
+      have hNotSunk' := plan.synced_not_sunk hsync'
+      refine ⟨0, [], s, Segment.nil _, SinkBoxRel.synced hsync', rfl, fun _ => ?_⟩
       simp only [SinkBoxPlan.rank, hmod, hpc, and_self, ↓reduceIte]
       rw [ite_eq_right hNotSunk']
       omega
   finished := by
     intro t s hrel out final hstep
     cases hrel with
-    | synced hNotSunk =>
-      by_cases hbox : t.currentModule = plan.modId ∧ t.frame.point.pc = plan.boxPc
-      · rcases hbox with ⟨hmod, hpc⟩
-        have htstep : FullSsa.step runtime target t = .next [] t.advance := by
-          simp only [FullSsa.step, hmod, hpc, plan.target_at_box, exec, execTerm]
-          rw [← hpc, jump_advance]
-        rw [htstep] at hstep; cases hstep
-      · have heq := plan.synced_step t hbox hNotSunk
-        rw [heq] at hstep
-        exact ⟨0, [], out, t, Segment.nil _, hstep, rfl⟩
-    | pending n hdef hNotSunk =>
-      exact ⟨0, [], out, _, Segment.nil _, plan.deferred_done t n out final hdef hNotSunk hstep, rfl⟩
-    | atSunk n hmod hpc hraw =>
+    | synced hsync =>
+      have hspec := plan.synced_done hsync hstep
+      by_cases hbox : s.currentModule = plan.modId ∧ s.frame.point.pc = plan.sourceBoxPc
+      · rw [ite_eq_left hbox] at hspec
+        obtain ⟨n, hraw, hdone⟩ := hspec
+        have hstep1 : FullSsa.step runtime source s =
+            .next [] (s.advance.withRegs (s.frame.regs.write plan.dst (.int n.toInt))) := by
+          simp only [FullSsa.step, hbox.1, hbox.2, plan.source_at_box, exec]
+          exact boxI64_execPrim runtime s plan.raw plan.dst n hraw
+        exact ⟨1, [] ++ [], out, _, Segment.cons hstep1 (Segment.nil _), hdone, by simp⟩
+      · rw [ite_eq_right hbox] at hspec
+        exact ⟨0, [], out, s, Segment.nil _, hspec, rfl⟩
+    | pending hdef =>
+      exact ⟨0, [], out, s, Segment.nil _, plan.deferred_done hdef hstep, rfl⟩
+    | atSunk n hsunk =>
+      obtain ⟨hmod, hpc, hraw, _⟩ := plan.atSunk_ready hsunk
       have htstep : FullSsa.step runtime target t =
           .next [] (t.advance.withRegs (t.frame.regs.write plan.dst (.int n.toInt))) := by
         simp only [FullSsa.step, hmod, hpc, plan.target_at_sunk, exec]
         exact boxI64_execPrim runtime t plan.raw plan.dst n hraw
-      rw [htstep] at hstep; cases hstep
+      rw [htstep] at hstep
+      cases hstep
   suspended := by
     intro t s hrel out t' hstep
     cases hrel with
-    | synced hNotSunk =>
-      by_cases hbox : t.currentModule = plan.modId ∧ t.frame.point.pc = plan.boxPc
-      · rcases hbox with ⟨hmod, hpc⟩
-        have htstep : FullSsa.step runtime target t = .next [] t.advance := by
-          simp only [FullSsa.step, hmod, hpc, plan.target_at_box, exec, execTerm]
-          rw [← hpc, jump_advance]
-        rw [htstep] at hstep; cases hstep
-      · have hNotSunk' := plan.synced_never_enters_sunk t out t' hbox hNotSunk (Or.inr hstep)
-        have heq := plan.synced_step t hbox hNotSunk
-        rw [heq] at hstep
-        exact ⟨0, [], out, t, t', Segment.nil _, hstep, SinkBoxRel.synced t' hNotSunk', rfl⟩
-    | pending n hdef hNotSunk =>
-      obtain ⟨hsstep, hdef'⟩ := plan.deferred_blocked t n out t' hdef hNotSunk hstep
-      exact ⟨0, [], out, _, _, Segment.nil _, hsstep,
-        SinkBoxRel.pending t' n hdef' (plan.deferred_not_sunk t' n hdef'), rfl⟩
-    | atSunk n hmod hpc hraw =>
+    | synced hsync =>
+      have hspec := plan.synced_blocked hsync hstep
+      by_cases hbox : s.currentModule = plan.modId ∧ s.frame.point.pc = plan.sourceBoxPc
+      · rw [ite_eq_left hbox] at hspec
+        obtain ⟨n, s', hraw, hblk, hpost⟩ := hspec
+        have hstep1 : FullSsa.step runtime source s =
+            .next [] (s.advance.withRegs (s.frame.regs.write plan.dst (.int n.toInt))) := by
+          simp only [FullSsa.step, hbox.1, hbox.2, plan.source_at_box, exec]
+          exact boxI64_execPrim runtime s plan.raw plan.dst n hraw
+        rcases hpost with hdef' | hsunk' | hsync'
+        · exact ⟨1, [] ++ [], out, _, s', Segment.cons hstep1 (Segment.nil _), hblk,
+            SinkBoxRel.pending hdef', by simp⟩
+        · exact ⟨1, [] ++ [], out, _, s', Segment.cons hstep1 (Segment.nil _), hblk,
+            SinkBoxRel.atSunk n hsunk', by simp⟩
+        · exact ⟨1, [] ++ [], out, _, s', Segment.cons hstep1 (Segment.nil _), hblk,
+            SinkBoxRel.synced hsync', by simp⟩
+      · rw [ite_eq_right hbox] at hspec
+        obtain ⟨s', hblk, hsync'⟩ := hspec
+        exact ⟨0, [], out, s, s', Segment.nil _, hblk, SinkBoxRel.synced hsync', rfl⟩
+    | pending hdef =>
+      obtain ⟨s', hblk, hpost⟩ := plan.deferred_blocked hdef hstep
+      rcases hpost with hsunk' | ⟨n', hdef'⟩ | hsync'
+      · exact ⟨0, [], out, s, s', Segment.nil _, hblk, SinkBoxRel.atSunk _ hsunk', rfl⟩
+      · exact ⟨0, [], out, s, s', Segment.nil _, hblk, SinkBoxRel.pending hdef', rfl⟩
+      · exact ⟨0, [], out, s, s', Segment.nil _, hblk, SinkBoxRel.synced hsync', rfl⟩
+    | atSunk n hsunk =>
+      obtain ⟨hmod, hpc, hraw, _⟩ := plan.atSunk_ready hsunk
       have htstep : FullSsa.step runtime target t =
           .next [] (t.advance.withRegs (t.frame.regs.write plan.dst (.int n.toInt))) := by
         simp only [FullSsa.step, hmod, hpc, plan.target_at_sunk, exec]
         exact boxI64_execPrim runtime t plan.raw plan.dst n hraw
-      rw [htstep] at hstep; cases hstep
+      rw [htstep] at hstep
+      cases hstep
 
-/-- Universal finite `ObservableTraceRefines` for `opt.sink.sink_boxes`:
-every finite observable trace of `target` from any initial state `s₀` (not
-starting inside the sunk trampoline `sunkPc`) is an observable trace of `source`. -/
+/-- Universal finite `ObservableTraceRefines` for `opt.sink.sink_boxes` from any
+synchronized pair `plan.synced t₀ s₀`. -/
 theorem SinkBoxPlan.observableTraceRefines {World : Type} {runtime : Runtime World}
     {source target : Program} (plan : SinkBoxPlan runtime source target)
-    (s₀ : State World)
-    (hNotSunk : ¬(s₀.currentModule = plan.modId ∧ s₀.frame.point.pc = plan.sunkPc)) :
-    ObservableTraceRefines (executionTraces runtime target s₀)
+    {t₀ s₀ : State World} (hsync : plan.synced t₀ s₀) :
+    ObservableTraceRefines (executionTraces runtime target t₀)
       (executionTraces runtime source s₀) :=
-  plan.stutteringSimulation.finite (SinkBoxRel.synced s₀ hNotSunk)
+  plan.stutteringSimulation.finite (SinkBoxRel.synced hsync)
 
 /-- Universal infinite-run preservation for `opt.sink.sink_boxes`:
 every infinite execution of `target` (including silent divergence) has a
 corresponding infinite execution of `source` with identical `VisiblePrefix`es. -/
 theorem SinkBoxPlan.infiniteRun_refines {World : Type} {runtime : Runtime World}
     {source target : Program} (plan : SinkBoxPlan runtime source target)
-    (s₀ : State World)
-    (hNotSunk : ¬(s₀.currentModule = plan.modId ∧ s₀.frame.point.pc = plan.sunkPc))
+    {t₀ s₀ : State World} (hsync : plan.synced t₀ s₀)
     {states : Nat → State World} {events : Nat → Trace}
-    (hinf : InfiniteRun (FullSsa.step runtime target) s₀ states events) :
+    (hinf : InfiniteRun (FullSsa.step runtime target) t₀ states events) :
     ∃ sourceStates sourceEvents,
       InfiniteRun (FullSsa.step runtime source) s₀ sourceStates sourceEvents ∧
       ∀ visible, VisiblePrefix sourceEvents visible ↔ VisiblePrefix events visible :=
-  plan.stutteringSimulation.infinite (SinkBoxRel.synced s₀ hNotSunk) hinf
+  plan.stutteringSimulation.infinite (SinkBoxRel.synced hsync) hinf
+
+/-! ## Section 3: Zero-`cbv` Non-Vacuity Witness (Real Instruction Deletion & PC Shift) -/
+
+/-- Source program with `BoxI64` inside the loop (PC 0), `condBr` at PC 1
+(backedge to PC 0 or exit to PC 2), and `ret (param 2)` at PC 2. -/
+def sinkExampleSource : Program where
+  blocks m :=
+    if m = 0 then
+      #[ .prim ⟨.boxI64, [.param 1], [1], none⟩,
+         .control (.condBr (.param 3) ⟨0, []⟩ ⟨2, []⟩),
+         .control (.ret (.param 2)) ]
+    else #[]
+  exports _ _ _ := .undefined
+
+/-- Target program after real `opt.sink.sink_boxes`:
+`BoxI64` is **deleted** at PC 0 (shifting `condBr` to PC 0 with no fake `.branch`),
+and **prepended** at exit block entry PC 1 (`sunkPc = 1`), shifting `ret` to PC 2. -/
+def sinkExampleTarget : Program where
+  blocks m :=
+    if m = 0 then
+      #[ .control (.condBr (.param 3) ⟨0, []⟩ ⟨1, []⟩),
+         .prim ⟨.boxI64, [.param 1], [1], none⟩,
+         .control (.ret (.param 2)) ]
+    else #[]
+  exports _ _ _ := .undefined
+
+/-- Non-vacuity witness: `sinkExampleSource → sinkExampleTarget` instantiates
+`SinkBoxPlan` for every `World` and `Runtime World` with zero `cbv`, exercising
+real instruction deletion (`BoxI64` removed at PC 0, shifting `condBr` to PC 0
+with no synthetic `.branch`) and exit-entry `BoxI64` insertion (`sunkPc = 1`),
+including both backedge looping (including infinite divergence) and exit return. -/
+def sinkExamplePlan {World : Type} (runtime : Runtime World) :
+    SinkBoxPlan runtime sinkExampleSource sinkExampleTarget where
+  modId := 0
+  sourceBoxPc := 0
+  sunkPc := 1
+  raw := .param 1
+  dst := 1
+  synced t s :=
+    t.currentModule = 0 ∧ t.stack = [] ∧
+    ((t.frame.point.pc = 0 ∧
+        (∃ n : Int64, t.frame.regs 0 = some (.i64 n)) ∧
+        (∃ rs : RegFile, s = t.withRegs rs ∧ ∀ k, k ≠ 1 → rs k = t.frame.regs k)) ∨
+     (t.frame.point.pc = 2 ∧ s = t))
+  deferred _ _ _ := False
+  atSunk t s n :=
+    t.currentModule = 0 ∧ t.stack = [] ∧ t.frame.point.pc = 1 ∧
+    t.frame.regs 0 = some (.i64 n) ∧
+    s = t.advance.withRegs (t.frame.regs.write 1 (.int n.toInt))
+  source_at_box := rfl
+  target_at_sunk := rfl
+  synced_not_sunk := by
+    rintro t s ⟨_, _, ⟨hpc, _⟩ | ⟨hpc, _⟩⟩ ⟨_, hsunk⟩ <;> omega
+  deferred_not_sunk := fun h => h.elim
+  atSunk_ready := by
+    rintro t s n ⟨hmod, hcs, hpc, hraw, rfl⟩
+    refine ⟨hmod, hpc, hraw, hmod, hcs, Or.inr ⟨?_, rfl⟩⟩
+    change t.frame.point.pc + 1 = 2
+    omega
+  synced_step := by
+    rintro t s out t' ⟨hmod, hcs, ⟨hpc, ⟨n, hraw⟩, ⟨rs, rfl, hagree⟩⟩ | ⟨hpc, heq⟩⟩ hstep
+    · rw [ite_eq_left ⟨hmod, hpc⟩]
+      have htstep : FullSsa.step runtime sinkExampleTarget t =
+          execTerm runtime sinkExampleTarget t (.condBr (.param 3) ⟨0, []⟩ ⟨1, []⟩) := by
+        simp [FullSsa.step, sinkExampleTarget, hmod, hpc, exec]
+      rw [htstep] at hstep
+      have hrawS : (Operand.param 1).read (t.withRegs rs).frame.regs = some (.i64 n) := by
+        change rs 0 = some (.i64 n)
+        rw [hagree 0 (by decide)]
+        exact hraw
+      cases hc : t.frame.regs 2 with
+      | none => simp [execTerm, Operand.read, hc] at hstep
+      | some v =>
+        cases v <;> simp only [execTerm, Operand.read, hc, reduceCtorEq] at hstep
+        case bool b =>
+          have hcS : rs 2 = some (.bool b) := by rw [hagree 2 (by decide)]; exact hc
+          cases b with
+          | true =>
+            have hle : 0 ≤ t.frame.point.pc := Nat.zero_le _
+            simp only [↓reduceIte, execEdge, List.mapM_nil, Option.pure_def, List.foldl_nil,
+              jump, hle, State.charge, State.withRegs, State.atPc,
+              TracedStep.next.injEq] at hstep
+            obtain ⟨rfl, rfl⟩ := hstep
+            have hmod' : t.frame.point.modAtom = 0 := hmod
+            have hsrc : FullSsa.step runtime sinkExampleSource
+                ((t.withRegs rs).advance.withRegs ((t.withRegs rs).frame.regs.write 1 (.int n.toInt))) =
+                .next (t.charge runtime 1).1
+                  (((t.charge runtime 1).2.atPc 0).withRegs (rs.write 1 (.int n.toInt))) := by
+              simp [FullSsa.step, sinkExampleSource, State.currentModule, hmod', hpc, State.advance,
+                State.atPc, exec, execTerm, Operand.read, RegFile.write, hcS, execEdge, jump,
+                State.charge, State.withRegs]
+            refine ⟨n, _, _, hrawS, rfl, hsrc, Or.inr (Or.inr ⟨hmod, hcs, Or.inl ⟨rfl, ⟨n, hraw⟩,
+              rs.write 1 (.int n.toInt), rfl, fun k hk => ?_⟩⟩)⟩
+            simp [RegFile.write, Ne.symm hk, hagree k hk]
+          | false =>
+            have hnotle : ¬(1 ≤ t.frame.point.pc) := by omega
+            simp only [Bool.false_eq_true, ↓reduceIte, execEdge, List.mapM_nil, Option.pure_def,
+              List.foldl_nil, jump, hnotle, State.withRegs, State.atPc,
+              TracedStep.next.injEq] at hstep
+            obtain ⟨rfl, rfl⟩ := hstep
+            have hregEq : rs.write 1 (.int n.toInt) = t.frame.regs.write 1 (.int n.toInt) := by
+              funext k
+              by_cases hk : 1 = k
+              · subst hk; simp [RegFile.write]
+              · simp [RegFile.write, hk, hagree k (Ne.symm hk)]
+            have hmod' : t.frame.point.modAtom = 0 := hmod
+            have hsrc : FullSsa.step runtime sinkExampleSource
+                ((t.withRegs rs).advance.withRegs ((t.withRegs rs).frame.regs.write 1 (.int n.toInt))) =
+                .next [] ((t.withRegs (t.frame.regs.write 1 (.int n.toInt))).atPc 2) := by
+              simp [FullSsa.step, sinkExampleSource, State.currentModule, hmod', hpc, State.advance,
+                State.atPc, exec, execTerm, Operand.read, RegFile.write, hc, execEdge, jump,
+                State.withRegs, hregEq]
+            exact ⟨n, _, _, hrawS, rfl, hsrc, Or.inr (Or.inl ⟨hmod, hcs, rfl, hraw, rfl⟩)⟩
+    · subst s
+      rw [ite_eq_right (by intro ⟨_, h0⟩; omega)]
+      have htstep : FullSsa.step runtime sinkExampleTarget t =
+          execTerm runtime sinkExampleTarget t (.ret (.param 2)) := by
+        simp [FullSsa.step, sinkExampleTarget, hmod, hpc, exec]
+      rw [htstep] at hstep
+      cases hr : t.frame.regs 1 with
+      | none => simp [execTerm, Operand.read, hr] at hstep
+      | some v => simp [execTerm, Operand.read, hr, returnValue, returnValues, hcs] at hstep
+  synced_done := by
+    rintro t s out final ⟨hmod, hcs, ⟨hpc, ⟨n, hraw⟩, ⟨rs, rfl, hagree⟩⟩ | ⟨hpc, heq⟩⟩ hstep
+    · rw [ite_eq_left ⟨hmod, hpc⟩]
+      have htstep : FullSsa.step runtime sinkExampleTarget t =
+          execTerm runtime sinkExampleTarget t (.condBr (.param 3) ⟨0, []⟩ ⟨1, []⟩) := by
+        simp [FullSsa.step, sinkExampleTarget, hmod, hpc, exec]
+      rw [htstep] at hstep
+      cases hc : t.frame.regs 2 with
+      | none => simp [execTerm, Operand.read, hc] at hstep
+      | some v =>
+        cases v <;> simp only [execTerm, Operand.read, hc, reduceCtorEq] at hstep
+        case bool b =>
+          cases b with
+          | true => simp [execEdge, jump] at hstep
+          | false => simp [execEdge, jump, State.withRegs, hpc] at hstep
+    · subst s
+      rw [ite_eq_right (by intro ⟨_, h0⟩; omega)]
+      have hsame : FullSsa.step runtime sinkExampleSource t =
+          FullSsa.step runtime sinkExampleTarget t := by
+        simp [FullSsa.step, sinkExampleSource, sinkExampleTarget, hmod, hpc, exec, execTerm]
+      rw [hsame]; exact hstep
+  synced_blocked := by
+    rintro t s out t' ⟨hmod, hcs, ⟨hpc, ⟨n, hraw⟩, ⟨rs, rfl, hagree⟩⟩ | ⟨hpc, heq⟩⟩ hstep
+    · rw [ite_eq_left ⟨hmod, hpc⟩]
+      have htstep : FullSsa.step runtime sinkExampleTarget t =
+          execTerm runtime sinkExampleTarget t (.condBr (.param 3) ⟨0, []⟩ ⟨1, []⟩) := by
+        simp [FullSsa.step, sinkExampleTarget, hmod, hpc, exec]
+      rw [htstep] at hstep
+      cases hc : t.frame.regs 2 with
+      | none => simp [execTerm, Operand.read, hc] at hstep
+      | some v =>
+        cases v <;> simp only [execTerm, Operand.read, hc, reduceCtorEq] at hstep
+        case bool b =>
+          cases b with
+          | true => simp [execEdge, jump] at hstep
+          | false => simp [execEdge, jump, State.withRegs, hpc] at hstep
+    · subst s
+      rw [ite_eq_right (by intro ⟨_, h0⟩; omega)]
+      have htstep : FullSsa.step runtime sinkExampleTarget t =
+          execTerm runtime sinkExampleTarget t (.ret (.param 2)) := by
+        simp [FullSsa.step, sinkExampleTarget, hmod, hpc, exec]
+      rw [htstep] at hstep
+      cases hr : t.frame.regs 1 with
+      | none => simp [execTerm, Operand.read, hr] at hstep
+      | some v => simp [execTerm, Operand.read, hr, returnValue, returnValues, hcs] at hstep
+  deferred_step := fun h => h.elim
+  deferred_done := fun h => h.elim
+  deferred_blocked := fun h => h.elim
+
+/-- Concrete finite `ObservableTraceRefines` witness instantiated from `sinkExamplePlan`. -/
+theorem sinkExample_observableTraceRefines {World : Type} (runtime : Runtime World)
+    (process : Process World) (n : Int64) (cond : Bool) :
+    let s₀ := State.initial ⟨0, 0⟩ process [.i64 n, .nil, .bool cond]
+    ObservableTraceRefines (executionTraces runtime sinkExampleTarget s₀)
+      (executionTraces runtime sinkExampleSource s₀) :=
+  (sinkExamplePlan runtime).observableTraceRefines
+    ⟨rfl, rfl, Or.inl ⟨rfl, ⟨n, rfl⟩, _, rfl, fun _ _ => rfl⟩⟩
+
+/-- Concrete infinite-run (`VisiblePrefix`) witness instantiated from `sinkExamplePlan`. -/
+theorem sinkExample_infiniteRun_refines {World : Type} (runtime : Runtime World)
+    (process : Process World) (n : Int64) (cond : Bool)
+    {states : Nat → State World} {events : Nat → Trace}
+    (hinf : InfiniteRun (FullSsa.step runtime sinkExampleTarget)
+      (State.initial ⟨0, 0⟩ process [.i64 n, .nil, .bool cond]) states events) :
+    ∃ sourceStates sourceEvents,
+      InfiniteRun (FullSsa.step runtime sinkExampleSource)
+        (State.initial ⟨0, 0⟩ process [.i64 n, .nil, .bool cond]) sourceStates sourceEvents ∧
+      ∀ visible, VisiblePrefix sourceEvents visible ↔ VisiblePrefix events visible :=
+  (sinkExamplePlan runtime).infiniteRun_refines
+    ⟨rfl, rfl, Or.inl ⟨rfl, ⟨n, rfl⟩, _, rfl, fun _ _ => rfl⟩⟩ hinf
 
 end BeamcProofs.Opt.FullPassSound.SinkBoxes
