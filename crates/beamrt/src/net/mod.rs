@@ -58,23 +58,16 @@ impl SocketFd {
         Ok(socket)
     }
 
-    /// Relinquish or restore OS descriptor ownership (`prim_inet:ignorefd/2`).
-    pub(super) fn set_ignored(&mut self, ignore: bool) {
+    /// Relinquish OS descriptor ownership without closing it (used when
+    /// `prim_inet:ignorefd/2` is set on a port that opened its own fd).
+    pub(super) fn relinquish(mut self) {
         use std::os::fd::IntoRawFd;
+        self.detach();
         let raw = self.as_raw_fd();
         let prev = std::mem::replace(&mut self.fd, Descriptor::Borrowed(raw));
-        self.fd = match (prev, ignore) {
-            (Descriptor::Owned(owned), true) => {
-                let _ = owned.into_raw_fd();
-                Descriptor::Borrowed(raw)
-            }
-            (Descriptor::Owned(owned), false) => Descriptor::Owned(owned),
-            (Descriptor::Borrowed(_), true) => Descriptor::Borrowed(raw),
-            (Descriptor::Borrowed(_), false) => {
-                // SAFETY: caller explicitly restored ownership on the same fd.
-                Descriptor::Owned(unsafe { OwnedFd::from_raw_fd(raw) })
-            }
-        };
+        if let Descriptor::Owned(owned) = prev {
+            let _ = owned.into_raw_fd();
+        }
     }
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -299,12 +292,15 @@ impl SocketFd {
         }
     }
 
+    pub(super) const MAX_RECVMMSG_VLEN: usize = 1024;
+
     pub(super) fn recvmmsg(
         &self,
         vlen: usize,
         buf_sz: usize,
         flags: i32,
     ) -> io::Result<Vec<RecvMsg>> {
+        let vlen = vlen.min(Self::MAX_RECVMMSG_VLEN);
         if vlen == 0 {
             return Ok(Vec::new());
         }

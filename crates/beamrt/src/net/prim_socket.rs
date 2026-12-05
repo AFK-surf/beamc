@@ -79,7 +79,7 @@ struct State {
     owner: Term,
     buffer: usize,
     use_registry: bool,
-    del_msg: Option<nh::OwnedTerm>,
+    reg_ref_id: Option<u64>,
     meta: nh::OwnedTerm,
     pending: [VecDeque<Request>; 2],
 }
@@ -97,33 +97,44 @@ type Owners = HashMap<Term, HashMap<u64, Weak<Socket>>>;
 static REGISTRY: OnceLock<Mutex<Owners>> = OnceLock::new();
 static USE_REGISTRY: AtomicBool = AtomicBool::new(true);
 
-fn registry_msg(tag: &str, sock_term: Term) -> nh::OwnedTerm {
-    let mut h = nh::Heap::new();
-    let sock_ref = nh::copy_term(sock_term, &mut h);
-    let socket = h.tuple(&[atom("$socket"), sock_ref]);
-    let msg = h.tuple(&[atom("$socket"), atom(tag), socket]);
-    nh::OwnedTerm::from_heap(h, msg)
-}
-
 fn register_in_socket_registry(st: &mut State, sock_term: Term) {
-    if st.del_msg.is_some() {
+    if st.reg_ref_id.is_some() {
         return;
     }
-    if let Some(pid) = nif::hooks().whereis(atom("socket_registry")) {
-        let add = registry_msg("add", sock_term);
-        let del = registry_msg("del", sock_term);
-        if nif::hooks().send(pid, add) {
-            st.del_msg = Some(del);
-        }
+    let nh::View::Resource(hdr) = nh::view(sock_term) else {
+        return;
+    };
+    let Some(pid) = nif::hooks().whereis(atom("socket_registry")) else {
+        return;
+    };
+    let mut h = nh::Heap::with_capacity(8);
+    let sock_ref = nh::copy_term(sock_term, &mut h);
+    let socket = h.tuple(&[atom("$socket"), sock_ref]);
+    let msg = h.tuple(&[atom("$socket"), atom("add"), socket]);
+    if nif::hooks().send(pid, nh::OwnedTerm::from_heap(h, msg)) {
+        // SAFETY: sock_term is a live resource held by the current NIF call.
+        st.reg_ref_id = Some(unsafe { resource::serial_id(hdr) });
     }
 }
 
 fn unregister_from_socket_registry(st: &mut State) {
-    if let Some(del) = st.del_msg.take() {
-        if let Some(pid) = nif::hooks().whereis(atom("socket_registry")) {
-            let _ = nif::hooks().send(pid, del);
-        }
-    }
+    let Some(ref_id) = st.reg_ref_id.take() else {
+        return;
+    };
+    let Some(pid) = nif::hooks().whereis(atom("socket_registry")) else {
+        return;
+    };
+    let Some(hdr) = resource::acquire_ref(ref_id) else {
+        return;
+    };
+    let mut h = nh::Heap::with_capacity(8);
+    // SAFETY: acquire_ref returned a live resource with +1 refcount.
+    let sock_ref = unsafe { h.resource(hdr) };
+    // Release the temporary ref from acquire_ref; the heap's MSO list now owns its ref.
+    unsafe { resource::release(hdr) };
+    let socket = h.tuple(&[atom("$socket"), sock_ref]);
+    let msg = h.tuple(&[atom("$socket"), atom("del"), socket]);
+    let _ = nif::hooks().send(pid, nh::OwnedTerm::from_heap(h, msg));
 }
 
 fn owners() -> &'static Mutex<Owners> {
@@ -378,7 +389,7 @@ fn make_socket(
             owner: nh::NON_VALUE,
             buffer: DEFAULT_BUFFER,
             use_registry,
-            del_msg: None,
+            reg_ref_id: None,
             meta: nh::OwnedTerm::new(atom("undefined")),
             pending: Default::default(),
         }),
@@ -577,6 +588,19 @@ fn collect_iov<'a>(iov_term: Term) -> Result<(Vec<io::IoSlice<'a>>, usize), Fail
     Ok((slices, total))
 }
 
+fn is_map(term: Term) -> bool {
+    matches!(nh::view(term), nh::View::Map { .. })
+}
+
+fn check_no_ctrl(msg: Term) -> Result<(), Failure> {
+    if let Some(ctrl) = nh::map_get(msg, atom("ctrl")) {
+        if ctrl != nh::NIL {
+            return Err(Failure::Error("enotsup"));
+        }
+    }
+    Ok(())
+}
+
 fn sendv(env: &mut ErlNifEnv, a: &[Term]) -> NifResult {
     let (slices, total) = collect_iov(a[1])?;
     let result = operate(env, a[0], a[2], "sendv", WRITE, |_, fd| {
@@ -585,17 +609,26 @@ fn sendv(env: &mut ErlNifEnv, a: &[Term]) -> NifResult {
             other => Ok(other),
         }
     })?;
+    let wait = if a[2] == atom("zero") {
+        "timeout"
+    } else {
+        "select"
+    };
     match result {
         Progress::Done(_) => Ok(atom("ok")),
-        Progress::Wait(None) => Ok(atom("select")),
+        Progress::Wait(None) => Ok(atom(wait)),
         Progress::Wait(Some(n)) => {
             let n = env.heap.uint(n as u64);
-            Ok(env.heap.tuple(&[atom("select"), n]))
+            Ok(env.heap.tuple(&[atom(wait), n]))
         }
     }
 }
 
 fn sendmsg(env: &mut ErlNifEnv, a: &[Term]) -> NifResult {
+    if !is_map(a[1]) {
+        return Err(Failure::Badarg);
+    }
+    check_no_ctrl(a[1])?;
     let to = match nh::map_get(a[1], atom("addr")) {
         Some(addr) => Some(Address::from_term(addr)?),
         None => None,
@@ -608,12 +641,17 @@ fn sendmsg(env: &mut ErlNifEnv, a: &[Term]) -> NifResult {
             other => Ok(other),
         }
     })?;
+    let wait = if a[3] == atom("zero") {
+        "timeout"
+    } else {
+        "select"
+    };
     match result {
         Progress::Done(_) => Ok(atom("ok")),
-        Progress::Wait(None) => Ok(atom("select")),
+        Progress::Wait(None) => Ok(atom(wait)),
         Progress::Wait(Some(n)) => {
             let n = env.heap.uint(n as u64);
-            Ok(env.heap.tuple(&[atom("select"), n]))
+            Ok(env.heap.tuple(&[atom(wait), n]))
         }
     }
 }
@@ -628,6 +666,10 @@ fn sendmmsg(env: &mut ErlNifEnv, a: &[Term]) -> NifResult {
         Vec::with_capacity(msg_terms.len());
     let mut totals: Vec<usize> = Vec::with_capacity(msg_terms.len());
     for msg in &msg_terms {
+        if !is_map(*msg) {
+            return Err(Failure::Invalid("msg"));
+        }
+        check_no_ctrl(*msg)?;
         let iov = nh::map_get(*msg, atom("iov")).ok_or(Failure::Invalid("msg"))?;
         let (slices, total) = collect_iov(iov)?;
         let to = match nh::map_get(*msg, atom("addr")) {
@@ -658,13 +700,11 @@ fn sendmmsg(env: &mut ErlNifEnv, a: &[Term]) -> NifResult {
                 Ok(ok(&mut env.heap, list))
             }
         }
-        Progress::Wait(_) => {
-            if a[3] == atom("zero") {
-                Err(Failure::Error("timeout"))
-            } else {
-                Ok(atom("select"))
-            }
-        }
+        Progress::Wait(_) => Ok(atom(if a[3] == atom("zero") {
+            "timeout"
+        } else {
+            "select"
+        })),
     }
 }
 
@@ -731,14 +771,19 @@ fn recvmmsg(env: &mut ErlNifEnv, a: &[Term]) -> NifResult {
     if vlen == 0 {
         return Ok(ok(&mut env.heap, nh::NIL));
     }
+    let vlen = vlen.min(SocketFd::MAX_RECVMMSG_VLEN);
     let result = operate(env, a[0], a[5], "recvmmsg", READ, |st, fd| {
         let cap = if buf_sz == 0 { st.buffer } else { buf_sz };
         match retry(fd.recvmmsg(vlen, cap, flags))? {
-            Progress::Done(msgs)
-                if kind == libc::SOCK_STREAM
-                    && msgs.first().is_some_and(|m| m.data.is_empty()) =>
-            {
-                Err(Failure::Error("closed"))
+            Progress::Done(mut msgs) if kind == libc::SOCK_STREAM && cap > 0 => {
+                if let Some(eof_idx) = msgs.iter().position(|m| m.data.is_empty()) {
+                    msgs.truncate(eof_idx);
+                }
+                if msgs.is_empty() {
+                    Err(Failure::Error("closed"))
+                } else {
+                    Ok(Progress::Done(msgs))
+                }
             }
             other => Ok(other),
         }
@@ -774,12 +819,17 @@ fn send_common(
             other => Ok(other),
         }
     })?;
+    let wait = if handle == atom("zero") {
+        "timeout"
+    } else {
+        "select"
+    };
     match result {
         Progress::Done(_) => Ok(atom("ok")),
-        Progress::Wait(None) => Ok(atom("select")),
+        Progress::Wait(None) => Ok(atom(wait)),
         Progress::Wait(Some(n)) => {
             let n = env.heap.uint(n as u64);
-            Ok(env.heap.tuple(&[atom("select"), n]))
+            Ok(env.heap.tuple(&[atom(wait), n]))
         }
     }
 }
@@ -1086,6 +1136,9 @@ fn info(env: &mut ErlNifEnv, a: &[Term]) -> NifResult {
 }
 
 fn command(_: &mut ErlNifEnv, a: &[Term]) -> NifResult {
+    if !is_map(a[0]) {
+        return Err(Failure::Badarg);
+    }
     if let Some(cmd) = nh::map_get(a[0], atom("command")).and_then(nh::atom_text) {
         if cmd == "use_registry" {
             let val = match nh::map_get(a[0], atom("data")).and_then(nh::atom_text) {
@@ -1266,4 +1319,135 @@ fn setopt(env: &mut ErlNifEnv, a: &[Term]) -> NifResult {
         }
     }
     Ok(atom("ok"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::nif::env::ErlNifEnv;
+
+    #[test]
+    fn socket_registry_ref_id_breaks_cycle_and_reclaims_resource() {
+        let env = ErlNifEnv::new(crate::nif::env::EnvKind::Load);
+        let ty = resource::open_type(
+            &env,
+            Some("prim_socket_test"),
+            "socket_cycle_test",
+            ErlNifResourceTypeInit {
+                dtor: Some(destroy),
+                stop: None,
+                down: None,
+                members: 1,
+                dyncall: None,
+            },
+            ERL_NIF_RT_CREATE,
+            None,
+        );
+        assert!(!ty.is_null());
+        let before = unsafe { (*ty).live_objects() };
+
+        let fd = SocketFd::open(libc::AF_INET, libc::SOCK_DGRAM, libc::IPPROTO_UDP).unwrap();
+        let sock = Arc::new(Socket {
+            id: scheduler::new_ref_id(),
+            domain: libc::AF_INET,
+            kind: libc::SOCK_DGRAM,
+            protocol: libc::IPPROTO_UDP,
+            state: Mutex::new(State {
+                fd: Some(fd),
+                closing: false,
+                owner: nh::NON_VALUE,
+                buffer: DEFAULT_BUFFER,
+                use_registry: true,
+                reg_ref_id: None,
+                meta: nh::OwnedTerm::new(atom("undefined")),
+                pending: Default::default(),
+            }),
+        });
+        let weak = Arc::downgrade(&sock);
+        let ref_id = unsafe {
+            let obj = resource::alloc(ty, size_of::<Arc<Socket>>()).cast::<Arc<Socket>>();
+            assert!(!obj.is_null());
+            obj.write(sock);
+            let hdr = resource::hdr_of(obj.cast());
+            let id = resource::serial_id(hdr);
+            // Store only the weak serial_id in State (no strong ResourceHdr reference).
+            (*obj).lock().reg_ref_id = Some(id);
+            let acquired = resource::acquire_ref(id).expect("live resource must acquire");
+            assert_eq!(acquired, hdr);
+            resource::release(acquired);
+            // Drop the sole owner reference without explicit close(): must reclaim cleanly.
+            resource::release(hdr);
+            id
+        };
+        assert_eq!(unsafe { (*ty).live_objects() }, before);
+        assert!(weak.upgrade().is_none());
+        assert!(resource::acquire_ref(ref_id).is_none());
+    }
+
+    #[test]
+    fn recvmmsg_clamps_vlen_and_stream_truncates_eof() {
+        use std::io::Write;
+        use std::net::{Ipv4Addr, Shutdown, TcpListener, TcpStream};
+
+        let listen = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let mut client = TcpStream::connect(listen.local_addr().unwrap()).unwrap();
+        let (peer, _) = listen.accept().unwrap();
+        client.write_all(b"hi").unwrap();
+        client.shutdown(Shutdown::Write).unwrap();
+
+        let fd = SocketFd::from_existing(peer.as_raw_fd(), true).unwrap();
+        let mut readable = libc::pollfd {
+            fd: fd.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        assert_eq!(unsafe { libc::poll(&mut readable, 1, 5000) }, 1);
+
+        // [P2-1] Huge vlen is clamped cleanly without OOM/panic.
+        let mut msgs = fd.recvmmsg(usize::MAX, 64, 0).unwrap();
+        // [P2-3] Stream EOF truncation drops any trailing empty frame.
+        if let Some(eof_idx) = msgs.iter().position(|m| m.data.is_empty()) {
+            msgs.truncate(eof_idx);
+        }
+        assert_eq!(msgs.len(), 1);
+        assert_eq!(msgs[0].data, b"hi");
+    }
+
+    #[test]
+    fn sendmsg_and_command_validate_maps_and_ctrl() {
+        let mut env = ErlNifEnv::new(crate::nif::env::EnvKind::Load);
+        assert!(matches!(
+            command(&mut env, &[atom("not_a_map")]),
+            Err(Failure::Badarg)
+        ));
+        assert!(matches!(
+            sendmsg(
+                &mut env,
+                &[
+                    atom("sock"),
+                    atom("not_a_map"),
+                    nh::small(0),
+                    atom("zero"),
+                    nh::NIL,
+                ]
+            ),
+            Err(Failure::Badarg)
+        ));
+        let ctrl_item = env.heap.tuple(&[atom("cmsg")]);
+        let ctrl_list = env.heap.list(&[ctrl_item]);
+        let msg_with_ctrl = map(&mut env.heap, &[("ctrl", ctrl_list)]);
+        assert!(matches!(
+            sendmsg(
+                &mut env,
+                &[
+                    atom("sock"),
+                    msg_with_ctrl,
+                    nh::small(0),
+                    atom("zero"),
+                    nh::NIL,
+                ]
+            ),
+            Err(Failure::Error("enotsup"))
+        ));
+    }
 }

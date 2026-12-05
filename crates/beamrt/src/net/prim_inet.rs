@@ -300,6 +300,8 @@ struct DistributionInput {
 
 struct State {
     fd: Option<SocketFd>,
+    from_fdopen: bool,
+    ignore_fd: bool,
     owner: Eterm,
     phase: Phase,
     family: u8,
@@ -343,6 +345,8 @@ impl Driver {
             protocol,
             state: Mutex::new(State {
                 fd: None,
+                from_fdopen: false,
+                ignore_fd: false,
                 owner,
                 phase: Phase::Unopened,
                 family: 0,
@@ -455,14 +459,18 @@ impl Driver {
         st.armed = [None; 3];
         if let Some(mut fd) = st.fd.take() {
             fd.detach();
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
-            if st.sendfile.as_ref().is_some_and(|transfer| transfer.in_flight) {
-                // A worker still owns a duplicate. Shutdown stops writes on
-                // that duplicate as well, including a worker about to start.
-                let _ = fd.shutdown(libc::SHUT_RDWR);
-            }
-            if st.opts.linger.0 != 0 && st.opts.linger.1 != 0 {
-                crate::nif::submit_dirty(crate::nif::DirtyKind::Io, move || drop(fd));
+            if st.ignore_fd && !st.from_fdopen {
+                fd.relinquish();
+            } else {
+                #[cfg(any(target_os = "linux", target_os = "macos"))]
+                if st.sendfile.as_ref().is_some_and(|transfer| transfer.in_flight) {
+                    // A worker still owns a duplicate. Shutdown stops writes on
+                    // that duplicate as well, including a worker about to start.
+                    let _ = fd.shutdown(libc::SHUT_RDWR);
+                }
+                if st.opts.linger.0 != 0 && st.opts.linger.1 != 0 {
+                    crate::nif::submit_dirty(crate::nif::DirtyKind::Io, move || drop(fd));
+                }
             }
         }
         self.fail_read(&mut st, "closed", false);
@@ -539,6 +547,10 @@ impl Driver {
                 let raw_fd = i32::from_be_bytes(b.fixed()?);
                 let bound = b.u32()? != 0;
                 let fd = socket_result(SocketFd::from_existing(raw_fd, true))?;
+                let actual_kind = socket_result(fd.get_int(libc::SOL_SOCKET, libc::SO_TYPE))?;
+                if actual_kind != self.protocol.kind() {
+                    return Err("einval");
+                }
                 for (&key, &val) in &st.opts.numeric {
                     if family == 5
                         && kernel_opt(key).is_some_and(|(lvl, _)| lvl != libc::SOL_SOCKET)
@@ -569,17 +581,15 @@ impl Driver {
                     Phase::Open
                 };
                 st.fd = Some(fd);
+                st.from_fdopen = true;
                 st.phase = phase;
                 st.family = family;
                 self.schedule_read(&mut st)?;
             }
             IGNOREFD => {
                 let ignore = b.byte()? != 0;
-                if let Some(fd) = st.fd.as_mut() {
-                    fd.set_ignored(ignore);
-                } else {
-                    return Err("exbadport");
-                }
+                st.fd()?;
+                st.ignore_fd = ignore;
             }
             BIND => {
                 let addr = b.address(st.family)?;
@@ -1206,8 +1216,7 @@ impl Driver {
                         Err(error) if would_block(&error) => {}
                         Err(error) => {
                             let err = errno(&error);
-                            let is_reset = matches!(err, "epipe" | "econnreset");
-                            let reply_err = if is_reset {
+                            let reply_err = if matches!(err, "epipe" | "econnreset") {
                                 if err == "econnreset"
                                     && st.opts.numeric.get(&39).copied().unwrap_or(0) != 0
                                 {
@@ -1219,7 +1228,8 @@ impl Driver {
                                 err
                             };
                             write_reply(who, reference, self.port, Err(reply_err));
-                            if is_reset {
+                            if err == "econnreset" {
+                                self.deliver_frames(&mut st);
                                 self.fail_read(&mut st, err, true);
                             } else {
                                 Self::disconnect_distribution(&mut st);
@@ -1330,7 +1340,10 @@ impl Driver {
                         write.reply(self.port, Err(reply_err));
                     }
                     if is_tcp_reset {
-                        self.fail_read(st, err, true);
+                        if err == "econnreset" {
+                            self.deliver_frames(st);
+                            self.fail_read(st, err, true);
+                        }
                         self.fail_write(st, reply_err);
                         break;
                     } else {
@@ -1510,6 +1523,11 @@ impl Driver {
                 st.opts.linger = linger;
             }
             key if kernel_opt(key).is_some() || local_opt(key).is_some() => {
+                if st.family == 5
+                    && kernel_opt(key).is_some_and(|(lvl, _)| lvl != libc::SOL_SOCKET)
+                {
+                    return Ok(());
+                }
                 if let Some(fd) = &st.fd {
                     apply_opt(fd, key, value)?;
                 }
@@ -1626,6 +1644,11 @@ impl State {
             MODE => u32::from(self.opts.binary),
             PACKET => self.opts.packet,
             key => {
+                if self.family == 5
+                    && kernel_opt(key).is_some_and(|(lvl, _)| lvl != libc::SOL_SOCKET)
+                {
+                    return Ok(());
+                }
                 if let Some(&value) = self.opts.numeric.get(&key) {
                     value
                 } else if key == 20 {
@@ -1633,9 +1656,6 @@ impl State {
                 } else if let Some(value) = local_opt(key) {
                     value
                 } else if let Some((level, option)) = kernel_opt(key) {
-                    if self.family == 5 && level != libc::SOL_SOCKET {
-                        return Ok(());
-                    }
                     self.fd
                         .as_ref()
                         .and_then(|fd| fd.get_int(level, option).ok())
@@ -2083,7 +2103,7 @@ mod tests {
 
     #[test]
     fn fdopen_ignorefd_and_unix_getopts_behave_like_otp() {
-        use std::net::{TcpListener, TcpStream};
+        use std::net::{TcpListener, TcpStream, UdpSocket};
 
         let listen = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let client = TcpStream::connect(listen.local_addr().unwrap()).unwrap();
@@ -2091,6 +2111,8 @@ mod tests {
         let dup_fd = unsafe { libc::fcntl(client.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 0) };
         assert!(dup_fd >= 0);
 
+        // [P1-1] FDOPEN + IGNOREFD must still close its private dup_fd on close(),
+        // while keeping the caller's original raw fd open.
         let driver1 = Driver::new(Eterm::NIL, Eterm::NIL, Protocol::Tcp);
         let mut payload = vec![1u8, Protocol::Tcp.kind() as u8];
         payload.extend(dup_fd.to_be_bytes());
@@ -2100,23 +2122,56 @@ mod tests {
             [1]
         );
         assert!(driver1.state().phase == Phase::Connected);
+        let private_fd = driver1.state().fd.as_ref().unwrap().as_raw_fd();
+        assert_ne!(private_fd, dup_fd);
         assert_eq!(
             driver1.control(Eterm::NIL, CONTROL_MAGIC + IGNOREFD, &[1]),
             [1]
         );
         driver1.close();
+        assert_eq!(unsafe { libc::fcntl(private_fd, libc::F_GETFD) }, -1);
+        assert_ne!(unsafe { libc::fcntl(dup_fd, libc::F_GETFD) }, -1);
 
-        // dup_fd must still be valid because FDOPEN duplicates it and IGNOREFD relinquishes ownership.
-        let driver2 = Driver::new(Eterm::NIL, Eterm::NIL, Protocol::Tcp);
+        // [P1-1] FDOPEN rejects mismatched SO_TYPE (UDP fd passed to TCP driver).
+        let udp = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let mut bad_payload = vec![1u8, Protocol::Tcp.kind() as u8];
+        bad_payload.extend(udp.as_raw_fd().to_be_bytes());
+        bad_payload.extend(1u32.to_be_bytes());
+        let bad_driver = Driver::new(Eterm::NIL, Eterm::NIL, Protocol::Tcp);
         assert_eq!(
-            driver2.control(Eterm::NIL, CONTROL_MAGIC + FDOPEN, &payload),
+            bad_driver.control(Eterm::NIL, CONTROL_MAGIC + FDOPEN, &bad_payload),
+            b"\x00einval"
+        );
+        bad_driver.close();
+
+        // [P1-1] OPEN + IGNOREFD(1) + close() relinquishes the opened fd without closing it.
+        let owned_driver = Driver::new(Eterm::NIL, Eterm::NIL, Protocol::Tcp);
+        assert_eq!(
+            owned_driver.control(
+                Eterm::NIL,
+                CONTROL_MAGIC + OPEN,
+                &[1, Protocol::Tcp.kind() as u8, 1],
+            ),
             [1]
         );
-        driver2.close();
-        unsafe { libc::close(dup_fd) };
+        let opened_fd = owned_driver.state().fd.as_ref().unwrap().as_raw_fd();
+        assert_eq!(
+            owned_driver.control(Eterm::NIL, CONTROL_MAGIC + IGNOREFD, &[1]),
+            [1]
+        );
+        owned_driver.close();
+        assert_ne!(unsafe { libc::fcntl(opened_fd, libc::F_GETFD) }, -1);
+        unsafe {
+            libc::close(opened_fd);
+            libc::close(dup_fd);
+        }
 
-        // AF_UNIX GETOPTS omits TCP_NODELAY (10) while keeping SO_KEEPALIVE (1).
+        // [P1-3] AF_UNIX SETOPTS/GETOPTS ignores TCP_NODELAY (10) both before and after OPEN.
         let unix_driver = Driver::new(Eterm::NIL, Eterm::NIL, Protocol::Tcp);
+        assert_eq!(
+            unix_driver.control(Eterm::NIL, CONTROL_MAGIC + SETOPTS, &[10, 0, 0, 0, 1]),
+            [1]
+        );
         assert_eq!(
             unix_driver.control(
                 Eterm::NIL,
@@ -2125,11 +2180,46 @@ mod tests {
             ),
             [1]
         );
+        assert_eq!(
+            unix_driver.control(Eterm::NIL, CONTROL_MAGIC + SETOPTS, &[10, 0, 0, 0, 1]),
+            [1]
+        );
         let opts_reply = unix_driver.control(Eterm::NIL, CONTROL_MAGIC + GETOPTS, &[10, 1]);
         assert_eq!(opts_reply.len(), 6);
         assert_eq!(opts_reply[0], 1);
         assert_eq!(opts_reply[1], 1);
         unix_driver.close();
+    }
+
+    #[test]
+    fn epipe_on_tcp_write_preserves_half_closed_read_channel() {
+        use std::net::{Shutdown, TcpListener, TcpStream};
+
+        let listen = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let client = TcpStream::connect(listen.local_addr().unwrap()).unwrap();
+        let (peer, _) = listen.accept().unwrap();
+        // Shut down our own write side so send() returns EPIPE while read half remains open.
+        client.shutdown(Shutdown::Write).unwrap();
+        let fd = SocketFd::from_existing(client.as_raw_fd(), true).unwrap();
+        let driver = Driver::new(Eterm::NIL, Eterm::NIL, Protocol::Tcp);
+        {
+            let mut st = driver.state();
+            st.fd = Some(fd);
+            st.phase = Phase::Connected;
+            st.out.push_back(Write {
+                who: Eterm::NIL,
+                reference: 0,
+                data: b"ping".to_vec(),
+                sent: 0,
+                stat_len: 4,
+                destination: None,
+            });
+            driver.pump_write(&mut st);
+            assert!(!st.eof, "EPIPE must not kill half-closed read channel");
+            assert!(st.out.is_empty());
+        }
+        drop(peer);
+        driver.close();
     }
 
 }
