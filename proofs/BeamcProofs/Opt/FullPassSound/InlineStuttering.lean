@@ -781,4 +781,352 @@ theorem inlineBimodal_infiniteRun_refines {World : Type} (runtime : Runtime Worl
   (inlineBimodalPlan runtime).infiniteRun_refines (m₀ := .outside)
     ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, Or.inl ⟨rfl, rfl, rfl, arg, rfl, rfl⟩⟩ hinf
 
+/-! ## Section 4: Bimodal Looping Non-Vacuity Witness (Genuine Inhabited `InfiniteRun`)
+
+Extends Section 3 with a conditional back-edge so that `hinf` is **genuinely
+non-vacuously inhabited**: when `arg = .bool true`, `inlineBimodalLoopTarget`
+loops forever through `.outside (PC 0) → .inlined (PC 1) → .outside (PC 2) → .outside (PC 0)`
+(exercising `n = 3` call-inlining, `n = 0` silent CFG exit jump with `inlineTierOf`
+`1 → 0`, and `n = 1` backward-edge reduction charging on every iteration). -/
+
+/-- Source program with caller loop calling a 2-instruction callee `id` (PC 2..3):
+- PC 0 (caller): `callDirect 2 [.param 1] (.keep 1)` (calls `id(r0)`, saves return at PC 1 in `r1`)
+- PC 1 (caller): `condBr (.param 2) ⟨0, []⟩ ⟨4, []⟩` (if `r1 = true` loop back to PC 0; else PC 4)
+- PC 2 (callee): `move [.param 1] → [1]` (`r1 := r0`)
+- PC 3 (callee): `ret (.param 2)` (returns `r1` into caller `r1` at PC 1)
+- PC 4 (caller): `ret (.param 2)` (returns `r1`) -/
+def inlineBimodalLoopSource : Program where
+  blocks m :=
+    if m = 0 then
+      #[ .control (.callDirect 2 [.param 1] (.keep 1)),
+         .control (.condBr (.param 2) ⟨0, []⟩ ⟨4, []⟩),
+         .prim ⟨.move, [.param 1], [1], none⟩,
+         .control (.ret (.param 2)),
+         .control (.ret (.param 2)) ]
+    else #[]
+  exports _ _ _ := .undefined
+
+/-- Target program after CFG inlining of `id` into the caller loop (PC 0..3):
+- PC 0 (inlined body): `move [.param 1] → [1]` (`.outside → .inlined`, `n = 3` source steps)
+- PC 1 (inlined exit jump): `branch 2` (`.inlined → .outside`, `n = 0`, `inlineTierOf` `1 → 0`)
+- PC 2 (caller loop header): `condBr (.param 2) ⟨0, []⟩ ⟨3, []⟩` (conditional back-edge!)
+- PC 3 (caller exit): `ret (.param 2)` -/
+def inlineBimodalLoopTarget : Program where
+  blocks m :=
+    if m = 0 then
+      #[ .prim ⟨.move, [.param 1], [1], none⟩,
+         .control (.branch 2),
+         .control (.condBr (.param 2) ⟨0, []⟩ ⟨3, []⟩),
+         .control (.ret (.param 2)) ]
+    else #[]
+  exports _ _ _ := .undefined
+
+/-- Bimodal looping `InlinePlan` witness: exercises `.outside → .inlined` (`n = 3`),
+`.inlined → .outside` (`n = 0`, `inlineTierOf` `1 → 0`), and `.outside → .outside`
+conditional back-edge (`n = 1` with reduction charge) on an actually diverging loop. -/
+def inlineBimodalLoopPlan {World : Type} (runtime : Runtime World) :
+    InlinePlan runtime inlineBimodalLoopSource inlineBimodalLoopTarget where
+  rel m t s :=
+    t.currentModule = 0 ∧ s.currentModule = 0 ∧
+    t.stack = [] ∧ s.stack = [] ∧
+    t.frame.handlers = [] ∧ s.frame.handlers = [] ∧
+    t.process.world = s.process.world ∧ t.process.heap = s.process.heap ∧
+    match m with
+    | .outside =>
+      (t.frame.point.pc = 0 ∧ s.frame.point.pc = 0 ∧
+        ∃ v, t.frame.regs 0 = some v ∧ s.frame.regs 0 = some v) ∨
+      (t.frame.point.pc = 2 ∧ s.frame.point.pc = 1 ∧
+        ∃ v, t.frame.regs 0 = some v ∧ s.frame.regs 0 = some v ∧
+             t.frame.regs 1 = some v ∧ s.frame.regs 1 = some v) ∨
+      (t.frame.point.pc = 3 ∧ s.frame.point.pc = 4 ∧
+        ∃ v, t.frame.regs 1 = some v ∧ s.frame.regs 1 = some v)
+    | .inlined =>
+      t.frame.point.pc = 1 ∧ s.frame.point.pc = 1 ∧
+      ∃ v, t.frame.regs 0 = some v ∧ s.frame.regs 0 = some v ∧
+           t.frame.regs 1 = some v ∧ s.frame.regs 1 = some v
+  stepRank _ _ := 0
+  stepBound := 1
+  stepRank_le _ := by omega
+  disjoint := by
+    rintro t s ⟨_, _, _, _, _, _, _, _, hin, _⟩ ⟨_, _, _, _, _, _, _, _, hout⟩
+    rcases hout with ⟨hpct, _⟩ | ⟨hpct, _⟩ | ⟨hpct, _⟩ <;> omega
+  outside_step := by
+    rintro t s out t' ⟨hmt, hms, hst, hss, hht, hhs, hpw, hph, hcase⟩ hstep
+    rcases hcase with ⟨hpct, hpcs, v, hvt, hvs⟩ | ⟨hpct, hpcs, v, hvt0, hvs0, hvt1, hvs1⟩ |
+      ⟨hpct, hpcs, v, hvt1, hvs1⟩
+    · -- PC 0 (`.outside → .inlined`): target `move`; source `callDirect 2` + `move` + `ret` (`n = 3`)
+      have hblkT : (inlineBimodalLoopTarget.blocks t.currentModule)[t.frame.point.pc]? =
+          some (.prim ⟨.move, [.param 1], [1], none⟩) := by
+        simp [inlineBimodalLoopTarget, hmt, hpct]
+      have hreadsT : [Operand.param 1].mapM (Operand.read t.frame.regs) = some [v] := by
+        simp [Operand.read, hvt]
+      simp only [FullSsa.step, hblkT, exec, execPrim, hreadsT, Prim.eval,
+        bindResults, List.length_cons, List.length_nil] at hstep
+      obtain ⟨rfl, rfl⟩ := hstep
+      have hblkS0 : (inlineBimodalLoopSource.blocks s.currentModule)[s.frame.point.pc]? =
+          some (.control (.callDirect 2 [.param 1] (.keep 1))) := by
+        simp [inlineBimodalLoopSource, hms, hpcs]
+      have hargsS : [Operand.param 1].mapM (Operand.read s.frame.regs) = some [v] := by
+        simp [Operand.read, hvs]
+      let s1 : State World :=
+        ⟨⟨⟨s.frame.point.modAtom, 2⟩, fun reg => ([v])[reg]?, [], none⟩,
+         [⟨s.advance.frame, 1, none⟩],
+         { s.process with reds := (Spec.charge runtime.sliceReds s.process.reds 1).2 }⟩
+      have hs1 : FullSsa.step runtime inlineBimodalLoopSource s =
+          .next (Spec.charge runtime.sliceReds s.process.reds 1).1 s1 := by
+        rw [FullSsa.step, hblkS0]
+        simp [exec, execTerm, hargsS, callLocal, enterCall, State.charge, State.currentModule,
+          State.advance, State.atPc, TracedStep.prepend, hss, s1]
+      have hblkS1 : (inlineBimodalLoopSource.blocks s1.currentModule)[s1.frame.point.pc]? =
+          some (.prim ⟨.move, [.param 1], [1], none⟩) := by
+        have hmod1 : s1.currentModule = 0 := hms
+        simp [inlineBimodalLoopSource, hmod1, s1]
+      have hreadsS1 : [Operand.param 1].mapM (Operand.read s1.frame.regs) = some [v] := by
+        simp [Operand.read, s1]
+      let s2 : State World := s1.advance.withRegs (s1.frame.regs.write 1 v)
+      have hs2 : FullSsa.step runtime inlineBimodalLoopSource s1 = .next [] s2 := by
+        rw [FullSsa.step, hblkS1]
+        simp [exec, execPrim, hreadsS1, Prim.eval, bindResults, s2]
+      have hblkS2 : (inlineBimodalLoopSource.blocks s2.currentModule)[s2.frame.point.pc]? =
+          some (.control (.ret (.param 2))) := by
+        have hmod2 : s2.currentModule = 0 := hms
+        have hpc2 : s2.frame.point.pc = 3 := rfl
+        simp [inlineBimodalLoopSource, hmod2, hpc2]
+      have hretS2 : (Operand.param 2).read s2.frame.regs = some v := by
+        simp [Operand.read, s2, State.advance, State.withRegs, RegFile.write]
+      let s3 : State World :=
+        ⟨{ s.advance.frame with regs := s.advance.frame.regs.write 1 v }, [], s1.process⟩
+      have hs3 : FullSsa.step runtime inlineBimodalLoopSource s2 = .next [] s3 := by
+        rw [FullSsa.step, hblkS2]
+        simp only [exec, execTerm, hretS2, returnValue, returnValues]
+        rfl
+      have hseg : Segment (FullSsa.step runtime inlineBimodalLoopSource) s 3
+          ((Spec.charge runtime.sliceReds s.process.reds 1).1 ++ ([] ++ ([] ++ []))) s3 :=
+        Segment.cons hs1 (Segment.cons hs2 (Segment.cons hs3 (Segment.nil _)))
+      have hobs : eraseRuntimeEvents
+          ((Spec.charge runtime.sliceReds s.process.reds 1).1 ++ ([] ++ ([] ++ []))) =
+          eraseRuntimeEvents [] := by
+        simp only [List.append_nil]
+        exact eraseRuntimeEvents_charge_fst _ _ _
+      refine ⟨3, _, s3, hseg, hobs, Or.inl ⟨by omega, Or.inr
+        ⟨hmt, hms, hst, rfl, hht, hhs, hpw, hph, ?_, ?_, v, ?_, ?_, ?_, ?_⟩⟩⟩
+      · change t.frame.point.pc + 1 = 1; omega
+      · change s.frame.point.pc + 1 = 1; omega
+      · simp [State.advance, State.withRegs, RegFile.write, hvt]
+      · simp [s3, State.advance, State.atPc, RegFile.write, hvs]
+      · simp [State.advance, State.withRegs, RegFile.write]
+      · simp [s3, RegFile.write]
+    · -- Target PC 2 / Source PC 1: `condBr (.param 2)` (conditional back-edge when `v = .bool true`!)
+      have hblkT : (inlineBimodalLoopTarget.blocks t.currentModule)[t.frame.point.pc]? =
+          some (.control (.condBr (.param 2) ⟨0, []⟩ ⟨3, []⟩)) := by
+        simp [inlineBimodalLoopTarget, hmt, hpct]
+      have hblkS : (inlineBimodalLoopSource.blocks s.currentModule)[s.frame.point.pc]? =
+          some (.control (.condBr (.param 2) ⟨0, []⟩ ⟨4, []⟩)) := by
+        simp [inlineBimodalLoopSource, hms, hpcs]
+      have hreadT : (Operand.param 2).read t.frame.regs = some v := by simp [Operand.read, hvt1]
+      have hreadS : (Operand.param 2).read s.frame.regs = some v := by simp [Operand.read, hvs1]
+      simp only [FullSsa.step, hblkT, exec, execTerm, hreadT] at hstep
+      cases v <;> simp only [reduceCtorEq] at hstep
+      case bool b =>
+        cases b with
+        | true =>
+          have hleT : 0 ≤ t.frame.point.pc := Nat.zero_le _
+          have hleS : 0 ≤ s.frame.point.pc := Nat.zero_le _
+          simp only [↓reduceIte, execEdge, List.mapM_nil, Option.pure_def, List.foldl_nil,
+            jump, hleT, State.withRegs, State.charge, TracedStep.next.injEq] at hstep
+          obtain ⟨rfl, rfl⟩ := hstep
+          have hsstep : FullSsa.step runtime inlineBimodalLoopSource s =
+              .next (Spec.charge runtime.sliceReds s.process.reds 1).1
+                ((s.charge runtime 1).2.atPc 0) := by
+            simp [FullSsa.step, hblkS, exec, execTerm, hreadS, execEdge, jump, hleS,
+              State.withRegs, State.charge]
+          refine ⟨1, _ ++ [], _, Segment.cons hsstep (Segment.nil _), ?_,
+            Or.inl ⟨by omega, Or.inl ⟨hmt, hms, hst, hss, hht, hhs, hpw, hph,
+              Or.inl ⟨rfl, rfl, .bool true, hvt0, hvs0⟩⟩⟩⟩
+          simp only [List.append_nil]
+          exact (eraseRuntimeEvents_charge_fst _ _ _).trans (eraseRuntimeEvents_charge_fst _ _ _).symm
+        | false =>
+          have hnotleT : ¬(3 ≤ t.frame.point.pc) := by omega
+          have hnotleS : ¬(4 ≤ s.frame.point.pc) := by omega
+          simp only [Bool.false_eq_true, ↓reduceIte, execEdge, List.mapM_nil, Option.pure_def,
+            List.foldl_nil, jump, hnotleT, State.withRegs, TracedStep.next.injEq] at hstep
+          obtain ⟨rfl, rfl⟩ := hstep
+          have hsstep : FullSsa.step runtime inlineBimodalLoopSource s = .next [] (s.atPc 4) := by
+            simp [FullSsa.step, hblkS, exec, execTerm, hreadS, execEdge, jump, hnotleS, State.withRegs]
+          exact ⟨1, [] ++ [], _, Segment.cons hsstep (Segment.nil _), rfl,
+            Or.inl ⟨by omega, Or.inl ⟨hmt, hms, hst, hss, hht, hhs, hpw, hph,
+              Or.inr (Or.inr ⟨rfl, rfl, .bool false, hvt1, hvs1⟩)⟩⟩⟩
+    · -- Target PC 3: `ret (.param 2)` with `t.stack = []` never produces `.next`
+      have hblkT : (inlineBimodalLoopTarget.blocks t.currentModule)[t.frame.point.pc]? =
+          some (.control (.ret (.param 2))) := by simp [inlineBimodalLoopTarget, hmt, hpct]
+      simp only [FullSsa.step, hblkT, exec, execTerm, Operand.read, hvt1,
+        returnValue, returnValues, hst] at hstep
+      cases hstep
+  outside_done := by
+    rintro t s out final ⟨hmt, hms, hst, hss, hht, hhs, hpw, hph, hcase⟩ hstep
+    rcases hcase with ⟨hpct, _, v, hvt, _⟩ | ⟨hpct, _, v, _, _, hvt1, _⟩ |
+      ⟨hpct, hpcs, v, hvt1, hvs1⟩
+    · have hblkT : (inlineBimodalLoopTarget.blocks t.currentModule)[t.frame.point.pc]? =
+          some (.prim ⟨.move, [.param 1], [1], none⟩) := by
+        simp [inlineBimodalLoopTarget, hmt, hpct]
+      have hreadsT : [Operand.param 1].mapM (Operand.read t.frame.regs) = some [v] := by
+        simp [Operand.read, hvt]
+      simp [FullSsa.step, hblkT, exec, execPrim, hreadsT, Prim.eval, bindResults] at hstep
+    · have hblkT : (inlineBimodalLoopTarget.blocks t.currentModule)[t.frame.point.pc]? =
+          some (.control (.condBr (.param 2) ⟨0, []⟩ ⟨3, []⟩)) := by
+        simp [inlineBimodalLoopTarget, hmt, hpct]
+      have hreadT : (Operand.param 2).read t.frame.regs = some v := by simp [Operand.read, hvt1]
+      simp only [FullSsa.step, hblkT, exec, execTerm, hreadT] at hstep
+      cases hv : v <;> simp only [hv, reduceCtorEq] at hstep
+      case bool b =>
+        cases b <;> simp [execEdge, jump, State.withRegs, hpct] at hstep
+    · have hblkT : (inlineBimodalLoopTarget.blocks t.currentModule)[t.frame.point.pc]? =
+          some (.control (.ret (.param 2))) := by simp [inlineBimodalLoopTarget, hmt, hpct]
+      have hblkS : (inlineBimodalLoopSource.blocks s.currentModule)[s.frame.point.pc]? =
+          some (.control (.ret (.param 2))) := by simp [inlineBimodalLoopSource, hms, hpcs]
+      simp only [FullSsa.step, hblkT, exec, execTerm, Operand.read, hvt1,
+        returnValue, returnValues, hst] at hstep
+      exact ⟨0, [], out, s, Segment.nil _, by
+        simp only [FullSsa.step, hblkS, exec, execTerm, Operand.read, hvs1,
+          returnValue, returnValues, hss]
+        exact hstep, rfl⟩
+  outside_blocked := by
+    rintro t s out t' ⟨hmt, _, hst, _, _, _, _, _, hcase⟩ hstep
+    rcases hcase with ⟨hpct, _, v, hvt, _⟩ | ⟨hpct, _, v, _, _, hvt1, _⟩ | ⟨hpct, _, v, hvt1, _⟩
+    · have hblkT : (inlineBimodalLoopTarget.blocks t.currentModule)[t.frame.point.pc]? =
+          some (.prim ⟨.move, [.param 1], [1], none⟩) := by
+        simp [inlineBimodalLoopTarget, hmt, hpct]
+      have hreadsT : [Operand.param 1].mapM (Operand.read t.frame.regs) = some [v] := by
+        simp [Operand.read, hvt]
+      simp [FullSsa.step, hblkT, exec, execPrim, hreadsT, Prim.eval, bindResults] at hstep
+    · have hblkT : (inlineBimodalLoopTarget.blocks t.currentModule)[t.frame.point.pc]? =
+          some (.control (.condBr (.param 2) ⟨0, []⟩ ⟨3, []⟩)) := by
+        simp [inlineBimodalLoopTarget, hmt, hpct]
+      have hreadT : (Operand.param 2).read t.frame.regs = some v := by simp [Operand.read, hvt1]
+      simp only [FullSsa.step, hblkT, exec, execTerm, hreadT] at hstep
+      cases hv : v <;> simp only [hv, reduceCtorEq] at hstep
+      case bool b =>
+        cases b <;> simp [execEdge, jump, State.withRegs, hpct] at hstep
+    · have hblkT : (inlineBimodalLoopTarget.blocks t.currentModule)[t.frame.point.pc]? =
+          some (.control (.ret (.param 2))) := by simp [inlineBimodalLoopTarget, hmt, hpct]
+      simp [FullSsa.step, hblkT, exec, execTerm, Operand.read, hvt1,
+        returnValue, returnValues, hst] at hstep
+  inlined_step := by
+    rintro t s out t' ⟨hmt, hms, hst, hss, hht, hhs, hpw, hph, hpct, hpcs, v, hvt0, hvs0, hvt1, hvs1⟩ hstep
+    -- Target PC 1 (`branch 2`): silent `n = 0` CFG exit jump transitioning `.inlined → .outside` (`inlineTierOf` `1 → 0`)
+    have hblkT : (inlineBimodalLoopTarget.blocks t.currentModule)[t.frame.point.pc]? =
+        some (.control (.branch 2)) := by simp [inlineBimodalLoopTarget, hmt, hpct]
+    have hnotleT : ¬(2 ≤ t.frame.point.pc) := by omega
+    simp only [FullSsa.step, hblkT, exec, execTerm, jump, hnotleT, ↓reduceIte,
+      TracedStep.next.injEq] at hstep
+    obtain ⟨rfl, rfl⟩ := hstep
+    exact ⟨0, [], s, Segment.nil s, rfl, Or.inr (Or.inr ⟨rfl,
+      ⟨hmt, hms, hst, hss, hht, hhs, hpw, hph, Or.inr (Or.inl ⟨rfl, hpcs, v, hvt0, hvs0, hvt1, hvs1⟩)⟩⟩)⟩
+  inlined_done := by
+    rintro t s out final ⟨hmt, _, _, _, _, _, _, _, hpct, _⟩ hstep
+    have hblkT : (inlineBimodalLoopTarget.blocks t.currentModule)[t.frame.point.pc]? =
+        some (.control (.branch 2)) := by simp [inlineBimodalLoopTarget, hmt, hpct]
+    have hnotleT : ¬(2 ≤ t.frame.point.pc) := by omega
+    simp [FullSsa.step, hblkT, exec, execTerm, jump, hnotleT] at hstep
+  inlined_blocked := by
+    rintro t s out t' ⟨hmt, _, _, _, _, _, _, _, hpct, _⟩ hstep
+    have hblkT : (inlineBimodalLoopTarget.blocks t.currentModule)[t.frame.point.pc]? =
+        some (.control (.branch 2)) := by simp [inlineBimodalLoopTarget, hmt, hpct]
+    have hnotleT : ¬(2 ≤ t.frame.point.pc) := by omega
+    simp [FullSsa.step, hblkT, exec, execTerm, jump, hnotleT] at hstep
+
+private def loopRedsAt (slice init : Nat) : Nat → Nat
+  | 0 => init
+  | k + 1 => (Spec.charge slice (loopRedsAt slice init k) 1).2
+
+/-- Explicit construction of a genuine `InfiniteRun` of `inlineBimodalLoopTarget`
+from `State.initial ⟨0, 0⟩ process [.bool true]`, proving that the `InfiniteRun`
+premise of `inlineBimodalLoop_infiniteRun_refines` is non-vacuously inhabited! -/
+theorem inlineBimodalLoop_target_infiniteRun_exists {World : Type} (runtime : Runtime World)
+    (process : Process World) :
+    ∃ states events,
+      InfiniteRun (FullSsa.step runtime inlineBimodalLoopTarget)
+        (State.initial ⟨0, 0⟩ process [.bool true]) states events := by
+  let procAt (k : Nat) : Process World := { process with reds := loopRedsAt runtime.sliceReds process.reds k }
+  let regs0 : RegFile := fun i => ([FullVal.bool true])[i]?
+  let regs1 : RegFile := regs0.write 1 (.bool true)
+  let stateAt : Nat → State World := fun n =>
+    match n % 3 with
+    | 0 =>
+      let r := if n = 0 then regs0 else regs1
+      ⟨⟨⟨0, 0⟩, r, [], none⟩, [], procAt (n / 3)⟩
+    | 1 =>
+      ⟨⟨⟨0, 1⟩, regs1, [], none⟩, [], procAt (n / 3)⟩
+    | _ =>
+      ⟨⟨⟨0, 2⟩, regs1, [], none⟩, [], procAt (n / 3)⟩
+  let eventAt : Nat → Trace := fun n =>
+    match n % 3 with
+    | 2 => (Spec.charge runtime.sliceReds (loopRedsAt runtime.sliceReds process.reds (n / 3)) 1).1
+    | _ => []
+  refine ⟨stateAt, eventAt, rfl, fun n => ?_⟩
+  have hmod : n % 3 = 0 ∨ n % 3 = 1 ∨ n % 3 = 2 := by omega
+  rcases hmod with h0 | h1 | h2
+  · have hmod1 : (n + 1) % 3 = 1 := by omega
+    have hdiv1 : (n + 1) / 3 = n / 3 := by omega
+    have hreg0 : (if n = 0 then regs0 else regs1) 0 = some (.bool true) := by
+      split <;> simp [regs0, regs1, RegFile.write]
+    have hwrite : (if n = 0 then regs0 else regs1).write 1 (.bool true) = regs1 := by
+      funext i
+      split
+      · rfl
+      · by_cases hi : i = 1
+        · subst hi; simp [regs1, RegFile.write]
+        · simp [regs1, RegFile.write, hi]
+    simp only [stateAt, eventAt, h0, hmod1, hdiv1]
+    have hblk : (inlineBimodalLoopTarget.blocks 0)[0]? =
+        some (.prim ⟨.move, [.param 1], [1], none⟩) := rfl
+    have hreads : [Operand.param 1].mapM (Operand.read (if n = 0 then regs0 else regs1)) =
+        some [.bool true] := by simp [Operand.read, hreg0]
+    simp only [FullSsa.step, State.currentModule, hblk, exec, execPrim, hreads, Prim.eval,
+      bindResults, List.length_cons, List.length_nil, State.advance, State.atPc, State.withRegs]
+    simp [hwrite]
+  · have hmod1 : (n + 1) % 3 = 2 := by omega
+    have hdiv1 : (n + 1) / 3 = n / 3 := by omega
+    simp only [stateAt, eventAt, h1, hmod1, hdiv1]
+    have hblk : (inlineBimodalLoopTarget.blocks 0)[1]? = some (.control (.branch 2)) := rfl
+    simp [FullSsa.step, State.currentModule, hblk, exec, execTerm, jump, State.atPc]
+  · have hmod1 : (n + 1) % 3 = 0 := by omega
+    have hdiv1 : (n + 1) / 3 = n / 3 + 1 := by omega
+    have hne : n + 1 ≠ 0 := Nat.succ_ne_zero n
+    simp only [stateAt, eventAt, h2, hmod1, hdiv1, hne, ↓reduceIte]
+    have hblk : (inlineBimodalLoopTarget.blocks 0)[2]? =
+        some (.control (.condBr (.param 2) ⟨0, []⟩ ⟨3, []⟩)) := rfl
+    have hread : (Operand.param 2).read regs1 = some (.bool true) := by
+      simp [Operand.read, regs1, RegFile.write]
+    simp [FullSsa.step, State.currentModule, hblk, exec, execTerm, hread,
+      execEdge, jump, State.withRegs, State.charge, State.atPc, procAt, loopRedsAt]
+
+/-- Concrete finite `ObservableTraceRefines` witness for the bimodal looping program. -/
+theorem inlineBimodalLoop_observableTraceRefines {World : Type} (runtime : Runtime World)
+    (process : Process World) (arg : FullVal) :
+    let s₀ := State.initial ⟨0, 0⟩ process [arg]
+    ObservableTraceRefines (executionTraces runtime inlineBimodalLoopTarget s₀)
+      (executionTraces runtime inlineBimodalLoopSource s₀) :=
+  (inlineBimodalLoopPlan runtime).observableTraceRefines (m₀ := .outside)
+    ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, Or.inl ⟨rfl, rfl, arg, rfl, rfl⟩⟩
+
+/-- Concrete non-vacuous infinite-run refinement witness: starting from
+`arg = .bool true`, `inlineBimodalLoopTarget` genuinely has an infinite run
+(via `inlineBimodalLoop_target_infiniteRun_exists`), and `inlineBimodalLoopSource`
+has a matching infinite run with the exact same `VisiblePrefix` set. -/
+theorem inlineBimodalLoop_nonvacuous_infiniteRun_refines {World : Type} (runtime : Runtime World)
+    (process : Process World) :
+    ∃ targetStates targetEvents sourceStates sourceEvents,
+      InfiniteRun (FullSsa.step runtime inlineBimodalLoopTarget)
+        (State.initial ⟨0, 0⟩ process [.bool true]) targetStates targetEvents ∧
+      InfiniteRun (FullSsa.step runtime inlineBimodalLoopSource)
+        (State.initial ⟨0, 0⟩ process [.bool true]) sourceStates sourceEvents ∧
+      ∀ visible, VisiblePrefix sourceEvents visible ↔ VisiblePrefix targetEvents visible := by
+  obtain ⟨targetStates, targetEvents, hinf⟩ :=
+    inlineBimodalLoop_target_infiniteRun_exists runtime process
+  obtain ⟨sourceStates, sourceEvents, hsrc, hvis⟩ :=
+    (inlineBimodalLoopPlan runtime).infiniteRun_refines (m₀ := .outside)
+      ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, Or.inl ⟨rfl, rfl, .bool true, rfl, rfl⟩⟩ hinf
+  exact ⟨targetStates, targetEvents, sourceStates, sourceEvents, hinf, hsrc, hvis⟩
+
 end BeamcProofs.Opt.FullPassSound.InlineStuttering
