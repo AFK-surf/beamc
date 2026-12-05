@@ -227,7 +227,9 @@ last move. -/
 theorem emit_move_window {ops : Slice mach.MachOp} {earlier moved tail : List mach.MachOp}
     (embedded : ops.val = earlier ++ moved ++ tail)
     (valid : ∀ (k : Nat) op, moved[k]? = some op → MoveFragment op)
-    (boundary : ∀ next, tail.head? = some next → NoMoveFusion next) {i : Usize} {k : Nat} (atIndex : i.val = earlier.length + k)
+    {i : Usize} {k : Nat} (atIndex : i.val = earlier.length + k)
+    (boundary : i.val + 1 = earlier.length + moved.length →
+      ∀ next, tail.head? = some next → NoMoveFusion next)
     (inWindow : k < moved.length) (e : A64Emitter) (st : OpsState) (pb : U32)
     (room : e.buf.val.length + 4 ≤ U32.max) :
     ∃ op e' word, moved[k]? = some op ∧
@@ -248,7 +250,7 @@ theorem emit_move_window {ops : Slice mach.MachOp} {earlier moved tail : List ma
       exact move_cannot_fuse (valid _ _ found)
     · have last : k + 1 = moved.length := by omega
       rw [last, List.getElem?_append_right (by omega), Nat.sub_self] at found
-      apply boundary op
+      apply boundary (by omega) op
       cases tail <;> exact found
   obtain ⟨e', word, emitted, bytes, sound⟩ := emit_one e st ops i pb _ here
     (valid _ _ inMove) (fun d s next _ found => fuse_mov_at_boundary e d s (safeNext next found)) room

@@ -147,19 +147,19 @@ theorem a64_emit_parallel_move {t : Target} {ri : mach.RegInfo} {regs : BeamcCor
   cases cell <;> exact same
 
 private theorem hot_move_boundary_positions {before after : MachLowerMoveValues.Ops}
-    {whole : Slice mach.MachOp} {moved tail : List mach.MachOp} {next : mach.MachOp}
+    {whole : Slice mach.MachOp} {moved tail : List mach.MachOp}
     (appended : after.val = before.val ++ moved)
-    (embedded : whole.val = after.val ++ next :: tail)
+    (embedded : whole.val = after.val ++ tail)
     {i : Nat} {op : mach.MachOp} (inSuffix : before.val.length ≤ i)
     (atExit : i + 1 = after.val.length) (lastMove : after.val[i]? = some op) :
     moved[i - before.val.length]? = some op ∧
-      whole.val[i]? = some op ∧ whole.val[i + 1]? = some next := by
+      whole.val[i]? = some op ∧ whole.val[i + 1]? = tail.head? := by
   refine ⟨?_, ?_, ?_⟩
   · rwa [appended, List.getElem?_append_right inSuffix] at lastMove
   · rw [embedded, List.getElem?_append_left (by omega)]
     exact lastMove
   · rw [embedded, atExit, List.getElem?_append_right (by omega), Nat.sub_self]
-    rfl
+    cases tail <;> rfl
 
 /-- A nonempty hot parallel move appends its proven suffix to the selector.
 If the last operation is a register move, its following operation in the
@@ -170,20 +170,22 @@ theorem a64_parallel_move_hot_boundary {before after : BeamcCore.Mach.mach.Sel}
     (regsRun : BeamcCore.Mach.mach.MoveRegs.new before.ri = ok regs)
     (layout : BatchLayout regs base srcs.val dsts.val) (bases : MoveBaseAgreement regs base m)
     (run : BeamcCore.Mach.mach.parallel_move before srcs dsts = ok after) (hot : before.in_cold = false)
-    {whole : Slice mach.MachOp} {next : mach.MachOp} {tail : List mach.MachOp}
-    (embedded : whole.val = after.ops.val ++ next :: tail) (boundary : NoMoveFusion next)
+    {whole : Slice mach.MachOp} {tail : List mach.MachOp}
+    (embedded : whole.val = after.ops.val ++ tail)
+    (boundary : ∀ next, tail.head? = some next → NoMoveFusion next)
     {i : Nat} {d s : U8} (inSuffix : before.ops.val.length ≤ i)
     (atExit : i + 1 = after.ops.val.length) (lastMove : after.ops.val[i]? = some (.MovRR d s))
     (e : encode.aarch64.A64Emitter) :
-    ∃ moved, whole.val = before.ops.val ++ moved ++ next :: tail ∧
+    ∃ moved, whole.val = before.ops.val ++ moved ++ tail ∧
       moved[i - before.ops.val.length]? = some (.MovRR d s) ∧
-      whole.val[i]? = some (.MovRR d s) ∧ whole.val[i + 1]? = some next ∧
-      e.fuse_mov d s next = ok (false, e) := by
+      whole.val[i]? = some (.MovRR d s) ∧ whole.val[i + 1]? = tail.head? ∧
+      (∀ next, tail.head? = some next → e.fuse_mov d s next = ok (false, e)) := by
   have sound := parallel_move_sound regsRun layout bases run
   simp only [hot, Bool.false_eq_true, ite_false] at sound
   obtain ⟨moved, appended, _⟩ := sound.suffix
   obtain ⟨atMove, inWhole, atNext⟩ := hot_move_boundary_positions appended embedded inSuffix atExit lastMove
-  exact ⟨moved, by rw [embedded, appended], atMove, inWhole, atNext, fuse_mov_at_boundary e d s boundary⟩
+  exact ⟨moved, by rw [embedded, appended], atMove, inWhole, atNext,
+    fun next head => fuse_mov_at_boundary e d s (boundary next head)⟩
 
 /-- Emit any operation of the production hot move directly in the function
 slice. The next operation after the slice can be a call, branch or jump. -/
@@ -201,9 +203,10 @@ theorem a64_emit_parallel_move_window {t : Target} {ri : mach.RegInfo}
     (frameFits : frame ≤ BeamcCore.Mach.mach.MAX_FRAME_BYTES)
     (inputs : ∀ loc ∈ srcs.val ++ dsts.val, MoveLocation ri locs loc)
     {whole : Slice mach.MachOp} {tail : List mach.MachOp}
-    (embedded : whole.val = after.ops.val ++ tail)
-    (boundary : ∀ next, tail.head? = some next → NoMoveFusion next)
-    {i : Usize} (afterPrefix : before.ops.val.length ≤ i.val) (inside : i.val < after.ops.val.length)
+    (embedded : whole.val = after.ops.val ++ tail) {i : Usize}
+    (boundary : i.val + 1 = after.ops.val.length →
+      ∀ next, tail.head? = some next → NoMoveFusion next)
+    (afterPrefix : before.ops.val.length ≤ i.val) (inside : i.val < after.ops.val.length)
     (e : encode.aarch64.A64Emitter) (st : encode.aarch64.OpsState) (primBase : U32)
     (room : e.buf.val.length + 4 ≤ U32.max) :
     ∃ op e' word, after.ops.val[i.val]? = some op ∧
@@ -220,7 +223,9 @@ theorem a64_emit_parallel_move_window {t : Target} {ri : mach.RegInfo}
     rw [appended, List.length_append] at inside
     omega
   obtain ⟨op, e', word, located, emitted, bytes, sound⟩ :=
-    emit_move_window starts valid boundary (i := i) (by omega) kWithin e st primBase room
+    emit_move_window starts valid (i := i) (by omega)
+      (fun last => boundary (by simpa only [appended, List.length_append] using last))
+      kWithin e st primBase room
   exact ⟨op, e', word, by rwa [appended, List.getElem?_append_right afterPrefix], emitted, bytes, sound⟩
 
 
