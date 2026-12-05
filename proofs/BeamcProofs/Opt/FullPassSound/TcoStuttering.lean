@@ -216,18 +216,22 @@ def tcoExampleTarget : Program where
     else #[]
   exports _ _ _ := .undefined
 
+/-- Tail continuation predicate shared across `tcoExamplePlan`. -/
+abbrev tcoExampleTailFrame (c : Continuation) : Prop :=
+  c.frame.point = ⟨0, 2⟩ ∧ c.dst = 0 ∧ c.workerDsts = none
+
 /-- Non-vacuity witness: `tcoExampleSource → tcoExampleTarget` instantiates
 `TcoPlan` for every `World` and `Runtime World` with zero `cbv`, reusing
 `TcoPlan.unwind_tailStack` for arbitrary `k`-deep continuation stacks and
 covering infinite tail recursion (`r1 = true`, constant stack vs growing stack). -/
 def tcoExamplePlan {World : Type} (runtime : Runtime World) :
     TcoPlan runtime tcoExampleSource tcoExampleTarget where
-  isTailFrame c := c.frame.point = ⟨0, 2⟩ ∧ c.dst = 0 ∧ c.workerDsts = none
+  isTailFrame := tcoExampleTailFrame
   returningFrame frame v :=
     frame.point.modAtom = 0 ∧ (frame.point.pc = 2 ∨ frame.point.pc = 3) ∧ frame.regs 0 = some v
   rel t s :=
     t.currentModule = 0 ∧ s.currentModule = 0 ∧
-    t.stack = [] ∧ TailReturnStack (fun c => c.frame.point = ⟨0, 2⟩ ∧ c.dst = 0 ∧ c.workerDsts = none) s.stack ∧
+    t.stack = [] ∧ TailReturnStack tcoExampleTailFrame s.stack ∧
     t.process = s.process ∧ t.frame.regs = s.frame.regs ∧
     ((t.frame.point.pc = 0 ∧ s.frame.point.pc = 0) ∨
      (t.frame.point.pc = 1 ∧ s.frame.point.pc = 1) ∨
@@ -324,7 +328,7 @@ def tcoExamplePlan {World : Type} (runtime : Runtime World) :
           rw [FullSsa.step, hblkS]
           simp [exec, execTerm, hargsS, callLocal, enterCall,
             State.charge, State.currentModule, State.advance, State.atPc, TracedStep.prepend]
-        have hss' : TailReturnStack (fun c => c.frame.point = ⟨0, 2⟩ ∧ c.dst = 0 ∧ c.workerDsts = none)
+        have hss' : TailReturnStack tcoExampleTailFrame
             (⟨s.advance.frame, 0, none⟩ :: s.stack) := by
           refine ⟨⟨?_, rfl, rfl⟩, hss⟩
           change Point.mk s.frame.point.modAtom (s.frame.point.pc + 1) = ⟨0, 2⟩

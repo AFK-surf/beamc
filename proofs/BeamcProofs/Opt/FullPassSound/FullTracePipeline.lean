@@ -1,4 +1,5 @@
 import BeamcProofs.Opt.FullPassSound.ExtractedStutteringBridge
+import BeamcProofs.Opt.FullPassSound.ExtractedPassFullTrace
 import BeamcProofs.Opt.FullPassSound.SinkBoxes
 import BeamcProofs.Opt.FullPassSound.SpecLoopDeopt
 import BeamcProofs.Opt.FullPassSound.TcoStuttering
@@ -9,14 +10,13 @@ import BeamcProofs.Opt.FullPassSound.All12.ProductionStage
 
 Unifies ALL verified `FullPassSound` optimization passes — both the generic
 symbolic `StutteringSimulation` plans (`SinkBoxPlan`, `SpecLoopPlan`,
-`TcoPlan`, `InlinePlan`) and every `All12` `ProductionOptStage` /
-`ProductionPipeline` / `ProgramPass` / `ProgramPassUnder` (covering all 12 core
-production passes: `Fold`/`Peephole`/`ForwardRewrite`, `Dce`/`RemoveUnreachable`/
-`MergeBlocks`, `Gvn`, `Licm`, `Tco`/`NativeTco`, `Inline`/`InlineResolve`,
-`Sroa`/`SroaPhis`, `Unbox`/`UnboxFloats`/`UnboxScalar`, `DualAbi`/`DualAbiRedirect`,
-`Bsm`, `Specret`, `SpecLoop`, `Sink`, `CanonCmps`, `UnrollCounted`, `Escape`) —
-under a single composable **`FullTraceRefines`** theorem (`ObservableTraceRefines`
-+ `InfiniteTraceRefinesAt`), with **zero `cbv`** and **zero edits to `*Cbv.lean`**.
+`TcoPlan`, `InlinePlan`), the constructor-dispatched real extracted bridges
+(`sink_boxes`, `spec_loops`, `bsm.hoist_starts`, `sroa.sroa`,
+`dualabi.dual_abi`, `dualabi.redirect_all`, `unbox.unbox_floats`), and every
+`All12` `ProductionOptStage` / `ProductionPipeline` / `ProgramPass` /
+`ProgramPassUnder` — under a single composable **`FullTraceRefines`** theorem
+(`ObservableTraceRefines` + `InfiniteTraceRefinesAt`), with **zero `cbv`** and
+**zero legacy `*Cbv` rebuilds**.
 -/
 
 namespace BeamcProofs.Opt.FullPassSound
@@ -104,30 +104,52 @@ theorem optimizeProgramsUnder_fullTraceRefines {contract : ProgramPassContract}
   (ProductionPipeline.ofProgramPassesUnder passes source).fullTraceRefines
     runtime valid linked call process validCall ht hs
 
-/-- Direct `FullTraceRefines` lifting for any symbolic `SinkBoxPlan`. -/
-theorem SinkBoxPlan.fullTraceRefines {World : Type} {runtime : Runtime World}
+/-- Compose any two `ProductionOptStage`s (such as `ofSinkFullTrace`,
+`ofSpecLoopFullTrace`, `ofBsmFullTrace`, `ofSroaFullTrace`,
+`ofDualAbiFullTrace`, `ofDualAbiRedirectFullTrace`, `ofUnboxFloatsFullTrace`,
+or any `All12` `of*Closed` stage) directly to `FullTraceRefines`. -/
+theorem ProductionOptStage.comp_fullTraceRefines {contract : ProgramPassContract}
+    {p₁ p₂ p₃ : Program}
+    (first : ProductionOptStage contract p₁ p₂)
+    (second : ProductionOptStage contract p₂ p₃)
+    {World : Type} (runtime : Runtime World) (valid : contract runtime)
+    (linked : p₁.RuntimeLinked runtime)
+    (call : ExportedCall) (process : Process World) {t s : Point}
+    (validCall : call.ValidFor p₁)
+    (ht : call.entry p₃ = some t) (hs : call.entry p₁ = some s) :
+    FullTraceRefines runtime p₁ p₃
+      (State.initial s process call.args) (State.initial t process call.args) :=
+  (ProductionPipeline.cons first (ProductionPipeline.single second)).fullTraceRefines
+    runtime valid linked call process validCall ht hs
+
+/-- Direct `FullTraceRefines` lifting for any symbolic `SinkBoxes.SinkBoxPlan`
+(supports dot-notation `plan.fullTraceRefines`). -/
+theorem SinkBoxes.SinkBoxPlan.fullTraceRefines {World : Type} {runtime : Runtime World}
     {source target : Program} (plan : SinkBoxes.SinkBoxPlan runtime source target)
     {s₀ t₀ : State World} (hsync : plan.synced t₀ s₀) :
     FullTraceRefines runtime source target s₀ t₀ :=
   FullTraceRefines.ofStutteringSimulation plan.stutteringSimulation (SinkBoxes.SinkBoxRel.synced hsync)
 
-/-- Direct `FullTraceRefines` lifting for any symbolic `SpecLoopPlan`. -/
-theorem SpecLoopPlan.fullTraceRefines {World : Type} {runtime : Runtime World}
+/-- Direct `FullTraceRefines` lifting for any symbolic `SpecLoopDeopt.SpecLoopPlan`
+(supports dot-notation `plan.fullTraceRefines`). -/
+theorem SpecLoopDeopt.SpecLoopPlan.fullTraceRefines {World : Type} {runtime : Runtime World}
     {source target : Program} (plan : SpecLoopDeopt.SpecLoopPlan runtime source target)
     (hdisj : SpecLoopDeopt.SpecLoopDisjoint plan)
     {s₀ t₀ : State World} {m₀ : SpecLoopDeopt.SpecMode} (hinit : plan.rel m₀ t₀ s₀) :
     FullTraceRefines runtime source target s₀ t₀ :=
   FullTraceRefines.ofStutteringSimulation (plan.stutteringSimulation hdisj) ⟨m₀, hinit⟩
 
-/-- Direct `FullTraceRefines` lifting for any symbolic `TcoPlan`. -/
-theorem TcoPlan.fullTraceRefines {World : Type} {runtime : Runtime World}
+/-- Direct `FullTraceRefines` lifting for any symbolic `TcoStuttering.TcoPlan`
+(supports dot-notation `plan.fullTraceRefines`). -/
+theorem TcoStuttering.TcoPlan.fullTraceRefines {World : Type} {runtime : Runtime World}
     {source target : Program} (plan : TcoStuttering.TcoPlan runtime source target)
     {s₀ t₀ : State World} (hinit : plan.rel t₀ s₀) :
     FullTraceRefines runtime source target s₀ t₀ :=
   FullTraceRefines.ofStutteringSimulation plan.stutteringSimulation hinit
 
-/-- Direct `FullTraceRefines` lifting for any symbolic `InlinePlan`. -/
-theorem InlinePlan.fullTraceRefines {World : Type} {runtime : Runtime World}
+/-- Direct `FullTraceRefines` lifting for any symbolic `InlineStuttering.InlinePlan`
+(supports dot-notation `plan.fullTraceRefines`). -/
+theorem InlineStuttering.InlinePlan.fullTraceRefines {World : Type} {runtime : Runtime World}
     {source target : Program} (plan : InlineStuttering.InlinePlan runtime source target)
     {s₀ t₀ : State World} {m₀ : InlineStuttering.InlineMode} (hinit : plan.rel m₀ t₀ s₀) :
     FullTraceRefines runtime source target s₀ t₀ :=
