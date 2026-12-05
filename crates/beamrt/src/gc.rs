@@ -1269,7 +1269,7 @@ fn adapt_young_target(p: &mut Process, requested_major: bool) {
     if requested_major || h.minor_since_major >= h.fullsweep_after {
         h.young_target = h.min_heap;
         h.gc_slice = slice;
-        h.slice_gcs = 1;
+        h.slice_gcs = 0;
         return;
     }
     if h.gc_slice == slice {
@@ -1353,7 +1353,7 @@ fn collect_inner(
                 .saturating_mul(2)
                 .min(crate::process::SMALL_LADDER_MAX_WORDS)
                 .max(promote_bound);
-            new_old_words = next_heap_size(old_headroom.max(p.heap.young_target));
+            new_old_words = next_heap_size(old_headroom.max(p.heap.min_heap));
         } else if free_old < promote_bound {
             major = true;
         }

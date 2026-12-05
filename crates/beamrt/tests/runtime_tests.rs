@@ -4524,13 +4524,17 @@ fn t12b_young_heap_grows_with_allocation_rate_and_shrinks_back() {
         p.call_bif("erlang", "garbage_collect", &[]).unwrap();
         p.gc(false);
         assert_eq!(p.process().heap.young_target, MIN_HEAP_SIZE);
-        // Two GCs per slice never grow it.
+        // One GC per slice (message passing rings, servers) never grows it.
         for i in 0..50u64 {
             p.process().context_switches = slice + 1000 + i;
             p.gc(false);
-            p.gc(false);
         }
         assert_eq!(p.process().heap.young_target, MIN_HEAP_SIZE);
+        // Two GCs per slice (`YOUNG_GROW_GCS_PER_SLICE = 2`) steps it up.
+        p.process().context_switches = slice + 2000;
+        p.gc(false);
+        p.gc(false);
+        assert!(p.process().heap.young_target > MIN_HEAP_SIZE);
     });
     assert_eq!(r, "normal");
 }

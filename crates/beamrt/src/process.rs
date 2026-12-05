@@ -246,7 +246,7 @@ pub(crate) fn binary_heap_floor(words: usize) -> usize {
 pub const YOUNG_ADAPT_MAX: usize = 28657;
 /// A process collecting this many times within one scheduling slice allocates faster than
 /// its young heap can amortise the fixed cost of a collection: its young target grows.
-pub const YOUNG_GROW_GCS_PER_SLICE: u32 = 3;
+pub const YOUNG_GROW_GCS_PER_SLICE: u32 = 2;
 
 /// Generational per-process heap.
 pub struct ProcHeap {

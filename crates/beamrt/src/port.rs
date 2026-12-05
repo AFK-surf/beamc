@@ -179,12 +179,36 @@ pub struct Port {
 
 const PORT_SHARDS: usize = 32;
 
+/// Fast non-cryptographic hasher for monotonic `u64` port IDs (avoids SipHash-1-3 on every
+/// `port::get` / `gen_tcp:send`).
+#[derive(Default)]
+struct PortIdHasher(u64);
+
+impl std::hash::Hasher for PortIdHasher {
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.0 = self.0.wrapping_mul(0x9e37_79b9_7f4a_7c15).wrapping_add(u64::from(b));
+        }
+    }
+    #[inline]
+    fn write_u64(&mut self, i: u64) {
+        self.0 = i.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    }
+}
+
+type PortMap = HashMap<u64, Arc<Port>, std::hash::BuildHasherDefault<PortIdHasher>>;
+
 #[repr(align(64))]
-struct PortShard(RwLock<HashMap<u64, Arc<Port>>>);
+struct PortShard(RwLock<PortMap>);
 
 impl PortShard {
     fn new() -> Self {
-        Self(RwLock::new(HashMap::new()))
+        Self(RwLock::new(PortMap::default()))
     }
 }
 
@@ -198,7 +222,7 @@ struct PortTable {
 
 impl PortTable {
     #[inline]
-    fn shard(&self, id: u64) -> &RwLock<HashMap<u64, Arc<Port>>> {
+    fn shard(&self, id: u64) -> &RwLock<PortMap> {
         &self.ports[(id as usize) & (PORT_SHARDS - 1)].0
     }
 
@@ -809,10 +833,11 @@ pub fn internal_connect(p: &mut Process, args: &[Eterm]) -> BifResult {
 pub fn internal_command(p: &mut Process, args: &[Eterm]) -> BifResult {
     let mut options = args[2];
     let mut force = false;
+    let mut nosuspend = false;
     while options.is_cons() {
         match options.head() {
             head if head == crate::atom!("force") => force = true,
-            head if head == crate::atom!("nosuspend") => {}
+            head if head == crate::atom!("nosuspend") => nosuspend = true,
             _ => return Ok(crate::atom!("badopt")),
         }
         options = options.tail();
@@ -821,11 +846,14 @@ pub fn internal_command(p: &mut Process, args: &[Eterm]) -> BifResult {
         return Ok(crate::atom!("badopt"));
     }
     let port = port_id(args[0]);
-    if force && is_open(port) {
-        // The supported drivers do not advertise ERL_DRV_FLAG_SOFT_BUSY.
-        return Ok(crate::atom!("notsup"));
+    if force {
+        if is_open(port) {
+            // The supported drivers do not advertise ERL_DRV_FLAG_SOFT_BUSY.
+            return Ok(crate::atom!("notsup"));
+        }
+        return Ok(Eterm::BADARG);
     }
-    Ok(port_command_opts(p, port, args[1], args[2]).map_or(Eterm::BADARG, Eterm::from_bool))
+    Ok(enqueue_port_command(p, port, args[1], nosuspend).map_or(Eterm::BADARG, Eterm::from_bool))
 }
 
 /// The runtime's native fd and spawn drivers expose byte I/O and have no call or
@@ -1002,6 +1030,18 @@ fn enqueue_command(
 /// `port_command(Port, Data)`.
 pub fn port_command(p: &mut Process, port: Eterm, data: Eterm) -> Result<(), Exc> {
     port_command_opts(p, port, data, Eterm::NIL).map(|_| ())
+}
+
+#[inline]
+fn enqueue_port_command(
+    p: &mut Process,
+    port: Eterm,
+    data: Eterm,
+    nosuspend: bool,
+) -> Result<bool, Exc> {
+    let pt = get(port).ok_or_else(Exc::badarg)?;
+    let pid = p.pid();
+    enqueue_command(&pt, pid, Some(p), data, nosuspend)
 }
 
 pub(crate) fn port_command_opts(
