@@ -655,6 +655,142 @@ pub struct RegAllocStats {
     pub total_moves: u32,
 }
 
+fn uf_find(parent: &mut [u32], mut x: u32) -> u32 {
+    while parent[x as usize] != x {
+        let p = parent[x as usize];
+        parent[x as usize] = parent[p as usize];
+        x = p;
+    }
+    x
+}
+
+/// Coalescing, cost-ordered spill-slot colouring for all values without a register:
+/// 1. Coalesces non-interfering spill-to-spill block-edge moves so Y-register chains share one
+///    stack slot instead of emitting `Load [sp+a]; Store [sp+b]` on every edge.
+/// 2. Colours coalesced spill classes in descending total `ig.cost` order so the hottest slots
+///    claim low offsets (`0..120`, x86-64 `disp8` instead of `disp32`).
+///
+/// Returns the number of allocated 8-byte spill slots.
+fn color_spill_slots(ig: &Interference, loc: &mut [Option<PhysLoc>]) -> u32 {
+    const MAX_SPILL_CLASS: usize = 64;
+    let nv = loc.len();
+    let mut is_spilled = vec![false; nv];
+    let mut spilled_nodes = Vec::new();
+    for v in 0..nv {
+        if ig.present[v] && loc[v].is_none() {
+            is_spilled[v] = true;
+            spilled_nodes.push(v as u32);
+        }
+    }
+    if spilled_nodes.is_empty() {
+        return 0;
+    }
+    let mut parent: Vec<u32> = (0..nv as u32).collect();
+    let mut members: Vec<Vec<u32>> = vec![Vec::new(); nv];
+    let mut class_cost: Vec<f64> = vec![0.0; nv];
+    for &v in &spilled_nodes {
+        members[v as usize].push(v);
+        class_cost[v as usize] = ig.cost[v as usize];
+    }
+    // Aggregate candidate spill-to-spill moves deterministically by `(min(a,b), max(a,b))`.
+    let mut spill_moves: Vec<(u32, u32)> = ig
+        .moves
+        .iter()
+        .filter_map(|&(a, b)| {
+            if a != b
+                && is_spilled[a as usize]
+                && is_spilled[b as usize]
+                && !ig.interferes(a, b)
+            {
+                Some(if a < b { (a, b) } else { (b, a) })
+            } else {
+                None
+            }
+        })
+        .collect();
+    spill_moves.sort_unstable();
+    let mut weighted_moves: Vec<(u64, u32, u32)> = Vec::new();
+    let mut i = 0;
+    while i < spill_moves.len() {
+        let pair = spill_moves[i];
+        let mut count = 1u32;
+        while i + 1 < spill_moves.len() && spill_moves[i + 1] == pair {
+            count += 1;
+            i += 1;
+        }
+        let w = (ig.cost[pair.0 as usize].min(ig.cost[pair.1 as usize]) * f64::from(count))
+            .max(0.0)
+            .to_bits();
+        weighted_moves.push((w, pair.0, pair.1));
+        i += 1;
+    }
+    weighted_moves.sort_unstable_by(|a, b| {
+        b.0.cmp(&a.0)
+            .then_with(|| a.1.cmp(&b.1))
+            .then_with(|| a.2.cmp(&b.2))
+    });
+    for &(_, a, b) in &weighted_moves {
+        let ra = uf_find(&mut parent, a);
+        let rb = uf_find(&mut parent, b);
+        if ra == rb {
+            continue;
+        }
+        let (dst, src) = if ra < rb { (ra, rb) } else { (rb, ra) };
+        if members[dst as usize].len() + members[src as usize].len() > MAX_SPILL_CLASS {
+            continue;
+        }
+        let mut conflict = false;
+        'check: for &x in &members[dst as usize] {
+            for &y in &members[src as usize] {
+                if ig.interferes(x, y) {
+                    conflict = true;
+                    break 'check;
+                }
+            }
+        }
+        if conflict {
+            continue;
+        }
+        parent[src as usize] = dst;
+        class_cost[dst as usize] += class_cost[src as usize];
+        let moved = std::mem::take(&mut members[src as usize]);
+        members[dst as usize].extend(moved);
+    }
+    let mut spill_roots: Vec<u32> = spilled_nodes
+        .iter()
+        .copied()
+        .filter(|&v| parent[v as usize] == v)
+        .collect();
+    spill_roots.sort_unstable_by(|&a, &b| {
+        class_cost[b as usize]
+            .max(0.0)
+            .to_bits()
+            .cmp(&class_cost[a as usize].max(0.0).to_bits())
+            .then_with(|| a.cmp(&b))
+    });
+    let mut slot_of: Vec<Option<u32>> = vec![None; nv];
+    let mut nslots = 0u32;
+    let mut used = BTreeSet::new();
+    for root in spill_roots {
+        used.clear();
+        for &m in &members[root as usize] {
+            for &w in &ig.adj[m as usize] {
+                if let Some(s) = slot_of[w as usize] {
+                    used.insert(s);
+                }
+            }
+        }
+        let s = (0..).find(|s| !used.contains(s)).unwrap();
+        nslots = nslots.max(s + 1);
+        let slot_loc = PhysLoc::SpillSlot((s * 8) as i32);
+        for &m in &members[root as usize] {
+            slot_of[m as usize] = Some(s);
+            loc[m as usize] = Some(slot_loc);
+        }
+    }
+    nslots
+}
+
 pub fn allocate_function(f: &SsaFunction, target: Target) -> (FuncRegAllocWitness, RegAllocStats) {
     // The witness is validated against the *lowered* function, whose V4 `split_wide_ops`
     // rewrites every >16-operand `Prim` into chained chunks with fresh intermediate values
@@ -688,23 +824,7 @@ pub fn allocate_function(f: &SsaFunction, target: Target) -> (FuncRegAllocWitnes
             }
         }
     }
-    // Spill-slot colouring for everything without a register.
-    let mut slot_of: Vec<Option<u32>> = vec![None; nv];
-    let mut nslots = 0u32;
-    for v in 0..nv {
-        if ig.present[v] && loc[v].is_none() {
-            let mut used = BTreeSet::new();
-            for &w in &ig.adj[v] {
-                if let Some(s) = slot_of[w as usize] {
-                    used.insert(s);
-                }
-            }
-            let s = (0..).find(|s| !used.contains(s)).unwrap();
-            slot_of[v] = Some(s);
-            nslots = nslots.max(s + 1);
-            loc[v] = Some(PhysLoc::SpillSlot((s * 8) as i32));
-        }
-    }
+    let nslots = color_spill_slots(&ig, &mut loc);
     let frame_size = (nslots * 8).div_ceil(16) * 16;
     let mut assignments = Vec::new();
     for (v, l) in loc.iter().enumerate() {
@@ -750,5 +870,59 @@ mod tests {
             RegisterPreference { value: ValId(2), register: 1, weight: 8 },
         ], &[0, 1]);
         assert_eq!(irc.color, [Some(0), Some(0), Some(1)]);
+    }
+
+    #[test]
+    fn spill_slot_coalescing_merges_non_interfering_chain_and_respects_conflicts() {
+        // Values 0, 1, 2 form a non-interfering move chain (0 -> 1 -> 2), while value 3
+        // interferes with 0 and 2 (and has a move edge with 2 that MUST NOT coalesce).
+        // Value 4 interferes with 0..=3 and has much higher cost, so it claims slot 0.
+        let mut ig = Interference {
+            edges: HashSet::new(),
+            adj: vec![Vec::new(); 5],
+            must_spill: vec![true; 5],
+            moves: vec![(0, 1), (1, 2), (2, 3)],
+            cost: vec![1.0, 1.0, 1.0, 1.0, 100.0],
+            present: vec![true; 5],
+            block_weights: Vec::new(),
+        };
+        ig.add(0, 3);
+        ig.add(2, 3);
+        for v in 0..4 {
+            ig.add(v, 4);
+        }
+        let mut loc = vec![None; 5];
+        let nslots = color_spill_slots(&ig, &mut loc);
+        assert_eq!(nslots, 3);
+        // Hottest spilled value (4) claims lowest offset 0 (disp8 priority).
+        assert_eq!(loc[4], Some(PhysLoc::SpillSlot(0)));
+        // Chain 0 -> 1 -> 2 shares one spill slot.
+        assert_eq!(loc[0], loc[1]);
+        assert_eq!(loc[1], loc[2]);
+        // Conflicting value 3 gets a distinct slot from the chain and from 4.
+        assert_ne!(loc[3], loc[2]);
+        assert_ne!(loc[3], loc[4]);
+    }
+
+    #[test]
+    fn spill_slot_coalescing_prevents_transitive_interference() {
+        // 0 -> 1 (high weight) and 1 -> 2 (low weight), while 0 interferes with 2.
+        // Coalescing must merge (0, 1) and refuse to merge 2 into {0, 1}.
+        let mut ig = Interference {
+            edges: HashSet::new(),
+            adj: vec![Vec::new(); 3],
+            must_spill: vec![true; 3],
+            moves: vec![(0, 1), (1, 2)],
+            cost: vec![50.0, 50.0, 5.0],
+            present: vec![true; 3],
+            block_weights: Vec::new(),
+        };
+        ig.add(0, 2);
+        let mut loc = vec![None; 3];
+        let nslots = color_spill_slots(&ig, &mut loc);
+        assert_eq!(nslots, 2);
+        assert_eq!(loc[0], Some(PhysLoc::SpillSlot(0)));
+        assert_eq!(loc[1], Some(PhysLoc::SpillSlot(0)));
+        assert_eq!(loc[2], Some(PhysLoc::SpillSlot(8)));
     }
 }
