@@ -2472,6 +2472,117 @@ fn binary_split_streams_parts_with_otp_trim_semantics() {
 }
 
 #[test]
+fn binary_split_and_part_share_large_parts_and_copy_small_ones() {
+    let r = run(|p| {
+        // Parts of 100 bytes (sub-binaries of the subject) and of 3 bytes (heap binaries).
+        let long = vec![b'x'; 100];
+        let mut text = Vec::new();
+        for i in 0..4u8 {
+            text.extend_from_slice(&long);
+            text.push(b'\n');
+            text.extend_from_slice(&[b'a' + i; 3]);
+            text.push(b'\n');
+        }
+        let subject = bin(p, &text);
+        let rc = beamrt::binary::root_rc_binary(subject).expect("a 416-byte binary is refc");
+        // The same subject seen through a sub-binary 104 bytes in: offsets must compose.
+        let size = 8 * text.len() as u64;
+        let tail = heap::make_sub_binary(p.process(), subject, 8 * 104, size - 8 * 104);
+        let roots = [p.push_root(subject), p.push_root(tail)];
+        let expect = |from: usize| -> Vec<Vec<u8>> {
+            text[from..]
+                .split(|b| *b == b'\n')
+                .map(<[u8]>::to_vec)
+                .collect()
+        };
+        for (root, from) in [(roots[0], 0), (roots[1], 104)] {
+            // Re-read the subject: the collections below move it.
+            let input = p.root(root);
+            let (nl, g) = (bin(p, b"\n"), p.list(&[a("global")]));
+            let parts = p.call_bif("binary", "split", &[input, nl, g]).unwrap();
+            let root = p.push_root(parts);
+            p.gc(true);
+            let mut t = p.root(root);
+            for want in expect(from) {
+                let part = t.head();
+                assert_eq!(beamrt::binary::as_bytes(part).unwrap(), want.as_slice());
+                if want.len() > 64 {
+                    assert_eq!(
+                        part.subtag(),
+                        beamc_core::abi::HDR_SUB_BIN,
+                        "large part is shared"
+                    );
+                    assert_eq!(beamrt::binary::root_rc_binary(part), Some(rc));
+                } else {
+                    assert_ne!(
+                        part.subtag(),
+                        beamc_core::abi::HDR_SUB_BIN,
+                        "small part is copied"
+                    );
+                }
+                t = t.tail();
+            }
+            assert!(t.is_nil());
+        }
+        // binary:part/3 of a large range shares, of a small range copies.
+        let tail = p.root(roots[1]);
+        let big_part = p
+            .call_bif(
+                "binary",
+                "part",
+                &[tail, Eterm::small(4), Eterm::small(200)],
+            )
+            .unwrap();
+        assert_eq!(big_part.subtag(), beamc_core::abi::HDR_SUB_BIN);
+        assert_eq!(beamrt::binary::as_bytes(big_part).unwrap(), &text[108..308]);
+        let small_part = p
+            .call_bif("binary", "part", &[tail, Eterm::small(5), Eterm::small(-3)])
+            .unwrap();
+        assert_ne!(small_part.subtag(), beamc_core::abi::HDR_SUB_BIN);
+        assert_eq!(
+            beamrt::binary::as_bytes(small_part).unwrap(),
+            &text[106..109]
+        );
+    });
+    assert_eq!(r, "normal");
+}
+
+#[test]
+fn binary_multi_pattern_search_is_leftmost_longest() {
+    let r = run(|p| {
+        let g = p.list(&[a("global")]);
+        // Five patterns, four distinct first bytes (the byte-table scan) and shared prefixes.
+        let pats: Vec<Eterm> = [&b"ab"[..], b"abc", b"x", b"yz", b"q"]
+            .iter()
+            .map(|s| bin(p, s))
+            .collect();
+        let pats = p.list(&pats);
+        let h = bin(p, b"0abcd1ab2yzy3x4q");
+        assert_eq!(
+            ok(p, "binary", "split", &[h, pats, g]),
+            "[<<\"0\">>,<<\"d1\">>,<<\"2\">>,<<\"y3\">>,<<\"4\">>,<<>>]"
+        );
+        assert_eq!(
+            ok(p, "binary", "matches", &[h, pats]),
+            "[{1,3},{6,2},{9,2},{13,1},{15,1}]"
+        );
+        // Two and three distinct first bytes (memchr2 / memchr3).
+        let two: Vec<Eterm> = [&b"ab"[..], b"b"].iter().map(|s| bin(p, s)).collect();
+        let two = p.list(&two);
+        assert_eq!(ok(p, "binary", "matches", &[h, two]), "[{1,2},{6,2}]");
+        let three: Vec<Eterm> = [&b"1"[..], b"2", b"3a"].iter().map(|s| bin(p, s)).collect();
+        let three = p.list(&three);
+        assert_eq!(ok(p, "binary", "matches", &[h, three]), "[{5,1},{8,1}]");
+        // A match must end inside the scope.
+        let sc = p.tuple(&[Eterm::small(0), Eterm::small(3)]);
+        let sco = p.tuple(&[a("scope"), sc]);
+        let so = p.list(&[sco]);
+        assert_eq!(ok(p, "binary", "match", &[h, pats, so]), "{1,2}");
+    });
+    assert_eq!(r, "normal");
+}
+
+#[test]
 fn setelement_and_append_element_copy_without_temporaries() {
     let r = run(|p| {
         let t = p.tuple(&[Eterm::small(1), Eterm::small(2), Eterm::small(3)]);
