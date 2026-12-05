@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::net::UnixStream;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
@@ -110,11 +110,25 @@ pub(crate) struct Poller {
     timers: Mutex<BTreeMap<TimerKey, Waiter>>,
     wake_reader: UnixStream,
     wake_writer: UnixStream,
-    delivering: AtomicBool,
+    /// True for shards owned by `POLLERS` (counted in `PENDING_WORK`); false for
+    /// isolated `Poller::new_unspawned()` instances in unit tests.
+    tracked: bool,
 }
 
 const WAKE_TOKEN: u64 = u64::MAX;
 static POLLERS: OnceLock<Result<Box<[Poller]>, io::Error>> = OnceLock::new();
+/// Cross-shard count of active watched fds + armed timers + in-flight deliveries across
+/// all live `POLLERS` shards. Gives `may_deliver()` a lock-free, atomic cross-shard check
+/// with zero snapshot window when entries move or complete across shards.
+static PENDING_WORK: AtomicUsize = AtomicUsize::new(0);
+
+struct DeliverGuard<'a>(&'a Poller);
+
+impl Drop for DeliverGuard<'_> {
+    fn drop(&mut self) {
+        self.0.track_dec();
+    }
+}
 
 fn poller_count() -> usize {
     if let Ok(v) = std::env::var("BEAMRT_IO_POLLERS") {
@@ -128,15 +142,18 @@ fn poller_count() -> usize {
         .unwrap_or_else(|| {
             std::thread::available_parallelism()
                 .map(|n| n.get())
-                .unwrap_or(1)
+                .unwrap_or(4)
         });
-    // Cap at 4 poller shards so multi-connection TCP workloads scale across cores without
-    // spawning excessive idle threads on high-core-count hosts.
+    // Cap default at 4 poller shards (so `BEAMRT_SCHEDULERS=2` gets 2 shards, matching real
+    // Cue's Checkpoint #9 sweet spot where P=2 beat P=1 by +53.7% on /live and +44.0% on
+    // Combined, while 4+ scheduler hosts keep 4 shards: 5-round ABBA at BEAMRT_SCHEDULERS=4
+    // showed cap=4 delivers 4,565 vs 3,000 MB/s (+52.2%) on 64 KiB streaming at a -8.7%
+    // trade-off on 64 B small frames). Override via BEAMRT_IO_POLLERS=1..8.
     schedulers.clamp(1, 4)
 }
 
 impl Poller {
-    fn new_unspawned() -> io::Result<Self> {
+    fn new_with_tracking(tracked: bool) -> io::Result<Self> {
         let (wake_reader, wake_writer) = UnixStream::pair()?;
         wake_reader.set_nonblocking(true)?;
         wake_writer.set_nonblocking(true)?;
@@ -146,8 +163,33 @@ impl Poller {
             timers: Mutex::new(BTreeMap::new()),
             wake_reader,
             wake_writer,
-            delivering: AtomicBool::new(false),
+            tracked,
         })
+    }
+
+    #[cfg(test)]
+    fn new_unspawned() -> io::Result<Self> {
+        Self::new_with_tracking(false)
+    }
+
+    #[inline]
+    fn track_inc(&self) {
+        if self.tracked {
+            PENDING_WORK.fetch_add(1, Ordering::Release);
+        }
+    }
+
+    #[inline]
+    fn track_dec(&self) {
+        if self.tracked {
+            PENDING_WORK.fetch_sub(1, Ordering::Release);
+        }
+    }
+
+    #[inline]
+    fn begin_deliver(&self) -> DeliverGuard<'_> {
+        self.track_inc();
+        DeliverGuard(self)
     }
 }
 
@@ -156,7 +198,7 @@ fn pollers() -> io::Result<&'static [Poller]> {
         let count = poller_count();
         let mut shards = Vec::with_capacity(count);
         for _ in 0..count {
-            let poller = Poller::new_unspawned()?;
+            let poller = Poller::new_with_tracking(true)?;
             platform::update(
                 poller.queue.as_raw_fd(),
                 poller.wake_reader.as_raw_fd(),
@@ -190,7 +232,8 @@ fn pollers() -> io::Result<&'static [Poller]> {
     })
 }
 
-pub(crate) fn shared() -> io::Result<&'static Poller> {
+/// Returns the dedicated timer poller shard (shard 0). Always use `for_fd(fd)` for fd I/O.
+pub(crate) fn timer_poller() -> io::Result<&'static Poller> {
     Ok(&pollers()?[0])
 }
 
@@ -239,15 +282,7 @@ pub(crate) fn stats() -> PollStats {
 }
 
 pub(crate) fn may_deliver() -> bool {
-    let Some(Ok(shards)) = POLLERS.get() else {
-        return false;
-    };
-    shards.iter().any(|poller| {
-        let state = poller.state.lock().unwrap_or_else(|e| e.into_inner());
-        state.active_entries > 0
-            || poller.has_timers()
-            || poller.delivering.load(Ordering::Acquire)
-    })
+    PENDING_WORK.load(Ordering::Acquire) > 0
 }
 
 pub(crate) struct Timer {
@@ -263,6 +298,9 @@ impl Drop for Timer {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .remove(&self.key);
+        if callback.is_some() {
+            self.poller.track_dec();
+        }
         drop(callback);
     }
 }
@@ -280,6 +318,7 @@ impl Poller {
             .first_key_value()
             .is_none_or(|(earliest, _)| key < *earliest);
         timers.insert(key, Waiter::InetTimeout(driver, id));
+        self.track_inc();
         drop(timers);
         if wake {
             // A full wake buffer already has a notification waiting.
@@ -294,33 +333,23 @@ impl Poller {
         Timer { poller: self, key }
     }
 
-    fn has_timers(&self) -> bool {
-        !self
-            .timers
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .is_empty()
-    }
-
     // Reuse the lock taken for expiration to inspect the next deadline. A timer
     // registered after this snapshot still wakes the poller if it is earliest.
     fn expire_timers(&self) -> Option<Duration> {
         let now = Instant::now();
         let mut timers = self.timers.lock().unwrap_or_else(|e| e.into_inner());
-        let mut delivering = false;
+        let mut deliver_guard = None;
         while timers.first_key_value().is_some_and(|((at, _), _)| *at <= now) {
-            if !delivering {
-                self.delivering.store(true, Ordering::Release);
-                delivering = true;
+            if deliver_guard.is_none() {
+                deliver_guard = Some(self.begin_deliver());
             }
             let (_, waiter) = timers.pop_first().expect("checked earliest timer");
+            self.track_dec();
             drop(timers);
             waiter.deliver();
             timers = self.timers.lock().unwrap_or_else(|e| e.into_inner());
         }
-        if delivering {
-            self.delivering.store(false, Ordering::Release);
-        }
+        drop(deliver_guard);
         timers
             .first_key_value()
             .map(|((at, _), _)| at.saturating_duration_since(Instant::now()))
@@ -390,6 +419,7 @@ impl Poller {
         update?;
         if old == 0 {
             state.active_entries += 1;
+            self.track_inc();
         }
         let entry = state.entries.entry(fd).or_default();
         entry.token = token;
@@ -482,7 +512,7 @@ impl Poller {
             );
             return;
         }
-        self.delivering.store(true, Ordering::Release);
+        let _deliver_guard = self.begin_deliver();
         let fd = token as RawFd;
         let (_, ready) = self.remove(fd, mask, Some(token));
         for callback in ready.into_iter().flatten() {
@@ -495,7 +525,6 @@ impl Poller {
             }
             callback.deliver();
         }
-        self.delivering.store(false, Ordering::Release);
     }
 
     /// Removes `fd` from epoll only if its current registration still matches `token`.
@@ -515,6 +544,7 @@ impl Poller {
         state.entries.remove(&fd);
         if had_active {
             state.active_entries -= 1;
+            self.track_dec();
         }
     }
 
@@ -601,6 +631,7 @@ impl Poller {
         if fired.is_some() && remaining == 0 {
             if before != 0 {
                 state.active_entries -= 1;
+                self.track_dec();
             }
             let mut watches = Waiters::default();
             if let Some(entry) = state.entries.get_mut(&fd) {
@@ -639,6 +670,7 @@ impl Poller {
         if remaining == 0 || updated.is_err() {
             if before != 0 {
                 state.active_entries -= 1;
+                self.track_dec();
             }
             #[cfg(any(target_os = "macos", target_os = "openbsd"))]
             if updated.is_err() && remaining != 0 {
@@ -911,7 +943,7 @@ mod tests {
 
     #[test]
     fn cancelled_generation_cannot_deliver_rearmed_watch() {
-        let poller = shared().unwrap();
+        let poller = timer_poller().unwrap();
         let (rx, _tx) = UnixStream::pair().unwrap();
         let fd = rx.as_raw_fd();
         let (sent, delivered) = std::sync::mpsc::channel();
@@ -936,7 +968,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn linux_persistent_oneshot_rearms_stops_and_handles_fd_reuse() {
-        let poller = shared().unwrap();
+        let poller = timer_poller().unwrap();
         let (rx, mut tx) = UnixStream::pair().unwrap();
         let fd = rx.as_raw_fd();
         let (sent, delivered) = std::sync::mpsc::channel();
