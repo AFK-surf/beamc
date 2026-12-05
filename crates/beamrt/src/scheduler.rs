@@ -94,9 +94,8 @@ const DIRTY_HANDOFF_SPIN_NS: u64 = 250_000;
 /// spin window (symmetric with `dirty::SHORT_JOB_LIMIT`, 2 ms). Long-running dirty NIFs fall
 /// back to the normal `spin_ns` window so schedulers do not repeatedly spin 250 us.
 const DIRTY_SHORT_JOB_LIMIT_NS: u64 = 2_000_000;
-/// Single-step wall-clock jump (4 × 32 `spin_loop()` iterations, normally < 1–2 µs) above
-/// which a spinning scheduler assumes OS preemption / CPU oversubscription and immediately
-/// aborts spinning to park.
+/// Single-step wall-clock jump (normally < 1–2 µs) above which a spinning scheduler assumes
+/// OS preemption / CPU oversubscription and immediately aborts spinning to park.
 const SPIN_PREEMPT_THRESHOLD_NS: u64 = 20_000;
 /// Cooldown (ns) after OS preemption during which a scheduler skips spinning and parks
 /// directly so preempted peers and dirty-CPU workers get the CPU instead.
@@ -982,6 +981,7 @@ impl Scheduler {
     /// Whether an idle peer may steal from this queue: a backlog (two or more), or a lone
     /// process that its own (busy) scheduler has not picked up within [`STEAL_GRACE_NS`] or
     /// that sits on a scheduler not running anything (parked or about to pop it).
+    #[inline]
     fn stealable(&self, rt: &Runtime) -> bool {
         match self.len.load(Ordering::Relaxed) {
             0 => false,
@@ -992,6 +992,22 @@ impl Scheduler {
                     || rt
                         .now_ns()
                         .saturating_sub(self.last_push_ns.load(Ordering::Relaxed))
+                        >= STEAL_GRACE_NS
+            }
+            _ => true,
+        }
+    }
+
+    /// Timestamp-reusing variant of [`Self::stealable`] for [`Self::spin_for_work`], avoiding
+    /// per-peer `clock_gettime` vDSO calls on every spin iteration.
+    #[inline]
+    fn stealable_at(&self, now_ns: u64) -> bool {
+        match self.len.load(Ordering::Relaxed) {
+            0 => false,
+            _ if self.urgent.load(Ordering::Relaxed) > 0 => true,
+            1 => {
+                !self.running.load(Ordering::Relaxed)
+                    || now_ns.saturating_sub(self.last_push_ns.load(Ordering::Relaxed))
                         >= STEAL_GRACE_NS
             }
             _ => true,
@@ -1042,6 +1058,16 @@ impl Scheduler {
         rt.schedulers
             .iter()
             .any(|s| !std::ptr::eq(s, self) && s.stealable(rt))
+    }
+
+    #[inline]
+    fn work_available_at(&self, rt: &Runtime, now_ns: u64) -> bool {
+        if self.len.load(Ordering::Acquire) > 0 || self.controls_pending.load(Ordering::Acquire) {
+            return true;
+        }
+        rt.schedulers
+            .iter()
+            .any(|s| !std::ptr::eq(s, self) && s.stealable_at(now_ns))
     }
 
     fn wake(&self) -> bool {
@@ -1262,6 +1288,7 @@ impl Scheduler {
         // Holds one `Runtime::spinners` slot: from entering the busy-wait window (or being
         // woken by `wake_spinner`) until it finds work or gives up and parks.
         let mut spinning = false;
+        let mut spin_deadline_ns = 0u64;
         let mut release_heap_blocks_at = None;
         loop {
             if self.spin_handoff.load(Ordering::Acquire)
@@ -1272,6 +1299,7 @@ impl Scheduler {
                     rt.spinners.fetch_sub(1, Ordering::SeqCst);
                 }
                 spinning = true;
+                spin_deadline_ns = 0;
                 idle_parked = false;
             }
             pterm::reap();
@@ -1293,6 +1321,7 @@ impl Scheduler {
             if let Some(pr) = next {
                 if spinning {
                     spinning = false;
+                    spin_deadline_ns = 0;
                     self.stop_spinning(rt);
                 }
                 // Busy until the queue drains: a lone process this scheduler just woke stays
@@ -1313,7 +1342,9 @@ impl Scheduler {
             // a long-idle scheduler that wakes for its periodic timer check goes straight back
             // to sleep. A scheduler that gives up spinning has released its slot before the
             // `sleepers`/`work_available` re-check below (Dekker pair with `wake_spinner`).
-            if (spinning || !idle_parked) && self.spin_for_work(rt, &mut spinning) {
+            if (spinning || !idle_parked)
+                && self.spin_for_work(rt, &mut spinning, &mut spin_deadline_ns)
+            {
                 continue;
             }
             // Increment `sleepers` before publishing `sleeping = true` so a racing `wake()`
@@ -1379,13 +1410,14 @@ impl Scheduler {
     /// exit early once `in_flight` drains past the base `spin_ns` window. If a single spin step
     /// jumps by `> SPIN_PREEMPT_THRESHOLD_NS` (OS preemption / CPU oversubscription), spinning
     /// aborts immediately and enters a short `SPIN_BACKOFF_COOLDOWN_NS` cooldown.
-    fn spin_for_work(&self, rt: &Runtime, spinning: &mut bool) -> bool {
+    fn spin_for_work(&self, rt: &Runtime, spinning: &mut bool, spin_deadline_ns: &mut u64) -> bool {
         let now = rt.now_ns();
         if rt.config.spin_ns == 0 || now < self.spin_backoff_until_ns.load(Ordering::Relaxed) {
-            if self.work_available(rt) {
+            if self.work_available_at(rt, now) {
                 return true;
             }
             if std::mem::take(spinning) {
+                *spin_deadline_ns = 0;
                 rt.spinners.fetch_sub(1, Ordering::SeqCst);
             }
             return false;
@@ -1395,30 +1427,33 @@ impl Scheduler {
             let max_spinners = (n / 2).max(1);
             let awake = n.saturating_sub(rt.sleepers.load(Ordering::SeqCst));
             if 2 * rt.spinners.load(Ordering::SeqCst) >= awake {
-                return self.work_available(rt);
+                return self.work_available_at(rt, now);
             }
             if rt.spinners.fetch_add(1, Ordering::SeqCst) >= max_spinners {
                 rt.spinners.fetch_sub(1, Ordering::SeqCst);
-                return self.work_available(rt);
+                return self.work_available_at(rt, now);
             }
             *spinning = true;
+            *spin_deadline_ns = now + rt.config.spin_ns;
+        } else if *spin_deadline_ns == 0 {
+            *spin_deadline_ns = now + rt.config.spin_ns;
         }
         let _dirty_handoff_guard = rt.dirty_cpu.try_acquire_handoff_spinner(now);
         let dirty_handoff = _dirty_handoff_guard.is_some();
-        let base_deadline = now + rt.config.spin_ns;
+        let base_deadline = *spin_deadline_ns;
         let deadline = if dirty_handoff {
-            now + rt.config.spin_ns.max(DIRTY_HANDOFF_SPIN_NS)
+            base_deadline.max(now + DIRTY_HANDOFF_SPIN_NS)
         } else {
             base_deadline
         };
         let mut prev_ns = now;
         let mut iter = 0u32;
         loop {
-            if self.work_available(rt) {
+            if self.work_available_at(rt, prev_ns) {
                 return true;
             }
             iter = iter.wrapping_add(1);
-            if iter & 3 == 0 {
+            if iter & 7 == 0 {
                 let next_d = self.next_timer_deadline.load(Ordering::Relaxed);
                 if next_d != NO_TIMER_DEADLINE && next_d <= rt.now_ms() {
                     return true;
@@ -1443,6 +1478,7 @@ impl Scheduler {
             }
         }
         *spinning = false;
+        *spin_deadline_ns = 0;
         rt.spinners.fetch_sub(1, Ordering::SeqCst);
         false
     }
@@ -3835,7 +3871,8 @@ mod tests {
             .spin_backoff_until_ns
             .store(now + 60_000_000_000, Ordering::Relaxed);
         let t0 = Instant::now();
-        let _ = sched.spin_for_work(rt, &mut spinning);
+        let mut spin_deadline_ns = 0u64;
+        let _ = sched.spin_for_work(rt, &mut spinning, &mut spin_deadline_ns);
         let elapsed = t0.elapsed();
         sched.spin_backoff_until_ns.store(0, Ordering::Relaxed);
         assert!(!spinning, "cooldown must not acquire spinner slot");
@@ -3893,12 +3930,34 @@ mod tests {
         // Mark local work pending so `work_available(rt)` returns true immediately.
         sched.controls_pending.store(true, Ordering::SeqCst);
         let mut spinning = true;
-        let found = sched.spin_for_work(rt, &mut spinning);
+        let mut spin_deadline_ns = 0u64;
+        let found = sched.spin_for_work(rt, &mut spinning, &mut spin_deadline_ns);
         assert!(found, "cooldown early exit must still report available work");
         assert!(
             spinning,
             "spinner slot must stay owned for stop_spinning -> wake_spinner cascade"
         );
+    }
+
+    #[test]
+    fn spin_for_work_preserves_deadline_across_steal_race_retries() {
+        let rt = runtime();
+        let sched = Scheduler::new(97);
+        // Simulate a scheduler that already acquired a spinner slot and whose spin deadline
+        // expired while racing to steal from a peer. Re-entering `spin_for_work` must NOT
+        // grant a fresh `spin_ns` window.
+        let before = rt.spinners.fetch_add(1, Ordering::SeqCst);
+        let mut spinning = true;
+        let mut spin_deadline_ns = rt.now_ns().saturating_sub(1);
+        let found = sched.spin_for_work(rt, &mut spinning, &mut spin_deadline_ns);
+        if found {
+            // If another test concurrently had work on a peer, release our synthetic slot.
+            rt.spinners.fetch_sub(1, Ordering::SeqCst);
+        } else {
+            assert!(!spinning, "expired deadline must release spinner slot");
+            assert_eq!(spin_deadline_ns, 0, "expired deadline must reset to 0");
+            assert_eq!(rt.spinners.load(Ordering::SeqCst), before);
+        }
     }
 
     #[test]

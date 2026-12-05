@@ -371,8 +371,9 @@ pub struct MsgQueue {
 unsafe impl Send for MsgQueue {}
 
 pub(crate) mod scan_layout {
-    use super::{MsgQueue, Peeked, ScanNode};
+    use super::{MsgQueue, Node, Peeked, ScanNode, SignalQueue};
     use core::mem::offset_of;
+    use std::sync::atomic::AtomicPtr;
 
     pub(crate) const PEEKED: usize = offset_of!(MsgQueue, peeked);
     pub(crate) const NEXT: usize = offset_of!(MsgQueue, peeked_next);
@@ -387,9 +388,11 @@ pub(crate) mod scan_layout {
     pub(crate) const NODE_TERM: usize = offset_of!(ScanNode, term);
     pub(crate) const NODE_NEXT: usize = offset_of!(ScanNode, next);
     pub(crate) const NIL: u32 = super::NIL;
+    pub(crate) const INBOUND_HEAD: usize = offset_of!(SignalQueue, head);
 
     const _: () = {
         assert!(core::mem::size_of::<ScanNode>() == (1usize << NODE_SHIFT));
+        assert!(core::mem::size_of::<AtomicPtr<Node>>() == 8);
         assert!(NONE == 0);
     };
 }

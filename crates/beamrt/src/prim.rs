@@ -1410,6 +1410,14 @@ extern "C" fn prim_impl(ctx: *mut ProcessCtx, desc: u64, nargs: u64) -> u64 {
             p.mbox.advance();
             return 1;
         }
+        if op == OP_RECV_TIMEOUT {
+            // Resetting receive cursors on timeout cannot allocate, GC, or raise.
+            if p.recv_timer.take().is_some() {
+                p.shared().wait_gen.fetch_add(1, Ordering::SeqCst);
+            }
+            p.mbox.reset();
+            return 1;
+        }
         if op == OP_NIF_START {
             // Checking whether a NIF is loaded cannot allocate, GC, or raise.
             return if (nargs & !PRIM_BRANCH_ONLY) == 3 {
