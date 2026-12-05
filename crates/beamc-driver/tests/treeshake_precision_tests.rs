@@ -502,3 +502,214 @@ split_tag(X) -> {ts_discarded_tag_mod, X}.
         assert!(!kept.contains(m), "precision failure: {m} should have been pruned! kept={kept:?}");
     }
 }
+
+#[test]
+fn adversarial_self_module_mfa_tuple_in_child_spec_not_pruned() {
+    // Elixir `use GenServer` / OTP `child_spec/1` pattern:
+    // `#{id => ?MODULE, start => {?MODULE, start_link, [Arg]}}` entered via a single MFA.
+    let dir = TempDir::new("treeshake-self-mfa");
+    let sources: &[(&str, &str)] = &[
+        (
+            "ts_self_entry",
+            "-module(ts_self_entry).\n-export([main/0]).\nmain() -> ts_self_spec:child_spec(42).\n",
+        ),
+        (
+            "ts_self_spec",
+            r#"-module(ts_self_spec).
+-export([child_spec/1, start_link/1]).
+child_spec(Arg) -> #{id => ?MODULE, start => {?MODULE, start_link, [Arg]}}.
+start_link(Arg) -> ts_self_spec_dep:boot(Arg).
+"#,
+        ),
+        (
+            "ts_self_spec_dep",
+            "-module(ts_self_spec_dep).\n-export([boot/1]).\nboot(X) -> X.\n",
+        ),
+        (
+            "ts_self_spec_dead",
+            "-module(ts_self_spec_dead).\n-export([dead/0]).\ndead() -> ok.\n",
+        ),
+    ];
+
+    let Some(beams) = compile_erl_sources(dir.path(), sources) else {
+        eprintln!("skipping adversarial_self_module_mfa_tuple_in_child_spec_not_pruned: erlc not found");
+        return;
+    };
+
+    let raw_slices: Vec<&[u8]> = beams.iter().map(|(_, b)| b.as_slice()).collect();
+    let report = tree_shake_beams(
+        &raw_slices,
+        &TreeShakeConfig {
+            entry_mfas: vec![("ts_self_entry".to_owned(), "main".to_owned(), 0)],
+            ..Default::default()
+        },
+    )
+    .expect("tree_shake_beams");
+
+    let kept: HashSet<&str> = report
+        .kept_indices
+        .iter()
+        .map(|&i| beams[i].0.as_str())
+        .collect();
+    assert!(
+        kept.contains("ts_self_spec_dep"),
+        "soundness failure: ts_self_spec_dep (reached via {{?MODULE, start_link, [Arg]}}) was pruned! kept={kept:?}"
+    );
+    assert!(!kept.contains("ts_self_spec_dead"));
+}
+
+#[test]
+fn adversarial_dynamic_map_key_dispatch_not_pruned() {
+    // Non-literal map (OP_PUT_MAP_ASSOC with variable values) whose atom keys are dispatched
+    // via `maps:keys/1` / `maps:fold/3`.
+    let dir = TempDir::new("treeshake-map-key");
+    let sources: &[(&str, &str)] = &[
+        (
+            "ts_map_entry",
+            r#"-module(ts_map_entry).
+-export([main/1]).
+main(Val) ->
+    M = #{ts_map_key_mod_a => Val, ts_map_key_mod_b => {opts, Val}},
+    [Mod:run() || Mod <- maps:keys(M)].
+"#,
+        ),
+        (
+            "ts_map_key_mod_a",
+            "-module(ts_map_key_mod_a).\n-export([run/0]).\nrun() -> a.\n",
+        ),
+        (
+            "ts_map_key_mod_b",
+            "-module(ts_map_key_mod_b).\n-export([run/0]).\nrun() -> b.\n",
+        ),
+        (
+            "ts_map_key_dead",
+            "-module(ts_map_key_dead).\n-export([run/0]).\nrun() -> dead.\n",
+        ),
+    ];
+
+    let Some(beams) = compile_erl_sources(dir.path(), sources) else {
+        eprintln!("skipping adversarial_dynamic_map_key_dispatch_not_pruned: erlc not found");
+        return;
+    };
+
+    let raw_slices: Vec<&[u8]> = beams.iter().map(|(_, b)| b.as_slice()).collect();
+    let report = tree_shake_beams(
+        &raw_slices,
+        &TreeShakeConfig {
+            entry_mfas: vec![("ts_map_entry".to_owned(), "main".to_owned(), 1)],
+            ..Default::default()
+        },
+    )
+    .expect("tree_shake_beams");
+
+    let kept: HashSet<&str> = report
+        .kept_indices
+        .iter()
+        .map(|&i| beams[i].0.as_str())
+        .collect();
+    assert!(
+        kept.contains("ts_map_key_mod_a") && kept.contains("ts_map_key_mod_b"),
+        "soundness failure: dynamic map key modules were pruned! kept={kept:?}"
+    );
+    assert!(!kept.contains("ts_map_key_dead"));
+}
+
+#[test]
+fn adversarial_keep_app_roots_with_entry_retains_core_runtime_hooks() {
+    let dir = TempDir::new("treeshake-roots-hooks");
+    let sources: &[(&str, &str)] = &[
+        (
+            "ts_app_entry",
+            "-module(ts_app_entry).\n-export([main/0]).\nmain() -> ok.\n",
+        ),
+        (
+            "ts_app_root",
+            "-module(ts_app_root).\n-export([start/2]).\nstart(_, _) -> ok.\n",
+        ),
+        (
+            "error_handler",
+            "-module(error_handler).\n-export([undefined_function/3]).\nundefined_function(_, _, _) -> ok.\n",
+        ),
+        (
+            "erts_internal",
+            "-module(erts_internal).\n-export([dummy/0]).\ndummy() -> ok.\n",
+        ),
+        (
+            "ts_unused_mod",
+            "-module(ts_unused_mod).\n-export([dead/0]).\ndead() -> ok.\n",
+        ),
+    ];
+
+    let Some(beams) = compile_erl_sources(dir.path(), sources) else {
+        eprintln!("skipping adversarial_keep_app_roots_with_entry_retains_core_runtime_hooks: erlc not found");
+        return;
+    };
+
+    let raw_slices: Vec<&[u8]> = beams.iter().map(|(_, b)| b.as_slice()).collect();
+    let report = tree_shake_beams(
+        &raw_slices,
+        &TreeShakeConfig {
+            roots: vec!["ts_app_root".to_owned()],
+            entry_mfas: vec![("ts_app_entry".to_owned(), "main".to_owned(), 0)],
+            include_runtime_hooks: true,
+            ..Default::default()
+        },
+    )
+    .expect("tree_shake_beams");
+
+    let kept: HashSet<&str> = report
+        .kept_indices
+        .iter()
+        .map(|&i| beams[i].0.as_str())
+        .collect();
+    assert!(
+        kept.contains("error_handler") && kept.contains("erts_internal"),
+        "soundness failure: CORE_RUNTIME_HOOKS dropped when roots + entry_mfas are both set! kept={kept:?}"
+    );
+    assert!(!kept.contains("ts_unused_mod"));
+}
+
+#[test]
+fn adversarial_get_module_info_on_other_module_not_pruned() {
+    let dir = TempDir::new("treeshake-mod-info");
+    let sources: &[(&str, &str)] = &[
+        (
+            "ts_info_entry",
+            "-module(ts_info_entry).\n-export([main/0]).\nmain() -> erlang:get_module_info(ts_info_target, attributes).\n",
+        ),
+        (
+            "ts_info_target",
+            "-module(ts_info_target).\n-export([tag/0]).\ntag() -> ok.\n",
+        ),
+        (
+            "ts_info_dead",
+            "-module(ts_info_dead).\n-export([dead/0]).\ndead() -> ok.\n",
+        ),
+    ];
+
+    let Some(beams) = compile_erl_sources(dir.path(), sources) else {
+        eprintln!("skipping adversarial_get_module_info_on_other_module_not_pruned: erlc not found");
+        return;
+    };
+
+    let raw_slices: Vec<&[u8]> = beams.iter().map(|(_, b)| b.as_slice()).collect();
+    let report = tree_shake_beams(
+        &raw_slices,
+        &TreeShakeConfig {
+            entry_mfas: vec![("ts_info_entry".to_owned(), "main".to_owned(), 0)],
+            ..Default::default()
+        },
+    )
+    .expect("tree_shake_beams");
+
+    let kept: HashSet<&str> = report
+        .kept_indices
+        .iter()
+        .map(|&i| beams[i].0.as_str())
+        .collect();
+    assert!(
+        kept.contains("ts_info_target"),
+        "soundness failure: ts_info_target queried via erlang:get_module_info/2 was pruned! kept={kept:?}"
+    );
+    assert!(!kept.contains("ts_info_dead"));
+}

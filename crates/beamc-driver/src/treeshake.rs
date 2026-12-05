@@ -110,11 +110,15 @@ struct FuncSummary {
     /// e.g. `erlang:spawn_opt(erlang, apply, [Fun, []], [monitor])` -> `("erlang", "apply")`.
     mod_fun_calls: Vec<(String, String)>,
     value_atoms: Vec<String>,
-    /// True if this function moves its own module atom into a register (`move {atom, Self}, Dst`),
-    /// e.g. `gen_server:start_link(?MODULE, ...)` or `apply(?MODULE, F, A)`.
-    /// Self-module atoms inside error tuples/literals (e.g. `{io, Reason}`) do not set this.
-    self_mod_bare_move: bool,
     returned_tags: Vec<String>,
+    /// Process names registered via `erlang:register(Atom, Pid)`.
+    registered_names: Vec<String>,
+    /// True if `erlang:register(Var, Pid)` is called with a non-constant name.
+    has_dynamic_register: bool,
+    /// Value atoms constructed exclusively for a `try ... RegName ! Msg catch ... end` where
+    /// neither `Msg` nor any intermediate `y` register escapes; flushed if `RegName` is ever
+    /// registered or referenced in `value_atoms` (or if any dynamic `register/2` is reachable).
+    guarded_sends: Vec<(String, Vec<String>)>,
 }
 
 struct ModuleIndex {
@@ -125,20 +129,30 @@ struct ModuleIndex {
     mfa_to_func: HashMap<(String, u32), usize>,
     exports: Vec<(usize, String, u32)>,
     on_load: Option<usize>,
+    /// Exported `on_load/0` function index (even without `-on_load`), matching `beamrt`'s
+    /// `boot_entry` (`crates/beamrt/src/exports.rs:1945-1956`) for preloaded modules like
+    /// `prim_socket` and `prim_net`.
+    exported_on_load: Option<usize>,
     record_default_atoms: Vec<String>,
     record_default_exports: Vec<(String, String, u32)>,
 }
 
+fn xreg_num(arg: &BeamArg) -> Option<u32> {
+    match arg {
+        BeamArg::XReg(r) => Some(*r),
+        BeamArg::TypedReg {
+            reg, is_y: false, ..
+        } => Some(*reg),
+        _ => None,
+    }
+}
+
+fn is_xreg(arg: &BeamArg, expected: u32) -> bool {
+    xreg_num(arg) == Some(expected)
+}
+
 fn is_x0(arg: &BeamArg) -> bool {
-    matches!(
-        arg,
-        BeamArg::XReg(0)
-            | BeamArg::TypedReg {
-                reg: 0,
-                is_y: false,
-                ..
-            }
-    )
+    is_xreg(arg, 0)
 }
 
 fn is_match_or_meta_opcode(op: u16) -> bool {
@@ -253,12 +267,19 @@ fn collect_etf_refs(
                 }
             }
             EtfNode::Tuple(elems) => {
-                // `{application, AppName, Props}`: descend into `Props` with `in_app_props = true`.
+                // `{application, AppName, Props}` where `Props` is a list: preserve `AppName`
+                // and descend into `Props` with `in_app_props = true` so `{modules, [...]}` is
+                // skipped (matching `parse_app_file`).
                 if elems.len() == 3
                     && is_atom(elems[0], "application")
                     && atom_at(elems[1]).is_some()
+                    && matches!(
+                        term.nodes.get(elems[2] as usize),
+                        Some(EtfNode::Cons { .. } | EtfNode::Nil)
+                    )
                 {
                     stack.push((elems[2], true));
+                    stack.push((elems[1], false));
                     continue;
                 }
                 // Inside `.app` `Props`, skip `{modules, [...]}` (same rule as `parse_app_file`).
@@ -290,11 +311,18 @@ fn collect_etf_refs(
     }
 }
 
-/// Iteratively collect value-producing atoms and `LiteralRef` indices from a `BeamArg`.
+struct CachedLitRefs {
+    atoms: Vec<String>,
+    exports: Vec<(String, String, u32)>,
+}
+
+/// Iteratively collect value-producing atoms and `LiteralRef` indices from a `BeamArg`,
+/// lazily caching per-literal ETF traversal results to avoid rescanning large literals.
 fn collect_arg_refs(
     arg: &BeamArg,
     m: &BeamModule,
     decoded_lits: &[Option<EtfTerm>],
+    lit_cache: &mut [Option<CachedLitRefs>],
     atoms_out: &mut HashSet<String>,
     exports_out: &mut HashSet<(String, String, u32)>,
 ) {
@@ -307,8 +335,27 @@ fn collect_arg_refs(
                 }
             }
             BeamArg::LiteralRef(idx) => {
-                if let Some(Some(term)) = decoded_lits.get(*idx as usize) {
-                    collect_etf_refs(term, atoms_out, exports_out);
+                let li = *idx as usize;
+                if li < decoded_lits.len() {
+                    if lit_cache[li].is_none() {
+                        let mut la = HashSet::new();
+                        let mut le = HashSet::new();
+                        if let Some(term) = &decoded_lits[li] {
+                            collect_etf_refs(term, &mut la, &mut le);
+                        }
+                        lit_cache[li] = Some(CachedLitRefs {
+                            atoms: la.into_iter().collect(),
+                            exports: le.into_iter().collect(),
+                        });
+                    }
+                    if let Some(cached) = &lit_cache[li] {
+                        for a in &cached.atoms {
+                            atoms_out.insert(a.clone());
+                        }
+                        for e in &cached.exports {
+                            exports_out.insert(e.clone());
+                        }
+                    }
                 }
             }
             BeamArg::List(items) => {
@@ -338,11 +385,12 @@ fn arg_mentions_x0(arg: &BeamArg) -> bool {
 
 /// Check whether the 2-tuple branch at `label_target` inside `body` immediately unpacks `x0`
 /// without reading element 0 (`get_tuple_element(x0, 0, _)`) or letting `x0` escape.
-fn arity2_branch_discards_tag(body: &[BeamInstr], label_target: u32) -> bool {
-    let Some(start) = body.iter().position(|i| {
-        i.opcode == opcodes::OP_LABEL
-            && i.args.first() == Some(&BeamArg::Unsigned(label_target as u64))
-    }) else {
+fn arity2_branch_discards_tag(
+    body: &[BeamInstr],
+    label_pos: &HashMap<u32, usize>,
+    label_target: u32,
+) -> bool {
+    let Some(&start) = label_pos.get(&label_target) else {
         return false;
     };
     for instr in &body[start + 1..] {
@@ -410,7 +458,11 @@ fn arity2_branch_discards_tag(body: &[BeamInstr], label_target: u32) -> bool {
 
 /// Check whether a direct call at `body[call_idx]` is immediately followed by
 /// `select_tuple_arity(x0, _, [..., 2 -> L2, ...])` whose arity-2 branch discards element 0.
-fn call_site_consumes_arity2_tag(body: &[BeamInstr], call_idx: usize) -> bool {
+fn call_site_consumes_arity2_tag(
+    body: &[BeamInstr],
+    label_pos: &HashMap<u32, usize>,
+    call_idx: usize,
+) -> bool {
     let mut j = call_idx + 1;
     while j < body.len()
         && matches!(
@@ -436,7 +488,7 @@ fn call_site_consumes_arity2_tag(body: &[BeamInstr], call_idx: usize) -> bool {
     while k + 1 < pairs.len() {
         if pairs[k] == BeamArg::LiteralInt(2) || pairs[k] == BeamArg::Unsigned(2) {
             if let BeamArg::Label(l2) = pairs[k + 1] {
-                return arity2_branch_discards_tag(body, l2);
+                return arity2_branch_discards_tag(body, label_pos, l2);
             }
         }
         k += 2;
@@ -462,9 +514,265 @@ fn is_immediate_return(body: &[BeamInstr], i: usize) -> bool {
     matches!(body.get(j), Some(ins) if ins.opcode == opcodes::OP_RETURN)
 }
 
+/// Returns `true` when `body[start_idx]` is inside a straight-line term-construction sequence
+/// (no labels, branches, sends, or other calls) that terminates directly in
+/// `erlang:exit/1` or `erlang:error/1,2,3`.
+///
+/// Used solely to recognize self-module error tags (e.g. `{'DOWN', ?MODULE, Reason}` or
+/// `{?MODULE, Reason}` inside `error_info`) without dropping real self-module references
+/// in child specs, MFA tuples, literals, or callbacks.
+fn is_straight_line_error_exit(body: &[BeamInstr], start_idx: usize, m: &BeamModule) -> bool {
+    let mut k = start_idx + 1;
+    let limit = (start_idx + 12).min(body.len());
+    while k < limit {
+        let ins = &body[k];
+        match ins.opcode {
+            opcodes::OP_LINE
+            | opcodes::OP_EXECUTABLE_LINE
+            | opcodes::OP_DEBUG_LINE
+            | opcodes::OP_TEST_HEAP
+            | opcodes::OP_MOVE
+            | opcodes::OP_SWAP
+            | opcodes::OP_PUT_TUPLE2
+            | opcodes::OP_PUT_LIST
+            | opcodes::OP_PUT_MAP_ASSOC
+            | opcodes::OP_PUT_MAP_EXACT
+            | opcodes::OP_BIF0
+            | opcodes::OP_DEALLOCATE => {
+                k += 1;
+            }
+            opcodes::OP_CALL_EXT | opcodes::OP_CALL_EXT_LAST | opcodes::OP_CALL_EXT_ONLY => {
+                if let Some(BeamArg::Unsigned(imp_idx)) = ins.args.get(1) {
+                    if let Some(imp) = m.imports.get(*imp_idx as usize) {
+                        if let (Some(im), Some(ifun)) =
+                            (atom_str(m, imp.mod_atom), atom_str(m, imp.fun_atom))
+                        {
+                            return matches!(
+                                (im, ifun, imp.arity),
+                                ("erlang", "exit", 1)
+                                    | ("erlang", "error", 1..=3)
+                                    | ("erlang", "throw", 1)
+                            );
+                        }
+                    }
+                }
+                return false;
+            }
+            _ => return false,
+        }
+    }
+    false
+}
+
+/// If `term` is an EEP-54 `erlang:error/3` options list `[{error_info, #{module => M, ...}}]`
+/// containing only `error_info` metadata, return `(M, Fun, 2)` (where `Fun` defaults to
+/// `"format_error"`). Returns `None` for any other literal shape so callers fall back
+/// conservatively.
+fn extract_error_info_mfa(term: &EtfTerm) -> Option<(String, String, u32)> {
+    let atom_at = |id: u32| -> Option<&str> {
+        match term.nodes.get(id as usize) {
+            Some(EtfNode::Atom(s)) if !s.is_empty() => Some(s.as_str()),
+            _ => None,
+        }
+    };
+    let EtfNode::Cons { head, tail } = term.nodes.get(term.root as usize)? else {
+        return None;
+    };
+    if !matches!(term.nodes.get(*tail as usize), Some(EtfNode::Nil)) {
+        return None;
+    }
+    let EtfNode::Tuple(elems) = term.nodes.get(*head as usize)? else {
+        return None;
+    };
+    if elems.len() != 2 || atom_at(elems[0]) != Some("error_info") {
+        return None;
+    }
+    let EtfNode::Map { keys, values } = term.nodes.get(elems[1] as usize)? else {
+        return None;
+    };
+    let mut mod_name: Option<String> = None;
+    let mut fun_name = "format_error".to_owned();
+    for (&k, &v) in keys.iter().zip(values.iter()) {
+        match atom_at(k) {
+            Some("module") => mod_name = atom_at(v).map(str::to_owned),
+            Some("function") => {
+                if let Some(f) = atom_at(v) {
+                    fun_name = f.to_owned();
+                }
+            }
+            Some("cause") | Some("override_extension") => {}
+            _ => return None,
+        }
+    }
+    Some((mod_name?, fun_name, 2))
+}
+
+/// Check whether `x0` is immediately overwritten (without being read) starting at `pos`
+/// (following up to two unconditional `OP_JUMP`s).
+fn x0_dead_at(body: &[BeamInstr], label_pos: &HashMap<u32, usize>, mut pos: usize) -> bool {
+    let mut jumps = 0;
+    while pos < body.len() {
+        let ins = &body[pos];
+        match ins.opcode {
+            opcodes::OP_LINE | opcodes::OP_EXECUTABLE_LINE | opcodes::OP_DEBUG_LINE => {
+                pos += 1;
+            }
+            opcodes::OP_JUMP if jumps < 2 => {
+                if let Some(BeamArg::Label(lbl)) = ins.args.first() {
+                    if let Some(&target) = label_pos.get(lbl) {
+                        pos = target + 1;
+                        jumps += 1;
+                        continue;
+                    }
+                }
+                return false;
+            }
+            opcodes::OP_MOVE => {
+                if let [src, dst] = ins.args.as_slice() {
+                    if is_x0(src) {
+                        return false;
+                    }
+                    if is_x0(dst) {
+                        return true;
+                    }
+                    pos += 1;
+                    continue;
+                }
+                return false;
+            }
+            _ => return false,
+        }
+    }
+    false
+}
+
+fn yreg_num(arg: &BeamArg) -> Option<u32> {
+    match arg {
+        BeamArg::YReg(r) => Some(*r),
+        BeamArg::TypedReg {
+            reg, is_y: true, ..
+        } => Some(*reg),
+        _ => None,
+    }
+}
+
+/// Recognize a straight-line `try ... RegName ! Msg ... try_end` block where:
+/// - No labels, branches, local calls, or dynamic applies appear inside the `try` body.
+/// - Every `y` register written inside the body is cleared by `OP_INIT_YREGS` before `OP_SEND`.
+/// - `OP_SEND` sends to a statically known registered process name (`move {atom, RegName}, x0`).
+/// - `x0` (the return value of `send`, which is `Msg`) is dead immediately after `OP_TRY_END`.
+///
+/// Returns `Some((try_end_idx, reg_name))` so value atoms built exclusively for `Msg` can be
+/// deferred until `RegName` is actually registered or referenced.
+fn find_try_send_block(
+    body: &[BeamInstr],
+    try_idx: usize,
+    label_pos: &HashMap<u32, usize>,
+    m: &BeamModule,
+) -> Option<(usize, String)> {
+    let try_y = body[try_idx].args.first().and_then(yreg_num)?;
+    let mut written_y: HashSet<u32> = HashSet::new();
+    let mut cleared_y: HashSet<u32> = HashSet::new();
+    let mut last_x0_atom: Option<String> = None;
+    let limit = (try_idx + 32).min(body.len());
+    let mut k = try_idx + 1;
+    while k < limit {
+        let ins = &body[k];
+        match ins.opcode {
+            opcodes::OP_LINE
+            | opcodes::OP_EXECUTABLE_LINE
+            | opcodes::OP_DEBUG_LINE
+            | opcodes::OP_TEST_HEAP => {}
+            opcodes::OP_MOVE => {
+                if let [src, dst] = ins.args.as_slice() {
+                    if let Some(y) = yreg_num(dst) {
+                        written_y.insert(y);
+                    }
+                    if is_x0(dst) {
+                        last_x0_atom = match src {
+                            BeamArg::Atom(ai) => atom_str(m, *ai).map(str::to_owned),
+                            _ => None,
+                        };
+                    }
+                } else {
+                    return None;
+                }
+            }
+            opcodes::OP_PUT_MAP_ASSOC | opcodes::OP_PUT_MAP_EXACT => {
+                if let Some(dst) = ins.args.get(2) {
+                    if let Some(y) = yreg_num(dst) {
+                        written_y.insert(y);
+                    }
+                    if is_x0(dst) {
+                        last_x0_atom = None;
+                    }
+                }
+            }
+            opcodes::OP_PUT_TUPLE2 => {
+                if let Some(dst) = ins.args.first() {
+                    if let Some(y) = yreg_num(dst) {
+                        written_y.insert(y);
+                    }
+                    if is_x0(dst) {
+                        last_x0_atom = None;
+                    }
+                }
+            }
+            opcodes::OP_PUT_LIST | opcodes::OP_BIF0 => {
+                if let Some(dst) = ins.args.last() {
+                    if let Some(y) = yreg_num(dst) {
+                        written_y.insert(y);
+                    }
+                    if is_x0(dst) {
+                        last_x0_atom = None;
+                    }
+                }
+            }
+            opcodes::OP_CALL_EXT => {
+                // Allow pure read-only calls inside message construction (e.g. `group_leader/0`,
+                // `os:system_time/1`); `call_ext` clobbers `x0`.
+                last_x0_atom = None;
+            }
+            opcodes::OP_INIT_YREGS => {
+                if let Some(BeamArg::List(items)) = ins.args.first() {
+                    for it in items {
+                        if let Some(y) = yreg_num(it) {
+                            cleared_y.insert(y);
+                        }
+                    }
+                }
+            }
+            opcodes::OP_SEND => {
+                let reg_name = last_x0_atom?;
+                if !written_y.iter().all(|y| cleared_y.contains(y)) {
+                    return None;
+                }
+                let next = body.get(k + 1)?;
+                if next.opcode != opcodes::OP_TRY_END {
+                    return None;
+                }
+                if next.args.first().and_then(yreg_num) != Some(try_y) {
+                    return None;
+                }
+                if !x0_dead_at(body, label_pos, k + 2) {
+                    return None;
+                }
+                return Some((k + 1, reg_name));
+            }
+            _ => return None,
+        }
+        k += 1;
+    }
+    None
+}
+
 /// Returns `true` when argument `arg_idx` of external BIF `m:f/arity` is strictly a
-/// registered process name or storage lookup key (never a module name invoked via
-/// dynamic dispatch, and never returned as a value).
+/// registered process name, function name, or storage lookup key (never a module name invoked
+/// via dynamic dispatch, and never returned as a value).
+///
+/// `erlang:get_module_info/1,2` arg 0 is handled separately so only self-module queries
+/// (`module_info/0,1` querying `m.name`) are skipped while explicit
+/// `erlang:get_module_info(other_mod, ...)` still keeps `other_mod`.
 fn is_non_module_bif_arg(m: &str, f: &str, arity: u32, arg_idx: usize) -> bool {
     matches!(
         (m, f, arity, arg_idx),
@@ -475,19 +783,36 @@ fn is_non_module_bif_arg(m: &str, f: &str, arity: u32, arg_idx: usize) -> bool {
             | ("erlang", "monitor", 3, 0 | 1)
             | ("erlang", "get", 1, 0)
             | ("erlang", "erase", 1, 0)
-            | ("erlang", "get_module_info", 1, 0)
-            | ("erlang", "get_module_info", 2, 0)
+            | ("erlang", "display", 1, 0)
             // Argument 1 of `spawn*`/`apply/3` is the target function name, never a module name.
             | ("erlang", "spawn", 3, 1)
             | ("erlang", "spawn_link", 3, 1)
             | ("erlang", "spawn_monitor", 3, 1)
             | ("erlang", "spawn_opt", 4, 1)
             | ("erlang", "apply", 3, 1)
+            | ("erts_internal", "spawn_system_process", 3, 1)
             | ("persistent_term", "get", 1, 0)
             | ("persistent_term", "get", 2, 0)
             | ("persistent_term", "erase", 1, 0)
             | ("persistent_term", "put", 2, 0)
+            // `io_lib:format/2` only formats its argument list into text, never dispatches modules.
+            | ("io_lib", "format", 2, 1)
     )
+}
+
+fn is_self_module_info_bif_arg(
+    m: &str,
+    f: &str,
+    arity: u32,
+    arg_idx: usize,
+    atom_name: &str,
+    current_mod: &str,
+) -> bool {
+    m == "erlang"
+        && f == "get_module_info"
+        && matches!(arity, 1 | 2)
+        && arg_idx == 0
+        && atom_name == current_mod
 }
 
 fn is_mfa_dispatch_bif(m: &str, f: &str, arity: u32) -> bool {
@@ -498,7 +823,23 @@ fn is_mfa_dispatch_bif(m: &str, f: &str, arity: u32) -> bool {
             | ("erlang", "spawn_monitor", 3)
             | ("erlang", "spawn_opt", 4)
             | ("erlang", "apply", 3)
+            | ("erts_internal", "spawn_system_process", 3)
     )
+}
+
+fn arg_mentions_xreg(arg: &BeamArg, target_reg: u32) -> bool {
+    let mut stack = vec![arg];
+    while let Some(a) = stack.pop() {
+        if is_xreg(a, target_reg) {
+            return true;
+        }
+        if let BeamArg::List(items) = a {
+            for item in items {
+                stack.push(item);
+            }
+        }
+    }
+    false
 }
 
 /// Find the atom moved into `{x, target_reg}` immediately preceding `call_idx` within the
@@ -518,7 +859,7 @@ fn find_const_xreg_before_call(
             opcodes::OP_LINE | opcodes::OP_EXECUTABLE_LINE | opcodes::OP_DEBUG_LINE => {}
             opcodes::OP_MOVE => {
                 if let [src, dst] = ins.args.as_slice() {
-                    if matches!(dst, BeamArg::XReg(r) if *r == target_reg) {
+                    if is_xreg(dst, target_reg) {
                         return match src {
                             BeamArg::Atom(a_idx) => atom_str(m, *a_idx).map(str::to_owned),
                             _ => None,
@@ -530,11 +871,7 @@ fn find_const_xreg_before_call(
             | opcodes::OP_PUT_TUPLE2
             | opcodes::OP_TEST_HEAP
             | opcodes::OP_BIF0 => {
-                if ins
-                    .args
-                    .iter()
-                    .any(|a| matches!(a, BeamArg::XReg(r) if *r == target_reg))
-                {
+                if ins.args.iter().any(|a| arg_mentions_xreg(a, target_reg)) {
                     return None;
                 }
             }
@@ -556,12 +893,13 @@ enum MoveAtomUse {
     Escape,
 }
 
-/// Classify how `move {atom, _}, {x, reg}` at `move_idx` is consumed before the next
+/// Classify how `move {atom, atom_name}, {x, reg}` at `move_idx` is consumed before the next
 /// call/send instruction that clobbers all `x` registers.
 fn classify_move_atom_consumer(
     body: &[BeamInstr],
     move_idx: usize,
     reg: u32,
+    atom_name: &str,
     m: &BeamModule,
 ) -> MoveAtomUse {
     let mut k = move_idx + 1;
@@ -569,15 +907,16 @@ fn classify_move_atom_consumer(
     while k < limit {
         let ins = &body[k];
         match ins.opcode {
-            opcodes::OP_LINE | opcodes::OP_EXECUTABLE_LINE | opcodes::OP_DEBUG_LINE => {
+            opcodes::OP_LINE
+            | opcodes::OP_EXECUTABLE_LINE
+            | opcodes::OP_DEBUG_LINE
+            | opcodes::OP_INIT_YREGS => {
                 k += 1;
             }
             opcodes::OP_MOVE => {
                 // Allow intervening moves that neither read nor overwrite `{x, reg}`.
                 if let [src, dst] = ins.args.as_slice() {
-                    if matches!(src, BeamArg::XReg(r) if *r == reg)
-                        || matches!(dst, BeamArg::XReg(r) if *r == reg)
-                    {
+                    if is_xreg(src, reg) || is_xreg(dst, reg) {
                         return MoveAtomUse::Escape;
                     }
                     k += 1;
@@ -587,7 +926,7 @@ fn classify_move_atom_consumer(
             }
             opcodes::OP_BIF0 => {
                 if let Some(dst) = ins.args.last() {
-                    if matches!(dst, BeamArg::XReg(r) if *r == reg) {
+                    if is_xreg(dst, reg) {
                         return MoveAtomUse::Escape;
                     }
                     k += 1;
@@ -618,7 +957,16 @@ fn classify_move_atom_consumer(
                         if let (Some(im), Some(ifun)) =
                             (atom_str(m, imp.mod_atom), atom_str(m, imp.fun_atom))
                         {
-                            if is_non_module_bif_arg(im, ifun, imp.arity, reg as usize) {
+                            if is_non_module_bif_arg(im, ifun, imp.arity, reg as usize)
+                                || is_self_module_info_bif_arg(
+                                    im,
+                                    ifun,
+                                    imp.arity,
+                                    reg as usize,
+                                    atom_name,
+                                    &m.name,
+                                )
+                            {
                                 return MoveAtomUse::Skip;
                             }
                             if reg == 0 && is_mfa_dispatch_bif(im, ifun, imp.arity) {
@@ -738,10 +1086,13 @@ fn extract_module_index(raw: &[u8]) -> Result<ModuleIndex, CompileError> {
             mfa_to_func: HashMap::new(),
             exports: Vec::new(),
             on_load: None,
+            exported_on_load: None,
             record_default_atoms: Vec::new(),
             record_default_exports: Vec::new(),
         });
     }
+
+    let mut lit_cache: Vec<Option<CachedLitRefs>> = (0..decoded_lits.len()).map(|_| None).collect();
 
     let mut label_to_func: HashMap<u32, usize> = HashMap::with_capacity(raw_funcs.len() * 2);
     let mut mfa_to_func: HashMap<(String, u32), usize> = HashMap::with_capacity(raw_funcs.len());
@@ -758,56 +1109,132 @@ fn extract_module_index(raw: &[u8]) -> Result<ModuleIndex, CompileError> {
     let mut functions = Vec::with_capacity(raw_funcs.len());
     for (cur_fi, rf) in raw_funcs.iter().enumerate() {
         let body = &m.code[rf.start..rf.end];
+        let mut label_pos: HashMap<u32, usize> = HashMap::new();
+        for (pos, ins) in body.iter().enumerate() {
+            if ins.opcode == opcodes::OP_LABEL {
+                if let Some(BeamArg::Unsigned(l)) = ins.args.first() {
+                    label_pos.insert(*l as u32, pos);
+                }
+            }
+        }
         let mut local_calls: Vec<(usize, bool)> = Vec::new();
         let mut ext_calls: HashSet<(String, String, u32)> = HashSet::new();
         let mut arity_calls: HashSet<(String, u32)> = HashSet::new();
         let mut mod_fun_calls: HashSet<(String, String)> = HashSet::new();
         let mut value_atoms: HashSet<String> = HashSet::new();
-        let mut self_mod_bare_move = false;
         let mut returned_tags: HashSet<String> = HashSet::new();
+        let mut registered_names: HashSet<String> = HashSet::new();
+        let mut has_dynamic_register = false;
+        let mut guarded_sends: Vec<(String, Vec<String>)> = Vec::new();
 
         let mut i = 0;
         while i < body.len() {
             let instr = &body[i];
             let op = instr.opcode;
 
-            // `move {atom, Name}, Dst`:
-            // - If consumed exclusively by `send` (`Dst = x0`) or as a non-module key/process-name
-            //   argument to a BIF call (`erlang:whereis/1`, `erlang:monitor/2`, `persistent_term:get/1`,
-            //   etc.), `Name` is not a dynamic module reference.
+            // `try ... RegName ! Msg ... try_end` where `Msg` and all intermediate `y` regs do
+            // not escape: collect external calls normally, but defer value atoms until `RegName`
+            // is registered/referenced (or any dynamic `register/2` is reachable).
+            if op == opcodes::OP_TRY {
+                if let Some((try_end_idx, reg_name)) = find_try_send_block(body, i, &label_pos, &m)
+                {
+                    let mut deferred_atoms: HashSet<String> = HashSet::new();
+                    for ins in &body[i + 1..try_end_idx] {
+                        match ins.opcode {
+                            opcodes::OP_CALL_EXT
+                            | opcodes::OP_CALL_EXT_LAST
+                            | opcodes::OP_CALL_EXT_ONLY => {
+                                if let Some(BeamArg::Unsigned(imp_idx)) = ins.args.get(1) {
+                                    if let Some(imp) = m.imports.get(*imp_idx as usize) {
+                                        if let (Some(im), Some(ifun)) =
+                                            (atom_str(&m, imp.mod_atom), atom_str(&m, imp.fun_atom))
+                                        {
+                                            ext_calls.insert((
+                                                im.to_owned(),
+                                                ifun.to_owned(),
+                                                imp.arity,
+                                            ));
+                                        }
+                                    }
+                                }
+                            }
+                            opcodes::OP_SEND
+                            | opcodes::OP_INIT_YREGS
+                            | opcodes::OP_TEST_HEAP
+                            | opcodes::OP_BIF0 => {}
+                            _ if is_match_or_meta_opcode(ins.opcode) => {}
+                            _ => {
+                                for a in &ins.args {
+                                    collect_arg_refs(
+                                        a,
+                                        &m,
+                                        &decoded_lits,
+                                        &mut lit_cache,
+                                        &mut deferred_atoms,
+                                        &mut ext_calls,
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    deferred_atoms.remove(&reg_name);
+                    if !deferred_atoms.is_empty() {
+                        guarded_sends.push((reg_name, deferred_atoms.into_iter().collect()));
+                    }
+                    i = try_end_idx + 1;
+                    continue;
+                }
+            }
+
+            // `move {atom|literal, Val}, Dst`:
+            // - If consumed exclusively by `send` (`Dst = x0`), as a non-module key/process-name
+            //   argument to a BIF call (`erlang:whereis/1`, `erlang:monitor/2`, `erlang:display/1`,
+            //   `persistent_term:get/1`, etc.), or as self-module arg 0 of
+            //   `erlang:get_module_info/1,2`, skip it.
             // - If consumed exclusively as the module register `x[Arity]` of `apply`/`apply_last`,
             //   only exports of `Name` with exact arity `Arity` are reachable.
             // - If consumed exclusively as arg 0 (`Mod`) of `erlang:spawn*`/`apply/3` with a
             //   statically known function name `Fun`, only exports `Name:Fun/*` are reachable.
-            // - Otherwise, if `Name == m.name`, record `self_mod_bare_move` (handles
-            //   `gen_server:start_link(?MODULE, ...)` and `apply(?MODULE, F, A)` without letting
-            //   `{io, Reason}` error tuples self-explode).
+            // - Otherwise, record `Name` in `value_atoms` (including `m.name`, so self-references
+            //   in `?MODULE`, `{?MODULE, F, A}`, literals, and map values all soundly expand).
             if op == opcodes::OP_MOVE {
+                if let [BeamArg::LiteralRef(lit_idx), dst] = instr.args.as_slice() {
+                    if let Some(reg) = xreg_num(dst) {
+                        if matches!(
+                            classify_move_atom_consumer(body, i, reg, "", &m),
+                            MoveAtomUse::Skip
+                        ) {
+                            i += 1;
+                            continue;
+                        }
+                        if reg == 2 && is_straight_line_error_exit(body, i, &m) {
+                            if let Some(Some(term)) = decoded_lits.get(*lit_idx as usize) {
+                                if let Some(mfa) = extract_error_info_mfa(term) {
+                                    ext_calls.insert(mfa);
+                                    i += 1;
+                                    continue;
+                                }
+                            }
+                        }
+                    }
+                }
                 if let [BeamArg::Atom(a_idx), dst] = instr.args.as_slice() {
-                    let atom_use = if let BeamArg::XReg(reg) = dst {
-                        classify_move_atom_consumer(body, i, *reg, &m)
-                    } else {
-                        MoveAtomUse::Escape
-                    };
-                    match atom_use {
-                        MoveAtomUse::Skip => {}
-                        MoveAtomUse::ApplyArity(arity) => {
-                            if let Some(s) = atom_str(&m, *a_idx) {
+                    if let Some(s) = atom_str(&m, *a_idx) {
+                        let atom_use = if let Some(reg) = xreg_num(dst) {
+                            classify_move_atom_consumer(body, i, reg, s, &m)
+                        } else {
+                            MoveAtomUse::Escape
+                        };
+                        match atom_use {
+                            MoveAtomUse::Skip => {}
+                            MoveAtomUse::ApplyArity(arity) => {
                                 arity_calls.insert((s.to_owned(), arity));
                             }
-                        }
-                        MoveAtomUse::CallModFun(target_fun) => {
-                            if let Some(s) = atom_str(&m, *a_idx) {
+                            MoveAtomUse::CallModFun(target_fun) => {
                                 mod_fun_calls.insert((s.to_owned(), target_fun));
                             }
-                        }
-                        MoveAtomUse::Escape => {
-                            if let Some(s) = atom_str(&m, *a_idx) {
-                                if s == m.name {
-                                    self_mod_bare_move = true;
-                                } else {
-                                    value_atoms.insert(s.to_owned());
-                                }
+                            MoveAtomUse::Escape => {
+                                value_atoms.insert(s.to_owned());
                             }
                         }
                     }
@@ -828,7 +1255,7 @@ fn extract_module_index(raw: &[u8]) -> Result<ModuleIndex, CompileError> {
                                 continue;
                             }
                             let consumed = op == opcodes::OP_CALL
-                                && call_site_consumes_arity2_tag(body, i);
+                                && call_site_consumes_arity2_tag(body, &label_pos, i);
                             local_calls.push((callee_fi, consumed));
                         }
                     }
@@ -839,6 +1266,13 @@ fn extract_module_index(raw: &[u8]) -> Result<ModuleIndex, CompileError> {
                             if let (Some(im), Some(ifun)) =
                                 (atom_str(&m, imp.mod_atom), atom_str(&m, imp.fun_atom))
                             {
+                                if im == "erlang" && ifun == "register" && imp.arity == 2 {
+                                    if let Some(rn) = find_const_xreg_before_call(body, i, 0, &m) {
+                                        registered_names.insert(rn);
+                                    } else {
+                                        has_dynamic_register = true;
+                                    }
+                                }
                                 ext_calls.insert((im.to_owned(), ifun.to_owned(), imp.arity));
                             }
                         }
@@ -853,16 +1287,14 @@ fn extract_module_index(raw: &[u8]) -> Result<ModuleIndex, CompileError> {
                         }
                     }
                     if let Some(env) = instr.args.get(2) {
-                        collect_arg_refs(env, &m, &decoded_lits, &mut value_atoms, &mut ext_calls);
-                    }
-                }
-                opcodes::OP_CALL_FUN2 => {
-                    if let Some(BeamArg::Unsigned(fun_idx)) = instr.args.first() {
-                        if let Some(fe) = m.funs.get(*fun_idx as usize) {
-                            if let Some(&callee_fi) = label_to_func.get(&fe.label) {
-                                local_calls.push((callee_fi, false));
-                            }
-                        }
+                        collect_arg_refs(
+                            env,
+                            &m,
+                            &decoded_lits,
+                            &mut lit_cache,
+                            &mut value_atoms,
+                            &mut ext_calls,
+                        );
                     }
                 }
                 opcodes::OP_BIF0 => {}
@@ -883,11 +1315,20 @@ fn extract_module_index(raw: &[u8]) -> Result<ModuleIndex, CompileError> {
                     let end = instr.args.len().saturating_sub(1);
                     for (arg_idx, a) in instr.args.get(2..end).unwrap_or(&[]).iter().enumerate() {
                         if let Some((bm, bf, ba)) = bif_mfa {
-                            if is_non_module_bif_arg(bm, bf, ba, arg_idx) {
+                            let skip_self_info = matches!(a, BeamArg::Atom(ai) if atom_str(&m, *ai)
+                                .is_some_and(|s| is_self_module_info_bif_arg(bm, bf, ba, arg_idx, s, &m.name)));
+                            if is_non_module_bif_arg(bm, bf, ba, arg_idx) || skip_self_info {
                                 continue;
                             }
                         }
-                        collect_arg_refs(a, &m, &decoded_lits, &mut value_atoms, &mut ext_calls);
+                        collect_arg_refs(
+                            a,
+                            &m,
+                            &decoded_lits,
+                            &mut lit_cache,
+                            &mut value_atoms,
+                            &mut ext_calls,
+                        );
                     }
                 }
                 opcodes::OP_GC_BIF1 | opcodes::OP_GC_BIF2 | opcodes::OP_GC_BIF3 => {
@@ -907,36 +1348,34 @@ fn extract_module_index(raw: &[u8]) -> Result<ModuleIndex, CompileError> {
                     let end = instr.args.len().saturating_sub(1);
                     for (arg_idx, a) in instr.args.get(3..end).unwrap_or(&[]).iter().enumerate() {
                         if let Some((bm, bf, ba)) = bif_mfa {
-                            if is_non_module_bif_arg(bm, bf, ba, arg_idx) {
+                            let skip_self_info = matches!(a, BeamArg::Atom(ai) if atom_str(&m, *ai)
+                                .is_some_and(|s| is_self_module_info_bif_arg(bm, bf, ba, arg_idx, s, &m.name)));
+                            if is_non_module_bif_arg(bm, bf, ba, arg_idx) || skip_self_info {
                                 continue;
                             }
                         }
-                        collect_arg_refs(a, &m, &decoded_lits, &mut value_atoms, &mut ext_calls);
-                    }
-                }
-                opcodes::OP_PUT_MAP_ASSOC | opcodes::OP_PUT_MAP_EXACT => {
-                    // Args: [Fail, Src, Dst, Live, List([K0, V0, K1, V1, ...])]
-                    if let Some(src) = instr.args.get(1) {
-                        collect_arg_refs(src, &m, &decoded_lits, &mut value_atoms, &mut ext_calls);
-                    }
-                    if let Some(BeamArg::List(kvs)) = instr.args.get(4) {
-                        let mut k = 0;
-                        while k + 1 < kvs.len() {
-                            collect_arg_refs(
-                                &kvs[k + 1],
-                                &m,
-                                &decoded_lits,
-                                &mut value_atoms,
-                                &mut ext_calls,
-                            );
-                            k += 2;
-                        }
+                        collect_arg_refs(
+                            a,
+                            &m,
+                            &decoded_lits,
+                            &mut lit_cache,
+                            &mut value_atoms,
+                            &mut ext_calls,
+                        );
                     }
                 }
                 opcodes::OP_PUT_RECORD => {
-                    // Args: [Fail, Id, Src, Dst, Live, List([K0, V0, ...])]
+                    // Native record field names are fixed compile-time identifiers, not module
+                    // atoms; keep record ID, source record, and field values.
                     for a in instr.args.get(1..3).unwrap_or(&[]) {
-                        collect_arg_refs(a, &m, &decoded_lits, &mut value_atoms, &mut ext_calls);
+                        collect_arg_refs(
+                            a,
+                            &m,
+                            &decoded_lits,
+                            &mut lit_cache,
+                            &mut value_atoms,
+                            &mut ext_calls,
+                        );
                     }
                     if let Some(BeamArg::List(kvs)) = instr.args.get(5) {
                         let mut k = 0;
@@ -945,11 +1384,42 @@ fn extract_module_index(raw: &[u8]) -> Result<ModuleIndex, CompileError> {
                                 &kvs[k + 1],
                                 &m,
                                 &decoded_lits,
+                                &mut lit_cache,
                                 &mut value_atoms,
                                 &mut ext_calls,
                             );
                             k += 2;
                         }
+                    }
+                }
+                opcodes::OP_PUT_LIST => {
+                    // Args: [Head, Tail, Dst]
+                    if let [head, tail, dst] = instr.args.as_slice() {
+                        if let Some(reg) = xreg_num(dst) {
+                            if matches!(
+                                classify_move_atom_consumer(body, i, reg, "", &m),
+                                MoveAtomUse::Skip
+                            ) {
+                                i += 1;
+                                continue;
+                            }
+                        }
+                        collect_arg_refs(
+                            head,
+                            &m,
+                            &decoded_lits,
+                            &mut lit_cache,
+                            &mut value_atoms,
+                            &mut ext_calls,
+                        );
+                        collect_arg_refs(
+                            tail,
+                            &m,
+                            &decoded_lits,
+                            &mut lit_cache,
+                            &mut value_atoms,
+                            &mut ext_calls,
+                        );
                     }
                 }
                 opcodes::OP_PUT_TUPLE2 => {
@@ -968,6 +1438,7 @@ fn extract_module_index(raw: &[u8]) -> Result<ModuleIndex, CompileError> {
                                     &elems[1],
                                     &m,
                                     &decoded_lits,
+                                    &mut lit_cache,
                                     &mut value_atoms,
                                     &mut ext_calls,
                                 );
@@ -975,11 +1446,18 @@ fn extract_module_index(raw: &[u8]) -> Result<ModuleIndex, CompileError> {
                                 continue;
                             }
                         }
+                        let skip_self_error_tag = is_straight_line_error_exit(body, i, &m);
                         for e in elems {
+                            if skip_self_error_tag
+                                && matches!(e, BeamArg::Atom(ai) if atom_str(&m, *ai) == Some(m.name.as_str()))
+                            {
+                                continue;
+                            }
                             collect_arg_refs(
                                 e,
                                 &m,
                                 &decoded_lits,
+                                &mut lit_cache,
                                 &mut value_atoms,
                                 &mut ext_calls,
                             );
@@ -989,15 +1467,19 @@ fn extract_module_index(raw: &[u8]) -> Result<ModuleIndex, CompileError> {
                 _ if is_match_or_meta_opcode(op) => {}
                 _ => {
                     for a in &instr.args {
-                        collect_arg_refs(a, &m, &decoded_lits, &mut value_atoms, &mut ext_calls);
+                        collect_arg_refs(
+                            a,
+                            &m,
+                            &decoded_lits,
+                            &mut lit_cache,
+                            &mut value_atoms,
+                            &mut ext_calls,
+                        );
                     }
                 }
             }
             i += 1;
         }
-
-        value_atoms.remove(&m.name);
-        returned_tags.remove(&m.name);
 
         functions.push(FuncSummary {
             local_calls,
@@ -1005,8 +1487,10 @@ fn extract_module_index(raw: &[u8]) -> Result<ModuleIndex, CompileError> {
             arity_calls: arity_calls.into_iter().collect(),
             mod_fun_calls: mod_fun_calls.into_iter().collect(),
             value_atoms: value_atoms.into_iter().collect(),
-            self_mod_bare_move,
             returned_tags: returned_tags.into_iter().collect(),
+            registered_names: registered_names.into_iter().collect(),
+            has_dynamic_register,
+            guarded_sends,
         });
     }
 
@@ -1027,12 +1511,23 @@ fn extract_module_index(raw: &[u8]) -> Result<ModuleIndex, CompileError> {
         let fname = atom_str(&m, fun_atom)?;
         mfa_to_func.get(&(fname.to_owned(), arity)).copied()
     });
+    let exported_on_load = exports
+        .iter()
+        .find(|(_, fname, arity)| fname == "on_load" && *arity == 0)
+        .map(|(fi, _, _)| *fi);
 
     let mut rec_atoms = HashSet::new();
     let mut rec_exports = HashSet::new();
     for rec in &m.records {
         for def in rec.field_defaults.iter().flatten() {
-            collect_arg_refs(def, &m, &decoded_lits, &mut rec_atoms, &mut rec_exports);
+            collect_arg_refs(
+                def,
+                &m,
+                &decoded_lits,
+                &mut lit_cache,
+                &mut rec_atoms,
+                &mut rec_exports,
+            );
         }
     }
 
@@ -1044,6 +1539,7 @@ fn extract_module_index(raw: &[u8]) -> Result<ModuleIndex, CompileError> {
         mfa_to_func,
         exports,
         on_load,
+        exported_on_load,
         record_default_atoms: rec_atoms.into_iter().collect(),
         record_default_exports: rec_exports.into_iter().collect(),
     })
@@ -1946,6 +2442,9 @@ pub fn tree_shake_beams(
     #[derive(Clone, Copy)]
     enum WorkItem {
         ModuleAllExports(usize),
+        /// Visit module metadata (`on_load`, exported `on_load/0`, record defaults, and
+        /// `'$handle_undefined_function'/2` if present) without expanding all exports.
+        ModuleVisitOnly(usize),
         Func {
             mod_idx: usize,
             func_idx: usize,
@@ -1967,6 +2466,10 @@ pub fn tree_shake_beams(
         .map(|m| vec![false; m.functions.len()])
         .collect();
     let mut worklist: VecDeque<WorkItem> = VecDeque::new();
+    let mut registered_names: HashSet<String> = HashSet::new();
+    registered_names.insert("user".to_owned());
+    let mut dynamic_register = false;
+    let mut pending_guarded_sends: HashMap<String, Vec<String>> = HashMap::new();
 
     let enqueue_module = |name: &str,
                           name_to_indices: &HashMap<&str, Vec<usize>>,
@@ -2003,6 +2506,12 @@ pub fn tree_shake_beams(
                         func_idx: fi,
                         tag_consumed: false,
                     });
+                } else {
+                    // Module exists in inputs, but the target `F/A` is not defined in its Code
+                    // chunk (e.g. handled by `'$handle_undefined_function'/2` or BIF/NIF stub):
+                    // still mark the module visited so `-on_load` / `on_load/0` / undefined-fun
+                    // handler semantics are preserved.
+                    worklist.push_back(WorkItem::ModuleVisitOnly(idx));
                 }
             }
         }
@@ -2060,6 +2569,19 @@ pub fn tree_shake_beams(
     }
 
     // 4. Implicit `beamrt` runtime hooks present in the input.
+    //
+    // Audit of every Rust -> Erlang call site in `crates/beamrt/src/**`:
+    // - `exports.rs:1945-1956` (`boot_entry`): calls `prim_socket:on_load/0` and
+    //   `prim_net:on_load/0` only if those modules are present (covered automatically by
+    //   `mark_module_visited` enqueueing `exported_on_load`), then runs `prog.on_load`
+    //   (covered by `mark_module_visited` enqueueing `m.on_load`), then `prog.desc.entry`.
+    // - `exports.rs:1957-1973`: spawns `erts_code_purger:start/0` only when `prog.otp_boot`.
+    // - `exports.rs:1080-1096`: OTP boot shim (`init:*`, `code:*`) only when `on_load::enabled()`.
+    // - `exports.rs:1119-1134`: `resolve_unloaded_export` calls `error_handler:undefined_function/3`
+    //   if loaded, otherwise falls back directly to `undef(p, m, f, arity)`.
+    // - `stdio.rs:246-277`: calls user-supplied IO protocol MFA (already referenced by caller).
+    // - `bif.rs:3822,3849-3850`: `erts_trace_cleaner` / `erts_literal_area_collector` BIFs are
+    //   `closed_world_bifs::notsup` (never spawned in standalone mode).
     if config.include_runtime_hooks {
         let otp_boot = !config.boot_etf.is_empty()
             || config
@@ -2070,6 +2592,11 @@ pub fn tree_shake_beams(
                 .entry_mfas
                 .iter()
                 .any(|(m, _, _)| m == "init" || m == "erl_init");
+        let standalone_narrow_entry = !otp_boot
+            && config.roots.is_empty()
+            && config.keep_patterns.is_empty()
+            && config.boot_etf.is_empty()
+            && !config.entry_mfas.is_empty();
         if otp_boot {
             for &hook in CORE_RUNTIME_HOOKS {
                 enqueue_module(hook, &name_to_indices, &mut all_exports_queued, &mut worklist);
@@ -2077,16 +2604,15 @@ pub fn tree_shake_beams(
             for &hook in OTP_BOOT_HOOKS {
                 enqueue_module(hook, &name_to_indices, &mut all_exports_queued, &mut worklist);
             }
-        } else if config.entry_mfas.is_empty() {
-            // Backward-compatible module-level API (no explicit `--entry` MFA).
+        } else if !standalone_narrow_entry {
+            // Backward-compatible module-level API, `--keep-app` (`roots`), or `--keep-module`.
             for &hook in CORE_RUNTIME_HOOKS {
                 enqueue_module(hook, &name_to_indices, &mut all_exports_queued, &mut worklist);
             }
         } else {
-            // Standalone executable with explicit entry MFA: `beamrt` handles BIFs in Rust
-            // and raises `undef` directly when `error_handler` is absent. Keep only
-            // `prim_eval:'receive'/2` if present; any actually-called helper in `erlang.beam`
-            // is pulled in automatically via direct `call_ext`.
+            // Pure standalone executable with explicit `--entry M:F/A` and no `--keep-app`/
+            // `--keep-module`/`--keep-boot`: seed only `prim_eval:'receive'/2`; any actually-called
+            // helper in `erlang.beam` / `erts_internal.beam` is pulled in via direct `call_ext`.
             enqueue_mfa(
                 "prim_eval",
                 "receive",
@@ -2120,6 +2646,15 @@ pub fn tree_shake_beams(
                 tag_consumed: false,
             });
         }
+        if let Some(eol_fi) = m.exported_on_load {
+            if Some(eol_fi) != m.on_load {
+                worklist.push_back(WorkItem::Func {
+                    mod_idx,
+                    func_idx: eol_fi,
+                    tag_consumed: false,
+                });
+            }
+        }
         for (em, ef, ea) in &m.record_default_exports {
             enqueue_mfa(
                 em.as_str(),
@@ -2138,6 +2673,27 @@ pub fn tree_shake_beams(
 
     while let Some(item) = worklist.pop_front() {
         match item {
+            WorkItem::ModuleVisitOnly(mod_idx) => {
+                mark_module_visited(
+                    mod_idx,
+                    &modules,
+                    &name_to_indices,
+                    &mut visited_mod,
+                    &mut mod_header_queued,
+                    &mut all_exports_queued,
+                    &mut worklist,
+                );
+                if let Some(&uh_fi) = modules[mod_idx]
+                    .mfa_to_func
+                    .get(&("$handle_undefined_function".to_owned(), 2))
+                {
+                    worklist.push_back(WorkItem::Func {
+                        mod_idx,
+                        func_idx: uh_fi,
+                        tag_consumed: false,
+                    });
+                }
+            }
             WorkItem::ModuleAllExports(mod_idx) => {
                 mark_module_visited(
                     mod_idx,
@@ -2282,17 +2838,80 @@ pub fn tree_shake_beams(
                         }
                     }
                 }
-                if f.self_mod_bare_move && !all_exports_queued[mod_idx] {
-                    all_exports_queued[mod_idx] = true;
-                    worklist.push_back(WorkItem::ModuleAllExports(mod_idx));
+                let mark_registered = |name: &str,
+                                       registered_names: &mut HashSet<String>,
+                                       pending_guarded_sends: &mut HashMap<String, Vec<String>>,
+                                       name_to_indices: &HashMap<&str, Vec<usize>>,
+                                       all_exports_queued: &mut [bool],
+                                       worklist: &mut VecDeque<WorkItem>| {
+                    if registered_names.insert(name.to_owned()) {
+                        if let Some(deferred) = pending_guarded_sends.remove(name) {
+                            for a in deferred {
+                                enqueue_module(
+                                    a.as_str(),
+                                    name_to_indices,
+                                    all_exports_queued,
+                                    worklist,
+                                );
+                            }
+                        }
+                    }
+                };
+                if f.has_dynamic_register && !dynamic_register {
+                    dynamic_register = true;
+                    for (_, deferred) in pending_guarded_sends.drain() {
+                        for a in deferred {
+                            enqueue_module(
+                                a.as_str(),
+                                &name_to_indices,
+                                &mut all_exports_queued,
+                                &mut worklist,
+                            );
+                        }
+                    }
+                }
+                for rn in &f.registered_names {
+                    mark_registered(
+                        rn.as_str(),
+                        &mut registered_names,
+                        &mut pending_guarded_sends,
+                        &name_to_indices,
+                        &mut all_exports_queued,
+                        &mut worklist,
+                    );
                 }
                 for atom in &f.value_atoms {
+                    mark_registered(
+                        atom.as_str(),
+                        &mut registered_names,
+                        &mut pending_guarded_sends,
+                        &name_to_indices,
+                        &mut all_exports_queued,
+                        &mut worklist,
+                    );
                     enqueue_module(
                         atom.as_str(),
                         &name_to_indices,
                         &mut all_exports_queued,
                         &mut worklist,
                     );
+                }
+                for (reg_target, atoms) in &f.guarded_sends {
+                    if dynamic_register || registered_names.contains(reg_target.as_str()) {
+                        for a in atoms {
+                            enqueue_module(
+                                a.as_str(),
+                                &name_to_indices,
+                                &mut all_exports_queued,
+                                &mut worklist,
+                            );
+                        }
+                    } else {
+                        pending_guarded_sends
+                            .entry(reg_target.clone())
+                            .or_default()
+                            .extend(atoms.iter().cloned());
+                    }
                 }
             }
         }
