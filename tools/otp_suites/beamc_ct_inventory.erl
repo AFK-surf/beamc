@@ -47,9 +47,12 @@ implicit_deps(file) ->
 implicit_deps(raw_file_io) ->
     [raw_file_io_list, raw_file_io_delayed, raw_file_io_compressed,
      raw_file_io_deflate, raw_file_io_inflate];
-implicit_deps(inet) -> [inet_db, inet_tcp, inet_udp, prim_inet];
-implicit_deps(gen_tcp) -> [inet_tcp, gen_tcp_socket, inet_db, prim_inet];
-implicit_deps(gen_udp) -> [inet_udp, gen_udp_socket, inet_db, prim_inet];
+implicit_deps(inet) ->
+    [inet_db, inet_tcp, inet_udp, inet6_tcp, inet6_udp, local_tcp, local_udp, prim_inet];
+implicit_deps(gen_tcp) ->
+    [inet_tcp, inet6_tcp, local_tcp, gen_tcp_socket, inet_db, prim_inet];
+implicit_deps(gen_udp) ->
+    [inet_udp, inet6_udp, local_udp, gen_udp_socket, inet_db, prim_inet];
 implicit_deps(socket) -> [prim_socket, socket_registry];
 implicit_deps(net) -> [prim_net];
 implicit_deps(_) -> [].
