@@ -94,6 +94,11 @@ inductive Program where
   | reference (code : FullSsa.Program)
   | extended (tables : FullSsa.Program) (blocks : Nat → Array Block)
 
+def Program.fetch (program : Program) (point : Point) : Option Block :=
+  match program with
+  | .reference code => (code.blocks point.modAtom)[point.pc]?.map .reference
+  | .extended _ code => (code point.modAtom)[point.pc]?
+
 private def moduleCode (core : ssa.SsaProgram) (m : Nat) : Option (Nat × Array Block) := do
   let link := CoreToFullSsa.programLink core
   let code ← ((coreLowering% moduleLayout) core m).mapM fun (f, base) =>

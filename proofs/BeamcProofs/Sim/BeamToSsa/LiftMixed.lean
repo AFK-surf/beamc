@@ -9,7 +9,7 @@ namespace BeamcProofs.Sim.BeamToSsa.LiftMixed
 open Aeneas Aeneas.Std beamc_core BeamcCore.Opt Result Spec FullMachine
 open BeamcCore.Lift.ssa.lift (FnLift LiftInput lift_function)
 open BeamcProofs.Opt.Extracted
-open BeamcProofs.Opt.FullPassSound (eraseRuntimeEvents eraseRuntimeEvents_append)
+open BeamcProofs.Opt.FullPassSound (eraseRuntimeEvents)
 open ProgramSimulation (Steps)
 
 /-- The compiled rows, including blocks with no emitted instructions, come
@@ -38,9 +38,9 @@ theorem linked_lift {core : ssa.SsaProgram} {f : ssa.SsaFunction}
 
 /-- The source bytecode index occurs in a block on the actual function
 emission schedule. The prefix determines its register bindings. -/
-def LinkedLift.emitsAt {core : ssa.SsaProgram} {f : ssa.SsaFunction} (lifted : LinkedLift core f)
-    (index : Usize) (state : FnLift) : Prop :=
-  ∃ (block next : Usize) (blockIn blockOut : FnLift) (start finish : FnLift × Usize),
+def LinkedLift.emitsIn {core : ssa.SsaProgram} {f : ssa.SsaFunction} (lifted : LinkedLift core f)
+    (block index : Usize) (state : FnLift) : Prop :=
+  ∃ (next : Usize) (blockIn blockOut : FnLift) (start finish : FnLift × Usize),
     LiftCfgSim.FunctionEmissionSteps lifted.input (lifted.start, 0#usize) (blockIn, block) ∧
     FnLift.lift_block blockIn lifted.input block = ok (.Ok (), blockOut) ∧ next.val = block.val + 1 ∧
     LiftCfgSim.FunctionEmissionSteps lifted.input (blockOut, next) (lifted.emitted, lifted.stop) ∧
@@ -49,6 +49,43 @@ def LinkedLift.emitsAt {core : ssa.SsaProgram} {f : ssa.SsaFunction} (lifted : L
     LiftCfgSim.EmissionSteps lifted.input block (state, index) finish ∧
     FnLift.lift_block_loop2.body lifted.input.atoms lifted.input.extra lifted.input.m lifted.input.mc
       lifted.input.lits block finish.1 finish.2 = ok (.done (.Ok (), blockOut))
+
+def LinkedLift.emitsAt {core : ssa.SsaProgram} {f : ssa.SsaFunction} (lifted : LinkedLift core f)
+    (index : Usize) (state : FnLift) : Prop := ∃ block, lifted.emitsIn block index state
+
+/-- An in-block dispatch has a unique successor cursor in the actual
+emission. The final fall-through iteration cannot stand in for that step. -/
+theorem LinkedLift.emitsIn_successor {core : ssa.SsaProgram} {f : ssa.SsaFunction}
+    (lifted : LinkedLift core f) {block index skip : Usize} {state after : FnLift}
+    {current : U32} {stop : Usize}
+    (emission : lifted.emitsIn block index state)
+    (active : state.cur = some current) (stopAt : state.bend.val[block.val]? = some stop)
+    (within : index < stop)
+    (dispatch : FnLift.lift_instr state lifted.input index block = ok (.Ok skip, after)) :
+    ∃ nextIndex : Usize, nextIndex.val = index.val + 1 + skip.val ∧ lifted.emitsIn block nextIndex after := by
+  obtain ⟨next, blockIn, blockOut, start, finish, path, blockRun, step, suffix, initialized,
+    before, remaining, last⟩ := emission
+  rcases remaining.first with equal | ⟨⟨nextState, nextIndex⟩, consumed, nextRun, width, rest⟩
+  · subst finish
+    have stopIndexed : alloc.vec.Vec.index (Aeneas.Std.core.slice.index.SliceIndexUsizeSlice Usize)
+        state.bend block = ok stop := by
+      simp [alloc.vec.Vec.index_slice_index, alloc.vec.Vec.index_usize, stopAt]
+    simp only [FnLift.lift_block_loop2.body, stopIndexed, bind_ok,
+      ite_eq_left within, active, Aeneas.Std.core.option.Option.is_some] at last
+    obtain ⟨⟨result, liftedState⟩, actual, last⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp last
+    have equal : (result, liftedState) = (.Ok skip, after) :=
+      Result.ok_injective (actual.symm.trans dispatch)
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj equal
+    change Std.bind (ok (Aeneas.Std.core.ops.control_flow.ControlFlow.Continue skip)) _ = _ at last
+    rw [bind_ok] at last
+    obtain ⟨_, _, last⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp last
+    obtain ⟨_, _, last⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp last
+    cases Result.ok_injective last
+  · have equal := Prod.mk.inj (Result.ok_injective (nextRun.symm.trans dispatch))
+    obtain rfl := (Aeneas.Std.core.result.Result.Ok.inj equal.1).symm
+    obtain rfl := equal.2.symm
+    exact ⟨nextIndex, width, next, blockIn, blockOut, start, finish, path, blockRun, step,
+      suffix, initialized, .next before dispatch width, rest, last⟩
 
 theorem LinkedLift.jump_site {core : ssa.SsaProgram} {f : ssa.SsaFunction}
     (lifted : LinkedLift core f) {external : Exports} {tables : FullSsa.Program}
@@ -446,6 +483,8 @@ theorem guard_transfer (runtime : Runtime World) (source : LiftGuard.SourceProgr
 
 theorem source_type_guard (runtime : Runtime World) (source : LiftGuard.SourceProgram)
     (before : State World) {test : LiftGuard.SourceGuard} {value : FullVal}
+    {link : Frontend.Linkage} {module : beam.BeamModule} {literals : List (Option FullVal)}
+    (projected : LiftGuard.projectSource link module literals = some source)
     (fetched : source.fetch before.frame.point = some (.guard test))
     (read : test.subject.read before.frame.regs = some value) :
     ∃ passes : Bool,
@@ -453,18 +492,15 @@ theorem source_type_guard (runtime : Runtime World) (source : LiftGuard.SourcePr
         test.guard.primitive.eval runtime caller proc [value] = .values [.bool passes] proc []) ∧
       LiftGuard.sourceStep runtime source before =
         if passes then .next [] before.advance else jump runtime before test.failure := by
+  have castSound := LiftGuard.project_source_guard_cast projected fetched
   cases source with
   | reference old => simp [LiftGuard.SourceProgram.fetch, Option.map_eq_some_iff] at fetched
   | extended tables code =>
     have step : LiftGuard.sourceStep runtime (.extended tables code) before = test.step runtime before := by
       simp only [LiftGuard.sourceStep, State.currentModule]
       rw [show (code before.frame.point.modAtom)[before.frame.point.pc]? = _ from fetched]
-    have eval : ∃ passes, ∀ (caller : Nat) (proc : Process World),
-        test.guard.primitive.eval runtime caller proc [value] = .values [.bool passes] proc [] := by
-      cases test.guard <;> exact ⟨_, fun _ _ => rfl⟩
-    obtain ⟨passes, eval⟩ := eval
-    refine ⟨passes, eval, ?_⟩
-    cases passes <;> simp [step, LiftGuard.SourceGuard.step, read, eval]
+    refine ⟨test.guard.test value, fun caller proc => test.guard.target_eval castSound runtime caller proc value, ?_⟩
+    simp [step, LiftGuard.SourceGuard.step, read]
 
 theorem source_comparison_guard (runtime : Runtime World) (source : LiftGuard.SourceProgram)
     (before : State World) {names : List String} {kind : ssa.CmpOp} {lhs rhs : FullBeam.Src}
@@ -604,7 +640,8 @@ theorem frame_move_step (runtime : Runtime World) (program : LiftGuard.SourcePro
   obtain ⟨after, emitted, blocks, successor⟩ := LiftFrame.frame_move_registers source.frame.regs target.frame.regs
     state input index block entry bytecode opcode arguments srcRange dstRange xFits srcMapped dstMapped
     binding inside sourceRead agree
-  refine ⟨after, emitted, blocks, ?_, successor⟩
+  have sameBlocks := congrArg FnLift.blocks blocks
+  refine ⟨after, emitted, sameBlocks, ?_, successor⟩
   rw [LiftGuard.source_fetch_reference runtime program source sourceAt]
   simp [FullBeam.exec, FullBeam.Src.read, sourceRead, Prim.eval, RegFile.writeMany,
     State.advance, State.atPc, State.withRegs]
@@ -640,31 +677,61 @@ theorem top_return (runtime : Runtime World) (source : LiftGuard.SourceProgram)
   simp [FullBeam.exec, FullBeam.Src.read, sourceRead, LiftSsaExt.step, targetAt, LiftSsaExt.exec,
     FullSsa.exec, FullSsa.execTerm, targetRead, returnValue, returnValues, sourceStack, targetStack]
 
+-- CoreSSA carries active BEAM handlers in the compiler's static handler
+-- stack. The projected machine does not install dynamic handlers for these
+-- rows. A caught payload must agree independently of the register file.
+def FrameHandlersAgree (ctx : Frontend.Context) (state : FnLift) (source target : Frame) : Prop :=
+  List.Forall₂ (fun (handler : Handler) (row : U32 × U32 × Bool) =>
+    handler.slot = 1024 + row.1.val ∧ ctx.pc row.2.1.val = some handler.target ∧
+      handler.kind = if row.2.2 then .catchHandler else .tryHandler)
+    source.handlers state.hstack.val.reverse ∧
+  target.handlers = [] ∧
+  source.caught.map (fun (handler, exception) => (handler.kind, exception)) =
+    target.caught.map (fun (handler, exception) => (handler.kind, exception))
+
 /-- A live source point and a live SSA point in the same installed function.
-`state` is the compiler's register state for the point in the emitted code.
-The target PC is calculated from the actual function and compacted row. -/
-structure FrameSite (core : ssa.SsaProgram) (source target : Frame) : Prop where
-  placed : ∃ (f : ssa.SsaFunction) (lifted : LinkedLift core f)
-      (context : Frontend.Context) (bytecodeIndex : Usize) (state : FnLift)
-      (base offset : Nat) (current dense : U32) (orig prefixRow row entry : ssa.SsaBlock)
-      (visited : alloc.vec.Vec U32),
-    context.module = lifted.input.m ∧
-    context.offsets[bytecodeIndex.val]? = some source.point.pc ∧
-    lifted.emitsAt bytecodeIndex state ∧
-    state.cur = some current ∧ state.blocks.val[current.val]? = some prefixRow ∧
-    lifted.emitted.blocks.val[current.val]? = some orig ∧
-    LiftReachability.Reachable lifted.emitted.blocks current.val ∧
-    visited.val.length = lifted.emitted.blocks.val.length ∧
-    (∀ i, BeamcProofs.Ssa.marked visited.val i ↔ LiftReachability.Reachable lifted.emitted.blocks i) ∧
-    dense.val = LiftNumbering.reachableRank visited.val current.val ∧
-    source.point.modAtom = context.modAtom ∧ context.modAtom = f.mod_atom.val ∧
-    (CoreToFullSsa.programLink core).callee f.id = some (f, base) ∧
-    f.blocks.val[dense.val]? = some row ∧ f.blocks.val.head? = some entry ∧
-    prefixRow.instrs.val <+: orig.instrs.val ∧
-    orig.instrs.val.length ≤ row.instrs.val.length ∧ row.instrs.val.length ≤ orig.instrs.val.length + 1 ∧
-    offset = prefixRow.instrs.val.length + (row.instrs.val.length - orig.instrs.val.length) ∧
-    target.point = ⟨f.mod_atom.val, CoreToFullSsa.blockPc f base dense.val + offset⟩ ∧
-    LiftFrame.RegistersAgree state entry.params.val source.regs target.regs
+The compiler state comes from the actual emission schedule. -/
+structure FramePlacement (core : ssa.SsaProgram) (source target : Frame) where
+  fn : ssa.SsaFunction
+  lifted : LinkedLift core fn
+  context : Frontend.Context
+  block : Usize
+  bytecode : Usize
+  state : FnLift
+  base : Nat
+  offset : Nat
+  current : U32
+  dense : U32
+  original : ssa.SsaBlock
+  prefixRow : ssa.SsaBlock
+  row : ssa.SsaBlock
+  entry : ssa.SsaBlock
+  visited : alloc.vec.Vec U32
+  sameModule : context.module = lifted.input.m
+  sourcePc : context.offsets[bytecode.val]? = some source.point.pc
+  emission : lifted.emitsIn block bytecode state
+  active : state.cur = some current
+  prefixAt : state.blocks.val[current.val]? = some prefixRow
+  originalAt : lifted.emitted.blocks.val[current.val]? = some original
+  reachable : LiftReachability.Reachable lifted.emitted.blocks current.val
+  visitedWidth : visited.val.length = lifted.emitted.blocks.val.length
+  visitedRows : ∀ i, BeamcProofs.Ssa.marked visited.val i ↔ LiftReachability.Reachable lifted.emitted.blocks i
+  rank : dense.val = LiftNumbering.reachableRank visited.val current.val
+  sourceMod : source.point.modAtom = context.modAtom
+  functionMod : context.modAtom = fn.mod_atom.val
+  linked : (CoreToFullSsa.programLink core).callee fn.id = some (fn, base)
+  rowAt : fn.blocks.val[dense.val]? = some row
+  entryAt : fn.blocks.val.head? = some entry
+  instructionPrefix : prefixRow.instrs.val <+: original.instrs.val
+  widthLower : original.instrs.val.length ≤ row.instrs.val.length
+  widthUpper : row.instrs.val.length ≤ original.instrs.val.length + 1
+  offsetEq : offset = prefixRow.instrs.val.length + (row.instrs.val.length - original.instrs.val.length)
+  targetPc : target.point = ⟨fn.mod_atom.val, CoreToFullSsa.blockPc fn base dense.val + offset⟩
+  registers : LiftFrame.RegistersAgree state entry.params.val source.regs target.regs
+  handlers : FrameHandlersAgree context state source target
+
+def FrameSite (core : ssa.SsaProgram) (source target : Frame) : Prop :=
+  Nonempty (FramePlacement core source target)
 
 private theorem header_width (header : Bool) (instructions : List ssa.SsaInstr) :
     instructions.length ≤ (LiftCompaction.headerInstructions header instructions).length ∧
@@ -692,7 +759,8 @@ theorem LinkedLift.frame_site {core : ssa.SsaProgram} {f : ssa.SsaFunction}
     (instructions : before.instrs.val <+: original.instrs.val)
     (linked : (CoreToFullSsa.programLink core).callee f.id = some (f, base))
     (entryAt : f.blocks.val.head? = some entry)
-    (registers : LiftFrame.RegistersAgree state entry.params.val source.regs target.regs) :
+    (registers : LiftFrame.RegistersAgree state entry.params.val source.regs target.regs)
+    (handlers : FrameHandlersAgree context state source target) :
     ∃ point, FrameSite core source { target with point } := by
   obtain ⟨visited, _, _, size, _, _, marked, _, retained⟩ :=
     LiftLayout.compacted_retained_block fits lifted.compaction
@@ -703,10 +771,63 @@ theorem LinkedLift.frame_site {core : ssa.SsaProgram} {f : ssa.SsaFunction}
   rw [← body, width] at lower upper
   let offset := before.instrs.val.length + (final.instrs.val.length - original.instrs.val.length)
   let point : Point := ⟨f.mod_atom.val, CoreToFullSsa.blockPc f base dense.val + offset⟩
-  exact ⟨point, ⟨f, lifted, context, bytecode, state, base, offset, current, dense, original, before,
+  obtain ⟨block, emission⟩ := emission
+  exact ⟨point, ⟨⟨f, lifted, context, block, bytecode, state, base, offset, current, dense, original, before,
     final, entry, visited, sameModule, sourcePc, emission, active, prefixAt, originalAt, reached,
     size, marked, rank, sourceMod, functionMod, linked, atFinal, entryAt, instructions, lower, upper,
-    rfl, rfl, registers⟩⟩
+    rfl, rfl, registers, handlers⟩⟩⟩
+
+private theorem FramePlacement.after_register_step {core : ssa.SsaProgram} {source target : Frame}
+    (site : FramePlacement core source target) {next : Usize} {after : FnLift} (regs : RegFile)
+    (offset : site.context.offsets[next.val]? = some (source.point.pc + 1))
+    (emission : site.lifted.emitsIn site.block next after)
+    (shape : after = { site.state with regs := after.regs })
+    (registers : LiftFrame.RegistersAgree after site.entry.params.val regs target.regs) :
+    FrameSite core { source with point := { source.point with pc := source.point.pc + 1 }, regs } target := by
+  refine ⟨{
+    fn := site.fn
+    lifted := site.lifted
+    context := site.context
+    block := site.block
+    bytecode := next
+    state := after
+    base := site.base
+    offset := site.offset
+    current := site.current
+    dense := site.dense
+    original := site.original
+    prefixRow := site.prefixRow
+    row := site.row
+    entry := site.entry
+    visited := site.visited
+    sameModule := site.sameModule
+    sourcePc := offset
+    emission
+    active := ?_
+    prefixAt := ?_
+    originalAt := site.originalAt
+    reachable := site.reachable
+    visitedWidth := site.visitedWidth
+    visitedRows := site.visitedRows
+    rank := site.rank
+    sourceMod := site.sourceMod
+    functionMod := site.functionMod
+    linked := site.linked
+    rowAt := site.rowAt
+    entryAt := site.entryAt
+    instructionPrefix := site.instructionPrefix
+    widthLower := site.widthLower
+    widthUpper := site.widthUpper
+    offsetEq := site.offsetEq
+    targetPc := site.targetPc
+    registers
+    handlers := ?_ }⟩
+  · rw [shape]
+    exact site.active
+  · rw [shape]
+    exact site.prefixAt
+  · rw [shape]
+    exact site.handlers
 
 /-- A saved caller stores both its resume PCs and the respective result
 slots. The register agreement holds after placing any returned value. -/
@@ -759,55 +880,60 @@ theorem return_preserves_agreement {core : ssa.SsaProgram} (s t : State World)
   subst dest
   exact ⟨resume value, rest, agreement.process⟩
 
-/-- A target trace with its source-facing observations. Only a matched
-named-import fallback may omit an application event. Its actual fetch and
-paired source instruction retain that provenance for every occurrence. -/
-inductive ObservedSteps (runtime : Runtime World) (source : LiftGuard.SourceProgram)
-    (tables : FullSsa.Program) (code : Nat → Array LiftSsaExt.Block) :
-    State World → Trace → Trace → State World → Prop where
-  | refl (s) : ObservedSteps runtime source tables code s [] [] s
-  | steps {s t u : State World} {first rest visible : Trace} :
-      Steps (LiftSsaExt.step runtime (.extended tables code)) s first t →
-      ObservedSteps runtime source tables code t rest visible u →
-      ObservedSteps runtime source tables code s (first ++ rest) (eraseRuntimeEvents first ++ visible) u
-  | fallback {beam s t u : State World} {m f : Nat} {args : List FullBeam.Src}
+/-- Paired executions carry both real traces and both source and target
+endpoints. A fallback can omit its application event only at a paired
+source external call with the same module, function and arguments. -/
+inductive ObservedSteps (core : ssa.SsaProgram) (runtime : Runtime World)
+    (source : LiftGuard.SourceProgram) (target : LiftSsaExt.Program) :
+    State World → State World → Trace → Trace → State World → State World → Prop where
+  | ordinary {beam s beam' t : State World} {left right : Trace} :
+      Steps (LiftGuard.sourceStep runtime source) beam left beam' →
+      Steps (LiftSsaExt.step runtime target) s right t →
+      eraseRuntimeEvents left = eraseRuntimeEvents right →
+      ObservedSteps core runtime source target beam s left right beam' t
+  | fallback {beam s beam' t : State World} {m f : Nat} {args : List FullBeam.Src}
       {mode targetMode : CallMode} {modOperand funOperand : FullSsa.Operand}
-      {operands : List FullSsa.Operand} {values : List FullVal} {rest visible : Trace} :
+      {operands : List FullSsa.Operand} {values : List FullVal} :
+      StatesAgree core beam s →
       source.fetch beam.frame.point = some (.reference (.callExt m f args mode)) →
-      (code s.currentModule)[s.frame.point.pc]? = some (.reference
+      target.fetch s.frame.point = some (.reference
         (.control (.callApply modOperand funOperand operands targetMode))) →
       args.mapM (FullBeam.Src.read beam.frame.regs) = some values →
       operands.mapM (FullSsa.Operand.read s.frame.regs) = some values →
       modOperand.read s.frame.regs = some (.atom m) →
       funOperand.read s.frame.regs = some (.atom f) →
-      LiftSsaExt.step runtime (.extended tables code) s =
-        .next ((s.charge runtime 1).1 ++ [.evApply m f values]) t →
-      ObservedSteps runtime source tables code t rest visible u →
-      ObservedSteps runtime source tables code s
-        (((s.charge runtime 1).1 ++ [.evApply m f values]) ++ rest) visible u
+      LiftGuard.sourceStep runtime source beam = .next (beam.charge runtime 1).1 beam' →
+      LiftSsaExt.step runtime target s = .next ((s.charge runtime 1).1 ++ [.evApply m f values]) t →
+      ObservedSteps core runtime source target beam s (beam.charge runtime 1).1
+        ((s.charge runtime 1).1 ++ [.evApply m f values]) beam' t
+  | append {beam s beam' t beam'' u : State World} {left right leftRest rightRest : Trace} :
+      ObservedSteps core runtime source target beam s left right beam' t →
+      ObservedSteps core runtime source target beam' t leftRest rightRest beam'' u →
+      ObservedSteps core runtime source target beam s (left ++ leftRest) (right ++ rightRest) beam'' u
 
-theorem ObservedSteps.raw {runtime : Runtime World} {source : LiftGuard.SourceProgram}
-    {tables : FullSsa.Program} {code : Nat → Array LiftSsaExt.Block}
-    {s t : State World} {trace visible : Trace}
-    (observed : ObservedSteps runtime source tables code s trace visible t) :
-    Steps (LiftSsaExt.step runtime (.extended tables code)) s trace t := by
+theorem ObservedSteps.runs {core : ssa.SsaProgram} {runtime : Runtime World}
+    {source : LiftGuard.SourceProgram} {target : LiftSsaExt.Program}
+    {beam s beam' t : State World} {left right : Trace}
+    (observed : ObservedSteps core runtime source target beam s left right beam' t) :
+    Steps (LiftGuard.sourceStep runtime source) beam left beam' ∧
+      Steps (LiftSsaExt.step runtime target) s right t := by
   induction observed with
-  | refl => exact .refl _
-  | steps run _ ih => exact run.append ih
-  | fallback _ _ _ _ _ _ run _ ih => exact .next run ih
+  | ordinary actual raw _ => exact ⟨actual, raw⟩
+  | fallback _ _ _ _ _ _ _ sourceRun targetRun =>
+    exact ⟨by simpa only [List.append_nil] using Steps.next sourceRun (.refl _),
+      by simpa only [List.append_nil] using Steps.next targetRun (.refl _)⟩
+  | append _ _ ih rest => exact ⟨ih.1.append rest.1, ih.2.append rest.2⟩
 
-theorem ObservedSteps.append {runtime : Runtime World} {source : LiftGuard.SourceProgram}
-    {tables : FullSsa.Program} {code : Nat → Array LiftSsaExt.Block}
-    {s t u : State World} {first firstVisible rest restVisible : Trace}
-    (initial : ObservedSteps runtime source tables code s first firstVisible t)
-    (tail : ObservedSteps runtime source tables code t rest restVisible u) :
-    ObservedSteps runtime source tables code s (first ++ rest) (firstVisible ++ restVisible) u := by
-  induction initial with
-  | refl => exact tail
-  | steps run _ ih => simpa only [List.append_assoc] using ObservedSteps.steps run (ih tail)
-  | fallback beamAt targetAt sourceArgs targetArgs mRead fRead run _ ih =>
-    simpa only [List.append_assoc] using
-      ObservedSteps.fallback beamAt targetAt sourceArgs targetArgs mRead fRead run (ih tail)
+private theorem ObservedSteps.pair_step {core : ssa.SsaProgram} {runtime : Runtime World}
+    {source : LiftGuard.SourceProgram} {target : LiftSsaExt.Program}
+    {beam s beam' t : State World} {left right : Trace}
+    (sourceStep : LiftGuard.sourceStep runtime source beam = .next left beam')
+    (targetStep : LiftSsaExt.step runtime target s = .next right t)
+    (observed : eraseRuntimeEvents left = eraseRuntimeEvents right) :
+    ObservedSteps core runtime source target beam s left right beam' t :=
+  .ordinary
+    (by simpa only [List.append_nil] using Steps.next sourceStep (.refl _))
+    (by simpa only [List.append_nil] using Steps.next targetStep (.refl _)) observed
 
 /-- An ordinary linked return realizes a silent target segment and restores
 the saved caller's whole-state relation. -/
@@ -824,14 +950,14 @@ theorem matched_return (runtime : Runtime World) {core : ssa.SsaProgram} (source
     let s' := ⟨{ beamCaller with regs := beamCaller.regs.write 0 value }, beamStack, s.process⟩
     let t' := ⟨{ ssaCaller with regs := ssaCaller.regs.write dst value }, ssaStack, t.process⟩
     LiftGuard.sourceStep runtime source s = .next [] s' ∧
-      ObservedSteps runtime source tables code t [] [] t' ∧ StatesAgree core s' t' := by
+      ObservedSteps core runtime source (.extended tables code) s t [] [] s' t' ∧ StatesAgree core s' t' := by
   dsimp only
   obtain ⟨left, right⟩ := return_to_caller runtime source tables code s t sourceAt targetAt
     sourceRead targetRead sourceStack targetStack
-  exact ⟨left, .steps (.next right (.refl _)) (.refl _),
+  exact ⟨left, ObservedSteps.pair_step left right rfl,
     return_preserves_agreement s t value agreement sourceStack targetStack⟩
 
-theorem observed_call (runtime : Runtime World) (source : LiftGuard.SourceProgram)
+theorem observed_call (runtime : Runtime World) {core : ssa.SsaProgram} (source : LiftGuard.SourceProgram)
     (tables : FullSsa.Program) (code : Nat → Array LiftSsaExt.Block)
     (s t : State World) (site : CallSite) {sourcePc targetPc : Nat}
     {args : List FullBeam.Src} {operands : List FullSsa.Operand} {values : List FullVal}
@@ -841,29 +967,29 @@ theorem observed_call (runtime : Runtime World) (source : LiftGuard.SourceProgra
       some (.reference (.control (site.target targetPc operands targetMode))))
     (sourceArgs : args.mapM (FullBeam.Src.read s.frame.regs) = some values)
     (targetArgs : operands.mapM (FullSsa.Operand.read t.frame.regs) = some values)
-    (resolves : site.resolves source.tables tables t sourcePc targetPc values.length) :
+    (resolves : site.resolves source.tables tables t sourcePc targetPc values.length)
+    (agreement : StatesAgree core s t) :
     LiftGuard.sourceStep runtime source s = .next (s.charge runtime 1).1
       (afterCall (s.charge runtime 1).2 ⟨site.module s, sourcePc⟩ values sourceMode) ∧
-    ObservedSteps runtime source tables code t ((t.charge runtime 1).1 ++ site.extraEvents values)
-      (eraseRuntimeEvents (s.charge runtime 1).1)
+    ObservedSteps core runtime source (.extended tables code) s t (s.charge runtime 1).1
+      ((t.charge runtime 1).1 ++ site.extraEvents values)
+      (afterCall (s.charge runtime 1).2 ⟨site.module s, sourcePc⟩ values sourceMode)
       (afterCall (t.charge runtime 1).2 ⟨site.module t, targetPc⟩ values targetMode) := by
   obtain ⟨sourceStep, targetStep⟩ :=
     call_entry_steps runtime source tables code s t site sourceAt targetAt sourceArgs targetArgs resolves
   refine ⟨sourceStep, ?_⟩
-  rw [charge_events runtime s]
   cases site with
   | direct =>
     rw [show CallSite.direct.extraEvents values = [] from rfl, List.append_nil] at targetStep ⊢
-    have observed := ObservedSteps.steps (source := source) (.next targetStep (.refl _)) (.refl _)
-    simpa only [List.append_nil, charge_events runtime t] using observed
+    exact ObservedSteps.pair_step sourceStep targetStep
+      ((charge_events runtime s).trans (charge_events runtime t).symm)
   | resolved m f =>
     rw [show (CallSite.resolved m f).extraEvents values = [] from rfl, List.append_nil] at targetStep ⊢
-    have observed := ObservedSteps.steps (source := source) (.next targetStep (.refl _)) (.refl _)
-    simpa only [List.append_nil, charge_events runtime t] using observed
+    exact ObservedSteps.pair_step sourceStep targetStep
+      ((charge_events runtime s).trans (charge_events runtime t).symm)
   | fallback m f modOperand funOperand =>
     obtain ⟨mRead, fRead, _, _⟩ := resolves
-    simpa only [List.append_nil, CallSite.extraEvents] using
-      ObservedSteps.fallback sourceAt targetAt sourceArgs targetArgs mRead fRead targetStep (.refl _)
+    exact .fallback agreement sourceAt targetAt sourceArgs targetArgs mRead fRead sourceStep targetStep
 
 /-- The direct, resolved-import and fallback cases enter the same paired
 callee relation. An ordinary call adds the corresponding result-bearing
@@ -886,11 +1012,11 @@ theorem matched_call (runtime : Runtime World) {core : ssa.SsaProgram} (source :
     let s' := afterCall (s.charge runtime 1).2 ⟨site.module s, sourcePc⟩ values sourceMode
     let t' := afterCall (t.charge runtime 1).2 ⟨site.module t, targetPc⟩ values targetMode
     LiftGuard.sourceStep runtime source s = .next (s.charge runtime 1).1 s' ∧
-      ObservedSteps runtime source tables code t ((t.charge runtime 1).1 ++ site.extraEvents values)
-        (eraseRuntimeEvents (s.charge runtime 1).1) t' ∧ StatesAgree core s' t' := by
+      ObservedSteps core runtime source (.extended tables code) s t (s.charge runtime 1).1
+        ((t.charge runtime 1).1 ++ site.extraEvents values) s' t' ∧ StatesAgree core s' t' := by
   dsimp only
   obtain ⟨beamRun, ssaRun⟩ := observed_call runtime source tables code s t site
-    sourceAt targetAt sourceArgs targetArgs resolves
+    sourceAt targetAt sourceArgs targetArgs resolves agreement
   exact ⟨beamRun, ssaRun, call_preserves_agreement runtime s t _ _ values agreement continuations callee⟩
 
 private theorem restore_frame_agreement {core : ssa.SsaProgram} {s t s' t' : State World}
@@ -920,16 +1046,14 @@ theorem matched_jump (runtime : Runtime World) {core : ssa.SsaProgram} (source :
       ((t.withRegs (writes.foldl (fun rs (slot, value) => rs.write slot value) t.frame.regs)).atPc edge.target).frame) :
     ∃ (left right : Trace) (s' t' : State World),
       LiftGuard.sourceStep runtime source s = .next left s' ∧
-      ObservedSteps runtime source tables code t right (eraseRuntimeEvents left) t' ∧
+      ObservedSteps core runtime source (.extended tables code) s t left right s' t' ∧
       StatesAgree core s' t' := by
   obtain ⟨left, right, s', t', beamRun, ssaRun, observe, sourceFrame, targetFrame,
     sourceStack, targetStack, sourceProcess, targetProcess⟩ :=
     jump_with_arguments runtime source tables code s t pc edge sourceAt targetAt arguments
   have active : FrameSite core s'.frame t'.frame := by rwa [sourceFrame, targetFrame]
-  refine ⟨left, right, s', t', beamRun, ?_,
+  exact ⟨left, right, s', t', beamRun, ObservedSteps.pair_step beamRun ssaRun observe,
     restore_frame_agreement agreement active sourceStack targetStack sourceProcess targetProcess⟩
-  have observed := ObservedSteps.steps (source := source) (.next ssaRun (.refl _)) (.refl _)
-  simpa only [List.append_nil, observe] using observed
 
 private theorem jump_state_fields (runtime : Runtime World) {before after : State World}
     {pc : Nat} {trace : Trace} (run : jump runtime before pc = .next trace after) :
@@ -963,7 +1087,7 @@ theorem matched_guard (runtime : Runtime World) {core : ssa.SsaProgram}
         (t.frame.regs.write dst (.bool passes)))).atPc (if passes then yes else no).target).frame) :
     ∃ (left right : Trace) (s' t' : State World),
       LiftGuard.sourceStep runtime source s = .next left s' ∧
-      ObservedSteps runtime source tables code t right (eraseRuntimeEvents left) t' ∧
+      ObservedSteps core runtime source (.extended tables code) s t left right s' t' ∧
       StatesAgree core s' t' := by
   obtain ⟨left, right, s', t', beamRun, targetRun, observe, sourceStep, targetStep⟩ :=
     guard_transfer runtime source tables code s t beamStep testAt branchAt readInputs eval readEdge
@@ -977,8 +1101,8 @@ theorem matched_guard (runtime : Runtime World) {core : ssa.SsaProgram}
       exact ⟨rfl, rfl, by cases s; rfl⟩
   obtain ⟨sourceFrame, sourceStack, sourceProcess⟩ := sourceFields
   refine ⟨left, right, s', t', beamRun, ?_, ?_⟩
-  · simpa only [List.append_nil, observe] using
-      ObservedSteps.steps (source := source) targetRun (.refl _)
+  · exact .ordinary
+      (by simpa only [List.append_nil] using Steps.next beamRun (.refl _)) targetRun observe
   · apply restore_frame_agreement agreement _ sourceStack targetStack sourceProcess targetProcess
     rw [sourceFrame, targetFrame]
     exact active
@@ -1005,16 +1129,16 @@ executing the check adds only a scheduler event. The successor frame is
 the same register file at the following PC. -/
 theorem matched_reduction_header {runtime : Runtime World} {core : ssa.SsaProgram}
     {source : LiftGuard.SourceProgram} {tables : FullSsa.Program}
-    {code : Nat → Array LiftSsaExt.Block} {t s' arrived : State World} {left right : Trace} {cost : Nat}
-    (emitted : ObservedSteps runtime source tables code t right (eraseRuntimeEvents left) arrived)
+    {code : Nat → Array LiftSsaExt.Block} {s t s' arrived : State World} {left right : Trace} {cost : Nat}
+    (emitted : ObservedSteps core runtime source (.extended tables code) s t left right s' arrived)
     (check : (code arrived.currentModule)[arrived.frame.point.pc]? =
       some (.reference (.control (.checkReductions cost))))
     (saved : List.Forall₂ (SavedFramesAgree core) s'.stack arrived.stack)
     (process : { s'.process with reds := 0 } = { arrived.process with reds := 0 })
     (active : FrameSite core s'.frame arrived.advance.frame) :
     let charged := arrived.charge runtime cost
-    ObservedSteps runtime source tables code t (right ++ charged.1) (eraseRuntimeEvents left)
-      charged.2.advance ∧ StatesAgree core s' charged.2.advance := by
+    ObservedSteps core runtime source (.extended tables code) s t left (right ++ charged.1)
+      s' charged.2.advance ∧ StatesAgree core s' charged.2.advance := by
   dsimp only
   have next : LiftSsaExt.step runtime (.extended tables code) arrived =
       .next (arrived.charge runtime cost).1 (arrived.charge runtime cost).2.advance := by
@@ -1022,10 +1146,9 @@ theorem matched_reduction_header {runtime : Runtime World} {core : ssa.SsaProgra
   have silent : eraseRuntimeEvents (arrived.charge runtime cost).1 = [] := by
     simp only [State.charge, Spec.charge]
     split <;> rfl
-  have step : ObservedSteps runtime source tables code arrived (arrived.charge runtime cost).1 []
-      (arrived.charge runtime cost).2.advance := by
-    simpa only [List.append_nil, silent] using
-      ObservedSteps.steps (source := source) (.next next (.refl _)) (.refl _)
+  have step : ObservedSteps core runtime source (.extended tables code) s' arrived []
+      (arrived.charge runtime cost).1 s' (arrived.charge runtime cost).2.advance :=
+    .ordinary (.refl _) (by simpa only [List.append_nil] using Steps.next next (.refl _)) silent.symm
   refine ⟨by simpa only [List.append_nil] using emitted.append step, active, saved, ?_⟩
   exact process
 
@@ -1050,10 +1173,10 @@ theorem matched_integer_arithmetic (runtime : Runtime World) {core : ssa.SsaProg
     let s' := s.advance.withRegs (s.frame.regs.write sourceDst value)
     let t' := t.advance.withRegs (t.frame.regs.write targetDst value)
     LiftGuard.sourceStep runtime source s = .next [] s' ∧
-      ObservedSteps runtime source tables code t [] [] t' ∧ StatesAgree core s' t' := by
+      ObservedSteps core runtime source (.extended tables code) s t [] [] s' t' ∧ StatesAgree core s' t' := by
   obtain ⟨beamRun, ssaRun⟩ := arithmetic_steps runtime source tables code s t kind src operands
     sourceDst targetDst (.int lhs) (.int rhs) sourceAt targetAt sourceRead targetRead
-  exact ⟨beamRun, .steps (.next ssaRun (.refl _)) (.refl _), active, agreement.saved, agreement.process⟩
+  exact ⟨beamRun, ObservedSteps.pair_step beamRun ssaRun rfl, active, agreement.saved, agreement.process⟩
 
 /-- Register renaming and frame resets can advance a source PC without
 emitting a target instruction. Their effects are witnessed by the exact
@@ -1065,85 +1188,181 @@ theorem matched_frame_stutter {runtime : Runtime World} {core : ssa.SsaProgram}
     (agreement : StatesAgree core s t)
     (active : FrameSite core (s.advance.withRegs updated).frame t.frame) :
     LiftGuard.sourceStep runtime source s = .next [] (s.advance.withRegs updated) ∧
-      ObservedSteps runtime source tables code t [] [] t ∧
+      ObservedSteps core runtime source (.extended tables code) s t [] [] (s.advance.withRegs updated) t ∧
       StatesAgree core (s.advance.withRegs updated) t :=
-  ⟨step, .refl _, active, agreement.saved, agreement.process⟩
+  ⟨step, .ordinary (Steps.next step (.refl _)) (.refl _) rfl, active, agreement.saved, agreement.process⟩
 
-private theorem continuing_observed_steps {runtime : Runtime World} {source : LiftGuard.SourceProgram}
-    {core : ssa.SsaProgram} {tables : FullSsa.Program} {code : Nat → Array LiftSsaExt.Block}
+/-- Register-only instructions consume one bytecode position and preserve
+the linked target PC. The next frame comes from the actual emission suffix,
+not from a separately supplied successor simulation. -/
+theorem matched_in_block_move {runtime : Runtime World} {core : ssa.SsaProgram}
+    {source : LiftGuard.SourceProgram} {target : LiftSsaExt.Program} {s t : State World}
+    (agreement : StatesAgree core s t) (site : FramePlacement core s.frame t.frame)
+    {ins : beam.BeamInstr} {src dst : LiftFrame.Register} {srcSlot dstSlot : U32}
+    {id : ssa.ValId} {value : FullVal} {stop : Usize}
+    (bytecode : site.lifted.input.m.code.val[site.bytecode.val]? = some ins)
+    (opcode : ins.opcode = 64#u16) (operands : ins.args.val = [src.operand, dst.operand])
+    (sourceAt : source.fetch s.frame.point = some (.reference (.exec .move [.reg src.beamSlot] [dst.beamSlot])))
+    (sourceRead : s.frame.regs src.beamSlot = some value)
+    (srcRange : src.inRange site.state) (dstRange : dst.inRange site.state)
+    (xFits : site.state.lay.nx.val ≤ 1024)
+    (srcMapped : FnLift.rid site.state src.operand = ok (some srcSlot))
+    (dstMapped : FnLift.rid site.state dst.operand = ok (some dstSlot))
+    (binding : site.state.regs.val[srcSlot.val]? = some (some id))
+    (inside : dstSlot.val < site.state.regs.val.length)
+    (stopAt : site.state.bend.val[site.block.val]? = some stop) (within : site.bytecode < stop)
+    (offset : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1)) :
+    let s' := s.advance.withRegs (s.frame.regs.write dst.beamSlot value)
+    LiftGuard.sourceStep runtime source s = .next [] s' ∧
+      ObservedSteps core runtime source target s t [] [] s' t ∧ StatesAgree core s' t := by
+  dsimp only
+  obtain ⟨after, dispatch, shape, registers⟩ := LiftFrame.frame_move_registers s.frame.regs t.frame.regs
+    site.state site.lifted.input site.bytecode site.block site.entry.params.val bytecode opcode operands
+    srcRange dstRange xFits srcMapped dstMapped binding inside sourceRead site.registers
+  obtain ⟨next, width, emission⟩ :=
+    site.lifted.emitsIn_successor site.emission site.active stopAt within dispatch
+  have advance : next.val = site.bytecode.val + 1 := by simpa using width
+  have active := site.after_register_step _ (by rwa [advance]) emission shape registers
+  have sourceStep : LiftGuard.sourceStep runtime source s =
+      .next [] (s.advance.withRegs (s.frame.regs.write dst.beamSlot value)) := by
+    rw [LiftGuard.source_fetch_reference runtime source s sourceAt]
+    simp [FullBeam.exec, FullBeam.Src.read, sourceRead, Prim.eval, RegFile.writeMany,
+      State.advance, State.atPc, State.withRegs]
+  exact ⟨sourceStep, .ordinary (.next sourceStep (.refl _)) (.refl _) rfl,
+    active, agreement.saved, agreement.process⟩
+
+/-- Ordinary allocation and deallocation clear the compiler's Y names.
+The actual subsequent bytecode cursor supplies the target stutter site. -/
+theorem matched_in_block_stack_reset {runtime : Runtime World} {core : ssa.SsaProgram}
+    {source : LiftGuard.SourceProgram} {target : LiftSsaExt.Program} {s t : State World}
+    (agreement : StatesAgree core s t) (site : FramePlacement core s.frame t.frame)
+    {ins : beam.BeamInstr} {stop : Usize} {after : FnLift}
+    (bytecode : site.lifted.input.m.code.val[site.bytecode.val]? = some ins)
+    (opcode : ins.opcode = 12#u16 ∨ ins.opcode = 18#u16)
+    (sourceAt : source.fetch s.frame.point = some (.reference (.jump (s.frame.point.pc + 1))))
+    (reset : FnLift.kill_y site.state = ok after)
+    (stopAt : site.state.bend.val[site.block.val]? = some stop) (within : site.bytecode < stop)
+    (offset : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1)) :
+    LiftGuard.sourceStep runtime source s = .next [] s.advance ∧
+      ObservedSteps core runtime source target s t [] [] s.advance t ∧ StatesAgree core s.advance t := by
+  obtain ⟨dispatch, sourceStep, registers⟩ :=
+    stack_reset_step runtime source s t bytecode opcode reset sourceAt site.registers
+  obtain ⟨next, width, emission⟩ :=
+    site.lifted.emitsIn_successor site.emission site.active stopAt within dispatch
+  have advance : next.val = site.bytecode.val + 1 := by simpa using width
+  have active := site.after_register_step s.frame.regs (by rwa [advance]) emission
+    (LiftFrame.kill_y_fields reset).1 registers
+  exact ⟨sourceStep, .ordinary (.next sourceStep (.refl _)) (.refl _) rfl,
+    active, agreement.saved, agreement.process⟩
+
+/-- The actual decoded operand has the compiler slot determined by its
+register bank. Only the numeric address needs to fit. -/
+private theorem register_address (state : FnLift) (r : LiftFrame.Register)
+    (fits : r.liftSlot state ≤ U32.max) :
+    ∃ slot : U32, FnLift.rid state r.operand = ok (some slot) ∧ slot.val = r.liftSlot state := by
+  cases r with
+  | x index => exact ⟨index, rfl, rfl⟩
+  | y index =>
+    obtain ⟨slot, added, address⟩ := BeamcProofs.uadd_ok state.lay.nx index
+      (by simpa only [LiftFrame.Register.liftSlot, UScalar.max_UScalarTy_U32_eq] using fits)
+    exact ⟨slot, by simp only [LiftFrame.Register.operand, FnLift.rid, added, bind_ok], address⟩
+
+/-- Coverage for the two register-only operations whose successors are
+constructed from the actual emission. Each case describes the current
+decoded instruction, live source values and its bytecode boundaries. -/
+inductive RegisterStepSite (source : LiftGuard.SourceProgram) {core : ssa.SsaProgram}
+    (s : State World) {target : Frame} (site : FramePlacement core s.frame target) : Prop
+  | move {ins : beam.BeamInstr} {src dst : LiftFrame.Register} {id : ssa.ValId}
+      {value : FullVal} {stop : Usize} :
+      site.lifted.input.m.code.val[site.bytecode.val]? = some ins →
+      ins.opcode = 64#u16 → ins.args.val = [src.operand, dst.operand] →
+      source.fetch s.frame.point = some (.reference (.exec .move [.reg src.beamSlot] [dst.beamSlot])) →
+      s.frame.regs src.beamSlot = some value →
+      src.inRange site.state → dst.inRange site.state → site.state.lay.nx.val ≤ 1024 →
+      src.liftSlot site.state ≤ U32.max → dst.liftSlot site.state ≤ U32.max →
+      site.state.regs.val[src.liftSlot site.state]? = some (some id) →
+      dst.liftSlot site.state < site.state.regs.val.length →
+      site.state.bend.val[site.block.val]? = some stop → site.bytecode < stop →
+      site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1) →
+      RegisterStepSite source s site
+  | reset {ins : beam.BeamInstr} {after : FnLift} {stop : Usize} :
+      site.lifted.input.m.code.val[site.bytecode.val]? = some ins →
+      (ins.opcode = 12#u16 ∨ ins.opcode = 18#u16) →
+      source.fetch s.frame.point = some (.reference (.jump (s.frame.point.pc + 1))) →
+      FnLift.kill_y site.state = ok after →
+      site.state.bend.val[site.block.val]? = some stop → site.bytecode < stop →
+      site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1) →
+      RegisterStepSite source s site
+
+theorem RegisterStepSite.simulate {runtime : Runtime World} {source : LiftGuard.SourceProgram}
+    {core : ssa.SsaProgram} {target : LiftSsaExt.Program} {s t s' : State World} {tr : Trace}
+    {site : FramePlacement core s.frame t.frame}
+    (coverage : RegisterStepSite source s site) (agreement : StatesAgree core s t)
+    (step : LiftGuard.sourceStep runtime source s = .next tr s') :
+    ∃ t', ObservedSteps core runtime source target s t tr [] s' t' ∧ StatesAgree core s' t' := by
+  have finish {next : State World} (ran : LiftGuard.sourceStep runtime source s = .next [] next)
+      (observed : ObservedSteps core runtime source target s t [] [] next t)
+      (agrees : StatesAgree core next t) :
+      ∃ t', ObservedSteps core runtime source target s t tr [] s' t' ∧ StatesAgree core s' t' := by
+    rw [ran] at step
+    cases step
+    exact ⟨t, observed, agrees⟩
+  cases coverage with
+  | @move ins src dst id value stop bytecode opcode operands fetched read srcRange dstRange xFits
+      srcFits dstFits binding inside stopAt within offset =>
+    obtain ⟨srcSlot, srcMapped, srcAddress⟩ := register_address site.state src srcFits
+    obtain ⟨dstSlot, dstMapped, dstAddress⟩ := register_address site.state dst dstFits
+    obtain ⟨ran, observed, agrees⟩ := matched_in_block_move (target := target) agreement site
+      bytecode opcode operands fetched read srcRange dstRange xFits srcMapped dstMapped
+      (by simpa only [srcAddress] using binding) (by simpa only [dstAddress] using inside) stopAt within offset
+    exact finish ran observed agrees
+  | reset bytecode opcode fetched reset stopAt within offset =>
+    obtain ⟨ran, observed, agrees⟩ := matched_in_block_stack_reset (target := target) agreement site
+      bytecode opcode fetched reset stopAt within offset
+    exact finish ran observed agrees
+
+/-- A single paired induction for all successfully projected target programs.
+Each local segment starts and ends at the actual states of the source run. -/
+theorem continuing_trace {runtime : Runtime World} {source : LiftGuard.SourceProgram}
+    {core : ssa.SsaProgram} {external : Exports} {target : LiftSsaExt.Program}
     {s t finish : State World} {events : Trace}
+    (_projected : LiftSsaExt.program core external = some target)
     (agreement : StatesAgree core s t)
     (run : Steps (LiftGuard.sourceStep runtime source) s events finish)
     (localSimulation : ∀ s t s' tr, StatesAgree core s t →
       LiftGuard.sourceStep runtime source s = .next tr s' →
-      ∃ raw t', ObservedSteps runtime source tables code t raw (eraseRuntimeEvents tr) t' ∧
+      ∃ raw t', ObservedSteps core runtime source target s t tr raw s' t' ∧
         StatesAgree core s' t') :
-    ∃ raw targetFinish, ObservedSteps runtime source tables code t raw (eraseRuntimeEvents events)
-      targetFinish ∧ StatesAgree core finish targetFinish := by
+    ∃ raw targetFinish, Steps (LiftSsaExt.step runtime target) t raw targetFinish ∧
+      ObservedSteps core runtime source target s t events raw finish targetFinish ∧
+      StatesAgree core finish targetFinish := by
   induction run generalizing t with
-  | refl => exact ⟨[], t, .refl t, agreement⟩
+  | refl => exact ⟨[], t, .refl _, .ordinary (.refl _) (.refl _) rfl, agreement⟩
   | next one _ ih =>
     obtain ⟨first, next, matched, nextAgreement⟩ := localSimulation _ _ _ _ agreement one
-    obtain ⟨rest, targetFinish, suffix, endAgreement⟩ := ih nextAgreement
-    exact ⟨first ++ rest, targetFinish, eraseRuntimeEvents_append _ _ ▸ matched.append suffix, endAgreement⟩
+    obtain ⟨rest, targetFinish, rawSuffix, suffix, endAgreement⟩ := ih nextAgreement
+    exact ⟨first ++ rest, targetFinish, matched.runs.2.append rawSuffix,
+      matched.append suffix, endAgreement⟩
 
-/-- A common trace induction for continuing source executions. The local
-obligation is to show one source transition realizes an observed target
-segment and restores the active and saved frame relation. -/
-theorem continuing_trace {runtime : Runtime World} {source : LiftGuard.SourceProgram}
-    {core : ssa.SsaProgram} {external : Exports} {tables : FullSsa.Program}
-    {code : Nat → Array LiftSsaExt.Block} {s t finish : State World} {events : Trace}
-    {target : LiftSsaExt.Program} (projected : LiftSsaExt.program core external = some target)
-    (extended : LiftSsaExt.program core external = some (.extended tables code))
-    (agreement : StatesAgree core s t)
-    (run : Steps (LiftGuard.sourceStep runtime source) s events finish)
-    (localSimulation : ∀ s t s' tr, StatesAgree core s t →
-      LiftGuard.sourceStep runtime source s = .next tr s' →
-      ∃ raw t', ObservedSteps runtime source tables code t raw (eraseRuntimeEvents tr) t' ∧
-        StatesAgree core s' t') :
-    ∃ raw targetFinish,
-      Steps (LiftSsaExt.step runtime target) t raw targetFinish ∧
-      ObservedSteps runtime source tables code t raw (eraseRuntimeEvents events) targetFinish ∧
-      StatesAgree core finish targetFinish := by
-  have linkedTarget := Option.some.inj (projected.symm.trans extended)
-  subst target
-  obtain ⟨raw, targetFinish, observed, agree⟩ := continuing_observed_steps agreement run localSimulation
-  exact ⟨raw, targetFinish, observed.raw, observed, agree⟩
-
-private def referenceBlocks (program : FullSsa.Program) (m : Nat) : Array LiftSsaExt.Block :=
-  (program.blocks m).map .reference
-
-private theorem reference_blocks_step (runtime : Runtime World) (program : FullSsa.Program) :
-    LiftSsaExt.step runtime (.extended program (referenceBlocks program)) = FullSsa.step runtime program := by
-  funext state
-  simp only [LiftSsaExt.step, referenceBlocks, Array.getElem?_map, FullSsa.step]
-  cases (program.blocks state.currentModule)[state.frame.point.pc]? <;> rfl
-
-/-- On the reference support domain, the same trace induction transports
-actual FullBEAM steps to the unchanged FullSSA semantics. -/
-theorem continuing_reference_trace {runtime : Runtime World} {source : FullBeam.Program}
-    {core : ssa.SsaProgram} {external : Exports} {target : LiftSsaExt.Program} {reference : FullSsa.Program}
+/-- A run inside the covered register operations uses the common trace
+induction with just decoded-site coverage. The target stays at its linked
+PC while the source and actual emission cursor advance. -/
+theorem continuing_register_trace {runtime : Runtime World} {source : LiftGuard.SourceProgram}
+    {core : ssa.SsaProgram} {external : Exports} {target : LiftSsaExt.Program}
     {s t finish : State World} {events : Trace}
     (projected : LiftSsaExt.program core external = some target)
-    (lowered : CoreToFullSsa.program core external = some reference)
     (agreement : StatesAgree core s t)
-    (run : Steps (FullBeam.step runtime source) s events finish)
-    (localSimulation : ∀ s t s' tr, StatesAgree core s t →
-      FullBeam.step runtime source s = .next tr s' →
-      ∃ raw t', ObservedSteps runtime (.reference source) reference (referenceBlocks reference)
-        t raw (eraseRuntimeEvents tr) t' ∧ StatesAgree core s' t') :
-    ∃ raw targetFinish,
-      Steps (LiftSsaExt.step runtime target) t raw targetFinish ∧
-      Steps (FullSsa.step runtime reference) t raw targetFinish ∧
-      ObservedSteps runtime (.reference source) reference (referenceBlocks reference)
-        t raw (eraseRuntimeEvents events) targetFinish ∧
+    (run : Steps (LiftGuard.sourceStep runtime source) s events finish)
+    (coverage : ∀ s t s' tr, StatesAgree core s t →
+      LiftGuard.sourceStep runtime source s = .next tr s' →
+      ∃ site : FramePlacement core s.frame t.frame, RegisterStepSite source s site) :
+    ∃ raw targetFinish, Steps (LiftSsaExt.step runtime target) t raw targetFinish ∧
+      ObservedSteps core runtime source target s t events raw finish targetFinish ∧
       StatesAgree core finish targetFinish := by
-  have linkedTarget := Option.some.inj (projected.symm.trans (LiftSsaExt.program_reference lowered))
-  subst target
-  obtain ⟨raw, targetFinish, observed, agree⟩ :=
-    continuing_observed_steps (runtime := runtime) (source := .reference source) agreement run localSimulation
-  have underlying : Steps (FullSsa.step runtime reference) t raw targetFinish :=
-    reference_blocks_step runtime reference ▸ observed.raw
-  exact ⟨raw, targetFinish, underlying, underlying, observed, agree⟩
+  refine continuing_trace projected agreement run ?_
+  intro s t s' tr agreement step
+  obtain ⟨_, supported⟩ := coverage s t s' tr agreement step
+  obtain ⟨next, observed, related⟩ := supported.simulate (target := target) agreement step
+  exact ⟨[], next, observed, related⟩
 
 end BeamcProofs.Sim.BeamToSsa.LiftMixed

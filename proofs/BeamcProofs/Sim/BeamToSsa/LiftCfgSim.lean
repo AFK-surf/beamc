@@ -28,6 +28,18 @@ inductive EmissionSteps (input : LiftInput) (block : Usize) (start : Cursor) : C
       after.2.val = before.2.val + 1 + skip.val →
       EmissionSteps input block start after
 
+theorem EmissionSteps.first {input : LiftInput} {block : Usize} {start finish : Cursor}
+    (steps : EmissionSteps input block start finish) :
+    finish = start ∨ ∃ (next : Cursor) (skip : Usize),
+      FnLift.lift_instr start.1 input start.2 block = ok (.Ok skip, next.1) ∧
+      next.2.val = start.2.val + 1 + skip.val ∧ EmissionSteps input block next finish := by
+  induction steps with
+  | refl => exact .inl rfl
+  | @next before after skip path dispatch width ih =>
+    rcases ih with rfl | ⟨next, consumed, first, advanced, tail⟩
+    · exact .inr ⟨after, skip, dispatch, width, .refl⟩
+    · exact .inr ⟨next, consumed, first, advanced, .next tail dispatch width⟩
+
 private theorem continue_dispatch {input : LiftInput} {block : Usize} {before after : Cursor}
     (run : blockBody input block before = ok (cont after)) :
     ∃ skip, FnLift.lift_instr before.1 input before.2 block = ok (.Ok skip, after.1) ∧
