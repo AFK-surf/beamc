@@ -8,10 +8,11 @@ use super::inet_sendfile::{self, Status as SendfileStatus, Step as SendfileStep}
 use super::{errno, would_block, Address, SocketFd};
 use crate::bif::Exc;
 use crate::dist::etf;
-use crate::heap::{self, HeapFrag};
+use crate::heap::{self, HeapFrag, OwnedTerm, TermAlloc};
 use crate::io_poller::{self, Interest, Timer};
 use crate::nif::heap::{self as nh, View};
 use crate::packet::{self, Length, Ty};
+use crate::process::{ProcRef, Process};
 use crate::{scheduler, Eterm};
 use std::collections::{HashMap, VecDeque};
 use std::io::{self, IoSlice};
@@ -144,6 +145,49 @@ impl Operation {
         });
     }
 
+    fn send_data(
+        &self,
+        port: Eterm,
+        caller_proc: Option<&mut Process>,
+        st: &mut State,
+        payload: Payload<'_>,
+        binary: bool,
+    ) {
+        if let Some(p) = caller_proc {
+            if p.pid() == self.caller {
+                let mut payload = Some(payload);
+                if scheduler::try_deliver_self_direct(p, |alloc| {
+                    let data = payload
+                        .take()
+                        .expect("payload")
+                        .term(alloc, st, binary, false);
+                    let status = heap::make_tuple(alloc, &[Eterm::OK, data]);
+                    heap::make_tuple(
+                        alloc,
+                        &[
+                            crate::atom!("inet_async"),
+                            port,
+                            Eterm::small(i64::from(self.reference)),
+                            status,
+                        ],
+                    )
+                }) {
+                    return;
+                }
+                let payload = payload.expect("payload");
+                self.send(port, |f| {
+                    let data = payload.term(f, st, binary, false);
+                    heap::make_tuple(f, &[Eterm::OK, data])
+                });
+                return;
+            }
+        }
+        self.send(port, |f| {
+            let data = payload.term(f, st, binary, false);
+            heap::make_tuple(f, &[Eterm::OK, data])
+        });
+    }
+
     fn error(self, port: Eterm, reason: &str) {
         self.send(port, |f| error_term(f, reason));
     }
@@ -204,18 +248,44 @@ impl Write {
     }
 }
 
+fn build_write_reply<A: TermAlloc + ?Sized>(
+    alloc: &mut A,
+    id: u64,
+    port: Eterm,
+    result: Result<()>,
+) -> Eterm {
+    let reference = heap::make_ref(alloc, id, 0);
+    let result = match result {
+        Ok(()) => Eterm::OK,
+        Err(reason) => error_term(alloc, reason),
+    };
+    heap::make_tuple(alloc, &[crate::atom!("inet_reply"), port, result, reference])
+}
+
 fn write_reply(who: Eterm, id: u64, port: Eterm, result: Result<()>) {
+    write_reply_to(None, who, id, port, result);
+}
+
+fn write_reply_to(
+    caller_proc: Option<&mut Process>,
+    who: Eterm,
+    id: u64,
+    port: Eterm,
+    result: Result<()>,
+) {
     if who == Eterm::NIL {
         return;
     }
-    scheduler::send_external(who, |f| {
-        let reference = heap::make_ref(f, id, 0);
-        let result = match result {
-            Ok(()) => Eterm::OK,
-            Err(reason) => error_term(f, reason),
-        };
-        heap::make_tuple(f, &[crate::atom!("inet_reply"), port, result, reference])
-    });
+    if let Some(p) = caller_proc {
+        if p.pid() == who
+            && scheduler::try_deliver_self_direct(p, |alloc| {
+                build_write_reply(alloc, id, port, result)
+            })
+        {
+            return;
+        }
+    }
+    scheduler::send_external(who, |f| build_write_reply(f, id, port, result));
 }
 
 // The runtime encoder emits this form for local reference IDs. Keep other ETF
@@ -478,12 +548,18 @@ impl Driver {
         st.flush_waiters.clear();
     }
 
-    pub(crate) fn control(self: &Arc<Self>, caller: Eterm, command: u32, bytes: &[u8]) -> Vec<u8> {
+    pub(crate) fn control_with_proc(
+        self: &Arc<Self>,
+        caller: Eterm,
+        caller_proc: Option<&mut Process>,
+        command: u32,
+        bytes: &[u8],
+    ) -> Vec<u8> {
         let mut out = vec![1]; // INET_REP_OK
         let result = command
             .checked_sub(CONTROL_MAGIC)
             .ok_or("einval")
-            .and_then(|command| self.control_inner(caller, command, bytes, &mut out));
+            .and_then(|command| self.control_inner(caller, caller_proc, command, bytes, &mut out));
         if let Err(error) = result {
             out.clear();
             out.push(0); // INET_REP_ERROR
@@ -495,6 +571,7 @@ impl Driver {
     fn control_inner(
         self: &Arc<Self>,
         caller: Eterm,
+        caller_proc: Option<&mut Process>,
         command: u32,
         bytes: &[u8],
         out: &mut Vec<u8>,
@@ -658,7 +735,7 @@ impl Driver {
                     && st.opts.active != Active::No
                     && !st.eof
                 {
-                    self.pump_read(&mut st);
+                    self.pump_read(&mut st, caller_proc);
                 }
                 self.schedule_read(&mut st)?;
             }
@@ -714,7 +791,7 @@ impl Driver {
                 st.recv = Some(op);
                 // Buffered frames and the nonblocking read can complete the
                 // receive without touching the timer or readiness queues.
-                self.pump_read(&mut st);
+                self.pump_read(&mut st, caller_proc);
                 if let Some(op) = st.recv.as_mut() {
                     if let Err(reason) = self.arm_timeout(op, time) {
                         st.recv = None;
@@ -831,7 +908,7 @@ impl Driver {
         // A previous active read may have buffered additional frames after
         // active:once or active:N became passive.
         if ready && !listen && !st.inbuf.is_empty() {
-            self.deliver_frames(st);
+            self.deliver_frames(st, None);
         }
         let ready = ready && (listen || st.recv.is_some() || st.opts.active != Active::No);
         self.watch(st, Interest::Read, ready)
@@ -881,7 +958,7 @@ impl Driver {
             if st.phase == Phase::Listen {
                 self.accept_ready(&mut st);
             } else {
-                self.pump_read(&mut st);
+                self.pump_read(&mut st, None);
             }
             if let Err(reason) = self.schedule_read(&mut st) {
                 self.fail_read(&mut st, reason, true);
@@ -948,11 +1025,11 @@ impl Driver {
         }
     }
 
-    fn pump_read(&self, st: &mut State) {
+    fn pump_read(&self, st: &mut State, mut caller_proc: Option<&mut Process>) {
         if st.recv.is_none() && st.opts.active == Active::No {
             return;
         }
-        self.deliver_frames(st);
+        self.deliver_frames(st, caller_proc.as_deref_mut());
         if st.recv.is_none() && st.opts.active == Active::No {
             return;
         }
@@ -961,7 +1038,7 @@ impl Driver {
             return;
         }
         if self.protocol == Protocol::Udp {
-            self.pump_udp(st);
+            self.pump_udp(st, caller_proc);
             return;
         }
         let Some(fd) = st.fd.as_ref() else { return };
@@ -973,11 +1050,19 @@ impl Driver {
                     && st.packet() == Ty::Raw
                     && st.recv.as_ref().is_none_or(|op| op.length == 0) =>
             {
-                self.deliver(st, Payload::Bytes(bytes));
+                self.deliver(st, Payload::Bytes(bytes), caller_proc, None);
+            }
+            Ok(bytes) if st.inbuf.is_empty() => {
+                // Frame directly from the stack recv buffer without copying into `st.inbuf`;
+                // only a trailing partial frame (if any) is buffered.
+                let consumed = self.deliver_slice(st, bytes, caller_proc);
+                if consumed < bytes.len() {
+                    st.inbuf.extend_from_slice(&bytes[consumed..]);
+                }
             }
             Ok(bytes) => {
                 st.inbuf.extend_from_slice(bytes);
-                self.deliver_frames(st);
+                self.deliver_frames(st, caller_proc);
             }
             Err(e) if would_block(&e) => {}
             Err(e) => self.fail_read(st, errno(&e), true),
@@ -986,24 +1071,40 @@ impl Driver {
 
     // Keep the full datagram buffer off the common TCP read stack.
     #[inline(never)]
-    fn pump_udp(&self, st: &mut State) {
+    fn pump_udp(&self, st: &mut State, caller_proc: Option<&mut Process>) {
         let Some(fd) = st.fd.as_ref() else { return };
         let mut buffer = [0u8; 65536];
         match fd.recvfrom(&mut buffer, 0) {
-            Ok((n, addr)) => self.deliver(st, Payload::Datagram(addr, &buffer[..n])),
+            Ok((n, addr)) => self.deliver(st, Payload::Datagram(addr, &buffer[..n]), caller_proc, None),
             Err(e) if would_block(&e) => {}
             Err(e) => self.fail_read(st, errno(&e), true),
         }
     }
 
-    fn deliver_frames(&self, st: &mut State) {
+    fn deliver_frames(&self, st: &mut State, caller_proc: Option<&mut Process>) {
         if st.inbuf.is_empty() {
             return;
         }
         let mut remaining = std::mem::take(&mut st.inbuf);
+        let offset = self.deliver_slice(st, &remaining, caller_proc);
+        remaining.drain(..offset);
+        st.inbuf = remaining;
+    }
+
+    fn deliver_slice(
+        &self,
+        st: &mut State,
+        buf: &[u8],
+        mut caller_proc: Option<&mut Process>,
+    ) -> usize {
         let mut offset = 0;
-        while offset < remaining.len() && (st.recv.is_some() || st.opts.active != Active::No) {
-            let bytes = &remaining[offset..];
+        let packet_size = st.opts.numeric.get(&PACKET_SIZE).copied().unwrap_or(0);
+        let line_delim = st.opts.numeric.get(&LINE_DELIMITER).copied().unwrap_or(10) as u8;
+        let mut batch_owner: Option<(Eterm, Option<ProcRef>, bool)> = None;
+        while offset < buf.len() && (st.recv.is_some() || st.opts.active != Active::No) {
+            let bytes = &buf[offset..];
+            // Re-read `st.packet()` per frame: `Ty::Http` carries `st.http_headers`, which
+            // flips between request/status line, headers (incl. obs-fold), and `http_eoh`.
             let ty = st.packet();
             let len = if ty == Ty::Raw {
                 st.recv.as_ref().map_or(0, |op| op.length)
@@ -1016,17 +1117,11 @@ impl Driver {
                 }
                 len
             } else {
-                match packet::get_length(
-                    ty,
-                    bytes,
-                    st.opts.numeric.get(&PACKET_SIZE).copied().unwrap_or(0),
-                    0,
-                    st.opts.numeric.get(&LINE_DELIMITER).copied().unwrap_or(10) as u8,
-                ) {
+                match packet::get_length(ty, bytes, packet_size, 0, line_delim) {
                     Length::Packet(n) if n <= bytes.len() => n,
                     Length::Error => {
                         self.fail_read(st, "emsgsize", true);
-                        offset = remaining.len();
+                        offset = buf.len();
                         break;
                     }
                     _ => break,
@@ -1034,19 +1129,39 @@ impl Driver {
             };
             let frame = &bytes[..total];
             match ty {
-                Ty::Http { bin, .. } => self.deliver(st, Payload::Http(frame, bin)),
+                Ty::Http { bin, .. } => {
+                    self.deliver(
+                        st,
+                        Payload::Http(frame, bin),
+                        caller_proc.as_deref_mut(),
+                        Some(&mut batch_owner),
+                    );
+                }
                 _ => {
                     let (start, len) = packet::body(ty, frame);
-                    self.deliver(st, Payload::Bytes(&frame[start..start + len]));
+                    self.deliver(
+                        st,
+                        Payload::Bytes(&frame[start..start + len]),
+                        caller_proc.as_deref_mut(),
+                        Some(&mut batch_owner),
+                    );
                 }
             }
             offset += total;
         }
-        remaining.drain(..offset);
-        st.inbuf = remaining;
+        if let Some((_, Some(cell), true)) = batch_owner {
+            scheduler::wake_proc(&cell);
+        }
+        offset
     }
 
-    fn deliver(&self, st: &mut State, payload: Payload<'_>) {
+    fn deliver(
+        &self,
+        st: &mut State,
+        payload: Payload<'_>,
+        caller_proc: Option<&mut Process>,
+        batch_owner: Option<&mut Option<(Eterm, Option<ProcRef>, bool)>>,
+    ) {
         let size = match &payload {
             Payload::Bytes(b) | Payload::Http(b, _) | Payload::Datagram(_, b) => b.len(),
         };
@@ -1065,13 +1180,10 @@ impl Driver {
         let binary = st.opts.binary;
         let ty = payload.tag();
         if let Some(op) = st.recv.take() {
-            op.send(self.port, |f| {
-                let data = payload.term(f, st, binary, false);
-                heap::make_tuple(f, &[Eterm::OK, data])
-            });
+            op.send_data(self.port, caller_proc, st, payload, binary);
             return;
         }
-        scheduler::send_external(st.owner, |f| {
+        let msg = OwnedTerm::build(|f| {
             if let Payload::Datagram(Address::Ip(addr), bytes) = payload {
                 let ip = ip_term(f, addr);
                 let data = data_term(f, bytes, binary);
@@ -1090,14 +1202,47 @@ impl Driver {
                 heap::make_tuple(f, &[ty, self.port, data])
             }
         });
-        match st.opts.active {
-            Active::Once => st.opts.active = Active::No,
-            Active::Count(n) if n <= 1 => {
-                st.opts.active = Active::No;
-                self.passive(st.owner);
+        let owner = st.owner;
+        if let Some(batch) = batch_owner {
+            let entry = match batch {
+                Some(entry) if entry.0 == owner => entry,
+                slot => {
+                    if let Some((_, Some(prev), true)) = slot.take() {
+                        scheduler::wake_proc(&prev);
+                    }
+                    slot.insert((owner, scheduler::lookup_local_pid(owner), false))
+                }
+            };
+            if let Some(cell) = &entry.1 {
+                scheduler::push_msg_no_wake(cell, msg);
+                entry.2 = true;
             }
-            Active::Count(n) => st.opts.active = Active::Count(n - 1),
-            _ => {}
+            match st.opts.active {
+                Active::Once => st.opts.active = Active::No,
+                Active::Count(n) if n <= 1 => {
+                    st.opts.active = Active::No;
+                    if let Some(cell) = &entry.1 {
+                        let passive_msg = OwnedTerm::build(|f| {
+                            heap::make_tuple(f, &[self.protocol.passive(), self.port])
+                        });
+                        scheduler::push_msg_no_wake(cell, passive_msg);
+                        entry.2 = true;
+                    }
+                }
+                Active::Count(n) => st.opts.active = Active::Count(n - 1),
+                _ => {}
+            }
+        } else {
+            scheduler::deliver_owned(owner, msg);
+            match st.opts.active {
+                Active::Once => st.opts.active = Active::No,
+                Active::Count(n) if n <= 1 => {
+                    st.opts.active = Active::No;
+                    self.passive(owner);
+                }
+                Active::Count(n) => st.opts.active = Active::Count(n - 1),
+                _ => {}
+            }
         }
     }
 
@@ -1138,9 +1283,10 @@ impl Driver {
         }
     }
 
-    pub(crate) fn command(
+    pub(crate) fn command_with_proc(
         self: &Arc<Self>,
         who: Eterm,
+        caller_proc: Option<&mut Process>,
         term: Eterm,
         nosuspend: bool,
     ) -> std::result::Result<bool, Exc> {
@@ -1195,7 +1341,8 @@ impl Driver {
             let prefix_len = match packet_prefix(st.opts.packet, payload_len, &mut prefix) {
                 Ok(n) => n,
                 Err(reason) => {
-                    write_reply(who, reference, self.port, Err(reason));
+                    drop(st);
+                    write_reply_to(caller_proc, who, reference, self.port, Err(reason));
                     return Ok(true);
                 }
             };
@@ -1209,7 +1356,8 @@ impl Driver {
                     match fd.send_vectored(vectors) {
                         Ok(n) if n == stat_len => {
                             st.send_stat.add(stat_len);
-                            write_reply(who, reference, self.port, Ok(()));
+                            drop(st);
+                            write_reply_to(caller_proc, who, reference, self.port, Ok(()));
                             return Ok(true);
                         }
                         Ok(n) => sent = n,
@@ -1227,9 +1375,12 @@ impl Driver {
                             } else {
                                 err
                             };
-                            write_reply(who, reference, self.port, Err(reply_err));
+                            // Emit `inet_reply` before `deliver_frames`/`fail_read` so the
+                            // caller sees the write error before `tcp_closed`; `write_reply_to`
+                            // takes no locks on its direct path (`try_deliver_self_direct`).
+                            write_reply_to(caller_proc, who, reference, self.port, Err(reply_err));
                             if err == "econnreset" {
-                                self.deliver_frames(&mut st);
+                                self.deliver_frames(&mut st, None);
                                 self.fail_read(&mut st, err, true);
                             } else {
                                 Self::disconnect_distribution(&mut st);
@@ -1341,7 +1492,7 @@ impl Driver {
                     }
                     if is_tcp_reset {
                         if err == "econnreset" {
-                            self.deliver_frames(st);
+                            self.deliver_frames(st, None);
                             self.fail_read(st, err, true);
                         }
                         self.fail_write(st, reply_err);
@@ -1678,11 +1829,11 @@ impl State {
     }
 }
 
-fn error_term(f: &mut HeapFrag, reason: &str) -> Eterm {
+fn error_term<A: TermAlloc + ?Sized>(f: &mut A, reason: &str) -> Eterm {
     heap::make_tuple(f, &[Eterm::ERROR, crate::atom::atom(reason)])
 }
 
-fn data_term(f: &mut HeapFrag, bytes: &[u8], binary: bool) -> Eterm {
+fn data_term<A: TermAlloc + ?Sized>(f: &mut A, bytes: &[u8], binary: bool) -> Eterm {
     if binary {
         heap::make_binary(f, bytes)
     } else {
@@ -1690,7 +1841,7 @@ fn data_term(f: &mut HeapFrag, bytes: &[u8], binary: bool) -> Eterm {
     }
 }
 
-fn ip_term(f: &mut HeapFrag, address: SocketAddr) -> Eterm {
+fn ip_term<A: TermAlloc + ?Sized>(f: &mut A, address: SocketAddr) -> Eterm {
     let nums: Vec<Eterm> = match address {
         SocketAddr::V4(a) => a.ip().octets().map(|b| Eterm::small(i64::from(b))).into(),
         SocketAddr::V6(a) => a.ip().segments().map(|b| Eterm::small(i64::from(b))).into(),
@@ -1713,7 +1864,13 @@ impl Payload<'_> {
         }
     }
 
-    fn term(self, f: &mut HeapFrag, st: &mut State, binary: bool, active: bool) -> Eterm {
+    fn term<A: TermAlloc>(
+        self,
+        f: &mut A,
+        st: &mut State,
+        binary: bool,
+        active: bool,
+    ) -> Eterm {
         match self {
             Self::Bytes(b) => data_term(f, b, binary),
             Self::Http(b, bin) => packet::http_parse(f, b, &mut st.http_headers, bin),
@@ -1872,7 +2029,7 @@ mod tests {
     #[test]
     fn tcp_sendfile_control_reports_enotsup_for_file_fallback() {
         let driver = Driver::new(Eterm::NIL, Eterm::NIL, Protocol::Tcp);
-        let reply = driver.control(Eterm::NIL, CONTROL_MAGIC + TCP_SENDFILE, &[]);
+        let reply = driver.control_with_proc(Eterm::NIL, None, CONTROL_MAGIC + TCP_SENDFILE, &[]);
         assert_eq!(reply, b"\x00enotsup");
     }
 
@@ -1996,7 +2153,12 @@ mod tests {
             st.phase = Phase::Connected;
         }
 
-        let reply = driver.control(Eterm::NIL, CONTROL_MAGIC + SETOPTS, &[ACTIVE, 0, 0, 0, 2]);
+        let reply = driver.control_with_proc(
+            Eterm::NIL,
+            None,
+            CONTROL_MAGIC + SETOPTS,
+            &[ACTIVE, 0, 0, 0, 2],
+        );
         assert_eq!(reply, [1]);
         let st = driver.state();
         assert!(st.opts.active == Active::No);
@@ -2068,7 +2230,9 @@ mod tests {
         let body = heap::make_binary(&mut heap, &large);
         let inner = heap::make_list(&mut heap, &[ref_first, ref_rest, body]);
         let command = heap::make_list(&mut heap, &[first, second, inner]);
-        assert!(driver.command(Eterm::NIL, command, false).unwrap());
+        assert!(driver
+            .command_with_proc(Eterm::NIL, None, command, false)
+            .unwrap());
         {
             let st = driver.state();
             let first = st.out.front().expect("the receiver has not read any data");
@@ -2078,7 +2242,9 @@ mod tests {
 
         let tail = heap::make_binary(&mut heap, b"tail");
         let command = heap::make_list(&mut heap, &[first, second, ref_first, ref_rest, tail]);
-        assert!(driver.command(Eterm::NIL, command, false).unwrap());
+        assert!(driver
+            .command_with_proc(Eterm::NIL, None, command, false)
+            .unwrap());
 
         let mut wire = vec![0; large.len() + 12];
         peer.read_exact(&mut wire).unwrap();
@@ -2118,14 +2284,14 @@ mod tests {
         payload.extend(dup_fd.to_be_bytes());
         payload.extend(1u32.to_be_bytes());
         assert_eq!(
-            driver1.control(Eterm::NIL, CONTROL_MAGIC + FDOPEN, &payload),
+            driver1.control_with_proc(Eterm::NIL, None, CONTROL_MAGIC + FDOPEN, &payload),
             [1]
         );
         assert!(driver1.state().phase == Phase::Connected);
         let private_fd = driver1.state().fd.as_ref().unwrap().as_raw_fd();
         assert_ne!(private_fd, dup_fd);
         assert_eq!(
-            driver1.control(Eterm::NIL, CONTROL_MAGIC + IGNOREFD, &[1]),
+            driver1.control_with_proc(Eterm::NIL, None, CONTROL_MAGIC + IGNOREFD, &[1]),
             [1]
         );
         driver1.close();
@@ -2139,7 +2305,7 @@ mod tests {
         bad_payload.extend(1u32.to_be_bytes());
         let bad_driver = Driver::new(Eterm::NIL, Eterm::NIL, Protocol::Tcp);
         assert_eq!(
-            bad_driver.control(Eterm::NIL, CONTROL_MAGIC + FDOPEN, &bad_payload),
+            bad_driver.control_with_proc(Eterm::NIL, None, CONTROL_MAGIC + FDOPEN, &bad_payload),
             b"\x00einval"
         );
         bad_driver.close();
@@ -2147,8 +2313,9 @@ mod tests {
         // [P1-1] OPEN + IGNOREFD(1) + close() relinquishes the opened fd without closing it.
         let owned_driver = Driver::new(Eterm::NIL, Eterm::NIL, Protocol::Tcp);
         assert_eq!(
-            owned_driver.control(
+            owned_driver.control_with_proc(
                 Eterm::NIL,
+                None,
                 CONTROL_MAGIC + OPEN,
                 &[1, Protocol::Tcp.kind() as u8, 1],
             ),
@@ -2156,7 +2323,7 @@ mod tests {
         );
         let opened_fd = owned_driver.state().fd.as_ref().unwrap().as_raw_fd();
         assert_eq!(
-            owned_driver.control(Eterm::NIL, CONTROL_MAGIC + IGNOREFD, &[1]),
+            owned_driver.control_with_proc(Eterm::NIL, None, CONTROL_MAGIC + IGNOREFD, &[1]),
             [1]
         );
         owned_driver.close();
@@ -2169,22 +2336,34 @@ mod tests {
         // [P1-3] AF_UNIX SETOPTS/GETOPTS ignores TCP_NODELAY (10) both before and after OPEN.
         let unix_driver = Driver::new(Eterm::NIL, Eterm::NIL, Protocol::Tcp);
         assert_eq!(
-            unix_driver.control(Eterm::NIL, CONTROL_MAGIC + SETOPTS, &[10, 0, 0, 0, 1]),
+            unix_driver.control_with_proc(
+                Eterm::NIL,
+                None,
+                CONTROL_MAGIC + SETOPTS,
+                &[10, 0, 0, 0, 1],
+            ),
             [1]
         );
         assert_eq!(
-            unix_driver.control(
+            unix_driver.control_with_proc(
                 Eterm::NIL,
+                None,
                 CONTROL_MAGIC + OPEN,
                 &[5, Protocol::Tcp.kind() as u8, 0],
             ),
             [1]
         );
         assert_eq!(
-            unix_driver.control(Eterm::NIL, CONTROL_MAGIC + SETOPTS, &[10, 0, 0, 0, 1]),
+            unix_driver.control_with_proc(
+                Eterm::NIL,
+                None,
+                CONTROL_MAGIC + SETOPTS,
+                &[10, 0, 0, 0, 1],
+            ),
             [1]
         );
-        let opts_reply = unix_driver.control(Eterm::NIL, CONTROL_MAGIC + GETOPTS, &[10, 1]);
+        let opts_reply =
+            unix_driver.control_with_proc(Eterm::NIL, None, CONTROL_MAGIC + GETOPTS, &[10, 1]);
         assert_eq!(opts_reply.len(), 6);
         assert_eq!(opts_reply[0], 1);
         assert_eq!(opts_reply[1], 1);
@@ -2222,4 +2401,94 @@ mod tests {
         driver.close();
     }
 
+    #[test]
+    fn active_http_bin_multi_frame_updates_header_state_per_frame() {
+        use std::io::Write;
+        use std::net::{TcpListener, TcpStream};
+
+        let owner = scheduler::TestProcGuard::register(990_101);
+        let port = Eterm::from_port(990_101);
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (mut peer, _) = listener.accept().unwrap();
+        let fd = SocketFd::from_existing(client.as_raw_fd(), true).unwrap();
+
+        // Single TCP write containing:
+        // 1) request line (headers: false -> true)
+        // 2) folded Host header (obs-fold requires headers == true)
+        // 3) empty line -> http_eoh (headers: true -> false)
+        // 4) pipelined second request line at buffer tail (must not stall as More)
+        let wire = b"GET / HTTP/1.1\r\nHost: a\r\n b\r\n\r\nGET /next HTTP/1.1\r\n";
+        peer.write_all(wire).unwrap();
+        let mut readable = libc::pollfd {
+            fd: fd.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        assert_eq!(unsafe { libc::poll(&mut readable, 1, 5000) }, 1);
+
+        let driver = Driver::new(port, owner.pid(), Protocol::Tcp);
+        {
+            let mut st = driver.state();
+            st.fd = Some(fd);
+            st.phase = Phase::Connected;
+            st.opts.active = Active::Yes;
+            st.opts.packet = 13; // http_bin
+            st.opts.binary = true;
+            driver.pump_read(&mut st, None);
+            assert!(
+                st.inbuf.is_empty(),
+                "all 4 HTTP frames (incl. trailing pipelined request) must be consumed"
+            );
+            assert!(
+                st.http_headers,
+                "second request line must flip http_headers back to true"
+            );
+        }
+
+        let p = unsafe { owner.cell.proc_mut() };
+        scheduler::fetch_signals(p);
+        let mut frames = Vec::new();
+        while let Some(msg) = p.mbox.peek() {
+            let elems = msg.tuple_elems();
+            assert_eq!(elems.len(), 3);
+            assert_eq!(elems[0], crate::atom!("http"));
+            assert_eq!(elems[1], port);
+            frames.push(elems[2]);
+            let _ = p.mbox.remove();
+        }
+        assert_eq!(frames.len(), 4, "expected request, folded header, eoh, 2nd request");
+
+        // Frame 1: {http_request, 'GET', {abs_path, <<"/">>}, {1, 1}}
+        let f0 = frames[0].tuple_elems();
+        assert_eq!(f0[0], crate::atom!("http_request"));
+        assert_eq!(f0[1], crate::atom!("GET"));
+        assert_eq!(crate::binary::as_bytes(f0[2].tuple_elems()[1]), Some(&b"/"[..]));
+
+        // Frame 2: {http_header, _, 'Host', _, <<"a\r\n b">>} (folded header)
+        let f1 = frames[1].tuple_elems();
+        assert_eq!(f1[0], crate::atom!("http_header"));
+        assert_eq!(f1[2], crate::atom!("Host"));
+        let host_val = crate::binary::as_bytes(f1[4]).expect("binary header value");
+        assert!(
+            host_val.starts_with(b"a") && host_val.ends_with(b"b"),
+            "folded header value mismatch: {:?}",
+            String::from_utf8_lossy(host_val)
+        );
+
+        // Frame 3: http_eoh
+        assert_eq!(frames[2], crate::atom!("http_eoh"));
+
+        // Frame 4: {http_request, 'GET', {abs_path, <<"/next">>}, {1, 1}}
+        let f3 = frames[3].tuple_elems();
+        assert_eq!(f3[0], crate::atom!("http_request"));
+        assert_eq!(f3[1], crate::atom!("GET"));
+        assert_eq!(
+            crate::binary::as_bytes(f3[2].tuple_elems()[1]),
+            Some(&b"/next"[..])
+        );
+
+        drop(peer);
+        driver.close();
+    }
 }
