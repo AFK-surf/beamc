@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Extract production placement and cycle-checking kernels using the Opt SSA types.
+# Extract production reduction and shape kernels using the Opt SSA types.
 set -euo pipefail
 
 if [[ $# -gt 1 || ( $# -eq 1 && "$1" != --check ) ]]; then
@@ -101,8 +101,19 @@ Path(sys.argv[2]).write_text(
 )
 PY
 
+(cd "$repo/crates/beamc-core" &&
+  charon cargo --preset=aeneas --sysroot default \
+    --start-from crate::lower_rt::verify_function_shape \
+    --include 'core::option::{impl core::clone::Clone for core::option::Option<_>}::clone' \
+    --dest-file "$work/shape.llbc")
+aeneas -backend lean -split-files -no-progress-bar -sequential -dest "$work/shape-out" \
+  -subdir BeamcCore/LowerRt -namespace BeamcCore.LowerRt "$work/shape.llbc"
+python3 "$here/project-shape.py" "$work/shape-out/BeamcCore/LowerRt" "$work/Shape.lean"
+
 if [[ $# -eq 1 ]]; then
   diff -u "$here/Funs.lean" "$work/Funs.lean"
+  diff -u "$here/Shape.lean" "$work/Shape.lean"
 else
   cp "$work/Funs.lean" "$here/Funs.lean"
+  cp "$work/Shape.lean" "$here/Shape.lean"
 fi

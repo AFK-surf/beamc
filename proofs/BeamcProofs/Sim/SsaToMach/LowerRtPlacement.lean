@@ -167,6 +167,12 @@ theorem hoist_reds {block : ssa.SsaBlock} {charge : U32} {out : alloc.vec.Vec ss
   · have positive : 0 < charge.val := Nat.pos_of_ne_zero zero
     simp [zero, positive, checkRow]
 
+theorem hoisted_checkRow_head {block : ssa.SsaBlock} {cost : U32} {out : alloc.vec.Vec ssa.SsaInstr}
+    (run : lower_rt.hoist_reds block cost = ok out) (positive : 0 < cost.val) :
+    (out.val.map checkRow).head? = some (.control (.checkReductions cost.val)) := by
+  rw [hoist_reds run]
+  simp [ReductionPlacement.placeCost, Nat.ne_of_gt positive]
+
 /-- Compose the two production kernels with the entry-block rule. The output
 implements the reference placement on the projected list of check rows. -/
 theorem place_entry {block : ssa.SsaBlock} {total : U32} {out : alloc.vec.Vec ssa.SsaInstr}
