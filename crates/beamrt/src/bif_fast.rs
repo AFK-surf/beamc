@@ -172,7 +172,7 @@ fn dispatch_direct(
     match crate::bif::call_entry(p, entry, args) {
         Ok(value) => value.0,
         Err(error) => {
-            let result = crate::exports::bif_failure(p, error);
+            let result = crate::exports::bif_failure_with(p, error, entry, args);
             if result == BLOCK {
                 static_bif_slow(ctx, module, entry, args, true)
             } else {

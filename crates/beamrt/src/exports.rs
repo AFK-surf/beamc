@@ -760,27 +760,31 @@ crate::os_thunk!(
 
 extern "C" fn call_bif_impl(ctx: *mut ProcessCtx, idx: u64, args: *const u64) -> u64 {
     let p = unsafe { from_ctx(ctx) };
-    let n = bif::registered()
-        .get(idx as usize)
-        .map(|b| b.arity as usize)
-        .unwrap_or(0);
+    let entry = bif::registered().get(idx as usize);
+    let n = entry.map(|b| b.arity as usize).unwrap_or(0);
     let argv: Vec<Eterm> = (0..n).map(|i| Eterm(unsafe { *args.add(i) })).collect();
     match bif::call(p, idx as usize, &argv) {
         Ok(t) => t.0,
-        Err(e) => bif_failure(p, e),
+        Err(e) => match entry {
+            Some(entry) => bif_failure_with(p, e, entry, &argv),
+            None => fail(p, e),
+        },
     }
 }
 
-pub(crate) fn bif_failure(p: &mut Process, e: Exc) -> u64 {
+pub(crate) fn bif_failure_with(
+    p: &mut Process,
+    e: Exc,
+    entry: &bif::BifEntry,
+    argv: &[Eterm],
+) -> u64 {
     match e.class {
         bif::EXC_TRAP => p.yield_reason = Y_YIELD,
         bif::EXC_WAIT => p.yield_reason = Y_WAIT,
         bif::EXC_HIBERNATE => p.yield_reason = Y_HIBERNATE,
         _ => {
             let r = fail(p, e);
-            if let Some(failed) = bif::take_last_bif_failure(p.id) {
-                attach_bif_stacktrace(p, &failed, e);
-            }
+            attach_bif_stacktrace(p, entry, argv, e);
             return r;
         }
     }
@@ -802,12 +806,14 @@ fn error_info_from_options(options: Eterm) -> Option<Eterm> {
     None
 }
 
-fn attach_bif_stacktrace(p: &mut Process, failed: &bif::FailingBif, e: Exc) {
+fn attach_bif_stacktrace(p: &mut Process, entry: &bif::BifEntry, argv: &[Eterm], e: Exc) {
     // `erlang:error/2` and `erlang:error/3` annotate the caller's top frame with
-    // the explicit `Args` list and optional `{error_info, Map}` location entry.
-    if failed.module == "erlang"
-        && failed.name == "error"
-        && (failed.arity == 2 || failed.arity == 3)
+    // the explicit `Args` list (only when it is a proper list) and optional
+    // `{error_info, Map}` location entry.
+    if entry.module == "erlang"
+        && entry.name == "error"
+        && (entry.arity == 2 || entry.arity == 3)
+        && argv.len() >= 2
     {
         let pcs = std::mem::take(&mut p.raw_trace);
         let built = gc::build_stacktrace(p, &pcs);
@@ -816,13 +822,13 @@ fn attach_bif_stacktrace(p: &mut Process, failed: &bif::FailingBif, e: Exc) {
             let tail = built.tail();
             if top.is_tuple() {
                 if let &[tm, tf, tarity, tloc] = top.tuple_elems() {
-                    let new_arity = if failed.args[1].is_nil() || failed.args[1].is_cons() {
-                        failed.args[1]
+                    let new_arity = if argv[1].proper_list_len().is_some() {
+                        argv[1]
                     } else {
                         tarity
                     };
-                    let new_loc = if failed.arity == 3 {
-                        if let Some(info_map) = error_info_from_options(failed.args[2]) {
+                    let new_loc = if entry.arity == 3 && argv.len() >= 3 {
+                        if let Some(info_map) = error_info_from_options(argv[2]) {
                             let info_pair =
                                 heap::make_tuple(p, &[crate::atom!("error_info"), info_map]);
                             heap::make_cons(p, info_pair, tloc)
@@ -843,11 +849,11 @@ fn attach_bif_stacktrace(p: &mut Process, failed: &bif::FailingBif, e: Exc) {
     if e.class != abi::EXC_ERROR {
         return;
     }
-    let err_mod = match (failed.module, failed.name) {
+    let err_mod = match (entry.module, entry.name) {
         ("maps", _) => Some(crate::atom!("erl_stdlib_errors")),
         (
             "erlang",
-            "map_get" | "map_size" | "is_map_key" | "spawn_request" | "suspend_process",
+            "map_get" | "map_size" | "is_map_key" | "memory" | "spawn_request" | "suspend_process",
         ) => Some(crate::atom!("erl_erts_errors")),
         _ => None,
     };
@@ -861,9 +867,9 @@ fn attach_bif_stacktrace(p: &mut Process, failed: &bif::FailingBif, e: Exc) {
         return;
     }
     let pcs = std::mem::take(&mut p.raw_trace);
-    let m = crate::atom::atom(failed.module);
-    let f = crate::atom::atom(failed.name);
-    let args_list = heap::make_list(p, &failed.args);
+    let m = crate::atom::atom(entry.module);
+    let f = crate::atom::atom(entry.name);
+    let args_list = heap::make_list(p, argv);
     let info_map = map::from_pairs(p, &[(crate::atom!("module"), err_mod)]);
     let info_pair = heap::make_tuple(p, &[crate::atom!("error_info"), info_map]);
     let extra = heap::make_list(p, &[info_pair]);
@@ -950,7 +956,8 @@ pub(crate) fn run_bif_xregs(p: &mut Process, idx: usize, arity: usize) -> u64 {
             xret_addr() as u64
         }
         Err(e) => {
-            if bif_failure(p, e) == BLOCK {
+            let entry = &bif::registered()[idx];
+            if bif_failure_with(p, e, entry, argv) == BLOCK {
                 BLOCK
             } else {
                 0
@@ -1870,6 +1877,25 @@ pub(crate) fn erlang_spawn_request(p: &mut Process, args: &[Eterm]) -> Result<Et
         return Ok(reference);
     }
     if node != local_node {
+        let mfa = match target_args {
+            [fun] => {
+                let apply_args = heap::make_list(p, &[*fun, Eterm::NIL]);
+                heap::make_tuple(
+                    p,
+                    &[crate::atom!("erlang"), crate::atom!("apply"), apply_args],
+                )
+            }
+            [m, f, a] => heap::make_tuple(p, &[*m, *f, *a]),
+            _ => return Err(Exc::badarg()),
+        };
+        if let Ok(res) = crate::dist::control::spawn_request(
+            p,
+            &[node, mfa, opts_term, crate::atom!("spawn_request")],
+        ) {
+            if res.is_ref() {
+                return Ok(res);
+            }
+        }
         let reference = heap::make_ref(p, scheduler::new_ref_id(), 0);
         if on_error {
             scheduler::send_spawn_reply(p, tag, reference, Err(crate::atom!("noconnection")));
@@ -2235,9 +2261,10 @@ mod resolve_call_tests {
     fn maps_bif_failure_attaches_top_frame_and_error_info() {
         let mut p = test_proc();
         let idx = bif::lookup(crate::atom!("maps"), crate::atom!("find"), 2).unwrap();
+        let entry = &bif::registered()[idx];
         let argv = [crate::atom!("k"), crate::atom!("not_a_map")];
         let err = bif::call(&mut p, idx, &argv).unwrap_err();
-        let res = bif_failure(&mut p, err);
+        let res = bif_failure_with(&mut p, err, entry, &argv);
         assert_eq!(res, NON_VALUE);
         let trace = Eterm(p.ctx.exc_trace);
         assert!(trace.is_cons());

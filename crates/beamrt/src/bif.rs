@@ -2687,6 +2687,108 @@ fn check_io(p: &mut Process) -> Eterm {
 }
 
 /// `erlang:system_info/1` (the items closed-world programs and benchmarks ask for).
+struct MemorySnapshot {
+    total: u64,
+    processes: u64,
+    processes_used: u64,
+    system: u64,
+    atom: u64,
+    atom_used: u64,
+    binary: u64,
+    code: u64,
+    ets: u64,
+}
+
+impl MemorySnapshot {
+    fn collect(p: &Process) -> Self {
+        let ets = crate::ets::all_tables()
+            .iter()
+            .fold(0u64, |acc, table| {
+                acc.saturating_add((table.memory_words() as u64).saturating_mul(8))
+            });
+        let atom_used = (crate::atom::count() as u64).saturating_mul(32);
+        let atom = atom_used;
+        let binary = 0u64;
+        let (_, pterm_bytes) = crate::ets::pterm::info();
+        let code = pterm_bytes as u64;
+        let proc_count = scheduler::runtime().process_count().max(1) as u64;
+        let self_heap =
+            (p.ctx.heap_limit as usize).saturating_sub(p.heap.young.start() as usize) as u64;
+        let processes_used = proc_count.saturating_mul(4096).max(self_heap);
+        let processes = processes_used;
+        let system = atom
+            .saturating_add(binary)
+            .saturating_add(code)
+            .saturating_add(ets);
+        let total = processes.saturating_add(system);
+        Self {
+            total,
+            processes,
+            processes_used,
+            system,
+            atom,
+            atom_used,
+            binary,
+            code,
+            ets,
+        }
+    }
+
+    fn get(&self, key: Eterm) -> Option<u64> {
+        let name = atom::name(key.atom_id()).filter(|_| key.is_atom())?;
+        match name {
+            "total" => Some(self.total),
+            "processes" => Some(self.processes),
+            "processes_used" => Some(self.processes_used),
+            "system" => Some(self.system),
+            "atom" => Some(self.atom),
+            "atom_used" => Some(self.atom_used),
+            "binary" => Some(self.binary),
+            "code" => Some(self.code),
+            "ets" => Some(self.ets),
+            _ => None,
+        }
+    }
+}
+
+fn b_memory0(p: &mut Process, _: &[Eterm]) -> BifResult {
+    let snap = MemorySnapshot::collect(p);
+    let pairs = [
+        ("total", snap.total),
+        ("processes", snap.processes),
+        ("processes_used", snap.processes_used),
+        ("system", snap.system),
+        ("atom", snap.atom),
+        ("atom_used", snap.atom_used),
+        ("binary", snap.binary),
+        ("code", snap.code),
+        ("ets", snap.ets),
+    ];
+    let mut items = Vec::with_capacity(pairs.len());
+    for (k, v) in pairs {
+        let val = heap::make_int_i128(p, v as i128);
+        items.push(heap::make_tuple(p, &[atom::atom(k), val]));
+    }
+    Ok(heap::make_list(p, &items))
+}
+
+fn b_memory1(p: &mut Process, a: &[Eterm]) -> BifResult {
+    let arg = a[0];
+    let snap = MemorySnapshot::collect(p);
+    if arg.is_atom() {
+        let bytes = snap.get(arg).ok_or_else(Exc::badarg)?;
+        return Ok(heap::make_int_i128(p, bytes as i128));
+    }
+    let len = arg.proper_list_len().ok_or_else(Exc::badarg)?;
+    let mut items = Vec::with_capacity(len);
+    for key in arg.list_iter() {
+        let bytes = snap.get(key).ok_or_else(Exc::badarg)?;
+        let val = heap::make_int_i128(p, bytes as i128);
+        items.push(heap::make_tuple(p, &[key, val]));
+    }
+    Ok(heap::make_list(p, &items))
+}
+
 fn b_system_info(p: &mut Process, a: &[Eterm]) -> BifResult {
     let item = a[0];
     if item == crate::atom!("system_logger") {
@@ -2724,6 +2826,36 @@ fn b_system_info(p: &mut Process, a: &[Eterm]) -> BifResult {
             return Ok(n(8));
         }
         return Err(Exc::badarg());
+    }
+    if item.is_tuple() {
+        if let &[tag, reference, opts] = item.tuple_elems() {
+            if tag == crate::atom!("memory_internal") {
+                if !reference.is_ref() || opts.proper_list_len().is_none() {
+                    return Err(Exc::badarg());
+                }
+                let mut allocs = Vec::new();
+                for opt in opts.list_iter() {
+                    if !opt.is_atom() {
+                        return Err(Exc::badarg());
+                    }
+                    allocs.push(opt);
+                }
+                let replies = rt.schedulers.len();
+                for id in 1..=replies {
+                    let msg = OwnedTerm::build(|f| {
+                        let ref_copy = heap::copy_term(reference, f);
+                        let mut entries = Vec::with_capacity(allocs.len());
+                        for &alloc in &allocs {
+                            entries.push(heap::make_tuple(f, &[alloc, Eterm::FALSE]));
+                        }
+                        let info = heap::make_list(f, &entries);
+                        heap::make_tuple(f, &[ref_copy, Eterm::small(id as i64), info])
+                    });
+                    p.mbox.push(msg, false);
+                }
+                return Ok(Eterm::TRUE);
+            }
+        }
     }
     if item == crate::atom!("max_heap_size") {
         return Ok(crate::max_heap::MaxHeap::current_default().as_map(p));
@@ -2841,7 +2973,9 @@ fn b_system_info(p: &mut Process, a: &[Eterm]) -> BifResult {
                 })
             }
             "smp_support" | "threads" => return Ok(Eterm::TRUE),
-            "debug_compiled" | "lock_checking" | "lock_counting" => return Ok(Eterm::FALSE),
+            "debug_compiled" | "lock_checking" | "lock_counting" | "ets_always_compress" => {
+                return Ok(Eterm::FALSE)
+            }
             "build_type" => return atom("opt"),
             "heap_type" => return atom("private"),
             "kernel_poll" => return Ok(Eterm::TRUE),
@@ -3285,7 +3419,7 @@ beamc_core::closed_world_overrides! { bifs,
     "erlang":"display"/1 => b_display, "os":"getenv"/1 => b_os_getenv,
     "erlang":"halt"/0 => b_halt, "erlang":"halt"/1 => b_halt, "erlang":"halt"/2 => b_halt,
     "erlang":"display_string"/1 => b_display_string, "erlang":"display_string"/2 => b_display_string,
-    "erlang":"system_info"/1 => b_system_info, "binary":"copy"/1 => b_binary_copy, "binary":"copy"/2 => b_binary_copy,
+    "erlang":"system_info"/1 => b_system_info, "erlang":"memory"/0 => b_memory0, "erlang":"memory"/1 => b_memory1, "binary":"copy"/1 => b_binary_copy, "binary":"copy"/2 => b_binary_copy,
     "erlang":"raise"/3 => b_raise,
     "erlang":"get_module_info"/1 => b_get_module_info, "erlang":"get_module_info"/2 => b_get_module_info,
     "erlang":"spawn"/1 => crate::exports::b_spawn, "erlang":"spawn"/3 => crate::exports::b_spawn,
@@ -3705,55 +3839,13 @@ fn record_call_history(p: &mut Process, b: &BifEntry) {
     }
 }
 
-pub(crate) struct FailingBif {
-    pub proc_id: u64,
-    pub module: &'static str,
-    pub name: &'static str,
-    pub arity: u8,
-    pub args: Vec<Eterm>,
-}
-
-thread_local! {
-    static LAST_BIF_FAILURE: std::cell::RefCell<Option<FailingBif>> =
-        const { std::cell::RefCell::new(None) };
-}
-
-#[cold]
-fn record_bif_failure(proc_id: u64, b: &BifEntry, args: &[Eterm]) {
-    LAST_BIF_FAILURE.with(|slot| {
-        *slot.borrow_mut() = Some(FailingBif {
-            proc_id,
-            module: b.module,
-            name: b.name,
-            arity: b.arity,
-            args: args.to_vec(),
-        });
-    });
-}
-
-pub(crate) fn take_last_bif_failure(proc_id: u64) -> Option<FailingBif> {
-    LAST_BIF_FAILURE.with(|slot| {
-        let mut guard = slot.borrow_mut();
-        match guard.as_ref() {
-            Some(f) if f.proc_id == proc_id => guard.take(),
-            _ => None,
-        }
-    })
-}
-
 #[inline]
 pub(crate) fn call_entry(p: &mut Process, b: &BifEntry, args: &[Eterm]) -> BifResult {
     if p.call_history.is_some() {
         record_call_history(p, b);
     }
     charge(p, 1);
-    let res = (b.f)(p, args);
-    if let Err(e) = &res {
-        if e.class != EXC_TRAP && e.class != EXC_WAIT && e.class != EXC_HIBERNATE {
-            record_bif_failure(p.id, b, args);
-        }
-    }
-    res
+    (b.f)(p, args)
 }
 
 /// Calls a BIF by name from a Rust-native process, yielding through traps.
@@ -4150,5 +4242,42 @@ mod tests {
             Err(Exc::badarg())
         );
         assert_eq!(MAX_TUPLE_ARITY, 16_777_215);
+    }
+
+    #[test]
+    fn erlang_memory_invariants_and_validation() {
+        let mut p = Process::new(
+            1,
+            crate::process::Entry::Rust(None),
+            crate::process::MIN_HEAP_SIZE,
+            crate::asm_ctx::alloc_stack(64 * 1024),
+        );
+        let all = b_memory0(&mut p, &[]).expect("memory/0");
+        assert_eq!(all.proper_list_len(), Some(9));
+        let mut map = std::collections::HashMap::new();
+        for pair in all.list_iter() {
+            let &[k, v] = pair.tuple_elems() else {
+                panic!("expected 2-tuple");
+            };
+            map.insert(atom::name(k.atom_id()).unwrap(), v.small_value() as u64);
+        }
+        assert_eq!(map["total"], map["processes"] + map["system"]);
+        assert!(map["processes"] >= map["processes_used"]);
+        assert!(map["atom"] >= map["atom_used"]);
+        assert!(map["system"] >= map["atom"] + map["binary"] + map["code"] + map["ets"]);
+
+        let ets_single = b_memory1(&mut p, &[crate::atom!("ets")]).expect("memory(ets)");
+        assert_eq!(ets_single.small_value() as u64, map["ets"]);
+
+        let empty_list = b_memory1(&mut p, &[Eterm::NIL]).expect("memory([])");
+        assert_eq!(empty_list, Eterm::NIL);
+
+        let subset = heap::make_list(&mut p, &[crate::atom!("ets"), crate::atom!("total")]);
+        let res = b_memory1(&mut p, &[subset]).expect("memory([ets, total])");
+        assert_eq!(res.proper_list_len(), Some(2));
+
+        assert_eq!(b_memory1(&mut p, &[crate::atom!("bogus")]), Err(Exc::badarg()));
+        let improper = heap::make_cons(&mut p, crate::atom!("ets"), crate::atom!("total"));
+        assert_eq!(b_memory1(&mut p, &[improper]), Err(Exc::badarg()));
     }
 }
