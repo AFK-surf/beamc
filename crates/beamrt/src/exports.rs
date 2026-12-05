@@ -332,6 +332,10 @@ pub(crate) mod fast_mfa {
             }
         }
 
+        /// Records a permanently published NIF export. Callers must check
+        /// `on_load::is_available(m)` first: `on_load::State::Loaded` is strictly
+        /// monotonic (once a module's `blocked` bit is cleared, it never reverts),
+        /// so cached NIF entries remain valid for every process thereafter.
         pub(super) fn insert_nif(&mut self, m: Eterm, f: Eterm, arity: u64, nif_ptr: usize) {
             if (m.0 | f.0) >> ATOM_BITS != 0 || !READY.load(Ordering::Acquire) {
                 return;

@@ -1673,7 +1673,7 @@ fn scan_stack_roots(p: &mut Process, c: &mut Collector, rebase: &mut Vec<(usize,
                             cur
                         };
                         let off0 = if obj.subtag() == abi::HDR_SUB_BIN {
-                            obj.word(1)
+                            obj.word(1) & !crate::prim::MATCH_CTX_FLAG
                         } else {
                             0
                         };

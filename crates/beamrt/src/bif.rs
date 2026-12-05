@@ -1662,13 +1662,7 @@ fn b_binary_part(p: &mut Process, a: &[Eterm]) -> BifResult {
     if from < 0 || to > size {
         return Err(Exc::badarg());
     }
-    let (base, off, _) = crate::binary::parts(b);
-    let orig = if b.subtag() == abi::HDR_SUB_BIN {
-        b.word_term(2)
-    } else {
-        b
-    };
-    let _ = base;
+    let (orig, off) = crate::binary::unwrap_root(b);
     Ok(heap::make_sub_binary(
         p,
         orig,

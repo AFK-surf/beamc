@@ -1752,6 +1752,7 @@ macro_rules! compiled_thunks {
                 "mov r10, [rsi - {boxed}]",
                 "mov r11, [rdx - {boxed}]",
                 // Fast path 1: byte-aligned bitstrings (HDR_REFC_BIN / HDR_HEAP_BIN / HDR_SUB_BIN).
+                // Note: HDR_REFC_BIN word 0 is byte_len; HDR_HEAP_BIN and HDR_SUB_BIN word 0 is bit_len.
                 "mov eax, r10d",
                 "and eax, {subtag_mask}",
                 "sub eax, {hdr_refc_bin}",
@@ -1761,19 +1762,18 @@ macro_rules! compiled_thunks {
                 "sub r11d, {hdr_refc_bin}",
                 "cmp r11d, {bin_span}",
                 "ja 3f",
-                "mov r10, [rsi + {first}]",
-                "cmp r10, [rdx + {first}]",
+                // Ultra-fast subcase: HDR_HEAP_BIN vs HDR_HEAP_BIN (both word 0 = bit_len, word-padded).
+                "cmp eax, {heap_bin_off}",
+                "jne 13f",
+                "cmp r11d, {heap_bin_off}",
+                "jne 13f",
+                "mov r10, [rsi + {bin_bit_len}]",
+                "cmp r10, [rdx + {bin_bit_len}]",
                 "jne 3f",
                 "test r10, r10",
                 "jz 4f",
                 "test r10b, 7",
                 "jnz 5f",
-                // Both are byte-aligned binaries with identical non-zero bit_len.
-                // Ultra-fast subcase: HDR_HEAP_BIN vs HDR_HEAP_BIN (word-padded on heap).
-                "cmp eax, 4",
-                "jne 13f",
-                "cmp r11d, 4",
-                "jne 13f",
                 // No fallback to `slow` past this point; rsi/rdx/rcx are free.
                 "lea rsi, [rsi + {bin_data}]",
                 "lea rdx, [rdx + {bin_data}]",
@@ -1798,10 +1798,34 @@ macro_rules! compiled_thunks {
                 "setnz al",
                 "ret",
                 // General byte-aligned binary compare (HEAP_BIN / REFC_BIN / 1-level SUB_BIN).
-                // Resolve ptr_a into r10, then ptr_b into r11 without clobbering rsi/rdx/rcx
-                // until both pointers are validated.
+                // First normalize both lengths to byte_len (r10 = byte_len_a, r11 = byte_len_b)
+                // without clobbering rsi/rdx/rcx so any non-byte-aligned bail to `5f` is intact.
                 "13:",
-                "cmp eax, 4",
+                "mov r10, [rsi + {refc_byte_len}]",
+                "test eax, eax",
+                "jz 130f",
+                "test r10b, 7",
+                "jnz 5f",
+                "shr r10, 3",
+                "130:",
+                "test r11d, r11d",
+                "jz 131f",
+                "mov r11, [rdx + {bin_bit_len}]",
+                "test r11b, 7",
+                "jnz 5f",
+                "shr r11, 3",
+                "jmp 132f",
+                "131:",
+                "mov r11, [rdx + {refc_byte_len}]",
+                "132:",
+                "cmp r10, r11",
+                "jne 3f",
+                "test r10, r10",
+                "jz 4f",
+                "cmp r10, {max_inline_bin}",
+                "ja 5f",
+                // Resolve ptr_a into r10, then ptr_b into r11.
+                "cmp eax, {heap_bin_off}",
                 "jne 14f",
                 "lea r10, [rsi + {bin_data}]",
                 "jmp 16f",
@@ -1861,11 +1885,16 @@ macro_rules! compiled_thunks {
                 "jne 22f",
                 "mov rax, [rax + {refc_blob}]",
                 "add r11, [rax + {rc_data}]",
-                // Point of no return: r10 = ptr_a, r11 = ptr_b, rcx = byte_len > 0.
+                // Point of no return: r10 = ptr_a, r11 = ptr_b, compute rcx = byte_len > 0.
                 // Page-boundary-safe compare (zero out-of-bounds reads).
                 "17:",
                 "mov rcx, [rsi + {first}]",
+                "mov eax, [rsi - {boxed}]",
+                "and eax, {subtag_mask}",
+                "cmp eax, {hdr_refc_bin}",
+                "je 170f",
                 "shr rcx, 3",
+                "170:",
                 "cmp rcx, 8",
                 "jb 19f",
                 "mov rsi, [r10 + rcx - 8]",
@@ -1992,16 +2021,20 @@ macro_rules! compiled_thunks {
                 hdr_ref = const crate::term::cmp_fast_layout::REF_SUBTAG,
                 hdr_refc_bin = const crate::term::cmp_fast_layout::REFC_BIN_SUBTAG,
                 hdr_heap_bin = const crate::term::cmp_fast_layout::HEAP_BIN_SUBTAG,
+                heap_bin_off = const crate::term::cmp_fast_layout::HEAP_BIN_OFF,
                 bin_span = const crate::term::cmp_fast_layout::BIN_SUBTAG_SPAN,
                 ref2 = const crate::term::cmp_fast_layout::REF_2_HEADER,
                 tuple2 = const crate::term::cmp_fast_layout::TUPLE_2_HEADER,
                 first = const crate::term::cmp_fast_layout::FIRST_WORD,
+                bin_bit_len = const crate::term::cmp_fast_layout::BIN_BIT_LEN_OFF,
+                refc_byte_len = const crate::term::cmp_fast_layout::REFC_BIN_BYTE_LEN_OFF,
                 second = const TUPLE_SECOND_WORD,
                 bin_data = const crate::term::cmp_fast_layout::HEAP_BIN_DATA_OFF,
                 refc_blob = const crate::term::cmp_fast_layout::REFC_BIN_BLOB_OFF,
                 sub_off = const crate::term::cmp_fast_layout::SUB_BIN_OFFSET_OFF,
                 sub_orig = const crate::term::cmp_fast_layout::SUB_BIN_ORIG_OFF,
                 rc_data = const crate::term::cmp_fast_layout::RC_BINARY_DATA_OFF,
+                max_inline_bin = const crate::term::HEAP_BIN_LIMIT,
                 match_ctx_bit = const crate::term::cmp_fast_layout::MATCH_CTX_BIT,
                 slow = sym cmp_on_os,
             );
@@ -2019,6 +2052,7 @@ macro_rules! compiled_thunks {
                 "ldur x15, [x1, #-{boxed}]",
                 "ldur x16, [x2, #-{boxed}]",
                 // Fast path 1: byte-aligned bitstrings (HDR_REFC_BIN / HDR_HEAP_BIN / HDR_SUB_BIN).
+                // Note: HDR_REFC_BIN word 0 is byte_len; HDR_HEAP_BIN and HDR_SUB_BIN word 0 is bit_len.
                 "and x17, x15, #{subtag_mask}",
                 "sub x17, x17, #{hdr_refc_bin}",
                 "cmp x17, #{bin_span}",
@@ -2027,20 +2061,18 @@ macro_rules! compiled_thunks {
                 "sub x16, x16, #{hdr_refc_bin}",
                 "cmp x16, #{bin_span}",
                 "b.hi 3f",
-                "ldur x15, [x1, #{first}]",
-                "ldur x16, [x2, #{first}]",
+                // Ultra-fast subcase: HDR_HEAP_BIN vs HDR_HEAP_BIN (both word 0 = bit_len, word-padded).
+                "cmp x17, #{heap_bin_off}",
+                "b.ne 13f",
+                "cmp x16, #{heap_bin_off}",
+                "b.ne 13f",
+                "ldur x15, [x1, #{bin_bit_len}]",
+                "ldur x16, [x2, #{bin_bit_len}]",
                 "cmp x15, x16",
                 "b.ne 3f",
                 "cbz x15, 4f",
                 "tst x15, #7",
                 "b.ne 5f",
-                // Ultra-fast subcase: HDR_HEAP_BIN vs HDR_HEAP_BIN (word-padded on heap).
-                "cmp x17, #4",
-                "b.ne 13f",
-                "ldur x16, [x2, #-{boxed}]",
-                "and x16, x16, #{subtag_mask}",
-                "cmp x16, #{hdr_heap_bin}",
-                "b.ne 13f",
                 // No fallback to `slow` past this point; x1/x2/x3 are free.
                 "add x1, x1, #{bin_data}",
                 "add x2, x2, #{bin_data}",
@@ -2064,9 +2096,31 @@ macro_rules! compiled_thunks {
                 "cset x0, ne",
                 "ret",
                 // General byte-aligned binary compare (HEAP_BIN / REFC_BIN / 1-level SUB_BIN).
-                // x17 holds (subtag_a - hdr_refc_bin): 0=REFC, 4=HEAP, 8=SUB.
+                // x17 = subtag_a - hdr_refc_bin, x16 = subtag_b - hdr_refc_bin (0=REFC, 4=HEAP, 8=SUB).
+                // First normalize both lengths to byte_len without clobbering x1/x2/x3.
                 "13:",
-                "cmp x17, #4",
+                "ldur x15, [x1, #{refc_byte_len}]",
+                "cbz x17, 130f",
+                "tst x15, #7",
+                "b.ne 5f",
+                "lsr x15, x15, #3",
+                "130:",
+                "cbz x16, 131f",
+                "ldur x16, [x2, #{bin_bit_len}]",
+                "tst x16, #7",
+                "b.ne 5f",
+                "lsr x16, x16, #3",
+                "b 132f",
+                "131:",
+                "ldur x16, [x2, #{refc_byte_len}]",
+                "132:",
+                "cmp x15, x16",
+                "b.ne 3f",
+                "cbz x15, 4f",
+                "cmp x15, #{max_inline_bin}",
+                "b.hi 5f",
+                // Resolve ptr_a into x15.
+                "cmp x17, #{heap_bin_off}",
                 "b.ne 14f",
                 "add x15, x1, #{bin_data}",
                 "b 16f",
@@ -2129,10 +2183,15 @@ macro_rules! compiled_thunks {
                 "ldur x17, [x17, #{refc_blob}]",
                 "ldr x17, [x17, #{rc_data}]",
                 "add x16, x16, x17",
-                // Point of no return: x15 = ptr_a, x16 = ptr_b, x3 = byte_len > 0.
+                // Point of no return: x15 = ptr_a, x16 = ptr_b, compute x3 = byte_len > 0.
                 "17:",
                 "ldur x3, [x1, #{first}]",
+                "ldur x17, [x1, #-{boxed}]",
+                "and x17, x17, #{subtag_mask}",
+                "cmp x17, #{hdr_refc_bin}",
+                "b.eq 170f",
                 "lsr x3, x3, #3",
+                "170:",
                 "cmp x3, #8",
                 "b.lo 19f",
                 "sub x17, x3, #8",
@@ -2252,16 +2311,20 @@ macro_rules! compiled_thunks {
                 hdr_ref = const crate::term::cmp_fast_layout::REF_SUBTAG,
                 hdr_refc_bin = const crate::term::cmp_fast_layout::REFC_BIN_SUBTAG,
                 hdr_heap_bin = const crate::term::cmp_fast_layout::HEAP_BIN_SUBTAG,
+                heap_bin_off = const crate::term::cmp_fast_layout::HEAP_BIN_OFF,
                 bin_span = const crate::term::cmp_fast_layout::BIN_SUBTAG_SPAN,
                 ref2 = const crate::term::cmp_fast_layout::REF_2_HEADER,
                 tuple2 = const crate::term::cmp_fast_layout::TUPLE_2_HEADER,
                 first = const crate::term::cmp_fast_layout::FIRST_WORD,
+                bin_bit_len = const crate::term::cmp_fast_layout::BIN_BIT_LEN_OFF,
+                refc_byte_len = const crate::term::cmp_fast_layout::REFC_BIN_BYTE_LEN_OFF,
                 second = const TUPLE_SECOND_WORD,
                 bin_data = const crate::term::cmp_fast_layout::HEAP_BIN_DATA_OFF,
                 refc_blob = const crate::term::cmp_fast_layout::REFC_BIN_BLOB_OFF,
                 sub_off = const crate::term::cmp_fast_layout::SUB_BIN_OFFSET_OFF,
                 sub_orig = const crate::term::cmp_fast_layout::SUB_BIN_ORIG_OFF,
                 rc_data = const crate::term::cmp_fast_layout::RC_BINARY_DATA_OFF,
+                max_inline_bin = const crate::term::HEAP_BIN_LIMIT,
                 match_ctx_clear = const crate::term::cmp_fast_layout::MATCH_CTX_CLEAR_MASK,
                 slow = sym cmp_on_os,
             );
@@ -3530,82 +3593,241 @@ mod tests {
         assert_eq!(cmp_order(Eterm::small(100), Eterm::small(101)), -1);
         assert_eq!(cmp_order(Eterm::small(101), Eterm::small(100)), 1);
 
-        // 7. Cross-representation byte-aligned binaries (HEAP_BIN / REFC_BIN / 1-level SUB_BIN)
-        //    and bitstring-vs-non-bitstring rejection on process stack.
-        let backing: Vec<u8> = (0..160u8).map(|i| i.wrapping_mul(53).wrapping_add(7)).collect();
-        let rc_a = crate::binary::RcBinary::from_vec(backing.clone());
-        let rc_b = crate::binary::RcBinary::from_vec(backing.clone());
-        let refc_a_full: [u64; 3] = [cmp_lay::REFC_BIN_HEADER, (backing.len() as u64) * 8, rc_a as u64];
-        let refc_b_full: [u64; 3] = [cmp_lay::REFC_BIN_HEADER, (backing.len() as u64) * 8, rc_b as u64];
-        let t_refc_a_full = Eterm::make_boxed(refc_a_full.as_ptr());
-        let t_refc_b_full = Eterm::make_boxed(refc_b_full.as_ptr());
-        assert_eq!(cmp_fast(t_refc_a_full, t_refc_b_full), 0);
-        assert_eq!(cmp_fast(t_refc_a_full, t_tup2), 1);
+        // 7. Cross-representation byte-aligned binaries constructed via real `heap::make_*`
+        //    constructors, cross-checked against `term::eq_exact` (null_mut ProcessCtx proves
+        //    every case resolves on the process stack without OS-stack switch).
+        let assert_fast_eq = |a: Eterm, b: Eterm, msg: &str| {
+            let expected = if crate::term::eq_exact(a, b) { 0u64 } else { 1u64 };
+            assert_eq!(cmp_fast(a, b), expected, "{msg}");
+            assert_eq!(cmp_fast(b, a), expected, "{msg} (reversed)");
+        };
 
+        let mut p = crate::process::Process::new(
+            1,
+            crate::process::Entry::Rust(None),
+            crate::process::MIN_HEAP_SIZE,
+            alloc_stack(64 * 1024),
+        );
+        let backing: Vec<u8> = (0..180u8).map(|i| i.wrapping_mul(53).wrapping_add(7)).collect();
+        let rc_a = crate::binary::RcBinary::from_vec(backing[..160].to_vec());
+        let rc_b = crate::binary::RcBinary::from_vec(backing[..160].to_vec());
+        let t_refc_a = crate::heap::make_refc_binary(&mut p, rc_a, 160);
+        let t_refc_b = crate::heap::make_refc_binary(&mut p, rc_b, 160);
+        // Unequal-length >64B REFC_BIN and REFC_BIN vs non-bitstring still reject on process stack.
+        let rc_100 = crate::binary::RcBinary::from_vec(backing[..100].to_vec());
+        let t_refc_100 = crate::heap::make_refc_binary(&mut p, rc_100, 100);
+        assert_fast_eq(t_refc_100, t_refc_a, "100B vs 160B refc bins");
+        assert_fast_eq(t_refc_a, t_tup2, "refc bin vs tuple2");
+
+        // Regression for REFC_BIN byte_len vs bit_len truncation on process stack (<= 64B):
+        // 59B (non-multiple-of-8) and 64B REFC_BINs, flipping bytes well past len/8.
+        let rc_59a = crate::binary::RcBinary::from_vec(backing[..59].to_vec());
+        let rc_59b = crate::binary::RcBinary::from_vec(backing[..59].to_vec());
+        let t_refc_59a = crate::heap::make_refc_binary(&mut p, rc_59a, 59);
+        let t_refc_59b = crate::heap::make_refc_binary(&mut p, rc_59b, 59);
+        assert_fast_eq(t_refc_59a, t_refc_59b, "equal 59B refc bins");
+        for pos in [0usize, 7, 8, 19, 20, 58] {
+            unsafe { *(*rc_59b).data.add(pos) ^= 0x01; }
+            assert_fast_eq(t_refc_59a, t_refc_59b, "59B refc flip");
+            unsafe { *(*rc_59b).data.add(pos) ^= 0x01; }
+        }
+
+        // REFC_BIN (64B) vs HEAP_BIN (64B), REFC_BIN (64B) vs SUB_BIN (64B), and empty 0B.
+        let rc_64a = crate::binary::RcBinary::from_vec(backing[..64].to_vec());
+        let rc_64b = crate::binary::RcBinary::from_vec(backing[..64].to_vec());
+        let t_refc_64a = crate::heap::make_refc_binary(&mut p, rc_64a, 64);
+        let t_refc_64b = crate::heap::make_refc_binary(&mut p, rc_64b, 64);
+        let t_heap_64 = crate::heap::make_binary(&mut p, &backing[..64]);
+        let t_sub_64 = crate::heap::make_sub_binary(&mut p, t_refc_a, 0, 64 * 8);
+        assert_fast_eq(t_refc_64a, t_refc_64b, "equal 64B refc vs refc");
+        assert_fast_eq(t_refc_64a, t_heap_64, "equal 64B refc vs heap");
+        assert_fast_eq(t_refc_64a, t_sub_64, "equal 64B refc vs sub");
+        for pos in [0usize, 7, 8, 19, 20, 31, 63] {
+            unsafe { *(*rc_64a).data.add(pos) ^= 0x80; }
+            assert_fast_eq(t_refc_64a, t_refc_64b, "diff 64B refc vs refc");
+            assert_fast_eq(t_refc_64a, t_heap_64, "diff 64B refc vs heap");
+            assert_fast_eq(t_refc_64a, t_sub_64, "diff 64B refc vs sub");
+            unsafe { *(*rc_64a).data.add(pos) ^= 0x80; }
+        }
+        let rc_0 = crate::binary::RcBinary::from_vec(Vec::new());
+        let t_refc_0 = crate::heap::make_refc_binary(&mut p, rc_0, 0);
+        let t_heap_0 = crate::heap::make_binary(&mut p, &[]);
+        assert_fast_eq(t_refc_0, t_heap_0, "empty refc vs heap");
+
+        // SUB_BIN whose orig is a HDR_HEAP_BIN (exercises orig == HDR_HEAP_BIN path).
+        let t_orig_heap = crate::heap::make_binary(&mut p, &backing[..48]);
+        let t_sub_from_heap_a = crate::heap::make_sub_binary(&mut p, t_orig_heap, 5 * 8, 24 * 8);
+        let t_sub_from_heap_b = crate::heap::make_sub_binary(&mut p, t_orig_heap, 5 * 8, 24 * 8);
+        let t_heap_24 = crate::heap::make_binary(&mut p, &backing[5..29]);
+        let t_heap_24_diff = {
+            let mut v = backing[5..29].to_vec();
+            v[23] ^= 0x01;
+            crate::heap::make_binary(&mut p, &v)
+        };
+        assert_fast_eq(t_sub_from_heap_a, t_sub_from_heap_b, "sub(heap) vs sub(heap)");
+        assert_fast_eq(t_sub_from_heap_a, t_heap_24, "sub(heap) vs heap");
+        assert_fast_eq(t_sub_from_heap_a, t_heap_24_diff, "sub(heap) vs diff heap");
+
+        // SUB_BIN (with MATCH_CTX_FLAG) vs SUB_BIN & HEAP_BIN across lengths 0..=64.
         let match_ctx_flag = beamc_core::abi_names::term_layout::MATCH_CTX_FLAG;
-        for len in [0usize, 1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 15, 16, 17, 24, 31, 32, 64, 128] {
-            let off_a = 5usize;
-            let off_b = 5usize;
-            let sub_a: [u64; 4] = [
-                cmp_lay::SUB_BIN_HEADER,
-                (len as u64) * 8,
-                (off_a as u64) * 8,
-                t_refc_a_full.0,
-            ];
-            let sub_b: [u64; 4] = [
-                cmp_lay::SUB_BIN_HEADER,
-                (len as u64) * 8,
-                ((off_b as u64) * 8) | match_ctx_flag,
-                t_refc_b_full.0,
-            ];
-            let t_sub_a = Eterm::make_boxed(sub_a.as_ptr());
-            let t_sub_b = Eterm::make_boxed(sub_b.as_ptr());
-            assert_eq!(cmp_fast(t_sub_a, t_sub_b), 0, "equal sub_bin len={len}");
-            assert_eq!(cmp_fast(t_sub_a, t_tup2), 1, "sub_bin vs tuple2 len={len}");
+        for len in [0usize, 1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 15, 16, 17, 24, 31, 32, 63, 64] {
+            let off = 5usize;
+            let t_sub_a = crate::heap::make_sub_binary(&mut p, t_refc_a, (off * 8) as u64, (len * 8) as u64);
+            let t_sub_b = crate::heap::make_sub_binary(
+                &mut p,
+                t_refc_b,
+                ((off * 8) as u64) | match_ctx_flag,
+                (len * 8) as u64,
+            );
+            assert_fast_eq(t_sub_a, t_sub_b, "sub(refc) vs sub(refc)+match_ctx");
+            assert_fast_eq(t_sub_a, t_tup2, "sub(refc) vs tuple2");
 
             if len <= 64 {
-                let words = len.div_ceil(8);
-                let mut hbuf = vec![0u64; 2 + words];
-                hbuf[0] = cmp_lay::heap_bin_header(words);
-                hbuf[1] = (len as u64) * 8;
-                unsafe {
-                    core::ptr::copy_nonoverlapping(
-                        backing.as_ptr().add(off_a),
-                        hbuf.as_mut_ptr().add(2) as *mut u8,
-                        len,
-                    );
-                }
-                let t_heap = Eterm::make_boxed(hbuf.as_ptr());
-                assert_eq!(cmp_fast(t_sub_a, t_heap), 0, "sub_bin vs heap_bin len={len}");
-                assert_eq!(cmp_fast(t_heap, t_sub_b), 0, "heap_bin vs sub_bin len={len}");
+                let t_heap = crate::heap::make_binary(&mut p, &backing[off..off + len]);
+                assert_fast_eq(t_sub_a, t_heap, "sub(refc) vs heap");
                 if len > 0 {
                     for pos in [0, len / 2, len - 1] {
-                        unsafe {
-                            let p = hbuf.as_mut_ptr().add(2) as *mut u8;
-                            *p.add(pos) ^= 0x80;
-                        }
-                        assert_eq!(cmp_fast(t_sub_a, t_heap), 1, "diff sub vs heap len={len} pos={pos}");
-                        assert_eq!(cmp_fast(t_heap, t_sub_b), 1, "diff heap vs sub len={len} pos={pos}");
-                        unsafe {
-                            let p = hbuf.as_mut_ptr().add(2) as *mut u8;
-                            *p.add(pos) ^= 0x80;
-                        }
+                        unsafe { *(*rc_b).data.add(off + pos) ^= 0x80; }
+                        assert_fast_eq(t_sub_b, t_heap, "diff sub(refc) vs heap");
+                        unsafe { *(*rc_b).data.add(off + pos) ^= 0x80; }
                     }
                 }
             }
 
             if len > 0 {
-                // Single-byte flip in backing of rc_b must be detected by sub_bin vs sub_bin.
                 for pos in [0, len / 2, len - 1] {
-                    unsafe { *(*rc_b).data.add(off_b + pos) ^= 0x01; }
-                    assert_eq!(cmp_fast(t_sub_a, t_sub_b), 1, "diff sub vs sub len={len} pos={pos}");
-                    unsafe { *(*rc_b).data.add(off_b + pos) ^= 0x01; }
+                    unsafe { *(*rc_b).data.add(off + pos) ^= 0x01; }
+                    assert_fast_eq(t_sub_a, t_sub_b, "diff sub(refc) vs sub(refc)");
+                    unsafe { *(*rc_b).data.add(off + pos) ^= 0x01; }
                 }
             }
         }
-        unsafe {
-            crate::binary::RcBinary::dec(rc_a);
-            crate::binary::RcBinary::dec(rc_b);
+    }
+
+    #[test]
+    fn bif_cmp_thunk_slow_fallbacks_match_term_cmp_and_eq_exact() {
+        use crate::term::Eterm;
+        extern "C" {
+            fn beamrt_bif_cmp_thunk(ctx: *mut ProcessCtx, a: u64, b: u64, exact: u64) -> u64;
+        }
+        let mut os_stack = vec![0u128; 4096];
+        let os_top = unsafe { os_stack.as_mut_ptr().add(os_stack.len()) as *mut u8 };
+        let mut p = crate::process::Process::new(
+            2,
+            crate::process::Entry::Rust(None),
+            crate::process::MIN_HEAP_SIZE,
+            alloc_stack(64 * 1024),
+        );
+        let data: Vec<u8> = (0..128u8).collect();
+        let refc_a = crate::heap::make_binary(&mut p, &data);
+        let refc_b = crate::heap::make_binary(&mut p, &data);
+        // 1. Nested 2-level SUB_BIN -> SUB_BIN -> REFC_BIN (exercises label `22:` rcx/x3 restore!).
+        let sub1 = crate::heap::make_sub_binary(&mut p, refc_a, 8 * 8, 32 * 8);
+        let sub2 = crate::heap::make_sub_binary(&mut p, sub1, 4 * 8, 16 * 8);
+        let heap_eq = crate::heap::make_binary(&mut p, &data[12..28]);
+        let heap_ne = crate::heap::make_binary(&mut p, &data[13..29]);
+        // 2. Non-byte-aligned SUB_BIN offset and non-byte-aligned bit_size fallback.
+        let unaligned_off = crate::heap::make_sub_binary(&mut p, refc_a, 3, 16 * 8);
+        let unaligned_len = crate::heap::make_sub_binary(&mut p, refc_b, 8, 13);
+        let unaligned_len2 = crate::heap::make_sub_binary(&mut p, refc_a, 8, 13);
+        // 3. >64B equal-length REFC_BIN / SUB_BIN fall back to SIMD memcmp via cmp_on_os.
+        let data160: Vec<u8> = (0..180u8).map(|i| i.wrapping_mul(53).wrapping_add(7)).collect();
+        let rc160_a = crate::binary::RcBinary::from_vec(data160[..160].to_vec());
+        let rc160_b = crate::binary::RcBinary::from_vec(data160[..160].to_vec());
+        let refc160_a = crate::heap::make_refc_binary(&mut p, rc160_a, 160);
+        let refc160_b = crate::heap::make_refc_binary(&mut p, rc160_b, 160);
+        let refc180 = crate::heap::make_binary(&mut p, &data160);
+        let sub160 = crate::heap::make_sub_binary(&mut p, refc180, 0, 160 * 8);
+        // 4. exact == 0 non-small fallbacks (atoms, small vs float, binaries).
+        let f_one = crate::heap::make_float(&mut p, 1.0);
+
+        p.ctx.sched_os_sp = os_top;
+        let ctx = &mut p.ctx as *mut ProcessCtx;
+        let heap_top = p.ctx.heap_top;
+        let reds_left = p.ctx.reds_left;
+
+        let call_thunk = |a: Eterm, b: Eterm, exact: u64| -> u64 {
+            #[cfg(target_arch = "x86_64")]
+            unsafe {
+                let mut ret: u64;
+                core::arch::asm!(
+                    "call {thunk}",
+                    thunk = sym beamrt_bif_cmp_thunk,
+                    in("r13") heap_top,
+                    in("r14") reds_left,
+                    in("r15") ctx,
+                    in("rdi") ctx,
+                    in("rsi") a.0,
+                    in("rdx") b.0,
+                    in("rcx") exact,
+                    lateout("rax") ret,
+                    out("r10") _,
+                    out("r11") _,
+                    clobber_abi("C"),
+                );
+                ret
+            }
+            #[cfg(target_arch = "aarch64")]
+            unsafe {
+                let mut ret: u64;
+                core::arch::asm!(
+                    "bl {thunk}",
+                    thunk = sym beamrt_bif_cmp_thunk,
+                    in("x26") heap_top,
+                    in("x27") reds_left,
+                    in("x28") ctx,
+                    in("x0") ctx,
+                    in("x1") a.0,
+                    in("x2") b.0,
+                    in("x3") exact,
+                    lateout("x0") ret,
+                    clobber_abi("C"),
+                );
+                ret
+            }
+        };
+
+        for (a, b) in [
+            (heap_eq, sub2),
+            (sub2, heap_eq),
+            (heap_ne, sub2),
+            (sub2, heap_ne),
+        ] {
+            let exp = if crate::term::eq_exact(a, b) { 0 } else { 1 };
+            assert_eq!(call_thunk(a, b, 1), exp, "nested 2-level sub_bin exact");
+        }
+
+        for (a, b) in [
+            (unaligned_off, heap_eq),
+            (heap_eq, unaligned_off),
+            (unaligned_len, unaligned_len2),
+            (unaligned_len, refc_a),
+            (refc_a, unaligned_len),
+        ] {
+            let exp = if crate::term::eq_exact(a, b) { 0 } else { 1 };
+            assert_eq!(call_thunk(a, b, 1), exp, "unaligned bitstring fallback");
+        }
+
+        assert_eq!(call_thunk(refc160_a, refc160_b, 1), 0, "equal 160B refc via SIMD fallback");
+        assert_eq!(call_thunk(refc160_a, sub160, 1), 0, "equal 160B refc vs sub via SIMD fallback");
+        assert_eq!(call_thunk(sub160, refc160_a, 1), 0, "equal 160B sub vs refc via SIMD fallback");
+        for pos in [0usize, 19, 20, 80, 159] {
+            unsafe { *(*rc160_b).data.add(pos) ^= 0x01; }
+            assert_eq!(call_thunk(refc160_a, refc160_b, 1), 1, "160B refc flip at {pos}");
+            assert_eq!(call_thunk(refc160_b, sub160, 1), 1, "160B refc vs sub flip at {pos}");
+            unsafe { *(*rc160_b).data.add(pos) ^= 0x01; }
+        }
+
+        for (a, b) in [
+            (Eterm::OK, Eterm::ERROR),
+            (Eterm::ERROR, Eterm::OK),
+            (Eterm::small(1), f_one),
+            (f_one, Eterm::small(1)),
+            (heap_eq, heap_ne),
+            (refc_a, refc_b),
+        ] {
+            let exp = crate::term::cmp(a, b) as i64 as u64;
+            assert_eq!(call_thunk(a, b, 0), exp, "exact==0 non-small fallback");
         }
     }
 

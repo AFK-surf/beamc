@@ -367,11 +367,7 @@ fn start_match(p: &mut Process, bin: Eterm) -> Option<Eterm> {
     if !bin.is_bitstring() {
         return None;
     }
-    let (orig, pos) = if bin.subtag() == abi::HDR_SUB_BIN {
-        (bin.word_term(2), bin.word(1))
-    } else {
-        (bin, 0)
-    };
+    let (orig, pos) = binary::unwrap_root(bin);
     let size = binary::bit_size(bin);
     let mc = heap::make_sub_binary(p, orig, pos, size);
     unsafe { *mc.boxed_ptr().add(SUB_BIN_OFFSET) |= MATCH_CTX_FLAG };

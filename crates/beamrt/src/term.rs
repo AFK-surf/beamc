@@ -122,11 +122,16 @@ pub(crate) mod cmp_fast_layout {
     pub const REF_SUBTAG: u64 = abi::HDR_REF;
     pub const REFC_BIN_SUBTAG: u64 = abi::HDR_REFC_BIN;
     pub const HEAP_BIN_SUBTAG: u64 = abi::HDR_HEAP_BIN;
+    pub const HEAP_BIN_OFF: u64 = abi::HDR_HEAP_BIN - abi::HDR_REFC_BIN;
     pub const BIN_SUBTAG_SPAN: u64 = abi::HDR_SUB_BIN - abi::HDR_REFC_BIN;
     pub const REF_2_HEADER: u64 = header(abi::HDR_REF, 2);
     pub const TUPLE_2_HEADER: u64 = header(abi::HDR_TUPLE, 2);
     pub const FIRST_WORD: usize =
         core::mem::size_of::<u64>() - abi::TAG_PRIMARY_BOXED as usize;
+    /// Word 0 of `HDR_REFC_BIN`: raw **byte** length (always byte-aligned).
+    pub const REFC_BIN_BYTE_LEN_OFF: usize = FIRST_WORD;
+    /// Word 0 of `HDR_HEAP_BIN` and `HDR_SUB_BIN`: raw **bit** length.
+    pub const BIN_BIT_LEN_OFF: usize = FIRST_WORD;
     pub const HEAP_BIN_DATA_OFF: usize =
         HEAP_BIN_DATA * core::mem::size_of::<u64>() - abi::TAG_PRIMARY_BOXED as usize;
     pub const REFC_BIN_BLOB_OFF: usize =
@@ -142,9 +147,14 @@ pub(crate) mod cmp_fast_layout {
     pub const MATCH_CTX_CLEAR_MASK: u64 = !MATCH_CTX_FLAG;
 
     const _: () = {
-        assert!(abi::HDR_REFC_BIN + 4 == abi::HDR_HEAP_BIN);
-        assert!(abi::HDR_HEAP_BIN + 4 == abi::HDR_SUB_BIN);
+        assert!(abi::TAG_SMALL == abi::TAG_SMALL_MASK);
+        assert!(abi::HDR_REFC_BIN + HEAP_BIN_OFF == abi::HDR_HEAP_BIN);
+        assert!(abi::HDR_HEAP_BIN + HEAP_BIN_OFF == abi::HDR_SUB_BIN);
         assert!(SUB_BIN_SIZE == 1);
+        assert!(SUB_BIN_OFFSET == 2);
+        assert!(SUB_BIN_ORIG == 3);
+        assert!(HEAP_BIN_DATA == 2);
+        assert!(REFC_BIN_BLOB == 2);
         assert!(MATCH_CTX_FLAG == (1u64 << MATCH_CTX_FLAG_BIT));
     };
 
@@ -152,10 +162,6 @@ pub(crate) mod cmp_fast_layout {
     pub const EXT_REF_3_HEADER: u64 = header(abi::HDR_EXT_REF, 3);
     #[cfg(test)]
     pub const TUPLE_3_HEADER: u64 = header(abi::HDR_TUPLE, 3);
-    #[cfg(test)]
-    pub const REFC_BIN_HEADER: u64 = header(abi::HDR_REFC_BIN, 2);
-    #[cfg(test)]
-    pub const SUB_BIN_HEADER: u64 = header(abi::HDR_SUB_BIN, 3);
     #[cfg(test)]
     pub const fn heap_bin_header(words: usize) -> u64 {
         header(abi::HDR_HEAP_BIN, 1 + words)

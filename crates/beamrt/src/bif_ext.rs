@@ -701,17 +701,8 @@ pub fn erts_internal_ets_lookup_binary_info(p: &mut Process, x: &[Eterm]) -> Bif
                 stack.push(crate::record::value(t, i));
             }
         } else if t.is_boxed() {
-            let rc_bin = match t.subtag() {
-                abi::HDR_REFC_BIN => Some(t),
-                abi::HDR_SUB_BIN => {
-                    let orig = t.word_term(2);
-                    (orig.is_boxed() && orig.subtag() == abi::HDR_REFC_BIN).then_some(orig)
-                }
-                _ => None,
-            };
-            if let Some(bin) = rc_bin {
-                let rc = bin.word(1) as *const binary::RcBinary;
-                // SAFETY: `bin` is a live `HDR_REFC_BIN` on `p`'s heap keeping `rc` alive.
+            if let Some(rc) = binary::root_rc_binary(t) {
+                // SAFETY: `t` is a live `HDR_REFC_BIN` or `HDR_SUB_BIN` on `p`'s heap keeping `rc` alive.
                 let (id, size, refc) = unsafe {
                     (
                         rc as u64,
