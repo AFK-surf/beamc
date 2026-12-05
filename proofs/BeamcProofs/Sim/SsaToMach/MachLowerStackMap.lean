@@ -1,11 +1,14 @@
 import BeamcProofs.Sim.SsaToMach.MachLowerSafepoints
 import BeamcProofs.Opt.EscapeCommon
+import BeamcProofs.Sim.SsaToMach.MachLowerFrame
+import BeamcProofs.Sim.SsaToMach.MachLowerInterference
 
 namespace BeamcProofs.Sim.SsaToMach.MachLowerStackMap
 
 open Aeneas Aeneas.Std Result ControlFlow
 open BeamcCore.Opt BeamcCore.Mach beamc_core
-open MachLowerSafepoints
+open MachLowerSafepoints MachLowerFrame MachLowerInterference MachLowerLocations PhysMachRegAlloc
+open MachLowerStamps (locationOf)
 open BeamcProofs.Ssa (bind_eq_ok sidx_ok vidx_ok push_ok add1_ok cast_usize)
 open BeamcProofs.Opt.Escape (loop_success vidx_mut_ok)
 
@@ -104,12 +107,38 @@ noncomputable def binaryRoots (roots : List abi.StackMapRoot) : List abi.StackMa
   open Classical in
   roots.filter (fun root => decide (root.root_kind = .BinaryMatchBase))
 
+noncomputable def ordinaryRoots (roots : List abi.StackMapRoot) : List abi.StackMapRoot :=
+  open Classical in
+  roots.filter (fun root => !decide (root.root_kind = .BinaryMatchBase))
+
+def OrdinaryValue (input : StackMapInputs) (cold : Bool) (row : RootRow) (root : abi.StackMapRoot) : Prop :=
+  ∃ off, ValueRoot input cold row.1 off ∧ root = ⟨.StackSlot, row.2, IScalar.cast .I16 off⟩
+
+/-- The scan emits at most one ordinary root for each contributing input row.
+The retained sublist tracks multiplicities as well as membership. -/
+def OrdinarySequence (input : StackMapInputs) (cold : Bool) (rows : List RootRow)
+    (roots : List abi.StackMapRoot) : Prop :=
+  ∃ retained : List RootRow, retained.Sublist rows ∧
+    List.Forall₂ (OrdinaryValue input cold) retained (ordinaryRoots roots)
+
 private theorem forall₂_snoc {α β : Type} {R : α → β → Prop} {xs : List α} {ys : List β}
     {x : α} {y : β} (listed : List.Forall₂ R xs ys) (entry : R x y) :
     List.Forall₂ R (xs ++ [x]) (ys ++ [y]) := by
   induction listed with
   | nil => exact .cons entry .nil
   | cons related _ ih => exact .cons related ih
+
+private theorem forall₂_right_member {α β : Type} {R : α → β → Prop}
+    {xs : List α} {ys : List β} (related : List.Forall₂ R xs ys) :
+    ∀ y ∈ ys, ∃ x ∈ xs, R x y := by
+  induction related with
+  | nil => simp
+  | cons here _ ih =>
+    intro y member
+    rcases List.mem_cons.mp member with rfl | tail
+    · exact ⟨_, List.mem_cons_self, here⟩
+    · obtain ⟨x, found, relates⟩ := ih _ tail
+      exact ⟨x, List.mem_cons_of_mem _ found, relates⟩
 
 /-- A real match-state web selected by an SSA value lookup. -/
 def SelectedWeb (input : StackMapInputs) (web : U32) : Prop :=
@@ -128,7 +157,8 @@ private theorem add_web {input : StackMapInputs} {web : U32} {before after : Roo
     (run : mach.record_match_root before seen input.webBase web = ok (after, seen')) :
     RecordedWebs input.webBase seen' after ∧
       (∀ root, root ∈ after.val ↔ root ∈ before.val ∨ WebRoot input.webBase web root) ∧
-      (WebSequence input seen before → WebSequence input seen' after) := by
+      (WebSequence input seen before → WebSequence input seen' after) ∧
+      ordinaryRoots after.val = ordinaryRoots before.val := by
   have result := record_match_root_location run
   have ⟨_, _, real⟩ := selected
   rw [ite_eq_right real] at result
@@ -151,7 +181,7 @@ private theorem add_web {input : StackMapInputs} {web : U32} {before after : Roo
       rintro (kept | matched)
       · exact kept
       · rwa [web_root_unique matched index]
-  refine ⟨?_, exactRoots, ?_⟩
+  refine ⟨?_, exactRoots, ?_, ?_⟩
   · intro other marked
     by_cases same : other = web
     · subst other
@@ -202,6 +232,13 @@ private theorem add_web {input : StackMapInputs} {web : U32} {before after : Roo
         exact forall₂_snoc roots ⟨offset, atOffset, rfl⟩
     · simp only [ite_true, eq_self] at appended
       exact ⟨tags, distinct, preserves, by simpa only [appended] using roots⟩
+  · cases prior
+    · simp only [Bool.false_eq_true, ite_false] at appended
+      obtain ⟨offset, _, emitted⟩ := appended
+      rw [emitted]
+      simp [ordinaryRoots, List.filter_append]
+    · simp only [ite_true, eq_self] at appended
+      simp [appended]
 
 private theorem record_row {input : StackMapInputs} {cold : Bool} {row : RootRow}
     {web : U32} {skipRaw : Bool} {constant : Option U64}
@@ -217,7 +254,11 @@ private theorem record_row {input : StackMapInputs} {cold : Bool} {row : RootRow
     RecordedWebs input.webBase seen' after ∧
       (∀ root, root ∈ after.val ↔ root ∈ before.val ∨ ExpectedRoot input cold row root) ∧
       (row.2 ≠ .BinaryMatchBase → WebSequence input seen before →
-        WebSequence input seen' after) := by
+        WebSequence input seen' after) ∧
+      (row.2 ≠ .BinaryMatchBase →
+        ordinaryRoots after.val = ordinaryRoots before.val ∨
+        ∃ root, OrdinaryValue input cold row root ∧
+          ordinaryRoots after.val = ordinaryRoots before.val ++ [root]) := by
   have valueSpec := record_value_root_location valueRun
   by_cases real : web ≠ lower_rt.BS_WEB_NONE
   · have rawTrue : skipRaw = true := by
@@ -227,8 +268,9 @@ private theorem record_row {input : StackMapInputs} {cold : Bool} {row : RootRow
       simpa only [mach.skip_raw_root, ite_eq_left test] using rawRead.symm
     simp only [rawTrue, Bool.or_true, eq_self, ite_true] at valueSpec
     subst after
-    obtain ⟨seenSound, exactRoots, tags⟩ := add_web recorded ⟨row.1, lookup, real⟩ matchRun
-    exact ⟨seenSound, fun root => by rw [actual_web lookup real]; exact exactRoots root, fun _ => tags⟩
+    obtain ⟨seenSound, exactRoots, tags, unchanged⟩ := add_web recorded ⟨row.1, lookup, real⟩ matchRun
+    exact ⟨seenSound, fun root => by rw [actual_web lookup real]; exact exactRoots root,
+      fun _ => tags, fun _ => .inl unchanged⟩
   · have sentinel : web = lower_rt.BS_WEB_NONE := Decidable.byContradiction real
     subst web
     have matchedSpec := record_match_root_location matchRun
@@ -245,7 +287,7 @@ private theorem record_row {input : StackMapInputs} {cold : Bool} {row : RootRow
     by_cases ignored : (core.option.Option.is_some constant || skipRaw) = true
     · rw [ite_eq_left ignored] at valueSpec
       subst after
-      refine ⟨recorded, (fun root => ⟨Or.inl, fun h => h.elim id ?_⟩), fun _ => id⟩
+      refine ⟨recorded, (fun root => ⟨Or.inl, fun h => h.elim id ?_⟩), fun _ => id, fun _ => .inl rfl⟩
       intro expected
       cases expected with
       | web atWeb real _ => exact False.elim (real (Result.ok_injective (atWeb.symm.trans lookup)))
@@ -262,7 +304,7 @@ private theorem record_row {input : StackMapInputs} {cold : Bool} {row : RootRow
         simpa only [ValueRoot, cast_usize, alloc.vec.Vec.deref, Slice.from_val, alloc.vec.Vec.val] using selected
       have expected (root : abi.StackMapRoot) := actual_value (root := root) lookup (rawAt.trans (congrArg some flags.2))
         (constAt.trans (congrArg some absent)) actual
-      refine ⟨?_, fun root => by rw [appended, List.mem_append, List.mem_singleton, expected root], ?_⟩
+      refine ⟨?_, fun root => by rw [appended, List.mem_append, List.mem_singleton, expected root], ?_, ?_⟩
       · intro web marked
         obtain ⟨root, mem, slot⟩ := recorded web marked
         rw [appended]
@@ -271,6 +313,11 @@ private theorem record_row {input : StackMapInputs} {cold : Bool} {row : RootRow
         refine ⟨tags, distinct, marked, ?_⟩
         rw [appended]
         simpa [binaryRoots, List.filter_append, ordinary] using aligned
+      · intro ordinary
+        let entry : abi.StackMapRoot := ⟨.StackSlot, row.2, IScalar.cast .I16 offset⟩
+        refine .inr ⟨entry, ⟨offset, actual, rfl⟩, ?_⟩
+        rw [appended]
+        simp [ordinaryRoots, List.filter_append, entry, ordinary]
 
 private theorem reset_web_seen {before after : alloc.vec.Vec Bool}
     (run : mach.map_safepoints_loop0_loop0 before 0#usize = ok after) :
@@ -337,14 +384,17 @@ private theorem scan_roots {input : StackMapInputs} {cold flag : Bool}
       input.webBase input.locations input.saved flag before rows cold
       (alloc.vec.Vec.with_capacity _ rows.len) 0#usize = ok (true, after, roots)) :
     flag = true ∧ RootPrefix input cold rows.val roots ∧
-      (OrdinaryRootKinds rows.val → DistinctWebRoots input roots.val) := by
+      (OrdinaryRootKinds rows.val → DistinctWebRoots input roots.val ∧
+        OrdinarySequence input cold rows.val roots.val) := by
   unfold mach.map_safepoints_loop0_loop1 at run
   refine loop_success _
     (fun (okFlag, seen, roots, k) => okFlag = true → flag = true ∧
       RecordedWebs input.webBase seen.slice roots ∧ RootPrefix input cold (rows.val.take k.val) roots ∧
-      (OrdinaryRootKinds rows.val → WebSequence input seen.slice roots))
+      (OrdinaryRootKinds rows.val → WebSequence input seen.slice roots ∧
+        OrdinarySequence input cold (rows.val.take k.val) roots.val))
     (fun (okFlag, _, roots) => okFlag = true → flag = true ∧ RootPrefix input cold rows.val roots ∧
-      (OrdinaryRootKinds rows.val → DistinctWebRoots input roots.val))
+      (OrdinaryRootKinds rows.val → DistinctWebRoots input roots.val ∧
+        OrdinarySequence input cold rows.val roots.val))
     ?_ ?_ _ _ ?_ run rfl
   · rintro ⟨okFlag, seen, roots, k⟩ ⟨needed, seen', roots', nextIndex⟩ invariant step
     simp only [mach.map_safepoints_loop0_loop1.body, lift, bind_ok, alloc.vec.Vec.deref_mut] at step
@@ -365,7 +415,7 @@ private theorem scan_roots {input : StackMapInputs} {cold flag : Bool}
       subst accepted
       have webLookup : lower_rt.BsWebs.of input.webs id = ok web := by
         exact (webs_eta input.webs) ▸ lookup
-      obtain ⟨recorded', appended, tags'⟩ := record_row (row := (id, kind)) recorded
+      obtain ⟨recorded', appended, tags', values⟩ := record_row (row := (id, kind)) recorded
         webLookup matchRun rawRead readConst valueRun
       refine ⟨started, recorded', ?_, ?_⟩
       · intro root
@@ -380,9 +430,17 @@ private theorem scan_roots {input : StackMapInputs} {cold flag : Bool}
           · exact .inl ⟨row, member, source⟩
           · exact .inr source
       · intro ordinary
-        refine tags' (ordinary _ ?_) (tags ordinary)
-        rw [atRow]
-        exact List.getElem_mem inside
+        have ordinaryKind : (id, kind).2 ≠ .BinaryMatchBase := by
+          apply ordinary
+          rw [atRow]
+          exact List.getElem_mem inside
+        obtain ⟨oldTags, ⟨retained, sublist, related⟩⟩ := tags ordinary
+        refine ⟨tags' ordinaryKind oldTags, ?_⟩
+        rw [add1_ok _ _ advance, List.take_succ_eq_append_getElem inside, ← atRow]
+        rcases values ordinaryKind with same | ⟨root, expected, last⟩
+        · exact ⟨retained, sublist.trans (List.sublist_append_left _ _), same.symm ▸ related⟩
+        · exact ⟨retained ++ [(id, kind)], sublist.append (List.Sublist.refl _),
+            last.symm ▸ forall₂_snoc related expected⟩
     · cases Result.ok_injective step
   · rintro ⟨okFlag, seen, roots, k⟩ ⟨flag', finalSeen, finalRoots⟩ invariant step
     simp only [mach.map_safepoints_loop0_loop1.body, lift, bind_ok, alloc.vec.Vec.deref_mut] at step
@@ -397,8 +455,9 @@ private theorem scan_roots {input : StackMapInputs} {cold flag : Bool}
       obtain ⟨started, _, correct, tags⟩ := invariant good
       refine ⟨started, by simpa only [List.take_of_length_le (le_of_not_gt outside)] using correct, ?_⟩
       intro ordinary
-      obtain ⟨tags, distinct, tagged, aligned⟩ := tags ordinary
-      exact ⟨tags, distinct, fun w member => (tagged w member).2, aligned⟩
+      obtain ⟨⟨tags, distinct, tagged, aligned⟩, sequence⟩ := tags ordinary
+      exact ⟨⟨tags, distinct, fun w member => (tagged w member).2, aligned⟩,
+        by simpa only [List.take_of_length_le (le_of_not_gt outside)] using sequence⟩
   · intro good
     refine ⟨good, ?_, ?_, ?_⟩
     · intro web seen
@@ -406,7 +465,7 @@ private theorem scan_roots {input : StackMapInputs} {cold flag : Bool}
     · intro root
       simp [alloc.vec.Vec.with_capacity]
     · intro _
-      exact ⟨[], List.nodup_nil, by simp, .nil⟩
+      exact ⟨⟨[], List.nodup_nil, by simp, .nil⟩, ⟨[], .slnil, .nil⟩⟩
 
 /-- A generated table entry is tied to its actual cold-path decision and
 contains exactly the roots selected by the LowerRt rows at that safepoint. -/
@@ -416,7 +475,8 @@ def SafepointRoots (f : ssa.SsaFunction) (input : StackMapInputs) (source : lowe
     ∃ cold, mach.is_cold_safepoint f input.consts input.webs
       (UScalar.cast .Usize source.block) (UScalar.cast .Usize source.instr) = ok cold ∧
       RootPrefix input cold source.roots.val target.roots ∧
-      (OrdinaryRootKinds source.roots.val → DistinctWebRoots input target.roots.val)
+      (OrdinaryRootKinds source.roots.val → DistinctWebRoots input target.roots.val ∧
+        OrdinarySequence input cold source.roots.val target.roots.val)
 
 private theorem scan_safepoints {input : StackMapInputs} {f : ssa.SsaFunction}
     {points : alloc.vec.Vec lower_rt.Safepoint} {seen : alloc.vec.Vec Bool}
@@ -500,6 +560,99 @@ structure RootOffsetsFit (input : StackMapInputs) (frame : U32) : Prop where
   webIndex : ∀ id web, lower_rt.BsWebs.of input.webs id = ok web →
     web ≠ lower_rt.BS_WEB_NONE → web.val < input.webs.count.val
 
+/-- The stack-map input uses the selector's physical frame decomposition. -/
+structure StackMapFrame (input : StackMapInputs) (layout : MachFrameLayout) (frame : U32) : Prop where
+  saves : RegisterSaveArea layout input.saved
+  webBase : input.webBase.val = layout.webBase
+  webCount : input.webs.count.val = layout.webCount
+  total : layout.totalFrame = frame.val
+  index : ∀ id web, lower_rt.BsWebs.of input.webs id = ok web →
+    web ≠ lower_rt.BS_WEB_NONE → web.val < input.webs.count.val
+
+theorem StackMapFrame.offsetsFit {input : StackMapInputs} {layout : MachFrameLayout}
+    {frame spill : U32} (placement : StackMapFrame input layout frame)
+    {types : alloc.vec.Vec ssa.ValType} {t : Target}
+    (accepted : LocationsOK t spill types input.locations) (spillFits : spill.val ≤ layout.spillBytes) :
+    RootOffsetsFit input frame := by
+  have total := layout.fits
+  have inside : layout.webBase + 32 * layout.webCount ≤ frame.val := by
+    rw [← placement.total]
+    simpa only [MachFrameLayout.webBase, MachFrameLayout.stackBase] using total
+  have spillEnd : layout.spillBytes ≤ frame.val := by
+    simp only [MachFrameLayout.webBase, MachFrameLayout.stackBase] at inside
+    omega
+  have stackEnd : layout.stackBase ≤ frame.val := by
+    simp only [MachFrameLayout.webBase] at inside
+    omega
+  refine ⟨?_, ?_, by simpa only [placement.webBase, placement.webCount] using inside, placement.index⟩
+  · intro id off atOff
+    obtain ⟨_, _, valid⟩ := accepted id.val _ atOff
+    simp only [MachLocOK] at valid
+    omega
+  · intro i off lookup nonnegative
+    have fits := (placement.saves.fits i off lookup nonnegative).2.1
+    omega
+
+private theorem value_frame_offset {input : StackMapInputs} {cold : Bool} {id : ssa.ValId}
+    {frame : U32} {off : I32} (within : RootOffsetsFit input frame)
+    (frameBound : frame ≤ mach.MAX_FRAME_BYTES) (value : ValueRoot input cold id off) :
+    (IScalar.cast .I16 off).val = off.val ∧ 0 ≤ off.val ∧ off.val + 8 ≤ frame.val := by
+  have frameSafe : frame.val ≤ 32752 := by simpa [mach.MAX_FRAME_BYTES] using frameBound
+  have bounds : 0 ≤ off.val ∧ off.val + 8 ≤ frame.val := by
+    rcases value with spilled | ⟨reg, _, _, nonnegative, saved⟩
+    · exact within.spill _ _ spilled
+    · exact ⟨nonnegative, within.saved _ _ saved nonnegative⟩
+  obtain ⟨nonnegative, room⟩ := bounds
+  have restored : (IScalar.cast .I16 off).val = off.val := by
+    have spec := IScalar.cast_inBounds_spec .I16 off (by scalar_tac)
+    simpa only [lift, WP.spec_ok] using spec
+  exact ⟨restored, nonnegative, room⟩
+
+private theorem ordinary_below_web {input : StackMapInputs} {layout : MachFrameLayout}
+    {frame spill : U32} (placement : StackMapFrame input layout frame)
+    {types : alloc.vec.Vec ssa.ValType} {t : Target}
+    (accepted : LocationsOK t spill types input.locations) (spillFits : spill.val ≤ layout.spillBytes)
+    {cold : Bool} {id : ssa.ValId} {off : I32} (value : ValueRoot input cold id off) :
+    off.val + 8 ≤ layout.webBase := by
+  rcases value with spilled | ⟨reg, _, _, nonnegative, saved⟩
+  · obtain ⟨_, _, valid⟩ := accepted id.val _ spilled
+    have inSpill := spill_disjoint_stackAlloc spillFits valid
+    simp only [MachLocOK] at valid
+    simp only [MachFrameLayout.webBase]
+    omega
+  · have inSave := (placement.saves.fits _ off saved nonnegative).2.1
+    simp only [MachFrameLayout.webBase]
+    omega
+
+private theorem ordinary_separate {input : StackMapInputs} {layout : MachFrameLayout}
+    {frame spill : U32} (placement : StackMapFrame input layout frame)
+    {types : alloc.vec.Vec ssa.ValType} {t : Target}
+    (accepted : LocationsOK t spill types input.locations) (spillFits : spill.val ≤ layout.spillBytes)
+    {cold : Bool} {a b : ssa.ValId} {offA offB : I32} (first : ValueRoot input cold a offA)
+    (second : ValueRoot input cold b offB) (different : locationOf input.locations a ≠ locationOf input.locations b) :
+    offA.val ≠ offB.val := by
+  intro same
+  obtain rfl : offB = offA := IScalar.eq_of_val_eq same.symm
+  rcases first with spilled | ⟨reg, placed, _, nonnegative, saved⟩ <;>
+    rcases second with otherSpilled | ⟨otherReg, otherPlaced, _, otherNonnegative, otherSaved⟩
+  · apply different
+    simp [locationOf, spilled, otherSpilled]
+  · obtain ⟨_, _, valid⟩ := accepted a.val _ spilled
+    have fit := spill_disjoint_saveArea spillFits valid
+    have savedAfter := (placement.saves.fits _ _ otherSaved otherNonnegative).1
+    omega
+  · obtain ⟨_, _, valid⟩ := accepted b.val _ otherSpilled
+    have fit := spill_disjoint_saveArea spillFits valid
+    have savedAfter := (placement.saves.fits _ _ saved nonnegative).1
+    omega
+  · obtain ⟨_, _, valid⟩ := accepted a.val _ placed
+    obtain ⟨_, _, otherValid⟩ := accepted b.val _ otherPlaced
+    rw [saved_register_index (machLocOK_reg_lt_64 valid)] at saved
+    rw [saved_register_index (machLocOK_reg_lt_64 otherValid)] at otherSaved
+    have sameReg := UScalar.eq_of_val_eq (placement.saves.unique _ _ _ saved otherSaved nonnegative)
+    apply different
+    simp [locationOf, placed, otherPlaced, sameReg]
+
 private theorem web_root_offset {input : StackMapInputs} {frame web : U32} {root : abi.StackMapRoot}
     (within : RootOffsetsFit input frame) (frameBound : frame ≤ mach.MAX_FRAME_BYTES)
     (selected : SelectedWeb input web) (rooted : WebRoot input.webBase web root) :
@@ -524,17 +677,6 @@ theorem DistinctWebRoots.unique_offsets {input : StackMapInputs} {frame : U32}
     (within : RootOffsetsFit input frame) (frameBound : frame ≤ mach.MAX_FRAME_BYTES) :
     ((binaryRoots roots).map fun root => root.reg_or_slot.val).Nodup := by
   obtain ⟨tags, tagNodup, selected, aligned⟩ := distinct
-  have member_of_root {ts : List U32} {rs : List abi.StackMapRoot}
-      (matched : List.Forall₂ (WebRoot input.webBase) ts rs) :
-      ∀ r ∈ rs, ∃ w ∈ ts, WebRoot input.webBase w r := by
-    induction matched with
-    | nil => simp
-    | cons related _ ih =>
-      intro r member
-      rcases List.mem_cons.mp member with rfl | tail
-      · exact ⟨_, List.mem_cons_self, related⟩
-      · obtain ⟨w, original, related⟩ := ih _ tail
-        exact ⟨w, List.mem_cons_of_mem _ original, related⟩
   suffices ∀ {ts : List U32} {rs : List abi.StackMapRoot},
       List.Forall₂ (WebRoot input.webBase) ts rs →
       ts.Nodup → (∀ w ∈ ts, SelectedWeb input w) →
@@ -548,7 +690,7 @@ theorem DistinctWebRoots.unique_offsets {input : StackMapInputs} {frame : U32}
     refine List.nodup_cons.mpr ⟨?_, ih oldTags (fun w member => selected w (List.mem_cons_of_mem _ member))⟩
     intro duplicate
     obtain ⟨otherRoot, otherMember, sameOffset⟩ := List.mem_map.mp duplicate
-    obtain ⟨otherWeb, otherTag, otherRelated⟩ := member_of_root tail _ otherMember
+    obtain ⟨otherWeb, otherTag, otherRelated⟩ := forall₂_right_member tail _ otherMember
     have offset := (web_root_offset within frameBound (selected web List.mem_cons_self) related).1
     have otherOffset := (web_root_offset within frameBound
       (selected otherWeb (List.mem_cons_of_mem _ otherTag)) otherRelated).1
@@ -570,21 +712,12 @@ theorem expected_root_offset {input : StackMapInputs} {cold : Bool} {row : RootR
         web ≠ lower_rt.BS_WEB_NONE ∧ offset = (input.webBase.val + 32 * web.val : Nat) ∧
         offset + 32 ≤ frame.val) ∨
         ∃ value : I32, ValueRoot input cold row.1 value ∧ offset = value.val) := by
-  have frameSafe : frame.val ≤ 32752 := by
-    simpa [mach.MAX_FRAME_BYTES] using frameBound
   cases expected with
   | web lookup real slot =>
     obtain ⟨offset, room⟩ := web_root_offset within frameBound ⟨_, lookup, real⟩ slot
     exact ⟨_, rfl, by omega, by omega, .inl ⟨_, lookup, real, offset, room⟩⟩
   | @value offset _ _ _ selected =>
-    have bounds : 0 ≤ offset.val ∧ offset.val + 8 ≤ frame.val := by
-      rcases selected with spilled | ⟨reg, _, _, nonnegative, saved⟩
-      · exact within.spill _ _ spilled
-      · exact ⟨nonnegative, within.saved _ _ saved nonnegative⟩
-    obtain ⟨nonnegative, room⟩ := bounds
-    have restored : (IScalar.cast .I16 offset).val = offset.val := by
-      have spec := IScalar.cast_inBounds_spec .I16 offset (by scalar_tac)
-      simpa only [lift, WP.spec_ok] using spec
+    obtain ⟨restored, nonnegative, room⟩ := value_frame_offset within frameBound selected
     exact ⟨_, restored, nonnegative, room, .inr ⟨_, selected, rfl⟩⟩
 
 /-- Accepted maps contain exactly the roots of each input safepoint. When the
@@ -632,7 +765,159 @@ theorem map_safepoints_offsets {low : lower_rt.LowFunction} {input : StackMapInp
       | value => exact (ordinary row rowMember tagged).elim
     · intro ordinary
       obtain ⟨_, _, _, _, distinct⟩ := exactRoots
-      exact (distinct ordinary).unique_offsets inFrame limit
+      exact (distinct ordinary).1.unique_offsets inFrame limit
 
+
+private theorem ordinary_offsets_nodup {input : StackMapInputs} {layout : MachFrameLayout}
+    {frame spill : U32} (placement : StackMapFrame input layout frame)
+    {types : alloc.vec.Vec ssa.ValType} {t : Target}
+    (accepted : LocationsOK t spill types input.locations) (spillFits : spill.val ≤ layout.spillBytes)
+    (frameBound : frame ≤ mach.MAX_FRAME_BYTES)
+    {cold : Bool} {rows : List RootRow} {roots : List abi.StackMapRoot}
+    (independent : Noninterfering input.locations (rows.map Prod.fst))
+    (sequence : OrdinarySequence input cold rows roots) :
+    ((ordinaryRoots roots).map fun root => root.reg_or_slot.val).Nodup := by
+  obtain ⟨retained, keeps, aligned⟩ := sequence
+  have separated : rows.Pairwise (fun a b => locationOf input.locations a.1 ≠ locationOf input.locations b.1) := by
+    simpa only [List.pairwise_map] using independent.2
+  have bounded := placement.offsetsFit accepted spillFits
+  suffices ∀ {rs : List RootRow} {vs : List abi.StackMapRoot},
+      List.Forall₂ (OrdinaryValue input cold) rs vs →
+      rs.Pairwise (fun a b => locationOf input.locations a.1 ≠ locationOf input.locations b.1) →
+      (vs.map fun root => root.reg_or_slot.val).Nodup from this aligned (separated.sublist keeps)
+  intro rs vs matched
+  induction matched with
+  | nil => simp
+  | @cons row root rs vs related tail ih =>
+    intro distinct
+    obtain ⟨head, rest⟩ := List.pairwise_cons.mp distinct
+    refine List.nodup_cons.mpr ⟨?_, ih rest⟩
+    intro duplicate
+    obtain ⟨other, member, same⟩ := List.mem_map.mp duplicate
+    obtain ⟨prior, retained, expected⟩ := forall₂_right_member tail _ member
+    obtain ⟨off, selected, rfl⟩ := related
+    obtain ⟨otherOff, otherSelected, rfl⟩ := expected
+    have noAlias := ordinary_separate placement accepted spillFits otherSelected selected
+      (Ne.symm (head prior retained))
+    apply noAlias
+    have first := (value_frame_offset bounded frameBound otherSelected).1
+    have second := (value_frame_offset bounded frameBound selected).1
+    change (IScalar.cast .I16 otherOff).val = (IScalar.cast .I16 off).val at same
+    rwa [first, second] at same
+
+private theorem nodup_map_complement {α β : Type} (test : α → Bool) (label : α → β)
+    {rows : List α}
+    (yes : ((rows.filter test).map label).Nodup)
+    (no : ((rows.filter fun r => !(test r)).map label).Nodup)
+    (separate : ∀ a ∈ rows.filter test, ∀ b ∈ rows.filter (fun r => !(test r)), label a ≠ label b) :
+    (rows.map label).Nodup := by
+  induction rows with
+  | nil => simp
+  | cons item rest ih =>
+    have tailSeparate : ∀ a ∈ rest.filter test, ∀ b ∈ rest.filter (fun r => !(test r)), label a ≠ label b := by
+      intro a ha b hb
+      apply separate a (List.mem_filter.mpr
+        ⟨List.mem_cons_of_mem _ (List.mem_filter.mp ha).1, (List.mem_filter.mp ha).2⟩) b
+      exact List.mem_filter.mpr
+        ⟨List.mem_cons_of_mem _ (List.mem_filter.mp hb).1, (List.mem_filter.mp hb).2⟩
+    cases selected : test item
+    · have here : item ∈ (item :: rest).filter (fun r => !(test r)) := by simp [selected]
+      simp only [List.filter_cons, selected, Bool.false_eq_true, ite_false] at yes
+      simp only [List.filter_cons, selected, Bool.not_false, ite_true, List.map_cons,
+        List.nodup_cons] at no
+      refine List.nodup_cons.mpr ⟨?_, ih yes no.2 tailSeparate⟩
+      intro duplicate
+      obtain ⟨other, member, same⟩ := List.mem_map.mp duplicate
+      cases tagged : test other
+      · exact no.1 (List.mem_map.mpr ⟨other, List.mem_filter.mpr ⟨member, by simp [tagged]⟩, same⟩)
+      · exact (separate other (List.mem_filter.mpr ⟨List.mem_cons_of_mem _ member, tagged⟩) item here) same
+    · have here : item ∈ (item :: rest).filter test := by simp [selected]
+      simp only [List.filter_cons, selected, Bool.not_true, Bool.false_eq_true, ite_false] at no
+      simp only [List.filter_cons, selected, ite_true, List.map_cons, List.nodup_cons] at yes
+      refine List.nodup_cons.mpr ⟨?_, ih yes.2 no tailSeparate⟩
+      intro duplicate
+      obtain ⟨other, member, same⟩ := List.mem_map.mp duplicate
+      cases tagged : test other
+      · exact (separate item here other
+          (List.mem_filter.mpr ⟨List.mem_cons_of_mem _ member, by simp [tagged]⟩)) same.symm
+      · exact yes.1 (List.mem_map.mpr ⟨other, List.mem_filter.mpr ⟨member, tagged⟩, same⟩)
+
+/-- A stack-map root set occupies distinct frame words. Every ordinary
+root word also ends before every 32-byte match-state region in the row. -/
+theorem safepoint_regions_and_nodup {f : ssa.SsaFunction}
+    {input : StackMapInputs} {layout : MachFrameLayout} {frame spill : U32}
+    (placement : StackMapFrame input layout frame)
+    {types : alloc.vec.Vec ssa.ValType} {t : Target}
+    (accepted : LocationsOK t spill types input.locations) (spillFits : spill.val ≤ layout.spillBytes)
+    (frameBound : frame ≤ mach.MAX_FRAME_BYTES)
+    {source : lower_rt.Safepoint} {target : mach.MachSafepoint}
+    (roots : SafepointRoots f input source target)
+    (ordinary : OrdinaryRootKinds source.roots.val)
+    (noninterfering : Noninterfering input.locations (source.roots.val.map Prod.fst)) :
+    (∀ plain ∈ ordinaryRoots target.roots.val, ∀ web ∈ binaryRoots target.roots.val,
+       plain.reg_or_slot.val + 8 ≤ web.reg_or_slot.val) ∧
+    ((ordinaryRoots target.roots.val).map fun r => r.reg_or_slot.val).Nodup ∧
+    (target.roots.val.map fun r => r.reg_or_slot.val).Nodup := by
+  obtain ⟨_, cold, _, _, described⟩ := roots
+  obtain ⟨uniqueWebs, values⟩ := described ordinary
+  have within := placement.offsetsFit accepted spillFits
+  have bounds : ∀ plain ∈ ordinaryRoots target.roots.val, ∀ web ∈ binaryRoots target.roots.val,
+      plain.reg_or_slot.val + 8 ≤ web.reg_or_slot.val := by
+    intro plain atPlain web atWeb
+    obtain ⟨_, _, values⟩ := values
+    obtain ⟨_, _, ⟨off, chosen, rfl⟩⟩ := forall₂_right_member values plain atPlain
+    obtain ⟨_, _, selected, align⟩ := uniqueWebs
+    obtain ⟨tag, member, webRoot⟩ := forall₂_right_member align web atWeb
+    have exactWeb := (web_root_offset within frameBound (selected tag member) webRoot).1
+    have room := ordinary_below_web placement accepted spillFits chosen
+    have exactPlain := (value_frame_offset within frameBound chosen).1
+    change (IScalar.cast .I16 off).val + 8 ≤ web.reg_or_slot.val
+    rw [exactPlain, exactWeb, placement.webBase]
+    omega
+  have valuesUnique := ordinary_offsets_nodup placement accepted spillFits frameBound noninterfering values
+  have websUnique := uniqueWebs.unique_offsets within frameBound
+  refine ⟨bounds, valuesUnique, ?_⟩
+  open Classical in
+  apply nodup_map_complement (fun r => decide (r.root_kind = .BinaryMatchBase)) _ websUnique valuesUnique
+  intro web atWeb value atValue
+  have separate := bounds value atValue web atWeb
+  omega
+
+/-- The production mapper's accepted table inherits the per-safepoint frame
+separation and uniqueness facts. The LowerRt source rows at each point are
+ordinary and use pairwise distinct simultaneously live physical locations. -/
+theorem map_safepoints_frame_regions {low : lower_rt.LowFunction}
+    {input : StackMapInputs} {layout : MachFrameLayout} {frame spill : U32}
+    (placement : StackMapFrame input layout frame)
+    {t : Target} (accepted : LocationsOK t spill low.ssa.val_types input.locations)
+    (spillFits : spill.val ≤ layout.spillBytes)
+    (source : ∀ point ∈ low.safepoints.val, OrdinaryRootKinds point.roots.val ∧
+      Noninterfering input.locations (point.roots.val.map Prod.fst))
+    {maps : alloc.vec.Vec mach.MachSafepoint}
+    (run : mach.map_safepoints low input.consts input.raw input.webs input.webBase
+      input.locations input.saved frame = ok (.Ok maps)) :
+    List.Forall₂ (fun before after => SafepointRoots low.ssa input before after ∧
+      (∀ plain ∈ ordinaryRoots after.roots.val, ∀ web ∈ binaryRoots after.roots.val,
+       plain.reg_or_slot.val + 8 ≤ web.reg_or_slot.val) ∧
+      ((ordinaryRoots after.roots.val).map fun root => root.reg_or_slot.val).Nodup ∧
+      (after.roots.val.map fun root => root.reg_or_slot.val).Nodup)
+      low.safepoints.val maps.val := by
+  obtain ⟨related, frameBound⟩ := map_safepoints_roots run
+  suffices ∀ {xs ys}, List.Forall₂ (SafepointRoots low.ssa input) xs ys →
+      (∀ point ∈ xs, OrdinaryRootKinds point.roots.val ∧
+        Noninterfering input.locations (point.roots.val.map Prod.fst)) →
+      List.Forall₂ (fun before after => SafepointRoots low.ssa input before after ∧
+        (∀ plain ∈ ordinaryRoots after.roots.val, ∀ web ∈ binaryRoots after.roots.val,
+         plain.reg_or_slot.val + 8 ≤ web.reg_or_slot.val) ∧
+        ((ordinaryRoots after.roots.val).map fun root => root.reg_or_slot.val).Nodup ∧
+        (after.roots.val.map fun root => root.reg_or_slot.val).Nodup) xs ys from this related source
+  intro xs ys paired
+  induction paired with
+  | nil => exact fun _ => .nil
+  | cons matched _ ih =>
+    intro valid
+    obtain ⟨ordinary, independent⟩ := valid _ List.mem_cons_self
+    exact .cons ⟨matched, safepoint_regions_and_nodup placement accepted spillFits frameBound matched
+      ordinary independent⟩ (ih fun point member => valid point (List.mem_cons_of_mem _ member))
 
 end BeamcProofs.Sim.SsaToMach.MachLowerStackMap
