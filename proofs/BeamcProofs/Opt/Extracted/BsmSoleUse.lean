@@ -6,12 +6,14 @@
 import BeamcCore.Opt.BsmExt
 import BeamcProofs.Opt.Extracted.BsmCandidate
 import BeamcProofs.Opt.Extracted.BsmFeasibility
+import BeamcProofs.Opt.Extracted.BsmProduction
 
 namespace BeamcProofs.Opt.Extracted.Bsm
 
 open Aeneas Aeneas.Std Result ControlFlow BeamcCore.Opt
 open BeamcProofs.Ssa (add1_ok bind_eq_ok cast_usize spec_iff_ok)
-open Specret (read_row)
+open Specret (open_row read_row)
+open MergeBlocks (clone_vals)
 
 /-- Semantic meaning of `sole_use_at_start f h si c = ok true`:
 no terminator in `f` and no instruction `(b, k) ≠ (h, si)` in `f` reads `c`. -/
@@ -354,13 +356,155 @@ theorem hoist_one_ext_loop0_sound {f : ssa.SsaFunction} {header p : Usize}
             exact ⟨sb, tgt, args, hsbAt, hterm⟩
     · cases Result.ok_injective hstep
 
-/-- **PR #410 Production `hoist_one` Soundness Certificate**:
-Whenever the real extracted PR #410 `BsmExt.opt.bsm.hoist_one` performs a rewrite
-(`worked = true`), it is guaranteed to have passed `sole_use_at_start` (`SoleUseAtStart`),
-`fail_region_clean`, `FeasibleIncoming`, AND `HasContextEdge`.
-In particular, NO retained instruction `(b, k) ≠ (h, si)` and NO terminator in `before`
-reads the hoisted header parameter `c` — discharging the `bs_repro5` retained-site
-obligation directly from the extracted Rust pass! -/
+private theorem clone_incoming_ext (es : Incoming) :
+    alloc.vec.CloneVec.clone (BuiltinClone (U32 × U32)) es = ok es := by
+  obtain ⟨slice, copied, same⟩ := (spec_iff_ok _ _).mp
+    (Slice.clone_spec (s := es.slice) (clone := (BuiltinClone (U32 × U32)).clone) (fun _ _ => rfl))
+  subst slice
+  unfold alloc.vec.CloneVec.clone
+  change Std.bind (Slice.clone (BuiltinClone (U32 × U32)).clone es.slice) _ = _
+  rw [copied, bind_ok]
+
+/-- **PR #410 Production `hoist_one` Full Certificate**:
+Every run of the real extracted PR #410 `BsmExt.opt.bsm.hoist_one` either leaves
+`(before, facts)` unchanged (`worked = false`) or produces a full `Hoist` rewrite
+certificate together with `SoleUseAtStart` (no retained instruction `(b, k) ≠ (h, edit.index)`
+and no terminator reads `edit.parameter`) and `HasContextEdge`. -/
+theorem hoist_one_ext {before after : ssa.SsaFunction} {facts next : opt.facts.Facts}
+    {fi h : Usize} {worked : Bool}
+    (hrun : BsmExt.opt.bsm.hoist_one before facts fi h = ok (worked, after, next)) :
+    (worked = false ∧ after = before ∧ next = facts) ∨
+    (worked = true ∧ ∃ (fxMid : opt.facts.Facts) (edit : Hoist before after facts fxMid fi h),
+      SoleUseAtStart before h edit.index edit.parameter ∧
+      HasContextEdge before edit.position edit.marks edit.incoming) := by
+  unfold BsmExt.opt.bsm.hoist_one at hrun
+  obtain ⟨block, atBlock, hrun⟩ := (bind_eq_ok _ _ _).mp hrun
+  obtain ⟨decision, selected, hrun⟩ := (bind_eq_ok _ _ _).mp hrun
+  cases decision with
+  | none =>
+    cases Result.ok_injective hrun
+    exact .inl ⟨rfl, rfl, rfl⟩
+  | some idx =>
+    obtain ⟨instr, instruction, hrun⟩ := (bind_eq_ok _ _ _).mp hrun
+    obtain ⟨⟨actual, atActual, dsts, args, fail, rfl, _, _⟩, _⟩ := header_start_shape selected
+    have selectedAt := read_row instruction
+    simp only [BeamcProofs.Ssa.deref_val] at atActual
+    have same := Option.some.inj (selectedAt.symm.trans atActual)
+    subst instr
+    simp only [lift, bind_ok] at hrun
+    obtain ⟨result, resultRead, hrun⟩ := (bind_eq_ok _ _ _).mp hrun
+    obtain ⟨param, paramRead, hrun⟩ := (bind_eq_ok _ _ _).mp hrun
+    obtain ⟨position, positionRead, hrun⟩ := (bind_eq_ok _ _ _).mp hrun
+    split at hrun
+    · cases Result.ok_injective hrun
+      exact .inl ⟨rfl, rfl, rfl⟩
+    · rename_i present
+      split at hrun
+      · cases Result.ok_injective hrun
+        exact .inl ⟨rfl, rfl, rfl⟩
+      · rename_i distinct
+        obtain ⟨sole, hsole, hrun⟩ := (bind_eq_ok _ _ _).mp hrun
+        cases sole <;> simp only [Bool.false_eq_true, ↓reduceIte] at hrun
+        · cases Result.ok_injective hrun
+          exact .inl ⟨rfl, rfl, rfl⟩
+        · rw [clone_vals, bind_ok] at hrun
+          obtain ⟨clean, failure, hrun⟩ := (bind_eq_ok _ _ _).mp hrun
+          cases clean <;> simp only [Bool.false_eq_true, ↓reduceIte] at hrun
+          · cases Result.ok_injective hrun
+            exact .inl ⟨rfl, rfl, rfl⟩
+          · obtain ⟨marks, classification, hrun⟩ := (bind_eq_ok _ _ _).mp hrun
+            obtain ⟨edges, predecessorScan, hrun⟩ := (bind_eq_ok _ _ _).mp hrun
+            obtain ⟨group, incomingRead, hrun⟩ := (bind_eq_ok _ _ _).mp hrun
+            rw [clone_incoming_ext, bind_ok] at hrun
+            obtain ⟨empty, emptyCheck, hrun⟩ := (bind_eq_ok _ _ _).mp hrun
+            cases empty <;> simp only [Bool.false_eq_true, ↓reduceIte] at hrun
+            · obtain ⟨⟨feas, hasCtx⟩, hloop0, hrun⟩ := (bind_eq_ok _ _ _).mp hrun
+              obtain ⟨possible, sideCheck, hrun⟩ := (bind_eq_ok _ _ _).mp hrun
+              cases possible <;> simp only [Bool.false_eq_true, ↓reduceIte] at hrun
+              · cases Result.ok_injective hrun
+                exact .inl ⟨rfl, rfl, rfl⟩
+              · cases hasCtx <;> simp only [Bool.false_eq_true, ↓reduceIte] at hrun
+                · cases Result.ok_injective hrun
+                  exact .inl ⟨rfl, rfl, rfl⟩
+                · obtain ⟨⟨id, modAtom, funAtom, arity, conv, paramTypes, retTypes, blocks, valTypes, fx⟩,
+                      emission, hrun⟩ := (bind_eq_ok _ _ _).mp hrun
+                  let inserted : ssa.SsaFunction := ⟨id, modAtom, funAtom, arity, conv, paramTypes, retTypes, blocks, valTypes⟩
+                  obtain ⟨⟨fxVals', param'⟩, hfxReset, hrun1⟩ := (bind_eq_ok _ _ _).mp hrun
+                  have hparamEq : param' = param := by
+                    split at hfxReset
+                    · obtain ⟨_, _, hfxReset⟩ := (bind_eq_ok _ _ _).mp hfxReset
+                      obtain ⟨_, _, hfxReset⟩ := (bind_eq_ok _ _ _).mp hfxReset
+                      exact (Prod.mk.inj (Result.ok_injective hfxReset)).2.symm
+                    · exact (Prod.mk.inj (Result.ok_injective hfxReset)).2.symm
+                  subst param'
+                  obtain ⟨⟨row, clear⟩, atRow, hrun2⟩ := (bind_eq_ok _ _ _).mp hrun1
+                  simp only [core.mem.replace] at hrun2
+                  obtain ⟨trim, removal, hrun3⟩ := (bind_eq_ok _ _ _).mp hrun2
+                  obtain ⟨⟨emptyRow, write⟩, reopened, hrun4⟩ := (bind_eq_ok _ _ _).mp hrun3
+                  obtain ⟨substTable, identity, hrun5⟩ := (bind_eq_ok _ _ _).mp hrun4
+                  obtain ⟨⟨_, set⟩, atResult, hrun6⟩ := (bind_eq_ok _ _ _).mp hrun5
+                  simp only [alloc.vec.Vec.deref_mut] at hrun6
+                  obtain ⟨⟨output, rest⟩, substRun, hrun7⟩ := (bind_eq_ok _ _ _).mp hrun6
+                  cases Result.ok_injective hrun7
+                  obtain ⟨allowedTrue, noSides⟩ := no_side_entries sideCheck
+                  subst allowedTrue
+                  obtain ⟨hFeas, hCtxEdge⟩ := hoist_one_ext_loop0_sound hloop0
+                  obtain ⟨beforeRemoval, putClear⟩ := open_row atRow
+                  obtain ⟨afterClear, putTrim⟩ := open_row reopened
+                  obtain ⟨resultSlot, putSubst⟩ := open_row atResult
+                  have hasSlot : substTable.val[result.val]?.isSome = true := by
+                    rw [cast_usize] at resultSlot
+                    rw [resultSlot]
+                    rfl
+                  exact .inr ⟨rfl, fx, {
+                    block := block
+                    atHeader := read_row atBlock
+                    index := idx
+                    selected := selected
+                    dsts := dsts
+                    args := args
+                    result := result
+                    parameter := param
+                    fail := fail
+                    start := selectedAt
+                    dst := read_row resultRead
+                    arg := read_row paramRead
+                    position := position
+                    sourceSlot := positionRead
+                    slotPresent := present
+                    distinct := distinct
+                    failureCheck := failure
+                    marks := marks
+                    classification := classification
+                    edges := edges
+                    predecessorScan := predecessorScan
+                    incoming := group
+                    atIncoming := read_row incomingRead
+                    hasIncoming := not_empty emptyCheck
+                    accepted := hFeas
+                    noSideEntries := noSides
+                    inserted := inserted
+                    emitted := emit_edges (after := inserted) emission
+                    insertedHeader := row
+                    beforeRemoval := beforeRemoval
+                    trimmed := trim
+                    removed := remove_start removal
+                    cleared := clear { row with instrs := alloc.vec.Vec.new ssa.SsaInstr }
+                    clearHeader := by rw [putClear]
+                    emptyHeader := emptyRow
+                    reopened := afterClear
+                    substitution := substTable
+                    identity := identity
+                    replaceResult := hasSlot
+                    prepared := { inserted with blocks := write { emptyRow with instrs := trim } }
+                    preparedEq := by rw [putTrim]
+                    rest := rest
+                    substituted := by rwa [← putSubst]
+                  }, sole_use_at_start_sound hsole, hCtxEdge⟩
+            · cases Result.ok_injective hrun
+              exact .inl ⟨rfl, rfl, rfl⟩
+
+/-- **PR #410 Production `hoist_one` Soundness Certificate** (projection of `hoist_one_ext`). -/
 theorem hoist_one_ext_sole_use {before after : ssa.SsaFunction} {facts next : opt.facts.Facts}
     {fi h : Usize}
     (hrun : BsmExt.opt.bsm.hoist_one before facts fi h = ok (true, after, next)) :
@@ -373,59 +517,10 @@ theorem hoist_one_ext_sole_use {before after : ssa.SsaFunction} {facts next : op
       SoleUseAtStart before h idx c ∧
       FeasibleIncoming before h pidx marks es ∧
       HasContextEdge before pidx marks es := by
-  unfold BsmExt.opt.bsm.hoist_one at hrun
-  obtain ⟨blk, hblk, hrun⟩ := (bind_eq_ok _ _ _).mp hrun
-  obtain ⟨dec, hsel, hrun⟩ := (bind_eq_ok _ _ _).mp hrun
-  cases dec with
-  | none => cases Result.ok_injective hrun
-  | some idx =>
-    obtain ⟨ins, hins, hrun⟩ := (bind_eq_ok _ _ _).mp hrun
-    obtain ⟨⟨actual, hact, dsts, args, fail, rfl, _, _⟩, _⟩ := header_start_shape hsel
-    have hinsAt := read_row hins
-    simp only [BeamcProofs.Ssa.deref_val] at hact
-    cases Option.some.inj (hinsAt.symm.trans hact)
-    simp only [lift, bind_ok] at hrun
-    obtain ⟨m, hm, hrun⟩ := (bind_eq_ok _ _ _).mp hrun
-    obtain ⟨c, hc, hrun⟩ := (bind_eq_ok _ _ _).mp hrun
-    obtain ⟨pidx, hpidx, hrun⟩ := (bind_eq_ok _ _ _).mp hrun
-    split at hrun
-    · cases Result.ok_injective hrun
-    · split at hrun
-      · cases Result.ok_injective hrun
-      · obtain ⟨sole, hsole, hrun⟩ := (bind_eq_ok _ _ _).mp hrun
-        cases sole with
-        | false => cases Result.ok_injective hrun
-        | true =>
-          simp only [↓reduceIte] at hrun
-          obtain ⟨_, _, hrun⟩ := (bind_eq_ok _ _ _).mp hrun
-          obtain ⟨clean, _, hrun⟩ := (bind_eq_ok _ _ _).mp hrun
-          cases clean with
-          | false => cases Result.ok_injective hrun
-          | true =>
-            simp only [↓reduceIte] at hrun
-            obtain ⟨marks, _, hrun⟩ := (bind_eq_ok _ _ _).mp hrun
-            obtain ⟨edges, _, hrun⟩ := (bind_eq_ok _ _ _).mp hrun
-            obtain ⟨v, _, hrun⟩ := (bind_eq_ok _ _ _).mp hrun
-            obtain ⟨es, _, hrun⟩ := (bind_eq_ok _ _ _).mp hrun
-            obtain ⟨emp, _, hrun⟩ := (bind_eq_ok _ _ _).mp hrun
-            cases emp with
-            | true => cases Result.ok_injective hrun
-            | false =>
-              simp only [Bool.false_eq_true, ↓reduceIte] at hrun
-              obtain ⟨⟨feas, hasCtx⟩, hloop0, hrun⟩ := (bind_eq_ok _ _ _).mp hrun
-              obtain ⟨feas1, hloop1, hrun⟩ := (bind_eq_ok _ _ _).mp hrun
-              cases feas1 with
-              | false => cases Result.ok_injective hrun
-              | true =>
-                simp only [↓reduceIte] at hrun
-                cases hasCtx with
-                | false => cases Result.ok_injective hrun
-                | true =>
-                  have hfeasTrue : feas = true := (no_side_entries hloop1).1
-                  subst hfeasTrue
-                  obtain ⟨hFeas, hCtxEdge⟩ := hoist_one_ext_loop0_sound hloop0
-                  exact ⟨blk, idx, dsts, args, m, c, fail, pidx, marks, es,
-                    read_row hblk, hinsAt, read_row hm, read_row hc,
-                    sole_use_at_start_sound hsole, hFeas, hCtxEdge⟩
+  rcases hoist_one_ext hrun with ⟨hfalse, _, _⟩ | ⟨_, _, edit, hsole, hctx⟩
+  · cases hfalse
+  · exact ⟨edit.block, edit.index, edit.dsts, edit.args, edit.result, edit.parameter,
+      edit.fail, edit.position, edit.marks, edit.incoming,
+      edit.atHeader, edit.start, edit.dst, edit.arg, hsole, edit.accepted, hctx⟩
 
 end BeamcProofs.Opt.Extracted.Bsm

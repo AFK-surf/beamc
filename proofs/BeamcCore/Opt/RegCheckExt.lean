@@ -178,7 +178,7 @@ def opt.regcheck.check_assignments_mach
     opt.regcheck.ASSIGN_OK 0#usize
 
 /-- [beamc_core::opt::regcheck::build_loc_tables]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 331:4-338:5
+    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 334:4-341:5
     Visibility: public -/
 @[rust_loop_body]
 def opt.regcheck.build_loc_tables_loop.body
@@ -215,7 +215,7 @@ def opt.regcheck.build_loc_tables_loop.body
   else ok (done (loc, is_spill))
 
 /-- [beamc_core::opt::regcheck::build_loc_tables]: loop 0:
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 331:4-338:5
+    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 334:4-341:5
     Visibility: public -/
 @[rust_loop]
 def opt.regcheck.build_loc_tables_loop
@@ -229,7 +229,7 @@ def opt.regcheck.build_loc_tables_loop
     (loc, is_spill, k)
 
 /-- [beamc_core::opt::regcheck::build_loc_tables]:
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 325:0-340:1
+    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 328:0-343:1
     Visibility: public -/
 def opt.regcheck.build_loc_tables
   (nv : Std.Usize) (w : witness.FuncRegAllocWitness) :

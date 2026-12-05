@@ -322,6 +322,9 @@ pub fn check_assignments_mach(
 
 /// Build dense per-value `(loc, is_spill)` lookup tables of length `nv` from `w.assignments`.
 /// Pure Aeneas-extractable core of `validate_function`.
+///
+/// Precondition: callers must validate `w` with `check_assignments` or `check_assignments_mach`
+/// first so every `(v, _)` entry satisfies `(v.0 as usize) < nv`.
 pub fn build_loc_tables(nv: usize, w: &FuncRegAllocWitness) -> (Vec<u32>, Vec<bool>) {
     let mut loc: Vec<u32> = Vec::new();
     loc.resize(nv, LOC_NONE);

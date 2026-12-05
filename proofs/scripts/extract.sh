@@ -37,7 +37,7 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
-ALL_SLICES=(abi encode opt beam lower-rt lift mach)
+ALL_SLICES=(abi encode opt beam lower-rt lift mach regcheck-ext bsm-ext)
 if [ ${#SLICES[@]} -eq 0 ]; then SLICES=("${ALL_SLICES[@]}"); fi
 
 # --- Slice definitions: output directory + Charon start points. ---------------------------

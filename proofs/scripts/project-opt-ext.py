@@ -65,24 +65,61 @@ def project(generated, opt_dir, dest_file, namespace, allow_changed):
     if not body.endswith(ns_end):
         raise SystemExit(f"Unexpected namespace boundary in Funs.lean for {namespace}")
 
-    kept = []
-    for group in split_groups(body.removesuffix(ns_end)):
+    groups = split_groups(body.removesuffix(ns_end))
+    parsed = []
+    for group in groups:
         declared = dict(declarations(group))
         if not declared:
             raise SystemExit(f"Unexpected declaration fragment: {group[:100]}")
-        reused = declared.keys() & canonical.keys()
-        if reused and not allow_changed:
-            if reused != declared.keys():
-                raise SystemExit(f"Mixed canonical and new declarations: {sorted(declared)}")
-            for name in reused:
-                if declared[name] != canonical[name]:
-                    raise SystemExit(f"Declaration differs from canonical {name}")
-            continue
-        if reused and allow_changed:
-            # Skip unchanged canonical helpers; keep updated/new definitions in the child namespace.
+        parsed.append((group, declared))
+
+    if not allow_changed:
+        kept_indices = set()
+        for idx, (group, declared) in enumerate(parsed):
+            reused = declared.keys() & canonical.keys()
+            if reused:
+                if reused != declared.keys():
+                    raise SystemExit(f"Mixed canonical and new declarations: {sorted(declared)}")
+                for name in reused:
+                    if declared[name] != canonical[name]:
+                        raise SystemExit(f"Declaration differs from canonical {name}")
+                continue
+            kept_indices.add(idx)
+    else:
+        kept_indices = set()
+        kept_symbols = set()
+        for idx, (group, declared) in enumerate(parsed):
+            reused = declared.keys() & canonical.keys()
             if reused == declared.keys() and all(declared[n] == canonical[n] for n in reused):
                 continue
-        kept.append("\n".join(line.rstrip() for line in group.rstrip().splitlines()))
+            kept_indices.add(idx)
+            kept_symbols.update(declared.keys())
+        # Reverse-reference fixed-point closure: any group whose declaration bodies
+        # reference a kept symbol must also be retained in the child namespace so
+        # callers bind to the updated definitions rather than falling back to canonical.
+        decl_texts = [
+            " ".join(declared.values()) for _, declared in parsed
+        ]
+        changed = True
+        while changed and kept_symbols:
+            changed = False
+            pat = re.compile(
+                r"(?<![A-Za-z0-9_'.])(?:"
+                + "|".join(re.escape(sym) for sym in sorted(kept_symbols, key=len, reverse=True))
+                + r")(?![A-Za-z0-9_'.])"
+            )
+            for idx, (_, declared) in enumerate(parsed):
+                if idx in kept_indices:
+                    continue
+                if pat.search(decl_texts[idx]):
+                    kept_indices.add(idx)
+                    kept_symbols.update(declared.keys())
+                    changed = True
+
+    kept = [
+        "\n".join(line.rstrip() for line in parsed[idx][0].rstrip().splitlines())
+        for idx in sorted(kept_indices)
+    ]
 
     # Replace generated Types/FunsExternal imports with canonical BeamcCore.Opt.Funs.
     lines = []

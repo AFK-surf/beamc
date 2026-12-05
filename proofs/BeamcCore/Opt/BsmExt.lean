@@ -441,4 +441,68 @@ def opt.bsm.hoist_one
               else ok (false, f, fx)
             else ok (false, f, fx)
 
+/-- [beamc_core::opt::bsm::hoist_starts]: loop body 0:
+    Source: 'crates/beamc-core/src/opt/bsm.rs', lines 189:4-194:5
+    Visibility: public -/
+@[rust_loop_body]
+def opt.bsm.hoist_starts_loop.body
+  (fi : Std.Usize) (f : ssa.SsaFunction) (fx : opt.facts.Facts) (n : Std.U32)
+  (h : Std.Usize) :
+  Result (ControlFlow (ssa.SsaFunction × opt.facts.Facts × Std.U32 ×
+    Std.Usize) (ssa.FuncId × Std.U32 × Std.U32 × Std.U16 × ssa.CallConv ×
+    (alloc.vec.Vec ssa.ValType) × (alloc.vec.Vec ssa.ValType) ×
+    (alloc.vec.Vec ssa.SsaBlock) × (alloc.vec.Vec ssa.ValType) ×
+    opt.facts.Facts × Std.U32))
+  := do
+  let i := alloc.vec.Vec.len f.blocks
+  if h < i
+  then
+    let (b, f1, fx1) ← opt.bsm.hoist_one f fx fi h
+    let n1 ← if b
+               then n + 1#u32
+               else ok n
+    let h1 ← h + 1#usize
+    ok (cont (f1, fx1, n1, h1))
+  else
+    ok (done (f.id, f.mod_atom, f.fun_atom, f.arity, f.conv, f.param_types,
+      f.ret_types, f.blocks, f.val_types, fx, n))
+
+/-- [beamc_core::opt::bsm::hoist_starts]: loop 0:
+    Source: 'crates/beamc-core/src/opt/bsm.rs', lines 189:4-194:5
+    Visibility: public -/
+@[rust_loop]
+def opt.bsm.hoist_starts_loop
+  (f : ssa.SsaFunction) (fx : opt.facts.Facts) (fi : Std.Usize) (n : Std.U32)
+  (h : Std.Usize) :
+  Result (ssa.FuncId × Std.U32 × Std.U32 × Std.U16 × ssa.CallConv ×
+    (alloc.vec.Vec ssa.ValType) × (alloc.vec.Vec ssa.ValType) ×
+    (alloc.vec.Vec ssa.SsaBlock) × (alloc.vec.Vec ssa.ValType) ×
+    opt.facts.Facts × Std.U32)
+  := do
+  loop
+    (fun (f1, fx1, n1, h1) => opt.bsm.hoist_starts_loop.body fi f1 fx1 n1 h1)
+    (f, fx, n, h)
+
+/-- [beamc_core::opt::bsm::hoist_starts]:
+    Source: 'crates/beamc-core/src/opt/bsm.rs', lines 186:0-196:1
+    Visibility: public -/
+def opt.bsm.hoist_starts
+  (f : ssa.SsaFunction) (fx : opt.facts.Facts) (fi : Std.Usize) :
+  Result (Std.U32 × ssa.SsaFunction × opt.facts.Facts)
+  := do
+  let (fi1, i, i1, i2, cc, v, v1, v2, v3, fx1, n) ←
+    opt.bsm.hoist_starts_loop f fx fi 0#u32 1#usize
+  ok (n,
+    {
+      id := fi1,
+      mod_atom := i,
+      fun_atom := i1,
+      arity := i2,
+      conv := cc,
+      param_types := v,
+      ret_types := v1,
+      blocks := v2,
+      val_types := v3
+    }, fx1)
+
 end BeamcCore.Opt.BsmExt
