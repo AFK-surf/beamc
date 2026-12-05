@@ -291,18 +291,22 @@ fn flags_dead_after(ops: &[MachOp], start: usize) -> bool {
     false
 }
 
-fn dec_inc_flags_ok(ops: &[MachOp], next: usize) -> bool {
+fn dec_inc_flags_ok(ops: &[MachOp], next: usize, label_pos: &[usize]) -> bool {
     match ops.get(next) {
-        Some(
-            MachOp::Jcc {
-                cond: Cond::Eq | Cond::Ne | Cond::Lt | Cond::Le | Cond::Gt | Cond::Ge,
-                ..
-            }
-            | MachOp::SetCC {
-                cond: Cond::Eq | Cond::Ne | Cond::Lt | Cond::Le | Cond::Gt | Cond::Ge,
-                ..
-            },
-        ) => flags_dead_after(ops, next + 1),
+        Some(MachOp::Jcc {
+            cond: Cond::Eq | Cond::Ne | Cond::Lt | Cond::Le | Cond::Gt | Cond::Ge,
+            label,
+        }) => {
+            let lu = *label as usize;
+            flags_dead_after(ops, next + 1)
+                && lu < label_pos.len()
+                && label_pos[lu] != usize::MAX
+                && flags_dead_after(ops, label_pos[lu] + 1)
+        }
+        Some(MachOp::SetCC {
+            cond: Cond::Eq | Cond::Ne | Cond::Lt | Cond::Le | Cond::Gt | Cond::Ge,
+            ..
+        }) => flags_dead_after(ops, next + 1),
         _ => flags_dead_after(ops, next),
     }
 }
@@ -436,7 +440,7 @@ pub(super) fn emit_mem_pair(
         // `sub/add $1, r64` (4 B) -> `dec/inc r64` (3 B) when CF is unobserved.
         // `DEC`/`INC` set OF, SF, ZF, AF, PF identically to `SUB`/`ADD $1`, leaving CF untouched.
         [MachOp::AluRI { op: op @ (AluOp::Add | AluOp::Sub), dst, imm: 1 }, ..]
-            if *dst < FPR_BASE && dec_inc_flags_ok(ops, i + 1) =>
+            if *dst < FPR_BASE && dec_inc_flags_ok(ops, i + 1, label_pos) =>
         {
             let digit = if *op == AluOp::Add { 0 } else { 1 };
             e.op_rr(true, &[0xFF], digit, *dst, false);
@@ -716,38 +720,77 @@ mod tests {
         );
         assert_eq!(&e.buf, &[0x48, 0x8D, 0x47, 0xF0]);
 
-        // `sub r14, 1; jle` -> `dec r14` (49 FF CE), while unsigned `jb` preserves `sub`.
+        // `sub r14, 1; jle` -> `dec r14` (49 FF CE) when both fallthrough and target kill flags.
         e.buf.clear();
         let reds = [
             MachOp::AluRI { op: AluOp::Sub, dst: 14, imm: 1 },
             MachOp::Jcc { cond: Cond::Le, label: 0 },
             MachOp::Ret,
+            MachOp::Label(0),
+            MachOp::Ret,
         ];
-        assert_eq!(emit_mem_pair(&mut e, &reds, 0, &[]), 1);
+        assert_eq!(emit_mem_pair(&mut e, &reds, 0, &[3]), 1);
         assert_eq!(&e.buf, &[0x49, 0xFF, 0xCE]);
+
+        // If the `Jcc` target reads CF (`Ult`), preserve `sub`.
+        e.buf.clear();
+        let target_reads_cf = [
+            MachOp::AluRI { op: AluOp::Sub, dst: 14, imm: 1 },
+            MachOp::Jcc { cond: Cond::Le, label: 0 },
+            MachOp::Ret,
+            MachOp::Label(0),
+            MachOp::Jcc { cond: Cond::Ult, label: 1 },
+            MachOp::Label(1),
+            MachOp::Ret,
+        ];
+        assert_eq!(emit_mem_pair(&mut e, &target_reads_cf, 0, &[3, 5]), 0);
 
         e.buf.clear();
         let unsigned_sub = [
             MachOp::AluRI { op: AluOp::Sub, dst: 14, imm: 1 },
             MachOp::Jcc { cond: Cond::Ult, label: 0 },
             MachOp::Ret,
+            MachOp::Label(0),
+            MachOp::Ret,
         ];
-        assert_eq!(emit_mem_pair(&mut e, &unsigned_sub, 0, &[]), 0);
+        assert_eq!(emit_mem_pair(&mut e, &unsigned_sub, 0, &[3]), 0);
 
-        // `Prim` with fail flag in bit 32 (`(1 << 32) | 2`) shares a `$beamc.s2.i1` stub.
+        // `Prim` (both 4-op and 3-op production forms) with fail flag in bit 32 (`(1 << 32) | 2`)
+        // share a single `$beamc.s2.i1` stub.
         e.buf.clear();
         let mut relocs = Vec::new();
         let mut prims = Vec::new();
-        let mut pcs = [u32::MAX];
-        let prim_fail = [
+        let mut pcs = [u32::MAX; 3];
+        let prim_fail_4 = [
             MachOp::MovRR { dst: X86_REGS.args[0], src: X86_REGS.ctx },
             MachOp::PrimDesc { dst: X86_REGS.args[1], local: 5 },
             MachOp::MovRI { dst: X86_REGS.args[2], imm: (1u64 << 32) | 2 },
             MachOp::CallRt { sym: RtSym::Prim, safepoint: 0 },
         ];
-        assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &prim_fail, false), 4);
+        assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &prim_fail_4, false), 4);
+        let prim_fail_3 = [
+            MachOp::PrimDesc { dst: X86_REGS.args[1], local: 7 },
+            MachOp::MovRI { dst: X86_REGS.args[2], imm: (1u64 << 32) | 2 },
+            MachOp::CallRt { sym: RtSym::Prim, safepoint: 1 },
+        ];
+        assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &prim_fail_3, false), 3);
+
+        // `CallWithCtx` emits `call stub` with safepoint recorded right after the 5-byte call,
+        // and resolves to `mov rdi, r15; jmp rel32; ud2`.
+        let cw_start = e.buf.len();
+        let cw = [
+            MachOp::MovRR { dst: X86_REGS.args[0], src: X86_REGS.ctx },
+            MachOp::CallRt { sym: RtSym::RecvRemove, safepoint: 2 },
+        ];
+        assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &cw, false), 2);
+        assert_eq!(pcs[2], (cw_start + 5) as u32);
+
         resolve(&mut e, &mut relocs).unwrap();
-        assert_eq!(relocs.len(), 1);
-        assert_eq!(relocs[0].symbol, "beamrt_prim_thunk");
+        assert_eq!(relocs.len(), 2);
+        assert!(relocs.iter().any(|r| r.symbol == "beamrt_prim_thunk"));
+        assert!(relocs.iter().any(|r| r.symbol == "beamrt_recv_remove_thunk"));
+        // Verify `CallWithCtx` stub body starts with `mov rdi, r15` (`4C 89 FF`) + `jmp rel32` (`E9`).
+        let cw_stub = target(&e, cw_start);
+        assert_eq!(&e.buf[cw_stub..cw_stub + 4], &[0x4C, 0x89, 0xFF, 0xE9]);
     }
 }

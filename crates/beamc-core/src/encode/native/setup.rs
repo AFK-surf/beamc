@@ -56,7 +56,8 @@ impl MatchCfg {
     }
 
     fn raise_allowed(self, _rest: &[MachOp]) -> bool {
-        // `Raise` never returns normally on either architecture; always outline its setup.
+        // `Raise` never returns normally on either architecture; outline its setup
+        // (any trailing `Jmp`/`Trap` remains in the caller).
         true
     }
 }
@@ -519,13 +520,17 @@ pub(super) fn match_site(ops: &[MachOp], cfg: MatchCfg) -> Option<MatchedSite> {
     }
 
     // 5. Generic `[MovRR(args[0], ctx), CallRt(sym)]` outlining (saves 3 B on x86-64, 4 B on AArch64).
+    // Explicitly exclude `GrowStack` which uses its own dedicated frame-size ABI.
     if with_ctx {
         if let [MachOp::CallRt { sym, safepoint }, ..] = rest {
-            return Some(MatchedSite::plain(
-                Setup::CallWithCtx(NativeThunk::from_rt(*sym)),
-                2,
-                Some(*safepoint),
-            ));
+            let thunk = NativeThunk::from_rt(*sym);
+            if thunk != NativeThunk::GrowStack {
+                return Some(MatchedSite::plain(
+                    Setup::CallWithCtx(thunk),
+                    2,
+                    Some(*safepoint),
+                ));
+            }
         }
     }
     None

@@ -88,36 +88,33 @@ fn deflate_level(input: &[u8], level: Compression) -> Option<Vec<u8>> {
     encoder.finish().ok()
 }
 
-pub(crate) fn push_block(
-    chunk: &[u8],
-    blocks: &mut Vec<ReflectionBlock>,
-    payload: &mut Vec<u8>,
-) -> Option<()> {
-    let offset = u32::try_from(payload.len()).ok()?;
-    let raw_len = u32::try_from(chunk.len()).ok()?;
-    let packed = deflate(chunk)?;
-    let len = if packed.len() < chunk.len() {
-        payload.extend_from_slice(&packed);
-        u32::try_from(packed.len()).ok()?
-    } else {
-        payload.extend_from_slice(chunk);
-        raw_len | REFLECTION_RAW_BLOCK
-    };
-    blocks.push(ReflectionBlock {
-        raw_len,
-        offset,
-        len,
-    });
-    Some(())
+pub(crate) fn pack_chunks_par(chunks: &[&[u8]]) -> Option<(Vec<ReflectionBlock>, Vec<u8>)> {
+    let deflated: Vec<Option<Vec<u8>>> = crate::pipeline::par_map(chunks, |_, &chunk| deflate(chunk));
+    let mut blocks = Vec::with_capacity(chunks.len());
+    let mut payload = Vec::new();
+    for (&chunk, packed) in chunks.iter().zip(deflated) {
+        let offset = u32::try_from(payload.len()).ok()?;
+        let raw_len = u32::try_from(chunk.len()).ok()?;
+        let packed = packed?;
+        let len = if packed.len() < chunk.len() {
+            payload.extend_from_slice(&packed);
+            u32::try_from(packed.len()).ok()?
+        } else {
+            payload.extend_from_slice(chunk);
+            raw_len | REFLECTION_RAW_BLOCK
+        };
+        blocks.push(ReflectionBlock {
+            raw_len,
+            offset,
+            len,
+        });
+    }
+    Some((blocks, payload))
 }
 
 fn pack_blocks_fixed(raw: &[u8], block_bytes: usize) -> Option<(Vec<ReflectionBlock>, Vec<u8>)> {
-    let mut blocks = Vec::new();
-    let mut payload = Vec::new();
-    for chunk in raw.chunks(block_bytes) {
-        push_block(chunk, &mut blocks, &mut payload)?;
-    }
-    Some((blocks, payload))
+    let chunks: Vec<&[u8]> = raw.chunks(block_bytes).collect();
+    pack_chunks_par(&chunks)
 }
 
 fn replace(program: &mut CompiledProgram, range: Range<usize>, mut bytes: Vec<u8>) -> Option<u32> {
@@ -454,20 +451,22 @@ fn pack_prims(program: &mut CompiledProgram) -> Option<()> {
         offsets.push(0);
         offsets.sort_unstable();
         offsets.dedup();
+        let mut chunk_slices: Vec<&[u8]> = Vec::new();
         let mut chunk_start = 0usize;
         let mut last_off = 0usize;
         for &off in &offsets {
             if off > chunk_start && off - chunk_start > PACKED_PRIM_BLOCK_BYTES && last_off > chunk_start {
-                push_block(&blob_raw[chunk_start..last_off], &mut blob_recs, &mut blob_payload)?;
+                chunk_slices.push(&blob_raw[chunk_start..last_off]);
                 blob_starts.push(u32::try_from(chunk_start).ok()?);
                 chunk_start = last_off;
             }
             last_off = off;
         }
         if chunk_start < blob_raw.len() {
-            push_block(&blob_raw[chunk_start..], &mut blob_recs, &mut blob_payload)?;
+            chunk_slices.push(&blob_raw[chunk_start..]);
             blob_starts.push(u32::try_from(chunk_start).ok()?);
         }
+        (blob_recs, blob_payload) = pack_chunks_par(&chunk_slices)?;
     }
 
     let mut bytes = Vec::new();

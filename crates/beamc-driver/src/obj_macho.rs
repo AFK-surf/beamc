@@ -74,11 +74,26 @@ pub fn write_macho(p: &CompiledProgram) -> Result<Vec<u8>, String> {
     }
     let metadata = metadata_descriptor(p);
     let level = crate::standalone_metadata_compression(metadata.is_some());
-    let literal_stream = LiteralStream::compress(p, level, metadata.is_some());
+    let (literal_stream, packed_pcln, shared_roots) = if crate::pipeline::worker_threads() > 1 {
+        std::thread::scope(|s| {
+            let lit_h = s.spawn(|| LiteralStream::compress(p, level, metadata.is_some()));
+            let pcln_h = s.spawn(|| PackedPcln::compress(p, level, metadata.is_some()));
+            let stack = metadata.and_then(|descriptor| SharedStackRoots::encode(p, descriptor));
+            (
+                lit_h.join().expect("literal stream compression panicked"),
+                pcln_h.join().expect("pcln compression panicked"),
+                stack,
+            )
+        })
+    } else {
+        (
+            LiteralStream::compress(p, level, metadata.is_some()),
+            PackedPcln::compress(p, level, metadata.is_some()),
+            metadata.and_then(|descriptor| SharedStackRoots::encode(p, descriptor)),
+        )
+    };
     let stream = literal_stream.as_ref();
-    let packed_pcln = PackedPcln::compress(p, level, metadata.is_some());
     let pcln = packed_pcln.as_ref();
-    let shared_roots = metadata.and_then(|descriptor| SharedStackRoots::encode(p, descriptor));
     let stack = shared_roots.as_ref();
     let rodata_len = LiteralStream::rodata_len(stream, pcln, stack, p);
     // Section addresses (object-file virtual layout starts at 0).

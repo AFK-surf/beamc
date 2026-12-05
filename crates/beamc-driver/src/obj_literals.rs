@@ -72,20 +72,37 @@ impl LiteralStream {
             return None;
         }
         let raw = p.rodata.get(start..end)?;
-        let mut encoder = ZlibEncoder::new(Vec::new(), level);
-        encoder.write_all(raw).ok()?;
-        let mut compressed = encoder.finish().ok()?;
-        let mut format = PACKED_LITERAL_DEFLATE_TABLE;
         let storage_len = u32_at(
             &p.relro,
             header + offset_of!(PackedLiteralAreaHeader, storage_len),
         )?;
-        if standalone && raw.len() >= PACKED_LITERAL_COLUMN_WORDS && storage_len.is_multiple_of(8) {
-            if let Some(columns) = compress_literal_columns(raw, storage_len as usize / 8, level) {
-                if columns.len().next_multiple_of(8) < compressed.len().next_multiple_of(8) {
-                    compressed = columns;
-                    format = PACKED_LITERAL_COLUMN_DEFLATE_TABLE;
-                }
+        let try_columns =
+            standalone && raw.len() >= PACKED_LITERAL_COLUMN_WORDS && storage_len.is_multiple_of(8);
+        let deflate_plain = || -> Option<Vec<u8>> {
+            let mut encoder = ZlibEncoder::new(Vec::new(), level);
+            encoder.write_all(raw).ok()?;
+            encoder.finish().ok()
+        };
+        let (plain_res, columns_res) = if try_columns && crate::pipeline::worker_threads() > 1 {
+            std::thread::scope(|s| {
+                let col_h = s.spawn(|| compress_literal_columns(raw, storage_len as usize / 8, level));
+                let plain = deflate_plain();
+                let cols = col_h.join().ok().flatten();
+                (plain, cols)
+            })
+        } else {
+            let plain = deflate_plain();
+            let cols = try_columns
+                .then(|| compress_literal_columns(raw, storage_len as usize / 8, level))
+                .flatten();
+            (plain, cols)
+        };
+        let mut compressed = plain_res?;
+        let mut format = PACKED_LITERAL_DEFLATE_TABLE;
+        if let Some(columns) = columns_res {
+            if columns.len().next_multiple_of(8) < compressed.len().next_multiple_of(8) {
+                compressed = columns;
+                format = PACKED_LITERAL_COLUMN_DEFLATE_TABLE;
             }
         }
         let saved = (record - start).checked_sub(compressed.len().next_multiple_of(8))?;
