@@ -46,7 +46,7 @@ private theorem write_extra {regs : mach.MoveRegs} {base : MoveBases} {m : MStat
     · have previous : done.val[k]? = some false := by
         simpa [alloc.vec.Vec.set_val_eq, same, Ne.symm same] using pending
       exact before.ordinary k (by omega) previous
-  · apply copy_values layout before.values run (by simp [destMember])
+  · apply copy_values layout before.values run (by simp [sourceMember]) (by simp [destMember])
       (extra_source_safe layout (List.mem_append_left _ sourceMember))
     intro k original loc atOriginal selected
     by_cases same : k = j.val
@@ -260,7 +260,8 @@ private theorem read_extra {regs : mach.MoveRegs} {base : MoveBases} {m : MState
   have same : original = src := Option.some.inj (sourceNow.symm.trans atSrc)
   subst original
   have ordinary := layout.extraDirection src (List.mem_of_getElem? sourceBefore) extra dst destMember
-  apply copy_values layout before run (by simp [destMember])
+  have sourceMember := List.mem_of_getElem? sourceBefore
+  apply copy_values layout before run (by simp [sourceMember]) (by simp [destMember])
   · cases dst <;> first | trivial | exact (ordinary trivial).elim
   · intro k original loc located selected
     by_cases later : k ∈ deferred.map UScalar.val
