@@ -243,8 +243,12 @@ fn heap_bs_read(
     let cursor = heap_bs_cursor(s, args, bits, exhausted, slow)?;
     let HeapCursor { base, position, remaining, index, .. } = cursor;
     let multibyte = if utf8 { new_label(s) } else { slow };
-    let value = if utf8 { call_scratch(s, args, &[base, position, remaining])? } else { base };
-    read.load(s, value, base, index);
+    let value = if utf8 || !read.is_pow2_bytes() {
+        call_scratch(s, args, &[base, position, remaining])?
+    } else {
+        base
+    };
+    read.load_with_remaining(s, value, base, index, Some(remaining));
     read.check_value(s, value, index, multibyte);
 
     heap_bs_advance(s, &cursor, bits);
@@ -376,7 +380,9 @@ fn sel_heap_bs(
     fail: Option<BlockId>,
 ) -> Result<(), CompileError> {
     let read = match op {
-        PrimOp::BsGet { kind, flags, .. } => Read::for_get(*kind, bs_const_bits(&s.plan.consts, op, args), *flags),
+        PrimOp::BsGet { kind, flags, .. } => {
+            Read::for_heap_get(*kind, bs_const_bits(&s.plan.consts, op, args), *flags)
+        }
         _ => None,
     };
     let minimum = match op {
@@ -513,7 +519,7 @@ fn can_inline_heap_bs(s: &Sel, op: &PrimOp, args: &[ValId], dsts: &[ValId]) -> b
         }
         PrimOp::BsGet { kind: BsKind::Integer, flags, .. } => {
             args.len() == 2 && dsts.len() == 1
-                && Read::for_get(BsKind::Integer, bs_const_bits(&s.plan.consts, op, args), *flags).is_some()
+                && Read::for_heap_get(BsKind::Integer, bs_const_bits(&s.plan.consts, op, args), *flags).is_some()
         }
         PrimOp::BsGet { kind: BsKind::Utf8, .. } => args.len() == 1 && dsts.len() == 1,
         _ => false,
