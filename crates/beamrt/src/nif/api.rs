@@ -243,18 +243,30 @@ pub extern "C" fn enif_make_uint(_env: *mut ErlNifEnv, i: c_uint) -> ErlNifTerm 
 }
 #[no_mangle]
 pub unsafe extern "C" fn enif_make_long(env: *mut ErlNifEnv, i: c_long) -> ErlNifTerm {
+    if let Some(s) = beamc_core::abi::encode_small(i) {
+        return r(s);
+    }
     r(envr(env).heap.int(i))
 }
 #[no_mangle]
 pub unsafe extern "C" fn enif_make_ulong(env: *mut ErlNifEnv, i: c_ulong) -> ErlNifTerm {
+    if i <= (i64::MAX >> beamc_core::abi::SMALL_SHIFT) as c_ulong {
+        return r(crate::term::Eterm::small(i as i64).0);
+    }
     r(envr(env).heap.uint(i))
 }
 #[no_mangle]
 pub unsafe extern "C" fn enif_make_int64(env: *mut ErlNifEnv, i: i64) -> ErlNifTerm {
+    if let Some(s) = beamc_core::abi::encode_small(i) {
+        return r(s);
+    }
     r(envr(env).heap.int(i))
 }
 #[no_mangle]
 pub unsafe extern "C" fn enif_make_uint64(env: *mut ErlNifEnv, i: u64) -> ErlNifTerm {
+    if i <= (i64::MAX >> beamc_core::abi::SMALL_SHIFT) as u64 {
+        return r(crate::term::Eterm::small(i as i64).0);
+    }
     r(envr(env).heap.uint(i))
 }
 #[no_mangle]
@@ -266,8 +278,13 @@ pub unsafe extern "C" fn enif_make_double(env: *mut ErlNifEnv, d: f64) -> ErlNif
     r(e.heap.float(d))
 }
 
-fn get_int_in<T: TryFrom<i128>>(term: ErlNifTerm) -> Option<T> {
-    heap::int_value(t(term)).and_then(|v| T::try_from(v).ok())
+#[inline(always)]
+fn get_int_in<T: TryFrom<i64> + TryFrom<i128>>(term: ErlNifTerm) -> Option<T> {
+    let et = crate::term::Eterm(t(term));
+    if let Some(v) = et.as_small() {
+        return T::try_from(v).ok();
+    }
+    heap::int_value(et.0).and_then(|v| T::try_from(v).ok())
 }
 
 #[no_mangle]

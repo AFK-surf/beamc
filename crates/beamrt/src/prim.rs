@@ -1408,10 +1408,20 @@ fn nif_loaded(m: Eterm, f: Eterm, arity: Eterm) -> bool {
 extern "C" fn prim_impl(ctx: *mut ProcessCtx, desc: u64, nargs: u64) -> u64 {
     let p = unsafe { from_ctx(ctx) };
     let desc = descriptor(desc);
-    if matches!(desc, Some((OP_RECV_NEXT, _))) {
-        // Advancing a receive cursor cannot allocate, raise, or read any operands.
-        p.mbox.advance();
-        return 1;
+    if let Some((op, _)) = desc {
+        if op == OP_RECV_NEXT {
+            // Advancing a receive cursor cannot allocate, raise, or read any operands.
+            p.mbox.advance();
+            return 1;
+        }
+        if op == OP_NIF_START {
+            // Checking whether a NIF is loaded cannot allocate, GC, or raise.
+            return if (nargs & !PRIM_BRANCH_ONLY) == 3 {
+                b(nif_loaded(p.x(0), p.x(1), p.x(2)))
+            } else {
+                1
+            };
+        }
     }
     let n = ((nargs & !PRIM_BRANCH_ONLY) as usize).min(abi::CTX_X_MAX_ARGS);
     p.live_x = n;

@@ -655,11 +655,6 @@ impl TimerWheel {
     }
 
     fn fire_slot(&mut self, slot: usize, now: u64, fired: &mut Vec<Timer>) {
-        let start = fired.len();
-        let multiple = self.slots[slot]
-            .later
-            .first_key_value()
-            .is_some_and(|(&deadline, _)| deadline <= now);
         while let Some(queue) = self.slots[slot].pop_due(now) {
             let mut index = queue.head;
             while index != NO_TIMER {
@@ -667,11 +662,6 @@ impl TimerWheel {
                 fired.extend(self.take_node(index));
                 index = next;
             }
-        }
-        // A catch-up across several revolutions can expire several distinct
-        // deadlines from this same slot. Preserve the old wheel's slot order.
-        if multiple {
-            fired[start..].sort_unstable_by_key(|timer| timer.order);
         }
         self.update_slot(slot);
     }
@@ -1264,6 +1254,7 @@ impl Scheduler {
         // never race with the spawning thread's `OnceLock::set`.
         let _ = self.thread.set(std::thread::current());
         SCHED_ID.with(|s| s.set(self.id));
+        crate::nif::set_thread_type(crate::nif::ffi::ERL_NIF_THR_NORMAL_SCHEDULER);
         let mut mfa_cache = Box::new(crate::exports::fast_mfa::Cache::new());
         let mfa_cache_ptr = &raw mut *mfa_cache;
         let rt = runtime();

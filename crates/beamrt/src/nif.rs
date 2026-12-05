@@ -687,6 +687,7 @@ fn install(
         let (word, mask) = module_bit(mod_atom);
         NIF_MODULES[word].fetch_or(mask, Ordering::Release);
         NIF_GEN.fetch_add(1, Ordering::Release);
+        crate::exports::invalidate_call_cache();
     }
     Ok(m)
 }
@@ -721,7 +722,7 @@ pub fn lookup(module: u32, function: u32, arity: u32) -> Option<Arc<NifExport>> 
 }
 
 type ExportKey = (u32, u32, u32);
-const EXPORT_CACHE_SLOTS: usize = 4;
+const EXPORT_CACHE_SLOTS: usize = 64;
 
 #[derive(Clone, Copy)]
 struct CachedExport {
@@ -1001,6 +1002,53 @@ pub struct NifCall {
 unsafe impl Send for NifCall {}
 
 impl NifCall {
+    /// Fast path for normal (non-dirty) NIFs with `arity <= 16`: avoids zeroing a 128-byte
+    /// argument buffer and skips constructing `NifCall` unless `enif_schedule_nif` is invoked.
+    #[inline]
+    pub(crate) fn run_normal_inline(
+        nif: &NifExport,
+        process: &mut Process,
+        arity: usize,
+    ) -> Result<NifOutcome, Box<Self>> {
+        debug_assert!(dirty_kind(nif.flags).is_none() && arity <= 16);
+        let mut words = [core::mem::MaybeUninit::<Term>::uninit(); 16];
+        for (index, slot) in words[..arity].iter_mut().enumerate() {
+            slot.write(process.x(index).0);
+        }
+        let _g = if thread_type() == ERL_NIF_THR_UNDEFINED {
+            Some(ThreadTypeGuard::enter(ERL_NIF_THR_NORMAL_SCHEDULER))
+        } else {
+            None
+        };
+        let mut env = ErlNifEnv::on_process(nif.module_ptr, process);
+        // SAFETY: `words[..arity]` was initialized above and `env` stays live for the call.
+        let result = unsafe {
+            (nif.fptr)(&mut env, arity as c_int, words.as_ptr().cast())
+        } as Term;
+        if env.has_exception() {
+            return Ok(NifOutcome::Error(env.exception));
+        }
+        match env.scheduled.take() {
+            None => Ok(NifOutcome::Return(result)),
+            Some(Scheduled {
+                fptr, flags, args, ..
+            }) => {
+                let mut call = Box::new(Self {
+                    module: nif.module_ptr,
+                    fptr,
+                    flags,
+                    args: NifArgs::Owned(args),
+                    timeslice_pct: env.timeslice_pct,
+                    phase: NifPhase::Normal,
+                });
+                match call.run_here(process, None) {
+                    Some(out) => Ok(out),
+                    None => Err(call),
+                }
+            }
+        }
+    }
+
     pub(crate) fn prepare(nif: &NifExport, process: &Process, arity: usize) -> Self {
         Self {
             module: nif.module_ptr,

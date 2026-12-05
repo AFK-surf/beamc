@@ -49,8 +49,19 @@ pub unsafe fn make_resource<A: TermAlloc + ?Sized>(
 /// `Y_DIRTY_DONE` and finishes on a normal scheduler. Meanwhile the normal scheduler
 /// thread keeps running other BEAM processes.
 pub fn call_nif_xregs(p: &mut Process, nif: &Arc<NifExport>, arity: usize) -> u64 {
+    call_nif_xregs_ref(p, nif, arity)
+}
+
+pub(crate) fn call_nif_xregs_ref(p: &mut Process, nif: &NifExport, arity: usize) -> u64 {
     if let Some(call) = p.nif_call.take() {
         return step_nif(p, call);
+    }
+
+    if nif.dirty().is_none() && arity <= 16 {
+        return match NifCall::run_normal_inline(nif, p, arity) {
+            Ok(out) => finish_nif(p, out),
+            Err(call) => park_nif(p, call),
+        };
     }
 
     let mut call = NifCall::prepare(nif, p, arity);

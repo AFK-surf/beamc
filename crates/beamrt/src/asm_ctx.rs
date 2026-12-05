@@ -1722,9 +1722,11 @@ macro_rules! compiled_thunks {
             );
         }
 
-        /// Resolve common exact comparisons (word-only immediate mismatches, local refs,
-        /// 2-tuples, and byte-aligned heap binaries) on the process stack without
-        /// switching to the OS stack.
+        /// Resolve common comparisons on the process stack without switching to the OS stack:
+        /// - Identical terms (both `exact == 1` and `exact == 0`)
+        /// - Small-integer ordering (`exact == 0`)
+        /// - Byte-aligned binaries (`HDR_HEAP_BIN`, `HDR_REFC_BIN`, 1-level `HDR_SUB_BIN`)
+        /// - 2-tuples, 2-word local refs, and word-only immediate mismatches (`exact == 1`)
         ///
         /// Preserves all allocatable GP and FP registers outside the 4 argument registers and
         /// return register (x86-64: preserves `rbx, rbp, r8, r9, r12, xmm0..xmm13`;
@@ -1738,10 +1740,10 @@ macro_rules! compiled_thunks {
             #[cfg(target_arch = "x86_64")]
             core::arch::naked_asm!(
                 ".p2align 6",
-                "test rcx, rcx",
-                "jz 5f",
                 "cmp rsi, rdx",
                 "je 4f",
+                "test rcx, rcx",
+                "jz 12f",
                 "lea eax, [rsi - {boxed}]",
                 "lea r10d, [rdx - {boxed}]",
                 "or eax, r10d",
@@ -1749,58 +1751,16 @@ macro_rules! compiled_thunks {
                 "jnz 11f",
                 "mov r10, [rsi - {boxed}]",
                 "mov r11, [rdx - {boxed}]",
-                // Fast path 1: 2-word local HDR_REF (word 0 is unique identity;
-                // word 1 is alias routing state, ignored by exact equality).
-                "cmp r10, {ref2}",
-                "jne 6f",
-                "cmp r11, {ref2}",
-                "jne 7f",
-                "mov r10, [rsi + {first}]",
-                "xor eax, eax",
-                "cmp r10, [rdx + {first}]",
-                "setne al",
-                "ret",
-                "7:",
-                "and r11d, {subtag_mask}",
-                "cmp r11d, {hdr_ref}",
-                "je 5f",
-                "mov eax, 1",
-                "ret",
-                // Fast path 2: 2-tuple header, elem0/elem1 identity, or word-only
-                // immediate mismatch (placed right after REF_2 for L1I locality).
-                "6:",
-                "cmp r10, {tuple2}",
-                "jne 8f",
-                "cmp r11, {tuple2}",
-                "jne 3f",
-                "mov r10, [rsi + {first}]",
-                "mov r11, [rdx + {first}]",
-                "cmp r10, r11",
-                "jne 2f",
-                "mov r10, [rsi + {second}]",
-                "mov r11, [rdx + {second}]",
-                "cmp r10, r11",
-                "je 4f",
-                "2:",
-                "and r10d, {word_immed}",
-                "cmp r10d, {word_immed}",
-                "je 3f",
-                "and r11d, {word_immed}",
-                "cmp r11d, {word_immed}",
-                "je 3f",
-                "jmp {slow}",
-                // Fast path 3: byte-aligned HDR_HEAP_BIN vs HDR_HEAP_BIN.
-                "8:",
+                // Fast path 1: byte-aligned bitstrings (HDR_REFC_BIN / HDR_HEAP_BIN / HDR_SUB_BIN).
                 "mov eax, r10d",
                 "and eax, {subtag_mask}",
-                "cmp eax, {hdr_heap_bin}",
-                "jne 5f",
-                "mov eax, r11d",
-                "and eax, {subtag_mask}",
-                "cmp eax, {hdr_heap_bin}",
-                "jne 5f",
-                "cmp r10, r11",
-                "jne 5f",
+                "sub eax, {hdr_refc_bin}",
+                "cmp eax, {bin_span}",
+                "ja 6f",
+                "and r11d, {subtag_mask}",
+                "sub r11d, {hdr_refc_bin}",
+                "cmp r11d, {bin_span}",
+                "ja 3f",
                 "mov r10, [rsi + {first}]",
                 "cmp r10, [rdx + {first}]",
                 "jne 3f",
@@ -1808,6 +1768,12 @@ macro_rules! compiled_thunks {
                 "jz 4f",
                 "test r10b, 7",
                 "jnz 5f",
+                // Both are byte-aligned binaries with identical non-zero bit_len.
+                // Ultra-fast subcase: HDR_HEAP_BIN vs HDR_HEAP_BIN (word-padded on heap).
+                "cmp eax, 4",
+                "jne 13f",
+                "cmp r11d, 4",
+                "jne 13f",
                 // No fallback to `slow` past this point; rsi/rdx/rcx are free.
                 "lea rsi, [rsi + {bin_data}]",
                 "lea rdx, [rdx + {bin_data}]",
@@ -1831,6 +1797,161 @@ macro_rules! compiled_thunks {
                 "test r11, r11",
                 "setnz al",
                 "ret",
+                // General byte-aligned binary compare (HEAP_BIN / REFC_BIN / 1-level SUB_BIN).
+                // Resolve ptr_a into r10, then ptr_b into r11 without clobbering rsi/rdx/rcx
+                // until both pointers are validated.
+                "13:",
+                "cmp eax, 4",
+                "jne 14f",
+                "lea r10, [rsi + {bin_data}]",
+                "jmp 16f",
+                "14:",
+                "test eax, eax",
+                "jnz 15f",
+                "mov r10, [rsi + {refc_blob}]",
+                "mov r10, [r10 + {rc_data}]",
+                "jmp 16f",
+                "15:",
+                "mov r10, [rsi + {sub_off}]",
+                "test r10b, 7",
+                "jnz 5f",
+                "btr r10, {match_ctx_bit}",
+                "shr r10, 3",
+                "mov rax, [rsi + {sub_orig}]",
+                "mov r11d, [rax - {boxed}]",
+                "and r11d, {subtag_mask}",
+                "cmp r11d, {hdr_heap_bin}",
+                "jne 150f",
+                "lea r10, [rax + r10 + {bin_data}]",
+                "jmp 16f",
+                "150:",
+                "cmp r11d, {hdr_refc_bin}",
+                "jne 5f",
+                "mov rax, [rax + {refc_blob}]",
+                "add r10, [rax + {rc_data}]",
+                // Resolve ptr_b into r11.
+                "16:",
+                "mov eax, [rdx - {boxed}]",
+                "and eax, {subtag_mask}",
+                "cmp eax, {hdr_heap_bin}",
+                "jne 160f",
+                "lea r11, [rdx + {bin_data}]",
+                "jmp 17f",
+                "160:",
+                "cmp eax, {hdr_refc_bin}",
+                "jne 161f",
+                "mov r11, [rdx + {refc_blob}]",
+                "mov r11, [r11 + {rc_data}]",
+                "jmp 17f",
+                "161:",
+                "mov r11, [rdx + {sub_off}]",
+                "test r11b, 7",
+                "jnz 5f",
+                "btr r11, {match_ctx_bit}",
+                "shr r11, 3",
+                "mov rax, [rdx + {sub_orig}]",
+                "mov ecx, [rax - {boxed}]",
+                "and ecx, {subtag_mask}",
+                "cmp ecx, {hdr_heap_bin}",
+                "jne 162f",
+                "lea r11, [rax + r11 + {bin_data}]",
+                "jmp 17f",
+                "162:",
+                "cmp ecx, {hdr_refc_bin}",
+                "jne 22f",
+                "mov rax, [rax + {refc_blob}]",
+                "add r11, [rax + {rc_data}]",
+                // Point of no return: r10 = ptr_a, r11 = ptr_b, rcx = byte_len > 0.
+                // Page-boundary-safe compare (zero out-of-bounds reads).
+                "17:",
+                "mov rcx, [rsi + {first}]",
+                "shr rcx, 3",
+                "cmp rcx, 8",
+                "jb 19f",
+                "mov rsi, [r10 + rcx - 8]",
+                "cmp rsi, [r11 + rcx - 8]",
+                "jne 3f",
+                "sub rcx, 8",
+                "jz 4f",
+                "18:",
+                "mov rsi, [r10]",
+                "cmp rsi, [r11]",
+                "jne 3f",
+                "add r10, 8",
+                "add r11, 8",
+                "sub rcx, 8",
+                "ja 18b",
+                "xor eax, eax",
+                "ret",
+                "19:",
+                "test cl, 4",
+                "jz 20f",
+                "mov esi, [r10]",
+                "cmp esi, [r11]",
+                "jne 3f",
+                "add r10, 4",
+                "add r11, 4",
+                "20:",
+                "test cl, 2",
+                "jz 21f",
+                "movzx esi, word ptr [r10]",
+                "movzx edx, word ptr [r11]",
+                "cmp esi, edx",
+                "jne 3f",
+                "add r10, 2",
+                "add r11, 2",
+                "21:",
+                "test cl, 1",
+                "jz 4f",
+                "movzx eax, byte ptr [r10]",
+                "movzx edx, byte ptr [r11]",
+                "xor eax, edx",
+                "setnz al",
+                "ret",
+                "22:",
+                "mov ecx, 1",
+                "jmp {slow}",
+                // Fast path 2: 2-tuple header, elem0/elem1 identity, or word-only
+                // immediate mismatch.
+                "6:",
+                "cmp r10, {tuple2}",
+                "jne 8f",
+                "cmp r11, {tuple2}",
+                "jne 3f",
+                "mov r10, [rsi + {first}]",
+                "mov r11, [rdx + {first}]",
+                "cmp r10, r11",
+                "jne 2f",
+                "mov r10, [rsi + {second}]",
+                "mov r11, [rdx + {second}]",
+                "cmp r10, r11",
+                "je 4f",
+                "2:",
+                "and r10d, {word_immed}",
+                "cmp r10d, {word_immed}",
+                "je 3f",
+                "and r11d, {word_immed}",
+                "cmp r11d, {word_immed}",
+                "je 3f",
+                "jmp {slow}",
+                // Fast path 3: 2-word local HDR_REF (word 0 is unique identity;
+                // word 1 is alias routing state, ignored by exact equality).
+                "8:",
+                "cmp r10, {ref2}",
+                "jne 5f",
+                "cmp r11, {ref2}",
+                "jne 7f",
+                "mov r10, [rsi + {first}]",
+                "xor eax, eax",
+                "cmp r10, [rdx + {first}]",
+                "setne al",
+                "ret",
+                "7:",
+                "and r11d, {subtag_mask}",
+                "cmp r11d, {hdr_ref}",
+                "je 5f",
+                "mov eax, 1",
+                "ret",
                 // Non-boxed exact mismatch: if either operand is a word-only
                 // immediate (atom, small, or nil), exact equality is impossible.
                 "11:",
@@ -1848,27 +1969,48 @@ macro_rules! compiled_thunks {
                 "4:",
                 "xor eax, eax",
                 "ret",
+                // Non-exact (`exact == 0`, `a != b`): small-integer ordering on process stack.
+                "12:",
+                "mov eax, esi",
+                "and eax, edx",
+                "and eax, {small_mask}",
+                "cmp eax, {tag_small}",
+                "jne 5f",
+                "mov rax, -1",
+                "mov r10d, 1",
+                "cmp rsi, rdx",
+                "cmovg rax, r10",
+                "ret",
                 "5:",
                 "jmp {slow}",
                 primary = const abi::TAG_PRIMARY_MASK,
                 boxed = const abi::TAG_PRIMARY_BOXED,
+                small_mask = const abi::TAG_SMALL_MASK,
+                tag_small = const abi::TAG_SMALL,
                 word_immed = const WORD_IMMED_MASK,
                 subtag_mask = const crate::term::cmp_fast_layout::SUBTAG_MASK,
                 hdr_ref = const crate::term::cmp_fast_layout::REF_SUBTAG,
+                hdr_refc_bin = const crate::term::cmp_fast_layout::REFC_BIN_SUBTAG,
                 hdr_heap_bin = const crate::term::cmp_fast_layout::HEAP_BIN_SUBTAG,
+                bin_span = const crate::term::cmp_fast_layout::BIN_SUBTAG_SPAN,
                 ref2 = const crate::term::cmp_fast_layout::REF_2_HEADER,
                 tuple2 = const crate::term::cmp_fast_layout::TUPLE_2_HEADER,
                 first = const crate::term::cmp_fast_layout::FIRST_WORD,
                 second = const TUPLE_SECOND_WORD,
                 bin_data = const crate::term::cmp_fast_layout::HEAP_BIN_DATA_OFF,
+                refc_blob = const crate::term::cmp_fast_layout::REFC_BIN_BLOB_OFF,
+                sub_off = const crate::term::cmp_fast_layout::SUB_BIN_OFFSET_OFF,
+                sub_orig = const crate::term::cmp_fast_layout::SUB_BIN_ORIG_OFF,
+                rc_data = const crate::term::cmp_fast_layout::RC_BINARY_DATA_OFF,
+                match_ctx_bit = const crate::term::cmp_fast_layout::MATCH_CTX_BIT,
                 slow = sym cmp_on_os,
             );
             #[cfg(target_arch = "aarch64")]
             core::arch::naked_asm!(
                 ".p2align 6",
-                "cbz x3, 5f",
                 "cmp x1, x2",
                 "b.eq 4f",
+                "cbz x3, 12f",
                 "sub x15, x1, #{boxed}",
                 "sub x16, x2, #{boxed}",
                 "orr x15, x15, x16",
@@ -1876,22 +2018,160 @@ macro_rules! compiled_thunks {
                 "b.ne 11f",
                 "ldur x15, [x1, #-{boxed}]",
                 "ldur x16, [x2, #-{boxed}]",
-                // Fast path 1: 2-word local HDR_REF.
-                "cmp x15, #{ref2}",
-                "b.ne 6f",
-                "cmp x16, #{ref2}",
-                "b.ne 7f",
+                // Fast path 1: byte-aligned bitstrings (HDR_REFC_BIN / HDR_HEAP_BIN / HDR_SUB_BIN).
+                "and x17, x15, #{subtag_mask}",
+                "sub x17, x17, #{hdr_refc_bin}",
+                "cmp x17, #{bin_span}",
+                "b.hi 6f",
+                "and x16, x16, #{subtag_mask}",
+                "sub x16, x16, #{hdr_refc_bin}",
+                "cmp x16, #{bin_span}",
+                "b.hi 3f",
                 "ldur x15, [x1, #{first}]",
                 "ldur x16, [x2, #{first}]",
                 "cmp x15, x16",
+                "b.ne 3f",
+                "cbz x15, 4f",
+                "tst x15, #7",
+                "b.ne 5f",
+                // Ultra-fast subcase: HDR_HEAP_BIN vs HDR_HEAP_BIN (word-padded on heap).
+                "cmp x17, #4",
+                "b.ne 13f",
+                "ldur x16, [x2, #-{boxed}]",
+                "and x16, x16, #{subtag_mask}",
+                "cmp x16, #{hdr_heap_bin}",
+                "b.ne 13f",
+                // No fallback to `slow` past this point; x1/x2/x3 are free.
+                "add x1, x1, #{bin_data}",
+                "add x2, x2, #{bin_data}",
+                "9:",
+                "cmp x15, #64",
+                "b.ls 10f",
+                "ldr x16, [x1], #8",
+                "ldr x17, [x2], #8",
+                "cmp x16, x17",
+                "b.ne 3f",
+                "sub x15, x15, #64",
+                "b 9b",
+                "10:",
+                "ldr x16, [x1]",
+                "ldr x17, [x2]",
+                "eor x16, x16, x17",
+                "mov x3, #64",
+                "sub x3, x3, x15",
+                "lsl x16, x16, x3",
+                "cmp x16, #0",
                 "cset x0, ne",
                 "ret",
-                "7:",
+                // General byte-aligned binary compare (HEAP_BIN / REFC_BIN / 1-level SUB_BIN).
+                // x17 holds (subtag_a - hdr_refc_bin): 0=REFC, 4=HEAP, 8=SUB.
+                "13:",
+                "cmp x17, #4",
+                "b.ne 14f",
+                "add x15, x1, #{bin_data}",
+                "b 16f",
+                "14:",
+                "cbnz x17, 15f",
+                "ldur x17, [x1, #{refc_blob}]",
+                "ldr x15, [x17, #{rc_data}]",
+                "b 16f",
+                "15:",
+                "ldur x15, [x1, #{sub_off}]",
+                "tst x15, #7",
+                "b.ne 5f",
+                "and x15, x15, #{match_ctx_clear}",
+                "lsr x15, x15, #3",
+                "ldur x17, [x1, #{sub_orig}]",
+                "ldur x16, [x17, #-{boxed}]",
                 "and x16, x16, #{subtag_mask}",
-                "cmp x16, #{hdr_ref}",
-                "b.eq 5f",
-                "mov x0, #1",
+                "cmp x16, #{hdr_heap_bin}",
+                "b.ne 150f",
+                "add x17, x17, #{bin_data}",
+                "add x15, x15, x17",
+                "b 16f",
+                "150:",
+                "cmp x16, #{hdr_refc_bin}",
+                "b.ne 5f",
+                "ldur x17, [x17, #{refc_blob}]",
+                "ldr x17, [x17, #{rc_data}]",
+                "add x15, x15, x17",
+                // Resolve ptr_b into x16.
+                "16:",
+                "ldur x16, [x2, #-{boxed}]",
+                "and x16, x16, #{subtag_mask}",
+                "cmp x16, #{hdr_heap_bin}",
+                "b.ne 160f",
+                "add x16, x2, #{bin_data}",
+                "b 17f",
+                "160:",
+                "cmp x16, #{hdr_refc_bin}",
+                "b.ne 161f",
+                "ldur x17, [x2, #{refc_blob}]",
+                "ldr x16, [x17, #{rc_data}]",
+                "b 17f",
+                "161:",
+                "ldur x16, [x2, #{sub_off}]",
+                "tst x16, #7",
+                "b.ne 5f",
+                "and x16, x16, #{match_ctx_clear}",
+                "lsr x16, x16, #3",
+                "ldur x17, [x2, #{sub_orig}]",
+                "ldur x3, [x17, #-{boxed}]",
+                "and x3, x3, #{subtag_mask}",
+                "cmp x3, #{hdr_heap_bin}",
+                "b.ne 162f",
+                "add x17, x17, #{bin_data}",
+                "add x16, x16, x17",
+                "b 17f",
+                "162:",
+                "cmp x3, #{hdr_refc_bin}",
+                "b.ne 22f",
+                "ldur x17, [x17, #{refc_blob}]",
+                "ldr x17, [x17, #{rc_data}]",
+                "add x16, x16, x17",
+                // Point of no return: x15 = ptr_a, x16 = ptr_b, x3 = byte_len > 0.
+                "17:",
+                "ldur x3, [x1, #{first}]",
+                "lsr x3, x3, #3",
+                "cmp x3, #8",
+                "b.lo 19f",
+                "sub x17, x3, #8",
+                "ldr x1, [x15, x17]",
+                "ldr x2, [x16, x17]",
+                "cmp x1, x2",
+                "b.ne 3f",
+                "cbz x17, 4f",
+                "18:",
+                "ldr x1, [x15], #8",
+                "ldr x2, [x16], #8",
+                "cmp x1, x2",
+                "b.ne 3f",
+                "subs x17, x17, #8",
+                "b.hi 18b",
+                "mov x0, xzr",
                 "ret",
+                "19:",
+                "tbz x3, #2, 20f",
+                "ldr w1, [x15], #4",
+                "ldr w2, [x16], #4",
+                "cmp w1, w2",
+                "b.ne 3f",
+                "20:",
+                "tbz x3, #1, 21f",
+                "ldrh w1, [x15], #2",
+                "ldrh w2, [x16], #2",
+                "cmp w1, w2",
+                "b.ne 3f",
+                "21:",
+                "tbz x3, #0, 4f",
+                "ldrb w1, [x15]",
+                "ldrb w2, [x16]",
+                "cmp w1, w2",
+                "cset x0, ne",
+                "ret",
+                "22:",
+                "mov x3, #1",
+                "b {slow}",
                 // Fast path 2: 2-tuple header, elem0/elem1 identity, or word-only
                 // immediate mismatch.
                 "6:",
@@ -1918,44 +2198,22 @@ macro_rules! compiled_thunks {
                 "cmp w17, #0xf",
                 "b.eq 3f",
                 "b {slow}",
-                // Fast path 3: byte-aligned HDR_HEAP_BIN vs HDR_HEAP_BIN.
+                // Fast path 3: 2-word local HDR_REF.
                 "8:",
-                "and x17, x15, #{subtag_mask}",
-                "cmp x17, #{hdr_heap_bin}",
+                "cmp x15, #{ref2}",
                 "b.ne 5f",
-                "and x17, x16, #{subtag_mask}",
-                "cmp x17, #{hdr_heap_bin}",
-                "b.ne 5f",
-                "cmp x15, x16",
-                "b.ne 5f",
+                "cmp x16, #{ref2}",
+                "b.ne 7f",
                 "ldur x15, [x1, #{first}]",
                 "ldur x16, [x2, #{first}]",
                 "cmp x15, x16",
-                "b.ne 3f",
-                "cbz x15, 4f",
-                "tst x15, #7",
-                "b.ne 5f",
-                // No fallback to `slow` past this point; x1/x2/x3 are free.
-                "add x1, x1, #{bin_data}",
-                "add x2, x2, #{bin_data}",
-                "9:",
-                "cmp x15, #64",
-                "b.ls 10f",
-                "ldr x16, [x1], #8",
-                "ldr x17, [x2], #8",
-                "cmp x16, x17",
-                "b.ne 3f",
-                "sub x15, x15, #64",
-                "b 9b",
-                "10:",
-                "ldr x16, [x1]",
-                "ldr x17, [x2]",
-                "eor x16, x16, x17",
-                "mov x3, #64",
-                "sub x3, x3, x15",
-                "lsl x16, x16, x3",
-                "cmp x16, #0",
                 "cset x0, ne",
+                "ret",
+                "7:",
+                "and x16, x16, #{subtag_mask}",
+                "cmp x16, #{hdr_ref}",
+                "b.eq 5f",
+                "mov x0, #1",
                 "ret",
                 // Non-boxed exact mismatch: atom/small/nil never exact-equals a different word.
                 "11:",
@@ -1973,18 +2231,38 @@ macro_rules! compiled_thunks {
                 "4:",
                 "mov x0, xzr",
                 "ret",
+                // Non-exact (`exact == 0`, `a != b`): small-integer ordering on process stack.
+                "12:",
+                "and w15, w1, w2",
+                "and w15, w15, #{small_mask}",
+                "cmp w15, #{tag_small}",
+                "b.ne 5f",
+                "mov x15, #1",
+                "mov x16, #-1",
+                "cmp x1, x2",
+                "csel x0, x15, x16, gt",
+                "ret",
                 "5:",
                 "b {slow}",
                 primary = const abi::TAG_PRIMARY_MASK,
                 boxed = const abi::TAG_PRIMARY_BOXED,
+                small_mask = const abi::TAG_SMALL_MASK,
+                tag_small = const abi::TAG_SMALL,
                 subtag_mask = const crate::term::cmp_fast_layout::SUBTAG_MASK,
                 hdr_ref = const crate::term::cmp_fast_layout::REF_SUBTAG,
+                hdr_refc_bin = const crate::term::cmp_fast_layout::REFC_BIN_SUBTAG,
                 hdr_heap_bin = const crate::term::cmp_fast_layout::HEAP_BIN_SUBTAG,
+                bin_span = const crate::term::cmp_fast_layout::BIN_SUBTAG_SPAN,
                 ref2 = const crate::term::cmp_fast_layout::REF_2_HEADER,
                 tuple2 = const crate::term::cmp_fast_layout::TUPLE_2_HEADER,
                 first = const crate::term::cmp_fast_layout::FIRST_WORD,
                 second = const TUPLE_SECOND_WORD,
                 bin_data = const crate::term::cmp_fast_layout::HEAP_BIN_DATA_OFF,
+                refc_blob = const crate::term::cmp_fast_layout::REFC_BIN_BLOB_OFF,
+                sub_off = const crate::term::cmp_fast_layout::SUB_BIN_OFFSET_OFF,
+                sub_orig = const crate::term::cmp_fast_layout::SUB_BIN_ORIG_OFF,
+                rc_data = const crate::term::cmp_fast_layout::RC_BINARY_DATA_OFF,
+                match_ctx_clear = const crate::term::cmp_fast_layout::MATCH_CTX_CLEAR_MASK,
                 slow = sym cmp_on_os,
             );
         }
@@ -2420,6 +2698,7 @@ macro_rules! compiled_thunks {
     (@callee $name:ident, bif_fast::apply_mfa) => {
         compiled_thunks!(@os_body [] apply_mfa_on_os, crate::bif_fast::apply_mfa);
         compiled_thunks!(@os_body [] apply_cached_bif_on_os, crate::bif_fast::apply_cached_bif);
+        compiled_thunks!(@os_body [] apply_cached_nif_on_os, crate::bif_fast::apply_cached_nif);
 
         /// Resolve a linked export in place or dispatch a known BIF on the OS stack.
         ///
@@ -2474,9 +2753,10 @@ macro_rules! compiled_thunks {
                 "4:",
                 "jmp {slow}",
                 "5:",
-                "bts r9, {bif_bit}",
-                "cmp [rax + {key}], r9",
-                "jne 4b",
+                "mov r10, r9",
+                "bts r10, {bif_bit}",
+                "cmp [rax + {key}], r10",
+                "jne 6f",
                 "mov r10, [r15 + {nif_modules}]",
                 "mov r11, rsi",
                 "shr r11, {atom_shift}",
@@ -2484,6 +2764,12 @@ macro_rules! compiled_thunks {
                 "jc 4b",
                 "mov r8, [rax + {xentry}]",
                 "jmp {cached_bif}",
+                "6:",
+                "bts r9, {nif_bit}",
+                "cmp [rax + {key}], r9",
+                "jne 4b",
+                "mov r8, [rax + {xentry}]",
+                "jmp {cached_nif}",
                 limit = const abi::CTX_OFF_HEAP_LIMIT,
                 nif_call = const core::mem::offset_of!(crate::process::Process, nif_call),
                 max_args = const abi::CTX_X_MAX_ARGS,
@@ -2498,11 +2784,13 @@ macro_rules! compiled_thunks {
                 key = const core::mem::offset_of!(crate::exports::fast_mfa::Entry, key),
                 xentry = const core::mem::offset_of!(crate::exports::fast_mfa::Entry, xentry),
                 bif_bit = const crate::exports::fast_mfa::BIF_BIT,
+                nif_bit = const crate::exports::fast_mfa::NIF_BIT,
                 nif_modules = const core::mem::offset_of!(crate::process::Process, nif_modules),
                 atom_shift = const abi::IMMED2_SHIFT,
                 generation = sym crate::exports::EXPORT_GENERATION,
                 slow = sym apply_mfa_on_os,
                 cached_bif = sym apply_cached_bif_on_os,
+                cached_nif = sym apply_cached_nif_on_os,
             );
             #[cfg(target_arch = "aarch64")]
             core::arch::naked_asm!(
@@ -2550,9 +2838,9 @@ macro_rules! compiled_thunks {
                 "4:",
                 "b {slow}",
                 "5:",
-                "orr x10, x10, #{bif_mask}",
-                "cmp x14, x10",
-                "b.ne 4b",
+                "orr x11, x10, #{bif_mask}",
+                "cmp x14, x11",
+                "b.ne 6f",
                 "ldr x10, [x28, #{nif_modules}]",
                 "lsr x9, x1, #{word_shift}",
                 "add x10, x10, x9, lsl #3",
@@ -2562,6 +2850,12 @@ macro_rules! compiled_thunks {
                 "tbnz x10, #0, 4b",
                 "ldr x4, [x13, #{xentry}]",
                 "b {cached_bif}",
+                "6:",
+                "orr x10, x10, #{nif_mask}",
+                "cmp x14, x10",
+                "b.ne 4b",
+                "ldr x4, [x13, #{xentry}]",
+                "b {cached_nif}",
                 limit = const abi::CTX_OFF_HEAP_LIMIT,
                 nif_call = const core::mem::offset_of!(crate::process::Process, nif_call),
                 max_args = const abi::CTX_X_MAX_ARGS,
@@ -2579,12 +2873,14 @@ macro_rules! compiled_thunks {
                 key = const core::mem::offset_of!(crate::exports::fast_mfa::Entry, key),
                 xentry = const core::mem::offset_of!(crate::exports::fast_mfa::Entry, xentry),
                 bif_mask = const 1u64 << crate::exports::fast_mfa::BIF_BIT,
+                nif_mask = const 1u64 << crate::exports::fast_mfa::NIF_BIT,
                 nif_modules = const core::mem::offset_of!(crate::process::Process, nif_modules),
                 atom_shift = const abi::IMMED2_SHIFT,
                 word_shift = const abi::IMMED2_SHIFT + u64::BITS.trailing_zeros(),
                 generation = sym crate::exports::EXPORT_GENERATION,
                 slow = sym apply_mfa_on_os,
                 cached_bif = sym apply_cached_bif_on_os,
+                cached_nif = sym apply_cached_nif_on_os,
             );
         }
     };
@@ -3222,6 +3518,95 @@ mod tests {
         assert_eq!(cmp_fast(t_tup2, Eterm::OK), 1);
         assert_eq!(cmp_fast(Eterm::small(1), t_tup2), 1);
         assert_eq!(cmp_fast(t_tup2, Eterm::NIL), 1);
+
+        // 6. exact == 0: identical terms and small-integer ordering on process stack.
+        let cmp_order = |a: Eterm, b: Eterm| unsafe {
+            beamrt_bif_cmp_thunk(core::ptr::null_mut(), a.0, b.0, 0) as i64
+        };
+        assert_eq!(cmp_order(Eterm::small(42), Eterm::small(42)), 0);
+        assert_eq!(cmp_order(t_tup2, t_tup2), 0);
+        assert_eq!(cmp_order(Eterm::small(-5), Eterm::small(3)), -1);
+        assert_eq!(cmp_order(Eterm::small(3), Eterm::small(-5)), 1);
+        assert_eq!(cmp_order(Eterm::small(100), Eterm::small(101)), -1);
+        assert_eq!(cmp_order(Eterm::small(101), Eterm::small(100)), 1);
+
+        // 7. Cross-representation byte-aligned binaries (HEAP_BIN / REFC_BIN / 1-level SUB_BIN)
+        //    and bitstring-vs-non-bitstring rejection on process stack.
+        let backing: Vec<u8> = (0..160u8).map(|i| i.wrapping_mul(53).wrapping_add(7)).collect();
+        let rc_a = crate::binary::RcBinary::from_vec(backing.clone());
+        let rc_b = crate::binary::RcBinary::from_vec(backing.clone());
+        let refc_a_full: [u64; 3] = [cmp_lay::REFC_BIN_HEADER, (backing.len() as u64) * 8, rc_a as u64];
+        let refc_b_full: [u64; 3] = [cmp_lay::REFC_BIN_HEADER, (backing.len() as u64) * 8, rc_b as u64];
+        let t_refc_a_full = Eterm::make_boxed(refc_a_full.as_ptr());
+        let t_refc_b_full = Eterm::make_boxed(refc_b_full.as_ptr());
+        assert_eq!(cmp_fast(t_refc_a_full, t_refc_b_full), 0);
+        assert_eq!(cmp_fast(t_refc_a_full, t_tup2), 1);
+
+        let match_ctx_flag = beamc_core::abi_names::term_layout::MATCH_CTX_FLAG;
+        for len in [0usize, 1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 15, 16, 17, 24, 31, 32, 64, 128] {
+            let off_a = 5usize;
+            let off_b = 5usize;
+            let sub_a: [u64; 4] = [
+                cmp_lay::SUB_BIN_HEADER,
+                (len as u64) * 8,
+                (off_a as u64) * 8,
+                t_refc_a_full.0,
+            ];
+            let sub_b: [u64; 4] = [
+                cmp_lay::SUB_BIN_HEADER,
+                (len as u64) * 8,
+                ((off_b as u64) * 8) | match_ctx_flag,
+                t_refc_b_full.0,
+            ];
+            let t_sub_a = Eterm::make_boxed(sub_a.as_ptr());
+            let t_sub_b = Eterm::make_boxed(sub_b.as_ptr());
+            assert_eq!(cmp_fast(t_sub_a, t_sub_b), 0, "equal sub_bin len={len}");
+            assert_eq!(cmp_fast(t_sub_a, t_tup2), 1, "sub_bin vs tuple2 len={len}");
+
+            if len <= 64 {
+                let words = len.div_ceil(8);
+                let mut hbuf = vec![0u64; 2 + words];
+                hbuf[0] = cmp_lay::heap_bin_header(words);
+                hbuf[1] = (len as u64) * 8;
+                unsafe {
+                    core::ptr::copy_nonoverlapping(
+                        backing.as_ptr().add(off_a),
+                        hbuf.as_mut_ptr().add(2) as *mut u8,
+                        len,
+                    );
+                }
+                let t_heap = Eterm::make_boxed(hbuf.as_ptr());
+                assert_eq!(cmp_fast(t_sub_a, t_heap), 0, "sub_bin vs heap_bin len={len}");
+                assert_eq!(cmp_fast(t_heap, t_sub_b), 0, "heap_bin vs sub_bin len={len}");
+                if len > 0 {
+                    for pos in [0, len / 2, len - 1] {
+                        unsafe {
+                            let p = hbuf.as_mut_ptr().add(2) as *mut u8;
+                            *p.add(pos) ^= 0x80;
+                        }
+                        assert_eq!(cmp_fast(t_sub_a, t_heap), 1, "diff sub vs heap len={len} pos={pos}");
+                        assert_eq!(cmp_fast(t_heap, t_sub_b), 1, "diff heap vs sub len={len} pos={pos}");
+                        unsafe {
+                            let p = hbuf.as_mut_ptr().add(2) as *mut u8;
+                            *p.add(pos) ^= 0x80;
+                        }
+                    }
+                }
+            }
+
+            if len > 0 {
+                // Single-byte flip in backing of rc_b must be detected by sub_bin vs sub_bin.
+                for pos in [0, len / 2, len - 1] {
+                    unsafe { *(*rc_b).data.add(off_b + pos) ^= 0x01; }
+                    assert_eq!(cmp_fast(t_sub_a, t_sub_b), 1, "diff sub vs sub len={len} pos={pos}");
+                    unsafe { *(*rc_b).data.add(off_b + pos) ^= 0x01; }
+                }
+            }
+        }
+        unsafe {
+            crate::binary::RcBinary::dec(rc_a);
+            crate::binary::RcBinary::dec(rc_b);
+        }
     }
 
     #[test]
