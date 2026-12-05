@@ -12,9 +12,11 @@ import BeamcProofs.Opt.FullPassSound.Gvn.ProgramPass
 import BeamcProofs.Opt.FullPassSound.Dce.ProgramPass
 import BeamcProofs.Opt.FullPassSound.Bsm
 import BeamcProofs.Opt.FullPassSound.Motion
+import BeamcProofs.Opt.FullPassSound.SinkBoxes
 import BeamcProofs.Opt.FullPassSound.Layout
 import BeamcProofs.Opt.FullPassSound.DualAbi
 import BeamcProofs.Opt.FullPassSound.Spec
+import BeamcProofs.Opt.FullPassSound.SpecLoopDeopt
 import BeamcProofs.Opt.FullPassSound.Licm
 import BeamcProofs.Opt.FullPassSound.Fold.NumericMaterialization
 import BeamcProofs.Opt.FullPassSound.All12.ExtractedStages
@@ -34,9 +36,11 @@ import BeamcProofs.Opt.FullPassSound.All12.CheckedFactsBridge
 import BeamcProofs.Opt.FullPassSound.All12.LicmCheckedFactsCbv
 import BeamcProofs.Opt.FullPassSound.All12.LicmOptCbv
 import BeamcProofs.Opt.FullPassSound.All12.LicmAndCheckedFactsWitnesses
+import BeamcProofs.Opt.FullPassSound.All12.CbvEvalHelpers
 import BeamcProofs.Opt.FullPassSound.All12.SpecLoopCheckedFactsCbv
 import BeamcProofs.Opt.FullPassSound.All12.SpecLoopPrepCbv
 import BeamcProofs.Opt.FullPassSound.All12.SpecLoopRound1Cbv
 import BeamcProofs.Opt.FullPassSound.All12.SpecLoopOptCbv
 import BeamcProofs.Opt.FullPassSound.All12.SpecLoopRefinement
+import BeamcProofs.Opt.FullPassSound.All12.CheckedFactsGround
 import BeamcProofs.Opt.FullPassSound.All12.SpecLoopAndSinkBoxesWitnesses

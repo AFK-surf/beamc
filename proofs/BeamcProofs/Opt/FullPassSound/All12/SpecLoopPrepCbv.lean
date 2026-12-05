@@ -166,7 +166,19 @@ set_option cbv.maxSteps 4000000
 set_option maxRecDepth 4096
 
 attribute [local cbv_opaque] Result.ok Result.fail Aeneas.Std.bind Aeneas.Std.loop
+  System.Platform.numBits U32.max Usize.max Slice.clone alloc.vec.Vec.extend_from_slice
+  Aeneas.Std.instDecidableEqIScalar_1 Aeneas.Std.instDecidableEqUScalar_1 Aeneas.Std.Option.ofResult
 attribute [local cbv_eval] Aeneas.Std.loop.eq_1 Aeneas.Std.bind_ok Aeneas.Std.bind_fail
+  CbvEvalHelpers.sliceClone CbvEvalHelpers.extendFromSlice
+  CbvEvalHelpers.pureEq CbvEvalHelpers.bindTcEq CbvEvalHelpers.monadBindOk
+  CbvEvalHelpers.usizeMax CbvEvalHelpers.u32Max CbvEvalHelpers.scalarMax CbvEvalHelpers.scalarSize
+  CbvEvalHelpers.intMax CbvEvalHelpers.intMin
+  CbvEvalHelpers.isizeNumBits CbvEvalHelpers.i64NumBits CbvEvalHelpers.i32NumBits
+  CbvEvalHelpers.i16NumBits CbvEvalHelpers.i8NumBits CbvEvalHelpers.i128NumBits
+  CbvEvalHelpers.usizeNumBits CbvEvalHelpers.u64NumBits CbvEvalHelpers.u32NumBits
+  CbvEvalHelpers.u16NumBits CbvEvalHelpers.u8NumBits CbvEvalHelpers.u128NumBits
+  CbvEvalHelpers.iScalarDecEq CbvEvalHelpers.uScalarDecEq
+  CbvEvalHelpers.optionOfResultOk CbvEvalHelpers.optionOfResultFail
 
 open Lean Meta in
 local cbv_simproc ↓ resolveW6yPrepBits (System.Platform.numBits) := fun _ => do
@@ -183,101 +195,6 @@ local cbv_simproc ↓ resolveW6yPrepBitsProj ((System.Platform.getNumBits ()).va
     if lhs.isConstOf ``System.Platform.numBits then
       return .step rhs decl.toExpr (contextDependent := true)
   return .rfl
-
-attribute [local cbv_opaque] System.Platform.numBits U32.max Usize.max Slice.clone
-  alloc.vec.Vec.extend_from_slice
-
-private def w6yPrepCloneList {T : Type} (c : T → Result T) : List T → Result (List T)
-  | [] => ok []
-  | a :: xs =>
-    Aeneas.Std.bind (w6yPrepCloneList c xs) (fun xs' =>
-      Aeneas.Std.bind (c a) (fun a' => ok (a' :: xs')))
-
-private theorem w6yPrepCloneList_eq {T : Type} (c : T → Result T) (l : List T) :
-    w6yPrepCloneList c l = Aeneas.Std.bind (List.mapM_with_length c l) (fun l' => ok l'.val) := by
-  have hpure : ∀ {α : Type} (x : α), (pure x : Result α) = ok x := fun _ => rfl
-  induction l with
-  | nil => simp [w6yPrepCloneList, List.mapM_with_length, hpure, Aeneas.Std.bind_ok]
-  | cons a xs ih =>
-    simp only [w6yPrepCloneList, List.mapM_with_length, ih, bind_tc_eq, hpure, Aeneas.Std.bind_assoc,
-      Aeneas.Std.bind_ok]
-
-@[local cbv_eval] private theorem w6yPrepSliceClone {T : Type} (c : T → Result T) (s : Slice T) :
-    Slice.clone c s =
-      Aeneas.Std.bind (w6yPrepCloneList c s.val) (fun l' =>
-        if h : l'.length ≤ Usize.max then ok (Slice.from l' h) else fail .panic) := by
-  unfold Slice.clone List.clone
-  rw [bind_tc_eq, w6yPrepCloneList_eq, Aeneas.Std.bind_assoc]
-  congr 1; funext l'
-  have hlen : l'.val.length ≤ Usize.max := by rw [l'.property]; exact s.property
-  simp [Aeneas.Std.bind_ok, hlen]
-
-@[local cbv_eval] private theorem w6yPrepExtendFromSlice {T : Type}
-    (inst : core.clone.Clone T) (v : alloc.vec.Vec T) (s : Slice T) :
-    alloc.vec.Vec.extend_from_slice inst v s =
-      if _h : v.length + s.length ≤ Usize.max then
-        Aeneas.Std.bind (w6yPrepCloneList inst.clone s.val) (fun l' =>
-          if h' : v.val.length + l'.length ≤ Usize.max then
-            ok (alloc.vec.Vec.from (v.val ++ l') (by simpa [List.length_append] using h'))
-          else fail .panic)
-      else fail .panic := by
-  unfold alloc.vec.Vec.extend_from_slice List.clone
-  split
-  · rename_i h
-    rw [bind_tc_eq, w6yPrepCloneList_eq, Aeneas.Std.bind_assoc]
-    congr 1; funext l'
-    have hlen : v.val.length + l'.val.length ≤ Usize.max := by simpa [l'.property] using h
-    simp [Aeneas.Std.bind_ok, hlen]
-  · rfl
-
-@[local cbv_eval] private theorem w6yPrepPureEq {α : Type} (x : α) : (pure x : Result α) = ok x := rfl
-@[local cbv_eval] private theorem w6yPrepBindTcEq {α β : Type} (x : Result α) (f : α → Result β) :
-    (x >>= f) = Aeneas.Std.bind x f := rfl
-@[local cbv_eval] private theorem w6yPrepMonadBindOk {α β : Type} (x : α) (f : α → Result β) :
-    (@Bind.bind Result Monad.toBind α β (ok x) f) = f x := Aeneas.Std.bind_ok x f
-@[local cbv_eval] private theorem w6yPrepUsizeMax : Usize.max = 2 ^ System.Platform.numBits - 1 := by
-  simp [Usize.max, Usize.numBits]
-@[local cbv_eval] private theorem w6yPrepU32Max : U32.max = 4294967295 := by scalar_tac
-@[local cbv_eval] private theorem w6yPrepScalarMax (ty : UScalarTy) : UScalar.max ty = 2 ^ ty.numBits - 1 := by
-  simp [UScalar.max]
-@[local cbv_eval] private theorem w6yPrepScalarSize (ty : UScalarTy) : UScalar.size ty = 2 ^ ty.numBits := by
-  simp [UScalar.size]
-@[local cbv_eval] private theorem w6yPrepIntMax (ty : IScalarTy) : IScalar.max ty = 2 ^ (ty.numBits - 1) - 1 := by
-  simp [IScalar.max]
-@[local cbv_eval] private theorem w6yPrepIntMin (ty : IScalarTy) : IScalar.min ty = -2 ^ (ty.numBits - 1) := by
-  simp [IScalar.min]
-@[local cbv_eval] private theorem w6yPrepIsizeNumBits : IScalarTy.Isize.numBits = System.Platform.numBits := rfl
-@[local cbv_eval] private theorem w6yPrepI64NumBits : IScalarTy.I64.numBits = 64 := rfl
-@[local cbv_eval] private theorem w6yPrepI32NumBits : IScalarTy.I32.numBits = 32 := rfl
-@[local cbv_eval] private theorem w6yPrepI16NumBits : IScalarTy.I16.numBits = 16 := rfl
-@[local cbv_eval] private theorem w6yPrepI8NumBits : IScalarTy.I8.numBits = 8 := rfl
-@[local cbv_eval] private theorem w6yPrepI128NumBits : IScalarTy.I128.numBits = 128 := rfl
-@[local cbv_eval] private theorem w6yPrepUsizeNumBits : UScalarTy.Usize.numBits = System.Platform.numBits := rfl
-@[local cbv_eval] private theorem w6yPrepU64NumBits : UScalarTy.U64.numBits = 64 := rfl
-@[local cbv_eval] private theorem w6yPrepU32NumBits : UScalarTy.U32.numBits = 32 := rfl
-@[local cbv_eval] private theorem w6yPrepU16NumBits : UScalarTy.U16.numBits = 16 := rfl
-@[local cbv_eval] private theorem w6yPrepU8NumBits : UScalarTy.U8.numBits = 8 := rfl
-@[local cbv_eval] private theorem w6yPrepU128NumBits : UScalarTy.U128.numBits = 128 := rfl
-attribute [local cbv_opaque] Aeneas.Std.instDecidableEqIScalar_1 Aeneas.Std.instDecidableEqUScalar_1
-@[local cbv_eval] private theorem w6yPrepIScalarDecEq (ty : IScalarTy) (a b : IScalar ty) :
-    Aeneas.Std.instDecidableEqIScalar_1 ty a b =
-      if h : a.bv.toNat = b.bv.toNat then
-        isTrue (by cases a; cases b; congr; exact BitVec.eq_of_toNat_eq h)
-      else
-        isFalse (by intro heq; subst heq; exact h rfl) :=
-  Subsingleton.elim _ _
-@[local cbv_eval] private theorem w6yPrepUScalarDecEq (ty : UScalarTy) (a b : UScalar ty) :
-    Aeneas.Std.instDecidableEqUScalar_1 ty a b =
-      if h : a.bv.toNat = b.bv.toNat then
-        isTrue (by cases a; cases b; congr; exact BitVec.eq_of_toNat_eq h)
-      else
-        isFalse (by intro heq; subst heq; exact h rfl) :=
-  Subsingleton.elim _ _
-attribute [local cbv_opaque] Aeneas.Std.Option.ofResult
-@[local cbv_eval] private theorem w6yPrepOptionOfResultOk {α : Type} (x : α) :
-    Aeneas.Std.Option.ofResult (ok x) = some x := by simp [Aeneas.Std.Option.ofResult]
-@[local cbv_eval] private theorem w6yPrepOptionOfResultFail {α : Type} (e : Error) :
-    Aeneas.Std.Option.ofResult (Result.fail e : Result α) = none := by simp [Aeneas.Std.Option.ofResult]
 
 theorem bumpStage1_eval :
     (do

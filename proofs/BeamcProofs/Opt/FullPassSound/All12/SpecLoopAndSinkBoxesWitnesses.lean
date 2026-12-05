@@ -284,7 +284,15 @@ set_option cbv.maxSteps 4000000
 set_option maxRecDepth 4096
 
 attribute [local cbv_opaque] Result.ok Result.fail Aeneas.Std.bind Aeneas.Std.loop
+  System.Platform.numBits U32.max Usize.max
 attribute [local cbv_eval] Aeneas.Std.loop.eq_1 Aeneas.Std.bind_ok Aeneas.Std.bind_fail
+  CbvEvalHelpers.pureEq CbvEvalHelpers.bindTcEq CbvEvalHelpers.monadBindOk
+  CbvEvalHelpers.usizeMax CbvEvalHelpers.u32Max CbvEvalHelpers.scalarMax CbvEvalHelpers.scalarSize
+  CbvEvalHelpers.intMax CbvEvalHelpers.intMin
+  CbvEvalHelpers.isizeNumBits CbvEvalHelpers.i64NumBits CbvEvalHelpers.i32NumBits
+  CbvEvalHelpers.i16NumBits CbvEvalHelpers.i8NumBits
+  CbvEvalHelpers.usizeNumBits CbvEvalHelpers.u64NumBits CbvEvalHelpers.u32NumBits
+  CbvEvalHelpers.u16NumBits CbvEvalHelpers.u8NumBits
 
 open Lean Meta in
 local cbv_simproc ↓ resolveW6yEmitBits (System.Platform.numBits) := fun _ => do
@@ -301,27 +309,6 @@ local cbv_simproc ↓ resolveW6yEmitBitsProj ((System.Platform.getNumBits ()).va
     if lhs.isConstOf ``System.Platform.numBits then
       return .step rhs decl.toExpr (contextDependent := true)
   return .rfl
-
-attribute [local cbv_opaque] System.Platform.numBits U32.max Usize.max
-@[local cbv_eval] private theorem w6yEmitPureEq {α : Type} (x : α) : (pure x : Result α) = ok x := rfl
-@[local cbv_eval] private theorem w6yEmitBindTcEq {α β : Type} (x : Result α) (f : α → Result β) : (x >>= f) = Aeneas.Std.bind x f := rfl
-@[local cbv_eval] private theorem w6yEmitMonadBindOk {α β : Type} (x : α) (f : α → Result β) : (@Bind.bind Result Monad.toBind α β (ok x) f) = f x := Aeneas.Std.bind_ok x f
-@[local cbv_eval] private theorem w6yEmitUsizeMax : Usize.max = 2 ^ System.Platform.numBits - 1 := by simp [Usize.max, Usize.numBits]
-@[local cbv_eval] private theorem w6yEmitU32Max : U32.max = 4294967295 := by scalar_tac
-@[local cbv_eval] private theorem w6yEmitScalarMax (ty : UScalarTy) : UScalar.max ty = 2 ^ ty.numBits - 1 := by simp [UScalar.max]
-@[local cbv_eval] private theorem w6yEmitScalarSize (ty : UScalarTy) : UScalar.size ty = 2 ^ ty.numBits := by simp [UScalar.size]
-@[local cbv_eval] private theorem w6yEmitIntMax (ty : IScalarTy) : IScalar.max ty = 2 ^ (ty.numBits - 1) - 1 := by simp [IScalar.max]
-@[local cbv_eval] private theorem w6yEmitIntMin (ty : IScalarTy) : IScalar.min ty = -2 ^ (ty.numBits - 1) := by simp [IScalar.min]
-@[local cbv_eval] private theorem w6yEmitIsizeNumBits : IScalarTy.Isize.numBits = System.Platform.numBits := rfl
-@[local cbv_eval] private theorem w6yEmitI64NumBits : IScalarTy.I64.numBits = 64 := rfl
-@[local cbv_eval] private theorem w6yEmitI32NumBits : IScalarTy.I32.numBits = 32 := rfl
-@[local cbv_eval] private theorem w6yEmitI16NumBits : IScalarTy.I16.numBits = 16 := rfl
-@[local cbv_eval] private theorem w6yEmitI8NumBits : IScalarTy.I8.numBits = 8 := rfl
-@[local cbv_eval] private theorem w6yEmitUsizeNumBits : UScalarTy.Usize.numBits = System.Platform.numBits := rfl
-@[local cbv_eval] private theorem w6yEmitU64NumBits : UScalarTy.U64.numBits = 64 := rfl
-@[local cbv_eval] private theorem w6yEmitU32NumBits : UScalarTy.U32.numBits = 32 := rfl
-@[local cbv_eval] private theorem w6yEmitU16NumBits : UScalarTy.U16.numBits = 16 := rfl
-@[local cbv_eval] private theorem w6yEmitU8NumBits : UScalarTy.U8.numBits = 8 := rfl
 
 theorem bump30A64_emit_eval :
     (do
