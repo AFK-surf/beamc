@@ -2036,8 +2036,12 @@ fn b_demonitor(p: &mut Process, a: &[Eterm]) -> BifResult {
     if !a[0].is_ref() {
         return Err(Exc::badarg());
     }
-    let r = scheduler::demonitor(p, a[0]);
-    if a[0].is_local_ref() && a.len() == 2 && a[1].list_iter().any(|o| o == crate::atom!("flush")) {
+    let outcome = scheduler::demonitor_checked(p, a[0]);
+    if outcome != scheduler::DemonitorOutcome::RemovedLivePort
+        && a[0].is_local_ref()
+        && a.len() == 2
+        && a[1].list_iter().any(|o| o == crate::atom!("flush"))
+    {
         // Drop a pending DOWN for this monitor.
         let rid = a[0].word(0);
         while let Some(m) = p.mbox.peek() {
@@ -2053,7 +2057,6 @@ fn b_demonitor(p: &mut Process, a: &[Eterm]) -> BifResult {
         }
         p.mbox.reset();
     }
-    let _ = r;
     Ok(Eterm::TRUE)
 }
 fn b_exit1(_: &mut Process, a: &[Eterm]) -> BifResult {

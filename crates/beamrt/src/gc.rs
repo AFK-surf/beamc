@@ -1672,6 +1672,13 @@ fn scan_stack_roots(p: &mut Process, c: &mut Collector, rebase: &mut Vec<(usize,
                         } else {
                             cur
                         };
+                        // `BsMatchState::start` always stores the root `HDR_HEAP_BIN` /
+                        // `HDR_REFC_BIN` (`unwrap_root`), so `off0` is invariant 0.
+                        debug_assert_ne!(
+                            obj.subtag(),
+                            abi::HDR_SUB_BIN,
+                            "BsMatchState.bin must be a root binary, not HDR_SUB_BIN"
+                        );
                         let off0 = if obj.subtag() == abi::HDR_SUB_BIN {
                             obj.word(1) & !crate::prim::MATCH_CTX_FLAG
                         } else {

@@ -646,9 +646,24 @@ pub(crate) fn port_control(
         .as_small()
         .and_then(|x| u32::try_from(x).ok())
         .ok_or_else(Exc::badarg)?;
-    let mut bytes = Vec::new();
-    crate::binary::flatten_iolist(data, &mut bytes).map_err(|_| Exc::badarg())?;
-    let result = driver.control(p.pid(), command, &bytes);
+    let pid = p.pid();
+    let mut stack_buf = [0u8; 64];
+    let mut heap_buf = Vec::new();
+    let bytes: &[u8] = if data == Eterm::NIL {
+        &[]
+    } else if let Some(slice) = crate::binary::as_bytes(data) {
+        if slice.len() <= stack_buf.len() {
+            stack_buf[..slice.len()].copy_from_slice(slice);
+            &stack_buf[..slice.len()]
+        } else {
+            heap_buf.extend_from_slice(slice);
+            &heap_buf
+        }
+    } else {
+        crate::binary::flatten_iolist(data, &mut heap_buf).map_err(|_| Exc::badarg())?;
+        &heap_buf
+    };
+    let result = driver.control_with_proc(pid, Some(p), command, bytes);
     Ok(heap::make_bytelist(p, &result))
 }
 
@@ -662,14 +677,17 @@ pub(crate) fn monitor(port: Eterm, pid: Eterm, reference: u64) -> bool {
     true
 }
 
-pub(crate) fn demonitor(port: Eterm, reference: u64) {
+pub(crate) fn demonitor(port: Eterm, reference: u64) -> bool {
     if let Some(pt) = get(port) {
-        pt.st
+        return pt
+            .st
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .monitors
-            .remove(&reference);
+            .remove(&reference)
+            .is_some();
     }
+    false
 }
 
 /// Blocking `write_all` on an OS file descriptor (`Err(errno)` on failure, e.g. `EPIPE`).
@@ -899,9 +917,15 @@ fn frame_out(opts: &PortOpts, data: &[u8]) -> Result<Vec<u8>, Exc> {
     Ok(v)
 }
 
-fn enqueue_command(port: &Port, sender: Eterm, data: Eterm, nosuspend: bool) -> Result<bool, Exc> {
+fn enqueue_command(
+    port: &Port,
+    sender: Eterm,
+    caller: Option<&mut Process>,
+    data: Eterm,
+    nosuspend: bool,
+) -> Result<bool, Exc> {
     if let Some(driver) = &port.inet {
-        return driver.command(sender, data, nosuspend);
+        return driver.command_with_proc(sender, caller, data, nosuspend);
     }
     let mut bytes = Vec::new();
     crate::binary::flatten_iolist(data, &mut bytes).map_err(|_| Exc::badarg())?;
@@ -980,7 +1004,8 @@ pub(crate) fn port_command_opts(
             _ => return Err(Exc::badarg()),
         }
     }
-    enqueue_command(&pt, p.pid(), data, nosuspend)
+    let pid = p.pid();
+    enqueue_command(&pt, pid, Some(p), data, nosuspend)
 }
 
 /// `port_close(Port)`.
@@ -1045,7 +1070,7 @@ pub fn port_message(port: Eterm, sender: Eterm, msg: Eterm) -> Result<(), crate:
     if cmd.is_tuple() && cmd.tuple_elems().len() == 2 {
         let (k, v) = (cmd.tuple_elems()[0], cmd.tuple_elems()[1]);
         if k == a("command") {
-            return enqueue_command(&pt, sender, v, false)
+            return enqueue_command(&pt, sender, None, v, false)
                 .map(|_| ())
                 .map_err(|_| crate::binary::BadArg);
         }

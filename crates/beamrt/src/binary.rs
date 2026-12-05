@@ -1311,6 +1311,10 @@ fn f16_to_f64(h: u16) -> f64 {
 
 /// Match state kept by compiled code in a stack slot (GC root kind `BinaryMatchBase`:
 /// the GC relocates `bin` and recomputes `base`).
+///
+/// Invariant: `bin` is always a root binary (`HDR_HEAP_BIN` or `HDR_REFC_BIN`, never
+/// `HDR_SUB_BIN`), so `offset` and `end` are absolute bit offsets into `bin`'s backing
+/// buffer and never need sub-binary offset adjustment during GC rebasing.
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
 pub struct BsMatchState {
@@ -1335,9 +1339,13 @@ impl BsMatchState {
         if !t.is_bitstring() {
             return None;
         }
-        let (base, off, size) = parts(t);
+        let (root, off) = unwrap_root(t);
+        let (base, root_off, _) = parts(root);
+        debug_assert_eq!(root_off, 0);
+        debug_assert_ne!(root.subtag(), abi::HDR_SUB_BIN);
+        let size = bit_size(t);
         Some(BsMatchState {
-            bin: t.0,
+            bin: root.0,
             base,
             offset: off,
             end: off.checked_add(size)?,
@@ -1886,5 +1894,33 @@ mod tests {
         assert!(crate::term::eq(l1, l_flt));
         assert!(!crate::term::eq_exact(l1, l_flt));
         assert!(!crate::term::eq_exact(l1, l_imp));
+    }
+
+    #[test]
+    fn bs_match_state_start_unwraps_nested_sub_binaries_to_root() {
+        let mut f = HeapFrag::new();
+        let heap_root = heap::make_binary(&mut f, b"0123456789abcdef");
+        let sub1 = heap::make_sub_binary(&mut f, heap_root, 2 * 8, 10 * 8); // "23456789ab"
+        let sub2 = heap::make_sub_binary(&mut f, sub1, 3 * 8, 4 * 8); // "5678"
+        let mut ms = BsMatchState::start(sub2).unwrap();
+        assert_eq!(ms.bin, heap_root.0);
+        assert_ne!(Eterm(ms.bin).subtag(), abi::HDR_SUB_BIN);
+        assert_eq!(ms.offset, 5 * 8);
+        assert_eq!(ms.end, 9 * 8);
+        let tail = bs_match(&mut f, &mut ms, BSM_GET_TAIL, BSM_SIZE_ALL, 0).unwrap();
+        assert_eq!(as_bytes(tail), Some(&b"5678"[..]));
+
+        let refc_bytes: Vec<u8> = (0u8..160u8).collect();
+        let refc_root = heap::make_binary(&mut f, &refc_bytes);
+        assert_eq!(refc_root.subtag(), abi::HDR_REFC_BIN);
+        let rsub1 = heap::make_sub_binary(&mut f, refc_root, 10 * 8, 80 * 8);
+        let rsub2 = heap::make_sub_binary(&mut f, rsub1, 5 * 8, 12 * 8);
+        let mut ms2 = BsMatchState::start(rsub2).unwrap();
+        assert_eq!(ms2.bin, refc_root.0);
+        assert_ne!(Eterm(ms2.bin).subtag(), abi::HDR_SUB_BIN);
+        assert_eq!(ms2.offset, 15 * 8);
+        assert_eq!(ms2.end, 27 * 8);
+        let out = bs_match(&mut f, &mut ms2, BSM_GET_TAIL, BSM_SIZE_ALL, 0).unwrap();
+        assert_eq!(as_bytes(out), Some(&refc_bytes[15..27]));
     }
 }

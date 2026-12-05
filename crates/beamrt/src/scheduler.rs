@@ -2228,6 +2228,52 @@ pub fn send_external(dest: Eterm, build: impl FnOnce(&mut HeapFrag) -> Eterm) {
     deliver_owned(dest, OwnedTerm::build(build));
 }
 
+/// Fast-paths a synchronous self-message (e.g. immediate `inet_reply` or synchronous
+/// `TCP_RECV` `inet_async`) directly onto `p`'s heap and mailbox without allocating a
+/// `HeapFrag` or touching `SignalQueue`, whenever `p` uses on-heap mailbox data and has
+/// no queued inbound signals ahead of this message. Returns `false` if the caller must
+/// fall back to [`send_external`].
+pub(crate) fn try_deliver_self_direct(
+    p: &mut Process,
+    build: impl FnOnce(&mut Process) -> Eterm,
+) -> bool {
+    if p.mbox.data() != crate::mailbox::MessageQueueData::OnHeap
+        || p.pending_exit.is_some()
+        || !p.shared().inbound.is_empty()
+    {
+        return false;
+    }
+    let msg = build(p);
+    p.mbox.push(OwnedTerm::on_receiver_heap(msg), false);
+    crate::trace::system::message_queue_changed(p);
+    true
+}
+
+/// Resolves a local PID to its `ProcRef` for batched external signal delivery.
+pub(crate) fn lookup_local_pid(dest: Eterm) -> Option<ProcRef> {
+    if dest.is_local_pid() {
+        lookup(dest.pid_id())
+    } else if dest.is_atom() {
+        let d = whereis(dest)?;
+        d.is_local_pid().then(|| lookup(d.pid_id())).flatten()
+    } else {
+        None
+    }
+}
+
+/// Pushes an already-built `OwnedTerm` message onto `c`'s inbound queue without waking `c`;
+/// the caller MUST call [`wake_proc`] once the batch finishes.
+#[inline]
+pub(crate) fn push_msg_no_wake(c: &ProcRef, msg: OwnedTerm) {
+    c.sh.inbound.push(Signal::Msg(msg));
+}
+
+/// Wakes a process after one or more [`push_msg_no_wake`] calls.
+#[inline]
+pub(crate) fn wake_proc(c: &ProcRef) {
+    wake_process(c);
+}
+
 pub fn push_signal(c: &ProcRef, sig: Signal, priority: bool) {
     // Priority messages travel in the same ordered signal queue (EEP-76 keeps signal order;
     // only the insertion point in the message queue changes); the hint makes the receiver
@@ -2655,10 +2701,25 @@ pub fn monitor_tagged(
     mref
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DemonitorOutcome {
+    /// Monitor was active on a live local port and synchronously removed under the port
+    /// lock before any `'DOWN'` signal could be emitted; `[flush]` needs no mailbox scan.
+    RemovedLivePort,
+    /// Monitor was removed (process or already-closed port); a `'DOWN'` may be in flight.
+    Removed,
+    /// No active monitor with this ref was found.
+    NotFound,
+}
+
 /// `demonitor(Ref)`.
 pub fn demonitor(p: &mut Process, mref: Eterm) -> bool {
+    demonitor_checked(p, mref) != DemonitorOutcome::NotFound
+}
+
+pub(crate) fn demonitor_checked(p: &mut Process, mref: Eterm) -> DemonitorOutcome {
     if !mref.is_local_ref() {
-        return false;
+        return DemonitorOutcome::NotFound;
     }
     demonitor_id(p, mref.word(0))
 }
@@ -2682,14 +2743,18 @@ fn remove_monitor(p: &mut Process, rid: u64) -> Option<MonEntry> {
         .monitors
         .iter()
         .position(|m| matches!(m, MonEntry::Out { ref_id, .. } if *ref_id == rid))?;
-    Some(p.monitors.remove(pos))
+    Some(p.monitors.swap_remove(pos))
 }
 
-fn demonitor_id(p: &mut Process, rid: u64) -> bool {
+fn demonitor_id(p: &mut Process, rid: u64) -> DemonitorOutcome {
     drop(take_monitor_tag(rid));
     if let Some(MonEntry::Out { target, .. }) = remove_monitor(p, rid) {
         if target.is_local_port() {
-            crate::port::demonitor(target, rid);
+            return if crate::port::demonitor(target, rid) {
+                DemonitorOutcome::RemovedLivePort
+            } else {
+                DemonitorOutcome::Removed
+            };
         } else if target.is_local_pid() {
             if let Some(c) = lookup(target.pid_id()) {
                 push_signal(
@@ -2702,9 +2767,9 @@ fn demonitor_id(p: &mut Process, rid: u64) -> bool {
                 );
             }
         }
-        return true;
+        return DemonitorOutcome::Removed;
     }
-    false
+    DemonitorOutcome::NotFound
 }
 
 /// `alias()` / `alias([priority])`.
@@ -3855,5 +3920,104 @@ mod tests {
         wheel.advance(d2, &mut fired);
         let deadlines: Vec<u64> = fired.iter().map(|t| t.deadline).collect();
         assert_eq!(deadlines, vec![d1, d2]);
+    }
+
+    #[test]
+    fn try_deliver_self_direct_respects_on_heap_and_inbound_ordering() {
+        let proc = Process::new(
+            990_001,
+            crate::process::Entry::Rust(None),
+            crate::process::MIN_HEAP_SIZE,
+            crate::asm_ctx::alloc_stack(64 * 1024),
+        );
+        let cell = Arc::new(ProcCell {
+            p: UnsafeCell::new(proc),
+            sh: Shared {
+                id: 990_001,
+                state: AtomicU32::new(ST_RUNNING),
+                inbound: Default::default(),
+                prio_hint: AtomicUsize::new(0),
+                timed_out: AtomicU64::new(0),
+                wait_gen: AtomicU64::new(0),
+                idle_heap_deadline: AtomicU64::new(0),
+                priority: AtomicU8::new(2),
+                home: AtomicUsize::new(0),
+                alive: AtomicBool::new(true),
+                system: AtomicBool::new(false),
+                literal_generation: AtomicU64::new(pterm::NO_BORROW),
+                group_leader: Mutex::new(None),
+            },
+        });
+        let p = unsafe { cell.proc_mut() };
+        assert_eq!(p.mbox.data(), crate::mailbox::MessageQueueData::OnHeap);
+
+        // On-heap with empty inbound queue delivers directly onto `p`'s heap.
+        assert!(try_deliver_self_direct(p, |alloc| {
+            let r = heap::make_ref(alloc, 42, 0);
+            heap::make_tuple(alloc, &[Eterm::OK, r])
+        }));
+        let m1 = p.mbox.peek().expect("direct message");
+        assert!(m1.is_tuple());
+        assert_eq!(m1.tuple_elems()[0], Eterm::OK);
+        assert_eq!(m1.tuple_elems()[1].word(0), 42);
+        let _ = p.mbox.remove();
+
+        // Non-empty inbound queue must decline so FIFO signal ordering is preserved.
+        p.shared()
+            .inbound
+            .push(Signal::Msg(OwnedTerm::immediate(Eterm::small(1))));
+        assert!(!try_deliver_self_direct(p, |_| Eterm::small(2)));
+        fetch_signals(p);
+        assert_eq!(p.mbox.peek(), Some(Eterm::small(1)));
+        let _ = p.mbox.remove();
+
+        // Off-heap mailbox data must decline so GC does not miss unfragmented terms.
+        p.mbox.set_data(crate::mailbox::MessageQueueData::OffHeap);
+        assert!(!try_deliver_self_direct(p, |_| Eterm::small(3)));
+    }
+
+    #[test]
+    fn demonitor_checked_distinguishes_live_and_closed_ports() {
+        let proc = Process::new(
+            990_002,
+            crate::process::Entry::Rust(None),
+            crate::process::MIN_HEAP_SIZE,
+            crate::asm_ctx::alloc_stack(64 * 1024),
+        );
+        let cell = Arc::new(ProcCell {
+            p: UnsafeCell::new(proc),
+            sh: Shared {
+                id: 990_002,
+                state: AtomicU32::new(ST_RUNNING),
+                inbound: Default::default(),
+                prio_hint: AtomicUsize::new(0),
+                timed_out: AtomicU64::new(0),
+                wait_gen: AtomicU64::new(0),
+                idle_heap_deadline: AtomicU64::new(0),
+                priority: AtomicU8::new(2),
+                home: AtomicUsize::new(0),
+                alive: AtomicBool::new(true),
+                system: AtomicBool::new(false),
+                literal_generation: AtomicU64::new(pterm::NO_BORROW),
+                group_leader: Mutex::new(None),
+            },
+        });
+        let p = unsafe { cell.proc_mut() };
+        let driver = heap::make_bytelist(p, b"tcp_inet");
+        let name = heap::make_tuple(p, &[crate::atom!("spawn_driver"), driver]);
+        let port = crate::port::open_port(p, name, Eterm::NIL).expect("open tcp_inet port");
+
+        // Monitoring a live port and demonitoring before close returns RemovedLivePort.
+        let mref1 = monitor(p, port);
+        assert_eq!(
+            demonitor_checked(p, mref1),
+            DemonitorOutcome::RemovedLivePort
+        );
+        assert_eq!(demonitor_checked(p, mref1), DemonitorOutcome::NotFound);
+
+        // If the port closes before demonitor, port::demonitor returns false -> Removed.
+        let mref2 = monitor(p, port);
+        crate::port::port_close(p, port).expect("close tcp_inet port");
+        assert_eq!(demonitor_checked(p, mref2), DemonitorOutcome::Removed);
     }
 }

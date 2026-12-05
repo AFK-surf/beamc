@@ -1705,6 +1705,14 @@ impl OwnedTerm {
             frag: HeapFrag::new(),
         }
     }
+    /// Wraps a term already allocated on the receiver's own heap (no external fragment).
+    /// Caller MUST only push this into a mailbox using `MessageQueueData::OnHeap`.
+    pub(crate) fn on_receiver_heap(term: Eterm) -> Self {
+        OwnedTerm {
+            term,
+            frag: HeapFrag::new(),
+        }
+    }
     /// Deep-copies `t`.
     pub fn copy_of(t: Eterm) -> Self {
         let (term, frag) = copy_to_frag(t);
