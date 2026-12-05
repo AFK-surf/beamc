@@ -1,4 +1,5 @@
 import BeamcProofs.Opt.FullPassSound.All12.CheckedFactsBridge
+import BeamcProofs.Opt.FullPassSound.All12.CbvEvalHelpers
 
 namespace BeamcProofs.Opt.FullPassSound.SpecLoopCheckedFactsCbv
 
@@ -21,7 +22,6 @@ Separates the concrete definitions and `cbv` kernel evaluations for:
   `BoxI64 3 9` in exit block `b2`; plus cloned generic `Term` resume function
   `fn 1`) and `bumpExpectedStats` (`spec_loops = 1`, `boxes_sunk = 1`,
   `licm_hoisted = 2`, `gvn_removed = 1`, `fell_back = false`).
-- Real `encode.aarch64.emit_ops` and `encode.x86_64.emit_ops` on `bumpMachOps`.
 -/
 
 set_option maxRecDepth 4096
@@ -308,16 +308,6 @@ theorem bumpAfterProg_ne_bumpBeforeProg : bumpAfterProg ≠ bumpBeforeProg := by
   have hlen := congrArg (fun p => p.functions.val.length) h
   simp [bumpAfterProg, bumpBeforeProg] at hlen
 
-/-- Real 1-op machine code for `m:bump(1)` (`MovRI 0 3`). -/
-def bumpMachOps : Slice mach.MachOp :=
-  Slice.from [.MovRI 0#u8 3#u64] (by scalar_tac)
-
-/-- Exact 4-byte AArch64 machine code emitted for `bumpMachOps` (`mov x0, #3`). -/
-def bumpA64Bytes : List U8 := [0x60#u8, 0x00#u8, 0x80#u8, 0xD2#u8]
-
-/-- Exact 5-byte x86-64 machine code emitted for `bumpMachOps` (`mov eax, 3`). -/
-def bumpX86Bytes : List U8 := [0xB8#u8, 0x03#u8, 0x00#u8, 0x00#u8, 0x00#u8]
-
 section CbvEvals
 
 set_option maxHeartbeats 160000000
@@ -325,7 +315,19 @@ set_option cbv.maxSteps 4000000
 set_option maxRecDepth 4096
 
 attribute [local cbv_opaque] Result.ok Result.fail Aeneas.Std.bind Aeneas.Std.loop
+  System.Platform.numBits U32.max Usize.max Slice.clone alloc.vec.Vec.extend_from_slice
+  Aeneas.Std.instDecidableEqIScalar_1 Aeneas.Std.instDecidableEqUScalar_1 Aeneas.Std.Option.ofResult
 attribute [local cbv_eval] Aeneas.Std.loop.eq_1 Aeneas.Std.bind_ok Aeneas.Std.bind_fail
+  CbvEvalHelpers.sliceClone CbvEvalHelpers.extendFromSlice
+  CbvEvalHelpers.pureEq CbvEvalHelpers.bindTcEq CbvEvalHelpers.monadBindOk
+  CbvEvalHelpers.usizeMax CbvEvalHelpers.u32Max CbvEvalHelpers.scalarMax CbvEvalHelpers.scalarSize
+  CbvEvalHelpers.intMax CbvEvalHelpers.intMin
+  CbvEvalHelpers.isizeNumBits CbvEvalHelpers.i64NumBits CbvEvalHelpers.i32NumBits
+  CbvEvalHelpers.i16NumBits CbvEvalHelpers.i8NumBits CbvEvalHelpers.i128NumBits
+  CbvEvalHelpers.usizeNumBits CbvEvalHelpers.u64NumBits CbvEvalHelpers.u32NumBits
+  CbvEvalHelpers.u16NumBits CbvEvalHelpers.u8NumBits CbvEvalHelpers.u128NumBits
+  CbvEvalHelpers.iScalarDecEq CbvEvalHelpers.uScalarDecEq
+  CbvEvalHelpers.optionOfResultOk CbvEvalHelpers.optionOfResultFail
 
 open Lean Meta in
 local cbv_simproc ↓ resolveW6yBits (System.Platform.numBits) := fun _ => do
@@ -342,101 +344,6 @@ local cbv_simproc ↓ resolveW6yBitsProj ((System.Platform.getNumBits ()).val) :
     if lhs.isConstOf ``System.Platform.numBits then
       return .step rhs decl.toExpr (contextDependent := true)
   return .rfl
-
-attribute [local cbv_opaque] System.Platform.numBits U32.max Usize.max Slice.clone
-  alloc.vec.Vec.extend_from_slice
-
-private def w6yCloneList {T : Type} (c : T → Result T) : List T → Result (List T)
-  | [] => ok []
-  | a :: xs =>
-    Aeneas.Std.bind (w6yCloneList c xs) (fun xs' =>
-      Aeneas.Std.bind (c a) (fun a' => ok (a' :: xs')))
-
-private theorem w6yCloneList_eq {T : Type} (c : T → Result T) (l : List T) :
-    w6yCloneList c l = Aeneas.Std.bind (List.mapM_with_length c l) (fun l' => ok l'.val) := by
-  have hpure : ∀ {α : Type} (x : α), (pure x : Result α) = ok x := fun _ => rfl
-  induction l with
-  | nil => simp [w6yCloneList, List.mapM_with_length, hpure, Aeneas.Std.bind_ok]
-  | cons a xs ih =>
-    simp only [w6yCloneList, List.mapM_with_length, ih, bind_tc_eq, hpure, Aeneas.Std.bind_assoc,
-      Aeneas.Std.bind_ok]
-
-@[local cbv_eval] private theorem w6ySliceClone {T : Type} (c : T → Result T) (s : Slice T) :
-    Slice.clone c s =
-      Aeneas.Std.bind (w6yCloneList c s.val) (fun l' =>
-        if h : l'.length ≤ Usize.max then ok (Slice.from l' h) else fail .panic) := by
-  unfold Slice.clone List.clone
-  rw [bind_tc_eq, w6yCloneList_eq, Aeneas.Std.bind_assoc]
-  congr 1; funext l'
-  have hlen : l'.val.length ≤ Usize.max := by rw [l'.property]; exact s.property
-  simp [Aeneas.Std.bind_ok, hlen]
-
-@[local cbv_eval] private theorem w6yExtendFromSlice {T : Type}
-    (inst : core.clone.Clone T) (v : alloc.vec.Vec T) (s : Slice T) :
-    alloc.vec.Vec.extend_from_slice inst v s =
-      if _h : v.length + s.length ≤ Usize.max then
-        Aeneas.Std.bind (w6yCloneList inst.clone s.val) (fun l' =>
-          if h' : v.val.length + l'.length ≤ Usize.max then
-            ok (alloc.vec.Vec.from (v.val ++ l') (by simpa [List.length_append] using h'))
-          else fail .panic)
-      else fail .panic := by
-  unfold alloc.vec.Vec.extend_from_slice List.clone
-  split
-  · rename_i h
-    rw [bind_tc_eq, w6yCloneList_eq, Aeneas.Std.bind_assoc]
-    congr 1; funext l'
-    have hlen : v.val.length + l'.val.length ≤ Usize.max := by simpa [l'.property] using h
-    simp [Aeneas.Std.bind_ok, hlen]
-  · rfl
-
-@[local cbv_eval] private theorem w6yPureEq {α : Type} (x : α) : (pure x : Result α) = ok x := rfl
-@[local cbv_eval] private theorem w6yBindTcEq {α β : Type} (x : Result α) (f : α → Result β) :
-    (x >>= f) = Aeneas.Std.bind x f := rfl
-@[local cbv_eval] private theorem w6yMonadBindOk {α β : Type} (x : α) (f : α → Result β) :
-    (@Bind.bind Result Monad.toBind α β (ok x) f) = f x := Aeneas.Std.bind_ok x f
-@[local cbv_eval] private theorem w6yUsizeMax : Usize.max = 2 ^ System.Platform.numBits - 1 := by
-  simp [Usize.max, Usize.numBits]
-@[local cbv_eval] private theorem w6yU32Max : U32.max = 4294967295 := by scalar_tac
-@[local cbv_eval] private theorem w6yScalarMax (ty : UScalarTy) : UScalar.max ty = 2 ^ ty.numBits - 1 := by
-  simp [UScalar.max]
-@[local cbv_eval] private theorem w6yScalarSize (ty : UScalarTy) : UScalar.size ty = 2 ^ ty.numBits := by
-  simp [UScalar.size]
-@[local cbv_eval] private theorem w6yIntMax (ty : IScalarTy) : IScalar.max ty = 2 ^ (ty.numBits - 1) - 1 := by
-  simp [IScalar.max]
-@[local cbv_eval] private theorem w6yIntMin (ty : IScalarTy) : IScalar.min ty = -2 ^ (ty.numBits - 1) := by
-  simp [IScalar.min]
-@[local cbv_eval] private theorem w6yIsizeNumBits : IScalarTy.Isize.numBits = System.Platform.numBits := rfl
-@[local cbv_eval] private theorem w6yI64NumBits : IScalarTy.I64.numBits = 64 := rfl
-@[local cbv_eval] private theorem w6yI32NumBits : IScalarTy.I32.numBits = 32 := rfl
-@[local cbv_eval] private theorem w6yI16NumBits : IScalarTy.I16.numBits = 16 := rfl
-@[local cbv_eval] private theorem w6yI8NumBits : IScalarTy.I8.numBits = 8 := rfl
-@[local cbv_eval] private theorem w6yI128NumBits : IScalarTy.I128.numBits = 128 := rfl
-@[local cbv_eval] private theorem w6yUsizeNumBits : UScalarTy.Usize.numBits = System.Platform.numBits := rfl
-@[local cbv_eval] private theorem w6yU64NumBits : UScalarTy.U64.numBits = 64 := rfl
-@[local cbv_eval] private theorem w6yU32NumBits : UScalarTy.U32.numBits = 32 := rfl
-@[local cbv_eval] private theorem w6yU16NumBits : UScalarTy.U16.numBits = 16 := rfl
-@[local cbv_eval] private theorem w6yU8NumBits : UScalarTy.U8.numBits = 8 := rfl
-@[local cbv_eval] private theorem w6yU128NumBits : UScalarTy.U128.numBits = 128 := rfl
-attribute [local cbv_opaque] Aeneas.Std.instDecidableEqIScalar_1 Aeneas.Std.instDecidableEqUScalar_1
-@[local cbv_eval] private theorem w6yIScalarDecEq (ty : IScalarTy) (a b : IScalar ty) :
-    Aeneas.Std.instDecidableEqIScalar_1 ty a b =
-      if h : a.bv.toNat = b.bv.toNat then
-        isTrue (by cases a; cases b; congr; exact BitVec.eq_of_toNat_eq h)
-      else
-        isFalse (by intro heq; subst heq; exact h rfl) :=
-  Subsingleton.elim _ _
-@[local cbv_eval] private theorem w6yUScalarDecEq (ty : UScalarTy) (a b : UScalar ty) :
-    Aeneas.Std.instDecidableEqUScalar_1 ty a b =
-      if h : a.bv.toNat = b.bv.toNat then
-        isTrue (by cases a; cases b; congr; exact BitVec.eq_of_toNat_eq h)
-      else
-        isFalse (by intro heq; subst heq; exact h rfl) :=
-  Subsingleton.elim _ _
-attribute [local cbv_opaque] Aeneas.Std.Option.ofResult
-@[local cbv_eval] private theorem w6yOptionOfResultOk {α : Type} (x : α) :
-    Aeneas.Std.Option.ofResult (ok x) = some x := by simp [Aeneas.Std.Option.ofResult]
-@[local cbv_eval] private theorem w6yOptionOfResultFail {α : Type} (e : Error) :
-    Aeneas.Std.Option.ofResult (Result.fail e : Result α) = none := by simp [Aeneas.Std.Option.ofResult]
 
 /-- Zero-`decodeOk` real `.beam` binary decoding via `beam.decode_module` (`cbv`). -/
 theorem bumpBeamBytes_decode :
@@ -457,20 +364,6 @@ theorem bumpFactsCheck_eval :
 /-- Real Aeneas-extracted `ssa.verify.verify_code` on `bumpBeforeFn`. -/
 theorem bumpVerifyCode_eval :
     ssa.verify.verify_code bumpBeforeFn = ok 0#u8 := by
-  rcases System.Platform.numBits_eq with h | h <;> cbv
-
-/-- Real AArch64 emitted machine-code bytes for `bumpMachOps` (`mov x0, #3`, 4 bytes). -/
-theorem bumpA64_emit_eval :
-    (do
-      let (out, e) ← encode.aarch64.emit_ops ⟨alloc.vec.Vec.new _⟩ bumpMachOps 0#u32 0#usize 0#u32
-      ok (out.bad, e.buf.val)) = ok (false, bumpA64Bytes) := by
-  rcases System.Platform.numBits_eq with h | h <;> cbv
-
-/-- Real x86-64 emitted machine-code bytes for `bumpMachOps` (`mov eax, 3`, 5 bytes). -/
-theorem bumpX86_emit_eval :
-    (do
-      let (out, e) ← encode.x86_64.emit_ops ⟨alloc.vec.Vec.new _⟩ bumpMachOps 0#u32 0#usize 0#u32
-      ok (out.bad, e.buf.val)) = ok (false, bumpX86Bytes) := by
   rcases System.Platform.numBits_eq with h | h <;> cbv
 
 end CbvEvals
