@@ -14,8 +14,9 @@ use beamc_driver::treeshake::{
     collect_app_search_dirs_with_extra, resolve_keep_apps, tree_shake_beams, TreeShakeConfig,
 };
 use beamc_driver::{
-    append_entry_glue_for_link, compile_beams_cas_timed_with_options, program_cache_key,
-    compile_beams_timed_with_options, decode_beam, entry_xentry_symbol, write_object, Timings,
+    append_entry_glue_for_link, compile_beams_cas_timed_with_func_masks,
+    compile_beams_timed_with_func_masks, decode_beam, entry_xentry_symbol, program_cache_key,
+    write_object, Timings,
 };
 
 const VERSION: &str = env!("BEAMC_VERSION");
@@ -274,6 +275,7 @@ fn main() {
     };
     let do_tree_shake = tree_shake
         .unwrap_or(!keep_modules.is_empty() || !keep_apps.is_empty() || !keep_boots.is_empty());
+    let mut func_masks: Option<Vec<Option<Vec<bool>>>> = None;
     if do_tree_shake {
         let mut roots = Vec::new();
         let mut entry_mfas = Vec::new();
@@ -314,11 +316,26 @@ fn main() {
         )
         .unwrap_or_else(|e| fail(format!("tree-shake error [{}]: {}", e.stage, e.message)));
         slices = report.kept_indices.iter().map(|&idx| slices[idx]).collect();
+        if report.pruned_functions > 0 {
+            func_masks = Some(report.kept_funcs);
+        }
         timings.mark("tree_shake");
-        eprintln!(
-            "beamc: tree-shook {} -> {} modules (pruned {})",
-            report.total_modules, report.kept_modules, report.pruned_modules
-        );
+        if report.pruned_functions > 0 {
+            eprintln!(
+                "beamc: tree-shook {} -> {} modules (pruned {}), {} -> {} functions (pruned {})",
+                report.total_modules,
+                report.kept_modules,
+                report.pruned_modules,
+                report.total_functions,
+                report.kept_functions,
+                report.pruned_functions,
+            );
+        } else {
+            eprintln!(
+                "beamc: tree-shook {} -> {} modules (pruned {})",
+                report.total_modules, report.kept_modules, report.pruned_modules
+            );
+        }
     }
     // Compile the closed-world program. With `--cache-dir` we route through
     // `compile_beams_cas`: whole-program key short-circuits the entire pipeline on an
@@ -329,6 +346,32 @@ fn main() {
         salt.extend_from_slice(format!("entry={m}:{f}/{a};").as_bytes());
     }
     salt.extend_from_slice(if use_oracle { b"opt" } else { b"no-opt" });
+    if let Some(masks) = &func_masks {
+        salt.extend_from_slice(b";fm=");
+        for mask in masks {
+            match mask {
+                None => salt.push(b'*'),
+                Some(bits) => {
+                    salt.push(b'[');
+                    salt.extend_from_slice(&(bits.len() as u32).to_le_bytes());
+                    let mut byte = 0u8;
+                    for (bi, &b) in bits.iter().enumerate() {
+                        if b {
+                            byte |= 1u8 << (bi & 7);
+                        }
+                        if (bi & 7) == 7 {
+                            salt.push(byte);
+                            byte = 0;
+                        }
+                    }
+                    if !bits.len().is_multiple_of(8) {
+                        salt.push(byte);
+                    }
+                    salt.push(b']');
+                }
+            }
+        }
+    }
     let standalone = emit_exe && (entry.is_some() || default_entry.is_some());
     if standalone {
         let rt = find_runtime(
@@ -389,13 +432,14 @@ fn main() {
                     exports_nifs = flag != 0;
                     (bytes.to_vec(), "cas exe-object-hit".to_string())
                 } else {
-                    let mut compiled = compile_beams_timed_with_options(
+                    let mut compiled = compile_beams_timed_with_func_masks(
                         &slices,
                         core_target,
                         use_oracle,
                         Some(cas),
                         defer_on_load,
                         emit_cabi_wrappers,
+                        func_masks.as_deref(),
                         &mut timings,
                     )
                     .unwrap_or_else(|e| fail(format!("compile error [{}]: {}", e.stage, e.message)))
@@ -423,13 +467,14 @@ fn main() {
                     (bytes, "cas irc-per-function".to_string())
                 }
             } else {
-                let (bytes, summary) = compile_beams_cas_timed_with_options(
+                let (bytes, summary) = compile_beams_cas_timed_with_func_masks(
                     &slices,
                     core_target,
                     use_oracle,
                     cas,
                     &salt,
                     emit_cabi_wrappers,
+                    func_masks.as_deref(),
                     &mut timings,
                 )
                 .unwrap_or_else(|e| fail(e));
@@ -448,13 +493,14 @@ fn main() {
             }
         }
         None => {
-            let mut compiled = compile_beams_timed_with_options(
+            let mut compiled = compile_beams_timed_with_func_masks(
                 &slices,
                 core_target,
                 use_oracle,
                 None,
                 defer_on_load,
                 emit_cabi_wrappers,
+                func_masks.as_deref(),
                 &mut timings,
             )
             .unwrap_or_else(|e| fail(format!("compile error [{}]: {}", e.stage, e.message)))

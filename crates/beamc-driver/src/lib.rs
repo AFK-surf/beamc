@@ -241,6 +241,29 @@ pub fn compile_beams_timed_with_options(
     emit_cabi_wrappers: bool,
     t: &mut Timings,
 ) -> Result<BuildOutput, CompileError> {
+    compile_beams_timed_with_func_masks(
+        raw,
+        target,
+        use_oracle,
+        cache,
+        defer_on_load,
+        emit_cabi_wrappers,
+        None,
+        t,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn compile_beams_timed_with_func_masks(
+    raw: &[&[u8]],
+    target: Target,
+    use_oracle: bool,
+    cache: Option<&cas::Cas>,
+    defer_on_load: bool,
+    emit_cabi_wrappers: bool,
+    func_masks: Option<&[Option<Vec<bool>>]>,
+    t: &mut Timings,
+) -> Result<BuildOutput, CompileError> {
     let (out, flushes) = compile_beams_deferred(
         raw,
         target,
@@ -248,6 +271,7 @@ pub fn compile_beams_timed_with_options(
         cache,
         defer_on_load,
         emit_cabi_wrappers,
+        func_masks,
         t,
     )?;
     for h in flushes {
@@ -318,6 +342,7 @@ fn write_fbip_stats(
 
 /// `compile_beams_timed` whose cache writes may still be running: the caller joins the
 /// returned threads (Track 11B-2: they overlap with writing the object).
+#[allow(clippy::too_many_arguments)]
 fn compile_beams_deferred(
     raw: &[&[u8]],
     target: Target,
@@ -325,6 +350,7 @@ fn compile_beams_deferred(
     cache: Option<&cas::Cas>,
     defer_on_load: bool,
     emit_cabi_wrappers: bool,
+    func_masks: Option<&[Option<Vec<bool>>]>,
     t: &mut Timings,
 ) -> Result<(BuildOutput, Vec<std::thread::JoinHandle<()>>), CompileError> {
     let fbip_path = fbip_stats_path(cache.is_some())?;
@@ -336,7 +362,7 @@ fn compile_beams_deferred(
         let c = c.clone();
         std::thread::spawn(move || backend_cache::BackendPacks::load(&c))
     });
-    let (beam, reflection) = module_reflection::decode(raw)?;
+    let (beam, reflection) = module_reflection::decode_with_func_masks(raw, func_masks)?;
     let on_load_sources = defer_on_load
         .then(|| otp_boot::source_digests(&beam, raw))
         .transpose()?;
@@ -404,6 +430,10 @@ fn compile_beams_deferred(
             prune_unreachable_functions(&mut opt, &beam);
             t.mark("prune_functions");
         }
+        if !emit_cabi_wrappers || func_masks.is_some() {
+            prune_unreachable_literals(&mut opt);
+            t.mark("prune_literals");
+        }
         write_fbip_stats(fbip_path.as_deref(), &ssa, fbip_verified, t)?;
         drop_in_background((beam, ssa, inf));
         let (regs, hits, misses) = match irc_pack {
@@ -438,6 +468,10 @@ fn compile_beams_deferred(
         if !emit_cabi_wrappers {
             prune_unreachable_functions(&mut o, &beam);
             t.mark("prune_functions");
+        }
+        if !emit_cabi_wrappers || func_masks.is_some() {
+            prune_unreachable_literals(&mut o);
+            t.mark("prune_literals");
         }
         write_fbip_stats(fbip_path.as_deref(), &ssa, fbip_verified, t)?;
         drop_in_background((beam, ssa));
@@ -586,12 +620,223 @@ fn prune_unreachable_functions(prog: &mut SsaProgram, beam: &beam::BeamProgram) 
     }
 }
 
+/// Drop `SsaProgram.literals` nodes not transitively reachable from any remaining
+/// `SsaInstr::ConstLiteral` or `prog.records[*].field_defaults`, preserving topological order.
+fn prune_unreachable_literals(prog: &mut SsaProgram) {
+    use beamc_core::ssa::{LitNode, SsaInstr};
+
+    let n = prog.literals.len();
+    if n == 0 {
+        return;
+    }
+    let mut live = vec![false; n];
+    let mut stack: Vec<u32> = Vec::new();
+    let mark = |idx: u32, live: &mut [bool], stack: &mut Vec<u32>| {
+        if let Some(slot) = live.get_mut(idx as usize) {
+            if !*slot {
+                *slot = true;
+                stack.push(idx);
+            }
+        }
+    };
+    for fun in &prog.functions {
+        for block in &fun.blocks {
+            for instr in &block.instrs {
+                if let SsaInstr::ConstLiteral { lit, .. } = *instr {
+                    mark(lit, &mut live, &mut stack);
+                }
+            }
+        }
+    }
+    for rec in &prog.records {
+        for &lit in rec.field_defaults.iter().flatten() {
+            mark(lit, &mut live, &mut stack);
+        }
+    }
+    while let Some(idx) = stack.pop() {
+        match &prog.literals[idx as usize] {
+            LitNode::Tuple(elems) => {
+                for &c in elems {
+                    mark(c, &mut live, &mut stack);
+                }
+            }
+            LitNode::Cons { head, tail } => {
+                mark(*head, &mut live, &mut stack);
+                mark(*tail, &mut live, &mut stack);
+            }
+            LitNode::Map { keys, values } => {
+                for &c in keys.iter().chain(values.iter()) {
+                    mark(c, &mut live, &mut stack);
+                }
+            }
+            LitNode::NativeRecord { values, .. } => {
+                for &c in values {
+                    mark(c, &mut live, &mut stack);
+                }
+            }
+            LitNode::Small(_)
+            | LitNode::BigInt { .. }
+            | LitNode::Atom(_)
+            | LitNode::Nil
+            | LitNode::FloatBits(_)
+            | LitNode::Binary { .. }
+            | LitNode::ExternalFun { .. } => {}
+        }
+    }
+
+    let mut remap = vec![u32::MAX; n];
+    let mut next = 0u32;
+    for (i, &is_live) in live.iter().enumerate() {
+        if is_live {
+            remap[i] = next;
+            next += 1;
+        }
+    }
+    if next as usize == n {
+        return;
+    }
+
+    let mut new_lits = Vec::with_capacity(next as usize);
+    for (i, mut node) in std::mem::take(&mut prog.literals).into_iter().enumerate() {
+        if !live[i] {
+            continue;
+        }
+        match &mut node {
+            LitNode::Tuple(elems) => {
+                for c in elems {
+                    *c = remap[*c as usize];
+                }
+            }
+            LitNode::Cons { head, tail } => {
+                *head = remap[*head as usize];
+                *tail = remap[*tail as usize];
+            }
+            LitNode::Map { keys, values } => {
+                for c in keys.iter_mut().chain(values.iter_mut()) {
+                    *c = remap[*c as usize];
+                }
+            }
+            LitNode::NativeRecord { values, .. } => {
+                for c in values {
+                    *c = remap[*c as usize];
+                }
+            }
+            LitNode::Small(_)
+            | LitNode::BigInt { .. }
+            | LitNode::Atom(_)
+            | LitNode::Nil
+            | LitNode::FloatBits(_)
+            | LitNode::Binary { .. }
+            | LitNode::ExternalFun { .. } => {}
+        }
+        new_lits.push(node);
+    }
+    prog.literals = new_lits;
+
+    for fun in &mut prog.functions {
+        for block in &mut fun.blocks {
+            for instr in &mut block.instrs {
+                if let SsaInstr::ConstLiteral { lit, .. } = instr {
+                    *lit = remap[*lit as usize];
+                }
+            }
+        }
+    }
+    for rec in &mut prog.records {
+        for lit in rec.field_defaults.iter_mut().flatten() {
+            *lit = remap[*lit as usize];
+        }
+    }
+}
+
 #[cfg(test)]
 mod reachability_tests {
     use super::*;
     use beamc_core::ssa::{
         BlockId, CallConv, FuncId, SsaBlock, SsaFunction, SsaInstr, SsaTerm, ValId,
     };
+
+    #[test]
+    fn prune_unreachable_literals_drops_dead_nodes_and_remaps_children() {
+        use beamc_core::ssa::{LitNode, SsaRecordDef, ValType};
+
+        let mut prog = SsaProgram {
+            atom_table: vec!["m".into(), "f".into(), "r".into(), "fld".into()],
+            literals: vec![
+                LitNode::Small(10),                          // 0: dead
+                LitNode::Small(20),                          // 1: live child of 2
+                LitNode::Tuple(vec![1]),                     // 2: live via ConstLiteral
+                LitNode::Small(30),                          // 3: dead
+                LitNode::Cons { head: 1, tail: 5 },          // 4: dead (5 is live via record)
+                LitNode::Small(40),                          // 5: live via record default
+            ],
+            records: vec![SsaRecordDef {
+                mod_atom: 0,
+                name_atom: 2,
+                exported: true,
+                field_atoms: vec![3],
+                field_defaults: vec![Some(5)],
+            }],
+            functions: vec![SsaFunction {
+                id: FuncId(0),
+                mod_atom: 0,
+                fun_atom: 1,
+                arity: 0,
+                conv: CallConv::Boxed,
+                param_types: vec![],
+                ret_types: vec![ValType::Term],
+                val_types: vec![ValType::Term],
+                blocks: vec![SsaBlock {
+                    id: BlockId(0),
+                    params: vec![],
+                    instrs: vec![SsaInstr::ConstLiteral {
+                        dst: ValId(0),
+                        lit: 2,
+                    }],
+                    term: SsaTerm::Return(vec![ValId(0)]),
+                }],
+            }],
+            ..SsaProgram::default()
+        };
+        prune_unreachable_literals(&mut prog);
+        assert_eq!(
+            prog.literals,
+            vec![
+                LitNode::Small(20),
+                LitNode::Tuple(vec![0]),
+                LitNode::Small(40),
+            ]
+        );
+        assert_eq!(
+            prog.functions[0].blocks[0].instrs[0],
+            SsaInstr::ConstLiteral {
+                dst: ValId(0),
+                lit: 1,
+            }
+        );
+        assert_eq!(prog.records[0].field_defaults, vec![Some(2)]);
+    }
+
+    #[test]
+    fn prune_beam_module_functions_prunes_dead_and_lifts_cleanly() {
+        let raw = include_bytes!("../tests/e2e_fixtures/entry_stubs.beam");
+        let full = decode_beam(raw).unwrap();
+        let nf = full.function_count as usize;
+        assert!(nf >= 3, "fixture should have multiple functions");
+        // Keep only the first function (plus module_info/0,1 + transitive local/FunT callees).
+        let mut mask = vec![false; nf];
+        mask[0] = true;
+        let mut pruned = full.clone();
+        let removed = crate::treeshake::prune_beam_module_functions(&mut pruned, &mask);
+        assert!(removed > 0, "at least one unreachable function should be pruned");
+        assert_eq!(pruned.function_count as usize + removed, nf);
+        // Must still lift cleanly into valid SSA.
+        let ssa = beamc_core::ssa::lift_program(&beam::BeamProgram {
+            modules: vec![pruned],
+        })
+        .expect("pruned module must lift cleanly");
+        assert_eq!(ssa.functions.len() + removed, nf);
+    }
 
     #[test]
     fn standalone_pruning_retains_original_entries_and_remaps_live_edges() {
@@ -853,6 +1098,29 @@ pub fn compile_beams_cas_timed_with_options(
     emit_cabi_wrappers: bool,
     t: &mut Timings,
 ) -> Result<(Vec<u8>, CacheSummary), String> {
+    compile_beams_cas_timed_with_func_masks(
+        raw,
+        target,
+        use_oracle,
+        cache,
+        program_salt,
+        emit_cabi_wrappers,
+        None,
+        t,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn compile_beams_cas_timed_with_func_masks(
+    raw: &[&[u8]],
+    target: Target,
+    use_oracle: bool,
+    cache: &cas::Cas,
+    program_salt: &[u8],
+    emit_cabi_wrappers: bool,
+    func_masks: Option<&[Option<Vec<bool>>]>,
+    t: &mut Timings,
+) -> Result<(Vec<u8>, CacheSummary), String> {
     fbip_stats_path(true).map_err(|e| e.message)?;
     let program_key = program_cache_key(raw, target, emit_cabi_wrappers, program_salt);
     if let Some(bytes) = cache.get_checked(&program_key) {
@@ -866,15 +1134,23 @@ pub fn compile_beams_cas_timed_with_options(
         ));
     }
     t.mark("cas.program_lookup");
-    let (built, flushes) =
-        compile_beams_deferred(raw, target, use_oracle, Some(cache), false, emit_cabi_wrappers, t)
-            .map_err(|e| {
-                if e.stage == "decode" || e.stage.starts_with("beam") {
-                    format!("decode: {}", e.message)
-                } else {
-                    format!("compile [{}]: {}", e.stage, e.message)
-                }
-            })?;
+    let (built, flushes) = compile_beams_deferred(
+        raw,
+        target,
+        use_oracle,
+        Some(cache),
+        false,
+        emit_cabi_wrappers,
+        func_masks,
+        t,
+    )
+    .map_err(|e| {
+        if e.stage == "decode" || e.stage.starts_with("beam") {
+            format!("decode: {}", e.message)
+        } else {
+            format!("compile [{}]: {}", e.stage, e.message)
+        }
+    })?;
     let (irc_hits, irc_misses, total_functions) =
         (built.irc_hits, built.irc_misses, built.ssa_functions);
     let bytes = write_object(&built.program)?;
