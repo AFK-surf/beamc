@@ -947,9 +947,39 @@ theorem forward_rewrite_unroll_infinite {World : Type} (runtime : Runtime World)
       (unrollCounted_infinite runtime middle code initial (integer first middle) (cover first middle))
       (forward first))
 
+/-- 3-phase `opt.rewrite.forward_single_pred_params` (`Forwarding` → `unroll_counted` →
+`remat_consts`) `FullTraceRefines` theorem, composing `FullTraceRefines` for forwarding
+and rematerialization with `extracted_unroll_counted_fullTraceRefines`. -/
+theorem extracted_forward_rewrite_unroll_fullTraceRefines {World : Type} (runtime : Runtime World)
+    {before after : ssa.SsaFunction} {count : U32}
+    (run : opt.rewrite.forward_single_pred_params before = ok (count, after))
+    (code : ssa.SsaFunction → Program) (initial : ssa.SsaFunction → State World)
+    (forward : ∀ {f n}, ForwardRewrite.Forwarding before f n →
+      FullTraceRefines runtime (code before) (code f) (initial before) (initial f))
+    (remat : ∀ {f n}, opt.rewrite.remat_consts f = ok (n, after) →
+      FullTraceRefines runtime (code f) (code after) (initial f) (initial after))
+    (integer : ∀ {f g n}, ForwardRewrite.Forwarding before f n →
+      ∀ {u}, opt.spec.unroll_counted f = ok (u, g) →
+        ∀ p : UnrollCounted.Production f g u, ∀ c ∈ p.found.val, c.bs_ctx = core.num.Usize.MAX)
+    (cover : ∀ {f g n}, ForwardRewrite.Forwarding before f n →
+      ∀ {u}, opt.spec.unroll_counted f = ok (u, g) →
+        ∀ p : UnrollCounted.Production f g u,
+          ∀ {current updated : ssa.SsaFunction} {k : Usize} {c : opt.spec.Counted},
+            UnrollCounted.Applied p.found f k current → p.found.val[k.val]? = some c →
+            ∀ group : UnrollCounted.IntegerGroup current updated c,
+              Nonempty (UnrollRankedProjection runtime (code current) (code updated) group
+                (initial current) (initial updated))) :
+    FullTraceRefines runtime (code before) (code after) (initial before) (initial after) := by
+  obtain ⟨_, _, _, _, _, _, ⟨first⟩, middle, last, _, _⟩ := ForwardRewrite.production_stages run
+  exact (forward first).trans
+    ((extracted_unroll_counted_fullTraceRefines runtime middle code initial
+        (integer first middle) (cover first middle)).trans
+      (remat last))
+
 /-- Single-premise `ProductionOptStage` constructor for the 3-phase
 `opt.rewrite.forward_single_pred_params` (`Forwarding` → `unroll_counted` → `remat_consts`),
-replacing the double-premise `ofUnrollCountedClosed` with zero separate `PairedStepProgress`. -/
+replacing the double-premise `ofUnrollCountedClosed` with pure `FullTraceRefines`
+sub-premises and zero separate `PairedStepProgress`. -/
 theorem _root_.BeamcProofs.Opt.FullPassSound.ProductionOptStage.ofUnrollCountedFullTrace
     {contract : ProgramPassContract}
     {before after : ssa.SsaFunction} {count : U32}
@@ -970,13 +1000,9 @@ theorem _root_.BeamcProofs.Opt.FullPassSound.ProductionOptStage.ofUnrollCountedF
           initial before = State.initial s process call.args ∧
           initial after = State.initial t process call.args ∧
           (∀ {f n}, ForwardRewrite.Forwarding before f n →
-            ForwardRewrite.Refines runtime (code before) (code f) (initial before) (initial f) ∧
-            InfiniteTraceRefinesAt (FullSsa.step runtime (code f))
-              (FullSsa.step runtime (code before)) (initial f) (initial before)) ∧
+            FullTraceRefines runtime (code before) (code f) (initial before) (initial f)) ∧
           (∀ {f n}, opt.rewrite.remat_consts f = ok (n, after) →
-            ForwardRewrite.Refines runtime (code f) (code after) (initial f) (initial after) ∧
-            InfiniteTraceRefinesAt (FullSsa.step runtime (code after))
-              (FullSsa.step runtime (code f)) (initial after) (initial f)) ∧
+            FullTraceRefines runtime (code f) (code after) (initial f) (initial after)) ∧
           (∀ {f g n}, ForwardRewrite.Forwarding before f n →
             ∀ {u}, opt.spec.unroll_counted f = ok (u, g) →
               ∀ p : UnrollCounted.Production f g u,
@@ -986,20 +1012,12 @@ theorem _root_.BeamcProofs.Opt.FullPassSound.ProductionOptStage.ofUnrollCountedF
                     Nonempty (UnrollRankedProjection runtime (code current) (code updated) group
                       (initial current) (initial updated)))) :
     ProductionOptStage contract (code before) (code after) :=
-  ProductionOptStage.ofUnrollCounted run code boundary integer
+  ProductionOptStage.ofFullTraceRefines lowered boundary
     (fun {_} runtime valid linked call process {_ _} validCall ht hs => by
       obtain ⟨initial, hBefore, hAfter, forward, remat, cover⟩ :=
         links runtime valid linked call process validCall ht hs
-      exact ⟨initial, hBefore, hAfter,
-        fun h => (forward h).1, fun h => (remat h).1,
-        fun {_ _ _} hf {_} hu p {_ _ _ _} past row group => by
-          obtain ⟨cert⟩ := cover hf hu p past row group
-          exact ⟨cert.toProjection⟩⟩)
-    (StageProgress.ofCoreLowering lowered (fun {_} runtime valid linked call process {_ _} validCall ht hs => by
-      obtain ⟨initial, hBefore, hAfter, forward, remat, cover⟩ :=
-        links runtime valid linked call process validCall ht hs
       rw [← hBefore, ← hAfter]
-      exact forward_rewrite_unroll_infinite runtime run code initial
-        (fun h => (forward h).2) (fun h => (remat h).2) integer cover))
+      exact extracted_forward_rewrite_unroll_fullTraceRefines runtime run code initial
+        forward remat integer cover)
 
 end BeamcProofs.Opt.FullPassSound.ExtractedPassFullTraceComplete
