@@ -14,7 +14,7 @@ open BeamcProofs.Opt.FullPassSound.Gvn (ReferenceFunctionCode)
 
 private abbrev Cursor := FnLift × Usize
 
-private def blockBody (input : LiftInput) (block : Usize) (cursor : Cursor) :=
+def blockBody (input : LiftInput) (block : Usize) (cursor : Cursor) :=
   FnLift.lift_block_loop2.body input.atoms input.extra input.m input.mc input.lits block
     cursor.1 cursor.2
 
@@ -24,6 +24,7 @@ inductive EmissionSteps (input : LiftInput) (block : Usize) (start : Cursor) : C
   | refl : EmissionSteps input block start start
   | next {before after : Cursor} {skip : Usize} :
       EmissionSteps input block start before →
+      blockBody input block before = ok (cont after) →
       FnLift.lift_instr before.1 input before.2 block = ok (.Ok skip, after.1) →
       after.2.val = before.2.val + 1 + skip.val →
       EmissionSteps input block start after
@@ -31,14 +32,32 @@ inductive EmissionSteps (input : LiftInput) (block : Usize) (start : Cursor) : C
 theorem EmissionSteps.first {input : LiftInput} {block : Usize} {start finish : Cursor}
     (steps : EmissionSteps input block start finish) :
     finish = start ∨ ∃ (next : Cursor) (skip : Usize),
+      blockBody input block start = ok (cont next) ∧
       FnLift.lift_instr start.1 input start.2 block = ok (.Ok skip, next.1) ∧
       next.2.val = start.2.val + 1 + skip.val ∧ EmissionSteps input block next finish := by
   induction steps with
   | refl => exact .inl rfl
-  | @next before after skip path dispatch width ih =>
-    rcases ih with rfl | ⟨next, consumed, first, advanced, tail⟩
-    · exact .inr ⟨after, skip, dispatch, width, .refl⟩
-    · exact .inr ⟨next, consumed, first, advanced, .next tail dispatch width⟩
+  | @next before after skip path loopStep dispatch width ih =>
+    rcases ih with rfl | ⟨next, consumed, first, instruction, advanced, tail⟩
+    · exact .inr ⟨after, skip, loopStep, dispatch, width, .refl⟩
+    · exact .inr ⟨next, consumed, first, instruction, advanced, .next tail loopStep dispatch width⟩
+
+/-- Once an instruction closes the current SSA block, the real emitter
+finishes instead of executing another dispatcher arm. -/
+theorem blockBody_closed {input : LiftInput} {block : Usize} {cursor : Cursor}
+    (closed : cursor.1.cur = none) :
+    blockBody input block cursor = (do
+      let _ ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Usize) cursor.1.bend block
+      ok (done (.Ok (), cursor.1))) := by
+  simp [blockBody, FnLift.lift_block_loop2.body, closed, core.option.Option.is_some]
+
+theorem EmissionSteps.closed {input : LiftInput} {block : Usize} {start finish : Cursor}
+    (steps : EmissionSteps input block start finish) (closed : start.1.cur = none) : finish = start := by
+  rcases steps.first with done | ⟨_, _, first, _, _, _⟩
+  · exact done
+  · rw [blockBody_closed closed] at first
+    obtain ⟨_, _, impossible⟩ := (bind_eq_ok _ _ _).mp first
+    cases Result.ok_injective impossible
 
 private theorem continue_dispatch {input : LiftInput} {block : Usize} {before after : Cursor}
     (run : blockBody input block before = ok (cont after)) :
@@ -99,7 +118,7 @@ theorem block_loop_emission {input : LiftInput} {block : Usize} {start : Cursor}
     ?_ ?_ start _ .refl run
   · intro before after emittedSteps step
     obtain ⟨skip, dispatch, advanced⟩ := continue_dispatch step
-    exact .next emittedSteps dispatch advanced
+    exact .next emittedSteps step dispatch advanced
   · intro finish result emittedSteps last
     exact ⟨finish, emittedSteps, last⟩
 

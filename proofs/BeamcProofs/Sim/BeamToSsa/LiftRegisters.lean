@@ -14,6 +14,23 @@ private abbrev LiftState := BeamcCore.Lift.ssa.lift.FnLift
 private abbrev LiftInput := BeamcCore.Lift.ssa.lift.LiftInput
 open BeamcCore.Lift.ssa.lift (FnLift)
 
+/-- Labels and the metadata-only marker opcodes emit no SSA operation. -/
+theorem inert_metadata_dispatch {state : LiftState} {input : LiftInput} {index block : Usize}
+    {instruction : beam.BeamInstr} (bytecode : input.m.code.val[index.val]? = some instruction)
+    (opcode : instruction.opcode = 1#u16 ∨ instruction.opcode = 94#u16 ∨
+      instruction.opcode = 95#u16 ∨ instruction.opcode = 149#u16) :
+    FnLift.lift_instr state input index block = ok (.Ok 0#usize, state) := by
+  have indexed : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beam.BeamInstr)
+      input.m.code index = ok instruction := by
+    simp [alloc.vec.Vec.index_slice_index, alloc.vec.Vec.index_usize, bytecode]
+  rcases opcode with opcode | opcode | opcode | opcode <;>
+    unfold FnLift.lift_instr <;> rw [indexed, bind_ok, opcode]
+  all_goals
+    change Std.bind (ok (core.result.Result.Ok (E := CompileError) (), state)) _ = _
+    rw [bind_ok]
+    change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue ())) _ = _
+    rw [bind_ok]
+
 /-- A defined register is read as the SSA value in the actual lowering state. -/
 theorem read_register (state : LiftState) (input : LiftInput) (index : Usize)
     {reg : U32} {value : ssa.ValId}
