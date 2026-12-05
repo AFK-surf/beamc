@@ -84,15 +84,20 @@ fn find_erl() -> Option<PathBuf> {
 }
 
 fn build_and_run_native(module: &str) -> String {
+    build_and_run_native_with_oracle(module, true)
+}
+
+fn build_and_run_native_with_oracle(module: &str, use_oracle: bool) -> String {
     let target = host_target();
     let beam = p0_fixture(&format!("{module}.beam"));
     let raw = std::fs::read(&beam).unwrap_or_else(|e| panic!("read {}: {e}", beam.display()));
-    let mut prog = compile_beams(&[raw.as_slice()], target, true)
+    let mut prog = compile_beams(&[raw.as_slice()], target, use_oracle)
         .unwrap_or_else(|e| panic!("compile {module}: [{}] {}", e.stage, e.message));
     let x = entry_xentry_symbol(&prog, module, "main", 0).unwrap();
     append_entry_glue(&mut prog, &x, 0).unwrap();
     let obj_bytes = write_object(&prog).unwrap();
-    let dir = TempDir::new(&format!("p0-e2e-{module}"));
+    let mode = if use_oracle { "opt" } else { "noopt" };
+    let dir = TempDir::new(&format!("p0-e2e-{module}-{mode}"));
     let obj = dir.join(format!("{module}.o"));
     std::fs::write(&obj, obj_bytes).unwrap();
     let exe = dir.join(module);
@@ -110,7 +115,7 @@ fn build_and_run_native(module: &str) -> String {
     let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
     assert!(
         out.status.success(),
-        "native {module} failed with {:?}\nstdout: {stdout}\nstderr: {stderr}",
+        "native {module} ({mode}) failed with {:?}\nstdout: {stdout}\nstderr: {stderr}",
         out.status
     );
     stdout.replace("\r\n", "\n")
@@ -201,4 +206,18 @@ fn e2e_repro_deep_list_etf() {
 #[test]
 fn e2e_repro_ets_mixed_boxed() {
     assert_matches_expected_and_otp("repro_ets_mixed_boxed", "{4,[2,3,4],42,128,40,74}\n");
+}
+
+#[test]
+fn e2e_repro_bs_start_match_live_bin() {
+    let expected = concat!(
+        "{a_same_proc,{fstat,<<\"STATE 0 0 000000811c9dc5\">>}}\n",
+        "{inside_reader_before_send,<<\"STATE 0 0 000000811c9dc5\">>,24}\n",
+        "{c_recv_send,<<\"STATE 0 0 000000811c9dc5\">>,24}\n",
+        "{inside_reader_before_send,<<\"STATE 0 0 000000811c9dc5\">>,24}\n",
+        "{d_fresh_send,<<\"STATE 0 0 000000811c9dc5\">>,24}\n",
+    );
+    assert_matches_expected_and_otp("repro_bs_start_match_live_bin", expected);
+    let noopt = build_and_run_native_with_oracle("repro_bs_start_match_live_bin", false);
+    assert_eq!(noopt, expected, "repro_bs_start_match_live_bin (--no-opt) mismatch");
 }

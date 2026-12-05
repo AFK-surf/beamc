@@ -621,3 +621,161 @@ pub fn validate_program(
     }
     res
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lower_rt;
+    use crate::mach;
+    use crate::ssa::{BlockId, CallConv, FuncId, PrimOp, SsaTerm};
+    use alloc::vec;
+
+    /// Adversarial regression across x86-64 and AArch64: when `BsStartMatch`'s source
+    /// binary `v0` remains live after the start (fall-through or side exit), assigning
+    /// `BsStartMatch`'s destination `v1` to the same spill slot (or register) MUST be
+    /// rejected by both `regcheck::validate_function` and `mach::validate_regalloc_w`.
+    #[test]
+    fn bs_start_match_dst_cannot_clobber_live_source_on_both_arches() {
+        // Case A: source v0 is live on fall-through after BsStartMatch(v0) -> v1.
+        let f_fallthrough = SsaFunction {
+            id: FuncId(0),
+            mod_atom: 0,
+            fun_atom: 0,
+            arity: 1,
+            conv: CallConv::Boxed,
+            param_types: vec![ValType::Term],
+            ret_types: vec![ValType::Term],
+            blocks: vec![SsaBlock {
+                id: BlockId(0),
+                params: vec![ValId(0)],
+                instrs: vec![
+                    SsaInstr::Prim {
+                        dsts: vec![ValId(1)],
+                        op: PrimOp::BsStartMatch,
+                        args: vec![ValId(0)],
+                        fail: None,
+                    },
+                    SsaInstr::Prim {
+                        dsts: vec![ValId(2)],
+                        op: PrimOp::BsEnsureAtLeast { bits: 8, unit: 8 },
+                        args: vec![ValId(1)],
+                        fail: None,
+                    },
+                    SsaInstr::MakeTuple {
+                        dst: ValId(3),
+                        elems: vec![ValId(0)],
+                        stack_alloc: false,
+                    },
+                ],
+                term: SsaTerm::Return(vec![ValId(3)]),
+            }],
+            val_types: vec![ValType::Term, ValType::Term, ValType::Bool, ValType::Term],
+        };
+
+        // Case B: source v0 is live on the side-exit (`fail`) of BsStartMatch(v0) -> v1.
+        let f_side_exit = SsaFunction {
+            id: FuncId(0),
+            mod_atom: 0,
+            fun_atom: 0,
+            arity: 1,
+            conv: CallConv::Boxed,
+            param_types: vec![ValType::Term],
+            ret_types: vec![ValType::Term],
+            blocks: vec![
+                SsaBlock {
+                    id: BlockId(0),
+                    params: vec![ValId(0)],
+                    instrs: vec![
+                        SsaInstr::Prim {
+                            dsts: vec![ValId(1)],
+                            op: PrimOp::BsStartMatch,
+                            args: vec![ValId(0)],
+                            fail: Some(BlockId(1)),
+                        },
+                        SsaInstr::Prim {
+                            dsts: vec![ValId(2)],
+                            op: PrimOp::BsGetTail,
+                            args: vec![ValId(1)],
+                            fail: None,
+                        },
+                    ],
+                    term: SsaTerm::Return(vec![ValId(2)]),
+                },
+                SsaBlock {
+                    id: BlockId(1),
+                    params: vec![],
+                    instrs: vec![],
+                    term: SsaTerm::Return(vec![ValId(0)]),
+                },
+            ],
+            val_types: vec![ValType::Term, ValType::Term, ValType::Term],
+        };
+
+        for target in [Target::LinuxX86_64, Target::LinuxAArch64, Target::MacOSAArch64] {
+            let lv_a = lower_rt::compute_liveness(&f_fallthrough);
+            let webs_a = lower_rt::bs_webs_lv(&f_fallthrough, &lv_a);
+
+            // Bad witness: v0 and v1 share SpillSlot(0).
+            let bad_slot = FuncRegAllocWitness {
+                func: FuncId(0),
+                frame_size: 16,
+                assignments: vec![
+                    (ValId(0), PhysLoc::SpillSlot(0)),
+                    (ValId(1), PhysLoc::SpillSlot(0)),
+                    (ValId(2), PhysLoc::Reg(0)),
+                    (ValId(3), PhysLoc::Reg(0)),
+                ],
+            };
+            let err = validate_function(&f_fallthrough, &bad_slot, target).unwrap_err();
+            assert!(
+                err.message.contains("clobbers a live value")
+                    || err.message.contains("collides with a live value"),
+                "{target:?}: {}",
+                err.message
+            );
+            assert!(mach::validate_regalloc_w(&f_fallthrough, &lv_a, &webs_a, target, &bad_slot).is_err());
+
+            // Good witness: v0 in SpillSlot(0), v1 in SpillSlot(8).
+            let good_slot = FuncRegAllocWitness {
+                func: FuncId(0),
+                frame_size: 16,
+                assignments: vec![
+                    (ValId(0), PhysLoc::SpillSlot(0)),
+                    (ValId(1), PhysLoc::SpillSlot(8)),
+                    (ValId(2), PhysLoc::Reg(0)),
+                    (ValId(3), PhysLoc::Reg(0)),
+                ],
+            };
+            assert!(validate_function(&f_fallthrough, &good_slot, target).is_ok());
+            assert!(mach::validate_regalloc_w(&f_fallthrough, &lv_a, &webs_a, target, &good_slot).is_ok());
+
+            // Bad witness on side exit: v0 and v1 share SpillSlot(0).
+            let lv_b = lower_rt::compute_liveness(&f_side_exit);
+            let webs_b = lower_rt::bs_webs_lv(&f_side_exit, &lv_b);
+            let bad_side = FuncRegAllocWitness {
+                func: FuncId(0),
+                frame_size: 16,
+                assignments: vec![
+                    (ValId(0), PhysLoc::SpillSlot(0)),
+                    (ValId(1), PhysLoc::SpillSlot(0)),
+                    (ValId(2), PhysLoc::Reg(0)),
+                ],
+            };
+            let err_b = validate_function(&f_side_exit, &bad_side, target).unwrap_err();
+            assert!(err_b.message.contains("side exit"), "{target:?}: {}", err_b.message);
+            assert!(mach::validate_regalloc_w(&f_side_exit, &lv_b, &webs_b, target, &bad_side).is_err());
+
+            let good_side = FuncRegAllocWitness {
+                func: FuncId(0),
+                frame_size: 16,
+                assignments: vec![
+                    (ValId(0), PhysLoc::SpillSlot(0)),
+                    (ValId(1), PhysLoc::SpillSlot(8)),
+                    (ValId(2), PhysLoc::Reg(0)),
+                ],
+            };
+            assert!(validate_function(&f_side_exit, &good_side, target).is_ok());
+            assert!(mach::validate_regalloc_w(&f_side_exit, &lv_b, &webs_b, target, &good_side).is_ok());
+        }
+    }
+}

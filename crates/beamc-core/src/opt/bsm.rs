@@ -234,6 +234,53 @@ fn single_value(value: ValId) -> Vec<ValId> {
     values
 }
 
+fn contains_val(vals: &[ValId], target: ValId) -> bool {
+    let mut found = false;
+    let mut i = 0;
+    while i < vals.len() {
+        if vals[i] == target {
+            found = true;
+        }
+        i += 1;
+    }
+    found
+}
+
+/// Is `f.blocks[h].instrs[si]` the only use of `c` in the entire function?
+///
+/// Hoisting `BsStartMatch(c)` onto incoming edges replaces `c`'s incoming value (the
+/// original binary) with the mutable match context. If any other instruction or
+/// terminator still reads `c`, that read would observe the mutated match context
+/// instead of the original binary.
+fn sole_use_at_start(f: &SsaFunction, h: usize, si: usize, c: ValId) -> bool {
+    let mut ok = true;
+    let mut us: Vec<ValId> = Vec::new();
+    let mut b = 0;
+    while b < f.blocks.len() && ok {
+        let blk = &f.blocks[b];
+        let mut k = 0;
+        while k < blk.instrs.len() && ok {
+            if !(b == h && k == si) {
+                us.resize(0, ValId(0));
+                ir::instr_uses(&blk.instrs[k], &mut us);
+                if contains_val(&us, c) {
+                    ok = false;
+                }
+            }
+            k += 1;
+        }
+        if ok {
+            us.resize(0, ValId(0));
+            ir::term_uses(&blk.term, &mut us);
+            if contains_val(&us, c) {
+                ok = false;
+            }
+        }
+        b += 1;
+    }
+    ok
+}
+
 #[allow(clippy::mem_replace_with_default)]
 fn hoist_one(f: &mut SsaFunction, fx: &mut Facts, fi: usize, h: usize) -> bool {
     let blk = &f.blocks[h];
@@ -254,6 +301,9 @@ fn hoist_one(f: &mut SsaFunction, fx: &mut Facts, fi: usize, h: usize) -> bool {
     if pidx == usize::MAX || fail.0 as usize == h {
         return false;
     }
+    if !sole_use_at_start(f, h, si, c) {
+        return false;
+    }
     let params = blk.params.clone();
     if !fail_region_clean(f, fail.0 as usize, h, &params) {
         return false;
@@ -264,14 +314,18 @@ fn hoist_one(f: &mut SsaFunction, fx: &mut Facts, fi: usize, h: usize) -> bool {
     if es.is_empty() {
         return false;
     }
-    // Every edge: a context already, or a `Jump` from another block.
+    // Every edge: a context already, or a `Jump` from another block; at least one edge must
+    // already carry a context (otherwise hoisting only duplicates `BsStartMatch` on a join).
     let mut e = 0;
     let mut feasible = true;
+    let mut has_ctx_edge = false;
     while e < es.len() {
         let (pred, arm) = es[e];
         match rewrite::edge_arg(f, pred, arm, pidx) {
             Some(a) => {
-                if !is_ctx[a.0 as usize] {
+                if is_ctx[a.0 as usize] {
+                    has_ctx_edge = true;
+                } else {
                     let jump = match &f.blocks[pred as usize].term {
                         SsaTerm::Jump { .. } => true,
                         _ => false,
@@ -299,7 +353,7 @@ fn hoist_one(f: &mut SsaFunction, fx: &mut Facts, fi: usize, h: usize) -> bool {
         }
         b += 1;
     }
-    if !feasible {
+    if !feasible || !has_ctx_edge {
         return false;
     }
     // Rewrite the plain edges.
@@ -324,6 +378,9 @@ fn hoist_one(f: &mut SsaFunction, fx: &mut Facts, fi: usize, h: usize) -> bool {
         }
         e += 1;
     }
+    if fi < fx.vals.len() && (c.0 as usize) < fx.vals[fi].len() {
+        fx.vals[fi][c.0 as usize] = ValFact::Any;
+    }
     // The header start is now the identity.
     let old = core::mem::replace(&mut f.blocks[h].instrs, Vec::new());
     let mut ni: Vec<SsaInstr> = Vec::with_capacity(old.len());
@@ -339,4 +396,280 @@ fn hoist_one(f: &mut SsaFunction, fx: &mut Facts, fi: usize, h: usize) -> bool {
     subst[m.0 as usize] = c;
     rewrite::apply_subst(f, &mut subst);
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ssa::{BlockId, CallConv, FuncId, InlineBif, SsaBlock, SsaProgram};
+    use alloc::vec;
+
+    fn make_prog(f: SsaFunction) -> SsaProgram {
+        SsaProgram {
+            functions: vec![f],
+            ..SsaProgram::default()
+        }
+    }
+
+    #[test]
+    fn hoist_starts_refuses_when_param_has_other_use() {
+        // Loop header bb1(v1) starts a match on v1, loops back with context v2,
+        // AND returns/uses original binary v1 in bb2 (regression for bs_repro5).
+        let mut f = SsaFunction {
+            id: FuncId(0),
+            mod_atom: 0,
+            fun_atom: 0,
+            arity: 1,
+            conv: CallConv::Boxed,
+            param_types: vec![ValType::Term],
+            ret_types: vec![ValType::Term],
+            blocks: vec![
+                SsaBlock {
+                    id: BlockId(0),
+                    params: vec![ValId(0)],
+                    instrs: vec![],
+                    term: SsaTerm::Jump {
+                        target: BlockId(1),
+                        args: vec![ValId(0)],
+                    },
+                },
+                SsaBlock {
+                    id: BlockId(1),
+                    params: vec![ValId(1)],
+                    instrs: vec![
+                        SsaInstr::RedsCheck { cost: 1 },
+                        SsaInstr::Prim {
+                            dsts: vec![ValId(2)],
+                            op: PrimOp::BsStartMatch,
+                            args: vec![ValId(1)],
+                            fail: Some(BlockId(3)),
+                        },
+                        SsaInstr::Prim {
+                            dsts: vec![ValId(3)],
+                            op: PrimOp::BsEnsureAtLeast { bits: 8, unit: 8 },
+                            args: vec![ValId(2)],
+                            fail: None,
+                        },
+                    ],
+                    term: SsaTerm::Branch {
+                        cond: ValId(3),
+                        then_bb: BlockId(1),
+                        then_args: vec![ValId(2)],
+                        else_bb: BlockId(2),
+                        else_args: vec![],
+                    },
+                },
+                SsaBlock {
+                    id: BlockId(2),
+                    params: vec![],
+                    instrs: vec![SsaInstr::Prim {
+                        dsts: vec![ValId(4)],
+                        op: PrimOp::Bif {
+                            bif: InlineBif::ByteSize,
+                            mod_atom: 0,
+                            fun_atom: 0,
+                        },
+                        args: vec![ValId(1)],
+                        fail: None,
+                    }],
+                    term: SsaTerm::Return(vec![ValId(4)]),
+                },
+                SsaBlock {
+                    id: BlockId(3),
+                    params: vec![],
+                    instrs: vec![SsaInstr::ConstNil { dst: ValId(5) }],
+                    term: SsaTerm::Return(vec![ValId(5)]),
+                },
+            ],
+            val_types: vec![
+                ValType::Term,
+                ValType::Term,
+                ValType::Term,
+                ValType::Bool,
+                ValType::Term,
+                ValType::Term,
+            ],
+        };
+        let p = make_prog(f.clone());
+        let mut fx = Facts::all_any(&p);
+        assert_eq!(hoist_starts(&mut f, &mut fx, 0), 0);
+        // Header start must remain intact in bb1.
+        assert!(matches!(
+            f.blocks[1].instrs[1],
+            SsaInstr::Prim {
+                op: PrimOp::BsStartMatch,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn hoist_starts_refuses_join_without_context_edge() {
+        // Non-loop join bb3(v2) receiving two plain binaries (no context edge).
+        let mut f = SsaFunction {
+            id: FuncId(0),
+            mod_atom: 0,
+            fun_atom: 0,
+            arity: 2,
+            conv: CallConv::Boxed,
+            param_types: vec![ValType::Term, ValType::Bool],
+            ret_types: vec![ValType::Term],
+            blocks: vec![
+                SsaBlock {
+                    id: BlockId(0),
+                    params: vec![ValId(0), ValId(1)],
+                    instrs: vec![],
+                    term: SsaTerm::Branch {
+                        cond: ValId(1),
+                        then_bb: BlockId(1),
+                        then_args: vec![],
+                        else_bb: BlockId(2),
+                        else_args: vec![],
+                    },
+                },
+                SsaBlock {
+                    id: BlockId(1),
+                    params: vec![],
+                    instrs: vec![],
+                    term: SsaTerm::Jump {
+                        target: BlockId(3),
+                        args: vec![ValId(0)],
+                    },
+                },
+                SsaBlock {
+                    id: BlockId(2),
+                    params: vec![],
+                    instrs: vec![],
+                    term: SsaTerm::Jump {
+                        target: BlockId(3),
+                        args: vec![ValId(0)],
+                    },
+                },
+                SsaBlock {
+                    id: BlockId(3),
+                    params: vec![ValId(2)],
+                    instrs: vec![
+                        SsaInstr::Prim {
+                            dsts: vec![ValId(3)],
+                            op: PrimOp::BsStartMatch,
+                            args: vec![ValId(2)],
+                            fail: Some(BlockId(4)),
+                        },
+                        SsaInstr::Prim {
+                            dsts: vec![ValId(4)],
+                            op: PrimOp::BsGetTail,
+                            args: vec![ValId(3)],
+                            fail: None,
+                        },
+                    ],
+                    term: SsaTerm::Return(vec![ValId(4)]),
+                },
+                SsaBlock {
+                    id: BlockId(4),
+                    params: vec![],
+                    instrs: vec![SsaInstr::ConstNil { dst: ValId(5) }],
+                    term: SsaTerm::Return(vec![ValId(5)]),
+                },
+            ],
+            val_types: vec![
+                ValType::Term,
+                ValType::Bool,
+                ValType::Term,
+                ValType::Term,
+                ValType::Term,
+                ValType::Term,
+            ],
+        };
+        let p = make_prog(f.clone());
+        let mut fx = Facts::all_any(&p);
+        assert_eq!(hoist_starts(&mut f, &mut fx, 0), 0);
+    }
+
+    #[test]
+    fn hoist_starts_hoists_true_loop_and_clears_param_fact() {
+        // True binary-match loop: v1's sole use is BsStartMatch(v1), back-edge passes v2.
+        let mut f = SsaFunction {
+            id: FuncId(0),
+            mod_atom: 0,
+            fun_atom: 0,
+            arity: 1,
+            conv: CallConv::Boxed,
+            param_types: vec![ValType::Term],
+            ret_types: vec![ValType::Term],
+            blocks: vec![
+                SsaBlock {
+                    id: BlockId(0),
+                    params: vec![ValId(0)],
+                    instrs: vec![],
+                    term: SsaTerm::Jump {
+                        target: BlockId(1),
+                        args: vec![ValId(0)],
+                    },
+                },
+                SsaBlock {
+                    id: BlockId(1),
+                    params: vec![ValId(1)],
+                    instrs: vec![
+                        SsaInstr::RedsCheck { cost: 1 },
+                        SsaInstr::Prim {
+                            dsts: vec![ValId(2)],
+                            op: PrimOp::BsStartMatch,
+                            args: vec![ValId(1)],
+                            fail: Some(BlockId(3)),
+                        },
+                        SsaInstr::Prim {
+                            dsts: vec![ValId(3)],
+                            op: PrimOp::BsEnsureAtLeast { bits: 8, unit: 8 },
+                            args: vec![ValId(2)],
+                            fail: None,
+                        },
+                    ],
+                    term: SsaTerm::Branch {
+                        cond: ValId(3),
+                        then_bb: BlockId(1),
+                        then_args: vec![ValId(2)],
+                        else_bb: BlockId(2),
+                        else_args: vec![],
+                    },
+                },
+                SsaBlock {
+                    id: BlockId(2),
+                    params: vec![],
+                    instrs: vec![SsaInstr::Prim {
+                        dsts: vec![ValId(4)],
+                        op: PrimOp::BsGetTail,
+                        args: vec![ValId(2)],
+                        fail: None,
+                    }],
+                    term: SsaTerm::Return(vec![ValId(4)]),
+                },
+                SsaBlock {
+                    id: BlockId(3),
+                    params: vec![],
+                    instrs: vec![SsaInstr::ConstNil { dst: ValId(5) }],
+                    term: SsaTerm::Return(vec![ValId(5)]),
+                },
+            ],
+            val_types: vec![
+                ValType::Term,
+                ValType::Term,
+                ValType::Term,
+                ValType::Bool,
+                ValType::Term,
+                ValType::Term,
+            ],
+        };
+        let p = make_prog(f.clone());
+        let mut fx = Facts::all_any(&p);
+        fx.vals[0][1] = ValFact::Float; // synthetic stale fact on v1
+        assert_eq!(hoist_starts(&mut f, &mut fx, 0), 1);
+        assert_eq!(fx.vals[0][1], ValFact::Any);
+        assert!(matches!(
+            f.blocks[0].instrs.last(),
+            Some(SsaInstr::Prim {
+                op: PrimOp::BsStartMatch,
+                ..
+            })
+        ));
+    }
 }

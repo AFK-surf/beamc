@@ -534,9 +534,166 @@ pub fn check_function(p: &SsaProgram, idx: usize) -> Result<(), CompileError> {
         b += 1;
     }
     match issue {
-        DominanceIssue::None => Ok(()),
+        DominanceIssue::None => check_bs_ctx_no_escape(p, f, &sg, fid),
         DominanceIssue::Instruction => Err(err("use not dominated by its definition", fid)),
         DominanceIssue::Terminator => Err(err("terminator use not dominated by its definition", fid)),
+    }
+}
+
+fn has_bs_start_match(f: &SsaFunction) -> bool {
+    let mut found = false;
+    let mut b = 0;
+    while b < f.blocks.len() && !found {
+        let instrs = &f.blocks[b].instrs;
+        let mut k = 0;
+        while k < instrs.len() && !found {
+            if matches!(
+                instrs[k],
+                SsaInstr::Prim {
+                    op: PrimOp::BsStartMatch,
+                    ..
+                }
+            ) {
+                found = true;
+            }
+            k += 1;
+        }
+        b += 1;
+    }
+    found
+}
+
+fn any_ctx(vals: &[ValId], is_ctx: &[bool]) -> bool {
+    let mut hit = false;
+    let mut i = 0;
+    while i < vals.len() {
+        let idx = vals[i].0 as usize;
+        if idx < is_ctx.len() && is_ctx[idx] {
+            hit = true;
+        }
+        i += 1;
+    }
+    hit
+}
+
+fn is_bs_size_call_bif(p: &SsaProgram, mod_atom: u32, fun_atom: u32, nargs: usize) -> bool {
+    let m = mod_atom as usize;
+    let f = fun_atom as usize;
+    nargs == 1
+        && m < p.atom_table.len()
+        && f < p.atom_table.len()
+        && p.atom_table[m] == "erlang"
+        && (p.atom_table[f] == "byte_size" || p.atom_table[f] == "bit_size")
+}
+
+fn instr_escapes_ctx(
+    p: &SsaProgram,
+    ins: &SsaInstr,
+    is_ctx: &[bool],
+    uses: &mut Vec<ValId>,
+) -> bool {
+    match ins {
+        SsaInstr::CallDirect { .. } => false,
+        SsaInstr::Prim {
+            op:
+                PrimOp::Bif {
+                    bif: InlineBif::ByteSize | InlineBif::BitSize,
+                    ..
+                },
+            ..
+        } => false,
+        SsaInstr::CallBif {
+            mod_atom,
+            fun_atom,
+            args,
+            ..
+        } if is_bs_size_call_bif(p, *mod_atom, *fun_atom, args.len()) => false,
+        SsaInstr::Prim { op, args, .. } if crate::lower_rt::is_bs_op(op) => {
+            if args.len() > 1 {
+                any_ctx(&args[1..], is_ctx)
+            } else {
+                false
+            }
+        }
+        _ => {
+            uses.resize(0, ValId(0));
+            ir::instr_uses(ins, uses);
+            any_ctx(uses, is_ctx)
+        }
+    }
+}
+
+fn term_escapes_ctx(term: &SsaTerm, is_ctx: &[bool]) -> bool {
+    match term {
+        SsaTerm::Jump { .. } | SsaTerm::TailCallDirect { .. } | SsaTerm::Unreachable => false,
+        SsaTerm::Branch { cond, .. } => {
+            let idx = cond.0 as usize;
+            idx < is_ctx.len() && is_ctx[idx]
+        }
+        SsaTerm::Switch { val, .. } => {
+            let idx = val.0 as usize;
+            idx < is_ctx.len() && is_ctx[idx]
+        }
+        SsaTerm::Return(vs) | SsaTerm::TailCallBif { args: vs, .. } => any_ctx(vs, is_ctx),
+        SsaTerm::TailCallApply {
+            mod_val,
+            fun_val,
+            args,
+        } => {
+            let mi = mod_val.0 as usize;
+            let fi = fun_val.0 as usize;
+            (mi < is_ctx.len() && is_ctx[mi])
+                || (fi < is_ctx.len() && is_ctx[fi])
+                || any_ctx(args, is_ctx)
+        }
+        SsaTerm::TailCallFun { fun_val, args } => {
+            let fi = fun_val.0 as usize;
+            (fi < is_ctx.len() && is_ctx[fi]) || any_ctx(args, is_ctx)
+        }
+        SsaTerm::Raise { reason, .. } => {
+            let ri = reason.0 as usize;
+            ri < is_ctx.len() && is_ctx[ri]
+        }
+    }
+}
+
+/// Values known on every path to hold a mutable `BsStartMatch` match context may only be
+/// consumed by binary-match primitives (as their context operand `args[0]`), read-only
+/// `byte_size`/`bit_size` guards, CFG edges, or local direct calls — never leaked into
+/// tuples, cons cells, closures, messages, returns, raises, or arbitrary BIFs.
+fn check_bs_ctx_no_escape(
+    p: &SsaProgram,
+    f: &SsaFunction,
+    sg: &cfg::SegCfg,
+    fid: u32,
+) -> Result<(), CompileError> {
+    if !has_bs_start_match(f) {
+        return Ok(());
+    }
+    let is_ctx = super::bsm::ctx_values(f);
+    let mut uses: Vec<ValId> = Vec::new();
+    let mut escaped = false;
+    let mut b = 0;
+    while b < f.blocks.len() && !escaped {
+        if sg.block_reachable(b) {
+            let blk = &f.blocks[b];
+            let mut k = 0;
+            while k < blk.instrs.len() && !escaped {
+                if instr_escapes_ctx(p, &blk.instrs[k], &is_ctx, &mut uses) {
+                    escaped = true;
+                }
+                k += 1;
+            }
+            if !escaped && term_escapes_ctx(&blk.term, &is_ctx) {
+                escaped = true;
+            }
+        }
+        b += 1;
+    }
+    if escaped {
+        Err(err("binary match context escapes to non-match use", fid))
+    } else {
+        Ok(())
     }
 }
 
@@ -723,5 +880,201 @@ mod tests {
             assert!(check_prim(op.clone(), args, &[ValType::Term]).is_ok());
             assert!(check_prim(op, args, &[ValType::F64]).is_err());
         }
+    }
+
+    #[test]
+    fn rejects_escaping_binary_match_context() {
+        // Case 1: BsStartMatch result escapes into MakeTuple.
+        let escape_tuple = SsaFunction {
+            id: FuncId(0),
+            mod_atom: 0,
+            fun_atom: 0,
+            arity: 1,
+            conv: CallConv::Boxed,
+            param_types: vec![ValType::Term],
+            ret_types: vec![ValType::Term],
+            blocks: vec![SsaBlock {
+                id: BlockId(0),
+                params: vec![ValId(0)],
+                instrs: vec![
+                    SsaInstr::Prim {
+                        dsts: vec![ValId(1)],
+                        op: PrimOp::BsStartMatch,
+                        args: vec![ValId(0)],
+                        fail: None,
+                    },
+                    SsaInstr::MakeTuple {
+                        dst: ValId(2),
+                        elems: vec![ValId(1)],
+                        stack_alloc: false,
+                    },
+                ],
+                term: SsaTerm::Return(vec![ValId(2)]),
+            }],
+            val_types: vec![ValType::Term, ValType::Term, ValType::Term],
+        };
+        let err = check_program(&SsaProgram {
+            functions: vec![escape_tuple],
+            ..SsaProgram::default()
+        })
+        .unwrap_err();
+        assert_eq!(err.stage, "opt_wf");
+        assert!(err.message.contains("binary match context escapes"));
+
+        // Case 2: Block param receiving only BsStartMatch results escapes into MakeTuple.
+        let escape_param = SsaFunction {
+            id: FuncId(0),
+            mod_atom: 0,
+            fun_atom: 0,
+            arity: 1,
+            conv: CallConv::Boxed,
+            param_types: vec![ValType::Term],
+            ret_types: vec![ValType::Term],
+            blocks: vec![
+                SsaBlock {
+                    id: BlockId(0),
+                    params: vec![ValId(0)],
+                    instrs: vec![SsaInstr::Prim {
+                        dsts: vec![ValId(1)],
+                        op: PrimOp::BsStartMatch,
+                        args: vec![ValId(0)],
+                        fail: None,
+                    }],
+                    term: SsaTerm::Jump {
+                        target: BlockId(1),
+                        args: vec![ValId(1)],
+                    },
+                },
+                SsaBlock {
+                    id: BlockId(1),
+                    params: vec![ValId(2)],
+                    instrs: vec![SsaInstr::MakeTuple {
+                        dst: ValId(3),
+                        elems: vec![ValId(2)],
+                        stack_alloc: false,
+                    }],
+                    term: SsaTerm::Return(vec![ValId(3)]),
+                },
+            ],
+            val_types: vec![ValType::Term, ValType::Term, ValType::Term, ValType::Term],
+        };
+        assert!(check_program(&SsaProgram {
+            functions: vec![escape_param],
+            ..SsaProgram::default()
+        })
+        .is_err());
+
+        // Case 3: BsStartMatch result returned directly.
+        let escape_ret = SsaFunction {
+            id: FuncId(0),
+            mod_atom: 0,
+            fun_atom: 0,
+            arity: 1,
+            conv: CallConv::Boxed,
+            param_types: vec![ValType::Term],
+            ret_types: vec![ValType::Term],
+            blocks: vec![SsaBlock {
+                id: BlockId(0),
+                params: vec![ValId(0)],
+                instrs: vec![SsaInstr::Prim {
+                    dsts: vec![ValId(1)],
+                    op: PrimOp::BsStartMatch,
+                    args: vec![ValId(0)],
+                    fail: None,
+                }],
+                term: SsaTerm::Return(vec![ValId(1)]),
+            }],
+            val_types: vec![ValType::Term, ValType::Term],
+        };
+        assert!(check_program(&SsaProgram {
+            functions: vec![escape_ret],
+            ..SsaProgram::default()
+        })
+        .is_err());
+
+        // Case 4: Match context passed as non-context operand args[1] of BsSetPosition.
+        let escape_pos = SsaFunction {
+            id: FuncId(0),
+            mod_atom: 0,
+            fun_atom: 0,
+            arity: 1,
+            conv: CallConv::Boxed,
+            param_types: vec![ValType::Term],
+            ret_types: vec![ValType::Term],
+            blocks: vec![SsaBlock {
+                id: BlockId(0),
+                params: vec![ValId(0)],
+                instrs: vec![
+                    SsaInstr::Prim {
+                        dsts: vec![ValId(1)],
+                        op: PrimOp::BsStartMatch,
+                        args: vec![ValId(0)],
+                        fail: None,
+                    },
+                    SsaInstr::Prim {
+                        dsts: vec![],
+                        op: PrimOp::BsSetPosition,
+                        args: vec![ValId(1), ValId(1)],
+                        fail: None,
+                    },
+                ],
+                term: SsaTerm::Return(vec![ValId(0)]),
+            }],
+            val_types: vec![ValType::Term, ValType::Term],
+        };
+        assert!(check_program(&SsaProgram {
+            functions: vec![escape_pos],
+            ..SsaProgram::default()
+        })
+        .is_err());
+    }
+
+    #[test]
+    fn allows_binary_match_context_in_bs_ops_edges_and_local_calls() {
+        let valid = SsaFunction {
+            id: FuncId(0),
+            mod_atom: 0,
+            fun_atom: 0,
+            arity: 1,
+            conv: CallConv::Boxed,
+            param_types: vec![ValType::Term],
+            ret_types: vec![ValType::Term],
+            blocks: vec![
+                SsaBlock {
+                    id: BlockId(0),
+                    params: vec![ValId(0)],
+                    instrs: vec![SsaInstr::Prim {
+                        dsts: vec![ValId(1)],
+                        op: PrimOp::BsStartMatch,
+                        args: vec![ValId(0)],
+                        fail: None,
+                    }],
+                    term: SsaTerm::Jump {
+                        target: BlockId(1),
+                        args: vec![ValId(1)],
+                    },
+                },
+                SsaBlock {
+                    id: BlockId(1),
+                    params: vec![ValId(2)],
+                    instrs: vec![SsaInstr::Prim {
+                        dsts: vec![ValId(3)],
+                        op: PrimOp::BsGetTail,
+                        args: vec![ValId(2)],
+                        fail: None,
+                    }],
+                    term: SsaTerm::TailCallDirect {
+                        callee: FuncId(0),
+                        args: vec![ValId(2)],
+                    },
+                },
+            ],
+            val_types: vec![ValType::Term, ValType::Term, ValType::Term, ValType::Term],
+        };
+        assert!(check_program(&SsaProgram {
+            functions: vec![valid],
+            ..SsaProgram::default()
+        })
+        .is_ok());
     }
 }
