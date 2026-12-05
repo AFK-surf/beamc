@@ -177,12 +177,44 @@ pub struct Port {
     fd_write: Mutex<()>,
 }
 
+const PORT_SHARDS: usize = 32;
+
+#[repr(align(64))]
+struct PortShard(RwLock<HashMap<u64, Arc<Port>>>);
+
+impl PortShard {
+    fn new() -> Self {
+        Self(RwLock::new(HashMap::new()))
+    }
+}
+
 struct PortTable {
-    ports: RwLock<HashMap<u64, Arc<Port>>>,
+    ports: [PortShard; PORT_SHARDS],
     next: AtomicU64,
     wake_w: OnceLock<PipeWriter>,
     /// Children of closed ports still to be reaped.
     zombies: Mutex<Vec<Child>>,
+}
+
+impl PortTable {
+    #[inline]
+    fn shard(&self, id: u64) -> &RwLock<HashMap<u64, Arc<Port>>> {
+        &self.ports[(id as usize) & (PORT_SHARDS - 1)].0
+    }
+
+    fn insert(&self, id: u64, port: Arc<Port>) {
+        self.shard(id)
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(id, port);
+    }
+
+    fn remove(&self, id: u64) {
+        self.shard(id)
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&id);
+    }
 }
 
 /// Ignores `SIGPIPE` process-wide (once). A `beamc` binary has no Rust `lang_start` doing
@@ -198,7 +230,7 @@ fn table() -> &'static PortTable {
     static T: OnceLock<PortTable> = OnceLock::new();
     ignore_sigpipe();
     T.get_or_init(|| PortTable {
-        ports: RwLock::new(HashMap::new()),
+        ports: std::array::from_fn(|_| PortShard::new()),
         next: AtomicU64::new(1),
         wake_w: OnceLock::new(),
         zombies: Mutex::new(Vec::new()),
@@ -227,11 +259,12 @@ fn get(port: Eterm) -> Option<Arc<Port>> {
     if !port.is_local_port() {
         return None;
     }
+    let id = port.port_id();
     table()
-        .ports
+        .shard(id)
         .read()
         .unwrap_or_else(|e| e.into_inner())
-        .get(&port.port_id())
+        .get(&id)
         .cloned()
 }
 
@@ -248,20 +281,17 @@ pub(crate) fn close_distribution(port: Eterm) {
 pub fn open_count() -> usize {
     table()
         .ports
-        .read()
-        .unwrap_or_else(|e| e.into_inner())
-        .len()
+        .iter()
+        .map(|s| s.0.read().unwrap_or_else(|e| e.into_inner()).len())
+        .sum()
 }
 
 pub fn ports(p: &mut Process, _: &[Eterm]) -> crate::bif::BifResult {
-    let ports: Vec<_> = table()
-        .ports
-        .read()
-        .unwrap_or_else(|e| e.into_inner())
-        .keys()
-        .copied()
-        .map(Eterm::from_port)
-        .collect();
+    let mut ports = Vec::new();
+    for s in &table().ports {
+        let guard = s.0.read().unwrap_or_else(|e| e.into_inner());
+        ports.extend(guard.keys().copied().map(Eterm::from_port));
+    }
     Ok(heap::make_list(p, &ports))
 }
 
@@ -509,10 +539,7 @@ fn open_port_checked(p: &mut Process, name: Eterm, opts: Eterm) -> Result<Eterm,
         }),
         fd_write: Mutex::new(()),
     });
-    t.ports
-        .write()
-        .unwrap_or_else(|e| e.into_inner())
-        .insert(id, port);
+    t.insert(id, port);
     let pt = Eterm::from_port(id);
     p.add_link(pt, None);
     p.ports.push(id);
@@ -549,10 +576,7 @@ fn open_fd_port(
         }),
         fd_write: Mutex::new(()),
     });
-    t.ports
-        .write()
-        .unwrap_or_else(|e| e.into_inner())
-        .insert(id, Arc::clone(&port));
+    t.insert(id, Arc::clone(&port));
     if let Some(fd) = fd_in {
         FD_READERS.fetch_add(1, Ordering::SeqCst);
         let spawned = std::thread::Builder::new()
@@ -588,10 +612,7 @@ fn open_ram_file(p: &mut Process, opts: PortOpts, name: String) -> Eterm {
         }),
         fd_write: Mutex::new(()),
     });
-    t.ports
-        .write()
-        .unwrap_or_else(|e| e.into_inner())
-        .insert(id, port);
+    t.insert(id, port);
     let tag = Eterm::from_port(id);
     p.add_link(tag, None);
     p.ports.push(id);
@@ -613,10 +634,7 @@ fn insert_inet(owner: Eterm, init: impl FnOnce(Eterm) -> Arc<Driver>) -> Eterm {
         st: Mutex::new(PortState::new(owner)),
         fd_write: Mutex::new(()),
     });
-    t.ports
-        .write()
-        .unwrap_or_else(|e| e.into_inner())
-        .insert(id, port);
+    t.insert(id, port);
     tag
 }
 
@@ -756,16 +774,16 @@ pub fn may_deliver() -> bool {
     if FD_READERS.load(Ordering::SeqCst) != 0 || crate::net::prim_inet::sendfile_may_deliver() {
         return true;
     }
-    table()
-        .ports
-        .read()
-        .unwrap_or_else(|e| e.into_inner())
-        .values()
-        .filter(|pt| pt.inet.is_none())
-        .any(|pt| {
-            let st = pt.st.lock().unwrap_or_else(|e| e.into_inner());
-            !st.closed && st.stdout.is_some()
-        })
+    table().ports.iter().any(|s| {
+        s.0.read()
+            .unwrap_or_else(|e| e.into_inner())
+            .values()
+            .filter(|pt| pt.inet.is_none())
+            .any(|pt| {
+                let st = pt.st.lock().unwrap_or_else(|e| e.into_inner());
+                !st.closed && st.stdout.is_some()
+            })
+    })
 }
 
 pub fn internal_open_port(p: &mut Process, args: &[Eterm]) -> BifResult {
@@ -1160,11 +1178,7 @@ fn close(pt: &Arc<Port>, reason: Eterm) {
     if let Some(inet) = &pt.inet {
         inet.close();
     }
-    table()
-        .ports
-        .write()
-        .unwrap_or_else(|e| e.into_inner())
-        .remove(&pt.id);
+    table().remove(pt.id);
     let me = Eterm::from_port(pt.id);
     if let Some(name) = scheduler::registered_name(me) {
         scheduler::unregister_name_of(name, me);
@@ -1288,14 +1302,11 @@ fn exit_code(status: std::process::ExitStatus) -> i64 {
 fn io_loop(wake_r: PipeReader) {
     let mut buf = vec![0u8; 64 * 1024];
     loop {
-        let ports: Vec<Arc<Port>> = table()
-            .ports
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .values()
-            .filter(|port| port.inet.is_none())
-            .cloned()
-            .collect();
+        let mut ports: Vec<Arc<Port>> = Vec::new();
+        for s in &table().ports {
+            let guard = s.0.read().unwrap_or_else(|e| e.into_inner());
+            ports.extend(guard.values().filter(|port| port.inet.is_none()).cloned());
+        }
         let mut fds = vec![sys::pollfd {
             fd: wake_r.as_raw_fd(),
             events: sys::POLLIN,

@@ -926,6 +926,13 @@ impl Driver {
         }
     }
 
+    fn wants_persistent_read(&self, st: &State) -> bool {
+        st.phase != Phase::Listen
+            && st.can_read(self.protocol)
+            && !st.eof
+            && (st.opts.active == Active::Yes || matches!(st.opts.active, Active::Count(n) if n > 1))
+    }
+
     fn watch(self: &Arc<Self>, st: &mut State, interest: Interest, needed: bool) -> Result<()> {
         if !needed {
             Self::cancel_watch(st, interest);
@@ -935,14 +942,39 @@ impl Driver {
         if st.armed[slot].is_some() {
             return Ok(());
         }
+        let persistent = matches!(interest, Interest::Read) && self.wants_persistent_read(st);
         let Some(fd) = st.fd.as_mut() else {
             return Ok(());
         };
         st.next_watch = st.next_watch.wrapping_add(1);
         let id = st.next_watch;
-        socket_result(fd.watch_inet(interest, Arc::downgrade(self), id))?;
+        if persistent {
+            socket_result(fd.watch_inet_persistent(Arc::downgrade(self), id))?;
+        } else {
+            socket_result(fd.watch_inet(interest, Arc::downgrade(self), id))?;
+        }
         st.armed[slot] = Some(id);
         Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn ready_persistent(self: &Arc<Self>, id: u64) {
+        let mut st = self.state();
+        if st.armed[Interest::Read as usize] != Some(id) {
+            return;
+        }
+        self.pump_read(&mut st, None);
+        if self.wants_persistent_read(&st) {
+            // Still active and readable: keep the persistent epoll registration armed with
+            // zero `epoll_ctl` syscalls and zero `io_poller` lock acquisitions.
+            return;
+        }
+        // Transitioned out of persistent mode (EOF, error, or active dropped to No/Once/1):
+        // disarm the persistent registration, then schedule one-shot if still needed.
+        Self::cancel_watch(&mut st, Interest::Read);
+        if let Err(reason) = self.schedule_read(&mut st) {
+            self.fail_read(&mut st, reason, true);
+        }
     }
 
     pub(crate) fn ready(self: &Arc<Self>, interest: Interest, id: u64) {
