@@ -357,6 +357,9 @@ pub(crate) fn set_internal_state(p: &mut Process, args: &[Eterm]) -> BifResult {
             if table.info().0 != crate::ets::TableType::OrderedSet {
                 return Err(Exc::badarg());
             }
+            if flag == Eterm::TRUE {
+                table.mark_force_split();
+            }
             Ok(Eterm::OK)
         }
         "reds_left" => {
@@ -384,7 +387,7 @@ pub(crate) fn set_internal_state(p: &mut Process, args: &[Eterm]) -> BifResult {
             Ok(make_uint(p, prev as u64))
         }
         "wait" => match atom_name(value) {
-            "deallocations" | "timer_cancellations" => Ok(Eterm::OK),
+            "deallocations" | "thread_progress" | "timer_cancellations" => Ok(Eterm::OK),
             _ => Err(Exc::badarg()),
         },
         "mbuf" => {
@@ -608,9 +611,15 @@ mod tests {
         assert!(set_internal_state(&mut p, &[atom("unicode_loop_limit"), Eterm::small(0)]).is_err());
         assert!(set_internal_state(&mut p, &[atom("unicode_loop_limit"), Eterm::small(-1)]).is_err());
 
-        // wait deallocations / timer_cancellations succeed synchronously; unknown wait fails with badarg.
+        // wait deallocations / thread_progress / timer_cancellations succeed synchronously;
+        // unknown wait fails with badarg.
         assert_eq!(
             set_internal_state(&mut p, &[atom("wait"), atom("deallocations")]).expect("wait dealloc"),
+            Eterm::OK
+        );
+        assert_eq!(
+            set_internal_state(&mut p, &[atom("wait"), atom("thread_progress")])
+                .expect("wait thread_progress"),
             Eterm::OK
         );
         assert_eq!(
