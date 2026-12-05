@@ -198,6 +198,8 @@ structure FunctionChecks (p : ssa.SsaProgram) (index : Usize) (f : ssa.SsaFuncti
     opt.wf.check_function_loop1 f.id f.mod_atom f.fun_atom f.arity f.conv
       f.param_types f.ret_types f.blocks f.val_types defs cfg (alloc.vec.Vec.new ssa.ValId)
       .None 0#usize = ok .None
+  bsCtxNoEscape : ∃ cfg, opt.cfg.build_seg f = ok cfg ∧
+    opt.wf.check_bs_ctx_no_escape p f cfg f.id = ok (.Ok ())
 
 theorem function_checks {p : ssa.SsaProgram} {index : Usize}
     (accepted : opt.wf.check_function p index = ok (.Ok ())) :
@@ -253,12 +255,14 @@ theorem function_checks {p : ssa.SsaProgram} {index : Usize}
       | Terminator => simp [bind_eq_ok] at accepted
       | None =>
         refine ⟨id, ⟨entry, ?_, count, ?_⟩, ?_, ⟨defs, cfg, endIndex, definitionSites,
-          by simpa using defsCount, scanned, by simpa using allScanned, built, dominated⟩⟩
+          by simpa using defsCount, scanned, by simpa using allScanned, built, dominated⟩,
+          ⟨cfg, built, ?_⟩⟩
         · simpa using (List.getElem?_eq_some_iff.mpr ⟨hasEntry, entryValue.symm⟩)
         · rwa [id]
         · intro i block found
           rw [id]
           exact block_typing (blocks_checked checked i block found)
+        · rwa [id]
 
 theorem program_function_checks {p : ssa.SsaProgram} {index : Usize} {f : ssa.SsaFunction}
     (accepted : opt.wf.check_program p = ok (.Ok ()))
