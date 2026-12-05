@@ -133,6 +133,7 @@ inductive FunctionEmissionSteps (input : LiftInput) (start : Cursor) : Cursor �
     FunctionEmissionSteps input start (state, next)
   | emit {state emitted : FnLift} {b next : Usize} :
     FunctionEmissionSteps input start (state, b) →
+    (∃ id, state.ssa_of.val[b.val]? = some id ∧ id ≠ BeamcCore.Lift.ssa.program.NONE) →
     FnLift.lift_block state input b = ok (.Ok (), emitted) →
     next.val = b.val + 1 →
     FunctionEmissionSteps input start (emitted, next)
@@ -140,21 +141,23 @@ inductive FunctionEmissionSteps (input : LiftInput) (start : Cursor) : Cursor �
 private theorem function_loop_emission {input : LiftInput} {start : FnLift} {bound : Usize}
     {emitted : FnLift}
     (run : loop (functionBody input bound) (start, 0#usize) = ok (.Ok (), emitted)) :
-    ∃ index ≥ bound, FunctionEmissionSteps input (start, 0#usize) (emitted, index) := by
-  let inv (cursor : Cursor) := FunctionEmissionSteps input (start, 0#usize) cursor
+    FunctionEmissionSteps input (start, 0#usize) (emitted, bound) := by
+  let inv (cursor : Cursor) := FunctionEmissionSteps input (start, 0#usize) cursor ∧ cursor.2.val ≤ bound.val
   let post (out : core.result.Result Unit CompileError × FnLift) :=
     match out.1 with
     | .Err _ => True
-    | .Ok _ => ∃ index ≥ bound, FunctionEmissionSteps input (start, 0#usize) (out.2, index)
+    | .Ok _ => FunctionEmissionSteps input (start, 0#usize) (out.2, bound)
   apply BeamcProofs.Opt.Escape.loop_success (functionBody input bound) inv post
-    ?_ ?_ _ _ .refl run
-  · rintro ⟨state, b⟩ next steps one
-    change inv (state, b) at steps
+    ?_ ?_ _ _ ⟨.refl, by simp⟩ run
+  · rintro ⟨state, b⟩ next ⟨steps, bounded⟩ one
     simp only [functionBody, FnLift.lift_all_loop2.body] at one
     split at one
-    · obtain ⟨row, rowAt, one⟩ := (bind_eq_ok _ _ _).mp one
+    · rename_i within
+      have fits : b.val < bound.val := within
+      obtain ⟨row, rowAt, one⟩ := (bind_eq_ok _ _ _).mp one
       split at one
-      · obtain ⟨⟨out, current⟩, emitted, one⟩ := (bind_eq_ok _ _ _).mp one
+      · rename_i available
+        obtain ⟨⟨out, current⟩, emitted, one⟩ := (bind_eq_ok _ _ _).mp one
         cases out with
         | Ok value =>
           cases value
@@ -163,7 +166,11 @@ private theorem function_loop_emission {input : LiftInput} {start : FnLift} {bou
           obtain ⟨index, count, one⟩ := (bind_eq_ok _ _ _).mp one
           have nextEq : (current, index) = next := by simpa using one
           subst next
-          exact .emit steps emitted (BeamcProofs.Ssa.add1_ok _ _ count)
+          have advances := BeamcProofs.Ssa.add1_ok _ _ count
+          obtain ⟨inside, selected⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ rowAt
+          have present : row ≠ BeamcCore.Lift.ssa.program.NONE := by simpa using available
+          exact ⟨.emit steps ⟨row, (List.getElem?_eq_getElem inside).trans (congrArg some selected.symm),
+            present⟩ emitted advances, by simp only [advances]; omega⟩
         | Err _ =>
           simp [core.result.Result.Insts.CoreOpsTry.branch,
             core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at one
@@ -175,10 +182,11 @@ private theorem function_loop_emission {input : LiftInput} {start : FnLift} {bou
         have nextEq : (state, index) = next := by simpa using one
         subst next
         obtain ⟨inside, selected⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ rowAt
-        exact .skip steps ((List.getElem?_eq_getElem inside).trans (congrArg some selected.symm))
-          (BeamcProofs.Ssa.add1_ok _ _ count)
+        have advances := BeamcProofs.Ssa.add1_ok _ _ count
+        exact ⟨.skip steps ((List.getElem?_eq_getElem inside).trans (congrArg some selected.symm))
+          advances, by simp only [advances]; omega⟩
     · simp at one
-  · rintro ⟨state, b⟩ out steps one
+  · rintro ⟨state, b⟩ out ⟨steps, bounded⟩ one
     simp only [functionBody, FnLift.lift_all_loop2.body] at one
     split at one
     · obtain ⟨_, _, one⟩ := (bind_eq_ok _ _ _).mp one
@@ -195,14 +203,16 @@ private theorem function_loop_emission {input : LiftInput} {start : FnLift} {bou
     · rename_i ending
       have same : (core.result.Result.Ok (), state) = out := by simpa using one
       subst out
-      exact ⟨b, Nat.le_of_not_gt ending, steps⟩
+      have sameIndex : b = bound := UScalar.eq_of_val_eq
+        (Nat.le_antisymm bounded (Nat.le_of_not_gt ending))
+      subst b
+      exact steps
 
 /-- A successful production function emission consists of its actual
 initialized entry followed by a finite walk of the scheduled block rows. -/
 theorem function_emissions {state emitted : FnLift} {input : LiftInput}
     (run : FnLift.lift_all state input = ok (.Ok (), emitted)) :
-    ∃ (start : FnLift) (index : Usize), alloc.vec.Vec.len state.bstart ≤ index ∧
-      FunctionEmissionSteps input (start, 0#usize) (emitted, index) := by
+    ∃ (start : FnLift), FunctionEmissionSteps input (start, 0#usize) (emitted, alloc.vec.Vec.len state.bstart) := by
   unfold FnLift.lift_all at run
   simp only [lift, bind_ok] at run
   obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
@@ -229,8 +239,127 @@ theorem function_emissions {state emitted : FnLift} {input : LiftInput}
     simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run
     obtain ⟨⟨_, _⟩, _, run⟩ := (bind_eq_ok _ _ _).mp run
     change loop (functionBody input (alloc.vec.Vec.len state.bstart)) (_, 0#usize) = _ at run
-    obtain ⟨index, bound, steps⟩ := function_loop_emission run
-    exact ⟨_, index, bound, steps⟩
+    exact ⟨_, function_loop_emission run⟩
+
+private theorem collect_arguments_in_order {regs : Slice (Option ssa.ValId)}
+    {parameters : Slice U32} {arguments : alloc.vec.Vec ssa.ValId}
+    (run : ssa.lift.collect_edge_args regs parameters none = ok (some arguments)) :
+    arguments.val.length = parameters.val.length ∧
+      ∀ (i : Nat) register value, parameters.val[i]? = some register →
+        arguments.val[i]? = some value → regs.val[register.val]? = some (some value) := by
+  unfold ssa.lift.collect_edge_args at run
+  obtain ⟨⟨written, missing⟩, collected, run⟩ := (bind_eq_ok _ _ _).mp run
+  cases missing
+  case true => cases Result.ok_injective run
+  case false =>
+    obtain rfl := Option.some.inj (Result.ok_injective run)
+    let body (cursor : alloc.vec.Vec ssa.ValId × Usize × Bool) :=
+      ssa.lift.collect_edge_args_loop.body regs parameters none cursor.1 cursor.2.1 cursor.2.2
+    let aligned (values : alloc.vec.Vec ssa.ValId) :=
+      ∀ (i : Nat) register value, parameters.val[i]? = some register →
+        values.val[i]? = some value → regs.val[register.val]? = some (some value)
+    let inv (cursor : alloc.vec.Vec ssa.ValId × Usize × Bool) :=
+      cursor.2.1.val ≤ parameters.val.length ∧
+      (cursor.2.2 = false → cursor.1.val.length = cursor.2.1.val ∧ aligned cursor.1)
+    let post (out : alloc.vec.Vec ssa.ValId × Bool) :=
+      out.2 = false → out.1.val.length = parameters.val.length ∧ aligned out.1
+    change loop body _ = _ at collected
+    have complete : post (written, false) :=
+      BeamcProofs.Opt.Escape.loop_success body inv post ?_ ?_
+        (alloc.vec.Vec.with_capacity ssa.ValId (Slice.len parameters), 0#usize, false) (written, false) (by
+        simp [inv, aligned, alloc.vec.Vec.with_capacity]) collected
+    exact complete rfl
+    · rintro ⟨values, k, missing⟩ next ⟨bounded, prefixAligned⟩ one
+      simp only [body, ssa.lift.collect_edge_args_loop.body] at one
+      by_cases inside : k < Slice.len parameters
+      · rw [ite_eq_left inside] at one
+        cases missing
+        · simp only [Bool.false_eq_true, ite_false] at one
+          obtain ⟨reg, paramRead, one⟩ := (bind_eq_ok _ _ _).mp one
+          obtain ⟨value, valueRead, one⟩ := (bind_eq_ok _ _ _).mp one
+          have indexRead : Slice.index_usize regs (UScalar.cast .Usize reg) = ok value := by
+            split at valueRead <;> simpa only [lift, bind_ok] using valueRead
+          obtain ⟨rInside, rfl⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ indexRead
+          obtain ⟨⟨values', missing'⟩, added, one⟩ := (bind_eq_ok _ _ _).mp one
+          obtain ⟨nextIndex, advance, one⟩ := (bind_eq_ok _ _ _).mp one
+          obtain rfl := ControlFlow.cont.inj (Result.ok_injective one)
+          have step := BeamcProofs.Ssa.add1_ok _ _ advance
+          have kInside : k.val < parameters.val.length := by simpa using inside
+          refine ⟨by change nextIndex.val ≤ parameters.val.length; omega, ?_⟩
+          intro hasValue
+          change missing' = false at hasValue
+          subst missing'
+          cases rVal : regs.val[(UScalar.cast .Usize reg).val] with
+          | none =>
+            have impossible : ok (values, true) = ok (values', false) := by simpa only [rVal] using added
+            cases (Prod.mk.inj (Result.ok_injective impossible)).2
+          | some actual =>
+            simp only [rVal] at added
+            obtain ⟨newValues, pushed, finished⟩ := (bind_eq_ok _ _ _).mp added
+            have equal := (Prod.mk.inj (Result.ok_injective finished)).1
+            subst newValues
+            have shape := BeamcProofs.Ssa.push_ok _ _ _ pushed
+            obtain ⟨width, earlier⟩ := prefixAligned rfl
+            change values.val.length = k.val at width
+            refine ⟨by simp [shape, width, step], ?_⟩
+            intro i parameter chosen paramAt argAt
+            change values'.val[i]? = some chosen at argAt
+            by_cases prior : i < k.val
+            · rw [shape, List.getElem?_append_left (by omega)] at argAt
+              exact earlier i parameter chosen paramAt argAt
+            · have atK : i = k.val := by
+                have existsAt := (List.getElem?_eq_some_iff.mp argAt).1
+                rw [shape, List.length_append, List.length_singleton, width] at existsAt
+                omega
+              subst i
+              obtain ⟨inParams, atParam⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ paramRead
+              have sameParam : reg = parameter := by
+                simpa only [List.getElem?_eq_getElem inParams, ← atParam, Option.some.injEq] using paramAt
+              subst parameter
+              rw [shape, ← width, List.getElem?_append_right (Nat.le_refl _)] at argAt
+              have sameValue : actual = chosen := by simpa using argAt
+              subst chosen
+              rw [← BeamcProofs.Ssa.cast_usize reg, List.getElem?_eq_getElem rInside, rVal]
+        · simp at one
+      · rw [ite_eq_right inside] at one
+        cases Result.ok_injective one
+    · rintro ⟨values, k, missing⟩ out ⟨bounded, alignedPrefix⟩ one
+      simp only [body, ssa.lift.collect_edge_args_loop.body] at one
+      by_cases inside : k < Slice.len parameters
+      · rw [ite_eq_left inside] at one
+        cases missing
+        · simp [bind_eq_ok] at one
+        · obtain rfl := ControlFlow.done.inj (Result.ok_injective one)
+          intro impossible
+          cases impossible
+      · rw [ite_eq_right inside] at one
+        obtain rfl := ControlFlow.done.inj (Result.ok_injective one)
+        intro available
+        obtain ⟨currentWidth, property⟩ := alignedPrefix available
+        have complete : parameters.val.length ≤ k.val := by simpa using inside
+        exact ⟨currentWidth.trans (Nat.le_antisymm bounded complete), property⟩
+
+/-- The production edge collector selects the current SSA binding of every
+parameter register in its recorded order. -/
+theorem lifted_edge_arguments {state : FnLift} {input : LiftInput} {block index : Usize}
+    {arguments : alloc.vec.Vec ssa.ValId}
+    (run : FnLift.edge_args state input block none index = ok (.Ok arguments)) :
+    ∃ registers : alloc.vec.Vec U32,
+      state.param_regs.val[block.val]? = some registers ∧ arguments.val.length = registers.val.length ∧
+      ∀ (i : Nat) register value, registers.val[i]? = some register →
+        arguments.val[i]? = some value → state.regs.val[register.val]? = some (some value) := by
+  unfold FnLift.edge_args at run
+  obtain ⟨registers, indexed, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨values, collected, run⟩ := (bind_eq_ok _ _ _).mp run
+  cases values with
+  | none =>
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    cases Result.ok_injective run
+  | some values =>
+    obtain rfl := core.result.Result.Ok.inj (Result.ok_injective run)
+    obtain ⟨inside, atRow⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ indexed
+    exact ⟨registers, (List.getElem?_eq_getElem inside).trans (congrArg some atRow.symm),
+      by simpa only [BeamcProofs.Ssa.deref_val] using collect_arguments_in_order collected⟩
 
 /-- A lifted and installed function has a concrete source for each retained
 block and its final code. The reference layout comes from the actual program
@@ -246,7 +375,7 @@ theorem linked_function_emission {prog : BeamcCore.Lift.beam.BeamProgram}
       FnLift.lift_all ready input = ok (.Ok (), emitted) ∧
       ssa.verify.compact_and_mark_loops_core emitted.blocks = ok (.Ok f.blocks) ∧
       linked.link = CoreToFullSsa.programLink p := by
-  obtain ⟨_, m, mc, _, _, _, _, _, _, _, _, _, ready, emitted, emittedRun, compacted, _, _⟩ :=
+  obtain ⟨_, m, mc, _, _, _, _, _, _, _, _, _, _, ready, emitted, _, emittedRun, compacted, _, _⟩ :=
     LiftFunction.lift_function_emission lifted
   obtain ⟨base, linked, _, link⟩ := BeamcProofs.Opt.FullPassSound.Gvn.linked_reference_function
     projected installed
@@ -307,6 +436,31 @@ theorem compacted_guard_block {blocks output : alloc.vec.Vec ssa.SsaBlock}
 
 /-- The retained instruction's real PC accounts for a possibly inserted
 reduction check. An instruction with no failure edge survives unchanged. -/
+theorem compacted_instruction {blocks output : alloc.vec.Vec ssa.SsaBlock}
+    (fits : blocks.val.length < ssa.verify.NONE.val)
+    (compacted : ssa.verify.compact_and_mark_loops_core blocks = ok (.Ok output))
+    {blockIndex instrIndex : Nat} {original : ssa.SsaBlock} {instruction : ssa.SsaInstr}
+    (row : blocks.val[blockIndex]? = some original)
+    (reached : LiftReachability.Reachable blocks blockIndex)
+    (read : original.instrs.val[instrIndex]? = some instruction)
+    (noEdge : ssa.verify.instr_edge instruction = ok none) :
+    ∃ (dense : U32) (final : ssa.SsaBlock) (shift : Nat),
+      output.val[dense.val]? = some final ∧ shift ≤ 1 ∧
+      final.instrs.val[instrIndex + shift]? = some instruction := by
+  obtain ⟨_, _, _, _, _, _, _, _, retained⟩ := LiftLayout.compacted_retained_block fits compacted
+  obtain ⟨dense, moved, final, header, _, _, remapped, atFinal, _, _, _, body⟩ :=
+    retained blockIndex original row reached
+  obtain ⟨_, rows⟩ := LiftEdges.remap_instructions remapped.2.2.1
+  obtain ⟨updated, atMoved, same⟩ := rows instrIndex instruction read
+  rcases same.1 with ⟨_, rfl⟩ | ⟨old, _, oldEdge, _, _⟩
+  · obtain ⟨shift, bound, preserved, _⟩ := retained_header_instruction header atMoved
+    rw [← body] at preserved
+    exact ⟨dense, final, shift, atFinal, bound, preserved⟩
+  · rw [noEdge] at oldEdge
+    cases Result.ok_injective oldEdge
+
+/-- The same unchanged instruction is present at its effective PC in the
+reference whole-program projection. -/
 theorem compacted_instruction_position {p : ssa.SsaProgram} {code : FullSsa.Program}
     {external : Exports} {f : ssa.SsaFunction} {blocks : alloc.vec.Vec ssa.SsaBlock}
     (installed : f ∈ p.functions.val) (projected : CoreToFullSsa.program p external = some code)
@@ -324,21 +478,13 @@ theorem compacted_instruction_position {p : ssa.SsaProgram} {code : FullSsa.Prog
       CoreToFullSsa.instr f base entry instruction (CoreToFullSsa.programLink p) = some target ∧
       (code.blocks f.mod_atom.val)[CoreToFullSsa.blockPc f base dense.val + (instrIndex + shift)]? =
         some target := by
-  obtain ⟨_, _, _, _, _, _, _, _, retained⟩ := LiftLayout.compacted_retained_block fits compacted
-  obtain ⟨dense, moved, final, header, _, _, remapped, atFinal, _, _, _, body⟩ :=
-    retained blockIndex original row reached
-  obtain ⟨_, rows⟩ := LiftEdges.remap_instructions remapped.2.2.1
-  obtain ⟨updated, atMoved, same⟩ := rows instrIndex instruction read
-  rcases same.1 with ⟨_, rfl⟩ | ⟨old, _, oldEdge, _, _⟩
-  · obtain ⟨shift, bound, preserved, _⟩ := retained_header_instruction header atMoved
-    rw [← body] at preserved
-    obtain ⟨base, linked, _, linkEq⟩ := BeamcProofs.Opt.FullPassSound.Gvn.linked_reference_function
-      projected installed
-    obtain ⟨target, atCode, translation⟩ := linked.instruction_at atFinal preserved
-    exact ⟨base, dense, final, shift, linked.entry.params.val, target,
-      atFinal, bound, preserved, linkEq ▸ translation, atCode⟩
-  · rw [noEdge] at oldEdge
-    cases Result.ok_injective oldEdge
+  obtain ⟨dense, final, shift, atFinal, bound, preserved⟩ :=
+    compacted_instruction fits compacted row reached read noEdge
+  obtain ⟨base, linked, _, linkEq⟩ := BeamcProofs.Opt.FullPassSound.Gvn.linked_reference_function
+    projected installed
+  obtain ⟨target, atCode, translation⟩ := linked.instruction_at atFinal preserved
+  exact ⟨base, dense, final, shift, linked.entry.params.val, target,
+    atFinal, bound, preserved, linkEq ▸ translation, atCode⟩
 
 /-- The linked arithmetic instruction is fetched from the actual compacted
 block, including when the compactor inserts a reduction check before it. -/

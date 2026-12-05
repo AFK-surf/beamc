@@ -185,6 +185,20 @@ theorem stack_reset_dispatch (state after : FnLift) (input : LiftInput) (index b
     change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue ())) _ = _
     rw [bind_ok]
 
+theorem registers_agree_after_reset {state after : FnLift} {entry : List ssa.ValId}
+    {source target : RegFile} (reset : FnLift.kill_y state = ok after)
+    (agree : RegistersAgree state entry source target) : RegistersAgree after entry source target := by
+  obtain ⟨same, _, untouched, cleared⟩ := kill_y_fields reset
+  have sameLayout : after.lay = state.lay := congrArg (·.lay) same
+  constructor
+  · intro i bounded id binding
+    rw [sameLayout] at bounded
+    exact agree.1 i bounded id ((untouched i (.inl bounded)).symm ▸ binding)
+  · intro i bounded id binding
+    rw [sameLayout] at bounded binding
+    rw [cleared i bounded] at binding
+    cases binding
+
 /-- The existing FullBEAM decoding represents frame resets as forward inert
 steps. Cleared Y names impose no register agreement after this step. -/
 theorem frame_reset_steps (runtime : Runtime World) (beamProgram : FullBeam.Program)
@@ -197,17 +211,8 @@ theorem frame_reset_steps (runtime : Runtime World) (beamProgram : FullBeam.Prog
     FullBeam.step runtime beamProgram source = .next [] source.advance ∧
       ProgramSimulation.Steps (FullSsa.step runtime ssaProgram) target [] target ∧
       RegistersAgree after entry source.advance.frame.regs target.frame.regs := by
-  obtain ⟨same, _, untouched, cleared⟩ := kill_y_fields reset
-  have sameLayout : after.lay = state.lay := congrArg (·.lay) same
-  refine ⟨?_, .refl _, ?_, ?_⟩
-  · simp [FullBeam.step, sourceAt, FullBeam.exec, jump, State.advance]
-  · intro i bounded id binding
-    rw [sameLayout] at bounded
-    exact regAgreement.1 i bounded id ((untouched i (.inl bounded)).symm ▸ binding)
-  · intro i bounded id binding
-    rw [sameLayout] at bounded binding
-    rw [cleared i bounded] at binding
-    cases binding
+  refine ⟨?_, .refl _, registers_agree_after_reset reset regAgreement⟩
+  simp [FullBeam.step, sourceAt, FullBeam.exec, jump, State.advance]
 
 inductive Register where
   | x (index : U32)
@@ -279,7 +284,72 @@ private theorem rid_slot {state : FnLift} {r : Register} {slot : U32}
     exact add_value computed
 
 /-- A MOVE across either register bank updates the actual compiler binding
-and stutters on SSA while preserving agreement on every live name. -/
+while preserving agreement on every live name. -/
+theorem frame_move_registers (source target : RegFile)
+    (state : FnLift) (input : LiftInput) (index block : Usize) (entry : List ssa.ValId)
+    {ins : beam.BeamInstr} {src dst : Register} {srcSlot dstSlot : U32}
+    {id : ssa.ValId} {value : FullVal}
+    (atIndex : input.m.code.val[index.val]? = some ins) (opcode : ins.opcode = 64#u16)
+    (arguments : ins.args.val = [src.operand, dst.operand])
+    (srcRange : src.inRange state) (dstRange : dst.inRange state) (xFits : state.lay.nx.val ≤ 1024)
+    (srcMapped : FnLift.rid state src.operand = ok (some srcSlot))
+    (dstMapped : FnLift.rid state dst.operand = ok (some dstSlot))
+    (binding : state.regs.val[srcSlot.val]? = some (some id))
+    (inside : dstSlot.val < state.regs.val.length)
+    (sourceRead : source src.beamSlot = some value)
+    (agree : RegistersAgree state entry source target) :
+    ∃ after,
+      FnLift.lift_instr state input index block = ok (.Ok 0#usize, after) ∧
+      after.blocks = state.blocks ∧
+      RegistersAgree after entry (source.write dst.beamSlot value) target := by
+  have read : FnLift.read state input src.operand index = ok (.Ok id, state) := by
+    cases src <;>
+      simp only [Register.operand] at srcMapped ⊢
+    · simp only [FnLift.read, srcMapped, bind_ok, LiftRegisters.read_register state input index binding]
+    · simp only [FnLift.read, srcMapped, bind_ok, LiftRegisters.read_register state input index binding]
+  obtain ⟨regs, write, contents⟩ : ∃ regs : alloc.vec.Vec (Option ssa.ValId),
+      FnLift.write state input dst.operand id index = ok (.Ok (), { state with regs }) ∧
+      regs.val = state.regs.val.set dstSlot.val (some id) := by
+    cases dst with
+    | x register =>
+      have same : register = dstSlot := Option.some.inj (Result.ok_injective dstMapped)
+      subst dstSlot
+      exact LiftRegisters.write_x_register state input index register id inside
+    | y register =>
+      simp only [Register.operand, FnLift.rid] at dstMapped
+      obtain ⟨address, computed, resolved⟩ := (bind_eq_ok _ _ _).mp dstMapped
+      have same : address = dstSlot := Option.some.inj (Result.ok_injective resolved)
+      subst address
+      exact write_y_register state input index id computed inside
+  refine ⟨{ state with regs }, LiftRegisters.move_dispatch state state { state with regs }
+    input index block atIndex opcode arguments read write, rfl, registers_agree_iff.mpr ?_⟩
+  have srcIndex := rid_slot srcMapped
+  have dstIndex := rid_slot dstMapped
+  have related := registers_agree_iff.mp agree
+  have dataEq : target (CoreToFullSsa.slot entry id) = some value := by
+    rw [srcIndex] at binding
+    exact (related src srcRange id binding).symm.trans sourceRead
+  intro register bounded valueId nextBinding
+  have bad : register.inRange state := by cases register <;> exact bounded
+  have sameSlot : register.liftSlot { state with regs } = register.liftSlot state := by
+    cases register <;> rfl
+  change regs.val[register.liftSlot { state with regs }]? = some (some valueId) at nextBinding
+  rw [sameSlot, contents, dstIndex] at nextBinding
+  by_cases equal : register = dst
+  · subst register
+    rw [dstIndex] at inside
+    rw [List.getElem?_set_self inside] at nextBinding
+    have same := Option.some.inj (Option.some.inj nextBinding)
+    subst valueId
+    simp [RegFile.write, dataEq]
+  · have injects := Register.slot_injective bad dstRange xFits
+    rw [List.getElem?_set_ne (fun h => equal (injects.1 h.symm))] at nextBinding
+    have other : dst.beamSlot ≠ register.beamSlot := fun h => equal (injects.2 h.symm)
+    simp only [RegFile.write, ite_eq_right other]
+    exact related register bad valueId nextBinding
+
+/-- The reference semantics executes a register MOVE while the target
+stutters at the same SSA point. -/
 theorem frame_move (runtime : Runtime World) (beamProgram : FullBeam.Program)
     (ssaProgram : FullSsa.Program) (source target : State World)
     (state : FnLift) (input : LiftInput) (index block : Usize) (entry : List ssa.ValId)
@@ -303,53 +373,12 @@ theorem frame_move (runtime : Runtime World) (beamProgram : FullBeam.Program)
         .next [] (source.advance.withRegs (source.frame.regs.write dst.beamSlot value)) ∧
       ProgramSimulation.Steps (FullSsa.step runtime ssaProgram) target [] target ∧
       RegistersAgree after entry (source.frame.regs.write dst.beamSlot value) target.frame.regs := by
-  have read : FnLift.read state input src.operand index = ok (.Ok id, state) := by
-    cases src <;>
-      simp only [Register.operand] at srcMapped ⊢
-    · simp only [FnLift.read, srcMapped, bind_ok, LiftRegisters.read_register state input index binding]
-    · simp only [FnLift.read, srcMapped, bind_ok, LiftRegisters.read_register state input index binding]
-  obtain ⟨regs, write, contents⟩ : ∃ regs : alloc.vec.Vec (Option ssa.ValId),
-      FnLift.write state input dst.operand id index = ok (.Ok (), { state with regs }) ∧
-      regs.val = state.regs.val.set dstSlot.val (some id) := by
-    cases dst with
-    | x register =>
-      have same : register = dstSlot := Option.some.inj (Result.ok_injective dstMapped)
-      subst dstSlot
-      exact LiftRegisters.write_x_register state input index register id inside
-    | y register =>
-      simp only [Register.operand, FnLift.rid] at dstMapped
-      obtain ⟨address, computed, resolved⟩ := (bind_eq_ok _ _ _).mp dstMapped
-      have same : address = dstSlot := Option.some.inj (Result.ok_injective resolved)
-      subst address
-      exact write_y_register state input index id computed inside
-  refine ⟨{ state with regs }, LiftRegisters.move_dispatch state state { state with regs }
-    input index block atIndex opcode arguments read write, rfl,
+  obtain ⟨after, emitted, blocks, related⟩ := frame_move_registers source.frame.regs target.frame.regs
+    state input index block entry atIndex opcode arguments srcRange dstRange xFits srcMapped dstMapped
+    binding inside sourceRead agree
+  exact ⟨after, emitted, blocks,
     LiftBridge.move_step runtime beamProgram source src.beamSlot dst.beamSlot value sourceAt sourceRead,
-    .refl _, registers_agree_iff.mpr ?_⟩
-  have srcIndex := rid_slot srcMapped
-  have dstIndex := rid_slot dstMapped
-  have related := registers_agree_iff.mp agree
-  have dataEq : target.frame.regs (CoreToFullSsa.slot entry id) = some value := by
-    rw [srcIndex] at binding
-    exact (related src srcRange id binding).symm.trans sourceRead
-  intro register bounded valueId nextBinding
-  have bad : register.inRange state := by cases register <;> exact bounded
-  have sameSlot : register.liftSlot { state with regs } = register.liftSlot state := by
-    cases register <;> rfl
-  change regs.val[register.liftSlot { state with regs }]? = some (some valueId) at nextBinding
-  rw [sameSlot, contents, dstIndex] at nextBinding
-  by_cases equal : register = dst
-  · subst register
-    rw [dstIndex] at inside
-    rw [List.getElem?_set_self inside] at nextBinding
-    have same := Option.some.inj (Option.some.inj nextBinding)
-    subst valueId
-    simp [RegFile.write, dataEq]
-  · have injects := Register.slot_injective bad dstRange xFits
-    rw [List.getElem?_set_ne (fun h => equal (injects.1 h.symm))] at nextBinding
-    have other : dst.beamSlot ≠ register.beamSlot := fun h => equal (injects.2 h.symm)
-    simp only [RegFile.write, ite_eq_right other]
-    exact related register bad valueId nextBinding
+    .refl _, related⟩
 
 /-- A frame operation at a source point records the data needed by its
 production emitter and the decoded source instruction at that point. -/

@@ -11,7 +11,29 @@ open BeamcProofs.Opt.Extracted
 open Spec FullMachine
 
 private abbrev ProgramContext := BeamcCore.Lift.ssa.program.ProgCtx
-open BeamcCore.Lift.ssa.lift (FnLift lift_function)
+open BeamcCore.Lift.ssa.lift (FnLift LiftInput lift_function)
+
+def initialState (input : LiftInput) (info : ssa.program.FuncInfo)
+    (labels : alloc.vec.Vec U32) : FnLift :=
+  { new_lits := alloc.vec.Vec.new _, lit_base := UScalar.cast .U32 (Slice.len input.lits), fi := info,
+    lay := ⟨0#u32, 0#u32, 0#u32⟩, bstart := alloc.vec.Vec.new _, bend := alloc.vec.Vec.new _,
+    label_block := labels, effs := alloc.vec.Vec.new _, entry_state := alloc.vec.Vec.new _,
+    live := alloc.vec.Vec.new _, blocks := alloc.vec.Vec.new _, val_types := alloc.vec.Vec.new _,
+    ssa_of := alloc.vec.Vec.new _, param_regs := alloc.vec.Vec.new _, regs := alloc.vec.Vec.new _,
+    cur := none, hstack := alloc.vec.Vec.new _ }
+
+/-- The source of the initial emitter state in a successful production
+function lift, from the first label table allocation through liveness. -/
+def Prepared (input : LiftInput) (info : ssa.program.FuncInfo) (ready : FnLift) : Prop :=
+  ∃ (labels : alloc.vec.Vec U32) (split layout effects pruned handlers : FnLift),
+    alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new U32)
+      (UScalar.cast .Usize input.m.label_count) BeamcCore.Lift.ssa.program.NONE = ok labels ∧
+    FnLift.split_blocks (initialState input info labels) input = ok (.Ok (), split) ∧
+    FnLift.compute_layout split input = ok layout ∧
+    FnLift.compute_effects layout input = ok (.Ok (), effects) ∧
+    FnLift.prune_guard_failures effects input = ok (.Ok (), pruned) ∧
+    FnLift.handler_analysis pruned input = ok (.Ok (), handlers) ∧
+    FnLift.liveness handlers = ok ready
 
 /-- Recover the successful emission state and the exact compactor input
 from the real function entry point, along with the selected function rows. -/
@@ -24,8 +46,9 @@ theorem lift_function_emission {prog : BeamcCore.Lift.beam.BeamProgram} {ctx : P
       ctx.mods.val[info.module.val]? = some mc ∧
       f.id = id ∧ f.mod_atom = mc.mod_atom ∧ f.fun_atom = info.fun_atom ∧
       f.arity = UScalar.cast .U16 info.arity ∧ f.conv = .Boxed ∧
-      f.param_types.val = List.replicate info.arity.val .Term ∧
+      f.param_types.val = List.replicate info.arity.val .Term ∧ f.ret_types.val = [.Term] ∧
       ∃ ready emitted : FnLift,
+        Prepared { atoms := alloc.vec.Vec.deref ctx.atoms.names, extra := ctx.extra, m, mc, lits } info ready ∧
         FnLift.lift_all ready
           { atoms := alloc.vec.Vec.deref ctx.atoms.names, extra := ctx.extra, m, mc, lits } =
           ok (.Ok (), emitted) ∧
@@ -36,33 +59,37 @@ theorem lift_function_emission {prog : BeamcCore.Lift.beam.BeamProgram} {ctx : P
   obtain ⟨info, readInfo, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨m, readModule, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨mc, readContext, run⟩ := (bind_eq_ok _ _ _).mp run
-  obtain ⟨labels, _, run⟩ := (bind_eq_ok _ _ _).mp run
-  obtain ⟨⟨splitResult, splitState⟩, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨labels, labelRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨⟨splitResult, splitState⟩, splitRun, run⟩ := (bind_eq_ok _ _ _).mp run
   cases splitResult with
   | Err _ => simp [core.result.Result.Insts.CoreOpsTry.branch,
       core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual, bind_ok] at run
-  | Ok _ =>
+  | Ok splitOk =>
+    cases splitOk
     simp [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run
-    obtain ⟨layoutState, _, run⟩ := (bind_eq_ok _ _ _).mp run
-    obtain ⟨⟨effectsResult, effectsState⟩, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨layoutState, layoutRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨⟨effectsResult, effectsState⟩, effectRun, run⟩ := (bind_eq_ok _ _ _).mp run
     cases effectsResult with
     | Err _ =>
       simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual, bind_ok] at run
-    | Ok _ =>
+    | Ok effectsOk =>
+      cases effectsOk
       simp [bind_ok] at run
-      obtain ⟨⟨pruneResult, pruneState⟩, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨⟨pruneResult, pruneState⟩, pruneRun, run⟩ := (bind_eq_ok _ _ _).mp run
       cases pruneResult with
       | Err _ =>
         simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual, bind_ok] at run
-      | Ok _ =>
+      | Ok pruneOk =>
+        cases pruneOk
         simp [bind_ok] at run
-        obtain ⟨⟨handlersResult, handlerState⟩, _, run⟩ := (bind_eq_ok _ _ _).mp run
+        obtain ⟨⟨handlersResult, handlerState⟩, handlerRun, run⟩ := (bind_eq_ok _ _ _).mp run
         cases handlersResult with
         | Err _ =>
           simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual, bind_ok] at run
-        | Ok _ =>
+        | Ok handlersOk =>
+          cases handlersOk
           simp [bind_ok] at run
-          obtain ⟨liveState, _, run⟩ := (bind_eq_ok _ _ _).mp run
+          obtain ⟨liveState, liveRun, run⟩ := (bind_eq_ok _ _ _).mp run
           obtain ⟨⟨bodyResult, lowered⟩, emitted, run⟩ := (bind_eq_ok _ _ _).mp run
           cases bodyResult with
           | Err _ =>
@@ -88,16 +115,18 @@ theorem lift_function_emission {prog : BeamcCore.Lift.beam.BeamProgram} {ctx : P
               obtain ⟨infoBound, infoEq⟩ := vidx_ok _ _ _ readInfo
               obtain ⟨moduleBound, moduleEq⟩ := vidx_ok _ _ _ readModule
               obtain ⟨contextBound, contextEq⟩ := vidx_ok _ _ _ readContext
-              refine ⟨info, m, mc, ?_, ?_, ?_, rfl, rfl, rfl, rfl, rfl, ?_, ?_⟩
+              refine ⟨info, m, mc, ?_, ?_, ?_, rfl, rfl, rfl, rfl, rfl, ?_, rfl, ?_⟩
               · rw [← cast_usize id, List.getElem?_eq_getElem infoBound, ← infoEq]
               · rw [← cast_usize info.module, List.getElem?_eq_getElem moduleBound, ← moduleEq]
               · rw [← cast_usize info.module, List.getElem?_eq_getElem contextBound, ← contextEq]
               · simpa only [cast_usize] using values
-              · refine ⟨liveState, lowered, emitted, ?_, rfl, rfl⟩
-                unfold BeamcCore.Lift.ssa.verify.compact_and_mark_loops at compactRun
-                obtain ⟨coreResult, coreRun, reported⟩ := (bind_eq_ok _ _ _).mp compactRun
-                cases coreResult <;> simp [bind_eq_ok] at reported
-                simpa [reported] using coreRun
+              · refine ⟨liveState, lowered, ?_, emitted, ?_, rfl, rfl⟩
+                · exact ⟨labels, splitState, layoutState, effectsState, pruneState, handlerState,
+                    labelRun, splitRun, layoutRun, effectRun, pruneRun, handlerRun, liveRun⟩
+                · unfold BeamcCore.Lift.ssa.verify.compact_and_mark_loops at compactRun
+                  obtain ⟨coreResult, coreRun, reported⟩ := (bind_eq_ok _ _ _).mp compactRun
+                  cases coreResult <;> simp [bind_eq_ok] at reported
+                  simpa [reported] using coreRun
 
 /-- A successful production lift uses its selected function and module rows.
 It builds the boxed calling convention and one term parameter per argument. -/
@@ -114,7 +143,7 @@ theorem lift_function_metadata {prog : BeamcCore.Lift.beam.BeamProgram} {ctx : P
       f.param_types.val = List.replicate info.arity.val .Term ∧
       ∃ emitted, ssa.verify.compact_and_mark_loops_core emitted = ok (.Ok f.blocks) := by
   obtain ⟨info, m, mc, infoAt, moduleAt, contextAt, sameId, moduleAtom, functionAtom,
-    arity, convention, params, _, emitted, _, compacted, _, _⟩ := lift_function_emission run
+    arity, convention, params, _, _, emitted, _, _, compacted, _, _⟩ := lift_function_emission run
   exact ⟨info, m, mc, infoAt, moduleAt, contextAt, sameId, moduleAtom, functionAtom,
     arity, convention, params, emitted.blocks, compacted⟩
 

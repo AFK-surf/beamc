@@ -289,18 +289,36 @@ structure SourceGuard where
 /-- Decode the production type guards whose source semantics extend the
 frozen FullBEAM instruction set. -/
 def decodeTypeGuard (ctx : Frontend.Context) (ins : beam.BeamInstr) : Option SourceGuard := do
-  let guard ← match ins.opcode.val with
-    | 48 => some TypeGuard.atom
-    | 52 => some .nil
-    | 56 => some .nonemptyList
-    | 57 => some .tuple
+  let (guard, count) ← match ins.opcode.val with
+    | 48 => some (TypeGuard.atom, 2)
+    | 52 => some (.nil, 2)
+    | 56 => some (.nonemptyList, 2)
+    | 57 => some (.tuple, 2)
     | 58 => do
       let .Unsigned arity ← ins.args.val[2]? | none
-      some (.tupleArity arity)
+      if arity.val ≤ U32.max then some (.tupleArity arity, 3) else none
     | _ => none
+  if ins.args.val.length != count then none else
   let subject ← ctx.src (← ins.args.val[1]?)
   let failure ← (← ctx.failTarget (← ins.args.val[0]?))
   return ⟨guard, subject, failure⟩
+
+/-- The source decoder accepts a tuple-arity test only when its production
+cast preserves the encoded arity and all three operands are present. -/
+theorem decoded_tuple_arity {ctx : Frontend.Context} {ins : beam.BeamInstr} {arity : U64}
+    {guard : SourceGuard} (opcode : ins.opcode.val = 58)
+    (arityAt : ins.args.val[2]? = some (.Unsigned arity))
+    (decoded : decodeTypeGuard ctx ins = some guard) :
+    ins.args.val.length = 3 ∧ (UScalar.cast .U32 arity).val = arity.val := by
+  have bounded : arity.val ≤ U32.max := by
+    by_contra outside
+    simp [decodeTypeGuard, opcode, arityAt, outside] at decoded
+  have operands : ins.args.val.length = 3 := by
+    by_contra wrongLength
+    simp [decodeTypeGuard, opcode, arityAt, wrongLength] at decoded
+  refine ⟨operands, UScalar.cast_val_mod_pow_of_inBounds_eq .U32 arity ?_⟩
+  rw [U32.max_eq] at bounded
+  exact Nat.lt_succ_of_le bounded
 
 def SourceGuard.step (runtime : Runtime World) (source : State World)
     (instruction : SourceGuard) : TracedStep (State World) :=
@@ -415,6 +433,25 @@ def sourceStep (runtime : Runtime World) (program : SourceProgram)
 
 theorem source_step_reference (runtime : Runtime World) (p : FullBeam.Program) (s : State World) :
     sourceStep runtime (.reference p) s = FullBeam.step runtime p s := rfl
+
+def SourceProgram.fetch (program : SourceProgram) (point : Point) : Option SourceInstruction :=
+  match program with
+  | .reference old => (old.code point.modAtom)[point.pc]?.map SourceInstruction.reference
+  | .extended _ code => (code point.modAtom)[point.pc]?
+
+def SourceProgram.tables : SourceProgram → FullBeam.Program
+  | .reference code | .extended code _ => code
+
+theorem source_fetch_reference (runtime : Runtime World) (p : SourceProgram) (s : State World)
+    {ins : FullBeam.Instr} (fetched : p.fetch s.frame.point = some (.reference ins)) :
+    sourceStep runtime p s = FullBeam.exec runtime p.tables s ins := by
+  cases p with
+  | reference old =>
+    obtain ⟨found, atCode, equal⟩ := Option.map_eq_some_iff.mp fetched
+    obtain rfl := SourceInstruction.reference.inj equal
+    simp [sourceStep, FullBeam.step, State.currentModule, atCode, SourceProgram.tables]
+  | extended tables code => simp [sourceStep, SourceProgram.tables, State.currentModule,
+      show (code s.frame.point.modAtom)[s.frame.point.pc]? = _ from fetched]
 
 /-- The additive source guard and its two target operations use the same
 decision for any operand value, with independent source and target slots. -/
