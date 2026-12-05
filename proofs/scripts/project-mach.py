@@ -1,4 +1,4 @@
-"""Reuse the canonical ABI, Encode and Opt declarations in the Mach extraction."""
+"""Reuse the canonical ABI, Encode, Opt and LowerRt declarations in the Mach extraction."""
 
 from pathlib import Path
 import re
@@ -39,6 +39,8 @@ def declarations(group):
         end = matches[i + 1].start() if i + 1 < len(matches) else len(group)
         body = group[match.start():end]
         # Opt qualifies Bool to avoid the Rust ValType.Bool constructor.
+        # LowerRt qualifies ABI symbols because its slice does not open beamc_core.
+        body = body.replace("beamc_core.abi.", "abi.")
         yield match[1], " ".join(body.replace("_root_.Bool", "Bool").split())
 
 
@@ -47,6 +49,7 @@ def canonical_declarations(core):
         "Abi/Types", "Abi/Funs", "Encode/Types", "Encode/Funs",
         "Opt/Types", "Opt/FunsExternal", "Opt/Funs",
         "Opt/StagesTypes", "Opt/StagesExternal", "Opt/Stages",
+        "LowerRt/Funs",
     )
     canonical = {}
     for name in files:
@@ -96,13 +99,13 @@ def project(generated, core, destination):
                 "public import Aeneas\n",
                 "public import BeamcCore.Abi.Funs\n"
                 "public import BeamcCore.Encode.Funs\n"
-                "public import BeamcCore.Opt.Stages\n",
+                "public import BeamcCore.LowerRt.Funs\n",
             )
         else:
             header = header.replace("public import BeamcCore.Mach.FunsExternal\n", "")
         (destination / filename).write_text(
             header.rstrip() + "\n\n" + MACH_NAMESPACE
-            + "\nopen beamc_core BeamcCore.Opt\n\n" + "\n\n".join(kept)
+            + "\nopen beamc_core BeamcCore.Opt BeamcCore.LowerRt\n\n" + "\n\n".join(kept)
             + "\n\n" + MACH_END
         )
 

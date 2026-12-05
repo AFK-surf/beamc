@@ -152,8 +152,8 @@ theorem x86_emit_ops_phys_trace (e0 : Em) (ops : Slice mach.MachOp)
   exact ⟨out, e, addr, cpu', emitted, valid, path, matched.1,
     fun ty loc okLoc => x86_emitted_phys_read matched okLoc (selected ty loc okLoc)⟩
 
-/-- A complete Mach fragment leaves no deferred move at the AArch64 exit. Its
-physical location readings therefore agree with the native execution at that exit. -/
+/-- At any boundary with no pending fusion, the AArch64 trace ends with the
+same physical reads as the Mach execution. The program end is such a boundary. -/
 theorem a64_emit_ops_phys_trace (e0 : encode.aarch64.A64Emitter) (ops : Slice mach.MachOp)
     (labels : U32) (safepoints : Usize) (primBase : U32)
     (fragment : ∀ (i : Nat) op, ops.val[i]? = some op → FragA64 op)
@@ -164,23 +164,22 @@ theorem a64_emit_ops_phys_trace (e0 : encode.aarch64.A64Emitter) (ops : Slice ma
     {m final : MState} {cpu : A64St} {trace : List Obs} {phys : PhysMach} {frame : U32}
     (run : Star (BeamcProofs.Sim.machLTS ops.val) m trace final)
     (entry : m.pc = 0) (start : cpu.pc = e0.buf.val.length) (registers : RegsRel m cpu)
-    (exit : final.pc = ops.val.length)
     (selected : ∀ ty loc, MachLocOK t ty frame loc →
       readLocation final.regs final.mem (final.regs 31) (physLocToMachLoc loc) =
         (phys.read (physLocToMachLoc loc)).toBitVec) :
-    ∃ out e, ∃ addr : Nat → Nat, ∃ cpu',
+    ∃ out e, ∃ addr : Nat → Nat, ∃ pending : Nat → A64PendingMove, ∃ cpu',
       encode.aarch64.emit_ops e0 ops labels safepoints primBase = ok (out, e) ∧
       out.bad = false ∧ Star (a64LTS e.buf.val) cpu trace cpu' ∧ cpu'.pc = addr final.pc ∧
-      ∀ ty loc, MachLocOK t ty frame loc →
+      pending ops.val.length = none ∧
+      (pending final.pc = none → ∀ ty loc, MachLocOK t ty frame loc →
         readLocation cpu'.x cpu'.mem cpu'.sp (physLocToMachLoc loc) =
-          (phys.read (physLocToMachLoc loc)).toBitVec := by
+          (phys.read (physLocToMachLoc loc)).toBitVec) := by
   obtain ⟨out, e, addr, pending, emitted, valid, base, noEntry, noExit, sim⟩ :=
     a64_emit_ops_sim e0 ops labels safepoints primBase fragment localLabels bufferBound branchBound
   have initial : A64FusedMatch addr pending m cpu :=
     (a64_fused_match_boundary (by rwa [entry])).mpr ⟨by rw [entry, base, start], registers⟩
   obtain ⟨cpu', path, matched⟩ := sim.trace_preserved run cpu initial
-  have boundary : pending final.pc = none := exit ▸ noExit
-  exact ⟨out, e, addr, cpu', emitted, valid, path, matched.1,
-    fun ty loc okLoc => a64_emitted_phys_read arch boundary matched okLoc (selected ty loc okLoc)⟩
+  exact ⟨out, e, addr, pending, cpu', emitted, valid, path, matched.1, noExit,
+    fun boundary ty loc okLoc => a64_emitted_phys_read arch boundary matched okLoc (selected ty loc okLoc)⟩
 
 end BeamcProofs.Sim.SsaToMach.MachLowerEncode
