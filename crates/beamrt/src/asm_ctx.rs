@@ -65,6 +65,17 @@ const _: () = {
     assert!((abi::TAG_PRIMARY_LIST & WORD_IMMED_MASK) != WORD_IMMED_MASK);
     assert!((abi::TAG_PRIMARY_BOXED & WORD_IMMED_MASK) != WORD_IMMED_MASK);
     assert!(MAILBOX_OFFSET < 4096);
+    assert!(
+        core::mem::offset_of!(crate::process::ProcCell, sh)
+            + core::mem::offset_of!(crate::process::Shared, prio_hint)
+            < 4096
+    );
+    assert!(
+        core::mem::offset_of!(crate::process::ProcCell, sh)
+            + core::mem::offset_of!(crate::process::Shared, inbound)
+            + crate::mailbox::scan_layout::INBOUND_HEAD
+            < 4096
+    );
 };
 
 const DIRECT_ID_LENGTH: u32 = 13;
@@ -1442,22 +1453,36 @@ macro_rules! compiled_thunks {
                 "cmp qword ptr [r15 + {prio_len}], 0",
                 "jne 2f",
                 "mov r10d, [r15 + {ord}]",
+                "mov r11, [r15 + {nodes}]",
+                "1:",
                 "cmp r10d, {nil}",
-                "je 2f",
+                "je 3f",
+                "mov ecx, r10d",
                 "shl r10, {node_shift}",
-                "add r10, [r15 + {nodes}]",
+                "add r10, r11",
                 "mov rax, [r10 + {term}]",
-                "cmp rax, {non_value}",
-                "je 2f",
                 "mov r10d, [r10 + {node_next}]",
+                "cmp rax, {non_value}",
+                "je 1b",
+                "mov [r15 + {ord}], ecx",
                 "mov [r15 + {next}], r10d",
                 "mov byte ptr [r15 + {peeked}], {ordinary}",
                 "inc qword ptr [r15 + {examined}]",
+                "ret",
+                "3:",
+                "mov [r15 + {ord}], r10d",
+                "cmp qword ptr [r15 + {inbound_head}], 0",
+                "jne 2f",
+                "mov byte ptr [r15 + {peeked}], {none}",
+                "mov rax, {non_value}",
                 "ret",
                 "2:",
                 "jmp {slow}",
                 hint = const core::mem::offset_of!(crate::process::ProcCell, sh)
                     + core::mem::offset_of!(crate::process::Shared, prio_hint),
+                inbound_head = const core::mem::offset_of!(crate::process::ProcCell, sh)
+                    + core::mem::offset_of!(crate::process::Shared, inbound)
+                    + scan::INBOUND_HEAD,
                 exit = const core::mem::offset_of!(crate::process::Process, pending_exit),
                 no_exit = const crate::process::NO_PENDING_EXIT,
                 prio_len = const MAILBOX_OFFSET + scan::PRIO_LEN,
@@ -1470,6 +1495,7 @@ macro_rules! compiled_thunks {
                 node_next = const scan::NODE_NEXT,
                 next = const MAILBOX_OFFSET + scan::NEXT,
                 peeked = const MAILBOX_OFFSET + scan::PEEKED,
+                none = const scan::NONE,
                 ordinary = const scan::ORDINARY,
                 examined = const MAILBOX_OFFSET + scan::EXAMINED,
                 slow = sym recv_peek_on_os,
@@ -1488,26 +1514,39 @@ macro_rules! compiled_thunks {
                 "cbnz x10, 2f",
                 "ldr w10, [x9, #{ord}]",
                 "mov w12, #{nil}",
+                "ldr x13, [x9, #{nodes}]",
+                "1:",
                 "cmp w10, w12",
-                "b.eq 2f",
-                "ldr x11, [x9, #{nodes}]",
-                "add x10, x11, x10, lsl #{node_shift}",
-                "ldr x11, [x10, #{term}]",
-                "cmp x11, #{non_value}",
-                "b.eq 2f",
-                "ldr w10, [x10, #{node_next}]",
+                "b.eq 3f",
+                "mov w14, w10",
+                "add x11, x13, x10, lsl #{node_shift}",
+                "ldr x0, [x11, #{term}]",
+                "ldr w10, [x11, #{node_next}]",
+                "cmp x0, #{non_value}",
+                "b.eq 1b",
+                "str w14, [x9, #{ord}]",
                 "str w10, [x9, #{next}]",
                 "mov w10, #{ordinary}",
                 "strb w10, [x9, #{peeked}]",
                 "ldr x10, [x9, #{examined}]",
                 "add x10, x10, #1",
                 "str x10, [x9, #{examined}]",
-                "mov x0, x11",
+                "ret",
+                "3:",
+                "str w10, [x9, #{ord}]",
+                "add x11, x28, #{inbound_head}",
+                "ldar x11, [x11]",
+                "cbnz x11, 2f",
+                "strb wzr, [x9, #{peeked}]",
+                "mov x0, #{non_value}",
                 "ret",
                 "2:",
                 "b {slow}",
                 hint = const core::mem::offset_of!(crate::process::ProcCell, sh)
                     + core::mem::offset_of!(crate::process::Shared, prio_hint),
+                inbound_head = const core::mem::offset_of!(crate::process::ProcCell, sh)
+                    + core::mem::offset_of!(crate::process::Shared, inbound)
+                    + scan::INBOUND_HEAD,
                 exit = const core::mem::offset_of!(crate::process::Process, pending_exit),
                 no_exit = const crate::process::NO_PENDING_EXIT,
                 mailbox = const MAILBOX_OFFSET,
@@ -4583,5 +4622,140 @@ mod tests {
         assert_eq!(survived.word_term(3), crate::term::Eterm::small(999));
 
         free_stack(p.stack.take().unwrap());
+    }
+
+    #[test]
+    fn recv_peek_thunk_matches_slow_impl_on_real_process_and_markers() {
+        use crate::heap::OwnedTerm;
+        use crate::mailbox::Signal;
+        use crate::term::Eterm;
+
+        let mut os_stack_buf = vec![0u64; 8192];
+        let os_sp = unsafe { os_stack_buf.as_mut_ptr().add(os_stack_buf.len() - 16) as *mut u8 };
+
+        let call_thunk = |p: &mut crate::process::Process| -> u64 {
+            let saved_os_sp = p.ctx.sched_os_sp;
+            p.ctx.sched_os_sp = os_sp;
+            let ctx_ptr = p.ctx_ptr();
+            let heap_in = p.ctx.heap_top;
+            let reds_in = p.ctx.reds_left;
+            let ret: u64;
+            #[cfg(target_arch = "x86_64")]
+            unsafe {
+                core::arch::asm!(
+                    "push r15",
+                    "push r14",
+                    "push r13",
+                    "sub rsp, 8",
+                    "mov r15, rdi",
+                    "mov r14, rsi",
+                    "mov r13, rdx",
+                    "call {thunk}",
+                    "add rsp, 8",
+                    "pop r13",
+                    "pop r14",
+                    "pop r15",
+                    in("rdi") ctx_ptr,
+                    in("rsi") reds_in,
+                    in("rdx") heap_in,
+                    thunk = sym beamrt_recv_peek_thunk,
+                    lateout("rax") ret,
+                    clobber_abi("C"),
+                );
+            }
+            #[cfg(target_arch = "aarch64")]
+            unsafe {
+                core::arch::asm!(
+                    "str x28, [sp, #-16]!",
+                    "str x27, [sp, #-16]!",
+                    "str x26, [sp, #-16]!",
+                    "mov x28, x3",
+                    "mov x27, x1",
+                    "mov x26, x2",
+                    "bl {thunk}",
+                    "ldr x26, [sp], #16",
+                    "ldr x27, [sp], #16",
+                    "ldr x28, [sp], #16",
+                    in("x3") ctx_ptr,
+                    in("x1") reds_in,
+                    in("x2") heap_in,
+                    thunk = sym beamrt_recv_peek_thunk,
+                    lateout("x0") ret,
+                    clobber_abi("C"),
+                );
+            }
+            p.ctx.sched_os_sp = saved_os_sp;
+            ret
+        };
+
+        let g_fast = crate::scheduler::TestProcGuard::register(990_201);
+        let g_slow = crate::scheduler::TestProcGuard::register(990_202);
+        let pf = unsafe { g_fast.cell.proc_mut() };
+        let ps = unsafe { g_slow.cell.proc_mut() };
+
+        // 1. Empty mailbox + empty inbound -> fast NON_VALUE without OS switch.
+        assert_eq!(call_thunk(pf), crate::exports::recv_peek_impl(ps.ctx_ptr()));
+        assert_eq!(call_thunk(pf), abi::TERM_THE_NON_VALUE);
+
+        // 2. Empty mailbox + non-empty inbound -> falls back to slow path & drains inbound.
+        for p in [&mut *pf, &mut *ps] {
+            p.shared()
+                .inbound
+                .push(Signal::Msg(OwnedTerm::immediate(Eterm::small(77))));
+        }
+        let r_f = call_thunk(pf);
+        let r_s = crate::exports::recv_peek_impl(ps.ctx_ptr());
+        assert_eq!(r_f, r_s);
+        assert_eq!(r_f, Eterm::small(77).0);
+        assert_eq!(pf.mbox.remove().map(|m| m.term), ps.mbox.remove().map(|m| m.term));
+
+        // 3. Two consecutive recv_markers followed by a real message -> skips markers on process stack.
+        for p in [&mut *pf, &mut *ps] {
+            let m1 = p.mbox.marker_reserve();
+            p.mbox.marker_bind(m1, 1001);
+            let m2 = p.mbox.marker_reserve();
+            p.mbox.marker_bind(m2, 1002);
+            p.mbox.push(OwnedTerm::immediate(Eterm::small(88)), false);
+            p.mbox.marker_use(1001);
+        }
+        let r_f = call_thunk(pf);
+        let r_s = crate::exports::recv_peek_impl(ps.ctx_ptr());
+        assert_eq!(r_f, r_s);
+        assert_eq!(r_f, Eterm::small(88).0);
+        assert_eq!(pf.mbox.remove().map(|m| m.term), ps.mbox.remove().map(|m| m.term));
+
+        // 4. Trailing markers only + empty inbound -> skips markers and returns NON_VALUE on process stack.
+        for p in [&mut *pf, &mut *ps] {
+            let m3 = p.mbox.marker_reserve();
+            p.mbox.marker_bind(m3, 1003);
+            p.mbox.marker_use(1003);
+        }
+        assert_eq!(call_thunk(pf), crate::exports::recv_peek_impl(ps.ctx_ptr()));
+        assert_eq!(call_thunk(pf), abi::TERM_THE_NON_VALUE);
+
+        // 5. Trailing marker + non-empty inbound -> skips marker, falls back to drain inbound.
+        for p in [&mut *pf, &mut *ps] {
+            let m4 = p.mbox.marker_reserve();
+            p.mbox.marker_bind(m4, 1004);
+            p.mbox.marker_use(1004);
+            p.shared()
+                .inbound
+                .push(Signal::Msg(OwnedTerm::immediate(Eterm::small(99))));
+        }
+        let r_f = call_thunk(pf);
+        let r_s = crate::exports::recv_peek_impl(ps.ctx_ptr());
+        assert_eq!(r_f, r_s);
+        assert_eq!(r_f, Eterm::small(99).0);
+        assert_eq!(pf.mbox.remove().map(|m| m.term), ps.mbox.remove().map(|m| m.term));
+
+        // 6. Priority message present -> falls back to slow path and returns priority message first.
+        for p in [&mut *pf, &mut *ps] {
+            p.mbox.push(OwnedTerm::immediate(Eterm::small(10)), false);
+            p.mbox.push(OwnedTerm::immediate(Eterm::small(999)), true);
+        }
+        let r_f = call_thunk(pf);
+        let r_s = crate::exports::recv_peek_impl(ps.ctx_ptr());
+        assert_eq!(r_f, r_s);
+        assert_eq!(r_f, Eterm::small(999).0);
     }
 }
