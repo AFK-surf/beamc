@@ -832,6 +832,16 @@ fn parallel_core_checks_match_sequential() {
             beamc_core::mach::compute_nothrow(&low),
             "{name}: nothrow from summaries differs"
         );
+        let cc_sums: Vec<_> = low
+            .functions
+            .iter()
+            .map(|lf| beamc_core::mach::compact_cold_summary(&lf.ssa))
+            .collect();
+        assert_eq!(
+            beamc_core::mach::compute_compact_cold_from_summaries(&cc_sums),
+            beamc_core::mach::compute_compact_cold(&low),
+            "{name}: compact_cold from summaries differs"
+        );
         eprintln!("{name}: {} functions, {} claims checked", ssa.functions.len(), all.len());
     }
 }

@@ -63,6 +63,9 @@ fn finish_result(s: &mut Sel, dest: ResultDest, reg: u8) -> Result<(), CompileEr
 }
 
 fn inline_call(s: &Sel, module: u32, function: u32, arity: usize) -> Option<InlineCall> {
+    if s.compact_cold {
+        return None;
+    }
     let module = s.prog.atom_table.get(module as usize)?;
     let function = s.prog.atom_table.get(function as usize)?;
     match (module.as_str(), function.as_str(), arity) {

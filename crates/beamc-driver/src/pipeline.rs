@@ -1111,9 +1111,10 @@ pub fn select_program_par(
     regalloc: &[beamc_core::witness::FuncRegAllocWitness],
 ) -> Result<beamc_core::mach::PhysMachProgram, CompileError> {
     let nothrow = beamc_core::mach::compute_nothrow(low);
+    let compact_cold = beamc_core::mach::compute_compact_cold(low);
     let idx: Vec<usize> = (0..low.functions.len()).collect();
     let selected = par_map(&idx, |_, &i| {
-        beamc_core::mach::select_function(low, i, target, regalloc, &nothrow)
+        beamc_core::mach::select_function(low, i, target, regalloc, &nothrow, compact_cold[i])
     });
     let mut functions = Vec::with_capacity(selected.len());
     for f in selected {

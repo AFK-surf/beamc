@@ -42,7 +42,8 @@ use beamc_core::encode::{
 };
 use beamc_core::lower_rt::{LowFunction, LowProgram};
 use beamc_core::mach::{
-    JumpTable, MachOp, NothrowSummary, PhysMachFunction, PhysMachProgram, RegAllocSource, SymRef,
+    CompactColdSummary, JumpTable, MachOp, NothrowSummary, PhysMachFunction, PhysMachProgram,
+    RegAllocSource, SymRef,
 };
 use beamc_core::ssa::{
     BsKind, BsSegment, CallConv, CmpOp, FloatOp, FuncId, InlineBif, PrimOp, RecordRef,
@@ -141,6 +142,7 @@ struct LowSummary {
     /// The lowered function without blocks or value types.
     header: SsaFunction,
     nothrow: NothrowSummary,
+    compact_cold: CompactColdSummary,
     /// Sorted, deduplicated; includes the function itself.
     funcs: Vec<u32>,
     /// Sorted, deduplicated.
@@ -192,13 +194,14 @@ fn summarize(lf: &LowFunction) -> LowSummary {
     LowSummary {
         header: header_of(f),
         nothrow: beamc_core::mach::nothrow_summary(f),
+        compact_cold: beamc_core::mach::compact_cold_summary(f),
         funcs,
         lits,
         bif_atoms,
     }
 }
 
-const SUMMARY_MAGIC: &[u8] = b"bkl2";
+const SUMMARY_MAGIC: &[u8] = b"bkl3";
 
 fn put_tys(w: &mut W, ts: &[ValType]) {
     w.u32(ts.len() as u32);
@@ -245,6 +248,10 @@ fn encode_summary(s: &LowSummary) -> Vec<u8> {
     put_tys(&mut w, &h.ret_types);
     w.bool(s.nothrow.local);
     w.u32s(&s.nothrow.callees);
+    w.bool(s.compact_cold.small);
+    w.bool(s.compact_cold.has_loop);
+    w.u32s(&s.compact_cold.callees);
+    w.u32s(&s.compact_cold.make_funs);
     w.u32s(&s.funcs);
     w.u32s(&s.lits);
     w.u32s(&s.bif_atoms);
@@ -271,6 +278,10 @@ fn decode_summary(b: &[u8]) -> Option<LowSummary> {
     };
     let local = r.bool()?;
     let callees = r.u32s()?;
+    let cc_small = r.bool()?;
+    let cc_has_loop = r.bool()?;
+    let cc_callees = r.u32s()?;
+    let cc_make_funs = r.u32s()?;
     let funcs = r.u32s()?;
     let lits = r.u32s()?;
     let bif_atoms = r.u32s()?;
@@ -280,6 +291,12 @@ fn decode_summary(b: &[u8]) -> Option<LowSummary> {
     Some(LowSummary {
         header,
         nothrow: NothrowSummary { local, callees },
+        compact_cold: CompactColdSummary {
+            small: cc_small,
+            has_loop: cc_has_loop,
+            callees: cc_callees,
+            make_funs: cc_make_funs,
+        },
         funcs,
         lits,
         bif_atoms,
@@ -292,6 +309,7 @@ struct KeyCtx<'a> {
     prog: &'a SsaProgram,
     sums: &'a [LowSummary],
     nothrow: &'a [bool],
+    compact_cold: &'a [bool],
     exported: Vec<bool>,
     regalloc: &'a [FuncRegAllocWitness],
 }
@@ -318,6 +336,7 @@ impl KeyCtx<'_> {
         e.u8(target_tag(self.target));
         e.out.extend_from_slice(&lkey.0);
         e.bool(self.nothrow[i]);
+        e.bool(self.compact_cold[i]);
         e.bool(self.exported[i]);
         put_name(&mut e, prog, s.header.mod_atom);
         put_name(&mut e, prog, s.header.fun_atom);
@@ -1499,6 +1518,27 @@ pub(crate) fn compile_ssa_with_packs_and_options(
         }
         nt
     };
+    let compact_cold = {
+        let ccs: Vec<CompactColdSummary> = sums
+            .iter_mut()
+            .map(|s| {
+                std::mem::replace(
+                    &mut s.compact_cold,
+                    CompactColdSummary {
+                        small: false,
+                        has_loop: false,
+                        callees: Vec::new(),
+                        make_funs: Vec::new(),
+                    },
+                )
+            })
+            .collect();
+        let cc = mach::compute_compact_cold_from_summaries(&ccs);
+        for (s, x) in sums.iter_mut().zip(ccs) {
+            s.compact_cold = x;
+        }
+        cc
+    };
     t.mark("V5.nothrow");
     let mut exported = vec![false; n];
     for e in &prog.exports {
@@ -1511,6 +1551,7 @@ pub(crate) fn compile_ssa_with_packs_and_options(
         prog,
         sums: &sums,
         nothrow: &nothrow,
+        compact_cold: &compact_cold,
         exported,
         regalloc: &witness.regalloc,
     };
@@ -1556,7 +1597,7 @@ pub(crate) fn compile_ssa_with_packs_and_options(
     let need: Vec<usize> = (0..n).filter(|&i| cached[i].is_none()).collect();
     ensure_lowered(&mut low, &mut real, &need, &lower)?;
     let select = |low: &LowProgram, i: usize| {
-        mach::select_function(low, i, target, &witness.regalloc, &nothrow)
+        mach::select_function(low, i, target, &witness.regalloc, &nothrow, compact_cold[i])
     };
     let selected = par_map(&need, |_, &i| select(&low, i));
     let mut selected = selected.into_iter();
@@ -1753,6 +1794,7 @@ mod tests {
                     prog,
                     sums: &lowered,
                     nothrow: &[false; 2],
+                    compact_cold: &[false; 2],
                     exported: vec![false; 2],
                     regalloc: &[],
                 }

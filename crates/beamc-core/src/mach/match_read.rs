@@ -606,7 +606,7 @@ mod tests {
             records: vec![],
         };
         USE_ANALYSES.with(|count| count.set(0));
-        let selected = select_function(&program, 0, Target::LinuxX86_64, &[], &[false])
+        let selected = select_function(&program, 0, Target::LinuxX86_64, &[], &[false], false)
             .expect("select and validate match function");
         USE_ANALYSES.with(|count| assert_eq!(count.get(), 1));
         let compares = |key| {
@@ -677,7 +677,7 @@ mod tests {
             };
             let wide_size = if bits < 32 { 4 } else { 8 };
             for target in [Target::LinuxX86_64, Target::LinuxAArch64] {
-                let selected = select_function(&program, 0, target, &[], &[false])
+                let selected = select_function(&program, 0, target, &[], &[false], false)
                     .expect("select multi-byte bs_get");
                 let has_wide = selected
                     .ops
