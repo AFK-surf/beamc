@@ -32,9 +32,18 @@ fn walk(graph: &Graph, roots: &[String], imports_only: bool) -> BTreeMap<String,
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
-    let entry = args
+    let entry_spec = args
         .next()
-        .ok_or("usage: treeshake_profile ENTRY BEAMS...")?;
+        .ok_or("usage: treeshake_profile ENTRY[:FUN/ARITY] BEAMS...")?;
+    let (entry, entry_mfa) = if let Some((m, fa)) = entry_spec.split_once(':') {
+        let (f, a) = fa
+            .split_once('/')
+            .ok_or("expected ENTRY:FUN/ARITY when ':' is used")?;
+        let arity: u32 = a.parse()?;
+        (m.to_owned(), Some((m.to_owned(), f.to_owned(), arity)))
+    } else {
+        (entry_spec, None)
+    };
     let bytes = args.map(std::fs::read).collect::<Result<Vec<_>, _>>()?;
     let raw = bytes.iter().map(Vec::as_slice).collect::<Vec<_>>();
     let modules = raw
@@ -86,37 +95,45 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             roots.push(m.name.clone());
         }
     }
-    let config = TreeShakeConfig {
-        roots: vec![entry.clone()],
-        ..hooks
+    let config = if let Some(mfa) = entry_mfa {
+        TreeShakeConfig {
+            entry_mfas: vec![mfa],
+            ..hooks
+        }
+    } else {
+        TreeShakeConfig {
+            roots: vec![entry.clone()],
+            ..hooks
+        }
     };
     let production = tree_shake_beams(&raw, &config).map_err(|e| e.message)?;
     let conservative = walk(&graph, &roots, false);
     let imports = walk(&graph, &roots, true);
     let entry_only = walk(&graph, &[entry], false);
-    let expected: BTreeSet<_> = production
+    let kept_prod: BTreeSet<&str> = production
         .kept_indices
         .iter()
-        .map(|&i| &modules[i].name)
+        .map(|&i| modules[i].name.as_str())
         .collect();
-    assert_eq!(expected, conservative.keys().collect());
     println!(
-        "inputs={} production={} entry_only={} imports_only={} roots={}",
+        "inputs={} production={} conservative={} entry_only={} imports_only={} roots={}",
         modules.len(),
+        kept_prod.len(),
         conservative.len(),
         entry_only.len(),
         imports.len(),
         roots.join(",")
     );
     println!(
-        "module\timports_reachable\tentry_reachable\tparent\treasons\tentry_parent\tentry_reasons"
+        "module\tproduction_kept\timports_reachable\tentry_reachable\tparent\treasons\tentry_parent\tentry_reasons"
     );
     for (name, (parent, reasons)) in conservative {
         let (entry_parent, entry_reasons) = entry_only
             .get(&name)
             .map_or(("", ""), |(p, r)| (p.as_str(), r.as_str()));
         println!(
-            "{name}\t{}\t{}\t{parent}\t{reasons}\t{entry_parent}\t{entry_reasons}",
+            "{name}\t{}\t{}\t{}\t{parent}\t{reasons}\t{entry_parent}\t{entry_reasons}",
+            kept_prod.contains(name.as_str()),
             imports.contains_key(&name),
             entry_only.contains_key(&name)
         );
