@@ -15,7 +15,7 @@ use crate::term::{
 };
 use beamc_core::abi;
 use beamc_core::abi_names::term_layout::{
-    HEAP_BIN_DATA, REFC_BIN_BLOB, SUB_BIN_OFFSET, SUB_BIN_ORIG, SUB_BIN_SIZE,
+    REFC_BIN_BLOB, SUB_BIN_OFFSET, SUB_BIN_ORIG, SUB_BIN_SIZE,
 };
 use std::alloc::{alloc, dealloc, Layout};
 use std::collections::VecDeque;
@@ -1080,17 +1080,13 @@ pub(crate) fn make_fun_from_x(
 /// Builds a binary: heap binary when `<= 64` bytes, otherwise a refc binary.
 pub fn make_binary<A: TermAlloc + ?Sized>(a: &mut A, bytes: &[u8]) -> Eterm {
     if bytes.len() <= term::HEAP_BIN_LIMIT {
-        let words = bytes.len().div_ceil(8);
-        let p = a.alloc_words(2 + words);
-        unsafe {
-            *p = header(abi::HDR_HEAP_BIN, 1 + words);
-            *p.add(1) = 8 * bytes.len() as u64;
-            if words > 0 {
-                *p.add(1 + words) = 0;
+        let (term, dst) = crate::binary::alloc_heap_binary(a, bytes.len());
+        if !bytes.is_empty() {
+            unsafe {
+                std::ptr::copy_nonoverlapping(bytes.as_ptr(), dst, bytes.len());
             }
-            std::ptr::copy_nonoverlapping(bytes.as_ptr(), p.add(HEAP_BIN_DATA) as *mut u8, bytes.len());
         }
-        Eterm::make_boxed(p)
+        term
     } else {
         make_refc_binary(a, RcBinary::from_vec(bytes.to_vec()), bytes.len())
     }

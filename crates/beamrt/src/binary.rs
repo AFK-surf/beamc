@@ -290,18 +290,36 @@ pub fn root_rc_binary(mut t: Eterm) -> Option<*mut RcBinary> {
     }
 }
 
+/// Writes the canonical `HDR_HEAP_BIN` header word and `bit_size = byte_size * 8` into
+/// `base[0..2]` and returns `(term, payload_words)`.
+///
+/// # Safety
+/// - `byte_size <= crate::term::HEAP_BIN_LIMIT`.
+/// - `base` must be 8-byte aligned and point to at least `2 + byte_size.div_ceil(8)` writable
+///   words owned by the caller.
+#[inline(always)]
+unsafe fn write_heap_binary_header(base: *mut u64, byte_size: usize) -> (Eterm, usize) {
+    debug_assert!(byte_size <= crate::term::HEAP_BIN_LIMIT);
+    debug_assert!(base.is_aligned());
+    let words = byte_size.div_ceil(8);
+    *base = crate::term::header(abi::HDR_HEAP_BIN, 1 + words);
+    *base.add(1) = (byte_size as u64) * 8;
+    (Eterm::make_boxed(base), words)
+}
+
 /// Allocates an uninitialized canonical `HDR_HEAP_BIN` of `byte_size` bytes (`<= HEAP_BIN_LIMIT`),
-/// returning `(term, data_ptr)` with `bit_size = byte_size * 8` in payload word 0.
+/// returning `(term, data_ptr)` with `bit_size = byte_size * 8` in payload word 0 and the last
+/// payload word zero-initialized so trailing padding bytes are deterministic.
+#[inline(always)]
 pub fn alloc_heap_binary<A: TermAlloc + ?Sized>(a: &mut A, byte_size: usize) -> (Eterm, *mut u8) {
     let words = byte_size.div_ceil(8);
     let p = a.alloc_words(2 + words);
     unsafe {
-        *p = crate::term::header(abi::HDR_HEAP_BIN, 1 + words);
-        *p.add(1) = (byte_size as u64) * 8;
+        let (term, _) = write_heap_binary_header(p, byte_size);
         if words > 0 {
             *p.add(1 + words) = 0;
         }
-        (Eterm::make_boxed(p), p.add(2) as *mut u8)
+        (term, p.add(HEAP_BIN_DATA) as *mut u8)
     }
 }
 
@@ -310,19 +328,18 @@ pub fn alloc_heap_binary<A: TermAlloc + ?Sized>(a: &mut A, byte_size: usize) -> 
 /// and returning `(term, total_words)`.
 ///
 /// # Safety
-/// `base..base.add(2 + byte_size.div_ceil(8))` must be writable nursery memory owned by the
-/// caller, with `byte_size` initialized bytes at `base.add(2)`.
+/// - `byte_size <= crate::term::HEAP_BIN_LIMIT`.
+/// - `base` must be 8-byte aligned, with `base..base.add(2 + byte_size.div_ceil(8))` writable
+///   nursery memory owned by the caller and `byte_size` initialized bytes at `base.add(2)`.
 #[inline(always)]
 pub(crate) unsafe fn commit_heap_binary(base: *mut u64, byte_size: usize) -> (Eterm, usize) {
-    let words = byte_size.div_ceil(8);
-    *base = crate::term::header(abi::HDR_HEAP_BIN, 1 + words);
-    *base.add(1) = (byte_size as u64) * 8;
+    let (term, words) = write_heap_binary_header(base, byte_size);
     let rem = byte_size & 7;
     if rem != 0 {
-        let dst = base.add(2) as *mut u8;
+        let dst = base.add(HEAP_BIN_DATA) as *mut u8;
         core::ptr::write_bytes(dst.add(byte_size), 0, 8 - rem);
     }
-    (Eterm::make_boxed(base), 2 + words)
+    (term, 2 + words)
 }
 
 /// Returns the root heap/refc binary term and accumulated bit offset of `t`.

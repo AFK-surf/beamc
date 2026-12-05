@@ -461,8 +461,12 @@ mod tests {
     use super::*;
     use crate::process::{from_ctx, Entry, ProcessCtx, ST_WAITING, Y_HIBERNATE};
     use crate::scheduler::{self, SpawnOpts};
-    use std::sync::mpsc;
+    use std::sync::{mpsc, Mutex};
     use std::time::{Duration, Instant};
+
+    /// Serializes `pterm` unit tests that mutate or observe the process-wide persistent-term
+    /// table and `RETIRED_COUNT` under default multi-threaded `cargo test`.
+    static TEST_LOCK: Mutex<()> = Mutex::new(());
 
     #[test]
     fn structural_hashes_distribute_snapshot_keys() {
@@ -547,6 +551,7 @@ mod tests {
     }
 
     fn assert_hibernating_reader_releases_retired_slabs(value: Eterm) {
+        HIBERNATION_RESULT.store(0, Ordering::Release);
         let key = crate::atom::atom("persistent_slab_hibernation_test");
         put_term(key, value, false);
         let reader = scheduler::spawn_compiled(
@@ -586,6 +591,7 @@ mod tests {
 
     #[test]
     fn registered_readers_collect_retired_slabs_without_mutating_the_source() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let key = crate::atom::atom("persistent_slab_concurrent_collectors_test");
         let mut heap = HeapFrag::new();
         let bytes = vec![7; 4096];
@@ -721,6 +727,7 @@ mod tests {
 
     #[test]
     fn get_all_for_process_borrows_keys_and_values_safely_across_overwrite_and_erase() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         GET_ALL_BORROW_RESULT.store(0, Ordering::Release);
         let val_key = crate::atom::atom("pterm_get_all_val_key");
         let box_key_tag = crate::atom::atom("pterm_get_all_box_key_tag");

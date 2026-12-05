@@ -27,6 +27,10 @@ struct QueueState<T> {
     jobs: VecDeque<T>,
     spinning: bool,
     sleepers: usize,
+    #[cfg(test)]
+    spin_entries: usize,
+    #[cfg(test)]
+    park_entries: usize,
 }
 
 impl<T> DirtyQueue<T> {
@@ -36,6 +40,10 @@ impl<T> DirtyQueue<T> {
                 jobs: VecDeque::new(),
                 spinning: false,
                 sleepers: 0,
+                #[cfg(test)]
+                spin_entries: 0,
+                #[cfg(test)]
+                park_entries: 0,
             }),
             ready: Condvar::new(),
             has_work: AtomicBool::new(false),
@@ -62,12 +70,17 @@ impl<T> DirtyQueue<T> {
     pub(crate) fn pop(&self, worker: &mut DirtyWorker) -> T {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let mut next_budget = INITIAL_SPIN;
-        // A recent short call can hand off to another short call. Workers returning from a
-        // long or descheduled job leave scarce CPU time to the normal schedulers.
+        // A recent short call (<= SHORT_JOB_LIMIT) can spin briefly (up to MAX_SPIN) to catch
+        // the next short call without a futex roundtrip; workers returning from a long or
+        // descheduled job skip spinning and park immediately to leave CPU to normal schedulers.
         if let Some((_, budget)) = worker.last_job.filter(|(started, _)| {
             state.jobs.is_empty() && !state.spinning && started.elapsed() <= SHORT_JOB_LIMIT
         }) {
             state.spinning = true;
+            #[cfg(test)]
+            {
+                state.spin_entries += 1;
+            }
             drop(state);
             let start = Instant::now();
             let mut iter = 0u32;
@@ -92,6 +105,10 @@ impl<T> DirtyQueue<T> {
 
         if state.jobs.is_empty() {
             state.sleepers += 1;
+            #[cfg(test)]
+            {
+                state.park_entries += 1;
+            }
             state = self
                 .ready
                 .wait_while(state, |state| state.jobs.is_empty())
@@ -181,23 +198,47 @@ mod tests {
             thread::spawn(move || {
                 let mut worker = DirtyWorker::default();
                 let j1 = queue.pop(&mut worker);
-                // Simulate a ~150 us dirty CPU NIF (> old 100 us MAX_SPIN, < SHORT_JOB_LIMIT).
-                thread::sleep(Duration::from_micros(150));
+                // Simulate a 150 us dirty CPU NIF (> old 100 us MAX_SPIN, < SHORT_JOB_LIMIT)
+                // deterministically without OS sleep overshoot under heavy test load.
+                if let Some((started, _)) = worker.last_job.as_mut() {
+                    *started = Instant::now() - Duration::from_micros(150);
+                }
                 tx.send(j1).unwrap();
                 let j2 = queue.pop(&mut worker);
-                // Simulate a long job (> SHORT_JOB_LIMIT) that should park immediately.
-                thread::sleep(Duration::from_millis(4));
+                // Simulate a 4 ms long job (> SHORT_JOB_LIMIT) that must skip spinning and park.
+                if let Some((started, _)) = worker.last_job.as_mut() {
+                    *started = Instant::now() - Duration::from_millis(4);
+                }
                 tx.send(j2).unwrap();
                 let j3 = queue.pop(&mut worker);
                 tx.send(j3).unwrap();
             })
         };
         wait_until_parked(&queue);
+        {
+            let st = queue.state.lock().unwrap();
+            assert_eq!(st.spin_entries, 0);
+            assert_eq!(st.park_entries, 1);
+        }
         queue.push(1);
         assert_eq!(rx.recv_timeout(TIMEOUT).unwrap(), 1);
+        // Wait until the worker enters the post-short-job spin path before handing off job 2.
+        let start = Instant::now();
+        while queue.state.lock().unwrap().spin_entries < 1 {
+            assert!(start.elapsed() < TIMEOUT, "worker did not spin after sub-2ms job");
+            thread::yield_now();
+        }
         queue.push(2);
         assert_eq!(rx.recv_timeout(TIMEOUT).unwrap(), 2);
         wait_until_parked(&queue);
+        {
+            let st = queue.state.lock().unwrap();
+            assert_eq!(
+                st.spin_entries, 1,
+                "worker must skip spinning and park immediately after a >2ms job"
+            );
+            assert!(st.park_entries >= 2);
+        }
         queue.push(3);
         assert_eq!(rx.recv_timeout(TIMEOUT).unwrap(), 3);
         worker.join().unwrap();

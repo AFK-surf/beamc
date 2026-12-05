@@ -645,7 +645,7 @@ fn ets_set_concurrent_writers_and_update_counter() {
         ty: TableType::Set,
         access: Access::Public,
         named_table: true,
-        write_concurrency: true,
+        write_concurrency: ets::WriteConcurrency::On,
         read_concurrency: true,
         ..Default::default()
     };
@@ -1404,7 +1404,7 @@ fn ets_update_counter_in_place_and_overflow_to_bignum() {
 
 #[test]
 fn ets_set_iteration_order_and_delete_while_traversing() {
-    for write_concurrency in [false, true] {
+    for write_concurrency in [ets::WriteConcurrency::Off, ets::WriteConcurrency::On] {
         let owner = fresh_pid();
         let mut h = Heap::new();
         let tab = ets::new_table(
@@ -1435,7 +1435,7 @@ fn ets_set_iteration_order_and_delete_while_traversing() {
         assert!(tab.insert_new(owner, &[o, o2]).unwrap());
         assert!(!tab.insert_new(owner, &[o]).unwrap());
         assert_eq!(tab.size(), 502);
-        if !write_concurrency {
+        if !write_concurrency.is_enabled() {
             // One shard: tab2list in insertion order.
             let l = tab.tab2list(owner, &mut h).unwrap();
             assert_eq!(fmt(l[0]), "{<<\"key-0\">>,0}");
@@ -1482,7 +1482,7 @@ fn ets_public_set_concurrent_update_counter_and_insert() {
         a("t9c_conc"),
         TableOpts {
             access: Access::Public,
-            write_concurrency: true,
+            write_concurrency: ets::WriteConcurrency::On,
             ..Default::default()
         },
         owner,
@@ -1526,7 +1526,7 @@ fn concurrent_opts(ty: TableType) -> TableOpts {
         ty,
         access: Access::Public,
         read_concurrency: true,
-        write_concurrency: true,
+        write_concurrency: ets::WriteConcurrency::On,
         ..TableOpts::default()
     }
 }

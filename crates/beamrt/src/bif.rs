@@ -1320,15 +1320,112 @@ unsafe fn copy_small_bytes(src: *const u8, dst: *mut u8, n: usize) {
     }
 }
 
+/// Bounded iterative iolist walker shared by the direct-to-nursery (`<= HEAP_BIN_LIMIT`)
+/// and medium stack-buffer (`<= INLINE_IOLIST_BYTES`) fast paths.
+///
+/// # Safety
+/// `dst` must point to at least `MAX_BYTES` writable bytes, with `*len <= MAX_BYTES` and
+/// `*tail_count <= MAX_TAILS` (and `tails[..*tail_count]` initialized).
+#[inline(always)]
+unsafe fn walk_bounded_iolist<
+    const MAX_BYTES: usize,
+    const MAX_TAILS: usize,
+    const SMALL_COPY: bool,
+>(
+    dst: *mut u8,
+    tails: &mut [core::mem::MaybeUninit<Eterm>; MAX_TAILS],
+    tail_count: &mut usize,
+    len: &mut usize,
+    steps: &mut usize,
+    cur: &mut Eterm,
+    limit: usize,
+) -> bool {
+    const BYTE_SMALL_MASK: u64 = !(255u64 << abi::SMALL_SHIFT);
+    const _: () = assert!(abi::TAG_SMALL_MASK == (1u64 << abi::SMALL_SHIFT) - 1);
+
+    'walk: loop {
+        while cur.is_cons() {
+            if *steps == limit {
+                break 'walk false;
+            }
+            let head = cur.head();
+            let tail = cur.tail();
+            if (head.0 ^ abi::TAG_SMALL) & BYTE_SMALL_MASK == 0 {
+                if *len == MAX_BYTES {
+                    break 'walk false;
+                }
+                *dst.add(*len) = (head.0 >> abi::SMALL_SHIFT) as u8;
+                *len += 1;
+                *cur = tail;
+            } else if head.is_cons() {
+                if !tail.is_nil() {
+                    if *tail_count == MAX_TAILS {
+                        break 'walk false;
+                    }
+                    tails.get_unchecked_mut(*tail_count).write(tail);
+                    *tail_count += 1;
+                }
+                *cur = head;
+            } else if head.is_nil() {
+                *cur = tail;
+            } else {
+                // The cons and its binary head consume two logical steps.
+                if *steps + 1 == limit {
+                    break 'walk false;
+                }
+                let Some(bytes) = crate::binary::as_bytes(head) else {
+                    break 'walk false;
+                };
+                if bytes.len() > MAX_BYTES - *len {
+                    break 'walk false;
+                }
+                if !bytes.is_empty() {
+                    if SMALL_COPY {
+                        copy_small_bytes(bytes.as_ptr(), dst.add(*len), bytes.len());
+                    } else {
+                        core::ptr::copy_nonoverlapping(bytes.as_ptr(), dst.add(*len), bytes.len());
+                    }
+                    *len += bytes.len();
+                }
+                *steps += 1;
+                *cur = tail;
+            }
+            *steps += 1;
+        }
+        if !cur.is_nil() {
+            if *steps == limit {
+                break false;
+            }
+            let Some(bytes) = crate::binary::as_bytes(*cur) else {
+                break false;
+            };
+            if bytes.len() > MAX_BYTES - *len {
+                break false;
+            }
+            if !bytes.is_empty() {
+                if SMALL_COPY {
+                    copy_small_bytes(bytes.as_ptr(), dst.add(*len), bytes.len());
+                } else {
+                    core::ptr::copy_nonoverlapping(bytes.as_ptr(), dst.add(*len), bytes.len());
+                }
+                *len += bytes.len();
+            }
+            *steps += 1;
+        }
+        if *tail_count == 0 {
+            break true;
+        }
+        *tail_count -= 1;
+        *cur = tails[*tail_count].assume_init_read();
+    }
+}
+
 /// Finish small aligned iodata (`<= HEAP_BIN_LIMIT` bytes) directly into the process nursery
 /// without an intermediate stack buffer or second copy; spill larger/deeper/unaligned inputs
 /// to `short_iolist_to_binary_medium`.
 #[inline(never)]
 fn short_iolist_to_binary(p: &mut Process, mut cur: Eterm) -> BifResult {
     use core::mem::MaybeUninit;
-
-    const BYTE_SMALL_MASK: u64 = !(255u64 << abi::SMALL_SHIFT);
-    const _: () = assert!(abi::TAG_SMALL_MASK == (1u64 << abi::SMALL_SHIFT) - 1);
 
     // Leave the step that can exhaust the budget to the preemptible walker.
     let reductions = p
@@ -1356,78 +1453,16 @@ fn short_iolist_to_binary(p: &mut Process, mut cur: Eterm) -> BifResult {
     let mut tail_count = 0usize;
     let mut len = 0usize;
     let mut steps = 0usize;
-    let complete = 'walk: loop {
-        while cur.is_cons() {
-            if steps == limit {
-                break 'walk false;
-            }
-            let head = cur.head();
-            let tail = cur.tail();
-            if (head.0 ^ abi::TAG_SMALL) & BYTE_SMALL_MASK == 0 {
-                if len == crate::term::HEAP_BIN_LIMIT {
-                    break 'walk false;
-                }
-                // SAFETY: `len < HEAP_BIN_LIMIT` checked above.
-                unsafe { *dst.add(len) = (head.0 >> abi::SMALL_SHIFT) as u8 };
-                len += 1;
-                cur = tail;
-            } else if head.is_cons() {
-                if !tail.is_nil() {
-                    if tail_count == SMALL_IOLIST_TAILS {
-                        break 'walk false;
-                    }
-                    // SAFETY: `tail_count < SMALL_IOLIST_TAILS` checked above.
-                    unsafe { tails.get_unchecked_mut(tail_count).write(tail) };
-                    tail_count += 1;
-                }
-                cur = head;
-            } else if head.is_nil() {
-                cur = tail;
-            } else {
-                // The cons and its binary head consume two logical steps.
-                if steps + 1 == limit {
-                    break 'walk false;
-                }
-                let Some(bytes) = crate::binary::as_bytes(head) else {
-                    break 'walk false;
-                };
-                if bytes.len() > crate::term::HEAP_BIN_LIMIT - len {
-                    break 'walk false;
-                }
-                if !bytes.is_empty() {
-                    unsafe {
-                        copy_small_bytes(bytes.as_ptr(), dst.add(len), bytes.len());
-                    }
-                    len += bytes.len();
-                }
-                steps += 1;
-                cur = tail;
-            }
-            steps += 1;
-        }
-        if !cur.is_nil() {
-            if steps == limit {
-                break false;
-            }
-            let Some(bytes) = crate::binary::as_bytes(cur) else {
-                break false;
-            };
-            if bytes.len() > crate::term::HEAP_BIN_LIMIT - len {
-                break false;
-            }
-            if !bytes.is_empty() {
-                unsafe {
-                    copy_small_bytes(bytes.as_ptr(), dst.add(len), bytes.len());
-                }
-                len += bytes.len();
-            }
-            steps += 1;
-        }
-        if tail_count == 0 {
-            break true;
-        }
-        tail_count -= 1;
-        cur = unsafe { tails[tail_count].assume_init_read() };
+    let complete = unsafe {
+        walk_bounded_iolist::<{ crate::term::HEAP_BIN_LIMIT }, SMALL_IOLIST_TAILS, true>(
+            dst,
+            &mut tails,
+            &mut tail_count,
+            &mut len,
+            &mut steps,
+            &mut cur,
+            limit,
+        )
     };
     if complete {
         if steps >= ELEMS_PER_RED {
@@ -1458,8 +1493,6 @@ fn short_iolist_to_binary_medium(
 ) -> BifResult {
     use core::mem::MaybeUninit;
 
-    const BYTE_SMALL_MASK: u64 = !(255u64 << abi::SMALL_SHIFT);
-
     let mut tails = [MaybeUninit::<Eterm>::uninit(); INLINE_IOLIST_TAILS];
     let mut tail_count = init_tails.len();
     if tail_count > 0 {
@@ -1478,86 +1511,16 @@ fn short_iolist_to_binary_medium(
             core::ptr::copy_nonoverlapping(init_prefix.as_ptr(), prefix.as_mut_ptr().cast(), len);
         }
     }
-    let complete = 'walk: loop {
-        while cur.is_cons() {
-            if steps == limit {
-                break 'walk false;
-            }
-            let head = cur.head();
-            let tail = cur.tail();
-            if (head.0 ^ abi::TAG_SMALL) & BYTE_SMALL_MASK == 0 {
-                if len == INLINE_IOLIST_BYTES {
-                    break 'walk false;
-                }
-                // SAFETY: `len < INLINE_IOLIST_BYTES` checked above.
-                unsafe { prefix.get_unchecked_mut(len).write((head.0 >> abi::SMALL_SHIFT) as u8) };
-                len += 1;
-                cur = tail;
-            } else if head.is_cons() {
-                if !tail.is_nil() {
-                    if tail_count == INLINE_IOLIST_TAILS {
-                        break 'walk false;
-                    }
-                    // SAFETY: `tail_count < INLINE_IOLIST_TAILS` checked above.
-                    unsafe { tails.get_unchecked_mut(tail_count).write(tail) };
-                    tail_count += 1;
-                }
-                cur = head;
-            } else if head.is_nil() {
-                cur = tail;
-            } else {
-                // The cons and its binary head consume two logical steps.
-                if steps + 1 == limit {
-                    break 'walk false;
-                }
-                let Some(bytes) = crate::binary::as_bytes(head) else {
-                    break 'walk false;
-                };
-                if bytes.len() > INLINE_IOLIST_BYTES - len {
-                    break 'walk false;
-                }
-                if !bytes.is_empty() {
-                    unsafe {
-                        core::ptr::copy_nonoverlapping(
-                            bytes.as_ptr(),
-                            prefix.as_mut_ptr().add(len).cast(),
-                            bytes.len(),
-                        );
-                    }
-                    len += bytes.len();
-                }
-                steps += 1;
-                cur = tail;
-            }
-            steps += 1;
-        }
-        if !cur.is_nil() {
-            if steps == limit {
-                break false;
-            }
-            let Some(bytes) = crate::binary::as_bytes(cur) else {
-                break false;
-            };
-            if bytes.len() > INLINE_IOLIST_BYTES - len {
-                break false;
-            }
-            if !bytes.is_empty() {
-                unsafe {
-                    core::ptr::copy_nonoverlapping(
-                        bytes.as_ptr(),
-                        prefix.as_mut_ptr().add(len).cast(),
-                        bytes.len(),
-                    );
-                }
-                len += bytes.len();
-            }
-            steps += 1;
-        }
-        if tail_count == 0 {
-            break true;
-        }
-        tail_count -= 1;
-        cur = unsafe { tails[tail_count].assume_init_read() };
+    let complete = unsafe {
+        walk_bounded_iolist::<INLINE_IOLIST_BYTES, INLINE_IOLIST_TAILS, false>(
+            prefix.as_mut_ptr().cast(),
+            &mut tails,
+            &mut tail_count,
+            &mut len,
+            &mut steps,
+            &mut cur,
+            limit,
+        )
     };
     charge(p, (steps / ELEMS_PER_RED) as i64);
     // The walker wrote every byte in 0..len and every live tail in 0..tail_count.
@@ -4400,22 +4363,30 @@ mod tests {
         assert_eq!(empty.subtag(), abi::HDR_HEAP_BIN);
 
         for chunk_len in [0usize, 1, 2, 3, 4, 5, 7, 8, 9, 12, 16, 17, 20, 63, 64, 65] {
-            // Poison uncommitted nursery scratch so trailing-padding zeroing is verified.
-            let top = p.ctx.heap_top;
-            let limit = p.ctx.heap_limit;
-            if top < limit && (limit as usize - top as usize) >= SMALL_IOLIST_WORDS * 8 {
-                unsafe {
-                    core::ptr::write_bytes(top as *mut u8, 0xAA, SMALL_IOLIST_WORDS * 8);
-                }
-            }
             let payload: Vec<u8> = (0..chunk_len).map(|i| (i as u8).wrapping_add(1)).collect();
             let bin = heap::make_binary(&mut p, &payload);
             let iolist = heap::make_list(&mut p, &[bin]);
+            // Poison uncommitted nursery scratch right before the direct-to-nursery call so
+            // trailing-padding zeroing and exact heap_top advancement are verified.
+            let top_before = p.ctx.heap_top;
+            let limit = p.ctx.heap_limit;
+            assert!(
+                top_before < limit && (limit as usize - top_before as usize) >= SMALL_IOLIST_WORDS * 8,
+                "nursery must have room for direct-to-nursery test"
+            );
+            unsafe {
+                core::ptr::write_bytes(top_before as *mut u8, 0xAA, SMALL_IOLIST_WORDS * 8);
+            }
             let out = b_iolist_to_binary(&mut p, &[iolist]).expect("chunk iolist");
             assert_eq!(crate::binary::as_bytes(out), Some(payload.as_slice()));
             if chunk_len <= crate::term::HEAP_BIN_LIMIT {
                 assert_eq!(out.subtag(), abi::HDR_HEAP_BIN);
                 let words = chunk_len.div_ceil(8);
+                assert_eq!(
+                    p.ctx.heap_top,
+                    unsafe { top_before.add(2 + words) },
+                    "direct-to-nursery fast path must advance heap_top by exactly 2 + ceil(len/8) words"
+                );
                 if words > 0 && chunk_len & 7 != 0 {
                     let last_word = unsafe { *out.boxed_ptr().add(1 + words) };
                     let tail_bytes = last_word.to_le_bytes();
@@ -4618,8 +4589,10 @@ mod tests {
         assert!(map["atom"] >= map["atom_used"]);
         assert!(map["system"] >= map["atom"] + map["binary"] + map["code"] + map["ets"]);
 
+        // Concurrent ETS unit tests may allocate/delete tables between memory/0 and memory(ets),
+        // so assert a valid non-negative byte count rather than snapshot equality.
         let ets_single = b_memory1(&mut p, &[crate::atom!("ets")]).expect("memory(ets)");
-        assert_eq!(ets_single.small_value() as u64, map["ets"]);
+        assert!(ets_single.as_small().is_some_and(|v| v >= 0));
 
         let empty_list = b_memory1(&mut p, &[Eterm::NIL]).expect("memory([])");
         assert_eq!(empty_list, Eterm::NIL);

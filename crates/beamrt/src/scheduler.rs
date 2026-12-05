@@ -86,9 +86,14 @@ pub struct Runtime {
 
 /// Default idle busy-wait window before an idle scheduler parks.
 pub const DEFAULT_SPIN_US: u64 = 50;
-/// Extended busy-wait window (ns) used while a dirty-CPU job is actively in flight so the
-/// returning process is picked up without a kernel futex wake.
+/// Extended busy-wait window (ns) used while a recent (<= `DIRTY_SHORT_JOB_LIMIT_NS`)
+/// dirty-CPU job is actively in flight so the returning process is picked up without a kernel
+/// futex wake.
 const DIRTY_HANDOFF_SPIN_NS: u64 = 250_000;
+/// Maximum age (ns) of the most recent dirty-CPU push that qualifies for the extended handoff
+/// spin window (symmetric with `dirty::SHORT_JOB_LIMIT`, 2 ms). Long-running dirty NIFs fall
+/// back to the normal `spin_ns` window so schedulers do not repeatedly spin 250 us.
+const DIRTY_SHORT_JOB_LIMIT_NS: u64 = 2_000_000;
 /// A lone runnable process freshly queued on a *running* scheduler (it was just woken by the
 /// process running there, which is about to block or yield) is not stolen by idle peers for
 /// this long: the owner picks it up from its warm local queue instead of bouncing every
@@ -1214,6 +1219,9 @@ impl Scheduler {
     /// it picks the work up). Without a slot it first takes one, Go-style: at most half of the
     /// schedulers spin, and spinners stay fewer than half of the schedulers not parked, so an
     /// idle runtime with one busy scheduler keeps a single spinner instead of a herd.
+    /// When a short (`<= DIRTY_SHORT_JOB_LIMIT_NS`) dirty-CPU job is actively in flight, the
+    /// spinner extends its wait up to `DIRTY_HANDOFF_SPIN_NS` and exits early once `in_flight`
+    /// drains past the base `spin_ns` window.
     fn spin_for_work(&self, rt: &Runtime, spinning: &mut bool) -> bool {
         if rt.config.spin_ns == 0 {
             if std::mem::take(spinning) {
@@ -1234,12 +1242,16 @@ impl Scheduler {
             }
             *spinning = true;
         }
-        let spin_ns = if rt.dirty_cpu.in_flight.load(Ordering::Relaxed) > 0 {
-            rt.config.spin_ns.max(DIRTY_HANDOFF_SPIN_NS)
+        let now = rt.now_ns();
+        let dirty_handoff = rt.dirty_cpu.in_flight.load(Ordering::Relaxed) > 0
+            && now.saturating_sub(rt.dirty_cpu.last_push_ns.load(Ordering::Relaxed))
+                <= DIRTY_SHORT_JOB_LIMIT_NS;
+        let base_deadline = now + rt.config.spin_ns;
+        let deadline = if dirty_handoff {
+            now + rt.config.spin_ns.max(DIRTY_HANDOFF_SPIN_NS)
         } else {
-            rt.config.spin_ns
+            base_deadline
         };
-        let deadline = rt.now_ns() + spin_ns;
         let mut iter = 0u32;
         loop {
             if self.work_available(rt) {
@@ -1252,7 +1264,12 @@ impl Scheduler {
                 {
                     return true;
                 }
-                if rt.now_ns() >= deadline {
+                let cur = rt.now_ns();
+                if cur >= deadline
+                    || (dirty_handoff
+                        && cur >= base_deadline
+                        && rt.dirty_cpu.in_flight.load(Ordering::Relaxed) == 0)
+                {
                     break;
                 }
             }
@@ -1393,10 +1410,11 @@ fn after_switch_out(pr: ProcRef, on_dirty: bool) {
         Y_DIRTY => {
             let io = p.dirty.as_ref().map(|d| d.io).unwrap_or(false);
             let rt = runtime();
+            let now = rt.now_ns();
             if io {
-                rt.dirty_io.push(pr);
+                rt.dirty_io.push(pr, now);
             } else {
-                rt.dirty_cpu.push(pr);
+                rt.dirty_cpu.push(pr, now);
             }
         }
         _ => {
@@ -1549,6 +1567,7 @@ pub struct DirtyPool {
     queue: crate::dirty::DirtyQueue<ProcRef>,
     pub executed: AtomicU64,
     pub(crate) in_flight: AtomicUsize,
+    pub(crate) last_push_ns: AtomicU64,
     pub(crate) wall_time: Vec<crate::scheduler_diag::WallTime>,
 }
 
@@ -1559,12 +1578,22 @@ impl DirtyPool {
             queue: crate::dirty::DirtyQueue::new(crate::bif::logical_cpus() > 1),
             executed: AtomicU64::new(0),
             in_flight: AtomicUsize::new(0),
+            last_push_ns: AtomicU64::new(0),
             wall_time: (0..threads).map(|_| Default::default()).collect(),
         }
     }
-    fn push(&self, pr: ProcRef) {
+    fn push(&self, pr: ProcRef, now_ns: u64) {
+        self.last_push_ns.store(now_ns, Ordering::Relaxed);
         self.in_flight.fetch_add(1, Ordering::Relaxed);
         self.queue.push(pr);
+    }
+}
+
+struct InFlightGuard<'a>(&'a AtomicUsize);
+
+impl Drop for InFlightGuard<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
     }
 }
 
@@ -1580,6 +1609,7 @@ fn spawn_dirty_thread(io: bool, i: usize) {
             let mut worker = crate::dirty::DirtyWorker::default();
             loop {
                 let pr = pool.queue.pop(&mut worker);
+                let _in_flight = InFlightGuard(&pool.in_flight);
                 pool.executed.fetch_add(1, Ordering::Relaxed);
                 pool.wall_time[i].begin();
                 let p = unsafe { pr.proc_mut() };
@@ -1588,7 +1618,7 @@ fn spawn_dirty_thread(io: bool, i: usize) {
                 p.yield_reason = Y_NONE;
                 unsafe { beamrt_ctx_switch_in(p.ctx_ptr()) };
                 after_switch_out(pr, true);
-                pool.in_flight.fetch_sub(1, Ordering::Relaxed);
+                drop(_in_flight);
                 pool.wall_time[i].end();
             }
         })
