@@ -312,10 +312,9 @@ section Accepted
 
 variable {f : ssa.SsaFunction} {cost : U32}
   (shaped : lower_rt.verify_function_shape f = ok (.Ok ()))
-  (instrs : ∀ block ∈ f.blocks.val, block.instrs.val.length ≤ U32.max)
   (accepted : lower_rt.verify_cycle_reductions f = ok (.Ok ()))
 
-include shaped instrs accepted
+include shaped accepted
 
 /-- The real x86 emitter supplies the latch and the decoded backedge. The
 constructed projection transfers the accepted function's rank to the two
@@ -335,7 +334,7 @@ theorem x86_hoisted_backedge (region : HoistedBackedge f cost) :
   let phase := layout.project region.back region.free
   have bounded : ReachableBoundedPreemption (x86LTS e.buf.val) (x86RedsBackend e.buf.val)
       (backedgeCosts cost) (backedgeBoundaries (address 3)) (phase.bound (functionRankBound f)) :=
-    verify_cycle_x86_preemption shaped instrs accepted
+    verify_cycle_x86_preemption shaped accepted
       (source := localPoints f) (fun _ _ h => h) (fun _ h => h)
       (fun seen stepped => layout.closed seen stepped) phase (costs_positive region.positive)
   have rank : phase.bound (functionRankBound f) = functionRankBound f := by
@@ -359,7 +358,7 @@ theorem a64_hoisted_backedge (region : HoistedBackedge f cost) :
   let phase := layout.project region.back region.free
   have bounded : ReachableBoundedPreemption (a64LTS e.buf.val) (a64RedsBackend e.buf.val)
       (backedgeCosts cost) (backedgeBoundaries 8) (phase.bound (functionRankBound f)) :=
-    verify_cycle_a64_preemption shaped instrs accepted
+    verify_cycle_a64_preemption shaped accepted
       (source := localPoints f) (fun _ _ h => h) (fun _ h => h)
       (fun seen stepped => layout.closed seen stepped) phase (costs_positive region.positive)
   have rank : phase.bound (functionRankBound f) = functionRankBound f := by

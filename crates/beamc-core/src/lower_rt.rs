@@ -2207,19 +2207,28 @@ fn first_reds_check(blk: &SsaBlock) -> u32 {
     found
 }
 
+fn checked_first_reds(f: &SsaFunction) -> Result<Vec<u32>, CompileError> {
+    let mut first = Vec::new();
+    let mut b = 0;
+    while b < f.blocks.len() {
+        let blk = &f.blocks[b];
+        if blk.instrs.len() > u32::MAX as usize {
+            return Err(err("block instruction count exceeds u32::MAX"));
+        }
+        first.push(first_reds_check(blk));
+        b += 1;
+    }
+    Ok(first)
+}
+
 /// Independent checker: an edge `b -> s` leaving `b` at exit index `x` is *charged* when `b`
 /// executes a `RedsCheck` (cost > 0) at an index `< x` (or `<= x` for terminator edges) on the
 /// way. Every CFG cycle must contain a charged edge, i.e. the graph of uncharged edges must be
 /// acyclic (Kahn's algorithm, O(V + E)).
 pub fn verify_cycle_reductions(f: &SsaFunction) -> Result<(), CompileError> {
     let nb = f.blocks.len();
+    let first = checked_first_reds(f)?;
     let e = collect_edges(f);
-    let mut first = Vec::new();
-    let mut b = 0;
-    while b < nb {
-        first.push(first_reds_check(&f.blocks[b]));
-        b += 1;
-    }
     // Uncharged edges only.
     let mut indeg: Vec<u32> = Vec::new();
     indeg.resize(nb, 0);
@@ -2255,7 +2264,7 @@ pub fn verify_cycle_reductions(f: &SsaFunction) -> Result<(), CompileError> {
         i += 1;
     }
     let mut queue: Vec<u32> = Vec::new();
-    b = 0;
+    let mut b = 0;
     while b < nb {
         if indeg[b] == 0 {
             queue.push(b as u32);

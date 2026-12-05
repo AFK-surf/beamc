@@ -18,6 +18,7 @@ def main():
     shared = {
         "CompileError.new",
         "lower_rt.err",
+        "lower_rt.instr_side_exit",
         "ssa.ValType.Insts.CoreCmpPartialEqValType.eq",
     }
     chunks = re.split(r"(?=^/-- \[)", body.removesuffix(end), flags=re.M)

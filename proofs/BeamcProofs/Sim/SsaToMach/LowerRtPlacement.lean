@@ -7,7 +7,8 @@ namespace BeamcProofs.Sim.SsaToMach.LowerRtPlacement
 open Aeneas Aeneas.Std Result ControlFlow BeamcCore.Opt BeamcCore.LowerRt
 open BeamcProofs.Ssa (bind_eq_ok vidx_ok push_ok add1_ok spec_iff_ok)
 open BeamcProofs.Opt.Extracted (loop_partial)
-open BeamcProofs.Opt.Extracted.MergeBlocks (clone_instr)
+open BeamcProofs.Opt.Escape (vidx_mut_ok)
+open BeamcProofs.Opt.Extracted.MergeBlocks (clone_instr clone_function)
 open BeamcProofs.Spec
 
 private def cost : ssa.SsaInstr → Nat
@@ -342,5 +343,56 @@ theorem hoist_reds_large_debit {block : ssa.SsaBlock} {cost : U32} {out : alloc.
     simp [ReductionPlacement.placeCost, nonzero]
   · rw [ReductionPlacement.debitImmediate_val, ReductionPlacement.emittedCost_large (by omega)]
     rfl
+
+private theorem insert_rows_block_count {rows : alloc.vec.Vec ssa.SsaBlock}
+    {count cursor : Usize} {costs : alloc.vec.Vec U32} {needs : alloc.vec.Vec Bool}
+    {initial out : ssa.SsaFunction}
+    (run : lower_rt.insert_cycle_reductions_loop5 rows count costs cursor needs initial = ok out) :
+    out.blocks.val.length = initial.blocks.val.length := by
+  unfold lower_rt.insert_cycle_reductions_loop5 at run
+  refine loop_partial _ (fun (_, _, f) => f.blocks.val.length = initial.blocks.val.length)
+    (fun f => f.blocks.val.length = initial.blocks.val.length) ?_ _ rfl _ run
+  rintro ⟨cost, b, current⟩ length
+  constructor
+  · intro result finished
+    simp only [lower_rt.insert_cycle_reductions_loop5.body] at finished
+    split at finished
+    · obtain ⟨_, _, rest⟩ := (bind_eq_ok _ _ _).mp finished
+      obtain ⟨_, _, rest⟩ := (bind_eq_ok _ _ _).mp rest
+      obtain ⟨_, _, rest⟩ := (bind_eq_ok _ _ _).mp rest
+      obtain ⟨_, _, rest⟩ := (bind_eq_ok _ _ _).mp rest
+      obtain ⟨_, _, rest⟩ := (bind_eq_ok _ _ _).mp rest
+      obtain ⟨⟨_, _⟩, _, rest⟩ := (bind_eq_ok _ _ _).mp rest
+      obtain ⟨_, _, advanced⟩ := (bind_eq_ok _ _ _).mp rest
+      cases Result.ok_injective advanced
+    · cases Result.ok_injective finished
+      exact length
+  · rintro ⟨nextCost, nextIndex, next⟩ continued
+    simp only [lower_rt.insert_cycle_reductions_loop5.body] at continued
+    split at continued
+    · obtain ⟨_, _, rest⟩ := (bind_eq_ok _ _ _).mp continued
+      obtain ⟨_, _, rest⟩ := (bind_eq_ok _ _ _).mp rest
+      obtain ⟨_, _, rest⟩ := (bind_eq_ok _ _ _).mp rest
+      obtain ⟨_, _, rest⟩ := (bind_eq_ok _ _ _).mp rest
+      obtain ⟨_, _, rest⟩ := (bind_eq_ok _ _ _).mp rest
+      obtain ⟨⟨block, write⟩, opened, rest⟩ := (bind_eq_ok _ _ _).mp rest
+      obtain ⟨_, _, advanced⟩ := (bind_eq_ok _ _ _).mp rest
+      have same := congrArg (fun st : alloc.vec.Vec U32 × Usize × ssa.SsaFunction => st.2.2)
+        (ControlFlow.cont.inj (Result.ok_injective advanced))
+      dsimp only at same
+      subst next
+      obtain ⟨_, _, rfl⟩ := vidx_mut_ok _ _ _ _ opened
+      simpa only [alloc.vec.Vec.set_val_eq, List.length_set] using length
+    · cases Result.ok_injective continued
+
+/-- The production placement pass clones the function and updates the
+instruction lists in its existing block slots. -/
+theorem insert_cycle_reductions_block_count {f out : ssa.SsaFunction}
+    (run : lower_rt.insert_cycle_reductions f = ok out) :
+    out.blocks.val.length = f.blocks.val.length := by
+  simp only [lower_rt.insert_cycle_reductions, clone_function, lift, bind_ok] at run
+  iterate 18
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  exact insert_rows_block_count run
 
 end BeamcProofs.Sim.SsaToMach.LowerRtPlacement
