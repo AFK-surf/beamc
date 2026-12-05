@@ -1353,8 +1353,15 @@ theorem production_catch_end_site {core : ssa.SsaProgram} {source target : Frame
       point := { source.point with pc := source.point.pc + 1 }
       regs := source.regs.write 0 value
       caught := none } { target with caught := none } := by
-  obtain ⟨slot, _, inside, applied⟩ :=
-    LiftFrame.handler_end_dispatch_fields bytecode (.inl opcode) operand dispatch
+  obtain ⟨_, arg, resolvedSlot, argAt, resolved, bounded, applied⟩ :=
+    LiftFrame.handler_end_dispatch_fields bytecode (.inl opcode) dispatch
+  rw [operand] at argAt
+  obtain rfl := (Option.some.inj argAt).symm
+  simp only [FnLift.rid] at resolved
+  obtain ⟨slot, _, resolved⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp resolved
+  have slotEq : resolvedSlot = some slot := (Result.ok_injective resolved).symm
+  subst resolvedSlot
+  have inside := bounded slot rfl
   obtain ⟨shape, effect, analyzed, stack⟩ := LiftFrame.apply_hstack_fields applied
   obtain ⟨noPush, pop, noTrim⟩ := effectShape effect analyzed
   have handlerAgreement := site.handlers.cleared_landing (after := after) pending noPush pop noTrim stack

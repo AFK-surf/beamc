@@ -708,7 +708,8 @@ theorem sequential_parallel_of_related_emissions
     (emission : ∀ (i : Usize) (pool : Literals) (delta : U32), i.val < plan.ctx.funcs.val.length →
       pool.val = LiftAssembly.poolPrefix plan.literals (alloc.vec.Vec.deref locals) i.val →
       UScalar.cast .U32 (alloc.vec.Vec.len pool) - UScalar.cast .U32 (alloc.vec.Vec.len plan.literals) = ok delta →
-      LiftLiteral.EmissionsRelocated plan.ctx (alloc.vec.Vec.deref plan.literals) (alloc.vec.Vec.deref pool)
+      LiftLiteral.EmissionsRelocated plan.prog plan.ctx (UScalar.cast .U32 i)
+        (alloc.vec.Vec.deref plan.literals) (alloc.vec.Vec.deref pool)
         (UScalar.cast .U32 (alloc.vec.Vec.len plan.literals)) delta)
     (plannedLift : ∀ (i : Usize) f localLits,
       planned.val[i.val]? = some f → locals.val[i.val]? = some localLits →
@@ -719,8 +720,8 @@ theorem sequential_parallel_of_related_emissions
     (emission i pool delta inside prefixEq offset)
 
 /-- The sequential and parallel programs agree once relocation is proved
-for the executed dispatcher arms. Preparation, synthetic entry, block
-scheduling, compaction, and final assembly use their production runs. -/
+for the selected function's module and context rows. The growing pool
+is the prepared pool followed by the preceding functions' local literals. -/
 theorem sequential_parallel_of_related_dispatch
     {prog : BeamcCore.Lift.beam.BeamProgram} {plan : Plan} {planned : Functions}
     {locals : alloc.vec.Vec Literals} {seq parallel : ssa.SsaProgram}
@@ -731,10 +732,16 @@ theorem sequential_parallel_of_related_dispatch
       i.val < plan.ctx.funcs.val.length →
       pool.val = LiftAssembly.poolPrefix plan.literals (alloc.vec.Vec.deref locals) i.val →
       UScalar.cast .U32 (alloc.vec.Vec.len pool) - UScalar.cast .U32 (alloc.vec.Vec.len plan.literals) = ok delta →
-      ∀ m mc, let input : LiftInput :=
-        ⟨alloc.vec.Vec.deref plan.ctx.atoms.names, plan.ctx.extra, m, mc, alloc.vec.Vec.deref plan.literals⟩
-      LiftLiteral.DispatchRelocated input { input with lits := alloc.vec.Vec.deref pool }
-        (UScalar.cast .U32 (alloc.vec.Vec.len plan.literals)) delta)
+      ∀ info m mc,
+        plan.ctx.funcs.val[(UScalar.cast .U32 i).val]? = some info →
+        prog.modules.val[info.module.val]? = some m →
+        plan.ctx.mods.val[info.module.val]? = some mc →
+        ∀ extension : List ssa.LitNode,
+          (alloc.vec.Vec.deref pool).val = (alloc.vec.Vec.deref plan.literals).val ++ extension →
+          let input : LiftInput :=
+            ⟨alloc.vec.Vec.deref plan.ctx.atoms.names, plan.ctx.extra, m, mc, alloc.vec.Vec.deref plan.literals⟩
+          LiftLiteral.DispatchRelocated input { input with lits := alloc.vec.Vec.deref pool }
+            (UScalar.cast .U32 (alloc.vec.Vec.len plan.literals)) delta)
     (plannedLift : ∀ (i : Usize) f localLits,
       planned.val[i.val]? = some f → locals.val[i.val]? = some localLits →
         BeamcCore.Lift.ssa.program.lift_planned plan i = ok (.Ok (f, localLits))) :
@@ -744,13 +751,20 @@ theorem sequential_parallel_of_related_dispatch
   have width (values : Literals) : Slice.len (alloc.vec.Vec.deref values) = alloc.vec.Vec.len values := by
     apply UScalar.eq_of_val_eq
     exact congrArg List.length (BeamcProofs.Ssa.deref_val values)
-  have result := LiftLiteral.emissions_relocated_of_dispatch (ctx := plan.ctx)
+  have source := prepared_program (deferOnLoad := false) prepared
+  let extension := ((alloc.vec.Vec.deref locals).val.take i.val).flatMap (·.val)
+  have extended : (alloc.vec.Vec.deref pool).val =
+      (alloc.vec.Vec.deref plan.literals).val ++ extension := by
+    simpa only [LiftAssembly.poolPrefix, BeamcProofs.Ssa.deref_val, extension] using prefixEq
+  have result := LiftLiteral.emissions_relocated_of_dispatch
+    (prog := plan.prog) (ctx := plan.ctx) (id := UScalar.cast .U32 i)
     (lits := alloc.vec.Vec.deref plan.literals) (movedLits := alloc.vec.Vec.deref pool)
     (by rw [width, width]; exact offset)
-    (fun m mc => by
+    (fun info m mc foundInfo foundModule foundCtx => by
       dsimp only
       rw [width]
-      exact dispatch i pool delta inside prefixEq offset m mc)
+      exact dispatch i pool delta inside prefixEq offset info m mc foundInfo (source ▸ foundModule)
+        foundCtx extension extended)
   rwa [width] at result
 
 /-- When every function starts at the prepared literal base, the production

@@ -2971,31 +2971,37 @@ theorem stack_dispatch_relocated {base delta : U32} {source shifted after shifte
   obtain ⟨movedReset, rfl⟩ := stack_dispatch_parts (sameCode ▸ found) opcode shiftedRun
   exact ⟨rfl, kill_y_relocated state reset movedReset⟩
 
-/-- Handler-end dispatches clear the same Y name and apply the same static
-handler update in both relocated compiler states. -/
+/-- Handler ends resolve the same optional register and apply the same
+static handler update in both runs. -/
 theorem handler_end_relocated {base delta : U32} {source shifted after movedAfter : FnLift}
-    {input movedInput : LiftInput} {index block : Usize} {ins : beam.BeamInstr} {y : U32}
+    {input movedInput : LiftInput} {index block skip movedSkip : Usize} {ins : beam.BeamInstr}
     (related : RelatedStates base delta source shifted) (sameModule : input.m = movedInput.m)
     (found : input.m.code.val[index.val]? = some ins)
     (opcode : ins.opcode = 63#u16 ∨ ins.opcode = 105#u16)
-    (operand : ins.args.val[0]? = some (.YReg y))
-    (run : FnLift.lift_instr source input index block = ok (.Ok 0#usize, after))
-    (other : FnLift.lift_instr shifted movedInput index block = ok (.Ok 0#usize, movedAfter)) :
-    RelatedStates base delta after movedAfter := by
-  obtain ⟨slot, slotValue, _, applied⟩ := LiftFrame.handler_end_dispatch_fields found opcode operand run
-  obtain ⟨mSlot, mSlotValue, _, mApplied⟩ :=
-    LiftFrame.handler_end_dispatch_fields (sameModule ▸ found) opcode operand other
-  have sameLayout := congrArg FnLift.lay related.fields
-  change shifted.lay = source.lay at sameLayout
-  have sameSlot : mSlot = slot := UScalar.eq_of_val_eq (by rw [mSlotValue, slotValue, sameLayout])
-  subst mSlot
-  have registers := congrArg FnLift.regs related.fields
-  change shifted.regs = source.regs at registers
-  let regs := source.regs.set (UScalar.cast .Usize slot) none
-  have paired : RelatedStates base delta { source with regs } { shifted with regs } :=
-    ⟨related.originalBase, related.shiftedBase,
-      congrArg (fun s : FnLift => { s with regs }) related.fields, related.blockCount, related.blocks⟩
-  exact apply_hstack_relocated paired applied (by simpa only [regs, registers] using mApplied)
+    (run : FnLift.lift_instr source input index block = ok (.Ok skip, after))
+    (other : FnLift.lift_instr shifted movedInput index block = ok (.Ok movedSkip, movedAfter)) :
+    movedSkip = skip ∧ RelatedStates base delta after movedAfter := by
+  obtain ⟨skipped, operand, slot, foundOperand, resolved, _, applied⟩ :=
+    LiftFrame.handler_end_dispatch_fields found opcode run
+  obtain ⟨movedSkipped, movedOperand, movedSlot, movedFound, movedResolved, _, movedApplied⟩ :=
+    LiftFrame.handler_end_dispatch_fields (sameModule ▸ found) opcode other
+  rw [foundOperand] at movedFound
+  obtain rfl := Option.some.inj movedFound
+  rw [← related_register_slot related operand, resolved] at movedResolved
+  obtain rfl := Result.ok_injective movedResolved
+  refine ⟨movedSkipped.symm.trans skipped, ?_⟩
+  cases slot with
+  | none => exact apply_hstack_relocated related applied movedApplied
+  | some slot =>
+    have registers := congrArg FnLift.regs related.fields
+    change shifted.regs = source.regs at registers
+    let regs := source.regs.set (UScalar.cast .Usize slot) none
+    have paired : RelatedStates base delta { source with regs } { shifted with regs } :=
+      ⟨related.originalBase, related.shiftedBase,
+        congrArg (fun s : FnLift => { s with regs }) related.fields, related.blockCount, related.blocks⟩
+    change FnLift.apply_hstack { shifted with regs := shifted.regs.set (UScalar.cast .Usize slot) none }
+      movedInput index = _ at movedApplied
+    exact apply_hstack_relocated paired applied (by simpa only [regs, registers] using movedApplied)
 
 /-- The bit-syntax flag reader follows the same prepared cons cells and
 atom names after the arena grows. The prepared list must be closed under
@@ -5663,11 +5669,14 @@ theorem lift_all_relocated {base delta : U32} {input shiftedInput : LiftInput}
   exact function_schedule_relocated (start := (start, 0#usize)) (shiftedStart := (movedStart, 0#usize))
     starts rfl finalIndex schedule shiftedSchedule sameModule dispatch
 
-/-- Relocation at the end of emission, for compiler states obtained from
-the corresponding successful production preparation runs. -/
-def EmissionsRelocated (ctx : BeamcCore.Lift.ssa.program.ProgCtx)
-    (lits movedLits : Slice ssa.LitNode) (base delta : U32) : Prop :=
+/-- Relocation at the end of emission for the module and context selected
+by the production function lookup. -/
+def EmissionsRelocated (prog : BeamcCore.Lift.beam.BeamProgram) (ctx : BeamcCore.Lift.ssa.program.ProgCtx)
+    (id : ssa.FuncId) (lits movedLits : Slice ssa.LitNode) (base delta : U32) : Prop :=
   ∀ (first second : FnLift) info m mc,
+    ctx.funcs.val[id.val]? = some info →
+    prog.modules.val[info.module.val]? = some m →
+    ctx.mods.val[info.module.val]? = some mc →
     let input := { atoms := alloc.vec.Vec.deref ctx.atoms.names, extra := ctx.extra, m, mc, lits : LiftInput }
     let shiftedInput := { input with lits := movedLits }
     ∀ before movedBefore,
@@ -5680,15 +5689,19 @@ def EmissionsRelocated (ctx : BeamcCore.Lift.ssa.program.ProgCtx)
 set_option maxHeartbeats 800000 in
 /-- The real preparation and synthetic entry discharge every obligation
 before the paired dispatcher induction. -/
-theorem emissions_relocated_of_dispatch {ctx : BeamcCore.Lift.ssa.program.ProgCtx}
+theorem emissions_relocated_of_dispatch {prog : BeamcCore.Lift.beam.BeamProgram}
+    {ctx : BeamcCore.Lift.ssa.program.ProgCtx} {id : ssa.FuncId}
     {lits movedLits : Slice ssa.LitNode} {delta : U32}
     (offset : UScalar.cast .U32 (Slice.len movedLits) - UScalar.cast .U32 (Slice.len lits) = ok delta)
-    (dispatcher : ∀ m mc,
+    (dispatcher : ∀ info m mc,
+      ctx.funcs.val[id.val]? = some info →
+      prog.modules.val[info.module.val]? = some m →
+      ctx.mods.val[info.module.val]? = some mc →
       let input := { atoms := alloc.vec.Vec.deref ctx.atoms.names, extra := ctx.extra, m, mc, lits : LiftInput }
       DispatchRelocated input { input with lits := movedLits } (UScalar.cast .U32 (Slice.len lits)) delta) :
-    EmissionsRelocated ctx lits movedLits (UScalar.cast .U32 (Slice.len lits)) delta := by
+    EmissionsRelocated prog ctx id lits movedLits (UScalar.cast .U32 (Slice.len lits)) delta := by
   unfold EmissionsRelocated
-  intro first second info m mc
+  intro first second info m mc foundInfo foundModule foundCtx
   dsimp only
   intro before movedBefore prepared movedPrepared run movedRun
   let input : LiftInput := ⟨alloc.vec.Vec.deref ctx.atoms.names, ctx.extra, m, mc, lits⟩
@@ -5696,7 +5709,7 @@ theorem emissions_relocated_of_dispatch {ctx : BeamcCore.Lift.ssa.program.ProgCt
   have related := prepared_states_relocated (input := input) (shiftedInput := movedInput)
     rfl offset prepared movedPrepared
   exact lift_all_relocated (input := input) (shiftedInput := movedInput)
-    related rfl (dispatcher m mc) run movedRun
+    related rfl (dispatcher info m mc foundInfo foundModule foundCtx) run movedRun
 
 /-- The per-function relocation proof can stop at the final emission state.
 Function metadata, local literals, edge numbering and loop checks then
@@ -5708,7 +5721,7 @@ theorem lift_function_relocated_of_emission
     {base delta : U32}
     (source : BeamcCore.Lift.ssa.lift.lift_function prog ctx lits id = ok (.Ok (f, locals)))
     (shifted : BeamcCore.Lift.ssa.lift.lift_function prog ctx movedLits id = ok (.Ok (moved, movedLocals)))
-    (emission : EmissionsRelocated ctx lits movedLits base delta) :
+    (emission : EmissionsRelocated prog ctx id lits movedLits base delta) :
     movedLocals = locals ∧ moved = { f with blocks := moved.blocks } ∧
     moved.blocks.val.length = f.blocks.val.length ∧
     ∀ (i : Nat) b, f.blocks.val[i]? = some b →
@@ -5725,7 +5738,8 @@ theorem lift_function_relocated_of_emission
   obtain rfl := Option.some.inj movedFoundModule
   rw [foundCtx] at movedFoundCtx
   obtain rfl := Option.some.inj movedFoundCtx
-  have related := emission emitted movedEmitted info m mc ready movedReady prepared movedPrepared lifted movedLifted
+  have related := emission emitted movedEmitted info m mc foundInfo foundModule foundCtx
+    ready movedReady prepared movedPrepared lifted movedLifted
   have sameLocals : movedLocals = locals := movedAdded.trans ((congrArg FnLift.new_lits related.fields).trans added.symm)
   have sameTypes : moved.val_types = f.val_types := movedTypes.trans ((congrArg FnLift.val_types related.fields).trans types.symm)
   have paramEq := (alloc.vec.Vec.eq_iff _ _).mpr (movedParams.trans params.symm)
