@@ -235,6 +235,17 @@ def Register.inRange (state : FnLift) : Register → Prop
   | .x index => index.val < state.lay.nx.val
   | .y index => index.val < state.lay.ny.val
 
+/-- The initialized emitter has room for all three register banks and the
+checked total fits the lifter's scalar register indices. -/
+def RegistersSized (state : FnLift) : Prop :=
+  state.regs.val.length = state.lay.nx.val + state.lay.ny.val + state.lay.nf.val ∧
+  state.regs.val.length ≤ U32.max
+
+theorem RegistersSized.slot_inside {state : FnLift} (sized : RegistersSized state)
+    {r : Register} (range : r.inRange state) : r.liftSlot state < state.regs.val.length := by
+  rw [sized.1]
+  cases r <;> simp only [Register.inRange, Register.liftSlot] at range ⊢ <;> omega
+
 private theorem registers_agree_iff {state : FnLift} {entry : List ssa.ValId}
     {source target : RegFile} :
     RegistersAgree state entry source target ↔
@@ -301,6 +312,7 @@ theorem frame_move_registers (source target : RegFile)
     ∃ after,
       FnLift.lift_instr state input index block = ok (.Ok 0#usize, after) ∧
       after = { state with regs := after.regs } ∧
+      after.regs.val.length = state.regs.val.length ∧
       RegistersAgree after entry (source.write dst.beamSlot value) target := by
   have read : FnLift.read state input src.operand index = ok (.Ok id, state) := by
     cases src <;>
@@ -322,7 +334,7 @@ theorem frame_move_registers (source target : RegFile)
       subst address
       exact write_y_register state input index id computed inside
   refine ⟨{ state with regs }, LiftRegisters.move_dispatch state state { state with regs }
-    input index block atIndex opcode arguments read write, rfl, registers_agree_iff.mpr ?_⟩
+    input index block atIndex opcode arguments read write, rfl, by simp [contents], registers_agree_iff.mpr ?_⟩
   have srcIndex := rid_slot srcMapped
   have dstIndex := rid_slot dstMapped
   have related := registers_agree_iff.mp agree
@@ -373,7 +385,7 @@ theorem frame_move (runtime : Runtime World) (beamProgram : FullBeam.Program)
         .next [] (source.advance.withRegs (source.frame.regs.write dst.beamSlot value)) ∧
       ProgramSimulation.Steps (FullSsa.step runtime ssaProgram) target [] target ∧
       RegistersAgree after entry (source.frame.regs.write dst.beamSlot value) target.frame.regs := by
-  obtain ⟨after, emitted, blocks, related⟩ := frame_move_registers source.frame.regs target.frame.regs
+  obtain ⟨after, emitted, blocks, _, related⟩ := frame_move_registers source.frame.regs target.frame.regs
     state input index block entry atIndex opcode arguments srcRange dstRange xFits srcMapped dstMapped
     binding inside sourceRead agree
   have sameBlocks := congrArg FnLift.blocks blocks

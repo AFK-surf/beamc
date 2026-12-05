@@ -53,6 +53,7 @@ inductive Block where
   | reference (block : FullSsa.Block)
   | primitive (op : Primitive) (args : List FullSsa.Operand)
     (writes : List Nat) (failure : Option Nat)
+  | landing (kind : HandlerKind) (writes : List Nat)
 
 local elab "coreLowering%" helper:ident : term => do
   let moduleName := `BeamcProofs.Opt.Extracted.CoreToFullSsa
@@ -66,10 +67,14 @@ def instr (names : List String) (f : ssa.SsaFunction) (base : Nat) (entry : List
   | some old => some (.reference old)
   | none => do
     let .Prim dsts op args fail := i | none
-    let translated ← prim names op
-    let failure ← (coreLowering% continuation) f base fail
-    return .primitive translated (args.val.map (CoreToFullSsa.operand entry))
-      (dsts.val.map (CoreToFullSsa.slot entry)) failure
+    let writes := dsts.val.map (CoreToFullSsa.slot entry)
+    match op, args.val, fail with
+    | .GetException, [], none => some (.landing .tryHandler writes)
+    | .CatchValue, [], none => some (.landing .catchHandler writes)
+    | _, _, _ => do
+      let translated ← prim names op
+      let failure ← (coreLowering% continuation) f base fail
+      return .primitive translated (args.val.map (CoreToFullSsa.operand entry)) writes failure
 
 theorem instr_reference {names : List String} {f : ssa.SsaFunction} {base : Nat}
     {entry : List ssa.ValId} {i : ssa.SsaInstr} {link : CoreToFullSsa.Link}
@@ -98,6 +103,9 @@ def Program.fetch (program : Program) (point : Point) : Option Block :=
   match program with
   | .reference code => (code.blocks point.modAtom)[point.pc]?.map .reference
   | .extended _ code => (code point.modAtom)[point.pc]?
+
+def Program.tables : Program → FullSsa.Program
+  | .reference code | .extended code _ => code
 
 private def moduleCode (core : ssa.SsaProgram) (m : Nat) : Option (Nat × Array Block) := do
   let link := CoreToFullSsa.programLink core
@@ -385,6 +393,24 @@ theorem linked_block {core : ssa.SsaProgram} {external : Exports}
   obtain ⟨actual, translated, placed⟩ := bodyAt index instruction atIndex
   exact ⟨base, entry.params.val, actual, term, translated, terminator, placed, termAt⟩
 
+/-- Values returned by the two production exception readers. Both consume the
+pending exception, including the slot of the handler that caught it. -/
+def landingValues (runtime : Runtime World) (kind : HandlerKind) (exc : Exception) : List FullVal :=
+  match kind with
+  | .tryHandler => [.atom (Beam.classAtom exc.cls), exc.reason, .rawStacktrace exc.cls exc.stacktrace]
+  | .catchHandler =>
+    [match exc.cls with
+    | .throw => exc.reason
+    | .exit => .tuple [.atom runtime.exceptionExitAtom, exc.reason]
+    | .error => .tuple [.atom runtime.exceptionExitAtom, .tuple [exc.reason, exc.stacktrace]]]
+
+/-- At an edge emitted by `exc_edge`, the exception payload remains live
+through the synthetic jump to the reader. Ordinary guard-failure edges
+have no such payload. The handler carries the source slot and kind. -/
+def exceptionEdge (runtime : Runtime World) (s : State World) (target : Nat)
+    (handler : Handler) (exc : Exception) : TracedStep (State World) :=
+  jump runtime { s with frame := { s.frame with caught := some (handler, exc) } } target
+
 def exec (runtime : Runtime World) (tables : FullSsa.Program) (s : State World) :
     Block → TracedStep (State World)
   | .reference block => FullSsa.exec runtime tables s block
@@ -403,6 +429,15 @@ def exec (runtime : Runtime World) (tables : FullSsa.Program) (s : State World) 
         (match failure with
           | some target => jump runtime next target
           | none => next.raise exception).prepend events
+  | .landing kind writes =>
+    match s.frame.caught with
+    | some (handler, exc) =>
+      if handler.kind = kind then
+        match FullSsa.bindResults s.frame.regs writes (landingValues runtime kind exc) with
+        | some regs => .next [] { s.advance with frame := { s.advance.frame with regs, caught := none } }
+        | none => .stuck
+      else .stuck
+    | none => .stuck
 
 def step (runtime : Runtime World) (p : Program) (s : State World) : TracedStep (State World) :=
   match p with
@@ -414,6 +449,35 @@ def step (runtime : Runtime World) (p : Program) (s : State World) : TracedStep 
 
 theorem step_reference (runtime : Runtime World) (p : FullSsa.Program) (s : State World) :
     step runtime (.reference p) s = FullSsa.step runtime p s := rfl
+
+theorem step_of_fetch (runtime : Runtime World) (p : Program) (s : State World) {block : Block}
+    (fetched : p.fetch s.frame.point = some block) :
+    step runtime p s = exec runtime p.tables s block := by
+  cases p with
+  | reference code =>
+    obtain ⟨original, atCode, equal⟩ := Option.map_eq_some_iff.mp fetched
+    subst block
+    simp [step, FullSsa.step, State.currentModule, atCode, Program.tables, exec]
+  | extended tables blocks =>
+    simp [step, State.currentModule, show (blocks s.frame.point.modAtom)[s.frame.point.pc]? = _ from fetched,
+      Program.tables]
+
+theorem landing_step (runtime : Runtime World) (p : Program) (s : State World)
+    {handler : Handler} {exc : Exception} {kind : HandlerKind} {writes : List Nat} {regs : RegFile}
+    (atCode : p.fetch s.frame.point = some (.landing kind writes))
+    (caught : s.frame.caught = some (handler, exc)) (kindEq : handler.kind = kind)
+    (written : FullSsa.bindResults s.frame.regs writes (landingValues runtime kind exc) = some regs) :
+    step runtime p s = .next [] { s.advance with frame := { s.advance.frame with regs, caught := none } } := by
+  rw [step_of_fetch runtime p s atCode]
+  simp [exec, caught, kindEq, written]
+
+/-- Both program representations can fetch a primitive with its operands,
+destination slots and failure continuation intact. -/
+inductive PrimitiveBlock : Primitive → List FullSsa.Operand → List Nat → Option Nat → Block → Prop
+  | reference (op : Spec.Prim) (args : List FullSsa.Operand) (writes : List Nat) (failure : Option Nat) :
+      PrimitiveBlock (.reference op) args writes failure (.reference (.prim ⟨op, args, writes, failure⟩))
+  | extended (op : Primitive) (args : List FullSsa.Operand) (writes : List Nat) (failure : Option Nat) :
+      PrimitiveBlock op args writes failure (.primitive op args writes failure)
 
 /-- The production compare instruction evaluates the boxed comparison into
 the very SSA slot consumed by its conditional terminator. -/
@@ -436,13 +500,12 @@ theorem comparison_instruction {f : ssa.SsaFunction} {base : Nat} {entry : List 
 
 /-- A boolean-producing primitive followed by its branch executes the
 edge selected by that exact boolean slot. -/
-theorem boolean_branch_transfer (runtime : Runtime World) (tables : FullSsa.Program)
-    (blocks : Nat → Array Block) (target : State World)
+theorem boolean_branch_transfer (runtime : Runtime World) (program : Program) (target : State World)
     {op : Primitive} {operands : List FullSsa.Operand} {terms : List FullVal}
     {dst : Nat} {yes no : FullSsa.Edge} {passes : Bool} {values : List (Nat × FullVal)}
-    (compareAt : (blocks target.currentModule)[target.frame.point.pc]? =
-      some (.primitive op operands [dst] none))
-    (branchAt : (blocks target.currentModule)[target.frame.point.pc + 1]? =
+    {test : Block} (compareAt : program.fetch target.frame.point = some test)
+    (testShape : PrimitiveBlock op operands [dst] none test)
+    (branchAt : program.fetch target.advance.frame.point =
       some (.reference (.control (.condBr (.param (dst + 1)) yes no))))
     (readOperands : operands.mapM (FullSsa.Operand.read target.frame.regs) = some terms)
     (evaluates : op.eval runtime target.currentModule target.process terms =
@@ -453,21 +516,29 @@ theorem boolean_branch_transfer (runtime : Runtime World) (tables : FullSsa.Prog
     let afterWrites := (target.advance.withRegs (values.foldl (fun regs (slot, value) =>
       regs.write slot value) (target.frame.regs.write dst (.bool passes))))
     ∃ trace next, jump runtime afterWrites taken = .next trace next ∧
-      ProgramSimulation.Steps (step runtime (.extended tables blocks)) target trace next := by
+      ProgramSimulation.Steps (step runtime program) target trace next := by
   dsimp only
   let compared := target.advance.withRegs (target.frame.regs.write dst (.bool passes))
-  have first : step runtime (.extended tables blocks) target = .next [] compared := by
-    simp [step, compareAt, exec, readOperands, evaluates,
-      FullSsa.bindResults, compared, State.advance, State.withRegs, State.atPc]
-  have nextCode : (blocks compared.currentModule)[compared.frame.point.pc]? =
+  have first : step runtime program target = .next [] compared := by
+    rw [step_of_fetch runtime program target compareAt]
+    cases testShape
+    case reference =>
+      change Spec.Prim.eval runtime target.currentModule target.process _ _ = _ at evaluates
+      simp [exec, FullSsa.exec, FullSsa.execPrim, readOperands, evaluates,
+        FullSsa.bindResults, compared, State.advance, State.withRegs, State.atPc]
+    case extended =>
+      simp [exec, readOperands, evaluates,
+        FullSsa.bindResults, compared, State.advance, State.withRegs, State.atPc]
+  have nextCode : program.fetch compared.frame.point =
       some (.reference (.control (.condBr (.param (dst + 1)) yes no))) := branchAt
   have readBool : (FullSsa.Operand.param (dst + 1)).read compared.frame.regs = some (.bool passes) := by
     simp [FullSsa.Operand.read, compared, State.withRegs, State.advance, State.atPc, RegFile.write]
   let written := target.advance.withRegs (values.foldl (fun regs (slot, value) =>
     regs.write slot value) (target.frame.regs.write dst (.bool passes)))
   let taken := (if passes then yes else no).target
-  have second : step runtime (.extended tables blocks) compared = jump runtime written taken := by
-    simp only [step, nextCode, exec, FullSsa.exec, FullSsa.execTerm, readBool, FullSsa.execEdge]
+  have second : step runtime program compared = jump runtime written taken := by
+    rw [step_of_fetch runtime program compared nextCode]
+    simp only [exec, FullSsa.exec, FullSsa.execTerm, readBool, FullSsa.execEdge]
     change (match (if passes then yes else no).arguments.mapM (fun (slot, operand) =>
         (operand.read (target.frame.regs.write dst (.bool passes))).map (slot, ·)) with
       | none => TracedStep.stuck
@@ -506,8 +577,8 @@ theorem boolean_branch_steps (runtime : Runtime World) (tables : FullSsa.Program
     ProgramSimulation.Steps (step runtime (.extended tables blocks)) target []
       ((target.withRegs (values.foldl (fun regs (slot, value) => regs.write slot value)
         (target.frame.regs.write dst (.bool passes)))).atPc (if passes then yes else no).target) := by
-  obtain ⟨trace, next, took, steps⟩ := boolean_branch_transfer runtime tables blocks target
-    compareAt branchAt readOperands evaluates readEdge
+  obtain ⟨trace, next, took, steps⟩ := boolean_branch_transfer runtime (.extended tables blocks) target
+    compareAt (.extended _ _ _ _) branchAt readOperands evaluates readEdge
   simp [jump, State.withRegs, State.advance, State.atPc, Nat.not_le.mpr targetForward] at took
   obtain ⟨rfl, rfl⟩ := took
   exact steps
