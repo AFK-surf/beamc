@@ -38,6 +38,7 @@ import BeamcProofs.Sim.SsaToMach.PhysMachRegAlloc
 import BeamcProofs.Sim.SsaToMach.MachLowerEncode
 import BeamcProofs.Sim.SsaToMach.MachLowerFrame
 import BeamcProofs.Sim.SsaToMach.MachLowerInterference
+import BeamcProofs.Sim.SsaToMach.MachLowerLiveness
 import BeamcProofs.Sim.SsaToMach.MachLowerLocations
 import BeamcProofs.Sim.SsaToMach.MachLowerMoves
 import BeamcProofs.Sim.SsaToMach.MachLowerParallelEncode

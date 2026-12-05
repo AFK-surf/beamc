@@ -4,7 +4,7 @@ namespace BeamcProofs.Sim.SsaToMach.MachLowerMoveCycles
 
 open Aeneas Aeneas.Std Result ControlFlow
 open BeamcCore.Mach
-open BeamcProofs.Ssa (bind_eq_ok add1_ok)
+open BeamcProofs.Ssa (bind_eq_ok add1_ok sidx_ok)
 open BeamcProofs.Opt.Escape (loop_success vidx_mut_ok)
 open MachLowerMoveReaders MachLowerMoveCounts MachLowerMoveInit MachLowerMoveValues
 open MachLowerMoveEffects MachLowerMoveSchedule
@@ -138,6 +138,7 @@ private theorem one_cycle {regs : mach.MoveRegs} {base : MoveBases} {m : MState}
     (layout : BatchLayout regs base original dsts.val)
     (state : SweepState regs base m original dsts.val deferred prefixOps ops current flags left counts)
     (blocked : BlockedThrough flags counts n.val) {victim : mach.MLoc}
+    (member : victim ∈ dsts.val)
     (run : mach.emit_move_into ops regs victim (.Reg regs.s1) = ok nextOps)
     (redirect : mach.parallel_move_into_loop4_loop2 dsts n current flags regs.s1 counts victim 0#usize =
       ok (next, nextCounts)) :
@@ -180,7 +181,7 @@ private theorem one_cycle {regs : mach.MoveRegs} {base : MoveBases} {m : MState}
         state.rows.deferredRows j member
       exact ⟨assigned, source, fromOriginal, by simp [targets, redirectAt, assigned, fromCurrent], extra⟩
   refine ⟨shape, ?_, state.remainingOK, by simpa only [aligned] using valid⟩
-  apply copy_values layout state.values run (by simp) trivial
+  apply copy_values layout state.values run (by simp [member]) (by simp) trivial
   intro j fromOrigin loc located atLoc
   have sourceBound := (List.getElem?_eq_some_iff.mp located).choose
   by_cases deferredRow : j ∈ deferred.map UScalar.val
@@ -251,7 +252,10 @@ theorem cycles_sound {regs : mach.MoveRegs} {base : MoveBases} {m : MState}
         obtain ⟨_, emitted, afterMove⟩ := (bind_eq_ok _ _ _).mp emit
         obtain ⟨⟨_, _⟩, redirected, finish⟩ := (bind_eq_ok _ _ _).mp afterMove
         cases Result.ok_injective finish
-        exact one_cycle aligned layout ready blocked emitted redirected
+        obtain ⟨inside, chosen⟩ := sidx_ok _ _ _ readVictim
+        have atVictim : dsts.val[pick.val]? = some victim := by
+          rw [List.getElem?_eq_getElem inside, ← chosen]
+        exact one_cycle aligned layout ready blocked (List.mem_of_getElem? atVictim) emitted redirected
       · simp only [ite_eq_right more] at continued
         cases Result.ok_injective continued
         exact ready
