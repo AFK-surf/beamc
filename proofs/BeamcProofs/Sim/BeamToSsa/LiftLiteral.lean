@@ -1024,6 +1024,77 @@ private theorem related_block_append {base delta : U32} {source shifted : ssa.Ss
                      rw [appendedShifted, ← width]
                      simp, alignedInstr⟩
 
+private theorem start_entry_regs {blocks out : Slice ssa.SsaBlock} {regs regsAfter : Slice (Option ssa.ValId)}
+    {cur next : Option U32} {entry : U32} {params : Slice ssa.ValId}
+    (run : ssa.lift.start_entry blocks regs cur entry params = ok (out, regsAfter, next)) :
+    entry.val < blocks.val.length ∧ ssa.lift.start_entry_loop regs params 0#usize = ok regsAfter := by
+  simp only [ssa.lift.start_entry, lift, bind_ok] at run
+  obtain ⟨⟨_, _⟩, indexed, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨_, assigned, run⟩ := (bind_eq_ok _ _ _).mp run
+  have regsEq := congrArg (fun result => result.2.1) (Result.ok_injective run)
+  unfold Slice.index_mut_usize at indexed
+  obtain ⟨_, read, _⟩ := (bind_eq_ok _ _ _).mp indexed
+  obtain ⟨inside, _⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ read
+  exact ⟨by simpa only [cast_usize] using inside, assigned.trans (congrArg Result.ok regsEq)⟩
+
+/-- The synthetic function entry installs the same parameter registers,
+selects the entry block, and appends the production reduction check.
+The two block tables may already contain relocated literal references. -/
+theorem start_entry_relocated {base delta : U32} {source shifted : FnLift}
+    {entry : U32} {params : Slice ssa.ValId}
+    {first second : Slice ssa.SsaBlock} {firstRegs secondRegs : Slice (Option ssa.ValId)}
+    {firstCur secondCur : Option U32}
+    (related : RelatedStates base delta source shifted)
+    (run : ssa.lift.start_entry (alloc.vec.Vec.deref source.blocks) (alloc.vec.Vec.deref source.regs)
+      source.cur entry params = ok (first, firstRegs, firstCur))
+    (moved : ssa.lift.start_entry (alloc.vec.Vec.deref shifted.blocks) (alloc.vec.Vec.deref shifted.regs)
+      shifted.cur entry params = ok (second, secondRegs, secondCur)) :
+    RelatedStates base delta
+      { source with blocks := alloc.slice.Slice.into_vec first,
+                    regs := alloc.slice.Slice.into_vec firstRegs, cur := firstCur }
+      { shifted with blocks := alloc.slice.Slice.into_vec second,
+                     regs := alloc.slice.Slice.into_vec secondRegs, cur := secondCur } := by
+  obtain ⟨inside, regs⟩ := start_entry_regs run
+  obtain ⟨movedInside, movedRegs⟩ := start_entry_regs moved
+  have originalBound : entry.val < source.blocks.val.length := by
+    simpa only [BeamcProofs.Ssa.deref_val] using inside
+  have shiftedBound : entry.val < shifted.blocks.val.length := by
+    simpa only [BeamcProofs.Ssa.deref_val] using movedInside
+  have oldRegs := congrArg FnLift.regs related.fields
+  change shifted.regs = source.regs at oldRegs
+  rw [oldRegs, regs] at movedRegs
+  obtain rfl := Result.ok_injective movedRegs
+  obtain ⟨rfl, body, written, rows⟩ := LiftEmission.start_entry_check inside run
+  obtain ⟨rfl, movedBody, movedWritten, movedRows⟩ := LiftEmission.start_entry_check movedInside moved
+  simp only [BeamcProofs.Ssa.deref_val] at written movedWritten rows movedRows
+  refine ⟨related.originalBase, related.shiftedBase, ?_, ?_, ?_⟩
+  · exact congrArg (fun s : FnLift => { s with
+      blocks := alloc.slice.Slice.into_vec second
+      regs := alloc.slice.Slice.into_vec firstRegs
+      cur := some entry }) related.fields
+  · change second.val.length = first.val.length
+    rw [rows, movedRows, List.length_set, List.length_set, related.blockCount]
+  · intro i block found
+    change first.val[i]? = some block at found
+    by_cases atEntry : i = entry.val
+    · subst i
+      rw [rows, List.getElem?_set_self originalBound] at found
+      obtain rfl := Option.some.inj found
+      obtain ⟨shiftedBlock, shiftedAt, blockRel⟩ := related.blocks entry.val source.blocks.val[entry.val]
+        (List.getElem?_eq_getElem originalBound)
+      have equal := (List.getElem?_eq_some_iff.mp shiftedAt).2
+      refine ⟨{ shifted.blocks.val[entry.val] with instrs := movedBody }, ?_, ?_⟩
+      · change second.val[entry.val]? = _
+        rw [movedRows, List.getElem?_set_self shiftedBound]
+      · rw [← equal] at blockRel
+        exact related_block_append blockRel (by rfl) written movedWritten
+    · rw [rows, List.getElem?_set_ne (Ne.symm atEntry)] at found
+      obtain ⟨updated, updatedAt, blockRel⟩ := related.blocks i block found
+      refine ⟨updated, ?_, blockRel⟩
+      change second.val[i]? = _
+      rwa [movedRows, List.getElem?_set_ne (Ne.symm atEntry)]
+
 /-- Emission preserves the per-block relocation relation for every
 instruction, including the ordinary instructions that pass through
 unchanged and the newly rebased literal case. -/
@@ -1987,6 +2058,124 @@ theorem cons_dispatch_relocated {base delta : U32} {source shifted after shifted
   obtain ⟨rfl, secondRelated⟩ := read_relocated firstRelated sameModule prepared tailRead mTailRead
   obtain ⟨rfl, values⟩ := new_value_relocated secondRelated alloc mAlloc
   exact ⟨rfl, write_register_relocated (emit_relocated values (by rfl) emit mEmit) write mWrite⟩
+
+private theorem cons_projection_parts {state after : FnLift} {input : LiftInput}
+    {index block skip : Usize} {instruction : beam.BeamInstr} {head : Bool}
+    (found : input.m.code.val[index.val]? = some instruction)
+    (opcode : instruction.opcode = (if head then 162#u16 else 163#u16))
+    (run : FnLift.lift_instr state input index block = ok (.Ok skip, after)) :
+    ∃ src dst readState value id allocated emitted,
+      Slice.index_usize (alloc.vec.Vec.deref instruction.args) 0#usize = ok src ∧
+      Slice.index_usize (alloc.vec.Vec.deref instruction.args) 1#usize = ok dst ∧
+      FnLift.read state input src index = ok (.Ok value, readState) ∧
+      FnLift.new_val readState .Term = ok (id, allocated) ∧
+      FnLift.emit allocated (if head then .ConsHead id value else .ConsTail id value) = ok emitted ∧
+      FnLift.write emitted input dst id index = ok (.Ok (), after) ∧ skip = 0#usize := by
+  have indexed : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beam.BeamInstr)
+      input.m.code index = ok instruction := by
+    simp [alloc.vec.Vec.index_slice_index, alloc.vec.Vec.index_usize, found]
+  let operands := alloc.vec.Vec.deref instruction.args
+  have dispatch : FnLift.lift_instr state input index block = (do
+      let (result, next) ← FnLift.lift_data state input operands instruction.opcode index
+      let flow ← core.result.Result.Insts.CoreOpsTry.branch result
+      match flow with
+      | .Continue _ => ok (.Ok 0#usize, next)
+      | .Break residual =>
+        let err ← core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          Usize (core.convert.FromSame CompileError) residual
+        ok (err, next)) := by
+    unfold FnLift.lift_instr
+    rw [indexed, bind_ok, opcode]
+    cases head <;> rfl
+  rw [dispatch] at run
+  obtain ⟨⟨result, next⟩, data, done⟩ := (bind_eq_ok _ _ _).mp run
+  cases result with
+  | Err err =>
+    simp [core.result.Result.Insts.CoreOpsTry.branch,
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at done
+  | Ok finished =>
+    cases finished
+    simp [core.result.Result.Insts.CoreOpsTry.branch] at done
+    obtain ⟨skipEq, rfl⟩ := done
+    have body : (do
+        let src ← Slice.index_usize operands 0#usize
+        let (res, readState) ← FnLift.read state input src index
+        let flow ← core.result.Result.Insts.CoreOpsTry.branch res
+        match flow with
+        | .Continue value =>
+          let (id, allocated) ← FnLift.new_val readState .Term
+          let emitted ← FnLift.emit allocated (if head then .ConsHead id value else .ConsTail id value)
+          let dst ← Slice.index_usize operands 1#usize
+          let (res, final) ← FnLift.write emitted input dst id index
+          let flow ← core.result.Result.Insts.CoreOpsTry.branch res
+          match flow with
+          | .Continue _ => ok (core.result.Result.Ok (E := CompileError) (), final)
+          | .Break residual =>
+            let err ← core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+              Unit (core.convert.FromSame CompileError) residual
+            ok (err, final)
+        | .Break residual =>
+          let err ← core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            Unit (core.convert.FromSame CompileError) residual
+          ok (err, readState)) = ok (.Ok (), next) := by
+      rw [opcode] at data
+      cases head
+      · simp only [Bool.false_eq_true, ite_false] at data ⊢
+        simp [FnLift.lift_data, BeamcCore.Lift.beam.opcodes.OP_GET_HD,
+          ssa.lift.cons_element_instr, lift, bind_ok] at data
+        exact data
+      · simp only [ite_true] at data ⊢
+        simp [FnLift.lift_data, BeamcCore.Lift.beam.opcodes.OP_GET_HD,
+          ssa.lift.cons_element_instr, lift, bind_ok] at data
+        exact data
+    obtain ⟨src, srcAt, body⟩ := (bind_eq_ok _ _ _).mp body
+    obtain ⟨⟨readResult, readState⟩, read, body⟩ := (bind_eq_ok _ _ _).mp body
+    cases readResult with
+    | Err err =>
+      simp [core.result.Result.Insts.CoreOpsTry.branch,
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at body
+    | Ok value =>
+      change Std.bind (core.result.Result.Insts.CoreOpsTry.branch
+        (core.result.Result.Ok (E := CompileError) value)) _ = _ at body
+      rw [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at body
+      obtain ⟨⟨id, allocated⟩, allocate, body⟩ := (bind_eq_ok _ _ _).mp body
+      obtain ⟨emitted, emit, body⟩ := (bind_eq_ok _ _ _).mp body
+      obtain ⟨dst, dstAt, body⟩ := (bind_eq_ok _ _ _).mp body
+      obtain ⟨⟨result, final⟩, write, body⟩ := (bind_eq_ok _ _ _).mp body
+      cases result with
+      | Err err =>
+        simp [core.result.Result.Insts.CoreOpsTry.branch,
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at body
+      | Ok finished =>
+        cases finished
+        simp [core.result.Result.Insts.CoreOpsTry.branch] at body
+        subst final
+        exact ⟨src, dst, readState, value, id, allocated, emitted, srcAt, dstAt, read, allocate, emit,
+          write, skipEq.symm⟩
+
+/-- Production `GET_HD` and `GET_TL` relocate their source read and retain
+the fresh SSA ID, including when the source is a materialized literal. -/
+theorem cons_projection_relocated {base delta : U32} {source shifted after shiftedAfter : FnLift}
+    {input shiftedInput : LiftInput} {index block skip movedSkip : Usize}
+    {instruction : beam.BeamInstr} {head : Bool}
+    (related : RelatedStates base delta source shifted) (sameCode : input.m = shiftedInput.m)
+    (sameModule : input.mc = shiftedInput.mc)
+    (prepared : ∀ i root, FnLift.lit_root source input i = ok root → root.val < base.val)
+    (found : input.m.code.val[index.val]? = some instruction)
+    (opcode : instruction.opcode = (if head then 162#u16 else 163#u16))
+    (run : FnLift.lift_instr source input index block = ok (.Ok skip, after))
+    (movedRun : FnLift.lift_instr shifted shiftedInput index block = ok (.Ok movedSkip, shiftedAfter)) :
+    movedSkip = skip ∧ RelatedStates base delta after shiftedAfter := by
+  obtain ⟨src, dst, _, _, _, _, _, srcAt, dstAt, read, allocated, emit, write, rfl⟩ :=
+    cons_projection_parts found opcode run
+  obtain ⟨movedSrc, movedDst, _, _, _, _, _, movedSrcAt, movedDstAt, movedRead, movedAllocated,
+    movedEmit, movedWrite, rfl⟩ := cons_projection_parts (sameCode ▸ found) opcode movedRun
+  obtain rfl := Result.ok_injective (movedSrcAt.symm.trans srcAt)
+  obtain rfl := Result.ok_injective (movedDstAt.symm.trans dstAt)
+  obtain ⟨rfl, reads⟩ := read_relocated related sameModule prepared read movedRead
+  obtain ⟨rfl, fresh⟩ := new_value_relocated reads allocated movedAllocated
+  exact ⟨rfl, write_register_relocated
+    (emit_relocated fresh (by split <;> rfl) emit movedEmit) write movedWrite⟩
 
 /-- Production labels and metadata markers retain the paired state. -/
 theorem inert_metadata_relocated {base delta : U32} {source shifted after shiftedAfter : FnLift}
