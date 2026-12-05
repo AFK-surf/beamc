@@ -136,6 +136,25 @@ theorem elide_float_checks_block_count {input output : ssa.SsaFunction}
       simpa only [alloc.vec.Vec.set_val_eq, List.length_set] using same
     · cases Result.ok_injective advanced
 
+/-- The small-pool branch selects empty slices. Large-pool move planning
+remains a separate obligation, with the actual extracted writeback recorded. -/
+inductive LiteralPlacement : ssa.SsaFunction → ssa.SsaFunction → Prop where
+  | small {f} : lower_rt.literal_placement.has_large_pool f = ok false → LiteralPlacement f f
+  | large {input output} :
+      lower_rt.literal_placement.has_large_pool input = ok true →
+      (∃ moves moved, lower_rt.literal_placement.apply_moves input moves moved = ok output) →
+      LiteralPlacement input output
+
+theorem LiteralPlacement.applied (placement : LiteralPlacement input output) :
+    ∃ moves moved, lower_rt.literal_placement.apply_moves input moves moved = ok output := by
+  cases placement with
+  | large _ written => exact written
+  | small _ =>
+    refine ⟨(alloc.vec.Vec.new _).deref, (alloc.vec.Vec.new _).deref, ?_⟩
+    simp only [lower_rt.literal_placement.apply_moves,
+      show core.slice.Slice.is_empty (alloc.vec.Vec.new (Usize × Usize × U32 × U32)).deref =
+        ok true by rfl, bind_ok, ite_true]
+
 /-- Checks in `lower_split_function`, starting after wide operations have
 already been split or ruled out. Literal placement applies the planner's
 moves with the extracted writeback. -/
@@ -145,13 +164,13 @@ structure CheckedLowering (split withReds rebuilt floated withHeap : ssa.SsaFunc
   checkedReds : lower_rt.verify_cycle_reductions withReds = ok (.Ok ())
   rebuiltChecks : rebuildHeapChecks withReds = ok (.Ok rebuilt)
   elided : lower_rt.elide_float_checks rebuilt = ok floated
-  sunk : ∃ moves moved, lower_rt.literal_placement.apply_moves floated moves moved = ok withHeap
+  sunk : LiteralPlacement floated withHeap
   checkedHeap : lower_rt.verify_cycle_reductions withHeap = ok (.Ok ())
 
 theorem CheckedLowering.heap_block_count
     (checks : CheckedLowering split withReds rebuilt floated withHeap) :
     withHeap.blocks.val.length = withReds.blocks.val.length := by
-  obtain ⟨_, _, sunk⟩ := checks.sunk
+  obtain ⟨_, _, sunk⟩ := checks.sunk.applied
   exact (literal_placement_sink_block_count sunk).trans
     ((elide_float_checks_block_count checks.elided).trans
       (rebuild_heap_checks_block_count checks.rebuiltChecks))

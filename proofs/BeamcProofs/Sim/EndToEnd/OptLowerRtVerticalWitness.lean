@@ -1,5 +1,4 @@
 import BeamcProofs.Sim.EndToEnd.OptLowerRtVertical
-import BeamcProofs.Opt.Extracted.MergeBlocks
 
 namespace BeamcProofs.Sim.EndToEnd.OptLowerRtVerticalWitness
 
@@ -8,10 +7,9 @@ open BeamcProofs.Spec
 open BeamcProofs.Opt.Extracted
 open SsaToMach.CheckedBlock
 open SsaToMach.LowerRtPlacement (CheckedLowering)
-open SsaToMach.CycleReductions (localPoints X86BackedgeEmitted A64BackedgeEmitted
+open SsaToMach.CycleReductions (localPoints X86BackedgeEmitted A64BackedgeEmitted HoistedBackedge
   x86_hoisted_backedge a64_hoisted_backedge)
 open beamc_core
-open SsaToMach.CycleReductions (HoistedBackedge)
 
 private def vec (rows : List α) (fits : rows.length ≤ Usize.max := by scalar_tac) :
     alloc.vec.Vec α :=
@@ -34,6 +32,12 @@ private def fixture : ssa.SsaFunction :=
   ⟨0#u32, 0#u32, 0#u32, 1#u16, .Boxed, vec [.Bool], vec [.Term],
     vec [selectBlock, returnBlock 1#u32 1#u32 7#i64, returnBlock 2#u32 2#u32 13#i64,
       loopHeader, loopLatch], vec [.Bool, .Term, .Term]⟩
+
+private def uncheckedLoopHeader : ssa.SsaBlock := { loopHeader with instrs := vec [] }
+
+private def splitFixture : ssa.SsaFunction :=
+  { fixture with blocks := vec [selectBlock, returnBlock 1#u32 1#u32 7#i64,
+      returnBlock 2#u32 2#u32 13#i64, uncheckedLoopHeader, loopLatch] }
 
 section FixtureExecution
 
@@ -149,17 +153,17 @@ private theorem next5 : (5#usize : Usize) + 1#usize = ok 6#usize :=
   cursorSucc _ _ rfl (by scalar_tac)
 
 set_option maxHeartbeats 1600000 in
-private theorem fixture_shaped : lower_rt.verify_function_shape fixture = ok (.Ok ()) := by
+private theorem fixture_shaped : lower_rt.verify_function_shape splitFixture = ok (.Ok ()) := by
   unfold lower_rt.verify_function_shape
-  rw [show fixture.blocks.is_empty = ok false by rfl, bind_ok]
+  rw [show splitFixture.blocks.is_empty = ok false by rfl, bind_ok]
   simp only [Bool.false_eq_true, ite_false]
   rw [show alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
-    fixture.blocks 0#usize = ok selectBlock by rfl, bind_ok]
-  simp only [show (selectBlock.params.len != fixture.param_types.len) = false by rfl,
+    splitFixture.blocks 0#usize = ok selectBlock by rfl, bind_ok]
+  simp only [show (selectBlock.params.len != splitFixture.param_types.len) = false by rfl,
     Bool.false_eq_true, ite_false, initCounts, bind_ok]
   rcases System.Platform.numBits_eq with width | width <;>
     simp (config := {decide := true, maxSteps := 130000}) [concreteBind, closedLoopStep, blockTerm, blockParams, blockInstrs, blockId, functionValues, functionParams, functionBlocks, width, U32.max_eq, vec,
-    lower_rt.push_all, lower_rt.push_all_loop, lower_rt.push_all_loop.body,
+    splitFixture, uncheckedLoopHeader, loopHeader, lower_rt.push_all, lower_rt.push_all_loop, lower_rt.push_all_loop.body,
     lower_rt.val_type, core.cmp.PartialEq.ne.trait_default, core.cmp.PartialEq.ne.default,
     ssa.ValType.Insts.CoreCmpPartialEqValType, ssa.ValType.Insts.CoreCmpPartialEqValType.eq,
     lower_rt.check_val,
@@ -204,36 +208,47 @@ private theorem encodeFixtureSmall (value : I64) :
     BeamcCore.Opt.abi.TAG_SMALL, BeamcProofs.ushl_u_ok, lift]
   rfl
 
-set_option maxHeartbeats 3000000 in
-set_option maxRecDepth 4096 in
-private theorem fixture_inserted : lower_rt.insert_cycle_reductions fixture = ok fixture := by
-  rcases System.Platform.numBits_eq with width | width <;>
-    simp (config := {decide := true, maxSteps := 200000}) [
+open Lean.Parser.Tactic in
+local macro "run_fixture_pass" extra:simpArgs : tactic => do
+  let `(simpArgs| [$rules,*]) := extra | Lean.Macro.throwUnsupported
+  `(tactic|
+    rcases System.Platform.numBits_eq with width | width <;>
+      simp (config := {decide := true, maxSteps := 200000}) [
     concreteBind, closedLoopStep, blockTerm, blockParams, blockInstrs, blockId, functionValues,
     functionParams, functionBlocks, width, vec, selectBlock, returnBlock, loopHeader, loopLatch, next0,
-    next1, next2, next3, next4, next5, U32.max_eq, U8.max_eq, Usize.max, Usize.numBits, scalarAdd, scalarSub, cloneNone, UScalar.tryMk,
-    UScalar.tryMkOpt, UScalar.sub, UScalar.check_bounds, UScalarTy.Usize_numBits_eq,
-    UScalar.ofNatCore_val_eq, Result.ofOption,
+    next1, next2, next3, next4, next5, U32.max_eq, U8.max_eq, Usize.max, Usize.numBits, scalarAdd,
+    scalarSub, cloneNone, UScalar.tryMk, UScalar.tryMkOpt, UScalar.sub, UScalar.check_bounds,
+    UScalarTy.Usize_numBits_eq, UScalar.ofNatCore_val_eq, Result.ofOption,
     core.clone.impls.CloneU32.clone, core.clone.impls.CloneBool.clone, core.clone.impls.CloneU8.clone,
     alloc.vec.Vec.len, alloc.vec.Vec.resize, alloc.vec.Vec.with_capacity, alloc.vec.Vec.is_empty,
     alloc.vec.Vec.index, alloc.vec.Vec.index_mut, alloc.vec.Vec.index_mut_usize, alloc.vec.Vec.push,
     alloc.vec.Vec.new, alloc.vec.Vec.from, alloc.vec.Vec.deref, alloc.vec.Vec.deref_mut,
     Slice.index_usize, Slice.index_mut_usize, Slice.set, Slice.setAtNat, Slice.update, Slice.len,
-    Slice.from_val, UScalar.ofNatCore_val_eq, bind_ok, lift, mapOk, BeamcProofs.Ssa.cast_usize, UScalar.cast_val_eq,
-    vecRecordVal, scalarRecordVal, scalarEqIff, List.resize, BitVec.toNat_ofNat,
-    core.num.U32.saturating_add, UScalar.saturating_add, core.result.Result.Insts.CoreOpsTry.branch,
-    core.cmp.PartialEq.ne.trait_default, core.cmp.PartialEq.ne.default,
-    BeamcProofs.Opt.Extracted.MergeBlocks.clone_function,
-    BeamcProofs.Opt.Extracted.MergeBlocks.clone_instr, BeamcProofs.Opt.Extracted.MergeBlocks.clone_block,
+    Slice.from_val, bind_ok, lift, mapOk, BeamcProofs.Ssa.cast_usize, UScalar.cast_val_eq, vecRecordVal,
+    List.resize, core.num.U32.saturating_add, UScalar.saturating_add,
+    core.result.Result.Insts.CoreOpsTry.branch, core.cmp.PartialEq.ne.trait_default,
+    core.cmp.PartialEq.ne.default, BeamcProofs.Opt.Extracted.MergeBlocks.clone_function,
+    BeamcProofs.Opt.Extracted.MergeBlocks.clone_instr,
+    BeamcProofs.Opt.Extracted.MergeBlocks.clone_block,
+    $rules,*])
+
+set_option maxHeartbeats 3000000 in
+set_option maxRecDepth 4096 in
+private theorem fixture_inserted : lower_rt.insert_cycle_reductions splitFixture = ok fixture := by
+  run_fixture_pass [
+    scalarRecordVal, scalarEqIff, BitVec.toNat_ofNat, splitFixture, uncheckedLoopHeader,
+    BeamcCore.LowerRt.lower_rt.INSERTED_REDS_COST,
     BeamcCore.LowerRt.lower_rt.collect_block_edges_loop0.body,
     BeamcCore.LowerRt.lower_rt.collect_block_edges_loop0,
     BeamcCore.LowerRt.lower_rt.collect_block_edges_loop1.body,
-    BeamcCore.LowerRt.lower_rt.collect_block_edges_loop1, BeamcCore.LowerRt.lower_rt.collect_block_edges,
-    BeamcCore.LowerRt.lower_rt.collect_edges_loop.body, BeamcCore.LowerRt.lower_rt.collect_edges_loop,
-    BeamcCore.LowerRt.lower_rt.collect_edges, BeamcCore.LowerRt.lower_rt.block_reds_cost_loop.body,
+    BeamcCore.LowerRt.lower_rt.collect_block_edges_loop1,
+    BeamcCore.LowerRt.lower_rt.collect_block_edges, BeamcCore.LowerRt.lower_rt.collect_edges_loop.body,
+    BeamcCore.LowerRt.lower_rt.collect_edges_loop, BeamcCore.LowerRt.lower_rt.collect_edges,
+    BeamcCore.LowerRt.lower_rt.block_reds_cost_loop.body,
     BeamcCore.LowerRt.lower_rt.block_reds_cost_loop, BeamcCore.LowerRt.lower_rt.block_reds_cost,
     BeamcCore.LowerRt.lower_rt.hoist_reds_loop.body, BeamcCore.LowerRt.lower_rt.hoist_reds_loop,
-    BeamcCore.LowerRt.lower_rt.hoist_reds, BeamcCore.LowerRt.lower_rt.insert_cycle_reductions_loop0.body,
+    BeamcCore.LowerRt.lower_rt.hoist_reds,
+    BeamcCore.LowerRt.lower_rt.insert_cycle_reductions_loop0.body,
     BeamcCore.LowerRt.lower_rt.insert_cycle_reductions_loop0,
     BeamcCore.LowerRt.lower_rt.insert_cycle_reductions_loop1.body,
     BeamcCore.LowerRt.lower_rt.insert_cycle_reductions_loop1,
@@ -254,30 +269,14 @@ private theorem fixture_inserted : lower_rt.insert_cycle_reductions fixture = ok
 set_option maxHeartbeats 3000000 in
 set_option maxRecDepth 4096 in
 private theorem fixture_checked : lower_rt.verify_cycle_reductions fixture = ok (.Ok ()) := by
-  rcases System.Platform.numBits_eq with width | width <;>
-    simp (config := {decide := true, maxSteps := 200000}) [
-    concreteBind, closedLoopStep, blockTerm, blockParams, blockInstrs, blockId, functionValues,
-    functionParams, functionBlocks, width, vec, selectBlock, returnBlock, loopHeader, loopLatch, next0,
-    next1, next2, next3, next4, next5, U32.max_eq, U8.max_eq, Usize.max, Usize.numBits, scalarAdd, scalarSub, cloneNone, UScalar.tryMk,
-    UScalar.tryMkOpt, UScalar.sub, UScalar.check_bounds, UScalarTy.Usize_numBits_eq,
-    UScalar.ofNatCore_val_eq, Result.ofOption,
-    core.clone.impls.CloneU32.clone, core.clone.impls.CloneBool.clone, core.clone.impls.CloneU8.clone,
-    alloc.vec.Vec.len, alloc.vec.Vec.resize, alloc.vec.Vec.with_capacity, alloc.vec.Vec.is_empty,
-    alloc.vec.Vec.index, alloc.vec.Vec.index_mut, alloc.vec.Vec.index_mut_usize, alloc.vec.Vec.push,
-    alloc.vec.Vec.new, alloc.vec.Vec.from, alloc.vec.Vec.deref, alloc.vec.Vec.deref_mut,
-    Slice.index_usize, Slice.index_mut_usize, Slice.set, Slice.setAtNat, Slice.update, Slice.len,
-    Slice.from_val, UScalar.ofNatCore_val_eq, bind_ok, lift, mapOk, BeamcProofs.Ssa.cast_usize, UScalar.cast_val_eq,
-    vecRecordVal, List.resize,
-    core.num.U32.saturating_add, UScalar.saturating_add, core.result.Result.Insts.CoreOpsTry.branch,
-    core.cmp.PartialEq.ne.trait_default, core.cmp.PartialEq.ne.default,
-    BeamcProofs.Opt.Extracted.MergeBlocks.clone_function,
-    BeamcProofs.Opt.Extracted.MergeBlocks.clone_instr, BeamcProofs.Opt.Extracted.MergeBlocks.clone_block,
+  run_fixture_pass [
     BeamcCore.LowerRt.lower_rt.collect_block_edges_loop0.body,
     BeamcCore.LowerRt.lower_rt.collect_block_edges_loop0,
     BeamcCore.LowerRt.lower_rt.collect_block_edges_loop1.body,
-    BeamcCore.LowerRt.lower_rt.collect_block_edges_loop1, BeamcCore.LowerRt.lower_rt.collect_block_edges,
-    BeamcCore.LowerRt.lower_rt.collect_edges_loop.body, BeamcCore.LowerRt.lower_rt.collect_edges_loop,
-    BeamcCore.LowerRt.lower_rt.collect_edges, BeamcCore.LowerRt.lower_rt.first_reds_check_loop.body,
+    BeamcCore.LowerRt.lower_rt.collect_block_edges_loop1,
+    BeamcCore.LowerRt.lower_rt.collect_block_edges, BeamcCore.LowerRt.lower_rt.collect_edges_loop.body,
+    BeamcCore.LowerRt.lower_rt.collect_edges_loop, BeamcCore.LowerRt.lower_rt.collect_edges,
+    BeamcCore.LowerRt.lower_rt.first_reds_check_loop.body,
     BeamcCore.LowerRt.lower_rt.first_reds_check_loop, BeamcCore.LowerRt.lower_rt.first_reds_check,
     BeamcCore.LowerRt.lower_rt.checked_first_reds_loop.body,
     BeamcCore.LowerRt.lower_rt.checked_first_reds_loop, BeamcCore.LowerRt.lower_rt.checked_first_reds,
@@ -300,25 +299,8 @@ private theorem fixture_checked : lower_rt.verify_cycle_reductions fixture = ok 
 set_option maxHeartbeats 3000000 in
 set_option maxRecDepth 4096 in
 private theorem fixture_rebuilt : SsaToMach.LowerRtPlacement.rebuildHeapChecks fixture = ok (.Ok fixture) := by
-  rcases System.Platform.numBits_eq with width | width <;>
-    simp (config := {decide := true, maxSteps := 200000}) [
-    concreteBind, closedLoopStep, blockTerm, blockParams, blockInstrs, blockId, functionValues,
-    functionParams, functionBlocks, width, vec, selectBlock, returnBlock, loopHeader, loopLatch, next0,
-    next1, next2, next3, next4, next5, U32.max_eq, U8.max_eq, Usize.max, Usize.numBits, scalarAdd, scalarSub, cloneNone, UScalar.tryMk,
-    UScalar.tryMkOpt, UScalar.sub, UScalar.check_bounds, UScalarTy.Usize_numBits_eq,
-    UScalar.ofNatCore_val_eq, Result.ofOption,
-    core.clone.impls.CloneU32.clone, core.clone.impls.CloneBool.clone, core.clone.impls.CloneU8.clone,
-    alloc.vec.Vec.len, alloc.vec.Vec.resize, alloc.vec.Vec.with_capacity, alloc.vec.Vec.is_empty,
-    alloc.vec.Vec.index, alloc.vec.Vec.index_mut, alloc.vec.Vec.index_mut_usize, alloc.vec.Vec.push,
-    alloc.vec.Vec.new, alloc.vec.Vec.from, alloc.vec.Vec.deref, alloc.vec.Vec.deref_mut,
-    Slice.index_usize, Slice.index_mut_usize, Slice.set, Slice.setAtNat, Slice.update, Slice.len,
-    Slice.from_val, UScalar.ofNatCore_val_eq, bind_ok, lift, mapOk, BeamcProofs.Ssa.cast_usize, UScalar.cast_val_eq,
-    vecRecordVal, List.resize, BeamcCore.Opt.lower_rt.val_type,
-    BeamcCore.Opt.lower_rt.mark_bs_start, encodeFixtureSmall,
-    core.num.U32.saturating_add, UScalar.saturating_add, core.result.Result.Insts.CoreOpsTry.branch,
-    core.cmp.PartialEq.ne.trait_default, core.cmp.PartialEq.ne.default,
-    BeamcProofs.Opt.Extracted.MergeBlocks.clone_function,
-    BeamcProofs.Opt.Extracted.MergeBlocks.clone_instr, BeamcProofs.Opt.Extracted.MergeBlocks.clone_block,
+  run_fixture_pass [
+    BeamcCore.Opt.lower_rt.val_type, BeamcCore.Opt.lower_rt.mark_bs_start, encodeFixtureSmall,
     SsaToMach.LowerRtPlacement.rebuildHeapChecks, BeamcCore.LowerRt.lower_rt.MAX_HEAP_CHECK_WORDS,
     BeamcCore.LowerRt.lower_rt.term_immediate, BeamcCore.LowerRt.lower_rt.term_eq_is_pure,
     BeamcCore.LowerRt.lower_rt.prim_class, BeamcCore.LowerRt.lower_rt.instr_safepoint_count_w,
@@ -331,31 +313,15 @@ private theorem fixture_rebuilt : SsaToMach.LowerRtPlacement.rebuildHeapChecks f
     BeamcCore.Opt.lower_rt.const_table_loop0_loop0.body, BeamcCore.Opt.lower_rt.const_table_loop0_loop0,
     BeamcCore.Opt.lower_rt.const_table_loop0.body, BeamcCore.Opt.lower_rt.const_table_loop0,
     BeamcCore.Opt.lower_rt.const_table, BeamcCore.Opt.lower_rt.BsWebs.empty,
-    BeamcCore.Opt.lower_rt.bs_webs_impl, BeamcCore.Opt.lower_rt.bs_webs_impl_loop0.body, BeamcCore.Opt.lower_rt.bs_webs_impl_loop0_loop0.body,
+    BeamcCore.Opt.lower_rt.bs_webs_impl, BeamcCore.Opt.lower_rt.bs_webs_impl_loop0.body,
+    BeamcCore.Opt.lower_rt.bs_webs_impl_loop0_loop0.body,
     BeamcCore.Opt.lower_rt.bs_webs_impl_loop0_loop0, BeamcCore.Opt.lower_rt.bs_webs_impl_loop0,
     BeamcCore.Opt.lower_rt.bs_webs] <;> rfl
 
 set_option maxHeartbeats 3000000 in
 set_option maxRecDepth 4096 in
 private theorem fixture_floated : lower_rt.elide_float_checks fixture = ok fixture := by
-  rcases System.Platform.numBits_eq with width | width <;>
-    simp (config := {decide := true, maxSteps := 200000}) [
-    concreteBind, closedLoopStep, blockTerm, blockParams, blockInstrs, blockId, functionValues,
-    functionParams, functionBlocks, width, vec, selectBlock, returnBlock, loopHeader, loopLatch, next0,
-    next1, next2, next3, next4, next5, U32.max_eq, U8.max_eq, Usize.max, Usize.numBits, scalarAdd, scalarSub, cloneNone, UScalar.tryMk,
-    UScalar.tryMkOpt, UScalar.sub, UScalar.check_bounds, UScalarTy.Usize_numBits_eq,
-    UScalar.ofNatCore_val_eq, Result.ofOption,
-    core.clone.impls.CloneU32.clone, core.clone.impls.CloneBool.clone, core.clone.impls.CloneU8.clone,
-    alloc.vec.Vec.len, alloc.vec.Vec.resize, alloc.vec.Vec.with_capacity, alloc.vec.Vec.is_empty,
-    alloc.vec.Vec.index, alloc.vec.Vec.index_mut, alloc.vec.Vec.index_mut_usize, alloc.vec.Vec.push,
-    alloc.vec.Vec.new, alloc.vec.Vec.from, alloc.vec.Vec.deref, alloc.vec.Vec.deref_mut,
-    Slice.index_usize, Slice.index_mut_usize, Slice.set, Slice.setAtNat, Slice.update, Slice.len,
-    Slice.from_val, UScalar.ofNatCore_val_eq, bind_ok, lift, mapOk, BeamcProofs.Ssa.cast_usize, UScalar.cast_val_eq,
-    vecRecordVal, List.resize,
-    core.num.U32.saturating_add, UScalar.saturating_add, core.result.Result.Insts.CoreOpsTry.branch,
-    core.cmp.PartialEq.ne.trait_default, core.cmp.PartialEq.ne.default,
-    BeamcProofs.Opt.Extracted.MergeBlocks.clone_function,
-    BeamcProofs.Opt.Extracted.MergeBlocks.clone_instr, BeamcProofs.Opt.Extracted.MergeBlocks.clone_block,
+  run_fixture_pass [
     BeamcCore.LowerRt.lower_rt.float_badarith_only, BeamcCore.LowerRt.lower_rt.float_check_transparent,
     BeamcCore.LowerRt.lower_rt.val_in_loop.body, BeamcCore.LowerRt.lower_rt.val_in_loop,
     BeamcCore.LowerRt.lower_rt.val_in, BeamcCore.LowerRt.lower_rt.elide_float_checks_block,
@@ -373,35 +339,18 @@ private theorem fixture_small_pool :
   simp only [BeamcCore.LowerRt.lower_rt.literal_placement.has_large_pool,
     show fixture.blocks.len < 32#usize by decide, ite_true]
 
-/-- Project the production planner's small-pool branch. Large pools require
-the full move analysis. -/
-private def smallLiteralPlan (f : ssa.SsaFunction) :
-    Result (Option (Slice (Usize × Usize × U32 × U32) × Slice Bool)) := do
-  let large ← BeamcCore.LowerRt.lower_rt.literal_placement.has_large_pool f
-  if large then ok none
-  else ok (some ((alloc.vec.Vec.new _).deref, (alloc.vec.Vec.new _).deref))
-
-private theorem fixture_literal_placement :
-    ∃ moves moved, smallLiteralPlan fixture = ok (some (moves, moved)) ∧
-      BeamcCore.LowerRt.lower_rt.literal_placement.apply_moves fixture moves moved = ok fixture := by
-  have plan : smallLiteralPlan fixture = ok (some ((alloc.vec.Vec.new _).deref,
-      (alloc.vec.Vec.new _).deref)) := by
-    simp only [smallLiteralPlan, fixture_small_pool, bind_ok, Bool.false_eq_true, ite_false]
-  refine ⟨_, _, plan, ?_⟩
-  simp only [BeamcCore.LowerRt.lower_rt.literal_placement.apply_moves,
-    show core.slice.Slice.is_empty (alloc.vec.Vec.new (Usize × Usize × U32 × U32)).deref =
-      ok true by rfl, bind_ok, ite_true]
-
 /-- Shape validation, reduction insertion, both cycle checks, heap rebuilding,
 floating-point check elimination and the small literal pool all preserve this
-function's checked form. -/
-theorem fixture_checked_lowering : CheckedLowering fixture fixture fixture fixture fixture := by
-  obtain ⟨moves, moved, _, written⟩ := fixture_literal_placement
+function's checked form after inserting a charge at the loop header. -/
+theorem fixture_checked_lowering : CheckedLowering splitFixture fixture fixture fixture fixture := by
   exact ⟨fixture_shaped, fixture_inserted, fixture_checked, fixture_rebuilt, fixture_floated,
-    ⟨moves, moved, written⟩, fixture_checked⟩
+    .small fixture_small_pool, fixture_checked⟩
 
 private def coreProgram : ssa.SsaProgram :=
   ⟨vec [], vec [fixture], vec [], vec [], vec [], vec []⟩
+
+private def splitProgram : ssa.SsaProgram :=
+  ⟨vec [], vec [splitFixture], vec [], vec [], vec [], vec []⟩
 
 private def external : FullMachine.Exports := fun _ _ _ => .undefined
 
@@ -418,24 +367,50 @@ private def fullProgram : FullSsa.Program :=
     funs := (CoreToFullSsa.programLink coreProgram).funs
     exports := external }
 
+private def splitFullProgram : FullSsa.Program :=
+  let code : Array FullSsa.Block := #[
+      .control (.checkReductions 1), .control (.condBr (.param 1) ⟨2, []⟩ ⟨4, []⟩),
+      .prim ((SsaToMach.CheckedReturn.IntExpr.constSmall 7).block 2), .control (.retMany [.param 3]),
+      .prim ((SsaToMach.CheckedReturn.IntExpr.constSmall 13).block 3), .control (.retMany [.param 4]),
+      .control (.condBr (.constant (.bool true)) ⟨7, []⟩ ⟨7, []⟩),
+      .control (.condBr (.constant (.bool true)) ⟨6, []⟩ ⟨6, []⟩)
+    ]
+  { blocks := fun m => ([(0, code)].lookup m).getD #[]
+    atomTable := []
+    funs := (CoreToFullSsa.programLink splitProgram).funs
+    exports := external }
+
+private theorem split_projected : CoreToFullSsa.program splitProgram external = some splitFullProgram := rfl
+
 private theorem projected : CoreToFullSsa.program coreProgram external = some fullProgram := rfl
 
 private def entry (process : Process World) : FullMachine.State World :=
   FullMachine.State.initial ⟨0, 0⟩ process [.bool true]
 
-private theorem placed (runtime : Runtime World) (process : Process World) :
-    PlacedEntry runtime coreProgram 0#usize fixture external fullProgram fullProgram
-      (entry process) (entry process) 0 0 where
-  optimizedProgram := projected
+private theorem placed (process : Process World) :
+    PlacedEntry splitProgram 0#usize fixture external splitFullProgram fullProgram
+      (entry process) 0 0 where
+  optimizedProgram := split_projected
   loweredProgram := projected
   functionAt := List.mem_cons_self ..
   blockInFunction := by decide
   entryAt := rfl
-  finite := by
-    intro linked translated
-    have same := Option.some.inj (projected.symm.trans translated)
-    subst linked
-    exact fun _ trace => trace
+private theorem fixture_changed : fixture ≠ splitFixture := by
+  intro same
+  have equal := congrArg (fun f : ssa.SsaFunction =>
+    (f.blocks.val[3]?).map (fun b => b.instrs.val.length)) same
+  change some 1 = some 0 at equal
+  cases equal
+
+/-- The linked trace bridge for this actual nonidentity lowering instance. -/
+theorem fixture_finite (runtime : Runtime World) (process : Process World) :
+    Opt.FullPassSound.ObservableTraceRefines
+      (Opt.FullPassSound.executionTraces runtime fullProgram (entry process))
+      (Opt.FullPassSound.executionTraces runtime splitFullProgram (entry process)) := by
+  have atSlot : splitProgram.functions.val[0]? = some splitFixture := rfl
+  exact (placed process).finite (slot := 0#usize) atSlot fixture_checked_lowering.inserted
+    (redsProgram := fullProgram) (redsEntry := entry process) projected
+    (fun _ _ _ different => by cases different) rfl (fun _ trace => trace)
 
 private def body (runtime : Runtime World) (process : Process World) : SiteBody fullProgram runtime (entry process) where
   cost := 1#u32
@@ -466,7 +441,7 @@ private theorem hoisted : Nonempty (HoistedBackedge fixture 1#u32) := by
 two-block hoisted backedge. -/
 theorem site_and_backedge (runtime : Runtime World) (process : Process World) :
     Nonempty (Site fullProgram runtime (entry process)) ∧ Nonempty (HoistedBackedge fixture 1#u32) :=
-  ⟨⟨(placed runtime process).site (by decide) (body runtime process) rfl⟩, hoisted⟩
+  ⟨⟨(placed process).site (by decide) (body runtime process) rfl⟩, hoisted⟩
 
 private def runtime : Runtime Unit where
   atoms := ⟨1, 2⟩
@@ -492,7 +467,7 @@ private def machine : MState :=
   { pc := 0, regs := fun reg => if reg = 1 then boolWord true else 0, flags := none }
 
 private def selectedSite : Site fullProgram runtime (entry process) :=
-  (placed runtime process).site (by decide) (body runtime process) rfl
+  (placed process).site (by decide) (body runtime process) rfl
 
 private def coldX86 : X86Flags := ⟨none, none, false, none, none⟩
 private def coldA64 : NZCV := ⟨false, false, false, false⟩
@@ -500,9 +475,13 @@ private def coldA64 : NZCV := ⟨false, false, false, false⟩
 /-- The same checked function supplies the linked return site and the
 backedge rank used by both emitting backends. -/
 theorem fixture_native :
-    CheckedLowering fixture fixture fixture fixture fixture ∧
-    PlacedEntry runtime coreProgram 0#usize fixture external fullProgram fullProgram
-      (entry process) (entry process) 0 0 ∧
+    CheckedLowering splitFixture fixture fixture fixture fixture ∧
+    fixture ≠ splitFixture ∧
+    Opt.FullPassSound.ObservableTraceRefines
+      (Opt.FullPassSound.executionTraces runtime fullProgram (entry process))
+      (Opt.FullPassSound.executionTraces runtime splitFullProgram (entry process)) ∧
+    PlacedEntry splitProgram 0#usize fixture external splitFullProgram fullProgram
+      (entry process) 0 0 ∧
     Nonempty (Site fullProgram runtime (entry process)) ∧
     Nonempty (HoistedBackedge fixture 1#u32) ∧
     (∃ out e address,
@@ -534,7 +513,8 @@ theorem fixture_native :
   obtain ⟨ao, ae, aa, aquiet, aemit, aok, aend, arefines, _, _, _, abounds⟩ :=
     selectedSite.a64_with_preemption placement machine true (fun _ => 0) coldA64 StackWindow.empty
       rfl rfl rfl rfl rfl
-  exact ⟨fixture_checked_lowering, placed runtime process, ⟨selectedSite⟩, ⟨region⟩,
+  exact ⟨fixture_checked_lowering, fixture_changed, fixture_finite runtime process, placed process,
+    ⟨selectedSite⟩, ⟨region⟩,
     ⟨xo, xe, xa, xquiet, xemit, xok, xend, xrefines, xbounds⟩,
     ⟨ao, ae, aa, aquiet, aemit, aok, aend, arefines, abounds⟩,
     x86_hoisted_backedge region rank, a64_hoisted_backedge region rank⟩
