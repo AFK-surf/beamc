@@ -19,11 +19,10 @@ open BeamcProofs.Spec FullMachine
 open Opt.FullPassSound (eraseYields)
 
 structure Site (p : FullSsa.Program) (runtime : Runtime World) (entry : FullMachine.State World) where
-  cost : I32
+  cost : U32
   positive : 0 < cost.val
-  encodable : cost.val < 4096
   check : (p.blocks entry.currentModule)[entry.frame.point.pc]? =
-    some (.control (.checkReductions cost.val.toNat))
+    some (.control (.checkReductions cost.val))
   condition : FullSsa.Operand
   yes : Nat
   no : Nat
@@ -31,15 +30,25 @@ structure Site (p : FullSsa.Program) (runtime : Runtime World) (entry : FullMach
   noForward : entry.frame.point.pc + 1 < no
   branch : (p.blocks entry.currentModule)[entry.frame.point.pc + 1]? =
     some (.control (.condBr condition ⟨yes, []⟩ ⟨no, []⟩))
-  yesReturn : CheckedReturn.Site p ((entry.charge runtime cost.val.toNat).2.atPc yes)
-  noReturn : CheckedReturn.Site p ((entry.charge runtime cost.val.toNat).2.atPc no)
+  yesReturn : CheckedReturn.Site p ((entry.charge runtime cost.val).2.atPc yes)
+  noReturn : CheckedReturn.Site p ((entry.charge runtime cost.val).2.atPc no)
+
+def Site.debit (site : Site p runtime entry) : I32 :=
+  ReductionPlacement.debitImmediate site.cost.val
+
+def Site.nativeCost (site : Site p runtime entry) : Nat :=
+  ReductionPlacement.emittedCost site.cost.val
+
+theorem Site.debit_val (site : Site p runtime entry) : site.debit.val.toNat = site.nativeCost := by
+  rw [Site.debit, ReductionPlacement.debitImmediate_val]
+  rfl
 
 def stackReg (reds : U8) : U8 := if reds.val = 27 then 31#u8 else 4#u8
 
 def saveOffset : I32 := 16#i32
 
 def Site.ops (site : Site p runtime entry) (reds : U8) : Slice mach.MachOp :=
-  Slice.from (CheckedControl.reductionOps reds site.cost 1#u32 ++ [.Label 0#u32] ++
+  Slice.from (CheckedControl.reductionOps reds site.debit 1#u32 ++ [.Label 0#u32] ++
     CheckedControl.branchOps 1#u8 2#u32 3#u32 ++
     [.Label 1#u32, .Store 1#u8 (stackReg reds) saveOffset, .Load 1#u8 (stackReg reds) saveOffset,
      .Jmp 0#u32,
@@ -178,32 +187,35 @@ theorem Site.execute (site : Site p runtime entry) (placement : FullTrace.Placem
     (clobber : Nat → BitVec 64) (stack : StackWindow)
     (tested : site.condition.read entry.frame.regs = some (.bool value))
     (encoded : m.regs 1 = boolWord value) :
-    let taken := decide (entry.process.reds ≤ site.cost.val.toNat)
+    let taken := decide (entry.process.reds ≤ site.nativeCost)
     ∃ trace debit savedState last,
       TracedStep.run (FullTrace.step runtime p placement) 4 entry =
         (trace ++ [.evReturn (.int (site.word value).bv.toInt)],
           some (.inl (.returned (.int (site.word value).bv.toInt)))) ∧
-      MachReduction (site.ops reds).val reds site.cost m taken debit ∧
+      MachReduction (site.ops reds).val reds site.debit m taken debit ∧
       (if taken then debit.pc = 6 else debit.pc = 2) ∧
       Mach.Star (Sim.machLTS (site.ops reds).val) debit [] savedState ∧
       savedState.pc = (if taken then 8 else 2) ∧
       Mach.Star (Sim.machLTS (site.ops reds).val) (if taken then refill reds clobber stack savedState else savedState) [] last ∧
       last.pc = 16 ∧ last.regs 0 = (site.word value).bv ∧
       eraseYields trace = eraseYields (yieldTrace taken) ∧
-      (entry.process.reds ≠ site.cost.val.toNat → trace = yieldTrace taken) := by
-  let taken := decide (entry.process.reds ≤ site.cost.val.toNat)
-  let debited := machDebit reds site.cost m
+      trace = yieldTrace (decide (entry.process.reds < site.cost.val)) := by
+  let taken := decide (entry.process.reds ≤ site.nativeCost)
+  let debited := machDebit reds site.debit m
   let debit := if taken then debited.goto 6 else debited.adv
-  let checked := (entry.charge runtime site.cost.val.toNat).2.advance
+  let checked := (entry.charge runtime site.cost.val).2.advance
   let stored := if taken then saved reds debit else debit
   let start := if taken then refill reds clobber stack stored else stored
   let branch := (if taken then restored reds start else start).goto 2
   let compare := branch.adv
   have checkOps : (site.ops reds).val.drop m.pc =
-      CheckedControl.reductionOps reds site.cost 1#u32 ++ (site.ops reds).val.drop 2 := by rw [initial]; rfl
-  obtain ⟨trace, checkStep, reduction, quiet, exactTrace⟩ := CheckedControl.source_reduction
+      CheckedControl.reductionOps reds site.debit 1#u32 ++ (site.ops reds).val.drop 2 := by rw [initial]; rfl
+  obtain ⟨trace, checkStep, reduction, quiet⟩ := CheckedControl.source_reduction_placed
     (runtime := runtime) (layout := placement) (target := 6)
-    site.check checkOps (show LabelAt _ 1#u32 6 from rfl) site.positive site.encodable counter
+    site.positive site.check checkOps (show LabelAt _ 1#u32 6 from rfl) counter
+  have exactSource := CheckedControl.charge_step (runtime := runtime) (layout := placement) site.check
+  rw [checkStep] at exactSource
+  have exactTrace := (TracedStep.next.inj exactSource).1
   have debitPc : (if taken then debit.pc = 6 else debit.pc = 2) := by
     cases h : taken <;> simp [debit, h, debited, machDebit, effOp, effAluRI, effAluRI3,
       MState.adv, MState.goto, MState.setFlags, MState.set, initial]
@@ -246,11 +258,11 @@ theorem Site.execute (site : Site p runtime entry) (placement : FullTrace.Placem
   change FullTrace.step runtime p placement entry = .next trace checked at checkStep
   cases value
   · change FullTrace.step runtime p placement checked =
-      .next [] ((entry.charge runtime site.cost.val.toNat).2.atPc site.no) at branchStep
+      .next [] ((entry.charge runtime site.cost.val).2.atPc site.no) at branchStep
     simp [TracedStep.run, checkStep, branchStep, site.noReturn.compute runtime placement,
       site.noReturn.finish runtime placement, Site.word]
   · change FullTrace.step runtime p placement checked =
-      .next [] ((entry.charge runtime site.cost.val.toNat).2.atPc site.yes) at branchStep
+      .next [] ((entry.charge runtime site.cost.val).2.atPc site.yes) at branchStep
     simp [TracedStep.run, checkStep, branchStep, site.yesReturn.compute runtime placement,
       site.yesReturn.finish runtime placement, Site.word]
 

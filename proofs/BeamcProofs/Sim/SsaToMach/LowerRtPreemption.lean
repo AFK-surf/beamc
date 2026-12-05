@@ -1,6 +1,6 @@
 import BeamcProofs.Sim.SsaToMach.CycleReductionsSound
 import BeamcProofs.Sim.EndToEnd.Rank
-import BeamcProofs.Sim.EndToEnd.OptimizerCharged
+import BeamcProofs.Sim.EndToEnd.ReachablePreemption
 import BeamcProofs.Ssa.VerifyCert
 
 namespace BeamcProofs.Sim.SsaToMach.CycleReductions
@@ -9,7 +9,7 @@ open Aeneas.Std Result BeamcCore.Opt BeamcCore.LowerRt
 open BeamcProofs.Spec
 open BeamcProofs.Ssa (edgeOf termTargets IsCharge pp ppEdge ppReds totalLen len_le_total pre_le rank_forward)
 open Mach (RedsMachine ReductionCertificate RedsContract QuietRun)
-open EndToEnd (PhaseProjection BoundedPreemption x86_bounded_preemption a64_bounded_preemption)
+open EndToEnd (PhaseProjection reachableQuietMachine reachable_quiet_bound)
 
 /-- The function's program-point rank has one layer per block plus a
 separate layer for points reached after the block's first positive check. -/
@@ -126,40 +126,87 @@ theorem verify_cycle_emitted_rank {f : ssa.SsaFunction}
   obtain ⟨certificate⟩ := verify_cycle_reduction_certificate collects vertices instrs accepted source projects charges
   exact ⟨phase.liftCertificate certificate⟩
 
-/-- The quiet-run bound for actual x86-64 bytes uses the pinned counter and
-the byte-level check semantics, under the supplied CFG projection. -/
+/-- The checked interval starts at a valid instruction boundary and preserves
+the instruction count on the same byte stream. -/
+def ReachableBoundedPreemption (isa : Mach.LTS) (reds : RedsBackend isa.St)
+    (costs : Nat → Option Nat) (inside : Nat → Prop) (rankBound : Nat) : Prop :=
+  ∀ {n s tr t}, EventReductionRun reds costs n s tr t → inside (reds.pc s) → Event.evYield ∉ tr →
+    n ≤ redsNat (reds.counter s) * (rankBound + 1) + rankBound ∧
+    ∃ instructions, instructions ≤ 2 * n ∧ InstructionRun isa instructions s t
+
+private theorem reachable_preemption {isa : Mach.LTS} {reds : RedsBackend isa.St}
+    {costs : Nat → Option Nat} {inside : Nat → Prop} {rankBound : Nat}
+    (closed : ∀ {s t}, inside (reds.pc s) → RedsStep reds costs s none t → inside (reds.pc t))
+    (positive : ∀ pc cost, costs pc = some cost → 1 ≤ cost)
+    (rank : ReductionCertificate (reachableQuietMachine (reds.machine costs) inside) rankBound)
+    (ordinary : ∀ s t, reds.ordinary s t → isa.step s none t)
+    (debit : ∀ s cost t, reds.check s cost false t → ∃ mid, isa.step s none mid ∧ isa.step mid none t) :
+    ReachableBoundedPreemption isa reds costs inside rankBound :=
+  fun run entry quiet =>
+    ⟨reachable_quiet_bound (fun seen move => closed seen move)
+      (reds.contract costs positive).toRedsContract rank (run.quiet quiet) entry,
+      reds.expand_quiet costs ordinary debit (run.quiet quiet)⟩
+
+theorem x86_reachable_preemption {code costs inside rankBound}
+    (closed : ∀ {s t}, inside s.pc → RedsStep (x86RedsBackend code) costs s none t → inside t.pc)
+    (positive : ∀ pc cost, costs pc = some cost → 1 ≤ cost)
+    (rank : ReductionCertificate (reachableQuietMachine ((x86RedsBackend code).machine costs) inside) rankBound) :
+    ReachableBoundedPreemption (x86LTS code) (x86RedsBackend code) costs inside rankBound := by
+  apply reachable_preemption closed positive rank
+  · intro s t ordinary
+    change X86Ordinary code s t at ordinary
+    obtain ⟨_, _, fetched, decoded, _, executed⟩ := ordinary
+    exact x86_step fetched decoded executed
+  · intro _ _ _ check
+    exact x86_reduction_steps check
+
+theorem a64_reachable_preemption {code costs inside rankBound}
+    (closed : ∀ {s t}, inside s.pc → RedsStep (a64RedsBackend code) costs s none t → inside t.pc)
+    (positive : ∀ pc cost, costs pc = some cost → 1 ≤ cost)
+    (rank : ReductionCertificate (reachableQuietMachine ((a64RedsBackend code).machine costs) inside) rankBound) :
+    ReachableBoundedPreemption (a64LTS code) (a64RedsBackend code) costs inside rankBound := by
+  apply reachable_preemption closed positive rank
+  · intro s t ordinary
+    change A64Ordinary code s t at ordinary
+    obtain ⟨_, _, fetched, decoded, _, executed⟩ := ordinary
+    exact a64_step fetched decoded executed
+  · intro _ _ _ check
+    exact a64_reduction_steps check
+
+/-- The x86-64 bound is restricted to reachable instruction boundaries. -/
 theorem verify_cycle_x86_preemption {f : ssa.SsaFunction}
     {collectEdges : ssa.SsaFunction → Aeneas.Std.Result lower_rt.EdgeList}
     (collects : ∀ edges, collectEdges f = ok edges → ∃ rows, Collects f edges rows)
     (vertices : f.blocks.val.length ≤ UScalar.max .U32 + 1)
     (instrs : ∀ block ∈ f.blocks.val, block.instrs.val.length ≤ U32.max)
     (accepted : lower_rt.verify_cycle_reductions collectEdges f = ok (.Ok ()))
-    {source : RedsMachine} {code : List U8} {costs : Nat → Option Nat}
+    {source : RedsMachine} {code : List U8} {costs : Nat → Option Nat} {inside : Nat → Prop}
     (projects : ∀ u v, source.edge u v → ppEdge f u v)
     (charges : ∀ u, ppReds f u → source.isRedsNode u)
-    (phase : PhaseProjection source ((x86RedsBackend code).machine costs))
+    (closed : ∀ {s t}, inside s.pc → RedsStep (x86RedsBackend code) costs s none t → inside t.pc)
+    (phase : PhaseProjection source (reachableQuietMachine ((x86RedsBackend code).machine costs) inside))
     (positive : ∀ pc cost, costs pc = some cost → 1 ≤ cost) :
-    BoundedPreemption (x86LTS code) (x86RedsBackend code) costs
+    ReachableBoundedPreemption (x86LTS code) (x86RedsBackend code) costs inside
       (phase.bound (functionRankBound f)) := by
   obtain ⟨rank⟩ := verify_cycle_emitted_rank collects vertices instrs accepted projects charges phase
-  exact x86_bounded_preemption positive rank
+  exact x86_reachable_preemption closed positive rank
 
-/-- The corresponding bound for emitted AArch64 bytes counts the decoded
-instruction groups, including the native debit and conditional branch. -/
+/-- The AArch64 bound is restricted to reachable instruction boundaries. -/
 theorem verify_cycle_a64_preemption {f : ssa.SsaFunction}
     {collectEdges : ssa.SsaFunction → Aeneas.Std.Result lower_rt.EdgeList}
     (collects : ∀ edges, collectEdges f = ok edges → ∃ rows, Collects f edges rows)
     (vertices : f.blocks.val.length ≤ UScalar.max .U32 + 1)
     (instrs : ∀ block ∈ f.blocks.val, block.instrs.val.length ≤ U32.max)
     (accepted : lower_rt.verify_cycle_reductions collectEdges f = ok (.Ok ()))
-    {source : RedsMachine} {code : List U8} {costs : Nat → Option Nat}
+    {source : RedsMachine} {code : List U8} {costs : Nat → Option Nat} {inside : Nat → Prop}
     (projects : ∀ u v, source.edge u v → ppEdge f u v)
     (charges : ∀ u, ppReds f u → source.isRedsNode u)
-    (phase : PhaseProjection source ((a64RedsBackend code).machine costs))
+    (closed : ∀ {s t}, inside s.pc → RedsStep (a64RedsBackend code) costs s none t → inside t.pc)
+    (phase : PhaseProjection source (reachableQuietMachine ((a64RedsBackend code).machine costs) inside))
     (positive : ∀ pc cost, costs pc = some cost → 1 ≤ cost) :
-    BoundedPreemption (a64LTS code) (a64RedsBackend code) costs
+    ReachableBoundedPreemption (a64LTS code) (a64RedsBackend code) costs inside
       (phase.bound (functionRankBound f)) := by
   obtain ⟨rank⟩ := verify_cycle_emitted_rank collects vertices instrs accepted projects charges phase
-  exact a64_bounded_preemption positive rank
+  exact a64_reachable_preemption closed positive rank
 
 end BeamcProofs.Sim.SsaToMach.CycleReductions

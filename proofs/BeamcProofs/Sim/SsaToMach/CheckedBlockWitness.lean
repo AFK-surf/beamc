@@ -42,9 +42,8 @@ def entry (budget : Nat) (value : Bool) : FullMachine.State Unit :=
   FullMachine.State.initial optimizerEntry.frame.point { optimizerEntry.process with reds := budget } [.bool value]
 
 def site (budget : Nat) (value : Bool) : Site program arithConstRuntime (entry budget value) where
-  cost := ReductionPlacement.debitImmediate (ReductionPlacement.entryCost true entryBlock)
-  positive := by change 0 < (3 : Int); decide
-  encodable := by change (3 : Int) < 4096; decide
+  cost := ⟨BitVec.ofNat 32 (ReductionPlacement.entryCost true entryBlock)⟩
+  positive := by decide
   check := rfl
   condition := .param 1
   yes := 2

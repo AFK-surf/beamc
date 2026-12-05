@@ -37,7 +37,8 @@ theorem reduction {ops rest : List mach.MachOp} {m : MState} {reg : U8} {cost : 
   · rfl
   · exact ⟨target, coldAt, rfl⟩
 
-private theorem charge_step {World : Type} {runtime : Runtime World} {p : FullSsa.Program}
+/-- The FullSsa trace records the full cost, before native immediate clipping. -/
+theorem charge_step {World : Type} {runtime : Runtime World} {p : FullSsa.Program}
     {layout : FullTrace.Placement} {s : FullMachine.State World} {cost : Nat}
     (read : (p.blocks s.currentModule)[s.frame.point.pc]? = some (.control (.checkReductions cost))) :
     FullTrace.step runtime p layout s =
