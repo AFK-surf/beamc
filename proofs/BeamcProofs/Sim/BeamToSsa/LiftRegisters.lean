@@ -69,7 +69,7 @@ theorem write_x_register (state : LiftState) (input : LiftInput) (index : Usize)
     simp [write, bind_ok]
   · simpa only [BeamcProofs.Ssa.deref_val, alloc.vec.Vec.val] using shape
 
-private theorem indexed_of_getElem? {α : Type} (xs : alloc.vec.Vec α) (i : Usize)
+theorem indexed_of_getElem? {α : Type} (xs : alloc.vec.Vec α) (i : Usize)
     (x : α) (h : xs.val[i.val]? = some x) :
     alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice α) xs i = ok x := by
   simp [alloc.vec.Vec.index_slice_index, alloc.vec.Vec.index_usize, h]
@@ -106,15 +106,21 @@ theorem emit_active_block (state : LiftState) (instr : ssa.SsaInstr)
     rw [pushed, bind_ok]
   · simp only [alloc.vec.Vec.set_val_eq, number]
 
-private theorem value_allocation_preserves {before after : LiftState} {ty : ssa.ValType}
+theorem value_allocation_shape {before after : LiftState} {ty : ssa.ValType}
     {id : ssa.ValId} (fresh : FnLift.new_val before ty = ok (id, after)) :
-    after.blocks = before.blocks ∧ after.regs = before.regs ∧ after.cur = before.cur := by
+    after = { before with val_types := after.val_types } := by
   unfold FnLift.new_val at fresh
   obtain ⟨types, _, fresh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp fresh
   obtain ⟨last, _, fresh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp fresh
   simp [lift, bind_ok] at fresh
   obtain ⟨_, rfl⟩ := fresh
-  exact ⟨rfl, rfl, rfl⟩
+  rfl
+
+theorem value_allocation_preserves {before after : LiftState} {ty : ssa.ValType}
+    {id : ssa.ValId} (fresh : FnLift.new_val before ty = ok (id, after)) :
+    after.blocks = before.blocks ∧ after.regs = before.regs ∧ after.cur = before.cur := by
+  let shape := value_allocation_shape fresh
+  exact ⟨by rw [shape], by rw [shape], by rw [shape]⟩
 
 /-- The production tuple read emits the corresponding CoreSSA instruction
 and binds the destination to the value it allocated. -/

@@ -15,6 +15,7 @@ inductive Primitive where
   | isCons
   | isNil
   | tupleArity (count : Nat)
+  | raise (kind : ExcClass)
 
 def prim (names : List String) (op : ssa.PrimOp) : Option Primitive :=
   match CoreToFullSsa.prim op with
@@ -27,6 +28,13 @@ def prim (names : List String) (op : ssa.PrimOp) : Option Primitive :=
     | .TypeTest .NonEmptyList => some .isCons
     | .TypeTest .Nil => some .isNil
     | .TestArity n => some (.tupleArity n.val)
+    | .Raise tag =>
+      -- The production ABI assigns throw, error and exit the tags 1, 2 and 3.
+      match tag.val with
+      | 1 => some (.raise .throw)
+      | 2 => some (.raise .error)
+      | 3 => some (.raise .exit)
+      | _ => none
     | _ => none
 
 theorem prim_reference {names : List String} {op : ssa.PrimOp} {old : Spec.Prim}
@@ -47,40 +55,167 @@ def Primitive.eval (runtime : Runtime World) (caller : Nat) (process : Process W
   | .isNil, [value] => .values [.bool (match value with | .nil => true | _ => false)] process
   | .tupleArity n, [value] =>
     .values [.bool (match value with | .tuple fields => fields.length == n | _ => false)] process
+  | .raise kind, [reason] => .failed ⟨kind, reason, .nil⟩ process []
   | _, _ => .malformed
+
+structure ExceptionTarget where
+  pc : Nat
+  kind : HandlerKind
+  deriving DecidableEq
 
 inductive Block where
   | reference (block : FullSsa.Block)
   | primitive (op : Primitive) (args : List FullSsa.Operand)
     (writes : List Nat) (failure : Option Nat)
   | landing (kind : HandlerKind) (writes : List Nat)
+  | caughtPrimitive (op : Primitive) (args : List FullSsa.Operand)
+    (writes : List Nat) (handler : ExceptionTarget)
+  | caughtCall (call : FullSsa.Term) (handler : ExceptionTarget)
 
 local elab "coreLowering%" helper:ident : term => do
   let moduleName := `BeamcProofs.Opt.Extracted.CoreToFullSsa
   Lean.mkConstWithLevelParams (Lean.mkPrivateNameCore moduleName (moduleName.append helper.getId))
 
-/-- Existing instruction translations take precedence. New primitives keep the
-same operands, destinations, exceptional continuations and instruction width. -/
+/-- The compactor may prefix a landing row with a reduction check. -/
+def afterReductionHeader : List ssa.SsaInstr → List ssa.SsaInstr
+  | .RedsCheck _ :: body => body
+  | body => body
+
+/-- A catch edge reads the exception in its own trampoline. A try edge
+can use a jump-only trampoline to a row starting with `GetException`.
+Other failure continuations remain ordinary control-flow edges. -/
+def handlerAt (f : ssa.SsaFunction) (edge : ssa.BlockId) : Option HandlerKind := do
+  let row ← f.blocks.val[edge.val]?
+  match afterReductionHeader row.instrs.val with
+  | .Prim _ .CatchValue _ none :: _ => some .catchHandler
+  | .Prim _ .GetException _ none :: _ => some .tryHandler
+  | [] => do
+    let .Jump dst _ := row.term | none
+    let landing ← f.blocks.val[dst.val]?
+    match afterReductionHeader landing.instrs.val with
+    | .Prim _ .GetException _ none :: _ => some .tryHandler
+    | _ => none
+  | _ => none
+
+def exceptionTarget (f : ssa.SsaFunction) (base : Nat) (edge : ssa.BlockId) :
+    Option ExceptionTarget := do
+  let kind ← handlerAt f edge
+  return ⟨CoreToFullSsa.blockPc f base edge.val, kind⟩
+
+private theorem continuation_none (f : ssa.SsaFunction) (base : Nat) :
+    (coreLowering% continuation) f base none = some none := rfl
+
+theorem catch_trampoline_target {f : ssa.SsaFunction} {base : Nat} {edge : ssa.BlockId}
+    {row : ssa.SsaBlock} {dsts : alloc.vec.Vec ssa.ValId} {rest : List ssa.SsaInstr}
+    (found : f.blocks.val[edge.val]? = some row)
+    (body : afterReductionHeader row.instrs.val =
+      .Prim dsts .CatchValue (alloc.vec.Vec.new ssa.ValId) none :: rest) :
+    exceptionTarget f base edge = some ⟨CoreToFullSsa.blockPc f base edge.val, .catchHandler⟩ := by
+  simp [exceptionTarget, handlerAt, found, body]
+
+theorem try_trampoline_target {f : ssa.SsaFunction} {base : Nat} {edge landing : ssa.BlockId}
+    {row pad : ssa.SsaBlock} {args dsts : alloc.vec.Vec ssa.ValId} {rest : List ssa.SsaInstr}
+    (found : f.blocks.val[edge.val]? = some row)
+    (empty : afterReductionHeader row.instrs.val = [])
+    (term : row.term = .Jump landing args)
+    (padAt : f.blocks.val[landing.val]? = some pad)
+    (body : afterReductionHeader pad.instrs.val =
+      .Prim dsts .GetException (alloc.vec.Vec.new ssa.ValId) none :: rest) :
+    exceptionTarget f base edge = some ⟨CoreToFullSsa.blockPc f base edge.val, .tryHandler⟩ := by
+  simp [exceptionTarget, handlerAt, found, empty, term, padAt, body]
+
+private def primitiveBlock (f : ssa.SsaFunction) (base : Nat) (op : Primitive)
+    (args : List FullSsa.Operand) (writes : List Nat) (raw : Option ssa.BlockId)
+    (lowered : Option Nat) : Block :=
+  match raw.bind (exceptionTarget f base) with
+  | some handler => .caughtPrimitive op args writes handler
+  | none =>
+    match op with
+    | .reference old => .reference (.prim ⟨old, args, writes, lowered⟩)
+    | _ => .primitive op args writes lowered
+
+/-- Lowering the success path of a call uses the existing calling convention
+and link checks. The separate edge records where an exception is caught. -/
+private def callEdge : ssa.SsaInstr → Option (ssa.SsaInstr × ssa.BlockId)
+  | .CallDirect dst id args (some edge) => some (.CallDirect dst id args none, edge)
+  | .CallBif dst m n args (some edge) => some (.CallBif dst m n args none, edge)
+  | .CallApply dst m n args (some edge) => some (.CallApply dst m n args none, edge)
+  | .CallFun dst fn args (some edge) => some (.CallFun dst fn args none, edge)
+  | .Prim dst (.Bif kind m n) args (some edge) =>
+    some (.Prim dst (.Bif kind m n) args none, edge)
+  | _ => none
+
+private def rawFailure : ssa.SsaInstr → Option ssa.BlockId
+  | .Prim _ _ _ edge | .Add _ _ _ edge | .Sub _ _ _ edge | .Mul _ _ _ edge
+  | .CallDirect _ _ _ edge | .CallBif _ _ _ _ edge | .CallApply _ _ _ _ edge
+  | .CallFun _ _ _ edge | .RecvWait _ edge => edge
+  | .UnboxI64 _ _ edge | .IntDiv _ _ _ edge | .IntRem _ _ _ edge => some edge
+  | _ => none
+
+private theorem rawFailure_eq (i : ssa.SsaInstr) :
+    ssa.verify.instr_edge i = Result.ok (rawFailure i) := by
+  cases i <;> rfl
+
 def instr (names : List String) (f : ssa.SsaFunction) (base : Nat) (entry : List ssa.ValId)
     (i : ssa.SsaInstr) (link : CoreToFullSsa.Link) : Option Block :=
-  match CoreToFullSsa.instr f base entry i link with
-  | some old => some (.reference old)
-  | none => do
-    let .Prim dsts op args fail := i | none
-    let writes := dsts.val.map (CoreToFullSsa.slot entry)
-    match op, args.val, fail with
-    | .GetException, [], none => some (.landing .tryHandler writes)
-    | .CatchValue, [], none => some (.landing .catchHandler writes)
-    | _, _, _ => do
-      let translated ← prim names op
-      let failure ← (coreLowering% continuation) f base fail
-      return .primitive translated (args.val.map (CoreToFullSsa.operand entry)) writes failure
+  match callEdge i with
+  | some (ordinary, edge) => do
+    let .control call ← CoreToFullSsa.instr f base entry ordinary link | none
+    let handler ← exceptionTarget f base edge
+    return .caughtCall call handler
+  | none =>
+    match CoreToFullSsa.instr f base entry i link with
+    | some (.prim body) =>
+      some (primitiveBlock f base (.reference body.op) body.args body.replacements (rawFailure i) body.failBlock)
+    | some (.control old) => some (.reference (.control old))
+    | none => do
+      let .Prim dsts op args fail := i | none
+      let writes := dsts.val.map (CoreToFullSsa.slot entry)
+      match op, args.val, fail with
+      | .GetException, [], none => some (.landing .tryHandler writes)
+      | .CatchValue, [], none => some (.landing .catchHandler writes)
+      | _, _, _ => do
+        let translated ← prim names op
+        let failure ← (coreLowering% continuation) f base fail
+        return primitiveBlock f base translated (args.val.map (CoreToFullSsa.operand entry))
+          writes fail failure
+
+theorem landing_instruction {names : List String} {f : ssa.SsaFunction} {base : Nat}
+    {entry : List ssa.ValId} {link : CoreToFullSsa.Link} (kind : HandlerKind)
+    (dsts : alloc.vec.Vec ssa.ValId) :
+    instr names f base entry (.Prim dsts (match kind with
+      | .tryHandler => .GetException
+      | .catchHandler => .CatchValue) (alloc.vec.Vec.new ssa.ValId) none) link =
+      some (.landing kind (dsts.val.map (CoreToFullSsa.slot entry))) := by
+  cases kind <;> rfl
+
+theorem raise_instruction {names : List String} {f : ssa.SsaFunction} {base : Nat}
+    {entry : List ssa.ValId} {link : CoreToFullSsa.Link} {edge : ssa.BlockId}
+    {row : ssa.SsaBlock} {handler : ExceptionTarget} {args dsts : alloc.vec.Vec ssa.ValId}
+    (found : f.blocks.val[edge.val]? = some row) (empty : row.params.val = [])
+    (target : exceptionTarget f base edge = some handler) :
+    instr names f base entry (.Prim dsts (.Raise 2#u64) args (some edge)) link =
+      some (.caughtPrimitive (.raise .error) (args.val.map (CoreToFullSsa.operand entry))
+        (dsts.val.map (CoreToFullSsa.slot entry)) handler) := by
+  have continuation : (coreLowering% continuation) f base (some edge) =
+      some (some (CoreToFullSsa.blockPc f base edge.val)) := by
+    change (do
+      let target ← f.blocks.val[edge.val]?
+      if target.params.val.isEmpty then some (some (CoreToFullSsa.blockPc f base edge.val)) else none) = _
+    simp [found, empty]
+  simp [instr, callEdge, CoreToFullSsa.instr, prim, CoreToFullSsa.prim, continuation, primitiveBlock, target]
 
 theorem instr_reference {names : List String} {f : ssa.SsaFunction} {base : Nat}
     {entry : List ssa.ValId} {i : ssa.SsaInstr} {link : CoreToFullSsa.Link}
-    {old : FullSsa.Block} (existing : CoreToFullSsa.instr f base entry i link = some old) :
+    {old : FullSsa.Block} (existing : CoreToFullSsa.instr f base entry i link = some old)
+    (noEdge : ssa.verify.instr_edge i = Result.ok none) :
     instr names f base entry i link = some (.reference old) := by
-  simp [instr, existing]
+  have ordinary : callEdge i = none := by
+    cases i <;> simp_all [ssa.verify.instr_edge, callEdge]
+  have raw : rawFailure i = none := Result.ok_injective ((rawFailure_eq i).symm.trans noEdge)
+  cases old with
+  | prim => simp [instr, ordinary, existing, raw, primitiveBlock]
+  | control => simp [instr, ordinary, existing]
 
 private def block (names : List String) (f : ssa.SsaFunction) (base : Nat)
     (entry : List ssa.ValId) (link : CoreToFullSsa.Link) (source : ssa.SsaBlock) :
@@ -250,7 +385,7 @@ private theorem function_width {names : List String} {f : ssa.SsaFunction} {base
       omega
   simp only [List.size_toArray, size, CoreToFullSsa.blockPc, List.take_length, fold]
 
-private theorem append_keeps_prefix (more : List (Array Block)) (initial : Array Block)
+private theorem append_keeps_prefix {α : Type} (more : List (Array α)) (initial : Array α)
     (i : Nat) (inside : i < initial.size) :
     (more.foldl (· ++ ·) initial)[i]? = initial[i]? := by
   induction more generalizing initial with
@@ -259,16 +394,16 @@ private theorem append_keeps_prefix (more : List (Array Block)) (initial : Array
     rw [List.foldl_cons, ih (initial ++ next) (by simp only [Array.size_append]; omega),
       Array.getElem?_append_left inside]
 
-private def memberCode (core : ssa.SsaProgram) (location : ssa.SsaFunction × Nat) :=
-  function core.atom_table.val location.1 location.2 (CoreToFullSsa.programLink core)
-
-private theorem place_function {core : ssa.SsaProgram} {f : ssa.SsaFunction}
-    {functions : List ssa.SsaFunction} {start : Nat} {members : List (Array Block)}
+private theorem place_function {α : Type}
+    {lower : ssa.SsaFunction → Nat → Option (Array α)} {f : ssa.SsaFunction}
+    (width : ∀ g base code, lower g base = some code →
+      base + code.size = CoreToFullSsa.blockPc g base g.blocks.val.length)
+    {functions : List ssa.SsaFunction} {start : Nat} {members : List (Array α)}
     (present : f ∈ functions)
-    (compiled : List.Forall₂ (fun location code => memberCode core location = some code)
+    (compiled : List.Forall₂ (fun location code => lower location.1 location.2 = some code)
       ((coreLowering% placeFunctions) functions start) members)
-    (initial : Array Block) (initialWidth : initial.size = start) :
-    ∃ base code, memberCode core (f, base) = some code ∧
+    (initial : Array α) (initialWidth : initial.size = start) :
+    ∃ base code, lower f base = some code ∧
       ∀ i < code.size, (members.foldl (· ++ ·) initial)[base + i]? = code[i]? := by
   induction functions generalizing start members initial with
   | nil => simp at present
@@ -284,23 +419,24 @@ private theorem place_function {core : ssa.SsaProgram} {f : ssa.SsaFunction}
         rw [List.foldl_cons, append_keeps_prefix _ _ _
           (by simpa [Array.size_append, initialWidth] using inside),
           Array.getElem?_append_right (by omega), initialWidth, Nat.add_sub_cancel_left]
-      · have width := function_width bodyRun
-        have nextWidth : (initial ++ body).size =
+      · have nextWidth : (initial ++ body).size =
             CoreToFullSsa.blockPc current start current.blocks.val.length := by
           rw [Array.size_append, initialWidth]
-          exact width
+          exact width current start body bodyRun
         exact ih later restRun (initial ++ body) nextWidth
 
-private theorem module_lookup {core : ssa.SsaProgram} {m : Nat}
-    {modules : List Nat} {rows : List (Nat × Array Block)}
-    (encoded : List.Forall₂ (fun moduleId row => moduleCode core moduleId = some row) modules rows)
+private theorem module_lookup {α : Type} {m : Nat} {compile : Nat → Option (Nat × Array α)}
+    (indexed : ∀ k row, compile k = some row → row.1 = k)
+    {modules : List Nat} {rows : List (Nat × Array α)}
+    (encoded : List.Forall₂ (fun moduleId row => compile moduleId = some row) modules rows)
     (known : m ∈ modules) :
-    ∃ code, rows.lookup m = some code ∧ moduleCode core m = some (m, code) := by
+    ∃ code, rows.lookup m = some code ∧ compile m = some (m, code) := by
   induction encoded with
   | nil => simp at known
   | @cons moduleId row rest data first _ ih =>
-    obtain ⟨members, _, rowEq⟩ := Option.bind_eq_some_iff.mp first
-    obtain rfl := (Option.some.inj rowEq).symm
+    obtain ⟨key, blocks⟩ := row
+    have eq : key = moduleId := indexed _ _ first
+    subst key
     by_cases same : m = moduleId
     · subst moduleId
       exact ⟨_, by simp, first⟩
@@ -322,7 +458,11 @@ theorem linked_function {core : ssa.SsaProgram} {external : Exports}
   have known : f.mod_atom.val ∈ modules := by
     simpa only [modules, List.mem_eraseDups] using List.mem_map.mpr ⟨f, member, rfl⟩
   obtain ⟨rows, lowered, built⟩ := Option.bind_eq_some_iff.mp run
-  obtain ⟨_, rowsRead, encoded⟩ := module_lookup (List.mapM_eq_some_iff_forall₂.mp lowered) known
+  have indexed (k : Nat) (row : Nat × Array Block) (built : moduleCode core k = some row) :
+      row.1 = k := by
+    obtain ⟨_, _, built⟩ := Option.bind_eq_some_iff.mp built
+    exact (congrArg Prod.fst (Option.some.inj built)).symm
+  obtain ⟨_, rowsRead, encoded⟩ := module_lookup indexed (List.mapM_eq_some_iff_forall₂.mp lowered) known
   obtain ⟨members, loweredMembers, moduleEq⟩ := Option.bind_eq_some_iff.mp encoded
   have rowsEq := congrArg Prod.snd (Option.some.inj moduleEq)
   have content : blocks f.mod_atom.val = members.foldl (· ++ ·) #[] := by
@@ -331,13 +471,15 @@ theorem linked_function {core : ssa.SsaProgram} {external : Exports}
     simpa [rowsRead] using rowsEq.symm
   have present : f ∈ core.functions.val.filter (fun g => g.mod_atom.val == f.mod_atom.val) := by
     simp [member]
-  obtain ⟨base, body, placed, read⟩ := place_function present
+  obtain ⟨base, body, placed, read⟩ := place_function
+    (fun _ _ _ run => function_width (names := core.atom_table.val)
+      (link := CoreToFullSsa.programLink core) run) present
     (List.mapM_eq_some_iff_forall₂.mp loweredMembers) #[] rfl
   exact ⟨base, body, placed, fun i inside => content ▸ read i inside⟩
 
 /-- Every instruction and the terminator in a retained row share the same
 placement, including a row with an empty instruction list. -/
-theorem linked_row {core : ssa.SsaProgram} {external : Exports}
+private theorem linked_row_extended {core : ssa.SsaProgram} {external : Exports}
     {tables : FullSsa.Program} {blocks : Nat → Array Block} {f : ssa.SsaFunction}
     {row : Nat} {source : ssa.SsaBlock}
     (run : program core external = some (.extended tables blocks))
@@ -374,20 +516,145 @@ theorem linked_row {core : ssa.SsaProgram} {external : Exports}
     have inside := (List.getElem?_eq_some_iff.mp atBody).1
     exact ⟨actual, translated, find index (Nat.le_of_lt inside) _ ((List.getElem?_append_left inside).trans atBody)⟩
 
-/-- A retained extended instruction and its block terminator are fetched
+private theorem reference_function {core : ssa.SsaProgram} {external : Exports}
+    {tables : FullSsa.Program} {f : ssa.SsaFunction}
+    (run : CoreToFullSsa.program core external = some tables)
+    (member : f ∈ core.functions.val) :
+    ∃ base body, CoreToFullSsa.function f base (fun _ => none)
+        (CoreToFullSsa.programLink core) = some body ∧
+      ∀ i < body.size, (tables.blocks f.mod_atom.val)[base + i]? = body[i]? := by
+  let link := CoreToFullSsa.programLink core
+  let compile := (coreLowering% moduleCode) core link
+  let modules := (core.functions.val.map (·.mod_atom.val)).eraseDups
+  have known : f.mod_atom.val ∈ modules := by
+    simpa only [modules, List.mem_eraseDups] using List.mem_map.mpr ⟨f, member, rfl⟩
+  obtain ⟨rows, lowered, built⟩ := Option.bind_eq_some_iff.mp run
+  have indexed (k : Nat) (row : Nat × Array FullSsa.Block) (built : compile k = some row) :
+      row.1 = k := by
+    obtain ⟨_, _, built⟩ := Option.bind_eq_some_iff.mp built
+    exact (congrArg Prod.fst (Option.some.inj built)).symm
+  have loweredRows : modules.mapM compile = some rows := lowered
+  obtain ⟨_, rowsRead, encoded⟩ :=
+    module_lookup indexed (List.mapM_eq_some_iff_forall₂.mp loweredRows) known
+  obtain ⟨members, loweredMembers, moduleEq⟩ := Option.bind_eq_some_iff.mp encoded
+  have rowsEq := congrArg Prod.snd (Option.some.inj moduleEq)
+  have content : tables.blocks f.mod_atom.val = members.foldl (· ++ ·) #[] := by
+    rw [← Option.some.inj built]
+    simpa [rowsRead] using rowsEq.symm
+  have present : f ∈ core.functions.val.filter (fun g => g.mod_atom.val == f.mod_atom.val) := by
+    simp [member]
+  let lower (g : ssa.SsaFunction) (base : Nat) := CoreToFullSsa.function g base (fun _ => none) link
+  have width (g : ssa.SsaFunction) (base : Nat) (body : Array FullSsa.Block)
+      (lowered : lower g base = some body) :
+      base + body.size = CoreToFullSsa.blockPc g base g.blocks.val.length := by
+    obtain ⟨entry, head, _⟩ := Option.bind_eq_some_iff.mp lowered
+    rw [BeamcProofs.Opt.FullPassSound.Gvn.lowered_function_size head lowered]
+    unfold CoreToFullSsa.blockPc
+    have fold (bs : List ssa.SsaBlock) (start : Nat) :
+        bs.foldl (fun pc b => pc + b.instrs.val.length + 1) start =
+          start + (instructionCount bs + bs.length) := by
+      induction bs generalizing start with
+      | nil => rfl
+      | cons block rest ih =>
+        simp only [List.foldl_cons, ih, instructionCount, List.map_cons, List.sum_cons, List.length_cons]
+        omega
+    rw [List.take_length, fold]
+  obtain ⟨base, body, placed, read⟩ := place_function (lower := lower) width present
+    (List.mapM_eq_some_iff_forall₂.mp loweredMembers) #[] rfl
+  exact ⟨base, body, placed, fun i inside => content ▸ read i inside⟩
+
+def Program.lowerInstr (target : Program) (names : List String) (f : ssa.SsaFunction)
+    (base : Nat) (entry : List ssa.ValId) (instruction : ssa.SsaInstr) (link : CoreToFullSsa.Link) :
+    Option Block :=
+  match target with
+  | .reference _ => (CoreToFullSsa.instr f base entry instruction link).map .reference
+  | .extended _ _ => instr names f base entry instruction link
+
+theorem Program.lower_reference {target : Program} {names : List String} {f : ssa.SsaFunction} {base : Nat}
+    {entry : List ssa.ValId} {instruction : ssa.SsaInstr} {link : CoreToFullSsa.Link}
+    {body : FullSsa.Block} (current : CoreToFullSsa.instr f base entry instruction link = some body)
+    (noEdge : ssa.verify.instr_edge instruction = Result.ok none) :
+    target.lowerInstr names f base entry instruction link = some (.reference body) := by
+  cases target with
+  | reference => simp [Program.lowerInstr, current]
+  | extended => exact instr_reference current noEdge
+
+/-- Whole-program placement exposes the same fetch interface for both projections. -/
+theorem linked_row {core : ssa.SsaProgram} {external : Exports} {target : Program}
+    {f : ssa.SsaFunction} {row : Nat} {source : ssa.SsaBlock}
+    (run : program core external = some target)
+    (member : f ∈ core.functions.val) (atRow : f.blocks.val[row]? = some source) :
+    ∃ (base : Nat) (entry : ssa.SsaBlock) (term : FullSsa.Term),
+      f.blocks.val.head? = some entry ∧
+      CoreToFullSsa.term f base entry.params.val (fun _ => none) source.term (CoreToFullSsa.programLink core) =
+        some term ∧
+      target.fetch ⟨f.mod_atom.val, CoreToFullSsa.blockPc f base row + source.instrs.val.length⟩ =
+        some (.reference (.control term)) ∧
+      ∀ (index : Nat) instruction, source.instrs.val[index]? = some instruction →
+        ∃ actual, target.lowerInstr core.atom_table.val f base entry.params.val instruction
+            (CoreToFullSsa.programLink core) = some actual ∧
+          target.fetch ⟨f.mod_atom.val, CoreToFullSsa.blockPc f base row + index⟩ = some actual := by
+  cases target with
+  | extended tables blocks => exact linked_row_extended run member atRow
+  | reference tables =>
+    have reference : CoreToFullSsa.program core external = some tables := by
+      unfold program at run
+      split at run
+      · cases run
+        assumption
+      · obtain ⟨_, _, installed⟩ := Option.bind_eq_some_iff.mp run
+        cases installed
+    obtain ⟨base, compiled, compiledAt, lookup⟩ := reference_function reference member
+    obtain ⟨entry, head, _⟩ := Option.bind_eq_some_iff.mp compiledAt
+    let before := f.blocks.val.take row
+    let after := f.blocks.val.drop (row + 1)
+    have inside := (List.getElem?_eq_some_iff.mp atRow).1
+    have length : before.length = row := by simp [before, Nat.min_eq_left (Nat.le_of_lt inside)]
+    have layout : f.blocks.val = before ++ source :: after := by
+      have splitAt := List.take_append_drop row f.blocks.val
+      rw [List.drop_eq_getElem_cons inside, (List.getElem?_eq_some_iff.mp atRow).2] at splitAt
+      exact splitAt.symm
+    obtain ⟨code, translated, codeWidth, placed⟩ :=
+      BeamcProofs.Opt.FullPassSound.Gvn.lowered_function_block head layout compiledAt
+    obtain ⟨body, bodyRun, codeRun⟩ := Option.bind_eq_some_iff.mp translated
+    obtain ⟨term, termRun, codeEq⟩ := Option.bind_eq_some_iff.mp codeRun
+    have width := (List.mapM_eq_some_iff_forall₂.mp bodyRun).length_eq
+    have baseLe : base ≤ CoreToFullSsa.blockPc f base row := by
+      by_cases zero : row = 0
+      · simp [zero, CoreToFullSsa.blockPc]
+      · exact Nat.le_of_lt (CoreToFullSsa.blockPc_pos (Nat.pos_of_ne_zero zero) (Nat.le_of_lt inside))
+    have find (idx : Nat) (value : FullSsa.Block) (seen : code[idx]? = some value) :
+        (Program.reference tables).fetch ⟨f.mod_atom.val, CoreToFullSsa.blockPc f base row + idx⟩ =
+          some (.reference value) := by
+      have relative := (placed idx (List.getElem?_eq_some_iff.mp seen).1).trans seen
+      rw [length] at relative
+      have absolute := lookup _ (Array.getElem?_eq_some_iff.mp relative).1
+      simpa only [Program.fetch, relative, ← Nat.add_assoc, Nat.add_sub_cancel' baseLe, Option.map_some]
+        using congrArg (Option.map Block.reference) absolute
+    refine ⟨base, entry, term, head, termRun, ?_, ?_⟩
+    · apply find
+      rw [← Option.some.inj codeEq, width]
+      simp
+    · intro index instruction atIndex
+      obtain ⟨actual, bodyAt, lowered⟩ := mapM_at bodyRun atIndex
+      refine ⟨.reference actual, by simp [Program.lowerInstr, lowered], find index actual ?_⟩
+      rw [← Option.some.inj codeEq, List.getElem?_append_left (List.getElem?_eq_some_iff.mp bodyAt).1]
+      exact bodyAt
+
+/-- A retained instruction and its block terminator are fetched
 at positions computed by the actual whole-program linker. -/
 theorem linked_block {core : ssa.SsaProgram} {external : Exports}
-    {tables : FullSsa.Program} {blocks : Nat → Array Block} {f : ssa.SsaFunction}
+    {target : Program} {f : ssa.SsaFunction}
     {row index : Nat} {source : ssa.SsaBlock} {instruction : ssa.SsaInstr}
-    (run : program core external = some (.extended tables blocks))
+    (run : program core external = some target)
     (member : f ∈ core.functions.val) (atRow : f.blocks.val[row]? = some source)
     (atIndex : source.instrs.val[index]? = some instruction) :
     ∃ (base : Nat) (entry : List ssa.ValId) (body : Block) (term : FullSsa.Term),
-      instr core.atom_table.val f base entry instruction (CoreToFullSsa.programLink core) = some body ∧
+      target.lowerInstr core.atom_table.val f base entry instruction (CoreToFullSsa.programLink core) = some body ∧
       CoreToFullSsa.term f base entry (fun _ => none) source.term (CoreToFullSsa.programLink core) =
         some term ∧
-      (blocks f.mod_atom.val)[CoreToFullSsa.blockPc f base row + index]? = some body ∧
-      (blocks f.mod_atom.val)[CoreToFullSsa.blockPc f base row + source.instrs.val.length]? =
+      target.fetch ⟨f.mod_atom.val, CoreToFullSsa.blockPc f base row + index⟩ = some body ∧
+      target.fetch ⟨f.mod_atom.val, CoreToFullSsa.blockPc f base row + source.instrs.val.length⟩ =
         some (.reference (.control term)) := by
   obtain ⟨base, entry, term, _, terminator, termAt, bodyAt⟩ := linked_row run member atRow
   obtain ⟨actual, translated, placed⟩ := bodyAt index instruction atIndex
@@ -407,28 +674,62 @@ def landingValues (runtime : Runtime World) (kind : HandlerKind) (exc : Exceptio
 /-- At an edge emitted by `exc_edge`, the exception payload remains live
 through the synthetic jump to the reader. Ordinary guard-failure edges
 have no such payload. The handler carries the source slot and kind. -/
-def exceptionEdge (runtime : Runtime World) (s : State World) (target : Nat)
+def exceptionEdge (_runtime : Runtime World) (s : State World) (target : Nat)
     (handler : Handler) (exc : Exception) : TracedStep (State World) :=
-  jump runtime { s with frame := { s.frame with caught := some (handler, exc) } } target
+  let next := s.atPc target
+  .next [] { next with frame := { next.frame with caught := some (handler, exc) } }
+
+/-- The SSA edge carries no BEAM register number; the pending target value
+only needs the kind and exception. Source slot validation stays at the BEAM
+landing instruction. -/
+def ExceptionTarget.handler (edge : ExceptionTarget) : Handler :=
+  ⟨0, edge.pc, edge.kind⟩
+
+private def execPrimitive (runtime : Runtime World) (s : State World)
+    (op : Primitive) (args : List FullSsa.Operand) (writes : List Nat)
+    (fail : State World → Exception → TracedStep (State World)) :
+    TracedStep (State World) :=
+  match args.mapM (FullSsa.Operand.read s.frame.regs) with
+  | none => .stuck
+  | some values =>
+    match op.eval runtime s.currentModule s.process values with
+    | .malformed => .stuck
+    | .values defs process events =>
+      match FullSsa.bindResults s.frame.regs writes defs with
+      | none => .stuck
+      | some regs => .next events { s.advance.withRegs regs with process }
+    | .failed exception process events => (fail { s with process } exception).prepend events
+
+/-- The reference call routine receives a temporary handler derived from
+the instruction. Strip it from normal results and saved continuations.
+An immediate failure uses the same unwind rule and keeps the exception
+payload, callee events and updated process. -/
+private def execCaughtCall (runtime : Runtime World) (tables : FullSsa.Program) (s : State World)
+    (call : FullSsa.Term) (handler : ExceptionTarget) : TracedStep (State World) :=
+  if !s.frame.handlers.isEmpty then .stuck else
+    let localState := { s with frame := { s.frame with handlers := [handler.handler] }, stack := [] }
+    match FullSsa.execTerm runtime tables localState call with
+    | .next events next =>
+      let stack := match next.stack with
+        | [] => s.stack
+        | caller :: rest => { caller with frame := { caller.frame with handlers := [] } } :: (rest ++ s.stack)
+      .next events { next with frame := { next.frame with handlers := [] }, stack }
+    | .done events value => .done events value
+    | .blocked events suspended => .blocked events { suspended with stack := suspended.stack ++ s.stack }
+    | .stuck => .stuck
 
 def exec (runtime : Runtime World) (tables : FullSsa.Program) (s : State World) :
     Block → TracedStep (State World)
   | .reference block => FullSsa.exec runtime tables s block
   | .primitive op args writes failure =>
-    match args.mapM (FullSsa.Operand.read s.frame.regs) with
-    | none => .stuck
-    | some values =>
-      match op.eval runtime s.currentModule s.process values with
-      | .malformed => .stuck
-      | .values defs process events =>
-        match FullSsa.bindResults s.frame.regs writes defs with
-        | none => .stuck
-        | some regs => .next events { s.advance.withRegs regs with process }
-      | .failed exception process events =>
-        let next := { s with process }
-        (match failure with
-          | some target => jump runtime next target
-          | none => next.raise exception).prepend events
+    execPrimitive runtime s op args writes fun next exc =>
+      match failure with
+      | some target => jump runtime next target
+      | none => next.raise exc
+  | .caughtPrimitive op args writes handler =>
+    execPrimitive runtime s op args writes fun next exc =>
+      exceptionEdge runtime next handler.pc handler.handler exc
+  | .caughtCall call handler => execCaughtCall runtime tables s call handler
   | .landing kind writes =>
     match s.frame.caught with
     | some (handler, exc) =>
@@ -479,6 +780,79 @@ inductive PrimitiveBlock : Primitive → List FullSsa.Operand → List Nat → O
   | extended (op : Primitive) (args : List FullSsa.Operand) (writes : List Nat) (failure : Option Nat) :
       PrimitiveBlock op args writes failure (.primitive op args writes failure)
 
+theorem caught_primitive_step (runtime : Runtime World) (p : Program) (s : State World)
+    {op : Primitive} {args : List FullSsa.Operand} {writes : List Nat} {handler : ExceptionTarget}
+    {values : List FullVal} {exc : Exception} {process : Process World} {events : Trace}
+    (fetched : p.fetch s.frame.point = some (.caughtPrimitive op args writes handler))
+    (read : args.mapM (FullSsa.Operand.read s.frame.regs) = some values)
+    (eval : op.eval runtime s.currentModule s.process values = .failed exc process events) :
+    step runtime p s =
+      (exceptionEdge runtime { s with process } handler.pc handler.handler exc).prepend events := by
+  rw [step_of_fetch runtime p s fetched]
+  simp [exec, execPrimitive, read, eval]
+
+theorem ordinary_failure_step (runtime : Runtime World) (p : Program) (s : State World)
+    {op : Primitive} {args : List FullSsa.Operand} {writes : List Nat} {exit : Nat} {body : Block}
+    {values : List FullVal} {exc : Exception} {process : Process World} {events : Trace}
+    (fetched : p.fetch s.frame.point = some body) (ordinary : PrimitiveBlock op args writes (some exit) body)
+    (read : args.mapM (FullSsa.Operand.read s.frame.regs) = some values)
+    (eval : op.eval runtime s.currentModule s.process values = .failed exc process events) :
+    step runtime p s = (jump runtime { s with process } exit).prepend events := by
+  rw [step_of_fetch runtime p s fetched]
+  cases ordinary with
+  | reference =>
+    change Spec.Prim.eval runtime s.currentModule s.process _ _ = _ at eval
+    simp [exec, FullSsa.exec, FullSsa.execPrim, read, eval]
+  | extended => simp [exec, execPrimitive, read, eval]
+
+theorem caught_import_raised (runtime : Runtime World) (p : Program) (s : State World)
+    {args : List FullSsa.Operand} {handler : ExceptionTarget} {m n dst : Nat}
+    {values : List FullVal} {exc : Exception} {process : Process World} {event : Event}
+    (fetched : p.fetch s.frame.point = some (.caughtCall (.callImport m n args (.keep dst)) handler))
+    (plain : s.frame.handlers = [])
+    (read : args.mapM (FullSsa.Operand.read s.frame.regs) = some values)
+    (imported : p.tables.exports m n values.length = .builtin)
+    (outcome : runtime.callBif (s.charge runtime 1).2.process s.currentModule m n values =
+      (.raised exc, process, event)) :
+    step runtime p s =
+      (exceptionEdge runtime { s with process } handler.pc handler.handler exc).prepend
+        ((s.charge runtime 1).1 ++ [event]) := by
+  rw [step_of_fetch runtime p s fetched]
+  let localFrame : Frame := { s.frame with handlers := [handler.handler] }
+  let localState : State World := { s with frame := localFrame, stack := [] }
+  let charged := s.charge runtime 1
+  have localCharge : localState.charge runtime 1 = (charged.1, { charged.2 with frame := localFrame, stack := [] }) := by
+    rfl
+  have localRead : args.mapM (FullSsa.Operand.read localState.frame.regs) = some values := read
+  let landed : State World :=
+    ⟨⟨⟨s.currentModule, handler.pc⟩, s.frame.regs, [], some (handler.handler, exc)⟩, [], process⟩
+  have localRaise : ({ charged.2 with frame := localFrame, stack := [], process } : State World).raise exc =
+      .next [] landed := by
+    rw [State.raise, unwind.eq_def]
+    rfl
+  have localRun : FullSsa.execTerm runtime p.tables localState (.callImport m n args (.keep dst)) =
+      .next (charged.1 ++ [event]) landed := by
+    simp only [FullSsa.execTerm, localRead, callExt, localCharge, invokeExport, imported]
+    have moduleEq : ({ charged.2 with frame := localFrame, stack := [] } : State World).currentModule =
+        s.currentModule := rfl
+    rw [moduleEq, outcome]
+    change (({ charged.2 with frame := localFrame, stack := [], process } : State World).raise exc
+      |>.prepend [event] |>.prepend charged.1) = _
+    rw [localRaise]
+    simp [TracedStep.prepend]
+  simp only [exec, execCaughtCall, plain, List.isEmpty_nil]
+  change (match FullSsa.execTerm runtime p.tables localState (.callImport m n args (.keep dst)) with
+    | .next events next =>
+      let stack := match next.stack with
+        | [] => s.stack
+        | caller :: rest => { caller with frame := { caller.frame with handlers := [] } } :: (rest ++ s.stack)
+      TracedStep.next events { next with frame := { next.frame with handlers := [] }, stack }
+    | .done events value => TracedStep.done events value
+    | .blocked events suspended => TracedStep.blocked events { suspended with stack := suspended.stack ++ s.stack }
+    | .stuck => TracedStep.stuck) = _
+  rw [localRun]
+  simp [exceptionEdge, State.atPc, landed, State.currentModule, TracedStep.prepend, plain, charged]
+
 /-- The production compare instruction evaluates the boxed comparison into
 the very SSA slot consumed by its conditional terminator. -/
 theorem comparison_instruction {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
@@ -490,13 +864,8 @@ theorem comparison_instruction {f : ssa.SsaFunction} {base : Nat} {entry : List 
         [CoreToFullSsa.operand entry lhs, CoreToFullSsa.operand entry rhs]
         [CoreToFullSsa.slot entry dst] none) := by
   obtain ⟨dsts, args, rfl, destinations, operands⟩ := LiftCompare.comparison_emission emitted
-  change (match CoreToFullSsa.instr f base entry
-      (.Prim dsts (.Cmp kind) args none) link with
-    | some old => some (Block.reference old)
-    | none => some (Block.primitive (.comparison names kind)
-        (args.val.map (CoreToFullSsa.operand entry))
-        (dsts.val.map (CoreToFullSsa.slot entry)) none)) = _
-  simp [CoreToFullSsa.instr, CoreToFullSsa.prim, destinations, operands]
+  simp [instr, callEdge, primitiveBlock, CoreToFullSsa.instr, CoreToFullSsa.prim, prim,
+    destinations, operands, continuation_none]
 
 /-- A boolean-producing primitive followed by its branch executes the
 edge selected by that exact boolean slot. -/
@@ -527,7 +896,7 @@ theorem boolean_branch_transfer (runtime : Runtime World) (program : Program) (t
       simp [exec, FullSsa.exec, FullSsa.execPrim, readOperands, evaluates,
         FullSsa.bindResults, compared, State.advance, State.withRegs, State.atPc]
     case extended =>
-      simp [exec, readOperands, evaluates,
+      simp [exec, execPrimitive, readOperands, evaluates,
         FullSsa.bindResults, compared, State.advance, State.withRegs, State.atPc]
   have nextCode : program.fetch compared.frame.point =
       some (.reference (.control (.condBr (.param (dst + 1)) yes no))) := branchAt
