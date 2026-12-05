@@ -3,6 +3,7 @@ import BeamcProofs.Opt.Extracted.BsmFailureUses
 import BeamcProofs.Opt.Extracted.BsmSimulation
 import BeamcProofs.Opt.Extracted.BsmSoleUse
 import BeamcProofs.Opt.Extracted.FactOperands
+import BeamcProofs.Opt.FullPassSound.Licm.Budget
 
 namespace BeamcProofs.Opt.Extracted.Bsm
 
@@ -360,6 +361,25 @@ private theorem option_map_some_of {α β : Type} {x : Option α} {f : α → β
   cases x with
   | none => cases h
   | some a => exact ⟨a, rfl, Option.some.inj h⟩
+
+private theorem eraseRuntimeEvents_charge (runtime : Runtime World) (s : State World) (cost : Nat) :
+    eraseRuntimeEvents (s.charge runtime cost).1 = [] := by
+  simp only [State.charge, Spec.charge]
+  split <;> rfl
+
+private theorem sameProcess_eq_with_reds {pS pT : Process World} (h : SameProcess pS pT) :
+    pS = { pT with reds := pS.reds } := by
+  cases pS; cases pT
+  simp only [SameProcess, Process.mk.injEq] at h
+  obtain ⟨rfl, _, rfl, rfl, rfl⟩ := h
+  rfl
+
+private theorem prim_eval_sameProcess (runtime : Runtime World) (caller : Nat)
+    {pS pT : Process World} (hproc : SameProcess pS pT) (op : Prim) (args : List FullVal) :
+    op.eval runtime caller pS args =
+      FullPassSound.Licm.outcomeBudget pS.reds (op.eval runtime caller pT args) := by
+  rw [sameProcess_eq_with_reds hproc]
+  exact FullPassSound.Licm.primitive_budget runtime caller pT pS.reds op args
 
 private theorem jump_step_eq (runtime : Runtime World) (s : State World) (tgt : Nat) :
     ∃ tr, jump runtime s tgt = .next tr (startFailureState runtime s tgt) ∧
@@ -780,25 +800,27 @@ theorem Site.retained_of_soleUse_prim {runtime : Runtime World} {source target :
     (hsrcCode : CoreToFullSsa.codeAt source s = some (.prim pbS))
     (htgtCode : CoreToFullSsa.codeAt target t = some (.prim pbT))
     (hop : pbS.op = pbT.op)
-    (hproc : s.process = t.process)
+    (hproc : SameProcess s.process t.process)
     (hmod : s.currentModule = t.currentModule)
     (hvals : ValuesExcept edit.rest exempt beforeEntry afterEntry s.frame.regs t.frame.regs)
     (hexempt : ∀ u ∈ us.val, u ≠ edit.parameter → ¬ exempt u)
     (hdsts : ∀ (dsts : List ssa.ValId), pbS.replacements = dsts.map (CoreToFullSsa.slot beforeEntry) →
       pbT.replacements = dsts.map (CoreToFullSsa.slot afterEntry) →
       ∀ d ∈ dsts, TablePreservesDstExcept edit.rest exempt d)
-    (hnextRel : ∀ proc rS rT,
+    (hnextRel : ∀ procS procT rS rT,
+      SameProcess procS procT →
       ValuesExcept edit.rest exempt beforeEntry afterEntry rS rT →
-      related ({ s with process := proc }.advance.withRegs rS)
-        ({ t with process := proc }.advance.withRegs rT))
-    (hfailRel : ∀ exc proc tr,
+      related ({ s with process := procS }.advance.withRegs rS)
+        ({ t with process := procT }.advance.withRegs rT))
+    (hfailRel : ∀ exc procS procT tr,
+      SameProcess procS procT →
       match pbS.failBlock, pbT.failBlock with
       | some pS, some pT =>
-        related (startFailureState runtime { s with process := proc } pS)
-          (startFailureState runtime { t with process := proc } pT)
+        related (startFailureState runtime { s with process := procS } pS)
+          (startFailureState runtime { t with process := procT } pT)
       | none, none =>
         MatchStep (step runtime source) related s
-          ((({ t with process := proc } : State World).raise exc).prepend tr)
+          ((({ t with process := procT } : State World).raise exc).prepend tr)
       | _, _ => False) :
     Site runtime source target edit related s t := by
   have hnotMem : edit.parameter ∉ us.val := (hsole b blk hblk).2 k ins hins hne us huses
@@ -820,40 +842,47 @@ theorem Site.retained_of_soleUse_prim {runtime : Runtime World} {source target :
   | some args =>
     dsimp only
     have hreadS : pbS.args.mapM (Operand.read s.frame.regs) = some args := hargs.trans hreadT
+    have hevalRel := prim_eval_sameProcess runtime t.currentModule hproc pbT.op args
     cases heval : pbT.op.eval runtime t.currentModule t.process args with
     | malformed => trivial
-    | values defs proc tr =>
+    | values defs procT tr =>
+      rw [heval] at hevalRel
+      dsimp only [FullPassSound.Licm.outcomeBudget] at hevalRel
+      have hprocSame : SameProcess { procT with reds := s.process.reds } procT := rfl
       dsimp only [bindResults]
       by_cases hlen : pbT.replacements.length = defs.length
       · have hlenS : pbS.replacements.length = defs.length := by
           rw [hrepS, List.length_map]; rw [hrepT, List.length_map] at hlen; exact hlen
         simp only [hlen, ↓reduceIte]
         have hstepS : step runtime source s =
-            .next tr ({ s with process := proc }.advance.withRegs
+            .next tr ({ s with process := { procT with reds := s.process.reds } }.advance.withRegs
               ((pbS.replacements.zip defs).foldl (fun v (slot, x) => v.write slot x) s.frame.regs)) := by
           rw [hsrc]
-          simp only [execPrim, hreadS, hop, hmod, hproc, heval, bindResults, hlenS, ↓reduceIte]
+          simp only [execPrim, hreadS, hop, hmod, hevalRel, bindResults, hlenS, ↓reduceIte]
         refine ⟨_, _, Steps.next hstepS (.refl _), by simp, ?_⟩
         rw [hrepS, hrepT]
-        exact hnextRel proc _ _ (hvals.foldl_write dsts defs hpres)
+        exact hnextRel _ _ _ _ hprocSame (hvals.foldl_write dsts defs hpres)
       · simp only [hlen, ↓reduceIte]; trivial
-    | failed exc proc tr =>
+    | failed exc procT tr =>
+      rw [heval] at hevalRel
+      dsimp only [FullPassSound.Licm.outcomeBudget] at hevalRel
+      have hprocSame : SameProcess { procT with reds := s.process.reds } procT := rfl
       dsimp only
-      have hfail := hfailRel exc proc tr
+      have hfail := hfailRel exc { procT with reds := s.process.reds } procT tr hprocSame
       cases hfbS : pbS.failBlock <;> cases hfbT : pbT.failBlock <;>
         rw [hfbS, hfbT] at hfail
       · exact hfail
       · exact False.elim hfail
       · exact False.elim hfail
       · rename_i pS pT
-        obtain ⟨trS, hjS, hevS⟩ := jump_step_eq runtime { s with process := proc } pS
-        obtain ⟨trT, hjT, hevT⟩ := jump_step_eq runtime { t with process := proc } pT
+        obtain ⟨trS, hjS, hevS⟩ := jump_step_eq runtime { s with process := { procT with reds := s.process.reds } } pS
+        obtain ⟨trT, hjT, hevT⟩ := jump_step_eq runtime { t with process := procT } pT
         have hstepS : step runtime source s =
-            .next (tr ++ trS) (startFailureState runtime { s with process := proc } pS) := by
+            .next (tr ++ trS) (startFailureState runtime { s with process := { procT with reds := s.process.reds } } pS) := by
           rw [hsrc]
-          simp only [execPrim, hreadS, hop, hmod, hproc, heval, hfbS, hjS, TracedStep.prepend]
+          simp only [execPrim, hreadS, hop, hmod, hevalRel, hfbS, hjS, TracedStep.prepend]
         simp only [hjT, TracedStep.prepend]
-        exact ⟨_, startFailureState runtime { s with process := proc } pS,
+        exact ⟨_, startFailureState runtime { s with process := { procT with reds := s.process.reds } } pS,
           Steps.next hstepS (.refl _),
           by simp only [List.append_nil, eraseRuntimeEvents_append, hevS, hevT], hfail⟩
 
@@ -2534,15 +2563,15 @@ theorem Site.headerPrefixLine_of_discard {runtime : Runtime World} {source targe
 
 /-- **Constructive `Site.retained` discharge for header-prefix `.RedsCheck` instructions**
 (`CoreToFullSsa.instr ... (.RedsCheck cost) = some (.control (.checkReductions cost.val))`):
-only requires `s.process.reds = t.process.reds` (NOT `s.process.heap = t.process.heap`), so it
-applies directly inside the plain-edge header-prefix window with a cursor heap delta! -/
+requires neither `s.process.heap = t.process.heap` nor `s.process.reds = t.process.reds`
+(`MatchStep` compares only `eraseRuntimeEvents`, and `State.charge` emits only runtime
+preemption events). -/
 theorem Site.headerPrefixRedsCheck {runtime : Runtime World} {source target : Program}
     {before after : ssa.SsaFunction} {facts next : opt.facts.Facts} {fi h : Usize}
     {edit : Hoist before after facts next fi h}
     {related : State World → State World → Prop} {s t : State World} {cost : Nat}
     (hsrcCode : CoreToFullSsa.codeAt source s = some (.control (.checkReductions cost)))
     (htgtCode : CoreToFullSsa.codeAt target t = some (.control (.checkReductions cost)))
-    (hreds : s.process.reds = t.process.reds)
     (hnext : related (s.charge runtime cost).2.advance (t.charge runtime cost).2.advance) :
     Site runtime source target edit related s t := by
   apply Site.retained
@@ -2554,11 +2583,10 @@ theorem Site.headerPrefixRedsCheck {runtime : Runtime World} {source target : Pr
     change (match CoreToFullSsa.codeAt target t with | none => TracedStep.stuck | some x => exec runtime target t x) = _
     rw [htgtCode]
     simp [exec, execTerm, State.charge]
-  have htr : (s.charge runtime cost).1 = (t.charge runtime cost).1 := by
-    simp [State.charge, hreds]
   rw [htgt]
   exact ⟨(s.charge runtime cost).1 ++ [], (s.charge runtime cost).2.advance,
-    Steps.next hsrc (.refl _), by simp [htr], hnext⟩
+    Steps.next hsrc (.refl _),
+    by simp [eraseRuntimeEvents_charge], hnext⟩
 
 /-! ### Whole-Function Multi-Step Trace Refinement Composition -/
 
@@ -2602,7 +2630,6 @@ inductive WholeFunctionSite (runtime : Runtime World) (source target : Program)
   | headerPrefixRedsCheck {cost : Nat} :
       CoreToFullSsa.codeAt source s = some (.control (.checkReductions cost)) →
       CoreToFullSsa.codeAt target t = some (.control (.checkReductions cost)) →
-      s.process.reds = t.process.reds →
       related (s.charge runtime cost).2.advance (t.charge runtime cost).2.advance →
       WholeFunctionSite runtime source target edit hsole related s t
   | hoistedJump
@@ -2661,25 +2688,27 @@ inductive WholeFunctionSite (runtime : Runtime World) (source target : Program)
       CoreToFullSsa.codeAt source s = some (.prim pbS) →
       CoreToFullSsa.codeAt target t = some (.prim pbT) →
       s.currentModule = t.currentModule →
-      s.process = t.process →
+      SameProcess s.process t.process →
       ValuesExcept edit.rest exempt beforeEntry afterEntry s.frame.regs t.frame.regs →
       (∀ u ∈ us.val, u ≠ edit.parameter → ¬ exempt u) →
       (∀ dsts : List ssa.ValId,
         pbS.replacements = dsts.map (CoreToFullSsa.slot beforeEntry) →
         pbT.replacements = dsts.map (CoreToFullSsa.slot afterEntry) →
         ∀ d ∈ dsts, TablePreservesDstExcept edit.rest exempt d) →
-      (∀ proc rS rT,
+      (∀ procS procT rS rT,
+        SameProcess procS procT →
         ValuesExcept edit.rest exempt beforeEntry afterEntry rS rT →
-        related ({ s with process := proc }.advance.withRegs rS)
-          ({ t with process := proc }.advance.withRegs rT)) →
-      (∀ exc proc tr,
+        related ({ s with process := procS }.advance.withRegs rS)
+          ({ t with process := procT }.advance.withRegs rT)) →
+      (∀ exc procS procT tr,
+        SameProcess procS procT →
         match pbS.failBlock, pbT.failBlock with
         | some pS, some pT =>
-          related (startFailureState runtime { s with process := proc } pS)
-            (startFailureState runtime { t with process := proc } pT)
+          related (startFailureState runtime { s with process := procS } pS)
+            (startFailureState runtime { t with process := procT } pT)
         | none, none =>
           MatchStep (step runtime source) related s
-            ((({ t with process := proc } : State World).raise exc).prepend tr)
+            ((({ t with process := procT } : State World).raise exc).prepend tr)
         | _, _ => False) →
       WholeFunctionSite runtime source target edit hsole related s t
   | retainedControlInstr
@@ -2752,8 +2781,8 @@ theorem WholeFunctionSite.toSite {runtime : Runtime World} {source target : Prog
   | removed row hread hst hmatch => exact Site.removed row hread hst hmatch
   | headerPrefixLine hsrcCode htgtCode hnext =>
     exact Site.headerPrefixLine_of_discard hsrcCode htgtCode hnext
-  | headerPrefixRedsCheck hsrcCode htgtCode hreds hnext =>
-    exact Site.headerPrefixRedsCheck hsrcCode htgtCode hreds hnext
+  | headerPrefixRedsCheck hsrcCode htgtCode hnext =>
+    exact Site.headerPrefixRedsCheck hsrcCode htgtCode hnext
   | hoistedJump hblk hterm huses hlenRew hotherRew hpidxLt horigAt horigRead hsubst hprojS hprojT
       hsrcCode htgtCode hhdrS hhdrT hparamsEq hvals hexempt hjumpRel =>
     exact Site.hoistedJump_of_soleUse hsole hblk hterm huses hlenRew hotherRew hpidxLt horigAt
@@ -3464,162 +3493,324 @@ theorem codeAt_term_of_function {program : Program} {f : ssa.SsaFunction}
 
 /-! ### Full Machine-State Relation (`HoistStateRel`) & Direct `WholeFunctionSite` Discharge -/
 
-/-- Process-level relation across the 5 `Hoist` execution phases:
-- `exact`: `t.process = s.process` (normal execution & context-edge header prefix);
-- `cursorPushed slice`: `t.process = { s.process with heap := s.process.heap.push ⟨slice, 0⟩ }`
+/-- Exemption predicate for the `FailureReachable` failure region after `Site.failed`:
+`source` crossed `Jump h args` (writing all `edit.block.params.val`) before failing to
+`edit.fail`, whereas `target` failed directly from `pred` without entering `h`. By
+`Hoist.failure_region`, no block reachable from `edit.fail` without re-entering `h` reads any
+`q ∈ edit.block.params.val`, so exempting `edit.block.params.val` preserves soundness across
+the entire failure region until return or re-entry into `h`. -/
+def HoistExemptFailure (before : ssa.SsaFunction) {after : ssa.SsaFunction}
+    {facts next : opt.facts.Facts} {fi h : Usize}
+    (edit : Hoist before after facts next fi h) (id : ssa.ValId) : Prop :=
+  HoistExemptMain before edit id ∨ id ∈ edit.block.params.val
+
+theorem valuesExcept_main_to_failure {before after : ssa.SsaFunction}
+    {facts next : opt.facts.Facts} {fi h : Usize}
+    {edit : Hoist before after facts next fi h}
+    {beforeEntry afterEntry : List ssa.ValId} {rS rT : RegFile}
+    (hvals : ValuesExcept edit.rest (HoistExemptMain before edit) beforeEntry afterEntry rS rT) :
+    ValuesExcept edit.rest (HoistExemptFailure before edit) beforeEntry afterEntry rS rT :=
+  fun id hne => hvals id (fun hm => hne (Or.inl hm))
+
+private theorem sameProcess_charge_left (runtime : Runtime World) (cost : Nat)
+    {s : State World} {pT : Process World} (h : SameProcess s.process pT) :
+    SameProcess (s.charge runtime cost).2.process pT := by
+  simpa [SameProcess, State.charge] using h
+
+private theorem sameProcess_charge_right (runtime : Runtime World) (cost : Nat)
+    {pS : Process World} {t : State World} (h : SameProcess pS t.process) :
+    SameProcess pS (t.charge runtime cost).2.process := by
+  simpa [SameProcess, State.charge] using h
+
+/-- Process-level relation across the `Hoist` execution phases, modulo scheduler reduction budget
+(`ProgramSimulation.SameProcess`, ignoring `reds` so `Site.failed` and relocated backward jumps
+with differing reduction charges remain related):
+- `exact`: `SameProcess pS pT` (normal execution, failure region, context-edge header prefix);
+- `cursorPushed slice`: `SameProcess { pS with heap := pS.heap.push ⟨slice, 0⟩ } pT`
   (plain-edge window after `Site.inserted` allocates the cursor early and before `Site.removed`
   catches up on `s.process`). -/
 inductive HoistProcessRel : Option BitSlice → Process World → Process World → Prop where
-  | exact {p : Process World} : HoistProcessRel none p p
-  | cursorPushed (slice : BitSlice) {p : Process World} :
-      HoistProcessRel (some slice) p { p with heap := p.heap.push ⟨slice, 0⟩ }
+  | exact {pS pT : Process World} : SameProcess pS pT → HoistProcessRel none pS pT
+  | cursorPushed (slice : BitSlice) {pS pT : Process World} :
+      SameProcess { pS with heap := pS.heap.push ⟨slice, 0⟩ } pT →
+      HoistProcessRel (some slice) pS pT
 
-theorem HoistProcessRel.reds_eq {pending : Option BitSlice} {pS pT : Process World}
-    (h : HoistProcessRel pending pS pT) : pS.reds = pT.reds := by
-  cases h <;> rfl
+theorem HoistProcessRel.charge_left (runtime : Runtime World) (cost : Nat)
+    {pending : Option BitSlice} {s t : State World}
+    (h : HoistProcessRel pending s.process t.process) :
+    HoistProcessRel pending (s.charge runtime cost).2.process t.process := by
+  cases h with
+  | exact hs => exact .exact (sameProcess_charge_left runtime cost hs)
+  | cursorPushed slice hs =>
+    exact .cursorPushed slice (by simpa [SameProcess, State.charge] using hs)
+
+theorem HoistProcessRel.charge_right (runtime : Runtime World) (cost : Nat)
+    {pending : Option BitSlice} {s t : State World}
+    (h : HoistProcessRel pending s.process t.process) :
+    HoistProcessRel pending s.process (t.charge runtime cost).2.process := by
+  cases h with
+  | exact hs => exact .exact (sameProcess_charge_right runtime cost hs)
+  | cursorPushed slice hs =>
+    exact .cursorPushed slice (sameProcess_charge_right runtime cost hs)
 
 theorem HoistProcessRel.charge_preserve (runtime : Runtime World) (cost : Nat)
     {pending : Option BitSlice} {s t : State World}
     (h : HoistProcessRel pending s.process t.process) :
-    HoistProcessRel pending (s.charge runtime cost).2.process (t.charge runtime cost).2.process := by
-  cases s; cases t
-  simp only [State.charge] at h ⊢
-  cases h with
-  | exact => exact .exact
-  | cursorPushed slice => exact .cursorPushed slice
+    HoistProcessRel pending (s.charge runtime cost).2.process (t.charge runtime cost).2.process :=
+  (h.charge_left runtime cost).charge_right runtime cost
 
-theorem Started.charge_preserve (runtime : Runtime World) (cost : Nat)
+/-- `Started` up to scheduler reduction budget (`SameProcess`): `s.process` can execute
+`BsStartMatch` on `origVal` to yield `procS'` with `SameProcess procS' t.process`. Invariant
+under independent `State.charge` steps on EITHER `s` or `t`. -/
+def StartedUpToReds (pS : Process World) (origVal : FullVal) (addr : Nat) (pT : Process World) : Prop :=
+  ∃ pS', Started pS origVal addr pS' ∧ SameProcess pS' pT
+
+theorem StartedUpToReds.charge_left (runtime : Runtime World) (cost : Nat)
+    {s : State World} {pT : Process World} {origVal : FullVal} {addr : Nat}
+    (hst : StartedUpToReds s.process origVal addr pT) :
+    StartedUpToReds (s.charge runtime cost).2.process origVal addr pT := by
+  obtain ⟨pS', hst', hsame⟩ := hst
+  rcases hst' with ⟨slice, rfl, rfl, rfl⟩ | ⟨rfl, hlive, rfl⟩
+  · refine ⟨{ (s.charge runtime cost).2.process with
+        heap := (s.charge runtime cost).2.process.heap.push ⟨slice, 0⟩ },
+      Or.inl ⟨slice, rfl, by simp [State.charge], rfl⟩, ?_⟩
+    simpa [SameProcess, State.charge] using hsame
+  · refine ⟨(s.charge runtime cost).2.process,
+      Or.inr ⟨rfl, by simpa [State.charge] using hlive, rfl⟩, ?_⟩
+    exact sameProcess_charge_left runtime cost hsame
+
+theorem StartedUpToReds.charge_right (runtime : Runtime World) (cost : Nat)
+    {pS : Process World} {t : State World} {origVal : FullVal} {addr : Nat}
+    (hst : StartedUpToReds pS origVal addr t.process) :
+    StartedUpToReds pS origVal addr (t.charge runtime cost).2.process := by
+  obtain ⟨pS', hst', hsame⟩ := hst
+  exact ⟨pS', hst', sameProcess_charge_right runtime cost hsame⟩
+
+theorem StartedUpToReds.charge_preserve (runtime : Runtime World) (cost : Nat)
     {s t : State World} {origVal : FullVal} {addr : Nat}
-    (hst : Started s.process origVal addr t.process) :
-    Started (s.charge runtime cost).2.process origVal addr (t.charge runtime cost).2.process := by
-  rcases hst with ⟨slice, rfl, rfl, ht⟩ | ⟨rfl, hlive, ht⟩
-  · left
-    refine ⟨slice, rfl, by simp [State.charge], ?_⟩
-    dsimp only [State.charge]
-    rw [ht]
-  · right
-    refine ⟨rfl, by simpa [State.charge] using hlive, ?_⟩
-    dsimp only [State.charge]
-    rw [ht]
+    (hst : StartedUpToReds s.process origVal addr t.process) :
+    StartedUpToReds (s.charge runtime cost).2.process origVal addr (t.charge runtime cost).2.process :=
+  (hst.charge_left runtime cost).charge_right runtime cost
 
-/-- Frame metadata agreement (`currentModule`, `stack`, exception `handlers`, `caught`). -/
-def HoistFrameMeta (s t : State World) : Prop :=
+/-- Per-frame saved continuation relation for non-tail calls (`retainedControlInstr`),
+supporting both frames inside the rewritten function `fi` (in `main` or `failureRegion` phase,
+with relocated return PCs and `ValuesExcept` registers) and frames in any other function
+(including same-module functions placed after `fi`, via `ProgramSimulation.ContinuationAgreement`). -/
+inductive HoistContRel {before after : ssa.SsaFunction} {facts next : opt.facts.Facts}
+    {fi h : Usize} (edit : Hoist before after facts next fi h)
+    (baseBefore baseAfter : Nat) (beforeEntry afterEntry : List ssa.ValId)
+    (extLayout : Relocation) : Continuation → Continuation → Prop where
+  | inMain (b row : Nat) {cS cT : Continuation} (dsts : List ssa.ValId) :
+      cS.frame.point.modAtom = cT.frame.point.modAtom →
+      cS.frame.handlers = cT.frame.handlers →
+      cS.frame.caught = cT.frame.caught →
+      cS.frame.point.pc = CoreToFullSsa.blockPc before baseBefore b + row →
+      cT.frame.point.pc = CoreToFullSsa.blockPc after baseAfter b +
+        (if b = h.val ∧ edit.index.val < row then row - 1 else row) →
+      ValuesExcept edit.rest (HoistExemptMain before edit) beforeEntry afterEntry cS.frame.regs cT.frame.regs →
+      cS.workerDsts.getD [cS.dst] = dsts.map (CoreToFullSsa.slot beforeEntry) →
+      cT.workerDsts.getD [cT.dst] = dsts.map (CoreToFullSsa.slot afterEntry) →
+      (∀ d ∈ dsts, TablePreservesDstExcept edit.rest (HoistExemptMain before edit) d) →
+      HoistContRel edit baseBefore baseAfter beforeEntry afterEntry extLayout cS cT
+  | inFailure (b : Usize) (row : Nat) {cS cT : Continuation} (dsts : List ssa.ValId) :
+      FailureReachable before h (UScalar.cast .Usize edit.fail) b →
+      cS.frame.point.modAtom = cT.frame.point.modAtom →
+      cS.frame.handlers = cT.frame.handlers →
+      cS.frame.caught = cT.frame.caught →
+      cS.frame.point.pc = CoreToFullSsa.blockPc before baseBefore b.val + row →
+      cT.frame.point.pc = CoreToFullSsa.blockPc after baseAfter b.val + row →
+      ValuesExcept edit.rest (HoistExemptFailure before edit) beforeEntry afterEntry cS.frame.regs cT.frame.regs →
+      cS.workerDsts.getD [cS.dst] = dsts.map (CoreToFullSsa.slot beforeEntry) →
+      cT.workerDsts.getD [cT.dst] = dsts.map (CoreToFullSsa.slot afterEntry) →
+      (∀ d ∈ dsts, TablePreservesDstExcept edit.rest (HoistExemptFailure before edit) d) →
+      HoistContRel edit baseBefore baseAfter beforeEntry afterEntry extLayout cS cT
+  | inExternal {cS cT : Continuation} :
+      ContinuationAgreement extLayout cS cT →
+      HoistContRel edit baseBefore baseAfter beforeEntry afterEntry extLayout cS cT
+
+/-- Frame metadata & per-frame call-stack agreement (`currentModule`, `List.Forall₂ HoistContRel`,
+exception `handlers`, `caught`). -/
+def HoistFrameMeta {before after : ssa.SsaFunction} {facts next : opt.facts.Facts}
+    {fi h : Usize} (edit : Hoist before after facts next fi h)
+    (baseBefore baseAfter : Nat) (beforeEntry afterEntry : List ssa.ValId)
+    (extLayout : Relocation) (s t : State World) : Prop :=
   s.currentModule = t.currentModule ∧
-  s.stack = t.stack ∧
+  List.Forall₂ (HoistContRel edit baseBefore baseAfter beforeEntry afterEntry extLayout) s.stack t.stack ∧
   s.frame.handlers = t.frame.handlers ∧
   s.frame.caught = t.frame.caught
 
-theorem HoistFrameMeta.advance {s t : State World} (h : HoistFrameMeta s t) :
-    HoistFrameMeta s.advance t.advance := h
+theorem HoistFrameMeta.advance {before after : ssa.SsaFunction} {facts next : opt.facts.Facts}
+    {fi h : Usize} {edit : Hoist before after facts next fi h}
+    {baseBefore baseAfter : Nat} {beforeEntry afterEntry : List ssa.ValId}
+    {extLayout : Relocation} {s t : State World}
+    (h : HoistFrameMeta edit baseBefore baseAfter beforeEntry afterEntry extLayout s t) :
+    HoistFrameMeta edit baseBefore baseAfter beforeEntry afterEntry extLayout s.advance t.advance := h
 
-theorem HoistFrameMeta.withRegs {s t : State World} {rS rT : RegFile} (h : HoistFrameMeta s t) :
-    HoistFrameMeta (s.withRegs rS) (t.withRegs rT) := h
+theorem HoistFrameMeta.withRegs {before after : ssa.SsaFunction} {facts next : opt.facts.Facts}
+    {fi h : Usize} {edit : Hoist before after facts next fi h}
+    {baseBefore baseAfter : Nat} {beforeEntry afterEntry : List ssa.ValId}
+    {extLayout : Relocation} {s t : State World} {rS rT : RegFile}
+    (h : HoistFrameMeta edit baseBefore baseAfter beforeEntry afterEntry extLayout s t) :
+    HoistFrameMeta edit baseBefore baseAfter beforeEntry afterEntry extLayout
+      (s.withRegs rS) (t.withRegs rT) := h
 
-theorem HoistFrameMeta.charge (runtime : Runtime World) (cost : Nat) {s t : State World}
-    (h : HoistFrameMeta s t) :
-    HoistFrameMeta (s.charge runtime cost).2 (t.charge runtime cost).2 := h
+theorem HoistFrameMeta.charge_left (runtime : Runtime World) (cost : Nat)
+    {before after : ssa.SsaFunction} {facts next : opt.facts.Facts}
+    {fi h : Usize} {edit : Hoist before after facts next fi h}
+    {baseBefore baseAfter : Nat} {beforeEntry afterEntry : List ssa.ValId}
+    {extLayout : Relocation} {s t : State World}
+    (h : HoistFrameMeta edit baseBefore baseAfter beforeEntry afterEntry extLayout s t) :
+    HoistFrameMeta edit baseBefore baseAfter beforeEntry afterEntry extLayout
+      (s.charge runtime cost).2 t := h
 
-/-- **Full Machine-State Relation (`HoistStateRel`) across all 5 execution phases of a `Hoist` edit:**
-Bundles `HoistFrameMeta` (`currentModule`, `stack`, `handlers`, `caught`), `HoistProcessRel`
-(including the exact plain-edge cursor heap push), `CoreToFullSsa.blockPc` PC alignment,
-and the phase-exact `ValuesExcept` register invariant:
-- `main b row`: normal execution outside the hoisted window (`s.process = t.process`,
-  `ValuesExcept edit.rest (HoistExemptMain before edit)`, `s.pc = blockPc before b + row`,
-  `t.pc = blockPc after b + (if b = h ∧ edit.index < row then row - 1 else row)`);
+theorem HoistFrameMeta.charge_right (runtime : Runtime World) (cost : Nat)
+    {before after : ssa.SsaFunction} {facts next : opt.facts.Facts}
+    {fi h : Usize} {edit : Hoist before after facts next fi h}
+    {baseBefore baseAfter : Nat} {beforeEntry afterEntry : List ssa.ValId}
+    {extLayout : Relocation} {s t : State World}
+    (h : HoistFrameMeta edit baseBefore baseAfter beforeEntry afterEntry extLayout s t) :
+    HoistFrameMeta edit baseBefore baseAfter beforeEntry afterEntry extLayout
+      s (t.charge runtime cost).2 := h
+
+theorem HoistFrameMeta.charge (runtime : Runtime World) (cost : Nat)
+    {before after : ssa.SsaFunction} {facts next : opt.facts.Facts}
+    {fi h : Usize} {edit : Hoist before after facts next fi h}
+    {baseBefore baseAfter : Nat} {beforeEntry afterEntry : List ssa.ValId}
+    {extLayout : Relocation} {s t : State World}
+    (h : HoistFrameMeta edit baseBefore baseAfter beforeEntry afterEntry extLayout s t) :
+    HoistFrameMeta edit baseBefore baseAfter beforeEntry afterEntry extLayout
+      (s.charge runtime cost).2 (t.charge runtime cost).2 := h
+
+/-- **Full Machine-State Relation (`HoistStateRel`) across all execution phases of a `Hoist` edit:**
+Bundles `HoistFrameMeta` (`currentModule`, per-frame `List.Forall₂ HoistContRel` call stack,
+`handlers`, `caught`), `HoistProcessRel` / `SameProcess` (modulo scheduler `reds` + exact
+plain-edge cursor heap push), `CoreToFullSsa.blockPc` PC alignment, and phase-exact
+`ValuesExcept` register agreement:
+- `main b row`: normal execution outside the hoisted window (`SameProcess s.process t.process`,
+  `ValuesExcept edit.rest (HoistExemptMain before edit)`);
 - `predHoisted pred row nm pending origVal addr`: on a plain predecessor `pred` right after
   `Site.inserted` wrote cursor `addr` into fresh `nm`, before crossing `hoistedJump`;
 - `headerPrefix k hk pending origVal addr`: inside header block `h` at `0 ≤ k ≤ edit.index`
-  (`s.pc = blockPc before h + k`, `t.pc = blockPc after h + k`, `ValuesExcept ... HoistExemptPrefix`,
-  `s.regs[edit.parameter] = some origVal`, `t.regs[edit.parameter] = some (.matchCtx addr)`,
-  `HoistProcessRel pending s.process t.process`, `Started s.process origVal addr t.process`);
-- `external`: execution outside the rewritten function `fi` (`s = t`). -/
+  (`ValuesExcept ... HoistExemptPrefix`, `HoistProcessRel`, `StartedUpToReds`);
+- `failureRegion b row`: inside the `FailureReachable` failure region after `Site.failed`
+  (`SameProcess s.process t.process`, `ValuesExcept ... HoistExemptFailure` exempting
+  `edit.block.params.val` per `Hoist.failure_region`);
+- `external`: execution outside `fi` (including same-module functions after `fi` with shifted
+  `base` via `extLayout`, `FrameAgreement extLayout`, `List.Forall₂ HoistContRel`, and
+  `SameProcess s.process t.process`). -/
 inductive HoistStateRel {before after : ssa.SsaFunction} {facts next : opt.facts.Facts}
     {fi h : Usize} (edit : Hoist before after facts next fi h)
-    (baseBefore baseAfter : Nat) (beforeEntry afterEntry : List ssa.ValId) :
+    (baseBefore baseAfter : Nat) (beforeEntry afterEntry : List ssa.ValId)
+    (extLayout : Relocation) :
     State World → State World → Prop where
   | main (b row : Nat) {s t : State World} :
-      HoistFrameMeta s t →
-      s.process = t.process →
+      HoistFrameMeta edit baseBefore baseAfter beforeEntry afterEntry extLayout s t →
+      SameProcess s.process t.process →
       s.frame.point.pc = CoreToFullSsa.blockPc before baseBefore b + row →
       t.frame.point.pc = CoreToFullSsa.blockPc after baseAfter b +
         (if b = h.val ∧ edit.index.val < row then row - 1 else row) →
       ValuesExcept edit.rest (HoistExemptMain before edit) beforeEntry afterEntry s.frame.regs t.frame.regs →
-      HoistStateRel edit baseBefore baseAfter beforeEntry afterEntry s t
+      HoistStateRel edit baseBefore baseAfter beforeEntry afterEntry extLayout s t
   | predHoisted (pred row : Nat) (nm : ssa.ValId) (pending : Option BitSlice)
       (origVal : FullVal) (addr : Nat) {s t : State World} :
-      HoistFrameMeta s t →
+      HoistFrameMeta edit baseBefore baseAfter beforeEntry afterEntry extLayout s t →
       HoistProcessRel pending s.process t.process →
-      Started s.process origVal addr t.process →
+      StartedUpToReds s.process origVal addr t.process →
       s.frame.point.pc = CoreToFullSsa.blockPc before baseBefore pred + row →
       t.frame.point.pc = CoreToFullSsa.blockPc after baseAfter pred + (row + 1) →
       ValuesExcept edit.rest (HoistExemptMain before edit) beforeEntry afterEntry s.frame.regs t.frame.regs →
       (CoreToFullSsa.operand afterEntry nm).read t.frame.regs = some (.matchCtx addr) →
-      HoistStateRel edit baseBefore baseAfter beforeEntry afterEntry s t
+      HoistStateRel edit baseBefore baseAfter beforeEntry afterEntry extLayout s t
   | headerPrefix (k : Nat) (hk : k ≤ edit.index.val) (pending : Option BitSlice)
       (origVal : FullVal) (addr : Nat) {s t : State World} :
-      HoistFrameMeta s t →
+      HoistFrameMeta edit baseBefore baseAfter beforeEntry afterEntry extLayout s t →
       HoistProcessRel pending s.process t.process →
-      Started s.process origVal addr t.process →
+      StartedUpToReds s.process origVal addr t.process →
       s.frame.point.pc = CoreToFullSsa.blockPc before baseBefore h.val + k →
       t.frame.point.pc = CoreToFullSsa.blockPc after baseAfter h.val + k →
       ValuesExcept edit.rest (HoistExemptPrefix before edit) beforeEntry afterEntry s.frame.regs t.frame.regs →
       (CoreToFullSsa.operand beforeEntry edit.parameter).read s.frame.regs = some origVal →
       (CoreToFullSsa.operand afterEntry edit.parameter).read t.frame.regs = some (.matchCtx addr) →
-      HoistStateRel edit baseBefore baseAfter beforeEntry afterEntry s t
-  | external {s : State World} :
-      HoistStateRel edit baseBefore baseAfter beforeEntry afterEntry s s
+      HoistStateRel edit baseBefore baseAfter beforeEntry afterEntry extLayout s t
+  | failureRegion (b : Usize) (row : Nat) {s t : State World} :
+      FailureReachable before h (UScalar.cast .Usize edit.fail) b →
+      HoistFrameMeta edit baseBefore baseAfter beforeEntry afterEntry extLayout s t →
+      SameProcess s.process t.process →
+      s.frame.point.pc = CoreToFullSsa.blockPc before baseBefore b.val + row →
+      t.frame.point.pc = CoreToFullSsa.blockPc after baseAfter b.val + row →
+      ValuesExcept edit.rest (HoistExemptFailure before edit) beforeEntry afterEntry s.frame.regs t.frame.regs →
+      HoistStateRel edit baseBefore baseAfter beforeEntry afterEntry extLayout s t
+  | external {s t : State World} :
+      FrameAgreement extLayout s.frame t.frame →
+      List.Forall₂ (HoistContRel edit baseBefore baseAfter beforeEntry afterEntry extLayout) s.stack t.stack →
+      SameProcess s.process t.process →
+      HoistStateRel edit baseBefore baseAfter beforeEntry afterEntry extLayout s t
 
 /-- **Full-State Phase 1 (`main → predHoisted`, `Site.inserted`):**
 Executing `Site.inserted` on a plain predecessor `pred` (at `row`) advances
 `HoistStateRel.main` into `HoistStateRel.predHoisted`, recording the exact `HoistProcessRel`
-heap delta (`some slice` for a fresh bitstring, `none` for cursor reuse) and `Started`. -/
+heap delta (`some slice` for a fresh bitstring, `none` for cursor reuse) and `StartedUpToReds`. -/
 theorem hoistStateRel_inserted_step {before after : ssa.SsaFunction}
     {facts next : opt.facts.Facts} {fi h : Usize}
     (edit : Hoist before after facts next fi h)
     {baseBefore baseAfter : Nat} {beforeEntry afterEntry : List ssa.ValId}
+    {extLayout : Relocation}
     {pred row : Nat} {nm : ssa.ValId} {origVal : FullVal} {addr : Nat} {proc : Process World}
     {s t : State World}
-    (hmeta : HoistFrameMeta s t)
-    (hproc : s.process = t.process)
+    (hmeta : HoistFrameMeta edit baseBefore baseAfter beforeEntry afterEntry extLayout s t)
+    (hproc : SameProcess s.process t.process)
     (hpcS : s.frame.point.pc = CoreToFullSsa.blockPc before baseBefore pred + row)
     (hpcT : t.frame.point.pc = CoreToFullSsa.blockPc after baseAfter pred + row)
     (hvals : ValuesExcept edit.rest (HoistExemptMain before edit) beforeEntry afterEntry s.frame.regs t.frame.regs)
     (hfresh : ∀ id, ¬ HoistExemptMain before edit id → edit.rest.val[id.val]?.getD id ≠ nm)
     (hst : Started t.process origVal addr proc) :
     ∃ pending,
-      HoistStateRel edit baseBefore baseAfter beforeEntry afterEntry
+      HoistStateRel edit baseBefore baseAfter beforeEntry afterEntry extLayout
         s (startState t (CoreToFullSsa.slot afterEntry nm) addr proc) ∧
       HoistProcessRel pending s.process proc := by
   obtain ⟨hvals', hnm⟩ := hoistRel_inserted_step edit hvals hfresh (addr := addr) (proc := proc)
-  have hstS : Started s.process origVal addr proc := hproc ▸ hst
   have hpcT' : (startState t (CoreToFullSsa.slot afterEntry nm) addr proc).frame.point.pc =
       CoreToFullSsa.blockPc after baseAfter pred + (row + 1) := by
     simp only [startState, State.withRegs, State.advance, State.atPc, hpcT]
     omega
-  have hmeta' : HoistFrameMeta s (startState t (CoreToFullSsa.slot afterEntry nm) addr proc) := hmeta
-  rcases hstS with ⟨slice, rfl, rfl, rfl⟩ | ⟨rfl, hlive, rfl⟩
-  · exact ⟨some slice,
-      HoistStateRel.predHoisted pred row nm (some slice) (.bitstring slice) s.process.heap.size
-        hmeta' (.cursorPushed slice) (Or.inl ⟨slice, rfl, rfl, rfl⟩) hpcS hpcT' hvals' hnm,
-      .cursorPushed slice⟩
-  · exact ⟨none,
+  have hmeta' : HoistFrameMeta edit baseBefore baseAfter beforeEntry afterEntry extLayout
+      s (startState t (CoreToFullSsa.slot afterEntry nm) addr proc) := hmeta
+  have hEq := sameProcess_eq_with_reds hproc
+  rcases hst with ⟨slice, rfl, rfl, rfl⟩ | ⟨rfl, hlive, rfl⟩
+  · have hheapEq : s.process.heap = t.process.heap := by rw [hEq]
+    have hpushSame : SameProcess { s.process with heap := s.process.heap.push ⟨slice, 0⟩ }
+        { t.process with heap := t.process.heap.push ⟨slice, 0⟩ } := by
+      rw [hEq]; rfl
+    have hstUp : StartedUpToReds s.process (.bitstring slice) t.process.heap.size
+        { t.process with heap := t.process.heap.push ⟨slice, 0⟩ } :=
+      ⟨{ s.process with heap := s.process.heap.push ⟨slice, 0⟩ },
+        Or.inl ⟨slice, rfl, congrArg Array.size hheapEq.symm, rfl⟩, hpushSame⟩
+    exact ⟨some slice,
+      HoistStateRel.predHoisted pred row nm (some slice) (.bitstring slice) t.process.heap.size
+        hmeta' (.cursorPushed slice hpushSame) hstUp hpcS hpcT' hvals' hnm,
+      .cursorPushed slice hpushSame⟩
+  · have hliveS : s.process.heap[addr]?.isSome = true := by rw [hEq]; exact hlive
+    have hstUp : StartedUpToReds s.process (.matchCtx addr) addr t.process :=
+      ⟨s.process, Or.inr ⟨rfl, hliveS, rfl⟩, hproc⟩
+    exact ⟨none,
       HoistStateRel.predHoisted pred row nm none (.matchCtx addr) addr
-        hmeta' .exact (Or.inr ⟨rfl, hlive, rfl⟩) hpcS hpcT' hvals' hnm,
-      .exact⟩
+        hmeta' (.exact hproc) hstUp hpcS hpcT' hvals' hnm,
+      .exact hproc⟩
 
 /-- **Full-State Phase 2 (`predHoisted → headerPrefix 0`, `Site.hoistedJump_of_soleUse`):**
 Crossing the plain predecessor's rewritten `Jump h` edge transitions `predHoisted` directly
-into `HoistStateRel.headerPrefix 0`, preserving `HoistProcessRel` and `Started` even across
-backward-edge `startFailureState` reduction charges! -/
+into `HoistStateRel.headerPrefix 0`, preserving `HoistProcessRel` and `StartedUpToReds` even
+when PC relocation flips jump direction between `source` and `target`! -/
 theorem hoistStateRel_hoistedJump_step {runtime : Runtime World}
     {before after : ssa.SsaFunction} {facts next : opt.facts.Facts} {fi h : Usize}
     (edit : Hoist before after facts next fi h)
     {baseBefore baseAfter : Nat} {beforeEntry afterEntry : List ssa.ValId}
+    {extLayout : Relocation}
     {pending : Option BitSlice} {origVal : FullVal} {addr : Nat}
     {hdrBlk : ssa.SsaBlock} {valsT : List FullVal} {s t : State World}
-    (hmeta : HoistFrameMeta s t)
+    (hmeta : HoistFrameMeta edit baseBefore baseAfter beforeEntry afterEntry extLayout s t)
     (hproc : HoistProcessRel pending s.process t.process)
-    (hst : Started s.process origVal addr t.process)
+    (hst : StartedUpToReds s.process origVal addr t.process)
     (hvals : ValuesExcept edit.rest (HoistExemptMain before edit) beforeEntry afterEntry s.frame.regs t.frame.regs)
     (hlen : valsT.length = hdrBlk.params.val.length)
     (hpidx : edit.position.val < hdrBlk.params.val.length)
@@ -3632,11 +3823,8 @@ theorem hoistStateRel_hoistedJump_step {runtime : Runtime World}
     (hparamNotAliased : ∀ id, ¬ HoistExemptPrefix before edit id →
       edit.rest.val[id.val]?.getD id ≠ edit.parameter)
     (hctxAt : valsT[edit.position.val]'(hlen.symm ▸ hpidx) = .matchCtx addr)
-    (hbackSame :
-      (CoreToFullSsa.blockPc before baseBefore (UScalar.cast .U32 h : ssa.BlockId).val ≤ s.frame.point.pc) ↔
-      (CoreToFullSsa.blockPc after baseAfter (UScalar.cast .U32 h : ssa.BlockId).val ≤ t.frame.point.pc))
     (hhCast : (UScalar.cast .U32 h : ssa.BlockId).val = h.val) :
-    HoistStateRel edit baseBefore baseAfter beforeEntry afterEntry
+    HoistStateRel edit baseBefore baseAfter beforeEntry afterEntry extLayout
       (startFailureState runtime
         (s.withRegs (((hdrBlk.params.val.map (CoreToFullSsa.slot beforeEntry)).zip
           (valsT.set edit.position.val origVal)).foldl
@@ -3650,20 +3838,27 @@ theorem hoistStateRel_hoistedJump_step {runtime : Runtime World}
     hoistRel_hoistedJump_to_headerPrefix edit hvals hlen hpidx hparamAt hparamLast
       hotherPres hparamNotAliased (origVal := origVal)
   rw [hctxAt] at hpT
-  have hprocCh := hproc.charge_preserve runtime 1
-  have hstCh := hst.charge_preserve runtime 1
-  by_cases hbS : CoreToFullSsa.blockPc before baseBefore (UScalar.cast .U32 h : ssa.BlockId).val ≤ s.frame.point.pc
-  · have hbT : CoreToFullSsa.blockPc after baseAfter (UScalar.cast .U32 h : ssa.BlockId).val ≤ t.frame.point.pc :=
-      hbackSame.mp hbS
-    simp only [startFailureState, State.withRegs, hbS, hbT, ↓reduceIte]
+  by_cases hbS : CoreToFullSsa.blockPc before baseBefore (UScalar.cast .U32 h : ssa.BlockId).val ≤ s.frame.point.pc <;>
+  by_cases hbT : CoreToFullSsa.blockPc after baseAfter (UScalar.cast .U32 h : ssa.BlockId).val ≤ t.frame.point.pc
+  · simp only [startFailureState, State.withRegs, hbS, hbT, ↓reduceIte]
     exact HoistStateRel.headerPrefix 0 (Nat.zero_le _) pending origVal addr
-      hmeta hprocCh hstCh
+      hmeta (hproc.charge_preserve runtime 1) (hst.charge_preserve runtime 1)
       (by simp [State.atPc, State.charge, hhCast])
       (by simp [State.atPc, State.charge, hhCast])
       hvals' hpS hpT
-  · have hbT : ¬ (CoreToFullSsa.blockPc after baseAfter (UScalar.cast .U32 h : ssa.BlockId).val ≤ t.frame.point.pc) :=
-      fun h => hbS (hbackSame.mpr h)
-    simp only [startFailureState, State.withRegs, hbS, hbT, ↓reduceIte]
+  · simp only [startFailureState, State.withRegs, hbS, hbT, ↓reduceIte]
+    exact HoistStateRel.headerPrefix 0 (Nat.zero_le _) pending origVal addr
+      hmeta (hproc.charge_left runtime 1) (hst.charge_left runtime 1)
+      (by simp [State.atPc, State.charge, hhCast])
+      (by simp [State.atPc, hhCast])
+      hvals' hpS hpT
+  · simp only [startFailureState, State.withRegs, hbS, hbT, ↓reduceIte]
+    exact HoistStateRel.headerPrefix 0 (Nat.zero_le _) pending origVal addr
+      hmeta (hproc.charge_right runtime 1) (hst.charge_right runtime 1)
+      (by simp [State.atPc, hhCast])
+      (by simp [State.atPc, State.charge, hhCast])
+      hvals' hpS hpT
+  · simp only [startFailureState, State.withRegs, hbS, hbT, ↓reduceIte]
     exact HoistStateRel.headerPrefix 0 (Nat.zero_le _) pending origVal addr
       hmeta hproc hst
       (by simp [State.atPc, hhCast])
@@ -3672,14 +3867,16 @@ theorem hoistStateRel_hoistedJump_step {runtime : Runtime World}
 
 /-- **Full-State Phase 2b (`main → headerPrefix 0`, `HasContextEdge` loop/context back-edge):**
 Direct corollary of `hoistStateRel_hoistedJump_step` when a context edge jumps back to `h`
-with `s.process = t.process` and `valsT[edit.position] = .matchCtx addr` live on the heap. -/
+with `SameProcess s.process t.process` and `valsT[edit.position] = .matchCtx addr` live on
+the heap. -/
 theorem hoistStateRel_contextEdge_step {runtime : Runtime World}
     {before after : ssa.SsaFunction} {facts next : opt.facts.Facts} {fi h : Usize}
     (edit : Hoist before after facts next fi h)
     {baseBefore baseAfter : Nat} {beforeEntry afterEntry : List ssa.ValId}
+    {extLayout : Relocation}
     {addr : Nat} {hdrBlk : ssa.SsaBlock} {valsT : List FullVal} {s t : State World}
-    (hmeta : HoistFrameMeta s t)
-    (hproc : s.process = t.process)
+    (hmeta : HoistFrameMeta edit baseBefore baseAfter beforeEntry afterEntry extLayout s t)
+    (hproc : SameProcess s.process t.process)
     (hlive : s.process.heap[addr]?.isSome = true)
     (hvals : ValuesExcept edit.rest (HoistExemptMain before edit) beforeEntry afterEntry s.frame.regs t.frame.regs)
     (hlen : valsT.length = hdrBlk.params.val.length)
@@ -3693,11 +3890,8 @@ theorem hoistStateRel_contextEdge_step {runtime : Runtime World}
     (hparamNotAliased : ∀ id, ¬ HoistExemptPrefix before edit id →
       edit.rest.val[id.val]?.getD id ≠ edit.parameter)
     (hctxAt : valsT[edit.position.val]'(hlen.symm ▸ hpidx) = .matchCtx addr)
-    (hbackSame :
-      (CoreToFullSsa.blockPc before baseBefore (UScalar.cast .U32 h : ssa.BlockId).val ≤ s.frame.point.pc) ↔
-      (CoreToFullSsa.blockPc after baseAfter (UScalar.cast .U32 h : ssa.BlockId).val ≤ t.frame.point.pc))
     (hhCast : (UScalar.cast .U32 h : ssa.BlockId).val = h.val) :
-    HoistStateRel edit baseBefore baseAfter beforeEntry afterEntry
+    HoistStateRel edit baseBefore baseAfter beforeEntry afterEntry extLayout
       (startFailureState runtime
         (s.withRegs (((hdrBlk.params.val.map (CoreToFullSsa.slot beforeEntry)).zip valsT).foldl
           (fun regs (slot, v) => regs.write slot v) s.frame.regs))
@@ -3706,25 +3900,24 @@ theorem hoistStateRel_contextEdge_step {runtime : Runtime World}
         (t.withRegs (((hdrBlk.params.val.map (CoreToFullSsa.slot afterEntry)).zip valsT).foldl
           (fun regs (slot, v) => regs.write slot v) t.frame.regs))
         (CoreToFullSsa.blockPc after baseAfter (UScalar.cast .U32 h : ssa.BlockId).val)) := by
-  have hpr : HoistProcessRel none s.process t.process := by
-    rw [← hproc]; exact .exact
   have h := hoistStateRel_hoistedJump_step (runtime := runtime) edit hmeta
-    hpr (Or.inr ⟨rfl, hlive, hproc.symm⟩)
-    hvals hlen hpidx hparamAt hparamLast hotherPres hparamNotAliased hctxAt hbackSame hhCast
+    (.exact hproc) ⟨s.process, Or.inr ⟨rfl, hlive, rfl⟩, hproc⟩
+    hvals hlen hpidx hparamAt hparamLast hotherPres hparamNotAliased hctxAt hhCast
   simpa only [← hctxAt, List.set_getElem_self] using h
 
 /-- **Direct `WholeFunctionSite` Discharge for the Entire Header Prefix (`0 ≤ k < edit.index`):**
-Uses `header_start_shape edit.selected`, `hoist_trimmed_getElem_lt`, and `codeAt_instr_of_function`
-to discharge EVERY instruction `k < edit.index.val` in header block `h` (both `.Line` and
-`.RedsCheck`, even under a plain-edge cursor heap delta!) directly into `WholeFunctionSite`
-and advance `HoistStateRel.headerPrefix k → HoistStateRel.headerPrefix (k + 1)`. -/
+Uses `header_start_shape edit.selected`, `Hoist.substituted_rows`, `hoist_trimmed_getElem_lt`,
+and `codeAt_instr_of_function` to discharge EVERY instruction `k < edit.index.val` in header
+block `h` (both `.Line` and `.RedsCheck`, even under a plain-edge cursor heap delta and
+differing reduction budgets!) directly into `WholeFunctionSite` and advance
+`HoistStateRel.headerPrefix k → HoistStateRel.headerPrefix (k + 1)`. -/
 theorem hoistStateRel_headerPrefix_site {runtime : Runtime World} {source target : Program}
     {before after : ssa.SsaFunction} {facts next : opt.facts.Facts} {fi h : Usize}
     (edit : Hoist before after facts next fi h)
     (hsole : SoleUseAtStart before h edit.index edit.parameter)
     {baseBefore baseAfter : Nat} {localBefore localAfter : ssa.FuncId → Option Nat}
-    {linkBefore linkAfter : CoreToFullSsa.Link}
-    {arrS arrT : Array Block} {entryBlkS entryBlkT hdrBlkT : ssa.SsaBlock}
+    {linkBefore linkAfter : CoreToFullSsa.Link} {extLayout : Relocation}
+    {arrS arrT : Array Block} {entryBlkS entryBlkT : ssa.SsaBlock}
     {k : Nat} (hkLt : k < edit.index.val)
     {pending : Option BitSlice} {origVal : FullVal} {addr : Nat} {s t : State World}
     (hfuncS : CoreToFullSsa.function before baseBefore localBefore linkBefore = some arrS)
@@ -3733,12 +3926,10 @@ theorem hoistStateRel_headerPrefix_site {runtime : Runtime World} {source target
     (hplacedT : ∀ off (hoff : off < arrT.size), (target.blocks t.currentModule)[baseAfter + off]? = some (arrT[off]'hoff))
     (hentryS : before.blocks.val.head? = some entryBlkS)
     (hentryT : after.blocks.val.head? = some entryBlkT)
-    (hhdrT : after.blocks.val[h.val]? = some hdrBlkT)
     (hinsHdrEq : edit.insertedHeader.instrs.val[k]? = edit.block.instrs.val[k]?)
-    (hsubstHdr : hdrBlkT.instrs.val[k]? = edit.trimmed.val[k]?)
-    (hmeta : HoistFrameMeta s t)
+    (hmeta : HoistFrameMeta edit baseBefore baseAfter entryBlkS.params.val entryBlkT.params.val extLayout s t)
     (hproc : HoistProcessRel pending s.process t.process)
-    (hst : Started s.process origVal addr t.process)
+    (hst : StartedUpToReds s.process origVal addr t.process)
     (hpcS : s.frame.point.pc = CoreToFullSsa.blockPc before baseBefore h.val + k)
     (hpcT : t.frame.point.pc = CoreToFullSsa.blockPc after baseAfter h.val + k)
     (hvals : ValuesExcept edit.rest (HoistExemptPrefix before edit) entryBlkS.params.val entryBlkT.params.val
@@ -3746,24 +3937,32 @@ theorem hoistStateRel_headerPrefix_site {runtime : Runtime World} {source target
     (hpS : (CoreToFullSsa.operand entryBlkS.params.val edit.parameter).read s.frame.regs = some origVal)
     (hpT : (CoreToFullSsa.operand entryBlkT.params.val edit.parameter).read t.frame.regs = some (.matchCtx addr)) :
     WholeFunctionSite runtime source target edit hsole
-      (HoistStateRel edit baseBefore baseAfter entryBlkS.params.val entryBlkT.params.val) s t := by
+      (HoistStateRel edit baseBefore baseAfter entryBlkS.params.val entryBlkT.params.val extLayout) s t := by
   have hidxLt : edit.index.val < edit.block.instrs.val.length :=
     (List.getElem?_eq_some_iff.mp edit.start).1
   have hkS : k < edit.block.instrs.val.length := Nat.lt_trans hkLt hidxLt
   have hcodeS := codeAt_instr_of_function hfuncS hplacedS hentryS edit.atHeader hkS hpcS
-  have hinsEqT : hdrBlkT.instrs.val[k]? = some (edit.block.instrs.val[k]'hkS) := by
-    rw [hsubstHdr, hoist_trimmed_getElem_lt edit hkLt, hinsHdrEq, List.getElem?_eq_getElem hkS]
-  have hkT : k < hdrBlkT.instrs.val.length := (List.getElem?_eq_some_iff.mp hinsEqT).1
+  -- Derive `after.blocks.val[h.val]?` and its `k`-th instruction directly from `Hoist.substituted_rows`:
+  have hclrLt : h.val < edit.cleared.val.length := (List.getElem?_eq_some_iff.mp edit.reopened).1
+  have hprepH : edit.prepared.blocks.val[h.val]? = some { edit.emptyHeader with instrs := edit.trimmed } := by
+    rw [edit.preparedEq, alloc.vec.Vec.set_val_eq, List.getElem?_set_self hclrLt]
+  obtain ⟨hdrBlkT, hhdrT, _, _, hrowsT, _⟩ := edit.substituted_rows hprepH
+  have htrimK : edit.trimmed.val[k]? = some (edit.block.instrs.val[k]'hkS) := by
+    rw [hoist_trimmed_getElem_lt edit hkLt, hinsHdrEq, List.getElem?_eq_getElem hkS]
+  obtain ⟨newInstr, hnewAt, hnewSubst⟩ := hrowsT.2 k (edit.block.instrs.val[k]'hkS) htrimK
+  have hkT : k < hdrBlkT.instrs.val.length := (List.getElem?_eq_some_iff.mp hnewAt).1
   have hcodeT := codeAt_instr_of_function hfuncT hplacedT hentryT hhdrT hkT hpcT
-  have hinsTEq : hdrBlkT.instrs.val[k]'hkT = edit.block.instrs.val[k]'hkS :=
-    Option.some.inj ((List.getElem?_eq_getElem hkT).symm.trans hinsEqT)
+  have hinsTEq : hdrBlkT.instrs.val[k]'hkT = newInstr :=
+    Option.some.inj ((List.getElem?_eq_getElem hkT).symm.trans hnewAt)
   rw [hinsTEq] at hcodeT
   have hpref := (header_start_shape edit.selected).2 k (edit.block.instrs.val[k]'hkS) hkLt
     (by simpa only [BeamcProofs.Ssa.deref_val] using List.getElem?_eq_getElem hkS)
   rcases hpref with ⟨cost, hrc⟩ | ⟨line, hln⟩
-  · rw [hrc] at hcodeS hcodeT
+  · rw [hrc] at hcodeS hnewSubst
+    have hnewEq : newInstr = .RedsCheck cost := (Result.ok_injective hnewSubst).symm
+    rw [hnewEq] at hcodeT
     simp only [CoreToFullSsa.instr] at hcodeS hcodeT
-    refine WholeFunctionSite.headerPrefixRedsCheck hcodeS hcodeT hproc.reds_eq ?_
+    refine WholeFunctionSite.headerPrefixRedsCheck hcodeS hcodeT ?_
     exact HoistStateRel.headerPrefix (k + 1) hkLt pending origVal addr
       (hmeta.charge runtime cost.val).advance
       (hproc.charge_preserve runtime cost.val)
@@ -3771,7 +3970,9 @@ theorem hoistStateRel_headerPrefix_site {runtime : Runtime World} {source target
       (by simp [State.advance, State.atPc, State.charge, hpcS, Nat.add_assoc])
       (by simp [State.advance, State.atPc, State.charge, hpcT, Nat.add_assoc])
       hvals hpS hpT
-  · rw [hln] at hcodeS hcodeT
+  · rw [hln] at hcodeS hnewSubst
+    have hnewEq : newInstr = .Line line := (Result.ok_injective hnewSubst).symm
+    rw [hnewEq] at hcodeT
     simp only [CoreToFullSsa.instr] at hcodeS hcodeT
     refine WholeFunctionSite.headerPrefixLine hcodeS hcodeT ?_
     exact HoistStateRel.headerPrefix (k + 1) hkLt pending origVal addr
@@ -3784,14 +3985,15 @@ theorem hoistStateRel_headerPrefix_site {runtime : Runtime World} {source target
 Constructively builds `StartAt source before s h.val edit.index.val edit.result edit.parameter edit.fail`
 from `edit.start`, `header_start_shape edit.selected`, `codeAt_instr_of_function`, and `start_projection`;
 consumes the removed `BsStartMatch` on `s` (closing the `HoistProcessRel` cursor heap delta back to
-`s'.process = t.process` and bringing `edit.result` into `HoistExemptMain` via `hoistRel_removed_to_main`),
-and hands the exact `HoistStateRel.main h.val (edit.index.val + 1)` state pair to the continuation! -/
+`SameProcess procS' t.process` and bringing `edit.result` into `HoistExemptMain` via
+`hoistRel_removed_to_main`), and hands the exact `HoistStateRel.main h.val (edit.index.val + 1)`
+state pair to the continuation! -/
 theorem hoistStateRel_removed_site {runtime : Runtime World} {source target : Program}
     {before after : ssa.SsaFunction} {facts next : opt.facts.Facts} {fi h : Usize}
     (edit : Hoist before after facts next fi h)
     (hsole : SoleUseAtStart before h edit.index edit.parameter)
     {baseBefore baseAfter : Nat} {localBefore : ssa.FuncId → Option Nat}
-    {linkBefore : CoreToFullSsa.Link}
+    {linkBefore : CoreToFullSsa.Link} {extLayout : Relocation}
     {arrS : Array Block} {entryBlkS failBlk : ssa.SsaBlock} {afterEntry : List ssa.ValId}
     {origVal : FullVal} {addr : Nat} {s t : State World}
     (hfuncS : CoreToFullSsa.function before baseBefore localBefore linkBefore = some arrS)
@@ -3800,8 +4002,8 @@ theorem hoistStateRel_removed_site {runtime : Runtime World} {source target : Pr
     (hfailBlk : before.blocks.val[edit.fail.val]? = some failBlk)
     (hfailNoParams : failBlk.params.val = [])
     (hmapRes : edit.rest.val[edit.result.val]?.getD edit.result = edit.parameter)
-    (hmeta : HoistFrameMeta s t)
-    (hst : Started s.process origVal addr t.process)
+    (hmeta : HoistFrameMeta edit baseBefore baseAfter entryBlkS.params.val afterEntry extLayout s t)
+    (hst : StartedUpToReds s.process origVal addr t.process)
     (hpcS : s.frame.point.pc = CoreToFullSsa.blockPc before baseBefore h.val + edit.index.val)
     (hpcT : t.frame.point.pc = CoreToFullSsa.blockPc after baseAfter h.val + edit.index.val)
     (hvals : ValuesExcept edit.rest (HoistExemptPrefix before edit) entryBlkS.params.val afterEntry
@@ -3809,11 +4011,12 @@ theorem hoistStateRel_removed_site {runtime : Runtime World} {source target : Pr
     (hpS : (CoreToFullSsa.operand entryBlkS.params.val edit.parameter).read s.frame.regs = some origVal)
     (hpT : (CoreToFullSsa.operand afterEntry edit.parameter).read t.frame.regs = some (.matchCtx addr))
     (hcont : ∀ s',
-      HoistStateRel edit baseBefore baseAfter entryBlkS.params.val afterEntry s' t →
+      HoistStateRel edit baseBefore baseAfter entryBlkS.params.val afterEntry extLayout s' t →
       MatchStep (step runtime source)
-        (HoistStateRel edit baseBefore baseAfter entryBlkS.params.val afterEntry) s' (step runtime target t)) :
+        (HoistStateRel edit baseBefore baseAfter entryBlkS.params.val afterEntry extLayout) s'
+        (step runtime target t)) :
     WholeFunctionSite runtime source target edit hsole
-      (HoistStateRel edit baseBefore baseAfter entryBlkS.params.val afterEntry) s t := by
+      (HoistStateRel edit baseBefore baseAfter entryBlkS.params.val afterEntry extLayout) s t := by
   have hidxLt : edit.index.val < edit.block.instrs.val.length :=
     (List.getElem?_eq_some_iff.mp edit.start).1
   have hcodeS := codeAt_instr_of_function hfuncS hplacedS hentryS edit.atHeader hidxLt hpcS
@@ -3851,17 +4054,18 @@ theorem hoistStateRel_removed_site {runtime : Runtime World} {source target : Pr
   have hproj := start_projection baseBefore entryBlkS.params.val linkBefore hfailBlk hfailNoParams
     hdstsEq hargsEq
   rw [hproj] at hcodeS
+  obtain ⟨procS', hst', hprocSame⟩ := hst
   let row : StartAt source before s h.val edit.index.val edit.result edit.parameter edit.fail :=
     ⟨baseBefore, entryBlkS.params.val, hpcS, hcodeS⟩
-  refine WholeFunctionSite.removed row hpS hst ?_
-  apply hcont (startState s row.dstSlot addr t.process)
-  have hvalsMain := hoistRel_removed_to_main edit hvals hpT hmapRes (proc := t.process)
-  have hpcS' : (startState s row.dstSlot addr t.process).frame.point.pc =
+  refine WholeFunctionSite.removed row hpS hst' ?_
+  apply hcont (startState s row.dstSlot addr procS')
+  have hvalsMain := hoistRel_removed_to_main edit hvals hpT hmapRes (proc := procS')
+  have hpcS' : (startState s row.dstSlot addr procS').frame.point.pc =
       CoreToFullSsa.blockPc before baseBefore h.val + (edit.index.val + 1) := by
     simp only [startState, State.withRegs, State.advance, State.atPc, hpcS, Nat.add_assoc]
   have hpcT' : t.frame.point.pc = CoreToFullSsa.blockPc after baseAfter h.val +
       (if h.val = h.val ∧ edit.index.val < edit.index.val + 1 then edit.index.val + 1 - 1 else edit.index.val + 1) := by
     simpa only [Nat.lt_succ_self, and_self, ↓reduceIte, Nat.add_sub_cancel] using hpcT
-  exact HoistStateRel.main h.val (edit.index.val + 1) hmeta rfl hpcS' hpcT' hvalsMain
+  exact HoistStateRel.main h.val (edit.index.val + 1) hmeta hprocSame hpcS' hpcT' hvalsMain
 
 end BeamcProofs.Opt.Extracted.Bsm
