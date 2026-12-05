@@ -2439,58 +2439,75 @@ pub fn insert_cycle_reductions(f: &SsaFunction) -> SsaFunction {
 pub fn rebuild_heap_checks(f: &SsaFunction) -> Result<SsaFunction, CompileError> {
     let consts = const_table(f);
     let webs = bs_webs(f);
+    rebuild_heap_checks_w(f, &consts, &webs)
+}
+
+fn rebuild_heap_checks_w(
+    f: &SsaFunction,
+    consts: &[Option<u64>],
+    webs: &BsWebs,
+) -> Result<SsaFunction, CompileError> {
     let mut out = f.clone();
     let mut b = 0;
     while b < f.blocks.len() {
-        let old = &f.blocks[b].instrs;
-        let mut ni: Vec<SsaInstr> = Vec::with_capacity(old.len() + 2);
-        let mut hc_idx: usize = usize::MAX;
-        let mut total: u64 = 0;
-        let mut ok = true;
-        let mut k = 0;
-        while k < old.len() {
-            let ins = &old[k];
-            let is_hc = match ins {
-                SsaInstr::HeapCheck { .. } => true,
-                _ => false,
-            };
-            if !is_hc {
-                if instr_is_safepoint_w(f, &consts, &webs, ins) {
-                    if hc_idx != usize::MAX {
-                        ni[hc_idx] = SsaInstr::HeapCheck {
-                            words: total as u32,
-                        };
-                    }
-                    hc_idx = usize::MAX;
-                    total = 0;
-                }
-                let w = alloc_words(f, ins);
-                if w > 0 {
-                    if hc_idx == usize::MAX {
-                        hc_idx = ni.len();
-                        ni.push(SsaInstr::HeapCheck { words: 0 });
-                    }
-                    total += w as u64;
-                    if total > MAX_HEAP_CHECK_WORDS as u64 {
-                        ok = false;
-                    }
-                }
-                ni.push(ins.clone());
-            }
-            k += 1;
-        }
-        if hc_idx != usize::MAX {
-            ni[hc_idx] = SsaInstr::HeapCheck {
-                words: total as u32,
-            };
-        }
-        if !ok {
-            return Err(err("allocation run exceeds MAX_HEAP_CHECK_WORDS"));
-        }
-        out.blocks[b].instrs = ni;
+        out.blocks[b].instrs = rebuild_heap_block(f, &f.blocks[b], consts, webs)?;
         b += 1;
     }
     Ok(out)
+}
+
+fn rebuild_heap_block(
+    f: &SsaFunction,
+    block: &SsaBlock,
+    consts: &[Option<u64>],
+    webs: &BsWebs,
+) -> Result<Vec<SsaInstr>, CompileError> {
+    let old = &block.instrs;
+    let mut ni: Vec<SsaInstr> = Vec::with_capacity(old.len() + 2);
+    let mut hc_idx: usize = usize::MAX;
+    let mut total: u64 = 0;
+    let mut ok = true;
+    let mut k = 0;
+    while k < old.len() {
+        let ins = &old[k];
+        let is_hc = match ins {
+            SsaInstr::HeapCheck { .. } => true,
+            _ => false,
+        };
+        if !is_hc {
+            if instr_is_safepoint_w(f, consts, webs, ins) {
+                if hc_idx != usize::MAX {
+                    ni[hc_idx] = SsaInstr::HeapCheck {
+                        words: total as u32,
+                    };
+                }
+                hc_idx = usize::MAX;
+                total = 0;
+            }
+            let w = alloc_words(f, ins);
+            if w > 0 {
+                if hc_idx == usize::MAX {
+                    hc_idx = ni.len();
+                    ni.push(SsaInstr::HeapCheck { words: 0 });
+                }
+                total += w as u64;
+                if total > MAX_HEAP_CHECK_WORDS as u64 {
+                    ok = false;
+                }
+            }
+            ni.push(ins.clone());
+        }
+        k += 1;
+    }
+    if hc_idx != usize::MAX {
+        ni[hc_idx] = SsaInstr::HeapCheck {
+            words: total as u32,
+        };
+    }
+    if !ok {
+        return Err(err("allocation run exceeds MAX_HEAP_CHECK_WORDS"));
+    }
+    Ok(ni)
 }
 
 /// Every allocation must be covered by the reservation of a preceding `HeapCheck` in the same

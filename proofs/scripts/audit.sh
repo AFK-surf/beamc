@@ -8,7 +8,8 @@
 # 1. Static: outside comments and string literals, proof files must not contain `sorry`,
 #    `admit`, `axiom`, `native_decide`, `bv_decide`, `unsafe`, `implemented_by`, `extern`,
 #    `#eval`, `ofReduceBool`, `decide +native`; the generated models `proofs/BeamcCore/**` must
-#    not contain `sorry`/`axiom`/`admit` either (no external stubs).
+#    not contain `sorry`, `admit`, `axiom`, `unsafe`, `implemented_by`, `extern`, or
+#    `ofReduceBool`.
 # 2. Post-build: every constant declared in a `BeamcProofs.*` module (theorems and
 #    definitions) may only depend on the standard axioms `propext`, `Classical.choice`,
 #    `Quot.sound` (`Lean.collectAxioms`, the machinery behind `#print axioms`).
@@ -56,7 +57,7 @@ def strip(src: str) -> str:
     return ''.join(out)
 
 proof_bad = re.compile(r'(?<![\w.])(sorry|admit|axiom|native_decide|bv_decide|unsafe|implemented_by|extern|ofReduceBool)(?![\w])|#eval|decide\s*\+native')
-model_bad = re.compile(r'(?<![\w.])(sorry|admit|axiom)(?![\w])')
+model_bad = re.compile(r'(?<![\w.])(sorry|admit|axiom|unsafe|implemented_by|extern|ofReduceBool)(?![\w])')
 files = [root / 'BeamcProofs.lean'] + sorted((root / 'BeamcProofs').rglob('*.lean'))
 models = sorted((root / 'BeamcCore').rglob('*.lean'))
 bad = 0

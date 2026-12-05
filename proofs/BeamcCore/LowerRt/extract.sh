@@ -28,6 +28,8 @@ export CARGO_TARGET_DIR="$work/target"
     --start-from crate::lower_rt::hoist_reds \
     --start-from crate::lower_rt::insert_cycle_reductions \
     --start-from crate::lower_rt::elide_float_checks \
+    --start-from crate::lower_rt::rebuild_heap_checks_w \
+    --start-from crate::lower_rt::literal_placement::apply_moves \
     --include 'core::option::{impl core::clone::Clone for core::option::Option<_>}::clone' \
     --include 'core::option::{impl core::cmp::PartialEq<core::option::Option<_>> for core::option::Option<_>}::eq' \
     --dest-file "$work/lower-rt.llbc")
@@ -115,9 +117,26 @@ float_names = [
     "lower_rt.elide_float_checks_loop", "lower_rt.elide_float_checks",
 ]
 selected += select(functions, "def", float_names)
+# The remaining heap helpers and SSA types are already extracted in Opt.
+heap_names = [
+    "lower_rt.MAX_HEAP_CHECK_WORDS", "lower_rt.imm32", "lower_rt.term_immediate",
+    "lower_rt.term_eq_is_pure", "lower_rt.prim_class", "lower_rt.instr_safepoint_count_w",
+    "lower_rt.instr_is_safepoint_w", "lower_rt.alloc_words",
+    "lower_rt.rebuild_heap_block_loop.body", "lower_rt.rebuild_heap_block_loop",
+    "lower_rt.rebuild_heap_block", "lower_rt.rebuild_heap_checks_w_loop.body",
+    "lower_rt.rebuild_heap_checks_w_loop", "lower_rt.rebuild_heap_checks_w",
+]
+selected += [
+    re.sub(r"\babi\.(TAG_PRIMARY_MASK|TAG_PRIMARY_IMMED)\b", r"beamc_core.abi.\1", chunk)
+    for chunk in select(functions, "def", heap_names)
+]
+for kernel in ("place", "apply_block", "apply_moves"):
+    root = f"lower_rt.literal_placement.{kernel}"
+    selected += select(functions, "def", [f"{root}_loop.body", f"{root}_loop", root])
 imports = "public import BeamcCore.LowerRt.Types\npublic import BeamcCore.LowerRt.FunsExternal\n"
 assert header.count(imports) == 1
 header = header.replace(imports, "public import BeamcCore.Opt.Stages\n"
+                                 "public import BeamcCore.Abi.Funs\n"
                                  "public import BeamcCore.LowerRt.OptionDiscriminant\n")
 header = header.split("/- You can remove the following line", 1)[0]
 Path(sys.argv[2]).write_text(
