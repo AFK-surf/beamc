@@ -1752,12 +1752,15 @@ pub(crate) fn on_normal_scheduler() -> bool {
 pub struct DirtyPool {
     pub io: bool,
     queue: crate::dirty::DirtyQueue<ProcRef>,
-    pub executed: AtomicU64,
-    pub(crate) in_flight: AtomicUsize,
+    /// Isolated per-role cache lines to eliminate cross-core false sharing between
+    /// normal schedulers pushing dirty calls, dirty workers executing them, and
+    /// idle normal schedulers checking handoff spinner slots.
+    pub executed: crate::pad::CachePadded<AtomicU64>,
+    pub(crate) in_flight: crate::pad::CachePadded<AtomicUsize>,
     pub(crate) last_push_ns: AtomicU64,
     /// Normal schedulers currently extending their idle spin for a short dirty-CPU handoff.
     /// Capped at `in_flight` so a single dirty job never keeps multiple schedulers spinning.
-    pub(crate) handoff_spinners: AtomicUsize,
+    pub(crate) handoff_spinners: crate::pad::CachePadded<AtomicUsize>,
     pub(crate) wall_time: Vec<crate::scheduler_diag::WallTime>,
 }
 
@@ -1766,10 +1769,10 @@ impl DirtyPool {
         DirtyPool {
             io,
             queue: crate::dirty::DirtyQueue::new(crate::bif::logical_cpus() > 1),
-            executed: AtomicU64::new(0),
-            in_flight: AtomicUsize::new(0),
+            executed: crate::pad::CachePadded::new(AtomicU64::new(0)),
+            in_flight: crate::pad::CachePadded::new(AtomicUsize::new(0)),
             last_push_ns: AtomicU64::new(0),
-            handoff_spinners: AtomicUsize::new(0),
+            handoff_spinners: crate::pad::CachePadded::new(AtomicUsize::new(0)),
             wall_time: (0..threads).map(|_| Default::default()).collect(),
         }
     }
@@ -1829,7 +1832,7 @@ fn spawn_dirty_thread(io: bool, i: usize) {
                 pool.executed.fetch_add(1, Ordering::Relaxed);
                 pool.wall_time[i].begin();
                 let p = unsafe { pr.proc_mut() };
-                pr.sh.state.store(ST_DIRTY_RUNNING, Ordering::SeqCst);
+                pr.sh.state.store(ST_DIRTY_RUNNING, Ordering::Release);
                 p.ctx.scheduler_ptr = core::ptr::null_mut();
                 p.yield_reason = Y_NONE;
                 unsafe { beamrt_ctx_switch_in(p.ctx_ptr()) };
@@ -2956,8 +2959,15 @@ pub fn send_after(ms: u64, dest: Eterm, msg: OwnedTerm) -> u64 {
 /// Schedules `msg` to `dest` after `ms` under a caller-allocated reference id `tref`
 /// (used by `erlang:start_timer/3,4` so `{timeout, TRef, Msg}` embeds `TRef` directly
 /// without a secondary alias map).
-pub fn send_after_with_id(tref: u64, ms: u64, dest: Eterm, msg: OwnedTerm) -> u64 {
+pub(crate) fn send_after_with_id(tref: u64, ms: u64, dest: Eterm, msg: OwnedTerm) -> u64 {
     let rt = runtime();
+    debug_assert!(
+        !rt.timer_refs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains_key(&tref),
+        "send_after_with_id called with duplicate tref {tref}"
+    );
     let deadline = rt.now_ms() + ms;
     let cur = SCHED_ID.with(|s| s.get());
     let idx = if cur < rt.schedulers.len() {

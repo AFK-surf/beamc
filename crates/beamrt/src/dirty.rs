@@ -1,5 +1,6 @@
 //! FIFO queues for migrating processes to the dirty schedulers.
 
+use crate::pad::CachePadded;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Condvar, Mutex};
@@ -32,7 +33,9 @@ fn should_spin_at(started: Instant, now: Instant, backoff_until: Option<Instant>
 pub(crate) struct DirtyQueue<T> {
     state: Mutex<QueueState<T>>,
     ready: Condvar,
-    has_work: AtomicBool,
+    /// Isolated on its own cache line so a spinning dirty worker polling `has_work`
+    /// never bounces the mutex/queue cache line touched by normal schedulers.
+    has_work: CachePadded<AtomicBool>,
     spin_enabled: bool,
 }
 
@@ -59,7 +62,7 @@ impl<T> DirtyQueue<T> {
                 park_entries: 0,
             }),
             ready: Condvar::new(),
-            has_work: AtomicBool::new(false),
+            has_work: CachePadded::new(AtomicBool::new(false)),
             spin_enabled,
         }
     }
@@ -83,51 +86,57 @@ impl<T> DirtyQueue<T> {
     pub(crate) fn pop(&self, worker: &mut DirtyWorker) -> T {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let mut next_budget = INITIAL_SPIN;
+        let mut job_start: Option<Instant> = None;
         // A recent short call (<= SHORT_JOB_LIMIT) can spin briefly (up to MAX_SPIN) to catch
         // the next short call without a futex roundtrip; workers returning from a long or
         // descheduled job (or inside an OS-preemption cooldown) skip spinning and park
         // immediately to leave CPU to normal schedulers.
-        let now = Instant::now();
-        if let Some((_, budget)) = worker.last_job.filter(|(started, _)| {
-            state.jobs.is_empty()
-                && !state.spinning
-                && should_spin_at(*started, now, worker.backoff_until)
-        }) {
-            state.spinning = true;
-            #[cfg(test)]
-            {
-                state.spin_entries += 1;
-            }
-            drop(state);
-            let start = Instant::now();
-            let mut prev = start;
-            let mut iter = 0u32;
-            let mut preempted = false;
-            while !self.has_work.load(Ordering::Acquire) {
-                iter = iter.wrapping_add(1);
-                if iter & 3 == 0 {
-                    let cur = Instant::now();
-                    if cur.saturating_duration_since(prev) > SPIN_PREEMPT_THRESHOLD {
-                        worker.backoff_until = Some(cur + SPIN_BACKOFF_COOLDOWN);
-                        preempted = true;
-                        break;
+        // Only sample `Instant::now()` when the queue is actually empty and no peer is
+        // already spinning — avoiding a vDSO clock read under the mutex on steady-state bursts.
+        if state.jobs.is_empty() && !state.spinning {
+            if let Some((started, budget)) = worker.last_job {
+                let start = Instant::now();
+                if should_spin_at(started, start, worker.backoff_until) {
+                    state.spinning = true;
+                    #[cfg(test)]
+                    {
+                        state.spin_entries += 1;
                     }
-                    prev = cur;
-                    if cur.saturating_duration_since(start) >= budget {
-                        break;
+                    drop(state);
+                    let mut prev = start;
+                    let mut iter = 0u32;
+                    let mut preempted = false;
+                    while !self.has_work.load(Ordering::Acquire) {
+                        iter = iter.wrapping_add(1);
+                        if iter & 3 == 0 {
+                            let cur = Instant::now();
+                            if cur.saturating_duration_since(prev) > SPIN_PREEMPT_THRESHOLD {
+                                worker.backoff_until = Some(cur + SPIN_BACKOFF_COOLDOWN);
+                                preempted = true;
+                                break;
+                            }
+                            prev = cur;
+                            if cur.saturating_duration_since(start) >= budget {
+                                break;
+                            }
+                        }
+                        for _ in 0..32 {
+                            std::hint::spin_loop();
+                        }
+                    }
+                    let end = Instant::now();
+                    let waited = end.saturating_duration_since(start);
+                    state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                    // Clear the spinner and recheck under the same lock as push. A push that
+                    // skipped its wake is already visible here. A later push sees the sleeper.
+                    state.spinning = false;
+                    if !state.jobs.is_empty() {
+                        if !preempted {
+                            next_budget = waited.saturating_mul(2).clamp(INITIAL_SPIN, MAX_SPIN);
+                        }
+                        job_start = Some(end);
                     }
                 }
-                for _ in 0..32 {
-                    std::hint::spin_loop();
-                }
-            }
-            let waited = start.elapsed();
-            state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            // Clear the spinner and recheck under the same lock as push. A push that
-            // skipped its wake is already visible here. A later push sees the sleeper.
-            state.spinning = false;
-            if !state.jobs.is_empty() && !preempted {
-                next_budget = waited.saturating_mul(2).clamp(INITIAL_SPIN, MAX_SPIN);
             }
         }
 
@@ -142,6 +151,7 @@ impl<T> DirtyQueue<T> {
                 .wait_while(state, |state| state.jobs.is_empty())
                 .unwrap_or_else(|e| e.into_inner());
             state.sleepers -= 1;
+            job_start = None;
         }
 
         let job = state.jobs.pop_front().expect("dirty work available");
@@ -149,7 +159,9 @@ impl<T> DirtyQueue<T> {
             self.has_work.store(false, Ordering::Release);
         }
         drop(state);
-        worker.last_job = self.spin_enabled.then(|| (Instant::now(), next_budget));
+        worker.last_job = self
+            .spin_enabled
+            .then(|| (job_start.unwrap_or_else(Instant::now), next_budget));
         job
     }
 }
