@@ -1,5 +1,5 @@
 import BeamcProofs.Sim.SsaToMach.MachLowerMoveEffects
-import BeamcProofs.Sim.MachToIsa.A64EmitOp
+import BeamcProofs.Sim.MachToIsa.A64Forward
 
 namespace BeamcProofs.Sim.SsaToMach.MachLowerA64Moves
 
@@ -144,7 +144,8 @@ private theorem move_cannot_fuse {op : mach.MachOp} (fragment : MoveFragment op)
 private theorem emit_move_reg (e : A64Emitter) (st : OpsState) (ops : Slice mach.MachOp)
     (i : Usize) (pb : U32) (d s : U8) (atI : ops.val[i.val]? = some (.MovRR d s))
     (dst : MoveTracked d.val) (src : MoveTracked s.val)
-    (following : ∀ next, ops.val[i.val + 1]? = some next → NoMoveFusion next)
+    (following : ∀ next, ops.val[i.val + 1]? = some next →
+      e.fuse_mov d s next = ok (false, e))
     (room : e.buf.val.length + 4 ≤ U32.max) :
     ∃ e' w, encode.aarch64.emit_op e st ops i pb = ok (1#usize, e', st) ∧
       e'.buf.val = e.buf.val ++ le32 w ∧ MoveWord (.MovRR d s) w := by
@@ -166,7 +167,7 @@ private theorem emit_move_reg (e : A64Emitter) (st : OpsState) (ops : Slice mach
       · have nextInside : next.val < ops.val.length := hasNext
         have nextOp := List.getElem?_eq_getElem nextInside
         rw [ite_eq_left hasNext, slice_index_ok' ops next _ nextOp, bind_ok,
-          fuse_mov_at_boundary e d s (following _ (by rwa [← nextVal]))]
+          following _ (by rwa [← nextVal])]
         simp [word, written]
       · simp [hasNext, word, written]
     · intro m cpu same
@@ -202,12 +203,13 @@ private theorem emit_move_reg (e : A64Emitter) (st : OpsState) (ops : Slice mach
 private theorem emit_one (e : A64Emitter) (st : OpsState) (ops : Slice mach.MachOp)
     (i : Usize) (pb : U32) (op : mach.MachOp) (atI : ops.val[i.val]? = some op)
     (valid : MoveFragment op)
-    (following : ∀ next, ops.val[i.val + 1]? = some next → NoMoveFusion next)
+    (following : ∀ d s next, op = .MovRR d s → ops.val[i.val + 1]? = some next →
+      e.fuse_mov d s next = ok (false, e))
     (room : e.buf.val.length + 4 ≤ U32.max) :
     ∃ e' w, encode.aarch64.emit_op e st ops i pb = ok (1#usize, e', st) ∧
       e'.buf.val = e.buf.val ++ le32 w ∧ MoveWord op w := by
   cases op <;> try contradiction
-  case MovRR d s => exact emit_move_reg e st ops i pb d s atI valid.1 valid.2 following room
+  case MovRR d s => exact emit_move_reg e st ops i pb d s atI valid.1 valid.2 (fun next found => following d s next rfl found) room
   case Load r b off =>
     obtain ⟨e', w, run, bytes, sound⟩ := emit_mem e true r b off valid.1 valid.2.1 valid.2.2 room
     change e.load r b off = ok e' at run
@@ -219,14 +221,13 @@ private theorem emit_one (e : A64Emitter) (st : OpsState) (ops : Slice mach.Mach
     exact ⟨e', w, by simp only [encode.aarch64.emit_op, slice_index_ok' ops i _ atI, run, bind_ok],
       bytes, sound⟩
 
-/-- At any operation inside a move window, the production function
-emitter consumes one operation and appends its verified word. The final
-operation may look ahead into the following code, which must start with
-an instruction that cannot fuse with a move. -/
+/-- The function emitter consumes one operation per move and appends its
+verified word. A following instruction, when present, cannot absorb the
+last move. -/
 theorem emit_move_window {ops : Slice mach.MachOp} {earlier moved tail : List mach.MachOp}
-    {next : mach.MachOp} (embedded : ops.val = earlier ++ moved ++ next :: tail)
+    (embedded : ops.val = earlier ++ moved ++ tail)
     (valid : ∀ (k : Nat) op, moved[k]? = some op → MoveFragment op)
-    (boundary : NoMoveFusion next) {i : Usize} {k : Nat} (atIndex : i.val = earlier.length + k)
+    (boundary : ∀ next, tail.head? = some next → NoMoveFusion next) {i : Usize} {k : Nat} (atIndex : i.val = earlier.length + k)
     (inWindow : k < moved.length) (e : A64Emitter) (st : OpsState) (pb : U32)
     (room : e.buf.val.length + 4 ≤ U32.max) :
     ∃ op e' word, moved[k]? = some op ∧
@@ -247,11 +248,63 @@ theorem emit_move_window {ops : Slice mach.MachOp} {earlier moved tail : List ma
       exact move_cannot_fuse (valid _ _ found)
     · have last : k + 1 = moved.length := by omega
       rw [last, List.getElem?_append_right (by omega), Nat.sub_self] at found
-      cases Option.some.inj found
-      exact boundary
+      apply boundary op
+      cases tail <;> exact found
   obtain ⟨e', word, emitted, bytes, sound⟩ := emit_one e st ops i pb _ here
-    (valid _ _ inMove) safeNext room
+    (valid _ _ inMove) (fun d s next _ found => fuse_mov_at_boundary e d s (safeNext next found)) room
   exact ⟨_, e', word, inMove, emitted, bytes, sound⟩
+
+/-- At a boundary with a supported ALU successor, the actual emitter either
+writes the move alone or consumes the two operations in the deferred-move
+phases used by the function layout proof. -/
+theorem emit_move_with_successor (e : A64Emitter) (st : OpsState) (ops : Slice mach.MachOp)
+    (i : Usize) (pb : U32) (d s : U8) (next : mach.MachOp)
+    (atMove : ops.val[i.val]? = some (.MovRR d s)) (atNext : ops.val[i.val + 1]? = some next)
+    (dst : A64Tracked d.val) (src : A64Tracked s.val) (nextValid : FragA64 next)
+    (room : e.buf.val.length + 20 ≤ U32.max) :
+    (e.fuse_mov d s next = ok (false, e) ∧
+      ∃ e' word, encode.aarch64.emit_op e st ops i pb = ok (1#usize, e', st) ∧
+        e'.buf.val = e.buf.val ++ le32 word ∧ MoveWord (.MovRR d s) word) ∨
+    (∃ e', e.fuse_mov d s next = ok (true, e') ∧
+      encode.aarch64.emit_op e st ops i pb = ok (2#usize, e', st) ∧
+      A64Emission (.MovRR d s) e st e st none (some (d, s)) ∧
+      A64Emission next e st e' st (some (d, s)) none) := by
+  have tracked {r : Nat} (valid : A64Tracked r) : MoveTracked r :=
+    valid.imp (fun general => ⟨general.1, general.2.1⟩) id
+  have standalone (no : e.fuse_mov d s next = ok (false, e)) :
+      e.fuse_mov d s next = ok (false, e) ∧
+      ∃ e' word, encode.aarch64.emit_op e st ops i pb = ok (1#usize, e', st) ∧
+        e'.buf.val = e.buf.val ++ le32 word ∧ MoveWord (.MovRR d s) word := by
+    refine ⟨no, emit_move_reg e st ops i pb d s atMove (tracked dst) (tracked src) ?_ (by omega)⟩
+    intro op atOp
+    rw [atNext] at atOp
+    cases atOp
+    exact no
+  have fpr_no_fuse (r : U8) (valid : A64Fpr r.val) : r ≥ 31#u8 := by
+    have := valid.1
+    change 31 ≤ r.val
+    omega
+  rcases dst with dgpr | dfpr
+  · rcases src with sgpr | sfpr
+    · rcases a64_fuse_mov e d s next dgpr sgpr nextValid room with no | ⟨e', ws, yes, bytes, len, straight, block⟩
+      · exact .inl (standalone no)
+      · refine .inr ⟨e', yes, a64_emit_fused e e' st ops i pb d s next dgpr sgpr atMove atNext yes, ?_, ?_⟩
+        · exact .straight (by trivial) .defer (by decide) (by simp) (by intro _ imm impossible; cases impossible)
+        · exact .straight straight (.fused (fun code pc cpu m atCode atPC regs _ =>
+            block code pc cpu m atCode atPC regs trivial)) len bytes (by intro impossible; cases impossible)
+    · exact .inl (standalone (by simp [A64Emitter.fuse_mov, fpr_no_fuse s sfpr]))
+  · exact .inl (standalone (by simp [A64Emitter.fuse_mov, fpr_no_fuse d dfpr]))
+
+/-- The source may advance over the move while the ISA remains at the start
+of the fused pair. The layout uses its deferred move to relate these states. -/
+theorem fused_move_at_successor {addr : Nat → Nat} {pending : Nat → A64PendingMove}
+    {m : MState} {cpu : A64St} {d s : U8} (entry : A64Match addr m cpu)
+    (samePC : addr (m.pc + 1) = addr m.pc) (deferred : pending (m.pc + 1) = some (d, s)) :
+    A64FusedMatch addr pending ((effOp (.MovRR d s) m).adv) cpu := by
+  change cpu.pc = addr (m.pc + 1) ∧ A64RegsAt (pending (m.pc + 1)) ((effOp (.MovRR d s) m).adv) cpu
+  refine ⟨entry.1.trans samePC.symm, ?_⟩
+  rw [deferred]
+  exact ⟨m.adv, entry.2, rfl⟩
 
 private theorem move_words_snoc {ops : List mach.MachOp} {ws : List (BitVec 32)}
     (before : List.Forall₂ MoveWord ops ws) (next : MoveWord op w) :
@@ -288,7 +341,7 @@ private theorem emit_loop (e0 : A64Emitter) (st : OpsState) (ops : Slice mach.Ma
           rw [bytes, List.length_append, flat_len, ← prefixLength]
         obtain ⟨e', w, emitted, expanded, word⟩ :=
           emit_one e st ops i pb _ atI (fragment _ _ atI)
-            (fun _ found => move_cannot_fuse (fragment _ _ found)) (by omega)
+            (fun d s _ _ found => fuse_mov_at_boundary e d s (move_cannot_fuse (fragment _ _ found))) (by omega)
         obtain ⟨j, add, atJ⟩ := uadd_ok i 1#usize (by
           have := ops.property
           rw [show (1#usize : Usize).val = 1 from rfl, UScalar.max_USize_eq]
