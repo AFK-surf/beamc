@@ -13,20 +13,24 @@ stack space) — with **zero `cbv`**.
    **`eliminateLocalTailCalls_infiniteRun_refines`**:
    unconditional 1-to-1 `StutteringSimulation` for `eliminateLocalTailCalls`
    over arbitrary `Program`, `Runtime World`, and `State World`.
-2. **`TcoPlan` (`TcoPlan.stutteringSimulation` → `observableTraceRefines` +
+2. **`TailReturnStack` & `TcoPlan` (`TcoPlan.unwind_tailStack` →
+   `TcoPlan.stutteringSimulation` → `observableTraceRefines` +
    `infiniteRun_refines`)**:
    general symbolic stuttering simulation for tail-call conversion
    (`callDirect target args (.keep dst)` + `ret (.param (dst + 1))` →
    `callDirect target args .tail` / `reenterLocal target args`), where `target`
-   reuses the current frame (eliminating caller-frame accumulation and
-   redundant `ret` steps in `source` via `Segment` of length `≥ 1` on return).
+   reuses the current frame and `source` carries an arbitrary `k`-deep
+   `TailReturnStack` of pending tail-return continuation frames that
+   `TcoPlan.unwind_tailStack` unwinds generically in `k` silent steps before
+   emitting the final `.done` return event.
 3. **Zero-`cbv` non-vacuity witness (`tcoExamplePlan`)**:
    instantiates `TcoPlan` on a concrete self-recursive tail-call `FullSsa`
    program pair (`tcoExampleSource` with `callDirect 0 ... (.keep 0); ret (.param 1)`
    vs `tcoExampleTarget` with `reenterLocal 0 ...`, real PC deletion/shift
    and zero frame growth), proving both finite `ObservableTraceRefines` and
    infinite tail-recursion `InfiniteRun` / `VisiblePrefix` preservation for
-   arbitrary `World` and `Runtime World`.
+   arbitrary `World` and `Runtime World` without any manual stack-unwinding
+   induction.
 -/
 
 namespace BeamcProofs.Opt.FullPassSound.TcoStuttering
@@ -71,35 +75,57 @@ theorem eliminateLocalTailCalls_infiniteRun_refines {World : Type}
       ∀ visible, VisiblePrefix sourceEvents visible ↔ VisiblePrefix events visible :=
   (eliminateLocalTailCalls_stutteringSimulation runtime program).infinite rfl hinf
 
-/-! ## Section 2: General `TcoPlan` for Tail-Call Conversion (`call + ret → tailCall`) -/
+/-! ## Section 2: General `TailReturnStack` & `TcoPlan` (`call + ret → tailCall`) -/
+
+/-- Generic predicate characterizing a stack of `k ≥ 0` pending tail-return
+continuation frames, each satisfying `isTailFrame`. -/
+def TailReturnStack (isTailFrame : Continuation → Prop) : List Continuation → Prop
+  | [] => True
+  | c :: rest => isTailFrame c ∧ TailReturnStack isTailFrame rest
 
 /-- General structural contract for converting non-tail `callDirect ... (.keep dst)`
 followed by `ret (.param (dst + 1))` into a tail call (`reenterLocal` /
 `callDirect ... .tail`) on arbitrary `(source target : FullSsa.Program)`.
 
-- `rel t s` relates a target state `t` (with constant stack) to a source state `s`
-  (which may carry `k ≥ 0` pending tail-return continuation frames on `s.stack`
-  that immediately `ret` the returned value).
-- On continuing steps, `source` matches `target` via a `Segment` of length `≥ 1`
-  (or `n = 0` with `rank` decreasing for any local setup step).
-- On a return in `target` (`.done`), `source` unwinds its `k` pending tail-return
-  frames via a `Segment` of length `k` (each silent `[]`) before emitting the
-  exact matching `.done` return event! -/
+Unlike a bare `StutteringSimulation`, `TcoPlan` explicitly factors out the
+tail-return stack unwinding discipline:
+- `isTailFrame` characterizes a single pending tail-return continuation frame on
+  `source`'s stack (`TailReturnStack isTailFrame s.stack`).
+- `returningFrame frame v` characterizes a `source` frame poised to return `v`.
+- `tailFrame_unwind` specifies that a `returningFrame` with a top `isTailFrame`
+  continuation silently pops it in 1 step into another `returningFrame` for `v`.
+- `baseFrame_return` specifies that a `returningFrame` with empty stack emits
+  `.done [.evReturn v] (.returned v)`.
+- `TcoPlan.unwind_tailStack` derives the `k`-step silent unwinding `Segment`
+  ONCE generically for every `TcoPlan` instance! -/
 structure TcoPlan {World : Type} (runtime : Runtime World)
     (source target : Program) where
+  isTailFrame : Continuation → Prop
+  returningFrame : Frame → FullVal → Prop
   rel : State World → State World → Prop
   rank : State World → State World → Nat
+  rel_tailStack : ∀ {t s}, rel t s → TailReturnStack isTailFrame s.stack
+  tailFrame_unwind : ∀ {frame : Frame} {c : Continuation} {rest : List Continuation}
+    {proc : Process World} {v : FullVal},
+    returningFrame frame v → isTailFrame c →
+    ∃ nextFrame,
+      FullSsa.step runtime source ⟨frame, c :: rest, proc⟩ = .next [] ⟨nextFrame, rest, proc⟩ ∧
+      returningFrame nextFrame v
+  baseFrame_return : ∀ {frame : Frame} {proc : Process World} {v : FullVal},
+    returningFrame frame v →
+    FullSsa.step runtime source ⟨frame, [], proc⟩ = .done [.evReturn v] (.returned v)
   step_sim : ∀ {t s out t'}, rel t s →
     FullSsa.step runtime target t = .next out t' →
     ∃ n tr s', Segment (FullSsa.step runtime source) s n tr s' ∧
       rel t' s' ∧
       eraseRuntimeEvents tr = eraseRuntimeEvents out ∧
       (n = 0 → rank t' s' < rank t s)
-  done_sim : ∀ {t s out final}, rel t s →
+  done_classify : ∀ {t s out final}, rel t s →
     FullSsa.step runtime target t = .done out final →
-    ∃ n tr last s', Segment (FullSsa.step runtime source) s n tr s' ∧
+    (∃ v, out = [.evReturn v] ∧ final = .returned v ∧ returningFrame s.frame v) ∨
+    (∃ n tr last s', Segment (FullSsa.step runtime source) s n tr s' ∧
       FullSsa.step runtime source s' = .done last final ∧
-      eraseRuntimeEvents (tr ++ last) = eraseRuntimeEvents out
+      eraseRuntimeEvents (tr ++ last) = eraseRuntimeEvents out)
   blocked_sim : ∀ {t s out t'}, rel t s →
     FullSsa.step runtime target t = .blocked out t' →
     ∃ n tr last s' s'', Segment (FullSsa.step runtime source) s n tr s' ∧
@@ -107,13 +133,40 @@ structure TcoPlan {World : Type} (runtime : Runtime World)
       rel t' s'' ∧
       eraseRuntimeEvents (tr ++ last) = eraseRuntimeEvents out
 
+/-- Generic `k`-step silent tail-return stack unwinding theorem for any `TcoPlan`:
+unwinds all `k` pending `isTailFrame` frames in `k` silent (`[]`) steps and
+terminates with `.done [.evReturn v] (.returned v)`. -/
+theorem TcoPlan.unwind_tailStack {World : Type} {runtime : Runtime World}
+    {source target : Program} (plan : TcoPlan runtime source target)
+    (proc : Process World) (v : FullVal) (stack : List Continuation)
+    (hstk : TailReturnStack plan.isTailFrame stack)
+    (frame : Frame) (hret : plan.returningFrame frame v) :
+    ∃ n tr s',
+      Segment (FullSsa.step runtime source) ⟨frame, stack, proc⟩ n tr s' ∧
+      FullSsa.step runtime source s' = .done [.evReturn v] (.returned v) ∧
+      eraseRuntimeEvents (tr ++ [.evReturn v]) = eraseRuntimeEvents [.evReturn v] := by
+  induction stack generalizing frame with
+  | nil =>
+    exact ⟨0, [], ⟨frame, [], proc⟩, Segment.nil _, plan.baseFrame_return hret, rfl⟩
+  | cons c rest ih =>
+    rcases hstk with ⟨hc, hrest⟩
+    obtain ⟨nextFrame, hstep1, hnext⟩ := plan.tailFrame_unwind hret hc
+    obtain ⟨n, tr, s', hseg, hdone, hobs⟩ := ih hrest nextFrame hnext
+    exact ⟨n + 1, [] ++ tr, s', Segment.cons hstep1 hseg, hdone, by simpa using hobs⟩
+
 def TcoPlan.stutteringSimulation {World : Type} {runtime : Runtime World}
     {source target : Program} (plan : TcoPlan runtime source target) :
     StutteringSimulation (FullSsa.step runtime target) (FullSsa.step runtime source) where
   related := plan.rel
   rank := plan.rank
   continuing := fun {_ _} hrel {_ _} hstep => plan.step_sim hrel hstep
-  finished := fun {_ _} hrel {_ _} hstep => plan.done_sim hrel hstep
+  finished := by
+    intro t s hrel out final hstep
+    rcases plan.done_classify hrel hstep with ⟨v, rfl, rfl, hret⟩ | hdirect
+    · obtain ⟨n, tr, s', hseg, hdone, hobs⟩ :=
+        plan.unwind_tailStack s.process v s.stack (plan.rel_tailStack hrel) s.frame hret
+      exact ⟨n, tr, [.evReturn v], s', hseg, hdone, hobs⟩
+    · exact hdirect
   suspended := fun {_ _} hrel {_ _} hstep => plan.blocked_sim hrel hstep
 
 theorem TcoPlan.observableTraceRefines {World : Type} {runtime : Runtime World}
@@ -163,28 +216,42 @@ def tcoExampleTarget : Program where
     else #[]
   exports _ _ _ := .undefined
 
-/-- A stack of `k` pending tail-return continuation frames in `tcoExampleSource`,
-each waiting at `(mod 0, pc 2)` with `dst = 0` (`workerDsts = none`) to return `r0`. -/
-private def isTailReturnStack : List Continuation → Prop
-  | [] => True
-  | c :: rest =>
-    c.frame.point = ⟨0, 2⟩ ∧ c.dst = 0 ∧ c.workerDsts = none ∧ isTailReturnStack rest
-
-/-- Unwinding `k` pending tail-return frames in `tcoExampleSource` takes `k`
-silent steps (`[]`) followed by the final `.done [.evReturn v] (.returned v)`. -/
-private theorem tcoExample_unwind_tailStack {World : Type} (runtime : Runtime World)
-    (proc : Process World) (v : FullVal) (stack : List Continuation)
-    (hstk : isTailReturnStack stack)
-    (frame : Frame) (hmod : frame.point.modAtom = 0)
-    (hpc : frame.point.pc = 2 ∨ frame.point.pc = 3)
-    (hreg : frame.regs 0 = some v) :
-    ∃ n tr s',
-      Segment (FullSsa.step runtime tcoExampleSource) ⟨frame, stack, proc⟩ n tr s' ∧
-      FullSsa.step runtime tcoExampleSource s' = .done [.evReturn v] (.returned v) ∧
-      eraseRuntimeEvents (tr ++ [.evReturn v]) = eraseRuntimeEvents [.evReturn v] := by
-  induction stack generalizing frame with
-  | nil =>
-    refine ⟨0, [], ⟨frame, [], proc⟩, Segment.nil _, ?_, rfl⟩
+/-- Non-vacuity witness: `tcoExampleSource → tcoExampleTarget` instantiates
+`TcoPlan` for every `World` and `Runtime World` with zero `cbv`, reusing
+`TcoPlan.unwind_tailStack` for arbitrary `k`-deep continuation stacks and
+covering infinite tail recursion (`r1 = true`, constant stack vs growing stack). -/
+def tcoExamplePlan {World : Type} (runtime : Runtime World) :
+    TcoPlan runtime tcoExampleSource tcoExampleTarget where
+  isTailFrame c := c.frame.point = ⟨0, 2⟩ ∧ c.dst = 0 ∧ c.workerDsts = none
+  returningFrame frame v :=
+    frame.point.modAtom = 0 ∧ (frame.point.pc = 2 ∨ frame.point.pc = 3) ∧ frame.regs 0 = some v
+  rel t s :=
+    t.currentModule = 0 ∧ s.currentModule = 0 ∧
+    t.stack = [] ∧ TailReturnStack (fun c => c.frame.point = ⟨0, 2⟩ ∧ c.dst = 0 ∧ c.workerDsts = none) s.stack ∧
+    t.process = s.process ∧ t.frame.regs = s.frame.regs ∧
+    ((t.frame.point.pc = 0 ∧ s.frame.point.pc = 0) ∨
+     (t.frame.point.pc = 1 ∧ s.frame.point.pc = 1) ∨
+     (t.frame.point.pc = 2 ∧ s.frame.point.pc = 3))
+  rank _ _ := 0
+  rel_tailStack h := h.2.2.2.1
+  tailFrame_unwind := by
+    rintro frame c rest proc v ⟨hmod, hpc, hreg⟩ ⟨hpt, hdst, hwd⟩
+    refine ⟨{ c.frame with regs := c.frame.regs.write 0 v }, ?_, ?_⟩
+    · rcases hpc with h2 | h3
+      · have hblk : (tcoExampleSource.blocks frame.point.modAtom)[frame.point.pc]? =
+            some (.control (.ret (.param 1))) := by simp [tcoExampleSource, hmod, h2]
+        simp [FullSsa.step, State.currentModule, hblk, exec, execTerm, Operand.read, hreg,
+          returnValue, returnValues, hwd, hdst, RegFile.writeMany]
+      · have hblk : (tcoExampleSource.blocks frame.point.modAtom)[frame.point.pc]? =
+            some (.control (.ret (.param 1))) := by simp [tcoExampleSource, hmod, h3]
+        simp [FullSsa.step, State.currentModule, hblk, exec, execTerm, Operand.read, hreg,
+          returnValue, returnValues, hwd, hdst, RegFile.writeMany]
+    · refine ⟨?_, Or.inl ?_, ?_⟩
+      · change c.frame.point.modAtom = 0; rw [hpt]
+      · change c.frame.point.pc = 2; rw [hpt]
+      · simp [RegFile.write]
+  baseFrame_return := by
+    rintro frame proc v ⟨hmod, hpc, hreg⟩
     rcases hpc with h2 | h3
     · have hblk : (tcoExampleSource.blocks frame.point.modAtom)[frame.point.pc]? =
           some (.control (.ret (.param 1))) := by simp [tcoExampleSource, hmod, h2]
@@ -194,43 +261,6 @@ private theorem tcoExample_unwind_tailStack {World : Type} (runtime : Runtime Wo
           some (.control (.ret (.param 1))) := by simp [tcoExampleSource, hmod, h3]
       simp [FullSsa.step, State.currentModule, hblk, exec, execTerm, Operand.read, hreg,
         returnValue, returnValues]
-  | cons c rest ih =>
-    rcases hstk with ⟨hpt, hdst, hwd, hrest⟩
-    have hstep1 : FullSsa.step runtime tcoExampleSource ⟨frame, c :: rest, proc⟩ =
-        .next [] ⟨{ c.frame with regs := c.frame.regs.write 0 v }, rest, proc⟩ := by
-      rcases hpc with h2 | h3
-      · have hblk : (tcoExampleSource.blocks frame.point.modAtom)[frame.point.pc]? =
-            some (.control (.ret (.param 1))) := by simp [tcoExampleSource, hmod, h2]
-        simp [FullSsa.step, State.currentModule, hblk, exec, execTerm, Operand.read, hreg,
-          returnValue, returnValues, hwd, hdst, RegFile.writeMany]
-      · have hblk : (tcoExampleSource.blocks frame.point.modAtom)[frame.point.pc]? =
-            some (.control (.ret (.param 1))) := by simp [tcoExampleSource, hmod, h3]
-        simp [FullSsa.step, State.currentModule, hblk, exec, execTerm, Operand.read, hreg,
-          returnValue, returnValues, hwd, hdst, RegFile.writeMany]
-    have hcmod : ({ c.frame with regs := c.frame.regs.write 0 v }).point.modAtom = 0 := by
-      change c.frame.point.modAtom = 0; rw [hpt]
-    have hcpc : ({ c.frame with regs := c.frame.regs.write 0 v }).point.pc = 2 := by
-      change c.frame.point.pc = 2; rw [hpt]
-    have hcreg : ({ c.frame with regs := c.frame.regs.write 0 v }).regs 0 = some v := by
-      simp [RegFile.write]
-    obtain ⟨n, tr, s', hseg, hdone, hobs⟩ :=
-      ih hrest { c.frame with regs := c.frame.regs.write 0 v } hcmod (Or.inl hcpc) hcreg
-    exact ⟨n + 1, [] ++ tr, s', Segment.cons hstep1 hseg, hdone, by simpa using hobs⟩
-
-/-- Non-vacuity witness: `tcoExampleSource → tcoExampleTarget` instantiates
-`TcoPlan` for every `World` and `Runtime World` with zero `cbv`, covering both
-finite base-case returns (unwinding arbitrary `k`-deep continuation stacks) and
-infinite tail recursion (`r1 = true`, constant stack vs growing stack). -/
-def tcoExamplePlan {World : Type} (runtime : Runtime World) :
-    TcoPlan runtime tcoExampleSource tcoExampleTarget where
-  rel t s :=
-    t.currentModule = 0 ∧ s.currentModule = 0 ∧
-    t.stack = [] ∧ isTailReturnStack s.stack ∧
-    t.process = s.process ∧ t.frame.regs = s.frame.regs ∧
-    ((t.frame.point.pc = 0 ∧ s.frame.point.pc = 0) ∨
-     (t.frame.point.pc = 1 ∧ s.frame.point.pc = 1) ∨
-     (t.frame.point.pc = 2 ∧ s.frame.point.pc = 3))
-  rank _ _ := 0
   step_sim := by
     rintro t s out t' ⟨hmt, hms, hst, hss, hproc, hregs, hpc⟩ hstep
     rcases hpc with ⟨hpct, hpcs⟩ | ⟨hpct, hpcs⟩ | ⟨hpct, hpcs⟩
@@ -294,8 +324,9 @@ def tcoExamplePlan {World : Type} (runtime : Runtime World) :
           rw [FullSsa.step, hblkS]
           simp [exec, execTerm, hargsS, callLocal, enterCall,
             State.charge, State.currentModule, State.advance, State.atPc, TracedStep.prepend]
-        have hss' : isTailReturnStack (⟨s.advance.frame, 0, none⟩ :: s.stack) := by
-          refine ⟨?_, rfl, rfl, hss⟩
+        have hss' : TailReturnStack (fun c => c.frame.point = ⟨0, 2⟩ ∧ c.dst = 0 ∧ c.workerDsts = none)
+            (⟨s.advance.frame, 0, none⟩ :: s.stack) := by
+          refine ⟨⟨?_, rfl, rfl⟩, hss⟩
           change Point.mk s.frame.point.modAtom (s.frame.point.pc + 1) = ⟨0, 2⟩
           have hmod' : s.frame.point.modAtom = 0 := hms
           rw [hmod', hpcs]
@@ -310,9 +341,9 @@ def tcoExamplePlan {World : Type} (runtime : Runtime World) :
       cases hr : (Operand.param 1).read t.frame.regs with
       | none => simp [hr] at hstep
       | some v => simp [hr, returnValue, returnValues, hst] at hstep
-  done_sim := by
-    rintro t s out final ⟨hmt, hms, hst, hss, hproc, hregs, hpc⟩ hstep
-    rcases hpc with ⟨hpct, hpcs⟩ | ⟨hpct, hpcs⟩ | ⟨hpct, hpcs⟩
+  done_classify := by
+    rintro t s out final ⟨hmt, hms, hst, _, _, hregs, hpc⟩ hstep
+    rcases hpc with ⟨hpct, _⟩ | ⟨hpct, _⟩ | ⟨hpct, hpcs⟩
     · have hblkT : (tcoExampleTarget.blocks t.currentModule)[t.frame.point.pc]? =
           some (.control (.condBr (.param 2) ⟨1, []⟩ ⟨2, []⟩)) := by
         simp [tcoExampleTarget, hmt, hpct]
@@ -339,9 +370,7 @@ def tcoExamplePlan {World : Type} (runtime : Runtime World) :
         simp only [hr, returnValue, returnValues, hst, TracedStep.done.injEq] at hstep
         obtain ⟨rfl, rfl⟩ := hstep
         have hrS : s.frame.regs 0 = some v := by rw [← hregs]; exact hr
-        obtain ⟨n, tr, s', hseg, hdone, hobs⟩ :=
-          tcoExample_unwind_tailStack runtime s.process v s.stack hss s.frame hms (Or.inr hpcs) hrS
-        exact ⟨n, tr, [.evReturn v], s', hseg, hdone, hobs⟩
+        exact Or.inl ⟨v, rfl, rfl, hms, Or.inr hpcs, hrS⟩
   blocked_sim := by
     rintro t s out t' ⟨hmt, _, hst, _, _, _, hpc⟩ hstep
     rcases hpc with ⟨hpct, _⟩ | ⟨hpct, _⟩ | ⟨hpct, _⟩
