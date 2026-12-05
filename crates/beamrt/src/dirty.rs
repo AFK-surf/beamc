@@ -83,17 +83,30 @@ impl<T> DirtyQueue<T> {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn pop(&self, worker: &mut DirtyWorker) -> T {
+        self.pop_with_oversub(worker, false, || {})
+    }
+
+    /// Pops the next dirty job, skipping idle busy-waiting whenever `oversub_active` is true
+    /// (host CPU oversubscription) and invoking `on_preempt` if a mid-spin OS preemption is
+    /// observed so normal schedulers also back off runtime-wide.
+    pub(crate) fn pop_with_oversub(
+        &self,
+        worker: &mut DirtyWorker,
+        oversub_active: bool,
+        on_preempt: impl FnOnce(),
+    ) -> T {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let mut next_budget = INITIAL_SPIN;
         let mut job_start: Option<Instant> = None;
         // A recent short call (<= SHORT_JOB_LIMIT) can spin briefly (up to MAX_SPIN) to catch
         // the next short call without a futex roundtrip; workers returning from a long or
-        // descheduled job (or inside an OS-preemption cooldown) skip spinning and park
-        // immediately to leave CPU to normal schedulers.
+        // descheduled job (or inside an OS-preemption / runtime-wide oversubscription cooldown)
+        // skip spinning and park immediately to leave CPU to normal schedulers.
         // Only sample `Instant::now()` when the queue is actually empty and no peer is
         // already spinning — avoiding a vDSO clock read under the mutex on steady-state bursts.
-        if state.jobs.is_empty() && !state.spinning {
+        if !oversub_active && state.jobs.is_empty() && !state.spinning {
             if let Some((started, budget)) = worker.last_job {
                 let start = Instant::now();
                 if should_spin_at(started, start, worker.backoff_until) {
@@ -123,6 +136,9 @@ impl<T> DirtyQueue<T> {
                         for _ in 0..32 {
                             std::hint::spin_loop();
                         }
+                    }
+                    if preempted {
+                        on_preempt();
                     }
                     let end = Instant::now();
                     let waited = end.saturating_duration_since(start);
@@ -309,6 +325,38 @@ mod tests {
         }
         queue.push(3);
         assert_eq!(rx.recv_timeout(TIMEOUT).unwrap(), 3);
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn oversub_active_skips_dirty_worker_spin_and_parks_directly() {
+        let queue = Arc::new(DirtyQueue::<usize>::new(true));
+        let (tx, rx) = mpsc::channel();
+        let worker = {
+            let queue = Arc::clone(&queue);
+            thread::spawn(move || {
+                let mut worker = DirtyWorker::default();
+                let j1 = queue.pop_with_oversub(&mut worker, false, || {});
+                tx.send(j1).unwrap();
+                // Even immediately after a short job, `oversub_active = true` must bypass spin.
+                let j2 = queue.pop_with_oversub(&mut worker, true, || {});
+                tx.send(j2).unwrap();
+            })
+        };
+        wait_until_parked(&queue);
+        queue.push(1);
+        assert_eq!(rx.recv_timeout(TIMEOUT).unwrap(), 1);
+        wait_until_parked(&queue);
+        {
+            let st = queue.state.lock().unwrap();
+            assert_eq!(
+                st.spin_entries, 0,
+                "oversub_active=true must skip dirty worker spinning"
+            );
+            assert_eq!(st.park_entries, 2);
+        }
+        queue.push(2);
+        assert_eq!(rx.recv_timeout(TIMEOUT).unwrap(), 2);
         worker.join().unwrap();
     }
 }

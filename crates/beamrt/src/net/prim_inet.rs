@@ -57,6 +57,10 @@ const LINE_DELIMITER: u8 = 40;
 // maximum small atom, creation and the two ID words.
 const MAX_INLINE_SEND_HEADER: usize = 6 + 255 + 4 + 8;
 
+/// Maximum TCP `recv` iterations drained per `pump_read` invocation (128 KiB cap on the
+/// 32 KiB TLS path; 64 KiB cap on the 16 KiB cold stack fallback) for cross-socket fairness.
+const MAX_TCP_READ_ITERS: usize = 4;
+
 type Result<T> = std::result::Result<T, &'static str>;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -895,7 +899,7 @@ impl Driver {
 
     fn arm_timeout(self: &Arc<Self>, op: &mut Operation, time: u32) -> Result<()> {
         if time != u32::MAX {
-            let poller = io_poller::shared().map_err(|e| errno(&e))?;
+            let poller = io_poller::timer_poller().map_err(|e| errno(&e))?;
             op.timer = Some(poller.timeout_inet(
                 Duration::from_millis(u64::from(time)),
                 Arc::downgrade(self),
@@ -1133,13 +1137,13 @@ impl Driver {
             self.pump_udp(st, caller_proc);
             return;
         }
-        // Drain up to 4 full 32 KiB TCP chunks (128 KiB cap for cross-socket fairness) under one
-        // driver lock and one batched owner wakeup; break immediately on any short read so
-        // light/uncontended traffic pays zero extra `recv` syscalls. Use a 1-slot thread-local
-        // `Vec<u8>` (0 OS stack pressure, cold 16 KiB fallback on re-entry/teardown): large raw
-        // binary chunks (>= 16 KiB) hand off zero-copy into `RcBinary::from_vec`, while smaller
-        // chunks reuse the cached buffer without memory bloat.
-        const MAX_TCP_READ_ITERS: usize = 4;
+        // Drain up to `MAX_TCP_READ_ITERS` (4) full 32 KiB TCP chunks (128 KiB cap for
+        // cross-socket fairness) under one driver lock and one batched owner wakeup; break
+        // immediately on any short read so light/uncontended traffic pays zero extra `recv`
+        // syscalls. Use a 1-slot thread-local `Vec<u8>` (0 OS stack pressure; re-entry/teardown
+        // falls back to `pump_read_tcp_fallback` with a 16 KiB stack buffer): large raw binary
+        // chunks (>= 16 KiB) hand off zero-copy into `RcBinary::from_vec`, while smaller chunks
+        // reuse the cached buffer without memory bloat.
         const READ_BUF_LEN: usize = 32768;
         thread_local! {
             static TCP_READ_VEC: std::cell::RefCell<Vec<u8>> =
@@ -1257,7 +1261,6 @@ impl Driver {
         mut caller_proc: Option<&mut Process>,
         batch_owner: &mut BatchOwner,
     ) {
-        const MAX_TCP_READ_ITERS: usize = 4;
         let mut fallback = [std::mem::MaybeUninit::uninit(); 16384];
         let buf_len = fallback.len();
         for _ in 0..MAX_TCP_READ_ITERS {
@@ -2216,6 +2219,9 @@ impl Payload<'_> {
                 if binary {
                     heap::make_binary_from_vec(f, v)
                 } else {
+                    // Unreachable via `pump_read` (which only constructs `OwnedBytes` when
+                    // `st.opts.binary` is true), kept as a defensive fallback if a future
+                    // caller ever passes `OwnedBytes` with `binary == false`.
                     data_term(f, &v, false)
                 }
             }
@@ -2640,8 +2646,19 @@ mod tests {
             driver1.control_with_proc(Eterm::NIL, None, CONTROL_MAGIC + IGNOREFD, &[1]),
             [1]
         );
+        let mut st_before: libc::stat = unsafe { std::mem::zeroed() };
+        assert_eq!(unsafe { libc::fstat(private_fd, &mut st_before) }, 0);
         driver1.close();
-        assert_eq!(unsafe { libc::fcntl(private_fd, libc::F_GETFD) }, -1);
+        // Parallel tests in the same process may immediately reuse the closed integer fd
+        // number, but `dup_fd` keeps the original socket inode alive so `(st_dev, st_ino)`
+        // cannot be reused while `dup_fd` remains open.
+        let mut st_after: libc::stat = unsafe { std::mem::zeroed() };
+        let still_same_socket = unsafe { libc::fstat(private_fd, &mut st_after) } == 0
+            && (st_after.st_dev, st_after.st_ino) == (st_before.st_dev, st_before.st_ino);
+        assert!(
+            !still_same_socket,
+            "driver1.close() must close private_fd={private_fd}"
+        );
         assert_ne!(unsafe { libc::fcntl(dup_fd, libc::F_GETFD) }, -1);
 
         // [P1-1] FDOPEN rejects mismatched SO_TYPE (UDP fd passed to TCP driver).
@@ -3546,5 +3563,58 @@ mod tests {
         );
         driver.close();
         assert!(!poller.has_entry(raw_fd));
+    }
+
+    #[test]
+    fn tcp_owned_bytes_recv_supports_inplace_binary_append() {
+        // Exercises the `Payload::OwnedBytes` (`RcBinary::from_vec`) path when a raw binary
+        // TCP recv delivers a chunk >= 16 KiB and < 32 KiB (leaving spare Vec capacity), then
+        // verifies `binary::bs_create` appends in place into the spare capacity while keeping
+        // the original received binary immutable.
+        let mut frag = heap::HeapFrag::new();
+        let driver = Driver::new(Eterm::NIL, Eterm::NIL, Protocol::Tcp);
+        let mut st = driver.state();
+        let payload_len = 20_000usize;
+        let mut vec = Vec::with_capacity(32_768);
+        vec.extend((0..payload_len).map(|i| (i % 251) as u8));
+        assert!(vec.len() < vec.capacity());
+
+        let recv_bin = Payload::OwnedBytes(vec).term(&mut frag, &mut st, true, true);
+        let orig_rc = recv_bin.word(1);
+        let orig_bytes = crate::binary::as_bytes(recv_bin).unwrap().to_vec();
+        assert_eq!(orig_bytes.len(), payload_len);
+
+        let segs = [
+            crate::binary::BsSegment {
+                kind: crate::binary::BS_BINARY,
+                flags: 0,
+                value: recv_bin.0,
+                size: crate::atom!("all").0,
+                unit: 8,
+                _pad: 0,
+            },
+            crate::binary::BsSegment {
+                kind: crate::binary::BS_INTEGER,
+                flags: 0,
+                value: Eterm::small(0x5A).0,
+                size: Eterm::small(8).0,
+                unit: 1,
+                _pad: 0,
+            },
+        ];
+        let appended = crate::binary::bs_create(&mut frag, &segs).unwrap();
+        assert_eq!(
+            appended.word(1),
+            orig_rc,
+            "OwnedBytes RcBinary with spare capacity must append in place"
+        );
+        assert_eq!(
+            crate::binary::as_bytes(recv_bin).unwrap(),
+            &orig_bytes[..],
+            "original received binary must remain immutable"
+        );
+        let mut expected = orig_bytes;
+        expected.push(0x5A);
+        assert_eq!(crate::binary::as_bytes(appended).unwrap(), &expected[..]);
     }
 }
