@@ -360,7 +360,8 @@ mod tests {
 
     fn at_exit(f: &SsaFunction, block: usize, context: u32, minimum: Option<u64>) -> bool {
         let webs = BsWebs::empty();
-        let plan = make_plan(f, &webs);
+        let locs = alloc::vec![None; f.val_types.len()];
+        let plan = make_plan(f, &webs, &locs, Target::LinuxX86_64);
         Verifier {
             f,
             consts: &plan.consts,
