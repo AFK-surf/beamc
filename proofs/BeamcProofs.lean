@@ -61,6 +61,9 @@ import BeamcProofs.Sim.EndToEnd.OptimizerChargedWitness
 import BeamcProofs.Sim.EndToEnd.ChargedReturnWitness
 import BeamcProofs.Sim.SsaToMach.CheckedBlockWitness
 import BeamcProofs.Sim.SsaToMach.LowerRtPlacement
+import BeamcProofs.Sim.SsaToMach.LowerRtHeap
+import BeamcProofs.Sim.SsaToMach.LowerRtReductionTrace
+import BeamcProofs.Sim.SsaToMach.LowerRtReductionLink
 import BeamcProofs.Sim.SsaToMach.CycleReductionsSound
 import BeamcProofs.Sim.SsaToMach.LowerRtEmitted
 import BeamcProofs.Sim.SsaToMach.LowerRtBackedge

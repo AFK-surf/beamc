@@ -344,43 +344,77 @@ theorem hoist_reds_large_debit {block : ssa.SsaBlock} {cost : U32} {out : alloc.
   · rw [ReductionPlacement.debitImmediate_val, ReductionPlacement.emittedCost_large (by omega)]
     rfl
 
-/-- Runtime reduction accounting is erased from CoreSSA instruction rows. -/
-def keepInstruction : ssa.SsaInstr → Bool
-  | .RedsCheck _ => false
-  | _ => true
+/-- A production check family whose operations are invisible in FullSsa traces. -/
+inductive RuntimeCheck where
+  | reductions
+  | heap
 
-/-- The part of a production block preserved by reduction placement. -/
-def blockWithoutReductions (block : ssa.SsaBlock) :
+def RuntimeCheck.keepInstruction : RuntimeCheck → ssa.SsaInstr → Bool
+  | .reductions, .RedsCheck _ => false
+  | .heap, .HeapCheck _ => false
+  | _, _ => true
+
+def blockWithoutChecks (check : RuntimeCheck) (block : ssa.SsaBlock) :
     ssa.BlockId × alloc.vec.Vec ssa.ValId × ssa.SsaTerm × List ssa.SsaInstr :=
-  (block.id, block.params, block.term, block.instrs.val.filter keepInstruction)
+  (block.id, block.params, block.term, block.instrs.val.filter check.keepInstruction)
 
 private theorem hoist_reds_filter {block : ssa.SsaBlock} {charge : U32}
     {out : alloc.vec.Vec ssa.SsaInstr} (run : lower_rt.hoist_reds block charge = ok out) :
-    out.val.filter keepInstruction = block.instrs.val.filter keepInstruction := by
+    out.val.filter (RuntimeCheck.reductions.keepInstruction) =
+      block.instrs.val.filter (RuntimeCheck.reductions.keepInstruction) := by
   rw [hoist_reds_rows_of_ok run, List.filter_append, List.filter_filter]
-  have combine (i : ssa.SsaInstr) : (keepInstruction i && !charging i) = keepInstruction i := by
-    cases i <;> simp [charging, keepInstruction]
+  have combine (i : ssa.SsaInstr) : (RuntimeCheck.reductions.keepInstruction i && !charging i) =
+      RuntimeCheck.reductions.keepInstruction i := by
+    cases i <;> simp [charging, RuntimeCheck.keepInstruction]
   simp only [combine]
   split <;> rfl
 
-/-- Erase only the instruction storage from the function record. -/
+/-- Keep the function metadata and value types independently of its blocks. -/
 def functionHeader (f : ssa.SsaFunction) : ssa.SsaFunction :=
   { f with blocks := alloc.vec.Vec.new _ }
+
+/-- Replacing a block's instructions preserves the erased layout when the
+replacement has the same filtered instructions as the original row. -/
+theorem replace_check_row (check : RuntimeCheck) {current initial : ssa.SsaFunction}
+    {b : Usize} (before : b.val < initial.blocks.val.length)
+    (inside : b.val < current.blocks.val.length) {rows : alloc.vec.Vec ssa.SsaInstr}
+    (same : current.blocks.val.map (blockWithoutChecks check) =
+      initial.blocks.val.map (blockWithoutChecks check))
+    (filtered : rows.val.filter check.keepInstruction =
+      initial.blocks.val[b.val].instrs.val.filter check.keepInstruction) :
+    (current.blocks.set b { current.blocks.val[b.val] with instrs := rows }).val.map
+      (blockWithoutChecks check) = initial.blocks.val.map (blockWithoutChecks check) := by
+  have row := congrArg (fun xs => xs[b.val]?) same
+  simp only [List.getElem?_map, List.getElem?_eq_getElem before,
+    List.getElem?_eq_getElem inside, Option.map_some, Option.some.injEq] at row
+  have instructions := congrArg (fun view => view.2.2.2) row
+  have preserved : blockWithoutChecks check { current.blocks.val[b.val] with instrs := rows } =
+      blockWithoutChecks check current.blocks.val[b.val] := by
+    simp only [blockWithoutChecks] at instructions ⊢
+    rw [filtered, instructions]
+  rw [alloc.vec.Vec.set_val_eq, List.map_set, preserved, ← same]
+  apply List.ext_getElem?
+  intro j
+  by_cases atSlot : j = b.val
+  · subst j
+    rw [List.getElem?_set_self (by simpa)]
+    simp [List.getElem?_eq_getElem inside]
+  · rw [List.getElem?_set_ne (Ne.symm atSlot)]
 
 private theorem insert_rows_preserved {count cursor : Usize} {costs : alloc.vec.Vec U32}
     {needs : alloc.vec.Vec Bool} {initial out : ssa.SsaFunction}
     (run : lower_rt.insert_cycle_reductions_loop5 initial.blocks count costs cursor needs initial =
       ok out) :
     functionHeader out = functionHeader initial ∧
-      out.blocks.val.map blockWithoutReductions = initial.blocks.val.map blockWithoutReductions := by
+      out.blocks.val.map (blockWithoutChecks .reductions) = initial.blocks.val.map (blockWithoutChecks .reductions) := by
   unfold lower_rt.insert_cycle_reductions_loop5 at run
   refine loop_partial _
     (fun (_, _, f) => functionHeader f = functionHeader initial ∧
-      f.blocks.val.map blockWithoutReductions =
-      initial.blocks.val.map blockWithoutReductions)
+      f.blocks.val.map (blockWithoutChecks .reductions) =
+      initial.blocks.val.map (blockWithoutChecks .reductions))
     (fun f => functionHeader f = functionHeader initial ∧
-      f.blocks.val.map blockWithoutReductions =
-      initial.blocks.val.map blockWithoutReductions) ?_ _ ⟨rfl, rfl⟩ _ run
+      f.blocks.val.map (blockWithoutChecks .reductions) =
+      initial.blocks.val.map (blockWithoutChecks .reductions)) ?_ _ ⟨rfl, rfl⟩ _ run
   rintro ⟨cost, b, current⟩ ⟨header, preserved⟩
   constructor
   · intro result finished
@@ -409,25 +443,8 @@ private theorem insert_rows_preserved {count cursor : Usize} {costs : alloc.vec.
       subst next
       obtain ⟨originalBound, rfl⟩ := vidx_ok _ _ _ read
       obtain ⟨currentBound, rfl, rfl⟩ := vidx_mut_ok _ _ _ _ opened
-      have row := congrArg (fun xs => xs[b.val]?) preserved
-      simp only [List.getElem?_map, List.getElem?_eq_getElem originalBound,
-        List.getElem?_eq_getElem currentBound, Option.map_some, Option.some.injEq] at row
-      have updated :
-          blockWithoutReductions { current.blocks.val[b.val] with instrs := rows } =
-            blockWithoutReductions current.blocks.val[b.val] := by
-        have instrs := congrArg (fun view => view.2.2.2) row
-        simp only [blockWithoutReductions] at instrs ⊢
-        rw [hoist_reds_filter hoisted, instrs]
-      refine ⟨header, ?_⟩
-      dsimp only
-      rw [alloc.vec.Vec.set_val_eq, List.map_set, updated]
-      apply List.ext_getElem?
-      intro j
-      by_cases atSlot : j = b.val
-      · subst j
-        rw [List.getElem?_set_self (by simpa), ← preserved]
-        simp [List.getElem?_eq_getElem currentBound]
-      · rw [List.getElem?_set_ne (Ne.symm atSlot), preserved]
+      exact ⟨header, replace_check_row .reductions originalBound currentBound preserved
+        (hoist_reds_filter hoisted)⟩
     · cases Result.ok_injective continued
 
 /-- The real pass preserves block order, ids, parameters, terminators and
@@ -435,7 +452,7 @@ all instructions other than reduction checks. -/
 theorem insert_cycle_reductions_layout {f out : ssa.SsaFunction}
     (run : lower_rt.insert_cycle_reductions f = ok out) :
     functionHeader out = functionHeader f ∧
-      out.blocks.val.map blockWithoutReductions = f.blocks.val.map blockWithoutReductions := by
+      out.blocks.val.map (blockWithoutChecks .reductions) = f.blocks.val.map (blockWithoutChecks .reductions) := by
   simp only [lower_rt.insert_cycle_reductions, clone_function, lift, bind_ok] at run
   iterate 18
     obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
