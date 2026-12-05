@@ -178,8 +178,9 @@ pub struct Port {
 }
 
 const PORT_SHARDS: usize = 32;
+const _: () = assert!(PORT_SHARDS.is_power_of_two());
 
-type PortMap = crate::pad::FastIdMap<u64, Arc<Port>, 5>;
+type PortMap = crate::pad::FastIdMap<u64, Arc<Port>, { PORT_SHARDS.trailing_zeros() }>;
 
 #[repr(align(64))]
 struct PortShard(RwLock<PortMap>);
@@ -1504,7 +1505,7 @@ mod tests {
         use std::collections::HashSet;
         use std::hash::{BuildHasher, BuildHasherDefault};
 
-        let bh = BuildHasherDefault::<crate::pad::FastIdHasher<5>>::default();
+        let bh = BuildHasherDefault::<crate::pad::FastIdHasher<{ PORT_SHARDS.trailing_zeros() }>>::default();
         for shard in 0..PORT_SHARDS as u64 {
             let low_buckets: HashSet<u64> = (0..16u64)
                 .map(|k| bh.hash_one(shard + k * (PORT_SHARDS as u64)) & 31)

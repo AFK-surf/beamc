@@ -648,6 +648,33 @@ fn cmp_bin_tail(pairs: &[(Eterm, Eterm)], a_idx: u32, b_idx: u32) -> Ordering {
     a[8..].cmp(&b[8..])
 }
 
+#[cold]
+fn cmp_atom_tail(pairs: &[(Eterm, Eterm)], a_idx: u32, b_idx: u32) -> Ordering {
+    let ka = pairs[a_idx as usize].0;
+    let kb = pairs[b_idx as usize].0;
+    if ka.0 == kb.0 {
+        return Ordering::Equal;
+    }
+    let a = crate::atom::name(ka.atom_id()).unwrap_or("").as_bytes();
+    let b = crate::atom::name(kb.atom_id()).unwrap_or("").as_bytes();
+    a[8..].cmp(&b[8..])
+}
+
+/// Fast 8-byte big-endian prefix for word-padded `HDR_HEAP_BIN` (zero branches for `len >= 8`,
+/// single shift-mask for `1..=7`, never reads past the allocated word).
+#[inline(always)]
+fn read_heap_bin_prefix8(t: Eterm, len: usize) -> u64 {
+    if len == 0 {
+        return 0;
+    }
+    let raw = u64::from_be(t.word(1));
+    if len >= 8 {
+        raw
+    } else {
+        raw & (!0u64 << ((8 - len) * 8))
+    }
+}
+
 /// Inserts `item` into the strictly sorted `sorted[..*kept]` slice (later duplicates win).
 /// Uses a manual backward shift instead of `copy_within` to avoid libc `memmove` calls on
 /// small flat maps (`<= FLAT_MAX` entries).
@@ -707,29 +734,78 @@ fn sort_flat_pairs_indices(pairs: &[(Eterm, Eterm)], out: &mut [u8; FLAT_MAX]) -
         let mut kept = 0usize;
         let mut all_aligned = true;
         for (i, &pair) in pairs.iter().enumerate() {
-            if let Some(bytes) = crate::binary::as_bytes(pair.0) {
-                if let Ok(len) = u32::try_from(bytes.len()) {
-                    let entry = BinKeyEntry {
-                        prefix: read_prefix8(bytes),
-                        len,
+            let k = pair.0;
+            let entry = if k.is_boxed() && k.subtag() == abi::HDR_HEAP_BIN {
+                let bits = k.word(0);
+                if bits & 7 == 0 {
+                    let len = (bits >> 3) as usize;
+                    Some(BinKeyEntry {
+                        prefix: read_heap_bin_prefix8(k, len),
+                        len: len as u32,
                         idx: i as u32,
-                    };
-                    insert_sorted_dedup(&mut sorted, &mut kept, entry, |l, r| {
-                        if l.prefix != r.prefix {
-                            l.prefix.cmp(&r.prefix)
-                        } else if l.len <= 8 || r.len <= 8 {
-                            l.len.cmp(&r.len)
-                        } else {
-                            cmp_bin_tail(pairs, l.idx, r.idx)
-                        }
-                    });
-                    continue;
+                    })
+                } else {
+                    None
                 }
+            } else if let Some(bytes) = crate::binary::as_bytes(k) {
+                u32::try_from(bytes.len()).ok().map(|len| BinKeyEntry {
+                    prefix: read_prefix8(bytes),
+                    len,
+                    idx: i as u32,
+                })
+            } else {
+                None
+            };
+            if let Some(entry) = entry {
+                insert_sorted_dedup(&mut sorted, &mut kept, entry, |l, r| {
+                    if l.prefix != r.prefix {
+                        l.prefix.cmp(&r.prefix)
+                    } else if l.len <= 8 || r.len <= 8 {
+                        l.len.cmp(&r.len)
+                    } else {
+                        cmp_bin_tail(pairs, l.idx, r.idx)
+                    }
+                });
+                continue;
             }
             all_aligned = false;
             break;
         }
         if all_aligned {
+            for (slot, item) in out[..kept].iter_mut().zip(&sorted[..kept]) {
+                *slot = unsafe { item.assume_init_ref().idx as u8 };
+            }
+            return kept;
+        }
+    } else if first_key.is_atom() {
+        let mut sorted = [core::mem::MaybeUninit::<BinKeyEntry>::uninit(); FLAT_MAX];
+        let mut kept = 0usize;
+        let mut all_atom = true;
+        for (i, &pair) in pairs.iter().enumerate() {
+            if pair.0.is_atom() {
+                let name = crate::atom::name(pair.0.atom_id())
+                    .unwrap_or("")
+                    .as_bytes();
+                let entry = BinKeyEntry {
+                    prefix: read_prefix8(name),
+                    len: name.len() as u32,
+                    idx: i as u32,
+                };
+                insert_sorted_dedup(&mut sorted, &mut kept, entry, |l, r| {
+                    if l.prefix != r.prefix {
+                        l.prefix.cmp(&r.prefix)
+                    } else if l.len <= 8 || r.len <= 8 {
+                        l.len.cmp(&r.len)
+                    } else {
+                        cmp_atom_tail(pairs, l.idx, r.idx)
+                    }
+                });
+                continue;
+            }
+            all_atom = false;
+            break;
+        }
+        if all_atom {
             for (slot, item) in out[..kept].iter_mut().zip(&sorted[..kept]) {
                 *slot = unsafe { item.assume_init_ref().idx as u8 };
             }

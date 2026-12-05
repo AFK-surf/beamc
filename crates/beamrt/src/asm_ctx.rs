@@ -2037,17 +2037,93 @@ macro_rules! compiled_thunks {
                 "4:",
                 "xor eax, eax",
                 "ret",
-                // Non-exact (`exact == 0`, `a != b`): small-integer ordering on process stack.
+                // Non-exact (`exact == 0`, `a != b`): small-integer and byte-aligned
+                // HDR_HEAP_BIN ordering on process stack.
                 "12:",
                 "mov eax, esi",
                 "and eax, edx",
                 "and eax, {small_mask}",
                 "cmp eax, {tag_small}",
-                "jne 5f",
+                "jne 120f",
                 "mov rax, -1",
                 "mov r10d, 1",
                 "cmp rsi, rdx",
                 "cmovg rax, r10",
+                "ret",
+                "120:",
+                "lea eax, [rsi - {boxed}]",
+                "lea r10d, [rdx - {boxed}]",
+                "or eax, r10d",
+                "test al, {primary}",
+                "jnz 5f",
+                "mov eax, [rsi - {boxed}]",
+                "and eax, {subtag_mask}",
+                "cmp eax, {hdr_heap_bin}",
+                "jne 5f",
+                "mov eax, [rdx - {boxed}]",
+                "and eax, {subtag_mask}",
+                "cmp eax, {hdr_heap_bin}",
+                "jne 5f",
+                "mov r10, [rsi + {bin_bit_len}]",
+                "mov r11, [rdx + {bin_bit_len}]",
+                "mov rax, r10",
+                "or rax, r11",
+                "test al, 7",
+                "jnz 5f",
+                // Point of no return: both are byte-aligned HDR_HEAP_BINs (word-padded).
+                // Compute rcx = min(len_a, len_b) and rax = cmp(len_a, len_b) in {-1, 0, 1}.
+                "xor eax, eax",
+                "mov rcx, r10",
+                "cmp r10, r11",
+                "cmova rcx, r11",
+                "mov r11, -1",
+                "cmovb rax, r11",
+                "mov r11d, 1",
+                "cmova rax, r11",
+                "test rcx, rcx",
+                "jz 125f",
+                "mov r10, rax",
+                "lea rsi, [rsi + {bin_data}]",
+                "lea rdx, [rdx + {bin_data}]",
+                "121:",
+                "cmp rcx, 64",
+                "jb 122f",
+                "mov rax, [rsi]",
+                "mov r11, [rdx]",
+                "cmp rax, r11",
+                "jne 123f",
+                "add rsi, 8",
+                "add rdx, 8",
+                "sub rcx, 64",
+                "jnz 121b",
+                "mov rax, r10",
+                "ret",
+                "122:",
+                "mov rax, [rsi]",
+                "mov r11, [rdx]",
+                "bswap rax",
+                "bswap r11",
+                "sub ecx, 64",
+                "neg ecx",
+                "shr rax, cl",
+                "shr r11, cl",
+                "cmp rax, r11",
+                "je 124f",
+                "mov rax, -1",
+                "mov r11d, 1",
+                "cmova rax, r11",
+                "ret",
+                "123:",
+                "bswap rax",
+                "bswap r11",
+                "cmp rax, r11",
+                "mov rax, -1",
+                "mov r11d, 1",
+                "cmova rax, r11",
+                "ret",
+                "124:",
+                "mov rax, r10",
+                "125:",
                 "ret",
                 "5:",
                 "jmp {slow}",
@@ -2329,16 +2405,80 @@ macro_rules! compiled_thunks {
                 "4:",
                 "mov x0, xzr",
                 "ret",
-                // Non-exact (`exact == 0`, `a != b`): small-integer ordering on process stack.
+                // Non-exact (`exact == 0`, `a != b`): small-integer and byte-aligned
+                // HDR_HEAP_BIN ordering on process stack.
                 "12:",
                 "and w15, w1, w2",
                 "and w15, w15, #{small_mask}",
                 "cmp w15, #{tag_small}",
-                "b.ne 5f",
+                "b.ne 120f",
                 "mov x15, #1",
                 "mov x16, #-1",
                 "cmp x1, x2",
                 "csel x0, x15, x16, gt",
+                "ret",
+                "120:",
+                "sub x15, x1, #{boxed}",
+                "sub x16, x2, #{boxed}",
+                "orr x15, x15, x16",
+                "tst x15, #{primary}",
+                "b.ne 5f",
+                "ldur x15, [x1, #-{boxed}]",
+                "and x15, x15, #{subtag_mask}",
+                "cmp x15, #{hdr_heap_bin}",
+                "b.ne 5f",
+                "ldur x16, [x2, #-{boxed}]",
+                "and x16, x16, #{subtag_mask}",
+                "cmp x16, #{hdr_heap_bin}",
+                "b.ne 5f",
+                "ldur x15, [x1, #{bin_bit_len}]",
+                "ldur x16, [x2, #{bin_bit_len}]",
+                "orr x17, x15, x16",
+                "tst x17, #7",
+                "b.ne 5f",
+                // Point of no return: x3 = min(len_a, len_b), x0 = cmp(len_a, len_b) in {-1, 0, 1}.
+                "cmp x15, x16",
+                "csel x3, x15, x16, lo",
+                "mov x17, #1",
+                "mov x16, #-1",
+                "csel x0, x17, xzr, hi",
+                "csel x0, x16, x0, lo",
+                "cbz x3, 125f",
+                "add x1, x1, #{bin_data}",
+                "add x2, x2, #{bin_data}",
+                "121:",
+                "cmp x3, #64",
+                "b.lo 122f",
+                "ldr x15, [x1], #8",
+                "ldr x16, [x2], #8",
+                "cmp x15, x16",
+                "b.ne 123f",
+                "subs x3, x3, #64",
+                "b.ne 121b",
+                "ret",
+                "122:",
+                "ldr x15, [x1]",
+                "ldr x16, [x2]",
+                "rev x15, x15",
+                "rev x16, x16",
+                "mov x17, #64",
+                "sub x17, x17, x3",
+                "lsr x15, x15, x17",
+                "lsr x16, x16, x17",
+                "cmp x15, x16",
+                "b.eq 125f",
+                "mov x15, #1",
+                "mov x16, #-1",
+                "csel x0, x15, x16, hi",
+                "ret",
+                "123:",
+                "rev x15, x15",
+                "rev x16, x16",
+                "cmp x15, x16",
+                "mov x15, #1",
+                "mov x16, #-1",
+                "csel x0, x15, x16, hi",
+                "125:",
                 "ret",
                 "5:",
                 "b {slow}",
@@ -3647,6 +3787,67 @@ mod tests {
             crate::process::MIN_HEAP_SIZE,
             alloc_stack(64 * 1024),
         );
+
+        // 6b. exact == 0: byte-aligned HDR_HEAP_BIN ordering on process stack (null_mut ctx
+        //     proves zero OS-stack switch across empty, <8B, 8B, >8B, prefix, and equal bins).
+        let hb_empty = crate::heap::make_binary(&mut p, b"");
+        let hb_a = crate::heap::make_binary(&mut p, b"a");
+        let hb_ab = crate::heap::make_binary(&mut p, b"ab");
+        let hb_ac = crate::heap::make_binary(&mut p, b"ac");
+        let hb_ab2 = crate::heap::make_binary(&mut p, b"ab");
+        let hb_hi = crate::heap::make_binary(&mut p, &[0xff, 0x00]);
+        let hb_lo = crate::heap::make_binary(&mut p, &[0x7f, 0xff]);
+        let hb_long1 = crate::heap::make_binary(&mut p, b"0123456789abcdef");
+        let hb_long2 = crate::heap::make_binary(&mut p, b"0123456789abcdeg");
+        let hb_long3 = crate::heap::make_binary(&mut p, b"0123456789abcdef0");
+        let hb_long1_dup = crate::heap::make_binary(&mut p, b"0123456789abcdef");
+        for &(x, y, exp) in &[
+            (hb_empty, hb_a, -1i64),
+            (hb_a, hb_empty, 1),
+            (hb_a, hb_ab, -1),
+            (hb_ab, hb_a, 1),
+            (hb_ab, hb_ac, -1),
+            (hb_ac, hb_ab, 1),
+            (hb_ab, hb_ab2, 0),
+            (hb_lo, hb_hi, -1),
+            (hb_hi, hb_lo, 1),
+            (hb_long1, hb_long2, -1),
+            (hb_long2, hb_long1, 1),
+            (hb_long1, hb_long3, -1),
+            (hb_long3, hb_long1, 1),
+            (hb_long1, hb_long1_dup, 0),
+        ] {
+            assert_eq!(cmp_order(x, y), exp);
+            let want = match crate::term::cmp(x, y) {
+                core::cmp::Ordering::Less => -1i64,
+                core::cmp::Ordering::Equal => 0,
+                core::cmp::Ordering::Greater => 1,
+            };
+            assert_eq!(exp, want);
+        }
+        // Dirty tail padding in word-padded HDR_HEAP_BIN must not affect exact == 0 ordering.
+        for len in [1usize, 3, 7, 9, 15] {
+            let words = len.div_ceil(8);
+            let mut buf_a = vec![0u64; 2 + words];
+            let mut buf_b = vec![u64::MAX; 2 + words];
+            buf_a[0] = cmp_lay::heap_bin_header(words);
+            buf_b[0] = cmp_lay::heap_bin_header(words);
+            buf_a[1] = (len as u64) * 8;
+            buf_b[1] = (len as u64) * 8;
+            unsafe {
+                let pa = buf_a.as_mut_ptr().add(2) as *mut u8;
+                let pb = buf_b.as_mut_ptr().add(2) as *mut u8;
+                for i in 0..len {
+                    let b = b'a' + (i as u8);
+                    *pa.add(i) = b;
+                    *pb.add(i) = b;
+                }
+            }
+            let ba = Eterm::make_boxed(buf_a.as_ptr());
+            let bb = Eterm::make_boxed(buf_b.as_ptr());
+            assert_eq!(cmp_order(ba, bb), 0, "dirty tail len={len} must compare equal");
+            assert_eq!(cmp_order(bb, ba), 0, "dirty tail len={len} reversed");
+        }
         let backing: Vec<u8> = (0..180u8).map(|i| i.wrapping_mul(53).wrapping_add(7)).collect();
         let rc_a = crate::binary::RcBinary::from_vec(backing[..160].to_vec());
         let rc_b = crate::binary::RcBinary::from_vec(backing[..160].to_vec());

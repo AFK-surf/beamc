@@ -111,11 +111,12 @@ static RT: OnceLock<Runtime> = OnceLock::new();
 static NEXT_REF: crate::pad::CachePadded<AtomicU64> =
     crate::pad::CachePadded::new(AtomicU64::new(1));
 const REG_SHARDS: usize = 64;
+const _: () = assert!(REG_SHARDS.is_power_of_two());
 
 /// One shard of the process table. Pids are runtime-generated sequential ids, never
-/// attacker-chosen keys, so the table hashes them with [`crate::pad::FastIdHasher<6>`]
-/// (rotating past the 6 shard-selector bits of `REG_SHARDS = 64`) instead of SipHash.
-type ProcTable = crate::pad::FastIdMap<u64, ProcRef, 6>;
+/// attacker-chosen keys, so the table hashes them with [`crate::pad::FastIdHasher`]
+/// (rotating past the shard-selector bits of `REG_SHARDS`) instead of SipHash.
+type ProcTable = crate::pad::FastIdMap<u64, ProcRef, { REG_SHARDS.trailing_zeros() }>;
 
 thread_local! {
     static SCHED_ID: Cell<usize> = const { Cell::new(usize::MAX) };
@@ -2949,8 +2950,14 @@ pub fn recv_wait_body(p: &mut Process, timeout_ms: i64, ignore_msgs: bool) -> u6
 
 /// Schedules `msg` to `dest` after `ms`; returns the timer reference id.
 pub fn send_after(ms: u64, dest: Eterm, msg: OwnedTerm) -> u64 {
+    send_after_with_id(new_ref_id(), ms, dest, msg)
+}
+
+/// Schedules `msg` to `dest` after `ms` under a caller-allocated reference id `tref`
+/// (used by `erlang:start_timer/3,4` so `{timeout, TRef, Msg}` embeds `TRef` directly
+/// without a secondary alias map).
+pub fn send_after_with_id(tref: u64, ms: u64, dest: Eterm, msg: OwnedTerm) -> u64 {
     let rt = runtime();
-    let tref = new_ref_id();
     let deadline = rt.now_ms() + ms;
     let cur = SCHED_ID.with(|s| s.get());
     let idx = if cur < rt.schedulers.len() {
@@ -3114,9 +3121,9 @@ fn finalize(pr: ProcRef, reason: OwnedTerm) {
     }
 }
 
-type ExitWaiters = Mutex<HashMap<u64, std::sync::mpsc::Sender<OwnedTerm>>>;
+type ExitWaiters = Mutex<crate::pad::FastIdMap<u64, std::sync::mpsc::Sender<OwnedTerm>>>;
 static EXIT_WAITERS: std::sync::LazyLock<ExitWaiters> =
-    std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
+    std::sync::LazyLock::new(|| Mutex::new(crate::pad::FastIdMap::default()));
 
 /// Spawns a Rust-native process and blocks the calling OS thread until it exits;
 /// returns its exit reason.
@@ -3134,11 +3141,18 @@ pub fn spawn_and_wait(f: impl FnOnce(&mut Proc) + Send + 'static, opts: SpawnOpt
 /// Registers an exit waiter for an existing process (used by `beamrt_entry_main`).
 pub fn wait_exit_channel(pid: Eterm) -> Option<std::sync::mpsc::Receiver<OwnedTerm>> {
     let (tx, rx) = std::sync::mpsc::channel();
+    let pid_id = pid.pid_id();
     EXIT_WAITERS
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .insert(pid.pid_id(), tx);
-    lookup(pid.pid_id())?;
+        .insert(pid_id, tx);
+    if lookup(pid_id).is_none() {
+        EXIT_WAITERS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&pid_id);
+        return None;
+    }
     Some(rx)
 }
 
@@ -3319,7 +3333,8 @@ mod tests {
     #[test]
     fn pid_hashes_spread_within_a_registry_shard() {
         use std::hash::{BuildHasher, BuildHasherDefault};
-        let hasher = BuildHasherDefault::<crate::pad::FastIdHasher<6>>::default();
+        let hasher =
+            BuildHasherDefault::<crate::pad::FastIdHasher<{ REG_SHARDS.trailing_zeros() }>>::default();
         for k in [0u64, 1, 7, 63] {
             // The ids one shard holds: `k + 64 j`.
             let ids: Vec<u64> = (0..64).map(|j| k + REG_SHARDS as u64 * j).collect();
@@ -4131,5 +4146,66 @@ mod tests {
         let mref2 = monitor(p, port);
         crate::port::port_close(p, port).expect("close tcp_inet port");
         assert_eq!(demonitor_checked(p, mref2), DemonitorOutcome::Removed);
+    }
+
+    #[test]
+    fn start_timer_10k_fire_and_cancel_leaves_timer_refs_empty() {
+        let rt = start(Config {
+            schedulers: 2,
+            ..Config::default()
+        });
+        let dead_pid = Eterm::from_pid(u64::MAX >> 10);
+        let mut all_trefs = Vec::with_capacity(10_000);
+
+        // 5,000 cancelled timers scheduled via send_after_with_id (exact path of start_timer).
+        for _ in 0..5_000 {
+            let tref = new_ref_id();
+            all_trefs.push(tref);
+            send_after_with_id(tref, 60_000, dead_pid, OwnedTerm::copy_of(Eterm::OK));
+            assert!(cancel_timer(tref).is_some());
+        }
+        // 5,000 immediately firing timers (0 ms) scheduled via send_after_with_id.
+        for _ in 0..5_000 {
+            let tref = new_ref_id();
+            all_trefs.push(tref);
+            send_after_with_id(tref, 0, dead_pid, OwnedTerm::copy_of(Eterm::OK));
+        }
+        // Wait up to 2s for all 0 ms timers to fire and clear our 10,000 `timer_refs` entries.
+        let start = Instant::now();
+        let mut leaked = all_trefs.len();
+        while start.elapsed() < Duration::from_secs(2) {
+            {
+                let refs = rt.timer_refs.lock().unwrap_or_else(|e| e.into_inner());
+                leaked = all_trefs.iter().filter(|id| refs.contains_key(id)).count();
+            }
+            if leaked == 0 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(
+            leaked, 0,
+            "10k start_timer fire+cancel must not leak any timer_refs entries (leaked={leaked})"
+        );
+    }
+
+    #[test]
+    fn wait_exit_channel_for_dead_pid_does_not_leak_exit_waiters() {
+        let _ = start(Config {
+            schedulers: 2,
+            ..Config::default()
+        });
+        let dead_pid = Eterm::from_pid((u64::MAX >> 10) - 1);
+        for _ in 0..100 {
+            assert!(wait_exit_channel(dead_pid).is_none());
+        }
+        let leaked = EXIT_WAITERS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains_key(&dead_pid.pid_id());
+        assert!(
+            !leaked,
+            "wait_exit_channel on dead pid must not leak EXIT_WAITERS"
+        );
     }
 }
