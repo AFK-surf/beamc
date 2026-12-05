@@ -70,6 +70,13 @@ const _: () = {
             + core::mem::offset_of!(crate::process::Shared, prio_hint)
             < 4096
     );
+    assert!(core::mem::align_of::<crate::process::Shared>() == 64);
+    assert!(
+        core::mem::offset_of!(crate::process::Shared, inbound)
+            + core::mem::size_of::<crate::mailbox::SignalQueue>()
+            <= 64
+    );
+    assert!(core::mem::offset_of!(crate::process::Shared, prio_hint) >= 64);
     assert!(
         core::mem::offset_of!(crate::process::ProcCell, sh)
             + core::mem::offset_of!(crate::process::Shared, inbound)
@@ -1453,7 +1460,20 @@ macro_rules! compiled_thunks {
                 "cmp qword ptr [r15 + {prio_len}], 0",
                 "jne 2f",
                 "mov r10d, [r15 + {ord}]",
+                "cmp r10d, {nil}",
+                "je 3f",
                 "mov r11, [r15 + {nodes}]",
+                "mov rcx, r10",
+                "shl rcx, {node_shift}",
+                "add rcx, r11",
+                "mov rax, [rcx + {term}]",
+                "mov r10d, [rcx + {node_next}]",
+                "cmp rax, {non_value}",
+                "je 1f",
+                "mov [r15 + {next}], r10d",
+                "mov byte ptr [r15 + {peeked}], {ordinary}",
+                "inc qword ptr [r15 + {examined}]",
+                "ret",
                 "1:",
                 "cmp r10d, {nil}",
                 "je 3f",
@@ -1514,7 +1534,21 @@ macro_rules! compiled_thunks {
                 "cbnz x10, 2f",
                 "ldr w10, [x9, #{ord}]",
                 "mov w12, #{nil}",
+                "cmp w10, w12",
+                "b.eq 3f",
                 "ldr x13, [x9, #{nodes}]",
+                "add x11, x13, x10, lsl #{node_shift}",
+                "ldr x0, [x11, #{term}]",
+                "ldr w10, [x11, #{node_next}]",
+                "cmp x0, #{non_value}",
+                "b.eq 1f",
+                "str w10, [x9, #{next}]",
+                "mov w10, #{ordinary}",
+                "strb w10, [x9, #{peeked}]",
+                "ldr x10, [x9, #{examined}]",
+                "add x10, x10, #1",
+                "str x10, [x9, #{examined}]",
+                "ret",
                 "1:",
                 "cmp w10, w12",
                 "b.eq 3f",

@@ -545,25 +545,33 @@ pub struct Process {
 unsafe impl Send for Process {}
 
 /// Cross-thread visible part of a process.
+///
+/// 64-byte aligned so sender-hot fields (`inbound`, `state`, `home` in line 0) never
+/// false-share a cache line with the receiver-hot, almost-always-zero `prio_hint`
+/// (line 1, read on every `beamrt_recv_peek_thunk`), while keeping `size_of::<Shared>()`
+/// compact for 100k-process workloads.
+#[repr(C, align(64))]
 pub struct Shared {
-    pub id: u64,
-    pub state: AtomicU32,
+    // ---- Cache line 0: sender / scheduler write-hot fields (64 bytes) ----
     pub inbound: SignalQueue,
-    /// Number of EEP-76 priority messages pushed to `inbound` but not yet fetched: lets
-    /// `recv_peek` pull them in immediately (signal order is still `inbound` order).
-    pub prio_hint: AtomicUsize,
+    pub state: AtomicU32,
+    pub priority: AtomicU8,
+    pub alive: AtomicBool,
+    /// Runtime-internal service process (the `user` I/O server, ...): does not keep a
+    /// standalone executable alive once every other process is done.
+    pub system: AtomicBool,
+    pub id: u64,
     /// Generation of the receive timer that fired (0 = none).
     pub timed_out: AtomicU64,
     pub wait_gen: AtomicU64,
     /// Time at which an armed idle-heap timer may collect this process. Zero if unarmed.
     pub(crate) idle_heap_deadline: AtomicU64,
-    pub priority: AtomicU8,
     /// Scheduler that last ran the process.
     pub home: AtomicUsize,
-    pub alive: AtomicBool,
-    /// Runtime-internal service process (the `user` I/O server, ...): does not keep a
-    /// standalone executable alive once every other process is done.
-    pub system: AtomicBool,
+    // ---- Cache line 1: receiver-hot read-mostly + cold fields ----
+    /// Number of EEP-76 priority messages pushed to `inbound` but not yet fetched: lets
+    /// `recv_peek` pull them in immediately (signal order is still `inbound` order).
+    pub prio_hint: AtomicUsize,
     /// Latest swept persistent-term generation, or NO_BORROW before the first shared read.
     pub(crate) literal_generation: AtomicU64,
     /// Owned group leader pid, including boxed external pids. Unset means `user`.

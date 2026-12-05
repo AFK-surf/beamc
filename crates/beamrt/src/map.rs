@@ -738,10 +738,9 @@ fn sort_flat_pairs_indices(pairs: &[(Eterm, Eterm)], out: &mut [u8; FLAT_MAX]) -
             let entry = if k.is_boxed() && k.subtag() == abi::HDR_HEAP_BIN {
                 let bits = k.word(0);
                 if bits & 7 == 0 {
-                    let len = (bits >> 3) as usize;
-                    Some(BinKeyEntry {
-                        prefix: read_heap_bin_prefix8(k, len),
-                        len: len as u32,
+                    u32::try_from(bits >> 3).ok().map(|len| BinKeyEntry {
+                        prefix: read_heap_bin_prefix8(k, len as usize),
+                        len,
                         idx: i as u32,
                     })
                 } else {
@@ -2512,5 +2511,105 @@ mod tests {
         let mr_over = from_pairs(&mut heap, &right_overflow);
         let (rko, rvo) = flat_parts(mr_over).unwrap();
         assert!(merge_ordered_flat_pairs(lk, lv, rko, rvo, &mut out).is_none());
+    }
+
+    #[test]
+    fn sort_flat_pairs_indices_matches_term_cmp_exact_on_atoms_and_heap_bins() {
+        let mut heap = HeapFrag::new();
+
+        // 1. Atom-key fast path: mix well-known/program atoms and dynamic atoms,
+        //    common prefixes > 8 bytes, and duplicate keys (last value wins).
+        let a_ok = Eterm::OK;
+        let a_err = Eterm::ERROR;
+        let a_true = Eterm::TRUE;
+        let a_false = Eterm::FALSE;
+        let a_p1 = Eterm::from_atom(crate::atom::intern("w3d22_prefix_alpha"));
+        let a_p2 = Eterm::from_atom(crate::atom::intern("w3d22_prefix_beta"));
+        let a_p3 = Eterm::from_atom(crate::atom::intern("w3d22_prefix_"));
+        let a_p4 = Eterm::from_atom(crate::atom::intern("w3d22_pr")); // exact 8-byte prefix
+        let a_short = Eterm::from_atom(crate::atom::intern("a"));
+        let atom_pairs = [
+            (a_p2, Eterm::small(1)),
+            (a_ok, Eterm::small(2)),
+            (a_p1, Eterm::small(3)),
+            (a_true, Eterm::small(4)),
+            (a_p3, Eterm::small(5)),
+            (a_p2, Eterm::small(99)), // duplicate >8B prefix: last wins
+            (a_false, Eterm::small(6)),
+            (a_p4, Eterm::small(7)),
+            (a_short, Eterm::small(8)),
+            (a_err, Eterm::small(9)),
+            (a_ok, Eterm::small(77)), // duplicate <=8B: last wins
+        ];
+        let mut out = [0u8; FLAT_MAX];
+        let kept = sort_flat_pairs_indices(&atom_pairs, &mut out);
+        assert_eq!(kept, 9);
+        for w in 0..kept - 1 {
+            let ka = atom_pairs[out[w] as usize].0;
+            let kb = atom_pairs[out[w + 1] as usize].0;
+            assert_eq!(
+                term::cmp_exact(ka, kb),
+                Ordering::Less,
+                "atom sort order mismatch at {w}"
+            );
+        }
+        let m_atom = from_pairs(&mut heap, &atom_pairs);
+        assert_eq!(get(m_atom, a_p2), Some(Eterm::small(99)));
+        assert_eq!(get(m_atom, a_ok), Some(Eterm::small(77)));
+        assert_eq!(get(m_atom, a_p1), Some(Eterm::small(3)));
+        assert_eq!(get(m_atom, a_p4), Some(Eterm::small(7)));
+
+        // 2. HDR_HEAP_BIN fast path: lengths 0, 1, 7, 8, 9 with dirty tail padding
+        //    (u64::MAX in unused tail bytes) + >8B common prefix + duplicates.
+        let mut backing_bufs: Vec<Vec<u64>> = Vec::new();
+        let mut make_dirty_heap_bin = |bytes: &[u8]| -> Eterm {
+            let words = bytes.len().div_ceil(8);
+            let mut buf = vec![u64::MAX; 2 + words];
+            buf[0] = crate::term::header(abi::HDR_HEAP_BIN, 1 + words);
+            buf[1] = (bytes.len() as u64) * 8;
+            unsafe {
+                let dst = buf.as_mut_ptr().add(2) as *mut u8;
+                core::ptr::copy_nonoverlapping(bytes.as_ptr(), dst, bytes.len());
+            }
+            let t = Eterm::make_boxed(buf.as_ptr());
+            backing_bufs.push(buf);
+            t
+        };
+        let b0 = make_dirty_heap_bin(b"");
+        let b1_a = make_dirty_heap_bin(b"a");
+        let b1_z = make_dirty_heap_bin(b"z");
+        let b7 = make_dirty_heap_bin(b"1234567");
+        let b8 = make_dirty_heap_bin(b"12345678");
+        let b9_a = make_dirty_heap_bin(b"12345678a");
+        let b9_b = make_dirty_heap_bin(b"12345678b");
+        let b7_dup = make_dirty_heap_bin(b"1234567");
+        let bin_pairs = [
+            (b9_b, Eterm::small(1)),
+            (b7, Eterm::small(2)),
+            (b0, Eterm::small(3)),
+            (b1_z, Eterm::small(4)),
+            (b8, Eterm::small(5)),
+            (b9_a, Eterm::small(6)),
+            (b1_a, Eterm::small(7)),
+            (b7_dup, Eterm::small(88)), // duplicate 7B key with dirty tail: last wins
+        ];
+        let kept_bin = sort_flat_pairs_indices(&bin_pairs, &mut out);
+        assert_eq!(kept_bin, 7);
+        for w in 0..kept_bin - 1 {
+            let ka = bin_pairs[out[w] as usize].0;
+            let kb = bin_pairs[out[w + 1] as usize].0;
+            assert_eq!(
+                term::cmp_exact(ka, kb),
+                Ordering::Less,
+                "heap-bin sort order mismatch at {w}"
+            );
+        }
+        let m_bin = from_pairs(&mut heap, &bin_pairs);
+        assert_eq!(get(m_bin, b7), Some(Eterm::small(88)));
+        assert_eq!(get(m_bin, b0), Some(Eterm::small(3)));
+        assert_eq!(get(m_bin, b8), Some(Eterm::small(5)));
+        assert_eq!(get(m_bin, b9_a), Some(Eterm::small(6)));
+        assert_eq!(get(m_bin, b9_b), Some(Eterm::small(1)));
+        drop(backing_bufs);
     }
 }
