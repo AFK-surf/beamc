@@ -30,6 +30,8 @@ pub(crate) type Watches = [Option<Callback>; 3];
 
 enum Waiter {
     Inet(Weak<Driver>, Interest, u64),
+    #[cfg(target_os = "linux")]
+    InetPersistent(Weak<Driver>, u64),
     InetTimeout(Weak<Driver>, u64),
     Custom(Callback),
 }
@@ -40,6 +42,12 @@ impl Waiter {
             Self::Inet(driver, interest, id) => {
                 if let Some(driver) = driver.upgrade() {
                     driver.ready(interest, id);
+                }
+            }
+            #[cfg(target_os = "linux")]
+            Self::InetPersistent(driver, id) => {
+                if let Some(driver) = driver.upgrade() {
+                    driver.ready_persistent(id);
                 }
             }
             Self::InetTimeout(driver, id) => {
@@ -63,6 +71,14 @@ struct Entry {
     /// `EPOLL_CTL_DEL` + `EPOLL_CTL_ADD`.
     #[cfg(target_os = "linux")]
     registered: bool,
+    /// On Linux, whether the current `Interest::Read` watch requested persistent level-triggered
+    /// delivery (no `EPOLLONESHOT`) for `{active, true}` / `{active, N > 1}` sockets.
+    #[cfg(target_os = "linux")]
+    persistent_read: bool,
+    /// On Linux, whether the kernel epitem is currently armed without `EPOLLONESHOT` (true iff
+    /// `persistent_read` is set and `Read` is the sole armed interest).
+    #[cfg(target_os = "linux")]
+    armed_persistent: bool,
 }
 
 impl Entry {
@@ -256,15 +272,26 @@ impl Poller {
     /// Arms one or more interests as a single registration, replacing matches.
     /// The caller must keep the descriptor open until `stop` returns.
     pub(crate) fn arm(&self, fd: RawFd, watches: Watches) -> io::Result<()> {
-        self.arm_waiters(fd, watches.map(|watch| watch.map(Waiter::Custom)))
+        self.arm_waiters(fd, watches.map(|watch| watch.map(Waiter::Custom)), false)
     }
 
-    fn arm_waiters(&self, fd: RawFd, mut watches: Waiters) -> io::Result<()> {
+    fn arm_waiters(
+        &self,
+        fd: RawFd,
+        mut watches: Waiters,
+        #[allow(unused_variables)] persistent_read: bool,
+    ) -> io::Result<()> {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let previous = state.entries.get(&fd);
         let old = previous.map_or(0, Entry::mask);
         #[cfg(target_os = "linux")]
         let was_registered = previous.is_some_and(|entry| entry.registered);
+        #[cfg(target_os = "linux")]
+        let next_persistent_read = if watches[Interest::Read as usize].is_some() {
+            persistent_read
+        } else {
+            previous.is_some_and(|entry| entry.persistent_read)
+        };
         #[cfg(any(target_os = "macos", target_os = "openbsd"))]
         let previous_token = previous.map_or(0, |entry| entry.token);
         let new = Interest::ALL
@@ -276,7 +303,16 @@ impl Poller {
         }
         let token = state.token(fd);
         #[cfg(target_os = "linux")]
-        let update = platform::arm_fd(self.queue.as_raw_fd(), fd, was_registered, new, token);
+        let use_persistent = next_persistent_read && new == Interest::Read.bit();
+        #[cfg(target_os = "linux")]
+        let update = platform::arm_fd(
+            self.queue.as_raw_fd(),
+            fd,
+            was_registered,
+            new,
+            token,
+            use_persistent,
+        );
         #[cfg(not(target_os = "linux"))]
         let update = platform::update(self.queue.as_raw_fd(), fd, old, new, token);
         // Multiple kqueue filters can be installed by the same syscall.
@@ -294,6 +330,8 @@ impl Poller {
         #[cfg(target_os = "linux")]
         {
             entry.registered = true;
+            entry.persistent_read = next_persistent_read;
+            entry.armed_persistent = use_persistent;
         }
         for (slot, new) in entry.watches.iter_mut().zip(&mut watches) {
             if new.is_some() {
@@ -309,7 +347,7 @@ impl Poller {
         interest: Interest,
         callback: Callback,
     ) -> io::Result<()> {
-        self.watch_one(fd, interest, Waiter::Custom(callback))
+        self.watch_one(fd, interest, Waiter::Custom(callback), false)
     }
 
     pub(crate) fn watch_inet(
@@ -319,13 +357,33 @@ impl Poller {
         driver: Weak<Driver>,
         id: u64,
     ) -> io::Result<()> {
-        self.watch_one(fd, interest, Waiter::Inet(driver, interest, id))
+        self.watch_one(fd, interest, Waiter::Inet(driver, interest, id), false)
     }
 
-    fn watch_one(&self, fd: RawFd, interest: Interest, waiter: Waiter) -> io::Result<()> {
+    pub(crate) fn watch_inet_persistent(
+        &self,
+        fd: RawFd,
+        driver: Weak<Driver>,
+        id: u64,
+    ) -> io::Result<()> {
+        self.watch_one(
+            fd,
+            Interest::Read,
+            Waiter::Inet(driver, Interest::Read, id),
+            true,
+        )
+    }
+
+    fn watch_one(
+        &self,
+        fd: RawFd,
+        interest: Interest,
+        waiter: Waiter,
+        persistent_read: bool,
+    ) -> io::Result<()> {
         let mut watches = Waiters::default();
         watches[interest as usize] = Some(waiter);
-        self.arm_waiters(fd, watches)
+        self.arm_waiters(fd, watches, persistent_read)
     }
 
     pub(crate) fn cancel(&self, fd: RawFd, interest: Interest) -> bool {
@@ -358,11 +416,48 @@ impl Poller {
             return;
         }
         self.delivering.store(true, Ordering::Release);
-        let (_, ready) = self.remove(token as RawFd, mask, Some(token));
+        let fd = token as RawFd;
+        let (_, ready) = self.remove(fd, mask, Some(token));
         for callback in ready.into_iter().flatten() {
+            #[cfg(target_os = "linux")]
+            if let Waiter::InetPersistent(ref driver, _) = callback {
+                if driver.strong_count() == 0 {
+                    self.stop_if_token(fd, token);
+                    continue;
+                }
+            }
             callback.deliver();
         }
         self.delivering.store(false, Ordering::Release);
+    }
+
+    /// Removes `fd` from epoll only if its current registration still matches `token`.
+    /// Prevents a stale persistent delivery for a dropped `Driver` from ever unlinking a
+    /// newer socket that reused the same numeric `fd`.
+    #[cfg(target_os = "linux")]
+    fn stop_if_token(&self, fd: RawFd, token: u64) {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(entry) = state.entries.get(&fd) else {
+            return;
+        };
+        if entry.token != token {
+            return;
+        }
+        let had_active = entry.mask() != 0;
+        let _ = platform::del_fd(self.queue.as_raw_fd(), fd);
+        state.entries.remove(&fd);
+        if had_active {
+            state.active_entries -= 1;
+        }
+    }
+
+    #[cfg(all(test, target_os = "linux"))]
+    pub(crate) fn has_entry(&self, fd: RawFd) -> bool {
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entries
+            .contains_key(&fd)
     }
 
     fn remove(&self, fd: RawFd, mask: u8, fired: Option<u64>) -> (u8, Waiters) {
@@ -386,6 +481,16 @@ impl Poller {
             }
             return (0, Waiters::default());
         }
+        // On Linux, a persistent level-triggered read watch stays armed in epoll across
+        // deliveries: clone the waiter without mutating the entry or calling `epoll_ctl`.
+        #[cfg(target_os = "linux")]
+        if fired.is_some() && entry.armed_persistent && (removed & Interest::Read.bit() != 0) {
+            if let Some(Waiter::Inet(driver, _, id)) = &entry.watches[Interest::Read as usize] {
+                let mut watches = Waiters::default();
+                watches[Interest::Read as usize] = Some(Waiter::InetPersistent(driver.clone(), *id));
+                return (Interest::Read.bit(), watches);
+            }
+        }
         // On Linux with EPOLLONESHOT, a fired event with no remaining interests is already
         // disarmed by the kernel: keep the epitem registered so the next `arm` uses a fast
         // in-place `EPOLL_CTL_MOD` instead of `EPOLL_CTL_DEL` + `EPOLL_CTL_ADD`.
@@ -396,6 +501,8 @@ impl Poller {
             }
             let mut watches = Waiters::default();
             if let Some(entry) = state.entries.get_mut(&fd) {
+                entry.persistent_read = false;
+                entry.armed_persistent = false;
                 for interest in Interest::ALL {
                     if removed & interest.bit() != 0 {
                         watches[interest as usize] = entry.watches[interest as usize].take();
@@ -404,6 +511,11 @@ impl Poller {
             }
             return (removed, watches);
         }
+        #[cfg(target_os = "linux")]
+        let next_persistent_read =
+            entry.persistent_read && (removed & Interest::Read.bit() == 0);
+        #[cfg(target_os = "linux")]
+        let use_persistent = next_persistent_read && remaining == Interest::Read.bit();
         let token = state.token(fd);
         // A failing update means the registration is no longer usable,
         // e.g. a borrowed event descriptor was closed without STOP.
@@ -411,7 +523,14 @@ impl Poller {
         let updated = if remaining == 0 {
             platform::del_fd(self.queue.as_raw_fd(), fd)
         } else {
-            platform::arm_fd(self.queue.as_raw_fd(), fd, true, remaining, token)
+            platform::arm_fd(
+                self.queue.as_raw_fd(),
+                fd,
+                true,
+                remaining,
+                token,
+                use_persistent,
+            )
         };
         #[cfg(not(target_os = "linux"))]
         let updated = platform::update(self.queue.as_raw_fd(), fd, before, remaining, token);
@@ -438,6 +557,11 @@ impl Poller {
         let mut watches = Waiters::default();
         if let Some(entry) = state.entries.get_mut(&fd) {
             entry.token = token;
+            #[cfg(target_os = "linux")]
+            {
+                entry.persistent_read = next_persistent_read;
+                entry.armed_persistent = use_persistent;
+            }
             for interest in Interest::ALL {
                 if removed & interest.bit() != 0 {
                     watches[interest as usize] = entry.watches[interest as usize].take();
@@ -479,8 +603,9 @@ mod platform {
         registered: bool,
         new: u8,
         token: u64,
+        persistent: bool,
     ) -> io::Result<()> {
-        let mut flags = libc::EPOLLONESHOT;
+        let mut flags = if persistent { 0 } else { libc::EPOLLONESHOT };
         if new & Interest::Read.bit() != 0 {
             flags |= libc::EPOLLIN | libc::EPOLLRDHUP;
         }
@@ -537,7 +662,7 @@ mod platform {
         if new == 0 {
             del_fd(q, fd)
         } else {
-            arm_fd(q, fd, old != 0, new, token)
+            arm_fd(q, fd, old != 0, new, token, false)
         }
     }
 
@@ -755,5 +880,124 @@ mod tests {
         assert!(!poller.state.lock().unwrap().entries.contains_key(&fd));
         drop(rx);
         drop(tx);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_persistent_level_triggered_read_stays_armed_and_handles_write_transition() {
+        let poller = shared().unwrap();
+        let (rx, _tx) = UnixStream::pair().unwrap();
+        let fd = rx.as_raw_fd();
+        let driver = std::sync::Arc::new(crate::net::prim_inet::Driver::new(
+            crate::Eterm::NIL,
+            crate::Eterm::NIL,
+            crate::net::prim_inet::Protocol::Tcp,
+        ));
+
+        // Arm persistent read-only watch: epoll must be armed without EPOLLONESHOT.
+        poller
+            .watch_inet_persistent(fd, std::sync::Arc::downgrade(&driver), 7)
+            .unwrap();
+        let token = {
+            let state = poller.state.lock().unwrap();
+            let entry = state.entries.get(&fd).expect("entry registered");
+            assert!(entry.persistent_read);
+            assert!(entry.armed_persistent);
+            assert_eq!(entry.mask(), Interest::Read.bit());
+            entry.token
+        };
+
+        // Firing Read while armed_persistent must clone InetPersistent and keep the watch armed.
+        let (removed, waiters) = poller.remove(fd, Interest::Read.bit(), Some(token));
+        assert_eq!(removed, Interest::Read.bit());
+        assert!(matches!(
+            waiters[Interest::Read as usize],
+            Some(Waiter::InetPersistent(_, 7))
+        ));
+        {
+            let state = poller.state.lock().unwrap();
+            let entry = state.entries.get(&fd).expect("persistent entry stays");
+            assert!(entry.persistent_read);
+            assert!(entry.armed_persistent);
+            assert_eq!(entry.mask(), Interest::Read.bit());
+        }
+
+        // Adding Write switches the kernel registration to EPOLLONESHOT (armed_persistent = false),
+        // while preserving persistent_read intent so cancelling Write returns to persistent mode.
+        poller
+            .watch_inet(fd, Interest::Write, std::sync::Arc::downgrade(&driver), 8)
+            .unwrap();
+        {
+            let state = poller.state.lock().unwrap();
+            let entry = state.entries.get(&fd).unwrap();
+            assert!(entry.persistent_read);
+            assert!(!entry.armed_persistent);
+            assert_eq!(entry.mask(), Interest::Read.bit() | Interest::Write.bit());
+        }
+        assert!(poller.cancel(fd, Interest::Write));
+        {
+            let state = poller.state.lock().unwrap();
+            let entry = state.entries.get(&fd).unwrap();
+            assert!(entry.persistent_read);
+            assert!(entry.armed_persistent);
+            assert_eq!(entry.mask(), Interest::Read.bit());
+        }
+
+        // Cancelling Read must disarm and remove the entry cleanly.
+        assert!(poller.cancel(fd, Interest::Read));
+        assert!(!poller.state.lock().unwrap().entries.contains_key(&fd));
+        drop(rx);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_stop_if_token_ignores_stale_token_after_fd_reuse() {
+        let poller = shared().unwrap();
+        let (rx, _tx) = UnixStream::pair().unwrap();
+        let fd = rx.as_raw_fd();
+        let driver1 = std::sync::Arc::new(crate::net::prim_inet::Driver::new(
+            crate::Eterm::NIL,
+            crate::Eterm::NIL,
+            crate::net::prim_inet::Protocol::Tcp,
+        ));
+        let driver2 = std::sync::Arc::new(crate::net::prim_inet::Driver::new(
+            crate::Eterm::NIL,
+            crate::Eterm::NIL,
+            crate::net::prim_inet::Protocol::Tcp,
+        ));
+
+        poller
+            .watch_inet_persistent(fd, std::sync::Arc::downgrade(&driver1), 1)
+            .unwrap();
+        let stale_token = poller.state.lock().unwrap().entries[&fd].token;
+        poller.stop(fd);
+
+        // Simulate fd reuse by registering a newer watch with a fresh token on the same fd.
+        poller
+            .watch_inet_persistent(fd, std::sync::Arc::downgrade(&driver2), 2)
+            .unwrap();
+        let live_token = poller.state.lock().unwrap().entries[&fd].token;
+        assert_ne!(stale_token, live_token);
+
+        // Stale token must NOT remove the newer registration.
+        poller.stop_if_token(fd, stale_token);
+        {
+            let state = poller.state.lock().unwrap();
+            let entry = state.entries.get(&fd).expect("live entry must survive stale stop");
+            assert_eq!(entry.token, live_token);
+            assert!(entry.armed_persistent);
+        }
+
+        // Matching live token removes the entry and keeps active_entries consistent.
+        poller.stop_if_token(fd, live_token);
+        {
+            let state = poller.state.lock().unwrap();
+            assert!(!state.entries.contains_key(&fd));
+            assert_eq!(
+                state.active_entries,
+                state.entries.values().filter(|e| e.mask() != 0).count()
+            );
+        }
+        drop(rx);
     }
 }

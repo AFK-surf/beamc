@@ -98,6 +98,17 @@ impl SocketFd {
         Ok(())
     }
 
+    pub(super) fn watch_inet_persistent(
+        &mut self,
+        driver: std::sync::Weak<prim_inet::Driver>,
+        id: u64,
+    ) -> io::Result<()> {
+        let poller = io_poller::shared()?;
+        poller.watch_inet_persistent(self.as_raw_fd(), driver, id)?;
+        self.poller = Some(poller);
+        Ok(())
+    }
+
     pub(crate) fn cancel(&self, interest: Interest) -> bool {
         self.poller
             .is_some_and(|poller| poller.cancel(self.as_raw_fd(), interest))
