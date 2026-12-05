@@ -10,10 +10,23 @@ const MAX_SPIN: Duration = Duration::from_micros(150);
 /// Dirty jobs finishing within this duration remain eligible for a short handoff spin
 /// before parking; truly long/descheduled jobs park immediately to spare CPU.
 const SHORT_JOB_LIMIT: Duration = Duration::from_millis(2);
+/// Single-step wall-clock jump (4 × 32 `spin_loop()` iterations, normally < 1–2 µs) above
+/// which the spinning worker assumes OS preemption / CPU oversubscription and immediately
+/// aborts spinning to park.
+const SPIN_PREEMPT_THRESHOLD: Duration = Duration::from_micros(20);
+/// Cooldown after OS preemption during which a dirty worker skips spinning and parks directly.
+const SPIN_BACKOFF_COOLDOWN: Duration = Duration::from_millis(5);
 
 #[derive(Default)]
 pub(crate) struct DirtyWorker {
     last_job: Option<(Instant, Duration)>,
+    backoff_until: Option<Instant>,
+}
+
+#[inline]
+fn should_spin_at(started: Instant, now: Instant, backoff_until: Option<Instant>) -> bool {
+    backoff_until.is_none_or(|until| now >= until)
+        && now.saturating_duration_since(started) <= SHORT_JOB_LIMIT
 }
 
 pub(crate) struct DirtyQueue<T> {
@@ -72,9 +85,13 @@ impl<T> DirtyQueue<T> {
         let mut next_budget = INITIAL_SPIN;
         // A recent short call (<= SHORT_JOB_LIMIT) can spin briefly (up to MAX_SPIN) to catch
         // the next short call without a futex roundtrip; workers returning from a long or
-        // descheduled job skip spinning and park immediately to leave CPU to normal schedulers.
+        // descheduled job (or inside an OS-preemption cooldown) skip spinning and park
+        // immediately to leave CPU to normal schedulers.
+        let now = Instant::now();
         if let Some((_, budget)) = worker.last_job.filter(|(started, _)| {
-            state.jobs.is_empty() && !state.spinning && started.elapsed() <= SHORT_JOB_LIMIT
+            state.jobs.is_empty()
+                && !state.spinning
+                && should_spin_at(*started, now, worker.backoff_until)
         }) {
             state.spinning = true;
             #[cfg(test)]
@@ -83,11 +100,22 @@ impl<T> DirtyQueue<T> {
             }
             drop(state);
             let start = Instant::now();
+            let mut prev = start;
             let mut iter = 0u32;
+            let mut preempted = false;
             while !self.has_work.load(Ordering::Acquire) {
                 iter = iter.wrapping_add(1);
-                if iter & 3 == 0 && start.elapsed() >= budget {
-                    break;
+                if iter & 3 == 0 {
+                    let cur = Instant::now();
+                    if cur.saturating_duration_since(prev) > SPIN_PREEMPT_THRESHOLD {
+                        worker.backoff_until = Some(cur + SPIN_BACKOFF_COOLDOWN);
+                        preempted = true;
+                        break;
+                    }
+                    prev = cur;
+                    if cur.saturating_duration_since(start) >= budget {
+                        break;
+                    }
                 }
                 for _ in 0..32 {
                     std::hint::spin_loop();
@@ -98,7 +126,7 @@ impl<T> DirtyQueue<T> {
             // Clear the spinner and recheck under the same lock as push. A push that
             // skipped its wake is already visible here. A later push sees the sleeper.
             state.spinning = false;
-            if !state.jobs.is_empty() {
+            if !state.jobs.is_empty() && !preempted {
                 next_budget = waited.saturating_mul(2).clamp(INITIAL_SPIN, MAX_SPIN);
             }
         }
@@ -190,24 +218,52 @@ mod tests {
     }
 
     #[test]
+    fn should_spin_at_respects_short_job_limit_and_preemption_cooldown() {
+        let t0 = Instant::now();
+        // Sub-2ms job (150 us) spins when no cooldown is active.
+        assert!(should_spin_at(t0, t0 + Duration::from_micros(150), None));
+        assert!(should_spin_at(t0, t0 + SHORT_JOB_LIMIT, None));
+        // Over-2ms job skips spinning.
+        assert!(!should_spin_at(
+            t0,
+            t0 + SHORT_JOB_LIMIT + Duration::from_micros(1),
+            None
+        ));
+        // Active preemption cooldown suppresses spinning even for a fresh short job.
+        let cooldown = Some(t0 + SPIN_BACKOFF_COOLDOWN);
+        assert!(!should_spin_at(
+            t0,
+            t0 + Duration::from_micros(50),
+            cooldown
+        ));
+        // Once cooldown expires, short jobs can spin again.
+        let t1 = t0 + SPIN_BACKOFF_COOLDOWN;
+        assert!(should_spin_at(t1, t1 + Duration::from_micros(50), cooldown));
+    }
+
+    #[test]
     fn dirty_queue_spins_after_sub_2ms_job_and_parks_after_long_job() {
         let queue = Arc::new(DirtyQueue::new(true));
         let (tx, rx) = mpsc::channel();
+        let (gate_tx, gate_rx) = mpsc::channel();
         let worker = {
             let queue = Arc::clone(&queue);
             thread::spawn(move || {
                 let mut worker = DirtyWorker::default();
                 let j1 = queue.pop(&mut worker);
-                // Simulate a 150 us dirty CPU NIF (> old 100 us MAX_SPIN, < SHORT_JOB_LIMIT)
-                // deterministically without OS sleep overshoot under heavy test load.
-                if let Some((started, _)) = worker.last_job.as_mut() {
-                    *started = Instant::now() - Duration::from_micros(150);
-                }
                 tx.send(j1).unwrap();
-                let j2 = queue.pop(&mut worker);
-                // Simulate a 4 ms long job (> SHORT_JOB_LIMIT) that must skip spinning and park.
+                // Wait for main thread before re-entering pop with a fresh short-job timestamp,
+                // avoiding false >2ms expiry if this thread is delayed while main receives j1.
+                gate_rx.recv_timeout(TIMEOUT).unwrap();
                 if let Some((started, _)) = worker.last_job.as_mut() {
-                    *started = Instant::now() - Duration::from_millis(4);
+                    *started = Instant::now();
+                }
+                let j2 = queue.pop(&mut worker);
+                // Simulate a long job (> SHORT_JOB_LIMIT) that must skip spinning and park.
+                if let Some((started, _)) = worker.last_job.as_mut() {
+                    *started = Instant::now()
+                        .checked_sub(Duration::from_millis(10))
+                        .unwrap_or(*started);
                 }
                 tx.send(j2).unwrap();
                 let j3 = queue.pop(&mut worker);
@@ -222,6 +278,7 @@ mod tests {
         }
         queue.push(1);
         assert_eq!(rx.recv_timeout(TIMEOUT).unwrap(), 1);
+        gate_tx.send(()).unwrap();
         // Wait until the worker enters the post-short-job spin path before handing off job 2.
         let start = Instant::now();
         while queue.state.lock().unwrap().spin_entries < 1 {
