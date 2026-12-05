@@ -98,6 +98,16 @@ pub struct TreeShakeReport {
     pub kept_indices: Vec<usize>,
     /// Names of pruned modules, in original input order.
     pub pruned_names: Vec<String>,
+    /// Per-kept-module function reachability mask (aligned with `kept_indices`).
+    /// `None` means keep all functions in the module; `Some(mask)` lists per-function
+    /// reachability for partial modules (`!all_exports_queued`).
+    pub kept_funcs: Vec<Option<Vec<bool>>>,
+    /// Total functions across kept modules before function-level pruning.
+    pub total_functions: usize,
+    /// Reachable functions retained across kept modules.
+    pub kept_functions: usize,
+    /// Unreachable functions eligible for pruning inside kept modules.
+    pub pruned_functions: usize,
 }
 
 struct FuncSummary {
@@ -2474,6 +2484,10 @@ pub fn tree_shake_beams(
             pruned_modules: 0,
             kept_indices: Vec::new(),
             pruned_names: Vec::new(),
+            kept_funcs: Vec::new(),
+            total_functions: 0,
+            kept_functions: 0,
+            pruned_functions: 0,
         });
     }
 
@@ -3015,12 +3029,42 @@ pub fn tree_shake_beams(
         }
     }
 
-    // 6. Collect kept indices and pruned names in original input order.
+    // 6. Collect kept indices, function-level masks, and pruned names in original input order.
     let mut kept_indices = Vec::with_capacity(total);
+    let mut kept_funcs = Vec::with_capacity(total);
     let mut pruned_names = Vec::new();
+    let mut total_functions = 0usize;
+    let mut kept_functions = 0usize;
+    let mut pruned_functions = 0usize;
     for (idx, m) in modules.iter().enumerate() {
         if visited_mod[idx] {
             kept_indices.push(idx);
+            let nf = m.functions.len();
+            total_functions += nf;
+            if !m.has_functions || all_exports_queued[idx] || nf == 0 {
+                kept_functions += nf;
+                kept_funcs.push(None);
+            } else {
+                let mut mask = visited_func[idx].clone();
+                // Always retain `module_info/0,1` so `erlang:module_loaded/1` and
+                // reflection keep working for every kept module.
+                for arity in [0u32, 1u32] {
+                    if let Some(&fi) = m.mfa_to_func.get(&("module_info".to_owned(), arity)) {
+                        if fi < mask.len() {
+                            mask[fi] = true;
+                        }
+                    }
+                }
+                let live_cnt = mask.iter().filter(|&&b| b).count();
+                if live_cnt >= nf {
+                    kept_functions += nf;
+                    kept_funcs.push(None);
+                } else {
+                    kept_functions += live_cnt;
+                    pruned_functions += nf - live_cnt;
+                    kept_funcs.push(Some(mask));
+                }
+            }
         } else {
             pruned_names.push(m.name.clone());
         }
@@ -3032,7 +3076,193 @@ pub fn tree_shake_beams(
         pruned_modules: pruned_names.len(),
         kept_indices,
         pruned_names,
+        kept_funcs,
+        total_functions,
+        kept_functions,
+        pruned_functions,
     })
+}
+
+/// Prune unreachable functions from a decoded [`BeamModule`] using the per-function
+/// reachability mask produced by [`tree_shake_beams`].
+///
+/// Preserves `module_info/0,1`, `-nifs`, `-on_load`, at least one representative function
+/// (for loaded-module inventory), and the transitive local call/`FunT` closure of every kept
+/// function. Remaps `OP_MAKE_FUN3` indices into the compacted `m.funs` table.
+/// Returns the number of pruned functions (0 if nothing was removed or on any structural mismatch).
+pub fn prune_beam_module_functions(m: &mut BeamModule, kept: &[bool]) -> usize {
+    // Locate each function's `(start_label_idx, func_info_idx)` using the exact same boundary
+    // rule as `beamc_core::ssa::program::scan_functions`.
+    let mut funcs: Vec<(usize, usize)> = Vec::new();
+    let mut i = 0usize;
+    while i < m.code.len() {
+        if m.code[i].opcode == opcodes::OP_FUNC_INFO {
+            let mut j = i;
+            let mut start = usize::MAX;
+            while j > 0 && start == usize::MAX {
+                j -= 1;
+                let op = m.code[j].opcode;
+                if op == opcodes::OP_LABEL {
+                    start = j;
+                } else if op != opcodes::OP_LINE
+                    && op != opcodes::OP_EXECUTABLE_LINE
+                    && op != opcodes::OP_DEBUG_LINE
+                {
+                    j = 0;
+                }
+            }
+            if start == usize::MAX {
+                return 0;
+            }
+            funcs.push((start, i));
+        }
+        i += 1;
+    }
+
+    if funcs.is_empty() || funcs.len() != kept.len() {
+        return 0;
+    }
+    let Some(last_instr) = m.code.last() else {
+        return 0;
+    };
+    if last_instr.opcode != opcodes::OP_INT_CODE_END {
+        return 0;
+    }
+
+    let nf = funcs.len();
+    let mut ends: Vec<usize> = Vec::with_capacity(nf);
+    let mut entry_labels: Vec<u32> = Vec::with_capacity(nf);
+    let mut label_to_func: HashMap<u32, usize> = HashMap::with_capacity(nf * 2);
+    for fi in 0..nf {
+        let (start, info_idx) = funcs[fi];
+        let end = if fi + 1 < nf {
+            funcs[fi + 1].0
+        } else {
+            m.code.len() - 1
+        };
+        ends.push(end);
+        let entry_label = match m.code.get(info_idx + 1) {
+            Some(ins) if ins.opcode == opcodes::OP_LABEL => match ins.args.first() {
+                Some(BeamArg::Unsigned(l)) => *l as u32,
+                _ => return 0,
+            },
+            _ => return 0,
+        };
+        entry_labels.push(entry_label);
+        label_to_func.insert(entry_label, fi);
+        if let Some(BeamArg::Unsigned(l)) = m.code[start].args.first() {
+            label_to_func.insert(*l as u32, fi);
+        }
+    }
+
+    // Seed keep mask from treeshake reachability + module_info/0,1 + nifs + on_load.
+    let mut keep = kept.to_vec();
+    for fi in 0..nf {
+        let (_, info_idx) = funcs[fi];
+        let (fun_atom, arity) = match (m.code[info_idx].args.get(1), m.code[info_idx].args.get(2)) {
+            (Some(BeamArg::Atom(a)), Some(BeamArg::Unsigned(ar))) => (*a, *ar as u32),
+            _ => continue,
+        };
+        if let Some(name) = m.atoms.get(fun_atom as usize) {
+            if name == "module_info" && arity <= 1 {
+                keep[fi] = true;
+            }
+        }
+        if m.on_load == Some((fun_atom, arity)) || m.nifs.contains(&(fun_atom, arity)) {
+            keep[fi] = true;
+        }
+    }
+    if !keep.iter().any(|&b| b) {
+        keep[0] = true;
+    }
+
+    // Belt-and-suspenders local closure over kept functions so no local call or FunT edge can dangle.
+    let mut work: Vec<usize> = (0..nf).filter(|&fi| keep[fi]).collect();
+    while let Some(fi) = work.pop() {
+        let (start, _) = funcs[fi];
+        let end = ends[fi];
+        for instr in &m.code[start..end] {
+            match instr.opcode {
+                opcodes::OP_CALL | opcodes::OP_CALL_ONLY | opcodes::OP_CALL_LAST => {
+                    if let Some(BeamArg::Label(l)) = instr.args.get(1) {
+                        if let Some(&callee) = label_to_func.get(l) {
+                            if !keep[callee] {
+                                keep[callee] = true;
+                                work.push(callee);
+                            }
+                        }
+                    }
+                }
+                opcodes::OP_MAKE_FUN3 => {
+                    if let Some(BeamArg::Unsigned(fun_idx)) = instr.args.first() {
+                        if let Some(fe) = m.funs.get(*fun_idx as usize) {
+                            if let Some(&callee) = label_to_func.get(&fe.label) {
+                                if !keep[callee] {
+                                    keep[callee] = true;
+                                    work.push(callee);
+                                }
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    let kept_count = keep.iter().filter(|&&b| b).count();
+    if kept_count >= nf {
+        return 0;
+    }
+
+    let mut kept_entry_labels: HashSet<u32> = HashSet::with_capacity(kept_count);
+    for fi in 0..nf {
+        if keep[fi] {
+            kept_entry_labels.insert(entry_labels[fi]);
+        }
+    }
+
+    // Compact FunT and build remap table for OP_MAKE_FUN3.
+    let mut new_funs = Vec::with_capacity(m.funs.len());
+    let mut fun_remap: Vec<Option<u32>> = vec![None; m.funs.len()];
+    for (old_i, fe) in m.funs.iter().enumerate() {
+        if kept_entry_labels.contains(&fe.label) {
+            fun_remap[old_i] = Some(new_funs.len() as u32);
+            new_funs.push(*fe);
+        }
+    }
+
+    // Rebuild m.code with only kept functions and remapped OP_MAKE_FUN3 indices.
+    let mut new_code: Vec<BeamInstr> = Vec::with_capacity(m.code.len());
+    for fi in 0..nf {
+        if !keep[fi] {
+            continue;
+        }
+        let (start, _) = funcs[fi];
+        let end = ends[fi];
+        for instr in &m.code[start..end] {
+            if instr.opcode == opcodes::OP_MAKE_FUN3 {
+                if let Some(BeamArg::Unsigned(old_idx)) = instr.args.first() {
+                    let Some(Some(new_idx)) = fun_remap.get(*old_idx as usize) else {
+                        return 0;
+                    };
+                    let mut cloned = instr.clone();
+                    cloned.args[0] = BeamArg::Unsigned(u64::from(*new_idx));
+                    new_code.push(cloned);
+                    continue;
+                }
+            }
+            new_code.push(instr.clone());
+        }
+    }
+    new_code.push(last_instr.clone());
+
+    m.code = new_code;
+    m.funs = new_funs;
+    m.exports.retain(|e| kept_entry_labels.contains(&e.label));
+    m.locals.retain(|l| kept_entry_labels.contains(&l.label));
+    m.function_count = kept_count as u32;
+    nf - kept_count
 }
 
 #[cfg(test)]

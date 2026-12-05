@@ -6,25 +6,100 @@ use beamc_core::witness::{FuncTypeWitness, InlineSitePlan, SroaReturnPlan};
 
 use crate::type_infer::Inference;
 
-/// Callee size (instructions + terminators) worth inlining even outside loops.
-pub const INLINE_SMALL: usize = 10;
-/// Larger callees are inlined at hot sites (inside natural loops).
+/// Callee size (instructions + terminators) worth inlining at multi-caller cold sites.
+pub const INLINE_SMALL: usize = 5;
+/// Larger callees are inlined at hot sites (inside natural loops or on a self-recursive cycle)
+/// when the callee is small or performs unboxable numeric/float/binary work.
 pub const INLINE_HOT: usize = 64;
+/// Generic boxed callees at hot sites are inlined up to this size to avoid duplicating
+/// large non-numeric helpers across many callers.
+const INLINE_HOT_GENERIC: usize = 16;
 /// Non-exported single-caller private helpers up to this size are inlined once.
 const INLINE_SOLE_CALLER: usize = 32;
+/// Maximum per-caller inline growth budget for hot sites.
+const INLINE_HOT_BUDGET_CAP: usize = 192;
 
 /// Below this size a second body is cheap enough to keep integer specialization
 /// when a caller can invoke the unboxed entry directly.
-const DUAL_ABI_SMALL: usize = 16;
-/// Integer unboxing alone cannot justify a second large body. Allow enough
-/// room for loop-heavy workers while bounding the cost of large state machines.
-const DUAL_ABI_COPY_INSTRUCTIONS: usize = 256;
-const DUAL_ABI_COPY_BLOCKS: usize = 48;
+const DUAL_ABI_SMALL: usize = 12;
+/// Integer unboxing alone cannot justify duplicating a large state machine (e.g. a 200-instr
+/// AST walker carrying a line-number counter). Keep tight numeric/loop workers specialized.
+const DUAL_ABI_COPY_INSTRUCTIONS: usize = 96;
+const DUAL_ABI_COPY_BLOCKS: usize = 20;
 
 /// SROA multi-return clones are always cheap below this size; larger functions
 /// are only cloned when at least one projecting caller is inside a loop or recursive.
 const SROA_SMALL: usize = 48;
 const SROA_HOT_MAX: usize = 256;
+
+fn is_self_recursive(f: &beamc_core::ssa::SsaFunction) -> bool {
+    f.blocks.iter().any(|b| {
+        matches!(b.term, SsaTerm::TailCallDirect { callee, .. } if callee == f.id)
+            || b.instrs
+                .iter()
+                .any(|i| matches!(i, SsaInstr::CallDirect { callee, .. } if *callee == f.id))
+    })
+}
+
+/// Blocks in `f` that can reach a direct self-recursive call (excludes base-case/error exits).
+fn blocks_reaching_self_rec(f: &beamc_core::ssa::SsaFunction, g: &cfg::Cfg) -> Vec<bool> {
+    let nb = f.blocks.len();
+    let mut reach = vec![false; nb];
+    let mut stack = Vec::new();
+    for (b, blk) in f.blocks.iter().enumerate() {
+        let self_call = matches!(blk.term, SsaTerm::TailCallDirect { callee, .. } if callee == f.id)
+            || blk
+                .instrs
+                .iter()
+                .any(|i| matches!(i, SsaInstr::CallDirect { callee, .. } if *callee == f.id));
+        if self_call {
+            reach[b] = true;
+            stack.push(b);
+        }
+    }
+    while let Some(b) = stack.pop() {
+        for &p in &g.preds[b] {
+            let pu = p as usize;
+            if !reach[pu] {
+                reach[pu] = true;
+                stack.push(pu);
+            }
+        }
+    }
+    reach
+}
+
+/// True when `f` contains numeric, float, or bitstring operations that unlock unboxing or
+/// match-state fusion when inlined into a hot loop.
+fn has_specializable_work(f: &beamc_core::ssa::SsaFunction) -> bool {
+    f.blocks.iter().any(|b| {
+        b.instrs.iter().any(|i| {
+            matches!(
+                i,
+                SsaInstr::Add { .. }
+                    | SsaInstr::Sub { .. }
+                    | SsaInstr::Mul { .. }
+                    | SsaInstr::IntDiv { .. }
+                    | SsaInstr::IntRem { .. }
+                    | SsaInstr::CmpLt { .. }
+                    | SsaInstr::Prim {
+                        op: PrimOp::FloatFromTerm
+                            | PrimOp::FloatUnbox
+                            | PrimOp::FloatBox
+                            | PrimOp::FloatArith(_)
+                            | PrimOp::FloatArithUnchecked(_)
+                            | PrimOp::FloatCmp(_)
+                            | PrimOp::BsStartMatch
+                            | PrimOp::BsTestTail { .. }
+                            | PrimOp::BsGetTail
+                            | PrimOp::BsEnsureAtLeast { .. }
+                            | PrimOp::BsEnsureExactly { .. },
+                        ..
+                    }
+            )
+        })
+    })
+}
 
 pub fn inline_sites(p: &SsaProgram, inf: &Inference) -> Vec<InlineSitePlan> {
     let rec = callgraph::recursive_set(p);
@@ -32,6 +107,7 @@ pub fn inline_sites(p: &SsaProgram, inf: &Inference) -> Vec<InlineSitePlan> {
     let mut ncallers = vec![0u32; nf];
     let mut has_other_ref = vec![false; nf];
     let sizes = crate::parallel::par_map_n(nf, |fi| ir::instr_count(&p.functions[fi]));
+    let specializable = crate::parallel::par_map_n(nf, |fi| has_specializable_work(&p.functions[fi]));
     let loads_nif = crate::parallel::par_map_n(nf, |fi| {
         inline::loads_nif(&p.functions[fi], &p.atom_table)
     });
@@ -72,8 +148,13 @@ pub fn inline_sites(p: &SsaProgram, inf: &Inference) -> Vec<InlineSitePlan> {
         let mut out = Vec::new();
         let g = cfg::build(f);
         let loops = cfg::natural_loops(f, &g);
-        let caller_rec = rec.contains(fi);
-        let mut hot_budget = sizes[fi] * 2 + 64;
+        let self_rec = is_self_recursive(f);
+        let reach_self = if self_rec {
+            Some(blocks_reaching_self_rec(f, &g))
+        } else {
+            None
+        };
+        let mut hot_budget = (sizes[fi] * 2 + 64).min(INLINE_HOT_BUDGET_CAP);
         let mut cold_budget = (sizes[fi] / 2).max(32);
         for (b, blk) in f.blocks.iter().enumerate() {
             if !inf.exec[fi][b]
@@ -81,7 +162,7 @@ pub fn inline_sites(p: &SsaProgram, inf: &Inference) -> Vec<InlineSitePlan> {
             {
                 continue;
             }
-            let in_hot = caller_rec || loops.depth[b] > 0;
+            let in_hot = loops.depth[b] > 0 || reach_self.as_ref().is_some_and(|r| r[b]);
             for (i, ins) in blk.instrs.iter().enumerate() {
                 if let SsaInstr::CallDirect { callee, dsts, exc: None, .. } = ins {
                     let c = callee.0 as usize;
@@ -93,8 +174,16 @@ pub fn inline_sites(p: &SsaProgram, inf: &Inference) -> Vec<InlineSitePlan> {
                         continue;
                     }
                     let size = sizes[c];
+                    let sole_private = ncallers[c] == 1 && !has_other_ref[c];
                     if in_hot {
-                        if size <= INLINE_HOT && size <= hot_budget {
+                        let hot_limit = if specializable[c] {
+                            INLINE_HOT
+                        } else if sole_private {
+                            INLINE_SOLE_CALLER
+                        } else {
+                            INLINE_HOT_GENERIC
+                        };
+                        if size <= hot_limit && size <= hot_budget {
                             hot_budget -= size;
                             out.push(InlineSitePlan {
                                 caller: f.id,
@@ -104,7 +193,6 @@ pub fn inline_sites(p: &SsaProgram, inf: &Inference) -> Vec<InlineSitePlan> {
                             });
                         }
                     } else {
-                        let sole_private = ncallers[c] == 1 && !has_other_ref[c];
                         let limit = if sole_private { INLINE_SOLE_CALLER } else { INLINE_SMALL };
                         if size <= limit && size <= cold_budget {
                             cold_budget -= size;
@@ -274,7 +362,6 @@ pub fn dual_abi(p: &SsaProgram, inf: &Inference, sroa_planned: &[SroaReturnPlan]
     if candidates.iter().all(Option::is_none) {
         return Vec::new();
     }
-    let recursive = callgraph::recursive_set(p);
     let sizes = crate::parallel::par_map_n(candidates.len(), |fi| {
         if candidates[fi].is_some() {
             ir::instr_count(&p.functions[fi])
@@ -285,14 +372,14 @@ pub fn dual_abi(p: &SsaProgram, inf: &Inference, sroa_planned: &[SroaReturnPlan]
     let mut profitable = crate::parallel::par_map_n(candidates.len(), |fi| {
         let Some(candidate) = &candidates[fi] else { return false };
         let f = &p.functions[fi];
-        // Float boxing can allocate; recursive/loop workers amortize the second body.
-        // Acyclic integer-only functions wait for a hot (loop/recursive) or small direct caller.
+        // Float boxing can allocate; tight self-recursive / looping workers amortize the
+        // second body. Larger integer-only state machines wait for a hot typed caller.
         has_float_abi(candidate)
-            || recursive.contains(fi)
+            || is_self_recursive(f)
             || !cfg::natural_loops(f, &cfg::build(f)).headers.is_empty()
     });
     for (caller, f) in p.functions.iter().enumerate() {
-        let caller_rec = recursive.contains(caller);
+        let caller_hot_rec = is_self_recursive(f);
         let mut caller_loops: Option<cfg::Loops> = None;
         for (b, block) in f.blocks.iter().enumerate() {
             if !inf.exec[caller][b]
@@ -309,7 +396,7 @@ pub fn dual_abi(p: &SsaProgram, inf: &Inference, sroa_planned: &[SroaReturnPlan]
                 if tail && f.ret_types != candidate.ret_types {
                     return;
                 }
-                let is_hot_site = if sizes[callee] <= DUAL_ABI_SMALL || caller_rec {
+                let is_hot_site = if sizes[callee] <= DUAL_ABI_SMALL || caller_hot_rec {
                     true
                 } else {
                     let loops = caller_loops
@@ -595,6 +682,102 @@ mod tests {
         assert!(
             sroa_returns(&large_prog).is_empty(),
             "large (>48 instr) function must not be SROA-cloned for a cold non-loop caller"
+        );
+    }
+
+    #[test]
+    fn self_rec_exit_branch_is_cold_and_generic_hot_callee_capped() {
+        // Generic boxed callee (24 MakeTuple instrs, no numeric/float/bs work).
+        let mut callee_vals = vec![ValType::Term];
+        let mut callee_instrs = Vec::new();
+        let mut cur = ValId(0);
+        for _ in 0..22 {
+            let next = ValId(callee_vals.len() as u32);
+            callee_vals.push(ValType::Term);
+            callee_instrs.push(SsaInstr::MakeTuple {
+                dst: next,
+                elems: vec![cur],
+                stack_alloc: false,
+            });
+            cur = next;
+        }
+        let callee = SsaFunction {
+            id: FuncId(1),
+            mod_atom: 0,
+            fun_atom: 2,
+            arity: 1,
+            conv: CallConv::Boxed,
+            param_types: vec![ValType::Term],
+            ret_types: vec![ValType::Term],
+            val_types: callee_vals,
+            blocks: vec![SsaBlock {
+                id: BlockId(0),
+                params: vec![ValId(0)],
+                instrs: callee_instrs,
+                term: SsaTerm::Return(vec![cur]),
+            }],
+        };
+        // Self-recursive caller: bb0 branches to bb1 (loops back to self) or bb2 (base-case exit).
+        let caller = SsaFunction {
+            id: FuncId(0),
+            mod_atom: 0,
+            fun_atom: 1,
+            arity: 1,
+            conv: CallConv::Boxed,
+            param_types: vec![ValType::Term],
+            ret_types: vec![ValType::Term],
+            val_types: vec![ValType::Term, ValType::Bool, ValType::Term, ValType::Term],
+            blocks: vec![
+                SsaBlock {
+                    id: BlockId(0),
+                    params: vec![ValId(0)],
+                    instrs: vec![SsaInstr::ConstSmall { dst: ValId(1), val: 1 }],
+                    term: SsaTerm::Branch {
+                        cond: ValId(1),
+                        then_bb: BlockId(1),
+                        then_args: vec![],
+                        else_bb: BlockId(2),
+                        else_args: vec![],
+                    },
+                },
+                SsaBlock {
+                    id: BlockId(1),
+                    params: vec![],
+                    instrs: vec![SsaInstr::CallDirect {
+                        dsts: vec![ValId(2)],
+                        callee: FuncId(1),
+                        args: vec![ValId(0)],
+                        exc: None,
+                    }],
+                    term: SsaTerm::TailCallDirect {
+                        callee: FuncId(0),
+                        args: vec![ValId(2)],
+                    },
+                },
+                SsaBlock {
+                    id: BlockId(2),
+                    params: vec![],
+                    instrs: vec![SsaInstr::CallDirect {
+                        dsts: vec![ValId(3)],
+                        callee: FuncId(1),
+                        args: vec![ValId(0)],
+                        exc: None,
+                    }],
+                    term: SsaTerm::Return(vec![ValId(3)]),
+                },
+            ],
+        };
+        // Export callee so it is not sole_private.
+        let prog = SsaProgram {
+            atom_table: vec!["m".into(), "loop_fn".into(), "helper".into()],
+            functions: vec![caller, callee],
+            exports: vec![(0, 1, 1, FuncId(0)), (0, 2, 1, FuncId(1))],
+            ..Default::default()
+        };
+        let inf = crate::type_infer::infer(&prog, &[]);
+        assert!(
+            inline_sites(&prog, &inf).is_empty(),
+            "22-instr generic exported callee must not be inlined into self-rec loop or exit"
         );
     }
 }
