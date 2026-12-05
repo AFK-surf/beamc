@@ -100,11 +100,12 @@ impl SocketFd {
 
     pub(super) fn watch_inet_persistent(
         &mut self,
+        interest: Interest,
         driver: std::sync::Weak<prim_inet::Driver>,
         id: u64,
     ) -> io::Result<()> {
         let poller = io_poller::shared()?;
-        poller.watch_inet_persistent(self.as_raw_fd(), driver, id)?;
+        poller.watch_inet_persistent(self.as_raw_fd(), interest, driver, id)?;
         self.poller = Some(poller);
         Ok(())
     }
