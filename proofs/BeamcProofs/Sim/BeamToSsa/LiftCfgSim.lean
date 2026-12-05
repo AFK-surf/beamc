@@ -145,7 +145,7 @@ theorem block_emission {state emitted : FnLift} {input : LiftInput} {block : Usi
     block_loop_emission (input := input) (start := (_, startIndex)) run
   exact ⟨_, finish, emissions, last⟩
 
-private def functionBody (input : LiftInput) (bound : Usize) (cursor : Cursor) :=
+def functionBody (input : LiftInput) (bound : Usize) (cursor : Cursor) :=
   FnLift.lift_all_loop2.body input.atoms input.extra input.m.name input.m.atoms
     input.m.exports input.m.imports input.m.funs input.m.literals input.m.records
     input.m.lines input.m.type_chunk input.m.code input.m.max_opcode input.m.label_count
@@ -169,7 +169,7 @@ inductive FunctionEmissionSteps (input : LiftInput) (start : Cursor) : Cursor �
     next.val = b.val + 1 →
     FunctionEmissionSteps input start (emitted, next)
 
-private theorem function_loop_emission {input : LiftInput} {start : FnLift} {bound : Usize}
+theorem function_loop_emission {input : LiftInput} {start : FnLift} {bound : Usize}
     {emitted : FnLift}
     (run : loop (functionBody input bound) (start, 0#usize) = ok (.Ok (), emitted)) :
     FunctionEmissionSteps input (start, 0#usize) (emitted, bound) := by

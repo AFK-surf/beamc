@@ -1076,51 +1076,6 @@ theorem ordinary_failure_step (runtime : Runtime World) (p : Program) (s : State
     simp [exec, FullSsa.exec, FullSsa.execPrim, read, eval]
   | extended => simp [exec, execPrimitive, read, eval]
 
-theorem caught_import_raised (runtime : Runtime World) (p : Program) (s : State World)
-    {args : List FullSsa.Operand} {handler : ExceptionTarget} {m n dst : Nat}
-    {values : List FullVal} {exc : Exception} {process : Process World} {event : Event}
-    (fetched : p.fetch s.frame.point = some (.caughtCall (.callImport m n args (.keep dst)) handler))
-    (plain : s.frame.handlers = [])
-    (read : args.mapM (FullSsa.Operand.read s.frame.regs) = some values)
-    (imported : p.tables.exports m n values.length = .builtin)
-    (outcome : runtime.callBif (s.charge runtime 1).2.process s.currentModule m n values =
-      (.raised exc, process, event)) :
-    step runtime p s =
-      (exceptionEdge runtime { s with process } handler.pc handler.handler exc).prepend
-        ((s.charge runtime 1).1 ++ [event]) := by
-  rw [step_of_fetch runtime p s fetched]
-  let localFrame : Frame := { s.frame with handlers := [handler.handler] }
-  let localState : State World := { s with frame := localFrame, stack := [] }
-  let charged := s.charge runtime 1
-  have localCharge : localState.charge runtime 1 = (charged.1, { charged.2 with frame := localFrame, stack := [] }) := by
-    rfl
-  have localRead : args.mapM (FullSsa.Operand.read localState.frame.regs) = some values := read
-  let landed : State World :=
-    ⟨⟨⟨s.currentModule, handler.pc⟩, s.frame.regs, [], some (handler.handler, exc)⟩, [], process⟩
-  have localRaise : ({ charged.2 with frame := localFrame, stack := [], process } : State World).raise exc =
-      .next [] landed := by
-    rw [State.raise, unwind.eq_def]
-    rfl
-  have localRun : FullSsa.execTerm runtime p.tables localState (.callImport m n args (.keep dst)) =
-      .next (charged.1 ++ [event]) landed := by
-    simp only [FullSsa.execTerm, localRead, callExt, localCharge, invokeExport, imported]
-    have moduleEq : ({ charged.2 with frame := localFrame, stack := [] } : State World).currentModule =
-        s.currentModule := rfl
-    rw [moduleEq, outcome]
-    change (({ charged.2 with frame := localFrame, stack := [], process } : State World).raise exc
-      |>.prepend [event] |>.prepend charged.1) = _
-    rw [localRaise]
-    simp [TracedStep.prepend]
-  simp only [exec, execCaughtCall, plain, List.isEmpty_nil]
-  change (match FullSsa.execTerm runtime p.tables localState (.callImport m n args (.keep dst)) with
-    | .next events next =>
-      TracedStep.next events { next with frame := { next.frame with handlers := [] }, stack := next.stack ++ s.stack }
-    | .done events value => TracedStep.done events value
-    | .blocked events suspended => TracedStep.blocked events { suspended with stack := suspended.stack ++ s.stack }
-    | .stuck => TracedStep.stuck) = _
-  rw [localRun]
-  simp [exceptionEdge, State.atPc, landed, State.currentModule, TracedStep.prepend, plain, charged]
-
 /-- The saved continuation carries the edge of the suspended call and its
 original return destinations. -/
 def protectedContinuation (s : State World) (edge : ExceptionTarget)
@@ -1139,20 +1094,6 @@ theorem caught_direct_entry (runtime : Runtime World) (p : Program) (s : State W
   rw [step_of_fetch runtime p s fetched]
   simp [exec, execCaughtCall, finishCaughtCall, installCallHandler, plain, FullSsa.execTerm, read, callLocal, enterCall, State.charge,
     State.currentModule, State.advance, State.atPc, TracedStep.prepend, protectedContinuation]
-
-theorem caught_import_entry (runtime : Runtime World) (p : Program) (s : State World)
-    {modAtom funAtom pc dst : Nat} {args : List FullSsa.Operand} {edge : ExceptionTarget}
-    {values : List FullVal}
-    (fetched : p.fetch s.frame.point = some (.caughtCall (.callImport modAtom funAtom args (.keep dst)) edge))
-    (plain : s.frame.handlers = [])
-    (read : args.mapM (FullSsa.Operand.read s.frame.regs) = some values)
-    (resolved : p.tables.exports modAtom funAtom values.length = .function pc) :
-    step runtime p s = .next (s.charge runtime 1).1
-      ⟨⟨⟨modAtom, pc⟩, fun slot => values[slot]?, [], none⟩,
-        protectedContinuation s edge dst none :: s.stack, (s.charge runtime 1).2.process⟩ := by
-  rw [step_of_fetch runtime p s fetched]
-  simp [exec, execCaughtCall, finishCaughtCall, installCallHandler, plain, FullSsa.execTerm, read, callExt, invokeExport, resolved,
-    enterCall, State.charge, State.advance, State.atPc, TracedStep.prepend, protectedContinuation]
 
 private theorem caught_export_execute (runtime : Runtime World) (p : Program) (s : State World)
     {m f dst : Nat} {values : List FullVal} {call : FullSsa.Term} {events : Trace} {edge : ExceptionTarget}
@@ -1241,6 +1182,34 @@ theorem caught_export_builtin (runtime : Runtime World) (p : Program) (s : State
       [event]).prepend events).prepend (s.charge runtime 1).1) = _
     rw [landed]
     simp [finishCaughtCall, exceptionEdge, State.atPc, TracedStep.prepend, clear, List.append_assoc]
+
+theorem caught_import_entry (runtime : Runtime World) (p : Program) (s : State World)
+    {modAtom funAtom pc dst : Nat} {args : List FullSsa.Operand} {edge : ExceptionTarget}
+    {values : List FullVal}
+    (fetched : p.fetch s.frame.point = some (.caughtCall (.callImport modAtom funAtom args (.keep dst)) edge))
+    (plain : s.frame.handlers = [])
+    (read : args.mapM (FullSsa.Operand.read s.frame.regs) = some values)
+    (resolved : p.tables.exports modAtom funAtom values.length = .function pc) :
+    step runtime p s = .next (s.charge runtime 1).1
+      ⟨⟨⟨modAtom, pc⟩, fun slot => values[slot]?, [], none⟩,
+        protectedContinuation s edge dst none :: s.stack, (s.charge runtime 1).2.process⟩ := by
+  simpa only [List.append_nil] using caught_export_entry runtime p s
+    (.imported args read) fetched plain resolved
+
+theorem caught_import_raised (runtime : Runtime World) (p : Program) (s : State World)
+    {args : List FullSsa.Operand} {handler : ExceptionTarget} {m n dst : Nat}
+    {values : List FullVal} {exc : Exception} {process : Process World} {event : Event}
+    (fetched : p.fetch s.frame.point = some (.caughtCall (.callImport m n args (.keep dst)) handler))
+    (plain : s.frame.handlers = [])
+    (read : args.mapM (FullSsa.Operand.read s.frame.regs) = some values)
+    (imported : p.tables.exports m n values.length = .builtin)
+    (outcome : runtime.callBif (s.charge runtime 1).2.process s.currentModule m n values =
+      (.raised exc, process, event)) :
+    step runtime p s =
+      (exceptionEdge runtime { s with process } handler.pc handler.handler exc).prepend
+        ((s.charge runtime 1).1 ++ [event]) := by
+  simpa only [List.append_nil] using caught_export_builtin runtime p s
+    (.imported args read) fetched plain imported outcome
 
 theorem returnCaller_protected (p : Program) (s : State World) {call : FullSsa.Term}
     {edge : ExceptionTarget} (dst : Nat) (workerDsts : Option (List Nat))

@@ -16,6 +16,51 @@ private def comparisonOpcode : ssa.CmpOp → U16
   | .EqExact => 43#u16
   | .NeExact => 44#u16
 
+private def comparisonBody (self : FnLift) (input : LiftInput) (a : Slice beam.BeamArg)
+    (idx : Usize) (kind : ssa.CmpOp) : Result (core.result.Result Unit CompileError × FnLift) := do
+  let cop ← ok kind
+  let ba ← Slice.index_usize a 1#usize
+  let (r, self1) ← FnLift.read self input ba idx
+  let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue val =>
+    let ba1 ← Slice.index_usize a 2#usize
+    let (r1, self2) ← FnLift.read self1 input ba1 idx
+    let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+    match cf1 with
+    | core.ops.control_flow.ControlFlow.Continue val1 =>
+      let (cond, self3) ← FnLift.new_val self2 ssa.ValType.Bool
+      let si ← ssa.lift.comparison_instr cond cop val val1
+      let self4 ← FnLift.emit self3 si
+      let ba2 ← Slice.index_usize a 0#usize
+      let i ← BeamcCore.Lift.ssa.lift.label_of ba2
+      let (r2, self5) ← FnLift.branch_on self4 input cond i idx
+      let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+      match cf2 with
+      | core.ops.control_flow.ControlFlow.Continue _ =>
+        ok (core.result.Result.Ok (), self5)
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        let r3 ←
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            Unit (core.convert.FromSame CompileError) residual
+        ok (r3, self5)
+    | core.ops.control_flow.ControlFlow.Break residual =>
+      let r2 ←
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          Unit (core.convert.FromSame CompileError) residual
+      ok (r2, self2)
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    let r1 ←
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+        Unit (core.convert.FromSame CompileError) residual
+    ok (r1, self1)
+
+private theorem comparison_body_eq (state : FnLift) (input : LiftInput) (args : Slice beam.BeamArg)
+    (index : Usize) (kind : ssa.CmpOp) :
+    FnLift.lift_guard state input args (comparisonOpcode kind) index =
+      comparisonBody state input args index kind := by
+  cases kind <;> rfl
+
 /-- The six comparison opcodes enter the real comparison helper and pass the
 emitted boolean and resolved failure label to the actual branch primitive. -/
 theorem comparison_dispatch (state leftState rightState allocated compared after : FnLift)
@@ -46,51 +91,9 @@ theorem comparison_dispatch (state leftState rightState allocated compared after
   have op : ins.opcode = comparisonOpcode kind := by
     apply UScalar.eq_of_val_eq
     cases kind <;> exact opcode
-  let guardBody (kind : ssa.CmpOp) : Result (core.result.Result Unit CompileError × FnLift) := do
-    let a := args
-    let self := state
-    let idx := index
-    let cop ← ok kind
-    let ba ← Slice.index_usize a 1#usize
-    let (r, self1) ← FnLift.read self input ba idx
-    let cf ← core.result.Result.Insts.CoreOpsTry.branch r
-    match cf with
-    | core.ops.control_flow.ControlFlow.Continue val =>
-      let ba1 ← Slice.index_usize a 2#usize
-      let (r1, self2) ← FnLift.read self1 input ba1 idx
-      let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
-      match cf1 with
-      | core.ops.control_flow.ControlFlow.Continue val1 =>
-        let (cond, self3) ← FnLift.new_val self2 ssa.ValType.Bool
-        let si ← ssa.lift.comparison_instr cond cop val val1
-        let self4 ← FnLift.emit self3 si
-        let ba2 ← Slice.index_usize a 0#usize
-        let i ← BeamcCore.Lift.ssa.lift.label_of ba2
-        let (r2, self5) ← FnLift.branch_on self4 input cond i idx
-        let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-        match cf2 with
-        | core.ops.control_flow.ControlFlow.Continue _ =>
-          ok (core.result.Result.Ok (), self5)
-        | core.ops.control_flow.ControlFlow.Break residual =>
-          let r3 ←
-            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-              Unit (core.convert.FromSame CompileError) residual
-          ok (r3, self5)
-      | core.ops.control_flow.ControlFlow.Break residual =>
-        let r2 ←
-          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-            Unit (core.convert.FromSame CompileError) residual
-        ok (r2, self2)
-    | core.ops.control_flow.ControlFlow.Break residual =>
-      let r1 ←
-        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-          Unit (core.convert.FromSame CompileError) residual
-      ok (r1, self1)
-  have shape : FnLift.lift_guard state input args (comparisonOpcode kind) index = guardBody kind := by
-    cases kind <;> rfl
   have guardRun : FnLift.lift_guard state input args ins.opcode index = ok (.Ok (), after) := by
-    rw [op, shape]
-    simp [guardBody, readA, readB, readFail, readLeft, readRight, allocate, makeCompare, emit, branch,
+    rw [op, comparison_body_eq]
+    simp [comparisonBody, readA, readB, readFail, readLeft, readRight, allocate, makeCompare, emit, branch,
       BeamcCore.Lift.ssa.lift.label_of, core.result.Result.Insts.CoreOpsTry.branch]
   unfold FnLift.lift_instr
   rw [indexed, bind_ok, op]
@@ -111,6 +114,84 @@ theorem comparison_dispatch (state leftState rightState allocated compared after
     rw [bind_ok]
     change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue ())) _ = _
     rw [bind_ok]
+
+/-- Invert the six real comparison dispatches through operand reads, boolean
+allocation and emission, and the production conditional branch. -/
+theorem comparison_dispatch_parts {state after : FnLift} {input : LiftInput}
+    {index block skip : Usize} {ins : beam.BeamInstr} {kind : ssa.CmpOp}
+    (found : input.m.code.val[index.val]? = some ins)
+    (opcode : ins.opcode.val = LiftCompare.comparisonOpcode kind)
+    (run : FnLift.lift_instr state input index block = ok (.Ok skip, after)) :
+    ∃ lhsArg rhsArg failArg lhsState rhsState lhs rhs cond allocated compare emitted label,
+      Slice.index_usize (alloc.vec.Vec.deref ins.args) 1#usize = ok lhsArg ∧
+      Slice.index_usize (alloc.vec.Vec.deref ins.args) 2#usize = ok rhsArg ∧
+      Slice.index_usize (alloc.vec.Vec.deref ins.args) 0#usize = ok failArg ∧
+      FnLift.read state input lhsArg index = ok (.Ok lhs, lhsState) ∧
+      FnLift.read lhsState input rhsArg index = ok (.Ok rhs, rhsState) ∧
+      FnLift.new_val rhsState .Bool = ok (cond, allocated) ∧
+      ssa.lift.comparison_instr cond kind lhs rhs = ok compare ∧
+      FnLift.emit allocated compare = ok emitted ∧
+      BeamcCore.Lift.ssa.lift.label_of failArg = ok label ∧
+      FnLift.branch_on emitted input cond label index = ok (.Ok (), after) ∧ skip = 0#usize := by
+  have opcodeEq : ins.opcode = comparisonOpcode kind := by
+    apply UScalar.eq_of_val_eq
+    cases kind <;> exact opcode
+  let args := alloc.vec.Vec.deref ins.args
+  have dispatch : FnLift.lift_instr state input index block = (do
+    let (result, next) ← FnLift.lift_guard state input args (comparisonOpcode kind) index
+    let flow ← core.result.Result.Insts.CoreOpsTry.branch result
+    match flow with
+    | .Continue _ => ok (core.result.Result.Ok 0#usize, next)
+    | .Break residual =>
+      let err ← core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+        Usize (core.convert.FromSame CompileError) residual
+      ok (err, next)) := by
+    rw [FnLift.lift_instr, LiftRegisters.indexed_of_getElem? _ index ins found, bind_ok, opcodeEq]
+    cases kind <;> rfl
+  rw [dispatch] at run
+  obtain ⟨⟨result, next⟩, body, done⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp run
+  cases result with
+  | Err err => simp [core.result.Result.Insts.CoreOpsTry.branch,
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at done
+  | Ok finished =>
+    cases finished
+    simp [core.result.Result.Insts.CoreOpsTry.branch] at done
+    obtain ⟨width, rfl⟩ := done
+    rw [comparison_body_eq] at body
+    simp only [comparisonBody, bind_ok] at body
+    obtain ⟨lhsArg, first, body⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp body
+    obtain ⟨⟨out, lhsState⟩, readLeft, body⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp body
+    cases out with
+    | Err err => simp [core.result.Result.Insts.CoreOpsTry.branch,
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at body
+    | Ok lhs =>
+      change Std.bind (core.result.Result.Insts.CoreOpsTry.branch
+        (core.result.Result.Ok (E := CompileError) lhs)) _ = _ at body
+      rw [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at body
+      obtain ⟨rhsArg, second, body⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp body
+      obtain ⟨⟨out, rhsState⟩, readRight, body⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp body
+      cases out with
+      | Err err => simp [core.result.Result.Insts.CoreOpsTry.branch,
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at body
+      | Ok rhs =>
+        change Std.bind (core.result.Result.Insts.CoreOpsTry.branch
+          (core.result.Result.Ok (E := CompileError) rhs)) _ = _ at body
+        rw [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at body
+        obtain ⟨⟨cond, allocated⟩, fresh, body⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp body
+        obtain ⟨compare, make, body⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp body
+        obtain ⟨emitted, emit, body⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp body
+        obtain ⟨failArg, failure, body⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp body
+        obtain ⟨label, decoded, body⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp body
+        obtain ⟨⟨out, final⟩, branch, body⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp body
+        cases out with
+        | Err err => simp [core.result.Result.Insts.CoreOpsTry.branch,
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at body
+        | Ok finished =>
+          cases finished
+          simp [core.result.Result.Insts.CoreOpsTry.branch] at body
+          subst final
+          exact ⟨lhsArg, rhsArg, failArg, lhsState, rhsState, lhs, rhs, cond, allocated, compare, emitted, label,
+            first, second, failure, readLeft, readRight, fresh, make, emit, decoded, branch, width.symm⟩
 
 inductive TypeGuard where
   | atom | nil | nonemptyList | tuple | tupleArity (arity : U64)
