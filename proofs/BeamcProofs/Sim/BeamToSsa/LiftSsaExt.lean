@@ -495,12 +495,11 @@ theorem linked_function {core : ssa.SsaProgram} {external : Exports}
 
 /-- Every instruction and the terminator in a retained row share the same
 placement, including a row with an empty instruction list. -/
-private theorem linked_row_extended {core : ssa.SsaProgram} {external : Exports}
+private theorem linked_rows_extended {core : ssa.SsaProgram} {external : Exports}
     {tables : FullSsa.Program} {blocks : Nat → Array Block} {f : ssa.SsaFunction}
-    {row : Nat} {source : ssa.SsaBlock}
-    (run : program core external = some (.extended tables blocks))
-    (member : f ∈ core.functions.val) (atRow : f.blocks.val[row]? = some source) :
-    ∃ (base : Nat) (entry : ssa.SsaBlock) (term : FullSsa.Term),
+    (run : program core external = some (.extended tables blocks)) (member : f ∈ core.functions.val) :
+    ∃ base : Nat, ∀ row source, f.blocks.val[row]? = some source →
+    ∃ (entry : ssa.SsaBlock) (term : FullSsa.Term),
       f.blocks.val.head? = some entry ∧
       LiftSsaExt.term f base entry.params.val source.term (CoreToFullSsa.programLink core) =
         some term ∧
@@ -510,6 +509,8 @@ private theorem linked_row_extended {core : ssa.SsaProgram} {external : Exports}
         ∃ actual, instr core.atom_table.val f base entry.params.val instruction (CoreToFullSsa.programLink core) =
           some actual ∧ (blocks f.mod_atom.val)[CoreToFullSsa.blockPc f base row + index]? = some actual := by
   obtain ⟨base, compiled, one, lookup⟩ := linked_function run member
+  refine ⟨base, ?_⟩
+  intro row source atRow
   obtain ⟨entry, body, term, entryAt, lowered, terminator, placements⟩ :=
     function_block one atRow
   have width := (List.mapM_eq_some_iff_forall₂.mp lowered).length_eq
@@ -524,7 +525,7 @@ private theorem linked_row_extended {core : ssa.SsaProgram} {external : Exports}
     have relative := (placements i inside).trans found
     have absolute := lookup _ (Array.getElem?_eq_some_iff.mp relative).1
     simpa only [relative, ← Nat.add_assoc, Nat.add_sub_cancel' baseLe] using absolute
-  refine ⟨base, entry, term, entryAt, terminator, ?_, ?_⟩
+  refine ⟨entry, term, entryAt, terminator, ?_, ?_⟩
   · rw [width]
     exact find body.length (Nat.le_refl _) _ (by simp)
   · intro index instruction atIndex
@@ -595,12 +596,26 @@ theorem Program.lower_reference {target : Program} {names : List String} {f : ss
   | reference => simp [Program.lowerInstr, current]
   | extended => exact instr_reference current noEdge
 
+theorem Program.lower_landing {target : Program} {names : List String} {f : ssa.SsaFunction}
+    {base : Nat} {entry : List ssa.ValId} {link : CoreToFullSsa.Link} {kind : HandlerKind}
+    {dsts : alloc.vec.Vec ssa.ValId} {block : Block}
+    (lowered : target.lowerInstr names f base entry (.Prim dsts (match kind with
+      | .tryHandler => .GetException
+      | .catchHandler => .CatchValue) (alloc.vec.Vec.new ssa.ValId) none) link = some block) :
+    block = .landing kind (dsts.val.map (CoreToFullSsa.slot entry)) := by
+  cases target with
+  | reference =>
+    cases kind <;> simp [Program.lowerInstr, CoreToFullSsa.instr, CoreToFullSsa.prim] at lowered
+  | extended =>
+    rw [Program.lowerInstr, landing_instruction] at lowered
+    exact (Option.some.inj lowered).symm
+
 /-- Whole-program placement exposes the same fetch interface for both projections. -/
-theorem linked_row {core : ssa.SsaProgram} {external : Exports} {target : Program}
-    {f : ssa.SsaFunction} {row : Nat} {source : ssa.SsaBlock}
-    (run : program core external = some target)
-    (member : f ∈ core.functions.val) (atRow : f.blocks.val[row]? = some source) :
-    ∃ (base : Nat) (entry : ssa.SsaBlock) (term : FullSsa.Term),
+theorem linked_rows {core : ssa.SsaProgram} {external : Exports} {target : Program}
+    {f : ssa.SsaFunction}
+    (run : program core external = some target) (member : f ∈ core.functions.val) :
+    ∃ base : Nat, ∀ row source, f.blocks.val[row]? = some source →
+    ∃ (entry : ssa.SsaBlock) (term : FullSsa.Term),
       f.blocks.val.head? = some entry ∧
       LiftSsaExt.term f base entry.params.val source.term (CoreToFullSsa.programLink core) =
         some term ∧
@@ -611,7 +626,9 @@ theorem linked_row {core : ssa.SsaProgram} {external : Exports} {target : Progra
             (CoreToFullSsa.programLink core) = some actual ∧
           target.fetch ⟨f.mod_atom.val, CoreToFullSsa.blockPc f base row + index⟩ = some actual := by
   cases target with
-  | extended tables blocks => exact linked_row_extended run member atRow
+  | extended tables blocks =>
+    obtain ⟨base, rows⟩ := linked_rows_extended run member
+    exact ⟨base, rows⟩
   | reference tables =>
     have reference : CoreToFullSsa.program core external = some tables := by
       unfold program at run
@@ -621,6 +638,8 @@ theorem linked_row {core : ssa.SsaProgram} {external : Exports} {target : Progra
       · obtain ⟨_, _, installed⟩ := Option.bind_eq_some_iff.mp run
         cases installed
     obtain ⟨base, compiled, compiledAt, lookup⟩ := reference_function reference member
+    refine ⟨base, ?_⟩
+    intro row source atRow
     obtain ⟨entry, head, _⟩ := Option.bind_eq_some_iff.mp compiledAt
     let before := f.blocks.val.take row
     let after := f.blocks.val.drop (row + 1)
@@ -647,7 +666,7 @@ theorem linked_row {core : ssa.SsaProgram} {external : Exports} {target : Progra
       have absolute := lookup _ (Array.getElem?_eq_some_iff.mp relative).1
       simpa only [Program.fetch, relative, ← Nat.add_assoc, Nat.add_sub_cancel' baseLe, Option.map_some]
         using congrArg (Option.map Block.reference) absolute
-    refine ⟨base, entry, term, head, term_reference termRun, ?_, ?_⟩
+    refine ⟨entry, term, head, term_reference termRun, ?_, ?_⟩
     · apply find
       rw [← Option.some.inj codeEq, width]
       simp
@@ -656,6 +675,25 @@ theorem linked_row {core : ssa.SsaProgram} {external : Exports} {target : Progra
       refine ⟨.reference actual, by simp [Program.lowerInstr, lowered], find index actual ?_⟩
       rw [← Option.some.inj codeEq, List.getElem?_append_left (List.getElem?_eq_some_iff.mp bodyAt).1]
       exact bodyAt
+
+/-- One row of the function-wide linking result. -/
+theorem linked_row {core : ssa.SsaProgram} {external : Exports} {target : Program}
+    {f : ssa.SsaFunction} {row : Nat} {source : ssa.SsaBlock}
+    (run : program core external = some target)
+    (member : f ∈ core.functions.val) (atRow : f.blocks.val[row]? = some source) :
+    ∃ (base : Nat) (entry : ssa.SsaBlock) (term : FullSsa.Term),
+      f.blocks.val.head? = some entry ∧
+      LiftSsaExt.term f base entry.params.val source.term (CoreToFullSsa.programLink core) =
+        some term ∧
+      target.fetch ⟨f.mod_atom.val, CoreToFullSsa.blockPc f base row + source.instrs.val.length⟩ =
+        some (.reference (.control term)) ∧
+      ∀ (index : Nat) instruction, source.instrs.val[index]? = some instruction →
+        ∃ actual, target.lowerInstr core.atom_table.val f base entry.params.val instruction
+            (CoreToFullSsa.programLink core) = some actual ∧
+          target.fetch ⟨f.mod_atom.val, CoreToFullSsa.blockPc f base row + index⟩ = some actual := by
+  obtain ⟨base, rows⟩ := linked_rows run member
+  obtain ⟨entry, term, head, translated, fetched, body⟩ := rows row source atRow
+  exact ⟨base, entry, term, head, translated, fetched, body⟩
 
 /-- A retained instruction and its block terminator are fetched
 at positions computed by the actual whole-program linker. -/
@@ -716,19 +754,23 @@ private def execPrimitive (runtime : Runtime World) (s : State World)
       | some regs => .next events { s.advance.withRegs regs with process }
     | .failed exception process events => (fail { s with process } exception).prepend events
 
+private def installCallHandler (s : State World) (edge : ExceptionTarget) : State World :=
+  { s with frame := { s.frame with handlers := [edge.handler] }, stack := [] }
+
+private def finishCaughtCall (s : State World) : TracedStep (State World) → TracedStep (State World)
+  | .next events next =>
+    .next events { next with frame := { next.frame with handlers := [] }, stack := next.stack ++ s.stack }
+  | .done events value => .done events value
+  | .blocked events suspended => .blocked events { suspended with stack := suspended.stack ++ s.stack }
+  | .stuck => .stuck
+
 /-- Install the call's local handler before entering the reference call
 routine. An entered callee retains it in its saved caller frame, where
 `unwind` can find it. Synchronous calls leave the active frame clear. -/
 private def execCaughtCall (runtime : Runtime World) (tables : FullSsa.Program) (s : State World)
     (call : FullSsa.Term) (handler : ExceptionTarget) : TracedStep (State World) :=
   if !s.frame.handlers.isEmpty then .stuck else
-    let localState := { s with frame := { s.frame with handlers := [handler.handler] }, stack := [] }
-    match FullSsa.execTerm runtime tables localState call with
-    | .next events next =>
-      .next events { next with frame := { next.frame with handlers := [] }, stack := next.stack ++ s.stack }
-    | .done events value => .done events value
-    | .blocked events suspended => .blocked events { suspended with stack := suspended.stack ++ s.stack }
-    | .stuck => .stuck
+    finishCaughtCall s (FullSsa.execTerm runtime tables (installCallHandler s handler) call)
 
 /-- A return PC points just past the call that installed the local handler.
 Remove exactly that singleton on normal return. Reference code never
@@ -886,22 +928,51 @@ theorem step_of_fetch (runtime : Runtime World) (p : Program) (s : State World) 
   | extended tables blocks =>
     simp [step, State.currentModule, show (blocks s.frame.point.modAtom)[s.frame.point.pc]? = _ from fetched]
 
-/-- The three decoded tail-call forms that reach `invokeExport`, with any
-call-kind event that precedes the export's own trace. -/
-inductive TailExportSite (s : State World) (m f : Nat) (values : List FullVal) :
+/-- Imports, dynamic application of an MFA, and calls through exported
+closures reach the same export resolver after their distinct call event. -/
+inductive ExportCallSite (regs : RegFile) (m f : Nat) (values : List FullVal) (mode : CallMode) :
     FullSsa.Term → Trace → Prop
   | imported (args : List FullSsa.Operand)
-      (read : args.mapM (FullSsa.Operand.read s.frame.regs) = some values) :
-      TailExportSite s m f values (.callImport m f args .tail) []
+      (read : args.mapM (FullSsa.Operand.read regs) = some values) :
+      ExportCallSite regs m f values mode (.callImport m f args mode) []
   | applied (modOp funOp : FullSsa.Operand) (args : List FullSsa.Operand)
-      (readMod : modOp.read s.frame.regs = some (.atom m))
-      (readFun : funOp.read s.frame.regs = some (.atom f))
-      (read : args.mapM (FullSsa.Operand.read s.frame.regs) = some values) :
-      TailExportSite s m f values (.callApply modOp funOp args .tail) [.evApply m f values]
+      (readMod : modOp.read regs = some (.atom m))
+      (readFun : funOp.read regs = some (.atom f))
+      (read : args.mapM (FullSsa.Operand.read regs) = some values) :
+      ExportCallSite regs m f values mode (.callApply modOp funOp args mode) [.evApply m f values]
   | closure (fn : FullSsa.Operand) (args : List FullSsa.Operand) (captures : List FullVal)
-      (readFn : fn.read s.frame.regs = some (.fn (.exported m f values.length) captures))
-      (read : args.mapM (FullSsa.Operand.read s.frame.regs) = some values) :
-      TailExportSite s m f values (.callClosure fn args .tail) [.evFunCall (.exported m f values.length) values]
+      (readFn : fn.read regs = some (.fn (.exported m f values.length) captures))
+      (read : args.mapM (FullSsa.Operand.read regs) = some values) :
+      ExportCallSite regs m f values mode (.callClosure fn args mode) [.evFunCall (.exported m f values.length) values]
+
+abbrev TailExportSite (s : State World) (m f : Nat) (values : List FullVal) :=
+  ExportCallSite s.frame.regs m f values .tail
+
+theorem ExportCallSite.execute (runtime : Runtime World) (p : FullSsa.Program) {s : State World}
+    {m f : Nat} {values : List FullVal} {mode : CallMode} {call : FullSsa.Term} {events : Trace}
+    (site : ExportCallSite s.frame.regs m f values mode call events) :
+    FullSsa.execTerm runtime p s call =
+      (((invokeExport runtime p.exports (s.charge runtime 1).2 m f values mode).prepend events).prepend
+        (s.charge runtime 1).1) := by
+  cases site with
+  | imported args read =>
+    simp [FullSsa.execTerm, read, callExt, TracedStep.prepend]
+    cases invokeExport runtime p.exports (s.charge runtime 1).2 m f values mode <;> rfl
+  | applied modOp funOp args readMod readFun read =>
+    simp [FullSsa.execTerm, readMod, readFun, read, apply]
+  | closure fn args captures readFn read =>
+    simp [FullSsa.execTerm, readFn, read, callFun]
+
+theorem ExportCallSite.step_keep (runtime : Runtime World) (p : Program) {s : State World}
+    {m f dst : Nat} {values : List FullVal} {call : FullSsa.Term} {events : Trace}
+    (site : ExportCallSite s.frame.regs m f values (.keep dst) call events)
+    (fetched : p.fetch s.frame.point = some (.reference (.control call))) :
+    step runtime p s =
+      (((invokeExport runtime p.tables.exports (s.charge runtime 1).2 m f values (.keep dst)).prepend
+        events).prepend (s.charge runtime 1).1) := by
+  have run := site.execute runtime p.tables
+  rw [step_of_fetch runtime p s fetched]
+  cases site <;> exact run
 
 theorem TailExportSite.step (runtime : Runtime World) (p : Program) {s : State World}
     {m f : Nat} {values : List FullVal} {call : FullSsa.Term} {events : Trace}
@@ -910,15 +981,9 @@ theorem TailExportSite.step (runtime : Runtime World) (p : Program) {s : State W
     step runtime p s = p.finishTailCall s
       (((invokeExport runtime p.tables.exports (s.charge runtime 1).2 m f values .tail).prepend events).prepend
         (s.charge runtime 1).1) := by
+  have raw := ExportCallSite.execute runtime p.tables site
   rw [step_of_fetch runtime p s fetched]
-  cases site with
-  | imported args read =>
-    simp [exec, FullSsa.execTerm, read, callExt, TracedStep.prepend]
-    cases invokeExport runtime p.tables.exports (s.charge runtime 1).2 m f values .tail <;> rfl
-  | applied modOp funOp args readMod readFun read =>
-    simp [exec, FullSsa.execTerm, readMod, readFun, read, apply]
-  | closure fn args captures readFn read =>
-    simp [exec, FullSsa.execTerm, readFn, read, callFun]
+  cases site <;> simp only [exec, raw]
 
 /-- Successful BIFs restore precisely the popped caller after writing its
 result, with the original process update and all observable events. -/
@@ -1072,7 +1137,7 @@ theorem caught_direct_entry (runtime : Runtime World) (p : Program) (s : State W
       ⟨⟨⟨s.currentModule, pc⟩, fun slot => values[slot]?, [], none⟩,
         protectedContinuation s edge 0 (some dsts) :: s.stack, (s.charge runtime 1).2.process⟩ := by
   rw [step_of_fetch runtime p s fetched]
-  simp [exec, execCaughtCall, plain, FullSsa.execTerm, read, callLocal, enterCall, State.charge,
+  simp [exec, execCaughtCall, finishCaughtCall, installCallHandler, plain, FullSsa.execTerm, read, callLocal, enterCall, State.charge,
     State.currentModule, State.advance, State.atPc, TracedStep.prepend, protectedContinuation]
 
 theorem caught_import_entry (runtime : Runtime World) (p : Program) (s : State World)
@@ -1086,8 +1151,96 @@ theorem caught_import_entry (runtime : Runtime World) (p : Program) (s : State W
       ⟨⟨⟨modAtom, pc⟩, fun slot => values[slot]?, [], none⟩,
         protectedContinuation s edge dst none :: s.stack, (s.charge runtime 1).2.process⟩ := by
   rw [step_of_fetch runtime p s fetched]
-  simp [exec, execCaughtCall, plain, FullSsa.execTerm, read, callExt, invokeExport, resolved,
+  simp [exec, execCaughtCall, finishCaughtCall, installCallHandler, plain, FullSsa.execTerm, read, callExt, invokeExport, resolved,
     enterCall, State.charge, State.advance, State.atPc, TracedStep.prepend, protectedContinuation]
+
+private theorem caught_export_execute (runtime : Runtime World) (p : Program) (s : State World)
+    {m f dst : Nat} {values : List FullVal} {call : FullSsa.Term} {events : Trace} {edge : ExceptionTarget}
+    (site : ExportCallSite s.frame.regs m f values (.keep dst) call events)
+    (fetched : p.fetch s.frame.point = some (.caughtCall call edge)) (clear : s.frame.handlers = []) :
+    let localCall := installCallHandler s edge
+    step runtime p s = finishCaughtCall s
+      (((invokeExport runtime p.tables.exports (localCall.charge runtime 1).2 m f values (.keep dst)).prepend events).prepend
+        (s.charge runtime 1).1) := by
+  rw [step_of_fetch runtime p s fetched]
+  have localSite : ExportCallSite (installCallHandler s edge).frame.regs m f values (.keep dst) call events := site
+  have run := ExportCallSite.execute runtime p.tables localSite
+  simp only [exec, execCaughtCall, clear, List.isEmpty_nil, Bool.not_true, run]
+  rfl
+
+theorem caught_export_entry (runtime : Runtime World) (p : Program) (s : State World)
+    {m f pc dst : Nat} {values : List FullVal} {call : FullSsa.Term} {events : Trace} {edge : ExceptionTarget}
+    (site : ExportCallSite s.frame.regs m f values (.keep dst) call events)
+    (fetched : p.fetch s.frame.point = some (.caughtCall call edge)) (clear : s.frame.handlers = [])
+    (resolved : p.tables.exports m f values.length = .function pc) :
+    step runtime p s = .next ((s.charge runtime 1).1 ++ events)
+      ⟨⟨⟨m, pc⟩, fun slot => values[slot]?, [], none⟩,
+        protectedContinuation s edge dst none :: s.stack, (s.charge runtime 1).2.process⟩ := by
+  rw [caught_export_execute runtime p s site fetched clear]
+  simp [invokeExport, resolved, finishCaughtCall, installCallHandler, enterCall, protectedContinuation,
+    State.charge, State.advance, State.atPc, TracedStep.prepend]
+
+/-- The local closure uses its actual linked lambda entry and appends the
+captured environment to the explicit arguments. -/
+theorem caught_local_closure_entry (runtime : Runtime World) (p : Program) (s : State World)
+    {m index pc dst : Nat} {fn : FullSsa.Operand} {args : List FullSsa.Operand} {edge : ExceptionTarget}
+    {values captures : List FullVal}
+    (fetched : p.fetch s.frame.point = some (.caughtCall (.callClosure fn args (.keep dst)) edge))
+    (clear : s.frame.handlers = [])
+    (readFn : fn.read s.frame.regs = some (.fn (.local m index values.length) captures))
+    (read : args.mapM (FullSsa.Operand.read s.frame.regs) = some values)
+    (linked : p.tables.funs m index = some ⟨pc, ⟨values.length, captures.length⟩⟩) :
+    step runtime p s = .next ((s.charge runtime 1).1 ++ [.evFunCall (.local m index values.length) values])
+      ⟨⟨⟨m, pc⟩, fun slot => (values ++ captures)[slot]?, [], none⟩,
+        protectedContinuation s edge dst none :: s.stack, (s.charge runtime 1).2.process⟩ := by
+  rw [step_of_fetch runtime p s fetched]
+  simp only [exec, execCaughtCall, clear, List.isEmpty_nil, Bool.not_true, FullSsa.execTerm]
+  have localFn : fn.read (installCallHandler s edge).frame.regs = _ := readFn
+  have localArgs : args.mapM (FullSsa.Operand.read (installCallHandler s edge).frame.regs) = _ := read
+  rw [localFn, localArgs]
+  simp [callFun, linked, finishCaughtCall, installCallHandler, enterCall, protectedContinuation,
+    State.charge, State.advance, State.atPc, TracedStep.prepend]
+
+/-- A protected synchronous export call returns or enters its local exception
+edge after the charge, call-kind event and BIF event, without creating a
+saved continuation. -/
+theorem caught_export_builtin (runtime : Runtime World) (p : Program) (s : State World)
+    {m f dst : Nat} {values : List FullVal} {call : FullSsa.Term} {events : Trace} {edge : ExceptionTarget}
+    {outcome : BifOutcome} {process : Process World} {event : Event}
+    (site : ExportCallSite s.frame.regs m f values (.keep dst) call events)
+    (fetched : p.fetch s.frame.point = some (.caughtCall call edge)) (clear : s.frame.handlers = [])
+    (resolved : p.tables.exports m f values.length = .builtin)
+    (called : runtime.callBif (s.charge runtime 1).2.process s.currentModule m f values =
+      (outcome, process, event)) :
+    let trace := (s.charge runtime 1).1 ++ events ++ [event]
+    step runtime p s = match outcome with
+      | .returned value => .next trace { s.advance.withRegs (s.frame.regs.write dst value) with process }
+      | .raised exc => (exceptionEdge runtime { s with process } edge.pc edge.handler exc).prepend trace := by
+  dsimp only
+  rw [caught_export_execute runtime p s site fetched clear]
+  let localCall := installCallHandler s edge
+  let charged := (localCall.charge runtime 1).2
+  have same : runtime.callBif charged.process charged.currentModule m f values =
+      (outcome, process, event) := called
+  change finishCaughtCall s ((((invokeExport runtime p.tables.exports charged m f values (.keep dst)).prepend
+    events).prepend (s.charge runtime 1).1)) = _
+  rw [invokeExport, resolved, same]
+  cases outcome with
+  | returned value =>
+    let written := ({ charged with process } : State World).advance.withRegs (s.frame.regs.write dst value)
+    change finishCaughtCall s (((TracedStep.next [event] written).prepend events).prepend
+      (s.charge runtime 1).1) = _
+    simp [finishCaughtCall, installCallHandler, charged, localCall, written, State.charge, State.advance,
+      State.atPc, State.withRegs, TracedStep.prepend, clear, List.append_assoc]
+  | raised exception =>
+    have landed : ({ charged with process } : State World).raise exception = .next []
+        ⟨{ (s.atPc edge.pc).frame with handlers := [], caught := some (edge.handler, exception) }, [], process⟩ := by
+      rw [State.raise, unwind.eq_def]
+      rfl
+    change finishCaughtCall s ((((({ charged with process } : State World).raise exception).prepend
+      [event]).prepend events).prepend (s.charge runtime 1).1) = _
+    rw [landed]
+    simp [finishCaughtCall, exceptionEdge, State.atPc, TracedStep.prepend, clear, List.append_assoc]
 
 theorem returnCaller_protected (p : Program) (s : State World) {call : FullSsa.Term}
     {edge : ExceptionTarget} (dst : Nat) (workerDsts : Option (List Nat))

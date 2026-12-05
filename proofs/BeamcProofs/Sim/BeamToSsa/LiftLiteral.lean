@@ -1038,6 +1038,66 @@ private theorem start_entry_regs {blocks out : Slice ssa.SsaBlock} {regs regsAft
   obtain ⟨inside, _⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ read
   exact ⟨by simpa only [cast_usize] using inside, assigned.trans (congrArg Result.ok regsEq)⟩
 
+/-- The actual entry binder writes exactly the formal parameter IDs into
+their argument registers. Slots outside that prefix keep their old names. -/
+theorem start_entry_register_bindings {blocks out : Slice ssa.SsaBlock}
+    {regs after : Slice (Option ssa.ValId)} {cur next : Option U32} {entry : U32} {params : Slice ssa.ValId}
+    (started : ssa.lift.start_entry blocks regs cur entry params = ok (out, after, next)) :
+    ∀ i : Nat, after.val[i]? =
+      if i < params.val.length then (params.val[i]?).map some else regs.val[i]? := by
+  obtain ⟨_, run⟩ := start_entry_regs started
+  let body (cursor : Slice (Option ssa.ValId) × Usize) :=
+    ssa.lift.start_entry_loop.body params cursor.1 cursor.2
+  let inv (cursor : Slice (Option ssa.ValId) × Usize) :=
+    cursor.2.val ≤ params.val.length ∧ ∀ i : Nat, cursor.1.val[i]? =
+      if i < cursor.2.val then (params.val[i]?).map some else regs.val[i]?
+  let post (output : Slice (Option ssa.ValId)) := ∀ i : Nat, output.val[i]? =
+    if i < params.val.length then (params.val[i]?).map some else regs.val[i]?
+  refine loop_success body inv post ?_ ?_ (regs, 0#usize) _ ?_ run
+  · rintro ⟨curr, k⟩ cursor ⟨width, bound⟩ step
+    simp only [body, ssa.lift.start_entry_loop.body] at step
+    split at step
+    · rename_i beforeEnd
+      obtain ⟨id, read, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨assigned, write, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨next, inc, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain rfl := (ControlFlow.cont.inj (Result.ok_injective step)).symm
+      obtain ⟨inside, param⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ read
+      have increment := BeamcProofs.Ssa.add1_ok _ _ inc
+      have fits : k.val < curr.val.length := by
+        by_contra tooFar
+        have absent : curr.val[k.val]? = none := List.getElem?_eq_none_iff.mpr (Nat.le_of_not_gt tooFar)
+        simp [Slice.update, absent] at write
+      have values : assigned.val = curr.val.set k.val (some id) := by
+        have spec := Slice.update_spec curr k (some id) fits
+        rw [write] at spec
+        have assignedEq : assigned = curr.set k (some id) := (WP.spec_ok assigned).mp spec
+        rw [assignedEq, Slice.set_val_eq]
+      refine ⟨by change next.val ≤ _; omega, ?_⟩
+      intro i
+      change assigned.val[i]? = if i < next.val then (params.val[i]?).map some else regs.val[i]?
+      rw [values, increment]
+      by_cases atSlot : k.val = i
+      · subst i
+        rw [List.getElem?_set_self fits, ite_eq_left (Nat.lt_succ_self _), List.getElem?_eq_getElem inside, param]
+        rfl
+      · rw [List.getElem?_set_ne atSlot, bound]
+        have eq : i < k.val + 1 ↔ i < k.val := by omega
+        simp only [eq]
+    · cases Result.ok_injective step
+  · rintro ⟨curr, k⟩ output ⟨width, bound⟩ step
+    simp only [body, ssa.lift.start_entry_loop.body] at step
+    split at step
+    · simp [bind_eq_ok] at step
+    · rename_i past
+      obtain rfl := (ControlFlow.done.inj (Result.ok_injective step)).symm
+      have atEnd : k.val = params.val.length := by
+        have le : params.val.length ≤ k.val := Nat.le_of_not_gt past
+        exact Nat.le_antisymm width le
+      intro i
+      simpa only [atEnd] using bound i
+  · simp [inv]
+
 /-- The synthetic function entry installs the same parameter registers,
 selects the entry block, and appends the production reduction check.
 The two block tables may already contain relocated literal references. -/
@@ -1223,6 +1283,291 @@ private theorem new_value_replay {base delta : U32} {source shifted after : FnLi
     simp only [FnLift.new_val, sameTypes, appended, counted, bind_ok, lift]
   exact ⟨_, replay, (new_value_relocated related run replay).2⟩
 
+private theorem live_in_relocated {base delta : U32} {source shifted : FnLift}
+    (related : RelatedStates base delta source shifted) (b : Usize) :
+    FnLift.live_in shifted b = FnLift.live_in source b := by
+  have sameLayout := congrArg FnLift.lay related.fields
+  change shifted.lay = source.lay at sameLayout
+  have sameLive := congrArg FnLift.live related.fields
+  change shifted.live = source.live at sameLive
+  simp only [FnLift.live_in, sameLayout, sameLive]
+
+/-- The production block allocator scans the same live-in bitmap in both
+runs. It preserves both the selected register order and the corresponding
+fresh SSA IDs, with the same Term or F64 type in each position. -/
+theorem live_block_parameters_relocated {base delta : U32} {source shifted after : FnLift}
+    {total : U32} {block : Usize} {r : U32}
+    {pr slots : alloc.vec.Vec U32} {ps ids : alloc.vec.Vec ssa.ValId}
+    (related : RelatedStates base delta source shifted)
+    (run : FnLift.lift_all_loop1_loop0 source total block pr ps r = ok (after, slots, ids)) :
+    ∃ moved, FnLift.lift_all_loop1_loop0 shifted total block pr ps r = ok (moved, slots, ids) ∧
+      RelatedStates base delta after moved := by
+  let body (cursor : FnLift × alloc.vec.Vec U32 × alloc.vec.Vec ssa.ValId × U32) :=
+    FnLift.lift_all_loop1_loop0.body total block cursor.1 cursor.2.1 cursor.2.2.1 cursor.2.2.2
+  let rel (a b : FnLift × alloc.vec.Vec U32 × alloc.vec.Vec ssa.ValId × U32) :=
+    RelatedStates base delta a.1 b.1 ∧ a.2 = b.2
+  let post (a b : FnLift × alloc.vec.Vec U32 × alloc.vec.Vec ssa.ValId) :=
+    RelatedStates base delta a.1 b.1 ∧ a.2 = b.2
+  have transferred := BeamcProofs.Opt.Extracted.EscapeFlags.loop_transfer body body rel post ?_ ?_
+    (source, pr, ps, r) (shifted, pr, ps, r) (after, slots, ids) ⟨related, rfl⟩ run
+  · obtain ⟨⟨moved, movedPr, movedPs⟩, replay, movedRel, eq⟩ := transferred
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj eq
+    exact ⟨moved, replay, movedRel⟩
+  · rintro ⟨before, pr, ps, index⟩ ⟨moved, movedPr, movedPs, nextIndex⟩ result ⟨aligned, eq⟩ step
+    obtain ⟨rfl, tailEq⟩ := Prod.mk.inj eq
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj tailEq
+    by_cases inside : index < total
+    · simp only [body, FnLift.lift_all_loop1_loop0.body, ite_eq_left inside] at step
+      obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      cases Result.ok_injective step
+    · simp only [body, FnLift.lift_all_loop1_loop0.body, ite_eq_right inside] at step
+      obtain rfl := (ControlFlow.done.inj (Result.ok_injective step)).symm
+      exact ⟨(moved, pr, ps), by simp only [body, FnLift.lift_all_loop1_loop0.body, ite_eq_right inside],
+        aligned, rfl⟩
+  · rintro ⟨before, pr, ps, index⟩ ⟨moved, movedPr, movedPs, nextIndex⟩ result ⟨aligned, eq⟩ step
+    obtain ⟨rfl, tailEq⟩ := Prod.mk.inj eq
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj tailEq
+    change RelatedStates base delta before moved at aligned
+    by_cases inside : index < total
+    · simp only [body, FnLift.lift_all_loop1_loop0.body, ite_eq_left inside] at step
+      obtain ⟨bitmap, read, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨enabled, bit, step⟩ := (bind_eq_ok _ _ _).mp step
+      have sameBitmap := (live_in_relocated aligned block).trans read
+      have sameLayout := congrArg FnLift.lay aligned.fields
+      change moved.lay = before.lay at sameLayout
+      cases enabled with
+      | false =>
+        simp only [Bool.false_eq_true, ite_false, bind_ok] at step
+        obtain ⟨next, inc, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain rfl := (ControlFlow.cont.inj (Result.ok_injective step)).symm
+        exact ⟨(moved, pr, ps, next), by
+          simp only [body, FnLift.lift_all_loop1_loop0.body, ite_eq_left inside,
+            sameBitmap, bit, Bool.false_eq_true, ite_false, bind_ok, inc]
+          rfl, aligned, rfl⟩
+      | true =>
+        simp only [ite_true] at step
+        obtain ⟨⟨after, pr', ps'⟩, allocate, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨next, inc, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain rfl := (ControlFlow.cont.inj (Result.ok_injective step)).symm
+        obtain ⟨withSlot, pushedSlot, allocate⟩ := (bind_eq_ok _ _ _).mp allocate
+        obtain ⟨xy, sum, allocate⟩ := (bind_eq_ok _ _ _).mp allocate
+        obtain ⟨type, selected, allocate⟩ := (bind_eq_ok _ _ _).mp allocate
+        obtain ⟨⟨id, afterVal⟩, fresh, allocate⟩ := (bind_eq_ok _ _ _).mp allocate
+        obtain ⟨withId, pushedId, allocate⟩ := (bind_eq_ok _ _ _).mp allocate
+        obtain ⟨sameState, sameParams⟩ := Prod.mk.inj (Result.ok_injective allocate).symm
+        obtain ⟨sameSlots, sameIds⟩ := Prod.mk.inj sameParams
+        subst after pr' ps'
+        obtain ⟨movedAfter, movedValue, afterRel⟩ := new_value_replay aligned fresh
+        refine ⟨(movedAfter, withSlot, withId, next), ?_, afterRel, rfl⟩
+        simp only [body, FnLift.lift_all_loop1_loop0.body, ite_eq_left inside, sameBitmap, bit,
+          bind_ok, ite_true, pushedSlot, sameLayout, sum, selected, movedValue, inc]
+        change Std.bind (Std.bind (alloc.vec.Vec.push ps id) _) _ = _
+        rw [pushedId, bind_ok, bind_ok]
+        rfl
+    · simp only [body, FnLift.lift_all_loop1_loop0.body, ite_eq_right inside] at step
+      cases Result.ok_injective step
+
+private theorem new_block_replay {base delta : U32} {source shifted after : FnLift} {id : U32}
+    (related : RelatedStates base delta source shifted) (run : FnLift.new_block source = ok (id, after)) :
+    ∃ moved, FnLift.new_block shifted = ok (id, moved) ∧ RelatedStates base delta after moved := by
+  have size : alloc.vec.Vec.len shifted.blocks = alloc.vec.Vec.len source.blocks :=
+    UScalar.eq_of_val_eq related.blockCount
+  have expanded := run
+  simp only [FnLift.new_block, lift, bind_ok] at expanded
+  obtain ⟨blocks, pushed, expanded⟩ := (bind_eq_ok _ _ _).mp expanded
+  obtain ⟨idEq, _⟩ := Prod.mk.inj (Result.ok_injective expanded)
+  have idAt : id = UScalar.cast .U32 (alloc.vec.Vec.len shifted.blocks) := by rw [size, idEq]
+  let row : ssa.SsaBlock := ⟨id, alloc.vec.Vec.new ssa.ValId, alloc.vec.Vec.new ssa.SsaInstr, .Unreachable⟩
+  have width : shifted.blocks.val.length < Usize.max := by
+    have fits : blocks.val.length ≤ Usize.max := blocks.slice.property
+    rw [push_ok _ _ _ pushed, List.length_append, List.length_singleton] at fits
+    rw [related.blockCount]
+    omega
+  obtain ⟨movedBlocks, push, _⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).mp (alloc.vec.Vec.push_spec shifted.blocks row width)
+  have replay : FnLift.new_block shifted = ok (id, { shifted with blocks := movedBlocks }) := by
+    simp only [FnLift.new_block, lift, bind_ok, ← idAt]
+    change Std.bind (alloc.vec.Vec.push shifted.blocks row) _ = _
+    rw [push, bind_ok]
+  exact ⟨_, replay, (new_block_relocated related run replay).2⟩
+
+private theorem set_block_params_relocated {base delta : U32} {source shifted : FnLift}
+    {i : Usize} {original : ssa.SsaBlock} {params : alloc.vec.Vec ssa.ValId}
+    (related : RelatedStates base delta source shifted) (atRow : source.blocks.val[i.val]? = some original) :
+    ∃ moved, shifted.blocks.val[i.val]? = some moved ∧
+      RelatedStates base delta
+        { source with blocks := source.blocks.set i { original with params } }
+        { shifted with blocks := shifted.blocks.set i { moved with params } } := by
+  obtain ⟨moved, shiftedRow, rowRel⟩ := related.blocks i.val original atRow
+  refine ⟨moved, shiftedRow, related.originalBase, related.shiftedBase, ?_, ?_, ?_⟩
+  · exact congrArg (fun (s : FnLift) => { s with blocks := shifted.blocks.set i { moved with params } }) related.fields
+  · simp only [alloc.vec.Vec.set_val_eq, List.length_set, related.blockCount]
+  · intro idx row found
+    simp only [alloc.vec.Vec.set_val_eq] at found ⊢
+    by_cases same : i.val = idx
+    · subst idx
+      have first := (List.getElem?_eq_some_iff.mp atRow).1
+      have second := (List.getElem?_eq_some_iff.mp shiftedRow).1
+      rw [List.getElem?_set_self first] at found
+      obtain rfl := Option.some.inj found
+      exact ⟨{ moved with params }, by rw [List.getElem?_set_self second],
+        congrArg (fun (b : ssa.SsaBlock) => { b with params }) rowRel.1, rowRel.2⟩
+    · rw [List.getElem?_set_ne same] at found
+      obtain ⟨revised, revisedAt, revisedRel⟩ := related.blocks idx row found
+      exact ⟨revised, by rwa [List.getElem?_set_ne same], revisedRel⟩
+
+private def entryScheduleFields (s : FnLift) :=
+  (s.new_lits, s.lit_base, s.fi, s.lay, s.bstart, s.bend, s.label_block, s.effs,
+    s.entry_state, s.live, s.blocks, s.val_types, s.ssa_of, s.param_regs, s.regs, s.cur, s.hstack)
+
+private def entryScheduleCursor (s : FnLift) (b : Usize) :=
+  (s.new_lits, s.lit_base, s.fi, s.lay, s.bstart, s.bend, s.label_block, s.effs,
+    s.entry_state, s.live, s.blocks, s.val_types, s.ssa_of, s.param_regs, s.regs, s.cur, s.hstack, b)
+
+private def entryScheduleBody (nb : Usize) (total : U32) :=
+  fun (v, i, fi, l, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, o, v12, b) =>
+    FnLift.lift_all_loop1.body nb total v i fi l v1 v2 v3 v4 v5 v6 v7 v8 v9 v10 v11 o v12 b
+
+private def entrySchedule (s : FnLift) (nb : Usize) (total : U32) (b : Usize) :=
+  FnLift.lift_all_loop1 s.new_lits s.lit_base s.fi s.lay s.bstart s.bend s.label_block s.effs
+    s.entry_state s.live s.blocks s.val_types s.ssa_of s.param_regs s.regs s.cur s.hstack nb total b
+
+private theorem indexed_mut_of_getElem? {α : Type} (vec : alloc.vec.Vec α) (i : Usize)
+    {row : α} (found : vec.val[i.val]? = some row) :
+    alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice α) vec i = ok (row, vec.set i) := by
+  rw [alloc.vec.Vec.index_mut_slice_index, alloc.vec.Vec.index_mut_usize, ← alloc.vec.Vec.index_slice_index]
+  rw [LiftRegisters.indexed_of_getElem? vec i row found]
+  change Std.bind (ok row) _ = _
+  rw [bind_ok]
+
+set_option maxHeartbeats 1200000 in
+/-- Reachable rows allocate and install identical parameter IDs. Unreachable
+rows append the same empty register list. This follows the full production
+entry scheduling loop with the genuine emitted block table. -/
+theorem entry_schedule_relocated {base delta : U32} {source shifted : FnLift}
+    {nb b : Usize} {total : U32} {out}
+    (related : RelatedStates base delta source shifted)
+    (run : entrySchedule source nb total b = ok out) :
+    ∃ first second, out = entryScheduleFields first ∧
+      entrySchedule shifted nb total b = ok (entryScheduleFields second) ∧ RelatedStates base delta first second := by
+  let body := entryScheduleBody nb total
+  let inv (a b : _) := ∃ first second i,
+    a = entryScheduleCursor first i ∧ b = entryScheduleCursor second i ∧ RelatedStates base delta first second
+  let post (a b : _) := ∃ first second,
+    a = entryScheduleFields first ∧ b = entryScheduleFields second ∧ RelatedStates base delta first second
+  have transferred := BeamcProofs.Opt.Extracted.EscapeFlags.loop_transfer body body inv post ?_ ?_
+    (entryScheduleCursor source b) (entryScheduleCursor shifted b) out ⟨source, shifted, b, rfl, rfl, related⟩ run
+  · obtain ⟨other, replay, first, second, left, rfl, final⟩ := transferred
+    exact ⟨first, second, left, replay, final⟩
+  · rintro _ _ result ⟨before, moved, index, rfl, rfl, aligned⟩ step
+    by_cases inside : index < nb
+    · simp only [body, entryScheduleBody, entryScheduleCursor, FnLift.lift_all_loop1.body,
+        ite_eq_left inside] at step
+      obtain ⟨slot, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      cases slot with
+      | none =>
+        simp only [core.option.Option.is_some, Option.isSome_none, Bool.false_eq_true, ite_false] at step
+        obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        cases Result.ok_injective step
+      | some _ =>
+        simp only [core.option.Option.is_some, Option.isSome_some, ite_true, lift, bind_ok] at step
+        obtain ⟨⟨_, _⟩, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨⟨_, _⟩, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨⟨_, _, _⟩, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨⟨_, _⟩, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        cases Result.ok_injective step
+    · simp only [body, entryScheduleBody, entryScheduleCursor, FnLift.lift_all_loop1.body,
+        ite_eq_right inside] at step
+      obtain rfl := (ControlFlow.done.inj (Result.ok_injective step)).symm
+      exact ⟨entryScheduleFields moved, by
+        simp only [body, entryScheduleBody, entryScheduleCursor, FnLift.lift_all_loop1.body,
+          ite_eq_right inside, entryScheduleFields], before, moved, rfl, rfl, aligned⟩
+  · rintro _ _ result ⟨before, moved, index, rfl, rfl, aligned⟩ step
+    by_cases inside : index < nb
+    · simp only [body, entryScheduleBody, entryScheduleCursor, FnLift.lift_all_loop1.body,
+        ite_eq_left inside] at step
+      obtain ⟨slot, selected, step⟩ := (bind_eq_ok _ _ _).mp step
+      have entries := congrArg FnLift.entry_state aligned.fields
+      change moved.entry_state = before.entry_state at entries
+      have movedSelected : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice _) moved.entry_state index =
+          ok slot := by rwa [entries]
+      cases slot with
+      | none =>
+        simp only [core.option.Option.is_some, Option.isSome_none, Bool.false_eq_true, ite_false] at step
+        obtain ⟨row, pushed, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨next, inc, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain rfl := (ControlFlow.cont.inj (Result.ok_injective step)).symm
+        have params := congrArg FnLift.param_regs aligned.fields
+        change moved.param_regs = before.param_regs at params
+        refine ⟨entryScheduleCursor { moved with param_regs := row } next, ?_,
+          { before with param_regs := row }, { moved with param_regs := row }, next, rfl, rfl,
+          aligned.originalBase, aligned.shiftedBase, ?_, aligned.blockCount, aligned.blocks⟩
+        · simp only [body, entryScheduleBody, entryScheduleCursor, FnLift.lift_all_loop1.body,
+            ite_eq_left inside, movedSelected, bind_ok, core.option.Option.is_some, Option.isSome_none,
+            Bool.false_eq_true, ite_false, params, pushed, inc]
+        · exact congrArg (fun s : FnLift => { s with param_regs := row }) aligned.fields
+      | some previous =>
+        simp only [core.option.Option.is_some, Option.isSome_some, ite_true, lift, bind_ok] at step
+        obtain ⟨⟨id, allocated⟩, allocation, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨⟨_, _⟩, numbering, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨_, _, rfl⟩ := vidx_mut_ok _ _ _ _ numbering
+        obtain ⟨⟨assigned, slots, args⟩, parameters, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨⟨row, _⟩, install, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨bound, current, rfl⟩ := vidx_mut_ok _ _ _ _ install
+        obtain ⟨registers, pushed, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨next, inc, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain rfl := (ControlFlow.cont.inj (Result.ok_injective step)).symm
+        obtain ⟨movedAlloc, movedAllocation, allocatedRel⟩ := new_block_replay aligned allocation
+        have numbered := congrArg FnLift.ssa_of allocatedRel.fields
+        change movedAlloc.ssa_of = allocated.ssa_of at numbered
+        have movedNumbering := numbered.symm ▸ numbering
+        let a := { allocated with ssa_of := allocated.ssa_of.set index id }
+        let c := { movedAlloc with ssa_of := movedAlloc.ssa_of.set index id }
+        have numberedRel : RelatedStates base delta a c := by
+          refine ⟨allocatedRel.originalBase, allocatedRel.shiftedBase, ?_, allocatedRel.blockCount, allocatedRel.blocks⟩
+          exact congrArg (fun st : FnLift => { st with ssa_of := st.ssa_of.set index id }) allocatedRel.fields
+        obtain ⟨movedAssigned, movedParameters, assignedRel⟩ := live_block_parameters_relocated numberedRel parameters
+        have sourceAt : assigned.blocks.val[(UScalar.cast .Usize id).val]? = some row := by
+          rw [List.getElem?_eq_getElem bound, current]
+        obtain ⟨movedRow, movedAt, installedRel⟩ := set_block_params_relocated (params := args) assignedRel sourceAt
+        have movedInstall := indexed_mut_of_getElem? movedAssigned.blocks (UScalar.cast .Usize id) movedAt
+        have samePr := congrArg FnLift.param_regs assignedRel.fields
+        change movedAssigned.param_regs = assigned.param_regs at samePr
+        let out := { assigned with
+          blocks := assigned.blocks.set (UScalar.cast .Usize id) { row with params := args }
+          param_regs := registers }
+        let movedOut := { movedAssigned with
+          blocks := movedAssigned.blocks.set (UScalar.cast .Usize id) { movedRow with params := args }
+          param_regs := registers }
+        have final : RelatedStates base delta out movedOut := by
+          refine ⟨installedRel.originalBase, installedRel.shiftedBase, ?_, installedRel.blockCount, installedRel.blocks⟩
+          exact congrArg (fun st : FnLift => { st with param_regs := registers }) installedRel.fields
+        refine ⟨entryScheduleCursor movedOut next, ?_, out, movedOut, next, rfl, rfl, final⟩
+        simp only [body, entryScheduleBody, entryScheduleCursor, FnLift.lift_all_loop1.body,
+          ite_eq_left inside, movedSelected, bind_ok, core.option.Option.is_some, Option.isSome_some, ite_true, lift]
+        change Std.bind (FnLift.new_block moved) _ = _
+        rw [movedAllocation, bind_ok]
+        change Std.bind (alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice U32)
+          movedAlloc.ssa_of index) _ = _
+        rw [movedNumbering, bind_ok]
+        change Std.bind (FnLift.lift_all_loop1_loop0 c total index _ _ _) _ = _
+        rw [movedParameters, bind_ok]
+        change Std.bind (alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
+          movedAssigned.blocks (UScalar.cast .Usize id)) _ = _
+        rw [movedInstall, bind_ok]
+        change Std.bind (alloc.vec.Vec.push movedAssigned.param_regs slots) _ = _
+        rw [samePr, pushed, bind_ok]
+        change Std.bind (index + 1#usize) _ = _
+        rw [inc, bind_ok]
+    · simp only [body, entryScheduleBody, entryScheduleCursor, FnLift.lift_all_loop1.body,
+        ite_eq_right inside] at step
+      cases Result.ok_injective step
+
 private def entryParameters (s : FnLift) (params : alloc.vec.Vec ssa.ValId) :=
   (s.new_lits, s.lit_base, s.fi.module, s.fi.start, s.fi.info_idx, s.fi.end, s.fi.fun_atom, s.fi.arity,
     s.lay, s.bstart, s.bend, s.label_block, s.effs, s.entry_state, s.live, s.blocks, s.val_types,
@@ -1312,6 +1657,96 @@ theorem lift_all_entry_parameters_relocated {base delta : U32}
     entry_parameters_relocated initialPair prepared movedPrepared
   exact ⟨entry, initialized, movedInit, first, second, arguments, allocated, movedAllocated,
     prepared, by rwa [arity], paired⟩
+
+private def installEntryParams (state : FnLift) (entry : U32)
+    (params : alloc.vec.Vec ssa.ValId) (nb : Usize) : Result FnLift := do
+  let copied ← alloc.vec.CloneVec.clone ssa.ValId.Insts.CoreCloneClone params
+  let (row, update) ← alloc.vec.Vec.index_mut
+    (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock) state.blocks (UScalar.cast .Usize entry)
+  let numbers ← alloc.vec.Vec.resize core.clone.CloneU32 state.ssa_of nb BeamcCore.Lift.ssa.program.NONE
+  ok { state with blocks := update { row with params := copied }, ssa_of := numbers }
+
+private theorem install_entry_params_relocated {base delta : U32}
+    {state shifted installed moved : FnLift} {params : alloc.vec.Vec ssa.ValId}
+    {entry : U32} {nb : Usize} (related : RelatedStates base delta state shifted)
+    (run : installEntryParams state entry params nb = ok installed)
+    (other : installEntryParams shifted entry params nb = ok moved) :
+    RelatedStates base delta installed moved := by
+  unfold installEntryParams at run other
+  obtain ⟨copied, copiedAt, run⟩ := (bind_eq_ok _ _ _).mp run
+  rw [copiedAt, bind_ok] at other
+  obtain ⟨⟨row, _⟩, indexed, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨bound, atRow, rfl⟩ := vidx_mut_ok _ _ _ _ indexed
+  have found : state.blocks.val[(UScalar.cast .Usize entry).val]? = some row := by
+    rw [List.getElem?_eq_getElem bound, atRow]
+  obtain ⟨revised, foundThere, installedPair⟩ := set_block_params_relocated (params := copied) related found
+  rw [indexed_mut_of_getElem? _ _ foundThere, bind_ok] at other
+  obtain ⟨numbers, resized, run⟩ := (bind_eq_ok _ _ _).mp run
+  have same := congrArg FnLift.ssa_of related.fields
+  change shifted.ssa_of = state.ssa_of at same
+  simp only [same, resized, bind_ok] at other
+  obtain rfl := (Result.ok_injective run).symm
+  obtain rfl := (Result.ok_injective other).symm
+  refine ⟨installedPair.originalBase, installedPair.shiftedBase, ?_,
+    installedPair.blockCount, installedPair.blocks⟩
+  exact congrArg (fun (s : FnLift) => { s with ssa_of := numbers }) installedPair.fields
+
+private theorem lift_all_schedule_run {state emitted initialized parameters : FnLift} {input : LiftInput}
+    {entry : U32} {args : alloc.vec.Vec ssa.ValId}
+    (run : FnLift.lift_all state input = ok (.Ok (), emitted))
+    (allocated : allocateEntryBlock state = ok (entry, initialized))
+    (initializedParams : FnLift.lift_all_loop0 initialized (alloc.vec.Vec.with_capacity ssa.ValId
+      (UScalar.cast .Usize initialized.fi.arity)) 0#u32 = ok (entryParameters parameters args)) :
+    ∃ total before out, BeamcCore.Lift.ssa.lift.Layout.total state.lay = ok total ∧
+      installEntryParams parameters entry args (alloc.vec.Vec.len state.bstart) = ok before ∧
+      entrySchedule before (alloc.vec.Vec.len state.bstart) total 0#usize = ok out := by
+  unfold allocateEntryBlock at allocated
+  obtain ⟨total, measured, allocated⟩ := (bind_eq_ok _ _ _).mp allocated
+  obtain ⟨regs, resized, allocated⟩ := (bind_eq_ok _ _ _).mp allocated
+  simp only [FnLift.lift_all, lift, bind_ok, measured, resized, allocated] at run
+  change Std.bind (FnLift.lift_all_loop0 initialized (alloc.vec.Vec.with_capacity ssa.ValId
+    (UScalar.cast .Usize initialized.fi.arity)) 0#u32) _ = _ at run
+  rw [initializedParams, bind_ok] at run
+  dsimp only [entryParameters] at run
+  obtain ⟨copied, copiedAt, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨⟨row, update⟩, indexed, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨numbers, numbered, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨scheduled, schedule, _⟩ := (bind_eq_ok _ _ _).mp run
+  let before := { parameters with blocks := update { row with params := copied }, ssa_of := numbers }
+  refine ⟨total, before, scheduled, measured, ?_, schedule⟩
+  simp only [installEntryParams, copiedAt, bind_ok, indexed, numbered, before]
+  rfl
+
+/-- The two actual successful `lift_all` runs complete block scheduling in
+related states, after both have installed the same synthetic entry parameters. -/
+theorem lift_all_schedule_relocated {base delta : U32}
+    {source shifted emitted shiftedEmitted : FnLift} {input shiftedInput : LiftInput}
+    (related : RelatedStates base delta source shifted)
+    (run : FnLift.lift_all source input = ok (.Ok (), emitted))
+    (movedRun : FnLift.lift_all shifted shiftedInput = ok (.Ok (), shiftedEmitted)) :
+    ∃ entry before movedBefore total arguments paramsState movedParams first second,
+      installEntryParams paramsState entry arguments (alloc.vec.Vec.len source.bstart) = ok before ∧
+      installEntryParams movedParams entry arguments (alloc.vec.Vec.len shifted.bstart) = ok movedBefore ∧
+      entrySchedule before (alloc.vec.Vec.len source.bstart) total 0#usize = ok (entryScheduleFields first) ∧
+      entrySchedule movedBefore (alloc.vec.Vec.len shifted.bstart) total 0#usize = ok (entryScheduleFields second) ∧
+      RelatedStates base delta first second := by
+  obtain ⟨entry, _, _, params, movedParams, args, allocated, movedAllocated, arguments, movedArguments, paired⟩ :=
+    lift_all_entry_parameters_relocated related run movedRun
+  obtain ⟨total, before, _, layout, installed, scheduled⟩ := lift_all_schedule_run run allocated arguments
+  obtain ⟨movedTotal, movedBefore, _, movedLayout, movedInstalled, movedScheduled⟩ :=
+    lift_all_schedule_run movedRun movedAllocated movedArguments
+  have sameLayout := congrArg FnLift.lay related.fields
+  change shifted.lay = source.lay at sameLayout
+  rw [sameLayout] at movedLayout
+  obtain rfl := Result.ok_injective (layout.symm.trans movedLayout)
+  have sameStarts := congrArg FnLift.bstart related.fields
+  change shifted.bstart = source.bstart at sameStarts
+  have relocated := install_entry_params_relocated paired installed (by rwa [← sameStarts])
+  obtain ⟨first, second, rfl, replay, states⟩ := entry_schedule_relocated relocated scheduled
+  rw [sameStarts, replay] at movedScheduled
+  obtain rfl := Result.ok_injective movedScheduled
+  exact ⟨entry, before, movedBefore, total, args, params, movedParams, first, second, installed,
+    movedInstalled, scheduled, by rwa [sameStarts], states⟩
 
 private def constantInstruction (dst : ssa.ValId) : ssa.lift.TermConstant → ssa.SsaInstr
   | .Small value => .ConstSmall dst value
@@ -2176,6 +2611,95 @@ theorem cons_projection_relocated {base delta : U32} {source shifted after shift
   obtain ⟨rfl, fresh⟩ := new_value_relocated reads allocated movedAllocated
   exact ⟨rfl, write_register_relocated
     (emit_relocated fresh (by split <;> rfl) emit movedEmit) write movedWrite⟩
+
+private theorem tuple_projection_parts {state after : FnLift} {input : LiftInput}
+    {index block skip : Usize} {instruction : beam.BeamInstr}
+    (found : input.m.code.val[index.val]? = some instruction)
+    (opcode : instruction.opcode = 66#u16)
+    (run : FnLift.lift_instr state input index block = ok (.Ok skip, after)) :
+    ∃ src field dst readState value id allocated emitted offset,
+      Slice.index_usize (alloc.vec.Vec.deref instruction.args) 0#usize = ok src ∧
+      Slice.index_usize (alloc.vec.Vec.deref instruction.args) 1#usize = ok field ∧
+      Slice.index_usize (alloc.vec.Vec.deref instruction.args) 2#usize = ok dst ∧
+      BeamcCore.Lift.ssa.lift.uval field = ok offset ∧
+      FnLift.read state input src index = ok (.Ok value, readState) ∧
+      FnLift.new_val readState .Term = ok (id, allocated) ∧
+      FnLift.emit allocated (.TupleGet id value (UScalar.cast .U32 offset)) = ok emitted ∧
+      FnLift.write emitted input dst id index = ok (.Ok (), after) ∧ skip = 0#usize := by
+  have indexed : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beam.BeamInstr)
+      input.m.code index = ok instruction := by
+    simp [alloc.vec.Vec.index_slice_index, alloc.vec.Vec.index_usize, found]
+  rw [FnLift.lift_instr, indexed, bind_ok, opcode] at run
+  change (do
+    let (result, next) ← FnLift.lift_data state input (alloc.vec.Vec.deref instruction.args) 66#u16 index
+    let flow ← core.result.Result.Insts.CoreOpsTry.branch result
+    match flow with
+    | .Continue _ => ok (core.result.Result.Ok 0#usize, next)
+    | .Break residual =>
+      let err ← core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+        Usize (core.convert.FromSame CompileError) residual
+      ok (err, next)) = _ at run
+  obtain ⟨⟨result, next⟩, data, done⟩ := (bind_eq_ok _ _ _).mp run
+  cases result with
+  | Err err =>
+    simp [core.result.Result.Insts.CoreOpsTry.branch,
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at done
+  | Ok finished =>
+    cases finished
+    simp [core.result.Result.Insts.CoreOpsTry.branch] at done
+    obtain ⟨skipEq, rfl⟩ := done
+    simp only [FnLift.lift_data] at data
+    obtain ⟨src, srcAt, data⟩ := (bind_eq_ok _ _ _).mp data
+    obtain ⟨⟨readResult, readState⟩, read, data⟩ := (bind_eq_ok _ _ _).mp data
+    cases readResult with
+    | Err err =>
+      simp [core.result.Result.Insts.CoreOpsTry.branch,
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at data
+    | Ok value =>
+      change Std.bind (core.result.Result.Insts.CoreOpsTry.branch
+        (core.result.Result.Ok (E := CompileError) value)) _ = _ at data
+      rw [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at data
+      obtain ⟨⟨id, allocated⟩, allocate, data⟩ := (bind_eq_ok _ _ _).mp data
+      obtain ⟨field, fieldAt, data⟩ := (bind_eq_ok _ _ _).mp data
+      obtain ⟨offset, decoded, data⟩ := (bind_eq_ok _ _ _).mp data
+      simp only [lift, bind_ok, ssa.lift.tuple_element_instr] at data
+      obtain ⟨emitted, emit, data⟩ := (bind_eq_ok _ _ _).mp data
+      obtain ⟨dst, dstAt, data⟩ := (bind_eq_ok _ _ _).mp data
+      obtain ⟨⟨result, final⟩, write, data⟩ := (bind_eq_ok _ _ _).mp data
+      cases result with
+      | Err err =>
+        simp [core.result.Result.Insts.CoreOpsTry.branch,
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at data
+      | Ok finished =>
+        cases finished
+        simp [core.result.Result.Insts.CoreOpsTry.branch] at data
+        subst final
+        exact ⟨src, field, dst, readState, value, id, allocated, emitted, offset,
+          srcAt, fieldAt, dstAt, decoded, read, allocate, emit, write, skipEq.symm⟩
+
+/-- Both successful `GET_TUPLE_ELEMENT` dispatches emit the same field and
+SSA IDs after relocating a potentially materialized tuple operand. -/
+theorem tuple_projection_relocated {base delta : U32} {source shifted after shiftedAfter : FnLift}
+    {input shiftedInput : LiftInput} {index block skip movedSkip : Usize}
+    {instruction : beam.BeamInstr}
+    (related : RelatedStates base delta source shifted) (sameCode : input.m = shiftedInput.m)
+    (sameModule : input.mc = shiftedInput.mc)
+    (prepared : ∀ i root, FnLift.lit_root source input i = ok root → root.val < base.val)
+    (found : input.m.code.val[index.val]? = some instruction) (opcode : instruction.opcode = 66#u16)
+    (run : FnLift.lift_instr source input index block = ok (.Ok skip, after))
+    (movedRun : FnLift.lift_instr shifted shiftedInput index block = ok (.Ok movedSkip, shiftedAfter)) :
+    movedSkip = skip ∧ RelatedStates base delta after shiftedAfter := by
+  obtain ⟨_, _, _, _, _, _, _, _, _, src, field, dst, decoded, read, allocated, emit, write, rfl⟩ :=
+    tuple_projection_parts found opcode run
+  obtain ⟨_, _, _, _, _, _, _, _, _, mSrc, mField, mDst, mDecoded, mRead, mAllocated, mEmit, mWrite, rfl⟩ :=
+    tuple_projection_parts (sameCode ▸ found) opcode movedRun
+  obtain rfl := Result.ok_injective (mSrc.symm.trans src)
+  obtain rfl := Result.ok_injective (mField.symm.trans field)
+  obtain rfl := Result.ok_injective (mDst.symm.trans dst)
+  obtain rfl := Result.ok_injective (mDecoded.symm.trans decoded)
+  obtain ⟨rfl, reads⟩ := read_relocated related sameModule prepared read mRead
+  obtain ⟨rfl, fresh⟩ := new_value_relocated reads allocated mAllocated
+  exact ⟨rfl, write_register_relocated (emit_relocated fresh (by rfl) emit mEmit) write mWrite⟩
 
 /-- Production labels and metadata markers retain the paired state. -/
 theorem inert_metadata_relocated {base delta : U32} {source shifted after shiftedAfter : FnLift}
