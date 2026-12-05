@@ -3,7 +3,9 @@ import BeamcProofs.Sim.SsaToMach.LowerRtBackedge
 namespace BeamcProofs.Sim.SsaToMach.CycleReductions
 
 open Aeneas Aeneas.Std Result ControlFlow BeamcCore.Opt BeamcCore.LowerRt
-open BeamcProofs.Ssa (edgeOf termTargets spec_iff_ok)
+open BeamcProofs.Ssa (spec_iff_ok)
+open BeamcProofs.Spec
+open beamc_core
 
 private def vec (xs : List α) (size : xs.length ≤ Usize.max) : alloc.vec.Vec α :=
   alloc.vec.Vec.from xs size
@@ -21,47 +23,10 @@ private def fixture : ssa.SsaFunction :=
   ⟨0#u32, 0#u32, 0#u32, 0#u16, .Boxed, alloc.vec.Vec.new _, alloc.vec.Vec.new _,
     vec [header, latch] (by change 2 ≤ Usize.max; scalar_tac), alloc.vec.Vec.new _⟩
 
-private def rows : List EdgeRow := [⟨0#u32, 1#u32, 1#u32⟩, ⟨1#u32, 0#u32, 0#u32⟩]
-
 private def fixtureEdges : lower_rt.EdgeList :=
   ⟨vec [0#u32, 1#u32] (by change 2 ≤ Usize.max; scalar_tac),
     vec [1#u32, 0#u32] (by change 2 ≤ Usize.max; scalar_tac),
     vec [1#u32, 0#u32] (by change 2 ≤ Usize.max; scalar_tac)⟩
-
-private def collectFixture (_ : ssa.SsaFunction) : Aeneas.Std.Result lower_rt.EdgeList := ok fixtureEdges
-
-private theorem fixture_collects (edges : lower_rt.EdgeList) (returned : collectFixture fixture = ok edges) :
-    ∃ rs, Collects fixture edges rs := by
-  have same : fixtureEdges = edges := Result.ok_injective returned
-  subst edges
-  refine ⟨rows, ⟨⟨rfl, rfl, rfl⟩, ?_, ?_⟩⟩
-  · intro row member
-    simp only [rows, List.mem_cons, List.not_mem_nil, or_false] at member
-    rcases member with rfl | rfl <;> decide
-  · intro src exit target block found leaves
-    have size : src < 2 := getSome_lt found
-    interval_cases src
-    · change some header = some block at found
-      cases Option.some.inj found
-      rcases leaves with ⟨row, atRow, targetId, side, _⟩ | ⟨whereExit, id, which, points⟩
-      · have cursor : exit < 1 := getSome_lt atRow
-        have : exit = 0 := by omega
-        subst exit
-        cases Option.some.inj atRow
-        simp [edgeOf] at side
-      · change exit = 1 at whereExit
-        have one : id = 1#u32 := by simpa [header, inputHeader, termTargets] using which
-        subst id
-        exact ⟨⟨0#u32, 1#u32, 1#u32⟩, by simp [rows], rfl, whereExit.symm, points⟩
-    · change some latch = some block at found
-      cases Option.some.inj found
-      rcases leaves with ⟨row, atRow, _⟩ | ⟨whereExit, id, which, points⟩
-      · have cursor : exit < 0 := getSome_lt atRow
-        omega
-      · change exit = 0 at whereExit
-        have zero : id = 0#u32 := by simpa [latch, termTargets] using which
-        subst id
-        exact ⟨⟨1#u32, 0#u32, 0#u32⟩, by simp [rows], rfl, whereExit.symm, points⟩
 
 private theorem fixture_hoisted : Nonempty (HoistedBackedge fixture 1#u32) := by
   obtain ⟨out, placed, contents⟩ := LowerRtPlacement.hoist_reds_rows inputHeader 1#u32
@@ -376,12 +341,229 @@ private theorem queue_drained :
   simp only [lower_rt.verify_cycle_reductions_loop5.body,
     show ¬ 2#usize < ordered.len by decide, ite_false, bind_ok]
 
+private def emptyEdges : lower_rt.EdgeList :=
+  ⟨alloc.vec.Vec.new _, alloc.vec.Vec.new _, alloc.vec.Vec.new _⟩
+
+private def headerEdges : lower_rt.EdgeList :=
+  ⟨counters [0#u32], counters [1#u32], counters [1#u32]⟩
+
+private theorem collect_jump {block : ssa.SsaBlock} {b : Usize} {src position target : U32}
+    {e out : lower_rt.EdgeList}
+    (source : UScalar.cast .U32 b = src) (exit : UScalar.cast .U32 block.instrs.len = position)
+    (jump : block.term = .Jump target (alloc.vec.Vec.new _))
+    (noSides : lower_rt.collect_block_edges_loop0 block b e 0#usize = ok (block.instrs, block.term, e))
+    (fromColumn : e.from.val ++ [src] = out.from.val)
+    (toColumn : e.to.val ++ [target] = out.to.val)
+    (exitColumn : e.exit.val ++ [position] = out.exit.val)
+    (fromSpace : e.from.val.length < Usize.max)
+    (toSpace : e.to.val.length < Usize.max)
+    (exitSpace : e.exit.val.length < Usize.max) :
+    lower_rt.collect_block_edges block b e = ok out := by
+  let targets := counters [target]
+  have destinations : BeamcCore.Opt.lower_rt.term_succs block.term (alloc.vec.Vec.new _) = ok targets := by
+    rw [jump, BeamcCore.Opt.lower_rt.term_succs]
+    exact append_vec _ target targets rfl (by change 0 < Usize.max; scalar_tac)
+  simp only [lower_rt.collect_block_edges, noSides, bind_ok]
+  change Std.bind (BeamcCore.Opt.lower_rt.term_succs block.term (alloc.vec.Vec.new _))
+    (fun succs => lower_rt.collect_block_edges_loop1 block.instrs b e succs 0#usize) = _
+  rw [destinations, bind_ok]
+  unfold lower_rt.collect_block_edges_loop1
+  rw [loop.eq_1]
+  have atTarget : lower_rt.collect_block_edges_loop1.body block.instrs b targets e 0#usize =
+      ok (cont (out, 1#usize)) := by
+    have below : (0#usize : Usize) < targets.len := by change (0 : Nat) < 1; omega
+    simp only [lower_rt.collect_block_edges_loop1.body, below, ite_true, lift, source, exit, bind_ok,
+      read_vec targets 0#usize target rfl, append_vec _ src out.from fromColumn.symm fromSpace,
+      append_vec _ target out.to toColumn.symm toSpace, append_vec _ position out.exit exitColumn.symm exitSpace, cursor01]
+  simp only [atTarget, bind_ok]
+  rw [loop.eq_1]
+  simp only [lower_rt.collect_block_edges_loop1.body, show ¬ 1#usize < targets.len by change ¬ (1 : Nat) < 1; omega, ite_false, bind_ok]
+
+private theorem fixture_collected : lower_rt.collect_edges fixture = ok fixtureEdges := by
+  have headerNoSides : lower_rt.collect_block_edges_loop0 header 0#usize emptyEdges 0#usize =
+      ok (header.instrs, header.term, emptyEdges) := by
+    unfold lower_rt.collect_block_edges_loop0
+    rw [loop.eq_1]
+    have first : lower_rt.collect_block_edges_loop0.body header 0#usize emptyEdges 0#usize =
+        ok (cont (emptyEdges, 1#usize)) := by
+      simp only [lower_rt.collect_block_edges_loop0.body, show 0#usize < header.instrs.len by decide,
+        ite_true, read_vec header.instrs 0#usize (.RedsCheck 1#u32) rfl, bind_ok,
+        BeamcCore.Opt.lower_rt.instr_side_exit, cursor01]
+    simp only [first, bind_ok]
+    rw [loop.eq_1]
+    simp only [lower_rt.collect_block_edges_loop0.body, show ¬ 1#usize < header.instrs.len by decide,
+      ite_false, bind_ok]
+  have latchNoSides : lower_rt.collect_block_edges_loop0 latch 1#usize headerEdges 0#usize =
+      ok (latch.instrs, latch.term, headerEdges) := by
+    unfold lower_rt.collect_block_edges_loop0
+    rw [loop.eq_1]
+    simp only [lower_rt.collect_block_edges_loop0.body, show ¬ 0#usize < latch.instrs.len by decide,
+      ite_false, bind_ok]
+  have atHeader : lower_rt.collect_edges_loop.body fixture emptyEdges 0#usize =
+      ok (cont (headerEdges, 1#usize)) := by
+    have collected := collect_jump (out := headerEdges) (castNarrow 0#usize 0#u32 rfl)
+      (castNarrow header.instrs.len 1#u32 rfl) rfl headerNoSides
+      rfl rfl rfl (by change 0 < Usize.max; scalar_tac) (by change 0 < Usize.max; scalar_tac)
+      (by change 0 < Usize.max; scalar_tac)
+    simp only [lower_rt.collect_edges_loop.body, show 0#usize < fixture.blocks.len by decide,
+      ite_true, read_vec fixture.blocks 0#usize header rfl, bind_ok, collected, cursor01]
+  have atLatch : lower_rt.collect_edges_loop.body fixture headerEdges 1#usize =
+      ok (cont (fixtureEdges, 2#usize)) := by
+    have collected := collect_jump (out := fixtureEdges) (castNarrow 1#usize 1#u32 rfl)
+      (castNarrow latch.instrs.len 0#u32 rfl) rfl latchNoSides
+      rfl rfl rfl (by change 1 < Usize.max; scalar_tac) (by change 1 < Usize.max; scalar_tac)
+      (by change 1 < Usize.max; scalar_tac)
+    simp only [lower_rt.collect_edges_loop.body, show 1#usize < fixture.blocks.len by decide,
+      ite_true, read_vec fixture.blocks 1#usize latch rfl, bind_ok, collected, cursor12]
+  change lower_rt.collect_edges_loop fixture emptyEdges 0#usize = _
+  unfold lower_rt.collect_edges_loop
+  rw [loop.eq_1]
+  simp only [atHeader, bind_ok]
+  rw [loop.eq_1]
+  simp only [atLatch, bind_ok]
+  rw [loop.eq_1]
+  simp only [lower_rt.collect_edges_loop.body, show ¬ 2#usize < fixture.blocks.len by decide, ite_false, bind_ok]
+
+private def noValues : alloc.vec.Vec ssa.ValId := alloc.vec.Vec.new _
+private def noDefs : alloc.vec.Vec U8 := alloc.vec.Vec.new _
+
+private theorem empty_vals (f : ssa.SsaFunction) : lower_rt.check_vals f noValues.deref = ok true := by
+  unfold lower_rt.check_vals lower_rt.check_vals_loop
+  rw [loop.eq_1]
+  simp only [lower_rt.check_vals_loop.body, show ¬ 0#usize < noValues.deref.len by decide, ite_false, bind_ok]
+
+private theorem empty_parameters :
+    lower_rt.verify_block_shape_loop0 noDefs.deref noValues 0#usize = ok noDefs.deref := by
+  unfold lower_rt.verify_block_shape_loop0
+  rw [loop.eq_1]
+  simp only [lower_rt.verify_block_shape_loop0.body, show ¬ 0#usize < noValues.len by decide, ite_false, bind_ok]
+
+private theorem empty_operand_defs :
+    lower_rt.verify_block_shape_loop1_loop0 noDefs.deref noValues 0#usize = ok noDefs.deref := by
+  unfold lower_rt.verify_block_shape_loop1_loop0
+  rw [loop.eq_1]
+  simp only [lower_rt.verify_block_shape_loop1_loop0.body,
+    show ¬ 0#usize < noValues.len by decide, ite_false, bind_ok]
+
+private theorem empty_jump_uses (target : U32) :
+    BeamcCore.LowerRt.lower_rt.term_uses (.Jump target noValues) (alloc.vec.Vec.new _) = ok noValues := by
+  simp only [BeamcCore.LowerRt.lower_rt.term_uses, BeamcCore.LowerRt.lower_rt.push_all, BeamcCore.LowerRt.lower_rt.push_all_loop]
+  rw [loop.eq_1]
+  simp only [BeamcCore.LowerRt.lower_rt.push_all_loop.body, show ¬ 0#usize < noValues.deref.len by decide,
+    ite_false, bind_ok]
+  rfl
+
+private theorem fixture_instr_shape {blk : ssa.SsaBlock} (cases : blk = header ∨ blk = latch) :
+    lower_rt.verify_block_shape_loop1 fixture.id fixture.mod_atom fixture.fun_atom fixture.arity
+      fixture.conv fixture.param_types fixture.ret_types fixture.blocks fixture.val_types
+      noDefs.deref blk.instrs 0#usize true = ok (noDefs.deref, true) := by
+  rcases cases with rfl | rfl
+  · unfold lower_rt.verify_block_shape_loop1
+    rw [loop.eq_1]
+    have step :
+        lower_rt.verify_block_shape_loop1.body fixture.id fixture.mod_atom fixture.fun_atom fixture.arity
+          fixture.conv fixture.param_types fixture.ret_types fixture.blocks fixture.val_types
+          header.instrs noDefs.deref 0#usize true = ok (cont (noDefs.deref, 1#usize, true)) := by
+      have defs : BeamcCore.LowerRt.lower_rt.instr_defs (.RedsCheck 1#u32) (alloc.vec.Vec.new _) = ok noValues := rfl
+      have uses : BeamcCore.LowerRt.lower_rt.instr_uses (.RedsCheck 1#u32) (alloc.vec.Vec.new _) = ok noValues := rfl
+      have edge : BeamcCore.LowerRt.lower_rt.instr_side_exit (.RedsCheck 1#u32) = ok none := rfl
+      simp only [lower_rt.verify_block_shape_loop1.body, show 0#usize < header.instrs.len by decide, ite_true,
+        read_vec header.instrs 0#usize (.RedsCheck 1#u32) rfl, bind_ok, defs, uses,
+        empty_vals, empty_operand_defs, edge, cursor01]
+    simp only [step, bind_ok]
+    rw [loop.eq_1]
+    simp only [lower_rt.verify_block_shape_loop1.body, show ¬ 1#usize < header.instrs.len by decide, ite_false, bind_ok]
+  · unfold lower_rt.verify_block_shape_loop1
+    rw [loop.eq_1]
+    simp only [lower_rt.verify_block_shape_loop1.body, show ¬ 0#usize < latch.instrs.len by decide, ite_false, bind_ok]
+
+private theorem fixture_jump {target : U32} {i : Usize} {blk : ssa.SsaBlock}
+    (index : UScalar.cast .Usize target = i) (within : i < fixture.blocks.len)
+    (found : fixture.blocks.val[i.val]? = some blk) (noParams : blk.params = noValues) :
+    lower_rt.check_edge fixture target 0#usize = ok true := by
+  simp only [lower_rt.check_edge, lift, index, bind_ok, not_le.mpr within, ite_false,
+    read_vec _ _ _ found, noParams]
+  rfl
+
+private theorem fixture_block_shape {i : Usize} {blk : ssa.SsaBlock} {target : U32}
+    (found : fixture.blocks.val[i.val]? = some blk) (aligned : UScalar.cast .Usize blk.id = i)
+    (noParams : blk.params = noValues) (which : blk = header ∨ blk = latch)
+    (jump : blk.term = .Jump target noValues) (edge : lower_rt.check_edge fixture target 0#usize = ok true) :
+    lower_rt.verify_block_shape fixture i noDefs.deref = ok (core.result.Result.Ok (), noDefs.deref) := by
+  simp only [lower_rt.verify_block_shape, read_vec _ _ _ found, lift, aligned, bind_ok, bne_self_eq_false,
+    Bool.false_eq_true, ite_false, noParams, empty_vals, ite_true, empty_parameters,
+    fixture_instr_shape which, jump, empty_jump_uses, show noValues.len = 0#usize by rfl, edge]
+  rfl
+
+private theorem fixture_shaped : lower_rt.verify_function_shape fixture = ok (.Ok ()) := by
+  have atHeader := fixture_block_shape (i := 0#usize) (blk := header) (target := 1#u32)
+    rfl (castWide 0#u32 0#usize rfl) rfl (Or.inl rfl) rfl
+    (fixture_jump (castWide 1#u32 1#usize rfl) (by decide) (blk := latch) rfl rfl)
+  have atLatch := fixture_block_shape (i := 1#usize) (blk := latch) (target := 0#u32)
+    rfl (castWide 1#u32 1#usize rfl) rfl (Or.inr rfl) rfl
+    (fixture_jump (castWide 0#u32 0#usize rfl) (by decide) (blk := header) rfl rfl)
+  have init : alloc.vec.Vec.resize core.clone.CloneU8 (alloc.vec.Vec.new U8) fixture.val_types.len 0#u8 =
+      ok noDefs := by
+    obtain ⟨out, resized, contents⟩ := (spec_iff_ok _ _).mp
+      (alloc.vec.Vec.resize_spec core.clone.CloneU8 (alloc.vec.Vec.new U8) fixture.val_types.len 0#u8 rfl)
+    have same : out = noDefs := by
+      apply alloc.vec.Vec.ext
+      rw [contents]
+      rfl
+    exact same ▸ resized
+  simp only [lower_rt.verify_function_shape, show fixture.blocks.is_empty = ok false by rfl, bind_ok,
+    Bool.false_eq_true, ite_false, read_vec fixture.blocks 0#usize header rfl,
+    show (header.params.len != fixture.param_types.len) = false by rfl, init]
+  unfold lower_rt.verify_function_shape_loop0
+  have headerStep :
+      lower_rt.verify_function_shape_loop0.body fixture.id fixture.mod_atom fixture.fun_atom fixture.arity
+        fixture.conv fixture.param_types fixture.ret_types fixture.blocks fixture.val_types noDefs 0#usize =
+        ok (cont (noDefs, 1#usize)) := by
+    simp only [lower_rt.verify_function_shape_loop0.body, show 0#usize < fixture.blocks.len by decide, ite_true,
+      alloc.vec.Vec.deref_mut, lift, bind_ok, core.result.Result.Insts.CoreOpsTry.branch, cursor01]
+    change Std.bind (lower_rt.verify_block_shape fixture 0#usize noDefs.deref) _ = _
+    rw [atHeader, bind_ok]
+    change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue ())) _ = _
+    rw [bind_ok]
+    rfl
+  have latchStep :
+      lower_rt.verify_function_shape_loop0.body fixture.id fixture.mod_atom fixture.fun_atom fixture.arity
+        fixture.conv fixture.param_types fixture.ret_types fixture.blocks fixture.val_types noDefs 1#usize =
+        ok (cont (noDefs, 2#usize)) := by
+    simp only [lower_rt.verify_function_shape_loop0.body, show 1#usize < fixture.blocks.len by decide, ite_true,
+      alloc.vec.Vec.deref_mut, lift, bind_ok, core.result.Result.Insts.CoreOpsTry.branch, cursor12]
+    change Std.bind (lower_rt.verify_block_shape fixture 1#usize noDefs.deref) _ = _
+    rw [atLatch, bind_ok]
+    change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue ())) _ = _
+    rw [bind_ok]
+    rfl
+  have doneParams :
+      lower_rt.verify_function_shape_loop0_loop0 fixture.id fixture.mod_atom fixture.fun_atom fixture.arity
+        fixture.conv fixture.param_types fixture.ret_types fixture.blocks fixture.val_types 0#usize true =
+        ok true := by
+    unfold lower_rt.verify_function_shape_loop0_loop0
+    rw [loop.eq_1]
+    simp only [lower_rt.verify_function_shape_loop0_loop0.body, show ¬ 0#usize < fixture.param_types.len by decide,
+      ite_false, bind_ok]
+  have doneDefs : lower_rt.verify_function_shape_loop0_loop1 noDefs true 0#usize = ok true := by
+    unfold lower_rt.verify_function_shape_loop0_loop1
+    rw [loop.eq_1]
+    simp only [lower_rt.verify_function_shape_loop0_loop1.body, show ¬ 0#usize < noDefs.len by decide,
+      ite_false, bind_ok]
+  rw [loop.eq_1]
+  simp only [headerStep, bind_ok]
+  rw [loop.eq_1]
+  simp only [latchStep, bind_ok]
+  rw [loop.eq_1]
+  simp only [lower_rt.verify_function_shape_loop0.body, show ¬ 2#usize < fixture.blocks.len by decide, ite_false,
+    doneParams, doneDefs, bind_ok, ite_true]
+
 private theorem candidate_accepted :
-    lower_rt.verify_cycle_reductions collectFixture fixture = ok (.Ok ()) := by
+    lower_rt.verify_cycle_reductions fixture = ok (.Ok ()) := by
   have blockCount : fixture.blocks.len = 2#usize := rfl
   have width : (2#usize : Usize) + 1#usize = ok 3#usize :=
     next_cursor _ _ rfl (by change 2 < Usize.max; scalar_tac)
-  simp only [lower_rt.verify_cycle_reductions, collectFixture, blockCount, bind_ok, fixture_first,
+  simp only [lower_rt.verify_cycle_reductions, fixture_collected, blockCount, bind_ok, fixture_first,
     zero_resize 2#usize zeros rfl, width, zero_resize 3#usize emptyStarts rfl,
     twoClassified]
   change Std.bind (lower_rt.verify_cycle_reductions_loop2 2#usize starts 0#usize) (fun offsets =>
@@ -400,14 +582,44 @@ private theorem candidate_accepted :
     castWide 1#u32 1#usize rfl, zero_resize 1#usize adjacency rfl, adjacency_filled, queue_seeded, queue_drained]
   rfl
 
-/-- A concrete two-block cycle has exact exit columns, an accepted reduction
-graph and the positive check produced by hoisting in its header. -/
+/-- The actual shape checker and cycle checker both accept the same hoisted
+two-block function, and the production edge collector returns its two exits. -/
 theorem hoisted_backedge_witness :
-    ∃ (f : ssa.SsaFunction) (collect : ssa.SsaFunction → Aeneas.Std.Result lower_rt.EdgeList),
+    ∃ (f : ssa.SsaFunction) (edges : lower_rt.EdgeList),
       f.blocks.val.length = 2 ∧
-      (∀ edges, collect f = ok edges → ∃ rs, Collects f edges rs) ∧
-      lower_rt.verify_cycle_reductions collect f = ok (.Ok ()) ∧
-      Nonempty (HoistedBackedge f 1#u32) :=
-  ⟨fixture, collectFixture, rfl, fixture_collects, candidate_accepted, fixture_hoisted⟩
+      lower_rt.collect_edges f = ok edges ∧
+      lower_rt.verify_function_shape f = ok (.Ok ()) ∧
+      lower_rt.verify_cycle_reductions f = ok (.Ok ()) ∧ Nonempty (HoistedBackedge f 1#u32) :=
+  ⟨fixture, fixtureEdges, rfl, fixture_collected, fixture_shaped, candidate_accepted, fixture_hoisted⟩
+
+private theorem fixture_instrs : ∀ block ∈ fixture.blocks.val, block.instrs.val.length ≤ U32.max := by
+  intro block membership
+  change block ∈ [header, latch] at membership
+  simp only [List.mem_cons, List.not_mem_nil, or_false] at membership
+  rcases membership with rfl | rfl
+  · change 1 ≤ U32.max
+    scalar_tac
+  · change 0 ≤ U32.max
+    omega
+
+theorem x86_hoisted_backedge_witness :
+    ∃ out e address,
+      encode.x86_64.emit_ops ⟨alloc.vec.Vec.new _⟩ (backedgeOps 14#u8 1#u32) 2#u32 0#usize 0#u32 = ok (out, e) ∧
+      out.bad = false ∧ address 0 = 0 ∧ 0 < address 3 ∧
+      X86Layout (backedgeOps 14#u8 1#u32).val e.buf.val address ∧
+      ReachableBoundedPreemption (x86LTS e.buf.val) (x86RedsBackend e.buf.val) (backedgeCosts 1#u32)
+        (backedgeBoundaries (address 3)) (functionRankBound fixture) := by
+  obtain ⟨region⟩ := fixture_hoisted
+  exact x86_hoisted_backedge fixture_shaped fixture_instrs candidate_accepted region
+
+theorem a64_hoisted_backedge_witness :
+    ∃ out e address pending,
+      encode.aarch64.emit_ops ⟨alloc.vec.Vec.new _⟩ (backedgeOps 27#u8 1#u32) 2#u32 0#usize 0#u32 = ok (out, e) ∧
+      out.bad = false ∧ address 0 = 0 ∧ address 3 = 8 ∧
+      A64Layout (backedgeOps 27#u8 1#u32).val e.buf.val address pending ∧
+      ReachableBoundedPreemption (a64LTS e.buf.val) (a64RedsBackend e.buf.val) (backedgeCosts 1#u32)
+        (backedgeBoundaries 8) (functionRankBound fixture) := by
+  obtain ⟨region⟩ := fixture_hoisted
+  exact a64_hoisted_backedge fixture_shaped fixture_instrs candidate_accepted region
 
 end BeamcProofs.Sim.SsaToMach.CycleReductions
