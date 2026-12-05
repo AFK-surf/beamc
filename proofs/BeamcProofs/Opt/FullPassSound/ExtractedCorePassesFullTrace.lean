@@ -1,4 +1,4 @@
-import BeamcProofs.Opt.Extracted.TcoSimulation
+import BeamcProofs.Opt.Extracted.NativeTco
 import BeamcProofs.Opt.Extracted.DceSimulation
 import BeamcProofs.Opt.Extracted.CanonCmpsRefinement
 import BeamcProofs.Opt.FullPassSound.ExtractedStutteringBridge
@@ -14,8 +14,10 @@ quantification over arbitrary malformed programs**:
 1. **`opt.tco.tco`** (`TcoRankedSite`, `extracted_tco_fullTraceRefines`):
    - `ordinary` and `tail` sites take **exactly 1** source step automatically
      (zero rank obligation);
-   - only `entry` (target-only trampoline jump to the loop header) requires a
-     local `Nat` rank decrease `rank t' s < rank t s`.
+   - target-only `entry` (entry trampoline jump to the loop header) and
+     `charge` (`NativeTco.ChargeSite`, newly inserted `.RedsCheck 1#u32` before
+     a tail jump when `output.charges = false`) carry a local `Nat` rank
+     decrease `rank t' s < rank t s`.
 2. **`opt.rewrite.dce`** (`dceSite_progress`, `extracted_dce_fullTraceRefines`,
    `extracted_dce_function_fullTraceRefines`):
    - **zero rank function required**: every `DceSimulation.DceSite` (`aligned`
@@ -27,7 +29,7 @@ quantification over arbitrary malformed programs**:
      obligation);
    - only `retained` sites carry local step-progress.
 
-Each lift is paired with an explicit non-vacuous inhabitance self-witness.
+Each lift is paired with an explicit inhabitance self-witness.
 -/
 
 namespace BeamcProofs.Opt.FullPassSound.ExtractedCorePassesFullTrace
@@ -39,11 +41,14 @@ open BeamcProofs.Opt.FullPassSound.ExtractedStutteringBridge
 
 /-! ## Section 1: Real Extracted `opt.tco.tco` → `FullTraceRefines` -/
 
-/-- Constructor-dispatched ranked site for `TcoSimulation.TcoSite`:
+/-- Constructor-dispatched ranked site for `NativeTco.NativeSite` (all 4 production TCO
+site constructors):
 - `ordinary` (`ProgramSimulation.Site`) and `tail` (`TcoSimulation.TailSite`)
   carry **zero** `rank` obligation (each takes `n = 1` source step automatically).
-- Only `entry` (the target-only entry trampoline jump) carries a local `Nat`
-  rank decrease. -/
+- Target-only `entry` (the entry trampoline jump) and `charge`
+  (`NativeTco.ChargeSite`, the newly inserted `.RedsCheck 1#u32` before a
+  rewritten tail jump when `output.charges = false`) carry a local `Nat` rank
+  decrease. -/
 inductive TcoRankedSite {World : Type} (runtime : Runtime World)
     (source target : Program)
     {p q : ssa.SsaProgram} {fi : Usize}
@@ -60,17 +65,22 @@ inductive TcoRankedSite {World : Type} (runtime : Runtime World)
   | tail :
       TcoSimulation.TailSite source target output layout s t →
       TcoRankedSite runtime source target output layout rank s t
+  | charge (site : NativeTco.ChargeSite target output layout s t) :
+      (∀ {obs t'}, FullSsa.step runtime target t = .next obs t' →
+        rank t' s < rank t s) →
+      TcoRankedSite runtime source target output layout rank s t
 
 theorem TcoRankedSite.toSite {World : Type} {runtime : Runtime World}
     {source target : Program} {p q : ssa.SsaProgram} {fi : Usize}
     {output : Opt.Extracted.TcoOutput p q fi} {layout : Relocation}
     {rank : State World → State World → Nat} {s t : State World}
     (site : TcoRankedSite runtime source target output layout rank s t) :
-    TcoSimulation.TcoSite runtime source target output layout s t := by
+    NativeTco.NativeSite runtime source target output layout s t := by
   cases site with
-  | ordinary h => exact .ordinary h
-  | entry h _ => exact .entry h
-  | tail h => exact .tail h
+  | ordinary h => exact .existing (.ordinary h)
+  | entry h _ => exact .existing (.entry h)
+  | tail h => exact .existing (.tail h)
+  | charge h _ => exact .charge h
 
 theorem tcoRankedSite_progress {World : Type} {runtime : Runtime World}
     {source target : Program} {p q : ssa.SsaProgram} {fi : Usize}
@@ -124,10 +134,21 @@ theorem tcoRankedSite_progress {World : Type} {runtime : Runtime World}
     · dsimp [SameProcess] at *
       let reset := fun process : Process World => { process with reds := 0 }
       exact (congrArg reset oldProcess).trans (related.process.trans (congrArg reset newProcess).symm)
+  | charge site hrank =>
+    have hmatch := NativeTco.tail_charge_match runtime source related site
+    rw [targetStep] at hmatch
+    obtain ⟨trace, s', steps, herase, hrel⟩ := hmatch
+    cases steps with
+    | refl =>
+      exact ⟨0, [], s, .nil s, hrel, herase, fun _ => hrank targetStep⟩
+    | next hstep rest =>
+      obtain ⟨k, seg⟩ := steps_to_segment rest
+      exact ⟨k + 1, _ ++ _, s', Segment.cons hstep seg, hrel, herase, fun h0 => by omega⟩
 
 /-- End-to-end **`FullTraceRefines`** (finite `ObservableTraceRefines` + infinite
 `InfiniteTraceRefinesAt`, including silent divergence) for the real Aeneas-extracted
-`BeamcCore.Opt.opt.tco.tco` pass. -/
+`BeamcCore.Opt.opt.tco.tco` pass, covering both `output.charges = true` and
+`output.charges = false` (`NativeTco.ChargeSite`). -/
 theorem extracted_tco_fullTraceRefines {World : Type} (runtime : Runtime World)
     {p q : ssa.SsaProgram} {fi : Usize} {before after : opt.facts.Facts} {count : U32}
     (run : opt.tco.tco p fi before = ok (count, q, after))
@@ -142,9 +163,10 @@ theorem extracted_tco_fullTraceRefines {World : Type} (runtime : Runtime World)
       StateAgreement layout s t →
       TcoRankedSite runtime source target output layout rank s t) :
     FullTraceRefines runtime source target s₀ t₀ where
-  finite := TcoSimulation.tco_paired_trace_refine runtime run sourceLink targetLink
-    layout s₀ t₀ start initialSame
-    (fun output s t reached rel => (covered output s t reached rel).toSite)
+  finite :=
+    (NativeTco.tco_semantic_refinement runtime run sourceLink targetLink
+      layout s₀ t₀ start initialSame
+      (fun output s t reached rel => (covered output s t reached rel).toSite)).1
   infinite := by
     rcases Opt.Extracted.tco_output run with ⟨_, same, _⟩ | changed
     · have code : source = target := Option.some.inj
@@ -354,22 +376,9 @@ theorem canonCmpsRankedSite_progress {World : Type} {runtime : Runtime World}
       (k = 0 → rank t' s' < rank t s) := by
   cases site with
   | guard site =>
-    have sourceCode := site.sourceCode
-    rw [edit.branch] at sourceCode
-    simp [LiftCompare.comparisonGuard, site.one, site.binary, site.originalFailEmpty,
-      site.sourceEdge] at sourceCode
-    have targetCode := site.targetCode
-    simp [LiftCompare.comparisonGuard, site.one, site.binary, site.swappedFailEmpty,
-      site.targetEdge] at targetCode
-    have first := CanonCmps.guard_step runtime source s site.names site.old _ _ _ _ _ site.passes
-      sourceCode site.sourceLeft site.sourceRight site.forwardSource site.decision
-    have second := CanonCmps.guard_step runtime target t site.names site.new _ _ _ _ _ (!site.passes)
-      targetCode site.targetLeft site.targetRight site.forwardTarget
-      (site.complementary.result site.names _ _ _ site.decision)
-    rw [second, TracedStep.next.injEq] at targetStep
-    obtain ⟨rfl, rfl⟩ := targetStep
-    exact ⟨1, [], _, by simpa only [List.append_nil] using Segment.cons first (.nil _),
-      site.landing, rfl, fun h0 => by omega⟩
+    obtain ⟨trace, s', hstep, hrel, herase⟩ := canonCmpsGuardSite_one_step site targetStep
+    exact ⟨1, trace, s', by simpa only [List.append_nil] using Segment.cons hstep (.nil s'),
+      hrel, herase, fun h0 => by omega⟩
   | retained _ progress => exact progress targetStep
 
 /-- Named constructor-dispatched ranked link for one `CanonCmps.BranchEdit`. -/
@@ -407,17 +416,11 @@ theorem CanonCmpsRankedLinked.fullTraceRefines {World : Type} {runtime : Runtime
 private theorem program_at_source_ft {p : ssa.SsaProgram} {fi : Usize} {f : ssa.SsaFunction}
     (selected : p.functions.val[fi.val]? = some f) :
     { p with functions := p.functions.set fi { f with blocks := f.blocks } } = p := by
-  cases p
-  congr 1
-  apply alloc.vec.Vec.ext
-  rw [alloc.vec.Vec.set_val_eq]
-  apply List.ext_getElem?
-  intro j
-  by_cases hj : fi.val = j
-  · subst hj
-    rw [List.getElem?_set_self (List.getElem?_eq_some_iff.mp selected).1]
-    exact selected.symm
-  · exact List.getElem?_set_ne hj
+  obtain ⟨inside, found⟩ := List.getElem?_eq_some_iff.mp selected
+  have same : p.functions.set fi { f with blocks := f.blocks } = p.functions := by
+    apply alloc.vec.Vec.ext
+    rw [alloc.vec.Vec.set_val_eq, ← found, List.set_getElem_self inside]
+  rw [same]
 
 /-- End-to-end **`FullTraceRefines`** (finite `ObservableTraceRefines` + infinite
 `InfiniteTraceRefinesAt`, including silent divergence) for the real Aeneas-extracted
@@ -482,8 +485,9 @@ theorem witness_canonCmpsRankedLinked_inhabited {World : Type} (runtime : Runtim
          exact ⟨[], obs, s, s', .refl s, hstep, by simp, rfl⟩
        | stuck => trivial }⟩
 
-/-- Non-vacuous inhabitance witness for `TcoRankedSite` and `DceSimulation.DceSite`
-at any halted/missing-code state under any relocation. -/
+/-- Base-case inhabitance witness for `TcoRankedSite` and `DceSimulation.DceSite`
+at the halted/missing-code (`.missing`) site under any relocation (this witnesses
+the `.missing` halting base case only, not non-halted step constructors). -/
 theorem witness_tco_and_dce_sites_inhabited {World : Type} (runtime : Runtime World)
     (source target : Program) {p q : ssa.SsaProgram} {fi : Usize}
     (output : Opt.Extracted.TcoOutput p q fi)
