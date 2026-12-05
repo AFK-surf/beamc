@@ -47,6 +47,7 @@ mod os_signals;
 mod otp_hash;
 pub mod packet;
 pub mod pad;
+mod lazy_blocks;
 mod pcln;
 pub mod port;
 pub mod prim;

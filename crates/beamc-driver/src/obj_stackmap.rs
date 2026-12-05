@@ -6,12 +6,12 @@ use std::mem::{offset_of, size_of};
 use beamc_core::abi::{GcLocKind, GcRootKind, SYM_STACKMAP_TABLE};
 use beamc_core::abi_names::tables::{
     CompactStackMapDescriptor, CompactStackMapHeader, PackedStackMapBlock, PackedStackMapHeader,
-    StackMapDescriptor, StackMapTableRoot, TableHeader, COMPACT_STACK_MAPS,
-    COMPACT_STACK_MAP_BLOCK_ROWS, PACKED_STACK_MAPS, PACKED_STACK_MAP_BLOCK_ROWS,
-    PACKED_STACK_MAP_WORD_PCS, PROGRAM_DESC_MAGIC_PACKED_STACK_MAPS,
-    PROGRAM_DESC_MAGIC_PACKED_STARTUP, PROGRAM_DESC_MAGIC_PAGED_PCLN, SCALED_STACK_MAP_BINARY_BASE,
-    STACK_MAP_DESCRIPTOR_BITS, STACK_MAP_DESCRIPTOR_MASK, STACK_MAP_SLOT_SCALE,
-    STACK_MAP_WIDE_ROOT,
+    ReflectionBlock, StackMapDescriptor, StackMapTableRoot, TableHeader, COMPACT_STACK_MAPS,
+    COMPACT_STACK_MAP_BLOCK_ROWS, COMPACT_STACK_MAP_DEFLATED, PACKED_STACK_MAPS,
+    PACKED_STACK_MAP_BLOCK_ROWS, PACKED_STACK_MAP_WORD_PCS, PROGRAM_DESC_MAGIC_PACKED_STACK_MAPS,
+    PROGRAM_DESC_MAGIC_PACKED_STARTUP, PROGRAM_DESC_MAGIC_PAGED_PCLN,
+    SCALED_STACK_MAP_BINARY_BASE, STACK_MAP_DESCRIPTOR_BITS, STACK_MAP_DESCRIPTOR_MASK,
+    STACK_MAP_SLOT_SCALE, STACK_MAP_STREAM_BLOCK_BYTES, STACK_MAP_WIDE_ROOT,
 };
 use beamc_core::encode::{CompiledProgram, DefinedSymbol, SymSection};
 
@@ -409,6 +409,43 @@ fn pack_rows(input: &[u8], allow_compact: bool) -> Option<(Vec<u8>, bool)> {
         return None;
     }
     directory.push(block_count);
+    // For compact stack maps large enough to benefit, deflate `stream` in block-aligned ~16 KiB
+    // chunks so GC only inflates chunks touched by live frames while `CompactFrames` stays
+    // directly in file-backed `.rodata` (zero monolithic Anon allocation on first GC).
+    let deflated_stream = compact.as_ref().and_then(|_| {
+        if stream.len() < 8192 {
+            return None;
+        }
+        let mut starts = Vec::new();
+        let mut recs = Vec::new();
+        let mut payload = Vec::new();
+        let mut chunk_start = 0usize;
+        for b in &blocks {
+            let off = b.offset as usize;
+            if off > chunk_start && off - chunk_start >= STACK_MAP_STREAM_BLOCK_BYTES {
+                crate::obj_startup::push_block(&stream[chunk_start..off], &mut recs, &mut payload)?;
+                starts.push(u32::try_from(chunk_start).ok()?);
+                chunk_start = off;
+            }
+        }
+        if chunk_start < stream.len() {
+            crate::obj_startup::push_block(&stream[chunk_start..], &mut recs, &mut payload)?;
+            starts.push(u32::try_from(chunk_start).ok()?);
+        }
+        let mut stream_blob =
+            Vec::with_capacity(4 + starts.len() * 4 + recs.len() * size_of::<ReflectionBlock>() + payload.len());
+        stream_blob.extend_from_slice(&u32::try_from(starts.len()).ok()?.to_le_bytes());
+        for s in starts {
+            stream_blob.extend_from_slice(&s.to_le_bytes());
+        }
+        for r in recs {
+            r.write_to(&mut stream_blob);
+        }
+        stream_blob.extend_from_slice(&payload);
+        (stream_blob.len().next_multiple_of(4) + 1024 < stream.len().next_multiple_of(4))
+            .then_some(stream_blob)
+    });
+
     let mut out = Vec::with_capacity(input.len());
     let wire_root_count = compact
         .as_ref()
@@ -418,14 +455,18 @@ fn pack_rows(input: &[u8], allow_compact: bool) -> Option<(Vec<u8>, bool)> {
         extra: PACKED_STACK_MAPS | wire_root_count,
     }
     .write_to(&mut out);
+    let wire_stream_len = deflated_stream.as_ref().map_or(stream.len(), Vec::len);
     PackedStackMapHeader {
         page_count,
         block_count: block_count | if pc_scale == 4 { PACKED_STACK_MAP_WORD_PCS } else { 0 },
-        stream_bytes: u32::try_from(stream.len()).ok()?,
+        stream_bytes: u32::try_from(wire_stream_len).ok()?,
         descriptor_count,
     }
     .write_to(&mut out);
-    let compact_body = compact.map(|table| {
+    let compact_body = compact.map(|mut table| {
+        if deflated_stream.is_some() {
+            table.header.reserved = COMPACT_STACK_MAP_DEFLATED;
+        }
         table.header.write_to(&mut out);
         table.bytes
     });
@@ -435,7 +476,11 @@ fn pack_rows(input: &[u8], allow_compact: bool) -> Option<(Vec<u8>, bool)> {
     for block in blocks {
         block.write_to(&mut out);
     }
-    out.extend_from_slice(&stream);
+    if let Some(stream_blob) = deflated_stream {
+        out.extend_from_slice(&stream_blob);
+    } else {
+        out.extend_from_slice(&stream);
+    }
     out.resize(out.len().next_multiple_of(4), 0);
     if let Some(bytes) = compact_body {
         out.extend_from_slice(&bytes);
@@ -461,7 +506,7 @@ pub(crate) fn metadata_descriptor(program: &CompiledProgram) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use beamc_core::abi_names::tables::StackMapIndexHeader;
+    use beamc_core::abi_names::tables::{StackMapIndexHeader, STACK_MAP_PAGE_SHIFT};
 
     #[test]
     fn packing_reorders_descriptors_and_omits_repeated_ids() {
@@ -482,5 +527,117 @@ mod tests {
         assert_eq!(&packed[40..48], &[1, 0, 2, 3, 1, 0, 0, 0]);
         assert_eq!(&packed[48..56], &bytes[44..52]);
         assert_eq!(&packed[56..64], &bytes[36..44]);
+    }
+
+    #[test]
+    fn pack_rows_deflated_stream_roundtrip() {
+        // Build a large COMPACT_STACK_MAPS table: 18 pages x 500 rows = 9,000 rows
+        // (each page is 4 KiB, step 8 bytes -> max pc_low = 3996 < 4096),
+        // 300 descriptors x 4 scaled roots each -> triggers COMPACT_STACK_MAP_DEFLATED
+        // across multiple 16 KiB stream chunks.
+        let page_count = 18u32;
+        let rows_per_page = 500u32;
+        let total_rows = page_count * rows_per_page;
+        let desc_count = 300u32;
+
+        let mut bytes = Vec::new();
+        let root_count = desc_count * 4;
+        TableHeader {
+            count: total_rows,
+            extra: COMPACT_STACK_MAPS | root_count,
+        }
+        .write_to(&mut bytes);
+        StackMapIndexHeader {
+            page_count,
+            descriptor_count: desc_count,
+        }
+        .write_to(&mut bytes);
+        for p in 0..=page_count {
+            bytes.extend_from_slice(&(p * rows_per_page).to_le_bytes());
+        }
+
+        let mut pcs = Vec::with_capacity(total_rows as usize);
+        let mut raw_ids = Vec::with_capacity(total_rows as usize);
+        let mut freqs = vec![0u32; desc_count as usize];
+        for p in 0..page_count {
+            for r in 0..rows_per_page {
+                let pc_low = r * 8 + 4;
+                let pc = (p << STACK_MAP_PAGE_SHIFT) | pc_low;
+                // Deterministic pseudo-varied descriptor IDs so LEB128 stream > 16 KiB.
+                let id = (p * 97 + r * 31 + (r / 7)) % desc_count;
+                freqs[id as usize] += 1;
+                pcs.push(pc);
+                raw_ids.push(id as usize);
+                let row = (pc_low << STACK_MAP_DESCRIPTOR_BITS) | id;
+                bytes.extend_from_slice(&row.to_le_bytes());
+            }
+        }
+        for d in 0..desc_count {
+            StackMapDescriptor {
+                first_root: d * 4,
+                frame_size: 16 + ((d % 8) as u16) * 16,
+                root_count: 4,
+            }
+            .write_to(&mut bytes);
+        }
+        for d in 0..desc_count {
+            for k in 0..4u16 {
+                StackMapTableRoot {
+                    loc_kind: GcLocKind::StackSlot as u8,
+                    root_kind: GcRootKind::TaggedTerm as u8,
+                    reg_or_slot: (((d as u16 + k) % 32) * STACK_MAP_SLOT_SCALE) as i16,
+                }
+                .write_to(&mut bytes);
+            }
+        }
+
+        let (packed, compact) = pack_rows(&bytes, true).expect("pack_rows");
+        assert!(compact);
+        // CompactStackMapHeader::reserved is at TableHeader(8) + PackedStackMapHeader(16) + 12 = 36.
+        assert_eq!(
+            word(&packed, 36),
+            Some(COMPACT_STACK_MAP_DEFLATED),
+            "expected COMPACT_STACK_MAP_DEFLATED flag"
+        );
+
+        let mut order: Vec<usize> = (0..desc_count as usize).collect();
+        order.sort_unstable_by_key(|&id| (Reverse(freqs[id]), id));
+        let mut rank = vec![0usize; desc_count as usize];
+        for (rk, &id) in order.iter().enumerate() {
+            rank[id] = rk;
+        }
+
+        let mut aligned = vec![0u64; packed.len().div_ceil(8)];
+        unsafe {
+            std::ptr::copy_nonoverlapping(
+                packed.as_ptr(),
+                aligned.as_mut_ptr().cast::<u8>(),
+                packed.len(),
+            );
+        }
+        let got = unsafe {
+            beamrt::program::decode_stackmaps_for_test(
+                aligned.as_ptr().cast::<TableHeader>(),
+                &pcs,
+            )
+            .expect("decode_stackmaps_for_test")
+        };
+        for (i, &id) in raw_ids.iter().enumerate() {
+            assert_eq!(
+                got[i],
+                Some(rank[id]),
+                "stackmap index mismatch at row {i} pc={:#x}",
+                pcs[i]
+            );
+        }
+        // Unmapped PCs must return None.
+        let missing = unsafe {
+            beamrt::program::decode_stackmaps_for_test(
+                aligned.as_ptr().cast::<TableHeader>(),
+                &[0, 6, (1 << STACK_MAP_PAGE_SHIFT) + 2],
+            )
+            .expect("missing pc lookup")
+        };
+        assert_eq!(missing, vec![None, None, None]);
     }
 }
