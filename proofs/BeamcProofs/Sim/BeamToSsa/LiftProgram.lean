@@ -696,6 +696,28 @@ theorem lifted_program_callee {prog : BeamcCore.Lift.beam.BeamProgram}
   exact ⟨plan, info, m, pc, prepared, infoRow, moduleRow, funName, arity, callee,
     atomTable.trans (congrArg alloc.vec.Vec.val atoms), params, verified, compacted⟩
 
+/-- It suffices to relate production emissions at each real sequential
+literal-pool prefix. The compactor and program stitcher need no additional
+relocation hypotheses. -/
+theorem sequential_parallel_of_related_emissions
+    {prog : BeamcCore.Lift.beam.BeamProgram} {plan : Plan} {planned : Functions}
+    {locals : alloc.vec.Vec Literals} {seq parallel : ssa.SsaProgram}
+    (prepared : lift_prepare prog = ok (.Ok plan))
+    (sequential : lift_program prog = ok (.Ok seq))
+    (finished : BeamcCore.Lift.ssa.program.lift_finish plan planned locals = ok (.Ok parallel))
+    (emission : ∀ (i : Usize) (pool : Literals) (delta : U32), i.val < plan.ctx.funcs.val.length →
+      pool.val = LiftAssembly.poolPrefix plan.literals (alloc.vec.Vec.deref locals) i.val →
+      UScalar.cast .U32 (alloc.vec.Vec.len pool) - UScalar.cast .U32 (alloc.vec.Vec.len plan.literals) = ok delta →
+      LiftLiteral.EmissionsRelocated plan.ctx (alloc.vec.Vec.deref plan.literals) (alloc.vec.Vec.deref pool)
+        (UScalar.cast .U32 (alloc.vec.Vec.len plan.literals)) delta)
+    (plannedLift : ∀ (i : Usize) f localLits,
+      planned.val[i.val]? = some f → locals.val[i.val]? = some localLits →
+        BeamcCore.Lift.ssa.program.lift_planned plan i = ok (.Ok (f, localLits))) : seq = parallel := by
+  apply sequential_parallel_of_literal_relocation prepared sequential finished _ plannedLift
+  intro i pool inside prefixEq first moved localLits movedLocals delta lifted shifted offset
+  exact LiftLiteral.lift_function_relocated_of_emission (planned_function_verified lifted).1 shifted
+    (emission i pool delta inside prefixEq offset)
+
 /-- When every function starts at the prepared literal base, the production
 entry points yield exactly the same program. The last function may add any
 number of fresh literals: there is no later function to rebase. -/

@@ -322,6 +322,45 @@ theorem linked_function {core : ssa.SsaProgram} {external : Exports}
     (List.mapM_eq_some_iff_forall₂.mp loweredMembers) #[] rfl
   exact ⟨base, body, placed, fun i inside => content ▸ read i inside⟩
 
+/-- Every instruction and the terminator in a retained row share the same
+placement, including a row with an empty instruction list. -/
+theorem linked_row {core : ssa.SsaProgram} {external : Exports}
+    {tables : FullSsa.Program} {blocks : Nat → Array Block} {f : ssa.SsaFunction}
+    {row : Nat} {source : ssa.SsaBlock}
+    (run : program core external = some (.extended tables blocks))
+    (member : f ∈ core.functions.val) (atRow : f.blocks.val[row]? = some source) :
+    ∃ (base : Nat) (entry : ssa.SsaBlock) (term : FullSsa.Term),
+      f.blocks.val.head? = some entry ∧
+      CoreToFullSsa.term f base entry.params.val (fun _ => none) source.term (CoreToFullSsa.programLink core) =
+        some term ∧
+      (blocks f.mod_atom.val)[CoreToFullSsa.blockPc f base row + source.instrs.val.length]? =
+        some (.reference (.control term)) ∧
+      ∀ (index : Nat) instruction, source.instrs.val[index]? = some instruction →
+        ∃ actual, instr core.atom_table.val f base entry.params.val instruction (CoreToFullSsa.programLink core) =
+          some actual ∧ (blocks f.mod_atom.val)[CoreToFullSsa.blockPc f base row + index]? = some actual := by
+  obtain ⟨base, compiled, one, lookup⟩ := linked_function run member
+  obtain ⟨entry, body, term, entryAt, lowered, terminator, placements⟩ :=
+    function_block one atRow
+  have width := (List.mapM_eq_some_iff_forall₂.mp lowered).length_eq
+  have baseLe : base ≤ CoreToFullSsa.blockPc f base row := by
+    by_cases zero : row = 0
+    · simp [zero, CoreToFullSsa.blockPc]
+    · exact Nat.le_of_lt (CoreToFullSsa.blockPc_pos (Nat.pos_of_ne_zero zero)
+        (Nat.le_of_lt (List.getElem?_eq_some_iff.mp atRow).1))
+  have find (i : Nat) (inside : i ≤ body.length) (operation : Block)
+      (found : (body ++ [.reference (.control term)])[i]? = some operation) :
+      (blocks f.mod_atom.val)[CoreToFullSsa.blockPc f base row + i]? = some operation := by
+    have relative := (placements i inside).trans found
+    have absolute := lookup _ (Array.getElem?_eq_some_iff.mp relative).1
+    simpa only [relative, ← Nat.add_assoc, Nat.add_sub_cancel' baseLe] using absolute
+  refine ⟨base, entry, term, entryAt, terminator, ?_, ?_⟩
+  · rw [width]
+    exact find body.length (Nat.le_refl _) _ (by simp)
+  · intro index instruction atIndex
+    obtain ⟨actual, atBody, translated⟩ := mapM_at lowered atIndex
+    have inside := (List.getElem?_eq_some_iff.mp atBody).1
+    exact ⟨actual, translated, find index (Nat.le_of_lt inside) _ ((List.getElem?_append_left inside).trans atBody)⟩
+
 /-- A retained extended instruction and its block terminator are fetched
 at positions computed by the actual whole-program linker. -/
 theorem linked_block {core : ssa.SsaProgram} {external : Exports}
@@ -337,27 +376,9 @@ theorem linked_block {core : ssa.SsaProgram} {external : Exports}
       (blocks f.mod_atom.val)[CoreToFullSsa.blockPc f base row + index]? = some body ∧
       (blocks f.mod_atom.val)[CoreToFullSsa.blockPc f base row + source.instrs.val.length]? =
         some (.reference (.control term)) := by
-  obtain ⟨base, compiled, one, lookup⟩ := linked_function run member
-  obtain ⟨entry, body, term, _, lowered, terminator, placements⟩ :=
-    function_block one atRow
-  obtain ⟨actual, atBody, translated⟩ := mapM_at lowered atIndex
-  have width := (List.mapM_eq_some_iff_forall₂.mp lowered).length_eq
-  have baseLe : base ≤ CoreToFullSsa.blockPc f base row := by
-    by_cases zero : row = 0
-    · simp [zero, CoreToFullSsa.blockPc]
-    · exact Nat.le_of_lt (CoreToFullSsa.blockPc_pos (Nat.pos_of_ne_zero zero)
-        (Nat.le_of_lt (List.getElem?_eq_some_iff.mp atRow).1))
-  have find (i : Nat) (inside : i ≤ body.length) (operation : Block)
-      (found : (body ++ [.reference (.control term)])[i]? = some operation) :
-      (blocks f.mod_atom.val)[CoreToFullSsa.blockPc f base row + i]? = some operation := by
-    have relative := (placements i inside).trans found
-    have absolute := lookup _ (Array.getElem?_eq_some_iff.mp relative).1
-    simpa only [relative, ← Nat.add_assoc, Nat.add_sub_cancel' baseLe] using absolute
-  refine ⟨base, entry.params.val, actual, term, translated, terminator, ?_, ?_⟩
-  · have inside := (List.getElem?_eq_some_iff.mp atBody).1
-    exact find index (Nat.le_of_lt inside) _ ((List.getElem?_append_left inside).trans atBody)
-  · rw [width]
-    exact find body.length (Nat.le_refl _) _ (by simp)
+  obtain ⟨base, entry, term, _, terminator, termAt, bodyAt⟩ := linked_row run member atRow
+  obtain ⟨actual, translated, placed⟩ := bodyAt index instruction atIndex
+  exact ⟨base, entry.params.val, actual, term, translated, terminator, placed, termAt⟩
 
 def exec (runtime : Runtime World) (tables : FullSsa.Program) (s : State World) :
     Block → TracedStep (State World)
