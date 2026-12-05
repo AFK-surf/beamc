@@ -21,6 +21,7 @@ structure SimultaneousMove (regs : mach.MoveRegs) (base : MoveBases)
   untouched : ∀ cell, ProtectedCell regs base dsts cell →
     readCell (applyMoveOps m (after.val.drop before.val.length)) cell = readCell m cell
   bases : MoveBaseAgreement regs base (applyMoveOps m (after.val.drop before.val.length))
+  operands : ∀ op ∈ after.val.drop before.val.length, CopyOperands regs srcs dsts op
 
 /-- All copies, including the overflow stores, ordinary sweep, cycle saves
 and deferred overflow loads, come from the extracted production function. -/
@@ -68,7 +69,7 @@ theorem parallel_move_into_sound {regs : mach.MoveRegs} {base : MoveBases}
   obtain ⟨finished, finalRows, assigned, finalValues⟩ := cycles_sound size layout entry cycles
   have result := finish_extra_reads layout (by simpa only [size] using assigned)
     finalRows finalValues extraReads
-  exact ⟨extent, result.readRow, result.untouched, result.bases⟩
+  exact ⟨extent, result.readRow, result.untouched, result.bases, result.operands⟩
 
 /-- The hot and cold emission paths use the same verified mover. -/
 theorem parallel_move_sound {base : MoveBases} {srcs dsts : Slice mach.MLoc}

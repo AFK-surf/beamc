@@ -140,7 +140,7 @@ private theorem one_ready {regs : mach.MoveRegs} {base : MoveBases} {m : MState}
     have already := (state.rows.deferredRows _ happens).1
     simp [active] at already
   refine ⟨future, ?_, ?_, ?_⟩
-  · apply copy_values layout state.values run (by simp [memberDst])
+  · apply copy_values layout state.values run (source_member state.rows atSource) (by simp [memberDst])
     · cases dst <;> first | trivial | exact (noExtra trivial).elim
     · intro k srcOriginal loc atOriginal selected
       by_cases same : k = j.val

@@ -37,6 +37,12 @@ noncomputable def rowLocation (dsts current : List mach.MLoc) (finished : List B
   if finished[j]? = some true ∧ j ∉ deferred.map UScalar.val then dsts[j]?
   else current[j]?
 
+/-- Each emitted operation comes from a copy between original operands or
+the cycle-breaking temporary. -/
+def CopyOperands (regs : mach.MoveRegs) (srcs dsts : List mach.MLoc) (op : beamc_core.mach.MachOp) : Prop :=
+  ∃ src ∈ srcs ++ dsts ++ [.Reg regs.s1], ∃ dst ∈ dsts ++ [.Reg regs.s1],
+    op ∈ moveOps regs src dst
+
 /-- Each row still denotes its original source word. A completed row denotes
 it through the destination, while a deferred or pending row denotes it via
 the source, which can have been redirected to S1. -/
@@ -51,6 +57,7 @@ structure BatchValues (regs : mach.MoveRegs) (base : MoveBases)
   untouched : ∀ cell, ProtectedCell regs base dsts cell →
     readCell (applyMoveOps origin (currentOps.val.drop prefixOps.val.length)) cell =
       readCell origin cell
+  operands : ∀ op ∈ currentOps.val.drop prefixOps.val.length, CopyOperands regs srcs dsts op
 
 private theorem drop_prefix (start suffix : List beamc_core.mach.MachOp) :
     (start ++ suffix).drop start.length = suffix := List.drop_left
@@ -60,7 +67,7 @@ theorem initial_values {regs : mach.MoveRegs} {base : MoveBases}
     (bases : MoveBaseAgreement regs base m) {atRow : Nat → Option mach.MLoc}
     (identity : ∀ j src loc, srcs[j]? = some src → atRow j = some loc → loc = src) :
     BatchValues regs base srcs dsts m ops ops atRow := by
-  refine ⟨⟨[], List.append_nil _ |>.symm⟩, ?_, ?_, ?_⟩
+  refine ⟨⟨[], List.append_nil _ |>.symm⟩, ?_, ?_, ?_, by simp⟩
   · simpa only [List.drop_length, applyMoveOps, List.foldl_nil] using bases
   · intro j src loc original located
     rw [identity j src loc original located, List.drop_length]
@@ -95,6 +102,7 @@ theorem copy_values {regs : mach.MoveRegs} {base : MoveBases}
     (layout : BatchLayout regs base srcs dsts)
     (values : BatchValues regs base srcs dsts m prefixOps currentOps before)
     {src dst : mach.MLoc} (run : mach.emit_move_into currentOps regs src dst = ok nextOps)
+    (srcMember : src ∈ srcs ++ dsts ++ [.Reg regs.s1])
     (dstMember : dst ∈ dsts ++ [.Reg regs.s1])
     (safe : XExtraSourceOK regs src dst)
     (routing : ∀ j original loc, srcs[j]? = some original → after j = some loc →
@@ -111,7 +119,7 @@ theorem copy_values {regs : mach.MoveRegs} {base : MoveBases}
       applyMoveOps (applyMoveOps m (currentOps.val.drop prefixOps.val.length)) (moveOps regs src dst) := by
     rw [eq, drop_prefix, applyMoveOps_append, appended, drop_prefix]
   obtain ⟨stack, context, extra⟩ := layout.bases dst dstMember
-  refine ⟨⟨_, eq⟩, ?_, ?_, ?_⟩
+  refine ⟨⟨_, eq⟩, ?_, ?_, ?_, ?_⟩
   · rw [stateEq]
     exact move_ops_bases regs base _ values.bases layout.scratch src dst stack context extra
   · intro j original loc atSrc atLoc
@@ -138,6 +146,12 @@ theorem copy_values {regs : mach.MoveRegs} {base : MoveBases}
     rw [move_ops_preserves regs base _ values.bases layout.scratch _ _ _ disjoint
       untouched.1 (fun _ => untouched.2.1)]
     exact values.untouched cell untouched
+  · intro op member
+    rw [eq, drop_prefix] at member
+    rcases List.mem_append.mp member with previous | emitted
+    · apply values.operands op
+      rwa [appended, drop_prefix]
+    · exact ⟨src, srcMember, dst, dstMember, emitted⟩
 
 theorem unchanged_values {regs : mach.MoveRegs} {base : MoveBases}
     {srcs dsts : List mach.MLoc} {m : MState} {prefixOps currentOps : Ops}
@@ -145,7 +159,7 @@ theorem unchanged_values {regs : mach.MoveRegs} {base : MoveBases}
     (values : BatchValues regs base srcs dsts m prefixOps currentOps before)
     (same : ∀ j, srcs[j]?.isSome → after j = before j) :
     BatchValues regs base srcs dsts m prefixOps currentOps after := by
-  refine ⟨values.extended, values.bases, ?_, values.untouched⟩
+  refine ⟨values.extended, values.bases, ?_, values.untouched, values.operands⟩
   intro j src loc selected atRow
   exact values.readRow j src loc selected ((same j (by simp [selected])).symm.trans atRow)
 
