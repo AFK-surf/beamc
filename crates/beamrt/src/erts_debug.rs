@@ -283,6 +283,10 @@ fn alloc_blocks_size_bytes(p: &mut Process, kind: Eterm) -> BifResult {
     }
 }
 
+pub(crate) fn alloc_blocks_size(p: &mut Process, args: &[Eterm]) -> BifResult {
+    alloc_blocks_size_bytes(p, args[0])
+}
+
 pub(crate) fn get_internal_state(p: &mut Process, args: &[Eterm]) -> BifResult {
     if !INTERNAL_STATE.load(Ordering::Acquire) {
         return Err(Exc::error(atom("undef")));
@@ -304,9 +308,6 @@ pub(crate) fn get_internal_state(p: &mut Process, args: &[Eterm]) -> BifResult {
         &[]
     };
     if let [key, arg] = query {
-        if *key == atom("alloc_blocks_size") {
-            return alloc_blocks_size_bytes(p, *arg);
-        }
         if *key != atom("process_status") || !arg.is_local_pid() {
             return Err(Exc::badarg());
         }
@@ -347,12 +348,15 @@ pub(crate) fn set_internal_state(p: &mut Process, args: &[Eterm]) -> BifResult {
             Ok(Eterm::TRUE)
         }
         "unicode_loop_limit" => {
+            // beamrt's AOT unicode BIFs run iteratively without ERTS trapping; this
+            // control tracks the configured positive limit (or resets to OTP's 40000
+            // default) without chunking unicode BIF execution.
             let next = if value == atom("default") {
                 DEFAULT_UNICODE_LOOP_LIMIT
             } else {
                 crate::bignum::Int::from_term(value)
                     .and_then(|n| n.to_i64())
-                    .filter(|&n| n >= 0)
+                    .filter(|&n| n > 0)
                     .ok_or_else(Exc::badarg)?
             };
             let prev = UNICODE_LOOP_LIMIT.swap(next, Ordering::AcqRel);
@@ -532,10 +536,36 @@ mod tests {
 
     #[test]
     fn internal_state_introspection_and_controls() {
+        struct GlobalStateGuard {
+            prev_internal_state: bool,
+            prev_unicode_limit: i64,
+        }
+        impl Drop for GlobalStateGuard {
+            fn drop(&mut self) {
+                INTERNAL_STATE.store(self.prev_internal_state, Ordering::Release);
+                UNICODE_LOOP_LIMIT.store(self.prev_unicode_limit, Ordering::Release);
+            }
+        }
+        let _guard = GlobalStateGuard {
+            prev_internal_state: INTERNAL_STATE.load(Ordering::Acquire),
+            prev_unicode_limit: UNICODE_LOOP_LIMIT.load(Ordering::Acquire),
+        };
+
         let mut p = test_proc();
+        // alloc_blocks_size/1 works even when available_internal_state is false.
+        INTERNAL_STATE.store(false, Ordering::Release);
+        let ets_bytes = alloc_blocks_size(&mut p, &[atom("ets_alloc")])
+            .expect("alloc_blocks_size(ets_alloc) without internal state");
+        assert!(ets_bytes.as_small().is_some_and(|n| n >= 0));
+        assert_eq!(
+            alloc_blocks_size(&mut p, &[atom("fix_alloc")]).expect("fix_alloc"),
+            Eterm::UNDEFINED
+        );
+        assert!(alloc_blocks_size(&mut p, &[Eterm::small(1)]).is_err());
+
         let prev = set_internal_state(&mut p, &[atom("available_internal_state"), Eterm::TRUE])
             .expect("enable internal state");
-        assert!(prev.is_boolean());
+        assert_eq!(prev, Eterm::FALSE);
 
         // persistent_term returns #{table => Capacity} with power-of-two capacity >= 64.
         let pt = get_internal_state(&mut p, &[atom("persistent_term")])
@@ -546,22 +576,7 @@ mod tests {
             .expect("table capacity small int");
         assert!(cap >= 64 && (cap as usize).is_power_of_two());
 
-        // alloc_blocks_size(ets_alloc) returns non-negative integer bytes; unknown/other atom returns undefined; non-atom badarg.
-        let ets_query = make_tuple(&mut p, &[atom("alloc_blocks_size"), atom("ets_alloc")]);
-        let ets_bytes = get_internal_state(&mut p, &[ets_query])
-            .expect("get_internal_state({alloc_blocks_size, ets_alloc})");
-        assert!(ets_bytes.as_small().is_some_and(|n| n >= 0));
-
-        let other_query = make_tuple(&mut p, &[atom("alloc_blocks_size"), atom("fix_alloc")]);
-        assert_eq!(
-            get_internal_state(&mut p, &[other_query]).expect("fix_alloc"),
-            Eterm::UNDEFINED
-        );
-
-        let bad_query = make_tuple(&mut p, &[atom("alloc_blocks_size"), Eterm::small(1)]);
-        assert!(get_internal_state(&mut p, &[bad_query]).is_err());
-
-        // unicode_loop_limit tracks previous value and resets on `default`.
+        // unicode_loop_limit tracks previous value, resets on `default`, and rejects <= 0.
         let old = set_internal_state(&mut p, &[atom("unicode_loop_limit"), Eterm::small(10)])
             .expect("set unicode_loop_limit");
         assert_eq!(old, Eterm::small(DEFAULT_UNICODE_LOOP_LIMIT));
@@ -569,6 +584,7 @@ mod tests {
             set_internal_state(&mut p, &[atom("unicode_loop_limit"), atom("default")])
                 .expect("reset unicode_loop_limit");
         assert_eq!(prev_custom, Eterm::small(10));
+        assert!(set_internal_state(&mut p, &[atom("unicode_loop_limit"), Eterm::small(0)]).is_err());
         assert!(set_internal_state(&mut p, &[atom("unicode_loop_limit"), Eterm::small(-1)]).is_err());
 
         // wait deallocations / timer_cancellations succeed synchronously; unknown wait fails with badarg.

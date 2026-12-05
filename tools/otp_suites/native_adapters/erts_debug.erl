@@ -14,23 +14,8 @@
 size(Term) ->
     erts_debug:size_shared(Term).
 
-alloc_blocks_size(Type) when is_atom(Type) ->
-    try erts_debug:get_internal_state({alloc_blocks_size, Type}) of
-        Result -> Result
-    catch
-        error:undef ->
-            case Type of
-                ets_alloc ->
-                    try erlang:memory(ets)
-                    catch error:_ -> undefined
-                    end;
-                _ -> undefined
-            end
-    end;
-alloc_blocks_size(_) ->
-    error(badarg).
-
 %% BIF stubs (dispatched to beamrt ERTS_DEBUG_FAMILY).
+alloc_blocks_size(_) -> erlang:nif_error(undef).
 size_shared(_) -> erlang:nif_error(undef).
 flat_size(_) -> erlang:nif_error(undef).
 same(_, _) -> erlang:nif_error(undef).

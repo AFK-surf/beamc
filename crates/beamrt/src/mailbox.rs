@@ -55,6 +55,7 @@ pub enum Signal {
     Monitor {
         from: Eterm,
         ref_id: u64,
+        priority: bool,
     },
     MonitorDown {
         ref_id: u64,

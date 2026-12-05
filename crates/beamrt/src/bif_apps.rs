@@ -1169,13 +1169,13 @@ pub fn monitor3(p: &mut Process, x: &[Eterm]) -> BifResult {
     if x[0] != a("process") || !scheduler::is_process_monitor_target(x[1]) {
         return Err(Exc::badarg());
     }
-    let (alias, tag) = parse_monitor_options(x[2])?;
-    let mref = scheduler::monitor_tagged(p, x[1], tag);
+    let (alias, tag, priority) = parse_monitor_options(x[2])?;
+    let mref = scheduler::monitor_tagged(p, x[1], tag, priority);
     if let Some(mode) = alias {
         let rid = mref.word(0);
         // A monitor that ended at once (`noproc`) leaves only an `explicit_unalias` alias.
         if mode == AliasMode::ExplicitUnalias || scheduler::has_monitor(p, rid) {
-            scheduler::install_monitor_alias(p, rid, mode);
+            scheduler::install_monitor_alias(p, rid, mode, priority);
         }
     }
     Ok(mref)
@@ -1183,10 +1183,11 @@ pub fn monitor3(p: &mut Process, x: &[Eterm]) -> BifResult {
 
 pub(crate) fn parse_monitor_options(
     options: Eterm,
-) -> Result<(Option<AliasMode>, Option<Eterm>), Exc> {
-    let (mut alias, mut tag) = (None, None);
+) -> Result<(Option<AliasMode>, Option<Eterm>, bool), Exc> {
+    let (mut alias, mut tag, mut priority) = (None, None, false);
     for o in list(options)? {
         if o == a("priority") {
+            priority = true;
             continue;
         }
         match pair(o) {
@@ -1202,7 +1203,7 @@ pub(crate) fn parse_monitor_options(
             _ => return Err(Exc::badarg()),
         }
     }
-    Ok((alias, tag))
+    Ok((alias, tag, priority))
 }
 
 /// `{async, Bool}` / `{info, Bool}` timer options (`cancel_timer/2`, `read_timer/2`).

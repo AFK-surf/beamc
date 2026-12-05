@@ -116,7 +116,7 @@ level_rank(notice) -> 5;
 level_rank(info) -> 6;
 level_rank(debug) -> 7;
 level_rank(all) -> 8;
-level_rank(_) -> 5.
+level_rank(_) -> error(badarg).
 
 timestamp() ->
     erlang:system_time(microsecond).

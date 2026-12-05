@@ -99,6 +99,11 @@ unset_env(App, Key) ->
 
 unset_env(App, Key, _Opts) ->
     persistent_term:put({beamc_app_env, App, Key}, '$beamc_env_unset'),
+    Keys = persistent_term:get({beamc_app_env_keys, App}, []),
+    case lists:member(Key, Keys) of
+        true -> ok;
+        false -> persistent_term:put({beamc_app_env_keys, App}, [Key | Keys])
+    end,
     ok.
 
 get_application() -> undefined.
