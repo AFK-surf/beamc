@@ -80,7 +80,7 @@ impl SocketFd {
     }
 
     pub(crate) fn watch(&mut self, interest: Interest, cb: Callback) -> io::Result<()> {
-        let poller = io_poller::shared()?;
+        let poller = io_poller::for_fd(self.as_raw_fd())?;
         poller.watch(self.as_raw_fd(), interest, cb)?;
         self.poller = Some(poller);
         Ok(())
@@ -92,7 +92,7 @@ impl SocketFd {
         driver: std::sync::Weak<prim_inet::Driver>,
         id: u64,
     ) -> io::Result<()> {
-        let poller = io_poller::shared()?;
+        let poller = io_poller::for_fd(self.as_raw_fd())?;
         poller.watch_inet(self.as_raw_fd(), interest, driver, id)?;
         self.poller = Some(poller);
         Ok(())
@@ -104,7 +104,7 @@ impl SocketFd {
         driver: std::sync::Weak<prim_inet::Driver>,
         id: u64,
     ) -> io::Result<()> {
-        let poller = io_poller::shared()?;
+        let poller = io_poller::for_fd(self.as_raw_fd())?;
         poller.watch_inet_persistent(self.as_raw_fd(), interest, driver, id)?;
         self.poller = Some(poller);
         Ok(())
