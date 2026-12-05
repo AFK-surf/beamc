@@ -1,5 +1,7 @@
 import BeamcProofs.Sim.BeamToSsa.LiftFunction
+import BeamcProofs.Sim.BeamToSsa.LiftLiteral
 import BeamcProofs.Opt.Extracted.ProgramTables
+import BeamcProofs.Opt.EscapeLoop
 import BeamcProofs.Opt.FullPassSound.Fold.Cloning
 
 namespace BeamcProofs.Sim.BeamToSsa.LiftProgram
@@ -14,7 +16,7 @@ private abbrev Context := BeamcCore.Lift.ssa.program.ProgCtx
 private abbrev Functions := alloc.vec.Vec ssa.SsaFunction
 private abbrev Literals := alloc.vec.Vec ssa.LitNode
 open BeamcCore.Lift.ssa.program
-  (append_lifted_function lift_prepare lift_prepare_with_on_load lift_program
+  (append_lifted_function append_nodes append_nodes_loop collect_on_load lift_prepare lift_prepare_with_on_load lift_program
     lift_program_functions lift_program_functions_loop program_tables)
 open BeamcCore.Lift.ssa.lift (lift_function)
 
@@ -103,10 +105,11 @@ theorem program_tables_fields {prog : BeamcCore.Lift.beam.BeamProgram} {ctx : Co
     p.functions = functions ∧ p.literals = literals ∧ p.atom_table = ctx.atoms.names ∧
       p.records = records ∧
       ssa.program.export_rows (alloc.vec.Vec.deref ctx.funcs) (alloc.vec.Vec.deref ctx.mods)
-        exportsInOrder = ok p.exports := by
+        exportsInOrder = ok p.exports ∧
+      collect_on_load prog (alloc.vec.Vec.deref ctx.mods) funKeys = ok (.Ok p.on_load) := by
   unfold program_tables at built
   obtain ⟨exports, exportRun, built⟩ := (bind_eq_ok _ _ _).mp built
-  obtain ⟨onLoad, _, built⟩ := (bind_eq_ok _ _ _).mp built
+  obtain ⟨onLoad, onLoadRun, built⟩ := (bind_eq_ok _ _ _).mp built
   cases onLoad with
   | Err _ =>
     simp [core.result.Result.Insts.CoreOpsTry.branch,
@@ -118,7 +121,7 @@ theorem program_tables_fields {prog : BeamcCore.Lift.beam.BeamProgram} {ctx : Co
       LiftAssembly.assemble_program_fields, bind_ok] at built
     simp at built
     subst p
-    exact ⟨rfl, rfl, rfl, rfl, exportRun⟩
+    exact ⟨rfl, rfl, rfl, rfl, exportRun, onLoadRun⟩
 
 /-- Success of the extracted sequential entry point yields its real plan,
 its verified function loop, and the installed program tables. -/
@@ -130,7 +133,9 @@ theorem lift_program_tables {prog : BeamcCore.Lift.beam.BeamProgram} {p : ssa.Ss
       p.atom_table = plan.ctx.atoms.names ∧ p.records = plan.records ∧
       ssa.program.export_rows (alloc.vec.Vec.deref plan.ctx.funcs)
         (alloc.vec.Vec.deref plan.ctx.mods) (alloc.vec.Vec.deref plan.exports_in_order) =
-          ok p.exports := by
+          ok p.exports ∧
+      collect_on_load prog (alloc.vec.Vec.deref plan.ctx.mods) (alloc.vec.Vec.deref plan.fun_keys) =
+        ok (.Ok p.on_load) := by
   unfold lift_program at compiled
   obtain ⟨prepared, prepareRun, compiled⟩ := (bind_eq_ok _ _ _).mp compiled
   cases prepared with
@@ -146,10 +151,11 @@ theorem lift_program_tables {prog : BeamcCore.Lift.beam.BeamProgram} {p : ssa.Ss
     | Ok functions =>
       change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue functions)) _ = _ at compiled
       rw [bind_ok] at compiled
-      obtain ⟨functionsEq, literalsEq, atomsEq, recordsEq, exports⟩ := program_tables_fields compiled
+      obtain ⟨functionsEq, literalsEq, atomsEq, recordsEq, exports, onLoad⟩ := program_tables_fields compiled
       have source := prepared_program (deferOnLoad := false) prepareRun
-      refine ⟨plan, prepareRun, source, ?_, atomsEq, recordsEq, exports⟩
-      rwa [functionsEq, literalsEq, ← source]
+      refine ⟨plan, prepareRun, source, ?_, atomsEq, recordsEq, exports, ?_⟩
+      · rwa [functionsEq, literalsEq, ← source]
+      · rwa [← source]
 
 /-- The planned entry point executes the same production function lift and
 checks its result before accepting a body for the parallel stitch. -/
@@ -188,15 +194,19 @@ theorem lift_finish_tables {plan : Plan} {functions : Functions} {locals : alloc
         functions plan.literals (alloc.vec.Vec.deref locals) =
       ok (.Ok (p.functions, p.literals)) ∧
       p.functions.val.length = functions.val.length ∧
-      p.atom_table = plan.ctx.atoms.names ∧ p.records = plan.records := by
+      p.atom_table = plan.ctx.atoms.names ∧ p.records = plan.records ∧
+      ssa.program.export_rows (alloc.vec.Vec.deref plan.ctx.funcs)
+        (alloc.vec.Vec.deref plan.ctx.mods) (alloc.vec.Vec.deref plan.exports_in_order) = ok p.exports ∧
+      collect_on_load plan.prog (alloc.vec.Vec.deref plan.ctx.mods) (alloc.vec.Vec.deref plan.fun_keys) =
+        ok (.Ok p.on_load) := by
   unfold BeamcCore.Lift.ssa.program.lift_finish at run
   obtain ⟨result, stitched, run⟩ := (bind_eq_ok _ _ _).mp run
   cases result with
   | Err error => cases error <;> simp [bind_eq_ok] at run
   | Ok table =>
     obtain ⟨functions', literals'⟩ := table
-    obtain ⟨funcs, lits, atoms, records, _⟩ := program_tables_fields run
-    refine ⟨by rwa [funcs, lits], ?_, atoms, records⟩
+    obtain ⟨funcs, lits, atoms, records, exports, onLoad⟩ := program_tables_fields run
+    refine ⟨by rwa [funcs, lits], ?_, atoms, records, exports, onLoad⟩
     rw [funcs]
     exact (LiftAssembly.stitch_lifted_functions_spec stitched).1
 
@@ -337,7 +347,8 @@ private theorem append_lifted_function_rows {prog : BeamcCore.Lift.beam.BeamProg
     ∃ (f : ssa.SsaFunction) (newLits : Literals),
       lift_function prog ctx (alloc.vec.Vec.deref literals) id = ok (.Ok (f, newLits)) ∧
       BeamcCore.Lift.ssa.verify.verify_function f = ok (.Ok ()) ∧
-      after.val = functions.val ++ [f] := by
+      after.val = functions.val ++ [f] ∧
+      append_nodes literals (alloc.vec.Vec.deref newLits) = ok pool := by
   unfold append_lifted_function at appended
   obtain ⟨lifted, liftRun, appended⟩ := (bind_eq_ok _ _ _).mp appended
   cases lifted with
@@ -354,11 +365,13 @@ private theorem append_lifted_function_rows {prog : BeamcCore.Lift.beam.BeamProg
     | Ok value =>
       cases value
       simp only [bind_ok] at appended
-      obtain ⟨_, _, appended⟩ := (bind_eq_ok _ _ _).mp appended
+      obtain ⟨newPool, poolRun, appended⟩ := (bind_eq_ok _ _ _).mp appended
       obtain ⟨next, pushed, appended⟩ := (bind_eq_ok _ _ _).mp appended
       have same : next = after := congrArg (fun x => x.2.2) (Result.ok_injective appended)
+      have samePool : newPool = pool := congrArg (fun x => x.2.1) (Result.ok_injective appended)
       subst next
-      exact ⟨f, newLits, liftRun, verifyRun, push_ok _ _ _ pushed⟩
+      subst newPool
+      exact ⟨f, newLits, liftRun, verifyRun, push_ok _ _ _ pushed, poolRun⟩
 
 private theorem extend_lifted_rows {prog : BeamcCore.Lift.beam.BeamProgram} {ctx : Context}
     {literals pool : Literals} {functions after : Functions} {index : Usize}
@@ -366,7 +379,7 @@ private theorem extend_lifted_rows {prog : BeamcCore.Lift.beam.BeamProgram} {ctx
     (appended : append_lifted_function prog ctx literals functions (UScalar.cast .U32 index) =
       ok (.Ok (), pool, after)) :
     after.val.length = index.val + 1 ∧ LiftedRows prog ctx after := by
-  obtain ⟨added, newLits, run, checked, contents⟩ := append_lifted_function_rows appended
+  obtain ⟨added, newLits, run, checked, contents, _⟩ := append_lifted_function_rows appended
   refine ⟨by simp [contents, width], ?_⟩
   intro i f atIndex
   rw [contents] at atIndex
@@ -438,6 +451,218 @@ theorem lift_program_functions_rows {prog : BeamcCore.Lift.beam.BeamProgram} {ct
             omega
   · simp [inv, LiftedRows, alloc.vec.Vec.with_capacity, alloc.vec.Vec.new]
 
+/-- Sequential append and parallel stitch use the same literal copy loop. -/
+private theorem append_nodes_contents {pool nodes out : Literals}
+    (run : append_nodes pool (alloc.vec.Vec.deref nodes) = ok out) :
+    out.val = pool.val ++ nodes.val := by
+  have same : append_nodes pool (alloc.vec.Vec.deref nodes) =
+      ssa.program.stitch_lifted_functions_loop0_loop0 pool nodes 0#usize := by
+    unfold append_nodes append_nodes_loop ssa.program.stitch_lifted_functions_loop0_loop0
+    congr 1
+    funext state
+    rcases state with ⟨current, i⟩
+    simp [append_nodes_loop.body, ssa.program.stitch_lifted_functions_loop0_loop0.body,
+      Slice.index_usize, alloc.vec.Vec.index_slice_index, alloc.vec.Vec.index_usize]
+    rfl
+  rw [same] at run
+  exact LiftAssembly.append_literals run
+
+/-- Both production entry points use the same atom, export, record, and
+on-load tables when they use the same preparation. -/
+theorem sequential_parallel_tables {prog : BeamcCore.Lift.beam.BeamProgram} {plan : Plan}
+    {planned : Functions} {locals : alloc.vec.Vec Literals} {seq parallel : ssa.SsaProgram}
+    (prepared : lift_prepare prog = ok (.Ok plan))
+    (sequential : lift_program prog = ok (.Ok seq))
+    (finished : BeamcCore.Lift.ssa.program.lift_finish plan planned locals = ok (.Ok parallel)) :
+    seq.atom_table = parallel.atom_table ∧ seq.exports = parallel.exports ∧
+      seq.on_load = parallel.on_load ∧ seq.records = parallel.records := by
+  obtain ⟨actual, actualPlan, source, _, atomsSeq, recordsSeq, exportsSeq, onLoadSeq⟩ :=
+    lift_program_tables sequential
+  have planEq := core.result.Result.Ok.inj (Result.ok_injective (actualPlan.symm.trans prepared))
+  subst actual
+  obtain ⟨_, _, atomsPar, recordsPar, exportsPar, onLoadPar⟩ := lift_finish_tables finished
+  rw [source] at onLoadPar
+  exact ⟨atomsSeq.trans atomsPar.symm,
+    Result.ok_injective (exportsSeq.symm.trans exportsPar),
+    core.result.Result.Ok.inj (Result.ok_injective (onLoadSeq.symm.trans onLoadPar)),
+    recordsSeq.trans recordsPar.symm⟩
+
+/-- The remaining local relocation obligation compares two real lifts of
+one function with a common prepared literal prefix. The instruction rows
+are related at the offset computed by the actual stitcher. -/
+def LiteralRelocation (plan : Plan) (index : Usize) (largerPool : Literals) : Prop :=
+  ∀ (initialFn shiftedFn : ssa.SsaFunction)
+    (initialLocals shiftedLocals : Literals) (delta : U32),
+    BeamcCore.Lift.ssa.program.lift_planned plan index = ok (.Ok (initialFn, initialLocals)) →
+    lift_function plan.prog plan.ctx (alloc.vec.Vec.deref largerPool) (UScalar.cast .U32 index) =
+      ok (.Ok (shiftedFn, shiftedLocals)) →
+    UScalar.cast .U32 (alloc.vec.Vec.len largerPool) -
+        UScalar.cast .U32 (alloc.vec.Vec.len plan.literals) = ok delta →
+    shiftedLocals = initialLocals ∧
+    shiftedFn = { initialFn with blocks := shiftedFn.blocks } ∧
+    shiftedFn.blocks.val.length = initialFn.blocks.val.length ∧
+    ∀ (row : Nat) original, initialFn.blocks.val[row]? = some original →
+      ∃ updated, shiftedFn.blocks.val[row]? = some updated ∧
+        RebaseLiterals.RebasedBlock (UScalar.cast .U32 (alloc.vec.Vec.len plan.literals))
+          delta original updated
+
+private theorem literal_relocation_same_pool (plan : Plan) (index : Usize) :
+    LiteralRelocation plan index plan.literals := by
+  intro first second firstLits secondLits delta planned sequential shift
+  have run := (planned_function_verified planned).1
+  rw [sequential] at run
+  obtain ⟨sameBody, sameLits⟩ := Prod.mk.inj (core.result.Result.Ok.inj (Result.ok_injective run))
+  subst second secondLits
+  have arithmetic := UScalar.sub_equiv (UScalar.cast .U32 (alloc.vec.Vec.len plan.literals))
+    (UScalar.cast .U32 (alloc.vec.Vec.len plan.literals))
+  rw [shift] at arithmetic
+  have zero : delta = 0#u32 := UScalar.eq_of_val_eq (by simpa using arithmetic.2.1)
+  subst delta
+  refine ⟨rfl, rfl, rfl, ?_⟩
+  exact (RebaseLiterals.rebase_literals_spec (source := first)
+    (base := UScalar.cast .U32 (alloc.vec.Vec.len plan.literals)) (delta := 0#u32)
+    (out := first) (by simp [ssa.program.rebase_literals])).2.2
+
+private theorem sequential_stitch_rows {plan : Plan} {planned stitched functions : Functions}
+    {locals : alloc.vec.Vec Literals} {pool stitchPool : Literals}
+    (relocation : ∀ (index : Usize) (pool : Literals), index.val < plan.ctx.funcs.val.length →
+      pool.val = LiftAssembly.poolPrefix plan.literals (alloc.vec.Vec.deref locals) index.val →
+      LiteralRelocation plan index pool)
+    (width : planned.val.length = plan.ctx.funcs.val.length)
+    (localCount : locals.val.length = planned.val.length)
+    (plannedLift : ∀ (i : Usize) f localLits,
+      planned.val[i.val]? = some f → locals.val[i.val]? = some localLits →
+        BeamcCore.Lift.ssa.program.lift_planned plan i = ok (.Ok (f, localLits)))
+    (seq : lift_program_functions plan.prog plan.ctx plan.literals = ok (.Ok functions, pool))
+    (par : ssa.program.stitch_lifted_functions (alloc.vec.Vec.len plan.ctx.funcs)
+      planned plan.literals (alloc.vec.Vec.deref locals) = ok (.Ok (stitched, stitchPool))) :
+    functions = stitched ∧ pool = stitchPool := by
+  obtain ⟨stitchedCount, stitchContents, stitchRows⟩ := LiftAssembly.stitch_lifted_functions_spec par
+  let n := alloc.vec.Vec.len plan.ctx.funcs
+  let prefixAt := LiftAssembly.poolPrefix plan.literals (alloc.vec.Vec.deref locals)
+  let inv (s : Literals × Functions × Usize) :=
+    s.1.val = prefixAt s.2.2.val ∧ s.2.2.val ≤ n.val ∧ s.2.1.val = stitched.val.take s.2.2.val
+  let post (out : core.result.Result Functions CompileError × Literals) :=
+    match out.1 with
+    | .Err _ => True
+    | .Ok fs => fs = stitched ∧ out.2 = stitchPool
+  have count : n.val = planned.val.length := by simpa [n] using width.symm
+  unfold lift_program_functions lift_program_functions_loop at seq
+  apply BeamcProofs.Opt.Escape.loop_success _ inv post ?_ ?_ _ _ ?_ seq
+  · rintro ⟨current, fs, index⟩ next ⟨poolAt, within, contents⟩ step
+    change index.val ≤ n.val at within
+    change current.val = prefixAt index.val at poolAt
+    change fs.val = stitched.val.take index.val at contents
+    simp only [lift_program_functions_loop.body, lift, bind_ok] at step
+    split at step
+    · simp at step
+    · rename_i notEnd
+      have beforeEnd : index.val < n.val := by
+        have different : index.val ≠ n.val := fun e => notEnd (UScalar.eq_of_val_eq e)
+        omega
+      have atRow : index.val < planned.val.length := count ▸ beforeEnd
+      have atLocal : index.val < locals.val.length := localCount.symm ▸ atRow
+      let original := planned.val[index.val]
+      let localLits := locals.val[index.val]
+      have originalAt : planned.val[index.val]? = some original := List.getElem?_eq_getElem atRow
+      have localAt : locals.val[index.val]? = some localLits := List.getElem?_eq_getElem atLocal
+      obtain ⟨⟨outcome, nextPool, after⟩, app, step⟩ := (bind_eq_ok _ _ _).mp step
+      cases outcome with
+      | Err _ => simp at step
+      | Ok tag =>
+        cases tag
+        obtain ⟨successor, advanced, step⟩ := (bind_eq_ok _ _ _).mp step
+        simp at step
+        subst next
+        obtain ⟨added, newLits, lifted, _, assembled, appendRun⟩ := append_lifted_function_rows app
+        obtain ⟨moved, movedAt, _, stitchedPrefix, stitchDelta, prefixEq, stitchShift, stitchRun⟩ :=
+          stitchRows index.val original originalAt
+        have samePrefix : stitchedPrefix = current := (alloc.vec.Vec.eq_iff _ _).mpr
+          (prefixEq.trans poolAt.symm)
+        subst stitchedPrefix
+        obtain ⟨sameLits, sameShape, sameCount, shiftedRows⟩ :=
+          relocation index current beforeEnd poolAt original added localLits newLits stitchDelta
+            (plannedLift index original localLits originalAt localAt) lifted stitchShift
+        have sameBody := LiftLiteral.rebase_identifies_function stitchRun sameShape sameCount shiftedRows
+        subst moved
+        have position : stitched.val[index.val] = added := by
+          have inResult : index.val < stitched.val.length := stitchedCount ▸ atRow
+          exact Option.some.inj ((List.getElem?_eq_getElem inResult).symm.trans movedAt)
+        have advance := add1_ok _ _ advanced
+        refine ⟨?_, ?_, ?_⟩
+        · change nextPool.val = prefixAt successor.val
+          rw [append_nodes_contents appendRun, sameLits, poolAt, advance]
+          simp only [prefixAt, LiftAssembly.poolPrefix, BeamcProofs.Ssa.deref_val,
+            List.take_succ_eq_append_getElem atLocal, List.flatMap_append, List.flatMap_singleton,
+            List.append_assoc]
+          rfl
+        · change successor.val ≤ n.val
+          omega
+        · change after.val = stitched.val.take successor.val
+          have inResult : index.val < stitched.val.length := stitchedCount ▸ atRow
+          rw [assembled, advance, contents, List.take_succ_eq_append_getElem inResult, position]
+  · rintro ⟨current, fs, index⟩ out ⟨poolAt, _, contents⟩ step
+    simp only [lift_program_functions_loop.body, lift, bind_ok] at step
+    split at step
+    · rename_i atEnd
+      simp at step
+      subst out
+      have ending : index.val = planned.val.length := (congrArg UScalar.val atEnd).trans count
+      change fs.val = stitched.val.take index.val at contents
+      rw [ending, ← stitchedCount, List.take_length] at contents
+      have contentsEq : current.val = stitchPool.val := by
+        change current.val = prefixAt index.val at poolAt
+        rw [poolAt, ending, stitchContents, BeamcProofs.Ssa.deref_val, localCount]
+      exact ⟨(alloc.vec.Vec.eq_iff _ _).mpr contents, (alloc.vec.Vec.eq_iff _ _).mpr contentsEq⟩
+    · obtain ⟨⟨outcome, _, _⟩, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      cases outcome with
+      | Ok _ => simp [bind_eq_ok] at step
+      | Err _ =>
+        simp at step
+        subst out
+        exact True.intro
+  · simp [inv, prefixAt, LiftAssembly.poolPrefix, alloc.vec.Vec.with_capacity, alloc.vec.Vec.new]
+
+/-- The program-level equivalence reduces to the relocation invariant for
+one actual function lift. The sequential loop and parallel stitch choose
+the same prefixes and match every row, including all program tables. -/
+theorem sequential_parallel_of_literal_relocation
+    {prog : BeamcCore.Lift.beam.BeamProgram} {plan : Plan} {planned : Functions}
+    {locals : alloc.vec.Vec Literals} {seq parallel : ssa.SsaProgram}
+    (prepared : lift_prepare prog = ok (.Ok plan))
+    (sequential : lift_program prog = ok (.Ok seq))
+    (finished : BeamcCore.Lift.ssa.program.lift_finish plan planned locals = ok (.Ok parallel))
+    (relocation : ∀ (index : Usize) (pool : Literals), index.val < plan.ctx.funcs.val.length →
+      pool.val = LiftAssembly.poolPrefix plan.literals (alloc.vec.Vec.deref locals) index.val →
+      LiteralRelocation plan index pool)
+    (plannedLift : ∀ (i : Usize) f localLits,
+      planned.val[i.val]? = some f → locals.val[i.val]? = some localLits →
+        BeamcCore.Lift.ssa.program.lift_planned plan i = ok (.Ok (f, localLits))) :
+    seq = parallel := by
+  obtain ⟨actual, actualPlan, source, seqRows, _, _, _, _⟩ := lift_program_tables sequential
+  have planEq := core.result.Result.Ok.inj (Result.ok_injective (actualPlan.symm.trans prepared))
+  subst actual
+  rw [← source] at seqRows
+  obtain ⟨stitchRun, _, _, _, _, _⟩ := lift_finish_tables finished
+  have widths : planned.val.length = plan.ctx.funcs.val.length ∧
+      locals.val.length = planned.val.length := by
+    by_contra unequal
+    have mismatch : planned.val.length ≠ (alloc.vec.Vec.len plan.ctx.funcs).val ∨
+        (alloc.vec.Vec.deref locals).val.length ≠ planned.val.length := by
+      by_cases count : planned.val.length = plan.ctx.funcs.val.length
+      · right
+        intro equal
+        exact unequal ⟨count, by simpa using equal⟩
+      · exact Or.inl (by simpa using count)
+    rw [LiftAssembly.stitch_wrong_count _ _ _ _ mismatch] at stitchRun
+    cases Result.ok_injective stitchRun
+  obtain ⟨functionsEq, literalsEq⟩ :=
+    sequential_stitch_rows relocation widths.1 widths.2 plannedLift seqRows stitchRun
+  obtain ⟨atoms, exports, onLoad, records⟩ := sequential_parallel_tables prepared sequential finished
+  cases seq
+  cases parallel
+  simp_all
+
 /-- A selected FullSSA callee comes from a verified execution of the
 production lifter. Its function row is installed by the sequential entry
 point and its module comes from the same BEAM program used to prepare it. -/
@@ -456,7 +681,7 @@ theorem lifted_program_callee {prog : BeamcCore.Lift.beam.BeamProgram}
       f.param_types.val = List.replicate info.arity.val .Term ∧
       BeamcCore.Lift.ssa.verify.verify_function f = ok (.Ok ()) ∧
       ∃ emitted, ssa.verify.compact_and_mark_loops_core emitted = ok (.Ok f.blocks) := by
-  obtain ⟨plan, prepared, _, lifted, atoms, _, _⟩ := lift_program_tables compiled
+  obtain ⟨plan, prepared, _, lifted, atoms, _, _, _⟩ := lift_program_tables compiled
   let index := UScalar.cast .Usize id
   have number : index.val = id.val := BeamcProofs.Ssa.cast_usize id
   have roundtrip : UScalar.cast .U32 index = id := by
@@ -470,5 +695,25 @@ theorem lifted_program_callee {prog : BeamcCore.Lift.beam.BeamProgram}
   have atomTable := (CoreToFullSsa.program_tables projected).1
   exact ⟨plan, info, m, pc, prepared, infoRow, moduleRow, funName, arity, callee,
     atomTable.trans (congrArg alloc.vec.Vec.val atoms), params, verified, compacted⟩
+
+/-- When every function starts at the prepared literal base, the production
+entry points yield exactly the same program. The last function may add any
+number of fresh literals: there is no later function to rebase. -/
+theorem sequential_parallel_at_prepared_base
+    {prog : BeamcCore.Lift.beam.BeamProgram} {plan : Plan} {planned : Functions}
+    {locals : alloc.vec.Vec Literals} {seq parallel : ssa.SsaProgram}
+    (prepared : lift_prepare prog = ok (.Ok plan))
+    (sequential : lift_program prog = ok (.Ok seq))
+    (finished : BeamcCore.Lift.ssa.program.lift_finish plan planned locals = ok (.Ok parallel))
+    (sameBase : ∀ i < plan.ctx.funcs.val.length,
+      LiftAssembly.poolPrefix plan.literals (alloc.vec.Vec.deref locals) i = plan.literals.val)
+    (plannedLift : ∀ (i : Usize) f localLits,
+      planned.val[i.val]? = some f → locals.val[i.val]? = some localLits →
+        BeamcCore.Lift.ssa.program.lift_planned plan i = ok (.Ok (f, localLits))) :
+    seq = parallel := by
+  apply sequential_parallel_of_literal_relocation prepared sequential finished _ plannedLift
+  intro index pool inside prefixEq
+  obtain rfl := (alloc.vec.Vec.eq_iff _ _).mpr (prefixEq.trans (sameBase index.val inside))
+  exact literal_relocation_same_pool plan index
 
 end BeamcProofs.Sim.BeamToSsa.LiftProgram

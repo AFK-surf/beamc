@@ -11,12 +11,11 @@ open BeamcProofs.Opt.Extracted
 open Spec FullMachine
 
 private abbrev ProgramContext := BeamcCore.Lift.ssa.program.ProgCtx
-open BeamcCore.Lift.ssa.lift (lift_function)
+open BeamcCore.Lift.ssa.lift (FnLift lift_function)
 
-/-- A successful production lift uses its selected function and module rows.
-It builds the boxed calling convention and one term parameter per argument
-after the real CFG analysis and emission have succeeded. -/
-theorem lift_function_metadata {prog : BeamcCore.Lift.beam.BeamProgram} {ctx : ProgramContext} {lits : Slice ssa.LitNode}
+/-- Recover the successful emission state and the exact compactor input
+from the real function entry point, along with the selected function rows. -/
+theorem lift_function_emission {prog : BeamcCore.Lift.beam.BeamProgram} {ctx : ProgramContext} {lits : Slice ssa.LitNode}
     {id : ssa.FuncId} {f : ssa.SsaFunction} {newLits : alloc.vec.Vec ssa.LitNode}
     (run : lift_function prog ctx lits id = ok (.Ok (f, newLits))) :
     ∃ (info : ssa.program.FuncInfo) (m : beam.BeamModule) (mc : ssa.program.ModCtx),
@@ -26,7 +25,12 @@ theorem lift_function_metadata {prog : BeamcCore.Lift.beam.BeamProgram} {ctx : P
       f.id = id ∧ f.mod_atom = mc.mod_atom ∧ f.fun_atom = info.fun_atom ∧
       f.arity = UScalar.cast .U16 info.arity ∧ f.conv = .Boxed ∧
       f.param_types.val = List.replicate info.arity.val .Term ∧
-      ∃ emitted, ssa.verify.compact_and_mark_loops_core emitted = ok (.Ok f.blocks) := by
+      ∃ ready emitted : FnLift,
+        FnLift.lift_all ready
+          { atoms := alloc.vec.Vec.deref ctx.atoms.names, extra := ctx.extra, m, mc, lits } =
+          ok (.Ok (), emitted) ∧
+        ssa.verify.compact_and_mark_loops_core emitted.blocks = ok (.Ok f.blocks) ∧
+        f.val_types = emitted.val_types ∧ newLits = emitted.new_lits := by
   unfold lift_function at run
   simp only [lift, bind_ok] at run
   obtain ⟨info, readInfo, run⟩ := (bind_eq_ok _ _ _).mp run
@@ -59,11 +63,12 @@ theorem lift_function_metadata {prog : BeamcCore.Lift.beam.BeamProgram} {ctx : P
         | Ok _ =>
           simp [bind_ok] at run
           obtain ⟨liveState, _, run⟩ := (bind_eq_ok _ _ _).mp run
-          obtain ⟨⟨bodyResult, lowered⟩, _, run⟩ := (bind_eq_ok _ _ _).mp run
+          obtain ⟨⟨bodyResult, lowered⟩, emitted, run⟩ := (bind_eq_ok _ _ _).mp run
           cases bodyResult with
           | Err _ =>
             simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual, bind_ok] at run
-          | Ok _ =>
+          | Ok value =>
+            cases value
             simp [bind_ok] at run
             obtain ⟨compacted, compactRun, run⟩ := (bind_eq_ok _ _ _).mp run
             cases compacted with
@@ -88,11 +93,30 @@ theorem lift_function_metadata {prog : BeamcCore.Lift.beam.BeamProgram} {ctx : P
               · rw [← cast_usize info.module, List.getElem?_eq_getElem moduleBound, ← moduleEq]
               · rw [← cast_usize info.module, List.getElem?_eq_getElem contextBound, ← contextEq]
               · simpa only [cast_usize] using values
-              · refine ⟨lowered.blocks, ?_⟩
+              · refine ⟨liveState, lowered, emitted, ?_, rfl, rfl⟩
                 unfold BeamcCore.Lift.ssa.verify.compact_and_mark_loops at compactRun
                 obtain ⟨coreResult, coreRun, reported⟩ := (bind_eq_ok _ _ _).mp compactRun
                 cases coreResult <;> simp [bind_eq_ok] at reported
                 simpa [reported] using coreRun
+
+/-- A successful production lift uses its selected function and module rows.
+It builds the boxed calling convention and one term parameter per argument. -/
+theorem lift_function_metadata {prog : BeamcCore.Lift.beam.BeamProgram} {ctx : ProgramContext}
+    {lits : Slice ssa.LitNode} {id : ssa.FuncId} {f : ssa.SsaFunction}
+    {newLits : alloc.vec.Vec ssa.LitNode}
+    (run : lift_function prog ctx lits id = ok (.Ok (f, newLits))) :
+    ∃ (info : ssa.program.FuncInfo) (m : beam.BeamModule) (mc : ssa.program.ModCtx),
+      ctx.funcs.val[id.val]? = some info ∧
+      prog.modules.val[info.module.val]? = some m ∧
+      ctx.mods.val[info.module.val]? = some mc ∧
+      f.id = id ∧ f.mod_atom = mc.mod_atom ∧ f.fun_atom = info.fun_atom ∧
+      f.arity = UScalar.cast .U16 info.arity ∧ f.conv = .Boxed ∧
+      f.param_types.val = List.replicate info.arity.val .Term ∧
+      ∃ emitted, ssa.verify.compact_and_mark_loops_core emitted = ok (.Ok f.blocks) := by
+  obtain ⟨info, m, mc, infoAt, moduleAt, contextAt, sameId, moduleAtom, functionAtom,
+    arity, convention, params, _, emitted, _, compacted, _, _⟩ := lift_function_emission run
+  exact ⟨info, m, mc, infoAt, moduleAt, contextAt, sameId, moduleAtom, functionAtom,
+    arity, convention, params, emitted.blocks, compacted⟩
 
 /-- If a lifted function is installed at its production table index, the
 program projection resolves that same function and uses its module identity. -/

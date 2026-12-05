@@ -300,23 +300,19 @@ theorem cons_get_steps (runtime : Runtime World) (beamProgram : FullBeam.Program
     · simp [FullSsa.step, targetAt, FullSsa.exec, FullSsa.execPrim, CoreToFullSsa.operand,
         FullSsa.Operand.read, targetRead, Prim.eval, FullSsa.bindResults]
 
-/-- The production dispatcher advances over a register move without consuming
-a second instruction or allocating a CoreSSA instruction. -/
-theorem move_x_dispatch (state : LiftState) (input : LiftInput) (index block : Usize)
-    {ins : beam.BeamInstr} {src dst : U32} {id : ssa.ValId}
+/-- The production MOVE dispatcher reads the first operand and writes the
+second, using the resulting register map without consuming extra operands. -/
+theorem move_dispatch (state readState after : LiftState) (input : LiftInput) (index block : Usize)
+    {ins : beam.BeamInstr} {src dst : beam.BeamArg} {id : ssa.ValId}
     (atIndex : input.m.code.val[index.val]? = some ins)
     (opcode : ins.opcode = 64#u16)
-    (arguments : ins.args.val = [.XReg src, .XReg dst])
-    (binding : state.regs.val[src.val]? = some (some id))
-    (inside : dst.val < state.regs.val.length) :
-    ∃ regs : alloc.vec.Vec (Option ssa.ValId),
-      FnLift.lift_instr state input index block = ok (.Ok 0#usize, { state with regs }) ∧
-      regs.val = state.regs.val.set dst.val (some id) := by
-  obtain ⟨regs, written, shape⟩ := write_x_register state input index dst id inside
-  refine ⟨regs, ?_, shape⟩
+    (arguments : ins.args.val = [src, dst])
+    (read : FnLift.read state input src index = ok (.Ok id, readState))
+    (written : FnLift.write readState input dst id index = ok (.Ok (), after)) :
+    FnLift.lift_instr state input index block = ok (.Ok 0#usize, after) := by
   have instruction := indexed_of_getElem? input.m.code index ins atIndex
-  have readSource := indexed_of_getElem? ins.args 0#usize (.XReg src) (by simp [arguments])
-  have readDestination := indexed_of_getElem? ins.args 1#usize (.XReg dst) (by simp [arguments])
+  have readSource := indexed_of_getElem? ins.args 0#usize src (by simp [arguments])
+  have readDestination := indexed_of_getElem? ins.args 1#usize dst (by simp [arguments])
   unfold FnLift.lift_instr
   rw [instruction, bind_ok, opcode]
   change (do
@@ -340,8 +336,23 @@ theorem move_x_dispatch (state : LiftState) (input : LiftInput) (index block : U
       let err ← core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
         Usize (core.convert.FromSame CompileError) residual
       ok (err, readState)) = _
-  simp [readSource, readDestination, read_x_register state input index binding,
+  simp [readSource, readDestination, read,
     written, core.result.Result.Insts.CoreOpsTry.branch]
+
+/-- An X-to-X move updates its destination name without emitting a CoreSSA instruction. -/
+theorem move_x_dispatch (state : LiftState) (input : LiftInput) (index block : Usize)
+    {ins : beam.BeamInstr} {src dst : U32} {id : ssa.ValId}
+    (atIndex : input.m.code.val[index.val]? = some ins)
+    (opcode : ins.opcode = 64#u16)
+    (arguments : ins.args.val = [.XReg src, .XReg dst])
+    (binding : state.regs.val[src.val]? = some (some id))
+    (inside : dst.val < state.regs.val.length) :
+    ∃ regs : alloc.vec.Vec (Option ssa.ValId),
+      FnLift.lift_instr state input index block = ok (.Ok 0#usize, { state with regs }) ∧
+      regs.val = state.regs.val.set dst.val (some id) := by
+  obtain ⟨regs, written, shape⟩ := write_x_register state input index dst id inside
+  exact ⟨regs, move_dispatch state state { state with regs } input index block atIndex opcode arguments
+    (read_x_register state input index binding) written, shape⟩
 
 /-- A BEAM register move is a silent source step. Its two real Rust operand
 operations preserve the register relation without changing the target machine
