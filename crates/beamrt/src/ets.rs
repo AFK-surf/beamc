@@ -2,10 +2,11 @@
 //! (Track 5: opus-nif-dist-ets).
 //!
 //! * `set` / `bag` / `duplicate_bag`: hash-sharded (`write_concurrency` → 64
-//!   shards, else 1), each shard an `RwLock` (concurrent readers) over an
+//!   shards, else 1), each shard a [`lock::TableLock`] (concurrent readers, distributed
+//!   per thread with `read_concurrency`) over an
 //!   insertion-ordered open-addressing hash table ([`hashed`]): lookups are one
 //!   `hash_exact` + one `=:=` compare; `first`/`next` follow insertion order.
-//! * `ordered_set`: one `RwLock<BTreeMap>` in Erlang term order (`==` keys).
+//! * `ordered_set`: one `TableLock<BTreeMap>` in Erlang term order (`==` keys).
 //! * Objects are cloned off-heap into [`OwnedTerm`]s on insert and copied
 //!   back onto the caller's heap on read, exactly like ERTS.
 //! * Multi-object `insert`/`insert_new` lock all touched shards in index order
@@ -14,6 +15,7 @@
 
 pub mod counters;
 pub mod hashed;
+pub mod lock;
 pub mod ms;
 pub mod pterm;
 
@@ -22,11 +24,13 @@ use crate::nif::heap::{self, Heap, OwnedTerm, Term, View};
 use crate::term::Eterm;
 use core::cmp::Ordering;
 use core::marker::PhantomData;
+use std::rc::Rc;
 use std::borrow::Borrow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Bound;
 use std::sync::atomic::{AtomicU64, AtomicU8, AtomicUsize, Ordering as AO};
-use std::sync::{Arc, Mutex, OnceLock, RwLock, RwLockWriteGuard};
+use lock::TableLock;
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 pub use counters::{Atomics, Counters};
 use hashed::{HashShard, Objs};
@@ -258,8 +262,58 @@ pub enum EtsError {
 
 const SHARDS_WRITE_CONCURRENT: usize = 64;
 
-type Shard = RwLock<HashShard>;
-type ShardGuard<'a> = RwLockWriteGuard<'a, HashShard>;
+type Shard = TableLock<HashShard>;
+type ShardGuard<'a> = lock::WriteGuard<'a, HashShard>;
+
+impl lock::Clear for HashShard {
+    fn clear_all(&mut self) {
+        self.clear();
+    }
+}
+
+impl lock::Clear for BTreeMap<Key<Equal>, OwnedTerm> {
+    fn clear_all(&mut self) {
+        self.clear();
+    }
+}
+
+/// Object count. With `write_concurrency` it is decentralized (as ERTS's
+/// `decentralized_counters`): each thread adds to its own cache line and readers sum the
+/// stripes, so concurrent writers never share a counter line.
+struct Size(Box<[SizeStripe]>);
+
+#[repr(align(64))]
+struct SizeStripe(core::sync::atomic::AtomicIsize);
+
+const SIZE_STRIPES: usize = 16;
+
+impl Size {
+    fn new(decentralized: bool) -> Self {
+        let n = if decentralized { SIZE_STRIPES } else { 1 };
+        Size((0..n).map(|_| SizeStripe(Default::default())).collect())
+    }
+
+    #[inline]
+    fn add(&self, n: isize) {
+        let i = if self.0.len() == 1 { 0 } else { size_stripe() };
+        self.0[i].0.fetch_add(n, AO::Relaxed);
+    }
+
+    fn get(&self) -> usize {
+        let sum: isize = self.0.iter().map(|s| s.0.load(AO::Relaxed)).sum();
+        sum.max(0) as usize
+    }
+}
+
+fn size_stripe() -> usize {
+    thread_local! {
+        static S: usize = {
+            static NEXT: AtomicUsize = AtomicUsize::new(0);
+            NEXT.fetch_add(1, AO::Relaxed) % SIZE_STRIPES
+        };
+    }
+    S.try_with(|s| *s).unwrap_or(0)
+}
 
 enum Store {
     Hashed {
@@ -267,7 +321,7 @@ enum Store {
         bag: bool,
         dup: bool,
     },
-    Ordered(RwLock<BTreeMap<Key<Equal>, OwnedTerm>>),
+    Ordered(TableLock<BTreeMap<Key<Equal>, OwnedTerm>>),
 }
 
 /// An ETS table.
@@ -281,7 +335,7 @@ pub struct Table {
     owner: AtomicU64,
     heir: Mutex<Option<(OwnedTerm, OwnedTerm)>>,
     store: Store,
-    size: AtomicUsize,
+    size: Size,
     deleted: std::sync::atomic::AtomicBool,
 }
 
@@ -339,7 +393,7 @@ pub fn new_table(name: Term, opts: TableOpts, owner: Term) -> Result<Arc<Table>,
         return Err(EtsError::Badarg);
     }
     let store = match opts.ty {
-        TableType::OrderedSet => Store::Ordered(RwLock::new(BTreeMap::new())),
+        TableType::OrderedSet => Store::Ordered(TableLock::new(BTreeMap::new(), opts.read_concurrency)),
         t => {
             let n = if opts.write_concurrency {
                 SHARDS_WRITE_CONCURRENT
@@ -348,7 +402,7 @@ pub fn new_table(name: Term, opts: TableOpts, owner: Term) -> Result<Arc<Table>,
             };
             Store::Hashed {
                 shards: (0..n)
-                    .map(|_| RwLock::new(HashShard::new(opts.keypos)))
+                    .map(|_| TableLock::new(HashShard::new(opts.keypos), opts.read_concurrency))
                     .collect(),
                 bag: t != TableType::Set,
                 dup: t == TableType::DuplicateBag,
@@ -359,6 +413,7 @@ pub fn new_table(name: Term, opts: TableOpts, owner: Term) -> Result<Arc<Table>,
         .heir
         .map(|(p, d)| (OwnedTerm::new(p), OwnedTerm::new(d)));
     let access = AtomicU8::new(opts.access.as_u8());
+    let size = Size::new(opts.write_concurrency);
     let tab = Arc::new(Table {
         tid: NEXT_TID.fetch_add(1, AO::Relaxed),
         name: AtomicU64::new(name),
@@ -367,7 +422,7 @@ pub fn new_table(name: Term, opts: TableOpts, owner: Term) -> Result<Arc<Table>,
         owner: AtomicU64::new(owner),
         heir: Mutex::new(heir),
         store,
-        size: AtomicUsize::new(0),
+        size,
         deleted: std::sync::atomic::AtomicBool::new(false),
     });
     let mut r = registry().write().unwrap_or_else(|e| e.into_inner());
@@ -391,26 +446,55 @@ thread_local! {
     /// schedulers bounce. A `tid` is never reused and a name only moves to another table
     /// after the first one is deleted or renamed, so a cached table that is not deleted
     /// (and still carries the looked-up name for named lookups) is still valid.
-    /// `Weak`: the cache never keeps a deleted table's objects alive.
-    static RECENT_TABLES: core::cell::RefCell<Vec<(Term, std::sync::Weak<Table>)>> =
+    ///
+    /// The cache holds the tables strongly so a hit hands out a [`TableRef`] without
+    /// touching the table's shared reference count. A deleted table's objects are freed by
+    /// [`drop_table`] itself, so a cached entry only keeps the empty table alive until the
+    /// next miss on this thread prunes it.
+    static RECENT_TABLES: core::cell::RefCell<Vec<(Term, TableRef)>> =
         const { core::cell::RefCell::new(Vec::new()) };
+}
+
+/// A thread-local reference that can outlive a cache eviction.
+#[derive(Clone)]
+#[allow(clippy::redundant_allocation, reason = "Cache hits clone only the thread-local Rc")]
+pub(crate) struct TableRef(Rc<Arc<Table>>);
+
+impl TableRef {
+    /// An owned reference for callers that keep the table past the BIF.
+    pub(crate) fn to_arc(&self) -> Arc<Table> {
+        Arc::clone(&self.0)
+    }
+}
+
+impl core::ops::Deref for TableRef {
+    type Target = Table;
+
+    fn deref(&self) -> &Table {
+        &self.0
+    }
 }
 
 /// Resolves a table by name atom or `tid()` (encoded as the small integer returned by [`Table::tid`]).
 pub fn whereis(tab: Term) -> Option<Arc<Table>> {
+    whereis_ref(tab).map(|t| t.to_arc())
+}
+
+/// [`whereis`] for the duration of a BIF, without shared reference-count traffic on a cache hit.
+pub(crate) fn whereis_ref(tab: Term) -> Option<TableRef> {
     let by_name = heap::is_atom(tab);
-    let cached = RECENT_TABLES
+    let valid = |t: &Table| !t.deleted.load(AO::Acquire) && (!by_name || t.name() == tab);
+    let hit = RECENT_TABLES
         .try_with(|c| {
-            let c = c.borrow();
-            c.iter()
-                .find(|(t, _)| *t == tab)
-                .and_then(|(_, w)| w.upgrade())
-                .filter(|t| !t.deleted.load(AO::Acquire) && (!by_name || t.name() == tab))
+            c.borrow()
+                .iter()
+                .find(|(t, a)| *t == tab && valid(a))
+                .map(|(_, a)| a.clone())
         })
         .ok()
         .flatten();
-    if cached.is_some() {
-        return cached;
+    if hit.is_some() {
+        return hit;
     }
     let found = {
         let r = registry().read().unwrap_or_else(|e| e.into_inner());
@@ -421,13 +505,14 @@ pub fn whereis(tab: Term) -> Option<Arc<Table>> {
             r.by_tid.get(&id).cloned()
         }
     }?;
+    let found = TableRef(Rc::new(found));
     let _ = RECENT_TABLES.try_with(|c| {
         let mut c = c.borrow_mut();
-        c.retain(|(t, w)| *t != tab && w.strong_count() > 0);
+        c.retain(|(t, a)| *t != tab && !a.deleted.load(AO::Acquire));
         if c.len() >= WHEREIS_CACHE {
             c.remove(0);
         }
-        c.push((tab, Arc::downgrade(&found)));
+        c.push((tab, found.clone()));
     });
     Some(found)
 }
@@ -462,13 +547,23 @@ pub fn delete_table(tab: &Table, caller: Term) -> Result<(), EtsError> {
 }
 
 fn drop_table(tab: &Table) {
-    tab.deleted.store(true, AO::Release);
     let mut r = registry().write().unwrap_or_else(|e| e.into_inner());
+    if tab.deleted.swap(true, AO::AcqRel) {
+        return;
+    }
     r.by_tid.remove(&tab.tid);
     if tab.opts.named_table {
         r.by_name.remove(&heap::atom_id(tab.name()));
     }
     LIVE_TABLES.store(r.by_tid.len(), AO::SeqCst);
+    drop(r);
+    tab.heir.lock().unwrap_or_else(|e| e.into_inner()).take();
+    // Free the objects now: per-thread `whereis` caches may keep the (empty) table itself
+    // alive for a while, and a closed lock drops whatever a racing write puts back.
+    match &tab.store {
+        Store::Hashed { shards, .. } => shards.iter().for_each(TableLock::close),
+        Store::Ordered(m) => m.close(),
+    }
 }
 
 /// Process exit hook: deletes the tables `pid` owns, or hands them to their heir.
@@ -632,7 +727,11 @@ impl Table {
             }
         }
         if let Some(h) = new_heir {
-            *self.heir.lock().unwrap_or_else(|e| e.into_inner()) = h;
+            let mut heir = self.heir.lock().unwrap_or_else(|e| e.into_inner());
+            if self.deleted.load(AO::Acquire) {
+                return Err(EtsError::NoTable);
+            }
+            *heir = h;
         }
         if let Some(a) = new_access {
             self.access.store(a.as_u8(), AO::Release);
@@ -663,7 +762,11 @@ impl Table {
     }
 
     pub fn size(&self) -> usize {
-        self.size.load(AO::Relaxed)
+        // A write racing the deletion may still count an object its closed lock drops.
+        if self.deleted.load(AO::Acquire) {
+            return 0;
+        }
+        self.size.get()
     }
 
     /// Approximate memory in words (`ets:info(T, memory)`).
@@ -730,7 +833,7 @@ impl Table {
                     return Ok(false);
                 }
                 if shard.put(h, k, o, *bag, *dup) {
-                    self.size.fetch_add(1, AO::Relaxed);
+                    self.size.add(1);
                 }
             }
             Store::Hashed { shards, bag, dup } => {
@@ -754,7 +857,7 @@ impl Table {
                 for ((&o, &k), &h) in objs.iter().zip(keys.iter()).zip(&hashes) {
                     let gi = slot(&guards, h);
                     if guards[gi].1.put(h, k, o, *bag, *dup) {
-                        self.size.fetch_add(1, AO::Relaxed);
+                        self.size.add(1);
                     }
                 }
             }
@@ -774,7 +877,7 @@ impl Table {
                 for (&o, &k) in objs.iter().zip(keys.iter()) {
                     // Replace the stored key too: `{3.0, _}` replacing `{3, _}` changes the key term.
                     if map.remove(KeyRef::<Equal>::new(&k)).is_none() {
-                        self.size.fetch_add(1, AO::Relaxed);
+                        self.size.add(1);
                     }
                     map.insert(Key::new(k), OwnedTerm::new(o));
                 }
@@ -841,7 +944,7 @@ impl Table {
                 .map(Objs::One),
         };
         if let Some(objects) = &removed {
-            self.size.fetch_sub(objects.len(), AO::Relaxed);
+            self.size.add(-(objects.len() as isize));
         }
         Ok(removed)
     }
@@ -857,7 +960,7 @@ impl Table {
                     .write()
                     .unwrap_or_else(|e| e.into_inner());
                 let removed = m.retain_objs(h, key, |x| !heap::eq_exact(x.term(), obj));
-                self.size.fetch_sub(removed, AO::Relaxed);
+                self.size.add(-(removed as isize));
             }
             Store::Ordered(m) => {
                 let mut m = m.write().unwrap_or_else(|e| e.into_inner());
@@ -865,7 +968,7 @@ impl Table {
                     .is_some_and(|o| heap::eq_exact(o.term(), obj))
                 {
                     m.remove(KeyRef::<Equal>::new(&key));
-                    self.size.fetch_sub(1, AO::Relaxed);
+                    self.size.add(-1);
                 }
             }
         }
@@ -887,14 +990,14 @@ impl Table {
                     let mut m = s.write().unwrap_or_else(|e| e.into_inner());
                     let n: usize = m.values().map(Objs::len).sum();
                     m.clear();
-                    self.size.fetch_sub(n, AO::Relaxed);
+                    self.size.add(-(n as isize));
                     removed += n;
                 }
             }
             Store::Ordered(m) => {
                 let mut m = m.write().unwrap_or_else(|e| e.into_inner());
                 let n = m.len();
-                self.size.fetch_sub(n, AO::Relaxed);
+                self.size.add(-(n as isize));
                 m.clear();
                 removed = n;
             }
@@ -945,7 +1048,7 @@ impl Table {
                         };
                         let new = f(d, &mut scratch)?;
                         m.insert_new(h, key, Objs::One(OwnedTerm::new(new)));
-                        self.size.fetch_add(1, AO::Relaxed);
+                        self.size.add(1);
                     }
                 }
             }
@@ -962,7 +1065,7 @@ impl Table {
                         };
                         let new = f(d, &mut scratch)?;
                         m.insert(Key::new(key), OwnedTerm::new(new));
-                        self.size.fetch_add(1, AO::Relaxed);
+                        self.size.add(1);
                     }
                 }
             }
@@ -2123,5 +2226,35 @@ mod tests {
         assert_eq!(got, 1);
         assert_eq!(tab.size(), 0);
         delete_table(&tab, caller)
+    }
+
+    #[test]
+    fn table_refs_survive_cache_eviction_and_deletion() -> Result<(), EtsError> {
+        let caller = Eterm::from_pid(TEST_OWNER_PID).0;
+        let opts = TableOpts {
+            access: Access::Public,
+            ..TableOpts::default()
+        };
+        let first = new_table(crate::atom::atom("pin_first").0, opts.clone(), caller)?;
+        let first_tid = heap::small(first.tid as i64);
+        let pin = whereis_ref(first_tid).expect("live table");
+        // Resolving many other tables evicts the cache entry while the reference stays live.
+        let others: Vec<_> = (0..3 * WHEREIS_CACHE)
+            .map(|_| new_table(crate::atom::atom("pin_other").0, opts.clone(), caller))
+            .collect::<Result<_, _>>()?;
+        for t in &others {
+            assert_eq!(whereis_ref(heap::small(t.tid as i64)).unwrap().tid, t.tid);
+        }
+        delete_table(&first, caller)?;
+        drop(first);
+        // The reference still holds the deleted, emptied table.
+        assert_eq!(pin.tid, heap::int_value(first_tid).unwrap() as u64);
+        assert_eq!(pin.size(), 0);
+        drop(pin);
+        assert!(whereis_ref(first_tid).is_none());
+        for t in &others {
+            delete_table(t, caller)?;
+        }
+        Ok(())
     }
 }
