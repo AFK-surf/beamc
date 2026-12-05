@@ -18,7 +18,16 @@ def main():
     shared = {
         "CompileError.new",
         "lower_rt.err",
+        "lower_rt.instr_defs",
         "lower_rt.instr_side_exit",
+        "lower_rt.instr_uses",
+        "lower_rt.push_all",
+        "lower_rt.push_all_loop",
+        "lower_rt.push_all_loop.body",
+        "lower_rt.term_uses",
+        "lower_rt.term_uses_loop",
+        "lower_rt.term_uses_loop.body",
+        "lower_rt.val_type",
         "ssa.ValType.Insts.CoreCmpPartialEqValType.eq",
     }
     chunks = re.split(r"(?=^/-- \[)", body.removesuffix(end), flags=re.M)
@@ -27,7 +36,7 @@ def main():
     for chunk in chunks:
         if not chunk.strip():
             continue
-        match = re.search(r"^def ([^\s]+)", chunk, re.M)
+        match = re.search(r"^(?:@\[[^\n]+\] )?def ([^\s]+)", chunk, re.M)
         assert match, chunk
         declaration = match[1]
         if declaration in shared:

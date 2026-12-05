@@ -80,7 +80,8 @@ private theorem BackedgeLayout.closed {S : Type} {native : RedsBackend S} {cost 
       exact Or.inr (layout.continues entry (exactCost ▸ reduced))
     · cases silent
 
-private def localPoints (f : ssa.SsaFunction) : Mach.RedsMachine where
+/-- The graph of CoreSSA instruction positions and positive charge sites. -/
+def localPoints (f : ssa.SsaFunction) : Mach.RedsMachine where
   St := Unit
   step _ _ _ := False
   pc _ := 0

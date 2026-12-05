@@ -54,6 +54,7 @@ import BeamcProofs.Sim.MachToIsa.RedsBridge
 import BeamcProofs.Sim.EndToEnd
 import BeamcProofs.Sim.EndToEnd.FullTrace
 import BeamcProofs.Sim.EndToEnd.Optimizer
+import BeamcProofs.Sim.EndToEnd.OptLowerRtVertical
 import BeamcProofs.Sim.EndToEnd.OptimizerWitness
 import BeamcProofs.Sim.EndToEnd.OptimizerChargedWitness
 import BeamcProofs.Sim.EndToEnd.ChargedReturnWitness

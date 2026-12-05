@@ -455,10 +455,10 @@ private theorem empty_operand_defs :
     show ¬ 0#usize < noValues.len by decide, ite_false, bind_ok]
 
 private theorem empty_jump_uses (target : U32) :
-    BeamcCore.LowerRt.lower_rt.term_uses (.Jump target noValues) (alloc.vec.Vec.new _) = ok noValues := by
-  simp only [BeamcCore.LowerRt.lower_rt.term_uses, BeamcCore.LowerRt.lower_rt.push_all, BeamcCore.LowerRt.lower_rt.push_all_loop]
+    BeamcCore.Opt.lower_rt.term_uses (.Jump target noValues) (alloc.vec.Vec.new _) = ok noValues := by
+  simp only [BeamcCore.Opt.lower_rt.term_uses, BeamcCore.Opt.lower_rt.push_all, BeamcCore.Opt.lower_rt.push_all_loop]
   rw [loop.eq_1]
-  simp only [BeamcCore.LowerRt.lower_rt.push_all_loop.body, show ¬ 0#usize < noValues.deref.len by decide,
+  simp only [BeamcCore.Opt.lower_rt.push_all_loop.body, show ¬ 0#usize < noValues.deref.len by decide,
     ite_false, bind_ok]
   rfl
 
@@ -473,8 +473,8 @@ private theorem fixture_instr_shape {blk : ssa.SsaBlock} (cases : blk = header �
         lower_rt.verify_block_shape_loop1.body fixture.id fixture.mod_atom fixture.fun_atom fixture.arity
           fixture.conv fixture.param_types fixture.ret_types fixture.blocks fixture.val_types
           header.instrs noDefs.deref 0#usize true = ok (cont (noDefs.deref, 1#usize, true)) := by
-      have defs : BeamcCore.LowerRt.lower_rt.instr_defs (.RedsCheck 1#u32) (alloc.vec.Vec.new _) = ok noValues := rfl
-      have uses : BeamcCore.LowerRt.lower_rt.instr_uses (.RedsCheck 1#u32) (alloc.vec.Vec.new _) = ok noValues := rfl
+      have defs : BeamcCore.Opt.lower_rt.instr_defs (.RedsCheck 1#u32) (alloc.vec.Vec.new _) = ok noValues := rfl
+      have uses : BeamcCore.Opt.lower_rt.instr_uses (.RedsCheck 1#u32) (alloc.vec.Vec.new _) = ok noValues := rfl
       have edge : BeamcCore.Opt.lower_rt.instr_side_exit (.RedsCheck 1#u32) = ok none := rfl
       simp only [lower_rt.verify_block_shape_loop1.body, show 0#usize < header.instrs.len by decide, ite_true,
         read_vec header.instrs 0#usize (.RedsCheck 1#u32) rfl, bind_ok, defs, uses,

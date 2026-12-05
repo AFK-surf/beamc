@@ -3,6 +3,7 @@
 module
 public import Aeneas
 public import BeamcCore.Opt.Stages
+public import BeamcCore.LowerRt.OptionDiscriminant
 @[expose] public section
 open Aeneas Aeneas.Std Result ControlFlow Error
 set_option linter.dupNamespace false
@@ -1290,5 +1291,2408 @@ def lower_rt.insert_cycle_reductions
       st_node st_edge 0#usize
   let out ← ssa.SsaFunction.Insts.CoreCloneClone.clone f
   lower_rt.insert_cycle_reductions_loop5 f.blocks nb cost2 0#usize needs1 out
+
+/-- [beamc_core::ssa::{impl core::cmp::PartialEq<beamc_core::ssa::BlockId> for beamc_core::ssa::BlockId}::eq]:
+    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 50:29-50:38
+    Visibility: public -/
+def ssa.BlockId.Insts.CoreCmpPartialEqBlockId.eq
+  (self : ssa.BlockId) (other : ssa.BlockId) : Result Bool := do
+  ok (self = other)
+
+/-- Trait implementation: [beamc_core::ssa::{impl core::cmp::PartialEq<beamc_core::ssa::BlockId> for beamc_core::ssa::BlockId}]
+    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 50:29-50:38 -/
+@[reducible]
+impl_def ssa.BlockId.Insts.CoreCmpPartialEqBlockId : core.cmp.PartialEq
+  ssa.BlockId ssa.BlockId := {
+  eq := ssa.BlockId.Insts.CoreCmpPartialEqBlockId.eq
+  ne := core.cmp.PartialEq.ne.trait_default
+    ssa.BlockId.Insts.CoreCmpPartialEqBlockId
+}
+
+/-- [core::option::{impl core::cmp::PartialEq<core::option::Option<T>> for core::option::Option<T>}::eq]:
+    Source: '/rustc/library/core/src/option.rs', lines 2441:4-2441:38
+    Name pattern: [core::option::{core::cmp::PartialEq<core::option::Option<@T>, core::option::Option<@T>>}::eq]
+    Visibility: public -/
+@[rust_fun
+  "core::option::{core::cmp::PartialEq<core::option::Option<@T>, core::option::Option<@T>>}::eq"]
+def core.option.Option.Insts.CoreCmpPartialEqOption.eq
+  {T : Type _} (cmpPartialEqInst : core.cmp.PartialEq T T) (self : Option T)
+  (other : Option T) :
+  Result Bool
+  := do
+  match self with
+  | none => let other1 := read_discriminant other
+            ok (other1 = 0#isize)
+  | some l =>
+    match other with
+    | none => ok false
+    | some r => cmpPartialEqInst.eq l r
+
+/-- Trait implementation: [core::option::{impl core::cmp::PartialEq<core::option::Option<T>> for core::option::Option<T>}]
+    Source: '/rustc/library/core/src/option.rs', lines 2439:0-2439:56
+    Name pattern: [core::cmp::PartialEq<core::option::Option<@T>, core::option::Option<@T>>] -/
+@[reducible, rust_trait_impl
+  "core::cmp::PartialEq<core::option::Option<@T>, core::option::Option<@T>>"]
+impl_def core.option.Option.Insts.CoreCmpPartialEqOption {T : Type _}
+  (cmpPartialEqInst : core.cmp.PartialEq T T) : core.cmp.PartialEq (Option T)
+  (Option T) := {
+  eq := core.option.Option.Insts.CoreCmpPartialEqOption.eq cmpPartialEqInst
+  ne := core.cmp.PartialEq.ne.trait_default
+    (core.option.Option.Insts.CoreCmpPartialEqOption cmpPartialEqInst)
+}
+
+/-- [beamc_core::ssa::{impl core::cmp::PartialEq<beamc_core::ssa::FloatOp> for beamc_core::ssa::FloatOp}::eq]:
+    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 486:29-486:38
+    Visibility: public -/
+def ssa.FloatOp.Insts.CoreCmpPartialEqFloatOp.eq
+  (self : ssa.FloatOp) (other : ssa.FloatOp) : Result Bool := do
+  let self1 := read_discriminant self
+  let other1 := read_discriminant other
+  ok (self1 = other1)
+
+/-- Trait implementation: [beamc_core::ssa::{impl core::cmp::PartialEq<beamc_core::ssa::FloatOp> for beamc_core::ssa::FloatOp}]
+    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 486:29-486:38 -/
+@[reducible]
+impl_def ssa.FloatOp.Insts.CoreCmpPartialEqFloatOp : core.cmp.PartialEq
+  ssa.FloatOp ssa.FloatOp := {
+  eq := ssa.FloatOp.Insts.CoreCmpPartialEqFloatOp.eq
+  ne := core.cmp.PartialEq.ne.trait_default
+    ssa.FloatOp.Insts.CoreCmpPartialEqFloatOp
+}
+
+/-- [beamc_core::lower_rt::float_badarith_only]:
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 3105:0-3114:1 -/
+def lower_rt.float_badarith_only
+  (ins : ssa.SsaInstr) (fail1 : Option ssa.BlockId) : Result Bool := do
+  match ins with
+  | ssa.SsaInstr.ConstSmall _ _ => ok false
+  | ssa.SsaInstr.ConstAtom _ _ => ok false
+  | ssa.SsaInstr.ConstNil _ => ok false
+  | ssa.SsaInstr.ConstFloatBits _ _ => ok false
+  | ssa.SsaInstr.BoxI64 _ _ => ok false
+  | ssa.SsaInstr.UnboxI64 _ _ _ => ok false
+  | ssa.SsaInstr.Add _ _ _ _ => ok false
+  | ssa.SsaInstr.Sub _ _ _ _ => ok false
+  | ssa.SsaInstr.Mul _ _ _ _ => ok false
+  | ssa.SsaInstr.IntDiv _ _ _ _ => ok false
+  | ssa.SsaInstr.IntRem _ _ _ _ => ok false
+  | ssa.SsaInstr.CmpEq _ _ _ => ok false
+  | ssa.SsaInstr.CmpLt _ _ _ => ok false
+  | ssa.SsaInstr.MakeTuple _ _ _ => ok false
+  | ssa.SsaInstr.TupleGet _ _ _ => ok false
+  | ssa.SsaInstr.MakeCons _ _ _ => ok false
+  | ssa.SsaInstr.ConsHead _ _ => ok false
+  | ssa.SsaInstr.ConsTail _ _ => ok false
+  | ssa.SsaInstr.CallDirect _ _ _ _ => ok false
+  | ssa.SsaInstr.CallBif _ _ _ _ _ => ok false
+  | ssa.SsaInstr.CallApply _ _ _ _ _ => ok false
+  | ssa.SsaInstr.Send _ _ _ _ => ok false
+  | ssa.SsaInstr.RecvPeek _ _ => ok false
+  | ssa.SsaInstr.RecvWait _ _ => ok false
+  | ssa.SsaInstr.RecvRemove => ok false
+  | ssa.SsaInstr.RedsCheck _ => ok false
+  | ssa.SsaInstr.HeapCheck _ => ok false
+  | ssa.SsaInstr.Line _ => ok false
+  | ssa.SsaInstr.ConstLiteral _ _ => ok false
+  | ssa.SsaInstr.MakeFun _ _ _ => ok false
+  | ssa.SsaInstr.CallFun _ _ _ _ => ok false
+  | ssa.SsaInstr.Prim _ po _ f =>
+    match po with
+    | ssa.PrimOp.TypeTest _ => ok false
+    | ssa.PrimOp.IsFunctionArity => ok false
+    | ssa.PrimOp.TestArity _ => ok false
+    | ssa.PrimOp.IsTaggedTuple _ _ => ok false
+    | ssa.PrimOp.IsNativeRecord _ => ok false
+    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.Cmp _ => ok false
+    | ssa.PrimOp.HasMapFields => ok false
+    | ssa.PrimOp.TupleSetElement _ => ok false
+    | ssa.PrimOp.UpdateRecord _ _ _ => ok false
+    | ssa.PrimOp.MapGetElements => ok false
+    | ssa.PrimOp.MapPutAssoc => ok false
+    | ssa.PrimOp.MapPutExact => ok false
+    | ssa.PrimOp.PutRecord _ _ _ => ok false
+    | ssa.PrimOp.GetRecordElements _ => ok false
+    | ssa.PrimOp.GetRecordField _ _ => ok false
+    | ssa.PrimOp.GetException => ok false
+    | ssa.PrimOp.CatchValue => ok false
+    | ssa.PrimOp.BuildStacktrace => ok false
+    | ssa.PrimOp.RawRaise => ok false
+    | ssa.PrimOp.ReRaise => ok false
+    | ssa.PrimOp.Raise _ => ok false
+    | ssa.PrimOp.FloatFromTerm =>
+      core.option.Option.Insts.CoreCmpPartialEqOption.eq
+        ssa.BlockId.Insts.CoreCmpPartialEqBlockId f fail1
+    | ssa.PrimOp.FloatUnbox =>
+      core.option.Option.Insts.CoreCmpPartialEqOption.eq
+        ssa.BlockId.Insts.CoreCmpPartialEqBlockId f fail1
+    | ssa.PrimOp.FloatBox => ok false
+    | ssa.PrimOp.FloatArith _ =>
+      core.option.Option.Insts.CoreCmpPartialEqOption.eq
+        ssa.BlockId.Insts.CoreCmpPartialEqBlockId f fail1
+    | ssa.PrimOp.FloatArithUnchecked _ => ok false
+    | ssa.PrimOp.FloatCmp _ => ok false
+    | ssa.PrimOp.FloatTrunc _ _ => ok false
+    | ssa.PrimOp.Bif _ _ _ => ok false
+    | ssa.PrimOp.CheckTimeout => ok false
+    | ssa.PrimOp.RecvNext => ok false
+    | ssa.PrimOp.RecvTimeout => ok false
+    | ssa.PrimOp.RecvMarkerReserve => ok false
+    | ssa.PrimOp.RecvMarkerBind => ok false
+    | ssa.PrimOp.RecvMarkerUse => ok false
+    | ssa.PrimOp.RecvMarkerClear => ok false
+    | ssa.PrimOp.BsStartMatch => ok false
+    | ssa.PrimOp.BsGetPosition => ok false
+    | ssa.PrimOp.BsSetPosition => ok false
+    | ssa.PrimOp.BsGetTail => ok false
+    | ssa.PrimOp.BsTestTail _ => ok false
+    | ssa.PrimOp.BsTestUnit _ => ok false
+    | ssa.PrimOp.BsEnsureAtLeast _ _ => ok false
+    | ssa.PrimOp.BsEnsureExactly _ => ok false
+    | ssa.PrimOp.BsMatchString _ _ => ok false
+    | ssa.PrimOp.BsEqual _ _ => ok false
+    | ssa.PrimOp.BsGet _ _ _ => ok false
+    | ssa.PrimOp.BsSkip _ _ _ => ok false
+    | ssa.PrimOp.BsInitWritable => ok false
+    | ssa.PrimOp.BsCreateBin _ _ => ok false
+    | ssa.PrimOp.NifStart => ok false
+
+/-- [beamc_core::lower_rt::float_check_transparent]:
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 3118:0-3144:1 -/
+def lower_rt.float_check_transparent (ins : ssa.SsaInstr) : Result Bool := do
+  match ins with
+  | ssa.SsaInstr.ConstSmall _ _ => ok true
+  | ssa.SsaInstr.ConstAtom _ _ => ok true
+  | ssa.SsaInstr.ConstNil _ => ok true
+  | ssa.SsaInstr.ConstFloatBits _ _ => ok true
+  | ssa.SsaInstr.BoxI64 _ _ => ok true
+  | ssa.SsaInstr.UnboxI64 _ _ _ => ok false
+  | ssa.SsaInstr.Add _ _ _ _ => ok false
+  | ssa.SsaInstr.Sub _ _ _ _ => ok false
+  | ssa.SsaInstr.Mul _ _ _ _ => ok false
+  | ssa.SsaInstr.IntDiv _ _ _ _ => ok false
+  | ssa.SsaInstr.IntRem _ _ _ _ => ok false
+  | ssa.SsaInstr.CmpEq _ _ _ => ok false
+  | ssa.SsaInstr.CmpLt _ _ _ => ok false
+  | ssa.SsaInstr.MakeTuple _ _ _ => ok true
+  | ssa.SsaInstr.TupleGet _ _ _ => ok true
+  | ssa.SsaInstr.MakeCons _ _ _ => ok true
+  | ssa.SsaInstr.ConsHead _ _ => ok true
+  | ssa.SsaInstr.ConsTail _ _ => ok true
+  | ssa.SsaInstr.CallDirect _ _ _ _ => ok false
+  | ssa.SsaInstr.CallBif _ _ _ _ _ => ok false
+  | ssa.SsaInstr.CallApply _ _ _ _ _ => ok false
+  | ssa.SsaInstr.Send _ _ _ _ => ok false
+  | ssa.SsaInstr.RecvPeek _ _ => ok false
+  | ssa.SsaInstr.RecvWait _ _ => ok false
+  | ssa.SsaInstr.RecvRemove => ok false
+  | ssa.SsaInstr.RedsCheck _ => ok false
+  | ssa.SsaInstr.HeapCheck _ => ok true
+  | ssa.SsaInstr.Line _ => ok false
+  | ssa.SsaInstr.ConstLiteral _ _ => ok true
+  | ssa.SsaInstr.MakeFun _ _ _ => ok false
+  | ssa.SsaInstr.CallFun _ _ _ _ => ok false
+  | ssa.SsaInstr.Prim _ op _ o =>
+    match o with
+    | none =>
+      match op with
+      | ssa.PrimOp.TypeTest _ => ok true
+      | ssa.PrimOp.IsFunctionArity => ok false
+      | ssa.PrimOp.TestArity _ => ok true
+      | ssa.PrimOp.IsTaggedTuple _ _ => ok true
+      | ssa.PrimOp.IsNativeRecord _ => ok false
+      | ssa.PrimOp.IsRecordAccessible => ok false
+      | ssa.PrimOp.Cmp _ => ok false
+      | ssa.PrimOp.HasMapFields => ok false
+      | ssa.PrimOp.TupleSetElement _ => ok false
+      | ssa.PrimOp.UpdateRecord _ _ _ => ok false
+      | ssa.PrimOp.MapGetElements => ok false
+      | ssa.PrimOp.MapPutAssoc => ok false
+      | ssa.PrimOp.MapPutExact => ok false
+      | ssa.PrimOp.PutRecord _ _ _ => ok false
+      | ssa.PrimOp.GetRecordElements _ => ok false
+      | ssa.PrimOp.GetRecordField _ _ => ok false
+      | ssa.PrimOp.GetException => ok false
+      | ssa.PrimOp.CatchValue => ok false
+      | ssa.PrimOp.BuildStacktrace => ok false
+      | ssa.PrimOp.RawRaise => ok false
+      | ssa.PrimOp.ReRaise => ok false
+      | ssa.PrimOp.Raise _ => ok false
+      | ssa.PrimOp.FloatFromTerm => ok false
+      | ssa.PrimOp.FloatUnbox => ok false
+      | ssa.PrimOp.FloatBox => ok true
+      | ssa.PrimOp.FloatArith fo =>
+        match fo with
+        | ssa.FloatOp.Add => ok false
+        | ssa.FloatOp.Sub => ok false
+        | ssa.FloatOp.Mul => ok false
+        | ssa.FloatOp.Div => ok false
+        | ssa.FloatOp.Neg => ok true
+        | ssa.FloatOp.Sqrt => ok false
+      | ssa.PrimOp.FloatArithUnchecked _ => ok true
+      | ssa.PrimOp.FloatCmp _ => ok true
+      | ssa.PrimOp.FloatTrunc _ _ => ok false
+      | ssa.PrimOp.Bif _ _ _ => ok false
+      | ssa.PrimOp.CheckTimeout => ok false
+      | ssa.PrimOp.RecvNext => ok false
+      | ssa.PrimOp.RecvTimeout => ok false
+      | ssa.PrimOp.RecvMarkerReserve => ok false
+      | ssa.PrimOp.RecvMarkerBind => ok false
+      | ssa.PrimOp.RecvMarkerUse => ok false
+      | ssa.PrimOp.RecvMarkerClear => ok false
+      | ssa.PrimOp.BsStartMatch => ok false
+      | ssa.PrimOp.BsGetPosition => ok false
+      | ssa.PrimOp.BsSetPosition => ok false
+      | ssa.PrimOp.BsGetTail => ok false
+      | ssa.PrimOp.BsTestTail _ => ok false
+      | ssa.PrimOp.BsTestUnit _ => ok false
+      | ssa.PrimOp.BsEnsureAtLeast _ _ => ok false
+      | ssa.PrimOp.BsEnsureExactly _ => ok false
+      | ssa.PrimOp.BsMatchString _ _ => ok false
+      | ssa.PrimOp.BsEqual _ _ => ok false
+      | ssa.PrimOp.BsGet _ _ _ => ok false
+      | ssa.PrimOp.BsSkip _ _ _ => ok false
+      | ssa.PrimOp.BsInitWritable => ok false
+      | ssa.PrimOp.BsCreateBin _ _ => ok false
+      | ssa.PrimOp.NifStart => ok false
+    | some _ => ok false
+
+/-- [beamc_core::lower_rt::val_in]: loop body 0:
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 3148:4-3155:1 -/
+@[rust_loop_body]
+def lower_rt.val_in_loop.body
+  (vs : Slice ssa.ValId) (v : ssa.ValId) (k : Std.Usize) :
+  Result (ControlFlow Std.Usize Bool)
+  := do
+  let i := Slice.len vs
+  if k < i
+  then
+    let vi ← Slice.index_usize vs k
+    let b ← ssa.ValId.Insts.CoreCmpPartialEqValId.eq vi v
+    if b
+    then ok (done true)
+    else let k1 ← k + 1#usize
+         ok (cont k1)
+  else ok (done false)
+
+/-- [beamc_core::lower_rt::val_in]: loop 0:
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 3148:4-3155:1 -/
+@[rust_loop]
+def lower_rt.val_in_loop
+  (vs : Slice ssa.ValId) (v : ssa.ValId) (k : Std.Usize) : Result Bool := do
+  loop
+    (fun k1 => lower_rt.val_in_loop.body vs v k1)
+    k
+
+/-- [beamc_core::lower_rt::val_in]:
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 3146:0-3155:1 -/
+@[reducible]
+def lower_rt.val_in (vs : Slice ssa.ValId) (v : ssa.ValId) : Result Bool := do
+  lower_rt.val_in_loop vs v 0#usize
+
+/-- [beamc_core::lower_rt::elide_float_checks_block]: loop body 1:
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 3224:16-3229:17 -/
+@[rust_loop_body]
+def lower_rt.elide_float_checks_block_loop0_loop0.body
+  (args : alloc.vec.Vec ssa.ValId) (nprop : Std.Usize)
+  (caught : alloc.vec.Vec ssa.ValId) (j : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec ssa.ValId) × Std.Usize) (alloc.vec.Vec
+    ssa.ValId))
+  := do
+  if j < nprop
+  then
+    let i := alloc.vec.Vec.len args
+    if j < i
+    then
+      let s := alloc.vec.Vec.deref caught
+      let vi ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.ValId)
+          args j
+      let b ← lower_rt.val_in s vi
+      let caught1 ← if b
+                      then ok caught
+                      else alloc.vec.Vec.push caught vi
+      let j1 ← j + 1#usize
+      ok (cont (caught1, j1))
+    else ok (done caught)
+  else ok (done caught)
+
+/-- [beamc_core::lower_rt::elide_float_checks_block]: loop 1:
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 3224:16-3229:17 -/
+@[rust_loop]
+def lower_rt.elide_float_checks_block_loop0_loop0
+  (caught : alloc.vec.Vec ssa.ValId) (args : alloc.vec.Vec ssa.ValId)
+  (nprop : Std.Usize) (j : Std.Usize) :
+  Result (alloc.vec.Vec ssa.ValId)
+  := do
+  loop
+    (fun (caught1, j1) => lower_rt.elide_float_checks_block_loop0_loop0.body
+      args nprop caught1 j1)
+    (caught, j)
+
+/-- [beamc_core::lower_rt::elide_float_checks_block]: loop body 0:
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 3193:4-3253:5 -/
+@[rust_loop_body]
+def lower_rt.elide_float_checks_block_loop0.body
+  (v : alloc.vec.Vec ssa.SsaInstr) (caught : alloc.vec.Vec ssa.ValId)
+  (seg_fail : Option ssa.BlockId) (k : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec ssa.SsaInstr) × (alloc.vec.Vec
+    ssa.ValId) × (Option ssa.BlockId) × Std.Usize) (alloc.vec.Vec
+    ssa.SsaInstr))
+  := do
+  if k > 0#usize
+  then
+    let k1 ← k - 1#usize
+    let si ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaInstr)
+        v k1
+    let ins ← ssa.SsaInstr.Insts.CoreCloneClone.clone si
+    match ins with
+    | ssa.SsaInstr.ConstSmall _ _ =>
+      let b ← lower_rt.float_check_transparent ins
+      let caught1 ←
+        if b
+        then ok caught
+        else
+          do
+          let b1 ← lower_rt.float_badarith_only ins seg_fail
+          if b1
+          then ok caught
+          else ok (alloc.vec.Vec.new ssa.ValId)
+      ok (cont (v, caught1, seg_fail, k1))
+    | ssa.SsaInstr.ConstAtom _ _ =>
+      let b ← lower_rt.float_check_transparent ins
+      let caught1 ←
+        if b
+        then ok caught
+        else
+          do
+          let b1 ← lower_rt.float_badarith_only ins seg_fail
+          if b1
+          then ok caught
+          else ok (alloc.vec.Vec.new ssa.ValId)
+      ok (cont (v, caught1, seg_fail, k1))
+    | ssa.SsaInstr.ConstNil _ =>
+      let b ← lower_rt.float_check_transparent ins
+      let caught1 ←
+        if b
+        then ok caught
+        else
+          do
+          let b1 ← lower_rt.float_badarith_only ins seg_fail
+          if b1
+          then ok caught
+          else ok (alloc.vec.Vec.new ssa.ValId)
+      ok (cont (v, caught1, seg_fail, k1))
+    | ssa.SsaInstr.ConstFloatBits _ _ =>
+      let b ← lower_rt.float_check_transparent ins
+      let caught1 ←
+        if b
+        then ok caught
+        else
+          do
+          let b1 ← lower_rt.float_badarith_only ins seg_fail
+          if b1
+          then ok caught
+          else ok (alloc.vec.Vec.new ssa.ValId)
+      ok (cont (v, caught1, seg_fail, k1))
+    | ssa.SsaInstr.BoxI64 _ _ =>
+      let b ← lower_rt.float_check_transparent ins
+      let caught1 ←
+        if b
+        then ok caught
+        else
+          do
+          let b1 ← lower_rt.float_badarith_only ins seg_fail
+          if b1
+          then ok caught
+          else ok (alloc.vec.Vec.new ssa.ValId)
+      ok (cont (v, caught1, seg_fail, k1))
+    | ssa.SsaInstr.UnboxI64 _ _ _ =>
+      let b ← lower_rt.float_check_transparent ins
+      let caught1 ←
+        if b
+        then ok caught
+        else
+          do
+          let b1 ← lower_rt.float_badarith_only ins seg_fail
+          if b1
+          then ok caught
+          else ok (alloc.vec.Vec.new ssa.ValId)
+      ok (cont (v, caught1, seg_fail, k1))
+    | ssa.SsaInstr.Add _ _ _ _ =>
+      let b ← lower_rt.float_check_transparent ins
+      let caught1 ←
+        if b
+        then ok caught
+        else
+          do
+          let b1 ← lower_rt.float_badarith_only ins seg_fail
+          if b1
+          then ok caught
+          else ok (alloc.vec.Vec.new ssa.ValId)
+      ok (cont (v, caught1, seg_fail, k1))
+    | ssa.SsaInstr.Sub _ _ _ _ =>
+      let b ← lower_rt.float_check_transparent ins
+      let caught1 ←
+        if b
+        then ok caught
+        else
+          do
+          let b1 ← lower_rt.float_badarith_only ins seg_fail
+          if b1
+          then ok caught
+          else ok (alloc.vec.Vec.new ssa.ValId)
+      ok (cont (v, caught1, seg_fail, k1))
+    | ssa.SsaInstr.Mul _ _ _ _ =>
+      let b ← lower_rt.float_check_transparent ins
+      let caught1 ←
+        if b
+        then ok caught
+        else
+          do
+          let b1 ← lower_rt.float_badarith_only ins seg_fail
+          if b1
+          then ok caught
+          else ok (alloc.vec.Vec.new ssa.ValId)
+      ok (cont (v, caught1, seg_fail, k1))
+    | ssa.SsaInstr.IntDiv _ _ _ _ =>
+      let b ← lower_rt.float_check_transparent ins
+      let caught1 ←
+        if b
+        then ok caught
+        else
+          do
+          let b1 ← lower_rt.float_badarith_only ins seg_fail
+          if b1
+          then ok caught
+          else ok (alloc.vec.Vec.new ssa.ValId)
+      ok (cont (v, caught1, seg_fail, k1))
+    | ssa.SsaInstr.IntRem _ _ _ _ =>
+      let b ← lower_rt.float_check_transparent ins
+      let caught1 ←
+        if b
+        then ok caught
+        else
+          do
+          let b1 ← lower_rt.float_badarith_only ins seg_fail
+          if b1
+          then ok caught
+          else ok (alloc.vec.Vec.new ssa.ValId)
+      ok (cont (v, caught1, seg_fail, k1))
+    | ssa.SsaInstr.CmpEq _ _ _ =>
+      let b ← lower_rt.float_check_transparent ins
+      let caught1 ←
+        if b
+        then ok caught
+        else
+          do
+          let b1 ← lower_rt.float_badarith_only ins seg_fail
+          if b1
+          then ok caught
+          else ok (alloc.vec.Vec.new ssa.ValId)
+      ok (cont (v, caught1, seg_fail, k1))
+    | ssa.SsaInstr.CmpLt _ _ _ =>
+      let b ← lower_rt.float_check_transparent ins
+      let caught1 ←
+        if b
+        then ok caught
+        else
+          do
+          let b1 ← lower_rt.float_badarith_only ins seg_fail
+          if b1
+          then ok caught
+          else ok (alloc.vec.Vec.new ssa.ValId)
+      ok (cont (v, caught1, seg_fail, k1))
+    | ssa.SsaInstr.MakeTuple _ _ _ =>
+      let b ← lower_rt.float_check_transparent ins
+      let caught1 ←
+        if b
+        then ok caught
+        else
+          do
+          let b1 ← lower_rt.float_badarith_only ins seg_fail
+          if b1
+          then ok caught
+          else ok (alloc.vec.Vec.new ssa.ValId)
+      ok (cont (v, caught1, seg_fail, k1))
+    | ssa.SsaInstr.TupleGet _ _ _ =>
+      let b ← lower_rt.float_check_transparent ins
+      let caught1 ←
+        if b
+        then ok caught
+        else
+          do
+          let b1 ← lower_rt.float_badarith_only ins seg_fail
+          if b1
+          then ok caught
+          else ok (alloc.vec.Vec.new ssa.ValId)
+      ok (cont (v, caught1, seg_fail, k1))
+    | ssa.SsaInstr.MakeCons _ _ _ =>
+      let b ← lower_rt.float_check_transparent ins
+      let caught1 ←
+        if b
+        then ok caught
+        else
+          do
+          let b1 ← lower_rt.float_badarith_only ins seg_fail
+          if b1
+          then ok caught
+          else ok (alloc.vec.Vec.new ssa.ValId)
+      ok (cont (v, caught1, seg_fail, k1))
+    | ssa.SsaInstr.ConsHead _ _ =>
+      let b ← lower_rt.float_check_transparent ins
+      let caught1 ←
+        if b
+        then ok caught
+        else
+          do
+          let b1 ← lower_rt.float_badarith_only ins seg_fail
+          if b1
+          then ok caught
+          else ok (alloc.vec.Vec.new ssa.ValId)
+      ok (cont (v, caught1, seg_fail, k1))
+    | ssa.SsaInstr.ConsTail _ _ =>
+      let b ← lower_rt.float_check_transparent ins
+      let caught1 ←
+        if b
+        then ok caught
+        else
+          do
+          let b1 ← lower_rt.float_badarith_only ins seg_fail
+          if b1
+          then ok caught
+          else ok (alloc.vec.Vec.new ssa.ValId)
+      ok (cont (v, caught1, seg_fail, k1))
+    | ssa.SsaInstr.CallDirect _ _ _ _ =>
+      let b ← lower_rt.float_check_transparent ins
+      let caught1 ←
+        if b
+        then ok caught
+        else
+          do
+          let b1 ← lower_rt.float_badarith_only ins seg_fail
+          if b1
+          then ok caught
+          else ok (alloc.vec.Vec.new ssa.ValId)
+      ok (cont (v, caught1, seg_fail, k1))
+    | ssa.SsaInstr.CallBif _ _ _ _ _ =>
+      let b ← lower_rt.float_check_transparent ins
+      let caught1 ←
+        if b
+        then ok caught
+        else
+          do
+          let b1 ← lower_rt.float_badarith_only ins seg_fail
+          if b1
+          then ok caught
+          else ok (alloc.vec.Vec.new ssa.ValId)
+      ok (cont (v, caught1, seg_fail, k1))
+    | ssa.SsaInstr.CallApply _ _ _ _ _ =>
+      let b ← lower_rt.float_check_transparent ins
+      let caught1 ←
+        if b
+        then ok caught
+        else
+          do
+          let b1 ← lower_rt.float_badarith_only ins seg_fail
+          if b1
+          then ok caught
+          else ok (alloc.vec.Vec.new ssa.ValId)
+      ok (cont (v, caught1, seg_fail, k1))
+    | ssa.SsaInstr.Send _ _ _ _ =>
+      let b ← lower_rt.float_check_transparent ins
+      let caught1 ←
+        if b
+        then ok caught
+        else
+          do
+          let b1 ← lower_rt.float_badarith_only ins seg_fail
+          if b1
+          then ok caught
+          else ok (alloc.vec.Vec.new ssa.ValId)
+      ok (cont (v, caught1, seg_fail, k1))
+    | ssa.SsaInstr.RecvPeek _ _ =>
+      let b ← lower_rt.float_check_transparent ins
+      let caught1 ←
+        if b
+        then ok caught
+        else
+          do
+          let b1 ← lower_rt.float_badarith_only ins seg_fail
+          if b1
+          then ok caught
+          else ok (alloc.vec.Vec.new ssa.ValId)
+      ok (cont (v, caught1, seg_fail, k1))
+    | ssa.SsaInstr.RecvWait _ _ =>
+      let b ← lower_rt.float_check_transparent ins
+      let caught1 ←
+        if b
+        then ok caught
+        else
+          do
+          let b1 ← lower_rt.float_badarith_only ins seg_fail
+          if b1
+          then ok caught
+          else ok (alloc.vec.Vec.new ssa.ValId)
+      ok (cont (v, caught1, seg_fail, k1))
+    | ssa.SsaInstr.RecvRemove =>
+      let b ← lower_rt.float_check_transparent ssa.SsaInstr.RecvRemove
+      let caught1 ←
+        if b
+        then ok caught
+        else
+          do
+          let b1 ←
+            lower_rt.float_badarith_only ssa.SsaInstr.RecvRemove seg_fail
+          if b1
+          then ok caught
+          else ok (alloc.vec.Vec.new ssa.ValId)
+      ok (cont (v, caught1, seg_fail, k1))
+    | ssa.SsaInstr.RedsCheck _ =>
+      let b ← lower_rt.float_check_transparent ins
+      let caught1 ←
+        if b
+        then ok caught
+        else
+          do
+          let b1 ← lower_rt.float_badarith_only ins seg_fail
+          if b1
+          then ok caught
+          else ok (alloc.vec.Vec.new ssa.ValId)
+      ok (cont (v, caught1, seg_fail, k1))
+    | ssa.SsaInstr.HeapCheck _ =>
+      let b ← lower_rt.float_check_transparent ins
+      let caught1 ←
+        if b
+        then ok caught
+        else
+          do
+          let b1 ← lower_rt.float_badarith_only ins seg_fail
+          if b1
+          then ok caught
+          else ok (alloc.vec.Vec.new ssa.ValId)
+      ok (cont (v, caught1, seg_fail, k1))
+    | ssa.SsaInstr.Line _ =>
+      let b ← lower_rt.float_check_transparent ins
+      let caught1 ←
+        if b
+        then ok caught
+        else
+          do
+          let b1 ← lower_rt.float_badarith_only ins seg_fail
+          if b1
+          then ok caught
+          else ok (alloc.vec.Vec.new ssa.ValId)
+      ok (cont (v, caught1, seg_fail, k1))
+    | ssa.SsaInstr.ConstLiteral _ _ =>
+      let b ← lower_rt.float_check_transparent ins
+      let caught1 ←
+        if b
+        then ok caught
+        else
+          do
+          let b1 ← lower_rt.float_badarith_only ins seg_fail
+          if b1
+          then ok caught
+          else ok (alloc.vec.Vec.new ssa.ValId)
+      ok (cont (v, caught1, seg_fail, k1))
+    | ssa.SsaInstr.MakeFun _ _ _ =>
+      let b ← lower_rt.float_check_transparent ins
+      let caught1 ←
+        if b
+        then ok caught
+        else
+          do
+          let b1 ← lower_rt.float_badarith_only ins seg_fail
+          if b1
+          then ok caught
+          else ok (alloc.vec.Vec.new ssa.ValId)
+      ok (cont (v, caught1, seg_fail, k1))
+    | ssa.SsaInstr.CallFun _ _ _ _ =>
+      let b ← lower_rt.float_check_transparent ins
+      let caught1 ←
+        if b
+        then ok caught
+        else
+          do
+          let b1 ← lower_rt.float_badarith_only ins seg_fail
+          if b1
+          then ok caught
+          else ok (alloc.vec.Vec.new ssa.ValId)
+      ok (cont (v, caught1, seg_fail, k1))
+    | ssa.SsaInstr.Prim dsts po args fail1 =>
+      match po with
+      | ssa.PrimOp.TypeTest _ =>
+        let caught1 ←
+          match fail1 with
+          | none =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+          | some _ =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+        ok (cont (v, caught1, seg_fail, k1))
+      | ssa.PrimOp.IsFunctionArity =>
+        let caught1 ←
+          match fail1 with
+          | none =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+          | some _ =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+        ok (cont (v, caught1, seg_fail, k1))
+      | ssa.PrimOp.TestArity _ =>
+        let caught1 ←
+          match fail1 with
+          | none =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+          | some _ =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+        ok (cont (v, caught1, seg_fail, k1))
+      | ssa.PrimOp.IsTaggedTuple _ _ =>
+        let caught1 ←
+          match fail1 with
+          | none =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+          | some _ =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+        ok (cont (v, caught1, seg_fail, k1))
+      | ssa.PrimOp.IsNativeRecord _ =>
+        let caught1 ←
+          match fail1 with
+          | none =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+          | some _ =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+        ok (cont (v, caught1, seg_fail, k1))
+      | ssa.PrimOp.IsRecordAccessible =>
+        let caught1 ←
+          match fail1 with
+          | none =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+          | some _ =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+        ok (cont (v, caught1, seg_fail, k1))
+      | ssa.PrimOp.Cmp _ =>
+        let caught1 ←
+          match fail1 with
+          | none =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+          | some _ =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+        ok (cont (v, caught1, seg_fail, k1))
+      | ssa.PrimOp.HasMapFields =>
+        let caught1 ←
+          match fail1 with
+          | none =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+          | some _ =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+        ok (cont (v, caught1, seg_fail, k1))
+      | ssa.PrimOp.TupleSetElement _ =>
+        let caught1 ←
+          match fail1 with
+          | none =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+          | some _ =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+        ok (cont (v, caught1, seg_fail, k1))
+      | ssa.PrimOp.UpdateRecord _ _ _ =>
+        let caught1 ←
+          match fail1 with
+          | none =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+          | some _ =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+        ok (cont (v, caught1, seg_fail, k1))
+      | ssa.PrimOp.MapGetElements =>
+        let caught1 ←
+          match fail1 with
+          | none =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+          | some _ =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+        ok (cont (v, caught1, seg_fail, k1))
+      | ssa.PrimOp.MapPutAssoc =>
+        let caught1 ←
+          match fail1 with
+          | none =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+          | some _ =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+        ok (cont (v, caught1, seg_fail, k1))
+      | ssa.PrimOp.MapPutExact =>
+        let caught1 ←
+          match fail1 with
+          | none =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+          | some _ =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+        ok (cont (v, caught1, seg_fail, k1))
+      | ssa.PrimOp.PutRecord _ _ _ =>
+        let caught1 ←
+          match fail1 with
+          | none =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+          | some _ =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+        ok (cont (v, caught1, seg_fail, k1))
+      | ssa.PrimOp.GetRecordElements _ =>
+        let caught1 ←
+          match fail1 with
+          | none =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+          | some _ =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+        ok (cont (v, caught1, seg_fail, k1))
+      | ssa.PrimOp.GetRecordField _ _ =>
+        let caught1 ←
+          match fail1 with
+          | none =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+          | some _ =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+        ok (cont (v, caught1, seg_fail, k1))
+      | ssa.PrimOp.GetException =>
+        let caught1 ←
+          match fail1 with
+          | none =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+          | some _ =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+        ok (cont (v, caught1, seg_fail, k1))
+      | ssa.PrimOp.CatchValue =>
+        let caught1 ←
+          match fail1 with
+          | none =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+          | some _ =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+        ok (cont (v, caught1, seg_fail, k1))
+      | ssa.PrimOp.BuildStacktrace =>
+        let caught1 ←
+          match fail1 with
+          | none =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+          | some _ =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+        ok (cont (v, caught1, seg_fail, k1))
+      | ssa.PrimOp.RawRaise =>
+        let caught1 ←
+          match fail1 with
+          | none =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+          | some _ =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+        ok (cont (v, caught1, seg_fail, k1))
+      | ssa.PrimOp.ReRaise =>
+        let caught1 ←
+          match fail1 with
+          | none =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+          | some _ =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+        ok (cont (v, caught1, seg_fail, k1))
+      | ssa.PrimOp.Raise _ =>
+        let caught1 ←
+          match fail1 with
+          | none =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+          | some _ =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+        ok (cont (v, caught1, seg_fail, k1))
+      | ssa.PrimOp.FloatFromTerm =>
+        let caught1 ←
+          match fail1 with
+          | none =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+          | some _ =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+        ok (cont (v, caught1, seg_fail, k1))
+      | ssa.PrimOp.FloatUnbox =>
+        let caught1 ←
+          match fail1 with
+          | none =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+          | some _ =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+        ok (cont (v, caught1, seg_fail, k1))
+      | ssa.PrimOp.FloatBox =>
+        let caught1 ←
+          match fail1 with
+          | none =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+          | some _ =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+        ok (cont (v, caught1, seg_fail, k1))
+      | ssa.PrimOp.FloatArith fop =>
+        let b ←
+          core.cmp.PartialEq.ne.trait_default
+            ssa.FloatOp.Insts.CoreCmpPartialEqFloatOp fop ssa.FloatOp.Neg
+        if b
+        then
+          let i := alloc.vec.Vec.len dsts
+          if i = 1#usize
+          then
+            let b1 ←
+              core.cmp.PartialEq.ne.trait_default
+                (core.option.Option.Insts.CoreCmpPartialEqOption
+                ssa.BlockId.Insts.CoreCmpPartialEqBlockId) fail1 seg_fail
+            let (caught1, seg_fail1) ←
+              if b1
+              then ok (alloc.vec.Vec.new ssa.ValId, fail1)
+              else ok (caught, seg_fail)
+            let s := alloc.vec.Vec.deref caught1
+            let vi ←
+              alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                ssa.ValId) dsts 0#usize
+            let elided ← lower_rt.val_in s vi
+            let rewrite ←
+              if elided
+              then
+                do
+                let v1 ←
+                  alloc.vec.CloneVec.clone ssa.ValId.Insts.CoreCloneClone dsts
+                let v2 ←
+                  alloc.vec.CloneVec.clone ssa.ValId.Insts.CoreCloneClone args
+                ok (some (ssa.SsaInstr.Prim v1 (ssa.PrimOp.FloatArithUnchecked
+                  fop) v2 none))
+              else ok none
+            let nprop ←
+              match fop with
+              | ssa.FloatOp.Add => ok (alloc.vec.Vec.len args)
+              | ssa.FloatOp.Sub => ok (alloc.vec.Vec.len args)
+              | ssa.FloatOp.Mul => ok (alloc.vec.Vec.len args)
+              | ssa.FloatOp.Div => ok 1#usize
+              | ssa.FloatOp.Neg => ok 1#usize
+              | ssa.FloatOp.Sqrt => ok 1#usize
+            let caught2 ←
+              lower_rt.elide_float_checks_block_loop0_loop0 caught1 args nprop
+                0#usize
+            match rewrite with
+            | none => ok (cont (v, caught2, seg_fail1, k1))
+            | some r =>
+              let (_, index_mut_back) ←
+                alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+                  ssa.SsaInstr) v k1
+              let v1 := index_mut_back r
+              ok (cont (v1, caught2, seg_fail1, k1))
+          else
+            let caught1 ←
+              match fail1 with
+              | none =>
+                match fop with
+                | ssa.FloatOp.Add =>
+                  do
+                  let b1 ← lower_rt.float_check_transparent ins
+                  if b1
+                  then ok caught
+                  else
+                    let b2 ← lower_rt.float_badarith_only ins seg_fail
+                    if b2
+                    then ok caught
+                    else ok (alloc.vec.Vec.new ssa.ValId)
+                | ssa.FloatOp.Sub =>
+                  do
+                  let b1 ← lower_rt.float_check_transparent ins
+                  if b1
+                  then ok caught
+                  else
+                    let b2 ← lower_rt.float_badarith_only ins seg_fail
+                    if b2
+                    then ok caught
+                    else ok (alloc.vec.Vec.new ssa.ValId)
+                | ssa.FloatOp.Mul =>
+                  do
+                  let b1 ← lower_rt.float_check_transparent ins
+                  if b1
+                  then ok caught
+                  else
+                    let b2 ← lower_rt.float_badarith_only ins seg_fail
+                    if b2
+                    then ok caught
+                    else ok (alloc.vec.Vec.new ssa.ValId)
+                | ssa.FloatOp.Div =>
+                  do
+                  let b1 ← lower_rt.float_check_transparent ins
+                  if b1
+                  then ok caught
+                  else
+                    let b2 ← lower_rt.float_badarith_only ins seg_fail
+                    if b2
+                    then ok caught
+                    else ok (alloc.vec.Vec.new ssa.ValId)
+                | ssa.FloatOp.Neg =>
+                  let i1 := alloc.vec.Vec.len dsts
+                  if i1 = 1#usize
+                  then
+                    let i2 := alloc.vec.Vec.len args
+                    if i2 = 1#usize
+                    then
+                      do
+                      let s := alloc.vec.Vec.deref caught
+                      let vi ←
+                        alloc.vec.Vec.index
+                          (core.slice.index.SliceIndexUsizeSlice ssa.ValId)
+                          dsts 0#usize
+                      let b1 ← lower_rt.val_in s vi
+                      if b1
+                      then
+                        let s1 := alloc.vec.Vec.deref caught
+                        let vi1 ←
+                          alloc.vec.Vec.index
+                            (core.slice.index.SliceIndexUsizeSlice ssa.ValId)
+                            args 0#usize
+                        let b2 ← lower_rt.val_in s1 vi1
+                        if b2
+                        then ok caught
+                        else alloc.vec.Vec.push caught vi1
+                      else ok caught
+                    else
+                      do
+                      let b1 ← lower_rt.float_check_transparent ins
+                      if b1
+                      then ok caught
+                      else
+                        let b2 ← lower_rt.float_badarith_only ins seg_fail
+                        if b2
+                        then ok caught
+                        else ok (alloc.vec.Vec.new ssa.ValId)
+                  else
+                    do
+                    let b1 ← lower_rt.float_check_transparent ins
+                    if b1
+                    then ok caught
+                    else
+                      let b2 ← lower_rt.float_badarith_only ins seg_fail
+                      if b2
+                      then ok caught
+                      else ok (alloc.vec.Vec.new ssa.ValId)
+                | ssa.FloatOp.Sqrt =>
+                  do
+                  let b1 ← lower_rt.float_check_transparent ins
+                  if b1
+                  then ok caught
+                  else
+                    let b2 ← lower_rt.float_badarith_only ins seg_fail
+                    if b2
+                    then ok caught
+                    else ok (alloc.vec.Vec.new ssa.ValId)
+              | some _ =>
+                do
+                let b1 ← lower_rt.float_check_transparent ins
+                if b1
+                then ok caught
+                else
+                  let b2 ← lower_rt.float_badarith_only ins seg_fail
+                  if b2
+                  then ok caught
+                  else ok (alloc.vec.Vec.new ssa.ValId)
+            ok (cont (v, caught1, seg_fail, k1))
+        else
+          let caught1 ←
+            match fail1 with
+            | none =>
+              match fop with
+              | ssa.FloatOp.Add =>
+                do
+                let b1 ← lower_rt.float_check_transparent ins
+                if b1
+                then ok caught
+                else
+                  let b2 ← lower_rt.float_badarith_only ins seg_fail
+                  if b2
+                  then ok caught
+                  else ok (alloc.vec.Vec.new ssa.ValId)
+              | ssa.FloatOp.Sub =>
+                do
+                let b1 ← lower_rt.float_check_transparent ins
+                if b1
+                then ok caught
+                else
+                  let b2 ← lower_rt.float_badarith_only ins seg_fail
+                  if b2
+                  then ok caught
+                  else ok (alloc.vec.Vec.new ssa.ValId)
+              | ssa.FloatOp.Mul =>
+                do
+                let b1 ← lower_rt.float_check_transparent ins
+                if b1
+                then ok caught
+                else
+                  let b2 ← lower_rt.float_badarith_only ins seg_fail
+                  if b2
+                  then ok caught
+                  else ok (alloc.vec.Vec.new ssa.ValId)
+              | ssa.FloatOp.Div =>
+                do
+                let b1 ← lower_rt.float_check_transparent ins
+                if b1
+                then ok caught
+                else
+                  let b2 ← lower_rt.float_badarith_only ins seg_fail
+                  if b2
+                  then ok caught
+                  else ok (alloc.vec.Vec.new ssa.ValId)
+              | ssa.FloatOp.Neg =>
+                let i := alloc.vec.Vec.len dsts
+                if i = 1#usize
+                then
+                  let i1 := alloc.vec.Vec.len args
+                  if i1 = 1#usize
+                  then
+                    do
+                    let s := alloc.vec.Vec.deref caught
+                    let vi ←
+                      alloc.vec.Vec.index
+                        (core.slice.index.SliceIndexUsizeSlice ssa.ValId) dsts
+                        0#usize
+                    let b1 ← lower_rt.val_in s vi
+                    if b1
+                    then
+                      let s1 := alloc.vec.Vec.deref caught
+                      let vi1 ←
+                        alloc.vec.Vec.index
+                          (core.slice.index.SliceIndexUsizeSlice ssa.ValId)
+                          args 0#usize
+                      let b2 ← lower_rt.val_in s1 vi1
+                      if b2
+                      then ok caught
+                      else alloc.vec.Vec.push caught vi1
+                    else ok caught
+                  else
+                    do
+                    let b1 ← lower_rt.float_check_transparent ins
+                    if b1
+                    then ok caught
+                    else
+                      let b2 ← lower_rt.float_badarith_only ins seg_fail
+                      if b2
+                      then ok caught
+                      else ok (alloc.vec.Vec.new ssa.ValId)
+                else
+                  do
+                  let b1 ← lower_rt.float_check_transparent ins
+                  if b1
+                  then ok caught
+                  else
+                    let b2 ← lower_rt.float_badarith_only ins seg_fail
+                    if b2
+                    then ok caught
+                    else ok (alloc.vec.Vec.new ssa.ValId)
+              | ssa.FloatOp.Sqrt =>
+                do
+                let b1 ← lower_rt.float_check_transparent ins
+                if b1
+                then ok caught
+                else
+                  let b2 ← lower_rt.float_badarith_only ins seg_fail
+                  if b2
+                  then ok caught
+                  else ok (alloc.vec.Vec.new ssa.ValId)
+            | some _ =>
+              do
+              let b1 ← lower_rt.float_check_transparent ins
+              if b1
+              then ok caught
+              else
+                let b2 ← lower_rt.float_badarith_only ins seg_fail
+                if b2
+                then ok caught
+                else ok (alloc.vec.Vec.new ssa.ValId)
+          ok (cont (v, caught1, seg_fail, k1))
+      | ssa.PrimOp.FloatArithUnchecked fo =>
+        let caught1 ←
+          match fail1 with
+          | none =>
+            match fo with
+            | ssa.FloatOp.Add =>
+              do
+              let b ← lower_rt.float_check_transparent ins
+              if b
+              then ok caught
+              else
+                let b1 ← lower_rt.float_badarith_only ins seg_fail
+                if b1
+                then ok caught
+                else ok (alloc.vec.Vec.new ssa.ValId)
+            | ssa.FloatOp.Sub =>
+              do
+              let b ← lower_rt.float_check_transparent ins
+              if b
+              then ok caught
+              else
+                let b1 ← lower_rt.float_badarith_only ins seg_fail
+                if b1
+                then ok caught
+                else ok (alloc.vec.Vec.new ssa.ValId)
+            | ssa.FloatOp.Mul =>
+              do
+              let b ← lower_rt.float_check_transparent ins
+              if b
+              then ok caught
+              else
+                let b1 ← lower_rt.float_badarith_only ins seg_fail
+                if b1
+                then ok caught
+                else ok (alloc.vec.Vec.new ssa.ValId)
+            | ssa.FloatOp.Div =>
+              do
+              let b ← lower_rt.float_check_transparent ins
+              if b
+              then ok caught
+              else
+                let b1 ← lower_rt.float_badarith_only ins seg_fail
+                if b1
+                then ok caught
+                else ok (alloc.vec.Vec.new ssa.ValId)
+            | ssa.FloatOp.Neg =>
+              let i := alloc.vec.Vec.len dsts
+              if i = 1#usize
+              then
+                let i1 := alloc.vec.Vec.len args
+                if i1 = 1#usize
+                then
+                  do
+                  let s := alloc.vec.Vec.deref caught
+                  let vi ←
+                    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                      ssa.ValId) dsts 0#usize
+                  let b ← lower_rt.val_in s vi
+                  if b
+                  then
+                    let s1 := alloc.vec.Vec.deref caught
+                    let vi1 ←
+                      alloc.vec.Vec.index
+                        (core.slice.index.SliceIndexUsizeSlice ssa.ValId) args
+                        0#usize
+                    let b1 ← lower_rt.val_in s1 vi1
+                    if b1
+                    then ok caught
+                    else alloc.vec.Vec.push caught vi1
+                  else ok caught
+                else
+                  do
+                  let b ← lower_rt.float_check_transparent ins
+                  if b
+                  then ok caught
+                  else
+                    let b1 ← lower_rt.float_badarith_only ins seg_fail
+                    if b1
+                    then ok caught
+                    else ok (alloc.vec.Vec.new ssa.ValId)
+              else
+                do
+                let b ← lower_rt.float_check_transparent ins
+                if b
+                then ok caught
+                else
+                  let b1 ← lower_rt.float_badarith_only ins seg_fail
+                  if b1
+                  then ok caught
+                  else ok (alloc.vec.Vec.new ssa.ValId)
+            | ssa.FloatOp.Sqrt =>
+              do
+              let b ← lower_rt.float_check_transparent ins
+              if b
+              then ok caught
+              else
+                let b1 ← lower_rt.float_badarith_only ins seg_fail
+                if b1
+                then ok caught
+                else ok (alloc.vec.Vec.new ssa.ValId)
+          | some _ =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+        ok (cont (v, caught1, seg_fail, k1))
+      | ssa.PrimOp.FloatCmp _ =>
+        let caught1 ←
+          match fail1 with
+          | none =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+          | some _ =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+        ok (cont (v, caught1, seg_fail, k1))
+      | ssa.PrimOp.FloatTrunc _ _ =>
+        let caught1 ←
+          match fail1 with
+          | none =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+          | some _ =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+        ok (cont (v, caught1, seg_fail, k1))
+      | ssa.PrimOp.Bif _ _ _ =>
+        let caught1 ←
+          match fail1 with
+          | none =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+          | some _ =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+        ok (cont (v, caught1, seg_fail, k1))
+      | ssa.PrimOp.CheckTimeout =>
+        let caught1 ←
+          match fail1 with
+          | none =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+          | some _ =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+        ok (cont (v, caught1, seg_fail, k1))
+      | ssa.PrimOp.RecvNext =>
+        let caught1 ←
+          match fail1 with
+          | none =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+          | some _ =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+        ok (cont (v, caught1, seg_fail, k1))
+      | ssa.PrimOp.RecvTimeout =>
+        let caught1 ←
+          match fail1 with
+          | none =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+          | some _ =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+        ok (cont (v, caught1, seg_fail, k1))
+      | ssa.PrimOp.RecvMarkerReserve =>
+        let caught1 ←
+          match fail1 with
+          | none =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+          | some _ =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+        ok (cont (v, caught1, seg_fail, k1))
+      | ssa.PrimOp.RecvMarkerBind =>
+        let caught1 ←
+          match fail1 with
+          | none =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+          | some _ =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+        ok (cont (v, caught1, seg_fail, k1))
+      | ssa.PrimOp.RecvMarkerUse =>
+        let caught1 ←
+          match fail1 with
+          | none =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+          | some _ =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+        ok (cont (v, caught1, seg_fail, k1))
+      | ssa.PrimOp.RecvMarkerClear =>
+        let caught1 ←
+          match fail1 with
+          | none =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+          | some _ =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+        ok (cont (v, caught1, seg_fail, k1))
+      | ssa.PrimOp.BsStartMatch =>
+        let caught1 ←
+          match fail1 with
+          | none =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+          | some _ =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+        ok (cont (v, caught1, seg_fail, k1))
+      | ssa.PrimOp.BsGetPosition =>
+        let caught1 ←
+          match fail1 with
+          | none =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+          | some _ =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+        ok (cont (v, caught1, seg_fail, k1))
+      | ssa.PrimOp.BsSetPosition =>
+        let caught1 ←
+          match fail1 with
+          | none =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+          | some _ =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+        ok (cont (v, caught1, seg_fail, k1))
+      | ssa.PrimOp.BsGetTail =>
+        let caught1 ←
+          match fail1 with
+          | none =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+          | some _ =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+        ok (cont (v, caught1, seg_fail, k1))
+      | ssa.PrimOp.BsTestTail _ =>
+        let caught1 ←
+          match fail1 with
+          | none =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+          | some _ =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+        ok (cont (v, caught1, seg_fail, k1))
+      | ssa.PrimOp.BsTestUnit _ =>
+        let caught1 ←
+          match fail1 with
+          | none =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+          | some _ =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+        ok (cont (v, caught1, seg_fail, k1))
+      | ssa.PrimOp.BsEnsureAtLeast _ _ =>
+        let caught1 ←
+          match fail1 with
+          | none =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+          | some _ =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+        ok (cont (v, caught1, seg_fail, k1))
+      | ssa.PrimOp.BsEnsureExactly _ =>
+        let caught1 ←
+          match fail1 with
+          | none =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+          | some _ =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+        ok (cont (v, caught1, seg_fail, k1))
+      | ssa.PrimOp.BsMatchString _ _ =>
+        let caught1 ←
+          match fail1 with
+          | none =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+          | some _ =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+        ok (cont (v, caught1, seg_fail, k1))
+      | ssa.PrimOp.BsEqual _ _ =>
+        let caught1 ←
+          match fail1 with
+          | none =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+          | some _ =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+        ok (cont (v, caught1, seg_fail, k1))
+      | ssa.PrimOp.BsGet _ _ _ =>
+        let caught1 ←
+          match fail1 with
+          | none =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+          | some _ =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+        ok (cont (v, caught1, seg_fail, k1))
+      | ssa.PrimOp.BsSkip _ _ _ =>
+        let caught1 ←
+          match fail1 with
+          | none =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+          | some _ =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+        ok (cont (v, caught1, seg_fail, k1))
+      | ssa.PrimOp.BsInitWritable =>
+        let caught1 ←
+          match fail1 with
+          | none =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+          | some _ =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+        ok (cont (v, caught1, seg_fail, k1))
+      | ssa.PrimOp.BsCreateBin _ _ =>
+        let caught1 ←
+          match fail1 with
+          | none =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+          | some _ =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+        ok (cont (v, caught1, seg_fail, k1))
+      | ssa.PrimOp.NifStart =>
+        let caught1 ←
+          match fail1 with
+          | none =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+          | some _ =>
+            do
+            let b ← lower_rt.float_check_transparent ins
+            if b
+            then ok caught
+            else
+              let b1 ← lower_rt.float_badarith_only ins seg_fail
+              if b1
+              then ok caught
+              else ok (alloc.vec.Vec.new ssa.ValId)
+        ok (cont (v, caught1, seg_fail, k1))
+  else ok (done v)
+
+/-- [beamc_core::lower_rt::elide_float_checks_block]: loop 0:
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 3193:4-3253:5 -/
+@[rust_loop]
+def lower_rt.elide_float_checks_block_loop0
+  (v : alloc.vec.Vec ssa.SsaInstr) (caught : alloc.vec.Vec ssa.ValId)
+  (seg_fail : Option ssa.BlockId) (k : Std.Usize) :
+  Result (alloc.vec.Vec ssa.SsaInstr)
+  := do
+  loop
+    (fun (v1, caught1, seg_fail1, k1) =>
+      lower_rt.elide_float_checks_block_loop0.body v1 caught1 seg_fail1 k1)
+    (v, caught, seg_fail, k)
+
+/-- [beamc_core::lower_rt::elide_float_checks_block]:
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 3188:0-3254:1 -/
+def lower_rt.elide_float_checks_block
+  (blk : ssa.SsaBlock) : Result ssa.SsaBlock := do
+  let n := alloc.vec.Vec.len blk.instrs
+  let v ←
+    lower_rt.elide_float_checks_block_loop0 blk.instrs (alloc.vec.Vec.new
+      ssa.ValId) none n
+  ok { blk with instrs := v }
+
+/-- [beamc_core::lower_rt::elide_float_checks]: loop body 0:
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 3181:4-3184:5
+    Visibility: public -/
+@[rust_loop_body]
+def lower_rt.elide_float_checks_loop.body
+  (out : ssa.SsaFunction) (b : Std.Usize) :
+  Result (ControlFlow (ssa.SsaFunction × Std.Usize) (ssa.FuncId × Std.U32 ×
+    Std.U32 × Std.U16 × ssa.CallConv × (alloc.vec.Vec ssa.ValType) ×
+    (alloc.vec.Vec ssa.ValType) × (alloc.vec.Vec ssa.SsaBlock) ×
+    (alloc.vec.Vec ssa.ValType)))
+  := do
+  let i := alloc.vec.Vec.len out.blocks
+  if b < i
+  then
+    let (sb, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+        ssa.SsaBlock) out.blocks b
+    let sb1 ← lower_rt.elide_float_checks_block sb
+    let b1 ← b + 1#usize
+    let v := index_mut_back sb1
+    ok (cont ({ out with blocks := v }, b1))
+  else
+    ok (done (out.id, out.mod_atom, out.fun_atom, out.arity, out.conv,
+      out.param_types, out.ret_types, out.blocks, out.val_types))
+
+/-- [beamc_core::lower_rt::elide_float_checks]: loop 0:
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 3181:4-3184:5
+    Visibility: public -/
+@[rust_loop]
+def lower_rt.elide_float_checks_loop
+  (out : ssa.SsaFunction) (b : Std.Usize) :
+  Result (ssa.FuncId × Std.U32 × Std.U32 × Std.U16 × ssa.CallConv ×
+    (alloc.vec.Vec ssa.ValType) × (alloc.vec.Vec ssa.ValType) ×
+    (alloc.vec.Vec ssa.SsaBlock) × (alloc.vec.Vec ssa.ValType))
+  := do
+  loop
+    (fun (out1, b1) => lower_rt.elide_float_checks_loop.body out1 b1)
+    (out, b)
+
+/-- [beamc_core::lower_rt::elide_float_checks]:
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 3178:0-3186:1
+    Visibility: public -/
+def lower_rt.elide_float_checks
+  (f : ssa.SsaFunction) : Result ssa.SsaFunction := do
+  let out ← ssa.SsaFunction.Insts.CoreCloneClone.clone f
+  let (fi, i, i1, i2, cc, v, v1, v2, v3) ←
+    lower_rt.elide_float_checks_loop out 0#usize
+  ok
+    {
+      id := fi,
+      mod_atom := i,
+      fun_atom := i1,
+      arity := i2,
+      conv := cc,
+      param_types := v,
+      ret_types := v1,
+      blocks := v2,
+      val_types := v3
+    }
 
 end BeamcCore.LowerRt

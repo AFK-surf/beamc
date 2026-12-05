@@ -27,7 +27,9 @@ export CARGO_TARGET_DIR="$work/target"
     --start-from crate::lower_rt::block_reds_cost \
     --start-from crate::lower_rt::hoist_reds \
     --start-from crate::lower_rt::insert_cycle_reductions \
+    --start-from crate::lower_rt::elide_float_checks \
     --include 'core::option::{impl core::clone::Clone for core::option::Option<_>}::clone' \
+    --include 'core::option::{impl core::cmp::PartialEq<core::option::Option<_>> for core::option::Option<_>}::eq' \
     --dest-file "$work/lower-rt.llbc")
 aeneas -backend lean -split-files -no-progress-bar -sequential -dest "$work/out" \
   -subdir BeamcCore/LowerRt -namespace BeamcCore.LowerRt "$work/lower-rt.llbc"
@@ -95,9 +97,25 @@ for stem in insert_stems:
     insert_names.extend((f"lower_rt.{stem}.body", f"lower_rt.{stem}"))
 insert_names.append("lower_rt.insert_cycle_reductions")
 selected += select(functions, "def", insert_names)
+# Opt already has the generated BlockId equality method; the float pass
+# also passes its trait implementation to the extracted Option comparison.
+selected += select(functions, "impl_def", ["ssa.BlockId.Insts.CoreCmpPartialEqBlockId"])
+float_names = [
+    "core.option.Option.Insts.CoreCmpPartialEqOption.eq",
+    "ssa.FloatOp.Insts.CoreCmpPartialEqFloatOp.eq",
+    "lower_rt.float_badarith_only", "lower_rt.float_check_transparent",
+    "lower_rt.val_in_loop.body", "lower_rt.val_in_loop", "lower_rt.val_in",
+    "lower_rt.elide_float_checks_block_loop0_loop0.body",
+    "lower_rt.elide_float_checks_block_loop0_loop0",
+    "lower_rt.elide_float_checks_block_loop0.body", "lower_rt.elide_float_checks_block_loop0",
+    "lower_rt.elide_float_checks_block", "lower_rt.elide_float_checks_loop.body",
+    "lower_rt.elide_float_checks_loop", "lower_rt.elide_float_checks",
+]
+selected += select(functions, "def", float_names)
 imports = "public import BeamcCore.LowerRt.Types\npublic import BeamcCore.LowerRt.FunsExternal\n"
 assert header.count(imports) == 1
-header = header.replace(imports, "public import BeamcCore.Opt.Stages\n")
+header = header.replace(imports, "public import BeamcCore.Opt.Stages\n"
+                                 "public import BeamcCore.LowerRt.OptionDiscriminant\n")
 header = header.split("/- You can remove the following line", 1)[0]
 Path(sys.argv[2]).write_text(
     header + namespace + "open BeamcCore.Opt\n\n" +
