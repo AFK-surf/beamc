@@ -16,12 +16,12 @@ open BeamcCore.Lift.ssa.lift (lift_function)
 /-- A successful production lift uses its selected function and module rows.
 It builds the boxed calling convention and one term parameter per argument
 after the real CFG analysis and emission have succeeded. -/
-theorem lift_function_metadata {ctx : ProgramContext} {lits : Slice ssa.LitNode}
+theorem lift_function_metadata {prog : BeamcCore.Lift.beam.BeamProgram} {ctx : ProgramContext} {lits : Slice ssa.LitNode}
     {id : ssa.FuncId} {f : ssa.SsaFunction} {newLits : alloc.vec.Vec ssa.LitNode}
-    (run : lift_function ctx lits id = ok (.Ok (f, newLits))) :
+    (run : lift_function prog ctx lits id = ok (.Ok (f, newLits))) :
     ∃ (info : ssa.program.FuncInfo) (m : beam.BeamModule) (mc : ssa.program.ModCtx),
       ctx.funcs.val[id.val]? = some info ∧
-      ctx.prog.modules.val[info.module.val]? = some m ∧
+      prog.modules.val[info.module.val]? = some m ∧
       ctx.mods.val[info.module.val]? = some mc ∧
       f.id = id ∧ f.mod_atom = mc.mod_atom ∧ f.fun_atom = info.fun_atom ∧
       f.arity = UScalar.cast .U16 info.arity ∧ f.conv = .Boxed ∧
@@ -96,10 +96,10 @@ theorem lift_function_metadata {ctx : ProgramContext} {lits : Slice ssa.LitNode}
 
 /-- If a lifted function is installed at its production table index, the
 program projection resolves that same function and uses its module identity. -/
-theorem projected_lifted_function {ctx : ProgramContext} {lits : Slice ssa.LitNode}
+theorem projected_lifted_function {prog : BeamcCore.Lift.beam.BeamProgram} {ctx : ProgramContext} {lits : Slice ssa.LitNode}
     {id : ssa.FuncId} {f : ssa.SsaFunction} {newLits : alloc.vec.Vec ssa.LitNode}
     {p : ssa.SsaProgram} {external : Exports} {code : FullSsa.Program}
-    (run : lift_function ctx lits id = ok (.Ok (f, newLits)))
+    (run : lift_function prog ctx lits id = ok (.Ok (f, newLits)))
     (row : p.functions.val[id.val]? = some f)
     (projected : CoreToFullSsa.program p external = some code) :
     (∃ pc, (CoreToFullSsa.programLink p).callee id = some (f, pc)) ∧
@@ -113,16 +113,16 @@ projection across the prepared function-table interface. The table hypotheses
 state which decoded module, scanned row and lifted function occupy the indices
 used by the separately prepared closed-world context. -/
 theorem decoded_function_projected {bytes : Slice U8} {m : beam.BeamModule}
-    {rows : alloc.vec.Vec (Usize × Usize)} {ctx : ProgramContext}
+    {rows : alloc.vec.Vec (Usize × Usize)} {prog : BeamcCore.Lift.beam.BeamProgram} {ctx : ProgramContext}
     {info : ssa.program.FuncInfo} {id : ssa.FuncId} {lits : Slice ssa.LitNode}
     {f : ssa.SsaFunction} {newLits : alloc.vec.Vec ssa.LitNode}
     {p : ssa.SsaProgram} {external : Exports} {code : FullSsa.Program}
     (decoded : beam.decode_module bytes = ok (.Ok m))
     (scanned : BeamcCore.Lift.ssa.program.scan_functions m = ok (.Ok rows))
     (infoRow : ctx.funcs.val[id.val]? = some info)
-    (moduleRow : ctx.prog.modules.val[info.module.val]? = some m)
+    (moduleRow : prog.modules.val[info.module.val]? = some m)
     (scannedRow : (info.start, info.info_idx) ∈ rows.val)
-    (lifted : lift_function ctx lits id = ok (.Ok (f, newLits)))
+    (lifted : lift_function prog ctx lits id = ok (.Ok (f, newLits)))
     (programRow : p.functions.val[id.val]? = some f)
     (projected : CoreToFullSsa.program p external = some code) :
     LiftScan.decodeAndScan bytes = ok (.Ok rows) ∧

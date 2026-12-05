@@ -685,12 +685,13 @@ struct FnLift {
 /// gives the sequential lifter's pool, and a function lifted against a shorter pool only
 /// needs its `ConstLiteral`s at or above `lits.len()` shifted (`program::rebase_literals`).
 pub fn lift_function(
+    prog: &crate::beam::BeamProgram,
     ctx: &ProgCtx,
     lits: &[LitNode],
     fid: FuncId,
 ) -> Result<(SsaFunction, Vec<LitNode>), CompileError> {
     let fi = ctx.funcs[fid.0 as usize];
-    let m = &ctx.prog.modules[fi.module as usize];
+    let m = &prog.modules[fi.module as usize];
     let mc = &ctx.mods[fi.module as usize];
     let mut label_block: Vec<u32> = Vec::new();
     label_block.resize(m.label_count as usize, NONE);

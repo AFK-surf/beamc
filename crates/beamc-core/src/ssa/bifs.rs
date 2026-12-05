@@ -7,7 +7,26 @@
 
 use super::atoms::cmp_bytes;
 
-pub const BIFS: &[(&str, &str, u8)] = &[
+#[derive(Clone, Copy)]
+struct BifEntry {
+    module: &'static str,
+    function: &'static str,
+    arity: u8,
+}
+
+const BIF_COUNT: usize = 559;
+
+macro_rules! bif_entries {
+    ($(($module:literal, $function:literal, $arity:literal)),+ $(,)?) => {
+        pub const BIFS: &[(&str, &str, u8)] = &[$(($module, $function, $arity)),+];
+
+        const BIF_ROWS: [BifEntry; BIF_COUNT] = [
+            $(BifEntry { module: $module, function: $function, arity: $arity }),+
+        ];
+    };
+}
+
+bif_entries! {
     ("atomics", "add", 3),
     ("atomics", "add_get", 3),
     ("atomics", "compare_exchange", 4),
@@ -567,35 +586,43 @@ pub const BIFS: &[(&str, &str, u8)] = &[
     ("unicode", "bin_is_7bit", 1),
     ("unicode", "characters_to_binary", 2),
     ("unicode", "characters_to_list", 2),
-];
+}
 
 /// Whether OTP registers the MFA as a built-in function.
 pub fn is_otp_bif(m: &str, f: &str, a: u32) -> bool {
     let mut lo = 0;
-    let mut hi = BIFS.len();
-    while lo < hi {
+    let mut hi = BIF_COUNT;
+    loop {
+        if lo >= hi {
+            break false;
+        }
         let mid = lo + (hi - lo) / 2;
-        let e = BIFS[mid];
-        let mut c = cmp_bytes(e.0.as_bytes(), m.as_bytes());
-        if c == 0 {
-            c = cmp_bytes(e.1.as_bytes(), f.as_bytes());
-        }
-        if c == 0 {
-            c = if (e.2 as u32) < a {
-                -1
-            } else if (e.2 as u32) > a {
-                1
-            } else {
-                0
-            };
-        }
+        let c = compare_bif(mid, m, f, a);
         if c < 0 {
             lo = mid + 1;
         } else if c > 0 {
             hi = mid;
         } else {
-            return true;
+            break true;
         }
     }
-    false
+}
+
+fn compare_bif(index: usize, module: &str, function: &str, arity: u32) -> i32 {
+    let entry = BIF_ROWS[index];
+    let order = cmp_bytes(entry.module.as_bytes(), module.as_bytes());
+    if order != 0 {
+        return order;
+    }
+    let order = cmp_bytes(entry.function.as_bytes(), function.as_bytes());
+    if order != 0 {
+        return order;
+    }
+    if (entry.arity as u32) < arity {
+        -1
+    } else if (entry.arity as u32) > arity {
+        1
+    } else {
+        0
+    }
 }

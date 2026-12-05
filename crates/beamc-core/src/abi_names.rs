@@ -2,49 +2,52 @@
 
 use crate::abi;
 
-/// Names of the frozen well-known atoms, indexed by their ABI ids.
-pub const WELL_KNOWN_ATOM_NAMES: [&str; abi::WELL_KNOWN_ATOM_COUNT as usize] = {
-    let entries = [
-        (abi::ATOM_FALSE, "false"),
-        (abi::ATOM_TRUE, "true"),
-        (abi::ATOM_OK, "ok"),
-        (abi::ATOM_ERROR, "error"),
-        (abi::ATOM_UNDEFINED, "undefined"),
-        (abi::ATOM_BADARG, "badarg"),
-        (abi::ATOM_BADARITH, "badarith"),
-        (abi::ATOM_BADMATCH, "badmatch"),
-        (abi::ATOM_FUNCTION_CLAUSE, "function_clause"),
-        (abi::ATOM_CASE_CLAUSE, "case_clause"),
-        (abi::ATOM_IF_CLAUSE, "if_clause"),
-        (abi::ATOM_UNDEF, "undef"),
-        (abi::ATOM_BADARITY, "badarity"),
-        (abi::ATOM_BADFUN, "badfun"),
-        (abi::ATOM_BADMAP, "badmap"),
-        (abi::ATOM_BADKEY, "badkey"),
-        (abi::ATOM_BADRECORD, "badrecord"),
-        (abi::ATOM_SYSTEM_LIMIT, "system_limit"),
-        (abi::ATOM_NORMAL, "normal"),
-        (abi::ATOM_KILL, "kill"),
-        (abi::ATOM_KILLED, "killed"),
-        (abi::ATOM_EXIT, "exit"),
-        (abi::ATOM_THROW, "throw"),
-        (abi::ATOM_NIL, "nil"),
-        (
-            abi::ATOM_DYNAMIC_CODE_DISABLED,
-            "dynamic_code_loading_disabled",
-        ),
-    ];
-    let mut names = [""; abi::WELL_KNOWN_ATOM_COUNT as usize];
-    assert!(entries.len() == names.len());
-    let mut i = 0;
-    while i < entries.len() {
-        let (id, name) = entries[i];
-        assert!(id as usize == i);
-        names[i] = name;
-        i += 1;
-    }
-    names
-};
+#[derive(Clone, Copy)]
+pub(crate) struct AtomName {
+    pub(crate) name: &'static str,
+}
+
+macro_rules! well_known_atoms {
+    ($(($id:path, $name:literal),)+) => {
+        /// Names of the frozen well-known atoms, indexed by their ABI ids.
+        pub const WELL_KNOWN_ATOM_NAMES: [&str; abi::WELL_KNOWN_ATOM_COUNT as usize] = [$($name),+];
+        pub(crate) const WELL_KNOWN_ATOMS: [AtomName; abi::WELL_KNOWN_ATOM_COUNT as usize] =
+            [$(AtomName { name: $name }),+];
+        const _: () = {
+            let mut next = 0;
+            $(assert!($id as usize == next); next += 1;)+
+            assert!(next == abi::WELL_KNOWN_ATOM_COUNT as usize);
+        };
+    };
+}
+
+well_known_atoms! {
+    (abi::ATOM_FALSE, "false"),
+    (abi::ATOM_TRUE, "true"),
+    (abi::ATOM_OK, "ok"),
+    (abi::ATOM_ERROR, "error"),
+    (abi::ATOM_UNDEFINED, "undefined"),
+    (abi::ATOM_BADARG, "badarg"),
+    (abi::ATOM_BADARITH, "badarith"),
+    (abi::ATOM_BADMATCH, "badmatch"),
+    (abi::ATOM_FUNCTION_CLAUSE, "function_clause"),
+    (abi::ATOM_CASE_CLAUSE, "case_clause"),
+    (abi::ATOM_IF_CLAUSE, "if_clause"),
+    (abi::ATOM_UNDEF, "undef"),
+    (abi::ATOM_BADARITY, "badarity"),
+    (abi::ATOM_BADFUN, "badfun"),
+    (abi::ATOM_BADMAP, "badmap"),
+    (abi::ATOM_BADKEY, "badkey"),
+    (abi::ATOM_BADRECORD, "badrecord"),
+    (abi::ATOM_SYSTEM_LIMIT, "system_limit"),
+    (abi::ATOM_NORMAL, "normal"),
+    (abi::ATOM_KILL, "kill"),
+    (abi::ATOM_KILLED, "killed"),
+    (abi::ATOM_EXIT, "exit"),
+    (abi::ATOM_THROW, "throw"),
+    (abi::ATOM_NIL, "nil"),
+    (abi::ATOM_DYNAMIC_CODE_DISABLED, "dynamic_code_loading_disabled"),
+}
 
 /// Program descriptor symbol handed to `beamrt_entry_main` by the generated `main`.
 pub const PROGRAM_DESC_SYMBOL: &str = "beamc_program_desc";
