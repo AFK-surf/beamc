@@ -1,6 +1,6 @@
 import BeamcProofs.Opt.FullPassSound.RealOptimizeProgramFullTraceWitness
 import BeamcProofs.Opt.FullPassSound.ExtractedCorePassesFullTrace
-import BeamcProofs.Opt.FullPassSound.ExtractedEscapeSroaBsmFullTrace
+import BeamcProofs.Opt.FullPassSound.ExtractedEscapeFullTrace
 
 /-! # Real Extracted Pass Evaluation × Non-Empty 1-Function Exported Program Closed-Loop Witnesses
 
@@ -39,7 +39,7 @@ open BeamcProofs.Opt.FullPassSound
 open BeamcProofs.Opt.FullPassSound.ExtractedStutteringBridge
 open BeamcProofs.Opt.FullPassSound.RealOptimizeProgramFullTraceWitness
 open BeamcProofs.Opt.FullPassSound.ExtractedCorePassesFullTrace
-open BeamcProofs.Opt.FullPassSound.ExtractedEscapeSroaBsmFullTrace
+open BeamcProofs.Opt.FullPassSound.ExtractedEscapeFullTrace
 
 /-! ## Section 1: Pure-Symbolic Real `opt.tco.tco` Evaluation & Closed Loop on `witnessConst42Prog` -/
 
