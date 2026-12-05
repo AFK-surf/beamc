@@ -2,6 +2,7 @@ import BeamcProofs.Opt.FullPassSound.SymbolicFullTrace
 import BeamcProofs.Opt.FullPassSound.Gvn.ReferenceLink
 import BeamcProofs.Sim.SsaToMach.LowerRtHeap
 import BeamcProofs.Sim.SsaToMach.LowerRtReductionLink
+import BeamcProofs.Sim.SsaToMach.LowerRtLiteralTrace
 import BeamcProofs.Sim.SsaToMach.LowerRtBackedge
 import BeamcProofs.Sim.SsaToMach.LowerRtEmitted
 
@@ -91,7 +92,7 @@ theorem elide_float_checks_of_projection
 /-- The linked reduction and heap passes discharge the first two stages.
 The float pass is the identity on projected code, and a small literal pool
 uses the rebuilt entry directly. -/
-theorem PlacedEntry.finite {World : Type} {runtime : Runtime World}
+private theorem PlacedEntry.finite_at {World : Type} {runtime : Runtime World}
     {q : ssa.SsaProgram} {slot : Usize} {withReds rebuilt floated withHeap : ssa.SsaFunction}
     {external : FullMachine.Exports}
     {optimized lowered redsProgram heapProgram : FullSsa.Program}
@@ -105,7 +106,7 @@ theorem PlacedEntry.finite {World : Type} {runtime : Runtime World}
     (related : EntryAgreement .reductions atSlot withReds start redsEntry)
     (heapRelated : EntryAgreement .heap (replacement_at atSlot withReds) rebuilt redsEntry heapEntry)
     (smallEntry : has_large_pool floated = ok false → heapEntry = entry)
-    (remaining : has_large_pool floated = ok true →
+    (literalRefines : has_large_pool floated = ok true →
       ObservableTraceRefines (executionTraces runtime lowered entry)
         (executionTraces runtime heapProgram heapEntry)) :
     ObservableTraceRefines (executionTraces runtime lowered entry)
@@ -129,11 +130,98 @@ theorem PlacedEntry.finite {World : Type} {runtime : Runtime World}
         exact Option.some.inj (linkedFinal.symm.trans heapProjection)
       rw [codeEq, smallEntry guard]
       exact fun _ trace => trace
-    | large guard _ => exact remaining guard
+    | large guard _ => exact literalRefines guard
   exact fun _ trace => reductions _ (heapChecks _ (rest _ trace))
 
-/-- Link the real optimizer invocation, the checked lowering of its selected
-function and the emitted conditional-return and backedge regions. The input
+/-- A small pool leaves the function intact and permits a linked start at
+a selected block, as used by the bounded native return-site theorem. -/
+theorem PlacedEntry.finite_small {World : Type} {runtime : Runtime World}
+    {q : ssa.SsaProgram} {slot : Usize} {withReds rebuilt floated withHeap : ssa.SsaFunction}
+    {external : FullMachine.Exports} {optimized lowered redsProgram heapProgram : FullSsa.Program}
+    {start redsEntry heapEntry entry : FullMachine.State World} {base block : Nat}
+    (linked : PlacedEntry q slot withHeap external optimized lowered entry base block)
+    {f : ssa.SsaFunction} (atSlot : q.functions.val[slot.val]? = some f)
+    (checks : CheckedLowering f withReds rebuilt floated withHeap)
+    (redProjection : CoreToFullSsa.program (replaceFunction q slot withReds) external = some redsProgram)
+    (heapProjection : CoreToFullSsa.program (replaceFunction q slot rebuilt) external = some heapProgram)
+    (outside : ExternalOutside external f.mod_atom.val)
+    (related : EntryAgreement .reductions atSlot withReds start redsEntry)
+    (heapRelated : EntryAgreement .heap (replacement_at atSlot withReds) rebuilt redsEntry heapEntry)
+    (small : has_large_pool floated = ok false) (sameEntry : heapEntry = entry) :
+    ObservableTraceRefines (executionTraces runtime lowered entry)
+      (executionTraces runtime optimized start) :=
+  linked.finite_at atSlot checks redProjection heapProjection outside related heapRelated
+    (fun _ => sameEntry) (fun large => Bool.noConfusion (Result.ok_injective (small.symm.trans large)))
+
+open Gvn (ReferenceExternalEntries instructionCount)
+open SsaToMach.LowerRtPlacement (rebuild_heap_checks_layout)
+
+/-- At a linked function entry every LowerRt phase refines finite
+observations, for either size of literal pool. The SSA verifier facts are
+used at the actual linked reads of definitions that the planner moves. -/
+theorem PlacedEntry.finite {World : Type} {runtime : Runtime World}
+    {q : ssa.SsaProgram} {slot : Usize} {withReds rebuilt floated withHeap : ssa.SsaFunction}
+    {external : FullMachine.Exports} {optimized lowered redsProgram heapProgram : FullSsa.Program}
+    {start redsEntry : FullMachine.State World} {base : Nat}
+    (call : ExportedCall) (process : Process World)
+    {heapPoint loweredPoint : FullMachine.Point}
+    (linked : PlacedEntry q slot withHeap external optimized lowered
+      (FullMachine.State.initial loweredPoint process call.args) base 0)
+    {f : ssa.SsaFunction} (atSlot : q.functions.val[slot.val]? = some f)
+    (checks : CheckedLowering f withReds rebuilt floated withHeap)
+    (redProjection : CoreToFullSsa.program (replaceFunction q slot withReds) external = some redsProgram)
+    (heapProjection : CoreToFullSsa.program (replaceFunction q slot rebuilt) external = some heapProgram)
+    (outside : ExternalOutside external f.mod_atom.val)
+    (related : EntryAgreement .reductions atSlot withReds start redsEntry)
+    (heapRelated : EntryAgreement .heap (replacement_at atSlot withReds) rebuilt redsEntry
+      (FullMachine.State.initial heapPoint process call.args))
+    (checked : ssa.verify.verify_code rebuilt = ok 0#u8)
+    (rowsFit : rebuilt.blocks.val.length ≤ 2 ^ 32)
+    (fits : instructionCount rebuilt.blocks.val < 2 ^ 32)
+    (edgesFit : ∀ graph, ssa.verify.build_segments rebuilt = ok graph → graph.slist.val.length < 2 ^ 32)
+    (heapEntries : ReferenceExternalEntries (replaceFunction q slot rebuilt) external)
+    (loweredEntries : ReferenceExternalEntries (replaceFunction q slot withHeap) external)
+    (validHeap : call.ValidFor heapProgram) (validLowered : call.ValidFor lowered)
+    (startsHeap : call.entry heapProgram = some heapPoint)
+    (startsLowered : call.entry lowered = some loweredPoint) :
+    ObservableTraceRefines
+      (executionTraces runtime lowered (FullMachine.State.initial loweredPoint process call.args))
+      (executionTraces runtime optimized start) := by
+  have same := elide_float_checks_of_projection
+    (List.mem_of_getElem? (replacement_at atSlot rebuilt)) heapProjection checks.elided
+  apply linked.finite_at atSlot checks redProjection heapProjection outside related heapRelated
+  · intro small
+    cases checks.sunk with
+    | small _ =>
+      rw [same] at linked
+      have equal := Option.some.inj (heapProjection.symm.trans linked.loweredProgram)
+      rw [equal, startsLowered] at startsHeap
+      cases Option.some.inj startsHeap
+      rfl
+    | large large _ =>
+      exact Bool.noConfusion (Result.ok_injective (small.symm.trans large))
+  · intro guard
+    cases checks.sunk with
+    | small small =>
+      exact Bool.noConfusion (Result.ok_injective (small.symm.trans guard))
+    | large large run =>
+      obtain ⟨moves, flags, plan, applied⟩ := run
+      rw [same] at large plan applied
+      have redsModule := congrArg ssa.SsaFunction.mod_atom
+        (insert_cycle_reductions_layout checks.inserted).1
+      have heapModule := congrArg ssa.SsaFunction.mod_atom
+        (rebuild_heap_checks_layout checks.rebuiltChecks).1
+      change withReds.mod_atom = f.mod_atom at redsModule
+      change rebuilt.mod_atom = withReds.mod_atom at heapModule
+      have outsideHeap : ExternalOutside external rebuilt.mod_atom.val := by rwa [heapModule, redsModule]
+      exact SsaToMach.LowerRtLiteralTrace.apply_moves_finite runtime (replacement_at atSlot rebuilt)
+        large plan applied checked rowsFit fits edgesFit outsideHeap
+        heapEntries (by simpa only [replace_twice] using loweredEntries) heapProjection
+        (by simpa only [replace_twice] using linked.loweredProgram)
+        call process validHeap validLowered startsHeap startsLowered
+
+/-- Link the real optimizer invocation, checked lowering with a small literal
+pool and the emitted conditional-return and backedge regions. The input
 to `CheckedLowering` is already split or has no wide operations. Conditional
 returns retain their local instruction bounds. The emitted backedges lift
 the rank from the second production cycle check. -/
@@ -156,10 +244,8 @@ theorem optimize_with_stats_to_native_site
     (related : EntryAgreement .reductions (List.getElem?_eq_getElem found) withReds (initial q) redsEntry)
     (heapRelated : EntryAgreement .heap (replacement_at (List.getElem?_eq_getElem found) withReds)
       rebuilt redsEntry heapEntry)
-    (smallEntry : has_large_pool floated = ok false → heapEntry = entry)
-    (remaining : has_large_pool floated = ok true →
-      ObservableTraceRefines (executionTraces runtime lowered entry)
-        (executionTraces runtime heapProgram heapEntry))
+    (small : has_large_pool floated = ok false)
+    (sameEntry : heapEntry = entry)
     (body : SiteBody lowered runtime entry)
     (head : (withHeap.blocks.val[block]'linked.blockInFunction).instrs.val[0]? =
       some (.RedsCheck body.cost))
@@ -200,8 +286,8 @@ theorem optimize_with_stats_to_native_site
     site.x86_with_preemption placement m value clobber x86Flags stack atStart flags x86Counter tested encoded
   obtain ⟨aout, ae, aaddr, aquiet, aemit, aok, aend, arun, _, _, _, abound⟩ :=
     site.a64_with_preemption placement m value clobber a64Flags stack atStart flags a64Counter tested encoded
-  have lowerRefines := linked.finite (List.getElem?_eq_getElem found) checks
-    redProjection heapProjection outside related heapRelated smallEntry remaining
+  have lowerRefines := linked.finite_small (runtime := runtime) (List.getElem?_eq_getElem found) checks
+    redProjection heapProjection outside related heapRelated small sameEntry
   exact ⟨optRefines, optRefines.finite _ (lowerRefines _
       (Site.source_return site placement value xrun)),
     ⟨xout, xe, xaddr, xquiet, xemit, xok, xend, xrun, xbound⟩,
