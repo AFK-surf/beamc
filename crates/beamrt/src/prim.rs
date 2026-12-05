@@ -18,21 +18,94 @@ use crate::process::{from_ctx, Process, ProcessCtx};
 use crate::term::{self, Eterm};
 use crate::{gc, map, record};
 use beamc_core::abi;
-use beamc_core::abi_names::tables::{PrimTableEntry, TableHeader};
+use beamc_core::abi_names::tables::{
+    PackedPrimHeader, PrimTableEntry, ReflectionBlock, TableHeader, PACKED_PRIM_BLOCK_BYTES,
+    PACKED_PRIM_TABLE as PACKED_PRIM_FLAG, REFLECTION_RAW_BLOCK,
+};
 use beamc_core::abi_names::term_layout::{SUB_BIN_OFFSET, SUB_BIN_ORIG, SUB_BIN_SIZE};
 use beamc_core::abi_names::PRIM_BRANCH_ONLY;
 use core::mem::{offset_of, size_of};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicPtr, AtomicUsize, Ordering};
 
 /// Marks a sub-binary as a (mutable, private) binary match context.
 pub use beamc_core::abi_names::term_layout::MATCH_CTX_FLAG;
 
+const PRIM_ENTRY_BLOCK_COUNT: usize = PACKED_PRIM_BLOCK_BYTES / size_of::<PrimTableEntry>();
+
+struct PackedPrimTable {
+    count: u64,
+    entry_blocks: crate::lazy_blocks::LazyBlocks,
+    blob_starts: &'static [u32],
+    blob_blocks: crate::lazy_blocks::LazyBlocks,
+}
+
 /// Read by every generic primitive call: kept off lines that other globals write.
 static PRIM_TABLE: crate::pad::CachePadded<AtomicUsize> = crate::pad::CachePadded::new(AtomicUsize::new(0));
+static PACKED_PRIM_TABLE: crate::pad::CachePadded<AtomicPtr<PackedPrimTable>> =
+    crate::pad::CachePadded::new(AtomicPtr::new(core::ptr::null_mut()));
+
+unsafe fn parse_packed_prim(addr: usize) -> Option<PackedPrimTable> {
+    if !addr.is_multiple_of(core::mem::align_of::<u32>()) {
+        return None;
+    }
+    let base = addr as *const u8;
+    let count = rd_u32(base.wrapping_add(offset_of!(TableHeader, count))) as u64;
+    let hdr_ptr = base.wrapping_add(size_of::<TableHeader>());
+    let entry_block_cnt = rd_u32(hdr_ptr.wrapping_add(offset_of!(PackedPrimHeader, entry_blocks))) as usize;
+    let blob_block_cnt = rd_u32(hdr_ptr.wrapping_add(offset_of!(PackedPrimHeader, blob_blocks))) as usize;
+    let entry_recs_bytes = entry_block_cnt.checked_mul(size_of::<ReflectionBlock>())?;
+    let blob_starts_bytes = blob_block_cnt.checked_mul(size_of::<u32>())?;
+    let blob_recs_bytes = blob_block_cnt.checked_mul(size_of::<ReflectionBlock>())?;
+    let mut cur = hdr_ptr.wrapping_add(size_of::<PackedPrimHeader>());
+    let entry_recs = core::slice::from_raw_parts(cur.cast::<ReflectionBlock>(), entry_block_cnt);
+    cur = cur.wrapping_add(entry_recs_bytes);
+    let blob_starts = core::slice::from_raw_parts(cur.cast::<u32>(), blob_block_cnt);
+    cur = cur.wrapping_add(blob_starts_bytes);
+    let blob_recs = core::slice::from_raw_parts(cur.cast::<ReflectionBlock>(), blob_block_cnt);
+    cur = cur.wrapping_add(blob_recs_bytes);
+    let entry_payload_len = entry_recs.last().map_or(0, |b| {
+        b.offset as usize + (b.len & !REFLECTION_RAW_BLOCK) as usize
+    });
+    let entry_payload = core::slice::from_raw_parts(cur, entry_payload_len);
+    cur = cur.wrapping_add(entry_payload_len);
+    let blob_payload_len = blob_recs.last().map_or(0, |b| {
+        b.offset as usize + (b.len & !REFLECTION_RAW_BLOCK) as usize
+    });
+    let blob_payload = core::slice::from_raw_parts(cur, blob_payload_len);
+    let entry_blocks = crate::lazy_blocks::LazyBlocks::from_parts(entry_recs, entry_payload)?;
+    let blob_blocks = crate::lazy_blocks::LazyBlocks::from_parts(blob_recs, blob_payload)?;
+    Some(PackedPrimTable {
+        count,
+        entry_blocks,
+        blob_starts,
+        blob_blocks,
+    })
+}
 
 /// Registers the compiled program's `beamc_prim_table`.
 pub fn set_prim_table(addr: usize) {
     PRIM_TABLE.store(addr, Ordering::Release);
+    if addr != 0 {
+        let extra = unsafe { rd_u32((addr as *const u8).wrapping_add(offset_of!(TableHeader, extra))) };
+        if extra == PACKED_PRIM_FLAG {
+            let packed = unsafe { parse_packed_prim(addr) }
+                .expect("invalid packed beamc_prim_table");
+            let ptr = Box::into_raw(Box::new(packed));
+            PACKED_PRIM_TABLE.store(ptr, Ordering::Release);
+            return;
+        }
+    }
+    PACKED_PRIM_TABLE.store(core::ptr::null_mut(), Ordering::Release);
+}
+
+#[doc(hidden)]
+pub unsafe fn read_descriptor_bytes_for_test(desc: u64, len: usize) -> Option<(u32, Vec<u8>)> {
+    let (op, rd) = descriptor(desc)?;
+    if len == 0 {
+        return Some((op, Vec::new()));
+    }
+    let slice = core::slice::from_raw_parts(rd.p.add(rd.off), len);
+    Some((op, slice.to_vec()))
 }
 
 // Opcodes of `beamc_core::encode::serialize_prim` (`PrimOp` declaration order from 1).
@@ -174,6 +247,42 @@ unsafe fn rd_u32(q: *const u8) -> u32 {
 /// `(opcode, payload reader)` of descriptor `desc`.
 #[inline(always)]
 fn descriptor(desc: u64) -> Option<(u32, Rd)> {
+    let packed = PACKED_PRIM_TABLE.load(Ordering::Acquire);
+    if !packed.is_null() {
+        // SAFETY: installed with `'static` lifetime by `set_prim_table`.
+        let packed = unsafe { &*packed };
+        if desc >= packed.count {
+            return None;
+        }
+        let eb = (desc as usize) / PRIM_ENTRY_BLOCK_COUNT;
+        let ei = (desc as usize) % PRIM_ENTRY_BLOCK_COUNT;
+        let eblk = packed.entry_blocks.block(eb)?;
+        let eoff = ei * size_of::<PrimTableEntry>();
+        let op = u32::from_le_bytes(*eblk.get(eoff..eoff + 4)?.first_chunk()?);
+        let payload_off = u32::from_le_bytes(*eblk.get(eoff + 4..eoff + 8)?.first_chunk()?);
+        if packed.blob_blocks.len() == 0 {
+            return Some((
+                op,
+                Rd {
+                    p: core::ptr::null(),
+                    off: 0,
+                },
+            ));
+        }
+        let bb = packed
+            .blob_starts
+            .partition_point(|&s| s <= payload_off)
+            .checked_sub(1)?;
+        let bblk = packed.blob_blocks.block(bb)?;
+        let rel_off = payload_off.checked_sub(packed.blob_starts[bb])? as usize;
+        return Some((
+            op,
+            Rd {
+                p: bblk.as_ptr(),
+                off: rel_off,
+            },
+        ));
+    }
     let t = PRIM_TABLE.load(Ordering::Acquire) as *const u8;
     if t.is_null() {
         return None;

@@ -70,6 +70,37 @@ pub(crate) enum CodeExportRows {
         modules: &'static [CompactExportModule],
         entries: &'static [CompactExportEntry],
     },
+    CompactPacked {
+        modules: &'static [CompactExportModule],
+        entries: &'static crate::lazy_blocks::LazyBlocks,
+        total_entries: usize,
+    },
+}
+
+const COMPACT_EXPORT_BLOCK_ENTRIES: usize =
+    beamc_core::abi_names::tables::COMPACT_EXPORT_BLOCK_BYTES / core::mem::size_of::<CompactExportEntry>();
+
+#[inline]
+fn compact_entry_at(block: &[u8], idx_in_block: usize) -> Option<CompactExportEntry> {
+    let off = idx_in_block * 8;
+    let packed_key = u32::from_le_bytes(*block.get(off..off + 4)?.first_chunk()?);
+    let xentry = u32::from_le_bytes(*block.get(off + 4..off + 8)?.first_chunk()?);
+    Some(CompactExportEntry { packed_key, xentry })
+}
+
+fn compact_module_range(
+    module: u32,
+    modules: &[CompactExportModule],
+    total: usize,
+) -> Option<(usize, usize)> {
+    let index = modules
+        .binary_search_by_key(&module, |row| row.mod_atom)
+        .ok()?;
+    let first = modules[index].first as usize;
+    let end = modules
+        .get(index + 1)
+        .map_or(total, |row| row.first as usize);
+    (first <= end && end <= total).then_some((first, end))
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -94,7 +125,7 @@ fn compact_module_rows(
 }
 
 impl CodeExports {
-    fn lookup(self, key: ExportKey) -> Option<usize> {
+    pub(crate) fn lookup(self, key: ExportKey) -> Option<usize> {
         let off = match self.rows {
             CodeExportRows::Legacy(entries) => {
                 let i = entries
@@ -109,6 +140,30 @@ impl CodeExports {
                     .binary_search_by_key(&packed, |row| row.packed_key)
                     .ok()?;
                 rows[i].xentry
+            }
+            CodeExportRows::CompactPacked {
+                modules,
+                entries,
+                total_entries,
+            } => {
+                let packed = CompactExportEntry::pack_key(key.1, key.2)?;
+                let (mut lo, mut hi) = compact_module_range(key.0, modules, total_entries)?;
+                let mut found = None;
+                while lo < hi {
+                    let mid = lo + (hi - lo) / 2;
+                    let b = mid / COMPACT_EXPORT_BLOCK_ENTRIES;
+                    let i = mid % COMPACT_EXPORT_BLOCK_ENTRIES;
+                    let row = compact_entry_at(entries.block(b)?, i)?;
+                    match row.packed_key.cmp(&packed) {
+                        core::cmp::Ordering::Less => lo = mid + 1,
+                        core::cmp::Ordering::Greater => hi = mid,
+                        core::cmp::Ordering::Equal => {
+                            found = Some(row.xentry);
+                            break;
+                        }
+                    }
+                }
+                found?
             }
         };
         (off != 0).then_some(self.base + off as usize)
@@ -130,6 +185,30 @@ impl CodeExports {
                 let module = &modules[index_in_modules.checked_sub(1)?];
                 Some((module.mod_atom, entries[index].key().0))
             }
+            CodeExportRows::CompactPacked {
+                modules,
+                entries,
+                total_entries,
+            } => {
+                for b in 0..entries.len() {
+                    let blk = entries.block(b)?;
+                    let n = blk.len() / 8;
+                    for i in 0..n {
+                        let row = compact_entry_at(blk, i)?;
+                        if row.xentry == off {
+                            let index = b * COMPACT_EXPORT_BLOCK_ENTRIES + i;
+                            if index >= total_entries {
+                                return None;
+                            }
+                            let index_in_modules =
+                                modules.partition_point(|m| m.first as usize <= index);
+                            let module = &modules[index_in_modules.checked_sub(1)?];
+                            return Some((module.mod_atom, row.key().0));
+                        }
+                    }
+                }
+                None
+            }
         }
     }
 
@@ -149,6 +228,30 @@ impl CodeExports {
                     .iter()
                     .map(CompactExportEntry::key)
                     .collect()
+            }
+            CodeExportRows::CompactPacked {
+                modules,
+                entries,
+                total_entries,
+            } => {
+                let Some((first, end)) = compact_module_range(module, modules, total_entries) else {
+                    return Vec::new();
+                };
+                let mut out = Vec::with_capacity(end - first);
+                let mut idx = first;
+                while idx < end {
+                    let b = idx / COMPACT_EXPORT_BLOCK_ENTRIES;
+                    let Some(blk) = entries.block(b) else { break };
+                    let start_in_b = idx % COMPACT_EXPORT_BLOCK_ENTRIES;
+                    let end_in_b = (end - b * COMPACT_EXPORT_BLOCK_ENTRIES).min(blk.len() / 8);
+                    for i in start_in_b..end_in_b {
+                        if let Some(row) = compact_entry_at(blk, i) {
+                            out.push(row.key());
+                        }
+                    }
+                    idx = (b + 1) * COMPACT_EXPORT_BLOCK_ENTRIES;
+                }
+                out
             }
         }
     }

@@ -4,9 +4,10 @@ use core::slice;
 
 use beamc_core::abi_names::tables::{
     CompactStackMapDescriptor, CompactStackMapHeader, PackedStackMapBlock, PackedStackMapHeader,
-    StackMapDescriptor, StackMapIndexHeader, StackMapTableEntry, StackMapTableRoot, TableHeader,
-    COMPACT_STACK_MAPS, COMPACT_STACK_MAP_BLOCK_ROWS, PACKED_STACK_MAPS,
-    PACKED_STACK_MAP_BLOCK_ROWS, PACKED_STACK_MAP_WORD_PCS, STACK_MAP_DESCRIPTOR_BITS,
+    ReflectionBlock, StackMapDescriptor, StackMapIndexHeader, StackMapTableEntry,
+    StackMapTableRoot, TableHeader, COMPACT_STACK_MAPS, COMPACT_STACK_MAP_BLOCK_ROWS,
+    COMPACT_STACK_MAP_DEFLATED, PACKED_STACK_MAPS, PACKED_STACK_MAP_BLOCK_ROWS,
+    PACKED_STACK_MAP_WORD_PCS, STACK_MAP_DESCRIPTOR_BITS,
     STACK_MAP_DESCRIPTOR_MASK, STACK_MAP_PAGE_SHIFT, STACK_MAP_PC_MASK, STACK_MAP_WIDE_ROOT,
 };
 
@@ -33,6 +34,14 @@ pub(crate) enum StaticStackMaps {
         pages: &'static [u32],
         blocks: &'static [PackedStackMapBlock],
         stream: &'static [u8],
+        frames: CompactFrames,
+        pc_scale: u32,
+    },
+    CompactLazy {
+        pages: &'static [u32],
+        blocks: &'static [PackedStackMapBlock],
+        stream_starts: &'static [u32],
+        stream_blocks: &'static crate::lazy_blocks::LazyBlocks,
         frames: CompactFrames,
         pc_scale: u32,
     },
@@ -158,8 +167,9 @@ impl StaticStackMaps {
             };
 
             if let Some(header) = compact_header {
+                let deflated = header.reserved == COMPACT_STACK_MAP_DEFLATED;
                 if !matches!(header.frame_scale, 8 | 16)
-                    || header.reserved != 0
+                    || (!deflated && header.reserved != 0)
                     || header.overflow_descriptors as usize > descriptor_count
                 {
                     return None;
@@ -176,6 +186,33 @@ impl StaticStackMaps {
                     frame_scale: header.frame_scale as u16,
                     bytes: slice::from_raw_parts(descriptor_start, len),
                 };
+                if deflated {
+                    if !(stream.as_ptr() as usize).is_multiple_of(core::mem::align_of::<u32>()) {
+                        return None;
+                    }
+                    let chunk_count = u32::from_le_bytes(*stream.first_chunk()?) as usize;
+                    let starts_len = chunk_count.checked_mul(4)?;
+                    let recs_len = chunk_count.checked_mul(size_of::<ReflectionBlock>())?;
+                    let meta_end = 4usize.checked_add(starts_len)?.checked_add(recs_len)?;
+                    if meta_end > stream.len() {
+                        return None;
+                    }
+                    let starts = slice::from_raw_parts(stream.as_ptr().add(4).cast::<u32>(), chunk_count);
+                    let recs = slice::from_raw_parts(
+                        stream.as_ptr().add(4 + starts_len).cast::<ReflectionBlock>(),
+                        chunk_count,
+                    );
+                    let payload = &stream[meta_end..];
+                    let stream_blocks = crate::lazy_blocks::LazyBlocks::from_parts(recs, payload)?;
+                    return Some(Self::CompactLazy {
+                        pages,
+                        blocks,
+                        stream_starts: starts,
+                        stream_blocks: Box::leak(Box::new(stream_blocks)),
+                        frames,
+                        pc_scale,
+                    });
+                }
                 return Some(Self::Compact {
                     pages,
                     blocks,
@@ -276,6 +313,22 @@ impl StaticStackMaps {
                 pc,
                 COMPACT_STACK_MAP_BLOCK_ROWS,
             ),
+            Self::CompactLazy {
+                pages,
+                blocks,
+                stream_starts,
+                stream_blocks,
+                pc_scale,
+                ..
+            } => packed_index_lazy(
+                pages,
+                blocks,
+                stream_starts,
+                stream_blocks,
+                *pc_scale,
+                pc,
+                COMPACT_STACK_MAP_BLOCK_ROWS,
+            ),
         }
     }
 
@@ -301,6 +354,7 @@ impl StaticStackMaps {
                 (roots, desc.first_root, desc.root_count, desc.frame_size)
             }
             Self::Compact { frames, .. } => return frames.frame(index, pc_offset),
+            Self::CompactLazy { frames, .. } => return frames.frame(index, pc_offset),
         };
         let roots = roots.get(first as usize..first as usize + count as usize)?;
         Some(StaticStackMapFrame {
@@ -349,6 +403,56 @@ fn packed_index(
         if position == low {
             // The cache can use this index directly on subsequent
             // hits without decoding the block again.
+            return descriptor;
+        }
+    }
+    None
+}
+
+#[inline(never)]
+fn packed_index_lazy(
+    pages: &[u32],
+    blocks: &[PackedStackMapBlock],
+    stream_starts: &[u32],
+    stream_blocks: &crate::lazy_blocks::LazyBlocks,
+    pc_scale: u32,
+    pc: u32,
+    max_rows: usize,
+) -> Option<usize> {
+    let page = (pc >> STACK_MAP_PAGE_SHIFT) as usize;
+    let low = pc & STACK_MAP_PC_MASK;
+    let bounds = pages.get(page..page + 2)?;
+    let first = bounds[0] as usize;
+    let page_blocks = blocks.get(first..bounds[1] as usize)?;
+    let relative = page_blocks
+        .partition_point(|block| u32::from(block.first_pc) <= low)
+        .checked_sub(1)?;
+    let block_idx = first + relative;
+    let block = &page_blocks[relative];
+    let chunk_idx = stream_starts
+        .partition_point(|&s| s <= block.offset)
+        .checked_sub(1)?;
+    let chunk_start = stream_starts[chunk_idx] as usize;
+    let chunk = stream_blocks.block(chunk_idx)?;
+    let start_in_chunk = (block.offset as usize).checked_sub(chunk_start)?;
+    let end_in_chunk = blocks.get(block_idx + 1).map_or(chunk.len(), |next| {
+        (next.offset as usize)
+            .saturating_sub(chunk_start)
+            .min(chunk.len())
+    });
+    let mut bytes = chunk.get(start_in_chunk..end_in_chunk)?;
+    let mut position = u32::from(block.first_pc);
+    let mut descriptor = None;
+    for _ in 0..usize::from(block.rows).min(max_rows) {
+        let token = read_uleb128(&mut bytes)?;
+        position = position.checked_add((token >> 1).checked_mul(pc_scale)?)?;
+        if position > low {
+            return None;
+        }
+        if token & 1 != 0 {
+            descriptor = Some(read_uleb128(&mut bytes)? as usize);
+        }
+        if position == low {
             return descriptor;
         }
     }

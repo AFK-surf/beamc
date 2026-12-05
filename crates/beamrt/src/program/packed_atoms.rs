@@ -2,11 +2,16 @@
 
 use super::literals::discard_packed_pages;
 use super::{ProgramDesc, RegisterError};
-use beamc_core::abi_names::tables::{PackedAtomHeader, TableHeader};
+use crate::lazy_blocks::inflate_zlib;
+use beamc_core::abi_names::tables::{
+    PackedAtomHeader, TableHeader, PACKED_ATOMS_DEFLATED_DIR,
+};
+use std::borrow::Cow;
 
 pub(super) struct PackedAtoms {
     count: usize,
-    directory: &'static [u8],
+    directory: Cow<'static, [u8]>,
+    raw_dir_mapped: &'static [u8],
     pool: &'static [u8],
 }
 
@@ -18,7 +23,7 @@ pub(super) unsafe fn register(d: &ProgramDesc) -> Result<(), RegisterError> {
         .ok_or_else(invalid)?;
     let packed = PackedAtoms::from_raw(d.atom_table, span).ok_or_else(invalid)?;
     crate::atom::register_static_program_atoms(packed.names()).map_err(RegisterError)?;
-    discard_packed_pages(packed.directory);
+    discard_packed_pages(packed.raw_dir_mapped);
     Ok(())
 }
 
@@ -30,20 +35,35 @@ impl PackedAtoms {
         }
         let table = addr as *const TableHeader;
         let count = (*table).count as usize;
+        let extra = (*table).extra;
         let header = table.add(1).cast::<PackedAtomHeader>();
         let dir_len = (*header).directory_len as usize;
         let name_bytes = (*header).name_bytes as usize;
-        if count > crate::atom::MAX_ATOMS
-            || fixed.checked_add(dir_len)?.checked_add(name_bytes)? > span
-        {
+        if count > crate::atom::MAX_ATOMS {
             return None;
         }
         let start = header.add(1).cast::<u8>();
-        let directory = core::slice::from_raw_parts(start, dir_len);
-        let pool = core::slice::from_raw_parts(start.add(dir_len), name_bytes);
+        let (directory, raw_dir_mapped, pool) = if extra == PACKED_ATOMS_DEFLATED_DIR {
+            if fixed.checked_add(4)?.checked_add(dir_len)?.checked_add(name_bytes)? > span {
+                return None;
+            }
+            let raw_dir_len = u32::from_le_bytes(*core::slice::from_raw_parts(start, 4).first_chunk()?) as usize;
+            let comp = core::slice::from_raw_parts(start.add(4), dir_len);
+            let pool = core::slice::from_raw_parts(start.add(4 + dir_len), name_bytes);
+            let inflated = inflate_zlib(comp, raw_dir_len)?;
+            (Cow::Owned(inflated), comp, pool)
+        } else {
+            if fixed.checked_add(dir_len)?.checked_add(name_bytes)? > span {
+                return None;
+            }
+            let dir = core::slice::from_raw_parts(start, dir_len);
+            let pool = core::slice::from_raw_parts(start.add(dir_len), name_bytes);
+            (Cow::Borrowed(dir), dir, pool)
+        };
         let packed = Self {
             count,
             directory,
+            raw_dir_mapped,
             pool,
         };
         // Validate before publishing any atom ids. The second pass uses the same
@@ -61,7 +81,7 @@ impl PackedAtoms {
         Some(packed)
     }
 
-    pub(super) fn names(&self) -> impl ExactSizeIterator<Item = &'static str> + use<> {
+    pub(super) fn names(&self) -> impl ExactSizeIterator<Item = &'static str> + '_ {
         let mut iter = self.cursor();
         (0..self.count).map(move |_| {
             let name = iter.read_name().expect("prevalidated atom directory");
@@ -70,22 +90,22 @@ impl PackedAtoms {
         })
     }
 
-    fn cursor(&self) -> Cursor {
+    fn cursor(&self) -> Cursor<'_> {
         Cursor {
-            input: self.directory,
+            input: self.directory.as_ref(),
             pool: self.pool,
             next_offset: 0,
         }
     }
 }
 
-struct Cursor {
-    input: &'static [u8],
+struct Cursor<'a> {
+    input: &'a [u8],
     pool: &'static [u8],
     next_offset: usize,
 }
 
-impl Cursor {
+impl Cursor<'_> {
     fn read_name(&mut self) -> Option<&'static [u8]> {
         // Even directory codes describe the next sequential name. Odd codes
         // select a prefix or suffix of a name already in the read-only pool.

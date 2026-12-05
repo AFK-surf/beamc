@@ -39,6 +39,9 @@ table_record!(AtomTableEntry, 8, {
 
 /// A packed atom header is followed by a variable-length directory and a raw name pool.
 pub const PACKED_ATOMS: u32 = 1;
+/// Same as [`PACKED_ATOMS`], with a `u32` uncompressed directory length and a zlib-deflated
+/// directory stream preceding the raw name pool (dropped immediately after startup registration).
+pub const PACKED_ATOMS_DEFLATED_DIR: u32 = 2;
 table_record!(PackedAtomHeader, 8, {
     directory_len: u32 = 0,
     name_bytes: u32 = 4,
@@ -107,6 +110,11 @@ pub const SCALED_STACK_MAP_BINARY_BASE: u8 = 192;
 pub const STACK_MAP_SLOT_SCALE: u16 = 8;
 pub const COMPACT_STACK_MAP_BLOCK_ROWS: usize = 128;
 pub const STACK_MAP_WIDE_ROOT: u32 = 1 << 31;
+
+/// Flag in `CompactStackMapHeader::reserved`: the LEB128 PC/descriptor stream is stored
+/// as lazy ~16 KiB block-aligned deflated `ReflectionBlock` chunks while `CompactFrames`
+/// stays uncompressed in file-backed `.rodata`.
+pub const COMPACT_STACK_MAP_DEFLATED: u32 = 1;
 
 // Follows PackedStackMapHeader in the compact format. After the stream are
 // compact descriptors, overflow descriptors, wide roots, and scaled roots.
@@ -277,6 +285,16 @@ pub const CODE_EXPORT_FLAGS: u32 = CODE_EXPORT_REFLECTION
     | CODE_EXPORT_LOCAL_FUNS
     | CODE_EXPORT_PACKED_REFLECTION
     | CODE_EXPORT_COMPACT_ENTRIES;
+
+/// Flag in `CompactExportHeader::reserved`: the `CompactExportEntry` rows are stored in
+/// lazy 8 KiB block-deflated `ReflectionBlock` chunks (`u32 block_count`, blocks, payload).
+pub const COMPACT_EXPORT_DEFLATED_ENTRIES: u32 = 1;
+/// Uncompressed chunk size for deflated `CompactExportEntry` rows (8 KiB = 1,024 entries).
+pub const COMPACT_EXPORT_BLOCK_BYTES: usize = 8 * 1024;
+/// Uncompressed chunk size for deflated `beamc_prim_table` entry/blob chunks (16 KiB).
+pub const PACKED_PRIM_BLOCK_BYTES: usize = 16 * 1024;
+/// Uncompressed chunk size for deflated `beamc_stackmap_table` stream chunks (16 KiB).
+pub const STACK_MAP_STREAM_BLOCK_BYTES: usize = 16 * 1024;
 
 // After TableHeader: this header, the module directory, then the export rows.
 // The main header counts export rows. Each module owns the rows up to the
@@ -486,3 +504,13 @@ table_record!(PclnBlock, 12, {
 /// A function block stores zigzag deltas for the first three u32 columns,
 /// then the absolute arity and reserved word. Predictors start at zero per block.
 pub const PCLN_DELTA_BLOCK: u32 = 1 << 31;
+
+/// Flag in `beamc_prim_table`'s `TableHeader::extra`: entries and payload blobs are stored
+/// as lazy block-deflated `ReflectionBlock` tables (aligned to entry / payload boundaries).
+pub const PACKED_PRIM_TABLE: u32 = 1;
+table_record!(PackedPrimHeader, 16, {
+    entry_blocks: u32 = 0,
+    blob_blocks: u32 = 4,
+    total_entry_bytes: u32 = 8,
+    total_blob_bytes: u32 = 12,
+});

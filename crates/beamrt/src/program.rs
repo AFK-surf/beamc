@@ -21,9 +21,9 @@ use beamc_core::abi_names::tables::{
     ExportTableEntry, LocalFunEntry, ModuleReflectionEntry, OnLoadEntry, PclnTableEntry,
     RecordTableEntry, RecordTableField, TableHeader, CODE_EXPORT_COMPACT_ENTRIES,
     CODE_EXPORT_FLAGS, CODE_EXPORT_LOCAL_FUNS, CODE_EXPORT_PACKED_REFLECTION,
-    CODE_EXPORT_REFLECTION, CODE_OFFSET_TABLE, COMPACT_PCLN, COMPACT_STACK_MAPS,
-    ON_LOAD_DIGEST_LEN, ON_LOAD_MODULE_TABLE, ON_LOAD_OTP_BOOT_TABLE, PACKED_ATOMS, PACKED_PCLN,
-    PACKED_STACK_MAPS, PAGED_PCLN, PROGRAM_DESC_MAGIC_COMPACT_METADATA,
+    CODE_EXPORT_REFLECTION, CODE_OFFSET_TABLE, COMPACT_EXPORT_DEFLATED_ENTRIES, COMPACT_PCLN,
+    COMPACT_STACK_MAPS, ON_LOAD_DIGEST_LEN, ON_LOAD_MODULE_TABLE, ON_LOAD_OTP_BOOT_TABLE,
+    PACKED_ATOMS, PACKED_ATOMS_DEFLATED_DIR, PACKED_PCLN, PACKED_STACK_MAPS, PAGED_PCLN, PROGRAM_DESC_MAGIC_COMPACT_METADATA,
     PROGRAM_DESC_MAGIC_COMPACT_STACK_MAPS, PROGRAM_DESC_MAGIC_DELTA_PCLN,
     PROGRAM_DESC_MAGIC_PACKED_STACK_MAPS, PROGRAM_DESC_MAGIC_PACKED_STARTUP,
     PROGRAM_DESC_MAGIC_PAGED_PCLN, RECORD_DEFAULT_RELRO, RECORD_DEFAULT_RODATA,
@@ -216,7 +216,10 @@ unsafe fn atom_bytes<'a>(
 /// # Safety
 /// `t` must point to a well-formed atom table.
 pub unsafe fn read_atoms(t: usize) -> Vec<String> {
-    if rd32(t + offset_of!(TableHeader, extra)) == PACKED_ATOMS {
+    if matches!(
+        rd32(t + offset_of!(TableHeader, extra)),
+        PACKED_ATOMS | PACKED_ATOMS_DEFLATED_DIR
+    ) {
         let packed = packed_atoms::PackedAtoms::from_raw(t, usize::MAX).expect("well-formed atom table");
         return packed.names().map(str::to_owned).collect();
     }
@@ -244,13 +247,13 @@ unsafe fn compact_export_rows(addr: usize, table: &TableHeader) -> Option<CodeEx
     }
     let header = &*((addr + size_of::<TableHeader>()) as *const CompactExportHeader);
     let module_count = header.module_count as usize;
-    if header.reserved != 0 || module_count == 0 || module_count > count {
+    let deflated = header.reserved == COMPACT_EXPORT_DEFLATED_ENTRIES;
+    if (!deflated && header.reserved != 0) || module_count == 0 || module_count > count {
         return None;
     }
     let entries_at =
         header_len.checked_add(module_count.checked_mul(size_of::<CompactExportModule>())?)?;
-    let end = entries_at.checked_add(count.checked_mul(size_of::<CompactExportEntry>())?)?;
-    if end > offset {
+    if entries_at > offset {
         return None;
     }
     let modules = core::slice::from_raw_parts(
@@ -263,6 +266,19 @@ unsafe fn compact_export_rows(addr: usize, table: &TableHeader) -> Option<CodeEx
             .windows(2)
             .any(|pair| pair[0].mod_atom >= pair[1].mod_atom || pair[0].first >= pair[1].first)
     {
+        return None;
+    }
+    if deflated {
+        let compressed = core::slice::from_raw_parts((addr + entries_at) as *const u8, offset - entries_at);
+        let lb = crate::lazy_blocks::LazyBlocks::from_prefixed(compressed)?;
+        return Some(CodeExportRows::CompactPacked {
+            modules,
+            entries: Box::leak(Box::new(lb)),
+            total_entries: count,
+        });
+    }
+    let end = entries_at.checked_add(count.checked_mul(size_of::<CompactExportEntry>())?)?;
+    if end > offset {
         return None;
     }
     let entries =
@@ -327,7 +343,8 @@ pub unsafe fn register(d: &ProgramDesc) -> Result<Program, RegisterError> {
         RegisterError("stack map table does not match the program descriptor version".into())
     })?;
     // 1. Atoms: program ids are global ids.
-    if packed_startup && rd32(d.atom_table + offset_of!(TableHeader, extra)) == PACKED_ATOMS {
+    let atom_extra = rd32(d.atom_table + offset_of!(TableHeader, extra));
+    if packed_startup && (atom_extra == PACKED_ATOMS || atom_extra == PACKED_ATOMS_DEFLATED_DIR) {
         packed_atoms::register(d)?;
     } else {
         let (atoms, _, strings) = table::<AtomTableEntry>(d.atom_table);
@@ -719,4 +736,41 @@ pub fn resolve_fun_entry(
     reg.by_key.insert(key, fe);
     reg.uniq_by_ptr.insert(ptr, uniq);
     fe
+}
+
+#[doc(hidden)]
+pub struct CompactExportsTestResult {
+    pub lookups: Vec<Option<usize>>,
+    pub owners: Vec<Option<(u32, u32)>>,
+    pub mod_exports: Vec<Vec<(u32, u32)>>,
+}
+
+#[doc(hidden)]
+pub unsafe fn decode_compact_exports_for_test(
+    addr: usize,
+    base: usize,
+    queries: &[(u32, u32, u32)],
+    owner_addrs: &[usize],
+    modules: &[u32],
+) -> Option<CompactExportsTestResult> {
+    let header = &*(addr as *const TableHeader);
+    let rows = compact_export_rows(addr, header)?;
+    let exports = CodeExports { base, rows };
+    let lookups = queries.iter().map(|&k| exports.lookup(k)).collect();
+    let owners = owner_addrs.iter().map(|&a| exports.owner(a)).collect();
+    let mod_exports = modules.iter().map(|&m| exports.module_exports(m)).collect();
+    Some(CompactExportsTestResult {
+        lookups,
+        owners,
+        mod_exports,
+    })
+}
+
+#[doc(hidden)]
+pub unsafe fn decode_stackmaps_for_test(
+    table: *const TableHeader,
+    pcs: &[u32],
+) -> Option<Vec<Option<usize>>> {
+    let maps = crate::stackmap::StaticStackMaps::from_raw(table, true, true)?;
+    Some(pcs.iter().map(|&pc| maps.index(pc)).collect())
 }
