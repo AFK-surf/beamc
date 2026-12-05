@@ -48,6 +48,9 @@ import BeamcProofs.Sim.BeamToSsa.FullPreemption
 import BeamcProofs.Sim.BeamToSsa.FullTraceExamples
 import BeamcProofs.Sim.BeamToSsa.DecodeBridgeExamples
 import BeamcProofs.Sim.BeamToSsa.LegacyTrace
+import BeamcProofs.Sim.BeamToSsa.LiftFunction
+import BeamcProofs.Sim.BeamToSsa.LiftRegisters
+import BeamcProofs.Sim.BeamToSsa.LiftScan
 import BeamcProofs.Sim.MachToIsa.A64Program
 import BeamcProofs.Sim.MachToIsa.X86Program
 import BeamcProofs.Sim.MachToIsa.RedsBridge

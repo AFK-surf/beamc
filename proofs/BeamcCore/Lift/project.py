@@ -1,0 +1,143 @@
+"""Link the generated lift slice against the canonical Beam and Opt models."""
+
+from pathlib import Path
+import re
+import sys
+
+
+generated, reg_layout, core, destination = map(Path, sys.argv[1:])
+namespace = "namespace BeamcCore.Lift\n"
+end = "end BeamcCore.Lift\n"
+
+declaration = re.compile(
+    r"^(?:@\[[^\n]+\] )?(?:def|impl_def|structure|inductive|abbrev|instance)(?:[ \t]+|\n[ \t]+)([^\s:{(]+)",
+    re.M,
+)
+externals = re.compile(r"^axiom\s+([^\s:{(]+)", re.M)
+
+
+def register_layout_group(source):
+    # max_reg_in calls itself from a list scan. The -loops-to-rec translation
+    # expresses both recursive calls directly, so Lean can check monotonicity.
+    group = re.search(
+        r"^mutual\s*(?=/-- \[beamc_core::ssa::lift::max_reg_in\]).*?^end\n",
+        source,
+        flags=re.M | re.S,
+    )
+    if group is None or "def ssa.lift.max_reg_in\n" not in group[0]:
+        raise SystemExit("Missing generated mutual recursion for max_reg_in")
+    return group
+
+
+def split_declarations(body):
+    """Keep mutual declarations together when deciding who owns each definition."""
+    groups = []
+    mutual = False
+    for chunk in re.split(r"(?=^/--)", body, flags=re.M):
+        if mutual:
+            groups[-1] += chunk
+        elif chunk.strip():
+            groups.append(chunk)
+        for line in chunk.splitlines():
+            if line == "mutual":
+                mutual = True
+            elif line == "end":
+                mutual = False
+    if mutual:
+        raise SystemExit("Unclosed mutual declaration in generated model")
+    return groups
+
+
+def definitions(directory, filenames):
+    return {
+        declaration_name
+        for filename in filenames
+        for declaration_name in declaration.findall((directory / filename).read_text())
+    }
+
+
+def algebraic_shapes(path):
+    declarations = {}
+    source = re.sub(r"^end [\w.]+\n?\Z", "", path.read_text(), flags=re.M)
+    for chunk in re.split(r"(?=^/--)", source, flags=re.M):
+        match = re.search(r"^(?:structure|inductive) (\S+)", chunk, re.M)
+        if match:
+            declarations[match[1]] = " ".join(chunk[match.start():].split())
+    return declarations
+
+
+# Canonical types are shared directly, so a second slice cannot register a
+# second global discriminant instance for the same Rust enum.
+beam = core / "Beam"
+opt = core / "Opt"
+abi = core / "Abi"
+abi_names = definitions(abi, ("Types.lean", "Funs.lean"))
+canonical = (
+    definitions(beam, ("Types.lean", "Funs.lean", "FunsExternal.lean"))
+    | definitions(opt, ("Types.lean", "Funs.lean", "FunsExternal.lean"))
+    | abi_names
+)
+canonical_shapes = {}
+for directory in (opt, abi, beam):
+    canonical_shapes.update(algebraic_shapes(directory / "Types.lean"))
+for name, shape in algebraic_shapes(generated / "Types.lean").items():
+    if name in canonical_shapes and canonical_shapes[name] != shape:
+        raise SystemExit(f"Lift type does not match the canonical definition of {name}")
+
+for kind in ("TypesExternal", "FunsExternal"):
+    template = generated / f"{kind}_Template.lean"
+    model = core / "Lift" / f"{kind}.lean"
+    if template.exists():
+        implemented = set(declaration.findall(model.read_text())) if model.exists() else set()
+        missing = set(externals.findall(template.read_text())) - canonical - implemented
+        if missing:
+            raise SystemExit(f"Unresolved Lift externals in {template.name}: {', '.join(sorted(missing))}")
+
+for filename in ("Types.lean", "Funs.lean"):
+    header, body = (generated / filename).read_text().split("\n" + namespace, 1)
+    if not body.endswith(end):
+        raise SystemExit(f"Unexpected Lift namespace boundary in {filename}")
+    if filename == "Funs.lean":
+        original = register_layout_group(body)
+        recursive = register_layout_group(reg_layout.read_text())
+        body = body[:original.start()] + recursive[0] + body[original.end():]
+    kept = []
+    for chunk in split_declarations(body.removesuffix(end)):
+        names = set(declaration.findall(chunk))
+        if names & canonical:
+            if names - canonical:
+                raise SystemExit(f"Lift declaration group mixes existing and fresh symbols: {names}")
+            continue
+        if not names:
+            raise SystemExit(f"Unexpected Lift declaration fragment in {filename}: {chunk[:100]}")
+        # Both imported slices can contain an ABI helper. Use the frozen Abi
+        # translation consistently when the canonical ABI exports that name.
+        chunk = re.sub(
+            r"(?<![\w.])abi\.[\w.]+",
+            lambda match: "beamc_core." + match[0] if match[0] in abi_names else match[0],
+            chunk,
+        )
+        if "ssa.lift.FnLift.lift_bif" in names:
+            # This branch loses the type annotation on its local Option.
+            chunk = chunk.replace(
+                "core.option.Option.is_none none",
+                "core.option.Option.is_none (none : Option ssa.BlockId)",
+            )
+        kept.append("\n".join(line.rstrip() for line in chunk.rstrip().splitlines()))
+    if filename == "Types.lean":
+        header = header.replace(
+            "public import Aeneas\n",
+            "public import BeamcCore.Beam.Funs\n"
+            "public import BeamcCore.Opt.Funs\n"
+            "public import BeamcCore.Abi.Funs\n",
+        )
+    if filename == "Funs.lean" and (core / "Lift" / "FunsExternal.lean").exists():
+        if "public import BeamcCore.Lift.FunsExternal\n" not in header:
+            header = header.replace(
+                "public import BeamcCore.Lift.Types\n",
+                "public import BeamcCore.Lift.Types\npublic import BeamcCore.Lift.FunsExternal\n",
+            )
+    (destination / filename).write_text(
+        header.rstrip() + "\n\n" + namespace + "\nopen beamc_core BeamcCore.Opt\n\n"
+        + "\n\n".join(kept) + ("\n\n" if kept else "") + end
+    )
