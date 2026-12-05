@@ -4,6 +4,7 @@
 #   bash proofs/scripts/extract.sh                 # regenerate every slice in place
 #   bash proofs/scripts/extract.sh --slice abi     # one slice (repeatable)
 #   bash proofs/scripts/extract.sh --slice opt-stages # driver stages using the current Opt model
+#   bash proofs/scripts/extract.sh --slice lift   # production BEAM-to-SSA function lifter
 #   bash proofs/scripts/extract.sh --slice lower-rt   # lowering kernels sharing Opt SSA types
 #   bash proofs/scripts/extract.sh --check         # fail if the committed files are stale
 #
@@ -35,7 +36,7 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
-ALL_SLICES=(abi encode opt beam lower-rt)
+ALL_SLICES=(abi encode opt beam lower-rt lift)
 if [ ${#SLICES[@]} -eq 0 ]; then SLICES=("${ALL_SLICES[@]}"); fi
 
 # --- Slice definitions: output directory + Charon start points. ---------------------------
@@ -343,6 +344,45 @@ for filename in ("Types.lean", "Funs.lean"):
 PY
 }
 
+# The Lift graph spans both frontend and SSA types. Translate its real
+# dependencies, then import the canonical definitions already emitted by
+# Beam, Abi, and Opt.
+extract_lift() {
+  local raw="$WORK/out-lift" generated="$WORK/lift" dst="$HERE/BeamcCore/Lift"
+  local llbc="$WORK/lift.llbc" log="$WORK/lift.log" rec="$WORK/out-lift-rec"
+  (cd "$CRATE" && charon cargo --preset=aeneas --sysroot default \
+    --start-from crate::ssa::lift::lift_function \
+    --start-from crate::ssa::program::scan_functions \
+    --start-from crate::ssa::program::func_info_operands \
+    --dest-file "$llbc") >"$log" 2>&1 || { cat "$log" >&2; return 1; }
+  rm -rf "$raw"
+  if ! aeneas -backend lean -split-files -no-progress-bar -sequential -dest "$raw" \
+    -subdir BeamcCore/Lift -namespace BeamcCore.Lift "$llbc" >>"$log" 2>&1 ||
+    grep -q 'Error' "$log"; then
+    cat "$log" >&2
+    return 1
+  fi
+  (cd "$CRATE" && charon cargo --preset=aeneas --sysroot default \
+    --start-from crate::ssa::lift::max_reg_in --dest-file "$WORK/lift-rec.llbc") \
+    >>"$log" 2>&1 || { cat "$log" >&2; return 1; }
+  rm -rf "$rec"
+  if ! aeneas -backend lean -split-files -no-progress-bar -sequential -loops-to-rec \
+    -dest "$rec" -subdir BeamcCore/Lift -namespace BeamcCore.Lift "$WORK/lift-rec.llbc" \
+    >>"$log" 2>&1 || grep -q 'Error' "$log"; then
+    cat "$log" >&2
+    return 1
+  fi
+  mkdir -p "$generated"
+  python3 "$dst/project.py" "$raw/BeamcCore/Lift" "$rec/BeamcCore/Lift/Funs.lean" \
+    "$HERE/BeamcCore" "$generated" || return 1
+  if [ "$CHECK" -eq 1 ]; then
+    diff -u "$dst/Types.lean" "$generated/Types.lean" &&
+      diff -u "$dst/Funs.lean" "$generated/Funs.lean"
+  else
+    cp "$generated/Types.lean" "$generated/Funs.lean" "$dst/"
+  fi
+}
+
 # --- Toolchain. ---------------------------------------------------------------------------
 if [ ! -x "$DEPS/bin/charon" ] || [ ! -x "$DEPS/bin/aeneas" ]; then
   bash "$HERE/scripts/setup-aeneas.sh"
@@ -354,6 +394,14 @@ export PATH="$DEPS/bin:$HOME/.cargo/bin:$PATH"
 mkdir -p "$WORK"
 STATUS=0
 for s in "${SLICES[@]}"; do
+  if [ "$s" = lift ]; then
+    if extract_lift; then
+      echo "extract.sh: lift -> proofs/BeamcCore/Lift"
+    else
+      STATUS=1
+    fi
+    continue
+  fi
   if [ "$s" = lower-rt ]; then
     lower_args=()
     if [ "$CHECK" -eq 1 ]; then lower_args+=(--check); fi
