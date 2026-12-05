@@ -62,6 +62,7 @@ import BeamcProofs.Sim.EndToEnd.ChargedReturnWitness
 import BeamcProofs.Sim.SsaToMach.CheckedBlockWitness
 import BeamcProofs.Sim.SsaToMach.LowerRtPlacement
 import BeamcProofs.Sim.SsaToMach.LowerRtHeap
+import BeamcProofs.Sim.SsaToMach.LowerRtLiteralEntry
 import BeamcProofs.Sim.SsaToMach.LowerRtReductionTrace
 import BeamcProofs.Sim.SsaToMach.LowerRtReductionLink
 import BeamcProofs.Sim.SsaToMach.CycleReductionsSound

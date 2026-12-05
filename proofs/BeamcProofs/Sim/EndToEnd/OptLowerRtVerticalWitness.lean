@@ -321,6 +321,29 @@ private theorem fixture_rebuilt : SsaToMach.LowerRtPlacement.rebuildHeapChecks f
 
 set_option maxHeartbeats 3000000 in
 set_option maxRecDepth 4096 in
+private theorem fixture_heap_budget : SsaToMach.LowerRtPlacement.verifyHeapChecks fixture = ok (.Ok ()) := by
+  run_fixture_pass [
+    BeamcCore.Opt.lower_rt.val_type, BeamcCore.Opt.lower_rt.mark_bs_start, encodeFixtureSmall,
+    SsaToMach.LowerRtPlacement.verifyHeapChecks,
+    BeamcCore.LowerRt.lower_rt.term_immediate, BeamcCore.LowerRt.lower_rt.term_eq_is_pure,
+    BeamcCore.LowerRt.lower_rt.prim_class, BeamcCore.LowerRt.lower_rt.instr_safepoint_count_w,
+    BeamcCore.LowerRt.lower_rt.instr_is_safepoint_w, BeamcCore.LowerRt.lower_rt.alloc_words,
+    BeamcCore.LowerRt.lower_rt.heap_budget_step,
+    BeamcCore.LowerRt.lower_rt.heap_block_covered_loop.body,
+    BeamcCore.LowerRt.lower_rt.heap_block_covered_loop, BeamcCore.LowerRt.lower_rt.heap_block_covered,
+    BeamcCore.LowerRt.lower_rt.verify_heap_checks_w_loop.body,
+    BeamcCore.LowerRt.lower_rt.verify_heap_checks_w_loop,
+    BeamcCore.LowerRt.lower_rt.verify_heap_checks_w,
+    BeamcCore.Opt.lower_rt.const_table_loop0_loop0.body, BeamcCore.Opt.lower_rt.const_table_loop0_loop0,
+    BeamcCore.Opt.lower_rt.const_table_loop0.body, BeamcCore.Opt.lower_rt.const_table_loop0,
+    BeamcCore.Opt.lower_rt.const_table, BeamcCore.Opt.lower_rt.BsWebs.empty,
+    BeamcCore.Opt.lower_rt.bs_webs_impl, BeamcCore.Opt.lower_rt.bs_webs_impl_loop0.body,
+    BeamcCore.Opt.lower_rt.bs_webs_impl_loop0_loop0.body,
+    BeamcCore.Opt.lower_rt.bs_webs_impl_loop0_loop0, BeamcCore.Opt.lower_rt.bs_webs_impl_loop0,
+    BeamcCore.Opt.lower_rt.bs_webs]
+
+set_option maxHeartbeats 3000000 in
+set_option maxRecDepth 4096 in
 private theorem fixture_floated : lower_rt.elide_float_checks fixture = ok fixture := by
   run_fixture_pass [
     BeamcCore.LowerRt.lower_rt.float_badarith_only, BeamcCore.LowerRt.lower_rt.float_check_transparent,
@@ -345,7 +368,7 @@ floating-point check elimination and the small literal pool all preserve this
 function's checked form after inserting a charge at the loop header. -/
 theorem fixture_checked_lowering : CheckedLowering splitFixture fixture fixture fixture fixture := by
   exact ⟨fixture_shaped, fixture_inserted, fixture_checked, fixture_rebuilt, fixture_floated,
-    .small fixture_small_pool, fixture_checked⟩
+    .small fixture_small_pool, fixture_checked, fixture_heap_budget⟩
 
 private def coreProgram : ssa.SsaProgram :=
   ⟨vec [], vec [fixture], vec [], vec [], vec [], vec []⟩

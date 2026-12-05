@@ -5,6 +5,7 @@ public import Aeneas
 public import BeamcCore.Opt.Stages
 public import BeamcCore.Abi.Funs
 public import BeamcCore.LowerRt.OptionDiscriminant
+public import BeamcCore.LowerRt.LiteralPlacementModel
 @[expose] public section
 open Aeneas Aeneas.Std Result ControlFlow Error
 set_option linter.dupNamespace false
@@ -31,6 +32,14 @@ structure lower_rt.EdgeList where
   «from» : alloc.vec.Vec Std.U32
   «to» : alloc.vec.Vec Std.U32
   exit : alloc.vec.Vec Std.U32
+
+/-- [beamc_core::lower_rt::literal_placement::UseSite]
+    Source: 'crates/beamc-core/src/lower_rt/literal_placement.rs', lines 8:0-12:1 -/
+@[discriminant isize]
+inductive lower_rt.literal_placement.UseSite where
+| None : lower_rt.literal_placement.UseSite
+| OneBlock : Std.Usize → Std.Usize → lower_rt.literal_placement.UseSite
+| MultipleBlocks : lower_rt.literal_placement.UseSite
 
 /-- [beamc_core::lower_rt::err]:
     Source: 'crates/beamc-core/src/lower_rt.rs', lines 81:0-83:1 -/
@@ -1355,7 +1364,7 @@ impl_def ssa.FloatOp.Insts.CoreCmpPartialEqFloatOp : core.cmp.PartialEq
 }
 
 /-- [beamc_core::lower_rt::float_badarith_only]:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 3122:0-3131:1 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 3143:0-3152:1 -/
 def lower_rt.float_badarith_only
   (ins : ssa.SsaInstr) (fail1 : Option ssa.BlockId) : Result Bool := do
   match ins with
@@ -1452,7 +1461,7 @@ def lower_rt.float_badarith_only
     | ssa.PrimOp.NifStart => ok false
 
 /-- [beamc_core::lower_rt::float_check_transparent]:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 3135:0-3161:1 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 3156:0-3182:1 -/
 def lower_rt.float_check_transparent (ins : ssa.SsaInstr) : Result Bool := do
   match ins with
   | ssa.SsaInstr.ConstSmall _ _ => ok true
@@ -1552,7 +1561,7 @@ def lower_rt.float_check_transparent (ins : ssa.SsaInstr) : Result Bool := do
     | some _ => ok false
 
 /-- [beamc_core::lower_rt::val_in]: loop body 0:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 3165:4-3172:1 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 3186:4-3193:1 -/
 @[rust_loop_body]
 def lower_rt.val_in_loop.body
   (vs : Slice ssa.ValId) (v : ssa.ValId) (k : Std.Usize) :
@@ -1570,7 +1579,7 @@ def lower_rt.val_in_loop.body
   else ok (done false)
 
 /-- [beamc_core::lower_rt::val_in]: loop 0:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 3165:4-3172:1 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 3186:4-3193:1 -/
 @[rust_loop]
 def lower_rt.val_in_loop
   (vs : Slice ssa.ValId) (v : ssa.ValId) (k : Std.Usize) : Result Bool := do
@@ -1579,13 +1588,13 @@ def lower_rt.val_in_loop
     k
 
 /-- [beamc_core::lower_rt::val_in]:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 3163:0-3172:1 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 3184:0-3193:1 -/
 @[reducible]
 def lower_rt.val_in (vs : Slice ssa.ValId) (v : ssa.ValId) : Result Bool := do
   lower_rt.val_in_loop vs v 0#usize
 
 /-- [beamc_core::lower_rt::elide_float_checks_block]: loop body 1:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 3241:16-3246:17 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 3262:16-3267:17 -/
 @[rust_loop_body]
 def lower_rt.elide_float_checks_block_loop0_loop0.body
   (args : alloc.vec.Vec ssa.ValId) (nprop : Std.Usize)
@@ -1612,7 +1621,7 @@ def lower_rt.elide_float_checks_block_loop0_loop0.body
   else ok (done caught)
 
 /-- [beamc_core::lower_rt::elide_float_checks_block]: loop 1:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 3241:16-3246:17 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 3262:16-3267:17 -/
 @[rust_loop]
 def lower_rt.elide_float_checks_block_loop0_loop0
   (caught : alloc.vec.Vec ssa.ValId) (args : alloc.vec.Vec ssa.ValId)
@@ -1625,7 +1634,7 @@ def lower_rt.elide_float_checks_block_loop0_loop0
     (caught, j)
 
 /-- [beamc_core::lower_rt::elide_float_checks_block]: loop body 0:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 3210:4-3270:5 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 3231:4-3291:5 -/
 @[rust_loop_body]
 def lower_rt.elide_float_checks_block_loop0.body
   (v : alloc.vec.Vec ssa.SsaInstr) (caught : alloc.vec.Vec ssa.ValId)
@@ -3607,7 +3616,7 @@ def lower_rt.elide_float_checks_block_loop0.body
   else ok (done v)
 
 /-- [beamc_core::lower_rt::elide_float_checks_block]: loop 0:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 3210:4-3270:5 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 3231:4-3291:5 -/
 @[rust_loop]
 def lower_rt.elide_float_checks_block_loop0
   (v : alloc.vec.Vec ssa.SsaInstr) (caught : alloc.vec.Vec ssa.ValId)
@@ -3620,7 +3629,7 @@ def lower_rt.elide_float_checks_block_loop0
     (v, caught, seg_fail, k)
 
 /-- [beamc_core::lower_rt::elide_float_checks_block]:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 3205:0-3271:1 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 3226:0-3292:1 -/
 def lower_rt.elide_float_checks_block
   (blk : ssa.SsaBlock) : Result ssa.SsaBlock := do
   let n := alloc.vec.Vec.len blk.instrs
@@ -3630,7 +3639,7 @@ def lower_rt.elide_float_checks_block
   ok { blk with instrs := v }
 
 /-- [beamc_core::lower_rt::elide_float_checks]: loop body 0:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 3198:4-3201:5
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 3219:4-3222:5
     Visibility: public -/
 @[rust_loop_body]
 def lower_rt.elide_float_checks_loop.body
@@ -3655,7 +3664,7 @@ def lower_rt.elide_float_checks_loop.body
       out.param_types, out.ret_types, out.blocks, out.val_types))
 
 /-- [beamc_core::lower_rt::elide_float_checks]: loop 0:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 3198:4-3201:5
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 3219:4-3222:5
     Visibility: public -/
 @[rust_loop]
 def lower_rt.elide_float_checks_loop
@@ -3669,7 +3678,7 @@ def lower_rt.elide_float_checks_loop
     (out, b)
 
 /-- [beamc_core::lower_rt::elide_float_checks]:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 3195:0-3203:1
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 3216:0-3224:1
     Visibility: public -/
 def lower_rt.elide_float_checks
   (f : ssa.SsaFunction) : Result ssa.SsaFunction := do
@@ -4422,6 +4431,456 @@ def lower_rt.rebuild_heap_checks_w
   let out ← ssa.SsaFunction.Insts.CoreCloneClone.clone f
   lower_rt.rebuild_heap_checks_w_loop f consts webs out 0#usize
 
+/-- [beamc_core::lower_rt::heap_budget_step]:
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2556:0-2577:1 -/
+def lower_rt.heap_budget_step
+  (f : ssa.SsaFunction) (consts : Slice (Option Std.U64))
+  (webs : lower_rt.BsWebs) (ins : ssa.SsaInstr) (budget : Std.U64) :
+  Result (Std.U64 × Bool)
+  := do
+  match ins with
+  | ssa.SsaInstr.ConstSmall _ _ =>
+    let b ← lower_rt.instr_is_safepoint_w f consts webs ins
+    let available ← if b
+                      then ok 0#u64
+                      else ok budget
+    let i ← lower_rt.alloc_words f ins
+    let words ← lift (UScalar.cast .U64 i)
+    if words > available
+    then ok (available, false)
+    else let i1 ← available - words
+         ok (i1, true)
+  | ssa.SsaInstr.ConstAtom _ _ =>
+    let b ← lower_rt.instr_is_safepoint_w f consts webs ins
+    let available ← if b
+                      then ok 0#u64
+                      else ok budget
+    let i ← lower_rt.alloc_words f ins
+    let words ← lift (UScalar.cast .U64 i)
+    if words > available
+    then ok (available, false)
+    else let i1 ← available - words
+         ok (i1, true)
+  | ssa.SsaInstr.ConstNil _ =>
+    let b ← lower_rt.instr_is_safepoint_w f consts webs ins
+    let available ← if b
+                      then ok 0#u64
+                      else ok budget
+    let i ← lower_rt.alloc_words f ins
+    let words ← lift (UScalar.cast .U64 i)
+    if words > available
+    then ok (available, false)
+    else let i1 ← available - words
+         ok (i1, true)
+  | ssa.SsaInstr.ConstFloatBits _ _ =>
+    let b ← lower_rt.instr_is_safepoint_w f consts webs ins
+    let available ← if b
+                      then ok 0#u64
+                      else ok budget
+    let i ← lower_rt.alloc_words f ins
+    let words ← lift (UScalar.cast .U64 i)
+    if words > available
+    then ok (available, false)
+    else let i1 ← available - words
+         ok (i1, true)
+  | ssa.SsaInstr.BoxI64 _ _ =>
+    let b ← lower_rt.instr_is_safepoint_w f consts webs ins
+    let available ← if b
+                      then ok 0#u64
+                      else ok budget
+    let i ← lower_rt.alloc_words f ins
+    let words ← lift (UScalar.cast .U64 i)
+    if words > available
+    then ok (available, false)
+    else let i1 ← available - words
+         ok (i1, true)
+  | ssa.SsaInstr.UnboxI64 _ _ _ =>
+    let b ← lower_rt.instr_is_safepoint_w f consts webs ins
+    let available ← if b
+                      then ok 0#u64
+                      else ok budget
+    let i ← lower_rt.alloc_words f ins
+    let words ← lift (UScalar.cast .U64 i)
+    if words > available
+    then ok (available, false)
+    else let i1 ← available - words
+         ok (i1, true)
+  | ssa.SsaInstr.Add _ _ _ _ =>
+    let b ← lower_rt.instr_is_safepoint_w f consts webs ins
+    let available ← if b
+                      then ok 0#u64
+                      else ok budget
+    let i ← lower_rt.alloc_words f ins
+    let words ← lift (UScalar.cast .U64 i)
+    if words > available
+    then ok (available, false)
+    else let i1 ← available - words
+         ok (i1, true)
+  | ssa.SsaInstr.Sub _ _ _ _ =>
+    let b ← lower_rt.instr_is_safepoint_w f consts webs ins
+    let available ← if b
+                      then ok 0#u64
+                      else ok budget
+    let i ← lower_rt.alloc_words f ins
+    let words ← lift (UScalar.cast .U64 i)
+    if words > available
+    then ok (available, false)
+    else let i1 ← available - words
+         ok (i1, true)
+  | ssa.SsaInstr.Mul _ _ _ _ =>
+    let b ← lower_rt.instr_is_safepoint_w f consts webs ins
+    let available ← if b
+                      then ok 0#u64
+                      else ok budget
+    let i ← lower_rt.alloc_words f ins
+    let words ← lift (UScalar.cast .U64 i)
+    if words > available
+    then ok (available, false)
+    else let i1 ← available - words
+         ok (i1, true)
+  | ssa.SsaInstr.IntDiv _ _ _ _ =>
+    let b ← lower_rt.instr_is_safepoint_w f consts webs ins
+    let available ← if b
+                      then ok 0#u64
+                      else ok budget
+    let i ← lower_rt.alloc_words f ins
+    let words ← lift (UScalar.cast .U64 i)
+    if words > available
+    then ok (available, false)
+    else let i1 ← available - words
+         ok (i1, true)
+  | ssa.SsaInstr.IntRem _ _ _ _ =>
+    let b ← lower_rt.instr_is_safepoint_w f consts webs ins
+    let available ← if b
+                      then ok 0#u64
+                      else ok budget
+    let i ← lower_rt.alloc_words f ins
+    let words ← lift (UScalar.cast .U64 i)
+    if words > available
+    then ok (available, false)
+    else let i1 ← available - words
+         ok (i1, true)
+  | ssa.SsaInstr.CmpEq _ _ _ =>
+    let b ← lower_rt.instr_is_safepoint_w f consts webs ins
+    let available ← if b
+                      then ok 0#u64
+                      else ok budget
+    let i ← lower_rt.alloc_words f ins
+    let words ← lift (UScalar.cast .U64 i)
+    if words > available
+    then ok (available, false)
+    else let i1 ← available - words
+         ok (i1, true)
+  | ssa.SsaInstr.CmpLt _ _ _ =>
+    let b ← lower_rt.instr_is_safepoint_w f consts webs ins
+    let available ← if b
+                      then ok 0#u64
+                      else ok budget
+    let i ← lower_rt.alloc_words f ins
+    let words ← lift (UScalar.cast .U64 i)
+    if words > available
+    then ok (available, false)
+    else let i1 ← available - words
+         ok (i1, true)
+  | ssa.SsaInstr.MakeTuple _ _ _ =>
+    let b ← lower_rt.instr_is_safepoint_w f consts webs ins
+    let available ← if b
+                      then ok 0#u64
+                      else ok budget
+    let i ← lower_rt.alloc_words f ins
+    let words ← lift (UScalar.cast .U64 i)
+    if words > available
+    then ok (available, false)
+    else let i1 ← available - words
+         ok (i1, true)
+  | ssa.SsaInstr.TupleGet _ _ _ =>
+    let b ← lower_rt.instr_is_safepoint_w f consts webs ins
+    let available ← if b
+                      then ok 0#u64
+                      else ok budget
+    let i ← lower_rt.alloc_words f ins
+    let words ← lift (UScalar.cast .U64 i)
+    if words > available
+    then ok (available, false)
+    else let i1 ← available - words
+         ok (i1, true)
+  | ssa.SsaInstr.MakeCons _ _ _ =>
+    let b ← lower_rt.instr_is_safepoint_w f consts webs ins
+    let available ← if b
+                      then ok 0#u64
+                      else ok budget
+    let i ← lower_rt.alloc_words f ins
+    let words ← lift (UScalar.cast .U64 i)
+    if words > available
+    then ok (available, false)
+    else let i1 ← available - words
+         ok (i1, true)
+  | ssa.SsaInstr.ConsHead _ _ =>
+    let b ← lower_rt.instr_is_safepoint_w f consts webs ins
+    let available ← if b
+                      then ok 0#u64
+                      else ok budget
+    let i ← lower_rt.alloc_words f ins
+    let words ← lift (UScalar.cast .U64 i)
+    if words > available
+    then ok (available, false)
+    else let i1 ← available - words
+         ok (i1, true)
+  | ssa.SsaInstr.ConsTail _ _ =>
+    let b ← lower_rt.instr_is_safepoint_w f consts webs ins
+    let available ← if b
+                      then ok 0#u64
+                      else ok budget
+    let i ← lower_rt.alloc_words f ins
+    let words ← lift (UScalar.cast .U64 i)
+    if words > available
+    then ok (available, false)
+    else let i1 ← available - words
+         ok (i1, true)
+  | ssa.SsaInstr.CallDirect _ _ _ _ =>
+    let b ← lower_rt.instr_is_safepoint_w f consts webs ins
+    let available ← if b
+                      then ok 0#u64
+                      else ok budget
+    let i ← lower_rt.alloc_words f ins
+    let words ← lift (UScalar.cast .U64 i)
+    if words > available
+    then ok (available, false)
+    else let i1 ← available - words
+         ok (i1, true)
+  | ssa.SsaInstr.CallBif _ _ _ _ _ =>
+    let b ← lower_rt.instr_is_safepoint_w f consts webs ins
+    let available ← if b
+                      then ok 0#u64
+                      else ok budget
+    let i ← lower_rt.alloc_words f ins
+    let words ← lift (UScalar.cast .U64 i)
+    if words > available
+    then ok (available, false)
+    else let i1 ← available - words
+         ok (i1, true)
+  | ssa.SsaInstr.CallApply _ _ _ _ _ =>
+    let b ← lower_rt.instr_is_safepoint_w f consts webs ins
+    let available ← if b
+                      then ok 0#u64
+                      else ok budget
+    let i ← lower_rt.alloc_words f ins
+    let words ← lift (UScalar.cast .U64 i)
+    if words > available
+    then ok (available, false)
+    else let i1 ← available - words
+         ok (i1, true)
+  | ssa.SsaInstr.Send _ _ _ _ =>
+    let b ← lower_rt.instr_is_safepoint_w f consts webs ins
+    let available ← if b
+                      then ok 0#u64
+                      else ok budget
+    let i ← lower_rt.alloc_words f ins
+    let words ← lift (UScalar.cast .U64 i)
+    if words > available
+    then ok (available, false)
+    else let i1 ← available - words
+         ok (i1, true)
+  | ssa.SsaInstr.RecvPeek _ _ =>
+    let b ← lower_rt.instr_is_safepoint_w f consts webs ins
+    let available ← if b
+                      then ok 0#u64
+                      else ok budget
+    let i ← lower_rt.alloc_words f ins
+    let words ← lift (UScalar.cast .U64 i)
+    if words > available
+    then ok (available, false)
+    else let i1 ← available - words
+         ok (i1, true)
+  | ssa.SsaInstr.RecvWait _ _ =>
+    let b ← lower_rt.instr_is_safepoint_w f consts webs ins
+    let available ← if b
+                      then ok 0#u64
+                      else ok budget
+    let i ← lower_rt.alloc_words f ins
+    let words ← lift (UScalar.cast .U64 i)
+    if words > available
+    then ok (available, false)
+    else let i1 ← available - words
+         ok (i1, true)
+  | ssa.SsaInstr.RecvRemove =>
+    let b ←
+      lower_rt.instr_is_safepoint_w f consts webs ssa.SsaInstr.RecvRemove
+    let available ← if b
+                      then ok 0#u64
+                      else ok budget
+    let i ← lower_rt.alloc_words f ssa.SsaInstr.RecvRemove
+    let words ← lift (UScalar.cast .U64 i)
+    if words > available
+    then ok (available, false)
+    else let i1 ← available - words
+         ok (i1, true)
+  | ssa.SsaInstr.RedsCheck _ =>
+    let b ← lower_rt.instr_is_safepoint_w f consts webs ins
+    let available ← if b
+                      then ok 0#u64
+                      else ok budget
+    let i ← lower_rt.alloc_words f ins
+    let words ← lift (UScalar.cast .U64 i)
+    if words > available
+    then ok (available, false)
+    else let i1 ← available - words
+         ok (i1, true)
+  | ssa.SsaInstr.HeapCheck words =>
+    let i ← lift (UScalar.cast .U64 words)
+    ok (i, true)
+  | ssa.SsaInstr.Line _ =>
+    let b ← lower_rt.instr_is_safepoint_w f consts webs ins
+    let available ← if b
+                      then ok 0#u64
+                      else ok budget
+    let i ← lower_rt.alloc_words f ins
+    let words ← lift (UScalar.cast .U64 i)
+    if words > available
+    then ok (available, false)
+    else let i1 ← available - words
+         ok (i1, true)
+  | ssa.SsaInstr.ConstLiteral _ _ =>
+    let b ← lower_rt.instr_is_safepoint_w f consts webs ins
+    let available ← if b
+                      then ok 0#u64
+                      else ok budget
+    let i ← lower_rt.alloc_words f ins
+    let words ← lift (UScalar.cast .U64 i)
+    if words > available
+    then ok (available, false)
+    else let i1 ← available - words
+         ok (i1, true)
+  | ssa.SsaInstr.MakeFun _ _ _ =>
+    let b ← lower_rt.instr_is_safepoint_w f consts webs ins
+    let available ← if b
+                      then ok 0#u64
+                      else ok budget
+    let i ← lower_rt.alloc_words f ins
+    let words ← lift (UScalar.cast .U64 i)
+    if words > available
+    then ok (available, false)
+    else let i1 ← available - words
+         ok (i1, true)
+  | ssa.SsaInstr.CallFun _ _ _ _ =>
+    let b ← lower_rt.instr_is_safepoint_w f consts webs ins
+    let available ← if b
+                      then ok 0#u64
+                      else ok budget
+    let i ← lower_rt.alloc_words f ins
+    let words ← lift (UScalar.cast .U64 i)
+    if words > available
+    then ok (available, false)
+    else let i1 ← available - words
+         ok (i1, true)
+  | ssa.SsaInstr.Prim _ _ _ _ =>
+    let b ← lower_rt.instr_is_safepoint_w f consts webs ins
+    let available ← if b
+                      then ok 0#u64
+                      else ok budget
+    let i ← lower_rt.alloc_words f ins
+    let words ← lift (UScalar.cast .U64 i)
+    if words > available
+    then ok (available, false)
+    else let i1 ← available - words
+         ok (i1, true)
+
+/-- [beamc_core::lower_rt::heap_block_covered]: loop body 0:
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2547:4-2552:5 -/
+@[rust_loop_body]
+def lower_rt.heap_block_covered_loop.body
+  (f : ssa.SsaFunction) (consts : Slice (Option Std.U64))
+  (webs : lower_rt.BsWebs) (block : ssa.SsaBlock) (budget : Std.U64)
+  (covered : Bool) (k : Std.Usize) :
+  Result (ControlFlow (Std.U64 × Bool × Std.Usize) Bool)
+  := do
+  let i := alloc.vec.Vec.len block.instrs
+  if k < i
+  then
+    let si ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaInstr)
+        block.instrs k
+    let (next, fits) ← lower_rt.heap_budget_step f consts webs si budget
+    let k1 ← k + 1#usize
+    ok (cont (next, covered && fits, k1))
+  else ok (done covered)
+
+/-- [beamc_core::lower_rt::heap_block_covered]: loop 0:
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2547:4-2552:5 -/
+@[rust_loop]
+def lower_rt.heap_block_covered_loop
+  (f : ssa.SsaFunction) (consts : Slice (Option Std.U64))
+  (webs : lower_rt.BsWebs) (block : ssa.SsaBlock) (budget : Std.U64)
+  (covered : Bool) (k : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (budget1, covered1, k1) => lower_rt.heap_block_covered_loop.body f
+      consts webs block budget1 covered1 k1)
+    (budget, covered, k)
+
+/-- [beamc_core::lower_rt::heap_block_covered]:
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2538:0-2554:1 -/
+@[reducible]
+def lower_rt.heap_block_covered
+  (f : ssa.SsaFunction) (consts : Slice (Option Std.U64))
+  (webs : lower_rt.BsWebs) (block : ssa.SsaBlock) :
+  Result Bool
+  := do
+  lower_rt.heap_block_covered_loop f consts webs block 0#u64 true 0#usize
+
+/-- [beamc_core::lower_rt::verify_heap_checks_w]: loop body 0:
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2525:4-2528:5
+    Visibility: public -/
+@[rust_loop_body]
+def lower_rt.verify_heap_checks_w_loop.body
+  (f : ssa.SsaFunction) (webs : lower_rt.BsWebs)
+  (consts : alloc.vec.Vec (Option Std.U64)) (b : Std.Usize) (ok1 : Bool) :
+  Result (ControlFlow (Std.Usize × Bool) Bool)
+  := do
+  let i := alloc.vec.Vec.len f.blocks
+  if b < i
+  then
+    let s := alloc.vec.Vec.deref consts
+    let sb ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
+        f.blocks b
+    let b1 ← lower_rt.heap_block_covered f s webs sb
+    let b2 ← b + 1#usize
+    ok (cont (b2, ok1 && b1))
+  else ok (done ok1)
+
+/-- [beamc_core::lower_rt::verify_heap_checks_w]: loop 0:
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2525:4-2528:5
+    Visibility: public -/
+@[rust_loop]
+def lower_rt.verify_heap_checks_w_loop
+  (f : ssa.SsaFunction) (webs : lower_rt.BsWebs)
+  (consts : alloc.vec.Vec (Option Std.U64)) (b : Std.Usize) (ok1 : Bool) :
+  Result Bool
+  := do
+  loop
+    (fun (b1, ok2) => lower_rt.verify_heap_checks_w_loop.body f webs consts b1
+      ok2)
+    (b, ok1)
+
+/-- [beamc_core::lower_rt::verify_heap_checks_w]:
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2521:0-2536:1
+    Visibility: public -/
+def lower_rt.verify_heap_checks_w
+  (f : ssa.SsaFunction) (webs : lower_rt.BsWebs) :
+  Result (core.result.Result Unit CompileError)
+  := do
+  let consts ← lower_rt.const_table f
+  let ok1 ← lower_rt.verify_heap_checks_w_loop f webs consts 0#usize true
+  if ok1
+  then ok (core.result.Result.Ok ())
+  else
+    let ce ←
+      lower_rt.err (toStr
+        "heap allocation not covered by a HeapCheck reservation")
+    ok (core.result.Result.Err ce)
+
 /-- [beamc_core::lower_rt::literal_placement::has_large_pool]: loop body 1:
     Source: 'crates/beamc-core/src/lower_rt/literal_placement.rs', lines 41:8-46:9 -/
 @[rust_loop_body]
@@ -4830,5 +5289,352 @@ def lower_rt.literal_placement.apply_moves
         blocks := v2,
         val_types := v3
       }
+
+/-- [beamc_core::lower_rt::literal_placement::{impl core::clone::Clone for beamc_core::lower_rt::literal_placement::UseSite}::clone]:
+    Source: 'crates/beamc-core/src/lower_rt/literal_placement.rs', lines 7:9-7:14
+    Visibility: public -/
+def lower_rt.literal_placement.UseSite.Insts.CoreCloneClone.clone
+  (self : lower_rt.literal_placement.UseSite) :
+  Result lower_rt.literal_placement.UseSite
+  := do
+  ok self
+
+/-- Trait implementation: [beamc_core::lower_rt::literal_placement::{impl core::clone::Clone for beamc_core::lower_rt::literal_placement::UseSite}]
+    Source: 'crates/beamc-core/src/lower_rt/literal_placement.rs', lines 7:9-7:14 -/
+@[reducible]
+def lower_rt.literal_placement.UseSite.Insts.CoreCloneClone : core.clone.Clone
+  lower_rt.literal_placement.UseSite := {
+  clone := lower_rt.literal_placement.UseSite.Insts.CoreCloneClone.clone
+}
+
+/-- [beamc_core::lower_rt::literal_placement::record_uses]: loop body 0:
+    Source: 'crates/beamc-core/src/lower_rt/literal_placement.rs', lines 15:4-22:5 -/
+@[rust_loop_body]
+def lower_rt.literal_placement.record_uses_loop.body
+  (block : Std.Usize) (first : Std.Usize)
+  (iter : core.slice.iter.Iter ssa.ValId)
+  (sites : Slice lower_rt.literal_placement.UseSite) :
+  Result (ControlFlow ((core.slice.iter.Iter ssa.ValId) × (Slice
+    lower_rt.literal_placement.UseSite)) (Slice
+    lower_rt.literal_placement.UseSite))
+  := do
+  let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
+  match o with
+  | none => ok (done sites)
+  | some value =>
+    let i ← lift (UScalar.cast .Usize value)
+    let (site, index_mut_back) ← Slice.index_mut_usize sites i
+    match site with
+    | lower_rt.literal_placement.UseSite.None =>
+      let s :=
+        index_mut_back (lower_rt.literal_placement.UseSite.OneBlock block
+          first)
+      ok (cont (iter1, s))
+    | lower_rt.literal_placement.UseSite.OneBlock earlier _ =>
+      if earlier != block
+      then let s := index_mut_back lower_rt.literal_placement.UseSite.MultipleBlocks
+           ok (cont (iter1, s))
+      else let s := index_mut_back site
+           ok (cont (iter1, s))
+    | lower_rt.literal_placement.UseSite.MultipleBlocks =>
+      let s := index_mut_back lower_rt.literal_placement.UseSite.MultipleBlocks
+      ok (cont (iter1, s))
+
+/-- [beamc_core::lower_rt::literal_placement::record_uses]: loop 0:
+    Source: 'crates/beamc-core/src/lower_rt/literal_placement.rs', lines 15:4-22:5 -/
+@[rust_loop]
+def lower_rt.literal_placement.record_uses_loop
+  (iter : core.slice.iter.Iter ssa.ValId)
+  (sites : Slice lower_rt.literal_placement.UseSite) (block : Std.Usize)
+  (first : Std.Usize) :
+  Result (Slice lower_rt.literal_placement.UseSite)
+  := do
+  loop
+    (fun (iter1, sites1) => lower_rt.literal_placement.record_uses_loop.body
+      block first iter1 sites1)
+    (iter, sites)
+
+/-- [beamc_core::lower_rt::literal_placement::record_uses]:
+    Source: 'crates/beamc-core/src/lower_rt/literal_placement.rs', lines 14:0-23:1 -/
+def lower_rt.literal_placement.record_uses
+  (sites : Slice lower_rt.literal_placement.UseSite) (uses : Slice ssa.ValId)
+  (block : Std.Usize) (first : Std.Usize) :
+  Result (Slice lower_rt.literal_placement.UseSite)
+  := do
+  let iter ←
+    SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter
+      uses
+  lower_rt.literal_placement.record_uses_loop iter sites block first
+
+/-- [beamc_core::lower_rt::literal_placement::plan]: loop body 1:
+    Source: 'crates/beamc-core/src/lower_rt/literal_placement.rs', lines 62:8-66:9 -/
+@[rust_loop_body]
+def lower_rt.literal_placement.plan_loop0_loop0.body
+  (block : Std.Usize)
+  (iter : core.iter.adapters.enumerate.Enumerate (core.slice.iter.Iter
+  ssa.SsaInstr)) (sites : alloc.vec.Vec lower_rt.literal_placement.UseSite)
+  (uses : alloc.vec.Vec ssa.ValId) :
+  Result (ControlFlow ((core.iter.adapters.enumerate.Enumerate
+    (core.slice.iter.Iter ssa.SsaInstr)) × (alloc.vec.Vec
+    lower_rt.literal_placement.UseSite) × (alloc.vec.Vec ssa.ValId))
+    ((alloc.vec.Vec lower_rt.literal_placement.UseSite) × (alloc.vec.Vec
+    ssa.ValId)))
+  := do
+  let (o, iter1) ←
+    core.iter.adapters.enumerate.IteratorEnumerate.next
+      (core.iter.traits.iterator.IteratorSliceIter ssa.SsaInstr) iter
+  match o with
+  | none => ok (done (sites, uses))
+  | some p =>
+    let (index, instr) := p
+    let uses1 ← LiteralPlacementModel.clearUses uses
+    let uses2 ← lower_rt.instr_uses instr uses1
+    let (s, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut sites)
+    let s1 := alloc.vec.Vec.deref uses2
+    let s2 ← lower_rt.literal_placement.record_uses s s1 block index
+    let sites1 := deref_mut_back s2
+    ok (cont (iter1, sites1, uses2))
+
+/-- [beamc_core::lower_rt::literal_placement::plan]: loop 1:
+    Source: 'crates/beamc-core/src/lower_rt/literal_placement.rs', lines 62:8-66:9 -/
+@[rust_loop]
+def lower_rt.literal_placement.plan_loop0_loop0
+  (iter : core.iter.adapters.enumerate.Enumerate (core.slice.iter.Iter
+  ssa.SsaInstr)) (sites : alloc.vec.Vec lower_rt.literal_placement.UseSite)
+  (uses : alloc.vec.Vec ssa.ValId) (block : Std.Usize) :
+  Result ((alloc.vec.Vec lower_rt.literal_placement.UseSite) × (alloc.vec.Vec
+    ssa.ValId))
+  := do
+  loop
+    (fun (iter1, sites1, uses1) =>
+      lower_rt.literal_placement.plan_loop0_loop0.body block iter1 sites1
+      uses1)
+    (iter, sites, uses)
+
+/-- [beamc_core::lower_rt::literal_placement::plan]: loop body 0:
+    Source: 'crates/beamc-core/src/lower_rt/literal_placement.rs', lines 61:4-70:5 -/
+@[rust_loop_body]
+def lower_rt.literal_placement.plan_loop0.body
+  (iter : core.iter.adapters.enumerate.Enumerate (core.slice.iter.Iter
+  ssa.SsaBlock)) (sites : alloc.vec.Vec lower_rt.literal_placement.UseSite)
+  (uses : alloc.vec.Vec ssa.ValId) :
+  Result (ControlFlow ((core.iter.adapters.enumerate.Enumerate
+    (core.slice.iter.Iter ssa.SsaBlock)) × (alloc.vec.Vec
+    lower_rt.literal_placement.UseSite) × (alloc.vec.Vec ssa.ValId))
+    (alloc.vec.Vec lower_rt.literal_placement.UseSite))
+  := do
+  let (o, iter1) ←
+    core.iter.adapters.enumerate.IteratorEnumerate.next
+      (core.iter.traits.iterator.IteratorSliceIter ssa.SsaBlock) iter
+  match o with
+  | none => ok (done sites)
+  | some p =>
+    let (block, body) := p
+    let s := alloc.vec.Vec.deref body.instrs
+    let i ← core.slice.Slice.iter s
+    let iter2 ←
+      core.iter.traits.iterator.Iterator.enumerate.trait_default
+        (core.iter.traits.iterator.IteratorSliceIter ssa.SsaInstr) i
+    let (sites1, uses1) ←
+      lower_rt.literal_placement.plan_loop0_loop0 iter2 sites uses block
+    let uses2 ← LiteralPlacementModel.clearUses uses1
+    let uses3 ← lower_rt.term_uses body.term uses2
+    let (s1, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut sites1)
+    let s2 := alloc.vec.Vec.deref uses3
+    let i1 := alloc.vec.Vec.len body.instrs
+    let s3 ← lower_rt.literal_placement.record_uses s1 s2 block i1
+    let sites2 := deref_mut_back s3
+    ok (cont (iter1, sites2, uses3))
+
+/-- [beamc_core::lower_rt::literal_placement::plan]: loop 0:
+    Source: 'crates/beamc-core/src/lower_rt/literal_placement.rs', lines 61:4-70:5 -/
+@[rust_loop]
+def lower_rt.literal_placement.plan_loop0
+  (iter : core.iter.adapters.enumerate.Enumerate (core.slice.iter.Iter
+  ssa.SsaBlock)) (sites : alloc.vec.Vec lower_rt.literal_placement.UseSite)
+  (uses : alloc.vec.Vec ssa.ValId) :
+  Result (alloc.vec.Vec lower_rt.literal_placement.UseSite)
+  := do
+  loop
+    (fun (iter1, sites1, uses1) => lower_rt.literal_placement.plan_loop0.body
+      iter1 sites1 uses1)
+    (iter, sites, uses)
+
+/-- [beamc_core::lower_rt::literal_placement::plan]: loop body 3:
+    Source: 'crates/beamc-core/src/lower_rt/literal_placement.rs', lines 79:8-89:9 -/
+@[rust_loop_body]
+def lower_rt.literal_placement.plan_loop1_loop0.body
+  (sites : alloc.vec.Vec lower_rt.literal_placement.UseSite)
+  (origin : Std.Usize) (iter : core.slice.iter.Iter ssa.SsaInstr)
+  (moves : alloc.vec.Vec (Std.Usize × Std.Usize × Std.U32 × Std.U32))
+  (moved : alloc.vec.Vec Bool) :
+  Result (ControlFlow ((core.slice.iter.Iter ssa.SsaInstr) × (alloc.vec.Vec
+    (Std.Usize × Std.Usize × Std.U32 × Std.U32)) × (alloc.vec.Vec Bool))
+    ((alloc.vec.Vec (Std.Usize × Std.Usize × Std.U32 × Std.U32)) ×
+    (alloc.vec.Vec Bool)))
+  := do
+  let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
+  match o with
+  | none => ok (done (moves, moved))
+  | some instr =>
+    match instr with
+    | ssa.SsaInstr.ConstSmall _ _ => ok (cont (iter1, moves, moved))
+    | ssa.SsaInstr.ConstAtom _ _ => ok (cont (iter1, moves, moved))
+    | ssa.SsaInstr.ConstNil _ => ok (cont (iter1, moves, moved))
+    | ssa.SsaInstr.ConstFloatBits _ _ => ok (cont (iter1, moves, moved))
+    | ssa.SsaInstr.BoxI64 _ _ => ok (cont (iter1, moves, moved))
+    | ssa.SsaInstr.UnboxI64 _ _ _ => ok (cont (iter1, moves, moved))
+    | ssa.SsaInstr.Add _ _ _ _ => ok (cont (iter1, moves, moved))
+    | ssa.SsaInstr.Sub _ _ _ _ => ok (cont (iter1, moves, moved))
+    | ssa.SsaInstr.Mul _ _ _ _ => ok (cont (iter1, moves, moved))
+    | ssa.SsaInstr.IntDiv _ _ _ _ => ok (cont (iter1, moves, moved))
+    | ssa.SsaInstr.IntRem _ _ _ _ => ok (cont (iter1, moves, moved))
+    | ssa.SsaInstr.CmpEq _ _ _ => ok (cont (iter1, moves, moved))
+    | ssa.SsaInstr.CmpLt _ _ _ => ok (cont (iter1, moves, moved))
+    | ssa.SsaInstr.MakeTuple _ _ _ => ok (cont (iter1, moves, moved))
+    | ssa.SsaInstr.TupleGet _ _ _ => ok (cont (iter1, moves, moved))
+    | ssa.SsaInstr.MakeCons _ _ _ => ok (cont (iter1, moves, moved))
+    | ssa.SsaInstr.ConsHead _ _ => ok (cont (iter1, moves, moved))
+    | ssa.SsaInstr.ConsTail _ _ => ok (cont (iter1, moves, moved))
+    | ssa.SsaInstr.CallDirect _ _ _ _ => ok (cont (iter1, moves, moved))
+    | ssa.SsaInstr.CallBif _ _ _ _ _ => ok (cont (iter1, moves, moved))
+    | ssa.SsaInstr.CallApply _ _ _ _ _ => ok (cont (iter1, moves, moved))
+    | ssa.SsaInstr.Send _ _ _ _ => ok (cont (iter1, moves, moved))
+    | ssa.SsaInstr.RecvPeek _ _ => ok (cont (iter1, moves, moved))
+    | ssa.SsaInstr.RecvWait _ _ => ok (cont (iter1, moves, moved))
+    | ssa.SsaInstr.RecvRemove => ok (cont (iter1, moves, moved))
+    | ssa.SsaInstr.RedsCheck _ => ok (cont (iter1, moves, moved))
+    | ssa.SsaInstr.HeapCheck _ => ok (cont (iter1, moves, moved))
+    | ssa.SsaInstr.Line _ => ok (cont (iter1, moves, moved))
+    | ssa.SsaInstr.ConstLiteral dst lit =>
+      let i ← lift (UScalar.cast .Usize dst)
+      let us ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          lower_rt.literal_placement.UseSite) sites i
+      match us with
+      | lower_rt.literal_placement.UseSite.None =>
+        ok (cont (iter1, moves, moved))
+      | lower_rt.literal_placement.UseSite.OneBlock block first =>
+        if origin != block
+        then
+          let moves1 ← alloc.vec.Vec.push moves (block, first, dst, lit)
+          let i1 ← lift (UScalar.cast .Usize dst)
+          let (_, index_mut_back) ←
+            alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+              Bool) moved i1
+          let moved1 := index_mut_back true
+          ok (cont (iter1, moves1, moved1))
+        else ok (cont (iter1, moves, moved))
+      | lower_rt.literal_placement.UseSite.MultipleBlocks =>
+        ok (cont (iter1, moves, moved))
+    | ssa.SsaInstr.MakeFun _ _ _ => ok (cont (iter1, moves, moved))
+    | ssa.SsaInstr.CallFun _ _ _ _ => ok (cont (iter1, moves, moved))
+    | ssa.SsaInstr.Prim _ _ _ _ => ok (cont (iter1, moves, moved))
+
+/-- [beamc_core::lower_rt::literal_placement::plan]: loop 3:
+    Source: 'crates/beamc-core/src/lower_rt/literal_placement.rs', lines 79:8-89:9 -/
+@[rust_loop]
+def lower_rt.literal_placement.plan_loop1_loop0
+  (iter : core.slice.iter.Iter ssa.SsaInstr)
+  (sites : alloc.vec.Vec lower_rt.literal_placement.UseSite)
+  (moves : alloc.vec.Vec (Std.Usize × Std.Usize × Std.U32 × Std.U32))
+  (moved : alloc.vec.Vec Bool) (origin : Std.Usize) :
+  Result ((alloc.vec.Vec (Std.Usize × Std.Usize × Std.U32 × Std.U32)) ×
+    (alloc.vec.Vec Bool))
+  := do
+  loop
+    (fun (iter1, moves1, moved1) =>
+      lower_rt.literal_placement.plan_loop1_loop0.body sites origin iter1
+      moves1 moved1)
+    (iter, moves, moved)
+
+/-- [beamc_core::lower_rt::literal_placement::plan]: loop body 2:
+    Source: 'crates/beamc-core/src/lower_rt/literal_placement.rs', lines 78:4-90:5 -/
+@[rust_loop_body]
+def lower_rt.literal_placement.plan_loop1.body
+  (sites : alloc.vec.Vec lower_rt.literal_placement.UseSite)
+  (iter : core.iter.adapters.enumerate.Enumerate (core.slice.iter.Iter
+  ssa.SsaBlock))
+  (moves : alloc.vec.Vec (Std.Usize × Std.Usize × Std.U32 × Std.U32))
+  (moved : alloc.vec.Vec Bool) :
+  Result (ControlFlow ((core.iter.adapters.enumerate.Enumerate
+    (core.slice.iter.Iter ssa.SsaBlock)) × (alloc.vec.Vec (Std.Usize ×
+    Std.Usize × Std.U32 × Std.U32)) × (alloc.vec.Vec Bool)) ((alloc.vec.Vec
+    (Std.Usize × Std.Usize × Std.U32 × Std.U32)) × (alloc.vec.Vec Bool)))
+  := do
+  let (o, iter1) ←
+    core.iter.adapters.enumerate.IteratorEnumerate.next
+      (core.iter.traits.iterator.IteratorSliceIter ssa.SsaBlock) iter
+  match o with
+  | none => ok (done (moves, moved))
+  | some p =>
+    let (origin, body) := p
+    let iter2 ←
+      LiteralPlacementModel.iterVec body.instrs
+    let (moves1, moved1) ←
+      lower_rt.literal_placement.plan_loop1_loop0 iter2 sites moves moved
+        origin
+    ok (cont (iter1, moves1, moved1))
+
+/-- [beamc_core::lower_rt::literal_placement::plan]: loop 2:
+    Source: 'crates/beamc-core/src/lower_rt/literal_placement.rs', lines 78:4-90:5 -/
+@[rust_loop]
+def lower_rt.literal_placement.plan_loop1
+  (iter : core.iter.adapters.enumerate.Enumerate (core.slice.iter.Iter
+  ssa.SsaBlock)) (sites : alloc.vec.Vec lower_rt.literal_placement.UseSite)
+  (moves : alloc.vec.Vec (Std.Usize × Std.Usize × Std.U32 × Std.U32))
+  (moved : alloc.vec.Vec Bool) :
+  Result ((alloc.vec.Vec (Std.Usize × Std.Usize × Std.U32 × Std.U32)) ×
+    (alloc.vec.Vec Bool))
+  := do
+  loop
+    (fun (iter1, moves1, moved1) => lower_rt.literal_placement.plan_loop1.body
+      sites iter1 moves1 moved1)
+    (iter, moves, moved)
+
+/-- [beamc_core::lower_rt::literal_placement::plan]:
+    Source: 'crates/beamc-core/src/lower_rt/literal_placement.rs', lines 52:0-93:1 -/
+def lower_rt.literal_placement.plan
+  (f : ssa.SsaFunction) :
+  Result ((alloc.vec.Vec (Std.Usize × Std.Usize × Std.U32 × Std.U32)) ×
+    (alloc.vec.Vec Bool))
+  := do
+  let b ← lower_rt.literal_placement.has_large_pool f
+  if b
+  then
+    let i := alloc.vec.Vec.len f.val_types
+    let sites ←
+      alloc.vec.Vec.resize
+        lower_rt.literal_placement.UseSite.Insts.CoreCloneClone
+        (alloc.vec.Vec.new lower_rt.literal_placement.UseSite) i
+        lower_rt.literal_placement.UseSite.None
+    let s := alloc.vec.Vec.deref f.blocks
+    let i1 ← core.slice.Slice.iter s
+    let iter ←
+      core.iter.traits.iterator.Iterator.enumerate.trait_default
+        (core.iter.traits.iterator.IteratorSliceIter ssa.SsaBlock) i1
+    let sites1 ←
+      lower_rt.literal_placement.plan_loop0 iter sites (alloc.vec.Vec.new
+        ssa.ValId)
+    let i2 := alloc.vec.Vec.len f.val_types
+    let moved ←
+      alloc.vec.Vec.resize core.clone.CloneBool (alloc.vec.Vec.new Bool) i2
+        false
+    let s1 := alloc.vec.Vec.deref f.blocks
+    let i3 ← core.slice.Slice.iter s1
+    let iter1 ←
+      core.iter.traits.iterator.Iterator.enumerate.trait_default
+        (core.iter.traits.iterator.IteratorSliceIter ssa.SsaBlock) i3
+    let (moves, moved1) ←
+      lower_rt.literal_placement.plan_loop1 iter1 sites1 (alloc.vec.Vec.new
+        (Std.Usize × Std.Usize × Std.U32 × Std.U32)) moved
+    let (s2, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut moves)
+    let s3 ←
+      LiteralPlacementModel.sortMoves s2
+    let moves1 := deref_mut_back s3
+    ok (moves1, moved1)
+  else
+    ok (alloc.vec.Vec.new (Std.Usize × Std.Usize × Std.U32 × Std.U32),
+      alloc.vec.Vec.new Bool)
 
 end BeamcCore.LowerRt
