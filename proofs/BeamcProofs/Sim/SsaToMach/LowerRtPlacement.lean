@@ -295,6 +295,35 @@ theorem hoist_reds_rows (block : ssa.SsaBlock) (charge : U32)
       alloc.vec.Vec.with_capacity ssa.SsaInstr capacity from rfl, started, finished]
   exact ⟨out, run, hoist_reds_rows_of_ok run⟩
 
+/-- Every production block selected for a mandatory check uses its summed
+cost, with the same one-reduction fallback as the entry/retreat rule. Its
+head check and the native immediate are both positive. -/
+theorem place_required_debit (block : ssa.SsaBlock)
+    (room : block.instrs.val.length < Usize.max) :
+    ∃ total out, lower_rt.block_reds_cost block = ok total ∧
+      let cost := if total.val = 0 then 1#u32 else total
+      lower_rt.hoist_reds block cost = ok out ∧
+      out.val[0]? = some (.RedsCheck cost) ∧ 0 < cost.val ∧
+      0 < (ReductionPlacement.debitImmediate cost.val).val ∧
+      (ReductionPlacement.debitImmediate cost.val).val < 4096 := by
+  obtain ⟨total, summed, _⟩ := block_reds_cost block
+  let cost := if total.val = 0 then 1#u32 else total
+  have nonzero : 0 < cost.val := by
+    unfold cost
+    split
+    · scalar_tac
+    · omega
+  obtain ⟨out, hoisted, rows⟩ := hoist_reds_rows block cost room
+  have head : out.val[0]? = some (.RedsCheck cost) := by
+    rw [rows, ite_eq_left nonzero]
+    rfl
+  obtain ⟨positive, fits⟩ := ReductionPlacement.emittedCost_positive nonzero
+  refine ⟨total, out, summed, hoisted, head, nonzero, ?_, ?_⟩
+  · rw [ReductionPlacement.debitImmediate_val]
+    exact_mod_cast positive
+  · rw [ReductionPlacement.debitImmediate_val]
+    exact_mod_cast fits
+
 /-- A successfully hoisted large charge selects a positive twelve-bit debit.
 The source retains its full charge at the resulting entry check. -/
 theorem hoist_reds_large_debit {block : ssa.SsaBlock} {cost : U32} {out : alloc.vec.Vec ssa.SsaInstr}

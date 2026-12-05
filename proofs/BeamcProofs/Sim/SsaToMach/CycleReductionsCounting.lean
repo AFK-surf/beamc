@@ -81,13 +81,15 @@ theorem classify_edges {edges : lower_rt.EdgeList} {rows : List EdgeRow}
     widths.val.length = outStart.val.length ∧
     (∀ n, degree counts n = incoming (rows.filter (keepEdge first)) n) ∧
     (∀ n, degree widths (n + 1) = (outgoing (rows.filter (keepEdge first)) n).length) ∧
-    degree widths 0 = 0 := by
+    degree widths 0 = 0 ∧
+    ∀ edge ∈ rows.filter (keepEdge first), edge.target.val < indeg.val.length := by
   let good (d w : Counts) (k : alloc.vec.Vec Bool) (cursor : Nat) :=
     cursor ≤ rows.length ∧ k.val = (rows.take cursor).map (keepEdge first) ∧
     d.val.length = indeg.val.length ∧ w.val.length = outStart.val.length ∧
     (∀ n, degree d n = incoming ((rows.take cursor).filter (keepEdge first)) n) ∧
     (∀ n, degree w (n + 1) = (outgoing ((rows.take cursor).filter (keepEdge first)) n).length) ∧
-    degree w 0 = 0
+    degree w 0 = 0 ∧
+    ∀ edge ∈ (rows.take cursor).filter (keepEdge first), edge.target.val < indeg.val.length
   have length : edges.from.val.length = rows.length := by rw [zipped.1, List.length_map]
   unfold lower_rt.verify_cycle_reductions_loop1 at run
   refine loop_partial _ (fun (d, w, k, i) => good d w k i.val)
@@ -95,10 +97,12 @@ theorem classify_edges {edges : lower_rt.EdgeList} {rows : List EdgeRow}
       k.val = rows.map (keepEdge first) ∧ d.val.length = indeg.val.length ∧
       w.val.length = outStart.val.length ∧
       (∀ n, degree d n = incoming (rows.filter (keepEdge first)) n) ∧
-      (∀ n, degree w (n + 1) = (outgoing (rows.filter (keepEdge first)) n).length) ∧ degree w 0 = 0)
+      (∀ n, degree w (n + 1) = (outgoing (rows.filter (keepEdge first)) n).length) ∧
+      degree w 0 = 0 ∧
+      ∀ edge ∈ rows.filter (keepEdge first), edge.target.val < indeg.val.length)
     ?_ _ ⟨by simp, by simp [alloc.vec.Vec.new], rfl, rfl, by simp [initIn, incoming],
-      by simp [initOut, outgoing], initOut _⟩ _ run
-  rintro ⟨d, w, k, i⟩ ⟨inside, mask, indegLen, widthsLen, indegEq, widthsEq, zero⟩
+      by simp [initOut, outgoing], initOut _, by simp⟩ _ run
+  rintro ⟨d, w, k, i⟩ ⟨inside, mask, indegLen, widthsLen, indegEq, widthsEq, zero, targetBounds⟩
   constructor
   · rintro ⟨sources, targets, d', w', k'⟩ stopped
     simp only [lower_rt.verify_cycle_reductions_loop1.body] at stopped
@@ -107,9 +111,9 @@ theorem classify_edges {edges : lower_rt.EdgeList} {rows : List EdgeRow}
     · rename_i final
       change ¬i.val < edges.from.val.length at final
       have all : i.val = rows.length := by omega
-      rw [all, List.take_length] at mask indegEq widthsEq
+      rw [all, List.take_length] at mask indegEq widthsEq targetBounds
       cases Result.ok_injective stopped
-      exact ⟨rfl, rfl, mask, indegLen, widthsLen, indegEq, widthsEq, zero⟩
+      exact ⟨rfl, rfl, mask, indegLen, widthsLen, indegEq, widthsEq, zero, targetBounds⟩
   · rintro ⟨d', w', k', i'⟩ stepped
     simp only [lower_rt.verify_cycle_reductions_loop1.body, lift, bind_ok] at stepped
     split at stepped
@@ -160,7 +164,8 @@ theorem classify_edges {edges : lower_rt.EdgeList} {rows : List EdgeRow}
           simp [drop]
         exact ⟨by omega, keptList, indegLen, widthsLen,
           fun n => by rw [same]; exact indegEq n,
-          fun n => by rw [same]; exact widthsEq n, zero⟩
+          fun n => by rw [same]; exact widthsEq n, zero,
+          by rw [same]; exact targetBounds⟩
       · rename_i unpaid
         obtain ⟨target, targetRead, rest⟩ := (bind_eq_ok _ _ _).mp countsRun
         have targetAt := read_at targetRead
@@ -183,7 +188,7 @@ theorem classify_edges {edges : lower_rt.EdgeList} {rows : List EdgeRow}
             (rows.take i.val).filter (keepEdge first) ++ [edge] := by
           rw [newPrefix, List.filter_append]
           simp [retained]
-        refine ⟨by omega, keptList, lengthD.trans indegLen, lengthW.trans widthsLen, ?_, ?_, ?_⟩
+        refine ⟨by omega, keptList, lengthD.trans indegLen, lengthW.trans widthsLen, ?_, ?_, ?_, ?_⟩
         · intro n
           rw [countedD, cast_usize, indegEq, edgesNext]
           simp only [incoming, List.countP_append]
@@ -200,6 +205,12 @@ theorem classify_edges {edges : lower_rt.EdgeList} {rows : List EdgeRow}
           · simp [same, Ne.symm same]
         · rw [countedW, newPos, zero]
           simp
+        · intro row member
+          rw [edgesNext, List.mem_append, List.mem_singleton] at member
+          rcases member with inPrefix | rfl
+          · exact targetBounds _ inPrefix
+          · obtain ⟨atTarget, _, _⟩ := vidx_mut_ok _ _ _ _ readD
+            rwa [cast_usize, indegLen] at atTarget
     · cases Result.ok_injective stepped
 
 /-- The offset of a CSR row is the number of kept edges from all earlier rows. -/

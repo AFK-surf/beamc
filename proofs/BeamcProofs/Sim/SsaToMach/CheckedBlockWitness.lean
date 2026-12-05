@@ -17,7 +17,7 @@ open Opt.FullPassSound.ProductionDriverStages
   (arithConstRuntime arithFoldAfterFullSsa arithConstLinkage arithConstBytes arithConstFullBeam
     arithConstBeamModule arithConstBytes_decode arithConstBeamModule_representable)
 open Opt.FullPassSound (eraseRuntimeEvents eraseRuntimeEvents_append)
-open CheckedBlock (Site x86Reload a64Reload)
+open CheckedBlock (Site StackWindow x86Reload a64Reload)
 open CheckedReturn (IntExpr)
 
 private def entryBlock : List FullSsa.Block :=
@@ -137,12 +137,13 @@ theorem x86 (budget : BitVec 64) (value : Bool) (clobber : Nat → BitVec 64)
     ∃ out e address,
       encode.x86_64.emit_ops ⟨alloc.vec.Vec.new _⟩ (region.ops 14#u8) 5#u32 0#usize 0#u32 = ok (out, e) ∧
       out.bad = false ∧
-      region.Refines foldedLayout value (x86LTS e.buf.val) (x86RedsBackend e.buf.val) (x86Reload clobber coldFlags returnAddr)
+      region.Refines foldedLayout value (x86LTS e.buf.val) (x86RedsBackend e.buf.val) (x86Reload clobber coldFlags (StackWindow.callSlot returnAddr))
         (fun cpu => cpu.r 0) address (x86Init address (machine 14#u8 budget value)) ∧
-      BeamReturn budget.toInt.toNat (x86LTS e.buf.val) (x86RedsBackend e.buf.val) (x86Reload clobber coldFlags returnAddr)
+      BeamReturn budget.toInt.toNat (x86LTS e.buf.val) (x86RedsBackend e.buf.val) (x86Reload clobber coldFlags (StackWindow.callSlot returnAddr))
         (fun cpu => cpu.r 0) (x86Init address (machine 14#u8 budget value)) := by
   obtain ⟨out, e, address, emitted, valid, execution⟩ :=
-    (site budget.toInt.toNat value).x86 foldedLayout (machine 14#u8 budget value) value clobber coldFlags returnAddr rfl rfl
+    (site budget.toInt.toNat value).x86 foldedLayout (machine 14#u8 budget value) value clobber coldFlags
+      (StackWindow.callSlot returnAddr) rfl rfl
       (budgetMatches budget value nonnegative) rfl rfl
   exact ⟨out, e, address, emitted, valid, execution, matches_beam execution⟩
 
@@ -152,12 +153,12 @@ theorem a64 (budget : BitVec 64) (value : Bool) (clobber : Nat → BitVec 64)
     ∃ out e address,
       encode.aarch64.emit_ops ⟨alloc.vec.Vec.new _⟩ (region.ops 27#u8) 5#u32 0#usize 0#u32 = ok (out, e) ∧
       out.bad = false ∧
-      region.Refines foldedLayout value (a64LTS e.buf.val) (a64RedsBackend e.buf.val) (a64Reload clobber coldFlags)
+      region.Refines foldedLayout value (a64LTS e.buf.val) (a64RedsBackend e.buf.val) (a64Reload clobber coldFlags StackWindow.empty)
         (fun cpu => cpu.x 0) address (a64Init address (machine 27#u8 budget value)) ∧
-      BeamReturn budget.toInt.toNat (a64LTS e.buf.val) (a64RedsBackend e.buf.val) (a64Reload clobber coldFlags)
+      BeamReturn budget.toInt.toNat (a64LTS e.buf.val) (a64RedsBackend e.buf.val) (a64Reload clobber coldFlags StackWindow.empty)
         (fun cpu => cpu.x 0) (a64Init address (machine 27#u8 budget value)) := by
   obtain ⟨out, e, address, emitted, valid, execution⟩ :=
-    (site budget.toInt.toNat value).a64 foldedLayout (machine 27#u8 budget value) value clobber coldFlags rfl rfl
+    (site budget.toInt.toNat value).a64 foldedLayout (machine 27#u8 budget value) value clobber coldFlags StackWindow.empty rfl rfl
       (budgetMatches budget value nonnegative) rfl rfl
   exact ⟨out, e, address, emitted, valid, execution, matches_beam execution⟩
 

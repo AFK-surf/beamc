@@ -17,7 +17,7 @@ def SourceExit (block : ssa.SsaBlock) (exit target : Nat) : Prop :=
 it requires that every real exit be represented in the extracted verifier input. -/
 structure Collects (f : ssa.SsaFunction) (edges : lower_rt.EdgeList) (rows : List EdgeRow) : Prop where
   columns : EdgeRows edges rows
-  endpoints : ∀ row ∈ rows, row.source.val < f.blocks.val.length ∧ row.target.val < f.blocks.val.length
+  endpoints : ∀ row ∈ rows, row.source.val < f.blocks.val.length
   contains : ∀ {src exit target block}, f.blocks.val[src]? = some block → SourceExit block exit target →
     ∃ row ∈ rows, row.source.val = src ∧ row.exit.val = exit ∧ row.target.val = target
 
@@ -113,13 +113,14 @@ private theorem graph_of_adjacency {size : Nat} {starts adj : Counts} {kept : Li
 /-- Every successful run of the generated cycle verifier yields a strict
 rank on the uncharged CoreSSA graph. The edge collector is supplied through
 its coverage contract, and indices must fit the production u32 representation. -/
-theorem verify_cycle_reductions_rank {f : ssa.SsaFunction}
+theorem verify_cycle_reductions_bounded_rank {f : ssa.SsaFunction}
     {collectEdges : ssa.SsaFunction → Result lower_rt.EdgeList}
     (collects : ∀ edges, collectEdges f = ok edges → ∃ rows, Collects f edges rows)
     (vertices : f.blocks.val.length ≤ UScalar.max .U32 + 1)
     (instrs : ∀ block ∈ f.blocks.val, block.instrs.val.length ≤ U32.max)
     (accepted : lower_rt.verify_cycle_reductions collectEdges f = ok (.Ok ())) :
-    ∃ rank : Nat → Nat, ∀ {src target}, UnchargedExit f src target → rank src < rank target := by
+    ∃ rank : Nat → Nat, (∀ b, rank b ≤ f.blocks.val.length) ∧
+      (∀ {src target}, UnchargedExit f src target → rank src < rank target) := by
   unfold lower_rt.verify_cycle_reductions at accepted
   obtain ⟨edges, collected, rest⟩ := (bind_eq_ok _ _ _).mp accepted
   obtain ⟨rows, realEdges⟩ := collects edges collected
@@ -145,7 +146,7 @@ theorem verify_cycle_reductions_rank {f : ssa.SsaFunction}
   obtain ⟨lenIn, inZero⟩ := initial_zeros zeroIn
   obtain ⟨lenOut, outZero⟩ := initial_zeros zeroOut
   obtain ⟨_, fillZero⟩ := initial_zeros zeroFill
-  obtain ⟨src, dst, mask, indegLen, widthsLen, counted, rowWidths, atZero⟩ :=
+  obtain ⟨src, dst, mask, indegLen, widthsLen, counted, rowWidths, atZero, targetBounds⟩ :=
     classify_edges realEdges.columns inZero outZero countsRun
   subst srcs
   subst dsts
@@ -154,20 +155,20 @@ theorem verify_cycle_reductions_rank {f : ssa.SsaFunction}
     rw [startsLen, widthsLen, lenOut, add1_ok _ _ widthSizeRun]
     rfl
   obtain ⟨graph, targets⟩ := graph_of_adjacency size offsets
-    (fill_adjacency realEdges.columns mask (fun row member => (realEdges.endpoints row member).1)
+    (fill_adjacency realEdges.columns mask realEdges.endpoints
       offsets fillZero adjRun)
   have exactIndeg (v : Nat) :
       degree indeg v = rowDegree graph.targets (List.range f.blocks.val.length) v := by
     rw [targets, outgoing_counts _ _ (fun row member =>
-      (realEdges.endpoints _ (List.mem_filter.mp member).1).1) _, counted]
-  obtain ⟨rank, order⟩ := kahn_rank graph (indegLen.trans lenIn) exactIndeg
+      realEdges.endpoints _ (List.mem_filter.mp member).1) _, counted]
+  obtain ⟨rank, bounded, order⟩ := kahn_rank graph (indegLen.trans lenIn) exactIndeg
     (seeds_ready (nb := f.blocks.len) vertices seedsRun) finalRun complete
   obtain ⟨firstSize, firstCorrect⟩ := first_check_table instrs firstRun
-  refine ⟨rank, ?_⟩
+  refine ⟨rank, bounded, ?_⟩
   intro source target edge
   obtain ⟨block, exit, atBlock, exitAt, noCharge⟩ := edge
   obtain ⟨row, inRows, fromRow, exitRow, toRow⟩ := realEdges.contains atBlock exitAt
-  obtain ⟨fromBound, toBound⟩ := realEdges.endpoints row inRows
+  have fromBound := realEdges.endpoints row inRows
   have checkBound : source < first.val.length := by rw [firstSize, ← fromRow]; exact fromBound
   let check := first.val[source]
   have checkAt : first.val[source]? = some check := List.getElem?_eq_getElem checkBound
@@ -178,10 +179,22 @@ theorem verify_cycle_reductions_rank {f : ssa.SsaFunction}
     refine ⟨inRows, ?_⟩
     simp only [keepEdge, fromRow, checkAt, Option.getD_some, exitRow, decide_eq_true_eq]
     omega
+  have toBound := targetBounds row present
+  rw [lenIn] at toBound
   apply order
   refine ⟨fromRow ▸ fromBound, toRow ▸ toBound, row.target, ?_, toRow⟩
   rw [targets]
   exact List.mem_map.mpr ⟨row, List.mem_filter.mpr ⟨present, by simp [fromRow]⟩, rfl⟩
+
+theorem verify_cycle_reductions_rank {f : ssa.SsaFunction}
+    {collectEdges : ssa.SsaFunction → Result lower_rt.EdgeList}
+    (collects : ∀ edges, collectEdges f = ok edges → ∃ rows, Collects f edges rows)
+    (vertices : f.blocks.val.length ≤ UScalar.max .U32 + 1)
+    (instrs : ∀ block ∈ f.blocks.val, block.instrs.val.length ≤ U32.max)
+    (accepted : lower_rt.verify_cycle_reductions collectEdges f = ok (.Ok ())) :
+    ∃ rank : Nat → Nat, ∀ {src target}, UnchargedExit f src target → rank src < rank target := by
+  obtain ⟨rank, _, order⟩ := verify_cycle_reductions_bounded_rank collects vertices instrs accepted
+  exact ⟨rank, order⟩
 
 theorem verify_cycle_reductions_noCycle {f : ssa.SsaFunction}
     {collectEdges : ssa.SsaFunction → Result lower_rt.EdgeList}
@@ -190,7 +203,7 @@ theorem verify_cycle_reductions_noCycle {f : ssa.SsaFunction}
     (instrs : ∀ block ∈ f.blocks.val, block.instrs.val.length ≤ U32.max)
     (accepted : lower_rt.verify_cycle_reductions collectEdges f = ok (.Ok ()))
     {root : Nat} (cycle : Relation.TransGen (UnchargedExit f) root root) : False := by
-  obtain ⟨rank, order⟩ := verify_cycle_reductions_rank collects vertices instrs accepted
+  obtain ⟨rank, _, order⟩ := verify_cycle_reductions_bounded_rank collects vertices instrs accepted
   exact ReductionPlacement.noCycle_of_rank rank order cycle
 
 end BeamcProofs.Sim.SsaToMach.CycleReductions
