@@ -19,6 +19,23 @@
 //! Because `beamc_core::beam::etf::EtfTerm` stores decoded terms in a flat `Vec<EtfNode>`
 //! arena, atom extraction over arbitrarily nested literals/attributes is a single linear
 //! scan with zero OS-stack recursion.
+//!
+//! # Function-Level Pruning (`prune_beam_module_functions`)
+//!
+//! For kept modules whose full export set was not demanded (partial modules),
+//! [`prune_beam_module_functions`] removes unreachable functions from `BeamModule::code`
+//! before SSA lifting and reflection extraction, while always retaining:
+//! - `module_info/0,1`, `-nifs`, `-on_load`, and at least one representative function;
+//! - the transitive local call (`OP_CALL*`) and `FunT` (`OP_MAKE_FUN3`) closure of every
+//!   kept function (compacting `m.funs` and remapping `OP_MAKE_FUN3` indices).
+//!
+//! Tradeoffs to keep in mind (disable via `--no-prune-functions` if needed):
+//! - Compacting `FunT` changes closure indices for kept anonymous functions, which is
+//!   transparent to closed-world AOT calls but alters raw `FunT` table ordering.
+//! - Pruned exports are removed from `m.exports` before [`ModuleReflection`] is built, so
+//!   `Mod:module_info(exports)` and `erlang:function_exported/3` reflect only retained
+//!   exports; Elixir's compiler-generated `__info__(:functions)` returns a static literal
+//!   list baked at `.beam` compile time and may still list exports pruned from `m.exports`.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::Read;

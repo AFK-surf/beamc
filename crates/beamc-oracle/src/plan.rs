@@ -687,7 +687,7 @@ mod tests {
 
     #[test]
     fn self_rec_exit_branch_is_cold_and_generic_hot_callee_capped() {
-        // Generic boxed callee (24 MakeTuple instrs, no numeric/float/bs work).
+        // Generic boxed callee (22 MakeTuple instrs, no numeric/float/bs work).
         let mut callee_vals = vec![ValType::Term];
         let mut callee_instrs = Vec::new();
         let mut cur = ValId(0);

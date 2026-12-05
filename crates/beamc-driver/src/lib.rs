@@ -192,6 +192,8 @@ pub struct BuildOutput {
     pub irc_misses: usize,
     /// Functions of the optimized SSA program.
     pub ssa_functions: usize,
+    /// Actual number of dead functions pruned by `prune_beam_module_functions` during decode.
+    pub pruned_functions: usize,
     /// Per-function backend CAS (V5 + V6) counts (all 0 without a cache).
     pub backend: backend_cache::BackendCacheStats,
     /// Per-function V3 CAS counts (all 0 without a cache; Track 11B).
@@ -362,7 +364,8 @@ fn compile_beams_deferred(
         let c = c.clone();
         std::thread::spawn(move || backend_cache::BackendPacks::load(&c))
     });
-    let (beam, reflection) = module_reflection::decode_with_func_masks(raw, func_masks)?;
+    let (beam, reflection, pruned_functions) =
+        module_reflection::decode_with_func_masks(raw, func_masks)?;
     let on_load_sources = defer_on_load
         .then(|| otp_boot::source_digests(&beam, raw))
         .transpose()?;
@@ -430,6 +433,10 @@ fn compile_beams_deferred(
             prune_unreachable_functions(&mut opt, &beam);
             t.mark("prune_functions");
         }
+        // Standalone executables (`!emit_cabi_wrappers`) and function-pruned builds
+        // (`func_masks.is_some()`) compact unreferenced literals after dead-function pruning.
+        // Plain C-ABI object builds without `func_masks` skip this so `compile_beams` remains
+        // byte-identical to the sequential `beamc-core` reference tested in `corpus_tests`.
         if !emit_cabi_wrappers || func_masks.is_some() {
             prune_unreachable_literals(&mut opt);
             t.mark("prune_literals");
@@ -469,6 +476,8 @@ fn compile_beams_deferred(
             prune_unreachable_functions(&mut o, &beam);
             t.mark("prune_functions");
         }
+        // Match the oracle branch: compact unreferenced literals for standalone executables
+        // or function-pruned builds while preserving byte-identical C-ABI object output.
         if !emit_cabi_wrappers || func_masks.is_some() {
             prune_unreachable_literals(&mut o);
             t.mark("prune_literals");
@@ -507,6 +516,7 @@ fn compile_beams_deferred(
             irc_hits: hits,
             irc_misses: misses,
             ssa_functions,
+            pruned_functions,
             backend,
             v3: v3s,
         },
@@ -838,6 +848,445 @@ mod reachability_tests {
         assert_eq!(ssa.functions.len() + removed, nf);
     }
 
+    #[cfg(test)]
+    fn empty_test_module(name: &str, atoms: Vec<String>) -> beam::BeamModule {
+        beam::BeamModule {
+            name: name.into(),
+            atoms,
+            exports: vec![],
+            imports: vec![],
+            funs: vec![],
+            literals: vec![],
+            records: vec![],
+            lines: vec![],
+            type_chunk: vec![],
+            code: vec![],
+            max_opcode: 185,
+            label_count: 1,
+            function_count: 0,
+            locals: vec![],
+            strings: vec![],
+            line_files: vec![],
+            meta_chunk: vec![],
+            attr_chunk: vec![],
+            cinf_chunk: vec![],
+            on_load: None,
+            nifs: vec![],
+            code_format: 0,
+        }
+    }
+
+    #[test]
+    fn prune_beam_module_functions_remaps_make_fun3_and_compacts_funt() {
+        use beamc_core::beam::{opcodes, BeamArg, BeamInstr, ExportEntry, FunEntry};
+
+        // Construct a synthetic module with 3 functions (0-based atoms: atoms[0] = module name):
+        //   0: main/0 (entry label 2) -> calls OP_MAKE_FUN3(1, ...) referencing live_closure/0
+        //   1: dead_closure/0 (entry label 4) -> FunT[0], unreachable
+        //   2: live_closure/0 (entry label 6) -> FunT[1], referenced by main/0
+        let mut m = empty_test_module(
+            "funt_test",
+            vec![
+                "funt_test".into(),
+                "main".into(),
+                "dead_closure".into(),
+                "live_closure".into(),
+            ],
+        );
+        m.exports = vec![
+            ExportEntry {
+                fun_atom: 1,
+                arity: 0,
+                label: 2,
+            },
+            ExportEntry {
+                fun_atom: 2,
+                arity: 0,
+                label: 4,
+            },
+        ];
+        m.funs = vec![
+            FunEntry {
+                fun_atom: 2,
+                arity: 0,
+                label: 4,
+                index: 0,
+                num_free: 0,
+                old_uniq: 1,
+            },
+            FunEntry {
+                fun_atom: 3,
+                arity: 0,
+                label: 6,
+                index: 1,
+                num_free: 0,
+                old_uniq: 2,
+            },
+        ];
+        m.code = vec![
+            // func 0: main/0
+            BeamInstr {
+                opcode: opcodes::OP_LABEL,
+                args: vec![BeamArg::Unsigned(1)],
+            },
+            BeamInstr {
+                opcode: opcodes::OP_FUNC_INFO,
+                args: vec![BeamArg::Atom(0), BeamArg::Atom(1), BeamArg::Unsigned(0)],
+            },
+            BeamInstr {
+                opcode: opcodes::OP_LABEL,
+                args: vec![BeamArg::Unsigned(2)],
+            },
+            BeamInstr {
+                opcode: opcodes::OP_MAKE_FUN3,
+                args: vec![
+                    BeamArg::Unsigned(1),
+                    BeamArg::XReg(0),
+                    BeamArg::List(vec![]),
+                ],
+            },
+            BeamInstr {
+                opcode: opcodes::OP_RETURN,
+                args: vec![],
+            },
+            // func 1: dead_closure/0
+            BeamInstr {
+                opcode: opcodes::OP_LABEL,
+                args: vec![BeamArg::Unsigned(3)],
+            },
+            BeamInstr {
+                opcode: opcodes::OP_FUNC_INFO,
+                args: vec![BeamArg::Atom(0), BeamArg::Atom(2), BeamArg::Unsigned(0)],
+            },
+            BeamInstr {
+                opcode: opcodes::OP_LABEL,
+                args: vec![BeamArg::Unsigned(4)],
+            },
+            BeamInstr {
+                opcode: opcodes::OP_MOVE,
+                args: vec![BeamArg::LiteralInt(0), BeamArg::XReg(0)],
+            },
+            BeamInstr {
+                opcode: opcodes::OP_RETURN,
+                args: vec![],
+            },
+            // func 2: live_closure/0
+            BeamInstr {
+                opcode: opcodes::OP_LABEL,
+                args: vec![BeamArg::Unsigned(5)],
+            },
+            BeamInstr {
+                opcode: opcodes::OP_FUNC_INFO,
+                args: vec![BeamArg::Atom(0), BeamArg::Atom(3), BeamArg::Unsigned(0)],
+            },
+            BeamInstr {
+                opcode: opcodes::OP_LABEL,
+                args: vec![BeamArg::Unsigned(6)],
+            },
+            BeamInstr {
+                opcode: opcodes::OP_MOVE,
+                args: vec![BeamArg::LiteralInt(1), BeamArg::XReg(0)],
+            },
+            BeamInstr {
+                opcode: opcodes::OP_RETURN,
+                args: vec![],
+            },
+            BeamInstr {
+                opcode: opcodes::OP_INT_CODE_END,
+                args: vec![],
+            },
+        ];
+        m.function_count = 3;
+        m.label_count = 7;
+
+        // Even if the mask marks live_closure (idx 2) as false, OP_MAKE_FUN3 closure retains it.
+        let removed = crate::treeshake::prune_beam_module_functions(&mut m, &[true, false, false]);
+        assert_eq!(removed, 1, "only dead_closure should be pruned");
+        assert_eq!(m.function_count, 2);
+        assert_eq!(m.funs.len(), 1, "FunT must be compacted to live closures");
+        assert_eq!(m.funs[0].label, 6, "surviving FunT entry must be live_closure");
+        let make_fun = m
+            .code
+            .iter()
+            .find(|ins| ins.opcode == opcodes::OP_MAKE_FUN3)
+            .expect("OP_MAKE_FUN3 must remain in main/0");
+        assert_eq!(
+            make_fun.args[0],
+            BeamArg::Unsigned(0),
+            "OP_MAKE_FUN3 index must be remapped from 1 -> 0"
+        );
+        let ssa = beamc_core::ssa::lift_program(&beam::BeamProgram { modules: vec![m] })
+            .expect("compacted FunT module must lift cleanly");
+        assert_eq!(ssa.functions.len(), 2);
+    }
+
+    #[test]
+    fn prune_beam_module_functions_preserves_nifs_and_on_load() {
+        use beamc_core::beam::{opcodes, BeamArg, BeamInstr};
+
+        let make_fn = |l_info: u64, fun_atom: u32, arity: u64, l_entry: u64| {
+            vec![
+                BeamInstr {
+                    opcode: opcodes::OP_LABEL,
+                    args: vec![BeamArg::Unsigned(l_info)],
+                },
+                BeamInstr {
+                    opcode: opcodes::OP_FUNC_INFO,
+                    args: vec![
+                        BeamArg::Atom(0),
+                        BeamArg::Atom(fun_atom),
+                        BeamArg::Unsigned(arity),
+                    ],
+                },
+                BeamInstr {
+                    opcode: opcodes::OP_LABEL,
+                    args: vec![BeamArg::Unsigned(l_entry)],
+                },
+                BeamInstr {
+                    opcode: opcodes::OP_RETURN,
+                    args: vec![],
+                },
+            ]
+        };
+
+        let mut code = Vec::new();
+        code.extend(make_fn(1, 1, 0, 2)); // 0: main/0
+        code.extend(make_fn(3, 2, 1, 4)); // 1: my_nif/1
+        code.extend(make_fn(5, 3, 0, 6)); // 2: my_onload/0
+        code.extend(make_fn(7, 4, 0, 8)); // 3: dead/0
+        code.push(BeamInstr {
+            opcode: opcodes::OP_INT_CODE_END,
+            args: vec![],
+        });
+
+        let mut m = empty_test_module(
+            "hooks_test",
+            vec![
+                "hooks_test".into(),
+                "main".into(),
+                "my_nif".into(),
+                "my_onload".into(),
+                "dead".into(),
+            ],
+        );
+        m.nifs = vec![(2, 1)];
+        m.on_load = Some((3, 0));
+        m.code = code;
+        m.function_count = 4;
+        m.label_count = 9;
+
+        // Mask asks to keep only main/0; -nifs and -on_load must still be retained.
+        let removed =
+            crate::treeshake::prune_beam_module_functions(&mut m, &[true, false, false, false]);
+        assert_eq!(removed, 1, "only dead/0 should actually be pruned");
+        assert_eq!(m.function_count, 3);
+        let retained_atoms: Vec<u32> = m
+            .code
+            .iter()
+            .filter(|ins| ins.opcode == opcodes::OP_FUNC_INFO)
+            .map(|ins| match ins.args[1] {
+                BeamArg::Atom(a) => a,
+                _ => unreachable!(),
+            })
+            .collect();
+        assert_eq!(retained_atoms, vec![1, 2, 3]);
+    }
+
+    #[test]
+    fn prune_beam_module_functions_updates_module_info_exports_reflection() {
+        let raw = include_bytes!("../tests/e2e_fixtures/entry_stubs.beam");
+        let full = decode_beam(raw).unwrap();
+        let nf = full.function_count as usize;
+        let mut mask = vec![false; nf];
+        mask[0] = true;
+
+        let (prog, reflections, pruned) =
+            module_reflection::decode_with_func_masks(&[raw.as_slice()], Some(&[Some(mask)]))
+                .expect("decode_with_func_masks must succeed");
+        assert!(pruned > 0);
+        assert_eq!(prog.modules.len(), 1);
+        assert_eq!(reflections.len(), 1);
+
+        // Surviving module.exports (the source of `module_info(exports)`) must retain
+        // `module_info/0,1` and drop pruned exports, and lifted SSA exports must match.
+        let m = &prog.modules[0];
+        let export_names: Vec<(&str, u32)> = m
+            .exports
+            .iter()
+            .map(|e| (m.atoms[e.fun_atom as usize].as_str(), e.arity))
+            .collect();
+        assert!(export_names.contains(&("module_info", 0)));
+        assert!(export_names.contains(&("module_info", 1)));
+        assert!(
+            m.exports.len() < full.exports.len(),
+            "pruned exports must be removed from BeamModule::exports before reflection"
+        );
+        let ssa = beamc_core::ssa::lift_program(&prog).expect("pruned module must lift");
+        assert_eq!(
+            ssa.exports.len(),
+            m.exports.len(),
+            "lifted export table (used by module_info(exports)) must match post-prune exports"
+        );
+    }
+
+    #[test]
+    fn prune_beam_module_functions_matches_scan_functions_boundaries() {
+        use beamc_core::beam::{opcodes, BeamArg, BeamInstr};
+
+        // Interleave OP_LINE / OP_EXECUTABLE_LINE / OP_DEBUG_LINE between OP_LABEL and
+        // OP_FUNC_INFO to verify prune_beam_module_functions matches
+        // beamc_core::ssa::program::scan_functions boundary rules.
+        let mut m = empty_test_module(
+            "boundary_test",
+            vec!["boundary_test".into(), "keep_fn".into(), "drop_fn".into()],
+        );
+        m.code = vec![
+            BeamInstr {
+                opcode: opcodes::OP_LABEL,
+                args: vec![BeamArg::Unsigned(1)],
+            },
+            BeamInstr {
+                opcode: opcodes::OP_LINE,
+                args: vec![BeamArg::Unsigned(0)],
+            },
+            BeamInstr {
+                opcode: opcodes::OP_EXECUTABLE_LINE,
+                args: vec![BeamArg::Unsigned(0)],
+            },
+            BeamInstr {
+                opcode: opcodes::OP_FUNC_INFO,
+                args: vec![BeamArg::Atom(0), BeamArg::Atom(1), BeamArg::Unsigned(0)],
+            },
+            BeamInstr {
+                opcode: opcodes::OP_LABEL,
+                args: vec![BeamArg::Unsigned(2)],
+            },
+            BeamInstr {
+                opcode: opcodes::OP_MOVE,
+                args: vec![BeamArg::LiteralInt(0), BeamArg::XReg(0)],
+            },
+            BeamInstr {
+                opcode: opcodes::OP_RETURN,
+                args: vec![],
+            },
+            BeamInstr {
+                opcode: opcodes::OP_LABEL,
+                args: vec![BeamArg::Unsigned(3)],
+            },
+            BeamInstr {
+                opcode: opcodes::OP_DEBUG_LINE,
+                args: vec![
+                    BeamArg::Atom(0),
+                    BeamArg::Unsigned(0),
+                    BeamArg::Unsigned(0),
+                    BeamArg::Unsigned(0),
+                ],
+            },
+            BeamInstr {
+                opcode: opcodes::OP_FUNC_INFO,
+                args: vec![BeamArg::Atom(0), BeamArg::Atom(2), BeamArg::Unsigned(0)],
+            },
+            BeamInstr {
+                opcode: opcodes::OP_LABEL,
+                args: vec![BeamArg::Unsigned(4)],
+            },
+            BeamInstr {
+                opcode: opcodes::OP_MOVE,
+                args: vec![BeamArg::LiteralInt(1), BeamArg::XReg(0)],
+            },
+            BeamInstr {
+                opcode: opcodes::OP_RETURN,
+                args: vec![],
+            },
+            BeamInstr {
+                opcode: opcodes::OP_INT_CODE_END,
+                args: vec![],
+            },
+        ];
+        m.function_count = 2;
+        m.label_count = 5;
+
+        let ssa_before = beamc_core::ssa::lift_program(&beam::BeamProgram {
+            modules: vec![m.clone()],
+        })
+        .expect("unpruned module with line opcodes must lift");
+        assert_eq!(ssa_before.functions.len(), 2);
+
+        let removed = crate::treeshake::prune_beam_module_functions(&mut m, &[true, false]);
+        assert_eq!(removed, 1);
+        let ssa_after = beamc_core::ssa::lift_program(&beam::BeamProgram { modules: vec![m] })
+            .expect("pruned module with line opcodes must lift cleanly");
+        assert_eq!(ssa_after.functions.len(), 1);
+    }
+
+    #[test]
+    fn compile_beams_cas_func_masks_affects_cache_key() {
+        let raw = include_bytes!("../tests/e2e_fixtures/entry_stubs.beam");
+        let full = decode_beam(raw).unwrap();
+        let nf = full.function_count as usize;
+        let mut mask = vec![false; nf];
+        mask[0] = true;
+
+        let dir = std::env::temp_dir().join(format!(
+            "beamc-cas-fm-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cas = cas::Cas::open(&dir).expect("open temp CAS");
+        let slices = [raw.as_slice()];
+
+        let (obj_full, sum_full) = compile_beams_cas_timed_with_func_masks(
+            &slices,
+            Target::LinuxX86_64,
+            false,
+            &cas,
+            b"",
+            true,
+            None,
+            &mut Timings::default(),
+        )
+        .expect("full compile");
+        assert!(!sum_full.program_hit);
+        assert_eq!(sum_full.pruned_functions, 0);
+
+        // Same raw bytes & empty program_salt, but non-empty func_masks: MUST miss CAS.
+        let masks = [Some(mask)];
+        let (obj_pruned, sum_pruned) = compile_beams_cas_timed_with_func_masks(
+            &slices,
+            Target::LinuxX86_64,
+            false,
+            &cas,
+            b"",
+            true,
+            Some(&masks),
+            &mut Timings::default(),
+        )
+        .expect("pruned compile");
+        assert!(
+            !sum_pruned.program_hit,
+            "different func_masks must not collide with unmasked CAS entry"
+        );
+        assert!(sum_pruned.pruned_functions > 0);
+        assert_ne!(obj_full, obj_pruned);
+
+        // Repeating with identical func_masks MUST hit CAS.
+        let (obj_pruned_hit, sum_hit) = compile_beams_cas_timed_with_func_masks(
+            &slices,
+            Target::LinuxX86_64,
+            false,
+            &cas,
+            b"",
+            true,
+            Some(&masks),
+            &mut Timings::default(),
+        )
+        .expect("pruned repeat");
+        assert!(sum_hit.program_hit);
+        assert_eq!(obj_pruned_hit, obj_pruned);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn standalone_pruning_retains_original_entries_and_remaps_live_edges() {
         let raw = include_bytes!("../tests/e2e_fixtures/entry_stubs.beam");
@@ -1040,6 +1489,8 @@ pub struct CacheSummary {
     /// Per-function IRC miss count on the full-compile path.
     pub irc_misses: usize,
     pub total_functions: usize,
+    /// Actual number of dead functions pruned by `prune_beam_module_functions` (0 on cache hit).
+    pub pruned_functions: usize,
     /// Per-function V3 CAS counts on the full-compile path (Track 11B).
     pub v3: V3CacheStats,
 }
@@ -1110,6 +1561,38 @@ pub fn compile_beams_cas_timed_with_options(
     )
 }
 
+/// Append a deterministic encoding of `func_masks` to a whole-program CAS salt so builds
+/// with different per-function pruning masks never collide in the cache.
+pub fn encode_func_masks_salt(func_masks: Option<&[Option<Vec<bool>>]>, out: &mut Vec<u8>) {
+    let Some(masks) = func_masks else {
+        return;
+    };
+    out.extend_from_slice(b";fm=");
+    for mask in masks {
+        match mask {
+            None => out.push(b'*'),
+            Some(bits) => {
+                out.push(b'[');
+                out.extend_from_slice(&(bits.len() as u32).to_le_bytes());
+                let mut byte = 0u8;
+                for (bi, &b) in bits.iter().enumerate() {
+                    if b {
+                        byte |= 1u8 << (bi & 7);
+                    }
+                    if (bi & 7) == 7 {
+                        out.push(byte);
+                        byte = 0;
+                    }
+                }
+                if !bits.len().is_multiple_of(8) {
+                    out.push(byte);
+                }
+                out.push(b']');
+            }
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn compile_beams_cas_timed_with_func_masks(
     raw: &[&[u8]],
@@ -1122,7 +1605,9 @@ pub fn compile_beams_cas_timed_with_func_masks(
     t: &mut Timings,
 ) -> Result<(Vec<u8>, CacheSummary), String> {
     fbip_stats_path(true).map_err(|e| e.message)?;
-    let program_key = program_cache_key(raw, target, emit_cabi_wrappers, program_salt);
+    let mut salted = program_salt.to_vec();
+    encode_func_masks_salt(func_masks, &mut salted);
+    let program_key = program_cache_key(raw, target, emit_cabi_wrappers, &salted);
     if let Some(bytes) = cache.get_checked(&program_key) {
         t.mark("cas.program_lookup");
         return Ok((
@@ -1151,8 +1636,12 @@ pub fn compile_beams_cas_timed_with_func_masks(
             format!("compile [{}]: {}", e.stage, e.message)
         }
     })?;
-    let (irc_hits, irc_misses, total_functions) =
-        (built.irc_hits, built.irc_misses, built.ssa_functions);
+    let (irc_hits, irc_misses, total_functions, pruned_functions) = (
+        built.irc_hits,
+        built.irc_misses,
+        built.ssa_functions,
+        built.pruned_functions,
+    );
     let bytes = write_object(&built.program)?;
     t.mark("write_object");
     let _ = cache.put_checked(&program_key, &bytes);
@@ -1167,6 +1656,7 @@ pub fn compile_beams_cas_timed_with_func_masks(
             irc_hits,
             irc_misses,
             total_functions,
+            pruned_functions,
             v3: built.v3,
         },
     ))
