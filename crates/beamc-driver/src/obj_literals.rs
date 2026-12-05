@@ -8,15 +8,26 @@ use beamc_core::abi::{SYM_EXPORT_TABLE, SYM_LITERALS, SYM_RECORD_TABLE};
 use beamc_core::abi_names::tables::{
     PackedLiteralAreaHeader, TableHeader, CODE_EXPORT_FLAGS, CODE_EXPORT_REFLECTION,
     PACKED_LITERAL_COLUMN_DEFLATE_TABLE, PACKED_LITERAL_COLUMN_WORDS, PACKED_LITERAL_DEFLATE_TABLE,
-    PACKED_LITERAL_OFFSET_TABLE,
+    PACKED_LITERAL_LAZY_PURE_FLAG, PACKED_LITERAL_OFFSET_TABLE, PURE_LITERAL_BLOCKS_MAGIC,
+    PURE_LITERAL_BLOCK_BYTES, PURE_LITERAL_BLOCK_RAW_FLAG, PURE_LITERAL_BSS_ALIGN,
 };
 use beamc_core::encode::{CompiledProgram, DefinedSymbol, RelocKind, SymSection};
-use flate2::{write::ZlibEncoder, Compression};
+use flate2::{
+    write::{DeflateEncoder, ZlibEncoder},
+    Compression,
+};
 
 use crate::obj_pcln::PackedPcln;
 use crate::obj_stackmap::SharedStackRoots;
 
 const MIN_SAVING: usize = 1024;
+
+struct PureLiteralBlocks {
+    leaf_base: usize,
+    ro_len: usize,
+    reserved_at: usize,
+    compressed: Vec<u8>,
+}
 
 pub(crate) struct LiteralStream {
     start: usize,
@@ -26,6 +37,7 @@ pub(crate) struct LiteralStream {
     compressed: Vec<u8>,
     format: u32,
     saved: usize,
+    pure: Option<PureLiteralBlocks>,
 }
 
 impl LiteralStream {
@@ -58,40 +70,82 @@ impl LiteralStream {
         let ro_len = u32_at(
             &p.relro,
             header + offset_of!(PackedLiteralAreaHeader, ro_len),
-        )?;
-        let start = leaf_base.checked_add(ro_len as usize)?;
+        )? as usize;
+        let start = leaf_base.checked_add(ro_len)?;
         let encoded_len_at = header + offset_of!(PackedLiteralAreaHeader, encoded_len);
+        let reserved_at = header + offset_of!(PackedLiteralAreaHeader, reserved);
         let encoded_len = u32_at(&p.relro, encoded_len_at)? as usize;
         let end = start.checked_add(encoded_len)?;
         // The record table follows the stream. Retain its alignment and the
         // relative positions of all subsequent tables.
-        if !start.is_multiple_of(8)
-            || end.next_multiple_of(8) != record
-            || encoded_len <= MIN_SAVING
-        {
+        if !start.is_multiple_of(8) || end.next_multiple_of(8) != record {
             return None;
         }
         let raw = p.rodata.get(start..end)?;
-        let mut encoder = ZlibEncoder::new(Vec::new(), level);
-        encoder.write_all(raw).ok()?;
-        let mut compressed = encoder.finish().ok()?;
-        let mut format = PACKED_LITERAL_DEFLATE_TABLE;
-        let storage_len = u32_at(
-            &p.relro,
-            header + offset_of!(PackedLiteralAreaHeader, storage_len),
-        )?;
-        if standalone && raw.len() >= PACKED_LITERAL_COLUMN_WORDS && storage_len.is_multiple_of(8) {
-            if let Some(columns) = compress_literal_columns(raw, storage_len as usize / 8, level) {
-                if columns.len().next_multiple_of(8) < compressed.len().next_multiple_of(8) {
-                    compressed = columns;
-                    format = PACKED_LITERAL_COLUMN_DEFLATE_TABLE;
+        let mut compressed = raw.to_vec();
+        let mut format = PACKED_LITERAL_OFFSET_TABLE;
+        let mut stream_saved = 0usize;
+        if encoded_len > MIN_SAVING {
+            let mut encoder = ZlibEncoder::new(Vec::new(), level);
+            if encoder.write_all(raw).is_ok() {
+                if let Ok(mut cand) = encoder.finish() {
+                    let mut cand_fmt = PACKED_LITERAL_DEFLATE_TABLE;
+                    let storage_len = u32_at(
+                        &p.relro,
+                        header + offset_of!(PackedLiteralAreaHeader, storage_len),
+                    )?;
+                    if standalone
+                        && raw.len() >= PACKED_LITERAL_COLUMN_WORDS
+                        && storage_len.is_multiple_of(8)
+                    {
+                        if let Some(columns) =
+                            compress_literal_columns(raw, storage_len as usize / 8, level)
+                        {
+                            if columns.len().next_multiple_of(8) < cand.len().next_multiple_of(8) {
+                                cand = columns;
+                                cand_fmt = PACKED_LITERAL_COLUMN_DEFLATE_TABLE;
+                            }
+                        }
+                    }
+                    if let Some(s) = (record - start).checked_sub(cand.len().next_multiple_of(8)) {
+                        if s >= MIN_SAVING {
+                            compressed = cand;
+                            format = cand_fmt;
+                            stream_saved = s;
+                        }
+                    }
                 }
             }
         }
-        let saved = (record - start).checked_sub(compressed.len().next_multiple_of(8))?;
+        let mut pure = None;
+        let mut pure_saved = 0usize;
+        if standalone
+            && ro_len >= PURE_LITERAL_BLOCK_BYTES
+            && leaf_base.is_multiple_of(8)
+            && ro_len.is_multiple_of(8)
+        {
+            if let Some(pure_raw) = p.rodata.get(leaf_base..start) {
+                if let Some(pure_comp) = compress_pure_blocks(pure_raw, level) {
+                    if let Some(ps) = ro_len.checked_sub(pure_comp.len().next_multiple_of(8)) {
+                        if ps >= MIN_SAVING && pure_comp.len() <= u32::MAX as usize {
+                            pure_saved = ps;
+                            pure = Some(PureLiteralBlocks {
+                                leaf_base,
+                                ro_len,
+                                reserved_at,
+                                compressed: pure_comp,
+                            });
+                            format |= PACKED_LITERAL_LAZY_PURE_FLAG;
+                        }
+                    }
+                }
+            }
+        }
+        let saved = stream_saved + pure_saved;
         if saved < MIN_SAVING {
             return None;
         }
+        let before_literals = pure.as_ref().map_or(start, |p| p.leaf_base);
         // Unlike the section symbols, module reflection is addressed by a
         // displacement stored in the export header. This displacement spans
         // the packed stream and must shrink along with it.
@@ -104,7 +158,7 @@ impl LiteralStream {
                 let flags = CODE_EXPORT_FLAGS;
                 let displacement = (extra & !flags) as usize;
                 let target = export.checked_add(displacement)?;
-                if marker + size_of::<u32>() > start
+                if marker + size_of::<u32>() > before_literals
                     || target < record
                     || target + size_of::<TableHeader>() > p.rodata.len()
                 {
@@ -121,11 +175,32 @@ impl LiteralStream {
             compressed,
             format,
             saved,
+            pure,
         })
     }
 
     pub(crate) fn uses_literal_columns(&self) -> bool {
-        self.format == PACKED_LITERAL_COLUMN_DEFLATE_TABLE
+        (self.format & !PACKED_LITERAL_LAZY_PURE_FLAG) == PACKED_LITERAL_COLUMN_DEFLATE_TABLE
+            || self.pure.is_some()
+    }
+
+    pub(crate) fn pure_bss_size(&self) -> u32 {
+        self.pure.as_ref().map_or(0, |p| {
+            p.ro_len.next_multiple_of(PURE_LITERAL_BSS_ALIGN) as u32
+        })
+    }
+
+    pub(crate) fn pure_bss_offset(&self, symbol: &DefinedSymbol) -> Option<u32> {
+        if symbol.section != SymSection::Rodata {
+            return None;
+        }
+        let pure = self.pure.as_ref()?;
+        let off = symbol.offset as usize;
+        if off >= pure.leaf_base && off < pure.leaf_base + pure.ro_len {
+            Some((off - pure.leaf_base) as u32)
+        } else {
+            None
+        }
     }
 
     pub(crate) fn rodata_len(
@@ -166,7 +241,9 @@ impl LiteralStream {
         out: &mut Vec<u8>,
     ) {
         let section_start = out.len();
-        let before_literals = stream.map_or(rodata.len(), |s| s.start);
+        let before_literals = stream.map_or(rodata.len(), |s| {
+            s.pure.as_ref().map_or(s.start, |p| p.leaf_base)
+        });
         let prefix = &rodata[..before_literals];
         let begin = if let Some(s) = stack {
             out.extend_from_slice(&prefix[..s.start]);
@@ -182,6 +259,12 @@ impl LiteralStream {
             out.extend_from_slice(&prefix[begin..]);
         }
         if let Some(s) = stream {
+            if let Some(pure) = &s.pure {
+                out.extend_from_slice(&pure.compressed);
+                let rel = out.len() - section_start;
+                let pad = rel.next_multiple_of(8) - rel;
+                out.resize(out.len() + pad, 0);
+            }
             out.extend_from_slice(&s.compressed);
             let record = pcln.map_or(s.record, |p| p.shift(s.record));
             let new_record = section_start + record - s.saved - stack_saved;
@@ -203,8 +286,90 @@ impl LiteralStream {
         out.extend_from_slice(relro);
         if let Some(s) = stream {
             put_u32(out, start + s.encoded_len_at, s.compressed.len() as u32);
+            if let Some(pure) = &s.pure {
+                put_u32(out, start + pure.reserved_at, pure.compressed.len() as u32);
+            }
         }
     }
+}
+
+/// Compress the read-only leaf literal region into fixed-size `PURE_LITERAL_BLOCK_BYTES`
+/// independent raw-deflate blocks for on-demand page-fault decompression at runtime.
+fn compress_pure_blocks(raw: &[u8], level: Compression) -> Option<Vec<u8>> {
+    if raw.is_empty() || raw.len() > u32::MAX as usize {
+        return None;
+    }
+    let block_size = PURE_LITERAL_BLOCK_BYTES;
+    let num_blocks = raw.len().div_ceil(block_size);
+    let chunks: Vec<&[u8]> = raw.chunks(block_size).collect();
+    let threads = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1)
+        .min(num_blocks)
+        .min(8);
+
+    let compressed_blocks: Vec<(Vec<u8>, bool)> = if threads <= 1 {
+        chunks
+            .iter()
+            .map(|chunk| compress_one_pure_block(chunk, level))
+            .collect()
+    } else {
+        let per = num_blocks.div_ceil(threads);
+        std::thread::scope(|scope| {
+            let mut handles = Vec::with_capacity(threads);
+            for slice in chunks.chunks(per) {
+                handles.push(scope.spawn(move || {
+                    slice
+                        .iter()
+                        .map(|chunk| compress_one_pure_block(chunk, level))
+                        .collect::<Vec<_>>()
+                }));
+            }
+            let mut all = Vec::with_capacity(num_blocks);
+            for h in handles {
+                all.extend(h.join().ok()?);
+            }
+            Some(all)
+        })?
+    };
+
+    let payload_len: usize = compressed_blocks.iter().map(|(b, _)| b.len()).sum();
+    if payload_len > (!PURE_LITERAL_BLOCK_RAW_FLAG) as usize {
+        return None;
+    }
+    let header_len = 16 + (num_blocks + 1) * 4;
+    let total_len = header_len.checked_add(payload_len)?;
+    if total_len.next_multiple_of(8) + MIN_SAVING > raw.len().next_multiple_of(8) {
+        return None;
+    }
+    let mut out = Vec::with_capacity(total_len);
+    out.extend_from_slice(&PURE_LITERAL_BLOCKS_MAGIC.to_le_bytes());
+    out.extend_from_slice(&(block_size as u32).to_le_bytes());
+    out.extend_from_slice(&(num_blocks as u32).to_le_bytes());
+    out.extend_from_slice(&(raw.len() as u32).to_le_bytes());
+    let mut cursor = 0u32;
+    for (blk, is_raw) in &compressed_blocks {
+        let entry = cursor | if *is_raw { PURE_LITERAL_BLOCK_RAW_FLAG } else { 0 };
+        out.extend_from_slice(&entry.to_le_bytes());
+        cursor = cursor.checked_add(blk.len() as u32)?;
+    }
+    out.extend_from_slice(&cursor.to_le_bytes());
+    for (blk, _) in compressed_blocks {
+        out.extend_from_slice(&blk);
+    }
+    Some(out)
+}
+
+fn compress_one_pure_block(chunk: &[u8], level: Compression) -> (Vec<u8>, bool) {
+    let mut enc = DeflateEncoder::new(Vec::new(), level);
+    if enc.write_all(chunk).is_ok() {
+        if let Ok(comp) = enc.finish() {
+            if comp.len() < chunk.len() {
+                return (comp, false);
+            }
+        }
+    }
+    (chunk.to_vec(), true)
 }
 
 fn compress_literal_columns(
@@ -407,5 +572,84 @@ mod tests {
         let shifted = (extra & !flags) as usize;
         assert!(shifted < original_reflection as usize);
         assert_eq!(&rodata[shifted..], &reflection);
+    }
+
+    #[test]
+    fn compresses_pure_leaves_into_lazy_blocks_and_redirects_to_pure_bss() {
+        let ro_len = PURE_LITERAL_BLOCK_BYTES * 2 + 1024;
+        let mut rodata = vec![0u8; 8]; // prefix before leaf_base
+        let leaf_base = rodata.len();
+        rodata.resize(leaf_base + ro_len, 0x42);
+        let encoded = vec![0x35u8; 4096];
+        let start = rodata.len();
+        rodata.extend_from_slice(&encoded);
+        let record = rodata.len();
+        TableHeader {
+            count: 0,
+            extra: PACKED_LITERAL_OFFSET_TABLE,
+        }
+        .write_to(&mut rodata);
+        let mut relro = Vec::new();
+        PackedLiteralAreaHeader {
+            ro_base: 0,
+            storage_base: 0,
+            ro_len: ro_len as u32,
+            storage_len: 8,
+            encoded_len: encoded.len() as u32,
+            reserved: 0,
+        }
+        .write_to(&mut relro);
+        let sym = |name: &str, section, offset, size| DefinedSymbol {
+            name: name.into(),
+            section,
+            offset,
+            size,
+            global: true,
+            is_func: false,
+        };
+        let p = CompiledProgram {
+            target: Target::LinuxX86_64,
+            atom_table: Vec::new(),
+            text: Vec::new(),
+            relocs: Vec::new(),
+            funcs: Vec::new(),
+            rodata,
+            relro,
+            literal_bss_size: 8,
+            reflection_atoms: Vec::new(),
+            relro_relocs: vec![Relocation {
+                offset: 0,
+                symbol: "leaves".into(),
+                kind: RelocKind::Abs64,
+                addend: 0,
+            }],
+            symbols: vec![
+                sym("leaves", SymSection::Rodata, leaf_base as u32, 0),
+                sym("beamc_lit_0", SymSection::Rodata, (leaf_base + 16) as u32, 0),
+                sym(SYM_RECORD_TABLE, SymSection::Rodata, record as u32, 8),
+                sym(SYM_LITERALS, SymSection::Relro, 0, 32),
+            ],
+            stack_maps: Vec::new(),
+            pcln: Vec::new(),
+        };
+        let stream = LiteralStream::compress(&p, Compression::fast(), true)
+            .expect("standalone pure leaves should compress");
+        assert!(stream.pure_bss_size() >= ro_len as u32);
+        assert_eq!(stream.pure_bss_size() as usize % PURE_LITERAL_BSS_ALIGN, 0);
+        assert_eq!(stream.pure_bss_offset(&p.symbols[0]), Some(0));
+        assert_eq!(stream.pure_bss_offset(&p.symbols[1]), Some(16));
+        assert_eq!(stream.pure_bss_offset(&p.symbols[2]), None);
+        let mut out_ro = Vec::new();
+        LiteralStream::write_rodata(Some(&stream), None, None, &p.rodata, &mut out_ro);
+        assert!(out_ro.len() < start);
+        let new_rec = LiteralStream::symbol_offset(Some(&stream), None, None, &p.symbols[2]) as usize;
+        let rec_extra = u32_at(&out_ro, new_rec + offset_of!(TableHeader, extra)).unwrap();
+        assert_ne!(rec_extra & PACKED_LITERAL_LAZY_PURE_FLAG, 0);
+        let mut out_relro = Vec::new();
+        LiteralStream::write_relro(Some(&stream), &p.relro, &mut out_relro);
+        let pure_len = u32_at(&out_relro, offset_of!(PackedLiteralAreaHeader, reserved)).unwrap() as usize;
+        let enc_len = u32_at(&out_relro, offset_of!(PackedLiteralAreaHeader, encoded_len)).unwrap() as usize;
+        let pure_start = new_rec - enc_len.next_multiple_of(8) - pure_len.next_multiple_of(8);
+        assert_eq!(u32_at(&out_ro, pure_start), Some(PURE_LITERAL_BLOCKS_MAGIC));
     }
 }

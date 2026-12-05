@@ -469,6 +469,17 @@ pub const PACKED_LITERAL_DEFLATE_TABLE: u32 = 3;
 pub const PACKED_LITERAL_COLUMN_DEFLATE_TABLE: u32 = 4;
 pub const PACKED_LITERAL_COLUMN_WORDS: usize = 128 * 1024;
 
+/// High-bit flag on `SYM_RECORD_TABLE`'s `TableHeader::extra` indicating that the
+/// read-only leaf literal region (`ro_base .. ro_base + ro_len`) was moved into a
+/// 64 KiB-aligned BSS section and stored in `.rodata` immediately before the compound
+/// literal stream as a `PURE_LITERAL_BLOCKS_MAGIC` block-deflate container of length
+/// `PackedLiteralAreaHeader::reserved`.
+pub const PACKED_LITERAL_LAZY_PURE_FLAG: u32 = 1 << 31;
+pub const PURE_LITERAL_BLOCKS_MAGIC: u32 = u32::from_le_bytes(*b"ZP1L");
+pub const PURE_LITERAL_BLOCK_BYTES: usize = 32 * 1024;
+pub const PURE_LITERAL_BLOCK_RAW_FLAG: u32 = 1 << 31;
+pub const PURE_LITERAL_BSS_ALIGN: usize = 64 * 1024;
+
 /// With the paged program descriptor, the previously unused flag combination
 /// `PAGED_PCLN` without `COMPACT_PCLN` denotes the compressed line table.
 pub const PACKED_PCLN: u32 = PAGED_PCLN;

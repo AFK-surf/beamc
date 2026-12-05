@@ -53,6 +53,7 @@ const SEC_SYMTAB: usize = 7;
 const SEC_STRTAB: usize = 8;
 const SEC_SHSTRTAB: usize = 9;
 const SEC_LITERAL_BSS: u16 = 10;
+const SEC_PURE_LITERAL_BSS: u16 = 11;
 const NUM_SECTIONS: usize = 10;
 
 struct StrTab {
@@ -241,8 +242,17 @@ pub fn write_elf<'p>(p: &'p CompiledProgram) -> Result<Vec<u8>, String> {
         size: 0,
     });
     let has_literal_bss = p.literal_bss_size != 0;
-    let sections = [SEC_TEXT, SEC_RODATA, SEC_RELRO, SEC_LITERAL_BSS];
-    for &sec in &sections[..3 + usize::from(has_literal_bss)] {
+    let pure_bss_size = stream.map_or(0, LiteralStream::pure_bss_size);
+    let has_pure_bss = pure_bss_size != 0;
+    debug_assert!(!has_pure_bss || has_literal_bss);
+    let sections = [
+        SEC_TEXT,
+        SEC_RODATA,
+        SEC_RELRO,
+        SEC_LITERAL_BSS,
+        SEC_PURE_LITERAL_BSS,
+    ];
+    for &sec in &sections[..3 + usize::from(has_literal_bss) + usize::from(has_pure_bss)] {
         syms.push(Sym {
             name: 0,
             info: (STB_LOCAL << 4) | STT_SECTION,
@@ -275,11 +285,19 @@ pub fn write_elf<'p>(p: &'p CompiledProgram) -> Result<Vec<u8>, String> {
             };
             let bind = if d.global { STB_GLOBAL } else { STB_LOCAL };
             names.entry(d.name.as_str()).or_insert(syms.len());
+            let (shndx, value) = if let Some(off) = stream.and_then(|s| s.pure_bss_offset(d)) {
+                (SEC_PURE_LITERAL_BSS, u64::from(off))
+            } else {
+                (
+                    sec_index(d.section),
+                    u64::from(LiteralStream::symbol_offset(stream, pcln, stack, d)),
+                )
+            };
             syms.push(Sym {
                 name: strtab.add(&d.name),
                 info: (bind << 4) | ty,
-                shndx: sec_index(d.section),
-                value: u64::from(LiteralStream::symbol_offset(stream, pcln, stack, d)),
+                shndx,
+                value,
                 size: u64::from(if let Some(stack) = stack.filter(|_| d.name == beamc_core::abi::SYM_STACKMAP_TABLE) {
                     stack.symbol_size(d)
                 } else {
@@ -344,6 +362,7 @@ pub fn write_elf<'p>(p: &'p CompiledProgram) -> Result<Vec<u8>, String> {
     let n_strtab = shstr.add(".strtab");
     let n_shstrtab = shstr.add(".shstrtab");
     let n_literal_bss = has_literal_bss.then(|| shstr.add(".bss.beamc_literals"));
+    let n_pure_bss = has_pure_bss.then(|| shstr.add(".bss.beamc_pure_literals"));
 
     // One allocation for the whole object (no doubling copies of a 50+ MB `.text`).
     let cap = 64
@@ -517,7 +536,21 @@ pub fn write_elf<'p>(p: &'p CompiledProgram) -> Result<Vec<u8>, String> {
             0,
         );
     }
-    let num_sections = NUM_SECTIONS + usize::from(has_literal_bss);
+    if let Some(name) = n_pure_bss {
+        shdr(
+            &mut sh,
+            name,
+            SHT_NOBITS,
+            SHF_ALLOC | SHF_WRITE,
+            off_sh as u64,
+            u64::from(pure_bss_size),
+            0,
+            0,
+            beamc_core::abi_names::tables::PURE_LITERAL_BSS_ALIGN as u64,
+            0,
+        );
+    }
+    let num_sections = NUM_SECTIONS + usize::from(has_literal_bss) + usize::from(has_pure_bss);
     debug_assert_eq!(sh.len(), num_sections * 64);
     let _ = (SEC_RELA_TEXT, SEC_RELA_RELRO, SEC_NOTE);
     out.extend_from_slice(&sh);

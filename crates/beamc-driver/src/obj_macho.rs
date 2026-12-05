@@ -89,10 +89,22 @@ pub fn write_macho(p: &CompiledProgram) -> Result<Vec<u8>, String> {
     let data_end = data_addr + p.relro.len();
     let literal_addr = align_up(data_end, 8);
     let has_literal_bss = p.literal_bss_size != 0;
-    let vmsize = if has_literal_bss {
+    let pure_bss_size = stream.map_or(0, LiteralStream::pure_bss_size);
+    let has_pure_bss = pure_bss_size != 0;
+    debug_assert!(!has_pure_bss || has_literal_bss);
+    let after_literal_bss = if has_literal_bss {
         literal_addr + p.literal_bss_size as usize
     } else {
         data_end
+    };
+    let pure_literal_addr = align_up(
+        after_literal_bss,
+        beamc_core::abi_names::tables::PURE_LITERAL_BSS_ALIGN,
+    );
+    let vmsize = if has_pure_bss {
+        pure_literal_addr + pure_bss_size as usize
+    } else {
+        after_literal_bss
     };
     let sect_addr = |s: SymSection| match s {
         SymSection::Text => text_addr,
@@ -112,11 +124,20 @@ pub fn write_macho(p: &CompiledProgram) -> Result<Vec<u8>, String> {
     let mut locals = Vec::new();
     let mut extdefs = Vec::new();
     for d in &p.symbols {
+        let (sect, value) = if let Some(off) = stream.and_then(|s| s.pure_bss_offset(d)) {
+            (5u8, (pure_literal_addr + off as usize) as u64)
+        } else {
+            (
+                sect_ord(d.section),
+                (sect_addr(d.section) + LiteralStream::symbol_offset(stream, pcln, stack, d) as usize)
+                    as u64,
+            )
+        };
         let s = NSym {
             raw: d.name.as_str(),
             ty: if d.global { N_SECT | N_EXT } else { N_SECT },
-            sect: sect_ord(d.section),
-            value: (sect_addr(d.section) + LiteralStream::symbol_offset(stream, pcln, stack, d) as usize) as u64,
+            sect,
+            value,
         };
         if d.global {
             extdefs.push(s);
@@ -222,7 +243,7 @@ pub fn write_macho(p: &CompiledProgram) -> Result<Vec<u8>, String> {
         strtab.push(0);
     }
     // File layout.
-    let nsects = 3 + usize::from(has_literal_bss);
+    let nsects = 3 + usize::from(has_literal_bss) + usize::from(has_pure_bss);
     let seg_cmd = 72 + 80 * nsects;
     let sizeofcmds = seg_cmd + 24 + 24 + 80;
     let fileoff = align_up(32 + sizeofcmds, TEXT_ALIGN);
@@ -325,6 +346,20 @@ pub fn write_macho(p: &CompiledProgram) -> Result<Vec<u8>, String> {
             p.literal_bss_size as usize,
             0,
             3,
+            0,
+            0,
+            S_ZEROFILL,
+        );
+    }
+    if has_pure_bss {
+        section(
+            &mut out,
+            "__beamc_pure_lit",
+            "__DATA",
+            pure_literal_addr,
+            pure_bss_size as usize,
+            0,
+            16,
             0,
             0,
             S_ZEROFILL,
