@@ -127,11 +127,7 @@ impl PackedPcln {
         let pages = word(bytes, page_header + offset_of!(PclnPageHeader, page_count))?;
         let functions = word(bytes, index + offset_of!(PclnIndexHeader, function_count))?;
         let parents = word(bytes, index + offset_of!(PclnIndexHeader, parent_count))?;
-        let mut blocks = Vec::new();
-        let mut payload = Vec::new();
-        let mut delta = Vec::new();
-        let mut compressed_delta = Vec::new();
-        let mut has_delta_blocks = false;
+        let mut chunk_specs: Vec<(&[u8], bool, Option<DeltaEncoding>)> = Vec::new();
         let mut pos = page_header + size_of::<PclnPageHeader>();
         for (len, indexed, encoding) in [
             ((pages as usize + 1) * size_of::<u32>(), false, None),
@@ -140,35 +136,52 @@ impl PackedPcln {
             (parents as usize * size_of::<PclnParent>(), true, None),
         ] {
             for raw in bytes.get(pos..pos + len)?.chunks(PCLN_BLOCK_BYTES) {
-                let offset = u32::try_from(payload.len()).ok()?;
-                let mut encoder = ZlibEncoder::new(&mut payload, level);
+                chunk_specs.push((raw, indexed, encoding));
+            }
+            pos += len;
+        }
+        let encoded_chunks: Vec<Option<(Vec<u8>, u32, u32)>> =
+            crate::pipeline::par_map(&chunk_specs, |_, &(raw, indexed, encoding)| {
+                let mut plain = Vec::new();
+                let mut encoder = ZlibEncoder::new(&mut plain, level);
                 encoder.write_all(raw).ok()?;
                 encoder.finish().ok()?;
-                let mut flag = 0;
+                let mut best = plain;
+                let mut flag = 0u32;
                 if let Some(encoding) = encoding.filter(|_| allow_delta) {
+                    let mut delta = Vec::new();
                     encoding.encode(raw, &mut delta);
                     // The runtime bounds its temporary inflate buffer by the fixed-width block.
                     if delta.len() <= raw.len() {
-                        compressed_delta.clear();
+                        let mut compressed_delta = Vec::new();
                         let mut encoder = ZlibEncoder::new(&mut compressed_delta, level);
                         encoder.write_all(&delta).ok()?;
                         encoder.finish().ok()?;
-                        if compressed_delta.len() < payload.len() - offset as usize {
-                            payload.truncate(offset as usize);
-                            payload.extend_from_slice(&compressed_delta);
+                        if compressed_delta.len() < best.len() {
+                            best = compressed_delta;
                             flag = PCLN_DELTA_BLOCK;
-                            has_delta_blocks = true;
                         }
                     }
                 }
-                PclnBlock {
-                    offset,
-                    len: (u32::try_from(payload.len()).ok()? - offset) | flag,
-                    first_row: if indexed { word(raw, 0)? } else { 0 },
-                }
-                .write_to(&mut blocks);
+                let first_row = if indexed { word(raw, 0)? } else { 0 };
+                Some((best, flag, first_row))
+            });
+        let mut blocks = Vec::with_capacity(encoded_chunks.len() * size_of::<PclnBlock>());
+        let mut payload = Vec::new();
+        let mut has_delta_blocks = false;
+        for chunk in encoded_chunks {
+            let (chunk_bytes, flag, first_row) = chunk?;
+            let offset = u32::try_from(payload.len()).ok()?;
+            payload.extend_from_slice(&chunk_bytes);
+            if flag != 0 {
+                has_delta_blocks = true;
             }
-            pos += len;
+            PclnBlock {
+                offset,
+                len: (u32::try_from(payload.len()).ok()? - offset) | flag,
+                first_row,
+            }
+            .write_to(&mut blocks);
         }
         let module_count = extra & !flags;
         let modules = bytes.get(pos..)?;

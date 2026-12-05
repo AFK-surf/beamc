@@ -416,22 +416,22 @@ fn pack_rows(input: &[u8], allow_compact: bool) -> Option<(Vec<u8>, bool)> {
         if stream.len() < 8192 {
             return None;
         }
+        let mut chunks: Vec<&[u8]> = Vec::new();
         let mut starts = Vec::new();
-        let mut recs = Vec::new();
-        let mut payload = Vec::new();
         let mut chunk_start = 0usize;
         for b in &blocks {
             let off = b.offset as usize;
             if off > chunk_start && off - chunk_start >= STACK_MAP_STREAM_BLOCK_BYTES {
-                crate::obj_startup::push_block(&stream[chunk_start..off], &mut recs, &mut payload)?;
+                chunks.push(&stream[chunk_start..off]);
                 starts.push(u32::try_from(chunk_start).ok()?);
                 chunk_start = off;
             }
         }
         if chunk_start < stream.len() {
-            crate::obj_startup::push_block(&stream[chunk_start..], &mut recs, &mut payload)?;
+            chunks.push(&stream[chunk_start..]);
             starts.push(u32::try_from(chunk_start).ok()?);
         }
+        let (recs, payload) = crate::obj_startup::pack_chunks_par(&chunks)?;
         let mut stream_blob =
             Vec::with_capacity(4 + starts.len() * 4 + recs.len() * size_of::<ReflectionBlock>() + payload.len());
         stream_blob.extend_from_slice(&u32::try_from(starts.len()).ok()?.to_le_bytes());
