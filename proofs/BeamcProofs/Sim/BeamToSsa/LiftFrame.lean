@@ -137,6 +137,207 @@ theorem kill_y_fields {state after : FnLift} (run : FnLift.kill_y state = ok aft
         by simpa [FnLift.kill_y_loop.body, ySize] using step⟩
   · simp [Invariant]
 
+theorem clobber_x_fields {state after : FnLift} (run : FnLift.clobber_x state = ok after) :
+    after = { state with regs := after.regs } ∧
+    after.regs.val.length = state.regs.val.length ∧
+    (∀ i, state.lay.nx.val ≤ i → after.regs.val[i]? = state.regs.val[i]?) ∧
+    (∀ i < state.lay.nx.val, after.regs.val[i]? = some none) := by
+  unfold FnLift.clobber_x at run
+  obtain ⟨out, walked, run⟩ := (bind_eq_ok _ _ _).mp run
+  let inv (cursor : FnLift × U32) :=
+    let (current, r) := cursor
+    current = { state with regs := current.regs } ∧ r.val ≤ state.lay.nx.val ∧
+      current.regs.val.length = state.regs.val.length ∧
+      (∀ i, r.val ≤ i → current.regs.val[i]? = state.regs.val[i]?) ∧
+      (∀ i < r.val, current.regs.val[i]? = some none)
+  let Post out := ∃ final : FnLift, inv (final, state.lay.nx) ∧
+    FnLift.clobber_x_loop.body final final.lay.nx = ok (done out)
+  unfold FnLift.clobber_x_loop at walked
+  have derived := BeamcProofs.Opt.Escape.loop_success
+    (fun (current, r) => FnLift.clobber_x_loop.body current r) inv Post ?_ ?_ _ _ ?_ walked
+  · obtain ⟨final, fields, decoded⟩ := derived
+    simp [FnLift.clobber_x_loop.body] at decoded
+    subst out
+    obtain rfl := Result.ok_injective run
+    exact ⟨fields.1, fields.2.2.1, fields.2.2.2⟩
+  · rintro ⟨current, r⟩ next ⟨similar, bounded, sized, before, cleared⟩ step
+    simp only [FnLift.clobber_x_loop.body] at step
+    split at step
+    · rename_i continues
+      simp only [lift, bind_ok] at step
+      obtain ⟨⟨_, put⟩, indexed, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨r', increment, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨inside, _, rfl⟩ := BeamcProofs.Opt.Escape.vidx_mut_ok _ _ _ _ indexed
+      have nextEq := Result.ok_injective step
+      cases nextEq
+      have advance := add_value increment
+      change r'.val = r.val + 1 at advance
+      have matching : current.lay.nx = state.lay.nx := congrArg (·.lay.nx) similar
+      rw [matching] at continues
+      have prior : r.val < state.lay.nx.val := continues
+      rw [cast_usize] at inside
+      refine ⟨congrArg (fun (s : FnLift) =>
+        { s with regs := current.regs.set (UScalar.cast .Usize r) none }) similar, by omega, ?_, ?_, ?_⟩
+      · simpa only [alloc.vec.Vec.set_val_eq, List.length_set] using sized
+      · intro i later
+        change r'.val ≤ i at later
+        change ((current.regs.set (UScalar.cast .Usize r) none).val)[i]? = _
+        rw [alloc.vec.Vec.set_val_eq, cast_usize, List.getElem?_set_ne (by omega)]
+        exact before i (by omega)
+      · intro i earlier
+        change i < r'.val at earlier
+        change ((current.regs.set (UScalar.cast .Usize r) none).val)[i]? = _
+        rw [alloc.vec.Vec.set_val_eq, cast_usize]
+        by_cases last : i = r.val
+        · rw [last, List.getElem?_set_self inside]
+        · rw [List.getElem?_set_ne (by omega)]
+          exact cleared i (by omega)
+    · simp at step
+  · rintro ⟨current, r⟩ out ⟨similar, bounded, sized, before, cleared⟩ step
+    have matching : current.lay.nx = state.lay.nx := congrArg (·.lay.nx) similar
+    simp only [FnLift.clobber_x_loop.body] at step
+    split at step
+    · simp [bind_eq_ok] at step
+    · rename_i atEnd
+      have cursor : r = state.lay.nx := by
+        apply UScalar.eq_of_val_eq
+        change r.val ≤ state.lay.nx.val at bounded
+        rw [matching] at atEnd
+        have lower : state.lay.nx.val ≤ r.val := Nat.le_of_not_gt atEnd
+        omega
+      subst r
+      exact ⟨current, ⟨similar, bounded, sized, before, cleared⟩,
+        by simpa [FnLift.clobber_x_loop.body, matching] using step⟩
+  · simp [inv]
+
+private theorem clone_vec {α : Type} (inst : core.clone.Clone α) (v : alloc.vec.Vec α)
+    (same : ∀ x : α, inst.clone x = ok x) : alloc.vec.CloneVec.clone inst v = ok v := by
+  obtain ⟨copy, run, equal⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).mp
+    (Slice.clone_spec (s := v.slice) (clone := inst.clone) (fun x _ => same x))
+  subst copy
+  unfold alloc.vec.CloneVec.clone
+  change Std.bind (Slice.clone inst.clone v.slice) _ = _
+  rw [run, bind_ok]
+
+private theorem clone_option {α : Type} (inst : core.clone.Clone α) (v : Option α)
+    (same : ∀ x : α, inst.clone x = ok x) :
+    core.option.Option.Insts.CoreCloneClone.clone inst v = ok v := by
+  cases v <;> simp [core.option.Option.Insts.CoreCloneClone.clone, same, bind_ok]
+
+theorem apply_hstack_fields {state after : FnLift} {input : LiftInput} {index : Usize}
+    (run : FnLift.apply_hstack state input index = ok (.Ok (), after)) :
+    after = { state with hstack := after.hstack } ∧
+    ∃ effect : BeamcCore.Lift.ssa.lift.Eff,
+      FnLift.eff state index = ok effect ∧ FnLift.apply_stack state.hstack effect = ok (true, after.hstack) := by
+  unfold FnLift.apply_hstack at run
+  obtain ⟨effect, read, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨cloned, copy, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨handlers, copyStack, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨⟨valid, next⟩, apply, run⟩ := (bind_eq_ok _ _ _).mp run
+  cases valid
+  · simp [bind_eq_ok] at run
+  · have shape := (Prod.mk.inj (Result.ok_injective run)).2
+    have effCopy : BeamcCore.Lift.ssa.lift.Eff.Insts.CoreCloneClone.clone effect = ok effect := by
+      have vec (v : alloc.vec.Vec U32) := clone_vec core.clone.CloneU32 v (fun _ => rfl)
+      have pair (v : Option (U32 × U16)) := clone_option (BuiltinClone _) v (fun _ => rfl)
+      have handler (v : Option (U32 × U32 × Bool)) := clone_option (BuiltinClone _) v (fun _ => rfl)
+      have slot (v : Option U32) := clone_option core.clone.CloneU32 v (fun _ => rfl)
+      cases effect
+      simp only [BeamcCore.Lift.ssa.lift.Eff.Insts.CoreCloneClone.clone, vec, pair, handler, slot, lift, bind_ok]
+    have effEq := Result.ok_injective (copy.symm.trans effCopy)
+    have stackEq := Result.ok_injective (copyStack.symm.trans (clone_vec (BuiltinClone _)
+      state.hstack (fun _ => rfl)))
+    rw [effEq, stackEq] at apply
+    exact ⟨shape.symm ▸ rfl, effect, read, by rwa [← shape]⟩
+
+/-- The checked dispatch for OP_TRY_CASE reads its Y operand, applies the
+static pop, emits the three-result exception read and replaces the X names. -/
+theorem try_case_dispatch_fields {state after : FnLift} {input : LiftInput}
+    {index block : Usize} {ins : beam.BeamInstr} {y : U32}
+    (atIndex : input.m.code.val[index.val]? = some ins) (opcode : ins.opcode = 106#u16)
+    (operand : ins.args.val[0]? = some (.YReg y))
+    (run : FnLift.lift_instr state input index block = ok (.Ok 0#usize, after)) :
+    ∃ (slot : U32) (popped allocated emitted clobbered : FnLift)
+      (cls reason stacktrace : ssa.ValId) (readException : ssa.SsaInstr),
+      slot.val = state.lay.nx.val + y.val ∧
+      FnLift.apply_hstack { state with regs := state.regs.set (UScalar.cast .Usize slot) none }
+        input index = ok (.Ok (), popped) ∧
+      popped.blocks = state.blocks ∧ popped.cur = state.cur ∧
+      allocated = { popped with val_types := allocated.val_types } ∧
+      ssa.lift.get_exception_instr cls reason stacktrace = ok readException ∧
+      FnLift.emit allocated readException = ok emitted ∧
+      FnLift.clobber_x emitted = ok clobbered ∧
+      after = { clobbered with regs := ((clobbered.regs.set 0#usize (some cls)).set
+        1#usize (some reason)).set 2#usize (some stacktrace) } := by
+  have read : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beam.BeamInstr)
+      input.m.code index = ok ins := by
+    simp [alloc.vec.Vec.index_slice_index, alloc.vec.Vec.index_usize, atIndex]
+  unfold FnLift.lift_instr at run
+  rw [read, bind_ok, opcode] at run
+  change (do
+    let (result, next) ← FnLift.lift_exception state input (alloc.vec.Vec.deref ins.args) 106#u16 index
+    let flow ← core.result.Result.Insts.CoreOpsTry.branch result
+    match flow with
+    | .Continue _ => ok (core.result.Result.Ok 0#usize, next)
+    | .Break residual =>
+      let err ← core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+        Usize (core.convert.FromSame CompileError) residual
+      ok (err, next)) = _ at run
+  obtain ⟨⟨outcome, next⟩, dispatch, run⟩ := (bind_eq_ok _ _ _).mp run
+  cases outcome with
+  | Err reason =>
+    change Std.bind
+      (ok (core.ops.control_flow.ControlFlow.Break (core.result.Result.Err reason))) _ = _ at run
+    simp [bind_ok, core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+  | Ok value =>
+    cases value
+    change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue ())) _ = _ at run
+    rw [bind_ok] at run
+    obtain rfl := (Prod.mk.inj (Result.ok_injective run)).2
+    change FnLift.lift_exception state input (alloc.vec.Vec.deref ins.args) 106#u16 index = _ at dispatch
+    have atOperand : Slice.index_usize (alloc.vec.Vec.deref ins.args) 0#usize = ok (.YReg y) := by
+      simp [Slice.index_usize, BeamcProofs.Ssa.deref_val, operand]
+    simp only [FnLift.lift_exception, atOperand, bind_ok, FnLift.rid] at dispatch
+    obtain ⟨optionSlot, address, dispatch⟩ := (bind_eq_ok _ _ _).mp dispatch
+    obtain ⟨slot, added, address⟩ := (bind_eq_ok _ _ _).mp address
+    cases (Result.ok_injective address)
+    simp only [bind_ok, lift] at dispatch
+    obtain ⟨cleared, clearRun, dispatch⟩ := (bind_eq_ok _ _ _).mp dispatch
+    obtain ⟨⟨_, put⟩, oldSlot, clearRun⟩ := (bind_eq_ok _ _ _).mp clearRun
+    obtain ⟨_, _, rfl⟩ := BeamcProofs.Opt.Escape.vidx_mut_ok _ _ _ _ oldSlot
+    obtain rfl := (Result.ok_injective clearRun).symm
+    obtain ⟨⟨outcome, popped⟩, stack, dispatch⟩ := (bind_eq_ok _ _ _).mp dispatch
+    cases outcome with
+    | Err reason =>
+      change Std.bind
+        (ok (core.ops.control_flow.ControlFlow.Break (core.result.Result.Err reason))) _ = _ at dispatch
+      simp [bind_ok, core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at dispatch
+    | Ok value =>
+      cases value
+      change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue ())) _ = _ at dispatch
+      rw [bind_ok] at dispatch
+      obtain ⟨⟨cls, first⟩, classRun, dispatch⟩ := (bind_eq_ok _ _ _).mp dispatch
+      obtain ⟨⟨reason, second⟩, reasonRun, dispatch⟩ := (bind_eq_ok _ _ _).mp dispatch
+      obtain ⟨⟨stacktrace, allocated⟩, traceRun, dispatch⟩ := (bind_eq_ok _ _ _).mp dispatch
+      obtain ⟨readException, build, dispatch⟩ := (bind_eq_ok _ _ _).mp dispatch
+      obtain ⟨emitted, emit, dispatch⟩ := (bind_eq_ok _ _ _).mp dispatch
+      obtain ⟨clobbered, clear, dispatch⟩ := (bind_eq_ok _ _ _).mp dispatch
+      obtain ⟨⟨_, putX0⟩, wroteX0, dispatch⟩ := (bind_eq_ok _ _ _).mp dispatch
+      obtain ⟨_, _, rfl⟩ := BeamcProofs.Opt.Escape.vidx_mut_ok _ _ _ _ wroteX0
+      obtain ⟨⟨_, putX1⟩, wroteX1, dispatch⟩ := (bind_eq_ok _ _ _).mp dispatch
+      obtain ⟨_, _, rfl⟩ := BeamcProofs.Opt.Escape.vidx_mut_ok _ _ _ _ wroteX1
+      obtain ⟨⟨_, putX2⟩, wroteX2, dispatch⟩ := (bind_eq_ok _ _ _).mp dispatch
+      obtain ⟨_, _, rfl⟩ := BeamcProofs.Opt.Escape.vidx_mut_ok _ _ _ _ wroteX2
+      have shape := (Prod.mk.inj (Result.ok_injective dispatch)).2.symm
+      have poppedFields := apply_hstack_fields stack
+      have allocation : allocated = { popped with val_types := allocated.val_types } := by
+        conv => lhs; rw [LiftRegisters.value_allocation_shape traceRun]
+        rw [LiftRegisters.value_allocation_shape reasonRun, LiftRegisters.value_allocation_shape classRun]
+      have sameBlocks := congrArg FnLift.blocks poppedFields.1
+      have sameCurrent := congrArg FnLift.cur poppedFields.1
+      exact ⟨slot, popped, allocated, emitted, clobbered, cls, reason, stacktrace, readException,
+        add_value added, stack, sameBlocks, sameCurrent, allocation, build, emit, clear, shape⟩
+
 /-- Nonzeroing allocate and deallocate apply exactly the Y-bank reset.
 They do not emit any CoreSSA code, so their reference steps stutter on SSA. -/
 theorem stack_reset_dispatch (state after : FnLift) (input : LiftInput) (index block : Usize)
@@ -245,6 +446,66 @@ theorem RegistersSized.slot_inside {state : FnLift} (sized : RegistersSized stat
     {r : Register} (range : r.inRange state) : r.liftSlot state < state.regs.val.length := by
   rw [sized.1]
   cases r <;> simp only [Register.inRange, Register.liftSlot] at range ⊢ <;> omega
+
+theorem RegistersSized.kill_y {state : FnLift} (sized : RegistersSized state) :
+    ∃ after, FnLift.kill_y state = ok after := by
+  have walk (remaining : Nat) : ∀ state (y : U32), RegistersSized state →
+      state.lay.ny.val - y.val = remaining → ∃ result, FnLift.kill_y_loop state y = ok result := by
+    induction remaining using Nat.strong_induction_on with
+    | ind remaining ih =>
+      intro state y sized count
+      by_cases inside : y < state.lay.ny
+      · have bounded : y.val < state.lay.ny.val := inside
+        have width := sized.1
+        have maxWidth := sized.2
+        have addrFits : state.lay.nx.val + y.val ≤ UScalar.max .U32 := by
+          rw [UScalar.max_UScalarTy_U32_eq]
+          omega
+        obtain ⟨slot, addrRun, address⟩ := BeamcProofs.uadd_ok state.lay.nx y addrFits
+        let index := UScalar.cast .Usize slot
+        have indexValue : index.val = state.lay.nx.val + y.val := (cast_usize slot).trans address
+        have regBound : index.val < state.regs.val.length := by omega
+        have read : alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+            (Option ssa.ValId)) state.regs index = ok (state.regs.val[index.val], state.regs.set index) := by
+          rw [alloc.vec.Vec.index_mut_slice_index, alloc.vec.Vec.index_mut_usize,
+            ← alloc.vec.Vec.index_slice_index]
+          rw [LiftRegisters.indexed_of_getElem? _ _ _ (List.getElem?_eq_getElem regBound)]
+          change Std.bind (ok state.regs.val[index.val]) _ = _
+          rw [bind_ok]
+        have nextFits : y.val + (1#u32).val ≤ UScalar.max .U32 := by
+          rw [UScalar.max_UScalarTy_U32_eq]
+          have maxY : state.lay.ny.val ≤ U32.max := by scalar_tac
+          change y.val + 1 ≤ U32.max
+          omega
+        obtain ⟨next, step, advanced⟩ := BeamcProofs.uadd_ok y 1#u32 nextFits
+        let cleared := { state with regs := state.regs.set index none }
+        have stillSized : RegistersSized cleared := by
+          simpa [RegistersSized, cleared, alloc.vec.Vec.set_val_eq] using sized
+        have fewer : cleared.lay.ny.val - next.val < remaining := by
+          change state.lay.ny.val - next.val < remaining
+          have inc : next.val = y.val + 1 := advanced
+          omega
+        obtain ⟨result, continued⟩ := ih _ fewer cleared next stillSized rfl
+        refine ⟨result, ?_⟩
+        have readAt : alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+            (Option ssa.ValId)) state.regs (UScalar.cast .Usize slot) =
+            ok (state.regs.val[index.val], state.regs.set index) := read
+        have bodyRun : FnLift.kill_y_loop.body state y = ok (cont (cleared, next)) := by
+          simp only [FnLift.kill_y_loop.body, ite_eq_left inside, addrRun, lift, bind_ok, readAt, step]
+          rfl
+        unfold FnLift.kill_y_loop
+        rw [loop.eq_1]
+        change Std.bind (FnLift.kill_y_loop.body state y) _ = _
+        rw [bodyRun, bind_ok]
+        exact continued
+      · unfold FnLift.kill_y_loop
+        rw [loop.eq_1]
+        simp only [FnLift.kill_y_loop.body, ite_eq_right inside, bind_ok]
+        exact ⟨_, rfl⟩
+  obtain ⟨_, walked⟩ := walk _ state 0#u32 sized rfl
+  unfold FnLift.kill_y
+  rw [walked, bind_ok]
+  exact ⟨_, rfl⟩
 
 private theorem registers_agree_iff {state : FnLift} {entry : List ssa.ValId}
     {source target : RegFile} :

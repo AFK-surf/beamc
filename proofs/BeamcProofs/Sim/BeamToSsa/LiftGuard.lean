@@ -625,6 +625,11 @@ theorem linked_guard_site {p : ssa.SsaProgram} {external : Exports}
     LiftCfgSim.compacted_guard_block fits compacted row reached read last noEdge branch
   obtain ⟨base, entry, actual, term, translated, exit, atCode, atTerm⟩ :=
     LiftSsaExt.linked_block projected installed finalRow finalRead
+  change LiftSsaExt.instr p.atom_table.val f base entry instruction (CoreToFullSsa.programLink p) =
+    some actual at translated
+  change (code f.mod_atom.val)[CoreToFullSsa.blockPc f base dense.val + index]? = some actual at atCode
+  change (code f.mod_atom.val)[CoreToFullSsa.blockPc f base dense.val + final.instrs.val.length]? =
+    some (.reference (.control term)) at atTerm
   rw [finalBranch] at exit
   change (do
     let yesEdge ← CoreToFullSsa.edge f base entry yesDense yesArgs.val

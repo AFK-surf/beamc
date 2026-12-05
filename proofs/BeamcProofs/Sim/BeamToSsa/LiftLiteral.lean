@@ -667,6 +667,53 @@ private theorem compaction_phases {source output : alloc.vec.Vec ssa.SsaBlock}
       exact ⟨map, order, visited, ids, count, dense, headers, resize, pushed, discovery, number,
         LiftLayout.remap_blocks rfl moved, headersFound, LiftCompaction.mark_all_headers_spec didMark⟩
 
+/-- Follow the real discovery and numbering tables through the successful
+compaction. The retention conclusion needs a mark at the requested row,
+independently of the length of the entire source table. -/
+theorem compacted_discovered_rows {source output : alloc.vec.Vec ssa.SsaBlock}
+    (run : ssa.verify.compact_and_mark_loops_core source = ok (.Ok output)) :
+    ∃ (initial queue visited ids : alloc.vec.Vec U32) (count : U32),
+      alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new U32) source.len
+        ssa.verify.NONE = ok initial ∧
+      alloc.vec.Vec.push (alloc.vec.Vec.new U32) 0#u32 = ok queue ∧
+      ssa.verify.compact_and_mark_loops_core_loop0 source source.len
+        (initial.set 0#usize 0#u32) queue 0#usize false = ok (visited, false) ∧
+      ssa.verify.compact_ids (alloc.vec.Vec.deref visited) = ok (ids, count) ∧
+      ∀ i (original : ssa.SsaBlock), source.val[i]? = some original → BeamcProofs.Ssa.marked visited.val i →
+        ∃ (id : U32) (moved final : ssa.SsaBlock) (header : Bool),
+          ids.val[i]? = some id ∧ id.val = LiftNumbering.reachableRank visited.val i ∧
+          LiftLayout.RemappedBlock ids id original moved ∧ output.val[id.val]? = some final ∧
+          final.id = id ∧ final.params = original.params ∧ final.term = moved.term ∧
+          final.instrs.val = LiftCompaction.headerInstructions header moved.instrs.val := by
+  obtain ⟨initial, queue, visited, ids, count, dense, flags, resized, pushed, discovered,
+    numbered, layout, _, marked⟩ := compaction_phases run
+  refine ⟨initial, queue, visited, ids, count, resized, pushed, discovered, numbered, ?_⟩
+  intro i original read retained
+  have inside := BeamcProofs.Ssa.marked_in_range retained
+  have nonSentinel : visited.val[i] ≠ ssa.verify.NONE := by
+    simpa only [BeamcProofs.Ssa.marked, BeamcProofs.Ssa.slot_of_lt inside] using retained
+  have inSlice : i < (alloc.vec.Vec.deref visited).val.length := by simpa only [BeamcProofs.Ssa.deref_val] using inside
+  have markedSlice : (alloc.vec.Vec.deref visited).val[i] ≠ ssa.verify.NONE := by
+    simpa only [BeamcProofs.Ssa.deref_val] using nonSentinel
+  obtain ⟨assigned, rankBound⟩ := LiftNumbering.compact_ids_reachable numbered inSlice markedSlice
+  have ranks := LiftNumbering.compact_ids_same_rank numbered i (by simpa only [BeamcProofs.Ssa.deref_val] using Nat.le_of_lt inside)
+  rw [BeamcProofs.Ssa.deref_val] at assigned rankBound ranks
+  cases idAt : ids.val[i]? with
+  | none => simp [idAt] at assigned
+  | some id =>
+    have idRank : id.val = LiftNumbering.reachableRank visited.val i := by simpa [idAt] using assigned
+    have live : id ≠ ssa.verify.NONE := by
+      intro none
+      have upper : count.val ≤ ssa.verify.NONE.val := by rw [BeamcProofs.Ssa.none_val]; scalar_tac
+      rw [← idRank, none] at rankBound
+      omega
+    obtain ⟨moved, movedAt, remap⟩ := layout.2 i (List.getElem?_eq_some_iff.mp read).1 id original idAt live read
+    rw [ranks, ← idRank] at movedAt
+    obtain ⟨final, header, finalAt, _, shape, instructions⟩ := marked.2 _ _ movedAt
+    exact ⟨id, moved, final, header, rfl, idRank, remap, finalAt,
+      by rw [shape]; exact remap.1,
+      by rw [shape]; exact remap.2.1, by rw [shape], instructions⟩
+
 /-- Literal relocation commutes with the real compactor, including edge
 renumbering, deletion of unreachable blocks and insertion of loop checks. -/
 theorem relocated_compaction {base delta : U32}
@@ -918,7 +965,7 @@ theorem apply_hstack_relocated {base delta : U32} {source shifted after shiftedA
       congrArg (fun s : FnLift => { s with hstack := next }) related.fields,
       related.blockCount, related.blocks⟩
 
-private theorem emit_fields {state after : FnLift} {instruction : ssa.SsaInstr}
+theorem emit_fields {state after : FnLift} {instruction : ssa.SsaInstr}
     (run : FnLift.emit state instruction = ok after) :
     after = { state with blocks := after.blocks } ∧
       match state.cur with
@@ -2821,8 +2868,380 @@ theorem handler_instruction_relocated {base delta : U32} {source shifted after s
               obtain ⟨rfl, rfl, rfl, rfl⟩ := right
               exact ⟨rfl, finalPair, rfl, rfl⟩
 
+private abbrev HandlerBlockCursor := FnLift × alloc.vec.Vec U32 × HandlerStack × Usize
+
+private abbrev HandlerBlockResult :=
+  core.result.Result Bool CompileError × FnLift × alloc.vec.Vec U32 × HandlerStack
+
+private def handlerBlockBody (input : LiftInput) (stop : Usize) (cursor : HandlerBlockCursor) :=
+  FnLift.handler_reaches_block_end_loop.body input.atoms input.extra input.m input.mc input.lits stop
+    cursor.1 cursor.2.1 cursor.2.2.1 cursor.2.2.2
+
+/-- The production block walker processes equal pending handler work until
+the same terminator or bytecode boundary, with related lifter states. -/
+theorem handler_reaches_end_relocated {base delta : U32} {original shifted final movedFinal : FnLift}
+    {input movedInput : LiftInput} {work finalWork movedWork : alloc.vec.Vec U32}
+    {handlers finalStack movedStack : HandlerStack} {start stop : Usize} {reached movedReached : Bool}
+    (related : RelatedStates base delta original shifted) (sameModule : input.m = movedInput.m)
+    (forward : FnLift.handler_reaches_block_end original input work handlers start stop =
+      ok (.Ok reached, final, finalWork, finalStack))
+    (shiftedRun : FnLift.handler_reaches_block_end shifted movedInput work handlers start stop =
+      ok (.Ok movedReached, movedFinal, movedWork, movedStack)) :
+    reached = movedReached ∧ RelatedStates base delta final movedFinal ∧
+      finalWork = movedWork ∧ finalStack = movedStack := by
+  let first := handlerBlockBody input stop
+  let second := handlerBlockBody movedInput stop
+  let goal : HandlerBlockResult := (.Ok movedReached, movedFinal, movedWork, movedStack)
+  let inv (cursor : HandlerBlockCursor) := ∃ moved, RelatedStates base delta cursor.1 moved ∧
+    loop second (moved, cursor.2.1, cursor.2.2.1, cursor.2.2.2) = ok goal
+  let post (out : HandlerBlockResult) := ∀ reached, out.1 = .Ok reached →
+    reached = movedReached ∧ RelatedStates base delta out.2.1 movedFinal ∧
+      out.2.2.1 = movedWork ∧ out.2.2.2 = movedStack
+  have sameAdvance (moved : FnLift) (work : alloc.vec.Vec U32)
+      (stack : HandlerStack) (index : Usize) (inside : ¬ stop ≤ index)
+      (more : loop second (moved, work, stack, index) = ok goal) :
+      ∃ keep after pending handlers,
+        FnLift.handler_instruction moved movedInput work stack index = ok (.Ok keep, after, pending, handlers) ∧
+        (keep = true → ∀ next, index + 1#usize = ok next →
+          loop second (after, pending, handlers, next) = ok goal) ∧
+        (keep = false → goal = (.Ok false, after, pending, handlers)) := by
+    rw [loop.eq_1] at more
+    simp only [second, handlerBlockBody, FnLift.handler_reaches_block_end_loop.body,
+      ge_iff_le, ite_eq_right inside] at more
+    obtain ⟨flow, one, more⟩ := (bind_eq_ok _ _ _).mp more
+    obtain ⟨⟨status, after, pending, handlers⟩, emitted, one⟩ := (bind_eq_ok _ _ _).mp one
+    cases status with
+    | Err err =>
+      obtain rfl := (Result.ok_injective one).symm
+      cases congrArg Prod.fst (Result.ok_injective more)
+    | Ok keep =>
+      cases keep with
+      | false =>
+        obtain rfl := (Result.ok_injective one).symm
+        exact ⟨false, after, pending, handlers, emitted, by simp,
+          fun _ => (Result.ok_injective more).symm⟩
+      | true =>
+        refine ⟨true, after, pending, handlers, emitted, ?_, by simp⟩
+        intro _ next added
+        change Std.bind (index + 1#usize) _ = _ at one
+        rw [added, bind_ok] at one
+        obtain rfl := (Result.ok_injective one).symm
+        exact more
+  have left : loop first (original, work, handlers, start) = ok (.Ok reached, final, finalWork, finalStack) := forward
+  have right : loop second (shifted, work, handlers, start) = ok goal := shiftedRun
+  apply loop_success first inv post ?_ ?_ (original, work, handlers, start) _
+    ⟨shifted, related, right⟩ left reached rfl
+  · rintro ⟨state, work, stack, index⟩ next ⟨moved, related, more⟩ step
+    simp only [first, handlerBlockBody, FnLift.handler_reaches_block_end_loop.body, ge_iff_le] at step
+    split at step
+    · cases Result.ok_injective step
+    · rename_i inside
+      obtain ⟨⟨status, after, pending, handlers⟩, emitted, step⟩ := (bind_eq_ok _ _ _).mp step
+      cases status with
+      | Err err => cases Result.ok_injective step
+      | Ok keep =>
+        cases keep with
+        | false => cases Result.ok_injective step
+        | true =>
+          obtain ⟨cursor, increment, step⟩ := (bind_eq_ok _ _ _).mp step
+          obtain rfl := ControlFlow.cont.inj (Result.ok_injective step)
+          obtain ⟨movedKeep, movedAfter, movedPending, movedHandlers, movedStep, continues, _⟩ :=
+            sameAdvance moved work stack index inside more
+          obtain ⟨rfl, relation, rfl, rfl⟩ := handler_instruction_relocated related sameModule emitted movedStep
+          exact ⟨movedAfter, relation, continues rfl cursor increment⟩
+  · rintro ⟨state, work, stack, index⟩ out ⟨moved, related, more⟩ step reached closed
+    simp only [first, handlerBlockBody, FnLift.handler_reaches_block_end_loop.body, ge_iff_le] at step
+    split at step
+    · rename_i boundary
+      obtain rfl := ControlFlow.done.inj (Result.ok_injective step)
+      cases closed
+      rw [loop.eq_1] at more
+      simp only [second, handlerBlockBody, FnLift.handler_reaches_block_end_loop.body, ge_iff_le,
+        ite_eq_left boundary, bind_ok] at more
+      have same := Result.ok_injective more
+      change (core.result.Result.Ok true, moved, work, stack) = (core.result.Result.Ok movedReached, movedFinal, movedWork, movedStack) at same
+      simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at same
+      obtain ⟨rfl, rfl, rfl, rfl⟩ := same
+      exact ⟨rfl, related, rfl, rfl⟩
+    · rename_i inside
+      obtain ⟨⟨status, after, pending, handlers⟩, emitted, step⟩ := (bind_eq_ok _ _ _).mp step
+      cases status with
+      | Err err =>
+        obtain rfl := ControlFlow.done.inj (Result.ok_injective step)
+        cases closed
+      | Ok keep =>
+        cases keep with
+        | true =>
+          obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+          cases Result.ok_injective step
+        | false =>
+          obtain rfl := ControlFlow.done.inj (Result.ok_injective step)
+          cases closed
+          obtain ⟨movedKeep, movedAfter, movedPending, movedHandlers, movedStep, _, ends⟩ :=
+            sameAdvance moved work stack index inside more
+          obtain ⟨rfl, relation, rfl, rfl⟩ := handler_instruction_relocated related sameModule emitted movedStep
+          have same := ends rfl
+          change (core.result.Result.Ok movedReached, movedFinal, movedWork, movedStack) = (core.result.Result.Ok false, movedAfter, pending, handlers) at same
+          simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at same
+          obtain ⟨rfl, rfl, rfl, rfl⟩ := same
+          exact ⟨rfl, relation, rfl, rfl⟩
+
+/-- Relocation preserves one full pop from the handler-analysis worklist:
+the entry lookup, intra-block walk and possible fallthrough enqueue. -/
+theorem handler_block_relocated {base delta : U32} {source moved after movedAfter : FnLift}
+    {input movedInput : LiftInput} {work nextWork movedWork : alloc.vec.Vec U32} {block : Usize}
+    (related : RelatedStates base delta source moved) (sameModule : input.m = movedInput.m)
+    (run : FnLift.handler_block source input work block = ok (.Ok (), after, nextWork))
+    (movedRun : FnLift.handler_block moved movedInput work block = ok (.Ok (), movedAfter, movedWork)) :
+    RelatedStates base delta after movedAfter ∧ nextWork = movedWork := by
+  have entryEq := congrArg FnLift.entry_state related.fields
+  have startEq := congrArg FnLift.bstart related.fields
+  have endEq := congrArg FnLift.bend related.fields
+  change moved.entry_state = source.entry_state at entryEq
+  change moved.bstart = source.bstart at startEq
+  change moved.bend = source.bend at endEq
+  unfold FnLift.handler_block at run movedRun
+  rw [entryEq] at movedRun
+  obtain ⟨entry, found, run⟩ := (bind_eq_ok _ _ _).mp run
+  rw [found, bind_ok] at movedRun
+  cases entry with
+  | none =>
+    have left := Result.ok_injective run
+    have right := Result.ok_injective movedRun
+    cases (Prod.mk.inj left).2
+    cases (Prod.mk.inj right).2
+    exact ⟨related, rfl⟩
+  | some stack =>
+    dsimp only at movedRun
+    obtain ⟨initial, cloned, run⟩ := (bind_eq_ok _ _ _).mp run
+    rw [cloned, bind_ok] at movedRun
+    obtain ⟨start, startAt, run⟩ := (bind_eq_ok _ _ _).mp run
+    rw [startEq, startAt, bind_ok] at movedRun
+    obtain ⟨stop, stopAt, run⟩ := (bind_eq_ok _ _ _).mp run
+    rw [endEq, stopAt, bind_ok] at movedRun
+    obtain ⟨⟨status, current, pending, last⟩, walked, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨⟨movedStatus, movedCurrent, movedPending, movedLast⟩, movedWalked, movedRun⟩ :=
+      (bind_eq_ok _ _ _).mp movedRun
+    cases status with
+    | Err err => simp [core.result.Result.Insts.CoreOpsTry.branch,
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual, bind_ok] at run
+    | Ok finished =>
+      cases movedStatus with
+      | Err err => simp [core.result.Result.Insts.CoreOpsTry.branch,
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual, bind_ok] at movedRun
+      | Ok movedFinished =>
+        obtain ⟨rfl, paired, rfl, rfl⟩ := handler_reaches_end_relocated related sameModule walked movedWalked
+        change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue finished)) _ = _ at run movedRun
+        rw [bind_ok] at run movedRun
+        cases finished
+        · have left := Result.ok_injective run
+          have right := Result.ok_injective movedRun
+          cases (Prod.mk.inj left).2
+          cases (Prod.mk.inj right).2
+          exact ⟨paired, rfl⟩
+        · dsimp only at movedRun
+          obtain ⟨next, advance, run⟩ := (bind_eq_ok _ _ _).mp run
+          rw [advance, bind_ok] at movedRun
+          have startEq := congrArg FnLift.bstart paired.fields
+          have endEq := congrArg FnLift.bend paired.fields
+          change movedCurrent.bstart = current.bstart at startEq
+          change movedCurrent.bend = current.bend at endEq
+          rw [startEq] at movedRun
+          by_cases inside : next < alloc.vec.Vec.len current.bstart
+          · simp only [ite_eq_left inside] at run movedRun
+            obtain ⟨index, found, run⟩ := (bind_eq_ok _ _ _).mp run
+            rw [endEq, found, bind_ok] at movedRun
+            obtain ⟨⟨status, state, pending⟩, scheduled, run⟩ := (bind_eq_ok _ _ _).mp run
+            cases status with
+            | Err err => simp [core.result.Result.Insts.CoreOpsTry.branch,
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual, bind_ok] at run
+            | Ok unitValue =>
+              cases unitValue
+              obtain ⟨movedState, scheduledMoved, finalPair⟩ :=
+                propagate_handler_relocated (shiftedInput := movedInput) paired scheduled
+              rw [scheduledMoved, bind_ok] at movedRun
+              change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue ())) _ = _ at run movedRun
+              rw [bind_ok] at run movedRun
+              cases (Prod.mk.inj (Result.ok_injective run)).2
+              cases (Prod.mk.inj (Result.ok_injective movedRun)).2
+              exact ⟨finalPair, rfl⟩
+          · simp only [ite_eq_right inside] at run movedRun
+            cases (Prod.mk.inj (Result.ok_injective run)).2
+            cases (Prod.mk.inj (Result.ok_injective movedRun)).2
+            exact ⟨paired, rfl⟩
+
+private def handlerAnalysisBody (input : LiftInput) (cursor : HandlerWorkCursor) :=
+  FnLift.handler_analysis_loop.body input.atoms input.extra input.m.name input.m.atoms input.m.exports
+    input.m.imports input.m.funs input.m.literals input.m.records input.m.lines input.m.type_chunk
+    input.m.code input.m.max_opcode input.m.label_count input.m.function_count input.m.locals
+    input.m.strings input.m.line_files input.m.meta_chunk input.m.attr_chunk input.m.cinf_chunk
+    input.m.on_load input.m.nifs input.m.code_format input.mc input.lits cursor.1 cursor.2.1 cursor.2.2
+
+/-- The production outer analysis loop consumes the same sequence of block
+indices in both runs, even when a normal or exceptional edge extends the queue. -/
+theorem handler_analysis_walk_relocated {base delta : U32} {source moved after movedAfter : FnLift}
+    {input movedInput : LiftInput} {work : alloc.vec.Vec U32} {index : Usize}
+    (related : RelatedStates base delta source moved) (sameModule : input.m = movedInput.m)
+    (run : loop (handlerAnalysisBody input) (source, work, index) = ok (.Ok (), after))
+    (movedRun : loop (handlerAnalysisBody movedInput) (moved, work, index) = ok (.Ok (), movedAfter)) :
+    RelatedStates base delta after movedAfter := by
+  let first := handlerAnalysisBody input
+  let second := handlerAnalysisBody movedInput
+  let inv (cursor : HandlerWorkCursor) := ∃ shifted, RelatedStates base delta cursor.1 shifted ∧
+    loop second (shifted, cursor.2.1, cursor.2.2) = ok (.Ok (), movedAfter)
+  let post (out : core.result.Result Unit CompileError × FnLift) := out.1 = .Ok () →
+    RelatedStates base delta out.2 movedAfter
+  refine loop_success first inv post ?_ ?_ (source, work, index) (.Ok (), after)
+    ⟨moved, related, movedRun⟩ run rfl
+  · rintro ⟨state, pending, wi⟩ next ⟨shifted, relation, more⟩ step
+    simp only [first, handlerAnalysisBody, FnLift.handler_analysis_loop.body] at step
+    split at step
+    · rename_i inside
+      obtain ⟨item, indexed, step⟩ := (bind_eq_ok _ _ _).mp step
+      simp only [lift, bind_ok] at step
+      obtain ⟨wi', advanced, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨⟨status, current, work'⟩, visited, step⟩ := (bind_eq_ok _ _ _).mp step
+      have visited' : FnLift.handler_block state input pending (UScalar.cast .Usize item) =
+        ok (status, current, work') := visited
+      cases status with
+      | Err err =>
+        simp [core.result.Result.Insts.CoreOpsTry.branch,
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual, bind_ok] at step
+      | Ok unitValue =>
+        cases unitValue
+        change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue ())) _ = _ at step
+        rw [bind_ok] at step
+        obtain rfl := ControlFlow.cont.inj (Result.ok_injective step)
+        rw [loop.eq_1] at more
+        simp only [second, handlerAnalysisBody, FnLift.handler_analysis_loop.body,
+          ite_eq_left inside, indexed, lift, advanced, bind_ok] at more
+        obtain ⟨flow, call, more⟩ := (bind_eq_ok _ _ _).mp more
+        obtain ⟨⟨status, shiftedCurrent, shiftedWork⟩, shiftedVisited, call⟩ :=
+          (bind_eq_ok _ _ _).mp call
+        have shiftedVisited' : FnLift.handler_block shifted movedInput pending (UScalar.cast .Usize item) =
+          ok (status, shiftedCurrent, shiftedWork) := shiftedVisited
+        cases status with
+        | Err err =>
+          simp [core.result.Result.Insts.CoreOpsTry.branch,
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual, bind_ok] at call
+          subst flow
+          cases congrArg Prod.fst (Result.ok_injective more)
+        | Ok unitValue =>
+          cases unitValue
+          obtain ⟨pair, rfl⟩ := handler_block_relocated relation sameModule visited' shiftedVisited'
+          change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue ())) _ = _ at call
+          rw [bind_ok] at call
+          obtain rfl := (Result.ok_injective call).symm
+          exact ⟨shiftedCurrent, pair, more⟩
+    · cases Result.ok_injective step
+  · rintro ⟨state, pending, wi⟩ out ⟨shifted, relation, more⟩ step closed
+    simp only [first, handlerAnalysisBody, FnLift.handler_analysis_loop.body] at step
+    split at step
+    · obtain ⟨item, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      simp only [lift, bind_ok] at step
+      obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨⟨status, _, _⟩, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      cases status with
+      | Err err =>
+        simp [core.result.Result.Insts.CoreOpsTry.branch,
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual, bind_ok] at step
+        subst out
+        cases closed
+      | Ok unitValue =>
+        cases unitValue
+        change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue ())) _ = _ at step
+        rw [bind_ok] at step
+        cases Result.ok_injective step
+    · rename_i done
+      obtain rfl := ControlFlow.done.inj (Result.ok_injective step)
+      rw [loop.eq_1] at more
+      simp only [second, handlerAnalysisBody, FnLift.handler_analysis_loop.body, ite_eq_right done, bind_ok] at more
+      cases (Prod.mk.inj (Result.ok_injective more)).2
+      exact relation
+
+/-- Pair the actual function-entry seeding and handler worklist through the
+end of production handler analysis. -/
+theorem handler_analysis_relocated {base delta : U32} {source shifted after shiftedAfter : FnLift}
+    {input shiftedInput : LiftInput}
+    (related : RelatedStates base delta source shifted) (sameModule : input.m = shiftedInput.m)
+    (run : FnLift.handler_analysis source input = ok (.Ok (), after))
+    (shiftedRun : FnLift.handler_analysis shifted shiftedInput = ok (.Ok (), shiftedAfter)) :
+    RelatedStates base delta after shiftedAfter := by
+  have entries := congrArg FnLift.entry_state related.fields
+  have begins := congrArg FnLift.bstart related.fields
+  have function := congrArg FnLift.fi related.fields
+  change shifted.entry_state = source.entry_state at entries
+  change shifted.bstart = source.bstart at begins
+  change shifted.fi = source.fi at function
+  unfold FnLift.handler_analysis at run shiftedRun
+  obtain ⟨initial, resized, run⟩ := (bind_eq_ok _ _ _).mp run
+  let inst := core.option.Option.Insts.CoreCloneClone
+    (core.clone.CloneallocvecVec (BuiltinClone (U32 × U32 × Bool)))
+  have shiftedResize : alloc.vec.Vec.resize inst shifted.entry_state shifted.bstart.len none = ok initial := by
+    rw [entries, begins]
+    exact resized
+  change Std.bind (alloc.vec.Vec.resize inst shifted.entry_state shifted.bstart.len none) _ = _ at shiftedRun
+  rw [shiftedResize, bind_ok] at shiftedRun
+  let left := { source with entry_state := initial }
+  let right := { shifted with entry_state := initial }
+  have initialization : RelatedStates base delta left right :=
+    ⟨related.originalBase, related.shiftedBase,
+      congrArg (fun state : FnLift => { state with entry_state := initial }) related.fields,
+      related.blockCount, related.blocks⟩
+  change Std.bind (FnLift.propagate left input (alloc.vec.Vec.new U32) 0#usize
+    (alloc.vec.Vec.new (U32 × U32 × Bool)) source.fi.start) _ = _ at run
+  change Std.bind (FnLift.propagate right shiftedInput (alloc.vec.Vec.new U32) 0#usize
+    (alloc.vec.Vec.new (U32 × U32 × Bool)) shifted.fi.start) _ = _ at shiftedRun
+  rw [function] at shiftedRun
+  obtain ⟨⟨status, seeded, work⟩, seededRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  cases status with
+  | Err err => simp [core.result.Result.Insts.CoreOpsTry.branch,
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual, bind_ok] at run
+  | Ok unitValue =>
+    cases unitValue
+    obtain ⟨shiftedSeeded, movedSeed, pair⟩ :=
+      propagate_handler_relocated (shiftedInput := shiftedInput) initialization seededRun
+    rw [movedSeed, bind_ok] at shiftedRun
+    change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue ())) _ = _ at run shiftedRun
+    rw [bind_ok] at run shiftedRun
+    have info := congrArg FnLift.fi pair.fields
+    change shiftedSeeded.fi = seeded.fi at info
+    rw [info, ← sameModule] at shiftedRun
+    obtain ⟨index, next, run⟩ := (bind_eq_ok _ _ _).mp run
+    rw [next, bind_ok] at shiftedRun
+    obtain ⟨ins, read, run⟩ := (bind_eq_ok _ _ _).mp run
+    rw [read, bind_ok] at shiftedRun
+    obtain ⟨arg, atArg, run⟩ := (bind_eq_ok _ _ _).mp run
+    rw [atArg, bind_ok] at shiftedRun
+    obtain ⟨label, decoded, run⟩ := (bind_eq_ok _ _ _).mp run
+    rw [decoded, bind_ok] at shiftedRun
+    simp only [lift, bind_ok] at run shiftedRun
+    obtain ⟨result, atBlock, run⟩ := (bind_eq_ok _ _ _).mp run
+    rw [handler_label_relocated pair sameModule, atBlock, bind_ok] at shiftedRun
+    cases result with
+    | Err err => simp [core.result.Result.Insts.CoreOpsTry.branch,
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual, bind_ok] at run
+    | Ok block =>
+      change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue block)) _ = _ at run shiftedRun
+      rw [bind_ok] at run shiftedRun
+      obtain ⟨⟨status, started, pending⟩, enqueued, run⟩ := (bind_eq_ok _ _ _).mp run
+      cases status with
+      | Err err => simp [core.result.Result.Insts.CoreOpsTry.branch,
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual, bind_ok] at run
+      | Ok unitValue =>
+        cases unitValue
+        obtain ⟨shiftedStarted, movedEnqueue, complete⟩ :=
+          propagate_handler_relocated (shiftedInput := shiftedInput) pair enqueued
+        change Std.bind (FnLift.propagate shiftedSeeded shiftedInput work block
+          (alloc.vec.Vec.new (U32 × U32 × Bool)) seeded.fi.info_idx) _ = _ at shiftedRun
+        rw [movedEnqueue, bind_ok] at shiftedRun
+        change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue ())) _ = _ at run shiftedRun
+        rw [bind_ok] at run shiftedRun
+        rw [sameModule] at shiftedRun
+        exact handler_analysis_walk_relocated complete sameModule run shiftedRun
+
 /-- Relocation through the actual preparation pipeline reduces to the
-two worklists that mutate guard facts and exception handlers. -/
+worklist that mutates guard facts. -/
 theorem prepared_states_relocated {input shiftedInput : LiftInput} {info : ssa.program.FuncInfo}
     {ready movedReady : FnLift} {delta : U32}
     (sameModule : input.m = shiftedInput.m)
@@ -2835,11 +3254,7 @@ theorem prepared_states_relocated {input shiftedInput : LiftInput} {info : ssa.p
       FnLift.prune_guard_failures source input = ok (.Ok (), after) →
       FnLift.prune_guard_failures shifted shiftedInput = ok (.Ok (), shiftedAfter) →
       RelatedStates (UScalar.cast .U32 (Slice.len input.lits)) delta after shiftedAfter)
-    (handlers : ∀ source shifted after shiftedAfter,
-      RelatedStates (UScalar.cast .U32 (Slice.len input.lits)) delta source shifted →
-      FnLift.handler_analysis source input = ok (.Ok (), after) →
-      FnLift.handler_analysis shifted shiftedInput = ok (.Ok (), shiftedAfter) →
-      RelatedStates (UScalar.cast .U32 (Slice.len input.lits)) delta after shiftedAfter) :
+ :
     RelatedStates (UScalar.cast .U32 (Slice.len input.lits)) delta ready movedReady := by
   obtain ⟨labels, split, layout, effects, pruned, handled, labelRun, splitRun, layoutRun, effectRun,
     pruneRun, handlerRun, liveRun⟩ := prepared
@@ -2852,7 +3267,7 @@ theorem prepared_states_relocated {input shiftedInput : LiftInput} {info : ssa.p
   have layoutAgreement := layout_relocated splitAgreement sameModule layoutRun movedLayoutRun
   have effectAgreement := effects_relocated layoutAgreement sameModule effectRun movedEffectRun
   have pruneAgreement := prune _ _ _ _ effectAgreement pruneRun movedPruneRun
-  have handlerAgreement := handlers _ _ _ _ pruneAgreement handlerRun movedHandlerRun
+  have handlerAgreement := handler_analysis_relocated pruneAgreement sameModule handlerRun movedHandlerRun
   exact liveness_relocated handlerAgreement liveRun movedLiveRun
 
 private def resetBlockFields (state : FnLift) (regs : alloc.vec.Vec (Option ssa.ValId)) :=
