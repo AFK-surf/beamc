@@ -145,6 +145,28 @@ impl Read {
         }
     }
 
+    /// Like `for_get`, also accepting non-power-of-two byte-multiple widths
+    /// (`24 | 40 | 48 | 56`) when the caller provides 3 distinct registers
+    /// (`dst`, `base`, `index`) to compose bounded sub-loads without over-reading.
+    pub(super) fn for_heap_get(kind: BsKind, bits: u64, flags: u32) -> Option<Self> {
+        if let Some(read) = Self::for_get(kind, bits, flags) {
+            return Some(read);
+        }
+        match kind {
+            BsKind::Integer if matches!(bits, 24 | 40 | 48 | 56) => Some(Self {
+                bits: bits as u8,
+                ascii: false,
+                little: flags & (BS_FLAG_LITTLE | BS_FLAG_NATIVE) != 0,
+                signed: flags & BS_FLAG_SIGNED != 0,
+            }),
+            _ => None,
+        }
+    }
+
+    pub(super) fn is_pow2_bytes(self) -> bool {
+        (self.bits / 8).is_power_of_two()
+    }
+
     pub(super) fn is_utf8(self) -> bool {
         self.ascii
     }
@@ -154,33 +176,75 @@ impl Read {
     }
 
     pub(super) fn load(self, s: &mut Sel, dst: u8, base: u8, index: u8) {
-        emit(
-            s,
-            MachOp::LoadIdx {
-                dst,
-                base,
-                index,
-                size: self.bits / 8,
-            },
-        );
-        if !self.little && self.bits > 8 {
+        self.load_with_remaining(s, dst, base, index, None);
+    }
+
+    pub(super) fn load_with_remaining(
+        self,
+        s: &mut Sel,
+        dst: u8,
+        base: u8,
+        index: u8,
+        remaining: Option<u8>,
+    ) {
+        let total_bytes = self.bits / 8;
+        if total_bytes.is_power_of_two() {
             emit(
                 s,
-                MachOp::Bswap {
+                MachOp::LoadIdx {
                     dst,
-                    wide: self.bits == 64,
+                    base,
+                    index,
+                    size: total_bytes,
                 },
             );
-            if self.bits == 16 {
+            if !self.little && self.bits > 8 {
                 emit(
                     s,
-                    MachOp::Shift {
-                        op: ShiftOp::Shr,
+                    MachOp::Bswap {
                         dst,
-                        amt: 16,
+                        wide: self.bits == 64,
                     },
                 );
+                if self.bits == 16 {
+                    emit(
+                        s,
+                        MachOp::Shift {
+                            op: ShiftOp::Shr,
+                            dst,
+                            amt: 16,
+                        },
+                    );
+                }
             }
+        } else if let Some(rem_reg) = remaining {
+            // Fast path when a wider power-of-two load stays within the binary bounds
+            // (e.g., 8-byte load for 40/48/56-bit reads, 4-byte load for 24-bit reads).
+            // Only the final < wide_bytes tail of the buffer takes the cold bounded path.
+            let wide_bytes = if total_bytes < 4 { 4u8 } else { 8u8 };
+            let wide_bits = i32::from(wide_bytes) * 8;
+            let bounded = new_label(s);
+            let loaded = new_label(s);
+            emit(s, MachOp::CmpRI { a: rem_reg, imm: wide_bits });
+            emit(s, MachOp::Jcc { cond: Cond::Ult, label: bounded });
+            emit(s, MachOp::LoadIdx { dst, base, index, size: wide_bytes });
+            if !self.little {
+                emit(s, MachOp::Bswap { dst, wide: wide_bytes == 8 });
+                emit(s, MachOp::Shift { op: ShiftOp::Shr, dst, amt: (wide_bits as u8) - self.bits });
+            } else {
+                let shift = 64 - self.bits;
+                emit(s, MachOp::Shift { op: ShiftOp::Shl, dst, amt: shift });
+                emit(s, MachOp::Shift { op: ShiftOp::Shr, dst, amt: shift });
+            }
+            emit(s, MachOp::Label(loaded));
+            let was_cold = s.in_cold;
+            s.in_cold = true;
+            emit(s, MachOp::Label(bounded));
+            self.load_bounded_multi(s, dst, base, index, total_bytes);
+            emit(s, MachOp::Jmp { label: loaded });
+            s.in_cold = was_cold;
+        } else {
+            self.load_bounded_multi(s, dst, base, index, total_bytes);
         }
         if self.signed && self.bits < 64 {
             let shift = 64 - self.bits;
@@ -200,6 +264,39 @@ impl Read {
                     amt: shift,
                 },
             );
+        }
+    }
+
+    fn load_bounded_multi(self, s: &mut Sel, dst: u8, base: u8, index: u8, total_bytes: u8) {
+        // Compose bounded 4/2/1-byte loads for 3/5/6/7-byte integers (24/40/48/56 bits)
+        // without reading past the slice end. Caller guarantees `dst`, `base`, `index`
+        // are distinct and `base`/`index` are dead after this call.
+        emit(s, MachOp::AluRR { op: AluOp::Add, dst: base, src: index });
+        let mut rem = total_bytes;
+        let mut off: u64 = 0;
+        let mut shift: u8 = 0;
+        while rem > 0 {
+            let size = if rem >= 4 { 4 } else if rem >= 2 { 2 } else { 1 };
+            let target = if off == 0 { dst } else { index };
+            emit(s, MachOp::MovRI { dst: index, imm: off });
+            emit(s, MachOp::LoadIdx { dst: target, base, index, size });
+            if !self.little && size > 1 {
+                emit(s, MachOp::Bswap { dst: target, wide: false });
+                if size == 2 {
+                    emit(s, MachOp::Shift { op: ShiftOp::Shr, dst: target, amt: 16 });
+                }
+            }
+            if off != 0 {
+                if self.little {
+                    emit(s, MachOp::Shift { op: ShiftOp::Shl, dst: index, amt: shift });
+                } else {
+                    emit(s, MachOp::Shift { op: ShiftOp::Shl, dst, amt: size * 8 });
+                }
+                emit(s, MachOp::AluRR { op: AluOp::Or, dst, src: index });
+            }
+            off += u64::from(size);
+            shift += size * 8;
+            rem -= size;
         }
     }
 
@@ -529,5 +626,81 @@ mod tests {
         assert_eq!((empty.min, empty.max), (0, 0));
         assert!(integer_range(60, 0).is_none());
         assert!(integer_range(u64::MAX, 0).is_none());
+    }
+
+    #[test]
+    fn inlines_non_pow2_byte_multiple_heap_integer_reads() {
+        for &(bits, flags) in &[
+            (24i64, 0u32),
+            (24, BS_FLAG_LITTLE),
+            (24, BS_FLAG_SIGNED),
+            (40, 0),
+            (48, BS_FLAG_LITTLE | BS_FLAG_SIGNED),
+            (56, 0),
+            (56, BS_FLAG_LITTLE),
+            (56, BS_FLAG_SIGNED),
+        ] {
+            let ctx = ValId(0);
+            let width = ValId(1);
+            let dst = ValId(2);
+            let function = SsaFunction {
+                id: FuncId(0),
+                mod_atom: 0,
+                fun_atom: 0,
+                arity: 1,
+                conv: CallConv::Boxed,
+                param_types: vec![ValType::Term],
+                ret_types: vec![ValType::Term],
+                val_types: vec![ValType::Term; 3],
+                blocks: vec![SsaBlock {
+                    id: BlockId(0),
+                    params: vec![ctx],
+                    instrs: vec![
+                        SsaInstr::ConstSmall { dst: width, val: bits },
+                        SsaInstr::Prim {
+                            dsts: vec![dst],
+                            op: PrimOp::BsGet { kind: BsKind::Integer, unit: 1, flags },
+                            args: vec![ctx, width],
+                            fail: None,
+                        },
+                    ],
+                    term: SsaTerm::Return(vec![dst]),
+                }],
+            };
+            let program = LowProgram {
+                atom_table: vec!["fixture".into()],
+                functions: vec![lower_function(&function).expect("lower multi-byte bs_get")],
+                exports: vec![],
+                literals: vec![],
+                on_load: vec![],
+                records: vec![],
+            };
+            let wide_size = if bits < 32 { 4 } else { 8 };
+            for target in [Target::LinuxX86_64, Target::LinuxAArch64] {
+                let selected = select_function(&program, 0, target, &[], &[false])
+                    .expect("select multi-byte bs_get");
+                let has_wide = selected
+                    .ops
+                    .iter()
+                    .any(|op| matches!(op, MachOp::LoadIdx { size, .. } if *size == wide_size));
+                assert!(has_wide, "expected wide {wide_size}B load for {bits}-bit read on {target:?}");
+                let has_bounded_byte = selected
+                    .ops
+                    .iter()
+                    .any(|op| matches!(op, MachOp::LoadIdx { size, .. } if *size == 1 || *size == 2));
+                assert!(
+                    has_bounded_byte,
+                    "expected bounded tail sub-loads for {bits}-bit read on {target:?}"
+                );
+                if flags & BS_FLAG_SIGNED != 0 {
+                    let shift = (64 - bits) as u8;
+                    let has_sar = selected
+                        .ops
+                        .iter()
+                        .any(|op| matches!(op, MachOp::Shift { op: ShiftOp::Sar, amt, .. } if *amt == shift));
+                    assert!(has_sar, "expected sign-extension Sar {shift} for signed {bits}-bit read");
+                }
+            }
+        }
     }
 }
