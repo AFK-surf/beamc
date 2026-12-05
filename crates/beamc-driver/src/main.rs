@@ -15,22 +15,30 @@ use beamc_driver::treeshake::{
 };
 use beamc_driver::{
     append_entry_glue_for_link, compile_beams_cas_timed_with_func_masks,
-    compile_beams_timed_with_func_masks, decode_beam, entry_xentry_symbol, program_cache_key,
-    write_object, Timings,
+    compile_beams_timed_with_func_masks, decode_beam, encode_func_masks_salt, entry_xentry_symbol,
+    program_cache_key, write_object, Timings,
 };
 
 const VERSION: &str = env!("BEAMC_VERSION");
 
 const USAGE: &str = "usage: beamc [--target linux-x86_64|linux-aarch64|macos-aarch64|openbsd-x86_64|openbsd-aarch64] [-o out] \
-[--emit obj|exe] [--entry mod:fun[/1]] [--tree-shake|--no-tree-shake] [--keep-module mod[,...]]... \
+[--emit obj|exe] [--entry mod:fun[/1]] [--tree-shake|--no-tree-shake] [--no-prune-functions] [--keep-module mod[,...]]... \
 [--keep-app app[,...]]... [--app-dir DIR]... [--keep-boot file.boot]... [--no-opt] [--cache-dir DIR] [--runtime libbeamrt.a]... \
 [--link-extra file]... [--timings] [-V|--version] <module.beam>...
 
   --emit exe --entry mod:fun[/1]  standalone executable: runs mod:fun() (or mod:fun(Argv),
                                Argv = command-line arguments as strings) in the first process
-  --tree-shake                 prune input .beam modules unreachable from roots (--entry /
-                               default main / --keep-module / --keep-app / --keep-boot + hooks)
+  --tree-shake                 prune input .beam modules and unreachable functions inside partial
+                               modules from roots (--entry / default main / --keep-module /
+                               --keep-app / --keep-boot + hooks). Function pruning retains
+                               module_info/0,1, -nifs, -on_load, and local call/FunT closures;
+                               compacting FunT and m.exports drops pruned exports from
+                               module_info(exports) (Elixir __info__(:functions) literals stay as
+                               compiled). Pass --no-prune-functions to keep all functions in
+                               retained modules.
   --no-tree-shake              disable module tree-shaking (default)
+  --no-prune-functions         with --tree-shake, keep all functions in every retained module
+                               (disable function-level dead-function pruning)
   --keep-module PAT[,PAT...]   keep matching modules as tree-shake roots (exact name or
                                trailing `*` prefix wildcard, e.g. `rabbit_*`; implies
                                --tree-shake unless --no-tree-shake is given)
@@ -93,6 +101,7 @@ fn main() {
     let mut inputs = Vec::new();
     let mut entry: Option<(String, String, u16)> = None;
     let mut tree_shake: Option<bool> = None;
+    let mut prune_functions = true;
     let mut keep_modules: Vec<String> = Vec::new();
     let mut keep_apps: Vec<String> = Vec::new();
     let mut app_dirs: Vec<PathBuf> = Vec::new();
@@ -169,6 +178,10 @@ fn main() {
             }
             "--no-tree-shake" => {
                 tree_shake = Some(false);
+                i += 1;
+            }
+            "--no-prune-functions" => {
+                prune_functions = false;
                 i += 1;
             }
             "--keep-module" => {
@@ -316,13 +329,18 @@ fn main() {
         )
         .unwrap_or_else(|e| fail(format!("tree-shake error [{}]: {}", e.stage, e.message)));
         slices = report.kept_indices.iter().map(|&idx| slices[idx]).collect();
-        if report.pruned_functions > 0 {
+        if prune_functions && report.pruned_functions > 0 {
             func_masks = Some(report.kept_funcs);
         }
         timings.mark("tree_shake");
-        if report.pruned_functions > 0 {
+        if !prune_functions {
             eprintln!(
-                "beamc: tree-shook {} -> {} modules (pruned {}), {} -> {} functions (pruned {})",
+                "beamc: tree-shook {} -> {} modules (pruned {}) (function pruning disabled)",
+                report.total_modules, report.kept_modules, report.pruned_modules
+            );
+        } else if report.pruned_functions > 0 {
+            eprintln!(
+                "beamc: tree-shook {} -> {} modules (pruned {}), {} -> {} candidate functions (up to {} prunable)",
                 report.total_modules,
                 report.kept_modules,
                 report.pruned_modules,
@@ -346,32 +364,6 @@ fn main() {
         salt.extend_from_slice(format!("entry={m}:{f}/{a};").as_bytes());
     }
     salt.extend_from_slice(if use_oracle { b"opt" } else { b"no-opt" });
-    if let Some(masks) = &func_masks {
-        salt.extend_from_slice(b";fm=");
-        for mask in masks {
-            match mask {
-                None => salt.push(b'*'),
-                Some(bits) => {
-                    salt.push(b'[');
-                    salt.extend_from_slice(&(bits.len() as u32).to_le_bytes());
-                    let mut byte = 0u8;
-                    for (bi, &b) in bits.iter().enumerate() {
-                        if b {
-                            byte |= 1u8 << (bi & 7);
-                        }
-                        if (bi & 7) == 7 {
-                            salt.push(byte);
-                            byte = 0;
-                        }
-                    }
-                    if !bits.len().is_multiple_of(8) {
-                        salt.push(byte);
-                    }
-                    salt.push(b']');
-                }
-            }
-        }
-    }
     let standalone = emit_exe && (entry.is_some() || default_entry.is_some());
     if standalone {
         let rt = find_runtime(
@@ -415,6 +407,7 @@ fn main() {
                 // build's, so it has a whole-program entry of its own. The flag byte in
                 // front records whether the glue exports the NIF API (link arguments).
                 let mut exe_salt = salt.clone();
+                encode_func_masks_salt(func_masks.as_deref(), &mut exe_salt);
                 if let Some((m, a)) = &default_entry {
                     exe_salt.extend_from_slice(format!("default={m}/{a};").as_bytes());
                 }
@@ -432,7 +425,7 @@ fn main() {
                     exports_nifs = flag != 0;
                     (bytes.to_vec(), "cas exe-object-hit".to_string())
                 } else {
-                    let mut compiled = compile_beams_timed_with_func_masks(
+                    let built = compile_beams_timed_with_func_masks(
                         &slices,
                         core_target,
                         use_oracle,
@@ -442,15 +435,26 @@ fn main() {
                         func_masks.as_deref(),
                         &mut timings,
                     )
-                    .unwrap_or_else(|e| fail(format!("compile error [{}]: {}", e.stage, e.message)))
-                    .program;
-                    eprintln!(
-                        "beamc: compiled {} modules ({} bytes .text, {} stack maps) for {}",
-                        slices.len(),
-                        compiled.text.len(),
-                        compiled.stack_maps.len(),
-                        target
-                    );
+                    .unwrap_or_else(|e| fail(format!("compile error [{}]: {}", e.stage, e.message)));
+                    let mut compiled = built.program;
+                    if built.pruned_functions > 0 {
+                        eprintln!(
+                            "beamc: compiled {} modules (pruned {} functions, {} bytes .text, {} stack maps) for {}",
+                            slices.len(),
+                            built.pruned_functions,
+                            compiled.text.len(),
+                            compiled.stack_maps.len(),
+                            target
+                        );
+                    } else {
+                        eprintln!(
+                            "beamc: compiled {} modules ({} bytes .text, {} stack maps) for {}",
+                            slices.len(),
+                            compiled.text.len(),
+                            compiled.stack_maps.len(),
+                            target
+                        );
+                    }
                     add_entry_glue(&mut compiled);
                     if standalone && !keep_symbols {
                         prune_executable_symbols(&mut compiled);
@@ -493,7 +497,7 @@ fn main() {
             }
         }
         None => {
-            let mut compiled = compile_beams_timed_with_func_masks(
+            let built = compile_beams_timed_with_func_masks(
                 &slices,
                 core_target,
                 use_oracle,
@@ -503,15 +507,26 @@ fn main() {
                 func_masks.as_deref(),
                 &mut timings,
             )
-            .unwrap_or_else(|e| fail(format!("compile error [{}]: {}", e.stage, e.message)))
-            .program;
-            eprintln!(
-                "beamc: compiled {} modules ({} bytes .text, {} stack maps) for {}",
-                slices.len(),
-                compiled.text.len(),
-                compiled.stack_maps.len(),
-                target
-            );
+            .unwrap_or_else(|e| fail(format!("compile error [{}]: {}", e.stage, e.message)));
+            let mut compiled = built.program;
+            if built.pruned_functions > 0 {
+                eprintln!(
+                    "beamc: compiled {} modules (pruned {} functions, {} bytes .text, {} stack maps) for {}",
+                    slices.len(),
+                    built.pruned_functions,
+                    compiled.text.len(),
+                    compiled.stack_maps.len(),
+                    target
+                );
+            } else {
+                eprintln!(
+                    "beamc: compiled {} modules ({} bytes .text, {} stack maps) for {}",
+                    slices.len(),
+                    compiled.text.len(),
+                    compiled.stack_maps.len(),
+                    target
+                );
+            }
             add_entry_glue(&mut compiled);
             if standalone && !keep_symbols {
                 prune_executable_symbols(&mut compiled);
