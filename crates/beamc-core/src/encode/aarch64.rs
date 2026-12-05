@@ -1064,10 +1064,14 @@ fn encode_function(
     };
     use super::native::a64_setup;
     let mut copies = cold_moves::Sites::new(f.frame_size, outline);
+    let cold_start = crate::mach::find_cold_start(&f.ops, crate::mach::A64_REGS.rets[0], false);
     let mut cold = false;
     let table_offsets = super::native::emit_compact_ops!(
         &mut p.e, &mut st, f, 0, emit_op, aarch64_grow_stack,
         |e: &mut A64Emitter, st: &mut OpsState, ops: &[MachOp], i| {
+            if !cold && i >= cold_start {
+                cold = true;
+            }
             if let MachOp::GrowStack { frame } = ops[i] {
                 // The growth site marks the start of the outlined cold blocks.
                 cold = true;

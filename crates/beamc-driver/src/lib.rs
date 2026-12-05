@@ -1593,6 +1593,89 @@ pub fn encode_func_masks_salt(func_masks: Option<&[Option<Vec<bool>>]>, out: &mu
     }
 }
 
+/// Inputs that uniquely determine the result of a `--tree-shake` build before running
+/// `tree_shake_beams`, allowing 0-change warm rebuilds to short-circuit tree-shaking.
+pub struct PreTreeShakeKeyInputs<'a> {
+    pub raw_beams: &'a [&'a [u8]],
+    pub target: Target,
+    pub prune_functions: bool,
+    pub entry: Option<(&'a str, &'a str, u16)>,
+    pub default_entry: Option<(&'a str, u16)>,
+    pub keep_modules: &'a [String],
+    pub app_roots: &'a [String],
+    pub boot_etf: &'a [Vec<u8>],
+    pub use_oracle: bool,
+    pub emit_cabi_wrappers: bool,
+    pub defer_on_load: bool,
+    pub native_inputs: bool,
+    pub strip_exec_symbols: bool,
+}
+
+/// Content-addressed key for a `--tree-shake` whole-program object computed directly from
+/// raw `.beam` inputs, resolved app roots, `.boot` payloads, and compiler/tree-shake flags.
+/// Preserves input `.beam` order (which governs `-on_load` ordering).
+pub fn pre_treeshake_cache_key(inputs: &PreTreeShakeKeyInputs<'_>) -> cas::CacheKey {
+    let beam_digests: Vec<[u8; 32]> =
+        crate::pipeline::par_map(inputs.raw_beams, |_, b| cas::Sha256::digest(b));
+    let mut h = cas::Sha256::new();
+    let mut feed = |part: &[u8]| {
+        h.update(&(part.len() as u64).to_le_bytes());
+        h.update(part);
+    };
+    feed(cas::CACHE_SCHEMA.as_bytes());
+    feed(b"pre-treeshake-v1");
+    feed(crate::backend_cache::build_id());
+    let target_tag = match inputs.target {
+        Target::LinuxX86_64 => b"linux-x86_64".as_slice(),
+        Target::LinuxAArch64 => b"linux-aarch64".as_slice(),
+        Target::MacOSAArch64 => b"macos-aarch64".as_slice(),
+    };
+    feed(target_tag);
+    feed(&[
+        u8::from(inputs.prune_functions),
+        u8::from(inputs.use_oracle),
+        u8::from(inputs.emit_cabi_wrappers),
+        u8::from(inputs.defer_on_load),
+        u8::from(inputs.native_inputs),
+        u8::from(inputs.strip_exec_symbols),
+    ]);
+    match inputs.entry {
+        Some((m, f, a)) => {
+            feed(b"entry");
+            feed(m.as_bytes());
+            feed(f.as_bytes());
+            feed(&a.to_le_bytes());
+        }
+        None => feed(b"no-entry"),
+    }
+    match inputs.default_entry {
+        Some((m, a)) => {
+            feed(b"default");
+            feed(m.as_bytes());
+            feed(&a.to_le_bytes());
+        }
+        None => feed(b"no-default"),
+    }
+    feed(&(inputs.keep_modules.len() as u64).to_le_bytes());
+    for pat in inputs.keep_modules {
+        feed(pat.as_bytes());
+    }
+    feed(&(inputs.app_roots.len() as u64).to_le_bytes());
+    for root in inputs.app_roots {
+        feed(root.as_bytes());
+    }
+    feed(&(inputs.boot_etf.len() as u64).to_le_bytes());
+    for boot in inputs.boot_etf {
+        let d = cas::Sha256::digest(boot);
+        feed(&d);
+    }
+    feed(&(beam_digests.len() as u64).to_le_bytes());
+    for d in &beam_digests {
+        h.update(d);
+    }
+    cas::CacheKey(h.finish())
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn compile_beams_cas_timed_with_func_masks(
     raw: &[&[u8]],
@@ -1947,4 +2030,83 @@ pub fn append_entry_glue_for_link(
         is_func: true,
     });
     Ok(exports_nifs)
+}
+
+#[cfg(test)]
+mod pre_treeshake_cas_tests {
+    use super::*;
+
+    #[test]
+    fn pre_treeshake_cache_key_hits_on_same_and_misses_on_any_change() {
+        let b1 = b"FOR1\0\0\0\x04BEAMa".as_slice();
+        let b2 = b"FOR1\0\0\0\x04BEAMb".as_slice();
+        let b2_mod = b"FOR1\0\0\0\x04BEAMc".as_slice();
+        let beams_base = [b1, b2];
+        let beams_mod = [b1, b2_mod];
+        let beams_swap = [b2, b1];
+        let keep_mods = vec!["foo_*".to_string()];
+        let app_roots = vec!["my_app".to_string()];
+        let app_roots2 = vec!["my_app".to_string(), "extra_app".to_string()];
+        let boots = vec![vec![131u8, 100, 0, 2, b'o', b'k']];
+        let boots2 = vec![vec![131u8, 100, 0, 2, b'n', b'o']];
+
+        let base_inputs = || PreTreeShakeKeyInputs {
+            raw_beams: &beams_base,
+            target: Target::LinuxX86_64,
+            prune_functions: true,
+            entry: Some(("init", "boot", 1)),
+            default_entry: None,
+            keep_modules: &keep_mods,
+            app_roots: &app_roots,
+            boot_etf: &boots,
+            use_oracle: true,
+            emit_cabi_wrappers: false,
+            defer_on_load: true,
+            native_inputs: false,
+            strip_exec_symbols: true,
+        };
+
+        let k_base = pre_treeshake_cache_key(&base_inputs());
+        assert_eq!(k_base, pre_treeshake_cache_key(&base_inputs()));
+
+        let mut x = base_inputs();
+        x.raw_beams = &beams_mod;
+        assert_ne!(k_base, pre_treeshake_cache_key(&x));
+
+        let mut x = base_inputs();
+        x.raw_beams = &beams_swap;
+        assert_ne!(k_base, pre_treeshake_cache_key(&x));
+
+        let mut x = base_inputs();
+        x.prune_functions = false;
+        assert_ne!(k_base, pre_treeshake_cache_key(&x));
+
+        let mut x = base_inputs();
+        x.target = Target::LinuxAArch64;
+        assert_ne!(k_base, pre_treeshake_cache_key(&x));
+
+        let mut x = base_inputs();
+        x.entry = Some(("init", "boot", 0));
+        assert_ne!(k_base, pre_treeshake_cache_key(&x));
+
+        let mut x = base_inputs();
+        x.app_roots = &app_roots2;
+        assert_ne!(k_base, pre_treeshake_cache_key(&x));
+
+        let mut x = base_inputs();
+        x.boot_etf = &boots2;
+        assert_ne!(k_base, pre_treeshake_cache_key(&x));
+
+        let mut x = base_inputs();
+        x.use_oracle = false;
+        assert_ne!(k_base, pre_treeshake_cache_key(&x));
+
+        let mut x = base_inputs();
+        x.strip_exec_symbols = false;
+        assert_ne!(k_base, pre_treeshake_cache_key(&x));
+
+        let mut x = base_inputs();
+        x.native_inputs = true;
+        assert_ne!(k_base, pre_treeshake_cache_key(&x));
+    }
 }

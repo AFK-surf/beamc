@@ -787,11 +787,14 @@ fn encode_function(
     let mut table_offsets = super::native::emit_compact_ops!(
         &mut p.e, &mut st, f, 0, emit_op, x86_grow_stack,
         |e: &mut X86Emitter, st: &mut OpsState, ops: &[MachOp], i| {
-            if let MachOp::PrimDesc { dst, local } = ops[i] {
+            let n = copies.emit(e, &mut p.prim_fixups, &mut st.sp_pcs, ops, i);
+            if n != 0 {
+                n
+            } else if let MachOp::PrimDesc { dst, local } = ops[i] {
                 emit_primitive_id(e, &mut p.prim_fixups, dst, local);
                 1
             } else {
-                copies.emit(e, &mut p.prim_fixups, &mut st.sp_pcs, ops, i)
+                0
             }
         }
     );

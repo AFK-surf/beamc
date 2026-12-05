@@ -16,7 +16,7 @@ use beamc_driver::treeshake::{
 use beamc_driver::{
     append_entry_glue_for_link, compile_beams_cas_timed_with_func_masks,
     compile_beams_timed_with_func_masks, decode_beam, encode_func_masks_salt, entry_xentry_symbol,
-    program_cache_key, write_object, Timings,
+    pre_treeshake_cache_key, program_cache_key, write_object, PreTreeShakeKeyInputs, Timings,
 };
 
 const VERSION: &str = env!("BEAMC_VERSION");
@@ -37,8 +37,9 @@ const USAGE: &str = "usage: beamc [--target linux-x86_64|linux-aarch64|macos-aar
                                compiled). Pass --no-prune-functions to keep all functions in
                                retained modules.
   --no-tree-shake              disable module tree-shaking (default)
-  --no-prune-functions         with --tree-shake, keep all functions in every retained module
-                               (disable function-level dead-function pruning)
+  --no-prune-functions         with --tree-shake, disable tree-shake's function-level
+                               dead-function pruning inside retained modules (does not
+                               affect post-SSA standalone pruning)
   --keep-module PAT[,PAT...]   keep matching modules as tree-shake roots (exact name or
                                trailing `*` prefix wildcard, e.g. `rabbit_*`; implies
                                --tree-shake unless --no-tree-shake is given)
@@ -75,6 +76,24 @@ const USAGE: &str = "usage: beamc [--target linux-x86_64|linux-aarch64|macos-aar
 fn fail(msg: impl std::fmt::Display) -> ! {
     eprintln!("beamc: {msg}");
     std::process::exit(1);
+}
+
+fn print_compile_summary(
+    modules: usize,
+    pruned_functions: usize,
+    text_len: usize,
+    stack_maps: usize,
+    target: BuildTarget,
+) {
+    if pruned_functions > 0 {
+        eprintln!(
+            "beamc: compiled {modules} modules (pruned {pruned_functions} functions, {text_len} bytes .text, {stack_maps} stack maps) for {target}"
+        );
+    } else {
+        eprintln!(
+            "beamc: compiled {modules} modules ({text_len} bytes .text, {stack_maps} stack maps) for {target}"
+        );
+    }
 }
 
 fn main() {
@@ -288,7 +307,32 @@ fn main() {
     };
     let do_tree_shake = tree_shake
         .unwrap_or(!keep_modules.is_empty() || !keep_apps.is_empty() || !keep_boots.is_empty());
+    let standalone = emit_exe && (entry.is_some() || default_entry.is_some());
+    if standalone {
+        let rt = find_runtime(
+            target,
+            runtime_libs.first().map(PathBuf::as_path),
+            runtime_dir.as_deref(),
+        )
+        .unwrap_or_else(|e| fail(e));
+        runtime_libs = vec![rt];
+    }
+    let emit_cabi_wrappers = !emit_exe || !extra.is_empty();
+    let defer_on_load = entry.as_ref().is_some_and(|(module, function, arity)| {
+        (module.as_str(), function.as_str(), *arity) == ("init", "boot", 1)
+    });
+    let native_inputs = !extra.is_empty();
+    let has_entry = entry.is_some() || default_entry.is_some();
+    let strip_exec_symbols = standalone && !keep_symbols;
+    let mut exports_nifs = false;
+    beamc_driver::fbip_stats_path(cache_dir.is_some()).unwrap_or_else(|e| fail(e.message));
+    let cas = cache_dir
+        .as_ref()
+        .map(|dir| Cas::open(dir).unwrap_or_else(|e| fail(format!("cache: {e}"))));
+
     let mut func_masks: Option<Vec<Option<Vec<bool>>>> = None;
+    let mut pre_ts_key: Option<beamc_driver::cas::CacheKey> = None;
+    let mut pre_ts_hit: Option<(Vec<u8>, String)> = None;
     if do_tree_shake {
         let mut roots = Vec::new();
         let mut entry_mfas = Vec::new();
@@ -317,42 +361,74 @@ fn main() {
         {
             fail("--tree-shake requires --entry, a default main module (--emit exe), --keep-module, --keep-app, or --keep-boot");
         }
-        let report = tree_shake_beams(
-            &slices,
-            &TreeShakeConfig {
-                roots,
-                entry_mfas,
-                keep_patterns: keep_modules,
-                boot_etf,
-                include_runtime_hooks: true,
-            },
-        )
-        .unwrap_or_else(|e| fail(format!("tree-shake error [{}]: {}", e.stage, e.message)));
-        slices = report.kept_indices.iter().map(|&idx| slices[idx]).collect();
-        if prune_functions && report.pruned_functions > 0 {
-            func_masks = Some(report.kept_funcs);
+        if let Some(cas) = &cas {
+            let key = pre_treeshake_cache_key(&PreTreeShakeKeyInputs {
+                raw_beams: &slices,
+                target: core_target,
+                prune_functions,
+                entry: entry.as_ref().map(|(m, f, a)| (m.as_str(), f.as_str(), *a)),
+                default_entry: default_entry.as_ref().map(|(m, a)| (m.as_str(), *a)),
+                keep_modules: &keep_modules,
+                app_roots: &roots,
+                boot_etf: &boot_etf,
+                use_oracle,
+                emit_cabi_wrappers,
+                defer_on_load,
+                native_inputs,
+                strip_exec_symbols,
+            });
+            let cached = cas.get_checked(&key);
+            timings.mark("cas.pre_treeshake_lookup");
+            if let Some(bytes) = cached {
+                if has_entry {
+                    if let Some((&flag, obj)) = bytes.split_first() {
+                        exports_nifs = flag != 0;
+                        pre_ts_hit = Some((obj.to_vec(), "cas pre-treeshake-hit".to_string()));
+                    }
+                } else {
+                    pre_ts_hit = Some((bytes, "cas pre-treeshake-hit".to_string()));
+                }
+            }
+            pre_ts_key = Some(key);
         }
-        timings.mark("tree_shake");
-        if !prune_functions {
-            eprintln!(
-                "beamc: tree-shook {} -> {} modules (pruned {}) (function pruning disabled)",
-                report.total_modules, report.kept_modules, report.pruned_modules
-            );
-        } else if report.pruned_functions > 0 {
-            eprintln!(
-                "beamc: tree-shook {} -> {} modules (pruned {}), {} -> {} candidate functions (up to {} prunable)",
-                report.total_modules,
-                report.kept_modules,
-                report.pruned_modules,
-                report.total_functions,
-                report.kept_functions,
-                report.pruned_functions,
-            );
-        } else {
-            eprintln!(
-                "beamc: tree-shook {} -> {} modules (pruned {})",
-                report.total_modules, report.kept_modules, report.pruned_modules
-            );
+        if pre_ts_hit.is_none() {
+            let report = tree_shake_beams(
+                &slices,
+                &TreeShakeConfig {
+                    roots,
+                    entry_mfas,
+                    keep_patterns: keep_modules,
+                    boot_etf,
+                    include_runtime_hooks: true,
+                },
+            )
+            .unwrap_or_else(|e| fail(format!("tree-shake error [{}]: {}", e.stage, e.message)));
+            slices = report.kept_indices.iter().map(|&idx| slices[idx]).collect();
+            if prune_functions && report.pruned_functions > 0 {
+                func_masks = Some(report.kept_funcs);
+            }
+            timings.mark("tree_shake");
+            if !prune_functions {
+                eprintln!(
+                    "beamc: tree-shook {} -> {} modules (pruned {}) (function pruning disabled)",
+                    report.total_modules, report.kept_modules, report.pruned_modules
+                );
+            } else if report.pruned_functions > 0 {
+                eprintln!(
+                    "beamc: tree-shook {} -> {} modules (pruned {}), {} -> {} candidate functions (up to {} prunable)",
+                    report.total_modules,
+                    report.kept_modules,
+                    report.pruned_modules,
+                    report.total_functions,
+                    report.kept_functions,
+                    report.pruned_functions,
+                );
+            } else {
+                eprintln!(
+                    "beamc: tree-shook {} -> {} modules (pruned {})",
+                    report.total_modules, report.kept_modules, report.pruned_modules
+                );
+            }
         }
     }
     // Compile the closed-world program. With `--cache-dir` we route through
@@ -364,20 +440,6 @@ fn main() {
         salt.extend_from_slice(format!("entry={m}:{f}/{a};").as_bytes());
     }
     salt.extend_from_slice(if use_oracle { b"opt" } else { b"no-opt" });
-    let standalone = emit_exe && (entry.is_some() || default_entry.is_some());
-    if standalone {
-        let rt = find_runtime(
-            target,
-            runtime_libs.first().map(PathBuf::as_path),
-            runtime_dir.as_deref(),
-        )
-        .unwrap_or_else(|e| fail(e));
-        runtime_libs = vec![rt];
-    }
-    let emit_cabi_wrappers = !emit_exe || !extra.is_empty();
-    let defer_on_load = entry.as_ref().is_some_and(|(module, function, arity)| {
-        (module.as_str(), function.as_str(), *arity) == ("init", "boot", 1)
-    });
     let startup_entry = entry
         .as_ref()
         .map(|(m, f, a)| (m.as_str(), f.as_str(), *a))
@@ -386,8 +448,6 @@ fn main() {
                 .as_ref()
                 .map(|(m, a)| (m.as_str(), "main", *a))
         });
-    let native_inputs = !extra.is_empty();
-    let mut exports_nifs = false;
     let mut add_entry_glue = |program: &mut beamc_core::encode::CompiledProgram| {
         if let Some((module, function, arity)) = startup_entry {
             let x =
@@ -396,147 +456,142 @@ fn main() {
                 .unwrap_or_else(|e| fail(e));
         }
     };
-    beamc_driver::fbip_stats_path(cache_dir.is_some()).unwrap_or_else(|e| fail(e.message));
-    let cas = cache_dir
-        .as_ref()
-        .map(|dir| Cas::open(dir).unwrap_or_else(|e| fail(format!("cache: {e}"))));
-    let (object, cache_note) = match &cas {
-        Some(cas) => {
-            if entry.is_some() || default_entry.is_some() {
-                // Startup glue and symbol pruning make this object differ from a headless
-                // build's, so it has a whole-program entry of its own. The flag byte in
-                // front records whether the glue exports the NIF API (link arguments).
-                let mut exe_salt = salt.clone();
-                encode_func_masks_salt(func_masks.as_deref(), &mut exe_salt);
-                if let Some((m, a)) = &default_entry {
-                    exe_salt.extend_from_slice(format!("default={m}/{a};").as_bytes());
-                }
-                exe_salt.extend_from_slice(&[
-                    u8::from(defer_on_load),
-                    u8::from(native_inputs),
-                    u8::from(standalone && !keep_symbols),
-                ]);
-                let program_key =
-                    program_cache_key(&slices, core_target, emit_cabi_wrappers, &exe_salt);
-                let exe_key = beamc_driver::cas::build_key(b"exe-object", &[&program_key.0]);
-                let cached = cas.get_checked(&exe_key);
-                timings.mark("cas.exe_object_lookup");
-                if let Some((&flag, bytes)) = cached.as_deref().and_then(<[u8]>::split_first) {
-                    exports_nifs = flag != 0;
-                    (bytes.to_vec(), "cas exe-object-hit".to_string())
-                } else {
-                    let built = compile_beams_timed_with_func_masks(
-                        &slices,
-                        core_target,
-                        use_oracle,
-                        Some(cas),
-                        defer_on_load,
-                        emit_cabi_wrappers,
-                        func_masks.as_deref(),
-                        &mut timings,
-                    )
-                    .unwrap_or_else(|e| fail(format!("compile error [{}]: {}", e.stage, e.message)));
-                    let mut compiled = built.program;
-                    if built.pruned_functions > 0 {
-                        eprintln!(
-                            "beamc: compiled {} modules (pruned {} functions, {} bytes .text, {} stack maps) for {}",
+    let (object, cache_note) = if let Some(hit) = pre_ts_hit {
+        hit
+    } else {
+        let (object, cache_note) = match &cas {
+            Some(cas) => {
+                if has_entry {
+                    // Startup glue and symbol pruning make this object differ from a headless
+                    // build's, so it has a whole-program entry of its own. The flag byte in
+                    // front records whether the glue exports the NIF API (link arguments).
+                    let mut exe_salt = salt.clone();
+                    encode_func_masks_salt(func_masks.as_deref(), &mut exe_salt);
+                    if let Some((m, a)) = &default_entry {
+                        exe_salt.extend_from_slice(format!("default={m}/{a};").as_bytes());
+                    }
+                    exe_salt.extend_from_slice(&[
+                        u8::from(defer_on_load),
+                        u8::from(native_inputs),
+                        u8::from(strip_exec_symbols),
+                    ]);
+                    let program_key =
+                        program_cache_key(&slices, core_target, emit_cabi_wrappers, &exe_salt);
+                    let exe_key = beamc_driver::cas::build_key(b"exe-object", &[&program_key.0]);
+                    let cached = cas.get_checked(&exe_key);
+                    timings.mark("cas.exe_object_lookup");
+                    if let Some((&flag, bytes)) = cached.as_deref().and_then(<[u8]>::split_first) {
+                        exports_nifs = flag != 0;
+                        (bytes.to_vec(), "cas exe-object-hit".to_string())
+                    } else {
+                        let built = compile_beams_timed_with_func_masks(
+                            &slices,
+                            core_target,
+                            use_oracle,
+                            Some(cas),
+                            defer_on_load,
+                            emit_cabi_wrappers,
+                            func_masks.as_deref(),
+                            &mut timings,
+                        )
+                        .unwrap_or_else(|e| fail(format!("compile error [{}]: {}", e.stage, e.message)));
+                        let mut compiled = built.program;
+                        print_compile_summary(
                             slices.len(),
                             built.pruned_functions,
                             compiled.text.len(),
                             compiled.stack_maps.len(),
-                            target
+                            target,
                         );
+                        add_entry_glue(&mut compiled);
+                        if strip_exec_symbols {
+                            prune_executable_symbols(&mut compiled);
+                        }
+                        let bytes = write_object(&compiled).unwrap_or_else(|e| fail(e));
+                        // The process exits right after writing: skip the destructor.
+                        std::mem::forget(compiled);
+                        timings.mark("write_object");
+                        let mut entry_bytes = Vec::with_capacity(1 + bytes.len());
+                        entry_bytes.push(u8::from(exports_nifs));
+                        entry_bytes.extend_from_slice(&bytes);
+                        let _ = cas.put_checked(&exe_key, &entry_bytes);
+                        timings.mark("cas.store");
+                        (bytes, "cas irc-per-function".to_string())
+                    }
+                } else {
+                    let (bytes, summary) = compile_beams_cas_timed_with_func_masks(
+                        &slices,
+                        core_target,
+                        use_oracle,
+                        cas,
+                        &salt,
+                        emit_cabi_wrappers,
+                        func_masks.as_deref(),
+                        &mut timings,
+                    )
+                    .unwrap_or_else(|e| fail(e));
+                    let note = if summary.program_hit {
+                        "cas program-hit".to_string()
                     } else {
-                        eprintln!(
-                            "beamc: compiled {} modules ({} bytes .text, {} stack maps) for {}",
-                            slices.len(),
-                            compiled.text.len(),
-                            compiled.stack_maps.len(),
-                            target
-                        );
-                    }
-                    add_entry_glue(&mut compiled);
-                    if standalone && !keep_symbols {
-                        prune_executable_symbols(&mut compiled);
-                    }
-                    let bytes = write_object(&compiled).unwrap_or_else(|e| fail(e));
-                    // The process exits right after writing: skip the destructor.
-                    std::mem::forget(compiled);
-                    timings.mark("write_object");
-                    let mut entry_bytes = Vec::with_capacity(1 + bytes.len());
-                    entry_bytes.push(u8::from(exports_nifs));
-                    entry_bytes.extend_from_slice(&bytes);
-                    let _ = cas.put_checked(&exe_key, &entry_bytes);
-                    timings.mark("cas.store");
-                    (bytes, "cas irc-per-function".to_string())
+                        let pruned = if summary.pruned_functions > 0 {
+                            format!(", pruned {} functions", summary.pruned_functions)
+                        } else {
+                            String::new()
+                        };
+                        format!(
+                            "cas v3 {}/{} hit, irc {}/{} hit{pruned} (program-miss)",
+                            summary.v3.hits,
+                            summary.v3.hits + summary.v3.misses,
+                            summary.irc_hits,
+                            summary.irc_hits + summary.irc_misses
+                        )
+                    };
+                    (bytes, note)
                 }
-            } else {
-                let (bytes, summary) = compile_beams_cas_timed_with_func_masks(
+            }
+            None => {
+                let built = compile_beams_timed_with_func_masks(
                     &slices,
                     core_target,
                     use_oracle,
-                    cas,
-                    &salt,
+                    None,
+                    defer_on_load,
                     emit_cabi_wrappers,
                     func_masks.as_deref(),
                     &mut timings,
                 )
-                .unwrap_or_else(|e| fail(e));
-                let note = if summary.program_hit {
-                    "cas program-hit".to_string()
-                } else {
-                    format!(
-                        "cas v3 {}/{} hit, irc {}/{} hit (program-miss)",
-                        summary.v3.hits,
-                        summary.v3.hits + summary.v3.misses,
-                        summary.irc_hits,
-                        summary.irc_hits + summary.irc_misses
-                    )
-                };
-                (bytes, note)
-            }
-        }
-        None => {
-            let built = compile_beams_timed_with_func_masks(
-                &slices,
-                core_target,
-                use_oracle,
-                None,
-                defer_on_load,
-                emit_cabi_wrappers,
-                func_masks.as_deref(),
-                &mut timings,
-            )
-            .unwrap_or_else(|e| fail(format!("compile error [{}]: {}", e.stage, e.message)));
-            let mut compiled = built.program;
-            if built.pruned_functions > 0 {
-                eprintln!(
-                    "beamc: compiled {} modules (pruned {} functions, {} bytes .text, {} stack maps) for {}",
+                .unwrap_or_else(|e| fail(format!("compile error [{}]: {}", e.stage, e.message)));
+                let mut compiled = built.program;
+                print_compile_summary(
                     slices.len(),
                     built.pruned_functions,
                     compiled.text.len(),
                     compiled.stack_maps.len(),
-                    target
+                    target,
                 );
+                add_entry_glue(&mut compiled);
+                if strip_exec_symbols {
+                    prune_executable_symbols(&mut compiled);
+                }
+                let bytes = write_object(&compiled).unwrap_or_else(|e| fail(e));
+                // The process exits right after writing: skip the destructor.
+                std::mem::forget(compiled);
+                timings.mark("write_object");
+                (bytes, "".to_string())
+            }
+        };
+        if let (Some(cas), Some(key)) = (&cas, &pre_ts_key) {
+            if has_entry {
+                let mut entry_bytes = Vec::with_capacity(1 + object.len());
+                entry_bytes.push(u8::from(exports_nifs));
+                entry_bytes.extend_from_slice(&object);
+                let _ = cas.put_checked(key, &entry_bytes);
             } else {
-                eprintln!(
-                    "beamc: compiled {} modules ({} bytes .text, {} stack maps) for {}",
-                    slices.len(),
-                    compiled.text.len(),
-                    compiled.stack_maps.len(),
-                    target
-                );
+                let _ = cas.put_checked(key, &object);
             }
-            add_entry_glue(&mut compiled);
-            if standalone && !keep_symbols {
-                prune_executable_symbols(&mut compiled);
-            }
-            let bytes = write_object(&compiled).unwrap_or_else(|e| fail(e));
-            // The process exits right after writing: skip the destructor.
-            std::mem::forget(compiled);
-            timings.mark("write_object");
-            (bytes, "".to_string())
+            timings.mark("cas.pre_treeshake_store");
         }
+        (object, cache_note)
     };
     let out = output.unwrap_or_else(|| PathBuf::from(if emit_exe { "a.out" } else { "a.o" }));
     let mut cache_note = cache_note;

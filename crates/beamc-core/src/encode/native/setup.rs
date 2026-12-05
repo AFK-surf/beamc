@@ -386,6 +386,23 @@ pub(super) fn match_site(ops: &[MachOp], cfg: MatchCfg) -> Option<MatchedSite> {
             });
         }
         [
+            MachOp::PrimDesc { dst: desc, local },
+            MachOp::MovRI { dst: nargs, imm },
+            MachOp::CallRt { sym: RtSym::Prim, safepoint },
+            ..,
+        ] if !is_a64 && *desc == regs.args[1] && *nargs == regs.args[2] => {
+            let nargs = u32::try_from(*imm).ok()?;
+            return Some(MatchedSite {
+                setup: Setup::CallImm {
+                    thunk: NativeThunk::Prim, with_ctx: true, arg_idx: 2, imm: u64::from(nargs),
+                },
+                consumed: 3,
+                safepoint: Some(*safepoint),
+                caller_reason: None,
+                caller_prim_local: Some(*local),
+            });
+        }
+        [
             MachOp::MovRR { dst: rdst, src: rsrc },
             MachOp::MovRR { dst: cdst, src: csrc },
             MachOp::MovRI { dst: edst, imm: exact },
@@ -647,5 +664,28 @@ mod tests {
         assert_eq!(Setup::decode_reloc(&sym, addend, true), None);
         let (sym, addend) = Setup::Yield.encode_reloc(0x12);
         assert_eq!(Setup::decode_reloc(&sym, addend, false), None);
+    }
+
+    #[test]
+    fn x64_matches_three_op_prim_without_leading_ctx_move() {
+        let ops = [
+            MachOp::PrimDesc { dst: X86_REGS.args[1], local: 7 },
+            MachOp::MovRI { dst: X86_REGS.args[2], imm: 3 },
+            MachOp::CallRt { sym: RtSym::Prim, safepoint: 9 },
+        ];
+        let cfg = MatchCfg { is_a64: false, in_cold: true, min_nonentry_label: 0 };
+        let site = match_site(&ops, cfg).expect("3-op Prim should match on x86-64");
+        assert_eq!(site.consumed, 3);
+        assert_eq!(site.caller_prim_local, Some(7));
+        assert_eq!(site.safepoint, Some(9));
+        assert_eq!(
+            site.setup,
+            Setup::CallImm {
+                thunk: NativeThunk::Prim,
+                with_ctx: true,
+                arg_idx: 2,
+                imm: 3,
+            }
+        );
     }
 }
