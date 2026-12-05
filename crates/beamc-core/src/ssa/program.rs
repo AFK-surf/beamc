@@ -3,10 +3,10 @@
 
 use super::atoms::{find_pair, sort_pairs, AtomCollector, AtomTable};
 use super::bifs::is_otp_bif;
-use super::{
-    lift, verify, FuncId, LitNode, SsaFunction, SsaProgram, SsaRecordDef, WELL_KNOWN_ATOM_NAMES,
-};
+use super::{lift, verify, FuncId, LitNode, SsaFunction, SsaProgram, SsaRecordDef};
 use crate::abi_names::is_closed_world_override;
+use crate::abi_names::AtomName;
+use crate::abi_names::WELL_KNOWN_ATOMS;
 use crate::beam::etf::{decode_etf, EtfNode, EtfTerm};
 use crate::beam::opcodes::{
     OP_DEBUG_LINE, OP_EXECUTABLE_LINE, OP_FUNC_INFO, OP_INT_CODE_END, OP_LABEL, OP_LINE,
@@ -32,15 +32,15 @@ pub fn lerr_at(msg: &str, module: &str, n: u64) -> CompileError {
     CompileError::new("ssa_lift", s)
 }
 
-/// Atoms the lifter itself needs beyond the well-known ones.
-pub const EXTRA_ATOMS: [&str; 7] = [
-    "erlang",
-    "!",
-    "try_clause",
-    "all",
-    "undefined",
-    "error_handler",
-    "undefined_function",
+#[rustfmt::skip] // Keep the source locations of the frozen Opt declarations below.
+const EXTRA_ATOMS: [AtomName; 7] = [
+    AtomName { name: "erlang" },
+    AtomName { name: "!" },
+    AtomName { name: "try_clause" },
+    AtomName { name: "all" },
+    AtomName { name: "undefined" },
+    AtomName { name: "error_handler" },
+    AtomName { name: "undefined_function" },
 ];
 pub const XA_ERLANG: usize = 0;
 pub const XA_SEND: usize = 1;
@@ -78,8 +78,8 @@ pub struct ModCtx {
     pub imports: Vec<Callee>,
 }
 
-pub struct ProgCtx<'a> {
-    pub prog: &'a BeamProgram,
+/// Prepared metadata shared by the sequential and per-function lifters.
+pub struct ProgCtx {
     pub atoms: AtomTable,
     pub extra: [u32; 7],
     pub funcs: Vec<FuncInfo>,
@@ -392,64 +392,9 @@ fn build_module(
         a += 1;
     }
     let mod_atom = atom_map[0];
-    let mut lit_map = Vec::with_capacity(decoded.len());
-    let mut l = 0;
-    while l < decoded.len() {
-        lit_map.push(append_literal(&decoded[l], atoms, &mut tab.literals)?);
-        l += 1;
-    }
-    let mut label_func: Vec<u32> = Vec::new();
-    label_func.resize(m.label_count as usize, NONE);
-    let fns = scan_functions(m)?;
-    let mut f = 0;
-    while f < fns.len() {
-        let (start, info_idx) = fns[f];
-        let end = if f + 1 < fns.len() {
-            fns[f + 1].0
-        } else {
-            m.code.len() - 1
-        };
-        let (fun_local, arity) = func_info_operands(m, info_idx)?;
-        if m.code[end].opcode != OP_LABEL && m.code[end].opcode != OP_INT_CODE_END {
-            return Err(lerr_at(
-                "function does not end at a label",
-                &m.name,
-                end as u64,
-            ));
-        }
-        let fid = tab.funcs.len() as u32;
-        let entry_label = label_num(&m.code[info_idx + 1].args[0]);
-        label_func[entry_label as usize] = fid;
-        let fun_atom = atom_map[fun_local as usize];
-        tab.funcs.push(FuncInfo {
-            module: mi as u32,
-            start,
-            info_idx,
-            end,
-            fun_atom,
-            arity,
-        });
-        tab.fun_keys
-            .push((pack_mfa(mod_atom, fun_atom, arity)?, fid));
-        f += 1;
-    }
-    let mut e = 0;
-    while e < m.exports.len() {
-        let ex = m.exports[e];
-        let fid = label_func[ex.label as usize];
-        if fid == NONE {
-            return Err(lerr_at(
-                "export label is not a function entry",
-                &m.name,
-                ex.label as u64,
-            ));
-        }
-        tab.exp_keys.push((
-            pack_mfa(mod_atom, atom_map[ex.fun_atom as usize], ex.arity)?,
-            fid,
-        ));
-        e += 1;
-    }
+    let lit_map = module_literals(decoded, atoms, &mut tab.literals)?;
+    let label_func = module_functions(mi, m, mod_atom, &atom_map, tab)?;
+    module_exports(m, mod_atom, &atom_map, &label_func, &mut tab.exp_keys)?;
     Ok(ModCtx {
         mod_atom,
         atom_map,
@@ -459,43 +404,97 @@ fn build_module(
     })
 }
 
+fn module_literals(
+    decoded: &[EtfTerm],
+    atoms: &AtomTable,
+    pool: &mut Vec<LitNode>,
+) -> Result<Vec<u32>, CompileError> {
+    let mut lit_map = Vec::with_capacity(decoded.len());
+    let mut l = 0;
+    loop {
+        if l == decoded.len() {
+            break Ok(lit_map);
+        }
+        match append_literal(&decoded[l], atoms, pool) {
+            Ok(literal) => lit_map.push(literal),
+            Err(error) => break Err(error),
+        }
+        l += 1;
+    }
+}
+
+fn module_functions(
+    mi: usize,
+    m: &BeamModule,
+    mod_atom: u32,
+    atom_map: &[u32],
+    tab: &mut Tables,
+) -> Result<Vec<u32>, CompileError> {
+    let mut label_func: Vec<u32> = Vec::new();
+    label_func.resize(m.label_count as usize, NONE);
+    let fns = scan_functions(m)?;
+    let mut f = 0;
+    loop {
+        if f == fns.len() {
+            break Ok(label_func);
+        }
+        let (start, info_idx) = fns[f];
+        let end = if f + 1 < fns.len() {
+            fns[f + 1].0
+        } else {
+            m.code.len() - 1
+        };
+        if let Err(error) = register_function(
+            mi,
+            m,
+            mod_atom,
+            atom_map,
+            &mut label_func,
+            tab,
+            (start, info_idx, end),
+        ) {
+            break Err(error);
+        }
+        f += 1;
+    }
+}
+
+fn module_exports(
+    m: &BeamModule,
+    mod_atom: u32,
+    atom_map: &[u32],
+    label_func: &[u32],
+    exports: &mut Vec<(u64, u32)>,
+) -> Result<(), CompileError> {
+    let mut e = 0;
+    loop {
+        if e == m.exports.len() {
+            break Ok(());
+        }
+        let ex = m.exports[e];
+        let fid = match export_function(m, label_func, ex.label) {
+            Ok(fid) => fid,
+            Err(error) => break Err(error),
+        };
+        match pack_mfa(mod_atom, atom_map[ex.fun_atom as usize], ex.arity) {
+            Ok(key) => exports.push((key, fid)),
+            Err(error) => break Err(error),
+        }
+        e += 1;
+    }
+}
+
 /// Phase 3 for one module: closed-world resolution of its import table.
 fn resolve_imports(
     m: &BeamModule,
     mc: &ModCtx,
     exp_keys: &[(u64, u32)],
-    deferred_modules: &[u32],
+    deferred_modules: &[(u64, u32)],
 ) -> Result<Vec<Callee>, CompileError> {
     let mut imports = Vec::with_capacity(m.imports.len());
     let mut t = 0;
     while t < m.imports.len() {
-        let im = m.imports[t];
-        let mg = mc.atom_map[im.mod_atom as usize];
-        let fg = mc.atom_map[im.fun_atom as usize];
-        let module = &m.atoms[im.mod_atom as usize];
-        let function = &m.atoms[im.fun_atom as usize];
-        let callee = if is_otp_bif(module, function, im.arity) {
-            Callee::Bif {
-                mod_atom: mg,
-                fun_atom: fg,
-            }
-        } else if is_closed_world_override(module, function, im.arity)
-            || deferred_modules.binary_search(&mg).is_ok()
-        {
-            Callee::Apply {
-                mod_atom: mg,
-                fun_atom: fg,
-            }
-        } else {
-            match find_pair(exp_keys, pack_mfa(mg, fg, im.arity)?) {
-                Some(fid) => Callee::Direct(FuncId(fid)),
-                None => Callee::Apply {
-                    mod_atom: mg,
-                    fun_atom: fg,
-                },
-            }
-        };
-        imports.push(callee);
+        imports.push(resolve_import(m, mc, exp_keys, deferred_modules, t)?);
         t += 1;
     }
     Ok(imports)
@@ -557,6 +556,7 @@ fn lower_module_records(
     Ok(())
 }
 
+/** Errors from looking up a module's on_load function in the closed world. */
 enum OnLoadError {
     PackingLimit,
     MissingFunction,
@@ -603,7 +603,8 @@ fn on_load_func(
 /// function's own literal nodes exactly as the sequential pool would (`rebase_literals`):
 /// the result is identical to `lift_program`.
 pub struct LiftPlan<'p> {
-    ctx: ProgCtx<'p>,
+    prog: &'p BeamProgram,
+    ctx: ProgCtx,
     literals: Vec<LitNode>,
     exports_in_order: Vec<(u64, u32)>,
     fun_keys: Vec<(u64, u32)>,
@@ -633,28 +634,11 @@ pub fn lift_prepare_with_on_load(
     let nmods = prog.modules.len();
     // ---- Phase 1: collect atom appearances and decode literals ----
     let mut col = AtomCollector::new();
-    let mut i = 0;
-    while i < WELL_KNOWN_ATOM_NAMES.len() {
-        col.add(WELL_KNOWN_ATOM_NAMES[i]);
-        i += 1;
-    }
-    let mut extra_app: [u32; 7] = [0; 7];
-    i = 0;
-    while i < EXTRA_ATOMS.len() {
-        extra_app[i] = col.add(EXTRA_ATOMS[i]);
-        i += 1;
-    }
-    let mut mod_atom_base: Vec<u32> = Vec::with_capacity(nmods);
-    let mut decoded: Vec<Vec<EtfTerm>> = Vec::with_capacity(nmods);
-    let mut mi = 0;
-    while mi < nmods {
-        mod_atom_base.push(col.appearances.len() as u32);
-        decoded.push(collect_module(&prog.modules[mi], &mut col)?);
-        mi += 1;
-    }
+    let extra_app = seed_atom_names(&mut col);
+    let (mod_atom_base, decoded) = collect_input_modules(prog, &mut col)?;
     let atoms = col.finish();
     let mut extra: [u32; 7] = [0; 7];
-    i = 0;
+    let mut i = 0;
     while i < 7 {
         extra[i] = atoms.appearance_ids[extra_app[i] as usize];
         i += 1;
@@ -666,34 +650,10 @@ pub fn lift_prepare_with_on_load(
         fun_keys: Vec::new(),
         exp_keys: Vec::new(),
     };
-    let mut mods: Vec<ModCtx> = Vec::with_capacity(nmods);
-    let mut mod_keys: Vec<(u64, u32)> = Vec::with_capacity(nmods);
-    mi = 0;
-    while mi < nmods {
-        let mc = build_module(
-            mi,
-            &prog.modules[mi],
-            &atoms,
-            mod_atom_base[mi] as usize,
-            &decoded[mi],
-            &mut tab,
-        )?;
-        mod_keys.push((mc.mod_atom as u64, mi as u32));
-        mods.push(mc);
-        mi += 1;
-    }
+    let (mut mods, mut mod_keys) =
+        build_module_tables(prog, &atoms, &mod_atom_base, &decoded, &mut tab)?;
     sort_pairs(&mut mod_keys);
-    let mut k = 1;
-    while k < mod_keys.len() {
-        if mod_keys[k].0 == mod_keys[k - 1].0 {
-            return Err(lerr_at(
-                "duplicate module in closed-world program",
-                &prog.modules[mod_keys[k].1 as usize].name,
-                0,
-            ));
-        }
-        k += 1;
-    }
+    check_unique_modules(prog, &mod_keys)?;
     let mut fun_keys = tab.fun_keys;
     sort_pairs(&mut fun_keys);
     let exports_in_order = tab.exp_keys.clone();
@@ -703,26 +663,20 @@ pub fn lift_prepare_with_on_load(
     // ---- Phase 3: closed-world import resolution, native record table ----
     let mut deferred_modules = Vec::new();
     if defer_on_load {
-        mi = 0;
+        let mut mi = 0;
         while mi < nmods {
             if prog.modules[mi].on_load.is_some() {
-                deferred_modules.push(mods[mi].mod_atom);
+                deferred_modules.push((mods[mi].mod_atom as u64, 0));
             }
             mi += 1;
         }
-        deferred_modules.sort_unstable();
+        sort_pairs(&mut deferred_modules);
     }
-    let mut records = Vec::new();
-    mi = 0;
-    while mi < nmods {
-        mods[mi].imports =
-            resolve_imports(&prog.modules[mi], &mods[mi], &exp_keys, &deferred_modules)?;
-        lower_module_records(&prog.modules[mi], &mods[mi], &mut literals, &mut records)?;
-        mi += 1;
-    }
+    let records =
+        resolve_module_tables(prog, &exp_keys, &deferred_modules, &mut mods, &mut literals)?;
     Ok(LiftPlan {
+        prog,
         ctx: ProgCtx {
-            prog,
             atoms,
             extra,
             funcs: tab.funcs,
@@ -742,9 +696,55 @@ pub fn lift_planned(
     plan: &LiftPlan,
     f: usize,
 ) -> Result<(SsaFunction, Vec<LitNode>), CompileError> {
-    let (func, lits) = lift::lift_function(&plan.ctx, &plan.literals, FuncId(f as u32))?;
+    let (func, lits) = lift::lift_function(plan.prog, &plan.ctx, &plan.literals, FuncId(f as u32))?;
     verify::verify_function(&func)?;
     Ok((func, lits))
+}
+
+fn register_function(
+    mi: usize,
+    m: &BeamModule,
+    mod_atom: u32,
+    atom_map: &[u32],
+    label_func: &mut [u32],
+    tab: &mut Tables,
+    (start, info_idx, end): (usize, usize, usize),
+) -> Result<(), CompileError> {
+    let (fun_local, arity) = func_info_operands(m, info_idx)?;
+    check_function_end(m, end)?;
+    let fid = tab.funcs.len() as u32;
+    let entry_label = label_num(&m.code[info_idx + 1].args[0]);
+    label_func[entry_label as usize] = fid;
+    let fun_atom = atom_map[fun_local as usize];
+    tab.funcs.push(FuncInfo {
+        module: mi as u32,
+        start,
+        info_idx,
+        end,
+        fun_atom,
+        arity,
+    });
+    tab.fun_keys
+        .push((pack_mfa(mod_atom, fun_atom, arity)?, fid));
+    Ok(())
+}
+
+type ModuleLiterals = Vec<Vec<EtfTerm>>;
+
+/// Seed ABI atom IDs before collecting module atoms.
+fn seed_atom_names(col: &mut AtomCollector) -> [u32; 7] {
+    let mut i = 0;
+    while i < crate::abi::WELL_KNOWN_ATOM_COUNT as usize {
+        seed_well_known_atom(col, i);
+        i += 1;
+    }
+    let mut extra_app = [0; 7];
+    i = 0;
+    while i < extra_app.len() {
+        extra_app[i] = seed_extra_atom(col, i);
+        i += 1;
+    }
+    extra_app
 }
 
 /// Shift every `ConstLiteral` of `f` at or above `from` by `delta` (the function's own literal
@@ -784,7 +784,7 @@ pub fn lift_finish(
             }
             Err(LiftFinishError::FunctionOrder) => return Err(lerr("lifted functions out of order")),
         };
-    program_tables(
+    program_tables(plan.prog,
         &plan.ctx,
         functions,
         literals,
@@ -850,6 +850,7 @@ fn export_rows(
 
 /// Export and `on_load` tables around the lifted functions.
 fn program_tables(
+    prog: &BeamProgram,
     ctx: &ProgCtx,
     functions: Vec<SsaFunction>,
     literals: Vec<LitNode>,
@@ -857,17 +858,8 @@ fn program_tables(
     fun_keys: &[(u64, u32)],
     records: Vec<SsaRecordDef>,
 ) -> Result<SsaProgram, CompileError> {
-    let prog = ctx.prog;
-    let nmods = prog.modules.len();
     let exports = export_rows(&ctx.funcs, &ctx.mods, exports_in_order);
-    let mut on_load = Vec::new();
-    let mut mi = 0;
-    while mi < nmods {
-        if let Some(fid) = on_load_func(&prog.modules[mi], &ctx.mods[mi], fun_keys)? {
-            on_load.push(fid);
-        }
-        mi += 1;
-    }
+    let on_load = collect_on_load(prog, &ctx.mods, fun_keys)?;
     Ok(assemble_program(
         ctx.atoms.names.clone(),
         functions,
@@ -876,6 +868,14 @@ fn program_tables(
         on_load,
         records,
     ))
+}
+
+fn append_nodes(pool: &mut Vec<LitNode>, nodes: &[LitNode]) {
+    let mut i = 0;
+    while i < nodes.len() {
+        pool.push(nodes[i].clone());
+        i += 1;
+    }
 }
 
 fn assemble_program(
@@ -901,20 +901,9 @@ fn assemble_program(
 pub fn lift_program(prog: &BeamProgram) -> Result<SsaProgram, CompileError> {
     let plan = lift_prepare(prog)?;
     let mut literals = plan.literals;
-    let mut functions = Vec::with_capacity(plan.ctx.funcs.len());
-    let mut f = 0;
-    while f < plan.ctx.funcs.len() {
-        let (func, lits) = lift::lift_function(&plan.ctx, &literals, FuncId(f as u32))?;
-        verify::verify_function(&func)?;
-        let mut k = 0;
-        while k < lits.len() {
-            literals.push(lits[k].clone());
-            k += 1;
-        }
-        functions.push(func);
-        f += 1;
-    }
+    let functions = lift_program_functions(plan.prog, &plan.ctx, &mut literals)?;
     program_tables(
+        plan.prog,
         &plan.ctx,
         functions,
         literals,
@@ -922,4 +911,236 @@ pub fn lift_program(prog: &BeamProgram) -> Result<SsaProgram, CompileError> {
         &plan.fun_keys,
         plan.records,
     )
+}
+
+fn lift_program_functions(
+    prog: &BeamProgram,
+    ctx: &ProgCtx,
+    literals: &mut Vec<LitNode>,
+) -> Result<Vec<SsaFunction>, CompileError> {
+    let n = ctx.funcs.len();
+    let mut functions = Vec::with_capacity(n);
+    let mut f = 0;
+    loop {
+        if f == n {
+            break Ok(functions);
+        }
+        if let Err(error) =
+            append_lifted_function(prog, ctx, literals, &mut functions, FuncId(f as u32))
+        {
+            break Err(error);
+        }
+        f += 1;
+    }
+}
+
+fn append_lifted_function(
+    prog: &BeamProgram,
+    ctx: &ProgCtx,
+    literals: &mut Vec<LitNode>,
+    functions: &mut Vec<SsaFunction>,
+    id: FuncId,
+) -> Result<(), CompileError> {
+    let (func, lits) = lift::lift_function(prog, ctx, literals, id)?;
+    verify::verify_function(&func)?;
+    append_nodes(literals, &lits);
+    functions.push(func);
+    Ok(())
+}
+
+fn collect_on_load(
+    prog: &BeamProgram,
+    mods: &[ModCtx],
+    fun_keys: &[(u64, u32)],
+) -> Result<Vec<FuncId>, CompileError> {
+    let mut on_load = Vec::new();
+    let mut mi = 0;
+    loop {
+        if mi == prog.modules.len() {
+            break Ok(on_load);
+        }
+        match on_load_func(&prog.modules[mi], &mods[mi], fun_keys) {
+            Ok(Some(fid)) => on_load.push(fid),
+            Ok(None) => {}
+            Err(error) => break Err(error),
+        }
+        mi += 1;
+    }
+}
+
+fn seed_well_known_atom(col: &mut AtomCollector, i: usize) {
+    col.add(WELL_KNOWN_ATOMS[i].name);
+}
+
+fn seed_extra_atom(col: &mut AtomCollector, i: usize) -> u32 {
+    col.add(EXTRA_ATOMS[i].name)
+}
+
+fn collect_input_modules(
+    prog: &BeamProgram,
+    col: &mut AtomCollector,
+) -> Result<(Vec<u32>, ModuleLiterals), CompileError> {
+    let nmods = prog.modules.len();
+    let mut mod_atom_base = Vec::with_capacity(nmods);
+    let mut decoded = Vec::with_capacity(nmods);
+    let mut mi = 0;
+    loop {
+        if mi == nmods {
+            break Ok((mod_atom_base, decoded));
+        }
+        mod_atom_base.push(col.appearances.len() as u32);
+        match collect_module(&prog.modules[mi], col) {
+            Ok(literals) => decoded.push(literals),
+            Err(error) => break Err(error),
+        }
+        mi += 1;
+    }
+}
+
+type ModuleKeys = Vec<(u64, u32)>;
+
+fn build_module_tables(
+    prog: &BeamProgram,
+    atoms: &AtomTable,
+    mod_atom_base: &[u32],
+    decoded: &[Vec<EtfTerm>],
+    tab: &mut Tables,
+) -> Result<(Vec<ModCtx>, ModuleKeys), CompileError> {
+    let nmods = prog.modules.len();
+    let mut mods = Vec::with_capacity(nmods);
+    let mut mod_keys = Vec::with_capacity(nmods);
+    let mut mi = 0;
+    loop {
+        if mi == nmods {
+            break Ok((mods, mod_keys));
+        }
+        let mc = match build_module(
+            mi,
+            &prog.modules[mi],
+            atoms,
+            mod_atom_base[mi] as usize,
+            &decoded[mi],
+            tab,
+        ) {
+            Ok(mc) => mc,
+            Err(error) => break Err(error),
+        };
+        mod_keys.push((mc.mod_atom as u64, mi as u32));
+        mods.push(mc);
+        mi += 1;
+    }
+}
+
+fn resolve_module_tables(
+    prog: &BeamProgram,
+    exp_keys: &[(u64, u32)],
+    deferred_modules: &[(u64, u32)],
+    mods: &mut [ModCtx],
+    literals: &mut Vec<LitNode>,
+) -> Result<Vec<SsaRecordDef>, CompileError> {
+    let mut records = Vec::new();
+    let mut mi = 0;
+    loop {
+        if mi == prog.modules.len() {
+            break Ok(records);
+        }
+        if let Err(error) = resolve_module_tables_row(
+            &prog.modules[mi],
+            exp_keys,
+            deferred_modules,
+            &mut mods[mi],
+            literals,
+            &mut records,
+        ) {
+            break Err(error);
+        }
+        mi += 1;
+    }
+}
+
+fn resolve_module_tables_row(
+    module: &BeamModule,
+    exp_keys: &[(u64, u32)],
+    deferred_modules: &[(u64, u32)],
+    ctx: &mut ModCtx,
+    literals: &mut Vec<LitNode>,
+    records: &mut Vec<SsaRecordDef>,
+) -> Result<(), CompileError> {
+    ctx.imports = resolve_imports(module, ctx, exp_keys, deferred_modules)?;
+    lower_module_records(module, ctx, literals, records)
+}
+
+fn check_function_end(m: &BeamModule, end: usize) -> Result<(), CompileError> {
+    let opcode = m.code[end].opcode;
+    if opcode != OP_LABEL && opcode != OP_INT_CODE_END {
+        return Err(lerr_at(
+            "function does not end at a label",
+            &m.name,
+            end as u64,
+        ));
+    }
+    Ok(())
+}
+
+fn export_function(m: &BeamModule, label_func: &[u32], label: u32) -> Result<u32, CompileError> {
+    let fid = label_func[label as usize];
+    if fid == NONE {
+        return Err(lerr_at(
+            "export label is not a function entry",
+            &m.name,
+            label as u64,
+        ));
+    }
+    Ok(fid)
+}
+
+fn resolve_import(
+    m: &BeamModule,
+    mc: &ModCtx,
+    exp_keys: &[(u64, u32)],
+    deferred_modules: &[(u64, u32)],
+    index: usize,
+) -> Result<Callee, CompileError> {
+    let im = m.imports[index];
+    let mg = mc.atom_map[im.mod_atom as usize];
+    let fg = mc.atom_map[im.fun_atom as usize];
+    let module = &m.atoms[im.mod_atom as usize];
+    let function = &m.atoms[im.fun_atom as usize];
+    if is_otp_bif(module, function, im.arity) {
+        return Ok(Callee::Bif {
+            mod_atom: mg,
+            fun_atom: fg,
+        });
+    }
+    if is_closed_world_override(module, function, im.arity)
+        || find_pair(deferred_modules, mg as u64).is_some()
+    {
+        return Ok(Callee::Apply {
+            mod_atom: mg,
+            fun_atom: fg,
+        });
+    }
+    let key = pack_mfa(mg, fg, im.arity)?;
+    Ok(match find_pair(exp_keys, key) {
+        Some(fid) => Callee::Direct(FuncId(fid)),
+        None => Callee::Apply {
+            mod_atom: mg,
+            fun_atom: fg,
+        },
+    })
+}
+
+fn check_unique_modules(prog: &BeamProgram, mod_keys: &[(u64, u32)]) -> Result<(), CompileError> {
+    let mut k = 1;
+    while k < mod_keys.len() {
+        if mod_keys[k].0 == mod_keys[k - 1].0 {
+            return Err(lerr_at(
+                "duplicate module in closed-world program",
+                &prog.modules[mod_keys[k].1 as usize].name,
+                0,
+            ));
+        }
+        k += 1;
+    }
+    Ok(())
 }

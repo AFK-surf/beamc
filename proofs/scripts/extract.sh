@@ -4,7 +4,7 @@
 #   bash proofs/scripts/extract.sh                 # regenerate every slice in place
 #   bash proofs/scripts/extract.sh --slice abi     # one slice (repeatable)
 #   bash proofs/scripts/extract.sh --slice opt-stages # driver stages using the current Opt model
-#   bash proofs/scripts/extract.sh --slice lift   # production BEAM-to-SSA function lifter
+#   bash proofs/scripts/extract.sh --slice lift   # production BEAM-to-SSA lifter
 #   bash proofs/scripts/extract.sh --slice lower-rt   # lowering kernels sharing Opt SSA types
 #   bash proofs/scripts/extract.sh --check         # fail if the committed files are stale
 #
@@ -351,9 +351,10 @@ extract_lift() {
   local raw="$WORK/out-lift" generated="$WORK/lift" dst="$HERE/BeamcCore/Lift"
   local llbc="$WORK/lift.llbc" log="$WORK/lift.log" rec="$WORK/out-lift-rec"
   (cd "$CRATE" && charon cargo --preset=aeneas --sysroot default \
-    --start-from crate::ssa::lift::lift_function \
-    --start-from crate::ssa::program::scan_functions \
-    --start-from crate::ssa::program::func_info_operands \
+    --start-from crate::ssa::program::lift_program \
+    --start-from crate::ssa::program::lift_prepare_with_on_load \
+    --start-from crate::ssa::program::lift_planned \
+    --start-from crate::ssa::program::lift_finish \
     --dest-file "$llbc") >"$log" 2>&1 || { cat "$log" >&2; return 1; }
   rm -rf "$raw"
   if ! aeneas -backend lean -split-files -no-progress-bar -sequential -dest "$raw" \

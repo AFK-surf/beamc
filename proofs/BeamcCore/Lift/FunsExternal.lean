@@ -55,6 +55,10 @@ def Str.Insts.CoreCmpPartialEqStr.eq (x y : Str) : Result Bool :=
 def alloc.string.String.as_str (s : String) : Result Str :=
   alloc.string.String.Insts.CoreOpsDerefDerefStr.deref s
 
+def alloc.string.String.as_bytes (s : String) : Result (Slice U8) := do
+  let view ← alloc.string.String.Insts.CoreOpsDerefDerefStr.deref s
+  core.str.Str.as_bytes view
+
 def alloc.string.String.Insts.CoreCmpPartialEqShared0Str.ne (s : String) (t : Str) : Result Bool :=
   ok (beamc_core.utf8Bytes s != t.val)
 

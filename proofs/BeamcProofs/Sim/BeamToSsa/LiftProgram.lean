@@ -1,0 +1,474 @@
+import BeamcProofs.Sim.BeamToSsa.LiftFunction
+import BeamcProofs.Opt.Extracted.ProgramTables
+import BeamcProofs.Opt.FullPassSound.Fold.Cloning
+
+namespace BeamcProofs.Sim.BeamToSsa.LiftProgram
+
+open Aeneas Aeneas.Std Result ControlFlow beamc_core BeamcCore.Opt
+open BeamcProofs.Ssa (add1_ok bind_eq_ok loop_ind push_ok)
+open BeamcProofs.Opt.Extracted
+open Spec FullMachine
+
+private abbrev Plan := BeamcCore.Lift.ssa.program.LiftPlan
+private abbrev Context := BeamcCore.Lift.ssa.program.ProgCtx
+private abbrev Functions := alloc.vec.Vec ssa.SsaFunction
+private abbrev Literals := alloc.vec.Vec ssa.LitNode
+open BeamcCore.Lift.ssa.program
+  (append_lifted_function lift_prepare lift_prepare_with_on_load lift_program
+    lift_program_functions lift_program_functions_loop program_tables)
+open BeamcCore.Lift.ssa.lift (lift_function)
+
+/-- Both modes of the actual preparation retain the input program in the
+plan. Import resolution and the preparation of metadata cannot replace it. -/
+theorem prepared_program {prog : BeamcCore.Lift.beam.BeamProgram} {deferOnLoad : Bool} {plan : Plan}
+    (prepared : lift_prepare_with_on_load prog deferOnLoad = ok (.Ok plan)) : plan.prog = prog := by
+  unfold lift_prepare_with_on_load at prepared
+  simp only [lift, bind_ok] at prepared
+  obtain ⟨_, _, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
+  obtain ⟨⟨_, _⟩, _, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
+  obtain ⟨⟨collected, _⟩, _, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
+  cases collected with
+  | Err _ =>
+    simp [core.result.Result.Insts.CoreOpsTry.branch,
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at prepared
+  | Ok result =>
+    obtain ⟨bases, decoded⟩ := result
+    change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue (bases, decoded))) _ = _
+      at prepared
+    rw [bind_ok] at prepared
+    obtain ⟨_, _, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
+    obtain ⟨⟨_, _⟩, _, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
+    obtain ⟨⟨built, _⟩, _, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
+    cases built with
+    | Err _ =>
+      simp [core.result.Result.Insts.CoreOpsTry.branch,
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at prepared
+    | Ok result =>
+      obtain ⟨mods, modKeys⟩ := result
+      change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue (mods, modKeys))) _ = _
+        at prepared
+      rw [bind_ok] at prepared
+      obtain ⟨_, _, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
+      obtain ⟨unique, _, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
+      cases unique with
+      | Err _ =>
+        simp [core.result.Result.Insts.CoreOpsTry.branch,
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at prepared
+      | Ok checked =>
+        change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue checked)) _ = _
+          at prepared
+        rw [bind_ok] at prepared
+        obtain ⟨_, _, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
+        obtain ⟨_, _, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
+        obtain ⟨_, _, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
+        cases deferOnLoad with
+        | false =>
+          simp only [Bool.false_eq_true, ite_false] at prepared
+          obtain ⟨⟨resolved, _, _⟩, _, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
+          cases resolved with
+          | Err _ =>
+            simp [core.result.Result.Insts.CoreOpsTry.branch,
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at prepared
+          | Ok records =>
+            change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue records)) _ = _
+              at prepared
+            rw [bind_ok] at prepared
+            simp at prepared
+            subst plan
+            rfl
+        | true =>
+          simp only [ite_true] at prepared
+          obtain ⟨_, _, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
+          obtain ⟨_, _, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
+          obtain ⟨⟨resolved, _, _⟩, _, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
+          cases resolved with
+          | Err _ =>
+            simp [core.result.Result.Insts.CoreOpsTry.branch,
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at prepared
+          | Ok records =>
+            change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue records)) _ = _
+              at prepared
+            rw [bind_ok] at prepared
+            simp at prepared
+            subst plan
+            rfl
+
+/-- The real assembler installs the lifted function vector, the final
+literal pool, and the export rows computed from the prepared metadata. -/
+theorem program_tables_fields {prog : BeamcCore.Lift.beam.BeamProgram} {ctx : Context}
+    {functions : Functions} {literals : Literals} {exportsInOrder funKeys : Slice (U64 × U32)}
+    {records : alloc.vec.Vec ssa.SsaRecordDef} {p : ssa.SsaProgram}
+    (built : program_tables prog ctx functions literals exportsInOrder funKeys records =
+      ok (.Ok p)) :
+    p.functions = functions ∧ p.literals = literals ∧ p.atom_table = ctx.atoms.names ∧
+      p.records = records ∧
+      ssa.program.export_rows (alloc.vec.Vec.deref ctx.funcs) (alloc.vec.Vec.deref ctx.mods)
+        exportsInOrder = ok p.exports := by
+  unfold program_tables at built
+  obtain ⟨exports, exportRun, built⟩ := (bind_eq_ok _ _ _).mp built
+  obtain ⟨onLoad, _, built⟩ := (bind_eq_ok _ _ _).mp built
+  cases onLoad with
+  | Err _ =>
+    simp [core.result.Result.Insts.CoreOpsTry.branch,
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at built
+  | Ok loaded =>
+    simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at built
+    rw [BeamcProofs.Opt.FullPassSound.Fold.clone_vector
+      BeamcCore.Lift.alloc.string.String.Insts.CoreCloneClone (fun _ => rfl), bind_ok,
+      LiftAssembly.assemble_program_fields, bind_ok] at built
+    simp at built
+    subst p
+    exact ⟨rfl, rfl, rfl, rfl, exportRun⟩
+
+/-- Success of the extracted sequential entry point yields its real plan,
+its verified function loop, and the installed program tables. -/
+theorem lift_program_tables {prog : BeamcCore.Lift.beam.BeamProgram} {p : ssa.SsaProgram}
+    (compiled : lift_program prog = ok (.Ok p)) :
+    ∃ plan : Plan,
+      lift_prepare prog = ok (.Ok plan) ∧ plan.prog = prog ∧
+      lift_program_functions prog plan.ctx plan.literals = ok (.Ok p.functions, p.literals) ∧
+      p.atom_table = plan.ctx.atoms.names ∧ p.records = plan.records ∧
+      ssa.program.export_rows (alloc.vec.Vec.deref plan.ctx.funcs)
+        (alloc.vec.Vec.deref plan.ctx.mods) (alloc.vec.Vec.deref plan.exports_in_order) =
+          ok p.exports := by
+  unfold lift_program at compiled
+  obtain ⟨prepared, prepareRun, compiled⟩ := (bind_eq_ok _ _ _).mp compiled
+  cases prepared with
+  | Err _ =>
+    simp [core.result.Result.Insts.CoreOpsTry.branch,
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at compiled
+  | Ok plan =>
+    simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at compiled
+    obtain ⟨⟨lifted, literals⟩, liftRun, compiled⟩ := (bind_eq_ok _ _ _).mp compiled
+    cases lifted with
+    | Err _ =>
+      simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at compiled
+    | Ok functions =>
+      change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue functions)) _ = _ at compiled
+      rw [bind_ok] at compiled
+      obtain ⟨functionsEq, literalsEq, atomsEq, recordsEq, exports⟩ := program_tables_fields compiled
+      have source := prepared_program (deferOnLoad := false) prepareRun
+      refine ⟨plan, prepareRun, source, ?_, atomsEq, recordsEq, exports⟩
+      rwa [functionsEq, literalsEq, ← source]
+
+/-- The planned entry point executes the same production function lift and
+checks its result before accepting a body for the parallel stitch. -/
+theorem planned_function_verified {plan : Plan} {index : Usize}
+    {f : ssa.SsaFunction} {newLits : Literals}
+    (run : BeamcCore.Lift.ssa.program.lift_planned plan index = ok (.Ok (f, newLits))) :
+    lift_function plan.prog plan.ctx (alloc.vec.Vec.deref plan.literals)
+        (UScalar.cast .U32 index) = ok (.Ok (f, newLits)) ∧
+      BeamcCore.Lift.ssa.verify.verify_function f = ok (.Ok ()) := by
+  unfold BeamcCore.Lift.ssa.program.lift_planned at run
+  simp only [lift, bind_ok] at run
+  obtain ⟨lifted, body, run⟩ := (bind_eq_ok _ _ _).mp run
+  cases lifted with
+  | Err _ =>
+    simp [core.result.Result.Insts.CoreOpsTry.branch,
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+  | Ok result =>
+    obtain ⟨func, lits⟩ := result
+    simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run
+    obtain ⟨verified, checked, run⟩ := (bind_eq_ok _ _ _).mp run
+    cases verified with
+    | Err _ =>
+      simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+    | Ok value =>
+      cases value
+      simp at run
+      obtain ⟨rfl, rfl⟩ := run
+      exact ⟨body, checked⟩
+
+/-- The parallel finish entry point installs the actual stitch output and
+preserves the same prepared program tables as the sequential entry point. -/
+theorem lift_finish_tables {plan : Plan} {functions : Functions} {locals : alloc.vec.Vec Literals}
+    {p : ssa.SsaProgram}
+    (run : BeamcCore.Lift.ssa.program.lift_finish plan functions locals = ok (.Ok p)) :
+    ssa.program.stitch_lifted_functions (alloc.vec.Vec.len plan.ctx.funcs)
+        functions plan.literals (alloc.vec.Vec.deref locals) =
+      ok (.Ok (p.functions, p.literals)) ∧
+      p.functions.val.length = functions.val.length ∧
+      p.atom_table = plan.ctx.atoms.names ∧ p.records = plan.records := by
+  unfold BeamcCore.Lift.ssa.program.lift_finish at run
+  obtain ⟨result, stitched, run⟩ := (bind_eq_ok _ _ _).mp run
+  cases result with
+  | Err error => cases error <;> simp [bind_eq_ok] at run
+  | Ok table =>
+    obtain ⟨functions', literals'⟩ := table
+    obtain ⟨funcs, lits, atoms, records, _⟩ := program_tables_fields run
+    refine ⟨by rwa [funcs, lits], ?_, atoms, records⟩
+    rw [funcs]
+    exact (LiftAssembly.stitch_lifted_functions_spec stitched).1
+
+/-- When the real module builder registers a function, it appends exactly
+the scanned range and the name and arity read from its function header. -/
+theorem registered_function_row {m : beam.BeamModule} {moduleIndex start header stop : Usize}
+    {modAtom : U32} {atoms labels updatedLabels : Slice U32}
+    {tables updated : BeamcCore.Lift.ssa.program.Tables}
+    (run : BeamcCore.Lift.ssa.program.register_function moduleIndex m modAtom atoms labels
+      tables (start, header, stop) = ok (.Ok (), updatedLabels, updated)) :
+    ∃ (info : ssa.program.FuncInfo) (localName : U32),
+      updated.funcs.val = tables.funcs.val ++ [info] ∧
+      info.module = UScalar.cast .U32 moduleIndex ∧
+      info.start = start ∧ info.info_idx = header ∧ info.«end» = stop ∧
+      BeamcCore.Lift.ssa.program.func_info_operands m header = ok (.Ok (localName, info.arity)) ∧
+      atoms.val[localName.val]? = some info.fun_atom := by
+  unfold BeamcCore.Lift.ssa.program.register_function at run
+  simp only [lift, bind_ok] at run
+  obtain ⟨operands, readOperands, run⟩ := (bind_eq_ok _ _ _).mp run
+  cases operands with
+  | Err _ =>
+    simp [core.result.Result.Insts.CoreOpsTry.branch,
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+  | Ok pair =>
+    obtain ⟨headerName, arity⟩ := pair
+    simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run
+    obtain ⟨checked, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    cases checked with
+    | Err _ =>
+      simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+    | Ok _ =>
+      simp only [bind_ok] at run
+      obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨⟨_, _⟩, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨funAtom, readAtom, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨_, pushed, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨packed, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      cases packed with
+      | Err _ =>
+        simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+      | Ok _ =>
+        simp only [bind_ok] at run
+        obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+        simp at run
+        obtain ⟨_, rfl⟩ := run
+        obtain ⟨inside, atName⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ readAtom
+        refine ⟨⟨UScalar.cast .U32 moduleIndex, start, header, stop, funAtom, arity⟩,
+          headerName, push_ok _ _ _ pushed, rfl, rfl, rfl, rfl, readOperands, ?_⟩
+        rw [← BeamcProofs.Ssa.cast_usize headerName, List.getElem?_eq_getElem inside, atName]
+
+/-- A direct import can only come from the prepared export lookup, after
+the built-in, closed-world override, and deferred on-load tests. -/
+theorem direct_import_origin {m : beam.BeamModule} {ctx : ssa.program.ModCtx}
+    {exports deferred : Slice (U64 × U32)} {index : Usize} {id : ssa.FuncId}
+    (run : BeamcCore.Lift.ssa.program.resolve_import m ctx exports deferred index =
+      ok (.Ok (.Direct id))) :
+    ∃ (imported : beam.ImportEntry) (moduleText functionText : String)
+      (moduleName functionName : Str) (moduleAtom functionAtom : U32) (mfa : U64),
+      m.imports.val[index.val]? = some imported ∧
+      ctx.atom_map.val[imported.mod_atom.val]? = some moduleAtom ∧
+      ctx.atom_map.val[imported.fun_atom.val]? = some functionAtom ∧
+      m.atoms.val[imported.mod_atom.val]? = some moduleText ∧
+      m.atoms.val[imported.fun_atom.val]? = some functionText ∧
+      alloc.string.String.Insts.CoreOpsDerefDerefStr.deref moduleText = ok moduleName ∧
+      alloc.string.String.Insts.CoreOpsDerefDerefStr.deref functionText = ok functionName ∧
+      BeamcCore.Lift.ssa.bifs.is_otp_bif moduleName functionName imported.arity = ok false ∧
+      BeamcCore.Lift.abi_names.is_closed_world_override moduleName functionName imported.arity =
+        ok false ∧
+      ssa.atoms.find_pair deferred (UScalar.cast .U64 moduleAtom) = ok none ∧
+      BeamcCore.Lift.ssa.program.pack_mfa moduleAtom functionAtom imported.arity = ok (.Ok mfa) ∧
+      ssa.atoms.find_pair exports mfa = ok (some id) := by
+  unfold BeamcCore.Lift.ssa.program.resolve_import at run
+  obtain ⟨imported, importedAt, run⟩ := (bind_eq_ok _ _ _).mp run
+  simp only [lift, bind_ok] at run
+  obtain ⟨moduleAtom, moduleAt, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨functionAtom, functionAt, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨moduleText, moduleTextAt, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨functionText, functionTextAt, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨moduleName, moduleView, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨functionName, functionView, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨isBif, bifTest, run⟩ := (bind_eq_ok _ _ _).mp run
+  cases isBif
+  · simp only [Bool.false_eq_true, ite_false] at run
+    obtain ⟨hasOverride, overrideTest, run⟩ := (bind_eq_ok _ _ _).mp run
+    cases hasOverride
+    · simp only [Bool.false_eq_true, ite_false] at run
+      obtain ⟨deferredResult, deferredTest, run⟩ := (bind_eq_ok _ _ _).mp run
+      cases deferredResult with
+      | some _ => simp [core.option.Option.is_some] at run
+      | none =>
+        simp only [core.option.Option.is_some] at run
+        obtain ⟨packed, packRun, run⟩ := (bind_eq_ok _ _ _).mp run
+        cases packed with
+        | Err _ =>
+          simp [core.result.Result.Insts.CoreOpsTry.branch,
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+        | Ok mfa =>
+          simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run
+          obtain ⟨callee, exportRun, run⟩ := (bind_eq_ok _ _ _).mp run
+          cases callee with
+          | none => simp at run
+          | some callee =>
+            simp at run
+            subst callee
+            obtain ⟨importBound, importEq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ importedAt
+            obtain ⟨moduleBound, moduleEq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ moduleAt
+            obtain ⟨functionBound, functionEq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ functionAt
+            obtain ⟨moduleTextBound, moduleTextEq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ moduleTextAt
+            obtain ⟨functionTextBound, functionTextEq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ functionTextAt
+            refine ⟨imported, moduleText, functionText, moduleName, functionName, moduleAtom, functionAtom,
+              mfa, ?_, ?_, ?_, ?_, ?_, moduleView, functionView, bifTest, overrideTest, deferredTest,
+              packRun, exportRun⟩
+            · rw [List.getElem?_eq_getElem importBound, ← importEq]
+            · rw [← BeamcProofs.Ssa.cast_usize imported.mod_atom,
+                List.getElem?_eq_getElem moduleBound, ← moduleEq]
+            · rw [← BeamcProofs.Ssa.cast_usize imported.fun_atom,
+                List.getElem?_eq_getElem functionBound, ← functionEq]
+            · rw [← BeamcProofs.Ssa.cast_usize imported.mod_atom,
+                List.getElem?_eq_getElem moduleTextBound, ← moduleTextEq]
+            · rw [← BeamcProofs.Ssa.cast_usize imported.fun_atom,
+                List.getElem?_eq_getElem functionTextBound, ← functionTextEq]
+    · simp at run
+  · simp at run
+
+private def LiftedRows (prog : BeamcCore.Lift.beam.BeamProgram) (ctx : Context) (functions : Functions) : Prop :=
+  ∀ (i : Usize) (f : ssa.SsaFunction), functions.val[i.val]? = some f →
+    ∃ (pool newLits : Literals),
+      lift_function prog ctx (alloc.vec.Vec.deref pool) (UScalar.cast .U32 i) =
+        ok (.Ok (f, newLits)) ∧
+      BeamcCore.Lift.ssa.verify.verify_function f = ok (.Ok ())
+
+private theorem append_lifted_function_rows {prog : BeamcCore.Lift.beam.BeamProgram} {ctx : Context}
+    {literals pool : Literals} {functions after : Functions} {id : ssa.FuncId}
+    (appended : append_lifted_function prog ctx literals functions id = ok (.Ok (), pool, after)) :
+    ∃ (f : ssa.SsaFunction) (newLits : Literals),
+      lift_function prog ctx (alloc.vec.Vec.deref literals) id = ok (.Ok (f, newLits)) ∧
+      BeamcCore.Lift.ssa.verify.verify_function f = ok (.Ok ()) ∧
+      after.val = functions.val ++ [f] := by
+  unfold append_lifted_function at appended
+  obtain ⟨lifted, liftRun, appended⟩ := (bind_eq_ok _ _ _).mp appended
+  cases lifted with
+  | Err _ =>
+    simp [core.result.Result.Insts.CoreOpsTry.branch,
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at appended
+  | Ok result =>
+    obtain ⟨f, newLits⟩ := result
+    simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at appended
+    obtain ⟨verified, verifyRun, appended⟩ := (bind_eq_ok _ _ _).mp appended
+    cases verified with
+    | Err _ =>
+      simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at appended
+    | Ok value =>
+      cases value
+      simp only [bind_ok] at appended
+      obtain ⟨_, _, appended⟩ := (bind_eq_ok _ _ _).mp appended
+      obtain ⟨next, pushed, appended⟩ := (bind_eq_ok _ _ _).mp appended
+      have same : next = after := congrArg (fun x => x.2.2) (Result.ok_injective appended)
+      subst next
+      exact ⟨f, newLits, liftRun, verifyRun, push_ok _ _ _ pushed⟩
+
+private theorem extend_lifted_rows {prog : BeamcCore.Lift.beam.BeamProgram} {ctx : Context}
+    {literals pool : Literals} {functions after : Functions} {index : Usize}
+    (rows : LiftedRows prog ctx functions) (width : functions.val.length = index.val)
+    (appended : append_lifted_function prog ctx literals functions (UScalar.cast .U32 index) =
+      ok (.Ok (), pool, after)) :
+    after.val.length = index.val + 1 ∧ LiftedRows prog ctx after := by
+  obtain ⟨added, newLits, run, checked, contents⟩ := append_lifted_function_rows appended
+  refine ⟨by simp [contents, width], ?_⟩
+  intro i f atIndex
+  rw [contents] at atIndex
+  by_cases before : i.val < functions.val.length
+  · rw [List.getElem?_append_left before] at atIndex
+    exact rows i f atIndex
+  · have inside := (List.getElem?_eq_some_iff.mp atIndex).1
+    have atEnd : i.val = index.val := by simp only [List.length_append, List.length_singleton] at inside; omega
+    have sameIndex : i = index := UScalar.eq_of_val_eq atEnd
+    subst i
+    rw [List.getElem?_append_right (by omega), width, Nat.sub_self] at atIndex
+    have same : added = f := Option.some.inj atIndex
+    subst f
+    exact ⟨literals, newLits, run, checked⟩
+
+/-- Every row of a successful production function loop came from a real
+lift and passed the production SSA verifier at its table index. -/
+theorem lift_program_functions_rows {prog : BeamcCore.Lift.beam.BeamProgram} {ctx : Context}
+    {literals pool : Literals} {functions : Functions}
+    (run : lift_program_functions prog ctx literals = ok (.Ok functions, pool)) :
+    functions.val.length = ctx.funcs.val.length ∧ LiftedRows prog ctx functions := by
+  let n := alloc.vec.Vec.len ctx.funcs
+  let stateType := Literals × Functions × Usize
+  let inv (s : stateType) := s.2.2.val ≤ n.val ∧
+    s.2.1.val.length = s.2.2.val ∧ LiftedRows prog ctx s.2.1
+  let post (out : core.result.Result Functions CompileError × Literals) :=
+    match out.1 with
+    | .Err _ => True
+    | .Ok fs => fs.val.length = n.val ∧ LiftedRows prog ctx fs
+  unfold lift_program_functions lift_program_functions_loop at run
+  refine loop_ind _ (fun s : stateType => n.val - s.2.2.val) inv post ?_ _ _ ?_ run
+  · rintro ⟨pool, fs, index⟩ ⟨within, width, rows⟩
+    change index.val ≤ n.val at within
+    constructor
+    · intro output step
+      simp only [lift_program_functions_loop.body, lift, bind_ok] at step
+      split at step
+      · rename_i atEnd
+        simp at step
+        subst output
+        exact ⟨width.trans (congrArg UScalar.val atEnd), rows⟩
+      · obtain ⟨⟨result, _, _⟩, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        cases result with
+        | Ok _ => simp [bind_eq_ok] at step
+        | Err _ =>
+          simp at step
+          subst output
+          exact True.intro
+    · intro next step
+      simp only [lift_program_functions_loop.body, lift, bind_ok] at step
+      split at step
+      · simp at step
+      · rename_i notEnd
+        obtain ⟨⟨result, nextPool, after⟩, appended, step⟩ := (bind_eq_ok _ _ _).mp step
+        cases result with
+        | Err _ => simp at step
+        | Ok checked =>
+          cases checked
+          obtain ⟨successor, advanced, step⟩ := (bind_eq_ok _ _ _).mp step
+          simp at step
+          subst next
+          have advance := add1_ok _ _ advanced
+          have notLast : index.val ≠ n.val := fun e => notEnd (UScalar.eq_of_val_eq e)
+          obtain ⟨size, extend⟩ := extend_lifted_rows rows width appended
+          refine ⟨⟨?_, size.trans advance.symm, extend⟩, ?_⟩
+          · change successor.val ≤ n.val
+            omega
+          · change n.val - successor.val < n.val - index.val
+            omega
+  · simp [inv, LiftedRows, alloc.vec.Vec.with_capacity, alloc.vec.Vec.new]
+
+/-- A selected FullSSA callee comes from a verified execution of the
+production lifter. Its function row is installed by the sequential entry
+point and its module comes from the same BEAM program used to prepare it. -/
+theorem lifted_program_callee {prog : BeamcCore.Lift.beam.BeamProgram}
+    {p : ssa.SsaProgram} {external : Exports} {code : FullSsa.Program}
+    (compiled : lift_program prog = ok (.Ok p))
+    (projected : CoreToFullSsa.program p external = some code)
+    {id : ssa.FuncId} {f : ssa.SsaFunction}
+    (row : p.functions.val[id.val]? = some f) :
+    ∃ (plan : Plan) (info : ssa.program.FuncInfo) (m : beam.BeamModule) (pc : Nat),
+      lift_prepare prog = ok (.Ok plan) ∧
+      plan.ctx.funcs.val[id.val]? = some info ∧ prog.modules.val[info.module.val]? = some m ∧
+      f.fun_atom = info.fun_atom ∧ f.arity = UScalar.cast .U16 info.arity ∧
+      (CoreToFullSsa.programLink p).callee id = some (f, pc) ∧
+      code.atomTable = plan.ctx.atoms.names.val ∧
+      f.param_types.val = List.replicate info.arity.val .Term ∧
+      BeamcCore.Lift.ssa.verify.verify_function f = ok (.Ok ()) ∧
+      ∃ emitted, ssa.verify.compact_and_mark_loops_core emitted = ok (.Ok f.blocks) := by
+  obtain ⟨plan, prepared, _, lifted, atoms, _, _⟩ := lift_program_tables compiled
+  let index := UScalar.cast .Usize id
+  have number : index.val = id.val := BeamcProofs.Ssa.cast_usize id
+  have roundtrip : UScalar.cast .U32 index = id := by
+    apply UScalar.eq_of_val_eq
+    simp [index]
+  obtain ⟨_, _, run, verified⟩ := (lift_program_functions_rows lifted).2 index f (by rwa [number])
+  rw [roundtrip] at run
+  obtain ⟨info, m, _, infoRow, moduleRow, _, sameId, _, funName, arity, _, params, compacted⟩ :=
+    LiftFunction.lift_function_metadata run
+  obtain ⟨pc, callee⟩ := CoreToFullSsa.programLink_callee_of_function row sameId
+  have atomTable := (CoreToFullSsa.program_tables projected).1
+  exact ⟨plan, info, m, pc, prepared, infoRow, moduleRow, funName, arity, callee,
+    atomTable.trans (congrArg alloc.vec.Vec.val atoms), params, verified, compacted⟩
+
+end BeamcProofs.Sim.BeamToSsa.LiftProgram

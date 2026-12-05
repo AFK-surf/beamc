@@ -9,6 +9,10 @@ generated, reg_layout, core, destination = map(Path, sys.argv[1:])
 namespace = "namespace BeamcCore.Lift\n"
 end = "end BeamcCore.Lift\n"
 
+unexpected = sorted(path.name for path in reg_layout.parent.glob("*_Template.lean"))
+if unexpected:
+    raise SystemExit(f"Unexpected register-layout external templates: {', '.join(unexpected)}")
+
 declaration = re.compile(
     r"^(?:@\[[^\n]+\] )?(?:def|impl_def|structure|inductive|abbrev|instance)(?:[ \t]+|\n[ \t]+)([^\s:{(]+)",
     re.M,
@@ -72,8 +76,9 @@ beam = core / "Beam"
 opt = core / "Opt"
 abi = core / "Abi"
 abi_names = definitions(abi, ("Types.lean", "Funs.lean"))
+beam_names = definitions(beam, ("Types.lean", "TypesExternal.lean", "Funs.lean", "FunsExternal.lean"))
 canonical = (
-    definitions(beam, ("Types.lean", "Funs.lean", "FunsExternal.lean"))
+    beam_names
     | definitions(opt, ("Types.lean", "Funs.lean", "FunsExternal.lean"))
     | abi_names
 )
@@ -87,11 +92,15 @@ for name, shape in algebraic_shapes(generated / "Types.lean").items():
 for kind in ("TypesExternal", "FunsExternal"):
     template = generated / f"{kind}_Template.lean"
     model = core / "Lift" / f"{kind}.lean"
-    if template.exists():
-        implemented = set(declaration.findall(model.read_text())) if model.exists() else set()
-        missing = set(externals.findall(template.read_text())) - canonical - implemented
-        if missing:
-            raise SystemExit(f"Unresolved Lift externals in {template.name}: {', '.join(sorted(missing))}")
+    emitted = set(externals.findall(template.read_text())) if template.exists() else set()
+    implemented = set(declaration.findall(model.read_text())) if model.exists() else set()
+    required = emitted - canonical
+    missing = required - implemented
+    if missing:
+        raise SystemExit(f"Unresolved Lift externals in {template.name}: {', '.join(sorted(missing))}")
+    unused = implemented - required
+    if unused:
+        raise SystemExit(f"Unused Lift externals in {model.name}: {', '.join(sorted(unused))}")
 
 for filename in ("Types.lean", "Funs.lean"):
     header, body = (generated / filename).read_text().split("\n" + namespace, 1)
@@ -104,8 +113,16 @@ for filename in ("Types.lean", "Funs.lean"):
     kept = []
     for chunk in split_declarations(body.removesuffix(end)):
         names = set(declaration.findall(chunk))
-        if names & canonical:
-            if names - canonical:
+        # Beam lowers loops to recursive functions, so their bodies live in
+        # the canonical loop definitions rather than separate .body helpers.
+        beam_loop_bodies = {
+            name for name in names
+            if name.startswith("beam.") and name.endswith(".body")
+            and name.removesuffix(".body") in beam_names
+        }
+        reused = (names & canonical) | beam_loop_bodies
+        if reused:
+            if names - reused:
                 raise SystemExit(f"Lift declaration group mixes existing and fresh symbols: {names}")
             continue
         if not names:
@@ -123,6 +140,12 @@ for filename in ("Types.lean", "Funs.lean"):
                 "core.option.Option.is_none none",
                 "core.option.Option.is_none (none : Option ssa.BlockId)",
             )
+        if names & {"ssa.atoms.merge_names_loop.body", "ssa.atoms.merge_pairs_loop.body"}:
+            # The branch stores the Rust bool for use after the comparison.
+            chunk = chunk.replace("let take_left ←", "let take_left : Bool ←")
+        if "ssa.bifs.BIF_ROWS" in names:
+            # Give the generated list literal's elaborator room for all rows.
+            chunk = "set_option maxRecDepth 8192 in\n" + chunk
         kept.append("\n".join(line.rstrip() for line in chunk.rstrip().splitlines()))
     if filename == "Types.lean":
         header = header.replace(
