@@ -1534,18 +1534,18 @@ impl Driver {
         }
         let cap_words = match &payload {
             Payload::Bytes(b) if binary => {
-                // 4 words for `{tcp, Port, Data}` + either HeapBin (<=64B) or ProcBin (4 words).
+                // 4 words for `{tcp, Port, Data}` + either HeapBin (<=64B) or ProcBin (3 words).
                 4 + if b.len() <= 64 {
                     2 + b.len().div_ceil(8)
                 } else {
-                    4
+                    3
                 }
             }
             Payload::OwnedBytes(v) if binary => {
                 4 + if v.len() <= 64 {
                     2 + v.len().div_ceil(8)
                 } else {
-                    4
+                    3
                 }
             }
             _ => 0,
@@ -3893,5 +3893,15 @@ mod tests {
         assert!(st.inbuf.is_empty());
         assert_eq!(st.inbuf_pos, 0);
         assert_eq!(proc.mbox.len(), 2);
+
+        // Oversized buffer (> 64 KiB) releases its backing allocation once drained.
+        let mut big = vec![b'x'; 70_000];
+        big.push(b'\n');
+        st.inbuf_append(&big);
+        assert!(st.inbuf.capacity() > 65536);
+        driver.deliver_frames(&mut st, Some(proc));
+        assert!(st.inbuf_empty());
+        assert_eq!(st.inbuf_pos, 0);
+        assert_eq!(st.inbuf.capacity(), 0);
     }
 }

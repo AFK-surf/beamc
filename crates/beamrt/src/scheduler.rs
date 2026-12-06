@@ -2721,7 +2721,11 @@ pub fn send(
         dest
     };
     if dest.is_local_pid() {
-        deliver_to_pid(dest.pid_id(), Signal::Msg(OwnedTerm::copy_of(msg)), false);
+        if msg.is_immed() {
+            deliver_to_pid(dest.pid_id(), Signal::Msg(OwnedTerm::immediate(msg)), false);
+        } else if let Some(c) = lookup(dest.pid_id()) {
+            push_signal(&c, Signal::Msg(OwnedTerm::copy_of(msg)), false);
+        }
         return Ok(());
     }
     if dest.is_local_port() {
@@ -2731,11 +2735,20 @@ pub fn send(
         let owner = dest.word(1);
         if owner != 0 {
             let alias = dest.word(0);
-            let m = OwnedTerm::copy_of(msg);
-            if priority {
-                deliver_to_pid(owner, Signal::PrioMsg { alias, msg: m }, true);
-            } else {
-                deliver_to_pid(owner, Signal::AliasMsg { alias, msg: m }, false);
+            if msg.is_immed() {
+                let m = OwnedTerm::immediate(msg);
+                if priority {
+                    deliver_to_pid(owner, Signal::PrioMsg { alias, msg: m }, true);
+                } else {
+                    deliver_to_pid(owner, Signal::AliasMsg { alias, msg: m }, false);
+                }
+            } else if let Some(c) = lookup(owner) {
+                let m = OwnedTerm::copy_of(msg);
+                if priority {
+                    push_signal(&c, Signal::PrioMsg { alias, msg: m }, true);
+                } else {
+                    push_signal(&c, Signal::AliasMsg { alias, msg: m }, false);
+                }
             }
         }
         return Ok(());
