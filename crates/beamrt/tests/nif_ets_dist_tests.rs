@@ -222,9 +222,23 @@ fn dynamic_so_nif_e2e_scalars_tuples_lists_binaries_maps_atoms() {
     assert_eq!(call("atom_info", &[a("hello")]), "{5,\"hello\",1}");
 }
 
+/// Serializes tests that read or mutate the process-global `{destroyed, stopped}` counters
+/// inside `beamc_test_nif.so` so parallel `cargo test` threads cannot observe each other's
+/// `select_stop` or destructor increments.
+static NIF_COUNTER_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[test]
 fn dynamic_so_nif_resources_and_destructors() {
+    let _counter_guard = NIF_COUNTER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     test_nif();
+    let n = |s: &str| {
+        s.trim_matches(|c| c == '{' || c == '}')
+            .split(',')
+            .next()
+            .unwrap()
+            .parse::<i64>()
+            .unwrap()
+    };
     let before = call("destroyed", &[]);
     let r = call_full("beamc_test_nif", "new_counter", &[heap::small(10)], None);
     let NifOutcome::Return(res) = r.outcome else {
@@ -243,26 +257,18 @@ fn dynamic_so_nif_resources_and_destructors() {
     };
     assert_eq!(fmt(bt), "<<\"beamc\">>");
     assert_eq!(
-        call("destroyed", &[]),
-        before,
+        n(&call("destroyed", &[])),
+        n(&before),
         "resource must stay alive while referenced"
     );
     drop(owned);
     assert_eq!(
-        call("destroyed", &[]),
-        before,
+        n(&call("destroyed", &[])),
+        n(&before),
         "resource binary still holds the object"
     );
     drop(bin);
     let after = call("destroyed", &[]);
-    let n = |s: &str| {
-        s.trim_matches(|c| c == '{' || c == '}')
-            .split(',')
-            .next()
-            .unwrap()
-            .parse::<i64>()
-            .unwrap()
-    };
     assert_eq!(
         n(&after),
         n(&before) + 1,
@@ -390,6 +396,7 @@ fn dynamic_so_nif_enif_select_netpoll() {
         fmt(got[0].term()),
         format!("{{select,{},#Ref<0.7.8.9>,ready_input}}", fmt(res.term()))
     );
+    let _counter_guard = NIF_COUNTER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let before = call("destroyed", &[]);
     assert_eq!(
         call("select_stop", &[res.term()]),

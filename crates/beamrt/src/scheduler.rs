@@ -1712,6 +1712,13 @@ impl Scheduler {
         self.spin_for_work_budget_clock(rt, spinning, spin_deadline_ns, budget_ns, || rt.now_ns())
     }
 
+    #[inline]
+    fn latch_spin_backoff(&self, rt: &Runtime, cur: u64) {
+        self.spin_backoff_until_ns
+            .store(cur + SPIN_BACKOFF_COOLDOWN_NS, Ordering::Relaxed);
+        rt.oversub.note_oversubscription(cur);
+    }
+
     fn spin_for_work_budget_clock(
         &self,
         rt: &Runtime,
@@ -1800,9 +1807,7 @@ impl Scheduler {
                 if yield_phase {
                     let cur = now_fn();
                     if cur.saturating_sub(prev_ns) > YIELD_CONTENTION_THRESHOLD_NS {
-                        self.spin_backoff_until_ns
-                            .store(cur + SPIN_BACKOFF_COOLDOWN_NS, Ordering::Relaxed);
-                        rt.oversub.note_oversubscription(cur);
+                        self.latch_spin_backoff(rt, cur);
                     }
                 }
                 return SpinOutcome::FoundWork;
@@ -1820,9 +1825,7 @@ impl Scheduler {
                     if yield_phase {
                         let cur = now_fn();
                         if cur.saturating_sub(prev_ns) > YIELD_CONTENTION_THRESHOLD_NS {
-                            self.spin_backoff_until_ns
-                                .store(cur + SPIN_BACKOFF_COOLDOWN_NS, Ordering::Relaxed);
-                            rt.oversub.note_oversubscription(cur);
+                            self.latch_spin_backoff(rt, cur);
                         }
                     }
                     return SpinOutcome::FoundWork;
@@ -1834,9 +1837,7 @@ impl Scheduler {
                     SPIN_PREEMPT_THRESHOLD_NS
                 };
                 if cur.saturating_sub(prev_ns) > step_limit {
-                    self.spin_backoff_until_ns
-                        .store(cur + SPIN_BACKOFF_COOLDOWN_NS, Ordering::Relaxed);
-                    rt.oversub.note_oversubscription(cur);
+                    self.latch_spin_backoff(rt, cur);
                     preempted = true;
                     break;
                 }
@@ -4323,6 +4324,61 @@ mod tests {
     /// parallel `cargo test` threads cannot stomp each other's save/restore windows.
     static OVERSUB_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+    /// RAII guard that restores global `rt.oversub` and `rt.dirty_cpu` fields even if a test
+    /// panics mid-assertion.
+    struct OversubTestGuard<'a> {
+        _lock: std::sync::MutexGuard<'static, ()>,
+        rt: &'a Runtime,
+        prev_oversub: u64,
+        prev_last_push: u64,
+        in_flight_delta: usize,
+    }
+
+    impl<'a> OversubTestGuard<'a> {
+        fn new(rt: &'a Runtime, oversub_ns: u64, last_push_ns: u64, in_flight_delta: usize) -> Self {
+            let lock = OVERSUB_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            let prev_oversub = rt
+                .oversub
+                .spin_backoff_until_ns
+                .swap(oversub_ns, Ordering::Relaxed);
+            let prev_last_push = rt
+                .dirty_cpu
+                .last_push_ns
+                .swap(last_push_ns, Ordering::Relaxed);
+            if in_flight_delta > 0 {
+                rt.dirty_cpu
+                    .in_flight
+                    .fetch_add(in_flight_delta, Ordering::Relaxed);
+            }
+            Self {
+                _lock: lock,
+                rt,
+                prev_oversub,
+                prev_last_push,
+                in_flight_delta,
+            }
+        }
+    }
+
+    impl Drop for OversubTestGuard<'_> {
+        fn drop(&mut self) {
+            if self.in_flight_delta > 0 {
+                self.rt
+                    .dirty_cpu
+                    .in_flight
+                    .fetch_sub(self.in_flight_delta, Ordering::Relaxed);
+            }
+            self.rt
+                .dirty_cpu
+                .last_push_ns
+                .store(self.prev_last_push, Ordering::Relaxed);
+            self.rt
+                .oversub
+                .spin_backoff_until_ns
+                .store(self.prev_oversub, Ordering::Relaxed);
+        }
+    }
+
     #[test]
     fn runtime_oversub_backoff_skips_dirty_handoff_spin() {
         // Pure predicate truth table (deterministic regardless of host speed):
@@ -4338,25 +4394,16 @@ mod tests {
 
         // Live spin_for_work_budget must never enter the spin loop while rt.oversub is active,
         // even with a dirty-CPU job actively in flight.
-        let _oversub_guard = OVERSUB_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let rt = runtime();
         let sched = &rt.schedulers[0];
         let now = rt.now_ns();
-        let prev_oversub = rt
-            .oversub
-            .spin_backoff_until_ns
-            .swap(now + 60_000_000_000, Ordering::Relaxed);
+        let _guard = OversubTestGuard::new(rt, now + 60_000_000_000, now, 1);
         let entries_before = sched.spin_loop_entries.load(Ordering::Relaxed);
-        rt.dirty_cpu.last_push_ns.store(now, Ordering::Relaxed);
-        rt.dirty_cpu.in_flight.fetch_add(1, Ordering::Relaxed);
         let mut spinning = false;
         let mut spin_deadline_ns = 0u64;
         let outcome = sched.spin_for_work_budget(rt, &mut spinning, &mut spin_deadline_ns, 50_000);
         let entries_after = sched.spin_loop_entries.load(Ordering::Relaxed);
-        rt.dirty_cpu.in_flight.fetch_sub(1, Ordering::Relaxed);
-        rt.oversub
-            .spin_backoff_until_ns
-            .store(prev_oversub, Ordering::Relaxed);
+        drop(_guard);
         assert!(!spinning, "oversub backoff must not acquire spinner slot");
         assert!(
             matches!(outcome, SpinOutcome::Skipped | SpinOutcome::FoundWork),
@@ -4459,15 +4506,12 @@ mod tests {
 
     #[test]
     fn scheduler_yield_phase_contention_threshold_and_hit_exit() {
-        let _oversub_guard = OVERSUB_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let rt = runtime();
-        let prev_oversub = rt.oversub.spin_backoff_until_ns.swap(0, Ordering::Relaxed);
-        let prev_last_push = rt.dirty_cpu.last_push_ns.load(Ordering::Relaxed);
         let base = rt.now_ns().max(1_000_000_000);
-        rt.dirty_cpu.last_push_ns.store(base, Ordering::Relaxed);
         // Reserve ample in_flight slots so `try_acquire_handoff_spinner` always succeeds
-        // even if live background schedulers hold a slot concurrently.
-        rt.dirty_cpu.in_flight.fetch_add(16, Ordering::Relaxed);
+        // even if live background schedulers hold a slot concurrently; RAII guard restores
+        // global state even on panic.
+        let _guard = OversubTestGuard::new(rt, 0, base, 16);
 
         // Subcase A: ~900 us and exact == 1_000 us jumps in yield_phase (strict `>`) must NOT
         // set the private `sched.spin_backoff_until_ns`. (Avoid asserting `!rt.oversub.is_active`
@@ -4581,13 +4625,48 @@ mod tests {
             );
         }
 
-        rt.dirty_cpu.in_flight.fetch_sub(16, Ordering::Relaxed);
-        rt.dirty_cpu
-            .last_push_ns
-            .store(prev_last_push, Ordering::Relaxed);
-        rt.oversub
-            .spin_backoff_until_ns
-            .store(prev_oversub, Ordering::Relaxed);
+        // Subcase D: >1 ms jump in yield_phase followed by expired timer early-return must
+        // symmetrically latch backoff + rt.oversub while returning FoundWork.
+        {
+            let sched = Scheduler::new(100);
+            rt.oversub.spin_backoff_until_ns.store(0, Ordering::Relaxed);
+            rt.spinners.fetch_add(1, Ordering::SeqCst);
+            let mut spinning = true;
+            let mut deadline_ns = base + 50_000;
+            let mut step = 0usize;
+            let outcome =
+                sched.spin_for_work_budget_clock(rt, &mut spinning, &mut deadline_ns, 50_000, || {
+                    step += 1;
+                    match step {
+                        1 => base,
+                        2 => {
+                            // Publish an already-expired timer deadline right as we enter
+                            // yield_phase so the next iteration takes the timer-expiry exit.
+                            sched.next_timer_deadline.store(0, Ordering::Relaxed);
+                            base + DIRTY_HANDOFF_HOT_SPIN_NS + 5_000
+                        }
+                        _ => {
+                            base + DIRTY_HANDOFF_HOT_SPIN_NS
+                                + 5_000
+                                + YIELD_CONTENTION_THRESHOLD_NS
+                                + 50_000
+                        }
+                    }
+                });
+            if spinning {
+                rt.spinners.fetch_sub(1, Ordering::SeqCst);
+            }
+            assert!(step >= 3, "Subcase D must enter yield_phase and timer-exit");
+            assert_eq!(outcome, SpinOutcome::FoundWork);
+            assert!(
+                sched.spin_backoff_until_ns.load(Ordering::Relaxed) > base,
+                ">1 ms yield_phase timer exit must set spin_backoff_until_ns"
+            );
+            assert!(
+                rt.oversub.is_active(base + 2_000_000),
+                ">1 ms yield_phase timer exit must activate rt.oversub"
+            );
+        }
     }
 
     #[test]
