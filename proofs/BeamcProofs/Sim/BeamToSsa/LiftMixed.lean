@@ -1544,7 +1544,7 @@ def SavedFramesAgree (core : ssa.SsaProgram) (program : LiftSsaExt.Program) (sou
       { (program.returnCaller target).frame with regs := (program.returnCaller target).frame.regs.write dst value }) ∧
     SavedCallProtection source target
 
-/-- A taken branch can land on the BEAM label skipped by the production
+/-- A branch or call can land on a BEAM label skipped by the compiled
 block initializer. Its first emitted bytecode cursor is already linked. -/
 def PendingBlockLabel (core : ssa.SsaProgram) (source target : Frame) : Prop :=
   ∃ site : FramePlacement core { source with point := { source.point with pc := source.point.pc + 1 } } target,
@@ -2324,36 +2324,62 @@ theorem matched_guard (runtime : Runtime World) {core : ssa.SsaProgram}
 /-- Silent linked instructions before a function body or around an exception
 reader. The path follows inserted reductions checks and transfers edge
 arguments to the next block's parameters, preserving any pending exception. -/
-inductive LandingPrefix (program : LiftSsaExt.Program) : Frame → Frame → Prop
-  | done (frame : Frame) : LandingPrefix program frame frame
-  | check {frame final : Frame} {cost : Nat} :
+inductive LandingPrefixAt (program : LiftSsaExt.Program) : Frame → Frame → Nat → Prop
+  | done (frame : Frame) : LandingPrefixAt program frame frame 0
+  | check {frame final : Frame} {cost count : Nat} :
       program.fetch frame.point = some (.reference (.control (.checkReductions cost))) →
-      LandingPrefix program { frame with point := { frame.point with pc := frame.point.pc + 1 } } final →
-      LandingPrefix program frame final
-  | jump {frame final : Frame} {edge : FullSsa.Edge} {writes : List (Nat × FullVal)} :
+      LandingPrefixAt program { frame with point := { frame.point with pc := frame.point.pc + 1 } } final count →
+      LandingPrefixAt program frame final (count + 1)
+  | jump {frame final : Frame} {edge : FullSsa.Edge} {writes : List (Nat × FullVal)} {count : Nat} :
       program.fetch frame.point = some (.reference (.control (.condBr (.constant (.bool true)) edge edge))) →
       edge.arguments.mapM (fun (slot, operand) => (operand.read frame.regs).map (slot, ·)) = some writes →
-      LandingPrefix program
+      LandingPrefixAt program
         { frame with
           point := { frame.point with pc := edge.target }
-          regs := writes.foldl (fun regs (slot, value) => regs.write slot value) frame.regs } final →
-      LandingPrefix program frame final
+          regs := writes.foldl (fun regs (slot, value) => regs.write slot value) frame.regs } final count →
+      LandingPrefixAt program frame final (count + 1)
+
+def LandingPrefix (program : LiftSsaExt.Program) (first last : Frame) : Prop :=
+  ∃ count, LandingPrefixAt program first last count
+
+theorem LandingPrefix.done {program : LiftSsaExt.Program} (frame : Frame) :
+    LandingPrefix program frame frame :=
+  ⟨0, .done frame⟩
+
+theorem LandingPrefix.check {program : LiftSsaExt.Program} {frame final : Frame} {cost : Nat}
+    (fetched : program.fetch frame.point = some (.reference (.control (.checkReductions cost))))
+    (rest : LandingPrefix program { frame with point := { frame.point with pc := frame.point.pc + 1 } } final) :
+    LandingPrefix program frame final := by
+  obtain ⟨count, rest⟩ := rest
+  exact ⟨count + 1, .check fetched rest⟩
+
+theorem LandingPrefix.jump {program : LiftSsaExt.Program} {frame final : Frame}
+    {edge : FullSsa.Edge} {writes : List (Nat × FullVal)}
+    (fetched : program.fetch frame.point = some (.reference (.control (.condBr (.constant (.bool true)) edge edge))))
+    (arguments : edge.arguments.mapM (fun (slot, operand) => (operand.read frame.regs).map (slot, ·)) = some writes)
+    (rest : LandingPrefix program
+      { frame with point := { frame.point with pc := edge.target }
+                   regs := writes.foldl (fun regs (slot, value) => regs.write slot value) frame.regs } final) :
+    LandingPrefix program frame final := by
+  obtain ⟨count, rest⟩ := rest
+  exact ⟨count + 1, .jump fetched arguments rest⟩
 
 theorem LandingPrefix.caught {program : LiftSsaExt.Program} {frame final : Frame}
     (path : LandingPrefix program frame final) : final.caught = frame.caught := by
+  obtain ⟨_, path⟩ := path
   induction path with
   | done => rfl
   | check _ _ ih | jump _ _ _ ih => exact ih
 
-theorem LandingPrefix.run {program : LiftSsaExt.Program} {frame final : Frame}
-    (path : LandingPrefix program frame final) (runtime : Runtime World)
+theorem LandingPrefixAt.run {program : LiftSsaExt.Program} {frame final : Frame} {count : Nat}
+    (path : LandingPrefixAt program frame final count) (runtime : Runtime World)
     (state : State World) (start : state.frame = frame) :
-    ∃ events finish, Steps (LiftSsaExt.step runtime program) state events finish ∧
+    ∃ events finish, Segment (LiftSsaExt.step runtime program) state count events finish ∧
       eraseRuntimeEvents events = [] ∧ finish.frame = final ∧ finish.stack = state.stack ∧
       finish.process = { state.process with reds := finish.process.reds } := by
   induction path generalizing state with
-  | done => exact ⟨[], state, .refl _, rfl, start, rfl, by cases state; rfl⟩
-  | @check frame final cost fetched rest ih =>
+  | done => exact ⟨[], state, .nil _, rfl, start, rfl, by cases state; rfl⟩
+  | @check frame final cost count fetched rest ih =>
     have atCheck : program.fetch state.frame.point = some (.reference (.control (.checkReductions cost))) := by
       rwa [start]
     let arrived := (state.charge runtime cost).2.advance
@@ -2364,12 +2390,12 @@ theorem LandingPrefix.run {program : LiftSsaExt.Program} {frame final : Frame}
       change (state.advance).frame = _
       rw [State.advance, State.atPc, start]
     obtain ⟨tail, finish, steps, silent, placed, stack, process⟩ := ih arrived frameAt
-    refine ⟨_, finish, .next first steps, ?_, placed, stack, ?_⟩
+    refine ⟨_, finish, .cons first steps, ?_, placed, stack, ?_⟩
     · rw [eraseRuntimeEvents_append, silent]
       simp only [State.charge, Spec.charge]
       split <;> rfl
     · exact process
-  | @jump frame final edge writes fetched arguments rest ih =>
+  | @jump frame final edge writes count fetched arguments rest ih =>
     have atJump : program.fetch state.frame.point =
         some (.reference (.control (.condBr (.constant (.bool true)) edge edge))) := by
       rwa [start]
@@ -2388,43 +2414,84 @@ theorem LandingPrefix.run {program : LiftSsaExt.Program} {frame final : Frame}
       rw [frameAt]
       simp only [passed, State.withRegs, State.atPc, start]
     obtain ⟨tail, finish, steps, silent, placed, saved, outcome⟩ := ih arrived actual
-    refine ⟨events ++ tail, finish, .next (jumped.trans ran) steps, ?_, placed, saved.trans stack, ?_⟩
+    refine ⟨events ++ tail, finish, .cons (jumped.trans ran) steps, ?_, placed, saved.trans stack, ?_⟩
     · rw [eraseRuntimeEvents_append, erased, silent, List.nil_append]
     · rw [outcome, process]
       rfl
 
+private theorem steps_of_segment {step : State World → TracedStep (State World)}
+    {start finish : State World} {count : Nat} {events : Trace}
+    (segment : Segment step start count events finish) : Steps step start events finish := by
+  induction segment with
+  | nil => exact .refl _
+  | cons ran _ ih => exact .next ran ih
+
+theorem LandingPrefix.run {program : LiftSsaExt.Program} {frame final : Frame}
+    (path : LandingPrefix program frame final) (runtime : Runtime World)
+    (state : State World) (start : state.frame = frame) :
+    ∃ events finish, Steps (LiftSsaExt.step runtime program) state events finish ∧
+      eraseRuntimeEvents events = [] ∧ finish.frame = final ∧ finish.stack = state.stack ∧
+      finish.process = { state.process with reds := finish.process.reds } := by
+  obtain ⟨_, path⟩ := path
+  obtain ⟨events, finish, ran, silent, frameAt, saved, process⟩ := path.run runtime state start
+  exact ⟨events, finish, steps_of_segment ran, silent, frameAt, saved, process⟩
+
 theorem LandingPrefix.append {program : LiftSsaExt.Program} {first middle last : Frame}
     (left : LandingPrefix program first middle) (right : LandingPrefix program middle last) :
     LandingPrefix program first last := by
+  obtain ⟨_, left⟩ := left
   induction left with
   | done => exact right
-  | check atCheck _ ih => exact .check atCheck (ih right)
-  | jump atJump arguments _ ih => exact .jump atJump arguments (ih right)
+  | check atCheck _ ih => exact LandingPrefix.check atCheck (ih right)
+  | jump atJump arguments _ ih => exact LandingPrefix.jump atJump arguments (ih right)
+
+/-- A site with a fixed target width can synchronize an independent
+target execution at that exact step count. -/
+def SpanWidth (width : Option Nat) (step : State World → TracedStep (State World))
+    (start : State World) (events : Trace) (finish : State World) : Prop :=
+  match width with
+  | none => True
+  | some count => Segment step start count events finish
 
 /-- A runtime callee starts at its linked ABI entry. Its first paired
 bytecode site may follow the synthetic entry instructions. -/
-def CalleeEntry (core : ssa.SsaProgram) (program : LiftSsaExt.Program) (source entry : Frame) : Prop :=
-  ∃ body, LandingPrefix program entry body ∧ FrameSite core source body
+def CalleeEntry (core : ssa.SsaProgram) (program : LiftSsaExt.Program) (source entry : Frame)
+    (width : Option Nat := none) : Prop :=
+  ∃ body count, LandingPrefixAt program entry body count ∧
+    (FrameSite core source body ∨ PendingBlockLabel core source body) ∧
+    (∀ length, width = some length → count + 1 = length)
 
 private theorem finish_callee_entry {runtime : Runtime World} {core : ssa.SsaProgram}
     {source : LiftGuard.SourceProgram} {program : LiftSsaExt.Program} {s t beam compiled : State World}
-    {left right : Trace}
+    {left right : Trace} {width : Option Nat}
     (entered : ObservedSteps core runtime source program s t left right beam compiled)
     (span : EmissionSpan (LiftSsaExt.step runtime program) t right compiled)
-    (callee : CalleeEntry core program beam.frame compiled.frame)
+    (head : SpanWidth (width.map (fun _ => 1)) (LiftSsaExt.step runtime program) t right compiled)
+    (callee : CalleeEntry core program beam.frame compiled.frame width)
     (saved : List.Forall₂ (SavedFramesAgree core program) beam.stack compiled.stack)
     (process : { beam.process with reds := 0 } = { compiled.process with reds := 0 }) :
     ∃ raw final, ObservedSteps core runtime source program s t left raw beam final ∧
       EmissionSpan (LiftSsaExt.step runtime program) t raw final ∧
-      StatesAgree core program beam final := by
-  obtain ⟨body, path, paired⟩ := callee
-  obtain ⟨events, final, ran, silent, frame, stack, updated⟩ := path.run runtime compiled rfl
+      StatesAgree core program beam final ∧ SpanWidth width (LiftSsaExt.step runtime program) t raw final := by
+  obtain ⟨body, count, path, paired, total⟩ := callee
+  obtain ⟨events, final, segment, silent, frame, stack, updated⟩ := path.run runtime compiled rfl
+  have ran := steps_of_segment segment
   have tail : ObservedSteps core runtime source program beam compiled [] events beam final :=
     .ordinary (.refl _) ran silent.symm
+  have active : FrameSite core beam.frame final.frame ∨ PendingBlockLabel core beam.frame final.frame :=
+    frame.symm ▸ paired
   refine ⟨right ++ events, final, by simpa only [List.append_nil] using entered.append tail, span.after ran silent,
-    .inl (by rwa [frame]), by rwa [stack], ?_⟩
-  rw [updated]
-  exact process
+    ⟨active.elim Or.inl (Or.inr ∘ Or.inr), by rwa [stack], ?_⟩, ?_⟩
+  · rw [updated]
+    exact process
+  · cases width with
+    | none => trivial
+    | some length =>
+      have size := total length rfl
+      have result : Segment (LiftSsaExt.step runtime program) t (1 + count) (right ++ events) final :=
+        (show Segment (LiftSsaExt.step runtime program) t 1 right compiled from head).append segment
+      rw [Nat.add_comm, size] at result
+      exact result
 
 /-- Calls and tail calls enter the paired function body after the linked
 entry path. The entry instructions preserve the saved continuations. -/
@@ -2432,7 +2499,7 @@ theorem matched_call_from_entry {runtime : Runtime World} {core : ssa.SsaProgram
     {source : LiftGuard.SourceProgram} {program : LiftSsaExt.Program}
     {s t : State World} (site : CallSite) {sourcePc targetPc : Nat}
     {args : List FullBeam.Src} {operands : List FullSsa.Operand} {values : List FullVal}
-    {sourceMode targetMode : CallMode}
+    {sourceMode targetMode : CallMode} {width : Option Nat}
     (sourceAt : source.fetch s.frame.point = some (.reference (site.source sourcePc args sourceMode)))
     (targetAt : program.fetch t.frame.point =
       some (.reference (.control (site.target targetPc operands targetMode))))
@@ -2442,19 +2509,24 @@ theorem matched_call_from_entry {runtime : Runtime World} {core : ssa.SsaProgram
     (agreement : StatesAgree core program s t)
     (continuations : CallContinuationsAgree core program s t sourceMode targetMode)
     (callee : CalleeEntry core program ⟨⟨site.module s, sourcePc⟩, fun i => values[i]?, [], none⟩
-      ⟨⟨site.module t, targetPc⟩, fun i => values[i]?, [], none⟩) :
+      ⟨⟨site.module t, targetPc⟩, fun i => values[i]?, [], none⟩ width) :
     let next := afterCall (s.charge runtime 1).2 ⟨site.module s, sourcePc⟩ values sourceMode
     LiftGuard.sourceStep runtime source s = .next (s.charge runtime 1).1 next ∧
     ∃ raw final, ObservedSteps core runtime source program s t (s.charge runtime 1).1 raw next final ∧
       EmissionSpan (LiftSsaExt.step runtime program) t raw final ∧
-      StatesAgree core program next final := by
+      StatesAgree core program next final ∧ SpanWidth width (LiftSsaExt.step runtime program) t raw final := by
   intro next
   obtain ⟨beam, paired, span⟩ := observed_call runtime source program s t site sourceAt targetAt
     sourceArgs targetArgs resolves agreement
-  refine ⟨beam, finish_callee_entry paired span callee ?_ agreement.process⟩
-  cases continuations with
-  | tail => exact agreement.saved
-  | resume dst current | resumeSingle dst current => exact .cons current agreement.saved
+  have head := (call_entry_steps runtime source program s t site sourceAt targetAt
+    sourceArgs targetArgs resolves).2
+  refine ⟨beam, finish_callee_entry paired span ?_ callee ?_ agreement.process⟩
+  · cases width
+    · trivial
+    · simpa only [SpanWidth, Option.map_some, List.append_nil] using Segment.cons head (Segment.nil _)
+  · cases continuations with
+    | tail => exact agreement.saved
+    | resume dst current | resumeSingle dst current => exact .cons current agreement.saved
 
 /-- APPLY and local/exported closures share the same linked-callee
 path. Explicit arguments and captured words enter in ABI order. -/
@@ -2493,10 +2565,13 @@ theorem matched_indirect_entry {runtime : Runtime World} {core : ssa.SsaProgram}
     · exact LiftSsaExt.Program.finishTailCall_keeps_stack program t compiled _ rfl
     · rfl
     · rfl
-  refine ⟨beam, finish_callee_entry (ObservedSteps.pair_charged_step beam ssa) (.single ssa) linked ?_ agreement.process⟩
-  cases continuation with
-  | tail => exact agreement.saved
-  | resume dst saved | resumeSingle dst saved => exact .cons saved agreement.saved
+  have saved : List.Forall₂ (SavedFramesAgree core program) next.stack compiled.stack := by
+    cases continuation with
+    | tail => exact agreement.saved
+    | resume dst saved | resumeSingle dst saved => exact .cons saved agreement.saved
+  obtain ⟨raw, final, observed, span, agrees, _⟩ :=
+    finish_callee_entry (width := none) (ObservedSteps.pair_charged_step beam ssa) (.single ssa) True.intro linked saved agreement.process
+  exact ⟨beam, raw, final, observed, span, agrees⟩
 
 theorem matched_protected_call_from_entry {runtime : Runtime World} {core : ssa.SsaProgram}
     {source : LiftGuard.SourceProgram} {program : LiftSsaExt.Program} {s t : State World}
@@ -2515,7 +2590,9 @@ theorem matched_protected_call_from_entry {runtime : Runtime World} {core : ssa.
       StatesAgree core program next final := by
   intro next
   obtain ⟨beam, paired, span⟩ := observed_protected_call site clear agreement
-  exact ⟨beam, finish_callee_entry paired span callee (.cons saved agreement.saved) agreement.process⟩
+  obtain ⟨raw, final, observed, emitted, agrees, _⟩ :=
+    finish_callee_entry (width := none) paired span True.intro callee (.cons saved agreement.saved) agreement.process
+  exact ⟨beam, raw, final, observed, emitted, agrees⟩
 
 private theorem split_landing_header (body : List ssa.SsaInstr) :
     ∃ header, body = header ++ LiftSsaExt.afterReductionHeader body ∧
@@ -3430,14 +3507,6 @@ theorem DataStepSite.simulate {runtime : Runtime World} {source : LiftGuard.Sour
     rw [data.readyProcess]
     exact agreement.process
 
-/-- A site with a fixed target width can synchronize an independent
-target execution at that exact step count. -/
-def SpanWidth (width : Option Nat) (step : State World → TracedStep (State World))
-    (start : State World) (events : Trace) (finish : State World) : Prop :=
-  match width with
-  | none => True
-  | some count => Segment step start count events finish
-
 private theorem matched_select_path {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {program : LiftSsaExt.Program} {core : ssa.SsaProgram} {s t : State World}
     {instruction : LiftGuard.SourceSelect} {value : FullVal} {cases : List (FullVal × Nat)}
@@ -3618,7 +3687,7 @@ inductive LocalStepSite (runtime : Runtime World) (source : LiftGuard.SourceProg
         (s.advance.withRegs (s.frame.regs.write sourceDst (LiftControl.arithmeticValue lhs rhs kind))).frame
         (t.advance.withRegs (t.frame.regs.write targetDst (LiftControl.arithmeticValue lhs rhs kind))).frame →
       LocalStepSite runtime source program s t site
-  | call (call : CallSite) {sourcePc targetPc : Nat} {args : List FullBeam.Src}
+  | call (call : CallSite) {width : Option Nat} {sourcePc targetPc : Nat} {args : List FullBeam.Src}
       {operands : List FullSsa.Operand} {values : List FullVal} {sourceMode targetMode : CallMode} :
       source.fetch s.frame.point = some (.reference (call.source sourcePc args sourceMode)) →
       program.fetch t.frame.point = some (.reference (.control (call.target targetPc operands targetMode))) →
@@ -3627,8 +3696,8 @@ inductive LocalStepSite (runtime : Runtime World) (source : LiftGuard.SourceProg
       call.resolves source.tables program.tables t sourcePc targetPc values.length →
       CallContinuationsAgree core program s t sourceMode targetMode →
       CalleeEntry core program ⟨⟨call.module s, sourcePc⟩, fun i => values[i]?, [], none⟩
-        ⟨⟨call.module t, targetPc⟩, fun i => values[i]?, [], none⟩ →
-      LocalStepSite runtime source program s t site
+        ⟨⟨call.module t, targetPc⟩, fun i => values[i]?, [], none⟩ width →
+      LocalStepSite runtime source program s t site width
 
   | builtin {m f dst : Nat} {args : List FullVal} {term : FullSsa.Term} {left right : Trace}
       {value : FullVal} {world : World} :
@@ -3739,11 +3808,11 @@ theorem LocalStepSite.simulate {runtime : Runtime World} {source : LiftGuard.Sou
     cases step
     exact ⟨[], _, observed, .emitted span, agrees, trivial⟩
   | call call sourceAt targetAt sourceArgs targetArgs resolves continuations callee =>
-    obtain ⟨ran, raw, final, observed, span, agrees⟩ := matched_call_from_entry call
+    obtain ⟨ran, raw, final, observed, span, agrees, count⟩ := matched_call_from_entry call
       sourceAt targetAt sourceArgs targetArgs resolves agreement continuations callee
     rw [ran] at step
     cases step
-    exact ⟨raw, final, observed, .emitted span, agrees, trivial⟩
+    exact ⟨raw, final, observed, .emitted span, agrees, count⟩
 
   | builtin call fetched sameModule sourceBuiltin targetBuiltin invoked resume =>
     obtain ⟨_, next, ran, observed, span, agrees⟩ := matched_unprotected_builtin call fetched agreement

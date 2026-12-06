@@ -1,6 +1,7 @@
 import BeamcProofs.Sim.BeamToSsa.LiftOptimizedTailStage
 import BeamcProofs.Sim.BeamToSsa.LiftOptimizedTailNative
 import BeamcProofs.Sim.BeamToSsa.LiftParallel
+import BeamcProofs.Sim.BeamToSsa.LiftOptimizedTailSites
 
 namespace BeamcProofs.Sim.BeamToSsa.LiftOptimizedTail
 
@@ -183,8 +184,8 @@ private theorem return_registers (prep : Prepared) :
     change i < 0 at range
     omega
 
-private theorem callee_site (prep : Prepared) :
-    LiftMixed.FrameSite (core prep.plan.ctx.atoms.names) (sourceState 3).frame
+private theorem callee_label (prep : Prepared) :
+    LiftMixed.PendingBlockLabel (core prep.plan.ctx.atoms.names) (sourceState 2).frame
       (calleeBody runtime process value).frame := by
   obtain ⟨lifted, module, emitted, cursor⟩ := returnEmitted prep.plan prep.context
   let context := (Frontend.moduleContext link beamModule []).get (by with_unfolding_all rfl)
@@ -226,7 +227,9 @@ private theorem callee_site (prep : Prepared) :
     targetPc := by with_unfolding_all rfl
     registers := return_registers prep
     registerWidth := ⟨rfl, by change 3 ≤ U32.max; scalar_tac⟩
-    handlers := ⟨.nil, rfl, rfl⟩ }⟩
+    handlers := ⟨.nil, rfl, rfl⟩ },
+    6#usize, beamModule.code.val[6], rfl, rfl, by with_unfolding_all rfl,
+    by rw [module]; rfl, rfl⟩
 
 private theorem before_quiet (atomNames : alloc.vec.Vec String) :
     ∀ i < 5, LiftSsaExt.step runtime (target atomNames) (pathState runtime process value i) =
@@ -235,6 +238,22 @@ private theorem before_quiet (atomNames : alloc.vec.Vec String) :
   intro i inside
   rw [target, LiftSsaExt.step_reference, steps i inside]
   interval_cases i <;> with_unfolding_all rfl
+
+private def TailPair (s t : State Unit) : Prop :=
+  (s = sourceState 1 ∧ t = callerBody runtime process value) ∨
+  (s = sourceState 2 ∧ t = calleeBody runtime process value) ∨
+  (s = sourceState 3 ∧ t = calleeBody runtime process value)
+
+private theorem callee_entry (prep : Prepared) :
+    LiftMixed.CalleeEntry (core prep.plan.ctx.atoms.names) (target prep.plan.ctx.atoms.names)
+      (sourceState 2).frame (calleeStart runtime process value).frame (some 3) := by
+  let exit : FullSsa.Edge := ⟨5, [(2, .param 1)]⟩
+  refine ⟨(calleeBody runtime process value).frame, 2, ?_, .inr (callee_label prep), ?_⟩
+  · refine .check (cost := 1) (by with_unfolding_all rfl) ?_
+    exact .jump (edge := exit) (writes := [(2, value)])
+      (by with_unfolding_all rfl) (by with_unfolding_all rfl) (.done _)
+  · intro length exactWidth
+    exact Option.some.inj exactWidth
 
 private theorem aligned (prep : Prepared) (raw : SourceProgram) (names : LiftSourceNames.ModuleNames)
     (rows : SourceRows raw) :
@@ -247,30 +266,45 @@ private theorem aligned (prep : Prepared) (raw : SourceProgram) (names : LiftSou
   have ssaNext := before_quiet namesTable
   have targetEnd : FullSsa.step runtime (before namesTable) (calleeBody runtime process value) =
       .done [.evReturn value] (.returned value) := (before_steps namesTable runtime process value).2
-  refine ⟨sourceState 3, calleeBody runtime process value, 3, 5, [], [],
-    .cons (sourceNext 0 (by decide)) (.cons (sourceNext 1 (by decide))
-      (.cons (sourceNext 2 (by decide)) (.nil _))), rfl,
-    .cons (ssaNext 0 (by decide)) (.cons (ssaNext 1 (by decide))
-      (.cons (ssaNext 2 (by decide)) (.cons (ssaNext 3 (by decide))
-        (.cons (ssaNext 4 (by decide)) (.nil _))))), rfl, ⟨?_⟩⟩
-  refine { related := fun s t => s = sourceState 3 ∧ t = calleeBody runtime process value ∧
-              LiftMixed.StatesAgree (core namesTable) (target namesTable) s t
-           initial := ⟨rfl, rfl, .inl (callee_site prep), .nil, by with_unfolding_all rfl⟩
-           fallbackFree := ?_
-           continuing := ?_
-           stops := ?_ }
+  have callerLabel : LiftMixed.PendingBlockLabel (core namesTable)
+      (sourceState 0).frame (callerBody runtime process value).frame :=
+    LiftOptimizedTailSites.call_site .transfer prep.plan prep.context value (LiftOptimizedEcho.Fixture.TailCursor.transfer_labels prep)
+  obtain ⟨caller, _, _, _, _, _⟩ := callerLabel
+  have pending := callee_label prep
+  have calleeLabel := pending
+  obtain ⟨callee, _, _, _, _, _⟩ := calleeLabel
+  refine ⟨sourceState 1, callerBody runtime process value, 1, 2, [], [],
+    .cons (sourceNext 0 (by decide)) (.nil _), rfl,
+    .cons (ssaNext 0 (by decide)) (.cons (ssaNext 1 (by decide)) (.nil _)), rfl,
+    ⟨CoupledCoverage.ofContinuingSites TailPair (.inl ⟨rfl, rfl⟩) ?_ ?_ ?_ ?_⟩⟩
   · intro s _ _ _ _ _ _ _ _ _ reached _ atCall
-    obtain ⟨i, lo, hi, rfl⟩ := reachable_index (fun i h => ⟨[], sourceNext i h⟩) ⟨_, _, sourceEnd⟩
-      (i := 3) (by decide) reached
-    obtain rfl : i = 3 := by omega
-    rw [fetched 3 (by decide)] at atCall
-    cases atCall
-  · rintro s t next ev _ _ ⟨rfl, rfl, _⟩ takes
-    rw [sourceEnd] at takes
-    cases takes
-  · rintro _ _ _ _ ⟨rfl, rfl, _⟩ _
-    rw [sourceEnd]
-    exact .done (.refl _) rfl ((LiftSsaExt.step_reference runtime (before namesTable) _).trans targetEnd) rfl
+    obtain ⟨i, _, hi, rfl⟩ := reachable_index (fun i h => ⟨[], sourceNext i h⟩) ⟨_, _, sourceEnd⟩
+      (i := 1) (by decide) reached
+    interval_cases i <;> rw [fetched _ (by decide)] at atCall <;> cases atCall
+  · rintro _ _ (⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩)
+    · exact ⟨.inl ⟨caller⟩, .nil, by with_unfolding_all rfl⟩
+    · exact ⟨.inr (.inr pending), .nil, by with_unfolding_all rfl⟩
+    · exact ⟨.inl ⟨callee⟩, .nil, by with_unfolding_all rfl⟩
+  · rintro _ _ s' events _ _ (⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩) takes
+    · obtain ⟨rfl, rfl⟩ := TracedStep.next_deterministic takes (sourceNext 1 (by decide))
+      have callSite : LiftMixed.LocalStepSite runtime (folded raw names) (target namesTable)
+          (sourceState 1) (callerBody runtime process value) caller (some 3) :=
+        .call .direct (sourcePc := 6) (targetPc := 3) (args := [.reg 0]) (operands := [.param 3])
+          (values := [value]) (fetched 1 (by decide)) (by with_unfolding_all rfl)
+          rfl rfl trivial .tail (callee_entry prep)
+      exact ⟨3, [], calleeBody runtime process value, .placed caller callSite,
+        .cons (ssaNext 2 (by decide)) (.cons (ssaNext 3 (by decide))
+          (.cons (ssaNext 4 (by decide)) (.nil _))), fun _ => .inr (.inl ⟨rfl, rfl⟩)⟩
+    · obtain ⟨rfl, rfl⟩ := TracedStep.next_deterministic takes (sourceNext 2 (by decide))
+      exact ⟨0, [], calleeBody runtime process value, .blockLabel pending (fetched 2 (by decide)),
+        .nil _, fun _ => .inr (.inr ⟨rfl, rfl⟩)⟩
+    · rw [sourceEnd] at takes
+      cases takes
+  · rintro _ _ _ _ (⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩) stopped
+    · exact (stopped _ _ (sourceNext 1 (by decide))).elim
+    · exact (stopped _ _ (sourceNext 2 (by decide))).elim
+    · rw [sourceEnd]
+      exact .done (.refl _) rfl ((LiftSsaExt.step_reference runtime (before namesTable) _).trans targetEnd) rfl
 
 private theorem planned_rows (prep : Prepared)
     (callerRun : lift_planned prep.plan 0#usize = ok (.Ok (caller, vec [])))

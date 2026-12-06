@@ -1322,4 +1322,260 @@ theorem returnEmitted (plan : LiftPlan) (mc : ssa.program.ModCtx) :
 
 end TailCall
 
+namespace TailLoop
+
+def bytecode : beam.BeamInstr := ⟨6#u16, vec [.Unsigned 1#u64, .Label 2#u32]⟩
+
+def beamModule : beam.BeamModule :=
+  { fixture with code := vec [fixture.code.val[0], fixture.code.val[1], fixture.code.val[2],
+      bytecode, fixture.code.val[4]] }
+
+def beamProgram : BeamcCore.Lift.beam.BeamProgram := ⟨vec [beamModule]⟩
+
+def fn : ssa.SsaFunction :=
+  { echoFn with blocks := vec [echoFn.blocks.val[0],
+      { echoFn.blocks.val[1] with term := .TailCallDirect 0#u32 (vec [1#u32]) }] }
+
+def core (atoms : alloc.vec.Vec String) : ssa.SsaProgram :=
+  { echoCore atoms with functions := vec [fn] }
+
+def labels : alloc.vec.Vec U32 :=
+  vec [ssa.program.NONE, ssa.program.NONE, 0#u32]
+
+structure Prepared where
+  plan : LiftPlan
+  context : ssa.program.ModCtx
+  ready : lift_prepare beamProgram = ok (.Ok plan)
+  moduleAt : plan.prog.modules.val = [beamModule]
+  contextAt : plan.ctx.mods.val = [context]
+  moduleName : context.mod_atom.val = 31
+  labelMap : context.label_func = labels
+  atomNames : plan.ctx.atoms.names.val = echoAtoms
+  noLiterals : plan.literals.val = []
+
+private noncomputable def prepared32 (bits : System.Platform.numBits = 32) : Prepared :=
+  ⟨_, _, by conv_lhs => cbv, rfl, rfl, rfl, by with_unfolding_all rfl, rfl, rfl⟩
+
+private noncomputable def prepared64 (bits : System.Platform.numBits = 64) : Prepared :=
+  ⟨_, _, by conv_lhs => cbv, rfl, rfl, rfl, by with_unfolding_all rfl, rfl, rfl⟩
+
+def Compiles : Prop :=
+  ∃ prep : Prepared,
+    lift_planned prep.plan 0#usize = ok (.Ok (fn, vec [])) ∧
+    lift_finish prep.plan (vec [fn]) (vec [vec []]) = ok (.Ok (core prep.plan.ctx.atoms.names))
+
+private theorem compiles32 (bits : System.Platform.numBits = 32) : Compiles := by
+  let prep := prepared32 bits
+  refine ⟨prep, ?_, ?_⟩
+  · conv_lhs => cbv
+    finish_lift_reduction
+  · conv_lhs => cbv
+    with_unfolding_all rfl
+
+private theorem compiles64 (bits : System.Platform.numBits = 64) : Compiles := by
+  let prep := prepared64 bits
+  refine ⟨prep, ?_, ?_⟩
+  · conv_lhs => cbv
+    finish_lift_reduction
+  · conv_lhs => cbv
+    with_unfolding_all rfl
+
+theorem compiles : Compiles :=
+  System.Platform.numBits_eq.elim compiles32 compiles64
+
+/-- The comparison pass examines the actual tail-recursive function.
+There are no comparisons to rewrite. -/
+theorem canon (atoms : alloc.vec.Vec String) :
+    opt.fold.canon_cmps (core atoms) 0#usize seedFacts = ok (0#u32, core atoms, seedFacts) := by
+  rcases System.Platform.numBits_eq with bits | bits
+  all_goals
+    conv_lhs => cbv
+    with_unfolding_all rfl
+
+end TailLoop
+
+namespace TailCursor
+
+inductive CallFixture where
+  | transfer
+  | loop
+
+def CallFixture.beam : CallFixture → beam.BeamModule
+  | .transfer => TailCall.beamModule
+  | .loop => TailLoop.beamModule
+
+def CallFixture.id : CallFixture → U32
+  | .transfer => 1#u32
+  | .loop => 0#u32
+
+def CallFixture.fn : CallFixture → ssa.SsaFunction
+  | .transfer => TailCall.caller
+  | .loop => TailLoop.fn
+
+def CallFixture.core : CallFixture → alloc.vec.Vec String → ssa.SsaProgram
+  | .transfer => TailCall.core
+  | .loop => TailLoop.core
+
+def CallFixture.labelMap : CallFixture → alloc.vec.Vec U32
+  | .transfer => vec [ssa.program.NONE, ssa.program.NONE, 0#u32, ssa.program.NONE, 1#u32]
+  | .loop => TailLoop.labels
+
+def bodyRow (f : CallFixture) : ssa.SsaBlock :=
+  { echoRawBefore with term := .TailCallDirect f.id (vec [1#u32]) }
+
+def rawRows (f : CallFixture) : alloc.vec.Vec ssa.SsaBlock :=
+  vec [echoRawEntry, echoRawDead, bodyRow f]
+
+private def input (f : CallFixture) (plan : LiftPlan) (mc : ssa.program.ModCtx) : LiftInput :=
+  ⟨alloc.vec.Vec.deref plan.ctx.atoms.names, plan.ctx.extra, f.beam,
+    { mc with label_func := f.labelMap }, alloc.vec.Vec.deref (vec [])⟩
+
+private def blockLabels : CallFixture → alloc.vec.Vec U32
+  | .transfer => vec [ssa.program.NONE, 0#u32, 1#u32, ssa.program.NONE, ssa.program.NONE]
+  | .loop => echoLabels
+
+private def split (f : CallFixture) (l : LiftInput) : FnLift :=
+  { echoSplit l with label_block := blockLabels f }
+
+private def layout (f : CallFixture) (l : LiftInput) : FnLift :=
+  { echoLayoutState l with label_block := blockLabels f }
+
+private def effects (f : CallFixture) (l : LiftInput) : FnLift :=
+  { echoEffects l with label_block := blockLabels f }
+
+private def handlers (f : CallFixture) (l : LiftInput) : FnLift :=
+  { echoHandlers l with label_block := blockLabels f }
+
+private def analyzed (f : CallFixture) (plan : LiftPlan) (mc : ssa.program.ModCtx) : FnLift :=
+  { echoAnalyzed (input f plan mc) with label_block := blockLabels f }
+
+private def scheduled (f : CallFixture) (plan : LiftPlan) (mc : ssa.program.ModCtx) : FnLift :=
+  { echoScheduled (input f plan mc) with label_block := blockLabels f }
+
+private def afterInfo (f : CallFixture) (plan : LiftPlan) (mc : ssa.program.ModCtx) : FnLift :=
+  { echoAfterInfo (input f plan mc) with label_block := blockLabels f }
+
+def cursor (f : CallFixture) (plan : LiftPlan) (mc : ssa.program.ModCtx) : FnLift :=
+  { afterInfo f plan mc with regs := vec [some 1#u32, none, none], cur := some 2#u32 }
+
+private def emitted (f : CallFixture) (plan : LiftPlan) (mc : ssa.program.ModCtx) : FnLift :=
+  { cursor f plan mc with blocks := rawRows f, cur := none }
+
+private theorem analysis (f : CallFixture) (plan : LiftPlan) (mc : ssa.program.ModCtx) :
+    LiftFunction.Prepared (input f plan mc) echoInfo (analyzed f plan mc) := by
+  let initial := vec (List.replicate f.beam.label_count.val ssa.program.NONE)
+  let l := input f plan mc
+  refine ⟨initial, split f l, layout f l, effects f l, effects f l, handlers f l, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  all_goals
+    cases f <;> rcases System.Platform.numBits_eq with bits | bits
+  all_goals
+    conv_lhs => cbv
+    first | with_unfolding_all rfl | finish_lift_reduction
+
+private theorem firstBlock (f : CallFixture) (plan : LiftPlan) (mc : ssa.program.ModCtx) :
+    FnLift.lift_block (scheduled f plan mc) (input f plan mc) 0#usize =
+      ok (.Ok (), afterInfo f plan mc) := by
+  cases f <;> rcases System.Platform.numBits_eq with bits | bits
+  all_goals
+    conv_lhs => cbv
+    finish_lift_reduction
+
+private theorem lastBlock (f : CallFixture) (plan : LiftPlan) (mc : ssa.program.ModCtx) :
+    FnLift.lift_block (afterInfo f plan mc) (input f plan mc) 1#usize =
+      ok (.Ok (), emitted f plan mc) := by
+  cases f <;> rcases System.Platform.numBits_eq with bits | bits
+  all_goals
+    conv_lhs => cbv
+    finish_lift_reduction
+
+private theorem fullEmission (f : CallFixture) (plan : LiftPlan) (mc : ssa.program.ModCtx) :
+    FnLift.lift_all (analyzed f plan mc) (input f plan mc) = ok (.Ok (), emitted f plan mc) := by
+  cases f <;> rcases System.Platform.numBits_eq with bits | bits
+  all_goals
+    conv_lhs => cbv
+    finish_lift_reduction
+
+private theorem started (f : CallFixture) (plan : LiftPlan) (mc : ssa.program.ModCtx) :
+    LiftLiteral.BlockStarts (afterInfo f plan mc) 1#usize (cursor f plan mc, 3#usize) := by
+  unfold LiftLiteral.BlockStarts
+  refine ⟨vec [none, none, none], ?_, ?_⟩
+  all_goals
+    cases f <;> rcases System.Platform.numBits_eq with bits | bits
+    all_goals
+      conv_lhs => cbv
+      with_unfolding_all rfl
+
+private theorem tailSteps (f : CallFixture) (plan : LiftPlan) (mc : ssa.program.ModCtx) :
+    LiftCfgSim.EmissionSteps (input f plan mc) 1#usize
+      (cursor f plan mc, 3#usize) (emitted f plan mc, 4#usize) := by
+  refine .next (skip := 0#usize) .refl ?_ ?_ rfl
+  all_goals
+    cases f <;> rcases System.Platform.numBits_eq with bits | bits
+    all_goals
+      conv_lhs => cbv
+      finish_lift_reduction
+
+private theorem tailDone (f : CallFixture) (plan : LiftPlan) (mc : ssa.program.ModCtx) :
+    LiftCfgSim.blockBody (input f plan mc) 1#usize (emitted f plan mc, 4#usize) =
+      ok (.done (.Ok (), emitted f plan mc)) := by
+  cases f <;> rcases System.Platform.numBits_eq with bits | bits
+  all_goals
+    conv_lhs => cbv
+    with_unfolding_all rfl
+
+theorem body_successors (f : CallFixture) :
+    ssa.verify.block_succs (bodyRow f) (alloc.vec.Vec.new U32) = ok (vec []) := by
+  cases f <;> rcases System.Platform.numBits_eq with bits | bits
+  all_goals
+    conv_lhs => cbv
+    with_unfolding_all rfl
+
+private theorem compact (f : CallFixture) :
+    ssa.verify.compact_and_mark_loops_core (rawRows f) = ok (.Ok f.fn.blocks) := by
+  cases f <;> rcases System.Platform.numBits_eq with bits | bits
+  all_goals
+    conv_lhs => cbv
+    with_unfolding_all rfl
+
+/-- Both the cross-function call and the self call use the actual emitted
+terminator, including the production label lookup and compacted row. -/
+theorem emitted_call (f : CallFixture) (plan : LiftPlan) (mc : ssa.program.ModCtx)
+    (labels : mc.label_func = f.labelMap) :
+    ∃ linked : LiftMixed.LinkedLift (f.core plan.ctx.atoms.names) f.fn,
+      linked.input.m = f.beam ∧ linked.input.mc = mc ∧ linked.emitted.blocks = rawRows f ∧
+      linked.emitsIn 1#usize 3#usize (cursor f plan mc) := by
+  let l := input f plan mc
+  have first := firstBlock f plan mc
+  have last := lastBlock f plan mc
+  have member : f.fn ∈ (f.core plan.ctx.atoms.names).functions.val := by
+    cases f <;> exact List.mem_cons_self ..
+  have schedule : LiftCfgSim.FunctionEmissionSteps l (scheduled f plan mc, 0#usize)
+      (afterInfo f plan mc, 1#usize) :=
+    .emit .refl ⟨1#u32, rfl, by with_unfolding_all decide⟩ first rfl
+  let linked : LiftMixed.LinkedLift (f.core plan.ctx.atoms.names) f.fn :=
+    ⟨l, analyzed f plan mc, emitted f plan mc, member, ⟨echoInfo, analysis f plan mc⟩,
+      fullEmission f plan mc, compact f, scheduled f plan mc, rfl, 2#usize,
+      .emit schedule ⟨2#u32, rfl, by with_unfolding_all decide⟩ last rfl⟩
+  have same : l.mc = mc := by
+    change { mc with label_func := f.labelMap } = mc
+    rw [← labels]
+  exact ⟨linked, rfl, same, rfl, 2#usize, afterInfo f plan mc, emitted f plan mc,
+    (cursor f plan mc, 3#usize), (emitted f plan mc, 4#usize), schedule, last, rfl, .refl,
+    started f plan mc, .refl, tailSteps f plan mc, tailDone f plan mc⟩
+
+theorem transfer_labels (prep : TailCall.Prepared) :
+    prep.context.label_func = CallFixture.transfer.labelMap := by
+  have fromPrepared (checked : TailCall.Prepared)
+      (known : checked.context.label_func = CallFixture.transfer.labelMap) :
+      prep.context.label_func = CallFixture.transfer.labelMap := by
+    have same := core.result.Result.Ok.inj (Result.ok_injective (prep.ready.symm.trans checked.ready))
+    have rows := congrArg (fun p : LiftPlan => p.ctx.mods.val) same
+    have ctx := (List.cons.inj (prep.contextAt.symm.trans (rows.trans checked.contextAt))).1
+    exact (congrArg ssa.program.ModCtx.label_func ctx).trans known
+  rcases System.Platform.numBits_eq with bits | bits
+  · exact fromPrepared (TailCall.prepared32 bits) (by with_unfolding_all rfl)
+  · exact fromPrepared (TailCall.prepared64 bits) (by with_unfolding_all rfl)
+
+end TailCursor
+
 end BeamcProofs.Sim.BeamToSsa.LiftOptimizedEcho.Fixture

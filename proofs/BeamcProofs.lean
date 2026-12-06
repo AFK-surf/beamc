@@ -86,7 +86,10 @@ import BeamcProofs.Sim.BeamToSsa.LiftOptimizedBranchNative
 import BeamcProofs.Sim.BeamToSsa.LiftOptimizedEcho
 import BeamcProofs.Sim.BeamToSsa.LiftOptimizedEchoFixture
 import BeamcProofs.Sim.BeamToSsa.LiftOptimizedTail
+import BeamcProofs.Sim.BeamToSsa.LiftOptimizedTailLoop
+import BeamcProofs.Sim.BeamToSsa.LiftOptimizedTailLoopNative
 import BeamcProofs.Sim.BeamToSsa.LiftOptimizedTailNative
+import BeamcProofs.Sim.BeamToSsa.LiftOptimizedTailSites
 import BeamcProofs.Sim.BeamToSsa.LiftOptimizedTailStage
 import BeamcProofs.Sim.BeamToSsa.LiftOptimizedWitness
 import BeamcProofs.Sim.BeamToSsa.LiftProgram
