@@ -173,6 +173,31 @@ impl<T: Copy + Default> Csr<T> {
     }
 }
 
+impl Csr<u32> {
+    /// Group `(key, source_idx)` where `lists` yields the keys owned by `source_idx = 0..`.
+    fn build_from_keys<'x>(n: usize, lists: impl Iterator<Item = &'x [u32]> + Clone) -> Csr<u32> {
+        let mut start = vec![0u32; n + 1];
+        for l in lists.clone() {
+            for &k in l {
+                start[k as usize + 1] += 1;
+            }
+        }
+        for k in 0..n {
+            start[k + 1] += start[k];
+        }
+        let mut fill = start.clone();
+        let mut items = vec![0u32; start[n] as usize];
+        for (src, l) in lists.enumerate() {
+            let src = src as u32;
+            for &k in l {
+                items[fill[k as usize] as usize] = src;
+                fill[k as usize] += 1;
+            }
+        }
+        Csr { start, items }
+    }
+}
+
 fn inputs_of(f: &SsaFunction, defs: &[DefSite]) -> Inputs {
     let nb = f.blocks.len();
     let mut bi = Inputs {
@@ -227,47 +252,171 @@ fn index_users(bi: &mut Inputs, nv: usize, pos: &[u32]) {
     let nb = pos.len();
     let mut seen = vec![NONE; nv];
     let mut start = vec![0u32; nv + 1];
-    // Pass 0 counts, pass 1 fills; `seen` dedupes a value read twice by one block.
-    let mut users = Vec::new();
-    for pass in 0..2 {
-        if pass == 1 {
-            let mut acc = 0u32;
-            for c in start.iter_mut() {
-                let n = *c;
-                *c = acc;
-                acc += n;
-            }
-            users = vec![0u32; acc as usize];
-            seen.iter_mut().for_each(|x| *x = NONE);
+    // Pass 0 counts; `seen` dedupes a value read twice by one block.
+    for (b, &p) in pos.iter().enumerate() {
+        if p == NONE {
+            continue;
         }
-        let mut fill = start.clone();
-        for b in 0..nb {
-            let p = pos[b];
-            if p == NONE {
+        let lo = bi.ins_vals[bi.ins_base[b] as usize] as usize;
+        let hi = if b + 1 < nb {
+            bi.ins_vals[bi.ins_base[b + 1] as usize] as usize
+        } else {
+            bi.vals.len()
+        };
+        let tl = bi.term_vals[b] as usize;
+        let th = bi.term_vals[b + 1] as usize;
+        for &v in bi.vals[lo..hi].iter().chain(bi.tvals[tl..th].iter()) {
+            let v = v as usize;
+            if seen[v] == b as u32 {
                 continue;
             }
-            let lo = bi.ins_vals[bi.ins_base[b] as usize] as usize;
-            let hi = if b + 1 < nb { bi.ins_vals[bi.ins_base[b + 1] as usize] as usize } else { bi.vals.len() };
-            let tl = bi.term_vals[b] as usize;
-            let th = bi.term_vals[b + 1] as usize;
-            for &v in bi.vals[lo..hi].iter().chain(bi.tvals[tl..th].iter()) {
-                let v = v as usize;
-                if seen[v] == b as u32 {
-                    continue;
-                }
-                seen[v] = b as u32;
-                if pass == 0 {
-                    start[v] += 1;
-                } else {
-                    users[fill[v] as usize] = p;
-                    fill[v] += 1;
-                }
+            seen[v] = b as u32;
+            start[v] += 1;
+        }
+    }
+    let mut acc = 0u32;
+    for c in start.iter_mut() {
+        let n = *c;
+        *c = acc;
+        acc += n;
+    }
+    let mut users = vec![0u32; acc as usize];
+    seen.fill(NONE);
+    let mut fill = start.clone();
+    // Pass 1 fills.
+    for (b, &p) in pos.iter().enumerate() {
+        if p == NONE {
+            continue;
+        }
+        let lo = bi.ins_vals[bi.ins_base[b] as usize] as usize;
+        let hi = if b + 1 < nb {
+            bi.ins_vals[bi.ins_base[b + 1] as usize] as usize
+        } else {
+            bi.vals.len()
+        };
+        let tl = bi.term_vals[b] as usize;
+        let th = bi.term_vals[b + 1] as usize;
+        for &v in bi.vals[lo..hi].iter().chain(bi.tvals[tl..th].iter()) {
+            let v = v as usize;
+            if seen[v] == b as u32 {
+                continue;
             }
+            seen[v] = b as u32;
+            users[fill[v] as usize] = p;
+            fill[v] += 1;
         }
     }
     start[nv] = users.len() as u32;
     bi.users_start = start;
     bi.users = users;
+}
+
+/// Bitset over RPO positions; stores the first 64 blocks inline to avoid a heap
+/// allocation for the ~99% of functions with <= 64 blocks.
+struct PendingBits {
+    first: u64,
+    rest: Vec<u64>,
+}
+
+impl PendingBits {
+    fn all_set(n: usize) -> Self {
+        let first = if n == 0 {
+            0
+        } else if n >= 64 {
+            !0u64
+        } else {
+            (1u64 << n) - 1
+        };
+        let rest_words = n.saturating_sub(64).div_ceil(64);
+        let mut rest = vec![!0u64; rest_words];
+        if let Some(last) = rest.last_mut() {
+            let rem = (n - 64) & 63;
+            if rem != 0 {
+                *last = (1u64 << rem) - 1;
+            }
+        }
+        Self { first, rest }
+    }
+
+    #[inline]
+    fn set(&mut self, p: u32) {
+        let w = (p >> 6) as usize;
+        let bit = 1u64 << (p & 63);
+        if w == 0 {
+            self.first |= bit;
+        } else {
+            self.rest[w - 1] |= bit;
+        }
+    }
+
+    #[inline]
+    fn clear(&mut self, p: u32) {
+        let w = (p >> 6) as usize;
+        let mask = !(1u64 << (p & 63));
+        if w == 0 {
+            self.first &= mask;
+        } else {
+            self.rest[w - 1] &= mask;
+        }
+    }
+
+    #[inline]
+    fn next_from(&self, r: usize) -> u32 {
+        let mut w = r >> 6;
+        if w == 0 {
+            let bits = self.first & (!0u64 << (r & 63));
+            if bits != 0 {
+                return bits.trailing_zeros();
+            }
+            w = 1;
+        }
+        let mut ri = w - 1;
+        if ri >= self.rest.len() {
+            return NONE;
+        }
+        let mut bits = if w == (r >> 6) {
+            self.rest[ri] & (!0u64 << (r & 63))
+        } else {
+            self.rest[ri]
+        };
+        loop {
+            if bits != 0 {
+                return ((ri + 1) as u32) * 64 + bits.trailing_zeros();
+            }
+            ri += 1;
+            if ri >= self.rest.len() {
+                return NONE;
+            }
+            bits = self.rest[ri];
+        }
+    }
+}
+
+/// Per-return-slot join counter; stores slot 0 inline so single-return functions avoid a heap
+/// allocation. Saturates at `u8::MAX` (well above `WIDEN_AFTER`).
+struct RetCounts {
+    first: u8,
+    rest: Vec<u8>,
+}
+
+impl RetCounts {
+    fn new(nr: usize) -> Self {
+        Self {
+            first: 0,
+            rest: if nr > 1 { vec![0u8; nr - 1] } else { Vec::new() },
+        }
+    }
+
+    #[inline]
+    fn bump(&mut self, k: usize) -> u8 {
+        let slot = if k == 0 {
+            &mut self.first
+        } else {
+            &mut self.rest[k - 1]
+        };
+        *slot = slot.saturating_add(1);
+        *slot
+    }
 }
 
 /// Per-function local solver state, mutated exclusively by whichever worker owns `fi` in a
@@ -278,16 +427,15 @@ struct FuncState {
     rets: Vec<ValFact>,
     rets_known: Vec<bool>,
     exec: Vec<bool>,
-    counts: Vec<u32>,
-    ret_counts: Vec<u32>,
-    /// Local change clock for `vstamp` / `bstamp`.
+    /// Per-value `(vstamp, widen_count)` packed into one allocation for cache locality.
+    vmeta: Vec<(u32, u8)>,
+    ret_counts: RetCounts,
+    /// Local change clock for `vmeta[*].0` / `btime[*].0`.
     vclock: u32,
-    vstamp: Vec<u32>,
-    bstamp: Vec<u32>,
-    /// BSP round + 1 when block `b` was last processed (0 = never).
-    bround: Vec<u32>,
+    /// Per-block `(bstamp, bround)`: local clock and BSP round + 1 when block `b` last ran.
+    btime: Vec<(u32, u32)>,
     /// Blocks to visit (Track 10B), a bitset over RPO positions.
-    pending: Vec<u64>,
+    pending: PendingBits,
     defs: Vec<DefSite>,
     rpo: Vec<u32>,
     inputs: Inputs,
@@ -327,30 +475,15 @@ struct ChunkOut {
 impl FuncState {
     fn touch_val(&mut self, i: usize) {
         self.vclock += 1;
-        self.vstamp[i] = self.vclock;
+        self.vmeta[i].0 = self.vclock;
         let bi = &self.inputs;
         for &p in &bi.users[bi.users_start[i] as usize..bi.users_start[i + 1] as usize] {
-            self.pending[(p >> 6) as usize] |= 1u64 << (p & 63);
+            self.pending.set(p);
         }
     }
 
     fn next_pending(&self, r: usize) -> u32 {
-        let pend = &self.pending;
-        let mut w = r >> 6;
-        if w >= pend.len() {
-            return NONE;
-        }
-        let mut bits = pend[w] & (!0u64 << (r & 63));
-        loop {
-            if bits != 0 {
-                return (w as u32) * 64 + bits.trailing_zeros();
-            }
-            w += 1;
-            if w >= pend.len() {
-                return NONE;
-            }
-            bits = pend[w];
-        }
+        self.pending.next_from(r)
     }
 
     fn changed_since(
@@ -362,11 +495,16 @@ impl FuncState {
         rstamp: &[u32],
     ) -> bool {
         for &v in vals {
-            if self.vstamp[v as usize] >= since_v {
+            if self.vmeta[v as usize].0 >= since_v {
                 return true;
             }
         }
         callee != NONE && rstamp[callee as usize] >= since_r
+    }
+
+    #[inline]
+    fn args_changed_since(&self, args: &[ValId], since_v: u32) -> bool {
+        args.iter().any(|v| self.vmeta[v.0 as usize].0 >= since_v)
     }
 
     fn ensure_thresholds(
@@ -400,8 +538,9 @@ impl FuncState {
         if facts::leq(x, old) {
             return false;
         }
-        self.counts[i] += 1;
-        let new = if self.counts[i] > WIDEN_AFTER {
+        let cnt = self.vmeta[i].1.saturating_add(1);
+        self.vmeta[i].1 = cnt;
+        let new = if u32::from(cnt) > WIDEN_AFTER {
             self.ensure_thresholds(f, seeds, module_seeds);
             facts::widen(old, x, &self.thresholds)
         } else {
@@ -431,8 +570,8 @@ impl FuncState {
         if facts::leq(x, old) {
             return false;
         }
-        self.ret_counts[k] += 1;
-        let new = if self.ret_counts[k] > WIDEN_AFTER {
+        let cnt = self.ret_counts.bump(k);
+        let new = if u32::from(cnt) > WIDEN_AFTER {
             self.ensure_thresholds(f, seeds, module_seeds);
             facts::widen(old, x, &self.thresholds)
         } else {
@@ -527,11 +666,9 @@ impl FuncState {
                 if !self.exec[b] {
                     continue;
                 }
-                self.pending[(np >> 6) as usize] &= !(1u64 << (np & 63));
-                let since_v = self.bstamp[b];
-                let since_r = self.bround[b];
-                self.bstamp[b] = self.vclock + 1;
-                self.bround[b] = round + 1;
+                self.pending.clear(np);
+                let (since_v, since_r) = self.btime[b];
+                self.btime[b] = (self.vclock + 1, round + 1);
                 let blk = &f.blocks[b];
                 let base = self.inputs.ins_base[b] as usize;
                 for (i, ins) in blk.instrs.iter().enumerate() {
@@ -557,7 +694,9 @@ impl FuncState {
                     }
                     if let SsaInstr::CallDirect { callee, args, .. } = ins {
                         let c = callee.0 as usize;
-                        self.record_call(c, args, roots, chunk_out);
+                        if since_v == 0 || self.args_changed_since(args, since_v) {
+                            self.record_call(c, args, roots, chunk_out);
+                        }
                         if !rets_all_known_snap[c] {
                             continue;
                         }
@@ -612,7 +751,9 @@ impl FuncState {
                     }
                     SsaTerm::TailCallDirect { callee, args } => {
                         let c = callee.0 as usize;
-                        self.record_call(c, args, roots, chunk_out);
+                        if since_v == 0 || self.args_changed_since(args, since_v) {
+                            self.record_call(c, args, roots, chunk_out);
+                        }
                         if rets_all_known_snap[c] {
                             // Well-formed SSA guarantees caller and tail-callee share the same
                             // return arity; `take(n_rets)` guards against malformed inputs
@@ -674,11 +815,16 @@ impl<'a> Solver<'a> {
         self.rets_all_known_snap[fi] = self.states[fi].rets_known.iter().all(|&k| k);
         self.rstamp[fi] = stamp;
         for &(caller, p) in self.ret_readers.get(fi) {
-            self.states[caller as usize].pending[(p >> 6) as usize] |= 1u64 << (p & 63);
+            let c = caller as usize;
+            if self.live[c] {
+                self.states[c].pending.set(p);
+            }
         }
         for k in self.callers.start[fi]..self.callers.start[fi + 1] {
             let c = self.callers.items[k as usize] as usize;
-            self.mark_next(c);
+            if self.live[c] {
+                self.mark_next(c);
+            }
         }
     }
 
@@ -935,8 +1081,8 @@ pub(crate) fn infer_seeded_with_threads(
         /// `(callee, (this function, RPO position))` of every block reading a callee's
         /// return facts (callees `< nf` only).
         reads_ret: Vec<(u32, (u32, u32))>,
-        /// `(callee, this function)` for each distinct direct callee `< nf`.
-        callees: Vec<(u32, u32)>,
+        /// Distinct direct callees `< nf` called by this function.
+        callees: Vec<u32>,
     }
     let per = crate::parallel::par_map_n(nf, |fi| {
         let f = &p.functions[fi];
@@ -969,20 +1115,16 @@ pub(crate) fn infer_seeded_with_threads(
                 }
             }
         }
-        let mut cs: Vec<u32> = inputs
+        let mut callees: Vec<u32> = inputs
             .ins_callee
             .iter()
             .chain(inputs.term_callee.iter())
             .copied()
             .filter(|&c| (c as usize) < nf)
             .collect();
-        cs.sort_unstable();
-        cs.dedup();
-        let callees = cs.into_iter().map(|c| (c, fi as u32)).collect();
-        let mut pending = vec![0u64; rpo.len().div_ceil(64)];
-        for r in 0..rpo.len() {
-            pending[r >> 6] |= 1u64 << (r & 63);
-        }
+        callees.sort_unstable();
+        callees.dedup();
+        let pending = PendingBits::all_set(rpo.len());
         let mut made = Vec::new();
         for blk in &f.blocks {
             for ins in &blk.instrs {
@@ -1001,12 +1143,10 @@ pub(crate) fn infer_seeded_with_threads(
                 rets: vec![ValFact::Any; nr],
                 rets_known: vec![false; nr],
                 exec: vec![false; nb],
-                counts: vec![0u32; nv],
-                ret_counts: vec![0u32; nr],
+                vmeta: vec![(0u32, 0u8); nv],
+                ret_counts: RetCounts::new(nr),
                 vclock: 0,
-                vstamp: vec![0u32; nv],
-                bstamp: vec![0u32; nb],
-                bround: vec![0u32; nb],
+                btime: vec![(0u32, 0u32); nb],
                 pending,
                 defs,
                 rpo,
@@ -1034,13 +1174,13 @@ pub(crate) fn infer_seeded_with_threads(
     let (callers, ret_readers) = if threads > 1 {
         std::thread::scope(|s| {
             let rr = s.spawn(|| Csr::build(nf, per.iter().map(|x| x.reads_ret.as_slice())));
-            let c = Csr::build(nf, per.iter().map(|x| x.callees.as_slice()));
+            let c = Csr::build_from_keys(nf, per.iter().map(|x| x.callees.as_slice()));
             let rr = rr.join().unwrap_or_else(|e| std::panic::resume_unwind(e));
             (c, rr)
         })
     } else {
         (
-            Csr::build(nf, per.iter().map(|x| x.callees.as_slice())),
+            Csr::build_from_keys(nf, per.iter().map(|x| x.callees.as_slice())),
             Csr::build(nf, per.iter().map(|x| x.reads_ret.as_slice())),
         )
     };
@@ -1060,6 +1200,9 @@ pub(crate) fn infer_seeded_with_threads(
         states.push(x.state);
         per_garbage.push((x.made, x.reads_ret, x.callees));
     }
+    // Release `per` scratch adjacency vectors (~24 MiB at OTP scale) immediately off the critical
+    // path instead of holding them resident across `solve` and `repair`.
+    std::thread::spawn(move || drop(per_garbage));
 
     let mut s = Solver {
         p,
@@ -1124,11 +1267,9 @@ pub(crate) fn infer_seeded_with_threads(
         rets_known.push(fs.rets_known);
         exec.push(fs.exec);
         garbage.push((
-            fs.counts,
+            fs.vmeta,
             fs.ret_counts,
-            fs.vstamp,
-            fs.bstamp,
-            fs.bround,
+            fs.btime,
             fs.pending,
             fs.defs,
             fs.rpo,
@@ -1146,7 +1287,6 @@ pub(crate) fn infer_seeded_with_threads(
     };
     std::thread::spawn(move || {
         drop((
-            per_garbage,
             garbage,
             roots,
             rets_snap,
