@@ -432,10 +432,50 @@ structure HoistSourceStaticRemaining (runtime : Runtime World) {source target : 
     InFuncPc lay ⟨lay.proj.modAtom, pc⟩ →
     pc = lay.proj.baseBefore ∧ args.length = lay.proj.entryBlkS.params.val.length
 
-/-- Concrete single-edit `Linked` certificate pinned to the **exact** concrete layout `lay`
+/-- Concrete single-edit `WholeFunctionLink` certificate pinned to the **exact** concrete layout `lay`
 produced by `hoistProgram_layout_and_link` on `(p, Pipeline.replaceFunction p fi after, external)`:
 internally calls all 4 `hoistSourceStaticWf_*` bridge lemmas to construct `HoistSourceStaticWf`
 from `HoistSourceStaticRemaining`, with ZERO quantification over arbitrary layouts. -/
+noncomputable def hoistConcrete_wholeFunctionLink_initWf {runtime : Runtime World}
+    {p : ssa.SsaProgram} {fi h : Usize}
+    {before after : ssa.SsaFunction} {facts next : opt.facts.Facts}
+    {external : Exports} {source target : Program}
+    (hpAt : p.functions.val[fi.val]? = some before)
+    (edit : Hoist before after facts next fi h)
+    (hsole : SoleUseAtStart before h edit.index edit.parameter)
+    (hsrc : CoreToFullSsa.program p external = some source)
+    (htgt : CoreToFullSsa.program (Pipeline.replaceFunction p fi after) external = some target)
+    (hpwf : HoistProgramWf p fi h before external)
+    (hfuncWf : SsaFuncStaticWf before)
+    (hvtBound : before.val_types.val.length + edit.incoming.val.length < 2 ^ 32)
+    (hrem : HoistSourceStaticRemaining runtime
+      (hoistProgram_layout_and_link hpAt edit hsrc htgt hpwf
+        (hoistBeforeSsaWf_of_funcWf edit hfuncWf hvtBound)).1)
+    (call : ExportedCall) (process : Process World) {sPt tPt : Point}
+    (hs : call.entry source = some sPt) (ht : call.entry target = some tPt) :
+    WholeFunctionLink runtime source target
+      (State.initial sPt process call.args) (State.initial tPt process call.args) edit hsole :=
+  let hbwf := hoistBeforeSsaWf_of_funcWf edit hfuncWf hvtBound
+  let res := hoistProgram_layout_and_link hpAt edit hsrc htgt hpwf hbwf
+  let lay := res.1
+  let hlink := res.2.1
+  let harity := res.2.2.1
+  let ⟨hrep, hbaseEq, harrSzEq⟩ := Classical.choice res.2.2.2
+  let hswfLay : HoistSourceStaticWf runtime lay := {
+    uniqueDefEntry := hoistSourceStaticWf_uniqueDefEntry_of_ssaUniqueDef hfuncWf.uniqueDef lay.proj.entryS
+    uniqueDefNonStart := hoistSourceStaticWf_uniqueDefNonStart_of_ssaUniqueDef hfuncWf.uniqueDef
+    avail := hrem.avail
+    externalEntry := hrem.externalEntry
+    externalStackPres := hrem.externalStackPres
+    selfExportsArity := hoistSourceStaticWf_selfExportsArity_of_program hpwf lay hrep hbaseEq harrSzEq
+    selfFunsArity := hoistSourceStaticWf_selfFunsArity_of_program hpwf lay hrep hbaseEq harrSzEq
+    selfLocalTarget := hrem.selfLocalTarget
+  }
+  let ⟨hinit, hentry⟩ := hoistProgram_initial_rel lay hswfLay call process hs ht (harity call)
+  hoistClosed_wholeFunctionLink hsole lay hlink hbwf hswfLay hinit hentry
+
+/-- Concrete single-edit `Linked` certificate pinned to the **exact** concrete layout `lay`
+produced by `hoistProgram_layout_and_link` (wrapper over `hoistConcrete_wholeFunctionLink_initWf`). -/
 noncomputable def hoistConcrete_toLinked_initWf {runtime : Runtime World}
     {p : ssa.SsaProgram} {fi h : Usize}
     {before after : ssa.SsaFunction} {facts next : opt.facts.Facts}
@@ -455,24 +495,8 @@ noncomputable def hoistConcrete_toLinked_initWf {runtime : Runtime World}
     (hs : call.entry source = some sPt) (ht : call.entry target = some tPt) :
     Linked runtime source target
       (State.initial sPt process call.args) (State.initial tPt process call.args) edit :=
-  let hbwf := hoistBeforeSsaWf_of_funcWf edit hfuncWf hvtBound
-  let res := hoistProgram_layout_and_link hpAt edit hsrc htgt hpwf hbwf
-  let lay := res.1
-  let hlink := res.2.1
-  let harity := res.2.2.1
-  let ⟨hrep, hbaseEq, harrSzEq⟩ := Classical.choice res.2.2.2
-  let hswfLay : HoistSourceStaticWf runtime lay := {
-    uniqueDefEntry := hoistSourceStaticWf_uniqueDefEntry_of_ssaUniqueDef hfuncWf.uniqueDef lay.proj.entryS
-    uniqueDefNonStart := hoistSourceStaticWf_uniqueDefNonStart_of_ssaUniqueDef hfuncWf.uniqueDef
-    avail := hrem.avail
-    externalEntry := hrem.externalEntry
-    externalStackPres := hrem.externalStackPres
-    selfExportsArity := hoistSourceStaticWf_selfExportsArity_of_program hpwf lay hrep hbaseEq harrSzEq
-    selfFunsArity := hoistSourceStaticWf_selfFunsArity_of_program hpwf lay hrep hbaseEq harrSzEq
-    selfLocalTarget := hrem.selfLocalTarget
-  }
-  let ⟨hinit, hentry⟩ := hoistProgram_initial_rel lay hswfLay call process hs ht (harity call)
-  hoistClosed_toLinked hsole lay hlink hbwf hswfLay hinit hentry
+  (hoistConcrete_wholeFunctionLink_initWf hpAt edit hsole hsrc htgt hpwf hfuncWf hvtBound hrem
+    call process hs ht).toLinked
 
 /-! ### 3. Pure-Lean `BsmExt` ↔ `Opt` Slice Bridge (Carbon #491 P2-1) -/
 

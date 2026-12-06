@@ -152,7 +152,7 @@ theorem hoistStateRel_charged_entry (runtime : Runtime World)
       (callStack s sm) (callStack t tm))
     (hleft : sourceStep s = ((enterCall (s.charge runtime 1).2 sp args sm).prepend events).prepend
       (s.charge runtime 1).1) :
-    MatchStep sourceStep
+    StrictMatchStep sourceStep
       (HoistStateRel edit baseBefore baseAfter beforeEntry afterEntry extLayout) s
       (((enterCall (t.charge runtime 1).2 tp args tm).prepend events).prepend
         (t.charge runtime 1).1) := by
@@ -169,8 +169,8 @@ theorem hoistStateRel_charged_entry (runtime : Runtime World)
       (t.charge runtime 1).1 = .next (tb.1 ++ (events ++ [])) tn := by
     cases tm <;> rfl
   rw [htgt]
-  refine ⟨_, sn, by simpa only [List.append_nil] using Steps.next hsrc (.refl sn), ?_, ?_⟩
-  · simp only [List.append_nil, eraseRuntimeEvents_append, sb, tb, charge_events_nil, List.nil_append]
+  refine StrictMatchStep.of_one_step hsrc ?_ ?_
+  · simp only [eraseRuntimeEvents_append, sb, tb, charge_events_nil, List.nil_append]
   · exact hoistStateRel_of_calleeEntry edit hentry hsaved hproc
 
 /-- Pushing an external continuation (`ContinuationAgreement extLayout`) onto a `HoistContRel` stack
@@ -223,7 +223,7 @@ theorem hoistStateRel_callLocal_match (runtime : Runtime World)
     (hsaved : List.Forall₂ (HoistContRel edit baseBefore baseAfter beforeEntry afterEntry extLayout)
       (callStack s sm) (callStack t tm))
     (hsrc : sourceStep s = callLocal runtime s sourcePc args sm) :
-    MatchStep sourceStep
+    StrictMatchStep sourceStep
       (HoistStateRel edit baseBefore baseAfter beforeEntry afterEntry extLayout) s
       (callLocal runtime t targetPc args tm) := by
   have hprependNil : ∀ (st : TracedStep (State World)), st.prepend [] = st := fun st => by
@@ -249,7 +249,7 @@ theorem hoistStateRel_callExt_function_match (runtime : Runtime World) {source t
     (hsaved : List.Forall₂ (HoistContRel edit baseBefore baseAfter beforeEntry afterEntry extLayout)
       (callStack s sm) (callStack t tm))
     (hsrc : step runtime source s = callExt runtime source.exports s m n args sm) :
-    MatchStep (step runtime source)
+    StrictMatchStep (step runtime source)
       (HoistStateRel edit baseBefore baseAfter beforeEntry afterEntry extLayout) s
       (callExt runtime target.exports t m n args tm) := by
   have hleft : step runtime source s =
@@ -283,7 +283,7 @@ theorem hoistStateRel_callFun_match (runtime : Runtime World) {source target : P
       (callStack s sm) (callStack t tm))
     (hsrc : step runtime source s =
       callFun runtime source.exports source.funs s (.fn (.local m i a) captures) args sm) :
-    MatchStep (step runtime source)
+    StrictMatchStep (step runtime source)
       (HoistStateRel edit baseBefore baseAfter beforeEntry afterEntry extLayout) s
       (callFun runtime target.exports target.funs t (.fn (.local m i a) captures) args tm) := by
   let events : Trace := [.evFunCall (.local m i a) args]
@@ -314,7 +314,7 @@ theorem hoistStateRel_apply_match (runtime : Runtime World) {source target : Pro
       (callStack s sm) (callStack t tm))
     (hsrc : step runtime source s =
       apply runtime source.exports s (.atom m) (.atom n) args sm) :
-    MatchStep (step runtime source)
+    StrictMatchStep (step runtime source)
       (HoistStateRel edit baseBefore baseAfter beforeEntry afterEntry extLayout) s
       (apply runtime target.exports t (.atom m) (.atom n) args tm) := by
   let events : Trace := [.evApply m n args]
@@ -368,7 +368,7 @@ private theorem hoistStateRel_external_raise_prepend_match (runtime : Runtime Wo
       s.stack t.stack)
     (hleft : step runtime source s =
       (({ s with process := procS }.raise exc).prepend events).prepend (s.charge runtime 1).1) :
-    MatchStep (step runtime source)
+    StrictMatchStep (step runtime source)
       (HoistStateRel edit baseBefore baseAfter beforeEntry afterEntry extLayout) s
       ((({ t with process := procT }.raise exc).prepend events).prepend (t.charge runtime 1).1) := by
   obtain ⟨hshS, hshT⟩ := hoistContRel_handlers_empty hstack
@@ -394,7 +394,7 @@ private theorem hoistStateRel_external_return_prepend_match (runtime : Runtime W
     (hproc : SameProcess procS procT)
     (hleft : step runtime source s =
       ((returnValues { s with process := procS } vals).prepend events).prepend (s.charge runtime 1).1) :
-    MatchStep (step runtime source)
+    StrictMatchStep (step runtime source)
       (HoistStateRel edit baseBefore baseAfter beforeEntry afterEntry extLayout) s
       (((returnValues { t with process := procT } vals).prepend events).prepend (t.charge runtime 1).1) := by
   cases hnilS : s.stack with
@@ -404,7 +404,7 @@ private theorem hoistStateRel_external_return_prepend_match (runtime : Runtime W
     | nil =>
       unfold returnValues
       cases vals with
-      | nil => simp [TracedStep.prepend, MatchStep]
+      | nil => simp [TracedStep.prepend, StrictMatchStep]
       | cons v vs =>
         cases vs with
         | nil =>
@@ -414,7 +414,7 @@ private theorem hoistStateRel_external_return_prepend_match (runtime : Runtime W
           simp only [TracedStep.prepend]
           refine ⟨[], _, s, .refl s, hdoneS, ?_⟩
           simp only [List.nil_append, eraseRuntimeEvents_append, State.charge, charge_events_nil]
-        | cons _ _ => simp [TracedStep.prepend, MatchStep]
+        | cons _ _ => simp [TracedStep.prepend, StrictMatchStep]
     | cons _ _ => rw [hnilT] at hstack; cases hstack
   | cons cS restS =>
     rw [hnilS] at hstack
@@ -440,11 +440,11 @@ private theorem hoistStateRel_external_return_prepend_match (runtime : Runtime W
                 .next ((s.charge runtime 1).1 ++ (events ++ [])) sn := by
               rw [hleft]; unfold returnValues; simp only [hnilS, hdstS, writeMany_eq_foldl_ext,
                 hlenS, ↓reduceIte, TracedStep.prepend, sn, rS']
-            refine ⟨_, sn, by simpa only [List.append_nil] using Steps.next hnextS (.refl sn), ?_, ?_⟩
-            · simp only [List.append_nil, eraseRuntimeEvents_append, State.charge, charge_events_nil]
+            refine StrictMatchStep.of_one_step hnextS ?_ ?_
+            · simp only [eraseRuntimeEvents_append, State.charge, charge_events_nil]
             · exact HoistStateRel.main b row hbounds ⟨hmod, htail, hhS, hhT, hcaught, hmodSrc⟩ hproc hpcS hpcT
                 (hvals.foldl_write dsts vals hpres)
-          · simp only [hlen, ↓reduceIte, TracedStep.prepend, MatchStep]
+          · simp only [hlen, ↓reduceIte, TracedStep.prepend, StrictMatchStep]
         | inFailure b row dsts hblkRow hreach hmod hmodSrc hhS hhT hcaught hpcS hpcT hvals hdstS hdstT hpres =>
           rw [hdstT, writeMany_eq_foldl_ext]
           by_cases hlen : (dsts.map (CoreToFullSsa.slot afterEntry)).length = vals.length
@@ -458,14 +458,14 @@ private theorem hoistStateRel_external_return_prepend_match (runtime : Runtime W
                 .next ((s.charge runtime 1).1 ++ (events ++ [])) sn := by
               rw [hleft]; unfold returnValues; simp only [hnilS, hdstS, writeMany_eq_foldl_ext,
                 hlenS, ↓reduceIte, TracedStep.prepend, sn, rS']
-            refine ⟨_, sn, by simpa only [List.append_nil] using Steps.next hnextS (.refl sn), ?_, ?_⟩
-            · simp only [List.append_nil, eraseRuntimeEvents_append, State.charge, charge_events_nil]
+            refine StrictMatchStep.of_one_step hnextS ?_ ?_
+            · simp only [eraseRuntimeEvents_append, State.charge, charge_events_nil]
             · exact HoistStateRel.failureRegion b row hblkRow hreach ⟨hmod, htail, hhS, hhT, hcaught, hmodSrc⟩ hproc
                 hpcS hpcT (hvals.foldl_write dsts vals hpres)
-          · simp only [hlen, ↓reduceIte, TracedStep.prepend, MatchStep]
+          · simp only [hlen, ↓reduceIte, TracedStep.prepend, StrictMatchStep]
         | inExternal hca =>
           cases hwrT : cT.frame.regs.writeMany (cT.workerDsts.getD [cT.dst]) vals with
-          | none => simp [TracedStep.prepend, MatchStep]
+          | none => simp [TracedStep.prepend, StrictMatchStep]
           | some rT' =>
             obtain ⟨rS', hwrS, hregs'⟩ :=
               hca.frame.regs.writeMany (extLayout.injective _ _) hca.destinations hwrT
@@ -474,8 +474,8 @@ private theorem hoistStateRel_external_return_prepend_match (runtime : Runtime W
                 .next ((s.charge runtime 1).1 ++ (events ++ [])) sn := by
               rw [hleft]; unfold returnValues; simp only [hnilS, hwrS, TracedStep.prepend, sn]
             simp only [TracedStep.prepend]
-            refine ⟨_, sn, by simpa only [List.append_nil] using Steps.next hnextS (.refl sn), ?_, ?_⟩
-            · simp only [List.append_nil, eraseRuntimeEvents_append, State.charge, charge_events_nil]
+            refine StrictMatchStep.of_one_step hnextS ?_ ?_
+            · simp only [eraseRuntimeEvents_append, State.charge, charge_events_nil]
             · exact HoistStateRel.external
                 ⟨hca.frame.location, hregs', hca.frame.sourceHandlers, hca.frame.targetHandlers,
                   hca.frame.sourceCaught, hca.frame.targetCaught⟩
@@ -540,7 +540,7 @@ theorem hoistStateRel_invokeExport_match (runtime : Runtime World) {source targe
     (hleft : step runtime source s =
       ((invokeExport runtime source.exports (s.charge runtime 1).2 m n args sm).prepend events).prepend
         (s.charge runtime 1).1) :
-    MatchStep (step runtime source)
+    StrictMatchStep (step runtime source)
       (HoistStateRel edit baseBefore baseAfter beforeEntry afterEntry extLayout) s
       (((invokeExport runtime target.exports (t.charge runtime 1).2 m n args tm).prepend events).prepend
         (t.charge runtime 1).1) := by
@@ -649,8 +649,8 @@ theorem hoistStateRel_invokeExport_match (runtime : Runtime World) {source targe
           obtain ⟨hadv, hregs, hdst⟩ := hmode
           let sn := ({ s with process := procS' }).advance.withRegs (s.frame.regs.write sd val)
           simp only [TracedStep.prepend] at hleftBif ⊢
-          refine ⟨_, sn, by simpa only [List.append_nil] using Steps.next hleftBif (.refl sn), ?_, ?_⟩
-          · simp only [List.append_nil, eraseRuntimeEvents_append, State.charge, charge_events_nil]
+          refine StrictMatchStep.of_one_step hleftBif ?_ ?_
+          · simp only [eraseRuntimeEvents_append, State.charge, charge_events_nil]
           · exact HoistStateRel.external
               ⟨hadv, hregs.write (extLayout.injective _ _) hdst val,
                 hframe.sourceHandlers, hframe.targetHandlers,
@@ -663,10 +663,10 @@ theorem hoistStateRel_invokeExport_match (runtime : Runtime World) {source targe
         | keep _ => exact False.elim hmode
         | keepMany tds =>
           cases tds with
-          | nil => simp [TracedStep.prepend, MatchStep]
+          | nil => simp [TracedStep.prepend, StrictMatchStep]
           | cons td trest =>
             cases trest with
-            | cons _ _ => simp [TracedStep.prepend, MatchStep]
+            | cons _ _ => simp [TracedStep.prepend, StrictMatchStep]
             | nil =>
               cases sds with
               | nil => exact False.elim hmode
@@ -677,8 +677,8 @@ theorem hoistStateRel_invokeExport_match (runtime : Runtime World) {source targe
                   obtain ⟨hadv, hregs, hdst⟩ := hmode
                   let sn := ({ s with process := procS' }).advance.withRegs (s.frame.regs.write sd val)
                   simp only [TracedStep.prepend] at hleftBif ⊢
-                  refine ⟨_, sn, by simpa only [List.append_nil] using Steps.next hleftBif (.refl sn), ?_, ?_⟩
-                  · simp only [List.append_nil, eraseRuntimeEvents_append, State.charge, charge_events_nil]
+                  refine StrictMatchStep.of_one_step hleftBif ?_ ?_
+                  · simp only [eraseRuntimeEvents_append, State.charge, charge_events_nil]
                   · exact HoistStateRel.external
                       ⟨hadv, hregs.write (extLayout.injective _ _) hdst val,
                         hframe.sourceHandlers, hframe.targetHandlers,
@@ -704,7 +704,7 @@ theorem hoistStateRel_external_return_match {runtime : Runtime World} {source : 
       s.stack t.stack)
     (hproc : SameProcess s.process t.process)
     (hstepS : step runtime source s = returnValues s vals) :
-    MatchStep (step runtime source)
+    StrictMatchStep (step runtime source)
       (HoistStateRel edit baseBefore baseAfter beforeEntry afterEntry extLayout)
       s (returnValues t vals) := by
   -- `hoistStateRel_return_match` only inspects `s.stack`/`t.stack`; handle directly so
@@ -749,7 +749,7 @@ theorem hoistStateRel_external_return_match {runtime : Runtime World} {source : 
                 .next [] ⟨{ cS.frame with regs := rS' }, restS, s.process⟩ := by
               rw [hstepS]; unfold returnValues; rw [hnilS]; dsimp only
               rw [hdstS, writeMany_eq_foldl_ext]; simp only [hlenS, ↓reduceIte]; rfl
-            refine ⟨[], _, Steps.next hnextS (.refl _), rfl, ?_⟩
+            refine StrictMatchStep.of_one_step hnextS rfl ?_
             exact HoistStateRel.main b row hbounds ⟨hmod, htail, hhS, hhT, hcaught, hmodSrc⟩ hproc hpcS hpcT
               (hvals.foldl_write dsts vals hpres)
           · simp only [hlen, ↓reduceIte]; trivial
@@ -765,7 +765,7 @@ theorem hoistStateRel_external_return_match {runtime : Runtime World} {source : 
                 .next [] ⟨{ cS.frame with regs := rS' }, restS, s.process⟩ := by
               rw [hstepS]; unfold returnValues; rw [hnilS]; dsimp only
               rw [hdstS, writeMany_eq_foldl_ext]; simp only [hlenS, ↓reduceIte]; rfl
-            refine ⟨[], _, Steps.next hnextS (.refl _), rfl, ?_⟩
+            refine StrictMatchStep.of_one_step hnextS rfl ?_
             exact HoistStateRel.failureRegion b row hblkRow hreach ⟨hmod, htail, hhS, hhT, hcaught, hmodSrc⟩ hproc
               hpcS hpcT (hvals.foldl_write dsts vals hpres)
           · simp only [hlen, ↓reduceIte]; trivial
@@ -778,7 +778,7 @@ theorem hoistStateRel_external_return_match {runtime : Runtime World} {source : 
             have hnextS : step runtime source s =
                 .next [] ⟨{ cS.frame with regs := rS' }, restS, s.process⟩ := by
               rw [hstepS]; unfold returnValues; rw [hnilS]; dsimp only; rw [hwrS]
-            refine ⟨[], _, Steps.next hnextS (.refl _), rfl, ?_⟩
+            refine StrictMatchStep.of_one_step hnextS rfl ?_
             exact HoistStateRel.external
               ⟨hca.frame.location, hregs', hca.frame.sourceHandlers, hca.frame.targetHandlers,
                 hca.frame.sourceCaught, hca.frame.targetCaught⟩
@@ -1047,14 +1047,14 @@ theorem hoistStateRel_external_site {runtime : Runtime World} {source target : P
   refine WholeFunctionSite.external ?_
   cases hsite with
   | missing habsent =>
-    change MatchStep _ _ s (match CoreToFullSsa.codeAt target t with
+    change StrictMatchStep _ _ s (match CoreToFullSsa.codeAt target t with
       | none => TracedStep.stuck
       | some block => FullSsa.exec runtime target t block)
-    simp only [habsent, MatchStep]
+    simp only [habsent, StrictMatchStep]
   | returns hsrcCode htgtCode hops =>
     rename_i sa ta
     have hreads := read_operands hops hframe.regs
-    change MatchStep _ _ s (match CoreToFullSsa.codeAt target t with
+    change StrictMatchStep _ _ s (match CoreToFullSsa.codeAt target t with
       | none => TracedStep.stuck
       | some block => FullSsa.exec runtime target t block)
     rw [htgtCode]
@@ -1070,7 +1070,7 @@ theorem hoistStateRel_external_site {runtime : Runtime World} {source target : P
   | retSingle hsrcCode htgtCode hop =>
     rename_i so to_
     have hread := hop.read hframe.regs
-    change MatchStep _ _ s (match CoreToFullSsa.codeAt target t with
+    change StrictMatchStep _ _ s (match CoreToFullSsa.codeAt target t with
       | none => TracedStep.stuck
       | some block => FullSsa.exec runtime target t block)
     rw [htgtCode]
@@ -1078,7 +1078,7 @@ theorem hoistStateRel_external_site {runtime : Runtime World} {source target : P
     cases heval : to_.read t.frame.regs with
     | none => trivial
     | some val =>
-      change MatchStep _ _ s (returnValues t [val])
+      change StrictMatchStep _ _ s (returnValues t [val])
       apply hoistStateRel_external_return_match edit hstack hproc
       change (match CoreToFullSsa.codeAt source s with
         | none => TracedStep.stuck
@@ -1101,11 +1101,11 @@ theorem hoistStateRel_external_site {runtime : Runtime World} {source target : P
         | some block => FullSsa.exec runtime target t block) = _
       simp only [htgtCode, FullSsa.exec, FullSsa.execTerm, State.charge, tn, tb]
     rw [hright]
-    refine ⟨sb.1, sn, by simpa only [List.append_nil] using Steps.next hleft (.refl sn),
-      (charge_events_nil _ _ _).trans (charge_events_nil _ _ _).symm,
-      HoistStateRel.external
+    refine StrictMatchStep.of_one_step hleft
+      ((charge_events_nil _ _ _).trans (charge_events_nil _ _ _).symm)
+      (HoistStateRel.external
         ⟨hadv, hregs, hframe.sourceHandlers, hframe.targetHandlers,
-          hframe.sourceCaught, hframe.targetCaught⟩ hstack hproc⟩
+          hframe.sourceCaught, hframe.targetCaught⟩ hstack hproc)
   | branch hsrcCode htgtCode hland hregs =>
     rename_i sourcePc targetPc
     obtain ⟨st, sn, hsrcJump, hsrcObs, hsrcFrame, hsrcStack, hsrcProc⟩ :=
@@ -1123,8 +1123,8 @@ theorem hoistStateRel_external_site {runtime : Runtime World} {source target : P
         | some block => FullSsa.exec runtime target t block) = _
       simp only [htgtCode, FullSsa.exec, FullSsa.execTerm, htgtJump]
     rw [hright]
-    refine ⟨st, sn, by simpa only [List.append_nil] using Steps.next hleft (.refl sn),
-      hsrcObs.trans htgtObs.symm, HoistStateRel.external ?_ ?_ ?_⟩
+    refine StrictMatchStep.of_one_step hleft
+      (hsrcObs.trans htgtObs.symm) (HoistStateRel.external ?_ ?_ ?_)
     · rw [hsrcFrame, htgtFrame]
       exact ⟨hland, hregs, hframe.sourceHandlers, hframe.targetHandlers,
         hframe.sourceCaught, hframe.targetCaught⟩
@@ -1161,8 +1161,8 @@ theorem hoistStateRel_external_site {runtime : Runtime World} {source target : P
         | some vals => jump runtime (t.withRegs (InstDceFull.writeArguments t.frame.regs vals)) right.target) = _
       rw [hread]; exact hrightJump
     rw [hrightStep]
-    refine ⟨st, sn, by simpa only [List.append_nil] using Steps.next hleftStep (.refl sn),
-      hleftObs.trans hrightObs.symm, HoistStateRel.external ?_ ?_ ?_⟩
+    refine StrictMatchStep.of_one_step hleftStep
+      (hleftObs.trans hrightObs.symm) (HoistStateRel.external ?_ ?_ ?_)
     · rw [hleftFrame, hrightFrame]
       exact ⟨hland, hregs', hframe.sourceHandlers, hframe.targetHandlers,
         hframe.sourceCaught, hframe.targetCaught⟩
@@ -1172,7 +1172,7 @@ theorem hoistStateRel_external_site {runtime : Runtime World} {source target : P
     rename_i cls sReason sStack tReason tStack
     have hreasonEq := hreasonOp.read hframe.regs
     have hstackEq := hstackOp.read hframe.regs
-    change MatchStep _ _ s (match CoreToFullSsa.codeAt target t with
+    change StrictMatchStep _ _ s (match CoreToFullSsa.codeAt target t with
       | none => TracedStep.stuck
       | some block => FullSsa.exec runtime target t block)
     rw [htgtCode]
@@ -1195,7 +1195,7 @@ theorem hoistStateRel_external_site {runtime : Runtime World} {source target : P
         have hright : t.raise exc = .done [.evExit exc] (.exited exc) := by
           simp only [State.raise,
             unwind_empty_handlers t.process exc t.frame t.stack hframe.targetHandlers hshT]
-        change MatchStep _ _ s (t.raise exc)
+        change StrictMatchStep _ _ s (t.raise exc)
         rw [hright]
         exact ⟨[], [.evExit exc], s, .refl s, hleft, rfl⟩
   | localCall hsrcCode htgtCode hops hentry hcall =>
@@ -1218,24 +1218,24 @@ theorem hoistStateRel_external_site {runtime : Runtime World} {source target : P
     cases reps with
     | none =>
       cases heval : ta.mapM (Operand.read t.frame.regs) with
-      | none => simp [localCallTerm, FullSsa.execTerm, heval, MatchStep]
+      | none => simp [localCallTerm, FullSsa.execTerm, heval, StrictMatchStep]
       | some args =>
         simp only [localCallTerm, FullSsa.execTerm, heval]
         apply hoistStateRel_callLocal_match runtime edit sp tp args sm tm hproc (hentry args heval) hsaved
         simpa only [localCallTerm, FullSsa.execTerm, hreads, heval] using hleft
     | some parameters =>
       cases heval : ta.mapM (Operand.read t.frame.regs) with
-      | none => simp [localCallTerm, FullSsa.execTerm, heval, MatchStep]
+      | none => simp [localCallTerm, FullSsa.execTerm, heval, StrictMatchStep]
       | some args =>
         by_cases hacc : CallRep.acceptsAll parameters args = true
         · simp only [localCallTerm, FullSsa.execTerm, heval, hacc, ↓reduceIte]
           apply hoistStateRel_callLocal_match runtime edit sp tp args sm tm hproc (hentry args heval) hsaved
           simpa only [localCallTerm, FullSsa.execTerm, hreads, heval, hacc, ↓reduceIte] using hleft
-        · simp [localCallTerm, FullSsa.execTerm, heval, hacc, MatchStep]
+        · simp [localCallTerm, FullSsa.execTerm, heval, hacc, StrictMatchStep]
   | reenterLocal hsrcCode htgtCode hops hentry =>
     rename_i sp tp sa ta
     have hreads := read_operands hops hframe.regs
-    change MatchStep _ _ s (match CoreToFullSsa.codeAt target t with
+    change StrictMatchStep _ _ s (match CoreToFullSsa.codeAt target t with
       | none => TracedStep.stuck
       | some block => FullSsa.exec runtime target t block)
     rw [htgtCode]
@@ -1254,10 +1254,10 @@ theorem hoistStateRel_external_site {runtime : Runtime World} {source target : P
           | none => TracedStep.stuck
           | some block => FullSsa.exec runtime source s block) = _
         simp only [hsrcCode, FullSsa.exec, FullSsa.execTerm, hreads, heval, State.charge, sn, sb]
-      change MatchStep _ _ s (.next tb.1 tn)
-      refine ⟨sb.1, sn, by simpa only [List.append_nil] using Steps.next hleft (.refl sn),
-        (charge_events_nil _ _ _).trans (charge_events_nil _ _ _).symm,
-        hoistStateRel_of_calleeEntry edit (hentry args heval) hstack hproc⟩
+      change StrictMatchStep _ _ s (.next tb.1 tn)
+      refine StrictMatchStep.of_one_step hleft
+        ((charge_events_nil _ _ _).trans (charge_events_nil _ _ _).symm)
+        (hoistStateRel_of_calleeEntry edit (hentry args heval) hstack hproc)
   | closureCall hsrcCode htgtCode hfunOp hops hlocal hexp =>
     rename_i sf tf sa ta sm tm
     have hfunEq := hfunOp.read hframe.regs
@@ -1276,10 +1276,10 @@ theorem hoistStateRel_external_site {runtime : Runtime World} {source target : P
       simp only [htgtCode, FullSsa.exec]
     rw [hrightStep]
     cases hfunRead : tf.read t.frame.regs with
-    | none => simp [FullSsa.execTerm, hfunRead, MatchStep]
+    | none => simp [FullSsa.execTerm, hfunRead, StrictMatchStep]
     | some funVal =>
       cases hargRead : ta.mapM (Operand.read t.frame.regs) with
-      | none => simp [FullSsa.execTerm, hfunRead, hargRead, MatchStep]
+      | none => simp [FullSsa.execTerm, hfunRead, hargRead, StrictMatchStep]
       | some args =>
         simp only [FullSsa.execTerm, hfunRead, hargRead]
         have hsrcCall : step runtime source s =
@@ -1291,7 +1291,7 @@ theorem hoistStateRel_external_site {runtime : Runtime World} {source target : P
           | «local» m i a =>
             by_cases harity : args.length = a
             · cases htgtFun : target.funs m i with
-              | none => simp [callFun, harity, htgtFun, TracedStep.prepend, MatchStep]
+              | none => simp [callFun, harity, htgtFun, TracedStep.prepend, StrictMatchStep]
               | some te =>
                 by_cases hts : te.signature = ⟨a, captures.length⟩
                 · obtain ⟨se, hsrcFun, hss, hentry, hcall⟩ :=
@@ -1299,7 +1299,7 @@ theorem hoistStateRel_external_site {runtime : Runtime World} {source target : P
                   have hsaved := hoistContRel_push_external edit hstack hcall
                   exact hoistStateRel_callFun_match runtime edit hproc harity hsrcFun htgtFun
                     hss hts hentry hsaved hsrcCall
-                · simp [callFun, harity, htgtFun, hts, TracedStep.prepend, MatchStep]
+                · simp [callFun, harity, htgtFun, hts, TracedStep.prepend, StrictMatchStep]
             · simp only [callFun, harity, ne_eq, not_false_eq_true, ↓reduceIte] at hsrcCall ⊢
               exact hoistStateRel_external_raise_prepend_match runtime edit hframe hstack hsrcCall
           | exported m n a =>
@@ -1309,7 +1309,7 @@ theorem hoistStateRel_external_site {runtime : Runtime World} {source target : P
                 (hexp m n a args captures hfunRead hargRead harity) hsrcCall
             · simp only [callFun, harity, ↓reduceIte] at hsrcCall ⊢
               exact hoistStateRel_external_raise_prepend_match runtime edit hframe hstack hsrcCall
-          | legacy _ => simp [callFun, TracedStep.prepend, MatchStep]
+          | legacy _ => simp [callFun, TracedStep.prepend, StrictMatchStep]
         | _ =>
           have hprependNil : ∀ (st : TracedStep (State World)), st.prepend [] = st := fun st => by
             cases st <;> rfl
@@ -1334,7 +1334,7 @@ theorem hoistStateRel_external_site {runtime : Runtime World} {source target : P
       simp only [htgtCode, FullSsa.exec]
     rw [hrightStep]
     cases hargRead : ta.mapM (Operand.read t.frame.regs) with
-    | none => simp [FullSsa.execTerm, hargRead, MatchStep]
+    | none => simp [FullSsa.execTerm, hargRead, StrictMatchStep]
     | some args =>
       have hprependNil : ∀ (st : TracedStep (State World)), st.prepend [] = st := fun st => by
         cases st <;> rfl
@@ -1362,13 +1362,13 @@ theorem hoistStateRel_external_site {runtime : Runtime World} {source target : P
       simp only [htgtCode, FullSsa.exec]
     rw [hrightStep]
     cases hmodRead : tmod.read t.frame.regs with
-    | none => simp [FullSsa.execTerm, hmodRead, MatchStep]
+    | none => simp [FullSsa.execTerm, hmodRead, StrictMatchStep]
     | some modVal =>
       cases hfunRead : tfun.read t.frame.regs with
-      | none => simp [FullSsa.execTerm, hmodRead, hfunRead, MatchStep]
+      | none => simp [FullSsa.execTerm, hmodRead, hfunRead, StrictMatchStep]
       | some funVal =>
         cases hargRead : ta.mapM (Operand.read t.frame.regs) with
-        | none => simp [FullSsa.execTerm, hmodRead, hfunRead, hargRead, MatchStep]
+        | none => simp [FullSsa.execTerm, hmodRead, hfunRead, hargRead, StrictMatchStep]
         | some args =>
           have hsrcApply : step runtime source s =
               apply runtime source.exports s modVal funVal args sm := by
@@ -1414,10 +1414,10 @@ theorem hoistStateRel_external_site {runtime : Runtime World} {source target : P
         | some block => FullSsa.exec runtime target t block) = _
       simp only [htgtCode, FullSsa.exec, execPrim, hread, htgtEval, hwrT, tn]
     rw [hright]
-    refine ⟨first, sn, by simpa only [List.append_nil] using Steps.next hleft (.refl sn), hobs,
-      HoistStateRel.external
+    refine StrictMatchStep.of_one_step hleft hobs
+      (HoistStateRel.external
         ⟨hadv, hregs', hframe.sourceHandlers, hframe.targetHandlers,
-          hframe.sourceCaught, hframe.targetCaught⟩ hstack hproc'⟩
+          hframe.sourceCaught, hframe.targetCaught⟩ hstack hproc')
   | raisePrimitive hsrcCode htgtCode hops hread hsrcEval htgtEval hnoS hnoT hobs =>
     rename_i pbS pbT args first last exc sp tp
     have hsrcRead := (read_operands hops hframe.regs).trans hread
@@ -1457,9 +1457,9 @@ theorem hoistStateRel_external_site {runtime : Runtime World} {source target : P
       simp only [htgtCode, FullSsa.exec, execPrim, hread, htgtEval, htgtEdge,
         htgtJump, TracedStep.prepend]
     rw [hright]
-    refine ⟨first ++ st, sn, by simpa only [List.append_nil] using Steps.next hleft (.refl sn),
-      by simp only [eraseRuntimeEvents_append, hsrcObs, htgtObs, hobs],
-      HoistStateRel.external ?_ ?_ (hsrcProc.trans (hproc'.trans htgtProc.symm))⟩
+    refine StrictMatchStep.of_one_step hleft
+      (by simp only [eraseRuntimeEvents_append, hsrcObs, htgtObs, hobs])
+      (HoistStateRel.external ?_ ?_ (hsrcProc.trans (hproc'.trans htgtProc.symm)))
     · rw [hsrcFrame, htgtFrame]
       exact ⟨hland, hregs, hframe.sourceHandlers, hframe.targetHandlers,
         hframe.sourceCaught, hframe.targetCaught⟩
@@ -1527,6 +1527,7 @@ inductive HoistMainOrFailureSite (runtime : Runtime World) (source target : Prog
         edit.rest.val[id.val]?.getD id ≠ insRow.emitted.fresh) →
       Started t.process origVal addr proc →
       HoistPredHoistedInfo edit inFail b.val row insRow.input insRow.emitted.fresh →
+      ¬ Nonempty (InsertedAt target (startState t insRow.start.dstSlot addr proc) edit) →
       HoistMainOrFailureSite runtime source target edit proj extLayout inFail b row s t
   | failed {atHeader : State World} {costs : List Nat} {input : FullVal}
       (old : StartAt source before atHeader h.val edit.index.val edit.result edit.parameter edit.fail)
@@ -1642,25 +1643,25 @@ inductive HoistMainOrFailureSite (runtime : Runtime World) (source target : Prog
         ((∃ argsS argsT, ftS = .callDirect pcS argsS .tail ∧ ftT = .callDirect pcT argsT .tail) ∨
          (∃ params argsS argsT, ftS = .callWorker pcS params argsS .tail ∧ ftT = .callWorker pcT params argsT .tail)) →
         step runtime source s = callLocal runtime s pcS vals .tail →
-        MatchStep (step runtime source)
+        StrictMatchStep (step runtime source)
           (HoistStateRel edit proj.baseBefore proj.baseAfter
             proj.entryBlkS.params.val proj.entryBlkT.params.val extLayout)
           s (callLocal runtime t pcT vals .tail)) →
       (∀ (modAtom funAtom : Nat) (vals : List FullVal),
         step runtime source s = callExt runtime source.exports s modAtom funAtom vals .tail →
-        MatchStep (step runtime source)
+        StrictMatchStep (step runtime source)
           (HoistStateRel edit proj.baseBefore proj.baseAfter
             proj.entryBlkS.params.val proj.entryBlkT.params.val extLayout)
           s (callExt runtime target.exports t modAtom funAtom vals .tail)) →
       (∀ (fv : FullVal) (vals : List FullVal),
         step runtime source s = callFun runtime source.exports source.funs s fv vals .tail →
-        MatchStep (step runtime source)
+        StrictMatchStep (step runtime source)
           (HoistStateRel edit proj.baseBefore proj.baseAfter
             proj.entryBlkS.params.val proj.entryBlkT.params.val extLayout)
           s (callFun runtime target.exports target.funs t fv vals .tail)) →
       (∀ (mv fv : FullVal) (vals : List FullVal),
         step runtime source s = apply runtime source.exports s mv fv vals .tail →
-        MatchStep (step runtime source)
+        StrictMatchStep (step runtime source)
           (HoistStateRel edit proj.baseBefore proj.baseAfter
             proj.entryBlkS.params.val proj.entryBlkT.params.val extLayout)
           s (apply runtime target.exports t mv fv vals .tail)) →
@@ -1699,7 +1700,7 @@ theorem hoistStateRel_mainOrFailure_site {runtime : Runtime World} {source targe
       (target.blocks t.currentModule)[proj.baseAfter + off]? = some (proj.arrT[off]'hoff) := by
     rw [hmodT]; exact proj.placedT
   cases hsite with
-  | inserted insRow hpred hrowLen hbaseT hentryT hnoShift hreadT horigRead hfresh hst hinfo =>
+  | inserted insRow hpred hrowLen hbaseT hentryT hnoShift hreadT horigRead hfresh hst hinfo hnotIns =>
     have hpcTPlain : t.frame.point.pc = CoreToFullSsa.blockPc after proj.baseAfter b.val + row := by
       have hcond : ¬ (b.val = h.val ∧ edit.index.val < row) := fun ⟨h1, h2⟩ => hnoShift h1 h2
       simpa only [hcond, ↓reduceIte] using hpcT
@@ -1708,7 +1709,7 @@ theorem hoistStateRel_mainOrFailure_site {runtime : Runtime World} {source targe
     have hdstSlot : insRow.start.dstSlot =
         CoreToFullSsa.slot proj.entryBlkT.params.val insRow.emitted.fresh := by
       simp only [StartAt.dstSlot, hentryT]
-    refine WholeFunctionSite.inserted insRow hreadT hst ?_
+    refine WholeFunctionSite.inserted insRow hreadT hst ?_ hnotIns
     rw [hdstSlot]
     exact hrel'
   | failed old insRow hseg hreadS hreadT hrej hprocH hmetaH hvalsH hbaseS hbaseT hfailCast =>
