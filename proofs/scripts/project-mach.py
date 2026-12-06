@@ -46,6 +46,9 @@ def declarations(group):
 
 
 def canonical_declarations(core):
+    # This list follows the imports used by the projected Mach slice.
+    # RegCheckExt and BsmExt are separate proof-facing modules; BsmExt
+    # also has names already provided by the canonical Opt slice.
     files = (
         "Abi/Types", "Abi/Funs", "Encode/Types", "Encode/Funs",
         "Opt/Types", "Opt/FunsExternal", "Opt/Funs",

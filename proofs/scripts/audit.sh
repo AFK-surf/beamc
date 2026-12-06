@@ -9,8 +9,8 @@
 #    `admit`, `axiom`, `native_decide`, `bv_decide`, `unsafe`, `implemented_by`, `extern`,
 #    `#eval`, `ofReduceBool`, `sorryAx`, `trustCompiler`, or `decide +native`. Generated
 #    models in `proofs/BeamcCore/**` also forbid those constructs except `#eval`.
-# 2. Post-build: every constant declared in a `BeamcProofs.*` module (theorems and
-#    definitions) may only depend on the standard axioms `propext`, `Classical.choice`,
+# 2. Post-build: constants in `BeamcProofs.*`, the Mach external models and the
+#    four production selector entry points may only depend on `propext`, `Classical.choice`,
 #    `Quot.sound` (`Lean.collectAxioms`, the machinery behind `#print axioms`).
 set -euo pipefail
 
@@ -79,14 +79,20 @@ PY
 
 [ "$MODE" = static ] && exit 0
 
-lake build BeamcProofs BeamcCore.Mach.FunsExternal >/dev/null
+lake build BeamcProofs BeamcProofs.Mach.SelectWitness BeamcCore.Mach.FunsExternal >/dev/null
 mkdir -p .lake/audit
 cat > .lake/audit/Audit.lean <<'LEAN'
 import BeamcProofs
+import BeamcProofs.Mach.SelectWitness
+import BeamcCore.Mach.Funs
 import BeamcCore.Mach.FunsExternal
 open Lean Meta
 
 def allowedAxioms : List Name := [``propext, ``Classical.choice, ``Quot.sound]
+
+def machSelectorRoots : List Name :=
+  [ ``BeamcCore.Mach.mach.sel_instr, ``BeamcCore.Mach.mach.sel_term,
+    ``BeamcCore.Mach.mach.select_function, ``BeamcCore.Mach.mach.select_and_validate ]
 
 structure AuditState where
   thms : Nat := 0
@@ -102,7 +108,8 @@ def auditOne (env : Environment) (st : AuditState) (entry : Name × ConstantInfo
   | none => pure st
   | some idx =>
     let mod := env.header.moduleNames[idx.toNat]!
-    let audited := (`BeamcProofs).isPrefixOf mod || mod == `BeamcCore.Mach.FunsExternal
+    let audited := (`BeamcProofs).isPrefixOf mod || mod == `BeamcCore.Mach.FunsExternal ||
+      machSelectorRoots.contains nm
     if !audited || nm.isInternal then pure st else
     Lean.collectAxioms nm >>= fun axs =>
       let off := axs.toList.filter (fun a => !allowedAxioms.contains a)
@@ -113,6 +120,8 @@ def auditOne (env : Environment) (st : AuditState) (entry : Name × ConstantInfo
         | _ => false
       pure (if entry.2.isTheorem && !aux then
         { st with thms := st.thms + 1, lines := s!"{nm}: {axs.toList}" :: st.lines }
+      else if machSelectorRoots.contains nm then
+        { st with defs := st.defs + 1, lines := s!"{nm}: {axs.toList}" :: st.lines }
       else { st with defs := st.defs + 1 })
 
 def auditMain : CoreM Unit :=
@@ -122,7 +131,7 @@ def auditMain : CoreM Unit :=
   (if verbose == some "1" then
     (st.lines.toArray.qsort (· < ·)).toList.forM (fun l => IO.println l)
   else pure ()) *>
-  IO.println s!"audit: {st.thms} theorems + {st.defs} definitions in BeamcProofs.* and Mach external models; axioms used: {st.used}" *>
+  IO.println s!"audit: {st.thms} theorems + {st.defs} definitions in BeamcProofs.*, Mach external models and selector roots; axioms used: {st.used}" *>
   (if st.bad.isEmpty then
     IO.println "audit: #print axioms OK (only propext, Classical.choice, Quot.sound)"
   else throwError m!"audit: non-standard axioms in {st.bad}")
