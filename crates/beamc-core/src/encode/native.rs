@@ -4,7 +4,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use crate::abi_names::native_thunk::{NativeThunk, A64_GROW_FRAME, A64_GROW_LINK, X86_GROW_FRAME};
+use crate::abi_names::native_thunk::{NativeThunk, X86_GROW_FRAME};
 use crate::mach::{MachOp, RtSym, NO_SAFEPOINT};
 
 use super::{enc_err, patch_u32, FuncFixup, RelocKind, Relocation};
@@ -16,6 +16,7 @@ pub(super) mod switch_stubs;
 pub(super) mod x64_outline;
 pub(super) mod x64_setup;
 pub(super) mod x86_relax;
+pub(super) mod a64_outline;
 pub(super) mod a64_pairs;
 pub(super) mod a64_setup;
 pub(super) mod a64_relax;
@@ -38,120 +39,101 @@ pub(super) fn x86_grow_stack(frame: u32) -> [MachOp; 2] {
     ]
 }
 
-pub(super) fn aarch64_grow_stack(frame: u32) -> [MachOp; 3] {
-    [
-        MachOp::MovRR { dst: A64_GROW_LINK, src: 30 },
-        MachOp::MovRI { dst: A64_GROW_FRAME, imm: u64::from(frame) },
-        thunk_call(NativeThunk::GrowStack, NO_SAFEPOINT),
-    ]
-}
-
-// Ordinary operations retain the original slice and its lookahead for
-// AArch64 move fusion. Only the lowered call itself needs temporary storage.
-macro_rules! emit_compact_ops {
-    (&mut $p:ident.e, $st:expr, $f:expr, $prim_base:expr, $emit:ident, aarch64_grow_stack, $before:expr) => {{
-        let cold_start = $crate::mach::find_cold_start(
-            &$f.ops,
-            $crate::mach::A64_REGS.rets[0],
-            false,
-        );
-        let mut tbz_fixups = Vec::new();
-        let mut sw_relocs = Vec::new();
-        let mut offsets = {
-            let mut before = $before;
-            $crate::encode::native::emit_compact_ops!(
-                @emit &mut $p.e, &mut sw_relocs, $st, $f, $prim_base, $emit, aarch64_grow_stack,
-                |e: &mut $crate::encode::aarch64::A64Emitter,
-                 st: &mut $crate::encode::aarch64::OpsState,
-                 ops: &[$crate::mach::MachOp], i: usize| {
-                    let consumed = before(e, st, ops, i);
-                    if consumed == 0 {
-                        $crate::encode::native::a64_pairs::emit_pair(
-                            e,
-                            st,
-                            &mut tbz_fixups,
-                            &ops[i..],
-                            i >= cold_start,
-                        )
-                    } else {
-                        consumed
-                    }
+/// Identify hot-section ops inside a backedge loop or self-recursive function so outliners avoid
+/// call-outlining hot loops. Returns `(in_loop_per_op, has_hot_loop)`.
+pub(in crate::encode) fn compute_loop_ops(
+    ops: &[MachOp],
+    jump_tables: &[crate::mach::JumpTable],
+    num_labels: u32,
+    cold_start: usize,
+    fi: usize,
+) -> (Vec<bool>, bool) {
+    let n = ops.len();
+    let hot_end = cold_start.min(n);
+    let mut self_rec = false;
+    let mut label_idx = alloc::vec![u32::MAX; num_labels as usize];
+    let mut i = 0;
+    while i < hot_end {
+        match ops[i] {
+            MachOp::Label(l) => {
+                if (l as usize) < label_idx.len() {
+                    label_idx[l as usize] = i as u32;
                 }
-            )
-        };
-        $p.relocs.extend(sw_relocs);
-        // The proof emitter uses emit_op directly. Native functions can grow
-        // here before their label fixups and jump tables are patched, and
-        // native TBZ/TBNZ (±32 KiB) branches are relaxed or patched here.
-        if !($st).bad
-            && (!tbz_fixups.is_empty()
-                || $p.e.buf.len() >= $crate::encode::native::a64_relax::SHORT_REACH as usize)
-        {
-            $crate::encode::native::a64_relax::relax_with_tbz(
-                &mut $p.e.buf,
-                $st,
-                &tbz_fixups,
-                &mut offsets,
-                &mut $p.relocs,
-                &mut $p.prim_fixups,
-                FIX_B26,
-            )?;
+            }
+            MachOp::CallFunc { func, .. } | MachOp::TailJmpFunc { func } => {
+                if func as usize == fi {
+                    self_rec = true;
+                }
+            }
+            _ => {}
         }
-        offsets
-    }};
-    (&mut $p:ident.e, $sw_relocs:expr, $st:expr, $f:expr, $prim_base:expr, $emit:ident, $grow:ident $(, $before:expr)?) => {{
-        $crate::encode::native::emit_compact_ops!(@emit &mut $p.e, $sw_relocs, $st, $f, $prim_base, $emit, $grow $(, $before)?)
-    }};
-    (@emit $e:expr, $relocs:expr, $st:expr, $f:expr, $prim_base:expr, $emit:ident, $grow:ident $(, $before:expr)?) => {{
-        use $crate::encode::native::{runtime_call, $grow};
-
-        let ops = &$f.ops;
-        let tables = &$f.jump_tables;
-        let mut table_offsets = Vec::with_capacity(tables.len());
-        let mut i = 0;
-        while i < ops.len() {
-            $(
-                let consumed = ($before)($e, $st, ops, i);
-                if consumed != 0 {
-                    i += consumed;
-                    continue;
-                }
-            )?
-            match ops[i] {
-                MachOp::Label(label)
-                    if tables.get(table_offsets.len()).is_some_and(|table| table.dispatch == label) =>
-                {
-                    $emit($e, $st, ops, i, $prim_base);
-                    i += 1;
-                    let Some(MachOp::TailJmpInd { reg }) = ops.get(i) else {
-                        return Err(enc_err("jump table is missing its indirect dispatch"));
-                    };
-                    let table = &tables[table_offsets.len()];
-                    table_offsets.push(emit_switch_table($e, $relocs, *reg, table));
-                    i += 1;
-                    if matches!(ops.get(i), Some(MachOp::Trap)) {
-                        i += 1;
-                    }
-                }
-                MachOp::CallRt { sym, safepoint } => {
-                    $emit($e, $st, &[runtime_call(sym, safepoint)], 0, $prim_base);
-                    i += 1;
-                }
-                MachOp::GrowStack { frame } => {
-                    let expanded = $grow(frame);
-                    let mut j = 0;
-                    while j < expanded.len() {
-                        j += $emit($e, $st, &expanded, j, $prim_base);
-                    }
-                    i += 1;
-                }
-                _ => i += $emit($e, $st, ops, i, $prim_base),
+        i += 1;
+    }
+    let mut in_loop = alloc::vec![false; n];
+    if self_rec {
+        i = 0;
+        while i < hot_end {
+            in_loop[i] = true;
+            i += 1;
+        }
+        return (in_loop, true);
+    }
+    let mut has_hot_loop = false;
+    let mut diff = alloc::vec![0i32; n + 1];
+    i = 0;
+    while i < hot_end {
+        let target = match ops[i] {
+            MachOp::Jmp { label } | MachOp::Jcc { label, .. } => label,
+            _ => {
+                i += 1;
+                continue;
+            }
+        };
+        if (target as usize) < label_idx.len() {
+            let lpos = label_idx[target as usize] as usize;
+            if lpos <= i {
+                has_hot_loop = true;
+                diff[lpos] += 1;
+                diff[i + 1] -= 1;
             }
         }
-        table_offsets
-    }};
+        i += 1;
+    }
+    // Include hot backedges dispatched through Dense / BSearch / Value jump tables.
+    let mut ti = 0;
+    while ti < jump_tables.len() {
+        let table = &jump_tables[ti];
+        let d_idx = table.dispatch as usize;
+        if d_idx < label_idx.len() {
+            let dpos = label_idx[d_idx];
+            if dpos != u32::MAX {
+                let dpos_u = dpos as usize;
+                let mut ei = 0;
+                while ei < table.targets.len() {
+                    let t_idx = table.targets[ei] as usize;
+                    if t_idx < label_idx.len() {
+                        let tpos = label_idx[t_idx];
+                        if tpos != u32::MAX && (tpos as usize) <= dpos_u {
+                            has_hot_loop = true;
+                            diff[tpos as usize] += 1;
+                            diff[dpos_u + 1] -= 1;
+                        }
+                    }
+                    ei += 1;
+                }
+            }
+        }
+        ti += 1;
+    }
+    let mut depth = 0i32;
+    i = 0;
+    while i < hot_end {
+        depth += diff[i];
+        in_loop[i] = depth > 0;
+        i += 1;
+    }
+    (in_loop, has_hot_loop)
 }
-pub(super) use emit_compact_ops;
 
 // Give each dispatch a local, signed, table-relative displacement. The text
 // can move as a unit without either object or dynamic relocations.
