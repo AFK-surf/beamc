@@ -508,25 +508,26 @@ fn compile_beams_deferred(
     let (opt, witness, hits, misses, backend_packs) = if use_oracle {
         // Plan once (no regalloc), then V3 once, then IRC with the optional cache.
         // Overlap the single-threaded no-escape parameter fixpoint and whole-program recursive-set
-        // SCC with the pool-parallel passes (type inference, WF check) so parallel passes share
-        // the persistent worker pool without contending and `recursive_set` is hidden off the
-        // critical path.
+        // SCC on separate scoped threads alongside the pool-parallel passes (type inference, WF
+        // check), joining `noescape_params` only after `sroa_returns_with_rec` and
+        // `begin_prepare_with_rec` so neither helper blocks the critical path even at high core
+        // counts (8t/16t+).
         let (inf, value_facts, pre, check, begin) = std::thread::scope(|s| {
-            let ne_rec = s.spawn(|| {
-                let noescape_params = beamc_oracle::escape::noescape_params(&ssa);
-                let rec = beamc_core::opt::callgraph::recursive_set(&ssa);
-                (noescape_params, rec)
-            });
+            let ne_handle = s.spawn(|| beamc_oracle::escape::noescape_params(&ssa));
+            let rec_handle = s.spawn(|| beamc_core::opt::callgraph::recursive_set(&ssa));
             let (inf, value_facts) = beamc_oracle::infer_values(&beam, &ssa);
             // `beam` (~300+ MB at OTP scale) is no longer needed once lifting, `infer_values`,
             // and `original_entries` extraction finish; release it off the critical path before V3.
             drop_in_background(beam);
             let check = pipeline::wf_check_par(&ssa);
-            let (noescape_params, rec) = ne_rec
+            let rec = rec_handle
                 .join()
                 .unwrap_or_else(|e| std::panic::resume_unwind(e));
             let sroa_returns = beamc_oracle::plan::sroa_returns_with_rec(&ssa, &rec);
             let begin = pipeline::begin_prepare_with_rec(&ssa, rec);
+            let noescape_params = ne_handle
+                .join()
+                .unwrap_or_else(|e| std::panic::resume_unwind(e));
             let pre = beamc_oracle::PrePlan::from_parts(noescape_params, sroa_returns);
             (inf, value_facts, pre, check, begin)
         });

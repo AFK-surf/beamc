@@ -189,8 +189,17 @@ fn work_chunk(n: usize, threads: usize) -> usize {
 
 /// `items.iter().enumerate().map(f)` on all cores; results in input order.
 pub fn par_map<T: Sync, R: Send>(items: &[T], f: impl Fn(usize, &T) -> R + Sync) -> Vec<R> {
+    par_map_with_threads(items, worker_threads(), f)
+}
+
+/// Like [`par_map`], with an explicit worker thread count (capped to `items.len()`).
+pub(crate) fn par_map_with_threads<T: Sync, R: Send>(
+    items: &[T],
+    max_threads: usize,
+    f: impl Fn(usize, &T) -> R + Sync,
+) -> Vec<R> {
     let n = items.len();
-    let threads = worker_threads().min(n);
+    let threads = max_threads.min(n);
     if threads <= 1 {
         return items.iter().enumerate().map(|(i, x)| f(i, x)).collect();
     }

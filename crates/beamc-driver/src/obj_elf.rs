@@ -214,14 +214,22 @@ pub fn prune_executable_symbols(program: &mut CompiledProgram) {
 }
 
 const DEFAULT_PAR_RELOC_THRESHOLD: usize = 16_384;
+const DEFAULT_PAR_RELOC_MIN_CHUNK: usize = 2_048;
 
 pub fn write_elf(p: &CompiledProgram) -> Result<Vec<u8>, String> {
-    write_elf_with_par_threshold(p, DEFAULT_PAR_RELOC_THRESHOLD)
+    write_elf_with_par_config(
+        p,
+        DEFAULT_PAR_RELOC_THRESHOLD,
+        crate::pipeline::worker_threads(),
+        DEFAULT_PAR_RELOC_MIN_CHUNK,
+    )
 }
 
-fn write_elf_with_par_threshold<'p>(
+fn write_elf_with_par_config<'p>(
     p: &'p CompiledProgram,
     par_reloc_threshold: usize,
+    threads: usize,
+    min_chunk: usize,
 ) -> Result<Vec<u8>, String> {
     let machine = match p.target {
         Target::LinuxX86_64 => EM_X86_64,
@@ -326,16 +334,11 @@ fn write_elf_with_par_threshold<'p>(
         u64le(out, ((sym as u64) << 32) | ty as u64);
         u64le(out, r.addend as u64);
     };
-    let threads = crate::pipeline::worker_threads();
     if threads > 1 && p.relocs.len() >= par_reloc_threshold {
         // Resolve defined relocation targets in parallel across chunks (read-only `names` map).
         // Any undefined symbol (e.g. runtime helpers) is recorded as `(local_idx, reloc_idx)`
         // and patched in exact input order so `.symtab` and `.rela.text` stay byte-identical.
-        let chunk_len = (p.relocs.len() / (threads * 4)).max(if par_reloc_threshold < 2048 {
-            1
-        } else {
-            2048
-        });
+        let chunk_len = (p.relocs.len() / (threads * 4)).max(min_chunk.max(1));
         let chunks: Vec<(usize, &[Relocation])> = p
             .relocs
             .chunks(chunk_len)
@@ -349,7 +352,7 @@ fn write_elf_with_par_threshold<'p>(
             undefs: Vec<(usize, usize)>,
         }
         let encoded_chunks: Vec<Result<RelaChunk, String>> =
-            crate::pipeline::par_map(&chunks, |_, &(base, slice)| {
+            crate::pipeline::par_map_with_threads(&chunks, threads, |_, &(base, slice)| {
                 let mut buf = Vec::with_capacity(slice.len() * 24);
                 let mut undefs: Vec<(usize, usize)> = Vec::new();
                 for (j, r) in slice.iter().enumerate() {
@@ -695,8 +698,10 @@ mod tests {
             reflection_atoms: Vec::new(),
             literal_bss_size: 0,
         };
-        let seq = write_elf_with_par_threshold(&prog, usize::MAX).expect("seq elf");
-        let par = write_elf_with_par_threshold(&prog, 1).expect("par elf");
+        let seq =
+            write_elf_with_par_config(&prog, usize::MAX, 1, DEFAULT_PAR_RELOC_MIN_CHUNK)
+                .expect("seq elf");
+        let par = write_elf_with_par_config(&prog, 1, 4, 8).expect("par elf");
         assert_eq!(seq, par, "parallel .rela.text must be byte-identical to sequential");
     }
 }

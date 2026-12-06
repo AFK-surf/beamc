@@ -556,6 +556,7 @@ pub fn sroa_returns_with_rec(
     for (fi, entry) in cand_arities.into_iter().enumerate() {
         if let Some((size, arity)) = entry {
             let fid = p.functions[fi].id.0 as usize;
+            debug_assert_eq!(fid, fi);
             if fid < nf {
                 cand_slot[fid] = cands.len() as u32;
                 cands.push((fi, size, arity));
