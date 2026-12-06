@@ -8,6 +8,8 @@ use beamc_core::ssa::{SsaInstr, SsaProgram};
 use beamc_core::witness::{EscapeKind, EscapeWitness, NoEscapeParam};
 
 /// Greatest fixpoint of non-escaping parameters (optimistic start, remove violators).
+/// Runs single-threaded so the driver can overlap it with pool-parallel `infer_values` /
+/// `sroa_returns` / `wf_check_par` / `begin_prepare` without contending for the worker pool.
 pub fn noescape_params(p: &SsaProgram) -> Vec<NoEscapeParam> {
     let mut claims = Vec::new();
     for f in &p.functions {
@@ -42,7 +44,7 @@ fn function_hints(
 ) -> Vec<EscapeWitness> {
     let mut out = Vec::new();
     let f = &p.functions[fi];
-    let defs = cfg::def_sites(f);
+    let mut defs: Option<Vec<cfg::DefSite>> = None;
     for blk in &f.blocks {
         let mut fresh: Vec<(beamc_core::ssa::ValId, usize)> = Vec::new();
         for ins in &blk.instrs {
@@ -50,10 +52,11 @@ fn function_hints(
                 SsaInstr::MakeTuple { dst, elems, .. } => {
                     if core_escape::read_only_uses_idx(f, *dst, cidx, all) {
                         out.push(EscapeWitness { func: f.id, val: *dst, kind: EscapeKind::StackAlloc });
-                    } else {
+                    } else if !fresh.is_empty() {
                         // FBIP: reuse an earlier dead fresh tuple of the same arity.
+                        let d = defs.get_or_insert_with(|| cfg::def_sites(f));
                         for (src, ar) in fresh.iter().rev() {
-                            if *ar == elems.len() && core_escape::reuse_ok(f, &defs, *dst, *src) {
+                            if *ar == elems.len() && core_escape::reuse_ok(f, d, *dst, *src) {
                                 out.push(EscapeWitness {
                                     func: f.id,
                                     val: *dst,
@@ -65,8 +68,11 @@ fn function_hints(
                     }
                     fresh.push((*dst, elems.len()));
                 }
-                SsaInstr::Send { pid, msg, .. } if pid != msg && core_escape::unique_tree(f, &defs, fx, fi, *msg) => {
-                    out.push(EscapeWitness { func: f.id, val: *msg, kind: EscapeKind::MoveOnSend });
+                SsaInstr::Send { pid, msg, .. } if pid != msg => {
+                    let d = defs.get_or_insert_with(|| cfg::def_sites(f));
+                    if core_escape::unique_tree(f, d, fx, fi, *msg) {
+                        out.push(EscapeWitness { func: f.id, val: *msg, kind: EscapeKind::MoveOnSend });
+                    }
                 }
                 _ => {}
             }

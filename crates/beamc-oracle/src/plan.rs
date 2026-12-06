@@ -106,37 +106,66 @@ pub fn inline_sites(p: &SsaProgram, inf: &Inference) -> Vec<InlineSitePlan> {
     let nf = p.functions.len();
     let mut ncallers = vec![0u32; nf];
     let mut has_other_ref = vec![false; nf];
-    let sizes = crate::parallel::par_map_n(nf, |fi| ir::instr_count(&p.functions[fi]));
-    let specializable = crate::parallel::par_map_n(nf, |fi| has_specializable_work(&p.functions[fi]));
-    let loads_nif = crate::parallel::par_map_n(nf, |fi| {
-        inline::loads_nif(&p.functions[fi], &p.atom_table)
+    // Fuse per-function size, specializability, NIF-load check, and direct/address-taken
+    // edge scanning into a single parallel pass over `p.functions`.
+    struct FuncSummary {
+        size: usize,
+        specializable: bool,
+        loads_nif: bool,
+        has_inlinable_call: bool,
+        call_directs: Vec<u32>,
+        other_refs: Vec<u32>,
+    }
+    let summaries = crate::parallel::par_map_n(nf, |fi| {
+        let f = &p.functions[fi];
+        let size = ir::instr_count(f);
+        let specializable = has_specializable_work(f);
+        let loads_nif = inline::loads_nif(f, &p.atom_table);
+        let mut has_inlinable_call = false;
+        let mut call_directs = Vec::new();
+        let mut other_refs = Vec::new();
+        for b in &f.blocks {
+            for i in &b.instrs {
+                match i {
+                    SsaInstr::CallDirect { callee, dsts, exc, .. } => {
+                        call_directs.push(callee.0);
+                        if exc.is_none() && !dsts.is_empty() && callee.0 as usize != fi {
+                            has_inlinable_call = true;
+                        }
+                    }
+                    SsaInstr::MakeFun { callee, .. } => {
+                        other_refs.push(callee.0);
+                    }
+                    _ => {}
+                }
+            }
+            if let SsaTerm::TailCallDirect { callee, .. } = &b.term {
+                other_refs.push(callee.0);
+            }
+        }
+        FuncSummary {
+            size,
+            specializable,
+            loads_nif,
+            has_inlinable_call,
+            call_directs,
+            other_refs,
+        }
     });
     for &(_, _, _, fid) in &p.exports {
         if let Some(slot) = has_other_ref.get_mut(fid.0 as usize) {
             *slot = true;
         }
     }
-    for f in &p.functions {
-        for b in &f.blocks {
-            for i in &b.instrs {
-                match i {
-                    SsaInstr::CallDirect { callee, .. } => {
-                        if let Some(slot) = ncallers.get_mut(callee.0 as usize) {
-                            *slot += 1;
-                        }
-                    }
-                    SsaInstr::MakeFun { callee, .. } => {
-                        if let Some(slot) = has_other_ref.get_mut(callee.0 as usize) {
-                            *slot = true;
-                        }
-                    }
-                    _ => {}
-                }
+    for s in &summaries {
+        for &c in &s.call_directs {
+            if let Some(slot) = ncallers.get_mut(c as usize) {
+                *slot += 1;
             }
-            if let SsaTerm::TailCallDirect { callee, .. } = &b.term {
-                if let Some(slot) = has_other_ref.get_mut(callee.0 as usize) {
-                    *slot = true;
-                }
+        }
+        for &c in &s.other_refs {
+            if let Some(slot) = has_other_ref.get_mut(c as usize) {
+                *slot = true;
             }
         }
     }
@@ -144,39 +173,52 @@ pub fn inline_sites(p: &SsaProgram, inf: &Inference) -> Vec<InlineSitePlan> {
     // Note: in pre-TCO SSA, Erlang tail-recursive loops are self-/mutually-recursive
     // functions (`rec.contains(fi)`) rather than CFG back-edge loops (`loops.depth > 0`).
     crate::parallel::par_map_n(nf, |fi| {
+        if !summaries[fi].has_inlinable_call {
+            return Vec::new();
+        }
         let f = &p.functions[fi];
         let mut out = Vec::new();
-        let g = cfg::build(f);
-        let loops = cfg::natural_loops(f, &g);
         let self_rec = is_self_recursive(f);
-        let reach_self = if self_rec {
-            Some(blocks_reaching_self_rec(f, &g))
+        let (loops_depth, reach_self) = if f.blocks.len() > 1 || self_rec {
+            let g = cfg::build(f);
+            let loops = if f.blocks.len() > 1 {
+                Some(cfg::natural_loops(f, &g).depth)
+            } else {
+                None
+            };
+            let reach = if self_rec {
+                Some(blocks_reaching_self_rec(f, &g))
+            } else {
+                None
+            };
+            (loops, reach)
         } else {
-            None
+            (None, None)
         };
-        let mut hot_budget = (sizes[fi] * 2 + 64).min(INLINE_HOT_BUDGET_CAP);
-        let mut cold_budget = (sizes[fi] / 2).max(32);
+        let mut hot_budget = (summaries[fi].size * 2 + 64).min(INLINE_HOT_BUDGET_CAP);
+        let mut cold_budget = (summaries[fi].size / 2).max(32);
         for (b, blk) in f.blocks.iter().enumerate() {
             if !inf.exec[fi][b]
                 || matches!(blk.term, SsaTerm::Raise { .. } | SsaTerm::Unreachable)
             {
                 continue;
             }
-            let in_hot = loops.depth[b] > 0 || reach_self.as_ref().is_some_and(|r| r[b]);
+            let in_hot = loops_depth.as_ref().is_some_and(|d| d[b] > 0)
+                || reach_self.as_ref().is_some_and(|r| r[b]);
             for (i, ins) in blk.instrs.iter().enumerate() {
                 if let SsaInstr::CallDirect { callee, dsts, exc: None, .. } = ins {
                     let c = callee.0 as usize;
                     if c == fi
                         || rec.contains(c)
                         || dsts.is_empty()
-                        || (p.functions[c].mod_atom != f.mod_atom && loads_nif[c])
+                        || (p.functions[c].mod_atom != f.mod_atom && summaries[c].loads_nif)
                     {
                         continue;
                     }
-                    let size = sizes[c];
+                    let size = summaries[c].size;
                     let sole_private = ncallers[c] == 1 && !has_other_ref[c];
                     if in_hot {
-                        let hot_limit = if specializable[c] {
+                        let hot_limit = if summaries[c].specializable {
                             INLINE_HOT
                         } else if sole_private {
                             INLINE_SOLE_CALLER

@@ -46,6 +46,12 @@ pub(crate) fn decode_with_func_masks(
                         }
                     };
                     let mut module = slot.module.take().expect("predecoded module slot populated");
+                    debug_assert_eq!(
+                        beam::decode_module(&bytes).ok().map(|m| m.name),
+                        Some(module.name.clone()),
+                        "predecoded module at index {} does not match raw BEAM bytes",
+                        slot.idx
+                    );
                     let pruned = if let Some(Some(mask)) = func_masks.and_then(|m| m.get(slot.idx))
                     {
                         crate::treeshake::prune_beam_module_functions(&mut module, mask)
