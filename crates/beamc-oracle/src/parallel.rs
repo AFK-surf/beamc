@@ -199,28 +199,39 @@ pub fn broadcast(threads: usize, job: &(dyn Fn() + Sync)) {
 /// per-function analyses stay deterministic whatever the thread count). Work is handed out
 /// in small chunks so a few giant functions do not serialize the tail.
 pub fn par_map_n<R: Send>(n: usize, f: impl Fn(usize) -> R + Sync) -> Vec<R> {
-    const CHUNK: usize = 8;
-    let threads = threads().min(n.div_ceil(CHUNK));
+    if n == 0 {
+        return Vec::new();
+    }
+    let threads = threads().min(n);
+    if threads <= 1 {
+        return (0..n).map(f).collect();
+    }
+    let chunk = (n / (threads * 16)).clamp(8, 64);
+    let threads = threads.min(n.div_ceil(chunk));
     if threads <= 1 {
         return (0..n).map(f).collect();
     }
     let cursor = AtomicUsize::new(0);
-    let parts: Mutex<Vec<(usize, Vec<R>)>> = Mutex::new(Vec::new());
+    let parts: Mutex<Vec<(usize, Vec<R>)>> = Mutex::new(Vec::with_capacity(n.div_ceil(chunk)));
     broadcast(threads, &|| {
         let mut local = Vec::new();
         loop {
-            let lo = cursor.fetch_add(CHUNK, Ordering::Relaxed);
+            let lo = cursor.fetch_add(chunk, Ordering::Relaxed);
             if lo >= n {
                 break;
             }
-            let hi = (lo + CHUNK).min(n);
+            let hi = (lo + chunk).min(n);
             local.push((lo, (lo..hi).map(&f).collect::<Vec<R>>()));
         }
         parts.lock().unwrap().extend(local);
     });
     let mut parts = parts.into_inner().unwrap();
     parts.sort_unstable_by_key(|(lo, _)| *lo);
-    parts.into_iter().flat_map(|(_, v)| v).collect()
+    let mut out = Vec::with_capacity(n);
+    for (_, v) in parts {
+        out.extend(v);
+    }
+    out
 }
 
 /// IRC-allocate every function of `prog` for `target`, in parallel. The returned vector

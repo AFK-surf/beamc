@@ -1233,7 +1233,7 @@ mod tests {
             });
         }
 
-        // Non-root merge callee receiving 70 callers' args, then calling `rec_a`.
+        // Non-root merge callee receiving 80 mid-layer forwarders' args, then calling `rec_a`.
         let merge_atom = atom_table.len() as u32;
         atom_table.push("merge".to_string());
         functions.push(SsaFunction {

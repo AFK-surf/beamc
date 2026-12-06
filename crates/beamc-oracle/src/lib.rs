@@ -57,13 +57,24 @@ pub fn infer_values(
 ) -> (type_infer::Inference, Vec<beamc_core::witness::FuncFactsWitness>) {
     // `Type` chunk bounds seed the widening of their own module's functions only
     // (Track 7C: a program-wide union made widening `O(T^2)` with `T ~ program size`).
+    // Index `ssa.atom_table` once (O(A)) and parse per-module `Type` chunks in parallel
+    // instead of an O(M * A) linear scan over `atom_table`.
+    let mut atom_index: std::collections::HashMap<&str, u32> =
+        std::collections::HashMap::with_capacity(ssa.atom_table.len());
+    for (idx, atom) in ssa.atom_table.iter().enumerate() {
+        atom_index.entry(atom.as_str()).or_insert(idx as u32);
+    }
+    let parsed_seeds: Vec<Option<(u32, Vec<i64>)>> =
+        parallel::par_map_n(beam.modules.len(), |mi| {
+            let m = &beam.modules[mi];
+            let t = type_chunk::parse(&m.type_chunk)?;
+            let a = *atom_index.get(m.name.as_str())?;
+            let bounds = t.int_bounds();
+            (!bounds.is_empty()).then_some((a, bounds))
+        });
     let mut module_seeds: std::collections::HashMap<u32, Vec<i64>> = Default::default();
-    for m in &beam.modules {
-        if let Some(t) = type_chunk::parse(&m.type_chunk) {
-            if let Some(a) = ssa.atom_table.iter().position(|x| *x == m.name) {
-                module_seeds.entry(a as u32).or_default().extend(t.int_bounds());
-            }
-        }
+    for (a, bounds) in parsed_seeds.into_iter().flatten() {
+        module_seeds.entry(a).or_default().extend(bounds);
     }
     let inf = type_infer::infer_seeded(ssa, &[], &module_seeds);
     let value_facts = inf.witnesses(ssa);

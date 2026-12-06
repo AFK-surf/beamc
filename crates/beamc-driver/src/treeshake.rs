@@ -168,10 +168,7 @@ struct ModuleIndex {
 impl ModuleIndex {
     #[inline]
     fn lookup_mfa(&self, name: &str, arity: u32) -> Option<usize> {
-        self.mfa_to_func
-            .get(name)?
-            .iter()
-            .find_map(|&(a, fi)| (a == arity).then_some(fi))
+        lookup_mfa_map(&self.mfa_to_func, name, arity)
     }
 }
 

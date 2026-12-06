@@ -181,6 +181,12 @@ pub fn worker_threads() -> usize {
         .unwrap_or(1)
 }
 
+/// Dynamic chunk size balancing atomic/queue overhead against load balance across 4–16+ cores.
+#[inline]
+fn work_chunk(n: usize, threads: usize) -> usize {
+    (n / (threads.max(1) * 4)).clamp(8, 64)
+}
+
 /// `items.iter().enumerate().map(f)` on all cores; results in input order.
 pub fn par_map<T: Sync, R: Send>(items: &[T], f: impl Fn(usize, &T) -> R + Sync) -> Vec<R> {
     let n = items.len();
@@ -188,12 +194,10 @@ pub fn par_map<T: Sync, R: Send>(items: &[T], f: impl Fn(usize, &T) -> R + Sync)
     if threads <= 1 {
         return items.iter().enumerate().map(|(i, x)| f(i, x)).collect();
     }
-    let chunk = if n >= threads * 128 {
-        64
-    } else if n >= threads * 32 {
-        16
-    } else {
+    let chunk = if n < threads * 4 {
         1
+    } else {
+        work_chunk(n, threads)
     };
     let cursor = AtomicUsize::new(0);
     let chunks: Mutex<Vec<(usize, Vec<R>)>> = Mutex::new(Vec::with_capacity(n.div_ceil(chunk)));
@@ -475,7 +479,7 @@ fn par_scalar(
             }
         }
         let missing = need - reused.len();
-        let mut ready: Vec<Shell> = if reused.is_empty() {
+        let ready: Vec<Shell> = if reused.is_empty() {
             let builds: Vec<usize> = (0..missing).collect();
             par_map(&builds, |_, _| Shell::new(ro))
         } else {
@@ -496,8 +500,9 @@ fn par_scalar(
             out.extend(built.drain(..).flatten());
             out
         };
-        *shells.lock().unwrap() = std::mem::take(&mut ready);
+        *shells.lock().unwrap() = ready;
     }
+    let chunk = work_chunk(hi.saturating_sub(lo), threads);
     let mut items: Vec<Item<'_>> = Vec::new();
     {
         let fs = &mut run.p.functions[lo..hi];
@@ -505,9 +510,9 @@ fn par_scalar(
         let es = &mut run.fx.exec[lo..hi];
         let mut base = lo;
         for ((f, v), e) in fs
-            .chunks_mut(CHUNK)
-            .zip(vs.chunks_mut(CHUNK))
-            .zip(es.chunks_mut(CHUNK))
+            .chunks_mut(chunk)
+            .zip(vs.chunks_mut(chunk))
+            .zip(es.chunks_mut(chunk))
         {
             let len = f.len();
             if skip.is_none() || (base..base + len).any(|i| !skipped(i)) {
@@ -623,15 +628,16 @@ pub fn wf_check_par(p: &SsaProgram) -> Result<(), CompileError> {
         }
         return beamc_core::opt::wf::check_program_globals(p);
     }
+    let chunk = work_chunk(n, threads);
     let cursor = AlignedAtomicUsize(AtomicUsize::new(0));
     let min_err = AlignedAtomicUsize(AtomicUsize::new(usize::MAX));
     let first_err: Mutex<Option<(usize, CompileError)>> = Mutex::new(None);
     beamc_oracle::parallel::broadcast(threads, &|| loop {
-        let start = cursor.0.fetch_add(CHUNK, Ordering::Relaxed);
+        let start = cursor.0.fetch_add(chunk, Ordering::Relaxed);
         if start >= n || start >= min_err.0.load(Ordering::Relaxed) {
             break;
         }
-        let end = (start + CHUNK).min(n);
+        let end = (start + chunk).min(n);
         for i in start..end {
             if let Err(e) = beamc_core::opt::wf::check_function(p, i) {
                 min_err.0.fetch_min(i, Ordering::Relaxed);
@@ -1079,17 +1085,18 @@ fn optimize_from_cached(
                     && opt::soft_rt_ok_one(r, i)
             })
         } else {
+            let chunk = work_chunk(n, threads);
             let cursor = AlignedAtomicUsize(AtomicUsize::new(0));
             let ok = AtomicBool::new(true);
             beamc_oracle::parallel::broadcast(threads, &|| loop {
                 if !ok.load(Ordering::Relaxed) {
                     break;
                 }
-                let start = cursor.0.fetch_add(CHUNK, Ordering::Relaxed);
+                let start = cursor.0.fetch_add(chunk, Ordering::Relaxed);
                 if start >= n {
                     break;
                 }
-                let end = (start + CHUNK).min(n);
+                let end = (start + chunk).min(n);
                 for i in start..end {
                     if beamc_core::opt::wf::check_function(p, i).is_err()
                         || beamc_core::ssa::verify_function(&p.functions[i]).is_err()

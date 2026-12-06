@@ -413,7 +413,14 @@ fn main() {
                 },
             )
             .unwrap_or_else(|e| fail(format!("tree-shake error [{}]: {}", e.stage, e.message)));
-            slices = report.kept_indices.iter().map(|&idx| slices[idx]).collect();
+            // Release raw byte buffers of pruned modules immediately to keep peak RSS down.
+            let mut kept_owned: Vec<Vec<u8>> = Vec::with_capacity(report.kept_indices.len());
+            for &idx in &report.kept_indices {
+                kept_owned.push(std::mem::take(&mut owned[idx]));
+            }
+            drop_in_background(owned);
+            owned = kept_owned;
+            slices = owned.iter().map(|v| v.as_slice()).collect();
             predecoded = Some(kept_beams);
             if prune_functions && report.pruned_functions > 0 {
                 func_masks = Some(report.kept_funcs);
