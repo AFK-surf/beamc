@@ -2086,7 +2086,8 @@ fn after_switch_out(pr: ProcRef, on_dirty: bool) {
             };
             if let Err(pr) = pushed {
                 unsafe { pr.proc_mut() }.dirty = None;
-                finalize(pr, OwnedTerm::immediate(crate::atom!("system_limit")));
+                pr.sh.state.store(ST_RUNNABLE, Ordering::SeqCst);
+                enqueue(pr);
             }
         }
         _ => {
@@ -2283,6 +2284,8 @@ pub struct DirtyPool {
     pub io: bool,
     spawned: AtomicUsize,
     spawn_lock: Mutex<()>,
+    #[cfg(test)]
+    fail_push: AtomicBool,
     queue: crate::dirty::DirtyQueue<ProcRef>,
     /// Isolated per-role cache lines to eliminate cross-core false sharing between
     /// normal schedulers pushing dirty calls, dirty workers executing them, and
@@ -2302,6 +2305,8 @@ impl DirtyPool {
             io,
             spawned: AtomicUsize::new(0),
             spawn_lock: Mutex::new(()),
+            #[cfg(test)]
+            fail_push: AtomicBool::new(false),
             queue: crate::dirty::DirtyQueue::new(crate::bif::logical_cpus() > 1),
             executed: crate::pad::CachePadded::new(AtomicU64::new(0)),
             in_flight: crate::pad::CachePadded::new(AtomicUsize::new(0)),
@@ -2343,6 +2348,11 @@ impl DirtyPool {
     fn push(&self, pr: ProcRef, now_ns: u64) -> Result<(), ProcRef> {
         self.last_push_ns.store(now_ns, Ordering::Relaxed);
         let in_flight = self.in_flight.fetch_add(1, Ordering::AcqRel) + 1;
+        #[cfg(test)]
+        if self.fail_push.load(Ordering::Acquire) {
+            self.in_flight.fetch_sub(1, Ordering::AcqRel);
+            return Err(pr);
+        }
         let target = in_flight.min(self.wall_time.len());
         if self.spawned.load(Ordering::Acquire) < target && self.ensure_capacity(target).is_err() {
             self.in_flight.fetch_sub(1, Ordering::AcqRel);
@@ -2438,6 +2448,10 @@ pub fn run_dirty(p: &mut Process, io: bool, f: Box<dyn FnOnce(&mut Process) -> u
     p.dirty = Some(DirtyCall { io, f, result: 0 });
     p.yield_reason = Y_DIRTY;
     unsafe { beamrt_ctx_switch_out(p.ctx_ptr()) };
+    if p.dirty.is_none() {
+        p.exit_reason = Some(OwnedTerm::immediate(crate::atom!("system_limit")));
+        die_now(p);
+    }
     // Now on a dirty thread.
     let r = unsafe { beamrt_rt_dirty_exec(p.ctx_ptr()) };
     p.dirty = None;
@@ -5420,5 +5434,58 @@ mod tests {
             0,
             "DirtyPool::new must not eagerly spawn OS threads"
         );
+    }
+
+    #[test]
+    fn dirty_pool_push_failure_unwinds_process_with_system_limit_and_runs_drop() {
+        let rt = start(Config::default());
+        struct ResetGuard<'a>(&'a AtomicBool);
+        impl Drop for ResetGuard<'_> {
+            fn drop(&mut self) {
+                self.0.store(false, Ordering::SeqCst);
+            }
+        }
+        rt.dirty_io.fail_push.store(true, Ordering::SeqCst);
+        let _reset = ResetGuard(&rt.dirty_io.fail_push);
+
+        let dropped = std::sync::Arc::new(AtomicUsize::new(0));
+        let ran = std::sync::Arc::new(AtomicBool::new(false));
+        let dropped_p = std::sync::Arc::clone(&dropped);
+        let ran_p = std::sync::Arc::clone(&ran);
+        let res = spawn_and_wait(
+            move |p| {
+                struct StackGuard(std::sync::Arc<AtomicUsize>);
+                impl Drop for StackGuard {
+                    fn drop(&mut self) {
+                        self.0.fetch_add(1, Ordering::SeqCst);
+                    }
+                }
+                let _guard = StackGuard(dropped_p);
+                let _ = run_dirty(
+                    p.process(),
+                    true,
+                    Box::new(move |_| {
+                        ran_p.store(true, Ordering::SeqCst);
+                        42
+                    }),
+                );
+            },
+            SpawnOpts::default(),
+        );
+        drop(_reset);
+        assert_eq!(format!("{}", res.term), "system_limit");
+        assert_eq!(
+            dropped.load(Ordering::SeqCst),
+            1,
+            "Rust-native stack Drop guard must run exactly once on dirty push failure"
+        );
+        assert!(
+            !ran.load(Ordering::SeqCst),
+            "dirty closure must not run when push fails"
+        );
+        assert_eq!(rt.dirty_io.in_flight.load(Ordering::Acquire), 0);
+        // Normal scheduler remains healthy and serves subsequent processes.
+        let ok = spawn_and_wait(|_| {}, SpawnOpts::default());
+        assert_eq!(format!("{}", ok.term), "normal");
     }
 }
