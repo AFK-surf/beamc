@@ -18,6 +18,7 @@ use std::collections::{HashMap, VecDeque};
 use std::io::{self, IoSlice};
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV6};
 use std::os::fd::AsRawFd;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -406,7 +407,7 @@ struct DistributionInput {
 }
 
 struct State {
-    fd: Option<SocketFd>,
+    fd: Option<Arc<SocketFd>>,
     from_fdopen: bool,
     ignore_fd: bool,
     owner: Eterm,
@@ -419,17 +420,39 @@ struct State {
     accepts: VecDeque<Operation>,
     recv: Option<Operation>,
     connecting: Option<Operation>,
-    out: VecDeque<Write>,
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    sendfile: Option<Sendfile>,
-    flush_waiters: Vec<Eterm>,
     inbuf: Vec<u8>,
     inbuf_pos: usize,
     http_headers: bool,
     eof: bool,
     recv_stat: Counters,
-    send_stat: Counters,
     distribution: Option<DistributionInput>,
+}
+
+/// Write-side state protected by `Driver::wr`, decoupled from `Driver::state` so full-duplex
+/// TCP `send_vectored()` and `ready_persistent(Write)` never contend with `pump_read()`.
+struct WriteState {
+    fd: Option<Arc<SocketFd>>,
+    closed: bool,
+    connecting: bool,
+    saw_econnreset: bool,
+    family: u8,
+    packet: u32,
+    show_econnreset: bool,
+    high_watermark: u32,
+    next_watch: u64,
+    armed: Option<u64>,
+    out: VecDeque<Write>,
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    sendfile: Option<Sendfile>,
+    flush_waiters: Vec<Eterm>,
+    send_stat: Counters,
+}
+
+enum WriteErrorNotify {
+    /// TCP `ECONNRESET`: deliver buffered read frames and fail the read side with `"econnreset"`.
+    ConnReset,
+    /// `EPIPE` or other fatal write error: disconnect distribution input if attached.
+    DisconnectDist,
 }
 
 /// A dirty sendfile job can wake a process even with no armed socket waiter.
@@ -440,10 +463,30 @@ pub(crate) fn sendfile_may_deliver() -> bool {
     false
 }
 
+/// Per-socket inet driver with full-duplex read/write lock separation.
+///
+/// # Lock Ordering Invariant (strictly acyclic — NEVER reversed)
+/// `self.state` -> `self.wr`
+///
+/// - Read / control / lifecycle paths acquire `state`, and only acquire `wr` when syncing
+///   write-side fields (`fd`, `opts`, `connecting`, `sendfile`, `close`, `getstat`, `subscribe`).
+/// - Write paths (`command_with_proc`, `ready_persistent(Write)`, non-connecting `ready(Write)`,
+///   `finish_sendfile`) acquire ONLY `wr`, allowing concurrent `send_vectored()` and `pump_read()`
+///   on full-duplex TCP connections with zero mutex serialization.
+/// - When a write-side syscall error must notify the read/distribution side, `wr` is released
+///   BEFORE acquiring `state`.
+/// - **FD lifecycle / close safety**: `st.fd` and `wr.fd` share an `Arc<SocketFd>` that is never
+///   cloned outside these two locks. `close()` locks `state` then `wr`, drops `wr.fd` first, and
+///   unwraps `st.fd` (strong count == 1), guaranteeing every in-flight `recv`/`send_vectored` has
+///   returned before the OS descriptor is closed.
 pub(crate) struct Driver {
     port: Eterm,
     protocol: Protocol,
+    /// Mirrors whether `Interest::Read` is currently armed in persistent mode on Linux so
+    /// `WriteState::wants_persistent_write` can decide EPOLLOUT persistence without locking `state`.
+    read_persistent: AtomicBool,
     state: Mutex<State>,
+    wr: Mutex<WriteState>,
 }
 
 /// Maximum capacity retained in `TCP_SEND_VEC` per thread. Buffers whose capacity exceeds
@@ -492,6 +535,7 @@ impl Driver {
         Arc::new(Self {
             port,
             protocol,
+            read_persistent: AtomicBool::new(false),
             state: Mutex::new(State {
                 fd: None,
                 from_fdopen: false,
@@ -506,23 +550,50 @@ impl Driver {
                 accepts: VecDeque::new(),
                 recv: None,
                 connecting: None,
-                out: VecDeque::new(),
-                #[cfg(any(target_os = "linux", target_os = "macos"))]
-                sendfile: None,
-                flush_waiters: Vec::new(),
                 inbuf: Vec::new(),
                 inbuf_pos: 0,
                 http_headers: false,
                 eof: false,
                 recv_stat: Counters::default(),
-                send_stat: Counters::default(),
                 distribution: None,
+            }),
+            wr: Mutex::new(WriteState {
+                fd: None,
+                closed: false,
+                connecting: false,
+                saw_econnreset: false,
+                family: 0,
+                packet: 0,
+                show_econnreset: false,
+                high_watermark: 8192,
+                next_watch: 0,
+                armed: None,
+                out: VecDeque::new(),
+                #[cfg(any(target_os = "linux", target_os = "macos"))]
+                sendfile: None,
+                flush_waiters: Vec::new(),
+                send_stat: Counters::default(),
             }),
         })
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn wr(&self) -> MutexGuard<'_, WriteState> {
+        self.wr.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    #[cold]
+    fn eof_reason(&self) -> &'static str {
+        // Strictly obeys `state -> wr`: waits for any in-flight `sendmsg` under `wr` to finish
+        // and observes `saw_econnreset` deterministically on the once-per-connection EOF path.
+        if self.wr().saw_econnreset {
+            "econnreset"
+        } else {
+            "closed"
+        }
     }
 
     pub(crate) fn name(&self) -> &'static str {
@@ -576,7 +647,8 @@ impl Driver {
         }
         let mut data = Vec::from(size.to_be_bytes());
         data.extend(frame);
-        st.out.push_back(Write {
+        let mut wr = self.wr();
+        wr.out.push_back(Write {
             who: Eterm::NIL,
             reference: 0,
             stat_len: data.len(),
@@ -584,11 +656,17 @@ impl Driver {
             sent: 0,
             destination: None,
         });
-        if st.out.len() == 1 {
-            self.pump_write(&mut st);
+        let notify = if wr.out.len() == 1 {
+            self.pump_write_wr(&mut wr)
+        } else {
+            None
+        };
+        let sched_ok = self.schedule_write_wr(&mut wr).is_ok();
+        drop(wr);
+        if let Some(n) = notify {
+            self.notify_write_error(&mut st, n);
         }
-        self.schedule_write(&mut st).is_ok()
-            && st.distribution.as_ref().is_some_and(|input| !input.closed)
+        sched_ok && st.distribution.as_ref().is_some_and(|input| !input.closed)
     }
 
     fn disconnect_distribution(st: &mut State) {
@@ -604,28 +682,50 @@ impl Driver {
     }
 
     pub(crate) fn close(&self) {
+        // Strict lock order: `state` -> `wr`. Dropping `wr.fd` while holding both locks ensures
+        // every in-flight `send_vectored` and `recv` has returned before the OS fd is closed.
         let mut st = self.state();
+        let mut wr = self.wr();
         st.phase = Phase::Closed;
+        st.eof = true;
+        st.opts.active = Active::No;
         st.armed = [None; 3];
-        if let Some(mut fd) = st.fd.take() {
-            fd.detach();
-            if st.ignore_fd && !st.from_fdopen {
-                fd.relinquish();
-            } else {
-                #[cfg(any(target_os = "linux", target_os = "macos"))]
-                if st.sendfile.as_ref().is_some_and(|transfer| transfer.in_flight) {
-                    // A worker still owns a duplicate. Shutdown stops writes on
-                    // that duplicate as well, including a worker about to start.
-                    let _ = fd.shutdown(libc::SHUT_RDWR);
+        wr.closed = true;
+        wr.connecting = false;
+        wr.armed = None;
+        self.read_persistent.store(false, Ordering::Release);
+        wr.fd = None;
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        let sendfile_in_flight = wr.sendfile.as_ref().is_some_and(|transfer| transfer.in_flight);
+        if let Some(fd_arc) = st.fd.take() {
+            match Arc::try_unwrap(fd_arc) {
+                Ok(mut fd) => {
+                    fd.detach();
+                    if st.ignore_fd && !st.from_fdopen {
+                        fd.relinquish();
+                    } else {
+                        #[cfg(any(target_os = "linux", target_os = "macos"))]
+                        if sendfile_in_flight {
+                            // A worker still owns a duplicate. Shutdown stops writes on
+                            // that duplicate as well, including a worker about to start.
+                            let _ = fd.shutdown(libc::SHUT_RDWR);
+                        }
+                        if st.opts.linger.0 != 0 && st.opts.linger.1 != 0 {
+                            crate::nif::submit_dirty(crate::nif::DirtyKind::Io, move || drop(fd));
+                        }
+                    }
                 }
-                if st.opts.linger.0 != 0 && st.opts.linger.1 != 0 {
-                    crate::nif::submit_dirty(crate::nif::DirtyKind::Io, move || drop(fd));
+                Err(fd_arc) => {
+                    fd_arc.detach_shared();
                 }
             }
         }
         self.fail_read(&mut st, "closed", false);
-        self.fail_write(&mut st, "closed");
-        st.flush_waiters.clear();
+        if let Some(op) = st.connecting.take() {
+            op.error(self.port, "closed");
+        }
+        self.fail_write_wr(&mut wr, "closed");
+        wr.flush_waiters.clear();
     }
 }
 
@@ -808,6 +908,11 @@ impl Driver {
                     apply_opt(&fd, key, val)?;
                 }
                 socket_result(fd.set_linger(st.opts.linger.0 != 0, st.opts.linger.1 as i32))?;
+                let fd = Arc::new(fd);
+                let mut wr = self.wr();
+                wr.fd = Some(Arc::clone(&fd));
+                wr.family = family;
+                drop(wr);
                 st.fd = Some(fd);
                 st.phase = Phase::Open;
                 st.family = family;
@@ -856,6 +961,11 @@ impl Driver {
                 } else {
                     Phase::Open
                 };
+                let fd = Arc::new(fd);
+                let mut wr = self.wr();
+                wr.fd = Some(Arc::clone(&fd));
+                wr.family = family;
+                drop(wr);
                 st.fd = Some(fd);
                 st.from_fdopen = true;
                 st.phase = phase;
@@ -886,19 +996,48 @@ impl Driver {
             CONNECT => {
                 let time = b.u32()?;
                 let address = b.address(st.family)?;
-                match st.fd()?.connect(&address) {
+                let fd = st.fd()?;
+                if st.connecting.is_some() {
+                    return Err("ealready");
+                }
+                // Block concurrent immediate writes before calling connect() so a racing
+                // sendmsg cannot steal SO_ERROR (e.g. ECONNREFUSED) before connect completes.
+                if self.protocol == Protocol::Tcp {
+                    self.wr().connecting = true;
+                }
+                match fd.connect(&address) {
                     Ok(()) => {
+                        if self.protocol == Protocol::Tcp {
+                            self.wr().connecting = false;
+                        }
                         st.phase = Phase::Connected;
                         self.schedule_read(&mut st)?;
                     }
                     Err(e) if would_block(&e) && self.protocol == Protocol::Tcp => {
-                        let op = self.operation(&mut st, caller, 0, time)?;
+                        let op = match self.operation(&mut st, caller, 0, time) {
+                            Ok(op) => op,
+                            Err(reason) => {
+                                self.wr().connecting = false;
+                                return Err(reason);
+                            }
+                        };
                         out.extend(op.reference.to_be_bytes());
                         st.connecting = Some(op);
                         st.phase = Phase::Connecting;
-                        self.schedule_write(&mut st)?;
+                        let mut wr = self.wr();
+                        if let Err(reason) = self.schedule_write_wr(&mut wr) {
+                            wr.connecting = false;
+                            st.connecting = None;
+                            st.phase = Phase::Bound;
+                            return Err(reason);
+                        }
                     }
-                    Err(e) => return Err(errno(&e)),
+                    Err(e) => {
+                        if self.protocol == Protocol::Tcp {
+                            self.wr().connecting = false;
+                        }
+                        return Err(errno(&e));
+                    }
                 }
             }
             NAME | PEER | GETLADDRS | GETPADDRS => {
@@ -924,10 +1063,21 @@ impl Driver {
             }
             SETOPTS => {
                 let mut set_active = false;
+                let mut sync_wr = false;
+                let mut opt_err: Result<()> = Ok(());
                 while let Some(&key) = b.0.first() {
-                    self.set_option(&mut st, &mut b)?;
+                    if let Err(e) = self.set_option(&mut st, &mut b) {
+                        opt_err = Err(e);
+                        break;
+                    }
                     set_active |= key == ACTIVE;
+                    sync_wr |= matches!(key, PACKET | 27 | 39);
                 }
+                // Always sync any earlier write-side options applied before a later option failed.
+                if sync_wr {
+                    self.wr().sync_opts(&st.opts);
+                }
+                opt_err?;
                 if set_active
                     && self.protocol == Protocol::Tcp
                     && st.phase == Phase::Connected
@@ -950,19 +1100,23 @@ impl Driver {
                 }
             }
             SUBSCRIBE => {
+                let mut wr = self.wr();
                 for &key in bytes {
                     if key != 1 {
                         return Err("einval");
                     }
-                    let remaining = st.write_size();
-                    if remaining != 0 && !st.flush_waiters.contains(&caller) {
-                        st.flush_waiters.push(caller);
+                    let remaining = wr.write_size();
+                    if remaining != 0 && !wr.flush_waiters.contains(&caller) {
+                        wr.flush_waiters.push(caller);
                     }
                     out.push(key);
                     out.extend(remaining.to_be_bytes());
                 }
             }
-            GETSTAT => st.stats(bytes, out)?,
+            GETSTAT => {
+                let wr = self.wr();
+                st.stats(&wr, bytes, out)?;
+            }
             ACCEPT => {
                 if st.phase != Phase::Listen {
                     return Err("einval");
@@ -1076,19 +1230,21 @@ impl Driver {
             if let Some(op) = st.recv.take() {
                 op.error(self.port, "timeout");
             }
-            Self::cancel_watch(&mut st, Interest::Read);
+            self.cancel_read_watch(&mut st);
         } else if st.connecting.as_ref().is_some_and(|x| x.serial == serial) {
             if let Some(op) = st.connecting.take() {
                 op.error(self.port, "timeout");
             }
             st.phase = Phase::Bound;
-            Self::cancel_watch(&mut st, Interest::Write);
+            let mut wr = self.wr();
+            wr.connecting = false;
+            Self::cancel_write_watch(&mut wr);
         } else if let Some(i) = st.accepts.iter().position(|x| x.serial == serial) {
             if let Some(op) = st.accepts.remove(i) {
                 op.error(self.port, "timeout");
             }
             if st.accepts.is_empty() {
-                Self::cancel_watch(&mut st, Interest::Read);
+                self.cancel_read_watch(&mut st);
             }
         }
     }
@@ -1108,17 +1264,26 @@ impl Driver {
             self.deliver_frames(st, None);
         }
         let ready = ready && (listen || st.recv.is_some() || st.opts.active != Active::No);
-        self.watch(st, Interest::Read, ready)
+        self.watch_read(st, ready)
     }
 
-    fn schedule_write(self: &Arc<Self>, st: &mut State) -> Result<()> {
-        self.watch(st, Interest::Write, st.needs_write())
+    fn schedule_write_wr(self: &Arc<Self>, wr: &mut WriteState) -> Result<()> {
+        self.watch_write(wr, wr.needs_write())
     }
 
-    fn cancel_watch(st: &mut State, interest: Interest) {
-        if st.armed[interest as usize].take().is_some() {
+    fn cancel_read_watch(&self, st: &mut State) {
+        self.read_persistent.store(false, Ordering::Release);
+        if st.armed[Interest::Read as usize].take().is_some() {
             if let Some(fd) = &st.fd {
-                fd.cancel(interest);
+                fd.cancel(Interest::Read);
+            }
+        }
+    }
+
+    fn cancel_write_watch(wr: &mut WriteState) {
+        if wr.armed.take().is_some() {
+            if let Some(fd) = &wr.fd {
+                fd.cancel(Interest::Write);
             }
         }
     }
@@ -1130,52 +1295,72 @@ impl Driver {
             && (st.opts.active == Active::Yes || matches!(st.opts.active, Active::Count(n) if n >= 1))
     }
 
-    fn wants_persistent_write(&self, st: &State) -> bool {
+    fn wants_persistent_write(&self, wr: &WriteState) -> bool {
         // Persistent EPOLLOUT avoids downgrading an already-armed persistent Read back to
         // EPOLLONESHOT on full-duplex sockets. Write-only (`{active, false}`) sockets stay on
         // EPOLLONESHOT so finishing a burst disarms with zero `epoll_ctl` (avoiding DEL+ADD).
-        st.armed[Interest::Read as usize].is_some()
-            && self.wants_persistent_read(st)
-            && st.connecting.is_none()
-            && !st.sending_file()
-            && !st.out.is_empty()
+        self.read_persistent.load(Ordering::Acquire)
+            && !wr.connecting
+            && !wr.sending_file()
+            && !wr.out.is_empty()
     }
 
-    fn watch(self: &Arc<Self>, st: &mut State, interest: Interest, needed: bool) -> Result<()> {
+    fn watch_read(self: &Arc<Self>, st: &mut State, needed: bool) -> Result<()> {
         if !needed {
-            Self::cancel_watch(st, interest);
+            self.cancel_read_watch(st);
             return Ok(());
         }
-        let slot = interest as usize;
+        let slot = Interest::Read as usize;
         if st.armed[slot].is_some() {
             return Ok(());
         }
-        let persistent = match interest {
-            Interest::Read => self.wants_persistent_read(st),
-            Interest::Write => self.wants_persistent_write(st),
-            Interest::Error => false,
-        };
-        let Some(fd) = st.fd.as_mut() else {
+        let persistent = self.wants_persistent_read(st);
+        let Some(fd) = st.fd.as_ref() else {
             return Ok(());
         };
         st.next_watch = st.next_watch.wrapping_add(1);
         let id = st.next_watch;
         if persistent {
-            socket_result(fd.watch_inet_persistent(interest, Arc::downgrade(self), id))?;
+            socket_result(fd.watch_inet_persistent(Interest::Read, Arc::downgrade(self), id))?;
+            self.read_persistent.store(true, Ordering::Release);
         } else {
-            socket_result(fd.watch_inet(interest, Arc::downgrade(self), id))?;
+            socket_result(fd.watch_inet(Interest::Read, Arc::downgrade(self), id))?;
+            self.read_persistent.store(false, Ordering::Release);
         }
         st.armed[slot] = Some(id);
         Ok(())
     }
 
+    fn watch_write(self: &Arc<Self>, wr: &mut WriteState, needed: bool) -> Result<()> {
+        if !needed {
+            Self::cancel_write_watch(wr);
+            return Ok(());
+        }
+        if wr.armed.is_some() {
+            return Ok(());
+        }
+        let persistent = self.wants_persistent_write(wr);
+        let Some(fd) = wr.fd.as_ref() else {
+            return Ok(());
+        };
+        wr.next_watch = wr.next_watch.wrapping_add(1);
+        let id = wr.next_watch;
+        if persistent {
+            socket_result(fd.watch_inet_persistent(Interest::Write, Arc::downgrade(self), id))?;
+        } else {
+            socket_result(fd.watch_inet(Interest::Write, Arc::downgrade(self), id))?;
+        }
+        wr.armed = Some(id);
+        Ok(())
+    }
+
     #[cfg(target_os = "linux")]
     pub(crate) fn ready_persistent(self: &Arc<Self>, interest: Interest, id: u64) {
-        let mut st = self.state();
-        if st.armed[interest as usize] != Some(id) {
-            return;
-        }
         if matches!(interest, Interest::Read) {
+            let mut st = self.state();
+            if st.armed[Interest::Read as usize] != Some(id) {
+                return;
+            }
             self.pump_read(&mut st, None);
             if self.wants_persistent_read(&st) {
                 // Still active and readable: keep the persistent epoll registration armed with
@@ -1184,34 +1369,54 @@ impl Driver {
             }
             // Transitioned out of persistent mode (EOF, error, or active dropped to No/Once):
             // disarm the persistent registration, then schedule one-shot if still needed.
-            Self::cancel_watch(&mut st, Interest::Read);
+            self.cancel_read_watch(&mut st);
             if let Err(reason) = self.schedule_read(&mut st) {
                 self.fail_read(&mut st, reason, true);
             }
         } else if matches!(interest, Interest::Write) {
-            self.pump_write(&mut st);
-            if self.wants_persistent_write(&st) {
-                // More queued writes remain (either EAGAIN or per-callback fairness cap): keep
-                // the persistent EPOLLOUT registration armed with zero `epoll_ctl` syscalls.
+            let mut wr = self.wr();
+            if wr.armed != Some(id) {
                 return;
             }
-            Self::cancel_watch(&mut st, Interest::Write);
-            if let Err(reason) = self.schedule_write(&mut st) {
-                self.fail_write(&mut st, reason);
+            let notify = self.pump_write_wr(&mut wr);
+            if self.wants_persistent_write(&wr) {
+                // More queued writes remain (either EAGAIN or per-callback fairness cap): keep
+                // the persistent EPOLLOUT registration armed with zero `epoll_ctl` syscalls.
+                drop(wr);
+                if let Some(n) = notify {
+                    let mut st = self.state();
+                    self.notify_write_error(&mut st, n);
+                }
+                return;
+            }
+            Self::cancel_write_watch(&mut wr);
+            let mut dist_disc = false;
+            if let Err(reason) = self.schedule_write_wr(&mut wr) {
+                self.fail_write_wr(&mut wr, reason);
+                dist_disc = true;
+            }
+            drop(wr);
+            if let Some(n) = notify {
+                let mut st = self.state();
+                self.notify_write_error(&mut st, n);
+            } else if dist_disc {
+                let mut st = self.state();
+                Self::disconnect_distribution(&mut st);
             }
         }
     }
 
     pub(crate) fn ready(self: &Arc<Self>, interest: Interest, id: u64) {
-        let mut st = self.state();
-        let armed = &mut st.armed[interest as usize];
-        // Cancellation may race with a callback already taken by the poller.
-        // A stale callback cannot clear or consume a newer registration.
-        if *armed != Some(id) {
-            return;
-        }
-        *armed = None;
         if matches!(interest, Interest::Read) {
+            let mut st = self.state();
+            let armed = &mut st.armed[Interest::Read as usize];
+            // Cancellation may race with a callback already taken by the poller.
+            // A stale callback cannot clear or consume a newer registration.
+            if *armed != Some(id) {
+                return;
+            }
+            *armed = None;
+            self.read_persistent.store(false, Ordering::Release);
             if st.phase == Phase::Listen {
                 self.accept_ready(&mut st);
             } else {
@@ -1220,8 +1425,23 @@ impl Driver {
             if let Err(reason) = self.schedule_read(&mut st) {
                 self.fail_read(&mut st, reason, true);
             }
-        } else {
+            return;
+        }
+        // Write readiness: fast path locks only `wr` when no async connect is pending.
+        let mut wr = self.wr();
+        if wr.armed != Some(id) {
+            return;
+        }
+        if wr.connecting {
+            drop(wr);
+            let mut st = self.state();
+            let mut wr = self.wr();
+            if wr.armed != Some(id) {
+                return;
+            }
+            wr.armed = None;
             if let Some(op) = st.connecting.take() {
+                wr.connecting = false;
                 let result = st.fd().and_then(|fd| socket_result(fd.connect_result()));
                 if result.is_ok() {
                     st.phase = Phase::Connected;
@@ -1236,10 +1456,31 @@ impl Driver {
                     Err(reason) => op.error(self.port, reason),
                 }
             }
-            self.pump_write(&mut st);
-            if let Err(reason) = self.schedule_write(&mut st) {
-                self.fail_write(&mut st, reason);
+            let notify = self.pump_write_wr(&mut wr);
+            if let Err(reason) = self.schedule_write_wr(&mut wr) {
+                self.fail_write_wr(&mut wr, reason);
+                Self::disconnect_distribution(&mut st);
             }
+            drop(wr);
+            if let Some(n) = notify {
+                self.notify_write_error(&mut st, n);
+            }
+            return;
+        }
+        wr.armed = None;
+        let notify = self.pump_write_wr(&mut wr);
+        let mut dist_disc = false;
+        if let Err(reason) = self.schedule_write_wr(&mut wr) {
+            self.fail_write_wr(&mut wr, reason);
+            dist_disc = true;
+        }
+        drop(wr);
+        if let Some(n) = notify {
+            let mut st = self.state();
+            self.notify_write_error(&mut st, n);
+        } else if dist_disc {
+            let mut st = self.state();
+            Self::disconnect_distribution(&mut st);
         }
     }
 
@@ -1263,13 +1504,19 @@ impl Driver {
                     let port = crate::port::accept_inet(owner, |tag| {
                         let driver = Self::new(tag, owner, self.protocol);
                         let mut child = driver.state();
-                        child.fd = Some(fd);
+                        let mut child_wr = driver.wr();
+                        let fd = Arc::new(fd);
+                        child.fd = Some(Arc::clone(&fd));
+                        child_wr.fd = Some(fd);
                         child.phase = Phase::Connected;
                         child.family = st.family;
+                        child_wr.family = st.family;
                         // prim_inet:accept_opts/3 installs active and socket
                         // options after receiving the newly accepted port.
                         child.opts = st.opts.clone();
                         child.opts.active = Active::No;
+                        child_wr.sync_opts(&child.opts);
+                        drop(child_wr);
                         drop(child);
                         driver
                     });
@@ -1333,7 +1580,7 @@ impl Driver {
                         Ok(0) => {
                             *slot = vec;
                             flush_batched(&mut batch_owner);
-                            self.fail_read(st, "closed", true);
+                            self.fail_read(st, self.eof_reason(), true);
                             break;
                         }
                         Ok(n) => {
@@ -1432,7 +1679,7 @@ impl Driver {
             match fd.recv_into_uninit(&mut fallback) {
                 Ok([]) => {
                     flush_batched(batch_owner);
-                    self.fail_read(st, "closed", true);
+                    self.fail_read(st, self.eof_reason(), true);
                     break;
                 }
                 Ok(bytes) => {
@@ -1780,17 +2027,20 @@ impl Driver {
             }
         };
 
-        let mut st = self.state();
-        if st.phase == Phase::Closed {
-            return Err(Exc::badarg());
-        }
-        let monitoring = crate::trace::system::port_enabled();
-        let busy = (nosuspend || monitoring)
-            && st.write_size() >= st.opts.numeric.get(&27).copied().unwrap_or(8192);
-        if nosuspend && busy {
-            return Ok(false);
+        // Preserve OTP `nosuspend` precedence: reject busy or closed ports before parsing the
+        // send header. The normal `nosuspend == false` fast path skips this entirely.
+        if nosuspend {
+            let wr = self.wr();
+            if wr.closed {
+                return Err(Exc::badarg());
+            }
+            if wr.write_size() >= wr.high_watermark {
+                return Ok(false);
+            }
         }
 
+        // Parse header & reference before locking `wr` so the critical section only covers the
+        // write queue and `send_vectored` syscall (zero contention with concurrent `pump_read`).
         let mut size = [0; 2];
         data.copy_at(0, &mut size).ok_or_else(Exc::badarg)?;
         let header_len = usize::from(u16::from_be_bytes(size));
@@ -1806,14 +2056,26 @@ impl Driver {
         };
         let reference = decode_send_ref(header)?;
         let offset = size.len() + header_len;
-        let immediate = st.out.is_empty() && st.connecting.is_none() && !st.sending_file();
+
+        let mut wr = self.wr();
+        if wr.closed {
+            return Err(Exc::badarg());
+        }
+        let monitoring = crate::trace::system::port_enabled();
+        let busy = (nosuspend || monitoring) && wr.write_size() >= wr.high_watermark;
+        if nosuspend && busy {
+            return Ok(false);
+        }
+
+        let immediate = wr.out.is_empty() && !wr.connecting && !wr.sending_file();
+        let mut notify: Option<WriteErrorNotify> = None;
         if self.protocol == Protocol::Tcp {
             let mut prefix = [0; 4];
             let payload_len = data.len - offset;
-            let prefix_len = match packet_prefix(st.opts.packet, payload_len, &mut prefix) {
+            let prefix_len = match packet_prefix(wr.packet, payload_len, &mut prefix) {
                 Ok(n) => n,
                 Err(reason) => {
-                    drop(st);
+                    drop(wr);
                     write_reply_to(caller_proc, who, reference, self.port, Err(reason));
                     return Ok(true);
                 }
@@ -1824,11 +2086,11 @@ impl Driver {
             let stat_len = payload_len + prefix_len;
             let mut sent = 0;
             if immediate {
-                if let Some(fd) = &st.fd {
+                if let Some(fd) = &wr.fd {
                     match fd.send_vectored(vectors) {
                         Ok(n) if n == stat_len => {
-                            st.send_stat.add(stat_len);
-                            drop(st);
+                            wr.send_stat.add(stat_len);
+                            drop(wr);
                             write_reply_to(caller_proc, who, reference, self.port, Ok(()));
                             return Ok(true);
                         }
@@ -1837,9 +2099,7 @@ impl Driver {
                         Err(error) => {
                             let err = errno(&error);
                             let reply_err = if matches!(err, "epipe" | "econnreset") {
-                                if err == "econnreset"
-                                    && st.opts.numeric.get(&39).copied().unwrap_or(0) != 0
-                                {
+                                if err == "econnreset" && wr.show_econnreset {
                                     "econnreset"
                                 } else {
                                     "closed"
@@ -1847,16 +2107,24 @@ impl Driver {
                             } else {
                                 err
                             };
-                            // Emit `inet_reply` before `deliver_frames`/`fail_read` so the
-                            // caller sees the write error before `tcp_closed`; `write_reply_to`
-                            // takes no locks on its direct path (`try_deliver_self_direct`).
-                            write_reply_to(caller_proc, who, reference, self.port, Err(reply_err));
                             if err == "econnreset" {
-                                self.deliver_frames(&mut st, None);
-                                self.fail_read(&mut st, err, true);
-                            } else {
-                                Self::disconnect_distribution(&mut st);
+                                wr.saw_econnreset = true;
                             }
+                            // Emit `inet_reply` while still holding `wr` so any racing `pump_read`
+                            // EOF (which locks `state -> wr`) cannot deliver `tcp_error`/`tcp_closed`
+                            // before `inet_reply`; `write_reply_to` takes no driver locks.
+                            write_reply_to(caller_proc, who, reference, self.port, Err(reply_err));
+                            // Release `wr` BEFORE acquiring `state` (strict `state -> wr` order).
+                            drop(wr);
+                            let mut st = self.state();
+                            self.notify_write_error(
+                                &mut st,
+                                if err == "econnreset" {
+                                    WriteErrorNotify::ConnReset
+                                } else {
+                                    WriteErrorNotify::DisconnectDist
+                                },
+                            );
                             return Ok(true);
                         }
                     }
@@ -1868,7 +2136,7 @@ impl Driver {
                 pending.extend_from_slice(&chunk[consumed..]);
                 sent -= consumed;
             }
-            st.out.push_back(Write {
+            wr.out.push_back(Write {
                 who,
                 reference,
                 stat_len,
@@ -1878,14 +2146,15 @@ impl Driver {
             });
         } else {
             let mut payload = Bytes(&flat.0[offset..]);
-            let destination = payload.address(st.family).map_err(|_| Exc::badarg())?;
+            let destination = payload.address(wr.family).map_err(|_| Exc::badarg())?;
             if payload.u32().map_err(|_| Exc::badarg())? != 0 {
                 return Err(Exc::badarg());
             }
             let mut prefix = [0; 4];
-            let prefix_len = match packet_prefix(st.opts.packet, payload.0.len(), &mut prefix) {
+            let prefix_len = match packet_prefix(wr.packet, payload.0.len(), &mut prefix) {
                 Ok(n) => n,
                 Err(reason) => {
+                    drop(wr);
                     write_reply(who, reference, self.port, Err(reason));
                     return Ok(true);
                 }
@@ -1893,7 +2162,7 @@ impl Driver {
             let mut data = Vec::with_capacity(prefix_len + payload.0.len());
             data.extend_from_slice(&prefix[..prefix_len]);
             data.extend_from_slice(payload.0);
-            st.out.push_back(Write {
+            wr.out.push_back(Write {
                 who,
                 reference,
                 stat_len: data.len(),
@@ -1902,44 +2171,74 @@ impl Driver {
                 destination: Some(destination),
             });
             if immediate {
-                self.pump_write(&mut st);
+                notify = self.pump_write_wr(&mut wr);
             }
         }
 
-        let queued = if let Err(reason) = self.schedule_write(&mut st) {
-            self.fail_write(&mut st, reason);
+        let mut dist_disc = false;
+        let queued = if let Err(reason) = self.schedule_write_wr(&mut wr) {
+            self.fail_write_wr(&mut wr, reason);
+            dist_disc = true;
             false
-        } else if st.fd.is_none() {
-            self.fail_write(&mut st, "enotconn");
+        } else if wr.fd.is_none() {
+            self.fail_write_wr(&mut wr, "enotconn");
+            dist_disc = true;
             false
         } else {
             true
         };
-        drop(st);
+        drop(wr);
+        if let Some(n) = notify {
+            let mut st = self.state();
+            self.notify_write_error(&mut st, n);
+        } else if dist_disc {
+            let mut st = self.state();
+            Self::disconnect_distribution(&mut st);
+        }
         if busy && queued {
             crate::trace::system::port_backpressure(who, self.port);
         }
         Ok(true)
     }
 
-    fn pump_write(self: &Arc<Self>, st: &mut State) {
-        let mut batch_owner: BatchOwner = None;
-        if self.protocol == Protocol::Tcp {
-            self.pump_write_tcp(st, &mut batch_owner);
-        } else {
-            self.pump_write_udp(st, &mut batch_owner);
+    fn notify_write_error(&self, st: &mut State, notify: WriteErrorNotify) {
+        match notify {
+            WriteErrorNotify::ConnReset => {
+                if st.phase == Phase::Closed || st.eof {
+                    return;
+                }
+                self.deliver_frames(st, None);
+                self.fail_read(st, "econnreset", true);
+            }
+            WriteErrorNotify::DisconnectDist => {
+                Self::disconnect_distribution(st);
+            }
         }
+    }
+
+    fn pump_write_wr(self: &Arc<Self>, wr: &mut WriteState) -> Option<WriteErrorNotify> {
+        let mut batch_owner: BatchOwner = None;
+        let notify = if self.protocol == Protocol::Tcp {
+            self.pump_write_tcp(wr, &mut batch_owner)
+        } else {
+            self.pump_write_udp(wr, &mut batch_owner)
+        };
         flush_batched(&mut batch_owner);
-        if st.out.is_empty() && !st.sending_file() {
-            for pid in st.flush_waiters.drain(..) {
+        if wr.out.is_empty() && !wr.sending_file() {
+            for pid in wr.flush_waiters.drain(..) {
                 scheduler::send_external(pid, |f| {
                     heap::make_tuple(f, &[crate::atom!("empty_out_q"), self.port])
                 });
             }
         }
+        notify
     }
 
-    fn pump_write_tcp(self: &Arc<Self>, st: &mut State, batch_owner: &mut BatchOwner) {
+    fn pump_write_tcp(
+        self: &Arc<Self>,
+        wr: &mut WriteState,
+        batch_owner: &mut BatchOwner,
+    ) -> Option<WriteErrorNotify> {
         const WRITEV_BATCH_MAX: usize = 16;
         // Cap each vectored sendmsg at 16 KiB (always taking at least the head packet) so small
         // queued frames coalesce into one syscall while large frames on tight SO_SNDBUF sockets
@@ -1951,37 +2250,38 @@ impl Driver {
         const MAX_PUMP_SYSCALLS: usize = 32;
         const MAX_PUMP_BYTES: usize = 512 * 1024;
         let mut total_written = 0usize;
+        let mut notify = None;
         for _ in 0..MAX_PUMP_SYSCALLS {
             if total_written >= MAX_PUMP_BYTES {
                 break;
             }
             #[cfg(any(target_os = "linux", target_os = "macos"))]
-            if st.sendfile.as_ref().is_some_and(|transfer| transfer.preceding_writes == 0) {
-                self.dispatch_sendfile(st);
+            if wr.sendfile.as_ref().is_some_and(|transfer| transfer.preceding_writes == 0) {
+                self.dispatch_sendfile(wr);
                 break;
             }
-            while st
+            while wr
                 .out
                 .front()
                 .is_some_and(|packet| packet.sent >= packet.data.len())
             {
-                if let Some(write) = st.pop_write() {
-                    st.send_stat.add(write.stat_len);
+                if let Some(write) = wr.pop_write() {
+                    wr.send_stat.add(write.stat_len);
                     write.reply_batched(self.port, Ok(()), batch_owner);
                 }
                 #[cfg(any(target_os = "linux", target_os = "macos"))]
-                if st.sendfile.as_ref().is_some_and(|transfer| transfer.preceding_writes == 0) {
-                    self.dispatch_sendfile(st);
-                    return;
+                if wr.sendfile.as_ref().is_some_and(|transfer| transfer.preceding_writes == 0) {
+                    self.dispatch_sendfile(wr);
+                    return notify;
                 }
             }
-            if st.out.is_empty() || st.fd.is_none() {
+            if wr.out.is_empty() || wr.fd.is_none() {
                 break;
             }
             let max_packets = {
                 #[cfg(any(target_os = "linux", target_os = "macos"))]
                 {
-                    st.sendfile
+                    wr.sendfile
                         .as_ref()
                         .map_or(WRITEV_BATCH_MAX, |t| t.preceding_writes.min(WRITEV_BATCH_MAX))
                 }
@@ -1994,11 +2294,11 @@ impl Driver {
                 break;
             }
             let send_res = {
-                let Some(fd) = st.fd.as_ref() else { break };
+                let Some(fd) = wr.fd.as_ref() else { break };
                 let mut slices = [IoSlice::new(&[]); WRITEV_BATCH_MAX];
                 let mut count = 0usize;
                 let mut batch_bytes = 0usize;
-                for packet in st.out.iter().take(max_packets) {
+                for packet in wr.out.iter().take(max_packets) {
                     let rem = &packet.data[packet.sent..];
                     if rem.is_empty() {
                         break;
@@ -2020,14 +2320,14 @@ impl Driver {
                 Ok(mut written) => {
                     total_written += written;
                     while written > 0 {
-                        let Some(packet) = st.out.front_mut() else {
+                        let Some(packet) = wr.out.front_mut() else {
                             break;
                         };
                         let left = packet.data.len() - packet.sent;
                         if written >= left {
                             written -= left;
-                            if let Some(write) = st.pop_write() {
-                                st.send_stat.add(write.stat_len);
+                            if let Some(write) = wr.pop_write() {
+                                wr.send_stat.add(write.stat_len);
                                 write.reply_batched(self.port, Ok(()), batch_owner);
                             }
                         } else {
@@ -2041,9 +2341,7 @@ impl Driver {
                     let err = errno(&e);
                     let is_tcp_reset = matches!(err, "epipe" | "econnreset");
                     let reply_err = if is_tcp_reset {
-                        if err == "econnreset"
-                            && st.opts.numeric.get(&39).copied().unwrap_or(0) != 0
-                        {
+                        if err == "econnreset" && wr.show_econnreset {
                             "econnreset"
                         } else {
                             "closed"
@@ -2051,28 +2349,38 @@ impl Driver {
                     } else {
                         err
                     };
-                    if let Some(write) = st.pop_write() {
+                    if let Some(write) = wr.pop_write() {
                         write.reply_batched(self.port, Err(reply_err), batch_owner);
                     }
                     flush_batched(batch_owner);
                     if is_tcp_reset {
                         if err == "econnreset" {
-                            self.deliver_frames(st, None);
-                            self.fail_read(st, err, true);
+                            wr.saw_econnreset = true;
                         }
-                        self.fail_write(st, reply_err);
+                        self.fail_write_wr(wr, reply_err);
+                        notify = Some(if err == "econnreset" {
+                            WriteErrorNotify::ConnReset
+                        } else {
+                            WriteErrorNotify::DisconnectDist
+                        });
                         break;
                     } else {
-                        Self::disconnect_distribution(st);
+                        notify = Some(WriteErrorNotify::DisconnectDist);
                     }
                 }
             }
         }
+        notify
     }
 
-    fn pump_write_udp(self: &Arc<Self>, st: &mut State, batch_owner: &mut BatchOwner) {
+    fn pump_write_udp(
+        self: &Arc<Self>,
+        wr: &mut WriteState,
+        batch_owner: &mut BatchOwner,
+    ) -> Option<WriteErrorNotify> {
+        let mut notify = None;
         for _ in 0..32 {
-            let (Some(fd), Some(packet)) = (&st.fd, st.out.front_mut()) else {
+            let (Some(fd), Some(packet)) = (&wr.fd, wr.out.front_mut()) else {
                 break;
             };
             match fd.send(&packet.data[packet.sent..], 0, packet.destination.as_ref()) {
@@ -2081,34 +2389,31 @@ impl Driver {
                     if packet.sent < packet.data.len() {
                         break;
                     }
-                    if let Some(write) = st.pop_write() {
-                        st.send_stat.add(write.stat_len);
+                    if let Some(write) = wr.pop_write() {
+                        wr.send_stat.add(write.stat_len);
                         write.reply_batched(self.port, Ok(()), batch_owner);
                     }
                 }
                 Err(e) if would_block(&e) => break,
                 Err(e) => {
                     let err = errno(&e);
-                    if let Some(write) = st.pop_write() {
+                    if let Some(write) = wr.pop_write() {
                         write.reply_batched(self.port, Err(err), batch_owner);
                     }
                     flush_batched(batch_owner);
-                    Self::disconnect_distribution(st);
+                    notify = Some(WriteErrorNotify::DisconnectDist);
                 }
             }
         }
+        notify
     }
 
-    fn fail_write(&self, st: &mut State, reason: &'static str) {
-        Self::disconnect_distribution(st);
-        if let Some(op) = st.connecting.take() {
-            op.error(self.port, reason);
-        }
-        for write in st.out.drain(..) {
+    fn fail_write_wr(&self, wr: &mut WriteState, reason: &'static str) {
+        for write in wr.out.drain(..) {
             write.reply(self.port, Err(reason));
         }
         #[cfg(any(target_os = "linux", target_os = "macos"))]
-        if let Some(transfer) = st.sendfile.take() {
+        if let Some(transfer) = wr.sendfile.take() {
             transfer.reply(self.port, Err(reason));
         }
     }
@@ -2124,10 +2429,6 @@ impl Driver {
         if caller != st.owner {
             return Err("not_owner");
         }
-        if st.sending_file() {
-            return Err("ebusy");
-        }
-
         // The native file NIF returns an opaque resource id. An fd integer
         // from before this support cannot be used safely.
         if bytes.len() != 24 {
@@ -2141,31 +2442,35 @@ impl Driver {
         if offset > max || length > max {
             return Err("einval");
         }
+        let mut wr = self.wr();
+        if wr.sending_file() {
+            return Err("ebusy");
+        }
         let file = socket_result(crate::prim_file::duplicate_sendfile_source(source, caller))?;
         let socket = socket_result(st.fd()?.duplicate_for_sendfile())?;
-        st.sendfile = Some(Sendfile {
+        wr.sendfile = Some(Sendfile {
             caller,
             id: scheduler::new_ref_id(),
             handles: Arc::new(SendfileHandles { file, socket }),
             offset,
             remaining: if length == 0 { max } else { length },
             sent: 0,
-            preceding_writes: st.out.len(),
+            preceding_writes: wr.out.len(),
             in_flight: false,
         });
-        if st.out.is_empty() {
-            self.dispatch_sendfile(st);
+        if wr.out.is_empty() {
+            self.dispatch_sendfile(&mut wr);
         }
-        if let Err(reason) = self.schedule_write(st) {
-            st.sendfile = None;
+        if let Err(reason) = self.schedule_write_wr(&mut wr) {
+            wr.sendfile = None;
             return Err(reason);
         }
         Ok(())
     }
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]
-    fn dispatch_sendfile(self: &Arc<Self>, st: &mut State) {
-        let transfer = st.sendfile.as_mut().expect("pending sendfile");
+    fn dispatch_sendfile(self: &Arc<Self>, wr: &mut WriteState) {
+        let transfer = wr.sendfile.as_mut().expect("pending sendfile");
         if transfer.in_flight {
             return;
         }
@@ -2193,8 +2498,8 @@ impl Driver {
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn finish_sendfile(self: &Arc<Self>, id: u64, step: SendfileStep) {
-        let mut st = self.state();
-        let Some(transfer) = st.sendfile.as_mut().filter(|transfer| transfer.id == id) else {
+        let mut wr = self.wr();
+        let Some(transfer) = wr.sendfile.as_mut().filter(|transfer| transfer.id == id) else {
             return;
         };
         transfer.in_flight = false;
@@ -2207,16 +2512,27 @@ impl Driver {
             Ok(_) => None,
             Err(error) => Some(Err(inet_sendfile::error_reason(&error, transfer.sent))),
         };
+        let mut notify = None;
         if let Some(result) = result {
             if let Ok(sent) = result {
-                st.send_stat.add(sent as usize);
+                wr.send_stat.add(sent as usize);
             }
-            let transfer = st.sendfile.take().expect("completed sendfile");
+            let transfer = wr.sendfile.take().expect("completed sendfile");
             transfer.reply(self.port, result);
-            self.pump_write(&mut st);
+            notify = self.pump_write_wr(&mut wr);
         }
-        if let Err(error) = self.schedule_write(&mut st) {
-            self.fail_write(&mut st, error);
+        let mut dist_disc = false;
+        if let Err(error) = self.schedule_write_wr(&mut wr) {
+            self.fail_write_wr(&mut wr, error);
+            dist_disc = true;
+        }
+        drop(wr);
+        if let Some(n) = notify {
+            let mut st = self.state();
+            self.notify_write_error(&mut st, n);
+        } else if dist_disc {
+            let mut st = self.state();
+            Self::disconnect_distribution(&mut st);
         }
     }
 
@@ -2284,6 +2600,49 @@ impl Driver {
     }
 }
 
+impl WriteState {
+    fn sync_opts(&mut self, opts: &Options) {
+        self.packet = opts.packet;
+        self.show_econnreset = opts.numeric.get(&39).copied().unwrap_or(0) != 0;
+        self.high_watermark = opts.numeric.get(&27).copied().unwrap_or(8192);
+    }
+
+    fn needs_write(&self) -> bool {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        if let Some(transfer) = &self.sendfile {
+            return !transfer.in_flight;
+        }
+        self.connecting || !self.out.is_empty()
+    }
+
+    fn sending_file(&self) -> bool {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        return self.sendfile.is_some();
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        false
+    }
+
+    fn pop_write(&mut self) -> Option<Write> {
+        let write = self.out.pop_front()?;
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        if let Some(transfer) = &mut self.sendfile {
+            transfer.preceding_writes -= 1;
+        }
+        Some(write)
+    }
+
+    fn write_size(&self) -> u32 {
+        let bytes = self.out.iter().fold(0u32, |total, p| {
+            total.saturating_add((p.data.len() - p.sent).min(u32::MAX as usize) as u32)
+        });
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        if let Some(transfer) = &self.sendfile {
+            return bytes.saturating_add(transfer.remaining.min(u64::from(u32::MAX)) as u32);
+        }
+        bytes
+    }
+}
+
 impl State {
     #[inline]
     fn inbuf_empty(&self) -> bool {
@@ -2314,7 +2673,7 @@ impl State {
     }
 
     fn fd(&self) -> Result<&SocketFd> {
-        self.fd.as_ref().ok_or("exbadport")
+        self.fd.as_deref().ok_or("exbadport")
     }
 
     fn can_read(&self, proto: Protocol) -> bool {
@@ -2335,42 +2694,7 @@ impl State {
         }
     }
 
-    fn needs_write(&self) -> bool {
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
-        if let Some(transfer) = &self.sendfile {
-            return !transfer.in_flight;
-        }
-        self.connecting.is_some() || !self.out.is_empty()
-    }
-
-    fn sending_file(&self) -> bool {
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
-        return self.sendfile.is_some();
-        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-        false
-    }
-
-    fn pop_write(&mut self) -> Option<Write> {
-        let write = self.out.pop_front()?;
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
-        if let Some(transfer) = &mut self.sendfile {
-            transfer.preceding_writes -= 1;
-        }
-        Some(write)
-    }
-
-    fn write_size(&self) -> u32 {
-        let bytes = self.out.iter().fold(0u32, |total, p| {
-            total.saturating_add((p.data.len() - p.sent).min(u32::MAX as usize) as u32)
-        });
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
-        if let Some(transfer) = &self.sendfile {
-            return bytes.saturating_add(transfer.remaining.min(u64::from(u32::MAX)) as u32);
-        }
-        bytes
-    }
-
-    fn stats(&self, keys: &[u8], out: &mut ControlReply) -> Result<()> {
+    fn stats(&self, wr: &WriteState, keys: &[u8], out: &mut ControlReply) -> Result<()> {
         for &key in keys {
             out.push(key);
             let value = match key {
@@ -2378,15 +2702,15 @@ impl State {
                 2 => self.recv_stat.max,
                 3 => self.recv_stat.average(),
                 4 => 0,
-                5 => self.send_stat.count,
-                6 => self.send_stat.max,
-                7 => self.send_stat.average(),
-                8 => self.write_size(),
+                5 => wr.send_stat.count,
+                6 => wr.send_stat.max,
+                7 => wr.send_stat.average(),
+                8 => wr.write_size(),
                 9 | 10 => {
                     let bytes = if key == 9 {
                         self.recv_stat.bytes
                     } else {
-                        self.send_stat.bytes
+                        wr.send_stat.bytes
                     };
                     out.extend(bytes.to_be_bytes());
                     continue;
@@ -2696,10 +3020,13 @@ mod tests {
         let prefix = vec![b'p'; SIZE];
         {
             let mut st = driver.state();
-            st.fd = Some(fd);
+            let mut wr = driver.wr();
+            let fd = Arc::new(fd);
+            st.fd = Some(Arc::clone(&fd));
+            wr.fd = Some(fd);
             st.phase = Phase::Connected;
             for data in [&prefix[..], b"suffix"] {
-                st.out.push_back(Write {
+                wr.out.push_back(Write {
                     who: Eterm::NIL,
                     reference: 0,
                     data: data.to_vec(),
@@ -2708,7 +3035,7 @@ mod tests {
                     destination: None,
                 });
             }
-            st.sendfile = Some(Sendfile {
+            wr.sendfile = Some(Sendfile {
                 caller: Eterm::NIL,
                 id: scheduler::new_ref_id(),
                 handles: Arc::new(SendfileHandles { file, socket }),
@@ -2718,8 +3045,8 @@ mod tests {
                 preceding_writes: 1,
                 in_flight: false,
             });
-            driver.pump_write(&mut st);
-            driver.schedule_write(&mut st).unwrap();
+            driver.pump_write_wr(&mut wr);
+            driver.schedule_write_wr(&mut wr).unwrap();
         }
         let mut received = vec![0; SIZE * 2 + 6];
         peer.read_exact(&mut received).unwrap();
@@ -2775,7 +3102,10 @@ mod tests {
         let driver = Driver::new(Eterm::NIL, Eterm::NIL, Protocol::Tcp);
         {
             let mut st = driver.state();
-            st.fd = Some(fd);
+            let mut wr = driver.wr();
+            let fd = Arc::new(fd);
+            st.fd = Some(Arc::clone(&fd));
+            wr.fd = Some(fd);
             st.phase = Phase::Connected;
         }
 
@@ -2839,9 +3169,13 @@ mod tests {
         let driver = Driver::new(Eterm::NIL, Eterm::NIL, Protocol::Tcp);
         {
             let mut st = driver.state();
-            st.fd = Some(fd);
+            let mut wr = driver.wr();
+            let fd = Arc::new(fd);
+            st.fd = Some(Arc::clone(&fd));
+            wr.fd = Some(fd);
             st.phase = Phase::Connected;
             st.opts.packet = 3;
+            wr.sync_opts(&st.opts);
         }
 
         let mut heap = HeapFrag::new();
@@ -2860,8 +3194,8 @@ mod tests {
             .command_with_proc(Eterm::NIL, None, command, false)
             .unwrap());
         {
-            let st = driver.state();
-            let first = st.out.front().expect("the receiver has not read any data");
+            let wr = driver.wr();
+            let first = wr.out.front().expect("the receiver has not read any data");
             assert_eq!(first.stat_len, large.len() + 4);
             assert!(first.data.len() < first.stat_len);
         }
@@ -2877,20 +3211,19 @@ mod tests {
         assert_eq!(&wire[..4], &(large.len() as u32).to_be_bytes());
         assert_eq!(&wire[4..4 + large.len()], &large);
         assert_eq!(&wire[4 + large.len()..], b"\0\0\0\x04tail");
-        let st = driver.state();
-        assert_eq!(st.send_stat.count, 2);
-        assert_eq!(st.send_stat.bytes, wire.len() as u64);
+        let wr = driver.wr();
+        assert_eq!(wr.send_stat.count, 2);
+        assert_eq!(wr.send_stat.bytes, wire.len() as u64);
     }
 
     #[test]
     fn cancelled_callback_cannot_consume_the_rearmed_interest() {
         let driver = Driver::new(Eterm::NIL, Eterm::NIL, Protocol::Tcp);
-        let slot = Interest::Write as usize;
-        driver.state().armed[slot] = Some(2);
+        driver.wr().armed = Some(2);
         driver.ready(Interest::Write, 1);
-        assert_eq!(driver.state().armed[slot], Some(2));
+        assert_eq!(driver.wr().armed, Some(2));
         driver.ready(Interest::Write, 2);
-        assert_eq!(driver.state().armed[slot], None);
+        assert_eq!(driver.wr().armed, None);
     }
 
     #[test]
@@ -3053,9 +3386,12 @@ mod tests {
         let driver = Driver::new(Eterm::NIL, Eterm::NIL, Protocol::Tcp);
         {
             let mut st = driver.state();
-            st.fd = Some(fd);
+            let mut wr = driver.wr();
+            let fd = Arc::new(fd);
+            st.fd = Some(Arc::clone(&fd));
+            wr.fd = Some(fd);
             st.phase = Phase::Connected;
-            st.out.push_back(Write {
+            wr.out.push_back(Write {
                 who: Eterm::NIL,
                 reference: 0,
                 data: b"ping".to_vec(),
@@ -3063,9 +3399,9 @@ mod tests {
                 stat_len: 4,
                 destination: None,
             });
-            driver.pump_write(&mut st);
+            driver.pump_write_wr(&mut wr);
             assert!(!st.eof, "EPIPE must not kill half-closed read channel");
-            assert!(st.out.is_empty());
+            assert!(wr.out.is_empty());
         }
         drop(peer);
         driver.close();
@@ -3100,7 +3436,7 @@ mod tests {
         let driver = Driver::new(port, owner.pid(), Protocol::Tcp);
         {
             let mut st = driver.state();
-            st.fd = Some(fd);
+            st.fd = Some(Arc::new(fd));
             st.phase = Phase::Connected;
             st.opts.active = Active::Yes;
             st.opts.packet = 13; // http_bin
@@ -3182,7 +3518,7 @@ mod tests {
         let driver = Driver::new(port, owner.pid(), Protocol::Tcp);
         {
             let mut st = driver.state();
-            st.fd = Some(fd);
+            st.fd = Some(Arc::new(fd));
             st.phase = Phase::Connected;
             st.opts.binary = true;
             st.opts.active = Active::Yes;
@@ -3261,7 +3597,10 @@ mod tests {
         let mut expected = Vec::new();
         {
             let mut st = driver.state();
-            st.fd = Some(fd);
+            let mut wr = driver.wr();
+            let fd = Arc::new(fd);
+            st.fd = Some(Arc::clone(&fd));
+            wr.fd = Some(fd);
             st.phase = Phase::Connected;
             // Queue 20 writes (> WRITEV_BATCH_MAX = 16) plus a 0-byte write in the middle.
             for i in 0..20u64 {
@@ -3272,7 +3611,7 @@ mod tests {
                 };
                 let stat_len = data.len();
                 expected.extend_from_slice(&data);
-                st.out.push_back(Write {
+                wr.out.push_back(Write {
                     who: owner.pid(),
                     reference: 700 + i,
                     data,
@@ -3281,9 +3620,9 @@ mod tests {
                     destination: None,
                 });
             }
-            driver.pump_write(&mut st);
-            assert!(st.out.is_empty(), "all 20 queued writes should flush");
-            assert_eq!(st.send_stat.bytes as usize, expected.len());
+            driver.pump_write_wr(&mut wr);
+            assert!(wr.out.is_empty(), "all 20 queued writes should flush");
+            assert_eq!(wr.send_stat.bytes as usize, expected.len());
         }
 
         let mut received = vec![0u8; expected.len()];
@@ -3324,7 +3663,7 @@ mod tests {
 
         {
             let mut st = driver.state();
-            st.fd = Some(fd);
+            st.fd = Some(Arc::new(fd));
             st.phase = Phase::Connected;
             st.opts.binary = true;
             st.opts.active = Active::Yes;
@@ -3419,7 +3758,7 @@ mod tests {
         wait_avail(32768 + 1024);
         {
             let mut st = driver.state();
-            st.fd = Some(fd);
+            st.fd = Some(Arc::new(fd));
             st.phase = Phase::Connected;
             st.opts.binary = true;
             st.opts.active = Active::Once;
@@ -3512,14 +3851,17 @@ mod tests {
         let n_writes = 64u64;
         {
             let mut st = driver.state();
-            st.fd = Some(fd);
+            let mut wr = driver.wr();
+            let fd = Arc::new(fd);
+            st.fd = Some(Arc::clone(&fd));
+            wr.fd = Some(fd);
             st.phase = Phase::Connected;
             for i in 0..n_writes {
                 let mut data = vec![((i * 17 + 3) % 251) as u8; 4096];
                 data[0] = i as u8;
                 data[4095] = (i ^ 0xA5) as u8;
                 expected.extend_from_slice(&data);
-                st.out.push_back(Write {
+                wr.out.push_back(Write {
                     who: owner.pid(),
                     reference: 900 + i,
                     data,
@@ -3528,13 +3870,13 @@ mod tests {
                     destination: None,
                 });
             }
-            driver.pump_write(&mut st);
+            driver.pump_write_wr(&mut wr);
             assert!(
-                !st.out.is_empty(),
+                !wr.out.is_empty(),
                 "constrained SO_SNDBUF should leave unsent writes after first pump"
             );
             assert!(
-                st.out.len() < n_writes as usize || st.out.front().is_some_and(|w| w.sent > 0),
+                wr.out.len() < n_writes as usize || wr.out.front().is_some_and(|w| w.sent > 0),
                 "first pump should make partial forward progress"
             );
         }
@@ -3548,13 +3890,13 @@ mod tests {
 
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
-            let mut st = driver.state();
-            driver.pump_write(&mut st);
-            if st.out.is_empty() {
-                assert_eq!(st.send_stat.bytes as usize, total_len);
+            let mut wr = driver.wr();
+            driver.pump_write_wr(&mut wr);
+            if wr.out.is_empty() {
+                assert_eq!(wr.send_stat.bytes as usize, total_len);
                 break;
             }
-            drop(st);
+            drop(wr);
             assert!(Instant::now() < deadline, "timed out flushing remaining writes");
             std::thread::sleep(Duration::from_millis(1));
         }
@@ -3601,12 +3943,15 @@ mod tests {
 
         {
             let mut st = driver.state();
-            st.fd = Some(fd);
+            let mut wr = driver.wr();
+            let fd = Arc::new(fd);
+            st.fd = Some(Arc::clone(&fd));
+            wr.fd = Some(fd);
             st.phase = Phase::Connected;
             for i in 0..4u64 {
                 let data = format!("pkt-{i};").into_bytes();
                 let stat_len = data.len();
-                st.out.push_back(Write {
+                wr.out.push_back(Write {
                     who: owner.pid(),
                     reference: 1100 + i,
                     data,
@@ -3617,7 +3962,7 @@ mod tests {
             }
             // Mark sendfile as in_flight so dispatch_sendfile is a no-op once the 2 preceding
             // writes finish; writes 2 and 3 MUST stay queued behind the sendfile barrier.
-            st.sendfile = Some(Sendfile {
+            wr.sendfile = Some(Sendfile {
                 caller: owner.pid(),
                 id: 1,
                 handles: Arc::new(SendfileHandles {
@@ -3630,17 +3975,17 @@ mod tests {
                 preceding_writes: 2,
                 in_flight: true,
             });
-            driver.pump_write(&mut st);
-            assert_eq!(st.out.len(), 2, "writes after sendfile barrier must not flush");
+            driver.pump_write_wr(&mut wr);
+            assert_eq!(wr.out.len(), 2, "writes after sendfile barrier must not flush");
             assert_eq!(
-                st.sendfile.as_ref().unwrap().preceding_writes,
+                wr.sendfile.as_ref().unwrap().preceding_writes,
                 0,
                 "preceding_writes must decrement to 0"
             );
-            assert_eq!(st.out[0].data, b"pkt-2;");
-            assert_eq!(st.out[1].data, b"pkt-3;");
+            assert_eq!(wr.out[0].data, b"pkt-2;");
+            assert_eq!(wr.out[1].data, b"pkt-3;");
             // Clear sendfile before close so it doesn't emit an unexpected reply.
-            st.sendfile = None;
+            wr.sendfile = None;
         }
 
         let mut received = vec![0u8; b"pkt-0;pkt-1;".len()];
@@ -3691,14 +4036,17 @@ mod tests {
         let total_len = (n_writes as usize) * 4096;
         {
             let mut st = driver.state();
-            st.fd = Some(fd);
+            let mut wr = driver.wr();
+            let fd = Arc::new(fd);
+            st.fd = Some(Arc::clone(&fd));
+            wr.fd = Some(fd);
             st.phase = Phase::Connected;
             st.opts.binary = true;
             st.opts.active = Active::Yes;
             driver.schedule_read(&mut st).unwrap();
             for i in 0..n_writes {
                 let data = vec![(i % 251) as u8; 4096];
-                st.out.push_back(Write {
+                wr.out.push_back(Write {
                     who: owner.pid(),
                     reference: 1200 + i,
                     data,
@@ -3707,12 +4055,12 @@ mod tests {
                     destination: None,
                 });
             }
-            driver.pump_write(&mut st);
+            driver.pump_write_wr(&mut wr);
             assert!(
-                !st.out.is_empty(),
+                !wr.out.is_empty(),
                 "constrained buffers must force EAGAIN with unsent writes"
             );
-            driver.schedule_write(&mut st).unwrap();
+            driver.schedule_write_wr(&mut wr).unwrap();
         }
 
         let poller = io_poller::for_fd(raw_fd).unwrap();
@@ -3724,7 +4072,7 @@ mod tests {
 
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
-            let empty = driver.state().out.is_empty();
+            let empty = driver.wr().out.is_empty();
             if empty {
                 break;
             }
@@ -3800,14 +4148,17 @@ mod tests {
         let total_len = (n_writes as usize) * 4096;
         {
             let mut st = driver.state();
-            st.fd = Some(fd);
+            let mut wr = driver.wr();
+            let fd = Arc::new(fd);
+            st.fd = Some(Arc::clone(&fd));
+            wr.fd = Some(fd);
             st.phase = Phase::Connected;
             st.opts.binary = true;
             st.opts.active = Active::Yes;
             driver.schedule_read(&mut st).unwrap();
             for i in 0..n_writes {
                 let data = vec![(i % 251) as u8; 4096];
-                st.out.push_back(Write {
+                wr.out.push_back(Write {
                     who: owner.pid(),
                     reference: 1300 + i,
                     data,
@@ -3816,9 +4167,9 @@ mod tests {
                     destination: None,
                 });
             }
-            driver.pump_write(&mut st);
-            assert!(!st.out.is_empty());
-            driver.schedule_write(&mut st).unwrap();
+            driver.pump_write_wr(&mut wr);
+            assert!(!wr.out.is_empty());
+            driver.schedule_write_wr(&mut wr).unwrap();
         }
 
         // Peer half-closes its write side (FIN -> server gets Read EOF) while not reading yet.
@@ -3848,13 +4199,13 @@ mod tests {
             let disarmed = poller
                 .entry_snapshot(raw_fd)
                 .is_none_or(|(mask, armed)| mask == 0 && !armed);
-            if driver.state().out.is_empty() && disarmed {
+            if driver.wr().out.is_empty() && disarmed {
                 break;
             }
             assert!(
                 Instant::now() < deadline,
                 "half-close write did not converge: out_len={} snap={:?}",
-                driver.state().out.len(),
+                driver.wr().out.len(),
                 poller.entry_snapshot(raw_fd)
             );
             std::thread::sleep(Duration::from_millis(2));
@@ -4022,5 +4373,463 @@ mod tests {
         assert!(st.inbuf_empty());
         assert_eq!(st.inbuf_pos, 0);
         assert_eq!(st.inbuf.capacity(), 0);
+    }
+
+    #[test]
+    fn concurrent_full_duplex_read_write_and_send_close_stress() {
+        use std::io::{Read, Write as _};
+        use std::net::{TcpListener, TcpStream};
+        use std::sync::Barrier;
+
+        // Part 1: Full-duplex concurrent read + multi-writer send ordering under packet=4.
+        let owner = crate::scheduler::TestProcGuard::register(990_330);
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let peer_write = TcpStream::connect(addr).unwrap();
+        let mut peer_read = peer_write.try_clone().unwrap();
+        peer_read.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let (server, _) = listener.accept().unwrap();
+        server.set_nonblocking(true).unwrap();
+
+        let fd = SocketFd::from_existing(server.as_raw_fd(), true).unwrap();
+        let port = Eterm::from_port(990_330);
+        let driver = Driver::new(port, owner.pid(), Protocol::Tcp);
+        {
+            let mut st = driver.state();
+            let mut wr = driver.wr();
+            let fd = Arc::new(fd);
+            st.fd = Some(Arc::clone(&fd));
+            wr.fd = Some(fd);
+            st.phase = Phase::Connected;
+            st.opts.binary = true;
+            st.opts.packet = 3; // 4-byte length prefix
+            st.opts.active = Active::Yes;
+            wr.sync_opts(&st.opts);
+            driver.schedule_read(&mut st).unwrap();
+        }
+
+        const WRITERS: usize = 4;
+        const MSGS_PER_WRITER: usize = 64;
+        const INCOMING_MSGS: usize = 128;
+        let barrier = Arc::new(Barrier::new(WRITERS + 1));
+
+        // Peer writer thread pumps 128 4-byte-framed packets into `driver` concurrently with sends.
+        let peer_tx = std::thread::spawn({
+            let barrier = Arc::clone(&barrier);
+            let mut peer_write = peer_write;
+            move || {
+                barrier.wait();
+                for i in 0..INCOMING_MSGS {
+                    let body = format!("in-{i:04}-payload");
+                    let len = (body.len() as u32).to_be_bytes();
+                    peer_write.write_all(&len).unwrap();
+                    peer_write.write_all(body.as_bytes()).unwrap();
+                }
+                peer_write.flush().unwrap();
+            }
+        });
+
+        // 4 concurrent writer threads hammer `command_with_proc` on the shared `driver`.
+        let mut writer_handles = Vec::new();
+        for w in 0..WRITERS {
+            let driver = Arc::clone(&driver);
+            let barrier = Arc::clone(&barrier);
+            writer_handles.push(std::thread::spawn(move || {
+                let mut heap = HeapFrag::new();
+                let r = heap::make_ref(&mut heap, 5000 + w as u64, 0);
+                let ref_bytes = etf::encode(r.0).unwrap();
+                let hdr_len = (ref_bytes.len() as u16).to_be_bytes();
+                barrier.wait();
+                for i in 0..MSGS_PER_WRITER {
+                    let mut frame = Vec::with_capacity(2 + ref_bytes.len() + 24);
+                    frame.extend_from_slice(&hdr_len);
+                    frame.extend_from_slice(&ref_bytes);
+                    frame.extend_from_slice(format!("w{w:02}-m{i:04}-ok").as_bytes());
+                    let bin = heap::make_binary(&mut heap, &frame);
+                    let res = driver.command_with_proc(Eterm::NIL, None, bin, false);
+                    assert!(res.is_ok(), "concurrent write failed: {res:?}");
+                }
+            }));
+        }
+
+        // Read all WRITERS * MSGS_PER_WRITER framed packets from peer and verify zero frame
+        // tearing, exact count, AND strict monotonic per-writer sequence ordering.
+        let mut next_seq = [0usize; WRITERS];
+        for _ in 0..(WRITERS * MSGS_PER_WRITER) {
+            let mut len_buf = [0u8; 4];
+            peer_read.read_exact(&mut len_buf).unwrap();
+            let len = u32::from_be_bytes(len_buf) as usize;
+            assert_eq!(len, 12, "torn or interleaved packet length: {len}");
+            let mut body = vec![0u8; len];
+            peer_read.read_exact(&mut body).unwrap();
+            let s = String::from_utf8(body).expect("valid utf8 frame");
+            // Format: "w{w:02}-m{i:04}-ok"
+            assert!(s.starts_with('w') && s.ends_with("-ok"), "corrupt frame: {s}");
+            let w: usize = s[1..3].parse().expect("writer id");
+            let seq: usize = s[5..9].parse().expect("seq");
+            assert_eq!(
+                seq, next_seq[w],
+                "out-of-order frame for writer {w}: got {seq}, expected {}",
+                next_seq[w]
+            );
+            next_seq[w] += 1;
+        }
+        assert_eq!(next_seq, [MSGS_PER_WRITER; WRITERS]);
+        for h in writer_handles {
+            h.join().unwrap();
+        }
+        peer_tx.join().unwrap();
+
+        // Drain all INCOMING_MSGS delivered via active persistent read.
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let mut got_in = 0usize;
+        let p = unsafe { owner.cell.proc_mut() };
+        while got_in < INCOMING_MSGS {
+            scheduler::fetch_signals(p);
+            while let Some(msg) = p.mbox.peek() {
+                if msg.tuple_elems()[0] == crate::atom!("tcp") {
+                    got_in += 1;
+                }
+                let _ = p.mbox.remove();
+            }
+            if got_in < INCOMING_MSGS {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "timed out receiving full-duplex frames: got {got_in}/{INCOMING_MSGS}"
+                );
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+        driver.close();
+
+        // Part 2: Concurrent `command_with_proc` + active `pump_read` (genuinely entering
+        // `fd.recv()`) racing `driver.close()` across 32 rounds, plus deterministic fd-reuse
+        // check: pre-bind `reuse_l` before `close()` so the very next `TcpStream::connect`
+        // reuses `old_fd` (`reused_hits > 0`) and verify zero cross-stream writes into it.
+        let reuse_l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let reuse_addr = reuse_l.local_addr().unwrap();
+        let mut reused_hits = 0usize;
+        for round in 0..32u64 {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = listener.local_addr().unwrap();
+            let _peer = TcpStream::connect(addr).unwrap();
+            let (server, _) = listener.accept().unwrap();
+            server.set_nonblocking(true).unwrap();
+            let fd = SocketFd::from_existing(server.as_raw_fd(), true).unwrap();
+            let old_fd = fd.as_raw_fd();
+            let drv = Driver::new(Eterm::from_port(990_400 + round), Eterm::NIL, Protocol::Tcp);
+            {
+                let mut st = drv.state();
+                let mut wr = drv.wr();
+                let fd = Arc::new(fd);
+                st.fd = Some(Arc::clone(&fd));
+                wr.fd = Some(fd);
+                st.phase = Phase::Connected;
+                st.opts.active = Active::Yes;
+            }
+            let b = Arc::new(Barrier::new(3));
+            let drv_w = Arc::clone(&drv);
+            let b_w = Arc::clone(&b);
+            let sender = std::thread::spawn(move || {
+                let mut heap = HeapFrag::new();
+                let r = heap::make_ref(&mut heap, 8000 + round, 0);
+                let ref_bytes = etf::encode(r.0).unwrap();
+                let mut frame = Vec::new();
+                frame.extend_from_slice(&(ref_bytes.len() as u16).to_be_bytes());
+                frame.extend_from_slice(&ref_bytes);
+                frame.extend_from_slice(b"race-payload");
+                let bin = heap::make_binary(&mut heap, &frame);
+                b_w.wait();
+                for _ in 0..64 {
+                    if drv_w.command_with_proc(Eterm::NIL, None, bin, false).is_err() {
+                        break;
+                    }
+                }
+            });
+            let drv_r = Arc::clone(&drv);
+            let b_r = Arc::clone(&b);
+            let reader = std::thread::spawn(move || {
+                b_r.wait();
+                for _ in 0..64 {
+                    let mut st = drv_r.state();
+                    if st.phase == Phase::Closed {
+                        break;
+                    }
+                    drv_r.pump_read(&mut st, None);
+                }
+            });
+            b.wait();
+            drv.close();
+            // Immediately allocate a client socket (no new listener) so it deterministically
+            // reuses `old_fd`; neither racing thread may write stray bytes into it.
+            let reuse_c = TcpStream::connect(reuse_addr).unwrap();
+            if reuse_c.as_raw_fd() == old_fd {
+                reused_hits += 1;
+            }
+            let (mut reuse_s, _) = reuse_l.accept().unwrap();
+            reuse_s.set_nonblocking(true).unwrap();
+            sender.join().unwrap();
+            reader.join().unwrap();
+            let mut probe = [0u8; 16];
+            assert!(
+                reuse_s.read(&mut probe).is_err_and(|e| would_block(&e)),
+                "closed driver wrote stray bytes into reused fd!"
+            );
+            drop(reuse_c);
+            assert!(drv.state().phase == Phase::Closed);
+            assert!(drv.wr().closed);
+            assert!(drv.state().fd.is_none());
+            assert!(drv.wr().fd.is_none());
+        }
+        assert!(
+            reused_hits > 0,
+            "expected at least one deterministic old_fd reuse across 32 rounds"
+        );
+    }
+
+    #[test]
+    fn setopts_partial_error_still_syncs_prior_write_options() {
+        use std::io::Read;
+        use std::net::{TcpListener, TcpStream};
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (mut peer, _) = listener.accept().unwrap();
+        peer.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let fd = SocketFd::from_existing(client.as_raw_fd(), true).unwrap();
+        let driver = Driver::new(Eterm::from_port(990_440), Eterm::NIL, Protocol::Tcp);
+        {
+            let mut st = driver.state();
+            let mut wr = driver.wr();
+            let fd = Arc::new(fd);
+            st.fd = Some(Arc::clone(&fd));
+            wr.fd = Some(fd);
+            st.phase = Phase::Connected;
+        }
+
+        // Batch SETOPTS: first set packet=4 (value 3), then follow with an invalid option key (255).
+        let mut opts_bytes = Vec::new();
+        opts_bytes.push(PACKET);
+        opts_bytes.extend_from_slice(&3u32.to_be_bytes());
+        opts_bytes.push(255);
+        opts_bytes.extend_from_slice(&0u32.to_be_bytes());
+        let reply = driver.control_with_proc(Eterm::NIL, None, CONTROL_MAGIC + SETOPTS, &opts_bytes);
+        assert_eq!(reply[0], 0, "invalid trailing option must return INET_REP_ERROR");
+
+        // GETOPTS reports packet=4, and WriteState must stay in sync so sent wire bytes carry
+        // the 4-byte length prefix.
+        let get_reply = driver.control_with_proc(Eterm::NIL, None, CONTROL_MAGIC + GETOPTS, &[PACKET]);
+        assert_eq!(get_reply, [1, PACKET, 0, 0, 0, 3]);
+        assert_eq!(driver.wr().packet, 3);
+
+        let mut heap = HeapFrag::new();
+        let r = heap::make_ref(&mut heap, 990_440, 0);
+        let ref_bytes = etf::encode(r.0).unwrap();
+        let mut frame = Vec::new();
+        frame.extend_from_slice(&(ref_bytes.len() as u16).to_be_bytes());
+        frame.extend_from_slice(&ref_bytes);
+        frame.extend_from_slice(b"hello");
+        let bin = heap::make_binary(&mut heap, &frame);
+        assert!(driver.command_with_proc(Eterm::NIL, None, bin, false).unwrap());
+
+        let mut wire = [0u8; 9];
+        peer.read_exact(&mut wire).unwrap();
+        assert_eq!(&wire, b"\0\0\0\x05hello");
+        driver.close();
+    }
+
+    #[test]
+    fn write_reset_arbitrates_eof_and_close_without_duplicate_or_late_messages() {
+        use std::net::{Shutdown, TcpListener, TcpStream};
+
+        // (a) show_econnreset=true + write_reset set before pump_read observes TCP EOF:
+        // must deliver {tcp_error, Port, econnreset} + {tcp_closed, Port} once, and a subsequent
+        // notify_write_error(ConnReset) must emit zero additional messages.
+        let owner = crate::scheduler::TestProcGuard::register(990_441);
+        let port = Eterm::from_port(990_441);
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (peer, _) = listener.accept().unwrap();
+        let fd = SocketFd::from_existing(client.as_raw_fd(), true).unwrap();
+        let driver = Driver::new(port, owner.pid(), Protocol::Tcp);
+        {
+            let mut st = driver.state();
+            let mut wr = driver.wr();
+            let fd = Arc::new(fd);
+            st.fd = Some(Arc::clone(&fd));
+            wr.fd = Some(fd);
+            st.phase = Phase::Connected;
+            st.opts.active = Active::Yes;
+            st.opts.numeric.insert(39, 1); // show_econnreset = true
+            wr.sync_opts(&st.opts);
+        }
+        // (a) Simulate write side holding `wr` during an in-flight `sendmsg` that encounters
+        // `ECONNRESET` while `pump_read` concurrently hits TCP EOF on another thread:
+        // `eof_reason()` waits for `wr`, observes `saw_econnreset == true`, and delivers
+        // `{tcp_error, Port, econnreset}` + `{tcp_closed, Port}` once; subsequent
+        // `notify_write_error(ConnReset)` emits zero additional messages.
+        peer.shutdown(Shutdown::Write).unwrap();
+        let mut readable = libc::pollfd {
+            fd: driver.state().fd().unwrap().as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        assert_eq!(unsafe { libc::poll(&mut readable, 1, 2000) }, 1);
+        let mut wr_guard = driver.wr();
+        let drv_read = Arc::clone(&driver);
+        let reader_thread = std::thread::spawn(move || {
+            let mut st = drv_read.state();
+            drv_read.pump_read(&mut st, None);
+            assert!(st.eof);
+        });
+        // Give `pump_read` time to hit EOF and block waiting on `wr`.
+        std::thread::sleep(Duration::from_millis(10));
+        wr_guard.saw_econnreset = true;
+        drop(wr_guard);
+        reader_thread.join().unwrap();
+        {
+            let mut st = driver.state();
+            // Subsequent write-side notify must be a no-op (no duplicate tcp_error/tcp_closed).
+            driver.notify_write_error(&mut st, WriteErrorNotify::ConnReset);
+        }
+        let p = unsafe { owner.cell.proc_mut() };
+        scheduler::fetch_signals(p);
+        let mut msgs = Vec::new();
+        while let Some(msg) = p.mbox.peek() {
+            msgs.push(msg.tuple_elems().to_vec());
+            let _ = p.mbox.remove();
+        }
+        assert_eq!(msgs.len(), 2, "expected exactly tcp_error + tcp_closed once, got {}", msgs.len());
+        assert_eq!(msgs[0][0], crate::atom!("tcp_error"));
+        assert_eq!(msgs[0][1], port);
+        assert_eq!(msgs[0][2], crate::atom!("econnreset"));
+        assert_eq!(msgs[1][0], crate::atom!("tcp_closed"));
+        assert_eq!(msgs[1][1], port);
+        driver.close();
+
+        // (b) close() followed by late notify_write_error(ConnReset) emits zero messages.
+        let owner2 = crate::scheduler::TestProcGuard::register(990_442);
+        let port2 = Eterm::from_port(990_442);
+        let drv2 = Driver::new(port2, owner2.pid(), Protocol::Tcp);
+        {
+            let mut st = drv2.state();
+            st.phase = Phase::Connected;
+            st.opts.active = Active::Yes;
+            st.opts.numeric.insert(39, 1);
+        }
+        drv2.close();
+        {
+            let mut st = drv2.state();
+            drv2.notify_write_error(&mut st, WriteErrorNotify::ConnReset);
+        }
+        let p2 = unsafe { owner2.cell.proc_mut() };
+        scheduler::fetch_signals(p2);
+        assert!(p2.mbox.peek().is_none(), "closed port must emit zero messages on late ConnReset");
+    }
+
+    #[test]
+    fn nosuspend_high_watermark_returns_false_before_header_parse() {
+        let driver = Driver::new(Eterm::from_port(990_443), Eterm::NIL, Protocol::Tcp);
+        let mut heap = HeapFrag::new();
+        let empty = heap::make_binary(&mut heap, b"");
+
+        // high_watermark == 0 on an empty write queue must still return Ok(false) before header parse.
+        driver.wr().high_watermark = 0;
+        assert_eq!(
+            driver.command_with_proc(Eterm::NIL, None, empty, true),
+            Ok(false)
+        );
+
+        // Non-zero high_watermark exceeded by queued writes also returns Ok(false) before header parse.
+        {
+            let mut wr = driver.wr();
+            wr.high_watermark = 4;
+            wr.out.push_back(Write {
+                who: Eterm::NIL,
+                reference: 0,
+                data: vec![b'a'; 8],
+                sent: 0,
+                stat_len: 8,
+                destination: None,
+            });
+        }
+        assert_eq!(
+            driver.command_with_proc(Eterm::NIL, None, empty, true),
+            Ok(false)
+        );
+        // Once closed, `nosuspend` must return `Err(badarg)`.
+        driver.close();
+        assert_eq!(
+            driver.command_with_proc(Eterm::NIL, None, empty, true),
+            Err(Exc::badarg())
+        );
+    }
+
+    #[test]
+    fn reentrant_connect_error_preserves_pending_async_connect() {
+        use std::net::{TcpListener, TcpStream};
+
+        let owner = crate::scheduler::TestProcGuard::register(990_444);
+        let port = Eterm::from_port(990_444);
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let _peer = listener.accept().unwrap();
+        let fd = SocketFd::from_existing(client.as_raw_fd(), true).unwrap();
+        let driver = Driver::new(port, owner.pid(), Protocol::Tcp);
+        {
+            let mut st = driver.state();
+            let mut wr = driver.wr();
+            let fd = Arc::new(fd);
+            st.fd = Some(Arc::clone(&fd));
+            wr.fd = Some(fd);
+            st.family = 1; // AF_INET
+            wr.family = 1;
+            st.phase = Phase::Connecting;
+            st.connecting = Some(Operation {
+                reference: 7,
+                serial: 1,
+                caller: owner.pid(),
+                length: 0,
+                timer: None,
+            });
+            wr.connecting = true;
+            wr.armed = Some(1);
+        }
+
+        // Re-entrant CONNECT with a valid IPv4 address (family=1, port, 127.0.0.1) must reject
+        // immediately with `ealready` without clobbering `st.connecting` or `wr.connecting`.
+        let mut second_connect = Vec::new();
+        second_connect.extend_from_slice(&1000u32.to_be_bytes()); // timeout
+        second_connect.push(1); // AF_INET
+        second_connect.extend_from_slice(&listener.local_addr().unwrap().port().to_be_bytes());
+        second_connect.extend_from_slice(&[127, 0, 0, 1]);
+        let reply =
+            driver.control_with_proc(owner.pid(), None, CONTROL_MAGIC + CONNECT, &second_connect);
+        assert_eq!(reply, [0, b'e', b'a', b'l', b'r', b'e', b'a', b'd', b'y']);
+        assert!(
+            driver.wr().connecting,
+            "re-entrant CONNECT must not clear pending wr.connecting"
+        );
+        assert_eq!(
+            driver.state().connecting.as_ref().map(|op| op.reference),
+            Some(7)
+        );
+
+        // Original async connect still completes normally on `ready(Interest::Write, 1)` and
+        // delivers only `{inet_async, Port, 7, ok}`.
+        driver.ready(Interest::Write, 1);
+        assert!(!driver.wr().connecting);
+        assert!(driver.state().phase == Phase::Connected);
+        let p = unsafe { owner.cell.proc_mut() };
+        scheduler::fetch_signals(p);
+        let msg = p.mbox.peek().expect("inet_async ok reply for original connect");
+        let elems = msg.tuple_elems();
+        assert_eq!(elems[0], crate::atom!("inet_async"));
+        assert_eq!(elems[1], port);
+        assert_eq!(elems[2], Eterm::small(7));
+        assert_eq!(elems[3], Eterm::OK);
+        let _ = p.mbox.remove();
+        assert!(p.mbox.peek().is_none(), "expected only the original connect reply");
+        driver.close();
     }
 }
