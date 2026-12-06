@@ -83,12 +83,13 @@ const _: () = {
             <= 64
     );
     assert!(core::mem::offset_of!(crate::process::Shared, prio_hint) == 64);
-    assert!(
-        core::mem::offset_of!(crate::process::ProcCell, sh)
-            + core::mem::offset_of!(crate::process::Shared, inbound)
-            + crate::mailbox::scan_layout::INBOUND_HEAD
-            < 4096
-    );
+    assert!(core::mem::size_of::<std::sync::atomic::AtomicUsize>() == 8);
+    assert!(core::mem::align_of::<std::sync::atomic::AtomicUsize>() == 8);
+    let inbound_state_off = core::mem::offset_of!(crate::process::ProcCell, sh)
+        + core::mem::offset_of!(crate::process::Shared, inbound)
+        + crate::mailbox::scan_layout::INBOUND_STATE;
+    assert!(inbound_state_off.is_multiple_of(8));
+    assert!(inbound_state_off < 4096);
 };
 
 const DIRECT_ID_LENGTH: u32 = 13;
@@ -1496,7 +1497,7 @@ macro_rules! compiled_thunks {
                 "30:",
                 "cmp byte ptr [r15 + {exit}], {no_exit}",
                 "jne 2f",
-                "cmp qword ptr [r15 + {inbound_head}], 0",
+                "cmp qword ptr [r15 + {inbound_state}], 0",
                 "jne 2f",
                 "mov dword ptr [r15 + {peeked}], {none}",
                 "mov rax, {non_value}",
@@ -1505,9 +1506,9 @@ macro_rules! compiled_thunks {
                 "jmp {slow}",
                 hint = const core::mem::offset_of!(crate::process::ProcCell, sh)
                     + core::mem::offset_of!(crate::process::Shared, prio_hint),
-                inbound_head = const core::mem::offset_of!(crate::process::ProcCell, sh)
+                inbound_state = const core::mem::offset_of!(crate::process::ProcCell, sh)
                     + core::mem::offset_of!(crate::process::Shared, inbound)
-                    + scan::INBOUND_HEAD,
+                    + scan::INBOUND_STATE,
                 exit = const core::mem::offset_of!(crate::process::Process, pending_exit),
                 no_exit = const crate::process::NO_PENDING_EXIT,
                 prio_len = const MAILBOX_OFFSET + scan::PRIO_LEN,
@@ -1564,7 +1565,7 @@ macro_rules! compiled_thunks {
                 "ldrb w11, [x28, #{exit}]",
                 "cmp w11, #{no_exit}",
                 "b.ne 2f",
-                "add x11, x28, #{inbound_head}",
+                "add x11, x28, #{inbound_state}",
                 "ldar x11, [x11]",
                 "cbnz x11, 2f",
                 "str wzr, [x9, #{peeked}]",
@@ -1574,9 +1575,9 @@ macro_rules! compiled_thunks {
                 "b {slow}",
                 hint = const core::mem::offset_of!(crate::process::ProcCell, sh)
                     + core::mem::offset_of!(crate::process::Shared, prio_hint),
-                inbound_head = const core::mem::offset_of!(crate::process::ProcCell, sh)
+                inbound_state = const core::mem::offset_of!(crate::process::ProcCell, sh)
                     + core::mem::offset_of!(crate::process::Shared, inbound)
-                    + scan::INBOUND_HEAD,
+                    + scan::INBOUND_STATE,
                 exit = const core::mem::offset_of!(crate::process::Process, pending_exit),
                 no_exit = const crate::process::NO_PENDING_EXIT,
                 mailbox = const MAILBOX_OFFSET,
