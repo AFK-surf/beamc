@@ -338,7 +338,8 @@ pub struct MsgQueue {
     // Read only by the owner's receive thunk. Vec growth occurs in alloc.
     scan_nodes: *mut ScanNode,
     prio_len: usize,
-    /// Total messages examined by `peek` (selective-receive cost accounting).
+    /// Total messages examined by Rust `MsgQueue::peek` (the naked-asm
+    /// `beamrt_recv_peek_thunk` fast path omits this counter).
     pub examined: u64,
     cur_ord: u32,
     cur_prio: u32,

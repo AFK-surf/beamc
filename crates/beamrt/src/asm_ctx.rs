@@ -1599,7 +1599,7 @@ macro_rules! compiled_thunks {
         ///
         /// # Safety
         /// Requires the compiled BEAM ABI with the current process in the
-        /// first argument register.
+        /// pinned process register (`r15` on x86_64, `x28` on aarch64).
         #[unsafe(naked)]
         #[no_mangle]
         pub unsafe extern "C" fn $name() {
@@ -5003,6 +5003,52 @@ mod tests {
     }
 
     #[test]
+    fn recv_next_thunk_advances_priority_lane() {
+        let mut buf = vec![0u8; MAILBOX_OFFSET + 256];
+        let base = buf.as_mut_ptr();
+        unsafe {
+            // Peeked::Priority == 2
+            *(base.add(MAILBOX_OFFSET + scan::PEEKED) as *mut u32) = 2;
+            *(base.add(MAILBOX_OFFSET + scan::NEXT) as *mut u32) = 99;
+            *(base.add(MAILBOX_OFFSET + scan::PRIO) as *mut u32) = 5;
+            *(base.add(MAILBOX_OFFSET + scan::ORD) as *mut u32) = 7;
+        }
+        let ret: u64;
+        #[cfg(target_arch = "x86_64")]
+        unsafe {
+            core::arch::asm!(
+                "push r15",
+                "mov r15, rax",
+                "call {thunk}",
+                "pop r15",
+                in("rax") base,
+                thunk = sym beamrt_recv_next_thunk,
+                lateout("rax") ret,
+                out("rcx") _, out("r10") _, out("r11") _,
+            );
+        }
+        #[cfg(target_arch = "aarch64")]
+        unsafe {
+            core::arch::asm!(
+                "str x28, [sp, #-16]!",
+                "mov x28, x1",
+                "bl {thunk}",
+                "ldr x28, [sp], #16",
+                in("x1") base,
+                thunk = sym beamrt_recv_next_thunk,
+                lateout("x0") ret,
+                out("x9") _, out("x10") _, out("x11") _, out("x30") _,
+            );
+        }
+        assert_eq!(ret, 0);
+        unsafe {
+            assert_eq!(*(base.add(MAILBOX_OFFSET + scan::PRIO) as *const u32), 99);
+            assert_eq!(*(base.add(MAILBOX_OFFSET + scan::ORD) as *const u32), 7);
+            assert_eq!(*(base.add(MAILBOX_OFFSET + scan::PEEKED) as *const u32), scan::NONE);
+        }
+    }
+
+    #[test]
     fn call_direct_fast_paths_stay_on_process_stack() {
         let stack = alloc_stack(64 * 1024);
         let mut p = crate::process::Process::new(
@@ -5352,5 +5398,129 @@ mod tests {
         let r_s = crate::exports::recv_peek_impl(ps.ctx_ptr());
         assert_eq!(r_f, r_s);
         assert_eq!(r_f, Eterm::small(999).0);
+    }
+
+    #[test]
+    fn recv_peek_thunk_fused_store_observed_by_rust_advance() {
+        use crate::heap::OwnedTerm;
+        use crate::term::Eterm;
+
+        let g = crate::scheduler::TestProcGuard::register(990_203);
+        let p = unsafe { g.cell.proc_mut() };
+        p.mbox.push(OwnedTerm::immediate(Eterm::small(101)), false);
+        p.mbox.push(OwnedTerm::immediate(Eterm::small(202)), false);
+        // Null sched_os_sp guarantees the fast path executes without OS switch.
+        p.ctx.sched_os_sp = core::ptr::null_mut();
+        let ctx_ptr = p.ctx_ptr();
+        let ret: u64;
+        #[cfg(target_arch = "x86_64")]
+        unsafe {
+            core::arch::asm!(
+                "push r15",
+                "mov r15, rdi",
+                "call {thunk}",
+                "pop r15",
+                in("rdi") ctx_ptr,
+                thunk = sym beamrt_recv_peek_thunk,
+                lateout("rax") ret,
+                clobber_abi("C"),
+            );
+        }
+        #[cfg(target_arch = "aarch64")]
+        unsafe {
+            core::arch::asm!(
+                "str x28, [sp, #-16]!",
+                "mov x28, x3",
+                "bl {thunk}",
+                "ldr x28, [sp], #16",
+                in("x3") ctx_ptr,
+                thunk = sym beamrt_recv_peek_thunk,
+                lateout("x0") ret,
+                clobber_abi("C"),
+            );
+        }
+        assert_eq!(ret, Eterm::small(101).0);
+        // Rust `advance()` must observe `Peeked::Ordinary` and `peeked_next` written
+        // by the single 64-bit fused store in `beamrt_recv_peek_thunk`.
+        p.mbox.advance();
+        assert_eq!(p.mbox.peek(), Some(Eterm::small(202)));
+    }
+
+    #[test]
+    fn recv_peek_thunk_defers_pending_exit_until_queue_empty() {
+        use crate::heap::OwnedTerm;
+        use crate::process::{PendingExit, Y_EXIT};
+        use crate::term::Eterm;
+
+        // Branch 1: non-empty ordinary queue + pending_exit set -> fast path returns
+        // the queued message without switching to the OS stack or triggering die_now.
+        let g = crate::scheduler::TestProcGuard::register(990_204);
+        let p = unsafe { g.cell.proc_mut() };
+        p.mbox.push(OwnedTerm::immediate(Eterm::small(55)), false);
+        p.pending_exit = PendingExit::Some(OwnedTerm::immediate(crate::atom::atom("killed")));
+        p.ctx.sched_os_sp = core::ptr::null_mut();
+        let ctx_ptr = p.ctx_ptr();
+        let ret: u64;
+        #[cfg(target_arch = "x86_64")]
+        unsafe {
+            core::arch::asm!(
+                "push r15",
+                "mov r15, rdi",
+                "call {thunk}",
+                "pop r15",
+                in("rdi") ctx_ptr,
+                thunk = sym beamrt_recv_peek_thunk,
+                lateout("rax") ret,
+                clobber_abi("C"),
+            );
+        }
+        #[cfg(target_arch = "aarch64")]
+        unsafe {
+            core::arch::asm!(
+                "str x28, [sp, #-16]!",
+                "mov x28, x3",
+                "bl {thunk}",
+                "ldr x28, [sp], #16",
+                in("x3") ctx_ptr,
+                thunk = sym beamrt_recv_peek_thunk,
+                lateout("x0") ret,
+                clobber_abi("C"),
+            );
+        }
+        assert_eq!(ret, Eterm::small(55).0);
+        assert!(p.pending_exit.is_some());
+        assert_eq!(p.mbox.remove().map(|m| m.term), Some(Eterm::small(55)));
+
+        // Branch 2: empty queue + pending_exit set -> label `30:` sees pending_exit
+        // and enters the slow path (`recv_peek_on_os` -> `die_now` -> `Y_EXIT`).
+        #[unsafe(naked)]
+        unsafe extern "C" fn peek_entry_trampoline() {
+            #[cfg(target_arch = "x86_64")]
+            core::arch::naked_asm!(
+                "call {thunk}",
+                "ud2",
+                thunk = sym beamrt_recv_peek_thunk,
+            );
+            #[cfg(target_arch = "aarch64")]
+            core::arch::naked_asm!(
+                "bl {thunk}",
+                "brk #0",
+                thunk = sym beamrt_recv_peek_thunk,
+            );
+        }
+
+        let stack = alloc_stack(64 * 1024);
+        let ctx_ptr = p.ctx_ptr();
+        p.switch_sp = unsafe {
+            init_stack(&stack, ctx_ptr, peek_entry_trampoline as *const () as usize)
+        };
+        unsafe { beamrt_ctx_switch_in(ctx_ptr) };
+        assert_eq!(p.yield_reason, Y_EXIT);
+        assert!(p.pending_exit.is_none());
+        assert_eq!(
+            p.exit_reason.as_ref().map(|r| r.term),
+            Some(crate::atom::atom("killed"))
+        );
+        free_stack(stack);
     }
 }

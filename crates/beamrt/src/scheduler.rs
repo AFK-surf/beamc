@@ -4259,11 +4259,11 @@ mod tests {
         let rt = runtime();
         let sched = &rt.schedulers[0];
         let now = rt.now_ns();
-        let entries_before = sched.spin_loop_entries.load(Ordering::Relaxed);
         let prev_oversub = rt
             .oversub
             .spin_backoff_until_ns
             .swap(now + 60_000_000_000, Ordering::Relaxed);
+        let entries_before = sched.spin_loop_entries.load(Ordering::Relaxed);
         rt.dirty_cpu.last_push_ns.store(now, Ordering::Relaxed);
         rt.dirty_cpu.in_flight.fetch_add(1, Ordering::Relaxed);
         let mut spinning = false;
