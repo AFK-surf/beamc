@@ -137,6 +137,28 @@ pub fn compile_ssa_timed(
     compile_ssa_timed_with_options(prog, target, witness, t, AssemblyOptions::default())
 }
 
+pub(crate) enum OwnedOrRef<'a, T> {
+    Owned(T),
+    Ref(&'a T),
+}
+
+impl<T> OwnedOrRef<'_, T> {
+    pub(crate) fn as_ref(&self) -> &T {
+        match self {
+            Self::Owned(v) => v,
+            Self::Ref(r) => r,
+        }
+    }
+}
+
+impl<T: Send + 'static> OwnedOrRef<'_, T> {
+    pub(crate) fn drop_owned_in_background(self) {
+        if let Self::Owned(v) = self {
+            drop_in_background(v);
+        }
+    }
+}
+
 fn compile_ssa_timed_with_options(
     prog: &SsaProgram,
     target: Target,
@@ -144,15 +166,13 @@ fn compile_ssa_timed_with_options(
     t: &mut Timings,
     options: AssemblyOptions<'_>,
 ) -> Result<CompiledProgram, CompileError> {
-    let low = pipeline::lower_program_par(prog)?;
-    t.mark("V4.lower_rt");
-    let mach = pipeline::select_program_par(&low, target, &witness.regalloc)?;
-    drop_in_background(low);
-    t.mark("V5.mach");
-    let out = pipeline::encode_program_par_with_options(&mach, target, options)?;
-    drop_in_background(mach);
-    t.mark("V6.encode");
-    Ok(out)
+    compile_ssa_timed_impl(
+        OwnedOrRef::Ref(prog),
+        target,
+        OwnedOrRef::Ref(witness),
+        t,
+        options,
+    )
 }
 
 /// Owned variant of [`compile_ssa_timed_with_options`] that releases `prog` right after
@@ -164,11 +184,28 @@ fn compile_ssa_timed_with_options_owned(
     t: &mut Timings,
     options: AssemblyOptions<'_>,
 ) -> Result<CompiledProgram, CompileError> {
-    let low = pipeline::lower_program_par(&prog)?;
-    drop_in_background(prog);
+    compile_ssa_timed_impl(
+        OwnedOrRef::Owned(prog),
+        target,
+        OwnedOrRef::Owned(witness),
+        t,
+        options,
+    )
+}
+
+fn compile_ssa_timed_impl(
+    prog: OwnedOrRef<'_, SsaProgram>,
+    target: Target,
+    witness: OwnedOrRef<'_, ProgramWitness>,
+    t: &mut Timings,
+    options: AssemblyOptions<'_>,
+) -> Result<CompiledProgram, CompileError> {
+    let low = pipeline::lower_program_par(prog.as_ref())?;
+    prog.drop_owned_in_background();
     t.mark("V4.lower_rt");
-    let mach = pipeline::select_program_par(&low, target, &witness.regalloc)?;
-    drop_in_background((low, witness));
+    let mach = pipeline::select_program_par(&low, target, &witness.as_ref().regalloc)?;
+    drop_in_background(low);
+    witness.drop_owned_in_background();
     t.mark("V5.mach");
     let out = pipeline::encode_program_par_with_options(&mach, target, options)?;
     drop_in_background(mach);
@@ -412,6 +449,10 @@ impl<T> JoinOnDrop<T> {
             .join()
             .unwrap_or_else(|e| std::panic::resume_unwind(e))
     }
+
+    pub(crate) fn into_inner(mut self) -> std::thread::JoinHandle<T> {
+        self.0.take().expect("JoinOnDrop already consumed")
+    }
 }
 
 impl<T> Drop for JoinOnDrop<T> {
@@ -438,7 +479,7 @@ fn compile_beams_deferred(
 ) -> Result<(BuildOutput, Vec<std::thread::JoinHandle<()>>), CompileError> {
     let fbip_path = fbip_stats_path(cache.is_some())?;
     let mut v3s = V3CacheStats::default();
-    let mut flushes: Vec<std::thread::JoinHandle<()>> = Vec::new();
+    let mut flushes: Vec<JoinOnDrop<()>> = Vec::new();
     // Preload the V3 and IRC cache packs while decode + lift.prepare run.
     // `backend_packs` (~450+ MiB at OTP scale) is intentionally deferred until after V3 finishes
     // (overlapped with `regalloc` instead) so it never stacks on top of the V3 memory peak.
@@ -466,22 +507,26 @@ fn compile_beams_deferred(
     let mut fbip_verified = 0;
     let (opt, witness, hits, misses, backend_packs) = if use_oracle {
         // Plan once (no regalloc), then V3 once, then IRC with the optional cache.
-        // Overlap the single-threaded no-escape parameter fixpoint with the pool-parallel
-        // passes (type inference, SROA return scan, WF check, V3 preparation) so parallel
-        // passes share the persistent worker pool without contending.
+        // Overlap the single-threaded no-escape parameter fixpoint and whole-program recursive-set
+        // SCC with the pool-parallel passes (type inference, WF check) so parallel passes share
+        // the persistent worker pool without contending and `recursive_set` is hidden off the
+        // critical path.
         let (inf, value_facts, pre, check, begin) = std::thread::scope(|s| {
-            let ne = s.spawn(|| beamc_oracle::escape::noescape_params(&ssa));
+            let ne_rec = s.spawn(|| {
+                let noescape_params = beamc_oracle::escape::noescape_params(&ssa);
+                let rec = beamc_core::opt::callgraph::recursive_set(&ssa);
+                (noescape_params, rec)
+            });
             let (inf, value_facts) = beamc_oracle::infer_values(&beam, &ssa);
             // `beam` (~300+ MB at OTP scale) is no longer needed once lifting, `infer_values`,
             // and `original_entries` extraction finish; release it off the critical path before V3.
             drop_in_background(beam);
-            let rec = beamc_core::opt::callgraph::recursive_set(&ssa);
-            let sroa_returns = beamc_oracle::plan::sroa_returns_with_rec(&ssa, &rec);
             let check = pipeline::wf_check_par(&ssa);
-            let begin = pipeline::begin_prepare_with_rec(&ssa, rec);
-            let noescape_params = ne
+            let (noescape_params, rec) = ne_rec
                 .join()
                 .unwrap_or_else(|e| std::panic::resume_unwind(e));
+            let sroa_returns = beamc_oracle::plan::sroa_returns_with_rec(&ssa, &rec);
+            let begin = pipeline::begin_prepare_with_rec(&ssa, rec);
             let pre = beamc_oracle::PrePlan::from_parts(noescape_params, sroa_returns);
             (inf, value_facts, pre, check, begin)
         });
@@ -530,9 +575,9 @@ fn compile_beams_deferred(
         // `prune_functions`, `regalloc`, or `backend_packs` loading.
         if let Some(v3) = v3_pack.take() {
             if v3s.stored > 0 {
-                flushes.push(std::thread::spawn(move || {
+                flushes.push(JoinOnDrop::new(std::thread::spawn(move || {
                     let _ = v3.flush();
-                }));
+                })));
             } else {
                 drop_in_background(v3);
             }
@@ -573,9 +618,9 @@ fn compile_beams_deferred(
                 // New entries are written while the backend runs (a failed cache write
                 // only costs future misses).
                 if r.2 > 0 {
-                    flushes.push(std::thread::spawn(move || {
+                    flushes.push(JoinOnDrop::new(std::thread::spawn(move || {
                         let _ = pack.flush();
-                    }));
+                    })));
                 } else {
                     drop_in_background(pack);
                 }
@@ -623,7 +668,7 @@ fn compile_beams_deferred(
             if stats.code_hits == stats.functions && stats.lower_hits == stats.functions {
                 drop_in_background(packs);
             } else {
-                flushes.push(std::thread::spawn(move || packs.flush()));
+                flushes.push(JoinOnDrop::new(std::thread::spawn(move || packs.flush())));
             }
             (program, stats)
         }
@@ -646,7 +691,7 @@ fn compile_beams_deferred(
             backend,
             v3: v3s,
         },
-        flushes,
+        flushes.into_iter().map(JoinOnDrop::into_inner).collect(),
     ))
 }
 

@@ -213,7 +213,16 @@ pub fn prune_executable_symbols(program: &mut CompiledProgram) {
         .retain(|s| s.global || refs.contains(s.name.as_str()));
 }
 
-pub fn write_elf<'p>(p: &'p CompiledProgram) -> Result<Vec<u8>, String> {
+const DEFAULT_PAR_RELOC_THRESHOLD: usize = 16_384;
+
+pub fn write_elf(p: &CompiledProgram) -> Result<Vec<u8>, String> {
+    write_elf_with_par_threshold(p, DEFAULT_PAR_RELOC_THRESHOLD)
+}
+
+fn write_elf_with_par_threshold<'p>(
+    p: &'p CompiledProgram,
+    par_reloc_threshold: usize,
+) -> Result<Vec<u8>, String> {
     let machine = match p.target {
         Target::LinuxX86_64 => EM_X86_64,
         Target::LinuxAArch64 => EM_AARCH64,
@@ -318,11 +327,15 @@ pub fn write_elf<'p>(p: &'p CompiledProgram) -> Result<Vec<u8>, String> {
         u64le(out, r.addend as u64);
     };
     let threads = crate::pipeline::worker_threads();
-    if threads > 1 && p.relocs.len() >= 16_384 {
+    if threads > 1 && p.relocs.len() >= par_reloc_threshold {
         // Resolve defined relocation targets in parallel across chunks (read-only `names` map).
         // Any undefined symbol (e.g. runtime helpers) is recorded as `(local_idx, reloc_idx)`
         // and patched in exact input order so `.symtab` and `.rela.text` stay byte-identical.
-        let chunk_len = (p.relocs.len() / (threads * 4)).max(2048);
+        let chunk_len = (p.relocs.len() / (threads * 4)).max(if par_reloc_threshold < 2048 {
+            1
+        } else {
+            2048
+        });
         let chunks: Vec<(usize, &[Relocation])> = p
             .relocs
             .chunks(chunk_len)
@@ -348,9 +361,7 @@ pub fn write_elf<'p>(p: &'p CompiledProgram) -> Result<Vec<u8>, String> {
                             0
                         }
                     };
-                    u64le(&mut buf, r.offset as u64);
-                    u64le(&mut buf, ((sym as u64) << 32) | ty as u64);
-                    u64le(&mut buf, r.addend as u64);
+                    emit(&mut buf, r, sym, ty);
                 }
                 Ok(RelaChunk { buf, undefs })
             });
@@ -621,4 +632,71 @@ pub fn read_section(obj: &[u8], want: &str) -> Option<Vec<u8>> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use beamc_core::encode::DefinedSymbol;
+
+    #[test]
+    fn parallel_rela_text_matches_sequential_with_duplicate_undefs() {
+        let mut symbols = Vec::new();
+        for i in 0..32u32 {
+            symbols.push(DefinedSymbol {
+                name: format!("fn_def_{i}"),
+                section: SymSection::Text,
+                offset: i * 16,
+                size: 16,
+                global: i % 2 == 0,
+                is_func: true,
+            });
+        }
+        // Interleave defined symbols, unique undefined symbols, and repeated undefined symbols
+        // across multiple chunks so both symbol-table insertion order and `.rela.text` patching
+        // are exercised under parallel execution.
+        let mut relocs = Vec::new();
+        for i in 0..96u32 {
+            let symbol = match i % 5 {
+                0 => format!("fn_def_{}", i % 32),
+                1 => "beamrt_shared_undef_a".to_string(),
+                2 => format!("beamrt_undef_{}", i % 7),
+                3 => "beamrt_shared_undef_b".to_string(),
+                _ => "beamrt_shared_undef_a".to_string(),
+            };
+            relocs.push(Relocation {
+                offset: i * 4,
+                kind: if i % 3 == 0 {
+                    RelocKind::X86PcRel32
+                } else {
+                    RelocKind::X86Pc32
+                },
+                symbol,
+                addend: -4,
+            });
+        }
+        let prog = CompiledProgram {
+            target: Target::LinuxX86_64,
+            text: vec![0x90; 512],
+            rodata: Vec::new(),
+            relro: Vec::new(),
+            relocs,
+            relro_relocs: vec![Relocation {
+                offset: 0,
+                kind: RelocKind::Abs64,
+                symbol: "beamrt_relro_undef".to_string(),
+                addend: 0,
+            }],
+            symbols,
+            stack_maps: Vec::new(),
+            pcln: Vec::new(),
+            funcs: Vec::new(),
+            atom_table: Vec::new(),
+            reflection_atoms: Vec::new(),
+            literal_bss_size: 0,
+        };
+        let seq = write_elf_with_par_threshold(&prog, usize::MAX).expect("seq elf");
+        let par = write_elf_with_par_threshold(&prog, 1).expect("par elf");
+        assert_eq!(seq, par, "parallel .rela.text must be byte-identical to sequential");
+    }
 }

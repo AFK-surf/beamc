@@ -169,3 +169,90 @@ pub(crate) fn decode_with_func_masks(
     }
     Ok((BeamProgram { modules }, reflection, total_pruned))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn build_minimal_beam(atom_tag: &[u8; 4], atom_payload: &[u8]) -> Vec<u8> {
+        let mut body = Vec::new();
+        body.extend_from_slice(b"BEAM");
+        let push_chunk = |out: &mut Vec<u8>, tag: &[u8; 4], data: &[u8]| {
+            out.extend_from_slice(tag);
+            out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+            out.extend_from_slice(data);
+            while !out.len().is_multiple_of(4) {
+                out.push(0);
+            }
+        };
+        push_chunk(&mut body, atom_tag, atom_payload);
+        // Minimal valid Code chunk (sub_size=16, version=0, max_op=3, labels=1, funcs=0, int_code_end=3)
+        let mut code = Vec::new();
+        code.extend_from_slice(&16u32.to_be_bytes());
+        code.extend_from_slice(&0u32.to_be_bytes());
+        code.extend_from_slice(&3u32.to_be_bytes());
+        code.extend_from_slice(&1u32.to_be_bytes());
+        code.extend_from_slice(&0u32.to_be_bytes());
+        code.push(3); // OP_INT_CODE_END
+        push_chunk(&mut body, b"Code", &code);
+        push_chunk(&mut body, b"StrT", &[]);
+        push_chunk(&mut body, b"ImpT", &0u32.to_be_bytes());
+        push_chunk(&mut body, b"ExpT", &0u32.to_be_bytes());
+
+        let mut out = Vec::with_capacity(8 + body.len());
+        out.extend_from_slice(b"FOR1");
+        out.extend_from_slice(&(body.len() as u32).to_be_bytes());
+        out.extend_from_slice(&body);
+        out
+    }
+
+    #[test]
+    fn read_beam_module_name_matches_decode_module() {
+        // 1. Standard AtU8 (positive count, 1-byte length)
+        let mut atu8_std = Vec::new();
+        atu8_std.extend_from_slice(&1i32.to_be_bytes());
+        atu8_std.push(7);
+        atu8_std.extend_from_slice(b"mod_std");
+        let beam_std = build_minimal_beam(b"AtU8", &atu8_std);
+        assert_eq!(
+            read_beam_module_name(&beam_std),
+            Some(beam::decode_module(&beam_std).expect("decode std AtU8").name)
+        );
+
+        // 2. Compact AtU8 (OTP 28+ negative count, 1-byte u-tag length <= 15)
+        let mut atu8_c1 = Vec::new();
+        atu8_c1.extend_from_slice(&(-1i32).to_be_bytes());
+        atu8_c1.push(6u8 << 4);
+        atu8_c1.extend_from_slice(b"mod_c1");
+        let beam_c1 = build_minimal_beam(b"AtU8", &atu8_c1);
+        assert_eq!(
+            read_beam_module_name(&beam_c1),
+            Some(beam::decode_module(&beam_c1).expect("decode compact-1 AtU8").name)
+        );
+
+        // 3. Compact AtU8 (OTP 28+ negative count, 2-byte u-tag length > 15)
+        let long_name = "module_with_compact_two_byte_len";
+        let n = long_name.len();
+        let mut atu8_c2 = Vec::new();
+        atu8_c2.extend_from_slice(&(-1i32).to_be_bytes());
+        atu8_c2.push((((n >> 8) as u8) << 5) | 0x08);
+        atu8_c2.push((n & 0xff) as u8);
+        atu8_c2.extend_from_slice(long_name.as_bytes());
+        let beam_c2 = build_minimal_beam(b"AtU8", &atu8_c2);
+        assert_eq!(
+            read_beam_module_name(&beam_c2),
+            Some(beam::decode_module(&beam_c2).expect("decode compact-2 AtU8").name)
+        );
+
+        // 4. Legacy Latin-1 Atom chunk (includes non-ASCII byte 0xE9 -> 'é')
+        let mut atom_latin1 = Vec::new();
+        atom_latin1.extend_from_slice(&1i32.to_be_bytes());
+        atom_latin1.push(4);
+        atom_latin1.extend_from_slice(&[b'c', b'a', b'f', 0xe9]);
+        let beam_latin1 = build_minimal_beam(b"Atom", &atom_latin1);
+        assert_eq!(
+            read_beam_module_name(&beam_latin1),
+            Some(beam::decode_module(&beam_latin1).expect("decode Atom").name)
+        );
+    }
+}

@@ -501,7 +501,7 @@ impl FuncState {
         fi: usize,
         round: u32,
         rets_snap: &[Vec<ValFact>],
-        rets_known_snap: &[Vec<bool>],
+        rets_all_known_snap: &[bool],
         rstamp: &[u32],
         roots: &[bool],
         seeds: &[i64],
@@ -558,7 +558,7 @@ impl FuncState {
                     if let SsaInstr::CallDirect { callee, args, .. } = ins {
                         let c = callee.0 as usize;
                         self.record_call(c, args, roots, chunk_out);
-                        if !rets_known_snap[c].iter().all(|k| *k) {
+                        if !rets_all_known_snap[c] {
                             continue;
                         }
                     }
@@ -613,7 +613,7 @@ impl FuncState {
                     SsaTerm::TailCallDirect { callee, args } => {
                         let c = callee.0 as usize;
                         self.record_call(c, args, roots, chunk_out);
-                        if rets_known_snap[c].iter().all(|k| *k) {
+                        if rets_all_known_snap[c] {
                             // Well-formed SSA guarantees caller and tail-callee share the same
                             // return arity; `take(n_rets)` guards against malformed inputs
                             // without panicking before `wf_check_par` rejects them.
@@ -647,7 +647,8 @@ struct Solver<'a> {
     roots: Vec<bool>,
     /// Read-only return-fact snapshots visible during a BSP round; updated in the merge phase.
     rets_snap: Vec<Vec<ValFact>>,
-    rets_known_snap: Vec<Vec<bool>>,
+    /// Compact `rets_known[fi].iter().all(|&k| k)` snapshot (1 byte per function vs `Vec<Vec<bool>>`).
+    rets_all_known_snap: Vec<bool>,
     /// BSP round + 1 when a function's return facts last changed.
     rstamp: Vec<u32>,
     round: u32,
@@ -670,7 +671,7 @@ impl<'a> Solver<'a> {
 
     fn publish_ret_change(&mut self, fi: usize, stamp: u32) {
         self.rets_snap[fi].copy_from_slice(&self.states[fi].rets);
-        self.rets_known_snap[fi].copy_from_slice(&self.states[fi].rets_known);
+        self.rets_all_known_snap[fi] = self.states[fi].rets_known.iter().all(|&k| k);
         self.rstamp[fi] = stamp;
         for &(caller, p) in self.ret_readers.get(fi) {
             self.states[caller as usize].pending[(p >> 6) as usize] |= 1u64 << (p & 63);
@@ -698,7 +699,7 @@ impl<'a> Solver<'a> {
                         fi,
                         round,
                         &self.rets_snap,
-                        &self.rets_known_snap,
+                        &self.rets_all_known_snap,
                         &self.rstamp,
                         &self.roots,
                         self.seeds,
@@ -732,7 +733,7 @@ impl<'a> Solver<'a> {
                     (0..n_tasks).map(|_| Mutex::new(ChunkOut::default())).collect();
                 let p = self.p;
                 let rets_snap = &self.rets_snap;
-                let rets_known_snap = &self.rets_known_snap;
+                let rets_all_known_snap = &self.rets_all_known_snap;
                 let rstamp = &self.rstamp;
                 let roots = &self.roots;
                 let seeds = self.seeds;
@@ -754,7 +755,7 @@ impl<'a> Solver<'a> {
                                 fi,
                                 round,
                                 rets_snap,
-                                rets_known_snap,
+                                rets_all_known_snap,
                                 rstamp,
                                 roots,
                                 seeds,
@@ -822,22 +823,26 @@ impl<'a> Solver<'a> {
             }
             let f = &p.functions[fi];
             let fs = &states[fi];
-            let mut ds = Vec::new();
-            for (b, blk) in f.blocks.iter().enumerate() {
-                if !fs.exec[b] {
-                    continue;
-                }
-                for v in &blk.params {
-                    if !fs.known[v.0 as usize] {
-                        fix.push(*v);
+            // Fast path: skip walking blocks and calling `ir::instr_defs` when every value in
+            // this function is already known (true for >95% of functions after `solve`).
+            if fs.known.iter().any(|&k| !k) {
+                let mut ds = Vec::new();
+                for (b, blk) in f.blocks.iter().enumerate() {
+                    if !fs.exec[b] {
+                        continue;
                     }
-                }
-                for ins in &blk.instrs {
-                    ds.clear();
-                    ir::instr_defs(ins, &mut ds);
-                    for d in &ds {
-                        if !fs.known[d.0 as usize] {
-                            fix.push(*d);
+                    for v in &blk.params {
+                        if !fs.known[v.0 as usize] {
+                            fix.push(*v);
+                        }
+                    }
+                    for ins in &blk.instrs {
+                        ds.clear();
+                        ir::instr_defs(ins, &mut ds);
+                        for d in &ds {
+                            if !fs.known[d.0 as usize] {
+                                fix.push(*d);
+                            }
                         }
                     }
                 }
@@ -924,6 +929,7 @@ pub(crate) fn infer_seeded_with_threads(
     let nf = p.functions.len();
     struct Per {
         state: FuncState,
+        rets_snap: Vec<ValFact>,
         /// `MakeFun` targets (address-taken functions).
         made: Vec<u32>,
         /// `(callee, (this function, RPO position))` of every block reading a callee's
@@ -1007,6 +1013,7 @@ pub(crate) fn infer_seeded_with_threads(
                 inputs,
                 thresholds: Vec::new(),
             },
+            rets_snap: vec![ValFact::Any; nr],
             made,
             reads_ret,
             callees,
@@ -1040,18 +1047,18 @@ pub(crate) fn infer_seeded_with_threads(
 
     let mut states = Vec::with_capacity(nf);
     let mut rets_snap = Vec::with_capacity(nf);
-    let mut rets_known_snap = Vec::with_capacity(nf);
+    let mut rets_all_known_snap = Vec::with_capacity(nf);
+    let mut per_garbage = Vec::with_capacity(nf);
     for x in per.into_iter() {
         for &c in &x.made {
             if (c as usize) < nf {
                 roots[c as usize] = true;
             }
         }
-        let nr = x.state.rets.len();
-        rets_snap.push(vec![ValFact::Any; nr]);
-        rets_known_snap.push(vec![false; nr]);
+        rets_all_known_snap.push(x.state.rets_known.is_empty());
+        rets_snap.push(x.rets_snap);
         states.push(x.state);
-        drop(x.made);
+        per_garbage.push((x.made, x.reads_ret, x.callees));
     }
 
     let mut s = Solver {
@@ -1062,7 +1069,7 @@ pub(crate) fn infer_seeded_with_threads(
         live: vec![false; nf],
         roots,
         rets_snap,
-        rets_known_snap,
+        rets_all_known_snap,
         rstamp: vec![0u32; nf],
         round: 0,
         ret_readers,
@@ -1095,7 +1102,7 @@ pub(crate) fn infer_seeded_with_threads(
         live,
         roots,
         rets_snap,
-        rets_known_snap,
+        rets_all_known_snap,
         rstamp,
         ret_readers,
         callers,
@@ -1139,10 +1146,11 @@ pub(crate) fn infer_seeded_with_threads(
     };
     std::thread::spawn(move || {
         drop((
+            per_garbage,
             garbage,
             roots,
             rets_snap,
-            rets_known_snap,
+            rets_all_known_snap,
             rstamp,
             ret_readers,
             callers,

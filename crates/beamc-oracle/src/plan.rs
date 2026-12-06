@@ -540,32 +540,61 @@ pub fn sroa_returns_with_rec(
     recursive: &beamc_core::opt::util::BitSet,
 ) -> Vec<SroaReturnPlan> {
     let nf = p.functions.len();
-    // `(caller_idx, block_idx, dst)` for each single-result direct call to `callee`.
-    let mut callers_of: Vec<Vec<(u32, u32, ValId)>> = (0..nf).map(|_| Vec::new()).collect();
-    for (gi, g) in p.functions.iter().enumerate() {
-        for (bi, b) in g.blocks.iter().enumerate() {
-            for i in &b.instrs {
-                if let SsaInstr::CallDirect { callee, dsts, .. } = i {
-                    let c = callee.0 as usize;
-                    if c < nf && dsts.len() == 1 {
-                        callers_of[c].push((gi as u32, bi as u32, dsts[0]));
-                    }
-                }
-            }
-        }
-    }
-    // Per candidate (Track 9B: on all cores, in function order).
-    crate::parallel::par_map_n(nf, |fi| {
+    // Filter SROA return candidates in parallel first: only a tiny fraction of functions return a
+    // fresh tuple within `SROA_HOT_MAX`, so we avoid building `callers_of` for the remaining ~98%.
+    let cand_arities: Vec<Option<(usize, u32)>> = crate::parallel::par_map_n(nf, |fi| {
         let f = &p.functions[fi];
         let size = ir::instr_count(f);
         if size > SROA_HOT_MAX {
             return None;
         }
         let arity = tuple_arity(f)?;
-        if !sroa::returns_fresh_tuple(f, arity) {
-            return None;
+        sroa::returns_fresh_tuple(f, arity).then_some((size, arity))
+    });
+    let mut cand_slot = vec![u32::MAX; nf];
+    let mut cands: Vec<(usize, usize, u32)> = Vec::new();
+    for (fi, entry) in cand_arities.into_iter().enumerate() {
+        if let Some((size, arity)) = entry {
+            let fid = p.functions[fi].id.0 as usize;
+            if fid < nf {
+                cand_slot[fid] = cands.len() as u32;
+                cands.push((fi, size, arity));
+            }
         }
-        let sites = &callers_of[f.id.0 as usize];
+    }
+    if cands.is_empty() {
+        return Vec::new();
+    }
+    // Collect `(caller_idx, block_idx, dst)` only for calls targeting a candidate function.
+    let per_caller: Vec<Vec<(u32, u32, u32, ValId)>> = crate::parallel::par_map_n(nf, |gi| {
+        let g = &p.functions[gi];
+        let mut hits = Vec::new();
+        for (bi, b) in g.blocks.iter().enumerate() {
+            for i in &b.instrs {
+                if let SsaInstr::CallDirect { callee, dsts, .. } = i {
+                    let c = callee.0 as usize;
+                    if c < nf && dsts.len() == 1 {
+                        let slot = cand_slot[c];
+                        if slot != u32::MAX {
+                            hits.push((slot, gi as u32, bi as u32, dsts[0]));
+                        }
+                    }
+                }
+            }
+        }
+        hits
+    });
+    let mut callers_of: Vec<Vec<(u32, u32, ValId)>> =
+        (0..cands.len()).map(|_| Vec::new()).collect();
+    for hits in per_caller {
+        for (slot, gi, bi, dst) in hits {
+            callers_of[slot as usize].push((gi, bi, dst));
+        }
+    }
+    // Evaluate candidates in parallel, preserving function order.
+    crate::parallel::par_map_n(cands.len(), |ci| {
+        let (fi, size, arity) = cands[ci];
+        let sites = &callers_of[ci];
         let used = sites.iter().any(|&(gi, bi, dst)| {
             let caller = &p.functions[gi as usize];
             if !sroa::only_tuple_gets(caller, dst, arity) {
@@ -577,7 +606,10 @@ pub fn sroa_returns_with_rec(
             let loops = cfg::natural_loops(caller, &cfg::build(caller));
             loops.depth[bi as usize] > 0
         });
-        used.then_some(SroaReturnPlan { func: f.id, arity })
+        used.then_some(SroaReturnPlan {
+            func: p.functions[fi].id,
+            arity,
+        })
     })
     .into_iter()
     .flatten()
