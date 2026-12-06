@@ -14,6 +14,7 @@ def FallsThrough (m : MState) : mach.MachOp → Prop
   | .MovRR d s | .AluRR _ d s | .CmpRR d s
   | .Load d s _ | .Store d s _ | .Lea d s _ => IsGpr d ∧ IsGpr s
   | .MovRI d _ | .AluRI _ d _ | .CmpRI d _ | .Shift _ d _ => IsGpr d
+  | .SetCC cc dst => IsGpr dst ∧ (m.condition cc).isSome
   | .Jcc cc _ => m.condition cc = some false
   | .Label _ => True
   | _ => False
@@ -22,6 +23,12 @@ theorem fallsThrough_step {code : List mach.MachOp} {m : MState} {op : mach.Mach
     (atOp : code[m.pc]? = some op) (h : FallsThrough m op) :
     MachStep code m (effOp op m).adv := by
   cases op <;> simp only [FallsThrough] at h
+  case SetCC cc dst =>
+    obtain ⟨reg, cond⟩ := h
+    cases test : m.condition cc with
+    | none => simp [test] at cond
+    | some result =>
+      simpa [effOp, test] using MachStep.setCC atOp reg test
   all_goals
     first
     | exact MachStep.movRR atOp h.1 h.2

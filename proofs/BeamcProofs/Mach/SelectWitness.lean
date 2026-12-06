@@ -9,6 +9,10 @@ import BeamcProofs.Mach.SelectConvert
 import BeamcProofs.Mach.SelectFragments
 import BeamcProofs.Mach.SelectHeap
 
+import BeamcProofs.Mach.SelectCalls
+import BeamcProofs.Mach.SelectCompare
+import BeamcProofs.Mach.SelectTuple
+
 /-!
 The `BeamcProofs.+` glob in `lakefile.toml` builds these selector proofs. `scripts/audit.sh`
 also imports this entry point and audits both its proof dependencies and the four
@@ -1524,5 +1528,253 @@ theorem subtract_if_blocks_return (m : MState) (entry : m.pc = 3) :
     obtain ⟨last, finished⟩ := finish
     exact ⟨out, last, selectedAt, aligned,
       Eq.mpr (congrArg (fun ops => returns ops last) code) finished⟩
+
+private def subtractEntryStart : mach.Sel :=
+  { subtractBlockStart with ops := alloc.vec.Vec.new _, cold := alloc.vec.Vec.new _ }
+
+private def subtractGrowCheck : List mach.MachOp :=
+  stackGrowCheck mach.X86_REGS (-24)#i32 4#u32 5#u32
+
+private def subtractGrowCold : List mach.MachOp :=
+  [.Label 4#u32, .GrowStack 8#u32, .Jmp 5#u32]
+
+private def subtractEntryLabelled : mach.Sel :=
+  { subtractEntryStart with next_label := 4#u32 }
+
+private def subtractEntryFast : mach.Sel :=
+  { subtractEntryLabelled with propagate := 3#u32 }
+
+private theorem subtractEntryLabel : mach.new_label subtractEntryStart = ok (3#u32, subtractEntryLabelled) := by
+  rcases System.Platform.numBits_eq with h | h <;> (conv_lhs => cbv) <;> conv_rhs => cbv
+
+private theorem subtractEntryFastRun : mach.emit_entry_fast_return subtractEntryFast = ok subtractEntryFast := by
+  rcases System.Platform.numBits_eq with h | h <;> (conv_lhs => cbv) <;> conv_rhs => cbv
+
+private theorem subtractPrologueSucceeds :
+    (Aeneas.Std.Option.ofResult (mach.emit_function_prologue subtractEntryStart)).isSome := by
+  rcases System.Platform.numBits_eq with h | h <;> conv_lhs => cbv
+
+private def subtractPrologueResult :=
+  (Aeneas.Std.Option.ofResult (mach.emit_function_prologue subtractEntryStart)).get subtractPrologueSucceeds
+
+private def subtractPrologue : mach.Sel := subtractPrologueResult.2
+
+private theorem subtractPrologueOK : subtractPrologueResult.1 = core.result.Result.Ok 0#usize := by
+  rcases System.Platform.numBits_eq with h | h <;> (conv_lhs => cbv) <;> conv_rhs => cbv
+
+private theorem subtractPrologueRun :
+    mach.emit_function_prologue subtractEntryStart = ok (.Ok 0#usize, subtractPrologue) := by
+  change mach.emit_function_prologue subtractEntryStart =
+    ok (core.result.Result.Ok 0#usize, subtractPrologueResult.2)
+  rw [← subtractPrologueOK]
+  exact subtractResultOfSome (by simp [subtractPrologueResult])
+
+private theorem subtractPrologueRows : subtractPrologue.ops.val =
+    subtractGrowCheck ++ [.FrameEnter 8#u32, .MovRR 1#u8 7#u8, .MovRR 0#u8 6#u8] := by
+  rcases System.Platform.numBits_eq with h | h <;> (conv_lhs => cbv) <;> conv_rhs => cbv
+
+private def subtractEntryBlockRun :=
+  mach.select_function_blocks subtractPrologue subtractLive subtractSafepointRows 0#usize
+
+private def subtractEntrySelectedOption : Option mach.Sel :=
+  match Aeneas.Std.Option.ofResult subtractEntryBlockRun with
+  | some (.Ok selected) => some selected
+  | _ => none
+
+private theorem subtractEntryBlockSucceeds : subtractEntrySelectedOption.isSome := by
+  rcases System.Platform.numBits_eq with h | h <;> conv_lhs => cbv
+
+private def subtractEntrySelected : mach.Sel := subtractEntrySelectedOption.get subtractEntryBlockSucceeds
+
+private theorem subtractEntrySelectRun :
+    mach.select_function_blocks subtractPrologue subtractLive subtractSafepointRows 0#usize =
+      ok (.Ok subtractEntrySelected) := by
+  change subtractEntryBlockRun = _
+  apply subtractResultOfSome
+  have valid : subtractEntrySelectedOption = some subtractEntrySelected := by
+    simp [subtractEntrySelected]
+  unfold subtractEntrySelectedOption at valid
+  split at valid
+  · rename_i actual eq
+    rw [Option.some.inj valid] at eq
+    exact eq
+  · contradiction
+
+private theorem subtractEntryRawRows : subtractEntrySelected.ops.val =
+    subtractGrowCheck ++ subtractBlockCode := by
+  rcases System.Platform.numBits_eq with h | h <;> (conv_lhs => cbv) <;> conv_rhs => cbv
+
+private theorem subtractEntryColdRows : subtractEntrySelected.cold.val = subtractGrowCold := by
+  rcases System.Platform.numBits_eq with h | h <;> (conv_lhs => cbv) <;> rfl
+
+private theorem subtractOmitStack :
+    omitStackGrowth 8#u32 subtractEntrySelected.ops subtractEntrySelected.cold = ok true := by
+  rcases System.Platform.numBits_eq with h | h <;> conv_lhs => cbv
+
+private def subtractMergeRun :=
+  mach.merge_function_ops 8#u32 0#usize subtractEntrySelected.ops subtractEntrySelected.cold
+
+private theorem subtractMergeSucceeds : (Aeneas.Std.Option.ofResult subtractMergeRun).isSome := by
+  rcases System.Platform.numBits_eq with h | h <;> conv_lhs => cbv
+
+private def subtractMerged :=
+  (Aeneas.Std.Option.ofResult subtractMergeRun).get subtractMergeSucceeds
+
+private theorem subtractMergedRun :
+    mach.merge_function_ops 8#u32 0#usize subtractEntrySelected.ops subtractEntrySelected.cold =
+      ok subtractMerged := by
+  change subtractMergeRun = ok subtractMerged
+  exact subtractResultOfSome (by simp [subtractMerged])
+
+open BeamcProofs.Sim (effOp)
+open BeamcProofs.Sim.SsaToMach.MachLowerMoveEffects (applyMoveOps MoveExecutable)
+
+private def subtractCopyOps : List mach.MachOp := [.MovRR 1#u8 7#u8, .MovRR 0#u8 6#u8]
+
+private def subtractNormalizedPrelude : List mach.MachOp := [.FrameEnter 8#u32] ++ subtractCopyOps
+
+private def subtractBody := subtractBlockCode.drop 3
+
+private theorem subtractBodyTargets : BodyTargets subtractBlockCode 3 := by
+  intro pc k label inside jump hit
+  have beforeEnd : pc < subtractBlockCode.length := by
+    rcases jump with read | ⟨_, read⟩ <;> exact (List.getElem?_eq_some_iff.mp read).choose
+  change pc < 13 at beforeEnd
+  interval_cases pc <;> rcases jump with read | ⟨_, read⟩ <;>
+    simp [subtractBlockCode] at read
+  have labelAt : label = 1#u32 := read.2.symm
+  rw [labelAt] at hit
+  rcases subtractBlockLabels hit with ⟨_, h⟩ | ⟨_, h⟩ | ⟨rfl, _⟩
+  · contradiction
+  · contradiction
+  · decide
+
+private theorem subtractRawTargets :
+    BodyTargets subtractEntrySelected.ops.val subtractPrologue.ops.val.length := by
+  rw [subtractEntryRawRows, subtractPrologueRows]
+  have n : subtractGrowCheck.length = 5 := rfl
+  intro pc k label inside jump hit
+  have beforeEnd : pc < (subtractGrowCheck ++ subtractBlockCode).length := by
+    rcases jump with read | ⟨_, read⟩ <;> exact (List.getElem?_eq_some_iff.mp read).choose
+  change 8 ≤ pc at inside
+  change pc < 18 at beforeEnd
+  interval_cases pc <;> rcases jump with read | ⟨_, read⟩ <;>
+    simp [subtractGrowCheck, stackGrowCheck, subtractBlockCode] at read
+  have labelAt : label = 1#u32 := read.2.symm
+  rw [labelAt] at hit
+  have afterGrow : 5 ≤ k := by
+    by_contra! early
+    interval_cases k <;> simp [LabelAt, subtractGrowCheck, stackGrowCheck, subtractBlockCode] at hit
+  rw [LabelAt, List.getElem?_append_right (by simpa only [n] using afterGrow)] at hit
+  rcases subtractBlockLabels hit with ⟨_, h⟩ | ⟨_, h⟩ | ⟨nine, _⟩
+  · contradiction
+  · contradiction
+  · change 8 ≤ k
+    rw [n] at nine
+    omega
+
+private theorem subtractRawReturn (m : MState) (atBlock : m.pc = subtractPrologue.ops.val.length) :
+    ∃ last, Star (machLTS subtractEntrySelected.ops.val) m [] last ∧
+      subtractEntrySelected.ops.val[last.pc]? = some (.FrameExit 8#u32) ∧
+      subtractEntrySelected.ops.val[last.pc + 1]? = some .Ret ∧
+      last.regs 0 = if m.regs 1 = 0#64 then m.regs 0 else m.regs 0 - m.regs 2 := by
+  let ready := m.goto 3
+  obtain ⟨selected, last, selectedAt, _, trace, exitAt, retAt, value⟩ :=
+    subtract_if_blocks_return ready rfl
+  have writes := subtractBlockCodeRun
+  change (do
+    let selected ← mach.select_function_blocks subtractBlockStart subtractLive subtractSafepointRows 0#usize
+    match selected with
+    | .Ok out => ok (some out.ops.val)
+    | .Err _ => ok none) = ok (some subtractBlockCode) at writes
+  rw [selectedAt, bind_ok] at writes
+  have code : selected.ops.val = subtractBlockCode := Option.some.inj (Result.ok_injective writes)
+  rw [code] at trace exitAt retAt
+  have oldRows : subtractBlockCode = subtractNormalizedPrelude ++ subtractBody := rfl
+  have actualRows : subtractEntrySelected.ops.val = subtractPrologue.ops.val ++ subtractBody ++ [] := by
+    rw [subtractEntryRawRows, subtractPrologueRows, List.append_nil, oldRows]
+    rfl
+  obtain ⟨steps, inBody⟩ := relocate_mach_trace oldRows actualRows subtractBodyTargets trace (by change 3 ≤ 3; decide)
+  have same : relocatePC subtractNormalizedPrelude.length subtractPrologue.ops.val.length ready = m := by
+    cases m
+    simp [ready, relocatePC, MState.goto, subtractNormalizedPrelude, subtractCopyOps] at atBlock ⊢
+    exact atBlock.symm
+  rw [same] at steps
+  refine ⟨relocatePC subtractNormalizedPrelude.length subtractPrologue.ops.val.length last,
+    steps, merge_suffix_lookup oldRows actualRows inBody exitAt, ?_, value⟩
+  have increment : last.pc + 1 - subtractNormalizedPrelude.length + subtractPrologue.ops.val.length =
+      last.pc - subtractNormalizedPrelude.length + subtractPrologue.ops.val.length + 1 := by omega
+  simpa only [relocatePC, MState.goto, increment] using
+    merge_suffix_lookup oldRows actualRows (by omega : subtractNormalizedPrelude.length ≤ last.pc + 1) retAt
+
+/-- The general entry theorem runs the actual three-block selection from the
+    incoming argument registers through either return path. -/
+theorem subtract_if_merged_from_entry (m : MState) (entry : m.pc = 0) :
+    mach.emit_function_prologue subtractEntryStart = ok (.Ok 0#usize, subtractPrologue) ∧
+    mach.select_function_blocks subtractPrologue subtractLive subtractSafepointRows 0#usize =
+      ok (.Ok subtractEntrySelected) ∧
+    mach.merge_function_ops 8#u32 0#usize subtractEntrySelected.ops subtractEntrySelected.cold =
+      ok subtractMerged ∧
+    ∃ last, Star (functionLTS .LinuxX86_64 4#u8 subtractMerged.val) m [] last ∧
+      subtractMerged.val[last.pc]? = some (.FrameExit 8#u32) ∧
+      subtractMerged.val[last.pc + 1]? = some .Ret ∧
+      last.regs 0 = if m.regs 7 = 0#64 then m.regs 6 else m.regs 6 - m.regs 2 := by
+  refine ⟨subtractPrologueRun, subtractEntrySelectRun, subtractMergedRun, ?_⟩
+  have rows : subtractPrologue.ops.val = subtractEntryFast.ops.val ++ subtractGrowCheck ++
+      [.FrameEnter subtractEntryStart.frame] ++ subtractCopyOps := subtractPrologueRows
+  have hotRows : subtractEntrySelected.ops.val = subtractPrologue.ops.val ++ subtractBody := by
+    rw [subtractEntryRawRows, subtractPrologueRows]
+    rfl
+  have coldSize : 3 ≤ subtractEntrySelected.cold.val.length := by rw [subtractEntryColdRows]; decide
+  have copies : ∀ op ∈ subtractCopyOps, MoveExecutable op := by
+    intro op member
+    simp [subtractCopyOps] at member
+    rcases member with rfl | rfl <;>
+      exact ⟨Or.inl (by unfold BeamcProofs.Sim.IsGpr; decide),
+        Or.inl (by unfold BeamcProofs.Sim.IsGpr; decide)⟩
+  have stackReg : subtractEntryStart.ri.sp = 4#u8 := by
+    simp [subtractEntryStart, subtractBlockStart, answerBlockSel, mach.X86_REGS]
+  rw [← stackReg]
+  change ∃ last, Star (functionLTS subtractEntryStart.target subtractEntryStart.ri.sp subtractMerged.val)
+    m [] last ∧ subtractMerged.val[last.pc]? = some (.FrameExit 8#u32) ∧
+    subtractMerged.val[last.pc + 1]? = some .Ret ∧
+    last.regs 0 = if m.regs 7 = 0#64 then m.regs 6 else m.regs 6 - m.regs 2
+  refine select_function_entry_refines (Q := fun state =>
+    state.regs 0 = if m.regs 7 = 0#64 then m.regs 6 else m.regs 6 - m.regs 2)
+    (returnFrame := 8#u32) subtractEntryLabel subtractEntryFastRun rfl subtractPrologueRun
+    subtractEntrySelectRun subtractMergedRun subtractOmitStack rows rfl coldSize hotRows
+    subtractRawTargets entry trivial copies ?_ ?_
+  · intro ready readyPC initial _
+    obtain ⟨last, trace, exitAt, retAt, value⟩ := subtractRawReturn ready readyPC
+    have registers := congrArg MState.regs initial
+    change ready.regs = _ at registers
+    refine ⟨last, trace, exitAt, retAt, ?_⟩
+    rw [value, registers]
+    simp [subtractEntryStart, subtractBlockStart, answerBlockSel, mach.X86_REGS,
+      fragmentState, subtractEntryFast, subtractEntryLabelled, frameEffect, subtractCopyOps,
+      applyMoveOps, effOp, MState.goto, MState.adv, MState.set, MState.setFlags]
+  · intro state a b related
+    exact related
+
+/-- The final, peepholed production function starts at PC zero and reaches
+    either of its physical return sequences with the source-level result. -/
+theorem subtract_if_selected_from_entry (m : MState) (entry : m.pc = 0) :
+    mach.select_function subtractProgram 0#usize .LinuxX86_64 subtractWitnesses
+      (Slice.from [true] (by scalar_tac)) false = ok (.Ok subtractMach) ∧
+    ∃ last, Star (functionLTS .LinuxX86_64 4#u8 subtractMach.ops.val) m [] last ∧
+      subtractMach.ops.val[last.pc]? = some (.FrameExit 8#u32) ∧
+      subtractMach.ops.val[last.pc + 1]? = some .Ret ∧
+      last.regs 0 = if m.regs 7 = 0#64 then m.regs 6 else m.regs 6 - m.regs 2 := by
+  let ready := (frameEffect .LinuxX86_64 4#u8 true 8#u32 m).adv
+  have one : ready.pc = 1 := by simpa [ready, frameEffect, MState.adv, MState.set, MState.setFlags] using entry
+  have frame : FunctionStep .LinuxX86_64 4#u8 subtractMach.ops.val m ready := by
+    apply FunctionStep.enterFrame
+    rw [entry]
+    rfl
+  obtain ⟨last, trace, exitAt, retAt, value⟩ := subtract_if_returns ready one
+  have enter : Star (functionLTS .LinuxX86_64 4#u8 subtractMach.ops.val) m [] ready :=
+    Spec.Mach.Star.single (e := none) ⟨rfl, frame⟩
+  refine ⟨select_subtract_if, last, enter.trans (local_function_trace trace), exitAt, retAt, ?_⟩
+  simpa [ready, frameEffect, MState.adv, MState.set, MState.setFlags] using value
 
 end BeamcProofs.Mach.SelectRefinement
