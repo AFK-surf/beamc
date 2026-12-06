@@ -435,6 +435,9 @@ pub struct PhysMachFunction {
     pub nrets: u32,
     /// Full frame size in bytes (x86-64: excludes the return address; AArch64: includes saved LR).
     pub frame_size: u32,
+    /// Bitmask of canonical callee-saved GPRs saved by this function's prologue and restored by
+    /// every `FrameExit` (x86-64: bits 0..3 = rbx/rbp/r12; AArch64: bits 0..7 = x19..x25).
+    pub saved_csr_mask: u8,
     pub num_labels: u32,
     pub ops: Vec<MachOp>,
     pub jump_tables: Vec<JumpTable>,
@@ -475,11 +478,19 @@ pub struct RegInfo {
 }
 
 pub const X86_ALLOC: [u8; 10] = [0, 1, 2, 3, 5, 6, 7, 8, 9, 12];
+/// Canonical x86-64 callee-saved GPRs: bit 0 = rbx (3), bit 1 = rbp (5), bit 2 = r12 (12).
+/// Matches `beamrt::gc::CSR_COUNT` and `Process::cs_regs[0..3]`.
+pub const X86_CSR: [u8; 3] = [3, 5, 12];
+/// x86-64 allocatable GPRs ordered caller-saved first (`0..7`), then callee-saved (`7..10`).
+pub const X86_ALLOC_ORDERED: [u8; 10] = [0, 1, 2, 6, 7, 8, 9, 3, 5, 12];
 pub const X86_ARGS: [u8; 6] = [7, 6, 2, 1, 8, 9];
 pub const X86_RETS: [u8; 6] = [0, 2, 1, 6, 7, 8];
 pub const A64_ALLOC: [u8; 22] = [
     0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 19, 20, 21, 22, 23, 24, 25,
 ];
+/// Canonical AArch64 callee-saved GPRs: bits 0..7 = x19..x25.
+/// Matches `beamrt::gc::CSR_COUNT` and `Process::cs_regs[0..7]`.
+pub const A64_CSR: [u8; 7] = [19, 20, 21, 22, 23, 24, 25];
 pub const A64_ARGS: [u8; 8] = [0, 1, 2, 3, 4, 5, 6, 7];
 /// x86-64 allocatable FP registers `xmm0..xmm13` (all caller-saved in System V);
 /// `xmm14` / `xmm15` are the FP scratch registers.
@@ -530,6 +541,55 @@ pub fn reg_info(t: Target) -> RegInfo {
         Target::LinuxX86_64 => X86_REGS,
         Target::LinuxAArch64 | Target::MacOSAArch64 => A64_REGS,
     }
+}
+
+/// Allocatable GPRs ordered caller-saved first, then canonical callee-saved CSRs.
+pub fn alloc_gprs_ordered(t: Target) -> &'static [u8] {
+    match t {
+        Target::LinuxX86_64 => &X86_ALLOC_ORDERED,
+        Target::LinuxAArch64 | Target::MacOSAArch64 => &A64_ALLOC,
+    }
+}
+
+/// Canonical callee-saved GPRs for `t` in ascending CSR slot order (`0..N`).
+pub fn csr_regs(t: Target) -> &'static [u8] {
+    match t {
+        Target::LinuxX86_64 => &X86_CSR,
+        Target::LinuxAArch64 | Target::MacOSAArch64 => &A64_CSR,
+    }
+}
+
+/// Canonical CSR slot index (`0..3` on x86-64, `0..7` on AArch64) if `reg` is a callee-saved GPR.
+pub fn csr_index(t: Target, reg: u8) -> Option<u8> {
+    let csrs = csr_regs(t);
+    let mut i = 0;
+    while i < csrs.len() {
+        if csrs[i] == reg {
+            return Some(i as u8);
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Returns `true` if `reg` is a canonical callee-saved GPR for `t`.
+pub fn is_csr(t: Target, reg: u8) -> bool {
+    csr_index(t, reg).is_some()
+}
+
+/// Bitmask of canonical CSRs actually assigned to any value in `locs`.
+pub fn saved_csr_mask_for_locs(t: Target, locs: &LocTable) -> u8 {
+    let mut mask = 0u8;
+    let mut i = 0;
+    while i < locs.len() {
+        if let Some(PhysLoc::Reg(r)) = locs[i] {
+            if let Some(idx) = csr_index(t, r) {
+                mask |= 1u8 << idx;
+            }
+        }
+        i += 1;
+    }
+    mask
 }
 
 /// First `PhysLoc::Reg` number denoting a floating-point register.
@@ -805,8 +865,10 @@ pub fn baseline_regalloc_w(
         active: Vec::new(),
         track_slots: !color_slots,
     };
-    // Register pool: the GPRs, then the FPRs (`F64` values only).
-    let ng = ri.alloc.len();
+    // Register pool: caller-saved GPRs, then callee-saved GPRs (CSRs), then FPRs (`F64` only).
+    let gprs = alloc_gprs_ordered(target);
+    let ng = gprs.len();
+    let n_caller = ng - csr_regs(target).len();
     let npool = ng + ri.falloc.len();
     st.reg_busy.resize(npool, false);
     st.reg_free_from.resize(npool, 0);
@@ -817,14 +879,24 @@ pub fn baseline_regalloc_w(
         let v = order[oi] as usize;
         let s = iv.start[v];
         expire(&mut st, &iv, s);
-        if iv.forced[v] {
+        let fp = f.val_types[v] == ValType::F64;
+        let is_web = webs.of(ValId(v as u32)) != BS_WEB_NONE;
+        if iv.forced[v] && (fp || is_web) {
+            // Unboxed F64 (caller-saved FPRs) and BinaryMatchBase webs must stay in spill slots.
             st.kind[v] = 2;
             if st.track_slots {
                 st.idx[v] = pick_slot(&mut st, s);
             }
         } else {
-            let fp = f.val_types[v] == ValType::F64;
-            let (lo, hi) = if fp { (ng, npool) } else { (0, ng) };
+            let (lo, hi) = if fp {
+                (ng, npool)
+            } else if iv.forced[v] {
+                // Cross-call non-web GPR: allocate from canonical CSRs only.
+                (n_caller, ng)
+            } else {
+                // Non-cross-call GPR: caller-saved first (0..n_caller), CSRs only as fallback.
+                (0, ng)
+            };
             let r = pick_reg(&mut st, s, lo, hi);
             if r != u32::MAX {
                 st.kind[v] = 1;
@@ -887,7 +959,7 @@ pub fn baseline_regalloc_w(
     while v < nv {
         if st.kind[v] == 1 {
             let ix = st.idx[v] as usize;
-            let r = if ix < ng { ri.alloc[ix] } else { ri.falloc[ix - ng] };
+            let r = if ix < ng { gprs[ix] } else { ri.falloc[ix - ng] };
             assignments.push((ValId(v as u32), PhysLoc::Reg(r)));
         } else if st.kind[v] == 2 {
             assignments.push((ValId(v as u32), PhysLoc::SpillSlot((st.idx[v] as i32) * 8)));
@@ -1150,12 +1222,19 @@ fn stamp_vals(s: &mut Stamp, locs: &LocTable, vals: &[ValId]) -> bool {
     ok
 }
 
-fn all_in_slots(locs: &LocTable, set: &[ValId]) -> bool {
+fn all_call_preserved(
+    target: Target,
+    webs: &BsWebs,
+    locs: &LocTable,
+    set: &[ValId],
+) -> bool {
     let mut ok = true;
     let mut i = 0;
     while i < set.len() {
-        match locs[set[i].0 as usize] {
+        let v = set[i];
+        match locs[v.0 as usize] {
             Some(PhysLoc::SpillSlot(_)) => {}
+            Some(PhysLoc::Reg(r)) if is_csr(target, r) && webs.of(v) == BS_WEB_NONE => {}
             _ => ok = false,
         }
         i += 1;
@@ -1167,6 +1246,7 @@ fn validate_block(
     f: &SsaFunction,
     lv: &Liveness,
     webs: &BsWebs,
+    target: Target,
     locs: &LocTable,
     stamp: &mut Stamp,
     b: usize,
@@ -1193,7 +1273,7 @@ fn validate_block(
         }
         if instr_forces_spill_w(f, webs, ins) {
             let across = across_set(f, &det, b, k);
-            if !all_in_slots(locs, &across) {
+            if !all_call_preserved(target, webs, locs, &across) {
                 ok = false;
             }
         }
@@ -1313,7 +1393,7 @@ pub fn validate_regalloc_w(
         .resize(64 + (MAX_SPILL_BYTES as usize) / 8 + 1, 0);
     b = 0;
     while b < f.blocks.len() {
-        if !validate_block(f, lv, webs, &locs, &mut stamp, b) {
+        if !validate_block(f, lv, webs, target, &locs, &mut stamp, b) {
             ok = false;
         }
         b += 1;
@@ -2983,7 +3063,9 @@ fn cold_regs_in_frame_order(across: &[ValId], locs: &[Option<PhysLoc>], save_off
     while i < across.len() {
         let loc = locs[across[i].0 as usize];
         if let Some(PhysLoc::Reg(r)) = loc {
-            regs.push(r);
+            if save_off[(r & 63) as usize] >= 0 {
+                regs.push(r);
+            }
         }
         i += 1;
     }
@@ -8275,9 +8357,19 @@ fn stack_alloc_bytes(f: &SsaFunction) -> u32 {
 }
 
 pub fn frame_size_for(target: Target, content: u32) -> u32 {
+    frame_size_for_csr(target, content, 0)
+}
+
+/// Compute aligned frame size reserving `8 * saved_csr_mask.count_ones()` bytes at the top of the
+/// frame (below return address on x86-64, below saved LR on AArch64) without overlapping `content`.
+pub fn frame_size_for_csr(target: Target, content: u32, saved_csr_mask: u8) -> u32 {
+    let csr_bytes = saved_csr_mask.count_ones() * 8;
     match target {
-        Target::LinuxX86_64 => ((content + 8 + 15) / 16) * 16 - 8,
-        Target::LinuxAArch64 | Target::MacOSAArch64 => ((content + 16 + 15) / 16) * 16,
+        Target::LinuxX86_64 => ((content + csr_bytes + 8 + 15) / 16) * 16 - 8,
+        Target::LinuxAArch64 | Target::MacOSAArch64 => {
+            let extra = if csr_bytes == 0 { 16 } else { csr_bytes + 8 };
+            ((content + extra + 15) / 16) * 16
+        }
     }
 }
 
@@ -9308,6 +9400,7 @@ fn skip_raw_root(raw_pos: &[bool], i: usize, web: u32) -> bool {
 
 fn record_value_root(
     roots: &mut Vec<StackMapRoot>,
+    target: Target,
     locs: &[Option<PhysLoc>],
     save_off: &[i32],
     i: usize,
@@ -9319,23 +9412,41 @@ fn record_value_root(
         return true;
     }
     let location = locs[i];
-    let offset = match location {
-        Some(PhysLoc::SpillSlot(offset)) => offset,
+    match location {
+        Some(PhysLoc::SpillSlot(offset)) => {
+            roots.push(StackMapRoot {
+                loc_kind: GcLocKind::StackSlot,
+                root_kind: kind,
+                reg_or_slot: offset as i16,
+            });
+            true
+        }
         Some(PhysLoc::Reg(reg)) => {
+            if let Some(csr_idx) = csr_index(target, reg) {
+                // `beamrt` rejects `BinaryMatchBase` in `PhysReg`; webs must always use StackSlot.
+                if kind == GcRootKind::BinaryMatchBase {
+                    return false;
+                }
+                roots.push(StackMapRoot {
+                    loc_kind: GcLocKind::PhysReg,
+                    root_kind: kind,
+                    reg_or_slot: csr_idx as i16,
+                });
+                return true;
+            }
             let offset = save_off[(reg & 63) as usize];
             if !cold || offset < 0 {
                 return false;
             }
-            offset
+            roots.push(StackMapRoot {
+                loc_kind: GcLocKind::StackSlot,
+                root_kind: kind,
+                reg_or_slot: offset as i16,
+            });
+            true
         }
-        None => return false,
-    };
-    roots.push(StackMapRoot {
-        loc_kind: GcLocKind::StackSlot,
-        root_kind: kind,
-        reg_or_slot: offset as i16,
-    });
-    true
+        None => false,
+    }
 }
 
 /// Is the instruction at `(b, k)` a cold safepoint (register-saving slow path)?
@@ -9363,6 +9474,7 @@ fn plan_save_area(
     lv: &Liveness,
     consts: &[Option<u64>],
     webs: &BsWebs,
+    target: Target,
     locs: &LocTable,
     base: u32,
     elide_entry_reds: bool,
@@ -9381,7 +9493,11 @@ fn plan_save_area(
                 let mut i = 0;
                 while i < across.len() {
                     if let Some(PhysLoc::Reg(r)) = locs[across[i].0 as usize] {
-                        used[(r & 63) as usize] = true;
+                        // Callee-saved GPRs are preserved by `beamrt` across cold RT calls
+                        // and scanned via `GcLocKind::PhysReg`, so they need no save slot.
+                        if !is_csr(target, r) {
+                            used[(r & 63) as usize] = true;
+                        }
                     }
                     i += 1;
                 }
@@ -9406,6 +9522,7 @@ fn plan_save_area(
 
 fn map_safepoints(
     low: &LowFunction,
+    target: Target,
     consts: &[Option<u64>],
     raw_pos: &[bool],
     webs: &BsWebs,
@@ -9413,6 +9530,7 @@ fn map_safepoints(
     locs: &LocTable,
     save_off: &[i32],
     frame: u32,
+    saved_csr_mask: u8,
     elide_entry_reds: bool,
 ) -> Result<Vec<MachSafepoint>, CompileError> {
     let f = &low.ssa;
@@ -9432,7 +9550,14 @@ fn map_safepoints(
             continue;
         }
         let cold = is_cold_safepoint(f, consts, webs, sp.block as usize, sp.instr as usize);
-        let mut roots = Vec::with_capacity(sp.roots.len());
+        let mut roots = Vec::with_capacity(sp.roots.len() + usize::from(saved_csr_mask != 0));
+        if saved_csr_mask != 0 {
+            roots.push(StackMapRoot {
+                loc_kind: GcLocKind::SavedCsrMask,
+                root_kind: GcRootKind::TaggedTerm,
+                reg_or_slot: saved_csr_mask as i16,
+            });
+        }
         let mut wi = 0;
         while wi < web_seen.len() {
             web_seen[wi] = false;
@@ -9448,7 +9573,7 @@ fn map_safepoints(
             let index = v.0 as usize;
             let not_root = skip_raw_root(raw_pos, index, w);
             let skip = consts[index].is_some() | not_root;
-            ok &= record_value_root(&mut roots, locs, save_off, index, kind, skip, cold);
+            ok &= record_value_root(&mut roots, target, locs, save_off, index, kind, skip, cold);
             r += 1;
         }
         out.push(MachSafepoint {
@@ -9536,8 +9661,13 @@ fn op_needs_frame(target: Target, op: &MachOp) -> bool {
     }
 }
 
-fn can_elide_zero_frame(target: Target, content: u32, ops: &[MachOp]) -> bool {
-    let mut ok = content == 0;
+fn can_elide_zero_frame(
+    target: Target,
+    content: u32,
+    saved_csr_mask: u8,
+    ops: &[MachOp],
+) -> bool {
+    let mut ok = content == 0 && saved_csr_mask == 0;
     let mut i = 0;
     while ok && i < ops.len() {
         if op_needs_frame(target, &ops[i]) {
@@ -9730,16 +9860,27 @@ pub fn select_function(
     let phantom = phantom_values(f, &plan);
     let (wit, locs) = recolor(f, &lv, &webs, target, wit, locs, &phantom);
     let spill = wit.frame_size;
+    let saved_csr_mask = saved_csr_mask_for_locs(target, &locs);
     let elide_entry_reds = can_elide_entry_reds(f, &plan.consts);
-    let (save_off, save_bytes) = plan_save_area(f, &lv, &plan.consts, &webs, &locs, spill, elide_entry_reds);
+    let (save_off, save_bytes) = plan_save_area(
+        f,
+        &lv,
+        &plan.consts,
+        &webs,
+        target,
+        &locs,
+        spill,
+        elide_entry_reds,
+    );
     let stack_base = spill + save_bytes;
-    // Frame: spill slots | register save area | stack-allocated tuples | match states.
+    // Frame: spill slots | register save area | stack-allocated tuples | match states | CSRs | (LR).
     let web_base = stack_base.saturating_add(stack_alloc_bytes(f));
     let content = web_base.saturating_add(32 * webs.count);
-    let frame = frame_size_for(target, content);
+    let frame = frame_size_for_csr(target, content, saved_csr_mask);
     require(frame <= MAX_FRAME_BYTES, "stack frame too large")?;
     let mut safepoints = map_safepoints(
         low,
+        target,
         &plan.consts,
         &plan.raw_pos,
         &webs,
@@ -9747,6 +9888,7 @@ pub fn select_function(
         &locs,
         &save_off,
         frame,
+        saved_csr_mask,
         elide_entry_reds,
     )?;
     let web_loc = web_locations(&webs, &locs, f.val_types.len());
@@ -9798,7 +9940,7 @@ pub fn select_function(
     append_propagation(&mut all, s.propagate_used, s.propagate, ri.rets[0], frame);
     omit_safepoints(&mut all, &mut safepoints, &s.skipped_safepoints);
     let mut frame = frame;
-    if can_elide_zero_frame(target, content, &all) {
+    if can_elide_zero_frame(target, content, saved_csr_mask, &all) {
         all = strip_frame_ops(all);
         frame = 0;
     }
@@ -9814,6 +9956,7 @@ pub fn select_function(
         nparams: f.param_types.len() as u32,
         nrets: f.ret_types.len() as u32,
         frame_size: frame,
+        saved_csr_mask,
         num_labels: s.next_label,
         ops,
         jump_tables: s.jump_tables,
@@ -11891,6 +12034,124 @@ mod sls_cold_tests {
                     "{name} must retain RtSym::Yield on {target:?}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn csr_frame_sizing_and_zero_frame_invariants() {
+        // x86-64: frame_size = align16(content + 8*N + 8) - 8, non-overlapping with content.
+        for mask in 0u8..8 {
+            let n = mask.count_ones() * 8;
+            for content in [0u32, 8, 16, 24, 32] {
+                let fs = frame_size_for_csr(Target::LinuxX86_64, content, mask);
+                assert_eq!((fs + 8) % 16, 0, "x86-64 RSP alignment for content={content} mask={mask}");
+                assert!(fs >= content + n, "x86-64 CSR save area overlaps content");
+                if mask != 0 {
+                    assert!(
+                        !can_elide_zero_frame(Target::LinuxX86_64, content, mask, &[]),
+                        "nonzero CSR mask must never elide frame"
+                    );
+                }
+            }
+        }
+        // AArch64: frame_size = align16(content + 8*N + 8), non-overlapping with content + LR.
+        for mask in [0u8, 0x01, 0x03, 0x07, 0x7f] {
+            let n = mask.count_ones() * 8;
+            for content in [0u32, 8, 16, 24, 32] {
+                let fs = frame_size_for_csr(Target::LinuxAArch64, content, mask);
+                assert_eq!(fs % 16, 0, "AArch64 SP alignment for content={content} mask={mask}");
+                assert!(fs >= content + n + 8, "AArch64 CSR+LR save area overlaps content");
+                if mask != 0 {
+                    assert!(
+                        !can_elide_zero_frame(Target::LinuxAArch64, content, mask, &[]),
+                        "nonzero CSR mask must never elide frame"
+                    );
+                }
+            }
+        }
+        // Leaf zero-frame still eligible when saved_csr_mask == 0 and content == 0.
+        assert!(can_elide_zero_frame(Target::LinuxX86_64, 0, 0, &[]));
+        assert!(can_elide_zero_frame(Target::LinuxAArch64, 0, 0, &[]));
+    }
+
+    #[test]
+    fn csr_metadata_emits_mask_and_phys_reg_for_cross_call_roots() {
+        use crate::lower_rt::lower_function;
+        use crate::ssa::CallConv;
+        // f(x, y): call helper(x), return {y, res} -> y is live across a call and allocated to CSR.
+        let helper = SsaFunction {
+            id: FuncId(0),
+            mod_atom: 0,
+            fun_atom: 1,
+            arity: 1,
+            conv: CallConv::Boxed,
+            param_types: alloc::vec![ValType::Term],
+            ret_types: alloc::vec![ValType::Term],
+            val_types: alloc::vec![ValType::Term],
+            blocks: alloc::vec![SsaBlock {
+                id: BlockId(0),
+                params: alloc::vec![ValId(0)],
+                instrs: alloc::vec![],
+                term: SsaTerm::Return(alloc::vec![ValId(0)]),
+            }],
+        };
+        let caller = SsaFunction {
+            id: FuncId(1),
+            mod_atom: 0,
+            fun_atom: 2,
+            arity: 2,
+            conv: CallConv::Boxed,
+            param_types: alloc::vec![ValType::Term, ValType::Term],
+            ret_types: alloc::vec![ValType::Term],
+            val_types: alloc::vec![ValType::Term, ValType::Term, ValType::Term, ValType::Term],
+            blocks: alloc::vec![SsaBlock {
+                id: BlockId(0),
+                params: alloc::vec![ValId(0), ValId(1)],
+                instrs: alloc::vec![
+                    SsaInstr::CallDirect {
+                        dsts: alloc::vec![ValId(2)],
+                        callee: FuncId(0),
+                        args: alloc::vec![ValId(0)],
+                        exc: None,
+                    },
+                    SsaInstr::MakeTuple {
+                        dst: ValId(3),
+                        elems: alloc::vec![ValId(1), ValId(2)],
+                        stack_alloc: false,
+                    },
+                ],
+                term: SsaTerm::Return(alloc::vec![ValId(3)]),
+            }],
+        };
+        let prog = LowProgram {
+            atom_table: alloc::vec![
+                alloc::string::String::from("m"),
+                alloc::string::String::from("h"),
+                alloc::string::String::from("c"),
+            ],
+            functions: alloc::vec![
+                lower_function(&helper).unwrap(),
+                lower_function(&caller).unwrap(),
+            ],
+            exports: alloc::vec![],
+            literals: alloc::vec![],
+            on_load: alloc::vec![],
+            records: alloc::vec![],
+        };
+        for target in [Target::LinuxX86_64, Target::LinuxAArch64] {
+            let m = select_function(&prog, 1, target, &[], &[false, false], false).unwrap();
+            assert_ne!(m.saved_csr_mask, 0, "{target:?}: expected CSR allocated for cross-call y");
+            let has_mask = m.safepoints.iter().any(|sp| {
+                sp.roots.iter().any(|r| {
+                    r.loc_kind == GcLocKind::SavedCsrMask && r.reg_or_slot == m.saved_csr_mask as i16
+                })
+            });
+            let has_phys = m
+                .safepoints
+                .iter()
+                .any(|sp| sp.roots.iter().any(|r| r.loc_kind == GcLocKind::PhysReg));
+            assert!(has_mask, "{target:?}: missing SavedCsrMask root");
+            assert!(has_phys, "{target:?}: missing PhysReg root");
         }
     }
 }

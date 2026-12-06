@@ -91,11 +91,11 @@ pub(in crate::encode) fn emit_pair(
     // The link register stays at old SP - 8. The other word belongs to
     // the frame being allocated or released, and its value is discarded on exit.
     match ops {
-        [MachOp::FrameEnter { frame: 16 }, ..] => {
+        [MachOp::FrameEnter { frame: 16 }, ..] if st.saved_csr_mask == 0 => {
             e.w(stp_pre(XZR, LR, SP, -16));
             return 1;
         }
-        [MachOp::FrameExit { frame: 16 }, ..] => {
+        [MachOp::FrameExit { frame: 16 }, ..] if st.saved_csr_mask == 0 => {
             e.w(ldp_post(XZR, LR, SP, 16));
             return 1;
         }
@@ -351,6 +351,7 @@ mod tests {
             sp_pcs: Vec::new(),
             relocs: Vec::new(),
             func_fixups: Vec::new(),
+            saved_csr_mask: 0,
             bad: false,
         }
     }

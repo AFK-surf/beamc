@@ -522,6 +522,7 @@ pub struct OpsState {
     pub relocs: Vec<RelocReq>,
     pub func_fixups: Vec<FuncFixup>,
     pub sym_fixups: Vec<(u32, SymRef)>,
+    pub saved_csr_mask: u8,
     pub bad: bool,
 }
 
@@ -654,12 +655,38 @@ pub fn emit_op(
         }
         MachOp::FrameEnter { frame } => {
             if *frame != 0 {
-                e.alu_ri(AluOp::Sub, RSP, *frame as i32);
+                let mask = st.saved_csr_mask;
+                let csrs = crate::mach::X86_CSR;
+                // Push in descending CSR index order so ascending slot k lands at
+                // `[rsp + frame - 8 * (N - k)]`, matching `beamrt::gc::csr_save_slot_offset`.
+                let mut k = csrs.len();
+                while k > 0 {
+                    k -= 1;
+                    if (mask & (1u8 << k)) != 0 {
+                        e.push_reg(csrs[k]);
+                    }
+                }
+                let rem = frame.saturating_sub(mask.count_ones() * 8);
+                if rem != 0 {
+                    e.alu_ri(AluOp::Sub, RSP, rem as i32);
+                }
             }
         }
         MachOp::FrameExit { frame } => {
             if *frame != 0 {
-                e.alu_ri(AluOp::Add, RSP, *frame as i32);
+                let mask = st.saved_csr_mask;
+                let rem = frame.saturating_sub(mask.count_ones() * 8);
+                if rem != 0 {
+                    e.alu_ri(AluOp::Add, RSP, rem as i32);
+                }
+                let csrs = crate::mach::X86_CSR;
+                let mut k = 0;
+                while k < csrs.len() {
+                    if (mask & (1u8 << k)) != 0 {
+                        e.pop_reg(csrs[k]);
+                    }
+                    k += 1;
+                }
             }
         }
         MachOp::Ret => e.ret(),
@@ -734,6 +761,7 @@ pub fn emit_ops(
         relocs: Vec::new(),
         func_fixups: Vec::new(),
         sym_fixups: Vec::new(),
+        saved_csr_mask: 0,
         bad: false,
     };
     st.labels.resize(num_labels as usize, u32::MAX);
@@ -1066,6 +1094,7 @@ fn encode_function(
         relocs: Vec::new(),
         func_fixups: Vec::new(),
         sym_fixups: Vec::new(),
+        saved_csr_mask: f.saved_csr_mask,
         bad: false,
     };
     let first_reloc = p.relocs.len();
@@ -1082,7 +1111,8 @@ fn encode_function(
     let mut table_offsets = Vec::with_capacity(f.jump_tables.len());
     {
         use super::native::x64_outline::{FLAG_COLD, FLAG_IN_LOOP, FLAG_TAIL};
-        let mut copies = super::native::cold_copies::Sites::new(f.frame_size, &mut p.relocs);
+        let mut copies =
+            super::native::cold_copies::Sites::new(f.frame_size, f.saved_csr_mask, &mut p.relocs);
         let ops = &f.ops;
         let tables = &f.jump_tables;
         let mut i = 0;
@@ -1745,6 +1775,7 @@ mod tests {
             nparams: 1,
             nrets: 1,
             frame_size: 32,
+            saved_csr_mask: 0,
             num_labels: 0,
             ops: alloc::vec![
                 MachOp::Store {
@@ -1811,6 +1842,7 @@ mod tests {
             nparams: 1,
             nrets: 1,
             frame_size: 32,
+            saved_csr_mask: 0,
             num_labels: 3,
             ops: alloc::vec![
                 MachOp::Label(0),
@@ -1844,6 +1876,7 @@ mod tests {
             nparams: 1,
             nrets: 1,
             frame_size: 0,
+            saved_csr_mask: 0,
             num_labels: 0,
             ops: alloc::vec![
                 MachOp::AluRI {

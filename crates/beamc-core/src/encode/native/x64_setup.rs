@@ -151,9 +151,10 @@ pub(in crate::encode) fn emit(
     pcs: &mut [u32],
     ops: &[MachOp],
     in_cold: bool,
+    allow_frame_exit: bool,
     prims: &[crate::ssa::PrimOp],
 ) -> usize {
-    let cfg = MatchCfg { is_a64: false, in_cold };
+    let cfg = MatchCfg { is_a64: false, in_cold, allow_frame_exit };
     let Some(site) = match_site(ops, cfg) else { return 0 };
     if let (
         Some(local),
@@ -654,7 +655,7 @@ mod tests {
         let mut prims = Vec::new();
         let mut pcs = [u32::MAX];
         for frame in [24, 40, 24] {
-            assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &[MachOp::GrowStack { frame }], true, &[]), 1);
+            assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &[MachOp::GrowStack { frame }], true, true, &[]), 1);
         }
         for frame in [24, 40, 24] {
             let propagate = [
@@ -663,7 +664,7 @@ mod tests {
                 MachOp::Ret,
                 MachOp::Trap,
             ];
-            assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &propagate, true, &[]), 4);
+            assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &propagate, true, true, &[]), 4);
         }
         assert_eq!(pcs, [u32::MAX]);
         let empty_prims = crate::encode::PrimTable::build(&[]).unwrap();
@@ -700,27 +701,27 @@ mod tests {
                 MachOp::MovRI { dst: X86_REGS.args[2], imm: 2 },
                 MachOp::CallRt { sym: RtSym::Prim, safepoint },
             ];
-            assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &ops, false, &[]), 4);
+            assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &ops, false, true, &[]), 4);
         }
         let with_ctx = [
             MachOp::MovRR { dst: X86_REGS.args[0], src: X86_REGS.ctx },
             MachOp::MovRI { dst: X86_REGS.args[3], imm: 1 },
             MachOp::CallRt { sym: RtSym::BifCmp, safepoint: 2 },
         ];
-        assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &with_ctx, false, &[]), 3);
+        assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &with_ctx, false, true, &[]), 3);
         let make_fun_eq = [
             MachOp::MovRI { dst: X86_REGS.args[2], imm: 2 },
             MachOp::MovRR { dst: X86_REGS.args[3], src: X86_REGS.args[2] },
             MachOp::CallRt { sym: RtSym::MakeFun, safepoint: 3 },
         ];
-        assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &make_fun_eq, false, &[]), 3);
+        assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &make_fun_eq, false, true, &[]), 3);
         let bs = [
             MachOp::MovRI { dst: X86_REGS.args[2], imm: 0 },
             MachOp::MovRI { dst: X86_REGS.args[3], imm: 8 },
             MachOp::MovRI { dst: X86_REGS.args[4], imm: 0 },
             MachOp::CallRt { sym: RtSym::BsMatch, safepoint: 4 },
         ];
-        assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &bs, false, &[]), 4);
+        assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &bs, false, true, &[]), 4);
         let raise_reg = [
             MachOp::MovRR { dst: X86_REGS.args[2], src: X86_REGS.args[0] },
             MachOp::MovRR { dst: X86_REGS.args[0], src: X86_REGS.ctx },
@@ -728,7 +729,7 @@ mod tests {
             MachOp::CallRt { sym: RtSym::Raise, safepoint: 5 },
             MachOp::Jmp { label: 9 },
         ];
-        assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &raise_reg, true, &[]), 4);
+        assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &raise_reg, true, true, &[]), 4);
         let tup2_spill = [
             MachOp::Store { src: 1, base: X86_REGS.heap, off: 8 },
             MachOp::Load { dst: X86_REGS.s0, base: X86_REGS.sp, off: 16 },
@@ -743,11 +744,11 @@ mod tests {
             MachOp::CallRt { sym: RtSym::Raise, safepoint: 6 },
             MachOp::Jmp { label: 9 },
         ];
-        assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &tup2_spill, true, &[]), 11);
+        assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &tup2_spill, true, true, &[]), 11);
         let small_exit = [MachOp::FrameExit { frame: 40 }, MachOp::Ret, MachOp::Trap];
-        assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &small_exit, false, &[]), 0);
+        assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &small_exit, false, true, &[]), 0);
         let large_exit = [MachOp::FrameExit { frame: 136 }, MachOp::Ret, MachOp::Trap];
-        assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &large_exit, false, &[]), 3);
+        assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &large_exit, false, true, &[]), 3);
 
         assert_eq!(prims.iter().map(|f| (f.pos, f.local)).collect::<Vec<_>>(), [(1, 31), (11, 71)]);
         let empty_prims = crate::encode::PrimTable::build(&[]).unwrap();
@@ -914,13 +915,13 @@ mod tests {
             MachOp::MovRI { dst: X86_REGS.args[2], imm: (1u64 << 32) | 2 },
             MachOp::CallRt { sym: RtSym::Prim, safepoint: 0 },
         ];
-        assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &prim_fail_4, false, &[]), 4);
+        assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &prim_fail_4, false, true, &[]), 4);
         let prim_fail_3 = [
             MachOp::PrimDesc { dst: X86_REGS.args[1], local: 7 },
             MachOp::MovRI { dst: X86_REGS.args[2], imm: (1u64 << 32) | 2 },
             MachOp::CallRt { sym: RtSym::Prim, safepoint: 1 },
         ];
-        assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &prim_fail_3, false, &[]), 3);
+        assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &prim_fail_3, false, true, &[]), 3);
 
         // `CallWithCtx` emits `call stub` with safepoint recorded right after the 5-byte call,
         // and resolves to `mov rdi, r15; jmp rel32; ud2`.
@@ -929,7 +930,7 @@ mod tests {
             MachOp::MovRR { dst: X86_REGS.args[0], src: X86_REGS.ctx },
             MachOp::CallRt { sym: RtSym::RecvRemove, safepoint: 2 },
         ];
-        assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &cw, false, &[]), 2);
+        assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &cw, false, true, &[]), 2);
         assert_eq!(pcs[2], (cw_start + 5) as u32);
 
         let empty_prims = crate::encode::PrimTable::build(&[]).unwrap();
@@ -957,6 +958,7 @@ mod tests {
             nparams: 0,
             nrets: 0,
             frame_size: 0,
+            saved_csr_mask: 0,
             num_labels: 0,
             ops: Vec::new(),
             jump_tables: Vec::new(),
@@ -979,7 +981,7 @@ mod tests {
             MachOp::CallRt { sym: RtSym::Prim, safepoint: 0 },
         ];
         assert_eq!(
-            emit(&mut e, &mut relocs, &mut prim_fixups, &mut pcs, &ops_free, false, &prims_slice),
+            emit(&mut e, &mut relocs, &mut prim_fixups, &mut pcs, &ops_free, false, true, &prims_slice),
             4
         );
         assert_eq!(e.buf.len(), 5);

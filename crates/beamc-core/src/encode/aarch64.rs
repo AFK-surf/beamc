@@ -777,6 +777,7 @@ pub struct OpsState {
     pub sp_pcs: Vec<u32>,
     pub relocs: Vec<RelocReq>,
     pub func_fixups: Vec<FuncFixup>,
+    pub saved_csr_mask: u8,
     pub bad: bool,
 }
 
@@ -923,12 +924,89 @@ pub fn emit_op(
         MachOp::FrameEnter { frame } => {
             if *frame != 0 {
                 e.sp_adjust(true, *frame);
-                e.store(LR, SP, (*frame as i32) - 8);
+                let mask = st.saved_csr_mask;
+                if mask == 0 {
+                    e.store(LR, SP, (*frame as i32) - 8);
+                } else {
+                    let all_csrs = crate::mach::A64_CSR;
+                    let mut csrs = [0u8; 7];
+                    let mut n = 0usize;
+                    let mut ci = 0;
+                    while ci < all_csrs.len() {
+                        if (mask & (1u8 << ci)) != 0 {
+                            csrs[n] = all_csrs[ci];
+                            n += 1;
+                        }
+                        ci += 1;
+                    }
+                    // Ascending slot k lives at `[sp + frame - 8 * (n + 1 - k)]`; LR at `frame - 8`.
+                    let base = (*frame as i32) - 8 * (n as i32 + 1);
+                    let mut k = 0usize;
+                    while k + 1 < n {
+                        let off = base + (k as i32) * 8;
+                        if off >= 0 && off <= 504 {
+                            e.w(stp_off(csrs[k], csrs[k + 1], SP, off));
+                        } else {
+                            e.store(csrs[k], SP, off);
+                            e.store(csrs[k + 1], SP, off + 8);
+                        }
+                        k += 2;
+                    }
+                    if k < n {
+                        let off = (*frame as i32) - 16;
+                        if off >= 0 && off <= 504 {
+                            e.w(stp_off(csrs[k], LR, SP, off));
+                        } else {
+                            e.store(csrs[k], SP, off);
+                            e.store(LR, SP, off + 8);
+                        }
+                    } else {
+                        e.store(LR, SP, (*frame as i32) - 8);
+                    }
+                }
             }
         }
         MachOp::FrameExit { frame } => {
             if *frame != 0 {
-                e.load(LR, SP, (*frame as i32) - 8);
+                let mask = st.saved_csr_mask;
+                if mask == 0 {
+                    e.load(LR, SP, (*frame as i32) - 8);
+                } else {
+                    let all_csrs = crate::mach::A64_CSR;
+                    let mut csrs = [0u8; 7];
+                    let mut n = 0usize;
+                    let mut ci = 0;
+                    while ci < all_csrs.len() {
+                        if (mask & (1u8 << ci)) != 0 {
+                            csrs[n] = all_csrs[ci];
+                            n += 1;
+                        }
+                        ci += 1;
+                    }
+                    let base = (*frame as i32) - 8 * (n as i32 + 1);
+                    let mut k = 0usize;
+                    while k + 1 < n {
+                        let off = base + (k as i32) * 8;
+                        if off >= 0 && off <= 504 {
+                            e.w(ldp_off(csrs[k], csrs[k + 1], SP, off));
+                        } else {
+                            e.load(csrs[k], SP, off);
+                            e.load(csrs[k + 1], SP, off + 8);
+                        }
+                        k += 2;
+                    }
+                    if k < n {
+                        let off = (*frame as i32) - 16;
+                        if off >= 0 && off <= 504 {
+                            e.w(ldp_off(csrs[k], LR, SP, off));
+                        } else {
+                            e.load(csrs[k], SP, off);
+                            e.load(LR, SP, off + 8);
+                        }
+                    } else {
+                        e.load(LR, SP, (*frame as i32) - 8);
+                    }
+                }
                 e.sp_adjust(false, *frame);
             }
         }
@@ -988,6 +1066,7 @@ pub fn emit_ops(
         sp_pcs: Vec::new(),
         relocs: Vec::new(),
         func_fixups: Vec::new(),
+        saved_csr_mask: 0,
         bad: false,
     };
     st.labels.resize(num_labels as usize, u32::MAX);
@@ -1064,6 +1143,7 @@ fn encode_function(
         sp_pcs: alloc::vec![u32::MAX; f.safepoints.len()],
         relocs: Vec::new(),
         func_fixups: Vec::new(),
+        saved_csr_mask: f.saved_csr_mask,
         bad: false,
     };
     use super::native::a64_setup;
@@ -1107,11 +1187,17 @@ fn encode_function(
                 1
             } else {
                 let mut setup = 0;
-                if cold && i + 3 == ops.len() {
+                if cold && f.saved_csr_mask == 0 && i + 3 == ops.len() {
                     setup = a64_setup::emit_propagate(e, &mut p.relocs, &ops[i..]);
                 }
                 if setup == 0 {
-                    setup = a64_setup::emit(e, &mut p.relocs, &mut st.sp_pcs, &ops[i..]);
+                    setup = a64_setup::emit(
+                        e,
+                        &mut p.relocs,
+                        &mut st.sp_pcs,
+                        &ops[i..],
+                        f.saved_csr_mask == 0,
+                    );
                 }
                 if setup == 0 { copies.emit(e, &mut p.relocs, ops, i) } else { setup }
             }

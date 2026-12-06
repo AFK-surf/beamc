@@ -606,11 +606,11 @@ fn adversarial_regalloc_witnesses_are_rejected() {
     let mut bad = good.clone();
     bad.assignments.swap(0, 1);
     assert!(regcheck::validate_function(f, &bad, Target::LinuxX86_64).is_err());
-    // (d) value live across a call kept in a register.
+    // (d) value live across a call kept in a caller-saved register (r9).
     let mut bad = good.clone();
     let spilled = bad.assignments.iter().position(|(_, l)| matches!(l, PhysLoc::SpillSlot(_)));
     if let Some(sp) = spilled {
-        bad.assignments[sp].1 = PhysLoc::Reg(12);
+        bad.assignments[sp].1 = PhysLoc::Reg(9);
         assert!(regcheck::validate_function(f, &bad, Target::LinuxX86_64).is_err());
     }
     // (e) spill slot outside the frame; (f) missing assignment.

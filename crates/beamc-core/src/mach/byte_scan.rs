@@ -81,13 +81,14 @@ pub(super) fn select(s: &mut Sel, block: usize) -> Result<(), CompileError> {
     let Some(counter) = s.locs[scan.counter.0 as usize] else {
         return Ok(());
     };
-    let Some(scratch) = scan_scratch(s.ri.alloc, &s.locs, s.det.after(0), source, counter) else {
+    let Some(scratch) = scan_scratch(s.target, s.ri.alloc, &s.locs, s.det.after(0), source, counter) else {
         return Ok(());
     };
     emit_scan(s, block as u32, scan, scratch)
 }
 
 fn scan_scratch(
+    target: Target,
     registers: &[u8],
     locs: &[Option<PhysLoc>],
     live: &[ValId],
@@ -99,7 +100,8 @@ fn scan_scratch(
     let mut used = 0;
     while reg_index < registers.len() && used < scratch.len() {
         let reg = registers[reg_index];
-        if !uses_register(locs, live, reg)
+        if !is_csr(target, reg)
+            && !uses_register(locs, live, reg)
             && source != PhysLoc::Reg(reg)
             && counter != PhysLoc::Reg(reg)
         {

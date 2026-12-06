@@ -8,7 +8,7 @@
 use std::collections::{BTreeSet, HashSet};
 
 use beamc_core::lower_rt;
-use beamc_core::mach::reg_info;
+use beamc_core::mach::{alloc_gprs_ordered, csr_regs, reg_info};
 use beamc_core::opt::regcheck::{allocatable, value_in_fpr};
 use beamc_core::opt::{cfg, ir};
 use beamc_core::ssa::{SsaFunction, SsaInstr, SsaTerm, ValId};
@@ -19,10 +19,13 @@ pub struct Interference {
     pub edges: HashSet<(u32, u32)>,
     pub adj: Vec<Vec<u32>>,
     pub must_spill: Vec<bool>,
+    pub crosses_call: Vec<bool>,
+    pub access_count: Vec<u32>,
     pub moves: Vec<(u32, u32)>,
     pub cost: Vec<f64>,
     pub present: Vec<bool>,
     block_weights: Vec<u32>,
+    exit_count: u32,
 }
 
 impl Interference {
@@ -56,10 +59,13 @@ pub fn build_interference(f: &SsaFunction) -> Interference {
         edges: HashSet::new(),
         adj: vec![Vec::new(); nv],
         must_spill: vec![false; nv],
+        crosses_call: vec![false; nv],
+        access_count: vec![0; nv],
         moves: Vec::new(),
         cost: vec![0.0; nv],
         present: vec![false; nv],
         block_weights: vec![0; f.blocks.len()],
+        exit_count: 0,
     };
     // Every defined value needs a location — unreachable blocks included: the validator checks
     // every block (Track 10A: values defined only in unreachable blocks were left without a
@@ -105,10 +111,24 @@ pub fn build_interference(f: &SsaFunction) -> Interference {
                 }
             }
         }
+        if in_rpo[b]
+            && matches!(
+                blk.term,
+                SsaTerm::Return(_)
+                    | SsaTerm::TailCallDirect { .. }
+                    | SsaTerm::TailCallApply { .. }
+                    | SsaTerm::TailCallFun { .. }
+            )
+        {
+            ig.exit_count = ig.exit_count.saturating_add(1);
+        }
         let mut tmp = Vec::new();
         ir::term_uses(&blk.term, &mut tmp);
         for u in &tmp {
             ig.cost[u.0 as usize] += weight;
+            if in_rpo[b] {
+                ig.access_count[u.0 as usize] = ig.access_count[u.0 as usize].saturating_add(1);
+            }
         }
         for (k, ins) in blk.instrs.iter().enumerate().rev() {
             let mut ds = Vec::new();
@@ -116,6 +136,9 @@ pub fn build_interference(f: &SsaFunction) -> Interference {
             let after = lower_rt::union_sorted(det.after(k), det.side(k));
             for d in &ds {
                 ig.cost[d.0 as usize] += weight;
+                if in_rpo[b] {
+                    ig.access_count[d.0 as usize] = ig.access_count[d.0 as usize].saturating_add(1);
+                }
                 for &v in &after {
                     ig.add(d.0, v.0);
                 }
@@ -126,7 +149,14 @@ pub fn build_interference(f: &SsaFunction) -> Interference {
             if ir::is_call_like_w(f, &webs, ins) {
                 for &v in &after {
                     if !ds.iter().any(|d| d.0 == v.0) {
-                        ig.must_spill[v.0 as usize] = true;
+                        let vi = v.0 as usize;
+                        ig.crosses_call[vi] = true;
+                        // Unboxed F64 (caller-saved FPRs) and BinaryMatchBase webs must spill.
+                        if value_in_fpr(f.val_types[vi])
+                            || webs.of(v) != lower_rt::BS_WEB_NONE
+                        {
+                            ig.must_spill[vi] = true;
+                        }
                     }
                 }
             }
@@ -134,6 +164,9 @@ pub fn build_interference(f: &SsaFunction) -> Interference {
             ir::instr_uses(ins, &mut us);
             for u in &us {
                 ig.cost[u.0 as usize] += weight;
+                if in_rpo[b] {
+                    ig.access_count[u.0 as usize] = ig.access_count[u.0 as usize].saturating_add(1);
+                }
             }
         }
         let top = det.before(0);
@@ -814,23 +847,94 @@ pub fn allocate_function(f: &SsaFunction, target: Target) -> (FuncRegAllocWitnes
     };
     let ig = build_interference(f);
     let preferences = abi_preferences(f, target, &ig.block_weights);
+    let constants = lower_rt::const_table(f);
     let nv = f.val_types.len();
     let mut loc: Vec<Option<PhysLoc>> = vec![None; nv];
     let mut stats = RegAllocStats::default();
-    for fp in [false, true] {
-        let regs = allocatable(target, fp);
-        let members: Vec<u32> = (0..nv as u32)
-            .filter(|&v| ig.present[v as usize] && !ig.must_spill[v as usize] && value_in_fpr(f.val_types[v as usize]) == fp)
-            .collect();
-        let mut irc = Irc::new(&ig, &members, regs.len());
-        irc.run(if fp { &[] } else { &preferences }, regs);
-        for (i, &v) in members.iter().enumerate() {
+
+    // 1. Cross-call GPRs -> canonical callee-saved GPRs (CSRs), gated by prologue/epilogue cost.
+    let csrs = csr_regs(target);
+    let csr_members: Vec<u32> = (0..nv as u32)
+        .filter(|&v| {
+            let vi = v as usize;
+            ig.present[vi]
+                && ig.crosses_call[vi]
+                && !ig.must_spill[vi]
+                && !value_in_fpr(f.val_types[vi])
+                && constants[vi].is_none()
+        })
+        .collect();
+    if !csr_members.is_empty() && !csrs.is_empty() {
+        let mut irc = Irc::new(&ig, &csr_members, csrs.len());
+        irc.run(&[], csrs);
+        let mut csr_accesses = vec![0u32; csrs.len()];
+        let mut csr_in_loop = vec![false; csrs.len()];
+        for (i, &v) in csr_members.iter().enumerate() {
             if let Some(c) = irc.color[i] {
-                loc[v as usize] = Some(PhysLoc::Reg(regs[c]));
+                let vi = v as usize;
+                csr_accesses[c] = csr_accesses[c].saturating_add(ig.access_count[vi]);
+                if ig.cost[vi] > 10.0 {
+                    csr_in_loop[c] = true;
+                }
+            }
+        }
+        // Only enable a CSR when its saved memory accesses beat prologue save + per-exit restore.
+        let exit_cost = (1 + ig.exit_count.max(1)) * 2;
+        let access_weight = match target {
+            Target::LinuxX86_64 => 5,
+            Target::LinuxAArch64 | Target::MacOSAArch64 => 4,
+        };
+        for (i, &v) in csr_members.iter().enumerate() {
+            if let Some(c) = irc.color[i] {
+                let profitable = csr_in_loop[c]
+                    || (csr_accesses[c] >= 2 && csr_accesses[c].saturating_mul(access_weight) > exit_cost);
+                if profitable {
+                    loc[v as usize] = Some(PhysLoc::Reg(csrs[c]));
+                }
             }
         }
     }
-    let constants = lower_rt::const_table(f);
+
+    // 2. Non-cross-call GPRs -> caller-saved GPRs (preserves zero-frame leaf functions).
+    let ordered_gprs = alloc_gprs_ordered(target);
+    let caller_gprs = &ordered_gprs[..ordered_gprs.len() - csrs.len()];
+    let gpr_members: Vec<u32> = (0..nv as u32)
+        .filter(|&v| {
+            let vi = v as usize;
+            ig.present[vi]
+                && !ig.crosses_call[vi]
+                && !ig.must_spill[vi]
+                && !value_in_fpr(f.val_types[vi])
+        })
+        .collect();
+    if !gpr_members.is_empty() {
+        let mut irc = Irc::new(&ig, &gpr_members, caller_gprs.len());
+        irc.run(&preferences, caller_gprs);
+        for (i, &v) in gpr_members.iter().enumerate() {
+            if let Some(c) = irc.color[i] {
+                loc[v as usize] = Some(PhysLoc::Reg(caller_gprs[c]));
+            }
+        }
+    }
+
+    // 3. Unboxed F64 values -> caller-saved FPRs.
+    let fprs = allocatable(target, true);
+    let fpr_members: Vec<u32> = (0..nv as u32)
+        .filter(|&v| {
+            let vi = v as usize;
+            ig.present[vi] && !ig.must_spill[vi] && value_in_fpr(f.val_types[vi])
+        })
+        .collect();
+    if !fpr_members.is_empty() {
+        let mut irc = Irc::new(&ig, &fpr_members, fprs.len());
+        irc.run(&[], fprs);
+        for (i, &v) in fpr_members.iter().enumerate() {
+            if let Some(c) = irc.color[i] {
+                loc[v as usize] = Some(PhysLoc::Reg(fprs[c]));
+            }
+        }
+    }
+
     let nslots = color_spill_slots(&ig, &constants, &mut loc);
     let frame_size = (nslots * 8).div_ceil(16) * 16;
     let mut assignments = Vec::new();
@@ -863,10 +967,13 @@ mod tests {
             edges: HashSet::new(),
             adj: vec![Vec::new(); 3],
             must_spill: vec![false; 3],
+            crosses_call: vec![false; 3],
+            access_count: vec![0; 3],
             moves: vec![(0, 1)],
             cost: vec![0.0; 3],
             present: vec![true; 3],
             block_weights: Vec::new(),
+            exit_count: 1,
         };
         // Simplify node 2 before coalescing node 1 into node 0. Their
         // interference then appears only on the original member's adjacency.
@@ -888,10 +995,13 @@ mod tests {
             edges: HashSet::new(),
             adj: vec![Vec::new(); 5],
             must_spill: vec![true; 5],
+            crosses_call: vec![false; 5],
+            access_count: vec![0; 5],
             moves: vec![(0, 1), (1, 2), (2, 3)],
             cost: vec![1.0, 1.0, 1.0, 1.0, 100.0],
             present: vec![true; 5],
             block_weights: Vec::new(),
+            exit_count: 1,
         };
         ig.add(0, 3);
         ig.add(2, 3);
@@ -919,10 +1029,13 @@ mod tests {
             edges: HashSet::new(),
             adj: vec![Vec::new(); 3],
             must_spill: vec![true; 3],
+            crosses_call: vec![false; 3],
+            access_count: vec![0; 3],
             moves: vec![(0, 1), (1, 2)],
             cost: vec![50.0, 50.0, 5.0],
             present: vec![true; 3],
             block_weights: Vec::new(),
+            exit_count: 1,
         };
         ig.add(0, 2);
         let mut loc = vec![None; 3];
@@ -942,10 +1055,13 @@ mod tests {
             edges: HashSet::new(),
             adj: vec![Vec::new(); 4],
             must_spill: vec![false, false, true, true],
+            crosses_call: vec![false; 4],
+            access_count: vec![0; 4],
             moves: Vec::new(),
             cost: vec![10.0, 10.0, 500.0, 5.0],
             present: vec![true; 4],
             block_weights: Vec::new(),
+            exit_count: 1,
         };
         ig.add(2, 3);
         let mut loc = vec![Some(PhysLoc::Reg(0)), Some(PhysLoc::Reg(1)), None, None];

@@ -360,7 +360,21 @@ pub fn validate_function(
         ASSIGN_BAD_REG => return Err(fail("register not allocatable for this value/target", f)),
         _ => return Err(fail("spill slot outside frame", f)),
     }
-    let (loc, is_spill) = build_loc_tables(nv, w);
+    let (loc, mut is_spill) = build_loc_tables(nv, w);
+    // Canonical callee-saved GPRs are preserved across calls and scanned by `beamrt`
+    // via `GcLocKind::PhysReg`, except for `BinaryMatchBase` webs which must stay in slots.
+    let mut ak = 0;
+    while ak < w.assignments.len() {
+        let (v, l) = w.assignments[ak];
+        if let PhysLoc::Reg(r) = l {
+            if crate::mach::is_csr(target, r)
+                && webs.of(v) == crate::lower_rt::BS_WEB_NONE
+            {
+                is_spill[v.0 as usize] = true;
+            }
+        }
+        ak += 1;
+    }
     let g = cfg::build(f);
     let defs = cfg::def_sites(f);
     if missing_location(nv, &defs, &g.rpo_index, &loc) {

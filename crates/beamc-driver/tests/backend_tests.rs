@@ -1228,6 +1228,7 @@ fn aarch64_long_calls_and_tail_branches_use_branch_islands() {
                 nparams: 0,
                 nrets: 1,
                 frame_size: 0,
+            saved_csr_mask: 0,
                 num_labels: 0,
                 ops: vec![MachOp::Ret],
                 jump_tables: Vec::new(),
@@ -2565,10 +2566,16 @@ fn regalloc_validator_accepts_valid_and_rejects_invalid_witnesses() {
             .unwrap();
         let mut w = good.clone();
         let k = w.assignments.iter().position(|a| a.0 == r1).unwrap();
-        w.assignments[k].1 = PhysLoc::Reg(ri.alloc[ri.alloc.len() - 1]);
+        let caller_saved_reg = ri
+            .alloc
+            .iter()
+            .copied()
+            .find(|&r| !mach::is_csr(target, r))
+            .unwrap();
+        w.assignments[k].1 = PhysLoc::Reg(caller_saved_reg);
         assert!(
             mach::validate_regalloc(fib, &lv, target, &w).is_err(),
-            "value across safepoint in register accepted"
+            "value across safepoint in caller-saved register accepted"
         );
         // 4. Spill slot outside the frame / misaligned; unsorted; missing value.
         let mut w = good.clone();
@@ -2638,8 +2645,23 @@ fn stackmaps_and_pcln_are_emitted_per_safepoint() {
         for sm in &p.stack_maps {
             assert!((sm.pc_offset as usize) <= p.text.len());
             for r in &sm.roots {
-                assert_eq!(r.loc_kind, abi::GcLocKind::StackSlot);
-                assert!(r.reg_or_slot >= 0 && (r.reg_or_slot as u16) < sm.frame_size);
+                match r.loc_kind {
+                    abi::GcLocKind::StackSlot => {
+                        assert!(r.reg_or_slot >= 0 && (r.reg_or_slot as u16) < sm.frame_size);
+                    }
+                    abi::GcLocKind::PhysReg => {
+                        assert!(
+                            r.reg_or_slot >= 0
+                                && (r.reg_or_slot as usize) < mach::csr_regs(target).len()
+                        );
+                    }
+                    abi::GcLocKind::SavedCsrMask => {
+                        assert!(
+                            r.reg_or_slot > 0
+                                && (r.reg_or_slot as u32) < (1u32 << mach::csr_regs(target).len())
+                        );
+                    }
+                }
             }
         }
         // Every pcln entry after a function start maps a safepoint pc.
