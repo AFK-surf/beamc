@@ -9584,6 +9584,31 @@ fn instr_blocks_acyclic_leaf(
         }
     }
     match ins {
+        SsaInstr::ConstSmall { .. }
+        | SsaInstr::ConstAtom { .. }
+        | SsaInstr::ConstNil { .. }
+        | SsaInstr::ConstFloatBits { .. }
+        | SsaInstr::ConstLiteral { .. }
+        | SsaInstr::BoxI64 { .. }
+        | SsaInstr::UnboxI64 { .. }
+        | SsaInstr::MakeTuple { .. }
+        | SsaInstr::TupleGet { .. }
+        | SsaInstr::MakeCons { .. }
+        | SsaInstr::ConsHead { .. }
+        | SsaInstr::ConsTail { .. }
+        | SsaInstr::RedsCheck { .. }
+        | SsaInstr::HeapCheck { .. }
+        | SsaInstr::Line { .. } => false,
+        SsaInstr::Add { lhs, .. }
+        | SsaInstr::Sub { lhs, .. }
+        | SsaInstr::Mul { lhs, .. }
+        | SsaInstr::IntDiv { lhs, .. }
+        | SsaInstr::IntRem { lhs, .. } => f.val_types[lhs.0 as usize] != ValType::I64,
+        SsaInstr::CmpEq { lhs, .. } => {
+            f.val_types[lhs.0 as usize] == ValType::Term && !term_eq_is_pure(f, consts, ins)
+        }
+        SsaInstr::CmpLt { lhs, .. } => f.val_types[lhs.0 as usize] == ValType::Term,
+        SsaInstr::Prim { op, args, .. } => !prim_is_bounded_leaf(consts, op, args),
         SsaInstr::CallDirect { .. }
         | SsaInstr::CallBif { .. }
         | SsaInstr::CallApply { .. }
@@ -9593,12 +9618,6 @@ fn instr_blocks_acyclic_leaf(
         | SsaInstr::RecvPeek { .. }
         | SsaInstr::RecvWait { .. }
         | SsaInstr::RecvRemove => true,
-        SsaInstr::CmpEq { lhs, .. } => {
-            f.val_types[lhs.0 as usize] == ValType::Term && !term_eq_is_pure(f, consts, ins)
-        }
-        SsaInstr::CmpLt { lhs, .. } => f.val_types[lhs.0 as usize] == ValType::Term,
-        SsaInstr::Prim { op, args, .. } => !prim_is_bounded_leaf(consts, op, args),
-        _ => false,
     }
 }
 
@@ -11770,7 +11789,30 @@ mod sls_cold_tests {
             }],
         };
 
-        for f in [&prim_bif, &prim_trunc, &term_cmp, &cost2_leaf] {
+        // Case 5: Boxed Term arithmetic (Mul) can enter bignum::mul_terms without yielding.
+        let term_mul = SsaFunction {
+            id: FuncId(4),
+            mod_atom: 0,
+            fun_atom: 1,
+            arity: 2,
+            conv: CallConv::Boxed,
+            param_types: alloc::vec![ValType::Term, ValType::Term],
+            ret_types: alloc::vec![ValType::Term],
+            val_types: alloc::vec![ValType::Term, ValType::Term, ValType::Term],
+            blocks: alloc::vec![SsaBlock {
+                id: BlockId(0),
+                params: alloc::vec![ValId(0), ValId(1)],
+                instrs: alloc::vec![SsaInstr::Mul {
+                    dst: ValId(2),
+                    lhs: ValId(0),
+                    rhs: ValId(1),
+                    overflow: None,
+                }],
+                term: SsaTerm::Return(alloc::vec![ValId(2)]),
+            }],
+        };
+
+        for f in [&prim_bif, &prim_trunc, &term_cmp, &cost2_leaf, &term_mul] {
             verify_function(f).expect("valid SSA");
         }
         let prog = LowProgram {
@@ -11783,19 +11825,21 @@ mod sls_cold_tests {
                 lower_function(&prim_trunc).expect("lower prim_trunc"),
                 lower_function(&term_cmp).expect("lower term_cmp"),
                 lower_function(&cost2_leaf).expect("lower cost2_leaf"),
+                lower_function(&term_mul).expect("lower term_mul"),
             ],
             exports: alloc::vec![],
             literals: alloc::vec![],
             on_load: alloc::vec![],
             records: alloc::vec![],
         };
-        let nothrow = [false, false, true, true];
+        let nothrow = [false, false, true, true, false];
         for target in [Target::LinuxX86_64, Target::LinuxAArch64] {
             for (fi, name) in [
                 (0, "PrimOp::Bif"),
                 (1, "PrimOp::FloatTrunc"),
                 (2, "Term CmpEq"),
                 (3, "RedsCheck cost=2"),
+                (4, "Term Mul"),
             ] {
                 let m = select_function(&prog, fi, target, &[], &nothrow, false).expect(name);
                 assert!(
