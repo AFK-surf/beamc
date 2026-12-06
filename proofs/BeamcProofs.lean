@@ -182,6 +182,7 @@ import BeamcProofs.Opt.Extracted.BsmReachableInvariants
 import BeamcProofs.Opt.Extracted.BsmProgramInstantiation
 import BeamcProofs.Opt.Extracted.BsmVerifyBridge
 import BeamcProofs.Opt.Extracted.BsmFuncWfChain
+import BeamcProofs.Opt.Extracted.BsmAvailabilityChain
 import BeamcProofs.Opt.Extracted.EscapeLastSend
 import BeamcProofs.Opt.Extracted.EscapeRefinement
 import BeamcProofs.Opt.Extracted.EscapeSanitizeSound

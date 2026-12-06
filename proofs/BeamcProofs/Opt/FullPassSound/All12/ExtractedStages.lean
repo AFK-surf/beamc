@@ -191,8 +191,10 @@ theorem bsmExt_infinite_chain {World : Type} (runtime : Runtime World)
   `block_succs_ok_of_coreWf` — ZERO per-step `hsuccOk`);
 - Discharges ALL 7 structural/semantic fields of `HoistSourceStaticWf` (`uniqueDefEntry`,
   `uniqueDefNonStart`, `externalEntry`, `externalStackPres`, `selfExportsArity`, `selfFunsArity`,
-  `selfLocalTarget`) constructively from `CoreToFullSsa.program` + `ProgramReplaceInfo`, requiring
-  ONLY pure-SSA `havail : ∀ fn, Bsm.HoistChain before fi fn → Bsm.HoistSsaAvailability fn`;
+  `selfLocalTarget`) constructively from `CoreToFullSsa.program` + `ProgramReplaceInfo`, and
+  propagates pure-SSA `HoistSsaAvailability` automatically along `Bsm.HoistChain` via
+  `hoistChain_ssaAvailability` (requiring ONLY **initial** `havail : Bsm.HoistSsaAvailability before` —
+  ZERO per-step `havail`, ZERO per-step `hsuccOk`, ZERO per-step `wf`);
 - Discharges `StageProgress` + `PreemptionCertificate` **100% automatically** via
   `StageProgress.ofCoreLowering targetLink` + `bsmExt_infinite_chain` (closing Carbon #497 P2-1
   with ZERO caller-supplied `PairedStepProgress` or `rank`). -/
@@ -211,7 +213,7 @@ theorem ProductionOptStage.ofBsmConcrete {contract : ProgramPassContract}
       Bsm.SoleUseAtStart f h edit.index edit.parameter →
       Bsm.HasContextEdge f edit.position edit.marks edit.incoming →
       f.val_types.val.length + edit.incoming.val.length < 2 ^ 31)
-    (havail : ∀ fn, Bsm.HoistChain before fi fn → Bsm.HoistSsaAvailability fn)
+    (havail : Bsm.HoistSsaAvailability before)
     (boundary : StageBoundary source target)
     (projs : ∀ {World : Type} (runtime : Runtime World),
       contract runtime → source.RuntimeLinked runtime →
@@ -262,7 +264,7 @@ theorem ProductionOptStage.ofBsmConcrete {contract : ProgramPassContract}
               Bsm.hoistConcrete_wholeFunctionLink_initWf hrepAt edit hsole hcodeB (hrepSet ▸ hcodeA)
                 (Bsm.hoistProgramWf_of_chain selected hinitWf hchain hpos)
                 (Bsm.hoistChain_ssaFuncCoreWf hcoreWf hvtAll hchain).toStaticWf
-                hvt32 (havail f hchain) call process hptB hptA
+                hvt32 (Bsm.hoistChain_ssaAvailability hcoreWf hvtAll havail hchain) call process hptB hptA
         simpa only [hprogB, hprogA, hinitB, hinitA] using hinf))
 
 /-- Lift the extracted production `opt.sroa.sroa` refinement into a

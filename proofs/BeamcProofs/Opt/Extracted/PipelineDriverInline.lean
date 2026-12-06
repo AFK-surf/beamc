@@ -1,7 +1,7 @@
 import BeamcProofs.Opt.Extracted.PipelineDriverProjection
 import BeamcProofs.Opt.Extracted.BsmProgramInstantiation
 import BeamcProofs.Opt.Extracted.BsmVerifyBridge
-import BeamcProofs.Opt.Extracted.BsmFuncWfChain
+import BeamcProofs.Opt.Extracted.BsmAvailabilityChain
 
 namespace BeamcProofs.Opt.Extracted.Pipeline
 
@@ -111,14 +111,13 @@ theorem hoist_function_refines_closed {p : ssa.SsaProgram} {f g : ssa.SsaFunctio
           hpwf hbwf (fun lay => Classical.choice (hswf lay)) call process hptB hptA).2
   simpa only [hprogF, hprogG, hinitF, hinitG] using href
 
-/-- Front A-18: Concrete `CoreToFullSsa.program` BSM function refinement taking ONLY **initial**
-`HoistProgramInitWf p i f external` AND **initial** `SsaFuncCoreWf f` (both propagated
-automatically along `Bsm.HoistChain f i` via `hoistProgramWf_of_chain` and
-`hoistChain_ssaFuncCoreWf`, with `block_succs` totality discharged constructively via
-`block_succs_ok_of_coreWf` — ZERO per-step `hsuccOk`), `hvtAll`, and the pure-SSA availability
-predicate `havail : ∀ fn, Bsm.HoistChain f i fn → Bsm.HoistSsaAvailability fn` (all other 7
-`HoistSourceStaticWf` fields — including `externalEntry`, `externalStackPres`, and
-`selfLocalTarget` — are discharged constructively from `CoreToFullSsa.program` + `ProgramReplaceInfo`). -/
+/-- Front A-19: Concrete `CoreToFullSsa.program` BSM function refinement taking ONLY **initial**
+`HoistProgramInitWf p i f external`, **initial** `SsaFuncCoreWf f`, AND **initial**
+`HoistSsaAvailability f` — all three propagated automatically along `Bsm.HoistChain f i` via
+`hoistProgramWf_of_chain`, `hoistChain_ssaFuncCoreWf`, and `hoistChain_ssaAvailability`
+(ZERO per-step `hsuccOk`, ZERO per-step `wf`, ZERO per-step `havail`; all 7 structural/semantic
+fields of `HoistSourceStaticWf` discharged constructively from `CoreToFullSsa.program` +
+`ProgramReplaceInfo`). -/
 theorem hoist_function_refines_initWf {p : ssa.SsaProgram} {f g : ssa.SsaFunction}
     {i : Usize} {facts next : opt.facts.Facts} {n : U32}
     {external : Exports} {source target : Program} {sPt tPt : Point}
@@ -139,7 +138,7 @@ theorem hoist_function_refines_initWf {p : ssa.SsaProgram} {f g : ssa.SsaFunctio
     (projs : ∀ fn, Bsm.HoistChain f i fn →
       ∃ code pt, CoreToFullSsa.program (replaceFunction p i fn) external = some code ∧
         call.entry code = some pt)
-    (havail : ∀ fn, Bsm.HoistChain f i fn → Bsm.HoistSsaAvailability fn) :
+    (havail : Bsm.HoistSsaAvailability f) :
     ForwardRewrite.Refines runtime source target
       (State.initial sPt process call.args) (State.initial tPt process call.args) := by
   let prog (fn : ssa.SsaFunction) : Program :=
@@ -173,7 +172,7 @@ theorem hoist_function_refines_initWf {p : ssa.SsaProgram} {f g : ssa.SsaFunctio
         Bsm.hoistConcrete_toLinked_initWf hrepAt edit hsole hcodeB (hrepSet ▸ hcodeA)
           (Bsm.hoistProgramWf_of_chain selected hinitWf hchain hpos)
           (Bsm.hoistChain_ssaFuncCoreWf hcoreWf hvtAll hchain).toStaticWf
-          hvt32 (havail before hchain) call process hptB hptA).2
+          hvt32 (Bsm.hoistChain_ssaAvailability hcoreWf hvtAll havail hchain) call process hptB hptA).2
   simpa only [hprogF, hprogG, hinitF, hinitG] using href
 
 end BeamcProofs.Opt.Extracted.Pipeline
