@@ -465,15 +465,57 @@ def SourceGuard.step (runtime : Runtime World) (source : State World)
     if instruction.guard.test value then .next [] source.advance
     else jump runtime source instruction.failure
 
+/-- Source data instructions without a single reference-machine primitive.
+Their operands are read before any destination is assigned. -/
+inductive SourceDataOp where
+  | makeCons
+  | splitCons
+  | swap
+
+structure SourceData where
+  op : SourceDataOp
+  args : List FullBeam.Src
+  writes : List Nat
+
+def SourceDataOp.eval : SourceDataOp → List FullVal → Option (List FullVal)
+  | .makeCons, [head, tail] => some [.cons head tail]
+  | .splitCons, [.cons head tail] => some [head, tail]
+  | .swap, [left, right] => some [right, left]
+  | _, _ => none
+
+def SourceData.step (instruction : SourceData) (state : State World) : TracedStep (State World) :=
+  match do
+      let operands ← instruction.args.mapM (FullBeam.Src.read state.frame.regs)
+      let results ← instruction.op.eval operands
+      state.frame.regs.writeMany instruction.writes results with
+  | some regs => .next [] (state.advance.withRegs regs)
+  | none => .stuck
+
+def decodeData (ctx : Frontend.Context) (ins : beam.BeamInstr) : Option SourceData :=
+  match ins.opcode.val, ins.args.val with
+  | 69, [head, tail, dst] =>
+    return ⟨.makeCons, [← ctx.src head, ← ctx.src tail], [← Frontend.register dst]⟩
+  | 65, [src, head, tail] =>
+    return ⟨.splitCons, [← ctx.src src], [← Frontend.register head, ← Frontend.register tail]⟩
+  | 169, [left, right] => do
+    let left ← Frontend.register left
+    let right ← Frontend.register right
+    return ⟨.swap, [.reg left, .reg right], [left, right]⟩
+  | _, _ => none
+
 inductive SourceInstruction where
   | reference (instruction : FullBeam.Instr)
   | guard (instruction : SourceGuard)
+  | data (instruction : SourceData)
 
 def lowerSource (ctx : Frontend.Context) (pc : Nat) (ins : beam.BeamInstr) :
     Option (List SourceInstruction) :=
   match Frontend.lowerInstruction ctx pc ins with
   | some instructions => some (instructions.map SourceInstruction.reference)
-  | none => (decodeTypeGuard ctx ins).map fun guard => [.guard guard]
+  | none =>
+    match decodeTypeGuard ctx ins with
+    | some guard => some [.guard guard]
+    | none => (decodeData ctx ins).map fun data => [.data data]
 
 def sourcePieces (ctx : Frontend.Context) : Option (List (List SourceInstruction)) :=
   ctx.module.code.val.zipIdx.mapM fun (ins, index) => do
@@ -488,11 +530,15 @@ private theorem lowered_guard_cast {ctx : Frontend.Context} {pc : Nat} {ins : be
   split at lowered
   · cases lowered
     simp at member
-  · obtain ⟨actual, decoded, equal⟩ := Option.map_eq_some_iff.mp lowered
-    subst row
-    have same : guard = actual := by simpa using member
-    subst actual
-    exact decoded_type_guard_cast decoded
+  · split at lowered
+    · rename_i actual decoded
+      cases lowered
+      have same : guard = actual := by simpa using member
+      subst actual
+      exact decoded_type_guard_cast decoded
+    · obtain ⟨data, _, lower⟩ := Option.map_eq_some_iff.mp lowered
+      cases lower
+      simp at member
 
 private theorem source_pieces_guard_cast {ctx : Frontend.Context}
     {pieces : List (List SourceInstruction)} {guard : SourceGuard}
@@ -594,6 +640,7 @@ def sourceStep (runtime : Runtime World) (program : SourceProgram)
     match (code source.currentModule)[source.frame.point.pc]? with
     | some (.reference ins) => FullBeam.exec runtime tables source ins
     | some (.guard guard) => guard.step runtime source
+    | some (.data instruction) => instruction.step source
     | none => .stuck
 
 theorem source_step_reference (runtime : Runtime World) (p : FullBeam.Program) (s : State World) :
@@ -603,6 +650,16 @@ def SourceProgram.fetch (program : SourceProgram) (point : Point) : Option Sourc
   match program with
   | .reference old => (old.code point.modAtom)[point.pc]?.map SourceInstruction.reference
   | .extended _ code => (code point.modAtom)[point.pc]?
+
+theorem source_fetch_data (runtime : Runtime World) (p : SourceProgram) (state : State World)
+    {instruction : SourceData} (fetched : p.fetch state.frame.point = some (.data instruction)) :
+    sourceStep runtime p state = instruction.step state := by
+  cases p with
+  | reference =>
+    simp [SourceProgram.fetch, Option.map_eq_some_iff] at fetched
+  | extended tables code =>
+    change (code state.currentModule)[state.frame.point.pc]? = some (.data instruction) at fetched
+    simp only [sourceStep, fetched]
 
 def SourceProgram.tables : SourceProgram → FullBeam.Program
   | .reference code | .extended code _ => code

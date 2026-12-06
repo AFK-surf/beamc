@@ -14,6 +14,7 @@ inductive Primitive where
   | isTuple
   | isCons
   | isNil
+  | makeCons
   | tupleArity (count : Nat)
   | raise (kind : ExcClass)
 
@@ -57,6 +58,7 @@ def Primitive.eval (runtime : Runtime World) (caller : Nat) (process : Process W
   | .isNil, [value] => .values [.bool (match value with | .nil => true | _ => false)] process
   | .tupleArity n, [value] =>
     .values [.bool (match value with | .tuple fields => fields.length == n | _ => false)] process
+  | .makeCons, [head, tail] => .values [.cons head tail] process
   | .raise kind, [reason] => .failed ⟨kind, reason, .nil⟩ process []
   | _, _ => .malformed
 
@@ -170,17 +172,22 @@ def instr (names : List String) (f : ssa.SsaFunction) (base : Nat) (entry : List
     | some (.prim body) =>
       some (primitiveBlock f base (.reference body.op) body.args body.replacements (rawFailure i) body.failBlock)
     | some (.control old) => some (.reference (.control old))
-    | none => do
-      let .Prim dsts op args fail := i | none
-      let writes := dsts.val.map (CoreToFullSsa.slot entry)
-      match op, args.val, fail with
-      | .GetException, [], none => some (.landing .tryHandler writes)
-      | .CatchValue, [], none => some (.landing .catchHandler writes)
-      | _, _, _ => do
-        let translated ← prim names op
-        let failure ← (coreLowering% continuation) f base fail
-        return primitiveBlock f base translated (args.val.map (CoreToFullSsa.operand entry))
-          writes fail failure
+    | none =>
+      match i with
+      | .MakeCons dst head tail =>
+        some (.primitive .makeCons [CoreToFullSsa.operand entry head, CoreToFullSsa.operand entry tail]
+          [CoreToFullSsa.slot entry dst] none)
+      | .Prim dsts op args fail => do
+        let writes := dsts.val.map (CoreToFullSsa.slot entry)
+        match op, args.val, fail with
+        | .GetException, [], none => some (.landing .tryHandler writes)
+        | .CatchValue, [], none => some (.landing .catchHandler writes)
+        | _, _, _ => do
+          let translated ← prim names op
+          let failure ← (coreLowering% continuation) f base fail
+          return primitiveBlock f base translated (args.val.map (CoreToFullSsa.operand entry))
+            writes fail failure
+      | _ => none
 
 theorem landing_instruction {names : List String} {f : ssa.SsaFunction} {base : Nat}
     {entry : List ssa.ValId} {link : CoreToFullSsa.Link} (kind : HandlerKind)
@@ -410,27 +417,31 @@ private theorem append_keeps_prefix {α : Type} (more : List (Array α)) (initia
     rw [List.foldl_cons, ih (initial ++ next) (by simp only [Array.size_append]; omega),
       Array.getElem?_append_left inside]
 
-private theorem place_function {α : Type}
+private theorem place_function_at {α : Type}
     {lower : ssa.SsaFunction → Nat → Option (Array α)} {f : ssa.SsaFunction}
     (width : ∀ g base code, lower g base = some code →
       base + code.size = CoreToFullSsa.blockPc g base g.blocks.val.length)
-    {functions : List ssa.SsaFunction} {start : Nat} {members : List (Array α)}
-    (present : f ∈ functions)
+    {functions : List ssa.SsaFunction} {start base : Nat} {members : List (Array α)}
+    (present : (f, base) ∈ (coreLowering% placeFunctions) functions start)
     (compiled : List.Forall₂ (fun location code => lower location.1 location.2 = some code)
       ((coreLowering% placeFunctions) functions start) members)
     (initial : Array α) (initialWidth : initial.size = start) :
-    ∃ base code, lower f base = some code ∧
+    ∃ code, lower f base = some code ∧
       ∀ i < code.size, (members.foldl (· ++ ·) initial)[base + i]? = code[i]? := by
   induction functions generalizing start members initial with
-  | nil => simp at present
+  | nil =>
+    change (f, base) ∈ ([] : List (ssa.SsaFunction × Nat)) at present
+    simp at present
   | cons current remaining ih =>
     change List.Forall₂ _ ((current, start) :: (coreLowering% placeFunctions) remaining
       (CoreToFullSsa.blockPc current start current.blocks.val.length)) members at compiled
     cases compiled with
     | cons bodyRun restRun =>
       rename_i body rest
-      rcases List.mem_cons.mp present with rfl | later
-      · refine ⟨start, body, bodyRun, ?_⟩
+      change (f, base) ∈ (current, start) :: _ at present
+      rcases List.mem_cons.mp present with equal | later
+      · obtain ⟨rfl, rfl⟩ := Prod.mk.inj equal
+        refine ⟨body, bodyRun, ?_⟩
         intro i inside
         rw [List.foldl_cons, append_keeps_prefix _ _ _
           (by simpa [Array.size_append, initialWidth] using inside),
@@ -440,6 +451,17 @@ private theorem place_function {α : Type}
           rw [Array.size_append, initialWidth]
           exact width current start body bodyRun
         exact ih later restRun (initial ++ body) nextWidth
+
+private theorem placed_function {f : ssa.SsaFunction} {functions : List ssa.SsaFunction}
+    (member : f ∈ functions) (start : Nat) :
+    ∃ base, (f, base) ∈ (coreLowering% placeFunctions) functions start := by
+  induction functions generalizing start with
+  | nil => simp at member
+  | cons first rest ih =>
+    rcases List.mem_cons.mp member with rfl | later
+    · exact ⟨start, List.mem_cons_self ..⟩
+    · obtain ⟨base, placed⟩ := ih later (CoreToFullSsa.blockPc first start first.blocks.val.length)
+      exact ⟨base, List.mem_cons_of_mem _ placed⟩
 
 private theorem module_lookup {α : Type} {m : Nat} {compile : Nat → Option (Nat × Array α)}
     (indexed : ∀ k row, compile k = some row → row.1 = k)
@@ -461,11 +483,11 @@ private theorem module_lookup {α : Type} {m : Nat} {compile : Nat → Option (N
 
 /-- The extended module linker selects a concrete position for each
 installed function, using the same block-width layout as the reference. -/
-theorem linked_function {core : ssa.SsaProgram} {external : Exports}
-    {tables : FullSsa.Program} {blocks : Nat → Array Block} {f : ssa.SsaFunction}
+private theorem linked_function_at {core : ssa.SsaProgram} {external : Exports}
+    {tables : FullSsa.Program} {blocks : Nat → Array Block} {f : ssa.SsaFunction} {base : Nat}
     (run : program core external = some (.extended tables blocks))
-    (member : f ∈ core.functions.val) :
-    ∃ base body, function core.atom_table.val f base (CoreToFullSsa.programLink core) = some body ∧
+    (member : f ∈ core.functions.val) (placed : CoreToFullSsa.ModuleFunctionAt core f base) :
+    ∃ body, function core.atom_table.val f base (CoreToFullSsa.programLink core) = some body ∧
       ∀ i < body.size, (blocks f.mod_atom.val)[base + i]? = body[i]? := by
   unfold program at run
   split at run
@@ -485,20 +507,31 @@ theorem linked_function {core : ssa.SsaProgram} {external : Exports}
     have same := (Program.extended.inj (Option.some.inj built)).2
     rw [← same]
     simpa [rowsRead] using rowsEq.symm
-  have present : f ∈ core.functions.val.filter (fun g => g.mod_atom.val == f.mod_atom.val) := by
-    simp [member]
-  obtain ⟨base, body, placed, read⟩ := place_function
+  obtain ⟨body, compiled, read⟩ := place_function_at
     (fun _ _ _ run => function_width (names := core.atom_table.val)
-      (link := CoreToFullSsa.programLink core) run) present
+      (link := CoreToFullSsa.programLink core) run) placed
     (List.mapM_eq_some_iff_forall₂.mp loweredMembers) #[] rfl
-  exact ⟨base, body, placed, fun i inside => content ▸ read i inside⟩
+  exact ⟨body, compiled, fun i inside => content ▸ read i inside⟩
+
+/-- The extended linker selects a position from the production module layout. -/
+theorem linked_function {core : ssa.SsaProgram} {external : Exports}
+    {tables : FullSsa.Program} {blocks : Nat → Array Block} {f : ssa.SsaFunction}
+    (run : program core external = some (.extended tables blocks)) (member : f ∈ core.functions.val) :
+    ∃ (base : Nat) (compiled : Array Block),
+      function core.atom_table.val f base (CoreToFullSsa.programLink core) = some compiled ∧
+      ∀ i < compiled.size, (blocks f.mod_atom.val)[base + i]? = compiled[i]? := by
+  have inModule : f ∈ core.functions.val.filter (fun g => g.mod_atom.val == f.mod_atom.val) := by
+    simp [member]
+  obtain ⟨base, placed⟩ := placed_function inModule 0
+  exact ⟨base, linked_function_at run member placed⟩
 
 /-- Every instruction and the terminator in a retained row share the same
 placement, including a row with an empty instruction list. -/
-private theorem linked_rows_extended {core : ssa.SsaProgram} {external : Exports}
-    {tables : FullSsa.Program} {blocks : Nat → Array Block} {f : ssa.SsaFunction}
-    (run : program core external = some (.extended tables blocks)) (member : f ∈ core.functions.val) :
-    ∃ base : Nat, ∀ row source, f.blocks.val[row]? = some source →
+private theorem linked_rows_extended_at {core : ssa.SsaProgram} {external : Exports}
+    {tables : FullSsa.Program} {blocks : Nat → Array Block} {f : ssa.SsaFunction} {base : Nat}
+    (run : program core external = some (.extended tables blocks)) (member : f ∈ core.functions.val)
+    (placed : CoreToFullSsa.ModuleFunctionAt core f base) :
+    ∀ row source, f.blocks.val[row]? = some source →
     ∃ (entry : ssa.SsaBlock) (term : FullSsa.Term),
       f.blocks.val.head? = some entry ∧
       LiftSsaExt.term f base entry.params.val source.term (CoreToFullSsa.programLink core) =
@@ -508,8 +541,7 @@ private theorem linked_rows_extended {core : ssa.SsaProgram} {external : Exports
       ∀ (index : Nat) instruction, source.instrs.val[index]? = some instruction →
         ∃ actual, instr core.atom_table.val f base entry.params.val instruction (CoreToFullSsa.programLink core) =
           some actual ∧ (blocks f.mod_atom.val)[CoreToFullSsa.blockPc f base row + index]? = some actual := by
-  obtain ⟨base, compiled, one, lookup⟩ := linked_function run member
-  refine ⟨base, ?_⟩
+  obtain ⟨compiled, one, lookup⟩ := linked_function_at run member placed
   intro row source atRow
   obtain ⟨entry, body, term, entryAt, lowered, terminator, placements⟩ :=
     function_block one atRow
@@ -533,11 +565,11 @@ private theorem linked_rows_extended {core : ssa.SsaProgram} {external : Exports
     have inside := (List.getElem?_eq_some_iff.mp atBody).1
     exact ⟨actual, translated, find index (Nat.le_of_lt inside) _ ((List.getElem?_append_left inside).trans atBody)⟩
 
-private theorem reference_function {core : ssa.SsaProgram} {external : Exports}
-    {tables : FullSsa.Program} {f : ssa.SsaFunction}
+private theorem reference_function_at {core : ssa.SsaProgram} {external : Exports}
+    {tables : FullSsa.Program} {f : ssa.SsaFunction} {base : Nat}
     (run : CoreToFullSsa.program core external = some tables)
-    (member : f ∈ core.functions.val) :
-    ∃ base body, CoreToFullSsa.function f base (fun _ => none)
+    (member : f ∈ core.functions.val) (placed : CoreToFullSsa.ModuleFunctionAt core f base) :
+    ∃ body, CoreToFullSsa.function f base (fun _ => none)
         (CoreToFullSsa.programLink core) = some body ∧
       ∀ i < body.size, (tables.blocks f.mod_atom.val)[base + i]? = body[i]? := by
   let link := CoreToFullSsa.programLink core
@@ -558,8 +590,6 @@ private theorem reference_function {core : ssa.SsaProgram} {external : Exports}
   have content : tables.blocks f.mod_atom.val = members.foldl (· ++ ·) #[] := by
     rw [← Option.some.inj built]
     simpa [rowsRead] using rowsEq.symm
-  have present : f ∈ core.functions.val.filter (fun g => g.mod_atom.val == f.mod_atom.val) := by
-    simp [member]
   let lower (g : ssa.SsaFunction) (base : Nat) := CoreToFullSsa.function g base (fun _ => none) link
   have width (g : ssa.SsaFunction) (base : Nat) (body : Array FullSsa.Block)
       (lowered : lower g base = some body) :
@@ -576,9 +606,9 @@ private theorem reference_function {core : ssa.SsaProgram} {external : Exports}
         simp only [List.foldl_cons, ih, instructionCount, List.map_cons, List.sum_cons, List.length_cons]
         omega
     rw [List.take_length, fold]
-  obtain ⟨base, body, placed, read⟩ := place_function (lower := lower) width present
+  obtain ⟨body, compiled, read⟩ := place_function_at (lower := lower) width placed
     (List.mapM_eq_some_iff_forall₂.mp loweredMembers) #[] rfl
-  exact ⟨base, body, placed, fun i inside => content ▸ read i inside⟩
+  exact ⟨body, compiled, fun i inside => content ▸ read i inside⟩
 
 def Program.lowerInstr (target : Program) (names : List String) (f : ssa.SsaFunction)
     (base : Nat) (entry : List ssa.ValId) (instruction : ssa.SsaInstr) (link : CoreToFullSsa.Link) :
@@ -611,10 +641,11 @@ theorem Program.lower_landing {target : Program} {names : List String} {f : ssa.
     exact (Option.some.inj lowered).symm
 
 /-- Whole-program placement exposes the same fetch interface for both projections. -/
-theorem linked_rows {core : ssa.SsaProgram} {external : Exports} {target : Program}
-    {f : ssa.SsaFunction}
-    (run : program core external = some target) (member : f ∈ core.functions.val) :
-    ∃ base : Nat, ∀ row source, f.blocks.val[row]? = some source →
+theorem linked_rows_at {core : ssa.SsaProgram} {external : Exports} {target : Program}
+    {f : ssa.SsaFunction} {base : Nat}
+    (run : program core external = some target) (member : f ∈ core.functions.val)
+    (placed : CoreToFullSsa.ModuleFunctionAt core f base) :
+    ∀ row source, f.blocks.val[row]? = some source →
     ∃ (entry : ssa.SsaBlock) (term : FullSsa.Term),
       f.blocks.val.head? = some entry ∧
       LiftSsaExt.term f base entry.params.val source.term (CoreToFullSsa.programLink core) =
@@ -627,8 +658,7 @@ theorem linked_rows {core : ssa.SsaProgram} {external : Exports} {target : Progr
           target.fetch ⟨f.mod_atom.val, CoreToFullSsa.blockPc f base row + index⟩ = some actual := by
   cases target with
   | extended tables blocks =>
-    obtain ⟨base, rows⟩ := linked_rows_extended run member
-    exact ⟨base, rows⟩
+    exact linked_rows_extended_at run member placed
   | reference tables =>
     have reference : CoreToFullSsa.program core external = some tables := by
       unfold program at run
@@ -637,8 +667,7 @@ theorem linked_rows {core : ssa.SsaProgram} {external : Exports} {target : Progr
         assumption
       · obtain ⟨_, _, installed⟩ := Option.bind_eq_some_iff.mp run
         cases installed
-    obtain ⟨base, compiled, compiledAt, lookup⟩ := reference_function reference member
-    refine ⟨base, ?_⟩
+    obtain ⟨compiled, compiledAt, lookup⟩ := reference_function_at reference member placed
     intro row source atRow
     obtain ⟨entry, head, _⟩ := Option.bind_eq_some_iff.mp compiledAt
     let before := f.blocks.val.take row
@@ -675,6 +704,26 @@ theorem linked_rows {core : ssa.SsaProgram} {external : Exports} {target : Progr
       refine ⟨.reference actual, by simp [Program.lowerInstr, lowered], find index actual ?_⟩
       rw [← Option.some.inj codeEq, List.getElem?_append_left (List.getElem?_eq_some_iff.mp bodyAt).1]
       exact bodyAt
+
+/-- A retained function has a linked placement in either program representation. -/
+theorem linked_rows {core : ssa.SsaProgram} {external : Exports} {target : Program}
+    {f : ssa.SsaFunction}
+    (run : program core external = some target) (member : f ∈ core.functions.val) :
+    ∃ base : Nat, ∀ row source, f.blocks.val[row]? = some source →
+    ∃ (entry : ssa.SsaBlock) (term : FullSsa.Term),
+      f.blocks.val.head? = some entry ∧
+      LiftSsaExt.term f base entry.params.val source.term (CoreToFullSsa.programLink core) =
+        some term ∧
+      target.fetch ⟨f.mod_atom.val, CoreToFullSsa.blockPc f base row + source.instrs.val.length⟩ =
+        some (.reference (.control term)) ∧
+      ∀ (index : Nat) instruction, source.instrs.val[index]? = some instruction →
+        ∃ actual, target.lowerInstr core.atom_table.val f base entry.params.val instruction
+            (CoreToFullSsa.programLink core) = some actual ∧
+          target.fetch ⟨f.mod_atom.val, CoreToFullSsa.blockPc f base row + index⟩ = some actual := by
+  have inModule : f ∈ core.functions.val.filter (fun g => g.mod_atom.val == f.mod_atom.val) := by
+    simp [member]
+  obtain ⟨base, placed⟩ := placed_function inModule 0
+  exact ⟨base, linked_rows_at run member placed⟩
 
 /-- One row of the function-wide linking result. -/
 theorem linked_row {core : ssa.SsaProgram} {external : Exports} {target : Program}
@@ -1036,6 +1085,24 @@ inductive PrimitiveBlock : Primitive → List FullSsa.Operand → List Nat → O
       PrimitiveBlock (.reference op) args writes failure (.reference (.prim ⟨op, args, writes, failure⟩))
   | extended (op : Primitive) (args : List FullSsa.Operand) (writes : List Nat) (failure : Option Nat) :
       PrimitiveBlock op args writes failure (.primitive op args writes failure)
+
+theorem primitive_success_step {runtime : Runtime World} {program : Program} {t : State World}
+    {args : List FullSsa.Operand} {values : List FullVal} {op : Primitive}
+    {writes : List Nat} {result : List FullVal} {regs : RegFile} {body : Block}
+    (fetched : program.fetch t.frame.point = some body)
+    (shape : PrimitiveBlock op args writes none body)
+    (read : args.mapM (FullSsa.Operand.read t.frame.regs) = some values)
+    (evaluated : op.eval runtime t.currentModule t.process values = .values result t.process [])
+    (bound : FullSsa.bindResults t.frame.regs writes result = some regs) :
+    step runtime program t = .next [] (t.advance.withRegs regs) := by
+  rw [step_of_fetch runtime program t fetched]
+  cases shape with
+  | reference =>
+    simp only [Primitive.eval] at evaluated
+    simp [exec, FullSsa.exec, FullSsa.execPrim, read, evaluated, bound]
+  | extended =>
+    simp [exec, execPrimitive, read, evaluated, bound]
+    rfl
 
 theorem caught_primitive_step (runtime : Runtime World) (p : Program) (s : State World)
     {op : Primitive} {args : List FullSsa.Operand} {writes : List Nat} {handler : ExceptionTarget}

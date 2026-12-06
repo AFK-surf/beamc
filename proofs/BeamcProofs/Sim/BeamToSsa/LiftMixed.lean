@@ -1,4 +1,5 @@
 import BeamcProofs.Sim.BeamToSsa.LiftCall
+import BeamcProofs.Sim.BeamToSsa.LiftData
 import BeamcProofs.Sim.BeamToSsa.LiftFrame
 import BeamcProofs.Sim.BeamToSsa.LiftGuard
 import BeamcProofs.Sim.BeamToSsa.LiftEmissionEffects
@@ -3118,9 +3119,205 @@ theorem matched_normal_handler_end {runtime : Runtime World} {source : LiftGuard
 
 /-- The trace driver can check continuing register steps and caller returns
 from decoded sites, their emitted bindings, and the fetched target control. -/
+private theorem reachable_rank_congr {left right : List U32} {n : Nat}
+    (li : n ≤ left.length) (ri : n ≤ right.length)
+    (same : ∀ i, BeamcProofs.Ssa.marked left i ↔ BeamcProofs.Ssa.marked right i) :
+    LiftNumbering.reachableRank left n = LiftNumbering.reachableRank right n := by
+  induction n with
+  | zero => rfl
+  | succ i ih =>
+    have lin : i < left.length := by omega
+    have rin : i < right.length := by omega
+    have agrees := same i
+    simp only [BeamcProofs.Ssa.marked, BeamcProofs.Ssa.slot_of_lt lin, BeamcProofs.Ssa.slot_of_lt rin] at agrees
+    rw [LiftNumbering.rank_step _ _ lin, LiftNumbering.rank_step _ _ rin, ih (by omega) (by omega)]
+    by_cases empty : left[i] = ssa.verify.NONE
+    · have other : right[i] = ssa.verify.NONE := by
+        by_contra nonempty
+        exact (agrees.mpr nonempty) empty
+      simp only [empty, other, ite_true]
+    · simp only [ite_eq_right empty, ite_eq_right (agrees.mp empty)]
+
+/-- A data instruction has no remapped exception edge. Its location is the
+actual emission prefix plus the reduction header, at the original linked base. -/
+theorem FramePlacement.fetch_data_instruction {core : ssa.SsaProgram} {s t : Frame}
+    (site : FramePlacement core s t) {program : LiftSsaExt.Program} {external : Exports}
+    (projected : LiftSsaExt.program core external = some program)
+    (located : CoreToFullSsa.ModuleFunctionAt core site.fn site.base)
+    (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
+    {instruction : ssa.SsaInstr} {i : Nat}
+    (emitted : site.original.instrs.val[site.prefixRow.instrs.val.length + i]? = some instruction)
+    (noEdge : ssa.verify.instr_edge instruction = ok none) :
+    ∃ body, program.lowerInstr core.atom_table.val site.fn site.base site.entry.params.val instruction
+      (CoreToFullSsa.programLink core) = some body ∧
+      program.fetch { t.point with pc := t.point.pc + i } = some body := by
+  obtain ⟨visited, _, _, width, _, _, reachable, _, retained⟩ :=
+    LiftLayout.compacted_retained_block fits site.lifted.compaction
+  obtain ⟨dense, moved, final, header, _, rank, remapped, row, _, _, _, instructions⟩ :=
+    retained _ _ site.originalAt site.reachable
+  have inside := (List.getElem?_eq_some_iff.mp site.originalAt).1
+  have denseEq : dense.val = site.dense.val := by
+    rw [rank, site.rank]
+    apply reachable_rank_congr (by rw [width]; omega) (by rw [site.visitedWidth]; omega)
+    intro i
+    exact (reachable i).trans (site.visitedRows i).symm
+  have finalEq : final = site.row := by
+    rw [denseEq, site.rowAt] at row
+    exact (Option.some.inj row).symm
+  obtain ⟨movedWidth, same⟩ := LiftEdges.remap_instructions remapped.2.2.1
+  obtain ⟨updated, movedAt, operation⟩ := same _ _ emitted
+  have shape : updated = instruction := by
+    rcases operation.1 with ⟨_, equal⟩ | ⟨_, _, edge, _, _⟩
+    · exact equal
+    · rw [noEdge] at edge
+      cases Result.ok_injective edge
+  subst updated
+  obtain ⟨shift, _, kept, finalWidth⟩ := LiftCfgSim.retained_header_instruction header movedAt
+  rw [← instructions, finalEq] at kept finalWidth
+  have position : site.prefixRow.instrs.val.length + i + shift = site.offset + i := by
+    rw [site.offsetEq, finalWidth, movedWidth]
+    omega
+  rw [position] at kept
+  obtain ⟨entry, _, entryAt, _, _, bodyAt⟩ :=
+    LiftSsaExt.linked_rows_at projected site.lifted.installed located site.dense.val site.row site.rowAt
+  rw [site.entryAt] at entryAt
+  obtain rfl := Option.some.inj entryAt
+  obtain ⟨body, translated, fetched⟩ := bodyAt _ _ kept
+  refine ⟨body, translated, ?_⟩
+  rw [site.targetPc]
+  simpa only [Nat.add_assoc] using fetched
+
+/-- A covered data instruction has an actual successful production
+dispatch and an active successor prefix. The operands and register
+relation are the live machine facts used by the data simulation. -/
+structure DataStepSite (runtime : Runtime World) (source : LiftGuard.SourceProgram)
+    (program : LiftSsaExt.Program) {core : ssa.SsaProgram} {s t : State World}
+    (site : FramePlacement core s.frame t.frame) where
+  external : Exports
+  projected : LiftSsaExt.program core external = some program
+  located : CoreToFullSsa.ModuleFunctionAt core site.fn site.base
+  fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val
+  ins : beam.BeamInstr
+  operation : LiftData.Instruction
+  bytecode : site.lifted.input.m.code.val[site.bytecode.val]? = some ins
+  opcode : ins.opcode = operation.opcode
+  after : FnLift
+  dispatch : FnLift.lift_instr site.state site.lifted.input site.bytecode site.block = ok (.Ok 0#usize, after)
+  stop : Usize
+  stopAt : site.state.bend.val[site.block.val]? = some stop
+  within : site.bytecode < stop
+  sourceOffset : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1)
+  prelude : List ssa.SsaInstr
+  emitted : LiftData.Emission site.lifted.input site.bytecode after operation
+  allocatedRow : ssa.SsaBlock
+  allocatedActive : emitted.allocated.cur = some site.current
+  allocatedAt : emitted.allocated.blocks.val[site.current.val]? = some allocatedRow
+  priorBody : allocatedRow.instrs.val = site.prefixRow.instrs.val ++ prelude
+  nextPrefix : site.prefixRow.instrs.val ++ prelude ++ operation.emitted <+: site.original.instrs.val
+  ready : State World
+  readOperands : Steps (LiftSsaExt.step runtime program) t [] ready
+  readyPoint : ready.frame.point = { t.frame.point with pc := t.frame.point.pc + prelude.length }
+  readyStack : ready.stack = t.stack
+  readyProcess : ready.process = t.process
+  sourceArgs : List FullBeam.Src
+  sourceWrites : List Nat
+  sourceFetch : source.fetch s.frame.point = some (operation.source sourceArgs sourceWrites)
+  args : List FullVal
+  values : List FullVal
+  computed : LiftData.Values operation args values
+  readSource : sourceArgs.mapM (FullBeam.Src.read s.frame.regs) = some args
+  readTarget : (operation.inputs.map (CoreToFullSsa.operand site.entry.params.val)).mapM
+    (FullSsa.Operand.read ready.frame.regs) = some args
+  inputStable : operation.readSlotStable site.entry.params.val
+  sourceRegs : RegFile
+  putSource : s.frame.regs.writeMany sourceWrites values = some sourceRegs
+  sized : LiftFrame.RegistersSized after
+  registers : LiftFrame.RegistersAgree after site.entry.params.val sourceRegs
+    (operation.targetRegisters site.entry.params.val ready.frame.regs values)
+  handlers : FrameHandlersAgree site.context after (s.advance.withRegs sourceRegs).frame
+    ((ready.atPc (ready.frame.point.pc + operation.emitted.length)).withRegs
+      (operation.targetRegisters site.entry.params.val ready.frame.regs values)).frame
+
+theorem DataStepSite.simulate {runtime : Runtime World} {source : LiftGuard.SourceProgram}
+    {core : ssa.SsaProgram} {program : LiftSsaExt.Program} {s t s' : State World} {trace : Trace}
+    {site : FramePlacement core s.frame t.frame}
+    (data : DataStepSite runtime source program site) (agreement : StatesAgree core program s t)
+    (step : LiftGuard.sourceStep runtime source s = .next trace s') :
+    ∃ t', ObservedSteps core runtime source program s t trace [] s' t' ∧ StatesAgree core program s' t' := by
+  obtain ⟨nextRow, active, nextAt, nextBody⟩ := data.emitted.row data.allocatedActive data.allocatedAt
+  rw [data.priorBody] at nextBody
+  let targetFinish := (data.ready.atPc (data.ready.frame.point.pc + data.operation.emitted.length)).withRegs
+    (data.operation.targetRegisters site.entry.params.val data.ready.frame.regs data.values)
+  have fetched (i : Nat) (body : LiftSsaExt.Block) (atBody : (data.operation.blocks site.entry.params.val)[i]? =
+      some body) : program.fetch ⟨data.ready.currentModule, data.ready.frame.point.pc + i⟩ = some body := by
+    have inside := (List.getElem?_eq_some_iff.mp atBody).1
+    rw [data.operation.blocks_length] at inside
+    let emitted := data.operation.emitted[i]
+    have emittedAt : data.operation.emitted[i]? = some emitted := List.getElem?_eq_getElem inside
+    obtain ⟨suffix, complete⟩ := data.nextPrefix
+    have inOriginal : site.original.instrs.val[site.prefixRow.instrs.val.length + (data.prelude.length + i)]? =
+        some emitted := by
+      let before := site.prefixRow.instrs.val ++ data.prelude
+      have address : site.prefixRow.instrs.val.length + (data.prelude.length + i) = before.length + i := by
+        simp [before, Nat.add_assoc]
+      have bounded : before.length + i < (before ++ data.operation.emitted).length := by
+        simp only [List.length_append]
+        omega
+      rw [← complete, address]
+      change ((before ++ data.operation.emitted) ++ suffix)[before.length + i]? = _
+      rw [List.getElem?_append_left bounded, List.getElem?_append_right (by omega), Nat.add_sub_cancel_left]
+      exact emittedAt
+    obtain ⟨actual, lowered, atCode⟩ := site.fetch_data_instruction data.projected data.located data.fits
+      inOriginal (data.operation.emitted_no_edge emittedAt)
+    have aligned := Option.some.inj ((data.operation.lowered_block emittedAt lowered).symm.trans atBody)
+    rw [← aligned]
+    have point : (⟨data.ready.currentModule, data.ready.frame.point.pc + i⟩ : Point) =
+        { t.frame.point with pc := t.frame.point.pc + (data.prelude.length + i) } := by
+      simp [State.currentModule, data.readyPoint, Nat.add_assoc]
+    rwa [point]
+  have sourceStep := data.computed.source_step (runtime := runtime) data.sourceFetch data.readSource data.putSource
+  have targetSteps := data.readOperands.append (data.computed.target_steps fetched data.readTarget
+    data.inputStable (data.computed.target_write site.entry.params.val data.ready.frame.regs))
+  rw [sourceStep] at step
+  cases step
+  refine ⟨targetFinish, .ordinary (.next sourceStep (.refl _)) targetSteps rfl, ?_⟩
+  have nextSite : FrameSite core (s.advance.withRegs data.sourceRegs).frame targetFinish.frame := by
+    obtain ⟨next, inc, emission⟩ := site.lifted.emitsIn_successor site.emission site.active data.stopAt
+      data.within data.dispatch
+    refine ⟨{ site with
+      bytecode := next
+      state := data.after
+      offset := site.offset + (data.prelude.length + data.operation.emitted.length)
+      prefixRow := nextRow
+      sourcePc := ?_
+      sourceMod := site.sourceMod
+      emission := emission
+      active := active
+      prefixAt := nextAt
+      instructionPrefix := by rw [nextBody]; exact data.nextPrefix
+      offsetEq := ?_
+      targetPc := ?_
+      registers := data.registers
+      registerWidth := data.sized
+      handlers := data.handlers }⟩
+    · rw [inc]
+      exact data.sourceOffset
+    · rw [site.offsetEq, nextBody]
+      simp only [List.length_append]
+      omega
+    · simp [targetFinish, State.atPc, State.withRegs, data.readyPoint, site.targetPc, Nat.add_assoc]
+  refine ⟨.inl nextSite, ?_, ?_⟩
+  · change List.Forall₂ _ s.stack data.ready.stack
+    rw [data.readyStack]
+    exact agreement.saved
+  · change { s.process with reds := 0 } = { data.ready.process with reds := 0 }
+    rw [data.readyProcess]
+    exact agreement.process
+
 inductive LocalStepSite (runtime : Runtime World) (source : LiftGuard.SourceProgram) (program : LiftSsaExt.Program)
     {core : ssa.SsaProgram} (s t : State World) (site : FramePlacement core s.frame t.frame) : Prop
   | registers : RegisterStepSite source s site → LocalStepSite runtime source program s t site
+  | data : DataStepSite runtime source program site → LocalStepSite runtime source program s t site
   | label {instruction : beam.BeamInstr} {stop : Usize} :
       site.lifted.input.m.code.val[site.bytecode.val]? = some instruction → instruction.opcode = 1#u16 →
       source.fetch s.frame.point = some (.reference (.jump (s.frame.point.pc + 1))) →
@@ -3208,6 +3405,9 @@ theorem LocalStepSite.simulate {runtime : Runtime World} {source : LiftGuard.Sou
     (step : LiftGuard.sourceStep runtime source s = .next tr s') :
     ∃ raw t', ObservedSteps core runtime source program s t tr raw s' t' ∧ StatesAgree core program s' t' := by
   cases coverage with
+  | data covered =>
+    obtain ⟨next, observed, agrees⟩ := covered.simulate agreement step
+    exact ⟨[], next, observed, agrees⟩
   | registers covered =>
     obtain ⟨next, steps, agrees⟩ := covered.simulate agreement step
     exact ⟨[], next, steps, agrees⟩

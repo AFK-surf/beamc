@@ -413,7 +413,7 @@ theorem linked_function_emission {prog : BeamcCore.Lift.beam.BeamProgram}
   exact ⟨ready, emitted, ⟨alloc.vec.Vec.deref ctx.atoms.names, ctx.extra, m, mc, lits⟩, base,
     linked, emittedRun, compacted, link⟩
 
-private theorem retained_header_instruction {instructions : List ssa.SsaInstr}
+theorem retained_header_instruction {instructions : List ssa.SsaInstr}
     {index : Nat} {instruction : ssa.SsaInstr}
     (header : Bool) (read : instructions[index]? = some instruction) :
     ∃ shift ≤ 1, (LiftCompaction.headerInstructions header instructions)[index + shift]? =

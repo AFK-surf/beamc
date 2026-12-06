@@ -695,6 +695,38 @@ private theorem lift_swap_eq (input : LiftInput) (operands : Slice beam.BeamArg)
     | (apply bind_cont_congr; intro value)
     | split
 
+/-- A successful SWAP reads both names before either register is rebound. -/
+theorem swap_lift_parts {state after : FnLift} {input : LiftInput}
+    {ins : beam.BeamInstr} {index block skip : Usize}
+    (found : input.m.code.val[index.val]? = some ins) (opcode : ins.opcode = 169#u16)
+    (run : FnLift.lift_instr state input index block = ok (.Ok skip, after)) :
+    ∃ left right ready middle leftArg rightArg,
+      FnLift.write ready input leftArg right index = ok (.Ok (), middle) ∧
+      FnLift.write middle input rightArg left index = ok (.Ok (), after) ∧ skip = 0#usize := by
+  have dispatch : FnLift.lift_instr state input index block =
+      continueLift (FnLift.lift_data state input ins.args.deref 169#u16 index)
+        (fun _ ready => ok (.Ok 0#usize, ready)) := by
+    rw [FnLift.lift_instr, LiftRegisters.indexed_of_getElem? _ _ _ found, bind_ok, opcode]
+    beamc_lift_reduce_head
+    unfold continueLift
+    repeat' first
+      | rfl
+      | (apply bind_cont_congr; intro value)
+      | split
+  rw [dispatch, lift_swap_eq] at run
+  obtain ⟨⟨⟩, _, result, returned⟩ := lift_continue_success run
+  obtain ⟨width, rfl⟩ := Prod.mk.inj (Result.ok_injective returned)
+  unfold swapOperands at result
+  obtain ⟨leftArg, _, result⟩ := (bind_eq_ok _ _ _).mp result
+  obtain ⟨left, _, _, result⟩ := lift_continue_success result
+  obtain ⟨rightArg, _, result⟩ := (bind_eq_ok _ _ _).mp result
+  obtain ⟨right, ready, _, result⟩ := lift_continue_success result
+  obtain ⟨⟨⟩, middle, writeLeft, result⟩ := lift_continue_success result
+  obtain ⟨⟨⟩, _, writeRight, result⟩ := lift_continue_success result
+  obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective result)
+  exact ⟨left, right, ready, middle, leftArg, rightArg, writeLeft, writeRight,
+    (core.result.Result.Ok.inj width).symm⟩
+
 /-- Remaining frame and register emission cases. Plain allocation and
 deallocation already use the earlier frame relation. -/
 inductive FrameOpcode where

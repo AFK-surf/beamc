@@ -2374,7 +2374,7 @@ theorem move_dispatch_relocated {base delta : U32} {source shifted after shifted
   obtain ⟨rfl, related⟩ := read_relocated state sameModule prepared read movedRead
   exact ⟨rfl, write_register_relocated related write movedWrite⟩
 
-private theorem tuple_lift_parts {state after : FnLift} {input : LiftInput}
+theorem tuple_lift_parts {state after : FnLift} {input : LiftInput}
     {index block skip : Usize} {instruction : beam.BeamInstr}
     (found : input.m.code.val[index.val]? = some instruction)
     (opcode : instruction.opcode = 164#u16)
@@ -2482,7 +2482,7 @@ theorem tuple_dispatch_relocated {base delta : U32} {source shifted after shifte
   exact ⟨rfl, write_register_relocated (emit_relocated allocatedRelated fixed emit movedEmit) write movedWrite⟩
 
 set_option maxHeartbeats 800000 in
-private theorem cons_lift_parts {state after : FnLift} {input : LiftInput}
+theorem cons_lift_parts {state after : FnLift} {input : LiftInput}
     {index block skip : Usize} {instruction : beam.BeamInstr}
     (found : input.m.code.val[index.val]? = some instruction)
     (opcode : instruction.opcode = 69#u16)
@@ -2571,7 +2571,7 @@ theorem cons_dispatch_relocated {base delta : U32} {source shifted after shifted
   obtain ⟨rfl, values⟩ := new_value_relocated secondRelated alloc mAlloc
   exact ⟨rfl, write_register_relocated (emit_relocated values (by rfl) emit mEmit) write mWrite⟩
 
-private theorem cons_projection_parts {state after : FnLift} {input : LiftInput}
+theorem cons_projection_parts {state after : FnLift} {input : LiftInput}
     {index block skip : Usize} {instruction : beam.BeamInstr} {head : Bool}
     (found : input.m.code.val[index.val]? = some instruction)
     (opcode : instruction.opcode = (if head then 162#u16 else 163#u16))
@@ -2689,7 +2689,7 @@ theorem cons_projection_relocated {base delta : U32} {source shifted after shift
   exact ⟨rfl, write_register_relocated
     (emit_relocated fresh (by split <;> rfl) emit movedEmit) write movedWrite⟩
 
-private theorem tuple_projection_parts {state after : FnLift} {input : LiftInput}
+theorem tuple_projection_parts {state after : FnLift} {input : LiftInput}
     {index block skip : Usize} {instruction : beam.BeamInstr}
     (found : input.m.code.val[index.val]? = some instruction)
     (opcode : instruction.opcode = 66#u16)
@@ -2778,7 +2778,7 @@ theorem tuple_projection_relocated {base delta : U32} {source shifted after shif
   obtain ⟨rfl, fresh⟩ := new_value_relocated reads allocated mAllocated
   exact ⟨rfl, write_register_relocated (emit_relocated fresh (by rfl) emit mEmit) write mWrite⟩
 
-private theorem get_list_parts {state after : FnLift} {input : LiftInput}
+theorem get_list_parts {state after : FnLift} {input : LiftInput}
     {index block skip : Usize} {instruction : beam.BeamInstr}
     (found : input.m.code.val[index.val]? = some instruction)
     (opcode : instruction.opcode = 65#u16)
