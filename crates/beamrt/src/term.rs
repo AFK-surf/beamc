@@ -1299,7 +1299,6 @@ enum CompareFrame {
         next: usize,
         exact: bool,
     },
-    TieBreak(Ordering),
 }
 
 /// Pending work for an iterative term traversal. Shallow terms never reach the allocator.
@@ -1452,8 +1451,9 @@ fn cmp_impl<const EQUALITY: bool>(
                         (true, false) => return Ordering::Greater,
                         (false, true) => return Ordering::Less,
                         (false, false) => {
-                            // OTP `erts/emulator/beam/utils.c`: module -> old_index -> old_uniq
-                            // -> num_free -> env -> full 16B uniq / arity tie-break.
+                            // OTP `erts/emulator/beam/utils.c`:
+                            // - ordering (`!EQUALITY`): module -> old_index -> old_uniq -> num_free -> env
+                            // - equality (`EQUALITY`): also require matching full 16B `uniq` and `arity`.
                             let fa_ptr = a.word(0) as *const FunEntry;
                             let fb_ptr = b.word(0) as *const FunEntry;
                             let fa = unsafe { &*fa_ptr };
@@ -1465,30 +1465,22 @@ fn cmp_impl<const EQUALITY: bool>(
                             if o != Ordering::Equal {
                                 return o;
                             }
-                            let tie = if fa_ptr == fb_ptr {
-                                Ordering::Equal
-                            } else {
-                                let ua = crate::program::fun_entry_uniq16(fa);
-                                let ub = crate::program::fun_entry_uniq16(fb);
-                                ua.cmp(&ub).then(fa.arity.cmp(&fb.arity))
-                            };
-                            if EQUALITY && tie != Ordering::Equal {
-                                return tie;
+                            if EQUALITY
+                                && fa_ptr != fb_ptr
+                                && (fa.arity != fb.arity
+                                    || crate::program::fun_entry_uniq16(fa)
+                                        != crate::program::fun_entry_uniq16(fb))
+                            {
+                                return Ordering::Less;
                             }
                             let n = a.arity();
                             if n > 1 {
-                                if tie != Ordering::Equal {
-                                    stack.push(CompareFrame::TieBreak(tie));
-                                }
                                 for i in (2..n).rev() {
                                     stack.push_pair(a.word_term(i), b.word_term(i), exact);
                                 }
                                 a = a.word_term(1);
                                 b = b.word_term(1);
                                 continue;
-                            }
-                            if tie != Ordering::Equal {
-                                return tie;
                             }
                         }
                     }
@@ -1635,11 +1627,6 @@ fn cmp_impl<const EQUALITY: bool>(
                     if let Some(pair) = stack.flat_map_pair(ma, mb, next, map_exact) {
                         (a, b, exact) = pair;
                         break;
-                    }
-                }
-                Some(CompareFrame::TieBreak(o)) => {
-                    if o != Ordering::Equal {
-                        return o;
                     }
                 }
                 None => return Ordering::Equal,
@@ -2939,15 +2926,24 @@ pub(crate) mod tests {
             assert!(crate::dist::etf::decode(&buf, &mut etf_heap).is_err());
         }
         let nan_term = crate::heap::make_float(&mut heap, f64::NAN);
+        let neg_nan_term = crate::heap::make_float(&mut heap, -f64::NAN);
+        let neg_one_float = crate::heap::make_float(&mut heap, -1.0);
         let one_float = crate::heap::make_float(&mut heap, 1.0);
         assert!(!eq(nan_term, one_float));
         assert!(!eq_exact(nan_term, one_float));
         assert!(!eq(nan_term, Eterm::small(0)));
         assert_ne!(cmp(nan_term, one_float), Ordering::Equal);
         assert_ne!(cmp_exact(nan_term, one_float), Ordering::Equal);
+        // Acyclic total order for signed NaN vs integers & finite floats: -NaN < -1.0 < 0 < +NaN.
+        assert_eq!(cmp(neg_nan_term, neg_one_float), Ordering::Less);
+        assert_eq!(cmp(neg_one_float, Eterm::small(0)), Ordering::Less);
+        assert_eq!(cmp(neg_nan_term, Eterm::small(0)), Ordering::Less);
+        assert_eq!(cmp(Eterm::small(0), neg_nan_term), Ordering::Greater);
+        assert_eq!(cmp(Eterm::small(0), nan_term), Ordering::Less);
+        assert_eq!(cmp(nan_term, Eterm::small(0)), Ordering::Greater);
 
-        // 8. (R2 P2-3) Remote closures differing only in 16-byte `uniq` are distinct, and
-        //    `env` precedes `uniq16` / `arity` in OTP 29.1.2 ordering.
+        // 8. (R2/R3 P2) Remote closures differing only in 16-byte `uniq` are unequal (`=:=`/`==`
+        //    false), while OTP 29.1.2 ordering compares `module -> index -> old_uniq -> num_free -> env`.
         let mod_m = Eterm::from_atom(atom::intern("otp29_fun_mod"));
         let mut u1 = [0u8; 16];
         let mut u2 = [0u8; 16];
@@ -2962,9 +2958,8 @@ pub(crate) mod tests {
         let f_a2_e1 = crate::heap::make_fun(&mut heap, fe_u1_a2, &[Eterm::small(1)]);
         assert!(!eq(f_u1_e1, f_u2_e1));
         assert!(!eq_exact(f_u1_e1, f_u2_e1));
-        assert_eq!(cmp(f_u1_e1, f_u2_e1), Ordering::Less);
-        assert_eq!(cmp_exact(f_u1_e1, f_u2_e1), Ordering::Less);
-        assert_eq!(cmp(f_u1_e2, f_u2_e1), Ordering::Greater); // env [2] > [1] beats u1 < u2
+        assert_eq!(cmp(f_u1_e1, f_u2_e1), Ordering::Equal);
+        assert_eq!(cmp(f_u1_e2, f_u2_e1), Ordering::Greater); // env [2] > [1]
         assert_eq!(cmp(f_a2_e1, f_u1_e2), Ordering::Less); // env [1] < [2] beats arity 2 > 1
     }
 }

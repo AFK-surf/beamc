@@ -808,7 +808,11 @@ pub fn cmp_int_terms(a: Eterm, b: Eterm) -> Ordering {
 /// Exact comparison of an integer term with a float.
 pub fn cmp_int_float(i: Eterm, f: f64) -> Ordering {
     if f.is_nan() {
-        return Ordering::Less;
+        return if f.is_sign_negative() {
+            Ordering::Greater
+        } else {
+            Ordering::Less
+        };
     }
     if let Some(v) = i.as_small() {
         if v.unsigned_abs() <= 1 << 53 {
