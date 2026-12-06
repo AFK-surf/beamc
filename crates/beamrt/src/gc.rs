@@ -36,7 +36,8 @@ use crate::term::{header_arity, header_subtag, Eterm};
 use beamc_core::abi::{self, GcLocKind, GcRootKind, PclnEntry, StackMapEntry, StackMapRoot};
 use beamc_core::abi_names::tables::{
     PclnFunction, PclnParent, PclnTableEntry, StackMapTableRoot, PCLN_INLINE_LIMIT,
-    SCALED_STACK_MAP_BINARY_BASE, STACK_MAP_SLOT_SCALE,
+    SCALED_STACK_MAP_BINARY_BASE, SCALED_V2_BINARY_BASE, SCALED_V2_CSR_MASK_BASE,
+    SCALED_V2_REG_BINARY_BASE, SCALED_V2_REG_TERM_BASE, STACK_MAP_SLOT_SCALE,
 };
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
@@ -94,6 +95,7 @@ enum FrameRoots<'a> {
     Owned(core::slice::Iter<'a, StackMapRoot>),
     Static(core::slice::Iter<'a, StackMapTableRoot>),
     Scaled(core::slice::Iter<'a, u8>),
+    ScaledV2(core::slice::Iter<'a, u8>),
 }
 
 impl Iterator for FrameRoots<'_> {
@@ -131,6 +133,40 @@ impl Iterator for FrameRoots<'_> {
                     reg_or_slot: i16::from(units) * STACK_MAP_SLOT_SCALE as i16,
                 }
             }),
+            Self::ScaledV2(roots) => roots.next().map(|&raw| {
+                if raw >= SCALED_V2_CSR_MASK_BASE {
+                    StackMapRoot {
+                        loc_kind: GcLocKind::SavedCsrMask,
+                        root_kind: GcRootKind::TaggedTerm,
+                        reg_or_slot: i16::from(raw - SCALED_V2_CSR_MASK_BASE) + 1,
+                    }
+                } else if raw >= SCALED_V2_REG_BINARY_BASE {
+                    StackMapRoot {
+                        loc_kind: GcLocKind::PhysReg,
+                        root_kind: GcRootKind::BinaryMatchBase,
+                        reg_or_slot: i16::from(raw - SCALED_V2_REG_BINARY_BASE),
+                    }
+                } else if raw >= SCALED_V2_REG_TERM_BASE {
+                    StackMapRoot {
+                        loc_kind: GcLocKind::PhysReg,
+                        root_kind: GcRootKind::TaggedTerm,
+                        reg_or_slot: i16::from(raw - SCALED_V2_REG_TERM_BASE),
+                    }
+                } else if raw >= SCALED_V2_BINARY_BASE {
+                    StackMapRoot {
+                        loc_kind: GcLocKind::StackSlot,
+                        root_kind: GcRootKind::BinaryMatchBase,
+                        reg_or_slot: i16::from(raw - SCALED_V2_BINARY_BASE)
+                            * STACK_MAP_SLOT_SCALE as i16,
+                    }
+                } else {
+                    StackMapRoot {
+                        loc_kind: GcLocKind::StackSlot,
+                        root_kind: GcRootKind::TaggedTerm,
+                        reg_or_slot: i16::from(raw) * STACK_MAP_SLOT_SCALE as i16,
+                    }
+                }
+            }),
         }
     }
 }
@@ -154,6 +190,9 @@ impl<'a> StackMapFrame<'a> {
             Self::Static(entry) => match entry.roots {
                 crate::stackmap::StaticRoots::Wide(roots) => FrameRoots::Static(roots.iter()),
                 crate::stackmap::StaticRoots::Scaled(roots) => FrameRoots::Scaled(roots.iter()),
+                crate::stackmap::StaticRoots::ScaledV2(roots) => {
+                    FrameRoots::ScaledV2(roots.iter())
+                }
             },
         }
     }
@@ -296,6 +335,38 @@ mod code_table_tests {
             .expect("code published");
         assert_eq!(frame(8), None);
         assert_eq!(frame(16), Some(32));
+    }
+
+    #[test]
+    fn scaled_v2_stack_roots_decode_slots_phys_regs_and_csr_masks() {
+        let raw = [
+            0,
+            SCALED_V2_BINARY_BASE - 1,
+            SCALED_V2_BINARY_BASE + 3,
+            SCALED_V2_REG_TERM_BASE + 2,
+            SCALED_V2_REG_BINARY_BASE + 6,
+            SCALED_V2_CSR_MASK_BASE,
+            SCALED_V2_CSR_MASK_BASE + 6,
+            SCALED_V2_CSR_MASK_BASE + 126,
+        ];
+        let roots: Vec<_> = FrameRoots::ScaledV2(raw.iter())
+            .map(|root| (root.loc_kind, root.root_kind, root.reg_or_slot))
+            .collect();
+        use GcLocKind::{PhysReg, SavedCsrMask, StackSlot};
+        use GcRootKind::{BinaryMatchBase, TaggedTerm};
+        assert_eq!(
+            roots,
+            [
+                (StackSlot, TaggedTerm, 0),
+                (StackSlot, TaggedTerm, 95 * 8),
+                (StackSlot, BinaryMatchBase, 24),
+                (PhysReg, TaggedTerm, 2),
+                (PhysReg, BinaryMatchBase, 6),
+                (SavedCsrMask, TaggedTerm, 1),
+                (SavedCsrMask, TaggedTerm, 7),
+                (SavedCsrMask, TaggedTerm, 127),
+            ]
+        );
     }
 
     #[test]

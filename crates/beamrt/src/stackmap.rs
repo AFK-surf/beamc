@@ -6,8 +6,8 @@ use beamc_core::abi_names::tables::{
     CompactStackMapDescriptor, CompactStackMapHeader, PackedStackMapBlock, PackedStackMapHeader,
     ReflectionBlock, StackMapDescriptor, StackMapIndexHeader, StackMapTableEntry,
     StackMapTableRoot, TableHeader, COMPACT_STACK_MAPS, COMPACT_STACK_MAP_BLOCK_ROWS,
-    COMPACT_STACK_MAP_DEFLATED, PACKED_STACK_MAPS, PACKED_STACK_MAP_BLOCK_ROWS,
-    PACKED_STACK_MAP_WORD_PCS, STACK_MAP_DESCRIPTOR_BITS,
+    COMPACT_STACK_MAP_DEFLATED, COMPACT_STACK_MAP_V2_SCALED, PACKED_STACK_MAPS,
+    PACKED_STACK_MAP_BLOCK_ROWS, PACKED_STACK_MAP_WORD_PCS, STACK_MAP_DESCRIPTOR_BITS,
     STACK_MAP_DESCRIPTOR_MASK, STACK_MAP_PAGE_SHIFT, STACK_MAP_PC_MASK, STACK_MAP_WIDE_ROOT,
 };
 
@@ -53,6 +53,7 @@ pub(crate) struct CompactFrames {
     wide_start: u32,
     scaled_start: u32,
     frame_scale: u16,
+    v2_scaled: bool,
 }
 
 impl CompactFrames {
@@ -100,6 +101,8 @@ impl CompactFrames {
                 )
             };
             StaticRoots::Wide(wide_roots.get(range)?)
+        } else if self.v2_scaled {
+            StaticRoots::ScaledV2(bytes[scaled_start..].get(range)?)
         } else {
             StaticRoots::Scaled(bytes[scaled_start..].get(range)?)
         };
@@ -114,6 +117,7 @@ impl CompactFrames {
 pub(crate) enum StaticRoots {
     Wide(&'static [StackMapTableRoot]),
     Scaled(&'static [u8]),
+    ScaledV2(&'static [u8]),
 }
 
 pub(crate) struct StaticStackMapFrame {
@@ -167,9 +171,11 @@ impl StaticStackMaps {
             };
 
             if let Some(header) = compact_header {
-                let deflated = header.reserved == COMPACT_STACK_MAP_DEFLATED;
+                let allowed_flags = COMPACT_STACK_MAP_DEFLATED | COMPACT_STACK_MAP_V2_SCALED;
+                let deflated = header.reserved & COMPACT_STACK_MAP_DEFLATED != 0;
+                let v2_scaled = header.reserved & COMPACT_STACK_MAP_V2_SCALED != 0;
                 if !matches!(header.frame_scale, 8 | 16)
-                    || (!deflated && header.reserved != 0)
+                    || (header.reserved & !allowed_flags) != 0
                     || header.overflow_descriptors as usize > descriptor_count
                 {
                     return None;
@@ -184,6 +190,7 @@ impl StaticStackMaps {
                     wide_start: wide_start.try_into().ok()?,
                     scaled_start: scaled_start.try_into().ok()?,
                     frame_scale: header.frame_scale as u16,
+                    v2_scaled,
                     bytes: slice::from_raw_parts(descriptor_start, len),
                 };
                 if deflated {

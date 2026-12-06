@@ -7,11 +7,13 @@ use beamc_core::abi::{GcLocKind, GcRootKind, SYM_STACKMAP_TABLE};
 use beamc_core::abi_names::tables::{
     CompactStackMapDescriptor, CompactStackMapHeader, PackedStackMapBlock, PackedStackMapHeader,
     ReflectionBlock, StackMapDescriptor, StackMapTableRoot, TableHeader, COMPACT_STACK_MAPS,
-    COMPACT_STACK_MAP_BLOCK_ROWS, COMPACT_STACK_MAP_DEFLATED, PACKED_STACK_MAPS,
-    PACKED_STACK_MAP_BLOCK_ROWS, PACKED_STACK_MAP_WORD_PCS, PROGRAM_DESC_MAGIC_PACKED_STACK_MAPS,
-    PROGRAM_DESC_MAGIC_PACKED_STARTUP, PROGRAM_DESC_MAGIC_PAGED_PCLN,
-    SCALED_STACK_MAP_BINARY_BASE, STACK_MAP_DESCRIPTOR_BITS, STACK_MAP_DESCRIPTOR_MASK,
-    STACK_MAP_SLOT_SCALE, STACK_MAP_STREAM_BLOCK_BYTES, STACK_MAP_WIDE_ROOT,
+    COMPACT_STACK_MAP_BLOCK_ROWS, COMPACT_STACK_MAP_DEFLATED, COMPACT_STACK_MAP_V2_SCALED,
+    PACKED_STACK_MAPS, PACKED_STACK_MAP_BLOCK_ROWS, PACKED_STACK_MAP_WORD_PCS,
+    PROGRAM_DESC_MAGIC_PACKED_STACK_MAPS, PROGRAM_DESC_MAGIC_PACKED_STARTUP,
+    PROGRAM_DESC_MAGIC_PAGED_PCLN, SCALED_V2_BINARY_BASE, SCALED_V2_CSR_MASK_BASE,
+    SCALED_V2_REG_BINARY_BASE, SCALED_V2_REG_TERM_BASE, STACK_MAP_DESCRIPTOR_BITS,
+    STACK_MAP_DESCRIPTOR_MASK, STACK_MAP_SLOT_SCALE, STACK_MAP_STREAM_BLOCK_BYTES,
+    STACK_MAP_WIDE_ROOT,
 };
 use beamc_core::encode::{CompiledProgram, DefinedSymbol, SymSection};
 
@@ -188,22 +190,44 @@ fn pool_prefixes(
     Some(pool)
 }
 
-fn scaled_root(root: &[u8; size_of::<StackMapTableRoot>()]) -> Option<u8> {
-    if root[offset_of!(StackMapTableRoot, loc_kind)] != GcLocKind::StackSlot as u8 {
-        return None;
-    }
+fn scaled_root_v2(root: &[u8; size_of::<StackMapTableRoot>()]) -> Option<u8> {
     let offset = offset_of!(StackMapTableRoot, reg_or_slot);
-    let slot = u16::try_from(i16::from_le_bytes([root[offset], root[offset + 1]])).ok()?;
-    if !slot.is_multiple_of(STACK_MAP_SLOT_SCALE) {
-        return None;
-    }
-    let index = u8::try_from(slot / STACK_MAP_SLOT_SCALE).ok()?;
-    match root[offset_of!(StackMapTableRoot, root_kind)] {
-        k if k == GcRootKind::TaggedTerm as u8 && index < SCALED_STACK_MAP_BINARY_BASE => {
-            Some(index)
+    let val = u16::try_from(i16::from_le_bytes([root[offset], root[offset + 1]])).ok()?;
+    let loc_kind = root[offset_of!(StackMapTableRoot, loc_kind)];
+    let root_kind = root[offset_of!(StackMapTableRoot, root_kind)];
+    match loc_kind {
+        k if k == GcLocKind::StackSlot as u8 => {
+            if !val.is_multiple_of(STACK_MAP_SLOT_SCALE) {
+                return None;
+            }
+            let index = u8::try_from(val / STACK_MAP_SLOT_SCALE).ok()?;
+            match root_kind {
+                rk if rk == GcRootKind::TaggedTerm as u8 && index < SCALED_V2_BINARY_BASE => {
+                    Some(index)
+                }
+                rk if rk == GcRootKind::BinaryMatchBase as u8
+                    && index < SCALED_V2_REG_TERM_BASE - SCALED_V2_BINARY_BASE =>
+                {
+                    Some(SCALED_V2_BINARY_BASE + index)
+                }
+                _ => None,
+            }
         }
-        k if k == GcRootKind::BinaryMatchBase as u8 => {
-            index.checked_add(SCALED_STACK_MAP_BINARY_BASE)
+        k if k == GcLocKind::PhysReg as u8 && val < 8 => {
+            let reg = val as u8;
+            match root_kind {
+                rk if rk == GcRootKind::TaggedTerm as u8 => Some(SCALED_V2_REG_TERM_BASE + reg),
+                rk if rk == GcRootKind::BinaryMatchBase as u8 => {
+                    Some(SCALED_V2_REG_BINARY_BASE + reg)
+                }
+                _ => None,
+            }
+        }
+        k if k == GcLocKind::SavedCsrMask as u8
+            && root_kind == GcRootKind::TaggedTerm as u8
+            && (1..=127).contains(&val) =>
+        {
+            Some(SCALED_V2_CSR_MASK_BASE + (val as u8 - 1))
         }
         _ => None,
     }
@@ -245,7 +269,7 @@ fn compact_frames(
     let mut wide_ids = Vec::new();
     for (id, range) in ranges.iter().enumerate() {
         let (roots, _) = range.as_chunks::<ROOT_SIZE>();
-        let encoded = roots.iter().map(scaled_root).collect::<Option<Vec<_>>>();
+        let encoded = roots.iter().map(scaled_root_v2).collect::<Option<Vec<_>>>();
         if encoded.is_some() {
             short_ids.push(id);
         } else {
@@ -289,7 +313,7 @@ fn compact_frames(
         overflow_descriptors: u32::try_from(overflow.len()).ok()?,
         scaled_roots: u32::try_from(short_pool.len()).ok()?,
         frame_scale: u32::from(frame_scale),
-        reserved: 0,
+        reserved: COMPACT_STACK_MAP_V2_SCALED,
     };
     let wide_roots = u32::try_from(wide_pool.len() / ROOT_SIZE).ok()?;
     if wide_roots >= PACKED_STACK_MAPS {
@@ -465,7 +489,7 @@ fn pack_rows(input: &[u8], allow_compact: bool) -> Option<(Vec<u8>, bool)> {
     .write_to(&mut out);
     let compact_body = compact.map(|mut table| {
         if deflated_stream.is_some() {
-            table.header.reserved = COMPACT_STACK_MAP_DEFLATED;
+            table.header.reserved |= COMPACT_STACK_MAP_DEFLATED;
         }
         table.header.write_to(&mut out);
         table.bytes
@@ -596,9 +620,28 @@ mod tests {
         // CompactStackMapHeader::reserved is at TableHeader(8) + PackedStackMapHeader(16) + 12 = 36.
         assert_eq!(
             word(&packed, 36),
-            Some(COMPACT_STACK_MAP_DEFLATED),
-            "expected COMPACT_STACK_MAP_DEFLATED flag"
+            Some(COMPACT_STACK_MAP_DEFLATED | COMPACT_STACK_MAP_V2_SCALED),
+            "expected COMPACT_STACK_MAP_DEFLATED | COMPACT_STACK_MAP_V2_SCALED flags"
         );
+        // Verify V2 scaled encoder packs SavedCsrMask (1..=127) and PhysReg (0..=7) into 1 byte.
+        let mut csr_buf = Vec::new();
+        StackMapTableRoot {
+            loc_kind: GcLocKind::SavedCsrMask as u8,
+            root_kind: GcRootKind::TaggedTerm as u8,
+            reg_or_slot: 127,
+        }
+        .write_to(&mut csr_buf);
+        let csr_root: [u8; size_of::<StackMapTableRoot>()] = csr_buf.try_into().unwrap();
+        assert_eq!(scaled_root_v2(&csr_root), Some(SCALED_V2_CSR_MASK_BASE + 126));
+        let mut reg_buf = Vec::new();
+        StackMapTableRoot {
+            loc_kind: GcLocKind::PhysReg as u8,
+            root_kind: GcRootKind::BinaryMatchBase as u8,
+            reg_or_slot: 6,
+        }
+        .write_to(&mut reg_buf);
+        let reg_root: [u8; size_of::<StackMapTableRoot>()] = reg_buf.try_into().unwrap();
+        assert_eq!(scaled_root_v2(&reg_root), Some(SCALED_V2_REG_BINARY_BASE + 6));
 
         let mut order: Vec<usize> = (0..desc_count as usize).collect();
         order.sort_unstable_by_key(|&id| (Reverse(freqs[id]), id));
