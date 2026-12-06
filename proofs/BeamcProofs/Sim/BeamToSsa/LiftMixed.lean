@@ -1,3 +1,4 @@
+import BeamcProofs.Sim.BeamToSsa.LiftBranchTrace
 import BeamcProofs.Sim.BeamToSsa.LiftCall
 import BeamcProofs.Sim.BeamToSsa.LiftData
 import BeamcProofs.Sim.BeamToSsa.LiftFrame
@@ -196,10 +197,10 @@ theorem LinkedLift.jump_site {core : ssa.SsaProgram} {f : ssa.SsaFunction}
   obtain rfl := Option.some.inj numbered
   rw [finalTerm, newTerm] at translated
   by_cases arity : destination.params.val.length = args.val.length
-  · simp [LiftSsaExt.term, CoreToFullSsa.term, CoreToFullSsa.edge, finalDestRow, params, arity] at translated
+  · simp [LiftSsaExt.termBlock, LiftSsaExt.term, CoreToFullSsa.term, CoreToFullSsa.edge, finalDestRow, params, arity] at translated
     obtain rfl := translated
     exact ⟨base, entry, dense, dest, final, finalDest, finalRow, finalDestRow, params, atCode⟩
-  · simp [LiftSsaExt.term, CoreToFullSsa.term, CoreToFullSsa.edge, finalDestRow, params, arity] at translated
+  · simp [LiftSsaExt.termBlock, LiftSsaExt.term, CoreToFullSsa.term, CoreToFullSsa.edge, finalDestRow, params, arity] at translated
 
 /-- The integer arithmetic instruction is fetched from its real emitted
 position even when comparisons elsewhere require the extended projection. -/
@@ -241,13 +242,13 @@ theorem LinkedLift.terminal_site {core : ssa.SsaProgram} {f : ssa.SsaFunction}
     (row : lifted.emitted.blocks.val[i]? = some original)
     (reached : LiftReachability.Reachable lifted.emitted.blocks i)
     (same : ∀ ids, ssa.verify.remap_term original.term ids = ok original.term) :
-    ∃ (base : Nat) (dense : U32) (final : ssa.SsaBlock) (entry : List ssa.ValId) (terminal : FullSsa.Term),
+    ∃ (base : Nat) (dense : U32) (final : ssa.SsaBlock) (entry : List ssa.ValId) (terminal : LiftSsaExt.Block),
       f.blocks.val[dense.val]? = some final ∧
       f.blocks.val.head?.map (·.params.val) = some entry ∧
-      LiftSsaExt.term f base entry original.term (CoreToFullSsa.programLink core) =
+      LiftSsaExt.termBlock f base entry original.term (CoreToFullSsa.programLink core) =
         some terminal ∧
       target.fetch ⟨f.mod_atom.val, CoreToFullSsa.blockPc f base dense.val + final.instrs.val.length⟩ =
-        some (.reference (.control terminal)) := by
+        some terminal := by
   obtain ⟨_, ids, _, _, _, _, _, _, retained⟩ :=
     LiftLayout.compacted_retained_block fits lifted.compaction
   obtain ⟨dense, moved, final, _, _, _, remapped, finalRow, _, _, finalTerm, _⟩ :=
@@ -279,7 +280,7 @@ theorem LinkedLift.raise_site {core : ssa.SsaProgram} {f : ssa.SsaFunction}
   obtain ⟨base, dense, final, entry, term, finalRow, entryRow, translated, placed⟩ :=
     lifted.terminal_site projected fits row reached same
   rw [shape] at translated
-  simp [LiftSsaExt.term, kind] at translated
+  simp [LiftSsaExt.termBlock, LiftSsaExt.term, kind] at translated
   subst term
   exact ⟨base, dense, final, entry, finalRow, entryRow, placed⟩
 
@@ -2572,16 +2573,18 @@ theorem linked_callee_entry {core : ssa.SsaProgram} {f : ssa.SsaFunction} {exter
             reached.regs (CoreToFullSsa.slot entry.params.val id) = some value := by
   have entryHead : f.blocks.val.head? = some entry := List.head?_eq_getElem?.trans entryAt
   obtain ⟨base, rows⟩ := LiftSsaExt.linked_rows projected member
-  obtain ⟨linkedEntry, _, linkedHead, lowered, fetched, entryRows⟩ := rows _ _ entryAt
+  obtain ⟨linkedEntry, linkedTail, linkedHead, lowered, fetched, entryRows⟩ := rows _ _ entryAt
   obtain ⟨linkedBody, _, bodyHead, _, _, bodyRows⟩ := rows _ _ bodyAt
   have eqEntry := Option.some.inj (linkedHead.symm.trans entryHead)
   have eqBody := Option.some.inj (bodyHead.symm.trans entryHead)
   subst linkedEntry linkedBody
   rw [jump] at lowered
+  simp only [LiftSsaExt.termBlock] at lowered
+  obtain ⟨referenceTerm, refRun, refBlock⟩ := Option.map_eq_some_iff.mp lowered
   change (CoreToFullSsa.edge f base entry.params.val pad args.val).bind (fun dest =>
-    some (FullSsa.Term.condBr (.constant (.bool true)) dest dest)) = _ at lowered
-  obtain ⟨dest, translated, equal⟩ := Option.bind_eq_some_iff.mp lowered
-  obtain rfl := Option.some.inj equal
+    some (FullSsa.Term.condBr (.constant (.bool true)) dest dest)) = some referenceTerm at refRun
+  obtain ⟨dest, translated, equal⟩ := Option.bind_eq_some_iff.mp refRun
+  rw [← refBlock, ← Option.some.inj equal] at fetched
   refine ⟨base, entryHead, fun passed values read distinct => ?_⟩
   exact linked_jump_prefix entryRows bodyRows bodyAt onlyReduction translated fetched
     (frame := ⟨⟨f.mod_atom.val, base⟩, fun i => passed[i]?, [], none⟩) rfl read distinct
@@ -2617,10 +2620,12 @@ theorem linked_try_landing {core : ssa.SsaProgram} {f : ssa.SsaFunction} {extern
   have same := Option.some.inj (padHead.symm.trans head)
   subst sameEntry
   rw [jump] at translated
+  simp only [LiftSsaExt.termBlock] at translated
+  obtain ⟨referenceTerm, refRun, refBlock⟩ := Option.map_eq_some_iff.mp translated
   change (CoreToFullSsa.edge f base entry.params.val pad args.val).bind (fun dest =>
-    some (FullSsa.Term.condBr (.constant (.bool true)) dest dest)) = _ at translated
-  obtain ⟨dest, lowered, termEq⟩ := Option.bind_eq_some_iff.mp translated
-  obtain rfl := Option.some.inj termEq
+    some (FullSsa.Term.condBr (.constant (.bool true)) dest dest)) = some referenceTerm at refRun
+  obtain ⟨dest, lowered, termEq⟩ := Option.bind_eq_some_iff.mp refRun
+  rw [← refBlock, ← Option.some.inj termEq] at fetched
   refine ⟨base, entry, head, LiftSsaExt.try_trampoline_target rowAt empty jump padAt reader, ?_⟩
   intro frame values starts read distinct
   obtain ⟨header, reached, shape, point, path, bindings⟩ :=
@@ -2658,15 +2663,17 @@ theorem linked_catch_landing {core : ssa.SsaProgram} {f : ssa.SsaFunction} {exte
           LandingPrefix program frame
             { frame with point := ⟨f.mod_atom.val, CoreToFullSsa.blockPc f base pad.val + header.length⟩ } := by
   obtain ⟨base, rows⟩ := LiftSsaExt.linked_rows projected member
-  obtain ⟨entry, _, head, lowered, fetched, linked⟩ := rows _ _ rowAt
+  obtain ⟨entry, linkedTail, head, lowered, fetched, linked⟩ := rows _ _ rowAt
   obtain ⟨bodyEntry, _, bodyHead, _, _, linkedBody⟩ := rows _ _ bodyAt
   have sameEntry := Option.some.inj (bodyHead.symm.trans head)
   subst bodyEntry
   rw [jump] at lowered
+  simp only [LiftSsaExt.termBlock] at lowered
+  obtain ⟨referenceTerm, refRun, refBlock⟩ := Option.map_eq_some_iff.mp lowered
   change (CoreToFullSsa.edge f base entry.params.val pad args.val).bind (fun dest =>
-    some (FullSsa.Term.condBr (.constant (.bool true)) dest dest)) = _ at lowered
-  obtain ⟨dest, translated, equality⟩ := Option.bind_eq_some_iff.mp lowered
-  obtain rfl := Option.some.inj equality
+    some (FullSsa.Term.condBr (.constant (.bool true)) dest dest)) = some referenceTerm at refRun
+  obtain ⟨dest, translated, equality⟩ := Option.bind_eq_some_iff.mp refRun
+  rw [← refBlock, ← Option.some.inj equality] at fetched
   obtain ⟨hdr, shape, check⟩ := split_landing_header row.instrs.val
   have size : row.instrs.val.length = hdr.length + 1 := by
     rw [shape, reader, List.length_append, List.length_singleton]
@@ -3195,7 +3202,7 @@ structure DataStepSite (runtime : Runtime World) (source : LiftGuard.SourceProgr
     (site : FramePlacement core s.frame t.frame) where
   external : Exports
   projected : LiftSsaExt.program core external = some program
-  located : CoreToFullSsa.ModuleFunctionAt core site.fn site.base
+  uniqueFunctionIds : (core.functions.val.map (fun f => f.id.val)).Nodup
   fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val
   ins : beam.BeamInstr
   operation : LiftData.Instruction
@@ -3267,7 +3274,7 @@ theorem DataStepSite.simulate {runtime : Runtime World} {source : LiftGuard.Sour
       change ((before ++ data.operation.emitted) ++ suffix)[before.length + i]? = _
       rw [List.getElem?_append_left bounded, List.getElem?_append_right (by omega), Nat.add_sub_cancel_left]
       exact emittedAt
-    obtain ⟨actual, lowered, atCode⟩ := site.fetch_data_instruction data.projected data.located data.fits
+    obtain ⟨actual, lowered, atCode⟩ := site.fetch_data_instruction data.projected (LiftSsaExt.module_function_at_of_callee data.uniqueFunctionIds site.linked) data.fits
       inOriginal (data.operation.emitted_no_edge emittedAt)
     have aligned := Option.some.inj ((data.operation.lowered_block emittedAt lowered).symm.trans atBody)
     rw [← aligned]
@@ -3314,6 +3321,33 @@ theorem DataStepSite.simulate {runtime : Runtime World} {source : LiftGuard.Sour
     rw [data.readyProcess]
     exact agreement.process
 
+/-- Both production SELECT forms resume at the frame bound by the selected
+edge. A fallback chain can take several target steps for one BEAM step. -/
+theorem matched_select {runtime : Runtime World} {source : LiftGuard.SourceProgram}
+    {program : LiftSsaExt.Program} {core : ssa.SsaProgram} {s t : State World}
+    {instruction : LiftGuard.SourceSelect} {value : FullVal} {cases : List (FullVal × Nat)}
+    {finish : Frame}
+    (atSource : source.fetch s.frame.point = some (.select instruction))
+    (subject : instruction.operand.read s.frame.regs = some value)
+    (keys : instruction.readCases s.frame.regs = some cases)
+    (selected : LiftBranchTrace.SelectTarget runtime program instruction.kind value cases instruction.fallback t finish)
+    (destination : FrameSite core
+      (s.atPc (LiftSsaExt.selectDestination instruction.kind value cases instruction.fallback)).frame finish)
+    (agreement : StatesAgree core program s t) :
+    ∃ left right s' t', LiftGuard.sourceStep runtime source s = .next left s' ∧
+      ObservedSteps core runtime source program s t left right s' t' ∧
+      StatesAgree core program s' t' := by
+  obtain ⟨left, s', ran, silent, sourceFrame, sourceStack, sourceProcess⟩ :=
+    advance_jump runtime s (LiftSsaExt.selectDestination instruction.kind value cases instruction.fallback)
+  obtain ⟨right, t', path, targetFrame⟩ := selected.run
+  have beam : LiftGuard.sourceStep runtime source s = .next left s' := by
+    rw [LiftGuard.source_fetch_select runtime source s atSource]
+    simpa only [LiftGuard.SourceSelect.step, subject, keys] using ran
+  refine ⟨left, right, s', t', beam, .ordinary ?_ path.steps (silent.trans path.silent.symm), ?_⟩
+  · simpa only [List.append_nil] using Steps.next beam (.refl _)
+  · exact restore_frame_agreement agreement (by rwa [sourceFrame, targetFrame])
+      sourceStack path.stack sourceProcess path.process
+
 inductive LocalStepSite (runtime : Runtime World) (source : LiftGuard.SourceProgram) (program : LiftSsaExt.Program)
     {core : ssa.SsaProgram} (s t : State World) (site : FramePlacement core s.frame t.frame) : Prop
   | registers : RegisterStepSite source s site → LocalStepSite runtime source program s t site
@@ -3346,6 +3380,15 @@ inductive LocalStepSite (runtime : Runtime World) (source : LiftGuard.SourceProg
       edge.arguments.mapM (fun (slot, value) => (value.read t.frame.regs).map (slot, ·)) = some writes →
       FrameSite core (s.atPc pc).frame
         ((t.withRegs (writes.foldl (fun rs (slot, value) => rs.write slot value) t.frame.regs)).atPc edge.target).frame →
+      LocalStepSite runtime source program s t site
+  | select {instruction : LiftGuard.SourceSelect} {value : FullVal} {cases : List (FullVal × Nat)}
+      {destination : Frame} :
+      source.fetch s.frame.point = some (.select instruction) →
+      instruction.operand.read s.frame.regs = some value →
+      instruction.readCases s.frame.regs = some cases →
+      LiftBranchTrace.SelectTarget runtime program instruction.kind value cases instruction.fallback t destination →
+      FrameSite core
+        (s.atPc (LiftSsaExt.selectDestination instruction.kind value cases instruction.fallback)).frame destination →
       LocalStepSite runtime source program s t site
   | guard {op : LiftSsaExt.Primitive} {inputs : List FullSsa.Operand} {terms : List FullVal}
       {dst failure : Nat} {yes no : FullSsa.Edge} {passes : Bool} {test : LiftSsaExt.Block}
@@ -3433,6 +3476,12 @@ theorem LocalStepSite.simulate {runtime : Runtime World} {source : LiftGuard.Sou
     rw [ran] at step
     cases step
     exact ⟨raw, next, observed, agrees⟩
+  | select atSource read keys selected destination =>
+    obtain ⟨_, raw, _, next, ran, observed, agrees⟩ :=
+      matched_select atSource read keys selected destination agreement
+    rw [ran] at step
+    cases step
+    exact ⟨raw, next, observed, agrees⟩
   | guard beamStep testAt testShape branchAt readInputs eval readEdge active =>
     obtain ⟨_, raw, _, next, ran, observed, agrees⟩ :=
       matched_guard runtime source program s t beamStep testAt testShape branchAt readInputs eval readEdge agreement active
@@ -3458,6 +3507,115 @@ theorem LocalStepSite.simulate {runtime : Runtime World} {source : LiftGuard.Sou
     rw [ran] at step
     cases step
     exact ⟨_, next, observed, agrees⟩
+
+/-- A raise can first materialize its reason, then use a current
+compiled exception edge or the shared saved-frame unwinder. -/
+theorem matched_raise_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
+    {program : LiftSsaExt.Program} {core : ssa.SsaProgram} {s t s' : State World}
+    {exception : Exception} {trace : Trace}
+    (beamSite : LiftBranchTrace.RaiseSource runtime source s exception)
+    (ssaSite : LiftBranchTrace.RaiseTarget runtime program s t exception)
+    (agreement : StatesAgree core program s t)
+    (step : LiftGuard.sourceStep runtime source s = .next trace s') :
+    ∃ raw t', ObservedSteps core runtime source program s t trace raw s' t' ∧
+      StatesAgree core program s' t' := by
+  have sourceStep : LiftGuard.sourceStep runtime source s = s.raise exception := beamSite.run
+  cases ssaSite with
+  | @saved ready setupEvents setup sourceClear targetClear raised =>
+    have readyClear := setup.handlers.trans targetClear
+    have ran : unwind s.process exception s.frame s.stack = .next trace s' := sourceStep.symm.trans step
+    have saved : List.Forall₂ (SavedFramesAgree core program) s.stack ready.stack := by
+      rw [setup.stack]
+      exact agreement.saved
+    obtain ⟨arrival, targetRun, landing, suffix, sourceProcess, targetProcess⟩ :=
+      paired_saved_unwind saved s.process ready.process exception s.frame ready.frame sourceClear readyClear ran
+    have targetStep : LiftSsaExt.step runtime program ready = .next trace arrival :=
+      raised.run.trans targetRun
+    refine ⟨setupEvents ++ trace, arrival, .ordinary ?_ (setup.steps.append ?_) ?_, .inr landing, suffix, ?_⟩
+    · simpa only [List.append_nil] using Steps.next step (.refl _)
+    · simpa only [List.append_nil] using Steps.next targetStep (.refl _)
+    · simp only [eraseRuntimeEvents_append, setup.silent, List.nil_append]
+    · rw [sourceProcess, targetProcess, setup.process]
+      exact agreement.process
+  | @current ready setupEvents handler outer edge setup sourceHandler targetClear raised kind =>
+    let beamFrame := LiftSsaExt.handlerLanding s.frame handler outer exception
+    let arrived := ready.atPc edge.pc
+    let targetFrame := { arrived.frame with caught := some (edge.handler, exception) }
+    let beamNext : State World := ⟨beamFrame, s.stack, s.process⟩
+    let targetNext : State World := ⟨targetFrame, ready.stack, ready.process⟩
+    have beam : LiftGuard.sourceStep runtime source s = .next [] beamNext := by
+      rw [sourceStep, State.raise, unwind.eq_def]
+      simp only [sourceHandler]
+      rfl
+    obtain ⟨rfl, rfl⟩ := TracedStep.next_deterministic step beam
+    have targetStep : LiftSsaExt.step runtime program ready = .next [] targetNext := by
+      exact raised.run
+    refine ⟨setupEvents, targetNext, .ordinary (.next beam (.refl _)) ?_ setup.silent.symm, ?_⟩
+    · simpa only [List.append_nil] using setup.steps.append (Steps.next targetStep (.refl _))
+    · refine ⟨.inr ⟨handler, edge.handler, exception, rfl, rfl, kind, rfl, rfl, ?_⟩, ?_, ?_⟩
+      · exact setup.handlers.trans targetClear
+      · change List.Forall₂ _ s.stack ready.stack
+        rw [setup.stack]
+        exact agreement.saved
+      · change { s.process with reds := 0 } = { ready.process with reds := 0 }
+        rw [setup.process]
+        exact agreement.process
+
+private theorem paired_saved_exit {core : ssa.SsaProgram} {program : LiftSsaExt.Program}
+    {left right : List Continuation} (saved : List.Forall₂ (SavedFramesAgree core program) left right)
+    (lp rp : Process World) (exception : Exception) (lf rf : Frame)
+    (beamClear : lf.handlers = []) (ssaClear : rf.handlers = [])
+    {trace : Trace} {final : Final} (exits : unwind lp exception lf left = .done trace final) :
+    unwind rp exception rf right = .done trace final := by
+  induction saved generalizing lf rf with
+  | nil =>
+    rw [unwind.eq_def] at exits
+    simp only [beamClear] at exits
+    rw [unwind.eq_def]
+    simp only [ssaClear]
+    exact exits
+  | @cons beam ssa beamRest ssaRest head tail ih =>
+    obtain ⟨_, _, _, _, _, protection⟩ := head
+    rw [unwind.eq_def] at exits
+    simp only [beamClear] at exits
+    rw [unwind.eq_def]
+    simp only [ssaClear]
+    cases protection with
+    | unprotected beamHandlers ssaHandlers => exact ih _ _ beamHandlers ssaHandlers exits
+    | guarded handler _ outer beamHandlers _ _ =>
+      have runs := LiftSsaExt.unwind_to_saved_handler lp exception lf [] beamRest beam handler outer
+        beamClear (by simp) beamHandlers
+      rw [unwind.eq_def] at runs
+      simp only [beamClear, List.nil_append] at runs
+      rw [exits] at runs
+      cases runs
+
+/-- A terminating raise has the same final exception and exit event, even
+when the target first materializes the reason or checks reductions. -/
+theorem matched_raise_site_exit {runtime : Runtime World} {source : LiftGuard.SourceProgram}
+    {program : LiftSsaExt.Program} {core : ssa.SsaProgram} {s t : State World}
+    {exception : Exception} {trace : Trace} {final : Final}
+    (beamSite : LiftBranchTrace.RaiseSource runtime source s exception)
+    (ssaSite : LiftBranchTrace.RaiseTarget runtime program s t exception)
+    (agreement : StatesAgree core program s t)
+    (exits : LiftGuard.sourceStep runtime source s = .done trace final) :
+    ∃ raw ready, Steps (LiftSsaExt.step runtime program) t raw ready ∧
+      LiftSsaExt.step runtime program ready = .done trace final ∧
+      eraseRuntimeEvents (raw ++ trace) = eraseRuntimeEvents trace := by
+  have beam : s.raise exception = .done trace final := beamSite.run.symm.trans exits
+  cases ssaSite with
+  | @saved ready setupEvents setup sourceClear targetClear raised =>
+    have saved : List.Forall₂ (SavedFramesAgree core program) s.stack ready.stack := by
+      rw [setup.stack]
+      exact agreement.saved
+    have targetExit := paired_saved_exit saved s.process ready.process exception s.frame ready.frame
+      sourceClear (setup.handlers.trans targetClear) beam
+    refine ⟨_, ready, setup.steps, raised.run.trans targetExit, ?_⟩
+    simp only [eraseRuntimeEvents_append, setup.silent, List.nil_append]
+  | current _ handler _ _ _ =>
+    rw [State.raise, unwind.eq_def] at beam
+    simp only [handler] at beam
+    cases beam
 
 /-- Continuing BEAM sites include both ordinary linked rows and the
 intermediate frames created by an actual protected call or unwind. -/
@@ -3498,6 +3656,10 @@ inductive ContinuingSite (runtime : Runtime World) (source : LiftGuard.SourcePro
       s.frame.handlers = [] → t.frame.handlers = [] →
       runtime.invokeBif s.process.world (BifRequest.at runtime.atoms s.currentModule m f args) =
         (.raised exception, world) →
+      ContinuingSite runtime source program core s t
+  | raiseSite {exception : Exception} :
+      LiftBranchTrace.RaiseSource runtime source s exception →
+      LiftBranchTrace.RaiseTarget runtime program s t exception →
       ContinuingSite runtime source program core s t
   | raising {left right : Trace} {beamProcess ssaProcess : Process World} {exception : Exception} :
       s.frame.handlers = [] → t.frame.handlers = [] →
@@ -3588,6 +3750,7 @@ theorem ContinuingSite.simulate {runtime : Runtime World} {source : LiftGuard.So
   | builtinRaise site fetched sameModule sourceBuiltin targetBuiltin sourceClear targetClear invoked =>
     exact matched_unprotected_builtin_raise site fetched agreement sameModule sourceBuiltin targetBuiltin
       sourceClear targetClear invoked step
+  | raiseSite beam ssa => exact matched_raise_site beam ssa agreement step
   | raising sourceClear targetClear beamFault ssaFault visible process =>
     exact matched_saved_raise agreement sourceClear targetClear beamFault ssaFault visible process step
   | tryLanding head caught targetCaught sameKind slotEq kind sourceAt targetAt written destination =>

@@ -37,4 +37,42 @@ theorem production_continuing_trace
   subst parallel
   exact ⟨rfl, projected, LiftMixed.continuing_local_trace projected agreement run coverage⟩
 
+/-- An uncaught source exception is preserved through both production
+entry points, including any silent target setup before the final raise. -/
+theorem production_raise_exit
+    {prog : BeamcCore.Lift.beam.BeamProgram} {plan : LiftPlan}
+    {planned : alloc.vec.Vec ssa.SsaFunction} {locals : alloc.vec.Vec (alloc.vec.Vec ssa.LitNode)}
+    {seq parallel : ssa.SsaProgram} {external : Exports} {target : LiftSsaExt.Program}
+    {runtime : Runtime World} {source : LiftGuard.SourceProgram} {s t finish : State World}
+    {events exitEvents : Trace} {final : Final} {exception : Exception}
+    (prepared : lift_prepare prog = ok (.Ok plan))
+    (poolFits : plan.literals.val.length < 2 ^ 32)
+    (sequential : lift_program prog = ok (.Ok seq))
+    (finished : lift_finish plan planned locals = ok (.Ok parallel))
+    (plannedLift : ∀ (i : Usize) f localLits,
+      planned.val[i.val]? = some f → locals.val[i.val]? = some localLits →
+        lift_planned plan i = ok (.Ok (f, localLits)))
+    (projected : LiftSsaExt.program seq external = some target)
+    (agreement : StatesAgree seq target s t)
+    (run : Steps (LiftGuard.sourceStep runtime source) s events finish)
+    (coverage : ∀ s t s' tr, StatesAgree seq target s t →
+      LiftGuard.sourceStep runtime source s = .next tr s' →
+      ContinuingSite runtime source target seq s t)
+    (beamRaise : LiftBranchTrace.RaiseSource runtime source finish exception)
+    (targetRaise : ∀ arrived, StatesAgree seq target finish arrived →
+      LiftBranchTrace.RaiseTarget runtime target finish arrived exception)
+    (exits : LiftGuard.sourceStep runtime source finish = .done exitEvents final) :
+    seq = parallel ∧ LiftSsaExt.program parallel external = some target ∧
+      ∃ raw setup arrived ready,
+        ObservedSteps parallel runtime source target s t events raw finish arrived ∧
+        Steps (LiftSsaExt.step runtime target) arrived setup ready ∧
+        LiftSsaExt.step runtime target ready = .done exitEvents final ∧
+        BeamcProofs.Opt.FullPassSound.eraseRuntimeEvents (setup ++ exitEvents) =
+          BeamcProofs.Opt.FullPassSound.eraseRuntimeEvents exitEvents := by
+  obtain ⟨rfl, compiled, raw, arrived, _, observed, related⟩ :=
+    production_continuing_trace prepared poolFits sequential finished plannedLift projected agreement run coverage
+  obtain ⟨setup, ready, steps, targetExit, visible⟩ :=
+    LiftMixed.matched_raise_site_exit beamRaise (targetRaise arrived related) related exits
+  exact ⟨rfl, compiled, raw, setup, arrived, ready, observed, steps, targetExit, visible⟩
+
 end BeamcProofs.Sim.BeamToSsa.LiftTrace

@@ -503,10 +503,71 @@ def decodeData (ctx : Frontend.Context) (ins : beam.BeamInstr) : Option SourceDa
     return ⟨.swap, [.reg left, .reg right], [left, right]⟩
   | _, _ => none
 
+structure SourceSelect where
+  kind : ssa.SwitchKind
+  operand : FullBeam.Src
+  cases : List (FullBeam.Src × Nat)
+  fallback : Nat
+
+def SourceSelect.readCases (select : SourceSelect) (regs : RegFile) :
+    Option (List (FullVal × Nat)) :=
+  select.cases.mapM fun (key, pc) => (key.read regs).map (·, pc)
+
+def SourceSelect.step (select : SourceSelect) (runtime : Runtime World) (state : State World) :
+    TracedStep (State World) :=
+  match select.operand.read state.frame.regs, select.readCases state.frame.regs with
+  | some value, some cases =>
+    jump runtime state (LiftSsaExt.selectDestination select.kind value cases select.fallback)
+  | _, _ => .stuck
+
+-- The production scanner consumes pairs and ignores a trailing unpaired entry.
+private def selectCases (ctx : Frontend.Context) : List beam.BeamArg →
+    Option (List (FullBeam.Src × Nat))
+  | key :: label :: tail => do
+    return ((← ctx.src key), (← ctx.jumpTarget label)) :: (← selectCases ctx tail)
+  | _ => some []
+
+def decodeSelect (ctx : Frontend.Context) (ins : beam.BeamInstr) : Option SourceSelect := do
+  let kind ← match ins.opcode.val with
+    | 59 => some ssa.SwitchKind.Exact
+    | 60 => some ssa.SwitchKind.TupleArity
+    | _ => none
+  let value :: fail :: .List entries :: _ := ins.args.val | none
+  return ⟨kind, ← ctx.src value, ← selectCases ctx entries.val, ← ctx.jumpTarget fail⟩
+
+/-- Fixed exception reasons use either an atom or a two-field tagged tuple. -/
+inductive SourceRaise where
+  | atom (tag : Nat)
+  | tagged (tag : Nat) (operand : FullBeam.Src)
+
+def SourceRaise.reason (instruction : SourceRaise) (regs : RegFile) : Option FullVal :=
+  match instruction with
+  | .atom tag => some (.atom tag)
+  | .tagged tag arg => (arg.read regs).map fun value => .tuple [.atom tag, value]
+
+def SourceRaise.step (instruction : SourceRaise) (state : State World) :
+    TracedStep (State World) :=
+  match instruction.reason state.frame.regs with
+  | some reason => state.raise ⟨.error, reason, .nil⟩
+  | none => .stuck
+
+def decodeRaise (ctx : Frontend.Context) (ins : beam.BeamInstr) : Option SourceRaise :=
+  let tagged (tag : U32) := do
+    let arg ← ins.args.val[0]?
+    return SourceRaise.tagged tag.val (← ctx.src arg)
+  match ins.opcode.val with
+  | 72 => tagged beamc_core.abi.ATOM_BADMATCH
+  | 73 => some (.atom beamc_core.abi.ATOM_IF_CLAUSE.val)
+  | 74 => tagged beamc_core.abi.ATOM_CASE_CLAUSE
+  | 180 => tagged beamc_core.abi.ATOM_BADRECORD
+  | _ => none
+
 inductive SourceInstruction where
   | reference (instruction : FullBeam.Instr)
   | guard (instruction : SourceGuard)
   | data (instruction : SourceData)
+  | select (instruction : SourceSelect)
+  | raise (instruction : SourceRaise)
 
 def lowerSource (ctx : Frontend.Context) (pc : Nat) (ins : beam.BeamInstr) :
     Option (List SourceInstruction) :=
@@ -515,7 +576,13 @@ def lowerSource (ctx : Frontend.Context) (pc : Nat) (ins : beam.BeamInstr) :
   | none =>
     match decodeTypeGuard ctx ins with
     | some guard => some [.guard guard]
-    | none => (decodeData ctx ins).map fun data => [.data data]
+    | none =>
+      match decodeData ctx ins with
+      | some data => some [.data data]
+      | none =>
+        match decodeSelect ctx ins with
+        | some select => some [.select select]
+        | none => (decodeRaise ctx ins).map fun instruction => [.raise instruction]
 
 def sourcePieces (ctx : Frontend.Context) : Option (List (List SourceInstruction)) :=
   ctx.module.code.val.zipIdx.mapM fun (ins, index) => do
@@ -536,9 +603,15 @@ private theorem lowered_guard_cast {ctx : Frontend.Context} {pc : Nat} {ins : be
       have same : guard = actual := by simpa using member
       subst actual
       exact decoded_type_guard_cast decoded
-    · obtain ⟨data, _, lower⟩ := Option.map_eq_some_iff.mp lowered
-      cases lower
-      simp at member
+    · split at lowered
+      · cases lowered
+        simp at member
+      · split at lowered
+        · cases lowered
+          simp at member
+        · obtain ⟨instruction, _, lower⟩ := Option.map_eq_some_iff.mp lowered
+          cases lower
+          simp at member
 
 private theorem source_pieces_guard_cast {ctx : Frontend.Context}
     {pieces : List (List SourceInstruction)} {guard : SourceGuard}
@@ -641,6 +714,8 @@ def sourceStep (runtime : Runtime World) (program : SourceProgram)
     | some (.reference ins) => FullBeam.exec runtime tables source ins
     | some (.guard guard) => guard.step runtime source
     | some (.data instruction) => instruction.step source
+    | some (.select instruction) => instruction.step runtime source
+    | some (.raise instruction) => instruction.step source
     | none => .stuck
 
 theorem source_step_reference (runtime : Runtime World) (p : FullBeam.Program) (s : State World) :
@@ -659,6 +734,24 @@ theorem source_fetch_data (runtime : Runtime World) (p : SourceProgram) (state :
     simp [SourceProgram.fetch, Option.map_eq_some_iff] at fetched
   | extended tables code =>
     change (code state.currentModule)[state.frame.point.pc]? = some (.data instruction) at fetched
+    simp only [sourceStep, fetched]
+
+theorem source_fetch_select (runtime : Runtime World) (p : SourceProgram) (s : State World)
+    {instruction : SourceSelect} (fetched : p.fetch s.frame.point = some (.select instruction)) :
+    sourceStep runtime p s = instruction.step runtime s := by
+  cases p with
+  | reference => simp [SourceProgram.fetch, Option.map_eq_some_iff] at fetched
+  | extended tables code =>
+    change (code s.currentModule)[s.frame.point.pc]? = some (.select instruction) at fetched
+    simp only [sourceStep, fetched]
+
+theorem source_fetch_raise (runtime : Runtime World) (p : SourceProgram) (s : State World)
+    {instruction : SourceRaise} (fetched : p.fetch s.frame.point = some (.raise instruction)) :
+    sourceStep runtime p s = instruction.step s := by
+  cases p with
+  | reference => simp [SourceProgram.fetch, Option.map_eq_some_iff] at fetched
+  | extended tables code =>
+    change (code s.currentModule)[s.frame.point.pc]? = some (.raise instruction) at fetched
     simp only [sourceStep, fetched]
 
 def SourceProgram.tables : SourceProgram → FullBeam.Program
@@ -767,13 +860,16 @@ theorem linked_guard_site {p : ssa.SsaProgram} {external : Exports}
     some actual at translated
   change (code f.mod_atom.val)[CoreToFullSsa.blockPc f base dense.val + index]? = some actual at atCode
   change (code f.mod_atom.val)[CoreToFullSsa.blockPc f base dense.val + final.instrs.val.length]? =
-    some (.reference (.control term)) at atTerm
+    some term at atTerm
   rw [finalBranch] at exit
+  simp only [LiftSsaExt.termBlock] at exit
+  obtain ⟨referenceTerm, refRun, refBlock⟩ := Option.map_eq_some_iff.mp exit
+  subst term
   change (do
     let yesEdge ← CoreToFullSsa.edge f base entry yesDense yesArgs.val
     let noEdge ← CoreToFullSsa.edge f base entry noDense noArgs.val
-    some (FullSsa.Term.condBr (CoreToFullSsa.operand entry condition) yesEdge noEdge)) = some term at exit
-  obtain ⟨yesEdge, yesRun, exit⟩ := Option.bind_eq_some_iff.mp exit
+    some (FullSsa.Term.condBr (CoreToFullSsa.operand entry condition) yesEdge noEdge)) = some referenceTerm at refRun
+  obtain ⟨yesEdge, yesRun, exit⟩ := Option.bind_eq_some_iff.mp refRun
   obtain ⟨noEdge, noRun, exit⟩ := Option.bind_eq_some_iff.mp exit
   rw [← Option.some.inj exit, ← finalLast, ← Nat.add_assoc] at atTerm
   exact ⟨CoreToFullSsa.blockPc f base dense.val + index, base, entry, actual,
