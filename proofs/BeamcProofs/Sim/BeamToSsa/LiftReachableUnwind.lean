@@ -122,7 +122,8 @@ theorem reachable_saved_unwind {core : ssa.SsaProgram} {program : LiftSsaExt.Pro
     {sourceEntry targetEntry s t ready arrived : State World} {exc : Exception} {trace setupTrace : Trace}
     (reached : PairedReachable (LiftGuard.sourceStep runtime source) (LiftSsaExt.step runtime program)
       sourceEntry targetEntry s t)
-    (agreement : StatesAgree core program s t)
+    (saved : List.Forall₂ (SavedFramesAgree core program) s.stack t.stack)
+    (processAgreement : { s.process with reds := 0 } = { t.process with reds := 0 })
     (raised : LiftGuard.sourceStep runtime source s = s.raise exc)
     (setup : LiftBranchTrace.Prefix runtime program t ready setupTrace)
     (targetRaised : LiftSsaExt.step runtime program ready = ready.raise exc)
@@ -137,7 +138,7 @@ theorem reachable_saved_unwind {core : ssa.SsaProgram} {program : LiftSsaExt.Pro
       arrived.frame.regs = site.sourceCaller.frame.regs ∧
       targetArrival.frame.regs = site.targetCaller.frame.regs := by
   have paired : List.Forall₂ (SavedFramesAgree core program) s.stack ready.stack :=
-    setup.stack ▸ agreement.saved
+    setup.stack ▸ saved
   have unwinds : unwind s.process exc s.frame s.stack = .next trace arrived := raised.symm.trans ran
   obtain ⟨site⟩ := SavedHandlerSite.of_unwind paired sourceClear unwinds
   have sourceRun := site.source_step s.process exc s.frame sourceClear
@@ -149,7 +150,7 @@ theorem reachable_saved_unwind {core : ssa.SsaProgram} {program : LiftSsaExt.Pro
       (setup.steps.append (Steps.next targetRun (.refl _)))
       (by simp only [List.append_nil, setup.silent]; rfl)
   · rw [setup.process]
-    exact agreement.process
+    exact processAgreement
 
 /-- A failed emitted integer operation supplies both machine raise
 equations needed by `reachable_saved_unwind`. Both use the same badarith
