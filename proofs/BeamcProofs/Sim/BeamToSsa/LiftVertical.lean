@@ -1,0 +1,138 @@
+import BeamcProofs.Sim.BeamToSsa.LiftSsaExt
+
+namespace BeamcProofs.Sim.BeamToSsa.LiftVertical
+
+open Spec FullMachine LiftSsaExt
+open BeamcProofs.Opt.FullPassSound (ExternalTraceRefines executionTraces)
+open BeamcProofs.Opt.Extracted.ProgramSimulation (Steps)
+open BeamcCore.Opt BeamcProofs.Opt BeamcProofs.Opt.Extracted
+
+/-- The standard SSA machine represents reference rows and ordinary reference
+primitives. Other rows require a lowering that accounts for their extra control
+flow, including compact switches and the protected-call landing protocol. -/
+def lowerBlock : LiftSsaExt.Block → Option FullSsa.Block
+  | .reference block => some block
+  | .primitive (.reference op) args writes failure => some (.prim ⟨op, args, writes, failure⟩)
+  | _ => none
+
+/-- Keep every program counter and all linkage tables. A placeholder at an
+unsupported row keeps indices stable for the representation check. -/
+def project : LiftSsaExt.Program → FullSsa.Program
+  | .reference code => code
+  | .extended tables blocks =>
+    { tables with blocks := fun m => (blocks m).map fun b =>
+        (lowerBlock b).getD (.control (.ret (.param 0))) }
+
+/-- A structural coverage condition on the actual linked rows. -/
+def Representable (program : LiftSsaExt.Program) : Prop :=
+  ∀ point block, program.fetch point = some block → (lowerBlock block).isSome
+
+theorem reference_representable (code : FullSsa.Program) :
+    Representable (.reference code) := by
+  intro point block fetched
+  obtain ⟨row, _, rfl⟩ := Option.map_eq_some_iff.mp fetched
+  rfl
+
+private theorem return_caller {program : LiftSsaExt.Program}
+    (coverage : Representable program) (caller : Continuation) :
+    program.returnCaller caller = caller := by
+  unfold LiftSsaExt.Program.returnCaller
+  split
+  · split
+    · rename_i fetched
+      have := coverage _ _ fetched
+      simp [lowerBlock] at this
+    · rfl
+  · rfl
+
+private theorem return_input {World} {program : LiftSsaExt.Program}
+    (coverage : Representable program) (s : State World) :
+    program.returnInput s = s := by
+  unfold LiftSsaExt.Program.returnInput
+  split
+  · rfl
+  · rename_i caller _ stackEq
+    rw [return_caller coverage caller, ← stackEq]
+
+private theorem finish_tail {World} {program : LiftSsaExt.Program}
+    (coverage : Representable program) (s : State World) (result : TracedStep (State World)) :
+    program.finishTailCall s result = result := by
+  cases result <;> simp only [LiftSsaExt.Program.finishTailCall]
+  case next events next =>
+    split
+    · simp [return_caller coverage]
+    · rfl
+
+theorem step_project {World} {program : LiftSsaExt.Program} (coverage : Representable program)
+    (runtime : Runtime World) (s : State World) :
+    LiftSsaExt.step runtime program s = FullSsa.step runtime (project program) s := by
+  cases program with
+  | reference => rfl
+  | extended tables blocks =>
+    cases fetched : (blocks s.currentModule)[s.frame.point.pc]? with
+    | none =>
+      simp [LiftSsaExt.step, FullSsa.step, project, fetched]
+    | some block =>
+      have covered := coverage s.frame.point block fetched
+      cases lowered : lowerBlock block with
+      | none => simp [lowered] at covered
+      | some row =>
+        simp only [LiftSsaExt.step, fetched, FullSsa.step, project, Array.getElem?_map,
+          Option.map_some, lowered, Option.getD_some]
+        cases block with
+        | reference body =>
+          have same := Option.some.inj lowered
+          subst row
+          cases body with
+          | prim => rfl
+          | control term =>
+            cases term with
+            | callImport m f args mode | callApply m f args mode =>
+              cases mode <;> simp [LiftSsaExt.exec, FullSsa.exec, FullSsa.execTerm,
+                LiftSsaExt.Program.tables, finish_tail coverage]
+            | callClosure fn args mode =>
+              cases mode <;> simp [LiftSsaExt.exec, FullSsa.exec, FullSsa.execTerm,
+                LiftSsaExt.Program.tables, finish_tail coverage]
+            | ret | retMany => simp [LiftSsaExt.exec, FullSsa.exec, FullSsa.execTerm,
+                return_input coverage]
+            | _ => rfl
+        | primitive op args writes failure =>
+          cases op <;> cases lowered
+          apply LiftSsaExt.exec_reference_primitive
+        | _ => cases lowered
+
+theorem continuing_steps {World} {program : LiftSsaExt.Program} {runtime : Runtime World}
+    {s t : State World} {events : Trace} (coverage : Representable program)
+    (steps : Steps (LiftSsaExt.step runtime program) s events t) :
+    Steps (FullSsa.step runtime (project program)) s events t := by
+  rwa [← funext (step_project coverage runtime)]
+
+def executionTraces {World} (runtime : Runtime World) (program : LiftSsaExt.Program)
+    (s : State World) (events : Trace) : Prop :=
+  ∃ fuel, (TracedStep.run (LiftSsaExt.step runtime program) fuel s).1 = events
+
+/-- The bridge preserves every finite prefix, including terminal, suspended or
+stuck execution. It uses the exact target state and event payloads. -/
+theorem traces_project {World} {program : LiftSsaExt.Program} (coverage : Representable program)
+    (runtime : Runtime World) (s : State World) :
+    executionTraces runtime program s =
+      FullPassSound.executionTraces runtime (project program) s := by
+  unfold executionTraces FullPassSound.executionTraces
+  rw [funext (step_project coverage runtime)]
+
+/-- A backend certificate ending at the standard SSA trace interface may be
+composed with the linked production trace on representable code. -/
+theorem backend_refines {World} {program : LiftSsaExt.Program} {runtime : Runtime World}
+    {s : State World} {backend : Trace → Prop} (coverage : Representable program)
+    (refines : ExternalTraceRefines backend
+      (FullPassSound.executionTraces runtime (project program) s)) :
+    ExternalTraceRefines backend (executionTraces runtime program s) := by
+  rwa [traces_project coverage]
+
+theorem linked_reference_project {core : ssa.SsaProgram} {external : Exports}
+    {full : FullSsa.Program} (linked : CoreToFullSsa.program core external = some full) :
+    ∃ lifted, LiftSsaExt.program core external = some lifted ∧
+      Representable lifted ∧ project lifted = full :=
+  ⟨.reference full, LiftSsaExt.program_reference linked, reference_representable full, rfl⟩
+
+end BeamcProofs.Sim.BeamToSsa.LiftVertical

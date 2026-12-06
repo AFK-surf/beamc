@@ -88,7 +88,7 @@ def closureNames (m : beamc_core.beam.BeamModule) (mc : ssa.program.ModCtx) :
     let id ← mc.label_func.val[row.label.val]?
     if id = BeamcCore.Lift.ssa.program.NONE then none else some (row.index.val, id.val)
 
-private theorem lookup_unique {names : List (Nat × Nat)} {index id : Nat}
+theorem lookup_unique {names : List (Nat × Nat)} {index id : Nat}
     (unique : (names.map Prod.fst).Nodup) (known : (index, id) ∈ names) :
     names.lookup index = some id := by
   induction names with
@@ -203,20 +203,38 @@ theorem forwarding_return_step {runtime : Runtime World} {source : LiftGuard.Sou
   · contradiction
 
 /-- Use a tail call only at a selected compiled site with a demonstrably
-forwarding source continuation. The step keeps the ordinary mode if the
-source frame still has a live handler. -/
+forwarding source continuation. Ordinary mode under an active handler
+preserves the source behavior for arbitrary source states. Compiled tail
+closure sites require an empty handler stack. -/
+def foldInstruction (source : LiftGuard.SourceProgram) (selected : Point → Bool)
+    (point : Point) (ins : LiftGuard.SourceInstruction) : LiftGuard.SourceInstruction :=
+  match ins with
+  | .reference (.callFun fn args (.keep 0)) =>
+    if selected point && forwardingReturn source { point with pc := point.pc + 1 }
+      then .tailClosure fn args else ins
+  | _ => ins
+
 def foldClosureTails (selected : Point → Bool) (source : LiftGuard.SourceProgram) :
     LiftGuard.SourceProgram :=
-  let rewrite (m pc : Nat) (ins : LiftGuard.SourceInstruction) :=
-    let atCall : Point := ⟨m, pc⟩
-    match ins with
-    | .reference (.callFun fn args (.keep 0)) =>
-      if selected atCall && forwardingReturn source ⟨m, pc + 1⟩ then .tailClosure fn args else ins
-    | _ => ins
   .extended source.tables fun m =>
     match source with
-    | .reference p => (p.code m).mapIdx fun pc ins => rewrite m pc (.reference ins)
-    | .extended _ code => (code m).mapIdx (rewrite m)
+    | .reference p => (p.code m).mapIdx fun pc ins => foldInstruction source selected ⟨m, pc⟩ (.reference ins)
+    | .extended _ code => (code m).mapIdx fun pc ins => foldInstruction source selected ⟨m, pc⟩ ins
+
+theorem folded_fetch {source : LiftGuard.SourceProgram} {selected : Point → Bool}
+    {atPoint : Point} {ins : LiftGuard.SourceInstruction}
+    (fetched : source.fetch atPoint = some ins) :
+    (foldClosureTails selected source).fetch atPoint =
+      some (foldInstruction source selected atPoint ins) := by
+  cases atPoint with
+  | mk m pc =>
+    cases source with
+    | reference p =>
+      obtain ⟨entry, atCode, rfl⟩ := Option.map_eq_some_iff.mp fetched
+      simp [foldClosureTails, LiftGuard.SourceProgram.fetch, atCode]
+    | extended tables code =>
+      change (code m)[pc]? = _ at fetched
+      simp [foldClosureTails, LiftGuard.SourceProgram.fetch, fetched]
 
 theorem folded_closure_fetch {source : LiftGuard.SourceProgram} {selected : Point → Bool}
     {point : Point} {fn : FullBeam.Src} {args : List FullBeam.Src}
@@ -224,16 +242,8 @@ theorem folded_closure_fetch {source : LiftGuard.SourceProgram} {selected : Poin
     (enabled : selected point = true)
     (forwards : forwardingReturn source { point with pc := point.pc + 1 } = true) :
     (foldClosureTails selected source).fetch point = some (.tailClosure fn args) := by
-  cases point with
-  | mk m pc =>
-    cases source with
-    | reference p =>
-      obtain ⟨ins, atCode, eq⟩ := Option.map_eq_some_iff.mp fetched
-      obtain rfl := LiftGuard.SourceInstruction.reference.inj eq
-      simp [foldClosureTails, LiftGuard.SourceProgram.fetch, atCode, enabled, forwards]
-    | extended tables code =>
-      change (code m)[pc]? = _ at fetched
-      simp [foldClosureTails, LiftGuard.SourceProgram.fetch, fetched, enabled, forwards]
+  rw [folded_fetch fetched]
+  simp [foldInstruction, enabled, forwards]
 
 /-- The emitted MAKE_FUN3 primitive follows actual program linkage.
 Free variables are read in the order of the emitted vector. -/

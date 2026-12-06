@@ -76,6 +76,7 @@ import BeamcProofs.Sim.BeamToSsa.LiftIndirectSites
 import BeamcProofs.Sim.BeamToSsa.LiftLiteral
 import BeamcProofs.Sim.BeamToSsa.LiftLiteralArena
 import BeamcProofs.Sim.BeamToSsa.LiftMixed
+import BeamcProofs.Sim.BeamToSsa.LiftParallel
 import BeamcProofs.Sim.BeamToSsa.LiftProgram
 import BeamcProofs.Sim.BeamToSsa.LiftRegisters
 import BeamcProofs.Sim.BeamToSsa.LiftRelocBitLoops
@@ -88,8 +89,12 @@ import BeamcProofs.Sim.BeamToSsa.LiftRelocMisc
 import BeamcProofs.Sim.BeamToSsa.LiftRelocMore
 import BeamcProofs.Sim.BeamToSsa.LiftRelocMsg
 import BeamcProofs.Sim.BeamToSsa.LiftScan
+import BeamcProofs.Sim.BeamToSsa.LiftSourceNames
 import BeamcProofs.Sim.BeamToSsa.LiftSsaExt
+import BeamcProofs.Sim.BeamToSsa.LiftTailSource
 import BeamcProofs.Sim.BeamToSsa.LiftTrace
+import BeamcProofs.Sim.BeamToSsa.LiftVertical
+import BeamcProofs.Sim.BeamToSsa.LiftVerticalEndToEnd
 import BeamcProofs.Sim.MachToIsa.A64Program
 import BeamcProofs.Sim.MachToIsa.X86Program
 import BeamcProofs.Sim.MachToIsa.RedsBridge

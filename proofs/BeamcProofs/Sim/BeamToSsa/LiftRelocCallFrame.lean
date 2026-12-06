@@ -401,9 +401,12 @@ theorem make_fun_dispatch_emission {state after : FnLift} {input : LiftInput}
     (run : FnLift.lift_instr state input index block = ok (.Ok skip, after)) :
     ∃ (funRow : beam.FunEntry) (callee : ssa.FuncId) (operands : Slice beam.BeamArg)
       (free : alloc.vec.Vec ssa.ValId) (readState allocated emitted : FnLift) (dst : ssa.ValId)
-      (destination : beam.BeamArg),
+      (destination freeArg : beam.BeamArg),
       funRow ∈ input.m.funs.val ∧
       FnLift.local_callee state input funRow.label index = ok (.Ok callee) ∧
+      Slice.index_usize ins.args.deref 2#usize = ok freeArg ∧
+      BeamcCore.Lift.ssa.lift.list_of freeArg = ok operands ∧
+      UScalar.cast .U32 free.len = funRow.num_free ∧
       FnLift.read_list state input operands index = ok (.Ok free, readState) ∧
       FnLift.new_val readState .Term = ok (dst, allocated) ∧
       FnLift.emit allocated (.MakeFun dst callee free) = ok emitted ∧
@@ -421,13 +424,17 @@ theorem make_fun_dispatch_emission {state after : FnLift} {input : LiftInput}
   unfold checkedStep at resolved
   obtain ⟨status, lookup, result⟩ := (bind_eq_ok _ _ _).mp resolved
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective result)
-  obtain ⟨_, _, built⟩ := (bind_eq_ok _ _ _).mp built
-  obtain ⟨operands, _, built⟩ := (bind_eq_ok _ _ _).mp built
+  obtain ⟨freeArg, freeArgAt, built⟩ := (bind_eq_ok _ _ _).mp built
+  obtain ⟨operands, captures, built⟩ := (bind_eq_ok _ _ _).mp built
   obtain ⟨free, readState, read, built⟩ := lift_continue_success built
   split at built
   · obtain ⟨_, _, failed⟩ := (bind_eq_ok _ _ _).mp built
     cases Result.ok_injective failed
-  · unfold constructWrite at built
+  · rename_i captureCount
+    have captureWidth : UScalar.cast .U32 free.len = funRow.num_free := by
+      apply UScalar.eq_of_val_eq
+      simpa using captureCount
+    unfold constructWrite at built
     obtain ⟨⟨dst, allocated⟩, fresh, built⟩ := (bind_eq_ok _ _ _).mp built
     obtain ⟨ins, made, built⟩ := (bind_eq_ok _ _ _).mp built
     change ok (.MakeFun dst callee free) = ok ins at made
@@ -438,8 +445,8 @@ theorem make_fun_dispatch_emission {state after : FnLift} {input : LiftInput}
     obtain ⟨⟨⟩, _, put, done⟩ := lift_continue_success built
     obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective done)
     obtain ⟨inside, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ indexed
-    exact ⟨_, callee, operands, free, readState, allocated, emitted, dst, destination,
-      List.getElem_mem inside, lookup, read, fresh, written, destAt, put,
+    exact ⟨_, callee, operands, free, readState, allocated, emitted, dst, destination, freeArg,
+      List.getElem_mem inside, lookup, freeArgAt, captures, captureWidth, read, fresh, written, destAt, put,
       (core.result.Result.Ok.inj width).symm⟩
 
 /-- The indirect call family preserves the actual consumed instructions,
