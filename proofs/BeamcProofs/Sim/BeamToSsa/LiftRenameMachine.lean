@@ -4,7 +4,7 @@ namespace BeamcProofs.Sim.BeamToSsa.LiftRename
 
 open Spec FullMachine LiftSourceNames
 
-variable {World : Type}
+variable {World : Type} {worldMap : World → World}
 
 theorem regs_write (rename : Rename) (r : RegFile) (slot : Nat) (v : FullVal) :
     regs rename (r.write slot v) = (regs rename r).write slot (value rename v) := by
@@ -22,22 +22,22 @@ theorem regs_writeMany (rename : Rename) (r : RegFile) (dsts : List Nat) (vs : L
       simp only [RegFile.writeMany, values, ih, regs_write]
 
 @[simp] theorem state_pc (rename : Rename) (s : State World) (pc : Nat) :
-    state rename (s.atPc pc) = (state rename s).atPc pc := by cases s; rfl
+    stateWith rename worldMap (s.atPc pc) = (stateWith rename worldMap s).atPc pc := by cases s; rfl
 
 @[simp] theorem state_advance (rename : Rename) (s : State World) :
-    state rename s.advance = (state rename s).advance := by cases s; rfl
+    stateWith rename worldMap s.advance = (stateWith rename worldMap s).advance := by cases s; rfl
 
 @[simp] theorem state_regs (rename : Rename) (s : State World) (r : RegFile) :
-    state rename (s.withRegs r) = (state rename s).withRegs (regs rename r) := by cases s; rfl
+    stateWith rename worldMap (s.withRegs r) = (stateWith rename worldMap s).withRegs (regs rename r) := by cases s; rfl
 
 @[simp] theorem state_process (rename : Rename) (s : State World) (p : Process World) :
-    state rename { s with process := p } = { state rename s with process := process rename p } := rfl
+    stateWith rename worldMap { s with process := p } = { stateWith rename worldMap s with process := processWith rename worldMap p } := rfl
 
 @[simp] theorem state_module (rename : Rename) (s : State World) :
-    (state rename s).currentModule = s.currentModule := rfl
+    (stateWith rename worldMap s).currentModule = s.currentModule := rfl
 
 @[simp] theorem state_point (rename : Rename) (s : State World) :
-    (state rename s).frame.point = s.frame.point := rfl
+    (stateWith rename worldMap s).frame.point = s.frame.point := rfl
 
 private theorem yield_trace (rename : Rename) (slice budget cost : Nat) :
     trace rename (Spec.charge slice budget cost).1 = (Spec.charge slice budget cost).1 := by
@@ -45,59 +45,59 @@ private theorem yield_trace (rename : Rename) (slice budget cost : Nat) :
   split <;> rfl
 
 theorem state_charge (rename : Rename) (s : State World) (runtime : Runtime World) (cost : Nat) :
-    (state rename s).charge runtime cost =
-      (trace rename (s.charge runtime cost).1, state rename (s.charge runtime cost).2) := by
+    (stateWith rename worldMap s).charge runtime cost =
+      (trace rename (s.charge runtime cost).1, stateWith rename worldMap (s.charge runtime cost).2) := by
   simp only [State.charge, yield_trace]
   rfl
 
 theorem jump_renamed (rename : Rename) (runtime : Runtime World) (s : State World) (pc : Nat) :
-    jump runtime (state rename s) pc = outcome rename (jump runtime s pc) := by
-  have aligned : pc ≤ (state rename s).frame.point.pc ↔ pc ≤ s.frame.point.pc := Iff.rfl
+    jump runtime (stateWith rename worldMap s) pc = outcomeWith rename worldMap (jump runtime s pc) := by
+  have aligned : pc ≤ (stateWith rename worldMap s).frame.point.pc ↔ pc ≤ s.frame.point.pc := Iff.rfl
   simp only [jump, aligned, state_charge]
   split <;> rfl
 
 private theorem unwind_renamed (rename : Rename) (p : Process World) (exc : Exception)
     (f : Frame) (stack : List Continuation) :
-    unwind (process rename p) (exception rename exc) (frame rename f) (stack.map (continuation rename)) =
-      outcome rename (unwind p exc f stack) := by
+    unwind (processWith rename worldMap p) (exception rename exc) (frame rename f) (stack.map (continuation rename)) =
+      outcomeWith rename worldMap (unwind p exc f stack) := by
   induction stack generalizing f with
   | nil =>
     rw [unwind.eq_def, unwind.eq_def]
-    cases onFrame : f.handlers <;> simp [frame, onFrame, outcome, state, final, event, trace]
+    cases onFrame : f.handlers <;> simp [frame, onFrame, outcomeWith, stateWith, final, event, trace]
   | cons caller rest ih =>
     rw [unwind.eq_def, unwind.eq_def]
     cases onFrame : f.handlers with
     | nil => simpa only [frame, onFrame, List.map_cons, continuation] using ih caller.frame
     | cons handler handlers =>
-      simp only [frame, onFrame, outcome, state]
+      simp only [frame, onFrame, outcomeWith, stateWith]
       rfl
 
 theorem raise_renamed (rename : Rename) (s : State World) (exc : Exception) :
-    (state rename s).raise (exception rename exc) = outcome rename (s.raise exc) :=
+    (stateWith rename worldMap s).raise (exception rename exc) = outcomeWith rename worldMap (s.raise exc) :=
   unwind_renamed rename s.process exc s.frame s.stack
 
 theorem enter_renamed (rename : Rename) (s : State World) (pt : Point)
     (args : List FullVal) (mode : CallMode) :
-    enterCall (state rename s) pt (values rename args) mode =
-      outcome rename (enterCall s pt args mode) := by
+    enterCall (stateWith rename worldMap s) pt (values rename args) mode =
+      outcomeWith rename worldMap (enterCall s pt args mode) := by
   have same : (fun slot => (values rename args)[slot]?) =
       regs rename (fun slot => args[slot]?) := by
     funext slot
     simp only [values_map, regs, List.getElem?_map]
-  cases mode <;> simp only [enterCall, outcome, trace, List.map_nil, List.map_cons, state,
+  cases mode <;> simp only [enterCall, outcomeWith, trace, List.map_nil, List.map_cons, stateWith,
     frame, continuation, same]
   all_goals rfl
 
 theorem return_renamed (rename : Rename) (s : State World) (vs : List FullVal) :
-    returnValues (state rename s) (values rename vs) = outcome rename (returnValues s vs) := by
+    returnValues (stateWith rename worldMap s) (values rename vs) = outcomeWith rename worldMap (returnValues s vs) := by
   cases saved : s.stack with
   | nil =>
-    simp only [returnValues, state, saved, List.map_nil]
+    simp only [returnValues, stateWith, saved, List.map_nil]
     cases vs with
     | nil => rfl
     | cons v rest => cases rest <;> rfl
   | cons caller rest =>
-    simp only [returnValues, state, saved, List.map_cons, continuation, frame, ← regs_writeMany]
+    simp only [returnValues, stateWith, saved, List.map_cons, continuation, frame, ← regs_writeMany]
     cases written : caller.frame.regs.writeMany (caller.workerDsts.getD [caller.dst]) vs <;> rfl
 
 local elab "returnCallOperation" : term => do
@@ -105,12 +105,12 @@ local elab "returnCallOperation" : term => do
     (Lean.mkPrivateNameCore `BeamcProofs.Spec.FullMachine `BeamcProofs.Spec.FullMachine.returnCall)
 
 private theorem return_call_renamed (rename : Rename) (s : State World) (mode : CallMode) (v : FullVal) :
-    returnCallOperation (state rename s) mode (value rename v) =
-      outcome rename (returnCallOperation s mode v) := by
+    returnCallOperation (stateWith rename worldMap s) mode (value rename v) =
+      outcomeWith rename worldMap (returnCallOperation s mode v) := by
   cases mode with
   | tail => exact return_renamed rename s [v]
   | keep dst =>
-    change TracedStep.next [] ((state rename s).advance.withRegs ((regs rename s.frame.regs).write dst (value rename v))) = _
+    change TracedStep.next [] ((stateWith rename worldMap s).advance.withRegs ((regs rename s.frame.regs).write dst (value rename v))) = _
     rw [← regs_write, ← state_advance, ← state_regs]
     rfl
   | keepMany dsts =>
@@ -119,69 +119,99 @@ private theorem return_call_renamed (rename : Rename) (s : State World) (mode : 
     | cons dst rest =>
       cases rest with
       | nil =>
-        change TracedStep.next [] ((state rename s).advance.withRegs ((regs rename s.frame.regs).write dst (value rename v))) = _
+        change TracedStep.next [] ((stateWith rename worldMap s).advance.withRegs ((regs rename s.frame.regs).write dst (value rename v))) = _
         rw [← regs_write, ← state_advance, ← state_regs]
         rfl
       | cons => rfl
 
-/-- The same runtime consumes values in either namespace. BIF answers and
-arriving messages must use the corresponding encoding. The abstract world
-is shared by the two runs. -/
-structure RuntimeCompatible (rename : Rename) (runtime : Runtime World) : Prop where
-  invoke : ∀ world caller m f args,
-    let result := runtime.invokeBif world (BifRequest.at runtime.atoms caller m f args)
-    runtime.invokeBif world (BifRequest.at runtime.atoms caller m f (values rename args)) =
-      (bifOutcome rename result.1, result.2)
-  arrived : ∀ world pid duration posted next,
-    runtime.wait world pid duration = (.arrived posted, next) →
-      ∀ item ∈ posted, value rename item.2 = item.2
+def waitOutcome (rename : Rename) : WaitOutcome → WaitOutcome
+  | .arrived messages => .arrived (messages.map fun (priority, term) => (priority, value rename term))
+  | .timedOut => .timedOut
+  | .blocked => .blocked
+
+/-- Runtime interactions preserve the selected correspondence between worlds.
+For example, a world may encode a process dictionary whose values carry local
+closures. Equality recovers the shared-world contract. -/
+structure RuntimeCompatible (rename : Rename) (runtime : Runtime World)
+    (WorldRelated : World → World → Prop := Eq) : Prop where
+  invoke : ∀ raw canonical, WorldRelated raw canonical → ∀ caller m f args,
+    let left := runtime.invokeBif raw (BifRequest.at runtime.atoms caller m f args)
+    let right := runtime.invokeBif canonical (BifRequest.at runtime.atoms caller m f (values rename args))
+    right.1 = bifOutcome rename left.1 ∧ WorldRelated left.2 right.2
+  wait : ∀ raw canonical, WorldRelated raw canonical → ∀ pid duration,
+    let left := runtime.wait raw pid duration
+    let right := runtime.wait canonical pid duration
+    right.1 = waitOutcome rename left.1 ∧ WorldRelated left.2 right.2
+
+/-- An executable world encoding supplies a functional world relation for
+the deterministic source trace bridge. -/
+abbrev EncodingCompatible (rename : Rename) (runtime : Runtime World)
+    (worldMap : World → World := id) : Prop :=
+  RuntimeCompatible rename runtime (fun raw canonical => worldMap raw = canonical)
 
 theorem RuntimeCompatible.of_constant_waiting (rename : Rename) (runtime : Runtime World)
     (invoke : ∀ world req, runtime.invokeBif world req = (.returned .nil, world))
     (wait : ∀ world pid duration, runtime.wait world pid duration = (.blocked, world)) :
     RuntimeCompatible rename runtime := by
-  refine ⟨?_, ?_⟩
-  · intro world caller m f args
+  constructor
+  · intro raw canonical related caller m f args
     simp only [invoke, bifOutcome]
-    rfl
-  · intro world pid duration posted next arrived
-    rw [wait] at arrived
-    cases arrived
+    exact ⟨by rfl, related⟩
+  · intro raw canonical related pid duration
+    simp only [wait, waitOutcome]
+    exact ⟨trivial, related⟩
+
+theorem EncodingCompatible.invoke_eq {rename : Rename} {runtime : Runtime World}
+    (compat : EncodingCompatible rename runtime worldMap) (world : World) (caller m f : Nat)
+    (args : List FullVal) :
+    runtime.invokeBif (worldMap world) (BifRequest.at runtime.atoms caller m f (values rename args)) =
+      let original := runtime.invokeBif world (BifRequest.at runtime.atoms caller m f args)
+      (bifOutcome rename original.1, worldMap original.2) := by
+  obtain ⟨value, worlds⟩ := compat.invoke world (worldMap world) rfl caller m f args
+  exact Prod.ext value worlds.symm
+
+theorem EncodingCompatible.wait_eq {rename : Rename} {runtime : Runtime World}
+    (compat : EncodingCompatible rename runtime worldMap) (world : World) (pid : EntityId) (duration : Option Nat) :
+    runtime.wait (worldMap world) pid duration =
+      let original := runtime.wait world pid duration
+      (waitOutcome rename original.1, worldMap original.2) := by
+  obtain ⟨result, worlds⟩ := compat.wait world (worldMap world) rfl pid duration
+  exact Prod.ext result worlds.symm
 
 theorem call_bif_renamed {rename : Rename} {runtime : Runtime World}
-    (compat : RuntimeCompatible rename runtime) (p : Process World) (caller m f : Nat) (args : List FullVal) :
+    (compat : EncodingCompatible rename runtime worldMap) (p : Process World) (caller m f : Nat) (args : List FullVal) :
     let (result, updated, emitted) := runtime.callBif p caller m f args
-    runtime.callBif (process rename p) caller m f (values rename args) =
-      (bifOutcome rename result, process rename updated, event rename emitted) := by
+    runtime.callBif (processWith rename worldMap p) caller m f (values rename args) =
+      (bifOutcome rename result, processWith rename worldMap updated, event rename emitted) := by
   let before := BifRequest.at runtime.atoms caller m f args
   let after := BifRequest.at runtime.atoms caller m f (values rename args)
-  change (match runtime.invokeBif p.world after with
-    | (answer, world) => (answer, { process rename p with world := world }, after.event answer)) =
+  change (match runtime.invokeBif (worldMap p.world) after with
+    | (answer, world) => (answer, { processWith rename worldMap p with world := world }, after.event answer)) =
     (match runtime.invokeBif p.world before with
-    | (answer, world) => (bifOutcome rename answer, process rename { p with world := world },
+    | (answer, world) => (bifOutcome rename answer, processWith rename worldMap { p with world := world },
         event rename (before.event answer)))
-  rw [show runtime.invokeBif p.world after = _ from compat.invoke p.world caller m f args]
+  rw [show runtime.invokeBif (worldMap p.world) after = _ from compat.invoke_eq p.world caller m f args]
   cases runtime.invokeBif p.world before
-  simp [event, BifRequest.event, BifRequest.at, before, after, process]
+  simp [event, BifRequest.event, BifRequest.at, before, after, processWith]
 
 theorem invoke_export_renamed {rename : Rename} {runtime : Runtime World}
-    (compat : RuntimeCompatible rename runtime) (exports : Exports) (s : State World)
+    (compat : EncodingCompatible rename runtime worldMap) (exports : Exports) (s : State World)
     (m f : Nat) (args : List FullVal) (mode : CallMode) :
-    invokeExport runtime exports (state rename s) m f (values rename args) mode =
-      outcome rename (invokeExport runtime exports s m f args mode) := by
+    invokeExport runtime exports (stateWith rename worldMap s) m f (values rename args) mode =
+      outcomeWith rename worldMap (invokeExport runtime exports s m f args mode) := by
   simp only [invokeExport, values_length, state_module]
   cases exports m f args.length with
   | function pc => exact enter_renamed rename s ⟨m, pc⟩ args mode
   | undefined => exact raise_renamed rename s ⟨.error, .atom atomUndef, .nil⟩
   | builtin =>
     have invoke := call_bif_renamed compat s.process s.currentModule m f args
-    change runtime.callBif (process rename s.process) s.currentModule m f (values rename args) =
+    change runtime.callBif (processWith rename worldMap s.process) s.currentModule m f (values rename args) =
       (match runtime.callBif s.process s.currentModule m f args with
-      | (result, updated, emitted) => (bifOutcome rename result, process rename updated, event rename emitted)) at invoke
-    change (let (answer, next, ev) := runtime.callBif (process rename s.process) s.currentModule m f (values rename args)
+      | (result, updated, emitted) => (bifOutcome rename result, processWith rename worldMap updated, event rename emitted)) at invoke
+    change (let (answer, next, ev) := runtime.callBif (processWith rename worldMap s.process) s.currentModule m f (values rename args)
       (match answer with
-       | .returned v => returnCallOperation { state rename s with process := next } mode v
-       | .raised e => ({ state rename s with process := next } : State World).raise e).prepend [ev]) = _
+       | .returned v => returnCallOperation { stateWith rename worldMap s with process := next } mode v
+       | .raised e => ({ stateWith rename worldMap s with process := next } : State World).raise e).prepend [ev]) = _
     cases ran : runtime.callBif s.process s.currentModule m f args with
     | mk result rest =>
       obtain ⟨updated, emitted⟩ := rest
@@ -197,25 +227,25 @@ theorem invoke_export_renamed {rename : Rename} {runtime : Runtime World}
 
 theorem call_local_renamed (rename : Rename) (runtime : Runtime World) (s : State World)
     (pc : Nat) (args : List FullVal) (mode : CallMode) :
-    callLocal runtime (state rename s) pc (values rename args) mode =
-      outcome rename (callLocal runtime s pc args mode) := by
+    callLocal runtime (stateWith rename worldMap s) pc (values rename args) mode =
+      outcomeWith rename worldMap (callLocal runtime s pc args mode) := by
   simp only [callLocal, state_charge, prepend, state_module, enter_renamed]
 
 theorem call_ext_renamed {rename : Rename} {runtime : Runtime World}
-    (compat : RuntimeCompatible rename runtime) (exports : Exports)
+    (compat : EncodingCompatible rename runtime worldMap) (exports : Exports)
     (s : State World) (m f : Nat) (args : List FullVal) (mode : CallMode) :
-    callExt runtime exports (state rename s) m f (values rename args) mode =
-      outcome rename (callExt runtime exports s m f args mode) := by
+    callExt runtime exports (stateWith rename worldMap s) m f (values rename args) mode =
+      outcomeWith rename worldMap (callExt runtime exports s m f args mode) := by
   simp only [callExt, state_charge, prepend, invoke_export_renamed compat]
 
 theorem apply_renamed {rename : Rename} {runtime : Runtime World}
-    (compat : RuntimeCompatible rename runtime) (exports : Exports)
+    (compat : EncodingCompatible rename runtime worldMap) (exports : Exports)
     (s : State World) (m f : FullVal) (args : List FullVal) (mode : CallMode) :
-    apply runtime exports (state rename s) (value rename m) (value rename f) (values rename args) mode =
-      outcome rename (apply runtime exports s m f args mode) := by
+    apply runtime exports (stateWith rename worldMap s) (value rename m) (value rename f) (values rename args) mode =
+      outcomeWith rename worldMap (apply runtime exports s m f args mode) := by
   simp only [apply, state_charge, prepend]
-  have bad : (state rename (s.charge runtime 1).2).raise badarg =
-      outcome rename ((s.charge runtime 1).2.raise badarg) :=
+  have bad : (stateWith rename worldMap (s.charge runtime 1).2).raise badarg =
+      outcomeWith rename worldMap ((s.charge runtime 1).2.raise badarg) :=
     raise_renamed rename (s.charge runtime 1).2 badarg
   cases m
   all_goals try exact congrArg (TracedStep.prepend (trace rename (s.charge runtime 1).1)) bad
@@ -234,19 +264,19 @@ def CallableNamed (names : ModuleNames) : FullVal → Prop
   | _ => True
 
 theorem call_fun_renamed {names : ModuleNames} {runtime : Runtime World}
-    (compat : RuntimeCompatible (forward names) runtime) (source : LiftGuard.SourceProgram)
+    (compat : EncodingCompatible (forward names) runtime worldMap) (source : LiftGuard.SourceProgram)
     (unique : ∀ m, ((names m).map Prod.snd).Nodup)
     (s : State World) (callee : FullVal) (args : List FullVal) (mode : CallMode)
     (named : CallableNamed names callee) :
     callFun runtime (canonicalModules names source).tables.exports
-      (canonicalModules names source).tables.funs (state (forward names) s)
+      (canonicalModules names source).tables.funs (stateWith (forward names) worldMap s)
       (value (forward names) callee) (values (forward names) args) mode =
-      outcome (forward names) (callFun runtime source.tables.exports source.tables.funs s callee args mode) := by
+      outcomeWith (forward names) worldMap (callFun runtime source.tables.exports source.tables.funs s callee args mode) := by
   let rename := forward names
   have badFun (fn : FullVal) :
-      (state rename (s.charge runtime 1).2).raise
+      (stateWith rename worldMap (s.charge runtime 1).2).raise
         ⟨.error, .tuple [.atom atomBadfun, value rename fn], .nil⟩ =
-      outcome rename ((s.charge runtime 1).2.raise ⟨.error, .tuple [.atom atomBadfun, fn], .nil⟩) :=
+      outcomeWith rename worldMap ((s.charge runtime 1).2.raise ⟨.error, .tuple [.atom atomBadfun, fn], .nil⟩) :=
     raise_renamed rename (s.charge runtime 1).2 ⟨.error, .tuple [.atom atomBadfun, fn], .nil⟩
   simp only [canonical_exports, callFun, state_charge, prepend]
   cases callee
@@ -254,10 +284,10 @@ theorem call_fun_renamed {names : ModuleNames} {runtime : Runtime World}
   case fn ref captures =>
     simp only [value, values_length, prepend, trace, List.map_cons, List.map_nil, event]
     have arityFault (r : FunRef) :
-        (state rename (s.charge runtime 1).2).raise ⟨.error,
+        (stateWith rename worldMap (s.charge runtime 1).2).raise ⟨.error,
           .tuple [.atom atomBadarity, .tuple [.fn (funRef rename r) (values rename captures),
             (values rename args).foldr FullVal.cons .nil]], .nil⟩ =
-        outcome rename ((s.charge runtime 1).2.raise ⟨.error, .tuple [.atom atomBadarity,
+        outcomeWith rename worldMap ((s.charge runtime 1).2.raise ⟨.error, .tuple [.atom atomBadarity,
           .tuple [.fn r captures, args.foldr FullVal.cons .nil]], .nil⟩) := by
       rw [← argList_value]
       exact raise_renamed rename (s.charge runtime 1).2 ⟨.error, .tuple [.atom atomBadarity,
@@ -293,14 +323,14 @@ theorem call_fun_renamed {names : ModuleNames} {runtime : Runtime World}
             (trace (forward names) (s.charge runtime 1).1)) fault
 
 theorem push_renamed (rename : Rename) (s : State World) (slot target : Nat) (kind : HandlerKind) :
-    pushHandler (state rename s) slot target kind = outcome rename (pushHandler s slot target kind) := rfl
+    pushHandler (stateWith rename worldMap s) slot target kind = outcomeWith rename worldMap (pushHandler s slot target kind) := rfl
 
 local elab "popHandlerOperation" : term => do
   Lean.mkConstWithLevelParams
     (Lean.mkPrivateNameCore `BeamcProofs.Spec.FullMachine `BeamcProofs.Spec.FullMachine.popHandler)
 
 private theorem pop_renamed (rename : Rename) (s : State World) (slot : Nat) (kind : HandlerKind) :
-    popHandlerOperation (state rename s) slot kind = outcome rename (popHandlerOperation s slot kind) := by
+    popHandlerOperation (stateWith rename worldMap s) slot kind = outcomeWith rename worldMap (popHandlerOperation s slot kind) := by
   let run (u : State World) : TracedStep (State World) :=
     match u.frame.handlers with
     | handler :: rest =>
@@ -308,8 +338,8 @@ private theorem pop_renamed (rename : Rename) (s : State World) (slot : Nat) (ki
         .next [] { u.advance with frame := { u.advance.frame with handlers := rest } }
       else .stuck
     | [] => .stuck
-  change run (state rename s) = outcome rename (run s)
-  have handlers : (state rename s).frame.handlers = s.frame.handlers := rfl
+  change run (stateWith rename worldMap s) = outcomeWith rename worldMap (run s)
+  have handlers : (stateWith rename worldMap s).frame.handlers = s.frame.handlers := rfl
   unfold run
   rw [handlers]
   cases s.frame.handlers with
@@ -322,33 +352,33 @@ private theorem pop_renamed (rename : Rename) (s : State World) (slot : Nat) (ki
       rfl
 
 theorem try_end_renamed (rename : Rename) (s : State World) (slot : Nat) :
-    tryEnd (state rename s) slot = outcome rename (tryEnd s slot) :=
+    tryEnd (stateWith rename worldMap s) slot = outcomeWith rename worldMap (tryEnd s slot) :=
   pop_renamed rename s slot .tryHandler
 
 theorem try_case_renamed (rename : Rename) (s : State World) (slot : Nat) :
-    tryCase (state rename s) slot = outcome rename (tryCase s slot) := by
+    tryCase (stateWith rename worldMap s) slot = outcomeWith rename worldMap (tryCase s slot) := by
   cases caught : s.frame.caught with
-  | none => simp [tryCase, state, frame, caught, outcome]
+  | none => simp [tryCase, stateWith, frame, caught, outcomeWith]
   | some caughtHandler =>
     obtain ⟨handler, exc⟩ := caughtHandler
-    simp only [tryCase, state, frame, caught, Option.map_some, exception]
+    simp only [tryCase, stateWith, frame, caught, Option.map_some, exception]
     split
-    · simp only [outcome, trace, List.map_nil, state, frame, regs_write]
+    · simp only [outcomeWith, trace, List.map_nil, stateWith, frame, regs_write]
       rfl
     · rfl
 
 theorem catch_end_renamed (rename : Rename) (runtime : Runtime World) (s : State World) (slot : Nat) :
-    catchEnd runtime (state rename s) slot = outcome rename (catchEnd runtime s slot) := by
+    catchEnd runtime (stateWith rename worldMap s) slot = outcomeWith rename worldMap (catchEnd runtime s slot) := by
   cases caught : s.frame.caught with
   | none =>
-    have absent : (state rename s).frame.caught = none := by simp [state, frame, caught]
+    have absent : (stateWith rename worldMap s).frame.caught = none := by simp [stateWith, frame, caught]
     simpa only [catchEnd, caught, absent] using pop_renamed rename s slot .catchHandler
   | some caughtHandler =>
     obtain ⟨handler, exc⟩ := caughtHandler
-    simp only [catchEnd, state, frame, caught, Option.map_some, exception]
+    simp only [catchEnd, stateWith, frame, caught, Option.map_some, exception]
     split
     · cases exc.cls <;>
-        simp only [outcome, trace, List.map_nil, state, frame, regs_write] <;> rfl
+        simp only [outcomeWith, trace, List.map_nil, stateWith, frame, regs_write] <;> rfl
     · rfl
 
 private theorem mailbox_peek (rename : Rename) (mb : Mailbox) :
@@ -367,31 +397,27 @@ private theorem mailbox_enqueue (rename : Rename) (mb : Mailbox) (priority : Boo
     (mailbox rename mb).enqueue priority (value rename v) = mailbox rename (mb.enqueue priority v) := by
   cases priority <;> simp [Mailbox.enqueue, mailbox, message]
 
-private theorem mailbox_arrivals (rename : Rename) (mb : Mailbox) (posted : List (Bool × FullVal))
-    (fixed : ∀ item ∈ posted, value rename item.2 = item.2) :
-    posted.foldl (fun box (priority, term) => box.enqueue priority term) (mailbox rename mb) =
-      mailbox rename (posted.foldl (fun box (priority, term) => box.enqueue priority term) mb) := by
+private theorem mailbox_arrivals (rename : Rename) (mb : Mailbox) (posted : List (Bool × FullVal)) :
+    (posted.map fun (priority, term) => (priority, value rename term)).foldl
+      (fun box (priority, term) => box.enqueue priority term) (mailbox rename mb) =
+    mailbox rename (posted.foldl (fun box (priority, term) => box.enqueue priority term) mb) := by
   induction posted generalizing mb with
   | nil => rfl
   | cons item rest ih =>
-    obtain ⟨priority, v⟩ := item
-    have same : (mailbox rename mb).enqueue priority v = mailbox rename (mb.enqueue priority v) := by
-      have unchanged : value rename v = v := fixed (priority, v) List.mem_cons_self
-      simpa only [unchanged] using mailbox_enqueue rename mb priority v
-    simp only [List.foldl_cons]
-    change List.foldl _ ((mailbox rename mb).enqueue priority v) rest =
-      mailbox rename (List.foldl _ (mb.enqueue priority v) rest)
-    rw [same]
-    exact ih _ (fun item member => fixed item (List.mem_cons_of_mem _ member))
+    obtain ⟨priority, term⟩ := item
+    simp only [List.map_cons, List.foldl_cons]
+    rw [mailbox_enqueue]
+    exact ih _
+
 
 theorem wait_renamed {rename : Rename} {runtime : Runtime World}
-    (compat : RuntimeCompatible rename runtime) (s : State World) (resume : Nat) (timeout : FullVal) :
-    waitTimeout runtime (state rename s) resume (value rename timeout) =
-      outcome rename (waitTimeout runtime s resume timeout) := by
+    (compat : EncodingCompatible rename runtime worldMap) (s : State World) (resume : Nat) (timeout : FullVal) :
+    waitTimeout runtime (stateWith rename worldMap s) resume (value rename timeout) =
+      outcomeWith rename worldMap (waitTimeout runtime s resume timeout) := by
   have parsed : timeoutValue runtime (value rename timeout) = timeoutValue runtime timeout := by
     cases timeout <;> rfl
-  have mailReady : (state rename s).process.mailbox.peek.isSome = s.process.mailbox.peek.isSome := by
-    simp only [state, process, mailbox_peek, Option.isSome_map]
+  have mailReady : (stateWith rename worldMap s).process.mailbox.peek.isSome = s.process.mailbox.peek.isSome := by
+    simp only [stateWith, processWith, mailbox_peek, Option.isSome_map]
   simp only [waitTimeout, parsed, mailReady]
   cases timeoutValue runtime timeout with
   | none =>
@@ -414,25 +440,38 @@ theorem wait_renamed {rename : Rename} {runtime : Runtime World}
           | .timedOut => if duration.isSome then .next [.evYield] {
               next.advance with process := { next.process with mailbox := next.process.mailbox.reset } } else .stuck
           | .blocked => .blocked [.evYield] next
-        change resolve (state rename s) (runtime.wait s.process.world s.process.pid duration) =
-          outcome rename (resolve s (runtime.wait s.process.world s.process.pid duration))
-        generalize waited : runtime.wait s.process.world s.process.pid duration = observed
+        change resolve (stateWith rename worldMap s) (runtime.wait (worldMap s.process.world) s.process.pid duration) =
+          outcomeWith rename worldMap (resolve s (runtime.wait s.process.world s.process.pid duration))
+        rw [compat.wait_eq]
+        generalize runtime.wait s.process.world s.process.pid duration = observed
         obtain ⟨result, world⟩ := observed
         cases result with
         | arrived messages =>
-          have fixed := compat.arrived _ _ _ _ _ waited
-          simp only [resolve, prepend]
-          have inbox := mailbox_arrivals rename s.process.mailbox messages fixed
-          let receive (mb : Mailbox) := messages.foldl (fun box (priority, msg) => box.enqueue priority msg) mb
+          simp only [resolve, waitOutcome, prepend]
+          let enqueue (box : Mailbox) (pair : Bool × FullVal) := box.enqueue pair.1 pair.2
+          let encoded := messages.map fun (priority, term) => (priority, value rename term)
+          let sourceInbox := messages.foldl enqueue s.process.mailbox
+          let targetInbox := encoded.foldl enqueue (mailbox rename s.process.mailbox)
           let nextSource : State World := { s with process := { s.process with
-            world := world, mailbox := receive s.process.mailbox } }
-          change (jump runtime { state rename s with process := { process rename s.process with
-            world := world, mailbox := receive (mailbox rename s.process.mailbox) } } resume).prepend [.evYield] = _
-          have mail : receive (mailbox rename s.process.mailbox) = mailbox rename (receive s.process.mailbox) :=
-            inbox
-          rw [mail]
+            world := world, mailbox := sourceInbox } }
+          let nextTarget : State World := { stateWith rename worldMap s with
+            process := { processWith rename worldMap s.process with world := worldMap world, mailbox := targetInbox } }
+          change (jump runtime nextTarget resume).prepend [.evYield] = _
+          have inbox : targetInbox = mailbox rename sourceInbox := mailbox_arrivals rename s.process.mailbox messages
+          have next : nextTarget = stateWith rename worldMap nextSource := by
+            change { stateWith rename worldMap s with
+              process := { processWith rename worldMap s.process with world := worldMap world, mailbox := targetInbox } } = _
+            rw [inbox]
+            rfl
+          rw [next]
           exact congrArg (TracedStep.prepend [.evYield]) (jump_renamed rename runtime nextSource resume)
-        | timedOut => simp only [resolve]; split <;> rfl
+        | timedOut =>
+          simp only [resolve, waitOutcome]
+          by_cases finite : duration.isSome = true
+          · simp only [ite_eq_left finite]
+            rfl
+          · simp only [ite_eq_right finite]
+            rfl
         | blocked => rfl
 
 end BeamcProofs.Sim.BeamToSsa.LiftRename

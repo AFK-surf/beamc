@@ -208,11 +208,15 @@ def message (rename : Rename) (msg : Message) : Message := { msg with value := v
 def mailbox (rename : Rename) (mb : Mailbox) : Mailbox :=
   { mb with messages := mb.messages.map (message rename), peeked := mb.peeked.map (message rename) }
 
-def process (rename : Rename) (p : Process World) : Process World :=
-  { p with mailbox := mailbox rename p.mailbox }
+def processWith (rename : Rename) (worldMap : World → World) (p : Process World) : Process World :=
+  { p with mailbox := mailbox rename p.mailbox, world := worldMap p.world }
 
-def state (rename : Rename) (s : State World) : State World :=
-  ⟨frame rename s.frame, s.stack.map (continuation rename), process rename s.process⟩
+abbrev process (rename : Rename) (p : Process World) : Process World := processWith rename id p
+
+def stateWith (rename : Rename) (worldMap : World → World) (s : State World) : State World :=
+  ⟨frame rename s.frame, s.stack.map (continuation rename), processWith rename worldMap s.process⟩
+
+abbrev state (rename : Rename) (s : State World) : State World := stateWith rename id s
 
 structure StatesRelated (names : ModuleNames) (raw canonical : State World) : Prop where
   into : state (forward names) raw = canonical
@@ -287,9 +291,9 @@ theorem StatesRelated.of_registered {names : ModuleNames} {s : State World}
   have inbox : mailbox (backward names) (mailbox (forward names) s.process.mailbox) = s.process.mailbox := by
     simp only [mailbox, messages, peeked]
   have proc : process (backward names) (process (forward names) s.process) = s.process := by
-    simp only [process, inbox]
+    simp only [process, processWith, inbox, id_eq]
   cases s
-  simp only [state, frame_roundtrip unique _ named.1, stack, proc]
+  simp only [state, stateWith, frame_roundtrip unique _ named.1, stack, proc]
 
 theorem StatesRelated.unique_left {names : ModuleNames} {raw other canonical : State World}
     (a : StatesRelated names raw canonical) (b : StatesRelated names other canonical) : raw = other :=
@@ -303,14 +307,19 @@ def final (rename : Rename) : Final → Final
   | .returned v => .returned (value rename v)
   | .exited e => .exited (exception rename e)
 
-def outcome (rename : Rename) : TracedStep (State World) → TracedStep (State World)
-  | .next events s => .next (trace rename events) (state rename s)
+def outcomeWith (rename : Rename) (worldMap : World → World) : TracedStep (State World) → TracedStep (State World)
+  | .next events s => .next (trace rename events) (stateWith rename worldMap s)
   | .done events result => .done (trace rename events) (final rename result)
-  | .blocked events s => .blocked (trace rename events) (state rename s)
+  | .blocked events s => .blocked (trace rename events) (stateWith rename worldMap s)
   | .stuck => .stuck
 
-theorem prepend (rename : Rename) (events : Trace) (step : TracedStep (State World)) :
-    outcome rename (step.prepend events) = (outcome rename step).prepend (trace rename events) := by
-  cases step <;> simp [TracedStep.prepend, outcome, trace, List.map_append]
+abbrev outcome (rename : Rename) (step : TracedStep (State World)) : TracedStep (State World) :=
+  outcomeWith rename id step
+
+theorem prepend (rename : Rename) (events : Trace) (step : TracedStep (State World))
+    {worldMap : World → World} :
+    outcomeWith rename worldMap (step.prepend events) =
+      (outcomeWith rename worldMap step).prepend (trace rename events) := by
+  cases step <;> simp [TracedStep.prepend, outcomeWith, trace, List.map_append]
 
 end BeamcProofs.Sim.BeamToSsa.LiftRename

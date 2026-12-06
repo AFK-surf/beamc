@@ -1251,6 +1251,16 @@ theorem primitive_unbound_step {runtime : Runtime World} {program : Program} {t 
   · cases shape <;> simp only [exec, execPrimitive, FullSsa.exec, FullSsa.execPrim, missing]
   · simp only [exec, execPrimitive, missing]
 
+theorem caught_primitive_malformed {runtime : Runtime World} {program : Program} {t : State World}
+    {args : List FullSsa.Operand} {op : Primitive} {writes : List Nat}
+    {handler : ExceptionTarget} {values : List FullVal}
+    (fetched : program.fetch t.frame.point = some (.caughtPrimitive op args writes handler))
+    (read : args.mapM (FullSsa.Operand.read t.frame.regs) = some values)
+    (invalid : op.eval runtime t.currentModule t.process values = .malformed) :
+    step runtime program t = .stuck := by
+  rw [step_of_fetch runtime program t fetched]
+  simp only [exec, execPrimitive, read, invalid]
+
 theorem primitive_success_step {runtime : Runtime World} {program : Program} {t : State World}
     {args : List FullSsa.Operand} {values : List FullVal} {op : Primitive}
     {writes : List Nat} {result : List FullVal} {regs : RegFile} {body : Block}

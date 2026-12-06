@@ -15,6 +15,11 @@ private theorem stack_empty {core : BeamcCore.Opt.ssa.SsaProgram} {target : Lift
   rw [empty] at length
   exact List.length_eq_zero_iff.mp length.symm
 
+private theorem charge_silent (runtime : Runtime World) (s : State World) :
+    eraseRuntimeEvents (s.charge runtime 1).1 = [] := by
+  simp only [State.charge, Spec.charge]
+  split <;> rfl
+
 /-- A main-frame return fetches the actual linked return and its bound
 operand after any silent preparation. -/
 theorem return_exit {runtime : Runtime World} {source : SourceProgram}
@@ -36,6 +41,28 @@ theorem return_exit {runtime : Runtime World} {source : SourceProgram}
     simp [FullBeam.exec, readSource, returnValue, returnValues, empty]
   · rw [LiftSsaExt.step_of_fetch runtime target ready targetAt]
     simp [LiftSsaExt.exec, LiftSsaExt.Program.returnInput, FullSsa.execTerm, readTarget, returnValues, readyEmpty]
+
+/-- A linked reference block can carry a single return operand directly. -/
+theorem return_single_exit {runtime : Runtime World} {source : SourceProgram}
+    {target : LiftSsaExt.Program} {core : ssa.SsaProgram}
+    {s t ready : State World} {setup : Trace} {arg : FullBeam.Src}
+    {operand : FullSsa.Operand} {v : FullVal}
+    (related : StatesAgree core target s t)
+    (prelude : LiftBranchTrace.Prefix runtime target t ready setup)
+    (sourceAt : source.fetch s.frame.point = some (.reference (.ret arg)))
+    (readSource : arg.read s.frame.regs = some v)
+    (targetAt : target.fetch ready.frame.point = some (.reference (.control (.ret operand))))
+    (readTarget : operand.read ready.frame.regs = some v)
+    (empty : s.stack = []) :
+    LiftGuard.sourceStep runtime source s = .done [.evReturn v] (.returned v) ∧
+      StopSite runtime target t (.done [.evReturn v] (.returned v)) := by
+  have readyEmpty := prelude.stack.trans (stack_empty related empty)
+  refine ⟨?_, .done prelude.steps prelude.silent ?_ rfl⟩
+  · rw [source_fetch_reference runtime source s sourceAt]
+    simp [FullBeam.exec, readSource, returnValue, returnValues, empty]
+  · rw [LiftSsaExt.step_of_fetch runtime target ready targetAt]
+    simp [LiftSsaExt.exec, LiftSsaExt.Program.returnInput, FullSsa.execTerm, readTarget,
+      returnValue, returnValues, readyEmpty]
 
 private theorem wait_blocked {runtime : Runtime World} {s : State World} {resume : Nat}
     {timeout : FullVal} {duration : Option Nat} {world : World}
@@ -180,10 +207,7 @@ theorem export_builtin_raise {runtime : Runtime World} {source : SourceProgram}
     (left := (s.charge runtime 1).1 ++ (left ++ [event]))
     (right := (t.charge runtime 1).1 ++ (right ++ [event]))
     related (LiftBranchTrace.Prefix.refl runtime target t) sourceClear targetClear sourceCall targetCall ?_ exits
-  have quiet (u : State World) : eraseRuntimeEvents (u.charge runtime 1).1 = [] := by
-    simp only [State.charge, Spec.charge]
-    split <;> rfl
-  simp only [eraseRuntimeEvents_append, quiet, List.nil_append, same]
+  simp only [eraseRuntimeEvents_append, charge_silent, List.nil_append, same]
 
 theorem export_undefined {runtime : Runtime World} {source : SourceProgram}
     {target : LiftSsaExt.Program} {core : ssa.SsaProgram} {s t : State World}
@@ -207,10 +231,7 @@ theorem export_undefined {runtime : Runtime World} {source : SourceProgram}
   refine saved_exception (targetProcess := (t.charge runtime 1).2.process)
     (left := (s.charge runtime 1).1 ++ left) (right := (t.charge runtime 1).1 ++ right)
     related (LiftBranchTrace.Prefix.refl runtime target t) sourceClear targetClear sourceCall targetCall ?_ exits
-  have quiet (u : State World) : eraseRuntimeEvents (u.charge runtime 1).1 = [] := by
-    simp only [State.charge, Spec.charge]
-    split <;> rfl
-  simp only [eraseRuntimeEvents_append, quiet, List.nil_append, same]
+  simp only [eraseRuntimeEvents_append, charge_silent, List.nil_append, same]
 
 /-- A synchronous tail BIF can return directly from an empty call stack.
 The source and target dispatch witnesses allow call events before the return. -/
@@ -248,10 +269,7 @@ theorem tail_export_return {runtime : Runtime World} {source : SourceProgram}
   simp only [returnValue, returnValues, empty, TracedStep.prepend]
   simp only [returnValue, returnValues, emptyTarget, TracedStep.prepend] at targetCall
   refine .done (.refl _) rfl targetCall ?_
-  have silent (u : State World) : eraseRuntimeEvents (u.charge runtime 1).1 = [] := by
-    simp only [State.charge, Spec.charge]
-    split <;> rfl
-  simp only [eraseRuntimeEvents_append, silent, List.nil_append, same]
+  simp only [eraseRuntimeEvents_append, charge_silent, List.nil_append, same]
 
 /-- A terminating tail-call fault leaves the selected final outcome
 untouched by the ordinary tail return cleanup. -/
@@ -292,10 +310,40 @@ theorem tail_export_raise {runtime : Runtime World} {source : SourceProgram}
   simp only [TracedStep.prepend]
   simp only [exitsTarget, TracedStep.prepend] at targetCall
   refine .done (.refl _) rfl targetCall ?_
-  have silent (u : State World) : eraseRuntimeEvents (u.charge runtime 1).1 = [] := by
-    simp only [State.charge, Spec.charge]
-    split <;> rfl
-  simp only [eraseRuntimeEvents_append, silent, List.nil_append, same]
+  simp only [eraseRuntimeEvents_append, charge_silent, List.nil_append, same]
+
+theorem tail_export_undefined {runtime : Runtime World} {source : SourceProgram}
+    {target : LiftSsaExt.Program} {core : ssa.SsaProgram} {s t : State World}
+    {m f : Nat} {args : List FullVal} {call : FullSsa.Term} {left right events : Trace} {final : Final}
+    (related : StatesAgree core target s t)
+    (sourceCall : LiftGuard.sourceStep runtime source s =
+      (((invokeExport runtime source.tables.exports (s.charge runtime 1).2 m f args .tail).prepend left).prepend
+        (s.charge runtime 1).1))
+    (site : LiftSsaExt.TailExportSite t m f args call right)
+    (fetched : target.fetch t.frame.point = some (.reference (.control call)))
+    (missingSource : source.tables.exports m f args.length = .undefined)
+    (missingTarget : target.tables.exports m f args.length = .undefined)
+    (same : eraseRuntimeEvents left = eraseRuntimeEvents right)
+    (sourceClear : s.frame.handlers = []) (targetClear : t.frame.handlers = [])
+    (exits : unwind (s.charge runtime 1).2.process ⟨.error, .atom atomUndef, .nil⟩ s.frame s.stack =
+      .done events final) :
+    StopSite runtime target t (LiftGuard.sourceStep runtime source s) := by
+  have targetCall := LiftSsaExt.TailExportSite.step runtime target site fetched
+  rw [invokeExport, missingTarget] at targetCall
+  rw [sourceCall, invokeExport, missingSource]
+  let exc : Exception := ⟨.error, .atom atomUndef, .nil⟩
+  change StopSite runtime target t
+    (((unwind (s.charge runtime 1).2.process exc s.frame s.stack).prepend left).prepend (s.charge runtime 1).1)
+  change _ = target.finishTailCall t
+    (((unwind (t.charge runtime 1).2.process exc t.frame t.stack).prepend right).prepend (t.charge runtime 1).1)
+      at targetCall
+  have exitsTarget := paired_saved_exit related.saved (s.charge runtime 1).2.process
+    (t.charge runtime 1).2.process exc s.frame t.frame sourceClear targetClear exits
+  rw [exits]
+  simp only [TracedStep.prepend]
+  simp only [exitsTarget, TracedStep.prepend] at targetCall
+  refine .done (.refl _) rfl targetCall ?_
+  simp only [eraseRuntimeEvents_append, charge_silent, List.nil_append, same]
 
 theorem indirect_tail_return {runtime : Runtime World} {source : SourceProgram}
     {target : LiftSsaExt.Program} {core : ssa.SsaProgram} {s t : State World}
@@ -315,6 +363,17 @@ theorem indirect_tail_return {runtime : Runtime World} {source : SourceProgram}
     (pair.source_step.trans (exported.execute runtime source.tables.exports source.tables.funs s .tail))
     (pair.export_site exported) fetched beamBuiltin ssaBuiltin invoked rfl empty
 
+private theorem tail_import_source_step {runtime : Runtime World} {source : SourceProgram}
+    {s : State World} {m f : Nat} {args : List FullBeam.Src} {values : List FullVal}
+    (sourceAt : source.fetch s.frame.point = some (.reference (.callExt m f args .tail)))
+    (sourceRead : args.mapM (FullBeam.Src.read s.frame.regs) = some values) :
+    LiftGuard.sourceStep runtime source s =
+      (((invokeExport runtime source.tables.exports (s.charge runtime 1).2 m f values .tail).prepend []).prepend
+        (s.charge runtime 1).1) := by
+  rw [source_fetch_reference runtime source s sourceAt]
+  simp only [FullBeam.exec, sourceRead, callExt]
+  cases invokeExport runtime source.tables.exports (s.charge runtime 1).2 m f values .tail <;> rfl
+
 theorem import_tail_return {runtime : Runtime World} {source : SourceProgram}
     {target : LiftSsaExt.Program} {core : ssa.SsaProgram} {s t : State World}
     {m f : Nat} {args : List FullBeam.Src} {operands : List FullSsa.Operand}
@@ -329,12 +388,28 @@ theorem import_tail_return {runtime : Runtime World} {source : SourceProgram}
       (.returned v, world))
     (related : StatesAgree core target s t) (sameModule : s.currentModule = t.currentModule)
     (empty : s.stack = []) :
-    StopSite runtime target t (LiftGuard.sourceStep runtime source s) := by
-  refine tail_export_return related sameModule ?_ (.imported operands targetRead) targetAt
-    beamBuiltin ssaBuiltin invoked rfl empty
-  rw [source_fetch_reference runtime source s sourceAt]
-  simp only [FullBeam.exec, sourceRead, callExt]
-  cases invokeExport runtime source.tables.exports (s.charge runtime 1).2 m f values .tail <;> rfl
+    StopSite runtime target t (LiftGuard.sourceStep runtime source s) :=
+  tail_export_return related sameModule (tail_import_source_step sourceAt sourceRead)
+    (.imported operands targetRead) targetAt beamBuiltin ssaBuiltin invoked rfl empty
+
+theorem import_tail_raise {runtime : Runtime World} {source : SourceProgram}
+    {target : LiftSsaExt.Program} {core : ssa.SsaProgram} {s t : State World}
+    {m f : Nat} {args : List FullBeam.Src} {operands : List FullSsa.Operand}
+    {values : List FullVal} {exc : Exception} {world : World} {events : Trace} {final : Final}
+    (sourceAt : source.fetch s.frame.point = some (.reference (.callExt m f args .tail)))
+    (sourceRead : args.mapM (FullBeam.Src.read s.frame.regs) = some values)
+    (targetAt : target.fetch t.frame.point = some (.reference (.control (.callImport m f operands .tail))))
+    (targetRead : operands.mapM (FullSsa.Operand.read t.frame.regs) = some values)
+    (beamBuiltin : source.tables.exports m f values.length = .builtin)
+    (ssaBuiltin : target.tables.exports m f values.length = .builtin)
+    (invoked : runtime.invokeBif s.process.world (BifRequest.at runtime.atoms s.currentModule m f values) =
+      (.raised exc, world))
+    (related : StatesAgree core target s t) (sameModule : s.currentModule = t.currentModule)
+    (sourceClear : s.frame.handlers = []) (targetClear : t.frame.handlers = [])
+    (exits : unwind { (s.charge runtime 1).2.process with world } exc s.frame s.stack = .done events final) :
+    StopSite runtime target t (LiftGuard.sourceStep runtime source s) :=
+  tail_export_raise related sameModule (tail_import_source_step sourceAt sourceRead)
+    (.imported operands targetRead) targetAt beamBuiltin ssaBuiltin invoked rfl sourceClear targetClear exits
 
 private def RunsWithoutBlocking : TracedStep (State World) → Prop
   | .blocked _ _ => False
@@ -593,6 +668,12 @@ inductive InvalidTarget (runtime : Runtime World) (target : LiftSsaExt.Program) 
       (bound : operands.mapM (FullSsa.Operand.read s.frame.regs) = some values)
       (bad : op.eval runtime s.currentModule s.process values = .malformed)
 
+  | invalidCaughtPrimitive {op : LiftSsaExt.Primitive} {operands : List FullSsa.Operand}
+      {writes : List Nat} {handler : LiftSsaExt.ExceptionTarget} {values : List FullVal}
+      (read : target.fetch s.frame.point = some (.caughtPrimitive op operands writes handler))
+      (bound : operands.mapM (FullSsa.Operand.read s.frame.regs) = some values)
+      (bad : op.eval runtime s.currentModule s.process values = .malformed)
+
 theorem InvalidTarget.stuck {runtime : Runtime World} {target : LiftSsaExt.Program} {s : State World}
     (fault : InvalidTarget runtime target s) : LiftSsaExt.step runtime target s = .stuck := by
   cases fault with
@@ -640,6 +721,7 @@ theorem InvalidTarget.stuck {runtime : Runtime World} {target : LiftSsaExt.Progr
     · simp [LiftSsaExt.exec, FullSsa.exec, FullSsa.execPrim, bound, bad]
     · rw [LiftSsaExt.exec_reference_primitive runtime target target.tables]
       simp [FullSsa.exec, FullSsa.execPrim, bound, bad]
+  | invalidCaughtPrimitive read bound bad => exact LiftSsaExt.caught_primitive_malformed read bound bad
 
 theorem invalid_site {runtime : Runtime World} {source : SourceProgram} {target : LiftSsaExt.Program}
     {s t ready : State World} {setup : Trace}

@@ -1,9 +1,12 @@
 import BeamcProofs.Sim.BeamToSsa.LiftIndirect
+import BeamcProofs.Sim.BeamToSsa.LiftInfiniteSteps
 
 namespace BeamcProofs.Sim.BeamToSsa.LiftTailSource
 
 open Spec FullMachine LiftIndirect
 open BeamcProofs.Opt.Extracted.ProgramSimulation (Steps MatchStep)
+open BeamcProofs.Opt.FullPassSound (Segment)
+open LiftInfiniteSteps
 
 variable {World : Type}
 
@@ -54,18 +57,43 @@ theorem Results.prepend {source : LiftGuard.SourceProgram} {raw folded : TracedS
     Results source (raw.prepend events) (folded.prepend events) := by
   cases related <;> constructor <;> assumption
 
-theorem Results.matchStep {source : LiftGuard.SourceProgram} {runtime : Runtime World}
+/-- Continuing tail-fold steps consume at least one original instruction.
+Other outcomes keep the existing finite trace interface. -/
+def Match (step : State World → TracedStep (State World))
+    (related : State World → State World → Prop) (s : State World) :
+    TracedStep (State World) → Prop
+  | .next observed t => ∃ n actual finish, Segment step s (n + 1) actual finish ∧
+      BeamcProofs.Opt.FullPassSound.eraseRuntimeEvents actual =
+        BeamcProofs.Opt.FullPassSound.eraseRuntimeEvents observed ∧ related finish t
+  | result => MatchStep step related s result
+
+theorem Match.toMatchStep {step : State World → TracedStep (State World)}
+    {related : State World → State World → Prop} {s : State World} {result : TracedStep (State World)}
+    (matched : Match step related s result) : MatchStep step related s result := by
+  cases result with
+  | next =>
+    obtain ⟨_, events, after, path, same, relation⟩ := matched
+    exact ⟨events, after, segment_steps path, same, relation⟩
+  | stuck | done | blocked => exact matched
+
+theorem Results.matchProgress {source : LiftGuard.SourceProgram} {runtime : Runtime World}
     {raw : State World} {left right : TracedStep (State World)}
     (step : LiftGuard.sourceStep runtime source raw = left) (results : Results source left right) :
-    MatchStep (LiftGuard.sourceStep runtime source) (States source (World := World)) raw right := by
+    Match (LiftGuard.sourceStep runtime source) (States source (World := World)) raw right := by
   cases results with
   | next related =>
-    exact ⟨_, _, by simpa only [List.append_nil] using Steps.next step (.refl _), rfl, related⟩
+    exact ⟨0, _, _, by simpa only [List.append_nil] using Segment.cons step (.nil _), rfl, related⟩
   | blocked related =>
     exact ⟨[], _, _, _, .refl _, step, rfl, related⟩
   | done =>
     exact ⟨[], _, _, .refl _, step, rfl⟩
   | stuck => trivial
+
+theorem Results.matchStep {source : LiftGuard.SourceProgram} {runtime : Runtime World}
+    {raw : State World} {left right : TracedStep (State World)}
+    (step : LiftGuard.sourceStep runtime source raw = left) (results : Results source left right) :
+    MatchStep (LiftGuard.sourceStep runtime source) (States source (World := World)) raw right :=
+  (Results.matchProgress step results).toMatchStep
 
 /-- Unwinding can skip each erased frame without executing its return
 continuation. The next saved handler and uncaught result are unchanged. -/
@@ -158,13 +186,15 @@ private theorem prepend_empty (result : TracedStep α) : result.prepend [] = res
 private theorem prepend_steps {step : State World → TracedStep (State World)}
     {related : State World → State World → Prop} {start middle : State World} {prefixEvents : Trace}
     {outcome : TracedStep (State World)}
-    (before : Steps step start prefixEvents middle) (matched : MatchStep step related middle outcome) :
-    MatchStep step related start (outcome.prepend prefixEvents) := by
+    (before : Steps step start prefixEvents middle) (matched : Match step related middle outcome) :
+    Match step related start (outcome.prepend prefixEvents) := by
   open BeamcProofs.Opt.FullPassSound in
   cases outcome with
   | next events next =>
-    obtain ⟨tr, finish, run, same, agreement⟩ := matched
-    exact ⟨prefixEvents ++ tr, finish, before.append run,
+    obtain ⟨n, tr, finish, run, same, agreement⟩ := matched
+    obtain ⟨k, initial⟩ := segment before
+    exact ⟨k + n, prefixEvents ++ tr, finish,
+      by simpa only [Nat.add_assoc] using initial.append run,
       by simp only [eraseRuntimeEvents_append, same], agreement⟩
   | done events final =>
     obtain ⟨tr, last, atEnd, run, done, same⟩ := matched
@@ -179,11 +209,11 @@ private theorem prepend_steps {step : State World → TracedStep (State World)}
 /-- An instruction can emit a trace prefix before returning through any number of
 erased frames. The return inputs can carry an updated runtime process,
 as in the synchronous tail BIF case. -/
-theorem return_matches {runtime : Runtime World} {source : LiftGuard.SourceProgram}
+theorem return_progress {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {instruction raw folded : State World} {value : FullVal} (prefixEvents : Trace)
     (related : States source raw folded)
     (rawReturn : LiftGuard.sourceStep runtime source instruction = (returnValue raw value).prepend prefixEvents) :
-    MatchStep (LiftGuard.sourceStep runtime source) (States source (World := World)) instruction
+    Match (LiftGuard.sourceStep runtime source) (States source (World := World)) instruction
       ((returnValue folded value).prepend prefixEvents) := by
   obtain ⟨rawFrame, rawStack, rawProcess⟩ := raw
   obtain ⟨foldedFrame, foldedStack, foldedProcess⟩ := folded
@@ -191,13 +221,13 @@ theorem return_matches {runtime : Runtime World} {source : LiftGuard.SourceProgr
   change ForwardingStack source rawStack foldedStack at stack
   induction stack generalizing rawFrame rawProcess instruction prefixEvents with
   | nil =>
-    exact Results.matchStep rawReturn ((Results.done _ _).prepend prefixEvents)
+    exact Results.matchProgress rawReturn ((Results.done _ _).prepend prefixEvents)
   | keep caller stack ih =>
     unfold returnValue returnValues at rawReturn ⊢
     dsimp only at rawReturn ⊢
     split at rawReturn
     · simp only [TracedStep.prepend, List.append_nil] at rawReturn ⊢
-      exact Results.matchStep rawReturn (.next ⟨rfl, rfl, stack⟩)
+      exact Results.matchProgress rawReturn (.next ⟨rfl, rfl, stack⟩)
     · trivial
   | @skip caller rest reduced dst single _ forwards stack ih =>
     let after : State World :=
@@ -211,12 +241,20 @@ theorem return_matches {runtime : Runtime World} {source : LiftGuard.SourceProgr
     change readyStack = rest at sameStack
     change readyProcess = rawProcess at sameProcess
     subst readyStack readyProcess
-    have next : MatchStep (LiftGuard.sourceStep runtime source) (States source (World := World))
+    have next : Match (LiftGuard.sourceStep runtime source) (States source (World := World))
         ⟨readyFrame, rest, rawProcess⟩ ((returnValue ⟨readyFrame, reduced, rawProcess⟩ value).prepend []) := by
       apply ih
       simpa only [prepend_empty] using forwardsValue
     rw [prepend_empty] at next
     exact prepend_steps (by simpa only [List.append_nil] using Steps.next returns silent) next
+
+theorem return_matches {runtime : Runtime World} {source : LiftGuard.SourceProgram}
+    {instruction raw folded : State World} {value : FullVal} (prefixEvents : Trace)
+    (related : States source raw folded)
+    (rawReturn : LiftGuard.sourceStep runtime source instruction = (returnValue raw value).prepend prefixEvents) :
+    MatchStep (LiftGuard.sourceStep runtime source) (States source (World := World)) instruction
+      ((returnValue folded value).prepend prefixEvents) :=
+  (return_progress prefixEvents related rawReturn).toMatchStep
 
 theorem States.advance {source : LiftGuard.SourceProgram} {raw folded : State World}
     (related : States source raw folded) : States source raw.advance folded.advance := by
@@ -317,16 +355,16 @@ private theorem CallModes.returned {runtime : Runtime World} {source : LiftGuard
     (related : States source raw folded)
     (origin : LiftGuard.sourceStep runtime source atInstruction =
       (machineReturnCall raw rawMode value).prepend events) :
-    MatchStep (LiftGuard.sourceStep runtime source) (States source (World := World)) atInstruction
+    Match (LiftGuard.sourceStep runtime source) (States source (World := World)) atInstruction
       ((machineReturnCall folded foldedMode value).prepend events) := by
   cases modes with
   | same =>
     cases rawMode with
-    | tail => exact return_matches events related origin
+    | tail => exact return_progress events related origin
     | keep dst =>
       have equal := congrArg Frame.regs related.frame
       simp only [machine_return_keep, equal] at origin ⊢
-      exact Results.matchStep origin ((Results.next (related.advance.withRegs _)).prepend events)
+      exact Results.matchProgress origin ((Results.next (related.advance.withRegs _)).prepend events)
     | keepMany dsts =>
       cases dsts with
       | nil => trivial
@@ -335,14 +373,14 @@ private theorem CallModes.returned {runtime : Runtime World} {source : LiftGuard
         | nil =>
           have equal := congrArg Frame.regs related.frame
           simp only [machine_return_keep_many, equal] at origin ⊢
-          exact Results.matchStep origin ((Results.next (related.advance.withRegs _)).prepend events)
+          exact Results.matchProgress origin ((Results.next (related.advance.withRegs _)).prepend events)
         | cons => trivial
   | forwarded clear forwards =>
     let saved : Continuation := ⟨raw.advance.frame, 0, none⟩
     let ready : State World := { raw with stack := saved :: raw.stack }
     have related' : States source ready folded :=
       ⟨related.frame, related.process, .skip saved rfl rfl clear forwards related.stack⟩
-    exact return_matches events related' origin
+    exact return_progress events related' origin
 
 private theorem export_matches {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {atInstruction raw folded : State World} {rawMode foldedMode : CallMode}
@@ -350,15 +388,15 @@ private theorem export_matches {runtime : Runtime World} {source : LiftGuard.Sou
     (related : States source raw folded) (module function : Nat) (values : List FullVal)
     (origin : LiftGuard.sourceStep runtime source atInstruction =
       (invokeExport runtime source.tables.exports raw module function values rawMode).prepend events) :
-    MatchStep (LiftGuard.sourceStep runtime source) (States source (World := World)) atInstruction
+    Match (LiftGuard.sourceStep runtime source) (States source (World := World)) atInstruction
       ((invokeExport runtime source.tables.exports folded module function values foldedMode).prepend events) := by
   simp only [invokeExport] at origin ⊢
   cases exported : source.tables.exports module function values.length <;>
     simp only [exported] at origin
   case function pc =>
-    exact Results.matchStep origin ((modes.enter related ⟨module, pc⟩ values).prepend events)
+    exact Results.matchProgress origin ((modes.enter related ⟨module, pc⟩ values).prepend events)
   case undefined =>
-    exact Results.matchStep origin ((related.raise ⟨.error, .atom atomUndef, .nil⟩).prepend events)
+    exact Results.matchProgress origin ((related.raise ⟨.error, .atom atomUndef, .nil⟩).prepend events)
   case builtin =>
     have effective : raw.currentModule = folded.currentModule :=
       congrArg (fun f : Frame => f.point.modAtom) related.frame
@@ -372,7 +410,7 @@ private theorem export_matches {runtime : Runtime World} {source : LiftGuard.Sou
       exact CallModes.returned (raw := { raw with process }) (folded := { folded with process })
         (events ++ [ev]) modes (related.withProcess process) origin
     | raised exception =>
-      exact Results.matchStep origin ((((related.withProcess process).raise exception).prepend [ev]).prepend events)
+      exact Results.matchProgress origin ((((related.withProcess process).raise exception).prepend [ev]).prepend events)
 
 private theorem closure_matches {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {atInstruction raw folded : State World} {rawMode foldedMode : CallMode}
@@ -380,14 +418,14 @@ private theorem closure_matches {runtime : Runtime World} {source : LiftGuard.So
     (callee : FullVal) (values : List FullVal)
     (origin : LiftGuard.sourceStep runtime source atInstruction =
       callFun runtime source.tables.exports source.tables.funs raw callee values rawMode) :
-    MatchStep (LiftGuard.sourceStep runtime source) (States source (World := World)) atInstruction
+    Match (LiftGuard.sourceStep runtime source) (States source (World := World)) atInstruction
       (callFun runtime source.tables.exports source.tables.funs folded callee values foldedMode) := by
   obtain ⟨same, charged⟩ := related.charge runtime 1
   have chargedModes : CallModes source (raw.charge runtime 1).2.frame rawMode foldedMode := modes
   simp only [callFun, same] at origin
   simp only [callFun]
   cases callee <;> try
-    exact Results.matchStep origin ((charged.raise _).prepend _)
+    exact Results.matchProgress origin ((charged.raise _).prepend _)
   case fn ref captures =>
     cases ref with
     | legacy => trivial
@@ -399,17 +437,17 @@ private theorem closure_matches {runtime : Runtime World} {source : LiftGuard.So
         | some entry =>
           by_cases signature : entry.signature = ⟨arity, captures.length⟩
           · simp only [resolved, signature, ite_true] at origin ⊢
-            exact Results.matchStep origin
+            exact Results.matchProgress origin
               (((chargedModes.enter charged ⟨module, entry.pc⟩ (values ++ captures)).prepend _).prepend _)
-          · simp [signature, TracedStep.prepend, MatchStep]
+          · simp [signature, TracedStep.prepend, Match, MatchStep]
       · simp only [ite_eq_left arityOk] at origin ⊢
-        exact Results.matchStep origin (((charged.raise _).prepend _).prepend _)
+        exact Results.matchProgress origin (((charged.raise _).prepend _).prepend _)
     | exported module function arity =>
       by_cases arityOk : values.length = arity
       · simp only [arityOk, ite_true, prepend_append] at origin ⊢
         exact export_matches _ chargedModes charged module function values origin
       · simp only [ite_eq_right arityOk] at origin ⊢
-        exact Results.matchStep origin (((charged.raise _).prepend _).prepend _)
+        exact Results.matchProgress origin (((charged.raise _).prepend _).prepend _)
 
 /-- Handler instructions read and modify the active frame. Only the
 raising instructions consult the saved stack. -/
@@ -520,7 +558,7 @@ private theorem match_closure_execution {runtime : Runtime World} {source : Lift
     (modes : CallModes source raw.frame rawMode foldedMode)
     (origin : LiftGuard.sourceStep runtime source raw =
       FullBeam.exec runtime source.tables raw (.callFun fn args rawMode)) :
-    MatchStep (LiftGuard.sourceStep runtime source) (States source (World := World)) raw
+    Match (LiftGuard.sourceStep runtime source) (States source (World := World)) raw
       (FullBeam.exec runtime source.tables folded (.callFun fn args foldedMode)) := by
   simp only [FullBeam.exec, related.frame] at origin ⊢
   split
@@ -575,10 +613,10 @@ private theorem folded_call_modes {runtime : Runtime World} {s : State World}
         · exact ⟨.keep 0, .same _, by simpa [clear, foldClosureTails, LiftGuard.SourceProgram.tables] using step⟩
       · exact ⟨.keep 0, .same _, unchanged (by simpa only [foldInstruction, ite_eq_right folds] using atFolded)⟩
 
-theorem match_folded_step {runtime : Runtime World} {source : LiftGuard.SourceProgram}
+theorem match_folded_progress {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {selected : Point → Bool} {raw folded : State World}
     (related : States source raw folded) :
-    MatchStep (LiftGuard.sourceStep runtime source) (States source (World := World)) raw
+    Match (LiftGuard.sourceStep runtime source) (States source (World := World)) raw
       (LiftGuard.sourceStep runtime (foldClosureTails selected source) folded) := by
   have fetchedRaw {ins} (fetched : source.fetch folded.frame.point = some ins) :
       source.fetch raw.frame.point = some ins := by rwa [related.frame]
@@ -613,7 +651,7 @@ theorem match_folded_step {runtime : Runtime World} {source : LiftGuard.SourcePr
     | data op =>
       have projected := folded_fetch (selected := selected) fetched
       rw [LiftGuard.source_fetch_data runtime _ _ projected]
-      apply Results.matchStep (LiftGuard.source_fetch_data runtime _ _ (fetchedRaw fetched))
+      apply Results.matchProgress (LiftGuard.source_fetch_data runtime _ _ (fetchedRaw fetched))
       simp only [LiftGuard.SourceData.step, related.frame]
       cases (do
         let operands ← op.args.mapM (FullBeam.Src.read folded.frame.regs)
@@ -624,7 +662,7 @@ theorem match_folded_step {runtime : Runtime World} {source : LiftGuard.SourcePr
     | select op =>
       have projected := folded_fetch (selected := selected) fetched
       rw [LiftGuard.source_fetch_select runtime _ _ projected]
-      apply Results.matchStep (LiftGuard.source_fetch_select runtime _ _ (fetchedRaw fetched))
+      apply Results.matchProgress (LiftGuard.source_fetch_select runtime _ _ (fetchedRaw fetched))
       simp only [LiftGuard.SourceSelect.step, related.frame]
       cases op.operand.read folded.frame.regs <;> cases op.readCases folded.frame.regs
       case some.some => exact related.jump runtime _
@@ -632,7 +670,7 @@ theorem match_folded_step {runtime : Runtime World} {source : LiftGuard.SourcePr
     | raise op =>
       have projected := folded_fetch (selected := selected) fetched
       rw [LiftGuard.source_fetch_raise runtime _ _ projected]
-      apply Results.matchStep (LiftGuard.source_fetch_raise runtime _ _ (fetchedRaw fetched))
+      apply Results.matchProgress (LiftGuard.source_fetch_raise runtime _ _ (fetchedRaw fetched))
       simp only [LiftGuard.SourceRaise.step, related.frame]
       cases op.reason folded.frame.regs with
       | none => exact .stuck
@@ -640,7 +678,7 @@ theorem match_folded_step {runtime : Runtime World} {source : LiftGuard.SourcePr
     | guard op =>
       have projected := folded_fetch (selected := selected) fetched
       rw [LiftGuard.source_fetch_guard runtime _ _ projected]
-      apply Results.matchStep (LiftGuard.source_fetch_guard runtime _ _ (fetchedRaw fetched))
+      apply Results.matchProgress (LiftGuard.source_fetch_guard runtime _ _ (fetchedRaw fetched))
       simp only [LiftGuard.SourceGuard.step, related.frame]
       cases op.subject.read folded.frame.regs with
       | none => exact .stuck
@@ -656,18 +694,18 @@ theorem match_folded_step {runtime : Runtime World} {source : LiftGuard.SourcePr
       | jump target =>
         have projected := folded_fetch (selected := selected) fetched
         rw [LiftGuard.source_fetch_reference runtime _ _ projected]
-        exact Results.matchStep (LiftGuard.source_fetch_reference runtime _ _ (fetchedRaw fetched))
+        exact Results.matchProgress (LiftGuard.source_fetch_reference runtime _ _ (fetchedRaw fetched))
           (related.jump runtime _)
       | exec op args dsts fail =>
         have projected := folded_fetch (selected := selected) fetched
         rw [LiftGuard.source_fetch_reference runtime _ _ projected]
-        exact Results.matchStep (LiftGuard.source_fetch_reference runtime _ _ (fetchedRaw fetched))
+        exact Results.matchProgress (LiftGuard.source_fetch_reference runtime _ _ (fetchedRaw fetched))
           (primitive_results related runtime _ _ _ _ _ _)
       | redsCheck cost =>
         have projected := folded_fetch (selected := selected) fetched
         rw [LiftGuard.source_fetch_reference runtime _ _ projected]
         have origin := LiftGuard.source_fetch_reference runtime _ _ (fetchedRaw fetched)
-        apply Results.matchStep origin
+        apply Results.matchProgress origin
         have ⟨events, charged⟩ := related.charge runtime cost
         change Results source (.next (raw.charge runtime cost).1 (raw.charge runtime cost).2.advance)
           (.next (folded.charge runtime cost).1 (folded.charge runtime cost).2.advance)
@@ -682,7 +720,7 @@ theorem match_folded_step {runtime : Runtime World} {source : LiftGuard.SourcePr
         · rename_i value read
           rw [related.frame, read] at sourceStep
           simpa only [prepend_empty] using
-            return_matches [] related (by simpa only [prepend_empty] using sourceStep)
+            return_progress [] related (by simpa only [prepend_empty] using sourceStep)
         · trivial
       | callLocal target args mode =>
         have projected := folded_fetch (selected := selected) fetched
@@ -696,7 +734,7 @@ theorem match_folded_step {runtime : Runtime World} {source : LiftGuard.SourcePr
           have points : (raw.charge runtime 1).2.currentModule =
               (folded.charge runtime 1).2.currentModule :=
             congrArg (fun f : Frame => f.point.modAtom) charged.frame
-          apply Results.matchStep sourceStep
+          apply Results.matchProgress sourceStep
           unfold callLocal
           dsimp only
           rw [events, points]
@@ -732,9 +770,9 @@ theorem match_folded_step {runtime : Runtime World} {source : LiftGuard.SourcePr
           obtain ⟨same, charged⟩ := related.charge runtime 1
           simp only [FullMachine.apply, same] at origin
           simp only [FullMachine.apply]
-          cases module <;> try exact Results.matchStep origin ((charged.raise badarg).prepend _)
+          cases module <;> try exact Results.matchProgress origin ((charged.raise badarg).prepend _)
           case atom m =>
-            cases function <;> try exact Results.matchStep origin ((charged.raise badarg).prepend _)
+            cases function <;> try exact Results.matchProgress origin ((charged.raise badarg).prepend _)
             case atom f =>
               simp only [prepend_append] at origin ⊢
               exact export_matches _ (.same _) charged m f values origin
@@ -742,7 +780,7 @@ theorem match_folded_step {runtime : Runtime World} {source : LiftGuard.SourcePr
       | waitTimeout resume time =>
         have projected := folded_fetch (selected := selected) fetched
         rw [LiftGuard.source_fetch_reference runtime _ _ projected]
-        apply Results.matchStep (LiftGuard.source_fetch_reference runtime _ _ (fetchedRaw fetched))
+        apply Results.matchProgress (LiftGuard.source_fetch_reference runtime _ _ (fetchedRaw fetched))
         simp only [FullBeam.exec, related.frame]
         split
         · exact wait_results related runtime _ _
@@ -751,9 +789,15 @@ theorem match_folded_step {runtime : Runtime World} {source : LiftGuard.SourcePr
       | tryEnter | tryEnd | tryCase | tryCaseEnd | catchEnter | catchEnd | raise =>
         have projected := folded_fetch (selected := selected) fetched
         rw [LiftGuard.source_fetch_reference runtime _ _ projected]
-        apply Results.matchStep (LiftGuard.source_fetch_reference runtime _ _ (fetchedRaw fetched))
+        apply Results.matchProgress (LiftGuard.source_fetch_reference runtime _ _ (fetchedRaw fetched))
         apply handler_results related runtime
         constructor
+
+theorem match_folded_step {runtime : Runtime World} {source : LiftGuard.SourceProgram}
+    {selected : Point → Bool} {raw folded : State World} (related : States source raw folded) :
+    MatchStep (LiftGuard.sourceStep runtime source) (States source (World := World)) raw
+      (LiftGuard.sourceStep runtime (foldClosureTails selected source) folded) :=
+  (match_folded_progress (runtime := runtime) (selected := selected) related).toMatchStep
 
 /-- All finite observations of a folded-source execution have a
 corresponding original execution. Returns may consume zero or more
@@ -773,14 +817,14 @@ theorem folded_trace_refines {runtime : Runtime World} {source : LiftGuard.Sourc
     induction fuel generalizing raw folded with
     | zero => exact ⟨0, rfl⟩
     | succ fuel ih =>
-      have one := match_folded_step (runtime := runtime) (selected := selected) related
+      have one := match_folded_progress (runtime := runtime) (selected := selected) related
       cases outcome : LiftGuard.sourceStep runtime (foldClosureTails selected source) folded with
       | stuck => exact ⟨0, by simp only [TracedStep.run, outcome]⟩
       | next observed targetNext =>
         rw [outcome] at one
-        obtain ⟨actual, sourceNext, steps, events, next⟩ := one
+        obtain ⟨_, actual, sourceNext, steps, events, next⟩ := one
         obtain ⟨rest, restEvents⟩ := ih sourceNext targetNext next
-        obtain ⟨total, run⟩ := steps.run_before rest
+        obtain ⟨total, run⟩ := (segment_steps steps).run_before rest
         exact ⟨total, by simp only [TracedStep.run, outcome, run, eraseRuntimeEvents_append,
           events, restEvents]⟩
       | done observed final =>
