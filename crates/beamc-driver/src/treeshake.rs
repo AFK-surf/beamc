@@ -154,7 +154,7 @@ struct ModuleIndex {
     fallback_atoms: Vec<String>,
     functions: Vec<FuncSummary>,
     /// Function name -> `(arity, func_idx)` pairs for zero-allocation `&str` MFA lookups.
-    mfa_to_func: HashMap<String, Vec<(u32, usize)>>,
+    mfa_to_func: crate::FastMap<String, Vec<(u32, usize)>>,
     exports: Vec<(usize, String, u32)>,
     on_load: Option<usize>,
     /// Exported `on_load/0` function index (even without `-on_load`), matching `beamrt`'s
@@ -173,7 +173,11 @@ impl ModuleIndex {
 }
 
 #[inline]
-fn lookup_mfa_map(map: &HashMap<String, Vec<(u32, usize)>>, name: &str, arity: u32) -> Option<usize> {
+fn lookup_mfa_map(
+    map: &crate::FastMap<String, Vec<(u32, usize)>>,
+    name: &str,
+    arity: u32,
+) -> Option<usize> {
     map.get(name)?
         .iter()
         .find_map(|&(a, fi)| (a == arity).then_some(fi))
@@ -1169,7 +1173,7 @@ fn extract_module_index(
             has_functions: false,
             fallback_atoms: atoms.into_iter().collect(),
             functions: Vec::new(),
-            mfa_to_func: HashMap::new(),
+            mfa_to_func: Default::default(),
             exports: Vec::new(),
             on_load: None,
             exported_on_load: None,
@@ -1182,7 +1186,8 @@ fn extract_module_index(
     let mut lit_cache: Vec<Option<CachedLitRefs>> = (0..decoded_lits.len()).map(|_| None).collect();
 
     let mut label_to_func: HashMap<u32, usize> = HashMap::with_capacity(raw_funcs.len() * 2);
-    let mut mfa_to_func: HashMap<String, Vec<(u32, usize)>> = HashMap::with_capacity(raw_funcs.len());
+    let mut mfa_to_func: crate::FastMap<String, Vec<(u32, usize)>> =
+        crate::FastMap::with_capacity_and_hasher(raw_funcs.len(), Default::default());
     for (fi, rf) in raw_funcs.iter().enumerate() {
         if let Some(l) = rf.entry_label {
             label_to_func.insert(l, fi);
@@ -2580,13 +2585,20 @@ fn tree_shake_beams_inner(
             decoded_beams.push(beam);
         }
     }
+    tree_shake_indexed(modules, decoded_beams, config, keep_decoded)
+}
 
-    type FastMap<K, V> = HashMap<K, V, std::hash::BuildHasherDefault<crate::obj_elf::NameHasher>>;
-    type FastSet<K> = HashSet<K, std::hash::BuildHasherDefault<crate::obj_elf::NameHasher>>;
+fn tree_shake_indexed(
+    modules: Vec<ModuleIndex>,
+    mut decoded_beams: Vec<Option<BeamModule>>,
+    config: &TreeShakeConfig,
+    keep_decoded: bool,
+) -> Result<(TreeShakeReport, Vec<BeamModule>), CompileError> {
+    let total = modules.len();
 
     // Map module name -> input indices (supports duplicate module entries deterministically).
-    let mut name_to_indices: FastMap<&str, Vec<usize>> =
-        HashMap::with_capacity_and_hasher(total, Default::default());
+    let mut name_to_indices: crate::FastMap<&str, Vec<usize>> =
+        crate::FastMap::with_capacity_and_hasher(total, Default::default());
     for (idx, m) in modules.iter().enumerate() {
         name_to_indices.entry(m.name.as_str()).or_default().push(idx);
     }
@@ -2622,14 +2634,14 @@ fn tree_shake_beams_inner(
     // registers `"user"`; `"standard_io"` and `"standard_error"` are standard OTP I/O aliases;
     // OTP boot additionally registers `"init"`, `"code_server"`, `"erts_code_purger"`).
     // Borrows `&str` from `modules` / static literals so the BFS allocates zero `String`s.
-    let mut registered_names: FastSet<&str> = ["user", "standard_io", "standard_error"]
+    let mut registered_names: crate::FastSet<&str> = ["user", "standard_io", "standard_error"]
         .into_iter()
         .collect();
     let mut dynamic_register = false;
-    let mut pending_guarded_sends: FastMap<&str, Vec<&str>> = Default::default();
+    let mut pending_guarded_sends: crate::FastMap<&str, Vec<&str>> = Default::default();
 
     let enqueue_module = |name: &str,
-                          name_to_indices: &FastMap<&str, Vec<usize>>,
+                          name_to_indices: &crate::FastMap<&str, Vec<usize>>,
                           all_exports_queued: &mut [bool],
                           worklist: &mut VecDeque<WorkItem>| {
         if let Some(indices) = name_to_indices.get(name) {
@@ -2646,8 +2658,10 @@ fn tree_shake_beams_inner(
                        fun_name: &str,
                        arity: u32,
                        modules: &[ModuleIndex],
-                       name_to_indices: &FastMap<&str, Vec<usize>>,
+                       name_to_indices: &crate::FastMap<&str, Vec<usize>>,
                        all_exports_queued: &mut [bool],
+                       visited_func: &[Vec<bool>],
+                       tags_escaped: &[Vec<bool>],
                        worklist: &mut VecDeque<WorkItem>| {
         if let Some(indices) = name_to_indices.get(mod_name) {
             for &idx in indices {
@@ -2658,11 +2672,13 @@ fn tree_shake_beams_inner(
                         worklist.push_back(WorkItem::ModuleAllExports(idx));
                     }
                 } else if let Some(fi) = m.lookup_mfa(fun_name, arity) {
-                    worklist.push_back(WorkItem::Func {
-                        mod_idx: idx,
-                        func_idx: fi,
-                        tag_consumed: false,
-                    });
+                    if !visited_func[idx][fi] || !tags_escaped[idx][fi] {
+                        worklist.push_back(WorkItem::Func {
+                            mod_idx: idx,
+                            func_idx: fi,
+                            tag_consumed: false,
+                        });
+                    }
                 } else {
                     // Module exists in inputs, but the target `F/A` is not defined in its Code
                     // chunk (e.g. handled by `'$handle_undefined_function'/2` or BIF/NIF stub):
@@ -2693,6 +2709,8 @@ fn tree_shake_beams_inner(
             &modules,
             &name_to_indices,
             &mut all_exports_queued,
+            &visited_func,
+            &tags_escaped,
             &mut worklist,
         );
     }
@@ -2780,6 +2798,8 @@ fn tree_shake_beams_inner(
                 &modules,
                 &name_to_indices,
                 &mut all_exports_queued,
+                &visited_func,
+                &tags_escaped,
                 &mut worklist,
             );
         }
@@ -2788,10 +2808,12 @@ fn tree_shake_beams_inner(
     // 5. Function-level BFS transitive closure.
     let mark_module_visited = |mod_idx: usize,
                                modules: &[ModuleIndex],
-                               name_to_indices: &FastMap<&str, Vec<usize>>,
+                               name_to_indices: &crate::FastMap<&str, Vec<usize>>,
                                visited_mod: &mut [bool],
                                mod_header_queued: &mut [bool],
                                all_exports_queued: &mut [bool],
+                               visited_func: &[Vec<bool>],
+                               tags_escaped: &[Vec<bool>],
                                worklist: &mut VecDeque<WorkItem>| {
         visited_mod[mod_idx] = true;
         if mod_header_queued[mod_idx] {
@@ -2823,6 +2845,8 @@ fn tree_shake_beams_inner(
                 modules,
                 name_to_indices,
                 all_exports_queued,
+                visited_func,
+                tags_escaped,
                 worklist,
             );
         }
@@ -2841,14 +2865,18 @@ fn tree_shake_beams_inner(
                     &mut visited_mod,
                     &mut mod_header_queued,
                     &mut all_exports_queued,
+                    &visited_func,
+                    &tags_escaped,
                     &mut worklist,
                 );
                 if let Some(uh_fi) = modules[mod_idx].lookup_mfa("$handle_undefined_function", 2) {
-                    worklist.push_back(WorkItem::Func {
-                        mod_idx,
-                        func_idx: uh_fi,
-                        tag_consumed: false,
-                    });
+                    if !visited_func[mod_idx][uh_fi] || !tags_escaped[mod_idx][uh_fi] {
+                        worklist.push_back(WorkItem::Func {
+                            mod_idx,
+                            func_idx: uh_fi,
+                            tag_consumed: false,
+                        });
+                    }
                 }
             }
             WorkItem::ModuleAllExports(mod_idx) => {
@@ -2872,6 +2900,8 @@ fn tree_shake_beams_inner(
                     &mut visited_mod,
                     &mut mod_header_queued,
                     &mut all_exports_queued,
+                    &visited_func,
+                    &tags_escaped,
                     &mut worklist,
                 );
                 let m = &modules[mod_idx];
@@ -2886,11 +2916,13 @@ fn tree_shake_beams_inner(
                     }
                 } else {
                     for &(fi, _, _) in &m.exports {
-                        worklist.push_back(WorkItem::Func {
-                            mod_idx,
-                            func_idx: fi,
-                            tag_consumed: false,
-                        });
+                        if !visited_func[mod_idx][fi] || !tags_escaped[mod_idx][fi] {
+                            worklist.push_back(WorkItem::Func {
+                                mod_idx,
+                                func_idx: fi,
+                                tag_consumed: false,
+                            });
+                        }
                     }
                 }
             }
@@ -2906,6 +2938,8 @@ fn tree_shake_beams_inner(
                     &mut visited_mod,
                     &mut mod_header_queued,
                     &mut all_exports_queued,
+                    &visited_func,
+                    &tags_escaped,
                     &mut worklist,
                 );
                 let f = &modules[mod_idx].functions[func_idx];
@@ -2925,11 +2959,15 @@ fn tree_shake_beams_inner(
                 }
                 visited_func[mod_idx][func_idx] = true;
                 for &(callee_fi, callee_consumed) in &f.local_calls {
-                    worklist.push_back(WorkItem::Func {
-                        mod_idx,
-                        func_idx: callee_fi,
-                        tag_consumed: callee_consumed,
-                    });
+                    if !visited_func[mod_idx][callee_fi]
+                        || (!callee_consumed && !tags_escaped[mod_idx][callee_fi])
+                    {
+                        worklist.push_back(WorkItem::Func {
+                            mod_idx,
+                            func_idx: callee_fi,
+                            tag_consumed: callee_consumed,
+                        });
+                    }
                 }
                 for (em, ef, ea) in &f.ext_calls {
                     enqueue_mfa(
@@ -2939,6 +2977,8 @@ fn tree_shake_beams_inner(
                         &modules,
                         &name_to_indices,
                         &mut all_exports_queued,
+                        &visited_func,
+                        &tags_escaped,
                         &mut worklist,
                     );
                 }
@@ -2972,10 +3012,14 @@ fn tree_shake_beams_inner(
                                     &mut visited_mod,
                                     &mut mod_header_queued,
                                     &mut all_exports_queued,
+                                    &visited_func,
+                                    &tags_escaped,
                                     &mut worklist,
                                 );
                                 for &(fi, _, ea) in &tm.exports {
-                                    if ea == *arity {
+                                    if ea == *arity
+                                        && (!visited_func[idx][fi] || !tags_escaped[idx][fi])
+                                    {
                                         worklist.push_back(WorkItem::Func {
                                             mod_idx: idx,
                                             func_idx: fi,
@@ -3019,10 +3063,14 @@ fn tree_shake_beams_inner(
                                     &mut visited_mod,
                                     &mut mod_header_queued,
                                     &mut all_exports_queued,
+                                    &visited_func,
+                                    &tags_escaped,
                                     &mut worklist,
                                 );
                                 for (fi, ef, _) in &tm.exports {
-                                    if ef == af {
+                                    if ef == af
+                                        && (!visited_func[idx][*fi] || !tags_escaped[idx][*fi])
+                                    {
                                         worklist.push_back(WorkItem::Func {
                                             mod_idx: idx,
                                             func_idx: *fi,
@@ -3062,26 +3110,35 @@ fn tree_shake_beams_inner(
                             }
                         }
                     }
-                }
-                for atom in &f.value_atoms {
-                    if !dynamic_register && registered_names.insert(atom.as_str()) {
-                        if let Some(deferred) = pending_guarded_sends.remove(atom.as_str()) {
-                            for a in deferred {
-                                enqueue_module(
-                                    a,
-                                    &name_to_indices,
-                                    &mut all_exports_queued,
-                                    &mut worklist,
-                                );
+                    for atom in &f.value_atoms {
+                        if registered_names.insert(atom.as_str()) {
+                            if let Some(deferred) = pending_guarded_sends.remove(atom.as_str()) {
+                                for a in deferred {
+                                    enqueue_module(
+                                        a,
+                                        &name_to_indices,
+                                        &mut all_exports_queued,
+                                        &mut worklist,
+                                    );
+                                }
                             }
                         }
+                        enqueue_module(
+                            atom.as_str(),
+                            &name_to_indices,
+                            &mut all_exports_queued,
+                            &mut worklist,
+                        );
                     }
-                    enqueue_module(
-                        atom.as_str(),
-                        &name_to_indices,
-                        &mut all_exports_queued,
-                        &mut worklist,
-                    );
+                } else {
+                    for atom in &f.value_atoms {
+                        enqueue_module(
+                            atom.as_str(),
+                            &name_to_indices,
+                            &mut all_exports_queued,
+                            &mut worklist,
+                        );
+                    }
                 }
                 for (reg_target, atoms) in &f.guarded_sends {
                     if dynamic_register || registered_names.contains(reg_target.as_str()) {
@@ -3924,5 +3981,87 @@ mod tests {
         assert!(resolve_keep_apps(&["unrelated".into()], &search_dirs).is_err());
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn guarded_send_flushed_by_dynamic_register_matches_unskipped() {
+        let empty_summary = || FuncSummary {
+            local_calls: Vec::new(),
+            ext_calls: Vec::new(),
+            arity_calls: Vec::new(),
+            mod_fun_calls: Vec::new(),
+            value_atoms: Vec::new(),
+            returned_tags: Vec::new(),
+            registered_names: Vec::new(),
+            has_dynamic_register: false,
+            guarded_sends: Vec::new(),
+        };
+        let mk_mod = |name: &str, fns: Vec<(&str, u32, FuncSummary)>| {
+            let mut mfa_to_func: crate::FastMap<String, Vec<(u32, usize)>> = Default::default();
+            let mut exports = Vec::new();
+            let mut functions = Vec::new();
+            for (fi, (fname, arity, summary)) in fns.into_iter().enumerate() {
+                mfa_to_func
+                    .entry(fname.to_string())
+                    .or_default()
+                    .push((arity, fi));
+                exports.push((fi, fname.to_string(), arity));
+                functions.push(summary);
+            }
+            ModuleIndex {
+                name: name.to_string(),
+                has_functions: true,
+                fallback_atoms: Vec::new(),
+                functions,
+                mfa_to_func,
+                exports,
+                on_load: None,
+                exported_on_load: None,
+                record_default_atoms: Vec::new(),
+                record_default_exports: Vec::new(),
+            }
+        };
+
+        // Order of execution in BFS:
+        // 1. entry:main/0 -> guarded send to `svc` carrying `deferred_mod`, then calls `dyn_reg/0`
+        //    and `later_reg/0`.
+        // 2. `dyn_reg/0` sets `has_dynamic_register = true` (flushes `deferred_mod`).
+        // 3. `later_reg/0` registers `svc` in `registered_names`, references `extra_mod` in
+        //    `value_atoms`, and performs a second guarded send to `svc2` carrying `second_mod`.
+        // Skipping `registered_names.insert` after `dynamic_register == true` must keep the exact
+        // same modules (`entry`, `deferred_mod`, `extra_mod`, `second_mod`) and prune `unused_mod`.
+        let mut f_main = empty_summary();
+        f_main.guarded_sends.push(("svc".into(), vec!["deferred_mod".into()]));
+        f_main.local_calls.push((1, false));
+        f_main.local_calls.push((2, false));
+
+        let mut f_dyn = empty_summary();
+        f_dyn.has_dynamic_register = true;
+
+        let mut f_later = empty_summary();
+        f_later.registered_names.push("svc".into());
+        f_later.value_atoms.push("extra_mod".into());
+        f_later.guarded_sends.push(("svc2".into(), vec!["second_mod".into()]));
+
+        let modules = vec![
+            mk_mod(
+                "entry",
+                vec![("main", 0, f_main), ("dyn_reg", 0, f_dyn), ("later_reg", 0, f_later)],
+            ),
+            mk_mod("deferred_mod", vec![("f", 0, empty_summary())]),
+            mk_mod("extra_mod", vec![("f", 0, empty_summary())]),
+            mk_mod("second_mod", vec![("f", 0, empty_summary())]),
+            mk_mod("unused_mod", vec![("f", 0, empty_summary())]),
+        ];
+        let cfg = TreeShakeConfig {
+            roots: Vec::new(),
+            entry_mfas: vec![("entry".into(), "main".into(), 0)],
+            keep_patterns: Vec::new(),
+            boot_etf: Vec::new(),
+            include_runtime_hooks: false,
+        };
+        let (report, _) = tree_shake_indexed(modules, Vec::new(), &cfg, false).unwrap();
+        assert_eq!(report.kept_indices, vec![0, 1, 2, 3]);
+        assert_eq!(report.pruned_names, vec!["unused_mod"]);
     }
 }

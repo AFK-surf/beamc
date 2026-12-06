@@ -125,11 +125,7 @@ pub fn write_macho(p: &CompiledProgram) -> Result<Vec<u8>, String> {
     }
     extdefs.sort_by(|a, b| a.raw.cmp(b.raw));
     // Name -> first symbol index (locals, then external definitions, then undefined).
-    let mut index_of: std::collections::HashMap<
-        &str,
-        u32,
-        std::hash::BuildHasherDefault<crate::obj_elf::NameHasher>,
-    > = std::collections::HashMap::with_capacity_and_hasher(
+    let mut index_of: crate::FastMap<&str, u32> = crate::FastMap::with_capacity_and_hasher(
         p.symbols.len() + p.symbols.len() / 4 + 64,
         Default::default(),
     );

@@ -163,57 +163,59 @@ fn shdr(
 /// Symbol name -> index, with a fast non-cryptographic hash (Track 11B-2: SipHash over
 /// ~100k symbol names was a tenth of `write_elf`; the map only serves lookups, so the
 /// object does not depend on the hash).
-type NameMap<'p> =
-    std::collections::HashMap<&'p str, usize, std::hash::BuildHasherDefault<NameHasher>>;
-
-/// FxHash-style multiplicative hash, 8 bytes at a time.
-#[derive(Default)]
-pub(crate) struct NameHasher(u64);
-
-impl std::hash::Hasher for NameHasher {
-    fn write(&mut self, bytes: &[u8]) {
-        const K: u64 = 0x517c_c1b7_2722_0a95;
-        let mut h = self.0;
-        let (chunks, rest) = bytes.as_chunks::<8>();
-        for c in chunks {
-            let w = u64::from_le_bytes(*c);
-            h = (h.rotate_left(5) ^ w).wrapping_mul(K);
-        }
-        for &b in rest {
-            h = (h.rotate_left(5) ^ b as u64).wrapping_mul(K);
-        }
-        self.0 = h;
-    }
-
-    fn write_u8(&mut self, b: u8) {
-        self.0 = (self.0.rotate_left(5) ^ b as u64).wrapping_mul(0x517c_c1b7_2722_0a95);
-    }
-
-    fn finish(&self) -> u64 {
-        self.0
-    }
-}
+type NameMap<'p> = crate::FastMap<&'p str, usize>;
 
 /// Discard local debug names in the standalone link input. Keep every external
 /// definition and every local symbol still named by a relocation, on either object format.
 pub fn prune_executable_symbols(program: &mut CompiledProgram) {
-    use std::collections::HashSet;
-    use std::hash::BuildHasherDefault;
-
-    if !program.symbols.iter().any(|s| !s.global) {
+    let local_count = program.symbols.iter().filter(|s| !s.global).count();
+    if local_count == 0 {
         return;
     }
-    let mut refs: HashSet<&str, BuildHasherDefault<NameHasher>> =
-        HashSet::with_capacity_and_hasher(
-            program.relocs.len() + program.relro_relocs.len(),
-            Default::default(),
-        );
-    for r in program.relocs.iter().chain(&program.relro_relocs) {
-        refs.insert(r.symbol.as_str());
+    let total_relocs = program.relocs.len() + program.relro_relocs.len();
+    if local_count <= total_relocs {
+        // Index only local symbols (typically much smaller than `relocs.len()`), then probe
+        // relocations read-only so repeated runtime/global relocations never allocate or insert.
+        let mut keep = vec![false; program.symbols.len()];
+        let mut locals: crate::FastMap<&str, usize> =
+            crate::FastMap::with_capacity_and_hasher(local_count, Default::default());
+        let mut dups: Vec<(usize, usize)> = Vec::new();
+        for (i, s) in program.symbols.iter().enumerate() {
+            if s.global {
+                keep[i] = true;
+            } else if let Some(&first) = locals.get(s.name.as_str()) {
+                dups.push((i, first));
+            } else {
+                locals.insert(s.name.as_str(), i);
+            }
+        }
+        for r in program.relocs.iter().chain(&program.relro_relocs) {
+            if let Some(&first) = locals.get(r.symbol.as_str()) {
+                keep[first] = true;
+            }
+        }
+        drop(locals);
+        for (i, first) in dups {
+            if keep[first] {
+                keep[i] = true;
+            }
+        }
+        let mut idx = 0usize;
+        program.symbols.retain(|_| {
+            let k = keep[idx];
+            idx += 1;
+            k
+        });
+    } else {
+        let mut refs: crate::FastSet<&str> =
+            crate::FastSet::with_capacity_and_hasher(total_relocs, Default::default());
+        for r in program.relocs.iter().chain(&program.relro_relocs) {
+            refs.insert(r.symbol.as_str());
+        }
+        program
+            .symbols
+            .retain(|s| s.global || refs.contains(s.name.as_str()));
     }
-    program
-        .symbols
-        .retain(|s| s.global || refs.contains(s.name.as_str()));
 }
 
 const DEFAULT_PAR_RELOC_THRESHOLD: usize = 16_384;
