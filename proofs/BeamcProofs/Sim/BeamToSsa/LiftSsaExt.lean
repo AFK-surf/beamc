@@ -1806,7 +1806,9 @@ theorem boolean_branch_transfer (runtime : Runtime World) (program : Program) (t
     let afterWrites := (target.advance.withRegs (values.foldl (fun regs (slot, value) =>
       regs.write slot value) (target.frame.regs.write dst (.bool passes))))
     ∃ trace next, jump runtime afterWrites taken = .next trace next ∧
-      ProgramSimulation.Steps (step runtime program) target trace next := by
+      ProgramSimulation.Steps (step runtime program) target trace next ∧
+      ∃ compared, step runtime program target = .next [] compared ∧
+        step runtime program compared = .next trace next := by
   dsimp only
   let compared := target.advance.withRegs (target.frame.regs.write dst (.bool passes))
   have first : step runtime program target = .next [] compared := by
@@ -1844,7 +1846,7 @@ theorem boolean_branch_transfer (runtime : Runtime World) (program : Program) (t
       exact ⟨trace, state.atPc taken, rfl⟩
     · exact ⟨[], written.atPc taken, rfl⟩
   obtain ⟨trace, next, jumpStep⟩ := continues
-  refine ⟨trace, next, jumpStep, ?_⟩
+  refine ⟨trace, next, jumpStep, ?_, compared, first, second.trans jumpStep⟩
   simpa only [List.append_nil, List.nil_append] using
     ProgramSimulation.Steps.next first (.next (second.trans jumpStep) (.refl next))
 
@@ -1867,7 +1869,7 @@ theorem boolean_branch_steps (runtime : Runtime World) (tables : FullSsa.Program
     ProgramSimulation.Steps (step runtime (.extended tables blocks)) target []
       ((target.withRegs (values.foldl (fun regs (slot, value) => regs.write slot value)
         (target.frame.regs.write dst (.bool passes)))).atPc (if passes then yes else no).target) := by
-  obtain ⟨trace, next, took, steps⟩ := boolean_branch_transfer runtime (.extended tables blocks) target
+  obtain ⟨trace, next, took, steps, _⟩ := boolean_branch_transfer runtime (.extended tables blocks) target
     compareAt (.extended _ _ _ _) branchAt readOperands evaluates readEdge
   simp [jump, State.withRegs, State.advance, State.atPc, Nat.not_le.mpr targetForward] at took
   obtain ⟨rfl, rfl⟩ := took

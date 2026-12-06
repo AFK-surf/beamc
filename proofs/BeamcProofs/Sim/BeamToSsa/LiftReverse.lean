@@ -7,7 +7,8 @@ open Spec FullMachine LiftMixed
 open BeamcProofs.Opt.Extracted.ProgramSimulation (Steps Reachable)
 open BeamcProofs.Opt.FullPassSound
 open BeamcProofs.Spec.Mach (LTS)
-open BeamcCore.Opt
+open Aeneas Aeneas.Std Result BeamcCore.Opt
+open BeamcCore.Lift.ssa.program (LiftPlan lift_prepare lift_program lift_planned lift_finish)
 
 private theorem steps_segment {step : State World → TracedStep (State World)}
     {s t : State World} {trace : Trace} (steps : Steps step s trace t) :
@@ -33,11 +34,6 @@ private theorem segment_prefix {step : State World → TracedStep (State World)}
     | succ k =>
       obtain ⟨suffix, rest⟩ := ih (show k ≤ _ by omega)
       exact ⟨suffix, by simp only [TracedStep.run, first, rest, List.append_assoc]⟩
-
-private theorem atomic_prefix {observed suffix : Trace}
-    (single : (observed ++ suffix).length ≤ 1) :
-    observed = [] ∨ suffix = [] := by
-  cases observed <;> cases suffix <;> simp_all
 
 private theorem quiet_prefix {n fuel : Nat} {step : State World → TracedStep (State World)}
     {start ready : State World} {setup : Trace} (segment : Segment step start n setup ready)
@@ -84,6 +80,37 @@ theorem AtomicSegment.cut {step : State World → TracedStep (State World)}
       have cutQuiet := quiet_prefix tail quiet (show k ≤ _ by omega)
       exact .inr (by simp only [TracedStep.run, first, eraseRuntimeEvents_append, cutQuiet, quiet])
 
+private theorem AtomicSegment.prepend {step : State World → TracedStep (State World)}
+    {s middle t : State World} {k n : Nat} {before events : Trace}
+    (prelude : Segment step s k before middle) (quiet : eraseRuntimeEvents before = [])
+    (atomic : AtomicSegment step middle n events t) :
+    AtomicSegment step s (k + n) (before ++ events) t := by
+  induction prelude with
+  | nil => simpa only [Nat.zero_add, List.nil_append] using atomic
+  | cons first _ ih =>
+    rw [eraseRuntimeEvents_append] at quiet
+    obtain ⟨head, tail⟩ := List.append_eq_nil_iff.mp quiet
+    simpa only [Nat.succ_add, List.append_assoc] using AtomicSegment.silent first head (ih tail atomic)
+
+private theorem AtomicSegment.segment {step : State World → TracedStep (State World)}
+    {s t : State World} {n : Nat} {events : Trace} (atomic : AtomicSegment step s n events t) :
+    Segment step s n events t := by
+  induction atomic with
+  | silent first _ _ ih => exact .cons first ih
+  | emit first rest _ => exact .cons first rest
+
+private theorem emitted_atomic {step : State World → TracedStep (State World)}
+    {s t : State World} {events : Trace} (span : EmissionSpan step s events t) :
+    ∃ n : Nat, AtomicSegment step s (n + 1) events t := by
+  induction span with
+  | emit fired rest quiet =>
+    obtain ⟨n, tail⟩ := steps_segment rest
+    exact ⟨n, .emit fired tail quiet⟩
+  | before prelude quiet _ ih =>
+    obtain ⟨k, head⟩ := steps_segment prelude
+    obtain ⟨n, tail⟩ := ih
+    exact ⟨k + n, AtomicSegment.prepend (k := k) (n := n + 1) head quiet tail⟩
+
 /-- Fallback apply adds a language-level event. The exact-observation
 bridge only uses runs for which no such source/target pair is reachable. -/
 def FallbackFree (core : ssa.SsaProgram) (runtime : Runtime World)
@@ -111,7 +138,10 @@ theorem observed_eq {core : ssa.SsaProgram} {runtime : Runtime World}
 or suspension boundary. Any setup instructions on the way are silent. -/
 inductive StopSite (runtime : Runtime World) (target : LiftSsaExt.Program) (t : State World) :
     TracedStep (State World) → Prop
-  | stuck (stops : LiftSsaExt.step runtime target t = .stuck) : StopSite runtime target t .stuck
+  | stuck {setup : Trace} {atEnd : State World}
+      (prelude : Steps (LiftSsaExt.step runtime target) t setup atEnd)
+      (quiet : eraseRuntimeEvents setup = [])
+      (stops : LiftSsaExt.step runtime target atEnd = .stuck) : StopSite runtime target t .stuck
   | done {events raw setup : Trace} {atEnd : State World} {final : Final}
       (prelude : Steps (LiftSsaExt.step runtime target) t setup atEnd)
       (quiet : eraseRuntimeEvents setup = [])
@@ -138,31 +168,61 @@ theorem StopSite.raise_exit {runtime : Runtime World} {target : LiftSsaExt.Progr
   rw [eraseRuntimeEvents_append] at eq
   exact List.append_left_eq_self.mp eq
 
-/-- The additional reverse-simulation conditions are local. Atomic source
-observations allow a fuel cut inside a matched SSA segment. The stutter
-rank only decreases when the target takes zero steps, such as BEAM labels. -/
+/-- Continue through checked production sites and match terminal outcomes.
+The sites themselves determine event boundaries and source-only progress. -/
 structure Coverage (core : ssa.SsaProgram) (runtime : Runtime World)
-    (source : LiftGuard.SourceProgram) (target : LiftSsaExt.Program) (entry : State World) where
-  rank : State World → Nat
+    (source : LiftGuard.SourceProgram) (target : LiftSsaExt.Program) (entry : State World) : Prop where
   fallbackFree : FallbackFree core runtime source target entry
   continuing : ∀ s t s' events,
     Reachable (LiftGuard.sourceStep runtime source) entry s → StatesAgree core target s t →
     LiftGuard.sourceStep runtime source s = .next events s' →
     ContinuingSite runtime source target core s t
-  atomic : ∀ s t s' t' events raw n,
-    Reachable (LiftGuard.sourceStep runtime source) entry s → StatesAgree core target s t →
-    ObservedSteps core runtime source target s t events raw s' t' →
-    Segment (LiftSsaExt.step runtime target) t n raw t' →
-    (eraseRuntimeEvents events).length ≤ 1 ∨ AtomicSegment (LiftSsaExt.step runtime target) t n raw t'
-  stutters : ∀ s t s' events,
-    Reachable (LiftGuard.sourceStep runtime source) entry s → StatesAgree core target s t →
-    LiftGuard.sourceStep runtime source s = .next events s' →
-    ObservedSteps core runtime source target s t events [] s' t →
-    StatesAgree core target s' t → rank s' < rank s
   stops : ∀ s t,
     Reachable (LiftGuard.sourceStep runtime source) entry s → StatesAgree core target s t →
     (∀ events s', LiftGuard.sourceStep runtime source s ≠ .next events s') →
     StopSite runtime target t (LiftGuard.sourceStep runtime source s)
+
+def sourceRank (source : LiftGuard.SourceProgram) (s : State World) : Nat :=
+  let codeBound := match source with
+    | .reference program => (program.code s.currentModule).size
+    | .extended _ code => (code s.currentModule).size
+  codeBound - s.frame.point.pc
+
+/-- Labels, handler ends, and compiler-only register operations all consume
+one source position when their target segment is empty. -/
+theorem Coverage.stutters {source : LiftGuard.SourceProgram} {s next : State World}
+    (advance : SourceAdvance source s next) : sourceRank source next < sourceRank source s := by
+  obtain ⟨instruction, fetched⟩ := advance.fetched
+  cases source with
+  | reference program =>
+    obtain ⟨actual, atCode, _⟩ := Option.map_eq_some_iff.mp fetched
+    have inside := (Array.getElem?_eq_some_iff.mp atCode).1
+    simp only [sourceRank, State.currentModule, advance.point, State.advance, State.atPc]
+    omega
+  | extended tables code =>
+    have atCode : (code s.frame.point.modAtom)[s.frame.point.pc]? = some instruction := fetched
+    have inside := (Array.getElem?_eq_some_iff.mp atCode).1
+    simp only [sourceRank, State.currentModule, advance.point, State.advance, State.atPc]
+    omega
+
+/-- Use the concrete segment supplied by the site. At an interior fuel
+cut it exposes an empty observation or the complete visible group. -/
+theorem Coverage.atomic {source : LiftGuard.SourceProgram}
+    {targetStep : State World → TracedStep (State World)} {s s' t t' : State World}
+    {events : Trace} (span : LocalSpan source targetStep s s' t events t') :
+    ∃ n, Segment targetStep t n events t' ∧ (n = 0 → SourceAdvance source s s') ∧
+      ∀ k ≤ n, eraseRuntimeEvents (TracedStep.run targetStep k t).1 = [] ∨
+        eraseRuntimeEvents (TracedStep.run targetStep k t).1 = eraseRuntimeEvents events := by
+  cases span with
+  | erased advance =>
+    refine ⟨0, .nil _, fun _ => advance, fun k within => ?_⟩
+    have : k = 0 := by omega
+    subst k
+    exact .inl rfl
+  | emitted span =>
+    obtain ⟨n, atomic⟩ := emitted_atomic span
+    exact ⟨n + 1, atomic.segment, fun impossible => (Nat.succ_ne_zero n impossible).elim,
+      fun _ within => atomic.cut within⟩
 
 private theorem stopped_prefix {sourceStep targetStep : State World → TracedStep (State World)}
     {s t ready : State World} {n fuel : Nat} {setup left right : Trace}
@@ -191,30 +251,17 @@ private theorem reverse_run {runtime : Runtime World} {core : ssa.SsaProgram}
     exact ⟨0, rfl⟩
   cases left : LiftGuard.sourceStep runtime source s with
   | next events s' =>
-    obtain ⟨raw, t', observed, related'⟩ :=
-      (coverage.continuing s t s' events reachable related left).simulate related left
+    obtain ⟨raw, t', observed, span, related'⟩ :=
+      (coverage.continuing s t s' events reachable related left).simulate_span related left
     have same := observed_eq coverage.fallbackFree reachable observed
-    obtain ⟨length, segment⟩ := steps_segment observed.runs.2
+    obtain ⟨length, segment, advance, cuts⟩ := Coverage.atomic span
     by_cases inside : fuel ≤ length
-    · have cut : eraseRuntimeEvents (TracedStep.run (LiftSsaExt.step runtime target) fuel t).1 = [] ∨
-          eraseRuntimeEvents (TracedStep.run (LiftSsaExt.step runtime target) fuel t).1 =
-            eraseRuntimeEvents events := by
-        rcases coverage.atomic s t s' t' events raw length reachable related observed segment with single | atomic
-        · obtain ⟨rest, eq⟩ := segment_prefix segment inside
-          rw [eq, eraseRuntimeEvents_append] at same
-          rw [same] at single
-          rcases atomic_prefix single with quiet | complete
-          · exact .inl quiet
-          · exact .inr (by simpa only [complete, List.append_nil] using same.symm)
-        · simpa only [← same] using atomic.cut inside
-      rcases cut with quiet | complete
+    · rcases cuts fuel inside with quiet | complete
       · exact ⟨0, quiet.symm⟩
-      · exact ⟨1, by simpa only [TracedStep.run, left, List.append_nil] using complete.symm⟩
-    · have progress := show length = 0 → coverage.rank s' < coverage.rank s by
-        intro zero
-        subst length
-        cases segment
-        exact coverage.stutters s t s' events reachable related left observed related'
+      · exact ⟨1, by
+          simpa only [TracedStep.run, left, List.append_nil, same] using complete.symm⟩
+    · have progress (zero : length = 0) : sourceRank source s' < sourceRank source s :=
+        Coverage.stutters (advance zero)
       have continued : Reachable (LiftGuard.sourceStep runtime source) entry s' :=
         reachable.extend (Steps.next left (.refl _))
       obtain ⟨rest, suffix⟩ := reverse_run coverage (fuel - length) s' t' continued related'
@@ -226,10 +273,14 @@ private theorem reverse_run {runtime : Runtime World} {core : ssa.SsaProgram}
     have matched := coverage.stops s t reachable related (by simp [left])
     rw [left] at matched
     cases matched with
-    | stuck right =>
-      cases fuel with
-      | zero => exact ⟨0, rfl⟩
-      | succ fuel => exact ⟨0, by simp only [TracedStep.run, right]⟩
+    | stuck setup quiet stop =>
+      obtain ⟨n, segment⟩ := steps_segment setup
+      refine ⟨0, ?_⟩
+      by_cases inside : fuel ≤ n
+      · exact (quiet_prefix segment quiet inside).symm
+      · have eq : fuel = n + (fuel - n - 1 + 1) := by omega
+        rw [eq, segment.run, eraseRuntimeEvents_append, quiet, List.nil_append]
+        simp only [TracedStep.run, stop]
   | done events final =>
     have matched := coverage.stops s t reachable related (by simp [left])
     rw [left] at matched
@@ -246,7 +297,7 @@ private theorem reverse_run {runtime : Runtime World} {core : ssa.SsaProgram}
       obtain ⟨_, segment⟩ := steps_segment setup
       exact stopped_prefix segment quiet (by simp only [TracedStep.run, left])
         (fun _ => by simp only [TracedStep.run, wait]) same
-termination_by (fuel, coverage.rank s)
+termination_by (fuel, sourceRank source s)
 decreasing_by
   by_cases zero : length = 0
   · simp only [zero, Nat.sub_zero]
@@ -269,32 +320,67 @@ standard SSA rows. -/
 theorem selected_native_refines_beam
     {I : LTS} {abi : EventABI I.St World} {runtime : Runtime World}
     {reds : RedsBackend I.St} {costs} {core : ssa.SsaProgram} {target : LiftSsaExt.Program}
-    {plan : BeamcCore.Lift.ssa.program.LiftPlan} {link : Frontend.Linkage}
-    {literals : Nat → List (Option FullVal)} {raw folded : LiftGuard.SourceProgram}
+    {plan : LiftPlan} {link : Frontend.Linkage}
+    {literals : Nat → List (Option FullVal)} {raw : LiftGuard.SourceProgram}
     {names : LiftSourceNames.ModuleNames} {foldSites : Point → Bool}
     {layout : SsaToMach.FullTrace.Placement} {s t : State World}
     (nativeSelection : EndToEnd.TraceSelection I abi runtime reds costs
       (SsaToMach.FullTrace.step runtime (LiftVertical.project target) layout))
     {native} (nativeInitial : nativeSelection.represents t native)
     (projected : LiftSourceNames.projectModules link plan literals = some (raw, names))
-    (production : LiftTrace.productionSource link plan literals foldSites = some folded)
     (representable : LiftVertical.Representable target)
     (agreement : StatesAgree core target s t)
-    (reverseCoverage : Coverage core runtime folded target s)
-    (sourceCoverage : ∀ reached, Reachable (LiftGuard.sourceStep runtime folded) s reached →
-      LiftTailSource.Covered (LiftSourceNames.canonicalModules names raw) foldSites reached) :
+    (reverseCoverage :
+      let folded := LiftIndirect.foldClosureTails foldSites (LiftSourceNames.canonicalModules names raw)
+      Coverage core runtime folded target s) :
     ObservableTraceRefines (EndToEnd.SelectedTrace nativeSelection.group nativeSelection.stops native)
       (fun trace => ∃ fuel, (TracedStep.run (LiftGuard.sourceStep runtime
         (LiftSourceNames.canonicalModules names raw)) fuel s).1 = trace) := by
-  have foldedEq : folded = LiftIndirect.foldClosureTails foldSites
-      (LiftSourceNames.canonicalModules names raw) := by
-    simpa [LiftTrace.productionSource, projected] using production.symm
   obtain ⟨source, sourceEq, tail⟩ := LiftTrace.production_source_tail_refines
-    (runtime := runtime) (initial := s) (selected := foldSites) projected (foldedEq ▸ sourceCoverage)
-  have sameSource := Option.some.inj (sourceEq.symm.trans production)
+    (runtime := runtime) (initial := s) (selected := foldSites) projected
+  have sourceIsFolded : source = LiftIndirect.foldClosureTails foldSites
+      (LiftSourceNames.canonicalModules names raw) := by
+    simpa [LiftTrace.productionSource, projected] using sourceEq.symm
   subst source
   exact (ObservableTraceRefines.of_externalTraceRefines
     (LiftVertical.selected_backend_trace representable nativeSelection nativeInitial)).trans
     ((folded_refines agreement reverseCoverage).trans tail)
+
+/-- The linked target comes from the actual sequential lift, and the
+prepared, planned, and finished parallel lift gives the same target. -/
+theorem production_selected_native_refines_beam
+    {I : LTS} {abi : EventABI I.St World} {runtime : Runtime World}
+    {reds : RedsBackend I.St} {costs} {target : LiftSsaExt.Program}
+    {prog : BeamcCore.Lift.beam.BeamProgram} {plan : LiftPlan}
+    {planned : alloc.vec.Vec ssa.SsaFunction} {locals : alloc.vec.Vec (alloc.vec.Vec ssa.LitNode)}
+    {seq parallel : ssa.SsaProgram} {external : Exports}
+    {link : Frontend.Linkage} {literals : Nat → List (Option FullVal)} {raw : LiftGuard.SourceProgram}
+    {names : LiftSourceNames.ModuleNames} {foldSites : Point → Bool}
+    {layout : SsaToMach.FullTrace.Placement} {s t : State World}
+    (prepared : lift_prepare prog = ok (.Ok plan))
+    (poolFits : plan.literals.val.length < 2 ^ 32)
+    (sequential : lift_program prog = ok (.Ok seq))
+    (finished : lift_finish plan planned locals = ok (.Ok parallel))
+    (plannedLift : ∀ (i : Usize) f localLits,
+      planned.val[i.val]? = some f → locals.val[i.val]? = some localLits →
+        lift_planned plan i = ok (.Ok (f, localLits)))
+    (projectedSSA : LiftSsaExt.program seq external = some target)
+    (projectedSource : LiftSourceNames.projectModules link plan literals = some (raw, names))
+    (nativeSelection : EndToEnd.TraceSelection I abi runtime reds costs
+      (SsaToMach.FullTrace.step runtime (LiftVertical.project target) layout))
+    {native} (nativeInitial : nativeSelection.represents t native)
+    (representable : LiftVertical.Representable target)
+    (agreement : StatesAgree seq target s t)
+    (reverseCoverage :
+      let folded := LiftIndirect.foldClosureTails foldSites (LiftSourceNames.canonicalModules names raw)
+      Coverage seq runtime folded target s) :
+    seq = parallel ∧ LiftSsaExt.program parallel external = some target ∧
+      ObservableTraceRefines (EndToEnd.SelectedTrace nativeSelection.group nativeSelection.stops native)
+        (fun trace => ∃ fuel, (TracedStep.run (LiftGuard.sourceStep runtime
+          (LiftSourceNames.canonicalModules names raw)) fuel s).1 = trace) := by
+  have same := LiftProgram.sequential_parallel_of_related prepared poolFits sequential finished plannedLift
+  subst parallel
+  exact ⟨rfl, projectedSSA, selected_native_refines_beam nativeSelection nativeInitial
+    projectedSource representable agreement reverseCoverage⟩
 
 end BeamcProofs.Sim.BeamToSsa.LiftReverse

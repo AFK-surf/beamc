@@ -123,18 +123,13 @@ theorem production_source_tail_refines
     {plan : LiftPlan} {link : BeamcProofs.Frontend.Linkage} {literals : Nat → List (Option FullVal)}
     {selected : Point → Bool} {raw : LiftGuard.SourceProgram} {names : LiftSourceNames.ModuleNames}
     {runtime : Runtime World} {initial : State World}
-    (projected : LiftSourceNames.projectModules link plan literals = some (raw, names))
-    (covered : ∀ atState,
-      BeamcProofs.Opt.Extracted.ProgramSimulation.Reachable
-        (LiftGuard.sourceStep runtime (LiftIndirect.foldClosureTails selected
-          (LiftSourceNames.canonicalModules names raw))) initial atState →
-      LiftTailSource.Covered (LiftSourceNames.canonicalModules names raw) selected atState) :
+    (projected : LiftSourceNames.projectModules link plan literals = some (raw, names)) :
     ∃ source, productionSource link plan literals selected = some source ∧
       BeamcProofs.Opt.FullPassSound.ObservableTraceRefines
         (fun events => ∃ fuel, (TracedStep.run (LiftGuard.sourceStep runtime source) fuel initial).1 = events)
         (fun events => ∃ fuel, (TracedStep.run
           (LiftGuard.sourceStep runtime (LiftSourceNames.canonicalModules names raw)) fuel initial).1 = events) := by
-  refine ⟨_, ?_, LiftTailSource.folded_trace_refines (LiftTailSource.States.refl _ _) covered⟩
+  refine ⟨_, ?_, LiftTailSource.folded_trace_refines (selected := selected) initial⟩
   simp [productionSource, projected]
 
 /-- The production closure trace selects the checked module and closure
