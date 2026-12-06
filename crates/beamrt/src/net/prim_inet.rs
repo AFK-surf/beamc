@@ -445,6 +445,47 @@ pub(crate) struct Driver {
     state: Mutex<State>,
 }
 
+/// Maximum capacity retained in `TCP_SEND_VEC` per thread. Oversized payloads (`> 64 KiB`)
+/// are dropped instead of returned to TLS so per-thread scratch memory stays bounded; if
+/// oversized and small sends alternate, the next small send simply allocates a fresh buffer
+/// (matching the uncached baseline without pinning large buffers in TLS).
+const SEND_SCRATCH_MAX_CAP: usize = 64 * 1024;
+
+thread_local! {
+    static TCP_SEND_VEC: std::cell::RefCell<Vec<u8>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+struct SendScratch(Vec<u8>);
+
+impl SendScratch {
+    fn take_tls() -> Self {
+        let mut buf = TCP_SEND_VEC
+            .try_with(|cell| cell.try_borrow_mut().ok().map(|mut s| std::mem::take(&mut *s)))
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        buf.clear();
+        Self(buf)
+    }
+}
+
+impl Drop for SendScratch {
+    fn drop(&mut self) {
+        if self.0.capacity() > 0 && self.0.capacity() <= SEND_SCRATCH_MAX_CAP {
+            self.0.clear();
+            let buf = std::mem::take(&mut self.0);
+            let _ = TCP_SEND_VEC.try_with(|cell| {
+                if let Ok(mut slot) = cell.try_borrow_mut() {
+                    if slot.capacity() < buf.capacity() {
+                        *slot = buf;
+                    }
+                }
+            });
+        }
+    }
+}
+
 impl Driver {
     pub(crate) fn new(port: Eterm, owner: Eterm, protocol: Protocol) -> Arc<Self> {
         Arc::new(Self {
@@ -1517,7 +1558,7 @@ impl Driver {
         term: Eterm,
         nosuspend: bool,
     ) -> std::result::Result<bool, Exc> {
-        let mut flat = Vec::new();
+        let mut flat = SendScratch(Vec::new());
         let mut packed = [std::mem::MaybeUninit::uninit(); PACKED_BYTES];
         let data = if self.protocol == Protocol::Tcp {
             Iodata::borrow(term, &mut packed).filter(|data| {
@@ -1531,8 +1572,9 @@ impl Driver {
         let data = match data {
             Some(data) => data,
             None => {
-                crate::binary::flatten_iolist(term, &mut flat).map_err(|_| Exc::badarg())?;
-                Iodata::contiguous(&flat)
+                flat = SendScratch::take_tls();
+                crate::binary::flatten_iolist(term, &mut flat.0).map_err(|_| Exc::badarg())?;
+                Iodata::contiguous(&flat.0)
             }
         };
 
@@ -1556,7 +1598,8 @@ impl Driver {
             data.copy_at(size.len(), header).ok_or_else(Exc::badarg)?;
             header
         } else {
-            flat.get(size.len()..size.len() + header_len)
+            flat.0
+                .get(size.len()..size.len() + header_len)
                 .ok_or_else(Exc::badarg)?
         };
         let reference = decode_send_ref(header)?;
@@ -1632,7 +1675,7 @@ impl Driver {
                 destination: None,
             });
         } else {
-            let mut payload = Bytes(&flat[offset..]);
+            let mut payload = Bytes(&flat.0[offset..]);
             let destination = payload.address(st.family).map_err(|_| Exc::badarg())?;
             if payload.u32().map_err(|_| Exc::badarg())? != 0 {
                 return Err(Exc::badarg());
@@ -3650,5 +3693,44 @@ mod tests {
         let mut expected = orig_bytes;
         expected.push(0x5A);
         assert_eq!(crate::binary::as_bytes(appended).unwrap(), &expected[..]);
+    }
+
+    #[test]
+    fn tcp_send_scratch_reuses_and_caps_oversized_buffers() {
+        // Clear any leftover TLS buffer on this test thread first.
+        TCP_SEND_VEC.with(|cell| cell.borrow_mut().clear());
+        TCP_SEND_VEC.with(|cell| cell.borrow_mut().shrink_to_fit());
+
+        let ptr1;
+        let cap1;
+        {
+            let mut s = SendScratch::take_tls();
+            s.0.extend_from_slice(&[0xAB; 4096]);
+            ptr1 = s.0.as_ptr();
+            cap1 = s.0.capacity();
+            assert!((4096..=SEND_SCRATCH_MAX_CAP).contains(&cap1));
+        }
+
+        // Second borrow must reuse the exact same backing allocation with len == 0.
+        {
+            let s = SendScratch::take_tls();
+            assert!(s.0.is_empty());
+            assert_eq!(s.0.capacity(), cap1);
+            assert_eq!(s.0.as_ptr(), ptr1);
+        }
+
+        // An oversized buffer (> SEND_SCRATCH_MAX_CAP) must be dropped instead of pinned in TLS.
+        {
+            let mut s = SendScratch::take_tls();
+            s.0.resize(SEND_SCRATCH_MAX_CAP + 4096, 0xCD);
+            assert!(s.0.capacity() > SEND_SCRATCH_MAX_CAP);
+        }
+        TCP_SEND_VEC.with(|cell| {
+            assert_eq!(
+                cell.borrow().capacity(),
+                0,
+                "oversized SendScratch buffer must not be retained in TLS"
+            );
+        });
     }
 }
