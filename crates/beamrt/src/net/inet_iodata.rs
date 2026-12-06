@@ -2,11 +2,12 @@ use crate::{binary, term::InlineStack, Eterm};
 use std::io::IoSlice;
 use std::mem::MaybeUninit;
 
-// Keep the common header and binary body on the stack. Larger or unaligned
-// iodata uses the same general flattening path as other port kinds.
+// Keep the common header and batched small-binary payloads on the OS stack so
+// multi-frame iolists pack in one pass into a single contiguous `IoSlice`
+// without aborting into a second-pass heap `flatten_iolist`.
 const SEGMENTS: usize = 16;
 const SMALL_SEGMENT: usize = 256;
-pub(super) const PACKED_BYTES: usize = 1024;
+pub(super) const PACKED_BYTES: usize = 4096;
 pub(super) const VECTOR_COUNT: usize = SEGMENTS + 1;
 pub(super) type Vectors<'a> = [IoSlice<'a>; VECTOR_COUNT];
 
@@ -203,7 +204,9 @@ mod tests {
     fn retains_small_binary_slices_when_the_packing_buffer_is_full() {
         let mut heap = HeapFrag::new();
         let binary = heap::make_binary(&mut heap, &[b'h'; SMALL_SEGMENT]);
-        let input = heap::make_list(&mut heap, &[binary; 5]);
+        let count = PACKED_BYTES / SMALL_SEGMENT + 1;
+        let elems = vec![binary; count];
+        let input = heap::make_list(&mut heap, &elems);
         let mut scratch = [MaybeUninit::uninit(); PACKED_BYTES];
         let data = Iodata::borrow(input, &mut scratch).unwrap();
         let mut vectors = [IoSlice::new(&[]); VECTOR_COUNT];
@@ -213,5 +216,18 @@ mod tests {
             vectors[1].as_ptr(),
             binary::as_bytes(binary).unwrap().as_ptr()
         );
+    }
+
+    #[test]
+    fn packs_batched_small_frames_into_single_contiguous_vector() {
+        let mut heap = HeapFrag::new();
+        let frame = heap::make_binary(&mut heap, &[b'm'; 60]);
+        let elems = vec![frame; 64];
+        let input = heap::make_list(&mut heap, &elems);
+        let mut scratch = [MaybeUninit::uninit(); PACKED_BYTES];
+        let data = Iodata::borrow(input, &mut scratch).unwrap();
+        let mut vectors = [IoSlice::new(&[]); VECTOR_COUNT];
+        assert_eq!(data.vectors(0, &[], &mut vectors), 1);
+        assert_eq!(vectors[0].len(), 60 * 64);
     }
 }

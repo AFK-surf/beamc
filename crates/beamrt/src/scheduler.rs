@@ -299,10 +299,17 @@ const FAST_WAKE_RESET_NS: u64 = 25_000;
 /// `run_loop` pop after that stretch returns (urgent and off-scheduler enqueues are never deferred).
 const OVERSUB_WAKE_AGE_NS: u64 = 200_000;
 
+/// Local run-queue depth at or above which an active scheduler immediately wakes a sleeping
+/// peer even while oversubscription backoff is active, preventing parallel fanout bursts
+/// (e.g. pub/sub fanout or multi-connection RPC waves) from serializing on a single core
+/// while still compacting small 2–3 process handoff bursts for [`OVERSUB_WAKE_AGE_NS`].
+const OVERSUB_WAKE_LEN_THRESHOLD: usize = 4;
+
 /// Returns whether a local normal-priority backlog of `len` runnable processes on an already
 /// running scheduler should wake a sleeping peer. Uncontended hosts wake immediately (`len > 1`);
-/// under oversubscription backoff, short bursts stay compact on active schedulers until the
-/// backlog has persisted for at least [`OVERSUB_WAKE_AGE_NS`] (failing open if `last_push_ns == 0`).
+/// under oversubscription backoff, small bursts (`len < OVERSUB_WAKE_LEN_THRESHOLD`) stay compact
+/// on active schedulers until the backlog has persisted for at least [`OVERSUB_WAKE_AGE_NS`]
+/// (failing open if `last_push_ns == 0`), while deeper bursts wake peers immediately.
 #[inline]
 fn should_wake_peer_for_local_backlog(
     len: usize,
@@ -313,7 +320,7 @@ fn should_wake_peer_for_local_backlog(
     if len <= 1 {
         return false;
     }
-    if !oversub_active || last_push_ns == 0 {
+    if !oversub_active || last_push_ns == 0 || len >= OVERSUB_WAKE_LEN_THRESHOLD {
         return true;
     }
     now_ns.saturating_sub(last_push_ns) >= OVERSUB_WAKE_AGE_NS
@@ -2778,8 +2785,8 @@ pub fn send(
     if dest.is_local_pid() {
         if msg.is_immed() {
             deliver_to_pid(dest.pid_id(), Signal::Msg(OwnedTerm::immediate(msg)), false);
-        } else if let Some(c) = lookup(dest.pid_id()) {
-            push_signal(&c, Signal::Msg(OwnedTerm::copy_of(msg)), false);
+        } else {
+            deliver_local_term(dest.pid_id(), false, msg, Signal::Msg);
         }
         return Ok(());
     }
@@ -2797,13 +2804,10 @@ pub fn send(
                 } else {
                     deliver_to_pid(owner, Signal::AliasMsg { alias, msg: m }, false);
                 }
-            } else if let Some(c) = lookup(owner) {
-                let m = OwnedTerm::copy_of(msg);
-                if priority {
-                    push_signal(&c, Signal::PrioMsg { alias, msg: m }, true);
-                } else {
-                    push_signal(&c, Signal::AliasMsg { alias, msg: m }, false);
-                }
+            } else if priority {
+                deliver_local_term(owner, true, msg, |m| Signal::PrioMsg { alias, msg: m });
+            } else {
+                deliver_local_term(owner, false, msg, |m| Signal::AliasMsg { alias, msg: m });
             }
         }
         return Ok(());
@@ -2856,6 +2860,51 @@ fn deliver_to_pid(id: u64, sig: Signal, priority: bool) {
     if let Some(pr) = to_wake {
         enqueue(pr);
     }
+}
+
+/// Delivers a non-immediate term `msg` to local process `id`.
+///
+/// Small flat tuples (`<= 128` words via [`heap::try_copy_small_owned`]) are copied in
+/// O(1) under the shared registry shard read lock with zero `Arc<ProcCell>` refcount
+/// traffic unless waking `id`. Larger or nested terms clone `Arc<ProcCell>`, drop the
+/// shard read lock first, and deep-copy outside all registry locks so large copies never
+/// block `spawn`/`exit` writers.
+#[inline]
+fn deliver_local_term(
+    id: u64,
+    priority: bool,
+    msg: Eterm,
+    wrap: impl FnOnce(OwnedTerm) -> Signal,
+) {
+    let rt = runtime();
+    let shard = rt.shard(id).read().unwrap_or_else(|e| e.into_inner());
+    let Some(c) = shard.get(&id) else {
+        return;
+    };
+    if let Some(owned) = heap::try_copy_small_owned(msg) {
+        c.sh.inbound.push(wrap(owned));
+        if priority {
+            c.sh.prio_hint.store(1, Ordering::SeqCst);
+        }
+        let to_wake = if c
+            .sh
+            .state
+            .compare_exchange(ST_WAITING, ST_RUNNABLE, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
+        {
+            Some(c.clone())
+        } else {
+            None
+        };
+        drop(shard);
+        if let Some(pr) = to_wake {
+            enqueue(pr);
+        }
+        return;
+    }
+    let cell = c.clone();
+    drop(shard);
+    push_signal(&cell, wrap(OwnedTerm::copy_of(msg)), priority);
 }
 
 /// Delivers an already-owned message (timers, ports, external threads).
@@ -4922,11 +4971,18 @@ mod tests {
         ));
         // Quiet host wakes immediately on len > 1.
         assert!(should_wake_peer_for_local_backlog(2, false, push_ns, push_ns));
-        // Under oversubscription, young burst stays compact on active scheduler.
+        // Under oversubscription, small young bursts (< OVERSUB_WAKE_LEN_THRESHOLD) stay compact
+        // on the active scheduler, while deeper bursts wake peers immediately.
         assert!(!should_wake_peer_for_local_backlog(
-            32,
+            OVERSUB_WAKE_LEN_THRESHOLD - 1,
             true,
             push_ns + OVERSUB_WAKE_AGE_NS - 1,
+            push_ns
+        ));
+        assert!(should_wake_peer_for_local_backlog(
+            OVERSUB_WAKE_LEN_THRESHOLD,
+            true,
+            push_ns + 1,
             push_ns
         ));
         // Aged backlog (>= OVERSUB_WAKE_AGE_NS) wakes a peer so compute scales out.
