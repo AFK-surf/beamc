@@ -453,14 +453,166 @@ pub(super) fn function_alignment(
     }
 }
 
+/// Compute a deterministic `.text` function placement order that clusters boot/entry-reachable
+/// hot paths and hot loops at the front of `.text` while pushing cold/rarely-reached functions to
+/// the tail, reducing page-cache `RssFile` fragmentation at zero binary-size cost.
+///
+/// `PhysMachProgram` does not carry CLI `--entry`, so Tier 0 seeds the first input module
+/// (`prog.functions[0].mod_atom`), all `on_load` hooks, and any exported `main/0` or `main/1`
+/// entry points, then expands via deterministic BFS over hot-region static call edges
+/// (`func_fixups[..hot_fixup_count]`).
+pub(super) fn compute_text_order(codes: &[FuncCode], prog: &PhysMachProgram) -> Vec<usize> {
+    let n = codes.len();
+    let mut order = Vec::with_capacity(n);
+    if n <= 1 {
+        if n == 1 {
+            order.push(0);
+        }
+        return order;
+    }
+    let mut placed = alloc::vec![false; n];
+    let n_funcs = prog.functions.len().min(n);
+
+    // Tier 0: Seed first module, `on_load` hooks, and exported `main/0..=1` in O(N + |on_load| + |exports|),
+    // then expand via deterministic BFS over hot-region static call edges.
+    let mut is_seed = alloc::vec![false; n_funcs];
+    if n_funcs > 0 {
+        let first_mod = prog.functions[0].mod_atom;
+        let mut fi = 0;
+        while fi < n_funcs {
+            if prog.functions[fi].mod_atom == first_mod {
+                is_seed[fi] = true;
+            }
+            fi += 1;
+        }
+    }
+    let mut oi = 0;
+    while oi < prog.on_load.len() {
+        let fi = prog.on_load[oi].0 as usize;
+        if fi < n_funcs {
+            is_seed[fi] = true;
+        }
+        oi += 1;
+    }
+    let mut ei = 0;
+    while ei < prog.exports.len() {
+        let (_, fun_atom, arity, func_id) = prog.exports[ei];
+        let fi = func_id.0 as usize;
+        if arity <= 1
+            && fi < n_funcs
+            && (fun_atom as usize) < prog.atom_table.len()
+            && prog.atom_table[fun_atom as usize] == "main"
+        {
+            is_seed[fi] = true;
+        }
+        ei += 1;
+    }
+    let mut queue = Vec::new();
+    let mut fi = 0;
+    while fi < n_funcs {
+        if is_seed[fi] {
+            placed[fi] = true;
+            queue.push(fi);
+        }
+        fi += 1;
+    }
+    let mut head = 0;
+    while head < queue.len() {
+        let caller = queue[head];
+        head += 1;
+        order.push(caller);
+        let fixups = &codes[caller].func_fixups;
+        let hot_limit = (codes[caller].outline.hot_fixup_count as usize).min(fixups.len());
+        let mut ei = 0;
+        while ei < hot_limit {
+            let callee = fixups[ei].func as usize;
+            if callee < n_funcs && !placed[callee] {
+                placed[callee] = true;
+                queue.push(callee);
+            }
+            ei += 1;
+        }
+    }
+
+    // Tier 1: Remaining hot-loop / 16-byte-aligned functions (clustered together after boot).
+    fi = 0;
+    while fi < n_funcs {
+        if !placed[fi] && (codes[fi].outline.has_hot_loop || codes[fi].align >= 16) {
+            placed[fi] = true;
+            order.push(fi);
+        }
+        fi += 1;
+    }
+
+    // Tier 2: Remaining non-boot/cold functions (and trailing cold-pool stubs) in module order.
+    fi = 0;
+    while fi < n {
+        if !placed[fi] {
+            placed[fi] = true;
+            order.push(fi);
+        }
+        fi += 1;
+    }
+    order
+}
+
 /// Append every function's code at its required `FuncCode::align` boundary (padding with the
 /// 4-byte pattern `fill`, e.g. `int3` ×4 or `brk #0`), relocating its positions.
-pub fn assemble_functions(mut codes: Vec<FuncCode>, fill: [u8; 4]) -> Assembly {
-    let mut total = 0usize;
+pub fn assemble_functions(codes: Vec<FuncCode>, fill: [u8; 4]) -> Assembly {
+    let mut order = Vec::with_capacity(codes.len());
     let mut i = 0;
     while i < codes.len() {
+        order.push(i);
+        i += 1;
+    }
+    assemble_functions_ordered(codes, fill, &order)
+}
+
+/// Append functions into `.text` in `order` while keeping `Assembly::layouts` and `Assembly::metas`
+/// indexed by original function ID (`0..codes.len()`).
+pub(super) fn assemble_functions_ordered(
+    mut codes: Vec<FuncCode>,
+    fill: [u8; 4],
+    order: &[usize],
+) -> Assembly {
+    let n = codes.len();
+    #[cfg(debug_assertions)]
+    {
+        debug_assert_eq!(order.len(), n, "assemble_functions_ordered: order length mismatch");
+        let mut seen = alloc::vec![false; n];
+        let mut idx = 0;
+        while idx < order.len() {
+            let fi = order[idx];
+            debug_assert!(
+                fi < n && !seen[fi],
+                "assemble_functions_ordered: invalid permutation"
+            );
+            seen[fi] = true;
+            idx += 1;
+        }
+    }
+    let mut total = 0usize;
+    let mut i = 0;
+    while i < n {
         let align = usize::from(codes[i].align.max(1));
         total += codes[i].text.len() + (align - 1);
+        i += 1;
+    }
+    let mut layouts = Vec::with_capacity(n);
+    let mut metas = Vec::with_capacity(n);
+    i = 0;
+    while i < n {
+        layouts.push(FuncLayout {
+            start: 0,
+            len: 0,
+            safepoint_pcs: Vec::new(),
+        });
+        metas.push(FuncMeta {
+            symbol: String::new(),
+            stack_maps: Vec::new(),
+            pcln: Vec::new(),
+            missing_safepoint: false,
+        });
         i += 1;
     }
     let mut a = Assembly {
@@ -468,18 +620,19 @@ pub fn assemble_functions(mut codes: Vec<FuncCode>, fill: [u8; 4]) -> Assembly {
         relocs: Vec::new(),
         func_fixups: Vec::new(),
         sym_fixups: Vec::new(),
-        layouts: Vec::with_capacity(codes.len()),
-        metas: Vec::with_capacity(codes.len()),
+        layouts,
+        metas,
     };
-    i = 0;
-    while i < codes.len() {
-        let align = usize::from(codes[i].align.max(1));
+    let mut oi = 0;
+    while oi < order.len() {
+        let fi = order[oi];
+        let align = usize::from(codes[fi].align.max(1));
         while !a.text.len().is_multiple_of(align) {
             let k = a.text.len() % 4;
             a.text.push(fill[k]);
         }
         let base = a.text.len() as u32;
-        let c = &mut codes[i];
+        let c = &mut codes[fi];
         a.text.extend_from_slice(&c.text);
         let mut k = 0;
         while k < c.relocs.len() {
@@ -508,11 +661,11 @@ pub fn assemble_functions(mut codes: Vec<FuncCode>, fill: [u8; 4]) -> Assembly {
             }
             k += 1;
         }
-        a.layouts.push(FuncLayout {
+        a.layouts[fi] = FuncLayout {
             start: c.layout.start + base,
             len: c.layout.len,
             safepoint_pcs: pcs,
-        });
+        };
         let mut m = FuncMeta {
             symbol: core::mem::take(&mut c.meta.symbol),
             stack_maps: core::mem::take(&mut c.meta.stack_maps),
@@ -529,8 +682,8 @@ pub fn assemble_functions(mut codes: Vec<FuncCode>, fill: [u8; 4]) -> Assembly {
             m.pcln[k].pc_offset = m.pcln[k].pc_offset.wrapping_add(base);
             k += 1;
         }
-        a.metas.push(m);
-        i += 1;
+        a.metas[fi] = m;
+        oi += 1;
     }
     a
 }
@@ -866,16 +1019,29 @@ fn finish_program(
             cabi_symbol: cabi,
         });
         modules.push(f.mod_atom);
-        let m = &mut metas[fi];
-        if m.missing_safepoint {
+        if metas[fi].missing_safepoint {
             missing = true;
         }
-        stack_maps.append(&mut m.stack_maps);
-        pcln.append(&mut m.pcln);
         fi += 1;
     }
     if missing {
         return Err(enc_err("safepoint without emitted call"));
+    }
+    // Emit stack_maps and pcln in ascending `.text` PC placement order (required by
+    // `write_stack_maps` and `pcln::write` when `assemble_functions_ordered` clusters `.text`).
+    let mut pc_order = Vec::with_capacity(prog.functions.len());
+    fi = 0;
+    while fi < prog.functions.len() {
+        pc_order.push(fi);
+        fi += 1;
+    }
+    pc_order.sort_unstable_by_key(|&idx| layouts[idx].start);
+    let mut pi = 0;
+    while pi < pc_order.len() {
+        let m = &mut metas[pc_order[pi]];
+        stack_maps.append(&mut m.stack_maps);
+        pcln.append(&mut m.pcln);
+        pi += 1;
     }
     // --- rodata: atom table, record table, stack maps, pcln.
     let mut rodata = Vec::new();
@@ -2000,5 +2166,117 @@ mod align_tests {
         let pcln_pcs: Vec<u32> = meta.pcln.iter().map(|e| e.pc_offset).collect();
         assert_eq!(sm_pcs, [16, 24, 32]);
         assert_eq!(pcln_pcs, [0, 16, 24, 32]);
+    }
+
+    #[test]
+    fn text_order_clusters_boot_and_hot_before_cold_with_sorted_pcs() {
+        let mut f0 = dummy_func(alloc::vec![MachOp::Ret], 0, Vec::new());
+        f0.id = FuncId(0);
+        f0.mod_atom = 0; // entry module
+        let mut f1 = dummy_func(alloc::vec![MachOp::Ret], 0, Vec::new());
+        f1.id = FuncId(1);
+        f1.mod_atom = 1; // cold unreachable module
+        let mut f2 = dummy_func(alloc::vec![MachOp::Ret], 0, Vec::new());
+        f2.id = FuncId(2);
+        f2.mod_atom = 2; // hot loop (non-boot)
+        let mut f3 = dummy_func(alloc::vec![MachOp::Ret], 0, Vec::new());
+        f3.id = FuncId(3);
+        f3.mod_atom = 3; // boot hot callee (called from f0)
+        let prog = PhysMachProgram {
+            atom_table: alloc::vec![
+                String::from("boot"),
+                String::from("cold"),
+                String::from("hotloop"),
+                String::from("callee"),
+            ],
+            functions: alloc::vec![f0, f1, f2, f3],
+            exports: Vec::new(),
+            literals: Vec::new(),
+            on_load: Vec::new(),
+            records: Vec::new(),
+        };
+        let make_code = |fi: usize, has_loop: bool, align: u8, fixups: Vec<FuncFixup>, hot_fx: u32| FuncCode {
+            text: alloc::vec![0x90; 8],
+            relocs: Vec::new(),
+            func_fixups: fixups,
+            prim_fixups: Vec::new(),
+            sym_fixups: Vec::new(),
+            layout: FuncLayout { start: 0, len: 8, safepoint_pcs: alloc::vec![4] },
+            meta: FuncMeta {
+                symbol: alloc::format!("f{fi}"),
+                stack_maps: alloc::vec![StackMapEntry { pc_offset: 4, frame_size: 0, roots: Vec::new() }],
+                pcln: alloc::vec![PclnEntry { pc_offset: 0, mod_atom: fi as u32, fun_atom: 0, arity: 0, line: 1, inline_parent: -1 }],
+                missing_safepoint: false,
+            },
+            align,
+            outline: OutlineInfo {
+                runs: Vec::new(),
+                patches: Vec::new(),
+                has_hot_loop: has_loop,
+                hot_fixup_count: hot_fx,
+            },
+        };
+        // f0 calls f3 on hot edge and f1 on cold edge; f2 has hot loop; f1 is cold.
+        let codes = alloc::vec![
+            make_code(
+                0,
+                false,
+                1,
+                alloc::vec![FuncFixup { pos: 0, func: 3 }, FuncFixup { pos: 4, func: 1 }],
+                1,
+            ),
+            make_code(1, false, 1, Vec::new(), 0),
+            make_code(2, true, 16, Vec::new(), 0),
+            make_code(3, false, 1, Vec::new(), 0),
+        ];
+        let order = compute_text_order(&codes, &prog);
+        assert_eq!(order, [0, 3, 2, 1], "boot -> boot hot callee -> hot loop -> cold");
+
+        let asm = assemble_functions_ordered(codes, [0xCC; 4], &order);
+        assert!(asm.layouts[0].start < asm.layouts[3].start);
+        assert!(asm.layouts[3].start < asm.layouts[2].start);
+        assert!(asm.layouts[2].start < asm.layouts[1].start);
+        assert_eq!(asm.layouts[2].start % 16, 0);
+        // Verify finish_program produces strictly increasing stack_maps & pcln PCs.
+        let prims = PrimTable::build(&prog.functions).expect("prims");
+        let compiled = finish_program(
+            &prog,
+            prims,
+            Target::LinuxX86_64,
+            asm.text,
+            asm.relocs,
+            &asm.layouts,
+            &[],
+            &[],
+            (0, 0),
+            asm.metas,
+        )
+        .expect("finish_program must succeed with reordered text");
+        assert!(compiled.stack_maps.windows(2).all(|w| w[0].pc_offset < w[1].pc_offset));
+        assert!(compiled.pcln.windows(2).all(|w| w[0].pc_offset < w[1].pc_offset));
+    }
+
+    #[test]
+    fn pure_literals_dedup_and_emit_in_first_occurrence_order() {
+        let lits = alloc::vec![
+            LitNode::Binary { bytes: alloc::vec![b'z'; 16], bit_size: 128 },
+            LitNode::Binary { bytes: alloc::vec![b'a'; 16], bit_size: 128 },
+            LitNode::Binary { bytes: alloc::vec![b'z'; 16], bit_size: 128 }, // duplicate of 0
+            LitNode::Binary { bytes: alloc::vec![b'm'; 16], bit_size: 128 },
+        ];
+        let area = build_literals(&lits).expect("build_literals");
+        let mut rodata = Vec::new();
+        let mut relro = Vec::new();
+        let mut relro_relocs = Vec::new();
+        let mut symbols = Vec::new();
+        let layout = literals::pack_literals(&area, &mut rodata, &mut relro, &mut relro_relocs, &mut symbols)
+            .expect("pack_literals");
+        let r0 = layout.references[area.ptr_off[0] as usize / 8];
+        let r1 = layout.references[area.ptr_off[1] as usize / 8];
+        let r2 = layout.references[area.ptr_off[2] as usize / 8];
+        let r3 = layout.references[area.ptr_off[3] as usize / 8];
+        assert!(r0.readonly && r1.readonly && r2.readonly && r3.readonly);
+        assert_eq!(r0.offset, r2.offset, "duplicate pure leaves must still deduplicate to the same offset");
+        assert!(r0.offset < r1.offset && r1.offset < r3.offset, "unique pure leaves must emit in first-occurrence order");
     }
 }

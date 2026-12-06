@@ -104,18 +104,21 @@ fn emit_body(text: &mut Vec<u8>, key: &[u8]) -> Result<(), CompileError> {
 
 fn append_group(
     codes: &mut [FuncCode],
+    group: &[usize],
     text_end: &mut u64,
     patches: &mut Vec<(u32, u32)>,
 ) -> Result<(), CompileError> {
     let mut sites = Vec::new();
-    for code in &mut *codes {
+    for &fi in group {
+        let code = &mut codes[fi];
         let align = u64::from(code.align.max(1));
         let base = text_end.next_multiple_of(align);
         take_sites(code, base, &mut sites)?;
         *text_end = base + code.text.len() as u64;
     }
     sites.sort_unstable_by(|a, b| b.0.cmp(&a.0));
-    let text = &mut codes[codes.len() - 1].text;
+    let last_fi = group[group.len() - 1];
+    let text = &mut codes[last_fi].text;
     let start_len = text.len();
     let mut body_key = "";
     let mut body_start = 0;
@@ -137,30 +140,39 @@ fn append_group(
     Ok(())
 }
 
-/// Append each pool at a function boundary. The budget includes both its
-/// worst-case code and any intervening veneers inserted by branch relaxation.
-pub(super) fn append(codes: &mut [FuncCode]) -> Result<Vec<(u32, u32)>, CompileError> {
+/// Append each pool at a function boundary in physical `order` (the exact permutation passed to
+/// `assemble_functions_ordered`). The budget includes both its worst-case code and any intervening
+/// veneers inserted by branch relaxation.
+pub(super) fn append(
+    codes: &mut [FuncCode],
+    order: &[usize],
+) -> Result<Vec<(u32, u32)>, CompileError> {
+    debug_assert_eq!(codes.len(), order.len());
     // A pool group can cross one island whose sources start before the group.
     // Allow for that island separately from the veneers budgeted inside the
     // group. An oversized function is followed by a cut at its end, where
     // insertion shifts the next function and its entire pool together.
-    let incoming_veneers = codes.iter().map(veneer_budget).sum::<u64>().min(ISLAND_SPAN);
+    let incoming_veneers = order
+        .iter()
+        .map(|&fi| veneer_budget(&codes[fi]))
+        .sum::<u64>()
+        .min(ISLAND_SPAN);
     let limit = GROUP_LIMIT.min(BRANCH_REACH - incoming_veneers);
     let mut patches = Vec::new();
     let mut start = 0;
     let mut bytes = 0;
     let mut text_end = 0;
-    for i in 0..codes.len() {
-        let next = budget(&codes[i]);
+    for i in 0..order.len() {
+        let next = budget(&codes[order[i]]);
         if bytes + next > limit && i > start {
-            append_group(&mut codes[start..i], &mut text_end, &mut patches)?;
+            append_group(codes, &order[start..i], &mut text_end, &mut patches)?;
             start = i;
             bytes = 0;
         }
         bytes += next;
     }
-    if start < codes.len() {
-        append_group(&mut codes[start..], &mut text_end, &mut patches)?;
+    if start < order.len() {
+        append_group(codes, &order[start..], &mut text_end, &mut patches)?;
     }
     Ok(patches)
 }
@@ -210,9 +222,61 @@ mod tests {
     fn suffix_enters_shared_body_after_the_last_function() {
         let long = [1, 2, 3, 4, 5, 6, 7, 8];
         let mut codes = [code(&long), code(&long[4..])];
-        assert_eq!(append(&mut codes).unwrap(), [(0, 20), (16, 24)]);
+        assert_eq!(append(&mut codes, &[0, 1]).unwrap(), [(0, 20), (16, 24)]);
         assert!(codes.iter().all(|c| c.relocs.is_empty() && c.layout.len == 4));
         assert_eq!(&codes[1].text[4..12], &long);
         assert_eq!(&codes[1].text[12..], RET.to_le_bytes());
+    }
+
+    #[test]
+    fn non_identity_text_order_decodes_bl_targets_to_exact_pool_bodies() {
+        use super::super::{branch_islands, BRK0};
+        let long = [0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88];
+        let other = [0xaa, 0xbb, 0xcc, 0xdd];
+        // Build 3 functions with varied alignments and sizes, then reorder as [2, 0, 1].
+        let mut f0 = code(&long[4..]);
+        f0.align = 4;
+        // Pad f0 with a trailing RET so functions have distinct lengths.
+        f0.text.extend_from_slice(&RET.to_le_bytes());
+        f0.layout.len = f0.text.len() as u32;
+
+        let mut f1 = code(&other);
+        f1.align = 16;
+
+        let mut f2 = code(&long);
+        f2.align = 16;
+
+        let expected: [&[u8]; 3] = [&long[4..], &other, &long];
+        let order = [2usize, 0, 1];
+        let mut codes = alloc::vec![f0, f1, f2];
+        let patches = append(&mut codes, &order).unwrap();
+        let asm = crate::encode::assemble_functions_ordered(codes, BRK0.to_le_bytes(), &order);
+        let mut e = A64Emitter::new();
+        e.buf = asm.text;
+        let xret = e.pos();
+        let islands =
+            branch_islands::resolve(&mut e, &asm.func_fixups, &asm.layouts, &[], &[], xret)
+                .unwrap();
+        patch(&mut e, &islands, patches).unwrap();
+
+        // Decode every BL instruction from final `e.buf` and verify exact target bytes + RET.
+        for (fi, exp_body) in expected.iter().enumerate() {
+            let call_pc = islands.shifted(asm.layouts[fi].start) as usize;
+            let word = u32::from_le_bytes(e.buf[call_pc..call_pc + 4].try_into().unwrap());
+            assert_eq!(word >> 26, 0b100101, "func {fi} at {call_pc} must be BL");
+            let imm26 = (word & 0x03ff_ffff) as i32;
+            let signed_imm26 = (imm26 << 6) >> 6;
+            let target_pc = (call_pc as isize + (signed_imm26 as isize) * 4) as usize;
+            assert_eq!(
+                &e.buf[target_pc..target_pc + exp_body.len()],
+                *exp_body,
+                "func {fi} BL target mismatch"
+            );
+            assert_eq!(
+                &e.buf[target_pc + exp_body.len()..target_pc + exp_body.len() + 4],
+                &RET.to_le_bytes(),
+                "func {fi} BL target must end with RET"
+            );
+        }
     }
 }

@@ -1965,8 +1965,9 @@ fn assemble_code_inner(
     } else {
         super::native::a64_outline::OutlinedPool::default()
     };
-    let cold_calls = cold_pool::append(&mut codes)?;
-    let a = super::assemble_functions(codes, b);
+    let text_order = super::compute_text_order(&codes, prog);
+    let cold_calls = cold_pool::append(&mut codes, &text_order)?;
+    let a = super::assemble_functions_ordered(codes, b, &text_order);
     let mut layouts = a.layouts;
     let mut metas = a.metas;
     let mut e = A64Emitter::new();
