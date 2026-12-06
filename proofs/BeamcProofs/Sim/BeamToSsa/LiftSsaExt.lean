@@ -1073,6 +1073,25 @@ def exec (runtime : Runtime World) (p : Program) (s : State World) :
       else .stuck
     | none => .stuck
 
+/-- The extended primitive representation agrees with ordinary SSA when
+both use the same reference operator and unprotected failure continuation. -/
+theorem exec_reference_primitive (runtime : Runtime World) (p : Program)
+    (code : FullSsa.Program) (s : State World) (op : Spec.Prim)
+    (args : List FullSsa.Operand) (writes : List Nat) (failure : Option Nat) :
+    exec runtime p s (.primitive (.reference op) args writes failure) =
+      FullSsa.exec runtime code s (.prim ⟨op, args, writes, failure⟩) := by
+  simp only [exec, execPrimitive, Primitive.eval, FullSsa.exec, FullSsa.execPrim]
+  cases args.mapM (FullSsa.Operand.read s.frame.regs) with
+  | none => rfl
+  | some values =>
+    dsimp only
+    cases op.eval runtime s.currentModule s.process values with
+    | malformed => rfl
+    | failed => rfl
+    | values defs process events =>
+      dsimp only
+      cases FullSsa.bindResults s.frame.regs writes defs <;> rfl
+
 def step (runtime : Runtime World) (p : Program) (s : State World) : TracedStep (State World) :=
   match p with
   | .reference old => FullSsa.step runtime old s

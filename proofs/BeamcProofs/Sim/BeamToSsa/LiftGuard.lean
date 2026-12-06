@@ -719,6 +719,8 @@ def sourceStep (runtime : Runtime World) (program : SourceProgram)
     | some (.select instruction) => instruction.step runtime source
     | some (.raise instruction) => instruction.step source
     | some (.tailClosure fn args) =>
+      -- Preserve ordinary source behavior under a handler. Compiled tail
+      -- sites require an empty handler stack.
       FullBeam.exec runtime tables source (.callFun fn args
         (if source.frame.handlers.isEmpty then .tail else .keep 0))
     | some .missingClosure | none => .stuck

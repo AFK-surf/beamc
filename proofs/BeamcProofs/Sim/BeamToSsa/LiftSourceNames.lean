@@ -1,0 +1,268 @@
+import BeamcProofs.Sim.BeamToSsa.LiftIndirect
+
+namespace BeamcProofs.Sim.BeamToSsa.LiftSourceNames
+
+open Aeneas.Std BeamcCore.Opt Spec FullMachine LiftGuard LiftIndirect
+
+abbrev Names := List (Nat × Nat)
+abbrev ModuleNames := Nat → Names
+abbrev Plan := BeamcCore.Lift.ssa.program.LiftPlan
+
+/-- Install a projected source module beside the closure names from its
+actual prepared module context. The two atom tables must select the same
+module identifier. -/
+def preparedModule (link : Frontend.Linkage) (plan : Plan)
+    (literals : Nat → List (Option FullVal)) (index : Nat) :
+    Option (Nat × (SourceProgram × Names)) := do
+  let m ← plan.prog.modules.val[index]?
+  let mc ← plan.ctx.mods.val[index]?
+  let atom ← Frontend.atomId link m 0
+  if atom ≠ mc.mod_atom.val then none else
+    let source ← projectSource link m (literals index)
+    let names := closureNames m mc
+    if (names.map Prod.fst).Nodup ∧ (names.map Prod.snd).Nodup then
+      some (atom, source, names)
+    else none
+
+theorem prepared_module_at {link : Frontend.Linkage} {plan : Plan}
+    {literals : Nat → List (Option FullVal)} {index : Nat}
+    {m : beamc_core.beam.BeamModule} {mc : ssa.program.ModCtx} {p : SourceProgram}
+    (moduleAt : plan.prog.modules.val[index]? = some m)
+    (contextAt : plan.ctx.mods.val[index]? = some mc)
+    (named : Frontend.atomId link m 0 = some mc.mod_atom.val)
+    (sourceProjected : projectSource link m (literals index) = some p)
+    (forward : ((closureNames m mc).map Prod.fst).Nodup)
+    (backward : ((closureNames m mc).map Prod.snd).Nodup) :
+    preparedModule link plan literals index = some (mc.mod_atom.val, p, closureNames m mc) := by
+  simp [preparedModule, moduleAt, contextAt, named, sourceProjected, forward, backward]
+
+theorem prepared_module_no_alias {link : Frontend.Linkage} {plan : Plan}
+    {literals : Nat → List (Option FullVal)} {index module : Nat}
+    {p : SourceProgram} {names : Names}
+    (row : preparedModule link plan literals index = some (module, p, names)) :
+    (names.map Prod.fst).Nodup ∧ (names.map Prod.snd).Nodup := by
+  unfold preparedModule at row
+  obtain ⟨_, _, row⟩ := Option.bind_eq_some_iff.mp row
+  obtain ⟨_, _, row⟩ := Option.bind_eq_some_iff.mp row
+  obtain ⟨_, _, row⟩ := Option.bind_eq_some_iff.mp row
+  split at row
+  · cases row
+  · obtain ⟨_, _, row⟩ := Option.bind_eq_some_iff.mp row
+    dsimp only at row
+    split at row
+    · obtain ⟨_, _, rfl⟩ := Prod.mk.inj (Option.some.inj row)
+      assumption
+    · cases row
+
+private def code (p : SourceProgram) (module : Nat) : Array SourceInstruction :=
+  match p with
+  | .reference old => (old.code module).map .reference
+  | .extended _ rows => rows module
+
+private def combine (link : Frontend.Linkage) (entries : List (Nat × (SourceProgram × Names))) :
+    SourceProgram × ModuleNames :=
+  let tables : FullBeam.Program := {
+    code := fun _ => #[]
+    atomTable := link.names
+    exports := fun m f a =>
+      match entries.lookup m with
+      | some (p, _) => p.tables.exports m f a
+      | none => if link.builtin m f a then .builtin else .undefined
+    funs := fun m id => (entries.lookup m).bind fun (p, _) => p.tables.funs m id
+  }
+  let source : SourceProgram := .extended tables fun m =>
+    ((entries.lookup m).map fun (p, _) => code p m).getD #[]
+  (source, fun m => ((entries.lookup m).map Prod.snd).getD [])
+
+/-- Link all projected modules from the same plan as the lifter. Program code
+and closure name tables use the same module selection and retain source PCs.
+An ambiguous module atom or an ambiguous reverse closure name is rejected. -/
+def projectModules (link : Frontend.Linkage) (plan : Plan)
+    (literals : Nat → List (Option FullVal)) : Option (SourceProgram × ModuleNames) := do
+  let entries ← (List.range plan.prog.modules.val.length).mapM (preparedModule link plan literals)
+  if (entries.map Prod.fst).Nodup then some (combine link entries) else none
+
+private theorem prepared_entry_lookup {link : Frontend.Linkage} {plan : Plan}
+    {literals : Nat → List (Option FullVal)} {raw : SourceProgram} {names : ModuleNames}
+    {i m : Nat} {source : SourceProgram} {entries : Names}
+    (projected : projectModules link plan literals = some (raw, names))
+    (inside : i < plan.prog.modules.val.length)
+    (moduleRun : preparedModule link plan literals i = some (m, source, entries)) :
+    raw.tables.funs m = source.tables.funs m ∧ names m = entries ∧
+      ∀ pc, raw.fetch ⟨m, pc⟩ = source.fetch ⟨m, pc⟩ := by
+  unfold projectModules at projected
+  obtain ⟨rows, assembled, projected⟩ := Option.bind_eq_some_iff.mp projected
+  split at projected
+  · rename_i distinct
+    have collected := List.mapM_eq_some_iff_forall₂.mp assembled
+    have member : (m, source, entries) ∈ rows := by
+      have inRange : i ∈ List.range plan.prog.modules.val.length := List.mem_range.mpr inside
+      clear projected distinct assembled inside
+      generalize List.range plan.prog.modules.val.length = indexes at collected inRange
+      induction collected with
+      | nil => simp at inRange
+      | cons read _ ih =>
+        rcases List.mem_cons.mp inRange with same | later
+        · subst i
+          rw [moduleRun] at read
+          obtain rfl := Option.some.inj read
+          exact List.mem_cons_self
+        · exact List.mem_cons_of_mem _ (ih later)
+    have found : rows.lookup m = some (source, entries) := by
+      clear assembled collected projected
+      induction rows with
+      | nil => simp at member
+      | cons row rest ih =>
+        obtain ⟨atom, data⟩ := row
+        simp only [List.map_cons, List.nodup_cons] at distinct
+        rcases List.mem_cons.mp member with same | later
+        · cases same
+          simp
+        · have different : m ≠ atom := by
+            intro equal
+            exact distinct.1 (equal ▸ List.mem_map.mpr ⟨_, later, rfl⟩)
+          simp [List.lookup, beq_eq_false_iff_ne.mpr different, ih distinct.2 later]
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj projected)
+    refine ⟨by simp [SourceProgram.tables, found],
+      by simp [found], fun pc => ?_⟩
+    cases source <;> simp [found, code, SourceProgram.fetch]
+  · cases projected
+
+/-- The selected names and code come from the decoded module at the exact
+production context index. -/
+theorem project_module_at {link : Frontend.Linkage} {plan : Plan}
+    {literals : Nat → List (Option FullVal)} {raw : SourceProgram} {names : ModuleNames}
+    {i : Nat} {m : beamc_core.beam.BeamModule} {mc : ssa.program.ModCtx} {source : SourceProgram}
+    (projected : projectModules link plan literals = some (raw, names))
+    (moduleAt : plan.prog.modules.val[i]? = some m)
+    (contextAt : plan.ctx.mods.val[i]? = some mc)
+    (named : Frontend.atomId link m 0 = some mc.mod_atom.val)
+    (sourceProjected : projectSource link m (literals i) = some source)
+    (forward : ((closureNames m mc).map Prod.fst).Nodup)
+    (backward : ((closureNames m mc).map Prod.snd).Nodup) :
+    raw.tables.funs mc.mod_atom.val = source.tables.funs mc.mod_atom.val ∧
+      names mc.mod_atom.val = closureNames m mc ∧
+      ∀ pc, raw.fetch ⟨mc.mod_atom.val, pc⟩ = source.fetch ⟨mc.mod_atom.val, pc⟩ :=
+  prepared_entry_lookup projected (List.getElem?_eq_some_iff.mp moduleAt).1
+    (prepared_module_at moduleAt contextAt named sourceProjected forward backward)
+
+/-- Rebuild local function entries with the checked inverse names. The
+code mapping uses the target closure's defining module, even if it differs
+from the module of the current instruction. -/
+def canonicalModules (names : ModuleNames) (source : SourceProgram) : SourceProgram :=
+  let tables : FullBeam.Program := { source.tables with
+    funs := fun m id =>
+      (((names m).map Prod.swap).lookup id).bind (source.tables.funs m) }
+  let rename : SourceInstruction → SourceInstruction
+    | .reference (.exec (.makeFun (.local m index arity)) captures writes fail) =>
+      match (names m).lookup index with
+      | some id => .reference (.exec (.makeFun (.local m id arity)) captures writes fail)
+      | none => .missingClosure
+    | other => other
+  .extended tables fun m => (code source m).map rename
+
+theorem canonical_make_fun {source : SourceProgram} {names : ModuleNames}
+    {point : Point} {m index id arity : Nat} {args : List FullBeam.Src} {dst : Nat}
+    (fetched : source.fetch point = some (.reference (.exec (.makeFun (.local m index arity)) args [dst])))
+    (named : (names m).lookup index = some id) :
+    (canonicalModules names source).fetch point =
+      some (.reference (.exec (.makeFun (.local m id arity)) args [dst])) := by
+  have atCode : (code source point.modAtom)[point.pc]? =
+      some (.reference (.exec (.makeFun (.local m index arity)) args [dst])) := by
+    cases source <;> simpa [code, SourceProgram.fetch] using fetched
+  simp [canonicalModules, SourceProgram.fetch, atCode, named]
+
+private theorem lookup_member {α : Type} {rows : List (Nat × α)} {key : Nat} {item : α}
+    (found : rows.lookup key = some item) : (key, item) ∈ rows := by
+  induction rows with
+  | nil => simp at found
+  | cons row rest ih =>
+    obtain ⟨column, value⟩ := row
+    simp only [List.lookup] at found
+    split at found
+    · rename_i eq
+      obtain rfl := beq_iff_eq.mp eq
+      obtain rfl := Option.some.inj found
+      exact List.mem_cons_self
+    · exact List.mem_cons_of_mem _ (ih found)
+
+private theorem member_mapM {α β : Type} {map : α → Option β} {inputs : List α}
+    {rows : List β} {row : β} (paired : List.Forall₂ (fun i o => map i = some o) inputs rows)
+    (member : row ∈ rows) : ∃ i, map i = some row := by
+  induction paired with
+  | nil => simp at member
+  | cons ran _ ih =>
+    rcases List.mem_cons.mp member with same | later
+    · subst row
+      exact ⟨_, ran⟩
+    · exact ih later
+
+theorem project_names_unambiguous {link : Frontend.Linkage} {plan : Plan}
+    {literals : Nat → List (Option FullVal)} {raw : SourceProgram} {names : ModuleNames}
+    (projected : projectModules link plan literals = some (raw, names)) (module : Nat) :
+    ((names module).map Prod.fst).Nodup ∧ ((names module).map Prod.snd).Nodup := by
+  unfold projectModules at projected
+  obtain ⟨rows, assembled, projected⟩ := Option.bind_eq_some_iff.mp projected
+  split at projected
+  · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj projected)
+    cases found : rows.lookup module with
+    | none => simp [found]
+    | some data =>
+      obtain ⟨p, table⟩ := data
+      have member := lookup_member found
+      have collected := List.mapM_eq_some_iff_forall₂.mp assembled
+      obtain ⟨_, row⟩ := member_mapM collected member
+      simpa [found] using prepared_module_no_alias row
+  · cases projected
+
+theorem canonical_fun_at {source : SourceProgram} {names : ModuleNames}
+    {m index id : Nat} {entry : LocalFunEntry}
+    (forward : (names m).lookup index = some id)
+    (unambiguous : ((names m).map Prod.snd).Nodup)
+    (atEntry : source.tables.funs m index = some entry) :
+    (canonicalModules names source).tables.funs m id = some entry := by
+  have inverse : (((names m).map Prod.swap).map Prod.fst).Nodup := by
+    simpa [List.map_map, Function.comp_def] using unambiguous
+  have member : (id, index) ∈ (names m).map Prod.swap :=
+    List.mem_map.mpr ⟨(index, id), lookup_member forward, rfl⟩
+  have resolved := LiftIndirect.lookup_unique inverse member
+  change ((((names m).map Prod.swap).lookup id).bind (source.tables.funs m)) = some entry
+  rw [resolved]
+  exact atEntry
+
+/-- Name resolution uses the same code address, arity and capture width.
+The closure call event carries the identifier in the executing program's
+namespace, while the call enters the identical body and arguments. -/
+theorem canonical_local_call {World} {runtime : Runtime World} {source : SourceProgram}
+    {names : ModuleNames} {s : State World} {m index id : Nat}
+    {args captures : List FullVal} {entry : LocalFunEntry} (mode : CallMode)
+    (forward : (names m).lookup index = some id)
+    (unambiguous : ((names m).map Prod.snd).Nodup)
+    (atEntry : source.tables.funs m index = some entry)
+    (arity : entry.signature.arity = args.length)
+    (width : entry.signature.captures = captures.length) :
+    let canonical := (canonicalModules names source).tables
+    let origin := source.tables
+    let entered := enterCall (s.charge runtime 1).2 ⟨m, entry.pc⟩ (args ++ captures) mode
+    callFun runtime origin.exports origin.funs s (.fn (.local m index args.length) captures) args mode =
+      (entered.prepend [.evFunCall (.local m index args.length) args]).prepend (s.charge runtime 1).1 ∧
+    callFun runtime canonical.exports canonical.funs s (.fn (.local m id args.length) captures) args mode =
+      (entered.prepend [.evFunCall (.local m id args.length) args]).prepend (s.charge runtime 1).1 := by
+  have signature : entry.signature = ⟨args.length, captures.length⟩ := by
+    cases entry with
+    | mk pc signature =>
+      cases signature
+      simp_all
+  have mapped := canonical_fun_at (source := source) forward unambiguous atEntry
+  exact ⟨by simp [callFun, atEntry, signature], by simp [callFun, mapped, signature]⟩
+
+/-- The current observation erases internal runtime events while retaining
+closure identities. A nontrivial name change therefore needs a trace
+relation with a name translation. -/
+theorem closure_calls_observably_distinct {m index id arity : Nat} {args : List FullVal}
+    (renamed : index ≠ id) :
+    BeamcProofs.Opt.FullPassSound.eraseRuntimeEvents [.evFunCall (.local m index arity) args] ≠
+      BeamcProofs.Opt.FullPassSound.eraseRuntimeEvents [.evFunCall (.local m id arity) args] := by
+  simpa [BeamcProofs.Opt.FullPassSound.eraseRuntimeEvents] using renamed
+
+end BeamcProofs.Sim.BeamToSsa.LiftSourceNames
