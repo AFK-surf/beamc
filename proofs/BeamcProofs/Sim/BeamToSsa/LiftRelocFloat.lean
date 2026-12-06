@@ -17,22 +17,12 @@ private theorem relocating_float_read {base delta : U32} {input shiftedInput : L
   intro _ _ _ _ _ _ paired run movedRun
   exact read_unboxed_relocated paired sameContext prefixEq pool.baseEq (prepared _) run movedRun
 
-private def writeFloatResult (state : FnLift) (input : LiftInput) (dest : beam.BeamArg)
-    (value : ssa.ValId) (index : Usize) : LiftResult Unit :=
-  continueLift (FnLift.write state input dest value index) fun _ done => ok (.Ok (), done)
-
-private theorem write_float_result_relocates {base delta : U32} {input shiftedInput : LiftInput}
-    (dest : beam.BeamArg) (value : ssa.ValId) (index : Usize) :
-    RelocatingStep base delta (fun s => writeFloatResult s input dest value index)
-      (fun s => writeFloatResult s shiftedInput dest value index) :=
-  relocating_continue (relocating_write dest value index) (fun _ => done_step_relocates ())
-
 private def floatPrimWrite (state : FnLift) (input : LiftInput) (op : ssa.PrimOp)
     (ty : ssa.ValType) (args : alloc.vec.Vec ssa.ValId) (edge : Option ssa.BlockId)
     (dest : Result beam.BeamArg) (index : Usize) : LiftResult Unit := do
   let (value, emitted) ← FnLift.prim1 state op args ty edge
   let destination ← dest
-  writeFloatResult emitted input destination value index
+  writeOperand emitted input destination value index
 
 private theorem float_prim_write_relocates {base delta : U32} {input shiftedInput : LiftInput}
     (op : ssa.PrimOp) (ty : ssa.ValType) (args : alloc.vec.Vec ssa.ValId) (edge : Option ssa.BlockId)
@@ -43,7 +33,7 @@ private theorem float_prim_write_relocates {base delta : U32} {input shiftedInpu
   apply relocating_fresh (fresh := fun s => FnLift.prim1 s op args ty edge) prim1_relocated
   intro value
   apply relocating_bind; intro destination
-  exact write_float_result_relocates destination value index
+  exact write_operand_relocates destination value index
 
 private def checkedFloat (state : FnLift) (input : LiftInput) (op : ssa.PrimOp)
     (args : Slice ssa.ValId) (dest : Result beam.BeamArg) (index : Usize) : LiftResult Unit :=
@@ -90,10 +80,10 @@ private def moveFloatValue (state : FnLift) (input : LiftInput) (source dest : b
       floatPrimWrite ready input .FloatBox .Term (alloc.slice.Slice.into_vec args) none (ok dest) index
   | false, false =>
     continueLift (FnLift.read state input source index) fun value ready =>
-      writeFloatResult ready input dest value index
+      writeOperand ready input dest value index
   | _, true =>
     continueLift (FnLift.read_f state input source index) fun value ready =>
-      writeFloatResult ready input dest value index
+      writeOperand ready input dest value index
 
 private theorem move_float_value_relocates {base delta : U32} {input shiftedInput : LiftInput}
     (sameContext : input.mc = shiftedInput.mc) (pool : DataPoolRelocation input shiftedInput base)
@@ -109,10 +99,10 @@ private theorem move_float_value_relocates {base delta : U32} {input shiftedInpu
     exact float_prim_write_relocates .FloatBox .Term (alloc.slice.Slice.into_vec args) none (ok dest) index
   case false.false =>
     exact relocating_continue (relocating_read sameContext prepared source index)
-      (fun value => write_float_result_relocates dest value index)
+      (fun value => write_operand_relocates dest value index)
   all_goals
     exact relocating_continue (relocating_float_read sameContext pool prepared source index)
-      (fun value => write_float_result_relocates dest value index)
+      (fun value => write_operand_relocates dest value index)
 
 private def lowerFMove (state : FnLift) (input : LiftInput) (operands : Slice beam.BeamArg)
     (index : Usize) : LiftResult Unit := do
@@ -137,7 +127,7 @@ private theorem lower_fmove_eq (state : FnLift) (input : LiftInput) (operands : 
   unfold moveFloatValue
   cases floatRegister source <;> cases floatRegister dest <;>
     simp only [Bool.false_eq_true, ite_true, ite_false, continueLift,
-      writeFloatResult, floatPrimWrite, lift, bind_ok]
+      writeOperand, floatPrimWrite, lift, bind_ok]
   all_goals repeat' first
     | rfl
     | (apply bind_cont_congr; intro value)
@@ -234,7 +224,7 @@ private theorem float_family_eq (kind : FloatOpcode) (state : FnLift) (input : L
     unfold FnLift.lift_float
     beamc_lift_reduce_head
     try change Std.bind (ok (_ : ssa.FloatOp)) _ = _
-    simp only [floatBody, binaryFloatOp, checkedFloat, floatPrimWrite, writeFloatResult, continueLift,
+    simp only [floatBody, binaryFloatOp, checkedFloat, floatPrimWrite, writeOperand, continueLift,
       lift, bind_ok]
     repeat' first
       | rfl

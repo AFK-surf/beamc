@@ -72,6 +72,18 @@ theorem relocating_checked {base delta : U32}
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective movedRun)
   exact ⟨same paired read movedRead, paired⟩
 
+theorem relocating_state {base delta : U32} {left right : FnLift → Result FnLift}
+    {next movedNext : FnLift → LiftResult α}
+    (first : ∀ {source shifted after movedAfter}, RelatedStates base delta source shifted →
+      left source = ok after → right shifted = ok movedAfter → RelatedStates base delta after movedAfter)
+    (rest : RelocatingStep base delta next movedNext) :
+    RelocatingStep base delta (fun state => Std.bind (left state) next)
+      (fun state => Std.bind (right state) movedNext) := by
+  intro _ _ _ _ _ _ paired run movedRun
+  obtain ⟨_, leftRun, continued⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨_, rightRun, movedContinued⟩ := (bind_eq_ok _ _ _).mp movedRun
+  exact rest (first paired leftRun rightRun) continued movedContinued
+
 theorem relocating_fresh {base delta : U32} {fresh : FnLift → Result (α × FnLift)}
     {next movedNext : α → FnLift → LiftResult β}
     (introduce : ∀ {source shifted after movedAfter id movedId}, RelatedStates base delta source shifted →
@@ -145,7 +157,7 @@ theorem relocating_write {base delta : U32} {input shiftedInput : LiftInput}
   cases movedValue
   exact ⟨rfl, write_register_relocated paired run movedRun⟩
 
-private theorem relocating_fail {base delta : U32} {input shiftedInput : LiftInput}
+theorem relocating_fail {base delta : U32} {input shiftedInput : LiftInput}
     (sameCode : input.m = shiftedInput.m) (arg : beam.BeamArg) (index : Usize) :
     RelocatingStep base delta (fun s => FnLift.fail_edge s input arg index)
       (fun s => FnLift.fail_edge s shiftedInput arg index) :=
@@ -215,10 +227,20 @@ private theorem record_ref_relocated (source shifted : FnLift) {input shiftedInp
       · simp only [ite_eq_right two] at run movedRun
         exact core.result.Result.Ok.inj (Result.ok_injective (movedRun.symm.trans run))
 
+def writeOperand (state : FnLift) (input : LiftInput) (dest : beam.BeamArg)
+    (value : ssa.ValId) (index : Usize) : LiftResult Unit :=
+  continueLift (FnLift.write state input dest value index) fun _ done => ok (.Ok (), done)
+
+theorem write_operand_relocates {base delta : U32} {input shiftedInput : LiftInput}
+    (dest : beam.BeamArg) (value : ssa.ValId) (index : Usize) :
+    RelocatingStep base delta (fun s => writeOperand s input dest value index)
+      (fun s => writeOperand s shiftedInput dest value index) :=
+  relocating_continue (relocating_write dest value index) (fun _ => done_step_relocates ())
+
 def writeResult (state : FnLift) (input : LiftInput) (args : Slice beam.BeamArg)
     (destination : Usize) (value : ssa.ValId) (index : Usize) : LiftResult Unit := do
   let dest ← Slice.index_usize args destination
-  continueLift (FnLift.write state input dest value index) (fun _ next => ok (.Ok (), next))
+  writeOperand state input dest value index
 
 private theorem write_result_relocates {base delta : U32} {input shiftedInput : LiftInput}
     (args : Slice beam.BeamArg) (destination : Usize) (value : ssa.ValId) (index : Usize) :
@@ -227,19 +249,15 @@ private theorem write_result_relocates {base delta : U32} {input shiftedInput : 
   unfold writeResult
   apply relocating_bind
   intro dest
-  apply relocating_continue (relocating_write dest value index)
-  intro v _ _ _ _ x y paired run movedRun
-  obtain ⟨same, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
-  obtain ⟨movedSame, rfl⟩ := Prod.mk.inj (Result.ok_injective movedRun)
-  exact ⟨core.result.Result.Ok.inj (movedSame.symm.trans same), paired⟩
+  exact relocating_continue (relocating_write dest value index) (fun _ => done_step_relocates ())
 
-private def primitiveWrite (state : FnLift) (input : LiftInput) (operands : Slice beam.BeamArg)
+def primitiveWrite (state : FnLift) (input : LiftInput) (operands : Slice beam.BeamArg)
     (destination : Usize) (op : ssa.PrimOp) (args : alloc.vec.Vec ssa.ValId)
     (edge : Option ssa.BlockId) (index : Usize) : LiftResult Unit := do
   let (dst, emitted) ← FnLift.prim1 state op args .Term edge
   writeResult emitted input operands destination dst index
 
-private theorem primitive_write_relocates {base delta : U32} {input shiftedInput : LiftInput}
+theorem primitive_write_relocates {base delta : U32} {input shiftedInput : LiftInput}
     (operands : Slice beam.BeamArg) (destination : Usize) (op : ssa.PrimOp)
     (args : alloc.vec.Vec ssa.ValId) (edge : Option ssa.BlockId) (index : Usize) :
     RelocatingStep base delta (fun s => primitiveWrite s input operands destination op args edge index)
