@@ -1525,6 +1525,9 @@ impl Scheduler {
             if next.is_none() {
                 next = self.steal(rt, false);
             }
+            if next.is_none() && crate::io_poller::poll_nonblocking(self.id) {
+                next = self.pop();
+            }
             if let Some(pr) = next {
                 if spinning {
                     spinning = false;
@@ -1756,6 +1759,9 @@ impl Scheduler {
                 return SpinOutcome::FoundWork;
             }
             iter = iter.wrapping_add(1);
+            if iter & 15 == 0 && crate::io_poller::poll_nonblocking(self.id) {
+                return SpinOutcome::FoundWork;
+            }
             if iter & 3 == 0 {
                 let next_d = self.next_timer_deadline.load(Ordering::Relaxed);
                 if next_d != NO_TIMER_DEADLINE && next_d <= rt.now_ms() {
@@ -4797,6 +4803,108 @@ mod tests {
         assert!(
             !leaked,
             "wait_exit_channel on dead pid must not leak EXIT_WAITERS"
+        );
+    }
+
+    #[test]
+    fn mixed_cpu_bound_and_io_wakeup_keeps_bounded_p99_latency() {
+        use std::io::{Read, Write};
+        use std::os::fd::AsRawFd;
+        use std::os::unix::net::UnixStream;
+        use std::sync::atomic::AtomicBool;
+        use std::sync::Arc;
+
+        let rt = start(Config {
+            schedulers: 2,
+            ..Config::default()
+        });
+        let stop = Arc::new(AtomicBool::new(false));
+        let n_cpu = rt.schedulers.len();
+        for _ in 0..n_cpu {
+            let stop_flag = Arc::clone(&stop);
+            spawn_rust(
+                move |p| {
+                    while !stop_flag.load(Ordering::Relaxed) {
+                        p.bump_reds(64);
+                    }
+                },
+                SpawnOpts::default(),
+                None,
+            );
+        }
+
+        let (mut tx, rx) = UnixStream::pair().unwrap();
+        rx.set_nonblocking(true).unwrap();
+        let rx = Arc::new(Mutex::new(rx));
+
+        let done_tx = Arc::new(Mutex::new(Vec::<u64>::with_capacity(64)));
+        let done_cb = Arc::clone(&done_tx);
+        let responder = spawn_rust(
+            move |p| {
+                while let Some(msg) = p.receive_any(Some(Duration::from_secs(5))) {
+                    if msg == Eterm::OK {
+                        break;
+                    }
+                    if let Some(sent_ns) = msg.as_small() {
+                        let now = runtime().now_ns();
+                        done_cb
+                            .lock()
+                            .unwrap()
+                            .push(now.saturating_sub(sent_ns as u64));
+                    }
+                }
+            },
+            SpawnOpts::default(),
+            None,
+        );
+
+        let samples = 40usize;
+        for i in 0..samples {
+            let rx_cb = Arc::clone(&rx);
+            let sent_ns = rt.now_ns();
+            let fd = rx.lock().unwrap().as_raw_fd();
+            crate::io_poller::for_fd(fd)
+                .unwrap()
+                .watch(
+                    fd,
+                    crate::io_poller::Interest::Read,
+                    Box::new(move || {
+                        let mut buf = [0u8; 8];
+                        let _ = rx_cb.lock().unwrap().read(&mut buf);
+                        let _ = send(None, responder, Eterm::small(sent_ns as i64), false);
+                    }),
+                )
+                .unwrap();
+            tx.write_all(b"1").unwrap();
+            let expected = i + 1;
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while done_tx.lock().unwrap().len() < expected && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_micros(200));
+            }
+        }
+        // Wait for all samples to arrive.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while done_tx.lock().unwrap().len() < samples && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+
+        stop.store(true, Ordering::Relaxed);
+        let _ = send(None, responder, Eterm::OK, false);
+        let fd = rx.lock().unwrap().as_raw_fd();
+        crate::io_poller::for_fd(fd).unwrap().stop(fd);
+
+        let mut lats = done_tx.lock().unwrap().clone();
+        assert_eq!(
+            lats.len(),
+            samples,
+            "mixed CPU-bound + I/O wakeup must lose zero wakeups"
+        );
+        lats.sort_unstable();
+        let p99_ns = lats[(lats.len() * 99 / 100).min(lats.len() - 1)];
+        assert!(
+            p99_ns < 50_000_000,
+            "mixed CPU-bound + I/O wakeup p99 latency too high: {} us",
+            p99_ns / 1000
         );
     }
 }

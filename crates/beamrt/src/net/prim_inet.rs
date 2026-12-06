@@ -445,9 +445,9 @@ pub(crate) struct Driver {
     state: Mutex<State>,
 }
 
-/// Maximum capacity retained in `TCP_SEND_VEC` per thread. Oversized payloads (`> 64 KiB`)
-/// are dropped instead of returned to TLS so per-thread scratch memory stays bounded; if
-/// oversized and small sends alternate, the next small send simply allocates a fresh buffer
+/// Maximum capacity retained in `TCP_SEND_VEC` per thread. Buffers whose capacity exceeds
+/// `64 KiB` are dropped instead of returned to TLS so per-thread scratch memory stays bounded;
+/// if oversized and small sends alternate, the next small send simply allocates a fresh buffer
 /// (matching the uncached baseline without pinning large buffers in TLS).
 const SEND_SCRATCH_MAX_CAP: usize = 64 * 1024;
 
