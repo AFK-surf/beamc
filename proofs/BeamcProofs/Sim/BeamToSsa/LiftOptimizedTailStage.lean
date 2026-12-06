@@ -262,7 +262,7 @@ private theorem state_pc (runtime : Runtime World) (process : Process World) (va
     (i : Nat) (inside : i ≤ 5) : (pathState runtime process value i).frame.point.pc = i := by
   interval_cases i <;> with_unfolding_all rfl
 
-private theorem callee_join (plan : MergeBlocks.Output callee mergedCallee 1#u32) :
+theorem callee_join (plan : MergeBlocks.Output callee mergedCallee 1#u32) :
     ∃ edit : MergeBlocks.Join callee.blocks plan.rows 0#usize plan.initial plan.table,
       edit.b = 1#usize ∧ edit.predecessor = callee.blocks.val[0] ∧
       edit.successor = callee.blocks.val[1] ∧ plan.preds.val[edit.b.val]? = some 1#u32 := by

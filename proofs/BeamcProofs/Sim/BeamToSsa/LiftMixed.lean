@@ -3014,11 +3014,11 @@ theorem matched_integer_arithmetic (runtime : Runtime World) {core : ssa.SsaProg
     let t' := t.advance.withRegs (t.frame.regs.write targetDst value)
     LiftGuard.sourceStep runtime source s = .next [] s' ∧
       ObservedSteps core runtime source program s t [] [] s' t' ∧
-      EmissionSpan (LiftSsaExt.step runtime program) t [] t' ∧
+      LiftSsaExt.step runtime program t = .next [] t' ∧
       StatesAgree core program s' t' := by
   obtain ⟨beamRun, ssaRun⟩ := arithmetic_steps runtime source program s t kind src operands
     sourceDst targetDst (.int lhs) (.int rhs) sourceAt targetAt sourceRead targetRead
-  exact ⟨beamRun, ObservedSteps.pair_step beamRun ssaRun rfl, .single ssaRun, .inl active, agreement.saved, agreement.process⟩
+  exact ⟨beamRun, ObservedSteps.pair_step beamRun ssaRun rfl, ssaRun, .inl active, agreement.saved, agreement.process⟩
 
 /-- Register renaming and frame resets can advance a source PC without
 emitting a target instruction. Their effects are witnessed by the exact
@@ -3687,7 +3687,7 @@ inductive LocalStepSite (runtime : Runtime World) (source : LiftGuard.SourceProg
       FrameSite core
         (s.advance.withRegs (s.frame.regs.write sourceDst (LiftControl.arithmeticValue lhs rhs kind))).frame
         (t.advance.withRegs (t.frame.regs.write targetDst (LiftControl.arithmeticValue lhs rhs kind))).frame →
-      LocalStepSite runtime source program s t site
+      LocalStepSite runtime source program s t site (some 1)
   | call (call : CallSite) {width : Option Nat} {sourcePc targetPc : Nat} {args : List FullBeam.Src}
       {operands : List FullSsa.Operand} {values : List FullVal} {sourceMode targetMode : CallMode} :
       source.fetch s.frame.point = some (.reference (call.source sourcePc args sourceMode)) →
@@ -3803,11 +3803,11 @@ theorem LocalStepSite.simulate {runtime : Runtime World} {source : LiftGuard.Sou
     cases step
     exact ⟨raw, next, observed, .emitted span, agrees, trivial⟩
   | arithmetic kind sourceAt targetAt sourceRead targetRead active =>
-    obtain ⟨ran, observed, span, agrees⟩ := matched_integer_arithmetic runtime source program s t
+    obtain ⟨ran, observed, targetStep, agrees⟩ := matched_integer_arithmetic runtime source program s t
       kind _ _ _ _ _ _ sourceAt targetAt sourceRead targetRead agreement active
     rw [ran] at step
     cases step
-    exact ⟨[], _, observed, .emitted span, agrees, trivial⟩
+    exact ⟨[], _, observed, .emitted (.single targetStep), agrees, .cons targetStep (.nil _)⟩
   | call call sourceAt targetAt sourceArgs targetArgs resolves continuations callee =>
     obtain ⟨ran, raw, final, observed, span, agrees, count⟩ := matched_call_from_entry call
       sourceAt targetAt sourceArgs targetArgs resolves agreement continuations callee
