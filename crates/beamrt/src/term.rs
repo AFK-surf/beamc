@@ -1299,6 +1299,7 @@ enum CompareFrame {
         next: usize,
         exact: bool,
     },
+    TieBreak(Ordering),
 }
 
 /// Pending work for an iterative term traversal. Shallow terms never reach the allocator.
@@ -1453,7 +1454,7 @@ fn cmp_impl<const EQUALITY: bool>(
                         (false, false) => {
                             // OTP `erts/emulator/beam/utils.c`:
                             // - non-exact (`cmp` / `==`): module -> old_index -> old_uniq -> num_free -> env
-                            // - exact (`cmp_exact` / `=:=`, map keys): also compare full 16B `uniq` and `arity`.
+                            // - exact (`cmp_exact` / `=:=`, map keys): env first, then 16B `uniq` / `arity` tie-break.
                             let fa_ptr = a.word(0) as *const FunEntry;
                             let fb_ptr = b.word(0) as *const FunEntry;
                             let fa = unsafe { &*fa_ptr };
@@ -1465,22 +1466,30 @@ fn cmp_impl<const EQUALITY: bool>(
                             if o != Ordering::Equal {
                                 return o;
                             }
-                            if exact && fa_ptr != fb_ptr {
-                                let o = crate::program::fun_entry_uniq16(fa)
+                            let tie = if exact && fa_ptr != fb_ptr {
+                                crate::program::fun_entry_uniq16(fa)
                                     .cmp(&crate::program::fun_entry_uniq16(fb))
-                                    .then(fa.arity.cmp(&fb.arity));
-                                if o != Ordering::Equal {
-                                    return o;
-                                }
+                                    .then(fa.arity.cmp(&fb.arity))
+                            } else {
+                                Ordering::Equal
+                            };
+                            if EQUALITY && tie != Ordering::Equal {
+                                return tie;
                             }
                             let n = a.arity();
                             if n > 1 {
+                                if tie != Ordering::Equal {
+                                    stack.push(CompareFrame::TieBreak(tie));
+                                }
                                 for i in (2..n).rev() {
                                     stack.push_pair(a.word_term(i), b.word_term(i), exact);
                                 }
                                 a = a.word_term(1);
                                 b = b.word_term(1);
                                 continue;
+                            }
+                            if tie != Ordering::Equal {
+                                return tie;
                             }
                         }
                     }
@@ -1627,6 +1636,11 @@ fn cmp_impl<const EQUALITY: bool>(
                     if let Some(pair) = stack.flat_map_pair(ma, mb, next, map_exact) {
                         (a, b, exact) = pair;
                         break;
+                    }
+                }
+                Some(CompareFrame::TieBreak(o)) => {
+                    if o != Ordering::Equal {
+                        return o;
                     }
                 }
                 None => return Ordering::Equal,
@@ -2964,6 +2978,8 @@ pub(crate) mod tests {
         assert_eq!(cmp_exact(f_u2_e1, f_u1_e1), Ordering::Greater);
         assert_eq!(cmp(f_u1_e2, f_u2_e1), Ordering::Greater); // env [2] > [1]
         assert_eq!(cmp(f_a2_e1, f_u1_e2), Ordering::Less); // env [1] < [2] beats arity 2 > 1
+        assert_eq!(cmp_exact(f_u1_e2, f_u2_e1), Ordering::Greater); // exact: env precedes uniq16
+        assert_eq!(cmp_exact(f_a2_e1, f_u1_e2), Ordering::Less); // exact: env precedes arity
         let fun_map = crate::map::from_pairs(
             &mut heap,
             &[(f_u1_e1, Eterm::small(1)), (f_u2_e1, Eterm::small(2))],
