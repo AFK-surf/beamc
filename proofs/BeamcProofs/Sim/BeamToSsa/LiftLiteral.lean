@@ -3770,10 +3770,15 @@ def NamedCallOpcode (opcode : U16) : Prop :=
   (opcode = 4#u16 ∨ opcode = 5#u16 ∨ opcode = 6#u16 ∨
     opcode = 7#u16 ∨ opcode = 8#u16 ∨ opcode = 78#u16) ∨ opcode = 9#u16
 
+/-- BIF opcodes with operands, including the GC variants with a live-count operand. -/
+def NamedBifOpcode (opcode : U16) : Prop :=
+  opcode = 10#u16 ∨ opcode = 11#u16 ∨ opcode = 185#u16 ∨
+    opcode = 124#u16 ∨ opcode = 125#u16 ∨ opcode = 152#u16
+
 private theorem native_call_dispatch_parts {source after : FnLift} {input : LiftInput}
     {index block skip : Usize} {ins : beam.BeamInstr}
     (found : input.m.code.val[index.val]? = some ins)
-    (opcode : NamedCallOpcode ins.opcode)
+    (opcode : NamedCallOpcode ins.opcode ∨ NamedBifOpcode ins.opcode)
     (run : FnLift.lift_instr source input index block = ok (.Ok skip, after)) :
     0#usize = skip ∧
       FnLift.lift_named_call source input (alloc.vec.Vec.deref ins.args) ins.opcode index = ok (.Ok (), after) := by
@@ -3787,7 +3792,7 @@ private theorem native_call_dispatch_parts {source after : FnLift} {input : Lift
           Usize (core.convert.FromSame CompileError) residual
         ok (err, next)) := by
     rw [FnLift.lift_instr, LiftRegisters.indexed_of_getElem? input.m.code index ins found, bind_ok]
-    rcases opcode with (h | h | h | h | h | h) | h <;> rw [h] <;> rfl
+    rcases opcode with ((h | h | h | h | h | h) | h) | (h | h | h | h | h | h) <;> rw [h] <;> rfl
   rw [shape] at run
   obtain ⟨⟨res, next⟩, call, run⟩ := (bind_eq_ok _ _ _).mp run
   cases res with
@@ -3979,8 +3984,8 @@ theorem named_call_dispatch_relocated {base delta : U32} {source shifted after m
     (run : FnLift.lift_instr source input index block = ok (.Ok skip, after))
     (movedRun : FnLift.lift_instr shifted movedInput index block = ok (.Ok movedSkip, movedAfter)) :
     movedSkip = skip ∧ RelatedStates base delta after movedAfter := by
-  obtain ⟨rfl, call⟩ := native_call_dispatch_parts found (.inl opcode) run
-  obtain ⟨rfl, movedCall⟩ := native_call_dispatch_parts (sameCode ▸ found) (.inl opcode) movedRun
+  obtain ⟨rfl, call⟩ := native_call_dispatch_parts found (.inl (.inl opcode)) run
+  obtain ⟨rfl, movedCall⟩ := native_call_dispatch_parts (sameCode ▸ found) (.inl (.inl opcode)) movedRun
   refine ⟨rfl, ?_⟩
   rcases opcode with h | h | h | h | h | h
   · exact named_keep_relocated related sameCode sameContext (.inl h) call movedCall
@@ -3995,6 +4000,260 @@ private theorem bif_mfa_eq (left right : FnLift) (input movedInput : LiftInput)
     (operand : beam.BeamArg) (index : Usize) :
     FnLift.bif_mfa left input operand index = FnLift.bif_mfa right movedInput operand index := by
   simp only [FnLift.bif_mfa, sameCode, sameContext, FnLift.err]
+
+private def select_bif_arithmetic (state : FnLift) (input : LiftInput) (m f : U32)
+    (args : alloc.vec.Vec ssa.ValId) (edge : Option ssa.BlockId) :
+    Result (FnLift × Option ssa.lift.ArithmeticOp) := do
+  if core.option.Option.is_none edge then
+    if alloc.vec.Vec.len args = 2#usize then
+      let erlang ← Array.index_usize input.extra BeamcCore.Lift.ssa.program.XA_ERLANG
+      if m = erlang then
+        let k ← lift (UScalar.cast .Usize f)
+        let atom ← Slice.index_usize input.atoms k
+        let text ← alloc.string.String.Insts.CoreOpsDerefDerefStr.deref atom
+        let add ← Str.Insts.CoreCmpPartialEqStr.eq text (toStr "+")
+        if add then ok (state, some .Add) else
+          let sub ← Str.Insts.CoreCmpPartialEqStr.eq text (toStr "-")
+          if sub then ok (state, some .Sub) else
+            let mul ← Str.Insts.CoreCmpPartialEqStr.eq text (toStr "*")
+            let op ← if mul then ok (some ssa.lift.ArithmeticOp.Mul) else ok none
+            ok (state, op)
+      else ok (state, none)
+    else ok (state, none)
+  else ok (state, none)
+
+private theorem bif_arithmetic_selection {source shifted ready movedReady : FnLift}
+    {input shiftedInput : LiftInput} {m f : U32} {args : alloc.vec.Vec ssa.ValId}
+    {edge : Option ssa.BlockId} {chosen movedChosen : Option ssa.lift.ArithmeticOp}
+    (extra : input.extra = shiftedInput.extra) (atoms : input.atoms = shiftedInput.atoms)
+    (run : select_bif_arithmetic source input m f args edge = ok (ready, chosen))
+    (other : select_bif_arithmetic shifted shiftedInput m f args edge = ok (movedReady, movedChosen)) :
+    ready = source ∧ movedReady = shifted ∧ movedChosen = chosen := by
+  have finish {op : Option ssa.lift.ArithmeticOp}
+      (a : ok (source, op) = ok (ready, chosen)) (b : ok (shifted, op) = ok (movedReady, movedChosen)) :
+      ready = source ∧ movedReady = shifted ∧ movedChosen = chosen := by
+    obtain ⟨rfl, first⟩ := Prod.mk.inj (Result.ok_injective a)
+    obtain ⟨rfl, second⟩ := Prod.mk.inj (Result.ok_injective b)
+    exact ⟨rfl, rfl, second.symm.trans first⟩
+  unfold select_bif_arithmetic at run other
+  rw [← extra, ← atoms] at other
+  by_cases foundEdge : core.option.Option.is_none edge
+  · simp only [foundEdge, ite_true] at run other
+    by_cases two : alloc.vec.Vec.len args = 2#usize
+    · simp only [two, ite_true] at run other
+      obtain ⟨erlang, erlangAt, run⟩ := (bind_eq_ok _ _ _).mp run
+      rw [erlangAt, bind_ok] at other
+      by_cases erlangModule : m = erlang
+      · simp only [erlangModule, ite_true, lift, bind_ok] at run other
+        obtain ⟨atom, atomAt, run⟩ := (bind_eq_ok _ _ _).mp run
+        rw [atomAt, bind_ok] at other
+        obtain ⟨text, asText, run⟩ := (bind_eq_ok _ _ _).mp run
+        rw [asText, bind_ok] at other
+        obtain ⟨add, isAdd, run⟩ := (bind_eq_ok _ _ _).mp run
+        rw [isAdd, bind_ok] at other
+        cases add
+        · simp only [Bool.false_eq_true, ite_false] at run other
+          obtain ⟨sub, isSub, run⟩ := (bind_eq_ok _ _ _).mp run
+          rw [isSub, bind_ok] at other
+          cases sub
+          · simp only [Bool.false_eq_true, ite_false] at run other
+            obtain ⟨mul, isMul, run⟩ := (bind_eq_ok _ _ _).mp run
+            rw [isMul, bind_ok] at other
+            cases mul
+            · simp only [Bool.false_eq_true, ite_false, bind_ok] at run other
+              exact finish run other
+            · simp only [ite_true, bind_ok] at run other
+              exact finish run other
+          · exact finish run other
+        · exact finish run other
+      · simp only [erlangModule, ite_false] at run other
+        exact finish run other
+    · simp only [two, ite_false] at run other
+      exact finish run other
+  · simp only [foundEdge] at run other
+    exact finish run other
+
+private theorem bif_instruction_fixed {base delta : U32} {d : ssa.ValId} {m f : U32}
+    {args : alloc.vec.Vec ssa.ValId} {edge : Option ssa.BlockId}
+    {arithmetic : Option ssa.lift.ArithmeticOp} {ins : ssa.SsaInstr}
+    (built : ssa.lift.bif_instr d m f args edge arithmetic = ok ins) :
+    RebasedInstr base delta ins ins := by
+  cases arithmetic with
+  | none =>
+    obtain rfl := (Result.ok_injective built).symm
+    rfl
+  | some op =>
+    cases op <;> simp only [ssa.lift.bif_instr] at built <;>
+      obtain ⟨_, _, built⟩ := (bind_eq_ok _ _ _).mp built <;>
+      obtain ⟨_, _, built⟩ := (bind_eq_ok _ _ _).mp built <;>
+      obtain rfl := (Result.ok_injective built).symm <;> rfl
+
+private def emit_bif_result (state : FnLift) (input : LiftInput) (m f : U32)
+    (args : alloc.vec.Vec ssa.ValId) (edge : Option ssa.BlockId) (dst : beam.BeamArg)
+    (index : Usize) : Result (core.result.Result Unit CompileError × FnLift) := do
+  let (value, prepared) ← FnLift.new_val state .Term
+  let (ready, chosen) ← select_bif_arithmetic prepared input m f args edge
+  let ins ← ssa.lift.bif_instr value m f args edge chosen
+  let emitted ← FnLift.emit ready ins
+  FnLift.write emitted input dst value index
+
+private theorem emit_bif_result_relocated {base delta : U32} {source shifted after movedAfter : FnLift}
+    {input movedInput : LiftInput} {m f : U32} {args : alloc.vec.Vec ssa.ValId}
+    {edge : Option ssa.BlockId} {dst : beam.BeamArg} {index : Usize}
+    (related : RelatedStates base delta source shifted)
+    (extra : input.extra = movedInput.extra) (atoms : input.atoms = movedInput.atoms)
+    (run : emit_bif_result source input m f args edge dst index = ok (.Ok (), after))
+    (other : emit_bif_result shifted movedInput m f args edge dst index = ok (.Ok (), movedAfter)) :
+    RelatedStates base delta after movedAfter := by
+  unfold emit_bif_result at run other
+  obtain ⟨⟨value, allocated⟩, allocate, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨⟨movedValue, movedAllocated⟩, movedAllocate, other⟩ := (bind_eq_ok _ _ _).mp other
+  obtain ⟨valueEq, allocatedPair⟩ := new_value_relocated related allocate movedAllocate
+  simp only [uncurry_apply_pair] at run other
+  rw [valueEq] at other
+  obtain ⟨⟨ready, chosen⟩, choose, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨⟨movedReady, movedChosen⟩, movedChoose, other⟩ := (bind_eq_ok _ _ _).mp other
+  obtain ⟨readyEq, movedReadyEq, choiceEq⟩ := bif_arithmetic_selection extra atoms choose movedChoose
+  simp only [uncurry_apply_pair] at run other
+  rw [readyEq] at run
+  rw [movedReadyEq, choiceEq] at other
+  obtain ⟨ins, build, run⟩ := (bind_eq_ok _ _ _).mp run
+  rw [build, bind_ok] at other
+  obtain ⟨emitted, emit, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨movedEmitted, movedEmit, other⟩ := (bind_eq_ok _ _ _).mp other
+  exact write_register_relocated (emit_relocated allocatedPair (bif_instruction_fixed build) emit movedEmit) run other
+
+private theorem lift_bif_relocated {base delta : U32} {source shifted after movedAfter : FnLift}
+    {input movedInput : LiftInput} {failure bifArg dst : beam.BeamArg}
+    {operands : Slice beam.BeamArg} {index : Usize}
+    (related : RelatedStates base delta source shifted) (sameCode : input.m = movedInput.m)
+    (sameContext : input.mc = movedInput.mc) (extra : input.extra = movedInput.extra)
+    (atoms : input.atoms = movedInput.atoms)
+    (prepared : ∀ state i root, FnLift.lit_root state input i = ok root → root.val < base.val)
+    (run : FnLift.lift_bif source input failure bifArg operands dst index = ok (.Ok (), after))
+    (other : FnLift.lift_bif shifted movedInput failure bifArg operands dst index = ok (.Ok (), movedAfter)) :
+    RelatedStates base delta after movedAfter := by
+  unfold FnLift.lift_bif at run other
+  rw [← bif_mfa_eq source shifted input movedInput sameCode sameContext bifArg index] at other
+  obtain ⟨mfa, resolved, run⟩ := (bind_eq_ok _ _ _).mp run
+  rw [resolved, bind_ok] at other
+  cases mfa with
+  | Err err =>
+    simp [core.result.Result.Insts.CoreOpsTry.branch,
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+  | Ok mfa =>
+    obtain ⟨m, f⟩ := mfa
+    simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run other
+    obtain ⟨⟨status, ready⟩, read, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨⟨mStatus, movedReady⟩, mRead, other⟩ := (bind_eq_ok _ _ _).mp other
+    cases status with
+    | Err err =>
+      simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+    | Ok values =>
+      cases mStatus with
+      | Err err =>
+        simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at other
+      | Ok movedValues =>
+        obtain ⟨valuesEq, readPair⟩ := read_list_relocated related sameContext (prepared source) read mRead
+        simp only [uncurry_apply_pair, bind_ok] at run other
+        rw [valuesEq] at other
+        have effects := congrArg FnLift.effs readPair.fields
+        have info := congrArg FnLift.fi readPair.fields
+        change movedReady.effs = ready.effs at effects
+        change movedReady.fi = ready.fi at info
+        have effEq : FnLift.eff movedReady index = FnLift.eff ready index := by
+          simp only [FnLift.eff, effects, info]
+        rw [effEq] at other
+        obtain ⟨effect, fetched, run⟩ := (bind_eq_ok _ _ _).mp run
+        rw [fetched, bind_ok] at other
+        by_cases total : effect.bif_total
+        · simp only [total, ite_true] at run other
+          change emit_bif_result ready input m f values none dst index = _ at run
+          change emit_bif_result movedReady movedInput m f values none dst index = _ at other
+          exact emit_bif_result_relocated readPair extra atoms run other
+        · simp only [total] at run other
+          obtain ⟨⟨status, withEdge⟩, failEdge, run⟩ := (bind_eq_ok _ _ _).mp run
+          obtain ⟨⟨mStatus, movedWithEdge⟩, movedFailEdge, other⟩ := (bind_eq_ok _ _ _).mp other
+          cases status with
+          | Err err =>
+            simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+          | Ok edge =>
+            cases mStatus with
+            | Err err =>
+              simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at other
+            | Ok movedEdge =>
+              obtain ⟨edgeEq, edgePair⟩ := fail_edge_relocated readPair sameCode failEdge movedFailEdge
+              simp only [uncurry_apply_pair, bind_ok] at run other
+              rw [edgeEq] at other
+              change emit_bif_result withEdge input m f values edge dst index = _ at run
+              change emit_bif_result movedWithEdge movedInput m f values edge dst index = _ at other
+              exact emit_bif_result_relocated edgePair extra atoms run other
+
+private def named_bif_operands (gc : Bool) (args : Slice beam.BeamArg) :
+    Result (beam.BeamArg × beam.BeamArg × Slice beam.BeamArg × beam.BeamArg) := do
+  let n ← Slice.len args - (if gc then 4#usize else 3#usize)
+  let failure ← Slice.index_usize args 0#usize
+  let bifArg ← Slice.index_usize args (if gc then 2#usize else 1#usize)
+  let start := if gc then 3#usize else 2#usize
+  let stop ← start + n
+  let values ← core.slice.index.Slice.index (core.slice.index.SliceIndexRangeUsizeSlice beam.BeamArg)
+    args { start, «end» := stop }
+  let last ← Slice.len args - 1#usize
+  let dst ← Slice.index_usize args last
+  ok (failure, bifArg, values, dst)
+
+private theorem named_bif_parts {state after : FnLift} {input : LiftInput}
+    {args : Slice beam.BeamArg} {op : U16} {index : Usize} (opcode : NamedBifOpcode op)
+    (run : FnLift.lift_named_call state input args op index = ok (.Ok (), after)) :
+    ∃ failure bifArg values dst,
+      named_bif_operands (op = 124#u16 || op = 125#u16 || op = 152#u16) args =
+        ok (failure, bifArg, values, dst) ∧
+      FnLift.lift_bif state input failure bifArg values dst index = ok (.Ok (), after) := by
+  have shape : FnLift.lift_named_call state input args op index = (do
+      let (failure, bifArg, values, dst) ←
+        named_bif_operands (op = 124#u16 || op = 125#u16 || op = 152#u16) args
+      let (status, next) ← FnLift.lift_bif state input failure bifArg values dst index
+      let flow ← core.result.Result.Insts.CoreOpsTry.branch status
+      match flow with
+      | .Continue _ => ok (core.result.Result.Ok (), next)
+      | .Break residual => do
+        let error ← core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          Unit (core.convert.FromSame CompileError) residual
+        ok (error, next)) := by
+    rcases opcode with which | which | which | which | which | which <;> subst op <;>
+      simp only [named_bif_operands, Std.bind_assoc, bind_ok, uncurry_apply_pair] <;> rfl
+  rw [shape] at run
+  obtain ⟨⟨failure, bifArg, values, dst⟩, operands, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨⟨status, next⟩, lifted, run⟩ := (bind_eq_ok _ _ _).mp run
+  cases status with
+  | Err err =>
+    simp [core.result.Result.Insts.CoreOpsTry.branch,
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+  | Ok value =>
+    cases value
+    simp [core.result.Result.Insts.CoreOpsTry.branch] at run
+    subst next
+    exact ⟨failure, bifArg, values, dst, operands, lifted⟩
+
+/-- The BIF1–3 and GC_BIF1–3 dispatch paths preserve emission across
+literal relocation, including arithmetic specialization and the failure edge. -/
+theorem argument_bif_dispatch_relocated {base delta : U32} {source shifted after movedAfter : FnLift}
+    {input movedInput : LiftInput} {index block skip movedSkip : Usize} {ins : beam.BeamInstr}
+    (related : RelatedStates base delta source shifted) (sameCode : input.m = movedInput.m)
+    (sameContext : input.mc = movedInput.mc) (extra : input.extra = movedInput.extra)
+    (atoms : input.atoms = movedInput.atoms)
+    (prepared : ∀ state i root, FnLift.lit_root state input i = ok root → root.val < base.val)
+    (found : input.m.code.val[index.val]? = some ins)
+    (opcode : NamedBifOpcode ins.opcode)
+    (run : FnLift.lift_instr source input index block = ok (.Ok skip, after))
+    (movedRun : FnLift.lift_instr shifted movedInput index block = ok (.Ok movedSkip, movedAfter)) :
+    movedSkip = skip ∧ RelatedStates base delta after movedAfter := by
+  obtain ⟨rfl, lifted⟩ := native_call_dispatch_parts found (.inr opcode) run
+  obtain ⟨rfl, movedLifted⟩ := native_call_dispatch_parts (sameCode ▸ found) (.inr opcode) movedRun
+  obtain ⟨failure, bifArg, values, dst, operands, result⟩ := named_bif_parts opcode lifted
+  obtain ⟨mFailure, mBifArg, mValues, mDst, movedOperands, movedResult⟩ := named_bif_parts opcode movedLifted
+  obtain ⟨rfl, rfl, rfl, rfl⟩ := Result.ok_injective (operands.symm.trans movedOperands)
+  exact ⟨rfl, lift_bif_relocated related sameCode sameContext extra atoms prepared result movedResult⟩
 
 private theorem named_bif0_relocated {base delta : U32} {source shifted after movedAfter : FnLift}
     {input movedInput : LiftInput} {index : Usize} {args : Slice beam.BeamArg}
@@ -4049,8 +4308,8 @@ theorem bif0_dispatch_relocated {base delta : U32} {source shifted after movedAf
     (run : FnLift.lift_instr source input index block = ok (.Ok skip, after))
     (movedRun : FnLift.lift_instr shifted movedInput index block = ok (.Ok movedSkip, movedAfter)) :
     movedSkip = skip ∧ RelatedStates base delta after movedAfter := by
-  obtain ⟨rfl, call⟩ := native_call_dispatch_parts found (Or.inr opcode) run
-  obtain ⟨rfl, movedCall⟩ := native_call_dispatch_parts (sameCode ▸ found) (Or.inr opcode) movedRun
+  obtain ⟨rfl, call⟩ := native_call_dispatch_parts found (.inl (.inr opcode)) run
+  obtain ⟨rfl, movedCall⟩ := native_call_dispatch_parts (sameCode ▸ found) (.inl (.inr opcode)) movedRun
   rw [opcode] at call movedCall
   exact ⟨rfl, named_bif0_relocated related sameCode sameContext call movedCall⟩
 
@@ -6105,12 +6364,22 @@ def DispatchRelocated (input shiftedInput : LiftInput) (base delta : U32) : Prop
     FnLift.lift_instr moved shiftedInput index block = ok (.Ok movedSkip, movedOutput) →
     skip = movedSkip ∧ RelatedStates base delta output movedOutput
 
-/-- A successful pair whose source instruction is outside the named call
-family is the only remaining obligation for the dispatch induction. -/
+/-- Opcode families whose relocation follows from a shared module context
+and the prepared literal-root bounds. -/
+def RelocatedOpcode (opcode : U16) : Prop :=
+  NamedCallOpcode opcode ∨ NamedBifOpcode opcode ∨
+    (opcode = 64#u16 ∨ opcode = 69#u16 ∨ opcode = 164#u16 ∨ opcode = 66#u16 ∨
+      opcode = 65#u16 ∨ ∃ head : Bool, opcode = (if head then 162#u16 else 163#u16)) ∨
+    (∃ kind : ssa.CmpOp, opcode.val = LiftCompare.comparisonOpcode kind) ∨
+    (opcode = 63#u16 ∨ opcode = 105#u16) ∨ (opcode = 12#u16 ∨ opcode = 18#u16) ∨
+    (opcode = 1#u16 ∨ opcode = 94#u16 ∨ opcode = 95#u16 ∨ opcode = 149#u16)
+
+/-- Only successful paired dispatches outside the proved cases require
+an additional relocation argument. -/
 def RemainingDispatchRelocated (input shiftedInput : LiftInput) (base delta : U32) : Prop :=
   ∀ index block ins before moved output movedOutput skip movedSkip,
     input.m.code.val[index.val]? = some ins →
-    ¬ NamedCallOpcode ins.opcode →
+    ¬ RelocatedOpcode ins.opcode →
     RelatedStates base delta before moved →
     FnLift.lift_instr before input index block = ok (.Ok skip, output) →
     FnLift.lift_instr moved shiftedInput index block = ok (.Ok movedSkip, movedOutput) →
@@ -6119,6 +6388,8 @@ def RemainingDispatchRelocated (input shiftedInput : LiftInput) (base delta : U3
 /-- Discharge the covered cases at the instruction selected by production. -/
 theorem dispatch_relocated_of_remaining {input shiftedInput : LiftInput} {base delta : U32}
     (sameCode : input.m = shiftedInput.m) (sameContext : input.mc = shiftedInput.mc)
+    (extra : input.extra = shiftedInput.extra) (atoms : input.atoms = shiftedInput.atoms)
+    (prepared : ∀ state k root, FnLift.lit_root state input k = ok root → root.val < base.val)
     (remaining : RemainingDispatchRelocated input shiftedInput base delta) :
     DispatchRelocated input shiftedInput base delta := by
   intro index block before moved output movedOutput skip movedSkip related run movedRun
@@ -6128,14 +6399,27 @@ theorem dispatch_relocated_of_remaining {input shiftedInput : LiftInput} {base d
   obtain ⟨inside, item⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ read
   have found : input.m.code.val[index.val]? = some ins :=
     (List.getElem?_eq_getElem inside).trans (congrArg some item.symm)
-  by_cases covered : NamedCallOpcode ins.opcode
-  · rcases covered with call | zeroArg
-    · obtain ⟨advance, after⟩ :=
-        named_call_dispatch_relocated related sameCode sameContext found call run movedRun
-      exact ⟨advance.symm, after⟩
-    · obtain ⟨advance, after⟩ :=
-        bif0_dispatch_relocated related sameCode sameContext found zeroArg run movedRun
-      exact ⟨advance.symm, after⟩
+  have close (result : movedSkip = skip ∧ RelatedStates base delta output movedOutput) :
+      skip = movedSkip ∧ RelatedStates base delta output movedOutput :=
+    ⟨result.1.symm, result.2⟩
+  by_cases covered : RelocatedOpcode ins.opcode
+  · rcases covered with (call | zeroArg) | arguments |
+      (move | cons | tuple | projection | list | ⟨head, consProjection⟩) |
+      ⟨kind, comparison⟩ | handlerEnd | frame | metadata
+    · exact close (named_call_dispatch_relocated related sameCode sameContext found call run movedRun)
+    · exact close (bif0_dispatch_relocated related sameCode sameContext found zeroArg run movedRun)
+    · exact close (argument_bif_dispatch_relocated related sameCode sameContext extra atoms
+        prepared found arguments run movedRun)
+    · exact close (move_dispatch_relocated related sameCode sameContext (prepared before) found move run movedRun)
+    · exact close (cons_dispatch_relocated related sameCode sameContext (prepared before) found cons run movedRun)
+    · exact close (tuple_dispatch_relocated related sameCode sameContext (prepared before) found tuple run movedRun)
+    · exact close (tuple_projection_relocated related sameCode sameContext (prepared before) found projection run movedRun)
+    · exact close (get_list_relocated related sameCode sameContext (prepared before) found list run movedRun)
+    · exact close (cons_projection_relocated related sameCode sameContext (prepared before) found consProjection run movedRun)
+    · exact close (comparison_dispatch_relocated related sameCode sameContext (prepared before) found comparison run movedRun)
+    · exact close (handler_end_relocated related sameCode found handlerEnd run movedRun)
+    · exact close (stack_dispatch_relocated related sameCode found frame run movedRun)
+    · exact close (inert_metadata_relocated related sameCode found metadata run movedRun)
   · exact remaining index block ins before moved output movedOutput skip movedSkip found covered related run movedRun
 
 /-- Preparation, synthetic entry, and the complete production block loop
