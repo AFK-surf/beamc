@@ -1453,15 +1453,13 @@ macro_rules! compiled_thunks {
         #[no_mangle]
         pub unsafe extern "C" fn $name() {
             // The private queue belongs to this process. Like recv_peek_impl,
-            // defer ordinary signals until the scan runs out of messages.
+            // defer ordinary signals and pending exits until the scan runs out of messages.
             // The acquire read of the hint pairs with the producer's store
             // after it enqueues a priority signal.
             #[cfg(target_arch = "x86_64")]
             core::arch::naked_asm!(
                 ".p2align 6",
                 "cmp qword ptr [r15 + {hint}], 0",
-                "jne 2f",
-                "cmp byte ptr [r15 + {exit}], {no_exit}",
                 "jne 2f",
                 "cmp qword ptr [r15 + {prio_len}], 0",
                 "jne 2f",
@@ -1476,9 +1474,8 @@ macro_rules! compiled_thunks {
                 "mov r10d, [rcx + {node_next}]",
                 "cmp rax, {non_value}",
                 "je 1f",
-                "mov [r15 + {next}], r10d",
-                "mov byte ptr [r15 + {peeked}], {ordinary}",
-                "inc qword ptr [r15 + {examined}]",
+                "bts r10, 32",
+                "mov [r15 + {next}], r10",
                 "ret",
                 "1:",
                 "cmp r10d, {nil}",
@@ -1491,16 +1488,17 @@ macro_rules! compiled_thunks {
                 "cmp rax, {non_value}",
                 "je 1b",
                 "mov [r15 + {ord}], ecx",
-                "mov [r15 + {next}], r10d",
-                "mov byte ptr [r15 + {peeked}], {ordinary}",
-                "inc qword ptr [r15 + {examined}]",
+                "bts r10, 32",
+                "mov [r15 + {next}], r10",
                 "ret",
                 "3:",
                 "mov [r15 + {ord}], r10d",
                 "30:",
+                "cmp byte ptr [r15 + {exit}], {no_exit}",
+                "jne 2f",
                 "cmp qword ptr [r15 + {inbound_head}], 0",
                 "jne 2f",
-                "mov byte ptr [r15 + {peeked}], {none}",
+                "mov dword ptr [r15 + {peeked}], {none}",
                 "mov rax, {non_value}",
                 "ret",
                 "2:",
@@ -1523,8 +1521,6 @@ macro_rules! compiled_thunks {
                 next = const MAILBOX_OFFSET + scan::NEXT,
                 peeked = const MAILBOX_OFFSET + scan::PEEKED,
                 none = const scan::NONE,
-                ordinary = const scan::ORDINARY,
-                examined = const MAILBOX_OFFSET + scan::EXAMINED,
                 slow = sym recv_peek_on_os,
             );
             #[cfg(target_arch = "aarch64")]
@@ -1533,9 +1529,6 @@ macro_rules! compiled_thunks {
                 "add x9, x28, #{hint}",
                 "ldar x9, [x9]",
                 "cbnz x9, 2f",
-                "ldrb w9, [x28, #{exit}]",
-                "cmp w9, #{no_exit}",
-                "b.ne 2f",
                 "add x9, x28, #{mailbox}",
                 "ldr x10, [x9, #{prio_len}]",
                 "cbnz x10, 2f",
@@ -1549,12 +1542,8 @@ macro_rules! compiled_thunks {
                 "ldr w10, [x11, #{node_next}]",
                 "cmp x0, #{non_value}",
                 "b.eq 1f",
-                "str w10, [x9, #{next}]",
-                "mov w10, #{ordinary}",
-                "strb w10, [x9, #{peeked}]",
-                "ldr x10, [x9, #{examined}]",
-                "add x10, x10, #1",
-                "str x10, [x9, #{examined}]",
+                "orr x10, x10, #0x100000000",
+                "str x10, [x9, #{next}]",
                 "ret",
                 "1:",
                 "cmp w10, w12",
@@ -1566,20 +1555,19 @@ macro_rules! compiled_thunks {
                 "cmp x0, #{non_value}",
                 "b.eq 1b",
                 "str w14, [x9, #{ord}]",
-                "str w10, [x9, #{next}]",
-                "mov w10, #{ordinary}",
-                "strb w10, [x9, #{peeked}]",
-                "ldr x10, [x9, #{examined}]",
-                "add x10, x10, #1",
-                "str x10, [x9, #{examined}]",
+                "orr x10, x10, #0x100000000",
+                "str x10, [x9, #{next}]",
                 "ret",
                 "3:",
                 "str w10, [x9, #{ord}]",
                 "30:",
+                "ldrb w11, [x28, #{exit}]",
+                "cmp w11, #{no_exit}",
+                "b.ne 2f",
                 "add x11, x28, #{inbound_head}",
                 "ldar x11, [x11]",
                 "cbnz x11, 2f",
-                "strb wzr, [x9, #{peeked}]",
+                "str wzr, [x9, #{peeked}]",
                 "mov x0, #{non_value}",
                 "ret",
                 "2:",
@@ -1602,8 +1590,6 @@ macro_rules! compiled_thunks {
                 node_next = const scan::NODE_NEXT,
                 next = const scan::NEXT,
                 peeked = const scan::PEEKED,
-                ordinary = const scan::ORDINARY,
-                examined = const scan::EXAMINED,
                 slow = sym recv_peek_on_os,
             );
         }
@@ -1620,20 +1606,20 @@ macro_rules! compiled_thunks {
             #[cfg(target_arch = "x86_64")]
             core::arch::naked_asm!(
                 ".p2align 6",
-                "movzx eax, byte ptr [r15 + {peeked}]",
-                "cmp eax, {ordinary}",
+                "mov r10, [r15 + {next}]",
+                "mov rcx, r10",
+                "shr rcx, 32",
+                "cmp ecx, {ordinary}",
                 "jne 2f",
-                "mov r10d, [r15 + {next}]",
                 "mov [r15 + {ord}], r10d",
-                "mov byte ptr [r15 + {peeked}], {none}",
+                "mov dword ptr [r15 + {peeked}], {none}",
                 "xor eax, eax",
                 "ret",
                 "2:",
-                "cmp eax, {none}",
+                "cmp ecx, {none}",
                 "je 3f",
-                "mov r10d, [r15 + {next}]",
                 "mov [r15 + {prio}], r10d",
-                "mov byte ptr [r15 + {peeked}], {none}",
+                "mov dword ptr [r15 + {peeked}], {none}",
                 "3:",
                 "xor eax, eax",
                 "ret",
@@ -1648,20 +1634,19 @@ macro_rules! compiled_thunks {
             core::arch::naked_asm!(
                 ".p2align 6",
                 "add x9, x28, #{mailbox}",
-                "ldrb w10, [x9, #{peeked}]",
+                "ldr x11, [x9, #{next}]",
+                "lsr x10, x11, #32",
                 "cmp w10, #{ordinary}",
                 "b.ne 2f",
-                "ldr w11, [x9, #{next}]",
                 "str w11, [x9, #{ord}]",
-                "strb wzr, [x9, #{peeked}]",
+                "str wzr, [x9, #{peeked}]",
                 "mov x0, xzr",
                 "ret",
                 "2:",
                 "cmp w10, #{none}",
                 "b.eq 3f",
-                "ldr w11, [x9, #{next}]",
                 "str w11, [x9, #{prio}]",
-                "strb wzr, [x9, #{peeked}]",
+                "str wzr, [x9, #{peeked}]",
                 "3:",
                 "mov x0, xzr",
                 "ret",
@@ -1832,8 +1817,22 @@ macro_rules! compiled_thunks {
                 "jnz 11f",
                 "mov r10, [rsi - {boxed}]",
                 "mov r11, [rdx - {boxed}]",
+                // Fast path 0: 2-word local HDR_REF (word 0 is unique identity;
+                // word 1 is alias routing state, ignored by exact equality).
+                // Hoisted ahead of bitstrings so selective-receive `{^Ref, ...}` scans
+                // stay straight-line in the entry cache line with zero taken jumps.
+                "cmp r10, {ref2}",
+                "jne 8f",
+                "cmp r11, {ref2}",
+                "jne 7f",
+                "mov r10, [rsi + {first}]",
+                "xor eax, eax",
+                "cmp r10, [rdx + {first}]",
+                "setne al",
+                "ret",
                 // Fast path 1: byte-aligned bitstrings (HDR_REFC_BIN / HDR_HEAP_BIN / HDR_SUB_BIN).
                 // Note: HDR_REFC_BIN word 0 is byte_len; HDR_HEAP_BIN and HDR_SUB_BIN word 0 is bit_len.
+                "8:",
                 "mov eax, r10d",
                 "and eax, {subtag_mask}",
                 "sub eax, {hdr_refc_bin}",
@@ -2025,7 +2024,7 @@ macro_rules! compiled_thunks {
                 // immediate mismatch.
                 "6:",
                 "cmp r10, {tuple2}",
-                "jne 8f",
+                "jne 5f",
                 "cmp r11, {tuple2}",
                 "jne 3f",
                 "mov r10, [rsi + {first}]",
@@ -2044,18 +2043,7 @@ macro_rules! compiled_thunks {
                 "cmp r11d, {word_immed}",
                 "je 3f",
                 "jmp {slow}",
-                // Fast path 3: 2-word local HDR_REF (word 0 is unique identity;
-                // word 1 is alias routing state, ignored by exact equality).
-                "8:",
-                "cmp r10, {ref2}",
-                "jne 5f",
-                "cmp r11, {ref2}",
-                "jne 7f",
-                "mov r10, [rsi + {first}]",
-                "xor eax, eax",
-                "cmp r10, [rdx + {first}]",
-                "setne al",
-                "ret",
+                // Cold tail of Fast path 0: `a` is a 2-word local ref, `b` is not.
                 "7:",
                 "and r11d, {subtag_mask}",
                 "cmp r11d, {hdr_ref}",
@@ -2358,8 +2346,19 @@ macro_rules! compiled_thunks {
                 "b.ne 11f",
                 "ldur x15, [x1, #-{boxed}]",
                 "ldur x16, [x2, #-{boxed}]",
+                // Fast path 0: 2-word local HDR_REF.
+                "cmp x15, #{ref2}",
+                "b.ne 8f",
+                "cmp x16, #{ref2}",
+                "b.ne 7f",
+                "ldur x15, [x1, #{first}]",
+                "ldur x16, [x2, #{first}]",
+                "cmp x15, x16",
+                "cset x0, ne",
+                "ret",
                 // Fast path 1: byte-aligned bitstrings (HDR_REFC_BIN / HDR_HEAP_BIN / HDR_SUB_BIN).
                 // Note: HDR_REFC_BIN word 0 is byte_len; HDR_HEAP_BIN and HDR_SUB_BIN word 0 is bit_len.
+                "8:",
                 "and x17, x15, #{subtag_mask}",
                 "sub x17, x17, #{hdr_refc_bin}",
                 "cmp x17, #{bin_span}",
@@ -2542,7 +2541,7 @@ macro_rules! compiled_thunks {
                 // immediate mismatch.
                 "6:",
                 "cmp x15, #{tuple2}",
-                "b.ne 8f",
+                "b.ne 5f",
                 "cmp x16, #{tuple2}",
                 "b.ne 3f",
                 "ldur x15, [x1, #{first}]",
@@ -2564,17 +2563,7 @@ macro_rules! compiled_thunks {
                 "cmp w17, #0xf",
                 "b.eq 3f",
                 "b {slow}",
-                // Fast path 3: 2-word local HDR_REF.
-                "8:",
-                "cmp x15, #{ref2}",
-                "b.ne 5f",
-                "cmp x16, #{ref2}",
-                "b.ne 7f",
-                "ldur x15, [x1, #{first}]",
-                "ldur x16, [x2, #{first}]",
-                "cmp x15, x16",
-                "cset x0, ne",
-                "ret",
+                // Cold tail of Fast path 0: `a` is a 2-word local ref, `b` is not.
                 "7:",
                 "and x16, x16, #{subtag_mask}",
                 "cmp x16, #{hdr_ref}",
@@ -4972,7 +4961,7 @@ mod tests {
         let mut buf = vec![0u8; MAILBOX_OFFSET + 256];
         let base = buf.as_mut_ptr();
         unsafe {
-            *(base.add(MAILBOX_OFFSET + scan::PEEKED)) = scan::ORDINARY;
+            *(base.add(MAILBOX_OFFSET + scan::PEEKED) as *mut u32) = scan::ORDINARY;
             *(base.add(MAILBOX_OFFSET + scan::NEXT) as *mut u32) = 42;
             *(base.add(MAILBOX_OFFSET + scan::ORD) as *mut u32) = 7;
         }
@@ -5009,7 +4998,7 @@ mod tests {
         assert_eq!(ret, 0);
         unsafe {
             assert_eq!(*(base.add(MAILBOX_OFFSET + scan::ORD) as *const u32), 42);
-            assert_eq!(*(base.add(MAILBOX_OFFSET + scan::PEEKED)), scan::NONE);
+            assert_eq!(*(base.add(MAILBOX_OFFSET + scan::PEEKED) as *const u32), scan::NONE);
         }
     }
 

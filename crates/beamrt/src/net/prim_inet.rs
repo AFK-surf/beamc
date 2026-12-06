@@ -58,7 +58,8 @@ const LINE_DELIMITER: u8 = 40;
 const MAX_INLINE_SEND_HEADER: usize = 6 + 255 + 4 + 8;
 
 /// Maximum TCP `recv` iterations drained per `pump_read` invocation (128 KiB cap on the
-/// 32 KiB TLS path; 64 KiB cap on the 16 KiB cold stack fallback) for cross-socket fairness.
+/// 32 KiB thread-local buffer; 64 KiB cap on the 16 KiB cold stack fallback) for cross-socket
+/// fairness.
 const MAX_TCP_READ_ITERS: usize = 4;
 
 type Result<T> = std::result::Result<T, &'static str>;
@@ -2646,19 +2647,52 @@ mod tests {
             driver1.control_with_proc(Eterm::NIL, None, CONTROL_MAGIC + IGNOREFD, &[1]),
             [1]
         );
-        let mut st_before: libc::stat = unsafe { std::mem::zeroed() };
-        assert_eq!(unsafe { libc::fstat(private_fd, &mut st_before) }, 0);
+        #[cfg(target_os = "linux")]
+        let st_before = {
+            let mut st: libc::stat = unsafe { std::mem::zeroed() };
+            assert_eq!(unsafe { libc::fstat(private_fd, &mut st) }, 0);
+            st
+        };
+        #[cfg(not(target_os = "linux"))]
+        let addr_before = {
+            let mut addr: libc::sockaddr_in = unsafe { std::mem::zeroed() };
+            let mut len = std::mem::size_of::<libc::sockaddr_in>() as libc::socklen_t;
+            assert_eq!(
+                unsafe { libc::getsockname(private_fd, (&raw mut addr).cast(), &mut len) },
+                0
+            );
+            (addr.sin_family, addr.sin_port, addr.sin_addr.s_addr)
+        };
         driver1.close();
         // Parallel tests in the same process may immediately reuse the closed integer fd
-        // number, but `dup_fd` keeps the original socket inode alive so `(st_dev, st_ino)`
-        // cannot be reused while `dup_fd` remains open.
-        let mut st_after: libc::stat = unsafe { std::mem::zeroed() };
-        let still_same_socket = unsafe { libc::fstat(private_fd, &mut st_after) } == 0
-            && (st_after.st_dev, st_after.st_ino) == (st_before.st_dev, st_before.st_ino);
-        assert!(
-            !still_same_socket,
-            "driver1.close() must close private_fd={private_fd}"
-        );
+        // number, but `dup_fd` keeps the original socket alive so neither its Linux inode
+        // `(st_dev, st_ino)` nor its bound local TCP endpoint can be reused while `dup_fd`
+        // remains open. (macOS/BSD `fstat` returns `st_dev = st_ino = 0` for inet sockets,
+        // so non-Linux verifies via `getsockname` instead.)
+        #[cfg(target_os = "linux")]
+        {
+            let mut st_after: libc::stat = unsafe { std::mem::zeroed() };
+            let still_same_socket = unsafe { libc::fstat(private_fd, &mut st_after) } == 0
+                && (st_after.st_dev, st_after.st_ino) == (st_before.st_dev, st_before.st_ino);
+            assert!(
+                !still_same_socket,
+                "driver1.close() must close private_fd={private_fd}"
+            );
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let mut addr_after: libc::sockaddr_in = unsafe { std::mem::zeroed() };
+            let mut len = std::mem::size_of::<libc::sockaddr_in>() as libc::socklen_t;
+            let still_same_socket = unsafe {
+                libc::getsockname(private_fd, (&raw mut addr_after).cast(), &mut len)
+            } == 0
+                && (addr_after.sin_family, addr_after.sin_port, addr_after.sin_addr.s_addr)
+                    == addr_before;
+            assert!(
+                !still_same_socket,
+                "driver1.close() must close private_fd={private_fd}"
+            );
+        }
         assert_ne!(unsafe { libc::fcntl(dup_fd, libc::F_GETFD) }, -1);
 
         // [P1-1] FDOPEN rejects mismatched SO_TYPE (UDP fd passed to TCP driver).

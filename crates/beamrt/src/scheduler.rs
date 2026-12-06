@@ -878,6 +878,8 @@ pub struct Scheduler {
     /// [`Runtime::now_ns`] deadline until which this scheduler skips idle spinning after
     /// detecting OS preemption / CPU oversubscription.
     spin_backoff_until_ns: AtomicU64,
+    #[cfg(test)]
+    spin_loop_entries: AtomicUsize,
     /// [`Runtime::now_ns`] stamped by `wake()` / `wake_as_spinner()` immediately before
     /// `unpark()`; read by the woken scheduler on return from `park()` to detect OS runqueue
     /// oversubscription without any extra syscall.
@@ -964,6 +966,23 @@ fn effective_spin_budget_ns(base_spin_ns: u64, consecutive_misses: u8) -> u64 {
     base_spin_ns >> consecutive_misses
 }
 
+/// Returns `true` when the scheduler must bypass idle spinning (including dirty-CPU
+/// handoff spin) and park directly.
+#[inline]
+fn should_skip_idle_spin(
+    config_spin_ns: u64,
+    now_ns: u64,
+    sched_backoff_until_ns: u64,
+    oversub_active: bool,
+    budget_ns: u64,
+    dirty_in_flight: usize,
+) -> bool {
+    config_spin_ns == 0
+        || now_ns < sched_backoff_until_ns
+        || oversub_active
+        || (budget_ns == 0 && dirty_in_flight == 0)
+}
+
 /// Computes the exact idle park duration for a scheduler with no immediately runnable work.
 /// Returns `None` when no timer, peer locality grace, or deferred large-block release is pending
 /// (allowing an indefinite event-driven `std::thread::park()` with zero periodic polling).
@@ -998,6 +1017,8 @@ impl Scheduler {
             running: AtomicBool::new(false),
             last_push_ns: AtomicU64::new(0),
             spin_backoff_until_ns: AtomicU64::new(0),
+            #[cfg(test)]
+            spin_loop_entries: AtomicUsize::new(0),
             wake_sent_ns: AtomicU64::new(0),
             wake_deferred: AtomicBool::new(false),
             thread: OnceLock::new(),
@@ -1667,11 +1688,14 @@ impl Scheduler {
         // dirty NIF on an oversubscribed host starves the dirty thread itself).
         // Consecutive spin-miss decay (`budget_ns == 0` on a quiet host) still permits bounded
         // `DIRTY_HANDOFF_SPIN_NS` when a short dirty-CPU job is actively in flight.
-        if rt.config.spin_ns == 0
-            || now < self.spin_backoff_until_ns.load(Ordering::Relaxed)
-            || rt.oversub.is_active(now)
-            || (budget_ns == 0 && rt.dirty_cpu.in_flight.load(Ordering::Relaxed) == 0)
-        {
+        if should_skip_idle_spin(
+            rt.config.spin_ns,
+            now,
+            self.spin_backoff_until_ns.load(Ordering::Relaxed),
+            rt.oversub.is_active(now),
+            budget_ns,
+            rt.dirty_cpu.in_flight.load(Ordering::Relaxed),
+        ) {
             if self.work_available_at(rt, now) {
                 return SpinOutcome::FoundWork;
             }
@@ -1681,7 +1705,6 @@ impl Scheduler {
             }
             return SpinOutcome::Skipped;
         }
-        let normal_budget_ns = budget_ns;
         if !*spinning {
             let n = rt.schedulers.len();
             let max_spinners = (n / 2).max(1);
@@ -1702,9 +1725,9 @@ impl Scheduler {
                 };
             }
             *spinning = true;
-            *spin_deadline_ns = now + normal_budget_ns;
+            *spin_deadline_ns = now + budget_ns;
         } else if *spin_deadline_ns == 0 {
-            *spin_deadline_ns = now + normal_budget_ns;
+            *spin_deadline_ns = now + budget_ns;
         }
         let _dirty_handoff_guard = rt.dirty_cpu.try_acquire_handoff_spinner(now);
         let dirty_handoff = _dirty_handoff_guard.is_some();
@@ -1723,6 +1746,8 @@ impl Scheduler {
             rt.spinners.fetch_sub(1, Ordering::SeqCst);
             return SpinOutcome::Skipped;
         }
+        #[cfg(test)]
+        self.spin_loop_entries.fetch_add(1, Ordering::Relaxed);
         let mut prev_ns = now;
         let mut iter = 0u32;
         let mut preempted = false;
@@ -1760,7 +1785,7 @@ impl Scheduler {
         *spinning = false;
         *spin_deadline_ns = 0;
         rt.spinners.fetch_sub(1, Ordering::SeqCst);
-        if !preempted && normal_budget_ns > 0 && prev_ns >= base_deadline {
+        if !preempted && budget_ns > 0 && prev_ns >= base_deadline {
             SpinOutcome::TimedOut
         } else {
             SpinOutcome::Skipped
@@ -4218,20 +4243,33 @@ mod tests {
 
     #[test]
     fn runtime_oversub_backoff_skips_dirty_handoff_spin() {
+        // Pure predicate truth table (deterministic regardless of host speed):
+        assert!(should_skip_idle_spin(0, 100, 0, false, 50_000, 1));
+        assert!(should_skip_idle_spin(50_000, 100, 200, false, 50_000, 1));
+        assert!(should_skip_idle_spin(50_000, 100, 0, true, 50_000, 1));
+        assert!(should_skip_idle_spin(50_000, 100, 0, true, 0, 1));
+        assert!(should_skip_idle_spin(50_000, 100, 0, false, 0, 0));
+        // On a quiet host, consecutive spin-miss decay (budget_ns == 0) still permits
+        // bounded dirty-CPU handoff spin when a dirty job is in flight.
+        assert!(!should_skip_idle_spin(50_000, 100, 0, false, 0, 1));
+        assert!(!should_skip_idle_spin(50_000, 100, 100, false, 50_000, 0));
+
+        // Live spin_for_work_budget must never enter the spin loop while rt.oversub is active,
+        // even with a dirty-CPU job actively in flight.
         let rt = runtime();
         let sched = &rt.schedulers[0];
         let now = rt.now_ns();
-        let prev_oversub = rt.oversub.spin_backoff_until_ns.swap(
-            now + 60_000_000_000,
-            Ordering::Relaxed,
-        );
+        let entries_before = sched.spin_loop_entries.load(Ordering::Relaxed);
+        let prev_oversub = rt
+            .oversub
+            .spin_backoff_until_ns
+            .swap(now + 60_000_000_000, Ordering::Relaxed);
         rt.dirty_cpu.last_push_ns.store(now, Ordering::Relaxed);
         rt.dirty_cpu.in_flight.fetch_add(1, Ordering::Relaxed);
         let mut spinning = false;
         let mut spin_deadline_ns = 0u64;
-        let t0 = Instant::now();
         let outcome = sched.spin_for_work_budget(rt, &mut spinning, &mut spin_deadline_ns, 50_000);
-        let elapsed = t0.elapsed();
+        let entries_after = sched.spin_loop_entries.load(Ordering::Relaxed);
         rt.dirty_cpu.in_flight.fetch_sub(1, Ordering::Relaxed);
         rt.oversub
             .spin_backoff_until_ns
@@ -4241,10 +4279,9 @@ mod tests {
             matches!(outcome, SpinOutcome::Skipped | SpinOutcome::FoundWork),
             "oversub backoff must never time out a dirty handoff spin"
         );
-        assert!(
-            elapsed < Duration::from_millis(5),
-            "oversub backoff must skip dirty handoff spin immediately, took {:?}",
-            elapsed
+        assert_eq!(
+            entries_after, entries_before,
+            "oversub backoff must skip the spin loop deterministically"
         );
     }
 

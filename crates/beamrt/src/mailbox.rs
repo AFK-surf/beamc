@@ -325,11 +325,11 @@ impl MessageQueueData {
 }
 
 #[derive(Clone, Copy)]
-#[repr(u8)]
+#[repr(u32)]
 enum Peeked {
-    None,
-    Ordinary,
-    Priority,
+    None = 0,
+    Ordinary = 1,
+    Priority = 2,
 }
 
 #[repr(C)]
@@ -379,11 +379,10 @@ pub(crate) mod scan_layout {
     pub(crate) const NEXT: usize = offset_of!(MsgQueue, peeked_next);
     pub(crate) const ORD: usize = offset_of!(MsgQueue, cur_ord);
     pub(crate) const PRIO: usize = offset_of!(MsgQueue, cur_prio);
-    pub(crate) const NONE: u8 = Peeked::None as u8;
-    pub(crate) const ORDINARY: u8 = Peeked::Ordinary as u8;
+    pub(crate) const NONE: u32 = Peeked::None as u32;
+    pub(crate) const ORDINARY: u32 = Peeked::Ordinary as u32;
     pub(crate) const NODES: usize = offset_of!(MsgQueue, scan_nodes);
     pub(crate) const PRIO_LEN: usize = offset_of!(MsgQueue, prio_len);
-    pub(crate) const EXAMINED: usize = offset_of!(MsgQueue, examined);
     pub(crate) const NODE_SHIFT: usize = core::mem::size_of::<ScanNode>().trailing_zeros() as usize;
     pub(crate) const NODE_TERM: usize = offset_of!(ScanNode, term);
     pub(crate) const NODE_NEXT: usize = offset_of!(ScanNode, next);
@@ -391,9 +390,13 @@ pub(crate) mod scan_layout {
     pub(crate) const INBOUND_HEAD: usize = offset_of!(SignalQueue, head);
 
     const _: () = {
+        assert!(cfg!(target_endian = "little"));
         assert!(core::mem::size_of::<ScanNode>() == (1usize << NODE_SHIFT));
         assert!(core::mem::size_of::<AtomicPtr<Node>>() == 8);
         assert!(NONE == 0);
+        assert!(ORDINARY == 1);
+        assert!(PEEKED == NEXT + 4);
+        assert!(NEXT.is_multiple_of(8));
     };
 }
 
