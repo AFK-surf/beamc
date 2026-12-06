@@ -1470,10 +1470,10 @@ fn byte_part(p: &mut Process, t: Eterm, hay: &[u8], s: usize, e: usize) -> Eterm
     heap::make_sub_binary(p, root, off + 8 * s as u64, 8 * (e - s) as u64)
 }
 
-/// Fast path for `binary:split/2,3` when the pattern is a single 1-byte binary and
+/// Fast path for `binary:split/2,3` when the pattern is a single non-empty binary and
 /// options contain only simple flags (`global`, `trim`, `trim_all`) — zero heap `Vec`
-/// allocations and direct `memchr::memchr`.
-fn try_binary_split_single_byte(
+/// allocations, direct `memchr::memchr` (1-byte) or stack `memchr::memmem::Finder` (>=2-byte).
+fn try_binary_split_single_pattern(
     p: &mut Process,
     hay_term: Eterm,
     hay: &[u8],
@@ -1484,10 +1484,9 @@ fn try_binary_split_single_byte(
         return None;
     }
     let pat = bin_bytes(pat_term).ok()?;
-    if pat.len() != 1 {
-        return None;
+    if pat.is_empty() {
+        return Some(Err(Exc::badarg()));
     }
-    let needle = pat[0];
     let (mut global, mut trim, mut trim_all) = (false, false, false);
     if let Some(t) = opts_term {
         let mut cur = t;
@@ -1509,6 +1508,8 @@ fn try_binary_split_single_byte(
         }
     }
     charge(p, hay.len());
+    let single_byte = (pat.len() == 1).then(|| pat[0]);
+    let finder = (pat.len() > 1).then(|| memchr::memmem::Finder::new(pat));
     let mut list = heap::ListBuilder::new();
     let mut empty = Eterm::NIL;
     let mut held_empty = 0usize;
@@ -1516,12 +1517,19 @@ fn try_binary_split_single_byte(
     let mut i = 0usize;
     loop {
         let pos = if i <= hay.len() {
-            memchr::memchr(needle, &hay[i..]).map(|at| i + at)
+            if let Some(needle) = single_byte {
+                memchr::memchr(needle, &hay[i..]).map(|at| i + at)
+            } else {
+                finder
+                    .as_ref()
+                    .and_then(|f| f.find(&hay[i..]))
+                    .map(|at| i + at)
+            }
         } else {
             None
         };
         let (start, end, next, done) = match pos {
-            Some(at) => (last, at, at + 1, !global),
+            Some(at) => (last, at, at + pat.len(), !global),
             None => (last, hay.len(), hay.len(), true),
         };
         last = next;
@@ -1565,7 +1573,7 @@ fn try_binary_split_single_byte(
 
 pub fn binary_split(p: &mut Process, x: &[Eterm]) -> BifResult {
     let hay = bin_bytes(x[0])?;
-    if let Some(res) = try_binary_split_single_byte(p, x[0], hay, x[1], x.get(2).copied()) {
+    if let Some(res) = try_binary_split_single_pattern(p, x[0], hay, x[1], x.get(2).copied()) {
         return res;
     }
     let pats = patterns(x[1])?;
@@ -1613,6 +1621,27 @@ fn push_empty_parts(p: &mut Process, list: &mut heap::ListBuilder, empty: &mut E
 
 pub fn binary_match(p: &mut Process, x: &[Eterm]) -> BifResult {
     let hay = bin_bytes(x[0])?;
+    if x.len() == 2 && x[1].is_binary() {
+        let pat = bin_bytes(x[1])?;
+        if pat.is_empty() {
+            return Err(Exc::badarg());
+        }
+        charge(p, hay.len());
+        if hay.len() < pat.len() {
+            return Ok(crate::atom!("nomatch"));
+        }
+        let found = if pat.len() == 1 {
+            memchr::memchr(pat[0], hay)
+        } else {
+            memchr::memmem::find(hay, pat)
+        };
+        return Ok(match found {
+            Some(pos) => {
+                heap::make_tuple(p, &[Eterm::small(pos as i64), Eterm::small(pat.len() as i64)])
+            }
+            None => crate::atom!("nomatch"),
+        });
+    }
     let pats = patterns(x[1])?;
     let mut o = search_opts(x.get(2).copied(), hay.len())?;
     o.global = false;
@@ -1622,7 +1651,7 @@ pub fn binary_match(p: &mut Process, x: &[Eterm]) -> BifResult {
         Some((pos, len)) => {
             heap::make_tuple(p, &[Eterm::small(pos as i64), Eterm::small(len as i64)])
         }
-        None => a("nomatch"),
+        None => crate::atom!("nomatch"),
     })
 }
 
@@ -2669,5 +2698,61 @@ mod tests {
         assert_eq!(p.heap.binary_words(), bin_words_before);
         assert!(p.max_heap.allow_collection(&mut p, 0));
         assert!(p.pending_exit.is_none());
+    }
+
+    #[test]
+    fn binary_split_and_match_single_pattern_fast_paths_cover_multibyte_and_edges() {
+        let mut p = Process::new(
+            990_326,
+            crate::process::Entry::Rust(None),
+            crate::process::MIN_HEAP_SIZE,
+            crate::asm_ctx::alloc_stack(64 * 1024),
+        );
+        let crlf = heap::make_binary(&mut p, b"\r\n");
+        let hdr_end = heap::make_binary(&mut p, b"\r\n\r\n");
+        let empty = heap::make_binary(&mut p, b"");
+        let hdr = heap::make_binary(&mut p, b"POST /api HTTP/1.1\r\nHost: a\r\n\r\n");
+        let global_opts = heap::make_list(&mut p, &[crate::atom!("global")]);
+        let trim_opts = heap::make_list(&mut p, &[crate::atom!("global"), crate::atom!("trim")]);
+        let trim_all_opts =
+            heap::make_list(&mut p, &[crate::atom!("global"), crate::atom!("trim_all")]);
+
+        // binary_match fast path: short hay < pat, hit, miss, empty pat badarg.
+        assert_eq!(binary_match(&mut p, &[empty, hdr_end]).unwrap(), crate::atom!("nomatch"));
+        let hit = binary_match(&mut p, &[hdr, hdr_end]).unwrap();
+        assert_eq!(hit.tuple_elems(), &[Eterm::small(27), Eterm::small(4)]);
+        assert_eq!(
+            binary_match(&mut p, &[crlf, hdr_end]).unwrap(),
+            crate::atom!("nomatch")
+        );
+        assert_eq!(binary_match(&mut p, &[hdr, empty]), Err(Exc::badarg()));
+
+        // binary_split multi-byte single pattern fast path.
+        let parts = binary_split(&mut p, &[hdr, crlf, global_opts]).unwrap();
+        let got: Vec<Vec<u8>> = parts.list_iter().map(crate::binary::to_bytes).collect();
+        assert_eq!(
+            got,
+            vec![b"POST /api HTTP/1.1".to_vec(), b"Host: a".to_vec(), b"".to_vec(), b"".to_vec()]
+        );
+
+        let trimmed = binary_split(&mut p, &[hdr, crlf, trim_opts]).unwrap();
+        let got_t: Vec<Vec<u8>> = trimmed.list_iter().map(crate::binary::to_bytes).collect();
+        assert_eq!(got_t, vec![b"POST /api HTTP/1.1".to_vec(), b"Host: a".to_vec()]);
+
+        let with_mid_empty = heap::make_binary(&mut p, b"a\r\n\r\nb\r\n");
+        let trimmed_all = binary_split(&mut p, &[with_mid_empty, crlf, trim_all_opts]).unwrap();
+        let got_ta: Vec<Vec<u8>> = trimmed_all.list_iter().map(crate::binary::to_bytes).collect();
+        assert_eq!(got_ta, vec![b"a".to_vec(), b"b".to_vec()]);
+
+        // Non-global multi-byte split emits remainder after first match.
+        let once = binary_split(&mut p, &[hdr, crlf]).unwrap();
+        let got_o: Vec<Vec<u8>> = once.list_iter().map(crate::binary::to_bytes).collect();
+        assert_eq!(
+            got_o,
+            vec![b"POST /api HTTP/1.1".to_vec(), b"Host: a\r\n\r\n".to_vec()]
+        );
+
+        // Empty pattern must raise badarg.
+        assert_eq!(binary_split(&mut p, &[hdr, empty]), Err(Exc::badarg()));
     }
 }
