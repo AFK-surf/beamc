@@ -184,51 +184,51 @@ theorem select_block_success
         hinstrs, htermIn, hterm, hfinal⟩
       simpa only [ordinary, Bool.false_eq_true, ite_false] using hprelude
 
-/-- Compose instruction and terminator simulations against the same final
-    Mach code. Each hypothesis is indexed by the intermediate states returned
-    by the production selector and by the actual instruction index. -/
+/-- Compose local simulations over the same final Mach code. The entry proof
+    supplies the local obligations after the selector has fixed its prelude,
+    inputs and fused instruction index. -/
 theorem sel_block_refines
     {s : mach.Sel} {b : Usize} {blk : ssa.SsaBlock} {out : mach.SelectionState}
     {code : List mach.MachOp} {initial : MState}
     (R : mach.SelectionState → Usize → MState → Prop)
     (endRel : mach.SelectionState → MState → Prop)
-    (enter : ∀ (fused : Usize) (bound : Option (U32 × U64)) (prelude : mach.Sel)
+    (refineBlock : ∀ (fk : Usize) (bound : Option (U32 × U64)) (prelude : mach.Sel)
       (inputs : mach.SelectionInputs) (entry : mach.SelectionState),
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Usize) s.plan.fused b = ok fused →
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Usize) s.plan.fused b = ok fk →
       mach.entry_bs_bound { s with cur_b := b } b = ok bound →
       (if s.compact_cold then prelude = { s with cur_b := b, bs_bound := bound, heap_context := none }
         else mach.byte_scan.select { s with cur_b := b, bs_bound := bound, heap_context := none } b =
           ok (.Ok (), prelude)) →
       mach.Sel.into_parts prelude = ok (inputs, entry) →
-      ∃ m, Star (machLTS code) initial [] m ∧ R entry 0#usize m)
-    (instruction : ∀ (inputs : mach.SelectionInputs) state next k k' m,
-      R state k m → k < blk.instrs.deref.len → k + 1#usize = ok k' →
-      mach.select_instruction_with_state inputs.prog inputs.f inputs.nothrow state blk.instrs.deref k =
-        ok (next, .Ok ()) →
-      ∃ m', Star (machLTS code) m [] m' ∧ R next k' m')
-    (fused : ∀ fk state k k' m, R state k m → k < blk.instrs.deref.len →
-      (k != fk) ≠ true → k + 1#usize = ok k' → R state k' m)
-    (terminator : ∀ (inputs : mach.SelectionInputs) mid termIn termOut k m,
-      R mid k m → ¬ k < blk.instrs.deref.len →
-      mach.Sel.from_parts inputs mid = ok termIn →
-      mach.sel_term { termIn with cur_k := blk.instrs.len } blk.term = ok (.Ok (), termOut) →
-      mach.Sel.into_state termOut = ok out →
-      ∃ m', Star (machLTS code) m [] m' ∧ endRel out m')
+      (∃ m, Star (machLTS code) initial [] m ∧ R entry 0#usize m) ∧
+      (∀ state next k k' m, R state k m → k < blk.instrs.deref.len → (k != fk) = true →
+        k + 1#usize = ok k' →
+        mach.select_instruction_with_state inputs.prog inputs.f inputs.nothrow state blk.instrs.deref k =
+          ok (next, .Ok ()) →
+        ∃ m', Star (machLTS code) m [] m' ∧ R next k' m') ∧
+      (∀ state k k' m, R state k m → k < blk.instrs.deref.len →
+        (k != fk) ≠ true → k + 1#usize = ok k' → R state k' m) ∧
+      (∀ mid termIn termOut k m, R mid k m → ¬ k < blk.instrs.deref.len →
+        mach.Sel.from_parts inputs mid = ok termIn →
+        mach.sel_term { termIn with cur_k := blk.instrs.len } blk.term = ok (.Ok (), termOut) →
+        mach.Sel.into_state termOut = ok out →
+        ∃ m', Star (machLTS code) m [] m' ∧ endRel out m'))
     (run : mach.select_block s b blk = ok (out, .Ok ())) :
     ∃ m', Star (machLTS code) initial [] m' ∧ endRel out m' := by
   obtain ⟨fk, bound, prelude, inputs, entry, mid, termIn, termOut, hf, hb, hp, hparts,
     hinstr, htermIn, hterm, hfinal⟩ := select_block_success run
-  obtain ⟨m, preTrace, entryRel⟩ := enter fk bound prelude inputs entry hf hb hp hparts
+  obtain ⟨⟨m, preTrace, entryRel⟩, instruction, skip, terminator⟩ :=
+    refineBlock fk bound prelude inputs entry hf hb hp hparts
   let I := fun st k => ∃ m, Star (machLTS code) initial [] m ∧ R st k m
   have initialInv : I entry 0#usize := ⟨m, preTrace, entryRel⟩
   obtain ⟨k, done, m, beforeTerm, atTerm⟩ :=
     select_block_instructions_preserves I initialInv
-      (fun st next k k' ⟨m, run, rel⟩ within _ step selected => by
-        obtain ⟨m', trace, reaches⟩ := instruction inputs st next k k' m rel within step selected
+      (fun st next k k' ⟨m, run, rel⟩ within ordinary step selected => by
+        obtain ⟨m', trace, reaches⟩ := instruction st next k k' m rel within ordinary step selected
         exact ⟨m', run.trans trace, reaches⟩)
       (fun st k k' ⟨m, run, rel⟩ within isFused step =>
-        ⟨m, run, fused fk st k k' m rel within isFused step⟩) hinstr
-  obtain ⟨m', tail, final⟩ := terminator inputs mid termIn termOut k m atTerm done htermIn hterm hfinal
+        ⟨m, run, skip st k k' m rel within isFused step⟩) hinstr
+  obtain ⟨m', tail, final⟩ := terminator mid termIn termOut k m atTerm done htermIn hterm hfinal
   exact ⟨m', beforeTerm.trans tail, final⟩
 
 end BeamcProofs.Mach.SelectRefinement
