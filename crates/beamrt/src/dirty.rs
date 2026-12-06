@@ -6,15 +6,19 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-const INITIAL_SPIN: Duration = Duration::from_micros(50);
-const MAX_SPIN: Duration = Duration::from_micros(150);
+const INITIAL_SPIN: Duration = Duration::from_micros(60);
+const MAX_SPIN: Duration = Duration::from_micros(250);
+/// Hot `spin_loop()` portion of a dirty worker's handoff wait before switching to
+/// cooperative `yield_now()` (`sched_yield`) so longer gaps (e.g. interleaved work
+/// between dirty NIF calls) avoid futex sleep/wake without competing with normal schedulers.
+const HOT_SPIN_LIMIT: Duration = Duration::from_micros(25);
 /// Dirty jobs finishing within this duration remain eligible for a short handoff spin
 /// before parking; truly long/descheduled jobs park immediately to spare CPU.
 const SHORT_JOB_LIMIT: Duration = Duration::from_millis(2);
-/// Single-step wall-clock jump (4 × 32 `spin_loop()` iterations, normally < 1–2 µs) above
-/// which the spinning worker assumes OS preemption / CPU oversubscription and immediately
-/// aborts spinning to park.
-const SPIN_PREEMPT_THRESHOLD: Duration = Duration::from_micros(20);
+/// Single-step wall-clock jump above which the spinning worker assumes real OS CFS
+/// preemption / CPU oversubscription and immediately aborts spinning to park (80 us
+/// tolerates normal Linux timer IRQ / softirq jitter while catching ms-scale preemption).
+const SPIN_PREEMPT_THRESHOLD: Duration = Duration::from_micros(80);
 /// Cooldown after OS preemption during which a dirty worker skips spinning and parks directly.
 const SPIN_BACKOFF_COOLDOWN: Duration = Duration::from_millis(5);
 
@@ -129,22 +133,33 @@ impl<T> DirtyQueue<T> {
                     let mut prev = start;
                     let mut iter = 0u32;
                     let mut preempted = false;
+                    let mut yield_phase = false;
                     while !self.has_work.load(Ordering::Acquire) {
                         iter = iter.wrapping_add(1);
-                        if iter & 3 == 0 {
+                        if yield_phase || iter & 3 == 0 {
                             let cur = now_fn();
-                            if cur.saturating_duration_since(prev) > SPIN_PREEMPT_THRESHOLD {
+                            if !yield_phase
+                                && cur.saturating_duration_since(prev) > SPIN_PREEMPT_THRESHOLD
+                            {
                                 worker.backoff_until = Some(cur + SPIN_BACKOFF_COOLDOWN);
                                 preempted = true;
                                 break;
                             }
                             prev = cur;
-                            if cur.saturating_duration_since(start) >= budget {
+                            let elapsed = cur.saturating_duration_since(start);
+                            if elapsed >= budget {
                                 break;
                             }
+                            if !yield_phase && elapsed >= HOT_SPIN_LIMIT {
+                                yield_phase = true;
+                            }
                         }
-                        for _ in 0..32 {
-                            std::hint::spin_loop();
+                        if yield_phase {
+                            std::thread::yield_now();
+                        } else {
+                            for _ in 0..32 {
+                                std::hint::spin_loop();
+                            }
                         }
                     }
                     if preempted {
@@ -447,6 +462,68 @@ mod tests {
         assert_eq!(preempt_calls.load(Ordering::Relaxed), 1);
         queue.push(2);
         assert_eq!(rx.recv_timeout(TIMEOUT).unwrap(), 2);
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn dirty_cooperative_yield_phase_does_not_trip_preempt() {
+        use std::sync::atomic::AtomicUsize;
+
+        let queue = Arc::new(DirtyQueue::<usize>::new(true));
+        let preempt_calls = Arc::new(AtomicUsize::new(0));
+        let (tx, rx) = mpsc::channel();
+        let worker = {
+            let queue = Arc::clone(&queue);
+            let preempt_calls = Arc::clone(&preempt_calls);
+            thread::spawn(move || {
+                let t0 = Instant::now();
+                let mut worker = DirtyWorker {
+                    last_job: Some((t0, MAX_SPIN)),
+                    backoff_until: None,
+                };
+                // Synthetic clock:
+                // 1 (`start`): t0 + 10 us
+                // 2 (hot phase): t0 + 10 us + HOT_SPIN_LIMIT + 5 us -> enters yield_phase (delta < 80 us)
+                // 3 (yield phase): jumps by SPIN_PREEMPT_THRESHOLD + 50 us -> voluntary yield must NOT trip on_preempt
+                // 4 (yield phase): past MAX_SPIN -> cleanly exits to park
+                let mut step = 0usize;
+                let mut clock = move || {
+                    step += 1;
+                    match step {
+                        1 => t0 + Duration::from_micros(10),
+                        2 => t0 + Duration::from_micros(10) + HOT_SPIN_LIMIT + Duration::from_micros(5),
+                        3 => {
+                            t0 + Duration::from_micros(10)
+                                + HOT_SPIN_LIMIT
+                                + SPIN_PREEMPT_THRESHOLD
+                                + Duration::from_micros(55)
+                        }
+                        _ => t0 + Duration::from_micros(10) + MAX_SPIN + Duration::from_micros(10),
+                    }
+                };
+                let j1 = queue.pop_with_oversub_clock(
+                    &mut worker,
+                    false,
+                    || {
+                        preempt_calls.fetch_add(1, Ordering::Relaxed);
+                    },
+                    &mut clock,
+                );
+                tx.send(j1).unwrap();
+                assert!(
+                    worker.backoff_until.is_none(),
+                    "voluntary yield_phase must not set backoff_until"
+                );
+            })
+        };
+        wait_until_parked(&queue);
+        assert_eq!(
+            preempt_calls.load(Ordering::Relaxed),
+            0,
+            "voluntary yield_phase must not trigger on_preempt"
+        );
+        queue.push(42);
+        assert_eq!(rx.recv_timeout(TIMEOUT).unwrap(), 42);
         worker.join().unwrap();
     }
 }

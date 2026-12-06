@@ -1,5 +1,8 @@
 //! Shared one-shot readiness for native sockets and NIF event descriptors.
 //! The kernel wait and all delivery callbacks run outside the registration lock.
+//! On Linux, idle scheduler threads may also poll readiness non-blockingly and run
+//! delivery callbacks concurrently with `beamrt-io`; callers must not assume
+//! per-fd single-threaded serialization across callbacks.
 
 use crate::net::prim_inet::Driver;
 use crate::pad::FastIdMap;
@@ -118,8 +121,11 @@ pub(crate) struct Poller {
     #[cfg(target_os = "linux")]
     nonblock_polling: AtomicBool,
     /// Set by `signal_wake()` before writing to `wake_writer`, cleared by `platform::run`
-    /// right before `expire_timers()`. Lets `poll_nonblocking()` yield immediately so it
-    /// never steals the `EPOLLONESHOT` `WAKE_TOKEN` from `beamrt-io`.
+    /// right before `expire_timers()` (and under the `timers` lock by `poll_nonblocking`
+    /// when a consumed `WAKE_TOKEN` leaves no future timers). Lets `poll_nonblocking()`
+    /// yield immediately to reduce stealing the `EPOLLONESHOT` `WAKE_TOKEN` from
+    /// `beamrt-io`; any concurrent race where `poll_nonblocking()` still dequeues
+    /// `WAKE_TOKEN` is covered by its re-signal fallback.
     #[cfg(target_os = "linux")]
     wake_pending: AtomicBool,
 }
@@ -398,6 +404,14 @@ impl Poller {
     // Reuse the lock taken for expiration to inspect the next deadline. A timer
     // registered after this snapshot still wakes the poller if it is earliest.
     fn expire_timers(&self) -> Option<Duration> {
+        self.expire_timers_with_status(false).0
+    }
+
+    // Returns `(next_deadline, delivered_any)`. When `clear_wake_if_empty` is true
+    // on Linux and no future timers remain, clears `wake_pending` while still holding
+    // `self.timers` so a concurrent `timeout_inet()` inserting a new timer after lock
+    // release will always store `wake_pending = true` strictly afterwards.
+    fn expire_timers_with_status(&self, #[allow(unused_variables)] clear_wake_if_empty: bool) -> (Option<Duration>, bool) {
         let now = Instant::now();
         let mut timers = self.timers.lock().unwrap_or_else(|e| e.into_inner());
         let mut deliver_guard = None;
@@ -411,10 +425,16 @@ impl Poller {
             waiter.deliver();
             timers = self.timers.lock().unwrap_or_else(|e| e.into_inner());
         }
+        let delivered_any = deliver_guard.is_some();
         drop(deliver_guard);
-        timers
+        let next = timers
             .first_key_value()
-            .map(|((at, _), _)| at.saturating_duration_since(Instant::now()))
+            .map(|((at, _), _)| at.saturating_duration_since(Instant::now()));
+        #[cfg(target_os = "linux")]
+        if clear_wake_if_empty && next.is_none() {
+            self.wake_pending.store(false, Ordering::Release);
+        }
+        (next, delivered_any)
     }
 
     /// Arms one or more interests as a single registration, replacing matches.
@@ -868,7 +888,7 @@ mod platform {
         if n <= 0 {
             return false;
         }
-        let mut delivered_io = false;
+        let mut delivered_work = false;
         let mut saw_wake = false;
         for event in &events[..n as usize] {
             let flags = event.events as i32;
@@ -886,18 +906,24 @@ mod platform {
             if event.u64 == WAKE_TOKEN {
                 saw_wake = true;
             } else {
-                delivered_io = true;
+                delivered_work = true;
             }
             poller.ready(event.u64, mask);
         }
-        if saw_wake && poller.expire_timers().is_some() {
-            // Extreme concurrency fallback: `poll_nonblocking` was already inside
-            // `epoll_wait(0)` when `signal_wake()` fired and still dequeued the
-            // `EPOLLONESHOT` `WAKE_TOKEN` while a future timer remains armed.
-            // Re-signal so `beamrt-io` wakes up and recomputes its blocking timeout.
-            poller.signal_wake();
+        if saw_wake {
+            let (next_timer, expired_any) = poller.expire_timers_with_status(true);
+            if expired_any {
+                delivered_work = true;
+            }
+            if next_timer.is_some() {
+                // Extreme concurrency fallback: `poll_nonblocking` was already inside
+                // `epoll_wait(0)` when `signal_wake()` fired and still dequeued the
+                // `EPOLLONESHOT` `WAKE_TOKEN` while a future timer remains armed.
+                // Re-signal so `beamrt-io` wakes up and recomputes its blocking timeout.
+                poller.signal_wake();
+            }
         }
-        delivered_io
+        delivered_work
     }
 
     pub(super) fn run(poller: &Poller, q: RawFd) {
@@ -1399,6 +1425,73 @@ mod tests {
         assert!(
             fired.load(Ordering::Acquire),
             "20 ms timer on timer_poller() must fire within 500 ms even under continuous poll_nonblocking(0)"
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn poll_nonblocking_resignals_wake_token_when_future_timer_pending() {
+        let poller = Poller::new_unspawned().unwrap();
+        let q = poller.queue.as_raw_fd();
+        let wake_fd = poller.wake_reader.as_raw_fd();
+        platform::update(q, wake_fd, 0, Interest::Read.bit(), WAKE_TOKEN).unwrap();
+
+        // Insert a future timer and signal wake, then simulate the concurrency race where
+        // `poll_nonblocking` passed the fast-path `wake_pending` check before `signal_wake()`.
+        let future_key = (
+            Instant::now() + Duration::from_secs(60),
+            crate::scheduler::new_ref_id(),
+        );
+        poller
+            .timers
+            .lock()
+            .unwrap()
+            .insert(future_key, Waiter::Custom(Box::new(|| {})));
+        poller.signal_wake();
+        poller.wake_pending.store(false, Ordering::Release);
+
+        // `poll_nonblocking` dequeues WAKE_TOKEN, sees the future timer, and must re-signal
+        // both `wake_pending` and `wake_reader` so `beamrt-io` cannot stall in epoll_wait(-1).
+        assert!(
+            !platform::poll_nonblocking(&poller, q),
+            "future timer was not expired so poll_nonblocking should return false"
+        );
+        assert!(
+            poller.wake_pending.load(Ordering::Acquire),
+            "re-signal fallback must restore wake_pending = true"
+        );
+        let mut pfd = libc::pollfd {
+            fd: wake_fd,
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        let ready = unsafe { libc::poll(&mut pfd, 1, 0) };
+        assert_eq!(ready, 1, "wake_reader must remain readable after re-signal");
+        assert_ne!(pfd.revents & libc::POLLIN, 0);
+
+        // Verify P3-1 & P3-3: if the only timer has already expired when WAKE_TOKEN is
+        // dequeued, `poll_nonblocking` delivers it, returns true, and clears `wake_pending`.
+        poller.timers.lock().unwrap().remove(&future_key);
+        let expired_fired = std::sync::Arc::new(AtomicBool::new(false));
+        let expired_cb = std::sync::Arc::clone(&expired_fired);
+        let past_key = (
+            Instant::now().checked_sub(Duration::from_millis(1)).unwrap_or_else(Instant::now),
+            crate::scheduler::new_ref_id(),
+        );
+        poller.timers.lock().unwrap().insert(
+            past_key,
+            Waiter::Custom(Box::new(move || {
+                expired_cb.store(true, Ordering::Release);
+            })),
+        );
+        assert!(
+            platform::poll_nonblocking(&poller, q),
+            "delivering an expired timer on WAKE_TOKEN must return true"
+        );
+        assert!(expired_fired.load(Ordering::Acquire));
+        assert!(
+            !poller.wake_pending.load(Ordering::Acquire),
+            "wake_pending must be cleared once no future timers remain"
         );
     }
 }
