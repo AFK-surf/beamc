@@ -672,16 +672,20 @@ def InFuncPc {source target : Program}
   pt.pc < lay.proj.baseBefore + lay.proj.arrS.size
 
 /-- Purely static source-side well-formedness bundle needed for the single-sided reachability
-induction on `source` (ALL provable from `ssa.verify.verify_code before = ok 0#u8` and
-`CoreToFullSsa.program` in Front A-16):
+induction on `source`. Seven of the eight fields (`uniqueDefEntry`, `uniqueDefNonStart`,
+`externalEntry`, `externalStackPres`, `selfExportsArity`, `selfFunsArity`, `selfLocalTarget`)
+are discharged constructively in `BsmVerifyBridge.lean` directly from `SsaFuncCoreWf` and
+`CoreToFullSsa.program`; only `avail : HoistSsaAvailability before` remains as a pure-SSA
+entry certificate (and is propagated along `HoistChain` in `BsmAvailabilityChain.lean`):
 1. `uniqueDefEntry`: no `SeedOrigin` value (`.BsStartMatch` dest or non-entry block param)
    aliases an entry block parameter;
 2. `uniqueDefNonStart`: no non-`.BsStartMatch` instruction defines a `SeedOrigin` value;
 3. `avail`: static SSA availability certificate (`HoistSsaAvailability before`);
 4. `externalEntry`: external steps outside `fi` only enter `fi` via a full-arity function call
    at `baseBefore` or by returning to a saved continuation on `s.stack`;
-5. `selfCallArity`: calls inside `fi` that re-enter `fi` at `baseBefore` pass all
-   `entryBlkS.params.val.length` arguments (and cannot jump into the middle of `fi`). -/
+5. `externalStackPres` / `selfExportsArity` / `selfFunsArity` / `selfLocalTarget`: external
+   steps preserve handler-free stacks, and calls inside `fi` that re-enter `fi` land at
+   `baseBefore` with all `entryBlkS.params.val.length` arguments. -/
 structure HoistSourceStaticWf (runtime : Runtime World) {source target : Program}
     {before after : ssa.SsaFunction} {facts next : opt.facts.Facts} {fi h : Usize}
     {edit : Hoist before after facts next fi h}

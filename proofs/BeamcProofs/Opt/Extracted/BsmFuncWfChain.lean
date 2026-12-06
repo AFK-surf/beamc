@@ -203,6 +203,35 @@ theorem SsaFuncCoreWf.ofVerifyCode {f : ssa.SsaFunction}
     nonDefInstrsBound := hnonDefInstrsBound
   }
 
+/-- Top-level wrapper combining `SsaFuncCoreWf.ofVerifyCode` with `noSwitch_of_coreToFullSsa_program`
+so callers with `CoreToFullSsa.program p external = some source` do not supply `noSwitch` separately. -/
+theorem SsaFuncCoreWf.ofVerifyCodeAndProgram {p : ssa.SsaProgram} {fi : Usize} {f : ssa.SsaFunction}
+    {external : Exports} {source : Program}
+    (hpAt : p.functions.val[fi.val]? = some f)
+    (hsrc : CoreToFullSsa.program p external = some source)
+    (hverify : ssa.verify.verify_code f = ok 0#u8)
+    (hblocksBound : f.blocks.val.length < 2 ^ 32)
+    (huniqueDef : SsaUniqueDef f)
+    (hdefsInBounds : ∀ v b pos, SsaDefSiteAt f v b pos → v.val < f.val_types.val.length)
+    (hbsm : ∀ (b : Nat) (blk : ssa.SsaBlock) (row : Nat)
+        (dsts args : Specret.Values) (fail : ssa.BlockId) (res param : ssa.ValId),
+      f.blocks.val[b]? = some blk →
+      blk.instrs.val[row]? = some (.Prim dsts .BsStartMatch args (some fail)) →
+      dsts.val[0]? = some res →
+      args.val[0]? = some param →
+      f.val_types.val[res.val]? = some .Term ∧ f.val_types.val[param.val]? = some .Term)
+    (huses : ∀ (b : Nat) (blk : ssa.SsaBlock), f.blocks.val[b]? = some blk →
+      (∀ ins ∈ blk.instrs.val, ∃ us, opt.ir.instr_uses ins (alloc.vec.Vec.new ssa.ValId) = ok us ∧
+        ∀ u ∈ us.val, u.val < f.val_types.val.length) ∧
+      (∃ us, opt.ir.term_uses blk.term (alloc.vec.Vec.new ssa.ValId) = ok us ∧
+        ∀ u ∈ us.val, u.val < f.val_types.val.length))
+    (hvalTypesBound : f.val_types.val.length < 2 ^ 31)
+    (hnonDefInstrsBound : ∀ (b : Nat) (blk : ssa.SsaBlock), f.blocks.val[b]? = some blk →
+      (blk.instrs.val.filter (fun ins => (allInstrDests ins).isEmpty)).length + 2 ≤ 2 ^ 31) :
+    SsaFuncCoreWf f :=
+  SsaFuncCoreWf.ofVerifyCode hverify hblocksBound huniqueDef hdefsInBounds hbsm huses
+    (noSwitch_of_coreToFullSsa_program hpAt hsrc) hvalTypesBound hnonDefInstrsBound
+
 /-! ### 2. Soundness of `opt.cfg.block_succs` (`block_succs_complete_of_ok`) -/
 
 private theorem instr_side_exit_of_failBlock {ins : ssa.SsaInstr} {fb : ssa.BlockId}
@@ -2878,6 +2907,205 @@ theorem hoistInitAndCoreWf_arity1_satisfiable_example :
         | zero => simp [f0, alloc.vec.Vec.from_val] at hblk; subst hblk; simp [blk0] at htm
         | succ k => simp [f0, alloc.vec.Vec.from_val] at hblk
     }⟩
+
+/-- Explicit concrete **2-block** `arity = 1` function with a real `.Jump` edge (`blk0 → blk1`)
+and a genuinely non-empty `blkDef` witnessing `HoistProgramInitWf`, all 10 fields of
+`SsaFuncCoreWf`, and `HoistSsaAvailability` simultaneously (closes #512 `P3-1`; 0 `sorry`,
+0 `native_decide`). -/
+theorem hoistInitAndCoreWf_arity1_twoBlock_satisfiable_example :
+    ∃ (p : ssa.SsaProgram) (fi : Usize) (f : ssa.SsaFunction) (external : Exports),
+      p.functions.val[fi.val]? = some f ∧
+      f.arity.val = 1 ∧
+      f.blocks.val.length = 2 ∧
+      HoistProgramInitWf p fi f external ∧
+      SsaFuncCoreWf f ∧
+      ∃ (avail : HoistSsaAvailability f), avail.blkDef 0 0#u32 ∧ avail.blkDef 1 1#u32 := by
+  let blk0 : ssa.SsaBlock := {
+    id := 0#u32
+    params := alloc.vec.Vec.from [0#u32] (by scalar_tac)
+    instrs := alloc.vec.Vec.new ssa.SsaInstr
+    term := .Jump 1#u32 (alloc.vec.Vec.from [0#u32] (by scalar_tac))
+  }
+  let blk1 : ssa.SsaBlock := {
+    id := 1#u32
+    params := alloc.vec.Vec.from [1#u32] (by scalar_tac)
+    instrs := alloc.vec.Vec.new ssa.SsaInstr
+    term := .Unreachable
+  }
+  let f0 : ssa.SsaFunction := {
+    id := 0#u32
+    mod_atom := 1#u32
+    fun_atom := 2#u32
+    arity := 1#u16
+    conv := .Boxed
+    param_types := alloc.vec.Vec.from [.Term] (by scalar_tac)
+    ret_types := alloc.vec.Vec.from [.Term] (by scalar_tac)
+    blocks := alloc.vec.Vec.from [blk0, blk1] (by scalar_tac)
+    val_types := alloc.vec.Vec.from [.Term, .Term] (by scalar_tac)
+  }
+  let p0 : ssa.SsaProgram := {
+    atom_table := alloc.vec.Vec.new String
+    functions := alloc.vec.Vec.from [f0] (by scalar_tac)
+    exports := alloc.vec.Vec.new (U32 × U32 × U32 × ssa.FuncId)
+    literals := alloc.vec.Vec.new ssa.LitNode
+    on_load := alloc.vec.Vec.new ssa.FuncId
+    records := alloc.vec.Vec.new ssa.SsaRecordDef
+  }
+  let ext0 : Exports := fun _ _ _ => .undefined
+  refine ⟨p0, 0#usize, f0, ext0, by simp [p0, alloc.vec.Vec.from_val], rfl,
+    by simp [f0, alloc.vec.Vec.from_val], ?_, ?_, ?_⟩
+  · refine {
+      idMatchesIndex := fun i g hg => by
+        cases i with
+        | zero => simp [p0, f0, alloc.vec.Vec.from_val] at hg; subst hg; rfl
+        | succ k => simp [p0, alloc.vec.Vec.from_val] at hg
+      entryParamLenEq := fun eb heb => by
+        simp [f0, alloc.vec.Vec.from_val] at heb
+        subst heb
+        simp [f0, blk0, alloc.vec.Vec.from_val]
+      exportArityFi := fun m n a _ heid _ => by
+        have : (CoreToFullSsa.programLink p0).exportId m n a = none := rfl
+        rw [this] at heid; cases heid
+      externalNoMod := fun _ _ _ _ _ hext => by cases hext
+    }
+  · refine {
+      blocksBound := by decide
+      uniqueDef := fun v b₁ p₁ b₂ p₂ h₁ h₂ => by
+        have honly : ∀ b pos, SsaDefSiteAt f0 v b pos →
+            (b = 0 ∧ pos = none ∧ v = 0#u32) ∨ (b = 1 ∧ pos = none ∧ v = 1#u32) := by
+          intro b pos ⟨blk, hblk, hsite⟩
+          match b with
+          | 0 =>
+            simp [f0, alloc.vec.Vec.from_val] at hblk; subst hblk
+            cases pos with
+            | none => simp [blk0, alloc.vec.Vec.from_val] at hsite; exact Or.inl ⟨rfl, rfl, hsite⟩
+            | some r => obtain ⟨ins, hins, _⟩ := hsite; simp [blk0, alloc.vec.Vec.new] at hins
+          | 1 =>
+            simp [f0, alloc.vec.Vec.from_val] at hblk; subst hblk
+            cases pos with
+            | none => simp [blk1, alloc.vec.Vec.from_val] at hsite; exact Or.inr ⟨rfl, rfl, hsite⟩
+            | some r => obtain ⟨ins, hins, _⟩ := hsite; simp [blk1, alloc.vec.Vec.new] at hins
+          | _ + 2 => simp [f0, alloc.vec.Vec.from_val] at hblk
+        rcases honly b₁ p₁ h₁ with ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ <;>
+          rcases honly b₂ p₂ h₂ with ⟨rfl, rfl, hEq⟩ | ⟨rfl, rfl, hEq⟩
+        · exact ⟨rfl, rfl⟩
+        · cases hEq
+        · cases hEq
+        · exact ⟨rfl, rfl⟩
+      defsInBounds := fun v b pos ⟨blk, hblk, hsite⟩ => by
+        match b with
+        | 0 =>
+          simp [f0, alloc.vec.Vec.from_val] at hblk; subst hblk
+          cases pos with
+          | none => simp [blk0, alloc.vec.Vec.from_val] at hsite; subst hsite; decide
+          | some r => obtain ⟨ins, hins, _⟩ := hsite; simp [blk0, alloc.vec.Vec.new] at hins
+        | 1 =>
+          simp [f0, alloc.vec.Vec.from_val] at hblk; subst hblk
+          cases pos with
+          | none => simp [blk1, alloc.vec.Vec.from_val] at hsite; subst hsite; decide
+          | some r => obtain ⟨ins, hins, _⟩ := hsite; simp [blk1, alloc.vec.Vec.new] at hins
+        | _ + 2 => simp [f0, alloc.vec.Vec.from_val] at hblk
+      bsStartMatchTypes := fun b blk _ _ _ _ _ _ hblk hins _ _ => by
+        match b with
+        | 0 => simp [f0, alloc.vec.Vec.from_val] at hblk; subst hblk; simp [blk0, alloc.vec.Vec.new] at hins
+        | 1 => simp [f0, alloc.vec.Vec.from_val] at hblk; subst hblk; simp [blk1, alloc.vec.Vec.new] at hins
+        | _ + 2 => simp [f0, alloc.vec.Vec.from_val] at hblk
+      edgeArgTypes := fun b blk dst args dstBlk hblk hedge hdstBlk => by
+        match b with
+        | 0 =>
+          simp [f0, alloc.vec.Vec.from_val] at hblk; subst hblk
+          cases hedge with
+          | jump =>
+            simp [f0, alloc.vec.Vec.from_val] at hdstBlk; subst hdstBlk
+            refine ⟨by simp [blk1, alloc.vec.Vec.from_val], fun k hk hk' => ?_⟩
+            have hk0 : k = 0 := by simp [alloc.vec.Vec.from_val] at hk; omega
+            subst hk0; simp [f0, blk1, alloc.vec.Vec.from_val]
+        | 1 => simp [f0, alloc.vec.Vec.from_val] at hblk; subst hblk; cases hedge
+        | _ + 2 => simp [f0, alloc.vec.Vec.from_val] at hblk
+      usesInBounds := fun b blk hblk => by
+        match b with
+        | 0 =>
+          simp [f0, alloc.vec.Vec.from_val] at hblk; subst hblk
+          refine ⟨fun ins hins => by simp [blk0, alloc.vec.Vec.new] at hins, ?_⟩
+          let s0 : Slice ssa.ValId := (alloc.vec.Vec.from [0#u32] (by scalar_tac)).deref
+          have hs0Val : s0.val = [0#u32] := by simp [s0, BeamcProofs.Ssa.deref_val, alloc.vec.Vec.from_val]
+          have hlt0 : (0#usize : Usize) < s0.len := by change 0 < s0.val.length; rw [hs0Val]; simp
+          have hidx0 : Slice.index_usize s0 0#usize = ok 0#u32 := by simp [Slice.index_usize, hs0Val]
+          obtain ⟨u1, hu1, hu1Val⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).1
+            (alloc.vec.Vec.push_spec (alloc.vec.Vec.new ssa.ValId) 0#u32 (by simp [alloc.vec.Vec.new]; scalar_tac))
+          obtain ⟨k1, hk1, hk1Val⟩ := usize_add_one_ok 0#usize (by scalar_tac)
+          have hnotLt1 : ¬ k1 < s0.len := by
+            intro h; have : k1.val < s0.val.length := h; rw [hs0Val] at this; simp at hk1Val this; omega
+          refine ⟨u1, ?_, fun u hu => ?_⟩
+          · unfold opt.ir.term_uses opt.ir.push_all opt.ir.push_all_loop
+            change loop (fun x => opt.ir.push_all_loop.body s0 x.1 x.2) (alloc.vec.Vec.new ssa.ValId, 0#usize) = ok u1
+            rw [loop]
+            simp only [opt.ir.push_all_loop.body, hlt0, ↓reduceIte, hidx0, bind_ok, hu1, hk1]
+            rw [loop]
+            simp only [hnotLt1, ↓reduceIte, bind_ok]
+          · simp [hu1Val, alloc.vec.Vec.new] at hu; subst hu; decide
+        | 1 =>
+          simp [f0, alloc.vec.Vec.from_val] at hblk; subst hblk
+          exact ⟨fun ins hins => by simp [blk1, alloc.vec.Vec.new] at hins,
+            alloc.vec.Vec.new ssa.ValId, rfl, fun u hu => by simp [alloc.vec.Vec.new] at hu⟩
+        | _ + 2 => simp [f0, alloc.vec.Vec.from_val] at hblk
+      edgesInBounds := fun b blk hblk => by
+        match b with
+        | 0 =>
+          simp [f0, alloc.vec.Vec.from_val] at hblk; subst hblk
+          refine ⟨fun dst args hedge => ?_, fun _ _ hins _ => by simp [blk0, alloc.vec.Vec.new] at hins⟩
+          cases hedge; decide
+        | 1 =>
+          simp [f0, alloc.vec.Vec.from_val] at hblk; subst hblk
+          exact ⟨fun _ _ h => (by cases h), fun _ _ hins _ => by simp [blk1, alloc.vec.Vec.new] at hins⟩
+        | _ + 2 => simp [f0, alloc.vec.Vec.from_val] at hblk
+      noSwitch := fun b blk hblk => by
+        match b with
+        | 0 => simp [f0, alloc.vec.Vec.from_val] at hblk; subst hblk; trivial
+        | 1 => simp [f0, alloc.vec.Vec.from_val] at hblk; subst hblk; trivial
+        | _ + 2 => simp [f0, alloc.vec.Vec.from_val] at hblk
+      valTypesBound := by decide
+      nonDefInstrsBound := fun b blk hblk => by
+        match b with
+        | 0 => simp [f0, alloc.vec.Vec.from_val] at hblk; subst hblk; simp [blk0, alloc.vec.Vec.new]
+        | 1 => simp [f0, alloc.vec.Vec.from_val] at hblk; subst hblk; simp [blk1, alloc.vec.Vec.new]
+        | _ + 2 => simp [f0, alloc.vec.Vec.from_val] at hblk
+    }
+  · refine ⟨{
+      blkDef := fun b v => (b = 0 ∧ v = 0#u32) ∨ (b = 1 ∧ (v = 0#u32 ∨ v = 1#u32))
+      entryDef := fun eb v heb hdef => by
+        simp [f0, alloc.vec.Vec.from_val] at heb; subst heb
+        rcases hdef with ⟨_, rfl⟩ | ⟨h01, _⟩
+        · simp [blk0, alloc.vec.Vec.from_val]
+        · omega
+      edgeDef := fun b blk dst args dstBlk v hblk hedge hdstBlk hdef => by
+        match b with
+        | 0 =>
+          simp [f0, alloc.vec.Vec.from_val] at hblk; subst hblk
+          cases hedge with
+          | jump =>
+            simp [f0, alloc.vec.Vec.from_val] at hdstBlk; subst hdstBlk
+            rcases hdef with ⟨h10, _⟩ | ⟨_, rfl | rfl⟩
+            · simp at h10
+            · exact Or.inr (Or.inl (Or.inl ⟨rfl, rfl⟩))
+            · exact Or.inl (by simp [blk1, alloc.vec.Vec.from_val])
+        | 1 => simp [f0, alloc.vec.Vec.from_val] at hblk; subst hblk; cases hedge
+        | _ + 2 => simp [f0, alloc.vec.Vec.from_val] at hblk
+      failEdgeDef := fun b blk _ _ _ _ hblk hins _ _ => by
+        match b with
+        | 0 => simp [f0, alloc.vec.Vec.from_val] at hblk; subst hblk; simp [blk0, alloc.vec.Vec.new] at hins
+        | 1 => simp [f0, alloc.vec.Vec.from_val] at hblk; subst hblk; simp [blk1, alloc.vec.Vec.new] at hins
+        | _ + 2 => simp [f0, alloc.vec.Vec.from_val] at hblk
+      jumpUseDef := fun b blk dst args hblk htm u hu => by
+        match b with
+        | 0 =>
+          simp [f0, alloc.vec.Vec.from_val] at hblk; subst hblk
+          simp [blk0] at htm; rcases htm with ⟨_, rfl⟩
+          simp [alloc.vec.Vec.from_val] at hu; subst hu
+          exact Or.inl (Or.inl ⟨rfl, rfl⟩)
+        | 1 => simp [f0, alloc.vec.Vec.from_val] at hblk; subst hblk; simp [blk1] at htm
+        | _ + 2 => simp [f0, alloc.vec.Vec.from_val] at hblk
+    }, Or.inl ⟨rfl, rfl⟩, Or.inr ⟨rfl, Or.inr rfl⟩⟩
 
 end BeamcProofs.Opt.Extracted.Bsm
 

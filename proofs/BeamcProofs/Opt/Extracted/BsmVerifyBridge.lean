@@ -17,14 +17,18 @@ This module reduces the per-step hypotheses of `Pipeline.hoist_function_refines_
 2. `SsaUniqueDef`, `SsaFuncStaticWf`, `hoistBeforeSsaWf_of_funcWf`,
    `hoistSourceStaticWf_uniqueDefEntry_of_ssaUniqueDef`,
    `hoistSourceStaticWf_uniqueDefNonStart_of_ssaUniqueDef`,
-   `hoistSourceStaticWf_selfExportsArity_of_program`, and
-   `hoistSourceStaticWf_selfFunsArity_of_program`:
+   `hoistSourceStaticWf_selfExportsArity_of_program`,
+   `hoistSourceStaticWf_selfFunsArity_of_program`,
+   `hoistSourceStaticWf_selfLocalTarget_of_program`,
+   `hoistSourceStaticWf_externalStackPres_of_program`, and
+   `hoistSourceStaticWf_externalEntry_of_program`:
    - Derives all 9 fields of `HoistBeforeSsaWf edit` from edit-independent function-level
-     `SsaFuncStaticWf before` (+ `vtBound`), discharges 4 of the 8 fields of
-     `HoistSourceStaticWf` (`uniqueDefEntry`, `uniqueDefNonStart`, `selfExportsArity`,
-     `selfFunsArity`) automatically from `SsaUniqueDef before` and `CoreToFullSsa.program`,
-     and wires them into `hoistConcrete_toLinked_initWf` on the exact concrete `lay` from
-     `hoistProgram_layout_and_link` (eliminating vacuous quantification over arbitrary layouts).
+     `SsaFuncStaticWf before` (+ `vtBound`), discharges 7 of the 8 fields of
+     `HoistSourceStaticWf` automatically from `SsaUniqueDef before` and
+     `CoreToFullSsa.program`, and wires them into `hoistConcrete_toLinked_initWf` on the
+     exact concrete `lay` from `hoistProgram_layout_and_link` (leaving only pure-SSA
+     `HoistSsaAvailability`, which is itself propagated across `HoistChain` in
+     `BsmAvailabilityChain.lean`).
 3. `bsmExt_hoist_one_loop0_proj` and `bsmExt_hoist_one_agrees_with_opt`:
    - Pure-Lean slice bridge proving unconditionally that every accepted rewrite of PR #410
      `BsmExt.opt.bsm.hoist_one` produces the **exact same** transformed `SsaFunction` as
