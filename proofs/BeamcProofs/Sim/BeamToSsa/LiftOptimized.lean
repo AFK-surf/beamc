@@ -7,7 +7,7 @@ namespace BeamcProofs.Sim.BeamToSsa.LiftOptimized
 open Spec FullMachine LiftGuard LiftReverse LiftInfinite LiftInfiniteSteps
 open BeamcProofs.Opt.FullPassSound
 open BeamcProofs.Opt.Extracted
-open BeamcProofs.Opt.Extracted.ProgramSimulation (Reachable)
+open BeamcProofs.Opt.Extracted.ProgramSimulation (Reachable Steps)
 open Spec.Mach (LTS)
 open Aeneas Aeneas.Std Result BeamcCore.Opt
 open BeamcCore.Lift.ssa.program (LiftPlan lift_prepare lift_program lift_planned lift_finish)
@@ -111,6 +111,34 @@ theorem EntryAlignment.atSite {core : ssa.SsaProgram} {runtime : Runtime World}
     (coverage : Coverage core runtime source target s) :
     EntryAlignment core runtime source target s t :=
   ⟨s, t, 0, 0, [], [], .nil _, rfl, .nil _, rfl, ⟨coverage.restrict.couple agreement⟩⟩
+
+/-- Reachability along a deterministic finite path ending in a return
+is bounded by the supplied sequence of actual machine steps. -/
+theorem reachable_index {World : Type} {step : State World → TracedStep (State World)}
+    {states : Nat → State World} {last : Nat}
+    (continues : ∀ i < last, ∃ events, step (states i) = .next events (states (i + 1)))
+    (stops : ∃ trace final, step (states last) = .done trace final)
+    {i : Nat} (bound : i ≤ last) {s : State World} (reached : Reachable step (states i) s) :
+    ∃ j, i ≤ j ∧ j ≤ last ∧ s = states j := by
+  have follows {a b : State World} {trace : Trace} (path : Steps step a trace b) :
+      ∀ n ≤ last, a = states n → ∃ j, n ≤ j ∧ j ≤ last ∧ b = states j := by
+    induction path with
+    | refl => exact fun n hn same => ⟨n, Nat.le_refl _, hn, same⟩
+    | next next _ ih =>
+      intro n hn same
+      rw [same] at next
+      by_cases before : n < last
+      · obtain ⟨_, take⟩ := continues n before
+        rw [take] at next
+        obtain ⟨_, atNext⟩ := TracedStep.next.inj next
+        obtain ⟨j, lower, upper, atEnd⟩ := ih (n + 1) (by omega) atNext.symm
+        exact ⟨j, by omega, upper, atEnd⟩
+      · obtain rfl : n = last := by omega
+        obtain ⟨_, _, stop⟩ := stops
+        rw [stop] at next
+        cases next
+  obtain ⟨_, path⟩ := reached
+  exact follows path i bound rfl
 
 /-- Both production lifters supply the same SSA input to the verified
 optimizer pipeline. The pipeline aligns the actual exported entry points

@@ -85,6 +85,9 @@ import BeamcProofs.Sim.BeamToSsa.LiftOptimizedBranch
 import BeamcProofs.Sim.BeamToSsa.LiftOptimizedBranchNative
 import BeamcProofs.Sim.BeamToSsa.LiftOptimizedEcho
 import BeamcProofs.Sim.BeamToSsa.LiftOptimizedEchoFixture
+import BeamcProofs.Sim.BeamToSsa.LiftOptimizedTail
+import BeamcProofs.Sim.BeamToSsa.LiftOptimizedTailNative
+import BeamcProofs.Sim.BeamToSsa.LiftOptimizedTailStage
 import BeamcProofs.Sim.BeamToSsa.LiftOptimizedWitness
 import BeamcProofs.Sim.BeamToSsa.LiftProgram
 import BeamcProofs.Sim.BeamToSsa.LiftRegisters
@@ -109,6 +112,7 @@ import BeamcProofs.Sim.BeamToSsa.LiftStopSites
 import BeamcProofs.Sim.BeamToSsa.LiftTailSource
 import BeamcProofs.Sim.BeamToSsa.LiftTrace
 import BeamcProofs.Sim.BeamToSsa.LiftVertical
+import BeamcProofs.Sim.BeamToSsa.LiftVerticalBranch
 import BeamcProofs.Sim.BeamToSsa.LiftVerticalEndToEnd
 import BeamcProofs.Sim.MachToIsa.A64Program
 import BeamcProofs.Sim.MachToIsa.X86Program
