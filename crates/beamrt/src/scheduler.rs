@@ -301,11 +301,12 @@ thread_local! {
 /// Starts the runtime with `config` (no-op if already running). Returns the runtime.
 pub fn start(config: Config) -> &'static Runtime {
     crate::port::ignore_sigpipe();
-    RT.get_or_init(|| {
+    let mut fresh = false;
+    let rt = RT.get_or_init(|| {
         crate::io_poller::enable_integrated_mode();
+        fresh = true;
         let n = config.schedulers;
-        let os_stack = config.os_stack;
-        let rt = Runtime {
+        Runtime {
             schedulers: (0..n).map(Scheduler::new).collect(),
             dirty_cpu: DirtyPool::new(false, config.dirty_cpu),
             dirty_io: DirtyPool::new(true, config.dirty_io),
@@ -324,30 +325,25 @@ pub fn start(config: Config) -> &'static Runtime {
             rr: AtomicUsize::new(0),
             timer_refs: Mutex::new(crate::pad::FastIdMap::default()),
             config,
-        };
-        // Pre-warm a 1+1 baseline dirty worker per configured pool inside `get_or_init`
-        // BEFORE publishing `RT`, so no concurrent caller of `start()`/`runtime()` can
-        // ever observe `RT` before the baseline workers and schedulers exist.
-        if rt.config.dirty_cpu > 0 {
-            rt.dirty_cpu
-                .ensure_capacity(1, os_stack)
-                .expect("spawn dirty cpu scheduler");
         }
-        if rt.config.dirty_io > 0 {
-            rt.dirty_io
-                .ensure_capacity(1, os_stack)
-                .expect("spawn dirty io scheduler");
-        }
-        for (i, sched) in rt.schedulers.iter().enumerate() {
+    });
+    if fresh {
+        for i in 0..rt.schedulers.len() {
             let h = std::thread::Builder::new()
                 .name(format!("beamrt-sched-{i}"))
-                .stack_size(os_stack)
-                .spawn(move || RT.wait().schedulers[i].run_loop())
+                .stack_size(rt.config.os_stack)
+                .spawn(move || runtime().schedulers[i].run_loop())
                 .expect("spawn scheduler thread");
-            let _ = sched.thread.set(h.thread().clone());
+            let _ = rt.schedulers[i].thread.set(h.thread().clone());
         }
-        rt
-    })
+        for i in 0..rt.config.dirty_cpu {
+            spawn_dirty_thread(false, i);
+        }
+        for i in 0..rt.config.dirty_io {
+            spawn_dirty_thread(true, i);
+        }
+    }
+    rt
 }
 
 /// The runtime (started with the default configuration on first use).
@@ -2088,9 +2084,9 @@ fn after_switch_out(pr: ProcRef, on_dirty: bool) {
             let rt = runtime();
             let now = rt.now_ns();
             if io {
-                rt.dirty_io.push(pr, now, rt.config.os_stack);
+                rt.dirty_io.push(pr, now);
             } else {
-                rt.dirty_cpu.push(pr, now, rt.config.os_stack);
+                rt.dirty_cpu.push(pr, now);
             }
         }
         _ => {
@@ -2285,8 +2281,6 @@ pub(crate) fn on_normal_scheduler() -> bool {
 
 pub struct DirtyPool {
     pub io: bool,
-    spawned: AtomicUsize,
-    spawn_lock: Mutex<()>,
     queue: crate::dirty::DirtyQueue<ProcRef>,
     /// Isolated per-role cache lines to eliminate cross-core false sharing between
     /// normal schedulers pushing dirty calls, dirty workers executing them, and
@@ -2304,8 +2298,6 @@ impl DirtyPool {
     fn new(io: bool, threads: usize) -> Self {
         DirtyPool {
             io,
-            spawned: AtomicUsize::new(0),
-            spawn_lock: Mutex::new(()),
             queue: crate::dirty::DirtyQueue::new(crate::bif::logical_cpus() > 1),
             executed: crate::pad::CachePadded::new(AtomicU64::new(0)),
             in_flight: crate::pad::CachePadded::new(AtomicUsize::new(0)),
@@ -2314,45 +2306,9 @@ impl DirtyPool {
             wall_time: (0..threads).map(|_| Default::default()).collect(),
         }
     }
-
-    #[cold]
-    #[inline(never)]
-    fn ensure_capacity(&self, needed: usize, os_stack: usize) -> std::io::Result<()> {
-        let _g = self.spawn_lock.lock().unwrap_or_else(|e| e.into_inner());
-        let target = needed.min(self.wall_time.len());
-        let mut cur = self.spawned.load(Ordering::Relaxed);
-        while cur < target {
-            match spawn_dirty_thread(self.io, cur, os_stack) {
-                Ok(()) => {
-                    cur += 1;
-                    self.spawned.store(cur, Ordering::Release);
-                }
-                Err(err) if cur > 0 => {
-                    // Existing workers will drain the queue; degrade gracefully instead
-                    // of panicking when OS thread limits prevent scaling further.
-                    let _ = err;
-                    break;
-                }
-                Err(err) => return Err(err),
-            }
-        }
-        Ok(())
-    }
-
-    #[cfg(test)]
-    pub(crate) fn spawned_threads(&self) -> usize {
-        self.spawned.load(Ordering::Acquire)
-    }
-
-    fn push(&self, pr: ProcRef, now_ns: u64, os_stack: usize) {
+    fn push(&self, pr: ProcRef, now_ns: u64) {
         self.last_push_ns.store(now_ns, Ordering::Relaxed);
-        let in_flight = self.in_flight.fetch_add(1, Ordering::AcqRel) + 1;
-        let target = in_flight.min(self.wall_time.len());
-        if self.spawned.load(Ordering::Acquire) < target {
-            // `start()` pre-warms 1 baseline worker per non-empty pool, so any failure
-            // while scaling beyond 1 gracefully degrades to existing workers.
-            let _ = self.ensure_capacity(target, os_stack);
-        }
+        self.in_flight.fetch_add(1, Ordering::Relaxed);
         self.queue.push(pr);
     }
 
@@ -2390,14 +2346,14 @@ impl Drop for InFlightGuard<'_> {
     }
 }
 
-fn spawn_dirty_thread(io: bool, i: usize, os_stack: usize) -> std::io::Result<()> {
+fn spawn_dirty_thread(io: bool, i: usize) {
     let name = format!("beamrt-dirty-{}-{i}", if io { "io" } else { "cpu" });
     std::thread::Builder::new()
         .name(name)
-        .stack_size(os_stack)
+        .stack_size(runtime().config.os_stack)
         .spawn(move || {
             crate::os_signals::block_on_scheduler().expect("block dirty scheduler signals");
-            let rt = RT.wait();
+            let rt = runtime();
             let pool = if io { &rt.dirty_io } else { &rt.dirty_cpu };
             let mut worker = crate::dirty::DirtyWorker::default();
             loop {
@@ -2417,8 +2373,8 @@ fn spawn_dirty_thread(io: bool, i: usize, os_stack: usize) -> std::io::Result<()
                 drop(_in_flight);
                 pool.wall_time[i].end();
             }
-        })?;
-    Ok(())
+        })
+        .expect("spawn dirty scheduler");
 }
 
 /// Implementation detail of [`run_dirty`]: executes the pending dirty call (on the dirty
@@ -5413,25 +5369,6 @@ mod tests {
             p99_ns < 500_000_000,
             "mixed CPU-bound + I/O wakeup p99 (max of {samples}) latency too high: {} us",
             p99_ns / 1000
-        );
-    }
-
-    #[test]
-    fn dirty_pool_starts_with_baseline_threads() {
-        let pool = DirtyPool::new(true, 10);
-        assert_eq!(
-            pool.spawned_threads(),
-            0,
-            "DirtyPool::new must not eagerly spawn OS threads"
-        );
-        let rt = start(Config::default());
-        assert!(
-            rt.dirty_cpu.spawned_threads() >= 1,
-            "start() must pre-warm at least 1 dirty-cpu baseline worker"
-        );
-        assert!(
-            rt.dirty_io.spawned_threads() >= 1,
-            "start() must pre-warm at least 1 dirty-io baseline worker"
         );
     }
 }
