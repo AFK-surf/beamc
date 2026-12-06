@@ -117,7 +117,7 @@ theorem production_closure_name
   exact LiftIndirect.closure_name member resolved valid forward
 
 /-- The production source retains canonical closure identities while
-erasing checked forwarding frames. Every covered folded observation
+erasing checked forwarding frames. Every finite folded observation
 exists in the canonical source before the fold. -/
 theorem production_source_tail_refines
     {plan : LiftPlan} {link : BeamcProofs.Frontend.Linkage} {literals : Nat → List (Option FullVal)}
