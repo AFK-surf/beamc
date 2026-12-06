@@ -798,6 +798,18 @@ impl HeapFrag {
     }
 }
 
+impl<A: TermAlloc + ?Sized> TermAlloc for &mut A {
+    #[inline]
+    fn alloc_words(&mut self, words: usize) -> *mut u64 {
+        (**self).alloc_words(words)
+    }
+
+    #[inline]
+    fn track_offheap(&mut self, obj: *mut u64) {
+        (**self).track_offheap(obj);
+    }
+}
+
 impl TermAlloc for HeapFrag {
     fn alloc_words(&mut self, words: usize) -> *mut u64 {
         if let Some((b, used)) = self.chunks.last_mut() {
@@ -1419,8 +1431,22 @@ pub fn make_charlist<A: TermAlloc + ?Sized>(a: &mut A, s: &str) -> Eterm {
 }
 
 pub fn make_bytelist<A: TermAlloc + ?Sized>(a: &mut A, bytes: &[u8]) -> Eterm {
-    let elems: Vec<Eterm> = bytes.iter().map(|&c| Eterm::small(c as i64)).collect();
-    make_list(a, &elems)
+    if bytes.is_empty() {
+        return Eterm::NIL;
+    }
+    let base = a.alloc_words(bytes.len() * 2);
+    for (i, &c) in bytes.iter().enumerate() {
+        unsafe {
+            let cell = base.add(i * 2);
+            *cell = Eterm::small(c as i64).0;
+            *cell.add(1) = if i + 1 < bytes.len() {
+                Eterm::make_cons(base.add((i + 1) * 2)).0
+            } else {
+                Eterm::NIL.0
+            };
+        }
+    }
+    Eterm::make_cons(base)
 }
 
 // ------------------------------------------------------------------------------------------

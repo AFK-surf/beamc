@@ -627,15 +627,134 @@ impl Driver {
         self.fail_write(&mut st, "closed");
         st.flush_waiters.clear();
     }
+}
 
+/// Inline-optimized `port_control` reply buffer. Common replies such as `INET_REP_OK` (`[1]`),
+/// `GETFD`, `PEERNAME`, and `SOCKNAME` stay on the stack with zero heap allocation; larger
+/// replies (> 32 bytes) spill transparently to `Vec<u8>`.
+#[derive(Debug)]
+pub(crate) enum ControlReply {
+    Inline { buf: [u8; 32], len: u8 },
+    Heap(Vec<u8>),
+}
+
+impl ControlReply {
+    #[inline]
+    fn empty() -> Self {
+        Self::Inline {
+            buf: [0u8; 32],
+            len: 0,
+        }
+    }
+
+    #[inline]
+    fn ok() -> Self {
+        let mut buf = [0u8; 32];
+        buf[0] = 1; // INET_REP_OK
+        Self::Inline { buf, len: 1 }
+    }
+
+    #[inline]
+    fn clear(&mut self) {
+        match self {
+            Self::Inline { len, .. } => *len = 0,
+            Self::Heap(v) => v.clear(),
+        }
+    }
+
+    #[inline]
+    fn push(&mut self, b: u8) {
+        match self {
+            Self::Inline { buf, len } if (*len as usize) < buf.len() => {
+                buf[*len as usize] = b;
+                *len += 1;
+            }
+            Self::Inline { buf, len } => {
+                let mut v = Vec::with_capacity(buf.len() * 2);
+                v.extend_from_slice(&buf[..*len as usize]);
+                v.push(b);
+                *self = Self::Heap(v);
+            }
+            Self::Heap(v) => v.push(b),
+        }
+    }
+
+    fn extend_from_slice(&mut self, bytes: &[u8]) {
+        match self {
+            Self::Inline { buf, len } if (*len as usize) + bytes.len() <= buf.len() => {
+                let start = *len as usize;
+                buf[start..start + bytes.len()].copy_from_slice(bytes);
+                *len = (start + bytes.len()) as u8;
+            }
+            Self::Inline { buf, len } => {
+                let start = *len as usize;
+                let mut v = Vec::with_capacity((start + bytes.len()).max(64));
+                v.extend_from_slice(&buf[..start]);
+                v.extend_from_slice(bytes);
+                *self = Self::Heap(v);
+            }
+            Self::Heap(v) => v.extend_from_slice(bytes),
+        }
+    }
+}
+
+impl Extend<u8> for ControlReply {
+    fn extend<T: IntoIterator<Item = u8>>(&mut self, iter: T) {
+        let it = iter.into_iter();
+        if let Self::Heap(v) = self {
+            v.extend(it);
+            return;
+        }
+        for b in it {
+            self.push(b);
+        }
+    }
+}
+
+impl core::ops::Deref for ControlReply {
+    type Target = [u8];
+    #[inline]
+    fn deref(&self) -> &[u8] {
+        match self {
+            Self::Inline { buf, len } => &buf[..*len as usize],
+            Self::Heap(v) => v.as_slice(),
+        }
+    }
+}
+
+impl PartialEq<[u8]> for ControlReply {
+    fn eq(&self, other: &[u8]) -> bool {
+        &**self == other
+    }
+}
+
+impl<const N: usize> PartialEq<[u8; N]> for ControlReply {
+    fn eq(&self, other: &[u8; N]) -> bool {
+        &**self == other.as_slice()
+    }
+}
+
+impl<const N: usize> PartialEq<&[u8; N]> for ControlReply {
+    fn eq(&self, other: &&[u8; N]) -> bool {
+        &**self == other.as_slice()
+    }
+}
+
+impl PartialEq<Vec<u8>> for ControlReply {
+    fn eq(&self, other: &Vec<u8>) -> bool {
+        &**self == other.as_slice()
+    }
+}
+
+impl Driver {
     pub(crate) fn control_with_proc(
         self: &Arc<Self>,
         caller: Eterm,
         caller_proc: Option<&mut Process>,
         command: u32,
         bytes: &[u8],
-    ) -> Vec<u8> {
-        let mut out = vec![1]; // INET_REP_OK
+    ) -> ControlReply {
+        let mut out = ControlReply::ok();
         let result = command
             .checked_sub(CONTROL_MAGIC)
             .ok_or("einval")
@@ -643,7 +762,7 @@ impl Driver {
         if let Err(error) = result {
             out.clear();
             out.push(0); // INET_REP_ERROR
-            out.extend(error.bytes());
+            out.extend_from_slice(error.as_bytes());
         }
         out
     }
@@ -654,7 +773,7 @@ impl Driver {
         caller_proc: Option<&mut Process>,
         command: u32,
         bytes: &[u8],
-        out: &mut Vec<u8>,
+        out: &mut ControlReply,
     ) -> Result<()> {
         let mut b = Bytes(bytes);
         let mut st = self.state();
@@ -1008,7 +1127,7 @@ impl Driver {
         st.phase != Phase::Listen
             && st.can_read(self.protocol)
             && !st.eof
-            && (st.opts.active == Active::Yes || matches!(st.opts.active, Active::Count(n) if n > 1))
+            && (st.opts.active == Active::Yes || matches!(st.opts.active, Active::Count(n) if n >= 1))
     }
 
     fn wants_persistent_write(&self, st: &State) -> bool {
@@ -1063,7 +1182,7 @@ impl Driver {
                 // zero `epoll_ctl` syscalls and zero `io_poller` lock acquisitions.
                 return;
             }
-            // Transitioned out of persistent mode (EOF, error, or active dropped to No/Once/1):
+            // Transitioned out of persistent mode (EOF, error, or active dropped to No/Once):
             // disarm the persistent registration, then schedule one-shot if still needed.
             Self::cancel_watch(&mut st, Interest::Read);
             if let Err(reason) = self.schedule_read(&mut st) {
@@ -2251,7 +2370,7 @@ impl State {
         bytes
     }
 
-    fn stats(&self, keys: &[u8], out: &mut Vec<u8>) -> Result<()> {
+    fn stats(&self, keys: &[u8], out: &mut ControlReply) -> Result<()> {
         for &key in keys {
             out.push(key);
             let value = match key {
@@ -2279,7 +2398,7 @@ impl State {
         Ok(())
     }
 
-    fn option(&self, proto: Protocol, key: u8, out: &mut Vec<u8>) -> Result<()> {
+    fn option(&self, proto: Protocol, key: u8, out: &mut ControlReply) -> Result<()> {
         let value = match key {
             LINGER => self.opts.linger.0,
             ACTIVE => match self.opts.active {
@@ -2386,11 +2505,11 @@ impl Payload<'_> {
                 if active {
                     return data;
                 }
-                let mut header = Vec::new();
+                let mut header = ControlReply::empty();
                 address_bytes(&addr, &mut header);
                 let fields: Vec<_> = header
-                    .into_iter()
-                    .map(|b| Eterm::small(i64::from(b)))
+                    .iter()
+                    .map(|&b| Eterm::small(i64::from(b)))
                     .collect();
                 heap::make_list_with_tail(f, &fields, data)
             }
@@ -2509,7 +2628,7 @@ impl<'a> Bytes<'a> {
     }
 }
 
-fn address_bytes(address: &Address, out: &mut Vec<u8>) {
+fn address_bytes(address: &Address, out: &mut ControlReply) {
     match address {
         Address::Ip(SocketAddr::V4(a)) => {
             out.push(1);

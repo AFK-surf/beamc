@@ -214,11 +214,12 @@ impl HashShard {
         }
     }
 
-    /// `(index cell, slot)` of `key` (live or dead).
+    /// `(index cell, slot)` of `key` (live or dead), or `Err(empty_pos)` when absent
+    /// (`empty_pos == usize::MAX` if `self.index` is empty).
     #[inline]
-    fn find(&self, hash: u64, key: Term) -> Option<(usize, usize)> {
+    fn find_slot(&self, hash: u64, key: Term) -> Result<(usize, usize), usize> {
         if self.index.is_empty() {
-            return None;
+            return Err(usize::MAX);
         }
         let mask = self.index.len() - 1;
         let t = tag(hash);
@@ -226,7 +227,7 @@ impl HashShard {
         loop {
             let e = self.index[i];
             if e.slot == EMPTY {
-                return None;
+                return Err(i);
             }
             if e.tag == t {
                 let found = if e.root != 0 {
@@ -241,11 +242,17 @@ impl HashShard {
                     slot.hash == hash && heap::eq_exact(self.slot_key(slot), key)
                 };
                 if found {
-                    return Some((i, e.slot as usize));
+                    return Ok((i, e.slot as usize));
                 }
             }
             i = (i + 1) & mask;
         }
+    }
+
+    /// `(index cell, slot)` of `key` (live or dead).
+    #[inline]
+    fn find(&self, hash: u64, key: Term) -> Option<(usize, usize)> {
+        self.find_slot(hash, key).ok()
     }
 
     /// The root tuple of the single live object under `key`, found without touching the
@@ -317,22 +324,17 @@ impl HashShard {
         }
     }
 
-    /// Stores `objs` under `key`, which has no live objects (a dead slot is revived in place).
-    pub fn insert_new(&mut self, hash: u64, key: Term, objs: Objs) {
-        debug_assert!(!objs.is_empty());
-        if let Some((pos, i)) = self.find(hash, key) {
-            let slot = &mut self.slots[i];
-            debug_assert!(matches!(slot.state, State::Dead(_)));
-            slot.state = State::Live(objs);
-            self.index[pos].root = Self::root_of(&self.slots[i]);
-            self.dead -= 1;
-            self.live += 1;
-            return;
+    #[inline]
+    fn append_new_at(&mut self, hash: u64, objs: Objs, empty_pos: usize) {
+        let mut needs_probe = empty_pos == usize::MAX;
+        if self.dead > 16 && self.dead > self.live {
+            self.maybe_compact();
+            needs_probe = true;
         }
-        self.maybe_compact();
         if (self.slots.len() + 1) * 2 > self.index.len() {
             let size = (self.index.len() * 2).max(MIN_INDEX);
             self.rebuild_index(size);
+            needs_probe = true;
         }
         let n = u32::try_from(self.slots.len()).expect("ETS shard overflow");
         assert!(n != EMPTY, "ETS shard overflow");
@@ -345,27 +347,63 @@ impl HashShard {
             tag: tag(hash),
             root: Self::root_of(&self.slots[n as usize]),
         };
-        Self::index_insert(&mut self.index, self.shift, hash, e);
+        if needs_probe {
+            Self::index_insert(&mut self.index, self.shift, hash, e);
+        } else {
+            debug_assert_eq!(self.index[empty_pos].slot, EMPTY);
+            self.index[empty_pos] = e;
+        }
         self.live += 1;
+    }
+
+    /// Stores `objs` under `key`, which has no live objects (a dead slot is revived in place).
+    pub fn insert_new(&mut self, hash: u64, key: Term, objs: Objs) {
+        debug_assert!(!objs.is_empty());
+        match self.find_slot(hash, key) {
+            Ok((pos, i)) => {
+                let slot = &mut self.slots[i];
+                debug_assert!(matches!(slot.state, State::Dead(_)));
+                slot.state = State::Live(objs);
+                self.index[pos].root = Self::root_of(&self.slots[i]);
+                self.dead -= 1;
+                self.live += 1;
+            }
+            Err(empty_pos) => self.append_new_at(hash, objs, empty_pos),
+        }
     }
 
     /// Stores object `o` (a term to copy) under `key`: replaces the object of a `set` key,
     /// appends to a `duplicate_bag` key, appends to a `bag` key unless an equal object is
     /// there. Returns whether the table gained an object.
     pub fn put(&mut self, hash: u64, key: Term, o: Term, bag: bool, dup: bool) -> bool {
-        if let Some(mut v) = self.get_mut(hash, key) {
-            if !bag {
-                *v = Objs::One(OwnedTerm::new(o));
-                return false;
+        match self.find_slot(hash, key) {
+            Ok((pos, i)) => match &mut self.slots[i].state {
+                State::Live(v) => {
+                    if !bag {
+                        *v = Objs::One(OwnedTerm::new(o));
+                        self.index[pos].root = Self::root_of(&self.slots[i]);
+                        return false;
+                    }
+                    if dup || !v.as_slice().iter().any(|x| heap::eq_exact(x.term(), o)) {
+                        v.push(OwnedTerm::new(o));
+                        self.index[pos].root = Self::root_of(&self.slots[i]);
+                        return true;
+                    }
+                    false
+                }
+                State::Dead(_) => {
+                    self.slots[i].state = State::Live(Objs::One(OwnedTerm::new(o)));
+                    self.index[pos].root = Self::root_of(&self.slots[i]);
+                    self.dead -= 1;
+                    self.live += 1;
+                    true
+                }
+            },
+            Err(empty_pos) => {
+                self.append_new_at(hash, Objs::One(OwnedTerm::new(o)), empty_pos);
+                true
             }
-            if dup || !v.as_slice().iter().any(|x| heap::eq_exact(x.term(), o)) {
-                v.push(OwnedTerm::new(o));
-                return true;
-            }
-            return false;
         }
-        self.insert_new(hash, key, Objs::One(OwnedTerm::new(o)));
-        true
     }
 
     /// Removes and returns the objects under `key`.

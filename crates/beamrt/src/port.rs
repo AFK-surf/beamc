@@ -711,12 +711,34 @@ pub(crate) fn port_control(
             heap_buf.extend_from_slice(slice);
             &heap_buf
         }
+    } else if let Some(n) = try_flatten_small_bytelist(data, &mut stack_buf) {
+        &stack_buf[..n]
     } else {
         crate::binary::flatten_iolist(data, &mut heap_buf).map_err(|_| Exc::badarg())?;
         &heap_buf
     };
     let result = driver.control_with_proc(pid, Some(p), command, bytes);
     Ok(heap::make_bytelist(p, &result))
+}
+
+/// Fast path for flat proper byte-lists (`[b0, b1, ...]`, e.g. `inet:setopts` `[21, 2]`)
+/// fitting in `out`, avoiding heap `Vec` allocation on every `port_control` call.
+/// Returns `None` on nested iolists, binaries, improper lists, out-of-range integers, or overflow
+/// so the caller falls back to `flatten_iolist` (which preserves exact error semantics).
+#[inline]
+fn try_flatten_small_bytelist(mut term: Eterm, out: &mut [u8]) -> Option<usize> {
+    let mut len = 0;
+    while term.is_cons() {
+        let b = term.head().as_small()?;
+        let byte = u8::try_from(b).ok()?;
+        if len >= out.len() {
+            return None;
+        }
+        out[len] = byte;
+        len += 1;
+        term = term.tail();
+    }
+    term.is_nil().then_some(len)
 }
 
 pub(crate) fn monitor(port: Eterm, pid: Eterm, reference: u64) -> bool {
@@ -1060,17 +1082,22 @@ pub(crate) fn port_command_opts(
     data: Eterm,
     opts: Eterm,
 ) -> Result<bool, Exc> {
-    if opts.proper_list_len().is_none() {
-        return Err(Exc::badarg());
-    }
-    let mut nosuspend = false;
-    for option in opts.list_iter() {
-        match option {
-            a if a == crate::atom!("nosuspend") => nosuspend = true,
-            a if a == crate::atom!("force") => {}
-            _ => return Err(Exc::badarg()),
+    let nosuspend = if opts == Eterm::NIL {
+        false
+    } else {
+        if opts.proper_list_len().is_none() {
+            return Err(Exc::badarg());
         }
-    }
+        let mut ns = false;
+        for option in opts.list_iter() {
+            match option {
+                a if a == crate::atom!("nosuspend") => ns = true,
+                a if a == crate::atom!("force") => {}
+                _ => return Err(Exc::badarg()),
+            }
+        }
+        ns
+    };
     enqueue_port_command(p, port_id(port), data, nosuspend)
 }
 
@@ -1584,5 +1611,43 @@ mod tests {
         let port = get(pt).unwrap();
         close(&port, crate::atom!("normal"));
         assert!(get_data(&mut proc, &[pt]).is_err());
+    }
+
+    #[test]
+    fn small_bytelist_fast_path_and_make_bytelist_roundtrip() {
+        let mut proc = Process::new(
+            990_323,
+            crate::process::Entry::Rust(None),
+            crate::process::MIN_HEAP_SIZE,
+            crate::asm_ctx::alloc_stack(64 * 1024),
+        );
+        let mut buf = [0u8; 64];
+
+        // Empty list.
+        assert_eq!(heap::make_bytelist(&mut proc, &[]), Eterm::NIL);
+        assert_eq!(try_flatten_small_bytelist(Eterm::NIL, &mut buf), Some(0));
+
+        // Common `inet:setopts` payload `[21, 2]` and boundary 64-byte payload.
+        let small = heap::make_bytelist(&mut proc, &[21, 2]);
+        assert_eq!(try_flatten_small_bytelist(small, &mut buf), Some(2));
+        assert_eq!(&buf[..2], &[21, 2]);
+
+        let exact: Vec<u8> = (0u8..64).collect();
+        let exact_term = heap::make_bytelist(&mut proc, &exact);
+        assert_eq!(try_flatten_small_bytelist(exact_term, &mut buf), Some(64));
+        assert_eq!(&buf[..], exact.as_slice());
+
+        // > 64 bytes falls back to `None` (handled by `flatten_iolist`).
+        let over: Vec<u8> = (0u8..65).collect();
+        let over_term = heap::make_bytelist(&mut proc, &over);
+        assert_eq!(try_flatten_small_bytelist(over_term, &mut buf), None);
+
+        // Nested list, out-of-range integer, and improper list all fall back to `None`.
+        let nested = heap::make_list(&mut proc, &[small]);
+        assert_eq!(try_flatten_small_bytelist(nested, &mut buf), None);
+        let out_of_range = heap::make_list(&mut proc, &[Eterm::small(256)]);
+        assert_eq!(try_flatten_small_bytelist(out_of_range, &mut buf), None);
+        let improper = heap::make_cons(&mut proc, Eterm::small(1), Eterm::small(2));
+        assert_eq!(try_flatten_small_bytelist(improper, &mut buf), None);
     }
 }
