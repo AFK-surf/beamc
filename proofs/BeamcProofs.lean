@@ -73,6 +73,7 @@ import BeamcProofs.Sim.BeamToSsa.LiftLiteralArena
 import BeamcProofs.Sim.BeamToSsa.LiftMixed
 import BeamcProofs.Sim.BeamToSsa.LiftProgram
 import BeamcProofs.Sim.BeamToSsa.LiftRegisters
+import BeamcProofs.Sim.BeamToSsa.LiftRelocCallFrame
 import BeamcProofs.Sim.BeamToSsa.LiftRelocData
 import BeamcProofs.Sim.BeamToSsa.LiftRelocMore
 import BeamcProofs.Sim.BeamToSsa.LiftScan

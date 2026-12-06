@@ -1,4 +1,4 @@
-import BeamcProofs.Sim.BeamToSsa.LiftRelocData
+import BeamcProofs.Sim.BeamToSsa.LiftRelocCallFrame
 
 namespace BeamcProofs.Sim.BeamToSsa.LiftLiteral
 
@@ -634,12 +634,6 @@ private def clearHandlerRegister (state : FnLift) (slot : Option U32) : Result F
     let (_, write) ← alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice (Option ssa.ValId)) state.regs i
     ok { state with regs := write none }
 
-private theorem with_registers_relocated {base delta : U32} {source shifted : FnLift}
-    (paired : RelatedStates base delta source shifted) (regs : alloc.vec.Vec (Option ssa.ValId)) :
-    RelatedStates base delta { source with regs } { shifted with regs } :=
-  ⟨paired.originalBase, paired.shiftedBase,
-    congrArg (fun s : FnLift => { s with regs }) paired.fields, paired.blockCount, paired.blocks⟩
-
 private theorem clear_handler_register_relocated {base delta : U32} {source shifted after movedAfter : FnLift}
     {slot : Option U32} (paired : RelatedStates base delta source shifted)
     (run : clearHandlerRegister source slot = ok after)
@@ -926,7 +920,8 @@ theorem runtime_raise_dispatch_relocated {base delta : U32} {source shifted afte
   · exact raw_raise_relocated paired sameCode raised movedRaised
 
 /-- Opcode families whose relocation follows from a shared module context
-and the prepared literal-root bounds. -/
+and the prepared literal-root bounds. Native record references also use
+`DataPoolRelocation` to preserve lookup of the root and its children. -/
 def RelocatedOpcode (opcode : U16) : Prop :=
   NamedCallOpcode opcode ∨ NamedBifOpcode opcode ∨
     (opcode = 64#u16 ∨ opcode = 69#u16 ∨ opcode = 164#u16 ∨ opcode = 66#u16 ∨
@@ -939,7 +934,9 @@ def RelocatedOpcode (opcode : U16) : Prop :=
     (opcode = 19#u16 ∨ opcode = 61#u16 ∨ opcode = 59#u16 ∨ opcode = 60#u16) ∨
     (∃ kind : RaiseKind, opcode = raiseOpcode kind) ∨ opcode = 106#u16 ∨
     (∃ raw : Bool, opcode = runtimeRaiseOpcode raw) ∨
-    (∃ kind : DataOpcode, opcode = dataOpcode kind)
+    (∃ kind : DataOpcode, opcode = dataOpcode kind) ∨
+    (∃ kind : IndirectOpcode, opcode = indirectOpcode kind) ∨
+    (∃ kind : FrameOpcode, opcode = frameOpcode kind)
 
 /-- Only successful paired dispatches outside the proved cases require
 an additional relocation argument. -/
@@ -973,7 +970,8 @@ theorem dispatch_relocated_of_remaining {input shiftedInput : LiftInput} {base d
   by_cases covered : RelocatedOpcode ins.opcode
   · rcases covered with (call | zeroArg) | arguments |
       (move | cons | tuple | projection | list | ⟨head, consProjection⟩) |
-      ⟨kind, comparison⟩ | ⟨kind, typeTest⟩ | ⟨kind, extended⟩ | handler | frame | metadata | (ret | jump | select) | ⟨kind, raised⟩ | tryCase | ⟨raw, runtimeRaise⟩ | ⟨kind, data⟩
+      ⟨kind, comparison⟩ | ⟨kind, typeTest⟩ | ⟨kind, extended⟩ | handler | frame | metadata | (ret | jump | select) | ⟨kind, raised⟩ | tryCase | ⟨raw, runtimeRaise⟩ | ⟨kind, data⟩ |
+      ⟨kind, indirect⟩ | ⟨kind, frameExtra⟩
     · exact close (named_call_dispatch_relocated related sameCode sameContext found call run movedRun)
     · exact close (bif0_dispatch_relocated related sameCode sameContext found zeroArg run movedRun)
     · exact close (argument_bif_dispatch_relocated related sameCode sameContext extra atoms
@@ -998,6 +996,8 @@ theorem dispatch_relocated_of_remaining {input shiftedInput : LiftInput} {base d
     · exact close (try_case_dispatch_relocated related sameCode found tryCase run movedRun)
     · exact close (runtime_raise_dispatch_relocated related sameCode sameContext prepared found runtimeRaise run movedRun)
     · exact close (data_dispatch_relocated related sameCode sameContext pool prepared found data run movedRun)
+    · exact close (indirect_dispatch_relocated related sameCode sameContext prepared found indirect run movedRun)
+    · exact close (frame_dispatch_relocated related sameCode sameContext prepared found frameExtra run movedRun)
   · exact remaining index block ins before moved output movedOutput skip movedSkip found covered related run movedRun
 
 end BeamcProofs.Sim.BeamToSsa.LiftLiteral

@@ -2890,7 +2890,7 @@ theorem inert_metadata_relocated {base delta : U32} {source shifted after shifte
   obtain ⟨right, rfl⟩ := Prod.mk.inj (Result.ok_injective movedRun)
   exact ⟨core.result.Result.Ok.inj (right.symm.trans left), related⟩
 
-private theorem kill_y_relocated {base delta : U32} {source shifted after shiftedAfter : FnLift}
+theorem kill_y_relocated {base delta : U32} {source shifted after shiftedAfter : FnLift}
     (state : RelatedStates base delta source shifted)
     (run : FnLift.kill_y source = ok after) (shiftedRun : FnLift.kill_y shifted = ok shiftedAfter) :
     RelatedStates base delta after shiftedAfter := by
@@ -3682,7 +3682,7 @@ theorem clobber_x_relocated {base delta : U32} {source shifted after movedAfter 
   · rw [shape, movedShape]; exact related.blockCount
   · rw [shape, movedShape]; exact related.blocks
 
-private def tailTerm (target : ssa.lift.CallTarget) (args : alloc.vec.Vec ssa.ValId) : ssa.SsaTerm :=
+def tailTerm (target : ssa.lift.CallTarget) (args : alloc.vec.Vec ssa.ValId) : ssa.SsaTerm :=
   match target with
   | .Direct id => .TailCallDirect id args
   | .Import m f => .TailCallBif m f args
@@ -3712,7 +3712,7 @@ private theorem tail_emission_eq (state : FnLift) (target : ssa.lift.CallTarget)
   rw [endCall, terminate, Std.bind_assoc]
   simp only [bind_ok]
 
-private def keepCall (state : FnLift) (target : ssa.lift.CallTarget) (args : alloc.vec.Vec ssa.ValId)
+def keepCall (state : FnLift) (target : ssa.lift.CallTarget) (args : alloc.vec.Vec ssa.ValId)
     (exc : Option ssa.BlockId) (dst : ssa.ValId) :
     Result (core.result.Result Unit CompileError × FnLift) := do
   let ins ← ssa.lift.call_instr dst target args exc
@@ -3722,7 +3722,7 @@ private def keepCall (state : FnLift) (target : ssa.lift.CallTarget) (args : all
     cleared.regs 0#usize
   ok (.Ok (), { cleared with regs := write (some dst) })
 
-private theorem keep_call_relocated {base delta : U32} {source shifted after movedAfter : FnLift}
+theorem keep_call_relocated {base delta : U32} {source shifted after movedAfter : FnLift}
     {target : ssa.lift.CallTarget} {args : alloc.vec.Vec ssa.ValId} {exc : Option ssa.BlockId} {dst : ssa.ValId}
     (related : RelatedStates base delta source shifted)
     (run : keepCall source target args exc dst = ok (.Ok (), after))
@@ -3768,7 +3768,7 @@ theorem x_args_eq {base delta : U32} {source shifted : FnLift}
   cases result <;> simp [core.result.Result.map_err, FnLift.x_args.closure.Insts.CoreOpsFunctionFnOnceTupleRegisterReadErrorCompileError.call_once,
     FnLift.register_error, FnLift.err, sameCode]
 
-private theorem local_callee_eq (source shifted : FnLift) (input movedInput : LiftInput)
+theorem local_callee_eq (source shifted : FnLift) (input movedInput : LiftInput)
     (sameCode : input.m = movedInput.m) (sameContext : input.mc = movedInput.mc) (label : U32) (index : Usize) :
     FnLift.local_callee source input label index = FnLift.local_callee shifted movedInput label index := by
   simp only [FnLift.local_callee, sameCode, sameContext, FnLift.err]
