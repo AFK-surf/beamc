@@ -751,27 +751,28 @@ impl Process {
     }
     /// Minimum fragment + overflow backlog (in words) before fragment pressure alone triggers GC.
     /// Small message-passing actors (e.g. default 233-word young heap) otherwise collect every
-    /// few medium messages and repeatedly re-evacuate their live state. Respects `max_heap_size`
-    /// when set, and pairs with [`Self::FRAG_GC_MAX_CHUNKS`] so bursts of tiny fragments never
-    /// drain the TLS block pool or bloat GC `from` range tables.
+    /// few medium messages and repeatedly re-evacuate their live state. Disabled when
+    /// `max_heap_size` is configured so tight-limit processes preserve exact base GC thresholds,
+    /// and paired with [`Self::FRAG_GC_MAX_CHUNKS`] (only once backlog exceeds `young.words()`)
+    /// so bursts of tiny fragments never drain the TLS block pool or trigger earlier than base
+    /// on large-heap actors.
     pub(crate) const FRAG_GC_MIN_WORDS: usize = 2048;
     pub(crate) const FRAG_GC_MAX_CHUNKS: usize = 16;
 
     #[inline]
     pub(crate) fn frag_gc_limit(&self) -> usize {
-        let max_heap = self.max_heap.size();
-        let floor = if max_heap != 0 {
-            Self::FRAG_GC_MIN_WORDS.min(max_heap / 2)
-        } else {
-            Self::FRAG_GC_MIN_WORDS
-        };
-        self.heap.young.words().max(floor)
+        if self.max_heap.size() != 0 {
+            return self.heap.young.words();
+        }
+        self.heap.young.words().max(Self::FRAG_GC_MIN_WORDS)
     }
 
     #[inline]
     pub(crate) fn frag_gc_due(&self) -> bool {
-        self.heap.frags.chunk_count() >= Self::FRAG_GC_MAX_CHUNKS
-            || self.heap.frag_words + self.heap.overflow.used_words() > self.frag_gc_limit()
+        let backlog = self.heap.frag_words + self.heap.overflow.used_words();
+        backlog > self.frag_gc_limit()
+            || (self.heap.frags.chunk_count() >= Self::FRAG_GC_MAX_CHUNKS
+                && backlog > self.heap.young.words())
     }
 
     /// True when the young heap was exhausted or fragments grew large: GC at the next safe point.
@@ -810,10 +811,7 @@ impl Process {
     /// Attaches a received message fragment to the heap.
     pub fn attach_frag(&mut self, frag: HeapFrag) {
         self.heap.attach_frag(frag);
-        if self.heap.frags.chunk_count() >= Self::FRAG_GC_MAX_CHUNKS
-            || self.heap.frag_words > self.frag_gc_limit()
-            || self.heap.binary_gc_due()
-        {
+        if self.frag_gc_due() || self.heap.binary_gc_due() {
             // Force compiled code into `beamrt_gc_alloc` at its next allocation.
             self.ctx.heap_limit = self.ctx.heap_top;
         }
@@ -1123,32 +1121,76 @@ mod frag_gc_limit_tests {
     use super::*;
 
     #[test]
-    fn frag_gc_limit_raises_floor_caps_chunks_and_respects_max_heap_size() {
+    fn frag_gc_limit_caps_chunks_only_above_young_and_never_earlier_than_base() {
+        // 1. Small heap (233 words): 16 tiny chunks totaling <= young.words() do NOT trigger
+        //    earlier than base (`backlog <= young.words()`).
         let stack = crate::asm_ctx::alloc_stack(64 * 1024);
         let mut p = Process::new(1, Entry::Compiled(0), MIN_HEAP_SIZE, stack);
         assert_eq!(p.heap.young.words(), MIN_HEAP_SIZE);
         assert_eq!(p.frag_gc_limit(), Process::FRAG_GC_MIN_WORDS);
-        assert!(!p.frag_gc_due());
-
-        // Small bursts of fragments stay below both word and chunk thresholds.
-        for _ in 0..(Process::FRAG_GC_MAX_CHUNKS - 1) {
+        for _ in 0..Process::FRAG_GC_MAX_CHUNKS {
             let mut frag = HeapFrag::with_capacity(8);
             let _ = frag.alloc_words(8);
             p.attach_frag(frag);
         }
-        assert!(!p.frag_gc_due());
+        assert!(p.heap.frag_words <= p.heap.young.words());
+        assert!(
+            !p.frag_gc_due(),
+            "chunk cap must not trigger GC while backlog <= young.words()"
+        );
 
-        // Reaching `FRAG_GC_MAX_CHUNKS` triggers GC even when total words are small,
-        // preventing tiny-message bursts from draining the TLS block pool.
-        let mut frag = HeapFrag::with_capacity(8);
-        let _ = frag.alloc_words(8);
-        p.attach_frag(frag);
+        // Once backlog exceeds young.words() with >= FRAG_GC_MAX_CHUNKS, GC triggers.
+        let mut extra = HeapFrag::with_capacity(128);
+        let _ = extra.alloc_words(128);
+        p.attach_frag(extra);
+        assert!(p.heap.frag_words > p.heap.young.words());
         assert!(p.frag_gc_due());
 
-        // `max_heap_size` scales down the word floor.
+        // 2. Large heap (4096 words): 32 chunks of 32 words (1024 <= 4096) never trigger
+        //    earlier than base, avoiding `adapt_young_target` escalation on high-rate actors.
+        let stack_lg = crate::asm_ctx::alloc_stack(64 * 1024);
+        let mut large = Process::new(2, Entry::Compiled(0), 4096, stack_lg);
+        assert!(large.heap.young.words() >= 4096);
+        for _ in 0..(Process::FRAG_GC_MAX_CHUNKS * 2) {
+            let mut frag = HeapFrag::with_capacity(32);
+            let _ = frag.alloc_words(32);
+            large.attach_frag(frag);
+        }
+        assert!(large.heap.frag_words <= large.heap.young.words());
+        assert!(
+            !large.frag_gc_due(),
+            "large-heap actor must not collect earlier than base"
+        );
+    }
+
+    #[test]
+    fn frag_gc_limit_preserves_base_survival_under_max_heap_size() {
+        let stack = crate::asm_ctx::alloc_stack(64 * 1024);
+        let mut p = Process::new(3, Entry::Compiled(0), MIN_HEAP_SIZE, stack);
         let _ = crate::max_heap::process_flag(&mut p, Eterm::small(1024)).unwrap();
-        assert_eq!(p.frag_gc_limit(), 512);
-        let _ = crate::max_heap::process_flag(&mut p, Eterm::small(300)).unwrap();
-        assert_eq!(p.frag_gc_limit(), MIN_HEAP_SIZE);
+        assert_eq!(p.frag_gc_limit(), p.heap.young.words());
+
+        // Stream 60-word message fragments until GC triggers; with `max_heap_size = 1024`,
+        // GC must trigger at base threshold (~240..300 words) so `allow_collection` keeps
+        // the process alive instead of killing it at ~540 words.
+        let mut triggered_at = 0;
+        for _ in 0..10 {
+            let mut frag = HeapFrag::with_capacity(60);
+            let _ = frag.alloc_words(60);
+            p.attach_frag(frag);
+            if p.frag_gc_due() {
+                triggered_at = p.heap.frag_words;
+                break;
+            }
+        }
+        assert!(
+            (234..=300).contains(&triggered_at),
+            "expected GC trigger near base 233-word threshold, got {triggered_at}"
+        );
+        assert!(
+            p.max_heap.allow_collection(&mut p, MIN_HEAP_SIZE),
+            "process under max_heap_size=1024 must survive collection"
+        );
+        assert!(p.pending_exit.is_none());
     }
 }

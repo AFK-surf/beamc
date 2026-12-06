@@ -756,9 +756,11 @@ struct LiteralArea {
 
 // Literal pools live for the life of the process. Keep their descriptors for that
 // long too, so readers can follow a published list without locking or reclamation.
-// Static AOT programs register at most two areas (read-only + materialized storage);
-// cache those inline behind a `[LITERAL_MIN, LITERAL_MAX)` bounding box so heap
-// pointers reject in two integer comparisons with zero pointer chasing.
+// Static AOT programs register at most two areas (read-only + materialized storage):
+// when both segments live in the image `.rodata`, the `[LITERAL_MIN, LITERAL_MAX)`
+// bounding box rejects heap pointers in two integer comparisons; when `storage_base`
+// is `mmap`'d across the heap address space, the two inline slots still avoid
+// pointer-chasing heap-allocated `LiteralArea` nodes.
 static LITERAL_MIN: AtomicUsize = AtomicUsize::new(usize::MAX);
 static LITERAL_MAX: AtomicUsize = AtomicUsize::new(0);
 static INLINE_LITERALS: [(AtomicUsize, AtomicUsize); 2] = [
@@ -794,8 +796,7 @@ pub fn register_literal_area(start: usize, len_bytes: usize) {
 
 #[cold]
 #[inline(never)]
-fn is_literal_overflow(addr: usize) -> bool {
-    let mut area = unsafe { LITERALS.load(Ordering::Acquire).as_ref() };
+fn is_literal_chain(addr: usize, mut area: Option<&LiteralArea>) -> bool {
     while let Some(range) = area {
         if addr >= range.start && addr < range.end {
             return true;
@@ -806,23 +807,41 @@ fn is_literal_overflow(addr: usize) -> bool {
 }
 
 #[inline]
+fn lookup_literal_slots(
+    addr: usize,
+    min: usize,
+    max: usize,
+    inline: [(usize, usize); 2],
+    overflow: Option<&LiteralArea>,
+) -> bool {
+    if addr >= max || addr < min {
+        return false;
+    }
+    if inline[0].1 != 0 && addr >= inline[0].0 && addr < inline[0].1 {
+        return true;
+    }
+    if inline[1].1 != 0 && addr >= inline[1].0 && addr < inline[1].1 {
+        return true;
+    }
+    if overflow.is_none() {
+        return false;
+    }
+    is_literal_chain(addr, overflow)
+}
+
+#[inline]
 pub fn is_literal(addr: usize) -> bool {
     let max = LITERAL_MAX.load(Ordering::Acquire);
-    if addr >= max || addr < LITERAL_MIN.load(Ordering::Acquire) {
+    let min = LITERAL_MIN.load(Ordering::Acquire);
+    if addr >= max || addr < min {
         return false;
     }
     let e0 = INLINE_LITERALS[0].1.load(Ordering::Acquire);
-    if e0 != 0 && addr >= INLINE_LITERALS[0].0.load(Ordering::Relaxed) && addr < e0 {
-        return true;
-    }
+    let s0 = if e0 != 0 { INLINE_LITERALS[0].0.load(Ordering::Relaxed) } else { 0 };
     let e1 = INLINE_LITERALS[1].1.load(Ordering::Acquire);
-    if e1 != 0 && addr >= INLINE_LITERALS[1].0.load(Ordering::Relaxed) && addr < e1 {
-        return true;
-    }
-    if LITERALS.load(Ordering::Relaxed).is_null() {
-        return false;
-    }
-    is_literal_overflow(addr)
+    let s1 = if e1 != 0 { INLINE_LITERALS[1].0.load(Ordering::Relaxed) } else { 0 };
+    let overflow = unsafe { LITERALS.load(Ordering::Acquire).as_ref() };
+    lookup_literal_slots(addr, min, max, [(s0, e0), (s1, e1)], overflow)
 }
 
 #[cfg(test)]
@@ -855,6 +874,35 @@ mod literal_tests {
         assert!(is_literal(THIRD));
         assert!(is_literal(THIRD + 0x7f));
         assert!(!is_literal(THIRD + 0x80));
+    }
+
+    #[test]
+    fn lookup_literal_slots_deterministically_exercises_inline_gaps_and_overflow() {
+        static OVERFLOW_NODE: LiteralArea = LiteralArea {
+            start: 0x3000,
+            end: 0x3080,
+            next: None,
+        };
+        let inline = [(0x1000, 0x1100), (0x2000, 0x2100)];
+        let (min, max) = (0x1000, 0x3080);
+
+        // Outside [min, max) fast-reject.
+        assert!(!lookup_literal_slots(0x0fff, min, max, inline, Some(&OVERFLOW_NODE)));
+        assert!(!lookup_literal_slots(0x3080, min, max, inline, Some(&OVERFLOW_NODE)));
+        // Inline slot 0 and slot 1.
+        assert!(lookup_literal_slots(0x1000, min, max, inline, Some(&OVERFLOW_NODE)));
+        assert!(lookup_literal_slots(0x10ff, min, max, inline, Some(&OVERFLOW_NODE)));
+        assert!(lookup_literal_slots(0x2000, min, max, inline, Some(&OVERFLOW_NODE)));
+        assert!(lookup_literal_slots(0x20ff, min, max, inline, Some(&OVERFLOW_NODE)));
+        // Gaps between areas.
+        assert!(!lookup_literal_slots(0x1100, min, max, inline, Some(&OVERFLOW_NODE)));
+        assert!(!lookup_literal_slots(0x1fff, min, max, inline, Some(&OVERFLOW_NODE)));
+        assert!(!lookup_literal_slots(0x2100, min, max, inline, Some(&OVERFLOW_NODE)));
+        assert!(!lookup_literal_slots(0x2fff, min, max, inline, Some(&OVERFLOW_NODE)));
+        // Overflow chain hit & miss when overflow is absent.
+        assert!(lookup_literal_slots(0x3000, min, max, inline, Some(&OVERFLOW_NODE)));
+        assert!(lookup_literal_slots(0x307f, min, max, inline, Some(&OVERFLOW_NODE)));
+        assert!(!lookup_literal_slots(0x3000, min, max, inline, None));
     }
 }
 

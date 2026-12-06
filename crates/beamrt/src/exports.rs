@@ -291,8 +291,9 @@ struct CachedExport {
 }
 
 #[derive(Clone, Copy)]
+#[repr(u8)]
 enum CallResolution {
-    Missing,
+    Missing = 0,
     Export(usize),
     Bif(usize),
 }
