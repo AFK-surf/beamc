@@ -274,6 +274,42 @@ private theorem mapM_at {α β : Type} {fn : α → Option β} {xs : List α} {y
         | zero => simp at hi; subst hi; exact ⟨y, rfl, hx⟩
         | succ i' => exact ih (ys := yrs) hr hi
 
+private theorem arith_proj_term_op {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
+    {link : CoreToFullSsa.Link} {op : I64Op} {d l r : ssa.ValId} {pb : PrimBlock}
+    (hproj : CoreToFullSsa.instr f base entry
+      (match op with | .add => .Add d l r none | .sub => .Sub d l r none | .mul => .Mul d l r none)
+      link = some (.prim pb))
+    (hvt : f.val_types.val[d.val]? = some .Term) :
+    pb.op = match op with | .add => .add | .sub => .sub | .mul => .mul := by
+  have h1 : arithEvalI f base entry op d l r none = some (.prim pb) := by
+    cases op <;> exact hproj
+  obtain ⟨_, _, hblk⟩ := arithEvalI_spec h1
+  have hni : isI64EvalI f d = false := by simp [isI64EvalI, hvt]
+  rw [hni] at hblk
+  have hop := congrArg PrimBlock.op (Block.prim.inj hblk)
+  cases op <;> simpa using hop
+
+private theorem termArith_eval_no_i64 {World : Type} {runtime : Runtime World}
+    {m : Nat} {proc proc' : Process World} {op : I64Op} {vals results : List FullVal}
+    {tr : Trace} {v : FullVal} {a : Int64}
+    (heval : (match op with | .add => Prim.add | .sub => Prim.sub | .mul => Prim.mul).eval
+      runtime m proc vals = .values results proc' tr)
+    (hmem : v ∈ results) (hv : v = .i64 a) : False := by
+  have hres : ∃ z : Int, results = [.int z] := by
+    cases op <;> (
+      rcases vals with _ | ⟨x, _ | ⟨y, _ | _⟩⟩
+      · change PrimOutcome.malformed = PrimOutcome.values results proc' tr at heval; cases heval
+      · cases x <;> (change PrimOutcome.malformed = PrimOutcome.values results proc' tr at heval; cases heval)
+      · cases x <;> cases y <;> first
+          | (change PrimOutcome.failed _ _ = PrimOutcome.values results proc' tr at heval; cases heval)
+          | exact ⟨_, (PrimOutcome.values.inj heval).1.symm⟩
+      · cases x <;> (try (change PrimOutcome.malformed = PrimOutcome.values results proc' tr at heval; cases heval))
+        cases y <;> (change PrimOutcome.malformed = PrimOutcome.values results proc' tr at heval; cases heval))
+  rcases hres with ⟨z, rfl⟩
+  simp only [List.mem_singleton] at hmem
+  rw [hmem] at hv
+  cases hv
+
 /-! ### Site Handler 4a: `unboxInts_site_aligned_instr` -/
 
 theorem unboxInts_site_aligned_instr (runtime : Runtime World) (env : UnboxIntsEnv edit hpwf hsrc htgt)
@@ -421,9 +457,9 @@ theorem unboxInts_site_aligned_instr (runtime : Runtime World) (env : UnboxIntsE
                 · rw [hnone] at htA; cases htA
                 · rw [ht'] at htA; cases Option.some.inj htA; exact hs'
             have ⟨hreadLS, hrgL⟩ := hargRel l sl a hknL hsl
-              (fun r0 hbd => (env.dom.arith_arg_avail b pos oldBlk op dst l r r0 hold hinsAt).1 hbd) hreadL
+              (fun r0 hbd => (env.dom.arith_arg_avail b pos oldBlk op dst l r r0 hold hinsAt hregs.reach).1 hbd) hreadL
             have ⟨hreadRS, hrgR⟩ := hargRel r sr bVal hknR hsr
-              (fun r0 hbd => (env.dom.arith_arg_avail b pos oldBlk op dst l r r0 hold hinsAt).2 hbd) hreadR
+              (fun r0 hbd => (env.dom.arith_arg_avail b pos oldBlk op dst l r r0 hold hinsAt hregs.reach).2 hbd) hreadR
             have ⟨hloA, hhiA⟩ := hrgL af.leftFact af.leftRange.1 af.leftRange.2 af.leftValue af.leftInterval
             have ⟨hloB, hhiB⟩ := hrgR af.rightFact af.rightRange.1 af.rightRange.2 af.rightValue af.rightInterval
             obtain ⟨trT, hstepT, hobsT⟩ := (SpecLoop.checked_step (runtime := runtime) (program := target) (s := t)
@@ -576,7 +612,9 @@ theorem unboxInts_site_aligned_instr (runtime : Runtime World) (env : UnboxIntsE
       have hcodeS' : CoreToFullSsa.codeAt source s = some blkS := hcodeS.trans hprojS
       have hcodeT' : CoreToFullSsa.codeAt target t = some blkT := hcodeT.trans hprojT
       -- Continuation helper for non-tail calls inside `fi`
-      have hmkCont (ds : List ssa.ValId) (hdsSub : ∀ d ∈ ds, d ∈ verifierDestinations ins) :
+      have hmkCont (ds : List ssa.ValId) (hdsSub : ∀ d ∈ ds, d ∈ verifierDestinations ins)
+          (hnoConst : ∀ d n, ins ≠ .ConstSmall d n) (hnoUnbox : ∀ d s fl, ins ≠ .UnboxI64 d s fl)
+          (hnoArith : ∀ op d l r, ins ≠ arithmeticRow op d l r) :
           ∀ {mode : CallMode} {s1 t1 : State World},
             s1.frame = s.frame → t1.frame = t.frame →
             (match mode with
@@ -594,7 +632,7 @@ theorem unboxInts_site_aligned_instr (runtime : Runtime World) (env : UnboxIntsE
           refine UnboxIntsEnv.UnboxIntsContRel.inFi b pos oldBlk midBlk newBlk hbm htr ins
             (by simp [State.advance, State.atPc, hfS, hmodS])
             (by simp [State.advance, State.atPc, hfT, hmodT])
-            hold hmid hnew hinsAt hch hplain hnoBox
+            hold hmid hnew hinsAt hch hplain hnoBox hnoConst hnoUnbox hnoArith
             (by simp [State.advance, State.atPc, hfS, hpcS, Nat.add_assoc])
             (by simp [State.advance, State.atPc, hfT, hpcT, Nat.add_assoc])
             (by simpa [State.advance, State.atPc, hfS, hfT] using hregs)
@@ -609,7 +647,7 @@ theorem unboxInts_site_aligned_instr (runtime : Runtime World) (env : UnboxIntsE
           refine UnboxIntsEnv.UnboxIntsContRel.inFi b pos oldBlk midBlk newBlk hbm htr ins
             (by simp [State.advance, State.atPc, hfS, hmodS])
             (by simp [State.advance, State.atPc, hfT, hmodT])
-            hold hmid hnew hinsAt hch hplain hnoBox
+            hold hmid hnew hinsAt hch hplain hnoBox hnoConst hnoUnbox hnoArith
             (by simp [State.advance, State.atPc, hfS, hpcS, Nat.add_assoc])
             (by simp [State.advance, State.atPc, hfT, hpcT, Nat.add_assoc])
             (by simpa [State.advance, State.atPc, hfS, hfT] using hregs)
@@ -630,6 +668,100 @@ theorem unboxInts_site_aligned_instr (runtime : Runtime World) (env : UnboxIntsE
         unboxInts_step_prim_inFi (htr := htr) runtime env hrel hmodS hmodT hold hmid hnew hinsAt hch
           hnoBox hpcS hpcT hhsS hhsT hcS hcT hregs (hS ▸ hcodeS') (hT ▸ hcodeT') hop hargs hrS hrT
           hdsSub (fun d hd => hplain d (hdsSub d hd))
+          (fun vals results proc' tr hreadS hevalS d v hmem a hvEq vf lo hi hvf hrg => by
+            have hprojPb : CoreToFullSsa.instr edit.analysis.original env.base env.entry ins
+                (CoreToFullSsa.programLink p) = some (.prim pbS) := hS ▸ hprojS
+            have hdIn : d ∈ verifierDestinations ins := hdsSub d (List.of_mem_zip hmem).1
+            have hvMem : v ∈ results := (List.of_mem_zip hmem).2
+            cases hInsEq : ins with
+            | ConstSmall dst n =>
+              rw [hInsEq] at hdIn hprojPb hinsAt
+              simp only [verifierDestinations, List.mem_singleton] at hdIn; subst hdIn
+              have hS' : Option.bind (match edit.analysis.original.val_types.val[d.val]? with
+                  | some .Term => some (FullVal.int n.val)
+                  | some .I64 => some (FullVal.i64 (Int64.ofInt n.val))
+                  | some .Bool => if n.val = 0 then some (FullVal.bool false) else if n.val = 1 then some (FullVal.bool true) else none
+                  | _ => none) (fun v => some (Block.prim ⟨.move, [.constant v], [CoreToFullSsa.slot env.entry d], none⟩)) = some (.prim pbS) := hprojPb
+              obtain ⟨cv, hcv, hpbEq⟩ := Option.bind_eq_some_iff.mp hS'
+              cases Block.prim.inj (Option.some.inj hpbEq)
+              have hvalsEq : vals = [cv] := (Option.some.inj hreadS).symm
+              subst hvalsEq
+              have hresEq : results = [cv] := by
+                change PrimOutcome.values [cv] s.process [] = PrimOutcome.values results proc' tr at hevalS
+                exact (PrimOutcome.values.inj hevalS).1.symm
+              rw [hresEq, List.mem_singleton] at hvMem; subst hvMem
+              cases hvt : edit.analysis.original.val_types.val[d.val]? with
+              | none => simp [hvt] at hcv
+              | some vt =>
+                cases vt with
+                | I64 =>
+                  simp [hvt] at hcv; subst hcv
+                  cases FullVal.i64.inj hvEq
+                  have htoInt : (Int64.ofInt n.val).toInt = n.val :=
+                    Int64.toInt_ofInt_of_le n.hBounds.1 n.hBounds.2
+                  rw [htoInt]
+                  exact env.factsInd.constRange b oldBlk hold hregs.exec d n (List.mem_of_getElem? hinsAt) vf lo hi hvf hrg
+                | Term => simp [hvt] at hcv; subst hcv; cases hvEq
+                | F64 | RawHeapPtr => simp [hvt] at hcv
+                | Bool => simp [hvt] at hcv; split at hcv <;> [ (cases Option.some.inj hcv; cases hvEq) ; (split at hcv <;> [ (cases Option.some.inj hcv; cases hvEq) ; cases hcv ]) ]
+            | UnboxI64 dst src fail =>
+              rw [hInsEq] at hdIn hprojPb hinsAt
+              simp only [verifierDestinations, List.mem_singleton] at hdIn; subst hdIn
+              have hS' : Option.bind (contEvalI edit.analysis.original env.base (some fail))
+                  (fun ex => some (Block.prim ⟨.unboxI64, [CoreToFullSsa.operand env.entry src],
+                    [CoreToFullSsa.slot env.entry d], ex⟩)) = some (.prim pbS) := hprojPb
+              obtain ⟨ex, _, hpbEq⟩ := Option.bind_eq_some_iff.mp hS'
+              cases Block.prim.inj (Option.some.inj hpbEq)
+              cases vals with
+              | nil => simp [Prim.eval] at hevalS
+              | cons v0 rest =>
+                cases rest with
+                | cons _ _ => simp [Prim.eval] at hevalS
+                | nil =>
+                  cases v0 with
+                  | int z =>
+                    by_cases hsm : fixMin ≤ z ∧ z ≤ fixMax
+                    · have hresEq : results = [.i64 (Int64.ofInt z)] := by
+                        have h1 : (if fixMin ≤ z ∧ z ≤ fixMax then PrimOutcome.values [.i64 (Int64.ofInt z)] s.process []
+                            else PrimOutcome.failed ⟨.error, .atom atomBadarg, .nil⟩ s.process []) =
+                            PrimOutcome.values results proc' tr := hevalS
+                        rw [ite_eq_left hsm] at h1
+                        exact (PrimOutcome.values.inj h1).1.symm
+                      rw [hresEq, List.mem_singleton] at hvMem; subst hvMem
+                      cases FullVal.i64.inj hvEq
+                      have hsmB : -(2 ^ 59 : Int) ≤ z ∧ z ≤ 2 ^ 59 - 1 := by
+                        simpa [fixMin, fixMax] using hsm
+                      have htoInt : (Int64.ofInt z).toInt = z :=
+                        Int64.toInt_ofInt_of_le (by omega) (by omega)
+                      rw [htoInt]
+                      have ⟨hlo, hhi⟩ := env.factsInd.i64UnboxRange b oldBlk hold hregs.exec d src fail
+                        (List.mem_of_getElem? hinsAt) vf lo hi hvf hrg
+                      omega
+                    · have h1 : (if fixMin ≤ z ∧ z ≤ fixMax then PrimOutcome.values [.i64 (Int64.ofInt z)] s.process []
+                          else PrimOutcome.failed ⟨.error, .atom atomBadarg, .nil⟩ s.process []) =
+                          PrimOutcome.values results proc' tr := hevalS
+                      rw [ite_eq_right hsm] at h1; cases h1
+                  | _ => simp [Prim.eval] at hevalS
+            | BoxI64 d' raw' => exact absurd hInsEq (hnoBox d' raw')
+            | _ =>
+              have hnoA : ∀ op d' l' r', ins = arithmeticRow op d' l' r' →
+                  edit.analysis.original.val_types.val[d'.val]? ≠ some .Term := by
+                intro op d' l' r' hA hvtT
+                rw [hA] at hprojPb
+                unfold arithmeticRow at hprojPb
+                split at hprojPb
+                · have hpb := arith_proj_term_op (op := .add) hprojPb hvtT
+                  rw [hpb] at hevalS; exact termArith_eval_no_i64 (op := .add) hevalS hvMem hvEq
+                · split at hprojPb
+                  · have hpb := arith_proj_term_op (op := .sub) hprojPb hvtT
+                    rw [hpb] at hevalS; exact termArith_eval_no_i64 (op := .sub) hevalS hvMem hvEq
+                  · have hpb := arith_proj_term_op (op := .mul) hprojPb hvtT
+                    rw [hpb] at hevalS; exact termArith_eval_no_i64 (op := .mul) hevalS hvMem hvEq
+              exact False.elim (env.factsInd.i64OtherNoRange b oldBlk ins hold hregs.exec
+                (List.mem_of_getElem? hinsAt)
+                (fun _ _ h => by rw [hInsEq] at h; cases h)
+                (fun _ _ _ h => by rw [hInsEq] at h; cases h)
+                hnoBox hnoA d hdIn vf lo hi hvf hrg))
           (prim_failBlock_matchI (hS ▸ hprojS) (hT ▸ hprojT))
       cases ins with
       | BoxI64 d raw => exact absurd rfl (hnoBox d raw)
@@ -884,14 +1016,21 @@ theorem unboxInts_site_aligned_instr (runtime : Runtime World) (env : UnboxIntsE
                   (s1 := { s with process := { s.process with reds := (charge runtime.sliceReds s.process.reds 1).2 } })
                   (t1 := { t with process := { s.process with reds := (charge runtime.sliceReds s.process.reds 1).2 } })
                   ⟨hrel.frame, hrel.stack, rfl⟩ (by simp [State.currentModule, hmodS, hmodT]) hstepS hstepT
-                  (hmkCont [d0] (by simp [verifierDestinations, hdv]) (mode := .keep (CoreToFullSsa.slot env.entry d0)) rfl rfl rfl)
+                  (hmkCont [d0] (by simp [verifierDestinations, hdv])
+                    (fun _ _ h => by cases h) (fun _ _ _ h => by cases h)
+                    (fun _ _ _ _ h => by unfold arithmeticRow at h; split at h <;> [cases h; (split at h <;> cases h)])
+                    (mode := .keep (CoreToFullSsa.slot env.entry d0)) rfl rfl rfl)
                   (fun val => UnboxIntsEnv.UnboxIntsFrameRel.aligned b (pos + 1) oldBlk midBlk newBlk hbm htr
                     (by simp [State.advance, State.withRegs, State.atPc, hmodS])
                     (by simp [State.advance, State.withRegs, State.atPc, hmodT])
                     hold hmid hnew (by omega)
                     (by simp [State.advance, State.withRegs, State.atPc, hpcS, Nat.add_assoc])
                     (by simp [State.advance, State.withRegs, State.atPc, hpcT, hoffNext, Nat.add_assoc])
-                    (env.unboxIntsRegs_write_plain hold hinsAt (by simp [verifierDestinations, hdv]) hnoBox hd0P.1 hd0P.2 hregs)
+                    (env.unboxIntsRegs_write_plain hold hinsAt (by simp [verifierDestinations, hdv]) hnoBox hd0P.1 hd0P.2
+                      (fun _ _ vf lo hi hvf hrg => False.elim <| env.factsInd.i64OtherNoRange b oldBlk _ hold hregs.exec
+                        (List.mem_of_getElem? hinsAt) (fun _ _ h => by cases h) (fun _ _ _ h => by cases h) hnoBox
+                        (fun _ _ _ _ h _ => by unfold arithmeticRow at h; split at h <;> [cases h; (split at h <;> cases h)])
+                        d0 (by simp [verifierDestinations, hdv]) vf lo hi hvf hrg) hregs)
                     (by simp [State.advance, State.withRegs, State.atPc, hhsS])
                     (by simp [State.advance, State.withRegs, State.atPc, hhsT])
                     (by simp [State.advance, State.withRegs, State.atPc, hcS])
@@ -940,7 +1079,10 @@ theorem unboxInts_site_aligned_instr (runtime : Runtime World) (env : UnboxIntsE
                 simp only [callLocal, enterCall, State.charge, State.currentModule, hrel.proc, hmodS, hmodT, TracedStep.prepend] at hstepS hstepT
                 refine intStep_one runtime env hstepS hstepT rfl
                   ⟨unboxInts_callee_frame env (sp := ⟨env.modAtom, sp⟩) (tp := ⟨env.modAtom, tp⟩) (hlenV ▸ htar) rfl,
-                   .cons (hmkCont dsts.val (by simp [verifierDestinations]) (mode := .keepMany (dsts.val.map (CoreToFullSsa.slot env.entry))) rfl rfl rfl) hrel.stack, rfl⟩
+                   .cons (hmkCont dsts.val (by simp [verifierDestinations])
+                     (fun _ _ h => by cases h) (fun _ _ _ h => by cases h)
+                     (fun _ _ _ _ h => by unfold arithmeticRow at h; split at h <;> [cases h; (split at h <;> cases h)])
+                     (mode := .keepMany (dsts.val.map (CoreToFullSsa.slot env.entry))) rfl rfl rfl) hrel.stack, rfl⟩
             | some rs =>
               have hstepS : FullSsa.step runtime source s =
                   match (args.val.map (CoreToFullSsa.operand env.entry)).mapM (Operand.read s.frame.regs) with
@@ -964,7 +1106,10 @@ theorem unboxInts_site_aligned_instr (runtime : Runtime World) (env : UnboxIntsE
                   simp only [callLocal, enterCall, State.charge, State.currentModule, hrel.proc, hmodS, hmodT, TracedStep.prepend] at hstepS hstepT
                   refine intStep_one runtime env hstepS hstepT rfl
                     ⟨unboxInts_callee_frame env (sp := ⟨env.modAtom, sp⟩) (tp := ⟨env.modAtom, tp⟩) (hlenV ▸ htar) rfl,
-                     .cons (hmkCont dsts.val (by simp [verifierDestinations]) (mode := .keepMany (dsts.val.map (CoreToFullSsa.slot env.entry))) rfl rfl rfl) hrel.stack, rfl⟩
+                     .cons (hmkCont dsts.val (by simp [verifierDestinations])
+                     (fun _ _ h => by cases h) (fun _ _ _ h => by cases h)
+                     (fun _ _ _ _ h => by unfold arithmeticRow at h; split at h <;> [cases h; (split at h <;> cases h)])
+                     (mode := .keepMany (dsts.val.map (CoreToFullSsa.slot env.entry))) rfl rfl rfl) hrel.stack, rfl⟩
                 · apply intStep_stuck runtime env; simp only [hstepT, hreadT, hacc, Bool.false_eq_true, ↓reduceIte]
           · have hreadEq := unboxIntsRegs_read_orig_list env hregs (us := args.val)
               (fun u hu => huses u (by simp [allInstrOperands, hu]))
@@ -989,7 +1134,10 @@ theorem unboxInts_site_aligned_instr (runtime : Runtime World) (env : UnboxIntsE
                 (s1 := { s with process := { s.process with reds := (charge runtime.sliceReds s.process.reds 1).2 } })
                 (t1 := { t with process := { s.process with reds := (charge runtime.sliceReds s.process.reds 1).2 } })
                 ⟨hrel.frame, hrel.stack, rfl⟩ (by simp [State.currentModule, hmodS, hmodT]) hstepS hstepT
-                (hmkCont dsts.val (by simp [verifierDestinations]) (mode := .keepMany (dsts.val.map (CoreToFullSsa.slot env.entry))) rfl rfl rfl)
+                (hmkCont dsts.val (by simp [verifierDestinations])
+                  (fun _ _ h => by cases h) (fun _ _ _ h => by cases h)
+                  (fun _ _ _ _ h => by unfold arithmeticRow at h; split at h <;> [cases h; (split at h <;> cases h)])
+                  (mode := .keepMany (dsts.val.map (CoreToFullSsa.slot env.entry))) rfl rfl rfl)
                 (fun val => by
                   cases hd : dsts.val with
                   | nil => trivial
@@ -1004,7 +1152,11 @@ theorem unboxInts_site_aligned_instr (runtime : Runtime World) (env : UnboxIntsE
                         hold hmid hnew (by omega)
                         (by simp [State.advance, State.withRegs, State.atPc, hpcS, Nat.add_assoc])
                         (by simp [State.advance, State.withRegs, State.atPc, hpcT, hoffNext, Nat.add_assoc])
-                        (env.unboxIntsRegs_write_plain hold hinsAt (by simp [verifierDestinations, hd]) hnoBox hd0P.1 hd0P.2 hregs)
+                        (env.unboxIntsRegs_write_plain hold hinsAt (by simp [verifierDestinations, hd]) hnoBox hd0P.1 hd0P.2
+                          (fun _ _ vf lo hi hvf hrg => False.elim <| env.factsInd.i64OtherNoRange b oldBlk _ hold hregs.exec
+                            (List.mem_of_getElem? hinsAt) (fun _ _ h => by cases h) (fun _ _ _ h => by cases h) hnoBox
+                            (fun _ _ _ _ h _ => by unfold arithmeticRow at h; split at h <;> [cases h; (split at h <;> cases h)])
+                            d0 (by simp [verifierDestinations, hd]) vf lo hi hvf hrg) hregs)
                         (by simp [State.advance, State.withRegs, State.atPc, hhsS])
                         (by simp [State.advance, State.withRegs, State.atPc, hhsT])
                         (by simp [State.advance, State.withRegs, State.atPc, hcS])
@@ -1039,14 +1191,21 @@ theorem unboxInts_site_aligned_instr (runtime : Runtime World) (env : UnboxIntsE
               (s1 := { s with process := { s.process with reds := (charge runtime.sliceReds s.process.reds 1).2 } })
               (t1 := { t with process := { s.process with reds := (charge runtime.sliceReds s.process.reds 1).2 } })
               ⟨hrel.frame, hrel.stack, rfl⟩ (by simp [State.currentModule, hmodS, hmodT]) hstepS hstepT
-              (hmkCont [dst] (by simp [verifierDestinations]) (mode := .keep (CoreToFullSsa.slot env.entry dst)) rfl rfl rfl)
+              (hmkCont [dst] (by simp [verifierDestinations])
+                (fun _ _ h => by cases h) (fun _ _ _ h => by cases h)
+                (fun _ _ _ _ h => by unfold arithmeticRow at h; split at h <;> [cases h; (split at h <;> cases h)])
+                (mode := .keep (CoreToFullSsa.slot env.entry dst)) rfl rfl rfl)
               (fun val => UnboxIntsEnv.UnboxIntsFrameRel.aligned b (pos + 1) oldBlk midBlk newBlk hbm htr
                 (by simp [State.advance, State.withRegs, State.atPc, hmodS])
                 (by simp [State.advance, State.withRegs, State.atPc, hmodT])
                 hold hmid hnew (by omega)
                 (by simp [State.advance, State.withRegs, State.atPc, hpcS, Nat.add_assoc])
                 (by simp [State.advance, State.withRegs, State.atPc, hpcT, hoffNext, Nat.add_assoc])
-                (env.unboxIntsRegs_write_plain hold hinsAt (by simp [verifierDestinations]) hnoBox hdP.1 hdP.2 hregs)
+                (env.unboxIntsRegs_write_plain hold hinsAt (by simp [verifierDestinations]) hnoBox hdP.1 hdP.2
+                  (fun _ _ vf lo hi hvf hrg => False.elim <| env.factsInd.i64OtherNoRange b oldBlk _ hold hregs.exec
+                    (List.mem_of_getElem? hinsAt) (fun _ _ h => by cases h) (fun _ _ _ h => by cases h) hnoBox
+                    (fun _ _ _ _ h _ => by unfold arithmeticRow at h; split at h <;> [cases h; (split at h <;> cases h)])
+                    dst (by simp [verifierDestinations]) vf lo hi hvf hrg) hregs)
                 (by simp [State.advance, State.withRegs, State.atPc, hhsS])
                 (by simp [State.advance, State.withRegs, State.atPc, hhsT])
                 (by simp [State.advance, State.withRegs, State.atPc, hcS])
@@ -1103,14 +1262,21 @@ theorem unboxInts_site_aligned_instr (runtime : Runtime World) (env : UnboxIntsE
                       (s1 := { s with process := { s.process with reds := (charge runtime.sliceReds s.process.reds 1).2 } })
                       (t1 := { t with process := { s.process with reds := (charge runtime.sliceReds s.process.reds 1).2 } })
                       ⟨hrel.frame, hrel.stack, rfl⟩ (by simp [State.currentModule, hmodS, hmodT]) hstepS hstepT
-                      (hmkCont [dst] (by simp [verifierDestinations]) (mode := .keep (CoreToFullSsa.slot env.entry dst)) rfl rfl rfl)
+                      (hmkCont [dst] (by simp [verifierDestinations])
+                        (fun _ _ h => by cases h) (fun _ _ _ h => by cases h)
+                        (fun _ _ _ _ h => by unfold arithmeticRow at h; split at h <;> [cases h; (split at h <;> cases h)])
+                        (mode := .keep (CoreToFullSsa.slot env.entry dst)) rfl rfl rfl)
                       (fun val => UnboxIntsEnv.UnboxIntsFrameRel.aligned b (pos + 1) oldBlk midBlk newBlk hbm htr
                         (by simp [State.advance, State.withRegs, State.atPc, hmodS])
                         (by simp [State.advance, State.withRegs, State.atPc, hmodT])
                         hold hmid hnew (by omega)
                         (by simp [State.advance, State.withRegs, State.atPc, hpcS, Nat.add_assoc])
                         (by simp [State.advance, State.withRegs, State.atPc, hpcT, hoffNext, Nat.add_assoc])
-                        (env.unboxIntsRegs_write_plain hold hinsAt (by simp [verifierDestinations]) hnoBox hdP.1 hdP.2 hregs)
+                        (env.unboxIntsRegs_write_plain hold hinsAt (by simp [verifierDestinations]) hnoBox hdP.1 hdP.2
+                          (fun _ _ vf lo hi hvf hrg => False.elim <| env.factsInd.i64OtherNoRange b oldBlk _ hold hregs.exec
+                            (List.mem_of_getElem? hinsAt) (fun _ _ h => by cases h) (fun _ _ _ h => by cases h) hnoBox
+                            (fun _ _ _ _ h _ => by unfold arithmeticRow at h; split at h <;> [cases h; (split at h <;> cases h)])
+                            dst (by simp [verifierDestinations]) vf lo hi hvf hrg) hregs)
                         (by simp [State.advance, State.withRegs, State.atPc, hhsS])
                         (by simp [State.advance, State.withRegs, State.atPc, hhsT])
                         (by simp [State.advance, State.withRegs, State.atPc, hcS])
@@ -1197,7 +1363,10 @@ theorem unboxInts_site_aligned_instr (runtime : Runtime World) (env : UnboxIntsE
                               (lenBefore := env.lenS) (lenAfter := env.lenT) m se.pc hdisj
                             exact unboxInts_entry_ext_frame env (by simpa only [UnboxIntsEnv.extLayout, Bsm.hoistRelocPc, ← hpcTe] using hpts)
                         exact intStep_one runtime env hstepS hstepT rfl
-                          ⟨hfnFrame, .cons (hmkCont [dst] (by simp [verifierDestinations]) (mode := .keep (CoreToFullSsa.slot env.entry dst)) rfl rfl rfl) hrel.stack, rfl⟩
+                          ⟨hfnFrame, .cons (hmkCont [dst] (by simp [verifierDestinations])
+                            (fun _ _ h => by cases h) (fun _ _ _ h => by cases h)
+                            (fun _ _ _ _ h => by unfold arithmeticRow at h; split at h <;> [cases h; (split at h <;> cases h)])
+                            (mode := .keep (CoreToFullSsa.slot env.entry dst)) rfl rfl rfl) hrel.stack, rfl⟩
                       · apply intStep_stuck runtime env; simp only [hsigOk, ↓reduceIte, TracedStep.prepend] at hstepT; exact hstepT
                 | exported m n arity =>
                   by_cases har : vals.length = arity
@@ -1210,14 +1379,21 @@ theorem unboxInts_site_aligned_instr (runtime : Runtime World) (env : UnboxIntsE
                       (s1 := { s with process := { s.process with reds := (charge runtime.sliceReds s.process.reds 1).2 } })
                       (t1 := { t with process := { s.process with reds := (charge runtime.sliceReds s.process.reds 1).2 } })
                       ⟨hrel.frame, hrel.stack, rfl⟩ (by simp [State.currentModule, hmodS, hmodT]) hstepS hstepT
-                      (hmkCont [dst] (by simp [verifierDestinations]) (mode := .keep (CoreToFullSsa.slot env.entry dst)) rfl rfl rfl)
+                      (hmkCont [dst] (by simp [verifierDestinations])
+                        (fun _ _ h => by cases h) (fun _ _ _ h => by cases h)
+                        (fun _ _ _ _ h => by unfold arithmeticRow at h; split at h <;> [cases h; (split at h <;> cases h)])
+                        (mode := .keep (CoreToFullSsa.slot env.entry dst)) rfl rfl rfl)
                       (fun val => UnboxIntsEnv.UnboxIntsFrameRel.aligned b (pos + 1) oldBlk midBlk newBlk hbm htr
                         (by simp [State.advance, State.withRegs, State.atPc, hmodS])
                         (by simp [State.advance, State.withRegs, State.atPc, hmodT])
                         hold hmid hnew (by omega)
                         (by simp [State.advance, State.withRegs, State.atPc, hpcS, Nat.add_assoc])
                         (by simp [State.advance, State.withRegs, State.atPc, hpcT, hoffNext, Nat.add_assoc])
-                        (env.unboxIntsRegs_write_plain hold hinsAt (by simp [verifierDestinations]) hnoBox hdP.1 hdP.2 hregs)
+                        (env.unboxIntsRegs_write_plain hold hinsAt (by simp [verifierDestinations]) hnoBox hdP.1 hdP.2
+                          (fun _ _ vf lo hi hvf hrg => False.elim <| env.factsInd.i64OtherNoRange b oldBlk _ hold hregs.exec
+                            (List.mem_of_getElem? hinsAt) (fun _ _ h => by cases h) (fun _ _ _ h => by cases h) hnoBox
+                            (fun _ _ _ _ h _ => by unfold arithmeticRow at h; split at h <;> [cases h; (split at h <;> cases h)])
+                            dst (by simp [verifierDestinations]) vf lo hi hvf hrg) hregs)
                         (by simp [State.advance, State.withRegs, State.atPc, hhsS])
                         (by simp [State.advance, State.withRegs, State.atPc, hhsT])
                         (by simp [State.advance, State.withRegs, State.atPc, hcS])

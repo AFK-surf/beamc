@@ -40,34 +40,53 @@ def IsIntBoxDef (f : ssa.SsaFunction) (v raw : ssa.ValId) : Prop :=
     blkv.instrs.val[pv]? = some (.BoxI64 v raw)
 
 /-- Purely static SSA dominance/availability certificate for `Kind.Box raw` (`ShadowSource.reuse`)
-in `f`. Mirrors `Unbox.BoxReuseDom` for `.BoxI64 v raw`. -/
+in `f`. Mirrors `Unbox.BoxReuseDom` for `.BoxI64 v raw`, including the `reach` guard so it can be
+constructed directly from `ssa.verify.verify_code f = ok 0#u8` via `IntBoxReuseDom.ofVerifyCode`. -/
 structure IntBoxReuseDom (f : ssa.SsaFunction) : Type where
+  reach : Nat → Nat → Prop
   avail : Nat → Nat → ssa.ValId → Prop
+  reach_entry : reach 0 0
+  reach_step_instr : ∀ b pos blk ins,
+    f.blocks.val[b]? = some blk → blk.instrs.val[pos]? = some ins →
+    reach b pos → reach b (pos + 1)
+  reach_step_jump : ∀ b blk dst dstBlk args,
+    f.blocks.val[b]? = some blk → Bsm.TermJumpEdge blk.term dst args →
+    f.blocks.val[dst.val]? = some dstBlk →
+    reach b blk.instrs.val.length → reach dst.val 0
+  reach_step_fail : ∀ b pos blk ins fb fbBlk,
+    f.blocks.val[b]? = some blk → blk.instrs.val[pos]? = some ins →
+    Bsm.InstrFailBlock ins fb → f.blocks.val[fb.val]? = some fbBlk →
+    reach b pos → reach fb.val 0
   entry_init : ∀ v raw, IsIntBoxDef f v raw → ¬ avail 0 0 v
   step_instr : ∀ b pos blk ins v raw,
     f.blocks.val[b]? = some blk →
     blk.instrs.val[pos]? = some ins →
+    reach b pos →
     IsIntBoxDef f v raw →
     avail b (pos + 1) v →
-    (avail b pos v ∧ raw ∉ verifierDestinations ins) ∨
-      (ins = .BoxI64 v raw ∧ v ∉ verifierDestinations ins ∨ ins = .BoxI64 v raw)
+    (avail b pos v ∧ raw ∉ verifierDestinations ins) ∨ ins = .BoxI64 v raw
   step_nonbox_kill : ∀ b pos blk ins v raw,
     f.blocks.val[b]? = some blk →
     blk.instrs.val[pos]? = some ins →
+    reach b pos →
     IsIntBoxDef f v raw →
     ins ≠ .BoxI64 v raw →
     avail b (pos + 1) v →
     avail b pos v ∧ raw ∉ verifierDestinations ins
-  step_jump : ∀ (b : Nat) (blk : ssa.SsaBlock) (target : ssa.BlockId) (args : Values) (v raw : ssa.ValId),
+  step_jump : ∀ (b : Nat) (blk : ssa.SsaBlock) (target : ssa.BlockId) (tblk : ssa.SsaBlock)
+      (args : Values) (v raw : ssa.ValId),
     f.blocks.val[b]? = some blk →
     (blk.term = .Jump target args ∨
       (∃ c t1 a1 t2 a2, blk.term = .Branch c t1 a1 t2 a2 ∧
         ((target = t1 ∧ args = a1) ∨ (target = t2 ∧ args = a2)))) →
+    f.blocks.val[target.val]? = some tblk →
+    reach b blk.instrs.val.length →
     IsIntBoxDef f v raw →
     avail target.val 0 v →
     avail b blk.instrs.val.length v
   box_raw_not_param_at_avail : ∀ (b : Nat) (tblk : ssa.SsaBlock) (v raw : ssa.ValId),
     f.blocks.val[b]? = some tblk →
+    reach b 0 →
     IsIntBoxDef f v raw →
     avail b 0 v →
     raw ∉ tblk.params.val
@@ -75,6 +94,7 @@ structure IntBoxReuseDom (f : ssa.SsaFunction) : Type where
   arith_arg_avail : ∀ (b pos : Nat) (blk : ssa.SsaBlock) (op : U8) (d l r raw : ssa.ValId),
     f.blocks.val[b]? = some blk →
     blk.instrs.val[pos]? = some (arithmeticRow op d l r) →
+    reach b pos →
     ((IsIntBoxDef f l raw → avail b pos l) ∧ (IsIntBoxDef f r raw → avail b pos r))
   term_arg_avail : ∀ (b : Nat) (blk : ssa.SsaBlock) (target : ssa.BlockId) (args : Values)
       (k : Nat) (arg raw : ssa.ValId),
@@ -82,14 +102,17 @@ structure IntBoxReuseDom (f : ssa.SsaFunction) : Type where
     (blk.term = .Jump target args ∨
       (∃ c t1 a1 t2 a2, blk.term = .Branch c t1 a1 t2 a2 ∧
         ((target = t1 ∧ args = a1) ∨ (target = t2 ∧ args = a2)))) →
+    reach b blk.instrs.val.length →
     args.val[k]? = some arg →
     IsIntBoxDef f arg raw →
     avail b blk.instrs.val.length arg
   step_fail : ∀ (b pos : Nat) (blk : ssa.SsaBlock) (ins : ssa.SsaInstr) (fb : ssa.BlockId)
-      (v raw : ssa.ValId),
+      (fbBlk : ssa.SsaBlock) (v raw : ssa.ValId),
     f.blocks.val[b]? = some blk →
     blk.instrs.val[pos]? = some ins →
     Bsm.InstrFailBlock ins fb →
+    f.blocks.val[fb.val]? = some fbBlk →
+    reach b pos →
     IsIntBoxDef f v raw →
     avail fb.val 0 v →
     avail b pos v
@@ -98,69 +121,205 @@ structure IntBoxReuseDom (f : ssa.SsaFunction) : Type where
 def IntBoxReuseDom.ofNoBoxI64 {f : ssa.SsaFunction}
     (hno : ∀ b ∈ f.blocks.val, ∀ ins ∈ b.instrs.val, ∀ dst raw, ins ≠ .BoxI64 dst raw) :
     IntBoxReuseDom f where
+  reach _ _ := True
   avail _ _ _ := False
+  reach_entry := trivial
+  reach_step_instr _ _ _ _ _ _ _ := trivial
+  reach_step_jump _ _ _ _ _ _ _ _ _ := trivial
+  reach_step_fail _ _ _ _ _ _ _ _ _ _ _ := trivial
   entry_init _ _ h := by
     rcases h with ⟨bv, pv, blkv, hblk, hins⟩
     exact absurd rfl (hno blkv (List.mem_of_getElem? hblk) _ (List.mem_of_getElem? hins) _ _)
-  step_instr _ _ _ _ _ _ _ _ h _ := by
+  step_instr _ _ _ _ _ _ _ _ _ h _ := by
     rcases h with ⟨bv, pv, blkv, hblk, hins⟩
     exact absurd rfl (hno blkv (List.mem_of_getElem? hblk) _ (List.mem_of_getElem? hins) _ _)
-  step_nonbox_kill _ _ _ _ _ _ _ _ h _ _ := by
+  step_nonbox_kill _ _ _ _ _ _ _ _ _ h _ _ := by
     rcases h with ⟨bv, pv, blkv, hblk, hins⟩
     exact absurd rfl (hno blkv (List.mem_of_getElem? hblk) _ (List.mem_of_getElem? hins) _ _)
-  step_jump _ _ _ _ _ _ _ _ h _ := by
+  step_jump _ _ _ _ _ _ _ _ _ _ _ h _ := by
     rcases h with ⟨bv, pv, blkv, hblk, hins⟩
     exact absurd rfl (hno blkv (List.mem_of_getElem? hblk) _ (List.mem_of_getElem? hins) _ _)
-  box_raw_not_param_at_avail _ _ _ _ _ h _ := by
+  box_raw_not_param_at_avail _ _ _ _ _ _ h _ := by
     rcases h with ⟨bv, pv, blkv, hblk, hins⟩
     exact absurd rfl (hno blkv (List.mem_of_getElem? hblk) _ (List.mem_of_getElem? hins) _ _)
   box_not_self _ _ h := by
     rcases h with ⟨bv, pv, blkv, hblk, hins⟩
     exact absurd rfl (hno blkv (List.mem_of_getElem? hblk) _ (List.mem_of_getElem? hins) _ _)
-  arith_arg_avail _ _ _ _ _ _ _ _ _ _ :=
+  arith_arg_avail _ _ _ _ _ _ _ _ _ _ _ :=
     ⟨fun h => by
       rcases h with ⟨bv, pv, blkv, hblk, hins⟩
       exact absurd rfl (hno blkv (List.mem_of_getElem? hblk) _ (List.mem_of_getElem? hins) _ _),
      fun h => by
       rcases h with ⟨bv, pv, blkv, hblk, hins⟩
       exact absurd rfl (hno blkv (List.mem_of_getElem? hblk) _ (List.mem_of_getElem? hins) _ _)⟩
-  term_arg_avail _ _ _ _ _ _ _ _ _ _ h := by
+  term_arg_avail _ _ _ _ _ _ _ _ _ _ _ h := by
     rcases h with ⟨bv, pv, blkv, hblk, hins⟩
     exact absurd rfl (hno blkv (List.mem_of_getElem? hblk) _ (List.mem_of_getElem? hins) _ _)
-  step_fail _ _ _ _ _ _ _ _ _ _ _ h := False.elim h
+  step_fail _ _ _ _ _ _ _ _ _ _ _ _ _ _ h := False.elim h
 
 /-- Purely static inductive range-soundness of `facts` for function `fi` in `unbox_ints`:
-every `Kind.Const`, `Kind.Box`, `Kind.Arith`, and `Kind.Param` definition respects any
-`int_range` recorded in `facts`. Requires ZERO runtime callbacks (`Reachable`/`World`/`Runtime`). -/
-structure IntFactsInductive (f : ssa.SsaFunction) (facts : opt.facts.Facts) (fi : Usize) : Prop where
-  constRange : ∀ blk ∈ f.blocks.val, ∀ dst n, .ConstSmall dst n ∈ blk.instrs.val →
+every `Kind.Const`, `Kind.Box`, `Kind.Arith`, and `Kind.Param` definition in executable blocks
+respects any `int_range` recorded in `facts`.
+- `boxRange` supports BOTH wide `Int64` bounds AND `.BoxI64 dst raw` forwarding `raw`'s interval
+  (matching `opt.facts.transfer` and `opt.facts.well_formed`'s `[-2^59, 2^59-1]` fixnum constraint).
+- `paramRange` integrates `exec` unreachable-edge pruning and `opt.facts.refine_arm`/`edge_arg_fact`
+  branch-condition narrowing, enabling zero-callback construction from `opt.facts.check`.
+Requires ZERO runtime callbacks (`Reachable`/`World`/`Runtime`). -/
+structure IntFactsInductive (f : ssa.SsaFunction) (facts : opt.facts.Facts) (fi : Usize) : Type where
+  exec : Nat → Prop
+  defs : alloc.vec.Vec opt.cfg.DefSite
+  vals : alloc.vec.Vec witness.ValFact
+  defsEq : opt.cfg.def_sites f = ok defs
+  valsEq : facts.vals.val[fi.val]? = some vals
+  execEntry : f.blocks.val.length > 0 → exec 0
+  execFail : ∀ (b pos : Nat) (blk : ssa.SsaBlock) (ins : ssa.SsaInstr) (fb : ssa.BlockId),
+    f.blocks.val[b]? = some blk → exec b →
+    blk.instrs.val[pos]? = some ins → Bsm.InstrFailBlock ins fb →
+    exec fb.val
+  constRange : ∀ (b : Nat) (blk : ssa.SsaBlock), f.blocks.val[b]? = some blk → exec b →
+    ∀ dst n, .ConstSmall dst n ∈ blk.instrs.val →
     ∀ vf lo hi, opt.facts.Facts.val facts fi dst = ok vf →
       opt.facts.int_range vf = ok (some (lo, hi)) →
       lo.val ≤ n.val ∧ n.val ≤ hi.val
-  boxRange : ∀ blk ∈ f.blocks.val, ∀ dst raw, .BoxI64 dst raw ∈ blk.instrs.val →
+  boxRange : ∀ (b : Nat) (blk : ssa.SsaBlock), f.blocks.val[b]? = some blk → exec b →
+    ∀ dst raw, .BoxI64 dst raw ∈ blk.instrs.val →
     ∀ vf lo hi, opt.facts.Facts.val facts fi dst = ok vf →
       opt.facts.int_range vf = ok (some (lo, hi)) →
-      lo.val ≤ Int64.minValue.toInt ∧ Int64.maxValue.toInt ≤ hi.val
-  arithRange : ∀ blk ∈ f.blocks.val, ∀ op dst l r, arithmeticRow op dst l r ∈ blk.instrs.val →
+      (lo.val ≤ Int64.minValue.toInt ∧ Int64.maxValue.toInt ≤ hi.val) ∨
+      (∃ vfR loR hiR,
+        opt.facts.Facts.val facts fi raw = ok vfR ∧
+        opt.facts.int_range vfR = ok (some (loR, hiR)) ∧
+        lo.val ≤ loR.val ∧ hiR.val ≤ hi.val)
+  arithRange : ∀ (b : Nat) (blk : ssa.SsaBlock), f.blocks.val[b]? = some blk → exec b →
+    ∀ op dst l r, arithmeticRow op dst l r ∈ blk.instrs.val →
     ∀ (af : ArithmeticFacts facts fi op l r) vf lo hi,
       opt.facts.Facts.val facts fi dst = ok vf →
       opt.facts.int_range vf = ok (some (lo, hi)) →
       lo.val ≤ af.resultRange.1.val ∧ af.resultRange.2.val ≤ hi.val
-  paramRange : ∀ (b : Nat) (blk : ssa.SsaBlock) (target : ssa.BlockId) (args : Values)
-      (tblk : ssa.SsaBlock) (k : Nat) (p arg : ssa.ValId),
-    f.blocks.val[b]? = some blk →
-    (blk.term = .Jump target args ∨
+  paramRange : ∀ (b : Nat) (blk : ssa.SsaBlock) (arm : U32) (target : ssa.BlockId) (args : Values)
+      (tblk : ssa.SsaBlock),
+    f.blocks.val[b]? = some blk → exec b →
+    ((blk.term = .Jump target args ∧ arm = opt.ir.ARM_JUMP) ∨
       (∃ c t1 a1 t2 a2, blk.term = .Branch c t1 a1 t2 a2 ∧
-        ((target = t1 ∧ args = a1) ∨ (target = t2 ∧ args = a2)))) →
+        ((target = t1 ∧ args = a1 ∧ arm = opt.ir.ARM_THEN) ∨
+         (target = t2 ∧ args = a2 ∧ arm = opt.ir.ARM_ELSE)))) →
     f.blocks.val[target.val]? = some tblk →
-    tblk.params.val[k]? = some p →
-    args.val[k]? = some arg →
-    ∀ vfP loP hiP, opt.facts.Facts.val facts fi p = ok vfP →
-      opt.facts.int_range vfP = ok (some (loP, hiP)) →
+    ∃ rf, opt.facts.refine_arm f defs.deref vals.deref blk.term arm = ok rf ∧
+      (rf.feasible = true →
+        exec target.val ∧
+        ∀ (k : Nat) (p arg : ssa.ValId),
+          tblk.params.val[k]? = some p →
+          args.val[k]? = some arg →
+          ∀ vfP loP hiP, opt.facts.Facts.val facts fi p = ok vfP →
+            opt.facts.int_range vfP = ok (some (loP, hiP)) →
+            ∃ vfA loA hiA,
+              opt.facts.edge_arg_fact rf vals.deref arg = ok vfA ∧
+              opt.facts.int_range vfA = ok (some (loA, hiA)) ∧
+              loP.val ≤ loA.val ∧ hiA.val ≤ hiP.val)
+  i64EntryNoRange : ∀ eb p, f.blocks.val[0]? = some eb → p ∈ eb.params.val →
+    ∀ vf lo hi, opt.facts.Facts.val facts fi p = ok vf →
+      opt.facts.int_range vf = ok (some (lo, hi)) → False
+  i64UnboxRange : ∀ (b : Nat) (blk : ssa.SsaBlock), f.blocks.val[b]? = some blk → exec b →
+    ∀ dst src fail, .UnboxI64 dst src fail ∈ blk.instrs.val →
+    ∀ vf lo hi, opt.facts.Facts.val facts fi dst = ok vf →
+      opt.facts.int_range vf = ok (some (lo, hi)) →
+      lo.val ≤ -(2 ^ 59 : Int) ∧ (2 ^ 59 - 1 : Int) ≤ hi.val
+  i64OtherNoRange : ∀ (b : Nat) (blk : ssa.SsaBlock) (ins : ssa.SsaInstr),
+    f.blocks.val[b]? = some blk → exec b → ins ∈ blk.instrs.val →
+    (∀ d n, ins ≠ .ConstSmall d n) →
+    (∀ d s fl, ins ≠ .UnboxI64 d s fl) →
+    (∀ d s, ins ≠ .BoxI64 d s) →
+    (∀ op d l r, ins = arithmeticRow op d l r → f.val_types.val[d.val]? ≠ some .Term) →
+    ∀ d ∈ verifierDestinations ins,
+      ∀ vf lo hi, opt.facts.Facts.val facts fi d = ok vf →
+        opt.facts.int_range vf = ok (some (lo, hi)) → False
+  branchEdgeUnrefined : ∀ (b : Nat) (blk : ssa.SsaBlock) (c : ssa.ValId)
+      (t1 : ssa.BlockId) (a1 : Values) (t2 : ssa.BlockId) (a2 : Values)
+      (arm : U32) (target : ssa.BlockId) (args : Values) (rf : opt.facts.EdgeRefine),
+    f.blocks.val[b]? = some blk → exec b →
+    blk.term = .Branch c t1 a1 t2 a2 →
+    ((target = t1 ∧ args = a1 ∧ arm = opt.ir.ARM_THEN) ∨
+     (target = t2 ∧ args = a2 ∧ arm = opt.ir.ARM_ELSE)) →
+    opt.facts.refine_arm f defs.deref vals.deref blk.term arm = ok rf →
+    rf.feasible = true ∧
+    ∀ arg ∈ args.val, ∀ af loR hiR,
+      opt.facts.edge_arg_fact rf vals.deref arg = ok af →
+      opt.facts.int_range af = ok (some (loR, hiR)) →
       ∃ vfA loA hiA,
         opt.facts.Facts.val facts fi arg = ok vfA ∧
         opt.facts.int_range vfA = ok (some (loA, hiA)) ∧
-        loP.val ≤ loA.val ∧ hiA.val ≤ hiP.val
+        loR.val ≤ loA.val ∧ hiA.val ≤ hiR.val
+
+/-- Helper: `edge_arg_fact rf vals arg = ok (vals.getD arg .Any)` whenever `rf.n = 0#usize`
+(e.g. `EdgeRefine.new` returned by `refine_arm` on `.Jump`). -/
+theorem edge_arg_fact_of_n_zero {facts : opt.facts.Facts} {fi : Usize}
+    {vals : alloc.vec.Vec witness.ValFact} {rf : opt.facts.EdgeRefine}
+    (hvals : facts.vals.val[fi.val]? = some vals) (hn : rf.n = 0#usize) (arg : ssa.ValId) :
+    ∃ vf, opt.facts.edge_arg_fact rf vals.deref arg = ok vf ∧
+      opt.facts.Facts.val facts fi arg = ok vf := by
+  have hget : ∃ vf, opt.facts.get vals.deref arg = ok vf ∧ opt.facts.Facts.val facts fi arg = ok vf := by
+    unfold opt.facts.Facts.val
+    have hlt : fi.val < facts.vals.val.length := (List.getElem?_eq_some_iff.mp hvals).1
+    have hidx : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (alloc.vec.Vec witness.ValFact))
+        facts.vals fi = ok vals := by
+      have hspec := (BeamcProofs.Ssa.spec_iff_ok _ _).mp
+        (alloc.vec.Vec.index_usize_spec facts.vals fi hlt)
+      obtain ⟨r, hr, hrEq⟩ := hspec
+      have : r = vals := Option.some.inj (hrEq.symm ▸ (List.getElem?_eq_getElem hlt).symm.trans hvals)
+      exact this ▸ hr
+    rw [hidx, bind_ok]
+    unfold opt.facts.get
+    simp only [lift, bind_ok]
+    split
+    · rename_i hargLt
+      have hargLt' : arg.val < vals.val.length := by simpa [BeamcProofs.Ssa.deref_val, cast_usize] using hargLt
+      have hspec := (BeamcProofs.Ssa.spec_iff_ok _ _).mp
+        (Slice.index_usize_spec vals.deref (UScalar.cast .Usize arg) (by simpa [BeamcProofs.Ssa.deref_val, cast_usize] using hargLt'))
+      obtain ⟨vf, hvf, _⟩ := hspec
+      exact ⟨vf, hvf, hvf⟩
+    · exact ⟨.Any, rfl, rfl⟩
+  obtain ⟨vf, hget1, hget2⟩ := hget
+  refine ⟨vf, ?_, hget2⟩
+  unfold opt.facts.edge_arg_fact
+  rw [hget1, bind_ok]
+  unfold opt.facts.edge_arg_fact_loop
+  rw [loop.eq_1]
+  simp [opt.facts.edge_arg_fact_loop.body, hn]
+
+/-- Zero-overhead constructor when `facts` records no `SmallInt` ranges for `fi` and `f` has no
+`.Branch` terminators. -/
+def IntFactsInductive.ofNoRanges {f : ssa.SsaFunction} {facts : opt.facts.Facts} {fi : Usize}
+    {defs : alloc.vec.Vec opt.cfg.DefSite} {vals : alloc.vec.Vec witness.ValFact}
+    (hdefs : opt.cfg.def_sites f = ok defs)
+    (hvals : facts.vals.val[fi.val]? = some vals)
+    (hnoBranch : ∀ blk ∈ f.blocks.val, ∀ c t1 a1 t2 a2, blk.term ≠ .Branch c t1 a1 t2 a2)
+    (hnoRange : ∀ v vf lo hi, opt.facts.Facts.val facts fi v = ok vf →
+      opt.facts.int_range vf = ok (some (lo, hi)) → False) :
+    IntFactsInductive f facts fi where
+  exec _ := True
+  defs := defs
+  vals := vals
+  defsEq := hdefs
+  valsEq := hvals
+  execEntry _ := trivial
+  execFail _ _ _ _ _ _ _ _ _ := trivial
+  constRange _ _ _ _ _ _ _ vf lo hi hvf hrg := False.elim (hnoRange _ vf lo hi hvf hrg)
+  boxRange _ _ _ _ _ _ _ vf lo hi hvf hrg := False.elim (hnoRange _ vf lo hi hvf hrg)
+  arithRange _ _ _ _ _ _ _ _ _ _ vf lo hi hvf hrg := False.elim (hnoRange _ vf lo hi hvf hrg)
+  paramRange b blk arm target args tblk hblk _ hedge _ := by
+    rcases hedge with ⟨hjump, rfl⟩ | ⟨c, t1, a1, t2, a2, hbr, _⟩
+    · refine ⟨({ feasible := true, n := 0#usize,
+                 vals := Array.repeat 3#usize core.num.U32.MAX,
+                 facts := Array.repeat 3#usize witness.ValFact.Any } : opt.facts.EdgeRefine), ?_,
+        fun _ => ⟨trivial, fun _ p _ _ _ vf lo hi hvf hrg =>
+          False.elim (hnoRange p vf lo hi hvf hrg)⟩⟩
+      simp [opt.facts.refine_arm, hjump, opt.facts.EdgeRefine.new]
+    · exact False.elim (hnoBranch blk (List.mem_of_getElem? hblk) c t1 a1 t2 a2 hbr)
+  i64EntryNoRange _ _ _ _ vf lo hi hvf hrg := hnoRange _ vf lo hi hvf hrg
+  i64UnboxRange _ _ _ _ _ _ _ _ vf lo hi hvf hrg := False.elim (hnoRange _ vf lo hi hvf hrg)
+  i64OtherNoRange _ _ _ _ _ _ _ _ _ _ _ _ vf lo hi hvf hrg := hnoRange _ vf lo hi hvf hrg
+  branchEdgeUnrefined _ blk c t1 a1 t2 a2 _ _ _ _ hblk _ hbr _ _ :=
+    False.elim (hnoBranch blk (List.mem_of_getElem? hblk) c t1 a1 t2 a2 hbr)
 
 /-- Purely static program-level well-formedness for `opt.unbox.unbox_ints` on `p`, `fi`, `facts`. -/
 structure UnboxIntsProgramWf (p : ssa.SsaProgram) (fi : Usize) (facts : opt.facts.Facts)
@@ -186,7 +345,7 @@ structure UnboxIntsProgramWf (p : ssa.SsaProgram) (fi : Usize) (facts : opt.fact
       (∀ ins ∈ b.instrs.val, ∀ u ∈ allInstrOperands ins, u.val < f.val_types.val.length) ∧
       (∀ u ∈ allTermOperands b.term, u.val < f.val_types.val.length)
   boxReuseDom : ∀ f, p.functions.val[fi.val]? = some f → Nonempty (IntBoxReuseDom f)
-  factsInductive : ∀ f, p.functions.val[fi.val]? = some f → IntFactsInductive f facts fi
+  factsInductive : ∀ f, p.functions.val[fi.val]? = some f → Nonempty (IntFactsInductive f facts fi)
 
 /-! ### 2. `unbox_ints_loop0`: exact classification invariants -/
 
