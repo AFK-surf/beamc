@@ -58,8 +58,8 @@ use crate::abi::{
 use crate::lower_rt::{
     across_set, block_live_detail, bs_const_bits, bs_match_code, bs_webs, union_sorted,
     bs_webs_lv, compute_liveness, const_table, imm32, instr_defs, instr_forces_spill_w,
-    instr_is_safepoint_w, instr_uses, prim_class, term_eq_is_pure, term_immediate, term_uses,
-    BlockLive, BsWebs, Liveness, LowFunction, LowProgram, PrimClass, BSM_GET_BINARY,
+    instr_is_safepoint_w, instr_side_exit, instr_uses, prim_class, term_eq_is_pure, term_immediate,
+    term_uses, BlockLive, BsWebs, Liveness, LowFunction, LowProgram, PrimClass, BSM_GET_BINARY,
     BSM_GET_TAIL, BS_WEB_NONE, bs_var_size_ok,
 };
 use crate::ssa::{
@@ -9486,9 +9486,11 @@ fn is_beam_call(op: &MachOp) -> bool {
     }
 }
 
-/// Returns `true` if `sym` switches immediately to `ctx.sched_os_sp` (`and rsp, -16`)
-/// without requiring 16-byte alignment on the BEAM process stack.
-fn is_x64_os_only_rt(sym: RtSym) -> bool {
+/// Returns `true` if `sym` can run safely from an x86-64 `frame_size == 0` caller:
+/// fast paths (e.g. `RecvPeek`, `BifCmp`) execute on the process stack without requiring
+/// 16-byte `rsp` alignment, while slow paths switch to `ctx.sched_os_sp` (`and rsp, -16`)
+/// and `next_frame(sp, 0)` reads the return address directly at `*(sp + 0)`.
+fn x64_rt_allows_zero_frame(sym: RtSym) -> bool {
     match sym {
         RtSym::Yield
         | RtSym::GcAlloc
@@ -9513,9 +9515,8 @@ fn is_x64_os_only_rt(sym: RtSym) -> bool {
 /// Returns `true` if `op` requires a non-zero stack frame on `target`:
 /// - AArch64: any call (`CallFunc`/`CallInd`/`CallRt`/`GrowStack`) clobbers `LR` or
 ///   records a stackmap/trace anchor needing `*(sp + frame - 8)`.
-/// - x86-64: any BEAM call, indirect call, `GrowStack`, or process-stack helper requires
-///   `rsp % 16 == 0` at the call site; pure `@os` `CallRt`s switch to `sched_os_sp` and
-///   `next_frame(sp, 0)` reads the return address directly at `*(sp + 0)`.
+/// - x86-64: any BEAM call, indirect call, `GrowStack`, or process-stack helper needing
+///   16-byte `rsp` alignment requires a frame; `x64_rt_allows_zero_frame` helpers do not.
 fn op_needs_frame(target: Target, op: &MachOp) -> bool {
     match target {
         Target::LinuxAArch64 | Target::MacOSAArch64 => match op {
@@ -9529,7 +9530,7 @@ fn op_needs_frame(target: Target, op: &MachOp) -> bool {
             MachOp::CallFunc { .. }
             | MachOp::CallInd { .. }
             | MachOp::GrowStack { .. } => true,
-            MachOp::CallRt { sym, .. } => !is_x64_os_only_rt(*sym),
+            MachOp::CallRt { sym, .. } => !x64_rt_allows_zero_frame(*sym),
             _ => false,
         },
     }
@@ -9547,8 +9548,42 @@ fn can_elide_zero_frame(target: Target, content: u32, ops: &[MachOp]) -> bool {
     ok
 }
 
-fn instr_blocks_acyclic_leaf(ins: &SsaInstr, block: usize) -> bool {
-    let side = match ins {
+/// Returns `true` if `op` is a strictly O(1) bounded primitive that neither dispatches
+/// dynamically (`ApplyMfa`/`CallInd`) nor performs unbounded structural term traversal.
+fn prim_is_bounded_leaf(consts: &[Option<u64>], op: &PrimOp, args: &[ValId]) -> bool {
+    match op {
+        PrimOp::TypeTest(_)
+        | PrimOp::TestArity(_)
+        | PrimOp::IsTaggedTuple { .. }
+        | PrimOp::FloatBox
+        | PrimOp::FloatUnbox
+        | PrimOp::FloatArith(_)
+        | PrimOp::FloatArithUnchecked(_)
+        | PrimOp::FloatFromTerm
+        | PrimOp::FloatCmp(_) => true,
+        PrimOp::Cmp(CmpOp::EqExact | CmpOp::NeExact) => {
+            args.len() == 2
+                && (term_immediate(consts, args[0]).is_some()
+                    || term_immediate(consts, args[1]).is_some())
+        }
+        _ => false,
+    }
+}
+
+fn instr_blocks_acyclic_leaf(
+    f: &SsaFunction,
+    consts: &[Option<u64>],
+    ins: &SsaInstr,
+    block: usize,
+) -> bool {
+    // Reuse `lower_rt::instr_side_exit` as SSOT so every mid-block failure/overflow/exc
+    // edge (including `UnboxI64.fail`, `IntDiv.fail`, `IntRem.fail`) is checked for back-edges.
+    if let Some(target) = instr_side_exit(ins) {
+        if (target.0 as usize) <= block {
+            return true;
+        }
+    }
+    match ins {
         SsaInstr::CallDirect { .. }
         | SsaInstr::CallBif { .. }
         | SsaInstr::CallApply { .. }
@@ -9557,16 +9592,13 @@ fn instr_blocks_acyclic_leaf(ins: &SsaInstr, block: usize) -> bool {
         | SsaInstr::Send { .. }
         | SsaInstr::RecvPeek { .. }
         | SsaInstr::RecvWait { .. }
-        | SsaInstr::RecvRemove => return true,
-        SsaInstr::Add { overflow, .. }
-        | SsaInstr::Sub { overflow, .. }
-        | SsaInstr::Mul { overflow, .. } => *overflow,
-        SsaInstr::Prim { fail, .. } => *fail,
-        _ => None,
-    };
-    match side {
-        Some(target) => (target.0 as usize) <= block,
-        None => false,
+        | SsaInstr::RecvRemove => true,
+        SsaInstr::CmpEq { lhs, .. } => {
+            f.val_types[lhs.0 as usize] == ValType::Term && !term_eq_is_pure(f, consts, ins)
+        }
+        SsaInstr::CmpLt { lhs, .. } => f.val_types[lhs.0 as usize] == ValType::Term,
+        SsaInstr::Prim { op, args, .. } => !prim_is_bounded_leaf(consts, op, args),
+        _ => false,
     }
 }
 
@@ -9596,13 +9628,14 @@ fn term_blocks_acyclic_leaf(term: &SsaTerm, block: usize) -> bool {
 }
 
 /// Returns `true` when `f` is a strictly acyclic (all CFG edges forward in block order)
-/// zero-call leaf with an entry `RedsCheck` at `(block 0, instr 0)`. Such a function
-/// executes a bounded DAG and cannot close any CFG or call-graph cycle, so its entry
-/// reduction check (and the register save area / frame it would otherwise force) can be
-/// safely elided while preserving soft real-time preemption on every cycle.
-fn can_elide_entry_reds(f: &SsaFunction) -> bool {
+/// zero-call bounded-work leaf with a single-unit entry `RedsCheck { cost: 1 }` at
+/// `(block 0, instr 0)`. Such a function executes a bounded DAG and cannot close any CFG
+/// or call-graph cycle, so its entry reduction check (and the register save area / frame
+/// it would otherwise force) can be safely elided while preserving soft real-time
+/// preemption on every cycle and every coalesced `cost > 1` charge.
+fn can_elide_entry_reds(f: &SsaFunction, consts: &[Option<u64>]) -> bool {
     let has_entry_reds = if !f.blocks.is_empty() && !f.blocks[0].instrs.is_empty() {
-        matches!(f.blocks[0].instrs[0], SsaInstr::RedsCheck { .. })
+        matches!(f.blocks[0].instrs[0], SsaInstr::RedsCheck { cost: 1 })
     } else {
         false
     };
@@ -9612,7 +9645,7 @@ fn can_elide_entry_reds(f: &SsaFunction) -> bool {
         let blk = &f.blocks[b];
         let mut k = 0;
         while ok && k < blk.instrs.len() {
-            if instr_blocks_acyclic_leaf(&blk.instrs[k], b) {
+            if instr_blocks_acyclic_leaf(f, consts, &blk.instrs[k], b) {
                 ok = false;
             }
             k += 1;
@@ -9678,7 +9711,7 @@ pub fn select_function(
     let phantom = phantom_values(f, &plan);
     let (wit, locs) = recolor(f, &lv, &webs, target, wit, locs, &phantom);
     let spill = wit.frame_size;
-    let elide_entry_reds = can_elide_entry_reds(f);
+    let elide_entry_reds = can_elide_entry_reds(f, &plan.consts);
     let (save_off, save_bytes) = plan_save_area(f, &lv, &plan.consts, &webs, &locs, spill, elide_entry_reds);
     let stack_base = spill + save_bytes;
     // Frame: spill slots | register save area | stack-allocated tuples | match states.
@@ -11507,6 +11540,269 @@ mod sls_cold_tests {
                 m_caller.frame_size > 0,
                 "non-leaf caller must keep non-zero frame on {target:?}"
             );
+        }
+    }
+
+    #[test]
+    fn entry_reds_retained_on_unbox_div_rem_back_edges() {
+        use crate::lower_rt::{lower_function, LowProgram};
+        use crate::ssa::{verify_function, CallConv};
+
+        // Case 1: UnboxI64.fail loops back to BlockId(0) (zero block params).
+        let unbox_loop = SsaFunction {
+            id: FuncId(0),
+            mod_atom: 0,
+            fun_atom: 1,
+            arity: 0,
+            conv: CallConv::Boxed,
+            param_types: alloc::vec![],
+            ret_types: alloc::vec![ValType::I64],
+            val_types: alloc::vec![ValType::Term, ValType::I64],
+            blocks: alloc::vec![SsaBlock {
+                id: BlockId(0),
+                params: alloc::vec![],
+                instrs: alloc::vec![
+                    SsaInstr::RedsCheck { cost: 1 },
+                    SsaInstr::ConstAtom {
+                        dst: ValId(0),
+                        atom_id: crate::abi::ATOM_OK,
+                    },
+                    SsaInstr::UnboxI64 {
+                        dst: ValId(1),
+                        src: ValId(0),
+                        fail: BlockId(0),
+                    },
+                ],
+                term: SsaTerm::Return(alloc::vec![ValId(1)]),
+            }],
+        };
+
+        // Case 2: IntDiv.fail loops back to BlockId(0).
+        let div_loop = SsaFunction {
+            id: FuncId(1),
+            mod_atom: 0,
+            fun_atom: 1,
+            arity: 0,
+            conv: CallConv::Boxed,
+            param_types: alloc::vec![],
+            ret_types: alloc::vec![ValType::I64],
+            val_types: alloc::vec![ValType::I64, ValType::I64, ValType::I64],
+            blocks: alloc::vec![SsaBlock {
+                id: BlockId(0),
+                params: alloc::vec![],
+                instrs: alloc::vec![
+                    SsaInstr::RedsCheck { cost: 1 },
+                    SsaInstr::ConstSmall {
+                        dst: ValId(0),
+                        val: 10,
+                    },
+                    SsaInstr::ConstSmall {
+                        dst: ValId(1),
+                        val: 0,
+                    },
+                    SsaInstr::IntDiv {
+                        dst: ValId(2),
+                        lhs: ValId(0),
+                        rhs: ValId(1),
+                        fail: BlockId(0),
+                    },
+                ],
+                term: SsaTerm::Return(alloc::vec![ValId(2)]),
+            }],
+        };
+
+        // Case 3: IntRem.fail loops back to BlockId(0).
+        let rem_loop = SsaFunction {
+            id: FuncId(2),
+            mod_atom: 0,
+            fun_atom: 1,
+            arity: 0,
+            conv: CallConv::Boxed,
+            param_types: alloc::vec![],
+            ret_types: alloc::vec![ValType::I64],
+            val_types: alloc::vec![ValType::I64, ValType::I64, ValType::I64],
+            blocks: alloc::vec![SsaBlock {
+                id: BlockId(0),
+                params: alloc::vec![],
+                instrs: alloc::vec![
+                    SsaInstr::RedsCheck { cost: 1 },
+                    SsaInstr::ConstSmall {
+                        dst: ValId(0),
+                        val: 10,
+                    },
+                    SsaInstr::ConstSmall {
+                        dst: ValId(1),
+                        val: 0,
+                    },
+                    SsaInstr::IntRem {
+                        dst: ValId(2),
+                        lhs: ValId(0),
+                        rhs: ValId(1),
+                        fail: BlockId(0),
+                    },
+                ],
+                term: SsaTerm::Return(alloc::vec![ValId(2)]),
+            }],
+        };
+
+        for f in [&unbox_loop, &div_loop, &rem_loop] {
+            verify_function(f).expect("valid SSA");
+        }
+        let prog = LowProgram {
+            atom_table: alloc::vec![alloc::string::String::from("m"), alloc::string::String::from("f")],
+            functions: alloc::vec![
+                lower_function(&unbox_loop).expect("lower unbox_loop"),
+                lower_function(&div_loop).expect("lower div_loop"),
+                lower_function(&rem_loop).expect("lower rem_loop"),
+            ],
+            exports: alloc::vec![],
+            literals: alloc::vec![],
+            on_load: alloc::vec![],
+            records: alloc::vec![],
+        };
+        let nothrow = [true, true, true];
+        for target in [Target::LinuxX86_64, Target::LinuxAArch64] {
+            for (fi, name) in [(0, "UnboxI64"), (1, "IntDiv"), (2, "IntRem")] {
+                let m = select_function(&prog, fi, target, &[], &nothrow, false).expect(name);
+                assert!(
+                    m.ops.iter().any(|op| matches!(op, MachOp::CallRt { sym: RtSym::Yield, .. })),
+                    "{name} back-edge must retain RtSym::Yield on {target:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn entry_reds_retained_on_hidden_calls_unbounded_cmp_and_coalesced_cost() {
+        use crate::lower_rt::{lower_function, LowProgram};
+        use crate::ssa::{verify_function, CallConv};
+
+        // Case 1: PrimOp::Bif (cold path emits ApplyMfa + CallInd).
+        let prim_bif = SsaFunction {
+            id: FuncId(0),
+            mod_atom: 0,
+            fun_atom: 1,
+            arity: 1,
+            conv: CallConv::Boxed,
+            param_types: alloc::vec![ValType::Term],
+            ret_types: alloc::vec![ValType::Term],
+            val_types: alloc::vec![ValType::Term, ValType::Term],
+            blocks: alloc::vec![SsaBlock {
+                id: BlockId(0),
+                params: alloc::vec![ValId(0)],
+                instrs: alloc::vec![SsaInstr::Prim {
+                    dsts: alloc::vec![ValId(1)],
+                    op: PrimOp::Bif {
+                        bif: InlineBif::TupleSize,
+                        mod_atom: 0,
+                        fun_atom: 1,
+                    },
+                    args: alloc::vec![ValId(0)],
+                    fail: None,
+                }],
+                term: SsaTerm::Return(alloc::vec![ValId(1)]),
+            }],
+        };
+
+        // Case 2: PrimOp::FloatTrunc (cold bignum path emits ApplyMfa + CallInd).
+        let prim_trunc = SsaFunction {
+            id: FuncId(1),
+            mod_atom: 0,
+            fun_atom: 1,
+            arity: 1,
+            conv: CallConv::Boxed,
+            param_types: alloc::vec![ValType::F64],
+            ret_types: alloc::vec![ValType::Term],
+            val_types: alloc::vec![ValType::F64, ValType::Term],
+            blocks: alloc::vec![SsaBlock {
+                id: BlockId(0),
+                params: alloc::vec![ValId(0)],
+                instrs: alloc::vec![SsaInstr::Prim {
+                    dsts: alloc::vec![ValId(1)],
+                    op: PrimOp::FloatTrunc {
+                        mod_atom: 0,
+                        fun_atom: 1,
+                    },
+                    args: alloc::vec![ValId(0)],
+                    fail: None,
+                }],
+                term: SsaTerm::Return(alloc::vec![ValId(1)]),
+            }],
+        };
+
+        // Case 3: CmpEq on two non-immediate Term operands (unbounded structural BifCmp).
+        let term_cmp = SsaFunction {
+            id: FuncId(2),
+            mod_atom: 0,
+            fun_atom: 1,
+            arity: 2,
+            conv: CallConv::Boxed,
+            param_types: alloc::vec![ValType::Term, ValType::Term],
+            ret_types: alloc::vec![ValType::Bool],
+            val_types: alloc::vec![ValType::Term, ValType::Term, ValType::Bool],
+            blocks: alloc::vec![SsaBlock {
+                id: BlockId(0),
+                params: alloc::vec![ValId(0), ValId(1)],
+                instrs: alloc::vec![SsaInstr::CmpEq {
+                    dst: ValId(2),
+                    lhs: ValId(0),
+                    rhs: ValId(1),
+                }],
+                term: SsaTerm::Return(alloc::vec![ValId(2)]),
+            }],
+        };
+
+        // Case 4: Coalesced entry RedsCheck { cost: 2 } must not be elided.
+        let cost2_leaf = SsaFunction {
+            id: FuncId(3),
+            mod_atom: 0,
+            fun_atom: 1,
+            arity: 1,
+            conv: CallConv::Boxed,
+            param_types: alloc::vec![ValType::Term],
+            ret_types: alloc::vec![ValType::Term],
+            val_types: alloc::vec![ValType::Term],
+            blocks: alloc::vec![SsaBlock {
+                id: BlockId(0),
+                params: alloc::vec![ValId(0)],
+                instrs: alloc::vec![SsaInstr::RedsCheck { cost: 2 }],
+                term: SsaTerm::Return(alloc::vec![ValId(0)]),
+            }],
+        };
+
+        for f in [&prim_bif, &prim_trunc, &term_cmp, &cost2_leaf] {
+            verify_function(f).expect("valid SSA");
+        }
+        let prog = LowProgram {
+            atom_table: alloc::vec![
+                alloc::string::String::from("erlang"),
+                alloc::string::String::from("length"),
+            ],
+            functions: alloc::vec![
+                lower_function(&prim_bif).expect("lower prim_bif"),
+                lower_function(&prim_trunc).expect("lower prim_trunc"),
+                lower_function(&term_cmp).expect("lower term_cmp"),
+                lower_function(&cost2_leaf).expect("lower cost2_leaf"),
+            ],
+            exports: alloc::vec![],
+            literals: alloc::vec![],
+            on_load: alloc::vec![],
+            records: alloc::vec![],
+        };
+        let nothrow = [false, false, true, true];
+        for target in [Target::LinuxX86_64, Target::LinuxAArch64] {
+            for (fi, name) in [
+                (0, "PrimOp::Bif"),
+                (1, "PrimOp::FloatTrunc"),
+                (2, "Term CmpEq"),
+                (3, "RedsCheck cost=2"),
+            ] {
+                let m = select_function(&prog, fi, target, &[], &nothrow, false).expect(name);
+                assert!(
+                    m.ops.iter().any(|op| matches!(op, MachOp::CallRt { sym: RtSym::Yield, .. })),
+                    "{name} must retain RtSym::Yield on {target:?}"
+                );
+            }
         }
     }
 }
