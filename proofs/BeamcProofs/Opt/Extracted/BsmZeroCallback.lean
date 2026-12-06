@@ -925,38 +925,6 @@ theorem hoistInFunc_controlContinuations (runtime : Runtime World)
 
 /-! ### 3. Constructive Failure-Path `Segment` Builder (`hoistZero_build_failed_segment`) -/
 
-private theorem slot_injective_zero (entry : List ssa.ValId) {a b : ssa.ValId}
-    (h : CoreToFullSsa.slot entry a = CoreToFullSsa.slot entry b) : a = b := by
-  unfold CoreToFullSsa.slot at h
-  cases ha : entry.idxOf? a with
-  | none =>
-    cases hb : entry.idxOf? b with
-    | none =>
-      simp only [ha, hb] at h
-      exact UScalar.eq_of_val_eq (Nat.add_left_cancel h)
-    | some j =>
-      simp only [ha, hb] at h
-      have hj : j < entry.length := (List.idxOf?_eq_some_iff.mp hb).1
-      omega
-  | some i =>
-    cases hb : entry.idxOf? b with
-    | none =>
-      simp only [ha, hb] at h
-      have hi : i < entry.length := (List.idxOf?_eq_some_iff.mp ha).1
-      omega
-    | some j =>
-      simp only [ha, hb] at h
-      subst h
-      have hia : entry[i]? = some a := by
-        have h1 := (List.idxOf?_eq_some_iff.mp ha).2.1
-        rw [List.getElem?_eq_getElem (List.idxOf?_eq_some_iff.mp ha).1]
-        exact congrArg some h1
-      have hjb : entry[i]? = some b := by
-        have h1 := (List.idxOf?_eq_some_iff.mp hb).2.1
-        rw [List.getElem?_eq_getElem (List.idxOf?_eq_some_iff.mp hb).1]
-        exact congrArg some h1
-      exact Option.some.inj (hia.symm.trans hjb)
-
 private theorem foldl_write_read_ne (regs : RegFile) (s : Nat) :
     ∀ (pairs : List (Nat × FullVal)),
       (∀ p ∈ pairs, p.1 ≠ s) →
@@ -1012,7 +980,7 @@ private theorem valuesExcept_failure_of_header_writes
     have hp1 : p.1 ∈ edit.block.params.val.map (CoreToFullSsa.slot entryS) :=
       (List.of_mem_zip hp).1
     obtain ⟨q, hq, hqEq⟩ := List.mem_map.mp hp1
-    have hEqId : q = id := slot_injective_zero entryS (hqEq.trans heq)
+    have hEqId : q = id := CoreToFullSsa.slot_injective entryS (hqEq.trans heq)
     subst hEqId
     exact hnotParam hq
   have hread : (CoreToFullSsa.operand entryS id).read
@@ -1325,7 +1293,8 @@ theorem hoistZero_build_failed_segment (runtime : Runtime World) {source target 
       have hjP : j < edit.block.params.val.length := by
         simp [List.length_zip, hlen, hvalsLen] at hj; omega
       simp only [List.getElem_zip, List.getElem_map] at heq
-      have hEqParam : edit.block.params.val[j]'hjP = edit.parameter := slot_injective_zero _ heq
+      have hEqParam : edit.block.params.val[j]'hjP = edit.parameter :=
+        CoreToFullSsa.slot_injective _ heq
       exact hposLast j hgt ((List.getElem?_eq_getElem hjP).trans (congrArg some hEqParam))
     change (CoreToFullSsa.operand lay.proj.entryBlkS.params.val edit.parameter).read atHeader.frame.regs = some origVal
     rw [hregsEnd, hregs0]
@@ -1372,14 +1341,14 @@ structure HoistPlainPredStatic {source target : Program}
   actual : blkT.instrs.val[emitted.original.instrs.val.length]? =
     some (.Prim emitted.dsts .BsStartMatch finalArgs (some edit.fail))
   argument : opt.ir.r input edit.rest = ok renamedInput
-  renamedInputEq : renamedInput = edit.rest.val[input.val]?.getD input
   inputNeParam : input ≠ edit.parameter
   inputInBounds : input.val < before.val_types.val.length
   inputNotHdrParam : (∀ bU : Usize, bU.val = pred → FailureReachable before h (UScalar.cast .Usize edit.fail) bU) →
     input ∉ edit.block.params.val
   check : PlainPredecessor before h predU32
   emittedDstsEq : emitted.dsts.val = [emitted.fresh]
-  freshNeRest : ∀ id, edit.rest.val[id.val]?.getD id ≠ emitted.fresh
+  freshGeBefore : before.val_types.val.length ≤ emitted.fresh.val
+  freshNeParam : emitted.fresh ≠ edit.parameter
   freshNeRes : emitted.fresh ≠ edit.result
   termS : blkS.term = .Jump (UScalar.cast .U32 h) args
   termT : blkT.term = tm'
@@ -1766,16 +1735,36 @@ theorem hoistZero_onMainOrFailure {runtime : Runtime World} {source target : Pro
             · exact pp.inputNeParam h1
             · exact Nat.not_le_of_lt pp.inputInBounds h2
             · exact pp.inputNotHdrParam (hfailReach rfl) h3
+        have hrenamedEq : pp.renamedInput = edit.rest.val[pp.input.val]?.getD pp.input :=
+          Result.ok_injective (pp.argument.symm.trans (RewriteSubst.lookup edit.rest pp.input))
         have hreadS : (CoreToFullSsa.operand lay.proj.entryBlkS.params.val insRow.input).read s.frame.regs =
             some origVal := by
           have hv := hvals pp.input hinputNotEx
           change (CoreToFullSsa.operand lay.proj.entryBlkS.params.val pp.input).read s.frame.regs = some origVal
-          rw [hv, ← pp.renamedInputEq]
+          rw [hv, ← hrenamedEq]
           exact hreadT
+        have hfreshNonEx : ∀ id, ¬ HoistExemptBy before edit inFail id →
+            edit.rest.val[id.val]?.getD id ≠ insRow.emitted.fresh := by
+          intro id hnotEx
+          have hidLt : id.val < before.val_types.val.length := by
+            by_contra hge
+            have hmain : HoistExemptMain before edit id := Or.inr (Nat.le_of_not_lt hge)
+            cases inFail with
+            | false => exact hnotEx hmain
+            | true => exact hnotEx (Or.inl hmain)
+          by_cases hres : id = edit.result
+          · subst hres
+            rw [lay.proj.mapRes]
+            exact pp.freshNeParam.symm
+          · rw [lay.restOther id hres]
+            intro hEq
+            have hle := pp.freshGeBefore
+            rw [← hEq] at hle
+            exact Nat.not_lt_of_ge hle hidLt
         rcases started_or_rejectsStart t.process origVal with ⟨addr, proc', hst⟩ | hrej
         · exact HoistMainOrFailureSite.inserted insRow (pp.predEq.trans blkInfo.bUEq.symm)
             hrowOrig rfl rfl (fun hEq => absurd (blkInfo.bUEq.symm.trans hEq) pp.neHeader)
-            hreadT hreadS (fun id _ => pp.freshNeRest id) hst
+            hreadT hreadS hfreshNonEx hst
         · obtain ⟨vals, hargsRead⟩ :=
             inv.plainPredArgsReadable b pp origVal s t hreached hpp (hrowPp ▸ hpcS) hreadS hrej
           obtain ⟨atHeader, costs, old, hseg, holdRead, hprocEnd, hmetaEnd, hvalsFail, holdBase⟩ :=
