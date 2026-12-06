@@ -126,7 +126,7 @@ theorem select_function_blocks_emission
       mach.Sel.into_parts { s with plan := p } = ok (inputs, entry) ∧
       mach.emit_ordered_blocks inputs.prog inputs.f inputs.nothrow entry lv elisionFreeOrder.deref sp =
         ok (last, .Ok true) ∧
-      mach.Sel.from_parts inputs last = ok out := by
+      mach.Sel.from_parts inputs last = ok out ∧ out.ops = last.ops := by
   unfold mach.select_function_blocks at run
   obtain ⟨order, horder, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨initialMarks, hmarks, run⟩ := (bind_eq_ok _ _ _).mp run
@@ -157,8 +157,11 @@ theorem select_function_blocks_emission
         cases Result.ok_injective run
       · obtain ⟨_, hfinal, run⟩ := (bind_eq_ok _ _ _).mp run
         cases Result.ok_injective run
+        have ops : out.ops = last.ops := by
+          cases Result.ok_injective hfinal
+          rfl
         exact ⟨order, filtered, initialMarks, elided, p, inputs, entry, last, horder,
-          hmarks, hplan, hfilter, hparts, hemit, hfinal⟩
+          hmarks, hplan, hfilter, hparts, hemit, hfinal, ops⟩
 
 /-- A selected block and its entry address in the final emitted stream. -/
 structure AlignedBlock (f : ssa.SsaFunction) (code : List mach.MachOp) (b : Usize) where
@@ -295,5 +298,59 @@ theorem sel_function_blocks_refines
     obtain ⟨m', execution, endState⟩ :=
       sel_block_refines B _ localRefines row.selected.run
     exact ⟨m', trace.trans execution, endState⟩
+
+/-- The production layout, fusion plan, and initial emission state used by
+    successful function-block selection. -/
+def FunctionBlockLayout (s : mach.Sel) (sp : Slice U32) (filtered : Slice Usize)
+    (entry : mach.SelectionState) : Prop :=
+  ∃ (order filteredVec : alloc.vec.Vec Usize) (initialMarks elided : alloc.vec.Vec Bool)
+    (p : mach.Plan),
+    mach.block_layout s.f s.leaf_skip s.elide_leaf = ok order ∧
+    alloc.vec.Vec.resize core.clone.CloneBool (alloc.vec.Vec.new Bool) s.f.blocks.len false =
+      ok initialMarks ∧
+    mach.select_function_blocks_loop0 s.plan s.leaf_skip sp s.f.id s.f.mod_atom s.f.fun_atom
+      s.f.arity s.f.conv s.f.param_types s.f.ret_types s.f.blocks s.f.val_types order initialMarks
+      0#usize = ok (p, elided) ∧
+    mach.select_function_blocks_loop1 order elided (alloc.vec.Vec.with_capacity Usize order.len)
+      0#usize = ok filteredVec ∧
+    mach.Sel.into_state { s with plan := p } = ok entry ∧ filteredVec.deref = filtered
+
+/-- Compose a source CFG path directly in the code of a successful production
+    function-block selection. The entry invariant and coverage are proved for
+    the actual filtered order and initial selector state. -/
+theorem select_function_blocks_refines
+    {s out : mach.Sel} {lv : lower_rt.Liveness} {sp : Slice U32} {safepoints : Usize}
+    (run : mach.select_function_blocks s lv sp safepoints = ok (.Ok out))
+    (I : mach.SelectionState → Usize → Prop)
+    (setup : ∀ filtered entry, FunctionBlockLayout s sp filtered entry →
+      I entry 0#usize ∧ entry.in_cold = false ∧
+      OrderedBlockStep s.prog s.f s.nothrow lv filtered sp I ∧
+      (∀ b, b < s.f.blocks.len → ∃ j : Nat, filtered.val[j]? = some b))
+    (unique : ∀ pc pc' label, LabelAt out.ops.val label pc → LabelAt out.ops.val label pc' → pc = pc')
+    {State : Type} (edge : ssa.SsaBlock → State → Usize → State → Prop)
+    (R : Usize → State → MState → Prop)
+    (localStep : ∀ (src dst : Usize × State) (row : AlignedBlock s.f out.ops.val src.1) (m : MState),
+      dst.1 < s.f.blocks.len → edge row.selected.block src.2 dst.1 dst.2 →
+      R src.1 src.2 m → m.pc = row.selected.before.ops.val.length →
+      ∃ B, BlockRefinement row.selected.entry src.1 row.selected.block row.selected.after out.ops.val
+        m B (fun _ next => R dst.1 dst.2 next ∧ LabelAt out.ops.val (UScalar.cast .U32 dst.1) next.pc))
+    {first last : Usize × State} {m : MState}
+    (start : R first.1 first.2 m ∧ LabelAt out.ops.val (UScalar.cast .U32 first.1) m.pc)
+    (path : Relation.ReflTransGen (SourceBlockEdge s.f edge) first last) :
+    (∀ b, b < s.f.blocks.len → Nonempty (AlignedBlock s.f out.ops.val b)) ∧
+      ∃ m', Star (machLTS out.ops.val) m [] m' ∧ R last.1 last.2 m' ∧
+        LabelAt out.ops.val (UScalar.cast .U32 last.1) m'.pc := by
+  obtain ⟨order, filtered, marks, elided, plan, inputs, entry, emitted, horder, hmarks, hplan,
+    hfilter, hparts, hemit, _, ops⟩ := select_function_blocks_emission run
+  have inputFields : inputs = ⟨s.prog, s.f, s.ri, s.nothrow⟩ :=
+    congrArg Prod.fst (Result.ok_injective hparts).symm
+  subst inputs
+  have initialState : mach.Sel.into_state { s with plan := plan } = ok entry := by
+    cases Result.ok_injective hparts
+    rfl
+  obtain ⟨initial, hot, step, coverage⟩ := setup filtered.deref entry
+    ⟨order, filtered, marks, elided, plan, horder, hmarks, hplan, hfilter, initialState, rfl⟩
+  rw [ops] at unique localStep start ⊢
+  exact sel_function_blocks_refines I initial hot step hemit coverage unique edge R localStep start path
 
 end BeamcProofs.Mach.SelectRefinement

@@ -63,6 +63,15 @@ theorem fallthrough_fragment {code first ops rest : List mach.MachOp} {m : MStat
     exact ⟨Star.step (e := none) ⟨rfl, fallsThrough_step atOp step⟩ run,
       by simpa [fragmentState, Nat.add_assoc, Nat.add_comm, Nat.add_left_comm] using pc⟩
 
+/-- Execute an emitted suffix through its exact final instruction boundary. -/
+theorem fallthrough_emitted_suffix {code previous ops : List mach.MachOp} {m : MState}
+    (rows : code = previous ++ ops) (entry : m.pc = previous.length)
+    (valid : FragmentFallsThrough m ops) :
+    Star (machLTS code) m [] (fragmentState m ops) ∧
+      (fragmentState m ops).pc = code.length := by
+  obtain ⟨steps, atEnd⟩ := fallthrough_fragment (rest := []) (by simpa using rows) entry valid
+  exact ⟨steps, by simpa [rows] using atEnd⟩
+
 def registerCopyOps (src dst : U8) : List mach.MachOp :=
   if src = dst then [] else [.MovRR dst src]
 
@@ -109,5 +118,18 @@ theorem put_hot_append
     unfold mach.put_location_into at write
     obtain ⟨_, _, heq⟩ := (bind_eq_ok _ _ _).mp write
     cases Result.ok_injective heq
+
+/-- Successful writes preserve the hot/cold selection mode. -/
+theorem put_hot_mode {s out : mach.Sel} {dst : ssa.ValId} {src : U8} {place : mach.MLoc}
+    (hot : s.in_cold = false) (loc : mach.vloc s dst = ok (.Ok place))
+    (run : mach.put s dst src = ok (.Ok (), out)) :
+    out.in_cold = false := by
+  rw [mach.put, loc, bind_ok] at run
+  change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue place)) _ = _ at run
+  rw [bind_ok] at run
+  simp only [hot, Bool.false_eq_true, ite_false] at run
+  obtain ⟨⟨_, _⟩, _, finish⟩ := (bind_eq_ok _ _ _).mp run
+  cases Result.ok_injective finish
+  rfl
 
 end BeamcProofs.Mach.SelectRefinement

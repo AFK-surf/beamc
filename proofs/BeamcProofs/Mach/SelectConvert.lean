@@ -59,16 +59,20 @@ theorem sel_instr_unbox_i64
     let ops := unboxGuard known s.ri.s0 s.ri.s1 fail ++
       [.Shift .Sar s.ri.s0 4#u8] ++ putOps place shifted.ri.sp s.ri.s0
     mach.sel_instr s (.UnboxI64 dst src fail) = ok (.Ok (), out) ∧
-      out.ops.val = read.ops.val ++ ops ∧
+      out.ops.val = read.ops.val ++ ops ∧ out.in_cold = false ∧
       ∀ m : MState, m.pc = read.ops.val.length → FragmentFallsThrough m ops →
-        Star (machLTS out.ops.val) m [] (fragmentState m ops) := by
+        Star (machLTS out.ops.val) m [] (fragmentState m ops) ∧
+          (fragmentState m ops).pc = out.ops.val.length := by
   obtain ⟨guardHot, guardOps⟩ := unbox_check_hot_append hot guard
   obtain ⟨shiftOps, shiftedHot, _⟩ := emit_hot_append guardHot shift
   have rows := put_hot_append shiftedHot loc put
   rw [shiftOps, guardOps] at rows
   simp only [List.append_assoc] at rows
-  refine ⟨?_, by simpa only [List.append_assoc] using rows, fun _ pc valid =>
-    (fallthrough_fragment (rest := []) (by simpa only [List.append_nil, List.append_assoc] using rows) pc valid).1⟩
+  have final : out.ops.val = read.ops.val ++ (unboxGuard known s.ri.s0 s.ri.s1 fail ++
+      [.Shift .Sar s.ri.s0 4#u8] ++ putOps place shifted.ri.sp s.ri.s0) := by
+    simpa only [List.append_assoc] using rows
+  refine ⟨?_, final, put_hot_mode shiftedHot loc put, fun _ pc valid =>
+    fallthrough_emitted_suffix final pc valid⟩
   simp [mach.sel_instr, mach.sel_unbox, lift, bind_ok, elided, input, output, get,
     small, guard, shift, put, mach.require, ssa.ValType.Insts.CoreCmpPartialEqValType.eq,
     core.result.Result.Insts.CoreOpsTry.branch]
@@ -96,6 +100,13 @@ private theorem emit_cold_preserves_hot {s out : mach.Sel} {op : mach.MachOp}
   cases Result.ok_injective finish
   exact ⟨rfl, rfl⟩
 
+private theorem emit_location_context {s out : mach.Sel} {op : mach.MachOp}
+    (run : mach.emit s op = ok out) : out.locs = s.locs ∧ out.ri = s.ri := by
+  unfold mach.emit at run
+  split at run <;>
+    obtain ⟨_, _, finish⟩ := (bind_eq_ok _ _ _).mp run <;>
+    cases Result.ok_injective finish <;> exact ⟨rfl, rfl⟩
+
 def boxSmallOps (word scratch : U8) (big done : U32) : List mach.MachOp :=
   [.MovRR scratch word, .Shift .Shl scratch 4#u8, .Shift .Sar scratch 4#u8,
     .CmpRR scratch word, .Jcc .Ne big, .Shift .Shl word 4#u8,
@@ -105,17 +116,18 @@ def boxSmallOps (word scratch : U8) (big done : U32) : List mach.MachOp :=
     hot stream. Emitting the bignum path changes only the cold stream. -/
 theorem sel_instr_box_i64
     {s fresh labels read out : mach.Sel} {dst src : ssa.ValId} {big join : U32}
+    {place : mach.MLoc}
     (input : mach.vtype s src = ok .I64) (output : mach.vtype s dst = ok .Term)
     (bigLabel : mach.new_label s = ok (big, fresh))
     (joinLabel : mach.new_label fresh = ok (join, labels))
     (get : mach.get_into labels src s.ri.s0 = ok (.Ok (), read))
-    (hot : read.in_cold = false)
+    (loc : mach.vloc read dst = ok (.Ok place)) (hot : read.in_cold = false)
     (run : mach.sel_instr s (.BoxI64 dst src) = ok (.Ok (), out)) :
-    ∃ (place : mach.MLoc) (written : mach.Sel),
-      let ops := boxSmallOps s.ri.s0 s.ri.s1 big join ++ putOps place written.ri.sp s.ri.s0
-      out.ops.val = read.ops.val ++ ops ∧
+    let ops := boxSmallOps s.ri.s0 s.ri.s1 big join ++ putOps place read.ri.sp s.ri.s0
+    out.ops.val = read.ops.val ++ ops ∧ out.in_cold = false ∧
       ∀ m : MState, m.pc = read.ops.val.length → FragmentFallsThrough m ops →
-        Star (machLTS out.ops.val) m [] (fragmentState m ops) := by
+        Star (machLTS out.ops.val) m [] (fragmentState m ops) ∧
+          (fragmentState m ops).pc = out.ops.val.length := by
   simp [mach.sel_instr, mach.sel_box, input, output, bigLabel, joinLabel, get,
     mach.require, ssa.ValType.Insts.CoreCmpPartialEqValType.eq, bind_ok,
     core.result.Result.Insts.CoreOpsTry.branch, lift] at run
@@ -180,26 +192,23 @@ theorem sel_instr_box_i64
     obtain ⟨hot6Rows, hot6Flag, _⟩ := emit_hot_append hot5Flag emit6
     obtain ⟨hot7Rows, hot7Flag, _⟩ := emit_hot_append hot6Flag emit7
     obtain ⟨hot8Rows, hot8Flag, _⟩ := emit_hot_append hot7Flag emit8
-    rw [mach.put] at put
-    obtain ⟨location, loc, write⟩ := (bind_eq_ok _ _ _).mp put
-    cases location with
-    | Err err =>
-      simp [core.result.Result.Insts.CoreOpsTry.branch, bind_ok,
-        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at write
-    | Ok place =>
-      have put : mach.put hot8 dst s.ri.s0 = ok (.Ok (), written) := by
-        rw [mach.put, loc, bind_ok]
-        exact write
-      have rows := put_hot_append hot8Flag loc put
-      rw [hot8Rows, hot7Rows, hot6Rows, hot5Rows, hot4Rows, hot3Rows, hot2Rows, hot1Rows] at rows
-      have final : cold16.ops.val = read.ops.val ++
-          (boxSmallOps s.ri.s0 s.ri.s1 big join ++ putOps place hot8.ri.sp s.ri.s0) := by
-        rw [cold16Rows, cold15Rows, cold14Rows, cold13Rows, cold12Rows, cold11Rows, cold10Rows,
-          cold9Rows, cold8Rows, cold7Rows, cold6Rows, cold5Rows, cold4Rows, cold3Rows, cold2Rows,
-          cold1Rows, new_label_hot label2, new_label_hot label1]
-        simpa [boxSmallOps, List.append_assoc] using rows
-      exact ⟨place, hot8, final, fun _ pc valid =>
-        (fallthrough_fragment (rest := []) (by simpa using final) pc valid).1⟩
+    have writeLoc : mach.vloc hot8 dst = ok (.Ok place) := by
+      unfold mach.vloc at loc ⊢
+      rw [(emit_location_context emit8).1, (emit_location_context emit7).1, (emit_location_context emit6).1, (emit_location_context emit5).1,
+        (emit_location_context emit4).1, (emit_location_context emit3).1, (emit_location_context emit2).1, (emit_location_context emit1).1]
+      exact loc
+    have sameRegs : hot8.ri = read.ri := by
+      rw [(emit_location_context emit8).2, (emit_location_context emit7).2, (emit_location_context emit6).2, (emit_location_context emit5).2,
+        (emit_location_context emit4).2, (emit_location_context emit3).2, (emit_location_context emit2).2, (emit_location_context emit1).2]
+    have rows := put_hot_append hot8Flag writeLoc put
+    rw [hot8Rows, hot7Rows, hot6Rows, hot5Rows, hot4Rows, hot3Rows, hot2Rows, hot1Rows, sameRegs] at rows
+    have final : cold16.ops.val = read.ops.val ++
+        (boxSmallOps s.ri.s0 s.ri.s1 big join ++ putOps place read.ri.sp s.ri.s0) := by
+      rw [cold16Rows, cold15Rows, cold14Rows, cold13Rows, cold12Rows, cold11Rows, cold10Rows,
+        cold9Rows, cold8Rows, cold7Rows, cold6Rows, cold5Rows, cold4Rows, cold3Rows, cold2Rows,
+        cold1Rows, new_label_hot label2, new_label_hot label1]
+      simpa [boxSmallOps, List.append_assoc] using rows
+    exact ⟨final, rfl, fun _ pc valid => fallthrough_emitted_suffix final pc valid⟩
 
 /-- The boxing fast path compares the sign-restored word with the original
     word before installing the small-integer tag. -/
@@ -220,5 +229,26 @@ theorem box_small_register_value (word scratch : U8) (big done : U32) (m : MStat
   simp [boxSmallOps, fragmentState, effOp, MState.shift, MState.set, MState.setFlags, MState.adv,
     BeamcProofs.Sim.shiftVal, BeamcProofs.Sim.effCmp, BeamcProofs.Sim.effAluRI,
     BeamcProofs.Sim.effAluRI3, BeamcProofs.Sim.aluVal, Function.update, separate]
+
+/-- The machine encoding is the shared fixnum representation of the low
+    60 payload bits. The guard establishes that the payload fits. -/
+theorem box_small_register_tagged (word scratch : U8) (big done : U32) (m : MState)
+    (separate : word.val ≠ scratch.val) :
+    (fragmentState m (boxSmallOps word scratch big done)).regs word.val =
+      taggedSmall ((m.regs word.val).extractLsb' 0 60) := by
+  rw [box_small_register_value word scratch big done m separate]
+  apply BitVec.eq_of_getLsbD_eq
+  intro i inside
+  rw [taggedSmall, BitVec.getLsbD_append, BitVec.getLsbD_or, BitVec.getLsbD_shiftLeft]
+  have tag : (15#64).getLsbD i = (15#4).getLsbD i := by
+    rw [show (15#64 : BitVec 64) = (15#4 : BitVec 4).setWidth 64 by decide,
+      BitVec.getLsbD_setWidth]
+    simp [inside]
+  rw [tag]
+  by_cases low : i < 4
+  · simp [low]
+  · have available : i - 4 < 60 := by omega
+    simp [inside, low, available,
+      BitVec.getLsbD_of_ge (15#4) i (by omega)]
 
 end BeamcProofs.Mach.SelectRefinement

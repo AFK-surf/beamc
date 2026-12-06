@@ -37,15 +37,16 @@ theorem sel_instr_tuple_get
     (hot : read.in_cold = false) :
     let ops := [.Load result base (IScalar.cast .I32 disp)] ++ putOps place loaded.ri.sp result
     mach.sel_instr s (.TupleGet dst tuple idx) = ok (.Ok (), out) ∧
-      out.ops.val = read.ops.val ++ ops ∧
+      out.ops.val = read.ops.val ++ ops ∧ out.in_cold = false ∧
       ∀ m : MState, m.pc = read.ops.val.length → FragmentFallsThrough m ops →
-        Star (machLTS out.ops.val) m [] (fragmentState m ops) := by
+        Star (machLTS out.ops.val) m [] (fragmentState m ops) ∧
+          (fragmentState m ops).pc = out.ops.val.length := by
   obtain ⟨loadOps, loadedHot, _⟩ := emit_hot_append hot emit
   have rows : out.ops.val = read.ops.val ++
       ([.Load result base (IScalar.cast .I32 disp)] ++ putOps place loaded.ri.sp result) := by
     rw [put_hot_append loadedHot writePlace write, loadOps, List.append_assoc]
-  refine ⟨?_, rows, fun _ pc valid =>
-    (fallthrough_fragment (rest := []) (by simpa using rows) pc valid).1⟩
+  refine ⟨?_, rows, put_hot_mode loadedHot writePlace write, fun _ pc valid =>
+    fallthrough_emitted_suffix rows pc valid⟩
   simp only [mach.sel_instr, input, output, bind_ok, lift, mach.require,
     ssa.ValType.Insts.CoreCmpPartialEqValType.eq, decide_true, ite_true,
     core.result.Result.Insts.CoreOpsTry.branch]
@@ -66,15 +67,16 @@ theorem sel_instr_cons_field
     (hot : read.in_cold = false) :
     let ins := if tail then ssa.SsaInstr.ConsTail dst list else .ConsHead dst list
     let ops := [.Load result base (if tail then 7#i32 else (-1)#i32)] ++ putOps place loaded.ri.sp result
-    mach.sel_instr s ins = ok (.Ok (), out) ∧ out.ops.val = read.ops.val ++ ops ∧
+    mach.sel_instr s ins = ok (.Ok (), out) ∧ out.ops.val = read.ops.val ++ ops ∧ out.in_cold = false ∧
       ∀ m : MState, m.pc = read.ops.val.length → FragmentFallsThrough m ops →
-        Star (machLTS out.ops.val) m [] (fragmentState m ops) := by
+        Star (machLTS out.ops.val) m [] (fragmentState m ops) ∧
+          (fragmentState m ops).pc = out.ops.val.length := by
   obtain ⟨loadOps, loadedHot, _⟩ := emit_hot_append hot emit
   have rows : out.ops.val = read.ops.val ++
       ([.Load result base (if tail then 7#i32 else (-1)#i32)] ++ putOps place loaded.ri.sp result) := by
     rw [put_hot_append loadedHot writePlace write, loadOps, List.append_assoc]
-  refine ⟨?_, rows, fun _ pc valid =>
-    (fallthrough_fragment (rest := []) (by simpa using rows) pc valid).1⟩
+  refine ⟨?_, rows, put_hot_mode loadedHot writePlace write, fun _ pc valid =>
+    fallthrough_emitted_suffix rows pc valid⟩
   have listTag : UScalar.hcast .I32 beamc_core.abi.TAG_PRIMARY_LIST = 1#i32 := by
     rw [beamc_core.abi.TAG_PRIMARY_LIST]
     rfl
@@ -113,9 +115,10 @@ theorem sel_instr_make_cons
       [.Store tailReg s.ri.heap 8#i32, .Lea result s.ri.heap 1#i32,
         .AluRI .Add s.ri.heap 16#i32] ++ putOps place bump.ri.sp result
     mach.sel_instr s (.MakeCons dst head tail) = ok (.Ok (), out) ∧
-      out.ops.val = headRead.ops.val ++ ops ∧
+      out.ops.val = headRead.ops.val ++ ops ∧ out.in_cold = false ∧
       ∀ m : MState, m.pc = headRead.ops.val.length → FragmentFallsThrough m ops →
-        Star (machLTS out.ops.val) m [] (fragmentState m ops) := by
+        Star (machLTS out.ops.val) m [] (fragmentState m ops) ∧
+          (fragmentState m ops).pc = out.ops.val.length := by
   have headOps := (emit_hot_append headHot storeHead).1
   obtain ⟨tailOps, storedHot, _⟩ := emit_hot_append tailHot storeTail
   obtain ⟨tagOps, taggedHot, _⟩ := emit_hot_append storedHot tag
@@ -123,9 +126,13 @@ theorem sel_instr_make_cons
   have rows := put_hot_append bumpHot placeAt put
   rw [advanceOps, tagOps, tailOps, reload, headOps] at rows
   simp only [List.append_assoc, List.cons_append, List.nil_append] at rows
-  refine ⟨?_, by simpa only [List.append_assoc, List.singleton_append, List.cons_append, List.nil_append] using rows, fun _ pc valid =>
-    (fallthrough_fragment (rest := []) (by simpa only [List.append_nil, List.append_assoc,
-      List.singleton_append, List.cons_append, List.nil_append] using rows) pc valid).1⟩
+  have final : out.ops.val = headRead.ops.val ++
+      ([.Store headReg s.ri.heap 0#i32] ++ reloadOps ++
+        [.Store tailReg s.ri.heap 8#i32, .Lea result s.ri.heap 1#i32,
+          .AluRI .Add s.ri.heap 16#i32] ++ putOps place bump.ri.sp result) := by
+    simpa only [List.append_assoc, List.cons_append, List.nil_append] using rows
+  refine ⟨?_, final, put_hot_mode bumpHot placeAt put, fun _ pc valid =>
+    fallthrough_emitted_suffix final pc valid⟩
   have listTag : UScalar.hcast .I32 beamc_core.abi.TAG_PRIMARY_LIST = 1#i32 := by
     rw [beamc_core.abi.TAG_PRIMARY_LIST]
     rfl
