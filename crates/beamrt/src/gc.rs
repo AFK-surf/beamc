@@ -1021,6 +1021,12 @@ impl Collector {
             // Scan newly promoted old-gen objects first and promote their unforwarded
             // children directly into `old`, preserving the old->old generational invariant
             // and avoiding unnecessary `old_has_young` fullsweep retries.
+            // Legitimate `promoted -> promote=false` edges arise when objects in `survivors`
+            // or below `high_water` reference attached message fragments (`frags`, `promote=false`)
+            // or younger objects. `FORCE_PROMOTE` pulls that reachable unforwarded closure into
+            // `old`; if it exceeds `promote_bound` and fills `old`, `dest_alloc`'s release-mode
+            // capacity check falls back to `to`-space and `stable_root_non_immed` sets
+            // `old_has_young = true` to trigger a safe fullsweep retry.
             while os < self.old_top {
                 let upto = self.old_top;
                 unsafe {
@@ -1307,6 +1313,36 @@ fn adapt_young_target(p: &mut Process, requested_major: bool) {
     }
 }
 
+/// Sizes the initial old-generation block on first promotion.
+///
+/// Grants speculative 2x headroom up to `SMALL_LADDER_MAX_WORDS` (staying inside the
+/// small-block pool) or `LOCAL_LADDER_MAX_WORDS` (staying inside the per-scheduler TLS
+/// large-block pool when `promote_bound` is already in the mapped tier). If `max_heap_size`
+/// is configured and `coexisting_words + speculative` would exceed it, falls back to exact 1x
+/// `promote_bound` so speculative headroom never causes spurious `max_heap_size` kills.
+fn compute_new_old_words(
+    promote_bound: usize,
+    min_heap: usize,
+    max_heap_size: usize,
+    coexisting_words: usize,
+) -> usize {
+    let cap = if promote_bound <= crate::process::SMALL_LADDER_MAX_WORDS {
+        crate::process::SMALL_LADDER_MAX_WORDS
+    } else {
+        crate::process::LOCAL_LADDER_MAX_WORDS
+    };
+    let old_headroom = promote_bound
+        .saturating_mul(2)
+        .min(cap)
+        .max(promote_bound);
+    let speculative = next_heap_size(old_headroom.max(min_heap));
+    if max_heap_size != 0 && coexisting_words.saturating_add(speculative) > max_heap_size {
+        next_heap_size(promote_bound.max(min_heap))
+    } else {
+        speculative
+    }
+}
+
 fn collect_inner(
     p: &mut Process,
     need: usize,
@@ -1355,7 +1391,7 @@ fn collect_inner(
 
     let mut major =
         force_major || (!repack_minor && p.heap.minor_since_major >= p.heap.fullsweep_after);
-    let mut new_old_words = 0;
+    let mut alloc_old = false;
     if !major && promote_bound > 0 {
         let free_old = p
             .heap
@@ -1364,23 +1400,7 @@ fn collect_inner(
             .map(|b| (b.end() as usize - p.heap.old_top) / 8)
             .unwrap_or(0);
         if p.heap.old.is_none() {
-            // Young space can include a one-off evacuation or allocation reserve.
-            // Give the first old block 2x headroom for multiple promotions so steady-state
-            // message/queue processes do not hit `free_old < promote_bound` on the very
-            // next minor collection. Cap speculative headroom at `SMALL_LADDER_MAX_WORDS`
-            // when `promote_bound` fits in the small-block pool (avoiding small->mmap
-            // crossings), and at `LOCAL_MAX_BLOCK_WORDS` (1 MiB, per-scheduler TLS pool)
-            // when `promote_bound` is already in the mapped large-block tier.
-            let cap = if promote_bound <= crate::process::SMALL_LADDER_MAX_WORDS {
-                crate::process::SMALL_LADDER_MAX_WORDS
-            } else {
-                crate::heap::LOCAL_MAX_BLOCK_WORDS
-            };
-            let old_headroom = promote_bound
-                .saturating_mul(2)
-                .min(cap)
-                .max(promote_bound);
-            new_old_words = next_heap_size(old_headroom.max(p.heap.min_heap));
+            alloc_old = true;
         } else if free_old < promote_bound {
             major = true;
         }
@@ -1400,6 +1420,16 @@ fn collect_inner(
             .max(p.heap.young_target)
             .max(target + need),
     );
+    let new_old_words = if alloc_old {
+        let coexisting_words = if p.max_heap.size() != 0 {
+            p.max_heap.base_words(p).saturating_add(size)
+        } else {
+            0
+        };
+        compute_new_old_words(promote_bound, p.heap.min_heap, p.max_heap.size(), coexisting_words)
+    } else {
+        0
+    };
     if p.max_heap.size() != 0
         && !p.max_heap.allow_collection(p, size.saturating_add(new_old_words))
     {
@@ -2135,27 +2165,35 @@ mod mailbox_collection_tests {
     #[test]
     fn promoted_parent_promotes_young_child_directly_into_old_without_rescan() {
         let mut young = HeapFrag::new();
-        // Place parent below promote_limit and child above promote_limit in the same young block.
-        let parent = heap::make_tuple(&mut young, &[Eterm::NIL]);
-        let child = heap::make_tuple(&mut young, &[Eterm::small(99)]);
-        unsafe { *parent.boxed_ptr().add(1) = child.0 };
-        let child_ptr = child.boxed_ptr();
+        let mut frag = HeapFrag::new();
+        // Place parent below promote_limit, young_child above promote_limit, and frag_child
+        // in an attached `promote = false` fragment (exercising `last_from_*`).
+        let parent = heap::make_tuple(&mut young, &[Eterm::NIL, Eterm::NIL]);
+        let young_child = heap::make_tuple(&mut young, &[Eterm::small(99)]);
+        let frag_child = heap::make_tuple(&mut frag, &[Eterm::small(123)]);
+        unsafe {
+            *parent.boxed_ptr().add(1) = young_child.0;
+            *parent.boxed_ptr().add(2) = frag_child.0;
+        }
+        let child_ptr = young_child.boxed_ptr();
         let (base, words) = young.chunks_info()[0];
-        let old = Block::new(8);
+        let (fbase, fwords) = frag.chunks_info()[0];
+        let from = vec![(fbase as usize, fbase as usize + fwords * 8, false)];
+        let old = Block::new(16);
         let block = Block::new(8);
         let top = block.start();
         let end = block.end();
         let mut c = Collector {
-            from: Vec::new(),
-            from_start: 0,
-            from_bytes: 0,
-            last_from_start: 0,
-            last_from_bytes: 0,
+            from_start: from[0].0,
+            from_bytes: from[0].1 - from[0].0,
+            last_from_start: from[0].0,
+            last_from_bytes: from[0].1 - from[0].0,
             last_from_promote: false,
             last_from2_start: 0,
             last_from2_bytes: 0,
             last_from2_promote: false,
-            promote_limit: child_ptr as usize, // parent < promote_limit, child >= promote_limit
+            from,
+            promote_limit: child_ptr as usize, // parent < promote_limit, young_child >= promote_limit
             young_start: base as usize,
             young_bytes: words * 8,
             to_start: top as usize,
@@ -2178,11 +2216,59 @@ mod mailbox_collection_tests {
         c.scan(old.start());
         assert!(
             !c.old_has_young,
-            "unforwarded young child of promoted parent should promote straight into old"
+            "unforwarded young and frag children of promoted parent should promote straight into old"
         );
-        let child = Eterm(root).word_term(0);
-        assert!(c.stable_root(child));
-        assert_eq!(child.word_term(0), Eterm::small(99));
+        let yc = Eterm(root).word_term(0);
+        let fc = Eterm(root).word_term(1);
+        assert!(c.stable_root(yc));
+        assert!(c.stable_root(fc));
+        assert_eq!(yc.word_term(0), Eterm::small(99));
+        assert_eq!(fc.word_term(0), Eterm::small(123));
+    }
+
+    #[test]
+    fn compute_new_old_words_respects_small_and_local_ladder_boundaries() {
+        use crate::process::{LOCAL_LADDER_MAX_WORDS, SMALL_LADDER_MAX_WORDS};
+
+        // Small-block tier stays <= SMALL_LADDER_MAX_WORDS (10_946).
+        assert_eq!(compute_new_old_words(10_946, 233, 0, 233), SMALL_LADDER_MAX_WORDS);
+        // Crossing above SMALL_LADDER_MAX_WORDS enters mapped tier with 2x headroom inside local pool.
+        assert_eq!(compute_new_old_words(10_947, 233, 0, 233), 28_657);
+        // 60_696 * 2 = 121_392 <= LOCAL_LADDER_MAX_WORDS (121_393) -> stays on SIZES[13].
+        assert_eq!(compute_new_old_words(60_696, 233, 0, 233), LOCAL_LADDER_MAX_WORDS);
+        // 60_697 * 2 = 121_394 > 121_393 -> capped at LOCAL_LADDER_MAX_WORDS (never jumps to 196_418).
+        assert_eq!(compute_new_old_words(60_697, 233, 0, 233), LOCAL_LADDER_MAX_WORDS);
+        assert_eq!(compute_new_old_words(121_393, 233, 0, 233), LOCAL_LADDER_MAX_WORDS);
+        // Above LOCAL_LADDER_MAX_WORDS, 1x promote_bound itself requires SIZES[14] (196_418).
+        assert_eq!(compute_new_old_words(121_394, 233, 0, 233), 196_418);
+    }
+
+    #[test]
+    fn speculative_old_headroom_falls_back_to_1x_under_max_heap_size() {
+        let mut p = test_process();
+        // Live data ~1_000 words -> promote_bound ~1_001, 1x old = 1_597, 2x speculative old = 2_584.
+        let elems: Vec<Eterm> = (0..1_000).map(Eterm::small).collect();
+        let tup = heap::make_tuple(&mut p, &elems);
+        p.roots.push(tup);
+        // Pass 1: move survivors into young and set high_water & last_live (~1_001 words).
+        collect(&mut p, 0, false);
+        assert!(p.heap.old.is_none());
+        // Advance slice so `adapt_young_target` does not grow young_target on the second GC.
+        p.context_switches += 1;
+        let coexisting = p.max_heap.base_words(&p) + next_heap_size(2 * p.heap.last_live);
+        let one_x_old = next_heap_size(p.heap.last_live); // 1_597
+        let two_x_old = next_heap_size(p.heap.last_live * 2); // 2_584
+        assert!(two_x_old > one_x_old);
+        // Set max_heap_size so coexisting + 1x_old fits, while coexisting + 2x_old would exceed it.
+        let limit = coexisting + one_x_old;
+        crate::max_heap::process_flag(&mut p, Eterm::small(limit as i64)).expect("set max_heap");
+        collect(&mut p, 0, false);
+        assert!(
+            p.pending_exit.is_none(),
+            "speculative 2x old headroom must fall back to 1x instead of triggering max_heap_size kill"
+        );
+        let old = p.heap.old.as_ref().expect("old generation allocated at 1x");
+        assert_eq!(old.words(), one_x_old);
     }
 
     #[test]

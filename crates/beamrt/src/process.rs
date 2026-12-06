@@ -182,6 +182,13 @@ pub(crate) const SMALL_LADDER_SIZES: usize = 9;
 pub(crate) const SMALL_LADDER_MAX_WORDS: usize = SIZES[SMALL_LADDER_SIZES - 1];
 const _: () =
     assert!(SIZES[SMALL_LADDER_SIZES - 1] < 16 * 1024 && SIZES[SMALL_LADDER_SIZES] >= 16 * 1024);
+/// Largest heap-ladder size served by the per-scheduler local large-block pool
+/// (`<= heap::LOCAL_MAX_BLOCK_WORDS`).
+pub(crate) const LOCAL_LADDER_MAX_WORDS: usize = SIZES[13];
+const _: () = assert!(
+    LOCAL_LADDER_MAX_WORDS <= crate::heap::LOCAL_MAX_BLOCK_WORDS
+        && SIZES[14] > crate::heap::LOCAL_MAX_BLOCK_WORDS
+);
 
 /// Position of `words` on the heap-size ladder.
 pub(crate) fn ladder_index(words: usize) -> Option<usize> {
