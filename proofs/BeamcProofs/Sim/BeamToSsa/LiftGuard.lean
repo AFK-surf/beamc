@@ -568,6 +568,8 @@ inductive SourceInstruction where
   | data (instruction : SourceData)
   | select (instruction : SourceSelect)
   | raise (instruction : SourceRaise)
+  | missingClosure
+  | tailClosure (fn : FullBeam.Src) (args : List FullBeam.Src)
 
 def lowerSource (ctx : Frontend.Context) (pc : Nat) (ins : beam.BeamInstr) :
     Option (List SourceInstruction) :=
@@ -716,7 +718,10 @@ def sourceStep (runtime : Runtime World) (program : SourceProgram)
     | some (.data instruction) => instruction.step source
     | some (.select instruction) => instruction.step runtime source
     | some (.raise instruction) => instruction.step source
-    | none => .stuck
+    | some (.tailClosure fn args) =>
+      FullBeam.exec runtime tables source (.callFun fn args
+        (if source.frame.handlers.isEmpty then .tail else .keep 0))
+    | some .missingClosure | none => .stuck
 
 theorem source_step_reference (runtime : Runtime World) (p : FullBeam.Program) (s : State World) :
     sourceStep runtime (.reference p) s = FullBeam.step runtime p s := rfl
@@ -756,6 +761,16 @@ theorem source_fetch_raise (runtime : Runtime World) (p : SourceProgram) (s : St
 
 def SourceProgram.tables : SourceProgram → FullBeam.Program
   | .reference code | .extended code _ => code
+
+theorem source_fetch_tail_closure (runtime : Runtime World) (p : SourceProgram) (s : State World)
+    {fn : FullBeam.Src} {args : List FullBeam.Src}
+    (fetched : p.fetch s.frame.point = some (.tailClosure fn args)) (clear : s.frame.handlers = []) :
+    sourceStep runtime p s = FullBeam.exec runtime p.tables s (.callFun fn args .tail) := by
+  cases p with
+  | reference => simp [SourceProgram.fetch, Option.map_eq_some_iff] at fetched
+  | extended tables code =>
+    change (code s.currentModule)[s.frame.point.pc]? = some (.tailClosure fn args) at fetched
+    simp only [sourceStep, SourceProgram.tables, fetched, clear, List.isEmpty_nil, ite_true]
 
 /-- The cast needed by a target guard follows from source projection. -/
 theorem project_source_guard_cast {link : Frontend.Linkage} {module : beam.BeamModule}

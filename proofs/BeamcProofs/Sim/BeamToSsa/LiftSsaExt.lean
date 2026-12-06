@@ -968,6 +968,29 @@ theorem Program.returnCaller_reference (p : FullSsa.Program) (caller : Continuat
   split <;> try rfl
   split <;> rfl
 
+theorem Program.returnCaller_write (p : Program) (caller : Continuation) (dst : Nat) (value : FullVal) :
+    (p.returnCaller { caller with frame := { caller.frame with regs := caller.frame.regs.write dst value } }).frame =
+      { (p.returnCaller caller).frame with regs := (p.returnCaller caller).frame.regs.write dst value } := by
+  cases caller with
+  | mk frame dsts worker =>
+    cases frame with
+    | mk point regs handlers caught =>
+      cases point with
+      | mk modAtom pc =>
+        cases pc with
+        | zero => rfl
+        | succ pc =>
+          cases handlers with
+          | nil => rfl
+          | cons handler outer =>
+            cases outer with
+            | cons => rfl
+            | nil =>
+              simp only [Program.returnCaller]
+              split <;> first
+                | split <;> rfl
+                | rfl
+
 def Program.returnInput (p : Program) (s : State World) : State World :=
   match s.stack with
   | [] => s
@@ -1212,6 +1235,34 @@ theorem primitive_success_step {runtime : Runtime World} {program : Program} {t 
   | extended =>
     simp [exec, execPrimitive, read, evaluated, bound]
     rfl
+
+theorem caught_primitive_success_step {runtime : Runtime World} {program : Program} {t : State World}
+    {args : List FullSsa.Operand} {values : List FullVal} {op : Primitive}
+    {writes : List Nat} {result : List FullVal} {regs : RegFile} {edge : ExceptionTarget}
+    (fetched : program.fetch t.frame.point = some (.caughtPrimitive op args writes edge))
+    (read : args.mapM (FullSsa.Operand.read t.frame.regs) = some values)
+    (evaluated : op.eval runtime t.currentModule t.process values = .values result t.process [])
+    (bound : FullSsa.bindResults t.frame.regs writes result = some regs) :
+    step runtime program t = .next [] (t.advance.withRegs regs) := by
+  rw [step_of_fetch runtime program t fetched]
+  simp [exec, execPrimitive, read, evaluated, bound]
+  rfl
+
+/-- An immediate failure of a caught call enters its annotated local edge
+without changing the saved stack. This includes bad operands and undef. -/
+theorem caught_call_fault {runtime : Runtime World} {p : Program} {s : State World}
+    {call : FullSsa.Term} {edge : ExceptionTarget} {exc : Exception} {events : Trace}
+    (fetched : p.fetch s.frame.point = some (.caughtCall call edge)) (clear : s.frame.handlers = [])
+    (raw : ∀ u : State World, u.frame.regs = s.frame.regs →
+      FullSsa.execTerm runtime p.tables u call =
+        ((u.charge runtime 1).2.raise exc).prepend ((u.charge runtime 1).1 ++ events)) :
+    step runtime p s =
+      (exceptionEdge runtime (s.charge runtime 1).2 edge.pc edge.handler exc).prepend
+        ((s.charge runtime 1).1 ++ events) := by
+  rw [step_of_fetch runtime p s fetched]
+  simp only [exec, execCaughtCall, clear, List.isEmpty_nil, Bool.not_true]
+  rw [raw (installCallHandler s edge) rfl, State.raise, unwind.eq_def]
+  simp [installCallHandler, finishCaughtCall, exceptionEdge, ExceptionTarget.handler, TracedStep.prepend, State.atPc, State.charge, clear]
 
 theorem caught_primitive_step (runtime : Runtime World) (p : Program) (s : State World)
     {op : Primitive} {args : List FullSsa.Operand} {writes : List Nat} {handler : ExceptionTarget}
@@ -1458,6 +1509,25 @@ theorem unwind_to_saved_handler (process : Process World) (exc : Exception)
     rw [clear]
     exact ih prior.frame (skippedClear prior (by simp)) (fun c hc => skippedClear c (by simp [hc]))
 
+theorem unwind_next_silent {process : Process World} {exception : Exception}
+    {frame : Frame} {stack : List Continuation} {events : Trace} {after : State World}
+    (run : unwind process exception frame stack = .next events after) : events = [] := by
+  induction stack generalizing frame with
+  | nil =>
+    rw [unwind.eq_def] at run
+    cases handlers : frame.handlers with
+    | nil => simp only [handlers, reduceCtorEq] at run
+    | cons handler rest =>
+      simp only [handlers] at run
+      exact (TracedStep.next.inj run).1.symm
+  | cons caller rest ih =>
+    rw [unwind.eq_def] at run
+    cases handlers : frame.handlers with
+    | cons handler tail =>
+      simp only [handlers] at run
+      exact (TracedStep.next.inj run).1.symm
+    | nil => exact ih (by simpa only [handlers] using run)
+
 theorem raise_to_saved_handler (s : State World) (exc : Exception)
     (skipped rest : List Continuation) (caller : Continuation)
     (handler : Handler) (handlers : List Handler)
@@ -1599,7 +1669,7 @@ private theorem TailCallFault.raw {p : Program} {s : State World} {term : FullSs
       simp [exec, FullSsa.execTerm, readFn, read, callFun, mismatch]
     | legacy => exact False.elim mismatch
 
-private theorem Program.finishTailCall_of_no_bif_return (p : Program) (s next : State World) (events : Trace)
+theorem Program.finishTailCall_of_no_bif_return (p : Program) (s next : State World) (events : Trace)
     (noReturn : ∀ caller m f args value, events.getLast? ≠ some (.evBif caller m f args (.returned value))) :
     p.finishTailCall s (.next events next) = .next events next := by
   simp only [Program.finishTailCall]

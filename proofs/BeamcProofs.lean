@@ -71,6 +71,8 @@ import BeamcProofs.Sim.BeamToSsa.LiftEmissionEffects
 import BeamcProofs.Sim.BeamToSsa.LiftFrame
 import BeamcProofs.Sim.BeamToSsa.LiftFunction
 import BeamcProofs.Sim.BeamToSsa.LiftGuard
+import BeamcProofs.Sim.BeamToSsa.LiftIndirect
+import BeamcProofs.Sim.BeamToSsa.LiftIndirectSites
 import BeamcProofs.Sim.BeamToSsa.LiftLiteral
 import BeamcProofs.Sim.BeamToSsa.LiftLiteralArena
 import BeamcProofs.Sim.BeamToSsa.LiftMixed

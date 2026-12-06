@@ -341,6 +341,107 @@ private theorem indirect_dispatch_eq (state : FnLift) (input : LiftInput) {ins :
     rw [lift_make_fun_eq] at selected
     exact selected
 
+private theorem keeping_indirect_returns_zero {state after : FnLift} {input : LiftInput}
+    {target : ssa.lift.CallTarget} {args : alloc.vec.Vec ssa.ValId} {index skip : Usize}
+    (run : keepIndirect state input target args index 0#usize = ok (.Ok skip, after)) :
+    skip = 0#usize := by
+  unfold keepIndirect at run
+  obtain ⟨_, _, _, run⟩ := lift_continue_success run
+  obtain ⟨⟨_, _⟩, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  unfold keepResult at run
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  unfold keepX0 at run
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨⟨_, _⟩, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  exact (core.result.Result.Ok.inj (Prod.mk.inj (Result.ok_injective run)).1).symm
+
+/-- For either closure-call encoding, a nonzero successful skip comes from
+the actual tail-after check and emits a TailCallFun terminator. -/
+theorem closure_tail_emission {state after : FnLift} {input : LiftInput}
+    {ins : beam.BeamInstr} {index block skip : Usize} {typed : Bool}
+    (found : input.m.code.val[index.val]? = some ins) (opcode : ins.opcode = indirectOpcode (.closure typed))
+    (run : FnLift.lift_instr state input index block = ok (.Ok skip, after))
+    (tail : skip ≠ 0#usize) :
+    ∃ ready arity fn args,
+      FnLift.x_args ready input arity index = ok (.Ok args) ∧
+      FnLift.tail_after ready input index block = ok skip ∧
+      FnLift.terminate ready (.TailCallFun fn args) = ok after := by
+  rw [indirect_dispatch_eq state input found opcode] at run
+  change readClosure input ins.args.deref typed index block state = _ at run
+  unfold readClosure at run
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨arity, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  suffices ∃ ready fn, callClosure ready input fn (UScalar.cast .U32 arity) index block = ok (.Ok skip, after) by
+    obtain ⟨ready, fn, called⟩ := this
+    unfold callClosure at called
+    obtain ⟨args, resolved, read, called⟩ := lift_continue_success called
+    unfold checkedStep at read
+    obtain ⟨status, readArgs, result⟩ := (bind_eq_ok _ _ _).mp read
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective result)
+    obtain ⟨width, checked, called⟩ := (bind_eq_ok _ _ _).mp called
+    split at called
+    · obtain ⟨same, emitted⟩ := close_call_parts called
+      exact ⟨ready, _, fn, args, readArgs, same.symm ▸ checked, emitted⟩
+    · exact (tail (keeping_indirect_returns_zero called)).elim
+  cases typed
+  · simp only [Bool.false_eq_true, ite_false] at run
+    obtain ⟨fn, ready, _, called⟩ := lift_continue_success run
+    exact ⟨ready, fn, called⟩
+  · simp only [ite_true] at run
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨fn, ready, _, called⟩ := lift_continue_success run
+    exact ⟨ready, fn, called⟩
+
+/-- MAKE_FUN3 emits the resolved entry and the captured values in their
+decoded order, then writes the allocated closure to its destination. -/
+theorem make_fun_dispatch_emission {state after : FnLift} {input : LiftInput}
+    {ins : beam.BeamInstr} {index block skip : Usize}
+    (found : input.m.code.val[index.val]? = some ins) (opcode : ins.opcode = 171#u16)
+    (run : FnLift.lift_instr state input index block = ok (.Ok skip, after)) :
+    ∃ (funRow : beam.FunEntry) (callee : ssa.FuncId) (operands : Slice beam.BeamArg)
+      (free : alloc.vec.Vec ssa.ValId) (readState allocated emitted : FnLift) (dst : ssa.ValId)
+      (destination : beam.BeamArg),
+      funRow ∈ input.m.funs.val ∧
+      FnLift.local_callee state input funRow.label index = ok (.Ok callee) ∧
+      FnLift.read_list state input operands index = ok (.Ok free, readState) ∧
+      FnLift.new_val readState .Term = ok (dst, allocated) ∧
+      FnLift.emit allocated (.MakeFun dst callee free) = ok emitted ∧
+      Slice.index_usize ins.args.deref 1#usize = ok destination ∧
+      FnLift.write emitted input destination dst index = ok (.Ok (), after) ∧ skip = 0#usize := by
+  have shaped := indirect_dispatch_eq state input (kind := .makeFun) (block := block) found opcode
+  rw [shaped] at run
+  obtain ⟨⟨⟩, _, built, done⟩ := lift_continue_success run
+  obtain ⟨width, rfl⟩ := Prod.mk.inj (Result.ok_injective done)
+  unfold makeClosure at built
+  obtain ⟨_, _, built⟩ := (bind_eq_ok _ _ _).mp built
+  obtain ⟨_, _, built⟩ := (bind_eq_ok _ _ _).mp built
+  obtain ⟨funRow, indexed, built⟩ := (bind_eq_ok _ _ _).mp built
+  obtain ⟨callee, ready, resolved, built⟩ := lift_continue_success built
+  unfold checkedStep at resolved
+  obtain ⟨status, lookup, result⟩ := (bind_eq_ok _ _ _).mp resolved
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective result)
+  obtain ⟨_, _, built⟩ := (bind_eq_ok _ _ _).mp built
+  obtain ⟨operands, _, built⟩ := (bind_eq_ok _ _ _).mp built
+  obtain ⟨free, readState, read, built⟩ := lift_continue_success built
+  split at built
+  · obtain ⟨_, _, failed⟩ := (bind_eq_ok _ _ _).mp built
+    cases Result.ok_injective failed
+  · unfold constructWrite at built
+    obtain ⟨⟨dst, allocated⟩, fresh, built⟩ := (bind_eq_ok _ _ _).mp built
+    obtain ⟨ins, made, built⟩ := (bind_eq_ok _ _ _).mp built
+    change ok (.MakeFun dst callee free) = ok ins at made
+    obtain rfl := Result.ok_injective made
+    obtain ⟨emitted, written, built⟩ := (bind_eq_ok _ _ _).mp built
+    unfold writeResult at built
+    obtain ⟨destination, destAt, built⟩ := (bind_eq_ok _ _ _).mp built
+    obtain ⟨⟨⟩, _, put, done⟩ := lift_continue_success built
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective done)
+    obtain ⟨inside, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ indexed
+    exact ⟨_, callee, operands, free, readState, allocated, emitted, dst, destination,
+      List.getElem_mem inside, lookup, read, fresh, written, destAt, put,
+      (core.result.Result.Ok.inj width).symm⟩
+
 /-- The indirect call family preserves the actual consumed instructions,
 including the return and optional deallocation folded by closure tail calls. -/
 theorem indirect_dispatch_relocated {base delta : U32} {source shifted after movedAfter : FnLift}
