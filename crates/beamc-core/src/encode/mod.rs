@@ -157,7 +157,7 @@ pub struct OutlineRun {
     pub insn_ends: Vec<u16>,
     /// Leading instructions eligible for `call`-outlining (no `FrameExit`/`Ret`).
     pub call_end_count: u16,
-    /// Bit 0: `is_cold`, Bit 1: `is_tail` (ends in `Ret`), Bit 2: `in_loop`.
+    /// Bit 0: `is_cold`, Bit 1: `is_tail` (ends in `Ret`), Bit 2: `in_loop`, Bit 3: `no_call_outline`.
     pub flags: u8,
     /// `(rel_disp_pos, width)` of `[rsp + off]` `Load`/`Store` displacements inside this run
     /// (shifted by `+8` inside `call`-outlined stubs; untouched in `jmp` tail stubs).
@@ -183,8 +183,12 @@ pub struct OutlineInfo {
     pub runs: Vec<OutlineRun>,
     pub patches: Vec<OutlinePatch>,
     /// True if the function's hot CFG contains any backedge or direct self-recursion, even when
-    /// it has no `>= 7 B` outlineable runs (used to protect 1-hop hot callees).
+    /// it has no outlineable runs (used to seed transitive hot-callee protection).
     pub has_hot_loop: bool,
+    /// Number of leading entries in `FuncCode::func_fixups` emitted before the function's cold
+    /// section. Always populated (even when `runs` is empty) so transitive hot-callee protection
+    /// never propagates across cold calls.
+    pub hot_fixup_count: u32,
 }
 
 /// The machine code of one function, encoded on its own (Track 8B): positions (`text`
@@ -205,7 +209,7 @@ pub struct FuncCode {
     /// Required `.text` entry alignment in bytes (`16` for hot looping/recursive functions,
     /// `4` for jump-table or AArch64 cold functions, `1` for x86-64 cold functions).
     pub align: u8,
-    /// Per-function x86-64 outlining metadata (empty on AArch64).
+    /// Per-function outlining metadata (x86-64 and AArch64).
     pub outline: OutlineInfo,
 }
 

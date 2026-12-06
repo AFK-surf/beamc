@@ -2,13 +2,24 @@
 //! reuses its local branch fixups and return-address safepoint bookkeeping.
 
 use alloc::string::String;
+use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::abi_names::native_thunk::{NativeThunk, X86_GROW_FRAME};
 use crate::mach::{MachOp, RtSym, NO_SAFEPOINT};
 
-use super::{enc_err, patch_u32, FuncFixup, RelocKind, Relocation};
+use super::{enc_err, patch_u32, FuncCode, FuncFixup, RelocKind, Relocation};
 use crate::CompileError;
+
+pub(in crate::encode) const OUTLINE_FLAG_COLD: u8 = 1;
+pub(in crate::encode) const OUTLINE_FLAG_TAIL: u8 = 2;
+pub(in crate::encode) const OUTLINE_FLAG_IN_LOOP: u8 = 4;
+/// Suppress Pass B (`call`/`bl`) outlining while preserving Pass A (`jmp`/`b`) pure tail sharing.
+pub(in crate::encode) const OUTLINE_FLAG_NO_CALL_OUTLINE: u8 = 8;
+
+/// Maximum transitive call-graph hops from loop/recursive functions whose hot regions are
+/// protected from Pass B call-outlining.
+pub(in crate::encode) const HOT_PROTECT_HOPS: usize = 4;
 
 pub(super) mod cold_copies;
 pub(super) mod setup;
@@ -178,12 +189,14 @@ fn patch_jump_table(text: &mut [u8], base: u32, targets: &[u32], labels: &[u32])
 
 pub(super) fn collect_fixups(
     fixups: Vec<FuncFixup>,
+    raw_hot_end: usize,
     local: &mut Vec<FuncFixup>,
     relocs: &mut Vec<Relocation>,
     kind: RelocKind,
     addend: i64,
-) {
-    for fixup in fixups {
+) -> u32 {
+    let mut hot_count = 0u32;
+    for (idx, fixup) in fixups.into_iter().enumerate() {
         if let Some(symbol) = NativeThunk::func_symbol(fixup.func) {
             relocs.push(Relocation {
                 offset: fixup.pos,
@@ -192,7 +205,156 @@ pub(super) fn collect_fixups(
                 addend,
             });
         } else {
+            if idx < raw_hot_end {
+                hot_count += 1;
+            }
             local.push(fixup);
         }
     }
+    hot_count
+}
+
+/// Iterative Tarjan SCC over the static call graph (`FuncCode::func_fixups`) to mark every
+/// function belonging to a direct or mutual recursion cycle (`self-loop` or `|SCC| >= 2`).
+fn find_recursive_funcs(codes: &[FuncCode]) -> Vec<bool> {
+    let n = codes.len();
+    let mut is_rec = vec![false; n];
+    let mut index = vec![0u32; n];
+    let mut lowlink = vec![0u32; n];
+    let mut on_stack = vec![false; n];
+    let mut tarjan_stack: Vec<usize> = Vec::new();
+    // Explicit DFS frame stack: (node, next_edge_idx)
+    let mut dfs_stack: Vec<(usize, usize)> = Vec::new();
+    let mut next_index: u32 = 1;
+
+    let mut root = 0;
+    while root < n {
+        if index[root] != 0 {
+            root += 1;
+            continue;
+        }
+        index[root] = next_index;
+        lowlink[root] = next_index;
+        next_index += 1;
+        tarjan_stack.push(root);
+        on_stack[root] = true;
+        dfs_stack.push((root, 0));
+
+        while !dfs_stack.is_empty() {
+            let top = dfs_stack.len() - 1;
+            let (v, ei) = dfs_stack[top];
+            let fixups = &codes[v].func_fixups;
+            if ei < fixups.len() {
+                dfs_stack[top].1 = ei + 1;
+                let w = fixups[ei].func as usize;
+                if w >= n {
+                    continue;
+                }
+                if w == v {
+                    is_rec[v] = true;
+                    continue;
+                }
+                if index[w] == 0 {
+                    index[w] = next_index;
+                    lowlink[w] = next_index;
+                    next_index += 1;
+                    tarjan_stack.push(w);
+                    on_stack[w] = true;
+                    dfs_stack.push((w, 0));
+                } else if on_stack[w] && index[w] < lowlink[v] {
+                    lowlink[v] = index[w];
+                }
+            } else {
+                // Pop DFS frame manually (Aeneas-clean: no Vec::pop).
+                let new_len = dfs_stack.len() - 1;
+                dfs_stack.resize(new_len, (0, 0));
+                if !dfs_stack.is_empty() {
+                    let parent = dfs_stack[dfs_stack.len() - 1].0;
+                    if lowlink[v] < lowlink[parent] {
+                        lowlink[parent] = lowlink[v];
+                    }
+                }
+                if lowlink[v] == index[v] {
+                    // Find start of this SCC on `tarjan_stack`.
+                    let mut start = tarjan_stack.len();
+                    while start > 0 {
+                        start -= 1;
+                        let w = tarjan_stack[start];
+                        on_stack[w] = false;
+                        if w == v {
+                            break;
+                        }
+                    }
+                    let scc_len = tarjan_stack.len() - start;
+                    if scc_len >= 2 {
+                        let mut k = start;
+                        while k < tarjan_stack.len() {
+                            is_rec[tarjan_stack[k]] = true;
+                            k += 1;
+                        }
+                    }
+                    tarjan_stack.resize(start, 0);
+                }
+            }
+        }
+        root += 1;
+    }
+    is_rec
+}
+
+/// Collect functions whose hot regions must be protected from Pass B (`call`/`bl`) outlining:
+/// 1. any function in a direct or mutual recursion SCC, and
+/// 2. any callee reachable within `HOT_PROTECT_HOPS` (4) hops along hot-region call edges
+///    (`func_fixups[..outline.hot_fixup_count]`) from a recursive or loop-bearing function.
+pub(in crate::encode) fn collect_hot_protected_funcs(codes: &[FuncCode]) -> Vec<bool> {
+    let mut protect_hot = find_recursive_funcs(codes);
+    let mut visited = vec![false; codes.len()];
+    let mut frontier: Vec<usize> = Vec::new();
+    let mut fi = 0;
+    while fi < codes.len() {
+        let mut hot_loop = protect_hot[fi] || codes[fi].outline.has_hot_loop;
+        if !hot_loop {
+            let runs = &codes[fi].outline.runs;
+            let mut ri = 0;
+            while ri < runs.len() {
+                let flags = runs[ri].flags;
+                if (flags & OUTLINE_FLAG_COLD) == 0 && (flags & OUTLINE_FLAG_IN_LOOP) != 0 {
+                    hot_loop = true;
+                    break;
+                }
+                ri += 1;
+            }
+        }
+        if hot_loop {
+            visited[fi] = true;
+            frontier.push(fi);
+        }
+        fi += 1;
+    }
+    let mut hop = 0;
+    while hop < HOT_PROTECT_HOPS && !frontier.is_empty() {
+        let mut next_frontier: Vec<usize> = Vec::new();
+        let mut idx = 0;
+        while idx < frontier.len() {
+            let caller = frontier[idx];
+            let fixups = &codes[caller].func_fixups;
+            let hot_limit = (codes[caller].outline.hot_fixup_count as usize).min(fixups.len());
+            let mut ei = 0;
+            while ei < hot_limit {
+                let callee = fixups[ei].func as usize;
+                if callee < protect_hot.len() {
+                    protect_hot[callee] = true;
+                    if !visited[callee] {
+                        visited[callee] = true;
+                        next_frontier.push(callee);
+                    }
+                }
+                ei += 1;
+            }
+            idx += 1;
+        }
+        frontier = next_frontier;
+        hop += 1;
+    }
+    protect_hot
 }

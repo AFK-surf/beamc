@@ -1017,6 +1017,7 @@ fn encode_function(
     type RawOutlineRun = (u32, Vec<u32>, u16, u8, Vec<(u32, u8)>);
     let mut raw_runs: Vec<RawOutlineRun> = Vec::new();
     let mut cur_run: Option<RawOutlineRun> = None;
+    let mut raw_hot_fixups: Option<usize> = None;
     let mut max_table_end_pre: u32 = 0;
     let mut table_offsets = Vec::with_capacity(f.jump_tables.len());
     {
@@ -1027,6 +1028,9 @@ fn encode_function(
         let tables = &f.jump_tables;
         let mut i = 0;
         while i < ops.len() {
+            if raw_hot_fixups.is_none() && i >= cold_start {
+                raw_hot_fixups = Some(st.func_fixups.len());
+            }
             let b0 = p.e.buf.len() as u32;
             let r0 = copies.reloc_count();
             let sw0 = sw_relocs.len();
@@ -1325,17 +1329,28 @@ fn encode_function(
         }
         ri += 1;
     }
+    let raw_hot_end = raw_hot_fixups.unwrap_or(st.func_fixups.len());
+    let hot_fixup_count = super::native::collect_fixups(
+        st.func_fixups,
+        raw_hot_end,
+        &mut p.func_fixups,
+        &mut p.relocs,
+        RelocKind::X86PcRel32,
+        -4,
+    );
     let outline = if outline_runs.is_empty() {
         super::OutlineInfo {
             runs: Vec::new(),
             patches: Vec::new(),
             has_hot_loop,
+            hot_fixup_count,
         }
     } else {
         super::OutlineInfo {
             runs: outline_runs,
             patches: outline_patches,
             has_hot_loop,
+            hot_fixup_count,
         }
     };
     for req in st.relocs {
@@ -1357,7 +1372,6 @@ fn encode_function(
             addend: -4,
         });
     }
-    super::native::collect_fixups(st.func_fixups, &mut p.func_fixups, &mut p.relocs, RelocKind::X86PcRel32, -4);
     p.sym_fixups.extend(st.sym_fixups);
     Ok((
         FuncLayout {
