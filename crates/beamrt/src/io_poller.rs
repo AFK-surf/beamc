@@ -609,9 +609,9 @@ impl Poller {
     /// returning `(next_deadline, expired_waiters, deliver_guard)`. Used by `poll_blocking`
     /// so the waking scheduler can invoke `on_wake()` (clearing `sleeping` and releasing
     /// `netpoll_claimed`) strictly BEFORE delivering callbacks.
-    fn take_expired_timers(&self) -> (Option<Duration>, Vec<Waiter>, Option<DeliverGuard<'_>>) {
-        let now = Instant::now();
+    fn take_expired_timers(&self) -> (Option<Instant>, Vec<Waiter>, Option<DeliverGuard<'_>>) {
         let mut timers = self.timers.lock().unwrap_or_else(|e| e.into_inner());
+        let now = Instant::now();
         let mut expired = Vec::new();
         let mut deliver_guard = None;
         while timers.first_key_value().is_some_and(|((at, _), _)| *at <= now) {
@@ -623,9 +623,7 @@ impl Poller {
             expired.push(waiter);
         }
         self.sync_next_timer_ns(&timers);
-        let next = timers
-            .first_key_value()
-            .map(|((at, _), _)| at.saturating_duration_since(now));
+        let next = timers.first_key_value().map(|((at, _), _)| *at);
         (next, expired, deliver_guard)
     }
 
@@ -1160,7 +1158,7 @@ mod platform {
     ) {
         let mut events = [libc::epoll_event { events: 0, u64: 0 }; 64];
         poller.wake_pending.store(false, Ordering::Release);
-        let (timer_wait, expired, guard) = poller.take_expired_timers();
+        let (timer_deadline, expired, guard) = poller.take_expired_timers();
         if !expired.is_empty() {
             on_wake();
             for waiter in expired {
@@ -1169,6 +1167,7 @@ mod platform {
             drop(guard);
             return;
         }
+        let timer_wait = timer_deadline.map(|at| at.saturating_duration_since(Instant::now()));
         let wait = match (max_wait, timer_wait) {
             (Some(a), Some(b)) => Some(a.min(b)),
             (Some(a), None) => Some(a),
@@ -1404,7 +1403,7 @@ mod platform {
     ) {
         let mut events: [libc::kevent; 64] = unsafe { std::mem::zeroed() };
         poller.wake_pending.store(false, Ordering::Release);
-        let (timer_wait, expired, guard) = poller.take_expired_timers();
+        let (timer_deadline, expired, guard) = poller.take_expired_timers();
         if !expired.is_empty() {
             on_wake();
             for waiter in expired {
@@ -1413,6 +1412,7 @@ mod platform {
             drop(guard);
             return;
         }
+        let timer_wait = timer_deadline.map(|at| at.saturating_duration_since(Instant::now()));
         let wait = match (max_wait, timer_wait) {
             (Some(a), Some(b)) => Some(a.min(b)),
             (Some(a), None) => Some(a),
@@ -1995,10 +1995,15 @@ mod tests {
     fn integrated_poll_nonblocking_fires_due_timer_even_without_wake_token() {
         let poller = Poller::new_unspawned_integrated().unwrap();
         let q = poller.queue.as_raw_fd();
+        // Empty poller with no due timer returns false.
+        assert!(!platform::poll_nonblocking(&poller, q));
+
         let fired = std::sync::Arc::new(AtomicBool::new(false));
         let fired_cb = std::sync::Arc::clone(&fired);
         let key = (
-            Instant::now() + Duration::from_millis(10),
+            Instant::now()
+                .checked_sub(Duration::from_millis(1))
+                .unwrap_or_else(Instant::now),
             crate::scheduler::new_ref_id(),
         );
         {
@@ -2011,10 +2016,8 @@ mod tests {
             );
             poller.sync_next_timer_ns(&timers);
         }
-        // Even with no WAKE_TOKEN pending (simulating continuous busy-scheduler polling),
-        // once the deadline passes `poll_nonblocking` must independently expire the timer.
-        assert!(!platform::poll_nonblocking(&poller, q));
-        std::thread::sleep(Duration::from_millis(15));
+        // With no WAKE_TOKEN pending (simulating continuous busy-scheduler polling),
+        // a due timer must fire immediately in `poll_nonblocking`.
         assert!(
             platform::poll_nonblocking(&poller, q),
             "due timer must fire in poll_nonblocking even when epoll_wait/kevent returns 0"

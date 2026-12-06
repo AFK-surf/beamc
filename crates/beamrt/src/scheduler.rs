@@ -2079,10 +2079,14 @@ fn after_switch_out(pr: ProcRef, on_dirty: bool) {
             let io = p.dirty.as_ref().map(|d| d.io).unwrap_or(false);
             let rt = runtime();
             let now = rt.now_ns();
-            if io {
-                rt.dirty_io.push(pr, now);
+            let pushed = if io {
+                rt.dirty_io.push(pr, now)
             } else {
-                rt.dirty_cpu.push(pr, now);
+                rt.dirty_cpu.push(pr, now)
+            };
+            if let Err(pr) = pushed {
+                unsafe { pr.proc_mut() }.dirty = None;
+                finalize(pr, OwnedTerm::immediate(crate::atom!("system_limit")));
             }
         }
         _ => {
@@ -2336,17 +2340,16 @@ impl DirtyPool {
         self.spawned.load(Ordering::Acquire)
     }
 
-    fn push(&self, pr: ProcRef, now_ns: u64) {
+    fn push(&self, pr: ProcRef, now_ns: u64) -> Result<(), ProcRef> {
         self.last_push_ns.store(now_ns, Ordering::Relaxed);
         let in_flight = self.in_flight.fetch_add(1, Ordering::AcqRel) + 1;
         let target = in_flight.min(self.wall_time.len());
-        if self.spawned.load(Ordering::Acquire) < target {
-            if let Err(err) = self.ensure_capacity(target) {
-                self.in_flight.fetch_sub(1, Ordering::AcqRel);
-                panic!("spawn dirty scheduler: {err}");
-            }
+        if self.spawned.load(Ordering::Acquire) < target && self.ensure_capacity(target).is_err() {
+            self.in_flight.fetch_sub(1, Ordering::AcqRel);
+            return Err(pr);
         }
         self.queue.push(pr);
+        Ok(())
     }
 
     /// Reserves an extended dirty-handoff spinner slot when a recent (`<= DIRTY_SHORT_JOB_LIMIT_NS`)
