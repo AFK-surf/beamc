@@ -199,6 +199,11 @@ impl X86Emitter {
         if fits_i8(imm as i64) {
             self.op_rr(true, &[0x83], digit, dst, false);
             self.b(imm as u8);
+        } else if dst == RAX {
+            // Short accumulator encoding: `REX.W + (digit*8 + 5) + imm32` (6B vs 7B).
+            self.b(0x48);
+            self.b((digit << 3) | 5);
+            put_u32(&mut self.buf, imm as u32);
         } else {
             self.op_rr(true, &[0x81], digit, dst, false);
             put_u32(&mut self.buf, imm as u32);
@@ -206,6 +211,21 @@ impl X86Emitter {
     }
 
     pub fn alu_ri(&mut self, op: AluOp, dst: u8, imm: i32) {
+        if op == AluOp::And && imm >= 0 {
+            // `and r32, imm` (imm >= 0) zero-extends to 64 bits and sets identical
+            // ZF/PF/SF=0/CF=0/OF=0 without REX.W (3B vs 4B for imm8, 5B/6B vs 7B for imm32).
+            if imm <= 127 {
+                self.op_rr(false, &[0x83], 4, dst, false);
+                self.b(imm as u8);
+            } else if dst == RAX {
+                self.b(0x25);
+                put_u32(&mut self.buf, imm as u32);
+            } else {
+                self.op_rr(false, &[0x81], 4, dst, false);
+                put_u32(&mut self.buf, imm as u32);
+            }
+            return;
+        }
         let digit = match op {
             AluOp::Add => 0,
             AluOp::Or => 1,
@@ -399,7 +419,12 @@ impl X86Emitter {
     }
 
     pub fn cmp_ri(&mut self, a: u8, imm: i32) {
-        self.alu_digit_ri(7, a, imm);
+        if imm == 0 {
+            // `test r64, r64` (3B vs 4B `cmp r64, 0`) sets identical ZF/SF/PF and clears CF/OF.
+            self.op_rr(true, &[0x85], a, a, false);
+        } else {
+            self.alu_digit_ri(7, a, imm);
+        }
     }
 
     pub fn setcc(&mut self, c: Cond, dst: u8) {
@@ -544,7 +569,7 @@ pub(in crate::encode) fn emit_frame_exit(e: &mut X86Emitter, frame: u32, mask: u
     }
 }
 
-/// Emit `ops[i]` (`i < ops.len()`); returns how many ops it consumed (always 1 on x86-64).
+/// Emit `ops[i]` (`i < ops.len()`); returns how many ops it consumed (1, or 2 for fused `[And, CmpRI]` tag checks).
 pub fn emit_op(
     e: &mut X86Emitter,
     st: &mut OpsState,
@@ -580,7 +605,24 @@ pub fn emit_op(
         }
         MachOp::Lea { dst, base, off } => e.lea(*dst, *base, *off),
         MachOp::AluRR { op, dst, src } => e.alu_rr(*op, *dst, *src),
-        MachOp::AluRI { op, dst, imm } => e.alu_ri(*op, *dst, *imm),
+        MachOp::AluRI { op, dst, imm } => {
+            e.alu_ri(*op, *dst, *imm);
+            if *op == AluOp::And && *imm >= 0 && *imm <= 127 && i + 1 < ops.len() {
+                if let MachOp::CmpRI { a, imm: cimm } = ops[i + 1] {
+                    if a == *dst && cimm >= 0 && cimm <= 127 {
+                        // `*dst` is guaranteed in 0..=127, so 32-bit `test`/`cmp` sets
+                        // identical ZF/SF/PF/CF/OF without REX.W (2B/3B vs 3B/4B for r0..r7).
+                        if cimm == 0 {
+                            e.op_rr(false, &[0x85], a, a, false);
+                        } else {
+                            e.op_rr(false, &[0x83], 7, a, false);
+                            e.b(cimm as u8);
+                        }
+                        return 2;
+                    }
+                }
+            }
+        }
         MachOp::MulOvf { dst, src } => e.alu_rr(AluOp::Mul, *dst, *src),
         MachOp::Shift { op, dst, amt } => e.shift(*op, *dst, *amt),
         MachOp::CmpRR { a, b } => e.cmp_rr(*a, *b),
@@ -1664,6 +1706,57 @@ mod tests {
     use crate::mach::{PhysMachFunction, PhysMachProgram, RegAllocSource};
     use crate::ssa::FuncId;
     use crate::witness::FuncRegAllocWitness;
+
+    #[test]
+    fn cmp_ri_zero_and_rax_short_encoding() {
+        let mut e = X86Emitter::new();
+        e.cmp_ri(RAX, 0);
+        assert_eq!(e.buf, [0x48, 0x85, 0xC0], "cmp rax, 0 -> 3B test rax, rax");
+        e.buf.clear();
+        e.cmp_ri(RAX, 0x1234_5678);
+        assert_eq!(
+            e.buf,
+            [0x48, 0x3D, 0x78, 0x56, 0x34, 0x12],
+            "cmp rax, imm32 -> 6B short form"
+        );
+        e.buf.clear();
+        e.cmp_ri(1, 0x1234_5678);
+        assert_eq!(
+            e.buf,
+            [0x48, 0x81, 0xF9, 0x78, 0x56, 0x34, 0x12],
+            "cmp rcx, imm32 -> 7B ModRM form"
+        );
+        e.buf.clear();
+        e.alu_ri(AluOp::And, 2, 0x3F);
+        assert_eq!(e.buf, [0x83, 0xE2, 0x3F], "and rdx, 0x3F -> 3B and edx, 0x3F");
+        e.buf.clear();
+        e.alu_ri(AluOp::And, RAX, 0x1234_5678);
+        assert_eq!(
+            e.buf,
+            [0x25, 0x78, 0x56, 0x34, 0x12],
+            "and rax, +imm32 -> 5B and eax, imm32"
+        );
+        // Verify 2-op [And(0..=127), CmpRI(0..=127)] tag-check pair emits 6B instead of 8B.
+        let mut st = OpsState {
+            labels: Vec::new(),
+            fix_pos: Vec::new(),
+            fix_label: Vec::new(),
+            sp_pcs: Vec::new(),
+            relocs: Vec::new(),
+            func_fixups: Vec::new(),
+            sym_fixups: Vec::new(),
+            saved_csr_mask: 0,
+            bad: false,
+        };
+        let ops = [
+            MachOp::AluRI { op: AluOp::And, dst: 2, imm: 0x3F },
+            MachOp::CmpRI { a: 2, imm: 0x0B },
+        ];
+        e.buf.clear();
+        let consumed = emit_op(&mut e, &mut st, &ops, 0, 0);
+        assert_eq!(consumed, 2);
+        assert_eq!(e.buf, [0x83, 0xE2, 0x3F, 0x83, 0xFA, 0x0B]);
+    }
 
     #[test]
     fn call_outliner_rejects_rsp_value_operands_cmprr_and_divrem() {
