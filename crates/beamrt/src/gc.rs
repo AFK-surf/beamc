@@ -915,6 +915,16 @@ impl Collector {
     /// without bloating `Collector::scan` or `collect_inner`.
     #[inline(never)]
     fn evacuate_non_immed(&mut self, slot: &mut u64) {
+        self.evacuate_non_immed_impl::<false>(slot);
+    }
+
+    #[inline(never)]
+    fn evacuate_non_immed_to_old(&mut self, slot: &mut u64) {
+        self.evacuate_non_immed_impl::<true>(slot);
+    }
+
+    #[inline(always)]
+    fn evacuate_non_immed_impl<const FORCE_PROMOTE: bool>(&mut self, slot: &mut u64) {
         let raw = *slot;
         let tag = raw & abi::TAG_PRIMARY_MASK;
         if tag != abi::TAG_PRIMARY_LIST && tag != abi::TAG_PRIMARY_BOXED {
@@ -927,6 +937,7 @@ impl Collector {
             }
             return;
         };
+        let promote = FORCE_PROMOTE || promote;
         if tag == abi::TAG_PRIMARY_LIST {
             unsafe {
                 let car = *src;
@@ -1007,19 +1018,17 @@ impl Collector {
         let mut spill_words = 0;
         loop {
             let mut progress = false;
-            while ys < self.to.top {
-                let upto = self.to.top;
-                unsafe { heap::scan_range_with(ys, upto, |w| self.evacuate_child(w)) };
-                ys = upto;
-                progress = true;
-            }
+            // Scan newly promoted old-gen objects first and promote their unforwarded
+            // children directly into `old`, preserving the old->old generational invariant
+            // and avoiding unnecessary `old_has_young` fullsweep retries.
             while os < self.old_top {
                 let upto = self.old_top;
                 unsafe {
                     heap::scan_range_with(os, upto, |w| {
                         if !Eterm(*w).is_immed() {
-                            self.evacuate_non_immed(w);
-                            // A forwarded child may have reached to-space through another root.
+                            self.evacuate_non_immed_to_old(w);
+                            // A child already forwarded to young to-space (or spilled out
+                            // of a full old block) still triggers the safe fullsweep retry.
                             if !self.old_has_young && !self.stable_root_non_immed(Eterm(*w)) {
                                 self.old_has_young = true;
                             }
@@ -1027,6 +1036,12 @@ impl Collector {
                     })
                 };
                 os = upto;
+                progress = true;
+            }
+            while ys < self.to.top {
+                let upto = self.to.top;
+                unsafe { heap::scan_range_with(ys, upto, |w| self.evacuate_child(w)) };
+                ys = upto;
                 progress = true;
             }
             while let Some((start, used)) = self.to.spill.chunk(spill_index) {
@@ -1352,12 +1367,18 @@ fn collect_inner(
             // Young space can include a one-off evacuation or allocation reserve.
             // Give the first old block 2x headroom for multiple promotions so steady-state
             // message/queue processes do not hit `free_old < promote_bound` on the very
-            // next minor collection, but cap the speculative headroom at the top of the
-            // small-block pool (`SMALL_LADDER_MAX_WORDS`, below `POOL_MIN_WORDS`) so it
-            // never crosses into `mmap`ed large blocks.
+            // next minor collection. Cap speculative headroom at `SMALL_LADDER_MAX_WORDS`
+            // when `promote_bound` fits in the small-block pool (avoiding small->mmap
+            // crossings), and at `LOCAL_MAX_BLOCK_WORDS` (1 MiB, per-scheduler TLS pool)
+            // when `promote_bound` is already in the mapped large-block tier.
+            let cap = if promote_bound <= crate::process::SMALL_LADDER_MAX_WORDS {
+                crate::process::SMALL_LADDER_MAX_WORDS
+            } else {
+                crate::heap::LOCAL_MAX_BLOCK_WORDS
+            };
             let old_headroom = promote_bound
                 .saturating_mul(2)
-                .min(crate::process::SMALL_LADDER_MAX_WORDS)
+                .min(cap)
                 .max(promote_bound);
             new_old_words = next_heap_size(old_headroom.max(p.heap.min_heap));
         } else if free_old < promote_bound {
@@ -1497,6 +1518,16 @@ fn collect_inner(
         copied: 0,
         retired,
     };
+    debug_assert!(
+        c.from.len() > 2
+            || c.from.iter().all(|&(s, e, promote)| {
+                (s == c.last_from_start && e - s == c.last_from_bytes && promote == c.last_from_promote)
+                    || (s == c.last_from2_start
+                        && e - s == c.last_from2_bytes
+                        && promote == c.last_from2_promote)
+            }),
+        "Collector 2-slot MRU must cover all ranges when from.len() <= 2"
+    );
     let old_scan_start = old_top;
 
     // ---- roots ----
@@ -2033,8 +2064,11 @@ mod mailbox_collection_tests {
         let parent = heap::make_tuple(&mut p, &[Eterm::NIL]);
         p.heap.high_water = p.ctx.heap_top as usize;
         let child = heap::make_tuple(&mut p, &[Eterm::small(42)]);
-        // Deliberately manufacture a mixed-age reference for this collector test.
+        // Deliberately manufacture a mixed-age reference where another root forwards `child`
+        // into young to-space before `parent` is scanned in old-gen, verifying the safety-net
+        // fullsweep rescan still fires.
         unsafe { *parent.boxed_ptr().add(1) = child.0 };
+        p.roots.push(child);
         p.mbox.push(
             OwnedTerm {
                 term: parent,
@@ -2045,6 +2079,7 @@ mod mailbox_collection_tests {
         collect(&mut p, 0, false);
         assert_eq!(p.heap.gc_count, 2);
         assert!(p.heap.old.is_none());
+        p.roots.clear();
         collect(&mut p, 0, false);
         let live = p.mbox.peek().expect("live composite message");
         assert_eq!(live.word_term(0).word_term(0), Eterm::small(42));
@@ -2095,6 +2130,59 @@ mod mailbox_collection_tests {
         let child = Eterm(root).word_term(0);
         assert!(!c.stable_root(child));
         assert_eq!(child.word_term(0), Eterm::small(42));
+    }
+
+    #[test]
+    fn promoted_parent_promotes_young_child_directly_into_old_without_rescan() {
+        let mut young = HeapFrag::new();
+        // Place parent below promote_limit and child above promote_limit in the same young block.
+        let parent = heap::make_tuple(&mut young, &[Eterm::NIL]);
+        let child = heap::make_tuple(&mut young, &[Eterm::small(99)]);
+        unsafe { *parent.boxed_ptr().add(1) = child.0 };
+        let child_ptr = child.boxed_ptr();
+        let (base, words) = young.chunks_info()[0];
+        let old = Block::new(8);
+        let block = Block::new(8);
+        let top = block.start();
+        let end = block.end();
+        let mut c = Collector {
+            from: Vec::new(),
+            from_start: 0,
+            from_bytes: 0,
+            last_from_start: 0,
+            last_from_bytes: 0,
+            last_from_promote: false,
+            last_from2_start: 0,
+            last_from2_bytes: 0,
+            last_from2_promote: false,
+            promote_limit: child_ptr as usize, // parent < promote_limit, child >= promote_limit
+            young_start: base as usize,
+            young_bytes: words * 8,
+            to_start: top as usize,
+            to: ToSpace {
+                block,
+                top,
+                end,
+                spill: HeapFrag::new(),
+            },
+            old_top: old.start(),
+            old_end: old.end(),
+            old_start: old.start() as usize,
+            old_has_young: false,
+            copied: 0,
+            retired: None,
+        };
+        let mut root = parent.0;
+        c.evacuate(&mut root);
+        assert!(c.stable_root(Eterm(root)));
+        c.scan(old.start());
+        assert!(
+            !c.old_has_young,
+            "unforwarded young child of promoted parent should promote straight into old"
+        );
+        let child = Eterm(root).word_term(0);
+        assert!(c.stable_root(child));
+        assert_eq!(child.word_term(0), Eterm::small(99));
     }
 
     #[test]

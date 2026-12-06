@@ -861,6 +861,12 @@ arith_helper!(beamrt_bif_int_div, div_impl, bif::int_div, "`A div B`.");
 arith_helper!(beamrt_bif_rem, rem_impl, bif::rem, "`A rem B`.");
 arith_helper!(beamrt_bif_fdiv, fdiv_impl, bif::fdiv, "`A / B`.");
 
+/// Cross-crate contract (`beamc-core::encode::function_meta::rt_sym_needs_stack_map`):
+/// `beamrt_bif_cmp` / `cmp_impl` must NEVER allocate on the process heap, trigger GC,
+/// raise an exception, or yield/suspend. `beamc-core` relies on this invariant to omit
+/// a dedicated `StackMap`/`Pcln` entry for `beamrt_bif_cmp` callsites. If reduction
+/// preemption or heap allocation is ever added here, update `rt_sym_needs_stack_map`
+/// in `crates/beamc-core` in the same change.
 pub(crate) extern "C" fn cmp_impl(_ctx: *mut ProcessCtx, a: u64, b: u64, exact: u64) -> u64 {
     if exact != 0 {
         return (!crate::term::eq_exact(Eterm(a), Eterm(b))) as u64;
@@ -870,6 +876,7 @@ pub(crate) extern "C" fn cmp_impl(_ctx: *mut ProcessCtx, a: u64, b: u64, exact: 
 crate::os_thunk!(
     /// `beamrt_bif_cmp(ctx, A, B, Exact)`: `Exact == 0` → total term order with `==` number
     /// semantics (-1, 0, 1); `Exact != 0` → 0 iff `A =:= B` (else 1).
+    /// See `cmp_impl` for the `rt_sym_needs_stack_map` no-GC / no-alloc / no-yield contract.
     beamrt_bif_cmp => cmp_impl; (ctx: *mut ProcessCtx, a: u64, b: u64, exact: u64)
 );
 

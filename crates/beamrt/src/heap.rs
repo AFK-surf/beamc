@@ -40,7 +40,7 @@ unsafe impl Send for BlockAllocation {}
 /// Large blocks (128 KiB and above) have their own mappings, independent of the allocator.
 const POOL_MIN_WORDS: usize = 16 * 1024;
 /// Each normal scheduler keeps the small end of the mapped heap ladder warm.
-const LOCAL_MAX_BLOCK_WORDS: usize = 128 * 1024; // 1 MiB
+pub(crate) const LOCAL_MAX_BLOCK_WORDS: usize = 128 * 1024; // 1 MiB
 const POOL_MAX_BLOCKS: usize = 16;
 const POOL_MAX_WORDS: usize = 1024 * 1024; // 8 MiB
 const LOCAL_SIZE_COPIES: usize = 4;
@@ -806,30 +806,6 @@ fn is_literal_chain(addr: usize, mut area: Option<&LiteralArea>) -> bool {
     false
 }
 
-#[cfg(test)]
-#[inline]
-fn lookup_literal_slots(
-    addr: usize,
-    min: usize,
-    max: usize,
-    inline: [(usize, usize); 2],
-    overflow: Option<&LiteralArea>,
-) -> bool {
-    if addr >= max || addr < min {
-        return false;
-    }
-    if inline[0].1 != 0 && addr >= inline[0].0 && addr < inline[0].1 {
-        return true;
-    }
-    if inline[1].1 != 0 && addr >= inline[1].0 && addr < inline[1].1 {
-        return true;
-    }
-    if overflow.is_none() {
-        return false;
-    }
-    is_literal_chain(addr, overflow)
-}
-
 #[inline]
 fn is_literal_in_bounds(addr: usize) -> bool {
     let e0 = INLINE_LITERALS[0].1.load(Ordering::Acquire);
@@ -874,6 +850,10 @@ struct LiteralSnapshot {
 impl LiteralSnapshot {
     #[inline(always)]
     fn capture() -> Self {
+        // Even if a concurrent `register_literal_area` is mid-way between its `fetch_min`
+        // and `fetch_max` updates, the caller's already-constructed term cannot reference
+        // that in-flight literal area; both bounds already enclose every previously
+        // published area because `LITERAL_MIN` only decreases and `LITERAL_MAX` only increases.
         let max = LITERAL_MAX.load(Ordering::Acquire);
         let min = LITERAL_MIN.load(Ordering::Acquire);
         if max <= min {
@@ -915,50 +895,28 @@ mod literal_tests {
             });
             threads.spawn(|| register_literal_area(SECOND, 0x100));
         });
-        assert!(is_literal(FIRST));
-        assert!(is_literal(FIRST + 0xff));
-        assert!(!is_literal(FIRST + 0x100));
-        assert!(!is_literal(SECOND - 1));
-        assert!(is_literal(SECOND));
-        assert!(is_literal(SECOND + 0xff));
-        assert!(!is_literal(SECOND + 0x100));
-        // Also cover a third area beyond the two inline slots (overflow chain) and bounds outside [min, max).
+        // Cover production `is_literal`, `is_literal_in_bounds`, and `LiteralSnapshot`
+        // across inline slots 0/1, gaps, overflow chain, and out-of-bounds addresses.
         const THIRD: usize = 0x3000;
         register_literal_area(THIRD, 0x80);
-        assert!(!is_literal(FIRST - 1));
-        assert!(!is_literal(THIRD - 1));
-        assert!(is_literal(THIRD));
-        assert!(is_literal(THIRD + 0x7f));
-        assert!(!is_literal(THIRD + 0x80));
-    }
-
-    #[test]
-    fn lookup_literal_slots_deterministically_exercises_inline_gaps_and_overflow() {
-        static OVERFLOW_NODE: LiteralArea = LiteralArea {
-            start: 0x3000,
-            end: 0x3080,
-            next: None,
-        };
-        let inline = [(0x1000, 0x1100), (0x2000, 0x2100)];
-        let (min, max) = (0x1000, 0x3080);
-
-        // Outside [min, max) fast-reject.
-        assert!(!lookup_literal_slots(0x0fff, min, max, inline, Some(&OVERFLOW_NODE)));
-        assert!(!lookup_literal_slots(0x3080, min, max, inline, Some(&OVERFLOW_NODE)));
-        // Inline slot 0 and slot 1.
-        assert!(lookup_literal_slots(0x1000, min, max, inline, Some(&OVERFLOW_NODE)));
-        assert!(lookup_literal_slots(0x10ff, min, max, inline, Some(&OVERFLOW_NODE)));
-        assert!(lookup_literal_slots(0x2000, min, max, inline, Some(&OVERFLOW_NODE)));
-        assert!(lookup_literal_slots(0x20ff, min, max, inline, Some(&OVERFLOW_NODE)));
-        // Gaps between areas.
-        assert!(!lookup_literal_slots(0x1100, min, max, inline, Some(&OVERFLOW_NODE)));
-        assert!(!lookup_literal_slots(0x1fff, min, max, inline, Some(&OVERFLOW_NODE)));
-        assert!(!lookup_literal_slots(0x2100, min, max, inline, Some(&OVERFLOW_NODE)));
-        assert!(!lookup_literal_slots(0x2fff, min, max, inline, Some(&OVERFLOW_NODE)));
-        // Overflow chain hit & miss when overflow is absent.
-        assert!(lookup_literal_slots(0x3000, min, max, inline, Some(&OVERFLOW_NODE)));
-        assert!(lookup_literal_slots(0x307f, min, max, inline, Some(&OVERFLOW_NODE)));
-        assert!(!lookup_literal_slots(0x3000, min, max, inline, None));
+        let snap = LiteralSnapshot::capture();
+        for addr in [FIRST, FIRST + 0xff, SECOND, SECOND + 0xff, THIRD, THIRD + 0x7f] {
+            assert!(is_literal(addr));
+            assert!(is_literal_in_bounds(addr));
+            assert!(snap.is_literal(addr));
+        }
+        for addr in [
+            FIRST - 1,
+            FIRST + 0x100,
+            SECOND - 1,
+            SECOND + 0x100,
+            THIRD - 1,
+            THIRD + 0x80,
+        ] {
+            assert!(!is_literal(addr));
+            assert!(!is_literal_in_bounds(addr));
+            assert!(!snap.is_literal(addr));
+        }
     }
 }
 
@@ -1583,7 +1541,6 @@ fn copy_shallow_with<A: TermAlloc + ?Sized>(
     copy_shallow_unchecked(t, a)
 }
 
-#[inline(always)]
 fn copy_shallow_unchecked<A: TermAlloc + ?Sized>(t: Eterm, a: &mut A) -> Eterm {
     unsafe {
         if t.is_cons() {
@@ -1696,11 +1653,11 @@ fn plan_fragment_copy(t: Eterm, lits: &LiteralSnapshot) -> (Eterm, HeapFrag) {
     use core::mem::MaybeUninit;
 
     // Match the fragment pool ceiling so medium-sized OTP/broker messages
-    // (tuples/records/maps with up to 128 sub-objects, including embedded short lists)
+    // (tuples/records/maps with up to 112 sub-objects, including embedded lists)
     // copy in a single pass instead of overflowing to two-pass `size_compound` + `copy_sized_term`.
     const MAX_WORDS: usize = FRAG_POOL_MAX_WORDS;
     const _: () = assert!(MAX_WORDS <= u16::MAX as usize);
-    const MAX_ENTRIES: usize = 128;
+    const MAX_ENTRIES: usize = 112;
 
     #[derive(Clone, Copy)]
     struct Object {
@@ -2305,7 +2262,7 @@ mod tests {
         let medium_words = size_compound(medium, &[], 0, &lits);
         assert!((65..=256).contains(&medium_words));
 
-        // 70 nested 2-tuples (>64 objects): stays on the single-pass 128-entry plan.
+        // 70 nested 2-tuples (281 words > MAX_WORDS): exercises the word-budget overflow fallback.
         let many_elems: Vec<Eterm> = (0..70)
             .map(|i| make_tuple(&mut src, &[Eterm::small(i), Eterm::small(-i)]))
             .collect();
@@ -2325,12 +2282,32 @@ mod tests {
         let large_words = make_tuple(&mut src, &large_elems);
         assert!(size_compound(large_words, &[], 0, &lits) > 256);
 
-        // 160 nested 1-tuples (>128 objects): exercises the entry-count overflow fallback.
+        // Deterministic 65..=MAX_ENTRIES single-pass plan: 1-tuple holding a 100-element
+        // small-int list -> 101 entries and 202 words (<= MAX_WORDS = 256, <= MAX_ENTRIES = 112).
+        let list_100_elems: Vec<Eterm> = (0..100).map(Eterm::small).collect();
+        let list_100 = make_list(&mut src, &list_100_elems);
+        let single_pass_101 = make_tuple(&mut src, &[list_100]);
+        assert_eq!(size_compound(single_pass_101, &[], 0, &lits), 202);
+
+        // Deterministic `tail == MAX_ENTRIES` overflow BEFORE `words > MAX_WORDS`:
+        // 115-tuple of 1-word empty tuples `{}` -> 116 entries (> 112) and 231 words (<= 256).
+        let empty_tup = make_tuple(&mut src, &[]);
+        let entry_overflow_116 = make_tuple(&mut src, &vec![empty_tup; 115]);
+        assert_eq!(size_compound(entry_overflow_116, &[], 0, &lits), 231);
+
+        // Also cover word-budget overflow with >128 objects (160 1-tuples = 481 words).
         let leaf = make_tuple(&mut src, &[Eterm::small(7)]);
-        let plan_96 = make_tuple(&mut src, &vec![leaf; 96]);
         let over_160 = make_tuple(&mut src, &vec![leaf; 160]);
 
-        for root in [medium, with_list, many_objs, large_words, plan_96, over_160] {
+        for root in [
+            medium,
+            with_list,
+            many_objs,
+            large_words,
+            single_pass_101,
+            entry_overflow_116,
+            over_160,
+        ] {
             let expected = size_compound(root, &[], 0, &lits);
             assert_eq!(size_of_term(root), expected);
             let (copy, frag) = copy_to_frag(root);
