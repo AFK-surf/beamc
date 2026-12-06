@@ -1,9 +1,12 @@
 //! Process mailboxes.
 //!
-//! * [`SignalQueue`] — lock-free MPSC inbound queue (Treiber push, consumer takes the whole
-//!   chain with one `swap` and reverses it, preserving per-sender order). All signals of a
-//!   process (messages, EEP-76 priority messages, exits, links, monitors) share one queue so
-//!   signal order is kept; a priority counter makes the receiver fetch them before scanning on.
+//! * [`SignalQueue`] — 16-byte MPSC inbound queue that serializes head publish/detach with
+//!   a short critical-section 1-bit lock in `state` (eliminating ABA and pointer-provenance
+//!   risks), uses a lock-free `SeqCst` count check for empty-queue fast paths and Dekker wakeup
+//!   ordering, and batches node-pool overflow/refill across threads through a bounded
+//!   `NODE_DEPOT`. All signals of a process (messages, EEP-76 priority messages, exits, links,
+//!   monitors) share one queue so signal order is kept; a priority counter makes the receiver
+//!   fetch them before scanning on.
 //! * [`MsgQueue`] — the receiver-private message queue with two intrusive lists in a slab:
 //!   the priority sub-queue (always scanned first) and the ordinary queue. Selective
 //!   receive keeps one cursor per list ("next unexamined node"), so newly arriving messages
@@ -14,9 +17,9 @@
 use crate::heap::{HeapFrag, OwnedTerm};
 use crate::term::Eterm;
 use std::alloc::{alloc, dealloc, Layout};
-use std::cell::RefCell;
+use std::cell::{RefCell, UnsafeCell};
 use std::ptr;
-use std::sync::atomic::{AtomicPtr, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 pub enum ExitKind {
@@ -216,11 +219,24 @@ impl Drop for DrainGuard {
     }
 }
 
-/// Lock-free multi-producer single-consumer queue.
+const SIGNAL_LOCKED: usize = 1;
+const SIGNAL_COUNT_SHIFT: usize = 1;
+const SIGNAL_COUNT_ONE: usize = 1 << SIGNAL_COUNT_SHIFT;
+
+/// Multi-producer single-consumer inbound signal queue (16 bytes, fitting `Shared`'s
+/// 64-byte write-hot cache line).
+///
+/// Head publish and whole-chain detach are serialized by a 1-bit lock in `state`
+/// (eliminating Treiber-stack ABA and pointer-provenance hazards when nodes are recycled
+/// across threads via [`NODE_DEPOT`]). Empty-queue checks are lock-free via the upper
+/// 63-bit count in `state` (`SeqCst`, preserving the scheduler's Dekker wakeup protocol).
 pub struct SignalQueue {
-    head: AtomicPtr<Node>,
-    len: AtomicUsize,
+    head: UnsafeCell<*mut Node>,
+    /// Bit 0: `SIGNAL_LOCKED`. Upper bits (`>> 1`): exact pending count, updated only under lock.
+    state: AtomicUsize,
 }
+
+const _: () = assert!(core::mem::size_of::<SignalQueue>() == 16);
 
 unsafe impl Send for SignalQueue {}
 unsafe impl Sync for SignalQueue {}
@@ -234,37 +250,73 @@ impl Default for SignalQueue {
 impl SignalQueue {
     pub const fn new() -> Self {
         SignalQueue {
-            head: AtomicPtr::new(ptr::null_mut()),
-            len: AtomicUsize::new(0),
+            head: UnsafeCell::new(ptr::null_mut()),
+            state: AtomicUsize::new(0),
         }
     }
-    /// Pushes a signal (any thread).
-    pub fn push(&self, sig: Signal) {
-        let node = alloc_signal_node(sig);
-        self.len.fetch_add(1, Ordering::Relaxed);
-        let mut head = self.head.load(Ordering::Relaxed);
+
+    #[inline]
+    fn lock_head(&self) -> usize {
+        let mut spins = 0u32;
         loop {
-            unsafe { (*node).next = head };
-            match self
-                .head
-                .compare_exchange_weak(head, node, Ordering::SeqCst, Ordering::Relaxed)
-            {
-                Ok(_) => return,
-                Err(h) => head = h,
+            let cur = self.state.load(Ordering::Relaxed);
+            if cur & SIGNAL_LOCKED == 0 {
+                if self
+                    .state
+                    .compare_exchange_weak(
+                        cur,
+                        cur | SIGNAL_LOCKED,
+                        Ordering::Acquire,
+                        Ordering::Relaxed,
+                    )
+                    .is_ok()
+                {
+                    return cur;
+                }
+            } else if spins < 16 {
+                spins += 1;
+                core::hint::spin_loop();
+            } else {
+                std::thread::yield_now();
             }
         }
     }
+
+    /// Pushes a signal (any thread).
+    pub fn push(&self, sig: Signal) {
+        let node = alloc_signal_node(sig);
+        let cur = self.lock_head();
+        // SAFETY: `SIGNAL_LOCKED` gives exclusive access to `self.head`; `node` is uniquely owned.
+        unsafe {
+            let head = self.head.get();
+            (*node).next = *head;
+            *head = node;
+        }
+        // Release lock and increment count in one `SeqCst` store (Dekker wakeup ordering).
+        self.state.store(cur + SIGNAL_COUNT_ONE, Ordering::SeqCst);
+    }
+
     #[inline]
     pub fn is_empty(&self) -> bool {
-        self.head.load(Ordering::SeqCst).is_null()
+        (self.state.load(Ordering::SeqCst) >> SIGNAL_COUNT_SHIFT) == 0
     }
+
     pub fn approx_len(&self) -> usize {
-        self.len.load(Ordering::Relaxed)
+        self.state.load(Ordering::Relaxed) >> SIGNAL_COUNT_SHIFT
     }
+
     /// Drains every pending signal in arrival order without allocating a `Vec`,
-    /// recycling nodes into the calling thread's local pool. Returns the count drained.
+    /// recycling nodes into the calling thread's local pool (overflow batched to `NODE_DEPOT`).
+    /// Returns the count drained.
     pub fn drain_all(&self, mut visit: impl FnMut(Signal)) -> usize {
-        let mut p = self.head.swap(ptr::null_mut(), Ordering::SeqCst);
+        if (self.state.load(Ordering::SeqCst) >> SIGNAL_COUNT_SHIFT) == 0 {
+            return 0;
+        }
+        let _cur = self.lock_head();
+        // SAFETY: `SIGNAL_LOCKED` gives exclusive access to `self.head`.
+        let mut p = unsafe { core::mem::replace(&mut *self.head.get(), ptr::null_mut()) };
+        // Release lock and clear count to 0 in one `SeqCst` store.
+        self.state.store(0, Ordering::SeqCst);
         if p.is_null() {
             return 0;
         }
@@ -279,7 +331,6 @@ impl SignalQueue {
             p = next;
             count += 1;
         }
-        self.len.fetch_sub(count, Ordering::Relaxed);
         let mut guard = DrainGuard { cur: rev };
         while !guard.cur.is_null() {
             let cur = guard.cur;
@@ -1122,35 +1173,52 @@ mod tests {
             len: AtomicUsize::new(0),
         };
         let layout = Layout::new::<Node>();
-        let alloc_raw = || unsafe {
-            let p = alloc(layout) as *mut Node;
-            assert!(!p.is_null());
-            p
-        };
-        let batch: Vec<*mut Node> = (0..40).map(|_| alloc_raw()).collect();
-        let addrs: std::collections::HashSet<usize> = batch.iter().map(|&p| p as usize).collect();
-        depot.put_batch(batch.into_iter());
-        assert_eq!(depot.len.load(Ordering::Relaxed), 40);
+        let total = NODE_DEPOT_MAX + 64;
 
-        let mut local = Vec::new();
-        let first = depot.refill(&mut local).expect("refill returns one node");
-        assert!(addrs.contains(&(first as usize)));
-        assert_eq!(local.len(), NODE_POOL_MAX / 2);
-        assert!(local.iter().all(|&p| addrs.contains(&(p as usize))));
-        assert_eq!(depot.len.load(Ordering::Relaxed), 40 - 1 - NODE_POOL_MAX / 2);
+        let sent_addrs: std::collections::HashSet<usize> = std::thread::scope(|s| {
+            let t1 = s.spawn(|| {
+                let batch: Vec<*mut Node> = (0..total)
+                    .map(|_| unsafe {
+                        let p = alloc(layout) as *mut Node;
+                        assert!(!p.is_null());
+                        p
+                    })
+                    .collect();
+                let addrs: std::collections::HashSet<usize> =
+                    batch.iter().map(|&p| p as usize).collect();
+                assert_eq!(addrs.len(), total);
+                // Overflow beyond NODE_DEPOT_MAX (64 nodes) must be freed outside the lock.
+                depot.put_batch(batch.into_iter());
+                assert_eq!(depot.len.load(Ordering::Relaxed), NODE_DEPOT_MAX);
+                addrs
+            });
+            t1.join().unwrap()
+        });
 
-        // Free all allocated test nodes cleanly.
-        unsafe { dealloc(first.cast(), layout) };
-        for p in local {
-            unsafe { dealloc(p.cast(), layout) };
-        }
-        let mut rest = Vec::new();
-        while let Some(p) = depot.refill(&mut rest) {
-            unsafe { dealloc(p.cast(), layout) };
-            for q in rest.drain(..) {
-                unsafe { dealloc(q.cast(), layout) };
-            }
-        }
-        assert_eq!(depot.len.load(Ordering::Relaxed), 0);
+        // A separate thread drains the bounded depot via batched refills and verifies
+        // every returned pointer is distinct and came from the producer thread.
+        std::thread::scope(|s| {
+            let t2 = s.spawn(|| {
+                let mut seen = std::collections::HashSet::with_capacity(NODE_DEPOT_MAX);
+                let mut local = Vec::new();
+                let mut batches = 0usize;
+                while let Some(first) = depot.refill(&mut local) {
+                    batches += 1;
+                    assert!(local.len() <= NODE_POOL_MAX / 2);
+                    assert!(sent_addrs.contains(&(first as usize)));
+                    assert!(seen.insert(first as usize));
+                    unsafe { dealloc(first.cast(), layout) };
+                    for p in local.drain(..) {
+                        assert!(sent_addrs.contains(&(p as usize)));
+                        assert!(seen.insert(p as usize));
+                        unsafe { dealloc(p.cast(), layout) };
+                    }
+                }
+                assert!(batches > 1);
+                assert_eq!(seen.len(), NODE_DEPOT_MAX);
+                assert_eq!(depot.len.load(Ordering::Relaxed), 0);
+            });
+            t2.join().unwrap();
+        });
     }
 }
