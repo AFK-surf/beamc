@@ -201,6 +201,10 @@ pub enum GcRootKind {
 pub enum GcLocKind {
     PhysReg = 0,
     StackSlot = 1,
+    /// Per-frame metadata root: `reg_or_slot` carries the `u8` bitmask of canonical
+    /// callee-saved GPRs saved by this frame's prologue (x86-64: bits 0..3 = rbx/rbp/r12;
+    /// AArch64: bits 0..7 = x19..x25).
+    SavedCsrMask = 2,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

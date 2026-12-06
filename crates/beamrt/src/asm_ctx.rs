@@ -25,8 +25,8 @@
 
 use crate::mailbox::scan_layout as scan;
 use crate::process::{
-    ProcessCtx, OFF_RESUME_ARGS, OFF_RESUME_FN, OFF_RET_VAL, OFF_SWITCH_SP, OFF_YIELD_REASON,
-    Y_EXIT,
+    ProcessCtx, OFF_CS_REGS, OFF_RESUME_ARGS, OFF_RESUME_FN, OFF_RET_VAL, OFF_SWITCH_SP,
+    OFF_YIELD_REASON, Y_EXIT,
 };
 use crate::term::local_fun_layout;
 use beamc_core::abi;
@@ -1035,6 +1035,9 @@ unsafe extern "C" fn return_to_compiled() {
         "mov rsp, [r15 + {ssp}]",
         "mov r13, [r15 + {heap}]",
         "mov r14, [r15 + {reds}]",
+        "mov rbx, [r15 + {cs}]",
+        "mov rbp, [r15 + {cs} + 8]",
+        "mov r12, [r15 + {cs} + 16]",
         "push qword ptr [r15 + {spc}]",
         "ret",
         "ud2",
@@ -1042,6 +1045,7 @@ unsafe extern "C" fn return_to_compiled() {
         spc = const abi::CTX_OFF_SAVED_PC,
         heap = const abi::CTX_OFF_HEAP_TOP,
         reds = const abi::CTX_OFF_REDS_LEFT,
+        cs = const OFF_CS_REGS,
     )
 }
 
@@ -1053,6 +1057,11 @@ unsafe extern "C" fn return_to_compiled() {
         "mov sp, x9",
         "ldr x26, [x28, #{heap}]",
         "ldr x27, [x28, #{reds}]",
+        "add x9, x28, #{cs}",
+        "ldp x19, x20, [x9, #0]",
+        "ldp x21, x22, [x9, #16]",
+        "ldp x23, x24, [x9, #32]",
+        "ldr x25, [x9, #48]",
         "ldr x30, [x28, #{spc}]",
         "ret",
         "brk #0",
@@ -1060,6 +1069,7 @@ unsafe extern "C" fn return_to_compiled() {
         spc = const abi::CTX_OFF_SAVED_PC,
         heap = const abi::CTX_OFF_HEAP_TOP,
         reds = const abi::CTX_OFF_REDS_LEFT,
+        cs = const OFF_CS_REGS,
     )
 }
 
@@ -1715,14 +1725,20 @@ macro_rules! compiled_thunks {
                 "movaps xmm0, [rsp + 16]",
                 "mov r9, [rsp + 8]",
                 "mov r8, [rsp + 0]",
-                "jmp {resume}",
+                // Return directly without touching `Process::cs_regs`: `cmp_impl` never
+                // allocates, GCs or suspends, and System V preserves `rbx`/`rbp`/`r12`.
+                "mov rsp, [r15 + {ssp}]",
+                "mov r13, [r15 + {heap}]",
+                "mov r14, [r15 + {reds}]",
+                "push qword ptr [r15 + {spc}]",
+                "ret",
+                "ud2",
                 spc = const abi::CTX_OFF_SAVED_PC,
                 ssp = const abi::CTX_OFF_SAVED_SP,
                 heap = const abi::CTX_OFF_HEAP_TOP,
                 reds = const abi::CTX_OFF_REDS_LEFT,
                 os_sp = const abi::CTX_OFF_SCHED_OS_SP,
                 helper = sym crate::exports::cmp_impl,
-                resume = sym return_to_compiled,
             );
             #[cfg(target_arch = "aarch64")]
             core::arch::naked_asm!(
@@ -3628,6 +3644,9 @@ macro_rules! compiled_thunks {
                 "mov [r15 + {ssp}], rsp",
                 "mov [r15 + {heap}], r13",
                 "mov [r15 + {reds}], r14",
+                "mov [r15 + {cs}], rbx",
+                "mov [r15 + {cs} + 8], rbp",
+                "mov [r15 + {cs} + 16], r12",
                 "mov rsp, [r15 + {os_sp}]",
                 "and rsp, -16",
                 "mov rdi, r15",
@@ -3637,6 +3656,7 @@ macro_rules! compiled_thunks {
                 ssp = const abi::CTX_OFF_SAVED_SP,
                 heap = const abi::CTX_OFF_HEAP_TOP,
                 reds = const abi::CTX_OFF_REDS_LEFT,
+                cs = const OFF_CS_REGS,
                 os_sp = const abi::CTX_OFF_SCHED_OS_SP,
                 helper = sym $helper,
                 resume = sym return_to_compiled,
@@ -3649,6 +3669,11 @@ macro_rules! compiled_thunks {
                 "str x9, [x28, #{ssp}]",
                 "str x26, [x28, #{heap}]",
                 "str x27, [x28, #{reds}]",
+                "add x9, x28, #{cs}",
+                "stp x19, x20, [x9, #0]",
+                "stp x21, x22, [x9, #16]",
+                "stp x23, x24, [x9, #32]",
+                "str x25, [x9, #48]",
                 "ldr x9, [x28, #{os_sp}]",
                 "mov sp, x9",
                 "mov x0, x28",
@@ -3658,6 +3683,7 @@ macro_rules! compiled_thunks {
                 ssp = const abi::CTX_OFF_SAVED_SP,
                 heap = const abi::CTX_OFF_HEAP_TOP,
                 reds = const abi::CTX_OFF_REDS_LEFT,
+                cs = const OFF_CS_REGS,
                 os_sp = const abi::CTX_OFF_SCHED_OS_SP,
                 helper = sym $helper,
                 resume = sym return_to_compiled,

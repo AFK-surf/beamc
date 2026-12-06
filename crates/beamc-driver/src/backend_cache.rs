@@ -1051,6 +1051,7 @@ fn put_root(w: &mut W, x: &StackMapRoot) {
     w.u8(match loc_kind {
         GcLocKind::PhysReg => 0,
         GcLocKind::StackSlot => 1,
+        GcLocKind::SavedCsrMask => 2,
     });
     w.u8(match root_kind {
         GcRootKind::TaggedTerm => 0,
@@ -1065,6 +1066,7 @@ fn get_root(r: &mut R) -> Option<StackMapRoot> {
         loc_kind: match r.u8()? {
             0 => GcLocKind::PhysReg,
             1 => GcLocKind::StackSlot,
+            2 => GcLocKind::SavedCsrMask,
             _ => return None,
         },
         root_kind: match r.u8()? {
