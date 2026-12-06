@@ -1094,4 +1094,232 @@ theorem compactProduction : opt.rewrite.remove_unreachable merged = ok compacted
 
 end Branch
 
+namespace TailCall
+
+private def label (n : U64) : beam.BeamInstr := ⟨1#u16, vec [.Unsigned n]⟩
+
+private def funcInfo (fn : U32) : beam.BeamInstr :=
+  ⟨2#u16, vec [.Atom 0#u32, .Atom fn, .Unsigned 1#u64]⟩
+
+def bytecode : beam.BeamInstr := ⟨6#u16, vec [.Unsigned 1#u64, .Label 4#u32]⟩
+
+def beamModule : beam.BeamModule :=
+  { fixture with
+    atoms := vec ["m", "f", "g", "load_nif"]
+    code := vec [label 1#u64, funcInfo 1#u32, label 2#u64, bytecode,
+      label 3#u64, funcInfo 2#u32, label 4#u64, ⟨19#u16, vec []⟩, ⟨3#u16, vec []⟩]
+    label_count := 5#u32
+    function_count := 2#u32 }
+
+def beamProgram : BeamcCore.Lift.beam.BeamProgram := ⟨vec [beamModule]⟩
+
+def caller : ssa.SsaFunction :=
+  { echoFn with blocks := vec [echoFn.blocks.val[0],
+      { echoFn.blocks.val[1] with term := .TailCallDirect 1#u32 (vec [1#u32]) }] }
+
+def callee : ssa.SsaFunction := { echoFn with id := 1#u32, fun_atom := 33#u32 }
+
+def core (atoms : alloc.vec.Vec String) : ssa.SsaProgram :=
+  { echoCore atoms with functions := vec [caller, callee] }
+
+def functions : alloc.vec.Vec ssa.SsaFunction := vec [caller, callee]
+
+def pools : alloc.vec.Vec (alloc.vec.Vec ssa.LitNode) := vec [vec [], vec []]
+
+def atoms : List String :=
+  echoAtoms.take 33 ++ ["g", "load_nif"]
+
+structure Prepared where
+  plan : LiftPlan
+  context : ssa.program.ModCtx
+  ready : lift_prepare beamProgram = ok (.Ok plan)
+  moduleAt : plan.prog.modules.val = [beamModule]
+  contextAt : plan.ctx.mods.val = [context]
+  moduleName : context.mod_atom.val = 31
+  atomNames : plan.ctx.atoms.names.val = atoms
+  noLiterals : plan.literals.val = []
+
+private noncomputable def prepared32 (bits : System.Platform.numBits = 32) : Prepared := by
+  exact ⟨_, _, by conv_lhs => cbv, rfl, rfl, rfl, rfl, rfl⟩
+
+private noncomputable def prepared64 (bits : System.Platform.numBits = 64) : Prepared := by
+  exact ⟨_, _, by conv_lhs => cbv, rfl, rfl, rfl, rfl, rfl⟩
+
+def Compiles : Prop :=
+  ∃ prep : Prepared,
+    lift_planned prep.plan 0#usize = ok (.Ok (caller, vec [])) ∧
+    lift_planned prep.plan 1#usize = ok (.Ok (callee, vec [])) ∧
+    lift_finish prep.plan functions pools = ok (.Ok (core prep.plan.ctx.atoms.names))
+
+private theorem compiles32 (bits : System.Platform.numBits = 32) : Compiles := by
+  let prep := prepared32 bits
+  refine ⟨prep, ?_, ?_, ?_⟩
+  · conv_lhs => cbv
+    finish_lift_reduction
+  · conv_lhs => cbv
+    finish_lift_reduction
+  · conv_lhs => cbv
+    with_unfolding_all rfl
+
+private theorem compiles64 (bits : System.Platform.numBits = 64) : Compiles := by
+  let prep := prepared64 bits
+  refine ⟨prep, ?_, ?_, ?_⟩
+  · conv_lhs => cbv
+    finish_lift_reduction
+  · conv_lhs => cbv
+    finish_lift_reduction
+  · conv_lhs => cbv
+    with_unfolding_all rfl
+
+theorem compiles : Compiles :=
+  System.Platform.numBits_eq.elim compiles32 compiles64
+
+def mergedCallee : ssa.SsaFunction := { echoMergedFn with id := 1#u32, fun_atom := 33#u32 }
+
+def compactedCallee : ssa.SsaFunction :=
+  { mergedCallee with blocks := vec [mergedCallee.blocks.val[0]] }
+
+theorem merge_callee : opt.rewrite.merge_blocks callee = ok (1#u32, mergedCallee) := by
+  rcases System.Platform.numBits_eq with bits | bits
+  all_goals
+    conv_lhs => cbv
+    with_unfolding_all rfl
+
+theorem compact_callee : opt.rewrite.remove_unreachable mergedCallee = ok compactedCallee := by
+  rcases System.Platform.numBits_eq with bits | bits
+  all_goals
+    conv_lhs => cbv
+    with_unfolding_all rfl
+
+
+private def calleeInput (plan : LiftPlan) (mc : ssa.program.ModCtx) : LiftInput :=
+  ⟨alloc.vec.Vec.deref plan.ctx.atoms.names, plan.ctx.extra, beamModule, mc, alloc.vec.Vec.deref (vec [])⟩
+
+private def calleeInfo : ssa.program.FuncInfo :=
+  ⟨0#u32, 4#usize, 5#usize, 8#usize, 33#u32, 1#u32⟩
+
+private def calleeSplit (l : LiftInput) : FnLift :=
+  let none := BeamcCore.Lift.ssa.program.NONE
+  { LiftFunction.initialState l calleeInfo (vec [none, none, none, 0#u32, 1#u32]) with
+    lit_base := 0#u32, bstart := vec [4#usize, 6#usize], bend := vec [6#usize, 8#usize] }
+
+private def calleeLayout (l : LiftInput) : FnLift :=
+  { calleeSplit l with lay := ⟨3#u32, 0#u32, 0#u32⟩ }
+
+private def calleeEffects (l : LiftInput) : FnLift :=
+  { calleeLayout l with effs := vec [echoEffect, { echoEffect with terminator := true },
+    echoEffect, { echoEffect with uses := vec [0#u32], terminator := true }] }
+
+private def calleeHandlers (l : LiftInput) : FnLift :=
+  { calleeEffects l with entry_state := vec [some (vec []), some (vec [])] }
+
+private def calleeAnalyzed (l : LiftInput) : FnLift :=
+  { calleeHandlers l with live := vec [0#u64, 1#u64] }
+
+private def calleeScheduled (l : LiftInput) : FnLift :=
+  { calleeAnalyzed l with
+    blocks := vec [echoRawEntry, ⟨1#u32, vec [], vec [], .Unreachable⟩, echoRawBefore]
+    val_types := vec [.Term, .Term]
+    ssa_of := vec [1#u32, 2#u32]
+    param_regs := vec [vec [], vec [0#u32]]
+    regs := vec [some 0#u32, none, none] }
+
+private def calleeAfterInfo (l : LiftInput) : FnLift :=
+  { calleeScheduled l with
+    blocks := vec [echoRawEntry, echoRawDead, echoRawBefore]
+    val_types := vec [.Term, .Term, .Term]
+    regs := vec [none, none, none] }
+
+def returnCursor (plan : LiftPlan) (mc : ssa.program.ModCtx) : FnLift :=
+  { calleeAfterInfo (calleeInput plan mc) with regs := vec [some 1#u32, none, none], cur := some 2#u32 }
+
+private def calleeEmitted (plan : LiftPlan) (mc : ssa.program.ModCtx) : FnLift :=
+  { returnCursor plan mc with blocks := echoRawBlocks, cur := none }
+
+private theorem calleeAnalysis (plan : LiftPlan) (mc : ssa.program.ModCtx) :
+    LiftFunction.Prepared (calleeInput plan mc) calleeInfo (calleeAnalyzed (calleeInput plan mc)) := by
+  let l := calleeInput plan mc
+  rcases System.Platform.numBits_eq with bits | bits <;>
+    refine ⟨vec (List.replicate 5 BeamcCore.Lift.ssa.program.NONE), calleeSplit l, calleeLayout l,
+      calleeEffects l, calleeEffects l, calleeHandlers l, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  all_goals
+    conv_lhs => cbv
+    with_unfolding_all rfl
+
+private theorem calleeFirstBlock (plan : LiftPlan) (mc : ssa.program.ModCtx) :
+    FnLift.lift_block (calleeScheduled (calleeInput plan mc)) (calleeInput plan mc) 0#usize =
+      ok (.Ok (), calleeAfterInfo (calleeInput plan mc)) := by
+  rcases System.Platform.numBits_eq with bits | bits
+  all_goals
+    conv_lhs => cbv
+    finish_lift_reduction
+
+private theorem calleeReturnBlock (plan : LiftPlan) (mc : ssa.program.ModCtx) :
+    FnLift.lift_block (calleeAfterInfo (calleeInput plan mc)) (calleeInput plan mc) 1#usize =
+      ok (.Ok (), calleeEmitted plan mc) := by
+  rcases System.Platform.numBits_eq with bits | bits
+  all_goals
+    conv_lhs => cbv
+    finish_lift_reduction
+
+private theorem calleeEmitAll (plan : LiftPlan) (mc : ssa.program.ModCtx) :
+    FnLift.lift_all (calleeAnalyzed (calleeInput plan mc)) (calleeInput plan mc) =
+      ok (.Ok (), calleeEmitted plan mc) := by
+  rcases System.Platform.numBits_eq with bits | bits
+  all_goals
+    conv_lhs => cbv
+    finish_lift_reduction
+
+private theorem calleeStarted (plan : LiftPlan) (mc : ssa.program.ModCtx) :
+    LiftLiteral.BlockStarts (calleeAfterInfo (calleeInput plan mc)) 1#usize
+      (returnCursor plan mc, 7#usize) := by
+  unfold LiftLiteral.BlockStarts
+  refine ⟨vec [none, none, none], ?_, ?_⟩
+  all_goals
+    rcases System.Platform.numBits_eq with bits | bits
+    all_goals
+      conv_lhs => cbv
+      with_unfolding_all rfl
+
+private theorem calleeReturnSteps (plan : LiftPlan) (mc : ssa.program.ModCtx) :
+    LiftCfgSim.EmissionSteps (calleeInput plan mc) 1#usize
+      (returnCursor plan mc, 7#usize) (calleeEmitted plan mc, 8#usize) := by
+  refine .next (skip := 0#usize) .refl ?_ ?_ rfl
+  all_goals
+    rcases System.Platform.numBits_eq with bits | bits
+    all_goals
+      conv_lhs => cbv
+      finish_lift_reduction
+
+private theorem calleeReturnDone (plan : LiftPlan) (mc : ssa.program.ModCtx) :
+    LiftCfgSim.blockBody (calleeInput plan mc) 1#usize (calleeEmitted plan mc, 8#usize) =
+      ok (.done (.Ok (), calleeEmitted plan mc)) := by
+  rcases System.Platform.numBits_eq with bits | bits
+  all_goals
+    conv_lhs => cbv
+    with_unfolding_all rfl
+
+/-- The real callee's return cursor, with its label skipped by the production
+block scheduler and its return row numbered by the production compactor. -/
+theorem returnEmitted (plan : LiftPlan) (mc : ssa.program.ModCtx) :
+    ∃ linked : LiftMixed.LinkedLift (core plan.ctx.atoms.names) callee,
+      linked.input.m = beamModule ∧ linked.emitted.blocks = echoRawBlocks ∧
+      linked.emitsIn 1#usize 7#usize (returnCursor plan mc) := by
+  let l := calleeInput plan mc
+  have first := calleeFirstBlock plan mc
+  have last := calleeReturnBlock plan mc
+  have schedule : LiftCfgSim.FunctionEmissionSteps l (calleeScheduled l, 0#usize)
+      (calleeAfterInfo l, 1#usize) :=
+    .emit .refl ⟨1#u32, rfl, by with_unfolding_all decide⟩ first rfl
+  let linked : LiftMixed.LinkedLift (core plan.ctx.atoms.names) callee :=
+    ⟨l, calleeAnalyzed l, calleeEmitted plan mc, by simp [core, vec], ⟨calleeInfo, calleeAnalysis plan mc⟩,
+      calleeEmitAll plan mc, echoCompact, calleeScheduled l, rfl, 2#usize,
+      .emit schedule ⟨2#u32, rfl, by with_unfolding_all decide⟩ last rfl⟩
+  exact ⟨linked, rfl, rfl, 2#usize, calleeAfterInfo l, calleeEmitted plan mc,
+    (returnCursor plan mc, 7#usize), (calleeEmitted plan mc, 8#usize), schedule, last, rfl, .refl,
+    calleeStarted plan mc, .refl, calleeReturnSteps plan mc, calleeReturnDone plan mc⟩
+
+
+end TailCall
+
 end BeamcProofs.Sim.BeamToSsa.LiftOptimizedEcho.Fixture

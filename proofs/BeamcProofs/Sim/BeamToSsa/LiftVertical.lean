@@ -5,22 +5,12 @@ namespace BeamcProofs.Sim.BeamToSsa.LiftVertical
 open Spec FullMachine LiftSsaExt
 open BeamcProofs.Opt.FullPassSound (ExternalTraceRefines executionTraces)
 open BeamcProofs.Opt.Extracted.ProgramSimulation (Steps)
-open BeamcCore.Opt BeamcProofs.Opt BeamcProofs.Opt.Extracted
+open Aeneas.Std beamc_core BeamcCore.Opt BeamcProofs.Opt BeamcProofs.Opt.Extracted
 
-private def lowerBooleanSwitch (operand : FullSsa.Operand) (first second : FullVal × FullSsa.Edge)
-    (fallback : FullSsa.Edge) : Option FullSsa.Block :=
-  match first, second, fallback.arguments with
-  | (.bool true, yes), (.bool false, no), (_, .param 0) :: _
-  | (.bool false, no), (.bool true, yes), (_, .param 0) :: _ =>
-    some (.control (.condBr operand yes no))
-  | _, _, _ => none
-
-/-- Lower reference rows, unprotected fixed-class raises, and switches
-with a constant selector in place. A dynamic exact test can use the
-standard guard row when either edge falls through and neither
-edge installs parameters. A complete Boolean switch uses an ordinary
-conditional edge and can bind parameters on both exits. Its default
-must be stuck, matching the standard branch on a non-Boolean value. -/
+/-- Lower reference rows, unprotected fixed-class raises, and supported
+switches in place. A dynamic exact test can use the standard guard row
+when either edge falls through and neither edge installs parameters.
+A production conditional branch retains both of its parameterized edges. -/
 def lowerBlock (block : LiftSsaExt.Block) (pc : Nat) : Option FullSsa.Block :=
   match block with
   | .reference block => some block
@@ -38,7 +28,6 @@ def lowerBlock (block : LiftSsaExt.Block) (pc : Nat) : Option FullSsa.Block :=
         some (.prim ⟨.requireComparison .neExact [], [operand, .constant key], [], some yes.target⟩)
       else none
     else none
-  | .select .Exact operand [first, second] fallback => lowerBooleanSwitch operand first second fallback
   | _ => none
 
 /-- Keep every program counter and all linkage tables. A placeholder at an
@@ -85,34 +74,6 @@ theorem exact_branch_representable :
       omega
     rw [Array.getElem?_eq_none outside] at fetched
     cases fetched
-
-/-- The typed branch installs different values in the same live successor
-slot. Non-Boolean inputs select a statically unbound default operand. -/
-theorem boolean_branch_representable :
-    ∃ (tables : FullSsa.Program) (blocks : Nat → Array LiftSsaExt.Block),
-      let yes : FullSsa.Edge := ⟨2, [(1, .constant (.int 7))]⟩
-      let no : FullSsa.Edge := ⟨1, [(1, .constant (.int 9))]⟩
-      (LiftSsaExt.Program.extended tables blocks).fetch ⟨0, 0⟩ =
-        some (.select .Exact (.param 1) [(.bool true, yes), (.bool false, no)] ⟨1, [(0, .param 0)]⟩) ∧
-      Representable (.extended tables blocks) := by
-  let rows := fun _ : Nat =>
-    #[LiftSsaExt.Block.select .Exact (.param 1)
-      [(.bool true, ⟨2, [(1, .constant (.int 7))]⟩), (.bool false, ⟨1, [(1, .constant (.int 9))]⟩)]
-      ⟨1, [(0, .param 0)]⟩,
-      .reference (.control (.ret (.param 2))), .reference (.control (.ret (.param 2)))]
-  refine ⟨{ blocks := fun _ => #[], exports := fun _ _ _ => .undefined }, rows, rfl, ?_⟩
-  rintro ⟨module, pc⟩ row fetched
-  change (rows module)[pc]? = some row at fetched
-  have inside := (Array.getElem?_eq_some_iff.mp fetched).1
-  change pc < 3 at inside
-  rcases pc with _ | _ | _ | pc
-  · obtain rfl := Option.some.inj fetched.symm
-    rfl
-  · obtain rfl := Option.some.inj fetched.symm
-    rfl
-  · obtain rfl := Option.some.inj fetched.symm
-    rfl
-  · omega
 
 private theorem return_caller {program : LiftSsaExt.Program}
     (coverage : Representable program) (caller : Continuation) :
@@ -191,34 +152,6 @@ private theorem exec_exact_default_fallthrough {World : Type} (runtime : Runtime
         Spec.Comparison.test, successArgs, FullMachine.State.withRegs]
       cases FullMachine.jump runtime s yes.target <;> rfl
 
-private theorem exec_boolean_switch {World : Type} (runtime : Runtime World)
-    (p : LiftSsaExt.Program) (code : FullSsa.Program) (s : State World)
-    (operand : FullSsa.Operand) (first second : FullVal × FullSsa.Edge) (fallback : FullSsa.Edge)
-    (row : FullSsa.Block) (lowered : lowerBooleanSwitch operand first second fallback = some row) :
-    LiftSsaExt.exec runtime p s (.select .Exact operand [first, second] fallback) =
-      FullSsa.exec runtime code s row := by
-  unfold lowerBooleanSwitch at lowered
-  split at lowered
-  · rename_i fallbackEq
-    cases lowered
-    cases read : operand.read s.frame.regs with
-    | none => simp [LiftSsaExt.exec, FullSsa.exec, FullSsa.execTerm, read]
-    | some value =>
-      simp only [LiftSsaExt.exec, FullSsa.exec, FullSsa.execTerm, read]
-      cases value <;> simp [LiftSsaExt.selectDestination, LiftSsaExt.selectMatches,
-        FullVal.exactEq, FullSsa.execEdge, fallbackEq, FullSsa.Operand.read]
-      case bool value => cases value <;> simp [FullVal.exactEq]
-  · rename_i fallbackEq
-    cases lowered
-    cases read : operand.read s.frame.regs with
-    | none => simp [LiftSsaExt.exec, FullSsa.exec, FullSsa.execTerm, read]
-    | some value =>
-      simp only [LiftSsaExt.exec, FullSsa.exec, FullSsa.execTerm, read]
-      cases value <;> simp [LiftSsaExt.selectDestination, LiftSsaExt.selectMatches,
-        FullVal.exactEq, FullSsa.execEdge, fallbackEq, FullSsa.Operand.read]
-      case bool value => cases value <;> simp [FullVal.exactEq]
-  · cases lowered
-
 theorem step_project {World} {program : LiftSsaExt.Program} (coverage : Representable program)
     (runtime : Runtime World) (s : State World) :
     LiftSsaExt.step runtime program s = FullSsa.step runtime (project program) s := by
@@ -279,10 +212,7 @@ theorem step_project {World} {program : LiftSsaExt.Program} (coverage : Represen
               | nil => cases lowered
               | cons first rest =>
                 cases rest with
-                | cons second more =>
-                  cases more with
-                  | nil => exact exec_boolean_switch runtime _ _ s _ first second fallback row lowered
-                  | cons => cases lowered
+                | cons => cases lowered
                 | nil =>
                   obtain ⟨key, yes⟩ := first
                   simp only [lowerBlock] at lowered
@@ -301,6 +231,30 @@ theorem step_project {World} {program : LiftSsaExt.Program} (coverage : Represen
                       · cases lowered
                   · cases lowered
         | _ => cases lowered
+
+/-- Reference lowering of an extracted SSA branch preserves the two actual
+edge bindings, including nonempty argument lists on either arm. -/
+theorem branch_term_block {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
+    {link : CoreToFullSsa.Link} {cond : ssa.ValId} {yes no : ssa.BlockId}
+    {yesArgs noArgs : alloc.vec.Vec ssa.ValId} {yesEdge noEdge : FullSsa.Edge}
+    (yesLowered : CoreToFullSsa.edge f base entry yes yesArgs.val = some yesEdge)
+    (noLowered : CoreToFullSsa.edge f base entry no noArgs.val = some noEdge) :
+    LiftSsaExt.termBlock f base entry (.Branch cond yes yesArgs no noArgs) link =
+      some (.reference (.control (.condBr (CoreToFullSsa.operand entry cond) yesEdge noEdge))) := by
+  apply LiftSsaExt.termBlock_reference
+  simp [LiftSsaExt.term, CoreToFullSsa.term, yesLowered, noLowered]
+
+/-- A linked conditional executes its chosen edge with the same register
+writes and reduction charge in both machines. -/
+theorem branch_step_project {World : Type} {program : LiftSsaExt.Program}
+    (coverage : Representable program) (runtime : Runtime World) (s : State World)
+    {condition : FullSsa.Operand} {yes no : FullSsa.Edge} {takeYes : Bool}
+    (fetched : program.fetch s.frame.point = some (.reference (.control (.condBr condition yes no))))
+    (read : condition.read s.frame.regs = some (.bool takeYes)) :
+    FullSsa.step runtime (project program) s =
+      FullSsa.execEdge runtime s (if takeYes then yes else no) := by
+  rw [← step_project coverage runtime, LiftSsaExt.step_of_fetch runtime program s fetched]
+  simp only [LiftSsaExt.exec, FullSsa.exec, FullSsa.execTerm, read]
 
 theorem continuing_steps {World} {program : LiftSsaExt.Program} {runtime : Runtime World}
     {s t : State World} {events : Trace} (coverage : Representable program)
