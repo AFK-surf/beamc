@@ -4,6 +4,7 @@ import BeamcProofs.Opt.Extracted.InlineResolveRefinement
 import BeamcProofs.Opt.Extracted.NativeTco
 import BeamcProofs.Opt.Extracted.BsmRefinement
 import BeamcProofs.Opt.Extracted.BsmProgramInstantiation
+import BeamcProofs.Opt.Extracted.BsmVerifyBridge
 import BeamcProofs.Opt.Extracted.PipelineDriverInline
 import BeamcProofs.Opt.Extracted.SroaRefinement
 import BeamcProofs.Opt.Extracted.SroaPhisRefinement
@@ -102,9 +103,13 @@ theorem ProductionOptStage.ofBsm {contract : ProgramPassContract}
     exact Bsm.semantic_refinement runtime run program entry link) progress
 
 /-- Lift the extracted production `BsmExt.opt.bsm.hoist_starts` refinement into a
-`ProductionOptStage` directly on concrete `CoreToFullSsa.program (Pipeline.replaceFunction p fi ·) external`,
-quantifying projections and static well-formedness ONLY over functions reachable along
-`Bsm.HoistChain before fi` and non-entry headers `0 < h.val`. -/
+`ProductionOptStage` directly on concrete `CoreToFullSsa.program (Pipeline.replaceFunction p fi ·) external`:
+- Takes ONLY initial `HoistProgramInitWf p fi before external` (propagated automatically along
+  `Bsm.HoistChain before fi` via `hoistProgramWf_of_chain`);
+- Quantifies projections and function-level `SsaFuncStaticWf` ONLY over reachable `Bsm.HoistChain`
+  functions and non-entry headers `0 < h.val`;
+- Discharges `PreemptionCertificate` automatically via `.ofCoreLoweringPaired targetLink` (closing
+  Carbon #491 P2-1). -/
 theorem ProductionOptStage.ofBsmConcrete {contract : ProgramPassContract}
     {p : ssa.SsaProgram} {before after : ssa.SsaFunction}
     {facts next : opt.facts.Facts} {fi : Usize} {n : U32}
@@ -113,28 +118,40 @@ theorem ProductionOptStage.ofBsmConcrete {contract : ProgramPassContract}
     (run : BsmExt.opt.bsm.hoist_starts before facts fi = ok (n, after, next))
     (sourceLink : CoreToFullSsa.program p external = some source)
     (targetLink : CoreToFullSsa.program (Pipeline.replaceFunction p fi after) external = some target)
+    (hinitWf : Bsm.HoistProgramInitWf p fi before external)
     (boundary : StageBoundary source target)
     (projs : ∀ {World : Type} (runtime : Runtime World),
       contract runtime → source.RuntimeLinked runtime →
-      ∀ (call : ExportedCall), call.ValidFor source →
-      (∀ fn, Bsm.HoistChain before fi fn →
-        ∃ code pt, CoreToFullSsa.program (Pipeline.replaceFunction p fi fn) external = some code ∧
-          call.entry code = some pt) ∧
-      (∀ {f g fx gx h} (edit : Bsm.Hoist f g fx gx fi h),
-        Bsm.HoistChain before fi f →
-        0 < h.val →
-        Bsm.SoleUseAtStart f h edit.index edit.parameter →
-        Bsm.HasContextEdge f edit.position edit.marks edit.incoming →
-        Bsm.HoistProgramWf (Pipeline.replaceFunction p fi f) fi h f external ∧
-        Bsm.HoistBeforeSsaWf edit ∧
-        ∀ {src tgt : FullSsa.Program} (lay : Bsm.HoistExtProgramLayout src tgt edit),
-          Nonempty (Bsm.HoistSourceStaticWf runtime lay)))
-    (progress : StageProgress contract source target) :
+      ∀ (call : ExportedCall) (process : Process World) {t s : Point},
+        call.ValidFor source →
+        call.entry target = some t → call.entry source = some s →
+        (∀ fn, Bsm.HoistChain before fi fn →
+          ∃ code pt, CoreToFullSsa.program (Pipeline.replaceFunction p fi fn) external = some code ∧
+            call.entry code = some pt) ∧
+        (∀ {f g fx gx h} (edit : Bsm.Hoist f g fx gx fi h),
+          Bsm.HoistChain before fi f →
+          0 < h.val →
+          Bsm.SoleUseAtStart f h edit.index edit.parameter →
+          Bsm.HasContextEdge f edit.position edit.marks edit.incoming →
+          Bsm.SsaFuncStaticWf f ∧
+          f.val_types.val.length + edit.incoming.val.length < 2 ^ 32 ∧
+          ∀ {src tgt : FullSsa.Program} (lay : Bsm.HoistExtProgramLayout src tgt edit),
+            Nonempty (Bsm.HoistSourceStaticWf runtime lay)) ∧
+        ∃ (related : State World → State World → Prop) (rank : State World → State World → Nat),
+          related (State.initial s process call.args) (State.initial t process call.args) ∧
+          PairedStepProgress runtime source target related rank
+            (State.initial s process call.args) (State.initial t process call.args)) :
     ProductionOptStage contract source target :=
-  .ofRefines boundary (fun {_} runtime valid linked call process {_ _} validCall ht hs => by
-    obtain ⟨hproj, hwf⟩ := projs runtime valid linked call validCall
-    exact Pipeline.hoist_function_refines_closed (runtime := runtime) call process selected run
-      sourceLink targetLink hs ht hproj hwf) progress
+  .ofRefines boundary
+    (fun {_} runtime valid linked call process {_ _} validCall ht hs => by
+      obtain ⟨hproj, hwf, _⟩ := projs runtime valid linked call process validCall ht hs
+      exact Pipeline.hoist_function_refines_initWf (runtime := runtime) call process selected run
+        sourceLink targetLink hs ht hinitWf hproj hwf)
+    (.ofCoreLoweringPaired targetLink
+      (fun {_} runtime valid linked call process {_ _} validCall ht hs => by
+        obtain ⟨_, _, related, rank, hStart, hProg⟩ :=
+          projs runtime valid linked call process validCall ht hs
+        exact ⟨related, rank, hStart, hProg⟩))
 
 /-- Lift the extracted production `opt.sroa.sroa` refinement into a
 `ProductionOptStage`. -/
