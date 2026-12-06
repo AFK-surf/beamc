@@ -75,7 +75,7 @@ theorem new_label_extends {s s' : mach.Sel} {label : U32}
   exact ⟨rfl, hnext, ⟨⟨[], by simp [emission]⟩, ⟨[], by simp [emission]⟩,
     by change s.next_label.val ≤ j.val; omega⟩⟩
 
-private theorem emit_hot_append {s s' : mach.Sel} {op : mach.MachOp}
+theorem emit_hot_append {s s' : mach.Sel} {op : mach.MachOp}
     (hot : s.in_cold = false) (run : mach.emit s op = ok s') :
     s'.ops.val = s.ops.val ++ [op] ∧ s'.in_cold = false ∧
       Extends (emission s) (emission s') := by
@@ -191,14 +191,14 @@ theorem sel_term_branch_fallthrough {s read compared : mach.Sel} {cond : ssa.Val
   rw [bind_ok]
   simp only [mach.emit_branch_edges, empty, bind_ok, ite_true, yesJump, ite_false, fallthrough]
 
-private theorem vtype_at {s : mach.Sel} {v : ssa.ValId} {ty : ssa.ValType}
+theorem vtype_at {s : mach.Sel} {v : ssa.ValId} {ty : ssa.ValType}
     (h : s.f.val_types.val[v.val]? = some ty) : mach.vtype s v = ok ty := by
   unfold mach.vtype
   simp only [lift, bind_ok]
   apply vec_index_at
   simpa only [cast_usize] using h
 
-private theorem reg_loc_at {s : mach.Sel} {v : ssa.ValId} {reg : U8}
+theorem reg_loc_at {s : mach.Sel} {v : ssa.ValId} {reg : U8}
     (h : s.locs.val[v.val]? = some (some (.Reg reg))) :
     mach.vloc s v = ok (.Ok (.Reg reg)) := by
   have read := slice_index_ok' (alloc.vec.Vec.deref s.locs) (UScalar.cast .Usize v)
@@ -226,8 +226,36 @@ theorem get_into_hot_reg_copy {s out : mach.Sel} {v : ssa.ValId} {src dst : U8}
   refine ⟨rows, hext, fun m => ?_⟩
   simp only [effOp, MState.set, Function.update_self]
 
-/-- A non-rematerialized I64 literal assigned a hot GPR emits one immediate write.
-    The instruction has the same 64-bit result in the existing Mach effect semantics. -/
+/-- A materialized constant in a hot GPR emits exactly the supplied bit pattern. -/
+theorem sel_const_hot_reg
+    {s : mach.Sel} {dst : ssa.ValId} {bits : U64} {reg : U8}
+    (loc : s.locs.val[dst.val]? = some (some (.Reg reg)))
+    (keep : s.plan.skip_def.val[dst.val]? = some false)
+    (hot : s.in_cold = false) (gpr : mach.is_fpr reg = ok false)
+    (space : s.ops.val.length < Usize.max) :
+    ∃ out, mach.sel_const s dst bits = ok (.Ok (), out) ∧
+      out.ops.val = s.ops.val ++ [.MovRI reg bits] ∧
+      Extends (emission s) (emission out) := by
+  let op := mach.MachOp.MovRI reg bits
+  obtain ⟨ops, pushed, rows⟩ := (spec_iff_ok _ _).mp (alloc.vec.Vec.push_spec s.ops op space)
+  have skip := vec_index_at s.plan.skip_def (UScalar.cast .Usize dst) false
+    (by simpa only [cast_usize] using keep)
+  let out := { s with ops := ops }
+  refine ⟨out, ?_, rows, ⟨⟨[op], rows⟩, ⟨[], by simp [emission, out]⟩, Nat.le_refl _⟩⟩
+  have hloc := reg_loc_at loc
+  have hloc' : mach.vloc out dst = ok (.Ok (.Reg reg)) := reg_loc_at loc
+  have hconst : mach.emit_const_bits s reg bits = ok out := by
+    simp only [mach.emit_const_bits, hot, ite_false, mach.emit_const_bits_into, gpr,
+      bind_ok, Bool.false_eq_true, pushed, op, out]
+  have same : (reg != reg) = false := by simp
+  simp only [mach.sel_const, bind_ok, lift, skip, Bool.false_eq_true, ite_false,
+    mach.dst_reg, hloc, core.result.Result.Insts.CoreOpsTry.branch, hconst, mach.put, hloc',
+    show out.in_cold = false from hot, mach.put_location_into, same]
+  change ok (core.result.Result.Ok (), { out with in_cold := false }) =
+    ok (core.result.Result.Ok (), out)
+  simp only [out, hot]
+
+/-- A non-rematerialized I64 literal assigned a hot GPR preserves its 64-bit value. -/
 theorem sel_instr_const_i64_hot_reg
     {s : mach.Sel} {dst : ssa.ValId} {val : I64} {reg : U8}
     (ty : s.f.val_types.val[dst.val]? = some .I64)
@@ -240,27 +268,11 @@ theorem sel_instr_const_i64_hot_reg
       Extends (emission s) (emission out) ∧
       ∀ m : MState,
         (effOp (.MovRI reg (IScalar.hcast .U64 val)) m).regs reg.val = val.bv := by
-  let op := mach.MachOp.MovRI reg (IScalar.hcast .U64 val)
-  obtain ⟨ops, pushed, rows⟩ := (spec_iff_ok _ _).mp (alloc.vec.Vec.push_spec s.ops op space)
-  have skip := vec_index_at s.plan.skip_def (UScalar.cast .Usize dst) false
-    (by simpa only [cast_usize] using keep)
-  let out := { s with ops := ops }
-  refine ⟨out, ?_, rows, ⟨⟨[op], rows⟩, ⟨[], by simp [emission, out]⟩, Nat.le_refl _⟩, ?_⟩
-  · have hloc := reg_loc_at loc
-    have hloc' : mach.vloc out dst = ok (.Ok (.Reg reg)) := reg_loc_at loc
-    have hconst : mach.emit_const_bits s reg (IScalar.hcast .U64 val) = ok out := by
-      simp only [mach.emit_const_bits, hot, ite_false, mach.emit_const_bits_into, gpr,
-        bind_ok, Bool.false_eq_true, pushed, op, out]
-    have same : (reg != reg) = false := by simp
-    simp only [mach.sel_instr, vtype_at ty, lift, bind_ok, mach.sel_const, skip,
-      Bool.false_eq_true, ite_false, mach.dst_reg, hloc,
-      core.result.Result.Insts.CoreOpsTry.branch, hconst, mach.put, hloc',
-      show out.in_cold = false from hot, mach.put_location_into, same]
-    change ok (core.result.Result.Ok (), { out with in_cold := false }) =
-      ok (core.result.Result.Ok (), out)
-    simp only [out, hot]
-  · intro m
-    change Function.update m.regs reg.val _ reg.val = val.bv
+  obtain ⟨out, run, ops, ext⟩ := sel_const_hot_reg
+    (bits := IScalar.hcast .U64 val) loc keep hot gpr space
+  refine ⟨out, ?_, ops, ext, fun m => ?_⟩
+  · simp only [mach.sel_instr, vtype_at ty, lift, bind_ok, run]
+  · change Function.update m.regs reg.val _ reg.val = val.bv
     rw [Function.update_self]
     exact (IScalar.hcast_bv_eq .U64 val).trans (BitVec.signExtend_eq val.bv)
 
