@@ -6371,8 +6371,9 @@ def BlockStarts (state : FnLift) (block : Usize) (start : FnLift × Usize) : Pro
   ∃ cleared, FnLift.lift_block_loop0 state 0#usize = ok (resetBlockFields state cleared) ∧
     initializeBlock state block cleared = ok start
 
-theorem block_start_effects {state : FnLift} {block : Usize} {start : BlockCursor}
-    (started : BlockStarts state block start) : HandlerEffects start.1 = HandlerEffects state := by
+theorem block_start_effect_table {state : FnLift} {block : Usize} {start : BlockCursor}
+    (started : BlockStarts state block start) :
+    start.1.fi.start = state.fi.start ∧ start.1.effs = state.effs := by
   obtain ⟨_, _, setup⟩ := started
   simp only [initializeBlock, lift, bind_ok] at setup
   obtain ⟨_, _, setup⟩ := (bind_eq_ok _ _ _).mp setup
@@ -6385,7 +6386,13 @@ theorem block_start_effects {state : FnLift} {block : Usize} {start : BlockCurso
   obtain ⟨_, _, setup⟩ := (bind_eq_ok _ _ _).mp setup
   obtain ⟨_, _, setup⟩ := (bind_eq_ok _ _ _).mp setup
   obtain rfl := (Result.ok_injective setup).symm
-  rfl
+  exact ⟨rfl, rfl⟩
+
+theorem block_start_effects {state : FnLift} {block : Usize} {start : BlockCursor}
+    (started : BlockStarts state block start) : HandlerEffects start.1 = HandlerEffects state := by
+  obtain ⟨index, effects⟩ := block_start_effect_table started
+  unfold HandlerEffects
+  rw [index, effects]
 
 private theorem lift_block_parts {state after : FnLift} {input : LiftInput} {block : Usize}
     (run : FnLift.lift_block state input block = ok (.Ok (), after)) :
@@ -7085,6 +7092,264 @@ theorem unary_guard_dispatch_relocated {base delta : U32} {source shifted after 
   obtain ⟨rfl, emitted⟩ := prim1_relocated reads prim movedPrim
   exact ⟨rfl, branch_on_relocated emitted sameCode branch movedBranch⟩
 
+private inductive ExtendedGuard where
+  | functionArity | taggedTuple | nativeRecord | recordAccessible | mapFields
+
+private def extendedGuardOpcode : ExtendedGuard → U16
+  | .functionArity => 115#u16
+  | .taggedTuple => 159#u16
+  | .nativeRecord => 187#u16
+  | .recordAccessible => 190#u16
+  | .mapFields => 157#u16
+
+private abbrev GuardResult (α : Type) := Result (core.result.Result α CompileError × FnLift)
+
+private def guardContinue (first : GuardResult α) (next : α → FnLift → GuardResult β) :
+    GuardResult β := do
+  let (status, state) ← first
+  let flow ← core.result.Result.Insts.CoreOpsTry.branch status
+  match flow with
+  | .Continue value => next value state
+  | .Break residual =>
+    let error ← core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+      β (core.convert.FromSame CompileError) residual
+    ok (error, state)
+
+private theorem guard_continue_success {first : GuardResult α} {next : α → FnLift → GuardResult β}
+    {value : β} {after : FnLift} (run : guardContinue first next = ok (.Ok value, after)) :
+    ∃ operand state, first = ok (.Ok operand, state) ∧ next operand state = ok (.Ok value, after) := by
+  unfold guardContinue at run
+  obtain ⟨⟨status, state⟩, stepped, run⟩ := (bind_eq_ok _ _ _).mp run
+  cases status with
+  | Ok operand =>
+    exact ⟨operand, state, stepped, by
+      simpa only [uncurry_apply_pair, core.result.Result.Insts.CoreOpsTry.branch, bind_ok] using run⟩
+  | Err error =>
+    simp [core.result.Result.Insts.CoreOpsTry.branch,
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+
+private def readGuardArg (state : FnLift) (input : LiftInput) (args : Slice beam.BeamArg)
+    (position index : Usize) : GuardResult ssa.ValId := do
+  let operand ← Slice.index_usize args position
+  FnLift.read state input operand index
+
+private def readGuardAtom (state : FnLift) (input : LiftInput) (args : Slice beam.BeamArg)
+    (position index : Usize) : GuardResult U32 := do
+  let operand ← Slice.index_usize args position
+  let atom ← FnLift.global_atom state input operand index
+  ok (atom, state)
+
+private def readGuardKeys (state : FnLift) (input : LiftInput) (args : Slice beam.BeamArg)
+    (index : Usize) : GuardResult (alloc.vec.Vec ssa.ValId) := do
+  let operand ← Slice.index_usize args 2#usize
+  let keys ← BeamcCore.Lift.ssa.lift.list_of operand
+  FnLift.read_list state input keys index
+
+private def finishGuard (state : FnLift) (input : LiftInput) (args : Slice beam.BeamArg)
+    (index : Usize) (op : ssa.PrimOp) (operands : alloc.vec.Vec ssa.ValId) : GuardResult Unit := do
+  let failArg ← Slice.index_usize args 0#usize
+  let label ← BeamcCore.Lift.ssa.lift.label_of failArg
+  guardContinue (FnLift.test state input op operands label index) (fun _ after => ok (.Ok (), after))
+
+private def twoGuardArgs (first second : ssa.ValId) : alloc.vec.Vec ssa.ValId :=
+  alloc.slice.Slice.into_vec (Array.to_slice (Array.make 2#usize [first, second]))
+
+private def extendGuard (kind : ExtendedGuard) (state : FnLift) (input : LiftInput)
+    (args : Slice beam.BeamArg) (index : Usize) (first : ssa.ValId) : GuardResult Unit :=
+  match kind with
+  | .functionArity =>
+    guardContinue (readGuardArg state input args 2#usize index) fun second after =>
+      finishGuard after input args index .IsFunctionArity (twoGuardArgs first second)
+  | .recordAccessible =>
+    guardContinue (readGuardArg state input args 2#usize index) fun second after =>
+      finishGuard after input args index .IsRecordAccessible (twoGuardArgs first second)
+  | .taggedTuple =>
+    guardContinue (readGuardAtom state input args 3#usize index) fun atom after => do
+      let countArg ← Slice.index_usize args 2#usize
+      let count ← BeamcCore.Lift.ssa.lift.uval countArg
+      let arity ← lift (UScalar.cast .U32 count)
+      finishGuard after input args index (.IsTaggedTuple arity atom) (LiftGuard.singletonArgument first)
+  | .nativeRecord =>
+    guardContinue (readGuardAtom state input args 2#usize index) fun moduleAtom after =>
+    guardContinue (readGuardAtom after input args 3#usize index) fun nameAtom after =>
+      finishGuard after input args index (.IsNativeRecord ⟨moduleAtom, nameAtom⟩)
+        (LiftGuard.singletonArgument first)
+  | .mapFields =>
+    guardContinue (readGuardKeys state input args index) fun keys after => do
+      let operands ← alloc.vec.Vec.extend_from_slice ssa.ValId.Insts.CoreCloneClone
+        (LiftGuard.singletonArgument first) (alloc.vec.Vec.deref keys)
+      finishGuard after input args index .HasMapFields operands
+
+-- Reduce only the selected production branch, leaving the Result bind intact.
+open Lean Meta Elab Tactic in
+local elab "guard_reduce_head" : tactic => withMainContext do
+  let goal ← getMainGoal
+  let some (_, left, right) := (← goal.getType).eq? | throwError "expected equality"
+  let selected ← withTransparency .all <| withCanUnfoldPred
+    (fun _ i => pure (i.name != ``Aeneas.Std.bind && i.name != ``Bind.bind)) <| whnf left
+  replaceMainGoal [← goal.replaceTargetDefEq (← mkEq selected right)]
+private theorem bind_cont_congr {a : Result α} {f g : α → Result β}
+    (same : ∀ x, f x = g x) : Std.bind a f = Std.bind a g :=
+  congrArg (Std.bind a) (funext same)
+
+private theorem lift_extended_guard_eq (kind : ExtendedGuard) (state : FnLift) (input : LiftInput)
+    (args : Slice beam.BeamArg) (index : Usize) :
+    FnLift.lift_guard state input args (extendedGuardOpcode kind) index =
+      guardContinue (readGuardArg state input args 1#usize index) (fun value ready =>
+        extendGuard kind ready input args index value) := by
+  cases kind <;> simp only [extendedGuardOpcode] <;> unfold FnLift.lift_guard <;>
+    guard_reduce_head <;>
+    simp only [extendGuard, guardContinue, readGuardArg, readGuardAtom, readGuardKeys,
+      finishGuard, twoGuardArgs, LiftGuard.singletonArgument, Std.bind_assoc, bind_ok, lift,
+      alloc.boxed.Box.new_uninit, alloc.boxed.BoxMaybeUninit.write, uncurry_apply_pair]
+  all_goals repeat' first
+    | rfl
+    | (apply bind_cont_congr; intro value)
+    | split
+
+private theorem extended_guard_dispatch_fields {state after : FnLift} {input : LiftInput}
+    {index block skip : Usize} {ins : beam.BeamInstr} {kind : ExtendedGuard}
+    (found : input.m.code.val[index.val]? = some ins) (opcode : ins.opcode = extendedGuardOpcode kind)
+    (run : FnLift.lift_instr state input index block = ok (.Ok skip, after)) :
+    skip = 0#usize ∧ guardContinue (readGuardArg state input ins.args.deref 1#usize index)
+      (fun value ready => extendGuard kind ready input ins.args.deref index value) = ok (.Ok (), after) := by
+  have indexed := LiftRegisters.indexed_of_getElem? input.m.code index ins found
+  have dispatched : FnLift.lift_instr state input index block = guardContinue
+      (FnLift.lift_guard state input ins.args.deref (extendedGuardOpcode kind) index)
+        (fun _ next => ok (.Ok 0#usize, next)) := by
+    rw [FnLift.lift_instr, indexed, bind_ok, opcode]
+    cases kind <;> dsimp only [extendedGuardOpcode] <;> guard_reduce_head <;>
+      unfold guardContinue
+    all_goals repeat' first
+      | rfl
+      | (apply bind_cont_congr; intro value)
+      | split
+  rw [dispatched, lift_extended_guard_eq] at run
+  obtain ⟨⟨⟩, next, guarded, ran⟩ := guard_continue_success run
+  obtain ⟨sameSkip, rfl⟩ := Prod.mk.inj (Result.ok_injective ran)
+  exact ⟨(core.result.Result.Ok.inj sameSkip).symm, guarded⟩
+
+private theorem read_guard_arg_relocated {base delta : U32} {source shifted after movedAfter : FnLift}
+    {input shiftedInput : LiftInput} {args : Slice beam.BeamArg} {position index : Usize}
+    {first second : ssa.ValId} (related : RelatedStates base delta source shifted)
+    (sameContext : input.mc = shiftedInput.mc)
+    (prepared : ∀ state k root, FnLift.lit_root state input k = ok root → root.val < base.val)
+    (run : readGuardArg source input args position index = ok (.Ok first, after))
+    (movedRun : readGuardArg shifted shiftedInput args position index = ok (.Ok second, movedAfter)) :
+    second = first ∧ RelatedStates base delta after movedAfter := by
+  obtain ⟨arg, picked, read⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨movedArg, movedPicked, movedRead⟩ := (bind_eq_ok _ _ _).mp movedRun
+  obtain rfl := Result.ok_injective (picked.symm.trans movedPicked)
+  exact read_relocated related sameContext (prepared _) read movedRead
+
+private theorem read_guard_atom_agrees {input shiftedInput : LiftInput} {source shifted after movedAfter : FnLift}
+    {args : Slice beam.BeamArg} {position index : Usize} {first second : U32}
+    (sameContext : input.mc = shiftedInput.mc)
+    (run : readGuardAtom source input args position index = ok (.Ok first, after))
+    (movedRun : readGuardAtom shifted shiftedInput args position index = ok (.Ok second, movedAfter)) :
+    second = first ∧ after = source ∧ movedAfter = shifted := by
+  obtain ⟨arg, picked, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨movedArg, movedPicked, movedRun⟩ := (bind_eq_ok _ _ _).mp movedRun
+  obtain rfl := Result.ok_injective (picked.symm.trans movedPicked)
+  obtain ⟨status, read, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨movedStatus, movedRead, movedRun⟩ := (bind_eq_ok _ _ _).mp movedRun
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective movedRun)
+  refine ⟨?_, rfl, rfl⟩
+  cases arg
+  case' Atom atom =>
+    simp only [FnLift.global_atom, sameContext, lift, bind_ok] at read movedRead
+    rw [read] at movedRead
+    exact core.result.Result.Ok.inj (Result.ok_injective movedRead).symm
+  all_goals
+    simp only [FnLift.global_atom] at read
+    obtain ⟨_, _, impossible⟩ := (bind_eq_ok _ _ _).mp read
+    cases Result.ok_injective impossible
+
+private theorem finish_guard_relocated {base delta : U32} {source shifted after movedAfter : FnLift}
+    {input shiftedInput : LiftInput} {args : Slice beam.BeamArg} {index : Usize}
+    {op : ssa.PrimOp} {operands : alloc.vec.Vec ssa.ValId}
+    (related : RelatedStates base delta source shifted) (sameCode : input.m = shiftedInput.m)
+    (run : finishGuard source input args index op operands = ok (.Ok (), after))
+    (movedRun : finishGuard shifted shiftedInput args index op operands = ok (.Ok (), movedAfter)) :
+    RelatedStates base delta after movedAfter := by
+  obtain ⟨branch, found, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨movedBranch, movedFound, movedRun⟩ := (bind_eq_ok _ _ _).mp movedRun
+  obtain rfl := Result.ok_injective (found.symm.trans movedFound)
+  obtain ⟨label, decoded, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨movedLabel, movedDecoded, movedRun⟩ := (bind_eq_ok _ _ _).mp movedRun
+  obtain rfl := Result.ok_injective (decoded.symm.trans movedDecoded)
+  obtain ⟨⟨⟩, _, step, ran⟩ := guard_continue_success run
+  obtain ⟨⟨⟩, _, movedStep, movedRan⟩ := guard_continue_success movedRun
+  obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective ran)
+  obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective movedRan)
+  obtain ⟨⟨_, _⟩, prim, branch⟩ := (bind_eq_ok _ _ _).mp step
+  obtain ⟨⟨_, _⟩, movedPrim, movedBranch⟩ := (bind_eq_ok _ _ _).mp movedStep
+  obtain ⟨rfl, emitted⟩ := prim1_relocated related prim movedPrim
+  exact branch_on_relocated emitted sameCode branch movedBranch
+
+/-- Guards with multiple operands, record references and map keys relocate
+their actual reads before reaching the common test and failure edge. -/
+theorem extended_guard_dispatch_relocated {base delta : U32} {source shifted after movedAfter : FnLift}
+    {input shiftedInput : LiftInput} {index block skip movedSkip : Usize} {ins : beam.BeamInstr}
+    {kind : ExtendedGuard} (related : RelatedStates base delta source shifted)
+    (sameCode : input.m = shiftedInput.m) (sameContext : input.mc = shiftedInput.mc)
+    (prepared : ∀ state k root, FnLift.lit_root state input k = ok root → root.val < base.val)
+    (found : input.m.code.val[index.val]? = some ins) (opcode : ins.opcode = extendedGuardOpcode kind)
+    (run : FnLift.lift_instr source input index block = ok (.Ok skip, after))
+    (movedRun : FnLift.lift_instr shifted shiftedInput index block = ok (.Ok movedSkip, movedAfter)) :
+    movedSkip = skip ∧ RelatedStates base delta after movedAfter := by
+  obtain ⟨rfl, body⟩ := extended_guard_dispatch_fields found opcode run
+  obtain ⟨rfl, movedBody⟩ := extended_guard_dispatch_fields (sameCode ▸ found) opcode movedRun
+  obtain ⟨first, readState, read, guard⟩ := guard_continue_success body
+  obtain ⟨movedFirst, movedReadState, movedRead, movedGuard⟩ := guard_continue_success movedBody
+  obtain ⟨rfl, reads⟩ := read_guard_arg_relocated related sameContext prepared read movedRead
+  refine ⟨rfl, ?_⟩
+  cases kind
+  case' functionArity =>
+    change guardContinue _ _ = _ at guard movedGuard
+  case' recordAccessible =>
+    change guardContinue _ _ = _ at guard movedGuard
+  case' taggedTuple =>
+    obtain ⟨atom, _, tag, test⟩ := guard_continue_success guard
+    obtain ⟨movedAtom, _, movedTag, movedTest⟩ := guard_continue_success movedGuard
+    obtain ⟨rfl, rfl, rfl⟩ := read_guard_atom_agrees sameContext tag movedTag
+    simp only [lift, bind_ok] at test movedTest
+    obtain ⟨arity, selected, test⟩ := (bind_eq_ok _ _ _).mp test
+    obtain ⟨movedArity, movedSelected, movedTest⟩ := (bind_eq_ok _ _ _).mp movedTest
+    obtain rfl := Result.ok_injective (selected.symm.trans movedSelected)
+    obtain ⟨count, decoded, test⟩ := (bind_eq_ok _ _ _).mp test
+    obtain ⟨movedCount, movedDecoded, movedTest⟩ := (bind_eq_ok _ _ _).mp movedTest
+    obtain rfl := Result.ok_injective (decoded.symm.trans movedDecoded)
+    exact finish_guard_relocated reads sameCode test movedTest
+  case' nativeRecord =>
+    obtain ⟨modAtom, _, picked, nameStep⟩ := guard_continue_success guard
+    obtain ⟨movedModAtom, _, movedPicked, movedName⟩ := guard_continue_success movedGuard
+    obtain ⟨rfl, rfl, rfl⟩ := read_guard_atom_agrees sameContext picked movedPicked
+    obtain ⟨nameAtom, _, named, test⟩ := guard_continue_success nameStep
+    obtain ⟨movedNameAtom, _, movedNamed, movedTest⟩ := guard_continue_success movedName
+    obtain ⟨rfl, rfl, rfl⟩ := read_guard_atom_agrees sameContext named movedNamed
+    exact finish_guard_relocated reads sameCode test movedTest
+  case' mapFields =>
+    obtain ⟨keys, _, loaded, test⟩ := guard_continue_success guard
+    obtain ⟨movedKeys, _, movedLoaded, movedTest⟩ := guard_continue_success movedGuard
+    obtain ⟨operandsArg, foundKeys, loaded⟩ := (bind_eq_ok _ _ _).mp loaded
+    obtain ⟨movedOperandsArg, movedFoundKeys, movedLoaded⟩ := (bind_eq_ok _ _ _).mp movedLoaded
+    obtain rfl := Result.ok_injective (foundKeys.symm.trans movedFoundKeys)
+    obtain ⟨operands, listed, loaded⟩ := (bind_eq_ok _ _ _).mp loaded
+    obtain ⟨movedOperands, movedListed, movedLoaded⟩ := (bind_eq_ok _ _ _).mp movedLoaded
+    obtain rfl := Result.ok_injective (listed.symm.trans movedListed)
+    obtain ⟨rfl, aligned⟩ := read_list_relocated reads sameContext (prepared _) loaded movedLoaded
+    obtain ⟨combined, joined, test⟩ := (bind_eq_ok _ _ _).mp test
+    obtain ⟨movedCombined, movedJoined, movedTest⟩ := (bind_eq_ok _ _ _).mp movedTest
+    obtain rfl := Result.ok_injective (joined.symm.trans movedJoined)
+    exact finish_guard_relocated aligned sameCode test movedTest
+  all_goals
+    obtain ⟨second, _, read, tested⟩ := guard_continue_success guard
+    obtain ⟨movedSecond, _, movedRead, movedTested⟩ := guard_continue_success movedGuard
+    obtain ⟨rfl, aligned⟩ := read_guard_arg_relocated reads sameContext prepared read movedRead
+    exact finish_guard_relocated aligned sameCode tested movedTested
+
 /-- Opcode families whose relocation follows from a shared module context
 and the prepared literal-root bounds. -/
 def RelocatedOpcode (opcode : U16) : Prop :=
@@ -7093,6 +7358,7 @@ def RelocatedOpcode (opcode : U16) : Prop :=
       opcode = 65#u16 ∨ ∃ head : Bool, opcode = (if head then 162#u16 else 163#u16)) ∨
     (∃ kind : ssa.CmpOp, opcode.val = LiftCompare.comparisonOpcode kind) ∨
     (∃ kind : Option ssa.TypeTest, opcode = unaryGuardOpcode kind) ∨
+    (∃ kind : ExtendedGuard, opcode = extendedGuardOpcode kind) ∨
     (opcode = 63#u16 ∨ opcode = 105#u16) ∨ (opcode = 12#u16 ∨ opcode = 18#u16) ∨
     (opcode = 1#u16 ∨ opcode = 94#u16 ∨ opcode = 95#u16 ∨ opcode = 149#u16)
 
@@ -7127,7 +7393,7 @@ theorem dispatch_relocated_of_remaining {input shiftedInput : LiftInput} {base d
   by_cases covered : RelocatedOpcode ins.opcode
   · rcases covered with (call | zeroArg) | arguments |
       (move | cons | tuple | projection | list | ⟨head, consProjection⟩) |
-      ⟨kind, comparison⟩ | ⟨kind, typeTest⟩ | handlerEnd | frame | metadata
+      ⟨kind, comparison⟩ | ⟨kind, typeTest⟩ | ⟨kind, extended⟩ | handlerEnd | frame | metadata
     · exact close (named_call_dispatch_relocated related sameCode sameContext found call run movedRun)
     · exact close (bif0_dispatch_relocated related sameCode sameContext found zeroArg run movedRun)
     · exact close (argument_bif_dispatch_relocated related sameCode sameContext extra atoms
@@ -7140,6 +7406,7 @@ theorem dispatch_relocated_of_remaining {input shiftedInput : LiftInput} {base d
     · exact close (cons_projection_relocated related sameCode sameContext (prepared before) found consProjection run movedRun)
     · exact close (comparison_dispatch_relocated related sameCode sameContext (prepared before) found comparison run movedRun)
     · exact close (unary_guard_dispatch_relocated related sameCode sameContext (prepared before) found typeTest run movedRun)
+    · exact close (extended_guard_dispatch_relocated related sameCode sameContext prepared found extended run movedRun)
     · exact close (handler_end_relocated related sameCode found handlerEnd run movedRun)
     · exact close (stack_dispatch_relocated related sameCode found frame run movedRun)
     · exact close (inert_metadata_relocated related sameCode found metadata run movedRun)

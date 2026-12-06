@@ -250,18 +250,25 @@ theorem apply_hstack_fields {state after : FnLift} {input : LiftInput} {index : 
     rw [effEq, stackEq] at apply
     exact ⟨shape.symm ▸ rfl, effect, read, by rwa [← shape]⟩
 
-/-- Fresh production analysis of CATCH_END or TRY_END reads the concrete
-operand and produces only a handler pop, with no push or trim. -/
+/-- Fresh analysis reads the concrete handler operand. TRY_CASE also
+defines the three exception registers while popping the handler. -/
 theorem handler_end_effect_fields {state : FnLift} {input : LiftInput} {index : Usize}
-    {ins : beam.BeamInstr} {operand : beam.BeamArg} {slot : U32} {effect : BeamcCore.Lift.ssa.lift.Eff}
+    {ins : beam.BeamInstr} {effect : BeamcCore.Lift.ssa.lift.Eff}
     (atIndex : input.m.code.val[index.val]? = some ins)
-    (opcode : ins.opcode = 63#u16 ∨ ins.opcode = 105#u16)
-    (argument : ins.args.val[0]? = some operand)
-    (ySlot : FnLift.y_num state operand = ok slot)
+    (opcode : ins.opcode = 63#u16 ∨ ins.opcode = 105#u16 ∨ ins.opcode = 106#u16)
     (run : FnLift.effect_of state input index = ok (.Ok effect)) :
-    effect.push = none ∧ effect.pop = some slot ∧ effect.trim = 0#u32 := by
+    ∃ operand slot, ins.args.val[0]? = some operand ∧ FnLift.y_num state operand = ok slot ∧
+      effect.push = none ∧ effect.pop = some slot ∧ effect.trim = 0#u32 := by
   have indexed := LiftRegisters.indexed_of_getElem? input.m.code index ins atIndex
-  have atArg := LiftRegisters.indexed_of_getElem? ins.args 0#usize operand argument
+  let finish (updated : BeamcCore.Lift.ssa.lift.Eff) (y : U32) :
+      Result (core.result.Result BeamcCore.Lift.ssa.lift.Eff CompileError) :=
+    if ins.opcode = 106#u16 then do
+      let defs ← alloc.vec.Vec.push updated.defs 0#u32
+      let defs ← alloc.vec.Vec.push defs 1#u32
+      let defs ← alloc.vec.Vec.push defs 2#u32
+      ok (.Ok { updated with defs, kill_x := true, pop := some y })
+    else
+      ok (.Ok { updated with pop := some y })
   have shape : FnLift.effect_of state input index = (do
       let e ← BeamcCore.Lift.ssa.lift.Eff.new
       let arg ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beam.BeamArg) ins.args 0#usize
@@ -272,37 +279,50 @@ theorem handler_end_effect_fields {state : FnLift} {input : LiftInput} {index : 
           let kills ← alloc.vec.Vec.push e.kills r
           ok { e with kills }
       let y ← FnLift.y_num state arg
-      ok (core.result.Result.Ok (E := CompileError) { updated with pop := some y })) := by
+      finish updated y) := by
     rw [FnLift.effect_of, indexed, bind_ok]
-    rcases opcode with h | h <;> rw [h] <;> rfl
-  rw [shape, BeamcCore.Lift.ssa.lift.Eff.new, bind_ok, atArg, bind_ok] at run
+    rcases opcode with h | h | h <;> rw [h] <;> unfold finish <;> rw [h] <;> rfl
+  have finishFields {updated : BeamcCore.Lift.ssa.lift.Eff} {slot : U32}
+      (push : updated.push = none) (trim : updated.trim = 0#u32)
+      (finished : finish updated slot = ok (.Ok effect)) :
+      effect.push = none ∧ effect.pop = some slot ∧ effect.trim = 0#u32 := by
+    unfold finish at finished
+    split at finished
+    · obtain ⟨_, _, finished⟩ := (bind_eq_ok _ _ _).mp finished
+      obtain ⟨_, _, finished⟩ := (bind_eq_ok _ _ _).mp finished
+      obtain ⟨_, _, finished⟩ := (bind_eq_ok _ _ _).mp finished
+      obtain rfl := (core.result.Result.Ok.inj (Result.ok_injective finished)).symm
+      exact ⟨push, rfl, trim⟩
+    · obtain rfl := (core.result.Result.Ok.inj (Result.ok_injective finished)).symm
+      exact ⟨push, rfl, trim⟩
+  rw [shape, BeamcCore.Lift.ssa.lift.Eff.new, bind_ok] at run
+  obtain ⟨operand, indexedArg, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨rid, _, run⟩ := (bind_eq_ok _ _ _).mp run
-  cases rid with
-  | none =>
-    change Std.bind (ok _) _ = _ at run
-    rw [bind_ok, ySlot, bind_ok] at run
-    obtain rfl := (core.result.Result.Ok.inj (Result.ok_injective run)).symm
-    exact ⟨rfl, rfl, rfl⟩
-  | some reg =>
-    change Std.bind (Std.bind (alloc.vec.Vec.push _ reg) _) _ = _ at run
-    rw [Std.bind_assoc] at run
-    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
-    rw [bind_ok, ySlot, bind_ok] at run
-    obtain rfl := (core.result.Result.Ok.inj (Result.ok_injective run)).symm
-    exact ⟨rfl, rfl, rfl⟩
+  obtain ⟨updated, withKills, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨slot, selectedSlot, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨inside, atArg⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ indexedArg
+  have found : ins.args.val[0]? = some operand :=
+    (List.getElem?_eq_getElem inside).trans (congrArg some atArg.symm)
+  have kept : updated.push = none ∧ updated.trim = 0#u32 := by
+    cases rid
+    · obtain rfl := (Result.ok_injective withKills).symm
+      exact ⟨rfl, rfl⟩
+    · obtain ⟨_, _, withKills⟩ := (bind_eq_ok _ _ _).mp withKills
+      obtain rfl := (Result.ok_injective withKills).symm
+      exact ⟨rfl, rfl⟩
+  exact ⟨operand, slot, found, selectedSlot, finishFields kept.1 kept.2 run⟩
 
-/-- The actual effect table stores the analyzed CATCH_END/TRY_END slot.
+/-- The actual effect table stores the analyzed handler pop.
 The compiler builds the table from an empty vector at function entry. -/
 theorem computed_handler_end_effect_fields {state after : FnLift} {input : LiftInput} {index : Usize}
-    {ins : beam.BeamInstr} {operand : beam.BeamArg} {slot : U32} {effect : BeamcCore.Lift.ssa.lift.Eff}
+    {ins : beam.BeamInstr} {effect : BeamcCore.Lift.ssa.lift.Eff}
     (empty : state.effs.val = [])
     (atIndex : input.m.code.val[index.val]? = some ins)
-    (opcode : ins.opcode = 63#u16 ∨ ins.opcode = 105#u16)
-    (argument : ins.args.val[0]? = some operand)
-    (ySlot : FnLift.y_num state operand = ok slot)
+    (opcode : ins.opcode = 63#u16 ∨ ins.opcode = 105#u16 ∨ ins.opcode = 106#u16)
     (computed : FnLift.compute_effects state input = ok (.Ok (), after))
     (read : FnLift.eff after index = ok effect) :
-    effect.push = none ∧ effect.pop = some slot ∧ effect.trim = 0#u32 := by
+    ∃ operand slot, ins.args.val[0]? = some operand ∧ FnLift.y_num state operand = ok slot ∧
+      effect.push = none ∧ effect.pop = some slot ∧ effect.trim = 0#u32 := by
   unfold FnLift.compute_effects at computed
   obtain ⟨⟨status, rows⟩, calculate, computed⟩ := (bind_eq_ok _ _ _).mp computed
   obtain ⟨statusEq, afterEq⟩ := Prod.mk.inj (Result.ok_injective computed)
@@ -316,7 +336,9 @@ theorem computed_handler_end_effect_fields {state after : FnLift} {input : LiftI
   have rowAt : rows.val[relative.val]? = some effect := by
     rw [List.getElem?_eq_getElem inside, found]
   let Shape (table : alloc.vec.Vec BeamcCore.Lift.ssa.lift.Eff) :=
-    ∀ e, table.val[relative.val]? = some e → e.push = none ∧ e.pop = some slot ∧ e.trim = 0#u32
+    ∀ e, table.val[relative.val]? = some e →
+      ∃ operand slot, ins.args.val[0]? = some operand ∧ FnLift.y_num state operand = ok slot ∧
+        e.push = none ∧ e.pop = some slot ∧ e.trim = 0#u32
   let Cursor := alloc.vec.Vec BeamcCore.Lift.ssa.lift.Eff × Usize
   let Inv (cursor : Cursor) := cursor.2.val = cursor.1.val.length + state.fi.start.val ∧ Shape cursor.1
   let Post (out : core.result.Result Unit CompileError × alloc.vec.Vec BeamcCore.Lift.ssa.lift.Eff) :=
@@ -359,11 +381,10 @@ theorem computed_handler_end_effect_fields {state after : FnLift} {input : LiftI
             obtain rfl := (Option.some.inj found).symm
             have currentEq : i = index := UScalar.eq_of_val_eq (by omega)
             subst i
-            have yStable : FnLift.y_num
-                { state with effs := past } operand = ok slot := by
-              cases operand <;> exact ySlot
-            exact handler_end_effect_fields atIndex opcode argument yStable
-              (by simpa only using analyzed)
+            obtain ⟨operand, slot, indexed, resolved, fields⟩ :=
+              handler_end_effect_fields atIndex opcode analyzed
+            refine ⟨operand, slot, indexed, ?_, fields⟩
+            cases operand <;> exact resolved
     · cases Result.ok_injective step
   · rintro ⟨past, i⟩ out ⟨_, previous⟩ step success
     simp only [FnLift.compute_effects_loop.body] at step
