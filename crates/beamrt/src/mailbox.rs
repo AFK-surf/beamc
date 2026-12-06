@@ -77,8 +77,8 @@ struct Node {
     sig: Signal,
 }
 
-const NODE_POOL_MAX: usize = 64;
-const NODE_DEPOT_MAX: usize = 2048;
+const NODE_POOL_MAX: usize = 256;
+const NODE_DEPOT_MAX: usize = 4096;
 
 struct RawNodePtr(*mut Node);
 // A cached signal node has a single owner while parked in the depot.
@@ -198,6 +198,73 @@ fn recycle_signal_node(p: *mut Node) {
     if !kept {
         // SAFETY: `p` was allocated with `Layout::new::<Node>()` and its payload was moved out.
         unsafe { dealloc(p.cast(), Layout::new::<Node>()) };
+    }
+}
+
+#[inline]
+fn recycle_signal_nodes(ptrs: &[*mut Node]) {
+    if ptrs.is_empty() {
+        return;
+    }
+    let kept = NODE_POOL
+        .try_with(|pool| {
+            let mut pool = pool.borrow_mut();
+            for &p in ptrs {
+                if pool.0.len() >= NODE_POOL_MAX {
+                    let n = pool.0.len().div_ceil(2);
+                    NODE_DEPOT.put_batch(pool.0.drain(..n));
+                }
+                pool.0.push(p);
+            }
+            true
+        })
+        .unwrap_or(false);
+    if !kept {
+        let layout = Layout::new::<Node>();
+        for &p in ptrs {
+            // SAFETY: each `p` was allocated with `Layout::new::<Node>()` and its payload was moved out.
+            unsafe { dealloc(p.cast(), layout) };
+        }
+    }
+}
+
+/// Panic-safe stack batch of recycled node pointers flushed in one TLS borrow.
+struct RecycleBatch {
+    buf: [*mut Node; 64],
+    len: usize,
+}
+
+impl RecycleBatch {
+    #[inline]
+    fn new() -> Self {
+        Self {
+            buf: [ptr::null_mut(); 64],
+            len: 0,
+        }
+    }
+
+    #[inline]
+    fn push(&mut self, p: *mut Node) {
+        self.buf[self.len] = p;
+        self.len += 1;
+        if self.len == self.buf.len() {
+            self.flush();
+        }
+    }
+
+    #[inline]
+    fn flush(&mut self) {
+        if self.len != 0 {
+            let n = self.len;
+            self.len = 0;
+            recycle_signal_nodes(&self.buf[..n]);
+        }
+    }
+}
+
+impl Drop for RecycleBatch {
+    fn drop(&mut self) {
+        self.flush();
     }
 }
 
@@ -332,15 +399,17 @@ impl SignalQueue {
             count += 1;
         }
         let mut guard = DrainGuard { cur: rev };
+        let mut recycled = RecycleBatch::new();
         while !guard.cur.is_null() {
             let cur = guard.cur;
             // SAFETY: `cur` is uniquely owned by `guard`; advance before calling `visit`
             // so any unwind drops only unvisited nodes.
             let node = unsafe { ptr::read(cur) };
             guard.cur = node.next;
-            recycle_signal_node(cur);
+            recycled.push(cur);
             visit(node.sig);
         }
+        recycled.flush();
         count
     }
     /// Takes every pending signal in arrival order (consumer only).

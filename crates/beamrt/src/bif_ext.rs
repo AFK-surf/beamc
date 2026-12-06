@@ -1467,8 +1467,104 @@ fn byte_part(p: &mut Process, t: Eterm, hay: &[u8], s: usize, e: usize) -> Eterm
     heap::make_sub_binary(p, root, off + 8 * s as u64, 8 * (e - s) as u64)
 }
 
+/// Fast path for `binary:split/2,3` when the pattern is a single 1-byte binary and
+/// options contain only simple flags (`global`, `trim`, `trim_all`) — zero heap `Vec`
+/// allocations and direct `memchr::memchr`.
+fn try_binary_split_single_byte(
+    p: &mut Process,
+    hay_term: Eterm,
+    hay: &[u8],
+    pat_term: Eterm,
+    opts_term: Option<Eterm>,
+) -> Option<BifResult> {
+    if !pat_term.is_binary() {
+        return None;
+    }
+    let pat = bin_bytes(pat_term).ok()?;
+    if pat.len() != 1 {
+        return None;
+    }
+    let needle = pat[0];
+    let (mut global, mut trim, mut trim_all) = (false, false, false);
+    if let Some(t) = opts_term {
+        let mut cur = t;
+        while cur.is_cons() {
+            let opt = cur.head();
+            cur = cur.tail();
+            if opt == crate::atom!("global") {
+                global = true;
+            } else if opt == crate::atom!("trim") {
+                trim = true;
+            } else if opt == crate::atom!("trim_all") {
+                trim_all = true;
+            } else {
+                return None;
+            }
+        }
+        if !cur.is_nil() {
+            return Some(Err(Exc::badarg()));
+        }
+    }
+    charge(p, hay.len());
+    let mut list = heap::ListBuilder::new();
+    let mut empty = Eterm::NIL;
+    let mut held_empty = 0usize;
+    let mut last = 0usize;
+    let mut i = 0usize;
+    loop {
+        let pos = if i <= hay.len() {
+            memchr::memchr(needle, &hay[i..]).map(|at| i + at)
+        } else {
+            None
+        };
+        let (start, end, next, done) = match pos {
+            Some(at) => (last, at, at + 1, !global),
+            None => (last, hay.len(), hay.len(), true),
+        };
+        last = next;
+        if start == end {
+            if !trim_all {
+                held_empty += 1;
+            }
+        } else {
+            if held_empty > 0 {
+                push_empty_parts(p, &mut list, &mut empty, core::mem::take(&mut held_empty));
+            }
+            let part = byte_part(p, hay_term, hay, start, end);
+            list.push(p, part);
+        }
+        if done {
+            if pos.is_some() {
+                // Non-global split: emit the remainder after the first match.
+                let tail_start = last;
+                let tail_end = hay.len();
+                if tail_start == tail_end {
+                    if !trim_all {
+                        held_empty += 1;
+                    }
+                } else {
+                    if held_empty > 0 {
+                        push_empty_parts(p, &mut list, &mut empty, core::mem::take(&mut held_empty));
+                    }
+                    let part = byte_part(p, hay_term, hay, tail_start, tail_end);
+                    list.push(p, part);
+                }
+            }
+            break;
+        }
+        i = next;
+    }
+    if !trim {
+        push_empty_parts(p, &mut list, &mut empty, held_empty);
+    }
+    Some(Ok(list.finish(Eterm::NIL)))
+}
+
 pub fn binary_split(p: &mut Process, x: &[Eterm]) -> BifResult {
     let hay = bin_bytes(x[0])?;
+    if let Some(res) = try_binary_split_single_byte(p, x[0], hay, x[1], x.get(2).copied()) {
+        return res;
+    }
     let pats = patterns(x[1])?;
     let o = search_opts(x.get(2).copied(), hay.len())?;
     charge(p, hay.len());
@@ -2429,5 +2525,49 @@ mod tests {
         }
         let mut out2 = Vec::new();
         assert_eq!(chardata_to_utf8(bad_utf8, &mut out2), Err(Exc::badarg()));
+    }
+
+    #[test]
+    fn binary_split_single_byte_fast_path_matches_otp_semantics() {
+        let mut p = Process::new(
+            990_321,
+            crate::process::Entry::Rust(None),
+            crate::process::MIN_HEAP_SIZE,
+            crate::asm_ctx::alloc_stack(64 * 1024),
+        );
+        let sep = heap::make_binary(&mut p, b" ");
+        let hay = heap::make_binary(&mut p, b" a  b ");
+        let global = heap::make_list(&mut p, &[crate::atom!("global")]);
+        let global_trim = heap::make_list(&mut p, &[crate::atom!("global"), crate::atom!("trim")]);
+        let global_trim_all =
+            heap::make_list(&mut p, &[crate::atom!("global"), crate::atom!("trim_all")]);
+
+        let to_vecs = |list: Eterm| -> Vec<Vec<u8>> {
+            list.list_iter().map(binary::to_bytes).collect()
+        };
+
+        // Non-global split (first match only).
+        assert_eq!(
+            to_vecs(binary_split(&mut p, &[hay, sep]).unwrap()),
+            vec![b"".to_vec(), b"a  b ".to_vec()]
+        );
+        // Global split preserves empty segments.
+        assert_eq!(
+            to_vecs(binary_split(&mut p, &[hay, sep, global]).unwrap()),
+            vec![b"".to_vec(), b"a".to_vec(), b"".to_vec(), b"b".to_vec(), b"".to_vec()]
+        );
+        // Global + trim drops only trailing empty segments.
+        assert_eq!(
+            to_vecs(binary_split(&mut p, &[hay, sep, global_trim]).unwrap()),
+            vec![b"".to_vec(), b"a".to_vec(), b"".to_vec(), b"b".to_vec()]
+        );
+        // Global + trim_all drops all empty segments.
+        assert_eq!(
+            to_vecs(binary_split(&mut p, &[hay, sep, global_trim_all]).unwrap()),
+            vec![b"a".to_vec(), b"b".to_vec()]
+        );
+        // Improper options list rejects with badarg.
+        let improper = heap::make_cons(&mut p, crate::atom!("global"), Eterm::small(1));
+        assert_eq!(binary_split(&mut p, &[hay, sep, improper]), Err(Exc::badarg()));
     }
 }

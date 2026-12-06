@@ -1764,10 +1764,71 @@ pub fn copy_to_frag(t: Eterm) -> (Eterm, HeapFrag) {
     if !lits.needs_copy(t) {
         return (t, HeapFrag::new());
     }
+    if t.is_boxed() {
+        if let Some(res) = try_copy_flat_tuple(t, &lits) {
+            return res;
+        }
+    }
     if let Some(rest) = linear_cons_rest(t, &lits) {
         return copy_to_frag_sized(t, size_term_from(rest, 4, &lits), &lits);
     }
     plan_fragment_copy(t, &lits)
+}
+
+/// Single-pass fast path for small flat tuples (arity 1..=8) whose elements are all
+/// immediates, literals, `HeapBin`s, or `ProcBin`s (e.g. `{Tag, Val}`, `{Ref, Reply}`,
+/// `{msg, Topic, Bin}`), bypassing the 112-entry `plan_fragment_copy` stack table.
+#[inline]
+fn try_copy_flat_tuple(t: Eterm, lits: &LiteralSnapshot) -> Option<(Eterm, HeapFrag)> {
+    if !t.is_tuple() {
+        return None;
+    }
+    let hdr = t.header();
+    let arity = header_arity(hdr);
+    if arity == 0 || arity > 8 {
+        return None;
+    }
+    let elems = t.tuple_elems();
+    let mut total_words = 1 + arity;
+    for &e in elems {
+        if !lits.needs_copy(e) {
+            continue;
+        }
+        if !e.is_boxed() {
+            return None;
+        }
+        let sub = header_subtag(e.header());
+        if sub == abi::HDR_HEAP_BIN || sub == abi::HDR_REFC_BIN {
+            total_words += 1 + header_arity(e.header());
+        } else {
+            return None;
+        }
+    }
+    let mut frag = HeapFrag::with_capacity(total_words);
+    let base = frag.alloc_words(total_words);
+    // SAFETY: `base` has `total_words` writable words inside `frag`'s single chunk.
+    unsafe {
+        *base = hdr;
+        let mut cursor = base.add(1 + arity);
+        for (i, &e) in elems.iter().enumerate() {
+            if !lits.needs_copy(e) {
+                *base.add(1 + i) = e.0;
+            } else {
+                let src = e.boxed_ptr();
+                let ehdr = *src;
+                let n = 1 + header_arity(ehdr);
+                core::ptr::copy_nonoverlapping(src, cursor, n);
+                if header_subtag(ehdr) == abi::HDR_REFC_BIN {
+                    offheap_incref(offheap_of_with_subtag(cursor, abi::HDR_REFC_BIN));
+                    frag.track_offheap(cursor);
+                }
+                *base.add(1 + i) = Eterm::make_boxed(cursor).0;
+                cursor = cursor.add(n);
+            }
+        }
+        debug_assert_eq!(cursor, base.add(total_words));
+    }
+    Some((Eterm::make_boxed(base), frag))
 }
 
 /// Two consecutive copied cons cells with shared or immediate heads can use
@@ -2584,5 +2645,35 @@ mod tests {
             RcBinary::dec(rc_b);
             RcBinary::dec(rc_c);
         }
+    }
+
+    #[test]
+    fn copy_to_frag_flat_tuple_fast_path_handles_immed_heapbin_and_procbin() {
+        use super::{copy_to_frag, make_binary, make_tuple, HeapFrag, RcBinary};
+        use crate::term::Eterm;
+
+        let mut src = HeapFrag::new();
+        let small = make_binary(&mut src, b"hello");
+        let big_bytes = vec![0x5Au8; 128];
+        let big = make_binary(&mut src, &big_bytes);
+        let tup = make_tuple(&mut src, &[Eterm::OK, Eterm::small(42), small, big]);
+        let rc_ptr = unsafe { super::offheap_of(big.boxed_ptr()).cast::<RcBinary>() };
+        assert_eq!(unsafe { RcBinary::refcount(rc_ptr) }, 1);
+
+        {
+            let (copied, frag) = copy_to_frag(tup);
+            assert!(copied.is_tuple());
+            let elems = copied.tuple_elems();
+            assert_eq!(elems.len(), 4);
+            assert_eq!(elems[0], Eterm::OK);
+            assert_eq!(elems[1], Eterm::small(42));
+            assert_eq!(crate::binary::to_bytes(elems[2]), b"hello");
+            assert_eq!(crate::binary::to_bytes(elems[3]), big_bytes);
+            assert_eq!(unsafe { RcBinary::refcount(rc_ptr) }, 2);
+            assert_eq!(frag.mso.len(), 1);
+            drop(frag);
+        }
+        // Dropping `frag` released its ProcBin reference back to 1.
+        assert_eq!(unsafe { RcBinary::refcount(rc_ptr) }, 1);
     }
 }
