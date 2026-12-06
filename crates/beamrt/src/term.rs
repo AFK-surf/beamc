@@ -976,30 +976,27 @@ pub fn cmp_exact(a: Eterm, b: Eterm) -> Ordering {
 
 /// `=:=`
 pub fn eq_exact(a: Eterm, b: Eterm) -> bool {
-    eq_pair::<true>(a, b, true)
+    eq_pair::<2>(a, b, true)
 }
 
 /// `==`
 pub fn eq(a: Eterm, b: Eterm) -> bool {
-    eq_pair::<true>(a, b, false)
+    eq_pair::<2>(a, b, false)
 }
 
 #[inline(always)]
-fn equal_tuple(a: Eterm, b: Eterm, arity: usize, exact: bool) -> bool {
-    if !(2..=3).contains(&arity) {
-        return equal_compound(a, b, exact);
-    }
+fn equal_tuple<const CHILD_DEPTH: usize>(a: Eterm, b: Eterm, arity: usize, exact: bool) -> bool {
     for index in 0..arity {
-        if !eq_pair::<false>(a.word_term(index), b.word_term(index), exact) {
+        if !eq_pair::<CHILD_DEPTH>(a.word_term(index), b.word_term(index), exact) {
             return false;
         }
     }
     true
 }
 
-/// Fast path for top-level flat-map equality without setting up `CompareStack`.
-/// Bounded to depth 1: any nested compound value delegates to iterative `equal_compound`.
-fn equal_flat_map(a: Eterm, b: Eterm, exact: bool) -> bool {
+/// Fast path for flat-map equality without setting up `CompareStack`.
+/// Bounded to compile-time `CHILD_DEPTH`: deeper nested structures delegate to `equal_compound`.
+fn equal_flat_map<const CHILD_DEPTH: usize>(a: Eterm, b: Eterm, exact: bool) -> bool {
     let (Some((ka, va)), Some((kb, vb))) = (crate::map::flat_parts(a), crate::map::flat_parts(b))
     else {
         return equal_compound(a, b, exact);
@@ -1008,7 +1005,7 @@ fn equal_flat_map(a: Eterm, b: Eterm, exact: bool) -> bool {
         return false;
     }
     for (&xk, &yk) in ka.iter().zip(kb) {
-        if !eq_pair::<false>(Eterm(xk), Eterm(yk), true) {
+        if !eq_pair::<CHILD_DEPTH>(Eterm(xk), Eterm(yk), true) {
             if crate::map::has_ordered_flat_parts(a) && crate::map::has_ordered_flat_parts(b) {
                 return false;
             }
@@ -1016,27 +1013,25 @@ fn equal_flat_map(a: Eterm, b: Eterm, exact: bool) -> bool {
         }
     }
     for (&xv, &yv) in va.iter().zip(vb) {
-        if !eq_pair::<false>(Eterm(xv), Eterm(yv), exact) {
+        if !eq_pair::<CHILD_DEPTH>(Eterm(xv), Eterm(yv), exact) {
             return false;
         }
     }
     true
 }
 
-/// Strictly iterative fast path for flat cons spines without setting up `CompareStack`.
-/// Any non-identical compound/boxed head delegates immediately to iterative `equal_compound`.
-fn equal_list(mut a: Eterm, mut b: Eterm, exact: bool) -> bool {
+/// Strictly iterative fast path for cons spines without setting up `CompareStack`.
+/// Non-identical heads resolve through depth-bounded `eq_pair::<CHILD_DEPTH>` (handling
+/// binaries, numbers, atoms, and flat tuples inline); deeper nesting falls back to `equal_compound`.
+fn equal_list<const CHILD_DEPTH: usize>(mut a: Eterm, mut b: Eterm, exact: bool) -> bool {
     while a.is_cons() && b.is_cons() {
         if a == b {
             return true;
         }
         let ha = a.head();
         let hb = b.head();
-        if ha != hb {
-            if exact && ha.is_immed() && hb.is_immed() {
-                return false;
-            }
-            return equal_compound(a, b, exact);
+        if ha != hb && !eq_pair::<CHILD_DEPTH>(ha, hb, exact) {
+            return false;
         }
         a = a.tail();
         b = b.tail();
@@ -1044,10 +1039,7 @@ fn equal_list(mut a: Eterm, mut b: Eterm, exact: bool) -> bool {
     if a == b {
         return true;
     }
-    if exact && a.is_immed() && b.is_immed() {
-        return false;
-    }
-    equal_compound(a, b, exact)
+    eq_pair::<CHILD_DEPTH>(a, b, exact)
 }
 
 fn equal_compound(a: Eterm, b: Eterm, exact: bool) -> bool {
@@ -1055,9 +1047,10 @@ fn equal_compound(a: Eterm, b: Eterm, exact: bool) -> bool {
 }
 
 /// Resolve equality without classifying both terms or setting up a structural walk.
-/// Only the outer comparison expands short tuples. Nested tuples use the iterative walk.
+/// `DEPTH` is a compile-time recursion bound (2 -> 1 -> 0); at `DEPTH == 0`, compound
+/// containers delegate to iterative `equal_compound` (never unbounded OS-stack recursion).
 #[inline(always)]
-fn eq_pair<const EXPAND_TUPLE: bool>(a: Eterm, b: Eterm, exact: bool) -> bool {
+fn eq_pair<const DEPTH: usize>(a: Eterm, b: Eterm, exact: bool) -> bool {
     if a == b {
         return true;
     }
@@ -1084,17 +1077,21 @@ fn eq_pair<const EXPAND_TUPLE: bool>(a: Eterm, b: Eterm, exact: bool) -> bool {
         return false;
     }
     if !a.is_boxed() {
-        return equal_list(a, b, exact);
+        return match DEPTH {
+            2 => equal_list::<1>(a, b, exact),
+            1 => equal_list::<0>(a, b, exact),
+            _ => equal_compound(a, b, exact),
+        };
     }
 
     let (ha, hb) = (a.header(), b.header());
     let ta = header_subtag(ha);
     if ta == abi::HDR_TUPLE {
         return ha == hb
-            && if EXPAND_TUPLE {
-                equal_tuple(a, b, header_arity(ha), exact)
-            } else {
-                equal_compound(a, b, exact)
+            && match DEPTH {
+                2 => equal_tuple::<1>(a, b, header_arity(ha), exact),
+                1 => equal_tuple::<0>(a, b, header_arity(ha), exact),
+                _ => equal_compound(a, b, exact),
             };
     }
     let tb = header_subtag(hb);
@@ -1131,7 +1128,11 @@ fn eq_pair<const EXPAND_TUPLE: bool>(a: Eterm, b: Eterm, exact: bool) -> bool {
             a.word(0) == b.word(0)
         }
         abi::HDR_REF => cmp_ref_words(local_ref_words(a), local_ref_words(b)) == Ordering::Equal,
-        abi::HDR_MAP if EXPAND_TUPLE => equal_flat_map(a, b, exact),
+        abi::HDR_MAP => match DEPTH {
+            2 => equal_flat_map::<1>(a, b, exact),
+            1 => equal_flat_map::<0>(a, b, exact),
+            _ => equal_compound(a, b, exact),
+        },
         _ => equal_compound(a, b, exact),
     }
 }
@@ -2580,5 +2581,66 @@ pub(crate) mod tests {
         assert_eq!(cmp(a, b), Ordering::Less);
         assert_eq!(cmp(port, pid), Ordering::Less);
         assert_eq!(cmp(pid, Eterm::NIL), Ordering::Less);
+    }
+
+    #[test]
+    fn depth_bounded_equality_matches_structural_order_for_wide_tuples_lists_and_maps() {
+        let mut h1 = crate::heap::HeapFrag::new();
+        let mut h2 = crate::heap::HeapFrag::new();
+        let res_atom = atom::atom("resource");
+        let q_atom = atom::atom("queue");
+        let vhost1 = crate::heap::make_binary(&mut h1, b"/");
+        let vhost2 = crate::heap::make_binary(&mut h2, b"/");
+        let name1 = crate::heap::make_binary(&mut h1, b"w3d57.queue.alpha");
+        let name2 = crate::heap::make_binary(&mut h2, b"w3d57.queue.alpha");
+        let name_diff = crate::heap::make_binary(&mut h2, b"w3d57.queue.beta");
+
+        // 4-tuple (record shape) + 2-level nested tuple + 4-level deep fallback.
+        let r1 = crate::heap::make_tuple(&mut h1, &[res_atom, vhost1, q_atom, name1]);
+        let r2 = crate::heap::make_tuple(&mut h2, &[res_atom, vhost2, q_atom, name2]);
+        let r_diff = crate::heap::make_tuple(&mut h2, &[res_atom, vhost2, q_atom, name_diff]);
+        assert!(eq_exact(r1, r2));
+        assert!(eq(r1, r2));
+        assert!(!eq_exact(r1, r_diff));
+        assert!(!eq(r1, r_diff));
+
+        let f1 = crate::heap::make_float(&mut h2, 1.0);
+        let nested1 = crate::heap::make_tuple(&mut h1, &[Eterm::small(1), r1, vhost1, name1]);
+        let nested2 = crate::heap::make_tuple(&mut h2, &[Eterm::small(1), r2, vhost2, name2]);
+        let nested_f = crate::heap::make_tuple(&mut h2, &[f1, r2, vhost2, name2]);
+        assert!(eq_exact(nested1, nested2));
+        assert!(!eq_exact(nested1, nested_f));
+        assert!(eq(nested1, nested_f));
+
+        // 4-level nested tuple exercises DEPTH == 0 -> equal_compound fallback.
+        let mid1 = crate::heap::make_tuple(&mut h1, &[nested1]);
+        let mid2 = crate::heap::make_tuple(&mut h2, &[nested2]);
+        let midf = crate::heap::make_tuple(&mut h2, &[nested_f]);
+        let d1 = crate::heap::make_tuple(&mut h1, &[mid1]);
+        let d2 = crate::heap::make_tuple(&mut h2, &[mid2]);
+        let df = crate::heap::make_tuple(&mut h2, &[midf]);
+        assert!(eq_exact(d1, d2));
+        assert!(!eq_exact(d1, df));
+        assert!(eq(d1, df));
+
+        // Lists of binaries and tuples (proper + improper tail).
+        let l1 = crate::heap::make_list(&mut h1, &[vhost1, name1, r1]);
+        let l2 = crate::heap::make_list(&mut h2, &[vhost2, name2, r2]);
+        let l_diff = crate::heap::make_list(&mut h2, &[vhost2, name_diff, r2]);
+        assert!(eq_exact(l1, l2));
+        assert!(!eq_exact(l1, l_diff));
+        let imp1 = crate::heap::make_cons(&mut h1, r1, name1);
+        let imp2 = crate::heap::make_cons(&mut h2, r2, name2);
+        let imp_diff = crate::heap::make_cons(&mut h2, r2, name_diff);
+        assert!(eq_exact(imp1, imp2));
+        assert!(!eq_exact(imp1, imp_diff));
+
+        // Flat maps keyed by 4-tuples with exact vs numeric value comparison.
+        let m1 = crate::map::from_pairs(&mut h1, &[(r1, Eterm::small(1))]);
+        let m2 = crate::map::from_pairs(&mut h2, &[(r2, Eterm::small(1))]);
+        let mf = crate::map::from_pairs(&mut h2, &[(r2, f1)]);
+        assert!(eq_exact(m1, m2));
+        assert!(!eq_exact(m1, mf));
+        assert!(eq(m1, mf));
     }
 }

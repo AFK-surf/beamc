@@ -408,12 +408,30 @@ pub fn unwrap_root(mut t: Eterm) -> (Eterm, u64) {
     (t, off)
 }
 
+#[inline]
 pub fn bit_size(t: Eterm) -> u64 {
-    parts(t).2
+    if !t.is_boxed() {
+        return 0;
+    }
+    match t.subtag() {
+        abi::HDR_HEAP_BIN => t.word(0),
+        abi::HDR_REFC_BIN => t.word(0).saturating_mul(8),
+        abi::HDR_SUB_BIN => t.word(SUB_BIN_SIZE - 1),
+        _ => 0,
+    }
 }
 
+#[inline]
 pub fn byte_size(t: Eterm) -> u64 {
-    bit_size(t).div_ceil(8)
+    if !t.is_boxed() {
+        return 0;
+    }
+    match t.subtag() {
+        abi::HDR_HEAP_BIN => t.word(0).div_ceil(8),
+        abi::HDR_REFC_BIN => t.word(0),
+        abi::HDR_SUB_BIN => t.word(SUB_BIN_SIZE - 1).div_ceil(8),
+        _ => 0,
+    }
 }
 
 /// Zero-copy byte view when the bitstring is byte-aligned and a whole number of bytes.
@@ -644,14 +662,77 @@ pub(crate) fn iolist_size(t: Eterm) -> Result<u128, IolistSizeError> {
 
     #[inline(always)]
     fn binary_bytes_checked(bin: Eterm) -> Result<u64, IolistSizeError> {
-        if !bin.is_bitstring() {
+        if !bin.is_boxed() {
             return Err(BadArg);
         }
-        let bits = bit_size(bin);
-        if (bits & 7) != 0 {
-            return Err(BadArg);
+        match bin.subtag() {
+            abi::HDR_HEAP_BIN => {
+                let bits = bin.word(0);
+                if (bits & 7) != 0 {
+                    return Err(BadArg);
+                }
+                Ok(bits >> 3)
+            }
+            abi::HDR_REFC_BIN => Ok(bin.word(0)),
+            abi::HDR_SUB_BIN => {
+                let bits = bin.word(SUB_BIN_SIZE - 1);
+                if (bits & 7) != 0 {
+                    return Err(BadArg);
+                }
+                Ok(bits >> 3)
+            }
+            _ => Err(BadArg),
         }
-        Ok(bits >> 3)
+    }
+
+    #[inline(always)]
+    fn add_bytes(lo: &mut u64, hi: &mut u64, delta: u64) -> Result<(), IolistSizeError> {
+        let (next, carry) = lo.overflowing_add(delta);
+        *lo = next;
+        if carry {
+            *hi = hi.checked_add(1).ok_or(Overflow)?;
+        }
+        Ok(())
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn iolist_size_nested(
+        mut cur: Eterm,
+        first_tail: Eterm,
+        mut size: u64,
+        mut overflow_hi: u64,
+    ) -> Result<u128, IolistSizeError> {
+        let mut tails = crate::term::InlineStack::new();
+        if !first_tail.is_nil() {
+            tails.push(first_tail);
+        }
+        loop {
+            while cur.is_cons() {
+                let head = cur.head();
+                cur = cur.tail();
+                if head.is_boxed() {
+                    add_bytes(&mut size, &mut overflow_hi, binary_bytes_checked(head)?)?;
+                } else if let Some(byte) = head.as_small() {
+                    u8::try_from(byte).map_err(|_| BadArg)?;
+                    add_bytes(&mut size, &mut overflow_hi, 1)?;
+                } else if head.is_cons() {
+                    if !cur.is_nil() {
+                        tails.push(cur);
+                    }
+                    cur = head;
+                } else if !head.is_nil() {
+                    return Err(BadArg);
+                }
+            }
+            if !cur.is_nil() {
+                add_bytes(&mut size, &mut overflow_hi, binary_bytes_checked(cur)?)?;
+            }
+            let Some(next) = tails.pop() else {
+                return Ok(u128::from(size) | (u128::from(overflow_hi) << 64));
+            };
+            cur = next;
+        }
     }
 
     if t.is_nil() {
@@ -664,46 +745,29 @@ pub(crate) fn iolist_size(t: Eterm) -> Result<u128, IolistSizeError> {
         return Err(BadArg);
     }
 
+    // Zero-setup flat fast path: avoids initializing `InlineStack` for flat lists of
+    // binaries/bytes (the common case for framed I/O).
     let mut size: u64 = 0;
     let mut overflow_hi: u64 = 0;
     let mut cur = t;
-    let mut tails = crate::term::InlineStack::new();
-    #[inline(always)]
-    fn add_bytes(lo: &mut u64, hi: &mut u64, delta: u64) -> Result<(), IolistSizeError> {
-        let (next, carry) = lo.overflowing_add(delta);
-        *lo = next;
-        if carry {
-            *hi = hi.checked_add(1).ok_or(Overflow)?;
+    while cur.is_cons() {
+        let head = cur.head();
+        cur = cur.tail();
+        if head.is_boxed() {
+            add_bytes(&mut size, &mut overflow_hi, binary_bytes_checked(head)?)?;
+        } else if let Some(byte) = head.as_small() {
+            u8::try_from(byte).map_err(|_| BadArg)?;
+            add_bytes(&mut size, &mut overflow_hi, 1)?;
+        } else if head.is_cons() {
+            return iolist_size_nested(head, cur, size, overflow_hi);
+        } else if !head.is_nil() {
+            return Err(BadArg);
         }
-        Ok(())
     }
-
-    loop {
-        while cur.is_cons() {
-            let head = cur.head();
-            cur = cur.tail();
-            if head.is_boxed() {
-                add_bytes(&mut size, &mut overflow_hi, binary_bytes_checked(head)?)?;
-            } else if let Some(byte) = head.as_small() {
-                u8::try_from(byte).map_err(|_| BadArg)?;
-                add_bytes(&mut size, &mut overflow_hi, 1)?;
-            } else if head.is_cons() {
-                if !cur.is_nil() {
-                    tails.push(cur);
-                }
-                cur = head;
-            } else if !head.is_nil() {
-                return Err(BadArg);
-            }
-        }
-        if !cur.is_nil() {
-            add_bytes(&mut size, &mut overflow_hi, binary_bytes_checked(cur)?)?;
-        }
-        let Some(next) = tails.pop() else {
-            return Ok(u128::from(size) | (u128::from(overflow_hi) << 64));
-        };
-        cur = next;
+    if !cur.is_nil() {
+        add_bytes(&mut size, &mut overflow_hi, binary_bytes_checked(cur)?)?;
     }
+    Ok(u128::from(size) | (u128::from(overflow_hi) << 64))
 }
 
 /// Flattens iodata into `out`, rejecting non-byte-aligned bit lengths.
