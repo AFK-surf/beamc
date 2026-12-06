@@ -770,11 +770,120 @@ pub(in crate::encode) fn emit_primitive_id(
     fixups.push(super::PrimFixup { pos: e.buf.len() as u32 - 4, local });
 }
 
+/// Returns `Some(width)` (`0` for `[rsp+0]` disp0->disp8, `1` for `disp8`, `4` for `disp32`)
+/// if `op` is a single-op `[rsp + off]` `Load`/`Store` whose displacement sits at the exact
+/// trailing bytes and can be shifted by `+8` inside a `call`-outlined stub.
+fn rsp_shiftable_disp(op: &MachOp) -> Option<u8> {
+    match *op {
+        MachOp::Load { base: RSP, off, .. } | MachOp::Store { base: RSP, off, .. } => {
+            if off == 0 {
+                Some(0)
+            } else if off >= 1 && off <= 119 {
+                Some(1)
+            } else if off >= 128 && off <= i32::MAX - 8 {
+                Some(4)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+fn is_pure_non_rsp(op: &MachOp) -> bool {
+    match *op {
+        MachOp::Label(_)
+        | MachOp::Jmp { .. }
+        | MachOp::Jcc { .. }
+        | MachOp::Ret
+        | MachOp::TailJmpFunc { .. }
+        | MachOp::TailJmpInd { .. }
+        | MachOp::FrameEnter { .. }
+        | MachOp::FrameExit { .. }
+        | MachOp::GrowStack { .. }
+        | MachOp::CallFunc { .. }
+        | MachOp::CallInd { .. }
+        | MachOp::CallRt { .. }
+        | MachOp::Trap
+        | MachOp::LeaSym { .. }
+        | MachOp::PrimDesc { .. } => false,
+        MachOp::Load { base, .. }
+        | MachOp::Store { base, .. }
+        | MachOp::Lea { base, .. }
+        | MachOp::LoadIdx { base, .. } => base != RSP,
+        MachOp::MovRR { dst, src } => dst != RSP && src != RSP,
+        MachOp::AluRI { dst, .. } => dst != RSP,
+        MachOp::AluRR { dst, src, .. } => dst != RSP && src != RSP,
+        _ => true,
+    }
+}
+
+fn compute_loop_ops(ops: &[MachOp], num_labels: u32, cold_start: usize, fi: usize) -> Vec<bool> {
+    let n = ops.len();
+    let hot_end = cold_start.min(n);
+    let mut self_rec = false;
+    let mut label_idx = alloc::vec![u32::MAX; num_labels as usize];
+    let mut i = 0;
+    while i < hot_end {
+        match ops[i] {
+            MachOp::Label(l) => {
+                if (l as usize) < label_idx.len() {
+                    label_idx[l as usize] = i as u32;
+                }
+            }
+            MachOp::CallFunc { func, .. } | MachOp::TailJmpFunc { func } => {
+                if func as usize == fi {
+                    self_rec = true;
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    let mut in_loop = alloc::vec![false; n];
+    if self_rec {
+        i = 0;
+        while i < hot_end {
+            in_loop[i] = true;
+            i += 1;
+        }
+        return in_loop;
+    }
+    let mut diff = alloc::vec![0i32; n + 1];
+    i = 0;
+    while i < hot_end {
+        let target = match ops[i] {
+            MachOp::Jmp { label } | MachOp::Jcc { label, .. } => label,
+            _ => {
+                i += 1;
+                continue;
+            }
+        };
+        if (target as usize) < label_idx.len() {
+            let lpos = label_idx[target as usize] as usize;
+            if lpos <= i {
+                diff[lpos] += 1;
+                diff[i + 1] -= 1;
+            }
+        }
+        i += 1;
+    }
+    let mut depth = 0i32;
+    i = 0;
+    while i < hot_end {
+        depth += diff[i];
+        in_loop[i] = depth > 0;
+        i += 1;
+    }
+    in_loop
+}
+
 fn encode_function(
     p: &mut Prog,
     prog: &PhysMachProgram,
+    fi: usize,
     f: &PhysMachFunction,
-) -> Result<FuncLayout, CompileError> {
+) -> Result<(FuncLayout, super::OutlineInfo), CompileError> {
     while p.e.buf.len() % 16 != 0 {
         p.e.buf.push(0xCC);
     }
@@ -792,23 +901,190 @@ fn encode_function(
     let first_reloc = p.relocs.len();
     let first_prim = p.prim_fixups.len();
     let mut sw_relocs = Vec::new();
-    let mut table_offsets = {
+    let cold_start = crate::mach::find_cold_start(&f.ops, RAX, true);
+    let in_loop = compute_loop_ops(&f.ops, f.num_labels, cold_start, fi);
+    // (start_pre, insn_ends_pre, call_end_count, flags, rsp_disps_pre: Vec<(u32, u8)>)
+    let mut raw_runs: Vec<(u32, Vec<u32>, u16, u8, Vec<(u32, u8)>)> = Vec::new();
+    let mut cur_run: Option<(u32, Vec<u32>, u16, u8, Vec<(u32, u8)>)> = None;
+    let mut max_table_end_pre: u32 = 0;
+    let mut table_offsets = Vec::with_capacity(f.jump_tables.len());
+    {
+        use super::native::x64_outline::{FLAG_COLD, FLAG_IN_LOOP, FLAG_TAIL};
         let mut copies = super::native::cold_copies::Sites::new(f.frame_size, &mut p.relocs);
-        super::native::emit_compact_ops!(
-            &mut p.e, &mut sw_relocs, &mut st, f, 0, emit_op, x86_grow_stack,
-            |e: &mut X86Emitter, st: &mut OpsState, ops: &[MachOp], i| {
-                let n = copies.emit(e, &mut p.prim_fixups, &mut st.sp_pcs, ops, i, &f.prims);
-                if n != 0 {
-                    n
-                } else if let MachOp::PrimDesc { dst, local } = ops[i] {
-                    emit_primitive_id(e, &mut p.prim_fixups, dst, local);
-                    1
-                } else {
-                    0
+        let ops = &f.ops;
+        let tables = &f.jump_tables;
+        let mut i = 0;
+        while i < ops.len() {
+            let b0 = p.e.buf.len() as u32;
+            let r0 = copies.reloc_count();
+            let sw0 = sw_relocs.len();
+            let sr0 = st.relocs.len();
+            let ff0 = st.func_fixups.len();
+            let sf0 = st.sym_fixups.len();
+            let pf0 = p.prim_fixups.len();
+            let fp0 = st.fix_pos.len();
+
+            let mut consumed =
+                copies.emit(&mut p.e, &mut p.prim_fixups, &mut st.sp_pcs, ops, i, &f.prims);
+            if consumed == 0 {
+                if let MachOp::PrimDesc { dst, local } = ops[i] {
+                    emit_primitive_id(&mut p.e, &mut p.prim_fixups, dst, local);
+                    consumed = 1;
                 }
             }
-        )
-    };
+            if consumed == 0 {
+                match ops[i] {
+                    MachOp::Label(label)
+                        if tables
+                            .get(table_offsets.len())
+                            .is_some_and(|table| table.dispatch == label) =>
+                    {
+                        emit_op(&mut p.e, &mut st, ops, i, 0);
+                        consumed = 1;
+                        let Some(MachOp::TailJmpInd { reg }) = ops.get(i + 1) else {
+                            return Err(enc_err("jump table is missing its indirect dispatch"));
+                        };
+                        let table = &tables[table_offsets.len()];
+                        table_offsets.push(emit_switch_table(
+                            &mut p.e,
+                            &mut sw_relocs,
+                            *reg,
+                            table,
+                        ));
+                        max_table_end_pre = p.e.buf.len() as u32;
+                        consumed += 1;
+                        if matches!(ops.get(i + 2), Some(MachOp::Trap)) {
+                            consumed += 1;
+                        }
+                    }
+                    MachOp::CallRt { sym, safepoint } => {
+                        let lowered = [super::native::runtime_call(sym, safepoint)];
+                        emit_op(&mut p.e, &mut st, &lowered, 0, 0);
+                        consumed = 1;
+                    }
+                    MachOp::GrowStack { frame } => {
+                        let expanded = super::native::x86_grow_stack(frame);
+                        let mut j = 0;
+                        while j < expanded.len() {
+                            j += emit_op(&mut p.e, &mut st, &expanded, j, 0);
+                        }
+                        consumed = 1;
+                    }
+                    _ => {
+                        consumed = emit_op(&mut p.e, &mut st, ops, i, 0);
+                    }
+                }
+            }
+
+            let b1 = p.e.buf.len() as u32;
+            let clean = b1 > b0
+                && copies.reloc_count() == r0
+                && sw_relocs.len() == sw0
+                && st.relocs.len() == sr0
+                && st.func_fixups.len() == ff0
+                && st.sym_fixups.len() == sf0
+                && p.prim_fixups.len() == pf0
+                && st.fix_pos.len() == fp0;
+
+            if clean {
+                let mut all_pure = true;
+                let mut step_rsp: Option<(u32, u8)> = None;
+                if consumed == 1 {
+                    if let Some(w) = rsp_shiftable_disp(&ops[i]) {
+                        step_rsp = Some((b1 - u32::from(w), w));
+                    } else if !is_pure_non_rsp(&ops[i]) {
+                        all_pure = false;
+                    }
+                } else {
+                    let mut k = i;
+                    while k < i + consumed {
+                        if !is_pure_non_rsp(&ops[k]) {
+                            all_pure = false;
+                            break;
+                        }
+                        k += 1;
+                    }
+                }
+                let step_flags = (if i >= cold_start { FLAG_COLD } else { 0 })
+                    | (if in_loop[i] { FLAG_IN_LOOP } else { 0 });
+                if all_pure {
+                    let can_extend = match &cur_run {
+                        Some((rs, ends, call_cnt, flags, _)) => {
+                            *flags == step_flags
+                                && (*call_cnt as usize) == ends.len()
+                                && ends.last().copied() == Some(b0)
+                                && b1 - *rs <= u32::from(u16::MAX)
+                        }
+                        None => false,
+                    };
+                    if can_extend {
+                        if let Some((_, ends, call_cnt, _, rsps)) = &mut cur_run {
+                            ends.push(b1);
+                            *call_cnt += 1;
+                            if let Some(rd) = step_rsp {
+                                rsps.push(rd);
+                            }
+                        }
+                    } else {
+                        if let Some(prev) = cur_run.take() {
+                            raw_runs.push(prev);
+                        }
+                        if b1 - b0 <= u32::from(u16::MAX) {
+                            let mut rsps = Vec::new();
+                            if let Some(rd) = step_rsp {
+                                rsps.push(rd);
+                            }
+                            cur_run = Some((b0, alloc::vec![b1], 1, step_flags, rsps));
+                        }
+                    }
+                } else if consumed == 1 && matches!(ops[i], MachOp::FrameExit { .. }) {
+                    let can_extend = match &cur_run {
+                        Some((rs, ends, _, _, _)) => {
+                            ends.last().copied() == Some(b0) && b1 - *rs <= u32::from(u16::MAX)
+                        }
+                        None => false,
+                    };
+                    if can_extend {
+                        if let Some((_, ends, _, _, _)) = &mut cur_run {
+                            ends.push(b1);
+                        }
+                    } else {
+                        if let Some(prev) = cur_run.take() {
+                            raw_runs.push(prev);
+                        }
+                        if b1 - b0 <= u32::from(u16::MAX) {
+                            cur_run = Some((b0, alloc::vec![b1], 0, step_flags, Vec::new()));
+                        }
+                    }
+                } else if consumed == 1 && matches!(ops[i], MachOp::Ret) {
+                    let can_extend = match &cur_run {
+                        Some((rs, ends, _, _, _)) => {
+                            ends.last().copied() == Some(b0) && b1 - *rs <= u32::from(u16::MAX)
+                        }
+                        None => false,
+                    };
+                    if can_extend {
+                        if let Some(mut prev) = cur_run.take() {
+                            prev.1.push(b1);
+                            prev.3 |= FLAG_TAIL;
+                            raw_runs.push(prev);
+                        }
+                    } else if let Some(prev) = cur_run.take() {
+                        raw_runs.push(prev);
+                    }
+                } else if let Some(prev) = cur_run.take() {
+                    raw_runs.push(prev);
+                }
+            } else if let Some(prev) = cur_run.take() {
+                raw_runs.push(prev);
+            }
+
+            i += consumed;
+        }
+        if let Some(prev) = cur_run.take() {
+            raw_runs.push(prev);
+        }
+    }
     p.relocs.extend(sw_relocs);
     if st.bad {
         return Err(enc_err("x86-64: undefined or out-of-range label"));
@@ -819,6 +1095,11 @@ fn encode_function(
     for pc in st.labels.iter_mut().chain(&mut st.sp_pcs).chain(&mut table_offsets) {
         *pc = positions.remap(*pc);
     }
+    let min_outline_pc = if max_table_end_pre != 0 {
+        positions.remap(max_table_end_pre)
+    } else {
+        0
+    };
     for fixup in &mut st.func_fixups {
         fixup.pos = positions.remap(fixup.pos);
     }
@@ -832,6 +1113,110 @@ fn encode_function(
         reloc.offset = positions.remap(reloc.offset);
     }
     super::native::patch_jump_tables(&mut p.e.buf, &table_offsets, &f.jump_tables, &st.labels, false)?;
+    let mut outline_patches = positions.outline_patches();
+    let mut ti = 0;
+    while ti < f.jump_tables.len() {
+        let base = table_offsets[ti];
+        let table = &f.jump_tables[ti];
+        match table.kind {
+            crate::mach::SwitchTableKind::Dense => {
+                let mut k = 0;
+                while k < table.targets.len() {
+                    let tgt = st.labels[table.targets[k] as usize];
+                    outline_patches.push(super::OutlinePatch {
+                        disp_pos: base + 4 * (k as u32),
+                        base_pc: base,
+                        target: tgt,
+                        width: 4,
+                    });
+                    k += 1;
+                }
+            }
+            crate::mach::SwitchTableKind::BSearch { .. } => {
+                let n = table.keys.len();
+                let def_pc = st.labels[table.targets[n] as usize];
+                outline_patches.push(super::OutlinePatch {
+                    disp_pos: base + 4,
+                    base_pc: base + 4,
+                    target: def_pc,
+                    width: 4,
+                });
+                let entries_base = base + 8;
+                let mut k = 0;
+                while k < n {
+                    let entry_pc = entries_base + 8 * (k as u32);
+                    let tgt = st.labels[table.targets[k] as usize];
+                    outline_patches.push(super::OutlinePatch {
+                        disp_pos: entry_pc + 4,
+                        base_pc: entry_pc,
+                        target: tgt,
+                        width: 4,
+                    });
+                    k += 1;
+                }
+            }
+            crate::mach::SwitchTableKind::Value { .. } => {
+                let hit_pc = st.labels[table.targets[0] as usize];
+                let def_pc = st.labels[table.targets[1] as usize];
+                outline_patches.push(super::OutlinePatch {
+                    disp_pos: base + 2,
+                    base_pc: base + 6,
+                    target: def_pc,
+                    width: 4,
+                });
+                outline_patches.push(super::OutlinePatch {
+                    disp_pos: base + 7,
+                    base_pc: base + 11,
+                    target: hit_pc,
+                    width: 4,
+                });
+            }
+        }
+        ti += 1;
+    }
+    let mut outline_runs = Vec::new();
+    let mut ri = 0;
+    while ri < raw_runs.len() {
+        let (rs, ref ends, call_cnt, flags, ref rsps) = raw_runs[ri];
+        let new_start = positions.remap(rs);
+        if new_start >= min_outline_pc && !ends.is_empty() {
+            let new_end = positions.remap(ends[ends.len() - 1]);
+            let total_bytes = new_end - new_start;
+            let is_tail = (flags & super::native::x64_outline::FLAG_TAIL) != 0;
+            let min_bytes = if is_tail { 6 } else { 7 };
+            if total_bytes >= min_bytes && total_bytes <= u32::from(u16::MAX) {
+                let mut rel_ends = Vec::with_capacity(ends.len());
+                let mut k = 0;
+                while k < ends.len() {
+                    rel_ends.push((positions.remap(ends[k]) - new_start) as u16);
+                    k += 1;
+                }
+                let mut rel_rsps = Vec::with_capacity(rsps.len());
+                k = 0;
+                while k < rsps.len() {
+                    let (pos, w) = rsps[k];
+                    rel_rsps.push(((positions.remap(pos) - new_start) as u16, w));
+                    k += 1;
+                }
+                outline_runs.push(super::OutlineRun {
+                    start: new_start,
+                    insn_ends: rel_ends,
+                    call_end_count: call_cnt,
+                    flags,
+                    rsp_disps: rel_rsps,
+                });
+            }
+        }
+        ri += 1;
+    }
+    let outline = if outline_runs.is_empty() {
+        super::OutlineInfo::default()
+    } else {
+        super::OutlineInfo {
+            runs: outline_runs,
+            patches: outline_patches,
+        }
+    };
     for req in st.relocs {
         let (offset, symbol, kind) = match req {
             RelocReq::RtCall { pos, sym } => {
@@ -853,11 +1238,14 @@ fn encode_function(
     }
     super::native::collect_fixups(st.func_fixups, &mut p.func_fixups, &mut p.relocs, RelocKind::X86PcRel32, -4);
     p.sym_fixups.extend(st.sym_fixups);
-    Ok(FuncLayout {
-        start,
-        len: p.e.buf.len() as u32 - start,
-        safepoint_pcs: st.sp_pcs,
-    })
+    Ok((
+        FuncLayout {
+            start,
+            len: p.e.buf.len() as u32 - start,
+            safepoint_pcs: st.sp_pcs,
+        },
+        outline,
+    ))
 }
 
 fn emit_switch_table(
@@ -1006,7 +1394,7 @@ pub fn encode_function_code(
         sym_fixups: Vec::new(),
         prim_fixups: Vec::new(),
     };
-    let layout = encode_function(&mut p, prog, &prog.functions[fi])?;
+    let (layout, outline) = encode_function(&mut p, prog, fi, &prog.functions[fi])?;
     let align = super::function_alignment(&prog.functions[fi], fi, Target::LinuxX86_64, 1) as u8;
     Ok(FuncCode {
         text: p.e.buf,
@@ -1017,6 +1405,7 @@ pub fn encode_function_code(
         layout,
         meta: crate::encode::empty_meta(),
         align,
+        outline,
     })
 }
 
@@ -1031,11 +1420,12 @@ pub(super) fn assemble_code(
 
 pub(super) fn assemble_code_with_entries(
     prog: &PhysMachProgram,
-    codes: Vec<FuncCode>,
+    mut codes: Vec<FuncCode>,
     prims: super::PrimTable,
     emit_cabi_wrappers: bool,
     needed_xentries: Option<&[bool]>,
 ) -> Result<CompiledProgram, CompileError> {
+    let outline_pool = super::native::x64_outline::outline_program(&mut codes)?;
     let a = super::assemble_functions(codes, [0xCC, 0xCC, 0xCC, 0xCC]);
     let layouts = a.layouts;
     let metas = a.metas;
@@ -1079,6 +1469,7 @@ pub(super) fn assemble_code_with_entries(
     super::native::cold_copies::resolve(&mut p.e, &mut p.relocs)?;
     super::native::x64_setup::resolve(&mut p.e, &mut p.relocs, &prims)?;
     super::native::switch_stubs::resolve_x64(&mut p.e, &mut p.relocs)?;
+    super::native::x64_outline::emit_pool(&mut p.e, &layouts, outline_pool)?;
     let mut bad = false;
     i = 0;
     while i < p.func_fixups.len() {

@@ -38,7 +38,8 @@ use std::sync::OnceLock;
 use beamc_core::abi::{GcLocKind, GcRootKind, PclnEntry, StackMapEntry, StackMapRoot};
 use beamc_core::encode::{
     assemble_program_with_options, encode_function_code, AssemblyOptions, CompiledProgram,
-    EncodeCtx, FuncCode, FuncFixup, FuncLayout, FuncMeta, PrimFixup, RelocKind, Relocation,
+    EncodeCtx, FuncCode, FuncFixup, FuncLayout, FuncMeta, OutlineInfo, OutlinePatch, OutlineRun,
+    PrimFixup, RelocKind, Relocation,
 };
 use beamc_core::lower_rt::{LowFunction, LowProgram};
 use beamc_core::mach::{
@@ -57,7 +58,7 @@ use crate::pipeline::{par_map, Timings};
 use crate::v3_cache::Enc;
 
 /// Bump when the key derivation or the entry codec changes.
-pub const BACKEND_CAS_SCHEMA: &str = "beamc-backend-cas-v14";
+pub const BACKEND_CAS_SCHEMA: &str = "beamc-backend-cas-v15";
 /// Pack namespace: code key -> encoded function.
 pub const CODE_PACK: &str = "bk-code";
 
@@ -1169,6 +1170,7 @@ fn encode_entry(f: &PhysMachFunction, c: &FuncCode) -> Vec<u8> {
         layout,
         meta,
         align,
+        outline,
     } = c;
     w.u8(*align);
     w.bytes(text);
@@ -1247,6 +1249,41 @@ fn encode_entry(f: &PhysMachFunction, c: &FuncCode) -> Vec<u8> {
         w.i32(*inline_parent);
     }
     w.bool(*missing_safepoint);
+    w.u32(outline.runs.len() as u32);
+    for OutlineRun {
+        start,
+        insn_ends,
+        call_end_count,
+        flags,
+        rsp_disps,
+    } in &outline.runs
+    {
+        w.u32(*start);
+        w.u16(*call_end_count);
+        w.u8(*flags);
+        w.u32(insn_ends.len() as u32);
+        for &end in insn_ends {
+            w.u16(end);
+        }
+        w.u32(rsp_disps.len() as u32);
+        for &(pos, width) in rsp_disps {
+            w.u16(pos);
+            w.u8(width);
+        }
+    }
+    w.u32(outline.patches.len() as u32);
+    for OutlinePatch {
+        disp_pos,
+        base_pc,
+        target,
+        width,
+    } in &outline.patches
+    {
+        w.u32(*disp_pos);
+        w.u32(*base_pc);
+        w.u32(*target);
+        w.u8(*width);
+    }
     w.0
 }
 
@@ -1400,6 +1437,40 @@ fn decode_entry(b: &[u8]) -> Option<CachedFunc> {
         });
     }
     let missing_safepoint = r.bool()?;
+    let n_runs = r.len()?;
+    let mut runs = Vec::with_capacity(n_runs);
+    for _ in 0..n_runs {
+        let start = r.u32()?;
+        let call_end_count = r.u16()?;
+        let flags = r.u8()?;
+        let n_ends = r.len()?;
+        let mut insn_ends = Vec::with_capacity(n_ends);
+        for _ in 0..n_ends {
+            insn_ends.push(r.u16()?);
+        }
+        let n_rsps = r.len()?;
+        let mut rsp_disps = Vec::with_capacity(n_rsps);
+        for _ in 0..n_rsps {
+            rsp_disps.push((r.u16()?, r.u8()?));
+        }
+        runs.push(OutlineRun {
+            start,
+            insn_ends,
+            call_end_count,
+            flags,
+            rsp_disps,
+        });
+    }
+    let n_patches = r.len()?;
+    let mut patches = Vec::with_capacity(n_patches);
+    for _ in 0..n_patches {
+        patches.push(OutlinePatch {
+            disp_pos: r.u32()?,
+            base_pc: r.u32()?,
+            target: r.u32()?,
+            width: r.u8()?,
+        });
+    }
     if r.at != b.len() {
         return None;
     }
@@ -1419,6 +1490,7 @@ fn decode_entry(b: &[u8]) -> Option<CachedFunc> {
                 missing_safepoint,
             },
             align,
+            outline: OutlineInfo { runs, patches },
         },
     })
 }
@@ -2201,6 +2273,21 @@ mod tests {
                 missing_safepoint: false,
             },
             align: 16,
+            outline: OutlineInfo {
+                runs: vec![OutlineRun {
+                    start: 0,
+                    insn_ends: vec![2, 6],
+                    call_end_count: 1,
+                    flags: 3,
+                    rsp_disps: vec![(4, 1)],
+                }],
+                patches: vec![OutlinePatch {
+                    disp_pos: 1,
+                    base_pc: 2,
+                    target: 6,
+                    width: 1,
+                }],
+            },
         };
         let b = encode_entry(&f, &c);
         let d = decode_entry(&b).unwrap();
