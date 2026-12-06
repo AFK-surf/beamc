@@ -13,6 +13,7 @@
 import BeamcProofs.Opt.Extracted.UnboxRefinement
 import BeamcProofs.Opt.Extracted.UnboxCertain
 import BeamcProofs.Opt.Extracted.BsmProgramInstantiation
+import BeamcProofs.Opt.Extracted.BsmAvailabilityChain
 import BeamcProofs.Opt.FullPassSound.Dce.IncomingEdges
 import BeamcProofs.Opt.FullPassSound.Dce.DefinitionSites
 import BeamcProofs.Opt.FullPassSound.ExtractedPassFullTrace
@@ -52,6 +53,80 @@ def allTermOperands : ssa.SsaTerm → List ssa.ValId
   | .TailCallApply m f vals => m :: f :: vals.val
   | _ => []
 
+/-- `v` is defined in `f` by a single-destination, single-argument `.FloatBox` instruction
+`.Prim [v] .FloatBox [raw] none`. -/
+def IsFloatBoxDef (f : ssa.SsaFunction) (v raw : ssa.ValId) : Prop :=
+  ∃ (bv pv : Nat) (blkv : ssa.SsaBlock) (dsts args : Specret.Values),
+    f.blocks.val[bv]? = some blkv ∧
+    blkv.instrs.val[pv]? = some (.Prim dsts .FloatBox args none) ∧
+    dsts.val = [v] ∧ args.val = [raw]
+
+/-- Purely static SSA dominance/availability certificate for `FKind.Box raw` (`ShadowSource.reuse`)
+in `f`. Constructible directly from `ssa.verify.verify_code f = ok 0#u8` (via
+`BoxReuseDom.ofVerifyCode`) or trivially when `f` has no `.FloatBox` instructions
+(`BoxReuseDom.ofNoFloatBox`). -/
+structure BoxReuseDom (f : ssa.SsaFunction) : Type where
+  reach : Nat → Nat → Prop
+  avail : Nat → Nat → ssa.ValId → Prop
+  reach_entry : reach 0 0
+  reach_step_instr : ∀ b pos blk ins,
+    f.blocks.val[b]? = some blk → blk.instrs.val[pos]? = some ins →
+    reach b pos → reach b (pos + 1)
+  reach_step_jump : ∀ b blk dst dstBlk args,
+    f.blocks.val[b]? = some blk → Bsm.TermJumpEdge blk.term dst args →
+    f.blocks.val[dst.val]? = some dstBlk →
+    reach b blk.instrs.val.length → reach dst.val 0
+  reach_step_fail : ∀ b pos blk ins fb fbBlk,
+    f.blocks.val[b]? = some blk → blk.instrs.val[pos]? = some ins →
+    Bsm.InstrFailBlock ins fb → f.blocks.val[fb.val]? = some fbBlk →
+    reach b pos → reach fb.val 0
+  box_ne_raw : ∀ v raw, IsFloatBoxDef f v raw → v ≠ raw
+  entry_no_box : ∀ v raw, IsFloatBoxDef f v raw → ¬ avail 0 0 v
+  box_raw_not_param_at_avail : ∀ b blk v raw,
+    f.blocks.val[b]? = some blk → reach b 0 →
+    IsFloatBoxDef f v raw → avail b 0 v → raw ∉ blk.params.val
+  step_instr : ∀ b pos blk ins v raw,
+    f.blocks.val[b]? = some blk → blk.instrs.val[pos]? = some ins →
+    reach b pos → IsFloatBoxDef f v raw → avail b (pos + 1) v →
+    v ∈ verifierDestinations ins ∨ (avail b pos v ∧ raw ∉ verifierDestinations ins)
+  step_jump : ∀ b blk dst dstBlk args v raw,
+    f.blocks.val[b]? = some blk → Bsm.TermJumpEdge blk.term dst args →
+    f.blocks.val[dst.val]? = some dstBlk →
+    reach b blk.instrs.val.length → IsFloatBoxDef f v raw → avail dst.val 0 v →
+    avail b blk.instrs.val.length v
+  step_fail : ∀ b pos blk ins fb fbBlk v raw,
+    f.blocks.val[b]? = some blk → blk.instrs.val[pos]? = some ins →
+    Bsm.InstrFailBlock ins fb → f.blocks.val[fb.val]? = some fbBlk →
+    reach b pos → IsFloatBoxDef f v raw → avail fb.val 0 v →
+    avail b pos v
+  term_arg_avail : ∀ b blk dst args v raw,
+    f.blocks.val[b]? = some blk → Bsm.TermJumpEdge blk.term dst args →
+    reach b blk.instrs.val.length → v ∈ args → IsFloatBoxDef f v raw →
+    avail b blk.instrs.val.length v
+
+/-- Trivial `BoxReuseDom` when `f` has no pre-existing `.FloatBox` instructions. -/
+def BoxReuseDom.ofNoFloatBox {f : ssa.SsaFunction}
+    (hno : ∀ b ∈ f.blocks.val, ∀ ins ∈ b.instrs.val,
+      match ins with | .Prim _ .FloatBox _ none => False | _ => True) :
+    BoxReuseDom f where
+  reach _ _ := True
+  avail _ _ _ := False
+  reach_entry := trivial
+  reach_step_instr _ _ _ _ _ _ _ := trivial
+  reach_step_jump _ _ _ _ _ _ _ _ _ := trivial
+  reach_step_fail _ _ _ _ _ _ _ _ _ _ _ := trivial
+  box_ne_raw v raw hbox := by
+    obtain ⟨_, _, blk, _, _, hblk, hins, _, _⟩ := hbox
+    exact False.elim (hno blk (List.mem_of_getElem? hblk) _ (List.mem_of_getElem? hins))
+  entry_no_box _ _ _ h := h
+  box_raw_not_param_at_avail _ _ _ _ _ _ _ h := False.elim h
+  step_instr _ _ _ _ _ _ _ _ _ _ h := False.elim h
+  step_jump _ _ _ _ _ _ _ _ _ _ _ _ h := False.elim h
+  step_fail _ _ _ _ _ _ _ _ _ _ _ _ _ _ h := False.elim h
+  term_arg_avail _ _ _ _ _ _ _ _ _ _ hbox := by
+    obtain ⟨_, _, blk, _, _, hblk, hins, _, _⟩ := hbox
+    exact False.elim (hno blk (List.mem_of_getElem? hblk) _ (List.mem_of_getElem? hins))
+
 /-- Purely static well-formedness of `p` at function `fi` under `external` needed to lift
 `opt.unbox.unbox_floats` on `CoreToFullSsa.program` with zero semantic callbacks. -/
 structure UnboxFloatsProgramWf (p : ssa.SsaProgram) (fi : Usize) (external : Exports) : Prop where
@@ -73,11 +148,10 @@ structure UnboxFloatsProgramWf (p : ssa.SsaProgram) (fi : Usize) (external : Exp
     ∀ blk ∈ f.blocks.val,
       (∀ ins ∈ blk.instrs.val, ∀ u ∈ allInstrOperands ins, u.val < f.val_types.val.length) ∧
       (∀ u ∈ allTermOperands blk.term, u.val < f.val_types.val.length)
-  /-- Fresh CoreSSA input to `unbox_floats` has no pre-existing `.FloatBox` instructions, so
-  every shadow allocated by `unbox_floats_loop1` is a fresh `ValId ≥ f.val_types.val.length`. -/
-  noExistingFloatBox : ∀ f, p.functions.val[fi.val]? = some f →
-    ∀ b ∈ f.blocks.val, ∀ ins ∈ b.instrs.val,
-      match ins with | .Prim _ .FloatBox _ none => False | _ => True
+  /-- SSA dominance/availability certificate for reusing pre-existing `.FloatBox` raw operands
+  (`FKind.Box raw` / `ShadowSource.reuse`), discharged directly from `ssa.verify.verify_code`
+  (or trivially via `BoxReuseDom.ofNoFloatBox`). -/
+  boxReuseDom : ∀ f, p.functions.val[fi.val]? = some f → Nonempty (BoxReuseDom f)
 
 /-! ### 2. Structural properties of `Unbox.Rewrite` & `CoreToFullSsa.program_replaceFunction_info` -/
 
@@ -90,7 +164,6 @@ theorem shadows_invariants {fi : Usize} {kinds : Kinds} {cf : opt.util.BitSet}
     (hnLe : n ≤ orig.val_types.val.length)
     (hvtBound : orig.val_types.val.length < 2 ^ 31)
     (hseedLen : seed.val.length = orig.val_types.val.length)
-    (hnoBox : ∀ i raw, i < n → kinds.val[i]? = some (.Box raw) → False)
     (hsh : Shadows fi kinds cf before facts seed n after updated table) :
     ∃ grown : ssa.SsaFunction,
       after.val = before.val.set fi.val grown ∧
@@ -102,6 +175,10 @@ theorem shadows_invariants {fi : Usize} {kinds : Kinds} {cf : opt.util.BitSet}
       table.val.length = orig.val_types.val.length ∧
       (∀ i < n, ∀ iU : Usize, iU.val = i →
         opt.util.BitSet.contains cf iU = ok true →
+        ∀ raw, kinds.val[i]? = some (.Box raw) → table.val[i]? = some raw) ∧
+      (∀ i < n, ∀ iU : Usize, iU.val = i →
+        opt.util.BitSet.contains cf iU = ok true →
+        (∀ raw, kinds.val[i]? ≠ some (.Box raw)) →
         ∃ raw, table.val[i]? = some raw ∧
           orig.val_types.val.length ≤ raw.val ∧
           raw.val < grown.val_types.val.length ∧
@@ -110,27 +187,35 @@ theorem shadows_invariants {fi : Usize} {kinds : Kinds} {cf : opt.util.BitSet}
         ∀ iU jU : Usize, iU.val = i → jU.val = j →
         opt.util.BitSet.contains cf iU = ok true →
         opt.util.BitSet.contains cf jU = ok true →
+        (∀ raw, kinds.val[i]? ≠ some (.Box raw)) →
+        (∀ raw, kinds.val[j]? ≠ some (.Box raw)) →
         ∀ r1 r2, table.val[i]? = some r1 → table.val[j]? = some r2 → r1 ≠ r2) := by
   induction hsh with
   | initial =>
     have hlt : fi.val < before.val.length := (List.getElem?_eq_some_iff.mp horig).1
-    refine ⟨orig, ?_, horig, rfl, Nat.le_refl _, by omega, by simp, hseedLen, ?_, ?_⟩
+    refine ⟨orig, ?_, horig, rfl, Nat.le_refl _, by omega, by simp, hseedLen, ?_, ?_, ?_⟩
     · have h1 := Option.some.inj ((List.getElem?_eq_getElem hlt).symm.trans horig)
       rw [← h1, List.set_getElem_self hlt]
     · intro i hi; omega
+    · intro i hi; omega
     · intro i _ hi; omega
   | @advance idx curFs fCur nextFs curTbl fNext nextTbl hprev hentry ih =>
-    obtain ⟨gCur, hcurEq, hcurAt, hgCurMeta, hgLen, hgMax, hgTake, htblLen, hraw, hinj⟩ :=
-      ih (by omega) (fun i raw hi => hnoBox i raw (by omega))
+    obtain ⟨gCur, hcurEq, hcurAt, hgCurMeta, hgLen, hgMax, hgTake, htblLen, hbox, hraw, hinj⟩ :=
+      ih (by omega)
     cases hentry with
     | skip hfalse =>
-      refine ⟨gCur, hcurEq, hcurAt, hgCurMeta, hgLen, by omega, hgTake, htblLen, ?_, ?_⟩
-      · intro i hi iU hiU hcf
+      refine ⟨gCur, hcurEq, hcurAt, hgCurMeta, hgLen, by omega, hgTake, htblLen, ?_, ?_, ?_⟩
+      · intro i hi iU hiU hcf raw hki
         by_cases hlt : i < idx.val
-        · exact hraw i hlt iU hiU hcf
+        · exact hbox i hlt iU hiU hcf raw hki
         · have heq : iU = idx := UScalar.eq_of_val_eq (by omega)
           subst heq; rw [hfalse] at hcf; cases Result.ok_injective hcf
-      · intro i j hi hj hne iU jU hiU hjU hcfi hcfj r1 r2 hr1 hr2
+      · intro i hi iU hiU hcf hnb
+        by_cases hlt : i < idx.val
+        · exact hraw i hlt iU hiU hcf hnb
+        · have heq : iU = idx := UScalar.eq_of_val_eq (by omega)
+          subst heq; rw [hfalse] at hcf; cases Result.ok_injective hcf
+      · intro i j hi hj hne iU jU hiU hjU hcfi hcfj hnbi hnbj r1 r2 hr1 hr2
         have hilt : i < idx.val := by
           by_contra hge
           have heq : iU = idx := UScalar.eq_of_val_eq (by omega)
@@ -139,11 +224,42 @@ theorem shadows_invariants {fi : Usize} {kinds : Kinds} {cf : opt.util.BitSet}
           by_contra hge
           have heq : jU = idx := UScalar.eq_of_val_eq (by omega)
           subst heq; rw [hfalse] at hcfj; cases Result.ok_injective hcfj
-        exact hinj i j hilt hjlt hne iU jU hiU hjU hcfi hcfj r1 r2 hr1 hr2
+        exact hinj i j hilt hjlt hne iU jU hiU hjU hcfi hcfj hnbi hnbj r1 r2 hr1 hr2
     | @use kind raw _ _ _ hcfIdx hkind hsrc hnextEq hnextAt =>
       match hsrc with
-      | .reuse hbox => exact False.elim (hnoBox idx.val raw (by omega) (hbox ▸ hkind))
-      | .allocate (original := curOrig) (grown := gNext) _ hcurOrigAt hnewVal hnextFsEq =>
+      | .reuse hboxEq =>
+        have htblNextLen : nextTbl.val.length = orig.val_types.val.length := by
+          rw [hnextEq, List.length_set, htblLen]
+        refine ⟨gCur, hcurEq, hcurAt, hgCurMeta, hgLen, by omega, hgTake, htblNextLen, ?_, ?_, ?_⟩
+        · intro i hi iU hiU hcf raw' hki
+          by_cases hlt : i < idx.val
+          · rw [hnextEq, List.getElem?_set_ne (by omega)]
+            exact hbox i hlt iU hiU hcf raw' hki
+          · have hieq : i = idx.val := by omega
+            subst hieq
+            have hkeq : opt.unbox.FKind.Box raw = opt.unbox.FKind.Box raw' :=
+              Option.some.inj ((hboxEq ▸ hkind).symm.trans hki)
+            cases hkeq
+            exact hnextAt
+        · intro i hi iU hiU hcf hnb
+          by_cases hlt : i < idx.val
+          · obtain ⟨r, hrAt, hrLo, hrHi, hrTy⟩ := hraw i hlt iU hiU hcf hnb
+            exact ⟨r, by rw [hnextEq, List.getElem?_set_ne (by omega)]; exact hrAt, hrLo, hrHi, hrTy⟩
+          · have hieq : i = idx.val := by omega
+            subst hieq
+            exact False.elim (hnb raw (hboxEq ▸ hkind))
+        · intro i j hi hj hne iU jU hiU hjU hcfi hcfj hnbi hnbj r1 r2 hr1 hr2
+          have hilt : i < idx.val := by
+            by_contra hge
+            have hieq : i = idx.val := by omega
+            subst hieq; exact hnbi raw (hboxEq ▸ hkind)
+          have hjlt : j < idx.val := by
+            by_contra hge
+            have hjeq : j = idx.val := by omega
+            subst hjeq; exact hnbj raw (hboxEq ▸ hkind)
+          rw [hnextEq, List.getElem?_set_ne (by omega)] at hr1 hr2
+          exact hinj i j hilt hjlt hne iU jU hiU hjU hcfi hcfj hnbi hnbj r1 r2 hr1 hr2
+      | .allocate (original := curOrig) (grown := gNext) hnotBox hcurOrigAt hnewVal hnextFsEq =>
         have hcurOrigEq : curOrig = gCur := Option.some.inj (hcurOrigAt.symm.trans hcurAt)
         rw [hcurOrigEq] at hnewVal
         obtain ⟨hrawEq, hvtAppend, hgNextMeta⟩ := allocate_float hnewVal
@@ -165,10 +281,17 @@ theorem shadows_invariants {fi : Usize} {kinds : Kinds} {cf : opt.util.BitSet}
         have htblNextLen : nextTbl.val.length = orig.val_types.val.length := by
           rw [hnextEq, List.length_set, htblLen]
         refine ⟨gNext, hnextFsSet, hnextFsAt, hgNextOrig, by omega, by omega, htakeNext,
-          htblNextLen, ?_, ?_⟩
-        · intro i hi iU hiU hcf
+          htblNextLen, ?_, ?_, ?_⟩
+        · intro i hi iU hiU hcf raw' hki
           by_cases hlt : i < idx.val
-          · obtain ⟨r, hrAt, hrLo, hrHi, hrTy⟩ := hraw i hlt iU hiU hcf
+          · rw [hnextEq, List.getElem?_set_ne (by omega)]
+            exact hbox i hlt iU hiU hcf raw' hki
+          · have hieq : i = idx.val := by omega
+            subst hieq
+            exact False.elim (hnotBox raw' (Option.some.inj (hkind.symm.trans hki)))
+        · intro i hi iU hiU hcf hnb
+          by_cases hlt : i < idx.val
+          · obtain ⟨r, hrAt, hrLo, hrHi, hrTy⟩ := hraw i hlt iU hiU hcf hnb
             refine ⟨r, ?_, hrLo, by omega, ?_⟩
             · rw [hnextEq, List.getElem?_set_ne (by omega)]; exact hrAt
             · rw [hvtAppend, List.getElem?_append_left hrHi]; exact hrTy
@@ -177,16 +300,16 @@ theorem shadows_invariants {fi : Usize} {kinds : Kinds} {cf : opt.util.BitSet}
             refine ⟨raw, hnextAt, by omega, by omega, ?_⟩
             rw [hvtAppend, List.getElem?_append_right (by omega)]
             simp [hrawVal]
-        · intro i j hi hj hne iU jU hiU hjU hcfi hcfj r1 r2 hr1 hr2
+        · intro i j hi hj hne iU jU hiU hjU hcfi hcfj hnbi hnbj r1 r2 hr1 hr2
           by_cases hilt : i < idx.val
           · by_cases hjlt : j < idx.val
             · rw [hnextEq, List.getElem?_set_ne (by omega)] at hr1 hr2
-              exact hinj i j hilt hjlt hne iU jU hiU hjU hcfi hcfj r1 r2 hr1 hr2
+              exact hinj i j hilt hjlt hne iU jU hiU hjU hcfi hcfj hnbi hnbj r1 r2 hr1 hr2
             · have hjeq : j = idx.val := by omega
               subst hjeq
               rw [hnextEq, List.getElem?_set_ne (by omega)] at hr1
               have hr2Eq : r2 = raw := Option.some.inj (hr2.symm.trans hnextAt)
-              obtain ⟨r1', hr1', _, hr1Hi, _⟩ := hraw i hilt iU hiU hcfi
+              obtain ⟨r1', hr1', _, hr1Hi, _⟩ := hraw i hilt iU hiU hcfi hnbi
               have hr1Eq : r1 = r1' := Option.some.inj (hr1.symm.trans hr1')
               intro heq; subst heq; subst hr1Eq; subst hr2Eq; omega
           · have hieq : i = idx.val := by omega
@@ -194,22 +317,9 @@ theorem shadows_invariants {fi : Usize} {kinds : Kinds} {cf : opt.util.BitSet}
             have hjlt : j < idx.val := by omega
             rw [hnextEq, List.getElem?_set_ne (by omega)] at hr2
             have hr1Eq : r1 = raw := Option.some.inj (hr1.symm.trans hnextAt)
-            obtain ⟨r2', hr2', _, hr2Hi, _⟩ := hraw j hjlt jU hjU hcfj
+            obtain ⟨r2', hr2', _, hr2Hi, _⟩ := hraw j hjlt jU hjU hcfj hnbj
             have hr2Eq : r2 = r2' := Option.some.inj (hr2.symm.trans hr2')
             intro heq; subst heq; subst hr1Eq; subst hr2Eq; omega
-
-theorem no_box_of_noExistingFloatBox {f : ssa.SsaFunction} {lits : Slice ssa.LitNode}
-    {kinds : Kinds} {cf : opt.util.BitSet}
-    (hcls : Classification f lits kinds cf)
-    (hnoBox : ∀ b ∈ f.blocks.val, ∀ ins ∈ b.instrs.val,
-      match ins with | .Prim _ .FloatBox _ none => False | _ => True) :
-    ∀ (i : Nat) (raw : ssa.ValId), kinds.val[i]? = some (opt.unbox.FKind.Box raw) → False := by
-  intro i raw hkind
-  have horig := hcls.origin i (opt.unbox.FKind.Box raw) hkind
-  cases horig with
-  | @instruction b pos blk ins _ _ _ hblk hins hiorig =>
-    cases hiorig with
-    | box => exact hnoBox blk (List.mem_of_getElem? hblk) _ (List.mem_of_getElem? hins)
 
 private theorem makeFun_filter_boxes {n : Usize} {kinds : Kinds} {cf : opt.util.BitSet}
     {shadow old : Specret.Values} {k : Nat} {params : List ssa.ValId} {boxes : List ssa.SsaInstr}
@@ -300,18 +410,16 @@ theorem edit_replace_info {p q : ssa.SsaProgram} {fi : Usize}
     (htgt : CoreToFullSsa.program q external = some target) :
     Nonempty (CoreToFullSsa.ProgramReplaceInfo p q fi edit.original
       { edit.grown with blocks := edit.remapped } external source target) := by
-  obtain ⟨hcls⟩ := production_kinds edit.classified
-  have hnoBox := no_box_of_noExistingFloatBox hcls (hpwf.noExistingFloatBox edit.original edit.originalAt)
   obtain ⟨seeds', hseeds', hseedsVal⟩ := BeamcCore.Opt.NothrowProofs.resize_ok
     ssa.ValId.Insts.CoreCloneClone (alloc.vec.Vec.new ssa.ValId)
     edit.original.val_types.len core.num.U32.MAX rfl
   have hseedsEq : edit.seeds = seeds' := Result.ok_injective (edit.initialized.symm.trans hseeds')
   have hseedLen : edit.seeds.val.length = edit.original.val_types.val.length := by
     rw [hseedsEq, hseedsVal, BeamcCore.Opt.NothrowProofs.resize_new_val]; simp
-  obtain ⟨gCur, hcurEq, hcurAt, hgMeta, _, _, _, _, _, _⟩ :=
+  obtain ⟨gCur, hcurEq, hcurAt, hgMeta, _, _, _, _, _, _, _⟩ :=
     shadows_invariants edit.originalAt (Nat.le_refl _)
       (hpwf.valTypesBound edit.original edit.originalAt) hseedLen
-      (fun i raw _ => hnoBox i raw) (allocate_shadows edit.shadows)
+      (allocate_shadows edit.shadows)
   have hgEq : edit.grown = gCur := Option.some.inj (edit.grownAt.symm.trans hcurAt)
   subst hgEq
   have hqEq : q = { p with functions := p.functions.set fi { edit.grown with blocks := edit.remapped } } := by
@@ -525,7 +633,7 @@ theorem parameters_props {n : Usize} {kinds : Kinds} {cf : opt.util.BitSet}
           exact List.mem_append_right _ List.mem_cons_self
 
 /-- Helper: under `defsUnique` + `defsInBounds` + `valTypesBound`, any block's param count is `< 2^31`. -/
-private theorem block_params_len_lt {f : ssa.SsaFunction} {blk : ssa.SsaBlock}
+theorem block_params_len_lt {f : ssa.SsaFunction} {blk : ssa.SsaBlock}
     (huniq : (f.blocks.val.flatMap verifierBlockDefinitions).Nodup)
     (hbounds : ∀ val ∈ f.blocks.val.flatMap verifierBlockDefinitions, val.val < f.val_types.val.length)
     (hvt : f.val_types.val.length < 2 ^ 31)

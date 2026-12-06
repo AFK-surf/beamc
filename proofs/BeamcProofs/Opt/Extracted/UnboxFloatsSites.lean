@@ -231,9 +231,9 @@ theorem unboxFrameRel_handlers (env : UnboxEnv edit hpwf hsrc htgt) {fS fT : Fra
     (hf : UnboxFrameRel env fS fT) : fS.handlers = [] ∧ fT.handlers = [] := by
   cases hf with
   | external h => exact ⟨h.sourceHandlers, h.targetHandlers⟩
-  | boxPrologue _ _ _ _ _ _ _ _ _ _ _ _ h1 h2 _ _ _ => exact ⟨h1, h2⟩
-  | aligned _ _ _ _ _ _ _ _ _ _ _ _ _ _ h1 h2 _ _ _ => exact ⟨h1, h2⟩
-  | litShadow _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h1 h2 _ _ _ => exact ⟨h1, h2⟩
+  | boxPrologue _ _ _ _ _ _ _ _ _ _ _ _ _ h1 h2 _ _ _ => exact ⟨h1, h2⟩
+  | aligned _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h1 h2 _ _ _ => exact ⟨h1, h2⟩
+  | litShadow _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h1 h2 _ _ _ => exact ⟨h1, h2⟩
 
 theorem unboxStack_handlers (env : UnboxEnv edit hpwf hsrc htgt)
     {stkS stkT : List Continuation}
@@ -245,8 +245,11 @@ theorem unboxStack_handlers (env : UnboxEnv edit hpwf hsrc htgt)
     have ⟨hS, hT⟩ : cS.frame.handlers = [] ∧ cT.frame.handlers = [] := by
       cases hhead with
       | external hc => exact ⟨hc.frame.sourceHandlers, hc.frame.targetHandlers⟩
-      | inFi _ hmk hregs _ _ _ _ =>
-        have hf := hmk cS.frame.regs cT.frame.regs hregs
+      | inFi b pos oldBlk ins ds hold hins hreach hdsEq hmk hregs _ _ _ hdsPlain =>
+        have hregs1 : UnboxRegs env b (pos + 1) [] none cS.frame.regs cT.frame.regs := by
+          simpa [writeArguments] using
+            unboxRegs_write_plain_list env hregs hold hins hreach hdsEq hdsPlain (vals := [])
+        have hf := hmk cS.frame.regs cT.frame.regs hregs1
         exact unboxFrameRel_handlers env hf
     exact ⟨fun c hc => by rcases List.mem_cons.mp hc with rfl | hr; exact hS; exact ih.1 c hr,
            fun c hc => by rcases List.mem_cons.mp hc with rfl | hr; exact hT; exact ih.2 c hr⟩
@@ -260,19 +263,22 @@ theorem unbox_site_boxPrologue (runtime : Runtime World) (env : UnboxEnv edit hp
     {htr : TerminatorRewrite edit.masks edit.shadow midBlk newBlk}
     (hold : edit.original.blocks.val[b]? = some oldBlk)
     (hnew : edit.remapped.val[b]? = some newBlk)
+    (hreach : env.dom.reach b 0)
     (hj : j < hbr.boxes.val.length)
     (hpcS : s.frame.point = ⟨env.modAtom, CoreToFullSsa.blockPc edit.original env.base b⟩)
     (hpcT : t.frame.point = ⟨env.modAtom, CoreToFullSsa.blockPc env.after env.base b + j⟩)
     (hhsS : s.frame.handlers = []) (hhsT : t.frame.handlers = [])
     (hcS : s.frame.caught = none) (hcT : t.frame.caught = none)
-    (hregs : UnboxRegs env (hbr.boxes.val.drop j) none s.frame.regs t.frame.regs) :
+    (hregs : UnboxRegs env b 0 (hbr.boxes.val.drop j) none s.frame.regs t.frame.regs) :
     UnboxRankedSite runtime source target edit (UnboxRel env) (unboxRank env) s t := by
   obtain ⟨pre0, suf0, hnewInstrs, hpreLen, hpreInit⟩ := alignedAt_zero hbr htr
   cases hpreInit
   have hboxAt : hbr.boxes.val[j]? = some (hbr.boxes.val[j]'hj) := List.getElem?_eq_getElem hj
   have hboxMem : hbr.boxes.val[j]'hj ∈ hbr.boxes.val := List.getElem_mem hj
-  obtain ⟨v, raw, dsts, args, hinsEq, hphi, hsh, hd, ha, _⟩ :=
+  obtain ⟨v, raw, dsts, args, hinsEq, hphi, hsh, hd, ha, hvParam⟩ :=
     (parameters_props hbr.parameters).2.2 _ hboxMem
+  have hnbV : ∀ r0, edit.kinds.val[v.val]? ≠ some (.Box r0) := fun r0 h => by
+    rw [hphi.2.2] at h; cases h
   have hjNew : j < newBlk.instrs.val.length := by rw [hnewInstrs, List.length_append]; omega
   have hnewAt : newBlk.instrs.val[j]? = some (.Prim dsts .FloatBox args none) := by
     rw [hnewInstrs, List.getElem?_append_left hj, hboxAt, hinsEq]
@@ -302,7 +308,7 @@ theorem unbox_site_boxPrologue (runtime : Runtime World) (env : UnboxEnv edit hp
     pc := by rw [hpcT]
     projection := hcodeT'
   }
-  have hshInv := hregs.shadowInv v raw hphi.2.1 hsh
+  have hshInv := hregs.shadowInv v raw hphi.2.1 hnbV hsh
   rcases hshInv with ⟨_, hrTnone⟩ | ⟨bits, hrS, hrT⟩
   · -- Target reads `none` from `raw`, so target is `.stuck`!
     apply retained_stuck runtime env
@@ -316,25 +322,25 @@ theorem unbox_site_boxPrologue (runtime : Runtime World) (env : UnboxEnv edit hp
   · -- Target boxes `raw = .f64 bits` into `v = .floatBits bits`!
     have hread : (CoreToFullSsa.operand hplaced.entry raw).read t.frame.regs = some (.f64 bits) := by
       simpa [CoreToFullSsa.operand, Operand.read] using hrT
-    have hvLt : v.val < edit.original.val_types.val.length := (env.shadow_of_known hphi.2.1).1
+    have hvLt : v.val < edit.original.val_types.val.length := (env.shadow_of_known_fresh hphi.2.1 hnbV).1
     have hdrop : hbr.boxes.val.drop j = .Prim dsts .FloatBox args none :: hbr.boxes.val.drop (j + 1) := by
       rw [List.drop_eq_getElem_cons hj, hinsEq]
-    have hregs' : UnboxRegs env (hbr.boxes.val.drop (j + 1)) none s.frame.regs
+    have hregs' : UnboxRegs env b 0 (hbr.boxes.val.drop (j + 1)) none s.frame.regs
         (t.frame.regs.write (CoreToFullSsa.slot env.entry v) (.floatBits bits)) :=
-      unboxRegs_box_step env hphi.2.1 hsh hd hvLt (hdrop ▸ hregs) hrS
+      unboxRegs_box_step env hold hreach (List.mem_of_mem_take hvParam) hphi.2.1 hnbV hsh hd hvLt (hdrop ▸ hregs) hrS
     have hpcT' : (t.advance.withRegs (t.frame.regs.write (CoreToFullSsa.slot env.entry v) (.floatBits bits))).frame.point =
         ⟨env.modAtom, CoreToFullSsa.blockPc env.after env.base b + (j + 1)⟩ := by
       simp only [State.advance, State.withRegs, State.atPc, hpcT, Nat.add_assoc]
     have hframe' : UnboxFrameRel env s.frame
         (t.advance.withRegs (t.frame.regs.write (CoreToFullSsa.slot env.entry v) (.floatBits bits))).frame := by
       by_cases hjNext : j + 1 < hbr.boxes.val.length
-      · exact UnboxFrameRel.boxPrologue b (j + 1) oldBlk midBlk newBlk hbr htr hold hnew hjNext
+      · exact UnboxFrameRel.boxPrologue b (j + 1) oldBlk midBlk newBlk hbr htr hold hnew hreach hjNext
           hpcS hpcT' hhsS hhsT hcS hcT hregs'
       · have hjEq : j + 1 = hbr.boxes.val.length := by omega
         have hdropNil : hbr.boxes.val.drop (j + 1) = [] := List.drop_eq_nil_of_le (by omega)
         rw [hdropNil] at hregs'
         exact UnboxFrameRel.aligned b 0 hbr.boxes.val.length oldBlk midBlk newBlk hbr htr
-          hold hnew (Nat.zero_le _) (alignedAt_zero hbr htr)
+          hold hnew hreach (Nat.zero_le _) (alignedAt_zero hbr htr)
           (by simpa only [Nat.add_zero] using hpcS) (hjEq ▸ hpcT')
           hhsS hhsT hcS hcT hregs'
     have hltLenT := blockPc_add_lt_lenT env hnew (by omega : j ≤ newBlk.instrs.val.length)
@@ -357,17 +363,19 @@ theorem unbox_site_litShadow (runtime : Runtime World) (env : UnboxEnv edit hpwf
     {v raw : ssa.ValId} {bits : U64}
     (hold : edit.original.blocks.val[b]? = some oldBlk)
     (hnew : edit.remapped.val[b]? = some newBlk)
+    (hreach : env.dom.reach b (pos + 1))
     (hpos : pos < oldBlk.instrs.val.length)
     (haligned : AlignedAt edit.original.val_types.len edit.kinds edit.certain edit.shadow
       oldBlk newBlk hbr.boxes.val (pos + 1) (off + 2))
     (hlitAt : newBlk.instrs.val[off + 1]? = some (.ConstFloatBits raw bits))
     (hknown : Known edit.certain v)
+    (hnb : ∀ r0, edit.kinds.val[v.val]? ≠ some (.Box r0))
     (hsh : edit.shadow.val[v.val]? = some raw)
     (hpcS : s.frame.point = ⟨env.modAtom, CoreToFullSsa.blockPc edit.original env.base b + (pos + 1)⟩)
     (hpcT : t.frame.point = ⟨env.modAtom, CoreToFullSsa.blockPc env.after env.base b + (off + 1)⟩)
     (hhsS : s.frame.handlers = []) (hhsT : t.frame.handlers = [])
     (hcS : s.frame.caught = none) (hcT : t.frame.caught = none)
-    (hregs : UnboxRegs env [] (some (v, raw, bits)) s.frame.regs t.frame.regs) :
+    (hregs : UnboxRegs env b (pos + 1) [] (some (v, raw, bits)) s.frame.regs t.frame.regs) :
     UnboxRankedSite runtime source target edit (UnboxRel env) (unboxRank env) s t := by
   have hoffLt : off + 1 < newBlk.instrs.val.length := (List.getElem?_eq_some_iff.mp hlitAt).1
   have hnewElem : newBlk.instrs.val[off + 1]'hoffLt = .ConstFloatBits raw bits :=
@@ -395,9 +403,9 @@ theorem unbox_site_litShadow (runtime : Runtime World) (env : UnboxEnv edit hpwf
     pc := by rw [hpcT]
     projection := hcodeT
   }
-  obtain ⟨_, raw', hsh', _, _, hty⟩ := env.shadow_of_known hknown
+  obtain ⟨_, raw', hsh', _, _, hty⟩ := env.shadow_of_known_fresh hknown hnb
   cases Option.some.inj (hsh.symm.trans hsh')
-  have hregs' := unboxRegs_finish_lit env hknown hsh hregs
+  have hregs' := unboxRegs_finish_lit env hknown hnb hsh hregs
   have hpcT' : (t.advance.withRegs (t.frame.regs.write (CoreToFullSsa.slot env.entry raw)
       (.f64 (UInt64.ofNat bits.val)))).frame.point =
       ⟨env.modAtom, CoreToFullSsa.blockPc env.after env.base b + (off + 2)⟩ := by
@@ -406,7 +414,7 @@ theorem unbox_site_litShadow (runtime : Runtime World) (env : UnboxEnv edit hpwf
       (t.advance.withRegs (t.frame.regs.write (CoreToFullSsa.slot env.entry raw)
         (.f64 (UInt64.ofNat bits.val)))).frame :=
     UnboxFrameRel.aligned b (pos + 1) (off + 2) oldBlk midBlk newBlk hbr htr
-      hold hnew (by omega) haligned hpcS hpcT' hhsS hhsT hcS hcT hregs'
+      hold hnew hreach (by omega) haligned hpcS hpcT' hhsS hhsT hcS hcT hregs'
   have hltLenT := blockPc_add_lt_lenT env hnew (by omega : off + 1 ≤ newBlk.instrs.val.length)
   have hrank : unboxRank env
       (t.advance.withRegs (t.frame.regs.write (CoreToFullSsa.slot env.entry raw)
@@ -483,8 +491,8 @@ theorem unbox_entry_fi_frame (env : UnboxEnv edit hpwf hsrc htgt)
     simp [CoreToFullSsa.blockPc]
   have hpc0T : CoreToFullSsa.blockPc env.after env.base 0 + 0 = env.base := by
     simp [CoreToFullSsa.blockPc]
-  exact UnboxFrameRel.aligned 0 0 0 env.entryBlkS mid0 new0 hbr0 htr0 hold0 hnew0 (Nat.zero_le _)
-    (by simpa [hboxesNil] using hal0) (by rw [hpc0S]) (by rw [hpc0T]) rfl rfl rfl rfl
+  exact UnboxFrameRel.aligned 0 0 0 env.entryBlkS mid0 new0 hbr0 htr0 hold0 hnew0 env.dom.reach_entry
+    (Nat.zero_le _) (by simpa [hboxesNil] using hal0) (by rw [hpc0S]) (by rw [hpc0T]) rfl rfl rfl rfl
     (unboxRegs_entry env hlen)
 
 /-- Entering any external function point `(m, pcS)` / `(m, pcT)` related by `env.extLayout`
@@ -509,27 +517,48 @@ theorem unbox_callee_frame (env : UnboxEnv edit hpwf hsrc htgt)
   · exact unbox_entry_fi_frame env hlen
   · exact unbox_entry_ext_frame env hpts
 
-/-- Helper: `RegFile.writeMany` on plain non-`Known` slots preserves `UnboxRegs env [] none`. -/
+/-- Helper: `RegFile.writeMany` on plain non-`Known` slots advances `UnboxRegs` from `(b, pos)` to `(b, pos + 1)`. -/
 theorem writeMany_plain (env : UnboxEnv edit hpwf hsrc htgt)
+    {b pos : Nat} {oldBlk : ssa.SsaBlock} {ins : ssa.SsaInstr}
     {ds : List ssa.ValId} {vals : List FullVal} {regS regT outT : RegFile}
-    (hr : UnboxRegs env [] none regS regT)
+    (hold : edit.original.blocks.val[b]? = some oldBlk)
+    (hins : oldBlk.instrs.val[pos]? = some ins)
+    (hreach : env.dom.reach b pos)
+    (hdsEq : ds = verifierDestinations ins)
+    (hr : UnboxRegs env b pos [] none regS regT)
     (hpl : ∀ d ∈ ds, d.val < edit.original.val_types.val.length ∧ ¬ Known edit.certain d)
     (hb : regT.writeMany (ds.map (CoreToFullSsa.slot env.entry)) vals = some outT) :
     ∃ outS, regS.writeMany (ds.map (CoreToFullSsa.slot env.entry)) vals = some outS ∧
-      UnboxRegs env [] none outS outT := by
-  induction ds generalizing vals regS regT with
-  | nil =>
-    cases vals with
-    | nil => cases hb; exact ⟨regS, rfl, hr⟩
-    | cons _ _ => simp [RegFile.writeMany] at hb
-  | cons d rest ih =>
-    cases vals with
-    | nil => simp [RegFile.writeMany] at hb
-    | cons v vs' =>
-      simp only [List.map_cons, RegFile.writeMany] at hb ⊢
-      have ⟨hdLt, hdNK⟩ := hpl d (List.mem_cons_self ..)
-      exact ih (unboxRegs_write_plain env hr hdLt hdNK v)
-        (fun x hx => hpl x (List.mem_cons_of_mem d hx)) hb
+      UnboxRegs env b (pos + 1) [] none outS outT := by
+  have hEq : ∀ (ks : List Nat) (vs : List FullVal) (r : RegFile),
+      ks.length = vs.length → r.writeMany ks vs = some (writeArguments r (ks.zip vs)) := by
+    intro ks
+    induction ks with
+    | nil => intro vs r hlen; cases vs <;> simp_all [RegFile.writeMany, writeArguments]
+    | cons k rest ih =>
+      intro vs r hlen
+      cases vs with
+      | nil => simp at hlen
+      | cons v vs' =>
+        simp only [RegFile.writeMany, List.zip_cons_cons, writeArguments]
+        exact ih vs' (r.write k v) (by simpa using hlen)
+  have hlen : (ds.map (CoreToFullSsa.slot env.entry)).length = vals.length := by
+    have haux : ∀ (ks : List Nat) (vs : List FullVal) (r o : RegFile),
+        r.writeMany ks vs = some o → ks.length = vs.length := by
+      intro ks
+      induction ks with
+      | nil => intro vs r o h; cases vs <;> simp_all [RegFile.writeMany]
+      | cons k rest ih =>
+        intro vs r o h; cases vs with
+        | nil => simp [RegFile.writeMany] at h
+        | cons v vs' => simp [RegFile.writeMany] at h; simpa using ih vs' (r.write k v) o h
+    exact haux _ _ _ _ hb
+  have houtT : outT = writeArguments regT ((ds.map (CoreToFullSsa.slot env.entry)).zip vals) :=
+    Option.some.inj (hb.symm.trans (hEq _ _ regT hlen))
+  subst houtT
+  exact ⟨writeArguments regS ((ds.map (CoreToFullSsa.slot env.entry)).zip vals),
+    hEq _ _ regS hlen,
+    unboxRegs_write_plain_list env hr hold hins hreach hdsEq hpl⟩
 
 /-- Helper: `RegFile.writeMany` on equal register files produces equal register files. -/
 theorem writeMany_eq {ds : List Nat} {vals : List FullVal} {regS regT outT : RegFile}
@@ -597,7 +626,7 @@ theorem unbox_returnValues_step (runtime : Runtime World) (env : UnboxEnv edit h
           fun r1 r2 hr => by cases Option.some.inj hr; exact hrEq' r1,
           hc.frame.sourceHandlers, hc.frame.targetHandlers,
           hc.frame.sourceCaught, hc.frame.targetCaught⟩
-    | inFi ds hmk hregsC hdstEq hwdEq hdstsMap hdsPlain =>
+    | inFi b pos oldBlk ins ds hold hins hreach hdsEq hmk hregsC hdstEq hwdEq hdstsMap hdsPlain =>
       have hdstsEq : cT.workerDsts.getD [cT.dst] = ds.map (CoreToFullSsa.slot env.entry) := by
         rw [← hdstEq, ← hwdEq, hdstsMap]
       cases hwrT : cT.frame.regs.writeMany (cT.workerDsts.getD [cT.dst]) vals with
@@ -605,7 +634,8 @@ theorem unbox_returnValues_step (runtime : Runtime World) (env : UnboxEnv edit h
         simp only [returnValues, hwrT, TracedStep.prepend] at hT
         exact retained_stuck runtime env hT
       | some rT' =>
-        obtain ⟨rS', hwrS, hregs'⟩ := writeMany_plain env hregsC hdsPlain (hdstsEq ▸ hwrT)
+        obtain ⟨rS', hwrS, hregs'⟩ :=
+          writeMany_plain env hold hins hreach hdsEq hregsC hdsPlain (hdstsEq ▸ hwrT)
         simp only [returnValues, hwrT, TracedStep.prepend] at hT
         simp only [returnValues, hdstsMap, hwrS, hproc, TracedStep.prepend] at hS
         exact retained_step_one runtime env hS hT rfl ⟨hmk rS' rT' hregs', htail, rfl⟩
@@ -748,7 +778,8 @@ theorem unbox_invokeExport_step (runtime : Runtime World) (env : UnboxEnv edit h
           (unbox_entry_ext_frame env (by simpa only [UnboxEnv.extLayout, Bsm.hoistRelocPc] using hpts))
 
 /-- Any destination `d ∈ verifierDestinations ins` of a `copied` instruction in `orig`
-(whose `opt.ir.instr_defs` succeeds) is in bounds and NOT `Known edit.certain`. -/
+(whose `opt.ir.instr_defs` succeeds) is in bounds and is either NOT `Known edit.certain`
+or is a single-destination `.FloatBox` instruction with `kinds[d] = some (.Box raw)`. -/
 theorem copied_dests_not_known (env : UnboxEnv edit hpwf hsrc htgt)
     {b pos : Nat} {oldBlk : ssa.SsaBlock} {ins : ssa.SsaInstr}
     (hold : edit.original.blocks.val[b]? = some oldBlk)
@@ -762,71 +793,99 @@ theorem copied_dests_not_known (env : UnboxEnv edit hpwf hsrc htgt)
       opt.util.BitSet.contains edit.certain (UScalar.cast .Usize result) = ok true →
       edit.kinds.val[result.val]? = some (.Lit bits) → False) :
     ∀ d ∈ verifierDestinations ins,
-      d.val < edit.original.val_types.val.length ∧ ¬ Known edit.certain d := by
+      d.val < edit.original.val_types.val.length ∧
+      (¬ Known edit.certain d ∨
+        ∃ raw dsts args, ins = .Prim dsts .FloatBox args none ∧
+          dsts.val = [d] ∧ args.val = [raw] ∧ edit.kinds.val[d.val]? = some (.Box raw)) := by
   intro d hd
   have hdMemBlock : d ∈ verifierBlockDefinitions oldBlk :=
     List.mem_append_right _ (List.mem_flatMap.mpr ⟨ins, List.mem_of_getElem? hins, hd⟩)
   have hdLt : d.val < edit.original.val_types.val.length :=
     hpwf.defsInBounds edit.original edit.originalAt d
       (List.mem_flatMap.mpr ⟨oldBlk, List.mem_of_getElem? hold, hdMemBlock⟩)
-  refine ⟨hdLt, fun hknown => ?_⟩
-  have hbmem : bmem edit.certain d.val = true := by
-    have h := hknown; unfold Known at h; rw [contains_eq, cast_usize] at h
-    exact Result.ok_injective h
-  obtain ⟨_, knd, hkndAt, hneNo⟩ := classification_known_props env.cls d.val hbmem
-  have horig := env.cls.origin d.val knd hkndAt
-  have hdefsEq : env.cls.defs = edit.defs :=
-    Result.ok_injective (env.cls.defined.symm.trans edit.definitions)
-  have hpd := production_definitions (hpwf.defsUnique edit.original edit.originalAt)
-    (hpwf.defsInBounds edit.original edit.originalAt) edit.definitions
-  have hbLt : b < 2 ^ 32 := by
-    have := (List.getElem?_eq_some_iff.mp hold).1
-    have := hpwf.blocksBound edit.original edit.originalAt; omega
-  have hposLt : pos < 2 ^ 32 := by
-    have := (List.getElem?_eq_some_iff.mp hins).1
-    have := hpwf.instrsBound edit.original edit.originalAt oldBlk (List.mem_of_getElem? hold); omega
-  let bU : U32 := ⟨BitVec.ofNat 32 b⟩
-  let posU : U32 := ⟨BitVec.ofNat 32 pos⟩
-  have hbU : bU.val = b := by change (BitVec.ofNat 32 b).toNat = b; simp; omega
-  have hposU : posU.val = pos := by change (BitVec.ofNat 32 pos).toNat = pos; simp; omega
-  have hdVals : d ∈ vals.val := by rwa [production_destinations hdefsRun]
-  have hdefExact : edit.defs.val[d.val]? = some (.Instr bU posU) :=
-    hpd.instr (row := bU) (index := posU) (hbU ▸ hold) (hposU ▸ hins) hdefsRun hdVals
-  cases horig with
-  | no => exact hneNo rfl
-  | @parameter _ _ _ _ hdefAt _ _ _ _ =>
-    rw [hdefsEq] at hdefAt
-    have heq := Option.some.inj (hdefAt.symm.trans hdefExact)
-    cases heq
-  | @instruction blkIdx insIdx blk' ins' _ _ hdefAt hblk' hins' hio =>
-    rw [hdefsEq] at hdefAt
-    have heq := Option.some.inj (hdefAt.symm.trans hdefExact)
-    have hblkEq : blkIdx = bU := by injection heq
-    have hinsIdxEq : insIdx = posU := by injection heq
-    subst hblkEq; subst hinsIdxEq
-    rw [hbU] at hblk'; cases Option.some.inj (hblk'.symm.trans hold)
-    rw [hposU] at hins'; cases Option.some.inj (hins'.symm.trans hins)
-    cases hio with
-    | no => exact hneNo rfl
-    | box => exact env.hnoBox d.val _ hkndAt
-    | bits dst bits =>
-      have hvalsEq : vals.val = [dst] := production_destinations hdefsRun
-      rw [hvalsEq] at hdVals
-      cases List.mem_singleton.mp hdVals
-      have hlen1 : vals.len = 1#usize := UScalar.eq_of_val_eq (by simp [hvalsEq])
-      have h0 : vals.val[0]? = some d := by simp [hvalsEq]
-      have hdLtU : UScalar.cast .Usize d < edit.original.val_types.len := by
-        simp only [UScalar.lt_equiv, cast_usize, alloc.vec.Vec.len_val]; exact hdLt
-      exact hnot vals d bits hdefsRun hlen1 h0 hdLtU hknown hkndAt
-    | @literal dst litId bits _ =>
-      have hvalsEq : vals.val = [dst] := production_destinations hdefsRun
-      rw [hvalsEq] at hdVals
-      cases List.mem_singleton.mp hdVals
-      have hlen1 : vals.len = 1#usize := UScalar.eq_of_val_eq (by simp [hvalsEq])
-      have h0 : vals.val[0]? = some d := by simp [hvalsEq]
-      have hdLtU : UScalar.cast .Usize d < edit.original.val_types.len := by
-        simp only [UScalar.lt_equiv, cast_usize, alloc.vec.Vec.len_val]; exact hdLt
-      exact hnot vals d bits hdefsRun hlen1 h0 hdLtU hknown hkndAt
+  refine ⟨hdLt, ?_⟩
+  by_cases hknown : Known edit.certain d
+  · right
+    have hbmem : bmem edit.certain d.val = true := by
+      have h := hknown; unfold Known at h; rw [contains_eq, cast_usize] at h
+      exact Result.ok_injective h
+    obtain ⟨_, knd, hkndAt, hneNo⟩ := classification_known_props env.cls d.val hbmem
+    have horig := env.cls.origin d.val knd hkndAt
+    have hdefsEq : env.cls.defs = edit.defs :=
+      Result.ok_injective (env.cls.defined.symm.trans edit.definitions)
+    have hpd := production_definitions (hpwf.defsUnique edit.original edit.originalAt)
+      (hpwf.defsInBounds edit.original edit.originalAt) edit.definitions
+    have hbLt : b < 2 ^ 32 := by
+      have := (List.getElem?_eq_some_iff.mp hold).1
+      have := hpwf.blocksBound edit.original edit.originalAt; omega
+    have hposLt : pos < 2 ^ 32 := by
+      have := (List.getElem?_eq_some_iff.mp hins).1
+      have := hpwf.instrsBound edit.original edit.originalAt oldBlk (List.mem_of_getElem? hold); omega
+    let bU : U32 := ⟨BitVec.ofNat 32 b⟩
+    let posU : U32 := ⟨BitVec.ofNat 32 pos⟩
+    have hbU : bU.val = b := by change (BitVec.ofNat 32 b).toNat = b; simp; omega
+    have hposU : posU.val = pos := by change (BitVec.ofNat 32 pos).toNat = pos; simp; omega
+    have hdVals : d ∈ vals.val := by rwa [production_destinations hdefsRun]
+    have hdefExact : edit.defs.val[d.val]? = some (.Instr bU posU) :=
+      hpd.instr (row := bU) (index := posU) (hbU ▸ hold) (hposU ▸ hins) hdefsRun hdVals
+    cases horig with
+    | no => exact False.elim (hneNo rfl)
+    | @parameter _ _ _ _ hdefAt _ _ _ _ =>
+      rw [hdefsEq] at hdefAt
+      have heq := Option.some.inj (hdefAt.symm.trans hdefExact)
+      cases heq
+    | @instruction blkIdx insIdx blk' ins' _ _ hdefAt hblk' hins' hio =>
+      rw [hdefsEq] at hdefAt
+      have heq := Option.some.inj (hdefAt.symm.trans hdefExact)
+      have hblkEq : blkIdx = bU := by injection heq
+      have hinsIdxEq : insIdx = posU := by injection heq
+      subst hblkEq; subst hinsIdxEq
+      rw [hbU] at hblk'; cases Option.some.inj (hblk'.symm.trans hold)
+      rw [hposU] at hins'; cases Option.some.inj (hins'.symm.trans hins)
+      cases hio with
+      | no => exact False.elim (hneNo rfl)
+      | @box dsts args raw hlenD hlenA h0A =>
+        have hdsLen : dsts.val.length = 1 := by
+          have := congrArg UScalar.val hlenD; simpa using this
+        have hasLen : args.val.length = 1 := by
+          have := congrArg UScalar.val hlenA; simpa using this
+        cases hdvs : dsts.val with
+        | nil => simp [hdvs] at hdsLen
+        | cons d0 drest =>
+          cases drest with
+          | cons _ _ => simp [hdvs] at hdsLen
+          | nil =>
+            cases havs : args.val with
+            | nil => simp [havs] at hasLen
+            | cons a0 arest =>
+              cases arest with
+              | cons _ _ => simp [havs] at hasLen
+              | nil =>
+                rw [havs] at h0A
+                simp only [List.getElem?_cons_zero, Option.some.injEq] at h0A
+                subst h0A
+                simp only [verifierDestinations, hdvs, List.mem_singleton] at hd
+                subst hd
+                exact ⟨a0, dsts, args, rfl, hdvs, havs, hkndAt⟩
+      | bits dst bits =>
+        have hvalsEq : vals.val = [dst] := production_destinations hdefsRun
+        rw [hvalsEq] at hdVals
+        cases List.mem_singleton.mp hdVals
+        have hlen1 : vals.len = 1#usize := UScalar.eq_of_val_eq (by simp [hvalsEq])
+        have h0 : vals.val[0]? = some d := by simp [hvalsEq]
+        have hdLtU : UScalar.cast .Usize d < edit.original.val_types.len := by
+          simp only [UScalar.lt_equiv, cast_usize, alloc.vec.Vec.len_val]; exact hdLt
+        exact False.elim (hnot vals d bits hdefsRun hlen1 h0 hdLtU hknown hkndAt)
+      | @literal dst litId bits _ =>
+        have hvalsEq : vals.val = [dst] := production_destinations hdefsRun
+        rw [hvalsEq] at hdVals
+        cases List.mem_singleton.mp hdVals
+        have hlen1 : vals.len = 1#usize := UScalar.eq_of_val_eq (by simp [hvalsEq])
+        have h0 : vals.val[0]? = some d := by simp [hvalsEq]
+        have hdLtU : UScalar.cast .Usize d < edit.original.val_types.len := by
+          simp only [UScalar.lt_equiv, cast_usize, alloc.vec.Vec.len_val]; exact hdLt
+        exact False.elim (hnot vals d bits hdefsRun hlen1 h0 hdLtU hknown hkndAt)
+  · exact Or.inl hknown
 
 end Sites
 
