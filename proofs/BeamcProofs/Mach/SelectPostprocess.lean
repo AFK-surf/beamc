@@ -451,7 +451,9 @@ structure CfgLayoutInput (ops : Slice mach.MachOp) (referenced returns traps : S
     returns.index_usize (UScalar.cast .Usize l) = ok false ∧
     traps.index_usize (UScalar.cast .Usize l) = ok false
   conditional : ∀ (pc : Nat) (cc : mach.Cond) (yes no : U32),
-    ops.val[pc]? = some (.Jcc cc yes) → ops.val[pc + 1]? ≠ some (.Jmp no)
+    ops.val[pc]? = some (.Jcc cc yes) → ops.val[pc + 1]? = some (.Jmp no) →
+    mach.peephole.cond_invertible cc = ok true →
+    ∀ after : Usize, after.val = pc + 2 → mach.peephole.label_follows ops after yes = ok false
   region : ∀ (i j : Usize) (op : mach.MachOp),
     ops.val[i.val]? = some op → i + 1#usize = ok j →
     mach.peephole.is_unconditional_transfer op = ok true →
@@ -547,7 +549,7 @@ private theorem rewriteCfgRow {ops : Slice mach.MachOp} {referenced returns trap
         exact keep read run
       · exact keep read run
   case Jcc cc yes =>
-    obtain ⟨invertible, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨invertible, tested, run⟩ := (bind_eq_ok _ _ _).mp run
     cases invertible with
     | false => exact keep read run
     | true =>
@@ -560,10 +562,14 @@ private theorem rewriteCfgRow {ops : Slice mach.MachOp} {referenced returns trap
         cases op : ops.val[j.val] <;> rw [op] at run
         all_goals try (exact keep read run)
         case Jmp no =>
-          exfalso
-          apply safe.conditional i.val cc yes no read
-          rw [← mergeIndexNext inc]
-          exact atNext.trans (congrArg some op)
+          obtain ⟨after, advance, run⟩ := (bind_eq_ok _ _ _).mp run
+          have jump : ops.val[i.val + 1]? = some (.Jmp no) := by
+            rw [← mergeIndexNext inc]
+            exact atNext.trans (congrArg some op)
+          have afterPc : after.val = i.val + 2 := by
+            rw [mergeIndexNext advance, mergeIndexNext inc]
+          rw [safe.conditional i.val cc yes no read jump tested after afterPc, bind_ok] at run
+          exact keep read run
       · exact keep read run
 
 private theorem simplifyCfgLoopLayout {ops : Slice mach.MachOp}
@@ -730,6 +736,35 @@ private theorem unrenumbered_layout_input
   rw [← same]
   rfl
 
+/-- Layouts on either side of the actual peephole invocation. -/
+theorem FunctionPostprocess.peephole_layouts
+    {s selected : mach.Sel} {merged : alloc.vec.Vec mach.MachOp}
+    {points : alloc.vec.Vec mach.MachSafepoint} {out : mach.PhysMachFunction}
+    {pruned forwarded cleaned : alloc.vec.Vec mach.MachOp}
+    {tables : Slice mach.JumpTable} {labels : U32}
+    (post : FunctionPostprocess s selected merged points out)
+    (unusedPropagation : selected.propagate_used = false)
+    (noSkipped : selected.skipped_safepoints.val = [])
+    (unique : ∀ label i j, LabelAt merged.val label i → LabelAt merged.val label j → i = j)
+    (elision : mach.peephole.elide_fallthrough_jmps merged.deref = ok pruned)
+    (forwarding : mach.forward_spill_loads pruned.deref s.ri selected.rejoin.deref selected.next_label
+      selected.jump_tables.deref = ok forwarded)
+    (spill : pruned.val = forwarded.val)
+    (peephole : mach.peephole.run forwarded.deref selected.jump_tables.deref_mut.1 selected.next_label
+      s.ri s.target = ok (cleaned, tables, labels))
+    : (∃ map, FinalLayout merged.val forwarded.val map) ∧
+      (∃ map, FinalLayout cleaned.val out.ops.val map) := by
+  obtain ⟨ret, propagated, renumbered, pruned', forwarded', cleaned', tables', labels',
+    _, propagate, renumber, elide, forward, clean, barrier, _, _⟩ := post.stages
+  rw [unusedPropagation] at propagate
+  rw [unrenumbered_layout_input (by simpa only [deref_val] using noSkipped) propagate renumber] at elide
+  cases Result.ok_injective (elision.symm.trans elide)
+  cases Result.ok_injective (forwarding.symm.trans forward)
+  cases Result.ok_injective (peephole.symm.trans clean)
+  obtain ⟨em, elided⟩ := elide_fallthrough_jmps_layout (by simpa only [deref_val] using unique) elision
+  rw [deref_val, spill] at elided
+  exact ⟨⟨em, elided⟩, target_barriers_layout barrier⟩
+
 /-- Compose the actual elision, spill forwarding, peephole, and barrier outputs
     for functions whose spill pass preserves the operation stream and whose
     peephole pass erases only unreferenced labels. -/
@@ -753,17 +788,9 @@ theorem FunctionPostprocess.layout_of_label_cleanup
       forwarded.val[pc]? ≠ some (mach.MachOp.Jmp label) ∧
         ∀ cc, forwarded.val[pc]? ≠ some (mach.MachOp.Jcc cc label)) :
     ∃ pcMap, FinalLayout merged.val out.ops.val pcMap := by
-  obtain ⟨ret, propagated, renumbered, pruned', forwarded', cleaned', tables', labels',
-    _, propagate, renumber, elide, forward, clean, barrier, _, _⟩ := post.stages
-  rw [unusedPropagation] at propagate
-  rw [unrenumbered_layout_input (by simpa only [deref_val] using noSkipped) propagate renumber] at elide
-  cases Result.ok_injective (elision.symm.trans elide)
-  cases Result.ok_injective (forwarding.symm.trans forward)
-  cases Result.ok_injective (peephole.symm.trans clean)
-  obtain ⟨em, elided⟩ := elide_fallthrough_jmps_layout (by simpa only [deref_val] using unique) elision
-  rw [deref_val, spill] at elided
+  obtain ⟨⟨em, elided⟩, ⟨bm, blocked⟩⟩ :=
+    post.peephole_layouts unusedPropagation noSkipped unique elision forwarding spill peephole
   obtain ⟨cm, cleaned⟩ := dead_labels_layout cleanup unused
-  obtain ⟨bm, blocked⟩ := target_barriers_layout barrier
   exact ⟨bm ∘ (cm ∘ em), (elided.trans cleaned).trans blocked⟩
 
 end BeamcProofs.Mach.SelectRefinement
