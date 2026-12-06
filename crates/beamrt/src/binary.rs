@@ -28,6 +28,8 @@ pub enum BlobOwner {
     Resource(*mut crate::nif::resource::ResourceHdr),
     /// Static/externally owned bytes (never freed).
     Static,
+    /// Payload bytes are allocated contiguously immediately after `RcBinary` in a single allocation.
+    Inline,
 }
 
 /// Published byte length of a refc binary, with an exclusive append bit.
@@ -141,6 +143,46 @@ impl RcBinary {
         })))
     }
 
+    /// Copies `bytes` into a new single-allocation inline binary (`[RcBinary | payload]`),
+    /// returning `None` on OOM or layout overflow. Halves allocator traffic vs `Box<RcBinary> + Vec`
+    /// and keeps header + payload contiguous in cache.
+    pub fn try_from_slice_inline(bytes: &[u8]) -> Option<*mut RcBinary> {
+        let header_size = size_of::<RcBinary>();
+        let total = header_size.checked_add(bytes.len())?;
+        let layout = std::alloc::Layout::from_size_align(total, align_of::<RcBinary>()).ok()?;
+        // SAFETY: `header_size == 64 > 0`, so `layout.size() > 0`.
+        let raw = unsafe { std::alloc::alloc(layout) };
+        if raw.is_null() {
+            return None;
+        }
+        LIVE_RC_BINARIES.add(1);
+        let rc = raw.cast::<RcBinary>();
+        // SAFETY: `raw` is aligned to `align_of::<RcBinary>()` and valid for `total` bytes.
+        unsafe {
+            let data = raw.add(header_size);
+            if !bytes.is_empty() {
+                core::ptr::copy_nonoverlapping(bytes.as_ptr(), data, bytes.len());
+            }
+            rc.write(RcBinary {
+                hdr: OffHeapHeader {
+                    refc: AtomicUsize::new(1),
+                    destroy: Self::destroy_inline,
+                },
+                len: bytes.len(),
+                cap: bytes.len(),
+                data,
+                used: BinaryUsage::new(bytes.len()),
+                owner: BlobOwner::Inline,
+            });
+        }
+        Some(rc)
+    }
+
+    /// Copies `bytes` into a new single-allocation inline binary (panics on layout overflow or allocation failure).
+    pub fn from_slice_inline(bytes: &[u8]) -> *mut RcBinary {
+        Self::try_from_slice_inline(bytes).expect("out of memory")
+    }
+
     /// Copies `bytes` into a new `malloc`-backed binary (`None` on OOM).
     pub fn try_from_slice(bytes: &[u8]) -> Option<*mut RcBinary> {
         let b = Self::alloc(bytes.len())?;
@@ -205,7 +247,9 @@ impl RcBinary {
     /// # Safety
     /// `b` must be a live binary.
     pub unsafe fn inc(b: *mut RcBinary) {
-        heap::offheap_incref(&mut (*b).hdr);
+        // Use `.cast()` rather than `&mut (*b).hdr` so pointer provenance stays valid
+        // for the full `[RcBinary | payload]` allocation and no `&mut` aliases shared header.
+        heap::offheap_incref(b.cast::<OffHeapHeader>());
     }
 
     /// Decrements the reference count, freeing the binary at zero.
@@ -213,7 +257,9 @@ impl RcBinary {
     /// # Safety
     /// `b` must be a live binary and the caller must own one reference.
     pub unsafe fn dec(b: *mut RcBinary) {
-        heap::offheap_decref(&mut (*b).hdr);
+        // Use `.cast()` rather than `&mut (*b).hdr` so `destroy_inline` retains full
+        // allocation provenance when reading `cap` and deallocating `[RcBinary | payload]`.
+        heap::offheap_decref(b.cast::<OffHeapHeader>());
     }
 
     /// Current reference count.
@@ -231,7 +277,17 @@ impl RcBinary {
             BlobOwner::Malloc => crate::nif::sys::free(rc.data.cast()),
             BlobOwner::Resource(r) => crate::nif::resource::release(r),
             BlobOwner::Static => {}
+            BlobOwner::Inline => unreachable!("inline RcBinary uses destroy_inline"),
         }
+        LIVE_RC_BINARIES.add(-1);
+    }
+
+    unsafe fn destroy_inline(oh: *mut OffHeapHeader) {
+        let rc = oh.cast::<RcBinary>();
+        let cap = (*rc).cap;
+        let total = size_of::<RcBinary>() + cap;
+        let layout = std::alloc::Layout::from_size_align_unchecked(total, align_of::<RcBinary>());
+        std::alloc::dealloc(rc.cast(), layout);
         LIVE_RC_BINARIES.add(-1);
     }
 }
