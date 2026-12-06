@@ -7,12 +7,17 @@ open BeamcProofs.Opt.FullPassSound (ExternalTraceRefines executionTraces)
 open BeamcProofs.Opt.Extracted.ProgramSimulation (Steps)
 open BeamcCore.Opt BeamcProofs.Opt BeamcProofs.Opt.Extracted
 
-/-- The standard SSA machine represents reference rows and ordinary reference
-primitives. Other rows require a lowering that accounts for their extra control
-flow, including compact switches and the protected-call landing protocol. -/
+/-- Lower reference rows, unprotected fixed-class raises, and switches with
+a constant selector in place. The chosen switch edge retains its original
+parallel parameter bindings. -/
 def lowerBlock : LiftSsaExt.Block → Option FullSsa.Block
   | .reference block => some block
   | .primitive (.reference op) args writes failure => some (.prim ⟨op, args, writes, failure⟩)
+  | .primitive (.raise kind) [arg] _ none =>
+    some (.control (.throwException kind arg (.constant .nil)))
+  | .select kind (.constant value) cases fallback =>
+    let edge := selectDestination kind value cases fallback
+    some (.control (.condBr (.constant (.bool true)) edge edge))
   | _ => none
 
 /-- Keep every program counter and all linkage tables. A placeholder at an
@@ -97,8 +102,22 @@ theorem step_project {World} {program : LiftSsaExt.Program} (coverage : Represen
                 return_input coverage]
             | _ => rfl
         | primitive op args writes failure =>
-          cases op <;> cases lowered
-          apply LiftSsaExt.exec_reference_primitive
+          cases op <;> try (solve | cases lowered)
+          case reference =>
+            cases lowered
+            apply LiftSsaExt.exec_reference_primitive
+          case raise =>
+            cases args with
+            | nil => cases lowered
+            | cons arg tail =>
+              cases tail with
+              | cons => cases lowered
+              | nil =>
+                cases failure <;> cases lowered
+                apply LiftSsaExt.exec_raise_primitive
+        | select kind operand cases fallback =>
+          cases operand <;> cases lowered
+          rfl
         | _ => cases lowered
 
 theorem continuing_steps {World} {program : LiftSsaExt.Program} {runtime : Runtime World}

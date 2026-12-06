@@ -1,0 +1,138 @@
+import BeamcProofs.Sim.BeamToSsa.LiftInfinite
+import BeamcProofs.Opt.FullPassSound.All12.ProductionStage
+
+namespace BeamcProofs.Sim.BeamToSsa.LiftOptimized
+
+open Spec FullMachine LiftGuard LiftReverse LiftInfinite
+open BeamcProofs.Opt.FullPassSound
+open BeamcProofs.Opt.Extracted.ProgramSimulation (Reachable)
+open Spec.Mach (LTS)
+open Aeneas Aeneas.Std Result BeamcCore.Opt
+open BeamcCore.Lift.ssa.program (LiftPlan lift_prepare lift_program lift_planned lift_finish)
+
+variable {World : Type} {worldMap : World → World}
+
+/-- Synchronization evidence for an actual edge-by-edge native run. A
+selected group may contain more than one native edge. -/
+structure NativeCuts {I : LTS} {abi : EventABI I.St World} {runtime : Runtime World}
+    {reds : RedsBackend I.St} {costs machStep}
+    (selected : EndToEnd.TraceSelection I abi runtime reds costs machStep)
+    (native : EventState I.St World) (events : Nat → Trace) where
+  states : Nat → EventState I.St World
+  edge : ∀ n, EventEdge I abi runtime reds costs (states n) (events n) (states (n + 1))
+  start : states 0 = native
+  grouped : Nat → Trace
+  cut : Nat → Nat
+  zero : cut 0 = 0
+  progress : ∀ n, cut n < cut (n + 1)
+  group : ∀ n, selected.group (states (cut n)) (grouped n) (states (cut (n + 1)))
+  partition : ∀ n, accumulated events (cut (n + 1)) =
+    accumulated events (cut n) ++ grouped n
+
+/-- A one-edge selection uses the native edge index itself as its cut. -/
+def NativeCuts.ofEdges {I : LTS} {abi : EventABI I.St World} {runtime : Runtime World}
+    {reds : RedsBackend I.St} {costs machStep}
+    {selected : EndToEnd.TraceSelection I abi runtime reds costs machStep}
+    {states : Nat → EventState I.St World} {events : Nat → Trace}
+    (edge : ∀ n, EventEdge I abi runtime reds costs (states n) (events n) (states (n + 1)))
+    (selectedEdge : ∀ n, selected.group (states n) (events n) (states (n + 1))) :
+    NativeCuts selected (states 0) events where
+  states := states
+  edge := edge
+  start := rfl
+  grouped := events
+  cut := id
+  zero := rfl
+  progress := Nat.lt_succ_self
+  group := selectedEdge
+  partition := fun _ => rfl
+
+/-- Both production lifters supply the same SSA input to the verified
+optimizer pipeline. The pipeline aligns the actual exported entry points
+before the selected native execution is compared to raw BEAM observations. -/
+theorem production_optimized_native_refines_raw
+    {I : LTS} {abi : EventABI I.St World} {runtime : Runtime World}
+    {reds : RedsBackend I.St} {costs} {target : LiftSsaExt.Program} {optimized : FullSsa.Program}
+    {prog : BeamcCore.Lift.beam.BeamProgram} {plan : LiftPlan}
+    {planned : alloc.vec.Vec ssa.SsaFunction} {locals : alloc.vec.Vec (alloc.vec.Vec ssa.LitNode)}
+    {seq parallel : ssa.SsaProgram} {external : Exports}
+    {link : Frontend.Linkage} {literals : Nat → List (Option FullVal)} {raw : SourceProgram}
+    {names : LiftSourceNames.ModuleNames} {foldSites : Point → Bool}
+    {layout : SsaToMach.FullTrace.Placement} {entry : State World}
+    {contract : ProgramPassContract} {call : ExportedCall}
+    {sourcePoint targetPoint : Point} {process : Process World}
+    (prepared : lift_prepare prog = ok (.Ok plan))
+    (poolFits : plan.literals.val.length < 2 ^ 32)
+    (sequential : lift_program prog = ok (.Ok seq))
+    (finished : lift_finish plan planned locals = ok (.Ok parallel))
+    (plannedLift : ∀ (i : Usize) f localLits,
+      planned.val[i.val]? = some f → locals.val[i.val]? = some localLits →
+        lift_planned plan i = ok (.Ok (f, localLits)))
+    (projectedSSA : LiftSsaExt.program seq external = some target)
+    (projectedSource : LiftSourceNames.projectModules link plan literals = some (raw, names))
+    (pipeline : ProductionPipeline contract (LiftVertical.project target) optimized)
+    (valid : contract runtime) (runtimeLinked : (LiftVertical.project target).RuntimeLinked runtime)
+    (validCall : call.ValidFor (LiftVertical.project target))
+    (sourceExport : call.entry (LiftVertical.project target) = some sourcePoint)
+    (targetExport : call.entry optimized = some targetPoint)
+    (selected : EndToEnd.TraceSelection I abi runtime reds costs
+      (SsaToMach.FullTrace.step runtime optimized layout))
+    {native} (initial : selected.represents (State.initial targetPoint process call.args) native)
+    (representable : LiftVertical.Representable target)
+    (agreement : LiftMixed.StatesAgree seq target (LiftRename.stateWith (LiftRename.forward names) worldMap entry)
+      (State.initial sourcePoint process call.args))
+    (coverage : Coverage seq runtime
+      (LiftIndirect.foldClosureTails foldSites (LiftSourceNames.canonicalModules names raw)) target
+      (LiftRename.stateWith (LiftRename.forward names) worldMap entry))
+    (compatible : LiftRename.EncodingCompatible (LiftRename.forward names) runtime worldMap)
+    (covered : ∀ s, Reachable (sourceStep runtime raw) entry s →
+      ∀ ins, raw.fetch s.frame.point = some ins → LiftRename.SiteCondition names runtime s ins worldMap) :
+    seq = parallel ∧ LiftSsaExt.program parallel external = some target ∧
+      LiftRename.RenamedObservableRefines names
+        (EndToEnd.SelectedTrace selected.group selected.stops native)
+        (fun events => ∃ fuel, (TracedStep.run (sourceStep runtime raw) fuel entry).1 = events) ∧
+      ∀ (events : Nat → Trace), NativeCuts selected native events →
+        ∃ rawStates rawEvents, InfiniteRun (sourceStep runtime raw) entry rawStates rawEvents ∧
+          ∀ visible, VisiblePrefix events visible ↔
+            ∃ original, VisiblePrefix rawEvents original ∧
+              LiftRename.trace (LiftRename.forward names) original = visible := by
+  have same := LiftProgram.sequential_parallel_of_related prepared poolFits sequential finished plannedLift
+  have checked := pipeline.sound runtime valid
+  have finite := checked.finite runtimeLinked call process validCall targetExport sourceExport
+  have infinite := checked.infinite runtimeLinked call process validCall targetExport sourceExport
+  let pre := State.initial sourcePoint process call.args
+  let canonical := LiftSourceNames.canonicalModules names raw
+  let renamed := LiftRename.stateWith (LiftRename.forward names) worldMap entry
+  refine ⟨same, same ▸ projectedSSA, ?_, ?_⟩
+  · have nativeToOptimized :=
+      ObservableTraceRefines.of_externalTraceRefines (EndToEnd.selected_backend_trace selected initial)
+    have toLinked : ObservableTraceRefines (executionTraces runtime (LiftVertical.project target) pre)
+        (LiftVertical.executionTraces runtime target pre) := by
+      rw [LiftVertical.traces_project representable]
+      exact fun _ seen => seen
+    have tail : ObservableTraceRefines _ (fun tr =>
+        ∃ fuel, (TracedStep.run (sourceStep runtime canonical) fuel renamed).1 = tr) :=
+      LiftTailSource.folded_trace_refines (selected := foldSites) renamed
+    have canonTraces := nativeToOptimized.trans
+      (finite.trans (toLinked.trans ((folded_refines agreement coverage).trans tail)))
+    exact fun visible ran =>
+      (LiftRename.production_rename_traces projectedSource compatible covered visible).mp
+        (canonTraces visible ran)
+  · intro events cuts
+    obtain ⟨optimizedStates, optimizedEvents, optimizedRun, nativePrefixes⟩ :=
+      from_native_cuts_standard selected initial cuts.states events cuts.grouped cuts.cut
+        cuts.start cuts.zero cuts.progress cuts.group cuts.partition
+    obtain ⟨preStates, preEvents, preRun, optPrefixes⟩ := infinite _ _ optimizedRun
+    have linkedRun : InfiniteRun (LiftSsaExt.step runtime target) pre preStates preEvents :=
+      ⟨preRun.1, fun n => (LiftVertical.step_project representable runtime _).trans (preRun.2 n)⟩
+    have bridge := (from_linked_ssa coverage agreement).trans
+      (from_folded_source (selected := foldSites) renamed)
+    obtain ⟨_, _, canonicalRun, frontPrefixes⟩ := bridge _ _ linkedRun
+    obtain ⟨rawStates, rawEvents, rawRun, rawPrefixes⟩ :=
+      LiftRename.canonical_infinite compatible
+        (fun m => (LiftSourceNames.project_names_unambiguous projectedSource m).2) covered canonicalRun
+    exact ⟨rawStates, rawEvents, rawRun, fun visible =>
+      (nativePrefixes visible).symm.trans ((optPrefixes visible).symm.trans
+        ((frontPrefixes visible).symm.trans (rawPrefixes visible)))⟩
+
+end BeamcProofs.Sim.BeamToSsa.LiftOptimized
