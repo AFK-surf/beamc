@@ -181,7 +181,10 @@ private theorem cfg_witness_refines :
     · exact (source_stops .trap (by rw [pc]; rfl) step).elim
   · intro m n op ⟨link, same⟩ exit read
     have bound := fixture_pc_bound link
-    refine ⟨n, .refl _, ?_, same⟩
+    have agree : CfgExitAgreement .LinuxX86_64 mach.X86_REGS.sp m n := by
+      rw [same]
+      exact ⟨rfl, fun _ _ => rfl⟩
+    refine ⟨n, .refl _, ?_, agree⟩
     cases exit <;> interval_cases pc : m.pc <;> simp [sourceRows] at read
     · have outPc : n.pc = 3 := (Option.some.inj (by simpa [pc, fixturePC] using link)).symm
       rw [outPc]
@@ -238,11 +241,10 @@ theorem select_cfg_from_entry (m : MState) (entry : m.pc = 0) :
       ((quiet label).trans ((quiet moved).trans ((quiet jump).trans (quiet arrive)))))
     obtain ⟨finish, executed, terminal, same⟩ := simulation.run entry path .ret (by rfl)
     refine ⟨out, finish, production, executed, ?_, ?_⟩
-    · rw [same]
-      rfl
+    · exact same.1
     · simp only [zero, ite_true]
       refine ⟨terminal, ?_⟩
-      rw [same]
+      rw [same.2 0 (AbiExitRegister.firstReturn _ _)]
       simp [last, write, arm, test, MState.adv, MState.set, MState.goto, MState.setFlags]
   · have skips : test.condition .Eq = some false := by
       simp [test, MState.adv, MState.setFlags, MState.condition, BeamcProofs.Sim.cmpCond, zero]
@@ -261,11 +263,10 @@ theorem select_cfg_from_entry (m : MState) (entry : m.pc = 0) :
       ((quiet label).trans ((quiet moved).trans ((quiet jump).trans (quiet arrive))))))
     obtain ⟨finish, executed, terminal, same⟩ := simulation.run entry path .trap (by rfl)
     refine ⟨out, finish, production, executed, ?_, ?_⟩
-    · rw [same]
-      rfl
+    · exact same.1
     · simp only [zero, ite_false]
       refine ⟨terminal, ?_⟩
-      rw [same]
+      rw [same.2 0 (AbiExitRegister.firstReturn _ _)]
       simp [last, write, arm, test, MState.adv, MState.set, MState.goto, MState.setFlags]
 
 end BeamcProofs.Mach.SelectRefinement
