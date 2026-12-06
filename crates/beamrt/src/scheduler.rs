@@ -1670,6 +1670,21 @@ impl Scheduler {
                         match wait {
                             Some(d) if d.is_zero() => {}
                             other => {
+                                // Re-check netpoller claim after publishing `sleeping = true`
+                                // so if a previous netpoller released its claim (or `POLLERS`
+                                // just initialized), we never fall into an unbounded
+                                // `thread::park()` with no netpoller watching sockets/timers.
+                                if !as_netpoller && crate::io_poller::try_claim_netpoller() {
+                                    self.netpoller.store(true, Ordering::SeqCst);
+                                    if !self.sleeping.load(Ordering::SeqCst) {
+                                        // A racing `wake()` already cleared `sleeping` and
+                                        // called `unpark()` before seeing `netpoller = true`.
+                                        self.netpoller.store(false, Ordering::SeqCst);
+                                        crate::io_poller::release_netpoller();
+                                    } else {
+                                        as_netpoller = true;
+                                    }
+                                }
                                 if as_netpoller {
                                     crate::io_poller::poll_blocking(other, || {
                                         if self.sleeping.swap(false, Ordering::SeqCst) {
@@ -1681,7 +1696,7 @@ impl Scheduler {
                                     as_netpoller = false;
                                     did_park = true;
                                     idle_parked = true;
-                                } else {
+                                } else if self.sleeping.load(Ordering::SeqCst) {
                                     match other {
                                         Some(d) => std::thread::park_timeout(d),
                                         None => std::thread::park(),
@@ -2294,15 +2309,26 @@ impl DirtyPool {
 
     #[cold]
     #[inline(never)]
-    fn ensure_capacity(&self, needed: usize) {
+    fn ensure_capacity(&self, needed: usize) -> std::io::Result<()> {
         let _g = self.spawn_lock.lock().unwrap_or_else(|e| e.into_inner());
         let target = needed.min(self.wall_time.len());
         let mut cur = self.spawned.load(Ordering::Relaxed);
         while cur < target {
-            spawn_dirty_thread(self.io, cur);
-            cur += 1;
-            self.spawned.store(cur, Ordering::Release);
+            match spawn_dirty_thread(self.io, cur) {
+                Ok(()) => {
+                    cur += 1;
+                    self.spawned.store(cur, Ordering::Release);
+                }
+                Err(err) if cur > 0 => {
+                    // Existing workers will drain the queue; degrade gracefully instead
+                    // of panicking when OS thread limits prevent scaling further.
+                    let _ = err;
+                    break;
+                }
+                Err(err) => return Err(err),
+            }
         }
+        Ok(())
     }
 
     #[cfg(test)]
@@ -2315,7 +2341,10 @@ impl DirtyPool {
         let in_flight = self.in_flight.fetch_add(1, Ordering::AcqRel) + 1;
         let target = in_flight.min(self.wall_time.len());
         if self.spawned.load(Ordering::Acquire) < target {
-            self.ensure_capacity(target);
+            if let Err(err) = self.ensure_capacity(target) {
+                self.in_flight.fetch_sub(1, Ordering::AcqRel);
+                panic!("spawn dirty scheduler: {err}");
+            }
         }
         self.queue.push(pr);
     }
@@ -2354,7 +2383,7 @@ impl Drop for InFlightGuard<'_> {
     }
 }
 
-fn spawn_dirty_thread(io: bool, i: usize) {
+fn spawn_dirty_thread(io: bool, i: usize) -> std::io::Result<()> {
     let name = format!("beamrt-dirty-{}-{i}", if io { "io" } else { "cpu" });
     std::thread::Builder::new()
         .name(name)
@@ -2381,8 +2410,8 @@ fn spawn_dirty_thread(io: bool, i: usize) {
                 drop(_in_flight);
                 pool.wall_time[i].end();
             }
-        })
-        .expect("spawn dirty scheduler");
+        })?;
+    Ok(())
 }
 
 /// Implementation detail of [`run_dirty`]: executes the pending dirty call (on the dirty
