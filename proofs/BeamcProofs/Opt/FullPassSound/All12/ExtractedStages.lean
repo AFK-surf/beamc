@@ -267,6 +267,67 @@ theorem ProductionOptStage.ofBsmConcrete {contract : ProgramPassContract}
                 hvt32 (Bsm.hoistChain_ssaAvailability hcoreWf hvtAll havail hchain) call process hptB hptA
         simpa only [hprogB, hprogA, hinitB, hinitA] using hinf))
 
+/-- **Verified-Entry BSM Production Stage (`ProductionOptStage.ofBsmVerified`):**
+Direct zero-interface lift from `ssa.verify.verify_code before = ok 0#u8` and
+`CoreToFullSsa.program p external = some source` into a full `ProductionOptStage`
+(finite + infinite trace refinement + preemption certificate):
+- Discharges `HoistSsaAvailability before` directly via `Bsm.HoistSsaAvailability.ofVerifyCode'`
+  (zero `SegGraphSound`, zero manual dominance hypotheses);
+- Discharges `SsaFuncCoreWf before` directly via `Bsm.SsaFuncCoreWf.ofVerifyCodeAndProgram`
+  (zero manual `noSwitch`, zero manual `edgeArgTypes` / `edgesInBounds`);
+- Discharges `StageProgress` + `PreemptionCertificate` via `ProductionOptStage.ofBsmConcrete`. -/
+theorem ProductionOptStage.ofBsmVerified {contract : ProgramPassContract}
+    {p : ssa.SsaProgram} {before after : ssa.SsaFunction}
+    {facts next : opt.facts.Facts} {fi : Usize} {n : U32}
+    {external : Exports} {source target : FullSsa.Program}
+    (selected : p.functions.val[fi.val]? = some before)
+    (run : BsmExt.opt.bsm.hoist_starts before facts fi = ok (n, after, next))
+    (sourceLink : CoreToFullSsa.program p external = some source)
+    (targetLink : CoreToFullSsa.program (Pipeline.replaceFunction p fi after) external = some target)
+    (hverify : ssa.verify.verify_code before = ok 0#u8)
+    (hblocksBound : before.blocks.val.length < 2 ^ 32)
+    (hvalTypesBound : before.val_types.val.length < 2 ^ 31)
+    (hinstrBound : (before.blocks.val.map (fun blk => blk.instrs.val.length)).sum < 2 ^ 32)
+    (huniqueDef : ∀ v b1 p1 b2 p2,
+      Bsm.SsaDefSiteAt before v b1 p1 → Bsm.SsaDefSiteAt before v b2 p2 → b1 = b2 ∧ p1 = p2)
+    (hdefsInBounds : ∀ v b pos, Bsm.SsaDefSiteAt before v b pos → v.val < before.val_types.val.length)
+    (hbsm : ∀ (b : Nat) (blk : ssa.SsaBlock) (row : Nat)
+      (dsts args : alloc.vec.Vec ssa.ValId) (fail : ssa.BlockId) (res param : ssa.ValId),
+      before.blocks.val[b]? = some blk →
+      blk.instrs.val[row]? = some (.Prim dsts .BsStartMatch args (some fail)) →
+      dsts.val[0]? = some res → args.val[0]? = some param →
+      before.val_types.val[res.val]? = some .Term ∧ before.val_types.val[param.val]? = some .Term)
+    (huses : ∀ (b : Nat) (blk : ssa.SsaBlock), before.blocks.val[b]? = some blk →
+      (∀ ins ∈ blk.instrs.val,
+        ∃ us, opt.ir.instr_uses ins (alloc.vec.Vec.new ssa.ValId) = ok us ∧
+          ∀ u ∈ us.val, u.val < before.val_types.val.length) ∧
+      (∃ us, opt.ir.term_uses blk.term (alloc.vec.Vec.new ssa.ValId) = ok us ∧
+        ∀ u ∈ us.val, u.val < before.val_types.val.length))
+    (hnonDefInstrsBound : ∀ (b : Nat) (blk : ssa.SsaBlock), before.blocks.val[b]? = some blk →
+      (blk.instrs.val.filter (fun ins => (Bsm.allInstrDests ins).isEmpty)).length + 2 ≤ 2 ^ 31)
+    (hinitWf : Bsm.HoistProgramInitWf p fi before external)
+    (hvtAll : ∀ {f g fx gx h} (edit : Bsm.Hoist f g fx gx fi h),
+      Bsm.HoistChain before fi f → 0 < h.val →
+      Bsm.SoleUseAtStart f h edit.index edit.parameter →
+      Bsm.HasContextEdge f edit.position edit.marks edit.incoming →
+      f.val_types.val.length + edit.incoming.val.length < 2 ^ 31)
+    (boundary : StageBoundary source target)
+    (projs : ∀ {World : Type} (runtime : Runtime World),
+      contract runtime → source.RuntimeLinked runtime →
+      ∀ (call : ExportedCall) (_ : Process World) {t s : Point},
+        call.ValidFor source →
+        call.entry target = some t → call.entry source = some s →
+        ∀ fn, Bsm.HoistChain before fi fn →
+          ∃ code pt, CoreToFullSsa.program (Pipeline.replaceFunction p fi fn) external = some code ∧
+            call.entry code = some pt) :
+    ProductionOptStage contract source target :=
+  ProductionOptStage.ofBsmConcrete selected run sourceLink targetLink hinitWf
+    (Bsm.SsaFuncCoreWf.ofVerifyCodeAndProgram selected sourceLink hverify hblocksBound
+      huniqueDef hdefsInBounds hbsm huses hvalTypesBound hnonDefInstrsBound)
+    hvtAll
+    (Bsm.HoistSsaAvailability.ofVerifyCode' hverify hinstrBound)
+    boundary projs
+
 /-- Lift the extracted production `opt.sroa.sroa` refinement into a
 `ProductionOptStage`. -/
 theorem ProductionOptStage.ofSroa {contract : ProgramPassContract}

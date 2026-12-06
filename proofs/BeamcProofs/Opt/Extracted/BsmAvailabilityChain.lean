@@ -1,5 +1,6 @@
 import BeamcProofs.Opt.Extracted.BsmFuncWfChain
 import BeamcProofs.Ssa.VerifyDom
+import BeamcProofs.Ssa.VerifyBuildSegments
 
 /-!
 # Front A-19: Constructive `HoistSsaAvailability` Preservation Across `HoistChain` & Verifier Bridge
@@ -226,18 +227,6 @@ private theorem term_subst_uses_edges_and_jump {tm tm' : ssa.SsaTerm} {table : S
     cases he with
     | branchYes => exact ⟨ta.val, .branchYes⟩
     | branchNo => exact ⟨ea.val, .branchNo⟩
-
-private theorem instr_side_exit_of_fail {ins : ssa.SsaInstr} {fb : ssa.BlockId}
-    (h : InstrFailBlock ins fb) : opt.ir.instr_side_exit ins = ok (some fb) := by
-  cases ins with
-  | UnboxI64 _ _ fail => simp [InstrFailBlock] at h; subst h; rfl
-  | Add _ _ _ ofail => cases ofail <;> simp [InstrFailBlock] at h; subst h; rfl
-  | Sub _ _ _ ofail => cases ofail <;> simp [InstrFailBlock] at h; subst h; rfl
-  | Mul _ _ _ ofail => cases ofail <;> simp [InstrFailBlock] at h; subst h; rfl
-  | IntDiv _ _ _ fail => simp [InstrFailBlock] at h; subst h; rfl
-  | IntRem _ _ _ fail => simp [InstrFailBlock] at h; subst h; rfl
-  | Prim _ _ _ ofail => cases ofail <;> simp [InstrFailBlock] at h; subst h; rfl
-  | _ => simp [InstrFailBlock] at h
 
 private theorem term_uses_jump_mem {dst : ssa.BlockId} {args us : Specret.Values}
     (hus : opt.ir.term_uses (.Jump dst args) (alloc.vec.Vec.new ssa.ValId) = ok us)
@@ -511,7 +500,7 @@ theorem hoist_preserves_pathAvailability
         insB fb (List.mem_of_getElem? hrowB) hfbB
     have hfbNe : (UScalar.cast .Usize fb : Usize) ≠ h := by
       intro hEq
-      have hno := edit.noSideEntries b blkB hblkB row insB fb hrowB (instr_side_exit_of_fail hfbB)
+      have hno := edit.noSideEntries b blkB hblkB row insB fb hrowB (instr_side_exit_of_failBlock hfbB)
       have := congrArg UScalar.val hEq
       rw [avail_cast_usize] at this
       exact hno this
@@ -542,18 +531,18 @@ theorem hoist_preserves_pathAvailability
         subst hP; subst hB; dsimp only at hinsPF
         by_cases hrLt : rowF < edit.index.val
         · rw [htrimEq, htrimSpec.2.1 rowF hrLt] at hinsPF
-          exact edit.noSideEntries h.val edit.block edit.atHeader rowF insPF fbF hinsPF (instr_side_exit_of_fail hfbPF) hbEq
+          exact edit.noSideEntries h.val edit.block edit.atHeader rowF insPF fbF hinsPF (instr_side_exit_of_failBlock hfbPF) hbEq
         · rw [htrimEq, htrimSpec.2.2 rowF (by omega)] at hinsPF
-          exact edit.noSideEntries h.val edit.block edit.atHeader (rowF + 1) insPF fbF hinsPF (instr_side_exit_of_fail hfbPF) hbEq
+          exact edit.noSideEntries h.val edit.block edit.atHeader (rowF + 1) insPF fbF hinsPF (instr_side_exit_of_failBlock hfbPF) hbEq
       · rw [hprepOther bF hbFh] at hblkPF
         rcases hclassify bF blkBF hblkBF with ⟨hins, _⟩ | ⟨_, _, _, _, _, _, em, _, _, _, _, horig, _, _, hins⟩
         · rw [Option.some.inj (hblkPF.symm.trans hins)] at hinsPF
-          exact edit.noSideEntries bF blkBF hblkBF rowF insPF fbF hinsPF (instr_side_exit_of_fail hfbPF) hbEq
+          exact edit.noSideEntries bF blkBF hblkBF rowF insPF fbF hinsPF (instr_side_exit_of_failBlock hfbPF) hbEq
         · rw [Option.some.inj (hblkPF.symm.trans hins)] at hinsPF; dsimp only at hinsPF
           rw [em.appended, horig] at hinsPF
           by_cases hrLt : rowF < blkBF.instrs.val.length
           · rw [List.getElem?_append_left hrLt] at hinsPF
-            exact edit.noSideEntries bF blkBF hblkBF rowF insPF fbF hinsPF (instr_side_exit_of_fail hfbPF) hbEq
+            exact edit.noSideEntries bF blkBF hblkBF rowF insPF fbF hinsPF (instr_side_exit_of_failBlock hfbPF) hbEq
           · rw [List.getElem?_append_right (by omega)] at hinsPF
             cases hdiff : rowF - blkBF.instrs.val.length with
             | zero =>
@@ -1068,10 +1057,80 @@ def hoistChain_ssaAvailability {f₀ f : ssa.SsaFunction} {fi : Usize}
   HoistSsaAvailability.ofPathAvail f
     (hoistChain_pathAvailability hcoreWf hvtAll havail₀.toHasPathAvailability hchain)
 
-/-! ### 4. Goal 2: Verifier Bridge (`SegGraphSound` & `HoistSsaAvailability.ofVerifyCode`) -/
+/-! ### 4. Goal 2: Verifier Bridge (`build_segments_segGraphSound`, `HoistSsaAvailability.ofVerifyCode'`) -/
+
+/-- Cloning a `List ssa.ValId` via `ValId.Insts.CoreCloneClone` is the identity. -/
+private theorem list_clone_valId_eq (xs : List ssa.ValId) :
+    List.clone ssa.ValId.Insts.CoreCloneClone.clone xs = ok ⟨xs, rfl⟩ := by
+  induction xs with
+  | nil => rfl
+  | cons a tl ih =>
+    unfold List.clone at ih ⊢
+    simp only [List.mapM_with_length, bind_tc_eq]
+    have ha : ssa.ValId.Insts.CoreCloneClone.clone a = ok a := rfl
+    rw [ih, bind_ok, ha, bind_ok]; rfl
+
+/-- `Vec.extend_from_slice` from an empty `Vec ssa.ValId` reproduces `args` verbatim. -/
+theorem extend_from_slice_valId_new_eq (args : alloc.vec.Vec ssa.ValId) :
+    alloc.vec.Vec.extend_from_slice ssa.ValId.Insts.CoreCloneClone
+      (alloc.vec.Vec.new ssa.ValId) (alloc.vec.Vec.deref args) = ok args := by
+  unfold alloc.vec.Vec.extend_from_slice
+  have hle : (alloc.vec.Vec.new ssa.ValId).length + (alloc.vec.Vec.deref args).length ≤ Usize.max := by
+    simp [alloc.vec.Vec.new, alloc.vec.Vec.deref]
+  simp only [hle, ↓reduceDIte, bind_tc_eq]
+  rw [list_clone_valId_eq, bind_ok]
+  congr 1
+  apply alloc.vec.Vec.ext
+  simp [alloc.vec.Vec.new, alloc.vec.Vec.from, alloc.vec.Vec.deref, alloc.vec.Vec.val]
+
+/-- Every argument of a `.Jump dst args` terminator is collected by `ssa.verify.term_uses`
+(constructively proved directly from `ssa.verify.term_uses`, independent of `SegGraph`). -/
+theorem verify_term_uses_jump_mem {dst : ssa.BlockId} {args : Specret.Values} :
+    ∃ us, ssa.verify.term_uses (.Jump dst args) (alloc.vec.Vec.new ssa.ValId) = ok us ∧
+      ∀ u ∈ args.val, u ∈ us.val := by
+  refine ⟨args, ?_, fun _ hu => hu⟩
+  unfold ssa.verify.term_uses
+  exact extend_from_slice_valId_new_eq args
+
+/-- Every `ValId` reported by `ssa.verify.instr_defs` belongs to `allInstrDests`. -/
+theorem instr_defs_subset_allInstrDests {ins : ssa.SsaInstr} {vals : alloc.vec.Vec ssa.ValId}
+    (h : ssa.verify.instr_defs ins (alloc.vec.Vec.new ssa.ValId) = ok vals) :
+    ∀ v ∈ vals.val, v ∈ allInstrDests ins := by
+  cases ins with
+  | CallDirect dsts _ _ _ =>
+    unfold ssa.verify.instr_defs at h; dsimp only at h
+    rw [extend_from_slice_valId_new_eq] at h
+    cases Result.ok_injective h
+    intro v hv; simpa [allInstrDests, CoreToFullSsa.instrDests] using hv
+  | Prim dsts _ _ _ =>
+    unfold ssa.verify.instr_defs at h; dsimp only at h
+    rw [extend_from_slice_valId_new_eq] at h
+    cases Result.ok_injective h
+    intro v hv; simpa [allInstrDests, CoreToFullSsa.instrDests] using hv
+  | RecvPeek d1 d2 =>
+    unfold ssa.verify.instr_defs at h
+    obtain ⟨o1, ho1, h⟩ := (bind_eq_ok _ _ _).mp h
+    have h1 := BeamcProofs.Ssa.push_ok _ _ _ ho1
+    have h2 := BeamcProofs.Ssa.push_ok _ _ _ h
+    intro v hv
+    rw [h2, h1] at hv
+    simp [allInstrDests, CoreToFullSsa.instrDests, alloc.vec.Vec.new] at hv ⊢
+    exact hv
+  | RecvWait _ _ | RecvRemove | RedsCheck _ | HeapCheck _ | Line _ =>
+    unfold ssa.verify.instr_defs at h
+    cases Result.ok_injective h
+    intro v hv; simp [alloc.vec.Vec.new] at hv
+  | _ =>
+    unfold ssa.verify.instr_defs at h
+    have h1 := BeamcProofs.Ssa.push_ok _ _ _ h
+    intro v hv
+    rw [h1] at hv
+    simp [allInstrDests, CoreToFullSsa.instrDests, alloc.vec.Vec.new] at hv ⊢
+    exact hv
 
 /-- Minimal structural bridge for `ssa.verify.build_segments f = ok g` connecting block-level
-`CfgPath f` steps to verifier `SegmentWalk g` paths and `SsaDefSite f g` back to `allInstrDests`. -/
+`CfgPath f` steps to verifier `SegmentWalk g` paths and `SsaDefSite f g` back to `allInstrDests`.
+Constructively discharged for every verified function by `build_segments_segGraphSound`. -/
 structure SegGraphSound (f : ssa.SsaFunction) (g : ssa.verify.SegGraph) : Prop where
   /-- Entry block `0` starts at segment `0`. -/
   baseZero : g.base.val[0]? = some 0#u32
@@ -1110,17 +1169,326 @@ structure SegGraphSound (f : ssa.SsaFunction) (g : ssa.verify.SegGraph) : Prop w
     ∃ us, ssa.verify.term_uses blk.term (alloc.vec.Vec.new ssa.ValId) = ok us ∧
       ∀ u ∈ args.val, u ∈ us.val
 
-private theorem avail_edgeOf_of_instrFailBlock {ins : ssa.SsaInstr} {fb : ssa.BlockId}
-    (h : InstrFailBlock ins fb) : BeamcProofs.Ssa.edgeOf ins = some fb := by
-  cases ins with
-  | UnboxI64 _ _ fail => simp [InstrFailBlock] at h; subst h; rfl
-  | Add _ _ _ ofail => cases ofail <;> simp [InstrFailBlock] at h; subst h; rfl
-  | Sub _ _ _ ofail => cases ofail <;> simp [InstrFailBlock] at h; subst h; rfl
-  | Mul _ _ _ ofail => cases ofail <;> simp [InstrFailBlock] at h; subst h; rfl
-  | IntDiv _ _ _ fail => simp [InstrFailBlock] at h; subst h; rfl
-  | IntRem _ _ _ fail => simp [InstrFailBlock] at h; subst h; rfl
-  | Prim _ _ _ ofail => cases ofail <;> simp [InstrFailBlock] at h; subst h; rfl
-  | _ => simp [InstrFailBlock] at h
+private theorem termJumpEdge_mem_termTargets {tm : ssa.SsaTerm} {dst : ssa.BlockId} {args : List ssa.ValId}
+    (h : TermJumpEdge tm dst args) : dst ∈ BeamcProofs.Ssa.termTargets tm := by
+  cases h with
+  | jump => simp [BeamcProofs.Ssa.termTargets]
+  | branchYes => simp [BeamcProofs.Ssa.termTargets]
+  | branchNo => simp [BeamcProofs.Ssa.termTargets]
+
+/-- **Constructive discharge of `SegGraphSound`:**
+From `StructOK f` (from `verify_struct`), the single `U32` instruction-index bound matching
+`build_segments`'s `as u32` cast on `ibase`, and `ssa.verify.build_segments f = ok g`,
+constructs `SegGraphSound f g` with zero manual dominance assumptions. -/
+theorem build_segments_segGraphSound {f : ssa.SsaFunction} {g : ssa.verify.SegGraph}
+    (hstruct : BeamcProofs.Ssa.StructOK f)
+    (hinstrBound : (f.blocks.val.map (fun blk => blk.instrs.val.length)).sum < 2 ^ 32)
+    (hg : ssa.verify.build_segments f = ok g) :
+    SegGraphSound f g := by
+  have hspec := BeamcProofs.Ssa.build_segments_sound hinstrBound hg
+  -- Helper 1: walk intra-block segments from `s1` to `s2` within block `b`
+  have hwalkIntra : ∀ (b : Nat) (hb : b < f.blocks.val.length) (s1 s2 : Nat)
+      (hle : s1 ≤ s2)
+      (hhi : s2 ≤ BeamcProofs.Ssa.segOffset (f.blocks.val[b]'hb).instrs.val (f.blocks.val[b]'hb).instrs.val.length)
+      (walk : List Nat),
+      BeamcProofs.Ssa.SegmentWalk g (BeamcProofs.Ssa.blockBase f b + s1) walk →
+      ∃ walk', BeamcProofs.Ssa.SegmentWalk g (BeamcProofs.Ssa.blockBase f b + s2) walk' ∧
+        ∀ u ∈ walk', u ∈ walk ∨ (BeamcProofs.Ssa.blockBase f b + s1 < u ∧ u ≤ BeamcProofs.Ssa.blockBase f b + s2) := by
+    intro b hb s1 s2 hle
+    induction hle with
+    | refl =>
+      intro _ walk hw; exact ⟨walk, hw, fun _ hu => Or.inl hu⟩
+    | @step m hle' ih =>
+      intro hhi walk hw
+      have hleM : s1 ≤ m := hle'
+      obtain ⟨walkM, hwM, hmemM⟩ := ih (by omega) walk hw
+      have hedge := hspec.intra_edge b hb m (by omega)
+      refine ⟨(BeamcProofs.Ssa.blockBase f b + m + 1) :: walkM, .next hwM hedge, ?_⟩
+      intro u hu
+      rcases List.mem_cons.mp hu with rfl | huM
+      · exact Or.inr ⟨by omega, Nat.le_refl _⟩
+      · rcases hmemM u huM with huW | ⟨hlo, hhiM⟩
+        · exact Or.inl huW
+        · exact Or.inr ⟨hlo, by omega⟩
+  -- Helper 2: classify any `SsaDefSite` whose segment lies inside block `b`'s segment interval
+  have hsiteInBlk : ∀ {b : Nat} (hb : b < f.blocks.val.length)
+      {v : ssa.ValId} {node : U32} {pos : I64},
+      BeamcProofs.Ssa.SsaDefSite f g v.val node pos →
+      BeamcProofs.Ssa.blockBase f b ≤ node.val →
+      node.val < BeamcProofs.Ssa.blockBase f (b + 1) →
+      (node.val = BeamcProofs.Ssa.blockBase f b ∧ v ∈ (f.blocks.val[b]'hb).params.val) ∨
+      ∃ (k : Nat) (hk : k < (f.blocks.val[b]'hb).instrs.val.length) (ins : ssa.SsaInstr),
+        (f.blocks.val[b]'hb).instrs.val[k]? = some ins ∧
+        v ∈ allInstrDests ins ∧
+        ((BeamcProofs.Ssa.edgeOf ins = none ∧
+          node.val = BeamcProofs.Ssa.blockBase f b + BeamcProofs.Ssa.segOffset (f.blocks.val[b]'hb).instrs.val k) ∨
+         (∃ t, BeamcProofs.Ssa.edgeOf ins = some t ∧
+          node.val = BeamcProofs.Ssa.blockBase f b + BeamcProofs.Ssa.segOffset (f.blocks.val[b]'hb).instrs.val k + 1)) := by
+    intro b hb v node pos hsite hlo hhi
+    cases hsite with
+    | parameter b' blk' hblk' hbase' hval' _ =>
+      rw [← alloc.vec.Vec.index_slice_index] at hblk' hbase'
+      obtain ⟨hb'Lt, hblk'Eq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hblk'
+      obtain ⟨_, hbase'Eq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hbase'
+      have hnodeVal : node.val = BeamcProofs.Ssa.blockBase f b'.val := by
+        rw [hbase'Eq, hspec.base_val b'.val hb'Lt]
+      have hnodeLtSucc : node.val < BeamcProofs.Ssa.blockBase f (b'.val + 1) := by
+        rw [hnodeVal, BeamcProofs.Ssa.blockBase_succ hb'Lt, BeamcProofs.Ssa.blockSegCount]; omega
+      have hbEq : b = b'.val :=
+        BeamcProofs.Ssa.blockBase_disjoint hb hb'Lt hlo hhi (hnodeVal ▸ Nat.le_refl _) hnodeLtSucc
+      subst hbEq
+      obtain ⟨val, hvalMem, hvalEq⟩ := hval'
+      have hvEq : v = val := UScalar.eq_of_val_eq hvalEq.symm
+      exact Or.inl ⟨hnodeVal, by rw [hvEq, ← hblk'Eq]; exact hvalMem⟩
+    | destination b' i' blk' ins' base' seg' vals' hblk' hins' hbase' hseg' hdefs' hval' hpos' =>
+      rw [← alloc.vec.Vec.index_slice_index] at hblk' hins' hbase'
+      obtain ⟨hb'Lt, hblk'Eq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hblk'
+      obtain ⟨hi'Lt, hins'Eq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hins'
+      obtain ⟨_, hbase'Eq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hbase'
+      have hi'LtF : i'.val < (f.blocks.val[b'.val]'hb'Lt).instrs.val.length := hblk'Eq ▸ hi'Lt
+      have hins'At : (f.blocks.val[b'.val]'hb'Lt).instrs.val[i'.val]? = some ins' := by
+        rw [← hblk'Eq, hins'Eq, List.getElem?_eq_getElem hi'Lt]
+      have hbase'Val : base'.val = BeamcProofs.Ssa.blockBase f b'.val := by
+        rw [hbase'Eq, hspec.base_val b'.val hb'Lt]
+      have hseg'Val : seg'.val = BeamcProofs.Ssa.segOffset (f.blocks.val[b'.val]'hb'Lt).instrs.val i'.val :=
+        hspec.seg_of_val b' i' hb'Lt hi'LtF seg' hseg'
+      have haddOk : ∀ (x y z : U32), x + y = ok z → z.val = x.val + y.val := by
+        intro x y z h; have := UScalar.add_equiv x y; rw [h] at this; simp at this; simpa using this.2.1
+      have hnodeInB' :
+          BeamcProofs.Ssa.blockBase f b'.val ≤ node.val ∧
+          node.val < BeamcProofs.Ssa.blockBase f (b'.val + 1) ∧
+          ((BeamcProofs.Ssa.edgeOf ins' = none ∧
+            node.val = BeamcProofs.Ssa.blockBase f b'.val +
+              BeamcProofs.Ssa.segOffset (f.blocks.val[b'.val]'hb'Lt).instrs.val i'.val) ∨
+           (∃ t, BeamcProofs.Ssa.edgeOf ins' = some t ∧
+            node.val = BeamcProofs.Ssa.blockBase f b'.val +
+              BeamcProofs.Ssa.segOffset (f.blocks.val[b'.val]'hb'Lt).instrs.val i'.val + 1)) := by
+        rcases hpos' with ⟨hedge, hadd, _⟩ | ⟨tgt, cur, hedge, hadd1, hadd2, _⟩
+        · rw [BeamcProofs.Ssa.instr_edge_eq] at hedge
+          have hedgeNone : BeamcProofs.Ssa.edgeOf ins' = none := Result.ok_injective hedge
+          have hnVal : node.val = BeamcProofs.Ssa.blockBase f b'.val +
+              BeamcProofs.Ssa.segOffset (f.blocks.val[b'.val]'hb'Lt).instrs.val i'.val := by
+            rw [haddOk _ _ _ hadd, hbase'Val, hseg'Val]
+          have hmono := BeamcProofs.Ssa.segOffset_mono (instrs := (f.blocks.val[b'.val]'hb'Lt).instrs.val)
+            (Nat.le_of_lt hi'LtF)
+          refine ⟨by omega, ?_, Or.inl ⟨hedgeNone, hnVal⟩⟩
+          rw [BeamcProofs.Ssa.blockBase_succ hb'Lt, BeamcProofs.Ssa.blockSegCount]; omega
+        · rw [BeamcProofs.Ssa.instr_edge_eq] at hedge
+          have hedgeSome : BeamcProofs.Ssa.edgeOf ins' = some tgt := Result.ok_injective hedge
+          have hnVal : node.val = BeamcProofs.Ssa.blockBase f b'.val +
+              BeamcProofs.Ssa.segOffset (f.blocks.val[b'.val]'hb'Lt).instrs.val i'.val + 1 := by
+            have h1 := haddOk _ _ _ hadd1
+            have h2 := haddOk _ _ _ hadd2
+            simp at h2; rw [h2, h1, hbase'Val, hseg'Val]
+          have hins'EqF : (f.blocks.val[b'.val]'hb'Lt).instrs.val[i'.val]'hi'LtF = ins' :=
+            Option.some.inj ((List.getElem?_eq_getElem hi'LtF).symm.trans hins'At)
+          have hsucc := BeamcProofs.Ssa.segOffset_succ hi'LtF
+          have hmono := BeamcProofs.Ssa.segOffset_mono (instrs := (f.blocks.val[b'.val]'hb'Lt).instrs.val)
+            (by omega : i'.val + 1 ≤ (f.blocks.val[b'.val]'hb'Lt).instrs.val.length)
+          have hec1 : BeamcProofs.Ssa.segEdgeCount ((f.blocks.val[b'.val]'hb'Lt).instrs.val[i'.val]'hi'LtF) = 1 := by
+            rw [hins'EqF]; simp [BeamcProofs.Ssa.segEdgeCount, hedgeSome]
+          refine ⟨by omega, ?_, Or.inr ⟨tgt, hedgeSome, hnVal⟩⟩
+          rw [BeamcProofs.Ssa.blockBase_succ hb'Lt, BeamcProofs.Ssa.blockSegCount]; omega
+      have hbEq : b = b'.val :=
+        BeamcProofs.Ssa.blockBase_disjoint hb hb'Lt hlo hhi hnodeInB'.1 hnodeInB'.2.1
+      subst hbEq
+      obtain ⟨val, hvalMem, hvalEq⟩ := hval'
+      have hvEq : v = val := UScalar.eq_of_val_eq hvalEq.symm
+      exact Or.inr ⟨i'.val, hi'LtF, ins', hins'At,
+        hvEq ▸ instr_defs_subset_allInstrDests hdefs' val hvalMem, hnodeInB'.2.2⟩
+  -- Helper 3: `base` lookup from `b < f.blocks.val.length`
+  have hbaseAt : ∀ {b : Nat} (hb : b < f.blocks.val.length),
+      ∃ base : U32, g.base.val[b]? = some base ∧ base.val = BeamcProofs.Ssa.blockBase f b := by
+    intro b hb
+    have hlt : b < g.base.val.length := hspec.base_len.symm ▸ hb
+    exact ⟨g.base.val[b]'hlt, List.getElem?_eq_getElem hlt, hspec.base_val b hb⟩
+  -- Helper 4: if `v ∈ blk.params.val` at the end of `p : CfgPath f b`, then `DefinedOnPath f p v`
+  have hparamDefOnPath : ∀ {b : Nat} (p : CfgPath f b) {blk : ssa.SsaBlock} {v : ssa.ValId},
+      f.blocks.val[b]? = some blk → v ∈ blk.params.val → DefinedOnPath f p v := by
+    intro b p blk v hblk hv
+    cases p with
+    | start h0 =>
+      have hEq := Option.some.inj (h0.symm.trans hblk)
+      exact hEq ▸ hv
+    | jumpStep _ _ _ hdst =>
+      have hEq := Option.some.inj (hdst.symm.trans hblk)
+      exact Or.inr (Or.inr (hEq ▸ hv))
+    | @failStep bF blkF rowF insF fbF _ hblkF hrowF hfbF =>
+      exfalso
+      have hbFLt : bF < f.blocks.val.length := (List.getElem?_eq_some_iff.mp hblkF).1
+      have hblkFEq : f.blocks.val[bF]'hbFLt = blkF :=
+        Option.some.inj ((List.getElem?_eq_getElem hbFLt).symm.trans hblkF)
+      have hrowFLt : rowF < blkF.instrs.val.length := (List.getElem?_eq_some_iff.mp hrowF).1
+      have hinsFEq : blkF.instrs.val[rowF]'hrowFLt = insF :=
+        Option.some.inj ((List.getElem?_eq_getElem hrowFLt).symm.trans hrowF)
+      have hexcF : BeamcProofs.Ssa.ExcOK f insF := by
+        have h0 := (hstruct.2 bF hbFLt).2 rowF (hblkFEq.symm ▸ hrowFLt)
+        have h1 : (f.blocks.val[bF]'hbFLt).instrs.val[rowF]'(hblkFEq.symm ▸ hrowFLt) = insF := by
+          have : ∀ (x : ssa.SsaBlock) (hx : x = blkF) (hr : rowF < x.instrs.val.length),
+              x.instrs.val[rowF]'hr = insF := by
+            intro x hx hr; subst hx; exact hinsFEq
+          exact this _ hblkFEq _
+        exact h1 ▸ h0
+      have h1 := hexcF fbF (edgeOf_of_instrFailBlock hfbF)
+      have hlen0 := h1.2
+      have hdstEq : f.blocks.val[fbF.val]'h1.1 = blk :=
+        Option.some.inj ((List.getElem?_eq_getElem h1.1).symm.trans hblk)
+      rw [hdstEq] at hlen0; rw [hlen0] at hv; cases hv
+  -- Construct `SegGraphSound f g`
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · -- baseZero
+    obtain ⟨h0, _⟩ := hstruct.1
+    obtain ⟨base0, hbase0, hbase0Val⟩ := hbaseAt h0
+    have hEq0 : base0 = 0#u32 := UScalar.eq_of_val_eq (hbase0Val.trans (BeamcProofs.Ssa.blockBase_zero f))
+    exact hEq0 ▸ hbase0
+  · -- pathToWalk
+    intro b p
+    induction p with
+    | @start entry h0 =>
+      have h0Lt : 0 < f.blocks.val.length := (List.getElem?_eq_some_iff.mp h0).1
+      obtain ⟨base0, hbase0, hbase0Val⟩ := hbaseAt h0Lt
+      have hEq0 : base0.val = 0 := hbase0Val.trans (BeamcProofs.Ssa.blockBase_zero f)
+      refine ⟨base0, [0], hbase0, hEq0.symm ▸ .entry, ?_⟩
+      intro v node pos _ hmem hne
+      simp at hmem
+      exact (hne (UScalar.eq_of_val_eq (hmem.trans hEq0.symm))).elim
+    | @jumpStep b1 blk1 dstBlk dst args prev hblk1 hedge1 hdst ih =>
+      obtain ⟨base1, walk1, hbase1, hwalk1, hsound1⟩ := ih
+      have hb1Lt : b1 < f.blocks.val.length := (List.getElem?_eq_some_iff.mp hblk1).1
+      have hdstLt : dst.val < f.blocks.val.length := (List.getElem?_eq_some_iff.mp hdst).1
+      have hblk1Eq : f.blocks.val[b1]'hb1Lt = blk1 :=
+        Option.some.inj ((List.getElem?_eq_getElem hb1Lt).symm.trans hblk1)
+      obtain ⟨base1', hbase1', hbase1'Val⟩ := hbaseAt hb1Lt
+      have hb1Eq : base1 = base1' := Option.some.inj (hbase1.symm.trans hbase1')
+      have hbase1Val : base1.val = BeamcProofs.Ssa.blockBase f b1 := hb1Eq ▸ hbase1'Val
+      obtain ⟨baseDst, hbaseDst, hbaseDstVal⟩ := hbaseAt hdstLt
+      have hw1' : BeamcProofs.Ssa.SegmentWalk g (BeamcProofs.Ssa.blockBase f b1 + 0) walk1 := by
+        simpa [hbase1Val] using hwalk1
+      obtain ⟨walkEnd, hwalkEnd, hmemEnd⟩ := hwalkIntra b1 hb1Lt 0
+        (BeamcProofs.Ssa.segOffset (f.blocks.val[b1]'hb1Lt).instrs.val (f.blocks.val[b1]'hb1Lt).instrs.val.length)
+        (Nat.zero_le _) (Nat.le_refl _) walk1 hw1'
+      have htermEdge := hspec.term_edge b1 hb1Lt dst
+        (hblk1Eq.symm ▸ termJumpEdge_mem_termTargets hedge1) hdstLt
+      refine ⟨baseDst, BeamcProofs.Ssa.blockBase f dst.val :: walkEnd, hbaseDst,
+        hbaseDstVal.symm ▸ .next hwalkEnd htermEdge, ?_⟩
+      intro v node pos hsite hmem hne
+      rcases List.mem_cons.mp hmem with hnodeEqDst | hmemE
+      · exact (hne (UScalar.eq_of_val_eq (hnodeEqDst.trans hbaseDstVal.symm))).elim
+      · rcases hmemEnd node.val hmemE with hmem1 | ⟨hlo, hhi⟩
+        · by_cases hnodeB1 : node = base1
+          · have hlo1 : BeamcProofs.Ssa.blockBase f b1 ≤ node.val := by rw [hnodeB1, hbase1Val]
+            have hhi1 : node.val < BeamcProofs.Ssa.blockBase f (b1 + 1) := by
+              rw [hnodeB1, hbase1Val, BeamcProofs.Ssa.blockBase_succ hb1Lt, BeamcProofs.Ssa.blockSegCount]; omega
+            rcases hsiteInBlk hb1Lt hsite hlo1 hhi1 with ⟨_, hpar⟩ | ⟨k, hk, ins, hins, hvIn, _⟩
+            · exact Or.inl (hparamDefOnPath prev hblk1 (hblk1Eq ▸ hpar))
+            · exact Or.inr (Or.inl ⟨k, ins, hblk1Eq ▸ hk, hblk1Eq ▸ hins, hvIn⟩)
+          · exact Or.inl (hsound1 v node pos hsite hmem1 hnodeB1)
+        · have hhi1 : node.val < BeamcProofs.Ssa.blockBase f (b1 + 1) := by
+            rw [BeamcProofs.Ssa.blockBase_succ hb1Lt, BeamcProofs.Ssa.blockSegCount]; omega
+          rcases hsiteInBlk hb1Lt hsite (by omega) hhi1 with ⟨hnode0, _⟩ | ⟨k, hk, ins, hins, hvIn, _⟩
+          · omega
+          · exact Or.inr (Or.inl ⟨k, ins, hblk1Eq ▸ hk, hblk1Eq ▸ hins, hvIn⟩)
+    | @failStep b1 blk1 row ins fb prev hblk1 hrow hfb ih =>
+      obtain ⟨base1, walk1, hbase1, hwalk1, hsound1⟩ := ih
+      have hb1Lt : b1 < f.blocks.val.length := (List.getElem?_eq_some_iff.mp hblk1).1
+      have hblk1Eq : f.blocks.val[b1]'hb1Lt = blk1 :=
+        Option.some.inj ((List.getElem?_eq_getElem hb1Lt).symm.trans hblk1)
+      have hrowLt : row < blk1.instrs.val.length := (List.getElem?_eq_some_iff.mp hrow).1
+      have hrowLtF : row < (f.blocks.val[b1]'hb1Lt).instrs.val.length := hblk1Eq.symm ▸ hrowLt
+      have hinsAtF : (f.blocks.val[b1]'hb1Lt).instrs.val[row]'hrowLtF = ins :=
+        Option.some.inj ((List.getElem?_eq_getElem hrowLtF).symm.trans (hblk1Eq.symm ▸ hrow))
+      have hedgeRow : BeamcProofs.Ssa.edgeOf ((f.blocks.val[b1]'hb1Lt).instrs.val[row]'hrowLtF) = some fb :=
+        hinsAtF ▸ edgeOf_of_instrFailBlock hfb
+      have hfbLt : fb.val < f.blocks.val.length :=
+        ((hstruct.2 b1 hb1Lt).2 row hrowLtF fb hedgeRow).1
+      obtain ⟨base1', hbase1', hbase1'Val⟩ := hbaseAt hb1Lt
+      have hb1Eq : base1 = base1' := Option.some.inj (hbase1.symm.trans hbase1')
+      have hbase1Val : base1.val = BeamcProofs.Ssa.blockBase f b1 := hb1Eq ▸ hbase1'Val
+      obtain ⟨baseFb, hbaseFb, hbaseFbVal⟩ := hbaseAt hfbLt
+      have hw1' : BeamcProofs.Ssa.SegmentWalk g (BeamcProofs.Ssa.blockBase f b1 + 0) walk1 := by
+        simpa [hbase1Val] using hwalk1
+      obtain ⟨walkRow, hwalkRow, hmemRow⟩ := hwalkIntra b1 hb1Lt 0
+        (BeamcProofs.Ssa.segOffset (f.blocks.val[b1]'hb1Lt).instrs.val row)
+        (Nat.zero_le _)
+        (BeamcProofs.Ssa.segOffset_mono (Nat.le_of_lt hrowLtF)) walk1 hw1'
+      have hfailEdge := hspec.fail_edge b1 hb1Lt row hrowLtF fb hedgeRow hfbLt
+      refine ⟨baseFb, BeamcProofs.Ssa.blockBase f fb.val :: walkRow, hbaseFb,
+        hbaseFbVal.symm ▸ .next hwalkRow hfailEdge, ?_⟩
+      intro v node pos hsite hmem hne
+      rcases List.mem_cons.mp hmem with hnodeEqFb | hmemR
+      · exact (hne (UScalar.eq_of_val_eq (hnodeEqFb.trans hbaseFbVal.symm))).elim
+      · have hltRowOfLe : ∀ (k : Nat) (hk : k < (f.blocks.val[b1]'hb1Lt).instrs.val.length) (ins0 : ssa.SsaInstr),
+            (f.blocks.val[b1]'hb1Lt).instrs.val[k]? = some ins0 →
+            ((BeamcProofs.Ssa.edgeOf ins0 = none ∧
+              node.val = BeamcProofs.Ssa.blockBase f b1 + BeamcProofs.Ssa.segOffset (f.blocks.val[b1]'hb1Lt).instrs.val k) ∨
+             (∃ t, BeamcProofs.Ssa.edgeOf ins0 = some t ∧
+              node.val = BeamcProofs.Ssa.blockBase f b1 + BeamcProofs.Ssa.segOffset (f.blocks.val[b1]'hb1Lt).instrs.val k + 1)) →
+            node.val ≤ BeamcProofs.Ssa.blockBase f b1 + BeamcProofs.Ssa.segOffset (f.blocks.val[b1]'hb1Lt).instrs.val row →
+            k < row := by
+          intro k hk ins0 hins0 hnodeForm hleRow
+          by_contra hge
+          have hrowLeK : row ≤ k := Nat.le_of_not_lt hge
+          rcases Nat.eq_or_lt_of_le hrowLeK with rfl | hrowLtK
+          · have hins0Eq : ins0 = (f.blocks.val[b1]'hb1Lt).instrs.val[row]'hrowLtF :=
+              Option.some.inj (hins0.symm.trans (List.getElem?_eq_getElem hrowLtF))
+            rcases hnodeForm with ⟨hnone, _⟩ | ⟨_, _, hEq1⟩
+            · rw [hins0Eq, hedgeRow] at hnone; cases hnone
+            · omega
+          · have hsucc := BeamcProofs.Ssa.segOffset_succ hrowLtF
+            have hec1 : BeamcProofs.Ssa.segEdgeCount ((f.blocks.val[b1]'hb1Lt).instrs.val[row]'hrowLtF) = 1 := by
+              simp [BeamcProofs.Ssa.segEdgeCount, hedgeRow]
+            have hmono := BeamcProofs.Ssa.segOffset_mono (instrs := (f.blocks.val[b1]'hb1Lt).instrs.val)
+              (by omega : row + 1 ≤ k)
+            rcases hnodeForm with ⟨_, hEq0⟩ | ⟨_, _, hEq1⟩ <;> omega
+        rcases hmemRow node.val hmemR with hmem1 | ⟨hlo, hhi⟩
+        · by_cases hnodeB1 : node = base1
+          · have hlo1 : BeamcProofs.Ssa.blockBase f b1 ≤ node.val := by rw [hnodeB1, hbase1Val]
+            have hhi1 : node.val < BeamcProofs.Ssa.blockBase f (b1 + 1) := by
+              rw [hnodeB1, hbase1Val, BeamcProofs.Ssa.blockBase_succ hb1Lt, BeamcProofs.Ssa.blockSegCount]; omega
+            rcases hsiteInBlk hb1Lt hsite hlo1 hhi1 with ⟨_, hpar⟩ | ⟨k, hk, ins0, hins0, hvIn, hnodeForm⟩
+            · exact Or.inl (hparamDefOnPath prev hblk1 (hblk1Eq ▸ hpar))
+            · have hkLtRow := hltRowOfLe k hk ins0 hins0 hnodeForm (by rw [hnodeB1, hbase1Val]; omega)
+              exact Or.inr ⟨k, ins0, hkLtRow, hblk1Eq ▸ hins0, hvIn⟩
+          · exact Or.inl (hsound1 v node pos hsite hmem1 hnodeB1)
+        · have hhi1 : node.val < BeamcProofs.Ssa.blockBase f (b1 + 1) := by
+            have hmono := BeamcProofs.Ssa.segOffset_mono (instrs := (f.blocks.val[b1]'hb1Lt).instrs.val)
+              (Nat.le_of_lt hrowLtF)
+            rw [BeamcProofs.Ssa.blockBase_succ hb1Lt, BeamcProofs.Ssa.blockSegCount]; omega
+          rcases hsiteInBlk hb1Lt hsite (by omega) hhi1 with ⟨hnode0, _⟩ | ⟨k, hk, ins0, hins0, hvIn, hnodeForm⟩
+          · omega
+          · have hkLtRow := hltRowOfLe k hk ins0 hins0 hnodeForm hhi
+            exact Or.inr ⟨k, ins0, hkLtRow, hblk1Eq ▸ hins0, hvIn⟩
+  · -- intraBlockToTerm
+    intro b hb base termNode walk hbase htermNode hwalk
+    obtain ⟨base', hbase', hbase'Val⟩ := hbaseAt hb
+    have hbEq : base = base' := Option.some.inj (hbase.symm.trans hbase')
+    have hbaseVal : base.val = BeamcProofs.Ssa.blockBase f b.val := hbEq ▸ hbase'Val
+    have htermVal := hspec.term_node_val b hb termNode htermNode
+    have hw' : BeamcProofs.Ssa.SegmentWalk g (BeamcProofs.Ssa.blockBase f b.val + 0) walk := by
+      simpa [hbaseVal] using hwalk
+    obtain ⟨walkT, hwalkT, hmemT⟩ := hwalkIntra b.val hb 0
+      (BeamcProofs.Ssa.segOffset (f.blocks.val[b.val]'hb).instrs.val (f.blocks.val[b.val]'hb).instrs.val.length)
+      (Nat.zero_le _) (Nat.le_refl _) walk hw'
+    refine ⟨walkT, htermVal.symm ▸ hwalkT, ?_⟩
+    intro v node pos hsite hmem
+    rcases hmemT node.val hmem with hmemW | ⟨hlo, hhi⟩
+    · by_cases hnodeB : node = base
+      · have hloB : BeamcProofs.Ssa.blockBase f b.val ≤ node.val := by rw [hnodeB, hbaseVal]
+        have hhiB : node.val < BeamcProofs.Ssa.blockBase f (b.val + 1) := by
+          rw [hnodeB, hbaseVal, BeamcProofs.Ssa.blockBase_succ hb, BeamcProofs.Ssa.blockSegCount]; omega
+        rcases hsiteInBlk hb hsite hloB hhiB with ⟨_, hpar⟩ | ⟨k, hk, ins, hins, hvIn, _⟩
+        · exact Or.inr (Or.inl ⟨hnodeB, hpar⟩)
+        · exact Or.inr (Or.inr ⟨k, ins, hk, hins, hvIn⟩)
+      · exact Or.inl ⟨hmemW, hnodeB⟩
+    · have hhiB : node.val < BeamcProofs.Ssa.blockBase f (b.val + 1) := by
+        rw [BeamcProofs.Ssa.blockBase_succ hb, BeamcProofs.Ssa.blockSegCount]; omega
+      rcases hsiteInBlk hb hsite (by omega) hhiB with ⟨hnode0, _⟩ | ⟨k, hk, ins, hins, hvIn, _⟩
+      · omega
+      · exact Or.inr (Or.inr ⟨k, ins, hk, hins, hvIn⟩)
+  · -- jumpTermUses
+    intro b blk dst args _ htm
+    rw [htm]
+    exact verify_term_uses_jump_mem
 
 /-- **Verifier Bridge (`HoistSsaAvailability.ofVerifyCode`):**
 Constructs `HoistSsaAvailability f` directly from `ssa.verify.verify_code f = ok 0#u8` (via
@@ -1174,12 +1542,23 @@ def HoistSsaAvailability.ofVerifyCode {f : ssa.SsaFunction}
               intro x hx hr; subst hx; exact hinsFEq
             exact this _ hblkFEq _
           exact h1 ▸ h0
-        have h1 := hexcF fbF (avail_edgeOf_of_instrFailBlock hfbF)
+        have h1 := hexcF fbF (edgeOf_of_instrFailBlock hfbF)
         have hlen0 := h1.2
         have hdstEq : f.blocks.val[fbF.val]'h1.1 = blk :=
           Option.some.inj ((List.getElem?_eq_getElem h1.1).symm.trans hblk)
         rw [hdstEq] at hlen0
         rw [hlen0] at hpar; cases hpar
     · exact False.elim (hinsB (hblkEq ▸ hinsB'))
+
+/-- **Zero-interface Verifier Bridge (`HoistSsaAvailability.ofVerifyCode'`):**
+Directly derives `HoistSsaAvailability f` from `ssa.verify.verify_code f = ok 0#u8` and the
+single `U32` instruction-index bound, with **zero `SegGraphSound` parameter** and zero manual
+dominance assumptions. -/
+def HoistSsaAvailability.ofVerifyCode' {f : ssa.SsaFunction}
+    (hverify : ssa.verify.verify_code f = ok 0#u8)
+    (hinstrBound : (f.blocks.val.map (fun blk => blk.instrs.val.length)).sum < 2 ^ 32) :
+    HoistSsaAvailability f :=
+  HoistSsaAvailability.ofVerifyCode hverify fun _ hg =>
+    build_segments_segGraphSound (BeamcProofs.Ssa.verify_struct f hverify) hinstrBound hg
 
 end BeamcProofs.Opt.Extracted.Bsm
