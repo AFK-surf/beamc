@@ -132,7 +132,7 @@ private theorem edgeOK_of_termOK {f : ssa.SsaFunction} {tm : ssa.SsaTerm} {dst :
   | branchYes => exact ht.2.1
   | branchNo => exact ht.2.2
 
-private theorem edgeOf_of_instrFailBlock {ins : ssa.SsaInstr} {fb : ssa.BlockId}
+theorem edgeOf_of_instrFailBlock {ins : ssa.SsaInstr} {fb : ssa.BlockId}
     (h : InstrFailBlock ins fb) : BeamcProofs.Ssa.edgeOf ins = some fb := by
   cases ins with
   | UnboxI64 _ _ fail => simp [InstrFailBlock] at h; subst h; rfl
@@ -234,7 +234,7 @@ theorem SsaFuncCoreWf.ofVerifyCodeAndProgram {p : ssa.SsaProgram} {fi : Usize} {
 
 /-! ### 2. Soundness of `opt.cfg.block_succs` (`block_succs_complete_of_ok`) -/
 
-private theorem instr_side_exit_of_failBlock {ins : ssa.SsaInstr} {fb : ssa.BlockId}
+theorem instr_side_exit_of_failBlock {ins : ssa.SsaInstr} {fb : ssa.BlockId}
     (h : InstrFailBlock ins fb) : opt.ir.instr_side_exit ins = ok (some fb) := by
   cases ins with
   | UnboxI64 _ _ fail => simp [InstrFailBlock] at h; subst h; rfl
