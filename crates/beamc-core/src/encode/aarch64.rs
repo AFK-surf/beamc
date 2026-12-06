@@ -1279,6 +1279,7 @@ fn encode_function(
     type RawOutlineRun = (u32, Vec<u32>, u16, u8);
     let mut raw_runs: Vec<RawOutlineRun> = Vec::new();
     let mut cur_run: Option<RawOutlineRun> = None;
+    let mut raw_hot_fixups: Option<usize> = None;
     let mut cold = false;
     let mut tbz_fixups = Vec::new();
     let mut sw_relocs = Vec::new();
@@ -1289,6 +1290,9 @@ fn encode_function(
     while i < ops.len() {
         if !cold && i >= cold_start {
             cold = true;
+            if raw_hot_fixups.is_none() {
+                raw_hot_fixups = Some(st.func_fixups.len());
+            }
         }
         let b0 = p.e.pos();
         let r0 = p.relocs.len();
@@ -1301,7 +1305,12 @@ fn encode_function(
 
         let mut consumed = if let MachOp::GrowStack { frame } = ops[i] {
             // The growth site marks the start of the outlined cold blocks.
-            cold = true;
+            if !cold {
+                cold = true;
+                if raw_hot_fixups.is_none() {
+                    raw_hot_fixups = Some(st.func_fixups.len());
+                }
+            }
             copies.emit(&mut p.e, &mut p.relocs, ops, i);
             a64_setup::emit_grow_stack(&mut p.e, &mut p.relocs, frame);
             1
@@ -1548,6 +1557,15 @@ fn encode_function(
         p.e.patch(pos, patched);
     }
     super::native::patch_jump_tables(&mut p.e.buf, &table_offsets, &f.jump_tables, &st.labels, true)?;
+    let raw_hot_end = raw_hot_fixups.unwrap_or(st.func_fixups.len());
+    let hot_fixup_count = super::native::collect_fixups(
+        st.func_fixups,
+        raw_hot_end,
+        &mut p.func_fixups,
+        &mut p.relocs,
+        RelocKind::AArch64Call26,
+        0,
+    );
     let outline_info = if track_outline && no_relax_expand {
         let mut patches = Vec::with_capacity(st.fix_pos.len() + tbz_fixups.len());
         let mut k = 0;
@@ -1596,12 +1614,14 @@ fn encode_function(
             runs,
             patches,
             has_hot_loop,
+            hot_fixup_count,
         }
     } else {
         super::OutlineInfo {
             runs: Vec::new(),
             patches: Vec::new(),
             has_hot_loop,
+            hot_fixup_count,
         }
     };
     for req in st.relocs {
@@ -1628,7 +1648,6 @@ fn encode_function(
             addend: 0,
         });
     }
-    super::native::collect_fixups(st.func_fixups, &mut p.func_fixups, &mut p.relocs, RelocKind::AArch64Call26, 0);
     Ok((
         FuncLayout {
             start,
@@ -2205,19 +2224,32 @@ mod outline_tests {
             "JumpTable caller must preserve has_hot_loop even when skipped for outlining"
         );
         assert!(codes[0].outline.runs.is_empty());
+        assert_eq!(
+            codes[0].outline.hot_fixup_count, 1,
+            "JumpTable caller must record exact hot_fixup_count even when runs is empty"
+        );
         let f1_orig = codes[1].text.clone();
         let f2_orig_len = codes[2].text.len();
 
         let pool =
             super::super::native::a64_outline::outline_program(&mut codes).expect("outline");
         assert!(pool.has_call_stub(), "unprotected functions 2..=4 should outline");
+        // Hot body prefix before the 8-byte `FrameExit + Ret` tail must stay intact (no Pass B `bl`),
+        // while Pass A pure tail sharing (`b(0)`) still runs on the protected 1-hop callee.
+        let body_len = f1_orig.len() - 8;
         assert_eq!(
-            codes[1].text, f1_orig,
-            "1-hop hot callee of JumpTable-loop caller must not have hot body outlined"
+            &codes[1].text[..body_len],
+            &f1_orig[..body_len],
+            "1-hop hot callee of JumpTable-loop caller must not have hot body call-outlined"
+        );
+        assert_eq!(
+            super::super::read_u32(&codes[1].text, body_len),
+            b(0),
+            "1-hop hot callee should still share pure FrameExit+Ret tail via Pass A `b`"
         );
         assert!(
-            codes[2].text.len() < f2_orig_len,
-            "unprotected function 2 should shrink via call-outlining"
+            codes[2].text.len() < codes[1].text.len() && codes[2].text.len() < f2_orig_len,
+            "unprotected function 2 should shrink further via Pass B call-outlining"
         );
     }
 

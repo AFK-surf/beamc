@@ -58,7 +58,7 @@ use crate::pipeline::{par_map, Timings};
 use crate::v3_cache::Enc;
 
 /// Bump when the key derivation or the entry codec changes.
-pub const BACKEND_CAS_SCHEMA: &str = "beamc-backend-cas-v18";
+pub const BACKEND_CAS_SCHEMA: &str = "beamc-backend-cas-v19";
 /// Pack namespace: code key -> encoded function.
 pub const CODE_PACK: &str = "bk-code";
 
@@ -1287,6 +1287,7 @@ fn encode_entry(f: &PhysMachFunction, c: &FuncCode) -> Vec<u8> {
         w.u8(*width);
     }
     w.bool(outline.has_hot_loop);
+    w.u32(outline.hot_fixup_count);
     w.0
 }
 
@@ -1476,6 +1477,7 @@ fn decode_entry(b: &[u8]) -> Option<CachedFunc> {
         });
     }
     let has_hot_loop = r.bool()?;
+    let hot_fixup_count = r.u32()?;
     if r.at != b.len() {
         return None;
     }
@@ -1499,6 +1501,7 @@ fn decode_entry(b: &[u8]) -> Option<CachedFunc> {
                 runs,
                 patches,
                 has_hot_loop,
+                hot_fixup_count,
             },
         },
     })
@@ -2298,6 +2301,7 @@ mod tests {
                     width: 1,
                 }],
                 has_hot_loop: true,
+                hot_fixup_count: 1,
             },
         };
         let b = encode_entry(&f, &c);

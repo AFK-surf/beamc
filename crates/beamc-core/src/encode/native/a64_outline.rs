@@ -9,8 +9,9 @@
 //!   zero `LR` reads/writes, zero `SP` writes). Because `bl` does not modify `SP`, `[sp, #off]`
 //!   loads/stores inside framed functions (`frame_size > 0`, strictly where `LR` is saved on the
 //!   stack after `FrameEnter` and before `FrameExit`) can be outlined directly with zero offset
-//!   adjustment. Loop bodies (`FLAG_IN_LOOP`), recursive SCCs, and 1-hop hot callees are excluded
-//!   from hot outlining to protect throughput.
+//!   adjustment. Loop bodies (`FLAG_IN_LOOP`), recursive SCCs, and hot callees within
+//!   `HOT_PROTECT_HOPS` (4) hot-edge hops are excluded from Pass B `bl`-outlining to protect
+//!   throughput while preserving Pass A pure tail sharing (`b`).
 //!
 //! Outlined stubs are emitted into the `.text` pool with `FuncLayout` + `FuncFixup` entries so
 //! `branch_islands::resolve` patches every `b`/`bl` with full range checking. Outlining is gated
@@ -24,9 +25,10 @@ use crate::encode::aarch64::{b, bl, A64Emitter, RET};
 use crate::encode::{enc_err, patch_u32, read_u32, FuncCode, FuncFixup, FuncLayout, OutlinePatch};
 use crate::CompileError;
 
-pub(in crate::encode) const FLAG_COLD: u8 = 1;
-pub(in crate::encode) const FLAG_TAIL: u8 = 2;
-pub(in crate::encode) const FLAG_IN_LOOP: u8 = 4;
+pub(in crate::encode) use super::{
+    OUTLINE_FLAG_COLD as FLAG_COLD, OUTLINE_FLAG_IN_LOOP as FLAG_IN_LOOP,
+    OUTLINE_FLAG_NO_CALL_OUTLINE as FLAG_NO_CALL_OUTLINE, OUTLINE_FLAG_TAIL as FLAG_TAIL,
+};
 
 const SITE_BYTES: usize = 4; // `b rel26` or `bl rel26`
 const CALL_STUB_OVERHEAD: usize = 4; // trailing `ret`
@@ -235,91 +237,6 @@ impl CandIndex {
     }
 }
 
-/// Iterative Tarjan SCC over `FuncCode::func_fixups` marking every function in a direct or mutual
-/// recursion cycle (`self-loop` or `|SCC| >= 2`).
-fn find_recursive_funcs(codes: &[FuncCode]) -> Vec<bool> {
-    let n = codes.len();
-    let mut is_rec = vec![false; n];
-    let mut index = vec![0u32; n];
-    let mut lowlink = vec![0u32; n];
-    let mut on_stack = vec![false; n];
-    let mut tarjan_stack: Vec<usize> = Vec::new();
-    let mut dfs_stack: Vec<(usize, usize)> = Vec::new();
-    let mut next_index: u32 = 1;
-
-    let mut root = 0;
-    while root < n {
-        if index[root] != 0 {
-            root += 1;
-            continue;
-        }
-        index[root] = next_index;
-        lowlink[root] = next_index;
-        next_index += 1;
-        tarjan_stack.push(root);
-        on_stack[root] = true;
-        dfs_stack.push((root, 0));
-
-        while !dfs_stack.is_empty() {
-            let top = dfs_stack.len() - 1;
-            let (v, ei) = dfs_stack[top];
-            let fixups = &codes[v].func_fixups;
-            if ei < fixups.len() {
-                dfs_stack[top].1 = ei + 1;
-                let w = fixups[ei].func as usize;
-                if w >= n {
-                    continue;
-                }
-                if w == v {
-                    is_rec[v] = true;
-                    continue;
-                }
-                if index[w] == 0 {
-                    index[w] = next_index;
-                    lowlink[w] = next_index;
-                    next_index += 1;
-                    tarjan_stack.push(w);
-                    on_stack[w] = true;
-                    dfs_stack.push((w, 0));
-                } else if on_stack[w] && index[w] < lowlink[v] {
-                    lowlink[v] = index[w];
-                }
-            } else {
-                let new_len = dfs_stack.len() - 1;
-                dfs_stack.resize(new_len, (0, 0));
-                if !dfs_stack.is_empty() {
-                    let parent = dfs_stack[dfs_stack.len() - 1].0;
-                    if lowlink[v] < lowlink[parent] {
-                        lowlink[parent] = lowlink[v];
-                    }
-                }
-                if lowlink[v] == index[v] {
-                    let mut start = tarjan_stack.len();
-                    while start > 0 {
-                        start -= 1;
-                        let w = tarjan_stack[start];
-                        on_stack[w] = false;
-                        if w == v {
-                            break;
-                        }
-                    }
-                    let scc_len = tarjan_stack.len() - start;
-                    if scc_len >= 2 {
-                        let mut k = start;
-                        while k < tarjan_stack.len() {
-                            is_rec[tarjan_stack[k]] = true;
-                            k += 1;
-                        }
-                    }
-                    tarjan_stack.resize(start, 0);
-                }
-            }
-        }
-        root += 1;
-    }
-    is_rec
-}
-
 /// Run cross-function tail + safe subsequence outlining across `codes`, rewriting functions in
 /// place and returning the deduplicated stub pool to emit before `branch_islands::resolve`.
 pub(in crate::encode) fn outline_program(codes: &mut [FuncCode]) -> Result<OutlinedPool, CompileError> {
@@ -346,55 +263,9 @@ fn outline_program_with_limit(
         return Ok(OutlinedPool::default());
     }
 
-    // Protect hot paths of recursive SCCs and their small 1-hop hot callees.
-    let mut protect_hot = find_recursive_funcs(codes);
-    let mut has_hot_loop = vec![false; codes.len()];
-    fi = 0;
-    while fi < codes.len() {
-        if protect_hot[fi] || codes[fi].outline.has_hot_loop {
-            has_hot_loop[fi] = true;
-        } else {
-            let runs = &codes[fi].outline.runs;
-            let mut ri = 0;
-            while ri < runs.len() {
-                if (runs[ri].flags & FLAG_COLD) == 0 && (runs[ri].flags & FLAG_IN_LOOP) != 0 {
-                    has_hot_loop[fi] = true;
-                    break;
-                }
-                ri += 1;
-            }
-        }
-        fi += 1;
-    }
-    fi = 0;
-    while fi < codes.len() {
-        if has_hot_loop[fi] {
-            let mut first_cold = u32::MAX;
-            let runs = &codes[fi].outline.runs;
-            let mut ri = 0;
-            while ri < runs.len() {
-                if (runs[ri].flags & FLAG_COLD) != 0 && runs[ri].start < first_cold {
-                    first_cold = runs[ri].start;
-                }
-                ri += 1;
-            }
-            let fixups = &codes[fi].func_fixups;
-            let mut ei = 0;
-            while ei < fixups.len() {
-                if fixups[ei].pos < first_cold {
-                    let callee = fixups[ei].func as usize;
-                    if callee < protect_hot.len()
-                        && (codes[callee].func_fixups.is_empty()
-                            || codes[callee].text.len() <= 512)
-                    {
-                        protect_hot[callee] = true;
-                    }
-                }
-                ei += 1;
-            }
-        }
-        fi += 1;
-    }
+    // Protect hot paths of recursive SCCs and their hot callees within `HOT_PROTECT_HOPS` (4) hops
+    // from Pass B `bl`-outlining (`FLAG_NO_CALL_OUTLINE`), while preserving Pass A pure tail sharing (`b`).
+    let protect_hot = super::collect_hot_protected_funcs(codes);
     fi = 0;
     while fi < codes.len() {
         if protect_hot[fi] {
@@ -402,7 +273,7 @@ fn outline_program_with_limit(
             let mut ri = 0;
             while ri < runs.len() {
                 if (runs[ri].flags & FLAG_COLD) == 0 {
-                    runs[ri].flags |= FLAG_IN_LOOP;
+                    runs[ri].flags |= FLAG_NO_CALL_OUTLINE;
                 }
                 ri += 1;
             }
@@ -625,7 +496,7 @@ fn outline_subseqs(
         let mut ri = 0;
         while ri < runs.len() {
             let run = &runs[ri];
-            if (run.flags & FLAG_IN_LOOP) == 0 {
+            if (run.flags & (FLAG_IN_LOOP | FLAG_NO_CALL_OUTLINE)) == 0 {
                 let limit = run_call_limit[fi][ri] as usize;
                 let mut a = 0;
                 while a < limit {
@@ -698,7 +569,7 @@ fn outline_subseqs(
         let mut ri = 0;
         while ri < runs.len() && total_occs < MAX_CALL_OCCS {
             let run = &runs[ri];
-            if (run.flags & FLAG_IN_LOOP) == 0 {
+            if (run.flags & (FLAG_IN_LOOP | FLAG_NO_CALL_OUTLINE)) == 0 {
                 let limit = run_call_limit[fi][ri] as usize;
                 let mut a = 0;
                 while a < limit && total_occs < MAX_CALL_OCCS {
@@ -1098,6 +969,7 @@ mod tests {
                     OutlinePatch { disp_pos: 24, base_pc: 24, target: 0, width: 26 },
                 ],
                 has_hot_loop: false,
+                hot_fixup_count: 0,
             };
             make_func(text, outline, 28)
         };
@@ -1171,6 +1043,7 @@ mod tests {
                     }],
                     patches: Vec::new(),
                     has_hot_loop: false,
+                    hot_fixup_count: 0,
                 },
                 u32::MAX,
             )
@@ -1202,6 +1075,7 @@ mod tests {
                     }],
                     patches: Vec::new(),
                     has_hot_loop: false,
+                    hot_fixup_count: 0,
                 },
                 u32::MAX,
             )
@@ -1216,5 +1090,152 @@ mod tests {
         let pool = outline_program_with_limit(&mut big_codes, 24).expect("outline");
         assert!(pool.stubs.is_empty());
         assert_eq!(big_codes[0].text.len(), 12);
+    }
+
+    #[test]
+    fn protects_hot_callees_transitively_up_to_four_hops_and_preserves_tails() {
+        let hot_seq = [movz(0, 1, 0), movz(1, 2, 0), movz(2, 3, 0)];
+        let hot_tail = [movz(6, 7, 0), movz(7, 8, 0), RET];
+        let cold_seq = [movz(3, 4, 0), movz(4, 5, 0), movz(5, 6, 0)];
+        let hot_bytes = words_to_bytes(&hot_seq);
+        let build = |callee: Option<u32>, self_rec: bool| {
+            let mut words = Vec::new();
+            words.extend_from_slice(&hot_seq);
+            words.push(NOP);
+            let tail_start = (words.len() * 4) as u32;
+            words.extend_from_slice(&hot_tail);
+            words.push(NOP);
+            let cold_start = (words.len() * 4) as u32;
+            words.extend_from_slice(&cold_seq);
+            let mut fixups = Vec::new();
+            if let Some(target) = callee {
+                fixups.push(FuncFixup { pos: 12, func: target });
+            }
+            if self_rec {
+                fixups.push(FuncFixup { pos: 12, func: 0 });
+            }
+            let hot_fixup_count = fixups.len() as u32;
+            let mut f = make_func(
+                words_to_bytes(&words),
+                OutlineInfo {
+                    runs: vec![
+                        OutlineRun {
+                            start: 0,
+                            insn_ends: vec![4, 8, 12],
+                            call_end_count: 3,
+                            flags: 0,
+                            rsp_disps: Vec::new(),
+                        },
+                        OutlineRun {
+                            start: tail_start,
+                            insn_ends: vec![4, 8, 12],
+                            call_end_count: 2,
+                            flags: FLAG_TAIL,
+                            rsp_disps: Vec::new(),
+                        },
+                        OutlineRun {
+                            start: cold_start,
+                            insn_ends: vec![4, 8, 12],
+                            call_end_count: 3,
+                            flags: FLAG_COLD,
+                            rsp_disps: Vec::new(),
+                        },
+                    ],
+                    patches: Vec::new(),
+                    has_hot_loop: self_rec,
+                    hot_fixup_count,
+                },
+                u32::MAX,
+            );
+            f.func_fixups = fixups;
+            f
+        };
+
+        let mut codes = vec![
+            build(Some(1), true),
+            build(Some(2), false),
+            build(Some(3), false),
+            build(Some(4), false),
+            build(Some(5), false),
+            build(None, false),
+            build(None, false),
+            build(None, false),
+        ];
+        let pool = outline_program(&mut codes).expect("outline");
+        // 3 stubs: 1 Pass A pure tail (`b`) + 2 Pass B (`bl`: hot from 5..7, cold from 0..7).
+        assert_eq!(pool.stubs.len(), 3);
+        assert!(pool.stubs[0].is_tail);
+        for idx in 0..=4 {
+            assert_eq!(&codes[idx].text[0..12], &hot_bytes[..], "hop {idx} hot prefix must stay intact");
+            assert_eq!(read_u32(&codes[idx].text, 16), b(0), "hop {idx} hot pure tail must still b-outline");
+            // Tail shrunk 12B -> 4B, so cold starts at 16 + 4 + 4 = 24.
+            assert_eq!(read_u32(&codes[idx].text, 24), bl(0), "hop {idx} cold must still bl-outline");
+        }
+        for idx in 5..=7 {
+            assert_eq!(read_u32(&codes[idx].text, 0), bl(0), "func {idx} hot prefix must bl-outline");
+            // Hot prefix shrunk 12B -> 4B, so tail starts at 4 + 4 = 8.
+            assert_eq!(read_u32(&codes[idx].text, 8), b(0), "func {idx} hot pure tail must b-outline");
+        }
+    }
+
+    #[test]
+    fn does_not_propagate_hot_protection_across_cold_edges_or_empty_runs() {
+        let hot_seq = [movz(0, 1, 0), movz(1, 2, 0), movz(2, 3, 0)];
+        let make_hot_func = || {
+            make_func(
+                words_to_bytes(&hot_seq),
+                OutlineInfo {
+                    runs: vec![OutlineRun {
+                        start: 0,
+                        insn_ends: vec![4, 8, 12],
+                        call_end_count: 3,
+                        flags: 0,
+                        rsp_disps: Vec::new(),
+                    }],
+                    patches: Vec::new(),
+                    has_hot_loop: false,
+                    hot_fixup_count: 0,
+                },
+                u32::MAX,
+            )
+        };
+
+        // 0: loop root with hot call to 1.
+        let mut f0 = make_func(
+            words_to_bytes(&[NOP, RET]),
+            OutlineInfo {
+                runs: Vec::new(),
+                patches: Vec::new(),
+                has_hot_loop: true,
+                hot_fixup_count: 1,
+            },
+            u32::MAX,
+        );
+        f0.func_fixups.push(FuncFixup { pos: 0, func: 1 });
+
+        // 1: intermediate node with empty `runs` (e.g. AArch64 jump-table func) and ONLY a cold
+        // call to 2 (`hot_fixup_count == 0`). Must NOT propagate hot protection to 2.
+        let mut f1 = make_func(
+            words_to_bytes(&[NOP, RET]),
+            OutlineInfo {
+                runs: Vec::new(),
+                patches: Vec::new(),
+                has_hot_loop: false,
+                hot_fixup_count: 0,
+            },
+            u32::MAX,
+        );
+        f1.func_fixups.push(FuncFixup { pos: 0, func: 2 });
+
+        let mut codes = vec![f0, f1, make_hot_func(), make_hot_func(), make_hot_func()];
+        let pool = outline_program(&mut codes).expect("outline");
+        assert_eq!(pool.stubs.len(), 1);
+        for idx in 2..=4 {
+            assert_eq!(
+                read_u32(&codes[idx].text, 0),
+                bl(0),
+                "func {idx} reached only via cold edge must still outline"
+            );
+        }
     }
 }
