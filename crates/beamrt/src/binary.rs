@@ -586,35 +586,65 @@ pub(crate) enum IolistSizeError {
 pub(crate) fn iolist_size(t: Eterm) -> Result<u128, IolistSizeError> {
     use IolistSizeError::{BadArg, Overflow};
 
-    let mut size = 0u128;
+    #[inline(always)]
+    fn binary_bytes_checked(bin: Eterm) -> Result<u64, IolistSizeError> {
+        if !bin.is_bitstring() {
+            return Err(BadArg);
+        }
+        let bits = bit_size(bin);
+        if (bits & 7) != 0 {
+            return Err(BadArg);
+        }
+        Ok(bits >> 3)
+    }
+
+    if t.is_nil() {
+        return Ok(0);
+    }
+    if t.is_boxed() {
+        return Ok(u128::from(binary_bytes_checked(t)?));
+    }
+    if !t.is_cons() {
+        return Err(BadArg);
+    }
+
+    let mut size: u64 = 0;
+    let mut overflow_hi: u64 = 0;
     let mut cur = t;
     let mut tails = crate::term::InlineStack::new();
+    #[inline(always)]
+    fn add_bytes(lo: &mut u64, hi: &mut u64, delta: u64) -> Result<(), IolistSizeError> {
+        let (next, carry) = lo.overflowing_add(delta);
+        *lo = next;
+        if carry {
+            *hi = hi.checked_add(1).ok_or(Overflow)?;
+        }
+        Ok(())
+    }
+
     loop {
         while cur.is_cons() {
             let head = cur.head();
             cur = cur.tail();
-            if let Some(byte) = head.as_small() {
+            if head.is_boxed() {
+                add_bytes(&mut size, &mut overflow_hi, binary_bytes_checked(head)?)?;
+            } else if let Some(byte) = head.as_small() {
                 u8::try_from(byte).map_err(|_| BadArg)?;
-                size = size.checked_add(1).ok_or(Overflow)?;
-            } else if !head.is_nil() {
+                add_bytes(&mut size, &mut overflow_hi, 1)?;
+            } else if head.is_cons() {
                 if !cur.is_nil() {
                     tails.push(cur);
                 }
                 cur = head;
+            } else if !head.is_nil() {
+                return Err(BadArg);
             }
         }
         if !cur.is_nil() {
-            if !cur.is_bitstring() {
-                return Err(BadArg);
-            }
-            let bits = bit_size(cur);
-            if !bits.is_multiple_of(8) {
-                return Err(BadArg);
-            }
-            size = size.checked_add(u128::from(bits / 8)).ok_or(Overflow)?;
+            add_bytes(&mut size, &mut overflow_hi, binary_bytes_checked(cur)?)?;
         }
         let Some(next) = tails.pop() else {
-            return Ok(size);
+            return Ok(u128::from(size) | (u128::from(overflow_hi) << 64));
         };
         cur = next;
     }
@@ -1651,6 +1681,14 @@ mod tests {
         }
         let valid = heap::make_list(&mut heap, &[Eterm::NIL, data, small, large]);
         assert_eq!(iolist_size(valid), Ok(204_100));
+        let flat_bins = heap::make_list(&mut heap, &[small, large, shifted, byte, Eterm::NIL, large]);
+        assert_eq!(iolist_size(flat_bins), Ok(1 + 4096 + 2 + 1 + 4096));
+        let non_bin_boxed = heap::make_tuple(&mut heap, &[Eterm::small(1)]);
+        assert_eq!(iolist_size(non_bin_boxed), Err(IolistSizeError::BadArg));
+        assert_eq!(
+            iolist_size(heap::make_list(&mut heap, &[small, non_bin_boxed])),
+            Err(IolistSizeError::BadArg)
+        );
         assert_eq!(iolist_size(Eterm::NIL), Ok(0));
         assert_eq!(iolist_size(shifted), Ok(2));
         assert_eq!(iolist_size(byte), Err(IolistSizeError::BadArg));

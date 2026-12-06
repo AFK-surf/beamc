@@ -778,12 +778,15 @@ struct Collector {
     from: Vec<(usize, usize, bool)>,
     from_start: usize,
     from_bytes: usize,
-    /// MRU cache of the most recently matched `from` range (initialized to the largest
-    /// range in `from`). Consecutive pointers evacuated from a message fragment or old
-    /// heap almost always stay in the same range, avoiding `lookup_from_many`.
+    /// 2-slot MRU cache of the most recently matched `from` ranges (initialized to the two
+    /// largest ranges in `from`). Consecutive pointers evacuated from message fragments or the
+    /// old heap almost always stay within two active ranges, avoiding `lookup_from_many`.
     last_from_start: usize,
     last_from_bytes: usize,
     last_from_promote: bool,
+    last_from2_start: usize,
+    last_from2_bytes: usize,
+    last_from2_promote: bool,
     /// Upper address bound for promoting young-heap objects (`high_water` in minor GC, `0` in
     /// major GC so `addr < promote_limit` is always false without branching on `minor`).
     promote_limit: usize,
@@ -808,7 +811,10 @@ impl Collector {
         if addr.wrapping_sub(self.last_from_start) < self.last_from_bytes {
             return Some(self.last_from_promote);
         }
-        if addr.wrapping_sub(self.from_start) >= self.from_bytes || self.from.len() <= 1 {
+        if addr.wrapping_sub(self.last_from2_start) < self.last_from2_bytes {
+            return Some(self.last_from2_promote);
+        }
+        if addr.wrapping_sub(self.from_start) >= self.from_bytes || self.from.len() <= 2 {
             return None;
         }
         if addr.wrapping_sub(self.old_start) < (self.old_top as usize).wrapping_sub(self.old_start) {
@@ -828,7 +834,10 @@ impl Collector {
         if addr.wrapping_sub(self.last_from_start) < self.last_from_bytes {
             return Some(self.last_from_promote);
         }
-        if addr.wrapping_sub(self.from_start) >= self.from_bytes || self.from.len() <= 1 {
+        if addr.wrapping_sub(self.last_from2_start) < self.last_from2_bytes {
+            return Some(self.last_from2_promote);
+        }
+        if addr.wrapping_sub(self.from_start) >= self.from_bytes || self.from.len() <= 2 {
             return None;
         }
         // Reject pointers into the surviving old generation (empty in major GC where
@@ -865,6 +874,9 @@ impl Collector {
     #[inline(never)]
     fn lookup_from_many(&mut self, addr: usize) -> Option<bool> {
         let r = self.lookup_from_many_ro(addr)?;
+        self.last_from2_start = self.last_from_start;
+        self.last_from2_bytes = self.last_from_bytes;
+        self.last_from2_promote = self.last_from_promote;
         self.last_from_start = r.0;
         self.last_from_bytes = r.1 - r.0;
         self.last_from_promote = r.2;
@@ -904,53 +916,46 @@ impl Collector {
     #[inline(never)]
     fn evacuate_non_immed(&mut self, slot: &mut u64) {
         let raw = *slot;
-        match raw & abi::TAG_PRIMARY_MASK {
-            abi::TAG_PRIMARY_LIST => {
-                let src = (raw - abi::TAG_PRIMARY_LIST) as *mut u64;
-                let Some(promote) = self.lookup_mut(src as usize) else {
-                    if self.retired.is_some() {
-                        self.evacuate_retired(slot, Eterm(raw));
-                    }
-                    return;
-                };
-                unsafe {
-                    let car = *src;
-                    if car == abi::TERM_THE_NON_VALUE {
-                        *slot = *src.add(1);
-                        return;
-                    }
-                    let dst = self.dest_alloc(promote, 2);
-                    *dst = car;
-                    *dst.add(1) = *src.add(1);
-                    let nt = Eterm::make_cons(dst).0;
-                    *src = abi::TERM_THE_NON_VALUE;
-                    *src.add(1) = nt;
-                    *slot = nt;
-                }
+        let tag = raw & abi::TAG_PRIMARY_MASK;
+        if tag != abi::TAG_PRIMARY_LIST && tag != abi::TAG_PRIMARY_BOXED {
+            return;
+        }
+        let src = (raw - tag) as *mut u64;
+        let Some(promote) = self.lookup_mut(src as usize) else {
+            if self.retired.is_some() {
+                self.evacuate_retired(slot, Eterm(raw));
             }
-            abi::TAG_PRIMARY_BOXED => {
-                let src = (raw - abi::TAG_PRIMARY_BOXED) as *mut u64;
-                let Some(promote) = self.lookup_mut(src as usize) else {
-                    if self.retired.is_some() {
-                        self.evacuate_retired(slot, Eterm(raw));
-                    }
+            return;
+        };
+        if tag == abi::TAG_PRIMARY_LIST {
+            unsafe {
+                let car = *src;
+                if car == abi::TERM_THE_NON_VALUE {
+                    *slot = *src.add(1);
                     return;
-                };
-                unsafe {
-                    let h = *src;
-                    if h & abi::TAG_PRIMARY_MASK == abi::TAG_PRIMARY_BOXED {
-                        *slot = h; // forwarding pointer
-                        return;
-                    }
-                    let n = 1 + header_arity(h);
-                    let dst = self.dest_alloc(promote, n);
-                    heap::copy_boxed_words(src, dst, h, n);
-                    let nt = Eterm::make_boxed(dst).0;
-                    *src = nt;
-                    *slot = nt;
                 }
+                let dst = self.dest_alloc(promote, 2);
+                *dst = car;
+                *dst.add(1) = *src.add(1);
+                let nt = Eterm::make_cons(dst).0;
+                *src = abi::TERM_THE_NON_VALUE;
+                *src.add(1) = nt;
+                *slot = nt;
             }
-            _ => {}
+        } else {
+            unsafe {
+                let h = *src;
+                if h & abi::TAG_PRIMARY_MASK == abi::TAG_PRIMARY_BOXED {
+                    *slot = h; // forwarding pointer
+                    return;
+                }
+                let n = 1 + header_arity(h);
+                let dst = self.dest_alloc(promote, n);
+                heap::copy_boxed_words(src, dst, h, n);
+                let nt = Eterm::make_boxed(dst).0;
+                *src = nt;
+                *slot = nt;
+            }
         }
     }
 
@@ -1400,25 +1405,61 @@ fn collect_inner(
         }
     }
     from.retain(|r| r.1 > r.0);
-    let (from_start, from_bytes, last_from_start, last_from_bytes, last_from_promote) =
-        match from.as_mut_slice() {
-            [] => (0, 0, 0, 0, false),
-            [r] => (r.0, r.1 - r.0, r.0, r.1 - r.0, r.2),
-            [a, b] => {
-                if a.0 > b.0 {
-                    core::mem::swap(a, b);
+    let (
+        from_start,
+        from_bytes,
+        last_from_start,
+        last_from_bytes,
+        last_from_promote,
+        last_from2_start,
+        last_from2_bytes,
+        last_from2_promote,
+    ) = match from.as_mut_slice() {
+        [] => (0, 0, 0, 0, false, 0, 0, false),
+        [r] => (r.0, r.1 - r.0, r.0, r.1 - r.0, r.2, 0, 0, false),
+        [a, b] => {
+            if a.0 > b.0 {
+                core::mem::swap(a, b);
+            }
+            let (best, second) = if (a.1 - a.0) >= (b.1 - b.0) { (*a, *b) } else { (*b, *a) };
+            (
+                a.0,
+                b.1 - a.0,
+                best.0,
+                best.1 - best.0,
+                best.2,
+                second.0,
+                second.1 - second.0,
+                second.2,
+            )
+        }
+        slice => {
+            slice.sort_unstable_by_key(|r| r.0);
+            let first = slice[0];
+            let last = slice[slice.len() - 1];
+            let mut best = (0usize, 0usize, false);
+            let mut second = (0usize, 0usize, false);
+            for &r in slice.iter() {
+                let len = r.1 - r.0;
+                if len >= best.1 - best.0 {
+                    second = best;
+                    best = r;
+                } else if len >= second.1 - second.0 {
+                    second = r;
                 }
-                let best = if (a.1 - a.0) >= (b.1 - b.0) { *a } else { *b };
-                (a.0, b.1 - a.0, best.0, best.1 - best.0, best.2)
             }
-            slice => {
-                slice.sort_unstable_by_key(|r| r.0);
-                let first = slice[0];
-                let last = slice[slice.len() - 1];
-                let best = slice.iter().copied().max_by_key(|r| r.1 - r.0).unwrap();
-                (first.0, last.1 - first.0, best.0, best.1 - best.0, best.2)
-            }
-        };
+            (
+                first.0,
+                last.1 - first.0,
+                best.0,
+                best.1 - best.0,
+                best.2,
+                second.0,
+                second.1 - second.0,
+                second.2,
+            )
+        }
+    };
     let young_bytes = htop - young_start;
     let before_words = young_bytes / 8 + from.iter().map(|r| (r.1 - r.0) / 8).sum::<usize>();
 
@@ -1436,6 +1477,9 @@ fn collect_inner(
         last_from_start,
         last_from_bytes,
         last_from_promote,
+        last_from2_start,
+        last_from2_bytes,
+        last_from2_promote,
         promote_limit: if major || repack_minor { 0 } else { high_water },
         young_start,
         young_bytes,
@@ -2023,6 +2067,9 @@ mod mailbox_collection_tests {
             last_from_start: 0,
             last_from_bytes: 0,
             last_from_promote: false,
+            last_from2_start: 0,
+            last_from2_bytes: 0,
+            last_from2_promote: false,
             promote_limit: base as usize + words * 8,
             young_start: base as usize,
             young_bytes: words * 8,
@@ -2249,6 +2296,9 @@ mod mailbox_collection_tests {
             last_from_start: from[0].0,
             last_from_bytes: from[0].1 - from[0].0,
             last_from_promote: from[0].2,
+            last_from2_start: from[1].0,
+            last_from2_bytes: from[1].1 - from[1].0,
+            last_from2_promote: from[1].2,
             from,
             promote_limit: 0x2000,
             young_start: 0x1000,
@@ -2282,6 +2332,17 @@ mod mailbox_collection_tests {
             assert_eq!(c.lookup_mut(base + 0x400), None); // gap right after range
             assert_eq!(c.lookup(base + 0x100), Some(i % 2 == 0));
         }
+        // Alternating hits across two ranges keep both slots warm in the 2-slot MRU cache.
+        let r2 = 0x10_0000 + 2 * 0x1000;
+        let r9 = 0x10_0000 + 9 * 0x1000;
+        assert_eq!(c.lookup_mut(r2 + 0x10), Some(true));
+        assert_eq!(c.lookup_mut(r9 + 0x10), Some(false));
+        assert_eq!((c.last_from_start, c.last_from2_start), (r9, r2));
+        for _ in 0..4 {
+            assert_eq!(c.lookup_mut(r2 + 0x20), Some(true));
+            assert_eq!(c.lookup_mut(r9 + 0x20), Some(false));
+        }
+        assert_eq!((c.last_from_start, c.last_from2_start), (r9, r2));
         // Old-gen and to-space ranges lying inside `[from_start, from_end)` must fast-reject.
         c.old_start = 0x10_2500;
         c.old_top = 0x10_2900 as *mut u64;
