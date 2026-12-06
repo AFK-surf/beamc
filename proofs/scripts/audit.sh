@@ -59,6 +59,8 @@ banned = (r'(?<![\w.])(sorry|admit|axiom|native_decide|bv_decide|unsafe|implemen
           r'|(?<![\w])(ofReduceBool|sorryAx|trustCompiler)(?![\w])|decide\s*\+native')
 proof_bad = re.compile(banned + r'|#eval')
 model_bad = re.compile(banned)
+mach_model = root / 'BeamcCore/Mach/FunsExternal.lean'
+mach_model_bad = re.compile(banned + r'|(?<![\w.])opaque(?![\w])')
 files = [root / 'BeamcProofs.lean'] + sorted((root / 'BeamcProofs').rglob('*.lean'))
 models = sorted((root / 'BeamcCore').rglob('*.lean'))
 bad = 0
@@ -66,7 +68,7 @@ for group, pat in ((files, proof_bad), (models, model_bad)):
     for f in group:
         if not f.exists(): continue
         for ln, line in enumerate(strip(f.read_text()).splitlines(), 1):
-            m = pat.search(line)
+            m = (mach_model_bad if f == mach_model else pat).search(line)
             if m:
                 print(f'audit: {f.relative_to(root.parent)}:{ln}: forbidden `{m.group(0)}`')
                 bad += 1
@@ -77,10 +79,11 @@ PY
 
 [ "$MODE" = static ] && exit 0
 
-lake build BeamcProofs >/dev/null
+lake build BeamcProofs BeamcCore.Mach.FunsExternal >/dev/null
 mkdir -p .lake/audit
 cat > .lake/audit/Audit.lean <<'LEAN'
 import BeamcProofs
+import BeamcCore.Mach.FunsExternal
 open Lean Meta
 
 def allowedAxioms : List Name := [``propext, ``Classical.choice, ``Quot.sound]
@@ -99,7 +102,8 @@ def auditOne (env : Environment) (st : AuditState) (entry : Name × ConstantInfo
   | none => pure st
   | some idx =>
     let mod := env.header.moduleNames[idx.toNat]!
-    if !(`BeamcProofs).isPrefixOf mod || nm.isInternal then pure st else
+    let audited := (`BeamcProofs).isPrefixOf mod || mod == `BeamcCore.Mach.FunsExternal
+    if !audited || nm.isInternal then pure st else
     Lean.collectAxioms nm >>= fun axs =>
       let off := axs.toList.filter (fun a => !allowedAxioms.contains a)
       let used := axs.toList.foldl (fun u a => if u.contains a then u else a :: u) st.used
@@ -118,7 +122,7 @@ def auditMain : CoreM Unit :=
   (if verbose == some "1" then
     (st.lines.toArray.qsort (· < ·)).toList.forM (fun l => IO.println l)
   else pure ()) *>
-  IO.println s!"audit: {st.thms} theorems + {st.defs} definitions in BeamcProofs.*; axioms used: {st.used}" *>
+  IO.println s!"audit: {st.thms} theorems + {st.defs} definitions in BeamcProofs.* and Mach external models; axioms used: {st.used}" *>
   (if st.bad.isEmpty then
     IO.println "audit: #print axioms OK (only propext, Classical.choice, Quot.sound)"
   else throwError m!"audit: non-standard axioms in {st.bad}")

@@ -7,6 +7,10 @@ use crate::abi::TAG_PRIMARY_MASK;
 const MAX_UNROLLED_ARITY: u32 = 8;
 const MAX_LOOP_ARITY: u32 = 256;
 
+fn record_update_types(types: &[ValType], dst: ValId, args: &[ValId]) -> bool {
+    types[dst.0 as usize] == ValType::Term && all_type(types, args, ValType::Term)
+}
+
 pub(super) fn select(
     s: &mut Sel,
     dsts: &[ValId],
@@ -23,12 +27,12 @@ pub(super) fn select(
         || idxs.is_empty()
         || dsts.len() != 1
         || args.len() != idxs.len() + 1
-        || idxs.iter().any(|&index| index >= size)
+        || !indices_in_bounds(idxs, size)
     {
         return Ok(false);
     }
     require(
-        vtype(s, dsts[0]) == ValType::Term && all_type(s, args, ValType::Term),
+        record_update_types(&s.f.val_types, dsts[0], args),
         "UpdateRecord requires Term operands and result",
     )?;
 
@@ -169,49 +173,9 @@ pub(super) fn select(
             },
         );
 
-        let mut pos = 0usize;
-        while pos < idxs.len() {
-            let index = idxs[pos];
-            // The runtime applies repeated updates in source order; keep only the last write.
-            if idxs.iter().rposition(|&updated| updated == index) == Some(pos) {
-                let value = get(s, args[pos + 1], tmp)?;
-                emit(
-                    s,
-                    MachOp::Store {
-                        src: value,
-                        base: heap,
-                        off: (index as i32 + 1) * 8,
-                    },
-                );
-            }
-            pos += 1;
-        }
+        emit_record_fields(s, idxs, args, None)?;
     } else {
-        for index in 0..size {
-            let word = index as usize + 1;
-            let value = if let Some(update) = idxs.iter().rposition(|&updated| updated == index) {
-                // The runtime applies repeated updates in source order.
-                get(s, args[update + 1], tmp)?
-            } else {
-                emit(
-                    s,
-                    MachOp::Load {
-                        dst: tmp,
-                        base: source,
-                        off: boxed_word_offset(word),
-                    },
-                );
-                tmp
-            };
-            emit(
-                s,
-                MachOp::Store {
-                    src: value,
-                    base: heap,
-                    off: word as i32 * 8,
-                },
-            );
-        }
+        emit_record_fields(s, idxs, args, Some((size, source)))?;
     }
 
     emit(
@@ -233,4 +197,116 @@ pub(super) fn select(
     put(s, dsts[0], tmp)?;
     emit_prim_slow(s, dsts, op, args, fail, slow, done)?;
     Ok(true)
+}
+
+fn indices_in_bounds(indices: &[u32], size: u32) -> bool {
+    let mut i = 0;
+    while i < indices.len() && indices[i] < size {
+        i += 1;
+    }
+    i == indices.len()
+}
+
+fn last_update(idxs: &[u32], index: u32) -> Option<usize> {
+    let mut i = idxs.len();
+    while i > 0 && idxs[i - 1] != index {
+        i -= 1;
+    }
+    if i == 0 { None } else { Some(i - 1) }
+}
+
+#[derive(Clone, Copy)]
+struct RecordRegisters<'a> {
+    locs: &'a [Option<PhysLoc>],
+    skip_def: &'a [bool],
+    consts: &'a [Option<u64>],
+    heap: u8,
+    scratch: u8,
+    sp: u8,
+}
+
+fn emit_record_fields(
+    s: &mut Sel,
+    indices: &[u32],
+    args: &[ValId],
+    copy: Option<(u32, u8)>,
+) -> Result<(), CompileError> {
+    let registers = RecordRegisters {
+        locs: &s.locs,
+        skip_def: &s.plan.skip_def,
+        consts: &s.plan.consts,
+        heap: s.ri.heap,
+        scratch: s.ri.s0,
+        sp: s.ri.sp,
+    };
+    let ops = if s.in_cold { &mut s.cold } else { &mut s.ops };
+    emit_record_fields_into(ops, registers, indices, args, copy)
+}
+
+fn emit_record_fields_into(
+    ops: &mut Vec<MachOp>,
+    registers: RecordRegisters<'_>,
+    indices: &[u32],
+    args: &[ValId],
+    copy: Option<(u32, u8)>,
+) -> Result<(), CompileError> {
+    let count = match copy {
+        Some((size, _)) => size as usize,
+        None => indices.len(),
+    };
+    let mut pos = 0;
+    let mut failure = None;
+    while pos < count {
+        if let Err(error) = emit_record_field(ops, registers, indices, args, copy, pos) {
+            failure = Some(error);
+            break;
+        }
+        pos += 1;
+    }
+    match failure {
+        Some(error) => Err(error),
+        None => Ok(()),
+    }
+}
+
+fn emit_record_field(
+    ops: &mut Vec<MachOp>,
+    registers: RecordRegisters<'_>,
+    indices: &[u32],
+    args: &[ValId],
+    copy: Option<(u32, u8)>,
+    pos: usize,
+) -> Result<(), CompileError> {
+    if let Some((_, source)) = copy {
+        let word = pos + 1;
+        let value = match last_update(indices, pos as u32) {
+            Some(update) => record_value(ops, registers, args[update + 1])?,
+            None => {
+                ops.push(MachOp::Load {
+                    dst: registers.scratch, base: source, off: boxed_word_offset(word),
+                });
+                registers.scratch
+            }
+        };
+        ops.push(MachOp::Store { src: value, base: registers.heap, off: word as i32 * 8 });
+        return Ok(());
+    }
+    let index = indices[pos];
+    // The runtime applies repeated updates in source order; keep only the last write.
+    if last_update(indices, index) == Some(pos) {
+        let value = record_value(ops, registers, args[pos + 1])?;
+        ops.push(MachOp::Store { src: value, base: registers.heap, off: (index as i32 + 1) * 8 });
+    }
+    Ok(())
+}
+
+fn record_value(
+    ops: &mut Vec<MachOp>,
+    registers: RecordRegisters<'_>,
+    value: ValId,
+) -> Result<u8, CompileError> {
+    get_into_ops(
+        ops, registers.locs, registers.skip_def, registers.consts, value, registers.scratch,
+        (registers.sp, registers.scratch),
+    )
 }

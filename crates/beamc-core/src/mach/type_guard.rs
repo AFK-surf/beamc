@@ -9,6 +9,11 @@ use crate::abi_names::term_layout::{
 };
 use super::hot_path::{boxed_word_offset, call_scratch, emit_prim_slow};
 
+fn function_arity_types(types: &[ValType], dsts: &[ValId], args: &[ValId]) -> bool {
+    args.len() == 2 && all_type(types, args, ValType::Term)
+        && dsts.len() == 1 && types[dsts[0].0 as usize] == ValType::Bool
+}
+
 pub(super) fn function_arity(
     s: &mut Sel,
     dsts: &[ValId],
@@ -16,8 +21,7 @@ pub(super) fn function_arity(
     fail: Option<BlockId>,
 ) -> Result<(), CompileError> {
     require(
-        args.len() == 2 && all_type(s, args, ValType::Term)
-            && dsts.len() == 1 && vtype(s, dsts[0]) == ValType::Bool,
+        function_arity_types(&s.f.val_types, dsts, args),
         "IsFunctionArity requires two terms and a Bool result",
     )?;
     function_arity_inner(s, dsts, args, fail, None)
@@ -32,7 +36,7 @@ pub(super) fn function_arity_branch(
     next: u32,
 ) -> Result<(), CompileError> {
     require(
-        args.len() == 2 && all_type(s, args, ValType::Term),
+        args.len() == 2 && all_type(&s.f.val_types, args, ValType::Term),
         "IsFunctionArity requires two terms",
     )?;
     function_arity_inner(s, &[], args, fail, Some((yes, no, next)))
@@ -61,13 +65,14 @@ fn function_arity_inner(
     let slow = new_label(s);
     let tmp = s.ri.s0;
     let offset = s.ri.s1;
-    let immediate = constant.and_then(|bits| imm32(Some(((bits >> SMALL_SHIFT) as u32).into())));
+    let immediate = match constant {
+        Some(bits) => imm32(Some(u64::from((bits >> SMALL_SHIFT) as u32))),
+        None => None,
+    };
     let expected = if immediate.is_none() {
         let expected = call_scratch(s, args, &[])?;
         get_into(s, args[1], expected)?;
-        if constant.is_none() {
-            tag_check(s, expected, tmp, TAG_SMALL_MASK as i32, TAG_SMALL as i32, slow);
-        }
+        check_dynamic_arity_tag(s, constant.is_none(), expected, tmp, slow);
         // The primitive compares the low 32 bits of the decoded small integer.
         emit(s, MachOp::Shift { op: ShiftOp::Shl, dst: expected, amt: 32 - SMALL_SHIFT as u8 });
         emit(s, MachOp::Shift { op: ShiftOp::Shr, dst: expected, amt: 32 });
@@ -80,10 +85,7 @@ fn function_arity_inner(
     emit(s, MachOp::Load { dst: tmp, base: fun, off: boxed_word_offset(LOCAL_FUN_ENTRY) });
     emit(s, MachOp::MovRI { dst: offset, imm: FUN_ENTRY_ARITY_OFFSET as u64 });
     emit(s, MachOp::LoadIdx { dst: tmp, base: tmp, index: offset, size: 4 });
-    match immediate {
-        Some(imm) => emit(s, MachOp::CmpRI { a: tmp, imm }),
-        None => emit(s, MachOp::CmpRR { a: tmp, b: expected }),
-    }
+    emit_arity_compare(s, immediate, tmp, expected);
     match branch {
         Some((yes, no, next)) => {
             branch_eq(s, yes, no, next);
@@ -95,6 +97,20 @@ fn function_arity_inner(
             finish_bool(s, dsts[0], tmp)?;
             emit_prim_slow(s, dsts, &op, args, fail, slow, done)
         }
+    }
+}
+
+fn emit_arity_compare(s: &mut Sel, immediate: Option<i32>, actual: u8, expected: u8) {
+    if let Some(imm) = immediate {
+        emit(s, MachOp::CmpRI { a: actual, imm });
+        return;
+    }
+    emit(s, MachOp::CmpRR { a: actual, b: expected });
+}
+
+fn check_dynamic_arity_tag(s: &mut Sel, dynamic: bool, arity: u8, tmp: u8, slow: u32) {
+    if dynamic {
+        tag_check(s, arity, tmp, TAG_SMALL_MASK as i32, TAG_SMALL as i32, slow);
     }
 }
 
@@ -174,13 +190,13 @@ pub(super) fn fused_tuple_arity(
     }
     let mut k = 0;
     while k < blk_b.instrs.len() {
-        if k != fk_b {
-            match &blk_b.instrs[k] {
-                SsaInstr::Line { .. } => {}
-                _ => return None,
-            }
+        if k != fk_b && !matches!(&blk_b.instrs[k], SsaInstr::Line { .. }) {
+            break;
         }
         k += 1;
+    }
+    if k < blk_b.instrs.len() {
+        return None;
     }
     let arity = match &blk_b.instrs[fk_b] {
         SsaInstr::Prim {
@@ -220,10 +236,8 @@ pub(super) fn guard_branches(
         }
         GuardTest::TaggedTuple { arity, tag_atom } => {
             require(vtype(s, val) == ValType::Term, "tuple test on non-Term")?;
-            require(
-                arity < (1u32 << 24) && tag_atom < (1u32 << 24),
-                "tagged tuple test out of range",
-            )?;
+            require(arity < (1u32 << 24), "tagged tuple test out of range")?;
+            require(tag_atom < (1u32 << 24), "tagged tuple test out of range")?;
             if arity == 0 {
                 if next != no {
                     emit(s, MachOp::Jmp { label: no });
@@ -381,6 +395,21 @@ pub(super) fn branches(
 
 pub(super) fn branches_reg(s: &mut Sel, test: TypeTest, reg: u8, yes: u32, no: u32, next: u32) {
     let tmp = s.ri.s0;
+    let bytes = s.next_label;
+    let binary_test = matches!(test, TypeTest::Binary | TypeTest::Bitstring);
+    if binary_test {
+        s.next_label += 1;
+    }
+    if s.in_cold {
+        branches_reg_into(&mut s.cold, test, reg, tmp, yes, no, next, bytes);
+    } else {
+        branches_reg_into(&mut s.ops, test, reg, tmp, yes, no, next, bytes);
+    }
+}
+
+fn branches_reg_into(
+    ops: &mut Vec<MachOp>, test: TypeTest, reg: u8, tmp: u8, yes: u32, no: u32, next: u32, bytes: u32,
+) {
     let (mask, immediate, subtags): (u64, u64, &[u64]) = match test {
         TypeTest::Integer => (TAG_SMALL_MASK, TAG_SMALL, &[HDR_BIGNUM_POS, HDR_BIGNUM_NEG]),
         TypeTest::Float => (0, 0, &[HDR_FLOAT]),
@@ -391,12 +420,12 @@ pub(super) fn branches_reg(s: &mut Sel, test: TypeTest, reg: u8, yes: u32, no: u
         TypeTest::Port => (TAG_IMMED2_MASK, TAG_PORT, &[HDR_EXT_PORT]),
         TypeTest::Nil => (u64::MAX, TERM_NIL, &[]),
         TypeTest::Binary | TypeTest::Bitstring => {
-            binary(s, test, reg, tmp, yes, no, next);
+            binary(ops, test, reg, tmp, yes, no, next, bytes);
             return;
         }
         TypeTest::List => {
-            emit(s, MachOp::CmpRI { a: reg, imm: TERM_NIL as i32 });
-            emit(s, MachOp::Jcc { cond: Cond::Eq, label: yes });
+            ops.push(MachOp::CmpRI { a: reg, imm: TERM_NIL as i32 });
+            ops.push(MachOp::Jcc { cond: Cond::Eq, label: yes });
             (TAG_PRIMARY_MASK, TAG_PRIMARY_LIST, &[])
         }
         TypeTest::NonEmptyList => (TAG_PRIMARY_MASK, TAG_PRIMARY_LIST, &[]),
@@ -414,71 +443,80 @@ pub(super) fn branches_reg(s: &mut Sel, test: TypeTest, reg: u8, yes: u32, no: u
         let tested = if mask == u64::MAX {
             reg
         } else {
-            emit(s, MachOp::MovRR { dst: tmp, src: reg });
-            emit(s, MachOp::AluRI { op: AluOp::And, dst: tmp, imm: mask as i32 });
+            ops.push(MachOp::MovRR { dst: tmp, src: reg });
+            ops.push(MachOp::AluRI { op: AluOp::And, dst: tmp, imm: mask as i32 });
             tmp
         };
-        emit(s, MachOp::CmpRI { a: tested, imm: immediate as i32 });
+        ops.push(MachOp::CmpRI { a: tested, imm: immediate as i32 });
         if subtags.is_empty() {
-            branch_eq(s, yes, no, next);
+            branch_eq_into(ops, yes, no, next);
             return;
         }
-        emit(s, MachOp::Jcc { cond: Cond::Eq, label: yes });
+        ops.push(MachOp::Jcc { cond: Cond::Eq, label: yes });
     }
 
-    boxed_tag(s, reg, tmp, no);
+    boxed_tag(ops, reg, tmp, no);
     let mut i = 0;
     while i + 1 < subtags.len() {
-        emit(s, MachOp::CmpRI { a: tmp, imm: subtags[i] as i32 });
-        emit(s, MachOp::Jcc { cond: Cond::Eq, label: yes });
+        ops.push(MachOp::CmpRI { a: tmp, imm: subtags[i] as i32 });
+        ops.push(MachOp::Jcc { cond: Cond::Eq, label: yes });
         i += 1;
     }
-    emit(s, MachOp::CmpRI { a: tmp, imm: subtags[i] as i32 });
-    branch_eq(s, yes, no, next);
+    ops.push(MachOp::CmpRI { a: tmp, imm: subtags[i] as i32 });
+    branch_eq_into(ops, yes, no, next);
 }
 
-fn boxed_tag(s: &mut Sel, reg: u8, tmp: u8, no: u32) {
-    tag_check(s, reg, tmp, TAG_PRIMARY_MASK as i32, TAG_PRIMARY_BOXED as i32, no);
-    emit(s, MachOp::Load { dst: tmp, base: reg, off: boxed_word_offset(0) });
-    emit(s, MachOp::AluRI { op: AluOp::And, dst: tmp, imm: HDR_SUBTAG_MASK as i32 });
+fn boxed_tag(ops: &mut Vec<MachOp>, reg: u8, tmp: u8, no: u32) {
+    tag_check_into(ops, reg, tmp, TAG_PRIMARY_MASK as i32, TAG_PRIMARY_BOXED as i32, no);
+    ops.push(MachOp::Load { dst: tmp, base: reg, off: boxed_word_offset(0) });
+    ops.push(MachOp::AluRI { op: AluOp::And, dst: tmp, imm: HDR_SUBTAG_MASK as i32 });
 }
 
-fn binary(s: &mut Sel, test: TypeTest, reg: u8, tmp: u8, yes: u32, no: u32, next: u32) {
-    boxed_tag(s, reg, tmp, no);
-    let bytes = new_label(s);
-    emit(s, MachOp::CmpRI { a: tmp, imm: HDR_REFC_BIN as i32 });
-    emit(s, MachOp::Jcc { cond: Cond::Eq, label: yes });
-    emit(s, MachOp::CmpRI { a: tmp, imm: HDR_HEAP_BIN as i32 });
+fn binary(
+    ops: &mut Vec<MachOp>, test: TypeTest, reg: u8, tmp: u8, yes: u32, no: u32, next: u32, bytes: u32,
+) {
+    boxed_tag(ops, reg, tmp, no);
+    ops.push(MachOp::CmpRI { a: tmp, imm: HDR_REFC_BIN as i32 });
+    ops.push(MachOp::Jcc { cond: Cond::Eq, label: yes });
+    ops.push(MachOp::CmpRI { a: tmp, imm: HDR_HEAP_BIN as i32 });
     let heap_result = if test == TypeTest::Binary { bytes } else { yes };
-    emit(s, MachOp::Jcc { cond: Cond::Eq, label: heap_result });
-    emit(s, MachOp::CmpRI { a: tmp, imm: HDR_SUB_BIN as i32 });
-    emit(s, MachOp::Jcc { cond: Cond::Ne, label: no });
+    ops.push(MachOp::Jcc { cond: Cond::Eq, label: heap_result });
+    ops.push(MachOp::CmpRI { a: tmp, imm: HDR_SUB_BIN as i32 });
+    ops.push(MachOp::Jcc { cond: Cond::Ne, label: no });
     // A binary-match context shares the sub-binary header but is not a term
     // visible to the language's type guards.
-    emit(s, MachOp::Load { dst: tmp, base: reg, off: boxed_word_offset(SUB_BIN_OFFSET) });
-    emit(s, MachOp::Shift { op: ShiftOp::Shr, dst: tmp, amt: MATCH_CTX_FLAG_BIT });
-    emit(s, MachOp::AluRI { op: AluOp::And, dst: tmp, imm: 1 });
-    emit(s, MachOp::CmpRI { a: tmp, imm: 0 });
+    ops.push(MachOp::Load { dst: tmp, base: reg, off: boxed_word_offset(SUB_BIN_OFFSET) });
+    ops.push(MachOp::Shift { op: ShiftOp::Shr, dst: tmp, amt: MATCH_CTX_FLAG_BIT });
+    ops.push(MachOp::AluRI { op: AluOp::And, dst: tmp, imm: 1 });
+    ops.push(MachOp::CmpRI { a: tmp, imm: 0 });
     if test == TypeTest::Binary {
-        emit(s, MachOp::Jcc { cond: Cond::Ne, label: no });
+        ops.push(MachOp::Jcc { cond: Cond::Ne, label: no });
         // Heap binaries and sub-binaries both have a bit count in the first
         // payload word. Refc binaries store bytes and bypass this check.
         const _: () = assert!(HEAP_BIN_DATA - 1 == SUB_BIN_SIZE);
-        emit(s, MachOp::Label(bytes));
-        emit(s, MachOp::Load { dst: tmp, base: reg, off: boxed_word_offset(SUB_BIN_SIZE) });
-        emit(s, MachOp::AluRI { op: AluOp::And, dst: tmp, imm: 7 });
-        emit(s, MachOp::CmpRI { a: tmp, imm: 0 });
+        ops.push(MachOp::Label(bytes));
+        ops.push(MachOp::Load { dst: tmp, base: reg, off: boxed_word_offset(SUB_BIN_SIZE) });
+        ops.push(MachOp::AluRI { op: AluOp::And, dst: tmp, imm: 7 });
+        ops.push(MachOp::CmpRI { a: tmp, imm: 0 });
     }
-    branch_eq(s, yes, no, next);
+    branch_eq_into(ops, yes, no, next);
 }
 
 fn branch_eq(s: &mut Sel, yes: u32, no: u32, next: u32) {
-    if next == yes {
-        emit(s, MachOp::Jcc { cond: Cond::Ne, label: no });
+    if s.in_cold {
+        branch_eq_into(&mut s.cold, yes, no, next);
     } else {
-        emit(s, MachOp::Jcc { cond: Cond::Eq, label: yes });
+        branch_eq_into(&mut s.ops, yes, no, next);
+    }
+}
+
+fn branch_eq_into(ops: &mut Vec<MachOp>, yes: u32, no: u32, next: u32) {
+    if next == yes {
+        ops.push(MachOp::Jcc { cond: Cond::Ne, label: no });
+    } else {
+        ops.push(MachOp::Jcc { cond: Cond::Eq, label: yes });
         if next != no {
-            emit(s, MachOp::Jmp { label: no });
+            ops.push(MachOp::Jmp { label: no });
         }
     }
 }

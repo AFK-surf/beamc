@@ -100,9 +100,7 @@ pub(super) fn select(
     }
     let slow = new_label(s);
     let done = new_label(s);
-    if s.heap_context != Some(args[0]) && super::match_read::heap_fact(s, args[0], None) {
-        s.heap_context = Some(args[0]);
-    }
+    super::match_read::remember_heap_context(s, args[0], false);
     let ctx = heap_bs_context(s, args[0], slow)?;
     let remaining = s.ri.s0;
     let count = call_scratch(s, args, &[])?;
@@ -114,31 +112,21 @@ pub(super) fn select(
             emit(s, MachOp::Jcc { cond: Cond::Ult, label: slow });
         }
         Size::Rest(unit) => {
-            if unit > 1 {
-                emit(s, MachOp::MovRR { dst: count, src: remaining });
-                emit(s, MachOp::AluRI { op: AluOp::And, dst: count, imm: (unit - 1) as i32 });
-                emit(s, MachOp::CmpRI { a: count, imm: 0 });
-                emit(s, MachOp::Jcc { cond: Cond::Ne, label: slow });
-            }
-            emit(s, MachOp::MovRR { dst: count, src: remaining });
+            read_rest_count(s, count, remaining, unit, slow);
         }
         Size::Variable(unit) => {
             let tmp = call_scratch(s, args, &[count])?;
             get_into(s, args[1], count)?;
             tag_check(s, count, tmp, TAG_SMALL_MASK as i32, TAG_SMALL as i32, slow);
             emit(s, MachOp::Shift { op: ShiftOp::Sar, dst: count, amt: SMALL_SHIFT as u8 });
-            let shift = unit.trailing_zeros() as u8;
+            let shift = log2_u64(u64::from(unit)) as u8;
             emit(s, MachOp::MovRR { dst: tmp, src: remaining });
-            if shift != 0 {
-                emit(s, MachOp::Shift { op: ShiftOp::Shr, dst: tmp, amt: shift });
-            }
+            shift_by_unit(s, ShiftOp::Shr, tmp, shift);
             // A negative size is larger than any remaining bit count in
             // the unsigned comparison. Check before multiplying by unit.
             emit(s, MachOp::CmpRR { a: count, b: tmp });
             emit(s, MachOp::Jcc { cond: Cond::Ugt, label: slow });
-            if shift != 0 {
-                emit(s, MachOp::Shift { op: ShiftOp::Shl, dst: count, amt: shift });
-            }
+            shift_by_unit(s, ShiftOp::Shl, count, shift);
         }
     }
     if skip {
@@ -150,6 +138,18 @@ pub(super) fn select(
     }
     emit_prim_slow(s, dsts, op, args, fail, slow, done)?;
     Ok(true)
+}
+
+fn read_rest_count(s: &mut Sel, count: u8, remaining: u8, unit: u32, slow: u32) {
+    if unit <= 1 {
+        emit(s, MachOp::MovRR { dst: count, src: remaining });
+        return;
+    }
+    emit(s, MachOp::MovRR { dst: count, src: remaining });
+    emit(s, MachOp::AluRI { op: AluOp::And, dst: count, imm: (unit - 1) as i32 });
+    emit(s, MachOp::CmpRI { a: count, imm: 0 });
+    emit(s, MachOp::Jcc { cond: Cond::Ne, label: slow });
+    emit(s, MachOp::MovRR { dst: count, src: remaining });
 }
 
 /// Decode the non-ASCII case for a byte-aligned heap context with direct
@@ -219,7 +219,7 @@ pub(super) fn read_utf8_tail(
 }
 
 fn utf8_prefix(s: &mut Sel, value: u8, count: u8, remaining: u8, bytes: u8, slow: u32) {
-    let bits = i32::from(bytes) * 8;
+    let bits = bytes as i32 * 8;
     emit(s, MachOp::CmpRI { a: remaining, imm: bits });
     emit(s, MachOp::Jcc { cond: Cond::Ult, label: slow });
     emit(s, MachOp::MovRI { dst: count, imm: bits as u64 });
@@ -279,9 +279,13 @@ fn slice(
     emit(s, MachOp::Shift { op: ShiftOp::Shl, dst: offset, amt: clear });
     emit(s, MachOp::Shift { op: ShiftOp::Shr, dst: offset, amt: clear });
     write_sub_binary(s, temp, origin, offset, count);
+    advance_sliced_context(s, advance, ctx, pos, temp, count);
+    finish_sub_binary(s, temp, dst)
+}
+
+fn advance_sliced_context(s: &mut Sel, advance: bool, ctx: u8, pos: u8, temp: u8, count: u8) {
     if advance {
         emit(s, MachOp::Load { dst: temp, base: ctx, off: boxed_word_offset(SUB_BIN_SIZE) });
         advance_ctx(s, ctx, pos, temp, count);
     }
-    finish_sub_binary(s, temp, dst)
 }

@@ -50,6 +50,14 @@ pub(super) fn verify(s: &Sel, context: ValId, minimum: Option<u64>) -> bool {
     check.prove(Request { block: s.cur_b, end: s.cur_k, context, minimum, true_cond: None })
 }
 
+fn proven_bool_condition(types: &[ValType], cond: ValId) -> Option<ValId> {
+    if types[cond.0 as usize] == ValType::Bool {
+        Some(cond)
+    } else {
+        None
+    }
+}
+
 fn defines_val(ins: &SsaInstr, v: ValId) -> bool {
     match ins {
         SsaInstr::ConstSmall { dst, .. }
@@ -124,14 +132,20 @@ impl Verifier<'_> {
         if !self.charge(request.end + 1) {
             return Check::Unknown;
         }
-        for ins in body.instrs[..request.end].iter().rev() {
-            match self.check_instr(&mut request, ins) {
-                Some(true) => return Check::Proven,
-                Some(false) => return Check::Unknown,
-                None => {}
+        let mut index = request.end;
+        let mut answer = None;
+        while index > 0 {
+            index -= 1;
+            answer = self.check_instr(&mut request, &body.instrs[index]);
+            if answer.is_some() {
+                break;
             }
         }
-        Check::Incoming(request)
+        match answer {
+            Some(true) => Check::Proven,
+            Some(false) => Check::Unknown,
+            None => Check::Incoming(request),
+        }
     }
 
     // A success can prove a shape directly; all aliases share mutable
@@ -161,9 +175,11 @@ impl Verifier<'_> {
                 _ => Some(false),
             };
         };
-        let input = args.first().copied();
+        let input = if args.is_empty() { None } else { Some(args[0]) };
         let same = input == Some(request.context);
-        let on_true = fail.is_none() && request.true_cond.is_some_and(|cond| dsts.as_slice() == [cond]);
+        let on_true = fail.is_none()
+            && dsts.len() == 1
+            && matches!(request.true_cond, Some(cond) if cond == dsts[0]);
         match op {
             PrimOp::BsEnsureAtLeast { bits, .. } | PrimOp::BsEnsureExactly { bits }
             | PrimOp::BsTestTail { bits } if same && on_true => {
@@ -174,7 +190,7 @@ impl Verifier<'_> {
             }
             PrimOp::BsEnsureAtLeast { .. } | PrimOp::BsEnsureExactly { .. } | PrimOp::BsTestTail { .. }
             | PrimOp::BsTestUnit { .. } | PrimOp::TypeTest(_) => None,
-            PrimOp::BsStartMatch if dsts.as_slice() == [request.context] => {
+            PrimOp::BsStartMatch if dsts.len() == 1 && dsts[0] == request.context => {
                 if request.minimum.is_none() {
                     return Some(true);
                 }
@@ -237,43 +253,53 @@ impl Verifier<'_> {
         // The plan counts every edge with multiplicity, including side exits.
         // If any incoming edge was not an ordinary terminator arm, no proof
         // that uses the entire source block is valid for this join.
-        for predecessor in (0..=last).rev() {
-            let Some(edges) = self.enqueue_edges(request, predecessor) else { return false };
+        let mut predecessor = last;
+        while let Some(edges) = self.enqueue_edges(request, predecessor) {
             found += edges;
-            if found == count {
+            if found == count || predecessor == 0 {
                 break;
             }
+            predecessor -= 1;
         }
         found == count
     }
 
     fn enqueue_edges(&mut self, request: Request, predecessor: usize) -> Option<u32> {
         let block = &self.f.blocks[predecessor];
-        let target = BlockId(request.block as u32);
         if !self.charge(1) {
             return None;
         }
         match &block.term {
             SsaTerm::Jump { target: to, args } => {
-                self.enqueue_edge(request, predecessor, *to, args, None).map(u32::from)
+                match self.enqueue_edge(request, predecessor, *to, args, None) {
+                    Some(found) => Some(found as u32),
+                    None => None,
+                }
             }
             SsaTerm::Branch { cond, then_bb, then_args, else_bb, else_args } => {
-                let proven = (self.f.val_types[cond.0 as usize] == ValType::Bool).then_some(*cond);
-                let yes = self.enqueue_edge(request, predecessor, *then_bb, then_args, proven)?;
-                let no = self.enqueue_edge(request, predecessor, *else_bb, else_args, None)?;
-                Some(u32::from(yes) + u32::from(no))
+                let proven = proven_bool_condition(&self.f.val_types, *cond);
+                let Some(yes) = self.enqueue_edge(request, predecessor, *then_bb, then_args, proven) else { return None };
+                let Some(no) = self.enqueue_edge(request, predecessor, *else_bb, else_args, None) else { return None };
+                Some(yes as u32 + no as u32)
             }
             SsaTerm::Switch { cases, default, default_args, .. } => {
                 if !self.charge(cases.len()) {
                     return None;
                 }
-                let mut count = u32::from(self.enqueue_edge(request, predecessor, *default, default_args, None)?);
-                for case in cases {
-                    if case.target == target {
-                        count += u32::from(self.enqueue_edge(request, predecessor, case.target, &case.args, None)?);
-                    }
+                let Some(default_found) = self.enqueue_edge(request, predecessor, *default, default_args, None) else {
+                    return None;
+                };
+                let mut count = default_found as u32;
+                let mut i = 0;
+                while i < cases.len() {
+                    let case = &cases[i];
+                    let Some(found) = self.enqueue_edge(request, predecessor, case.target, &case.args, None) else {
+                        break;
+                    };
+                    count += found as u32;
+                    i += 1;
                 }
-                Some(count)
+                if i == cases.len() { Some(count) } else { None }
             }
             _ => Some(0),
         }
@@ -290,8 +316,11 @@ impl Verifier<'_> {
         if target.0 as usize != request.block {
             return Some(false);
         }
-        let context = match self.f.blocks[request.block].params.iter().position(|&v| v == request.context) {
-            Some(index) => *args.get(index)?,
+        let context = match value_index(&self.f.blocks[request.block].params, request.context) {
+            Some(index) => {
+                let Some(&arg) = args.get(index) else { return None };
+                arg
+            }
             None => request.context,
         };
         if self.webs.of(context) != BS_WEB_NONE {
