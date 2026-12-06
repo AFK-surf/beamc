@@ -3712,23 +3712,48 @@ private theorem tail_emission_eq (state : FnLift) (target : ssa.lift.CallTarget)
   rw [endCall, terminate, Std.bind_assoc]
   simp only [bind_ok]
 
-def keepCall (state : FnLift) (target : ssa.lift.CallTarget) (args : alloc.vec.Vec ssa.ValId)
-    (exc : Option ssa.BlockId) (dst : ssa.ValId) :
-    Result (core.result.Result Unit CompileError × FnLift) := do
-  let ins ← ssa.lift.call_instr dst target args exc
-  let emitted ← FnLift.emit state ins
-  let cleared ← FnLift.clobber_x emitted
+def keepX0 (state : FnLift) (dst : ssa.ValId) (value : α) :
+    Result (core.result.Result α CompileError × FnLift) := do
+  let cleared ← FnLift.clobber_x state
   let (_, write) ← alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice (Option ssa.ValId))
     cleared.regs 0#usize
-  ok (.Ok (), { cleared with regs := write (some dst) })
+  ok (.Ok value, { cleared with regs := write (some dst) })
 
-theorem keep_call_relocated {base delta : U32} {source shifted after movedAfter : FnLift}
-    {target : ssa.lift.CallTarget} {args : alloc.vec.Vec ssa.ValId} {exc : Option ssa.BlockId} {dst : ssa.ValId}
+theorem keep_x0_relocated {base delta : U32} {source shifted after movedAfter : FnLift}
+    {dst : ssa.ValId} {value left right : α}
     (related : RelatedStates base delta source shifted)
-    (run : keepCall source target args exc dst = ok (.Ok (), after))
-    (movedRun : keepCall shifted target args exc dst = ok (.Ok (), movedAfter)) :
-    RelatedStates base delta after movedAfter := by
-  unfold keepCall at run movedRun
+    (run : keepX0 source dst value = ok (.Ok left, after))
+    (movedRun : keepX0 shifted dst value = ok (.Ok right, movedAfter)) :
+    right = left ∧ RelatedStates base delta after movedAfter := by
+  unfold keepX0 at run movedRun
+  obtain ⟨cleared, clear, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨movedCleared, movedClear, movedRun⟩ := (bind_eq_ok _ _ _).mp movedRun
+  have paired := clobber_x_relocated related clear movedClear
+  have regs := congrArg FnLift.regs paired.fields
+  change movedCleared.regs = cleared.regs at regs
+  obtain ⟨written, write, run⟩ := (bind_eq_ok _ _ _).mp run
+  rw [regs, write, bind_ok] at movedRun
+  obtain ⟨leftResult, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+  obtain ⟨rightResult, rfl⟩ := Prod.mk.inj (Result.ok_injective movedRun)
+  refine ⟨core.result.Result.Ok.inj (rightResult.symm.trans leftResult), ?_⟩
+  exact ⟨paired.originalBase, paired.shiftedBase,
+    congrArg (fun s : FnLift => { s with regs := written.2 (some dst) }) paired.fields,
+    paired.blockCount, paired.blocks⟩
+
+def keepResult (state : FnLift) (target : ssa.lift.CallTarget) (args : alloc.vec.Vec ssa.ValId)
+    (exc : Option ssa.BlockId) (dst : ssa.ValId) (value : α) :
+    Result (core.result.Result α CompileError × FnLift) := do
+  let ins ← ssa.lift.call_instr dst target args exc
+  let emitted ← FnLift.emit state ins
+  keepX0 emitted dst value
+
+theorem keep_result_relocated {base delta : U32} {source shifted after movedAfter : FnLift}
+    {target : ssa.lift.CallTarget} {args : alloc.vec.Vec ssa.ValId} {exc : Option ssa.BlockId} {dst : ssa.ValId}
+    {value left right : α} (related : RelatedStates base delta source shifted)
+    (run : keepResult source target args exc dst value = ok (.Ok left, after))
+    (movedRun : keepResult shifted target args exc dst value = ok (.Ok right, movedAfter)) :
+    right = left ∧ RelatedStates base delta after movedAfter := by
+  unfold keepResult at run movedRun
   obtain ⟨ins, make, run⟩ := (bind_eq_ok _ _ _).mp run
   rw [make, bind_ok] at movedRun
   have same : RebasedInstr base delta ins ins := by
@@ -3743,18 +3768,20 @@ theorem keep_call_relocated {base delta : U32} {source shifted after movedAfter 
       rfl
   obtain ⟨emitted, emit, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨movedEmitted, movedEmit, movedRun⟩ := (bind_eq_ok _ _ _).mp movedRun
-  obtain ⟨cleared, clear, run⟩ := (bind_eq_ok _ _ _).mp run
-  obtain ⟨movedCleared, movedClear, movedRun⟩ := (bind_eq_ok _ _ _).mp movedRun
-  have paired := clobber_x_relocated (emit_relocated related same emit movedEmit) clear movedClear
-  have regs := congrArg FnLift.regs paired.fields
-  change movedCleared.regs = cleared.regs at regs
-  obtain ⟨written, write, run⟩ := (bind_eq_ok _ _ _).mp run
-  rw [regs, write, bind_ok] at movedRun
-  obtain rfl := (Prod.mk.inj (Result.ok_injective run)).2.symm
-  obtain rfl := (Prod.mk.inj (Result.ok_injective movedRun)).2.symm
-  exact ⟨paired.originalBase, paired.shiftedBase,
-    congrArg (fun s : FnLift => { s with regs := written.2 (some dst) }) paired.fields,
-    paired.blockCount, paired.blocks⟩
+  exact keep_x0_relocated (emit_relocated related same emit movedEmit) run movedRun
+
+def keepCall (state : FnLift) (target : ssa.lift.CallTarget) (args : alloc.vec.Vec ssa.ValId)
+    (exc : Option ssa.BlockId) (dst : ssa.ValId) :
+    Result (core.result.Result Unit CompileError × FnLift) :=
+  keepResult state target args exc dst ()
+
+theorem keep_call_relocated {base delta : U32} {source shifted after movedAfter : FnLift}
+    {target : ssa.lift.CallTarget} {args : alloc.vec.Vec ssa.ValId} {exc : Option ssa.BlockId} {dst : ssa.ValId}
+    (related : RelatedStates base delta source shifted)
+    (run : keepCall source target args exc dst = ok (.Ok (), after))
+    (movedRun : keepCall shifted target args exc dst = ok (.Ok (), movedAfter)) :
+    RelatedStates base delta after movedAfter :=
+  (keep_result_relocated related run movedRun).2
 
 theorem x_args_eq {base delta : U32} {source shifted : FnLift}
     {input movedInput : LiftInput} (related : RelatedStates base delta source shifted)

@@ -75,7 +75,9 @@ import BeamcProofs.Sim.BeamToSsa.LiftProgram
 import BeamcProofs.Sim.BeamToSsa.LiftRegisters
 import BeamcProofs.Sim.BeamToSsa.LiftRelocCallFrame
 import BeamcProofs.Sim.BeamToSsa.LiftRelocData
+import BeamcProofs.Sim.BeamToSsa.LiftRelocFloat
 import BeamcProofs.Sim.BeamToSsa.LiftRelocMore
+import BeamcProofs.Sim.BeamToSsa.LiftRelocMsg
 import BeamcProofs.Sim.BeamToSsa.LiftScan
 import BeamcProofs.Sim.BeamToSsa.LiftSsaExt
 import BeamcProofs.Sim.MachToIsa.A64Program

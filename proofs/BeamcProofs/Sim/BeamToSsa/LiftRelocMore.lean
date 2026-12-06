@@ -1,4 +1,5 @@
-import BeamcProofs.Sim.BeamToSsa.LiftRelocCallFrame
+import BeamcProofs.Sim.BeamToSsa.LiftRelocFloat
+import BeamcProofs.Sim.BeamToSsa.LiftRelocMsg
 
 namespace BeamcProofs.Sim.BeamToSsa.LiftLiteral
 
@@ -416,20 +417,6 @@ theorem select_dispatch_relocated {base delta : U32} {source shifted after moved
   obtain ⟨selected, rfl⟩ := select_dispatch_parts found opcode run
   obtain ⟨movedSelected, rfl⟩ := select_dispatch_parts (sameCode ▸ found) opcode movedRun
   exact ⟨rfl, lift_select_relocated paired sameCode sameContext prepared selected movedSelected⟩
-
-private theorem prim0_relocated {base delta : U32} {source shifted after movedAfter : FnLift}
-    {op : ssa.PrimOp} {args : alloc.vec.Vec ssa.ValId} {edge : Option ssa.BlockId}
-    (paired : RelatedStates base delta source shifted)
-    (run : FnLift.prim0 source op args edge = ok after)
-    (movedRun : FnLift.prim0 shifted op args edge = ok movedAfter) :
-    RelatedStates base delta after movedAfter := by
-  unfold FnLift.prim0 at run movedRun
-  obtain ⟨ins, built, emitted⟩ := (bind_eq_ok _ _ _).mp run
-  rw [built, bind_ok] at movedRun
-  have shape : ins = .Prim (alloc.vec.Vec.new ssa.ValId) op args edge :=
-    (Result.ok_injective built).symm
-  subst ins
-  exact emit_relocated paired (by rfl) emitted movedRun
 
 private theorem raise_error_parts {state after : FnLift} {input : LiftInput}
     {reason : ssa.ValId} {index : Usize}
@@ -921,7 +908,8 @@ theorem runtime_raise_dispatch_relocated {base delta : U32} {source shifted afte
 
 /-- Opcode families whose relocation follows from a shared module context
 and the prepared literal-root bounds. Native record references also use
-`DataPoolRelocation` to preserve lookup of the root and its children. -/
+`DataPoolRelocation` to preserve lookup of the root and its children.
+Unboxed floating-point reads use its prepared pool prefix. -/
 def RelocatedOpcode (opcode : U16) : Prop :=
   NamedCallOpcode opcode ∨ NamedBifOpcode opcode ∨
     (opcode = 64#u16 ∨ opcode = 69#u16 ∨ opcode = 164#u16 ∨ opcode = 66#u16 ∨
@@ -936,7 +924,9 @@ def RelocatedOpcode (opcode : U16) : Prop :=
     (∃ raw : Bool, opcode = runtimeRaiseOpcode raw) ∨
     (∃ kind : DataOpcode, opcode = dataOpcode kind) ∨
     (∃ kind : IndirectOpcode, opcode = indirectOpcode kind) ∨
-    (∃ kind : FrameOpcode, opcode = frameOpcode kind)
+    (∃ kind : FrameOpcode, opcode = frameOpcode kind) ∨
+    (∃ kind : MessageOpcode, opcode = messageOpcode kind) ∨
+    (∃ kind : FloatOpcode, opcode = floatOpcode kind)
 
 /-- Only successful paired dispatches outside the proved cases require
 an additional relocation argument. -/
@@ -971,7 +961,7 @@ theorem dispatch_relocated_of_remaining {input shiftedInput : LiftInput} {base d
   · rcases covered with (call | zeroArg) | arguments |
       (move | cons | tuple | projection | list | ⟨head, consProjection⟩) |
       ⟨kind, comparison⟩ | ⟨kind, typeTest⟩ | ⟨kind, extended⟩ | handler | frame | metadata | (ret | jump | select) | ⟨kind, raised⟩ | tryCase | ⟨raw, runtimeRaise⟩ | ⟨kind, data⟩ |
-      ⟨kind, indirect⟩ | ⟨kind, frameExtra⟩
+      ⟨kind, indirect⟩ | ⟨kind, frameExtra⟩ | ⟨kind, message⟩ | ⟨kind, floating⟩
     · exact close (named_call_dispatch_relocated related sameCode sameContext found call run movedRun)
     · exact close (bif0_dispatch_relocated related sameCode sameContext found zeroArg run movedRun)
     · exact close (argument_bif_dispatch_relocated related sameCode sameContext extra atoms
@@ -998,6 +988,8 @@ theorem dispatch_relocated_of_remaining {input shiftedInput : LiftInput} {base d
     · exact close (data_dispatch_relocated related sameCode sameContext pool prepared found data run movedRun)
     · exact close (indirect_dispatch_relocated related sameCode sameContext prepared found indirect run movedRun)
     · exact close (frame_dispatch_relocated related sameCode sameContext prepared found frameExtra run movedRun)
+    · exact close (message_dispatch_relocated related sameCode sameContext extra prepared found message run movedRun)
+    · exact close (float_dispatch_relocated related sameCode sameContext pool prepared found floating run movedRun)
   · exact remaining index block ins before moved output movedOutput skip movedSkip found covered related run movedRun
 
 end BeamcProofs.Sim.BeamToSsa.LiftLiteral

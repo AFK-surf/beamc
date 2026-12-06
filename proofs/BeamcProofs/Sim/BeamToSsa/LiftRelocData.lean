@@ -72,6 +72,50 @@ theorem relocating_checked {base delta : U32}
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective movedRun)
   exact ⟨same paired read movedRead, paired⟩
 
+theorem relocating_fresh {base delta : U32} {fresh : FnLift → Result (α × FnLift)}
+    {next movedNext : α → FnLift → LiftResult β}
+    (introduce : ∀ {source shifted after movedAfter id movedId}, RelatedStates base delta source shifted →
+      fresh source = ok (id, after) → fresh shifted = ok (movedId, movedAfter) →
+      movedId = id ∧ RelatedStates base delta after movedAfter)
+    (rest : ∀ id, RelocatingStep base delta (next id) (movedNext id)) :
+    RelocatingStep base delta (fun state => do let (id, ready) ← fresh state; next id ready)
+      (fun state => do let (id, ready) ← fresh state; movedNext id ready) := by
+  intro _ _ _ _ _ _ paired run movedRun
+  obtain ⟨⟨_, _⟩, added, continued⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨⟨_, _⟩, movedAdded, movedContinued⟩ := (bind_eq_ok _ _ _).mp movedRun
+  obtain ⟨rfl, paired⟩ := introduce paired added movedAdded
+  exact rest _ paired continued movedContinued
+
+theorem done_step_relocates {base delta : U32} (result : α) :
+    RelocatingStep base delta (fun s => ok (.Ok result, s)) (fun s => ok (.Ok result, s)) := by
+  intro source shifted after movedAfter value movedValue paired run movedRun
+  obtain ⟨first, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+  obtain ⟨second, rfl⟩ := Prod.mk.inj (Result.ok_injective movedRun)
+  exact ⟨core.result.Result.Ok.inj (second.symm.trans first), paired⟩
+
+theorem checked_eq_relocates {base delta : U32}
+    {left right : FnLift → Result (core.result.Result α CompileError)}
+    (same : ∀ {source shifted}, RelatedStates base delta source shifted → left source = right shifted) :
+    RelocatingStep base delta (fun s => checkedStep (left s) s) (fun s => checkedStep (right s) s) :=
+  relocating_checked (left := left) (right := right) (by
+    intro _ _ _ _ paired run movedRun
+    rw [← same paired] at movedRun
+    exact core.result.Result.Ok.inj (Result.ok_injective (movedRun.symm.trans run)))
+
+theorem prim0_relocated {base delta : U32} {source shifted after movedAfter : FnLift}
+    {op : ssa.PrimOp} {args : alloc.vec.Vec ssa.ValId} {edge : Option ssa.BlockId}
+    (paired : RelatedStates base delta source shifted)
+    (run : FnLift.prim0 source op args edge = ok after)
+    (movedRun : FnLift.prim0 shifted op args edge = ok movedAfter) :
+    RelatedStates base delta after movedAfter := by
+  unfold FnLift.prim0 at run movedRun
+  obtain ⟨ins, built, emitted⟩ := (bind_eq_ok _ _ _).mp run
+  rw [built, bind_ok] at movedRun
+  have shape : ins = .Prim (alloc.vec.Vec.new ssa.ValId) op args edge :=
+    (Result.ok_injective built).symm
+  subst ins
+  exact emit_relocated paired (by rfl) emitted movedRun
+
 theorem relocating_read {base delta : U32} {input shiftedInput : LiftInput}
     (sameContext : input.mc = shiftedInput.mc)
     (prepared : ∀ state k root, FnLift.lit_root state input k = ok root → root.val < base.val)
