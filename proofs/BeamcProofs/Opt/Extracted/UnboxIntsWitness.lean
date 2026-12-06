@@ -547,7 +547,7 @@ theorem intPhi_target_proj :
     CoreToFullSsa.program intPhiTargetProg noExternal = some intPhiTarget :=
   (Option.some_get _).symm
 
-private theorem intPhi_factsInductive :
+private def intPhi_factsInductive :
     IntFactsInductive intPhiFn intPhiFacts 0#usize := by
   have hnoRange : ∀ (v : ssa.ValId) (vf : witness.ValFact) (lo hi : I64),
       opt.facts.Facts.val intPhiFacts 0#usize v = ok vf →
@@ -572,12 +572,11 @@ private theorem intPhi_factsInductive :
           exact hvf.symm
       · simp at hvf; exact hvf.symm
     subst hvfAny; simp [opt.facts.int_range] at hrg
-  exact {
-    constRange := fun _ _ _ _ _ vf lo hi hvf hrg => False.elim (hnoRange _ vf lo hi hvf hrg)
-    boxRange := fun _ _ _ _ _ vf lo hi hvf hrg => False.elim (hnoRange _ vf lo hi hvf hrg)
-    arithRange := fun _ _ _ _ _ _ _ _ vf lo hi hvf hrg => False.elim (hnoRange _ vf lo hi hvf hrg)
-    paramRange := fun _ _ _ _ _ _ _ _ _ _ _ _ _ vf lo hi hvf hrg => False.elim (hnoRange _ vf lo hi hvf hrg)
-  }
+  exact IntFactsInductive.ofNoRanges k_int_def_sites (by rfl)
+    (by intro blk hblk c t1 a1 t2 a2 hbr
+        simp [intPhiFn] at hblk
+        rcases hblk with rfl | rfl <;> simp [intPhiBlk0, intPhiBlk1] at hbr)
+    hnoRange
 
 theorem intPhi_wf : UnboxIntsProgramWf intPhiProg 0#usize intPhiFacts noExternal := {
   idMatchesIndex := by
@@ -653,7 +652,7 @@ theorem intPhi_wf : UnboxIntsProgramWf intPhiProg 0#usize intPhiFacts noExternal
   factsInductive := by
     intro f hf
     have hfEq : intPhiFn = f := by simpa [intPhiProg] using hf
-    subst hfEq; exact intPhi_factsInductive
+    subst hfEq; exact ⟨intPhi_factsInductive⟩
 }
 
 /-- **End-to-end zero-callback `ProductionOptStage` instantiation for `opt.unbox.unbox_ints`**,

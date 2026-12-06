@@ -408,6 +408,56 @@ private theorem unboxIntsRegs_edge_write (env : UnboxIntsEnv edit hpwf hsrc htgt
         (env.hmasksIff dst.val k hdstLtM).mpr ⟨UScalar.cast .Usize pS, by rw [cast_usize]; exact hpSLt,
           hknP, by rw [cast_usize]; exact hkP, dstU, kU, rfl, rfl, by rw [cast_usize]; exact hdefP⟩
       rw [hmask] at hbind; exact hbind
+  have hreachDst : env.dom.reach dst.val 0 := by
+    have hedgeJ : Bsm.TermJumpEdge oldBlk.term dst oldArgs.val := by
+      rcases hedge with h | ⟨c, t1, a1, t2, a2, h, ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩⟩
+      · rw [h]; exact .jump
+      · rw [h]; exact .branchYes
+      · rw [h]; exact .branchNo
+    exact env.dom.reach_step_jump b oldBlk dst oldDst oldArgs.val hold hedgeJ holdDst hregs.reach
+  have hEdgeFacts : env.factsInd.exec dst.val ∧
+      ∀ (k : Nat) (pS aS : ssa.ValId),
+        oldDst.params.val[k]? = some pS → oldArgs.val[k]? = some aS →
+        ∀ vfP loP hiP, opt.facts.Facts.val facts fi pS = ok vfP →
+          opt.facts.int_range vfP = ok (some (loP, hiP)) →
+          ∃ vfA loA hiA,
+            opt.facts.Facts.val facts fi aS = ok vfA ∧
+            opt.facts.int_range vfA = ok (some (loA, hiA)) ∧
+            loP.val ≤ loA.val ∧ hiA.val ≤ hiP.val := by
+    rcases hedge with hjump | ⟨c, t1, a1, t2, a2, hbr, hArm⟩
+    · obtain ⟨rf, hrf, hpr⟩ := env.factsInd.paramRange b oldBlk opt.ir.ARM_JUMP dst oldArgs oldDst
+        hold hregs.exec (Or.inl ⟨hjump, rfl⟩) holdDst
+      have hrfNew : rf = { vals := Array.repeat 3#usize core.num.U32.MAX, facts := Array.repeat 3#usize witness.ValFact.Any, n := 0#usize, feasible := true } := by
+        simp only [opt.facts.refine_arm, hjump, opt.facts.EdgeRefine.new, Result.ok.injEq] at hrf
+        exact hrf.symm
+      have ⟨hexecD, hargRange⟩ := hpr (by rw [hrfNew])
+      refine ⟨hexecD, fun k pS aS hpS haS vfP loP hiP hvfP hrgP => ?_⟩
+      obtain ⟨vfA, loA, hiA, hEA, hrgA, hloLe, hhiLe⟩ := hargRange k pS aS hpS haS vfP loP hiP hvfP hrgP
+      obtain ⟨vfA', hEA', hvalA⟩ := edge_arg_fact_of_n_zero (rf := rf) env.factsInd.valsEq (by rw [hrfNew]) aS
+      cases Result.ok_injective (hEA.symm.trans hEA')
+      exact ⟨vfA, loA, hiA, hvalA, hrgA, hloLe, hhiLe⟩
+    · rcases hArm with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+      · obtain ⟨rf, hrf, hpr⟩ := env.factsInd.paramRange b oldBlk opt.ir.ARM_THEN dst oldArgs oldDst
+          hold hregs.exec (Or.inr ⟨c, dst, oldArgs, t2, a2, hbr, Or.inl ⟨rfl, rfl, rfl⟩⟩) holdDst
+        obtain ⟨hfeas, hunref⟩ := env.factsInd.branchEdgeUnrefined b oldBlk c dst oldArgs t2 a2
+          opt.ir.ARM_THEN dst oldArgs rf hold hregs.exec hbr (Or.inl ⟨rfl, rfl, rfl⟩) hrf
+        have ⟨hexecD, hargRange⟩ := hpr hfeas
+        refine ⟨hexecD, fun k pS aS hpS haS vfP loP hiP hvfP hrgP => ?_⟩
+        obtain ⟨af, loR, hiR, hEA, hrgR, hloP, hhiP⟩ := hargRange k pS aS hpS haS vfP loP hiP hvfP hrgP
+        obtain ⟨vfA, loA, hiA, hvalA, hrgA, hloR, hhiR⟩ :=
+          hunref aS (List.mem_of_getElem? haS) af loR hiR hEA hrgR
+        exact ⟨vfA, loA, hiA, hvalA, hrgA, le_trans hloP hloR, le_trans hhiR hhiP⟩
+      · obtain ⟨rf, hrf, hpr⟩ := env.factsInd.paramRange b oldBlk opt.ir.ARM_ELSE dst oldArgs oldDst
+          hold hregs.exec (Or.inr ⟨c, t1, a1, dst, oldArgs, hbr, Or.inr ⟨rfl, rfl, rfl⟩⟩) holdDst
+        obtain ⟨hfeas, hunref⟩ := env.factsInd.branchEdgeUnrefined b oldBlk c t1 a1 dst oldArgs
+          opt.ir.ARM_ELSE dst oldArgs rf hold hregs.exec hbr (Or.inr ⟨rfl, rfl, rfl⟩) hrf
+        have ⟨hexecD, hargRange⟩ := hpr hfeas
+        refine ⟨hexecD, fun k pS aS hpS haS vfP loP hiP hvfP hrgP => ?_⟩
+        obtain ⟨af, loR, hiR, hEA, hrgR, hloP, hhiP⟩ := hargRange k pS aS hpS haS vfP loP hiP hvfP hrgP
+        obtain ⟨vfA, loA, hiA, hvalA, hrgA, hloR, hhiR⟩ :=
+          hunref aS (List.mem_of_getElem? haS) af loR hiR hEA hrgR
+        exact ⟨vfA, loA, hiA, hvalA, hrgA, le_trans hloP hloR, le_trans hhiR hhiP⟩
+  obtain ⟨hexecDst, hparamRangeDirect⟩ := hEdgeFacts
   -- Step-by-step argument reader & relation
   have hreadStep : ∀ (k : Nat) (pS aS pT aT : ssa.ValId),
       oldDst.params.val[k]? = some pS → oldArgs.val[k]? = some aS →
@@ -415,7 +465,9 @@ private theorem unboxIntsRegs_edge_write (env : UnboxIntsEnv edit hpwf hsrc htgt
       ∀ vT, (CoreToFullSsa.operand env.entry aT).read rT = some vT →
       ∃ vS, (CoreToFullSsa.operand env.entry aS).read rS = some vS ∧
         ((¬ (pS.val < edit.analysis.original.val_types.val.length ∧ Known edit.analysis.live pS ∧
-              edit.analysis.kinds.val[pS.val]? = some .Param) ∧ pT = pS ∧ vS = vT) ∨
+              edit.analysis.kinds.val[pS.val]? = some .Param) ∧ pT = pS ∧ vS = vT ∧
+            (∀ a : Int64, vS = .i64 a → ∀ vf lo hi, opt.facts.Facts.val facts fi pS = ok vf →
+              opt.facts.int_range vf = ok (some (lo, hi)) → lo.val ≤ a.toInt ∧ a.toInt ≤ hi.val)) ∨
          (pS.val < edit.analysis.original.val_types.val.length ∧ Known edit.analysis.live pS ∧
           edit.analysis.kinds.val[pS.val]? = some .Param ∧
           edit.shadow.val[pS.val]? = some pT ∧
@@ -444,7 +496,7 @@ private theorem unboxIntsRegs_edge_write (env : UnboxIntsEnv edit hpwf hsrc htgt
         | Box r0 =>
           have hrEq : aT = r0 := Option.some.inj (hshA.symm.trans (env.shadow_of_known_box hknA hka))
           subst hrEq
-          have havA := env.dom.term_arg_avail b oldBlk dst oldArgs k aS aT hold hedge haS
+          have havA := env.dom.term_arg_avail b oldBlk dst oldArgs k aS aT hold hedge hregs.reach haS
             (env.boxDef_of_kind_box haSLt hka)
           exact hregs.boxShadowInv aS aT hknA hka havA
         | No | Const _ | Arith _ _ _ | Param =>
@@ -458,14 +510,8 @@ private theorem unboxIntsRegs_edge_write (env : UnboxIntsEnv edit hpwf hsrc htgt
         refine ⟨.int a.toInt, hsEq, Or.inr ⟨hpSLt, hknP, hkP, hshP, ⟨pT, hboxMem, rfl⟩, ⟨a, rfl, rfl, ?_⟩⟩⟩
         intro vf lo hi hvf hrg
         have hrgA := hregs.rangeInv aS aT a hknA hshA (fun r0 hr0 =>
-          env.dom.term_arg_avail b oldBlk dst oldArgs k aS r0 hold hedge haS (env.boxDef_of_kind_box haSLt hr0)) htEq
-        have hpr := env.factsInd.paramRange b oldBlk dst oldArgs oldDst k pS aS hold
-          (by rcases hedge with h | ⟨c, t1, a1, t2, a2, h, ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩⟩
-              · left; exact h
-              · right; exact ⟨c, dst, oldArgs, t2, a2, h, Or.inl ⟨rfl, rfl⟩⟩
-              · right; exact ⟨c, t1, a1, dst, oldArgs, h, Or.inr ⟨rfl, rfl⟩⟩)
-          holdDst hpS haS vf lo hi hvf hrg
-        obtain ⟨vfa, loA, hiA, hvfa, hrgA', hloLe, hhiLe⟩ := hpr
+          env.dom.term_arg_avail b oldBlk dst oldArgs k aS r0 hold hedge hregs.reach haS (env.boxDef_of_kind_box haSLt hr0)) htEq
+        obtain ⟨vfa, loA, hiA, hvfa, hrgA', hloLe, hhiLe⟩ := hparamRangeDirect k pS aS hpS haS vf lo hi hvf hrg
         have ⟨h1, h2⟩ := hrgA vfa loA hiA hvfa hrgA'
         exact ⟨le_trans hloLe h1, le_trans h2 hhiLe⟩
     · have hpTEq : pT = pS := Option.some.inj ((hparamsEq ▸ hpT).symm.trans hnewSame)
@@ -478,7 +524,15 @@ private theorem unboxIntsRegs_edge_write (env : UnboxIntsEnv edit hpwf hsrc htgt
         | keep _ => rfl
       subst haTEq
       have hreadEq := env.operand_read_agree hregs haSLt
-      exact ⟨vT, hreadEq.trans hvT, Or.inl ⟨hnotP', hpTEq, rfl⟩⟩
+      refine ⟨vT, hreadEq.trans hvT, Or.inl ⟨hnotP', hpTEq, rfl, ?_⟩⟩
+      intro a hvEq vf lo hi hvf hrg
+      have hsRead : rS (CoreToFullSsa.slot env.entry aT) = some (.i64 a) := by
+        have h := hreadEq.trans hvT
+        simp only [CoreToFullSsa.operand, Operand.read] at h
+        rw [hvEq] at h; exact h
+      obtain ⟨vfa, loA, hiA, hvfa, hrgA', hloLe, hhiLe⟩ := hparamRangeDirect k pS aT hpS haS vf lo hi hvf hrg
+      have ⟨h1, h2⟩ := hregs.i64RangeInv aT a hsRead vfa loA hiA hvfa hrgA'
+      exact ⟨le_trans hloLe h1, le_trans h2 hhiLe⟩
   -- Initial `UnboxIntsPrologueRegs env dst.val hbmDst.boxes 0 rS rT` before writing edge args
   -- Wait: `pendingReady` on `(rS, rT)` only needs to hold AFTER all edge args are written!
   -- So we prove by induction over the prefix `0..m` that `agreeNonPending`, `shadowInv`, `boxShadowInv`, `rangeInv`
@@ -512,7 +566,7 @@ private theorem unboxIntsRegs_edge_write (env : UnboxIntsEnv edit hpwf hsrc htgt
     (List.nodup_append.mp ((List.nodup_flatMap.mp huniq).1 oldDst (List.mem_of_getElem? holdDst))).1
   have hstepJumpAvail : ∀ v raw, IsIntBoxDef edit.analysis.original v raw →
       env.dom.avail dst.val 0 v → env.dom.avail b oldBlk.instrs.val.length v :=
-    fun v raw hbd hav => env.dom.step_jump b oldBlk dst oldArgs v raw hold hedge hbd hav
+    fun v raw hbd hav => env.dom.step_jump b oldBlk dst oldDst oldArgs v raw hold hedge holdDst hregs.reach hbd hav
   -- Invariant over writing edge arguments from index `k` onwards
   let EdgeInv (k : Nat) (curS curT : RegFile) : Prop :=
     (∀ s < env.entry.length + edit.analysis.original.val_types.val.length,
@@ -539,9 +593,13 @@ private theorem unboxIntsRegs_edge_write (env : UnboxIntsEnv edit hpwf hsrc htgt
       (∀ r, edit.analysis.kinds.val[v.val]? = some (.Box r) → env.dom.avail dst.val 0 v) →
       curT (CoreToFullSsa.slot env.entry raw) = some (.i64 a) →
       ∀ vf lo hi, opt.facts.Facts.val facts fi v = ok vf →
+        opt.facts.int_range vf = ok (some (lo, hi)) → lo.val ≤ a.toInt ∧ a.toInt ≤ hi.val) ∧
+    (∀ (v : ssa.ValId) (a : Int64),
+      curS (CoreToFullSsa.slot env.entry v) = some (.i64 a) →
+      ∀ vf lo hi, opt.facts.Facts.val facts fi v = ok vf →
         opt.facts.int_range vf = ok (some (lo, hi)) → lo.val ≤ a.toInt ∧ a.toInt ≤ hi.val)
   have hinitInv : EdgeInv 0 rS rT := by
-    refine ⟨fun s hs _ => hregs.agree s hs, fun _ _ _ _ ⟨j, hj, _⟩ => by omega, hregs.shadowInv, ?_, ?_⟩
+    refine ⟨fun s hs _ => hregs.agree s hs, fun _ _ _ _ ⟨j, hj, _⟩ => by omega, hregs.shadowInv, ?_, ?_, hregs.i64RangeInv⟩
     · intro v raw hkn hkBox hav
       obtain ⟨hvLt, _, _, _⟩ := env.known_kind hkn
       exact hregs.boxShadowInv v raw hkn hkBox (hstepJumpAvail v raw (env.boxDef_of_kind_box hvLt hkBox) hav)
@@ -587,14 +645,14 @@ private theorem unboxIntsRegs_edge_write (env : UnboxIntsEnv edit hpwf hsrc htgt
           have ⟨hpTAt, haTAt⟩ := hTzip 0 pT aT rfl rfl
           rw [Nat.add_zero] at hpSAt haSAt hpTAt haTAt
           obtain ⟨vS, hvS, hcase⟩ := hreadStep k pS aS pT aT hpSAt haSAt hpTAt haTAt vT hvT
-          rcases hcur with ⟨hAg, hPend, hSh, hBoxSh, hRg⟩
+          rcases hcur with ⟨hAg, hPend, hSh, hBoxSh, hRg, hI64⟩
           have hcurNext : EdgeInv (k + 1)
               (curS.write (CoreToFullSsa.slot env.entry pS) vS)
               (curT.write (CoreToFullSsa.slot env.entry pT) vT) := by
-            rcases hcase with ⟨hnotP, hpTEq, rfl⟩ | ⟨hpSLt, hknP, hkP, hshP, ⟨_, hboxMem, _⟩, ⟨aVal, rfl, rfl, hrgAVal⟩⟩
+            rcases hcase with ⟨hnotP, hpTEq, rfl, hi64PS⟩ | ⟨hpSLt, hknP, hkP, hshP, ⟨_, hboxMem, _⟩, ⟨aVal, rfl, rfl, hrgAVal⟩⟩
             · rw [hpTEq]
               have ⟨hpSLt, hpSNotKn⟩ := hnotKnownOfNotParam hpSAt hnotP
-              refine ⟨?_, ?_, ?_, ?_, ?_⟩
+              refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
               · intro s hs hnotB
                 by_cases hsp : s = CoreToFullSsa.slot env.entry pS
                 · subst hsp; simp [RegFile.write]
@@ -624,7 +682,7 @@ private theorem unboxIntsRegs_edge_write (env : UnboxIntsEnv edit hpwf hsrc htgt
                 have hneV : CoreToFullSsa.slot env.entry v ≠ CoreToFullSsa.slot env.entry pS := fun h =>
                   hpSNotKn (CoreToFullSsa.slot_injective env.entry h ▸ hknV)
                 obtain ⟨hvLt, _, _, _⟩ := env.known_kind hknV
-                have hnotPar := env.dom.box_raw_not_param_at_avail dst.val oldDst v raw holdDst
+                have hnotPar := env.dom.box_raw_not_param_at_avail dst.val oldDst v raw holdDst hreachDst
                   (env.boxDef_of_kind_box hvLt hkBox) havV
                 have hneR : CoreToFullSsa.slot env.entry raw ≠ CoreToFullSsa.slot env.entry pS := fun h =>
                   hnotPar (CoreToFullSsa.slot_injective env.entry h ▸ List.mem_of_getElem? hpSAt)
@@ -636,7 +694,7 @@ private theorem unboxIntsRegs_edge_write (env : UnboxIntsEnv edit hpwf hsrc htgt
                 | Box r0 =>
                   have hrEq : raw = r0 := Option.some.inj (hshV.symm.trans (env.shadow_of_known_box hknV hkv))
                   subst hrEq
-                  have hnotPar := env.dom.box_raw_not_param_at_avail dst.val oldDst v raw holdDst
+                  have hnotPar := env.dom.box_raw_not_param_at_avail dst.val oldDst v raw holdDst hreachDst
                     (env.boxDef_of_kind_box hvLt hkv) (havV raw hkv)
                   have hneR : CoreToFullSsa.slot env.entry raw ≠ CoreToFullSsa.slot env.entry pS := fun h =>
                     hnotPar (CoreToFullSsa.slot_injective env.entry h ▸ List.mem_of_getElem? hpSAt)
@@ -648,6 +706,15 @@ private theorem unboxIntsRegs_edge_write (env : UnboxIntsEnv edit hpwf hsrc htgt
                     env.shadow_slot_ne_orig hknV hnbV hshV hpSLt
                   simp only [RegFile.write, ite_eq_right (Ne.symm hneR)] at htV
                   exact hRg v raw a hknV hshV havV htV
+              · intro v a hsV vf lo hi hvf hrg
+                by_cases hvEq : v = pS
+                · subst hvEq
+                  simp [RegFile.write] at hsV
+                  exact hi64PS a hsV vf lo hi hvf hrg
+                · have hne : CoreToFullSsa.slot env.entry v ≠ CoreToFullSsa.slot env.entry pS :=
+                    fun h => hvEq (CoreToFullSsa.slot_injective env.entry h)
+                  simp [RegFile.write, Ne.symm hne] at hsV
+                  exact hI64 v a hsV vf lo hi hvf hrg
             · -- Masked param `pS` with `shadow[pS] = some pT`, `.BoxI64 pS pT ∈ hbmDst.boxes`
               have hnbP : ∀ r0, edit.analysis.kinds.val[pS.val]? ≠ some (.Box r0) := by intro r0 h; rw [hkP] at h; cases h
               obtain ⟨idxB, hidxBLt, hidxBEq⟩ := List.getElem_of_mem hboxMem
@@ -659,7 +726,7 @@ private theorem unboxIntsRegs_edge_write (env : UnboxIntsEnv edit hpwf hsrc htgt
                 cases Option.some.inj (hshP.symm.trans hr')
                 rw [Unbox.UnboxEnv.slot_not_in_entry env.entry (env.shadow_not_in_entry hknP hnbP hshP)] at heq
                 omega
-              refine ⟨?_, ?_, ?_, ?_, ?_⟩
+              refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
               · intro s hs hnotB
                 have hneS : s ≠ CoreToFullSsa.slot env.entry pS := hnotB idxB pS pT hboxAt
                 have hneT : s ≠ CoreToFullSsa.slot env.entry pT := hpTNeOrig s hs
@@ -736,6 +803,13 @@ private theorem unboxIntsRegs_edge_write (env : UnboxIntsEnv edit hpwf hsrc htgt
                       hvEq (env.shadow_slot_inj hknV hknP hnbV hnbP hshV hshP h)
                     simp only [RegFile.write, ite_eq_right (Ne.symm hneT)] at htV
                     exact hRg v raw a hknV hshV havV htV
+              · intro v a hsV vf lo hi hvf hrg
+                by_cases hvEq : v = pS
+                · subst hvEq; simp [RegFile.write] at hsV
+                · have hne : CoreToFullSsa.slot env.entry v ≠ CoreToFullSsa.slot env.entry pS :=
+                    fun h => hvEq (CoreToFullSsa.slot_injective env.entry h)
+                  simp [RegFile.write, Ne.symm hne] at hsV
+                  exact hI64 v a hsV vf lo hi hvf hrg
           obtain ⟨ltRest, hreadS', hfinal⟩ := ih (k + 1) restAS restPT restAT
             (fun j p a hp ha => by simpa [Nat.add_assoc, Nat.add_comm 1 j] using hSzip (j + 1) p a hp ha)
             (fun j p a hp ha => by simpa [Nat.add_assoc, Nat.add_comm 1 j] using hTzip (j + 1) p a hp ha)
@@ -750,8 +824,8 @@ private theorem unboxIntsRegs_edge_write (env : UnboxIntsEnv edit hpwf hsrc htgt
     (fun j p a hp ha => ⟨by simpa using hp, by simpa using ha⟩)
     (fun j p a hp ha => ⟨by simpa using hp, by simpa using ha⟩)
     hlenS hlenT hlenEq rS rT hinitInv right hreadT
-  rcases hfin with ⟨hAg, hPend, hSh, hBoxSh, hRg⟩
-  refine ⟨left, hreadS, ⟨Nat.zero_le _, ?_, ?_, hSh, hBoxSh, hRg⟩⟩
+  rcases hfin with ⟨hAg, hPend, hSh, hBoxSh, hRg, hI64⟩
+  refine ⟨left, hreadS, ⟨hreachDst, hexecDst, Nat.zero_le _, ?_, ?_, hSh, hBoxSh, hRg, hI64⟩⟩
   · intro s hs hnotP; exact hAg s hs (fun idx p raw hget => hnotP idx p raw (Nat.zero_le _) hget)
   · intro idx p raw _ hget a ht
     obtain ⟨_, _, heq, hpMem, _, _, _, _⟩ := hbmDst.paramEmit.boxes_origin (List.mem_of_getElem? hget)
@@ -2111,15 +2185,15 @@ theorem ProductionOptStage.ofUnboxConcrete {contract : ProgramPassContract}
       ∃ mid : FullSsa.Program,
         CoreToFullSsa.program stages.ints external = some mid ∧
         UnboxScalar.NoConversion stages.ints fi stages.intFacts ∧
-        UnboxScalar.NoSqrt stages.converted fi stages.conversionFacts ∧
-        UnboxScalar.NoTrunc stages.squareRoot fi stages.squareRootFacts ∧
-        Unbox.UnboxFloatsProgramWf stages.compared fi external) :
+        UnboxScalar.NoSqrt stages.ints fi stages.intFacts ∧
+        UnboxScalar.NoTrunc stages.ints fi stages.intFacts ∧
+        Unbox.UnboxFloatsProgramWf stages.ints fi external) :
     ProductionOptStage contract source target := by
   obtain ⟨stages⟩ := UnboxScalar.production run
   obtain ⟨mid, hmidLink, hconv, hsqrt, htrunc, hpwfF⟩ := hmid stages
-  have h1 := (UnboxScalar.float_conv_unchanged hconv stages.conversionRun).2.1
-  have h2 := (UnboxScalar.sqrt_unchanged hsqrt stages.squareRootRun).2.1
-  have h3 := (UnboxScalar.trunc_unchanged htrunc stages.truncRun).2.1
+  obtain ⟨_, h1, hf1⟩ := UnboxScalar.float_conv_unchanged hconv stages.conversionRun
+  obtain ⟨_, h2, hf2⟩ := UnboxScalar.sqrt_unchanged (by rw [h1, hf1]; exact hsqrt) stages.squareRootRun
+  obtain ⟨_, h3, hf3⟩ := UnboxScalar.trunc_unchanged (by rw [h2, hf2, h1, hf1]; exact htrunc) stages.truncRun
   have htrLink : CoreToFullSsa.program stages.truncated external = some mid := by
     rw [h3, h2, h1]; exact hmidLink
   have hcmp := UnboxScalar.no_comparison_of_projection (fi := fi) (facts := stages.truncFacts) htrLink
@@ -2128,7 +2202,7 @@ theorem ProductionOptStage.ofUnboxConcrete {contract : ProgramPassContract}
   have s1 : ProductionOptStage contract source mid :=
     .ofUnboxIntsConcrete stages.intRun sourceLink hmidLink hpwfInt
   have s2 : ProductionOptStage contract mid target :=
-    .ofUnboxFloatsConcrete stages.floatRun (by rw [heq]; exact hmidLink) targetLink hpwfF
+    .ofUnboxFloatsConcrete stages.floatRun (by rw [heq]; exact hmidLink) targetLink (by rw [heq]; exact hpwfF)
   exact ⟨fun runtime hc => (ProductionPipeline.single s1 |>.append (ProductionPipeline.single s2)).sound runtime hc⟩
 
 end BeamcProofs.Opt.FullPassSound

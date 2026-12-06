@@ -149,6 +149,10 @@ theorem unboxIntsRegs_write_plain_list (env : UnboxIntsEnv edit hpwf hsrc htgt)
     (hdsSub : ∀ d ∈ ds, d ∈ verifierDestinations ins)
     (hdsPlain : ∀ d ∈ ds, d.val < edit.analysis.original.val_types.val.length ∧
       ¬ Known edit.analysis.live d)
+    (hi64List : ∀ d v, (d, v) ∈ ds.zip vals → ∀ a : Int64, v = .i64 a →
+      ∀ vf lo hi, opt.facts.Facts.val facts fi d = ok vf →
+        opt.facts.int_range vf = ok (some (lo, hi)) →
+        lo.val ≤ a.toInt ∧ a.toInt ≤ hi.val)
     (hregs : env.UnboxIntsRegs b pos rS rT) :
     env.UnboxIntsRegs b (pos + 1)
       (writeArguments rS ((ds.map (CoreToFullSsa.slot env.entry)).zip vals))
@@ -164,11 +168,15 @@ theorem unboxIntsRegs_write_plain_list (env : UnboxIntsEnv edit hpwf hsrc htgt)
       d ∈ verifierDestinations ins →
       d.val < edit.analysis.original.val_types.val.length →
       ¬ Known edit.analysis.live d →
+      (∀ a : Int64, v = .i64 a →
+        ∀ vf lo hi, opt.facts.Facts.val facts fi d = ok vf →
+          opt.facts.int_range vf = ok (some (lo, hi)) →
+          lo.val ≤ a.toInt ∧ a.toInt ≤ hi.val) →
       env.UnboxIntsRegs b (pos + 1) sR tR →
       env.UnboxIntsRegs b (pos + 1)
         (sR.write (CoreToFullSsa.slot env.entry d) v)
         (tR.write (CoreToFullSsa.slot env.entry d) v) := by
-    intro sR tR d val hdIn hdLt hdNotKn hr
+    intro sR tR d val hdIn hdLt hdNotKn hi64V hr
     have hslotNe : ∀ (w raw : ssa.ValId), Known edit.analysis.live w →
         (∀ r, edit.analysis.kinds.val[w.val]? ≠ some (.Box r)) →
         edit.shadow.val[w.val]? = some raw →
@@ -184,9 +192,9 @@ theorem unboxIntsRegs_write_plain_list (env : UnboxIntsEnv edit hpwf hsrc htgt)
       intro w raw hkn hkBox hav heq
       obtain ⟨hwLt, _, _, _⟩ := env.known_kind hkn
       have hbd := env.boxDef_of_kind_box hwLt hkBox
-      have hrawNotIn := (env.dom.step_nonbox_kill b pos blk ins w raw hblk hins hbd (hnoBox w raw) hav).2
+      have hrawNotIn := (env.dom.step_nonbox_kill b pos blk ins w raw hblk hins hregs.reach hbd (hnoBox w raw) hav).2
       exact hrawNotIn (slot_inj hentryNodup heq ▸ hdIn)
-    refine ⟨?_, ?_, ?_, ?_⟩
+    refine ⟨hr.reach, hr.exec, ?_, ?_, ?_, ?_, ?_⟩
     · intro s hs
       by_cases hsd : s = CoreToFullSsa.slot env.entry d
       · subst hsd; simp [RegFile.write]
@@ -210,6 +218,15 @@ theorem unboxIntsRegs_write_plain_list (env : UnboxIntsEnv edit hpwf hsrc htgt)
           intro r h; rw [hkAt] at h; cases h
         simp [RegFile.write, Ne.symm (hslotNe w raw hkn hnb hraw)] at ht
         exact hr.rangeInv w raw a hkn hraw hav ht
+    · intro w a hs vf lo hi hvf hrg
+      by_cases hwd : w = d
+      · subst hwd
+        simp [RegFile.write] at hs
+        exact hi64V a hs vf lo hi hvf hrg
+      · have hne : CoreToFullSsa.slot env.entry w ≠ CoreToFullSsa.slot env.entry d :=
+          fun h => hwd (slot_inj hentryNodup h)
+        simp [RegFile.write, Ne.symm hne] at hs
+        exact hr.i64RangeInv w a hs vf lo hi hvf hrg
   clear hregs
   induction ds generalizing vals rS rT with
   | nil => simpa [writeArguments] using hbase
@@ -220,9 +237,11 @@ theorem unboxIntsRegs_write_plain_list (env : UnboxIntsEnv edit hpwf hsrc htgt)
       simp only [List.map_cons, List.zip_cons_cons, writeArguments]
       have hdIn := hdsSub d (List.mem_cons_self ..)
       have ⟨hdLt, hdNotKn⟩ := hdsPlain d (List.mem_cons_self ..)
+      have hd64 := hi64List d val (List.mem_cons_self ..)
       exact ih (fun x hx => hdsSub x (List.mem_cons_of_mem d hx))
         (fun x hx => hdsPlain x (List.mem_cons_of_mem d hx))
-        (hwrite1 hdIn hdLt hdNotKn hbase)
+        (fun x v hxv => hi64List x v (List.mem_cons_of_mem (d, val) hxv))
+        (hwrite1 hdIn hdLt hdNotKn hd64 hbase)
 
 /-- `bindResults` agrees with `writeArguments (zip reps results)`. -/
 theorem bindResults_eq_writeArguments (regs : RegFile) (reps : List Nat) (results : List FullVal)
@@ -333,7 +352,7 @@ theorem unboxIntsStack_handlers (env : UnboxIntsEnv edit hpwf hsrc htgt)
     have ⟨hS, hT⟩ : cS.frame.handlers = [] ∧ cT.frame.handlers = [] := by
       cases hhead with
       | external hc => exact ⟨hc.frame.sourceHandlers, hc.frame.targetHandlers⟩
-      | inFi _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h1 h2 _ _ _ _ _ => exact ⟨h1, h2⟩
+      | inFi _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h1 h2 _ _ _ _ _ => exact ⟨h1, h2⟩
     exact ⟨fun c hc => by rcases List.mem_cons.mp hc with rfl | hr; exact hS; exact ih.1 c hr,
            fun c hc => by rcases List.mem_cons.mp hc with rfl | hr; exact hT; exact ih.2 c hr⟩
 
@@ -414,7 +433,7 @@ theorem unboxInts_return_step (runtime : Runtime World) (env : UnboxIntsEnv edit
            hca.frame.sourceHandlers, hca.frame.targetHandlers,
            hca.frame.sourceCaught, hca.frame.targetCaught⟩
     | inFi b pos oldBlk midBlk newBlk hbm htr ins hmodS hmodT hold hmid hnew hins hch hdsPlain hnoBox
-        hpcS hpcT hregs hhsS hhsT hcS hcT hdstEq hwdEq hdstsIn =>
+        hnoConst hnoUnbox hnoArith hpcS hpcT hregs hhsS hhsT hcS hcT hdstEq hwdEq hdstsIn =>
       have hdstListEq : cT.workerDsts.getD [cT.dst] = cS.workerDsts.getD [cS.dst] := by
         rw [hdstEq, hwdEq]
       simp only [returnValues, hdstListEq] at hS hT
@@ -452,7 +471,11 @@ theorem unboxInts_return_step (runtime : Runtime World) (env : UnboxIntsEnv edit
             (writeArguments cS.frame.regs ((ds.map (CoreToFullSsa.slot env.entry)).zip vals)) rT' := by
           rw [hrTEq]
           exact unboxIntsRegs_write_plain_list env hold hins hnoBox hdsSub
-            (fun d hd => hdsPlain d (hdsSub d hd)) hregs
+            (fun d hd => hdsPlain d (hdsSub d hd))
+            (fun d _ hmem _ _ vf lo hi hvf hrg => False.elim <|
+              env.factsInd.i64OtherNoRange b oldBlk ins hold hregs.exec (List.mem_of_getElem? hins)
+                hnoConst hnoUnbox hnoBox (fun op d' l' r' heq _ => hnoArith op d' l' r' heq)
+                d (hdsSub d (List.of_mem_zip hmem).1) vf lo hi hvf hrg) hregs
         have hposLt : pos < oldBlk.instrs.val.length := (List.getElem?_eq_some_iff.mp hins).1
         have hoffNext : intTargetOffset hbm.boxes hbm.chunks (pos + 1) =
             intTargetOffset hbm.boxes hbm.chunks pos + 1 := by
@@ -1060,6 +1083,13 @@ theorem unboxInts_step_prim_inFi (runtime : Runtime World) (env : UnboxIntsEnv e
     (hdsSub : ∀ d ∈ ds, d ∈ verifierDestinations ins)
     (hdsPlain : ∀ d ∈ ds, d.val < edit.analysis.original.val_types.val.length ∧
       ¬ Known edit.analysis.live d)
+    (hi64Eval : ∀ (vals results : List FullVal) (proc' : Process World) (tr : Trace),
+      pbS.args.mapM (Operand.read s.frame.regs) = some vals →
+      pbS.op.eval runtime s.currentModule s.process vals = .values results proc' tr →
+      ∀ d v, (d, v) ∈ ds.zip results → ∀ a : Int64, v = .i64 a →
+        ∀ vf lo hi, opt.facts.Facts.val facts fi d = ok vf →
+          opt.facts.int_range vf = ok (some (lo, hi)) →
+          lo.val ≤ a.toInt ∧ a.toInt ≤ hi.val)
     (hfail : match pbS.failBlock, pbT.failBlock with
       | none, none => True
       | some fS, some fT => ∃ (fb : ssa.BlockId) (oldFb : ssa.SsaBlock),
@@ -1109,7 +1139,8 @@ theorem unboxInts_step_prim_inFi (runtime : Runtime World) (env : UnboxIntsEnv e
           rw [intTargetOffset_succ hch]; rfl
         have hregs' : env.UnboxIntsRegs b (pos + 1) rS' rT' := by
           rw [bindResults_eq_writeArguments _ _ _ hwrS, bindResults_eq_writeArguments _ _ _ hwrT]
-          exact unboxIntsRegs_write_plain_list env hold hins hnoBox hdsSub hdsPlain hregs
+          exact unboxIntsRegs_write_plain_list env hold hins hnoBox hdsSub hdsPlain
+            (hi64Eval vals results proc' tr hreadS hevalS) hregs
         refine intStep_one runtime env hstepS hstepT rfl ⟨?_, hrel.stack, rfl⟩
         exact UnboxIntsEnv.UnboxIntsFrameRel.aligned b (pos + 1) oldBlk midBlk newBlk hbm htr
           hmodS hmodT hold hmid hnew (by omega)
@@ -1129,16 +1160,18 @@ theorem unboxInts_step_prim_inFi (runtime : Runtime World) (env : UnboxIntsEnv e
       · rename_i fS fT
         obtain ⟨fb, oldFb, hfbPred, hfbAt, hempFb, rfl, rfl⟩ := hfail
         have hregsFb : env.UnboxIntsRegs fb.val 0 s.frame.regs t.frame.regs := by
-          refine ⟨hregs.agree, hregs.shadowInv, ?_, ?_⟩
+          refine ⟨env.dom.reach_step_fail b pos oldBlk ins fb oldFb hold hins hfbPred hfbAt hregs.reach,
+            env.factsInd.execFail b pos oldBlk ins fb hold hregs.exec hins hfbPred,
+            hregs.agree, hregs.shadowInv, ?_, ?_, hregs.i64RangeInv⟩
           · intro v raw hkn hkBox hav
             obtain ⟨hvLt, _, _, _⟩ := env.known_kind hkn
-            have hprev := env.dom.step_fail b pos oldBlk ins fb v raw hold hins hfbPred
+            have hprev := env.dom.step_fail b pos oldBlk ins fb oldFb v raw hold hins hfbPred hfbAt hregs.reach
               (env.boxDef_of_kind_box hvLt hkBox) hav
             exact hregs.boxShadowInv v raw hkn hkBox hprev
           · intro v raw a hkn hraw hav ht
             refine hregs.rangeInv v raw a hkn hraw (fun r hkBox => ?_) ht
             obtain ⟨hvLt, _, _, _⟩ := env.known_kind hkn
-            exact env.dom.step_fail b pos oldBlk ins fb v r hold hins hfbPred
+            exact env.dom.step_fail b pos oldBlk ins fb oldFb v r hold hins hfbPred hfbAt hregs.reach
               (env.boxDef_of_kind_box hvLt hkBox) (hav r hkBox)
         have hfbLt : fb.val < edit.analysis.original.blocks.val.length :=
           (List.getElem?_eq_some_iff.mp hfbAt).1
