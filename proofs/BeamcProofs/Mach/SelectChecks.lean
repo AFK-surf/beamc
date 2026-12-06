@@ -19,6 +19,13 @@ private theorem coldEmit {s out : mach.Sel} {op : mach.MachOp}
   cases Result.ok_injective finish
   exact ⟨rfl, rfl⟩
 
+private theorem hotEmitKeepsCold {s out : mach.Sel} {op : mach.MachOp}
+    (hot : s.in_cold = false) (run : mach.emit s op = ok out) : out.cold = s.cold := by
+  simp only [mach.emit, hot, Bool.false_eq_true, ite_false] at run
+  obtain ⟨⟨_, _⟩, _, finish⟩ := (bind_eq_ok _ _ _).mp run
+  cases Result.ok_injective finish
+  rfl
+
 private theorem coldRegisters {s out : mach.Sel} {regs : Slice U8} {save : Bool}
     (cold : s.in_cold = true) (run : mach.emit_cold_regs s regs save = ok out) : KeepsHot s out := by
   simp only [mach.emit_cold_regs, cold, ite_true] at run
@@ -123,19 +130,19 @@ def redsCheckOps (reds : U8) (debit : I32) (slow back : U32) : List mach.MachOp 
 
 private theorem labelKeepsCode {s out : mach.Sel} {label : U32}
     (run : mach.new_label s = ok (label, out)) :
-    out.ops = s.ops ∧ out.in_cold = s.in_cold := by
+    out.ops = s.ops ∧ out.in_cold = s.in_cold ∧ out.cold = s.cold := by
   unfold mach.new_label at run
   obtain ⟨_, _, finish⟩ := (bind_eq_ok _ _ _).mp run
   cases Result.ok_injective finish
-  exact ⟨rfl, rfl⟩
+  exact ⟨rfl, rfl, rfl⟩
 
 private theorem safepointKeepsCode {s out : mach.Sel} {point : U32}
     (run : mach.next_safepoint s = ok (point, out)) :
-    out.ops = s.ops ∧ out.in_cold = s.in_cold := by
+    out.ops = s.ops ∧ out.in_cold = s.in_cold ∧ out.cold = s.cold := by
   unfold mach.next_safepoint at run
   obtain ⟨_, _, finish⟩ := (bind_eq_ok _ _ _).mp run
   cases Result.ok_injective finish
-  exact ⟨rfl, rfl⟩
+  exact ⟨rfl, rfl, rfl⟩
 
 /-- Production reduction checks perform the clamped debit, jump to the
     yield stub when required, and return to hot emission after that stub. -/
@@ -144,7 +151,7 @@ theorem sel_instr_reds_check {s out : mach.Sel} {cost : U32}
     let debit := if cost > 4095#u32 then 4095#i32 else UScalar.hcast .I32 cost
     ∃ slow back point args atRejoin,
       out.ops.val = s.ops.val ++ redsCheckOps s.ri.reds debit slow back ∧
-      out.in_cold = false ∧
+      out.in_cold = false ∧ atRejoin.cold = s.cold ∧
       mach.sel_cold_runtime atRejoin .Yield args slow back point = ok (.Ok (), out) := by
   dsimp only
   have amount : (if cost > 4095#u32 then ok 4095#i32 else ok (UScalar.hcast .I32 cost)) =
@@ -161,8 +168,8 @@ theorem sel_instr_reds_check {s out : mach.Sel} {cost : U32}
   have first := labelKeepsCode labelRun
   have second := labelKeepsCode rejoinRun
   have numbered := safepointKeepsCode pointRun
-  obtain ⟨debitRows, debitHot, _⟩ := emit_hot_append
-    (numbered.2.trans (second.2.trans (first.2.trans hot))) debitRun
+  have numberedHot := numbered.2.1.trans (second.2.1.trans (first.2.1.trans hot))
+  obtain ⟨debitRows, debitHot, _⟩ := emit_hot_append numberedHot debitRun
   obtain ⟨branchRows, branchHot, _⟩ := emit_hot_append debitHot branchRun
   obtain ⟨backRows, _, _⟩ := emit_hot_append branchHot backRun
   obtain ⟨kept, outHot⟩ := coldRuntimeReturnsHot (sym := .Yield)
@@ -175,9 +182,11 @@ theorem sel_instr_reds_check {s out : mach.Sel} {cost : U32}
         intro equal
         have atVal := congrArg (fun x : Isize => x.val) equal
         scalar_tac) run
-  refine ⟨slow, back, point, args, atRejoin, ?_, outHot, run⟩
-  rw [kept, backRows, branchRows, debitRows, numbered.1, second.1, first.1]
-  simp [redsCheckOps, List.append_assoc]
+  refine ⟨slow, back, point, args, atRejoin, ?_, outHot, ?_, run⟩
+  · rw [kept, backRows, branchRows, debitRows, numbered.1, second.1, first.1]
+    simp [redsCheckOps, List.append_assoc]
+  · rw [hotEmitKeepsCold branchHot backRun, hotEmitKeepsCold debitHot branchRun,
+      hotEmitKeepsCold numberedHot debitRun, numbered.2.2, second.2.2, first.2.2]
 
 /-- With enough reductions, the selected instructions fall through to the
     next hot instruction with exactly the production debit applied. -/
@@ -191,7 +200,7 @@ theorem reds_check_fast_path {s out : mach.Sel} {cost : U32} {m : MState}
       finish.regs s.ri.reds.val = m.regs s.ri.reds.val - debit.bv.signExtend 64 ∧
       out.in_cold = false := by
   let debit := if cost > 4095#u32 then 4095#i32 else UScalar.hcast .I32 cost
-  obtain ⟨slow, back, _, _, _, rows, outHot, _⟩ := sel_instr_reds_check hot run
+  obtain ⟨slow, back, _, _, _, rows, outHot, _, _⟩ := sel_instr_reds_check hot run
   have valid : FragmentFallsThrough m (redsCheckOps s.ri.reds debit slow back) := by
     refine ⟨reds, ?_, trivial, trivial⟩
     simpa only [FallsThrough, effOp, effAluRI, BeamcProofs.Sim.effAluRI3,

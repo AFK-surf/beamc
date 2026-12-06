@@ -136,8 +136,10 @@ theorem select_function_final_refines
     {ws : Slice witness.FuncRegAllocWitness} {nt : Slice Bool} {compact : Bool}
     {out : mach.PhysMachFunction} {m : MState} (entry : m.pc = 0)
     (run : mach.select_function p i target ws nt compact = ok (.Ok out))
+    {ri : mach.RegInfo} (registers : mach.reg_info target = ok ri)
     {Q : (Nat → BitVec 64) → Prop}
     (body : ∀ (s prologue selected : mach.Sel) growStart count live offsets merged safepoints,
+      selectFunctionInit p i target ws nt compact = ok (s, live, offsets, safepoints) →
       s.prog = p → s.target = target → s.ops.val = [] → s.cold.val = [] → s.in_cold = false →
       s.frame ≤ mach.MAX_FRAME_BYTES →
       mach.emit_function_prologue s = ok (.Ok growStart, prologue) →
@@ -148,18 +150,19 @@ theorem select_function_final_refines
         Star (functionLTS s.target s.ri.sp merged.val) m [] last ∧
         merged.val[last.pc]? = some (.FrameExit s.frame) ∧
         merged.val[last.pc + 1]? = some .Ret ∧ Q last.regs) :
-    ∃ sp last, Star (functionLTS target sp out.ops.val) m [] last ∧
+    ∃ last, Star (functionLTS target ri.sp out.ops.val) m [] last ∧
       out.ops.val[last.pc]? = some (.FrameExit out.frame_size) ∧
       out.ops.val[last.pc + 1]? = some .Ret ∧ Q last.regs := by
   obtain ⟨s, prologue, selected, start, count, live, offsets, merged, safepoints,
-    prog, targetAt, empty, cold, hot, bound, prologueRun, blocksRun, mergeRun, points, post⟩ :=
+    init, actualRegs, prog, targetAt, empty, cold, hot, bound, prologueRun, blocksRun, mergeRun, points, post⟩ :=
     select_function_stages run
   obtain ⟨pcMap, rawLast, layout, trace, exitAt, retAt, result⟩ :=
-    body s prologue selected start count live offsets merged safepoints prog targetAt empty cold hot bound
+    body s prologue selected start count live offsets merged safepoints init prog targetAt empty cold hot bound
       prologueRun blocksRun mergeRun points post
   obtain ⟨replay, exitAt, retAt, regs⟩ := final_layout_returns layout entry trace exitAt retAt
-  rw [targetAt] at replay
-  refine ⟨s.ri.sp, rawLast.goto (pcMap rawLast.pc), replay, ?_, retAt, ?_⟩
+  have riAt := Result.ok_injective (actualRegs.symm.trans registers)
+  rw [targetAt, riAt] at replay
+  refine ⟨rawLast.goto (pcMap rawLast.pc), replay, ?_, retAt, ?_⟩
   · simpa only [post.frame] using exitAt
   · exact regs ▸ result
 

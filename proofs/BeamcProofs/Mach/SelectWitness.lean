@@ -915,8 +915,6 @@ def subtractMach : mach.PhysMachFunction :=
     jump_tables := alloc.vec.Vec.new _, safepoints := alloc.vec.Vec.new _
     regalloc := subtractFinal, regalloc_source := .Witness, prims := alloc.vec.Vec.new _ }
 
-section
-
 attribute [local cbv_opaque] mach.recolor
 
 open Lean Meta in
@@ -937,7 +935,6 @@ theorem select_subtract_if :
     core.result.Result.Insts.CoreOpsTry.branch]
   rcases System.Platform.numBits_eq with h | h <;> (conv_lhs => cbv) <;> rfl
 
-end
 
 
 open BeamcProofs.Sim (MState MachStep LabelAt machLTS cmpCond aluVal aluFlags)
@@ -1532,7 +1529,20 @@ theorem subtract_if_blocks_return (m : MState) (entry : m.pc = 3) :
       Eq.mpr (congrArg (fun ops => returns ops last) code) finished⟩
 
 private def subtractEntryStart : mach.Sel :=
-  { subtractBlockStart with ops := alloc.vec.Vec.new _, cold := alloc.vec.Vec.new _ }
+  { subtractBlockStart with
+    ops := alloc.vec.Vec.new _
+    cold := alloc.vec.Vec.new _
+    save_off := alloc.vec.Vec.from (List.replicate 64 (-1)#i32) (by simp; scalar_tac) }
+
+private theorem subtractEntryInit :
+    selectFunctionInit subtractProgram 0#usize .LinuxX86_64 subtractWitnesses
+      (Slice.from [true] (by scalar_tac)) false =
+      ok (subtractEntryStart, subtractLive, subtractSafepointRows, alloc.vec.Vec.new _) := by
+  have low : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice lower_rt.LowFunction)
+      subtractProgram.functions 0#usize = ok ⟨subtractFunc, alloc.vec.Vec.new _⟩ :=
+    BeamcProofs.Sim.vec_index_at _ _ _ rfl
+  simp only [selectFunctionInit, low, bind_ok, subtractLiveRun, subtractWebsRun, allocateSubtract]
+  rcases System.Platform.numBits_eq with h | h <;> (conv_lhs => cbv) <;> conv_rhs => cbv
 
 private def subtractGrowCheck : List mach.MachOp :=
   stackGrowCheck mach.X86_REGS (-24)#i32 4#u32 5#u32
@@ -1807,10 +1817,36 @@ theorem subtract_if_selected_from_entry (m : MState) (entry : m.pc = 0) :
       subtractMach.ops.val[last.pc]? = some (.FrameExit 8#u32) ∧
       subtractMach.ops.val[last.pc + 1]? = some .Ret ∧
       last.regs 0 = if m.regs 7 = 0#64 then m.regs 6 else m.regs 6 - m.regs 2 := by
+  have regInfo : mach.reg_info .LinuxX86_64 = ok mach.X86_REGS := by rfl
+  have stackReg : mach.X86_REGS.sp = 4#u8 := by simp [mach.X86_REGS]
+  refine ⟨select_subtract_if, ?_⟩
+  rw [← stackReg]
+  have frameSize : subtractMach.frame_size = 8#u32 := rfl
+  rw [← frameSize]
+  apply select_function_final_refines entry select_subtract_if regInfo
+    (Q := fun regs => regs 0 = if m.regs 7 = 0#64 then m.regs 6 else m.regs 6 - m.regs 2)
+  intro s prologue selected grow count live offsets merged mapped init _ _ _ _ _ _ prologueRun
+    blocksRun mergeRun n _
+  have initAt := Prod.mk.inj (Result.ok_injective (init.symm.trans subtractEntryInit))
+  have inputsAt := Prod.mk.inj initAt.2
+  have metadataAt := Prod.mk.inj inputsAt.2
+  rw [initAt.1] at prologueRun mergeRun ⊢
+  rw [inputsAt.1, metadataAt.1] at blocksRun
+  rw [metadataAt.2] at n
+  have countAt : count = 0#usize := n.symm
+  have prologueAt := Prod.mk.inj (Result.ok_injective (prologueRun.symm.trans subtractPrologueRun))
+  have growAt := core.result.Result.Ok.inj prologueAt.1
+  rw [prologueAt.2, countAt] at blocksRun
+  have selectedAt := core.result.Result.Ok.inj (Result.ok_injective (blocksRun.symm.trans subtractEntrySelectRun))
+  rw [growAt, selectedAt] at mergeRun
+  have mergedAt := Result.ok_injective (mergeRun.symm.trans subtractMergedRun)
+  rw [mergedAt]
   obtain ⟨_, _, _, last, trace, exitAt, retAt, value⟩ := subtract_if_merged_from_entry m entry
-  obtain ⟨replay, exitAt, retAt, registers⟩ :=
-    final_layout_returns subtractFinalLayout entry trace exitAt retAt
-  exact ⟨select_subtract_if, _, replay, exitAt, retAt, by rw [registers, value]⟩
+  have targetAt : subtractEntryStart.target = .LinuxX86_64 := rfl
+  have spAt : subtractEntryStart.ri.sp = 4#u8 := stackReg
+  refine ⟨subtractFinalPC, last, subtractFinalLayout, ?_, exitAt, retAt, value⟩
+  rw [targetAt, spAt]
+  exact trace
 
 section
 
@@ -2028,25 +2064,54 @@ private def fixtureMoveRegs : mach.MoveRegs := ⟨4#u8, 15#u8, 10#u8, 11#u8⟩
 private def fixtureBases (m : MState) : MoveBases :=
   ⟨m.regs 4, m.regs 15, m.mem.read64 (m.regs 15 + 232#64)⟩
 
-private theorem resultFixtureLayout (base : MoveBases) :
-    BatchLayout fixtureMoveRegs base [.Reg 0#u8] [.Reg 2#u8] := by
+private theorem fixtureRegisterLayout (base : MoveBases) (src dst : U8)
+    (source : src.val ≠ 10 ∧ src.val ≠ 11) (destination : dst.val ≠ 10 ∧ dst.val ≠ 11)
+    (reserved : 4 ≠ dst.val ∧ 15 ≠ dst.val) (distinct : src.val ≠ dst.val) :
+    BatchLayout fixtureMoveRegs base [.Reg src] [.Reg dst] := by
   constructor
   · rfl
   · simp
   · exact ⟨by decide, by decide, by decide, by decide, by decide⟩
   · intro loc member
     simp only [List.cons_append, List.nil_append, List.mem_cons, List.not_mem_nil, or_false] at member
-    rcases member with rfl | rfl <;> simp [cellOf, CellsDisjoint, fixtureMoveRegs]
+    rcases member with rfl | rfl
+    · exact source
+    · exact destination
   · intro loc member
     simp only [fixtureMoveRegs, List.cons_append, List.nil_append, List.mem_cons, List.not_mem_nil,
       or_false] at member
-    rcases member with rfl | rfl <;> simp [cellOf, CellsDisjoint, fixtureMoveRegs]
-  · intro loc member dst dest different
+    rcases member with rfl | rfl
+    · exact ⟨reserved.1, reserved.2, trivial⟩
+    · simp [CellsDisjoint, cellOf, fixtureMoveRegs]
+  · intro loc member target dest different
     simp only [fixtureMoveRegs, List.cons_append, List.nil_append, List.mem_cons, List.not_mem_nil,
       or_false] at member dest
-    rcases member with rfl | rfl | rfl <;> rcases dest with rfl | rfl <;>
-      first | exact (different rfl).elim | simp [cellOf, CellsDisjoint]
+    rcases member with rfl | rfl | rfl <;> rcases dest with rfl | rfl
+    · exact distinct
+    · exact source.2
+    · exact (different rfl).elim
+    · exact destination.2
+    · exact Ne.symm destination.2
+    · exact (different rfl).elim
   · simp [IsExtra]
+
+private def fixtureArgABI : alloc.vec.Vec mach.MLoc := fixtureVec [.Reg 7#u8]
+private def fixtureArgSrc : alloc.vec.Vec mach.MLoc := fixtureVec [.Reg 6#u8]
+private def fixtureResultABI : alloc.vec.Vec mach.MLoc := fixtureVec [.Reg 0#u8]
+private def fixtureResultDest : alloc.vec.Vec mach.MLoc := fixtureVec [.Reg 2#u8]
+
+private theorem fixtureCallArgs :
+    MaterializedMoves callFixture fixtureArg.deref fixtureArgABI.deref fixtureMoveRegs
+      fixtureArgSrc fixtureArgABI := by
+  constructor <;> fixture_run
+
+private def callMoved := fixtureRows callFixture [.MovRR 7#u8 6#u8]
+private def callNumbered := { callMoved with sp_next := 1#u32 }
+
+private theorem fixtureArgExecutable {op : mach.MachOp}
+    (member : op ∈ ([.MovRR 7#u8 6#u8] : List mach.MachOp)) : MoveExecutable op := by
+  obtain rfl := List.mem_singleton.mp member
+  simp [MoveExecutable, Sim.IsGpr]
 
 /-- The selected call puts the argument in r7 and, after the call boundary,
     copies the ABI result from r0 into the caller's destination r2. -/
@@ -2058,41 +2123,49 @@ theorem select_call_fixture (m resumed : MState) (atEntry : m.pc = 0) (atResume 
       callFixtureOut.ops.val[dispatch.pc]? = some (.CallFunc 1#u32 0#u32) ∧
       ∃ last, Star (machLTS callFixtureOut.ops.val) resumed [] last ∧ last.pc = 3 ∧
         last.regs 2 = resumed.regs 0 := by
-  have chosen : mach.sel_instr callFixture callInstr = ok (.Ok (), callFixtureOut) := by fixture_run
-  let abiResult : Slice mach.MLoc := Slice.from [.Reg 0#u8] (by scalar_tac)
-  let result : Slice mach.MLoc := Slice.from [.Reg 2#u8] (by scalar_tac)
-  have returned : mach.parallel_move calledFixture abiResult result = ok callFixtureOut := by fixture_run
-  have abi := prologue_parallel_move (m := resumed) (src := abiResult) (dst := result)
-    rfl (by fixture_run) (resultFixtureLayout (fixtureBases resumed))
-    (show MoveBaseAgreement fixtureMoveRegs (fixtureBases resumed) resumed from ⟨rfl, rfl, rfl⟩) returned
-  have assigned := abi.assigned 0 (.Reg 0#u8) (.Reg 2#u8) rfl rfl
-  let dispatch := (m.set 7 (m.regs 6)).adv
-  let last := (resumed.set 2 (resumed.regs 0)).adv
-  have args : MachStep callFixtureOut.ops.val m dispatch := by
-    apply MachStep.movRR (d := 7#u8) (s := 6#u8)
-    · rw [atEntry]
-      rfl
-    · unfold Sim.IsGpr
-      decide
-    · unfold Sim.IsGpr
-      decide
-  have returnMove : MachStep callFixtureOut.ops.val resumed last := by
-    apply MachStep.movRR (d := 2#u8) (s := 0#u8)
-    · rw [atResume]
-      rfl
-    · unfold Sim.IsGpr
-      decide
-    · unfold Sim.IsGpr
-      decide
-  refine ⟨chosen, rfl, Star.single (e := none) ⟨rfl, args⟩, ?_, ?_, last,
-    Star.single (e := none) ⟨rfl, returnMove⟩, ?_, ?_⟩
-  · simp [MState.adv, MState.set]
-  · change callFixtureOut.ops.val[m.pc + 1]? = _
-    rw [atEntry]
-    rfl
-  · change resumed.pc + 1 = 3
-    rw [atResume]
-  · exact assigned
+  obtain ⟨argOps, resultOps, chosen, rows, _, _, executed⟩ :=
+    sel_instr_call_direct_scalar (s := callFixture) (m := m) (target := 1#u32)
+      (args := fixtureArg) (dsts := callResults) (exc := none) (callee := callCallee)
+      (incoming := fixtureArgABI) (resultABI := fixtureResultABI) (destinations := fixtureResultDest)
+      (point := 0#u32) (moved := callMoved) (numbered := callNumbered) (called := calledFixture)
+      (out := callFixtureOut) (regs := fixtureMoveRegs) (returnRegs := fixtureMoveRegs)
+      (base := fixtureBases m) (returnBase := fixtureBases resumed)
+      (by decide) (by fixture_run) (by fixture_run) (by fixture_run) (by fixture_run)
+      (by fixture_run) (by fixture_run) fixtureCallArgs rfl
+      (fixtureRegisterLayout _ 6#u8 7#u8 (by decide) (by decide) (by decide) (by decide))
+      ⟨rfl, rfl, rfl⟩ (by fixture_run) (by fixture_run) (by fixture_run)
+      ⟨0#u8, by fixture_run⟩ (by fixture_run) (by fixture_run) (by fixture_run) (by fixture_run)
+      (fixtureRegisterLayout _ 0#u8 2#u8 (by decide) (by decide) (by decide) (by decide))
+      atEntry (fun _ => fixtureArgExecutable)
+  obtain ⟨trace, atCall, returned⟩ := executed
+  simp only [MState.goto, show callFixture.ops.val = [] from rfl,
+    show callFixtureOut.ops.val = callFixtureOps from rfl, List.length_nil, Nat.zero_add] at atCall
+  have size : argOps.length < 3 := BeamcProofs.Sim.getSome_lt atCall
+  have lenOne : argOps.length = 1 := by
+    generalize argOps.length = n at atCall size ⊢
+    interval_cases n <;> simp [callFixtureOps] at atCall ⊢
+  obtain ⟨arg, rfl⟩ := List.length_eq_one_iff.mp lenOne
+  change callFixtureOps = [arg] ++ [.CallFunc 1#u32 0#u32] ++ resultOps at rows
+  have parts : mach.MachOp.MovRR 7#u8 6#u8 = arg ∧ [mach.MachOp.MovRR 2#u8 0#u8] = resultOps := by
+    simpa [callFixtureOps] using rows
+  obtain ⟨rfl, rfl⟩ := parts
+  obtain ⟨after, pc, assigned⟩ := returned resumed atResume ⟨rfl, rfl, rfl⟩ (by
+    intro op member
+    obtain rfl := List.mem_singleton.mp member
+    simp [MoveExecutable, Sim.IsGpr])
+  let last := (applyMoveOps resumed [.MovRR 2#u8 0#u8]).goto 3
+  have dispatchEq : (applyMoveOps m [.MovRR 7#u8 6#u8]).goto 1 =
+      (m.set 7 (m.regs 6)).adv := by
+    simp [applyMoveOps, effOp, MState.goto, MState.adv, MState.set, atEntry]
+  have traceAt : Star (machLTS callFixtureOut.ops.val) m []
+      ((applyMoveOps m [.MovRR 7#u8 6#u8]).goto 1) := trace
+  have dispatchTrace : Star (machLTS callFixtureOut.ops.val) m [] ((m.set 7 (m.regs 6)).adv) :=
+    dispatchEq ▸ traceAt
+  refine ⟨chosen, rfl, dispatchTrace, by simp [MState.adv, MState.set], ?_,
+    last, after, pc, assigned 0 (.Reg 0#u8) (.Reg 2#u8) rfl rfl⟩
+  change callFixtureOps[m.pc + 1]? = _
+  rw [atEntry]
+  exact atCall
 
 
 private def tailFirst : ssa.SsaBlock :=
@@ -2114,10 +2187,71 @@ theorem select_tail_call_fixture :
       [.MovRR 7#u8 6#u8, .FrameExit 8#u32, .TailJmpFunc 1#u32]
     ∃ out, mach.sel_term tailFixture (.TailCallDirect 1#u32 fixtureArg) = ok (.Ok (), out) ∧
       out.ops.val = rows ∧ out.in_cold = false := by
+  let start : MState := ⟨0, fun _ => 0, none, fun _ => 0, none⟩
+  let moved := fixtureRows tailFixture [.MovRR 7#u8 6#u8]
+  let departed := fixtureRows tailFixture [.MovRR 7#u8 6#u8, .FrameExit 8#u32]
   let out := fixtureRows tailFixture [.MovRR 7#u8 6#u8, .FrameExit 8#u32, .TailJmpFunc 1#u32]
-  refine ⟨out, ?_, rfl, rfl⟩
-  dsimp only [out]
-  fixture_run
+  have tailMoves : MaterializedMoves tailFixture fixtureArg.deref fixtureArgABI.deref
+      fixtureMoveRegs fixtureArgSrc fixtureArgABI := by
+    constructor <;> fixture_run
+  obtain ⟨_, selected, _, mode, _, _⟩ := sel_term_tail_call_direct
+    (s := tailFixture) (target := 1#u32) (args := fixtureArg) (first := tailFirst)
+    (callee := callCallee) (incoming := fixtureArgABI) (srcs := fixtureArgSrc) (placed := fixtureArgABI)
+    (regs := fixtureMoveRegs) (m := start) (base := fixtureBases start)
+    (moved := moved) (departed := departed) (out := out)
+    (by decide) (by decide) (by fixture_run) (by fixture_run) (by fixture_run) (by fixture_run)
+    (by fixture_run) tailMoves rfl
+    (fixtureRegisterLayout _ 6#u8 7#u8 (by decide) (by decide) (by decide) (by decide))
+    ⟨rfl, rfl, rfl⟩ (by dsimp only [moved]; fixture_run)
+    (by dsimp only [moved, departed]; fixture_run) (by dsimp only [departed, out]; fixture_run)
+    (by rw [mach.MAX_FRAME_BYTES]; decide) rfl (fun _ => fixtureArgExecutable)
+  exact ⟨out, selected, rfl, mode⟩
+
+private def redsFixture : mach.Sel :=
+  { fixtureState [.I64, .I64, .I64] [.I64] (.RedsCheck 1#u32) (by scalar_tac) (by scalar_tac) with
+    det := ⟨1#usize, fixtureVec [0#u32, 0#u32], fixtureVec [], fixtureVec [0#u32, 0#u32], fixtureVec [],
+      fixtureVec [0#u32, 0#u32], fixtureVec []⟩ }
+
+private def redsFixtureOption : Option mach.Sel :=
+  match Aeneas.Std.Option.ofResult (mach.sel_instr redsFixture (.RedsCheck 1#u32)) with
+  | some (.Ok (), out) => some out
+  | _ => none
+
+private theorem redsFixtureSucceeds : redsFixtureOption.isSome := by
+  rcases System.Platform.numBits_eq with h | h <;> conv_lhs => cbv
+
+private def redsFixtureOut := redsFixtureOption.get redsFixtureSucceeds
+
+private theorem redsFixtureRun : mach.sel_instr redsFixture (.RedsCheck 1#u32) = ok (.Ok (), redsFixtureOut) := by
+  apply subtractResultOfSome
+  have ready : redsFixtureOption = some redsFixtureOut := by simp [redsFixtureOut]
+  unfold redsFixtureOption at ready
+  split at ready
+  · rename_i out found
+    rw [Option.some.inj ready] at found
+    exact found
+  · contradiction
+
+/-- A real selected reduction check starting at seven reductions spends one
+    reduction and falls through to the next hot instruction. -/
+theorem select_reds_fixture (m : MState) (entry : m.pc = 0) (budget : m.regs 14 = 7#64) :
+    ∃ finish, Star (machLTS redsFixtureOut.ops.val) m [] finish ∧
+      finish.pc = redsFixtureOut.ops.val.length ∧ finish.regs 14 = 6#64 ∧
+      redsFixtureOut.in_cold = false := by
+  have reds : redsFixture.ri.reds = 14#u8 := by
+    simp [redsFixture, fixtureState, answerBlockSel, mach.X86_REGS]
+  have enough : (m.regs redsFixture.ri.reds.val).sle
+      ((if (1#u32 : U32) > 4095#u32 then 4095#i32 else UScalar.hcast .I32 1#u32).bv.signExtend 64) = false := by
+    rw [reds]
+    change (m.regs 14).sle _ = false
+    rw [budget]
+    decide
+  obtain ⟨finish, run, atFinish, debit, mode⟩ :=
+    reds_check_fast_path rfl redsFixtureRun entry (by rw [reds]; unfold Sim.IsGpr; decide) enough
+  rw [reds] at debit
+  change finish.regs 14 = m.regs 14 - _ at debit
+  rw [budget] at debit
+  exact ⟨finish, run, atFinish, debit.trans (by decide), mode⟩
 
 end
 

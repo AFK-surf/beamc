@@ -369,6 +369,60 @@ structure FunctionPostprocess (s selected : mach.Sel) (merged : alloc.vec.Vec ma
     out.jump_tables = selected.jump_tables.deref_mut.2 tables ∧ out.num_labels = labels
   frame : out.frame_size = s.frame
 
+private def initValue {α : Type} (result : core.result.Result α BeamcCore.Opt.CompileError) : Result α :=
+  match result with
+  | .Ok value => ok value
+  | .Err _ => fail .panic
+
+/-- The successful initialization bindings of the production selector. The
+    result fixes the complete state entering the prologue and all inputs of
+    block selection, including the ABI's real register information. -/
+def selectFunctionInit (p : lower_rt.LowProgram) (i : Usize) (target : Target)
+    (ws : Slice witness.FuncRegAllocWitness) (nt : Slice Bool) (compact : Bool) :
+    Result (mach.Sel × lower_rt.Liveness × Slice U32 × alloc.vec.Vec mach.MachSafepoint) := do
+  let low ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice lower_rt.LowFunction) p.functions i
+  let live ← lower_rt.compute_liveness low.ssa
+  let webs ← lower_rt.bs_webs_lv low.ssa live
+  let allocation ← mach.select_regalloc low.ssa live webs target ws
+  let args ← initValue allocation
+  let w := args.1
+  let locs := args.2.1
+  let plan ← mach.make_plan low.ssa webs locs target
+  let phantom ← mach.phantom_values low.ssa plan
+  let recolored ← mach.recolor low.ssa live webs target w locs phantom.deref
+  let finalWitness := recolored.1
+  let finalLocs := recolored.2
+  let saves ← mach.plan_save_area low.ssa live plan.consts.deref webs finalLocs finalWitness.frame_size
+  let saveOff := saves.1
+  let stackBase ← finalWitness.frame_size + saves.2
+  let allocBytes ← mach.stack_alloc_bytes low.ssa
+  let webBase ← lift (core.num.U32.saturating_add stackBase allocBytes)
+  let webBytes ← 32#u32 * webs.count
+  let content ← lift (core.num.U32.saturating_add webBase webBytes)
+  let frame ← mach.frame_size_for target content
+  if frame ≤ mach.MAX_FRAME_BYTES then
+    let mapped ← mach.map_safepoints low plan.consts.deref plan.raw_pos.deref
+      webs webBase finalLocs saveOff.deref frame
+    let safepoints ← initValue mapped
+    let webLoc ← mach.web_locations webs finalLocs low.ssa.val_types.len
+    let ri ← mach.reg_info target
+    let nb ← lift (UScalar.cast .U32 low.ssa.blocks.len)
+    let det ← lower_rt.BlockLive.empty
+    let offsets ← mach.safepoint_block_offsets low.ssa.blocks.len low.safepoints.deref
+    let s : mach.Sel :=
+      { prog := p, f := low.ssa, ri, nothrow := nt, target, locs := finalLocs, plan
+        use_counts := alloc.vec.Vec.new _, ops := alloc.vec.Vec.new _, cold := alloc.vec.Vec.new _
+        in_cold := false, next_label := nb, frame, stack_base := stackBase, stack_cursor := 0#u32
+        propagate := 0#u32, propagate_used := false, sp_next := 0#u32
+        skipped_safepoints := alloc.vec.Vec.new _, save_off := saveOff, det
+        cur_b := 0#usize, cur_k := 0#usize, next_block := core.num.U32.MAX
+        prims := alloc.vec.Vec.new _, jump_tables := alloc.vec.Vec.new _
+        webs, web_base := webBase, web_loc := webLoc, bs_bound := none, heap_context := none
+        leaf_skip := core.num.U32.MAX, elide_leaf := false, rejoin := alloc.vec.Vec.new _
+        compact_cold := compact }
+    ok (s, live, offsets.deref, safepoints)
+  else fail .panic
+
 /-- A successful top-level selection reaches the production prologue,
     block selector and hot/cold merge with the same concrete selector state. -/
 theorem select_function_stages
@@ -379,16 +433,18 @@ theorem select_function_stages
     ∃ (s prologue selected : mach.Sel) (growStart safepointCount : Usize)
       (live : lower_rt.Liveness) (offsets : Slice U32) (merged : alloc.vec.Vec mach.MachOp)
       (safepoints : alloc.vec.Vec mach.MachSafepoint),
+      selectFunctionInit p i target ws nt compact = ok (s, live, offsets, safepoints) ∧
+      mach.reg_info target = ok s.ri ∧
       s.prog = p ∧ s.target = target ∧ s.ops.val = [] ∧ s.cold.val = [] ∧ s.in_cold = false ∧ s.frame ≤ mach.MAX_FRAME_BYTES ∧
       mach.emit_function_prologue s = ok (.Ok growStart, prologue) ∧
       mach.select_function_blocks prologue live offsets safepointCount = ok (.Ok selected) ∧
       mach.merge_function_ops s.frame growStart selected.ops selected.cold = ok merged ∧
       safepoints.len = safepointCount ∧ FunctionPostprocess s selected merged safepoints out := by
   unfold mach.select_function at run
-  obtain ⟨low, _, run⟩ := (bind_eq_ok _ _ _).mp run
-  obtain ⟨live, _, run⟩ := (bind_eq_ok _ _ _).mp run
-  obtain ⟨webs, _, run⟩ := (bind_eq_ok _ _ _).mp run
-  obtain ⟨allocated, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨low, lowAt, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨live, liveAt, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨webs, websAt, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨allocated, allocationAt, run⟩ := (bind_eq_ok _ _ _).mp run
   cases allocated with
   | Err e =>
     simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_tc_eq, bind_ok,
@@ -398,15 +454,15 @@ theorem select_function_stages
   | Ok allocation =>
     simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run
     obtain ⟨w, locs, source⟩ := allocation
-    obtain ⟨plan, _, run⟩ := (bind_eq_ok _ _ _).mp run
-    obtain ⟨phantom, _, run⟩ := (bind_eq_ok _ _ _).mp run
-    obtain ⟨⟨w', locs'⟩, _, run⟩ := (bind_eq_ok _ _ _).mp run
-    obtain ⟨⟨saveOff, saveBytes⟩, _, run⟩ := (bind_eq_ok _ _ _).mp run
-    obtain ⟨stackBase, _, run⟩ := (bind_eq_ok _ _ _).mp run
-    obtain ⟨allocBytes, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨plan, planAt, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨phantom, phantomAt, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨⟨w', locs'⟩, recolorAt, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨⟨saveOff, saveBytes⟩, saveAt, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨stackBase, stackAt, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨allocBytes, allocAt, run⟩ := (bind_eq_ok _ _ _).mp run
     simp only [lift, bind_ok] at run
-    obtain ⟨webBytes, _, run⟩ := (bind_eq_ok _ _ _).mp run
-    obtain ⟨frame, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨webBytes, webBytesAt, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨frame, frameAt, run⟩ := (bind_eq_ok _ _ _).mp run
     obtain ⟨checked, checkFrame, run⟩ := (bind_eq_ok _ _ _).mp run
     cases checked with
     | Err e =>
@@ -421,7 +477,7 @@ theorem select_function_stages
         obtain ⟨_, _, impossible⟩ := (bind_eq_ok _ _ _).mp checkFrame
         cases Result.ok_injective impossible
       simp only [bind_ok] at run
-      obtain ⟨safepoints, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨safepoints, safepointsAt, run⟩ := (bind_eq_ok _ _ _).mp run
       cases safepoints with
       | Err e =>
         simp only [bind_tc_eq, bind_ok,
@@ -430,9 +486,9 @@ theorem select_function_stages
         cases Result.ok_injective run
       | Ok mapped =>
         simp only [bind_ok] at run
-        obtain ⟨webLoc, _, run⟩ := (bind_eq_ok _ _ _).mp run
-        obtain ⟨ri, _, run⟩ := (bind_eq_ok _ _ _).mp run
-        obtain ⟨det, _, run⟩ := (bind_eq_ok _ _ _).mp run
+        obtain ⟨webLoc, webLocAt, run⟩ := (bind_eq_ok _ _ _).mp run
+        obtain ⟨ri, regsAt, run⟩ := (bind_eq_ok _ _ _).mp run
+        obtain ⟨det, detAt, run⟩ := (bind_eq_ok _ _ _).mp run
         obtain ⟨⟨grown, prologue⟩, into, run⟩ := (bind_eq_ok _ _ _).mp run
         cases grown with
         | Err e =>
@@ -445,7 +501,7 @@ theorem select_function_stages
         | Ok growStart =>
           change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue growStart)) _ = _ at run
           rw [bind_ok] at run
-          obtain ⟨offsets, _, run⟩ := (bind_eq_ok _ _ _).mp run
+          obtain ⟨offsets, offsetsAt, run⟩ := (bind_eq_ok _ _ _).mp run
           obtain ⟨selected, blocks, run⟩ := (bind_eq_ok _ _ _).mp run
           cases selected with
           | Err e =>
@@ -468,11 +524,14 @@ theorem select_function_stages
             obtain ⟨bracketed, barriersRun, run⟩ := (bind_eq_ok _ _ _).mp run
             have physical := core.result.Result.Ok.inj (Result.ok_injective run)
             refine ⟨_, prologue, selected, growStart, mapped.len, live, offsets.deref, merged, mapped,
-              rfl, rfl, rfl, rfl, rfl, frameBound, into, blocks, merge, rfl, ?_⟩
-            rw [← physical]
-            exact ⟨⟨ret, propagated, renumbered, pruned, forwarded, cleaned, tables, labels,
-              retAt, propagateRun, renumberRun, pruneRun, forwardRun, peepholeRun, barriersRun,
-              rfl, rfl⟩, rfl⟩
+              ?_, regsAt, rfl, rfl, rfl, rfl, rfl, frameBound, into, blocks, merge, rfl, ?_⟩
+            · simp only [selectFunctionInit, initValue, lowAt, liveAt, websAt, allocationAt, bind_ok,
+                planAt, phantomAt, recolorAt, saveAt, stackAt, allocAt, lift, webBytesAt, frameAt,
+                ite_eq_left frameBound, safepointsAt, webLocAt, regsAt, detAt, offsetsAt]
+            · rw [← physical]
+              exact ⟨⟨ret, propagated, renumbered, pruned, forwarded, cleaned, tables, labels,
+                retAt, propagateRun, renumberRun, pruneRun, forwardRun, peepholeRun, barriersRun,
+                rfl, rfl⟩, rfl⟩
 
 /-- A successful production prologue, ordered block selection, and merge run
     from PC zero along a source CFG path to its return. The hot path either
