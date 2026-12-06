@@ -3340,7 +3340,7 @@ private theorem emit_in_relocated {base delta : U32} {source shifted after moved
   exact replace_related_block related inside
     (related_block_append rowPair instruction (push_ok _ _ _ push) (push_ok _ _ _ movedPush))
 
-private theorem trampoline_relocated {base delta : U32} {source shifted after movedAfter : FnLift}
+theorem trampoline_relocated {base delta : U32} {source shifted after movedAfter : FnLift}
     {input movedInput : LiftInput} {label : U32} {index : Usize} {id movedId : ssa.BlockId}
     (related : RelatedStates base delta source shifted) (sameModule : input.m = movedInput.m)
     (run : FnLift.trampoline source input label index = ok (.Ok id, after))
@@ -7121,13 +7121,13 @@ private def extendGuard (kind : ExtendedGuard) (state : FnLift) (input : LiftInp
 
 -- Reduce only the selected production branch, leaving the Result bind intact.
 open Lean Meta Elab Tactic in
-elab "beamc_lift_reduce_head" : tactic => withMainContext do
+scoped elab "beamc_lift_reduce_head" : tactic => withMainContext do
   let goal ← getMainGoal
   let some (_, left, right) := (← goal.getType).eq? | throwError "expected equality"
   let selected ← withTransparency .all <| withCanUnfoldPred
     (fun _ i => pure (i.name != ``Aeneas.Std.bind && i.name != ``Bind.bind)) <| whnf left
   replaceMainGoal [← goal.replaceTargetDefEq (← mkEq selected right)]
-private theorem bind_cont_congr {a : Result α} {f g : α → Result β}
+theorem bind_cont_congr {a : Result α} {f g : α → Result β}
     (same : ∀ x, f x = g x) : Std.bind a f = Std.bind a g :=
   congrArg (Std.bind a) (funext same)
 

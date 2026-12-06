@@ -812,8 +812,17 @@ theorem sequential_parallel_of_related_dispatch
       rw [width]
       let input : LiftInput :=
         ⟨alloc.vec.Vec.deref plan.ctx.atoms.names, plan.ctx.extra, m, mc, alloc.vec.Vec.deref plan.literals⟩
+      have arena : LiftLiteral.DataPoolRelocation input { input with lits := alloc.vec.Vec.deref pool }
+          (UScalar.cast .U32 (alloc.vec.Vec.len plan.literals)) := by
+        refine ⟨⟨extension, extended⟩, ?_, ?_⟩
+        · rw [UScalar.cast_val_eq]
+          change plan.literals.val.length % 2 ^ 32 = (alloc.vec.Vec.deref plan.literals).val.length
+          rw [Nat.mod_eq_of_lt poolFits, BeamcProofs.Ssa.deref_val]
+        · change LiftLiteralArena.ChildrenWithin (alloc.vec.Vec.deref plan.literals).val
+          rw [BeamcProofs.Ssa.deref_val]
+          exact LiftLiteralArena.prepared_literal_children (deferOnLoad := false) prepared
       exact LiftLiteral.dispatch_relocated_of_remaining (input := input)
-        (shiftedInput := { input with lits := alloc.vec.Vec.deref pool }) rfl rfl rfl rfl
+        (shiftedInput := { input with lits := alloc.vec.Vec.deref pool }) rfl rfl rfl rfl arena
         (fun _ _ _ read => prepared_lit_root_at_base prepared (List.mem_of_getElem? foundCtx) poolFits read)
         (dispatch i pool delta inside prefixEq offset info m mc foundInfo (source ▸ foundModule)
           foundCtx extension extended))
