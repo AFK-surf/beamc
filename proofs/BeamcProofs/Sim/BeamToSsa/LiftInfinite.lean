@@ -122,6 +122,39 @@ theorem from_folded_source {runtime : Runtime World} {source : SourceProgram}
   intro _ _ run
   exact sim.infinite (LiftTailSource.States.refl source entry) run
 
+/-- Execute an infinite sequence of selected native groups in standard SSA.
+The certificate relates actual native paths at their group boundaries. -/
+theorem from_selected_standard {I : LTS} {abi : EventABI I.St World} {runtime : Runtime World}
+    {reds : RedsBackend I.St} {costs} {program : FullSsa.Program}
+    {layout : SsaToMach.FullTrace.Placement} {entry : State World}
+    (selected : EndToEnd.TraceSelection I abi runtime reds costs
+      (SsaToMach.FullTrace.step runtime program layout))
+    {native} (initial : selected.represents entry native)
+    (states : Nat → EventState I.St World) (events : Nat → Trace)
+    (start : states 0 = native)
+    (groups : ∀ n, selected.group (states n) (events n) (states (n + 1))) :
+    ∃ ssaStates ssaEvents, InfiniteRun (FullSsa.step runtime program) entry ssaStates ssaEvents ∧
+      ∀ visible, VisiblePrefix ssaEvents visible ↔ VisiblePrefix events visible := by
+  let step := FullSsa.step runtime program
+  let Related (n : Nat) := {s : State World // selected.represents s (states n)}
+  let choose (n : Nat) (current : Related n) :
+      {result : Trace × Related (n + 1) //
+        step current.1 = .next result.1 result.2.1 ∧
+          eraseRuntimeEvents result.1 = eraseRuntimeEvents (events n)} :=
+    Classical.choice (by
+      obtain ⟨after, tr, advances, next, same⟩ :=
+        selected.step _ _ _ _ current.2 (groups n)
+      refine ⟨⟨(tr, ⟨after, next⟩), ?_, ?_⟩⟩
+      · change FullSsa.step runtime program current.1 = _
+        rw [← SsaToMach.FullTrace.step_correct]
+        exact advances
+      · simpa only [eraseRuntimeEvents_eraseYields] using (congrArg eraseRuntimeEvents same).symm)
+  let ssa : (n : Nat) → Related n :=
+    Nat.rec ⟨entry, start.symm ▸ initial⟩ (fun n prev => (choose n prev).1.2)
+  refine ⟨fun n => (ssa n).1, fun n => (choose n (ssa n)).1.1,
+    ⟨rfl, fun n => (choose n (ssa n)).2.1⟩, ?_⟩
+  exact visible_prefix_congr (fun n => (choose n (ssa n)).2.2)
+
 /-- Execute an infinite sequence of selected native groups in linked SSA.
 The certificate relates actual native paths at their group boundaries. -/
 theorem from_selected_native {I : LTS} {abi : EventABI I.St World} {runtime : Runtime World}
@@ -136,25 +169,31 @@ theorem from_selected_native {I : LTS} {abi : EventABI I.St World} {runtime : Ru
     (groups : ∀ n, selected.group (states n) (events n) (states (n + 1))) :
     ∃ ssaStates ssaEvents, InfiniteRun (LiftSsaExt.step runtime target) entry ssaStates ssaEvents ∧
       ∀ visible, VisiblePrefix ssaEvents visible ↔ VisiblePrefix events visible := by
-  let step := LiftSsaExt.step runtime target
-  let Related (n : Nat) := {s : State World // selected.represents s (states n)}
-  let choose (n : Nat) (current : Related n) :
-      {result : Trace × Related (n + 1) //
-        step current.1 = .next result.1 result.2.1 ∧
-          eraseRuntimeEvents result.1 = eraseRuntimeEvents (events n)} :=
-    Classical.choice (by
-      obtain ⟨after, tr, advances, next, same⟩ :=
-        selected.step _ _ _ _ current.2 (groups n)
-      refine ⟨⟨(tr, ⟨after, next⟩), ?_, ?_⟩⟩
-      · change LiftSsaExt.step runtime target current.1 = _
-        rw [LiftVertical.step_project representable, ← SsaToMach.FullTrace.step_correct]
-        exact advances
-      · simpa only [eraseRuntimeEvents_eraseYields] using (congrArg eraseRuntimeEvents same).symm)
-  let ssa : (n : Nat) → Related n :=
-    Nat.rec ⟨entry, start.symm ▸ initial⟩ (fun n prev => (choose n prev).1.2)
-  refine ⟨fun n => (ssa n).1, fun n => (choose n (ssa n)).1.1,
-    ⟨rfl, fun n => (choose n (ssa n)).2.1⟩, ?_⟩
-  exact visible_prefix_congr (fun n => (choose n (ssa n)).2.2)
+  obtain ⟨ssaStates, ssaEvents, ran, prefixes⟩ :=
+    from_selected_standard selected initial states events start groups
+  exact ⟨ssaStates, ssaEvents, ⟨ran.1, fun n =>
+    (LiftVertical.step_project representable runtime _).trans (ran.2 n)⟩, prefixes⟩
+
+/-- The first part of the native bridge, at actual group cuts, taken
+directly in standard SSA so an optimizer can choose its own output program. -/
+theorem from_native_cuts_standard {I : LTS} {abi : EventABI I.St World} {runtime : Runtime World}
+    {reds : RedsBackend I.St} {costs} {program : FullSsa.Program}
+    {layout : SsaToMach.FullTrace.Placement} {entry : State World}
+    (selected : EndToEnd.TraceSelection I abi runtime reds costs
+      (SsaToMach.FullTrace.step runtime program layout))
+    {native} (initial : selected.represents entry native)
+    (states : Nat → EventState I.St World) (events grouped : Nat → Trace) (cut : Nat → Nat)
+    (start : states 0 = native) (zero : cut 0 = 0) (progress : ∀ n, cut n < cut (n + 1))
+    (groups : ∀ n, selected.group (states (cut n)) (grouped n) (states (cut (n + 1))))
+    (partition : ∀ n, accumulated events (cut (n + 1)) =
+      accumulated events (cut n) ++ grouped n) :
+    ∃ ssaStates ssaEvents, InfiniteRun (FullSsa.step runtime program) entry ssaStates ssaEvents ∧
+      ∀ visible, VisiblePrefix ssaEvents visible ↔ VisiblePrefix events visible := by
+  obtain ⟨ssaStates, ssaEvents, ssaRun, prefixes⟩ :=
+    from_selected_standard selected initial (fun n => states (cut n)) grouped
+      (by rw [zero, start]) groups
+  exact ⟨ssaStates, ssaEvents, ssaRun, fun visible =>
+    (prefixes visible).trans (visible_prefix_at_cuts zero progress partition visible)⟩
 
 /-- An edge-by-edge native observation is covered when certified groups
 partition it at strictly increasing instruction positions. -/
@@ -173,10 +212,9 @@ theorem from_native_cuts {I : LTS} {abi : EventABI I.St World} {runtime : Runtim
     ∃ ssaStates ssaEvents, InfiniteRun (LiftSsaExt.step runtime target) entry ssaStates ssaEvents ∧
       ∀ visible, VisiblePrefix ssaEvents visible ↔ VisiblePrefix events visible := by
   obtain ⟨ssaStates, ssaEvents, ssaRun, prefixes⟩ :=
-    from_selected_native representable selected initial (fun n => states (cut n)) grouped
-      (by rw [zero, start]) groups
-  exact ⟨ssaStates, ssaEvents, ssaRun, fun visible =>
-    (prefixes visible).trans (visible_prefix_at_cuts zero progress partition visible)⟩
+    from_native_cuts_standard selected initial states events grouped cut start zero progress groups partition
+  exact ⟨ssaStates, ssaEvents, ⟨ssaRun.1, fun n =>
+    (LiftVertical.step_project representable runtime _).trans (ssaRun.2 n)⟩, prefixes⟩
 
 /-- The production lifts agree, and every infinite selected native run
 refines an infinite execution of the original projected BEAM source.

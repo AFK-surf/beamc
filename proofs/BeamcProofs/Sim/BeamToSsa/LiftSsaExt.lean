@@ -1073,6 +1073,20 @@ def exec (runtime : Runtime World) (p : Program) (s : State World) :
       else .stuck
     | none => .stuck
 
+/-- An unprotected fixed-class raise reads one operand and unwinds with
+an empty stack trace in both representations. -/
+theorem exec_raise_primitive (runtime : Runtime World) (p : Program)
+    (code : FullSsa.Program) (s : State World) (kind : ExcClass)
+    (arg : FullSsa.Operand) (writes : List Nat) :
+    exec runtime p s (.primitive (.raise kind) [arg] writes none) =
+      FullSsa.exec runtime code s (.control (.throwException kind arg (.constant .nil))) := by
+  have nilRead : (FullSsa.Operand.constant .nil).read s.frame.regs = some .nil := rfl
+  cases read : arg.read s.frame.regs with
+  | none => simp [exec, execPrimitive, FullSsa.exec, FullSsa.execTerm, read, nilRead]
+  | some reason =>
+    simp [exec, execPrimitive, FullSsa.exec, FullSsa.execTerm, read, nilRead, Primitive.eval]
+    cases s.raise ⟨kind, reason, .nil⟩ <;> rfl
+
 /-- The extended primitive representation agrees with ordinary SSA when
 both use the same reference operator and unprotected failure continuation. -/
 theorem exec_reference_primitive (runtime : Runtime World) (p : Program)
@@ -1250,6 +1264,21 @@ theorem primitive_unbound_step {runtime : Runtime World} {program : Program} {t 
   rcases shape with ⟨failure, shape⟩ | ⟨handler, rfl⟩
   · cases shape <;> simp only [exec, execPrimitive, FullSsa.exec, FullSsa.execPrim, missing]
   · simp only [exec, execPrimitive, missing]
+
+theorem primitive_malformed_step {runtime : Runtime World} {program : Program} {t : State World}
+    {args : List FullSsa.Operand} {op : Primitive} {writes : List Nat} {body : Block}
+    {failure : Option Nat} {values : List FullVal}
+    (fetched : program.fetch t.frame.point = some body)
+    (shape : PrimitiveBlock op args writes failure body)
+    (read : args.mapM (FullSsa.Operand.read t.frame.regs) = some values)
+    (invalid : op.eval runtime t.currentModule t.process values = .malformed) :
+    step runtime program t = .stuck := by
+  rw [step_of_fetch runtime program t fetched]
+  cases shape with
+  | reference =>
+    simp only [Primitive.eval] at invalid
+    simp only [exec, FullSsa.exec, FullSsa.execPrim, read, invalid]
+  | extended => simp only [exec, execPrimitive, read, invalid]
 
 theorem caught_primitive_malformed {runtime : Runtime World} {program : Program} {t : State World}
     {args : List FullSsa.Operand} {op : Primitive} {writes : List Nat}
