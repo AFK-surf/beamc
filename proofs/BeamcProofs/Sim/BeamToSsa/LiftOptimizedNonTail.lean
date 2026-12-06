@@ -2,6 +2,7 @@ import BeamcProofs.Sim.BeamToSsa.LiftOptimizedNonTailCompile
 import BeamcProofs.Sim.BeamToSsa.LiftOptimizedNonTailStages
 import BeamcProofs.Sim.BeamToSsa.LiftOptimizedNonTailNative
 import BeamcProofs.Sim.BeamToSsa.LiftParallel
+import BeamcProofs.Sim.BeamToSsa.LiftReachableFrames
 import BeamcProofs.Opt.FullPassSound.All12.ExtractedStages
 
 namespace BeamcProofs.Sim.BeamToSsa.LiftOptimizedNonTail
@@ -39,13 +40,13 @@ private def savedRegs : RegFile := (initialRegs value).write 1024 value
 private def beamArgRegs : RegFile := savedRegs.write 0 argument
 private def ssaArgRegs : RegFile := ((initialRegs value).write 2 value).write 4 argument
 
-private def callerBeamFrame (site : CallerSite) (returned : FullVal := argument) : Frame :=
+private def callerBeamFrame (site : CallerSite) : Frame :=
   ⟨⟨31, site.index.val⟩,
     match site with
     | .allocate | .save => initialRegs value
     | .argument => savedRegs
     | .call => beamArgRegs
-    | .combine => beamArgRegs.write 0 returned
+    | .combine => beamArgRegs.write 0 argument
     | .deallocate | .returning => (beamArgRegs.write 0 argument).write 0 result,
     [], none⟩
 
@@ -55,12 +56,12 @@ private def CallerSite.offset : CallerSite → Nat
   | .combine => 2
   | .deallocate | .returning => 3
 
-private def callerSsaFrame (site : CallerSite) (returned : FullVal := argument) : Frame :=
+private def callerSsaFrame (site : CallerSite) : Frame :=
   ⟨⟨31, 2 + CallerSite.offset site⟩,
     match site with
     | .allocate | .save | .argument => (initialRegs value).write 2 value
     | .call => ssaArgRegs
-    | .combine => ssaArgRegs.write 5 returned
+    | .combine => ssaArgRegs.write 5 argument
     | .deallocate | .returning => (ssaArgRegs.write 5 argument).write 6 result,
     [], none⟩
 
@@ -251,9 +252,9 @@ private theorem visited_rows (isCaller : Bool) (i : Nat) :
     with_unfolding_all decide
   · simp [BeamcProofs.Ssa.marked, BeamcProofs.Ssa.slot, visited, vec]
 
-private theorem caller_registers (prep : Prepared) (site : CallerSite) (result : FullVal) :
+private theorem caller_registers (prep : Prepared) (site : CallerSite) :
     LiftFrame.RegistersAgree (site.cursor (input prep)) caller.blocks.val[0].params.val
-      (callerBeamFrame site result).regs (callerSsaFrame site result).regs := by
+      (callerBeamFrame site).regs (callerSsaFrame site).regs := by
   cases site
   all_goals
     constructor
@@ -266,9 +267,8 @@ private theorem caller_registers (prep : Prepared) (site : CallerSite) (result :
       obtain rfl : i = 0 := by omega
       first | (solve | cases bound) | (cases bound; with_unfolding_all rfl)
 
-private noncomputable def caller_placement (prep : Prepared) (site : CallerSite)
-    (result : FullVal := argument) :
-    FramePlacement (core prep.plan.ctx.atoms.names) (callerBeamFrame site result) (callerSsaFrame site result) := by
+private noncomputable def caller_placement (prep : Prepared) (site : CallerSite) :
+    FramePlacement (core prep.plan.ctx.atoms.names) (callerBeamFrame site) (callerSsaFrame site) := by
   let lifted := Classical.choose (caller_sites prep)
   have ⟨same, blocks, emits⟩ := Classical.choose_spec (caller_sites prep)
   exact {
@@ -307,7 +307,7 @@ private noncomputable def caller_placement (prep : Prepared) (site : CallerSite)
     widthUpper := by decide
     offsetEq := by cases site <;> rfl
     targetPc := by cases site <;> with_unfolding_all rfl
-    registers := caller_registers prep site result
+    registers := caller_registers prep site
     registerWidth := by cases site <;> exact ⟨rfl, by change 4 ≤ U32.max; scalar_tac⟩
     handlers := by cases site <;> exact ⟨.nil, rfl, rfl⟩ }
 
@@ -377,9 +377,18 @@ caller SSA argument in slot 2. -/
 private theorem saved_frame (prep : Prepared) :
     SavedFramesAgree (core prep.plan.ctx.atoms.names) (target prep.plan.ctx.atoms.names)
       beamResume ssaResume := by
-  refine ⟨5, rfl, rfl, rfl, ?_, .unprotected rfl rfl⟩
-  intro result
-  exact ⟨caller_placement prep .combine result⟩
+  refine LiftReachableFrames.saved_frame_of_resume (dst := 5) rfl rfl rfl (.unprotected rfl rfl)
+    (caller_placement prep .combine) ?_
+  constructor
+  · intro i inside id bound
+    change i < 3 at inside
+    interval_cases i <;> cases bound
+    with_unfolding_all exact ⟨fun _ => rfl, fun _ => rfl⟩
+  · intro i inside id bound
+    change i < 1 at inside
+    obtain rfl : i = 0 := by omega
+    cases bound
+    with_unfolding_all exact (by decide : (2 : Nat) ≠ 5)
 
 private theorem callee_entry (prep : Prepared) :
     CalleeEntry (core prep.plan.ctx.atoms.names) (target prep.plan.ctx.atoms.names)
