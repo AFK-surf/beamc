@@ -42,107 +42,9 @@ open BeamcProofs.Spec FullMachine FullSsa FullPassSound
 open BeamcProofs.Ssa (cast_usize)
 open ProgramSimulation ForwardRewrite UnrollSimulation
 
-local macro "bridge " field:ident : term =>
-  pure (Lean.mkIdent (Lean.mkPrivateNameCore `BeamcProofs.Opt.Extracted.CoreToFullSsa
-    (`BeamcProofs.Opt.Extracted.CoreToFullSsa ++ field.getId)))
-
-local macro "unfold_bridge_at " field:ident " at " loc:ident : tactic =>
-  let actual := Lean.mkIdent (Lean.mkPrivateNameCore `BeamcProofs.Opt.Extracted.CoreToFullSsa
-    (`BeamcProofs.Opt.Extracted.CoreToFullSsa ++ field.getId))
-  `(tactic| unfold $actual:ident at $loc:ident)
-
 variable {World : Type}
 
 /-! ### 1. `FullSsa` Heap Monotonicity & Register-Definedness Helpers -/
-
-local elab "primHelper%" helper:ident : term => do
-  let namespaceName := `BeamcProofs.Spec
-  let moduleName := `BeamcProofs.Spec.FullPrim
-  Lean.mkConstWithLevelParams (Lean.mkPrivateNameCore moduleName (namespaceName.append helper.getId))
-
-local macro "unfoldPrim " helper:ident : tactic => do
-  let namespaceName := `BeamcProofs.Spec
-  let moduleName := `BeamcProofs.Spec.FullPrim
-  let constant := Lean.mkPrivateNameCore moduleName (namespaceName.append helper.getId)
-  `(tactic| unfold $(Lean.mkIdent constant))
-
-local macro "unfoldPrimAt " helper:ident " at " loc:ident : tactic => do
-  let namespaceName := `BeamcProofs.Spec
-  let moduleName := `BeamcProofs.Spec.FullPrim
-  let constant := Lean.mkPrivateNameCore moduleName (namespaceName.append helper.getId)
-  `(tactic| unfold $(Lean.mkIdent constant) at $loc:ident)
-
-local macro "unfoldMachAt " helper:ident " at " loc:ident : tactic => do
-  let namespaceName := `BeamcProofs.Spec.FullMachine
-  let moduleName := `BeamcProofs.Spec.FullMachine
-  let constant := Lean.mkPrivateNameCore moduleName (namespaceName.append helper.getId)
-  `(tactic| unfold $(Lean.mkIdent constant) at $loc:ident)
-
-private abbrev evalIndependent := primHelper% evalIndependent
-
-private def outcomeHeapMono (H : Nat) : PrimOutcome World → Prop
-  | .values _ p _ => H ≤ p.heap.size
-  | .failed _ p _ => H ≤ p.heap.size
-  | .malformed => True
-
-private theorem consume_heap_mono (proc : Process World) (ref : FullVal)
-    (width : MatchCtx → Option Nat) (read : BitSlice → List FullVal) :
-    outcomeHeapMono proc.heap.size ((primHelper% consume) proc ref width read) := by
-  unfoldPrim consume
-  split
-  · split
-    · simp [outcomeHeapMono]
-    · simp [outcomeHeapMono]
-  · simp [outcomeHeapMono]
-
-private theorem arithmetic_heap_mono (f : Int → Int → Int) (proc : Process World) (args : List FullVal) :
-    outcomeHeapMono proc.heap.size ((primHelper% arithmetic) f proc args) := by
-  unfoldPrim arithmetic
-  split <;> simp [outcomeHeapMono]
-
-private theorem divRem_heap_mono (isRem raw : Bool) (proc : Process World) (args : List FullVal) :
-    outcomeHeapMono proc.heap.size ((primHelper% divRem) isRem raw proc args) := by
-  unfoldPrim divRem
-  split <;> (try split) <;> (try split) <;> simp [outcomeHeapMono]
-
-private theorem mapGetMany_heap_mono (extract : Bool) (proc : Process World) (args : List FullVal) :
-    outcomeHeapMono proc.heap.size ((primHelper% mapGetMany) extract proc args) := by
-  unfoldPrim mapGetMany
-  cases args with
-  | nil => simp [outcomeHeapMono]
-  | cons v rest =>
-    cases v <;> simp only [outcomeHeapMono]
-    all_goals try exact Nat.le_refl _
-    cases rest.mapM ((primHelper% mapGet) _) <;> simp
-
-private theorem mapPutMany_heap_mono (exactOnly : Bool) (proc : Process World)
-    (entries : List (FullVal × FullVal)) (args : List FullVal) :
-    outcomeHeapMono proc.heap.size ((primHelper% mapPutMany) exactOnly proc entries args) := by
-  match args with
-  | [] => unfoldPrim mapPutMany; simp [outcomeHeapMono]
-  | [_] => unfoldPrim mapPutMany; simp [outcomeHeapMono]
-  | a :: b :: tail =>
-    unfoldPrim mapPutMany
-    split
-    · simp [outcomeHeapMono]
-    · exact mapPutMany_heap_mono exactOnly proc _ tail
-  termination_by args.length
-
-private theorem evalIndependent_heap_mono_outcome (runtime : Runtime World) (proc : Process World)
-    (op : Prim) (args : List FullVal) :
-    outcomeHeapMono proc.heap.size (evalIndependent runtime proc op args) := by
-  unfold evalIndependent
-  unfoldPrim evalIndependent
-  split
-  all_goals first
-    | exact Nat.le_refl _
-    | trivial
-    | exact consume_heap_mono proc _ _ _
-    | exact arithmetic_heap_mono _ proc _
-    | exact divRem_heap_mono _ _ proc _
-    | exact mapGetMany_heap_mono _ proc _
-    | exact mapPutMany_heap_mono _ proc _ _
-    | ((try dsimp only); (try split) <;> (try split) <;> (try split) <;> simp [outcomeHeapMono])
 
 /-- Every `Prim.eval` outcome preserves or grows `process.heap.size`. -/
 theorem primEval_heap_mono (runtime : Runtime World) (caller : Nat) (proc : Process World)
@@ -150,50 +52,16 @@ theorem primEval_heap_mono (runtime : Runtime World) (caller : Nat) (proc : Proc
     (∀ defs proc' tr, Prim.eval runtime caller proc op args = .values defs proc' tr →
       proc.heap.size ≤ proc'.heap.size) ∧
     (∀ exc proc' tr, Prim.eval runtime caller proc op args = .failed exc proc' tr →
-      proc.heap.size ≤ proc'.heap.size) := by
-  have hmono : outcomeHeapMono proc.heap.size (Prim.eval runtime caller proc op args) := by
-    unfold Prim.eval
-    split
-    · repeat (first | exact Nat.le_refl _ | trivial | split)
-    · repeat (first | exact Nat.le_refl _ | trivial | split)
-    · unfold Runtime.callBif; dsimp only; split <;> exact Nat.le_refl _
-    · unfold Runtime.callBif; dsimp only; split <;> exact Nat.le_refl _
-    · exact evalIndependent_heap_mono_outcome runtime proc op args
-  exact ⟨fun defs proc' tr h => by rw [h] at hmono; exact hmono,
-    fun exc proc' tr h => by rw [h] at hmono; exact hmono⟩
+      proc.heap.size ≤ proc'.heap.size) :=
+  Prim.eval_heap_mono runtime caller proc op args
 
 /-- A successful `Prim.eval` of `.bsStartMatch` always yields a single live `.matchCtx addr`
 with `addr < proc'.heap.size`. -/
 theorem primEval_bsStartMatch_live (runtime : Runtime World) (caller : Nat) (proc : Process World)
     (args defs : List FullVal) (proc' : Process World) (tr : Trace)
     (h : Prim.eval runtime caller proc .bsStartMatch args = .values defs proc' tr) :
-    ∃ addr, defs = [.matchCtx addr] ∧ addr < proc'.heap.size := by
-  unfold Prim.eval at h
-  unfoldPrimAt evalIndependent at h
-  cases args with
-  | nil => simp at h
-  | cons v rest =>
-    cases rest with
-    | cons _ _ => simp at h
-    | nil =>
-      cases v with
-      | bitstring slice =>
-        simp at h
-        obtain ⟨rfl, rfl, rfl⟩ := h
-        exact ⟨proc.heap.size, rfl, by simp⟩
-      | matchCtx addr =>
-        dsimp only at h
-        unfoldPrimAt getCtx at h
-        cases hget : proc.heap[addr]? with
-        | none => simp [hget] at h
-        | some ctx =>
-          simp only [hget, Option.map_some, Option.isSome_some, ↓reduceIte, PrimOutcome.values.injEq] at h
-          obtain ⟨rfl, rfl, rfl⟩ := h
-          exact ⟨addr, rfl, (Array.getElem?_eq_some_iff.mp hget).1⟩
-      | _ =>
-        dsimp only at h
-        unfoldPrimAt getCtx at h
-        simp at h
+    ∃ addr, defs = [.matchCtx addr] ∧ addr < proc'.heap.size :=
+  Prim.eval_bsStartMatch_live runtime caller proc args defs proc' tr h
 
 private theorem prepend_next_eq {α : Type} {tr0 tr : Trace} {x : α} {st : TracedStep α}
     (h : st.prepend tr0 = .next tr x) :
@@ -279,18 +147,13 @@ private theorem invokeExport_heap_eq (runtime : Runtime World) (exports : Export
     simp only [hexp, enterCall] at h
     cases mode <;> simp only at h <;> cases h <;> rfl
   | builtin =>
-    simp only [hexp, Runtime.callBif] at h
-    obtain ⟨tr1, h1⟩ := prepend_next_eq h
-    split at h1
-    · unfoldMachAt returnCall at h1
-      cases mode with
-      | tail => unfold returnValue at h1; exact (returnValues_next_heap h1).1
-      | keep _ => cases h1; rfl
-      | keepMany ds =>
-        cases ds with
-        | nil => cases h1
-        | cons d rest => cases rest <;> cases h1; rfl
-    · simpa using raise_heap_eq h1
+    rcases FullMachine.invokeExport_builtin_cases runtime exports s m n vals mode hexp h with
+      ⟨val, ⟨rfl, tr1, hrv⟩ | ⟨dst, rfl, rfl⟩ | ⟨dst, rfl, rfl⟩⟩ | ⟨exc, tr1, hrz⟩
+    · unfold returnValue at hrv
+      simpa [Runtime.callBif] using (returnValues_next_heap hrv).1
+    · simp [State.withRegs, State.advance, State.atPc, Runtime.callBif]
+    · simp [State.withRegs, State.advance, State.atPc, Runtime.callBif]
+    · simpa [Runtime.callBif] using raise_heap_eq hrz
   | undefined =>
     simp only [hexp] at h
     exact raise_heap_eq h
@@ -351,13 +214,8 @@ theorem step_heap_mono (runtime : Runtime World) (p : Program) {s s' : State Wor
           · cases h
           · exact Nat.le_of_eq (by simpa [State.withRegs] using congrArg Array.size (jump_next_heap runtime h).1.symm)
       | installHandler _ _ _ => unfold pushHandler at h; cases h; exact Nat.le_refl _
-      | removeTry _ =>
-        unfold tryEnd at h; unfoldMachAt popHandler at h
-        cases hh : s.frame.handlers with
-        | nil => simp [hh] at h
-        | cons hd tl =>
-          simp only [hh] at h
-          split at h <;> cases h; exact Nat.le_refl _
+      | removeTry slot =>
+        exact Nat.le_of_eq (congrArg Array.size (FullMachine.tryEnd_heap_eq s slot h).symm)
       | landingPad _ =>
         unfold tryCase at h
         cases hc : s.frame.caught with
@@ -371,20 +229,13 @@ theorem step_heap_mono (runtime : Runtime World) (p : Program) {s s' : State Wor
         cases hr : op.read s.frame.regs <;> simp only [hr] at h
         · cases h
         · unfold tryCaseEnd at h; rw [raise_heap_eq h]
-      | finishCatch _ =>
-        unfold catchEnd at h
+      | finishCatch slot =>
         cases hc : s.frame.caught with
         | none =>
-          simp only [hc] at h
-          unfoldMachAt popHandler at h
-          cases hh : s.frame.handlers with
-          | nil => simp [hh] at h
-          | cons hd tl =>
-            simp only [hh] at h
-            split at h
-            · cases h; exact Nat.le_refl _
-            · cases h
+          have heq := FullMachine.catchEnd_uncaught_heap_eq runtime s slot hc h
+          exact Nat.le_of_eq (congrArg Array.size heq.symm)
         | some p =>
+          unfold catchEnd at h
           cases p with
           | mk hd exc =>
             simp only [hc] at h
@@ -578,36 +429,6 @@ private theorem reg_writeMany_defined {regs regs' : RegFile} {dsts : List Nat} {
       exact List.mem_of_getElem? hzip
   · cases hwr
 
-private theorem slot_inj_of_nodup {entry : List ssa.ValId} (_hnodup : entry.Nodup)
-    {u v : ssa.ValId} (h : CoreToFullSsa.slot entry u = CoreToFullSsa.slot entry v) :
-    u = v := by
-  unfold CoreToFullSsa.slot at h
-  cases hu : entry.idxOf? u with
-  | none =>
-    cases hv : entry.idxOf? v with
-    | none =>
-      simp only [hu, hv] at h
-      exact UScalar.eq_of_val_eq (by omega)
-    | some j =>
-      simp only [hu, hv] at h
-      have hj := (List.idxOf?_eq_some_iff.mp hv).1
-      omega
-  | some i =>
-    have hi := List.idxOf?_eq_some_iff.mp hu
-    have hiLt : i < entry.length := hi.1
-    cases hv : entry.idxOf? v with
-    | none =>
-      simp only [hu, hv] at h
-      omega
-    | some j =>
-      simp only [hu, hv] at h
-      have hj := List.idxOf?_eq_some_iff.mp hv
-      have hij : i = j := h
-      subst hij
-      have huAt : entry[i]? = some u := by rw [List.getElem?_eq_getElem hi.1]; exact congrArg some hi.2.1
-      have hvAt : entry[i]? = some v := by rw [List.getElem?_eq_getElem hj.1]; exact congrArg some hj.2.1
-      exact Option.some.inj (huAt.symm.trans hvAt)
-
 private theorem operand_read_eq_regs (entry : List ssa.ValId) (regs : RegFile) (v : ssa.ValId) :
     (CoreToFullSsa.operand entry v).read regs = regs (CoreToFullSsa.slot entry v) := rfl
 
@@ -799,18 +620,9 @@ private theorem blockPc_row_in_range {f : ssa.SsaFunction} {base : Nat} {loc : s
 
 /-! ### 3. Pure-Static SSA Availability & Source Well-Formedness -/
 
-/-- Exact SSA destination list defined by any `ssa.SsaInstr` projected by `CoreToFullSsa.instr`. -/
-def allInstrDests : ssa.SsaInstr → List ssa.ValId
-  | .ConstSmall dst _ | .ConstAtom dst _ | .ConstNil dst
-  | .ConstLiteral dst _ | .ConstFloatBits dst _
-  | .BoxI64 dst _ | .UnboxI64 dst _ _
-  | .Add dst _ _ _ | .Sub dst _ _ _ | .Mul dst _ _ _ | .IntDiv dst _ _ _ | .IntRem dst _ _ _
-  | .CmpEq dst _ _ | .CmpLt dst _ _
-  | .CallBif dst _ _ _ _ | .CallApply dst _ _ _ _ | .CallFun dst _ _ _
-  | .MakeFun dst _ _ | .MakeTuple dst _ _ | .TupleGet dst _ _
-  | .ConsHead dst _ | .ConsTail dst _ | .Send dst _ _ _ => [dst]
-  | .Prim dsts _ _ _ | .CallDirect dsts _ _ _ => dsts.val
-  | _ => []
+/-- Exact SSA destination list defined by any `ssa.SsaInstr` (SSOT alias for `CoreToFullSsa.instrDests`,
+aligned with `ssa::verify::instr_defs`, including `.MakeCons` and `.RecvPeek`). -/
+abbrev allInstrDests : ssa.SsaInstr → List ssa.ValId := CoreToFullSsa.instrDests
 
 /-- Purely static SSA availability / dominance certificate for `before` (ZERO runtime state):
 `blkDef b v` asserts that value `v` is guaranteed defined upon entering block `b`;
@@ -861,21 +673,19 @@ def InFuncPc {source target : Program}
 
 /-- Purely static source-side well-formedness bundle needed for the single-sided reachability
 induction on `source` (ALL provable from `ssa.verify.verify_code before = ok 0#u8` and
-`CoreToFullSsa.program` in Front A-15):
-1. `entryNodup`: entry block parameters are pairwise distinct (`Nodup`);
-2. `uniqueDefEntry`: no `SeedOrigin` value (`.BsStartMatch` dest or non-entry block param)
+`CoreToFullSsa.program` in Front A-16):
+1. `uniqueDefEntry`: no `SeedOrigin` value (`.BsStartMatch` dest or non-entry block param)
    aliases an entry block parameter;
-3. `uniqueDefNonStart`: no non-`.BsStartMatch` instruction defines a `SeedOrigin` value;
-4. `avail`: static SSA availability certificate (`HoistSsaAvailability before`);
-5. `externalEntry`: external steps outside `fi` only enter `fi` via a full-arity function call
+2. `uniqueDefNonStart`: no non-`.BsStartMatch` instruction defines a `SeedOrigin` value;
+3. `avail`: static SSA availability certificate (`HoistSsaAvailability before`);
+4. `externalEntry`: external steps outside `fi` only enter `fi` via a full-arity function call
    at `baseBefore` or by returning to a saved continuation on `s.stack`;
-6. `selfCallArity`: calls inside `fi` that re-enter `fi` at `baseBefore` pass all
+5. `selfCallArity`: calls inside `fi` that re-enter `fi` at `baseBefore` pass all
    `entryBlkS.params.val.length` arguments (and cannot jump into the middle of `fi`). -/
 structure HoistSourceStaticWf (runtime : Runtime World) {source target : Program}
     {before after : ssa.SsaFunction} {facts next : opt.facts.Facts} {fi h : Usize}
     {edit : Hoist before after facts next fi h}
     (lay : HoistExtProgramLayout source target edit) where
-  entryNodup : lay.proj.entryBlkS.params.val.Nodup
   uniqueDefEntry : ∀ v : ssa.ValId, SeedOrigin before v.val → v ∉ lay.proj.entryBlkS.params.val
   uniqueDefNonStart : ∀ (b : Nat) (blk : ssa.SsaBlock) (row : Nat) (ins : ssa.SsaInstr),
     before.blocks.val[b]? = some blk →
@@ -930,32 +740,6 @@ structure HoistSourceStaticWf (runtime : Runtime World) {source target : Program
 
 /-! ### 4. CoreToFullSsa Instruction / Terminator Projection Helpers -/
 
-private theorem continuation_some_info {f : ssa.SsaFunction} {base : Nat}
-    {fail : Option ssa.BlockId} {p : Nat}
-    (h : (bridge continuation) f base fail = some (some p)) :
-    ∃ fb blk, fail = some fb ∧ f.blocks.val[fb.val]? = some blk ∧
-      p = CoreToFullSsa.blockPc f base fb.val := by
-  cases fail with
-  | none => unfold_bridge_at continuation at h; cases h
-  | some fb =>
-    unfold_bridge_at continuation at h
-    dsimp only at h
-    cases hblk : f.blocks.val[fb.val]? with
-    | none => simp [hblk] at h
-    | some blk =>
-      cases hpar : blk.params.val with
-      | cons _ _ => simp [hblk, hpar] at h
-      | nil =>
-        simp only [hblk, hpar, List.isEmpty_nil, ↓reduceIte, Bind.bind, Option.bind, Option.some.injEq] at h
-        exact ⟨fb, blk, rfl, hblk, h.symm⟩
-
-private theorem prim_eq_bsStartMatch {op : ssa.PrimOp} (h : CoreToFullSsa.prim op = some .bsStartMatch) :
-    op = .BsStartMatch := by
-  cases op with
-  | BsStartMatch => rfl
-  | TypeTest t => cases t <;> simp [CoreToFullSsa.prim] at h
-  | _ => simp [CoreToFullSsa.prim] at h
-
 private theorem instr_prim_info {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
     {ins : ssa.SsaInstr} {link : CoreToFullSsa.Link} {pb : PrimBlock}
     (h : CoreToFullSsa.instr f base entry ins link = some (.prim pb)) :
@@ -964,143 +748,17 @@ private theorem instr_prim_info {f : ssa.SsaFunction} {base : Nat} {entry : List
     (∀ p, pb.failBlock = some p →
       ∃ fb blk, InstrFailBlock ins fb ∧ f.blocks.val[fb.val]? = some blk ∧
         p = CoreToFullSsa.blockPc f base fb.val) := by
+  obtain ⟨h1, h2, h3⟩ := CoreToFullSsa.instr_prim_info h
+  refine ⟨h1, h2, fun p hp => ?_⟩
+  obtain ⟨fb, blk, hfb, hblk, hpEq⟩ := h3 p hp
+  refine ⟨fb, blk, ?_, hblk, hpEq⟩
   cases ins with
-  | ConstSmall dst n =>
-    simp only [CoreToFullSsa.instr, Option.bind_eq_bind] at h
-    cases hs : (bridge smallValue) f dst n.val <;> simp only [hs, Option.bind_none, Option.bind_some,
-      Option.pure_def, Option.some.injEq] at h
-    · cases h
-    · unfold_bridge_at operation at h; cases h; exact ⟨rfl, fun hc => (by cases hc), fun _ hc => (by cases hc)⟩
-  | ConstAtom dst atom =>
-    simp only [CoreToFullSsa.instr, Option.some.injEq] at h
-    unfold_bridge_at operation at h; cases h; exact ⟨rfl, fun hc => (by cases hc), fun _ hc => (by cases hc)⟩
-  | ConstNil dst =>
-    simp only [CoreToFullSsa.instr, Option.some.injEq] at h
-    unfold_bridge_at operation at h; cases h; exact ⟨rfl, fun hc => (by cases hc), fun _ hc => (by cases hc)⟩
-  | ConstLiteral dst id =>
-    simp only [CoreToFullSsa.instr, Option.bind_eq_bind] at h
-    cases hvt : (bridge valueType) f dst <;> simp only [hvt] at h
-    · cases h
-    · rename_i ty
-      cases ty with
-      | Term =>
-        cases hlit : link.literal id.val <;> simp only [hlit, Option.bind_none, Option.bind_some,
-          Option.pure_def, Option.some.injEq] at h
-        · cases h
-        · unfold_bridge_at operation at h; cases h; exact ⟨rfl, fun hc => (by cases hc), fun _ hc => (by cases hc)⟩
-      | _ => simp at h
-  | ConstFloatBits dst bits =>
-    simp only [CoreToFullSsa.instr] at h
-    cases hvt : (bridge valueType) f dst <;> simp only [hvt] at h
-    · cases h
-    · rename_i ty
-      cases ty with
-      | Term => unfold_bridge_at operation at h; cases h; exact ⟨rfl, fun hc => (by cases hc), fun _ hc => (by cases hc)⟩
-      | F64 => unfold_bridge_at operation at h; cases h; exact ⟨rfl, fun hc => (by cases hc), fun _ hc => (by cases hc)⟩
-      | _ => simp at h
-  | BoxI64 dst src =>
-    simp only [CoreToFullSsa.instr, Option.some.injEq] at h
-    unfold_bridge_at operation at h; cases h; exact ⟨rfl, fun hc => (by cases hc), fun _ hc => (by cases hc)⟩
-  | UnboxI64 dst src fail =>
-    simp only [CoreToFullSsa.instr, Option.bind_eq_bind] at h
-    cases hc : (bridge continuation) f base (some fail) <;> simp only [hc, Option.bind_none, Option.bind_some,
-      Option.pure_def, Option.some.injEq] at h
-    · cases h
-    · unfold_bridge_at operation at h; cases h
-      refine ⟨rfl, fun hcc => (by cases hcc), fun p hp => ?_⟩
-      dsimp only at hp
-      obtain ⟨fb, blk, hfb, hblk, hpEq⟩ := continuation_some_info (hp ▸ hc)
-      cases Option.some.inj hfb
-      exact ⟨fail, blk, rfl, hblk, hpEq⟩
-  | Add dst lhs rhs fail | Sub dst lhs rhs fail | Mul dst lhs rhs fail =>
-    simp only [CoreToFullSsa.instr] at h
-    unfold_bridge_at arith at h
-    dsimp only [Bind.bind, Option.bind] at h
-    cases hc : (bridge continuation) f base fail
-    · rw [hc] at h; cases h
-    · rw [hc] at h; dsimp only at h
-      unfold_bridge_at operation at h; cases h
-      refine ⟨rfl, fun hcc => ?_, fun p hp => ?_⟩
-      · dsimp only at hcc; split at hcc <;> cases hcc
-      · dsimp only at hp
-        obtain ⟨fb, blk, hfb, hblk, hpEq⟩ := continuation_some_info (hp ▸ hc)
-        subst hfb
-        exact ⟨fb, blk, rfl, hblk, hpEq⟩
-  | IntDiv dst lhs rhs fail | IntRem dst lhs rhs fail =>
-    simp only [CoreToFullSsa.instr] at h
-    unfold_bridge_at divide at h
-    dsimp only [Bind.bind, Option.bind] at h
-    split at h <;> try cases h
-    all_goals
-      cases hc : (bridge continuation) f base (some fail)
-      · rw [hc] at h; cases h
-      · rw [hc] at h; dsimp only at h
-        unfold_bridge_at operation at h; cases h
-        refine ⟨rfl, fun hcc => ?_, fun p hp => ?_⟩
-        · dsimp only at hcc; split at hcc <;> cases hcc
-        · dsimp only at hp
-          obtain ⟨fb, blk, hfb, hblk, hpEq⟩ := continuation_some_info (hp ▸ hc)
-          cases Option.some.inj hfb
-          exact ⟨fail, blk, rfl, hblk, hpEq⟩
-  | CmpEq dst lhs rhs | CmpLt dst lhs rhs =>
-    simp only [CoreToFullSsa.instr] at h
-    split at h
-    · cases hi : CoreToFullSsa.intComparison _ ((bridge valueType) f dst)
-      · rw [hi] at h; cases h
-      · rw [hi] at h; simp only [Option.map_some, Option.some.injEq] at h
-        unfold_bridge_at operation at h; cases h
-        refine ⟨rfl, fun hcc => ?_, fun _ hc => (by cases hc)⟩
-        dsimp only at hcc; subst hcc
-        unfold CoreToFullSsa.intComparison at hi
-        cases hvt : (bridge valueType) f dst with
-        | none => rw [hvt] at hi; cases hi
-        | some ty => rw [hvt] at hi; cases ty <;> simp at hi
-    · cases h
-  | Prim dsts op args fail =>
-    simp only [CoreToFullSsa.instr] at h
-    split at h
-    · split at h <;> cases h
-    · simp only [Bind.bind, Option.bind] at h
-      cases hp : CoreToFullSsa.prim op
-      · rw [hp] at h; cases h
-      · rw [hp] at h; dsimp only at h
-        cases hc : (bridge continuation) f base fail
-        · rw [hc] at h; cases h
-        · rw [hc] at h; dsimp only at h; cases h
-          refine ⟨rfl, fun hst => ?_, fun p hfail => ?_⟩
-          · dsimp only at hst; subst hst
-            have hop := prim_eq_bsStartMatch hp
-            subst hop
-            exact ⟨dsts, args, fail, rfl⟩
-          · dsimp only at hfail
-            obtain ⟨fb, blk, hfb, hblk, hpEq⟩ := continuation_some_info (hfail ▸ hc)
-            subst hfb
-            exact ⟨fb, blk, rfl, hblk, hpEq⟩
-  | CallDirect dsts id args fail =>
-    cases fail <;> simp only [CoreToFullSsa.instr] at h
-    · simp only [Option.map_eq_some_iff] at h; rcases h with ⟨_, _, h⟩; cases h
-    · cases h
-  | CallBif _ _ _ _ fail | CallApply _ _ _ _ fail | CallFun _ _ _ fail =>
-    cases fail <;> simp only [CoreToFullSsa.instr] at h <;> cases h
-  | MakeFun dst id free =>
-    simp only [CoreToFullSsa.instr, Option.bind_eq_bind] at h
-    cases hc : link.callee id <;> simp only [hc, Option.bind_none, Option.bind_some] at h
-    · cases h
-    · rename_i p; cases p with
-      | mk callee _ =>
-        cases hf : link.funs callee.mod_atom.val id.val <;> simp only [hf, Option.bind_none, Option.bind_some] at h
-        · cases h
-        · split at h
-          · unfold_bridge_at operation at h; cases h; exact ⟨rfl, fun hc => (by cases hc), fun _ hc => (by cases hc)⟩
-          · cases h
-  | MakeTuple dst args _ | TupleGet dst _ _ | ConsHead dst _ | ConsTail dst _ | Send dst _ _ _ =>
-    simp only [CoreToFullSsa.instr, Option.some.injEq] at h
-    unfold_bridge_at operation at h; cases h; exact ⟨rfl, fun hc => (by cases hc), fun _ hc => (by cases hc)⟩
-  | RecvRemove | HeapCheck _ | Line _ =>
-    simp only [CoreToFullSsa.instr, Option.some.injEq] at h
-    cases h; exact ⟨rfl, fun hc => (by cases hc), fun _ hc => (by cases hc)⟩
-  | RedsCheck _ => simp only [CoreToFullSsa.instr] at h; cases h
-  | _ => simp only [CoreToFullSsa.instr] at h; cases h
+  | UnboxI64 _ _ fail | IntDiv _ _ _ fail | IntRem _ _ _ fail => exact hfb
+  | Add _ _ _ fail | Sub _ _ _ fail | Mul _ _ _ fail | Prim _ _ _ fail =>
+    cases fail with
+    | none => exact False.elim hfb
+    | some _ => exact hfb
+  | _ => exact False.elim hfb
 
 private theorem instr_control_info {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
     {ins : ssa.SsaInstr} {link : CoreToFullSsa.Link} {ct : Term}
@@ -1112,95 +770,8 @@ private theorem instr_control_info {f : ssa.SsaFunction} {base : Nat} {entry : L
      (∃ m n args, ct = .callImport m n args (.keepMany ((allInstrDests ins).map (CoreToFullSsa.slot entry)))) ∨
      (∃ m n args d, allInstrDests ins = [d] ∧ ct = .callImport m n args (.keep (CoreToFullSsa.slot entry d))) ∨
      (∃ fv args d, allInstrDests ins = [d] ∧ ct = .callClosure fv args (.keep (CoreToFullSsa.slot entry d))) ∨
-     (∃ mv fv args d, allInstrDests ins = [d] ∧ ct = .callApply mv fv args (.keep (CoreToFullSsa.slot entry d)))) := by
-  have hneStart : ∀ dsts args fail, ins ≠ .Prim dsts .BsStartMatch args fail := by
-    intro dsts args fail hEq
-    subst hEq
-    simp only [CoreToFullSsa.instr, Option.bind_eq_bind] at h
-    cases hp : CoreToFullSsa.prim .BsStartMatch <;> simp only [hp, Option.bind_none, Option.bind_some] at h
-    · cases h
-    · cases hc : (bridge continuation) f base fail <;> simp only [hc, Option.bind_none, Option.bind_some,
-        Option.pure_def, Option.some.injEq] at h <;> cases h
-  refine ⟨hneStart, ?_⟩
-  cases ins with
-  | RedsCheck cost =>
-    simp only [CoreToFullSsa.instr, Option.some.injEq] at h
-    cases h; exact Or.inl ⟨cost.val, rfl, rfl⟩
-  | CallBif dst m n args fail =>
-    cases fail <;> simp only [CoreToFullSsa.instr, Option.some.injEq] at h
-    · cases h; exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨m.val, n.val, _, dst, rfl, rfl⟩))))
-    · cases h
-  | CallFun dst fv args fail =>
-    cases fail <;> simp only [CoreToFullSsa.instr, Option.some.injEq] at h
-    · cases h; exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨_, _, dst, rfl, rfl⟩)))))
-    · cases h
-  | CallApply dst mv fv args fail =>
-    cases fail <;> simp only [CoreToFullSsa.instr, Option.some.injEq] at h
-    · cases h; exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr ⟨_, _, _, dst, rfl, rfl⟩)))))
-    · cases h
-  | Prim dsts op args fail =>
-    simp only [CoreToFullSsa.instr] at h
-    split at h
-    · rename_i idx m n
-      cases hds : dsts.val with
-      | nil => simp [hds] at h
-      | cons d rest =>
-        cases rest with
-        | cons _ _ => simp [hds] at h
-        | nil =>
-          simp only [hds, Option.some.injEq] at h
-          cases h
-          exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨m.val, n.val, _, d, by simp [allInstrDests, hds], rfl⟩))))
-    · simp only [Bind.bind, Option.bind] at h
-      cases hp : CoreToFullSsa.prim op
-      · rw [hp] at h; cases h
-      · rw [hp] at h; dsimp only at h
-        cases hc : (bridge continuation) f base fail
-        · rw [hc] at h; cases h
-        · rw [hc] at h; dsimp only at h; cases h
-  | CallDirect dsts id args fail =>
-    cases fail with
-    | some _ => simp only [CoreToFullSsa.instr] at h; cases h
-    | none =>
-      simp only [CoreToFullSsa.instr, Option.map_eq_some_iff] at h
-      obtain ⟨t', hd, hEq⟩ := h
-      cases hEq
-      unfold_bridge_at directCall at hd
-      dsimp only [Bind.bind, Option.bind] at hd
-      cases hc : link.callee id <;> simp only [hc] at hd
-      · cases hd
-      · rename_i p; cases p with
-        | mk callee pc =>
-          split at hd
-          · cases hd
-          · split at hd
-            · cases hd
-            · cases hconv : callee.conv with
-              | Boxed =>
-                simp only [hconv] at hd
-                split at hd
-                · cases hd; exact Or.inr (Or.inl ⟨pc, _, rfl⟩)
-                · split at hd
-                  · cases hd
-                    exact Or.inr (Or.inr (Or.inr (Or.inl ⟨callee.mod_atom.val, callee.fun_atom.val, _, rfl⟩)))
-                  · cases hd
-              | UnboxedWorker =>
-                simp only [hconv] at hd
-                split at hd
-                · cases hd
-                · cases hreps : callee.param_types.val.mapM (bridge callRep) <;> simp only [hreps] at hd
-                  · cases hd
-                  · cases hd; exact Or.inr (Or.inr (Or.inl ⟨pc, _, _, rfl⟩))
-  | _ =>
-    simp only [CoreToFullSsa.instr] at h
-    repeat (first
-      | cases h
-      | split at h
-      | (simp only [Bind.bind, Option.bind] at h; split at h)
-      | (unfold_bridge_at arith at h; dsimp only [Bind.bind, Option.bind] at h; split at h)
-      | (unfold_bridge_at divide at h; dsimp only [Bind.bind, Option.bind] at h; split at h)
-      | (unfold_bridge_at operation at h; cases h)
-      | (simp only [Option.map_eq_some_iff] at h; rcases h with ⟨_, _, h⟩; cases h))
+     (∃ mv fv args d, allInstrDests ins = [d] ∧ ct = .callApply mv fv args (.keep (CoreToFullSsa.slot entry d)))) :=
+  CoreToFullSsa.instr_control_info h
 
 /-! ### 5. Inductive Single-Sided Reachability Invariant (`SourceReachableInv`) -/
 
@@ -1372,7 +943,7 @@ private theorem sourceReachableInv_of_return {runtime : Runtime World} {source t
         rw [hdstsEq]
         intro hmem
         obtain ⟨d, hd, hslotEq⟩ := List.mem_map.mp hmem
-        have hdEq : d = v := slot_inj_of_nodup hswf.entryNodup hslotEq
+        have hdEq : d = v := CoreToFullSsa.slot_injective lay.proj.entryBlkS.params.val hslotEq
         exact hdstsNonCtx d hd (hdEq ▸ hctxV)
       have hsame := reg_writeMany_ne hwr hnotMem
       rw [operand_read_eq_regs, hsame] at hreadV
@@ -1412,7 +983,7 @@ private theorem advance_nonStart_inv {runtime : Runtime World} {source target : 
         (allInstrDests ins).map (CoreToFullSsa.slot lay.proj.entryBlkS.params.val) := by
       intro hm
       obtain ⟨d, hd, hslotEq⟩ := List.mem_map.mp hm
-      have hdEq : d = v := slot_inj_of_nodup hswf.entryNodup hslotEq
+      have hdEq : d = v := CoreToFullSsa.slot_injective lay.proj.entryBlkS.params.val hslotEq
       exact hswf.uniqueDefNonStart b blk row ins hblk hins hneStart d hd (htracks d.val (hdEq ▸ hctxV))
     have hsame := reg_writeMany_ne hwr hnotMem
     rw [operand_read_eq_regs, hsame] at hreadV
@@ -1585,54 +1156,49 @@ private theorem sourceReachableInv_of_invokeExport {runtime : Runtime World} {so
     exact sourceReachableInv_of_enterCall lay hswf hinv hie hpush
       (fun hin => hswf.selfExportsArity m n pc vals.length hexp hin)
   | builtin =>
-    simp only [hexp, Runtime.callBif] at hie
-    obtain ⟨_, h1⟩ := prepend_next_eq hie
-    let w' := (runtime.invokeBif s.process.world (BifRequest.at runtime.atoms s.currentModule m n vals)).2
-    split at h1
-    · rename_i val _
-      unfoldMachAt returnCall at h1
-      cases mode with
-      | tail =>
-        unfold returnValue at h1
-        obtain ⟨hheap, c, rest, hstS, hstS', hpt, hh, hwr⟩ := returnValues_next_heap h1
-        exact sourceReachableInv_of_return lay hswf hinv (Nat.le_of_eq (congrArg Array.size hheap.symm))
-          hstS hstS' hpt hh hwr
-      | keep dst =>
-        cases h1
-        obtain ⟨hrow, hins, hneStart, hkeep, _⟩ := hnonTail (by intro h; cases h)
-        have hwr : s.frame.regs.writeMany ((allInstrDests ins).map (CoreToFullSsa.slot lay.proj.entryBlkS.params.val)) [val] =
-            some (s.frame.regs.write dst val) := by
-          rw [← hkeep dst rfl]; rfl
-        have ⟨hctx', hdef'⟩ := advance_nonStart_inv lay hswf hblk hrow hins hneStart hwr hctx hdef (Nat.le_refl _)
-        refine ⟨hinv.frameHandlers, hinv.stackHandlers, fun _ b' blk' row' hblk' hrow' hpc' => ?_,
-          fun c hc => hinv.stackInv c hc⟩
-        have hpcAdv : ({ s with process := { s.process with world := w' } }.advance.withRegs (s.frame.regs.write dst val)).frame.point.pc =
-            CoreToFullSsa.blockPc before lay.proj.baseBefore b + (row + 1) := by
-          simp only [State.withRegs, State.advance, State.atPc, hpc, Nat.add_assoc]
-        obtain ⟨rfl, rfl⟩ := blockPc_row_inj hblk' hrow' hblk (Nat.succ_le_of_lt hrow) (hpc'.symm.trans hpcAdv)
-        exact ⟨hctx', hdef'⟩
-      | keepMany dsts =>
-        cases dsts with
-        | nil => cases h1
-        | cons dst drest =>
-          cases drest with
-          | cons _ _ => cases h1
-          | nil =>
-            cases h1
-            obtain ⟨hrow, hins, hneStart, _, hkeepMany⟩ := hnonTail (by intro h; cases h)
-            have hwr : s.frame.regs.writeMany ((allInstrDests ins).map (CoreToFullSsa.slot lay.proj.entryBlkS.params.val)) [val] =
-                some (s.frame.regs.write dst val) := by
-              rw [← hkeepMany [dst] rfl]; rfl
-            have ⟨hctx', hdef'⟩ := advance_nonStart_inv lay hswf hblk hrow hins hneStart hwr hctx hdef (Nat.le_refl _)
-            refine ⟨hinv.frameHandlers, hinv.stackHandlers, fun _ b' blk' row' hblk' hrow' hpc' => ?_,
-              fun c hc => hinv.stackInv c hc⟩
-            have hpcAdv : ({ s with process := { s.process with world := w' } }.advance.withRegs (s.frame.regs.write dst val)).frame.point.pc =
-                CoreToFullSsa.blockPc before lay.proj.baseBefore b + (row + 1) := by
-              simp only [State.withRegs, State.advance, State.atPc, hpc, Nat.add_assoc]
-            obtain ⟨rfl, rfl⟩ := blockPc_row_inj hblk' hrow' hblk (Nat.succ_le_of_lt hrow) (hpc'.symm.trans hpcAdv)
-            exact ⟨hctx', hdef'⟩
-    · exact False.elim (raise_empty_not_next (s := { s with process := { s.process with world := w' } })
-        hinv.frameHandlers hinv.stackHandlers h1)
+    rcases FullMachine.invokeExport_builtin_cases runtime source.exports s m n vals mode hexp hie with
+      ⟨val, ⟨rfl, tr1, hrv⟩ | ⟨dst, rfl, rfl⟩ | ⟨dst, rfl, rfl⟩⟩ | ⟨exc, tr1, hrz⟩
+    · unfold returnValue at hrv
+      obtain ⟨hheap, c, rest, hstS, hstS', hpt, hh, hwr⟩ := returnValues_next_heap hrv
+      have hheapEq : s'.process.heap.size = s.process.heap.size := by
+        simpa [Runtime.callBif] using congrArg Array.size hheap
+      exact sourceReachableInv_of_return lay hswf hinv (Nat.le_of_eq hheapEq.symm)
+        hstS hstS' hpt hh hwr
+    · obtain ⟨hrow, hins, hneStart, hkeep, _⟩ := hnonTail (by intro h; cases h)
+      have hwr : s.frame.regs.writeMany ((allInstrDests ins).map (CoreToFullSsa.slot lay.proj.entryBlkS.params.val)) [val] =
+          some (s.frame.regs.write dst val) := by
+        rw [← hkeep dst rfl]; rfl
+      have ⟨hctx', hdef'⟩ := advance_nonStart_inv lay hswf hblk hrow hins hneStart hwr hctx hdef (Nat.le_refl _)
+      have hheapEq : (runtime.callBif s.process s.currentModule m n vals).2.1.heap.size = s.process.heap.size := by
+        simp [Runtime.callBif]
+      refine ⟨hinv.frameHandlers, hinv.stackHandlers, fun _ b' blk' row' hblk' hrow' hpc' => ?_,
+        fun c hc => by simp only [State.withRegs, State.advance, State.atPc, hheapEq]; exact hinv.stackInv c hc⟩
+      have hpcAdv : ({ s with process := (runtime.callBif s.process s.currentModule m n vals).2.1 }.advance.withRegs
+          (s.frame.regs.write dst val)).frame.point.pc =
+          CoreToFullSsa.blockPc before lay.proj.baseBefore b + (row + 1) := by
+        simp only [State.withRegs, State.advance, State.atPc, hpc, Nat.add_assoc]
+      obtain ⟨rfl, rfl⟩ := blockPc_row_inj hblk' hrow' hblk (Nat.succ_le_of_lt hrow) (hpc'.symm.trans hpcAdv)
+      simp only [State.withRegs, State.advance, State.atPc, hheapEq]
+      exact ⟨hctx', hdef'⟩
+    · obtain ⟨hrow, hins, hneStart, _, hkeepMany⟩ := hnonTail (by intro h; cases h)
+      have hwr : s.frame.regs.writeMany ((allInstrDests ins).map (CoreToFullSsa.slot lay.proj.entryBlkS.params.val)) [val] =
+          some (s.frame.regs.write dst val) := by
+        rw [← hkeepMany [dst] rfl]; rfl
+      have ⟨hctx', hdef'⟩ := advance_nonStart_inv lay hswf hblk hrow hins hneStart hwr hctx hdef (Nat.le_refl _)
+      have hheapEq : (runtime.callBif s.process s.currentModule m n vals).2.1.heap.size = s.process.heap.size := by
+        simp [Runtime.callBif]
+      refine ⟨hinv.frameHandlers, hinv.stackHandlers, fun _ b' blk' row' hblk' hrow' hpc' => ?_,
+        fun c hc => by simp only [State.withRegs, State.advance, State.atPc, hheapEq]; exact hinv.stackInv c hc⟩
+      have hpcAdv : ({ s with process := (runtime.callBif s.process s.currentModule m n vals).2.1 }.advance.withRegs
+          (s.frame.regs.write dst val)).frame.point.pc =
+          CoreToFullSsa.blockPc before lay.proj.baseBefore b + (row + 1) := by
+        simp only [State.withRegs, State.advance, State.atPc, hpc, Nat.add_assoc]
+      obtain ⟨rfl, rfl⟩ := blockPc_row_inj hblk' hrow' hblk (Nat.succ_le_of_lt hrow) (hpc'.symm.trans hpcAdv)
+      simp only [State.withRegs, State.advance, State.atPc, hheapEq]
+      exact ⟨hctx', hdef'⟩
+    · exact False.elim (raise_empty_not_next
+        (s := { s with process := (runtime.callBif s.process s.currentModule m n vals).2.1 })
+        hinv.frameHandlers hinv.stackHandlers hrz)
   | undefined =>
     simp only [hexp] at hie
     exact False.elim (raise_empty_not_next hinv.frameHandlers hinv.stackHandlers hie)
@@ -1772,7 +1338,7 @@ private theorem sourceReachableInv_of_edge {runtime : Runtime World} {source tar
             have hiP : i < dstBlk.params.val.length := hpairsLen ▸ hi
             obtain ⟨hslotI, hreadI⟩ := hpairsAt i hiP
             have hvEq : dstBlk.params.val[i]'hiP = v :=
-              slot_inj_of_nodup hswf.entryNodup (hslotI.symm.trans hqSlot)
+              CoreToFullSsa.slot_injective lay.proj.entryBlkS.params.val (hslotI.symm.trans hqSlot)
             have hdstPos : 0 < dst.val := by
               by_contra h0
               have hd0 : dst.val = 0 := by omega
@@ -1824,7 +1390,7 @@ private theorem sourceReachableInv_of_edge {runtime : Runtime World} {source tar
               have hiP : i < dstBlk.params.val.length := hpairsLen ▸ hi
               obtain ⟨hslotI, _⟩ := hpairsAt i hiP
               have hvEq : dstBlk.params.val[i]'hiP = v :=
-                slot_inj_of_nodup hswf.entryNodup (hslotI.symm.trans hqSlot)
+                CoreToFullSsa.slot_injective lay.proj.entryBlkS.params.val (hslotI.symm.trans hqSlot)
               exact hvMem (hvEq ▸ List.getElem_mem hiP)
             simp only [State.withRegs, operand_read_eq_regs] at hreadV
             rw [reg_foldl_write_ne s.frame.regs _ pairs hnotSlot] at hreadV
@@ -1958,7 +1524,7 @@ theorem sourceReachableInv_step {runtime : Runtime World} {source target : Progr
                           (allInstrDests ins).map (CoreToFullSsa.slot lay.proj.entryBlkS.params.val) := by
                         intro hm
                         obtain ⟨d, hd, hslotEq⟩ := List.mem_map.mp hm
-                        exact hvMem (slot_inj_of_nodup hswf.entryNodup hslotEq ▸ hd)
+                        exact hvMem (CoreToFullSsa.slot_injective lay.proj.entryBlkS.params.val hslotEq ▸ hd)
                       have hsame := reg_writeMany_ne hwr hnotSlot
                       simp only [State.withRegs, operand_read_eq_regs] at hreadV
                       rw [hsame] at hreadV
@@ -1979,13 +1545,8 @@ theorem sourceReachableInv_step {runtime : Runtime World} {source target : Progr
                   have hneStart : ∀ dsts args fail, ins ≠ .Prim dsts .BsStartMatch args fail := by
                     intro dsts args fail hEq
                     rw [hEq] at hproj
-                    simp only [CoreToFullSsa.instr, Option.bind_eq_bind] at hproj
-                    cases hp : CoreToFullSsa.prim .BsStartMatch <;> simp only [hp, Option.bind_none, Option.bind_some] at hproj
-                    · cases hproj
-                    · cases hc : (bridge continuation) before lay.proj.baseBefore fail <;>
-                        simp only [hc, Option.bind_none, Option.bind_some, Option.pure_def, Option.some.injEq] at hproj
-                      · cases hproj
-                      · cases hproj; unfold CoreToFullSsa.prim at hp; cases hp; exact hopStart rfl
+                    obtain ⟨pb0, hpb0, hop0⟩ := CoreToFullSsa.instr_bsStartMatch_eq_prim hproj
+                    cases hpb0; exact hopStart hop0
                   exact advance_nonStart_inv lay hswf hblk hrowLt hinsAt hneStart hwr hctx hdef hheap'
             | failed exc proc' tr0 =>
               simp only [hev] at hstep'
@@ -2241,12 +1802,8 @@ theorem sourceReachableInv_step {runtime : Runtime World} {source target : Progr
         | TailCallDirect callee args =>
           have hprojOrig := hproj
           rw [htm] at hproj
-          simp only [CoreToFullSsa.term] at hproj
-          cases hlc : lay.proj.linkBefore.callee callee with
-          | none =>
-            simp only [hlc, Option.map_eq_some_iff] at hproj
-            obtain ⟨pc, _, rfl⟩ := hproj
-            simp only [execTerm] at hstep'
+          rcases CoreToFullSsa.term_tailCallDirect_info hproj with ⟨pc, rfl⟩ | ⟨m, n, rfl⟩ | ⟨pc, params, rfl⟩
+          · simp only [execTerm] at hstep'
             cases hvs : (args.val.map (CoreToFullSsa.operand lay.proj.entryBlkS.params.val)).mapM (Operand.read s.frame.regs) with
             | none => simp [hvs] at hstep'
             | some vals =>
@@ -2262,74 +1819,34 @@ theorem sourceReachableInv_step {runtime : Runtime World} {source target : Progr
               obtain ⟨hpc0, hlenArgs⟩ := hswf.selfLocalTarget b blk blk.instrs.val.length (.Line 0#u32) pc _ .tail hblk
                 (Or.inr (Or.inl hprojOrig)) hin'
               exact ⟨hpc0, hlenVals.trans hlenArgs⟩
-          | some p =>
-            cases p with
-            | mk fCallee pc =>
-              simp only [hlc] at hproj
-              unfold_bridge_at directCall at hproj
-              simp only [hlc, Bind.bind, Option.bind, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hproj
-              split at hproj
-              · cases hproj
-              · cases hconv : fCallee.conv with
-                | Boxed =>
-                  simp only [hconv] at hproj
-                  split at hproj
-                  · cases hproj
-                    simp only [execTerm] at hstep'
-                    cases hvs : (args.val.map (CoreToFullSsa.operand lay.proj.entryBlkS.params.val)).mapM (Operand.read s.frame.regs) with
-                    | none => simp [hvs] at hstep'
-                    | some vals =>
-                      simp only [hvs, callLocal] at hstep'
-                      obtain ⟨_, h1⟩ := prepend_next_eq hstep'
-                      have hinvCh : SourceReachableInv lay hswf.avail (s.charge runtime 1).2 := hinv.charge runtime 1
-                      refine sourceReachableInv_of_enterCall lay hswf hinvCh h1 (fun _ hc => absurd rfl hc) ?_
-                      intro hin
-                      have hlenVals : vals.length = (args.val.map (CoreToFullSsa.operand lay.proj.entryBlkS.params.val)).length :=
-                        list_mapM_length hvs
-                      have hin' : InFuncPc lay ⟨lay.proj.modAtom, pc⟩ := by
-                        simpa [InFuncPc, State.charge, State.currentModule, hmodS] using hin
-                      obtain ⟨hpc0, hlenArgs⟩ := hswf.selfLocalTarget b blk blk.instrs.val.length (.Line 0#u32) pc _ .tail hblk
-                        (Or.inr (Or.inl hprojOrig)) hin'
-                      exact ⟨hpc0, hlenVals.trans hlenArgs⟩
-                  · split at hproj
-                    · cases hproj
-                      simp only [execTerm] at hstep'
-                      cases hvs : (args.val.map (CoreToFullSsa.operand lay.proj.entryBlkS.params.val)).mapM (Operand.read s.frame.regs) with
-                      | none => simp [hvs] at hstep'
-                      | some vals =>
-                        simp only [hvs, callExt] at hstep'
-                        obtain ⟨_, h1⟩ := prepend_next_eq hstep'
-                        have hinvCh : SourceReachableInv lay hswf.avail (s.charge runtime 1).2 := hinv.charge runtime 1
-                        exact sourceReachableInv_of_invokeExport lay hswf hinvCh hblk hpc hctx hdef
-                          (ins := .Line 0#u32) (fun hc => absurd rfl hc) h1
-                    · cases hproj
-                | UnboxedWorker =>
-                  simp only [hconv] at hproj
-                  split at hproj
-                  · cases hproj
-                  · cases hreps : fCallee.param_types.val.mapM (bridge callRep) <;> simp only [hreps] at hproj
-                    · cases hproj
-                    · rename_i params
-                      cases hproj
-                      simp only [execTerm] at hstep'
-                      cases hvs : (args.val.map (CoreToFullSsa.operand lay.proj.entryBlkS.params.val)).mapM (Operand.read s.frame.regs) with
-                      | none => simp [hvs] at hstep'
-                      | some vals =>
-                        simp only [hvs] at hstep'
-                        split at hstep'
-                        · unfold callLocal at hstep'
-                          obtain ⟨_, h1⟩ := prepend_next_eq hstep'
-                          have hinvCh : SourceReachableInv lay hswf.avail (s.charge runtime 1).2 := hinv.charge runtime 1
-                          refine sourceReachableInv_of_enterCall lay hswf hinvCh h1 (fun _ hc => absurd rfl hc) ?_
-                          intro hin
-                          have hlenVals : vals.length = (args.val.map (CoreToFullSsa.operand lay.proj.entryBlkS.params.val)).length :=
-                            list_mapM_length hvs
-                          have hin' : InFuncPc lay ⟨lay.proj.modAtom, pc⟩ := by
-                            simpa [InFuncPc, State.charge, State.currentModule, hmodS] using hin
-                          obtain ⟨hpc0, hlenArgs⟩ := hswf.selfLocalTarget b blk blk.instrs.val.length (.Line 0#u32) pc _ .tail hblk
-                            (Or.inr (Or.inr ⟨params, hprojOrig⟩)) hin'
-                          exact ⟨hpc0, hlenVals.trans hlenArgs⟩
-                        · cases hstep'
+          · simp only [execTerm] at hstep'
+            cases hvs : (args.val.map (CoreToFullSsa.operand lay.proj.entryBlkS.params.val)).mapM (Operand.read s.frame.regs) with
+            | none => simp [hvs] at hstep'
+            | some vals =>
+              simp only [hvs, callExt] at hstep'
+              obtain ⟨_, h1⟩ := prepend_next_eq hstep'
+              have hinvCh : SourceReachableInv lay hswf.avail (s.charge runtime 1).2 := hinv.charge runtime 1
+              exact sourceReachableInv_of_invokeExport lay hswf hinvCh hblk hpc hctx hdef
+                (ins := .Line 0#u32) (fun hc => absurd rfl hc) h1
+          · simp only [execTerm] at hstep'
+            cases hvs : (args.val.map (CoreToFullSsa.operand lay.proj.entryBlkS.params.val)).mapM (Operand.read s.frame.regs) with
+            | none => simp [hvs] at hstep'
+            | some vals =>
+              simp only [hvs] at hstep'
+              split at hstep'
+              · unfold callLocal at hstep'
+                obtain ⟨_, h1⟩ := prepend_next_eq hstep'
+                have hinvCh : SourceReachableInv lay hswf.avail (s.charge runtime 1).2 := hinv.charge runtime 1
+                refine sourceReachableInv_of_enterCall lay hswf hinvCh h1 (fun _ hc => absurd rfl hc) ?_
+                intro hin
+                have hlenVals : vals.length = (args.val.map (CoreToFullSsa.operand lay.proj.entryBlkS.params.val)).length :=
+                  list_mapM_length hvs
+                have hin' : InFuncPc lay ⟨lay.proj.modAtom, pc⟩ := by
+                  simpa [InFuncPc, State.charge, State.currentModule, hmodS] using hin
+                obtain ⟨hpc0, hlenArgs⟩ := hswf.selfLocalTarget b blk blk.instrs.val.length (.Line 0#u32) pc _ .tail hblk
+                  (Or.inr (Or.inr ⟨params, hprojOrig⟩)) hin'
+                exact ⟨hpc0, hlenVals.trans hlenArgs⟩
+              · cases hstep'
         | TailCallBif m n args =>
           rw [htm] at hproj; simp only [CoreToFullSsa.term, Option.some.injEq] at hproj; subst ft
           simp only [execTerm] at hstep'

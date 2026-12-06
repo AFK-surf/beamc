@@ -318,4 +318,80 @@ theorem returnValue_currentModule (s : State World) (val : FullVal) (caller : Co
     rfl
   · cases hr
 
+protected theorem catchEnd_uncaught_heap_eq (runtime : Runtime World) (s : State World) (slot : Nat)
+    (uncaught : s.frame.caught = none) {tr : Trace} {next : State World}
+    (takes : catchEnd runtime s slot = .next tr next) :
+    next.process.heap = s.process.heap := by
+  simp only [catchEnd, uncaught, popHandler] at takes
+  cases hh : s.frame.handlers with
+  | nil => simp [hh] at takes
+  | cons hd tl =>
+    simp only [hh] at takes
+    split at takes
+    · cases takes; rfl
+    · cases takes
+
+protected theorem tryEnd_heap_eq (s : State World) (slot : Nat) {tr : Trace} {next : State World}
+    (takes : tryEnd s slot = .next tr next) :
+    next.process.heap = s.process.heap := by
+  simp only [tryEnd, popHandler] at takes
+  cases hh : s.frame.handlers with
+  | nil => simp [hh] at takes
+  | cons hd tl =>
+    simp only [hh] at takes
+    split at takes
+    · cases takes; rfl
+    · cases takes
+
+protected theorem invokeExport_builtin_cases (runtime : Runtime World) (exports : Exports)
+    (s : State World) (m n : Nat) (args : List FullVal) (mode : CallMode)
+    (hbi : exports m n args.length = .builtin) {tr : Trace} {s' : State World}
+    (h : invokeExport runtime exports s m n args mode = .next tr s') :
+    let next := { s with process := (runtime.callBif s.process s.currentModule m n args).2.1 }
+    (∃ val,
+      (mode = .tail ∧ ∃ tr1, returnValue next val = .next tr1 s') ∨
+      (∃ dst, mode = .keep dst ∧ s' = next.advance.withRegs (next.frame.regs.write dst val)) ∨
+      (∃ dst, mode = .keepMany [dst] ∧ s' = next.advance.withRegs (next.frame.regs.write dst val))) ∨
+    (∃ exc tr1, next.raise exc = .next tr1 s') := by
+  unfold invokeExport at h
+  rw [hbi] at h
+  dsimp only at h
+  match hres : runtime.callBif s.process s.currentModule m n args with
+  | (outcome, proc', ev) =>
+    rw [hres] at h
+    dsimp only at h
+    cases outcome with
+    | returned val =>
+      dsimp only [returnCall] at h
+      cases mode with
+      | tail =>
+        cases hrv : returnValue { s with process := proc' } val with
+        | next tr1 s1 =>
+          rw [hrv] at h; cases h
+          exact Or.inl ⟨val, Or.inl ⟨rfl, tr1, by simpa [hres] using hrv⟩⟩
+        | done _ _ => rw [hrv] at h; cases h
+        | blocked _ _ => rw [hrv] at h; cases h
+        | stuck => rw [hrv] at h; cases h
+      | keep dst =>
+        cases h
+        exact Or.inl ⟨val, Or.inr (Or.inl ⟨dst, rfl, rfl⟩)⟩
+      | keepMany dsts =>
+        cases dsts with
+        | nil => cases h
+        | cons dst rest =>
+          cases rest with
+          | nil =>
+            cases h
+            exact Or.inl ⟨val, Or.inr (Or.inr ⟨dst, rfl, rfl⟩)⟩
+          | cons _ _ => cases h
+    | raised exc =>
+      cases hrz : State.raise { s with process := proc' } exc with
+      | next tr1 s1 =>
+        simp only [hrz, TracedStep.prepend, TracedStep.next.injEq] at h
+        cases h.2
+        exact Or.inr ⟨exc, tr1, by simpa [hres] using hrz⟩
+      | done _ _ => simp [hrz, TracedStep.prepend] at h
+      | blocked _ _ => simp [hrz, TracedStep.prepend] at h
+      | stuck => simp [hrz, TracedStep.prepend] at h
+
 end BeamcProofs.Spec.FullMachine

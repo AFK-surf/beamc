@@ -1,5 +1,5 @@
 import BeamcProofs.Opt.Extracted.PipelineDriverProjection
-import BeamcProofs.Opt.Extracted.BsmRefinement
+import BeamcProofs.Opt.Extracted.BsmProgramInstantiation
 
 namespace BeamcProofs.Opt.Extracted.Pipeline
 
@@ -48,5 +48,65 @@ theorem hoist_function_refines {p : ssa.SsaProgram} {f g : ssa.SsaFunction}
   have proof := Bsm.semantic_refinement runtime ran (fun fn => ctx.program (replaceFunction p i fn))
     (fun fn => ctx.initial (replaceFunction p i fn)) (fun edit => site edit)
   simpa only [replaceFunction_self selected] using proof
+
+/-- Concrete `CoreToFullSsa.program` BSM function refinement: replaces `Bsm.Linked` with
+purely static `HoistProgramWf` + `HoistBeforeSsaWf` + `HoistSourceStaticWf` quantified ONLY over
+functions actually reachable along `Bsm.HoistChain f i` and non-entry headers `0 < header.val`. -/
+theorem hoist_function_refines_closed {p : ssa.SsaProgram} {f g : ssa.SsaFunction}
+    {i : Usize} {facts next : opt.facts.Facts} {n : U32}
+    {external : Exports} {source target : Program} {sPt tPt : Point}
+    (call : FullPassSound.ExportedCall) (process : Process World)
+    (selected : p.functions.val[i.val]? = some f)
+    (ran : BsmExt.opt.bsm.hoist_starts f facts i = ok (n, g, next))
+    (sourceLink : CoreToFullSsa.program p external = some source)
+    (targetLink : CoreToFullSsa.program (replaceFunction p i g) external = some target)
+    (hs : call.entry source = some sPt)
+    (ht : call.entry target = some tPt)
+    (projs : ∀ fn, Bsm.HoistChain f i fn →
+      ∃ code pt, CoreToFullSsa.program (replaceFunction p i fn) external = some code ∧
+        call.entry code = some pt)
+    (wf : ∀ {before after old new header} (edit : Bsm.Hoist before after old new i header),
+      Bsm.HoistChain f i before →
+      0 < header.val →
+      Bsm.SoleUseAtStart before header edit.index edit.parameter →
+      Bsm.HasContextEdge before edit.position edit.marks edit.incoming →
+      Bsm.HoistProgramWf (replaceFunction p i before) i header before external ∧
+      Bsm.HoistBeforeSsaWf edit ∧
+      ∀ {src tgt : Program} (lay : Bsm.HoistExtProgramLayout src tgt edit),
+        Nonempty (Bsm.HoistSourceStaticWf runtime lay)) :
+    ForwardRewrite.Refines runtime source target
+      (State.initial sPt process call.args) (State.initial tPt process call.args) := by
+  let prog (fn : ssa.SsaFunction) : Program :=
+    (CoreToFullSsa.program (replaceFunction p i fn) external).getD source
+  let init (fn : ssa.SsaFunction) : State World :=
+    State.initial ((call.entry (prog fn)).getD sPt) process call.args
+  have hprogF : prog f = source := by
+    simp only [prog, replaceFunction_self selected, sourceLink, Option.getD_some]
+  have hprogG : prog g = target := by
+    simp only [prog, targetLink, Option.getD_some]
+  have hinitF : init f = State.initial sPt process call.args := by
+    simp only [init, hprogF, hs, Option.getD_some]
+  have hinitG : init g = State.initial tPt process call.args := by
+    simp only [init, hprogG, ht, Option.getD_some]
+  have href := (Bsm.semantic_refinement_ext_chain runtime ran prog init
+    fun {before after _ _ header} edit hchain hpos hsole hctx => by
+      obtain ⟨codeB, ptB, hcodeB, hptB⟩ := projs before hchain
+      obtain ⟨codeA, ptA, hcodeA, hptA⟩ := projs after (.step hchain hpos edit hsole hctx)
+      have hprogB : prog before = codeB := by simp only [prog, hcodeB, Option.getD_some]
+      have hprogA : prog after = codeA := by simp only [prog, hcodeA, Option.getD_some]
+      have hrepAt : (replaceFunction p i before).functions.val[i.val]? = some before := by
+        simp only [replaceFunction, alloc.vec.Vec.set_val_eq]
+        rw [List.getElem?_set_self (List.getElem?_eq_some_iff.mp selected).1]
+      have hrepSet : replaceFunction (replaceFunction p i before) i after = replaceFunction p i after := by
+        simp only [replaceFunction]
+        congr 1
+        apply alloc.vec.Vec.ext
+        simp [alloc.vec.Vec.set_val_eq]
+      obtain ⟨hpwf, hbwf, hswf⟩ := wf edit hchain hpos hsole hctx
+      refine ⟨?_⟩
+      simpa only [init, hprogB, hprogA, hptB, hptA, Option.getD_some] using
+        Bsm.hoistConcrete_toLinked hrepAt edit hsole hcodeB (hrepSet ▸ hcodeA)
+          hpwf hbwf (fun lay => Classical.choice (hswf lay)) call process hptB hptA).2
+  simpa only [hprogF, hprogG, hinitF, hinitG] using href
 
 end BeamcProofs.Opt.Extracted.Pipeline

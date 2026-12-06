@@ -548,4 +548,117 @@ theorem Prim.replay_numbered_success (op : Prim) (eligible : op.valueNumberable 
   rw [← op.eval_numbered_withProcess eligible runtime caller before after args, success]
   rfl
 
+private def outcomeHeapMono (H : Nat) : PrimOutcome World → Prop
+  | .values _ p _ => H ≤ p.heap.size
+  | .failed _ p _ => H ≤ p.heap.size
+  | .malformed => True
+
+private theorem consume_heap_mono (proc : Process World) (ref : FullVal)
+    (width : MatchCtx → Option Nat) (read : BitSlice → List FullVal) :
+    outcomeHeapMono proc.heap.size (consume proc ref width read) := by
+  unfold consume
+  split
+  · split
+    · simp [outcomeHeapMono]
+    · simp [outcomeHeapMono]
+  · simp [outcomeHeapMono]
+
+private theorem arithmetic_heap_mono (f : Int → Int → Int) (proc : Process World) (args : List FullVal) :
+    outcomeHeapMono proc.heap.size (arithmetic f proc args) := by
+  unfold arithmetic
+  split <;> simp [outcomeHeapMono]
+
+private theorem divRem_heap_mono (isRem raw : Bool) (proc : Process World) (args : List FullVal) :
+    outcomeHeapMono proc.heap.size (divRem isRem raw proc args) := by
+  unfold divRem
+  split <;> (try split) <;> (try split) <;> simp [outcomeHeapMono]
+
+private theorem mapGetMany_heap_mono (extract : Bool) (proc : Process World) (args : List FullVal) :
+    outcomeHeapMono proc.heap.size (mapGetMany extract proc args) := by
+  unfold mapGetMany
+  cases args with
+  | nil => simp [outcomeHeapMono]
+  | cons v rest =>
+    cases v <;> simp only [outcomeHeapMono]
+    all_goals try exact Nat.le_refl _
+    cases rest.mapM (mapGet _) <;> simp
+
+private theorem mapPutMany_heap_mono (exactOnly : Bool) (proc : Process World)
+    (entries : List (FullVal × FullVal)) (args : List FullVal) :
+    outcomeHeapMono proc.heap.size (mapPutMany exactOnly proc entries args) := by
+  match args with
+  | [] => unfold mapPutMany; simp [outcomeHeapMono]
+  | [_] => unfold mapPutMany; simp [outcomeHeapMono]
+  | a :: b :: tail =>
+    unfold mapPutMany
+    split
+    · simp [outcomeHeapMono]
+    · exact mapPutMany_heap_mono exactOnly proc _ tail
+  termination_by args.length
+
+private theorem evalIndependent_heap_mono_outcome (runtime : Runtime World) (proc : Process World)
+    (op : Prim) (args : List FullVal) :
+    outcomeHeapMono proc.heap.size (evalIndependent runtime proc op args) := by
+  unfold evalIndependent
+  split
+  all_goals first
+    | exact Nat.le_refl _
+    | trivial
+    | exact consume_heap_mono proc _ _ _
+    | exact arithmetic_heap_mono _ proc _
+    | exact divRem_heap_mono _ _ proc _
+    | exact mapGetMany_heap_mono _ proc _
+    | exact mapPutMany_heap_mono _ proc _ _
+    | ((try dsimp only); (try split) <;> (try split) <;> (try split) <;> simp [outcomeHeapMono])
+
+/-- Every `Prim.eval` outcome preserves or grows `process.heap.size`. -/
+protected theorem Prim.eval_heap_mono (runtime : Runtime World) (caller : Nat) (proc : Process World)
+    (op : Prim) (args : List FullVal) :
+    (∀ defs proc' tr, Prim.eval runtime caller proc op args = .values defs proc' tr →
+      proc.heap.size ≤ proc'.heap.size) ∧
+    (∀ exc proc' tr, Prim.eval runtime caller proc op args = .failed exc proc' tr →
+      proc.heap.size ≤ proc'.heap.size) := by
+  have hmono : outcomeHeapMono proc.heap.size (Prim.eval runtime caller proc op args) := by
+    unfold Prim.eval
+    split
+    · repeat (first | exact Nat.le_refl _ | trivial | split)
+    · repeat (first | exact Nat.le_refl _ | trivial | split)
+    · unfold Runtime.callBif; dsimp only; split <;> exact Nat.le_refl _
+    · unfold Runtime.callBif; dsimp only; split <;> exact Nat.le_refl _
+    · exact evalIndependent_heap_mono_outcome runtime proc op args
+  exact ⟨fun defs proc' tr h => by rw [h] at hmono; exact hmono,
+    fun exc proc' tr h => by rw [h] at hmono; exact hmono⟩
+
+/-- A successful `Prim.eval` of `.bsStartMatch` always yields a single live `.matchCtx addr`
+with `addr < proc'.heap.size`. -/
+protected theorem Prim.eval_bsStartMatch_live (runtime : Runtime World) (caller : Nat)
+    (proc : Process World) (args defs : List FullVal) (proc' : Process World) (tr : Trace)
+    (h : Prim.eval runtime caller proc .bsStartMatch args = .values defs proc' tr) :
+    ∃ addr, defs = [.matchCtx addr] ∧ addr < proc'.heap.size := by
+  unfold Prim.eval evalIndependent at h
+  cases args with
+  | nil => simp at h
+  | cons v rest =>
+    cases rest with
+    | cons _ _ => simp at h
+    | nil =>
+      cases v with
+      | bitstring slice =>
+        simp at h
+        obtain ⟨rfl, rfl, rfl⟩ := h
+        exact ⟨proc.heap.size, rfl, by simp⟩
+      | matchCtx addr =>
+        dsimp only at h
+        unfold getCtx at h
+        cases hget : proc.heap[addr]? with
+        | none => simp [hget] at h
+        | some ctx =>
+          simp only [hget, Option.map_some, Option.isSome_some, ↓reduceIte, PrimOutcome.values.injEq] at h
+          obtain ⟨rfl, rfl, rfl⟩ := h
+          exact ⟨addr, rfl, (Array.getElem?_eq_some_iff.mp hget).1⟩
+      | _ =>
+        dsimp only at h
+        unfold getCtx at h
+        simp at h
+
 end BeamcProofs.Spec
