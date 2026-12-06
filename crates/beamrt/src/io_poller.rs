@@ -118,9 +118,11 @@ pub(crate) struct Poller {
 const WAKE_TOKEN: u64 = u64::MAX;
 static POLLERS: OnceLock<Result<Box<[Poller]>, io::Error>> = OnceLock::new();
 /// Cross-shard count of active watched fds + armed timers + in-flight deliveries across
-/// all live `POLLERS` shards. Gives `may_deliver()` a lock-free, atomic cross-shard check
-/// with zero snapshot window when entries move or complete across shards.
-static PENDING_WORK: AtomicUsize = AtomicUsize::new(0);
+/// all live `POLLERS` shards. Cache-line padded to avoid false sharing with `POLLERS`.
+/// Gives `may_deliver()` a lock-free, atomic cross-shard check with zero snapshot window
+/// when entries move or complete across shards.
+static PENDING_WORK: crate::pad::CachePadded<AtomicUsize> =
+    crate::pad::CachePadded::new(AtomicUsize::new(0));
 
 struct DeliverGuard<'a>(&'a Poller);
 
@@ -144,11 +146,12 @@ fn poller_count() -> usize {
                 .map(|n| n.get())
                 .unwrap_or(4)
         });
-    // Cap default at 4 poller shards (so `BEAMRT_SCHEDULERS=2` gets 2 shards, matching real
-    // Cue's Checkpoint #9 sweet spot where P=2 beat P=1 by +53.7% on /live and +44.0% on
-    // Combined, while 4+ scheduler hosts keep 4 shards: 5-round ABBA at BEAMRT_SCHEDULERS=4
-    // showed cap=4 delivers 4,565 vs 3,000 MB/s (+52.2%) on 64 KiB streaming at a -8.7%
-    // trade-off on 64 B small frames). Override via BEAMRT_IO_POLLERS=1..8.
+    // Cap default at 4 poller shards: on `BEAMRT_SCHEDULERS=2` this naturally yields 2 shards
+    // (real Cue Checkpoint #9 sweet spot: P=2 beat P=1 by +53.7% on /live and +44.0% on
+    // Combined, whereas forcing P=4 on 2 schedulers regressed /live -6.6% and Combined -9.7%),
+    // while 4+ scheduler hosts keep 4 shards (5-round ABBA at BEAMRT_SCHEDULERS=4 showed cap=4
+    // delivers 4,565 vs 3,000 MB/s (+52.2%) on 64 KiB streaming at a -8.7% trade-off on 64 B
+    // small frames). Override via BEAMRT_IO_POLLERS=1..8.
     schedulers.clamp(1, 4)
 }
 

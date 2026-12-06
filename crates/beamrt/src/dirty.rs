@@ -97,6 +97,16 @@ impl<T> DirtyQueue<T> {
         oversub_active: bool,
         on_preempt: impl FnOnce(),
     ) -> T {
+        self.pop_with_oversub_clock(worker, oversub_active, on_preempt, Instant::now)
+    }
+
+    fn pop_with_oversub_clock(
+        &self,
+        worker: &mut DirtyWorker,
+        oversub_active: bool,
+        on_preempt: impl FnOnce(),
+        mut now_fn: impl FnMut() -> Instant,
+    ) -> T {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let mut next_budget = INITIAL_SPIN;
         let mut job_start: Option<Instant> = None;
@@ -104,11 +114,11 @@ impl<T> DirtyQueue<T> {
         // the next short call without a futex roundtrip; workers returning from a long or
         // descheduled job (or inside an OS-preemption / runtime-wide oversubscription cooldown)
         // skip spinning and park immediately to leave CPU to normal schedulers.
-        // Only sample `Instant::now()` when the queue is actually empty and no peer is
+        // Only sample `now_fn()` when the queue is actually empty and no peer is
         // already spinning — avoiding a vDSO clock read under the mutex on steady-state bursts.
         if !oversub_active && state.jobs.is_empty() && !state.spinning {
             if let Some((started, budget)) = worker.last_job {
-                let start = Instant::now();
+                let start = now_fn();
                 if should_spin_at(started, start, worker.backoff_until) {
                     state.spinning = true;
                     #[cfg(test)]
@@ -122,7 +132,7 @@ impl<T> DirtyQueue<T> {
                     while !self.has_work.load(Ordering::Acquire) {
                         iter = iter.wrapping_add(1);
                         if iter & 3 == 0 {
-                            let cur = Instant::now();
+                            let cur = now_fn();
                             if cur.saturating_duration_since(prev) > SPIN_PREEMPT_THRESHOLD {
                                 worker.backoff_until = Some(cur + SPIN_BACKOFF_COOLDOWN);
                                 preempted = true;
@@ -140,7 +150,7 @@ impl<T> DirtyQueue<T> {
                     if preempted {
                         on_preempt();
                     }
-                    let end = Instant::now();
+                    let end = now_fn();
                     let waited = end.saturating_duration_since(start);
                     state = self.state.lock().unwrap_or_else(|e| e.into_inner());
                     // Clear the spinner and recheck under the same lock as push. A push that
@@ -176,7 +186,7 @@ impl<T> DirtyQueue<T> {
         drop(state);
         worker.last_job = self
             .spin_enabled
-            .then(|| (job_start.unwrap_or_else(Instant::now), next_budget));
+            .then(|| (job_start.unwrap_or_else(&mut now_fn), next_budget));
         job
     }
 }
@@ -355,6 +365,86 @@ mod tests {
             );
             assert_eq!(st.park_entries, 2);
         }
+        queue.push(2);
+        assert_eq!(rx.recv_timeout(TIMEOUT).unwrap(), 2);
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn dirty_preempt_invokes_on_preempt_and_sets_cooldown() {
+        use std::sync::atomic::AtomicUsize;
+
+        let queue = Arc::new(DirtyQueue::<usize>::new(true));
+        let preempt_calls = Arc::new(AtomicUsize::new(0));
+        let (tx, rx) = mpsc::channel();
+        let worker = {
+            let queue = Arc::clone(&queue);
+            let preempt_calls = Arc::clone(&preempt_calls);
+            thread::spawn(move || {
+                let t0 = Instant::now();
+                let mut worker = DirtyWorker {
+                    // Seed a fresh short job so the first pop enters the spin loop immediately.
+                    last_job: Some((t0, INITIAL_SPIN)),
+                    backoff_until: None,
+                };
+                // Deterministic synthetic clock:
+                // 1st sample (`start`): t0 + 10 us (within SHORT_JOB_LIMIT)
+                // 2nd sample (`cur` at iter == 4): jumps by SPIN_PREEMPT_THRESHOLD + 5 us -> preempt!
+                // Subsequent samples stay inside SPIN_BACKOFF_COOLDOWN so the next pop skips spinning.
+                let mut step = 0usize;
+                let mut clock = move || {
+                    step += 1;
+                    match step {
+                        1 => t0 + Duration::from_micros(10),
+                        2 => t0 + Duration::from_micros(10) + SPIN_PREEMPT_THRESHOLD + Duration::from_micros(5),
+                        _ => t0 + Duration::from_micros(50) + SPIN_PREEMPT_THRESHOLD,
+                    }
+                };
+                let j1 = queue.pop_with_oversub_clock(
+                    &mut worker,
+                    false,
+                    || {
+                        preempt_calls.fetch_add(1, Ordering::Relaxed);
+                    },
+                    &mut clock,
+                );
+                tx.send(j1).unwrap();
+                // Immediately after preemption, worker.backoff_until must suppress spinning
+                // even when oversub_active is false.
+                let j2 = queue.pop_with_oversub_clock(
+                    &mut worker,
+                    false,
+                    || {
+                        preempt_calls.fetch_add(1, Ordering::Relaxed);
+                    },
+                    &mut clock,
+                );
+                tx.send(j2).unwrap();
+            })
+        };
+        wait_until_parked(&queue);
+        assert_eq!(
+            preempt_calls.load(Ordering::Relaxed),
+            1,
+            "mid-spin OS preemption must invoke on_preempt callback"
+        );
+        {
+            let st = queue.state.lock().unwrap();
+            assert_eq!(st.spin_entries, 1);
+            assert_eq!(st.park_entries, 1);
+        }
+        queue.push(1);
+        assert_eq!(rx.recv_timeout(TIMEOUT).unwrap(), 1);
+        wait_until_parked(&queue);
+        {
+            let st = queue.state.lock().unwrap();
+            assert_eq!(
+                st.spin_entries, 1,
+                "post-preemption cooldown must skip spinning on the next pop"
+            );
+            assert_eq!(st.park_entries, 2);
+        }
+        assert_eq!(preempt_calls.load(Ordering::Relaxed), 1);
         queue.push(2);
         assert_eq!(rx.recv_timeout(TIMEOUT).unwrap(), 2);
         worker.join().unwrap();
