@@ -944,8 +944,9 @@ pub fn cmp_numbers(a: Eterm, b: Eterm, exact: bool) -> Ordering {
 }
 
 /// Erlang total term order with `==` semantics for numbers (`1 == 1.0`).
+#[inline]
 pub fn cmp(a: Eterm, b: Eterm) -> Ordering {
-    cmp_impl::<false>(a, b, false, None)
+    cmp_pair::<2>(a, b, false)
 }
 
 /// Sorts `entries` by key in the exact term order of map keys ([`cmp_exact`]), keeping
@@ -962,16 +963,58 @@ pub fn sort_pairs_by_key_exact(entries: &mut [(Eterm, Eterm)]) {
 /// Total order used for map keys, including exact numeric types.
 #[inline]
 pub fn cmp_exact(a: Eterm, b: Eterm) -> Ordering {
+    cmp_pair::<2>(a, b, true)
+}
+
+/// Depth-bounded fast path for total term ordering (`2 -> 1 -> 0`) without setting up
+/// `CompareStack` or calling `Eterm::class()` on common ETS `ordered_set`, `gb_trees`,
+/// and flat-map keys (smalls, atoms, bitstrings, any-arity tuples, and 2-level nested tuples).
+/// Deeper or mixed-type terms delegate to iterative `cmp_impl::<false>`.
+#[inline(always)]
+fn cmp_pair<const DEPTH: usize>(a: Eterm, b: Eterm, exact: bool) -> Ordering {
     if a.0 == b.0 {
         return Ordering::Equal;
-    }
-    if a.is_atom() && b.is_atom() {
-        return cmp_atoms(a, b);
     }
     if a.is_small() && b.is_small() {
         return a.small_value().cmp(&b.small_value());
     }
-    cmp_impl::<false>(a, b, true, None)
+    if a.is_atom() && b.is_atom() {
+        return cmp_atoms(a, b);
+    }
+    if a.is_boxed() && b.is_boxed() {
+        let (ha, hb) = (a.header(), b.header());
+        let ta = header_subtag(ha);
+        let tb = header_subtag(hb);
+        if ta == abi::HDR_TUPLE && tb == abi::HDR_TUPLE {
+            let arity_a = header_arity(ha);
+            let arity_b = header_arity(hb);
+            let ord = arity_a.cmp(&arity_b);
+            if ord != Ordering::Equal {
+                return ord;
+            }
+            if DEPTH > 0 {
+                for index in 0..arity_a {
+                    let elem_ord = match DEPTH {
+                        2 => cmp_pair::<1>(a.word_term(index), b.word_term(index), exact),
+                        _ => cmp_pair::<0>(a.word_term(index), b.word_term(index), exact),
+                    };
+                    if elem_ord != Ordering::Equal {
+                        return elem_ord;
+                    }
+                }
+                return Ordering::Equal;
+            }
+        } else if matches!(
+            ta,
+            abi::HDR_HEAP_BIN | abi::HDR_REFC_BIN | abi::HDR_SUB_BIN
+        ) && matches!(
+            tb,
+            abi::HDR_HEAP_BIN | abi::HDR_REFC_BIN | abi::HDR_SUB_BIN
+        ) {
+            return crate::binary::cmp_bitstrings(a, b);
+        }
+    }
+    cmp_impl::<false>(a, b, exact, None)
 }
 
 /// `=:=`
@@ -2642,5 +2685,30 @@ pub(crate) mod tests {
         assert!(eq_exact(m1, m2));
         assert!(!eq_exact(m1, mf));
         assert!(eq(m1, mf));
+
+        // Depth-bounded `cmp` / `cmp_exact` must match `cmp_impl::<false>` identically across
+        // wide tuples, 2-level & 4-level nested tuples, binaries, and numeric exactness.
+        let samples = [
+            Eterm::small(1),
+            f1,
+            vhost1,
+            name1,
+            name_diff,
+            r1,
+            r2,
+            r_diff,
+            nested1,
+            nested2,
+            nested_f,
+            d1,
+            d2,
+            df,
+        ];
+        for &x in &samples {
+            for &y in &samples {
+                assert_eq!(cmp(x, y), cmp_impl::<false>(x, y, false, None));
+                assert_eq!(cmp_exact(x, y), cmp_impl::<false>(x, y, true, None));
+            }
+        }
     }
 }

@@ -1803,6 +1803,13 @@ mod tests {
         assert_eq!(iolist_size(valid), Ok(204_100));
         let flat_bins = heap::make_list(&mut heap, &[small, large, shifted, byte, Eterm::NIL, large]);
         assert_eq!(iolist_size(flat_bins), Ok(1 + 4096 + 2 + 1 + 4096));
+        // Non-empty flat prefix -> handoff to nested list -> nested byte -> outer improper binary tail.
+        let p1 = heap::make_binary(&mut heap, &[1, 2]);
+        let p3 = heap::make_list(&mut heap, &[Eterm::small(3)]);
+        let p4 = heap::make_binary(&mut heap, &[4]);
+        let p34 = heap::make_cons(&mut heap, p3, p4);
+        let handoff_improper = heap::make_cons(&mut heap, p1, p34);
+        assert_eq!(iolist_size(handoff_improper), Ok(4));
         let non_bin_boxed = heap::make_tuple(&mut heap, &[Eterm::small(1)]);
         assert_eq!(iolist_size(non_bin_boxed), Err(IolistSizeError::BadArg));
         assert_eq!(
