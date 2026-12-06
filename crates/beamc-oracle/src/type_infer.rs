@@ -502,6 +502,11 @@ impl FuncState {
         callee != NONE && rstamp[callee as usize] >= since_r
     }
 
+    /// Soundness invariant: every `known[v]` (`false -> true`) or `vals[v]` change (including
+    /// `Solver::repair`) goes through `touch_val(v)`, stamping `vmeta[v].0 = self.vclock >= since_v`,
+    /// and the lattice is monotonic (`facts::leq(x, join/widen(old, x))` always holds). Thus when
+    /// `since_v != 0` and no arg has `vmeta[a].0 >= since_v`, either `!known_all(args)` still holds
+    /// or the exact same argument facts were already recorded on an earlier visit.
     #[inline]
     fn args_changed_since(&self, args: &[ValId], since_v: u32) -> bool {
         args.iter().any(|v| self.vmeta[v.0 as usize].0 >= since_v)
@@ -1201,8 +1206,13 @@ pub(crate) fn infer_seeded_with_threads(
         per_garbage.push((x.made, x.reads_ret, x.callees));
     }
     // Release `per` scratch adjacency vectors (~24 MiB at OTP scale) immediately off the critical
-    // path instead of holding them resident across `solve` and `repair`.
-    std::thread::spawn(move || drop(per_garbage));
+    // path instead of holding them resident across `solve` and `repair`; stay strictly
+    // single-threaded when `threads <= 1`.
+    if threads > 1 {
+        std::thread::spawn(move || drop(per_garbage));
+    } else {
+        drop(per_garbage);
+    }
 
     let mut s = Solver {
         p,
@@ -1285,7 +1295,7 @@ pub(crate) fn infer_seeded_with_threads(
         exec,
         live,
     };
-    std::thread::spawn(move || {
+    let drop_solver = move || {
         drop((
             garbage,
             roots,
@@ -1298,7 +1308,12 @@ pub(crate) fn infer_seeded_with_threads(
             next_frontier,
             in_next,
         ))
-    });
+    };
+    if threads > 1 {
+        std::thread::spawn(drop_solver);
+    } else {
+        drop_solver();
+    }
     st
 }
 
@@ -1484,5 +1499,73 @@ mod tests {
         assert!(single.live[merge_id.0 as usize]);
         assert!(single.live[rec_a_id.0 as usize]);
         assert!(single.live[rec_b_id.0 as usize]);
+    }
+
+    #[test]
+    fn pending_bits_matches_vec_bitset_across_word_boundaries() {
+        let ref_next = |bits: &[bool], r: usize| -> u32 {
+            bits.iter()
+                .enumerate()
+                .skip(r)
+                .find_map(|(i, &b)| b.then_some(i as u32))
+                .unwrap_or(NONE)
+        };
+        for n in [0usize, 1, 63, 64, 65, 127, 128, 129, 193] {
+            let mut pb = PendingBits::all_set(n);
+            let mut rv = vec![true; n];
+            for r in 0..=n + 64 {
+                assert_eq!(pb.next_from(r), ref_next(&rv, r), "all_set n={n} r={r}");
+            }
+            // Clear every 3rd bit and verify across all word boundaries.
+            for i in (0..n).step_by(3) {
+                pb.clear(i as u32);
+                rv[i] = false;
+            }
+            for r in 0..=n + 64 {
+                assert_eq!(pb.next_from(r), ref_next(&rv, r), "cleared n={n} r={r}");
+            }
+            // Clear all, then selectively set boundary bits.
+            for (i, slot) in rv.iter_mut().enumerate() {
+                pb.clear(i as u32);
+                *slot = false;
+            }
+            assert_eq!(pb.next_from(0), NONE, "empty n={n}");
+            for &idx in &[0usize, 62, 63, 64, 65, 127, 128, 129, 192] {
+                if idx < n {
+                    pb.set(idx as u32);
+                    rv[idx] = true;
+                }
+            }
+            for r in 0..=n + 64 {
+                assert_eq!(pb.next_from(r), ref_next(&rv, r), "boundary n={n} r={r}");
+            }
+        }
+    }
+
+    #[test]
+    fn ret_counts_single_multi_and_u8_saturation() {
+        let mut rc0 = RetCounts::new(0);
+        assert_eq!(rc0.bump(0), 1);
+
+        let mut rc1 = RetCounts::new(1);
+        assert!(rc1.rest.is_empty());
+        for expected in 1u8..=255 {
+            assert_eq!(rc1.bump(0), expected);
+        }
+        // Saturates at u8::MAX without wrapping.
+        assert_eq!(rc1.bump(0), u8::MAX);
+        assert_eq!(rc1.bump(0), u8::MAX);
+
+        let mut rc4 = RetCounts::new(4);
+        assert_eq!(rc4.rest.len(), 3);
+        assert_eq!(rc4.bump(0), 1);
+        assert_eq!(rc4.bump(1), 1);
+        assert_eq!(rc4.bump(3), 1);
+        assert_eq!(rc4.bump(3), 2);
+        for _ in 0..300 {
+            rc4.bump(2);
+        }
+        assert_eq!(rc4.bump(2), u8::MAX);
+        assert_eq!(rc4.bump(1), 2);
     }
 }

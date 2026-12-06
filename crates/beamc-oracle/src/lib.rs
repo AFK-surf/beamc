@@ -88,6 +88,7 @@ pub fn infer_values(
 pub struct PrePlan {
     pub noescape_params: Vec<beamc_core::witness::NoEscapeParam>,
     pub sroa_returns: Vec<beamc_core::witness::SroaReturnPlan>,
+    recursive: Option<beamc_core::opt::util::BitSet>,
 }
 
 impl PrePlan {
@@ -99,21 +100,44 @@ impl PrePlan {
         Self {
             noescape_params,
             sroa_returns,
+            recursive: None,
+        }
+    }
+
+    /// Assemble a `PrePlan` reusing a caller-computed [`beamc_core::opt::callgraph::recursive_set`]
+    /// so [`plan_with_pre`] does not re-run Tarjan's SCC over the whole call graph inside
+    /// `inline_sites`.
+    pub fn from_parts_with_rec(
+        noescape_params: Vec<beamc_core::witness::NoEscapeParam>,
+        sroa_returns: Vec<beamc_core::witness::SroaReturnPlan>,
+        recursive: beamc_core::opt::util::BitSet,
+    ) -> Self {
+        Self {
+            noescape_params,
+            sroa_returns,
+            recursive: Some(recursive),
         }
     }
 }
 
-/// `PrePlan` of `ssa` (the two analyses run concurrently).
+/// `PrePlan` of `ssa` (the two analyses run concurrently when `threads() > 1`).
 pub fn pre_plan(ssa: &SsaProgram) -> PrePlan {
-    let (noescape_params, sroa_returns) = std::thread::scope(|s| {
+    if parallel::threads() <= 1 {
+        let noescape_params = escape::noescape_params(ssa);
+        let rec = beamc_core::opt::callgraph::recursive_set(ssa);
+        let sroa_returns = plan::sroa_returns_with_rec(ssa, &rec);
+        return PrePlan::from_parts_with_rec(noescape_params, sroa_returns, rec);
+    }
+    let (noescape_params, sroa_returns, rec) = std::thread::scope(|s| {
         let ne = s.spawn(|| escape::noescape_params(ssa));
-        let sr = plan::sroa_returns(ssa);
+        let rec = beamc_core::opt::callgraph::recursive_set(ssa);
+        let sr = plan::sroa_returns_with_rec(ssa, &rec);
         let ne = ne
             .join()
             .unwrap_or_else(|e| std::panic::resume_unwind(e));
-        (ne, sr)
+        (ne, sr, rec)
     });
-    PrePlan::from_parts(noescape_params, sroa_returns)
+    PrePlan::from_parts_with_rec(noescape_params, sroa_returns, rec)
 }
 
 /// Planning step 2, given `fx = facts::check(ssa, &value_facts)` (the facts the core will
@@ -142,22 +166,31 @@ pub fn plan_with_pre(
     let PrePlan {
         noescape_params,
         sroa_returns,
+        recursive,
     } = pre;
+    let rec = recursive.unwrap_or_else(|| beamc_core::opt::callgraph::recursive_set(ssa));
     // The escape hints, the Dual ABI plan and the inline plan are independent read-only
-    // analyses of the same program: run them concurrently (Track 7C), each on all cores
-    // (Track 9B).
-    let (escape_hints, type_hints, inline_sites) = std::thread::scope(|s| {
-        let esc = s.spawn(|| escape::escape_hints(ssa, fx, &noescape_params));
-        let inl = s.spawn(|| plan::inline_sites(ssa, inf));
+    // analyses of the same program: run them concurrently when `threads() > 1` so their
+    // sequential gather/merge phases overlap; stay strictly single-threaded when `threads() <= 1`.
+    let (escape_hints, type_hints, inline_sites) = if parallel::threads() <= 1 {
+        let hints = escape::escape_hints(ssa, fx, &noescape_params);
+        let inline_sites = plan::inline_sites_with_rec(ssa, inf, &rec);
         let type_hints = plan::dual_abi(ssa, inf, &sroa_returns);
-        let hints = esc
-            .join()
-            .unwrap_or_else(|e| std::panic::resume_unwind(e));
-        let inline_sites = inl
-            .join()
-            .unwrap_or_else(|e| std::panic::resume_unwind(e));
         (hints, type_hints, inline_sites)
-    });
+    } else {
+        std::thread::scope(|s| {
+            let esc = s.spawn(|| escape::escape_hints(ssa, fx, &noescape_params));
+            let inl = s.spawn(|| plan::inline_sites_with_rec(ssa, inf, &rec));
+            let type_hints = plan::dual_abi(ssa, inf, &sroa_returns);
+            let hints = esc
+                .join()
+                .unwrap_or_else(|e| std::panic::resume_unwind(e));
+            let inline_sites = inl
+                .join()
+                .unwrap_or_else(|e| std::panic::resume_unwind(e));
+            (hints, type_hints, inline_sites)
+        })
+    };
     mark("oracle.plan");
     ProgramWitness {
         type_hints,

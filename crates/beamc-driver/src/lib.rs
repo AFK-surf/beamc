@@ -512,25 +512,38 @@ fn compile_beams_deferred(
         // check), joining `noescape_params` only after `sroa_returns_with_rec` and
         // `begin_prepare_with_rec` so neither helper blocks the critical path even at high core
         // counts (8t/16t+).
-        let (inf, value_facts, pre, check, begin) = std::thread::scope(|s| {
-            let ne_handle = s.spawn(|| beamc_oracle::escape::noescape_params(&ssa));
-            let rec_handle = s.spawn(|| beamc_core::opt::callgraph::recursive_set(&ssa));
+        let (inf, value_facts, pre, check, begin) = if pipeline::worker_threads() <= 1 {
             let (inf, value_facts) = beamc_oracle::infer_values(&beam, &ssa);
-            // `beam` (~300+ MB at OTP scale) is no longer needed once lifting, `infer_values`,
-            // and `original_entries` extraction finish; release it off the critical path before V3.
-            drop_in_background(beam);
+            drop(beam);
             let check = pipeline::wf_check_par(&ssa);
-            let rec = rec_handle
-                .join()
-                .unwrap_or_else(|e| std::panic::resume_unwind(e));
+            let noescape_params = beamc_oracle::escape::noescape_params(&ssa);
+            let rec = beamc_core::opt::callgraph::recursive_set(&ssa);
             let sroa_returns = beamc_oracle::plan::sroa_returns_with_rec(&ssa, &rec);
-            let begin = pipeline::begin_prepare_with_rec(&ssa, rec);
-            let noescape_params = ne_handle
-                .join()
-                .unwrap_or_else(|e| std::panic::resume_unwind(e));
-            let pre = beamc_oracle::PrePlan::from_parts(noescape_params, sroa_returns);
+            let begin = pipeline::begin_prepare_with_rec(&ssa, rec.clone());
+            let pre = beamc_oracle::PrePlan::from_parts_with_rec(noescape_params, sroa_returns, rec);
             (inf, value_facts, pre, check, begin)
-        });
+        } else {
+            std::thread::scope(|s| {
+                let ne_handle = s.spawn(|| beamc_oracle::escape::noescape_params(&ssa));
+                let rec_handle = s.spawn(|| beamc_core::opt::callgraph::recursive_set(&ssa));
+                let (inf, value_facts) = beamc_oracle::infer_values(&beam, &ssa);
+                // `beam` (~300+ MB at OTP scale) is no longer needed once lifting, `infer_values`,
+                // and `original_entries` extraction finish; release it off the critical path before V3.
+                drop_in_background(beam);
+                let check = pipeline::wf_check_par(&ssa);
+                let rec = rec_handle
+                    .join()
+                    .unwrap_or_else(|e| std::panic::resume_unwind(e));
+                let sroa_returns = beamc_oracle::plan::sroa_returns_with_rec(&ssa, &rec);
+                let begin = pipeline::begin_prepare_with_rec(&ssa, rec.clone());
+                let noescape_params = ne_handle
+                    .join()
+                    .unwrap_or_else(|e| std::panic::resume_unwind(e));
+                let pre =
+                    beamc_oracle::PrePlan::from_parts_with_rec(noescape_params, sroa_returns, rec);
+                (inf, value_facts, pre, check, begin)
+            })
+        };
         let packs = front_packs.map(JoinOnDrop::join);
         t.mark("oracle.type_infer");
         // The verified core's facts check runs once; the oracle's escape planner reads the

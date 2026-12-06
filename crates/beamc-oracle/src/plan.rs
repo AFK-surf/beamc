@@ -103,6 +103,15 @@ fn has_specializable_work(f: &beamc_core::ssa::SsaFunction) -> bool {
 
 pub fn inline_sites(p: &SsaProgram, inf: &Inference) -> Vec<InlineSitePlan> {
     let rec = callgraph::recursive_set(p);
+    inline_sites_with_rec(p, inf, &rec)
+}
+
+/// [`inline_sites`] reusing a caller-computed [`callgraph::recursive_set`].
+pub fn inline_sites_with_rec(
+    p: &SsaProgram,
+    inf: &Inference,
+    rec: &beamc_core::opt::util::BitSet,
+) -> Vec<InlineSitePlan> {
     let nf = p.functions.len();
     let mut ncallers = vec![0u32; nf];
     let mut has_other_ref = vec![false; nf];
@@ -389,84 +398,117 @@ pub fn dual_abi(p: &SsaProgram, inf: &Inference, sroa_planned: &[SroaReturnPlan]
             *x = true;
         }
     }
-    // Every function is planned on its own (Track 9B: on all cores, in function order).
-    let candidates = crate::parallel::par_map_n(p.functions.len(), |fi| {
-        let candidate = dual_abi_one(p, inf, &planned, fi)?;
-        let f = &p.functions[fi];
-        let oversized = f.blocks.len() > DUAL_ABI_COPY_BLOCKS
-            || ir::instr_count(f) > DUAL_ABI_COPY_INSTRUCTIONS;
-        // A known small integer input doesn't require a generic fallback.
-        let needs_fallback = || f.blocks[0].params.iter().zip(&candidate.param_types)
-            .any(|(&param, &ty)| ty == ValType::I64 && facts::int_range(inf.fact(fi, param)).is_none());
-        if oversized && !has_float_abi(&candidate) && needs_fallback() {
-            return None;
-        }
-        Some(candidate)
-    });
-    if candidates.iter().all(Option::is_none) {
-        return Vec::new();
-    }
-    let sizes = crate::parallel::par_map_n(candidates.len(), |fi| {
-        if candidates[fi].is_some() {
-            ir::instr_count(&p.functions[fi])
-        } else {
-            0
-        }
-    });
-    let mut profitable = crate::parallel::par_map_n(candidates.len(), |fi| {
-        let Some(candidate) = &candidates[fi] else { return false };
-        let f = &p.functions[fi];
-        // Float boxing can allocate; tight self-recursive / looping workers amortize the
-        // second body. Larger integer-only state machines wait for a hot typed caller.
-        has_float_abi(candidate)
-            || is_self_recursive(f)
-            || !cfg::natural_loops(f, &cfg::build(f)).headers.is_empty()
-    });
-    for (caller, f) in p.functions.iter().enumerate() {
-        let caller_hot_rec = is_self_recursive(f);
-        let mut caller_loops: Option<cfg::Loops> = None;
-        for (b, block) in f.blocks.iter().enumerate() {
-            if !inf.exec[caller][b]
-                || matches!(block.term, SsaTerm::Raise { .. } | SsaTerm::Unreachable)
-            {
-                continue;
-            }
-            let mut consider = |callee: usize, args: &[ValId], tail: bool| {
-                if profitable[callee] {
-                    return;
-                }
-                let Some(candidate) = &candidates[callee] else { return };
-                let target = &p.functions[callee];
-                if tail && f.ret_types != candidate.ret_types {
-                    return;
-                }
-                let is_hot_site = if sizes[callee] <= DUAL_ABI_SMALL || caller_hot_rec {
-                    true
-                } else {
-                    let loops = caller_loops
-                        .get_or_insert_with(|| cfg::natural_loops(f, &cfg::build(f)));
-                    loops.depth[b] > 0
-                };
-                if !is_hot_site {
-                    return;
-                }
-                profitable[callee] = args.iter().zip(&target.param_types).zip(&candidate.param_types)
-                    .all(|((&arg, &original), &specialized)| {
-                        original != ValType::Term || specialized != ValType::I64
-                            || facts::int_range(inf.fact(caller, arg)).is_some()
-                    });
+    // Fuse candidate discovery, instruction size, and self-profitability into one parallel pass
+    // over `p.functions` (formerly three back-to-back `par_map_n` passes).
+    let planned_info: Vec<Option<(FuncTypeWitness, usize, bool)>> =
+        crate::parallel::par_map_n(p.functions.len(), |fi| {
+            let candidate = dual_abi_one(p, inf, &planned, fi)?;
+            let f = &p.functions[fi];
+            let size = ir::instr_count(f);
+            let oversized = f.blocks.len() > DUAL_ABI_COPY_BLOCKS
+                || size > DUAL_ABI_COPY_INSTRUCTIONS;
+            let float_abi = has_float_abi(&candidate);
+            // A known small integer input doesn't require a generic fallback.
+            let needs_fallback = || {
+                f.blocks[0]
+                    .params
+                    .iter()
+                    .zip(&candidate.param_types)
+                    .any(|(&param, &ty)| {
+                        ty == ValType::I64 && facts::int_range(inf.fact(fi, param)).is_none()
+                    })
             };
-            for ins in &block.instrs {
-                if let SsaInstr::CallDirect { callee, args, .. } = ins {
-                    consider(callee.0 as usize, args, false);
-                }
+            if oversized && !float_abi && needs_fallback() {
+                return None;
             }
-            if let SsaTerm::TailCallDirect { callee, args } = &block.term {
-                consider(callee.0 as usize, args, true);
+            // Float boxing can allocate; tight self-recursive / looping workers amortize the
+            // second body. Larger integer-only state machines wait for a hot typed caller.
+            let self_profitable = float_abi
+                || is_self_recursive(f)
+                || !cfg::natural_loops(f, &cfg::build(f)).headers.is_empty();
+            Some((candidate, size, self_profitable))
+        });
+    let nf = p.functions.len();
+    let mut candidates: Vec<Option<FuncTypeWitness>> = Vec::with_capacity(nf);
+    let mut sizes: Vec<usize> = Vec::with_capacity(nf);
+    let mut profitable: Vec<bool> = Vec::with_capacity(nf);
+    let mut any_pending = false;
+    for entry in planned_info {
+        match entry {
+            Some((cand, size, prof)) => {
+                if !prof {
+                    any_pending = true;
+                }
+                candidates.push(Some(cand));
+                sizes.push(size);
+                profitable.push(prof);
+            }
+            None => {
+                candidates.push(None);
+                sizes.push(0);
+                profitable.push(false);
             }
         }
     }
-    candidates.into_iter().zip(profitable)
+    if any_pending {
+        // Sequential scan preserves real-time `profitable[callee]` short-circuiting so once one
+        // caller marks a hot callee profitable, later callers skip `cfg::natural_loops`.
+        for (caller, f) in p.functions.iter().enumerate() {
+            let mut caller_hot_rec: Option<bool> = None;
+            let mut caller_loops: Option<cfg::Loops> = None;
+            for (b, block) in f.blocks.iter().enumerate() {
+                if !inf.exec[caller][b]
+                    || matches!(block.term, SsaTerm::Raise { .. } | SsaTerm::Unreachable)
+                {
+                    continue;
+                }
+                let mut consider = |callee: usize, args: &[ValId], tail: bool| {
+                    if callee >= nf || profitable[callee] {
+                        return;
+                    }
+                    let Some(candidate) = &candidates[callee] else {
+                        return;
+                    };
+                    let target = &p.functions[callee];
+                    if tail && f.ret_types != candidate.ret_types {
+                        return;
+                    }
+                    let is_hot_site = if sizes[callee] <= DUAL_ABI_SMALL
+                        || *caller_hot_rec.get_or_insert_with(|| is_self_recursive(f))
+                    {
+                        true
+                    } else {
+                        let loops = caller_loops
+                            .get_or_insert_with(|| cfg::natural_loops(f, &cfg::build(f)));
+                        loops.depth[b] > 0
+                    };
+                    if !is_hot_site {
+                        return;
+                    }
+                    profitable[callee] = args
+                        .iter()
+                        .zip(&target.param_types)
+                        .zip(&candidate.param_types)
+                        .all(|((&arg, &original), &specialized)| {
+                            original != ValType::Term
+                                || specialized != ValType::I64
+                                || facts::int_range(inf.fact(caller, arg)).is_some()
+                        });
+                };
+                for ins in &block.instrs {
+                    if let SsaInstr::CallDirect { callee, args, .. } = ins {
+                        consider(callee.0 as usize, args, false);
+                    }
+                }
+                if let SsaTerm::TailCallDirect { callee, args } = &block.term {
+                    consider(callee.0 as usize, args, true);
+                }
+            }
+        }
+    }
+    candidates
+        .into_iter()
+        .zip(profitable)
         .filter_map(|(candidate, keep)| if keep { candidate } else { None })
         .collect()
 }
@@ -487,14 +529,20 @@ fn dual_abi_one(p: &SsaProgram, inf: &Inference, sroa_planned: &[bool], fi: usiz
     let params = &f.blocks[0].params;
     let mut pt = f.param_types.clone();
     let mut any = false;
-    let flow = ValueFlow::new(f);
-    for (k, v) in params.iter().enumerate() {
-        if f.param_types[k] == ValType::Term && flow.numeric_use(*v) {
-            pt[k] = ValType::I64;
-            any = true;
-        } else if f.param_types[k] == ValType::Term && flow.float_use(*v) {
-            pt[k] = ValType::F64;
-            any = true;
+    if params
+        .iter()
+        .enumerate()
+        .any(|(k, _)| f.param_types[k] == ValType::Term)
+    {
+        let flow = ValueFlow::new(f);
+        for (k, v) in params.iter().enumerate() {
+            if f.param_types[k] == ValType::Term && flow.numeric_use(*v) {
+                pt[k] = ValType::I64;
+                any = true;
+            } else if f.param_types[k] == ValType::Term && flow.float_use(*v) {
+                pt[k] = ValType::F64;
+                any = true;
+            }
         }
     }
     // Self tail calls become loops (core TCO runs before Dual ABI); others block I64 returns.
@@ -505,7 +553,7 @@ fn dual_abi_one(p: &SsaProgram, inf: &Inference, sroa_planned: &[bool], fi: usiz
     });
     let mut rt = f.ret_types.clone();
     if !tail_calls {
-        let cf = beamc_core::opt::unbox::float_certain(f, &p.literals);
+        let mut cf = None;
         for (k, slot) in rt.iter_mut().enumerate() {
             if *slot == ValType::Term
                 && inf.rets_known[fi][k]
@@ -513,9 +561,12 @@ fn dual_abi_one(p: &SsaProgram, inf: &Inference, sroa_planned: &[bool], fi: usiz
             {
                 *slot = ValType::I64;
                 any = true;
-            } else if *slot == ValType::Term && returns_float(f, &cf, k) {
-                *slot = ValType::F64;
-                any = true;
+            } else if *slot == ValType::Term {
+                let cf_ref = cf.get_or_insert_with(|| beamc_core::opt::unbox::float_certain(f, &p.literals));
+                if returns_float(f, cf_ref, k) {
+                    *slot = ValType::F64;
+                    any = true;
+                }
             }
         }
     }
@@ -555,8 +606,9 @@ pub fn sroa_returns_with_rec(
     let mut cands: Vec<(usize, usize, u32)> = Vec::new();
     for (fi, entry) in cand_arities.into_iter().enumerate() {
         if let Some((size, arity)) = entry {
+            // Well-formed SSA has `fid == fi < nf`; keep the bounds guard without a debug panic
+            // so malformed inputs reach `wf_check_par` cleanly (consistent with `type_infer.rs`).
             let fid = p.functions[fi].id.0 as usize;
-            debug_assert_eq!(fid, fi);
             if fid < nf {
                 cand_slot[fid] = cands.len() as u32;
                 cands.push((fi, size, arity));
