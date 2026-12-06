@@ -21,9 +21,11 @@ and `ProductionOptStage.ofBsmConcrete`:
      `block_succs_ok_of_coreWf` + `block_succs_complete_of_ok`, and `hoist_failure_term_no_hdrParam`.
    - Induction on `HoistChain f₀ fi` yields `hoistChain_pathAvailability` and `hoistChain_ssaAvailability`,
      so callers supply `HoistSsaAvailability f₀` **once** on the initial function only.
-3. **Verifier Bridge (`SegGraphSound`, `HoistSsaAvailability.ofVerifyCode`):**
-   - Connects `BeamcProofs.Ssa.verify_code_def_before_use` (`ssa.verify.verify_code f = ok 0#u8`) to
-     `HoistSsaAvailability f` via the minimal segment-graph bridge `SegGraphSound f g`.
+3. **Zero-interface Verifier Bridge (`build_segments_segGraphSound`, `HoistSsaAvailability.ofVerifyCode'`):**
+   - Discharges `SegGraphSound f g` constructively from `StructOK f`, `ssa.verify.build_segments f = ok g`,
+     and the minimal `U32` instruction-count bound (`BeamcProofs.Ssa.VerifyBuildSegments`).
+   - Connects `BeamcProofs.Ssa.verify_code_def_before_use` (`ssa.verify.verify_code f = ok 0#u8`) directly
+     to `HoistSsaAvailability f` with zero manual `SegGraphSound` parameter.
 -/
 
 namespace BeamcProofs.Opt.Extracted.Bsm
@@ -1176,6 +1178,42 @@ private theorem termJumpEdge_mem_termTargets {tm : ssa.SsaTerm} {dst : ssa.Block
   | branchYes => simp [BeamcProofs.Ssa.termTargets]
   | branchNo => simp [BeamcProofs.Ssa.termTargets]
 
+/-- If `v ∈ blk.params.val` at the end of `p : CfgPath f b` and `StructOK f` holds, then
+`DefinedOnPath f p v` (a `failStep` target has empty `params` by `ExcOK`). -/
+private theorem param_definedOnPath_of_struct {f : ssa.SsaFunction}
+    (hstruct : BeamcProofs.Ssa.StructOK f)
+    {b : Nat} (p : CfgPath f b) {blk : ssa.SsaBlock} {v : ssa.ValId}
+    (hblk : f.blocks.val[b]? = some blk) (hv : v ∈ blk.params.val) :
+    DefinedOnPath f p v := by
+  cases p with
+  | start h0 =>
+    have hEq := Option.some.inj (h0.symm.trans hblk)
+    exact hEq ▸ hv
+  | jumpStep _ _ _ hdst =>
+    have hEq := Option.some.inj (hdst.symm.trans hblk)
+    exact Or.inr (Or.inr (hEq ▸ hv))
+  | @failStep bF blkF rowF insF fbF _ hblkF hrowF hfbF =>
+    exfalso
+    have hbFLt : bF < f.blocks.val.length := (List.getElem?_eq_some_iff.mp hblkF).1
+    have hblkFEq : f.blocks.val[bF]'hbFLt = blkF :=
+      Option.some.inj ((List.getElem?_eq_getElem hbFLt).symm.trans hblkF)
+    have hrowFLt : rowF < blkF.instrs.val.length := (List.getElem?_eq_some_iff.mp hrowF).1
+    have hinsFEq : blkF.instrs.val[rowF]'hrowFLt = insF :=
+      Option.some.inj ((List.getElem?_eq_getElem hrowFLt).symm.trans hrowF)
+    have hexcF : BeamcProofs.Ssa.ExcOK f insF := by
+      have h0 := (hstruct.2 bF hbFLt).2 rowF (hblkFEq.symm ▸ hrowFLt)
+      have h1 : (f.blocks.val[bF]'hbFLt).instrs.val[rowF]'(hblkFEq.symm ▸ hrowFLt) = insF := by
+        have : ∀ (x : ssa.SsaBlock) (hx : x = blkF) (hr : rowF < x.instrs.val.length),
+            x.instrs.val[rowF]'hr = insF := by
+          intro x hx hr; subst hx; exact hinsFEq
+        exact this _ hblkFEq _
+      exact h1 ▸ h0
+    have h1 := hexcF fbF (edgeOf_of_instrFailBlock hfbF)
+    have hlen0 := h1.2
+    have hdstEq : f.blocks.val[fbF.val]'h1.1 = blk :=
+      Option.some.inj ((List.getElem?_eq_getElem h1.1).symm.trans hblk)
+    rw [hdstEq] at hlen0; rw [hlen0] at hv; cases hv
+
 /-- **Constructive discharge of `SegGraphSound`:**
 From `StructOK f` (from `verify_struct`), the single `U32` instruction-index bound matching
 `build_segments`'s `as u32` cast on `ibase`, and `ssa.verify.build_segments f = ok g`,
@@ -1304,36 +1342,8 @@ theorem build_segments_segGraphSound {f : ssa.SsaFunction} {g : ssa.verify.SegGr
     exact ⟨g.base.val[b]'hlt, List.getElem?_eq_getElem hlt, hspec.base_val b hb⟩
   -- Helper 4: if `v ∈ blk.params.val` at the end of `p : CfgPath f b`, then `DefinedOnPath f p v`
   have hparamDefOnPath : ∀ {b : Nat} (p : CfgPath f b) {blk : ssa.SsaBlock} {v : ssa.ValId},
-      f.blocks.val[b]? = some blk → v ∈ blk.params.val → DefinedOnPath f p v := by
-    intro b p blk v hblk hv
-    cases p with
-    | start h0 =>
-      have hEq := Option.some.inj (h0.symm.trans hblk)
-      exact hEq ▸ hv
-    | jumpStep _ _ _ hdst =>
-      have hEq := Option.some.inj (hdst.symm.trans hblk)
-      exact Or.inr (Or.inr (hEq ▸ hv))
-    | @failStep bF blkF rowF insF fbF _ hblkF hrowF hfbF =>
-      exfalso
-      have hbFLt : bF < f.blocks.val.length := (List.getElem?_eq_some_iff.mp hblkF).1
-      have hblkFEq : f.blocks.val[bF]'hbFLt = blkF :=
-        Option.some.inj ((List.getElem?_eq_getElem hbFLt).symm.trans hblkF)
-      have hrowFLt : rowF < blkF.instrs.val.length := (List.getElem?_eq_some_iff.mp hrowF).1
-      have hinsFEq : blkF.instrs.val[rowF]'hrowFLt = insF :=
-        Option.some.inj ((List.getElem?_eq_getElem hrowFLt).symm.trans hrowF)
-      have hexcF : BeamcProofs.Ssa.ExcOK f insF := by
-        have h0 := (hstruct.2 bF hbFLt).2 rowF (hblkFEq.symm ▸ hrowFLt)
-        have h1 : (f.blocks.val[bF]'hbFLt).instrs.val[rowF]'(hblkFEq.symm ▸ hrowFLt) = insF := by
-          have : ∀ (x : ssa.SsaBlock) (hx : x = blkF) (hr : rowF < x.instrs.val.length),
-              x.instrs.val[rowF]'hr = insF := by
-            intro x hx hr; subst hx; exact hinsFEq
-          exact this _ hblkFEq _
-        exact h1 ▸ h0
-      have h1 := hexcF fbF (edgeOf_of_instrFailBlock hfbF)
-      have hlen0 := h1.2
-      have hdstEq : f.blocks.val[fbF.val]'h1.1 = blk :=
-        Option.some.inj ((List.getElem?_eq_getElem h1.1).symm.trans hblk)
-      rw [hdstEq] at hlen0; rw [hlen0] at hv; cases hv
+      f.blocks.val[b]? = some blk → v ∈ blk.params.val → DefinedOnPath f p v :=
+    fun {_} p {_ _} hblk hv => param_definedOnPath_of_struct hstruct p hblk hv
   -- Construct `SegGraphSound f g`
   refine ⟨?_, ?_, ?_, ?_⟩
   · -- baseZero
@@ -1518,36 +1528,7 @@ def HoistSsaAvailability.ofVerifyCode {f : ssa.SsaFunction}
       ⟨hmemW, hneBase⟩ | ⟨_, hpar⟩ | hinsB'
     · exact hwalkSound u (d.def_node.val[u.val]'hvLt) (d.def_pos.val[u.val]'hpLt) hsite hmemW hneBase
     · rw [hblkEq] at hpar
-      cases p with
-      | start h0 =>
-        have hEq0 := Option.some.inj (h0.symm.trans hblk)
-        exact hEq0 ▸ hpar
-      | jumpStep _ _ _ hdst =>
-        have hEqD := Option.some.inj (hdst.symm.trans hblk)
-        exact Or.inr (Or.inr (hEqD ▸ hpar))
-      | @failStep bF blkF rowF insF fbF _ hblkF hrowF hfbF =>
-        exfalso
-        obtain ⟨_, hblksOk⟩ := BeamcProofs.Ssa.verify_struct f hverify
-        have hbFLt : bF < f.blocks.val.length := (List.getElem?_eq_some_iff.mp hblkF).1
-        have hblkFEq : f.blocks.val[bF]'hbFLt = blkF :=
-          Option.some.inj ((List.getElem?_eq_getElem hbFLt).symm.trans hblkF)
-        have hrowFLt : rowF < blkF.instrs.val.length := (List.getElem?_eq_some_iff.mp hrowF).1
-        have hinsFEq : blkF.instrs.val[rowF]'hrowFLt = insF :=
-          Option.some.inj ((List.getElem?_eq_getElem hrowFLt).symm.trans hrowF)
-        have hexcF : BeamcProofs.Ssa.ExcOK f insF := by
-          have h0 := (hblksOk bF hbFLt).2 rowF (hblkFEq.symm ▸ hrowFLt)
-          have h1 : (f.blocks.val[bF]'hbFLt).instrs.val[rowF]'(hblkFEq.symm ▸ hrowFLt) = insF := by
-            have : ∀ (x : ssa.SsaBlock) (hx : x = blkF) (hr : rowF < x.instrs.val.length),
-                x.instrs.val[rowF]'hr = insF := by
-              intro x hx hr; subst hx; exact hinsFEq
-            exact this _ hblkFEq _
-          exact h1 ▸ h0
-        have h1 := hexcF fbF (edgeOf_of_instrFailBlock hfbF)
-        have hlen0 := h1.2
-        have hdstEq : f.blocks.val[fbF.val]'h1.1 = blk :=
-          Option.some.inj ((List.getElem?_eq_getElem h1.1).symm.trans hblk)
-        rw [hdstEq] at hlen0
-        rw [hlen0] at hpar; cases hpar
+      exact param_definedOnPath_of_struct (BeamcProofs.Ssa.verify_struct f hverify) p hblk hpar
     · exact False.elim (hinsB (hblkEq ▸ hinsB'))
 
 /-- **Zero-interface Verifier Bridge (`HoistSsaAvailability.ofVerifyCode'`):**

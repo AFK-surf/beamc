@@ -285,7 +285,6 @@ theorem ProductionOptStage.ofBsmVerified {contract : ProgramPassContract}
     (sourceLink : CoreToFullSsa.program p external = some source)
     (targetLink : CoreToFullSsa.program (Pipeline.replaceFunction p fi after) external = some target)
     (hverify : ssa.verify.verify_code before = ok 0#u8)
-    (hblocksBound : before.blocks.val.length < 2 ^ 32)
     (hvalTypesBound : before.val_types.val.length < 2 ^ 31)
     (hinstrBound : (before.blocks.val.map (fun blk => blk.instrs.val.length)).sum < 2 ^ 32)
     (huniqueDef : ∀ v b1 p1 b2 p2,
@@ -322,7 +321,7 @@ theorem ProductionOptStage.ofBsmVerified {contract : ProgramPassContract}
             call.entry code = some pt) :
     ProductionOptStage contract source target :=
   ProductionOptStage.ofBsmConcrete selected run sourceLink targetLink hinitWf
-    (Bsm.SsaFuncCoreWf.ofVerifyCodeAndProgram selected sourceLink hverify hblocksBound
+    (Bsm.SsaFuncCoreWf.ofVerifyCodeAndProgram selected sourceLink hverify
       huniqueDef hdefsInBounds hbsm huses hvalTypesBound hnonDefInstrsBound)
     hvtAll
     (Bsm.HoistSsaAvailability.ofVerifyCode' hverify hinstrBound)
