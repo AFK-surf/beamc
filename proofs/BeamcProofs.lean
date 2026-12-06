@@ -64,6 +64,7 @@ import BeamcProofs.Sim.BeamToSsa.LegacyTrace
 import BeamcProofs.Sim.BeamToSsa.LiftArithmetic
 import BeamcProofs.Sim.BeamToSsa.LiftCall
 import BeamcProofs.Sim.BeamToSsa.LiftCfgSim
+import BeamcProofs.Sim.BeamToSsa.LiftData
 import BeamcProofs.Sim.BeamToSsa.LiftEmissionEffects
 import BeamcProofs.Sim.BeamToSsa.LiftFrame
 import BeamcProofs.Sim.BeamToSsa.LiftFunction
@@ -84,6 +85,7 @@ import BeamcProofs.Sim.BeamToSsa.LiftRelocMore
 import BeamcProofs.Sim.BeamToSsa.LiftRelocMsg
 import BeamcProofs.Sim.BeamToSsa.LiftScan
 import BeamcProofs.Sim.BeamToSsa.LiftSsaExt
+import BeamcProofs.Sim.BeamToSsa.LiftTrace
 import BeamcProofs.Sim.MachToIsa.A64Program
 import BeamcProofs.Sim.MachToIsa.X86Program
 import BeamcProofs.Sim.MachToIsa.RedsBridge
