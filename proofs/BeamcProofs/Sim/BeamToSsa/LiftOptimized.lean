@@ -54,14 +54,14 @@ def EntryAlignment (core : ssa.SsaProgram) (runtime : Runtime World) (source : S
   ∃ s t ns nt sourceEvents targetEvents,
     Segment (sourceStep runtime source) beam ns sourceEvents s ∧ eraseRuntimeEvents sourceEvents = [] ∧
     Segment (LiftSsaExt.step runtime target) abiEntry nt targetEvents t ∧ eraseRuntimeEvents targetEvents = [] ∧
-    LiftMixed.StatesAgree core target s t ∧ Coverage core runtime source target s (some t)
+    Nonempty (CoupledCoverage core runtime source target s t)
 
 theorem EntryAlignment.atSite {core : ssa.SsaProgram} {runtime : Runtime World}
     {source : SourceProgram} {target : LiftSsaExt.Program} {s t : State World}
     (agreement : LiftMixed.StatesAgree core target s t)
     (coverage : Coverage core runtime source target s) :
     EntryAlignment core runtime source target s t :=
-  ⟨s, t, 0, 0, [], [], .nil _, rfl, .nil _, rfl, agreement, coverage.restrict⟩
+  ⟨s, t, 0, 0, [], [], .nil _, rfl, .nil _, rfl, ⟨coverage.restrict.couple agreement⟩⟩
 
 /-- Both production lifters supply the same SSA input to the verified
 optimizer pipeline. The pipeline aligns the actual exported entry points
@@ -118,7 +118,7 @@ theorem production_optimized_native_refines_raw
   let pre := State.initial sourcePoint process call.args
   let canonical := LiftSourceNames.canonicalModules names raw
   let renamed := LiftRename.stateWith (LiftRename.forward names) worldMap entry
-  obtain ⟨s, t, _, _, _, _, sourcePrefix, sourceQuiet, targetPrefix, targetQuiet, agreement, coverage⟩ := aligned
+  obtain ⟨s, t, _, _, _, _, sourcePrefix, sourceQuiet, targetPrefix, targetQuiet, ⟨coverage⟩⟩ := aligned
   refine ⟨same, same ▸ projectedSSA, ?_, ?_⟩
   · have nativeToOptimized :=
       ObservableTraceRefines.of_externalTraceRefines (EndToEnd.selected_backend_trace selected initial)
@@ -132,7 +132,7 @@ theorem production_optimized_native_refines_raw
     have enter := (silent_segment_observations targetPrefix targetQuiet).1
     have leave := (silent_segment_observations sourcePrefix sourceQuiet).2
     have canonTraces := nativeToOptimized.trans
-      (finite.trans (toLinked.trans (enter.trans ((folded_refines_reachable agreement coverage).trans (leave.trans tail)))))
+      (finite.trans (toLinked.trans (enter.trans ((folded_refines_coupled coverage).trans (leave.trans tail)))))
     exact fun visible ran =>
       (LiftRename.production_rename_traces projectedSource compatible covered visible).mp
         (canonTraces visible ran)
@@ -144,7 +144,7 @@ theorem production_optimized_native_refines_raw
     have linkedRun : InfiniteRun (LiftSsaExt.step runtime target) pre preStates preEvents :=
       ⟨preRun.1, fun n => (LiftVertical.step_project representable runtime _).trans (preRun.2 n)⟩
     obtain ⟨_, _, linkedBody, targetPrefixes⟩ := infinite_after_silent targetPrefix targetQuiet linkedRun
-    obtain ⟨_, _, foldedBody, frontPrefixes⟩ := from_linked_ssa_reachable coverage agreement _ _ linkedBody
+    obtain ⟨_, _, foldedBody, frontPrefixes⟩ := from_linked_ssa_coupled coverage _ _ linkedBody
     obtain ⟨_, _, foldedRun, sourcePrefixes⟩ := infinite_prepend_silent sourcePrefix sourceQuiet foldedBody
     obtain ⟨_, _, canonicalRun, tailPrefixes⟩ := from_folded_source (selected := foldSites) renamed _ _ foldedRun
     obtain ⟨rawStates, rawEvents, rawRun, rawPrefixes⟩ :=

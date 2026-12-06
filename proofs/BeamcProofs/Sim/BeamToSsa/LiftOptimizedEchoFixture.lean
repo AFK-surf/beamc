@@ -532,4 +532,537 @@ theorem echoReturnSuccessors :
     conv_lhs => cbv
     with_unfolding_all rfl
 
+
+namespace Branch
+
+private def label (n : U64) : beam.BeamInstr := ⟨1#u16, vec [.Unsigned n]⟩
+private def ret : beam.BeamInstr := ⟨19#u16, vec []⟩
+private def move (value : I64) : beam.BeamInstr := ⟨64#u16, vec [.LiteralInt value, .XReg 0#u32]⟩
+
+def bytecode : beam.BeamInstr :=
+  ⟨59#u16, vec [.XReg 0#u32, .Label 4#u32, .List (vec [.LiteralInt 0#i64, .Label 3#u32]) ]⟩
+
+def beamModule : beam.BeamModule :=
+  { fixture with
+    code := vec [label 1#u64, ⟨2#u16, vec [.Atom 0#u32, .Atom 1#u32, .Unsigned 1#u64]⟩,
+      label 2#u64, bytecode, label 4#u64, move 9#i64, ret, label 3#u64, move 7#i64, ret,
+      ⟨3#u16, vec []⟩]
+    max_opcode := 64#u32
+    label_count := 5#u32 }
+
+def beamProgram : BeamcCore.Lift.beam.BeamProgram := ⟨vec [beamModule]⟩
+
+private def entryRow (branch : U32) : ssa.SsaBlock :=
+  ⟨0#u32, vec [0#u32], vec [.RedsCheck 1#u32], .Jump branch (vec [0#u32])⟩
+
+private def switchRow (id hit fallback : U32) : ssa.SsaBlock :=
+  ⟨id, vec [1#u32], vec [], .Switch 1#u32 .Exact (vec [⟨.Small 0#i64, hit, vec []⟩]) fallback (vec [])⟩
+
+private def returnRow (id result : U32) (value : I64) : ssa.SsaBlock :=
+  ⟨id, vec [], vec [.ConstSmall result value], .Return (vec [result])⟩
+
+def function : ssa.SsaFunction :=
+  { echoFn with
+    blocks := vec [entryRow 1#u32, switchRow 1#u32 3#u32 2#u32, returnRow 2#u32 3#u32 9#i64,
+      returnRow 3#u32 4#u32 7#i64]
+    val_types := vec [.Term, .Term, .Term, .Term, .Term] }
+
+def core (atoms : alloc.vec.Vec String) : ssa.SsaProgram :=
+  { echoCore atoms with functions := vec [function] }
+
+private def liftInput (plan : LiftPlan) (mc : ssa.program.ModCtx) : LiftInput :=
+  ⟨alloc.vec.Vec.deref plan.ctx.atoms.names, plan.ctx.extra, beamModule, mc, alloc.vec.Vec.deref (vec [])⟩
+
+private def info : ssa.program.FuncInfo :=
+  ⟨0#u32, 0#usize, 1#usize, 10#usize, 32#u32, 1#u32⟩
+
+private def labels : alloc.vec.Vec U32 :=
+  vec [BeamcCore.Lift.ssa.program.NONE, 0#u32, 1#u32, 3#u32, 2#u32]
+
+private def split (l : LiftInput) : FnLift :=
+  { LiftFunction.initialState l info labels with
+    lit_base := 0#u32
+    bstart := vec [0#usize, 2#usize, 4#usize, 7#usize]
+    bend := vec [2#usize, 4#usize, 7#usize, 10#usize] }
+
+private def layout (l : LiftInput) : FnLift :=
+  { split l with lay := ⟨3#u32, 0#u32, 0#u32⟩ }
+
+private def selected : BeamcCore.Lift.ssa.lift.Eff :=
+  { echoEffect with uses := vec [0#u32], edges := vec [4#u32, 3#u32], terminator := true }
+
+private def moved : BeamcCore.Lift.ssa.lift.Eff :=
+  { echoEffect with defs := vec [0#u32] }
+
+private def returned : BeamcCore.Lift.ssa.lift.Eff :=
+  { echoEffect with uses := vec [0#u32], terminator := true }
+
+private def effects (l : LiftInput) : FnLift :=
+  { layout l with effs := vec [echoEffect, { echoEffect with terminator := true }, echoEffect,
+    selected, echoEffect, moved, returned, echoEffect, moved, returned] }
+
+private def handlers (l : LiftInput) : FnLift :=
+  { effects l with entry_state := vec [some (vec []), some (vec []), some (vec []), some (vec [])] }
+
+private def analyzed (l : LiftInput) : FnLift :=
+  { handlers l with live := vec [0#u64, 1#u64, 0#u64, 0#u64] }
+
+private def blank (id : U32) (args : alloc.vec.Vec U32 := vec []) : ssa.SsaBlock :=
+  ⟨id, args, vec [], .Unreachable⟩
+
+private def rawEntry : ssa.SsaBlock := entryRow 2#u32
+private def rawSwitch : ssa.SsaBlock := switchRow 2#u32 4#u32 3#u32
+private def rawDefault : ssa.SsaBlock := returnRow 3#u32 3#u32 9#i64
+private def rawHit : ssa.SsaBlock := returnRow 4#u32 4#u32 7#i64
+
+def blocks : alloc.vec.Vec ssa.SsaBlock :=
+  vec [rawEntry, echoRawDead, rawSwitch, rawDefault, rawHit]
+
+private def scheduled (l : LiftInput) : FnLift :=
+  { analyzed l with
+    blocks := vec [rawEntry, blank 1#u32, blank 2#u32 (vec [1#u32]), blank 3#u32, blank 4#u32]
+    val_types := vec [.Term, .Term]
+    ssa_of := vec [1#u32, 2#u32, 3#u32, 4#u32]
+    param_regs := vec [vec [], vec [0#u32], vec [], vec []]
+    regs := vec [some 0#u32, none, none] }
+
+private def afterInfo (l : LiftInput) : FnLift :=
+  { scheduled l with
+    blocks := vec [rawEntry, echoRawDead, blank 2#u32 (vec [1#u32]), blank 3#u32, blank 4#u32]
+    val_types := vec [.Term, .Term, .Term]
+    regs := vec [none, none, none] }
+
+private def beforeSelect (l : LiftInput) : FnLift :=
+  { afterInfo l with regs := vec [some 1#u32, none, none], cur := some 2#u32 }
+
+private def afterSelect (l : LiftInput) : FnLift :=
+  { beforeSelect l with
+    blocks := vec [rawEntry, echoRawDead, rawSwitch, blank 3#u32, blank 4#u32],
+    cur := none }
+
+private def beforeDefault (l : LiftInput) : FnLift :=
+  { afterSelect l with regs := vec [none, none, none], cur := some 3#u32 }
+
+private def defaultReturn (l : LiftInput) : FnLift :=
+  { beforeDefault l with
+    blocks := vec [rawEntry, echoRawDead, rawSwitch, { rawDefault with term := .Unreachable }, blank 4#u32]
+    regs := vec [some 3#u32, none, none]
+    val_types := vec [.Term, .Term, .Term, .Term] }
+
+private def afterDefault (l : LiftInput) : FnLift :=
+  { defaultReturn l with
+    blocks := vec [rawEntry, echoRawDead, rawSwitch, rawDefault, blank 4#u32],
+    cur := none }
+
+private def beforeHit (l : LiftInput) : FnLift :=
+  { afterDefault l with regs := vec [none, none, none], cur := some 4#u32 }
+
+private def hitReturn (l : LiftInput) : FnLift :=
+  { beforeHit l with
+    blocks := vec [rawEntry, echoRawDead, rawSwitch, rawDefault, { rawHit with term := .Unreachable }]
+    regs := vec [some 4#u32, none, none]
+    val_types := vec [.Term, .Term, .Term, .Term, .Term] }
+
+private def emitted (l : LiftInput) : FnLift :=
+  { hitReturn l with blocks, cur := none }
+
+private theorem analysis (plan : LiftPlan) (mc : ssa.program.ModCtx) :
+    LiftFunction.Prepared (liftInput plan mc) info (analyzed (liftInput plan mc)) := by
+  let l := liftInput plan mc
+  rcases System.Platform.numBits_eq with bits | bits <;>
+    refine ⟨vec (List.replicate 5 BeamcCore.Lift.ssa.program.NONE), split l, layout l,
+      effects l, effects l, handlers l, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  all_goals
+    conv_lhs => cbv
+    first | with_unfolding_all rfl | finish_lift_reduction
+
+private theorem dispatchSelect (plan : LiftPlan) (mc : ssa.program.ModCtx) :
+    FnLift.lift_instr (beforeSelect (liftInput plan mc)) (liftInput plan mc) 3#usize 1#usize =
+      ok (.Ok 0#usize, afterSelect (liftInput plan mc)) := by
+  rcases System.Platform.numBits_eq with bits | bits
+  all_goals
+    conv_lhs => cbv
+    finish_lift_reduction
+
+private theorem dispatchDefault (plan : LiftPlan) (mc : ssa.program.ModCtx) :
+    FnLift.lift_instr (beforeDefault (liftInput plan mc)) (liftInput plan mc) 5#usize 2#usize =
+      ok (.Ok 0#usize, defaultReturn (liftInput plan mc)) := by
+  rcases System.Platform.numBits_eq with bits | bits
+  all_goals
+    conv_lhs => cbv
+    finish_lift_reduction
+
+private theorem dispatchHit (plan : LiftPlan) (mc : ssa.program.ModCtx) :
+    FnLift.lift_instr (beforeHit (liftInput plan mc)) (liftInput plan mc) 8#usize 3#usize =
+      ok (.Ok 0#usize, hitReturn (liftInput plan mc)) := by
+  rcases System.Platform.numBits_eq with bits | bits
+  all_goals
+    conv_lhs => cbv
+    finish_lift_reduction
+
+
+/-- Live cursors for the source instructions with emitted SSA rows. -/
+inductive Site where
+  | branch | defaultMove | defaultRet | hitMove | hitRet
+
+def Site.index : Site → Usize
+  | .branch => 3#usize
+  | .defaultMove => 5#usize
+  | .defaultRet => 6#usize
+  | .hitMove => 8#usize
+  | .hitRet => 9#usize
+
+def Site.block : Site → Usize
+  | .branch => 1#usize
+  | .defaultMove | .defaultRet => 2#usize
+  | .hitMove | .hitRet => 3#usize
+
+def Site.current : Site → U32
+  | .branch => 2#u32
+  | .defaultMove | .defaultRet => 3#u32
+  | .hitMove | .hitRet => 4#u32
+
+def Site.dense : Site → U32
+  | .branch => 1#u32
+  | .defaultMove | .defaultRet => 2#u32
+  | .hitMove | .hitRet => 3#u32
+
+def Site.targetPc : Site → Nat
+  | .branch => 2
+  | .defaultMove => 3
+  | .defaultRet => 4
+  | .hitMove => 5
+  | .hitRet => 6
+
+def Site.offset : Site → Nat
+  | .defaultRet | .hitRet => 1
+  | _ => 0
+
+def Site.frameState (plan : LiftPlan) (mc : ssa.program.ModCtx) (site : Site) : FnLift :=
+  let l := liftInput plan mc
+  match site with
+  | .branch => beforeSelect l
+  | .defaultMove => beforeDefault l
+  | .defaultRet => defaultReturn l
+  | .hitMove => beforeHit l
+  | .hitRet => hitReturn l
+
+def Site.original : Site → ssa.SsaBlock
+  | .branch => rawSwitch
+  | .defaultMove | .defaultRet => rawDefault
+  | .hitMove | .hitRet => rawHit
+
+def Site.prefixRow : Site → ssa.SsaBlock
+  | .branch => blank 2#u32 (vec [1#u32])
+  | .defaultMove => blank 3#u32
+  | .defaultRet => { rawDefault with term := .Unreachable }
+  | .hitMove => blank 4#u32
+  | .hitRet => { rawHit with term := .Unreachable }
+
+def Site.finalRow : Site → ssa.SsaBlock
+  | .branch => switchRow 1#u32 3#u32 2#u32
+  | .defaultMove | .defaultRet => returnRow 2#u32 3#u32 9#i64
+  | .hitMove | .hitRet => returnRow 3#u32 4#u32 7#i64
+
+private theorem dispatchReturnDefault (plan : LiftPlan) (mc : ssa.program.ModCtx) :
+    FnLift.lift_instr (defaultReturn (liftInput plan mc)) (liftInput plan mc) 6#usize 2#usize =
+      ok (.Ok 0#usize, afterDefault (liftInput plan mc)) := by
+  rcases System.Platform.numBits_eq with bits | bits
+  all_goals
+    conv_lhs => cbv
+    finish_lift_reduction
+
+private theorem dispatchReturnHit (plan : LiftPlan) (mc : ssa.program.ModCtx) :
+    FnLift.lift_instr (hitReturn (liftInput plan mc)) (liftInput plan mc) 9#usize 3#usize =
+      ok (.Ok 0#usize, emitted (liftInput plan mc)) := by
+  rcases System.Platform.numBits_eq with bits | bits
+  all_goals
+    conv_lhs => cbv
+    finish_lift_reduction
+
+attribute [local cbv_eval] dispatchSelect dispatchDefault dispatchHit dispatchReturnDefault dispatchReturnHit
+
+private theorem emitBlock (plan : LiftPlan) (mc : ssa.program.ModCtx) :
+    let l := liftInput plan mc
+    FnLift.lift_block (scheduled l) l 0#usize = ok (.Ok (), afterInfo l) ∧
+    FnLift.lift_block (afterInfo l) l 1#usize = ok (.Ok (), afterSelect l) ∧
+    FnLift.lift_block (afterSelect l) l 2#usize = ok (.Ok (), afterDefault l) ∧
+    FnLift.lift_block (afterDefault l) l 3#usize = ok (.Ok (), emitted l) := by
+  dsimp only
+  rcases System.Platform.numBits_eq with bits | bits <;>
+    refine ⟨?_, ?_, ?_, ?_⟩
+  all_goals
+    conv_lhs => cbv
+    finish_lift_reduction
+
+private theorem emitAll (plan : LiftPlan) (mc : ssa.program.ModCtx) :
+    let l := liftInput plan mc
+    FnLift.lift_all (analyzed l) l = ok (.Ok (), emitted l) := by
+  dsimp only
+  rcases System.Platform.numBits_eq with bits | bits
+  all_goals
+    conv_lhs => cbv
+    finish_lift_reduction
+
+private theorem compact :
+    ssa.verify.compact_and_mark_loops_core blocks = ok (.Ok function.blocks) := by
+  rcases System.Platform.numBits_eq with bits | bits
+  all_goals
+    conv_lhs => cbv
+    with_unfolding_all rfl
+
+private theorem blockStart (plan : LiftPlan) (mc : ssa.program.ModCtx) :
+    let l := liftInput plan mc
+    LiftLiteral.BlockStarts (afterInfo l) 1#usize (beforeSelect l, 3#usize) ∧
+    LiftLiteral.BlockStarts (afterSelect l) 2#usize (beforeDefault l, 5#usize) ∧
+    LiftLiteral.BlockStarts (afterDefault l) 3#usize (beforeHit l, 8#usize) := by
+  dsimp only
+  unfold LiftLiteral.BlockStarts
+  rcases System.Platform.numBits_eq with bits | bits <;>
+    refine ⟨⟨vec [none, none, none], ?_, ?_⟩, ⟨vec [none, none, none], ?_, ?_⟩,
+      ⟨vec [none, none, none], ?_, ?_⟩⟩
+  all_goals
+    conv_lhs => cbv
+    with_unfolding_all rfl
+
+private theorem cursorSteps (plan : LiftPlan) (mc : ssa.program.ModCtx) :
+    let l := liftInput plan mc
+    LiftCfgSim.EmissionSteps l 1#usize (beforeSelect l, 3#usize) (afterSelect l, 4#usize) ∧
+    LiftCfgSim.EmissionSteps l 2#usize (beforeDefault l, 5#usize) (defaultReturn l, 6#usize) ∧
+    LiftCfgSim.EmissionSteps l 2#usize (defaultReturn l, 6#usize) (afterDefault l, 7#usize) ∧
+    LiftCfgSim.EmissionSteps l 3#usize (beforeHit l, 8#usize) (hitReturn l, 9#usize) ∧
+    LiftCfgSim.EmissionSteps l 3#usize (hitReturn l, 9#usize) (emitted l, 10#usize) := by
+  dsimp only
+  refine ⟨.next .refl ?_ (dispatchSelect plan mc) rfl, .next .refl ?_ (dispatchDefault plan mc) rfl,
+    .next .refl ?_ (dispatchReturnDefault plan mc) rfl, .next .refl ?_ (dispatchHit plan mc) rfl,
+    .next .refl ?_ (dispatchReturnHit plan mc) rfl⟩
+  all_goals
+    rcases System.Platform.numBits_eq with bits | bits
+    all_goals
+      conv_lhs => cbv
+      finish_lift_reduction
+
+private theorem blockDone (plan : LiftPlan) (mc : ssa.program.ModCtx) :
+    let l := liftInput plan mc
+    LiftCfgSim.blockBody l 1#usize (afterSelect l, 4#usize) = ok (.done (.Ok (), afterSelect l)) ∧
+    LiftCfgSim.blockBody l 2#usize (afterDefault l, 7#usize) = ok (.done (.Ok (), afterDefault l)) ∧
+    LiftCfgSim.blockBody l 3#usize (emitted l, 10#usize) = ok (.done (.Ok (), emitted l)) := by
+  dsimp only
+  rcases System.Platform.numBits_eq with bits | bits <;>
+    refine ⟨?_, ?_, ?_⟩
+  all_goals
+    conv_lhs => cbv
+    with_unfolding_all rfl
+
+private theorem append_emission {l : LiftInput} {b : Usize} {first mid last : FnLift × Usize}
+    (prefixRun : LiftCfgSim.EmissionSteps l b first mid) (suffix : LiftCfgSim.EmissionSteps l b mid last) :
+    LiftCfgSim.EmissionSteps l b first last := by
+  induction suffix with
+  | refl => exact prefixRun
+  | next _ step dispatch width ih => exact .next ih step dispatch width
+
+theorem emitted_sites (plan : LiftPlan) (mc : ssa.program.ModCtx) (emptyLiterals : plan.literals.val = []) :
+    ∃ linked : LiftMixed.LinkedLift (core plan.ctx.atoms.names) function,
+      linked.input =
+        ⟨alloc.vec.Vec.deref plan.ctx.atoms.names, plan.ctx.extra, beamModule, mc,
+          alloc.vec.Vec.deref plan.literals⟩ ∧
+      linked.emitted.blocks = blocks ∧
+      ∀ tag : Site, linked.emitsIn tag.block tag.index (tag.frameState plan mc) := by
+  let l := liftInput plan mc
+  obtain ⟨info, select, default, hit⟩ := emitBlock plan mc
+  obtain ⟨startSelect, startDefault, startHit⟩ := blockStart plan mc
+  obtain ⟨selectStep, defaultMove, defaultRet, hitMove, hitRet⟩ := cursorSteps plan mc
+  obtain ⟨doneSelect, doneDefault, doneHit⟩ := blockDone plan mc
+  have infoSchedule : LiftCfgSim.FunctionEmissionSteps l (scheduled l, 0#usize) (afterInfo l, 1#usize) :=
+    .emit .refl ⟨1#u32, rfl, by with_unfolding_all decide⟩ info rfl
+  have selectSchedule : LiftCfgSim.FunctionEmissionSteps l (scheduled l, 0#usize) (afterSelect l, 2#usize) :=
+    .emit infoSchedule ⟨2#u32, rfl, by with_unfolding_all decide⟩ select rfl
+  have defaultSchedule : LiftCfgSim.FunctionEmissionSteps l (scheduled l, 0#usize) (afterDefault l, 3#usize) :=
+    .emit selectSchedule ⟨3#u32, rfl, by with_unfolding_all decide⟩ default rfl
+  let linked : LiftMixed.LinkedLift (core plan.ctx.atoms.names) function :=
+    ⟨l, analyzed l, emitted l, by simp [core, vec], ⟨_, analysis plan mc⟩, emitAll plan mc, compact,
+      scheduled l, rfl, 4#usize, .emit defaultSchedule ⟨4#u32, rfl, by with_unfolding_all decide⟩ hit rfl⟩
+  have literals : plan.literals = vec [] := (alloc.vec.Vec.eq_iff _ _).mpr emptyLiterals
+  refine ⟨linked, ?_, rfl, ?_⟩
+  · rw [literals]
+    rfl
+  · intro tag
+    have hitSchedule : LiftCfgSim.FunctionEmissionSteps l (afterDefault l, 3#usize) (emitted l, 4#usize) :=
+      .emit .refl ⟨4#u32, rfl, by with_unfolding_all decide⟩ hit rfl
+    have suffixSelect :
+        LiftCfgSim.FunctionEmissionSteps l (afterSelect l, 2#usize) (emitted l, 4#usize) :=
+      .emit (.emit .refl ⟨3#u32, rfl, by with_unfolding_all decide⟩ default rfl)
+        ⟨4#u32, rfl, by with_unfolding_all decide⟩ hit rfl
+    cases tag
+    · exact ⟨2#usize, afterInfo l, afterSelect l, (beforeSelect l, 3#usize), (afterSelect l, 4#usize),
+        infoSchedule, select, rfl, suffixSelect, startSelect, .refl, selectStep, doneSelect⟩
+    · exact ⟨3#usize, afterSelect l, afterDefault l, (beforeDefault l, 5#usize), (afterDefault l, 7#usize),
+        selectSchedule, default, rfl, hitSchedule, startDefault, .refl, append_emission defaultMove defaultRet, doneDefault⟩
+    · exact ⟨3#usize, afterSelect l, afterDefault l, (beforeDefault l, 5#usize), (afterDefault l, 7#usize),
+        selectSchedule, default, rfl, hitSchedule, startDefault, defaultMove, defaultRet, doneDefault⟩
+    · exact ⟨4#usize, afterDefault l, emitted l, (beforeHit l, 8#usize), (emitted l, 10#usize),
+        defaultSchedule, hit, rfl, .refl, startHit, .refl, append_emission hitMove hitRet, doneHit⟩
+    · exact ⟨4#usize, afterDefault l, emitted l, (beforeHit l, 8#usize), (emitted l, 10#usize),
+        defaultSchedule, hit, rfl, .refl, startHit, hitMove, hitRet, doneHit⟩
+
+private def discoverySeed : alloc.vec.Vec U32 :=
+  vec [0#u32, ssa.verify.NONE, ssa.verify.NONE, ssa.verify.NONE, ssa.verify.NONE]
+
+def visited : alloc.vec.Vec U32 := vec [0#u32, ssa.verify.NONE, 1#u32, 3#u32, 2#u32]
+
+private theorem discover :
+    ssa.verify.compact_and_mark_loops_core_loop0 blocks blocks.len discoverySeed (vec [0#u32]) 0#usize false =
+      ok (visited, false) := by
+  rcases System.Platform.numBits_eq with bits | bits
+  all_goals
+    conv_lhs => cbv
+    with_unfolding_all rfl
+
+theorem visitedRows (i : Nat) :
+    BeamcProofs.Ssa.marked visited.val i ↔ LiftReachability.Reachable blocks i := by
+  have onlyFirst : ∀ j, BeamcProofs.Ssa.marked discoverySeed.val j → j = 0 := by
+    intro j seen
+    cases j with
+    | zero => rfl
+    | succ j =>
+      rcases j with _ | _ | _ | _ | j
+      all_goals
+        exact (seen (by with_unfolding_all rfl)).elim
+  have fits : blocks.val.length < ssa.verify.NONE.val := by
+    rw [BeamcProofs.Ssa.none_val]
+    change 5 < U32.max
+    scalar_tac
+  exact (LiftReachability.visit_reachable fits rfl rfl onlyFirst rfl discover).2.2 i
+
+private structure PreparedBranch where
+  plan : LiftPlan
+  context : ssa.program.ModCtx
+  prepared : lift_prepare beamProgram = ok (.Ok plan)
+  modules : plan.prog.modules.val = [beamModule]
+  contexts : plan.ctx.mods.val = [context]
+  functions : plan.ctx.funcs.val = [info]
+  named : context.mod_atom.val = 31
+  atoms : plan.ctx.atoms.names.val = echoAtoms
+  literals : plan.literals.val = []
+
+private noncomputable def prepareBranch32 (bits : System.Platform.numBits = 32) : PreparedBranch := by
+  exact ⟨_, _, by conv_lhs => cbv, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+private noncomputable def prepareBranch64 (bits : System.Platform.numBits = 64) : PreparedBranch := by
+  exact ⟨_, _, by conv_lhs => cbv, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+private theorem verify :
+    ssa.verify.verify_function function = ok (.Ok ()) := by
+  rcases System.Platform.numBits_eq with bits | bits <;> (conv_lhs => cbv)
+
+private theorem plannedBranch (prep : PreparedBranch) :
+    lift_planned prep.plan 0#usize = ok (.Ok (function, vec [])) := by
+  have modules : prep.plan.prog.modules = vec [beamModule] :=
+    (alloc.vec.Vec.eq_iff _ _).mpr prep.modules
+  have contexts : prep.plan.ctx.mods = vec [prep.context] :=
+    (alloc.vec.Vec.eq_iff _ _).mpr prep.contexts
+  have infos : prep.plan.ctx.funcs = vec [info] :=
+    (alloc.vec.Vec.eq_iff _ _).mpr prep.functions
+  have literals : prep.plan.literals = vec [] := (alloc.vec.Vec.eq_iff _ _).mpr prep.literals
+  have fnId : UScalar.cast .U32 (0#usize) = 0#u32 := by
+    apply UScalar.eq_of_val_eq
+    simp
+  have offset : UScalar.cast .Usize (0#u32) = 0#usize := by
+    apply UScalar.eq_of_val_eq
+    simp
+  have params : alloc.vec.from_elem_global ssa.ValType.Insts.CoreCloneClone .Term
+      (UScalar.cast .Usize info.arity) = ok (vec [.Term]) := by
+    rw [replicateValTypes]
+    apply congrArg ok
+    apply (alloc.vec.Vec.eq_iff _ _).mpr
+    simp only [vec, alloc.vec.Vec.from_val, BeamcProofs.Ssa.cast_usize]
+    rfl
+  have infoRun : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice _)
+      prep.plan.ctx.funcs (UScalar.cast .Usize (0#u32)) = ok info := by
+    rw [infos, offset]
+    with_unfolding_all rfl
+  have moduleRun : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice _)
+      prep.plan.prog.modules (UScalar.cast .Usize info.module) = ok beamModule := by
+    change alloc.vec.Vec.index _ _ (UScalar.cast .Usize (0#u32)) = _
+    rw [modules, offset]
+    with_unfolding_all rfl
+  have contextRun : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice _)
+      prep.plan.ctx.mods (UScalar.cast .Usize info.module) = ok prep.context := by
+    change alloc.vec.Vec.index _ _ (UScalar.cast .Usize (0#u32)) = _
+    rw [contexts, offset]
+    with_unfolding_all rfl
+  have compiled := LiftFunction.lift_function_of_emission infoRun moduleRun contextRun
+    (analysis prep.plan prep.context) (emitAll prep.plan prep.context) compact params
+  have named : prep.context.mod_atom = 31#u32 := UScalar.eq_of_val_eq prep.named
+  rw [named] at compiled
+  have lifted : BeamcCore.Lift.ssa.lift.lift_function prep.plan.prog prep.plan.ctx
+      (alloc.vec.Vec.deref prep.plan.literals) 0#u32 = ok (.Ok (function, vec [])) := by
+    rw [literals]
+    exact compiled
+  simp only [lift_planned, lift, bind_ok, fnId, lifted, core.result.Result.Insts.CoreOpsTry.branch]
+  change Aeneas.Std.bind (ssa.verify.verify_function function) _ = _
+  simp only [verify, bind_ok]
+
+def Compilation : Prop :=
+  ∃ (plan : LiftPlan) (mc : ssa.program.ModCtx),
+    lift_prepare beamProgram = ok (.Ok plan) ∧
+    lift_planned plan 0#usize = ok (.Ok (function, vec [])) ∧
+    lift_finish plan (vec [function]) (vec [vec []]) = ok (.Ok (core plan.ctx.atoms.names)) ∧
+    plan.prog.modules.val = [beamModule] ∧ plan.ctx.mods.val = [mc] ∧ mc.mod_atom.val = 31 ∧
+    plan.ctx.atoms.names.val = echoAtoms ∧ plan.literals.val = []
+
+theorem compiles : Compilation := by
+  rcases System.Platform.numBits_eq with bits | bits
+  · let prep := prepareBranch32 bits
+    refine ⟨prep.plan, prep.context, prep.prepared, plannedBranch prep, ?_, prep.modules, prep.contexts,
+      prep.named, prep.atoms, prep.literals⟩
+    conv_lhs => cbv
+    with_unfolding_all rfl
+  · let prep := prepareBranch64 bits
+    refine ⟨prep.plan, prep.context, prep.prepared, plannedBranch prep, ?_, prep.modules, prep.contexts,
+      prep.named, prep.atoms, prep.literals⟩
+    conv_lhs => cbv
+    with_unfolding_all rfl
+
+attribute [local cbv_eval] BeamcProofs.Opt.FullPassSound.Fold.clone_terminator
+
+private def branchFacts : opt.facts.Facts :=
+  ⟨vec [vec [.Any, .Any, .Any, .Any, .Any]], vec [vec [.Any]], vec [⟨vec [15#u64]⟩], ⟨vec [0#u64]⟩⟩
+
+private theorem useCounts :
+    opt.cfg.use_counts function = ok (vec [1#u32, 1#u32, 0#u32, 1#u32, 1#u32]) := by
+  rcases System.Platform.numBits_eq with bits | bits <;>
+    (conv_lhs => cbv) <;> with_unfolding_all rfl
+
+-- None of these terminators is a conditional branch on a comparison
+-- value, so the production loop leaves both accumulators unchanged.
+private theorem canonLoop (facts : opt.facts.Facts) (uses : alloc.vec.Vec U32) :
+    opt.fold.canon_cmps_loop0 0#usize facts uses function.blocks 0#u32 function.blocks.len 0#usize =
+      ok (facts, function.blocks, 0#u32) := by
+  rcases System.Platform.numBits_eq with bits | bits <;>
+    (conv_lhs => cbv) <;> with_unfolding_all rfl
+
+theorem canon (atoms : alloc.vec.Vec String) :
+    ∃ facts next, opt.facts.Facts.all_any (core atoms) = ok facts ∧
+      opt.fold.canon_cmps (core atoms) 0#usize facts = ok (0#u32, core atoms, next) := by
+  refine ⟨branchFacts, branchFacts, ?_, ?_⟩
+  · rcases System.Platform.numBits_eq with bits | bits <;>
+      (conv_lhs => cbv) <;> with_unfolding_all rfl
+  · have read : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice _) (core atoms).functions 0#usize =
+        ok function := by with_unfolding_all rfl
+    have write : alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice _) (core atoms).functions 0#usize =
+        ok (function, (core atoms).functions.set 0#usize) := by
+      rw [alloc.vec.Vec.index_mut_slice_index, alloc.vec.Vec.index_mut_usize,
+        ← alloc.vec.Vec.index_slice_index, read]
+      change Aeneas.Std.bind (ok function) _ = _
+      rw [bind_ok]
+    unfold opt.fold.canon_cmps
+    rw [read, bind_ok, useCounts, bind_ok, write, bind_ok]
+    change Aeneas.Std.bind (opt.fold.canon_cmps_loop0 0#usize branchFacts
+      (vec [1#u32, 1#u32, 0#u32, 1#u32, 1#u32]) function.blocks 0#u32 function.blocks.len 0#usize) _ = _
+    simp only [canonLoop, bind_ok]
+    with_unfolding_all rfl
+
+end Branch
+
 end BeamcProofs.Sim.BeamToSsa.LiftOptimizedEcho.Fixture
