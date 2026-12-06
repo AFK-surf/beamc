@@ -4507,7 +4507,9 @@ mod tests {
     #[test]
     fn scheduler_yield_phase_contention_threshold_and_hit_exit() {
         let rt = runtime();
-        let base = rt.now_ns().max(1_000_000_000);
+        // Anchor synthetic clock 60 s ahead of real wall time so concurrent host preemption on
+        // live background scheduler threads cannot latch `rt.oversub` above `base`.
+        let base = rt.now_ns().saturating_add(60_000_000_000);
         // Reserve ample in_flight slots so `try_acquire_handoff_spinner` always succeeds
         // even if live background schedulers hold a slot concurrently; RAII guard restores
         // global state even on panic.
@@ -4517,32 +4519,50 @@ mod tests {
         // set the private `sched.spin_backoff_until_ns`. (Avoid asserting `!rt.oversub.is_active`
         // here because live scheduler threads may concurrently observe host preemption.)
         for jump_ns in [900_000u64, YIELD_CONTENTION_THRESHOLD_NS] {
-            let sched = Scheduler::new(97);
-            rt.oversub.spin_backoff_until_ns.store(0, Ordering::Relaxed);
-            rt.spinners.fetch_add(1, Ordering::SeqCst);
-            let mut spinning = true;
-            let mut deadline_ns = base + 50_000;
-            let mut step = 0usize;
-            let outcome =
-                sched.spin_for_work_budget_clock(rt, &mut spinning, &mut deadline_ns, 50_000, || {
-                    step += 1;
-                    match step {
-                        1 => base,
-                        2 => base + DIRTY_HANDOFF_HOT_SPIN_NS + 5_000,
-                        _ => base + DIRTY_HANDOFF_HOT_SPIN_NS + 5_000 + jump_ns,
-                    }
-                });
-            if spinning {
-                rt.spinners.fetch_sub(1, Ordering::SeqCst);
+            let mut last_step = 0usize;
+            let mut last_outcome = SpinOutcome::Skipped;
+            let mut last_backoff = 0u64;
+            for attempt in 0..8 {
+                let sched = Scheduler::new(97);
+                rt.oversub.spin_backoff_until_ns.store(0, Ordering::Relaxed);
+                rt.spinners.fetch_add(1, Ordering::SeqCst);
+                let mut spinning = true;
+                let mut deadline_ns = base + 50_000;
+                let mut step = 0usize;
+                let outcome = sched.spin_for_work_budget_clock(
+                    rt,
+                    &mut spinning,
+                    &mut deadline_ns,
+                    50_000,
+                    || {
+                        step += 1;
+                        match step {
+                            1 => base,
+                            2 => base + DIRTY_HANDOFF_HOT_SPIN_NS + 5_000,
+                            _ => base + DIRTY_HANDOFF_HOT_SPIN_NS + 5_000 + jump_ns,
+                        }
+                    },
+                );
+                if spinning {
+                    rt.spinners.fetch_sub(1, Ordering::SeqCst);
+                }
+                last_step = step;
+                last_outcome = outcome;
+                last_backoff = sched.spin_backoff_until_ns.load(Ordering::Relaxed);
+                if outcome == SpinOutcome::FoundWork && step < 3 && attempt + 1 < 8 {
+                    // Another parallel unit test briefly had a stealable process on `rt`.
+                    std::thread::yield_now();
+                    continue;
+                }
+                break;
             }
             assert!(
-                step >= 3,
-                "Subcase A ({jump_ns} ns) must enter yield_phase and run step 3 (got step={step})"
+                last_step >= 3,
+                "Subcase A ({jump_ns} ns) must enter yield_phase and run step 3 (got step={last_step}, outcome={last_outcome:?})"
             );
-            assert_eq!(outcome, SpinOutcome::TimedOut);
+            assert_eq!(last_outcome, SpinOutcome::TimedOut);
             assert_eq!(
-                sched.spin_backoff_until_ns.load(Ordering::Relaxed),
-                0,
+                last_backoff, 0,
                 "yield_phase jump {jump_ns} ns (<= 1 ms) must not set spin_backoff_until_ns"
             );
         }

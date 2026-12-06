@@ -399,6 +399,36 @@ impl Counters {
     }
 }
 
+#[derive(Default)]
+struct AtomicCounters {
+    count: std::sync::atomic::AtomicU32,
+    max: std::sync::atomic::AtomicU32,
+    bytes: std::sync::atomic::AtomicU64,
+}
+
+impl AtomicCounters {
+    #[inline]
+    fn add(&self, size: usize) {
+        use std::sync::atomic::Ordering::Relaxed;
+        self.count.fetch_add(1, Relaxed);
+        self.max.fetch_max(size.min(u32::MAX as usize) as u32, Relaxed);
+        self.bytes.fetch_add(size as u64, Relaxed);
+    }
+
+    fn flush_into(&self, dst: &mut Counters) {
+        use std::sync::atomic::Ordering::Relaxed;
+        let c = self.count.swap(0, Relaxed);
+        if c == 0 {
+            return;
+        }
+        let m = self.max.swap(0, Relaxed);
+        let b = self.bytes.swap(0, Relaxed);
+        dst.count = dst.count.saturating_add(c);
+        dst.max = dst.max.max(m);
+        dst.bytes = dst.bytes.saturating_add(b);
+    }
+}
+
 struct DistributionInput {
     receiver: Eterm,
     incoming: VecDeque<Vec<u8>>,
@@ -442,6 +472,11 @@ pub(crate) fn sendfile_may_deliver() -> bool {
 pub(crate) struct Driver {
     port: Eterm,
     protocol: Protocol,
+    /// Serializes immediate TCP sends and `close()` so `command_with_proc` can release
+    /// `state` across `send_vectored_raw` without contending with `beamrt-io` reads.
+    /// Lock order: ALWAYS `tx_lock` before `state` (never `state` before `tx_lock`).
+    tx_lock: Mutex<()>,
+    tx_fast_stat: AtomicCounters,
     state: Mutex<State>,
 }
 
@@ -491,6 +526,8 @@ impl Driver {
         Arc::new(Self {
             port,
             protocol,
+            tx_lock: Mutex::new(()),
+            tx_fast_stat: AtomicCounters::default(),
             state: Mutex::new(State {
                 fd: None,
                 from_fdopen: false,
@@ -520,7 +557,11 @@ impl Driver {
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(|e| e.into_inner())
+        #[allow(unused_mut)]
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        #[cfg(test)]
+        self.tx_fast_stat.flush_into(&mut guard.send_stat);
+        guard
     }
 
     pub(crate) fn name(&self) -> &'static str {
@@ -602,7 +643,9 @@ impl Driver {
     }
 
     pub(crate) fn close(&self) {
+        let _tx = self.tx_lock.lock().unwrap_or_else(|e| e.into_inner());
         let mut st = self.state();
+        self.tx_fast_stat.flush_into(&mut st.send_stat);
         st.phase = Phase::Closed;
         st.armed = [None; 3];
         if let Some(mut fd) = st.fd.take() {
@@ -841,7 +884,10 @@ impl Driver {
                     out.extend(remaining.to_be_bytes());
                 }
             }
-            GETSTAT => st.stats(bytes, out)?,
+            GETSTAT => {
+                self.tx_fast_stat.flush_into(&mut st.send_stat);
+                st.stats(bytes, out)?;
+            }
             ACCEPT => {
                 if st.phase != Phase::Listen {
                     return Err("einval");
@@ -1578,6 +1624,8 @@ impl Driver {
             }
         };
 
+        let _tx = (self.protocol == Protocol::Tcp)
+            .then(|| self.tx_lock.lock().unwrap_or_else(|e| e.into_inner()));
         let mut st = self.state();
         if st.phase == Phase::Closed {
             return Err(Exc::badarg());
@@ -1612,6 +1660,7 @@ impl Driver {
                 Ok(n) => n,
                 Err(reason) => {
                     drop(st);
+                    drop(_tx);
                     write_reply_to(caller_proc, who, reference, self.port, Err(reason));
                     return Ok(true);
                 }
@@ -1622,17 +1671,41 @@ impl Driver {
             let stat_len = payload_len + prefix_len;
             let mut sent = 0;
             if immediate {
-                if let Some(fd) = &st.fd {
-                    match fd.send_vectored(vectors) {
+                if let Some(raw_fd) = st.fd.as_ref().map(|fd| fd.as_raw_fd()) {
+                    // Release `state` before the kernel `send`/`sendmsg` syscall so `beamrt-io`
+                    // can concurrently drain incoming RX frames on this full-duplex socket without
+                    // blocking on `Mutex::lock_contended`. `_tx` guarantees `close()` cannot drop
+                    // `raw_fd` and no other TCP sender can interleave until we finish.
+                    drop(st);
+                    let send_res = unsafe { SocketFd::send_vectored_raw(raw_fd, vectors) };
+                    match send_res {
                         Ok(n) if n == stat_len => {
-                            st.send_stat.add(stat_len);
-                            drop(st);
+                            self.tx_fast_stat.add(stat_len);
+                            drop(_tx);
                             write_reply_to(caller_proc, who, reference, self.port, Ok(()));
                             return Ok(true);
                         }
-                        Ok(n) => sent = n,
-                        Err(error) if would_block(&error) => {}
+                        Ok(n) => {
+                            sent = n;
+                            st = self.state();
+                            if st.phase == Phase::Closed {
+                                drop(st);
+                                drop(_tx);
+                                write_reply_to(caller_proc, who, reference, self.port, Err("closed"));
+                                return Ok(true);
+                            }
+                        }
+                        Err(error) if would_block(&error) => {
+                            st = self.state();
+                            if st.phase == Phase::Closed {
+                                drop(st);
+                                drop(_tx);
+                                write_reply_to(caller_proc, who, reference, self.port, Err("closed"));
+                                return Ok(true);
+                            }
+                        }
                         Err(error) => {
+                            st = self.state();
                             let err = errno(&error);
                             let reply_err = if matches!(err, "epipe" | "econnreset") {
                                 if err == "econnreset"

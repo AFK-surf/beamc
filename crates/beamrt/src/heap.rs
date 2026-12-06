@@ -54,9 +54,9 @@ pub(crate) const LARGE_BLOCK_IDLE_MS: u64 = 250;
 #[cfg(test)]
 const SMALL_POOL_MAX_BLOCKS: usize = 64;
 /// Per-size-class local bucket cap (spills older half to [`SMALL_DEPOT`] in one lock).
-const SMALL_CLASS_LOCAL_MAX: usize = 32;
-/// ...holding at most this many words across all small size classes on one thread (1 MiB).
-const SMALL_POOL_MAX_WORDS: usize = 128 * 1024;
+const SMALL_CLASS_LOCAL_MAX: usize = 16;
+/// ...holding at most this many words across all small size classes on one thread (256 KiB).
+const SMALL_POOL_MAX_WORDS: usize = 32 * 1024;
 
 // The small pool also reuses size-classed blocks for short-lived fragments.
 const FRAG_POOL_MAX_WORDS: usize = 256;
@@ -237,8 +237,8 @@ const _: () = assert!(4 << (SMALL_POW2_CLASSES - 1) == FRAG_POOL_MAX_WORDS);
 // `process::SMALL_LADDER_SIZES` counts the ladder sizes below this threshold.
 const _: () = assert!(POOL_MIN_WORDS == 16 * 1024);
 
-/// Budget of each class (8 MiB over all of them).
-const SMALL_DEPOT_CLASS_MAX_WORDS: usize = 1024 * 1024 / SMALL_CLASSES;
+/// Budget of each class (2 MiB over all of them).
+const SMALL_DEPOT_CLASS_MAX_WORDS: usize = 256 * 1024 / SMALL_CLASSES;
 
 static SMALL_DEPOT: SmallDepot = SmallDepot {
     classes: [const {
