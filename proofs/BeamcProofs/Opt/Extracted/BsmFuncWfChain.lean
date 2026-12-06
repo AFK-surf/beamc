@@ -1,24 +1,28 @@
 import BeamcProofs.Opt.Extracted.BsmVerifyBridge
 
 /-!
-# Front A-17: Single-Step `Hoist` Preservation of `SsaFuncCoreWf`, `HoistChain` Propagation & `block_succs` Soundness
+# Front A-17 / A-18: Single-Step `Hoist` Preservation of `SsaFuncCoreWf`, `HoistChain` Propagation & Constructive `block_succs` Totality
 
-This module closes Goal 2 of Front A-17 (pure Lean, 0 Rust / 0 `BeamcCore/**` / 0 `*Cbv`):
+This module closes Goal 2 of Front A-17 and Goal 1 of Front A-18 (pure Lean, 0 Rust / 0 `BeamcCore/**` / 0 `*Cbv`):
 
 1. `SsaFuncCoreWf f`:
-   - Edit-independent, pure-SSA function-level static well-formedness bundling all 7 fields
+   - Edit-independent, pure-SSA function-level static well-formedness bundling all 10 fields
      closed under `Bsm.Hoist`:
      `blocksBound`, `uniqueDef`, `defsInBounds`, `bsStartMatchTypes` (`some .Term`),
-     `edgeArgTypes`, `usesInBounds`, and `edgesInBounds`.
+     `edgeArgTypes`, `usesInBounds`, `edgesInBounds`, `noSwitch`, `valTypesBound`, and
+     `nonDefInstrsBound`.
    - `SsaFuncCoreWf.ofVerifyCode`: discharges `edgeArgTypes` and `edgesInBounds` directly from
      `ssa.verify.verify_code f = ok 0#u8` via `BeamcProofs.Ssa.verify_struct`.
-2. `block_succs_complete_of_ok` & `SsaFuncCoreWf.toStaticWf`:
+   - `noSwitch_of_coreToFullSsa_program`: derives `noSwitch` automatically from
+     `CoreToFullSsa.program p external = some source`.
+2. `block_succs_ok_of_coreWf`, `block_succs_complete_of_ok` & `SsaFuncCoreWf.toStaticWf`:
    - Proves constructively (covering both the `≤ 64` `push_unique` branch and the `> 64`
-     `Dedup`/`block_succs_dedup` branch of `opt.cfg.block_succs`) that whenever `blocksBound`,
-     `edgesInBounds`, and `opt.cfg.block_succs f bU = ok succ` hold, every `TermJumpEdge` target
-     and every `InstrFailBlock` target lies in `succ.val`, discharging `SsaFuncStaticWf.cfgSuccsComplete`.
+     `Dedup`/`block_succs_dedup` branch of `opt.cfg.block_succs`) that `SsaFuncCoreWf f` implies
+     BOTH totality (`∃ succ, opt.cfg.block_succs f bU = ok succ`) AND completeness (every
+     `TermJumpEdge` target and every `InstrFailBlock` target lies in `succ.val`), discharging
+     `SsaFuncStaticWf.cfgSuccsComplete` with ZERO per-step `hsuccOk` premise.
 3. `hoist_preserves_ssaFuncCoreWf` & `hoistChain_ssaFuncCoreWf`:
-   - Proves single-step preservation of all 7 fields of `SsaFuncCoreWf` across any accepted
+   - Proves single-step preservation of all 10 fields of `SsaFuncCoreWf` across any accepted
      `edit : Hoist before after facts next fi h` (assuming only `vtBound`), via direct induction
      on `edit.emitted` (`EdgeRewrites`), header removal (`edit.prepared`), and `apply_subst`
      (`edit.substituted`).
@@ -33,9 +37,10 @@ open BeamcProofs.Ssa (bind_eq_ok cast_usize push_ok add1_ok vidx_ok)
 open BeamcProofs.Spec FullMachine FullSsa FullPassSound
 open ProgramSimulation ForwardRewrite UnrollSimulation
 
-/-! ### 1. Pure-SSA Closed Function Well-Formedness (`SsaFuncCoreWf`) & `verify_code` Bridge -/
+/-! ### 1. Pure-SSA Closed Function Well-Formedness (`SsaFuncCoreWf`) & `verify_code` / `CoreToFullSsa` Bridges -/
 
-/-- Edit-independent pure-SSA function well-formedness closed under single-step `Bsm.Hoist`. -/
+/-- Edit-independent pure-SSA function well-formedness (10 fields) closed under single-step
+`Bsm.Hoist` and sufficient to prove constructive totality + completeness of `opt.cfg.block_succs`. -/
 structure SsaFuncCoreWf (f : ssa.SsaFunction) : Prop where
   blocksBound : f.blocks.val.length < 2 ^ 32
   uniqueDef : SsaUniqueDef f
@@ -67,6 +72,57 @@ structure SsaFuncCoreWf (f : ssa.SsaFunction) : Prop where
       fb.val < f.blocks.val.length)
   noSwitch : ∀ (b : Nat) (blk : ssa.SsaBlock), f.blocks.val[b]? = some blk →
     match blk.term with | .Switch _ _ _ _ _ => False | _ => True
+  valTypesBound : f.val_types.val.length < 2 ^ 31
+  nonDefInstrsBound : ∀ (b : Nat) (blk : ssa.SsaBlock), f.blocks.val[b]? = some blk →
+    (blk.instrs.val.filter (fun ins => (allInstrDests ins).isEmpty)).length + 2 ≤ 2 ^ 31
+
+/-- Automatically derive `noSwitch` for any function `f` in a program compiled by
+`CoreToFullSsa.program` (since `CoreToFullSsa.term` rejects `.Switch`). -/
+theorem noSwitch_of_coreToFullSsa_program {p : ssa.SsaProgram} {fi : Usize}
+    {f : ssa.SsaFunction} {external : Exports} {source : Program}
+    (hpAt : p.functions.val[fi.val]? = some f)
+    (hsrc : CoreToFullSsa.program p external = some source) :
+    ∀ (b : Nat) (blk : ssa.SsaBlock), f.blocks.val[b]? = some blk →
+      match blk.term with | .Switch _ _ _ _ _ => False | _ => True := by
+  obtain ⟨base, arr, hfunc⟩ := CoreToFullSsa.program_function_some hsrc (List.mem_of_getElem? hpAt)
+  unfold CoreToFullSsa.function at hfunc
+  cases hent : f.blocks.val.head? with
+  | none => rw [hent] at hfunc; cases hfunc
+  | some entryBlk =>
+    rw [hent] at hfunc; simp only [Bind.bind, Option.bind] at hfunc
+    cases hmap : f.blocks.val.mapM (fun b0 => CoreToFullSsa.block f base entryBlk.params.val (fun _ => none) b0 (CoreToFullSsa.programLink p)) with
+    | none => rw [hmap] at hfunc; cases hfunc
+    | some blks =>
+      intro b blk hblk
+      have hmem : blk ∈ f.blocks.val := List.mem_of_getElem? hblk
+      have hblkOk : ∃ lb, CoreToFullSsa.block f base entryBlk.params.val (fun _ => none) blk (CoreToFullSsa.programLink p) = some lb := by
+        clear hfunc hblk
+        generalize hbl : f.blocks.val = bs at hmap hmem
+        clear hbl
+        induction bs generalizing blks with
+        | nil => cases hmem
+        | cons x xs ih =>
+          simp only [List.mapM_cons, Bind.bind, Option.bind] at hmap
+          cases hx : CoreToFullSsa.block f base entryBlk.params.val (fun _ => none) x (CoreToFullSsa.programLink p) with
+          | none => rw [hx] at hmap; cases hmap
+          | some lx =>
+            rw [hx] at hmap
+            cases hxs : xs.mapM (fun b0 => CoreToFullSsa.block f base entryBlk.params.val (fun _ => none) b0 (CoreToFullSsa.programLink p)) with
+            | none => rw [hxs] at hmap; cases hmap
+            | some lxs =>
+              rcases List.mem_cons.mp hmem with rfl | hrest
+              · exact ⟨lx, hx⟩
+              · exact ih lxs hxs hrest
+      obtain ⟨lb, hlb⟩ := hblkOk
+      unfold CoreToFullSsa.block at hlb
+      simp only [Bind.bind, Option.bind] at hlb
+      cases hb1 : blk.instrs.val.mapM (fun i => CoreToFullSsa.instr f base entryBlk.params.val i (CoreToFullSsa.programLink p)) with
+      | none => rw [hb1] at hlb; cases hlb
+      | some body =>
+        rw [hb1] at hlb
+        cases htm : blk.term with
+        | Switch _ _ _ _ _ => rw [htm] at hlb; simp [CoreToFullSsa.term] at hlb
+        | _ => trivial
 
 private theorem edgeOK_of_termOK {f : ssa.SsaFunction} {tm : ssa.SsaTerm} {dst : ssa.BlockId}
     {args : List ssa.ValId} (ht : BeamcProofs.Ssa.TermOK f tm) (he : TermJumpEdge tm dst args) :
@@ -108,7 +164,10 @@ theorem SsaFuncCoreWf.ofVerifyCode {f : ssa.SsaFunction}
       (∃ us, opt.ir.term_uses blk.term (alloc.vec.Vec.new ssa.ValId) = ok us ∧
         ∀ u ∈ us.val, u.val < f.val_types.val.length))
     (hnoSwitch : ∀ (b : Nat) (blk : ssa.SsaBlock), f.blocks.val[b]? = some blk →
-      match blk.term with | .Switch _ _ _ _ _ => False | _ => True) :
+      match blk.term with | .Switch _ _ _ _ _ => False | _ => True)
+    (hvalTypesBound : f.val_types.val.length < 2 ^ 31)
+    (hnonDefInstrsBound : ∀ (b : Nat) (blk : ssa.SsaBlock), f.blocks.val[b]? = some blk →
+      (blk.instrs.val.filter (fun ins => (allInstrDests ins).isEmpty)).length + 2 ≤ 2 ^ 31) :
     SsaFuncCoreWf f := by
   obtain ⟨_, hblksOk⟩ := BeamcProofs.Ssa.verify_struct f hverify
   refine {
@@ -140,6 +199,8 @@ theorem SsaFuncCoreWf.ofVerifyCode {f : ssa.SsaFunction}
       obtain ⟨i, hi, rfl⟩ := List.mem_iff_getElem.mp hins
       exact (hexcOk i hi fb (edgeOf_of_instrFailBlock hfb)).1
     noSwitch := hnoSwitch
+    valTypesBound := hvalTypesBound
+    nonDefInstrsBound := hnonDefInstrsBound
   }
 
 /-! ### 2. Soundness of `opt.cfg.block_succs` (`block_succs_complete_of_ok`) -/
@@ -752,11 +813,505 @@ theorem block_succs_complete_of_ok {f : ssa.SsaFunction} {bU : Usize} {blk : ssa
       exact hmono1 fb (hinstrs k (Nat.zero_le _) hk _ fb (List.getElem?_eq_getElem hk)
         (instr_side_exit_of_failBlock hfb) (hnbVal ▸ hedges.2 _ fb hins hfb))
 
-/-- Lift `SsaFuncCoreWf f` + `block_succs` totality to full `SsaFuncStaticWf f`. -/
-theorem SsaFuncCoreWf.toStaticWf {f : ssa.SsaFunction}
+private theorem list_len_eq_filter_split {α : Type} (l : List α) (p : α → Bool) :
+    l.length = (l.filter p).length + (l.filter (fun x => !p x)).length := by
+  induction l with
+  | nil => simp
+  | cons x xs ih =>
+    cases hp : p x <;> simp [hp] <;> omega
+
+private theorem filter_range_len_eq {α : Type} (l : List α) (p : α → Bool) :
+    ((List.range l.length).filter (fun r => match l[r]? with | some x => p x | none => false)).length =
+    (l.filter p).length := by
+  induction l with
+  | nil => simp
+  | cons x xs ih =>
+    rw [List.length_cons, List.range_succ_eq_map, List.filter_cons]
+    simp only [List.getElem?_cons_zero]
+    have hcomp : ((fun r => match (x :: xs)[r]? with | some y => p y | none => false) ∘ Nat.succ) =
+        (fun r => match xs[r]? with | some y => p y | none => false) := by
+      funext r; simp
+    have h1 : (List.filter (fun r => match (x :: xs)[r]? with | some y => p y | none => false)
+        (List.map Nat.succ (List.range xs.length))).length = (xs.filter p).length := by
+      rw [List.filter_map, List.length_map, hcomp, ih]
+    by_cases hp : p x = true
+    · simp only [hp, ↓reduceIte, List.length_cons, h1, List.filter_cons]
+    · simp [hp, h1]
+
+/-- Constructive capacity bound `blk.instrs.val.length + 2 ≤ Usize.max` derived from
+`SsaFuncCoreWf` (`uniqueDef`, `defsInBounds`, `valTypesBound`, `nonDefInstrsBound`). -/
+theorem SsaFuncCoreWf.instrsLen_add_two_le_usizeMax {f : ssa.SsaFunction}
+    (hcore : SsaFuncCoreWf f) {b : Nat} {blk : ssa.SsaBlock}
+    (hblk : f.blocks.val[b]? = some blk) :
+    blk.instrs.val.length + 2 ≤ Usize.max := by
+  let pEmpty : ssa.SsaInstr → Bool := fun ins => (allInstrDests ins).isEmpty
+  have hsplit := list_len_eq_filter_split blk.instrs.val pEmpty
+  have hnonDef := hcore.nonDefInstrsBound b blk hblk
+  let rows := (List.range blk.instrs.val.length).filter
+    (fun r => match blk.instrs.val[r]? with | some ins => !pEmpty ins | none => false)
+  have hrowsLen : rows.length = (blk.instrs.val.filter (fun ins => !pEmpty ins)).length := by
+    dsimp only [rows]
+    convert filter_range_len_eq blk.instrs.val (fun ins => !pEmpty ins)
+    rename_i r
+    cases blk.instrs.val[r]? <;> rfl
+  let firstDef : Nat → Nat := fun r =>
+    match blk.instrs.val[r]? with
+    | some ins =>
+      match allInstrDests ins with
+      | v :: _ => v.val
+      | [] => 0
+    | none => 0
+  have hmemInfo : ∀ r ∈ rows, ∃ ins v vs, blk.instrs.val[r]? = some ins ∧
+      allInstrDests ins = v :: vs ∧ firstDef r = v.val ∧ v.val < f.val_types.val.length := by
+    intro r hr
+    obtain ⟨hmemR, hpred⟩ := List.mem_filter.mp hr
+    have hrLt : r < blk.instrs.val.length := List.mem_range.mp hmemR
+    have hinsAt : blk.instrs.val[r]? = some (blk.instrs.val[r]'hrLt) := List.getElem?_eq_getElem hrLt
+    rw [hinsAt] at hpred
+    cases hd : allInstrDests (blk.instrs.val[r]'hrLt) with
+    | nil => simp [pEmpty, hd] at hpred
+    | cons v vs =>
+      have hsite : SsaDefSiteAt f v b (some r) :=
+        ⟨blk, hblk, blk.instrs.val[r]'hrLt, hinsAt, hd ▸ List.mem_cons_self ..⟩
+      refine ⟨blk.instrs.val[r]'hrLt, v, vs, hinsAt, hd, ?_, hcore.defsInBounds v b (some r) hsite⟩
+      simp [firstDef, hinsAt, hd]
+  have hnodupRows : rows.Nodup := (List.nodup_range).filter _
+  have hnodupMap : (rows.map firstDef).Nodup := by
+    rw [List.nodup_map_iff_inj_on hnodupRows]
+    intro r1 hr1 r2 hr2 hEq
+    obtain ⟨ins1, v1, vs1, hins1, hd1, hf1, _⟩ := hmemInfo r1 hr1
+    obtain ⟨ins2, v2, vs2, hins2, hd2, hf2, _⟩ := hmemInfo r2 hr2
+    have hvEq : v1 = v2 := UScalar.eq_of_val_eq (hf1.symm.trans (hEq.trans hf2))
+    subst hvEq
+    have hs1 : SsaDefSiteAt f v1 b (some r1) := ⟨blk, hblk, ins1, hins1, hd1 ▸ List.mem_cons_self ..⟩
+    have hs2 : SsaDefSiteAt f v1 b (some r2) := ⟨blk, hblk, ins2, hins2, hd2 ▸ List.mem_cons_self ..⟩
+    exact Option.some.inj (hcore.uniqueDef v1 b (some r1) b (some r2) hs1 hs2).2
+  have hsub : (rows.map firstDef).toFinset ⊆ (List.range f.val_types.val.length).toFinset := by
+    intro x hx
+    rw [List.mem_toFinset] at hx ⊢
+    obtain ⟨r, hr, rfl⟩ := List.mem_map.mp hx
+    obtain ⟨_, _, _, _, _, hf, hlt⟩ := hmemInfo r hr
+    rw [List.mem_range, hf]; exact hlt
+  have hdefLe : (blk.instrs.val.filter (fun ins => !pEmpty ins)).length ≤ f.val_types.val.length := by
+    rw [← hrowsLen, ← List.length_map (f := firstDef), ← List.toFinset_card_of_nodup hnodupMap]
+    calc (rows.map firstDef).toFinset.card
+        ≤ (List.range f.val_types.val.length).toFinset.card := Finset.card_le_card hsub
+      _ = (List.range f.val_types.val.length).length := List.toFinset_card_of_nodup List.nodup_range
+      _ = f.val_types.val.length := List.length_range
+  have hvt := hcore.valTypesBound
+  dsimp only [pEmpty] at hsplit hdefLe
+  have hlt32 : blk.instrs.val.length + 2 < 2 ^ 32 := by omega
+  have hmax32 : 2 ^ 32 - 1 ≤ Usize.max := by scalar_tac
+  omega
+
+private theorem vec_index_slice_ok {T : Type} (v : alloc.vec.Vec T) (k : Usize) (hk : k.val < v.val.length) :
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice T) v k = ok (v.val[k.val]'hk) := by
+  obtain ⟨x, hx, hxEq⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).1 (alloc.vec.Vec.index_usize_spec v k hk)
+  exact hxEq ▸ hx
+
+private theorem usize_add_ok (x y : Usize) (h : x.val + y.val ≤ Usize.max) :
+    ∃ z, x + y = ok z ∧ z.val = x.val + y.val :=
+  (BeamcProofs.Ssa.spec_iff_ok _ _).1 (Usize.add_spec (x := x) (y := y) h)
+
+private theorem usize_add_one_ok (x : Usize) (h : x.val + 1 ≤ Usize.max) :
+    ∃ z, x + 1#usize = ok z ∧ z.val = x.val + 1 := by
+  obtain ⟨z, hz, hv⟩ := usize_add_ok x 1#usize (by simpa using h)
+  exact ⟨z, hz, by simpa using hv⟩
+
+private theorem instr_side_exit_ok (ins : ssa.SsaInstr) :
+    ∃ o, opt.ir.instr_side_exit ins = ok o := by
+  cases ins <;> exact ⟨_, rfl⟩
+
+private theorem term_succs_ok_of_noSwitch {tm : ssa.SsaTerm}
+    (hns : match tm with | .Switch _ _ _ _ _ => False | _ => True) :
+    ∃ ts, opt.ir.term_succs tm (alloc.vec.Vec.new ssa.BlockId) = ok ts ∧ ts.val.length ≤ 2 := by
+  have hloop : ∀ (out : alloc.vec.Vec ssa.BlockId) (arms : alloc.vec.Vec (U32 × ssa.BlockId)) (k : Usize),
+      out.val.length + (arms.val.length - k.val) ≤ Usize.max →
+      ∃ ts, opt.ir.term_succs_loop out arms k = ok ts ∧
+        ts.val.length = out.val.length + (arms.val.length - k.val) := by
+    intro out arms k hcap
+    have hgen : ∀ n (out : alloc.vec.Vec ssa.BlockId) (k : Usize),
+        arms.val.length - k.val ≤ n →
+        out.val.length + (arms.val.length - k.val) ≤ Usize.max →
+        ∃ ts, opt.ir.term_succs_loop out arms k = ok ts ∧
+          ts.val.length = out.val.length + (arms.val.length - k.val) := by
+      intro n
+      induction n with
+      | zero =>
+        intro out k hn _
+        unfold opt.ir.term_succs_loop; rw [loop]
+        have hnotLt : ¬ k < alloc.vec.Vec.len arms := by
+          intro h; have : k.val < arms.val.length := h; omega
+        simp [opt.ir.term_succs_loop.body, hnotLt]; omega
+      | succ n ih =>
+        intro out k hn hcap
+        unfold opt.ir.term_succs_loop; rw [loop]
+        by_cases hlt : k < alloc.vec.Vec.len arms
+        · have hkLt : k.val < arms.val.length := hlt
+          simp only [opt.ir.term_succs_loop.body, hlt, ↓reduceIte]
+          have hv := vec_index_slice_ok arms k hkLt
+          rcases hpair : arms.val[k.val]'hkLt with ⟨tag, bi⟩
+          rw [hpair] at hv
+          obtain ⟨out1, hout1, hout1Val⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).1
+            (alloc.vec.Vec.push_spec out bi (by omega))
+          have hk1Le : k.val + 1 ≤ Usize.max := by have := arms.property; omega
+          obtain ⟨k1, hk1, hk1Val⟩ := usize_add_one_ok k hk1Le
+          simp only [hv, bind_ok, hk1]
+          obtain ⟨ts, hts, hlen⟩ := ih out1 k1 (by omega) (by simp [hout1Val]; omega)
+          exact ⟨ts, by simpa [opt.ir.term_succs_loop, opt.ir.term_succs_loop.body, hout1] using hts, by simp [hout1Val] at hlen; omega⟩
+        · have hnotLt : ¬ k.val < arms.val.length := hlt
+          simp [opt.ir.term_succs_loop.body, hlt]; omega
+    exact hgen (arms.val.length - k.val) out k (Nat.le_refl _) hcap
+  cases tm with
+  | Switch _ _ _ _ _ => exact False.elim hns
+  | Return _ | TailCallDirect _ _ | Raise _ _ | Unreachable | TailCallApply _ _ _ | TailCallFun _ _ | TailCallBif _ _ _ =>
+    unfold opt.ir.term_succs
+    simp only [opt.ir.term_arms, bind_ok]
+    obtain ⟨ts, hts, hlen⟩ := hloop (alloc.vec.Vec.new ssa.BlockId) (alloc.vec.Vec.new (U32 × ssa.BlockId)) 0#usize
+      (by simp [alloc.vec.Vec.new])
+    exact ⟨ts, hts, by change ts.val.length = 0 + (0 - 0) at hlen; omega⟩
+  | Jump target _ =>
+    unfold opt.ir.term_succs
+    simp only [opt.ir.term_arms]
+    obtain ⟨a1, ha1, ha1Val⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).1
+      (alloc.vec.Vec.push_spec (alloc.vec.Vec.new (U32 × ssa.BlockId)) (opt.ir.ARM_JUMP, target)
+        (by simp [alloc.vec.Vec.new]; scalar_tac))
+    simp only [ha1, bind_ok]
+    obtain ⟨ts, hts, hlen⟩ := hloop (alloc.vec.Vec.new ssa.BlockId) a1 0#usize
+      (by simp [alloc.vec.Vec.new, ha1Val]; scalar_tac)
+    exact ⟨ts, hts, by simp [alloc.vec.Vec.new, ha1Val] at hlen; omega⟩
+  | Branch _ then_bb _ else_bb _ =>
+    unfold opt.ir.term_succs
+    simp only [opt.ir.term_arms]
+    obtain ⟨a1, ha1, ha1Val⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).1
+      (alloc.vec.Vec.push_spec (alloc.vec.Vec.new (U32 × ssa.BlockId)) (opt.ir.ARM_THEN, then_bb)
+        (by simp [alloc.vec.Vec.new]; scalar_tac))
+    simp only [ha1, bind_ok]
+    obtain ⟨a2, ha2, ha2Val⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).1
+      (alloc.vec.Vec.push_spec a1 (opt.ir.ARM_ELSE, else_bb)
+        (by simp [ha1Val, alloc.vec.Vec.new]; scalar_tac))
+    simp only [ha2, bind_ok]
+    obtain ⟨ts, hts, hlen⟩ := hloop (alloc.vec.Vec.new ssa.BlockId) a2 0#usize
+      (by simp [alloc.vec.Vec.new, ha2Val, ha1Val]; scalar_tac)
+    exact ⟨ts, hts, by simp [alloc.vec.Vec.new, ha2Val, ha1Val] at hlen; omega⟩
+
+private theorem push_unique_loop_ok (v : alloc.vec.Vec U32) (x : U32) (k : Usize) (found : Bool) :
+    ∃ b, opt.cfg.push_unique_loop v x k found = ok b := by
+  have hgen : ∀ n (k : Usize) (found : Bool), v.val.length - k.val ≤ n →
+      ∃ b, opt.cfg.push_unique_loop v x k found = ok b := by
+    intro n
+    induction n with
+    | zero =>
+      intro k found hn
+      unfold opt.cfg.push_unique_loop
+      rw [loop]
+      have hnotLt : ¬ k < alloc.vec.Vec.len v := by
+        intro h; have : k.val < v.val.length := h; omega
+      simp [opt.cfg.push_unique_loop.body, hnotLt]
+    | succ n ih =>
+      intro k found hn
+      unfold opt.cfg.push_unique_loop
+      rw [loop]
+      by_cases hlt : k < alloc.vec.Vec.len v
+      · have hkLt : k.val < v.val.length := hlt
+        simp only [opt.cfg.push_unique_loop.body, hlt, ↓reduceIte]
+        have helem := vec_index_slice_ok v k hkLt
+        simp only [helem, bind_ok]
+        have hk1Le : k.val + 1 ≤ Usize.max := by
+          have := v.property; omega
+        obtain ⟨k1, hk1, hk1Val⟩ := usize_add_one_ok k hk1Le
+        split <;> simp only [bind_ok, hk1]
+        · exact ih k1 true (by omega)
+        · exact ih k1 found (by omega)
+      · simp [opt.cfg.push_unique_loop.body, hlt]
+  exact hgen (v.val.length - k.val) k found (Nat.le_refl _)
+
+private theorem push_unique_ok (v : alloc.vec.Vec U32) (x : U32)
+    (hlt : v.val.length < Usize.max) :
+    ∃ v', opt.cfg.push_unique v x = ok v' ∧ v'.val.length ≤ v.val.length + 1 := by
+  unfold opt.cfg.push_unique
+  obtain ⟨found, hfound⟩ := push_unique_loop_ok v x 0#usize false
+  simp only [hfound, bind_ok]
+  cases found with
+  | true => exact ⟨v, rfl, by omega⟩
+  | false =>
+    obtain ⟨v', hv', hv'Val⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).1
+      (alloc.vec.Vec.push_spec v x (by scalar_tac))
+    exact ⟨v', hv', by simp [hv'Val]⟩
+
+private theorem block_succs_loop0_ok (v : alloc.vec.Vec ssa.SsaInstr) (nb : U32)
+    (out : alloc.vec.Vec U32) (i : Usize)
+    (hcap : out.val.length + (v.val.length - i.val) ≤ Usize.max) :
+    ∃ out', opt.cfg.block_succs_loop0 v out nb i = ok out' ∧
+      out'.val.length ≤ out.val.length + (v.val.length - i.val) := by
+  have hgen : ∀ n (out : alloc.vec.Vec U32) (i : Usize),
+      v.val.length - i.val ≤ n →
+      out.val.length + (v.val.length - i.val) ≤ Usize.max →
+      ∃ out', opt.cfg.block_succs_loop0 v out nb i = ok out' ∧
+        out'.val.length ≤ out.val.length + (v.val.length - i.val) := by
+    intro n
+    induction n with
+    | zero =>
+      intro out i hn _
+      unfold opt.cfg.block_succs_loop0; rw [loop]
+      have hnotLt : ¬ i < alloc.vec.Vec.len v := by intro h; have : i.val < v.val.length := h; omega
+      simp [opt.cfg.block_succs_loop0.body, hnotLt]
+    | succ n ih =>
+      intro out i hn hcap
+      unfold opt.cfg.block_succs_loop0; rw [loop]
+      by_cases hlt : i < alloc.vec.Vec.len v
+      · have hiLt : i.val < v.val.length := hlt
+        simp only [opt.cfg.block_succs_loop0.body, hlt, ↓reduceIte]
+        have hsi := vec_index_slice_ok v i hiLt
+        simp only [hsi, bind_ok]
+        obtain ⟨o, ho⟩ := instr_side_exit_ok (v.val[i.val]'hiLt)
+        simp only [ho, bind_ok]
+        have hi1Le : i.val + 1 ≤ Usize.max := by have := v.property; omega
+        obtain ⟨i2, hi2, hi2Val⟩ := usize_add_one_ok i hi1Le
+        cases o with
+        | none =>
+          simp only [bind_ok, hi2]
+          obtain ⟨out', hout', hlen'⟩ := ih out i2 (by omega) (by omega)
+          exact ⟨out', hout', by omega⟩
+        | some t =>
+          by_cases htn : t < nb
+          · simp only [htn, ↓reduceIte]
+            obtain ⟨out1, hout1, hout1Len⟩ := push_unique_ok out t (by omega)
+            simp only [hout1, bind_ok, hi2]
+            obtain ⟨out', hout', hlen'⟩ := ih out1 i2 (by omega) (by omega)
+            exact ⟨out', hout', by omega⟩
+          · simp only [htn, ↓reduceIte, bind_ok, hi2]
+            obtain ⟨out', hout', hlen'⟩ := ih out i2 (by omega) (by omega)
+            exact ⟨out', hout', by omega⟩
+      · simp [opt.cfg.block_succs_loop0.body, hlt]
+  exact hgen (v.val.length - i.val) out i (Nat.le_refl _) hcap
+
+private theorem block_succs_loop1_ok (ts : alloc.vec.Vec ssa.BlockId) (nb : U32)
+    (out : alloc.vec.Vec U32) (k : Usize)
+    (hcap : out.val.length + (ts.val.length - k.val) ≤ Usize.max) :
+    ∃ out', opt.cfg.block_succs_loop1 ts out nb k = ok out' := by
+  have hgen : ∀ n (out : alloc.vec.Vec U32) (k : Usize),
+      ts.val.length - k.val ≤ n →
+      out.val.length + (ts.val.length - k.val) ≤ Usize.max →
+      ∃ out', opt.cfg.block_succs_loop1 ts out nb k = ok out' := by
+    intro n
+    induction n with
+    | zero =>
+      intro out k hn _
+      unfold opt.cfg.block_succs_loop1; rw [loop]
+      have hnotLt : ¬ k < alloc.vec.Vec.len ts := by intro h; have : k.val < ts.val.length := h; omega
+      simp [opt.cfg.block_succs_loop1.body, hnotLt]
+    | succ n ih =>
+      intro out k hn hcap
+      unfold opt.cfg.block_succs_loop1; rw [loop]
+      by_cases hlt : k < alloc.vec.Vec.len ts
+      · have hkLt : k.val < ts.val.length := hlt
+        simp only [opt.cfg.block_succs_loop1.body, hlt, ↓reduceIte]
+        have hbi := vec_index_slice_ok ts k hkLt
+        simp only [hbi, bind_ok]
+        set bi := ts.val[k.val]'hkLt
+        have houtStep : ∃ out1, (if bi < nb then opt.cfg.push_unique out bi else ok out) = ok out1 ∧
+            out1.val.length ≤ out.val.length + 1 := by
+          by_cases hbn : bi < nb
+          · simp only [hbn, ↓reduceIte]; exact push_unique_ok out bi (by omega)
+          · simp only [hbn, ↓reduceIte]; exact ⟨out, rfl, by omega⟩
+        obtain ⟨out1, hout1, hout1Len⟩ := houtStep
+        simp only [hout1, bind_ok]
+        have hk1Le : k.val + 1 ≤ Usize.max := by have := ts.property; omega
+        obtain ⟨k1, hk1, hk1Val⟩ := usize_add_one_ok k hk1Le
+        simp only [hk1, bind_ok]
+        exact ih out1 k1 (by omega) (by omega)
+      · simp [opt.cfg.block_succs_loop1.body, hlt]
+  exact hgen (ts.val.length - k.val) out k (Nat.le_refl _) hcap
+
+private theorem dedup_push_ok (d : opt.cfg.Dedup) (out : alloc.vec.Vec U32) (x : U32)
+    (hx : x.val < d.mark.val.length) (hcap : out.val.length < Usize.max) :
+    ∃ d' out', opt.cfg.Dedup.push d out x = ok (d', out') ∧
+      d'.mark.val.length = d.mark.val.length ∧ out'.val.length ≤ out.val.length + 1 := by
+  unfold opt.cfg.Dedup.push
+  simp only [lift, bind_ok]
+  have hcastVal : (UScalar.cast .Usize x).val = x.val := cast_usize x
+  have hm := vec_index_slice_ok d.mark (UScalar.cast .Usize x) (hcastVal ▸ hx)
+  simp only [hm, bind_ok]
+  set m := d.mark.val[(UScalar.cast .Usize x).val]'(hcastVal ▸ hx)
+  cases hne : (m != d.stamp) with
+  | true =>
+    simp only [↓reduceIte]
+    obtain ⟨⟨v0, sback⟩, hmut, _, hsback⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).1
+      (Slice.index_mut_usize_spec d.mark.slice (UScalar.cast .Usize x) (hcastVal ▸ hx))
+    have hmut' : alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice U32) d.mark (UScalar.cast .Usize x) =
+        ok (v0, fun o' => { slice := sback o' }) := by
+      simp only [alloc.vec.Vec.index_mut, hmut]
+      simp [Bind.bind, Pure.pure]
+    simp only [hmut', bind_ok]
+    obtain ⟨v1, hv1, hv1Val⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).1
+      (alloc.vec.Vec.push_spec out x (by scalar_tac))
+    simp only [hv1, bind_ok]
+    exact ⟨{ d with mark := { slice := sback d.stamp } }, v1, rfl,
+      by change (sback d.stamp).val.length = d.mark.val.length; rw [hsback, Slice.set_val_eq, List.length_set]; rfl,
+      by simp [hv1Val]⟩
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte]
+    exact ⟨d, out, rfl, rfl, by omega⟩
+
+private theorem push_block_succs_loop_ok (nb : U32) (blk : ssa.SsaBlock)
+    (d : opt.cfg.Dedup) (out : alloc.vec.Vec U32) (i : Usize)
+    (hmark : d.mark.val.length = nb.val)
+    (hcap : out.val.length + (blk.instrs.val.length - i.val) + 2 ≤ Usize.max) :
+    ∃ d' out', opt.cfg.push_block_succs_loop d out nb blk i = ok (d', out', blk.term) ∧
+      d'.mark.val.length = nb.val ∧ out'.val.length ≤ out.val.length + (blk.instrs.val.length - i.val) := by
+  have hgen : ∀ n (d : opt.cfg.Dedup) (out : alloc.vec.Vec U32) (i : Usize),
+      blk.instrs.val.length - i.val ≤ n →
+      d.mark.val.length = nb.val →
+      out.val.length + (blk.instrs.val.length - i.val) + 2 ≤ Usize.max →
+      ∃ d' out', opt.cfg.push_block_succs_loop d out nb blk i = ok (d', out', blk.term) ∧
+        d'.mark.val.length = nb.val ∧ out'.val.length ≤ out.val.length + (blk.instrs.val.length - i.val) := by
+    intro n
+    induction n with
+    | zero =>
+      intro d out i hn hmark _
+      unfold opt.cfg.push_block_succs_loop; rw [loop]
+      have hnotLt : ¬ i < alloc.vec.Vec.len blk.instrs := by
+        intro h; have : i.val < blk.instrs.val.length := h; omega
+      simp [opt.cfg.push_block_succs_loop.body, hnotLt, hmark]
+    | succ n ih =>
+      intro d out i hn hmark hcap
+      unfold opt.cfg.push_block_succs_loop; rw [loop]
+      by_cases hlt : i < alloc.vec.Vec.len blk.instrs
+      · have hiLt : i.val < blk.instrs.val.length := hlt
+        simp only [opt.cfg.push_block_succs_loop.body, hlt, ↓reduceIte]
+        have hsi := vec_index_slice_ok blk.instrs i hiLt
+        simp only [hsi, bind_ok]
+        obtain ⟨o, ho⟩ := instr_side_exit_ok (blk.instrs.val[i.val]'hiLt)
+        simp only [ho, bind_ok]
+        have hi1Le : i.val + 1 ≤ Usize.max := by have := blk.instrs.property; omega
+        obtain ⟨i2, hi2, hi2Val⟩ := usize_add_one_ok i hi1Le
+        cases o with
+        | none =>
+          simp only [bind_ok, hi2]
+          obtain ⟨d', out', hrec, hml', hol'⟩ := ih d out i2 (by omega) hmark (by omega)
+          exact ⟨d', out', by simpa [opt.cfg.push_block_succs_loop, opt.cfg.push_block_succs_loop.body] using hrec, hml', by omega⟩
+        | some t =>
+          by_cases htn : t < nb
+          · simp only [htn, ↓reduceIte]
+            have htLt : t.val < d.mark.val.length := by have : t.val < nb.val := htn; omega
+            obtain ⟨d1, out1, hpush, hml1, hol1⟩ := dedup_push_ok d out t htLt (by omega)
+            simp only [hpush, bind_ok, hi2]
+            obtain ⟨d', out', hrec, hml', hol'⟩ := ih d1 out1 i2 (by omega) (hml1.trans hmark) (by omega)
+            exact ⟨d', out', by simpa [opt.cfg.push_block_succs_loop, opt.cfg.push_block_succs_loop.body] using hrec, hml', by omega⟩
+          · simp only [htn, ↓reduceIte, bind_ok, hi2]
+            obtain ⟨d', out', hrec, hml', hol'⟩ := ih d out i2 (by omega) hmark (by omega)
+            exact ⟨d', out', by simpa [opt.cfg.push_block_succs_loop, opt.cfg.push_block_succs_loop.body] using hrec, hml', by omega⟩
+      · simp [opt.cfg.push_block_succs_loop.body, hlt, hmark]
+  exact hgen (blk.instrs.val.length - i.val) d out i (Nat.le_refl _) hmark hcap
+
+private theorem push_term_succs_ok (tm : ssa.SsaTerm) (nb : U32)
+    (d : opt.cfg.Dedup) (out : alloc.vec.Vec U32)
+    (hns : match tm with | .Switch _ _ _ _ _ => False | _ => True)
+    (hmark : d.mark.val.length = nb.val)
+    (hcap : out.val.length + 2 ≤ Usize.max) :
+    ∃ d' out', opt.cfg.push_term_succs tm nb d out = ok (d', out') := by
+  cases tm with
+  | Switch _ _ _ _ _ => exact False.elim hns
+  | Return _ | TailCallDirect _ _ | Raise _ _ | Unreachable | TailCallApply _ _ _ | TailCallFun _ _ | TailCallBif _ _ _ =>
+    exact ⟨d, out, rfl⟩
+  | Jump target _ =>
+    unfold opt.cfg.push_term_succs
+    by_cases ht : target < nb
+    · simp only [ht, ↓reduceIte]
+      have htLt : target.val < d.mark.val.length := by have : target.val < nb.val := ht; omega
+      obtain ⟨d', out', hpush, _, _⟩ := dedup_push_ok d out target htLt (by omega)
+      exact ⟨d', out', hpush⟩
+    · simp only [ht, ↓reduceIte]; exact ⟨d, out, rfl⟩
+  | Branch _ then_bb _ else_bb _ =>
+    unfold opt.cfg.push_term_succs
+    have h1 : ∃ d1 out1, (if then_bb < nb then opt.cfg.Dedup.push d out then_bb else ok (d, out)) = ok (d1, out1) ∧
+        d1.mark.val.length = nb.val ∧ out1.val.length ≤ out.val.length + 1 := by
+      by_cases ht : then_bb < nb
+      · simp only [ht, ↓reduceIte]
+        have htLt : then_bb.val < d.mark.val.length := by have : then_bb.val < nb.val := ht; omega
+        obtain ⟨d1, out1, hpush, hml, hol⟩ := dedup_push_ok d out then_bb htLt (by omega)
+        exact ⟨d1, out1, hpush, hml.trans hmark, hol⟩
+      · simp only [ht, ↓reduceIte]; exact ⟨d, out, rfl, hmark, by omega⟩
+    obtain ⟨d1, out1, h1Eq, hml1, hol1⟩ := h1
+    simp only [h1Eq, bind_ok]
+    by_cases he : else_bb < nb
+    · simp only [he, ↓reduceIte]
+      have heLt : else_bb.val < d1.mark.val.length := by have : else_bb.val < nb.val := he; omega
+      obtain ⟨d2, out2, hpush, _, _⟩ := dedup_push_ok d1 out1 else_bb heLt (by omega)
+      exact ⟨d2, out2, hpush⟩
+    · simp only [he, ↓reduceIte]; exact ⟨d1, out1, rfl⟩
+
+/-- **Front A-18 Goal 1 (`block_succs_ok_of_coreWf`):**
+Constructive totality of `opt.cfg.block_succs f bU` directly from `SsaFuncCoreWf f`, covering
+BOTH the `≤ 64` (`push_unique`) branch and the `> 64` (`Dedup` / `block_succs_dedup`) branch,
+eliminating per-step `hsuccOk` premises across `HoistChain`! -/
+theorem block_succs_ok_of_coreWf {f : ssa.SsaFunction} {bU : Usize} {blk : ssa.SsaBlock}
     (hcore : SsaFuncCoreWf f)
-    (hsuccOk : ∀ (bU : Usize) (blk : ssa.SsaBlock), f.blocks.val[bU.val]? = some blk →
-      ∃ succ, opt.cfg.block_succs f bU = ok succ) :
+    (hblk : f.blocks.val[bU.val]? = some blk) :
+    ∃ succ, opt.cfg.block_succs f bU = ok succ := by
+  have hbLt : bU.val < f.blocks.val.length := (List.getElem?_eq_some_iff.mp hblk).1
+  have hblkAt : f.blocks.val[bU.val]'hbLt = blk :=
+    Option.some.inj ((List.getElem?_eq_getElem hbLt).symm.trans hblk)
+  have hlenCap := hcore.instrsLen_add_two_le_usizeMax hblk
+  unfold opt.cfg.block_succs
+  have hidx := vec_index_slice_ok f.blocks bU hbLt
+  rw [hblkAt] at hidx
+  simp only [hidx, bind_ok]
+  obtain ⟨ts, hts, htsLen⟩ := term_succs_ok_of_noSwitch (hcore.noSwitch bU.val blk hblk)
+  simp only [hts, bind_ok]
+  obtain ⟨i2, hi2, hi2Val⟩ := usize_add_ok (alloc.vec.Vec.len ts) (alloc.vec.Vec.len blk.instrs) (by
+      change ts.val.length + blk.instrs.val.length ≤ Usize.max; omega)
+  simp only [hi2, bind_ok]
+  have hnbVal : (UScalar.cast .U32 (alloc.vec.Vec.len f.blocks)).val = f.blocks.val.length := by
+    have hlt32 : f.blocks.val.length < 2 ^ 32 := hcore.blocksBound
+    simpa [alloc.vec.Vec.len, UScalar.size, UScalarTy.numBits] using Nat.mod_eq_of_lt hlt32
+  by_cases hgt : i2 > 64#usize
+  · simp only [hgt, ↓reduceIte]
+    unfold opt.cfg.Dedup.new
+    obtain ⟨mark, hmark, hmarkVal⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).1
+      (alloc.vec.Vec.resize_spec core.clone.CloneU32 (alloc.vec.Vec.new U32)
+        (alloc.vec.Vec.len f.blocks) opt.cfg.NONE rfl)
+    simp only [hmark, bind_ok]
+    unfold opt.cfg.block_succs_dedup
+    unfold opt.cfg.Dedup.next_list
+    obtain ⟨s1, hs1, hs1Val⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).1
+      (U32.add_spec (x := 0#u32) (y := 1#u32) (by scalar_tac))
+    have h01 : (0#u32 : U32) + 1#u32 = ok 1#u32 := by
+      have : s1 = 1#u32 := UScalar.eq_of_val_eq (by simpa using hs1Val)
+      exact this ▸ hs1
+    have h1Ne : (1#u32 : U32) ≠ opt.cfg.NONE := by
+      intro hc; have : (1#u32 : U32).val = opt.cfg.NONE.val := congrArg UScalar.val hc
+      have hmax : U32.rMax = 4294967295 := rfl
+      simp [opt.cfg.NONE, core.num.U32.MAX, hmax] at this
+    simp only [h01, bind_ok, h1Ne, ↓reduceIte]
+    unfold opt.cfg.push_block_succs
+    simp only [lift, bind_ok, hidx]
+    have hmarkNb : mark.val.length = (UScalar.cast .U32 (alloc.vec.Vec.len f.blocks)).val := by
+      rw [hmarkVal, List.resize_length, hnbVal]; rfl
+    obtain ⟨d1, out1, hloop, hml1, hol1⟩ := push_block_succs_loop_ok
+      (UScalar.cast .U32 (alloc.vec.Vec.len f.blocks)) blk
+      { mark := mark, stamp := 1#u32 } (alloc.vec.Vec.new U32) 0#usize
+      hmarkNb (by simp [alloc.vec.Vec.new]; omega)
+    rw [hloop]; simp only [bind_ok]
+    obtain ⟨d2, out2, htm⟩ := push_term_succs_ok blk.term
+      (UScalar.cast .U32 (alloc.vec.Vec.len f.blocks)) d1 out1
+      (hcore.noSwitch bU.val blk hblk) hml1 (by simp [alloc.vec.Vec.new] at hol1; omega)
+    exact ⟨out2, by simp [htm]⟩
+  · simp only [hgt, ↓reduceIte, lift, bind_ok]
+    obtain ⟨out0, hloop0, hout0Len⟩ := block_succs_loop0_ok blk.instrs
+      (UScalar.cast .U32 (alloc.vec.Vec.len f.blocks)) (alloc.vec.Vec.new U32) 0#usize
+      (by simp [alloc.vec.Vec.new])
+    simp only [hloop0, bind_ok]
+    obtain ⟨out1, hloop1⟩ := block_succs_loop1_ok ts
+      (UScalar.cast .U32 (alloc.vec.Vec.len f.blocks)) out0 0#usize
+      (by simp [alloc.vec.Vec.new] at hout0Len; omega)
+    exact ⟨out1, hloop1⟩
+
+/-- Lift `SsaFuncCoreWf f` directly to full `SsaFuncStaticWf f` (ZERO `hsuccOk` premise,
+discharged constructively via `block_succs_ok_of_coreWf`). -/
+theorem SsaFuncCoreWf.toStaticWf {f : ssa.SsaFunction}
+    (hcore : SsaFuncCoreWf f) :
     SsaFuncStaticWf f where
   blocksBound := hcore.blocksBound
   uniqueDef := hcore.uniqueDef
@@ -766,7 +1321,7 @@ theorem SsaFuncCoreWf.toStaticWf {f : ssa.SsaFunction}
     exact hr.trans hp.symm
   usesInBounds := hcore.usesInBounds
   cfgSuccsComplete := fun bU blk hblk => by
-    obtain ⟨succ, hsucc⟩ := hsuccOk bU blk hblk
+    obtain ⟨succ, hsucc⟩ := block_succs_ok_of_coreWf hcore hblk
     obtain ⟨ht, hf⟩ := block_succs_complete_of_ok hcore.blocksBound hblk (hcore.edgesInBounds bU.val blk hblk) hsucc
     exact ⟨fun dst args hedge => ⟨succ, hsucc, ht dst args hedge⟩,
       fun ins fb hins hfb => ⟨succ, hsucc, hf ins fb hins hfb⟩⟩
@@ -1267,7 +1822,7 @@ private theorem emitted_preserves_ssaFuncCoreWf
     {f g : ssa.SsaFunction} {fx gx : opt.facts.Facts} {input : ssa.ValId}
     (em : Emitted fi exit pred opt.ir.ARM_JUMP position f g fx gx input)
     (hwf : SsaFuncCoreWf f)
-    (hvtLt : f.val_types.val.length < 2 ^ 32)
+    (hvtLt : f.val_types.val.length + 1 < 2 ^ 31)
     (hexitLt : exit.val < f.blocks.val.length)
     (hargs : ∃ args, em.original.term = .Jump (UScalar.cast .U32 h) args ∧
       args.val[position.val]? = some input)
@@ -1275,7 +1830,7 @@ private theorem emitted_preserves_ssaFuncCoreWf
       ∀ p, hdrBlk.params.val[position.val]? = some p → f.val_types.val[p.val]? = some .Term) :
     SsaFuncCoreWf g := by
   obtain ⟨_, _, _, _, _, _, _, hvtEq, hfreshFn, hblen, hblks⟩ := emitted_struct em
-  have hfreshVal : em.fresh.val = f.val_types.val.length := hfreshFn hvtLt
+  have hfreshVal : em.fresh.val = f.val_types.val.length := hfreshFn (by omega)
   have hvtLenG : g.val_types.val.length = f.val_types.val.length + 1 := by
     rw [hvtEq, List.length_append, List.length_singleton]
   have hvtOld : ∀ (v : Nat), v < f.val_types.val.length → g.val_types.val[v]? = f.val_types.val[v]? := by
@@ -1546,16 +2101,30 @@ private theorem emitted_preserves_ssaFuncCoreWf
         subst hblkEq; dsimp only; rw [htermNew]; trivial
       · rw [hotherBlk b hbp] at hblk
         exact hwf.noSwitch b blk hblk
+    valTypesBound := by rw [hvtLenG]; omega
+    nonDefInstrsBound := fun b blk hblk => by
+      by_cases hbp : b = pred.val
+      · subst hbp
+        have hblkEq : blk = { em.original with instrs := em.instructions, term := em.term } :=
+          Option.some.inj (hblk.symm.trans hplaced)
+        subst hblkEq; dsimp only
+        rw [em.appended, List.filter_append]
+        have hprimNonEmpty : (allInstrDests (.Prim em.dsts .BsStartMatch em.args (some exit))).isEmpty = false := by
+          simp [allInstrDests, CoreToFullSsa.instrDests, em.destination]
+        simp only [List.filter_cons, hprimNonEmpty, Bool.false_eq_true, ↓reduceIte, List.filter_nil, List.append_nil]
+        exact hwf.nonDefInstrsBound pred.val em.original horigAt
+      · rw [hotherBlk b hbp] at hblk
+        exact hwf.nonDefInstrsBound b blk hblk
   }
 
 /-- **Single-Step `Hoist` Preservation of `SsaFuncCoreWf` (`hoist_preserves_ssaFuncCoreWf`):**
-Every accepted production `edit : Hoist before after facts next fi h` preserves all 7 fields of
+Every accepted production `edit : Hoist before after facts next fi h` preserves all 10 fields of
 `SsaFuncCoreWf` assuming only the arena-capacity bound `vtBound`. -/
 theorem hoist_preserves_ssaFuncCoreWf {before after : ssa.SsaFunction}
     {facts next : opt.facts.Facts} {fi h : Usize}
     (edit : Hoist before after facts next fi h)
     (hwf : SsaFuncCoreWf before)
-    (hvtBound : before.val_types.val.length + edit.incoming.val.length < 2 ^ 32) :
+    (hvtBound : before.val_types.val.length + edit.incoming.val.length < 2 ^ 31) :
     SsaFuncCoreWf after := by
   -- 1. Header facts from `edit.start`
   have ⟨hresTy, hparamTy⟩ := hwf.bsStartMatchTypes h.val edit.block edit.index.val
@@ -1735,7 +2304,7 @@ theorem hoist_preserves_ssaFuncCoreWf {before after : ssa.SsaFunction}
                 · simp at hv0
               have : argsCur.val.length ≤ edit.position.val := by scalar_tac
               omega
-          have hvtLtCur : fcur.val_types.val.length < 2 ^ 32 := by omega
+          have hvtLtCur : fcur.val_types.val.length + 1 < 2 ^ 31 := by omega
           have hexitLtCur : edit.fail.val < fcur.blocks.val.length := by
             have := (edgeRewrites_struct hrew).2.2.2.2.2.2.2.2.2.1; omega
           obtain ⟨hdrBlk, hhdrAt, hhdrPar⟩ := ihHdr
@@ -1960,6 +2529,29 @@ theorem hoist_preserves_ssaFuncCoreWf {before after : ssa.SsaFunction}
           subst hEq; exact hInsWf.noSwitch h.val edit.insertedHeader edit.beforeRemoval
         · rw [hprepOther b hbh] at hblk
           exact hInsWf.noSwitch b blk hblk
+      valTypesBound := by rw [edit.preparedEq]; exact hInsWf.valTypesBound
+      nonDefInstrsBound := fun b blk hblk => by
+        by_cases hbh : b = h.val
+        · subst hbh
+          have hEq : blk = { edit.insertedHeader with instrs := edit.trimmed } :=
+            Option.some.inj (hblk.symm.trans hprepH)
+          subst hEq; dsimp only
+          have hbound := hInsWf.nonDefInstrsBound h.val edit.insertedHeader edit.beforeRemoval
+          have hle : (edit.trimmed.val.filter (fun ins => (allInstrDests ins).isEmpty)).length ≤
+              (edit.insertedHeader.instrs.val.filter (fun ins => (allInstrDests ins).isEmpty)).length := by
+            rw [edit.removed]
+            have hzip : ∀ (l : List ssa.SsaInstr) (n : Nat), (l.zipIdx n).map Prod.fst = l := by
+              intro l; induction l with
+              | nil => intro _; rfl
+              | cons x xs ih => intro n; simp [List.zipIdx, ih]
+            have hsub : (List.map Prod.fst (List.filter (fun x => x.2 != edit.index.val)
+                edit.insertedHeader.instrs.val.zipIdx)).Sublist edit.insertedHeader.instrs.val := by
+              have h1 := List.Sublist.map Prod.fst (List.filter_sublist (p := fun x : ssa.SsaInstr × Nat => x.2 != edit.index.val) (l := edit.insertedHeader.instrs.val.zipIdx))
+              simpa [hzip] using h1
+            exact List.Sublist.length_le (hsub.filter _)
+          omega
+        · rw [hprepOther b hbh] at hblk
+          exact hInsWf.nonDefInstrsBound b blk hblk
     }
   -- 4. Stage C: `edit.substituted` (`apply_subst`) preserves `SsaFuncCoreWf`
   obtain ⟨_, hsubstMeta, hsubstLen, hsubstRows⟩ := RewriteSubst.apply_subst_rows edit.substituted
@@ -2116,6 +2708,21 @@ theorem hoist_preserves_ssaFuncCoreWf {before after : ssa.SsaFunction}
         obtain ⟨_, _, htermSub⟩ := (bind_eq_ok _ _ _).mp htermSub
         obtain ⟨_, _, htermSub⟩ := (bind_eq_ok _ _ _).mp htermSub
         rw [← Result.ok_injective htermSub]; trivial
+    valTypesBound := hafterVt ▸ hPrepWf.valTypesBound
+    nonDefInstrsBound := fun b blkA hblkA => by
+      obtain ⟨blkP, hblkP, _, _, hinsRows, _⟩ := hblkBack b blkA hblkA
+      have hbound := hPrepWf.nonDefInstrsBound b blkP hblkP
+      have hflen : (blkA.instrs.val.filter (fun ins => (allInstrDests ins).isEmpty)).length =
+          (blkP.instrs.val.filter (fun ins => (allInstrDests ins).isEmpty)).length := by
+        rw [← filter_range_len_eq blkA.instrs.val, ← filter_range_len_eq blkP.instrs.val, hinsRows.1]
+        congr 1
+        apply List.filter_congr
+        intro r hr
+        have hrP : r < blkP.instrs.val.length := hinsRows.1 ▸ List.mem_range.mp hr
+        obtain ⟨insA', hinsA', hsub⟩ := hinsRows.2 r (blkP.instrs.val[r]'hrP) (List.getElem?_eq_getElem hrP)
+        rw [List.getElem?_eq_getElem hrP, hinsA']
+        exact congrArg List.isEmpty (instr_subst_uses_preserves hsub).1
+      omega
   }
 
 /-- **Multi-Step `HoistChain` Propagation of `SsaFuncCoreWf` (`hoistChain_ssaFuncCoreWf`):**
@@ -2129,7 +2736,7 @@ theorem hoistChain_ssaFuncCoreWf {f₀ f : ssa.SsaFunction} {fi : Usize}
       HoistChain f₀ fi a → 0 < h.val →
       SoleUseAtStart a h edit.index edit.parameter →
       HasContextEdge a edit.position edit.marks edit.incoming →
-      a.val_types.val.length + edit.incoming.val.length < 2 ^ 32)
+      a.val_types.val.length + edit.incoming.val.length < 2 ^ 31)
     (hchain : HoistChain f₀ fi f) :
     SsaFuncCoreWf f := by
   induction hchain with
@@ -2137,16 +2744,18 @@ theorem hoistChain_ssaFuncCoreWf {f₀ f : ssa.SsaFunction} {fi : Usize}
   | step hprev hpos edit hsole hctx ih =>
     exact hoist_preserves_ssaFuncCoreWf edit ih (hvtAll edit hprev hpos hsole hctx)
 
-/-! ### 4. Explicit `arity = 1` Non-Vacuous Witness of `HoistProgramInitWf ∧ SsaFuncCoreWf` -/
+/-! ### 4. Explicit `arity = 1` Non-Vacuous Witness of `HoistProgramInitWf ∧ SsaFuncCoreWf ∧ HoistSsaAvailability` -/
 
-/-- Explicit concrete `arity = 1` function and program witnessing BOTH `HoistProgramInitWf`
-and the strengthened `SsaFuncCoreWf` (all 7 fields) simultaneously (0 `sorry`, 0 `native_decide`). -/
+/-- Explicit concrete `arity = 1` function and program witnessing `HoistProgramInitWf`,
+the strengthened `SsaFuncCoreWf` (all 10 fields), AND `HoistSsaAvailability` simultaneously
+(0 `sorry`, 0 `native_decide`). -/
 theorem hoistInitAndCoreWf_arity1_satisfiable_example :
     ∃ (p : ssa.SsaProgram) (fi : Usize) (f : ssa.SsaFunction) (external : Exports),
       p.functions.val[fi.val]? = some f ∧
       f.arity.val = 1 ∧
       HoistProgramInitWf p fi f external ∧
-      SsaFuncCoreWf f := by
+      SsaFuncCoreWf f ∧
+      Nonempty (HoistSsaAvailability f) := by
   let blk0 : ssa.SsaBlock := {
     id := 0#u32
     params := alloc.vec.Vec.from [0#u32] (by scalar_tac)
@@ -2173,7 +2782,7 @@ theorem hoistInitAndCoreWf_arity1_satisfiable_example :
     records := alloc.vec.Vec.new ssa.SsaRecordDef
   }
   let ext0 : Exports := fun _ _ _ => .undefined
-  refine ⟨p0, 0#usize, f0, ext0, by simp [p0, alloc.vec.Vec.from_val], rfl, ?_, ?_⟩
+  refine ⟨p0, 0#usize, f0, ext0, by simp [p0, alloc.vec.Vec.from_val], rfl, ?_, ?_, ?_⟩
   · refine {
       idMatchesIndex := fun i g hg => by
         cases i with
@@ -2253,7 +2862,22 @@ theorem hoistInitAndCoreWf_arity1_satisfiable_example :
         cases b with
         | zero => simp [f0, alloc.vec.Vec.from_val] at hblk; subst hblk; trivial
         | succ k => simp [f0, alloc.vec.Vec.from_val] at hblk
+      valTypesBound := by decide
+      nonDefInstrsBound := fun b blk hblk => by
+        cases b with
+        | zero => simp [f0, alloc.vec.Vec.from_val] at hblk; subst hblk; simp [blk0, alloc.vec.Vec.new]
+        | succ k => simp [f0, alloc.vec.Vec.from_val] at hblk
     }
+  · refine ⟨{
+      blkDef := fun _ _ => False
+      entryDef := fun _ _ _ h => False.elim h
+      edgeDef := fun _ _ _ _ _ _ _ _ _ h => False.elim h
+      failEdgeDef := fun _ _ _ _ _ _ _ _ _ h => False.elim h
+      jumpUseDef := fun b blk _ _ hblk htm _ _ => by
+        cases b with
+        | zero => simp [f0, alloc.vec.Vec.from_val] at hblk; subst hblk; simp [blk0] at htm
+        | succ k => simp [f0, alloc.vec.Vec.from_val] at hblk
+    }⟩
 
 end BeamcProofs.Opt.Extracted.Bsm
 

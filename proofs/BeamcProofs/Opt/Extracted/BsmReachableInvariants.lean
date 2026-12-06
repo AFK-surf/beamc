@@ -698,6 +698,7 @@ structure HoistSourceStaticWf (runtime : Runtime World) {source target : Program
     ¬ InFuncPc lay s.frame.point →
     InFuncPc lay s'.frame.point →
     s.frame.handlers = [] →
+    (∀ c ∈ s.stack, c.frame.handlers = []) →
     (s'.frame.point.pc = lay.proj.baseBefore ∧
       (∃ args : List FullVal, args.length = lay.proj.entryBlkS.params.val.length ∧
         s'.frame.regs = fun i => args[i]?) ∧
@@ -1925,7 +1926,7 @@ theorem sourceReachableInv_step {runtime : Runtime World} {source target : Progr
         | _ => rw [htm] at hproj; simp [CoreToFullSsa.term] at hproj
   · -- External step (`¬ InFuncPc lay s.frame.point`)
     by_cases hinS' : InFuncPc lay s'.frame.point
-    · rcases hswf.externalEntry s tr s' hstep hinS hinS' hinv.frameHandlers with
+    · rcases hswf.externalEntry s tr s' hstep hinS hinS' hinv.frameHandlers hinv.stackHandlers with
         ⟨hpc0, ⟨args, hlen, hregs'⟩, hh', hstCase⟩ | ⟨c, rest, vals, hstS, hstS', hpt, hh', hwr⟩
       · refine ⟨hh', fun c hc => ?_, fun _ b blk row hblk hrow hpc => ?_, fun c hc => ?_⟩
         · rcases hstCase with hstEq | ⟨c0, hstEq, _, hc0h⟩

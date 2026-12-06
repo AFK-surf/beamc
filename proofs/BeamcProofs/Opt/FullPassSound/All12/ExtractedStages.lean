@@ -187,9 +187,12 @@ theorem bsmExt_infinite_chain {World : Type} (runtime : Runtime World)
 `ProductionOptStage` directly on concrete `CoreToFullSsa.program (Pipeline.replaceFunction p fi ·) external`:
 - Takes BOTH `HoistProgramInitWf` AND `SsaFuncCoreWf before` **ONLY ONCE on the initial function `before`**
   (propagated automatically along `Bsm.HoistChain before fi` via `hoistProgramWf_of_chain` and
-  `hoistChain_ssaFuncCoreWf`);
-- Pins `HoistSourceStaticRemaining` to the exact concrete layout from `hoistProgram_layout_and_link`
-  (ZERO quantification over arbitrary layouts);
+  `hoistChain_ssaFuncCoreWf`, with `block_succs` totality discharged constructively via
+  `block_succs_ok_of_coreWf` — ZERO per-step `hsuccOk`);
+- Discharges ALL 7 structural/semantic fields of `HoistSourceStaticWf` (`uniqueDefEntry`,
+  `uniqueDefNonStart`, `externalEntry`, `externalStackPres`, `selfExportsArity`, `selfFunsArity`,
+  `selfLocalTarget`) constructively from `CoreToFullSsa.program` + `ProgramReplaceInfo`, requiring
+  ONLY pure-SSA `havail : ∀ fn, Bsm.HoistChain before fi fn → Bsm.HoistSsaAvailability fn`;
 - Discharges `StageProgress` + `PreemptionCertificate` **100% automatically** via
   `StageProgress.ofCoreLowering targetLink` + `bsmExt_infinite_chain` (closing Carbon #497 P2-1
   with ZERO caller-supplied `PairedStepProgress` or `rank`). -/
@@ -207,48 +210,26 @@ theorem ProductionOptStage.ofBsmConcrete {contract : ProgramPassContract}
       Bsm.HoistChain before fi f → 0 < h.val →
       Bsm.SoleUseAtStart f h edit.index edit.parameter →
       Bsm.HasContextEdge f edit.position edit.marks edit.incoming →
-      f.val_types.val.length + edit.incoming.val.length < 2 ^ 32)
+      f.val_types.val.length + edit.incoming.val.length < 2 ^ 31)
+    (havail : ∀ fn, Bsm.HoistChain before fi fn → Bsm.HoistSsaAvailability fn)
     (boundary : StageBoundary source target)
     (projs : ∀ {World : Type} (runtime : Runtime World),
       contract runtime → source.RuntimeLinked runtime →
       ∀ (call : ExportedCall) (process : Process World) {t s : Point},
         call.ValidFor source →
         call.entry target = some t → call.entry source = some s →
-        (∀ fn, Bsm.HoistChain before fi fn →
+        ∀ fn, Bsm.HoistChain before fi fn →
           ∃ code pt, CoreToFullSsa.program (Pipeline.replaceFunction p fi fn) external = some code ∧
-            call.entry code = some pt) ∧
-        (∀ {f g fx gx h} (edit : Bsm.Hoist f g fx gx fi h)
-          (hchain : Bsm.HoistChain before fi f)
-          (hpos : 0 < h.val)
-          (hsole : Bsm.SoleUseAtStart f h edit.index edit.parameter)
-          (hctx : Bsm.HasContextEdge f edit.position edit.marks edit.incoming),
-          ∃ (hsuccOk : ∀ (bU : Usize) (blk : ssa.SsaBlock), f.blocks.val[bU.val]? = some blk →
-              ∃ succ, opt.cfg.block_succs f bU = ok succ),
-            ∀ {src tgt : FullSsa.Program}
-              (hcodeB : CoreToFullSsa.program (Pipeline.replaceFunction p fi f) external = some src)
-              (hcodeA : CoreToFullSsa.program (Pipeline.replaceFunction p fi g) external = some tgt),
-              have hrepAt : (Pipeline.replaceFunction p fi f).functions.val[fi.val]? = some f := by
-                simp only [Pipeline.replaceFunction, alloc.vec.Vec.set_val_eq]
-                rw [List.getElem?_set_self (List.getElem?_eq_some_iff.mp selected).1]
-              have hrepSet : Pipeline.replaceFunction (Pipeline.replaceFunction p fi f) fi g =
-                  Pipeline.replaceFunction p fi g := by
-                simp only [Pipeline.replaceFunction]
-                congr 1; apply alloc.vec.Vec.ext; simp [alloc.vec.Vec.set_val_eq]
-              Nonempty (Bsm.HoistSourceStaticRemaining runtime
-                (Bsm.hoistProgram_layout_and_link hrepAt edit hcodeB (hrepSet ▸ hcodeA)
-                  (Bsm.hoistProgramWf_of_chain selected hinitWf hchain hpos)
-                  (Bsm.hoistBeforeSsaWf_of_funcWf edit
-                    ((Bsm.hoistChain_ssaFuncCoreWf hcoreWf hvtAll hchain).toStaticWf hsuccOk)
-                    (hvtAll edit hchain hpos hsole hctx))).1))) :
+            call.entry code = some pt) :
     ProductionOptStage contract source target :=
   .ofRefines boundary
     (fun {_} runtime valid linked call process {_ _} validCall ht hs => by
-      obtain ⟨hproj, hwf⟩ := projs runtime valid linked call process validCall ht hs
+      have hproj := projs runtime valid linked call process validCall ht hs
       exact Pipeline.hoist_function_refines_initWf (runtime := runtime) call process selected run
-        sourceLink targetLink hs ht hinitWf hcoreWf hvtAll hproj hwf)
+        sourceLink targetLink hs ht hinitWf hcoreWf hvtAll hproj havail)
     (StageProgress.ofCoreLowering targetLink
       (fun {World} runtime valid linked call process {t s} validCall ht hs => by
-        obtain ⟨hproj, hwf⟩ := projs runtime valid linked call process validCall ht hs
+        have hproj := projs runtime valid linked call process validCall ht hs
         let prog (fn : ssa.SsaFunction) : FullSsa.Program :=
           (CoreToFullSsa.program (Pipeline.replaceFunction p fi fn) external).getD source
         let init (fn : ssa.SsaFunction) : State World :=
@@ -274,14 +255,14 @@ theorem ProductionOptStage.ofBsmConcrete {contract : ProgramPassContract}
                 Pipeline.replaceFunction p fi g := by
               simp only [Pipeline.replaceFunction]
               congr 1; apply alloc.vec.Vec.ext; simp [alloc.vec.Vec.set_val_eq]
-            obtain ⟨hsuccOk, hrem⟩ := hwf edit hchain hpos hsole hctx
+            have hvt32 : f.val_types.val.length + edit.incoming.val.length < 2 ^ 32 := by
+              have := hvtAll edit hchain hpos hsole hctx; omega
             refine ⟨?_⟩
             simpa only [init, hprogF, hprogG, hptB, hptA, Option.getD_some] using
               Bsm.hoistConcrete_wholeFunctionLink_initWf hrepAt edit hsole hcodeB (hrepSet ▸ hcodeA)
                 (Bsm.hoistProgramWf_of_chain selected hinitWf hchain hpos)
-                ((Bsm.hoistChain_ssaFuncCoreWf hcoreWf hvtAll hchain).toStaticWf hsuccOk)
-                (hvtAll edit hchain hpos hsole hctx) (Classical.choice (hrem hcodeB hcodeA))
-                call process hptB hptA
+                (Bsm.hoistChain_ssaFuncCoreWf hcoreWf hvtAll hchain).toStaticWf
+                hvt32 (havail f hchain) call process hptB hptA
         simpa only [hprogB, hprogA, hinitB, hinitA] using hinf))
 
 /-- Lift the extracted production `opt.sroa.sroa` refinement into a
