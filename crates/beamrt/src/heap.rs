@@ -54,7 +54,7 @@ pub(crate) const LARGE_BLOCK_IDLE_MS: u64 = 250;
 #[cfg(test)]
 const SMALL_POOL_MAX_BLOCKS: usize = 64;
 /// Per-size-class local bucket cap (spills older half to [`SMALL_DEPOT`] in one lock).
-const SMALL_CLASS_LOCAL_MAX: usize = 16;
+const SMALL_CLASS_LOCAL_MAX: usize = 64;
 /// ...holding at most this many words across all small size classes on one thread (256 KiB).
 const SMALL_POOL_MAX_WORDS: usize = 32 * 1024;
 
@@ -237,8 +237,8 @@ const _: () = assert!(4 << (SMALL_POW2_CLASSES - 1) == FRAG_POOL_MAX_WORDS);
 // `process::SMALL_LADDER_SIZES` counts the ladder sizes below this threshold.
 const _: () = assert!(POOL_MIN_WORDS == 16 * 1024);
 
-/// Budget of each class (2 MiB over all of them).
-const SMALL_DEPOT_CLASS_MAX_WORDS: usize = 256 * 1024 / SMALL_CLASSES;
+/// Budget of each class (4 MiB over all of them).
+const SMALL_DEPOT_CLASS_MAX_WORDS: usize = 512 * 1024 / SMALL_CLASSES;
 
 static SMALL_DEPOT: SmallDepot = SmallDepot {
     classes: [const {
@@ -809,7 +809,7 @@ impl TermAlloc for HeapFrag {
             }
         }
         let prev = self.chunks.as_slice().last().map(|(b, _)| b.words()).unwrap_or(0);
-        let size = words.max(prev * 2).max(64);
+        let size = words.max(prev * 2).max(16);
         let b = Block::new_fragment(size);
         let p = b.start();
         self.chunks.push((b, words));
@@ -2041,6 +2041,13 @@ impl OwnedTerm {
     /// Builds a term in a fresh fragment.
     pub fn build(f: impl FnOnce(&mut HeapFrag) -> Eterm) -> Self {
         let mut frag = HeapFrag::new();
+        let term = f(&mut frag);
+        OwnedTerm { term, frag }
+    }
+    /// Builds a term in a fresh fragment pre-sized to `words` (rounded into the
+    /// power-of-two small fragment pool when `words <= FRAG_POOL_MAX_WORDS`).
+    pub fn build_with_capacity(words: usize, f: impl FnOnce(&mut HeapFrag) -> Eterm) -> Self {
+        let mut frag = HeapFrag::with_capacity(words);
         let term = f(&mut frag);
         OwnedTerm { term, frag }
     }

@@ -2721,7 +2721,9 @@ pub fn send(
         dest
     };
     if dest.is_local_pid() {
-        if let Some(c) = lookup(dest.pid_id()) {
+        if msg.is_immed() {
+            deliver_to_pid(dest.pid_id(), Signal::Msg(OwnedTerm::immediate(msg)), false);
+        } else if let Some(c) = lookup(dest.pid_id()) {
             push_signal(&c, Signal::Msg(OwnedTerm::copy_of(msg)), false);
         }
         return Ok(());
@@ -2732,8 +2734,15 @@ pub fn send(
     if dest.is_local_ref() {
         let owner = dest.word(1);
         if owner != 0 {
-            if let Some(c) = lookup(owner) {
-                let alias = dest.word(0);
+            let alias = dest.word(0);
+            if msg.is_immed() {
+                let m = OwnedTerm::immediate(msg);
+                if priority {
+                    deliver_to_pid(owner, Signal::PrioMsg { alias, msg: m }, true);
+                } else {
+                    deliver_to_pid(owner, Signal::AliasMsg { alias, msg: m }, false);
+                }
+            } else if let Some(c) = lookup(owner) {
                 let m = OwnedTerm::copy_of(msg);
                 if priority {
                     push_signal(&c, Signal::PrioMsg { alias, msg: m }, true);
@@ -2764,6 +2773,36 @@ fn send_remote(sender: Eterm, dest: Eterm, msg: Eterm) -> Result<(), BadDest> {
     }
 }
 
+/// Pushes `sig` to local process `id` under its registry shard read lock without
+/// cloning/dropping `Arc<ProcCell>` unless the receiver actually transitions
+/// `ST_WAITING -> ST_RUNNABLE`. Drops the shard read lock before calling `enqueue()`.
+#[inline]
+fn deliver_to_pid(id: u64, sig: Signal, priority: bool) {
+    let rt = runtime();
+    let shard = rt.shard(id).read().unwrap_or_else(|e| e.into_inner());
+    let Some(c) = shard.get(&id) else {
+        return;
+    };
+    c.sh.inbound.push(sig);
+    if priority {
+        c.sh.prio_hint.store(1, Ordering::SeqCst);
+    }
+    let to_wake = if c
+        .sh
+        .state
+        .compare_exchange(ST_WAITING, ST_RUNNABLE, Ordering::SeqCst, Ordering::SeqCst)
+        .is_ok()
+    {
+        Some(c.clone())
+    } else {
+        None
+    };
+    drop(shard);
+    if let Some(pr) = to_wake {
+        enqueue(pr);
+    }
+}
+
 /// Delivers an already-owned message (timers, ports, external threads).
 pub fn deliver_owned(dest: Eterm, msg: OwnedTerm) {
     let dest = if dest.is_atom() {
@@ -2775,9 +2814,7 @@ pub fn deliver_owned(dest: Eterm, msg: OwnedTerm) {
         dest
     };
     if dest.is_local_pid() {
-        if let Some(c) = lookup(dest.pid_id()) {
-            push_signal(&c, Signal::Msg(msg), false);
-        }
+        deliver_to_pid(dest.pid_id(), Signal::Msg(msg), false);
     }
 }
 

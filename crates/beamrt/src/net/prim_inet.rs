@@ -424,6 +424,7 @@ struct State {
     sendfile: Option<Sendfile>,
     flush_waiters: Vec<Eterm>,
     inbuf: Vec<u8>,
+    inbuf_pos: usize,
     http_headers: bool,
     eof: bool,
     recv_stat: Counters,
@@ -510,6 +511,7 @@ impl Driver {
                 sendfile: None,
                 flush_waiters: Vec::new(),
                 inbuf: Vec::new(),
+                inbuf_pos: 0,
                 http_headers: false,
                 eof: false,
                 recv_stat: Counters::default(),
@@ -879,9 +881,7 @@ impl Driver {
                 self.schedule_read(&mut st)?;
             }
             TCP_UNRECV => {
-                let mut unread = bytes.to_vec();
-                unread.append(&mut st.inbuf);
-                st.inbuf = unread;
+                st.inbuf_prepend(bytes);
                 self.schedule_read(&mut st)?;
             }
             TCP_SHUTDOWN => {
@@ -985,7 +985,7 @@ impl Driver {
         };
         // A previous active read may have buffered additional frames after
         // active:once or active:N became passive.
-        if ready && !listen && !st.inbuf.is_empty() {
+        if ready && !listen && !st.inbuf_empty() {
             self.deliver_frames(st, None);
         }
         let ready = ready && (listen || st.recv.is_some() || st.opts.active != Active::No);
@@ -1222,7 +1222,7 @@ impl Driver {
                             // SAFETY: `recv_into_uninit` initialized `n` bytes at the start of
                             // `vec`'s spare capacity (offset 0 since `vec.len() == 0`).
                             unsafe { vec.set_len(n) };
-                            let raw_bin = st.inbuf.is_empty()
+                            let raw_bin = st.inbuf_empty()
                                 && st.packet() == Ty::Raw
                                 && st.recv.as_ref().is_none_or(|op| op.length == 0);
                             if raw_bin
@@ -1282,15 +1282,15 @@ impl Driver {
     ) {
         if raw_bin {
             self.deliver(st, Payload::Bytes(bytes), caller_proc, Some(batch_owner));
-        } else if st.inbuf.is_empty() {
+        } else if st.inbuf_empty() {
             // Frame directly from the recv buffer without copying into `st.inbuf`;
             // only a trailing partial frame (if any) is buffered.
             let consumed = self.deliver_slice_batched(st, bytes, caller_proc, batch_owner);
             if consumed < bytes.len() {
-                st.inbuf.extend_from_slice(&bytes[consumed..]);
+                st.inbuf_append(&bytes[consumed..]);
             }
         } else {
-            st.inbuf.extend_from_slice(bytes);
+            st.inbuf_append(bytes);
             self.deliver_frames_batched(st, caller_proc, batch_owner);
         }
     }
@@ -1318,7 +1318,7 @@ impl Driver {
                 }
                 Ok(bytes) => {
                     let full = bytes.len() == buf_len;
-                    let raw_bin = st.inbuf.is_empty()
+                    let raw_bin = st.inbuf_empty()
                         && st.packet() == Ty::Raw
                         && st.recv.as_ref().is_none_or(|op| op.length == 0);
                     self.deliver_tcp_slice(
@@ -1366,13 +1366,25 @@ impl Driver {
         caller_proc: Option<&mut Process>,
         batch_owner: &mut BatchOwner,
     ) {
-        if st.inbuf.is_empty() {
+        if st.inbuf_empty() {
             return;
         }
         let mut remaining = std::mem::take(&mut st.inbuf);
-        let offset = self.deliver_slice_batched(st, &remaining, caller_proc, batch_owner);
-        remaining.drain(..offset);
-        st.inbuf = remaining;
+        let pos = std::mem::replace(&mut st.inbuf_pos, 0);
+        let offset = self.deliver_slice_batched(st, &remaining[pos..], caller_proc, batch_owner);
+        let new_pos = pos + offset;
+        if new_pos >= remaining.len() {
+            if remaining.capacity() > 65536 {
+                remaining = Vec::new();
+            } else {
+                remaining.clear();
+            }
+            st.inbuf = remaining;
+            st.inbuf_pos = 0;
+        } else {
+            st.inbuf = remaining;
+            st.inbuf_pos = new_pos;
+        }
     }
 
     fn deliver_slice_batched(
@@ -1440,7 +1452,7 @@ impl Driver {
     fn deliver(
         &self,
         st: &mut State,
-        payload: Payload<'_>,
+        mut payload: Payload<'_>,
         caller_proc: Option<&mut Process>,
         batch_owner: Option<&mut BatchOwner>,
     ) {
@@ -1466,7 +1478,79 @@ impl Driver {
             op.send_data(self.port, caller_proc, st, payload, binary);
             return;
         }
-        let msg = OwnedTerm::build(|f| {
+        let owner = st.owner;
+        if batch_owner.as_ref().is_none_or(|b| b.is_none()) {
+            if let Some(p) = caller_proc {
+                if p.pid() == owner {
+                    let mut payload_opt = Some(payload);
+                    if scheduler::try_deliver_self_direct(p, |alloc| {
+                        let payload = payload_opt.take().expect("payload");
+                        if let Payload::Datagram(Address::Ip(addr), bytes) = payload {
+                            let ip = ip_term(alloc, addr);
+                            let data = data_term(alloc, bytes, binary);
+                            heap::make_tuple(
+                                alloc,
+                                &[
+                                    ty,
+                                    self.port,
+                                    ip,
+                                    Eterm::small(i64::from(addr.port())),
+                                    data,
+                                ],
+                            )
+                        } else {
+                            let data = payload.term(alloc, st, binary, true);
+                            heap::make_tuple(alloc, &[ty, self.port, data])
+                        }
+                    }) {
+                        match st.opts.active {
+                            Active::Once => st.opts.active = Active::No,
+                            Active::Count(n) if n <= 1 => {
+                                st.opts.active = Active::No;
+                                if !scheduler::try_deliver_self_direct(p, |alloc| {
+                                    heap::make_tuple(alloc, &[self.protocol.passive(), self.port])
+                                }) {
+                                    if let Some(batch) = batch_owner {
+                                        let passive_msg = OwnedTerm::build_with_capacity(4, |f| {
+                                            heap::make_tuple(
+                                                f,
+                                                &[self.protocol.passive(), self.port],
+                                            )
+                                        });
+                                        push_batched(batch, owner, passive_msg);
+                                    } else {
+                                        self.passive(owner);
+                                    }
+                                }
+                            }
+                            Active::Count(n) => st.opts.active = Active::Count(n - 1),
+                            _ => {}
+                        }
+                        return;
+                    }
+                    payload = payload_opt.expect("payload");
+                }
+            }
+        }
+        let cap_words = match &payload {
+            Payload::Bytes(b) if binary => {
+                // 4 words for `{tcp, Port, Data}` + either HeapBin (<=64B) or ProcBin (3 words).
+                4 + if b.len() <= 64 {
+                    2 + b.len().div_ceil(8)
+                } else {
+                    3
+                }
+            }
+            Payload::OwnedBytes(v) if binary => {
+                4 + if v.len() <= 64 {
+                    2 + v.len().div_ceil(8)
+                } else {
+                    3
+                }
+            }
+            _ => 0,
+        };
+        let msg = OwnedTerm::build_with_capacity(cap_words, |f| {
             if let Payload::Datagram(Address::Ip(addr), bytes) = payload {
                 let ip = ip_term(f, addr);
                 let data = data_term(f, bytes, binary);
@@ -1485,14 +1569,13 @@ impl Driver {
                 heap::make_tuple(f, &[ty, self.port, data])
             }
         });
-        let owner = st.owner;
         if let Some(batch) = batch_owner {
             push_batched(batch, owner, msg);
             match st.opts.active {
                 Active::Once => st.opts.active = Active::No,
                 Active::Count(n) if n <= 1 => {
                     st.opts.active = Active::No;
-                    let passive_msg = OwnedTerm::build(|f| {
+                    let passive_msg = OwnedTerm::build_with_capacity(4, |f| {
                         heap::make_tuple(f, &[self.protocol.passive(), self.port])
                     });
                     push_batched(batch, owner, passive_msg);
@@ -2083,6 +2166,34 @@ impl Driver {
 }
 
 impl State {
+    #[inline]
+    fn inbuf_empty(&self) -> bool {
+        self.inbuf_pos >= self.inbuf.len()
+    }
+
+    fn inbuf_append(&mut self, bytes: &[u8]) {
+        if self.inbuf_pos >= self.inbuf.len() {
+            self.inbuf.clear();
+            self.inbuf_pos = 0;
+        } else if self.inbuf_pos > 0
+            && self.inbuf.len().saturating_add(bytes.len()) > self.inbuf.capacity()
+        {
+            self.inbuf.drain(..self.inbuf_pos);
+            self.inbuf_pos = 0;
+        }
+        self.inbuf.extend_from_slice(bytes);
+    }
+
+    fn inbuf_prepend(&mut self, bytes: &[u8]) {
+        let mut unread = Vec::with_capacity(bytes.len() + self.inbuf.len().saturating_sub(self.inbuf_pos));
+        unread.extend_from_slice(bytes);
+        if self.inbuf_pos < self.inbuf.len() {
+            unread.extend_from_slice(&self.inbuf[self.inbuf_pos..]);
+        }
+        self.inbuf = unread;
+        self.inbuf_pos = 0;
+    }
+
     fn fd(&self) -> Result<&SocketFd> {
         self.fd.as_ref().ok_or("exbadport")
     }
@@ -3732,5 +3843,65 @@ mod tests {
                 "oversized SendScratch buffer must not be retained in TLS"
             );
         });
+    }
+
+    #[test]
+    fn inbuf_cursor_avoids_shift_and_preserves_unrecv_and_shrink() {
+        let owner_guard = crate::scheduler::TestProcGuard::register(990_318);
+        let proc = unsafe { &mut *owner_guard.cell.p.get() };
+        let owner = proc.pid();
+        let driver = Driver::new(Eterm::from_port(990_318), owner, Protocol::Tcp);
+        let mut st = driver.state();
+        st.opts.packet = 8; // line mode
+        st.opts.binary = true;
+        st.inbuf_append(b"line1\nline2\npart");
+
+        // Active::Once delivers line1 directly to owner's mailbox without touching SignalQueue.
+        st.opts.active = Active::Once;
+        driver.deliver_frames(&mut st, Some(proc));
+        assert!(st.opts.active == Active::No);
+        assert_eq!(st.inbuf_pos, 6);
+        assert_eq!(proc.mbox.len(), 1);
+        let m1 = proc.mbox.peek().unwrap();
+        assert!(m1.is_tuple());
+        assert_eq!(m1.tuple_elems()[0], crate::atom!("tcp"));
+        assert_eq!(crate::binary::to_bytes(m1.tuple_elems()[2]), b"line1\n");
+        let _ = proc.mbox.remove();
+
+        // Prepend (TCP_UNRECV) preserves unread slice starting at inbuf_pos.
+        st.inbuf_prepend(b"pre\n");
+        assert_eq!(st.inbuf_pos, 0);
+        assert_eq!(&st.inbuf[..], b"pre\nline2\npart");
+
+        // Active::Count(1) delivers `pre\n` + `{tcp_passive, Port}` directly onto `proc.mbox`.
+        st.opts.active = Active::Count(1);
+        driver.deliver_frames(&mut st, Some(proc));
+        assert!(st.opts.active == Active::No);
+        assert_eq!(proc.mbox.len(), 2);
+        let m2 = proc.mbox.peek().unwrap();
+        assert_eq!(crate::binary::to_bytes(m2.tuple_elems()[2]), b"pre\n");
+        let _ = proc.mbox.remove();
+        let m3 = proc.mbox.peek().unwrap();
+        assert_eq!(m3.tuple_elems()[0], crate::atom!("tcp_passive"));
+        let _ = proc.mbox.remove();
+
+        // Append rest of `part` + drain everything -> inbuf resets cleanly.
+        st.inbuf_append(b"3\n");
+        st.opts.active = Active::Yes;
+        driver.deliver_frames(&mut st, Some(proc));
+        assert!(st.inbuf_empty());
+        assert!(st.inbuf.is_empty());
+        assert_eq!(st.inbuf_pos, 0);
+        assert_eq!(proc.mbox.len(), 2);
+
+        // Oversized buffer (> 64 KiB) releases its backing allocation once drained.
+        let mut big = vec![b'x'; 70_000];
+        big.push(b'\n');
+        st.inbuf_append(&big);
+        assert!(st.inbuf.capacity() > 65536);
+        driver.deliver_frames(&mut st, Some(proc));
+        assert!(st.inbuf_empty());
+        assert_eq!(st.inbuf_pos, 0);
+        assert_eq!(st.inbuf.capacity(), 0);
     }
 }
