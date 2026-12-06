@@ -833,10 +833,20 @@ impl TermAlloc for HeapFrag {
     }
 }
 
-impl Drop for HeapFrag {
-    fn drop(&mut self) {
+impl HeapFrag {
+    #[cold]
+    fn release_mso_cold(&mut self) {
         for &obj in self.mso.as_slice() {
             unsafe { release_offheap_obj(obj) };
+        }
+    }
+}
+
+impl Drop for HeapFrag {
+    #[inline]
+    fn drop(&mut self) {
+        if !self.mso.is_empty() {
+            self.release_mso_cold();
         }
     }
 }
