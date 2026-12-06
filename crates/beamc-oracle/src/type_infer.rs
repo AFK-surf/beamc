@@ -615,8 +615,8 @@ impl FuncState {
                         self.record_call(c, args, roots, chunk_out);
                         if rets_known_snap[c].iter().all(|k| *k) {
                             // Well-formed SSA guarantees caller and tail-callee share the same
-                            // return arity; `take(n_rets)` guards against malformed inputs.
-                            debug_assert_eq!(self.rets.len(), rets_snap[c].len());
+                            // return arity; `take(n_rets)` guards against malformed inputs
+                            // without panicking before `wf_check_par` rejects them.
                             let n_rets = self.rets.len();
                             for (k, &x) in rets_snap[c].iter().enumerate().take(n_rets) {
                                 any_ret_changed |= self.update_ret(f, k, x, seeds, module_seeds);
@@ -1161,21 +1161,24 @@ mod tests {
 
     #[test]
     fn bsp_type_infer_deterministic_across_thread_counts() {
-        let n_roots = 70usize;
-        let merge_id = FuncId(n_roots as u32);
-        let rec_a_id = FuncId((n_roots + 1) as u32);
-        let rec_b_id = FuncId((n_roots + 2) as u32);
+        // 256 roots -> 80 mid-layer forwarders -> merge -> mutually recursive rec_a <-> rec_b.
+        // Exercises multiple parallel BSP rounds (frontier > 32 in both round 0 and round 1)
+        // and > 2 parallel chunks per round across 1, 2, 4, and 8 worker threads.
+        let n_roots = 256usize;
+        let n_mid = 80usize;
+        let merge_id = FuncId((n_roots + n_mid) as u32);
+        let rec_a_id = FuncId((n_roots + n_mid + 1) as u32);
+        let rec_b_id = FuncId((n_roots + n_mid + 2) as u32);
 
-        let mut functions = Vec::with_capacity(n_roots + 3);
+        let mut functions = Vec::with_capacity(n_roots + n_mid + 3);
         let mut exports = Vec::with_capacity(n_roots);
         let mut atom_table = vec!["m".to_string()];
 
-        // 70 exported root functions (> 32 frontier threshold) each passing a distinct
-        // constant into `merge_id` (exercises parallel BSP, multi-caller convergence & widening).
         for i in 0..n_roots {
             let fn_atom = atom_table.len() as u32;
             atom_table.push(format!("root_{i}"));
             let id = FuncId(i as u32);
+            let target_mid = FuncId((n_roots + (i % n_mid)) as u32);
             exports.push((0, fn_atom, 0, id));
             functions.push(SsaFunction {
                 id,
@@ -1193,11 +1196,40 @@ mod tests {
                         val: i as i64,
                     }],
                     term: SsaTerm::TailCallDirect {
-                        callee: merge_id,
+                        callee: target_mid,
                         args: vec![ValId(0)],
                     },
                 }],
                 val_types: vec![ValType::Term],
+            });
+        }
+
+        // Mid-layer forwarders: non-exported, activated in round 1 (frontier = 80 > 32)
+        // and returning through `merge_id` so return-fact propagation also runs in parallel.
+        for j in 0..n_mid {
+            let fn_atom = atom_table.len() as u32;
+            atom_table.push(format!("mid_{j}"));
+            let id = FuncId((n_roots + j) as u32);
+            functions.push(SsaFunction {
+                id,
+                mod_atom: 0,
+                fun_atom: fn_atom,
+                arity: 1,
+                conv: CallConv::Boxed,
+                param_types: vec![ValType::Term],
+                ret_types: vec![ValType::Term],
+                blocks: vec![SsaBlock {
+                    id: BlockId(0),
+                    params: vec![ValId(0)],
+                    instrs: vec![SsaInstr::CallDirect {
+                        dsts: vec![ValId(1)],
+                        callee: merge_id,
+                        args: vec![ValId(0)],
+                        exc: None,
+                    }],
+                    term: SsaTerm::Return(vec![ValId(1)]),
+                }],
+                val_types: vec![ValType::Term, ValType::Term],
             });
         }
 
@@ -1289,14 +1321,18 @@ mod tests {
         };
 
         let single = infer_seeded_with_threads(&prog, &[], &HashMap::new(), 1);
-        let multi = infer_seeded_with_threads(&prog, &[], &HashMap::new(), 4);
-
-        assert_eq!(single.vals, multi.vals);
-        assert_eq!(single.known, multi.known);
-        assert_eq!(single.rets, multi.rets);
-        assert_eq!(single.rets_known, multi.rets_known);
-        assert_eq!(single.exec, multi.exec);
-        assert_eq!(single.live, multi.live);
+        for threads in [2usize, 4, 8] {
+            let multi = infer_seeded_with_threads(&prog, &[], &HashMap::new(), threads);
+            assert_eq!(single.vals, multi.vals, "vals mismatch at {threads} threads");
+            assert_eq!(single.known, multi.known, "known mismatch at {threads} threads");
+            assert_eq!(single.rets, multi.rets, "rets mismatch at {threads} threads");
+            assert_eq!(
+                single.rets_known, multi.rets_known,
+                "rets_known mismatch at {threads} threads"
+            );
+            assert_eq!(single.exec, multi.exec, "exec mismatch at {threads} threads");
+            assert_eq!(single.live, multi.live, "live mismatch at {threads} threads");
+        }
         assert!(single.live[merge_id.0 as usize]);
         assert!(single.live[rec_a_id.0 as usize]);
         assert!(single.live[rec_b_id.0 as usize]);

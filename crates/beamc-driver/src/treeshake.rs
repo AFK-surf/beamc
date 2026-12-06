@@ -153,7 +153,8 @@ struct ModuleIndex {
     has_functions: bool,
     fallback_atoms: Vec<String>,
     functions: Vec<FuncSummary>,
-    mfa_to_func: HashMap<(String, u32), usize>,
+    /// Function name -> `(arity, func_idx)` pairs for zero-allocation `&str` MFA lookups.
+    mfa_to_func: HashMap<String, Vec<(u32, usize)>>,
     exports: Vec<(usize, String, u32)>,
     on_load: Option<usize>,
     /// Exported `on_load/0` function index (even without `-on_load`), matching `beamrt`'s
@@ -162,6 +163,23 @@ struct ModuleIndex {
     exported_on_load: Option<usize>,
     record_default_atoms: Vec<String>,
     record_default_exports: Vec<(String, String, u32)>,
+}
+
+impl ModuleIndex {
+    #[inline]
+    fn lookup_mfa(&self, name: &str, arity: u32) -> Option<usize> {
+        self.mfa_to_func
+            .get(name)?
+            .iter()
+            .find_map(|&(a, fi)| (a == arity).then_some(fi))
+    }
+}
+
+#[inline]
+fn lookup_mfa_map(map: &HashMap<String, Vec<(u32, usize)>>, name: &str, arity: u32) -> Option<usize> {
+    map.get(name)?
+        .iter()
+        .find_map(|&(a, fi)| (a == arity).then_some(fi))
 }
 
 fn xreg_num(arg: &BeamArg) -> Option<u32> {
@@ -1053,8 +1071,13 @@ fn classify_move_atom_consumer(
     MoveAtomUse::Escape
 }
 
-/// Decode a `.beam` module into a function-level call & value-producing-atom index.
-fn extract_module_index(raw: &[u8]) -> Result<ModuleIndex, CompileError> {
+/// Decode a `.beam` module into a function-level call & value-producing-atom index,
+/// optionally returning the decoded [`BeamModule`] so downstream compilation can reuse it
+/// without decoding kept modules a second time.
+fn extract_module_index(
+    raw: &[u8],
+    keep_decoded: bool,
+) -> Result<(ModuleIndex, Option<BeamModule>), CompileError> {
     let m = decode_beam(raw)?;
 
     // Decode all literals once for this module.
@@ -1144,8 +1167,8 @@ fn extract_module_index(raw: &[u8]) -> Result<ModuleIndex, CompileError> {
                 collect_etf_atoms(&term.nodes, &mut atoms);
             }
         }
-        return Ok(ModuleIndex {
-            name: m.name,
+        let idx = ModuleIndex {
+            name: m.name.clone(),
             has_functions: false,
             fallback_atoms: atoms.into_iter().collect(),
             functions: Vec::new(),
@@ -1155,13 +1178,14 @@ fn extract_module_index(raw: &[u8]) -> Result<ModuleIndex, CompileError> {
             exported_on_load: None,
             record_default_atoms: Vec::new(),
             record_default_exports: Vec::new(),
-        });
+        };
+        return Ok((idx, keep_decoded.then_some(m)));
     }
 
     let mut lit_cache: Vec<Option<CachedLitRefs>> = (0..decoded_lits.len()).map(|_| None).collect();
 
     let mut label_to_func: HashMap<u32, usize> = HashMap::with_capacity(raw_funcs.len() * 2);
-    let mut mfa_to_func: HashMap<(String, u32), usize> = HashMap::with_capacity(raw_funcs.len());
+    let mut mfa_to_func: HashMap<String, Vec<(u32, usize)>> = HashMap::with_capacity(raw_funcs.len());
     for (fi, rf) in raw_funcs.iter().enumerate() {
         if let Some(l) = rf.entry_label {
             label_to_func.insert(l, fi);
@@ -1169,20 +1193,29 @@ fn extract_module_index(raw: &[u8]) -> Result<ModuleIndex, CompileError> {
         if let Some(l) = rf.func_info_label {
             label_to_func.entry(l).or_insert(fi);
         }
-        mfa_to_func.insert((rf.name.clone(), rf.arity), fi);
+        let entries = mfa_to_func.entry(rf.name.clone()).or_default();
+        if let Some(slot) = entries.iter_mut().find(|(a, _)| *a == rf.arity) {
+            slot.1 = fi;
+        } else {
+            entries.push((rf.arity, fi));
+        }
     }
 
     let mut functions = Vec::with_capacity(raw_funcs.len());
     for (cur_fi, rf) in raw_funcs.iter().enumerate() {
         let body = &m.code[rf.start..rf.end];
-        let mut label_pos: HashMap<u32, usize> = HashMap::new();
-        for (pos, ins) in body.iter().enumerate() {
-            if ins.opcode == opcodes::OP_LABEL {
-                if let Some(BeamArg::Unsigned(l)) = ins.args.first() {
-                    label_pos.insert(*l as u32, pos);
+        let mut label_pos_cache: Option<HashMap<u32, usize>> = None;
+        let build_label_pos = |body: &[BeamInstr]| -> HashMap<u32, usize> {
+            let mut map = HashMap::new();
+            for (pos, ins) in body.iter().enumerate() {
+                if ins.opcode == opcodes::OP_LABEL {
+                    if let Some(BeamArg::Unsigned(l)) = ins.args.first() {
+                        map.insert(*l as u32, pos);
+                    }
                 }
             }
-        }
+            map
+        };
         let mut local_calls: Vec<(usize, bool)> = Vec::new();
         let mut ext_calls: HashSet<(String, String, u32)> = HashSet::new();
         let mut arity_calls: HashSet<(String, u32)> = HashSet::new();
@@ -1202,7 +1235,8 @@ fn extract_module_index(raw: &[u8]) -> Result<ModuleIndex, CompileError> {
             // not escape: collect external calls normally, but defer value atoms until `RegName`
             // is registered/referenced (or any dynamic `register/2` is reachable).
             if op == opcodes::OP_TRY {
-                if let Some((try_end_idx, reg_name)) = find_try_send_block(body, i, &label_pos, &m)
+                let label_pos = label_pos_cache.get_or_insert_with(|| build_label_pos(body));
+                if let Some((try_end_idx, reg_name)) = find_try_send_block(body, i, label_pos, &m)
                 {
                     let mut deferred_atoms: HashSet<String> = HashSet::new();
                     for ins in &body[i + 1..try_end_idx] {
@@ -1324,7 +1358,11 @@ fn extract_module_index(raw: &[u8]) -> Result<ModuleIndex, CompileError> {
                                 continue;
                             }
                             let consumed = op == opcodes::OP_CALL
-                                && call_site_consumes_arity2_tag(body, &label_pos, i);
+                                && call_site_consumes_arity2_tag(
+                                    body,
+                                    label_pos_cache.get_or_insert_with(|| build_label_pos(body)),
+                                    i,
+                                );
                             local_calls.push((callee_fi, consumed));
                         }
                     }
@@ -1580,14 +1618,14 @@ fn extract_module_index(raw: &[u8]) -> Result<ModuleIndex, CompileError> {
             let fi = label_to_func
                 .get(&e.label)
                 .copied()
-                .or_else(|| mfa_to_func.get(&(fname.to_owned(), e.arity)).copied())?;
+                .or_else(|| lookup_mfa_map(&mfa_to_func, fname, e.arity))?;
             Some((fi, fname.to_owned(), e.arity))
         })
         .collect();
 
     let on_load = m.on_load.and_then(|(fun_atom, arity)| {
         let fname = atom_str(&m, fun_atom)?;
-        mfa_to_func.get(&(fname.to_owned(), arity)).copied()
+        lookup_mfa_map(&mfa_to_func, fname, arity)
     });
     let exported_on_load = exports
         .iter()
@@ -1609,8 +1647,8 @@ fn extract_module_index(raw: &[u8]) -> Result<ModuleIndex, CompileError> {
         }
     }
 
-    Ok(ModuleIndex {
-        name: m.name,
+    let idx = ModuleIndex {
+        name: m.name.clone(),
         has_functions: true,
         fallback_atoms: Vec::new(),
         functions,
@@ -1620,7 +1658,8 @@ fn extract_module_index(raw: &[u8]) -> Result<ModuleIndex, CompileError> {
         exported_on_load,
         record_default_atoms: rec_atoms.into_iter().collect(),
         record_default_exports: rec_exports.into_iter().collect(),
-    })
+    };
+    Ok((idx, keep_decoded.then_some(m)))
 }
 
 fn collect_etf_atoms(nodes: &[EtfNode], out: &mut HashSet<String>) {
@@ -2493,26 +2532,56 @@ pub fn tree_shake_beams(
     raw_beams: &[&[u8]],
     config: &TreeShakeConfig,
 ) -> Result<TreeShakeReport, CompileError> {
+    let (report, _) = tree_shake_beams_inner(raw_beams, config, false)?;
+    Ok(report)
+}
+
+/// Like [`tree_shake_beams`], also returning the decoded [`BeamModule`]s for each kept module
+/// in `report.kept_indices` order so downstream compilation avoids decoding them a second time.
+pub fn tree_shake_beams_with_decoded(
+    raw_beams: &[&[u8]],
+    config: &TreeShakeConfig,
+) -> Result<(TreeShakeReport, Vec<BeamModule>), CompileError> {
+    tree_shake_beams_inner(raw_beams, config, true)
+}
+
+fn tree_shake_beams_inner(
+    raw_beams: &[&[u8]],
+    config: &TreeShakeConfig,
+    keep_decoded: bool,
+) -> Result<(TreeShakeReport, Vec<BeamModule>), CompileError> {
     let total = raw_beams.len();
     if total == 0 {
-        return Ok(TreeShakeReport {
-            total_modules: 0,
-            kept_modules: 0,
-            pruned_modules: 0,
-            kept_indices: Vec::new(),
-            pruned_names: Vec::new(),
-            kept_funcs: Vec::new(),
-            total_functions: 0,
-            kept_functions: 0,
-            pruned_functions: 0,
-        });
+        return Ok((
+            TreeShakeReport {
+                total_modules: 0,
+                kept_modules: 0,
+                pruned_modules: 0,
+                kept_indices: Vec::new(),
+                pruned_names: Vec::new(),
+                kept_funcs: Vec::new(),
+                total_functions: 0,
+                kept_functions: 0,
+                pruned_functions: 0,
+            },
+            Vec::new(),
+        ));
     }
 
     // Decode all input BEAMs in parallel into function-level indices.
-    let decoded_results = par_map(raw_beams, |_, raw| extract_module_index(raw));
+    let decoded_results = par_map(raw_beams, |_, raw| extract_module_index(raw, keep_decoded));
     let mut modules = Vec::with_capacity(total);
+    let mut decoded_beams: Vec<Option<BeamModule>> = if keep_decoded {
+        Vec::with_capacity(total)
+    } else {
+        Vec::new()
+    };
     for res in decoded_results {
-        modules.push(res?);
+        let (idx, beam) = res?;
+        modules.push(idx);
+        if keep_decoded {
+            decoded_beams.push(beam);
+        }
     }
 
     // Map module name -> input indices (supports duplicate module entries deterministically).
@@ -2587,7 +2656,7 @@ pub fn tree_shake_beams(
                         all_exports_queued[idx] = true;
                         worklist.push_back(WorkItem::ModuleAllExports(idx));
                     }
-                } else if let Some(&fi) = m.mfa_to_func.get(&(fun_name.to_owned(), arity)) {
+                } else if let Some(fi) = m.lookup_mfa(fun_name, arity) {
                     worklist.push_back(WorkItem::Func {
                         mod_idx: idx,
                         func_idx: fi,
@@ -2773,10 +2842,7 @@ pub fn tree_shake_beams(
                     &mut all_exports_queued,
                     &mut worklist,
                 );
-                if let Some(&uh_fi) = modules[mod_idx]
-                    .mfa_to_func
-                    .get(&("$handle_undefined_function".to_owned(), 2))
-                {
+                if let Some(uh_fi) = modules[mod_idx].lookup_mfa("$handle_undefined_function", 2) {
                     worklist.push_back(WorkItem::Func {
                         mod_idx,
                         func_idx: uh_fi,
@@ -3066,7 +3132,7 @@ pub fn tree_shake_beams(
                 // Always retain `module_info/0,1` so `erlang:module_loaded/1` and
                 // reflection keep working for every kept module.
                 for arity in [0u32, 1u32] {
-                    if let Some(&fi) = m.mfa_to_func.get(&("module_info".to_owned(), arity)) {
+                    if let Some(fi) = m.lookup_mfa("module_info", arity) {
                         if fi < mask.len() {
                             mask[fi] = true;
                         }
@@ -3087,17 +3153,35 @@ pub fn tree_shake_beams(
         }
     }
 
-    Ok(TreeShakeReport {
-        total_modules: total,
-        kept_modules: kept_indices.len(),
-        pruned_modules: pruned_names.len(),
-        kept_indices,
-        pruned_names,
-        kept_funcs,
-        total_functions,
-        kept_functions,
-        pruned_functions,
-    })
+    let kept_beams = if keep_decoded {
+        let mut kept = Vec::with_capacity(kept_indices.len());
+        for &idx in &kept_indices {
+            if let Some(b) = decoded_beams[idx].take() {
+                kept.push(b);
+            }
+        }
+        crate::drop_in_background(decoded_beams);
+        kept
+    } else {
+        Vec::new()
+    };
+    drop(name_to_indices);
+    crate::drop_in_background(modules);
+
+    Ok((
+        TreeShakeReport {
+            total_modules: total,
+            kept_modules: kept_indices.len(),
+            pruned_modules: pruned_names.len(),
+            kept_indices,
+            pruned_names,
+            kept_funcs,
+            total_functions,
+            kept_functions,
+            pruned_functions,
+        },
+        kept_beams,
+    ))
 }
 
 /// Prune unreachable functions from a decoded [`BeamModule`] using the per-function
