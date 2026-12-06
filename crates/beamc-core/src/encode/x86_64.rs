@@ -770,27 +770,26 @@ pub(in crate::encode) fn emit_primitive_id(
     fixups.push(super::PrimFixup { pos: e.buf.len() as u32 - 4, local });
 }
 
-/// Returns `Some(width)` (`0` for `[rsp+0]` disp0->disp8, `1` for `disp8`, `4` for `disp32`)
-/// if `op` is a single-op `[rsp + off]` `Load`/`Store` whose displacement sits at the exact
-/// trailing bytes and can be shifted by `+8` inside a `call`-outlined stub.
-fn rsp_shiftable_disp(op: &MachOp) -> Option<u8> {
-    match *op {
-        MachOp::Load { base: RSP, off, .. } | MachOp::Store { base: RSP, off, .. } => {
-            if off == 0 {
-                Some(0)
-            } else if off >= 1 && off <= 119 {
-                Some(1)
-            } else if off >= 128 && off <= i32::MAX - 8 {
-                Some(4)
-            } else {
-                None
-            }
-        }
-        _ => None,
-    }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CallOutlineClass {
+    /// Not eligible for call-outlining.
+    Forbidden,
+    /// Pure non-`rsp` instruction (zero `rsp` dependence, zero extra stack usage).
+    Pure,
+    /// Single-op `[rsp + off]` `Load`/`Store` with `dst`/`src != RSP` whose displacement
+    /// sits at the trailing `w` bytes (`0` for `[rsp+0]` disp0->disp8, `1` for `disp8`, `4` for `disp32`).
+    RspShift(u8),
 }
 
-fn is_pure_non_rsp(op: &MachOp) -> bool {
+/// Exhaustive classifier for call-outlining eligibility across every `MachOp` variant.
+///
+/// Guarantees:
+/// - No `_ =>` wildcard: adding a new `MachOp` forces an explicit audit.
+/// - Every GPR operand is checked `!= RSP` (only `Load`/`Store` with `base == RSP` and
+///   `dst`/`src != RSP` and a safely `+8`-shiftable offset is admitted as `RspShift`).
+/// - `DivRem` (which expands with two `push`es, 24 B peak stack depth) is excluded so
+///   every call-outlined stub has a strict 8 B peak stack depth (return address only).
+fn classify_call_outline_op(op: &MachOp) -> CallOutlineClass {
     match *op {
         MachOp::Label(_)
         | MachOp::Jmp { .. }
@@ -806,19 +805,161 @@ fn is_pure_non_rsp(op: &MachOp) -> bool {
         | MachOp::CallRt { .. }
         | MachOp::Trap
         | MachOp::LeaSym { .. }
-        | MachOp::PrimDesc { .. } => false,
-        MachOp::Load { base, .. }
-        | MachOp::Store { base, .. }
-        | MachOp::Lea { base, .. }
-        | MachOp::LoadIdx { base, .. } => base != RSP,
-        MachOp::MovRR { dst, src } => dst != RSP && src != RSP,
-        MachOp::AluRI { dst, .. } => dst != RSP,
-        MachOp::AluRR { dst, src, .. } => dst != RSP && src != RSP,
-        _ => true,
+        | MachOp::PrimDesc { .. }
+        | MachOp::DivRem { .. } => CallOutlineClass::Forbidden,
+
+        MachOp::Load { dst, base, off } => {
+            if dst == RSP {
+                CallOutlineClass::Forbidden
+            } else if base != RSP {
+                CallOutlineClass::Pure
+            } else if off == 0 {
+                CallOutlineClass::RspShift(0)
+            } else if off >= 1 && off <= 119 {
+                CallOutlineClass::RspShift(1)
+            } else if off >= 128 && off <= i32::MAX - 8 {
+                CallOutlineClass::RspShift(4)
+            } else {
+                CallOutlineClass::Forbidden
+            }
+        }
+        MachOp::Store { src, base, off } => {
+            if src == RSP {
+                CallOutlineClass::Forbidden
+            } else if base != RSP {
+                CallOutlineClass::Pure
+            } else if off == 0 {
+                CallOutlineClass::RspShift(0)
+            } else if off >= 1 && off <= 119 {
+                CallOutlineClass::RspShift(1)
+            } else if off >= 128 && off <= i32::MAX - 8 {
+                CallOutlineClass::RspShift(4)
+            } else {
+                CallOutlineClass::Forbidden
+            }
+        }
+
+        MachOp::MovRR { dst, src } => {
+            if dst != RSP && src != RSP {
+                CallOutlineClass::Pure
+            } else {
+                CallOutlineClass::Forbidden
+            }
+        }
+        MachOp::MovRI { dst, .. } => {
+            if dst != RSP {
+                CallOutlineClass::Pure
+            } else {
+                CallOutlineClass::Forbidden
+            }
+        }
+        MachOp::Lea { dst, base, .. } => {
+            if dst != RSP && base != RSP {
+                CallOutlineClass::Pure
+            } else {
+                CallOutlineClass::Forbidden
+            }
+        }
+        MachOp::LoadIdx {
+            dst, base, index, ..
+        } => {
+            if dst != RSP && base != RSP && index != RSP {
+                CallOutlineClass::Pure
+            } else {
+                CallOutlineClass::Forbidden
+            }
+        }
+        MachOp::AluRR { dst, src, .. } => {
+            if dst != RSP && src != RSP {
+                CallOutlineClass::Pure
+            } else {
+                CallOutlineClass::Forbidden
+            }
+        }
+        MachOp::AluRI { dst, .. } => {
+            if dst != RSP {
+                CallOutlineClass::Pure
+            } else {
+                CallOutlineClass::Forbidden
+            }
+        }
+        MachOp::MulOvf { dst, src } => {
+            if dst != RSP && src != RSP {
+                CallOutlineClass::Pure
+            } else {
+                CallOutlineClass::Forbidden
+            }
+        }
+        MachOp::Shift { dst, .. } => {
+            if dst != RSP {
+                CallOutlineClass::Pure
+            } else {
+                CallOutlineClass::Forbidden
+            }
+        }
+        MachOp::CmpRR { a, b } => {
+            if a != RSP && b != RSP {
+                CallOutlineClass::Pure
+            } else {
+                CallOutlineClass::Forbidden
+            }
+        }
+        MachOp::CmpRI { a, .. } => {
+            if a != RSP {
+                CallOutlineClass::Pure
+            } else {
+                CallOutlineClass::Forbidden
+            }
+        }
+        MachOp::SetCC { dst, .. } => {
+            if dst != RSP {
+                CallOutlineClass::Pure
+            } else {
+                CallOutlineClass::Forbidden
+            }
+        }
+        MachOp::Bswap { dst, .. } => {
+            if dst != RSP {
+                CallOutlineClass::Pure
+            } else {
+                CallOutlineClass::Forbidden
+            }
+        }
+        MachOp::RorRI { dst, .. } => {
+            if dst != RSP {
+                CallOutlineClass::Pure
+            } else {
+                CallOutlineClass::Forbidden
+            }
+        }
+        MachOp::IntToFloat { src, .. } => {
+            if src != RSP {
+                CallOutlineClass::Pure
+            } else {
+                CallOutlineClass::Forbidden
+            }
+        }
+        MachOp::FloatToInt { dst, .. } => {
+            if dst != RSP {
+                CallOutlineClass::Pure
+            } else {
+                CallOutlineClass::Forbidden
+            }
+        }
+
+        MachOp::FloatBin { .. }
+        | MachOp::FloatSqrt { .. }
+        | MachOp::FloatNeg { .. }
+        | MachOp::FloatCmp { .. } => CallOutlineClass::Pure,
     }
 }
 
-fn compute_loop_ops(ops: &[MachOp], num_labels: u32, cold_start: usize, fi: usize) -> Vec<bool> {
+fn compute_loop_ops(
+    ops: &[MachOp],
+    num_labels: u32,
+    cold_start: usize,
+    fi: usize,
+) -> (Vec<bool>, bool) {
     let n = ops.len();
     let hot_end = cold_start.min(n);
     let mut self_rec = false;
@@ -847,8 +988,9 @@ fn compute_loop_ops(ops: &[MachOp], num_labels: u32, cold_start: usize, fi: usiz
             in_loop[i] = true;
             i += 1;
         }
-        return in_loop;
+        return (in_loop, true);
     }
+    let mut has_hot_loop = false;
     let mut diff = alloc::vec![0i32; n + 1];
     i = 0;
     while i < hot_end {
@@ -862,6 +1004,7 @@ fn compute_loop_ops(ops: &[MachOp], num_labels: u32, cold_start: usize, fi: usiz
         if (target as usize) < label_idx.len() {
             let lpos = label_idx[target as usize] as usize;
             if lpos <= i {
+                has_hot_loop = true;
                 diff[lpos] += 1;
                 diff[i + 1] -= 1;
             }
@@ -875,7 +1018,7 @@ fn compute_loop_ops(ops: &[MachOp], num_labels: u32, cold_start: usize, fi: usiz
         in_loop[i] = depth > 0;
         i += 1;
     }
-    in_loop
+    (in_loop, has_hot_loop)
 }
 
 fn encode_function(
@@ -902,10 +1045,11 @@ fn encode_function(
     let first_prim = p.prim_fixups.len();
     let mut sw_relocs = Vec::new();
     let cold_start = crate::mach::find_cold_start(&f.ops, RAX, true);
-    let in_loop = compute_loop_ops(&f.ops, f.num_labels, cold_start, fi);
+    let (in_loop, has_hot_loop) = compute_loop_ops(&f.ops, f.num_labels, cold_start, fi);
     // (start_pre, insn_ends_pre, call_end_count, flags, rsp_disps_pre: Vec<(u32, u8)>)
-    let mut raw_runs: Vec<(u32, Vec<u32>, u16, u8, Vec<(u32, u8)>)> = Vec::new();
-    let mut cur_run: Option<(u32, Vec<u32>, u16, u8, Vec<(u32, u8)>)> = None;
+    type RawOutlineRun = (u32, Vec<u32>, u16, u8, Vec<(u32, u8)>);
+    let mut raw_runs: Vec<RawOutlineRun> = Vec::new();
+    let mut cur_run: Option<RawOutlineRun> = None;
     let mut max_table_end_pre: u32 = 0;
     let mut table_offsets = Vec::with_capacity(f.jump_tables.len());
     {
@@ -990,15 +1134,19 @@ fn encode_function(
                 let mut all_pure = true;
                 let mut step_rsp: Option<(u32, u8)> = None;
                 if consumed == 1 {
-                    if let Some(w) = rsp_shiftable_disp(&ops[i]) {
-                        step_rsp = Some((b1 - u32::from(w), w));
-                    } else if !is_pure_non_rsp(&ops[i]) {
-                        all_pure = false;
+                    match classify_call_outline_op(&ops[i]) {
+                        CallOutlineClass::Pure => {}
+                        CallOutlineClass::RspShift(w) => {
+                            step_rsp = Some((b1 - u32::from(w), w));
+                        }
+                        CallOutlineClass::Forbidden => {
+                            all_pure = false;
+                        }
                     }
                 } else {
                     let mut k = i;
                     while k < i + consumed {
-                        if !is_pure_non_rsp(&ops[k]) {
+                        if classify_call_outline_op(&ops[k]) != CallOutlineClass::Pure {
                             all_pure = false;
                             break;
                         }
@@ -1210,11 +1358,16 @@ fn encode_function(
         ri += 1;
     }
     let outline = if outline_runs.is_empty() {
-        super::OutlineInfo::default()
+        super::OutlineInfo {
+            runs: Vec::new(),
+            patches: Vec::new(),
+            has_hot_loop,
+        }
     } else {
         super::OutlineInfo {
             runs: outline_runs,
             patches: outline_patches,
+            has_hot_loop,
         }
     };
     for req in st.relocs {
@@ -1520,4 +1673,99 @@ pub(super) fn assemble_code_with_entries(
         xret,
         metas,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mach::{PhysMachFunction, PhysMachProgram, RegAllocSource};
+    use crate::ssa::FuncId;
+    use crate::witness::FuncRegAllocWitness;
+
+    #[test]
+    fn call_outliner_rejects_rsp_value_operands_cmprr_and_divrem() {
+        // Verify classifier rejects RSP-valued Store, CmpRR with RSP, and DivRem,
+        // while admitting `[rsp + 16]` load with non-RSP dst.
+        let store_rsp = MachOp::Store {
+            src: RSP,
+            base: RDI,
+            off: 0,
+        };
+        let cmp_rsp = MachOp::CmpRR { a: RSP, b: RAX };
+        let div_rem = MachOp::DivRem { rem: false };
+        let ok_rsp_load = MachOp::Load {
+            dst: RAX,
+            base: RSP,
+            off: 16,
+        };
+        assert_eq!(classify_call_outline_op(&store_rsp), CallOutlineClass::Forbidden);
+        assert_eq!(classify_call_outline_op(&cmp_rsp), CallOutlineClass::Forbidden);
+        assert_eq!(classify_call_outline_op(&div_rem), CallOutlineClass::Forbidden);
+        assert_eq!(
+            classify_call_outline_op(&ok_rsp_load),
+            CallOutlineClass::RspShift(1)
+        );
+
+        // End-to-end encode + outline: 4 functions with identical non-tail snippets
+        // containing `Store { src: RSP, base: RDI, off: 0 }`, `CmpRR { a: RSP, b: RAX }`,
+        // and `DivRem { rem: false }` must NOT be call-outlined into any `call rel32` stub.
+        let make_fn = |id: u32| PhysMachFunction {
+            id: FuncId(id),
+            mod_atom: 0,
+            fun_atom: 1,
+            arity: 1,
+            nparams: 1,
+            nrets: 1,
+            frame_size: 32,
+            num_labels: 0,
+            ops: alloc::vec![
+                MachOp::Store {
+                    src: RSP,
+                    base: RDI,
+                    off: 0,
+                },
+                MachOp::CmpRR { a: RSP, b: RAX },
+                MachOp::DivRem { rem: false },
+                MachOp::Store {
+                    src: RSP,
+                    base: RDI,
+                    off: 8,
+                },
+                MachOp::CmpRR { a: RAX, b: RSP },
+                MachOp::Ret,
+            ],
+            jump_tables: Vec::new(),
+            safepoints: Vec::new(),
+            regalloc: FuncRegAllocWitness {
+                func: FuncId(id),
+                frame_size: 32,
+                assignments: Vec::new(),
+            },
+            regalloc_source: RegAllocSource::Baseline,
+            prims: Vec::new(),
+        };
+
+        let prog = PhysMachProgram {
+            atom_table: alloc::vec![String::from("m"), String::from("f")],
+            functions: alloc::vec![make_fn(0), make_fn(1), make_fn(2), make_fn(3)],
+            exports: Vec::new(),
+            literals: Vec::new(),
+            on_load: Vec::new(),
+            records: Vec::new(),
+        };
+        let mut codes: Vec<super::super::FuncCode> = (0..prog.functions.len())
+            .map(|fi| encode_function_code(&prog, fi).expect("encode"))
+            .collect();
+        // None of the forbidden ops may appear in any call-eligible run.
+        for c in &codes {
+            for r in &c.outline.runs {
+                assert_eq!(r.call_end_count, 0, "forbidden RSP/DivRem op entered call run");
+            }
+        }
+        let pool = super::super::native::x64_outline::outline_program(&mut codes).expect("outline");
+        assert!(
+            !pool.has_call_stub(),
+            "forbidden RSP/DivRem ops must never produce a call stub"
+        );
+    }
 }

@@ -53,6 +53,13 @@ pub(in crate::encode) struct OutlinedPool {
     fixups: Vec<PoolFixup>,
 }
 
+#[cfg(test)]
+impl OutlinedPool {
+    pub(in crate::encode) fn has_call_stub(&self) -> bool {
+        self.stubs.iter().any(|s| !s.is_tail)
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Site {
     start: u32,
@@ -340,7 +347,7 @@ pub(in crate::encode) fn outline_program(codes: &mut [FuncCode]) -> Result<Outli
     let mut has_hot_loop = vec![false; codes.len()];
     fi = 0;
     while fi < codes.len() {
-        if protect_hot[fi] {
+        if protect_hot[fi] || codes[fi].outline.has_hot_loop {
             has_hot_loop[fi] = true;
         } else {
             let runs = &codes[fi].outline.runs;
@@ -522,7 +529,8 @@ fn outline_tails(
     sort_cands_deterministic(codes, &mut cands);
 
     let index = CandIndex::build(cands);
-    let mut occ: Vec<Vec<(u32, u32, u16, u32, u32)>> = vec![Vec::new(); index.cands.len()];
+    type TailOcc = (u32, u32, u16, u32, u32);
+    let mut occ: Vec<Vec<TailOcc>> = vec![Vec::new(); index.cands.len()];
 
     fi = 0;
     while fi < codes.len() {
@@ -692,7 +700,8 @@ fn outline_subseqs(
 
     let index = CandIndex::build(cands);
     // (fi, ri, a, b, s, e)
-    let mut occ: Vec<Vec<(u32, u32, u16, u16, u32, u32)>> = vec![Vec::new(); index.cands.len()];
+    type CallOcc = (u32, u32, u16, u16, u32, u32);
+    let mut occ: Vec<Vec<CallOcc>> = vec![Vec::new(); index.cands.len()];
 
     fi = 0;
     while fi < codes.len() {
@@ -749,7 +758,7 @@ fn outline_subseqs(
     while ci < index.cands.len() {
         let cand = index.cands[ci];
         let bytes = (cand.end - cand.start) as usize;
-        let mut chosen: Vec<(u32, u32, u16, u16, u32, u32)> = Vec::new();
+        let mut chosen: Vec<CallOcc> = Vec::new();
         let mut last_f = u32::MAX;
         let mut last_r = u32::MAX;
         let mut last_b = 0u16;
@@ -812,7 +821,7 @@ fn outline_subseqs(
                     stub_bytes[modrm_idx] |= 0x40;
                     stub_bytes.push(8u8);
                     src_cursor = off;
-                } else if width == 1 && abs_pos >= cand.start && abs_pos + 1 <= cand.end {
+                } else if width == 1 && abs_pos >= cand.start && abs_pos < cand.end {
                     let off = (abs_pos - cand.start) as usize;
                     stub_bytes.extend_from_slice(&raw[src_cursor..off]);
                     stub_bytes.push(raw[off].wrapping_add(8));
@@ -1109,6 +1118,7 @@ mod tests {
                     OutlinePatch { disp_pos: 5, base_pc: 6, target: 24, width: 1 },
                     OutlinePatch { disp_pos: 26, base_pc: 30, target: 4, width: 4 },
                 ],
+                has_hot_loop: false,
             };
             make_func(text, outline, 30)
         };
@@ -1180,6 +1190,7 @@ mod tests {
                     },
                 ],
                 patches: Vec::new(),
+                has_hot_loop: false,
             };
             make_func(text, outline, u32::MAX)
         };
@@ -1215,6 +1226,7 @@ mod tests {
                         rsp_disps: Vec::new(),
                     }],
                     patches: Vec::new(),
+                    has_hot_loop: false,
                 },
                 u32::MAX,
             )
@@ -1257,6 +1269,7 @@ mod tests {
                         },
                     ],
                     patches: Vec::new(),
+                    has_hot_loop: false,
                 },
                 u32::MAX,
             );

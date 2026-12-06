@@ -1284,6 +1284,7 @@ fn encode_entry(f: &PhysMachFunction, c: &FuncCode) -> Vec<u8> {
         w.u32(*target);
         w.u8(*width);
     }
+    w.bool(outline.has_hot_loop);
     w.0
 }
 
@@ -1471,6 +1472,7 @@ fn decode_entry(b: &[u8]) -> Option<CachedFunc> {
             width: r.u8()?,
         });
     }
+    let has_hot_loop = r.bool()?;
     if r.at != b.len() {
         return None;
     }
@@ -1490,7 +1492,11 @@ fn decode_entry(b: &[u8]) -> Option<CachedFunc> {
                 missing_safepoint,
             },
             align,
-            outline: OutlineInfo { runs, patches },
+            outline: OutlineInfo {
+                runs,
+                patches,
+                has_hot_loop,
+            },
         },
     })
 }
@@ -2287,6 +2293,7 @@ mod tests {
                     target: 6,
                     width: 1,
                 }],
+                has_hot_loop: true,
             },
         };
         let b = encode_entry(&f, &c);

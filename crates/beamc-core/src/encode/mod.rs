@@ -182,6 +182,9 @@ pub struct OutlinePatch {
 pub struct OutlineInfo {
     pub runs: Vec<OutlineRun>,
     pub patches: Vec<OutlinePatch>,
+    /// True if the function's hot CFG contains any backedge or direct self-recursion, even when
+    /// it has no `>= 7 B` outlineable runs (used to protect 1-hop hot callees).
+    pub has_hot_loop: bool,
 }
 
 /// The machine code of one function, encoded on its own (Track 8B): positions (`text`
