@@ -166,6 +166,69 @@ theorem edgeRewrites_struct {fi : Usize} {exit : U32} {p : Usize} {marks : Conte
           exact (List.getElem?_eq_some_iff.mp this).1
         exact (hins2 k hk1).trans (hins1 k hk)
 
+theorem edgeRewrites_val_types_len_le {fi : Usize} {exit : U32} {p : Usize} {marks : Contexts} {es : Incoming}
+    {f0 : ssa.SsaFunction} {fx0 : opt.facts.Facts} {n : Nat} {fn : ssa.SsaFunction} {fxn : opt.facts.Facts}
+    (rew : EdgeRewrites fi exit p marks es f0 fx0 n fn fxn) :
+    fn.val_types.val.length ≤ f0.val_types.val.length + n := by
+  induction rew with
+  | start => simp
+  | advance _ _ step ih =>
+    cases step with
+    | existing _ _ => omega
+    | insert _ _ hem =>
+      obtain ⟨em⟩ := hem
+      have hvt := (emitted_struct em).2.2.2.2.2.2.2.1
+      rw [hvt, List.length_append, List.length_singleton]
+      omega
+
+theorem hoist_val_types_len_le {before after : ssa.SsaFunction} {facts next : opt.facts.Facts} {fi h : Usize}
+    (edit : Hoist before after facts next fi h) :
+    after.val_types.val.length ≤ before.val_types.val.length + edit.incoming.val.length ∧
+    edit.substitution.val.length ≤ before.val_types.val.length + edit.incoming.val.length := by
+  have hlenIns : edit.inserted.val_types.val.length ≤ before.val_types.val.length + edit.incoming.val.length :=
+    edgeRewrites_val_types_len_le edit.emitted
+  have hvt1 := congrArg (fun f : ssa.SsaFunction => f.val_types) (RewriteSubst.apply_subst_rows edit.substituted).2.1
+  have hvt2 := congrArg (fun f : ssa.SsaFunction => f.val_types) edit.preparedEq
+  have hvtAfter : after.val_types = edit.inserted.val_types := hvt1.trans hvt2
+  have hsubLen : edit.substitution.val.length = edit.inserted.val_types.val.length := by
+    have hrun := edit.identity
+    unfold opt.rewrite.identity_subst opt.rewrite.identity_subst_loop at hrun
+    have hloop : ∀ (cur : Specret.Values) (k : Usize),
+        cur.val.length = k.val → k.val ≤ edit.inserted.val_types.val.length →
+        ∀ out, opt.rewrite.identity_subst_loop edit.inserted.val_types.len cur k = ok out →
+          out.val.length = edit.inserted.val_types.val.length := by
+      intro cur k hck hkle out hloopRun
+      unfold opt.rewrite.identity_subst_loop at hloopRun
+      refine loop_partial _
+        (fun st : Specret.Values × Usize =>
+          st.1.val.length = st.2.val ∧ st.2.val ≤ edit.inserted.val_types.val.length)
+        (fun res => res.val.length = edit.inserted.val_types.val.length)
+        ?_ (cur, k) ⟨hck, hkle⟩ out hloopRun
+      rintro ⟨v, i⟩ ⟨hvi, hile⟩
+      dsimp only at hvi hile
+      constructor
+      · intro res hstop
+        simp only [opt.rewrite.identity_subst_loop.body] at hstop
+        split at hstop
+        · simp [bind_eq_ok] at hstop
+        · rename_i hge
+          cases Result.ok_injective hstop
+          have hge' : edit.inserted.val_types.val.length ≤ i.val := by scalar_tac
+          omega
+      · rintro ⟨nv, ni⟩ hstep
+        simp only [opt.rewrite.identity_subst_loop.body, lift, bind_ok] at hstep
+        split at hstep
+        · rename_i hlt
+          obtain ⟨v1, hpush, hstep⟩ := (bind_eq_ok _ _ _).mp hstep
+          obtain ⟨i1, hinc, hstep⟩ := (bind_eq_ok _ _ _).mp hstep
+          cases Result.ok_injective hstep
+          have hlt' : i.val < edit.inserted.val_types.val.length := by scalar_tac
+          rw [push_ok _ _ _ hpush, List.length_append, List.length_singleton, add1_ok _ _ hinc]
+          exact ⟨by omega, by omega⟩
+        · cases Result.ok_injective hstep
+    exact hloop (alloc.vec.Vec.new ssa.ValId) 0#usize rfl (Nat.zero_le _) edit.substitution hrun
+  exact ⟨hvtAfter ▸ hlenIns, hsubLen ▸ hlenIns⟩
+
 /-- Full metadata, value-type monotonicity, block count, block parameter, and header-prefix
 preservation for any production `edit : Hoist before after facts next fi h`. -/
 theorem hoist_struct {before after : ssa.SsaFunction} {facts next : opt.facts.Facts} {fi h : Usize}
@@ -457,7 +520,7 @@ noncomputable def hoistStatic_funcProjection {source target : Program}
       (target.blocks before.mod_atom.val)[baseAfter + off]? = some (arrT[off]'hoff))
     (hlitEq : ∀ id, linkAfter.literal id = linkBefore.literal id)
     (hparamNeRes : edit.parameter ≠ edit.result)
-    (hsubBound : edit.substitution.val.length < 2 ^ 32) :
+    (hvtBound : before.val_types.val.length + edit.incoming.val.length < 2 ^ 32) :
     HoistFuncProjection source target edit := by
   have hentryS_ex : ∃ entryBlkS, before.blocks.val.head? = some entryBlkS := by
     unfold CoreToFullSsa.function at hfuncS
@@ -471,6 +534,8 @@ noncomputable def hoistStatic_funcProjection {source target : Program}
     | some e => exact ⟨e, rfl⟩
   have hfail_ex := hoist_failBlk_of_function edit hfuncS
   have hstruct := hoist_struct edit
+  have hsubBound : edit.substitution.val.length < 2 ^ 32 :=
+    Nat.lt_of_le_of_lt (hoist_val_types_len_le edit).2 hvtBound
   have halias := hoist_rest_alias edit hparamNeRes hsubBound
   exact {
     modAtom := before.mod_atom.val
@@ -525,7 +590,7 @@ noncomputable def hoistStatic_extProgramLayout {source target : Program}
       (target.blocks before.mod_atom.val)[baseAfter + off]? = some (arrT[off]'hoff))
     (hlitEq : ∀ id, linkAfter.literal id = linkBefore.literal id)
     (hparamNeRes : edit.parameter ≠ edit.result)
-    (hsubBound : edit.substitution.val.length < 2 ^ 32)
+    (hvtBound : before.val_types.val.length + edit.incoming.val.length < 2 ^ 32)
     (hresNotInEntry : ∀ entryBlkS, before.blocks.val.head? = some entryBlkS → edit.result ∉ entryBlkS.params.val)
     (hparamNotInEntry : ∀ entryBlkS, before.blocks.val.head? = some entryBlkS → edit.parameter ∉ entryBlkS.params.val)
     (hexportsRel : ∀ entryBlkS, before.blocks.val.head? = some entryBlkS → ∀ (m n a : Nat),
@@ -555,7 +620,7 @@ noncomputable def hoistStatic_extProgramLayout {source target : Program}
           HoistRelocatedBlock before.mod_atom.val baseBefore baseAfter
             arrS.size arrT.size entryBlkS.params.val.length pS pT blkS blkT) :
     HoistExtProgramLayout source target edit :=
-  let proj := hoistStatic_funcProjection edit hfuncS hfuncT hplacedS hplacedT hlitEq hparamNeRes hsubBound
+  let proj := hoistStatic_funcProjection edit hfuncS hfuncT hplacedS hplacedT hlitEq hparamNeRes hvtBound
   { sourceCore := sourceCore
     targetCore := targetCore
     sourceFunction := hsrcFn
@@ -564,7 +629,8 @@ noncomputable def hoistStatic_extProgramLayout {source target : Program}
     sourceProjection := hsrcProj
     targetProjection := htgtProj
     proj := proj
-    restOther := (hoist_rest_alias edit hparamNeRes hsubBound).2
+    restOther := (hoist_rest_alias edit hparamNeRes
+      (Nat.lt_of_le_of_lt (hoist_val_types_len_le edit).2 hvtBound)).2
     resNotInEntry := hresNotInEntry proj.entryBlkS proj.entryS
     paramNotInEntry := hparamNotInEntry proj.entryBlkS proj.entryS
     exportsRel := hexportsRel proj.entryBlkS proj.entryS
@@ -963,8 +1029,9 @@ private theorem edge_arg_jump {f : ssa.SsaFunction} {pred arm : U32} {p : Usize}
 
 /-- **Exact Block Classification across `EdgeRewrites` (`edgeRewrites_classify`):**
 Every block `b < before.blocks.val.length` with `before.blocks.val[b]? = some blkS` is EITHER
-modified by a unique `.insert` step (giving a `PlainPredecessor`, its `Emitted` witness, and the
-exact resulting block in `edit.inserted`) OR completely untouched (`edit.inserted.blocks.val[b]? = some blkS`). -/
+untouched (`edit.inserted.blocks.val[b]? = some blkS`) with EVERY incoming edge to `h` from `b`
+carrying a context-marked value (`IsContext edit.marks v`), OR modified by a unique `.insert` step
+(giving a `PlainPredecessor`, its `Emitted` witness, and the exact resulting block in `edit.inserted`). -/
 theorem edgeRewrites_classify {before after : ssa.SsaFunction}
     {facts next : opt.facts.Facts} {fi h : Usize}
     (edit : Hoist before after facts next fi h)
@@ -973,7 +1040,9 @@ theorem edgeRewrites_classify {before after : ssa.SsaFunction}
       edit.incoming.val[j]? = some (p2, a2) →
       p1.val = p2.val → a1 = opt.ir.ARM_JUMP → a2 = opt.ir.ARM_JUMP → i = j) :
     ∀ (b : Nat) (blkS : ssa.SsaBlock), before.blocks.val[b]? = some blkS →
-      (edit.inserted.blocks.val[b]? = some blkS) ∨
+      (edit.inserted.blocks.val[b]? = some blkS ∧
+        ∀ (j : Nat) (p a : U32), edit.incoming.val[j]? = some (p, a) → p.val = b →
+          ∃ v, opt.rewrite.edge_arg before p a edit.position = ok (some v) ∧ IsContext edit.marks v) ∨
       ∃ (predU32 : U32) (input : ssa.ValId) (curBefore curAfter : ssa.SsaFunction)
         (curFacts curNext : opt.facts.Facts)
         (em : Emitted fi edit.fail predU32 opt.ir.ARM_JUMP edit.position curBefore curAfter curFacts curNext input),
@@ -989,7 +1058,7 @@ theorem edgeRewrites_classify {before after : ssa.SsaFunction}
       EdgeRewrites fi edit.fail edit.position edit.marks edit.incoming before facts n fn fxn →
       ∀ (b : Nat) (blkS : ssa.SsaBlock), before.blocks.val[b]? = some blkS →
         (fn.blocks.val[b]? = some blkS ∧
-          ∀ j p a, j < n → edit.incoming.val[j]? = some (p, a) → p.val = b → a = opt.ir.ARM_JUMP →
+          ∀ j p a, j < n → edit.incoming.val[j]? = some (p, a) → p.val = b →
             ∃ v, opt.rewrite.edge_arg before p a edit.position = ok (some v) ∧ IsContext edit.marks v) ∨
         ∃ (idx : Nat) (predU32 : U32) (input : ssa.ValId) (curBefore curAfter : ssa.SsaFunction)
           (curFacts curNext : opt.facts.Facts)
@@ -1014,9 +1083,9 @@ theorem edgeRewrites_classify {before after : ssa.SsaFunction}
       | existing hargCur hmarkTrue =>
         rcases ih b blkS hblkS with ⟨hcur, hno⟩ | ⟨idx, predU32, inp, cB, cA, cF, cN, em, hidx, hincIdx, hpeq, hea, hpp, horig, hvt1, hvt2, hbl⟩
         · left
-          refine ⟨hcur, fun j p a hj hjp hpb ha => ?_⟩
+          refine ⟨hcur, fun j p a hj hjp hpb => ?_⟩
           by_cases hjk : j < k
-          · exact hno j p a hjk hjp hpb ha
+          · exact hno j p a hjk hjp hpb
           · have hEq : j = k := by omega
             subst j
             cases Option.some.inj (hinc.symm.trans hjp)
@@ -1076,9 +1145,9 @@ theorem edgeRewrites_classify {before after : ssa.SsaFunction}
               em.written, alloc.vec.Vec.set_val_eq, List.getElem?_set_ne (by rw [em.predIndex]; exact hpb), hgrow]
           rcases ih b blkS hblkS with ⟨hcur, hno⟩ | ⟨idx, predU32, inp, cB, cA, cF, cN, emPrev, hidx, hincIdx, hpeq, hea, hpp, horig, hvt1, hvt2, hbl⟩
           · left
-            refine ⟨hkeep.trans hcur, fun j p a hj hjp hpEq ha => ?_⟩
+            refine ⟨hkeep.trans hcur, fun j p a hj hjp hpEq => ?_⟩
             by_cases hjk : j < k
-            · exact hno j p a hjk hjp hpEq ha
+            · exact hno j p a hjk hjp hpEq
             · have hEq : j = k := by omega
               subst hEq
               cases Option.some.inj (hinc.symm.trans hjp)
@@ -1087,8 +1156,8 @@ theorem edgeRewrites_classify {before after : ssa.SsaFunction}
             exact ⟨idx, predU32, inp, cB, cA, cF, cN, emPrev, Nat.lt_succ_of_lt hidx, hincIdx, hpeq, hea, hpp, horig,
               hvt1, Nat.lt_trans hvt2 hvtGrows, hkeep.trans hbl⟩
   intro b blkS hblkS
-  rcases hgen edit.emitted b blkS hblkS with ⟨h1, _⟩ | ⟨_, predU32, inp, cB, cA, cF, cN, em, _, hincIdx, hpeq, hea, hpp, horig, hvt1, hvt2, hbl⟩
-  · exact .inl h1
+  rcases hgen edit.emitted b blkS hblkS with ⟨h1, hctxAll⟩ | ⟨_, predU32, inp, cB, cA, cF, cN, em, _, hincIdx, hpeq, hea, hpp, horig, hvt1, hvt2, hbl⟩
+  · exact .inl ⟨h1, fun j p a hjp hpb => hctxAll j p a (List.getElem?_eq_some_iff.mp hjp).1 hjp hpb⟩
   · exact .inr ⟨predU32, inp, cB, cA, cF, cN, em, hpeq, List.mem_of_getElem? hincIdx, hea, hpp, horig, hvt1, hvt2, hbl⟩
 
 /-- The header block `h` is NEVER modified by `edit.emitted` (since every `PlainPredecessor` has `pred ≠ h`). -/
@@ -1101,7 +1170,7 @@ theorem hoist_insertedHeader_eq {before after : ssa.SsaFunction}
       p1.val = p2.val → a1 = opt.ir.ARM_JUMP → a2 = opt.ir.ARM_JUMP → i = j) :
     edit.insertedHeader = edit.block := by
   rcases edgeRewrites_classify edit hplainUnique h.val edit.block edit.atHeader with
-    hkeep | ⟨predU32, _, _, _, _, _, _, hpeq, _, _, hpp, _, _, _, _⟩
+    ⟨hkeep, _⟩ | ⟨predU32, _, _, _, _, _, _, hpeq, _, _, hpp, _, _, _, _⟩
   · exact Option.some.inj (edit.beforeRemoval.symm.trans hkeep)
   · exact absurd hpeq hpp.1
 
@@ -1178,28 +1247,19 @@ structure HoistLinkCompat {source target : Program}
         lay.proj.modAtom pcS pcT argsLen
 
 /-- **Minimal Pure-`before` SSA/CFG Well-Formedness (`HoistBeforeSsaWf`):**
-100% pure properties of the input function `before` (and its `in_edges` snapshot `edit.incoming`)
-plus `SoleUseAtStart` — ZERO `after` fields, ZERO `Emitted` fields, ZERO `CoreToFullSsa` fields,
-ZERO per-step callbacks! Every field is satisfiable by any real verified SSA function. -/
+100% pure properties of the input function `before` (and its `in_edges` snapshot `edit.incoming`) —
+ZERO `after` fields, ZERO `Emitted` fields, ZERO `CoreToFullSsa` fields, ZERO per-step callbacks,
+ZERO redundant `SoleUseAtStart` or `in_edges` properties (all derived constructively!).
+Every field is satisfiable by any real verified SSA function. -/
 structure HoistBeforeSsaWf {before after : ssa.SsaFunction}
     {facts next : opt.facts.Facts} {fi h : Usize}
     (edit : Hoist before after facts next fi h) : Prop where
   blocksBound : before.blocks.val.length < 2 ^ 32
-  vtAfterBound : after.val_types.val.length < 2 ^ 32
+  vtBound : before.val_types.val.length + edit.incoming.val.length < 2 ^ 32
   resNotParam : edit.result ∉ edit.block.params.val
   resInBounds : edit.result.val < before.val_types.val.length
   paramInBounds : edit.parameter.val < before.val_types.val.length
   resParamTypeEq : before.val_types.val[edit.result.val]? = before.val_types.val[edit.parameter.val]?
-  soleUse : SoleUseAtStart before h edit.index edit.parameter
-  incomingPlainUnique : ∀ (i j : Nat) (p1 a1 p2 a2 : U32),
-    edit.incoming.val[i]? = some (p1, a1) →
-    edit.incoming.val[j]? = some (p2, a2) →
-    p1.val = p2.val → a1 = opt.ir.ARM_JUMP → a2 = opt.ir.ARM_JUMP → i = j
-  incomingJumpTarget : ∀ (pred arm : U32) (row : ssa.SsaBlock) (target : ssa.BlockId) (args : Specret.Values),
-    (pred, arm) ∈ edit.incoming.val →
-    before.blocks.val[pred.val]? = some row →
-    row.term = .Jump target args →
-    target = UScalar.cast .U32 h
   usesInBounds : ∀ (b : Nat) (blk : ssa.SsaBlock), before.blocks.val[b]? = some blk →
     (∀ ins ∈ blk.instrs.val, ∃ us, opt.ir.instr_uses ins (alloc.vec.Vec.new ssa.ValId) = ok us ∧
       ∀ u ∈ us.val, u.val < before.val_types.val.length) ∧
@@ -1219,7 +1279,7 @@ structure HoistBeforeSsaWf {before after : ssa.SsaFunction}
 
 /-- Extract `CoreToFullSsa.instr` and `CoreToFullSsa.term` projections for any block in `f`
 directly from `CoreToFullSsa.function f base localEntry link = some arr`. -/
-private theorem core_block_projections {f : ssa.SsaFunction} {base : Nat}
+theorem core_block_projections {f : ssa.SsaFunction} {base : Nat}
     {localEntry : ssa.FuncId → Option Nat} {link : CoreToFullSsa.Link} {arr : Array Block}
     {entryBlk blk : ssa.SsaBlock}
     (hfunc : CoreToFullSsa.function f base localEntry link = some arr)
@@ -1241,6 +1301,72 @@ private theorem core_block_projections {f : ssa.SsaFunction} {base : Nat}
       | none => simp [hinsM, hterm] at hblkRun
       | some tm =>
         exact ⟨fun ins hins => list_mapM_mem _ hinsM hins, ⟨tm, rfl⟩⟩
+
+/-- Every block of `before` has `Dce.noSwitch blk.term`, derived directly from `lay.proj.funcS`
+(since `CoreToFullSsa.term` rejects `.Switch`). -/
+theorem hoist_noSwitch_of_func {source target : Program}
+    {before after : ssa.SsaFunction} {facts next : opt.facts.Facts} {fi h : Usize}
+    {edit : Hoist before after facts next fi h}
+    (lay : HoistExtProgramLayout source target edit) :
+    ∀ blk ∈ before.blocks.val, Dce.noSwitch blk.term := by
+  intro blk hmem
+  obtain ⟨tm, htm⟩ := (core_block_projections lay.proj.funcS lay.proj.entryS hmem).2
+  cases hterm : blk.term with
+  | Switch _ _ _ _ _ => rw [hterm] at htm; simp [CoreToFullSsa.term] at htm
+  | _ => trivial
+
+/-- Constructively derives `incomingPlainUnique` directly from `edit.predecessorScan`, `edit.atIncoming`,
+`lay.proj.funcS`, and `hwf.blocksBound` via `Dce.production_incoming_edges` (Carbon #476 P3-2). -/
+theorem hoist_incoming_plain_unique {source target : Program}
+    {before after : ssa.SsaFunction} {facts next : opt.facts.Facts} {fi h : Usize}
+    {edit : Hoist before after facts next fi h}
+    (lay : HoistExtProgramLayout source target edit)
+    (hwf : HoistBeforeSsaWf edit) :
+    ∀ (i j : Nat) (p1 a1 p2 a2 : U32),
+      edit.incoming.val[i]? = some (p1, a1) →
+      edit.incoming.val[j]? = some (p2, a2) →
+      p1.val = p2.val → a1 = opt.ir.ARM_JUMP → a2 = opt.ir.ARM_JUMP → i = j := by
+  have hnodup : edit.incoming.val.Nodup := by
+    have hprod := Dce.production_incoming_edges (Nat.le_of_lt hwf.blocksBound)
+      (hoist_noSwitch_of_func lay) edit.predecessorScan
+    have hnd := hprod.2.1 h.val
+    simpa [Dce.incomingAt, edit.atIncoming] using hnd
+  intro i j p1 a1 p2 a2 hi hj hp ha1 ha2
+  have hlti : i < edit.incoming.val.length := (List.getElem?_eq_some_iff.mp hi).1
+  have hltj : j < edit.incoming.val.length := (List.getElem?_eq_some_iff.mp hj).1
+  have hpi : edit.incoming.val[i]'hlti = (p1, a1) := Option.some.inj ((List.getElem?_eq_getElem hlti).symm.trans hi)
+  have hpj : edit.incoming.val[j]'hltj = (p2, a2) := Option.some.inj ((List.getElem?_eq_getElem hltj).symm.trans hj)
+  have hEqPair : (p1, a1) = (p2, a2) := Prod.ext (UScalar.eq_of_val_eq hp) (ha1.trans ha2.symm)
+  exact (List.Nodup.getElem_inj_iff hnodup).mp (hpi.trans (hEqPair.trans hpj.symm))
+
+/-- Constructively derives `incomingJumpTarget` directly from `edit.predecessorScan`, `edit.atIncoming`,
+`lay.proj.funcS`, and `hwf.blocksBound` via `Dce.production_incoming_edges` (Carbon #476 P3-2). -/
+theorem hoist_incoming_jump_target {source target : Program}
+    {before after : ssa.SsaFunction} {facts next : opt.facts.Facts} {fi h : Usize}
+    {edit : Hoist before after facts next fi h}
+    (lay : HoistExtProgramLayout source target edit)
+    (hwf : HoistBeforeSsaWf edit) :
+    ∀ (pred arm : U32) (row : ssa.SsaBlock) (target : ssa.BlockId) (args : Specret.Values),
+      (pred, arm) ∈ edit.incoming.val →
+      before.blocks.val[pred.val]? = some row →
+      row.term = .Jump target args →
+      target = UScalar.cast .U32 h := by
+  intro pred arm row target args hmem hrow htm
+  have hprod := Dce.production_incoming_edges (Nat.le_of_lt hwf.blocksBound)
+    (hoist_noSwitch_of_func lay) edit.predecessorScan
+  have hmemAt : (pred, arm) ∈ Dce.incomingAt edit.edges h.val := by
+    simpa [Dce.incomingAt, edit.atIncoming] using hmem
+  obtain ⟨_, _, blk', target0, hblk', htgt0, hlist⟩ := (hprod.2.2 h.val (pred, arm)).mp hmemAt
+  cases Option.some.inj (hrow.symm.trans hblk')
+  rw [htm] at hlist
+  obtain ⟨args', href⟩ := (Dce.lists_reference_arm (by trivial)).mp hlist
+  simp only [Dce.referenceArms, List.mem_singleton, Prod.mk.injEq] at href
+  have htgtVal : target.val = h.val := href.2.1.symm ▸ htgt0
+  have hhLt : h.val < before.blocks.val.length := (List.getElem?_eq_some_iff.mp edit.atHeader).1
+  have hhU32 : h.val < 2 ^ 32 := Nat.lt_trans hhLt hwf.blocksBound
+  have hhCast : (UScalar.cast .U32 h : ssa.BlockId).val = h.val := by
+    simpa [UScalar.size, UScalarTy.numBits] using Nat.mod_eq_of_lt hhU32
+  exact UScalar.eq_of_val_eq (htgtVal.trans hhCast.symm)
 
 /-- Under `edit.rest`, `after.val_types` agrees with `before.val_types` on every substituted value `x`
 (because `edit.result` maps to `edit.parameter` of equal type, and every other `x` is fixed). -/
@@ -1270,6 +1396,8 @@ private def FailBlockMatch {source target : Program}
   match eS, eT with
   | some pS, some pT =>
     ∃ (fb : Usize),
+      (∃ failBlk, before.blocks.val[fb.val]? = some failBlk) ∧
+      fb.val ≠ h.val ∧
       (FailureReachable before h (UScalar.cast .Usize edit.fail) bU →
         FailureReachable before h (UScalar.cast .Usize edit.fail) fb) ∧
       pS = CoreToFullSsa.blockPc before lay.proj.baseBefore fb.val ∧
@@ -1318,8 +1446,6 @@ private theorem hoist_continuation_match {source target : Program}
           | nil =>
             simp [hfbT, hEmptyT] at hcontT
             subst eT
-            refine ⟨UScalar.cast .Usize fb, fun hreach => ?_, by simp, by simp⟩
-            obtain ⟨succ, hsucc, hmem⟩ := (hwf.cfgSuccsComplete bU blkS hblkS).2 ins fb hinsMem (hfailPred fb rfl)
             have hneH : (UScalar.cast .Usize fb : Usize) ≠ h := by
               intro hEq
               have hcastFb : fb.val = h.val := by
@@ -1329,6 +1455,11 @@ private theorem hoist_continuation_match {source target : Program}
               obtain ⟨hposAt, _⟩ := last_parameter_shape edit.sourceSlot edit.slotPresent
               simp only [BeamcProofs.Ssa.deref_val, ← hblkEq, hEmpty] at hposAt
               simp at hposAt
+            have hneHVal : (UScalar.cast .Usize fb : Usize).val ≠ h.val :=
+              fun hEq => hneH (UScalar.eq_of_val_eq hEq)
+            refine ⟨UScalar.cast .Usize fb, ⟨fbBlkS, by simpa [cast_usize] using hfbS⟩,
+              hneHVal, fun hreach => ?_, by simp, by simp⟩
+            obtain ⟨succ, hsucc, hmem⟩ := (hwf.cfgSuccsComplete bU blkS hblkS).2 ins fb hinsMem (hfailPred fb rfl)
             exact FailureReachable.next hreach hsucc hmem hneH
 
 /-- Helper: `CoreToFullSsa.directCall` compatibility across `before` and `after` for both
@@ -2259,6 +2390,7 @@ private def HoistPlainPredWitness {before after : ssa.SsaFunction}
 private noncomputable def hoistStatic_plainPred_of_data {source target : Program}
     {before after : ssa.SsaFunction} {facts next : opt.facts.Facts} {fi h : Usize}
     {edit : Hoist before after facts next fi h}
+    (hsole : SoleUseAtStart before h edit.index edit.parameter)
     (lay : HoistExtProgramLayout source target edit)
     (hwf : HoistBeforeSsaWf edit) {b : Nat} (d : HoistPlainPredData edit b) :
     HoistPlainPredStatic lay b := by
@@ -2303,7 +2435,7 @@ private noncomputable def hoistStatic_plainPred_of_data {source target : Program
   let args := Classical.choose (Classical.choose_spec htermJumpEx)
   have htermS0 : blkS.term = .Jump target args := Classical.choose_spec (Classical.choose_spec htermJumpEx)
   have htgtEq : target = UScalar.cast .U32 h :=
-    hwf.incomingJumpTarget predU32 opt.ir.ARM_JUMP blkS target args hincMem (hpredEq ▸ hblkS) htermS0
+    hoist_incoming_jump_target lay hwf predU32 opt.ir.ARM_JUMP blkS target args hincMem (hpredEq ▸ hblkS) htermS0
   have htermS : blkS.term = .Jump (UScalar.cast .U32 h) args := htgtEq ▸ htermS0
   have horigTerm : em.original.term = .Jump (UScalar.cast .U32 h) args :=
     (congrArg ssa.SsaBlock.term horigEq).trans htermS
@@ -2368,7 +2500,11 @@ private noncomputable def hoistStatic_plainPred_of_data {source target : Program
   have horigAt : args.val[edit.position.val]? = some input :=
     (edge_arg_jump hblkPred htermS heaInput).2
   have hfreshVal : em.fresh.val = curBefore.val_types.val.length :=
-    (emitted_struct em).2.2.2.2.2.2.2.2.1 (by have := hwf.vtAfterBound; rw [← hprepVtEq] at hvtLt; omega)
+    (emitted_struct em).2.2.2.2.2.2.2.2.1 (by
+      have hle := (hoist_val_types_len_le edit).1
+      have hbd := hwf.vtBound
+      rw [← hprepVtEq] at hvtLt
+      omega)
   have hfreshGe : before.val_types.val.length ≤ em.fresh.val := hfreshVal ▸ hvtGe
   exact {
     predU32 := predU32
@@ -2402,7 +2538,7 @@ private noncomputable def hoistStatic_plainPred_of_data {source target : Program
       intro hEq
       have hmemUs : edit.parameter ∈ us.val := by
         rw [husEqArgs, ← hEq]; exact List.mem_of_getElem? horigAt
-      exact (hwf.soleUse b blkS hblkS).1 us hus hmemUs
+      exact (hsole b blkS hblkS).1 us hus hmemUs
     inputInBounds := husBnd input (by rw [husEqArgs]; exact List.mem_of_getElem? horigAt)
     inputNotHdrParam := by
       intro hreach
@@ -2447,19 +2583,21 @@ private noncomputable def hoistStatic_plainPred_of_data {source target : Program
 private noncomputable def hoistStatic_plainPred {source target : Program}
     {before after : ssa.SsaFunction} {facts next : opt.facts.Facts} {fi h : Usize}
     {edit : Hoist before after facts next fi h}
+    (hsole : SoleUseAtStart before h edit.index edit.parameter)
     (lay : HoistExtProgramLayout source target edit)
     (hwf : HoistBeforeSsaWf edit) (b : Nat) :
     Option (HoistPlainPredStatic lay b) :=
   @dite _ (HoistPlainPredWitness edit b) (Classical.propDecidable _)
-    (fun hEx => some (hoistStatic_plainPred_of_data lay hwf (Classical.choice hEx)))
+    (fun hEx => some (hoistStatic_plainPred_of_data hsole lay hwf (Classical.choice hEx)))
     (fun _ => none)
 
 private theorem hoistStatic_plainPred_not_witness {source target : Program}
     {before after : ssa.SsaFunction} {facts next : opt.facts.Facts} {fi h : Usize}
     {edit : Hoist before after facts next fi h}
+    (hsole : SoleUseAtStart before h edit.index edit.parameter)
     (lay : HoistExtProgramLayout source target edit)
     (hwf : HoistBeforeSsaWf edit) {b : Nat}
-    (hnone : hoistStatic_plainPred lay hwf b = none) :
+    (hnone : hoistStatic_plainPred hsole lay hwf b = none) :
     ¬ HoistPlainPredWitness edit b := by
   intro hw
   unfold hoistStatic_plainPred at hnone
@@ -2468,11 +2606,12 @@ private theorem hoistStatic_plainPred_not_witness {source target : Program}
 
 /-- **Constructive `HoistFuncStaticLayout` (`hoistStatic_layout`):**
 Completely eliminates the external `HoistFuncStaticLayout` assumption by constructing
-`plainPreds` and `blocks` directly from `edit : Hoist`, `HoistExtProgramLayout`,
+`plainPreds` and `blocks` directly from `edit : Hoist`, `SoleUseAtStart`, `HoistExtProgramLayout`,
 `HoistLinkCompat`, and pure-`before` `HoistBeforeSsaWf`! -/
 noncomputable def hoistStatic_layout {source target : Program}
     {before after : ssa.SsaFunction} {facts next : opt.facts.Facts} {fi h : Usize}
     {edit : Hoist before after facts next fi h}
+    (hsole : SoleUseAtStart before h edit.index edit.parameter)
     (lay : HoistExtProgramLayout source target edit)
     (hlink : HoistLinkCompat lay)
     (hwf : HoistBeforeSsaWf edit) :
@@ -2481,14 +2620,15 @@ noncomputable def hoistStatic_layout {source target : Program}
   have hhU32 : h.val < 2 ^ 32 := Nat.lt_trans hhLt hwf.blocksBound
   have hhCast : (UScalar.cast .U32 h : ssa.BlockId).val = h.val := by
     simpa [UScalar.size, UScalarTy.numBits] using Nat.mod_eq_of_lt hhU32
+  have hplainUnique := hoist_incoming_plain_unique lay hwf
   have hinsHdrEq : edit.insertedHeader = edit.block :=
-    hoist_insertedHeader_eq edit hwf.incomingPlainUnique
+    hoist_insertedHeader_eq edit hplainUnique
   obtain ⟨_, _, _, hsubstRows⟩ := RewriteSubst.apply_subst_rows edit.substituted
   refine {
     failCast := cast_usize edit.fail
     hCast := hhCast
     resNotParam := hwf.resNotParam
-    plainPreds := hoistStatic_plainPred lay hwf
+    plainPreds := hoistStatic_plainPred hsole lay hwf
     blocks := fun b hb => by
       have hbU32 : b < 2 ^ 32 := Nat.lt_trans hb hwf.blocksBound
       let bU32 : U32 := UScalar.ofNatCore b hbU32
@@ -2560,11 +2700,11 @@ noncomputable def hoistStatic_layout {source target : Program}
             (List.getElem?_eq_getElem hrowS) (by rw [hbUEq]; exact hnotStart) hsubIns hwS hwT⟩
         onTerm := fun hnotPlain => by
           have hkeepIns : edit.inserted.blocks.val[b]? = some blkS := by
-            rcases edgeRewrites_classify edit hwf.incomingPlainUnique b blkS hblkS with
-              hkeep | ⟨pU, inp, cB, cA, cF, cN, em, hpEq, hincM, hea, hpp, horig, hvt1, hvt2, hinsB⟩
+            rcases edgeRewrites_classify edit hplainUnique b blkS hblkS with
+              ⟨hkeep, _⟩ | ⟨pU, inp, cB, cA, cF, cN, em, hpEq, hincM, hea, hpp, horig, hvt1, hvt2, hinsB⟩
             · exact hkeep
             · exact absurd ⟨⟨blkS, pU, inp, cB, cA, cF, cN, em, hblkS, hpEq, hincM, hea, hpp, horig, hvt1, hvt2, hinsB⟩⟩
-                (hoistStatic_plainPred_not_witness lay hwf hnotPlain)
+                (hoistStatic_plainPred_not_witness hsole lay hwf hnotPlain)
           have htermData :
               (if bU.val = h.val ∧ edit.index.val < blkS.instrs.val.length then
                 blkS.instrs.val.length - 1 else blkS.instrs.val.length) = blkT.instrs.val.length ∧
@@ -2605,20 +2745,45 @@ noncomputable def hoistStatic_layout {source target : Program}
       }
   }
 
+/-- **Public Non-Plain-Predecessor Characterization (`hoistStatic_layout_plainPred_none`, Carbon #476 P2-1):**
+Whenever `(hoistStatic_layout hsole lay hlink hwf).plainPreds b = none`, block `b` was untouched by
+`edit.emitted` AND every incoming edge to header `h` from `b` (across all terminator arms) carries
+a context-marked value (`IsContext edit.marks v`). -/
+theorem hoistStatic_layout_plainPred_none {source target : Program}
+    {before after : ssa.SsaFunction} {facts next : opt.facts.Facts} {fi h : Usize}
+    {edit : Hoist before after facts next fi h}
+    (hsole : SoleUseAtStart before h edit.index edit.parameter)
+    (lay : HoistExtProgramLayout source target edit)
+    (hlink : HoistLinkCompat lay)
+    (hwf : HoistBeforeSsaWf edit)
+    {b : Nat} {blkS : ssa.SsaBlock}
+    (hblkS : before.blocks.val[b]? = some blkS)
+    (hnone : (hoistStatic_layout hsole lay hlink hwf).plainPreds b = none) :
+    edit.inserted.blocks.val[b]? = some blkS ∧
+    ∀ (j : Nat) (p a : U32), edit.incoming.val[j]? = some (p, a) → p.val = b →
+      ∃ v, opt.rewrite.edge_arg before p a edit.position = ok (some v) ∧ IsContext edit.marks v := by
+  have hplainUnique := hoist_incoming_plain_unique lay hwf
+  rcases edgeRewrites_classify edit hplainUnique b blkS hblkS with
+    hkeep | ⟨pU, inp, cB, cA, cF, cN, em, hpEq, hincM, hea, hpp, horig, hvt1, hvt2, hinsB⟩
+  · exact hkeep
+  · exact absurd ⟨⟨blkS, pU, inp, cB, cA, cF, cN, em, hblkS, hpEq, hincM, hea, hpp, horig, hvt1, hvt2, hinsB⟩⟩
+      (hoistStatic_plainPred_not_witness hsole lay hwf hnone)
+
 /-- **End-to-End Whole-Function Link (`hoistStatic_wholeFunctionLink`):**
 Derives `WholeFunctionLink` with ZERO external `HoistFuncStaticLayout` assumption! -/
 noncomputable def hoistStatic_wholeFunctionLink {runtime : Runtime World} {source target : Program}
     {s₀ t₀ : State World}
     {before after : ssa.SsaFunction} {facts next : opt.facts.Facts} {fi h : Usize}
     {edit : Hoist before after facts next fi h}
+    (hsole : SoleUseAtStart before h edit.index edit.parameter)
     (lay : HoistExtProgramLayout source target edit)
     (hlink : HoistLinkCompat lay)
     (hwf : HoistBeforeSsaWf edit)
-    (inv : HoistReachableInvariants runtime s₀ t₀ lay (hoistStatic_layout lay hlink hwf))
+    (inv : HoistReachableInvariants runtime s₀ t₀ lay (hoistStatic_layout hsole lay hlink hwf))
     (hentry : HoistStateRel edit lay.proj.baseBefore lay.proj.baseAfter
       lay.proj.entryBlkS.params.val lay.proj.entryBlkT.params.val lay.extLayout s₀ t₀) :
-    WholeFunctionLink runtime source target s₀ t₀ edit hwf.soleUse :=
-  hoistZero_wholeFunctionLink hwf.soleUse lay (hoistStatic_layout lay hlink hwf) inv hentry
+    WholeFunctionLink runtime source target s₀ t₀ edit hsole :=
+  hoistZero_wholeFunctionLink hsole lay (hoistStatic_layout hsole lay hlink hwf) inv hentry
 
 /-- **End-to-End `Linked` Certificate (`hoistStatic_toLinked`):**
 Eliminates `HoistFuncStaticLayout` completely from `Linked`! -/
@@ -2626,14 +2791,15 @@ noncomputable def hoistStatic_toLinked {runtime : Runtime World} {source target 
     {s₀ t₀ : State World}
     {before after : ssa.SsaFunction} {facts next : opt.facts.Facts} {fi h : Usize}
     {edit : Hoist before after facts next fi h}
+    (hsole : SoleUseAtStart before h edit.index edit.parameter)
     (lay : HoistExtProgramLayout source target edit)
     (hlink : HoistLinkCompat lay)
     (hwf : HoistBeforeSsaWf edit)
-    (inv : HoistReachableInvariants runtime s₀ t₀ lay (hoistStatic_layout lay hlink hwf))
+    (inv : HoistReachableInvariants runtime s₀ t₀ lay (hoistStatic_layout hsole lay hlink hwf))
     (hentry : HoistStateRel edit lay.proj.baseBefore lay.proj.baseAfter
       lay.proj.entryBlkS.params.val lay.proj.entryBlkT.params.val lay.extLayout s₀ t₀) :
     Linked runtime source target s₀ t₀ edit :=
-  hoistZero_toLinked hwf.soleUse lay (hoistStatic_layout lay hlink hwf) inv hentry
+  hoistZero_toLinked hsole lay (hoistStatic_layout hsole lay hlink hwf) inv hentry
 
 /-- **End-to-End Refinement (`hoistStatic_refines`):**
 Full `Refines runtime source target s₀ t₀` with ZERO `HoistFuncStaticLayout` assumption! -/
@@ -2641,35 +2807,36 @@ theorem hoistStatic_refines {runtime : Runtime World} {source target : Program}
     {s₀ t₀ : State World}
     {before after : ssa.SsaFunction} {facts next : opt.facts.Facts} {fi h : Usize}
     {edit : Hoist before after facts next fi h}
+    (hsole : SoleUseAtStart before h edit.index edit.parameter)
     (lay : HoistExtProgramLayout source target edit)
     (hlink : HoistLinkCompat lay)
     (hwf : HoistBeforeSsaWf edit)
-    (inv : HoistReachableInvariants runtime s₀ t₀ lay (hoistStatic_layout lay hlink hwf))
+    (inv : HoistReachableInvariants runtime s₀ t₀ lay (hoistStatic_layout hsole lay hlink hwf))
     (hentry : HoistStateRel edit lay.proj.baseBefore lay.proj.baseAfter
       lay.proj.entryBlkS.params.val lay.proj.entryBlkT.params.val lay.extLayout s₀ t₀) :
     Refines runtime source target s₀ t₀ :=
-  hoistZero_refines hwf.soleUse lay (hoistStatic_layout lay hlink hwf) inv hentry
+  hoistZero_refines hsole lay (hoistStatic_layout hsole lay hlink hwf) inv hentry
 
 /-- **End-to-End Multi-Edit Loop Semantic Refinement (`hoistStatic_semantic_refinement_ext`):**
 Lifts the entire `BsmExt.opt.bsm.hoist_starts` loop on general `CoreToFullSsa.program` with ZERO
-external `HoistFuncStaticLayout` assumption! -/
+external `HoistFuncStaticLayout` assumption and ZERO duplicate `SoleUseAtStart` passing (Carbon #476 P3-3)! -/
 theorem hoistStatic_semantic_refinement_ext (runtime : Runtime World)
     {before after : ssa.SsaFunction} {facts next : opt.facts.Facts} {fi : Usize} {n : U32}
     (run : BsmExt.opt.bsm.hoist_starts before facts fi = ok (n, after, next))
     (program : ssa.SsaFunction → Program) (entry : ssa.SsaFunction → State World)
-    (evidence : ∀ {f g fx gx h} (edit : Hoist f g fx gx fi h),
-      SoleUseAtStart f h edit.index edit.parameter →
+    (evidence : ∀ {f g fx gx h} (edit : Hoist f g fx gx fi h)
+      (hsole : SoleUseAtStart f h edit.index edit.parameter),
       HasContextEdge f edit.position edit.marks edit.incoming →
       ∃ (lay : HoistExtProgramLayout (program f) (program g) edit)
         (hlink : HoistLinkCompat lay)
         (hwf : HoistBeforeSsaWf edit),
-        HoistReachableInvariants runtime (entry f) (entry g) lay (hoistStatic_layout lay hlink hwf) ∧
+        HoistReachableInvariants runtime (entry f) (entry g) lay (hoistStatic_layout hsole lay hlink hwf) ∧
         HoistStateRel edit lay.proj.baseBefore lay.proj.baseAfter
           lay.proj.entryBlkS.params.val lay.proj.entryBlkT.params.val lay.extLayout
           (entry f) (entry g)) :
     Refines runtime (program before) (program after) (entry before) (entry after) :=
   hoistZero_semantic_refinement_ext runtime run program entry fun edit hsole hctx => by
     obtain ⟨lay, hlink, hwf, inv, hentry⟩ := evidence edit hsole hctx
-    exact ⟨lay, hoistStatic_layout lay hlink hwf, inv, hentry⟩
+    exact ⟨lay, hoistStatic_layout hsole lay hlink hwf, inv, hentry⟩
 
 end BeamcProofs.Opt.Extracted.Bsm
