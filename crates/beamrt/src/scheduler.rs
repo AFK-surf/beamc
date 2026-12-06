@@ -204,15 +204,19 @@ pub const DEFAULT_SPIN_US: u64 = 50;
 /// cooperative `yield_now()` (`sched_yield`) so sibling threads and dirty workers are never
 /// starved while still avoiding futex sleep/wake overhead.
 const DIRTY_HANDOFF_SPIN_NS: u64 = 350_000;
-const DIRTY_HANDOFF_HOT_SPIN_NS: u64 = 30_000;
+const DIRTY_HANDOFF_HOT_SPIN_NS: u64 = 50_000;
 /// Maximum age (ns) of the most recent dirty-CPU push that qualifies for the extended handoff
 /// spin window (symmetric with `dirty::SHORT_JOB_LIMIT`, 2 ms). Long-running dirty NIFs fall
 /// back to the normal `spin_ns` window so schedulers do not repeatedly spin.
 const DIRTY_SHORT_JOB_LIMIT_NS: u64 = 2_000_000;
-/// Single-step wall-clock jump above which a spinning scheduler assumes real OS CFS
+/// Single-step wall-clock jump above which a hot-spinning scheduler assumes real OS CFS
 /// preemption / CPU oversubscription and immediately aborts spinning to park (80 us
 /// tolerates normal Linux timer IRQ / softirq jitter while catching ms-scale preemption).
 const SPIN_PREEMPT_THRESHOLD_NS: u64 = 80_000;
+/// Higher single-step wall-clock jump threshold during cooperative `yield_phase` (`yield_now()`):
+/// normal cooperative yields take ~10–300 us under moderate load, while a >1 ms stall indicates
+/// real CFS oversubscription and activates oversubscription backoff so the spinner releases its slot.
+const YIELD_CONTENTION_THRESHOLD_NS: u64 = 1_000_000;
 /// Cooldown (ns) after OS preemption during which a scheduler skips spinning and parks
 /// directly so preempted peers and dirty-CPU workers get the CPU instead.
 const SPIN_BACKOFF_COOLDOWN_NS: u64 = 5_000_000;
@@ -1690,7 +1694,7 @@ impl Scheduler {
         let now = rt.now_ns();
         // Direct mid-spin OS preemption on this scheduler (`self.spin_backoff_until_ns`),
         // runtime-wide oversubscription backoff (`rt.oversub`), or `config.spin_ns == 0`
-        // always skips spinning (including dirty-CPU handoff spin: spinning 250 us for a
+        // always skips spinning (including dirty-CPU handoff wait: waiting 350 us for a
         // dirty NIF on an oversubscribed host starves the dirty thread itself).
         // Consecutive spin-miss decay (`budget_ns == 0` on a quiet host) still permits bounded
         // `DIRTY_HANDOFF_SPIN_NS` when a short dirty-CPU job is actively in flight.
@@ -1757,13 +1761,23 @@ impl Scheduler {
         let mut prev_ns = now;
         let mut iter = 0u32;
         let mut preempted = false;
-        let hot_deadline = base_deadline.max(now + DIRTY_HANDOFF_HOT_SPIN_NS);
+        // During dirty-CPU handoff, switch from hot `spin_loop()` to cooperative `yield_now()`
+        // after `DIRTY_HANDOFF_HOT_SPIN_NS` (50 us, aligned with `DEFAULT_SPIN_US`), independent
+        // of any larger custom `BEAMRT_SPIN_US` so dirty waits stay cooperative.
+        let hot_deadline = if dirty_handoff {
+            now + DIRTY_HANDOFF_HOT_SPIN_NS
+        } else {
+            base_deadline
+        };
         let mut yield_phase = false;
         loop {
             if self.work_available_at(rt, prev_ns) {
                 return SpinOutcome::FoundWork;
             }
             iter = iter.wrapping_add(1);
+            // Skip scheduler-side `epoll_wait(0)` while waiting on an in-flight dirty-CPU job:
+            // avoids redundant syscalls during dirty-NIF loops while `beamrt-io` continues
+            // polling sockets independently.
             if !dirty_handoff && iter & 15 == 0 && crate::io_poller::poll_nonblocking(self.id) {
                 return SpinOutcome::FoundWork;
             }
@@ -1773,7 +1787,12 @@ impl Scheduler {
                     return SpinOutcome::FoundWork;
                 }
                 let cur = rt.now_ns();
-                if !yield_phase && cur.saturating_sub(prev_ns) > SPIN_PREEMPT_THRESHOLD_NS {
+                let step_limit = if yield_phase {
+                    YIELD_CONTENTION_THRESHOLD_NS
+                } else {
+                    SPIN_PREEMPT_THRESHOLD_NS
+                };
+                if cur.saturating_sub(prev_ns) > step_limit {
                     self.spin_backoff_until_ns
                         .store(cur + SPIN_BACKOFF_COOLDOWN_NS, Ordering::Relaxed);
                     rt.oversub.note_oversubscription(cur);
@@ -4854,6 +4873,7 @@ mod tests {
         let done_tx = Arc::new(Mutex::new(Vec::<u64>::with_capacity(64)));
         let done_cb = Arc::clone(&done_tx);
         let sched_hits = Arc::new(AtomicUsize::new(0));
+        let io_hits = Arc::new(AtomicUsize::new(0));
         let responder = spawn_rust(
             move |p| {
                 while let Some(msg) = p.receive_any(Some(Duration::from_secs(5))) {
@@ -4876,7 +4896,8 @@ mod tests {
         let samples = 40usize;
         for i in 0..samples {
             let rx_cb = Arc::clone(&rx);
-            let hits_cb = Arc::clone(&sched_hits);
+            let sched_cb = Arc::clone(&sched_hits);
+            let io_cb = Arc::clone(&io_hits);
             let sent_ns = rt.now_ns();
             let fd = rx.lock().unwrap().as_raw_fd();
             crate::io_poller::for_fd(fd)
@@ -4885,10 +4906,12 @@ mod tests {
                     fd,
                     crate::io_poller::Interest::Read,
                     Box::new(move || {
-                        if std::thread::current().name().is_some_and(|n| {
-                            n.starts_with("beamrt-sched") || n.starts_with("beamrt-io")
-                        }) {
-                            hits_cb.fetch_add(1, Ordering::Relaxed);
+                        if let Some(name) = std::thread::current().name() {
+                            if name.starts_with("beamrt-sched") {
+                                sched_cb.fetch_add(1, Ordering::Relaxed);
+                            } else if name.starts_with("beamrt-io") {
+                                io_cb.fetch_add(1, Ordering::Relaxed);
+                            }
                         }
                         let mut buf = [0u8; 8];
                         let _ = rx_cb.lock().unwrap().read(&mut buf);
@@ -4926,19 +4949,27 @@ mod tests {
             samples,
             "mixed CPU-bound + I/O wakeup must lose zero wakeups"
         );
+        // Every callback must execute on a runtime I/O or scheduler thread (not the test thread).
+        // Scheduler-thread execution itself is deterministically pinned by
+        // `io_poller::tests::poll_nonblocking_delivers_ready_fd_on_caller_thread`, while here
+        // `beamrt-io` races on the same epoll fd so either runtime thread may legitimately win.
+        let sched_n = sched_hits.load(Ordering::Relaxed);
+        let io_n = io_hits.load(Ordering::Relaxed);
         assert_eq!(
-            sched_hits.load(Ordering::Relaxed),
+            sched_n + io_n,
             samples,
-            "all I/O wakeup callbacks must execute on beamrt-sched or beamrt-io threads"
+            "all I/O wakeup callbacks must execute on beamrt-sched ({sched_n}) or beamrt-io ({io_n}) threads"
         );
         lats.sort_unstable();
+        // With 40 samples, ceil(40 * 0.99) - 1 == 39 (the max sample); 500 ms is a CI-safe
+        // starvation guard against lost wakeups or scheduling stalls under host load.
         let p99_idx = ((lats.len() * 99).div_ceil(100))
             .saturating_sub(1)
             .min(lats.len() - 1);
         let p99_ns = lats[p99_idx];
         assert!(
             p99_ns < 500_000_000,
-            "mixed CPU-bound + I/O wakeup p99 latency too high: {} us",
+            "mixed CPU-bound + I/O wakeup p99 (max of {samples}) latency too high: {} us",
             p99_ns / 1000
         );
     }

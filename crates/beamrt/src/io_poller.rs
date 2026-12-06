@@ -317,6 +317,11 @@ pub(crate) fn may_deliver() -> bool {
 /// Lock-free fast-path bailouts:
 /// - Returns `false` immediately (0 syscalls) when `PENDING_WORK == 0`, when `POLLERS` has
 ///   not been initialized yet, or when another scheduler is already peeking the same shard.
+///
+/// Note on level-triggered (`InetPersistent`) watches: because `beamrt-io` also waits on
+/// the same epoll fd, a duplicate LT notification may occasionally return `true` even when
+/// `Driver::ready_persistent` drops it as already delivered; the caller simply re-checks
+/// its run queue once, which is benign and preserves lock-free wakeup safety.
 #[cfg(target_os = "linux")]
 pub(crate) fn poll_nonblocking(sched_id: usize) -> bool {
     if !may_deliver() {
