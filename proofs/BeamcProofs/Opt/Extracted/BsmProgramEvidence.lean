@@ -6,7 +6,7 @@ import BeamcProofs.Opt.Extracted.BsmWholeFunction
 This module constructs `extLayout : Relocation`, entry states, and a **zero-per-point-hypothesis**
 discharge of `HoistWholeFunctionEvidence.onExternal` for any single-function replacement
 (`targetCore` replacing `sourceCore.functions[fi]` from `before` to `after`) projected through
-`CoreToFullSsa.program`, with **0 Rust / 0 `BeamcCore/**` / 0 `*Cbv`** dependencies:
+`CoreToFullSsa.program`, with **0 Rust / 0 `BeamcCore/**` edits / 0 `*Cbv` transitive dependencies**:
 
 1. `hoistExtRelocation` (`extLayout`) & `hoistRelocPc`: exact PC relocation across all external
    functions (identity outside `modAtom` and before `fi`, shifted by `lenBefore → lenAfter`
@@ -21,10 +21,10 @@ discharge of `HoistWholeFunctionEvidence.onExternal` for any single-function rep
    routing calls into `fi` through `HoistCalleeEntry.toOptimized` (via `valuesExcept_entry_regs`),
    calls to external functions through `HoistCalleeEntry.toExternal`, exports/builtins/undef
    through `HoistInvokeExportCompat`, and `.prim` through `FullPassSound.Licm.primitive_budget`.
-4. `hoistProgram_entry_external`, `hoistProgram_entry_optimized`, `hoistProgram_predHoisted_of_edit`,
-   and `hoistProgram_wholeFunctionLink` / `hoistProgram_refines` / `hoistProgram_toLinked`:
-   assembles `WholeFunctionLink` and `Refines runtime source target s₀ t₀` with `onExternal` and
-   `entry` completely eliminated.
+4. `hoistProgram_entry_external`, `hoistProgram_entry_optimized`, `hoistProgram_predHoisted_of_plainPred`,
+   `HoistInFunctionCallbacks`, and `hoistProgram_wholeFunctionLink` / `hoistProgram_refines` /
+   `hoistProgram_toLinked`: assembles `WholeFunctionLink` and `Refines runtime source target s₀ t₀`
+   with `onExternal` and `entry` completely eliminated.
 -/
 
 namespace BeamcProofs.Opt.Extracted.Bsm
@@ -429,7 +429,10 @@ theorem hoistRelocatedBlock_of_coreTerm
 
 /-- Whole-program structural layout for a single-function `Hoist` replacement projected through
 `CoreToFullSsa.program`: captures `HoistFuncProjection`, SSA entry disjointness (`h ≥ 1`),
-export/fun-table relocation, and external block relocation (`HoistRelocatedBlock`).
+export/fun-table relocation (under the natural preconditions that `external` does not return
+`.function pc` with `pc ≥ proj.baseBefore` inside `proj.modAtom` and that `sourceCore.exports`
+entries targeting `fi` satisfy `arity ≤ entryBlkS.params.val.length`), and external block
+relocation (`HoistRelocatedBlock`).
 All per-point `onExternal` simulation obligations are derived constructively from this bundle! -/
 structure HoistExtProgramLayout (source target : Program)
     {before after : ssa.SsaFunction} {facts next : opt.facts.Facts} {fi h : Usize}
@@ -442,7 +445,6 @@ structure HoistExtProgramLayout (source target : Program)
   sourceProjection : CoreToFullSsa.program sourceCore external = some source
   targetProjection : CoreToFullSsa.program targetCore external = some target
   proj : HoistFuncProjection source target edit
-  entryParamsEq : proj.entryBlkT.params = proj.entryBlkS.params
   restOther : ∀ id, id ≠ edit.result → edit.rest.val[id.val]?.getD id = id
   resNotInEntry : edit.result ∉ proj.entryBlkS.params.val
   paramNotInEntry : edit.parameter ∉ proj.entryBlkS.params.val
@@ -472,6 +474,23 @@ structure HoistExtProgramLayout (source target : Program)
       HoistRelocatedBlock proj.modAtom proj.baseBefore proj.baseAfter
         proj.arrS.size proj.arrT.size proj.entryBlkS.params.val.length pS pT blkS blkT
 
+/-- Derived entry-block parameter equality (no longer a redundant field on `HoistExtProgramLayout`):
+follows directly from `proj.entryS`, `proj.entryT`, and `proj.blkParamsEq 0#u32`. -/
+theorem HoistExtProgramLayout.entryParamsEq {source target : Program}
+    {before after : ssa.SsaFunction} {facts next : opt.facts.Facts} {fi h : Usize}
+    {edit : Hoist before after facts next fi h}
+    (lay : HoistExtProgramLayout source target edit) :
+    lay.proj.entryBlkT.params = lay.proj.entryBlkS.params := by
+  have h0S : before.blocks.val[(0#u32 : ssa.BlockId).val]? = some lay.proj.entryBlkS := by
+    change before.blocks.val[0]? = some lay.proj.entryBlkS
+    simpa only [List.head?_eq_getElem?] using lay.proj.entryS
+  have h0T : after.blocks.val[(0#u32 : ssa.BlockId).val]? = some lay.proj.entryBlkT := by
+    change after.blocks.val[0]? = some lay.proj.entryBlkT
+    simpa only [List.head?_eq_getElem?] using lay.proj.entryT
+  obtain ⟨blkT, hblkT, hparams⟩ := lay.proj.blkParamsEq 0#u32 lay.proj.entryBlkS h0S
+  cases Option.some.inj (h0T.symm.trans hblkT)
+  exact hparams
+
 /-- The canonical external `Relocation` induced by `HoistExtProgramLayout`. -/
 def HoistExtProgramLayout.extLayout {source target : Program}
     {before after : ssa.SsaFunction} {facts next : opt.facts.Facts} {fi h : Usize}
@@ -495,8 +514,8 @@ theorem hoistProgram_calleeEntry {source target : Program}
     HoistCalleeEntry edit lay.proj.baseBefore lay.proj.baseAfter
       lay.proj.entryBlkS.params.val lay.proj.entryBlkT.params.val lay.extLayout
       ⟨m, sp⟩ ⟨m, tp⟩ args := by
-  rcases htgt with ⟨_, rfl, rfl, hlen⟩ | hpts
-  · refine HoistCalleeEntry.toOptimized rfl rfl rfl ?_
+  rcases htgt with ⟨hmod, rfl, rfl, hlen⟩ | hpts
+  · refine HoistCalleeEntry.toOptimized rfl (hmod.trans lay.proj.modAtomEq) rfl rfl ?_
     rw [lay.entryParamsEq]
     exact valuesExcept_entry_regs edit lay.proj.mapRes lay.restOther
       lay.resNotInEntry lay.paramNotInEntry hlen
@@ -802,7 +821,7 @@ theorem hoistProgram_entry_optimized {source target : Program}
       lay.proj.entryBlkS.params.val lay.proj.entryBlkT.params.val lay.extLayout
       ⟨⟨⟨lay.proj.modAtom, lay.proj.baseBefore⟩, fun i => args[i]?, [], none⟩, [], procS⟩
       ⟨⟨⟨lay.proj.modAtom, lay.proj.baseAfter⟩, fun i => args[i]?, [], none⟩, [], procT⟩ :=
-    ⟨rfl, .nil, rfl, rfl, rfl⟩
+    ⟨rfl, .nil, rfl, rfl, rfl, lay.proj.modAtomEq⟩
   refine HoistStateRel.main 0 0 hmeta hproc ?_ ?_ ?_
   · simp only [CoreToFullSsa.blockPc, List.take_zero, List.foldl_nil, Nat.add_zero]
   · simp only [CoreToFullSsa.blockPc, List.take_zero, List.foldl_nil, Nat.not_lt_zero,
@@ -838,7 +857,8 @@ theorem hoistProgram_paramNotAliased_prefix {source target : Program}
   exact hneParam
 
 /-- Constructive `HoistPredHoistedSite` builder for any plain predecessor `pred` of header `h`:
-automatically discharges `otherPres` (via `hoistProgram_tablePreservesDst`), `paramNotAliased`
+automatically discharges `hpidxHdr`/`hparamAt`/`hparamLast` (via `last_parameter_shape edit.sourceSlot edit.slotPresent`),
+`otherPres` (via `hoistProgram_tablePreservesDst`), `paramNotAliased`
 (via `hoistProgram_paramNotAliased_prefix`), `hdrS`/`hdrT`/`paramsEq`/`hdrParams` (via
 `edit.atHeader` + `lay.proj.blkParamsEq`), and `nmRest` (via `lay.restOther`). -/
 theorem hoistProgram_predHoisted_of_plainPred {source target : Program}
@@ -865,13 +885,16 @@ theorem hoistProgram_predHoisted_of_plainPred {source target : Program}
     (hprojS : CoreToFullSsa.term before lay.proj.baseBefore lay.proj.entryBlkS.params.val lay.proj.localBefore blkS.term lay.proj.linkBefore = some ftS)
     (hprojT : CoreToFullSsa.term after lay.proj.baseAfter lay.proj.entryBlkT.params.val lay.proj.localAfter tm' lay.proj.linkAfter = some ftT)
     (hexempt : ∀ u ∈ us.val, u ≠ edit.parameter → ¬ HoistExemptBy before edit inFail u)
-    (hpidxHdr : edit.position.val < edit.block.params.val.length)
-    (hparamAt : edit.block.params.val[edit.position.val]'hpidxHdr = edit.parameter)
-    (hparamLast : ∀ j (hj : j < edit.block.params.val.length), edit.position.val < j →
-      edit.block.params.val[j]'hj ≠ edit.parameter)
     (hresNotParam : edit.result ∉ edit.block.params.val)
     (hhCast : (UScalar.cast .U32 h : ssa.BlockId).val = h.val) :
     HoistPredHoistedSite source target edit lay.proj inFail pred row origArg nm := by
+  obtain ⟨hposAt, hposLast⟩ := last_parameter_shape edit.sourceSlot edit.slotPresent
+  simp only [BeamcProofs.Ssa.deref_val] at hposAt hposLast
+  obtain ⟨hpidxHdr, hparamAt⟩ := List.getElem?_eq_some_iff.mp hposAt
+  have hparamLast : ∀ j (hj : j < edit.block.params.val.length), edit.position.val < j →
+      edit.block.params.val[j]'hj ≠ edit.parameter := by
+    intro j hj hgt heq
+    exact hposLast j hgt ((List.getElem?_eq_getElem hj).trans (congrArg some heq))
   have hhdrS : before.blocks.val[(UScalar.cast .U32 h : ssa.BlockId).val]? = some edit.block := by
     rw [hhCast]; exact edit.atHeader
   obtain ⟨hdrBlkT, hhdrT, hparamsEq⟩ := lay.proj.blkParamsEq (UScalar.cast .U32 h) edit.block hhdrS
@@ -883,10 +906,55 @@ theorem hoistProgram_predHoisted_of_plainPred {source target : Program}
     hresNotParam (heq ▸ List.getElem_mem hj)
   exact hoistProgram_tablePreservesDst lay hneRes hneParam
 
-/-- **Whole-Function Link with `onExternal` Completely Eliminated (`hoistProgram_wholeFunctionLink`):**
-Builds `WholeFunctionLink` from `HoistExtProgramLayout` + ONLY the in-function callbacks
-(`onMain`, `onPredHoisted`, `onHeaderModule`, `onFailureRegion`). Every external step in the
-entire linked `CoreToFullSsa.program` is discharged automatically by `hoistProgram_onExternal`. -/
+/-- Bundled in-function callbacks remaining after `HoistExtProgramLayout` eliminates `onExternal`
+and `entry` (used by `hoistProgram_wholeFunctionLink`, `hoistProgram_toLinked`, `hoistProgram_refines`). -/
+structure HoistInFunctionCallbacks (runtime : Runtime World) (source target : Program)
+    (s₀ t₀ : State World)
+    {before after : ssa.SsaFunction} {facts next : opt.facts.Facts} {fi h : Usize}
+    {edit : Hoist before after facts next fi h}
+    (lay : HoistExtProgramLayout source target edit) where
+  onMain : ∀ (b row : Nat) (s t : State World),
+    PairedReachable (step runtime source) (step runtime target) s₀ t₀ s t →
+    HoistFrameMeta edit lay.proj.baseBefore lay.proj.baseAfter
+      lay.proj.entryBlkS.params.val lay.proj.entryBlkT.params.val lay.extLayout s t →
+    SameProcess s.process t.process →
+    s.frame.point.pc = CoreToFullSsa.blockPc before lay.proj.baseBefore b + row →
+    t.frame.point.pc = CoreToFullSsa.blockPc after lay.proj.baseAfter b +
+      (if b = h.val ∧ edit.index.val < row then row - 1 else row) →
+    ValuesExcept edit.rest (HoistExemptMain before edit)
+      lay.proj.entryBlkS.params.val lay.proj.entryBlkT.params.val s.frame.regs t.frame.regs →
+    ∃ (bU : Usize), bU.val = b ∧
+      HoistMainOrFailureSite runtime source target edit lay.proj lay.extLayout false bU row s t
+  onPredHoisted : ∀ (inFail : Bool) (pred row : Nat) (origArg nm : ssa.ValId)
+    (pending : Option BitSlice) (origVal : FullVal) (addr : Nat) (s t : State World),
+    PairedReachable (step runtime source) (step runtime target) s₀ t₀ s t →
+    HoistFrameMeta edit lay.proj.baseBefore lay.proj.baseAfter
+      lay.proj.entryBlkS.params.val lay.proj.entryBlkT.params.val lay.extLayout s t →
+    HoistProcessRel pending s.process t.process →
+    StartedUpToReds s.process origVal addr t.process →
+    s.frame.point.pc = CoreToFullSsa.blockPc before lay.proj.baseBefore pred + row →
+    t.frame.point.pc = CoreToFullSsa.blockPc after lay.proj.baseAfter pred + (row + 1) →
+    ValuesExcept edit.rest (HoistExemptBy before edit inFail)
+      lay.proj.entryBlkS.params.val lay.proj.entryBlkT.params.val s.frame.regs t.frame.regs →
+    (CoreToFullSsa.operand lay.proj.entryBlkS.params.val origArg).read s.frame.regs = some origVal →
+    (CoreToFullSsa.operand lay.proj.entryBlkT.params.val nm).read t.frame.regs = some (.matchCtx addr) →
+    HoistPredHoistedSite source target edit lay.proj inFail pred row origArg nm
+  onFailureRegion : ∀ (b : Usize) (row : Nat) (s t : State World),
+    PairedReachable (step runtime source) (step runtime target) s₀ t₀ s t →
+    FailureReachable before h (UScalar.cast .Usize edit.fail) b →
+    HoistFrameMeta edit lay.proj.baseBefore lay.proj.baseAfter
+      lay.proj.entryBlkS.params.val lay.proj.entryBlkT.params.val lay.extLayout s t →
+    SameProcess s.process t.process →
+    s.frame.point.pc = CoreToFullSsa.blockPc before lay.proj.baseBefore b.val + row →
+    t.frame.point.pc = CoreToFullSsa.blockPc after lay.proj.baseAfter b.val + row →
+    ValuesExcept edit.rest (HoistExemptFailure before edit)
+      lay.proj.entryBlkS.params.val lay.proj.entryBlkT.params.val s.frame.regs t.frame.regs →
+    (b.val ≠ h.val) ∧
+      HoistMainOrFailureSite runtime source target edit lay.proj lay.extLayout true b row s t
+
+/-- **Whole-Function Link with `onExternal` and `onHeaderModule` Eliminated (`hoistProgram_wholeFunctionLink`):**
+Builds `WholeFunctionLink` from `HoistExtProgramLayout` + `HoistInFunctionCallbacks`. Every external
+step in the entire linked `CoreToFullSsa.program` is discharged automatically by `hoistProgram_onExternal`. -/
 def hoistProgram_wholeFunctionLink {runtime : Runtime World} {source target : Program}
     {s₀ t₀ : State World}
     {before after : ssa.SsaFunction} {facts next : opt.facts.Facts} {fi h : Usize}
@@ -895,60 +963,7 @@ def hoistProgram_wholeFunctionLink {runtime : Runtime World} {source target : Pr
     (lay : HoistExtProgramLayout source target edit)
     (hentry : HoistStateRel edit lay.proj.baseBefore lay.proj.baseAfter
       lay.proj.entryBlkS.params.val lay.proj.entryBlkT.params.val lay.extLayout s₀ t₀)
-    (onMain : ∀ (b row : Nat) (s t : State World),
-      PairedReachable (step runtime source) (step runtime target) s₀ t₀ s t →
-      HoistFrameMeta edit lay.proj.baseBefore lay.proj.baseAfter
-        lay.proj.entryBlkS.params.val lay.proj.entryBlkT.params.val lay.extLayout s t →
-      SameProcess s.process t.process →
-      s.frame.point.pc = CoreToFullSsa.blockPc before lay.proj.baseBefore b + row →
-      t.frame.point.pc = CoreToFullSsa.blockPc after lay.proj.baseAfter b +
-        (if b = h.val ∧ edit.index.val < row then row - 1 else row) →
-      ValuesExcept edit.rest (HoistExemptMain before edit)
-        lay.proj.entryBlkS.params.val lay.proj.entryBlkT.params.val s.frame.regs t.frame.regs →
-      ∃ (bU : Usize), bU.val = b ∧ s.currentModule = lay.proj.modAtom ∧
-        HoistMainOrFailureSite runtime source target edit lay.proj lay.extLayout false bU row s t)
-    (onPredHoisted : ∀ (inFail : Bool) (pred row : Nat) (origArg nm : ssa.ValId)
-      (pending : Option BitSlice) (origVal : FullVal) (addr : Nat) (s t : State World),
-      PairedReachable (step runtime source) (step runtime target) s₀ t₀ s t →
-      HoistFrameMeta edit lay.proj.baseBefore lay.proj.baseAfter
-        lay.proj.entryBlkS.params.val lay.proj.entryBlkT.params.val lay.extLayout s t →
-      HoistProcessRel pending s.process t.process →
-      StartedUpToReds s.process origVal addr t.process →
-      s.frame.point.pc = CoreToFullSsa.blockPc before lay.proj.baseBefore pred + row →
-      t.frame.point.pc = CoreToFullSsa.blockPc after lay.proj.baseAfter pred + (row + 1) →
-      ValuesExcept edit.rest (HoistExemptBy before edit inFail)
-        lay.proj.entryBlkS.params.val lay.proj.entryBlkT.params.val s.frame.regs t.frame.regs →
-      (CoreToFullSsa.operand lay.proj.entryBlkS.params.val origArg).read s.frame.regs = some origVal →
-      (CoreToFullSsa.operand lay.proj.entryBlkT.params.val nm).read t.frame.regs = some (.matchCtx addr) →
-      s.currentModule = lay.proj.modAtom ∧
-        HoistPredHoistedSite source target edit lay.proj inFail pred row origArg nm)
-    (onHeaderModule : ∀ (k : Nat) (_hk : k ≤ edit.index.val)
-      (pending : Option BitSlice) (origVal : FullVal) (addr : Nat) (s t : State World),
-      PairedReachable (step runtime source) (step runtime target) s₀ t₀ s t →
-      HoistFrameMeta edit lay.proj.baseBefore lay.proj.baseAfter
-        lay.proj.entryBlkS.params.val lay.proj.entryBlkT.params.val lay.extLayout s t →
-      HoistProcessRel pending s.process t.process →
-      StartedUpToReds s.process origVal addr t.process →
-      s.frame.point.pc = CoreToFullSsa.blockPc before lay.proj.baseBefore h.val + k →
-      t.frame.point.pc = CoreToFullSsa.blockPc after lay.proj.baseAfter h.val + k →
-      ValuesExcept edit.rest (HoistExemptPrefix before edit)
-        lay.proj.entryBlkS.params.val lay.proj.entryBlkT.params.val s.frame.regs t.frame.regs →
-      (CoreToFullSsa.operand lay.proj.entryBlkS.params.val edit.parameter).read s.frame.regs = some origVal →
-      (CoreToFullSsa.operand lay.proj.entryBlkT.params.val edit.parameter).read t.frame.regs = some (.matchCtx addr) →
-      s.currentModule = lay.proj.modAtom)
-    (onFailureRegion : ∀ (b : Usize) (row : Nat) (s t : State World),
-      PairedReachable (step runtime source) (step runtime target) s₀ t₀ s t →
-      FailureReachable before h (UScalar.cast .Usize edit.fail) b →
-      HoistFrameMeta edit lay.proj.baseBefore lay.proj.baseAfter
-        lay.proj.entryBlkS.params.val lay.proj.entryBlkT.params.val lay.extLayout s t →
-      SameProcess s.process t.process →
-      s.frame.point.pc = CoreToFullSsa.blockPc before lay.proj.baseBefore b.val + row →
-      t.frame.point.pc = CoreToFullSsa.blockPc after lay.proj.baseAfter b.val + row →
-      ValuesExcept edit.rest (HoistExemptFailure before edit)
-        lay.proj.entryBlkS.params.val lay.proj.entryBlkT.params.val s.frame.regs t.frame.regs →
-      s.currentModule = lay.proj.modAtom ∧
-        (b.val ≠ h.val) ∧
-        HoistMainOrFailureSite runtime source target edit lay.proj lay.extLayout true b row s t) :
+    (cb : HoistInFunctionCallbacks runtime source target s₀ t₀ lay) :
     WholeFunctionLink runtime source target s₀ t₀ edit hsole :=
   hoistStateRel_wholeFunctionLink hsole
     { sourceCore := lay.sourceCore
@@ -961,10 +976,9 @@ def hoistProgram_wholeFunctionLink {runtime : Runtime World} {source target : Pr
       proj := lay.proj
       extLayout := lay.extLayout
       entry := hentry
-      onMain := onMain
-      onPredHoisted := onPredHoisted
-      onHeaderModule := onHeaderModule
-      onFailureRegion := onFailureRegion
+      onMain := cb.onMain
+      onPredHoisted := cb.onPredHoisted
+      onFailureRegion := cb.onFailureRegion
       onExternal := fun s t _ hframe _ hproc => hoistProgram_onExternal runtime lay s t hframe hproc }
 
 /-- Direct `Linked` certificate with `onExternal` completely eliminated. -/
@@ -976,62 +990,9 @@ def hoistProgram_toLinked {runtime : Runtime World} {source target : Program}
     (lay : HoistExtProgramLayout source target edit)
     (hentry : HoistStateRel edit lay.proj.baseBefore lay.proj.baseAfter
       lay.proj.entryBlkS.params.val lay.proj.entryBlkT.params.val lay.extLayout s₀ t₀)
-    (onMain : ∀ (b row : Nat) (s t : State World),
-      PairedReachable (step runtime source) (step runtime target) s₀ t₀ s t →
-      HoistFrameMeta edit lay.proj.baseBefore lay.proj.baseAfter
-        lay.proj.entryBlkS.params.val lay.proj.entryBlkT.params.val lay.extLayout s t →
-      SameProcess s.process t.process →
-      s.frame.point.pc = CoreToFullSsa.blockPc before lay.proj.baseBefore b + row →
-      t.frame.point.pc = CoreToFullSsa.blockPc after lay.proj.baseAfter b +
-        (if b = h.val ∧ edit.index.val < row then row - 1 else row) →
-      ValuesExcept edit.rest (HoistExemptMain before edit)
-        lay.proj.entryBlkS.params.val lay.proj.entryBlkT.params.val s.frame.regs t.frame.regs →
-      ∃ (bU : Usize), bU.val = b ∧ s.currentModule = lay.proj.modAtom ∧
-        HoistMainOrFailureSite runtime source target edit lay.proj lay.extLayout false bU row s t)
-    (onPredHoisted : ∀ (inFail : Bool) (pred row : Nat) (origArg nm : ssa.ValId)
-      (pending : Option BitSlice) (origVal : FullVal) (addr : Nat) (s t : State World),
-      PairedReachable (step runtime source) (step runtime target) s₀ t₀ s t →
-      HoistFrameMeta edit lay.proj.baseBefore lay.proj.baseAfter
-        lay.proj.entryBlkS.params.val lay.proj.entryBlkT.params.val lay.extLayout s t →
-      HoistProcessRel pending s.process t.process →
-      StartedUpToReds s.process origVal addr t.process →
-      s.frame.point.pc = CoreToFullSsa.blockPc before lay.proj.baseBefore pred + row →
-      t.frame.point.pc = CoreToFullSsa.blockPc after lay.proj.baseAfter pred + (row + 1) →
-      ValuesExcept edit.rest (HoistExemptBy before edit inFail)
-        lay.proj.entryBlkS.params.val lay.proj.entryBlkT.params.val s.frame.regs t.frame.regs →
-      (CoreToFullSsa.operand lay.proj.entryBlkS.params.val origArg).read s.frame.regs = some origVal →
-      (CoreToFullSsa.operand lay.proj.entryBlkT.params.val nm).read t.frame.regs = some (.matchCtx addr) →
-      s.currentModule = lay.proj.modAtom ∧
-        HoistPredHoistedSite source target edit lay.proj inFail pred row origArg nm)
-    (onHeaderModule : ∀ (k : Nat) (_hk : k ≤ edit.index.val)
-      (pending : Option BitSlice) (origVal : FullVal) (addr : Nat) (s t : State World),
-      PairedReachable (step runtime source) (step runtime target) s₀ t₀ s t →
-      HoistFrameMeta edit lay.proj.baseBefore lay.proj.baseAfter
-        lay.proj.entryBlkS.params.val lay.proj.entryBlkT.params.val lay.extLayout s t →
-      HoistProcessRel pending s.process t.process →
-      StartedUpToReds s.process origVal addr t.process →
-      s.frame.point.pc = CoreToFullSsa.blockPc before lay.proj.baseBefore h.val + k →
-      t.frame.point.pc = CoreToFullSsa.blockPc after lay.proj.baseAfter h.val + k →
-      ValuesExcept edit.rest (HoistExemptPrefix before edit)
-        lay.proj.entryBlkS.params.val lay.proj.entryBlkT.params.val s.frame.regs t.frame.regs →
-      (CoreToFullSsa.operand lay.proj.entryBlkS.params.val edit.parameter).read s.frame.regs = some origVal →
-      (CoreToFullSsa.operand lay.proj.entryBlkT.params.val edit.parameter).read t.frame.regs = some (.matchCtx addr) →
-      s.currentModule = lay.proj.modAtom)
-    (onFailureRegion : ∀ (b : Usize) (row : Nat) (s t : State World),
-      PairedReachable (step runtime source) (step runtime target) s₀ t₀ s t →
-      FailureReachable before h (UScalar.cast .Usize edit.fail) b →
-      HoistFrameMeta edit lay.proj.baseBefore lay.proj.baseAfter
-        lay.proj.entryBlkS.params.val lay.proj.entryBlkT.params.val lay.extLayout s t →
-      SameProcess s.process t.process →
-      s.frame.point.pc = CoreToFullSsa.blockPc before lay.proj.baseBefore b.val + row →
-      t.frame.point.pc = CoreToFullSsa.blockPc after lay.proj.baseAfter b.val + row →
-      ValuesExcept edit.rest (HoistExemptFailure before edit)
-        lay.proj.entryBlkS.params.val lay.proj.entryBlkT.params.val s.frame.regs t.frame.regs →
-      s.currentModule = lay.proj.modAtom ∧
-        (b.val ≠ h.val) ∧
-        HoistMainOrFailureSite runtime source target edit lay.proj lay.extLayout true b row s t) :
+    (cb : HoistInFunctionCallbacks runtime source target s₀ t₀ lay) :
     Linked runtime source target s₀ t₀ edit :=
-  (hoistProgram_wholeFunctionLink hsole lay hentry onMain onPredHoisted onHeaderModule onFailureRegion).toLinked
+  (hoistProgram_wholeFunctionLink hsole lay hentry cb).toLinked
 
 /-- End-to-end multi-step trace refinement `Refines runtime source target s₀ t₀` with
 `onExternal` completely eliminated. -/
@@ -1043,61 +1004,8 @@ theorem hoistProgram_refines {runtime : Runtime World} {source target : Program}
     (lay : HoistExtProgramLayout source target edit)
     (hentry : HoistStateRel edit lay.proj.baseBefore lay.proj.baseAfter
       lay.proj.entryBlkS.params.val lay.proj.entryBlkT.params.val lay.extLayout s₀ t₀)
-    (onMain : ∀ (b row : Nat) (s t : State World),
-      PairedReachable (step runtime source) (step runtime target) s₀ t₀ s t →
-      HoistFrameMeta edit lay.proj.baseBefore lay.proj.baseAfter
-        lay.proj.entryBlkS.params.val lay.proj.entryBlkT.params.val lay.extLayout s t →
-      SameProcess s.process t.process →
-      s.frame.point.pc = CoreToFullSsa.blockPc before lay.proj.baseBefore b + row →
-      t.frame.point.pc = CoreToFullSsa.blockPc after lay.proj.baseAfter b +
-        (if b = h.val ∧ edit.index.val < row then row - 1 else row) →
-      ValuesExcept edit.rest (HoistExemptMain before edit)
-        lay.proj.entryBlkS.params.val lay.proj.entryBlkT.params.val s.frame.regs t.frame.regs →
-      ∃ (bU : Usize), bU.val = b ∧ s.currentModule = lay.proj.modAtom ∧
-        HoistMainOrFailureSite runtime source target edit lay.proj lay.extLayout false bU row s t)
-    (onPredHoisted : ∀ (inFail : Bool) (pred row : Nat) (origArg nm : ssa.ValId)
-      (pending : Option BitSlice) (origVal : FullVal) (addr : Nat) (s t : State World),
-      PairedReachable (step runtime source) (step runtime target) s₀ t₀ s t →
-      HoistFrameMeta edit lay.proj.baseBefore lay.proj.baseAfter
-        lay.proj.entryBlkS.params.val lay.proj.entryBlkT.params.val lay.extLayout s t →
-      HoistProcessRel pending s.process t.process →
-      StartedUpToReds s.process origVal addr t.process →
-      s.frame.point.pc = CoreToFullSsa.blockPc before lay.proj.baseBefore pred + row →
-      t.frame.point.pc = CoreToFullSsa.blockPc after lay.proj.baseAfter pred + (row + 1) →
-      ValuesExcept edit.rest (HoistExemptBy before edit inFail)
-        lay.proj.entryBlkS.params.val lay.proj.entryBlkT.params.val s.frame.regs t.frame.regs →
-      (CoreToFullSsa.operand lay.proj.entryBlkS.params.val origArg).read s.frame.regs = some origVal →
-      (CoreToFullSsa.operand lay.proj.entryBlkT.params.val nm).read t.frame.regs = some (.matchCtx addr) →
-      s.currentModule = lay.proj.modAtom ∧
-        HoistPredHoistedSite source target edit lay.proj inFail pred row origArg nm)
-    (onHeaderModule : ∀ (k : Nat) (_hk : k ≤ edit.index.val)
-      (pending : Option BitSlice) (origVal : FullVal) (addr : Nat) (s t : State World),
-      PairedReachable (step runtime source) (step runtime target) s₀ t₀ s t →
-      HoistFrameMeta edit lay.proj.baseBefore lay.proj.baseAfter
-        lay.proj.entryBlkS.params.val lay.proj.entryBlkT.params.val lay.extLayout s t →
-      HoistProcessRel pending s.process t.process →
-      StartedUpToReds s.process origVal addr t.process →
-      s.frame.point.pc = CoreToFullSsa.blockPc before lay.proj.baseBefore h.val + k →
-      t.frame.point.pc = CoreToFullSsa.blockPc after lay.proj.baseAfter h.val + k →
-      ValuesExcept edit.rest (HoistExemptPrefix before edit)
-        lay.proj.entryBlkS.params.val lay.proj.entryBlkT.params.val s.frame.regs t.frame.regs →
-      (CoreToFullSsa.operand lay.proj.entryBlkS.params.val edit.parameter).read s.frame.regs = some origVal →
-      (CoreToFullSsa.operand lay.proj.entryBlkT.params.val edit.parameter).read t.frame.regs = some (.matchCtx addr) →
-      s.currentModule = lay.proj.modAtom)
-    (onFailureRegion : ∀ (b : Usize) (row : Nat) (s t : State World),
-      PairedReachable (step runtime source) (step runtime target) s₀ t₀ s t →
-      FailureReachable before h (UScalar.cast .Usize edit.fail) b →
-      HoistFrameMeta edit lay.proj.baseBefore lay.proj.baseAfter
-        lay.proj.entryBlkS.params.val lay.proj.entryBlkT.params.val lay.extLayout s t →
-      SameProcess s.process t.process →
-      s.frame.point.pc = CoreToFullSsa.blockPc before lay.proj.baseBefore b.val + row →
-      t.frame.point.pc = CoreToFullSsa.blockPc after lay.proj.baseAfter b.val + row →
-      ValuesExcept edit.rest (HoistExemptFailure before edit)
-        lay.proj.entryBlkS.params.val lay.proj.entryBlkT.params.val s.frame.regs t.frame.regs →
-      s.currentModule = lay.proj.modAtom ∧
-        (b.val ≠ h.val) ∧
-        HoistMainOrFailureSite runtime source target edit lay.proj lay.extLayout true b row s t) :
+    (cb : HoistInFunctionCallbacks runtime source target s₀ t₀ lay) :
     Refines runtime source target s₀ t₀ :=
-  (hoistProgram_wholeFunctionLink hsole lay hentry onMain onPredHoisted onHeaderModule onFailureRegion).refines
+  (hoistProgram_wholeFunctionLink hsole lay hentry cb).refines
 
 end BeamcProofs.Opt.Extracted.Bsm

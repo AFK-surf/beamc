@@ -3777,6 +3777,7 @@ inductive HoistContRel {before after : ssa.SsaFunction} {facts next : opt.facts.
     (extLayout : Relocation) : Continuation → Continuation → Prop where
   | inMain (b row : Nat) {cS cT : Continuation} (dsts : List ssa.ValId) :
       cS.frame.point.modAtom = cT.frame.point.modAtom →
+      cS.frame.point.modAtom = before.mod_atom.val →
       cS.frame.handlers = [] →
       cT.frame.handlers = [] →
       cS.frame.caught = cT.frame.caught →
@@ -3791,6 +3792,7 @@ inductive HoistContRel {before after : ssa.SsaFunction} {facts next : opt.facts.
   | inFailure (b : Usize) (row : Nat) {cS cT : Continuation} (dsts : List ssa.ValId) :
       FailureReachable before h (UScalar.cast .Usize edit.fail) b →
       cS.frame.point.modAtom = cT.frame.point.modAtom →
+      cS.frame.point.modAtom = before.mod_atom.val →
       cS.frame.handlers = [] →
       cT.frame.handlers = [] →
       cS.frame.caught = cT.frame.caught →
@@ -3817,8 +3819,8 @@ theorem hoistContRel_handlers_empty {before after : ssa.SsaFunction}
   | @cons cS cT _ _ head _ ih =>
     have hhead : cS.frame.handlers = [] ∧ cT.frame.handlers = [] := by
       cases head with
-      | inMain _ _ _ _ hs ht _ _ _ _ _ _ _ => exact ⟨hs, ht⟩
-      | inFailure _ _ _ _ _ hs ht _ _ _ _ _ _ _ => exact ⟨hs, ht⟩
+      | inMain _ _ _ _ _ hs ht _ _ _ _ _ _ _ => exact ⟨hs, ht⟩
+      | inFailure _ _ _ _ _ _ hs ht _ _ _ _ _ _ _ => exact ⟨hs, ht⟩
       | inExternal hca => exact ⟨hca.frame.sourceHandlers, hca.frame.targetHandlers⟩
     refine ⟨fun c hm => ?_, fun c hm => ?_⟩
     · rcases List.mem_cons.mp hm with rfl | hrest
@@ -3864,7 +3866,8 @@ def HoistFrameMeta {before after : ssa.SsaFunction} {facts next : opt.facts.Fact
   List.Forall₂ (HoistContRel edit baseBefore baseAfter beforeEntry afterEntry extLayout) s.stack t.stack ∧
   s.frame.handlers = [] ∧
   t.frame.handlers = [] ∧
-  s.frame.caught = t.frame.caught
+  s.frame.caught = t.frame.caught ∧
+  s.currentModule = before.mod_atom.val
 
 theorem HoistFrameMeta.advance {before after : ssa.SsaFunction} {facts next : opt.facts.Facts}
     {fi h : Usize} {edit : Hoist before after facts next fi h}
@@ -4621,14 +4624,14 @@ theorem hoistContRel_push_return {before after : ssa.SsaFunction}
         simp only [hbh, hgt, hgt1, and_self, ↓reduceIte]
         omega
       · simp only [hbh, false_and, ↓reduceIte, Nat.add_assoc]
-    exact HoistContRel.inMain b.val (row + 1) dsts hmeta.1 hmeta.2.2.1 hmeta.2.2.2.1 hmeta.2.2.2.2
+    exact HoistContRel.inMain b.val (row + 1) dsts hmeta.1 hmeta.2.2.2.2.2 hmeta.2.2.1 hmeta.2.2.2.1 hmeta.2.2.2.2.1
       hpcS' hpcT' hvals hdstS hdstT hpres
   | true =>
     have hne : b.val ≠ h.val := hnoShiftFail rfl
     have hpcT' : t.advance.frame.point.pc = CoreToFullSsa.blockPc after baseAfter b.val + (row + 1) := by
       simp only [State.advance, State.atPc, hpcT, hne, false_and, ↓reduceIte, Nat.add_assoc]
-    exact HoistContRel.inFailure b (row + 1) dsts (hfailReach rfl) hmeta.1 hmeta.2.2.1 hmeta.2.2.2.1
-      hmeta.2.2.2.2 hpcS' hpcT' hvals hdstS hdstT hpres
+    exact HoistContRel.inFailure b (row + 1) dsts (hfailReach rfl) hmeta.1 hmeta.2.2.2.2.2 hmeta.2.2.1 hmeta.2.2.2.1
+      hmeta.2.2.2.2.1 hpcS' hpcT' hvals hdstS hdstT hpres
 
 /-- **Direct `WholeFunctionSite.retainedControlInstr` Discharge (`main` & `failureRegion`):**
 Uniformly discharges ANY retained non-tail `.control` instruction at `(b, row)`
@@ -4729,7 +4732,7 @@ theorem hoistStateRel_return_match {runtime : Runtime World} {source : Program}
         unfold returnValues
         rw [hconsT]; dsimp only
         cases hhead with
-        | inMain b row dsts hmod hhS hhT hcaught hpcS hpcT hvals hdstS hdstT hpres =>
+        | inMain b row dsts hmod hmodSrc hhS hhT hcaught hpcS hpcT hvals hdstS hdstT hpres =>
           rw [hdstT, writeMany_eq_foldl]
           by_cases hlen : (dsts.map (CoreToFullSsa.slot afterEntry)).length = vals.length
           · simp only [hlen, ↓reduceIte]
@@ -4742,10 +4745,10 @@ theorem hoistStateRel_return_match {runtime : Runtime World} {source : Program}
               rw [hstepS]; unfold returnValues; rw [hnilS]; dsimp only; rw [hdstS, writeMany_eq_foldl]
               simp only [hlenS, ↓reduceIte]; rfl
             refine ⟨[], _, Steps.next hnextS (.refl _), rfl, ?_⟩
-            exact HoistStateRel.main b row ⟨hmod, htail, hhS, hhT, hcaught⟩ hproc hpcS hpcT
+            exact HoistStateRel.main b row ⟨hmod, htail, hhS, hhT, hcaught, hmodSrc⟩ hproc hpcS hpcT
               (hvals.foldl_write dsts vals hpres)
           · simp only [hlen, ↓reduceIte]; trivial
-        | inFailure b row dsts hreach hmod hhS hhT hcaught hpcS hpcT hvals hdstS hdstT hpres =>
+        | inFailure b row dsts hreach hmod hmodSrc hhS hhT hcaught hpcS hpcT hvals hdstS hdstT hpres =>
           rw [hdstT, writeMany_eq_foldl]
           by_cases hlen : (dsts.map (CoreToFullSsa.slot afterEntry)).length = vals.length
           · simp only [hlen, ↓reduceIte]
@@ -4758,7 +4761,7 @@ theorem hoistStateRel_return_match {runtime : Runtime World} {source : Program}
               rw [hstepS]; unfold returnValues; rw [hnilS]; dsimp only; rw [hdstS, writeMany_eq_foldl]
               simp only [hlenS, ↓reduceIte]; rfl
             refine ⟨[], _, Steps.next hnextS (.refl _), rfl, ?_⟩
-            exact HoistStateRel.failureRegion b row hreach ⟨hmod, htail, hhS, hhT, hcaught⟩ hproc hpcS hpcT
+            exact HoistStateRel.failureRegion b row hreach ⟨hmod, htail, hhS, hhT, hcaught, hmodSrc⟩ hproc hpcS hpcT
               (hvals.foldl_write dsts vals hpres)
           · simp only [hlen, ↓reduceIte]; trivial
         | inExternal hca =>

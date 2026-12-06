@@ -147,6 +147,7 @@ import BeamcProofs.Opt.FullPassSound
 import BeamcProofs.Opt.Extracted.BsmRefinement
 import BeamcProofs.Opt.Extracted.BsmWholeFunction
 import BeamcProofs.Opt.Extracted.BsmProgramEvidence
+import BeamcProofs.Opt.Extracted.BsmZeroCallback
 import BeamcProofs.Opt.Extracted.EscapeLastSend
 import BeamcProofs.Opt.Extracted.EscapeRefinement
 import BeamcProofs.Opt.Extracted.EscapeSanitizeSound
