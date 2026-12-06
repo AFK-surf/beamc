@@ -3226,7 +3226,7 @@ theorem matched_return_site {runtime : Runtime World} {core : ssa.SsaProgram}
     (sourceRead : s.frame.regs 0 = some value) (caller : s.stack ≠ []) :
     ∃ s' t', LiftGuard.sourceStep runtime source s = .next [] s' ∧
       ObservedSteps core runtime source program s t [] [] s' t' ∧
-      EmissionSpan (LiftSsaExt.step runtime program) t [] t' ∧
+      LiftSsaExt.step runtime program t = .next [] t' ∧
       StatesAgree core program s' t' := by
   have targetRead : (CoreToFullSsa.operand site.entry.params.val id).read t.frame.regs = some value :=
     (site.registers.1 0 inX id binding).symm.trans sourceRead
@@ -3245,9 +3245,10 @@ theorem matched_return_site {runtime : Runtime World} {core : ssa.SsaProgram}
         rw [sourceStack]
         cases saved
         simp_all only
-      obtain ⟨step, observed, span, next⟩ := matched_return runtime source program s t sourceAt targetAt
-        sourceRead targetRead sourceFrame targetStack targetMode agreement
-      exact ⟨_, _, step, observed, span, next⟩
+      obtain ⟨left, right⟩ := return_to_caller runtime source program s t sourceAt targetAt
+        sourceRead targetRead sourceFrame targetStack targetMode
+      exact ⟨_, _, left, ObservedSteps.pair_step left right rfl, right,
+        return_preserves_agreement s t value agreement sourceFrame targetStack targetMode⟩
 
 /-- The source handler end selected by the corresponding production opcode. -/
 def handlerEndInstruction (isCatch : Bool) (slot : Nat) : FullBeam.Instr :=
@@ -3583,7 +3584,7 @@ theorem matched_select {runtime : Runtime World} {source : LiftGuard.SourceProgr
 
 inductive LocalStepSite (runtime : Runtime World) (source : LiftGuard.SourceProgram) (program : LiftSsaExt.Program)
     {core : ssa.SsaProgram} (s t : State World) (site : FramePlacement core s.frame t.frame) : (width : Option Nat := none) → Prop
-  | registers : RegisterStepSite source s site → LocalStepSite runtime source program s t site
+  | registers : RegisterStepSite source s site → LocalStepSite runtime source program s t site (some 0)
   | data : DataStepSite runtime source program site → LocalStepSite runtime source program s t site
   | indirectWrite {sourceDst : Nat} {value : FullVal} {finish : Frame} :
       LiftIndirect.WriteSite runtime source program s t sourceDst value finish →
@@ -3610,7 +3611,7 @@ inductive LocalStepSite (runtime : Runtime World) (source : LiftGuard.SourceProg
       source.fetch s.frame.point = some (.reference (.ret (.reg 0))) →
       program.fetch t.frame.point = some (.reference
         (.control (.retMany [CoreToFullSsa.operand site.entry.params.val id]))) →
-      s.frame.regs 0 = some value → s.stack ≠ [] → LocalStepSite runtime source program s t site
+      s.frame.regs 0 = some value → s.stack ≠ [] → LocalStepSite runtime source program s t site (some 1)
   | jump {pc : Nat} {edge : FullSsa.Edge} {writes : List (Nat × FullVal)} :
       source.fetch s.frame.point = some (.reference (.jump pc)) →
       program.fetch t.frame.point = some (.reference (.control (.condBr (.constant (.bool true)) edge edge))) →
@@ -3726,7 +3727,7 @@ theorem LocalStepSite.simulate {runtime : Runtime World} {source : LiftGuard.Sou
     exact ⟨[], next, observed, span, agrees, trivial⟩
   | registers covered =>
     obtain ⟨steps, advance, agrees⟩ := covered.simulate agreement step
-    exact ⟨[], t, steps, .erased advance, agrees, trivial⟩
+    exact ⟨[], t, steps, .erased advance, agrees, .nil _⟩
   | indirectWrite writing destination =>
     obtain ⟨beam, raw, after, setup, frame, span⟩ := writing.step
     rw [beam] at step
@@ -3746,11 +3747,11 @@ theorem LocalStepSite.simulate {runtime : Runtime World} {source : LiftGuard.Sou
     obtain ⟨_, _, _, _, shape⟩ := normal_handler_end_result sourceAt uncaught step
     exact ⟨[], t, observed, .erased ⟨⟨_, sourceAt⟩, by rw [shape]⟩, agrees, trivial⟩
   | returning binding inX sourceAt targetAt sourceRead caller =>
-    obtain ⟨left, right, ran, observed, span, agrees⟩ := matched_return_site agreement site
+    obtain ⟨left, right, ran, observed, targetStep, agrees⟩ := matched_return_site agreement site
       binding inX sourceAt targetAt sourceRead caller
     rw [ran] at step
     cases step
-    exact ⟨[], right, observed, .emitted span, agrees, trivial⟩
+    exact ⟨[], right, observed, .emitted (.single targetStep), agrees, .cons targetStep (.nil _)⟩
   | jump sourceAt targetAt arguments destination =>
     obtain ⟨_, raw, _, next, ran, observed, span, agrees⟩ :=
       matched_jump runtime source program s t _ _ sourceAt targetAt arguments agreement destination
