@@ -9,7 +9,7 @@ open BeamcProofs.Opt.Extracted
 open BeamcProofs.Opt.Extracted.RebaseLiterals (RebasedInstr)
 open BeamcProofs.Opt.Escape (loop_success)
 
-private theorem register_value_eq {base delta : U32} {source shifted : FnLift}
+theorem register_value_eq {base delta : U32} {source shifted : FnLift}
     {input shiftedInput : LiftInput} (paired : RelatedStates base delta source shifted)
     (sameCode : input.m = shiftedInput.m) (reg : U32) (index : Usize) :
     FnLift.reg_val source input reg index = FnLift.reg_val shifted shiftedInput reg index := by
@@ -21,15 +21,6 @@ private theorem register_value_eq {base delta : U32} {source shifted : FnLift}
   cases result <;> simp [core.result.Result.map_err,
     FnLift.reg_val.closure.Insts.CoreOpsFunctionFnOnceTupleRegisterReadErrorCompileError.call_once,
     FnLift.register_error, FnLift.err, sameCode]
-
-private theorem checked_eq_relocates {base delta : U32}
-    {left right : FnLift → Result (core.result.Result α CompileError)}
-    (same : ∀ {source shifted}, RelatedStates base delta source shifted → left source = right shifted) :
-    RelocatingStep base delta (fun s => checkedStep (left s) s) (fun s => checkedStep (right s) s) :=
-  relocating_checked (left := left) (right := right) (by
-    intro _ _ _ _ paired run movedRun
-    rw [← same paired] at movedRun
-    exact core.result.Result.Ok.inj (Result.ok_injective (movedRun.symm.trans run)))
 
 private theorem tail_after_eq {base delta : U32} {source shifted : FnLift}
     {input shiftedInput : LiftInput} (paired : RelatedStates base delta source shifted)
@@ -65,31 +56,6 @@ private theorem close_call_parts {state after : FnLift} {target : ssa.lift.CallT
   rw [closed, bind_ok]
   exact congrArg ok result.2
 
-private def keepResult (state : FnLift) (target : ssa.lift.CallTarget)
-    (args : alloc.vec.Vec ssa.ValId) (edge : Option ssa.BlockId) (dst : ssa.ValId)
-    (result : α) : LiftResult α := do
-  let ins ← ssa.lift.call_instr dst target args edge
-  let emitted ← FnLift.emit state ins
-  let cleared ← FnLift.clobber_x emitted
-  let (_, write) ← alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice (Option ssa.ValId))
-    cleared.regs 0#usize
-  ok (.Ok result, { cleared with regs := write (some dst) })
-
-private theorem keep_result_parts {state after : FnLift} {target : ssa.lift.CallTarget}
-    {args : alloc.vec.Vec ssa.ValId} {edge : Option ssa.BlockId} {dst : ssa.ValId} {result value : α}
-    (run : keepResult state target args edge dst result = ok (.Ok value, after)) :
-    value = result ∧ keepCall state target args edge dst = ok (.Ok (), after) := by
-  unfold keepResult at run
-  unfold keepCall
-  obtain ⟨ins, built, run⟩ := (bind_eq_ok _ _ _).mp run
-  obtain ⟨emitted, emittedRun, run⟩ := (bind_eq_ok _ _ _).mp run
-  obtain ⟨cleared, clobbered, run⟩ := (bind_eq_ok _ _ _).mp run
-  obtain ⟨⟨_, _⟩, indexed, run⟩ := (bind_eq_ok _ _ _).mp run
-  have output := Prod.mk.inj (Result.ok_injective run)
-  refine ⟨(core.result.Result.Ok.inj output.1).symm, ?_⟩
-  rw [built, bind_ok, emittedRun, bind_ok, clobbered, bind_ok, indexed, bind_ok]
-  exact congrArg (fun s => ok (core.result.Result.Ok (E := CompileError) (), s)) output.2
-
 private def keepIndirect (state : FnLift) (input : LiftInput) (target : ssa.lift.CallTarget)
     (args : alloc.vec.Vec ssa.ValId) (index : Usize) (result : α) : LiftResult α :=
   continueLift (FnLift.exc_edge state input index) fun edge ready => do
@@ -110,9 +76,7 @@ private theorem keep_indirect_relocates {base delta : U32} {input shiftedInput :
   obtain ⟨⟨_, _⟩, created, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨⟨_, _⟩, movedCreated, movedRun⟩ := (bind_eq_ok _ _ _).mp movedRun
   obtain ⟨rfl, paired⟩ := new_value_relocated paired created movedCreated
-  obtain ⟨rfl, finished⟩ := keep_result_parts run
-  obtain ⟨rfl, movedFinished⟩ := keep_result_parts movedRun
-  exact ⟨rfl, keep_call_relocated paired finished movedFinished⟩
+  exact keep_result_relocated paired run movedRun
 
 private def callClosure (state : FnLift) (input : LiftInput) (closure : ssa.ValId)
     (arity : U32) (index block : Usize) : LiftResult Usize :=
@@ -188,7 +152,7 @@ private theorem lift_fun_call_eq (input : LiftInput) (operands : Slice beam.Beam
     change Std.bind (ok ()) _ = _
     rw [bind_ok]
     simp only [beam.opcodes.OP_CALL_FUN, readClosure, callClosure, closeCall,
-      keepIndirect, keepResult, checkedStep, continueLift, alloc.vec.Vec.deref_mut, bind_ok, lift,
+      keepIndirect, keepResult, keepX0, checkedStep, continueLift, alloc.vec.Vec.deref_mut, bind_ok, lift,
       Std.bind_assoc, Bool.false_eq_true, ite_false, ite_true,
       ite_eq_right (by decide : (178#u16) ≠ 75#u16)]
     repeat' first
@@ -249,7 +213,7 @@ private theorem lift_apply_eq (input : LiftInput) (operands : Slice beam.BeamArg
       applyIndirect input operands tail index state := by
   cases tail <;> simp only [applyOpcode, Bool.false_eq_true, ite_false, ite_true] <;>
     unfold FnLift.lift_apply_or_make_fun <;> beamc_lift_reduce_head <;>
-    simp only [applyIndirect, checkedStep, continueLift, keepIndirect, keepResult,
+    simp only [applyIndirect, checkedStep, continueLift, keepIndirect, keepResult, keepX0,
       ssa.lift.call_instr, Std.bind_assoc, bind_ok, lift, Bool.false_eq_true, ite_false, ite_true]
   all_goals repeat' first
     | rfl
@@ -394,17 +358,9 @@ theorem indirect_dispatch_relocated {base delta : U32} {source shifted after mov
   cases kind with
   | closure typed => exact read_closure_relocates sameCode sameContext prepared _ typed index block paired run movedRun
   | apply tail =>
-    exact relocating_continue (apply_indirect_relocates sameCode ins.args.deref tail index) (by
-      intro _ _ _ _ _ _ _ paired run movedRun
-      obtain ⟨skipEq, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
-      obtain ⟨movedSkipEq, rfl⟩ := Prod.mk.inj (Result.ok_injective movedRun)
-      exact ⟨core.result.Result.Ok.inj (movedSkipEq.symm.trans skipEq), paired⟩) paired run movedRun
+    exact relocating_continue (apply_indirect_relocates sameCode ins.args.deref tail index) (fun _ => done_step_relocates 0#usize) paired run movedRun
   | makeFun =>
-    exact relocating_continue (make_closure_relocates sameCode sameContext prepared ins.args.deref index) (by
-      intro _ _ _ _ _ _ _ paired run movedRun
-      obtain ⟨skipEq, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
-      obtain ⟨movedSkipEq, rfl⟩ := Prod.mk.inj (Result.ok_injective movedRun)
-      exact ⟨core.result.Result.Ok.inj (movedSkipEq.symm.trans skipEq), paired⟩) paired run movedRun
+    exact relocating_continue (make_closure_relocates sameCode sameContext prepared ins.args.deref index) (fun _ => done_step_relocates 0#usize) paired run movedRun
 
 private abbrev NilCursor := FnLift × U32
 
@@ -703,13 +659,6 @@ private theorem trim_frame_relocates {base delta : U32} {input shiftedInput : Li
   obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective done)
   obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective movedDone)
   exact ⟨rfl, apply_hstack_relocated (with_registers_relocated paired regs) applied movedApplied⟩
-
-private theorem done_step_relocates {base delta : U32} (result : α) :
-    RelocatingStep base delta (fun s => ok (.Ok result, s)) (fun s => ok (.Ok result, s)) := by
-  intro source shifted after movedAfter value movedValue paired run movedRun
-  obtain ⟨first, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
-  obtain ⟨second, rfl⟩ := Prod.mk.inj (Result.ok_injective movedRun)
-  exact ⟨core.result.Result.Ok.inj (second.symm.trans first), paired⟩
 
 private def swapOperands (input : LiftInput) (operands : Slice beam.BeamArg)
     (index : Usize) (state : FnLift) : LiftResult Unit := do
