@@ -20,7 +20,7 @@ enum Descriptor {
 
 pub(crate) struct SocketFd {
     fd: Descriptor,
-    poller: Option<&'static io_poller::Poller>,
+    poller: std::sync::OnceLock<&'static io_poller::Poller>,
 }
 
 impl SocketFd {
@@ -39,7 +39,7 @@ impl SocketFd {
         }
         Ok(Self {
             fd: Descriptor::Owned(fd),
-            poller: None,
+            poller: std::sync::OnceLock::new(),
         })
     }
 
@@ -52,7 +52,10 @@ impl SocketFd {
         } else {
             Descriptor::Borrowed(raw)
         };
-        let socket = Self { fd, poller: None };
+        let socket = Self {
+            fd,
+            poller: std::sync::OnceLock::new(),
+        };
         socket.get_int(libc::SOL_SOCKET, libc::SO_TYPE)?;
         set_nonblocking(socket.as_raw_fd())?;
         Ok(socket)
@@ -79,44 +82,52 @@ impl SocketFd {
         fd.try_clone()
     }
 
-    pub(crate) fn watch(&mut self, interest: Interest, cb: Callback) -> io::Result<()> {
+    pub(crate) fn watch(&self, interest: Interest, cb: Callback) -> io::Result<()> {
         let poller = io_poller::for_fd(self.as_raw_fd())?;
         poller.watch(self.as_raw_fd(), interest, cb)?;
-        self.poller = Some(poller);
+        let _ = self.poller.set(poller);
         Ok(())
     }
 
     pub(super) fn watch_inet(
-        &mut self,
+        &self,
         interest: Interest,
         driver: std::sync::Weak<prim_inet::Driver>,
         id: u64,
     ) -> io::Result<()> {
         let poller = io_poller::for_fd(self.as_raw_fd())?;
         poller.watch_inet(self.as_raw_fd(), interest, driver, id)?;
-        self.poller = Some(poller);
+        let _ = self.poller.set(poller);
         Ok(())
     }
 
     pub(super) fn watch_inet_persistent(
-        &mut self,
+        &self,
         interest: Interest,
         driver: std::sync::Weak<prim_inet::Driver>,
         id: u64,
     ) -> io::Result<()> {
         let poller = io_poller::for_fd(self.as_raw_fd())?;
         poller.watch_inet_persistent(self.as_raw_fd(), interest, driver, id)?;
-        self.poller = Some(poller);
+        let _ = self.poller.set(poller);
         Ok(())
     }
 
     pub(crate) fn cancel(&self, interest: Interest) -> bool {
         self.poller
+            .get()
+            .copied()
             .is_some_and(|poller| poller.cancel(self.as_raw_fd(), interest))
     }
 
     pub(crate) fn detach(&mut self) {
         if let Some(poller) = self.poller.take() {
+            poller.stop(self.as_raw_fd());
+        }
+    }
+
+    pub(super) fn detach_shared(&self) {
+        if let Some(poller) = self.poller.get().copied() {
             poller.stop(self.as_raw_fd());
         }
     }
