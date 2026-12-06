@@ -1661,7 +1661,7 @@ fn collect_inner(
         ));
         p.heap.old_bin_vheap_words = 0;
     }
-    for obj in c.to.spill.take_mso() {
+    for &obj in c.to.spill.take_mso().as_slice() {
         young_live_binary_words =
             young_live_binary_words.saturating_add(unsafe { heap::offheap_binary_words(obj) });
         p.heap.mso.push(obj);

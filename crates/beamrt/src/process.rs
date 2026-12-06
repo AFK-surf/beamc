@@ -310,11 +310,11 @@ impl ProcHeap {
         if frag.is_empty() {
             return;
         }
-        let mut objects = frag.take_mso();
-        for &obj in &objects {
+        let objects = frag.take_mso();
+        for &obj in objects.as_slice() {
             self.charge_binary(obj);
         }
-        self.mso.append(&mut objects);
+        objects.drain_into(&mut self.mso);
         self.frag_words += frag.used_words();
         self.frags.absorb(frag);
     }

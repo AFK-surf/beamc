@@ -507,7 +507,101 @@ pub struct HeapFrag {
     /// Sum of the chunks' used words, so that the per-call GC check stays O(1).
     used: usize,
     /// Refc-binary/resource objects living in this fragment that still own a reference.
-    pub mso: Vec<*mut u64>,
+    pub mso: FragMso,
+}
+
+/// Inline small-vector for fragment MSO entries: avoids a `Vec` heap allocation for
+/// messages carrying 0, 1, or 2 off-heap binaries/resources (the vast majority of sends).
+pub enum FragMso {
+    Empty,
+    One(*mut u64),
+    Two([*mut u64; 2]),
+    Many(Vec<*mut u64>),
+}
+
+impl FragMso {
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        matches!(self, Self::Empty) || matches!(self, Self::Many(v) if v.is_empty())
+    }
+
+    #[inline]
+    pub fn len(&self) -> usize {
+        match self {
+            Self::Empty => 0,
+            Self::One(_) => 1,
+            Self::Two(_) => 2,
+            Self::Many(v) => v.len(),
+        }
+    }
+
+    #[inline]
+    pub fn as_slice(&self) -> &[*mut u64] {
+        match self {
+            Self::Empty => &[],
+            Self::One(p) => core::slice::from_ref(p),
+            Self::Two(pair) => pair.as_slice(),
+            Self::Many(v) => v.as_slice(),
+        }
+    }
+
+    #[inline]
+    pub fn push(&mut self, obj: *mut u64) {
+        match self {
+            Self::Empty => *self = Self::One(obj),
+            Self::One(a) => *self = Self::Two([*a, obj]),
+            Self::Two([a, b]) => *self = Self::Many(vec![*a, *b, obj]),
+            Self::Many(v) => v.push(obj),
+        }
+    }
+
+    pub fn append(&mut self, other: &mut Self) {
+        match core::mem::replace(other, Self::Empty) {
+            Self::Empty => {}
+            Self::One(a) => self.push(a),
+            Self::Two([a, b]) => {
+                self.push(a);
+                self.push(b);
+            }
+            Self::Many(mut v) => match self {
+                Self::Empty => *self = Self::Many(v),
+                Self::One(a) => {
+                    let mut out = Vec::with_capacity(1 + v.len());
+                    out.push(*a);
+                    out.append(&mut v);
+                    *self = Self::Many(out);
+                }
+                Self::Two([a, b]) => {
+                    let mut out = Vec::with_capacity(2 + v.len());
+                    out.push(*a);
+                    out.push(*b);
+                    out.append(&mut v);
+                    *self = Self::Many(out);
+                }
+                Self::Many(cur) => cur.append(&mut v),
+            },
+        }
+    }
+
+    #[inline]
+    pub(crate) fn drain_into(self, dst: &mut Vec<*mut u64>) {
+        match self {
+            Self::Empty => {}
+            Self::One(a) => dst.push(a),
+            Self::Two([a, b]) => {
+                dst.push(a);
+                dst.push(b);
+            }
+            Self::Many(mut v) => dst.append(&mut v),
+        }
+    }
+
+    fn heap_bytes(&self) -> usize {
+        match self {
+            Self::Many(v) => v.capacity() * core::mem::size_of::<*mut u64>(),
+            _ => 0,
+        }
+    }
 }
 
 // Messages and small BIF results usually need only one block.
@@ -577,7 +671,7 @@ impl HeapFrag {
         HeapFrag {
             chunks: FragChunks::Empty,
             used: 0,
-            mso: Vec::new(),
+            mso: FragMso::Empty,
         }
     }
     pub fn with_capacity(words: usize) -> Self {
@@ -603,7 +697,7 @@ impl HeapFrag {
             FragChunks::Many(chunks) => chunks.capacity() * core::mem::size_of::<(Block, usize)>(),
             _ => 0,
         };
-        block_bytes + chunk_bytes + self.mso.capacity() * core::mem::size_of::<*mut u64>()
+        block_bytes + chunk_bytes + self.mso.heap_bytes()
     }
 
     /// Address ranges `[start, start+used)` of all chunks.
@@ -648,8 +742,8 @@ impl HeapFrag {
         self.mso.append(&mut other.mso);
     }
     /// Takes the MSO list (ownership of the off-heap references moves to the caller).
-    pub fn take_mso(&mut self) -> Vec<*mut u64> {
-        std::mem::take(&mut self.mso)
+    pub fn take_mso(&mut self) -> FragMso {
+        core::mem::replace(&mut self.mso, FragMso::Empty)
     }
 }
 
@@ -678,7 +772,7 @@ impl TermAlloc for HeapFrag {
 
 impl Drop for HeapFrag {
     fn drop(&mut self) {
-        for &obj in &self.mso {
+        for &obj in self.mso.as_slice() {
             unsafe { release_offheap_obj(obj) };
         }
     }
@@ -1220,7 +1314,7 @@ pub fn make_binary<A: TermAlloc + ?Sized>(a: &mut A, bytes: &[u8]) -> Eterm {
         }
         term
     } else {
-        make_refc_binary(a, RcBinary::from_vec(bytes.to_vec()), bytes.len())
+        make_refc_binary(a, RcBinary::from_slice_inline(bytes), bytes.len())
     }
 }
 
@@ -2354,5 +2448,57 @@ mod tests {
             drop(dst);
             assert_eq!(unsafe { (*rc).refc.load(Ordering::Relaxed) }, 1);
         }
+    }
+
+    #[test]
+    fn inline_rc_binary_and_frag_mso_avoid_extra_heap_allocations() {
+        let before = binary::LIVE_RC_BINARIES.load(Ordering::Relaxed);
+        {
+            let mut frag = HeapFrag::new();
+            assert!(frag.mso.is_empty());
+            assert_eq!(frag.mso.heap_bytes(), 0);
+
+            let payload_a = [0xABu8; 128];
+            let payload_b = [0xCDu8; 256];
+            let bin_a = make_binary(&mut frag, &payload_a);
+            assert_eq!(frag.mso.len(), 1);
+            assert_eq!(frag.mso.heap_bytes(), 0);
+
+            // Verify single contiguous inline allocation: data sits immediately after RcBinary.
+            let rc_a = unsafe { offheap_of(bin_a.boxed_ptr()).cast::<RcBinary>() };
+            assert_eq!(unsafe { (*rc_a).owner }, binary::BlobOwner::Inline);
+            assert_eq!(
+                unsafe { (*rc_a).data as usize },
+                rc_a as usize + core::mem::size_of::<RcBinary>()
+            );
+            assert_eq!(binary::as_bytes(bin_a), Some(payload_a.as_slice()));
+
+            let bin_b = make_binary(&mut frag, &payload_b);
+            assert_eq!(frag.mso.len(), 2);
+            assert_eq!(frag.mso.heap_bytes(), 0);
+            assert_eq!(binary::as_bytes(bin_b), Some(payload_b.as_slice()));
+
+            // Third off-heap entry spills cleanly into FragMso::Many.
+            let bin_c = make_binary(&mut frag, &[0xEFu8; 96]);
+            assert_eq!(frag.mso.len(), 3);
+            assert!(frag.mso.heap_bytes() > 0);
+            assert_eq!(binary::as_bytes(bin_c), Some([0xEFu8; 96].as_slice()));
+
+            // Also cover FragMso::append + drain_into across Empty/One/Two/Many.
+            let mut m1 = FragMso::Empty;
+            let mut m2 = FragMso::One(0x10 as *mut u64);
+            let mut m3 = FragMso::Two([0x20 as *mut u64, 0x30 as *mut u64]);
+            m1.append(&mut m2);
+            assert_eq!(m1.as_slice(), &[0x10 as *mut u64]);
+            m1.append(&mut m3);
+            assert_eq!(
+                m1.as_slice(),
+                &[0x10 as *mut u64, 0x20 as *mut u64, 0x30 as *mut u64]
+            );
+            let mut drained = Vec::new();
+            m1.drain_into(&mut drained);
+            assert_eq!(drained, vec![0x10 as *mut u64, 0x20 as *mut u64, 0x30 as *mut u64]);
+        }
+        assert_eq!(binary::LIVE_RC_BINARIES.load(Ordering::Relaxed), before);
     }
 }
