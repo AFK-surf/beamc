@@ -1,3 +1,4 @@
+import BeamcProofs.Sim.BeamToSsa.LiftRelocBitLoops
 import BeamcProofs.Sim.BeamToSsa.LiftRelocBitstring
 import BeamcProofs.Sim.BeamToSsa.LiftRelocFloat
 import BeamcProofs.Sim.BeamToSsa.LiftRelocMisc
@@ -911,7 +912,8 @@ theorem runtime_raise_dispatch_relocated {base delta : U32} {source shifted afte
 /-- Opcode families whose relocation follows from a shared module context
 and the prepared literal-root bounds. Native record references also use
 `DataPoolRelocation` to preserve lookup of the root and its children.
-Unboxed floating-point reads and bitstring flag lists use its prepared pool prefix. -/
+Unboxed floating-point reads and bitstring flag lists use its prepared pool prefix.
+The registry covers every named branch of the extracted dispatcher. -/
 def RelocatedOpcode (opcode : U16) : Prop :=
   NamedCallOpcode opcode ∨ NamedBifOpcode opcode ∨
     (opcode = 64#u16 ∨ opcode = 69#u16 ∨ opcode = 164#u16 ∨ opcode = 66#u16 ∨
@@ -930,6 +932,7 @@ def RelocatedOpcode (opcode : U16) : Prop :=
     (∃ kind : MessageOpcode, opcode = messageOpcode kind) ∨
     (∃ kind : FloatOpcode, opcode = floatOpcode kind) ∨
     (∃ kind : BitstringOpcode, opcode = bitstringOpcode kind) ∨
+    (∃ create : Bool, opcode = bitLoopOpcode create) ∨
     (∃ kind : MiscOpcode, opcode = miscOpcode kind)
 
 /-- Only successful paired dispatches outside the proved cases require
@@ -965,7 +968,7 @@ theorem dispatch_relocated_of_remaining {input shiftedInput : LiftInput} {base d
   · rcases covered with (call | zeroArg) | arguments |
       (move | cons | tuple | projection | list | ⟨head, consProjection⟩) |
       ⟨kind, comparison⟩ | ⟨kind, typeTest⟩ | ⟨kind, extended⟩ | handler | frame | metadata | (ret | jump | select) | ⟨kind, raised⟩ | tryCase | ⟨raw, runtimeRaise⟩ | ⟨kind, data⟩ |
-      ⟨kind, indirect⟩ | ⟨kind, frameExtra⟩ | ⟨kind, message⟩ | ⟨kind, floating⟩ | ⟨kind, bitstring⟩ | ⟨kind, misc⟩
+      ⟨kind, indirect⟩ | ⟨kind, frameExtra⟩ | ⟨kind, message⟩ | ⟨kind, floating⟩ | ⟨kind, bitstring⟩ | ⟨create, bitLoop⟩ | ⟨kind, misc⟩
     · exact close (named_call_dispatch_relocated related sameCode sameContext found call run movedRun)
     · exact close (bif0_dispatch_relocated related sameCode sameContext found zeroArg run movedRun)
     · exact close (argument_bif_dispatch_relocated related sameCode sameContext extra atoms
@@ -996,6 +999,8 @@ theorem dispatch_relocated_of_remaining {input shiftedInput : LiftInput} {base d
     · exact close (float_dispatch_relocated related sameCode sameContext pool prepared found floating run movedRun)
     · exact close (bitstring_dispatch_relocated related sameCode sameContext atoms pool prepared
         found bitstring run movedRun)
+    · exact close (bit_loop_dispatch_relocated related sameCode sameContext atoms pool prepared
+        found bitLoop run movedRun)
     · exact close (misc_dispatch_relocated related sameCode sameContext prepared found misc run movedRun)
   · exact remaining index block ins before moved output movedOutput skip movedSkip found covered related run movedRun
 
