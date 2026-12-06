@@ -287,15 +287,16 @@ theorem sel_instr_reds_check {s out : mach.Sel} {cost : U32}
 
 /-- With enough reductions, the selected instructions fall through to the
     next hot instruction with exactly the production debit applied. -/
-theorem reds_check_fast_path {s out : mach.Sel} {cost : U32} {m : MState}
+theorem reds_check_fast_path {s out : mach.Sel} {cost : U32} {m : MState} {tail : List mach.MachOp}
     (hot : s.in_cold = false) (run : mach.sel_instr s (.RedsCheck cost) = ok (.Ok (), out))
     (entry : m.pc = s.ops.val.length) (reds : IsGpr s.ri.reds)
     (enough : (m.regs s.ri.reds.val).sle
       ((if cost > 4095#u32 then 4095#i32 else UScalar.hcast .I32 cost).bv.signExtend 64) = false) :
     let debit := if cost > 4095#u32 then 4095#i32 else UScalar.hcast .I32 cost
-    ∃ finish, Star (machLTS out.ops.val) m [] finish ∧ finish.pc = out.ops.val.length ∧
+    ∃ finish, Star (machLTS (out.ops.val ++ tail)) m [] finish ∧ finish.pc = out.ops.val.length ∧
       finish.regs s.ri.reds.val = m.regs s.ri.reds.val - debit.bv.signExtend 64 ∧
-      out.in_cold = false := by
+      finish.mem = m.mem ∧
+      (∀ r, r ≠ s.ri.reds.val → finish.regs r = m.regs r) ∧ out.in_cold = false := by
   let debit := if cost > 4095#u32 then 4095#i32 else UScalar.hcast .I32 cost
   obtain ⟨slow, back, _, _, _, rows, outHot, _, _⟩ := sel_instr_reds_check hot run
   have valid : FragmentFallsThrough m (redsCheckOps s.ri.reds debit slow back) := by
@@ -303,10 +304,14 @@ theorem reds_check_fast_path {s out : mach.Sel} {cost : U32} {m : MState}
     simpa only [FallsThrough, effOp, effAluRI, BeamcProofs.Sim.effAluRI3,
       MState.adv, MState.setFlags, MState.condition, BeamcProofs.Sim.cmpCond,
       BeamcProofs.Sim.aluFlags, Option.bind_some] using congrArg some enough
-  obtain ⟨trace, pc⟩ := fallthrough_emitted_suffix rows entry valid
-  exact ⟨_, trace, pc, by
+  obtain ⟨trace, pc⟩ := fallthrough_fragment (rest := tail) (congrArg (· ++ tail) rows) entry valid
+  refine ⟨_, trace, by simpa only [rows, List.length_append] using pc, ?_, ?_, ?_, outHot⟩
+  · simp [redsCheckOps, fragmentState, effOp, effAluRI, BeamcProofs.Sim.effAluRI3,
+      BeamcProofs.Sim.aluVal, MState.adv, MState.setFlags, MState.set]
+  · rfl
+  · intro r untouched
     simp [redsCheckOps, fragmentState, effOp, effAluRI, BeamcProofs.Sim.effAluRI3,
-      BeamcProofs.Sim.aluVal, MState.adv, MState.setFlags, MState.load64, MState.set], outHot⟩
+      MState.adv, MState.setFlags, MState.set, untouched]
 
 def heapCheckPrep (ri : mach.RegInfo) (bytes : I32) : List mach.MachOp :=
   [.Lea ri.s0 ri.heap bytes, .Load ri.s1 ri.ctx abi.CTX_OFF_HEAP_LIMIT, .CmpRR ri.s0 ri.s1]

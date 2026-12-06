@@ -331,6 +331,331 @@ theorem elide_fallthrough_jmps_layout {ops : Slice mach.MachOp}
   simp only [mach.peephole.elide_fallthrough_jmps_loop.body, update, Aeneas.Std.bind_assoc,
     bind_tc_eq]
 
+private def cfgDirectTarget : mach.MachOp → Option U32
+  | .Jmp label | .Jcc _ label => some label
+  | _ => none
+
+private theorem cfgReferenceStep {base next : Slice Bool} {op : mach.MachOp}
+    (run : mach.peephole.record_branch_reference base op = ok next) :
+    next.val.length = base.val.length ∧
+    (∀ i : Nat, base.val[i]? = some true → next.val[i]? = some true) ∧
+    (∀ label, cfgDirectTarget op = some label →
+      (UScalar.cast .Usize label).val < next.val.length →
+      next.val[(UScalar.cast .Usize label).val]? = some true) := by
+  have keep (none : cfgDirectTarget op = Option.none) (eq : base = next) :
+      next.val.length = base.val.length ∧
+      (∀ i : Nat, base.val[i]? = some true → next.val[i]? = some true) ∧
+      (∀ label, cfgDirectTarget op = some label →
+        (UScalar.cast .Usize label).val < next.val.length →
+        next.val[(UScalar.cast .Usize label).val]? = some true) := by
+    subst next
+    simp [none]
+  have mark {label : U32} (target : cfgDirectTarget op = some label)
+      (run : mach.peephole.mark_reference base label = ok next) :
+      next.val.length = base.val.length ∧
+      (∀ i : Nat, base.val[i]? = some true → next.val[i]? = some true) ∧
+      (∀ l, cfgDirectTarget op = some l →
+        (UScalar.cast .Usize l).val < next.val.length →
+        next.val[(UScalar.cast .Usize l).val]? = some true) := by
+    let k := UScalar.cast .Usize label
+    simp only [mach.peephole.mark_reference, lift, bind_ok] at run
+    split at run
+    · obtain ⟨inside, marked⟩ := BeamcCore.Opt.InterfProofs.update_ok _ _ _ _ run
+      refine ⟨by rw [marked, List.length_set], ?_, ?_⟩
+      · intro i prior
+        rw [marked]
+        by_cases same : i = k.val
+        · subst i
+          exact List.getElem?_set_self inside
+        · rwa [List.getElem?_set_ne (Ne.symm same)]
+      · intro l got _
+        have same : l = label := Option.some.inj (got.symm.trans target)
+        subst l
+        rw [marked]
+        exact List.getElem?_set_self inside
+    · rename_i outside
+      cases Result.ok_injective run
+      refine ⟨rfl, fun _ read => read, ?_⟩
+      intro l got inside
+      have same : l = label := Option.some.inj (got.symm.trans target)
+      subst l
+      exact (outside (by simpa using inside)).elim
+  cases op <;> first | exact keep rfl (Result.ok_injective run) | exact mark rfl run
+
+private theorem cfgBranchMarks {ops : Slice mach.MachOp} {initial final : alloc.vec.Vec Bool}
+    (run : mach.peephole.simplify_cfg_loop1 ops initial 0#usize = ok final) :
+    ∀ (pc : Nat) op label, ops.val[pc]? = some op → cfgDirectTarget op = some label →
+      UScalar.cast .Usize label < final.deref.len →
+      final.deref.index_usize (UScalar.cast .Usize label) = ok true := by
+  let body := fun p : alloc.vec.Vec Bool × Usize => mach.peephole.simplify_cfg_loop1.body ops p.1 p.2
+  let covered := fun (pc : Nat) (marks : Slice Bool) =>
+    ∀ i op label, i < pc → ops.val[i]? = some op → cfgDirectTarget op = some label →
+      (UScalar.cast .Usize label).val < marks.val.length →
+      marks.val[(UScalar.cast .Usize label).val]? = some true
+  have all : covered ops.val.length final.deref := by
+    let I := fun p : alloc.vec.Vec Bool × Usize => covered p.2.val p.1.deref
+    refine loop_success body I (fun marks => covered ops.val.length marks.deref) ?_ ?_ _ _
+      (by intro pc op label before; exact (Nat.not_lt_zero _ before).elim) run
+    · rintro ⟨before, i⟩ ⟨after, next⟩ prior step
+      simp only [body, mach.peephole.simplify_cfg_loop1.body] at step
+      split at step
+      · rename_i inside
+        have atOp := List.getElem?_eq_getElem (show i.val < ops.val.length by simpa using inside)
+        simp only [lift, bind_ok, slice_index_ok' _ _ _ atOp] at step
+        obtain ⟨marks, mark, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨j, inc, step⟩ := (bind_eq_ok _ _ _).mp step
+        cases Result.ok_injective step
+        obtain ⟨length, preserves, sets⟩ := cfgReferenceStep mark
+        intro pc op label beforeNext read target bound
+        change pc < next.val at beforeNext
+        rw [mergeIndexNext inc] at beforeNext
+        simp only [deref_val] at bound ⊢
+        change (UScalar.cast .Usize label).val < marks.val.length at bound
+        change marks.val[(UScalar.cast .Usize label).val]? = some true
+        rcases Nat.lt_or_eq_of_le (Nat.le_of_lt_succ beforeNext) with earlier | thisRow
+        · have priorBound : (UScalar.cast .Usize label).val < before.deref.val.length := by
+            rw [deref_val]
+            change (UScalar.cast .Usize label).val < before.slice.val.length
+            rwa [← length]
+          apply preserves
+          simpa only [deref_val, alloc.vec.Vec.val] using prior pc op label earlier read target priorBound
+        · subst pc
+          cases Option.some.inj (atOp.symm.trans read)
+          exact sets _ target bound
+      · cases Result.ok_injective step
+    · rintro ⟨before, i⟩ out prior step
+      simp only [body, mach.peephole.simplify_cfg_loop1.body] at step
+      split at step
+      · simp only [lift, bind_ok] at step
+        obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        cases Result.ok_injective step
+      · rename_i outside
+        cases Result.ok_injective step
+        have done : ops.val.length ≤ i.val := Nat.le_of_not_gt (by simpa using outside)
+        intro pc op label earlier
+        exact prior pc op label (Nat.lt_of_lt_of_le earlier done)
+  intro pc op label read target bound
+  apply slice_index_ok'
+  exact all pc op label (BeamcProofs.Sim.getSome_lt read) read target (by simpa using bound)
+
+/-- Conditions for the one-row CFG rewrites represented by `FinalLayout`.
+    They concern the input stream and the tables used by the extracted
+    pass. Branch inversion, jump-to-exit folding, and skipping a dead
+    region require a different simulation rule. -/
+structure CfgLayoutInput (ops : Slice mach.MachOp) (referenced returns traps : Slice Bool) : Prop where
+  unique : ∀ l i j, LabelAt ops.val l i → LabelAt ops.val l j → i = j
+  exits : ∀ (pc : Nat) (l : U32), ops.val[pc]? = some (.Jmp l) →
+    UScalar.cast .Usize l < referenced.len →
+    returns.index_usize (UScalar.cast .Usize l) = ok false ∧
+    traps.index_usize (UScalar.cast .Usize l) = ok false
+  conditional : ∀ (pc : Nat) (cc : mach.Cond) (yes no : U32),
+    ops.val[pc]? = some (.Jcc cc yes) → ops.val[pc + 1]? ≠ some (.Jmp no)
+  region : ∀ (i j : Usize) (op : mach.MachOp),
+    ops.val[i.val]? = some op → i + 1#usize = ok j →
+    mach.peephole.is_unconditional_transfer op = ok true →
+    mach.peephole.dead_cfg_region_end ops j referenced = ok j
+
+private def cfgCarry (ops : Slice mach.MachOp) (referenced : Slice Bool)
+    (j : Usize) (op : mach.MachOp) (v : alloc.vec.Vec mach.MachOp) :
+    Result ((Usize × Bool) × alloc.vec.Vec mach.MachOp) := do
+  let transfer ← mach.peephole.is_unconditional_transfer op
+  let copy ← mach.MachOp.Insts.CoreCloneClone.clone op
+  let out ← v.push copy
+  if transfer then
+    let next ← mach.peephole.dead_cfg_region_end ops j referenced
+    ok ((next, next != j), out)
+  else ok ((j, false), out)
+
+private theorem cfgCarryRow {ops : Slice mach.MachOp} {referenced returns traps : Slice Bool}
+    (safe : CfgLayoutInput ops referenced returns traps)
+    {i j next : Usize} {op : mach.MachOp} {v out : alloc.vec.Vec mach.MachOp} {changed : Bool}
+    (read : ops.val[i.val]? = some op) (inc : i + 1#usize = ok j)
+    (run : cfgCarry ops referenced j op v = ok ((next, changed), out)) :
+    next = j ∧ out.val = v.val ++ [op] := by
+  unfold cfgCarry at run
+  obtain ⟨transfer, tested, run⟩ := (bind_eq_ok _ _ _).mp run
+  rw [cloneOp, bind_ok] at run
+  obtain ⟨written, push, run⟩ := (bind_eq_ok _ _ _).mp run
+  cases transfer with
+  | false =>
+    change ok ((j, false), written) = ok ((next, changed), out) at run
+    cases Result.ok_injective run
+    exact ⟨rfl, push_ok _ _ _ push⟩
+  | true =>
+    simp only [ite_true, safe.region i j op read inc tested, bind_ok] at run
+    cases Result.ok_injective run
+    exact ⟨rfl, push_ok _ _ _ push⟩
+
+private theorem rewriteCfgRow {ops : Slice mach.MachOp} {referenced returns traps : Slice Bool}
+    (safe : CfgLayoutInput ops referenced returns traps)
+    (markBranch : ∀ (pc : Nat) op label, ops.val[pc]? = some op → cfgDirectTarget op = some label →
+      UScalar.cast .Usize label < referenced.len →
+      referenced.index_usize (UScalar.cast .Usize label) = ok true)
+    {i next : Usize} {op : mach.MachOp} {v out : alloc.vec.Vec mach.MachOp} {changed : Bool}
+    (read : ops.val[i.val]? = some op)
+    (run : mach.peephole.rewrite_cfg_op ops i referenced returns traps v =
+      ok ((next, changed), out)) :
+    next.val = i.val + 1 ∧
+      ∃ chunk, out.val = v.val ++ chunk ∧ RewriteRow ops.val i.val op chunk := by
+  unfold mach.peephole.rewrite_cfg_op at run
+  obtain ⟨j, inc, run⟩ := (bind_eq_ok _ _ _).mp run
+  rw [slice_index_ok' _ _ _ read, bind_ok] at run
+  have keep {op : mach.MachOp} (read : ops.val[i.val]? = some op)
+      (run : cfgCarry ops referenced j op v = ok ((next, changed), out)) :
+      next.val = i.val + 1 ∧
+        ∃ chunk, out.val = v.val ++ chunk ∧ RewriteRow ops.val i.val op chunk := by
+    obtain ⟨rfl, rows⟩ := cfgCarryRow safe read inc run
+    exact ⟨mergeIndexNext inc, [op], rows, .keep op⟩
+  cases op
+  all_goals try (exact keep read run)
+  case Label label =>
+    simp only [lift, bind_ok] at run
+    split at run
+    · rename_i bounded
+      obtain ⟨mark, tested, run⟩ := (bind_eq_ok _ _ _).mp run
+      cases mark with
+      | true => exact keep read run
+      | false =>
+        change ok ((j, true), v) = ok ((next, changed), out) at run
+        cases Result.ok_injective run
+        refine ⟨mergeIndexNext inc, [], by simp, .deadLabel label ?_⟩
+        intro pc
+        constructor
+        · intro branch
+          exact Bool.noConfusion (Result.ok_injective ((markBranch pc (.Jmp label) label branch rfl bounded).symm.trans tested))
+        · intro cc branch
+          exact Bool.noConfusion (Result.ok_injective ((markBranch pc (.Jcc cc label) label branch rfl bounded).symm.trans tested))
+    · exact keep read run
+  case Jmp label =>
+    obtain ⟨isNext, follows, run⟩ := (bind_eq_ok _ _ _).mp run
+    cases isNext with
+    | true =>
+      change ok ((j, true), v) = ok ((next, changed), out) at run
+      cases Result.ok_injective run
+      obtain ⟨destination, spot, span⟩ := label_follows_span follows
+      rw [mergeIndexNext inc] at span
+      exact ⟨mergeIndexNext inc, [], by simp, .elide label (fun k hit =>
+        safe.unique label _ _ spot hit ▸ span)⟩
+    | false =>
+      simp only [Bool.false_eq_true, ite_false, lift, bind_ok] at run
+      split at run
+      · rename_i bounded
+        obtain ⟨retFlag, trapFlag⟩ := safe.exits _ _ read bounded
+        simp only [retFlag, trapFlag, bind_ok, Bool.false_eq_true, ite_false] at run
+        exact keep read run
+      · exact keep read run
+  case Jcc cc yes =>
+    obtain ⟨invertible, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    cases invertible with
+    | false => exact keep read run
+    | true =>
+      simp only [ite_true] at run
+      split at run
+      · rename_i within
+        have bounded : j.val < ops.val.length := by simpa using within
+        have atNext := List.getElem?_eq_getElem bounded
+        rw [slice_index_ok' _ _ _ atNext, bind_ok] at run
+        cases op : ops.val[j.val] <;> rw [op] at run
+        all_goals try (exact keep read run)
+        case Jmp no =>
+          exfalso
+          apply safe.conditional i.val cc yes no read
+          rw [← mergeIndexNext inc]
+          exact atNext.trans (congrArg some op)
+      · exact keep read run
+
+private theorem simplifyCfgLoopLayout {ops : Slice mach.MachOp}
+    {referenced returns traps : alloc.vec.Vec Bool} {out : alloc.vec.Vec mach.MachOp}
+    {changed : Bool} (safe : CfgLayoutInput ops referenced.deref returns.deref traps.deref)
+    (markBranch : ∀ (pc : Nat) op label, ops.val[pc]? = some op → cfgDirectTarget op = some label →
+      UScalar.cast .Usize label < referenced.deref.len →
+      referenced.deref.index_usize (UScalar.cast .Usize label) = ok true)
+    (run : mach.peephole.simplify_cfg_loop3 ops referenced 0#usize returns traps
+      (alloc.vec.Vec.with_capacity mach.MachOp ops.len) false = ok (out, changed)) :
+    ∃ map, FinalLayout ops.val out.val map := by
+  let body := fun (st : Usize × alloc.vec.Vec mach.MachOp × Bool) =>
+    mach.peephole.simplify_cfg_loop3.body ops referenced returns traps st.1 st.2.1 st.2.2
+  let I := fun (st : Usize × alloc.vec.Vec mach.MachOp × Bool) =>
+    ∃ rows : List (List mach.MachOp), rows.length = st.1.val ∧ st.1.val ≤ ops.val.length ∧
+      st.2.1.val = rows.flatten ∧ ∀ pc op chunk, ops.val[pc]? = some op →
+        rows[pc]? = some chunk → RewriteRow ops.val pc op chunk
+  let Q := fun (res : alloc.vec.Vec mach.MachOp × Bool) => ∃ map, FinalLayout ops.val res.1.val map
+  refine loop_success body I Q ?_ ?_ _ _ ⟨[], rfl, Nat.zero_le _, rfl, by simp⟩ run
+  · rintro ⟨i, v, before⟩ ⟨j, next, after⟩ ⟨rows, size, _, prior, rel⟩ step
+    simp only [body, mach.peephole.simplify_cfg_loop3.body] at step
+    split at step
+    · rename_i inside
+      have bounded : i.val < ops.val.length := by simpa using inside
+      have atOp := List.getElem?_eq_getElem bounded
+      obtain ⟨⟨⟨_, _⟩, _⟩, rewrite, step⟩ := (bind_eq_ok _ _ _).mp step
+      cases Result.ok_injective step
+      obtain ⟨inc, chunk, newRows, rule⟩ := rewriteCfgRow safe markBranch atOp rewrite
+      refine ⟨rows ++ [chunk], by simp [size, inc], by change j.val ≤ _; omega,
+        by rw [List.flatten_append, newRows, prior]; simp, ?_⟩
+      intro pc op block read hit
+      by_cases within : pc < rows.length
+      · rw [List.getElem?_append_left within] at hit
+        exact rel pc op block read hit
+      · rw [List.getElem?_append_right (Nat.le_of_not_gt within)] at hit
+        have atI : pc = i.val := by
+          have bound : pc - rows.length < 1 := (List.getElem?_eq_some_iff.mp hit).1
+          change rows.length = i.val at size
+          omega
+        subst pc
+        change rows.length = i.val at size
+        rw [size, Nat.sub_self] at hit
+        cases Option.some.inj hit
+        cases Option.some.inj (atOp.symm.trans read)
+        exact rule
+    · cases Result.ok_injective step
+  · rintro ⟨i, v, before⟩ final ⟨rows, size, upper, prior, rel⟩ step
+    simp only [body, mach.peephole.simplify_cfg_loop3.body] at step
+    split at step
+    · obtain ⟨⟨⟨_, _⟩, _⟩, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      cases Result.ok_injective step
+    · rename_i outside
+      cases Result.ok_injective step
+      have lower : ops.val.length ≤ i.val := Nat.le_of_not_gt (by simpa using outside)
+      refine ⟨rowPC rows, ?_⟩
+      rw [prior]
+      exact layoutFromRows (size.trans (Nat.le_antisymm upper lower)) rel
+
+/-- The actual tables computed before the CFG rewrite loop. -/
+def cfgLayoutTables (ops : Slice mach.MachOp) (tables : Slice mach.JumpTable) (labels : U32) :
+    Result (alloc.vec.Vec Bool × alloc.vec.Vec Bool × alloc.vec.Vec Bool) := do
+  let n ← lift (UScalar.cast .Usize labels)
+  let empty ← alloc.vec.from_elem_global core.clone.CloneBool false n
+  let fromTables ← mach.peephole.simplify_cfg_loop0 tables empty 0#usize
+  let referenced ← mach.peephole.simplify_cfg_loop1 ops fromTables 0#usize
+  let dispatch ← mach.peephole.is_dispatch_table tables labels
+  let exits ← mach.peephole.simplify_cfg_loop2 ops 0#usize dispatch empty empty
+  ok (referenced, exits.1, exits.2)
+
+/-- Obtain a PC map from a successful production CFG pass whose rewrites
+    stay within the one-row fragment. The caller supplies conditions on
+    the actual scan tables. The proof derives both the removed rows and
+    the map from execution of the extracted loop. -/
+theorem simplify_cfg_layout {ops : Slice mach.MachOp} {tables : Slice mach.JumpTable}
+    {labels : U32} {out : alloc.vec.Vec mach.MachOp} {changed : Bool}
+    (safe : ∀ referenced returns traps,
+      cfgLayoutTables ops tables labels = ok (referenced, returns, traps) →
+      CfgLayoutInput ops referenced.deref returns.deref traps.deref)
+    (run : mach.peephole.simplify_cfg ops tables labels = ok (out, changed)) :
+    ∃ map, FinalLayout ops.val out.val map := by
+  unfold mach.peephole.simplify_cfg at run
+  obtain ⟨n, cast, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨empty, allocEmpty, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨fromTables, tableRefs, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨referenced, branchRefs, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨dispatch, jumpTable, run⟩ := (bind_eq_ok _ _ _).mp run
+  rw [allocEmpty, bind_ok] at run
+  obtain ⟨⟨returns, traps⟩, classifyExits, run⟩ := (bind_eq_ok _ _ _).mp run
+  have computed : cfgLayoutTables ops tables labels = ok (referenced, returns, traps) := by
+    simp only [cfgLayoutTables, cast, allocEmpty, tableRefs, branchRefs, jumpTable, classifyExits, bind_ok]
+  exact simplifyCfgLoopLayout (safe _ _ _ computed) (cfgBranchMarks branchRefs) run
+
 private def deadLabelRow (remove : U32 → Bool) : mach.MachOp → List mach.MachOp
   | .Label label => if remove label then [] else [.Label label]
   | op => [op]
@@ -360,6 +685,51 @@ theorem dead_labels_layout {input output : List mach.MachOp} {remove : U32 → B
     · simpa only [deadLabelRow, ite_eq_right selected] using
         (RewriteRow.keep (input := input) (pc := pc) (.Label label))
 
+/-- Propagation appends a new exit at the end of the stream. Every
+    existing instruction and label keeps its position. -/
+theorem append_propagation_layout {ops out : alloc.vec.Vec mach.MachOp}
+    {needed : Bool} {label : U32} {reg : U8} {frame : U32}
+    (run : mach.append_propagation ops needed label reg frame = ok out) :
+    FinalLayout ops.val out.val id := by
+  have preserved (pc : Nat) (op : mach.MachOp) (atOp : ops.val[pc]? = some op) :
+      out.val[pc]? = some op := by
+    cases needed with
+    | false =>
+      change ok ops = ok out at run
+      rw [← Result.ok_injective run]
+      exact atOp
+    | true =>
+      simp only [mach.append_propagation, ite_true] at run
+      obtain ⟨labelled, labelRun, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨loaded, loadRun, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨framed, frameRun, run⟩ := (bind_eq_ok _ _ _).mp run
+      rw [push_ok _ _ _ run, push_ok _ _ _ frameRun, push_ok _ _ _ loadRun, push_ok _ _ _ labelRun]
+      rw [List.append_assoc, List.append_assoc, List.append_assoc,
+        List.getElem?_append_left (List.getElem?_eq_some_iff.mp atOp).1]
+      exact atOp
+  exact ⟨rfl, fun _ _ read => .keep (preserved _ _ read) rfl,
+    fun _ _ _ _ _ hit => preserved _ _ hit,
+    fun _ _ read => .inl ⟨preserved _ _ read, fun _ hit => preserved _ _ hit⟩⟩
+
+private theorem unrenumbered_layout_input
+    {merged propagated : alloc.vec.Vec mach.MachOp}
+    {points mapped : alloc.vec.Vec mach.MachSafepoint} {skipped : Slice U32}
+    {renumbered : Slice mach.MachOp} {label frame : U32} {reg : U8}
+    (empty : skipped.val = [])
+    (propagate : mach.append_propagation merged false label reg frame = ok propagated)
+    (omitRun : mach.omit_safepoints propagated.deref_mut.1 points skipped = ok (renumbered, mapped)) :
+    (propagated.deref_mut.2 renumbered).deref = merged.deref := by
+  change ok merged = ok propagated at propagate
+  cases Result.ok_injective propagate
+  have noSkipped : core.slice.Slice.is_empty skipped = ok true := by
+    change ok (decide (skipped.val.length = 0)) = _
+    simp [empty]
+  simp only [mach.omit_safepoints, noSkipped, bind_ok, ite_true] at omitRun
+  have same : merged.deref_mut.1 = renumbered :=
+    congrArg Prod.fst (Result.ok_injective omitRun)
+  rw [← same]
+  rfl
+
 /-- Compose the actual elision, spill forwarding, peephole, and barrier outputs
     for functions whose spill pass preserves the operation stream and whose
     peephole pass erases only unreferenced labels. -/
@@ -369,11 +739,8 @@ theorem FunctionPostprocess.layout_of_label_cleanup
     {pruned forwarded cleaned : alloc.vec.Vec mach.MachOp}
     {tables : Slice mach.JumpTable} {labels : U32} {remove : U32 → Bool}
     (post : FunctionPostprocess s selected merged points out)
-    (unchanged : ∀ (ret : U8) (propagated : alloc.vec.Vec mach.MachOp) (renumbered : Slice mach.MachOp),
-      s.ri.rets.index_usize 0#usize = ok ret →
-      mach.append_propagation merged selected.propagate_used selected.propagate ret s.frame = ok propagated →
-      mach.omit_safepoints propagated.deref_mut.1 points selected.skipped_safepoints.deref =
-        ok (renumbered, out.safepoints) → (propagated.deref_mut.2 renumbered).deref = merged.deref)
+    (unusedPropagation : selected.propagate_used = false)
+    (noSkipped : selected.skipped_safepoints.val = [])
     (unique : ∀ label i j, LabelAt merged.val label i → LabelAt merged.val label j → i = j)
     (elision : mach.peephole.elide_fallthrough_jmps merged.deref = ok pruned)
     (forwarding : mach.forward_spill_loads pruned.deref s.ri selected.rejoin.deref selected.next_label
@@ -387,8 +754,9 @@ theorem FunctionPostprocess.layout_of_label_cleanup
         ∀ cc, forwarded.val[pc]? ≠ some (mach.MachOp.Jcc cc label)) :
     ∃ pcMap, FinalLayout merged.val out.ops.val pcMap := by
   obtain ⟨ret, propagated, renumbered, pruned', forwarded', cleaned', tables', labels',
-    getRet, propagate, renumber, elide, forward, clean, barrier, _, _⟩ := post.stages
-  rw [unchanged ret propagated renumbered getRet propagate renumber] at elide
+    _, propagate, renumber, elide, forward, clean, barrier, _, _⟩ := post.stages
+  rw [unusedPropagation] at propagate
+  rw [unrenumbered_layout_input (by simpa only [deref_val] using noSkipped) propagate renumber] at elide
   cases Result.ok_injective (elision.symm.trans elide)
   cases Result.ok_injective (forwarding.symm.trans forward)
   cases Result.ok_injective (peephole.symm.trans clean)

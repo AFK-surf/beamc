@@ -237,7 +237,7 @@ theorem final_layout_returns {merged final : List mach.MachOp} {pcMap : Nat → 
     let finish := last.goto (pcMap last.pc)
     Star (functionLTS target sp final) m [] finish ∧
       final[finish.pc]? = some (.FrameExit frame) ∧ final[finish.pc + 1]? = some .Ret ∧
-      finish.regs = last.regs := by
+      finish.regs = last.regs ∧ finish.mem = last.mem := by
   have entryState : m.goto (pcMap m.pc) = m := by
     rw [entry, layout.entry, ← entry]
     cases m
@@ -251,7 +251,7 @@ theorem final_layout_returns {merged final : List mach.MachOp} {pcMap : Nat → 
       cases layout.instruction _ _ atRet with
       | keep found _ => exact found
       | stop found => exact found
-    exact ⟨replay, exitAt, retAt, rfl⟩
+    exact ⟨replay, exitAt, retAt, rfl, rfl⟩
 
 /-- Compose a successful top-level selector, verified execution of its merged
     body, and a mapping derived from its actual postprocessed output. -/
@@ -261,7 +261,7 @@ theorem select_function_final_refines
     {out : mach.PhysMachFunction} {m : MState} (entry : m.pc = 0)
     (run : mach.select_function p i target ws nt compact = ok (.Ok out))
     {ri : mach.RegInfo} (registers : mach.reg_info target = ok ri)
-    {Q : (Nat → BitVec 64) → Prop}
+    {Q : (Nat → BitVec 64) → BeamcProofs.Sim.Memory → Prop}
     (body : ∀ (s prologue selected : mach.Sel) growStart count live offsets merged safepoints,
       selectFunctionInit p i target ws nt compact = ok (s, live, offsets, safepoints) →
       s.prog = p → s.target = target → s.ops.val = [] → s.cold.val = [] → s.in_cold = false →
@@ -273,21 +273,22 @@ theorem select_function_final_refines
       ∃ pcMap last, FinalLayout merged.val out.ops.val pcMap ∧
         Star (functionLTS s.target s.ri.sp merged.val) m [] last ∧
         merged.val[last.pc]? = some (.FrameExit s.frame) ∧
-        merged.val[last.pc + 1]? = some .Ret ∧ Q last.regs) :
+        merged.val[last.pc + 1]? = some .Ret ∧ Q last.regs last.mem) :
     ∃ last, Star (functionLTS target ri.sp out.ops.val) m [] last ∧
       out.ops.val[last.pc]? = some (.FrameExit out.frame_size) ∧
-      out.ops.val[last.pc + 1]? = some .Ret ∧ Q last.regs := by
+      out.ops.val[last.pc + 1]? = some .Ret ∧ Q last.regs last.mem := by
   obtain ⟨s, prologue, selected, start, count, live, offsets, merged, safepoints,
     init, actualRegs, prog, targetAt, empty, cold, hot, bound, prologueRun, blocksRun, mergeRun, points, post⟩ :=
     select_function_stages run
   obtain ⟨pcMap, rawLast, layout, trace, exitAt, retAt, result⟩ :=
     body s prologue selected start count live offsets merged safepoints init prog targetAt empty cold hot bound
       prologueRun blocksRun mergeRun points post
-  obtain ⟨replay, exitAt, retAt, regs⟩ := final_layout_returns layout entry trace exitAt retAt
+  obtain ⟨replay, exitAt, retAt, regs, mem⟩ := final_layout_returns layout entry trace exitAt retAt
   have riAt := Result.ok_injective (actualRegs.symm.trans registers)
   rw [targetAt, riAt] at replay
   refine ⟨rawLast.goto (pcMap rawLast.pc), replay, ?_, retAt, ?_⟩
   · simpa only [post.frame] using exitAt
-  · exact regs ▸ result
+  · rw [regs, mem]
+    exact result
 
 end BeamcProofs.Mach.SelectRefinement
