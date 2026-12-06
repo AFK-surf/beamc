@@ -10,6 +10,8 @@ import BeamcProofs.Mach.SelectFragments
 import BeamcProofs.Mach.SelectHeap
 
 import BeamcProofs.Mach.SelectCalls
+import BeamcProofs.Mach.SelectChecks
+import BeamcProofs.Mach.SelectFinal
 import BeamcProofs.Mach.SelectCompare
 import BeamcProofs.Mach.SelectTuple
 
@@ -1742,7 +1744,8 @@ theorem subtract_if_merged_from_entry (m : MState) (entry : m.pc = 0) :
   refine select_function_entry_refines (Q := fun state =>
     state.regs 0 = if m.regs 7 = 0#64 then m.regs 6 else m.regs 6 - m.regs 2)
     (returnFrame := 8#u32) subtractEntryLabel subtractEntryFastRun rfl subtractPrologueRun
-    subtractEntrySelectRun subtractMergedRun subtractOmitStack rows rfl coldSize hotRows
+    subtractEntrySelectRun subtractMergedRun subtractOmitStack rows
+    (by rw [mach.MAX_FRAME_BYTES]; decide) rfl coldSize hotRows
     subtractRawTargets entry trivial copies ?_ ?_
   · intro ready readyPC initial _
     obtain ⟨last, trace, exitAt, retAt, value⟩ := subtractRawReturn ready readyPC
@@ -1756,6 +1759,45 @@ theorem subtract_if_merged_from_entry (m : MState) (entry : m.pc = 0) :
   · intro state a b related
     exact related
 
+private theorem subtractMergedRows : subtractMerged.val = subtractBlockCode := by
+  have start : (0#usize).val + 5 ≤ subtractEntrySelected.ops.val.length := by
+    rw [subtractEntryRawRows]
+    decide
+  have cold : 3 ≤ subtractEntrySelected.cold.val.length := by
+    rw [subtractEntryColdRows]
+    decide
+  obtain ⟨trim, test, rows⟩ := merge_function_ops_rows start cold subtractMergedRun
+  rw [subtractOmitStack] at test
+  cases Result.ok_injective test
+  rw [rows, subtractEntryRawRows, subtractEntryColdRows]
+  rfl
+
+private def subtractFinalPC (pc : Nat) : Nat :=
+  [0, 1, 2, 3, 3, 4, 5, 5, 6, 8, 9, 10, 11, 12][pc]?.getD 13
+
+private theorem subtractFinalLayout : FinalLayout subtractMerged.val subtractMach.ops.val subtractFinalPC := by
+  rw [subtractMergedRows]
+  refine ⟨rfl, ?_, ?_⟩
+  · intro pc op read
+    have inside := (List.getElem?_eq_some_iff.mp read).choose
+    change pc < 13 at inside
+    interval_cases pc <;>
+      simp only [subtractBlockCode, List.getElem?_cons_zero, List.getElem?_cons_succ,
+        Option.some.injEq] at read <;> subst op <;>
+      first | exact .keep rfl rfl | exact .omitLabel rfl | exact .stop rfl
+  · intro pc k label jump hit
+    have inside : pc < subtractBlockCode.length := by
+      rcases jump with read | ⟨_, read⟩ <;> exact (List.getElem?_eq_some_iff.mp read).choose
+    change pc < 13 at inside
+    interval_cases pc <;> rcases jump with read | ⟨_, read⟩ <;>
+      simp [subtractBlockCode] at read
+    have labelAt : label = 1#u32 := read.2.symm
+    subst label
+    rcases subtractBlockLabels hit with ⟨_, h⟩ | ⟨_, h⟩ | ⟨rfl, _⟩
+    · contradiction
+    · contradiction
+    · rfl
+
 /-- The final, peepholed production function starts at PC zero and reaches
     either of its physical return sequences with the source-level result. -/
 theorem subtract_if_selected_from_entry (m : MState) (entry : m.pc = 0) :
@@ -1765,16 +1807,318 @@ theorem subtract_if_selected_from_entry (m : MState) (entry : m.pc = 0) :
       subtractMach.ops.val[last.pc]? = some (.FrameExit 8#u32) ∧
       subtractMach.ops.val[last.pc + 1]? = some .Ret ∧
       last.regs 0 = if m.regs 7 = 0#64 then m.regs 6 else m.regs 6 - m.regs 2 := by
-  let ready := (frameEffect .LinuxX86_64 4#u8 true 8#u32 m).adv
-  have one : ready.pc = 1 := by simpa [ready, frameEffect, MState.adv, MState.set, MState.setFlags] using entry
-  have frame : FunctionStep .LinuxX86_64 4#u8 subtractMach.ops.val m ready := by
-    apply FunctionStep.enterFrame
-    rw [entry]
+  obtain ⟨_, _, _, last, trace, exitAt, retAt, value⟩ := subtract_if_merged_from_entry m entry
+  obtain ⟨replay, exitAt, retAt, registers⟩ :=
+    final_layout_returns subtractFinalLayout entry trace exitAt retAt
+  exact ⟨select_subtract_if, _, replay, exitAt, retAt, by rw [registers, value]⟩
+
+section
+
+private def fixtureVec (xs : List α) (bound : xs.length ≤ Usize.max := by scalar_tac) :
+    alloc.vec.Vec α := alloc.vec.Vec.from xs bound
+
+private def fixtureState (types resultTypes : List ssa.ValType) (ins : ssa.SsaInstr)
+    (typesBound : types.length ≤ Usize.max) (resultsBound : resultTypes.length ≤ Usize.max) :
+    mach.Sel :=
+  let body := { block with
+    params := fixtureVec [0#u32, 1#u32]
+    instrs := fixtureVec [ins]
+    term := .Return (fixtureVec [2#u32]) }
+  { answerBlockSel with
+    f := { func with
+      arity := 2#u16
+      param_types := fixtureVec (types.take 2) (by
+        rw [List.length_take]
+        exact (Nat.min_le_right _ _).trans typesBound)
+      blocks := fixtureVec [body]
+      val_types := fixtureVec types typesBound
+      ret_types := fixtureVec resultTypes resultsBound }
+    ops := fixtureVec []
+    locs := fixtureVec [some (.Reg 6#u8), some (.Reg 2#u8), some (.Reg 0#u8)]
+    plan := { answerBlockSel.plan with
+      consts := fixtureVec [none, none, none]
+      skip_def := fixtureVec [false, false, false]
+      raw_pos := fixtureVec [false, false, false] } }
+
+private def fixtureRows (s : mach.Sel) (rows : List mach.MachOp)
+    (bound : rows.length ≤ Usize.max := by scalar_tac) : mach.Sel :=
+  { s with ops := fixtureVec rows bound }
+
+local macro "fixture_run" : tactic =>
+  `(tactic| (rcases System.Platform.numBits_eq with h | h <;> (conv_lhs => cbv) <;>
+    first | rfl | ((conv_rhs => cbv) <;> rfl)))
+
+private def cmpFixture :=
+  fixtureState [.I64, .I64, .Bool] [.Bool] (.CmpEq 2#u32 0#u32 1#u32) (by scalar_tac) (by scalar_tac)
+
+private def cmpFixtureOps : List mach.MachOp :=
+  [.CmpRR 6#u8 2#u8, .SetCC .Eq 10#u8, .MovRR 0#u8 10#u8]
+
+/-- A selected scalar equality writes the Boolean of its two input words. -/
+theorem select_cmp_fixture (m : MState) (entry : m.pc = 0) :
+    ∃ out, mach.sel_instr cmpFixture (.CmpEq 2#u32 0#u32 1#u32) = ok (.Ok (), out) ∧
+      out.ops.val = cmpFixtureOps ∧ out.in_cold = false ∧
+      Star (machLTS out.ops.val) m [] (fragmentState m cmpFixtureOps) ∧
+      (fragmentState m cmpFixtureOps).pc = 3 ∧
+      (fragmentState m cmpFixtureOps).regs 0 = Sim.boolWord (decide (m.regs 6 = m.regs 2)) := by
+  let flags := fixtureRows cmpFixture [.CmpRR 6#u8 2#u8]
+  let tested := fixtureRows cmpFixture [.CmpRR 6#u8 2#u8, .SetCC .Eq 10#u8]
+  let out := fixtureRows cmpFixture cmpFixtureOps (by unfold cmpFixtureOps; scalar_tac)
+  have selected := sel_instr_cmp_eq_i64 (s := cmpFixture) (leftRead := cmpFixture) (read := cmpFixture)
+    (flags := flags) (tested := tested) (out := out) (dst := 2#u32) (lhs := 0#u32) (rhs := 1#u32)
+    (a := 6#u8) (b := 2#u8) (place := .Reg 0#u8)
+    (by fixture_run) (by fixture_run) (by fixture_run) (by fixture_run)
+    (by fixture_run) (by fixture_run) (by dsimp only [flags]; fixture_run) (by dsimp only [flags, tested]; fixture_run)
+    (by fixture_run) (by fixture_run) (by dsimp only [tested, out]; fixture_run) rfl
+  change mach.sel_instr cmpFixture (.CmpEq 2#u32 0#u32 1#u32) = ok (.Ok (), out) ∧ _ at selected
+  obtain ⟨run, _, mode, execute⟩ := selected
+  have putRows : [.CmpRR 6#u8 2#u8, .SetCC .Eq cmpFixture.ri.s0] ++
+      putOps (.Reg 0#u8) tested.ri.sp cmpFixture.ri.s0 = cmpFixtureOps := by
+    simp [cmpFixture, fixtureState, answerBlockSel, mach.X86_REGS, cmpFixtureOps, putOps, registerCopyOps]
+  rw [putRows] at execute
+  have valid : FragmentFallsThrough m cmpFixtureOps := by
+    simp [cmpFixtureOps, FragmentFallsThrough, FallsThrough, Sim.IsGpr, effOp,
+      Sim.effCmp, MState.adv, MState.setFlags, MState.condition, cmpCond]
+  obtain ⟨trace, pc⟩ := execute m entry valid
+  refine ⟨out, run, rfl, mode, trace, pc, ?_⟩
+  simp [cmpFixtureOps, fragmentState, effOp, Sim.effCmp, MState.adv, MState.setFlags,
+    MState.set, MState.condition, cmpCond]
+
+private def tupleElems : alloc.vec.Vec ssa.ValId := fixtureVec [0#u32, 1#u32]
+
+private def tupleFixture :=
+  fixtureState [.Term, .Term, .Term] [.Term] (.MakeTuple 2#u32 tupleElems false)
+    (by scalar_tac) (by scalar_tac)
+
+private def tupleElementOps : List mach.MachOp := [.Store 6#u8 13#u8 8#i32, .Store 2#u8 13#u8 16#i32]
+
+private def tupleFixtureOps : List mach.MachOp :=
+  tupleElementOps ++ [.MovRI 10#u8 128#u64, .Store 10#u8 13#u8 0#i32, .Lea 0#u8 13#u8 2#i32,
+    .AluRI .Add 13#u8 24#i32]
+
+/-- A two-element tuple stores the header and both words at the old cursor,
+    returns its boxed address, and moves the cursor over the allocation. -/
+theorem select_tuple_fixture (m : MState) (entry : m.pc = 0) :
+    ∃ out, mach.sel_instr tupleFixture (.MakeTuple 2#u32 tupleElems false) = ok (.Ok (), out) ∧
+      out.ops.val = tupleFixtureOps ∧ out.in_cold = false ∧
+      Star (machLTS out.ops.val) m [] (fragmentState m tupleFixtureOps) ∧
+      (fragmentState m tupleFixtureOps).pc = 6 ∧
+      (fragmentState m tupleFixtureOps).regs 0 = m.regs 13 + 2#64 ∧
+      (fragmentState m tupleFixtureOps).regs 13 = m.regs 13 + 24#64 ∧
+      (fragmentState m tupleFixtureOps).mem =
+        ((m.mem.write64 (m.regs 13 + 8#64) (m.regs 6)).write64 (m.regs 13 + 16#64) (m.regs 2)).write64
+          (m.regs 13) 128#64 := by
+  let elements := fixtureRows tupleFixture tupleElementOps (by unfold tupleElementOps; scalar_tac)
+  let loaded := fixtureRows tupleFixture (tupleElementOps ++ [.MovRI 10#u8 128#u64])
+    (by simp [tupleElementOps]; scalar_tac)
+  let stored := fixtureRows tupleFixture
+    (tupleElementOps ++ [.MovRI 10#u8 128#u64, .Store 10#u8 13#u8 0#i32])
+    (by simp [tupleElementOps]; scalar_tac)
+  let tagged := fixtureRows tupleFixture
+    (tupleElementOps ++ [.MovRI 10#u8 128#u64, .Store 10#u8 13#u8 0#i32, .Lea 0#u8 13#u8 2#i32])
+    (by simp [tupleElementOps]; scalar_tac)
+  let out := fixtureRows tupleFixture tupleFixtureOps (by simp [tupleFixtureOps, tupleElementOps]; scalar_tac)
+  obtain ⟨run, _, mode, execute⟩ := sel_instr_make_tuple_heap (s := tupleFixture) (dst := 2#u32)
+    (elems := tupleElems) (elements := elements) (headerReg := loaded) (headerStored := stored)
+    (tagged := tagged) (bumped := out) (out := out) (elementOps := tupleElementOps)
+    (headerKind := 0#u64) (header := 128#u64) (words := 3#i32) (bytes := 24#i32) (result := 0#u8)
+    (place := .Reg 0#u8)
+    (by fixture_run) (by fixture_run) (by dsimp only [elements]; fixture_run) rfl rfl
+    (by fixture_run) (by fixture_run) (by dsimp only [elements, loaded]; fixture_run)
+    (by dsimp only [loaded, stored]; fixture_run) (by fixture_run)
+    (by dsimp only [stored, tagged]; fixture_run) (by fixture_run) (by fixture_run)
+    (by dsimp only [tagged, out]; fixture_run) (by fixture_run) (by dsimp only [out]; fixture_run)
+  have move : putOps (.Reg 0#u8) out.ri.sp 0#u8 = [] := by simp [putOps, registerCopyOps]
+  rw [move, List.append_nil] at execute
+  simp only [tupleFixture, fixtureState, answerBlockSel, mach.X86_REGS] at execute
+  have valid : FragmentFallsThrough m tupleFixtureOps := by
+    simp [tupleFixtureOps, tupleElementOps, FragmentFallsThrough, FallsThrough, Sim.IsGpr]
+  obtain ⟨trace, pc⟩ := execute m (by exact entry) valid
+  refine ⟨out, run, rfl, mode, trace, pc, ?_⟩
+  simp [tupleFixtureOps, tupleElementOps, fragmentState, effOp, Sim.effAluRI, Sim.effAluRI3, Sim.aluVal,
+    MState.adv, MState.set, MState.setFlags, MState.addr, MState.store64]
+
+private def fixtureArg : alloc.vec.Vec ssa.ValId := fixtureVec [0#u32]
+
+private def jumpFixture : mach.Sel :=
+  let before := { block with params := fixtureArg, instrs := fixtureVec [], term := .Jump 1#u32 fixtureArg }
+  let after := { block with
+    id := 1#u32
+    params := fixtureVec [2#u32]
+    instrs := fixtureVec []
+    term := .Return (fixtureVec [2#u32]) }
+  { cmpFixture with f := { cmpFixture.f with
+      arity := 1#u16
+      param_types := fixtureVec [.I64]
+      blocks := fixtureVec [before, after]
+      val_types := fixtureVec [.I64, .I64, .I64]
+      ret_types := fixtureVec [.I64] } }
+
+private def jumpMoved := fixtureRows jumpFixture [.MovRR 0#u8 6#u8]
+
+private def jumpSelected := fixtureRows jumpFixture [.MovRR 0#u8 6#u8, .Jmp 1#u32]
+
+private def jumpCode : Slice mach.MachOp :=
+  Slice.from [.MovRR 0#u8 6#u8, .Jmp 1#u32, .Label 1#u32] (by scalar_tac)
+
+/-- The next physical label allows a real selected jump to disappear while
+    the selected edge-parameter move remains in the output buffer. -/
+theorem select_jump_fixture :
+    mach.sel_term jumpFixture (.Jump 1#u32 fixtureArg) = ok (.Ok (), jumpSelected) ∧
+      mach.peephole.elide_fallthrough_jmps_loop.body jumpCode jumpMoved.ops 1#usize =
+        ok (.cont (jumpMoved.ops, 2#usize)) := by
+  have moves : mach.edge_moves jumpFixture 1#u32 fixtureArg.deref = ok (.Ok (), jumpMoved) := by
+    fixture_run
+  have selected : mach.sel_term jumpFixture (.Jump 1#u32 fixtureArg) = ok (.Ok (), jumpSelected) := by
+    rw [sel_term_jump moves]
+    fixture_run
+  exact ⟨selected, selected_jump_elision (tail := []) moves selected rfl rfl rfl (by fixture_run)⟩
+
+private def callResults : alloc.vec.Vec ssa.ValId := fixtureVec [1#u32]
+
+private def callInstr : ssa.SsaInstr := .CallDirect callResults 1#u32 fixtureArg none
+
+private def callCallee : lower_rt.LowFunction :=
+  let body := { block with
+    params := fixtureArg
+    instrs := fixtureVec [.RedsCheck 1#u32]
+    term := .Return fixtureArg }
+  ⟨{ func with
+      id := 1#u32
+      fun_atom := 2#u32
+      arity := 1#u16
+      conv := .UnboxedWorker
+      param_types := fixtureVec [.I64]
+      ret_types := fixtureVec [.I64]
+      val_types := fixtureVec [.I64]
+      blocks := fixtureVec [body] }, fixtureVec []⟩
+
+private def callFixture : mach.Sel :=
+  let start := fixtureState [.I64, .I64, .I64] [.I64] callInstr (by scalar_tac) (by scalar_tac)
+  let body := { block with
+    params := fixtureArg
+    instrs := fixtureVec [callInstr]
+    term := .Return callResults }
+  let caller := { start.f with
+    arity := 1#u16
+    conv := .UnboxedWorker
+    param_types := fixtureVec [.I64]
+    blocks := fixtureVec [body] }
+  { start with
+    prog := { answerProgram with
+      atom_table := fixtureVec ["m", "caller", "callee"]
+      functions := fixtureVec [⟨caller, fixtureVec []⟩, callCallee] }
+    f := caller
+    nothrow := Slice.from [true, true] (by scalar_tac) }
+
+private def calledFixture :=
+  { fixtureRows callFixture [.MovRR 7#u8 6#u8, .CallFunc 1#u32 0#u32] with sp_next := 1#u32 }
+
+private def callFixtureOps : List mach.MachOp :=
+  [.MovRR 7#u8 6#u8, .CallFunc 1#u32 0#u32, .MovRR 2#u8 0#u8]
+
+private def callFixtureOut :=
+  { fixtureRows callFixture callFixtureOps (by unfold callFixtureOps; scalar_tac) with sp_next := 1#u32 }
+
+open Sim.SsaToMach.MachLowerMoveEffects
+open Sim.SsaToMach.MachLowerMoveValues (BatchLayout)
+
+private def fixtureMoveRegs : mach.MoveRegs := ⟨4#u8, 15#u8, 10#u8, 11#u8⟩
+
+private def fixtureBases (m : MState) : MoveBases :=
+  ⟨m.regs 4, m.regs 15, m.mem.read64 (m.regs 15 + 232#64)⟩
+
+private theorem resultFixtureLayout (base : MoveBases) :
+    BatchLayout fixtureMoveRegs base [.Reg 0#u8] [.Reg 2#u8] := by
+  constructor
+  · rfl
+  · simp
+  · exact ⟨by decide, by decide, by decide, by decide, by decide⟩
+  · intro loc member
+    simp only [List.cons_append, List.nil_append, List.mem_cons, List.not_mem_nil, or_false] at member
+    rcases member with rfl | rfl <;> simp [cellOf, CellsDisjoint, fixtureMoveRegs]
+  · intro loc member
+    simp only [fixtureMoveRegs, List.cons_append, List.nil_append, List.mem_cons, List.not_mem_nil,
+      or_false] at member
+    rcases member with rfl | rfl <;> simp [cellOf, CellsDisjoint, fixtureMoveRegs]
+  · intro loc member dst dest different
+    simp only [fixtureMoveRegs, List.cons_append, List.nil_append, List.mem_cons, List.not_mem_nil,
+      or_false] at member dest
+    rcases member with rfl | rfl | rfl <;> rcases dest with rfl | rfl <;>
+      first | exact (different rfl).elim | simp [cellOf, CellsDisjoint]
+  · simp [IsExtra]
+
+/-- The selected call puts the argument in r7 and, after the call boundary,
+    copies the ABI result from r0 into the caller's destination r2. -/
+theorem select_call_fixture (m resumed : MState) (atEntry : m.pc = 0) (atResume : resumed.pc = 2) :
+    mach.sel_instr callFixture callInstr = ok (.Ok (), callFixtureOut) ∧
+      callFixtureOut.ops.val = callFixtureOps ∧
+      let dispatch := (m.set 7 (m.regs 6)).adv
+      Star (machLTS callFixtureOut.ops.val) m [] dispatch ∧ dispatch.regs 7 = m.regs 6 ∧
+      callFixtureOut.ops.val[dispatch.pc]? = some (.CallFunc 1#u32 0#u32) ∧
+      ∃ last, Star (machLTS callFixtureOut.ops.val) resumed [] last ∧ last.pc = 3 ∧
+        last.regs 2 = resumed.regs 0 := by
+  have chosen : mach.sel_instr callFixture callInstr = ok (.Ok (), callFixtureOut) := by fixture_run
+  let abiResult : Slice mach.MLoc := Slice.from [.Reg 0#u8] (by scalar_tac)
+  let result : Slice mach.MLoc := Slice.from [.Reg 2#u8] (by scalar_tac)
+  have returned : mach.parallel_move calledFixture abiResult result = ok callFixtureOut := by fixture_run
+  have abi := prologue_parallel_move (m := resumed) (src := abiResult) (dst := result)
+    rfl (by fixture_run) (resultFixtureLayout (fixtureBases resumed))
+    (show MoveBaseAgreement fixtureMoveRegs (fixtureBases resumed) resumed from ⟨rfl, rfl, rfl⟩) returned
+  have assigned := abi.assigned 0 (.Reg 0#u8) (.Reg 2#u8) rfl rfl
+  let dispatch := (m.set 7 (m.regs 6)).adv
+  let last := (resumed.set 2 (resumed.regs 0)).adv
+  have args : MachStep callFixtureOut.ops.val m dispatch := by
+    apply MachStep.movRR (d := 7#u8) (s := 6#u8)
+    · rw [atEntry]
+      rfl
+    · unfold Sim.IsGpr
+      decide
+    · unfold Sim.IsGpr
+      decide
+  have returnMove : MachStep callFixtureOut.ops.val resumed last := by
+    apply MachStep.movRR (d := 2#u8) (s := 0#u8)
+    · rw [atResume]
+      rfl
+    · unfold Sim.IsGpr
+      decide
+    · unfold Sim.IsGpr
+      decide
+  refine ⟨chosen, rfl, Star.single (e := none) ⟨rfl, args⟩, ?_, ?_, last,
+    Star.single (e := none) ⟨rfl, returnMove⟩, ?_, ?_⟩
+  · simp [MState.adv, MState.set]
+  · change callFixtureOut.ops.val[m.pc + 1]? = _
+    rw [atEntry]
     rfl
-  obtain ⟨last, trace, exitAt, retAt, value⟩ := subtract_if_returns ready one
-  have enter : Star (functionLTS .LinuxX86_64 4#u8 subtractMach.ops.val) m [] ready :=
-    Spec.Mach.Star.single (e := none) ⟨rfl, frame⟩
-  refine ⟨select_subtract_if, last, enter.trans (local_function_trace trace), exitAt, retAt, ?_⟩
-  simpa [ready, frameEffect, MState.adv, MState.set, MState.setFlags] using value
+  · change resumed.pc + 1 = 3
+    rw [atResume]
+  · exact assigned
+
+
+private def tailFirst : ssa.SsaBlock :=
+  { block with
+    params := fixtureArg
+    instrs := fixtureVec [.RedsCheck 1#u32]
+    term := .TailCallDirect 1#u32 fixtureArg }
+
+private def tailFixture : mach.Sel :=
+  let caller := { callFixture.f with blocks := fixtureVec [tailFirst] }
+  { callFixture with
+    f := caller
+    prog := { callFixture.prog with functions := fixtureVec [⟨caller, fixtureVec []⟩, callCallee] } }
+
+/-- The non-self tail call lowers even though its own entry starts with a
+    reductions check. The selected transfer follows the frame exit. -/
+theorem select_tail_call_fixture :
+    let rows : List mach.MachOp :=
+      [.MovRR 7#u8 6#u8, .FrameExit 8#u32, .TailJmpFunc 1#u32]
+    ∃ out, mach.sel_term tailFixture (.TailCallDirect 1#u32 fixtureArg) = ok (.Ok (), out) ∧
+      out.ops.val = rows ∧ out.in_cold = false := by
+  let out := fixtureRows tailFixture [.MovRR 7#u8 6#u8, .FrameExit 8#u32, .TailJmpFunc 1#u32]
+  refine ⟨out, ?_, rfl, rfl⟩
+  dsimp only [out]
+  fixture_run
+
+end
 
 end BeamcProofs.Mach.SelectRefinement
