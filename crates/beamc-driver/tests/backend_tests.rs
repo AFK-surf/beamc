@@ -3608,3 +3608,257 @@ int main(void) {{
     run(Command::new("cc").arg(&src).arg(&obj).arg("-o").arg(&exe));
     run(&mut Command::new(&exe));
 }
+
+#[test]
+fn x64_machine_outliner_native_execution_and_metadata() {
+    use beamc_core::abi::{encode_small, CTX_OFF_REDS_LEFT};
+    use beamc_core::ssa::{
+        BlockId, CallConv, FuncId, SsaBlock, SsaFunction, SsaInstr, SsaProgram, SsaTerm,
+        SwitchCase, SwitchKey, SwitchKind, ValId,
+    };
+
+    let t = T;
+    let i = I;
+
+    // Helper function (FuncId 0): helper(a: I64, b: I64) -> I64 = a + b
+    let helper = SsaFunction {
+        id: FuncId(0),
+        mod_atom: 0,
+        fun_atom: 1,
+        arity: 2,
+        conv: CallConv::Boxed,
+        param_types: vec![i, i],
+        ret_types: vec![i],
+        val_types: vec![i, i, i],
+        blocks: vec![SsaBlock {
+            id: BlockId(0),
+            params: vec![ValId(0), ValId(1)],
+            instrs: vec![SsaInstr::Add {
+                dst: ValId(2),
+                lhs: ValId(0),
+                rhs: ValId(1),
+                overflow: None,
+            }],
+            term: SsaTerm::Return(vec![ValId(2)]),
+        }],
+    };
+
+    // 4 callers sharing identical switch tables, arithmetic/compare chains, cross-call stack spills,
+    // safepoints, and tails.
+    let make_caller = |fid: u32, fun_atom: u32, bias: i64| -> SsaFunction {
+        // Params: v0=k (Term small 0..=3), v1=x (I64), v2=y (I64), v3=z (I64)
+        let b = B;
+        let val_types = vec![
+            t, i, i, i, // 0..4 params
+            t, i, i, i, b, // 4..9 block 1: c100_t, c100, t1, t2, cond
+            t, i, i, i, i, i, t, i, i, // 9..18 block 2
+            t, i, i, i, // 18..22 block 3
+            t, i, // 22..24 block 4
+        ];
+        SsaFunction {
+            id: FuncId(fid),
+            mod_atom: 0,
+            fun_atom,
+            arity: 4,
+            conv: CallConv::Boxed,
+            param_types: vec![t, i, i, i],
+            ret_types: vec![i],
+            val_types,
+            blocks: vec![
+                SsaBlock {
+                    id: BlockId(0),
+                    params: vec![ValId(0), ValId(1), ValId(2), ValId(3)],
+                    instrs: vec![],
+                    term: SsaTerm::Switch {
+                        val: ValId(0),
+                        kind: SwitchKind::Exact,
+                        cases: vec![
+                            SwitchCase { key: SwitchKey::Small(0), target: BlockId(1), args: vec![] },
+                            SwitchCase { key: SwitchKey::Small(1), target: BlockId(2), args: vec![] },
+                            SwitchCase { key: SwitchKey::Small(2), target: BlockId(3), args: vec![] },
+                            SwitchCase { key: SwitchKey::Small(3), target: BlockId(4), args: vec![] },
+                        ],
+                        default: BlockId(4),
+                        default_args: vec![],
+                    },
+                },
+                SsaBlock {
+                    id: BlockId(1),
+                    params: vec![],
+                    instrs: vec![
+                        SsaInstr::ConstSmall { dst: ValId(4), val: 100 },
+                        SsaInstr::UnboxI64 { dst: ValId(5), src: ValId(4), fail: BlockId(4) },
+                        SsaInstr::Add { dst: ValId(6), lhs: ValId(1), rhs: ValId(5), overflow: None },
+                        SsaInstr::Add { dst: ValId(7), lhs: ValId(6), rhs: ValId(3), overflow: None },
+                        SsaInstr::CmpLt { dst: ValId(8), lhs: ValId(5), rhs: ValId(7) },
+                    ],
+                    term: SsaTerm::Branch {
+                        cond: ValId(8),
+                        then_bb: BlockId(2),
+                        then_args: vec![],
+                        else_bb: BlockId(3),
+                        else_args: vec![],
+                    },
+                },
+                SsaBlock {
+                    id: BlockId(2),
+                    params: vec![],
+                    instrs: vec![
+                        SsaInstr::ConstSmall { dst: ValId(9), val: 777 },
+                        SsaInstr::UnboxI64 { dst: ValId(10), src: ValId(9), fail: BlockId(4) },
+                        SsaInstr::Add { dst: ValId(11), lhs: ValId(1), rhs: ValId(10), overflow: None },
+                        SsaInstr::Sub { dst: ValId(12), lhs: ValId(11), rhs: ValId(2), overflow: None },
+                        SsaInstr::CallDirect {
+                            dsts: vec![ValId(13)],
+                            callee: FuncId(0),
+                            args: vec![ValId(12), ValId(2)],
+                            exc: None,
+                        },
+                        SsaInstr::Add { dst: ValId(14), lhs: ValId(13), rhs: ValId(3), overflow: None },
+                        SsaInstr::ConstSmall { dst: ValId(15), val: bias },
+                        SsaInstr::UnboxI64 { dst: ValId(16), src: ValId(15), fail: BlockId(4) },
+                        SsaInstr::Add { dst: ValId(17), lhs: ValId(14), rhs: ValId(16), overflow: None },
+                    ],
+                    term: SsaTerm::Return(vec![ValId(17)]),
+                },
+                SsaBlock {
+                    id: BlockId(3),
+                    params: vec![],
+                    instrs: vec![
+                        SsaInstr::ConstSmall { dst: ValId(18), val: 333 },
+                        SsaInstr::UnboxI64 { dst: ValId(19), src: ValId(18), fail: BlockId(4) },
+                        SsaInstr::Add { dst: ValId(20), lhs: ValId(1), rhs: ValId(19), overflow: None },
+                        SsaInstr::Add { dst: ValId(21), lhs: ValId(20), rhs: ValId(3), overflow: None },
+                    ],
+                    term: SsaTerm::Return(vec![ValId(21)]),
+                },
+                SsaBlock {
+                    id: BlockId(4),
+                    params: vec![],
+                    instrs: vec![
+                        SsaInstr::ConstSmall { dst: ValId(22), val: 999 },
+                        SsaInstr::UnboxI64 { dst: ValId(23), src: ValId(22), fail: BlockId(4) },
+                    ],
+                    term: SsaTerm::Return(vec![ValId(23)]),
+                },
+            ],
+        }
+    };
+
+    let ssa = SsaProgram {
+        atom_table: vec![
+            "outline_test".into(),
+            "helper".into(),
+            "f0".into(),
+            "f1".into(),
+            "f2".into(),
+            "f3".into(),
+        ],
+        functions: vec![
+            helper,
+            make_caller(1, 2, 10),
+            make_caller(2, 3, 10),
+            make_caller(3, 4, 20),
+            make_caller(4, 5, 20),
+        ],
+        exports: vec![
+            (0, 2, 4, FuncId(1)),
+            (0, 3, 4, FuncId(2)),
+            (0, 4, 4, FuncId(3)),
+            (0, 5, 4, FuncId(4)),
+        ],
+        literals: vec![],
+        on_load: vec![],
+        records: vec![],
+    };
+
+    let compiled = compile_ssa(&ssa, Target::LinuxX86_64, &ProgramWitness::default())
+        .expect("compile x64 outliner test");
+
+    // Every StackMap and Pcln entry must fall within its owning compiled function range.
+    for sm in &compiled.stack_maps {
+        assert!(
+            compiled.funcs.iter().any(|f| {
+                sm.pc_offset >= f.text_offset && sm.pc_offset <= f.text_offset + f.text_len
+            }),
+            "stack map pc {} outside all functions",
+            sm.pc_offset
+        );
+    }
+    for row in &compiled.pcln {
+        assert!(
+            compiled.funcs.iter().any(|f| {
+                row.pc_offset >= f.text_offset && row.pc_offset <= f.text_offset + f.text_len
+            }),
+            "pcln pc {} outside all functions",
+            row.pc_offset
+        );
+    }
+
+    if !cfg!(all(target_os = "linux", target_arch = "x86_64")) || !have("cc") {
+        return;
+    }
+    let dir = common::TempDir::new("x64-outliner-e2e");
+    let obj = dir.path().join("outliner.o");
+    let src = dir.path().join("harness.c");
+    let exe = dir.path().join("harness");
+    std::fs::write(&obj, write_object(&compiled).unwrap()).unwrap();
+
+    let s1 = compiled.funcs[1].cabi_symbol.as_deref().unwrap();
+    let s2 = compiled.funcs[2].cabi_symbol.as_deref().unwrap();
+    let s3 = compiled.funcs[3].cabi_symbol.as_deref().unwrap();
+    let s4 = compiled.funcs[4].cabi_symbol.as_deref().unwrap();
+    let c_code = format!(
+        r#"
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+extern int64_t {s1}(void *ctx, uint64_t k, int64_t x, int64_t y, int64_t z);
+extern int64_t {s2}(void *ctx, uint64_t k, int64_t x, int64_t y, int64_t z);
+extern int64_t {s3}(void *ctx, uint64_t k, int64_t x, int64_t y, int64_t z);
+extern int64_t {s4}(void *ctx, uint64_t k, int64_t x, int64_t y, int64_t z);
+
+void beamrt_yield_thunk(void *ctx) {{ (void)ctx; }}
+void beamrt_grow_stack_thunk(void *ctx, uint64_t frame) {{ (void)ctx; (void)frame; abort(); }}
+void beamrt_gc_alloc_thunk(void *ctx, uint64_t words) {{ (void)ctx; (void)words; abort(); }}
+
+#define CHECK(cond, msg) do {{ \
+    if (!(cond)) {{ fprintf(stderr, "FAIL: %s\n", msg); return 1; }} \
+}} while (0)
+
+int main(void) {{
+    uint64_t ctx_buf[64] = {{0}};
+    ctx_buf[{reds_idx}] = 100000;
+    void *ctx = (void *)ctx_buf;
+
+    CHECK({s1}(ctx, {k0}ULL, 50, 7, 100) == 50 + 777 + 100 + 10, "f0 arm0->b2");
+    CHECK({s2}(ctx, {k0}ULL, 50, 7, 100) == 50 + 777 + 100 + 10, "f1 arm0->b2");
+    CHECK({s3}(ctx, {k0}ULL, 50, 7, 100) == 50 + 777 + 100 + 20, "f2 arm0->b2");
+    CHECK({s4}(ctx, {k0}ULL, 50, 7, 100) == 50 + 777 + 100 + 20, "f3 arm0->b2");
+
+    CHECK({s1}(ctx, {k0}ULL, -200, 0, 0) == -200 + 333, "f0 arm0->b3");
+    CHECK({s3}(ctx, {k0}ULL, -200, 0, 5) == -200 + 333 + 5, "f2 arm0->b3");
+
+    CHECK({s1}(ctx, {k1}ULL, 10, 20, 30) == 10 + 777 + 30 + 10, "f0 arm1");
+    CHECK({s4}(ctx, {k1}ULL, 10, 20, 30) == 10 + 777 + 30 + 20, "f3 arm1");
+
+    CHECK({s2}(ctx, {k2}ULL, 11, 22, 33) == 11 + 333 + 33, "f1 arm2");
+
+    CHECK({s1}(ctx, {k3}ULL, 1, 2, 3) == 999, "f0 arm3");
+    CHECK({s4}(ctx, {k99}ULL, 1, 2, 3) == 999, "f3 default");
+
+    return 0;
+}}
+"#,
+        reds_idx = CTX_OFF_REDS_LEFT / 8,
+        k0 = encode_small(0).unwrap(),
+        k1 = encode_small(1).unwrap(),
+        k2 = encode_small(2).unwrap(),
+        k3 = encode_small(3).unwrap(),
+        k99 = encode_small(99).unwrap(),
+    );
+    std::fs::write(&src, c_code).unwrap();
+    run(Command::new("cc").arg(&src).arg(&obj).arg("-o").arg(&exe));
+    run(&mut Command::new(&exe));
+}

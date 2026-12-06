@@ -202,6 +202,7 @@ mod tests {
             layout: FuncLayout { start: 0, len: 4, safepoint_pcs: Vec::new() },
             meta: empty_meta(),
             align: 16,
+            outline: crate::encode::OutlineInfo::default(),
         }
     }
 

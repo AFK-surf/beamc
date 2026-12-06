@@ -36,6 +36,24 @@ impl Positions {
         let index = self.branches.partition_point(|branch| branch.end <= pc);
         pc - self.removed[index]
     }
+
+    pub(in crate::encode) fn outline_patches(&self) -> Vec<crate::encode::OutlinePatch> {
+        let mut out = Vec::with_capacity(self.branches.len());
+        let mut i = 0;
+        while i < self.branches.len() {
+            let b = &self.branches[i];
+            let new_end = self.remap(b.end);
+            let width: u8 = if b.short { 1 } else { 4 };
+            out.push(crate::encode::OutlinePatch {
+                disp_pos: new_end - u32::from(width),
+                base_pc: new_end,
+                target: self.remap(b.target),
+                width,
+            });
+            i += 1;
+        }
+        out
+    }
 }
 
 fn read_branch(text: &[u8], pos: u32, target: u32) -> Result<Branch, CompileError> {

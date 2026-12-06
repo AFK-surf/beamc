@@ -13,6 +13,7 @@ use crate::CompileError;
 pub(super) mod cold_copies;
 pub(super) mod setup;
 pub(super) mod switch_stubs;
+pub(super) mod x64_outline;
 pub(super) mod x64_setup;
 pub(super) mod x86_relax;
 pub(super) mod a64_pairs;

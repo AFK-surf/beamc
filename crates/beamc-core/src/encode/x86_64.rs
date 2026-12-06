@@ -770,11 +770,290 @@ pub(in crate::encode) fn emit_primitive_id(
     fixups.push(super::PrimFixup { pos: e.buf.len() as u32 - 4, local });
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CallOutlineClass {
+    /// Not eligible for call-outlining.
+    Forbidden,
+    /// Pure non-`rsp` instruction (zero `rsp` dependence, zero extra stack usage).
+    Pure,
+    /// Single-op `[rsp + off]` `Load`/`Store` with `dst`/`src != RSP` whose displacement
+    /// sits at the trailing `w` bytes (`0` for `[rsp+0]` disp0->disp8, `1` for `disp8`, `4` for `disp32`).
+    RspShift(u8),
+}
+
+/// Exhaustive classifier for call-outlining eligibility across every `MachOp` variant.
+///
+/// Guarantees:
+/// - No `_ =>` wildcard: adding a new `MachOp` forces an explicit audit.
+/// - Every GPR operand is checked `!= RSP` (only `Load`/`Store` with `base == RSP` and
+///   `dst`/`src != RSP` and a safely `+8`-shiftable offset is admitted as `RspShift`).
+/// - `DivRem` (which expands with two `push`es, 24 B peak stack depth) is excluded so
+///   every call-outlined stub has a strict 8 B peak stack depth (return address only).
+fn classify_call_outline_op(op: &MachOp) -> CallOutlineClass {
+    match *op {
+        MachOp::Label(_)
+        | MachOp::Jmp { .. }
+        | MachOp::Jcc { .. }
+        | MachOp::Ret
+        | MachOp::TailJmpFunc { .. }
+        | MachOp::TailJmpInd { .. }
+        | MachOp::FrameEnter { .. }
+        | MachOp::FrameExit { .. }
+        | MachOp::GrowStack { .. }
+        | MachOp::CallFunc { .. }
+        | MachOp::CallInd { .. }
+        | MachOp::CallRt { .. }
+        | MachOp::Trap
+        | MachOp::LeaSym { .. }
+        | MachOp::PrimDesc { .. }
+        | MachOp::DivRem { .. } => CallOutlineClass::Forbidden,
+
+        MachOp::Load { dst, base, off } => {
+            if dst == RSP {
+                CallOutlineClass::Forbidden
+            } else if base != RSP {
+                CallOutlineClass::Pure
+            } else if off == 0 {
+                CallOutlineClass::RspShift(0)
+            } else if off >= 1 && off <= 119 {
+                CallOutlineClass::RspShift(1)
+            } else if off >= 128 && off <= i32::MAX - 8 {
+                CallOutlineClass::RspShift(4)
+            } else {
+                CallOutlineClass::Forbidden
+            }
+        }
+        MachOp::Store { src, base, off } => {
+            if src == RSP {
+                CallOutlineClass::Forbidden
+            } else if base != RSP {
+                CallOutlineClass::Pure
+            } else if off == 0 {
+                CallOutlineClass::RspShift(0)
+            } else if off >= 1 && off <= 119 {
+                CallOutlineClass::RspShift(1)
+            } else if off >= 128 && off <= i32::MAX - 8 {
+                CallOutlineClass::RspShift(4)
+            } else {
+                CallOutlineClass::Forbidden
+            }
+        }
+
+        MachOp::MovRR { dst, src } => {
+            if dst != RSP && src != RSP {
+                CallOutlineClass::Pure
+            } else {
+                CallOutlineClass::Forbidden
+            }
+        }
+        MachOp::MovRI { dst, .. } => {
+            if dst != RSP {
+                CallOutlineClass::Pure
+            } else {
+                CallOutlineClass::Forbidden
+            }
+        }
+        MachOp::Lea { dst, base, .. } => {
+            if dst != RSP && base != RSP {
+                CallOutlineClass::Pure
+            } else {
+                CallOutlineClass::Forbidden
+            }
+        }
+        MachOp::LoadIdx {
+            dst, base, index, ..
+        } => {
+            if dst != RSP && base != RSP && index != RSP {
+                CallOutlineClass::Pure
+            } else {
+                CallOutlineClass::Forbidden
+            }
+        }
+        MachOp::AluRR { dst, src, .. } => {
+            if dst != RSP && src != RSP {
+                CallOutlineClass::Pure
+            } else {
+                CallOutlineClass::Forbidden
+            }
+        }
+        MachOp::AluRI { dst, .. } => {
+            if dst != RSP {
+                CallOutlineClass::Pure
+            } else {
+                CallOutlineClass::Forbidden
+            }
+        }
+        MachOp::MulOvf { dst, src } => {
+            if dst != RSP && src != RSP {
+                CallOutlineClass::Pure
+            } else {
+                CallOutlineClass::Forbidden
+            }
+        }
+        MachOp::Shift { dst, .. } => {
+            if dst != RSP {
+                CallOutlineClass::Pure
+            } else {
+                CallOutlineClass::Forbidden
+            }
+        }
+        MachOp::CmpRR { a, b } => {
+            if a != RSP && b != RSP {
+                CallOutlineClass::Pure
+            } else {
+                CallOutlineClass::Forbidden
+            }
+        }
+        MachOp::CmpRI { a, .. } => {
+            if a != RSP {
+                CallOutlineClass::Pure
+            } else {
+                CallOutlineClass::Forbidden
+            }
+        }
+        MachOp::SetCC { dst, .. } => {
+            if dst != RSP {
+                CallOutlineClass::Pure
+            } else {
+                CallOutlineClass::Forbidden
+            }
+        }
+        MachOp::Bswap { dst, .. } => {
+            if dst != RSP {
+                CallOutlineClass::Pure
+            } else {
+                CallOutlineClass::Forbidden
+            }
+        }
+        MachOp::RorRI { dst, .. } => {
+            if dst != RSP {
+                CallOutlineClass::Pure
+            } else {
+                CallOutlineClass::Forbidden
+            }
+        }
+        MachOp::IntToFloat { src, .. } => {
+            if src != RSP {
+                CallOutlineClass::Pure
+            } else {
+                CallOutlineClass::Forbidden
+            }
+        }
+        MachOp::FloatToInt { dst, .. } => {
+            if dst != RSP {
+                CallOutlineClass::Pure
+            } else {
+                CallOutlineClass::Forbidden
+            }
+        }
+
+        MachOp::FloatBin { .. }
+        | MachOp::FloatSqrt { .. }
+        | MachOp::FloatNeg { .. }
+        | MachOp::FloatCmp { .. } => CallOutlineClass::Pure,
+    }
+}
+
+fn compute_loop_ops(
+    ops: &[MachOp],
+    jump_tables: &[crate::mach::JumpTable],
+    num_labels: u32,
+    cold_start: usize,
+    fi: usize,
+) -> (Vec<bool>, bool) {
+    let n = ops.len();
+    let hot_end = cold_start.min(n);
+    let mut self_rec = false;
+    let mut label_idx = alloc::vec![u32::MAX; num_labels as usize];
+    let mut i = 0;
+    while i < hot_end {
+        match ops[i] {
+            MachOp::Label(l) => {
+                if (l as usize) < label_idx.len() {
+                    label_idx[l as usize] = i as u32;
+                }
+            }
+            MachOp::CallFunc { func, .. } | MachOp::TailJmpFunc { func } => {
+                if func as usize == fi {
+                    self_rec = true;
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    let mut in_loop = alloc::vec![false; n];
+    if self_rec {
+        i = 0;
+        while i < hot_end {
+            in_loop[i] = true;
+            i += 1;
+        }
+        return (in_loop, true);
+    }
+    let mut has_hot_loop = false;
+    let mut diff = alloc::vec![0i32; n + 1];
+    i = 0;
+    while i < hot_end {
+        let target = match ops[i] {
+            MachOp::Jmp { label } | MachOp::Jcc { label, .. } => label,
+            _ => {
+                i += 1;
+                continue;
+            }
+        };
+        if (target as usize) < label_idx.len() {
+            let lpos = label_idx[target as usize] as usize;
+            if lpos <= i {
+                has_hot_loop = true;
+                diff[lpos] += 1;
+                diff[i + 1] -= 1;
+            }
+        }
+        i += 1;
+    }
+    // Include hot backedges dispatched through Dense / BSearch / Value jump tables.
+    let mut ti = 0;
+    while ti < jump_tables.len() {
+        let table = &jump_tables[ti];
+        let d_idx = table.dispatch as usize;
+        if d_idx < label_idx.len() {
+            let dpos = label_idx[d_idx];
+            if dpos != u32::MAX {
+                let dpos_u = dpos as usize;
+                let mut ei = 0;
+                while ei < table.targets.len() {
+                    let t_idx = table.targets[ei] as usize;
+                    if t_idx < label_idx.len() {
+                        let tpos = label_idx[t_idx];
+                        if tpos != u32::MAX && (tpos as usize) <= dpos_u {
+                            has_hot_loop = true;
+                            diff[tpos as usize] += 1;
+                            diff[dpos_u + 1] -= 1;
+                        }
+                    }
+                    ei += 1;
+                }
+            }
+        }
+        ti += 1;
+    }
+    let mut depth = 0i32;
+    i = 0;
+    while i < hot_end {
+        depth += diff[i];
+        in_loop[i] = depth > 0;
+        i += 1;
+    }
+    (in_loop, has_hot_loop)
+}
+
 fn encode_function(
     p: &mut Prog,
     prog: &PhysMachProgram,
+    fi: usize,
     f: &PhysMachFunction,
-) -> Result<FuncLayout, CompileError> {
+) -> Result<(FuncLayout, super::OutlineInfo), CompileError> {
     while p.e.buf.len() % 16 != 0 {
         p.e.buf.push(0xCC);
     }
@@ -792,23 +1071,196 @@ fn encode_function(
     let first_reloc = p.relocs.len();
     let first_prim = p.prim_fixups.len();
     let mut sw_relocs = Vec::new();
-    let mut table_offsets = {
+    let cold_start = crate::mach::find_cold_start(&f.ops, RAX, true);
+    let (in_loop, has_hot_loop) =
+        compute_loop_ops(&f.ops, &f.jump_tables, f.num_labels, cold_start, fi);
+    // (start_pre, insn_ends_pre, call_end_count, flags, rsp_disps_pre: Vec<(u32, u8)>)
+    type RawOutlineRun = (u32, Vec<u32>, u16, u8, Vec<(u32, u8)>);
+    let mut raw_runs: Vec<RawOutlineRun> = Vec::new();
+    let mut cur_run: Option<RawOutlineRun> = None;
+    let mut max_table_end_pre: u32 = 0;
+    let mut table_offsets = Vec::with_capacity(f.jump_tables.len());
+    {
+        use super::native::x64_outline::{FLAG_COLD, FLAG_IN_LOOP, FLAG_TAIL};
         let mut copies = super::native::cold_copies::Sites::new(f.frame_size, &mut p.relocs);
-        super::native::emit_compact_ops!(
-            &mut p.e, &mut sw_relocs, &mut st, f, 0, emit_op, x86_grow_stack,
-            |e: &mut X86Emitter, st: &mut OpsState, ops: &[MachOp], i| {
-                let n = copies.emit(e, &mut p.prim_fixups, &mut st.sp_pcs, ops, i, &f.prims);
-                if n != 0 {
-                    n
-                } else if let MachOp::PrimDesc { dst, local } = ops[i] {
-                    emit_primitive_id(e, &mut p.prim_fixups, dst, local);
-                    1
-                } else {
-                    0
+        let ops = &f.ops;
+        let tables = &f.jump_tables;
+        let mut i = 0;
+        while i < ops.len() {
+            let b0 = p.e.buf.len() as u32;
+            let r0 = copies.reloc_count();
+            let sw0 = sw_relocs.len();
+            let sr0 = st.relocs.len();
+            let ff0 = st.func_fixups.len();
+            let sf0 = st.sym_fixups.len();
+            let pf0 = p.prim_fixups.len();
+            let fp0 = st.fix_pos.len();
+
+            let mut consumed =
+                copies.emit(&mut p.e, &mut p.prim_fixups, &mut st.sp_pcs, ops, i, &f.prims);
+            if consumed == 0 {
+                if let MachOp::PrimDesc { dst, local } = ops[i] {
+                    emit_primitive_id(&mut p.e, &mut p.prim_fixups, dst, local);
+                    consumed = 1;
                 }
             }
-        )
-    };
+            if consumed == 0 {
+                match ops[i] {
+                    MachOp::Label(label)
+                        if tables
+                            .get(table_offsets.len())
+                            .is_some_and(|table| table.dispatch == label) =>
+                    {
+                        emit_op(&mut p.e, &mut st, ops, i, 0);
+                        consumed = 1;
+                        let Some(MachOp::TailJmpInd { reg }) = ops.get(i + 1) else {
+                            return Err(enc_err("jump table is missing its indirect dispatch"));
+                        };
+                        let table = &tables[table_offsets.len()];
+                        table_offsets.push(emit_switch_table(
+                            &mut p.e,
+                            &mut sw_relocs,
+                            *reg,
+                            table,
+                        ));
+                        max_table_end_pre = p.e.buf.len() as u32;
+                        consumed += 1;
+                        if matches!(ops.get(i + 2), Some(MachOp::Trap)) {
+                            consumed += 1;
+                        }
+                    }
+                    MachOp::CallRt { sym, safepoint } => {
+                        let lowered = [super::native::runtime_call(sym, safepoint)];
+                        emit_op(&mut p.e, &mut st, &lowered, 0, 0);
+                        consumed = 1;
+                    }
+                    MachOp::GrowStack { frame } => {
+                        let expanded = super::native::x86_grow_stack(frame);
+                        let mut j = 0;
+                        while j < expanded.len() {
+                            j += emit_op(&mut p.e, &mut st, &expanded, j, 0);
+                        }
+                        consumed = 1;
+                    }
+                    _ => {
+                        consumed = emit_op(&mut p.e, &mut st, ops, i, 0);
+                    }
+                }
+            }
+
+            let b1 = p.e.buf.len() as u32;
+            let clean = b1 > b0
+                && copies.reloc_count() == r0
+                && sw_relocs.len() == sw0
+                && st.relocs.len() == sr0
+                && st.func_fixups.len() == ff0
+                && st.sym_fixups.len() == sf0
+                && p.prim_fixups.len() == pf0
+                && st.fix_pos.len() == fp0;
+
+            if clean {
+                let mut all_pure = true;
+                let mut step_rsp: Option<(u32, u8)> = None;
+                if consumed == 1 {
+                    match classify_call_outline_op(&ops[i]) {
+                        CallOutlineClass::Pure => {}
+                        CallOutlineClass::RspShift(w) => {
+                            step_rsp = Some((b1 - u32::from(w), w));
+                        }
+                        CallOutlineClass::Forbidden => {
+                            all_pure = false;
+                        }
+                    }
+                } else {
+                    let mut k = i;
+                    while k < i + consumed {
+                        if classify_call_outline_op(&ops[k]) != CallOutlineClass::Pure {
+                            all_pure = false;
+                            break;
+                        }
+                        k += 1;
+                    }
+                }
+                let step_flags = (if i >= cold_start { FLAG_COLD } else { 0 })
+                    | (if in_loop[i] { FLAG_IN_LOOP } else { 0 });
+                if all_pure {
+                    let can_extend = match &cur_run {
+                        Some((rs, ends, call_cnt, flags, _)) => {
+                            *flags == step_flags
+                                && (*call_cnt as usize) == ends.len()
+                                && ends.last().copied() == Some(b0)
+                                && b1 - *rs <= u32::from(u16::MAX)
+                        }
+                        None => false,
+                    };
+                    if can_extend {
+                        if let Some((_, ends, call_cnt, _, rsps)) = &mut cur_run {
+                            ends.push(b1);
+                            *call_cnt += 1;
+                            if let Some(rd) = step_rsp {
+                                rsps.push(rd);
+                            }
+                        }
+                    } else {
+                        if let Some(prev) = cur_run.take() {
+                            raw_runs.push(prev);
+                        }
+                        if b1 - b0 <= u32::from(u16::MAX) {
+                            let mut rsps = Vec::new();
+                            if let Some(rd) = step_rsp {
+                                rsps.push(rd);
+                            }
+                            cur_run = Some((b0, alloc::vec![b1], 1, step_flags, rsps));
+                        }
+                    }
+                } else if consumed == 1 && matches!(ops[i], MachOp::FrameExit { .. }) {
+                    let can_extend = match &cur_run {
+                        Some((rs, ends, _, _, _)) => {
+                            ends.last().copied() == Some(b0) && b1 - *rs <= u32::from(u16::MAX)
+                        }
+                        None => false,
+                    };
+                    if can_extend {
+                        if let Some((_, ends, _, _, _)) = &mut cur_run {
+                            ends.push(b1);
+                        }
+                    } else {
+                        if let Some(prev) = cur_run.take() {
+                            raw_runs.push(prev);
+                        }
+                        if b1 - b0 <= u32::from(u16::MAX) {
+                            cur_run = Some((b0, alloc::vec![b1], 0, step_flags, Vec::new()));
+                        }
+                    }
+                } else if consumed == 1 && matches!(ops[i], MachOp::Ret) {
+                    let can_extend = match &cur_run {
+                        Some((rs, ends, _, _, _)) => {
+                            ends.last().copied() == Some(b0) && b1 - *rs <= u32::from(u16::MAX)
+                        }
+                        None => false,
+                    };
+                    if can_extend {
+                        if let Some(mut prev) = cur_run.take() {
+                            prev.1.push(b1);
+                            prev.3 |= FLAG_TAIL;
+                            raw_runs.push(prev);
+                        }
+                    } else if let Some(prev) = cur_run.take() {
+                        raw_runs.push(prev);
+                    }
+                } else if let Some(prev) = cur_run.take() {
+                    raw_runs.push(prev);
+                }
+            } else if let Some(prev) = cur_run.take() {
+                raw_runs.push(prev);
+            }
+
+            i += consumed;
+        }
+        if let Some(prev) = cur_run.take() {
+            raw_runs.push(prev);
+        }
+    }
     p.relocs.extend(sw_relocs);
     if st.bad {
         return Err(enc_err("x86-64: undefined or out-of-range label"));
@@ -819,6 +1271,11 @@ fn encode_function(
     for pc in st.labels.iter_mut().chain(&mut st.sp_pcs).chain(&mut table_offsets) {
         *pc = positions.remap(*pc);
     }
+    let min_outline_pc = if max_table_end_pre != 0 {
+        positions.remap(max_table_end_pre)
+    } else {
+        0
+    };
     for fixup in &mut st.func_fixups {
         fixup.pos = positions.remap(fixup.pos);
     }
@@ -832,6 +1289,115 @@ fn encode_function(
         reloc.offset = positions.remap(reloc.offset);
     }
     super::native::patch_jump_tables(&mut p.e.buf, &table_offsets, &f.jump_tables, &st.labels, false)?;
+    let mut outline_patches = positions.outline_patches();
+    let mut ti = 0;
+    while ti < f.jump_tables.len() {
+        let base = table_offsets[ti];
+        let table = &f.jump_tables[ti];
+        match table.kind {
+            crate::mach::SwitchTableKind::Dense => {
+                let mut k = 0;
+                while k < table.targets.len() {
+                    let tgt = st.labels[table.targets[k] as usize];
+                    outline_patches.push(super::OutlinePatch {
+                        disp_pos: base + 4 * (k as u32),
+                        base_pc: base,
+                        target: tgt,
+                        width: 4,
+                    });
+                    k += 1;
+                }
+            }
+            crate::mach::SwitchTableKind::BSearch { .. } => {
+                let n = table.keys.len();
+                let def_pc = st.labels[table.targets[n] as usize];
+                outline_patches.push(super::OutlinePatch {
+                    disp_pos: base + 4,
+                    base_pc: base + 4,
+                    target: def_pc,
+                    width: 4,
+                });
+                let entries_base = base + 8;
+                let mut k = 0;
+                while k < n {
+                    let entry_pc = entries_base + 8 * (k as u32);
+                    let tgt = st.labels[table.targets[k] as usize];
+                    outline_patches.push(super::OutlinePatch {
+                        disp_pos: entry_pc + 4,
+                        base_pc: entry_pc,
+                        target: tgt,
+                        width: 4,
+                    });
+                    k += 1;
+                }
+            }
+            crate::mach::SwitchTableKind::Value { .. } => {
+                let hit_pc = st.labels[table.targets[0] as usize];
+                let def_pc = st.labels[table.targets[1] as usize];
+                outline_patches.push(super::OutlinePatch {
+                    disp_pos: base + 2,
+                    base_pc: base + 6,
+                    target: def_pc,
+                    width: 4,
+                });
+                outline_patches.push(super::OutlinePatch {
+                    disp_pos: base + 7,
+                    base_pc: base + 11,
+                    target: hit_pc,
+                    width: 4,
+                });
+            }
+        }
+        ti += 1;
+    }
+    let mut outline_runs = Vec::new();
+    let mut ri = 0;
+    while ri < raw_runs.len() {
+        let (rs, ref ends, call_cnt, flags, ref rsps) = raw_runs[ri];
+        let new_start = positions.remap(rs);
+        if new_start >= min_outline_pc && !ends.is_empty() {
+            let new_end = positions.remap(ends[ends.len() - 1]);
+            let total_bytes = new_end - new_start;
+            let is_tail = (flags & super::native::x64_outline::FLAG_TAIL) != 0;
+            let min_bytes = if is_tail { 6 } else { 7 };
+            if total_bytes >= min_bytes && total_bytes <= u32::from(u16::MAX) {
+                let mut rel_ends = Vec::with_capacity(ends.len());
+                let mut k = 0;
+                while k < ends.len() {
+                    rel_ends.push((positions.remap(ends[k]) - new_start) as u16);
+                    k += 1;
+                }
+                let mut rel_rsps = Vec::with_capacity(rsps.len());
+                k = 0;
+                while k < rsps.len() {
+                    let (pos, w) = rsps[k];
+                    rel_rsps.push(((positions.remap(pos) - new_start) as u16, w));
+                    k += 1;
+                }
+                outline_runs.push(super::OutlineRun {
+                    start: new_start,
+                    insn_ends: rel_ends,
+                    call_end_count: call_cnt,
+                    flags,
+                    rsp_disps: rel_rsps,
+                });
+            }
+        }
+        ri += 1;
+    }
+    let outline = if outline_runs.is_empty() {
+        super::OutlineInfo {
+            runs: Vec::new(),
+            patches: Vec::new(),
+            has_hot_loop,
+        }
+    } else {
+        super::OutlineInfo {
+            runs: outline_runs,
+            patches: outline_patches,
+            has_hot_loop,
+        }
+    };
     for req in st.relocs {
         let (offset, symbol, kind) = match req {
             RelocReq::RtCall { pos, sym } => {
@@ -853,11 +1419,14 @@ fn encode_function(
     }
     super::native::collect_fixups(st.func_fixups, &mut p.func_fixups, &mut p.relocs, RelocKind::X86PcRel32, -4);
     p.sym_fixups.extend(st.sym_fixups);
-    Ok(FuncLayout {
-        start,
-        len: p.e.buf.len() as u32 - start,
-        safepoint_pcs: st.sp_pcs,
-    })
+    Ok((
+        FuncLayout {
+            start,
+            len: p.e.buf.len() as u32 - start,
+            safepoint_pcs: st.sp_pcs,
+        },
+        outline,
+    ))
 }
 
 fn emit_switch_table(
@@ -1006,7 +1575,7 @@ pub fn encode_function_code(
         sym_fixups: Vec::new(),
         prim_fixups: Vec::new(),
     };
-    let layout = encode_function(&mut p, prog, &prog.functions[fi])?;
+    let (layout, outline) = encode_function(&mut p, prog, fi, &prog.functions[fi])?;
     let align = super::function_alignment(&prog.functions[fi], fi, Target::LinuxX86_64, 1) as u8;
     Ok(FuncCode {
         text: p.e.buf,
@@ -1017,6 +1586,7 @@ pub fn encode_function_code(
         layout,
         meta: crate::encode::empty_meta(),
         align,
+        outline,
     })
 }
 
@@ -1031,11 +1601,12 @@ pub(super) fn assemble_code(
 
 pub(super) fn assemble_code_with_entries(
     prog: &PhysMachProgram,
-    codes: Vec<FuncCode>,
+    mut codes: Vec<FuncCode>,
     prims: super::PrimTable,
     emit_cabi_wrappers: bool,
     needed_xentries: Option<&[bool]>,
 ) -> Result<CompiledProgram, CompileError> {
+    let outline_pool = super::native::x64_outline::outline_program(&mut codes)?;
     let a = super::assemble_functions(codes, [0xCC, 0xCC, 0xCC, 0xCC]);
     let layouts = a.layouts;
     let metas = a.metas;
@@ -1079,6 +1650,7 @@ pub(super) fn assemble_code_with_entries(
     super::native::cold_copies::resolve(&mut p.e, &mut p.relocs)?;
     super::native::x64_setup::resolve(&mut p.e, &mut p.relocs, &prims)?;
     super::native::switch_stubs::resolve_x64(&mut p.e, &mut p.relocs)?;
+    super::native::x64_outline::emit_pool(&mut p.e, &layouts, outline_pool)?;
     let mut bad = false;
     i = 0;
     while i < p.func_fixups.len() {
@@ -1129,4 +1701,216 @@ pub(super) fn assemble_code_with_entries(
         xret,
         metas,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mach::{PhysMachFunction, PhysMachProgram, RegAllocSource};
+    use crate::ssa::FuncId;
+    use crate::witness::FuncRegAllocWitness;
+
+    #[test]
+    fn call_outliner_rejects_rsp_value_operands_cmprr_and_divrem() {
+        // Verify classifier rejects RSP-valued Store, CmpRR with RSP, and DivRem,
+        // while admitting `[rsp + 16]` load with non-RSP dst.
+        let store_rsp = MachOp::Store {
+            src: RSP,
+            base: RDI,
+            off: 0,
+        };
+        let cmp_rsp = MachOp::CmpRR { a: RSP, b: RAX };
+        let div_rem = MachOp::DivRem { rem: false };
+        let ok_rsp_load = MachOp::Load {
+            dst: RAX,
+            base: RSP,
+            off: 16,
+        };
+        assert_eq!(classify_call_outline_op(&store_rsp), CallOutlineClass::Forbidden);
+        assert_eq!(classify_call_outline_op(&cmp_rsp), CallOutlineClass::Forbidden);
+        assert_eq!(classify_call_outline_op(&div_rem), CallOutlineClass::Forbidden);
+        assert_eq!(
+            classify_call_outline_op(&ok_rsp_load),
+            CallOutlineClass::RspShift(1)
+        );
+
+        // End-to-end encode + outline: 4 functions with identical non-tail snippets
+        // containing `Store { src: RSP, base: RDI, off: 0 }`, `CmpRR { a: RSP, b: RAX }`,
+        // and `DivRem { rem: false }` must NOT be call-outlined into any `call rel32` stub.
+        let make_fn = |id: u32| PhysMachFunction {
+            id: FuncId(id),
+            mod_atom: 0,
+            fun_atom: 1,
+            arity: 1,
+            nparams: 1,
+            nrets: 1,
+            frame_size: 32,
+            num_labels: 0,
+            ops: alloc::vec![
+                MachOp::Store {
+                    src: RSP,
+                    base: RDI,
+                    off: 0,
+                },
+                MachOp::CmpRR { a: RSP, b: RAX },
+                MachOp::DivRem { rem: false },
+                MachOp::Store {
+                    src: RSP,
+                    base: RDI,
+                    off: 8,
+                },
+                MachOp::CmpRR { a: RAX, b: RSP },
+                MachOp::Ret,
+            ],
+            jump_tables: Vec::new(),
+            safepoints: Vec::new(),
+            regalloc: FuncRegAllocWitness {
+                func: FuncId(id),
+                frame_size: 32,
+                assignments: Vec::new(),
+            },
+            regalloc_source: RegAllocSource::Baseline,
+            prims: Vec::new(),
+        };
+
+        let prog = PhysMachProgram {
+            atom_table: alloc::vec![String::from("m"), String::from("f")],
+            functions: alloc::vec![make_fn(0), make_fn(1), make_fn(2), make_fn(3)],
+            exports: Vec::new(),
+            literals: Vec::new(),
+            on_load: Vec::new(),
+            records: Vec::new(),
+        };
+        let mut codes: Vec<super::super::FuncCode> = (0..prog.functions.len())
+            .map(|fi| encode_function_code(&prog, fi).expect("encode"))
+            .collect();
+        // None of the forbidden ops may appear in any call-eligible run.
+        for c in &codes {
+            for r in &c.outline.runs {
+                assert_eq!(r.call_end_count, 0, "forbidden RSP/DivRem op entered call run");
+            }
+        }
+        let pool = super::super::native::x64_outline::outline_program(&mut codes).expect("outline");
+        assert!(
+            !pool.has_call_stub(),
+            "forbidden RSP/DivRem ops must never produce a call stub"
+        );
+    }
+
+    #[test]
+    fn jump_table_backedge_marks_hot_loop_and_protects_one_hop_callee() {
+        use crate::mach::{AluOp, JumpTable, MachSafepoint};
+
+        // Function 0: tight hot loop formed SOLELY by a Dense JumpTable backedge (label 1 -> label 0),
+        // calling leaf function 1 on every iteration (no Jmp/Jcc backedges, no >=7B outlineable runs).
+        let caller = PhysMachFunction {
+            id: FuncId(0),
+            mod_atom: 0,
+            fun_atom: 1,
+            arity: 1,
+            nparams: 1,
+            nrets: 1,
+            frame_size: 32,
+            num_labels: 3,
+            ops: alloc::vec![
+                MachOp::Label(0),
+                MachOp::CallFunc { func: 1, safepoint: 0 },
+                MachOp::Label(1),
+                MachOp::TailJmpInd { reg: RAX },
+                MachOp::Label(2),
+                MachOp::Ret,
+            ],
+            jump_tables: alloc::vec![JumpTable::dense(1, alloc::vec![0, 2])],
+            safepoints: alloc::vec![MachSafepoint {
+                roots: Vec::new(),
+                line: 1,
+            }],
+            regalloc: FuncRegAllocWitness {
+                func: FuncId(0),
+                frame_size: 32,
+                assignments: Vec::new(),
+            },
+            regalloc_source: RegAllocSource::Baseline,
+            prims: Vec::new(),
+        };
+
+        // Leaf functions 1..=4 share an identical 18-byte hot sequence (3 x 6B AluRI).
+        // Only function 1 is a 1-hop hot callee of caller 0; functions 2, 3, 4 are unprotected.
+        let make_leaf = |id: u32| PhysMachFunction {
+            id: FuncId(id),
+            mod_atom: 0,
+            fun_atom: 1,
+            arity: 1,
+            nparams: 1,
+            nrets: 1,
+            frame_size: 0,
+            num_labels: 0,
+            ops: alloc::vec![
+                MachOp::AluRI {
+                    op: AluOp::Add,
+                    dst: RAX,
+                    imm: 0x112233,
+                },
+                MachOp::AluRI {
+                    op: AluOp::Add,
+                    dst: RCX,
+                    imm: 0x445566,
+                },
+                MachOp::AluRI {
+                    op: AluOp::Add,
+                    dst: RDX,
+                    imm: 0x778899,
+                },
+                MachOp::MovRI {
+                    dst: RAX,
+                    imm: u64::from(id),
+                },
+                MachOp::Ret,
+            ],
+            jump_tables: Vec::new(),
+            safepoints: Vec::new(),
+            regalloc: FuncRegAllocWitness {
+                func: FuncId(id),
+                frame_size: 0,
+                assignments: Vec::new(),
+            },
+            regalloc_source: RegAllocSource::Baseline,
+            prims: Vec::new(),
+        };
+
+        let prog = PhysMachProgram {
+            atom_table: alloc::vec![String::from("m"), String::from("f")],
+            functions: alloc::vec![
+                caller,
+                make_leaf(1),
+                make_leaf(2),
+                make_leaf(3),
+                make_leaf(4),
+            ],
+            exports: Vec::new(),
+            literals: Vec::new(),
+            on_load: Vec::new(),
+            records: Vec::new(),
+        };
+        let mut codes: Vec<super::super::FuncCode> = (0..prog.functions.len())
+            .map(|fi| encode_function_code(&prog, fi).expect("encode"))
+            .collect();
+        assert!(
+            codes[0].outline.has_hot_loop,
+            "JumpTable backedge must set OutlineInfo::has_hot_loop"
+        );
+        let leaf1_orig = codes[1].text.clone();
+        let leaf2_orig_len = codes[2].text.len();
+
+        let pool = super::super::native::x64_outline::outline_program(&mut codes).expect("outline");
+        assert!(pool.has_call_stub(), "unprotected leaves 2..=4 should outline");
+        assert_eq!(
+            codes[1].text, leaf1_orig,
+            "1-hop hot callee of JumpTable-loop caller must not have hot body outlined"
+        );
+        assert!(
+            codes[2].text.len() < leaf2_orig_len,
+            "unprotected leaf 2 should shrink via call-outlining"
+        );
+    }
 }

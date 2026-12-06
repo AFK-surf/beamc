@@ -120,6 +120,11 @@ impl<'a> Sites<'a> {
         }
     }
 
+    #[inline]
+    pub(in crate::encode) fn reloc_count(&self) -> usize {
+        self.relocs.len()
+    }
+
     pub(in crate::encode) fn emit(
         &mut self,
         e: &mut X86Emitter,

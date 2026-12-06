@@ -146,6 +146,47 @@ pub fn encode_program(
     }
 }
 
+/// Straight-line outlineable instruction run inside a function's `text` (x86-64).
+/// Guaranteed: no internal labels, branches, safepoints, relocations, fixups, or `[rsp]` accesses
+/// within the call-eligible prefix `insn_ends[..call_end_count]`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutlineRun {
+    /// Post-relax byte offset of the first instruction in `FuncCode::text`.
+    pub start: u32,
+    /// Cumulative byte lengths of each instruction from `start` (strictly increasing).
+    pub insn_ends: Vec<u16>,
+    /// Leading instructions eligible for `call`-outlining (no `FrameExit`/`Ret`).
+    pub call_end_count: u16,
+    /// Bit 0: `is_cold`, Bit 1: `is_tail` (ends in `Ret`), Bit 2: `in_loop`.
+    pub flags: u8,
+    /// `(rel_disp_pos, width)` of `[rsp + off]` `Load`/`Store` displacements inside this run
+    /// (shifted by `+8` inside `call`-outlined stubs; untouched in `jmp` tail stubs).
+    pub rsp_disps: Vec<(u16, u8)>,
+}
+
+/// Function-local PC-relative displacement updated when `FuncCode::text` shrinks during outlining.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OutlinePatch {
+    /// Byte offset of the displacement field in `FuncCode::text`.
+    pub disp_pos: u32,
+    /// Reference PC from which `target` is measured (`disp = target - base_pc`).
+    pub base_pc: u32,
+    /// Target byte offset in `FuncCode::text` (pre-outlining).
+    pub target: u32,
+    /// Displacement width in bytes: `1` (`rel8`) or `4` (`rel32`).
+    pub width: u8,
+}
+
+/// Per-function outlining metadata carried in `FuncCode` for cross-function machine-code outlining.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct OutlineInfo {
+    pub runs: Vec<OutlineRun>,
+    pub patches: Vec<OutlinePatch>,
+    /// True if the function's hot CFG contains any backedge or direct self-recursion, even when
+    /// it has no `>= 7 B` outlineable runs (used to protect 1-hop hot callees).
+    pub has_hot_loop: bool,
+}
+
 /// The machine code of one function, encoded on its own (Track 8B): positions (`text`
 /// offsets of relocations, call fixups and safepoint pcs, `layout.start == 0`) are relative to
 /// the function's first byte, which is aligned to `FuncCode::align` in the final `.text`. Encoding a
@@ -164,6 +205,8 @@ pub struct FuncCode {
     /// Required `.text` entry alignment in bytes (`16` for hot looping/recursive functions,
     /// `4` for jump-table or AArch64 cold functions, `1` for x86-64 cold functions).
     pub align: u8,
+    /// Per-function x86-64 outlining metadata (empty on AArch64).
+    pub outline: OutlineInfo,
 }
 
 /// A function's symbol and its StackMap / Pcln entries (pcs relative to the function's

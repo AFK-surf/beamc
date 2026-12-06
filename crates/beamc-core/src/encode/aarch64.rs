@@ -1338,6 +1338,7 @@ fn encode_body(
         layout,
         meta: crate::encode::empty_meta(),
         align,
+        outline: super::OutlineInfo::default(),
     })
 }
 
