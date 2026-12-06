@@ -179,9 +179,11 @@ pub fn inline_sites(p: &SsaProgram, inf: &Inference) -> Vec<InlineSitePlan> {
         let f = &p.functions[fi];
         let mut out = Vec::new();
         let self_rec = is_self_recursive(f);
-        let (loops_depth, reach_self) = if f.blocks.len() > 1 || self_rec {
+        let needs_loops = f.blocks.len() > 1
+            || (f.blocks.len() == 1 && cfg::block_succs(f, 0).contains(&0));
+        let (loops_depth, reach_self) = if needs_loops || self_rec {
             let g = cfg::build(f);
-            let loops = if f.blocks.len() > 1 {
+            let loops = if needs_loops {
                 Some(cfg::natural_loops(f, &g).depth)
             } else {
                 None
@@ -527,8 +529,17 @@ fn dual_abi_one(p: &SsaProgram, inf: &Inference, sroa_planned: &[bool], fi: usiz
 /// (previously the whole program was re-scanned for every candidate, so SROA planning
 /// was O(F × program_size); see `docs/CORPUS_AUDIT.md` §4 — plan time grew as ≈F^2.6).
 pub fn sroa_returns(p: &SsaProgram) -> Vec<SroaReturnPlan> {
-    let nf = p.functions.len();
     let recursive = callgraph::recursive_set(p);
+    sroa_returns_with_rec(p, &recursive)
+}
+
+/// [`sroa_returns`] reusing a caller-computed [`callgraph::recursive_set`] so the driver does not
+/// run Tarjan's SCC over the whole call graph twice (once here and once in `begin_prepare`).
+pub fn sroa_returns_with_rec(
+    p: &SsaProgram,
+    recursive: &beamc_core::opt::util::BitSet,
+) -> Vec<SroaReturnPlan> {
+    let nf = p.functions.len();
     // `(caller_idx, block_idx, dst)` for each single-result direct call to `callee`.
     let mut callers_of: Vec<Vec<(u32, u32, ValId)>> = (0..nf).map(|_| Vec::new()).collect();
     for (gi, g) in p.functions.iter().enumerate() {
@@ -574,6 +585,23 @@ pub fn sroa_returns(p: &SsaProgram) -> Vec<SroaReturnPlan> {
 }
 
 fn tuple_arity(f: &beamc_core::ssa::SsaFunction) -> Option<u32> {
+    // Fast path: skip allocating `cfg::def_sites(f)` unless the function has both a single-value
+    // `Return` terminator and at least one `MakeTuple` instruction.
+    let has_single_ret = f
+        .blocks
+        .iter()
+        .any(|b| matches!(&b.term, SsaTerm::Return(vs) if vs.len() == 1));
+    if !has_single_ret {
+        return None;
+    }
+    let has_make_tuple = f.blocks.iter().any(|b| {
+        b.instrs
+            .iter()
+            .any(|i| matches!(i, SsaInstr::MakeTuple { .. }))
+    });
+    if !has_make_tuple {
+        return None;
+    }
     let defs = cfg::def_sites(f);
     for b in &f.blocks {
         if let SsaTerm::Return(vs) = &b.term {

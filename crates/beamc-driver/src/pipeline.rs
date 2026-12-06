@@ -184,7 +184,7 @@ pub fn worker_threads() -> usize {
 /// Dynamic chunk size balancing atomic/queue overhead against load balance across 4–16+ cores.
 #[inline]
 fn work_chunk(n: usize, threads: usize) -> usize {
-    (n / (threads.max(1) * 4)).clamp(8, 64)
+    (n / (threads.max(1) * 4)).clamp(1, 64)
 }
 
 /// `items.iter().enumerate().map(f)` on all cores; results in input order.
@@ -194,11 +194,7 @@ pub fn par_map<T: Sync, R: Send>(items: &[T], f: impl Fn(usize, &T) -> R + Sync)
     if threads <= 1 {
         return items.iter().enumerate().map(|(i, x)| f(i, x)).collect();
     }
-    let chunk = if n < threads * 4 {
-        1
-    } else {
-        work_chunk(n, threads)
-    };
+    let chunk = work_chunk(n, threads);
     let cursor = AtomicUsize::new(0);
     let chunks: Mutex<Vec<(usize, Vec<R>)>> = Mutex::new(Vec::with_capacity(n.div_ceil(chunk)));
     beamc_oracle::parallel::broadcast(threads, &|| {
@@ -704,18 +700,24 @@ pub struct BeginPre {
 }
 
 pub fn begin_prepare(prog: &SsaProgram) -> BeginPre {
-    use beamc_core::opt::{callgraph, cfg};
+    let rec = beamc_core::opt::callgraph::recursive_set(prog);
+    begin_prepare_with_rec(prog, rec)
+}
+
+/// [`begin_prepare`] reusing a caller-computed `recursive_set(prog)` and fusing the soft-RT
+/// cycle check with `SsaFunction::clone` into a single `par_map` pass (avoiding pool contention
+/// between two nested `par_map` calls).
+pub fn begin_prepare_with_rec(prog: &SsaProgram, rec: BitSet) -> BeginPre {
+    use beamc_core::opt::cfg;
     let n = prog.functions.len();
-    let (bad, functions) = std::thread::scope(|s| {
-        let bad = s.spawn(|| par_map(&prog.functions, |_, f| cfg::has_reds_free_cycle(f)));
-        let functions = par_map(&prog.functions, |_, f| f.clone());
-        (bad.join().expect("soft-RT scan panicked"), functions)
-    });
+    let pairs = par_map(&prog.functions, |_, f| (cfg::has_reds_free_cycle(f), f.clone()));
     let mut input_bad = BitSet::new(n);
-    for (i, b) in bad.into_iter().enumerate() {
+    let mut functions = Vec::with_capacity(n);
+    for (i, (b, f)) in pairs.into_iter().enumerate() {
         if b {
             input_bad.insert(i);
         }
+        functions.push(f);
     }
     let p = SsaProgram {
         atom_table: prog.atom_table.clone(),
@@ -725,7 +727,6 @@ pub fn begin_prepare(prog: &SsaProgram) -> BeginPre {
         on_load: prog.on_load.clone(),
         records: prog.records.clone(),
     };
-    let rec = callgraph::recursive_set(&p);
     BeginPre { p, input_bad, rec }
 }
 
@@ -1039,6 +1040,9 @@ fn optimize_from_cached(
         }
     })?;
     t.mark("V3.scalar_rounds");
+    // Worker shells are only used during `V3.fold`, `V3.tco`, and `V3.scalar_rounds`;
+    // release them off the critical path before `V3.finish` and `V3.check_final`.
+    crate::drop_in_background(pool);
     let mut valid = true;
     let mut new_entries: Vec<(crate::cas::CacheKey, Vec<u8>)> = Vec::new();
     if opt::rounds_enabled(&run) {
@@ -1111,8 +1115,8 @@ fn optimize_from_cached(
         };
         valid = funcs_ok && beamc_core::opt::wf::check_program_globals(p).is_ok();
     }
-    // The facts (no longer read) and the worker shells (a copy of the program context each)
-    // are freed off the critical path (Track 11B: tens of milliseconds at OTP scale).
+    // The facts (no longer read) are freed off the critical path (Track 11B: tens of milliseconds
+    // at OTP scale).
     let fx = std::mem::replace(
         &mut run.fx,
         Facts {
@@ -1122,7 +1126,7 @@ fn optimize_from_cached(
             accepted: BitSet::new(0),
         },
     );
-    crate::drop_in_background((fx, pool));
+    crate::drop_in_background(fx);
     let out = opt::opt_result(run, prog, valid);
     if valid && !out.1.fell_back {
         if let Some(c) = cache.as_mut() {

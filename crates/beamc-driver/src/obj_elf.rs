@@ -200,12 +200,14 @@ pub fn prune_executable_symbols(program: &mut CompiledProgram) {
     use std::collections::HashSet;
     use std::hash::BuildHasherDefault;
 
-    let refs: HashSet<&str, BuildHasherDefault<NameHasher>> = program
-        .relocs
-        .iter()
-        .chain(&program.relro_relocs)
-        .map(|r| r.symbol.as_str())
-        .collect();
+    let mut refs: HashSet<&str, BuildHasherDefault<NameHasher>> =
+        HashSet::with_capacity_and_hasher(
+            program.relocs.len() + program.relro_relocs.len(),
+            Default::default(),
+        );
+    for r in program.relocs.iter().chain(&program.relro_relocs) {
+        refs.insert(r.symbol.as_str());
+    }
     program
         .symbols
         .retain(|s| s.global || refs.contains(s.name.as_str()));
@@ -315,9 +317,60 @@ pub fn write_elf<'p>(p: &'p CompiledProgram) -> Result<Vec<u8>, String> {
         u64le(out, ((sym as u64) << 32) | ty as u64);
         u64le(out, r.addend as u64);
     };
-    for r in &p.relocs {
-        let s = lookup(&r.symbol, &mut syms, &mut names, &mut strtab);
-        emit(&mut rela_text, r, s, reloc_type(p.target, r.kind)?);
+    let threads = crate::pipeline::worker_threads();
+    if threads > 1 && p.relocs.len() >= 16_384 {
+        // Resolve defined relocation targets in parallel across chunks (read-only `names` map).
+        // Any undefined symbol (e.g. runtime helpers) is recorded as `(local_idx, reloc_idx)`
+        // and patched in exact input order so `.symtab` and `.rela.text` stay byte-identical.
+        let chunk_len = (p.relocs.len() / (threads * 4)).max(2048);
+        let chunks: Vec<(usize, &[Relocation])> = p
+            .relocs
+            .chunks(chunk_len)
+            .enumerate()
+            .map(|(ci, sl)| (ci * chunk_len, sl))
+            .collect();
+        let target = p.target;
+        let names_ref = &names;
+        struct RelaChunk {
+            buf: Vec<u8>,
+            undefs: Vec<(usize, usize)>,
+        }
+        let encoded_chunks: Vec<Result<RelaChunk, String>> =
+            crate::pipeline::par_map(&chunks, |_, &(base, slice)| {
+                let mut buf = Vec::with_capacity(slice.len() * 24);
+                let mut undefs: Vec<(usize, usize)> = Vec::new();
+                for (j, r) in slice.iter().enumerate() {
+                    let ty = reloc_type(target, r.kind)?;
+                    let sym = match names_ref.get(r.symbol.as_str()) {
+                        Some(&s) => s,
+                        None => {
+                            undefs.push((j, base + j));
+                            0
+                        }
+                    };
+                    u64le(&mut buf, r.offset as u64);
+                    u64le(&mut buf, ((sym as u64) << 32) | ty as u64);
+                    u64le(&mut buf, r.addend as u64);
+                }
+                Ok(RelaChunk { buf, undefs })
+            });
+        for chunk_res in encoded_chunks {
+            let RelaChunk { mut buf, undefs } = chunk_res?;
+            for (local_j, global_i) in undefs {
+                let r = &p.relocs[global_i];
+                let s = lookup(&r.symbol, &mut syms, &mut names, &mut strtab);
+                let ty = reloc_type(p.target, r.kind)?;
+                let info = ((s as u64) << 32) | ty as u64;
+                let off = local_j * 24 + 8;
+                buf[off..off + 8].copy_from_slice(&info.to_le_bytes());
+            }
+            rela_text.extend_from_slice(&buf);
+        }
+    } else {
+        for r in &p.relocs {
+            let s = lookup(&r.symbol, &mut syms, &mut names, &mut strtab);
+            emit(&mut rela_text, r, s, reloc_type(p.target, r.kind)?);
+        }
     }
     for r in &p.relro_relocs {
         let s = lookup(&r.symbol, &mut syms, &mut names, &mut strtab);

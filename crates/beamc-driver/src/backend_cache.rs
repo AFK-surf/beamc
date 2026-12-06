@@ -1457,6 +1457,53 @@ pub fn compile_ssa_with_packs(
     compile_ssa_with_packs_and_options(prog, target, witness, packs, t, AssemblyOptions::default())
 }
 
+/// Deferred backend cache packs: `low` is joined right before `V4.lower_rt` and `code` is joined
+/// right before `V5.mach`, so `code` (~400+ MiB at OTP scale) finishes loading in the background
+/// during `prune_functions`, `prune_literals`, `regalloc`, `V4.keys`, `V4.lower_rt`, and `V5.keys`
+/// without sitting on top of the V3 memory peak or stalling `V4.keys`.
+pub(crate) struct DeferredBackendPacks {
+    low: crate::JoinOnDrop<Pack>,
+    code: crate::JoinOnDrop<Pack>,
+}
+
+impl DeferredBackendPacks {
+    pub(crate) fn spawn(cache: &Cas) -> Self {
+        let c1 = cache.clone();
+        let c2 = cache.clone();
+        Self {
+            low: crate::JoinOnDrop::new(std::thread::spawn(move || Pack::load(&c1, LOW_PACK))),
+            code: crate::JoinOnDrop::new(std::thread::spawn(move || Pack::load(&c2, CODE_PACK))),
+        }
+    }
+}
+
+enum OwnedOrRef<'a, T> {
+    Owned(T),
+    Ref(&'a T),
+}
+
+impl<T> OwnedOrRef<'_, T> {
+    fn as_ref(&self) -> &T {
+        match self {
+            Self::Owned(v) => v,
+            Self::Ref(r) => r,
+        }
+    }
+}
+
+impl<T: Send + 'static> OwnedOrRef<'_, T> {
+    fn drop_owned_in_background(self) {
+        if let Self::Owned(v) = self {
+            crate::drop_in_background(v);
+        }
+    }
+}
+
+enum PackSource<'a> {
+    Loaded(&'a BackendPacks),
+    Deferred(DeferredBackendPacks),
+}
+
 pub(crate) fn compile_ssa_with_packs_and_options(
     prog: &SsaProgram,
     target: Target,
@@ -1465,183 +1512,284 @@ pub(crate) fn compile_ssa_with_packs_and_options(
     t: &mut Timings,
     options: AssemblyOptions<'_>,
 ) -> Result<(CompiledProgram, BackendCacheStats), CompileError> {
+    let (out, stats, _) = compile_ssa_with_packs_impl(
+        OwnedOrRef::Ref(prog),
+        target,
+        OwnedOrRef::Ref(witness),
+        PackSource::Loaded(packs),
+        t,
+        options,
+    )?;
+    Ok((out, stats))
+}
+
+/// Owned + deferred-pack variant of [`compile_ssa_with_packs_and_options`] that drops `prog` and
+/// `witness` right after V5 instruction selection finishes (before `V6.encode` and `V6.assemble`)
+/// and joins `low_pack` / `code_pack` lazily at `V4.lower_rt` / `V5.mach`.
+pub(crate) fn compile_ssa_with_deferred_packs_owned(
+    prog: SsaProgram,
+    target: Target,
+    witness: ProgramWitness,
+    packs: DeferredBackendPacks,
+    t: &mut Timings,
+    options: AssemblyOptions<'_>,
+) -> Result<(CompiledProgram, BackendCacheStats, BackendPacks), CompileError> {
+    let (out, stats, joined) = compile_ssa_with_packs_impl(
+        OwnedOrRef::Owned(prog),
+        target,
+        OwnedOrRef::Owned(witness),
+        PackSource::Deferred(packs),
+        t,
+        options,
+    )?;
+    Ok((
+        out,
+        stats,
+        joined.expect("deferred backend packs always materialize"),
+    ))
+}
+
+fn compile_ssa_with_packs_impl(
+    prog_holder: OwnedOrRef<'_, SsaProgram>,
+    target: Target,
+    witness_holder: OwnedOrRef<'_, ProgramWitness>,
+    packs: PackSource<'_>,
+    t: &mut Timings,
+    options: AssemblyOptions<'_>,
+) -> Result<(CompiledProgram, BackendCacheStats, Option<BackendPacks>), CompileError> {
     use beamc_core::lower_rt;
     use beamc_core::mach;
-    let n = prog.functions.len();
-    for (i, f) in prog.functions.iter().enumerate() {
-        if f.id.0 as usize != i {
-            return Err(CompileError {
-                stage: "V4",
-                message: "function id does not match its index".into(),
-            });
-        }
-    }
-    let all = lower_rt::program_all_atom_id(prog);
-    let idx: Vec<usize> = (0..n).collect();
-    let (low_pack, code_pack) = (&packs.low, &packs.code);
-    let lkeys = par_map(&prog.functions, |_, f| lowering_key(f, all));
-    t.mark("V4.keys");
-    // V4 for every function without a cached summary (the first error in function order
-    // wins, as in `lower_program_par`).
-    let lower = |i: usize| lower_rt::lower_function_with_atom(&prog.functions[i], all);
-    let lowered = par_map(&idx, |_, &i| {
-        match low_pack
-            .get(&lkeys[i])
-            .and_then(decode_summary)
-            .filter(|s| s.header.id.0 as usize == i)
-        {
-            Some(s) => Ok((None, s)),
-            None => lower(i).map(|lf| {
-                let s = summarize(&lf);
-                (Some(lf), s)
-            }),
-        }
-    });
-    let mut fns: Vec<Option<LowFunction>> = Vec::with_capacity(n);
-    let mut sums: Vec<LowSummary> = Vec::with_capacity(n);
-    for r in lowered {
-        let (lf, s) = r?;
-        fns.push(lf);
-        sums.push(s);
-    }
-    let new_low: Vec<usize> = (0..n).filter(|&i| fns[i].is_some()).collect();
-    t.mark("V4.lower_rt");
-    let nothrow = {
-        // `compute_nothrow` from the summaries (the summaries move out and back).
-        let nts: Vec<NothrowSummary> = sums
-            .iter_mut()
-            .map(|s| std::mem::replace(&mut s.nothrow, NothrowSummary { local: true, callees: Vec::new() }))
-            .collect();
-        let nt = mach::compute_nothrow_from_summaries(&nts);
-        for (s, x) in sums.iter_mut().zip(nts) {
-            s.nothrow = x;
-        }
-        nt
-    };
-    t.mark("V5.nothrow");
-    let compact_cold = {
-        let ccs: Vec<CompactColdSummary> = sums
-            .iter_mut()
-            .map(|s| {
-                std::mem::replace(
-                    &mut s.compact_cold,
-                    CompactColdSummary {
-                        small: false,
-                        has_loop: false,
-                        callees: Vec::new(),
-                        make_funs: Vec::new(),
-                    },
-                )
-            })
-            .collect();
-        let cc = mach::compute_compact_cold_from_summaries(&ccs);
-        for (s, x) in sums.iter_mut().zip(ccs) {
-            s.compact_cold = x;
-        }
-        cc
-    };
-    t.mark("V5.compact_cold");
-    let mut exported = vec![false; n];
-    for e in &prog.exports {
-        if let Some(x) = exported.get_mut(e.3 .0 as usize) {
-            *x = true;
-        }
-    }
-    let kc = KeyCtx {
-        target,
-        prog,
-        sums: &sums,
-        nothrow: &nothrow,
-        compact_cold: &compact_cold,
-        exported,
-        regalloc: &witness.regalloc,
-    };
-    let keys = par_map(&idx, |_, &i| kc.selection_key(i, &lkeys[i]));
-    t.mark("V5.keys");
-    // The lowered program: functions lowered in this build, and a header-only stub (all the
-    // selection of other functions reads) for the others until they are needed.
-    let mut low = LowProgram {
-        atom_table: prog.atom_table.clone(),
-        functions: fns
-            .into_iter()
-            .zip(&sums)
-            .map(|(f, s)| {
-                f.unwrap_or_else(|| LowFunction {
-                    ssa: s.header.clone(),
-                    safepoints: Vec::new(),
-                })
-            })
-            .collect(),
-        exports: prog.exports.clone(),
-        literals: prog.literals.clone(),
-        on_load: prog.on_load.clone(),
-        records: prog.records.clone(),
-    };
-    let mut real: Vec<bool> = (0..n).map(|i| new_low.binary_search(&i).is_ok()).collect();
-    let cached_code = |i: usize, wide: bool| code_pack.get(&code_key(&keys[i], wide))
-        .and_then(decode_entry);
-    // Either code width carries the selected function's assembly stub and
-    // descriptors. Usually the compact entry is the only lookup.
-    let cached = if code_pack.is_empty() {
-        (0..n).map(|_| None).collect()
-    } else {
-        par_map(&idx, |_, &i| {
-            cached_code(i, false).map(|c| (c, false)).or_else(|| {
-                if target == Target::LinuxX86_64 {
-                    None
-                } else {
-                    cached_code(i, true).map(|c| (c, true))
-                }
-            })
-        })
-    };
-    let need: Vec<usize> = (0..n).filter(|&i| cached[i].is_none()).collect();
-    ensure_lowered(&mut low, &mut real, &need, &lower)?;
-    let select = |low: &LowProgram, i: usize| {
-        mach::select_function(low, i, target, &witness.regalloc, &nothrow, compact_cold[i])
-    };
-    let selected = par_map(&need, |_, &i| select(&low, i));
-    let mut selected = selected.into_iter();
-    let mut functions = Vec::with_capacity(n);
-    let mut codes = Vec::with_capacity(n);
-    for entry in cached {
-        if let Some((cached, wide)) = entry {
-            functions.push(cached.stub);
-            codes.push(Some((cached.code, wide)));
-        } else {
-            functions.push(selected.next().expect("selected each cache miss")?);
-            codes.push(None);
-        }
-    }
-    t.mark("V5.mach");
-    let ctx = EncodeCtx::from_parts(&functions, &low.exports)?;
-    let wide = ctx.wide_prim_ids(target);
-    let incompatible: Vec<usize> = (0..n).filter(|&i| {
-        codes[i].as_ref().is_some_and(|(_, width)| *width != (wide && !functions[i].prims.is_empty()))
-    }).collect();
-    // An AArch64 width transition only needs new native code for functions
-    // whose template changed. Keep the previously cached width for other builds.
-    let mut reselect = Vec::new();
-    for (&i, replacement) in incompatible.iter().zip(par_map(&incompatible, |_, &i| cached_code(i, wide))) {
-        match replacement {
-            Some(c) if c.stub.prims == functions[i].prims => codes[i] = Some((c.code, wide)),
-            _ => {
-                codes[i] = None;
-                reselect.push(i);
+    let (mut owned_low, mut owned_code, loaded_ref, mut deferred_low, mut deferred_code) =
+        match packs {
+            PackSource::Loaded(p) => (None, None, Some(p), None, None),
+            PackSource::Deferred(d) => (None, None, None, Some(d.low), Some(d.code)),
+        };
+    let (n, idx, lkeys, keys, new_low, sums, mut low, functions, codes, ctx, wide) = {
+        let prog = prog_holder.as_ref();
+        let witness = witness_holder.as_ref();
+        let n = prog.functions.len();
+        for (i, f) in prog.functions.iter().enumerate() {
+            if f.id.0 as usize != i {
+                return Err(CompileError {
+                    stage: "V4",
+                    message: "function id does not match its index".into(),
+                });
             }
         }
-    }
-    ensure_lowered(&mut low, &mut real, &reselect, &lower)?;
-    for (&i, result) in reselect.iter().zip(par_map(&reselect, |_, &i| select(&low, i))) {
-        let f = result?;
-        if f.prims != functions[i].prims {
-            return Err(CompileError {
-                stage: "V6",
-                message: "backend cache: primitive descriptors disagree".into(),
-            });
+        let all = lower_rt::program_all_atom_id(prog);
+        let idx: Vec<usize> = (0..n).collect();
+        let lkeys = par_map(&prog.functions, |_, f| lowering_key(f, all));
+        t.mark("V4.keys");
+        if let Some(h) = deferred_low.take() {
+            owned_low = Some(h.join());
         }
-        functions[i] = f;
-    }
+        let low_pack: &Pack = loaded_ref
+            .map(|p| &p.low)
+            .or(owned_low.as_ref())
+            .expect("low_pack initialized");
+        // V4 for every function without a cached summary (the first error in function order
+        // wins, as in `lower_program_par`).
+        let lower = |i: usize| lower_rt::lower_function_with_atom(&prog.functions[i], all);
+        let lowered = par_map(&idx, |_, &i| {
+            match low_pack
+                .get(&lkeys[i])
+                .and_then(decode_summary)
+                .filter(|s| s.header.id.0 as usize == i)
+            {
+                Some(s) => Ok((None, s)),
+                None => lower(i).map(|lf| {
+                    let s = summarize(&lf);
+                    (Some(lf), s)
+                }),
+            }
+        });
+        let mut fns: Vec<Option<LowFunction>> = Vec::with_capacity(n);
+        let mut sums: Vec<LowSummary> = Vec::with_capacity(n);
+        for r in lowered {
+            let (lf, s) = r?;
+            fns.push(lf);
+            sums.push(s);
+        }
+        let new_low: Vec<usize> = (0..n).filter(|&i| fns[i].is_some()).collect();
+        t.mark("V4.lower_rt");
+        let nothrow = {
+            // `compute_nothrow` from the summaries (the summaries move out and back).
+            let nts: Vec<NothrowSummary> = sums
+                .iter_mut()
+                .map(|s| {
+                    std::mem::replace(
+                        &mut s.nothrow,
+                        NothrowSummary {
+                            local: true,
+                            callees: Vec::new(),
+                        },
+                    )
+                })
+                .collect();
+            let nt = mach::compute_nothrow_from_summaries(&nts);
+            for (s, x) in sums.iter_mut().zip(nts) {
+                s.nothrow = x;
+            }
+            nt
+        };
+        t.mark("V5.nothrow");
+        let compact_cold = {
+            let ccs: Vec<CompactColdSummary> = sums
+                .iter_mut()
+                .map(|s| {
+                    std::mem::replace(
+                        &mut s.compact_cold,
+                        CompactColdSummary {
+                            small: false,
+                            has_loop: false,
+                            callees: Vec::new(),
+                            make_funs: Vec::new(),
+                        },
+                    )
+                })
+                .collect();
+            let cc = mach::compute_compact_cold_from_summaries(&ccs);
+            for (s, x) in sums.iter_mut().zip(ccs) {
+                s.compact_cold = x;
+            }
+            cc
+        };
+        t.mark("V5.compact_cold");
+        let mut exported = vec![false; n];
+        for e in &prog.exports {
+            if let Some(x) = exported.get_mut(e.3 .0 as usize) {
+                *x = true;
+            }
+        }
+        let kc = KeyCtx {
+            target,
+            prog,
+            sums: &sums,
+            nothrow: &nothrow,
+            compact_cold: &compact_cold,
+            exported,
+            regalloc: &witness.regalloc,
+        };
+        let keys = par_map(&idx, |_, &i| kc.selection_key(i, &lkeys[i]));
+        t.mark("V5.keys");
+        if let Some(h) = deferred_code.take() {
+            owned_code = Some(h.join());
+        }
+        let code_pack: &Pack = loaded_ref
+            .map(|p| &p.code)
+            .or(owned_code.as_ref())
+            .expect("code_pack initialized");
+        // The lowered program: functions lowered in this build, and a header-only stub (all the
+        // selection of other functions reads) for the others until they are needed.
+        let mut low = LowProgram {
+            atom_table: prog.atom_table.clone(),
+            functions: fns
+                .into_iter()
+                .zip(&sums)
+                .map(|(f, s)| {
+                    f.unwrap_or_else(|| LowFunction {
+                        ssa: s.header.clone(),
+                        safepoints: Vec::new(),
+                    })
+                })
+                .collect(),
+            exports: prog.exports.clone(),
+            literals: prog.literals.clone(),
+            on_load: prog.on_load.clone(),
+            records: prog.records.clone(),
+        };
+        let mut real: Vec<bool> = (0..n).map(|i| new_low.binary_search(&i).is_ok()).collect();
+        let cached_code = |i: usize, wide: bool| {
+            code_pack
+                .get(&code_key(&keys[i], wide))
+                .and_then(decode_entry)
+        };
+        // Either code width carries the selected function's assembly stub and
+        // descriptors. Usually the compact entry is the only lookup.
+        let cached = if code_pack.is_empty() {
+            (0..n).map(|_| None).collect()
+        } else {
+            par_map(&idx, |_, &i| {
+                cached_code(i, false).map(|c| (c, false)).or_else(|| {
+                    if target == Target::LinuxX86_64 {
+                        None
+                    } else {
+                        cached_code(i, true).map(|c| (c, true))
+                    }
+                })
+            })
+        };
+        let need: Vec<usize> = (0..n).filter(|&i| cached[i].is_none()).collect();
+        ensure_lowered(&mut low, &mut real, &need, &lower)?;
+        let select = |low: &LowProgram, i: usize| {
+            mach::select_function(low, i, target, &witness.regalloc, &nothrow, compact_cold[i])
+        };
+        let selected = par_map(&need, |_, &i| select(&low, i));
+        let mut selected = selected.into_iter();
+        let mut functions = Vec::with_capacity(n);
+        let mut codes = Vec::with_capacity(n);
+        for entry in cached {
+            if let Some((cached, wide)) = entry {
+                functions.push(cached.stub);
+                codes.push(Some((cached.code, wide)));
+            } else {
+                functions.push(selected.next().expect("selected each cache miss")?);
+                codes.push(None);
+            }
+        }
+        t.mark("V5.mach");
+        let ctx = EncodeCtx::from_parts(&functions, &low.exports)?;
+        let wide = ctx.wide_prim_ids(target);
+        let incompatible: Vec<usize> = (0..n)
+            .filter(|&i| {
+                codes[i]
+                    .as_ref()
+                    .is_some_and(|(_, width)| *width != (wide && !functions[i].prims.is_empty()))
+            })
+            .collect();
+        // An AArch64 width transition only needs new native code for functions
+        // whose template changed. Keep the previously cached width for other builds.
+        let mut reselect = Vec::new();
+        for (&i, replacement) in incompatible
+            .iter()
+            .zip(par_map(&incompatible, |_, &i| cached_code(i, wide)))
+        {
+            match replacement {
+                Some(c) if c.stub.prims == functions[i].prims => codes[i] = Some((c.code, wide)),
+                _ => {
+                    codes[i] = None;
+                    reselect.push(i);
+                }
+            }
+        }
+        ensure_lowered(&mut low, &mut real, &reselect, &lower)?;
+        for (&i, result) in reselect
+            .iter()
+            .zip(par_map(&reselect, |_, &i| select(&low, i)))
+        {
+            let f = result?;
+            if f.prims != functions[i].prims {
+                return Err(CompileError {
+                    stage: "V6",
+                    message: "backend cache: primitive descriptors disagree".into(),
+                });
+            }
+            functions[i] = f;
+        }
+        (n, idx, lkeys, keys, new_low, sums, low, functions, codes, ctx, wide)
+    };
+    let low_pack: &Pack = loaded_ref
+        .map(|p| &p.low)
+        .or(owned_low.as_ref())
+        .expect("low_pack initialized");
+    let code_pack: &Pack = loaded_ref
+        .map(|p| &p.code)
+        .or(owned_code.as_ref())
+        .expect("code_pack initialized");
+    // `prog` (~1.2+ GiB) and `witness` (~400+ MiB) are never read after V5 selection; release
+    // them now so they are freed during `V6.encode` before `V6.assemble` allocates the output.
+    prog_holder.drop_owned_in_background();
+    witness_holder.drop_owned_in_background();
     let hits = codes.iter().filter(|c| c.is_some()).count();
     let stats = BackendCacheStats {
         functions: n,
@@ -1690,7 +1838,11 @@ pub(crate) fn compile_ssa_with_packs_and_options(
     let out = assemble_program_with_options(&phys, ctx, target, all, options)?;
     t.mark("V6.assemble");
     crate::drop_in_background((phys, sums));
-    Ok((out, stats))
+    let joined = match (owned_low, owned_code) {
+        (Some(low), Some(code)) => Some(BackendPacks { low, code }),
+        _ => None,
+    };
+    Ok((out, stats, joined))
 }
 
 /// Replace the stubs of `need` in `low` by the lowered functions (on all cores).
