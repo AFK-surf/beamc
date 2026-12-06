@@ -96,6 +96,41 @@ fn standalone_metadata_compression(standalone: bool) -> flate2::Compression {
 ///
 /// Track 11B-2: one long-lived helper thread takes every such value in order (a thread per
 /// value cost a thread creation and a stack release, i.e. a TLB shootdown on every core).
+/// Fast non-cryptographic FxHash-style hasher for trusted compiler-internal identifiers
+/// (symbol names, module/function atoms, relocation keys). Not intended for untrusted
+/// external hash-DoS inputs.
+#[derive(Default)]
+pub(crate) struct NameHasher(u64);
+
+impl std::hash::Hasher for NameHasher {
+    fn write(&mut self, bytes: &[u8]) {
+        const K: u64 = 0x517c_c1b7_2722_0a95;
+        let mut h = self.0;
+        let (chunks, rest) = bytes.as_chunks::<8>();
+        for c in chunks {
+            let w = u64::from_le_bytes(*c);
+            h = (h.rotate_left(5) ^ w).wrapping_mul(K);
+        }
+        for &b in rest {
+            h = (h.rotate_left(5) ^ b as u64).wrapping_mul(K);
+        }
+        self.0 = h;
+    }
+
+    fn write_u8(&mut self, b: u8) {
+        self.0 = (self.0.rotate_left(5) ^ b as u64).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+
+    fn finish(&self) -> u64 {
+        self.0
+    }
+}
+
+pub(crate) type FastMap<K, V> =
+    std::collections::HashMap<K, V, std::hash::BuildHasherDefault<NameHasher>>;
+pub(crate) type FastSet<K> =
+    std::collections::HashSet<K, std::hash::BuildHasherDefault<NameHasher>>;
+
 pub fn drop_in_background<T: Send + 'static>(x: T) {
     if pipeline::worker_threads() <= 1 {
         drop(x);
@@ -517,47 +552,56 @@ fn compile_beams_deferred(
         // `begin_prepare_with_rec` so neither helper blocks the critical path even at high core
         // counts (8t/16t+).
         let (inf, value_facts, pre, check, begin) = {
-            let run_body = |beam: beam::BeamProgram,
-                            get_rec: &mut dyn FnMut() -> beamc_core::opt::util::BitSet,
-                            get_ne: &mut dyn FnMut() -> Vec<beamc_core::witness::NoEscapeParam>| {
-                let (inf, value_facts) = beamc_oracle::infer_values(&beam, &ssa);
+            fn run_body<R, N>(
+                beam: beam::BeamProgram,
+                ssa: &SsaProgram,
+                get_rec: R,
+                get_ne: N,
+            ) -> (
+                beamc_oracle::type_infer::Inference,
+                Vec<beamc_core::witness::FuncFactsWitness>,
+                beamc_oracle::PrePlan,
+                Result<(), CompileError>,
+                pipeline::BeginPre,
+            )
+            where
+                R: FnOnce() -> beamc_core::opt::util::BitSet,
+                N: FnOnce() -> Vec<beamc_core::witness::NoEscapeParam>,
+            {
+                let (inf, value_facts) = beamc_oracle::infer_values(&beam, ssa);
                 // `beam` (~300+ MB at OTP scale) is no longer needed once lifting, `infer_values`,
                 // and `original_entries` extraction finish; release it off the critical path before V3.
                 drop_in_background(beam);
-                let check = pipeline::wf_check_par(&ssa);
+                let check = pipeline::wf_check_par(ssa);
                 let rec = get_rec();
-                let sroa_returns = beamc_oracle::plan::sroa_returns_with_rec(&ssa, &rec);
-                let begin = pipeline::begin_prepare_with_rec(&ssa, rec.clone());
+                let sroa_returns = beamc_oracle::plan::sroa_returns_with_rec(ssa, &rec);
+                let begin = pipeline::begin_prepare_with_rec(ssa, rec.clone());
                 let noescape_params = get_ne();
                 let pre =
                     beamc_oracle::PrePlan::from_parts_with_rec(noescape_params, sroa_returns, rec);
                 (inf, value_facts, pre, check, begin)
-            };
+            }
             if pipeline::worker_threads() <= 1 {
                 run_body(
                     beam,
-                    &mut || beamc_core::opt::callgraph::recursive_set(&ssa),
-                    &mut || beamc_oracle::escape::noescape_params(&ssa),
+                    &ssa,
+                    || beamc_core::opt::callgraph::recursive_set(&ssa),
+                    || beamc_oracle::escape::noescape_params(&ssa),
                 )
             } else {
                 std::thread::scope(|s| {
-                    let mut ne_handle =
-                        Some(s.spawn(|| beamc_oracle::escape::noescape_params(&ssa)));
-                    let mut rec_handle =
-                        Some(s.spawn(|| beamc_core::opt::callgraph::recursive_set(&ssa)));
+                    let ne_handle = s.spawn(|| beamc_oracle::escape::noescape_params(&ssa));
+                    let rec_handle = s.spawn(|| beamc_core::opt::callgraph::recursive_set(&ssa));
                     run_body(
                         beam,
-                        &mut || {
+                        &ssa,
+                        move || {
                             rec_handle
-                                .take()
-                                .unwrap()
                                 .join()
                                 .unwrap_or_else(|e| std::panic::resume_unwind(e))
                         },
-                        &mut || {
+                        move || {
                             ne_handle
-                                .take()
-                                .unwrap()
                                 .join()
                                 .unwrap_or_else(|e| std::panic::resume_unwind(e))
                         },

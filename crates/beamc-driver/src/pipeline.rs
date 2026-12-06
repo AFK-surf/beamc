@@ -168,7 +168,7 @@ impl Timings {
 // Parallel helpers.
 // ---------------------------------------------------------------------------------------------
 
-/// Worker threads (`BEAMC_THREADS` overrides; default: all cores).
+/// Worker threads (`BEAMC_THREADS` overrides; default: all cores, cached via `OnceLock`).
 pub fn worker_threads() -> usize {
     if let Some(n) = std::env::var("BEAMC_THREADS")
         .ok()
@@ -176,9 +176,12 @@ pub fn worker_threads() -> usize {
     {
         return n.max(1);
     }
-    std::thread::available_parallelism()
-        .map(|n| n.get())
-        .unwrap_or(1)
+    static AVAIL_CORES: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *AVAIL_CORES.get_or_init(|| {
+        std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(1)
+    })
 }
 
 /// Dynamic chunk size balancing atomic/queue overhead against load balance across 4–16+ cores.
