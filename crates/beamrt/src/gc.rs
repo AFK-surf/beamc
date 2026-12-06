@@ -653,6 +653,25 @@ fn stack_map_for(
         .unwrap_or_else(|_| stack_map_for_with_cache(None, generation, mods, pc))
 }
 
+/// Validates that a frame at `sp` with size `frame_size` lies completely within
+/// `[lo, hi)`, is 8-byte aligned, and contains a valid return-PC slot.
+#[inline]
+fn frame_in_bounds(sp: usize, frame_size: usize, lo: usize, hi: usize) -> bool {
+    if sp < lo || sp >= hi || !sp.is_multiple_of(8) || !frame_size.is_multiple_of(8) {
+        return false;
+    }
+    #[cfg(target_arch = "x86_64")]
+    {
+        sp.checked_add(frame_size)
+            .and_then(|ret_slot| ret_slot.checked_add(8))
+            .is_some_and(|end| end <= hi)
+    }
+    #[cfg(target_arch = "aarch64")]
+    {
+        frame_size >= 8 && sp.checked_add(frame_size).is_some_and(|end| end <= hi)
+    }
+}
+
 #[inline]
 fn next_frame(sp: usize, frame_size: usize) -> (usize, usize) {
     #[cfg(target_arch = "x86_64")]
@@ -689,10 +708,10 @@ fn walk_frame_views_while(p: &Process, mut f: impl FnMut(StackMapFrame<'_>, usiz
             let mut top = true;
             let (lo, hi) = (p.stack_lo, p.stack_hi);
             while let Some(e) = stack_map_for_with_cache(cache, generation, mods, pc) {
-                if sp < lo || sp >= hi {
+                let frame_size = e.frame_size();
+                if !frame_in_bounds(sp, frame_size, lo, hi) {
                     break;
                 }
-                let frame_size = e.frame_size();
                 if !f(e, sp, top) {
                     break;
                 }
@@ -1782,6 +1801,12 @@ fn scan_stack_roots(p: &mut Process, c: &mut Collector, rebase: &mut Vec<(usize,
                 }
                 GcLocKind::StackSlot => (sp as isize + r.reg_or_slot as isize) as *mut u64,
                 GcLocKind::PhysReg => {
+                    // A physical register holds a single 8-byte word, never a 32-byte
+                    // `BsMatchState`. Rejecting here also prevents pushing a pointer into
+                    // the stack-local `cs` copy onto `rebase`.
+                    if r.root_kind == GcRootKind::BinaryMatchBase {
+                        continue;
+                    }
                     let idx = r.reg_or_slot as usize;
                     if r.reg_or_slot < 0 || idx >= CSR_COUNT {
                         continue; // malformed stack map: ignore rather than panic/OOB in GC
@@ -3094,5 +3119,163 @@ mod mailbox_collection_tests {
                 },
             ]
         );
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[unsafe(naked)]
+    unsafe extern "C" fn yield_csr_test_entry(ctx: *mut crate::process::ProcessCtx) -> u64 {
+        core::arch::naked_asm!(
+            "sub rsp, 8",
+            "mov rbx, [rdi + {x0}]",
+            "call {yield_fn}",
+            "mov rax, rbx",
+            "add rsp, 8",
+            "ret",
+            x0 = const abi::CTX_OFF_X_REGS,
+            yield_fn = sym crate::exports::beamrt_yield,
+        )
+    }
+
+    #[cfg(target_arch = "aarch64")]
+    #[unsafe(naked)]
+    unsafe extern "C" fn yield_csr_test_entry(ctx: *mut crate::process::ProcessCtx) -> u64 {
+        core::arch::naked_asm!(
+            "sub sp, sp, #16",
+            "str x30, [sp, #8]",
+            "ldr x19, [x0, #{x0}]",
+            "bl {yield_fn}",
+            "mov x0, x19",
+            "ldr x30, [sp, #8]",
+            "add sp, sp, #16",
+            "ret",
+            x0 = const abi::CTX_OFF_X_REGS,
+            yield_fn = sym crate::exports::beamrt_yield,
+        )
+    }
+
+    #[test]
+    fn csr_direct_beamrt_yield_suspend_gc_resume_forwards_live_register() {
+        use crate::process::{Entry, Process, Y_EXIT, Y_YIELD};
+
+        let mut p = Process::new(
+            105,
+            Entry::Rust(None),
+            233,
+            crate::asm_ctx::alloc_stack(65536),
+        );
+        let term = heap::make_tuple(&mut p, &[Eterm::small(900), Eterm::small(901)]).0;
+        p.ctx.x_regs[0] = term;
+        p.started = true;
+
+        let stack = p.stack.as_ref().expect("process stack");
+        let entry = yield_csr_test_entry as *const () as usize;
+        p.switch_sp = unsafe { crate::asm_ctx::init_stack(stack, &mut p.ctx, entry) };
+
+        // First slice: enters `yield_csr_test_entry`, loads `term` into rbx/x19, calls `beamrt_yield`.
+        unsafe { crate::asm_ctx::beamrt_ctx_switch_in(&mut p.ctx) };
+        assert_eq!(p.yield_reason, Y_YIELD);
+        assert_eq!(p.cs_regs[0], term, "beamrt_yield must spill live rbx/x19 to cs_regs[0]");
+
+        // Register a StackMap for the exact return PC after `call beamrt_yield`, clearing x_regs[0]
+        // so ONLY `PhysReg(0)` keeps `term` alive across `collect_at_suspend`.
+        let ret_pc = p.ctx.saved_pc;
+        #[cfg(target_arch = "x86_64")]
+        let frame_size: u16 = 8;
+        #[cfg(target_arch = "aarch64")]
+        let frame_size: u16 = 16;
+        register_code_module(CodeModule {
+            name: Eterm::NIL,
+            base: ret_pc - 16,
+            len: 64,
+            stack_maps: vec![StackMapEntry {
+                pc_offset: 16,
+                frame_size,
+                roots: vec![StackMapRoot {
+                    loc_kind: GcLocKind::PhysReg,
+                    root_kind: GcRootKind::TaggedTerm,
+                    reg_or_slot: 0,
+                }],
+            }],
+            pcln: vec![],
+        });
+        p.ctx.x_regs[0] = Eterm::NIL.0;
+        p.live_x = 0;
+
+        assert!(collect_at_suspend(&mut p, true));
+        let forwarded = p.cs_regs[0];
+        assert_ne!(forwarded, term, "GC must evacuate term in cs_regs[0]");
+        assert_pair_tuple(Eterm(forwarded), 900, 901);
+
+        // Resume: `beamrt_yield` reloads rbx/x19 from `cs_regs[0]` and returns it in `ret_val`.
+        unsafe { crate::asm_ctx::beamrt_ctx_switch_in(&mut p.ctx) };
+        assert_eq!(p.yield_reason, Y_EXIT);
+        assert_eq!(
+            p.ret_val, forwarded,
+            "resumed caller must observe GC-forwarded pointer in rbx/x19"
+        );
+        assert_pair_tuple(Eterm(p.ret_val), 900, 901);
+    }
+
+    #[test]
+    fn csr_rejects_physreg_binary_match_base_and_oob_frame() {
+        use crate::process::{Entry, Process};
+
+        const BASE: usize = 0x7e00_0005_0000;
+        register_code_module(CodeModule {
+            name: Eterm::NIL,
+            base: BASE,
+            len: 0x1000,
+            stack_maps: vec![
+                StackMapEntry {
+                    pc_offset: 0x10,
+                    frame_size: 32,
+                    roots: vec![StackMapRoot {
+                        loc_kind: GcLocKind::PhysReg,
+                        root_kind: GcRootKind::BinaryMatchBase,
+                        reg_or_slot: 0,
+                    }],
+                },
+                StackMapEntry {
+                    pc_offset: 0x20,
+                    frame_size: 64,
+                    roots: vec![StackMapRoot {
+                        loc_kind: GcLocKind::PhysReg,
+                        root_kind: GcRootKind::TaggedTerm,
+                        reg_or_slot: 0,
+                    }],
+                },
+            ],
+            pcln: vec![],
+        });
+
+        let mut p = Process::new(
+            106,
+            Entry::Rust(None),
+            233,
+            crate::asm_ctx::alloc_stack(65536),
+        );
+        let sentinel: u64 = 0x1234_5678_9ABC_DEF0;
+        let sp0 = (p.stack_hi - 128) & !15;
+        unsafe {
+            write_frame_ret(sp0, 32, 0);
+        }
+        p.ctx.saved_pc = BASE + 0x10;
+        p.ctx.saved_sp = sp0;
+        p.cs_regs[0] = sentinel;
+        p.live_x = 0;
+
+        // Malformed (PhysReg, BinaryMatchBase) must be skipped without UAF or touching cs_regs.
+        collect(&mut p, 0, true);
+        assert_eq!(p.cs_regs[0], sentinel);
+
+        // Truncated frame (sp + frame_size exceeds stack_hi) and unaligned sp must stop cleanly.
+        p.ctx.saved_pc = BASE + 0x20;
+        p.ctx.saved_sp = p.stack_hi - 16;
+        collect(&mut p, 0, true);
+        assert_eq!(p.cs_regs[0], sentinel);
+
+        p.ctx.saved_sp = sp0 + 4; // misaligned
+        collect(&mut p, 0, true);
+        assert_eq!(p.cs_regs[0], sentinel);
     }
 }
