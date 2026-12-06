@@ -27,6 +27,7 @@ use crate::nif_bridge::{from_nif, to_nif};
 use crate::process::Process;
 use crate::term::Eterm;
 use beamc_core::abi;
+use std::borrow::Cow;
 use std::sync::{Arc, OnceLock};
 
 #[inline]
@@ -1170,7 +1171,7 @@ pub fn term_to_binary(p: &mut Process, x: &[Eterm]) -> BifResult {
 }
 
 pub fn binary_to_term(p: &mut Process, x: &[Eterm]) -> BifResult {
-    let data = binary::as_bytes(x[0]).ok_or_else(Exc::badarg)?;
+    let data = bin_bytes(x[0])?;
     let (mut safe, mut used) = (false, false);
     if let Some(&o) = x.get(1) {
         for opt in list_vec(o)? {
@@ -1189,7 +1190,7 @@ pub fn binary_to_term(p: &mut Process, x: &[Eterm]) -> BifResult {
     // without polluting `p.heap.overflow` / `p.heap.mso` or tripping `max_heap_size`.
     let mut frag = heap::HeapFrag::new();
     let mut h = crate::nif::heap::TermHeap::from_alloc(&mut frag);
-    let (t, n) = etf::decode_prefix(data, &mut h, safe).map_err(|_| Exc::badarg())?;
+    let (t, n) = etf::decode_prefix(&data, &mut h, safe).map_err(|_| Exc::badarg())?;
     p.attach_frag(frag);
     // Like ERTS, bytes after the first complete term are ignored (`used` reports them).
     let v = Eterm(t);
@@ -1255,21 +1256,19 @@ pub fn list_to_bitstring(p: &mut Process, x: &[Eterm]) -> BifResult {
 // binary
 // ------------------------------------------------------------------------------------------
 
-fn bin_bytes(t: Eterm) -> Result<&'static [u8], Exc> {
-    if !t.is_binary() {
-        return Err(Exc::badarg());
-    }
-    binary::as_bytes(t).ok_or_else(Exc::badarg)
+#[inline]
+fn bin_bytes(t: Eterm) -> Result<Cow<'static, [u8]>, Exc> {
+    binary::borrow_binary(t).ok_or_else(Exc::badarg)
 }
 
 /// Search patterns of `binary:match/split/...`.
 enum Pats {
-    One(&'static [u8]),
-    Many(Vec<&'static [u8]>),
+    One(Cow<'static, [u8]>),
+    Many(Vec<Cow<'static, [u8]>>),
 }
 
 impl Pats {
-    fn as_slice(&self) -> &[&'static [u8]] {
+    fn as_slice(&self) -> &[Cow<'static, [u8]>] {
         match self {
             Pats::One(p) => core::slice::from_ref(p),
             Pats::Many(v) => v,
@@ -1281,9 +1280,13 @@ impl Pats {
 /// `binary:compile_pattern/1` result (`{bm | ac, Pattern}`).
 fn patterns(t: Eterm) -> Result<Pats, Exc> {
     let t = compiled_pattern_source(t).unwrap_or(t);
-    let pat = |b: Eterm| match bin_bytes(b)? {
-        [] => Err(Exc::badarg()),
-        s => Ok(s),
+    let pat = |b: Eterm| {
+        let s = bin_bytes(b)?;
+        if s.is_empty() {
+            Err(Exc::badarg())
+        } else {
+            Ok(s)
+        }
     };
     if t.is_binary() {
         return Ok(Pats::One(pat(t)?));
@@ -1323,13 +1326,13 @@ fn part_range(n: usize, pos: Eterm, len: Eterm) -> Result<(usize, usize), Exc> {
 /// Leftmost-longest matcher for several patterns: candidate positions are found by the
 /// patterns' first bytes (`memchr` for up to three distinct ones, a byte table otherwise).
 struct AnyFinder<'a> {
-    pats: &'a [&'a [u8]],
+    pats: &'a [Cow<'static, [u8]>],
     firsts: Vec<u8>,
     table: [bool; 256],
 }
 
 impl<'a> AnyFinder<'a> {
-    fn new(pats: &'a [&'a [u8]]) -> Self {
+    fn new(pats: &'a [Cow<'static, [u8]>]) -> Self {
         let mut table = [false; 256];
         let mut firsts = Vec::new();
         for pat in pats {
@@ -1361,7 +1364,7 @@ impl<'a> AnyFinder<'a> {
             let longest = self
                 .pats
                 .iter()
-                .filter(|pat| c + pat.len() <= to && hay[c..c + pat.len()] == ***pat)
+                .filter(|pat| c + pat.len() <= to && &hay[c..c + pat.len()] == pat.as_ref())
                 .map(|pat| pat.len())
                 .max();
             if let Some(len) = longest {
@@ -1427,11 +1430,11 @@ fn search_opts(t: Option<Eterm>, n: usize) -> Result<SearchOpts, Exc> {
 /// is searched with `memchr::memmem`, several leftmost-longest by [`AnyFinder`].
 fn matches_in<'a>(
     hay: &'a [u8],
-    pats: &'a [&'a [u8]],
+    pats: &'a [Cow<'static, [u8]>],
     o: &SearchOpts,
 ) -> impl Iterator<Item = (usize, usize)> + 'a {
     let (finder, any) = match pats {
-        [pat] => (Some(memchr::memmem::Finder::new(*pat)), None),
+        [pat] => (Some(memchr::memmem::Finder::new(pat.as_ref())), None),
         _ => (None, Some(AnyFinder::new(pats))),
     };
     let (mut i, end, global) = (o.scope.0, o.scope.1, o.global);
@@ -1465,7 +1468,8 @@ fn byte_part(p: &mut Process, t: Eterm, hay: &[u8], s: usize, e: usize) -> Eterm
     if e - s <= crate::term::HEAP_BIN_LIMIT {
         return heap::make_binary(p, &hay[s..e]);
     }
-    // `hay` is a byte-aligned view (`bin_bytes`), so the root offset is whole bytes.
+    // `off` is `t`'s absolute bit offset in `root` (may be non-byte-aligned);
+    // byte slice `[s, e)` starts at `off + 8 * s` bits.
     let (root, off) = binary::unwrap_root(t);
     heap::make_sub_binary(p, root, off + 8 * s as u64, 8 * (e - s) as u64)
 }
@@ -1484,6 +1488,7 @@ fn try_binary_split_single_pattern(
         return None;
     }
     let pat = bin_bytes(pat_term).ok()?;
+    let pat: &[u8] = &pat;
     if pat.is_empty() {
         return Some(Err(Exc::badarg()));
     }
@@ -1573,6 +1578,7 @@ fn try_binary_split_single_pattern(
 
 pub fn binary_split(p: &mut Process, x: &[Eterm]) -> BifResult {
     let hay = bin_bytes(x[0])?;
+    let hay: &[u8] = &hay;
     if let Some(res) = try_binary_split_single_pattern(p, x[0], hay, x[1], x.get(2).copied()) {
         return res;
     }
@@ -1621,8 +1627,10 @@ fn push_empty_parts(p: &mut Process, list: &mut heap::ListBuilder, empty: &mut E
 
 pub fn binary_match(p: &mut Process, x: &[Eterm]) -> BifResult {
     let hay = bin_bytes(x[0])?;
+    let hay: &[u8] = &hay;
     if x.len() == 2 && x[1].is_binary() {
         let pat = bin_bytes(x[1])?;
+        let pat: &[u8] = &pat;
         if pat.is_empty() {
             return Err(Exc::badarg());
         }
@@ -1657,6 +1665,7 @@ pub fn binary_match(p: &mut Process, x: &[Eterm]) -> BifResult {
 
 pub fn binary_matches(p: &mut Process, x: &[Eterm]) -> BifResult {
     let hay = bin_bytes(x[0])?;
+    let hay: &[u8] = &hay;
     let pats = patterns(x[1])?;
     let mut o = search_opts(x.get(2).copied(), hay.len())?;
     o.global = true;
@@ -1671,8 +1680,10 @@ pub fn binary_matches(p: &mut Process, x: &[Eterm]) -> BifResult {
 
 pub fn binary_replace(p: &mut Process, x: &[Eterm]) -> BifResult {
     let hay = bin_bytes(x[0])?;
+    let hay: &[u8] = &hay;
     let pats = patterns(x[1])?;
     let rep = bin_bytes(x[2])?;
+    let rep: &[u8] = &rep;
     let o = search_opts(x.get(3).copied(), hay.len())?;
     if o.insert_at.iter().any(|&i| i > rep.len()) {
         return Err(Exc::badarg());
@@ -1698,20 +1709,39 @@ pub fn binary_replace(p: &mut Process, x: &[Eterm]) -> BifResult {
 }
 
 pub fn binary_part(p: &mut Process, x: &[Eterm]) -> BifResult {
-    let hay = bin_bytes(x[0])?;
+    let n = binary::exact_byte_len(x[0]).ok_or_else(Exc::badarg)?;
     let (s, e) = if x.len() == 2 {
-        scope_of(x[1], hay.len())?
+        scope_of(x[1], n)?
     } else {
-        part_range(hay.len(), x[1], x[2])?
+        part_range(n, x[1], x[2])?
     };
-    Ok(byte_part(p, x[0], hay, s, e))
+    let len = e - s;
+    if len > crate::term::HEAP_BIN_LIMIT {
+        let (root, off) = binary::unwrap_root(x[0]);
+        return Ok(heap::make_sub_binary(p, root, off + 8 * s as u64, 8 * len as u64));
+    }
+    if let Some(hay) = binary::as_bytes(x[0]) {
+        return Ok(heap::make_binary(p, &hay[s..e]));
+    }
+    let mut buf = [0u8; crate::term::HEAP_BIN_LIMIT];
+    binary::read_bytes_range_into(x[0], s, &mut buf[..len]);
+    Ok(heap::make_binary(p, &buf[..len]))
 }
 
 pub fn binary_at(_: &mut Process, x: &[Eterm]) -> BifResult {
-    let hay = bin_bytes(x[0])?;
+    if let Some(hay) = binary::as_bytes(x[0]) {
+        let i = small_usize(x[1])?;
+        return hay
+            .get(i)
+            .map(|b| Eterm::small(*b as i64))
+            .ok_or_else(Exc::badarg);
+    }
+    if !x[0].is_binary() {
+        return Err(Exc::badarg());
+    }
     let i = small_usize(x[1])?;
-    hay.get(i)
-        .map(|b| Eterm::small(*b as i64))
+    binary::read_byte_at(x[0], i)
+        .map(|b| Eterm::small(b as i64))
         .ok_or_else(Exc::badarg)
 }
 
@@ -1736,20 +1766,26 @@ pub fn binary_compile_pattern(p: &mut Process, x: &[Eterm]) -> BifResult {
 }
 
 pub fn binary_first(_: &mut Process, x: &[Eterm]) -> BifResult {
-    bin_bytes(x[0])?
-        .first()
-        .map(|b| Eterm::small(*b as i64))
+    binary::read_byte_at(x[0], 0)
+        .map(|b| Eterm::small(b as i64))
         .ok_or_else(Exc::badarg)
 }
 
 pub fn binary_last(_: &mut Process, x: &[Eterm]) -> BifResult {
-    bin_bytes(x[0])?
-        .last()
-        .map(|b| Eterm::small(*b as i64))
+    if let Some(hay) = binary::as_bytes(x[0]) {
+        return hay
+            .last()
+            .map(|b| Eterm::small(*b as i64))
+            .ok_or_else(Exc::badarg);
+    }
+    let n = binary::exact_byte_len(x[0]).ok_or_else(Exc::badarg)?;
+    let last = n.checked_sub(1).ok_or_else(Exc::badarg)?;
+    binary::read_byte_at(x[0], last)
+        .map(|b| Eterm::small(b as i64))
         .ok_or_else(Exc::badarg)
 }
 
-fn bin_list(t: Eterm) -> Result<Vec<&'static [u8]>, Exc> {
+fn bin_list(t: Eterm) -> Result<Vec<Cow<'static, [u8]>>, Exc> {
     let v = list_vec(t)?;
     if v.is_empty() {
         return Err(Exc::badarg());
@@ -1759,7 +1795,7 @@ fn bin_list(t: Eterm) -> Result<Vec<&'static [u8]>, Exc> {
 
 pub fn binary_longest_common_prefix(p: &mut Process, x: &[Eterm]) -> BifResult {
     let bins = bin_list(x[0])?;
-    let first = bins[0];
+    let first: &[u8] = &bins[0];
     let n = bins.iter().fold(first.len(), |acc, b| {
         acc.min(
             first
@@ -1775,7 +1811,7 @@ pub fn binary_longest_common_prefix(p: &mut Process, x: &[Eterm]) -> BifResult {
 
 pub fn binary_longest_common_suffix(p: &mut Process, x: &[Eterm]) -> BifResult {
     let bins = bin_list(x[0])?;
-    let first = bins[0];
+    let first: &[u8] = &bins[0];
     let n = bins.iter().fold(first.len(), |acc, b| {
         acc.min(
             first
@@ -1825,7 +1861,7 @@ pub fn binary_encode_unsigned(p: &mut Process, x: &[Eterm]) -> BifResult {
 pub fn binary_decode_unsigned(p: &mut Process, x: &[Eterm]) -> BifResult {
     let little = endianness(x.get(1))?;
     let bytes = bin_bytes(x[0])?;
-    let mut le = bytes.to_vec();
+    let mut le = bytes.into_owned();
     if !little {
         le.reverse();
     }
@@ -1839,14 +1875,25 @@ pub fn binary_decode_unsigned(p: &mut Process, x: &[Eterm]) -> BifResult {
 }
 
 pub fn binary_bin_to_list(p: &mut Process, x: &[Eterm]) -> BifResult {
-    let hay = bin_bytes(x[0])?;
+    let n = binary::exact_byte_len(x[0]).ok_or_else(Exc::badarg)?;
     let (s, e) = match x.len() {
-        1 => (0, hay.len()),
-        2 => scope_of(x[1], hay.len())?,
-        _ => part_range(hay.len(), x[1], x[2])?,
+        1 => (0, n),
+        2 => scope_of(x[1], n)?,
+        _ => part_range(n, x[1], x[2])?,
     };
-    charge(p, e - s);
-    Ok(heap::make_bytelist(p, &hay[s..e]))
+    let len = e - s;
+    charge(p, len);
+    if let Some(hay) = binary::as_bytes(x[0]) {
+        return Ok(heap::make_bytelist(p, &hay[s..e]));
+    }
+    if len <= crate::term::HEAP_BIN_LIMIT {
+        let mut buf = [0u8; crate::term::HEAP_BIN_LIMIT];
+        binary::read_bytes_range_into(x[0], s, &mut buf[..len]);
+        return Ok(heap::make_bytelist(p, &buf[..len]));
+    }
+    let mut buf = vec![0u8; len];
+    binary::read_bytes_range_into(x[0], s, &mut buf);
+    Ok(heap::make_bytelist(p, &buf))
 }
 
 // ------------------------------------------------------------------------------------------
@@ -2754,5 +2801,181 @@ mod tests {
 
         // Empty pattern must raise badarg.
         assert_eq!(binary_split(&mut p, &[hdr, empty]), Err(Exc::badarg()));
+    }
+
+    /// Build a sub-binary with non-byte-aligned `bit_offset` (`1..=7`) and exact byte
+    /// payload `bytes` (`bit_len = bytes.len() * 8`, so `is_binary() == true` while
+    /// `binary::as_bytes()` returns `None`).
+    fn make_unaligned_binary(p: &mut Process, bit_offset: u32, bytes: &[u8]) -> Eterm {
+        assert!((1..8).contains(&bit_offset));
+        let mut w = BitWriter::default();
+        // Distinctive non-zero prefix & suffix bits to catch any bit-shift off-by-one.
+        w.put_bits(0b1010_1010, bit_offset);
+        for &b in bytes {
+            w.put_bits(b as u64, 8);
+        }
+        w.put_bits(0b0101_0101, 8 - bit_offset);
+        let backing = w.finish(p);
+        let sub = heap::make_sub_binary(p, backing, bit_offset as u64, bytes.len() as u64 * 8);
+        assert!(sub.is_binary(), "whole-byte unaligned sub-binary must be is_binary");
+        assert!(
+            binary::as_bytes(sub).is_none(),
+            "test fixture must be non-byte-aligned"
+        );
+        sub
+    }
+
+    #[test]
+    fn unaligned_whole_byte_sub_binaries_match_otp_across_binary_bifs_and_etf() {
+        let mut p = Process::new(
+            990_327,
+            crate::process::Entry::Rust(None),
+            crate::process::MIN_HEAP_SIZE,
+            crate::asm_ctx::alloc_stack(64 * 1024),
+        );
+
+        let hay = make_unaligned_binary(&mut p, 3, b"POST /api HTTP/1.1\r\nHost: a\r\n\r\n");
+        let pat_crlf = make_unaligned_binary(&mut p, 5, b"\r\n");
+        let pat_space = make_unaligned_binary(&mut p, 1, b" ");
+        let pat_hdr_end = make_unaligned_binary(&mut p, 7, b"\r\n\r\n");
+        let rep = make_unaligned_binary(&mut p, 2, b"|");
+        let empty_unaligned = make_unaligned_binary(&mut p, 3, b"");
+
+        // Non-whole-byte bitstring (15 bits, unaligned offset 3): NOT a binary -> badarg.
+        let mut bw = BitWriter::default();
+        bw.put_bits(0b111, 3);
+        bw.put_bits(0xABCD, 15);
+        let backing_bits = bw.finish(&mut p);
+        let non_binary_bits = heap::make_sub_binary(&mut p, backing_bits, 3, 15);
+        assert!(!non_binary_bits.is_binary());
+
+        let global_opts = heap::make_list(&mut p, &[crate::atom!("global")]);
+
+        // 1. binary:match/2,3 (fast path + compiled pattern + scope)
+        let m1 = binary_match(&mut p, &[hay, pat_hdr_end]).unwrap();
+        assert_eq!(m1.tuple_elems(), &[Eterm::small(27), Eterm::small(4)]);
+        let m2 = binary_match(&mut p, &[hay, pat_space]).unwrap();
+        assert_eq!(m2.tuple_elems(), &[Eterm::small(4), Eterm::small(1)]);
+        assert_eq!(
+            binary_match(&mut p, &[empty_unaligned, pat_crlf]).unwrap(),
+            crate::atom!("nomatch")
+        );
+        let cp = binary_compile_pattern(&mut p, &[pat_crlf]).unwrap();
+        assert_eq!(cp.tuple_elems()[0], crate::atom!("bm"));
+        let m3 = binary_match(&mut p, &[hay, cp]).unwrap();
+        assert_eq!(m3.tuple_elems(), &[Eterm::small(18), Eterm::small(2)]);
+        assert_eq!(binary_match(&mut p, &[non_binary_bits, pat_crlf]), Err(Exc::badarg()));
+        assert_eq!(binary_match(&mut p, &[hay, non_binary_bits]), Err(Exc::badarg()));
+
+        // 2. binary:matches/2,3 (single & multi-pattern)
+        let pat_list = heap::make_list(&mut p, &[pat_crlf, pat_space]);
+        let cp_ac = binary_compile_pattern(&mut p, &[pat_list]).unwrap();
+        assert_eq!(cp_ac.tuple_elems()[0], crate::atom!("ac"));
+        let ms = binary_matches(&mut p, &[hay, cp_ac]).unwrap();
+        let ms_vec: Vec<(i64, i64)> = ms
+            .list_iter()
+            .map(|t| (t.tuple_elems()[0].as_small().unwrap(), t.tuple_elems()[1].as_small().unwrap()))
+            .collect();
+        assert_eq!(ms_vec, vec![(4, 1), (9, 1), (18, 2), (25, 1), (27, 2), (29, 2)]);
+        assert_eq!(binary_matches(&mut p, &[non_binary_bits, pat_crlf]), Err(Exc::badarg()));
+
+        // 3. binary:split/2,3 (single-pattern fast path + multi-pattern + large >64B sub-binary)
+        let trim_opts = heap::make_list(&mut p, &[crate::atom!("global"), crate::atom!("trim")]);
+        let split_res = binary_split(&mut p, &[hay, pat_crlf, trim_opts]).unwrap();
+        let split_got: Vec<Vec<u8>> = split_res.list_iter().map(binary::to_bytes).collect();
+        assert_eq!(split_got, vec![b"POST /api HTTP/1.1".to_vec(), b"Host: a".to_vec()]);
+
+        let left_chunk: Vec<u8> = (0u8..80u8).map(|i| b'a' + (i % 26)).collect();
+        let right_chunk: Vec<u8> = (0u8..70u8).map(|i| b'A' + (i % 26)).collect();
+        let mut large_payload = left_chunk.clone();
+        large_payload.extend_from_slice(b"::");
+        large_payload.extend_from_slice(&right_chunk);
+        let large_unaligned = make_unaligned_binary(&mut p, 5, &large_payload);
+        let sep = make_unaligned_binary(&mut p, 1, b"::");
+        let large_parts = binary_split(&mut p, &[large_unaligned, sep, global_opts]).unwrap();
+        let large_got: Vec<Vec<u8>> = large_parts.list_iter().map(binary::to_bytes).collect();
+        assert_eq!(large_got, vec![left_chunk.clone(), right_chunk]);
+        assert_eq!(binary_split(&mut p, &[non_binary_bits, pat_crlf]), Err(Exc::badarg()));
+
+        // 4. binary:replace/3,4
+        let replaced = binary_replace(&mut p, &[hay, pat_crlf, rep, global_opts]).unwrap();
+        assert_eq!(binary::to_bytes(replaced), b"POST /api HTTP/1.1|Host: a||");
+        assert_eq!(binary_replace(&mut p, &[hay, pat_crlf, non_binary_bits]), Err(Exc::badarg()));
+
+        // 5. binary:part/2,3 (small <=64B heap bin + large >64B zero-copy sub-binary)
+        let small_part = binary_part(&mut p, &[hay, Eterm::small(5), Eterm::small(4)]).unwrap();
+        assert_eq!(binary::to_bytes(small_part), b"/api");
+        let neg_part = binary_part(&mut p, &[hay, Eterm::small(9), Eterm::small(-4)]).unwrap();
+        assert_eq!(binary::to_bytes(neg_part), b"/api");
+        let big_part =
+            binary_part(&mut p, &[large_unaligned, Eterm::small(10), Eterm::small(70)]).unwrap();
+        let (orig_root, orig_off) = binary::unwrap_root(large_unaligned);
+        let (part_root, part_off) = binary::unwrap_root(big_part);
+        assert_eq!(orig_off, 5);
+        assert_eq!(part_root, orig_root);
+        assert_eq!(part_off, 5 + 10 * 8);
+        assert_eq!(binary::to_bytes(big_part), left_chunk[10..80]);
+        assert_eq!(
+            binary_part(&mut p, &[non_binary_bits, Eterm::small(0), Eterm::small(1)]),
+            Err(Exc::badarg())
+        );
+
+        // 6. binary:at/2, first/1, last/1
+        assert_eq!(binary_at(&mut p, &[hay, Eterm::small(0)]).unwrap(), Eterm::small(b'P' as i64));
+        assert_eq!(binary_first(&mut p, &[hay]).unwrap(), Eterm::small(b'P' as i64));
+        assert_eq!(binary_last(&mut p, &[hay]).unwrap(), Eterm::small(b'\n' as i64));
+        assert_eq!(binary_first(&mut p, &[empty_unaligned]), Err(Exc::badarg()));
+        assert_eq!(binary_last(&mut p, &[empty_unaligned]), Err(Exc::badarg()));
+        assert_eq!(binary_at(&mut p, &[empty_unaligned, Eterm::small(0)]), Err(Exc::badarg()));
+        assert_eq!(binary_first(&mut p, &[non_binary_bits]), Err(Exc::badarg()));
+        assert_eq!(binary_last(&mut p, &[non_binary_bits]), Err(Exc::badarg()));
+
+        // 7. binary:longest_common_prefix/1 & longest_common_suffix/1
+        let p1 = make_unaligned_binary(&mut p, 1, b"foobar");
+        let p2 = make_unaligned_binary(&mut p, 6, b"foobaz");
+        let p3 = heap::make_binary(&mut p, b"foobaz");
+        let lcp_list = heap::make_list(&mut p, &[p1, p2, p3]);
+        assert_eq!(binary_longest_common_prefix(&mut p, &[lcp_list]).unwrap(), Eterm::small(5));
+        let s1 = make_unaligned_binary(&mut p, 2, b"xx_end");
+        let s2 = make_unaligned_binary(&mut p, 7, b"yyy_end");
+        let lcs_list = heap::make_list(&mut p, &[s1, s2]);
+        assert_eq!(binary_longest_common_suffix(&mut p, &[lcs_list]).unwrap(), Eterm::small(4));
+
+        // 8. binary:decode_unsigned/1,2
+        let u_bin = make_unaligned_binary(&mut p, 4, &[0x01, 0x02]);
+        assert_eq!(binary_decode_unsigned(&mut p, &[u_bin]).unwrap(), Eterm::small(0x0102));
+        assert_eq!(
+            binary_decode_unsigned(&mut p, &[u_bin, a("little")]).unwrap(),
+            Eterm::small(0x0201)
+        );
+        assert_eq!(binary_decode_unsigned(&mut p, &[non_binary_bits]), Err(Exc::badarg()));
+
+        // 9. binary:bin_to_list/1,2,3 (small stack path + large >64B range path)
+        let bl = binary_bin_to_list(&mut p, &[u_bin]).unwrap();
+        let bl_vec: Vec<i64> = bl.list_iter().map(|t| t.as_small().unwrap()).collect();
+        assert_eq!(bl_vec, vec![0x01, 0x02]);
+        let bl_range =
+            binary_bin_to_list(&mut p, &[large_unaligned, Eterm::small(10), Eterm::small(70)])
+                .unwrap();
+        let bl_range_vec: Vec<u8> = bl_range
+            .list_iter()
+            .map(|t| t.as_small().unwrap() as u8)
+            .collect();
+        assert_eq!(bl_range_vec, left_chunk[10..80]);
+        assert_eq!(binary_bin_to_list(&mut p, &[non_binary_bits]), Err(Exc::badarg()));
+
+        // 10. erlang:binary_to_term/1,2 on unaligned ETF binary
+        let orig_term = heap::make_tuple(&mut p, &[crate::atom!("ok"), Eterm::small(42)]);
+        let etf_aligned = term_to_binary(&mut p, &[orig_term]).unwrap();
+        let mut etf_bytes = binary::to_bytes(etf_aligned);
+        let etf_len = etf_bytes.len();
+        etf_bytes.extend_from_slice(b"tail");
+        let etf_unaligned = make_unaligned_binary(&mut p, 5, &etf_bytes);
+        let decoded = binary_to_term(&mut p, &[etf_unaligned]).unwrap();
+        assert_eq!(decoded.tuple_elems(), &[crate::atom!("ok"), Eterm::small(42)]);
+        let used_opt = heap::make_list(&mut p, &[a("used")]);
+        let decoded_used = binary_to_term(&mut p, &[etf_unaligned, used_opt]).unwrap();
+        assert_eq!(decoded_used.tuple_elems()[1], Eterm::small(etf_len as i64));
+        assert_eq!(binary_to_term(&mut p, &[non_binary_bits]), Err(Exc::badarg()));
     }
 }
