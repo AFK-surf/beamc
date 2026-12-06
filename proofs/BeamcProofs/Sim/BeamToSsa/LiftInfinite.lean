@@ -27,9 +27,9 @@ private theorem StopSite.no_infinite {runtime : Runtime World} {target : LiftSsa
 
 private theorem source_continues {runtime : Runtime World} {core : ssa.SsaProgram}
     {source : SourceProgram} {target : LiftSsaExt.Program} {entry linkedEntry s t : State World}
-    (covered : Coverage core runtime source target entry (some linkedEntry))
+    (covered : CoupledCoverage core runtime source target entry linkedEntry)
     (reached : Reachable (sourceStep runtime source) entry s)
-    (targetReached : Reachable (LiftSsaExt.step runtime target) linkedEntry t) (related : LiftMixed.StatesAgree core target s t)
+    (targetReached : Reachable (LiftSsaExt.step runtime target) linkedEntry t) (related : covered.related s t)
     (infinite : RunsForever (LiftSsaExt.step runtime target) t) :
     ∃ events next, sourceStep runtime source s = .next events next := by
   by_contra absent
@@ -40,14 +40,14 @@ private theorem source_continues {runtime : Runtime World} {core : ssa.SsaProgra
 In the forward simulation each source-only step decreases the source
 rank. Thus the reconstructed source and SSA runs agree on prefix cuts
 even when the visible stream stops growing. -/
-theorem from_linked_ssa_reachable {runtime : Runtime World} {core : ssa.SsaProgram}
+theorem from_linked_ssa_coupled {runtime : Runtime World} {core : ssa.SsaProgram}
     {source : SourceProgram} {target : LiftSsaExt.Program} {s t : State World}
-    (covered : Coverage core runtime source target s (some t)) (initial : LiftMixed.StatesAgree core target s t) :
+    (covered : CoupledCoverage core runtime source target s t) :
     InfiniteTraceRefinesAt (LiftSsaExt.step runtime target) (sourceStep runtime source) t s := by
   intro targetStates targetEvents targetRun
   let related (u v : State World) :=
     Reachable (sourceStep runtime source) s u ∧
-      Reachable (LiftSsaExt.step runtime target) t v ∧ LiftMixed.StatesAgree core target u v ∧
+      Reachable (LiftSsaExt.step runtime target) t v ∧ covered.related u v ∧
       RunsForever (LiftSsaExt.step runtime target) v
   have progress {u v : State World} {events : Trace} {next : State World}
       (rel : related u v) (takes : sourceStep runtime source u = .next events next) :
@@ -55,7 +55,7 @@ theorem from_linked_ssa_reachable {runtime : Runtime World} {core : ssa.SsaProgr
         eraseRuntimeEvents raw = eraseRuntimeEvents events ∧
         (n = 0 → sourceRank source next < sourceRank source u) := by
     obtain ⟨raw, after, observed, span, agrees⟩ :=
-      (covered.continuing u v next events rel.1 rel.2.1 rel.2.2.1 takes).simulate_span rel.2.2.1 takes
+      covered.continuing u v next events rel.1 rel.2.1 rel.2.2.1 takes
     obtain ⟨length, path, stutters, _⟩ := Coverage.atomic span
     have reached : Reachable (sourceStep runtime source) s next := by
       apply rel.1.extend (trace := events)
@@ -79,7 +79,7 @@ theorem from_linked_ssa_reachable {runtime : Runtime World} {core : ssa.SsaProgr
         obtain ⟨_, _, takes⟩ := source_continues covered rel.1 rel.2.1 rel.2.2.1 rel.2.2.2
         rw [halt] at takes
         cases takes }
-  have start : related s t := ⟨⟨[], .refl _⟩, ⟨[], .refl _⟩, initial, ⟨_, _, targetRun⟩⟩
+  have start : related s t := ⟨⟨[], .refl _⟩, ⟨[], .refl _⟩, covered.initial, ⟨_, _, targetRun⟩⟩
   have sourceRun : RunsForever (sourceStep runtime source) s :=
     of_progress (ready := fun u => ∃ v, related u v) ⟨t, start⟩ (by
       rintro u ⟨v, rel⟩
@@ -90,6 +90,12 @@ theorem from_linked_ssa_reachable {runtime : Runtime World} {core : ssa.SsaProgr
   obtain ⟨_, _, ssaRun, traces⟩ := sim.infinite start sourceInfinite
   rw [deterministic ssaRun targetRun] at traces
   exact ⟨sourceStates, sourceEvents, sourceInfinite, fun _ => (traces _).symm⟩
+
+theorem from_linked_ssa_reachable {runtime : Runtime World} {core : ssa.SsaProgram}
+    {source : SourceProgram} {target : LiftSsaExt.Program} {s t : State World}
+    (covered : Coverage core runtime source target s (some t)) (initial : LiftMixed.StatesAgree core target s t) :
+    InfiniteTraceRefinesAt (LiftSsaExt.step runtime target) (sourceStep runtime source) t s :=
+  from_linked_ssa_coupled (covered.couple initial)
 
 theorem from_linked_ssa {runtime : Runtime World} {core : ssa.SsaProgram}
     {source : SourceProgram} {target : LiftSsaExt.Program} {s t : State World}

@@ -242,7 +242,9 @@ private theorem echoAlignment (atoms : alloc.vec.Vec String) (raw : SourceProgra
   have agree : LiftMixed.StatesAgree (echoCore atoms) (echoTarget atoms) echoSourceBody echoSSABody :=
     ⟨.inl site, .nil, rfl⟩
   refine ⟨echoSourceBody, echoSSABody, 1, 2, [], [], .cons first (.nil _), rfl,
-    .cons debit (.cons jump (.nil _)), rfl, agree, ?_⟩
+    .cons debit (.cons jump (.nil _)), rfl, ?_⟩
+  apply Nonempty.intro
+  apply Coverage.couple (agreement := agree)
   refine ⟨?_, ?_, ?_⟩
   · intro s _ m f args mode _ _ _ _ reached _ fetched
     obtain rfl := reachable_done last reached
@@ -515,36 +517,6 @@ private theorem echoMergedSteps (atoms : alloc.vec.Vec String) (runtime : Runtim
   exact ⟨by with_unfolding_all rfl, by with_unfolding_all rfl, by with_unfolding_all rfl,
     by with_unfolding_all rfl, by with_unfolding_all rfl⟩
 
-private theorem echoMergeRefines (atoms : alloc.vec.Vec String) (runtime : Runtime World)
-    (process : Process World) (v : FullVal) :
-    let start := State.initial ⟨31, 0⟩ process [v]
-    ForwardRewrite.Refines runtime (echoProgram atoms) (echoMerged atoms) start start := by
-  let start := State.initial ⟨31, 0⟩ process [v]
-  change ForwardRewrite.Refines runtime _ _ start start
-  obtain ⟨debitTarget, returnTarget, debitSource, jumpSource, returnSource⟩ :=
-    echoMergedSteps atoms runtime process v
-  change FullSsa.step runtime (echoMerged atoms) start = _ at debitTarget
-  change FullSsa.step runtime (echoProgram atoms) start = _ at debitSource
-  refine ⟨?_, ?_⟩
-  · rintro visible ⟨trace, ⟨fuel, run⟩, erased⟩
-    have replay : ∃ k, (TracedStep.run (FullSsa.step runtime (echoProgram atoms)) k start).1 =
-        (TracedStep.run (FullSsa.step runtime (echoMerged atoms)) fuel start).1 := by
-      rcases fuel with _ | _ | fuel
-      · exact ⟨0, rfl⟩
-      · exact ⟨1, by simp only [TracedStep.run, debitSource, debitTarget]⟩
-      · exact ⟨3, by simp only [TracedStep.run, debitSource, debitTarget, jumpSource,
-          returnSource, returnTarget, List.nil_append]⟩
-    obtain ⟨k, reproduced⟩ := replay
-    exact ⟨trace, ⟨k, reproduced.trans run⟩, erased⟩
-  · intro fuel trace final run
-    rcases fuel with _ | _ | fuel
-    · cases run
-    · simp only [TracedStep.run, debitTarget] at run
-      cases run
-    · refine ⟨3, trace, ?_, rfl⟩
-      simp only [TracedStep.run, debitSource, jumpSource, returnSource, List.nil_append]
-      simpa only [TracedStep.run, debitTarget, returnTarget] using run
-
 private theorem echoMergeInfinite (atoms : alloc.vec.Vec String) (runtime : Runtime World)
     (process : Process World) (v : FullVal) :
     let start := State.initial ⟨31, 0⟩ process [v]
@@ -559,9 +531,183 @@ private theorem echoMergeInfinite (atoms : alloc.vec.Vec String) (runtime : Runt
   rw [checked, returned] at second
   cases second
 
+private theorem merge_count_step {count next : U32} (increment : count + 1#u32 = ok next) :
+    next.val = count.val + 1 := by
+  have shape := UScalar.add_equiv count 1#u32
+  rw [increment] at shape
+  exact shape.2.1
+
+private theorem merge_count_increases {preds : alloc.vec.Vec U32}
+    {first last : alloc.vec.Vec ssa.SsaBlock × U32 × alloc.vec.Vec ssa.ValId}
+    (history : MergeBlocks.History preds first last) : first.2.1.val ≤ last.2.1.val := by
+  induction history with
+  | refl => rfl
+  | join past edit nonEntry incoming increment ih =>
+    have next := merge_count_step increment
+    dsimp at ih ⊢
+    omega
+
+private theorem merge_unchanged {preds : alloc.vec.Vec U32}
+    {first last : alloc.vec.Vec ssa.SsaBlock × U32 × alloc.vec.Vec ssa.ValId}
+    (history : MergeBlocks.History preds first last)
+    (sameCount : first.2.1.val = last.2.1.val) : last = first := by
+  cases history with
+  | refl => rfl
+  | join past edit nonEntry incoming increment =>
+    have prior := merge_count_increases past
+    have next := merge_count_step increment
+    dsimp at sameCount prior
+    omega
+
+private theorem echoJoinHistory {preds : alloc.vec.Vec U32} {initial : alloc.vec.Vec ssa.ValId}
+    {finish : alloc.vec.Vec ssa.SsaBlock × U32 × alloc.vec.Vec ssa.ValId}
+    (history : MergeBlocks.History preds (echoFn.blocks, 0#u32, initial) finish)
+    (one : finish.2.1.val = 1) :
+    ∃ edit : MergeBlocks.Join echoFn.blocks finish.1 0#usize initial finish.2.2,
+      edit.b = 1#usize ∧ edit.predecessor = echoFn.blocks.val[0] ∧
+      edit.successor = echoFn.blocks.val[1] ∧ preds.val[edit.b.val]? = some 1#u32 := by
+  cases history with
+  | refl => cases one
+  | @join before after prior final old new a priorHistory edit nonEntry oneIncoming increment =>
+    have add := merge_count_step increment
+    change final.val = 1 at one
+    have priorZero : prior.val = 0 := by omega
+    have same := merge_unchanged priorHistory priorZero.symm
+    obtain rfl := (Prod.mk.inj same).1
+    obtain rfl := (Prod.mk.inj (Prod.mk.inj same).2).2
+    have aRange := (List.getElem?_eq_some_iff.mp edit.beforePred).1
+    change a.val < 2 at aRange
+    have aZero : a.val = 0 := by
+      by_contra different
+      have one : a.val = 1 := by omega
+      have pred := edit.beforePred
+      rw [one] at pred
+      change some echoFn.blocks.val[1] = some edit.predecessor at pred
+      have term := edit.jump
+      rw [← Option.some.inj pred] at term
+      cases term
+    obtain rfl : a = 0#usize := UScalar.eq_of_val_eq aZero
+    have pred : edit.predecessor = echoFn.blocks.val[0] := (Option.some.inj edit.beforePred).symm
+    have jump := edit.jump
+    rw [pred] at jump
+    have dest := congrArg UScalar.val (ssa.SsaTerm.Jump.inj jump).1
+    rw [edit.indexVal] at dest
+    have bOne : edit.b = 1#usize := UScalar.eq_of_val_eq dest.symm
+    refine ⟨edit, bOne, pred, ?_, oneIncoming⟩
+    have succ := edit.beforeSucc
+    rw [bOne] at succ
+    exact (Option.some.inj succ).symm
+
+private def echoMergeLayout : ProgramSimulation.Relocation where
+  points left right := left.modAtom = right.modAtom ∧
+    ((left.pc = 0 ∧ right.pc = 0) ∨ (left.pc = 1 ∧ right.pc = 1) ∨
+      (left.pc = 2 ∧ right.pc = 1))
+  slots left _ slot := if slot = (if left.pc = 2 then 2 else 0) then some 0 else none
+  injective := by
+    intro left right a b dst ma mb
+    split at ma <;> split at mb <;> simp_all
+
+private theorem reachable_begin_or_after {World : Type} {step : State World → TracedStep (State World)}
+    {start next s : State World} {events : Trace}
+    (first : step start = .next events next) (reached : Reachable step start s) :
+    s = start ∨ Reachable step next s := by
+  obtain ⟨_, path⟩ := reached
+  cases path with
+  | refl => exact .inl rfl
+  | next taken suffix =>
+    obtain ⟨_, rfl⟩ := TracedStep.next_deterministic taken first
+    exact .inr ⟨_, suffix⟩
+
+private theorem echoMergeLinks (atoms : alloc.vec.Vec String) (runtime : Runtime World)
+    (process : Process World) (v : FullVal) :
+    let start := State.initial ⟨31, 0⟩ process [v]
+    ProgramSimulation.StateAgreement echoMergeLayout start start ∧
+    ∀ (plan : MergeBlocks.Output echoFn echoMergedFn 1#u32) s t,
+      ProgramSimulation.PairedReachable (FullSsa.step runtime (echoProgram atoms))
+        (FullSsa.step runtime (echoMerged atoms)) start start s t →
+      ProgramSimulation.StateAgreement echoMergeLayout s t →
+      MergeBlocks.Site runtime (echoProgram atoms) (echoMerged atoms) echoMergeLayout plan s t := by
+  let start := State.initial ⟨31, 0⟩ process [v]
+  let checked := (start.charge runtime 1).2.advance
+  let body := (checked.withRegs (checked.frame.regs.write 2 v)).atPc 2
+  obtain ⟨debitTarget, returnTarget, debitSource, jumpSource, returnSource⟩ :=
+    echoMergedSteps atoms runtime process v
+  change FullSsa.step runtime (echoProgram atoms) start = .next _ checked at debitSource
+  change FullSsa.step runtime (echoMerged atoms) start = .next _ checked at debitTarget
+  change FullSsa.step runtime (echoProgram atoms) checked = .next [] body at jumpSource
+  change FullSsa.step runtime (echoProgram atoms) body = _ at returnSource
+  change FullSsa.step runtime (echoMerged atoms) checked = _ at returnTarget
+  have initialRegs : ProgramSimulation.Registers (echoMergeLayout.slots start.frame.point start.frame.point)
+      start.frame.regs start.frame.regs := by
+    intro left right linked
+    change (if left = 0 then some 0 else none) = some right at linked
+    split at linked <;> simp_all
+  refine ⟨⟨⟨⟨rfl, .inl ⟨rfl, rfl⟩⟩, initialRegs, rfl, rfl, rfl, rfl⟩, .nil, rfl⟩, ?_⟩
+  intro plan s t reachable related
+  have returns : MergeBlocks.Site runtime (echoProgram atoms) (echoMerged atoms)
+      echoMergeLayout plan body checked :=
+    .unchanged (.returns (before := [.param 3]) (after := [.param 1])
+      (by with_unfolding_all rfl) (by with_unfolding_all rfl) (.cons (.register rfl) .nil))
+  rcases reachable_begin_or_after debitSource reachable.reachable.1 with rfl | sourceTail
+  · rcases reachable_begin_or_after debitTarget reachable.reachable.2 with rfl | targetTail
+    · exact .unchanged (.reductions (by with_unfolding_all rfl) (by with_unfolding_all rfl)
+        ⟨rfl, .inr (.inl ⟨rfl, rfl⟩)⟩ initialRegs)
+    · obtain rfl := reachable_done returnTarget targetTail
+      exact False.elim (by have location := related.frame.location; simp [echoMergeLayout, start, checked,
+        State.initial, State.charge, State.advance, State.atPc] at location)
+  · rcases reachable_begin_or_after debitTarget reachable.reachable.2 with rfl | targetTail
+    · rcases reachable_begin_or_after jumpSource sourceTail with rfl | postJump
+      · exact False.elim (by have location := related.frame.location; simp [echoMergeLayout, start, checked,
+          State.initial, State.charge, State.advance, State.atPc] at location)
+      · obtain rfl := reachable_done returnSource postJump
+        exact False.elim (by have location := related.frame.location; simp [echoMergeLayout, start, body, checked,
+          State.initial, State.charge, State.advance, State.atPc, State.withRegs] at location)
+    · obtain rfl := reachable_done returnTarget targetTail
+      rcases reachable_begin_or_after jumpSource sourceTail with rfl | postJump
+      · obtain ⟨edit, successor, predecessor, successorRow, oneIncoming⟩ := echoJoinHistory plan.history rfl
+        let removed : MergeBlocks.RemovedEdge plan (echoProgram atoms) checked :=
+          { before := echoFn.blocks, after := plan.rows, oldTable := plan.initial, newTable := plan.table
+            oldCount := 0#u32, newCount := 1#u32, a := 0#usize, edit := edit
+            prefixPlan := .refl _, suffixPlan := .refl _
+            nonEntry := by rw [successor]; decide
+            oneIncoming := oneIncoming, increment := by with_unfolding_all rfl
+            f := echoFn, rows := rfl, base := 0, entry := [0#u32], localEntry := fun _ => none
+            point := by rw [predecessor]; with_unfolding_all rfl
+            arity := by
+              rw [successorRow]
+              have args := (ssa.SsaTerm.Jump.inj (predecessor ▸ edit.jump)).2
+              rw [← args]
+              rfl
+            code := by rw [predecessor]; with_unfolding_all rfl
+            values := [(2, v)]
+            read := by
+              rw [successorRow]
+              have args := (ssa.SsaTerm.Jump.inj (predecessor ▸ edit.jump)).2
+              rw [← args]
+              with_unfolding_all rfl }
+        have bodyAt : (removed.transfer runtime).2 = body := by
+          unfold MergeBlocks.RemovedEdge.transfer
+          simp [removed, successor]
+          rfl
+        apply MergeBlocks.Site.merged removed
+        · rw [bodyAt]
+          exact returns
+        · rw [bodyAt]
+          refine ⟨⟨⟨rfl, .inr (.inr ⟨rfl, rfl⟩)⟩, ?_, rfl, rfl, rfl, rfl⟩, .nil, rfl⟩
+          intro left right linked
+          change (if left = 2 then some 0 else none) = some right at linked
+          split at linked
+          · rename_i atLeft
+            obtain rfl := Option.some.inj linked.symm
+            subst left
+            with_unfolding_all rfl
+          · cases linked
+      · obtain rfl := reachable_done returnSource postJump
+        exact returns
+
 private theorem echoMergeStage (atoms : alloc.vec.Vec String) :
     ProductionOptStage (fun _ => True) (echoProgram atoms) (echoMerged atoms) := by
-  refine .ofRefines ⟨fun call => congrArg Option.isSome (mergedEntry atoms call), ?_, ?_⟩ ?_
+  refine .ofMergeBlocks echo_merge ⟨fun call => congrArg Option.isSome (mergedEntry atoms call), ?_, ?_⟩ ?_
     (.ofCoreLowering (projectMerged atoms) ?_)
   · rw [(CoreToFullSsa.program_tables (projectEcho atoms)).2,
           (CoreToFullSsa.program_tables (projectMerged atoms)).2]
@@ -581,7 +727,8 @@ private theorem echoMergeStage (atoms : alloc.vec.Vec String) :
     subst t
     obtain ⟨v, rfl, args⟩ := echoEntryShape atoms hs
     rw [args]
-    exact echoMergeRefines atoms runtime process v
+    obtain ⟨initial, covered⟩ := echoMergeLinks atoms runtime process v
+    exact ⟨echoMergeLayout, initial, covered⟩
   · intro World runtime _ _ call process t s _ ht hs
     have same := Option.some.inj (ht.symm.trans ((mergedEntry atoms call).trans hs))
     subst t

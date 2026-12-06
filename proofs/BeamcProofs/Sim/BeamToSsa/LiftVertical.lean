@@ -9,9 +9,9 @@ open BeamcCore.Opt BeamcProofs.Opt BeamcProofs.Opt.Extracted
 
 /-- Lower reference rows, unprotected fixed-class raises, and switches
 with a constant selector in place. A dynamic exact test can use the
-standard guard row when its matching edge falls through and neither
+standard guard row when either edge falls through and neither
 edge installs parameters. -/
-def lowerBlock (block : LiftSsaExt.Block) (pc : Option Nat := none) : Option FullSsa.Block :=
+def lowerBlock (block : LiftSsaExt.Block) (pc : Nat) : Option FullSsa.Block :=
   match block with
   | .reference block => some block
   | .primitive (.reference op) args writes failure => some (.prim ⟨op, args, writes, failure⟩)
@@ -21,12 +21,13 @@ def lowerBlock (block : LiftSsaExt.Block) (pc : Option Nat := none) : Option Ful
     let edge := selectDestination kind value cases fallback
     some (.control (.condBr (.constant (.bool true)) edge edge))
   | .select .Exact operand [(key, yes)] no =>
-    match pc with
-    | some here =>
-      if yes.target = here + 1 ∧ yes.arguments = [] ∧ no.arguments = [] then
+    if yes.arguments = [] ∧ no.arguments = [] then
+      if yes.target = pc + 1 then
         some (.prim ⟨.requireExact, [operand, .constant key], [], some no.target⟩)
+      else if no.target = pc + 1 then
+        some (.prim ⟨.requireComparison .neExact [], [operand, .constant key], [], some yes.target⟩)
       else none
-    | none => none
+    else none
   | _ => none
 
 /-- Keep every program counter and all linkage tables. A placeholder at an
@@ -35,17 +36,44 @@ def project : LiftSsaExt.Program → FullSsa.Program
   | .reference code => code
   | .extended tables blocks =>
     { tables with blocks := fun m => (blocks m).mapIdx fun pc b =>
-        (lowerBlock b (some pc)).getD (.control (.ret (.param 0))) }
+        (lowerBlock b pc).getD (.control (.ret (.param 0))) }
 
 /-- A structural coverage condition on the actual linked rows. -/
 def Representable (program : LiftSsaExt.Program) : Prop :=
-  ∀ point block, program.fetch point = some block → (lowerBlock block (some point.pc)).isSome
+  ∀ point block, program.fetch point = some block → (lowerBlock block point.pc).isSome
 
 theorem reference_representable (code : FullSsa.Program) :
     Representable (.reference code) := by
   intro point block fetched
   obtain ⟨row, _, rfl⟩ := Option.map_eq_some_iff.mp fetched
   rfl
+
+/-- A register-selected exact branch has a representable extended program
+with separate match and default return rows. -/
+theorem exact_branch_representable :
+    ∃ (tables : FullSsa.Program) (blocks : Nat → Array LiftSsaExt.Block),
+      (LiftSsaExt.Program.extended tables blocks).fetch ⟨0, 0⟩ =
+        some (.select .Exact (.param 1) [(.int 0, ⟨2, []⟩)] ⟨1, []⟩) ∧
+      Representable (.extended tables blocks) := by
+  let rows := fun _ : Nat =>
+    #[LiftSsaExt.Block.select .Exact (.param 1) [(.int 0, ⟨2, []⟩)] ⟨1, []⟩,
+      .reference (.control (.ret (.constant (.int 9)))),
+      .reference (.control (.ret (.constant (.int 7))))]
+  refine ⟨{ blocks := fun _ => #[], exports := fun _ _ _ => .undefined }, rows, rfl, ?_⟩
+  rintro ⟨module, pc⟩ row fetched
+  change (rows module)[pc]? = some row at fetched
+  rcases pc with _ | _ | _ | pc
+  · obtain rfl := Option.some.inj fetched.symm
+    rfl
+  · obtain rfl := Option.some.inj fetched.symm
+    rfl
+  · obtain rfl := Option.some.inj fetched.symm
+    rfl
+  · have outside : (rows module).size ≤ pc + 1 + 1 + 1 := by
+      change 3 ≤ pc + 1 + 1 + 1
+      omega
+    rw [Array.getElem?_eq_none outside] at fetched
+    cases fetched
 
 private theorem return_caller {program : LiftSsaExt.Program}
     (coverage : Representable program) (caller : Continuation) :
@@ -100,6 +128,30 @@ private theorem exec_exact_fallthrough {World : Type} (runtime : Runtime World)
         FullMachine.State.withRegs, forward]
       rfl
 
+private theorem exec_exact_default_fallthrough {World : Type} (runtime : Runtime World)
+    (p : LiftSsaExt.Program) (code : FullSsa.Program) (s : State World)
+    (operand : FullSsa.Operand) (key : FullVal) (yes no : FullSsa.Edge)
+    (fallthrough : no.target = s.frame.point.pc + 1)
+    (successArgs : yes.arguments = []) (failureArgs : no.arguments = []) :
+    LiftSsaExt.exec runtime p s (.select .Exact operand [(key, yes)] no) =
+      FullSsa.exec runtime code s
+        (.prim ⟨.requireComparison .neExact [], [operand, .constant key], [], some yes.target⟩) := by
+  have keyRead : (FullSsa.Operand.constant key).read s.frame.regs = some key := rfl
+  have forward : ¬ s.frame.point.pc + 1 ≤ s.frame.point.pc := by omega
+  cases read : operand.read s.frame.regs with
+  | none => simp [LiftSsaExt.exec, FullSsa.exec, FullSsa.execPrim, read]
+  | some value =>
+    cases hit : value.exactEq key
+    · simp [LiftSsaExt.exec, FullSsa.exec, FullSsa.execEdge, FullSsa.execPrim,
+        LiftSsaExt.selectDestination, LiftSsaExt.selectMatches, read, keyRead, hit, Prim.eval,
+        Spec.Comparison.test, failureArgs, FullSsa.bindResults, FullMachine.jump, fallthrough,
+        FullMachine.State.advance, FullMachine.State.withRegs, forward]
+      rfl
+    · simp [LiftSsaExt.exec, FullSsa.exec, FullSsa.execEdge, FullSsa.execPrim,
+        LiftSsaExt.selectDestination, LiftSsaExt.selectMatches, read, keyRead, hit, Prim.eval,
+        Spec.Comparison.test, successArgs, FullMachine.State.withRegs]
+      cases FullMachine.jump runtime s yes.target <;> rfl
+
 theorem step_project {World} {program : LiftSsaExt.Program} (coverage : Representable program)
     (runtime : Runtime World) (s : State World) :
     LiftSsaExt.step runtime program s = FullSsa.step runtime (project program) s := by
@@ -111,7 +163,7 @@ theorem step_project {World} {program : LiftSsaExt.Program} (coverage : Represen
       simp [LiftSsaExt.step, FullSsa.step, project, fetched]
     | some block =>
       have covered := coverage s.frame.point block fetched
-      cases lowered : lowerBlock block (some s.frame.point.pc) with
+      cases lowered : lowerBlock block s.frame.point.pc with
       | none => simp [lowered] at covered
       | some row =>
         simp only [LiftSsaExt.step, fetched, FullSsa.step, project, Array.getElem?_mapIdx,
@@ -165,10 +217,18 @@ theorem step_project {World} {program : LiftSsaExt.Program} (coverage : Represen
                   obtain ⟨key, yes⟩ := first
                   simp only [lowerBlock] at lowered
                   split at lowered
-                  · rename_i shapes
-                    cases lowered
-                    exact exec_exact_fallthrough runtime _ _ s _ key yes fallback
-                      shapes.1 shapes.2.1 shapes.2.2
+                  · rename_i arguments
+                    split at lowered
+                    · rename_i next
+                      cases lowered
+                      exact exec_exact_fallthrough runtime _ _ s _ key yes fallback
+                        next arguments.1 arguments.2
+                    · split at lowered
+                      · rename_i next
+                        cases lowered
+                        exact exec_exact_default_fallthrough runtime _ _ s _ key yes fallback
+                          next arguments.1 arguments.2
+                      · cases lowered
                   · cases lowered
         | _ => cases lowered
 

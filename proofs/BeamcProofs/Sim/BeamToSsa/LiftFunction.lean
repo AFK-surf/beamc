@@ -35,6 +35,44 @@ def Prepared (input : LiftInput) (info : ssa.program.FuncInfo) (ready : FnLift) 
     FnLift.handler_analysis pruned input = ok (.Ok (), handlers) ∧
     FnLift.liveness handlers = ok ready
 
+/-- Assemble the production function result from its checked phases.
+Keeping the analysis and emission runs separate also lets a closed fixture
+check each compiler cursor without reducing the complete driver again. -/
+theorem lift_function_of_emission
+    {prog : BeamcCore.Lift.beam.BeamProgram} {ctx : ProgramContext} {lits : Slice ssa.LitNode}
+    {id : ssa.FuncId} {info : ssa.program.FuncInfo} {m : beam.BeamModule}
+    {mc : ssa.program.ModCtx} {ready emitted : FnLift} {blocks : alloc.vec.Vec ssa.SsaBlock}
+    {params : alloc.vec.Vec ssa.ValType}
+    (readInfo : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice _) ctx.funcs
+      (UScalar.cast .Usize id) = ok info)
+    (readModule : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice _) prog.modules
+      (UScalar.cast .Usize info.module) = ok m)
+    (readContext : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice _) ctx.mods
+      (UScalar.cast .Usize info.module) = ok mc)
+    (prepared : Prepared ⟨alloc.vec.Vec.deref ctx.atoms.names, ctx.extra, m, mc, lits⟩ info ready)
+    (emission : FnLift.lift_all ready ⟨alloc.vec.Vec.deref ctx.atoms.names, ctx.extra, m, mc, lits⟩ =
+      ok (.Ok (), emitted))
+    (compacted : ssa.verify.compact_and_mark_loops_core emitted.blocks = ok (.Ok blocks))
+    (parameters : alloc.vec.from_elem_global ssa.ValType.Insts.CoreCloneClone .Term
+      (UScalar.cast .Usize info.arity) = ok params) :
+    lift_function prog ctx lits id = ok (.Ok
+      (⟨id, mc.mod_atom, info.fun_atom, UScalar.cast .U16 info.arity, .Boxed, params,
+        alloc.vec.Vec.from [.Term] (by scalar_tac), blocks, emitted.val_types⟩, emitted.new_lits)) := by
+  obtain ⟨labels, split, layout, effects, pruned, handled, labelTable, splitRun, layoutRun,
+    effectRun, pruneRun, handlerRun, liveness⟩ := prepared
+  simp only [lift_function, lift, bind_ok, readInfo, readModule, readContext]
+  rw [labelTable]
+  simp only [bind_ok]
+  change (do
+    let (r, l) ← FnLift.split_blocks
+      (initialState ⟨alloc.vec.Vec.deref ctx.atoms.names, ctx.extra, m, mc, lits⟩ info labels)
+      ⟨alloc.vec.Vec.deref ctx.atoms.names, ctx.extra, m, mc, lits⟩
+    _) = _
+  simp [splitRun, layoutRun, effectRun, pruneRun, handlerRun, liveness, emission, parameters,
+    BeamcCore.Lift.ssa.verify.compact_and_mark_loops, compacted, core.result.Result.Insts.CoreOpsTry.branch,
+    bind_ok]
+  rfl
+
 /-- Recover the successful emission state and the exact compactor input
 from the real function entry point, along with the selected function rows. -/
 theorem lift_function_emission {prog : BeamcCore.Lift.beam.BeamProgram} {ctx : ProgramContext} {lits : Slice ssa.LitNode}
