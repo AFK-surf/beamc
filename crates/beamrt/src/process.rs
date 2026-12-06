@@ -749,11 +749,36 @@ impl Process {
     pub fn is_rust_native(&self) -> bool {
         matches!(self.entry, Entry::Rust(_))
     }
+    /// Minimum fragment + overflow backlog (in words) before fragment pressure alone triggers GC.
+    /// Small message-passing actors (e.g. default 233-word young heap) otherwise collect every
+    /// few medium messages and repeatedly re-evacuate their live state. Respects `max_heap_size`
+    /// when set, and pairs with [`Self::FRAG_GC_MAX_CHUNKS`] so bursts of tiny fragments never
+    /// drain the TLS block pool or bloat GC `from` range tables.
+    pub(crate) const FRAG_GC_MIN_WORDS: usize = 2048;
+    pub(crate) const FRAG_GC_MAX_CHUNKS: usize = 16;
+
+    #[inline]
+    pub(crate) fn frag_gc_limit(&self) -> usize {
+        let max_heap = self.max_heap.size();
+        let floor = if max_heap != 0 {
+            Self::FRAG_GC_MIN_WORDS.min(max_heap / 2)
+        } else {
+            Self::FRAG_GC_MIN_WORDS
+        };
+        self.heap.young.words().max(floor)
+    }
+
+    #[inline]
+    pub(crate) fn frag_gc_due(&self) -> bool {
+        self.heap.frags.chunk_count() >= Self::FRAG_GC_MAX_CHUNKS
+            || self.heap.frag_words + self.heap.overflow.used_words() > self.frag_gc_limit()
+    }
+
     /// True when the young heap was exhausted or fragments grew large: GC at the next safe point.
     pub fn gc_wanted(&self) -> bool {
         std::ptr::eq(self.ctx.heap_limit, self.ctx.heap_top)
             && self.ctx.heap_limit != self.heap.young.end()
-            || self.heap.frag_words + self.heap.overflow.used_words() > self.heap.young.words()
+            || self.frag_gc_due()
             || self.heap.binary_gc_due()
     }
     /// Words still free in the young heap.
@@ -785,7 +810,10 @@ impl Process {
     /// Attaches a received message fragment to the heap.
     pub fn attach_frag(&mut self, frag: HeapFrag) {
         self.heap.attach_frag(frag);
-        if self.heap.frag_words > self.heap.young.words() || self.heap.binary_gc_due() {
+        if self.heap.frags.chunk_count() >= Self::FRAG_GC_MAX_CHUNKS
+            || self.heap.frag_words > self.frag_gc_limit()
+            || self.heap.binary_gc_due()
+        {
             // Force compiled code into `beamrt_gc_alloc` at its next allocation.
             self.ctx.heap_limit = self.ctx.heap_top;
         }
@@ -1087,5 +1115,40 @@ impl Proc {
     /// Calls a registered BIF by `{Module, Function, Arity}`.
     pub fn call_bif(&mut self, m: &str, f: &str, args: &[Eterm]) -> Result<Eterm, crate::bif::Exc> {
         crate::bif::call_by_name(self, m, f, args)
+    }
+}
+
+#[cfg(test)]
+mod frag_gc_limit_tests {
+    use super::*;
+
+    #[test]
+    fn frag_gc_limit_raises_floor_caps_chunks_and_respects_max_heap_size() {
+        let stack = crate::asm_ctx::alloc_stack(64 * 1024);
+        let mut p = Process::new(1, Entry::Compiled(0), MIN_HEAP_SIZE, stack);
+        assert_eq!(p.heap.young.words(), MIN_HEAP_SIZE);
+        assert_eq!(p.frag_gc_limit(), Process::FRAG_GC_MIN_WORDS);
+        assert!(!p.frag_gc_due());
+
+        // Small bursts of fragments stay below both word and chunk thresholds.
+        for _ in 0..(Process::FRAG_GC_MAX_CHUNKS - 1) {
+            let mut frag = HeapFrag::with_capacity(8);
+            let _ = frag.alloc_words(8);
+            p.attach_frag(frag);
+        }
+        assert!(!p.frag_gc_due());
+
+        // Reaching `FRAG_GC_MAX_CHUNKS` triggers GC even when total words are small,
+        // preventing tiny-message bursts from draining the TLS block pool.
+        let mut frag = HeapFrag::with_capacity(8);
+        let _ = frag.alloc_words(8);
+        p.attach_frag(frag);
+        assert!(p.frag_gc_due());
+
+        // `max_heap_size` scales down the word floor.
+        let _ = crate::max_heap::process_flag(&mut p, Eterm::small(1024)).unwrap();
+        assert_eq!(p.frag_gc_limit(), 512);
+        let _ = crate::max_heap::process_flag(&mut p, Eterm::small(300)).unwrap();
+        assert_eq!(p.frag_gc_limit(), MIN_HEAP_SIZE);
     }
 }
