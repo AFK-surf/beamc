@@ -613,6 +613,9 @@ impl<'a, 'h, A: TermAlloc> Decoder<'a, 'h, A> {
                 }
                 NEW_FLOAT_EXT => {
                     let f = f64::from_bits(self.u64()?);
+                    if !f.is_finite() {
+                        return Err(EtfError::BadTag(tag));
+                    }
                     self.heap.float(f)
                 }
                 FLOAT_EXT => {
@@ -623,6 +626,9 @@ impl<'a, 'h, A: TermAlloc> Decoder<'a, 'h, A> {
                         .trim()
                         .parse()
                         .map_err(|_| EtfError::BadTag(tag))?;
+                    if !f.is_finite() {
+                        return Err(EtfError::BadTag(tag));
+                    }
                     self.heap.float(f)
                 }
                 ATOM_EXT | SMALL_ATOM_EXT | ATOM_UTF8_EXT | SMALL_ATOM_UTF8_EXT => {

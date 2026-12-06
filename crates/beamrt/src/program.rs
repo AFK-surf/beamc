@@ -697,6 +697,26 @@ pub fn register_fun_entry(fe: &'static FunEntry) -> [u8; 16] {
     uniq
 }
 
+/// Returns the 16-byte `uniq` fingerprint for `fe` (exact wire `uniq` for remote funs
+/// interned via [`resolve_fun_entry`], or the deterministic `(uniq, index, code)` fingerprint
+/// for local compiled funs without mutating the registry).
+pub fn fun_entry_uniq16(fe: &FunEntry) -> [u8; 16] {
+    let ptr = fe as *const FunEntry as usize;
+    {
+        let g = FUN_REGISTRY.read().unwrap_or_else(|e| e.into_inner());
+        if let Some(reg) = g.as_ref() {
+            if let Some(&u) = reg.uniq_by_ptr.get(&ptr) {
+                return u;
+            }
+        }
+    }
+    let mut uniq = [0u8; 16];
+    uniq[0..4].copy_from_slice(&fe.uniq.to_be_bytes());
+    uniq[4..8].copy_from_slice(&fe.index.to_be_bytes());
+    uniq[8..16].copy_from_slice(&(fe.code as u64).to_be_bytes());
+    uniq
+}
+
 /// Resolves ETF `NEW_FUN_EXT` metadata to a valid `&'static FunEntry`:
 /// - Returns the exact local compiled `FunEntry` if one was registered with matching metadata.
 /// - Otherwise interns a safe remote descriptor (`code = 0`, never an invalid pointer) so
