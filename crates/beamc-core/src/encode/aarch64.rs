@@ -781,6 +781,51 @@ pub struct OpsState {
     pub bad: bool,
 }
 
+/// Emit `FrameExit` (paired CSR/LR loads + SP restore) for both inline epilogues and shared stubs.
+pub(in crate::encode) fn emit_frame_exit(e: &mut A64Emitter, frame: u32, mask: u8) {
+    if frame != 0 {
+        if mask == 0 {
+            e.load(LR, SP, (frame as i32) - 8);
+        } else {
+            let all_csrs = crate::mach::A64_CSR;
+            let mut csrs = [0u8; 7];
+            let mut n = 0usize;
+            let mut ci = 0;
+            while ci < all_csrs.len() {
+                if (mask & (1u8 << ci)) != 0 {
+                    csrs[n] = all_csrs[ci];
+                    n += 1;
+                }
+                ci += 1;
+            }
+            let base = (frame as i32) - 8 * (n as i32 + 1);
+            let mut k = 0usize;
+            while k + 1 < n {
+                let off = base + (k as i32) * 8;
+                if off >= 0 && off <= 504 {
+                    e.w(ldp_off(csrs[k], csrs[k + 1], SP, off));
+                } else {
+                    e.load(csrs[k], SP, off);
+                    e.load(csrs[k + 1], SP, off + 8);
+                }
+                k += 2;
+            }
+            if k < n {
+                let off = (frame as i32) - 16;
+                if off >= 0 && off <= 504 {
+                    e.w(ldp_off(csrs[k], LR, SP, off));
+                } else {
+                    e.load(csrs[k], SP, off);
+                    e.load(LR, SP, off + 8);
+                }
+            } else {
+                e.load(LR, SP, (frame as i32) - 8);
+            }
+        }
+        e.sp_adjust(false, frame);
+    }
+}
+
 /// Emit `ops[i]` (`i < ops.len()`); returns how many ops it consumed (2 when a register move
 /// is fused into the following op, else 1).
 pub fn emit_op(
@@ -967,48 +1012,7 @@ pub fn emit_op(
             }
         }
         MachOp::FrameExit { frame } => {
-            if *frame != 0 {
-                let mask = st.saved_csr_mask;
-                if mask == 0 {
-                    e.load(LR, SP, (*frame as i32) - 8);
-                } else {
-                    let all_csrs = crate::mach::A64_CSR;
-                    let mut csrs = [0u8; 7];
-                    let mut n = 0usize;
-                    let mut ci = 0;
-                    while ci < all_csrs.len() {
-                        if (mask & (1u8 << ci)) != 0 {
-                            csrs[n] = all_csrs[ci];
-                            n += 1;
-                        }
-                        ci += 1;
-                    }
-                    let base = (*frame as i32) - 8 * (n as i32 + 1);
-                    let mut k = 0usize;
-                    while k + 1 < n {
-                        let off = base + (k as i32) * 8;
-                        if off >= 0 && off <= 504 {
-                            e.w(ldp_off(csrs[k], csrs[k + 1], SP, off));
-                        } else {
-                            e.load(csrs[k], SP, off);
-                            e.load(csrs[k + 1], SP, off + 8);
-                        }
-                        k += 2;
-                    }
-                    if k < n {
-                        let off = (*frame as i32) - 16;
-                        if off >= 0 && off <= 504 {
-                            e.w(ldp_off(csrs[k], LR, SP, off));
-                        } else {
-                            e.load(csrs[k], SP, off);
-                            e.load(LR, SP, off + 8);
-                        }
-                    } else {
-                        e.load(LR, SP, (*frame as i32) - 8);
-                    }
-                }
-                e.sp_adjust(false, *frame);
-            }
+            emit_frame_exit(e, *frame, st.saved_csr_mask);
         }
         MachOp::Ret => e.w(RET),
         MachOp::Trap => e.w(BRK0),
@@ -1187,8 +1191,8 @@ fn encode_function(
                 1
             } else {
                 let mut setup = 0;
-                if cold && f.saved_csr_mask == 0 && i + 3 == ops.len() {
-                    setup = a64_setup::emit_propagate(e, &mut p.relocs, &ops[i..]);
+                if cold && i + 3 == ops.len() {
+                    setup = a64_setup::emit_propagate(e, &mut p.relocs, &ops[i..], f.saved_csr_mask);
                 }
                 if setup == 0 {
                     setup = a64_setup::emit(
@@ -1196,7 +1200,7 @@ fn encode_function(
                         &mut p.relocs,
                         &mut st.sp_pcs,
                         &ops[i..],
-                        f.saved_csr_mask == 0,
+                        f.saved_csr_mask,
                     );
                 }
                 if setup == 0 { copies.emit(e, &mut p.relocs, ops, i) } else { setup }

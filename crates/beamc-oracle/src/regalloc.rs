@@ -25,7 +25,6 @@ pub struct Interference {
     pub cost: Vec<f64>,
     pub present: Vec<bool>,
     block_weights: Vec<u32>,
-    exit_count: u32,
 }
 
 impl Interference {
@@ -65,7 +64,6 @@ pub fn build_interference(f: &SsaFunction) -> Interference {
         cost: vec![0.0; nv],
         present: vec![false; nv],
         block_weights: vec![0; f.blocks.len()],
-        exit_count: 0,
     };
     // Every defined value needs a location — unreachable blocks included: the validator checks
     // every block (Track 10A: values defined only in unreachable blocks were left without a
@@ -110,17 +108,6 @@ pub fn build_interference(f: &SsaFunction) -> Interference {
                     ig.moves.push((a.0, f.blocks[tb.0 as usize].params[k].0));
                 }
             }
-        }
-        if in_rpo[b]
-            && matches!(
-                blk.term,
-                SsaTerm::Return(_)
-                    | SsaTerm::TailCallDirect { .. }
-                    | SsaTerm::TailCallApply { .. }
-                    | SsaTerm::TailCallFun { .. }
-            )
-        {
-            ig.exit_count = ig.exit_count.saturating_add(1);
         }
         let mut tmp = Vec::new();
         ir::term_uses(&blk.term, &mut tmp);
@@ -878,16 +865,11 @@ pub fn allocate_function(f: &SsaFunction, target: Target) -> (FuncRegAllocWitnes
                 }
             }
         }
-        // Only enable a CSR when its saved memory accesses beat prologue save + per-exit restore.
-        let exit_cost = (1 + ig.exit_count.max(1)) * 2;
-        let access_weight = match target {
-            Target::LinuxX86_64 => 5,
-            Target::LinuxAArch64 | Target::MacOSAArch64 => 4,
-        };
+        // With shared `FrameExitRet(frame, mask)` / `Propagate(frame, mask)` stubs amortizing
+        // multi-exit CSR restores, any CSR used in a loop or accessed >= 2 times beats spilling.
         for (i, &v) in csr_members.iter().enumerate() {
             if let Some(c) = irc.color[i] {
-                let profitable = csr_in_loop[c]
-                    || (csr_accesses[c] >= 2 && csr_accesses[c].saturating_mul(access_weight) > exit_cost);
+                let profitable = csr_in_loop[c] || csr_accesses[c] >= 2;
                 if profitable {
                     loc[v as usize] = Some(PhysLoc::Reg(csrs[c]));
                 }
@@ -973,7 +955,6 @@ mod tests {
             cost: vec![0.0; 3],
             present: vec![true; 3],
             block_weights: Vec::new(),
-            exit_count: 1,
         };
         // Simplify node 2 before coalescing node 1 into node 0. Their
         // interference then appears only on the original member's adjacency.
@@ -1001,7 +982,6 @@ mod tests {
             cost: vec![1.0, 1.0, 1.0, 1.0, 100.0],
             present: vec![true; 5],
             block_weights: Vec::new(),
-            exit_count: 1,
         };
         ig.add(0, 3);
         ig.add(2, 3);
@@ -1035,7 +1015,6 @@ mod tests {
             cost: vec![50.0, 50.0, 5.0],
             present: vec![true; 3],
             block_weights: Vec::new(),
-            exit_count: 1,
         };
         ig.add(0, 2);
         let mut loc = vec![None; 3];
@@ -1061,7 +1040,6 @@ mod tests {
             cost: vec![10.0, 10.0, 500.0, 5.0],
             present: vec![true; 4],
             block_weights: Vec::new(),
-            exit_count: 1,
         };
         ig.add(2, 3);
         let mut loc = vec![Some(PhysLoc::Reg(0)), Some(PhysLoc::Reg(1)), None, None];

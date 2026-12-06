@@ -185,7 +185,7 @@ impl<'a> Sites<'a> {
             sp_pcs,
             &ops[i..],
             self.in_cold,
-            self.saved_csr_mask == 0,
+            self.saved_csr_mask,
             prims,
         );
         if setup != 0 {

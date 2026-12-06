@@ -29,7 +29,7 @@ const TAIL_STUB_OVERHEAD: usize = 2; // `ud2` (2B) after `ret`
 const MIN_TAIL_BYTES: usize = 6;
 const MIN_CALL_COLD_BYTES: usize = 7;
 const MIN_CALL_HOT_BYTES: usize = 7;
-const MAX_TAIL_INSNS: usize = 16;
+const MAX_TAIL_INSNS: usize = 24;
 const MAX_CALL_INSNS: usize = 16;
 const MAX_CANDIDATES: usize = 250_000;
 
@@ -510,6 +510,7 @@ fn outline_tails(
         }
         ei += 1;
     }
+    drop(counter);
     if cands.is_empty() {
         return;
     }
@@ -680,6 +681,7 @@ fn outline_subseqs(
         }
         ei += 1;
     }
+    drop(counter);
     if cands.is_empty() {
         return;
     }
