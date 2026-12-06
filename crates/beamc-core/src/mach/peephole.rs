@@ -12,7 +12,7 @@
 //!    flag-setting ALU/shift ops.
 
 use super::{
-    freg_allowed, negate_cond, op_writes, reg_allowed, AluOp, Cond, JumpTable, MachOp, RegInfo,
+    negate_cond, op_writes, register_allowed, skip_labels, AluOp, Cond, JumpTable, MachOp, RegInfo,
     FPR_BASE, REG_LIMIT,
 };
 use crate::Target;
@@ -32,18 +32,23 @@ pub(super) fn elide_fallthrough_jmps(ops: &[MachOp]) -> Vec<MachOp> {
     let mut out = Vec::with_capacity(ops.len());
     let mut i = 0;
     while i < ops.len() {
-        if let MachOp::Jmp { label } = ops[i] {
-            if label_follows(ops, i + 1, label) {
-                i += 1;
-                continue;
-            }
+        if !is_fallthrough_jmp(ops, i) {
+            out.push(ops[i].clone());
         }
-        out.push(ops[i].clone());
         i += 1;
     }
     out
 }
 
+fn is_fallthrough_jmp(ops: &[MachOp], i: usize) -> bool {
+    match &ops[i] {
+        MachOp::Jmp { label } => label_follows(ops, i + 1, *label),
+        _ => false,
+    }
+}
+
+/// Simplify `Jcc`-over-`Jmp`, `Jmp`-to-next-`Label`, unreferenced `Label`s, and
+/// dead code (notably orphaned trampolines) after unconditional transfers.
 fn simplify_cfg_fixpoint(
     mut cur: Vec<MachOp>,
     jump_tables: &mut [JumpTable],
@@ -78,22 +83,59 @@ pub(super) fn run(
     target: Target,
 ) -> Vec<MachOp> {
     let mut cur = simplify_cfg_fixpoint(ops.to_vec(), jump_tables, *next_label);
-    let before_local = cur.len();
-    cur = peephole_local(&cur, jump_tables, *next_label, ri, target);
-    if cur.len() < before_local {
-        cur = peephole_local(&cur, jump_tables, *next_label, ri, target);
-    }
+    cur = peephole_local_twice(&cur, jump_tables, *next_label, ri, target);
     cur = simplify_cfg_fixpoint(cur, jump_tables, *next_label);
-    let mut round = 0usize;
+    let (ops, labels) = merge_tail_fixpoint(cur, jump_tables, *next_label, target);
+    *next_label = labels;
+    ops
+}
+
+fn merge_tail_fixpoint(
+    mut ops: Vec<MachOp>,
+    jump_tables: &mut [JumpTable],
+    mut next_label: u32,
+    target: Target,
+) -> (Vec<MachOp>, u32) {
+    let mut round = 0;
     while round < 6 {
-        let (merged, tail_changed) = merge_tails(&cur, jump_tables, next_label, target);
-        if !tail_changed {
+        let (next, labels, changed) = merge_tail_round(ops, jump_tables, next_label, target);
+        ops = next;
+        next_label = labels;
+        if !changed {
             break;
         }
-        cur = simplify_cfg_fixpoint(merged, jump_tables, *next_label);
         round += 1;
     }
-    cur
+    (ops, next_label)
+}
+
+fn merge_tail_round(
+    ops: Vec<MachOp>,
+    jump_tables: &mut [JumpTable],
+    mut next_label: u32,
+    target: Target,
+) -> (Vec<MachOp>, u32, bool) {
+    let (merged, changed) = merge_tails(&ops, jump_tables, &mut next_label, target);
+    if changed {
+        (simplify_cfg_fixpoint(merged, jump_tables, next_label), next_label, true)
+    } else {
+        (ops, next_label, false)
+    }
+}
+
+fn peephole_local_twice(
+    ops: &[MachOp],
+    jump_tables: &[JumpTable],
+    num_labels: u32,
+    ri: &RegInfo,
+    target: Target,
+) -> Vec<MachOp> {
+    let first = peephole_local(ops, jump_tables, num_labels, ri, target);
+    if first.len() < ops.len() {
+        peephole_local(&first, jump_tables, num_labels, ri, target)
+    } else {
+        first
+    }
 }
 
 fn is_dispatch_table(jump_tables: &[JumpTable], num_labels: u32) -> Vec<bool> {
@@ -141,6 +183,20 @@ fn resolve_label(alias: &[u32], start: u32) -> u32 {
     }
 }
 
+fn label_of(op: &MachOp) -> Option<u32> {
+    match op {
+        MachOp::Label(label) => Some(*label),
+        _ => None,
+    }
+}
+
+fn direct_jump_target(op: &MachOp) -> Option<u32> {
+    match op {
+        MachOp::Jmp { label } => Some(*label),
+        _ => None,
+    }
+}
+
 /// Thread `Jmp`, `Jcc`, and `JumpTable.targets` through jump-only trampoline labels
 /// (`Label(L) -> [Label(_)*] -> Jmp { label: T }`).
 fn thread_jumps(ops: &mut [MachOp], jump_tables: &mut [JumpTable], num_labels: u32) -> bool {
@@ -152,15 +208,15 @@ fn thread_jumps(ops: &mut [MachOp], jump_tables: &mut [JumpTable], num_labels: u
     let mut alias = vec![NO_LABEL; n];
     let mut i = 0;
     while i < ops.len() {
-        if let MachOp::Label(l) = ops[i] {
+        if let Some(l) = label_of(&ops[i]) {
             let lu = l as usize;
             if lu < n && !is_dispatch[lu] {
                 let mut k = i + 1;
-                while k < ops.len() && matches!(ops[k], MachOp::Label(_)) {
+                while k < ops.len() && label_of(&ops[k]).is_some() {
                     k += 1;
                 }
                 if k < ops.len() {
-                    if let MachOp::Jmp { label: target } = ops[k] {
+                    if let Some(target) = direct_jump_target(&ops[k]) {
                         alias[lu] = target;
                     }
                 }
@@ -205,14 +261,14 @@ fn thread_jumps(ops: &mut [MachOp], jump_tables: &mut [JumpTable], num_labels: u
 fn label_follows(ops: &[MachOp], start: usize, target: u32) -> bool {
     let mut next = start;
     while next < ops.len() {
-        match ops[next] {
-            MachOp::Label(l) => {
+        match label_of(&ops[next]) {
+            Some(l) => {
                 if l == target {
                     return true;
                 }
                 next += 1;
             }
-            _ => return false,
+            None => return false,
         }
     }
     false
@@ -246,8 +302,28 @@ fn cond_invertible(c: Cond) -> bool {
     !matches!(c, Cond::MulOvf)
 }
 
-/// Simplify `Jcc`-over-`Jmp`, `Jmp`-to-next-`Label`, unreferenced `Label`s, and
-/// dead code (notably orphaned trampolines) after unconditional transfers.
+fn mark_reference(referenced: &mut [bool], label: u32) {
+    let index = label as usize;
+    if index < referenced.len() {
+        referenced[index] = true;
+    }
+}
+
+fn record_table_references(referenced: &mut [bool], table: &JumpTable) {
+    mark_reference(referenced, table.dispatch);
+    let mut i = 0;
+    while i < table.targets.len() {
+        mark_reference(referenced, table.targets[i]);
+        i += 1;
+    }
+}
+
+fn record_branch_reference(referenced: &mut [bool], op: &MachOp) {
+    if let MachOp::Jmp { label } | MachOp::Jcc { label, .. } = op {
+        mark_reference(referenced, *label);
+    }
+}
+
 fn simplify_cfg(
     ops: &[MachOp],
     jump_tables: &[JumpTable],
@@ -257,56 +333,21 @@ fn simplify_cfg(
     let mut referenced = vec![false; n];
     let mut t = 0;
     while t < jump_tables.len() {
-        let d = jump_tables[t].dispatch as usize;
-        if d < n {
-            referenced[d] = true;
-        }
-        let targets = &jump_tables[t].targets;
-        let mut j = 0;
-        while j < targets.len() {
-            let lbl = targets[j] as usize;
-            if lbl < n {
-                referenced[lbl] = true;
-            }
-            j += 1;
-        }
+        record_table_references(&mut referenced, &jump_tables[t]);
         t += 1;
     }
     let mut i = 0;
     while i < ops.len() {
-        match ops[i] {
-            MachOp::Jmp { label } | MachOp::Jcc { label, .. } => {
-                let lbl = label as usize;
-                if lbl < n {
-                    referenced[lbl] = true;
-                }
-            }
-            _ => {}
-        }
+        record_branch_reference(&mut referenced, &ops[i]);
         i += 1;
     }
 
-    let is_dispatch = is_dispatch_table(jump_tables, num_labels);
+    let dispatch = is_dispatch_table(jump_tables, num_labels);
     let mut ret_target = vec![false; n];
     let mut trap_target = vec![false; n];
-    let mut i = 0;
+    i = 0;
     while i < ops.len() {
-        if let MachOp::Label(l) = ops[i] {
-            let lu = l as usize;
-            if lu < n && !is_dispatch[lu] {
-                let mut k = i + 1;
-                while k < ops.len() && matches!(ops[k], MachOp::Label(_)) {
-                    k += 1;
-                }
-                if k < ops.len() {
-                    if matches!(ops[k], MachOp::Ret) {
-                        ret_target[lu] = true;
-                    } else if matches!(ops[k], MachOp::Trap) {
-                        trap_target[lu] = true;
-                    }
-                }
-            }
-        }
+        record_exit_target(ops, i, &dispatch, &mut ret_target, &mut trap_target);
         i += 1;
     }
 
@@ -314,86 +355,102 @@ fn simplify_cfg(
     let mut changed = false;
     i = 0;
     while i < ops.len() {
-        // Rule A: `Jcc(c, L_yes); Jmp(L_no); ... Label(L_yes)` -> `Jcc(!c, L_no); ... Label(L_yes)`.
-        if let MachOp::Jcc { cond, label: l_yes } = ops[i] {
-            if cond_invertible(cond) && i + 1 < ops.len() {
-                if let MachOp::Jmp { label: l_no } = ops[i + 1] {
-                    if label_follows(ops, i + 2, l_yes) {
-                        if l_no != l_yes {
-                            out.push(MachOp::Jcc {
-                                cond: negate_cond(cond),
-                                label: l_no,
-                            });
-                        }
-                        changed = true;
-                        i += 2;
-                        continue;
-                    }
-                }
-            }
-        }
+        let (next, rewritten) = rewrite_cfg_op(
+            ops, i, &referenced, &ret_target, &trap_target, &mut out,
+        );
+        i = next;
+        changed |= rewritten;
+    }
+    (out, changed)
+}
 
-        // Rule B: `Jmp(L)` directly followed by `Label(L)`.
-        if let MachOp::Jmp { label } = ops[i] {
-            if label_follows(ops, i + 1, label) {
-                changed = true;
-                i += 1;
-                continue;
-            }
-            let lu = label as usize;
-            if lu < n && ret_target[lu] {
-                out.push(MachOp::Ret);
-                changed = true;
-                i += 1;
-                continue;
-            }
-            if lu < n && trap_target[lu] {
-                out.push(MachOp::Trap);
-                changed = true;
-                i += 1;
-                continue;
-            }
-        }
-
-        // Rule C: Unreferenced `Label`.
-        if let MachOp::Label(l) = ops[i] {
-            let lu = l as usize;
-            if lu < n && !referenced[lu] {
-                changed = true;
-                i += 1;
-                continue;
-            }
-        }
-
-        let is_xfer = is_unconditional_transfer(&ops[i]);
-        out.push(ops[i].clone());
-        i += 1;
-
-        // Rule D: Drop unreachable ops after an unconditional transfer up to the next
-        // referenced `Label`, provided no call/safepoint or `GrowStack` is in the span.
-        if is_xfer {
-            let mut k = i;
-            let mut safe = true;
-            while k < ops.len() {
-                if let MachOp::Label(l) = ops[k] {
-                    let lu = l as usize;
-                    if lu < n && referenced[lu] {
-                        break;
-                    }
-                } else if must_preserve_in_dead_region(&ops[k]) {
-                    safe = false;
-                    break;
-                }
-                k += 1;
-            }
-            if safe && k > i {
-                changed = true;
-                i = k;
-            }
+fn record_exit_target(
+    ops: &[MachOp],
+    index: usize,
+    dispatch: &[bool],
+    ret_target: &mut [bool],
+    trap_target: &mut [bool],
+) {
+    let Some(label) = label_of(&ops[index]) else { return };
+    let label = label as usize;
+    if label >= dispatch.len() || dispatch[label] {
+        return;
+    }
+    let next = skip_labels(ops, index + 1);
+    if next < ops.len() {
+        match &ops[next] {
+            MachOp::Ret => ret_target[label] = true,
+            MachOp::Trap => trap_target[label] = true,
+            _ => {}
         }
     }
+}
 
-    (out, changed)
+fn rewrite_cfg_op(
+    ops: &[MachOp],
+    index: usize,
+    referenced: &[bool],
+    ret_target: &[bool],
+    trap_target: &[bool],
+    out: &mut Vec<MachOp>,
+) -> (usize, bool) {
+    let next = index + 1;
+    match &ops[index] {
+        // Invert the conditional branch when its taken label follows the unconditional jump.
+        MachOp::Jcc { cond, label: yes } if cond_invertible(*cond) && next < ops.len() => {
+            if let MachOp::Jmp { label: no } = &ops[next] {
+                if label_follows(ops, next + 1, *yes) {
+                    if *no != *yes {
+                        out.push(MachOp::Jcc { cond: negate_cond(*cond), label: *no });
+                    }
+                    return (next + 1, true);
+                }
+            }
+        }
+        MachOp::Jmp { label } => {
+            if label_follows(ops, next, *label) {
+                return (next, true);
+            }
+            let dest = *label as usize;
+            if dest < referenced.len() && ret_target[dest] {
+                out.push(MachOp::Ret);
+                return (next, true);
+            }
+            if dest < referenced.len() && trap_target[dest] {
+                out.push(MachOp::Trap);
+                return (next, true);
+            }
+        }
+        MachOp::Label(label) if (*label as usize) < referenced.len() && !referenced[*label as usize] => {
+            return (next, true);
+        }
+        _ => {}
+    }
+
+    let transfer = is_unconditional_transfer(&ops[index]);
+    out.push(ops[index].clone());
+    if transfer {
+        let end = dead_cfg_region_end(ops, next, referenced);
+        return (end, end != next);
+    }
+    (next, false)
+}
+
+// Drop the span up to the next referenced label only if all its ops can be removed.
+fn dead_cfg_region_end(ops: &[MachOp], start: usize, referenced: &[bool]) -> usize {
+    let mut i = start;
+    while i < ops.len() {
+        if let Some(label) = label_of(&ops[i]) {
+            let label = label as usize;
+            if label < referenced.len() && referenced[label] {
+                return i;
+            }
+        } else if must_preserve_in_dead_region(&ops[i]) {
+            return start;
+        }
+        i += 1;
+    }
+    i
 }
 
 fn is_wide_imm(target: Target, imm: u64) -> bool {
@@ -669,7 +726,7 @@ fn scratch_dead_after(
     ops: &[MachOp],
     start: usize,
     r: u8,
-    ri: &RegInfo,
+    ri: PeepholeRegs,
     label_pos: &[usize],
 ) -> bool {
     if r != ri.s0 && r != ri.s1 {
@@ -784,6 +841,44 @@ fn snapshot_forward_target(
     }
 }
 
+type TrackedRegs = [bool; REG_LIMIT as usize];
+
+fn tracked_registers(
+    alloc: &[u8],
+    falloc: &[u8],
+    s0: u8,
+    s1: u8,
+    fs0: u8,
+) -> (TrackedRegs, TrackedRegs) {
+    let mut trackable_gpr = [false; REG_LIMIT as usize];
+    let mut trackable_any = [false; REG_LIMIT as usize];
+    let mut i = 0;
+    while i < REG_LIMIT as usize {
+        let reg = i as u8;
+        if reg < FPR_BASE {
+            if register_allowed(alloc, reg) || reg == s0 || reg == s1 {
+                trackable_gpr[i] = true;
+                trackable_any[i] = true;
+            }
+        } else if register_allowed(falloc, reg) || reg == fs0 {
+            trackable_any[i] = true;
+        }
+        i += 1;
+    }
+    (trackable_gpr, trackable_any)
+}
+
+/// The register numbers needed by local rewrites, without the borrowed ABI tables.
+#[derive(Clone, Copy)]
+struct PeepholeRegs {
+    sp: u8,
+    ctx: u8,
+    heap: u8,
+    s0: u8,
+    s1: u8,
+    first_arg: u8,
+}
+
 /// Straight-line + forward single-predecessor register, tag-guard, stack-slot, and flag peephole pass.
 fn peephole_local(
     ops: &[MachOp],
@@ -792,836 +887,742 @@ fn peephole_local(
     ri: &RegInfo,
     target: Target,
 ) -> Vec<MachOp> {
-    let mut trackable_gpr = [false; REG_LIMIT as usize];
-    let mut trackable_any = [false; REG_LIMIT as usize];
-    let mut r = 0usize;
-    while r < REG_LIMIT as usize {
-        let reg = r as u8;
-        let gpr = reg < FPR_BASE && (reg_allowed(ri, reg) || reg == ri.s0 || reg == ri.s1);
-        let fpr = reg >= FPR_BASE && (freg_allowed(ri, reg) || reg == ri.fs0);
-        trackable_gpr[r] = gpr;
-        trackable_any[r] = gpr || fpr;
-        r += 1;
-    }
+    let (trackable_gpr, trackable_any) = tracked_registers(ri.alloc, ri.falloc, ri.s0, ri.s1, ri.fs0);
 
     // Count predecessors (branches + fall-through + jump tables) and locate each label.
     let n = num_labels as usize;
+    let (pred_count, label_pos) = count_local_predecessors(ops, jump_tables, n);
+
+    let regs = PeepholeRegs {
+        sp: ri.sp, ctx: ri.ctx, heap: ri.heap, s0: ri.s0, s1: ri.s1, first_arg: ri.args[0],
+    };
+    let state = LocalPeephole {
+        trackable_gpr,
+        trackable_any,
+        pred_count,
+        label_pos,
+        saved_slot: vec![NO_LABEL; n],
+        saved_pool: Vec::new(),
+        st: LocalState::new(),
+        out: Vec::with_capacity(ops.len()),
+    };
+    emit_local_peephole(ops, regs, target, state)
+}
+
+fn emit_local_peephole(
+    ops: &[MachOp], regs: PeepholeRegs, target: Target, mut state: LocalPeephole,
+) -> Vec<MachOp> {
+    let mut i = 0;
+    while i < ops.len() {
+        i += peephole_local_step(&mut state, ops, i, regs, target);
+    }
+    state.out
+}
+
+fn add_table_predecessors(pred_count: &mut [u32], label: u32) {
+    let index = label as usize;
+    if index < pred_count.len() {
+        pred_count[index] = pred_count[index].saturating_add(2);
+    }
+}
+
+fn count_table_predecessors(pred_count: &mut [u32], table: &JumpTable) {
+    add_table_predecessors(pred_count, table.dispatch);
+    let mut i = 0;
+    while i < table.targets.len() {
+        add_table_predecessors(pred_count, table.targets[i]);
+        i += 1;
+    }
+}
+
+fn count_local_predecessors(
+    ops: &[MachOp],
+    jump_tables: &[JumpTable],
+    n: usize,
+) -> (Vec<u32>, Vec<usize>) {
     let mut pred_count = vec![0u32; n];
     let mut label_pos = vec![usize::MAX; n];
-    let mut jt = 0usize;
+    let mut jt = 0;
     while jt < jump_tables.len() {
-        let d = jump_tables[jt].dispatch as usize;
-        if d < n {
-            pred_count[d] = pred_count[d].saturating_add(2);
-        }
-        let targets = &jump_tables[jt].targets;
-        let mut j = 0usize;
-        while j < targets.len() {
-            let lbl = targets[j] as usize;
-            if lbl < n {
-                pred_count[lbl] = pred_count[lbl].saturating_add(2);
-            }
-            j += 1;
-        }
+        count_table_predecessors(&mut pred_count, &jump_tables[jt]);
         jt += 1;
     }
-    let mut idx = 0usize;
+    let mut idx = 0;
     while idx < ops.len() {
-        match ops[idx] {
-            MachOp::Jmp { label } | MachOp::Jcc { label, .. } => {
-                let lu = label as usize;
-                if lu < n {
+        record_local_predecessors(ops, idx, &mut pred_count, &mut label_pos);
+        idx += 1;
+    }
+    (pred_count, label_pos)
+}
+
+fn record_local_predecessors(
+    ops: &[MachOp], idx: usize, pred_count: &mut [u32], label_pos: &mut [usize],
+) {
+    let n = pred_count.len();
+    match &ops[idx] {
+        MachOp::Jmp { label } | MachOp::Jcc { label, .. } => {
+            let lu = *label as usize;
+            if lu < n {
+                pred_count[lu] = pred_count[lu].saturating_add(1);
+            }
+        }
+        MachOp::Label(l) => {
+            let lu = *l as usize;
+            if lu < n {
+                if label_pos[lu] == usize::MAX {
+                    label_pos[lu] = idx;
+                } else {
+                    pred_count[lu] = pred_count[lu].saturating_add(2);
+                }
+                if idx > 0 && !is_unconditional_transfer(&ops[idx - 1]) {
                     pred_count[lu] = pred_count[lu].saturating_add(1);
                 }
             }
-            MachOp::Label(l) => {
-                let lu = l as usize;
-                if lu < n {
-                    if label_pos[lu] == usize::MAX {
-                        label_pos[lu] = idx;
-                    } else {
-                        pred_count[lu] = pred_count[lu].saturating_add(2);
-                    }
-                    if idx > 0 && !is_unconditional_transfer(&ops[idx - 1]) {
-                        pred_count[lu] = pred_count[lu].saturating_add(1);
-                    }
-                }
-            }
-            _ => {}
         }
-        idx += 1;
+        _ => {}
+    }
+}
+
+struct LocalPeephole {
+    trackable_gpr: [bool; REG_LIMIT as usize],
+    trackable_any: [bool; REG_LIMIT as usize],
+    pred_count: Vec<u32>,
+    label_pos: Vec<usize>,
+    saved_slot: Vec<u32>,
+    saved_pool: Vec<LocalState>,
+    st: LocalState,
+    out: Vec<MachOp>,
+}
+
+fn peephole_local_step(
+    state: &mut LocalPeephole,
+    ops: &[MachOp],
+    i: usize,
+    ri: PeepholeRegs,
+    target: Target,
+) -> usize {
+    if dead_pure_write(ops, i, ri, &state.label_pos) {
+        return 1;
+    }
+    let guard = fold_guard(state, ops, i, ri, target);
+    if guard != 0 {
+        return guard;
+    }
+    let mov = fold_move_into_next(state, ops, i, ri, target);
+    if mov != 0 {
+        return mov;
+    }
+    let load = fold_load_into_move(state, ops, i, ri);
+    if load != 0 {
+        return load;
+    }
+    apply_local_transfer(state, ops, i, ri, target);
+    1
+}
+
+fn pure_write_register(op: &MachOp, stack: u8) -> Option<u8> {
+    match op {
+        MachOp::MovRR { dst, .. }
+        | MachOp::MovRI { dst, .. }
+        | MachOp::Lea { dst, .. }
+        | MachOp::LeaSym { dst, .. } => Some(*dst),
+        MachOp::Load { dst, base, .. } => {
+            if *base == stack { Some(*dst) } else { None }
+        }
+        _ => None,
+    }
+}
+
+fn dead_pure_write(ops: &[MachOp], i: usize, ri: PeepholeRegs, label_pos: &[usize]) -> bool {
+    // Keep the first argument setup before calls.
+    let Some(dst) = pure_write_register(&ops[i], ri.sp) else { return false };
+    if scratch_dead_after(ops, i + 1, dst, ri, label_pos) {
+        return true;
+    }
+    if i + 1 == ops.len() || dst == ri.first_arg {
+        return false;
+    }
+    let next = &ops[i + 1];
+    if op_reads_reg(next, dst) {
+        return false;
+    }
+    let mut all = false;
+    op_writes(next, &mut all) == Some(dst)
+}
+
+// Match either a register tag guard or a boxed-header subtag guard.
+fn guard_operand(op: &MachOp) -> Option<(u8, u8, Option<i32>)> {
+    match op {
+        MachOp::MovRR { dst, src } => Some((*dst, *src, None)),
+        MachOp::Load { dst, base, off } => Some((*dst, *base, Some(*off))),
+        _ => None,
+    }
+}
+
+fn fold_guard(
+    state: &mut LocalPeephole, ops: &[MachOp], i: usize, ri: PeepholeRegs, target: Target,
+) -> usize {
+    let Some((scratch, source, offset)) = guard_operand(&ops[i]) else { return 0 };
+    if (scratch != ri.s0 && scratch != ri.s1)
+        || source == scratch
+        || source >= FPR_BASE
+        || !state.trackable_gpr[source as usize]
+    {
+        return 0;
+    }
+    let Some((suffix, mask, value, failure)) = match_mask_ne_suffix(ops, i + 1, scratch, target) else {
+        return 0;
+    };
+    let total = 1 + suffix;
+    let reg = source as usize;
+    let masked_value = value & mask;
+    let already_known = guard_known(&state.st, reg, offset, mask, masked_value);
+    if already_known && scratch_dead_after(ops, i + total, scratch, ri, &state.label_pos) {
+        return total;
     }
 
-    let mut saved_slot = vec![NO_LABEL; n];
-    let mut saved_pool: Vec<LocalState> = Vec::new();
-    let mut st = LocalState::new();
-    let mut out = Vec::with_capacity(ops.len());
-    let mut i = 0;
-    while i < ops.len() {
-        let op = &ops[i];
-        // Elide pure register writes into dead scratch (`s0`/`s1`) or immediately overwritten
-        // by the next op without being read (never touching `args[0]` setup before calls).
-        if let Some(d) = match op {
-            MachOp::MovRR { dst, .. }
-            | MachOp::MovRI { dst, .. }
-            | MachOp::Lea { dst, .. }
-            | MachOp::LeaSym { dst, .. } => Some(*dst),
-            MachOp::Load { dst, base, .. } if *base == ri.sp => Some(*dst),
-            _ => None,
-        } {
-            let is_dead_scratch = (d == ri.s0 || d == ri.s1)
-                && scratch_dead_after(ops, i + 1, d, ri, &label_pos);
-            let overwritten_next = if i + 1 < ops.len() && d != ri.args[0] {
-                let mut all = false;
-                !op_reads_reg(&ops[i + 1], d) && op_writes(&ops[i + 1], &mut all) == Some(d)
+    emit_guard_sequence(&mut state.out, ops, i, suffix, value, target);
+    state.st.invalidate_reg((scratch & 63) as usize);
+    // The guard failed on the taken edge. Snapshot its state before recording the fact.
+    snapshot_forward_target(
+        failure, i + total - 1, &state.pred_count, &state.label_pos,
+        &mut state.saved_slot, &mut state.saved_pool, &state.st,
+    );
+    record_guard(&mut state.st, reg, offset, mask, masked_value);
+    let slot = state.st.reg_slot[reg];
+    if slot != NO_SLOT_OFF {
+        state.st.record_slot_from_reg(slot, reg);
+    }
+    total
+}
+
+fn guard_known(st: &LocalState, reg: usize, offset: Option<i32>, mask: i32, value: i32) -> bool {
+    match offset {
+        Some(off) => st.hdr_mask[reg] != 0
+            && st.hdr_off[reg] == off
+            && (st.hdr_mask[reg] & mask) == mask
+            && (st.hdr_val[reg] & mask) == value,
+        None => st.tag_mask[reg] != 0
+            && (st.tag_mask[reg] & mask) == mask
+            && (st.tag_val[reg] & mask) == value,
+    }
+}
+
+fn emit_guard_sequence(
+    out: &mut Vec<MachOp>, ops: &[MachOp], i: usize, suffix: usize, value: i32, target: Target,
+) {
+    out.push(ops[i].clone());
+    out.push(ops[i + 1].clone());
+    // On x86-64 the And already sets the flags needed by a comparison with zero.
+    if suffix == 3 {
+        if !(target == Target::LinuxX86_64 && value == 0) {
+            out.push(ops[i + 2].clone());
+        }
+        out.push(ops[i + 3].clone());
+    } else {
+        out.push(ops[i + 2].clone());
+    }
+}
+
+fn record_guard(st: &mut LocalState, reg: usize, offset: Option<i32>, mask: i32, value: i32) {
+    match offset {
+        Some(off) => {
+            if st.hdr_mask[reg] != 0 && st.hdr_off[reg] == off {
+                st.hdr_mask[reg] |= mask;
+                st.hdr_val[reg] = (st.hdr_val[reg] & !mask) | value;
             } else {
-                false
-            };
-            if is_dead_scratch || overwritten_next {
-                i += 1;
-                continue;
+                st.hdr_off[reg] = off;
+                st.hdr_mask[reg] = mask;
+                st.hdr_val[reg] = value;
             }
         }
-        match op {
-            // Pattern: register tag guard
-            // `MovRR t, r; And t, M; [CmpRI t, V;] Jcc Ne, fail`
-            MachOp::MovRR { dst: t, src: src_r }
-                if (*t == ri.s0 || *t == ri.s1)
-                    && *src_r != *t
-                    && *src_r < FPR_BASE
-                    && trackable_gpr[*src_r as usize]
-                    && match_mask_ne_suffix(ops, i + 1, *t, target).is_some() =>
+        None => {
+            if st.tag_mask[reg] == 0 {
+                st.tag_mask[reg] = mask;
+                st.tag_val[reg] = value;
+            } else {
+                st.tag_mask[reg] |= mask;
+                st.tag_val[reg] = (st.tag_val[reg] & !mask) | value;
+            }
+        }
+    }
+}
+
+fn fold_move_into_next(
+    state: &mut LocalPeephole, ops: &[MachOp], i: usize, ri: PeepholeRegs, target: Target,
+) -> usize {
+    if i + 1 == ops.len() {
+        return 0;
+    }
+    match &ops[i] {
+        MachOp::MovRR { dst, src }
+            if (*dst == ri.s0 || *dst == ri.s1) && *src != *dst && *src < FPR_BASE =>
+        {
+            fold_register_move(state, ops, i, ri, *dst, *src)
+        }
+        MachOp::MovRI { dst, imm } if *dst == ri.s0 || *dst == ri.s1 => {
+            let Some(out) = following_gpr_move(&ops[i + 1], *dst) else { return 0 };
+            if out == ri.sp || !scratch_dead_after(ops, i + 2, *dst, ri, &state.label_pos) {
+                return 0;
+            }
+            fold_immediate_move(state, *dst, out, *imm, target);
+            2
+        }
+        _ => 0,
+    }
+}
+
+fn fold_immediate_move(state: &mut LocalPeephole, scratch: u8, d2: u8, imm: u64, target: Target) {
+    let du = (d2 & 63) as usize;
+    let mut found_src = NO_REG;
+    if state.trackable_gpr[du] && is_wide_imm(target, imm) {
+        let mut k = 0usize;
+        while k < FPR_BASE as usize {
+            if k != du
+                && k != (scratch & 63) as usize
+                && state.trackable_gpr[k]
+                && state.st.imm_known[k]
+                && state.st.imm_val[k] == imm
             {
-                let (slen, mask, val, fail_lbl) =
-                    match_mask_ne_suffix(ops, i + 1, *t, target).unwrap();
-                let total = 1 + slen;
-                let ru = *src_r as usize;
-                let masked_val = val & mask;
-                let already = st.tag_mask[ru] != 0
-                    && (st.tag_mask[ru] & mask) == mask
-                    && (st.tag_val[ru] & mask) == masked_val;
-                if already && scratch_dead_after(ops, i + total, *t, ri, &label_pos) {
-                    i += total;
-                    continue;
-                }
-                // Emit guard ops (eliding redundant `CmpRI 0` after `And` on x86-64).
-                out.push(ops[i].clone());
-                out.push(ops[i + 1].clone());
-                if slen == 3 {
-                    if !(target == Target::LinuxX86_64 && val == 0) {
-                        out.push(ops[i + 2].clone());
-                    }
-                    out.push(ops[i + 3].clone());
-                } else {
-                    out.push(ops[i + 2].clone());
-                }
-                st.invalidate_reg((*t & 63) as usize);
-                // On the taken `fail_lbl` edge the guard failed, so snapshot BEFORE recording it.
-                snapshot_forward_target(
-                    fail_lbl,
-                    i + total - 1,
-                    &pred_count,
-                    &label_pos,
-                    &mut saved_slot,
-                    &mut saved_pool,
-                    &st,
-                );
-                if st.tag_mask[ru] == 0 {
-                    st.tag_mask[ru] = mask;
-                    st.tag_val[ru] = masked_val;
-                } else {
-                    st.tag_mask[ru] |= mask;
-                    st.tag_val[ru] = (st.tag_val[ru] & !mask) | masked_val;
-                }
-                let slot_off = st.reg_slot[ru];
-                if slot_off != NO_SLOT_OFF {
-                    st.record_slot_from_reg(slot_off, ru);
-                }
-                i += total;
-                continue;
+                found_src = k as u8;
+                break;
             }
-            // Pattern: boxed-header subtag guard
-            // `Load t, [r + off]; And t, M; [CmpRI t, V;] Jcc Ne, fail`
-            MachOp::Load {
-                dst: t,
-                base: src_r,
-                off,
-            } if (*t == ri.s0 || *t == ri.s1)
-                && *src_r != *t
-                && *src_r < FPR_BASE
-                && trackable_gpr[*src_r as usize]
-                && match_mask_ne_suffix(ops, i + 1, *t, target).is_some() =>
-            {
-                let (slen, mask, val, fail_lbl) =
-                    match_mask_ne_suffix(ops, i + 1, *t, target).unwrap();
-                let total = 1 + slen;
-                let ru = *src_r as usize;
-                let masked_val = val & mask;
-                let already = st.hdr_mask[ru] != 0
-                    && st.hdr_off[ru] == *off
-                    && (st.hdr_mask[ru] & mask) == mask
-                    && (st.hdr_val[ru] & mask) == masked_val;
-                if already && scratch_dead_after(ops, i + total, *t, ri, &label_pos) {
-                    i += total;
-                    continue;
-                }
-                out.push(ops[i].clone());
-                out.push(ops[i + 1].clone());
-                if slen == 3 {
-                    if !(target == Target::LinuxX86_64 && val == 0) {
-                        out.push(ops[i + 2].clone());
-                    }
-                    out.push(ops[i + 3].clone());
-                } else {
-                    out.push(ops[i + 2].clone());
-                }
-                st.invalidate_reg((*t & 63) as usize);
-                // On the taken `fail_lbl` edge the guard failed, so snapshot BEFORE recording it.
-                snapshot_forward_target(
-                    fail_lbl,
-                    i + total - 1,
-                    &pred_count,
-                    &label_pos,
-                    &mut saved_slot,
-                    &mut saved_pool,
-                    &st,
-                );
-                if st.hdr_mask[ru] != 0 && st.hdr_off[ru] == *off {
-                    st.hdr_mask[ru] |= mask;
-                    st.hdr_val[ru] = (st.hdr_val[ru] & !mask) | masked_val;
-                } else {
-                    st.hdr_off[ru] = *off;
-                    st.hdr_mask[ru] = mask;
-                    st.hdr_val[ru] = masked_val;
-                }
-                let slot_off = st.reg_slot[ru];
-                if slot_off != NO_SLOT_OFF {
-                    st.record_slot_from_reg(slot_off, ru);
-                }
-                i += total;
-                continue;
+            k += 1;
+        }
+    }
+    if found_src != NO_REG {
+        state.out.push(MachOp::MovRR {
+            dst: d2,
+            src: found_src,
+        });
+        state.st.invalidate_reg(du);
+        state.st.invalidate_reg((scratch & 63) as usize);
+        state.st.copy_of[du] = found_src;
+        state.st.imm_known[du] = true;
+        state.st.imm_val[du] = imm;
+    } else {
+        state.out.push(MachOp::MovRI { dst: d2, imm });
+        state.st.invalidate_reg(du);
+        state.st.invalidate_reg((scratch & 63) as usize);
+        if state.trackable_gpr[du] {
+            state.st.imm_known[du] = true;
+            state.st.imm_val[du] = imm;
+        }
+    }
+}
+
+fn replace_register(reg: u8, previous: u8, replacement: u8) -> u8 {
+    if reg == previous { replacement } else { reg }
+}
+
+fn rewrite_register_use(op: &MachOp, scratch: u8, source: u8, stack: u8) -> Option<MachOp> {
+    match op {
+        MachOp::CmpRI { a, imm } if *a == scratch => Some(MachOp::CmpRI { a: source, imm: *imm }),
+        MachOp::CmpRR { a, b } if *a == scratch || *b == scratch => Some(MachOp::CmpRR {
+            a: replace_register(*a, scratch, source),
+            b: replace_register(*b, scratch, source),
+        }),
+        _ if source == stack => None,
+        _ => rewrite_nonstack_use(op, scratch, source),
+    }
+}
+
+fn rewrite_nonstack_use(op: &MachOp, scratch: u8, source: u8) -> Option<MachOp> {
+    match op {
+        MachOp::Load { dst, base, off } if *base == scratch => {
+            Some(MachOp::Load { dst: *dst, base: source, off: *off })
+        }
+        MachOp::Store { src, base, off } if *src == scratch || *base == scratch => Some(MachOp::Store {
+            src: replace_register(*src, scratch, source),
+            base: replace_register(*base, scratch, source),
+            off: *off,
+        }),
+        MachOp::Lea { dst, base, off } if *base == scratch => {
+            Some(MachOp::Lea { dst: *dst, base: source, off: *off })
+        }
+        MachOp::LoadIdx { dst, base, index, size } if *base == scratch || *index == scratch => {
+            Some(MachOp::LoadIdx {
+                dst: *dst,
+                base: replace_register(*base, scratch, source),
+                index: replace_register(*index, scratch, source),
+                size: *size,
+            })
+        }
+        MachOp::AluRR { op, dst, src } if *src == scratch && *dst != scratch => {
+            Some(MachOp::AluRR { op: *op, dst: *dst, src: source })
+        }
+        _ => None,
+    }
+}
+
+fn fold_register_move(
+    state: &mut LocalPeephole, ops: &[MachOp], i: usize, ri: PeepholeRegs, scratch: u8, source: u8,
+) -> usize {
+    let Some(rewritten) = rewrite_register_use(&ops[i + 1], scratch, source, ri.sp) else { return 0 };
+    let mut all = false;
+    let written = op_writes(&rewritten, &mut all);
+    if written != Some(scratch) && !scratch_dead_after(ops, i + 2, scratch, ri, &state.label_pos) {
+        return 0;
+    }
+    if let Some(dst) = written {
+        state.st.invalidate_reg((dst & 63) as usize);
+    }
+    state.st.invalidate_reg((scratch & 63) as usize);
+    record_folded_store(state, &rewritten, ri.sp);
+    state.out.push(rewritten);
+    2
+}
+
+fn record_folded_store(state: &mut LocalPeephole, op: &MachOp, stack: u8) {
+    if let MachOp::Store { src, base, off } = op {
+        if *base == stack {
+            state.st.forget_slot(*off);
+            let su = (*src & 63) as usize;
+            if *src < FPR_BASE && state.trackable_gpr[su] {
+                state.st.reg_slot[su] = *off;
+                state.st.record_slot_from_reg(*off, su);
             }
-            // Fuse scratch `MovRR t, r` + `CmpRI t, imm` / `CmpRR` when `t` is dead after compare.
-            MachOp::MovRR { dst: t, src: src_r }
-                if (*t == ri.s0 || *t == ri.s1)
-                    && *src_r != *t
-                    && *src_r < FPR_BASE
-                    && matches!(
-                        ops.get(i + 1),
-                        Some(MachOp::CmpRI { a, .. }) if *a == *t
-                    )
-                    && scratch_dead_after(ops, i + 2, *t, ri, &label_pos) =>
-            {
-                if let MachOp::CmpRI { imm, .. } = ops[i + 1] {
-                    out.push(MachOp::CmpRI { a: *src_r, imm });
-                }
-                st.invalidate_reg((*t & 63) as usize);
-                i += 2;
-                continue;
-            }
-            MachOp::MovRR { dst: t, src: src_r }
-                if (*t == ri.s0 || *t == ri.s1)
-                    && *src_r != *t
-                    && *src_r < FPR_BASE
-                    && matches!(
-                        ops.get(i + 1),
-                        Some(MachOp::CmpRR { a, b }) if *a == *t || *b == *t
-                    )
-                    && scratch_dead_after(ops, i + 2, *t, ri, &label_pos) =>
-            {
-                if let MachOp::CmpRR { a, b } = ops[i + 1] {
-                    let na = if a == *t { *src_r } else { a };
-                    let nb = if b == *t { *src_r } else { b };
-                    out.push(MachOp::CmpRR { a: na, b: nb });
-                }
-                st.invalidate_reg((*t & 63) as usize);
-                i += 2;
-                continue;
-            }
-            // Fuse scratch `MovRR t, r` + `Load` / `Store` / `Lea` / `LoadIdx` / `AluRR`.
-            MachOp::MovRR { dst: t, src: src_r }
-                if (*t == ri.s0 || *t == ri.s1)
-                    && *src_r != *t
-                    && *src_r < FPR_BASE
-                    && *src_r != ri.sp
-                    && matches!(
-                        ops.get(i + 1),
-                        Some(MachOp::Load { dst, base, .. })
-                            if *base == *t
-                                && (*dst == *t || scratch_dead_after(ops, i + 2, *t, ri, &label_pos))
-                    ) =>
-            {
-                if let MachOp::Load { dst, off, .. } = ops[i + 1] {
-                    out.push(MachOp::Load {
-                        dst,
-                        base: *src_r,
-                        off,
-                    });
-                    st.invalidate_reg((dst & 63) as usize);
-                    st.invalidate_reg((*t & 63) as usize);
-                }
-                i += 2;
-                continue;
-            }
-            MachOp::MovRR { dst: t, src: src_r }
-                if (*t == ri.s0 || *t == ri.s1)
-                    && *src_r != *t
-                    && *src_r < FPR_BASE
-                    && *src_r != ri.sp
-                    && matches!(
-                        ops.get(i + 1),
-                        Some(MachOp::Store { src, base, .. })
-                            if (*src == *t || *base == *t)
-                                && scratch_dead_after(ops, i + 2, *t, ri, &label_pos)
-                    ) =>
-            {
-                if let MachOp::Store { src, base, off } = ops[i + 1] {
-                    let nsrc = if src == *t { *src_r } else { src };
-                    let nbase = if base == *t { *src_r } else { base };
-                    out.push(MachOp::Store {
-                        src: nsrc,
-                        base: nbase,
-                        off,
-                    });
-                    st.invalidate_reg((*t & 63) as usize);
-                    if nbase == ri.sp {
-                        st.forget_slot(off);
-                        let su = (nsrc & 63) as usize;
-                        if nsrc < FPR_BASE && trackable_gpr[su] {
-                            st.reg_slot[su] = off;
-                            st.record_slot_from_reg(off, su);
-                        }
-                    } else {
-                        st.clear_hdrs();
-                        st.clear_slots();
-                    }
-                }
-                i += 2;
-                continue;
-            }
-            MachOp::MovRR { dst: t, src: src_r }
-                if (*t == ri.s0 || *t == ri.s1)
-                    && *src_r != *t
-                    && *src_r < FPR_BASE
-                    && *src_r != ri.sp
-                    && matches!(
-                        ops.get(i + 1),
-                        Some(MachOp::Lea { dst, base, .. })
-                            if *base == *t
-                                && (*dst == *t || scratch_dead_after(ops, i + 2, *t, ri, &label_pos))
-                    ) =>
-            {
-                if let MachOp::Lea { dst, off, .. } = ops[i + 1] {
-                    out.push(MachOp::Lea {
-                        dst,
-                        base: *src_r,
-                        off,
-                    });
-                    st.invalidate_reg((dst & 63) as usize);
-                    st.invalidate_reg((*t & 63) as usize);
-                }
-                i += 2;
-                continue;
-            }
-            MachOp::MovRR { dst: t, src: src_r }
-                if (*t == ri.s0 || *t == ri.s1)
-                    && *src_r != *t
-                    && *src_r < FPR_BASE
-                    && *src_r != ri.sp
-                    && matches!(
-                        ops.get(i + 1),
-                        Some(MachOp::LoadIdx { dst, base, index, .. })
-                            if (*base == *t || *index == *t)
-                                && (*dst == *t || scratch_dead_after(ops, i + 2, *t, ri, &label_pos))
-                    ) =>
-            {
-                if let MachOp::LoadIdx {
-                    dst,
-                    base,
-                    index,
-                    size,
-                } = ops[i + 1]
-                {
-                    let nbase = if base == *t { *src_r } else { base };
-                    let nidx = if index == *t { *src_r } else { index };
-                    out.push(MachOp::LoadIdx {
-                        dst,
-                        base: nbase,
-                        index: nidx,
-                        size,
-                    });
-                    st.invalidate_reg((dst & 63) as usize);
-                    st.invalidate_reg((*t & 63) as usize);
-                }
-                i += 2;
-                continue;
-            }
-            MachOp::MovRR { dst: t, src: src_r }
-                if (*t == ri.s0 || *t == ri.s1)
-                    && *src_r != *t
-                    && *src_r < FPR_BASE
-                    && *src_r != ri.sp
-                    && matches!(
-                        ops.get(i + 1),
-                        Some(MachOp::AluRR { dst, src, .. })
-                            if *src == *t
-                                && *dst != *t
-                                && scratch_dead_after(ops, i + 2, *t, ri, &label_pos)
-                    ) =>
-            {
-                if let MachOp::AluRR { op: aop, dst, .. } = ops[i + 1] {
-                    out.push(MachOp::AluRR {
-                        op: aop,
-                        dst,
-                        src: *src_r,
-                    });
-                    st.invalidate_reg((dst & 63) as usize);
-                    st.invalidate_reg((*t & 63) as usize);
-                }
-                i += 2;
-                continue;
-            }
-            // Fuse scratch `MovRI t, imm` + `MovRR d2, t` when `t` is dead.
-            MachOp::MovRI { dst: t, imm }
-                if (*t == ri.s0 || *t == ri.s1)
-                    && matches!(
-                        ops.get(i + 1),
-                        Some(MachOp::MovRR { dst: d2, src: s2 })
-                            if *s2 == *t && *d2 != *t && *d2 < FPR_BASE && *d2 != ri.sp
-                    )
-                    && scratch_dead_after(ops, i + 2, *t, ri, &label_pos) =>
-            {
-                if let MachOp::MovRR { dst: d2, .. } = ops[i + 1] {
-                    let du = (d2 & 63) as usize;
-                    let mut found_src = NO_REG;
-                    if trackable_gpr[du] && is_wide_imm(target, *imm) {
-                        let mut k = 0usize;
-                        while k < FPR_BASE as usize {
-                            if k != du
-                                && k != (*t & 63) as usize
-                                && trackable_gpr[k]
-                                && st.imm_known[k]
-                                && st.imm_val[k] == *imm
-                            {
-                                found_src = k as u8;
-                                break;
-                            }
-                            k += 1;
-                        }
-                    }
-                    if found_src != NO_REG {
-                        out.push(MachOp::MovRR {
-                            dst: d2,
-                            src: found_src,
-                        });
-                        st.invalidate_reg(du);
-                        st.invalidate_reg((*t & 63) as usize);
-                        st.copy_of[du] = found_src;
-                        st.imm_known[du] = true;
-                        st.imm_val[du] = *imm;
-                    } else {
-                        out.push(MachOp::MovRI { dst: d2, imm: *imm });
-                        st.invalidate_reg(du);
-                        st.invalidate_reg((*t & 63) as usize);
-                        if trackable_gpr[du] {
-                            st.imm_known[du] = true;
-                            st.imm_val[du] = *imm;
-                        }
-                    }
-                }
-                i += 2;
-                continue;
-            }
-            // Fuse scratch `Load` / `Lea` / `LoadIdx` / `LeaSym` + `MovRR d2, scratch`
-            // whenever `scratch` is dead right after the move.
-            MachOp::Load { dst, base, off }
-                if (*dst == ri.s0 || *dst == ri.s1)
-                    && matches!(
-                        ops.get(i + 1),
-                        Some(MachOp::MovRR { dst: d2, src: s2 })
-                            if *s2 == *dst && *d2 != *dst && *d2 < FPR_BASE
-                    )
-                    && scratch_dead_after(ops, i + 2, *dst, ri, &label_pos) =>
-            {
-                let d2 = match ops[i + 1] {
-                    MachOp::MovRR { dst: d2, .. } => d2,
-                    _ => *dst,
-                };
-                out.push(MachOp::Load {
-                    dst: d2,
-                    base: *base,
-                    off: *off,
-                });
-                let du = (d2 & 63) as usize;
-                st.invalidate_reg(du);
-                st.invalidate_reg((*dst & 63) as usize);
-                if *base == ri.sp && trackable_gpr[du] {
-                    st.load_slot_into_reg(du, *off);
-                }
-                i += 2;
-                continue;
-            }
-            MachOp::Lea { dst, base, off }
-                if (*dst == ri.s0 || *dst == ri.s1)
-                    && matches!(
-                        ops.get(i + 1),
-                        Some(MachOp::MovRR { dst: d2, src: s2 })
-                            if *s2 == *dst && *d2 != *dst && *d2 < FPR_BASE
-                    )
-                    && scratch_dead_after(ops, i + 2, *dst, ri, &label_pos) =>
-            {
-                let d2 = match ops[i + 1] {
-                    MachOp::MovRR { dst: d2, .. } => d2,
-                    _ => *dst,
-                };
-                out.push(MachOp::Lea {
-                    dst: d2,
-                    base: *base,
-                    off: *off,
-                });
-                st.invalidate_reg((d2 & 63) as usize);
-                st.invalidate_reg((*dst & 63) as usize);
-                i += 2;
-                continue;
-            }
-            MachOp::LoadIdx {
-                dst,
-                base,
-                index,
-                size,
-            } if (*dst == ri.s0 || *dst == ri.s1)
-                && matches!(
-                    ops.get(i + 1),
-                    Some(MachOp::MovRR { dst: d2, src: s2 })
-                        if *s2 == *dst && *d2 != *dst && *d2 < FPR_BASE
-                )
-                && scratch_dead_after(ops, i + 2, *dst, ri, &label_pos) =>
-            {
-                let d2 = match ops[i + 1] {
-                    MachOp::MovRR { dst: d2, .. } => d2,
-                    _ => *dst,
-                };
-                out.push(MachOp::LoadIdx {
-                    dst: d2,
-                    base: *base,
-                    index: *index,
-                    size: *size,
-                });
-                st.invalidate_reg((d2 & 63) as usize);
-                st.invalidate_reg((*dst & 63) as usize);
-                i += 2;
-                continue;
-            }
-            MachOp::LeaSym { dst, sym }
-                if (*dst == ri.s0 || *dst == ri.s1)
-                    && matches!(
-                        ops.get(i + 1),
-                        Some(MachOp::MovRR { dst: d2, src: s2 })
-                            if *s2 == *dst && *d2 != *dst && *d2 < FPR_BASE
-                    )
-                    && scratch_dead_after(ops, i + 2, *dst, ri, &label_pos) =>
-            {
-                let d2 = match ops[i + 1] {
-                    MachOp::MovRR { dst: d2, .. } => d2,
-                    _ => *dst,
-                };
-                out.push(MachOp::LeaSym {
-                    dst: d2,
-                    sym: *sym,
-                });
-                st.invalidate_reg((d2 & 63) as usize);
-                st.invalidate_reg((*dst & 63) as usize);
-                i += 2;
-                continue;
-            }
-            MachOp::Load { dst, base, off } if *base == ri.sp => {
-                let du = (*dst & 63) as usize;
-                if *dst < FPR_BASE && trackable_gpr[du] {
-                    if st.reg_slot[du] == *off {
-                        i += 1;
-                        continue;
-                    }
-                    let mut found_src = NO_REG;
-                    let mut k = 0usize;
-                    while k < FPR_BASE as usize {
-                        if k != du && trackable_gpr[k] && st.reg_slot[k] == *off {
-                            found_src = k as u8;
-                            break;
-                        }
-                        k += 1;
-                    }
-                    if found_src != NO_REG {
-                        let s = found_src as usize;
-                        let src_had_imm = st.imm_known[s];
-                        let src_imm = st.imm_val[s];
-                        let src_tmask = st.tag_mask[s];
-                        let src_tval = st.tag_val[s];
-                        let src_hoff = st.hdr_off[s];
-                        let src_hmask = st.hdr_mask[s];
-                        let src_hval = st.hdr_val[s];
-                        out.push(MachOp::MovRR {
-                            dst: *dst,
-                            src: found_src,
-                        });
-                        st.invalidate_reg(du);
-                        st.copy_of[du] = found_src;
-                        if src_had_imm {
-                            st.imm_known[du] = true;
-                            st.imm_val[du] = src_imm;
-                        }
-                        st.tag_mask[du] = src_tmask;
-                        st.tag_val[du] = src_tval;
-                        st.hdr_off[du] = src_hoff;
-                        st.hdr_mask[du] = src_hmask;
-                        st.hdr_val[du] = src_hval;
-                        st.reg_slot[du] = *off;
-                        i += 1;
-                        continue;
-                    }
-                }
-                out.push(op.clone());
-                st.invalidate_reg(du);
-                if *dst < FPR_BASE && trackable_gpr[du] {
-                    st.load_slot_into_reg(du, *off);
-                }
-            }
-            MachOp::MovRR { dst, src } => {
-                let d = (*dst & 63) as usize;
-                let s = (*src & 63) as usize;
-                if dst == src
-                    || (trackable_any[d]
-                        && trackable_any[s]
-                        && (*dst < FPR_BASE) == (*src < FPR_BASE)
-                        && (st.copy_of[d] == *src || st.copy_of[s] == *dst))
-                {
-                    i += 1;
-                    continue;
-                }
-                out.push(op.clone());
-                let src_had_imm = trackable_gpr[s] && st.imm_known[s];
-                let src_imm = st.imm_val[s];
-                let src_tmask = if trackable_gpr[s] { st.tag_mask[s] } else { 0 };
-                let src_tval = if trackable_gpr[s] { st.tag_val[s] } else { 0 };
-                let src_hoff = if trackable_gpr[s] { st.hdr_off[s] } else { 0 };
-                let src_hmask = if trackable_gpr[s] { st.hdr_mask[s] } else { 0 };
-                let src_hval = if trackable_gpr[s] { st.hdr_val[s] } else { 0 };
-                let src_slot = if trackable_gpr[s] {
-                    st.reg_slot[s]
-                } else {
-                    NO_SLOT_OFF
-                };
-                st.invalidate_reg(d);
-                if trackable_any[d] && trackable_any[s] && (*dst < FPR_BASE) == (*src < FPR_BASE) {
-                    st.copy_of[d] = *src;
-                }
-                if trackable_gpr[d] {
-                    if src_had_imm {
-                        st.imm_known[d] = true;
-                        st.imm_val[d] = src_imm;
-                    }
-                    st.tag_mask[d] = src_tmask;
-                    st.tag_val[d] = src_tval;
-                    st.hdr_off[d] = src_hoff;
-                    st.hdr_mask[d] = src_hmask;
-                    st.hdr_val[d] = src_hval;
-                    st.reg_slot[d] = src_slot;
-                }
-            }
-            MachOp::MovRI { dst, imm } => {
-                let d = (*dst & 63) as usize;
-                if trackable_gpr[d] && st.imm_known[d] && st.imm_val[d] == *imm {
-                    i += 1;
-                    continue;
+        } else {
+            state.st.clear_hdrs();
+            state.st.clear_slots();
+        }
+    }
+}
+
+fn following_gpr_move(op: &MachOp, source: u8) -> Option<u8> {
+    match op {
+        MachOp::MovRR { dst, src } if *src == source && *dst != source && *dst < FPR_BASE => Some(*dst),
+        _ => None,
+    }
+}
+
+// Write a load or address calculation directly to the destination of the following scratch move.
+fn rewrite_load_destination(op: &MachOp, dst: u8) -> Option<(u8, MachOp)> {
+    match op {
+        MachOp::Load { dst: scratch, base, off } => {
+            Some((*scratch, MachOp::Load { dst, base: *base, off: *off }))
+        }
+        MachOp::Lea { dst: scratch, base, off } => {
+            Some((*scratch, MachOp::Lea { dst, base: *base, off: *off }))
+        }
+        MachOp::LoadIdx { dst: scratch, base, index, size } => {
+            Some((*scratch, MachOp::LoadIdx { dst, base: *base, index: *index, size: *size }))
+        }
+        MachOp::LeaSym { dst: scratch, sym } => {
+            Some((*scratch, MachOp::LeaSym { dst, sym: *sym }))
+        }
+        _ => None,
+    }
+}
+
+fn fold_load_into_move(state: &mut LocalPeephole, ops: &[MachOp], i: usize, ri: PeepholeRegs) -> usize {
+    if i + 1 == ops.len() {
+        return 0;
+    }
+    let MachOp::MovRR { dst, src } = &ops[i + 1] else { return 0 };
+    let (dst, src) = (*dst, *src);
+    if (src != ri.s0 && src != ri.s1) || dst == src || dst >= FPR_BASE {
+        return 0;
+    }
+    let Some((scratch, rewritten)) = rewrite_load_destination(&ops[i], dst) else { return 0 };
+    if scratch != src || !scratch_dead_after(ops, i + 2, scratch, ri, &state.label_pos) {
+        return 0;
+    }
+    let du = (dst & 63) as usize;
+    state.st.invalidate_reg(du);
+    state.st.invalidate_reg((scratch & 63) as usize);
+    if let MachOp::Load { base, off, .. } = &rewritten {
+        if *base == ri.sp && state.trackable_gpr[du] {
+            state.st.load_slot_into_reg(du, *off);
+        }
+    }
+    state.out.push(rewritten);
+    2
+}
+
+fn apply_local_transfer(state: &mut LocalPeephole, ops: &[MachOp], i: usize, ri: PeepholeRegs, target: Target) {
+    let op = &ops[i];
+    let n = state.pred_count.len();
+    match op {
+        MachOp::Load { dst, base, off } if *base == ri.sp => {
+            let du = (*dst & 63) as usize;
+            if *dst < FPR_BASE && state.trackable_gpr[du] {
+                if state.st.reg_slot[du] == *off {
+                    return;
                 }
                 let mut found_src = NO_REG;
-                if trackable_gpr[d] && is_wide_imm(target, *imm) {
-                    let mut k = 0usize;
-                    while k < FPR_BASE as usize {
-                        if k != d && trackable_gpr[k] && st.imm_known[k] && st.imm_val[k] == *imm {
-                            found_src = k as u8;
-                            break;
-                        }
-                        k += 1;
+                let mut k = 0usize;
+                while k < FPR_BASE as usize {
+                    if k != du && state.trackable_gpr[k] && state.st.reg_slot[k] == *off {
+                        found_src = k as u8;
+                        break;
                     }
+                    k += 1;
                 }
                 if found_src != NO_REG {
-                    out.push(MachOp::MovRR {
+                    let s = found_src as usize;
+                    let src_had_imm = state.st.imm_known[s];
+                    let src_imm = state.st.imm_val[s];
+                    let src_tmask = state.st.tag_mask[s];
+                    let src_tval = state.st.tag_val[s];
+                    let src_hoff = state.st.hdr_off[s];
+                    let src_hmask = state.st.hdr_mask[s];
+                    let src_hval = state.st.hdr_val[s];
+                    state.out.push(MachOp::MovRR {
                         dst: *dst,
                         src: found_src,
                     });
-                    st.invalidate_reg(d);
-                    st.copy_of[d] = found_src;
-                    st.imm_known[d] = true;
-                    st.imm_val[d] = *imm;
-                } else {
-                    out.push(op.clone());
-                    st.invalidate_reg(d);
-                    if trackable_gpr[d] {
-                        st.imm_known[d] = true;
-                        st.imm_val[d] = *imm;
+                    state.st.invalidate_reg(du);
+                    state.st.copy_of[du] = found_src;
+                    if src_had_imm {
+                        state.st.imm_known[du] = true;
+                        state.st.imm_val[du] = src_imm;
                     }
+                    state.st.tag_mask[du] = src_tmask;
+                    state.st.tag_val[du] = src_tval;
+                    state.st.hdr_off[du] = src_hoff;
+                    state.st.hdr_mask[du] = src_hmask;
+                    state.st.hdr_val[du] = src_hval;
+                    state.st.reg_slot[du] = *off;
+                    return;
                 }
             }
-            MachOp::Lea { dst, base, off: 0 } if dst == base => {
-                i += 1;
-                continue;
+            state.out.push(op.clone());
+            state.st.invalidate_reg(du);
+            if *dst < FPR_BASE && state.trackable_gpr[du] {
+                state.st.load_slot_into_reg(du, *off);
             }
-            MachOp::CmpRI { a, imm: 0 } if target == Target::LinuxX86_64 => {
-                // `lea`, `load`, `store`, and `mov r, r` do not modify x86-64 flags;
-                // look past any intervening flag-preserving ops that do not clobber `a`.
-                let mut prev_flag_op = None;
-                let mut back = out.len();
-                while back > 0 {
-                    back -= 1;
-                    match &out[back] {
-                        MachOp::Lea { dst, .. }
-                        | MachOp::Load { dst, .. }
-                        | MachOp::MovRR { dst, .. }
-                            if dst != a =>
-                        {
-                            continue;
-                        }
-                        MachOp::Store { .. } => continue,
-                        op_prev => {
-                            prev_flag_op = Some(op_prev);
-                            break;
-                        }
+        }
+        MachOp::MovRR { dst, src } => {
+            let d = (*dst & 63) as usize;
+            let s = (*src & 63) as usize;
+            if dst == src
+                || (state.trackable_any[d]
+                    && state.trackable_any[s]
+                    && (*dst < FPR_BASE) == (*src < FPR_BASE)
+                    && (state.st.copy_of[d] == *src || state.st.copy_of[s] == *dst))
+            {
+                return;
+            }
+            state.out.push(op.clone());
+            let src_had_imm = state.trackable_gpr[s] && state.st.imm_known[s];
+            let src_imm = state.st.imm_val[s];
+            let src_tmask = if state.trackable_gpr[s] { state.st.tag_mask[s] } else { 0 };
+            let src_tval = if state.trackable_gpr[s] { state.st.tag_val[s] } else { 0 };
+            let src_hoff = if state.trackable_gpr[s] { state.st.hdr_off[s] } else { 0 };
+            let src_hmask = if state.trackable_gpr[s] { state.st.hdr_mask[s] } else { 0 };
+            let src_hval = if state.trackable_gpr[s] { state.st.hdr_val[s] } else { 0 };
+            let src_slot = if state.trackable_gpr[s] {
+                state.st.reg_slot[s]
+            } else {
+                NO_SLOT_OFF
+            };
+            state.st.invalidate_reg(d);
+            if state.trackable_any[d] && state.trackable_any[s] && (*dst < FPR_BASE) == (*src < FPR_BASE) {
+                state.st.copy_of[d] = *src;
+            }
+            if state.trackable_gpr[d] {
+                if src_had_imm {
+                    state.st.imm_known[d] = true;
+                    state.st.imm_val[d] = src_imm;
+                }
+                state.st.tag_mask[d] = src_tmask;
+                state.st.tag_val[d] = src_tval;
+                state.st.hdr_off[d] = src_hoff;
+                state.st.hdr_mask[d] = src_hmask;
+                state.st.hdr_val[d] = src_hval;
+                state.st.reg_slot[d] = src_slot;
+            }
+        }
+        MachOp::MovRI { dst, imm } => {
+            let d = (*dst & 63) as usize;
+            if state.trackable_gpr[d] && state.st.imm_known[d] && state.st.imm_val[d] == *imm {
+                return;
+            }
+            let mut found_src = NO_REG;
+            if state.trackable_gpr[d] && is_wide_imm(target, *imm) {
+                let mut k = 0usize;
+                while k < FPR_BASE as usize {
+                    if k != d && state.trackable_gpr[k] && state.st.imm_known[k] && state.st.imm_val[k] == *imm {
+                        found_src = k as u8;
+                        break;
                     }
-                }
-                // Logical ops set all tested flags identically to `cmp a, 0`.
-                let logic_prev = matches!(
-                    prev_flag_op,
-                    Some(
-                        MachOp::AluRI {
-                            op: AluOp::And | AluOp::Or | AluOp::Xor,
-                            dst,
-                            ..
-                        } | MachOp::AluRR {
-                            op: AluOp::And | AluOp::Or | AluOp::Xor,
-                            dst,
-                            ..
-                        }
-                    ) if a == dst
-                );
-                // `add`/`sub` and non-zero shifts set ZF identically to `cmp a, 0`.
-                let zf_only_prev = !logic_prev
-                    && matches!(
-                        prev_flag_op,
-                        Some(
-                            MachOp::AluRI {
-                                op: AluOp::Add | AluOp::Sub,
-                                dst,
-                                ..
-                            } | MachOp::AluRR {
-                                op: AluOp::Add | AluOp::Sub,
-                                dst,
-                                ..
-                            } | MachOp::Shift { dst, amt: 1..=63, .. }
-                        ) if a == dst
-                    )
-                    && matches!(
-                        ops.get(i + 1),
-                        Some(
-                            MachOp::Jcc {
-                                cond: Cond::Eq | Cond::Ne,
-                                ..
-                            } | MachOp::SetCC {
-                                cond: Cond::Eq | Cond::Ne,
-                                ..
-                            }
-                        )
-                    )
-                    && !matches!(
-                        ops.get(i + 2),
-                        Some(MachOp::Jcc { .. } | MachOp::SetCC { .. })
-                    );
-                if !logic_prev && !zf_only_prev {
-                    out.push(op.clone());
+                    k += 1;
                 }
             }
-            MachOp::Store { src, base, off } => {
-                if *base == ri.sp {
-                    let su = (*src & 63) as usize;
-                    if *src < FPR_BASE && trackable_gpr[su] && st.reg_slot[su] == *off {
-                        i += 1;
-                        continue;
-                    }
-                    out.push(op.clone());
-                    st.forget_slot(*off);
-                    if *src < FPR_BASE && trackable_gpr[su] {
-                        st.reg_slot[su] = *off;
-                        st.record_slot_from_reg(*off, su);
-                    }
-                } else if *base == ri.ctx {
-                    // ProcessCtx fields (x_regs, etc.) never alias heap headers or stack slots.
-                    out.push(op.clone());
-                } else if *base == ri.heap {
-                    // Young-heap writes never alias process stack frame slots.
-                    out.push(op.clone());
-                    st.clear_hdrs();
-                } else {
-                    out.push(op.clone());
-                    st.clear_hdrs();
-                    st.clear_slots();
-                }
-            }
-            MachOp::Jmp { label } => {
-                out.push(op.clone());
-                snapshot_forward_target(
-                    *label,
-                    i,
-                    &pred_count,
-                    &label_pos,
-                    &mut saved_slot,
-                    &mut saved_pool,
-                    &st,
-                );
-                st.clear_all();
-            }
-            MachOp::Jcc { label, .. } => {
-                out.push(op.clone());
-                snapshot_forward_target(
-                    *label,
-                    i,
-                    &pred_count,
-                    &label_pos,
-                    &mut saved_slot,
-                    &mut saved_pool,
-                    &st,
-                );
-            }
-            MachOp::Label(l) => {
-                out.push(op.clone());
-                let lu = *l as usize;
-                if lu < n && pred_count[lu] == 1 {
-                    if i > 0 && is_unconditional_transfer(&ops[i - 1]) {
-                        let slot = saved_slot[lu];
-                        if slot != NO_LABEL {
-                            st = saved_pool[slot as usize].clone();
-                        } else {
-                            st.clear_all();
-                        }
-                    } else if i == 0 {
-                        st.clear_all();
-                    }
-                } else {
-                    st.clear_all();
-                }
-            }
-            _ => {
-                out.push(op.clone());
-                let mut all = false;
-                if let Some(d) = op_writes(op, &mut all) {
-                    st.invalidate_reg((d & 63) as usize);
-                }
-                if all {
-                    st.clear_all();
+            if found_src != NO_REG {
+                state.out.push(MachOp::MovRR {
+                    dst: *dst,
+                    src: found_src,
+                });
+                state.st.invalidate_reg(d);
+                state.st.copy_of[d] = found_src;
+                state.st.imm_known[d] = true;
+                state.st.imm_val[d] = *imm;
+            } else {
+                state.out.push(op.clone());
+                state.st.invalidate_reg(d);
+                if state.trackable_gpr[d] {
+                    state.st.imm_known[d] = true;
+                    state.st.imm_val[d] = *imm;
                 }
             }
         }
-        i += 1;
+        MachOp::Lea { dst, base, off: 0 } if dst == base => {}
+        MachOp::CmpRI { a, imm: 0 } if target == Target::LinuxX86_64 => {
+            if !redundant_cmp_zero(ops, i, &state.out, *a) {
+                state.out.push(op.clone());
+            }
+        }
+        MachOp::Store { src, base, off } => {
+            if *base == ri.sp {
+                let su = (*src & 63) as usize;
+                if *src < FPR_BASE && state.trackable_gpr[su] && state.st.reg_slot[su] == *off {
+                    return;
+                }
+                state.out.push(op.clone());
+                state.st.forget_slot(*off);
+                if *src < FPR_BASE && state.trackable_gpr[su] {
+                    state.st.reg_slot[su] = *off;
+                    state.st.record_slot_from_reg(*off, su);
+                }
+            } else if *base == ri.ctx {
+                // ProcessCtx fields (x_regs, etc.) never alias heap headers or stack slots.
+                state.out.push(op.clone());
+            } else if *base == ri.heap {
+                // Young-heap writes never alias process stack frame slots.
+                state.out.push(op.clone());
+                state.st.clear_hdrs();
+            } else {
+                state.out.push(op.clone());
+                state.st.clear_hdrs();
+                state.st.clear_slots();
+            }
+        }
+        MachOp::Jmp { label } => {
+            state.out.push(op.clone());
+            snapshot_forward_target(
+                *label,
+                i,
+                &state.pred_count,
+                &state.label_pos,
+                &mut state.saved_slot,
+                &mut state.saved_pool,
+                &state.st,
+            );
+            state.st.clear_all();
+        }
+        MachOp::Jcc { label, .. } => {
+            state.out.push(op.clone());
+            snapshot_forward_target(
+                *label,
+                i,
+                &state.pred_count,
+                &state.label_pos,
+                &mut state.saved_slot,
+                &mut state.saved_pool,
+                &state.st,
+            );
+        }
+        MachOp::Label(l) => {
+            state.out.push(op.clone());
+            let lu = *l as usize;
+            if lu < n && state.pred_count[lu] == 1 {
+                if i > 0 && is_unconditional_transfer(&ops[i - 1]) {
+                    let slot = state.saved_slot[lu];
+                    if slot != NO_LABEL {
+                        state.st = state.saved_pool[slot as usize].clone();
+                    } else {
+                        state.st.clear_all();
+                    }
+                } else if i == 0 {
+                    state.st.clear_all();
+                }
+            } else {
+                state.st.clear_all();
+            }
+        }
+        _ => {
+            state.out.push(op.clone());
+            invalidate_written_registers(&mut state.st, op);
+        }
     }
-    out
+}
+
+
+enum CmpZeroFlags {
+    None,
+    ZeroOnly,
+    All,
+}
+
+fn redundant_cmp_zero(ops: &[MachOp], index: usize, out: &[MachOp], reg: u8) -> bool {
+    match flags_before_cmp_zero(out, reg) {
+        CmpZeroFlags::None => false,
+        CmpZeroFlags::ZeroOnly => sole_zero_flag_consumer(ops, index + 1),
+        CmpZeroFlags::All => true,
+    }
+}
+
+fn flags_before_cmp_zero(out: &[MachOp], reg: u8) -> CmpZeroFlags {
+    let mut back = out.len();
+    while back > 0 {
+        back -= 1;
+        let op = &out[back];
+        if !preserves_flags_and_register(op, reg) {
+            return flags_set_by(op, reg);
+        }
+    }
+    CmpZeroFlags::None
+}
+
+fn preserves_flags_and_register(op: &MachOp, reg: u8) -> bool {
+    match op {
+        MachOp::Lea { dst, .. } | MachOp::Load { dst, .. } | MachOp::MovRR { dst, .. } => *dst != reg,
+        MachOp::Store { .. } => true,
+        _ => false,
+    }
+}
+
+fn flags_set_by(op: &MachOp, reg: u8) -> CmpZeroFlags {
+    match op {
+        // Logical ops set all tested flags identically to `cmp reg, 0`.
+        MachOp::AluRI { op, dst, .. } | MachOp::AluRR { op, dst, .. } if *dst == reg => match op {
+            AluOp::And | AluOp::Or | AluOp::Xor => CmpZeroFlags::All,
+            AluOp::Add | AluOp::Sub => CmpZeroFlags::ZeroOnly,
+            _ => CmpZeroFlags::None,
+        },
+        // Nonzero shifts also leave the same ZF.
+        MachOp::Shift { dst, amt: 1..=63, .. } if *dst == reg => CmpZeroFlags::ZeroOnly,
+        _ => CmpZeroFlags::None,
+    }
+}
+
+fn sole_zero_flag_consumer(ops: &[MachOp], index: usize) -> bool {
+    match flag_condition_at(ops, index) {
+        Some(Cond::Eq | Cond::Ne) => flag_condition_at(ops, index + 1).is_none(),
+        _ => false,
+    }
+}
+
+fn flag_condition_at(ops: &[MachOp], index: usize) -> Option<Cond> {
+    if index >= ops.len() {
+        return None;
+    }
+    match &ops[index] {
+        MachOp::Jcc { cond, .. } | MachOp::SetCC { cond, .. } => Some(*cond),
+        _ => None,
+    }
+}
+
+fn invalidate_written_registers(st: &mut LocalState, op: &MachOp) {
+    let mut all = false;
+    let written = op_writes(op, &mut all);
+    if all {
+        st.clear_all();
+    } else if let Some(dst) = written {
+        st.invalidate_reg((dst & 63) as usize);
+    }
 }
 
 fn is_tail_terminator(op: &MachOp) -> bool {
@@ -1779,7 +1780,7 @@ fn cmp_tails_rev(ops: &[MachOp], a: (usize, usize), b: (usize, usize)) -> Orderi
     let mut k = 0;
     while k < min_len {
         let ord = ops[ai].cmp(&ops[bi]);
-        if ord != Ordering::Equal {
+        if !matches!(ord, Ordering::Equal) {
             return ord;
         }
         if k + 1 < min_len {
@@ -1791,10 +1792,51 @@ fn cmp_tails_rev(ops: &[MachOp], a: (usize, usize), b: (usize, usize)) -> Orderi
     // Sort longer tail first when one reversed tail is a prefix of the other so the
     // canonical block owns the longest suffix for all shorter matches.
     let len_ord = b_len.cmp(&a_len);
-    if len_ord != Ordering::Equal {
+    if !matches!(len_ord, Ordering::Equal) {
         len_ord
     } else {
         a.0.cmp(&b.0)
+    }
+}
+
+fn sort_tails(ops: &[MachOp], mut tails: Vec<(usize, usize)>) -> Vec<(usize, usize)> {
+    let len = tails.len();
+    let mut scratch = vec![(0, 0); len];
+    let mut width = 1;
+    while width < len {
+        let mut start = 0;
+        while start < len {
+            let mid = (start + width).min(len);
+            let end = (mid + width).min(len);
+            merge_tail_runs(ops, &tails, &mut scratch, start, mid, end);
+            start = end;
+        }
+        scratch = core::mem::replace(&mut tails, scratch);
+        width *= 2;
+    }
+    tails
+}
+
+fn merge_tail_runs(
+    ops: &[MachOp],
+    tails: &[(usize, usize)],
+    out: &mut [(usize, usize)],
+    start: usize,
+    mid: usize,
+    end: usize,
+) {
+    let mut left = start;
+    let mut right = mid;
+    let mut dst = start;
+    while dst < end {
+        if left < mid && (right == end || !matches!(cmp_tails_rev(ops, tails[left], tails[right]), Ordering::Greater)) {
+            out[dst] = tails[left];
+            left += 1;
+        } else {
+            out[dst] = tails[right];
+            right += 1;
+        }
+        dst += 1;
     }
 }
 
@@ -1807,6 +1849,75 @@ fn common_suffix_len(ops: &[MachOp], a: (usize, usize), b: (usize, usize)) -> us
         k += 1;
     }
     k
+}
+
+fn is_jump_table_dispatch(ops: &[MachOp], end: usize, is_dispatch: &[bool]) -> bool {
+    if end == 0 || !matches!(&ops[end], MachOp::TailJmpInd { .. }) {
+        return false;
+    }
+    match label_of(&ops[end - 1]) {
+        Some(label) => (label as usize) < is_dispatch.len() && is_dispatch[label as usize],
+        None => false,
+    }
+}
+
+fn eligible_tails(ops: &[MachOp], is_dispatch: &[bool]) -> Vec<(usize, usize)> {
+    let mut tails = Vec::new();
+    let mut end = 0;
+    while end < ops.len() {
+        if is_tail_terminator(&ops[end]) && !is_jump_table_dispatch(ops, end, is_dispatch) {
+            let start = tail_start(ops, end);
+            if start < end {
+                tails.push((start, end));
+            }
+        }
+        end += 1;
+    }
+    tails
+}
+
+fn tail_start(ops: &[MachOp], end: usize) -> usize {
+    let mut start = end;
+    while start > 0 && end - start + 1 < MAX_TAIL_OPS && is_tail_body_op(&ops[start - 1]) {
+        start -= 1;
+    }
+    start
+}
+
+fn is_whole_tail_block(ops: &[MachOp], is_dispatch: &[bool], start: usize) -> bool {
+    let mut p = start;
+    let mut has_dispatch = false;
+    while p > 0 {
+        let Some(label) = label_of(&ops[p - 1]) else { break };
+        if (label as usize) < is_dispatch.len() && is_dispatch[label as usize] {
+            has_dispatch = true;
+        }
+        p -= 1;
+    }
+    p < start && !has_dispatch && (p == 0 || is_unconditional_transfer(&ops[p - 1]))
+}
+
+fn shared_tail_label(
+    ops: &[MachOp],
+    is_dispatch: &[bool],
+    label_at_pos: &mut [u32],
+    next_label: &mut u32,
+    pos: usize,
+) -> u32 {
+    let assigned = label_at_pos[pos];
+    if assigned != NO_LABEL {
+        return assigned;
+    }
+    let preceding = if pos > 0 { label_of(&ops[pos - 1]) } else { None };
+    match preceding {
+        Some(existing) if (existing as usize) >= is_dispatch.len() || !is_dispatch[existing as usize] => existing,
+        _ => {
+            let label = *next_label;
+            *next_label += 1;
+            label_at_pos[pos] = label;
+            label
+        }
+    }
 }
 
 /// Intra-function call-free suffix tail merging.
@@ -1823,37 +1934,11 @@ fn merge_tails(
     target: Target,
 ) -> (Vec<MachOp>, bool) {
     let is_dispatch = is_dispatch_table(jump_tables, *next_label);
-    let mut tails: Vec<(usize, usize)> = Vec::new();
-    let mut end = 0usize;
-    while end < ops.len() {
-        if is_tail_terminator(&ops[end]) {
-            let is_jt_dispatch = matches!(ops[end], MachOp::TailJmpInd { .. })
-                && end > 0
-                && matches!(
-                    ops[end - 1],
-                    MachOp::Label(l) if (l as usize) < is_dispatch.len() && is_dispatch[l as usize]
-                );
-            if !is_jt_dispatch {
-                let mut start = end;
-                while start > 0
-                    && (end - start + 1) < MAX_TAIL_OPS
-                    && is_tail_body_op(&ops[start - 1])
-                {
-                    start -= 1;
-                }
-                if start < end {
-                    tails.push((start, end));
-                }
-            }
-        }
-        end += 1;
-    }
-
+    let tails = eligible_tails(ops, &is_dispatch);
     if tails.len() < 2 {
         return (ops.to_vec(), false);
     }
-
-    tails.sort_by(|&a, &b| cmp_tails_rev(ops, a, b));
+    let tails = sort_tails(ops, tails);
 
     let mut cold_start = ops.len();
     let mut gi = 0usize;
@@ -1890,50 +1975,14 @@ fn merge_tails(
         if lcp >= 2 {
             let canon_pos = canon.1 + 1 - lcp;
             let rep_start = t.1 + 1 - lcp;
-            let mut p = rep_start;
-            let mut has_dispatch = false;
-            while p > 0 {
-                if let MachOp::Label(l) = ops[p - 1] {
-                    if (l as usize) < is_dispatch.len() && is_dispatch[l as usize] {
-                        has_dispatch = true;
-                    }
-                    p -= 1;
-                } else {
-                    break;
-                }
-            }
-            let whole_block = p < rep_start
-                && !has_dispatch
-                && (p == 0 || is_unconditional_transfer(&ops[p - 1]));
+            let whole_block = is_whole_tail_block(ops, &is_dispatch, rep_start);
             let min_saved = if rep_start >= cold_start {
                 min_saved_cold
             } else {
                 min_saved_hot
             };
             if whole_block || suffix_net_saved(ops, canon_pos, canon.1, target) >= min_saved {
-                let lbl = if label_at_pos[canon_pos] != NO_LABEL {
-                    label_at_pos[canon_pos]
-                } else if canon_pos > 0 {
-                    match ops[canon_pos - 1] {
-                        MachOp::Label(existing)
-                            if (existing as usize) >= is_dispatch.len()
-                                || !is_dispatch[existing as usize] =>
-                        {
-                            existing
-                        }
-                        _ => {
-                            let l = *next_label;
-                            *next_label += 1;
-                            label_at_pos[canon_pos] = l;
-                            l
-                        }
-                    }
-                } else {
-                    let l = *next_label;
-                    *next_label += 1;
-                    label_at_pos[canon_pos] = l;
-                    l
-                };
+                let lbl = shared_tail_label(ops, &is_dispatch, &mut label_at_pos, next_label, canon_pos);
                 rep_end[rep_start] = t.1;
                 rep_lbl[rep_start] = lbl;
                 changed = true;

@@ -392,9 +392,12 @@ extract_mach() {
   local llbc="$WORK/mach.llbc" log="$WORK/mach.log"
   local root args=()
   for root in validate_regalloc_w reg_allowed freg_allowed find_witness parallel_move \
-    map_safepoints frame_size_for reg_info arg_loc ret_loc; do
+    map_safepoints frame_size_for reg_info arg_loc ret_loc \
+    select_function sel_instr sel_term select_and_validate; do
     args+=(--start-from "crate::mach::$root")
   done
+  # The selector clones SSA instructions containing optional operands.
+  args+=(--include 'core::option::{impl core::clone::Clone for core::option::Option<_>}::clone')
   (cd "$CRATE" && charon cargo --preset=aeneas --sysroot default "${args[@]}" \
     --dest-file "$llbc") >"$log" 2>&1 || { cat "$log" >&2; return 1; }
   rm -rf "$raw"
@@ -408,7 +411,7 @@ extract_mach() {
   python3 "$HERE/scripts/project-mach.py" "$raw/BeamcCore/Mach" "$HERE/BeamcCore" "$generated" ||
     return 1
   if [ "$CHECK" -eq 1 ]; then
-    diff -r "$dst" "$generated"
+    diff -r -x FunsExternal.lean "$dst" "$generated"
   else
     mkdir -p "$dst"
     cp "$generated/Types.lean" "$generated/Funs.lean" "$dst/"

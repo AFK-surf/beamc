@@ -52,9 +52,7 @@ fn finish_result(s: &mut Sel, dest: ResultDest, reg: u8) -> Result<(), CompileEr
     match dest {
         ResultDest::Val(dst) => put(s, dst, reg),
         ResultDest::Tail => {
-            if reg != s.ri.rets[0] {
-                emit(s, MachOp::MovRR { dst: s.ri.rets[0], src: reg });
-            }
+            emit_reg_copy_if_needed(s, reg, s.ri.rets[0]);
             emit(s, MachOp::FrameExit { frame: s.frame });
             emit(s, MachOp::Ret);
             Ok(())
@@ -66,8 +64,8 @@ fn inline_call(s: &Sel, module: u32, function: u32, arity: usize) -> Option<Inli
     if s.compact_cold {
         return None;
     }
-    let module = s.prog.atom_table.get(module as usize)?;
-    let function = s.prog.atom_table.get(function as usize)?;
+    let Some(module) = s.prog.atom_table.get(module as usize) else { return None };
+    let Some(function) = s.prog.atom_table.get(function as usize) else { return None };
     match (module.as_str(), function.as_str(), arity) {
         ("erlang", "map_size", 1) | ("maps", "size", 1) => Some(InlineCall::MapSize),
         ("erlang", "binary_part", 3) | ("binary", "part", 3) => Some(InlineCall::BinaryPart),
@@ -114,10 +112,8 @@ pub(super) fn sel_call_bif(
         }
         return sel_dyn_call(s, RtSym::ApplyMfa, &resolver_args, args, exc, dst);
     };
-    require(
-        vtype(s, dst) == ValType::Term && all_type(s, args, ValType::Term),
-        "BIF operands must be Term",
-    )?;
+    require(vtype(s, dst) == ValType::Term, "BIF operands must be Term")?;
+    require(all_type(&s.f.val_types, args, ValType::Term), "BIF operands must be Term")?;
     let dest = ResultDest::Val(dst);
     match bif {
         InlineCall::IsMapKey | InlineCall::MapGet2 | InlineCall::MapGet3 | InlineCall::MapPut3 => {
@@ -166,18 +162,15 @@ fn direct_key(s: &Sel, module: u32, function: u32, arity: usize) -> Option<u32> 
         return None;
     }
     let names = &s.prog.atom_table;
-    let id = direct_bif::lookup(names.get(module as usize)?, names.get(function as usize)?, arity)?;
+    let Some(module_name) = names.get(module as usize) else { return None };
+    let Some(function_name) = names.get(function as usize) else { return None };
+    let Some(id) = direct_bif::lookup(module_name, function_name, arity) else { return None };
     Some(direct_bif::call_key(module, id))
 }
 
 fn call_direct(s: &mut Sel, key: u32, args: &[ValId]) -> Result<(), CompileError> {
-    require(all_type(s, args, ValType::Term), "BIF operands must be Term")?;
-    let mut regs = [RtArg::Imm(0); 2 + direct_bif::MAX_ARITY];
-    regs[0] = RtArg::Ctx;
-    regs[1] = RtArg::Imm(u64::from(key));
-    for (reg, arg) in regs[2..].iter_mut().zip(args) {
-        *reg = rt_val(s, *arg);
-    }
+    require(all_type(&s.f.val_types, args, ValType::Term), "BIF operands must be Term")?;
+    let regs = direct_call_args(&s.plan.consts, &s.plan.skip_def, key, args);
     // Only the prefix for this arity is read by the runtime. The thunk
     // records this call site for exceptions, collection and suspension.
     // On x86-64 `beamrt_call_bif_direct` injects `ctx` from `r15`; on AArch64 keep
@@ -191,6 +184,23 @@ fn call_direct(s: &mut Sel, key: u32, args: &[ValId]) -> Result<(), CompileError
     Ok(())
 }
 
+fn direct_call_args(
+    consts: &[Option<u64>],
+    skip_def: &[bool],
+    key: u32,
+    args: &[ValId],
+) -> [RtArg; 2 + direct_bif::MAX_ARITY] {
+    let mut regs = [RtArg::Imm(0); 2 + direct_bif::MAX_ARITY];
+    regs[0] = RtArg::Ctx;
+    regs[1] = RtArg::Imm(u64::from(key));
+    let mut i = 0;
+    while i < args.len() && 2 + i < regs.len() {
+        regs[2 + i] = planned_rt_arg(consts, skip_def, args[i]);
+        i += 1;
+    }
+    regs
+}
+
 pub(super) fn sel_tail_bif(
     s: &mut Sel,
     module: u32,
@@ -198,48 +208,10 @@ pub(super) fn sel_tail_bif(
     args: &[ValId],
 ) -> Result<(), CompileError> {
     if let Some(key) = direct_key(s, module, function, args.len()) {
-        require(
-            s.f.ret_types.len() == 1 && s.f.ret_types[0] == ValType::Term,
-            "BIF tail call from non-Term function",
-        )?;
-        if let Some(bif) = inline_call(s, module, function, args.len()) {
-            if !matches!(bif, InlineCall::BinaryPart) {
-                require(all_type(s, args, ValType::Term), "BIF operands must be Term")?;
-                let dest = ResultDest::Tail;
-                match bif {
-                    InlineCall::IsMapKey
-                    | InlineCall::MapGet2
-                    | InlineCall::MapGet3
-                    | InlineCall::MapPut3 => {
-                        return sel_flatmap_bif(s, bif, dest, args, module, key, None);
-                    }
-                    _ => {}
-                }
-                let slow = new_label(s);
-                match bif {
-                    InlineCall::MapSize => sel_map_size(s, dest, args[0], module, slow)?,
-                    InlineCall::Element => sel_element(s, dest, args, module, slow)?,
-                    InlineCall::TupleSize => sel_tuple_size(s, dest, args[0], module, slow)?,
-                    InlineCall::Min => sel_min_max(s, dest, args, module, slow, false)?,
-                    InlineCall::Max => sel_min_max(s, dest, args, module, slow, true)?,
-                    InlineCall::Abs => sel_abs(s, dest, args[0], module, slow)?,
-                    InlineCall::IsInteger3 => sel_is_integer3(s, dest, args, module, slow)?,
-                    InlineCall::SmallCmp(cond) => sel_small_cmp(s, dest, args, module, slow, cond)?,
-                    InlineCall::BinaryPart
-                    | InlineCall::IsMapKey
-                    | InlineCall::MapGet2
-                    | InlineCall::MapGet3
-                    | InlineCall::MapPut3 => unreachable!(),
-                }
-                let was_cold = s.in_cold;
-                s.in_cold = true;
-                emit(s, MachOp::Label(slow));
-                call_direct(s, key, args)?;
-                emit(s, MachOp::FrameExit { frame: s.frame });
-                emit(s, MachOp::Ret);
-                s.in_cold = was_cold;
-                return Ok(());
-            }
+        require(s.f.ret_types.len() == 1, "BIF tail call from non-Term function")?;
+        require(first_return_is_term(&s.f.ret_types), "BIF tail call from non-Term function")?;
+        if let Some(bif) = tail_inline_call(s, module, function, args.len()) {
+            return sel_inline_tail_bif(s, bif, module, key, args);
         }
         call_direct(s, key, args)?;
         // The runtime returns either the term or THE_NON_VALUE, both of
@@ -261,21 +233,97 @@ pub(super) fn sel_tail_bif(
     )
 }
 
+fn tail_inline_call(s: &Sel, module: u32, function: u32, arity: usize) -> Option<InlineCall> {
+    match inline_call(s, module, function, arity) {
+        Some(InlineCall::BinaryPart) => None,
+        other => other,
+    }
+}
+
+fn sel_inline_tail_bif(
+    s: &mut Sel,
+    bif: InlineCall,
+    module: u32,
+    key: u32,
+    args: &[ValId],
+) -> Result<(), CompileError> {
+    require(all_type(&s.f.val_types, args, ValType::Term), "BIF operands must be Term")?;
+    let dest = ResultDest::Tail;
+    match bif {
+        InlineCall::IsMapKey
+        | InlineCall::MapGet2
+        | InlineCall::MapGet3
+        | InlineCall::MapPut3 => {
+            return sel_flatmap_bif(s, bif, dest, args, module, key, None);
+        }
+        _ => {}
+    }
+    let slow = new_label(s);
+    match bif {
+        InlineCall::MapSize => sel_map_size(s, dest, args[0], module, slow)?,
+        InlineCall::Element => sel_element(s, dest, args, module, slow)?,
+        InlineCall::TupleSize => sel_tuple_size(s, dest, args[0], module, slow)?,
+        InlineCall::Min => sel_min_max(s, dest, args, module, slow, false)?,
+        InlineCall::Max => sel_min_max(s, dest, args, module, slow, true)?,
+        InlineCall::Abs => sel_abs(s, dest, args[0], module, slow)?,
+        InlineCall::IsInteger3 => sel_is_integer3(s, dest, args, module, slow)?,
+        InlineCall::SmallCmp(cond) => sel_small_cmp(s, dest, args, module, slow, cond)?,
+        InlineCall::BinaryPart
+        | InlineCall::IsMapKey
+        | InlineCall::MapGet2
+        | InlineCall::MapGet3
+        | InlineCall::MapPut3 => unreachable!(),
+    }
+    let was_cold = s.in_cold;
+    s.in_cold = true;
+    emit(s, MachOp::Label(slow));
+    call_direct(s, key, args)?;
+    emit(s, MachOp::FrameExit { frame: s.frame });
+    emit(s, MachOp::Ret);
+    s.in_cold = was_cold;
+    Ok(())
+}
+
 pub(super) fn check_nif_override(s: &mut Sel, module: u32, t: u8, slow: u32) {
     let (word, bit) = module_bit(module);
     // Program registration seeds the compiler's atom ids and rejects a table
     // larger than the runtime's atom space before executing compiled code.
     emit(s, MachOp::Load { dst: t, base: s.ri.ctx, off: NIF_MODULES_PTR });
     emit(s, MachOp::Load { dst: t, base: t, off: (word * 8) as i32 });
-    let mask = if bit <= 30 {
-        1 << bit
-    } else {
-        emit(s, MachOp::Shift { op: ShiftOp::Shr, dst: t, amt: bit as u8 });
-        1
-    };
+    let mask = nif_override_mask(s, t, bit);
     emit(s, MachOp::AluRI { op: AluOp::And, dst: t, imm: mask });
     emit(s, MachOp::CmpRI { a: t, imm: 0 });
     emit(s, MachOp::Jcc { cond: Cond::Ne, label: slow });
+}
+
+fn nif_override_mask(s: &mut Sel, scratch: u8, bit: u32) -> i32 {
+    if bit <= 30 {
+        1 << bit
+    } else {
+        emit(s, MachOp::Shift { op: ShiftOp::Shr, dst: scratch, amt: bit as u8 });
+        1
+    }
+}
+
+fn inline_arg_scratch(
+    locs: &LocTable,
+    args: &[ValId],
+    arg_regs: &[u8],
+    taken: &[u8],
+    scratch: u8,
+) -> Option<u8> {
+    if !taken.contains(&scratch) {
+        return Some(scratch);
+    }
+    let mut index = 0;
+    while index < arg_regs.len() {
+        let reg = arg_regs[index];
+        if !taken.contains(&reg) && !uses_register(locs, args, reg) {
+            return Some(reg);
+        }
+        index += 1;
+    }
+    None
 }
 
 fn load_inline_arg(
@@ -290,19 +338,7 @@ fn load_inline_arg(
         return Ok(Some(r));
     }
     let taken = &used[..*used_len];
-    let mut picked = None;
-    if !taken.contains(&s.ri.s1) {
-        picked = Some(s.ri.s1);
-    } else {
-        for &reg in s.ri.args {
-            if !taken.contains(&reg)
-                && !args.iter().any(|v| s.locs[v.0 as usize] == Some(PhysLoc::Reg(reg)))
-            {
-                picked = Some(reg);
-                break;
-            }
-        }
-    }
+    let picked = inline_arg_scratch(&s.locs, args, s.ri.args, taken, s.ri.s1);
     let Some(reg) = picked else {
         emit(s, MachOp::Jmp { label: slow });
         return Ok(None);
@@ -351,6 +387,14 @@ fn sel_map_size(
     finish_result(s, dest, t)
 }
 
+fn element_index_scratch(s: &Sel, args: &[ValId], tuple: u8, scratch: u8) -> Result<u8, CompileError> {
+    if tuple != scratch {
+        Ok(scratch)
+    } else {
+        call_scratch(s, args, &[])
+    }
+}
+
 fn sel_element(
     s: &mut Sel,
     dest: ResultDest,
@@ -370,7 +414,7 @@ fn sel_element(
     if let Some(raw) = s.plan.consts[args[0].0 as usize] {
         if raw & TAG_SMALL_MASK == TAG_SMALL {
             let val = (raw as i64) >> SMALL_SHIFT;
-            if (1..=32).contains(&val) {
+            if matches!(val, 1..=32) {
                 let k = val as usize;
                 let t = get(s, args[1], s1)?;
                 boxed_subtag_check(s, t, s0, HDR_TUPLE, slow);
@@ -410,11 +454,7 @@ fn sel_element(
     let i = match vloc(s, args[0])? {
         MLoc::Reg(r) => r,
         _ => {
-            let spare = if t != s1 {
-                Ok(s1)
-            } else {
-                call_scratch(s, args, &[])
-            };
+            let spare = element_index_scratch(s, args, t, s1);
             let Ok(spare) = spare else {
                 emit(s, MachOp::Jmp { label: slow });
                 return Ok(());
@@ -491,6 +531,16 @@ fn sel_tuple_size(
     finish_result(s, dest, d)
 }
 
+fn min_max_cond(is_max: bool) -> Cond {
+    if is_max { Cond::Ge } else { Cond::Le }
+}
+
+fn emit_inline_register_copy(s: &mut Sel, dst: u8, src: u8) {
+    if dst != src {
+        emit(s, MachOp::MovRR { dst, src });
+    }
+}
+
 fn sel_min_max(
     s: &mut Sel,
     dest: ResultDest,
@@ -524,16 +574,12 @@ fn sel_min_max(
     let finish = new_label(s);
     let d = dest_reg(s, dest, s0)?;
     emit(s, MachOp::CmpRR { a, b });
-    let pick_a_cond = if is_max { Cond::Ge } else { Cond::Le };
+    let pick_a_cond = min_max_cond(is_max);
     emit(s, MachOp::Jcc { cond: pick_a_cond, label: take_a });
-    if d != b {
-        emit(s, MachOp::MovRR { dst: d, src: b });
-    }
+    emit_inline_register_copy(s, d, b);
     emit(s, MachOp::Jmp { label: finish });
     emit(s, MachOp::Label(take_a));
-    if d != a {
-        emit(s, MachOp::MovRR { dst: d, src: a });
-    }
+    emit_inline_register_copy(s, d, a);
     emit(s, MachOp::Label(finish));
     emit(s, MachOp::AluRI { op: AluOp::Sub, dst: s.ri.reds, imm: 1 });
     finish_result(s, dest, d)
@@ -566,14 +612,10 @@ fn sel_abs(
     emit(s, MachOp::AluRR { op: AluOp::Sub, dst: s0, src: a });
     emit(s, MachOp::CmpRI { a: s0, imm: 0 });
     emit(s, MachOp::Jcc { cond: Cond::Lt, label: slow });
-    if d != s0 {
-        emit(s, MachOp::MovRR { dst: d, src: s0 });
-    }
+    emit_inline_register_copy(s, d, s0);
     emit(s, MachOp::Jmp { label: finish });
     emit(s, MachOp::Label(nonneg));
-    if d != a {
-        emit(s, MachOp::MovRR { dst: d, src: a });
-    }
+    emit_inline_register_copy(s, d, a);
     emit(s, MachOp::Label(finish));
     emit(s, MachOp::AluRI { op: AluOp::Sub, dst: s.ri.reds, imm: 1 });
     finish_result(s, dest, d)
@@ -699,6 +741,22 @@ fn finish_direct_slow(
     Ok(())
 }
 
+fn flatmap_return_label(s: &mut Sel, dest: ResultDest) -> u32 {
+    if dest.is_tail() { 0 } else { new_label(s) }
+}
+
+fn emit_flatmap_return_label(s: &mut Sel, dest: ResultDest, label: u32) {
+    if !dest.is_tail() {
+        emit(s, MachOp::Label(label));
+    }
+}
+
+fn stage_flatmap_slow_context(s: &mut Sel) {
+    if s.target != Target::LinuxX86_64 {
+        emit(s, MachOp::MovRR { dst: s.ri.args[0], src: s.ri.ctx });
+    }
+}
+
 fn sel_flatmap_bif(
     s: &mut Sel,
     bif: InlineCall,
@@ -709,7 +767,7 @@ fn sel_flatmap_bif(
     exc: Option<BlockId>,
 ) -> Result<(), CompileError> {
     let s0 = s.ri.s0;
-    let done = if dest.is_tail() { 0 } else { new_label(s) };
+    let done = flatmap_return_label(s, dest);
 
     match bif {
         InlineCall::IsMapKey | InlineCall::MapGet2 => {
@@ -755,17 +813,13 @@ fn sel_flatmap_bif(
                 emit(s, MachOp::AluRI { op: AluOp::Sub, dst: s.ri.reds, imm: 1 });
                 finish_result(s, dest, d)?;
             }
-            if !dest.is_tail() {
-                emit(s, MachOp::Label(done));
-            }
+            emit_flatmap_return_label(s, dest, done);
             let was_cold = s.in_cold;
             s.in_cold = true;
             emit(s, MachOp::Label(slow));
             // `args[1]` holds `map`, `args[2]` holds `key`. Stage `(ctx, key_id, key, map)`
             // directly for `CallBifDirect` (`args[2]` is already `key`).
-            if s.target != Target::LinuxX86_64 {
-                emit(s, MachOp::MovRR { dst: s.ri.args[0], src: s.ri.ctx });
-            }
+            stage_flatmap_slow_context(s);
             emit(s, MachOp::MovRR { dst: s.ri.args[3], src: s.ri.args[1] });
             emit(s, MachOp::MovRI { dst: s.ri.args[1], imm: u64::from(direct_key_id) });
             finish_direct_slow(s, dest, exc, done)?;
@@ -818,16 +872,12 @@ fn sel_flatmap_bif(
             emit(s, MachOp::Label(hit));
             emit(s, MachOp::AluRI { op: AluOp::Sub, dst: s.ri.reds, imm: 1 });
             finish_result(s, dest, s.ri.cret)?;
-            if !dest.is_tail() {
-                emit(s, MachOp::Label(done));
-            }
+            emit_flatmap_return_label(s, dest, done);
             let was_cold = s.in_cold;
             s.in_cold = true;
             emit(s, MachOp::Label(slow));
             // Stage `(ctx, key_id, key, map, default)` (`args[2]` is already `key`).
-            if s.target != Target::LinuxX86_64 {
-                emit(s, MachOp::MovRR { dst: s.ri.args[0], src: s.ri.ctx });
-            }
+            stage_flatmap_slow_context(s);
             emit(s, MachOp::MovRR { dst: s.ri.args[3], src: s.ri.args[1] });
             if let Some(imm) = const_default {
                 emit(s, MachOp::MovRI { dst: s.ri.args[4], imm });
@@ -866,16 +916,12 @@ fn sel_flatmap_bif(
             emit(s, MachOp::Jcc { cond: Cond::Eq, label: slow });
             emit(s, MachOp::AluRI { op: AluOp::Sub, dst: s.ri.reds, imm: 1 });
             finish_result(s, dest, s.ri.cret)?;
-            if !dest.is_tail() {
-                emit(s, MachOp::Label(done));
-            }
+            emit_flatmap_return_label(s, dest, done);
             let was_cold = s.in_cold;
             s.in_cold = true;
             emit(s, MachOp::Label(slow));
             // `args[1]=map, args[2]=key, args[3]=val` -> stage `(ctx, key_id, key, val, map)`.
-            if s.target != Target::LinuxX86_64 {
-                emit(s, MachOp::MovRR { dst: s.ri.args[0], src: s.ri.ctx });
-            }
+            stage_flatmap_slow_context(s);
             emit(s, MachOp::MovRR { dst: s.ri.args[4], src: s.ri.args[1] });
             emit(s, MachOp::MovRI { dst: s.ri.args[1], imm: u64::from(direct_key_id) });
             finish_direct_slow(s, dest, exc, done)?;

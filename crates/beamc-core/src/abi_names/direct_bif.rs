@@ -334,13 +334,76 @@ macro_rules! direct_bifs {
     };
 }
 
+// Filter the source rows during macro expansion so each extractor body has
+// only one arity's name comparisons, in their original order.
+macro_rules! lookup_entry {
+    (0, 0, $($entry:tt)*) => { lookup_entry!(@compare $($entry)*); };
+    (1, 1, $($entry:tt)*) => { lookup_entry!(@compare $($entry)*); };
+    (2, 2, $($entry:tt)*) => { lookup_entry!(@compare $($entry)*); };
+    (3, 3, $($entry:tt)*) => { lookup_entry!(@compare $($entry)*); };
+    ($wanted:tt, $arity:tt, $($entry:tt)*) => {};
+    (@compare $module:ident, $function:ident, $id:literal, $entry_module:literal, $entry_function:literal) => {
+        if mfa_names_match($module, $function, $entry_module, $entry_function) {
+            return Some($id);
+        }
+    };
+}
+
+fn mfa_names_match(module: &str, function: &str, expected_module: &str, expected_name: &str) -> bool {
+    module == expected_module && function == expected_name
+}
+
+macro_rules! lookup_group {
+    ($wanted:tt, $module:ident, $function:ident; $(($id:literal, $entry_module:literal, $entry_name:literal, $arity:tt))+) => {{
+        fn find(_module: &str, _function: &str) -> Option<u16> {
+            $(lookup_entry!($wanted, $arity, _module, _function, $id, $entry_module, $entry_name);)+
+            None
+        }
+        if let Some(id) = find($module, $function) {
+            return Some(id);
+        }
+    }};
+}
+
+// Each helper checks at most twelve consecutive source rows. Keeping the
+// comparisons in these helpers bounds the extractor's per-function state.
+macro_rules! lookup_groups {
+    ($wanted:tt, $module:ident, $function:ident;
+        $a:tt $b:tt $c:tt $d:tt $e:tt $f:tt $g:tt $h:tt $i:tt $j:tt $k:tt $l:tt $($rest:tt)*
+    ) => {
+        lookup_group!($wanted, $module, $function; $a $b $c $d $e $f $g $h $i $j $k $l);
+        lookup_groups!($wanted, $module, $function; $($rest)*);
+    };
+    ($wanted:tt, $module:ident, $function:ident; $($remaining:tt)+) => {
+        lookup_group!($wanted, $module, $function; $($remaining)+);
+    };
+    ($wanted:tt, $module:ident, $function:ident;) => {};
+}
+
+macro_rules! define_lookup_arity {
+    ($name:ident, $wanted:tt; $($id:literal => $module:literal, $function:literal, $arity:tt;)*) => {
+        fn $name(module: &str, function: &str) -> Option<u16> {
+            lookup_groups!($wanted, module, function; $(($id, $module, $function, $arity))*);
+            None
+        }
+    };
+}
+
 macro_rules! define_direct_bifs {
-    ($($id:literal => $module:literal, $function:literal, $arity:literal;)*) => {
+    ($($id:literal => $module:literal, $function:literal, $arity:tt;)*) => {
         pub const MFAS: &[(&str, &str, u8)] = &[$(($module, $function, $arity)),*];
 
+        define_lookup_arity!(lookup_0, 0; $($id => $module, $function, $arity;)*);
+        define_lookup_arity!(lookup_1, 1; $($id => $module, $function, $arity;)*);
+        define_lookup_arity!(lookup_2, 2; $($id => $module, $function, $arity;)*);
+        define_lookup_arity!(lookup_3, 3; $($id => $module, $function, $arity;)*);
+
         pub(crate) fn lookup(module: &str, function: &str, arity: usize) -> Option<u16> {
-            match (module, function, arity) {
-                $(($module, $function, $arity) => Some($id),)*
+            match arity {
+                0 => lookup_0(module, function),
+                1 => lookup_1(module, function),
+                2 => lookup_2(module, function),
+                3 => lookup_3(module, function),
                 _ => None,
             }
         }
@@ -359,3 +422,23 @@ macro_rules! define_direct_bifs {
 }
 
 direct_bifs!(define_direct_bifs);
+
+#[cfg(test)]
+mod tests {
+    use super::{lookup, MAX_ARITY, MFAS};
+
+    #[test]
+    fn lookup_matches_each_mfa_and_rejects_misses() {
+        for (id, &(module, function, arity)) in MFAS.iter().enumerate() {
+            assert_eq!(lookup(module, function, arity as usize), Some(id as u16));
+            for other_arity in 0..=MAX_ARITY as u8 {
+                let expected = MFAS.iter().position(|&mfa| mfa == (module, function, other_arity));
+                assert_eq!(lookup(module, function, other_arity as usize), expected.map(|i| i as u16));
+            }
+        }
+        assert_eq!(lookup("erlang", "__missing_direct_bif", 1), None);
+        assert_eq!(lookup("__missing_direct_module", "length", 1), None);
+        assert_eq!(lookup("erlang", "length", MAX_ARITY + 1), None);
+        assert_eq!(lookup("erlang", "length", usize::MAX), None);
+    }
+}

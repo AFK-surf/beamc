@@ -31,12 +31,12 @@
 //! argument / return GPR); an `F64` may also be located in a GPR, and is then moved into an
 //! FP scratch register by the selector (`fget`).
 
-// The Aeneas-extractable subset is written on purpose with explicit `while` loops, `match`
-// instead of `Option` combinators, comparisons instead of `Range::contains`, and `Vec::resize`.
+// Explicit loops, matches, comparisons and `Vec::resize` keep this subset extractable.
 #![allow(
     clippy::slow_vector_initialization,
     clippy::manual_range_contains,
     clippy::manual_map,
+    clippy::question_mark,
     clippy::manual_filter,
     clippy::manual_is_multiple_of,
     clippy::manual_div_ceil,
@@ -546,11 +546,13 @@ fn err(msg: &str) -> CompileError {
     CompileError::new("mach", String::from(msg))
 }
 
+#[allow(dead_code)] // Entry point of the machine Lean slice.
 fn reg_allowed(ri: &RegInfo, r: u8) -> bool {
     register_allowed(ri.alloc, r)
 }
 
 /// Is `r` an allocatable FP register of the target?
+#[allow(dead_code)] // Entry point of the machine Lean slice.
 fn freg_allowed(ri: &RegInfo, r: u8) -> bool {
     register_allowed(ri.falloc, r)
 }
@@ -928,6 +930,56 @@ fn forbid_slots(marks: &mut [u32], slot: &[u32], vals: &[ValId], stamp: u32) {
     }
 }
 
+fn has_spilled_params(params: &[ValId], kind: &[u8]) -> bool {
+    let mut any = false;
+    let mut p = 0;
+    while p < params.len() {
+        any |= kind[params[p].0 as usize] == 2;
+        p += 1;
+    }
+    any
+}
+
+fn assign_spill_slots(
+    marks: &mut Vec<u32>,
+    slot: &mut [u32],
+    values: &[ValId],
+    kind: &[u8],
+    stamp: u32,
+    mut nslots: u32,
+) -> u32 {
+    let mut i = 0;
+    while i < values.len() {
+        let v = values[i].0 as usize;
+        if kind[v] == 2 && slot[v] == u32::MAX {
+            let x = lowest_free_slot(marks, stamp);
+            marks[x as usize] = stamp;
+            slot[v] = x;
+            nslots = nslots.max(x + 1);
+        }
+        i += 1;
+    }
+    nslots
+}
+
+fn color_spill_params(
+    marks: &mut Vec<u32>,
+    slot: &mut [u32],
+    params: &[ValId],
+    live_in: &[ValId],
+    kind: &[u8],
+    stamp: &mut u32,
+    nslots: u32,
+) -> u32 {
+    if !has_spilled_params(params, kind) {
+        return nslots;
+    }
+    *stamp += 1;
+    forbid_slots(marks, slot, live_in, *stamp);
+    forbid_slots(marks, slot, params, *stamp);
+    assign_spill_slots(marks, slot, params, kind, *stamp, nslots)
+}
+
 /// Spill-slot reuse for the baseline allocator (Track 10A): colour the spilled values
 /// (`kind == 2`) by their exact interference instead of the conservative linear-order hulls
 /// of `compute_intervals`. Values are coloured at their definition, blocks in reverse
@@ -967,32 +1019,9 @@ fn color_spill_slots(f: &SsaFunction, lv: &Liveness, kind: &[u8]) -> (Vec<u32>, 
     while oi < order.len() {
         let b = order[oi];
         let blk = &f.blocks[b];
-        let mut any = false;
-        let mut p = 0;
-        while p < blk.params.len() {
-            if kind[blk.params[p].0 as usize] == 2 {
-                any = true;
-            }
-            p += 1;
-        }
-        if any {
-            stamp += 1;
-            forbid_slots(&mut marks, &slot, lv.live_in(b), stamp);
-            forbid_slots(&mut marks, &slot, &blk.params, stamp);
-            p = 0;
-            while p < blk.params.len() {
-                let v = blk.params[p].0 as usize;
-                if kind[v] == 2 && slot[v] == u32::MAX {
-                    let x = lowest_free_slot(&mut marks, stamp);
-                    marks[x as usize] = stamp;
-                    slot[v] = x;
-                    if x + 1 > nslots {
-                        nslots = x + 1;
-                    }
-                }
-                p += 1;
-            }
-        }
+        nslots = color_spill_params(
+            &mut marks, &mut slot, &blk.params, lv.live_in(b), kind, &mut stamp, nslots,
+        );
         let mut has_def = false;
         let mut k = 0;
         while k < blk.instrs.len() {
@@ -1026,19 +1055,7 @@ fn color_spill_slots(f: &SsaFunction, lv: &Liveness, kind: &[u8]) -> (Vec<u32>, 
                     forbid_slots(&mut marks, &slot, det.after(k), stamp);
                     forbid_slots(&mut marks, &slot, det.side(k), stamp);
                     forbid_slots(&mut marks, &slot, &defs, stamp);
-                    d = 0;
-                    while d < defs.len() {
-                        let v = defs[d].0 as usize;
-                        if kind[v] == 2 && slot[v] == u32::MAX {
-                            let x = lowest_free_slot(&mut marks, stamp);
-                            marks[x as usize] = stamp;
-                            slot[v] = x;
-                            if x + 1 > nslots {
-                                nslots = x + 1;
-                            }
-                        }
-                        d += 1;
-                    }
+                    nslots = assign_spill_slots(&mut marks, &mut slot, &defs, kind, stamp, nslots);
                 }
                 k += 1;
             }
@@ -1355,19 +1372,22 @@ pub fn folded_operand(
                     Some(x) => Some((*lhs, x)),
                     None => None,
                 },
-                ValType::Term => match consts[rhs.0 as usize] {
-                    Some(bits) => {
-                        if (bits & 15) == 15 {
-                            match imm32(Some(bits - 15)) {
-                                Some(x) => Some((*lhs, x)),
-                                None => None,
+                ValType::Term => {
+                    let constant = consts[rhs.0 as usize];
+                    match constant {
+                        Some(bits) => {
+                            if (bits & 15) == 15 {
+                                match imm32(Some(bits - 15)) {
+                                    Some(x) => Some((*lhs, x)),
+                                    None => None,
+                                }
+                            } else {
+                                None
                             }
-                        } else {
-                            None
                         }
+                        None => None,
                     }
-                    None => None,
-                },
+                }
                 _ => None,
             }
         }
@@ -1389,7 +1409,8 @@ pub fn folded_operand(
         }
         SsaInstr::CmpLt { lhs, rhs, .. } => {
             if f.val_types[lhs.0 as usize] == ValType::Term {
-                match consts[rhs.0 as usize] {
+                let constant = consts[rhs.0 as usize];
+                match constant {
                     Some(bits) => {
                         if (bits & 15) == 15 {
                             match imm32(Some(bits)) {
@@ -1409,40 +1430,41 @@ pub fn folded_operand(
                 }
             }
         }
-        SsaInstr::Prim {
-            op: PrimOp::Cmp(c),
-            args,
-            ..
-        } => {
-            if args.len() != 2 {
-                None
-            } else {
-                match c {
-                    CmpOp::EqExact | CmpOp::NeExact => match term_immediate(consts, args[1]) {
-                        Some(x) => Some((args[0], x)),
-                        None => match term_immediate(consts, args[0]) {
-                            Some(x) => Some((args[1], x)),
-                            None => None,
-                        },
-                    },
-                    CmpOp::Lt | CmpOp::Ge => match consts[args[1].0 as usize] {
-                        Some(bits) => {
-                            if (bits & 15) == 15 {
-                                match imm32(Some(bits)) {
-                                    Some(x) => Some((args[0], x)),
-                                    None => None,
-                                }
-                            } else {
-                                None
+        SsaInstr::Prim { op: PrimOp::Cmp(c), args, .. } => folded_prim_cmp(consts, *c, args),
+        _ => None,
+    }
+}
+
+fn folded_prim_cmp(consts: &[Option<u64>], cmp: CmpOp, args: &[ValId]) -> Option<(ValId, i32)> {
+    if args.len() != 2 {
+        None
+    } else {
+        match cmp {
+            CmpOp::EqExact | CmpOp::NeExact => match term_immediate(consts, args[1]) {
+                Some(x) => Some((args[0], x)),
+                None => match term_immediate(consts, args[0]) {
+                    Some(x) => Some((args[1], x)),
+                    None => None,
+                },
+            },
+            CmpOp::Lt | CmpOp::Ge => {
+                let constant = consts[args[1].0 as usize];
+                match constant {
+                    Some(bits) => {
+                        if (bits & 15) == 15 {
+                            match imm32(Some(bits)) {
+                                Some(x) => Some((args[0], x)),
+                                None => None,
                             }
+                        } else {
+                            None
                         }
-                        None => None,
-                    },
-                    _ => None,
+                    }
+                    None => None,
                 }
             }
+            _ => None,
         }
-        _ => None,
     }
 }
 
@@ -1581,8 +1603,74 @@ fn spilled_const_remat_ok(target: Target, bits: u64, uses: u32) -> bool {
     }
 }
 
-fn make_plan(f: &SsaFunction, webs: &BsWebs, locs: &LocTable, target: Target) -> Plan {
-    let consts = const_table(f);
+fn count_instruction_imm_moves(consts: &[Option<u64>], ins: &SsaInstr, folded: &mut [u32]) {
+    match ins {
+        SsaInstr::CallDirect { args, .. } => count_imm_moves(consts, args, folded),
+        SsaInstr::Prim { op: PrimOp::MapGetElements, args, dsts, .. } => {
+            if flatmap::immediate_keys(consts, args, dsts.len()) {
+                count_imm_moves(consts, &args[1..], folded);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn small_match_result(
+    consts: &[Option<u64>],
+    webs: &BsWebs,
+    instrs: &[SsaInstr],
+    k: usize,
+) -> Option<ValId> {
+    let SsaInstr::Prim {
+        op: op @ PrimOp::BsGet { kind: crate::ssa::BsKind::Integer, .. },
+        args,
+        dsts,
+        ..
+    } = &instrs[k] else {
+        return None;
+    };
+    let bits = bs_const_bits(consts, op, args);
+    if dsts.len() != 1 || args.is_empty() {
+        return None;
+    }
+    if webs.of(args[0]) == BS_WEB_NONE || bits > 56 {
+        return None;
+    }
+    Some(dsts[0])
+}
+
+fn position_result(
+    webs: &BsWebs,
+    op: &PrimOp,
+    args: &[ValId],
+    dsts: &[ValId],
+) -> Option<(ValId, u32)> {
+    let PrimOp::BsGetPosition = op else { return None };
+    if dsts.len() != 1 || args.len() != 1 {
+        return None;
+    }
+    let web = webs.of(args[0]);
+    if web == BS_WEB_NONE {
+        return None;
+    }
+    Some((dsts[0], web))
+}
+
+fn record_position_result(
+    webs: &BsWebs,
+    op: &PrimOp,
+    args: &[ValId],
+    dsts: &[ValId],
+    pos_ok: &mut [bool],
+    pos_web: &mut [u32],
+) {
+    if let Some((dst, web)) = position_result(webs, op, args, dsts) {
+        pos_ok[dst.0 as usize] = true;
+        pos_web[dst.0 as usize] = web;
+    }
+}
+
+fn count_plan_uses(f: &SsaFunction, consts: &[Option<u64>]) -> (Vec<u32>, Vec<u32>) {
     let nv = f.val_types.len();
     let mut total: Vec<u32> = Vec::new();
     total.resize(nv, 0);
@@ -1601,20 +1689,12 @@ fn make_plan(f: &SsaFunction, webs: &BsWebs, locs: &LocTable, target: Target) ->
                 total[us[u].0 as usize] += 1;
                 u += 1;
             }
-            if let Some((other, _)) = folded_operand(f, &consts, ins) {
+            if let Some((other, _)) = folded_operand(f, consts, ins) {
                 if let Some(c) = folded_const_side(ins, other) {
                     folded[c.0 as usize] += 1;
                 }
             }
-            match ins {
-                SsaInstr::CallDirect { args, .. } => count_imm_moves(&consts, args, &mut folded),
-                SsaInstr::Prim { op: PrimOp::MapGetElements, args, dsts, .. }
-                    if flatmap::immediate_keys(&consts, args, dsts.len()) =>
-                {
-                    count_imm_moves(&consts, &args[1..], &mut folded);
-                }
-                _ => {}
-            }
+            count_instruction_imm_moves(consts, ins, &mut folded);
             k += 1;
         }
         let mut tu = Vec::new();
@@ -1626,29 +1706,43 @@ fn make_plan(f: &SsaFunction, webs: &BsWebs, locs: &LocTable, target: Target) ->
         }
         // Constants moved by `move_vals` (results, block / call arguments) are immediates.
         match &blk.term {
-            SsaTerm::Return(v) => count_imm_moves(&consts, v, &mut folded),
-            SsaTerm::Jump { args, .. } | SsaTerm::TailCallDirect { args, .. } => count_imm_moves(&consts, args, &mut folded),
+            SsaTerm::Return(v) => count_imm_moves(consts, v, &mut folded),
+            SsaTerm::Jump { args, .. } | SsaTerm::TailCallDirect { args, .. } => count_imm_moves(consts, args, &mut folded),
             SsaTerm::Branch { then_args, else_args, .. } => {
-                count_imm_moves(&consts, then_args, &mut folded);
-                count_imm_moves(&consts, else_args, &mut folded);
+                count_imm_moves(consts, then_args, &mut folded);
+                count_imm_moves(consts, else_args, &mut folded);
             }
             SsaTerm::Switch { cases, default_args, .. } => {
                 let mut ci = 0;
                 while ci < cases.len() {
-                    count_imm_moves(&consts, &cases[ci].args, &mut folded);
+                    count_imm_moves(consts, &cases[ci].args, &mut folded);
                     ci += 1;
                 }
-                count_imm_moves(&consts, default_args, &mut folded);
+                count_imm_moves(consts, default_args, &mut folded);
             }
             _ => {}
         }
         b += 1;
     }
+    (total, folded)
+}
+
+fn plan_skip_defs(
+    webs: &BsWebs,
+    locs: &LocTable,
+    target: Target,
+    consts: &[Option<u64>],
+    total: &[u32],
+    folded: &[u32],
+) -> Vec<bool> {
+    let nv = consts.len();
     let mut skip_def: Vec<bool> = Vec::new();
     skip_def.resize(nv, false);
     let mut v = 0;
     while v < nv {
-        if let Some(bits) = consts[v] {
+        // Read the immediate before matching so the const table is no longer borrowed.
+        let immediate = consts[v];
+        if let Some(bits) = immediate {
             let is_spilled = matches!(locs[v], Some(PhysLoc::SpillSlot(_)));
             if total[v] == folded[v] || (is_spilled && spilled_const_remat_ok(target, bits, total[v])) {
                 skip_def[v] = true;
@@ -1660,68 +1754,109 @@ fn make_plan(f: &SsaFunction, webs: &BsWebs, locs: &LocTable, target: Target) ->
         }
         v += 1;
     }
+    skip_def
+}
+
+fn is_line_instr(instr: &SsaInstr) -> bool {
+    matches!(instr, SsaInstr::Line { .. })
+}
+
+fn last_semantic_instr(instrs: &[SsaInstr]) -> usize {
+    let mut last = usize::MAX;
+    let mut k = 0;
+    while k < instrs.len() {
+        if !is_line_instr(&instrs[k]) {
+            last = k;
+        }
+        k += 1;
+    }
+    last
+}
+
+fn single_condition_def(instr: &SsaInstr, cond: ValId) -> bool {
+    let mut defs = Vec::new();
+    instr_defs(instr, &mut defs);
+    defs.len() == 1 && defs[0] == cond
+}
+
+fn simple_branch_fusion(
+    f: &SsaFunction,
+    webs: &BsWebs,
+    consts: &[Option<u64>],
+    instr: &SsaInstr,
+    cond: ValId,
+) -> bool {
+    if !single_condition_def(instr, cond) {
+        return false;
+    }
+    if is_pure_compare(f, consts, instr) {
+        return true;
+    }
+    if bs_test_ctx(webs, instr).0 != u32::MAX {
+        return true;
+    }
+    type_guard::candidate(instr).is_some()
+}
+
+fn fused_block_instr(
+    f: &SsaFunction,
+    webs: &BsWebs,
+    consts: &[Option<u64>],
+    total: &[u32],
+    block: usize,
+) -> usize {
+    let blk = &f.blocks[block];
+    let last = last_semantic_instr(&blk.instrs);
+    if last == usize::MAX {
+        return usize::MAX;
+    }
+    let SsaTerm::Branch { cond, .. } = &blk.term else { return usize::MAX };
+    let cond = *cond;
+    let ins = &blk.instrs[last];
+    let simple = simple_branch_fusion(f, webs, consts, ins, cond);
+    if total[cond.0 as usize] != 1 {
+        return usize::MAX;
+    }
+    if simple || branch_fusion::candidate(f, consts, ins, cond) { last } else { usize::MAX }
+}
+
+fn plan_fused(f: &SsaFunction, webs: &BsWebs, consts: &[Option<u64>], total: &[u32]) -> Vec<usize> {
     let mut fused: Vec<usize> = Vec::new();
-    b = 0;
+    let mut b = 0;
     while b < f.blocks.len() {
-        let blk = &f.blocks[b];
-        let mut last = usize::MAX;
-        let mut k = 0;
-        while k < blk.instrs.len() {
-            match &blk.instrs[k] {
-                SsaInstr::Line { .. } => {}
-                _ => last = k,
-            }
-            k += 1;
-        }
-        let mut fk = usize::MAX;
-        if last != usize::MAX {
-            if let SsaTerm::Branch { cond, .. } = &blk.term {
-                let ins = &blk.instrs[last];
-                let mut defs = Vec::new();
-                instr_defs(ins, &mut defs);
-                let simple = defs.as_slice() == [*cond]
-                    && (is_pure_compare(f, &consts, ins)
-                        || bs_test_ctx(webs, ins).0 != u32::MAX
-                        || type_guard::candidate(ins).is_some());
-                if total[cond.0 as usize] == 1
-                    && (simple || branch_fusion::candidate(f, &consts, ins, *cond))
-                {
-                    fk = last;
-                }
-            }
-        }
-        fused.push(fk);
+        fused.push(fused_block_instr(f, webs, consts, total, b));
         b += 1;
     }
+    fused
+}
+
+fn plan_small(f: &SsaFunction, webs: &BsWebs, consts: &[Option<u64>]) -> Vec<bool> {
+    let nv = f.val_types.len();
     let mut small: Vec<bool> = Vec::new();
     small.resize(nv, false);
-    b = 0;
+    let mut b = 0;
     while b < f.blocks.len() {
         let blk = &f.blocks[b];
         let mut k = 0;
         while k < blk.instrs.len() {
-            if let SsaInstr::Prim {
-                op: PrimOp::BsGet {
-                    kind: crate::ssa::BsKind::Integer,
-                    ..
-                },
-                args,
-                dsts,
-                ..
-            } = &blk.instrs[k]
-            {
-                let bits = match &blk.instrs[k] {
-                    SsaInstr::Prim { op, .. } => bs_const_bits(&consts, op, args),
-                    _ => u64::MAX,
-                };
-                if dsts.len() == 1 && !args.is_empty() && webs.of(args[0]) != BS_WEB_NONE && bits <= 56 {
-                    small[dsts[0].0 as usize] = true;
-                }
+            if let Some(dst) = small_match_result(consts, webs, &blk.instrs, k) {
+                small[dst.0 as usize] = true;
             }
             k += 1;
         }
         b += 1;
     }
+    small
+}
+
+struct MatchPlan {
+    bs_raw_into: Vec<ValId>,
+    unbox_noop: Vec<bool>,
+    raw_pos: Vec<bool>,
+}
+
+fn plan_matches(f: &SsaFunction, webs: &BsWebs, small: &[bool], total: &[u32]) -> MatchPlan {
+    let nv = f.val_types.len();
     let mut bs_raw_into: Vec<ValId> = Vec::new();
     bs_raw_into.resize(nv, ValId(u32::MAX));
     let mut unbox_noop: Vec<bool> = Vec::new();
@@ -1730,7 +1865,7 @@ fn make_plan(f: &SsaFunction, webs: &BsWebs, locs: &LocTable, target: Target) ->
     pos_ok.resize(nv, false);
     let mut pos_web: Vec<u32> = Vec::new();
     pos_web.resize(nv, BS_WEB_NONE);
-    b = 0;
+    let mut b = 0;
     while b < f.blocks.len() {
         let blk = &f.blocks[b];
         let mut k = 0;
@@ -1747,47 +1882,68 @@ fn make_plan(f: &SsaFunction, webs: &BsWebs, locs: &LocTable, target: Target) ->
                         }
                     }
                 }
-                if let PrimOp::BsGetPosition = op {
-                    if dsts.len() == 1 && args.len() == 1 && webs.of(args[0]) != BS_WEB_NONE {
-                        pos_ok[dsts[0].0 as usize] = true;
-                        pos_web[dsts[0].0 as usize] = webs.of(args[0]);
-                    }
-                }
+                record_position_result(webs, op, args, dsts, &mut pos_ok, &mut pos_web);
             }
             k += 1;
         }
         b += 1;
     }
+    let raw_pos = plan_raw_positions(f, webs, total, &pos_ok, &pos_web);
+    MatchPlan { bs_raw_into, unbox_noop, raw_pos }
+}
+
+fn plan_raw_positions(
+    f: &SsaFunction,
+    webs: &BsWebs,
+    total: &[u32],
+    pos_ok: &[bool],
+    pos_web: &[u32],
+) -> Vec<bool> {
+    let nv = f.val_types.len();
     // A position stays raw only if every use is the position operand of a `BsSetPosition`
     // on its own web.
     let mut pos_uses: Vec<u32> = Vec::new();
     pos_uses.resize(nv, 0);
-    b = 0;
+    let mut b = 0;
     while b < f.blocks.len() {
         let blk = &f.blocks[b];
         let mut k = 0;
         while k < blk.instrs.len() {
-            if let SsaInstr::Prim {
-                op: PrimOp::BsSetPosition,
-                args,
-                ..
-            } = &blk.instrs[k]
-            {
-                if args.len() == 2 && pos_ok[args[1].0 as usize] && webs.of(args[0]) == pos_web[args[1].0 as usize] && args[0] != args[1] {
-                    pos_uses[args[1].0 as usize] += 1;
-                }
-            }
+            count_raw_position_use(webs, &blk.instrs[k], pos_ok, pos_web, &mut pos_uses);
             k += 1;
         }
         b += 1;
     }
     let mut raw_pos: Vec<bool> = Vec::new();
     raw_pos.resize(nv, false);
-    v = 0;
+    let mut v = 0;
     while v < nv {
         raw_pos[v] = pos_ok[v] && pos_uses[v] == total[v] && total[v] > 0;
         v += 1;
     }
+    raw_pos
+}
+
+fn count_raw_position_use(
+    webs: &BsWebs,
+    instr: &SsaInstr,
+    pos_ok: &[bool],
+    pos_web: &[u32],
+    pos_uses: &mut [u32],
+) {
+    let SsaInstr::Prim { op: PrimOp::BsSetPosition, args, .. } = instr else { return };
+    if args.len() != 2 {
+        return;
+    }
+    let ctx = args[0];
+    let pos = args[1];
+    let index = pos.0 as usize;
+    if pos_ok[index] && webs.of(ctx) == pos_web[index] && ctx != pos {
+        pos_uses[index] += 1;
+    }
+}
+
+fn plan_predecessors(f: &SsaFunction) -> (Vec<u32>, Vec<usize>) {
     let nb = f.blocks.len();
     let mut npred: Vec<u32> = Vec::new();
     npred.resize(nb, 0);
@@ -1816,6 +1972,17 @@ fn make_plan(f: &SsaFunction, webs: &BsWebs, locs: &LocTable, target: Target) ->
         }
         x += 1;
     }
+    (npred, last_pred)
+}
+
+fn make_plan(f: &SsaFunction, webs: &BsWebs, locs: &LocTable, target: Target) -> Plan {
+    let consts = const_table(f);
+    let (total, folded) = count_plan_uses(f, &consts);
+    let skip_def = plan_skip_defs(webs, locs, target, &consts, &total, &folded);
+    let fused = plan_fused(f, webs, &consts, &total);
+    let small = plan_small(f, webs, &consts);
+    let MatchPlan { bs_raw_into, unbox_noop, raw_pos } = plan_matches(f, webs, &small, &total);
+    let (npred, last_pred) = plan_predecessors(f);
     Plan {
         consts,
         skip_def,
@@ -1829,11 +1996,53 @@ fn make_plan(f: &SsaFunction, webs: &BsWebs, locs: &LocTable, target: Target) ->
     }
 }
 
-struct Sel<'a> {
+#[derive(Clone, Copy)]
+struct SelectionInputs<'a> {
     prog: &'a LowProgram,
     f: &'a SsaFunction,
-    target: Target,
     ri: RegInfo,
+    /// Functions proved not to raise by `compute_nothrow`.
+    nothrow: &'a [bool],
+}
+
+// Define the fields once. Block traversal moves only the owned state between
+// iterations and reconstructs the existing selector for the actual emission.
+macro_rules! define_selector {
+    ($($(#[$doc:meta])* $field:ident: $ty:ty,)*) => {
+        struct SelectionState {
+            $($(#[$doc])* $field: $ty,)*
+        }
+
+        struct Sel<'a> {
+            prog: &'a LowProgram,
+            f: &'a SsaFunction,
+            ri: RegInfo,
+            nothrow: &'a [bool],
+            $($(#[$doc])* $field: $ty,)*
+        }
+
+        impl<'a> Sel<'a> {
+            fn into_parts(self) -> (SelectionInputs<'a>, SelectionState) {
+                let Self { prog, f, ri, nothrow, $($field,)* } = self;
+                (SelectionInputs { prog, f, ri, nothrow }, SelectionState { $($field,)* })
+            }
+
+            fn from_parts(inputs: SelectionInputs<'a>, state: SelectionState) -> Self {
+                let SelectionInputs { prog, f, ri, nothrow } = inputs;
+                let SelectionState { $($field,)* } = state;
+                Self { prog, f, ri, nothrow, $($field,)* }
+            }
+
+            fn into_state(self) -> SelectionState {
+                let Self { $($field,)* .. } = self;
+                SelectionState { $($field,)* }
+            }
+        }
+    };
+}
+
+define_selector! {
+    target: Target,
     locs: LocTable,
     plan: Plan,
     /// Saturating SSA use counts, computed on the first raw-switch query.
@@ -1867,9 +2076,6 @@ struct Sel<'a> {
     bs_bound: Option<(u32, u64)>,
     /// Heap match context established by a successful instruction in this block.
     heap_context: Option<ValId>,
-    /// Per program function: can never raise (`compute_nothrow`), so calls to it need no
-    /// exception protocol.
-    nothrow: &'a [bool],
     /// Leaf block of a leaf fast path whose test block 0 may skip (`u32::MAX` = none): block 0
     /// is only entered from the fast path's failed test (see `emit_entry_fast_return`).
     leaf_skip: u32,
@@ -1884,19 +2090,71 @@ struct Sel<'a> {
 }
 
 fn emit(s: &mut Sel, op: MachOp) {
-    if matches!(op, MachOp::Jmp { label } | MachOp::Jcc { label, .. } if label == s.propagate) {
-        s.propagate_used = true;
-    }
+    let propagate = s.propagate;
     if s.in_cold {
-        s.cold.push(op);
+        emit_with_propagation(&mut s.cold, op, propagate, &mut s.propagate_used);
     } else {
-        s.ops.push(op);
+        emit_with_propagation(&mut s.ops, op, propagate, &mut s.propagate_used);
+    }
+}
+
+fn emit_with_propagation(ops: &mut Vec<MachOp>, op: MachOp, propagate: u32, used: &mut bool) {
+    if matches!(op, MachOp::Jmp { label } | MachOp::Jcc { label, .. } if label == propagate) {
+        *used = true;
+    }
+    ops.push(op);
+}
+
+struct MachEmission {
+    hot: Vec<MachOp>,
+    cold: Vec<MachOp>,
+    in_cold: bool,
+    next_label: u32,
+    propagate: u32,
+    propagate_used: bool,
+}
+
+#[allow(clippy::mem_replace_with_default)] // Vec::new is modeled by Aeneas.
+fn take_emission(s: &mut Sel) -> MachEmission {
+    MachEmission {
+        hot: core::mem::replace(&mut s.ops, Vec::new()),
+        cold: core::mem::replace(&mut s.cold, Vec::new()),
+        in_cold: s.in_cold,
+        next_label: s.next_label,
+        propagate: s.propagate,
+        propagate_used: s.propagate_used,
+    }
+}
+
+fn restore_emission(s: &mut Sel, output: MachEmission) {
+    s.ops = output.hot;
+    s.cold = output.cold;
+    s.next_label = output.next_label;
+    s.in_cold = output.in_cold;
+    s.propagate_used = output.propagate_used;
+}
+
+fn emit_mach_op(output: &mut MachEmission, op: MachOp) {
+    if output.in_cold {
+        emit_with_propagation(&mut output.cold, op, output.propagate, &mut output.propagate_used);
+    } else {
+        emit_with_propagation(&mut output.hot, op, output.propagate, &mut output.propagate_used);
+    }
+}
+
+fn emit_reg_copy_if_needed(s: &mut Sel, src: u8, dst: u8) {
+    if src != dst {
+        emit(s, MachOp::MovRR { dst, src });
     }
 }
 
 fn new_label(s: &mut Sel) -> u32 {
-    let l = s.next_label;
-    s.next_label += 1;
+    take_label(&mut s.next_label)
+}
+
+fn take_label(next: &mut u32) -> u32 {
+    let l = *next;
+    *next += 1;
     l
 }
 
@@ -1907,10 +2165,22 @@ fn next_safepoint(s: &mut Sel) -> u32 {
 }
 
 fn vloc(s: &Sel, v: ValId) -> Result<MLoc, CompileError> {
-    match s.locs[v.0 as usize] {
-        Some(PhysLoc::Reg(r)) => Ok(MLoc::Reg(r)),
-        Some(PhysLoc::SpillSlot(o)) => Ok(MLoc::Slot(o)),
-        None => Err(err("value without location")),
+    value_loc(&s.locs, v)
+}
+
+fn value_loc(locs: &[Option<PhysLoc>], v: ValId) -> Result<MLoc, CompileError> {
+    let location = locs[v.0 as usize];
+    if let Some(loc) = location {
+        Ok(physical_move_loc(loc))
+    } else {
+        Err(err("value without location"))
+    }
+}
+
+fn physical_move_loc(loc: PhysLoc) -> MLoc {
+    match loc {
+        PhysLoc::Reg(reg) => MLoc::Reg(reg),
+        PhysLoc::SpillSlot(off) => MLoc::Slot(off),
     }
 }
 
@@ -1920,24 +2190,34 @@ fn vtype(s: &Sel, v: ValId) -> ValType {
 
 /// Register holding `v`, loading it into `scratch` if spilled (or rematerializing if skipped).
 fn get(s: &mut Sel, v: ValId, scratch: u8) -> Result<u8, CompileError> {
-    if s.plan.skip_def[v.0 as usize] {
-        if let Some(bits) = s.plan.consts[v.0 as usize] {
-            emit_const_bits(s, scratch, bits);
+    let regs = (s.ri.sp, s.ri.s0);
+    if s.in_cold {
+        get_into_ops(&mut s.cold, &s.locs, &s.plan.skip_def, &s.plan.consts, v, scratch, regs)
+    } else {
+        get_into_ops(&mut s.ops, &s.locs, &s.plan.skip_def, &s.plan.consts, v, scratch, regs)
+    }
+}
+
+fn get_into_ops(
+    ops: &mut Vec<MachOp>,
+    locs: &[Option<PhysLoc>],
+    skip_def: &[bool],
+    consts: &[Option<u64>],
+    v: ValId,
+    scratch: u8,
+    (sp, s0): (u8, u8),
+) -> Result<u8, CompileError> {
+    if skip_def[v.0 as usize] {
+        let constant = consts[v.0 as usize];
+        if let Some(bits) = constant {
+            emit_const_bits_into(ops, s0, scratch, bits);
             return Ok(scratch);
         }
     }
-    match vloc(s, v)? {
+    match value_loc(locs, v)? {
         MLoc::Reg(r) => Ok(r),
         MLoc::Slot(o) => {
-            let sp = s.ri.sp;
-            emit(
-                s,
-                MachOp::Load {
-                    dst: scratch,
-                    base: sp,
-                    off: o,
-                },
-            );
+            ops.push(MachOp::Load { dst: scratch, base: sp, off: o });
             Ok(scratch)
         }
         MLoc::Ctx(_) | MLoc::XExtra(_) => Err(err("unexpected ctx location")),
@@ -1985,23 +2265,25 @@ fn dst_reg(s: &Sel, v: ValId, scratch: u8) -> Result<u8, CompileError> {
 
 /// Write register `r` into `v`'s location.
 fn put(s: &mut Sel, v: ValId, r: u8) -> Result<(), CompileError> {
-    match vloc(s, v)? {
+    let loc = vloc(s, v)?;
+    let sp = s.ri.sp;
+    if s.in_cold {
+        put_location_into(&mut s.cold, loc, sp, r)
+    } else {
+        put_location_into(&mut s.ops, loc, sp, r)
+    }
+}
+
+fn put_location_into(ops: &mut Vec<MachOp>, loc: MLoc, sp: u8, r: u8) -> Result<(), CompileError> {
+    match loc {
         MLoc::Reg(d) => {
             if d != r {
-                emit(s, MachOp::MovRR { dst: d, src: r });
+                ops.push(MachOp::MovRR { dst: d, src: r });
             }
             Ok(())
         }
         MLoc::Slot(o) => {
-            let sp = s.ri.sp;
-            emit(
-                s,
-                MachOp::Store {
-                    src: r,
-                    base: sp,
-                    off: o,
-                },
-            );
+            ops.push(MachOp::Store { src: r, base: sp, off: o });
             Ok(())
         }
         MLoc::Ctx(_) | MLoc::XExtra(_) => Err(err("unexpected ctx location")),
@@ -2050,12 +2332,20 @@ fn fdst(s: &Sel, v: ValId, fscratch: u8) -> Result<u8, CompileError> {
 
 /// Materialize the bit pattern `bits` in register `d` (an FPR goes through `S0`).
 fn emit_const_bits(s: &mut Sel, d: u8, bits: u64) {
-    if is_fpr(d) {
-        let s0 = s.ri.s0;
-        emit(s, MachOp::MovRI { dst: s0, imm: bits });
-        emit(s, MachOp::MovRR { dst: d, src: s0 });
+    let s0 = s.ri.s0;
+    if s.in_cold {
+        emit_const_bits_into(&mut s.cold, s0, d, bits);
     } else {
-        emit(s, MachOp::MovRI { dst: d, imm: bits });
+        emit_const_bits_into(&mut s.ops, s0, d, bits);
+    }
+}
+
+fn emit_const_bits_into(ops: &mut Vec<MachOp>, s0: u8, d: u8, bits: u64) {
+    if is_fpr(d) {
+        ops.push(MachOp::MovRI { dst: s0, imm: bits });
+        ops.push(MachOp::MovRR { dst: d, src: s0 });
+    } else {
+        ops.push(MachOp::MovRI { dst: d, imm: bits });
     }
 }
 
@@ -2166,16 +2456,6 @@ fn emit_move_into(ops: &mut Vec<MachOp>, regs: MoveRegs, src: MLoc, dst: MLoc) {
 
 /// `[[ctx + CTX_OFF_X_EXTRA] + off] = src` through `S1` (`src` is never `S1`: overflow x
 /// register stores are emitted before any parallel-move cycle uses `S1`).
-fn store_x_extra(s: &mut Sel, src: u8, off: i32) {
-    let s1 = s.ri.s1;
-    let ctx = s.ri.ctx;
-    if s.in_cold {
-        store_x_extra_into(&mut s.cold, ctx, s1, src, off);
-    } else {
-        store_x_extra_into(&mut s.ops, ctx, s1, src, off);
-    }
-}
-
 fn store_x_extra_into(ops: &mut Vec<MachOp>, ctx: u8, s1: u8, src: u8, off: i32) {
     ops.push(MachOp::Load {
         dst: s1,
@@ -2357,68 +2637,147 @@ fn ret_loc(ri: &RegInfo, i: usize) -> Result<MLoc, CompileError> {
     }
 }
 
-fn vals_locs(s: &Sel, vals: &[ValId]) -> Result<Vec<MLoc>, CompileError> {
-    let mut out = Vec::with_capacity(vals.len());
+fn abi_locs(target: Target, count: usize, returns: bool) -> Result<Vec<MLoc>, CompileError> {
+    let mut locations = Vec::with_capacity(count);
+    let mut failure = None;
     let mut i = 0;
-    while i < vals.len() {
-        out.push(vloc(s, vals[i])?);
+    while i < count {
+        let location = select_abi_loc(target, i, returns);
+        match location {
+            Ok(location) => locations.push(location),
+            Err(error) => {
+                failure = Some(error);
+                break;
+            }
+        }
         i += 1;
     }
-    Ok(out)
+    match failure {
+        Some(error) => Err(error),
+        None => Ok(locations),
+    }
+}
+
+fn select_abi_loc(target: Target, index: usize, returns: bool) -> Result<MLoc, CompileError> {
+    let ri = reg_info(target);
+    if returns {
+        ret_loc(&ri, index)
+    } else {
+        arg_loc(&ri, index)
+    }
+}
+
+fn vals_locs(locs: &[Option<PhysLoc>], vals: &[ValId]) -> Result<Vec<MLoc>, CompileError> {
+    let mut out = Vec::with_capacity(vals.len());
+    let mut failure = None;
+    let mut i = 0;
+    while i < vals.len() {
+        match value_loc(locs, vals[i]) {
+            Ok(loc) => out.push(loc),
+            Err(error) => {
+                failure = Some(error);
+                break;
+            }
+        }
+        i += 1;
+    }
+    match failure {
+        Some(error) => Err(error),
+        None => Ok(out),
+    }
 }
 
 /// Move `vals` into `dsts` (a parallel move); constants whose definition was skipped (see
 /// `make_plan`) are materialized as immediates into their destinations afterwards.
 fn move_vals(s: &mut Sel, vals: &[ValId], dsts: &[MLoc]) -> Result<(), CompileError> {
+    let regs = MoveRegs::new(&s.ri);
+    if s.in_cold {
+        move_vals_into(&mut s.cold, regs, &s.locs, &s.plan.consts, &s.plan.skip_def, vals, dsts)
+    } else {
+        move_vals_into(&mut s.ops, regs, &s.locs, &s.plan.consts, &s.plan.skip_def, vals, dsts)
+    }
+}
+
+fn move_vals_into(
+    ops: &mut Vec<MachOp>,
+    regs: MoveRegs,
+    locs: &[Option<PhysLoc>],
+    consts: &[Option<u64>],
+    skip_def: &[bool],
+    vals: &[ValId],
+    dsts: &[MLoc],
+) -> Result<(), CompileError> {
     let mut ps: Vec<MLoc> = Vec::with_capacity(vals.len());
     let mut pd: Vec<MLoc> = Vec::with_capacity(vals.len());
     let mut cb: Vec<u64> = Vec::new();
     let mut cd: Vec<MLoc> = Vec::new();
+    let mut failure = None;
     let mut i = 0;
     while i < vals.len() {
         let v = vals[i].0 as usize;
-        match s.plan.consts[v] {
-            Some(bits) if s.plan.skip_def[v] => {
+        let constant = consts[v];
+        match constant {
+            Some(bits) if skip_def[v] => {
                 cb.push(bits);
                 cd.push(dsts[i]);
             }
-            _ => {
-                ps.push(vloc(s, vals[i])?);
-                pd.push(dsts[i]);
-            }
+            _ => match value_loc(locs, vals[i]) {
+                Ok(loc) => {
+                    ps.push(loc);
+                    pd.push(dsts[i]);
+                }
+                Err(error) => {
+                    failure = Some(error);
+                    break;
+                }
+            },
         }
         i += 1;
     }
-    parallel_move(s, &ps, &pd);
-    let s0 = s.ri.s0;
-    let sp = s.ri.sp;
-    let ctx = s.ri.ctx;
-    i = 0;
-    while i < cb.len() {
-        match cd[i] {
-            MLoc::Reg(r) => emit_const_bits(s, r, cb[i]),
-            MLoc::Slot(o) => {
-                emit(s, MachOp::MovRI { dst: s0, imm: cb[i] });
-                emit(s, MachOp::Store { src: s0, base: sp, off: o });
-            }
-            MLoc::Ctx(o) => {
-                emit(s, MachOp::MovRI { dst: s0, imm: cb[i] });
-                emit(s, MachOp::Store { src: s0, base: ctx, off: o });
-            }
-            MLoc::XExtra(o) => {
-                emit(s, MachOp::MovRI { dst: s0, imm: cb[i] });
-                store_x_extra(s, s0, o);
-            }
-        }
-        i += 1;
+    if let Some(error) = failure {
+        return Err(error);
     }
+    parallel_move_into(ops, regs, &ps, &pd);
+    materialize_moves(ops, regs, &cd, &cb);
     Ok(())
+}
+
+fn materialize_moves(ops: &mut Vec<MachOp>, regs: MoveRegs, dsts: &[MLoc], bits: &[u64]) {
+    let mut i = 0;
+    while i < bits.len() {
+        materialize_move(ops, regs, dsts[i], bits[i]);
+        i += 1;
+    }
+}
+
+fn materialize_move(ops: &mut Vec<MachOp>, regs: MoveRegs, dst: MLoc, bits: u64) {
+    let MoveRegs { sp, ctx, s0, s1 } = regs;
+    match dst {
+        MLoc::Reg(reg) => emit_const_bits_into(ops, s0, reg, bits),
+        MLoc::Slot(off) => {
+            ops.push(MachOp::MovRI { dst: s0, imm: bits });
+            ops.push(MachOp::Store { src: s0, base: sp, off });
+        }
+        MLoc::Ctx(off) => {
+            ops.push(MachOp::MovRI { dst: s0, imm: bits });
+            ops.push(MachOp::Store { src: s0, base: ctx, off });
+        }
+        MLoc::XExtra(off) => {
+            ops.push(MachOp::MovRI { dst: s0, imm: bits });
+            store_x_extra_into(ops, ctx, s1, s0, off);
+        }
+    }
 }
 
 /// A value as a runtime-call argument (folded constants are passed as immediates).
 fn rt_val(s: &Sel, v: ValId) -> RtArg {
-    if s.plan.skip_def[v.0 as usize] {
-        match s.plan.consts[v.0 as usize] {
+    planned_rt_arg(&s.plan.consts, &s.plan.skip_def, v)
+}
+
+fn planned_rt_arg(consts: &[Option<u64>], skip_def: &[bool], v: ValId) -> RtArg {
+    if skip_def[v.0 as usize] {
+        let bits = consts[v.0 as usize];
+        match bits {
             Some(bits) => RtArg::Imm(bits),
             None => RtArg::Val(v),
         }
@@ -2436,7 +2795,17 @@ fn rt_uses_implicit_ctx(target: Target, sym: RtSym, args: &[RtArg]) -> bool {
             // `encode/native/cold_copies.rs` pools `Yield`/`GcAlloc`/`Raise` and
             // `x64_setup.rs` outlines `Prim` (u32 nargs) when `MovRR args[0], ctx` is present.
             RtSym::Yield | RtSym::GcAlloc | RtSym::BifCmp | RtSym::Raise => false,
-            RtSym::Prim => !matches!(args.get(2), Some(RtArg::Imm(n)) if *n <= u32::MAX as u64),
+            RtSym::Prim => {
+                if args.len() <= 2 {
+                    true
+                } else {
+                    let operand = args[2];
+                    match runtime_immediate(operand) {
+                        Some(n) => n > u32::MAX as u64,
+                        None => true,
+                    }
+                }
+            }
             _ => true,
         },
         Target::LinuxAArch64 | Target::MacOSAArch64 => !matches!(
@@ -2446,34 +2815,45 @@ fn rt_uses_implicit_ctx(target: Target, sym: RtSym, args: &[RtArg]) -> bool {
     }
 }
 
+fn runtime_immediate(arg: RtArg) -> Option<u64> {
+    match arg {
+        RtArg::Imm(word) => Some(word),
+        _ => None,
+    }
+}
+
+fn pack_apply_mfa(args: &[RtArg]) -> Option<u64> {
+    if args.len() != 4 || args[0] != RtArg::Ctx {
+        return None;
+    }
+    let Some(module) = runtime_immediate(args[1]) else { return None };
+    let Some(function) = runtime_immediate(args[2]) else { return None };
+    let Some(arity) = runtime_immediate(args[3]) else { return None };
+    if module & crate::abi::TAG_IMMED2_MASK != crate::abi::TAG_ATOM
+        || function & crate::abi::TAG_IMMED2_MASK != crate::abi::TAG_ATOM
+    {
+        return None;
+    }
+    let mid = module >> crate::abi::IMMED2_SHIFT;
+    let fid = function >> crate::abi::IMMED2_SHIFT;
+    if mid > 0xFFFF || fid > 0xFFFF || arity > 0xFFFF {
+        return None;
+    }
+    Some(mid | (fid << 16) | (arity << 32))
+}
+
 fn call_rt(s: &mut Sel, sym: RtSym, args: &[RtArg], safepoint: u32) -> Result<(), CompileError> {
     if sym == RtSym::ApplyMfa {
-        if let [RtArg::Ctx, RtArg::Imm(m), RtArg::Imm(f), RtArg::Imm(a)] = args {
-            if (*m & crate::abi::TAG_IMMED2_MASK) == crate::abi::TAG_ATOM
-                && (*f & crate::abi::TAG_IMMED2_MASK) == crate::abi::TAG_ATOM
-            {
-                let mid = *m >> crate::abi::IMMED2_SHIFT;
-                let fid = *f >> crate::abi::IMMED2_SHIFT;
-                if mid <= 0xFFFF && fid <= 0xFFFF && *a <= 0xFFFF {
-                    let packed = mid | (fid << 16) | (*a << 32);
-                    emit(
-                        s,
-                        MachOp::MovRI {
-                            dst: s.ri.args[1],
-                            imm: packed,
-                        },
-                    );
-                    emit(
-                        s,
-                        MachOp::CallFunc {
-                            func: crate::abi_names::native_thunk::NativeThunk::ApplyMfaPacked
-                                .func_id(),
-                            safepoint,
-                        },
-                    );
-                    return Ok(());
-                }
-            }
+        if let Some(packed) = pack_apply_mfa(args) {
+            emit(s, MachOp::MovRI { dst: s.ri.args[1], imm: packed });
+            emit(
+                s,
+                MachOp::CallFunc {
+                    func: crate::abi_names::native_thunk::NativeThunk::ApplyMfaPacked.func_id(),
+                    safepoint,
+                },
+            );
+            return Ok(());
         }
     }
     let skip_ctx = rt_uses_implicit_ctx(s.target, sym, args);
@@ -2490,91 +2870,100 @@ fn prepare_rt_args_inner(s: &mut Sel, args: &[RtArg], skip_ctx: bool) -> Result<
     const MAX_ARGS: usize = if X86_ARGS.len() > A64_ARGS.len() { X86_ARGS.len() } else { A64_ARGS.len() };
     let mut srcs = [MLoc::Reg(0); MAX_ARGS];
     let mut dsts = [MLoc::Reg(0); MAX_ARGS];
+    let mut failure = None;
     let mut n = 0;
-    for (i, arg) in args.iter().enumerate() {
-        if let RtArg::Val(v) = *arg {
+    let mut arg_index = 0;
+    while arg_index < args.len() {
+        let i = arg_index;
+        let arg = args[i];
+        arg_index += 1;
+        if let RtArg::Val(v) = arg {
             if !(s.plan.skip_def[v.0 as usize] && s.plan.consts[v.0 as usize].is_some()) {
-                srcs[n] = vloc(s, v)?;
-                dsts[n] = MLoc::Reg(ri.args[i]);
-                n += 1;
+                match value_loc(&s.locs, v) {
+                    Ok(loc) => {
+                        srcs[n] = loc;
+                        dsts[n] = MLoc::Reg(ri.args[i]);
+                        n += 1;
+                    }
+                    Err(error) => {
+                        failure = Some(error);
+                        break;
+                    }
+                }
             }
         }
     }
+    if let Some(error) = failure {
+        return Err(error);
+    }
     parallel_move(s, &srcs[..n], &dsts[..n]);
+    let regs = MoveRegs::new(&ri);
+    if s.in_cold {
+        emit_rt_args_tail(
+            &mut s.cold, args, ri.args, regs, &s.plan.skip_def, &s.plan.consts, skip_ctx,
+        );
+    } else {
+        emit_rt_args_tail(
+            &mut s.ops, args, ri.args, regs, &s.plan.skip_def, &s.plan.consts, skip_ctx,
+        );
+    }
+    Ok(())
+}
+
+fn emit_rt_args_tail(
+    ops: &mut Vec<MachOp>,
+    args: &[RtArg],
+    registers: &[u8],
+    regs: MoveRegs,
+    skip_def: &[bool],
+    consts: &[Option<u64>],
+    skip_ctx: bool,
+) {
     let mut i = 0;
     while i < args.len() {
-        match args[i] {
-            RtArg::Val(v) if s.plan.skip_def[v.0 as usize] => {
-                if let Some(x) = s.plan.consts[v.0 as usize] {
-                    emit(
-                        s,
-                        MachOp::MovRI {
-                            dst: ri.args[i],
-                            imm: x,
-                        },
-                    );
-                }
-            }
-            RtArg::Imm(x) => emit(
-                s,
-                MachOp::MovRI {
-                    dst: ri.args[i],
-                    imm: x,
-                },
-            ),
-            RtArg::Ctx => {
-                if !(skip_ctx && i == 0) {
-                    emit(
-                        s,
-                        MachOp::MovRR {
-                            dst: ri.args[i],
-                            src: ri.ctx,
-                        },
-                    );
-                }
-            }
-            RtArg::Sym(r) => emit(
-                s,
-                MachOp::LeaSym {
-                    dst: ri.args[i],
-                    sym: r,
-                },
-            ),
-            RtArg::Desc(l) => emit(
-                s,
-                MachOp::PrimDesc {
-                    dst: ri.args[i],
-                    local: l,
-                },
-            ),
-            RtArg::FrameAddr(off) => emit(
-                s,
-                MachOp::Lea {
-                    dst: ri.args[i],
-                    base: ri.sp,
-                    off,
-                },
-            ),
-            RtArg::XReg(x) => emit(
-                s,
-                MachOp::Load {
-                    dst: ri.args[i],
-                    base: ri.ctx,
-                    off: CTX_OFF_X_REGS + 8 * (x as i32),
-                },
-            ),
-            RtArg::Reg(r) => emit(
-                s,
-                MachOp::MovRR {
-                    dst: ri.args[i],
-                    src: r,
-                },
-            ),
-            RtArg::Val(_) => {}
+        let arg = args[i];
+        let dst = registers[i];
+        let op = rt_arg_op(arg, dst, regs, skip_def, consts, skip_ctx && i == 0);
+        if let Some(op) = op {
+            ops.push(op);
         }
         i += 1;
     }
-    Ok(())
+}
+
+fn rt_arg_op(
+    arg: RtArg,
+    dst: u8,
+    regs: MoveRegs,
+    skip_def: &[bool],
+    consts: &[Option<u64>],
+    implicit_ctx: bool,
+) -> Option<MachOp> {
+    match arg {
+        RtArg::Val(v) => {
+            if !skip_def[v.0 as usize] {
+                return None;
+            }
+            let constant = consts[v.0 as usize];
+            match constant {
+                Some(imm) => Some(MachOp::MovRI { dst, imm }),
+                None => None,
+            }
+        }
+        RtArg::Imm(imm) => Some(MachOp::MovRI { dst, imm }),
+        RtArg::Ctx => {
+            if implicit_ctx { None } else { Some(MachOp::MovRR { dst, src: regs.ctx }) }
+        }
+        RtArg::Sym(sym) => Some(MachOp::LeaSym { dst, sym }),
+        RtArg::Desc(local) => Some(MachOp::PrimDesc { dst, local }),
+        RtArg::FrameAddr(off) => Some(MachOp::Lea { dst, base: regs.sp, off }),
+        RtArg::XReg(x) => Some(MachOp::Load {
+            dst,
+            base: regs.ctx,
+            off: CTX_OFF_X_REGS + 8 * (x as i32),
+        }),
+        RtArg::Reg(src) => Some(MachOp::MovRR { dst, src }),
+    }
 }
 
 /// Registers holding values live across the current (cold) safepoint,
@@ -2582,10 +2971,15 @@ fn prepare_rt_args_inner(s: &mut Sel, args: &[RtArg], skip_ctx: bool) -> Result<
 /// pairing see canonical, adjacent slot order.
 fn cold_live_regs(s: &Sel) -> Vec<u8> {
     let across = across_set(s.f, &s.det, s.cur_b, s.cur_k);
+    cold_regs_in_frame_order(&across, &s.locs, &s.save_off)
+}
+
+fn cold_regs_in_frame_order(across: &[ValId], locs: &[Option<PhysLoc>], save_off: &[i32]) -> Vec<u8> {
     let mut regs = Vec::new();
     let mut i = 0;
     while i < across.len() {
-        if let Some(PhysLoc::Reg(r)) = s.locs[across[i].0 as usize] {
+        let loc = locs[across[i].0 as usize];
+        if let Some(PhysLoc::Reg(r)) = loc {
             regs.push(r);
         }
         i += 1;
@@ -2594,9 +2988,9 @@ fn cold_live_regs(s: &Sel) -> Vec<u8> {
     let mut a = 1;
     while a < regs.len() {
         let key = regs[a];
-        let key_off = s.save_off[key as usize];
+        let key_off = save_off[key as usize];
         let mut b = a;
-        while b > 0 && s.save_off[regs[b - 1] as usize] > key_off {
+        while b > 0 && save_off[regs[b - 1] as usize] > key_off {
             regs[b] = regs[b - 1];
             b -= 1;
         }
@@ -2618,16 +3012,15 @@ fn cold_live_bif_cmp_regs(s: &Sel) -> Vec<u8> {
         s.ri.cret,
     ];
     let all = cold_live_regs(s);
+    filter_clobbered_registers(&all, &clobbered)
+}
+
+fn filter_clobbered_registers(live: &[u8], clobbered: &[u8]) -> Vec<u8> {
     let mut regs = Vec::new();
     let mut i = 0;
-    while i < all.len() {
-        let r = all[i];
-        if r == clobbered[0]
-            || r == clobbered[1]
-            || r == clobbered[2]
-            || r == clobbered[3]
-            || r == clobbered[4]
-        {
+    while i < live.len() {
+        let r = live[i];
+        if regs_contains(clobbered, r) {
             regs.push(r);
         }
         i += 1;
@@ -2636,18 +3029,29 @@ fn cold_live_bif_cmp_regs(s: &Sel) -> Vec<u8> {
 }
 
 fn emit_saves(s: &mut Sel, regs: &[u8]) {
+    emit_cold_regs(s, regs, true);
+}
+
+fn emit_cold_regs(s: &mut Sel, regs: &[u8], save: bool) {
     let sp = s.ri.sp;
+    if s.in_cold {
+        emit_cold_regs_into(&mut s.cold, regs, &s.save_off, sp, save);
+    } else {
+        emit_cold_regs_into(&mut s.ops, regs, &s.save_off, sp, save);
+    }
+}
+
+fn emit_cold_regs_into(ops: &mut Vec<MachOp>, regs: &[u8], save_off: &[i32], sp: u8, save: bool) {
     let mut i = 0;
     while i < regs.len() {
-        let off = s.save_off[regs[i] as usize];
-        emit(
-            s,
-            MachOp::Store {
-                src: regs[i],
-                base: sp,
-                off,
-            },
-        );
+        let reg = regs[i];
+        let off = save_off[reg as usize];
+        let op = if save {
+            MachOp::Store { src: reg, base: sp, off }
+        } else {
+            MachOp::Load { dst: reg, base: sp, off }
+        };
+        ops.push(op);
         i += 1;
     }
 }
@@ -2664,20 +3068,7 @@ fn regs_contains(regs: &[u8], r: u8) -> bool {
 }
 
 fn emit_restores(s: &mut Sel, regs: &[u8]) {
-    let sp = s.ri.sp;
-    let mut i = 0;
-    while i < regs.len() {
-        let off = s.save_off[regs[i] as usize];
-        emit(
-            s,
-            MachOp::Load {
-                dst: regs[i],
-                base: sp,
-                off,
-            },
-        );
-        i += 1;
-    }
+    emit_cold_regs(s, regs, false);
 }
 
 /// After a call: branch on a raised exception (`THE_NON_VALUE` in `nonvalue_reg`, or a non-zero
@@ -2758,11 +3149,11 @@ fn require(cond: bool, msg: &str) -> Result<(), CompileError> {
     }
 }
 
-fn all_type(s: &Sel, vals: &[ValId], t: ValType) -> bool {
+fn all_type(types: &[ValType], vals: &[ValId], t: ValType) -> bool {
     let mut ok = true;
     let mut i = 0;
     while i < vals.len() {
-        if vtype(s, vals[i]) != t {
+        if types[vals[i].0 as usize] != t {
             ok = false;
         }
         i += 1;
@@ -2770,14 +3161,41 @@ fn all_type(s: &Sel, vals: &[ValId], t: ValType) -> bool {
     ok
 }
 
-fn types_match(s: &Sel, vals: &[ValId], ts: &[ValType]) -> bool {
+fn unary_value_types(
+    types: &[ValType],
+    dsts: &[ValId],
+    args: &[ValId],
+    input: ValType,
+    output: ValType,
+) -> bool {
+    if dsts.len() != 1 || args.len() != 1 {
+        return false;
+    }
+    types[args[0].0 as usize] == input && types[dsts[0].0 as usize] == output
+}
+
+fn float_arithmetic_types(types: &[ValType], dsts: &[ValId], args: &[ValId], arity: usize) -> bool {
+    if dsts.len() != 1 || args.len() != arity {
+        return false;
+    }
+    all_type(types, args, ValType::F64) && types[dsts[0].0 as usize] == ValType::F64
+}
+
+fn inline_bif_types(types: &[ValType], dsts: &[ValId], args: &[ValId], arity: usize) -> bool {
+    if dsts.len() != 1 || args.len() != arity {
+        return false;
+    }
+    types[dsts[0].0 as usize] == ValType::Term && all_type(types, args, ValType::Term)
+}
+
+fn types_match(types: &[ValType], vals: &[ValId], ts: &[ValType]) -> bool {
     if vals.len() != ts.len() {
         return false;
     }
     let mut ok = true;
     let mut i = 0;
     while i < vals.len() {
-        if vtype(s, vals[i]) != ts[i] {
+        if types[vals[i].0 as usize] != ts[i] {
             ok = false;
         }
         i += 1;
@@ -2800,19 +3218,7 @@ fn emit_compare(s: &mut Sel, ins: &SsaInstr) -> Result<Cond, CompileError> {
         ..
     } = ins
     {
-        require(
-            args.len() == 2
-                && vtype(s, args[0]) == ValType::F64
-                && vtype(s, args[1]) == ValType::F64
-                && (*c == CmpOp::Lt || *c == CmpOp::Ge),
-            "FloatCmp type mismatch",
-        )?;
-        let fs0 = s.ri.fs0;
-        let fs1 = s.ri.fs1;
-        let ra = fget(s, args[0], fs0)?;
-        let rb = fget(s, args[1], fs1)?;
-        emit(s, MachOp::FloatCmp { a: ra, b: rb });
-        return Ok(if *c == CmpOp::Lt { Cond::Ult } else { Cond::Uge });
+        return emit_float_cmp_flags(s, *c, args);
     }
     let (lt, lhs, rhs) = match ins {
         SsaInstr::CmpEq { lhs, rhs, .. } => (false, *lhs, *rhs),
@@ -2854,6 +3260,21 @@ fn emit_compare(s: &mut Sel, ins: &SsaInstr) -> Result<Cond, CompileError> {
     Ok(if lt { Cond::Lt } else { Cond::Eq })
 }
 
+fn emit_float_cmp_flags(s: &mut Sel, cmp: CmpOp, args: &[ValId]) -> Result<Cond, CompileError> {
+    require(args.len() == 2, "FloatCmp type mismatch")?;
+    require(vtype(s, args[0]) == ValType::F64, "FloatCmp type mismatch")?;
+    require(vtype(s, args[1]) == ValType::F64, "FloatCmp type mismatch")?;
+    let cond = match cmp {
+        CmpOp::Lt => Cond::Ult,
+        CmpOp::Ge => Cond::Uge,
+        _ => return Err(err("FloatCmp type mismatch")),
+    };
+    let a = fget(s, args[0], s.ri.fs0)?;
+    let b = fget(s, args[1], s.ri.fs1)?;
+    emit(s, MachOp::FloatCmp { a, b });
+    Ok(cond)
+}
+
 /// Fused `Branch (a < b)` on Terms: small/small fast path sets the flags inline; otherwise the
 /// runtime comparison result is compared with 0 so `Cond::Lt` holds on both paths.
 fn emit_compare_lt_term(s: &mut Sel, ins: &SsaInstr) -> Result<Cond, CompileError> {
@@ -2871,12 +3292,8 @@ fn emit_compare_lt_term(s: &mut Sel, ins: &SsaInstr) -> Result<Cond, CompileErro
         } => (args[0], args[1], true),
         _ => return Err(err("internal: not an ordering comparison")),
     };
-    require(
-        vtype(s, lhs) == ValType::Term && vtype(s, rhs) == ValType::Term,
-        "comparison of Term with unboxed value",
-    )?;
-    let s0 = s.ri.s0;
-    let s1 = s.ri.s1;
+    require(vtype(s, lhs) == ValType::Term, "comparison of Term with unboxed value")?;
+    require(vtype(s, rhs) == ValType::Term, "comparison of Term with unboxed value")?;
     let cret = s.ri.cret;
     let lslow = new_label(s);
     let lflags = new_label(s);
@@ -2884,59 +3301,8 @@ fn emit_compare_lt_term(s: &mut Sel, ins: &SsaInstr) -> Result<Cond, CompileErro
     let regs = cold_live_bif_cmp_regs(s);
     let a1 = rt_val(s, lhs);
     let a2 = rt_val(s, rhs);
-    match folded_operand(s.f, &s.plan.consts, ins) {
-        Some((_, imm)) => {
-            get_into(s, lhs, s1)?;
-            emit(s, MachOp::MovRR { dst: s0, src: s1 });
-            emit(
-                s,
-                MachOp::AluRI {
-                    op: AluOp::And,
-                    dst: s0,
-                    imm: 15,
-                },
-            );
-            emit(s, MachOp::CmpRI { a: s0, imm: 15 });
-            emit(
-                s,
-                MachOp::Jcc {
-                    cond: Cond::Ne,
-                    label: lslow,
-                },
-            );
-            emit(s, MachOp::CmpRI { a: s1, imm });
-        }
-        None => {
-            get_into(s, lhs, s1)?;
-            get_into(s, rhs, s0)?;
-            emit(
-                s,
-                MachOp::AluRR {
-                    op: AluOp::And,
-                    dst: s0,
-                    src: s1,
-                },
-            );
-            emit(
-                s,
-                MachOp::AluRI {
-                    op: AluOp::And,
-                    dst: s0,
-                    imm: 15,
-                },
-            );
-            emit(s, MachOp::CmpRI { a: s0, imm: 15 });
-            emit(
-                s,
-                MachOp::Jcc {
-                    cond: Cond::Ne,
-                    label: lslow,
-                },
-            );
-            get_into(s, rhs, s0)?;
-            emit(s, MachOp::CmpRR { a: s1, b: s0 });
-        }
-    }
+    let folded = folded_term_cmp(s.f, &s.plan.consts, ins, true);
+    emit_small_term_lt(s, lhs, rhs, folded, lslow)?;
     emit(s, MachOp::Label(lflags));
     s.in_cold = true;
     emit(s, MachOp::Label(lslow));
@@ -2962,14 +3328,8 @@ fn call_rt_preserving(
 ) -> Result<u8, CompileError> {
     emit_saves(s, regs);
     call_rt(s, sym, args, sp)?;
-    let cret = s.ri.cret;
-    let res_reg = if regs_contains(regs, cret) {
-        let s0 = s.ri.s0;
-        emit(s, MachOp::MovRR { dst: s0, src: cret });
-        s0
-    } else {
-        cret
-    };
+    let scratch = s.ri.s0;
+    let res_reg = preserve_call_result(s, regs, scratch);
     emit_restores(s, regs);
     Ok(res_reg)
 }
@@ -2986,11 +3346,113 @@ fn call_bif_cmp_compact(
     let sp = next_safepoint(s);
     let a1 = rt_val(s, lhs);
     let a2 = rt_val(s, rhs);
-    let exact = if mode == TermCmp::Exact { 1 } else { 0 };
+    let exact = cmp_exact_flag(mode);
     emit_saves(s, regs);
     call_rt(s, RtSym::BifCmp, &[RtArg::Ctx, a1, a2, RtArg::Imm(exact)], sp)?;
     emit(s, MachOp::CmpRI { a: s.ri.cret, imm: 0 });
     Ok(())
+}
+
+fn cmp_exact_flag(mode: TermCmp) -> u64 {
+    match mode {
+        TermCmp::Exact => 1,
+        _ => 0,
+    }
+}
+
+fn term_arith_symbol(op: AluOp) -> RtSym {
+    match op {
+        AluOp::Add => RtSym::BifAdd,
+        AluOp::Sub => RtSym::BifSub,
+        _ => RtSym::BifMul,
+    }
+}
+
+fn folded_arith_operand(
+    f: &SsaFunction,
+    consts: &[Option<u64>],
+    ins: &SsaInstr,
+    op: AluOp,
+) -> Option<(ValId, i32)> {
+    match op {
+        AluOp::Mul => None,
+        _ => folded_operand(f, consts, ins),
+    }
+}
+
+fn overflow_label(s: &mut Sel, overflow: Option<BlockId>) -> u32 {
+    match overflow {
+        Some(block) => block.0,
+        None => new_label(s),
+    }
+}
+
+fn emit_tagged_arith(s: &mut Sel, op: AluOp, s0: u8, s1: u8, slow: u32) -> u8 {
+    match op {
+        AluOp::Add => {
+            emit(
+                s,
+                MachOp::AluRR {
+                    op: AluOp::Add,
+                    dst: s0,
+                    src: s1,
+                },
+            );
+            emit(
+                s,
+                MachOp::Jcc {
+                    cond: Cond::Ovf,
+                    label: slow,
+                },
+            );
+            s0
+        }
+        AluOp::Sub => {
+            emit(
+                s,
+                MachOp::AluRR {
+                    op: AluOp::Sub,
+                    dst: s1,
+                    src: s0,
+                },
+            );
+            emit(
+                s,
+                MachOp::Jcc {
+                    cond: Cond::Ovf,
+                    label: slow,
+                },
+            );
+            s1
+        }
+        _ => {
+            emit(
+                s,
+                MachOp::Shift {
+                    op: ShiftOp::Sar,
+                    dst: s1,
+                    amt: 4,
+                },
+            );
+            emit(s, MachOp::MulOvf { dst: s1, src: s0 });
+            emit(
+                s,
+                MachOp::Jcc {
+                    cond: Cond::MulOvf,
+                    label: slow,
+                },
+            );
+            emit(
+                s,
+                MachOp::AluRI {
+                    op: AluOp::Or,
+                    dst: s1,
+                    imm: 15,
+                },
+            );
+            s1
+        }
+    }
 }
 
 fn sel_arith_term(
@@ -3002,18 +3464,12 @@ fn sel_arith_term(
     rhs: ValId,
     overflow: Option<BlockId>,
 ) -> Result<(), CompileError> {
-    require(
-        vtype(s, lhs) == ValType::Term && vtype(s, rhs) == ValType::Term,
-        "Term arithmetic on non-Term",
-    )?;
+    require(vtype(s, lhs) == ValType::Term, "Term arithmetic on non-Term")?;
+    require(vtype(s, rhs) == ValType::Term, "Term arithmetic on non-Term")?;
     let s0 = s.ri.s0;
     let s1 = s.ri.s1;
     if s.compact_cold && overflow.is_none() {
-        let sym = match op {
-            AluOp::Add => RtSym::BifAdd,
-            AluOp::Sub => RtSym::BifSub,
-            _ => RtSym::BifMul,
-        };
+        let sym = term_arith_symbol(op);
         let sp = next_safepoint(s);
         let regs = cold_live_regs(s);
         let a1 = rt_val(s, lhs);
@@ -3022,14 +3478,8 @@ fn sel_arith_term(
         exc_check(s, Some(res_reg), None);
         return put(s, dst, res_reg);
     }
-    let slow = match overflow {
-        Some(bb) => bb.0,
-        None => new_label(s),
-    };
-    let folded = match op {
-        AluOp::Mul => None,
-        _ => folded_operand(s.f, &s.plan.consts, ins),
-    };
+    let slow = overflow_label(s, overflow);
+    let folded = folded_arith_operand(s.f, &s.plan.consts, ins, op);
     let res = match folded {
         Some((_, imm)) => {
             // Constant small addend: tag-check the variable operand only.
@@ -3097,82 +3547,14 @@ fn sel_arith_term(
                     imm: 15,
                 },
             );
-            match op {
-                AluOp::Add => {
-                    emit(
-                        s,
-                        MachOp::AluRR {
-                            op: AluOp::Add,
-                            dst: s0,
-                            src: s1,
-                        },
-                    );
-                    emit(
-                        s,
-                        MachOp::Jcc {
-                            cond: Cond::Ovf,
-                            label: slow,
-                        },
-                    );
-                    s0
-                }
-                AluOp::Sub => {
-                    emit(
-                        s,
-                        MachOp::AluRR {
-                            op: AluOp::Sub,
-                            dst: s1,
-                            src: s0,
-                        },
-                    );
-                    emit(
-                        s,
-                        MachOp::Jcc {
-                            cond: Cond::Ovf,
-                            label: slow,
-                        },
-                    );
-                    s1
-                }
-                _ => {
-                    emit(
-                        s,
-                        MachOp::Shift {
-                            op: ShiftOp::Sar,
-                            dst: s1,
-                            amt: 4,
-                        },
-                    );
-                    emit(s, MachOp::MulOvf { dst: s1, src: s0 });
-                    emit(
-                        s,
-                        MachOp::Jcc {
-                            cond: Cond::MulOvf,
-                            label: slow,
-                        },
-                    );
-                    emit(
-                        s,
-                        MachOp::AluRI {
-                            op: AluOp::Or,
-                            dst: s1,
-                            imm: 15,
-                        },
-                    );
-                    s1
-                }
-            }
+            emit_tagged_arith(s, op, s0, s1, slow)
         }
     };
     put(s, dst, res)?;
     if overflow.is_none() {
         let done = new_label(s);
         emit(s, MachOp::Label(done));
-        let sym = match op {
-            AluOp::Add => RtSym::BifAdd,
-            AluOp::Sub => RtSym::BifSub,
-            _ => RtSym::BifMul,
-        };
+        let sym = term_arith_symbol(op);
         let sp = next_safepoint(s);
         let regs = cold_live_regs(s);
         let a1 = rt_val(s, lhs);
@@ -3181,13 +3563,7 @@ fn sel_arith_term(
         emit(s, MachOp::Label(slow));
         emit_saves(s, &regs);
         call_rt(s, sym, &[RtArg::Ctx, a1, a2], sp)?;
-        let cret = s.ri.cret;
-        let res_reg = if regs_contains(&regs, cret) {
-            emit(s, MachOp::MovRR { dst: s0, src: cret });
-            s0
-        } else {
-            cret
-        };
+        let res_reg = preserve_call_result(s, &regs, s0);
         emit_restores(s, &regs);
         exc_check(s, Some(res_reg), None);
         put(s, dst, res_reg)?;
@@ -3195,6 +3571,65 @@ fn sel_arith_term(
         s.in_cold = false;
     }
     Ok(())
+}
+
+fn preserve_call_result(s: &mut Sel, saved: &[u8], scratch: u8) -> u8 {
+    preserve_return_register(s, saved, s.ri.cret, scratch)
+}
+
+fn preserve_return_register(s: &mut Sel, saved: &[u8], result: u8, scratch: u8) -> u8 {
+    if !regs_contains(saved, result) {
+        return result;
+    }
+    emit(s, MachOp::MovRR { dst: scratch, src: result });
+    scratch
+}
+
+fn add_in_place_rhs(op: AluOp, dst: MLoc, rhs: MLoc, distinct: bool) -> Option<u8> {
+    match (op, dst) {
+        (AluOp::Add, MLoc::Reg(reg)) if distinct && rhs == MLoc::Reg(reg) => Some(reg),
+        _ => None,
+    }
+}
+
+fn arithmetic_work_reg(dst: MLoc, rhs: MLoc, same_input: bool, scratch: u8) -> u8 {
+    match dst {
+        MLoc::Reg(reg) if rhs != MLoc::Reg(reg) || same_input => reg,
+        _ => scratch,
+    }
+}
+
+fn i64_register_arithmetic(op: AluOp, dst: u8, src: u8, checked: bool) -> MachOp {
+    match (op, checked) {
+        (AluOp::Mul, true) => MachOp::MulOvf { dst, src },
+        _ => MachOp::AluRR { op, dst, src },
+    }
+}
+
+fn location_register_or(location: MLoc, scratch: u8) -> u8 {
+    match location {
+        MLoc::Reg(reg) => reg,
+        _ => scratch,
+    }
+}
+
+/// An unchecked `x +/- imm` into another register can use one three-address `lea`
+/// (x86-64) or `add|sub #imm` (AArch64).
+fn i64_immediate_lea(op: AluOp, imm: i32, dst: MLoc, lhs: MLoc, checked: bool) -> Option<MachOp> {
+    if checked {
+        return None;
+    }
+    let off = match op {
+        AluOp::Add => imm,
+        AluOp::Sub if imm != i32::MIN => -imm,
+        _ => return None,
+    };
+    match (dst, lhs) {
+        (MLoc::Reg(dst), MLoc::Reg(base)) if dst != base && off > -4096 && off < 4096 => {
+            Some(MachOp::Lea { dst, base, off })
+        }
+        _ => None,
+    }
 }
 
 fn sel_arith_i64(
@@ -3206,45 +3641,22 @@ fn sel_arith_i64(
     rhs: ValId,
     overflow: Option<BlockId>,
 ) -> Result<(), CompileError> {
-    require(
-        vtype(s, lhs) == ValType::I64
-            && vtype(s, rhs) == ValType::I64
-            && vtype(s, dst) == ValType::I64,
-        "I64 arithmetic on non-I64",
-    )?;
+    require(vtype(s, lhs) == ValType::I64, "I64 arithmetic on non-I64")?;
+    require(vtype(s, rhs) == ValType::I64, "I64 arithmetic on non-I64")?;
+    require(vtype(s, dst) == ValType::I64, "I64 arithmetic on non-I64")?;
     let s0 = s.ri.s0;
     let s1 = s.ri.s1;
     let dloc = vloc(s, dst)?;
-    let folded = match op {
-        AluOp::Mul => None,
-        _ => folded_operand(s.f, &s.plan.consts, ins),
-    };
+    let folded = folded_arith_operand(s.f, &s.plan.consts, ins, op);
     let mut work = s1;
     let lloc = vloc(s, lhs)?;
     match folded {
         Some((_, imm)) => {
-            // Unchecked `x +/- imm` into another register: one three-address `lea` (x86-64)
-            // / `add|sub #imm` (AArch64) instead of `mov` + ALU op.
-            let lea_off = match op {
-                AluOp::Add => Some(imm),
-                AluOp::Sub => {
-                    if imm == i32::MIN {
-                        None
-                    } else {
-                        Some(-imm)
-                    }
-                }
-                _ => None,
-            };
-            if let (None, Some(off), MLoc::Reg(d), MLoc::Reg(l)) = (overflow, lea_off, dloc, lloc) {
-                if d != l && (off > -4096 && off < 4096) {
-                    emit(s, MachOp::Lea { dst: d, base: l, off });
-                    return Ok(());
-                }
+            if let Some(lea) = i64_immediate_lea(op, imm, dloc, lloc, overflow.is_some()) {
+                emit(s, lea);
+                return Ok(());
             }
-            if let MLoc::Reg(d) = dloc {
-                work = d;
-            }
+            work = location_register_or(dloc, work);
             get_into(s, lhs, work)?;
             emit(s, MachOp::AluRI { op, dst: work, imm });
         }
@@ -3253,67 +3665,61 @@ fn sel_arith_i64(
             // Commutative `Add` whose destination shares the register of `rhs` (dead after this
             // instruction, also on the overflow exit, or the allocation would be rejected):
             // `dst += lhs` in place.
-            let in_place_rhs = match (op, dloc) {
-                (AluOp::Add, MLoc::Reg(d)) => rloc == MLoc::Reg(d) && lhs != rhs,
-                _ => false,
-            };
-            if in_place_rhs {
-                if let MLoc::Reg(d) = dloc {
-                    let lb = get(s, lhs, s0)?;
-                    emit(s, MachOp::AluRR { op, dst: d, src: lb });
-                    if let Some(bb) = overflow {
-                        emit(s, MachOp::Jcc { cond: Cond::Ovf, label: bb.0 });
-                    }
-                    return Ok(());
-                }
+            if let Some(d) = add_in_place_rhs(op, dloc, rloc, lhs != rhs) {
+                let lb = get(s, lhs, s0)?;
+                emit(s, MachOp::AluRR { op, dst: d, src: lb });
+                emit_i64_overflow(s, op, overflow);
+                return Ok(());
             }
-            if let MLoc::Reg(d) = dloc {
-                if rloc != MLoc::Reg(d) || lhs == rhs {
-                    work = d;
-                }
-            }
+            work = arithmetic_work_reg(dloc, rloc, lhs == rhs, work);
             get_into(s, lhs, work)?;
             let rb = get(s, rhs, s0)?;
-            match op {
-                AluOp::Mul => {
-                    if overflow.is_some() {
-                        emit(s, MachOp::MulOvf { dst: work, src: rb });
-                    } else {
-                        emit(
-                            s,
-                            MachOp::AluRR {
-                                op: AluOp::Mul,
-                                dst: work,
-                                src: rb,
-                            },
-                        );
-                    }
-                }
-                _ => emit(
-                    s,
-                    MachOp::AluRR {
-                        op,
-                        dst: work,
-                        src: rb,
-                    },
-                ),
-            }
+            emit(s, i64_register_arithmetic(op, work, rb, overflow.is_some()));
         }
     }
+    emit_i64_overflow(s, op, overflow);
+    put(s, dst, work)
+}
+
+fn i64_overflow_cond(op: AluOp) -> Cond {
+    match op {
+        AluOp::Mul => Cond::MulOvf,
+        _ => Cond::Ovf,
+    }
+}
+
+fn emit_i64_overflow(s: &mut Sel, op: AluOp, overflow: Option<BlockId>) {
     if let Some(bb) = overflow {
-        let c = match op {
-            AluOp::Mul => Cond::MulOvf,
-            _ => Cond::Ovf,
-        };
+        emit(s, MachOp::Jcc { cond: i64_overflow_cond(op), label: bb.0 });
+    }
+}
+
+fn term_divrem_symbol(rem: bool) -> RtSym {
+    if rem { RtSym::BifRem } else { RtSym::BifDiv }
+}
+
+fn emit_div_minus_one(s: &mut Sel, rem: bool, s0: u8, s1: u8, fail: BlockId) {
+    if rem {
+        emit(s, MachOp::MovRI { dst: s0, imm: 0 });
+    } else {
+        emit(s, MachOp::MovRI { dst: s1, imm: 0 });
+        emit(
+            s,
+            MachOp::AluRR {
+                op: AluOp::Sub,
+                dst: s1,
+                src: s0,
+            },
+        );
         emit(
             s,
             MachOp::Jcc {
-                cond: c,
-                label: bb.0,
+                cond: Cond::Ovf,
+                label: fail.0,
             },
         );
+        emit(s, MachOp::MovRR { dst: s0, src: s1 });
     }
-    put(s, dst, work)
 }
 
 fn sel_divrem(
@@ -3328,10 +3734,8 @@ fn sel_divrem(
     let s1 = s.ri.s1;
     match vtype(s, dst) {
         ValType::I64 => {
-            require(
-                vtype(s, lhs) == ValType::I64 && vtype(s, rhs) == ValType::I64,
-                "I64 division on non-I64",
-            )?;
+            require(vtype(s, lhs) == ValType::I64, "I64 division on non-I64")?;
+            require(vtype(s, rhs) == ValType::I64, "I64 division on non-I64")?;
             get_into(s, lhs, s0)?;
             get_into(s, rhs, s1)?;
             emit(s, MachOp::CmpRI { a: s1, imm: 0 });
@@ -3352,27 +3756,7 @@ fn sel_divrem(
                     label: ldiv,
                 },
             );
-            if rem {
-                emit(s, MachOp::MovRI { dst: s0, imm: 0 });
-            } else {
-                emit(s, MachOp::MovRI { dst: s1, imm: 0 });
-                emit(
-                    s,
-                    MachOp::AluRR {
-                        op: AluOp::Sub,
-                        dst: s1,
-                        src: s0,
-                    },
-                );
-                emit(
-                    s,
-                    MachOp::Jcc {
-                        cond: Cond::Ovf,
-                        label: fail.0,
-                    },
-                );
-                emit(s, MachOp::MovRR { dst: s0, src: s1 });
-            }
+            emit_div_minus_one(s, rem, s0, s1, fail);
             emit(s, MachOp::Jmp { label: ldone });
             emit(s, MachOp::Label(ldiv));
             emit(s, MachOp::DivRem { rem });
@@ -3381,11 +3765,12 @@ fn sel_divrem(
         }
         ValType::Term => {
             require(
-                vtype(s, lhs) == ValType::Term && vtype(s, rhs) == ValType::Term,
+                vtype(s, lhs) == ValType::Term,
                 "Term division on non-Term",
             )?;
+            require(vtype(s, rhs) == ValType::Term, "Term division on non-Term")?;
             let sp = next_safepoint(s);
-            let sym = if rem { RtSym::BifRem } else { RtSym::BifDiv };
+            let sym = term_divrem_symbol(rem);
             let a1 = rt_val(s, lhs);
             let a2 = rt_val(s, rhs);
             call_rt(s, sym, &[RtArg::Ctx, a1, a2], sp)?;
@@ -3411,6 +3796,29 @@ fn sel_divrem(
     }
 }
 
+fn emit_bool_cmp(s: &mut Sel, ins: &SsaInstr, dst: ValId) -> Result<(), CompileError> {
+    let scratch = s.ri.s0;
+    let cond = emit_compare(s, ins)?;
+    emit(s, MachOp::SetCC { cond, dst: scratch });
+    finish_bool(s, dst, scratch)
+}
+
+fn folded_term_cmp(
+    f: &SsaFunction, consts: &[Option<u64>], ins: &SsaInstr, lt: bool,
+) -> Option<i32> {
+    if !lt {
+        return None;
+    }
+    match folded_operand(f, consts, ins) {
+        Some((_, imm)) => Some(imm),
+        None => None,
+    }
+}
+
+fn term_cmp_mode(lt: bool) -> TermCmp {
+    if lt { TermCmp::Lt } else { TermCmp::Exact }
+}
+
 fn sel_cmp(
     s: &mut Sel,
     ins: &SsaInstr,
@@ -3419,7 +3827,6 @@ fn sel_cmp(
     lhs: ValId,
     rhs: ValId,
 ) -> Result<(), CompileError> {
-    let s0 = s.ri.s0;
     let tl = vtype(s, lhs);
     let tr = vtype(s, rhs);
     if tl == ValType::F64 || tr == ValType::F64 {
@@ -3427,29 +3834,19 @@ fn sel_cmp(
             "unboxed float comparison is not supported by the backend",
         ));
     }
-    if tl != ValType::Term && tr != ValType::Term {
-        let c = emit_compare(s, ins)?;
-        emit(s, MachOp::SetCC { cond: c, dst: s0 });
-        return finish_bool(s, dst, s0);
+    let lhs_is_term = tl == ValType::Term;
+    let rhs_is_term = tr == ValType::Term;
+    if !lhs_is_term && !rhs_is_term {
+        return emit_bool_cmp(s, ins, dst);
     }
-    require(
-        tl == ValType::Term && tr == ValType::Term,
-        "comparison of Term with unboxed value",
-    )?;
+    if lhs_is_term != rhs_is_term {
+        return Err(err("comparison of Term with unboxed value"));
+    }
     if !lt && term_eq_is_pure(s.f, &s.plan.consts, ins) {
-        let c = emit_compare(s, ins)?;
-        emit(s, MachOp::SetCC { cond: c, dst: s0 });
-        return finish_bool(s, dst, s0);
+        return emit_bool_cmp(s, ins, dst);
     }
-    let folded = if lt {
-        match folded_operand(s.f, &s.plan.consts, ins) {
-            Some((_, imm)) => Some(imm),
-            None => None,
-        }
-    } else {
-        None
-    };
-    let mode = if lt { TermCmp::Lt } else { TermCmp::Exact };
+    let folded = folded_term_cmp(s.f, &s.plan.consts, ins, lt);
+    let mode = term_cmp_mode(lt);
     sel_term_cmp(s, mode, false, dst, lhs, rhs, folded)
 }
 
@@ -3555,160 +3952,142 @@ fn sel_term_cmp(
     rhs: ValId,
     folded: Option<i32>,
 ) -> Result<(), CompileError> {
-    let s0 = s.ri.s0;
-    let s1 = s.ri.s1;
-    let cret = s.ri.cret;
     if s.compact_cold {
-        let regs = cold_live_bif_cmp_regs(s);
-        call_bif_cmp_compact(s, lhs, rhs, mode, &regs)?;
-        let cond = match (mode, negate) {
-            (TermCmp::Lt, false) => Cond::Lt,
-            (TermCmp::Lt, true) => Cond::Ge,
-            (_, false) => Cond::Eq,
-            (_, true) => Cond::Ne,
-        };
-        emit(s, MachOp::SetCC { cond, dst: s0 });
-        emit_restores(s, &regs);
-        return finish_bool(s, dst, s0);
+        return sel_compact_term_cmp(s, mode, negate, dst, lhs, rhs);
     }
+    let s0 = s.ri.s0;
+    let cret = s.ri.cret;
     let lbool = new_label(s);
     let lslow = new_label(s);
     let sp = next_safepoint(s);
     let regs = cold_live_bif_cmp_regs(s);
     let a1 = rt_val(s, lhs);
     let a2 = rt_val(s, rhs);
-    let exact = if mode == TermCmp::Exact { 1 } else { 0 };
-    if mode == TermCmp::Lt {
-        match folded {
-            Some(imm) => {
-                get_into(s, lhs, s1)?;
-                emit(s, MachOp::MovRR { dst: s0, src: s1 });
-                emit(
-                    s,
-                    MachOp::AluRI {
-                        op: AluOp::And,
-                        dst: s0,
-                        imm: 15,
-                    },
-                );
-                emit(s, MachOp::CmpRI { a: s0, imm: 15 });
-                emit(
-                    s,
-                    MachOp::Jcc {
-                        cond: Cond::Ne,
-                        label: lslow,
-                    },
-                );
-                emit(s, MachOp::CmpRI { a: s1, imm });
-            }
-            None => {
-                get_into(s, lhs, s1)?;
-                get_into(s, rhs, s0)?;
-                emit(
-                    s,
-                    MachOp::AluRR {
-                        op: AluOp::And,
-                        dst: s0,
-                        src: s1,
-                    },
-                );
-                emit(
-                    s,
-                    MachOp::AluRI {
-                        op: AluOp::And,
-                        dst: s0,
-                        imm: 15,
-                    },
-                );
-                emit(s, MachOp::CmpRI { a: s0, imm: 15 });
-                emit(
-                    s,
-                    MachOp::Jcc {
-                        cond: Cond::Ne,
-                        label: lslow,
-                    },
-                );
-                get_into(s, rhs, s0)?;
-                emit(s, MachOp::CmpRR { a: s1, b: s0 });
-            }
+    let cond = match mode {
+        TermCmp::Lt => {
+            emit_small_term_lt(s, lhs, rhs, folded, lslow)?;
+            emit(s, MachOp::SetCC { cond: Cond::Lt, dst: s0 });
+            Cond::Lt
         }
-        emit(
-            s,
-            MachOp::SetCC {
-                cond: Cond::Lt,
-                dst: s0,
-            },
-        );
-        emit(s, MachOp::Label(lbool));
-        if negate {
+        _ => {
+            let ltrue = new_label(s);
+            let lfalse = new_label(s);
+            equality_tests(s, mode, lhs, rhs, ltrue, lfalse, lslow)?;
+            emit(s, MachOp::Label(ltrue));
+            emit(s, MachOp::MovRI { dst: s0, imm: 1 });
+            emit(s, MachOp::Jmp { label: lbool });
+            emit(s, MachOp::Label(lfalse));
+            emit(s, MachOp::MovRI { dst: s0, imm: 0 });
+            Cond::Eq
+        }
+    };
+    emit(s, MachOp::Label(lbool));
+    emit_term_cmp_negation(s, s0, negate);
+    finish_bool(s, dst, s0)?;
+    s.in_cold = true;
+    emit(s, MachOp::Label(lslow));
+    emit_saves(s, &regs);
+    let exact = cmp_exact_flag(mode);
+    call_rt(s, RtSym::BifCmp, &[RtArg::Ctx, a1, a2, RtArg::Imm(exact)], sp)?;
+    emit(s, MachOp::CmpRI { a: cret, imm: 0 });
+    emit(s, MachOp::SetCC { cond, dst: s0 });
+    emit_restores(s, &regs);
+    emit(s, MachOp::Jmp { label: lbool });
+    s.in_cold = false;
+    Ok(())
+}
+
+fn emit_term_cmp_negation(s: &mut Sel, dst: u8, negate: bool) {
+    if negate {
+        emit(s, MachOp::AluRI { op: AluOp::Xor, dst, imm: 1 });
+    }
+}
+
+fn emit_small_term_lt(
+    s: &mut Sel,
+    lhs: ValId,
+    rhs: ValId,
+    folded: Option<i32>,
+    lslow: u32,
+) -> Result<(), CompileError> {
+    let s0 = s.ri.s0;
+    let s1 = s.ri.s1;
+    match folded {
+        Some(imm) => {
+            get_into(s, lhs, s1)?;
+            emit(s, MachOp::MovRR { dst: s0, src: s1 });
             emit(
                 s,
                 MachOp::AluRI {
-                    op: AluOp::Xor,
+                    op: AluOp::And,
                     dst: s0,
-                    imm: 1,
+                    imm: 15,
                 },
             );
+            emit(s, MachOp::CmpRI { a: s0, imm: 15 });
+            emit(
+                s,
+                MachOp::Jcc {
+                    cond: Cond::Ne,
+                    label: lslow,
+                },
+            );
+            emit(s, MachOp::CmpRI { a: s1, imm });
         }
-        finish_bool(s, dst, s0)?;
-        s.in_cold = true;
-        emit(s, MachOp::Label(lslow));
-        emit_saves(s, &regs);
-        call_rt(s, RtSym::BifCmp, &[RtArg::Ctx, a1, a2, RtArg::Imm(0)], sp)?;
-        emit(s, MachOp::CmpRI { a: cret, imm: 0 });
-        emit(
-            s,
-            MachOp::SetCC {
-                cond: Cond::Lt,
-                dst: s0,
-            },
-        );
-        emit_restores(s, &regs);
-        emit(s, MachOp::Jmp { label: lbool });
-        s.in_cold = false;
-    } else {
-        let ltrue = new_label(s);
-        let lfalse = new_label(s);
-        equality_tests(s, mode, lhs, rhs, ltrue, lfalse, lslow)?;
-        emit(s, MachOp::Label(ltrue));
-        emit(s, MachOp::MovRI { dst: s0, imm: 1 });
-        emit(s, MachOp::Jmp { label: lbool });
-        emit(s, MachOp::Label(lfalse));
-        emit(s, MachOp::MovRI { dst: s0, imm: 0 });
-        emit(s, MachOp::Label(lbool));
-        if negate {
+        None => {
+            get_into(s, lhs, s1)?;
+            get_into(s, rhs, s0)?;
+            emit(
+                s,
+                MachOp::AluRR {
+                    op: AluOp::And,
+                    dst: s0,
+                    src: s1,
+                },
+            );
             emit(
                 s,
                 MachOp::AluRI {
-                    op: AluOp::Xor,
+                    op: AluOp::And,
                     dst: s0,
-                    imm: 1,
+                    imm: 15,
                 },
             );
+            emit(s, MachOp::CmpRI { a: s0, imm: 15 });
+            emit(
+                s,
+                MachOp::Jcc {
+                    cond: Cond::Ne,
+                    label: lslow,
+                },
+            );
+            get_into(s, rhs, s0)?;
+            emit(s, MachOp::CmpRR { a: s1, b: s0 });
         }
-        finish_bool(s, dst, s0)?;
-        s.in_cold = true;
-        emit(s, MachOp::Label(lslow));
-        emit_saves(s, &regs);
-        call_rt(
-            s,
-            RtSym::BifCmp,
-            &[RtArg::Ctx, a1, a2, RtArg::Imm(exact)],
-            sp,
-        )?;
-        emit(s, MachOp::CmpRI { a: cret, imm: 0 });
-        emit(
-            s,
-            MachOp::SetCC {
-                cond: Cond::Eq,
-                dst: s0,
-            },
-        );
-        emit_restores(s, &regs);
-        emit(s, MachOp::Jmp { label: lbool });
-        s.in_cold = false;
     }
     Ok(())
+}
+
+fn sel_compact_term_cmp(
+    s: &mut Sel,
+    mode: TermCmp,
+    negate: bool,
+    dst: ValId,
+    lhs: ValId,
+    rhs: ValId,
+) -> Result<(), CompileError> {
+    let cond = match (mode, negate) {
+        (TermCmp::Lt, false) => Cond::Lt,
+        (TermCmp::Lt, true) => Cond::Ge,
+        (_, false) => Cond::Eq,
+        (_, true) => Cond::Ne,
+    };
+    let regs = cold_live_bif_cmp_regs(s);
+    call_bif_cmp_compact(s, lhs, rhs, mode, &regs)?;
+    let scratch = s.ri.s0;
+    emit(s, MachOp::SetCC { cond, dst: scratch });
+    emit_restores(s, &regs);
+    finish_bool(s, dst, scratch)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -3721,32 +4100,79 @@ fn store_xargs(s: &mut Sel, args: &[ValId]) -> Result<(), CompileError> {
         args.len() <= CTX_X_MAX_ARGS,
         "dynamic call arity exceeds the x register file",
     )?;
-    let s0 = s.ri.s0;
-    let ctx = s.ri.ctx;
+    let regs = MoveRegs::new(&s.ri);
+    if s.in_cold {
+        store_xargs_into(&mut s.cold, &s.locs, &s.plan.skip_def, &s.plan.consts, args, regs)
+    } else {
+        store_xargs_into(&mut s.ops, &s.locs, &s.plan.skip_def, &s.plan.consts, args, regs)
+    }
+}
+
+fn store_xargs_into(
+    ops: &mut Vec<MachOp>,
+    locs: &[Option<PhysLoc>],
+    skip_def: &[bool],
+    consts: &[Option<u64>],
+    args: &[ValId],
+    regs: MoveRegs,
+) -> Result<(), CompileError> {
+    let MoveRegs { sp, ctx, s0, s1 } = regs;
     let mut i = 0;
     while i < args.len() {
-        let r = get(s, args[i], s0)?;
-        if i < CTX_X_REG_COUNT {
-            emit(
-                s,
-                MachOp::Store {
-                    src: r,
-                    base: ctx,
-                    off: CTX_OFF_X_REGS + 8 * (i as i32),
-                },
-            );
-        } else {
-            store_x_extra(s, r, 8 * ((i - CTX_X_REG_COUNT) as i32));
-        }
+        let src = get_into_ops(ops, locs, skip_def, consts, args[i], s0, (sp, s0))?;
+        store_xarg_at(ops, ctx, s1, src, i);
         i += 1;
     }
     Ok(())
+}
+
+fn store_xarg_at(ops: &mut Vec<MachOp>, ctx: u8, s1: u8, src: u8, index: usize) {
+    if index < CTX_X_REG_COUNT {
+        ops.push(MachOp::Store { src, base: ctx, off: CTX_OFF_X_REGS + 8 * (index as i32) });
+    } else {
+        store_x_extra_into(ops, ctx, s1, src, 8 * ((index - CTX_X_REG_COUNT) as i32));
+    }
 }
 
 fn exc_target(s: &Sel, exc: Option<BlockId>) -> u32 {
     match exc {
         Some(bb) => bb.0,
         None => s.propagate,
+    }
+}
+
+fn exception_restore_label(s: &mut Sel, target: u32, needs_restore: bool) -> u32 {
+    if needs_restore { new_label(s) } else { target }
+}
+
+fn emit_shared_restore_label(s: &mut Sel, exception: u32, target: u32, saved: usize) -> Option<u32> {
+    if exception == target || saved < 2 {
+        return None;
+    }
+    let label = new_label(s);
+    emit(s, MachOp::Label(label));
+    Some(label)
+}
+
+fn emit_bif_exception_restore(
+    s: &mut Sel,
+    exception: u32,
+    target: u32,
+    shared: Option<u32>,
+    saved: &[u8],
+    result: u8,
+) {
+    if exception == target {
+        return;
+    }
+    s.in_cold = true;
+    emit(s, MachOp::Label(exception));
+    if let Some(label) = shared {
+        emit(s, MachOp::MovRI { dst: result, imm: TERM_THE_NON_VALUE });
+        emit(s, MachOp::Jmp { label });
+    } else {
+        emit_restores(s, saved);
+        emit(s, MachOp::Jmp { label: target });
     }
 }
 
@@ -3761,10 +4187,8 @@ fn sel_dyn_call(
     exc: Option<BlockId>,
     dst: ValId,
 ) -> Result<(), CompileError> {
-    require(
-        vtype(s, dst) == ValType::Term && all_type(s, args, ValType::Term),
-        "dynamic call operands must be Term",
-    )?;
+    require(vtype(s, dst) == ValType::Term, "dynamic call operands must be Term")?;
+    require(all_type(&s.f.val_types, args, ValType::Term), "dynamic call operands must be Term")?;
     store_xargs(s, args)?;
     let sp1 = next_safepoint(s);
     call_rt(s, resolver, rt_args, sp1)?;
@@ -3799,13 +4223,11 @@ fn sel_dyn_tail(
     args: &[ValId],
 ) -> Result<(), CompileError> {
     require(
-        all_type(s, args, ValType::Term),
+        all_type(&s.f.val_types, args, ValType::Term),
         "dynamic tail call operands must be Term",
     )?;
-    require(
-        s.f.ret_types.len() == 1 && s.f.ret_types[0] == ValType::Term,
-        "dynamic tail call from non-Term function",
-    )?;
+    require(s.f.ret_types.len() == 1, "dynamic tail call from non-Term function")?;
+    require(first_return_is_term(&s.f.ret_types), "dynamic tail call from non-Term function")?;
     store_xargs(s, args)?;
     let sp = next_safepoint(s);
     call_rt(s, resolver, rt_args, sp)?;
@@ -3870,10 +4292,8 @@ fn sel_make_fun(
         total >= free.len() && total < CTX_X_MAX_ARGS,
         "MakeFun arity mismatch",
     )?;
-    require(
-        vtype(s, dst) == ValType::Term && all_type(s, free, ValType::Term),
-        "MakeFun operands must be Term",
-    )?;
+    require(vtype(s, dst) == ValType::Term, "MakeFun operands must be Term")?;
+    require(all_type(&s.f.val_types, free, ValType::Term), "MakeFun operands must be Term")?;
     store_xargs(s, free)?;
     let sp = next_safepoint(s);
     call_rt(
@@ -3940,21 +4360,63 @@ fn sel_prim_staged(
             label: target,
         },
     );
-    let s0 = s.ri.s0;
-    let ctx = s.ri.ctx;
+    load_prim_results(s, dsts, s.ri.s0, s.ri.ctx, None)
+}
+
+fn load_prim_results(
+    s: &mut Sel,
+    dsts: &[ValId],
+    scratch: u8,
+    ctx: u8,
+    skip: Option<usize>,
+) -> Result<(), CompileError> {
+    let ops = if s.in_cold { &mut s.cold } else { &mut s.ops };
+    load_prim_results_into(ops, &s.locs, dsts, (scratch, ctx, s.ri.sp), skip)
+}
+
+fn load_prim_results_into(
+    ops: &mut Vec<MachOp>,
+    locs: &[Option<PhysLoc>],
+    dsts: &[ValId],
+    registers: (u8, u8, u8),
+    skip: Option<usize>,
+) -> Result<(), CompileError> {
+    let mut failure = None;
     let mut i = 0;
     while i < dsts.len() {
-        let d = dst_reg(s, dsts[i], s0)?;
-        emit(
-            s,
-            MachOp::Load {
-                dst: d,
-                base: ctx,
-                off: CTX_OFF_X_REGS + 8 * (i as i32),
-            },
-        );
-        put(s, dsts[i], d)?;
+        if skip == Some(i) {
+            i += 1;
+            continue;
+        }
+        let off = CTX_OFF_X_REGS + 8 * i as i32;
+        let loc = locs[dsts[i].0 as usize];
+        if let Err(error) = load_prim_result_into(ops, loc, registers, off) {
+            failure = Some(error);
+            break;
+        }
         i += 1;
+    }
+    match failure {
+        Some(error) => Err(error),
+        None => Ok(()),
+    }
+}
+
+fn load_prim_result_into(
+    ops: &mut Vec<MachOp>,
+    loc: Option<PhysLoc>,
+    (scratch, ctx, sp): (u8, u8, u8),
+    off: i32,
+) -> Result<(), CompileError> {
+    match loc {
+        Some(PhysLoc::Reg(reg)) => {
+            ops.push(MachOp::Load { dst: reg, base: ctx, off });
+        }
+        Some(PhysLoc::SpillSlot(slot)) => {
+            ops.push(MachOp::Load { dst: scratch, base: ctx, off });
+            ops.push(MachOp::Store { src: scratch, base: sp, off: slot });
+        }
+        None => return Err(err("value without location")),
     }
     Ok(())
 }
@@ -4015,10 +4477,7 @@ fn branch_cond(s: &mut Sel, cond: Cond, yes: u32, no: u32, next: u32) {
 /// preceding `HeapCheck` (`lower_rt::alloc_words`). No runtime call.
 fn sel_float_box(s: &mut Sel, dsts: &[ValId], args: &[ValId]) -> Result<(), CompileError> {
     require(
-        dsts.len() == 1
-            && args.len() == 1
-            && vtype(s, args[0]) == ValType::F64
-            && vtype(s, dsts[0]) == ValType::Term,
+        unary_value_types(&s.f.val_types, dsts, args, ValType::F64, ValType::Term),
         "FloatBox type mismatch",
     )?;
     let s0 = s.ri.s0;
@@ -4080,10 +4539,7 @@ fn sel_float_unbox(
     fail: Option<BlockId>,
 ) -> Result<(), CompileError> {
     require(
-        dsts.len() == 1
-            && args.len() == 1
-            && vtype(s, args[0]) == ValType::Term
-            && vtype(s, dsts[0]) == ValType::F64,
+        unary_value_types(&s.f.val_types, dsts, args, ValType::Term, ValType::F64),
         "FloatUnbox type mismatch",
     )?;
     let s0 = s.ri.s0;
@@ -4228,6 +4684,15 @@ fn jump_if_not_finite(s: &mut Sel, d: u8, lslow: u32) {
     );
 }
 
+fn float_bin_destination(bin: FloatBin, dst: u8, lhs: u8, rhs: u8, scratch: u8) -> u8 {
+    // Two-address x86 form `dst = lhs; dst op= rhs` would clobber `rhs`.
+    match bin {
+        FloatBin::Add | FloatBin::Mul => dst,
+        _ if dst == rhs && dst != lhs => scratch,
+        _ => dst,
+    }
+}
+
 /// `FloatArith`: hardware scalar double arithmetic (`MachOp::FloatBin` / `FloatSqrt` /
 /// `FloatNeg`) on FP registers, then an inline finiteness check. A non-finite result (OTP:
 /// `badarith` on division by zero, overflow to infinity and NaN, e.g. `sqrt` of a negative
@@ -4249,10 +4714,7 @@ fn sel_float_arith(
     };
     let nargs = if unary { 1 } else { 2 };
     require(
-        dsts.len() == 1
-            && args.len() == nargs
-            && all_type(s, args, ValType::F64)
-            && vtype(s, dsts[0]) == ValType::F64,
+        float_arithmetic_types(&s.f.val_types, dsts, args, nargs),
         "FloatArith type mismatch",
     )?;
     let s0 = s.ri.s0;
@@ -4277,12 +4739,7 @@ fn sel_float_arith(
         emit(s, MachOp::FloatSqrt { dst: d, src: a });
     } else {
         let b = fget(s, args[1], fs1)?;
-        let commutes = bin == FloatBin::Add || bin == FloatBin::Mul;
-        if d == b && d != a && !commutes {
-            // Two-address x86 form `d = a; d op= b` would clobber `b`: compute in `fs0`
-            // (`b` is `d`'s own register here, never `fs0`).
-            d = fs0;
-        }
+        d = float_bin_destination(bin, d, a, b, fs0);
         emit(
             s,
             MachOp::FloatBin {
@@ -4347,23 +4804,18 @@ fn sel_float_arith(
 
 /// `dst = (x & mask) == val` test of the Term in `x` through `t`; jumps to `lslow` otherwise.
 fn tag_check(s: &mut Sel, x: u8, t: u8, mask: i32, val: i32, lslow: u32) {
-    emit(s, MachOp::MovRR { dst: t, src: x });
-    emit(
-        s,
-        MachOp::AluRI {
-            op: AluOp::And,
-            dst: t,
-            imm: mask,
-        },
-    );
-    emit(s, MachOp::CmpRI { a: t, imm: val });
-    emit(
-        s,
-        MachOp::Jcc {
-            cond: Cond::Ne,
-            label: lslow,
-        },
-    );
+    if s.in_cold {
+        tag_check_into(&mut s.cold, x, t, mask, val, lslow);
+    } else {
+        tag_check_into(&mut s.ops, x, t, mask, val, lslow);
+    }
+}
+
+fn tag_check_into(ops: &mut Vec<MachOp>, x: u8, t: u8, mask: i32, val: i32, lslow: u32) {
+    ops.push(MachOp::MovRR { dst: t, src: x });
+    ops.push(MachOp::AluRI { op: AluOp::And, dst: t, imm: mask });
+    ops.push(MachOp::CmpRI { a: t, imm: val });
+    ops.push(MachOp::Jcc { cond: Cond::Ne, label: lslow });
 }
 
 /// Boxed term in `x` whose header subtag is `subtag` (else `lslow`); clobbers `t`.
@@ -4412,10 +4864,7 @@ fn sel_float_from_term(
     fail: Option<BlockId>,
 ) -> Result<(), CompileError> {
     require(
-        dsts.len() == 1
-            && args.len() == 1
-            && vtype(s, args[0]) == ValType::Term
-            && vtype(s, dsts[0]) == ValType::F64,
+        unary_value_types(&s.f.val_types, dsts, args, ValType::Term, ValType::F64),
         "FloatFromTerm type mismatch",
     )?;
     let s0 = s.ri.s0;
@@ -4496,6 +4945,27 @@ fn sel_float_from_term(
     Ok(())
 }
 
+fn element_index_scratch(s: &Sel, dst: ValId, tuple: u8, scratch: u8) -> Result<u8, CompileError> {
+    if tuple != scratch {
+        return Ok(scratch);
+    }
+    Ok(location_register_or(vloc(s, dst)?, u8::MAX))
+}
+
+fn emit_size_in_bytes(s: &mut Sel, convert: bool, dst: u8) {
+    if convert {
+        // Bytes rounded up (`byte_size(<<1:3>>) == 1`).
+        emit(s, MachOp::AluRI { op: AluOp::Add, dst, imm: 7 });
+        emit(s, MachOp::Shift { op: ShiftOp::Shr, dst, amt: 3 });
+    }
+}
+
+fn emit_size_in_bits(s: &mut Sel, convert: bool, dst: u8) {
+    if convert {
+        emit(s, MachOp::Shift { op: ShiftOp::Shl, dst, amt: 3 });
+    }
+}
+
 /// Inline fast path of an `InlineBif` into `d`, or `false` when the operands do not leave
 /// enough registers (the caller then always takes the slow path). Every jump to `lslow`
 /// precedes the first write of `d` or of an operand location, so the slow path re-reads
@@ -4507,566 +4977,621 @@ fn bif_fast_path(
     dst: ValId,
     lslow: u32,
 ) -> Result<bool, CompileError> {
+    match bif {
+        InlineBif::Element => return emit_bif_element(s, args, dst, lslow),
+        InlineBif::TupleSize => emit_bif_tuple_size(s, args, dst, lslow)?,
+        InlineBif::Hd => emit_bif_list_access(s, args, dst, lslow, -(TAG_PRIMARY_LIST as i32))?,
+        InlineBif::Tl => emit_bif_list_access(s, args, dst, lslow, 8 - (TAG_PRIMARY_LIST as i32))?,
+        InlineBif::ByteSize | InlineBif::BitSize => emit_bif_size(s, bif, args, dst, lslow)?,
+        InlineBif::MathSqrt => emit_bif_math_sqrt(s, args, dst, lslow)?,
+        InlineBif::Trunc => emit_bif_trunc(s, args, dst, lslow)?,
+        InlineBif::Rem | InlineBif::Div => emit_bif_div_rem(s, bif, args, dst, lslow)?,
+        InlineBif::Band | InlineBif::Bor | InlineBif::Bxor => emit_bif_bitwise(s, bif, args, dst, lslow)?,
+        InlineBif::Bnot => emit_bif_bitwise_not(s, args, dst, lslow)?,
+        InlineBif::Bsl | InlineBif::Bsr => return emit_bif_bit_shift(s, bif, args, dst, lslow),
+    }
+    Ok(true)
+}
+
+fn emit_bif_element(
+    s: &mut Sel,
+    args: &[ValId],
+    dst: ValId,
+    lslow: u32,
+) -> Result<bool, CompileError> {
+    let s0 = s.ri.s0;
+    let s1 = s.ri.s1;
+    // Operands: index `i` (tagged small `16i + 15`) and tuple `t`; temporary `s0`.
+    let t = get(s, args[1], s1)?;
+    let i = match vloc(s, args[0])? {
+        MLoc::Reg(r) => r,
+        _ => {
+            // Spilled index: `s1` if the tuple is in a register, else the result's own
+            // register (distinct from both spilled operands).
+            let spare = element_index_scratch(s, dst, t, s1)?;
+            if spare == u8::MAX {
+                return Ok(false);
+            }
+            get_into(s, args[0], spare)?;
+            spare
+        }
+    };
+    tag_check(s, i, s0, 0xF, 0xF, lslow);
+    boxed_subtag_check(s, t, s0, HDR_TUPLE, lslow);
+    // `1 <= i`: `16i + 15 >= 31` (signed).
+    emit(s, MachOp::CmpRI { a: i, imm: 31 });
+    emit(
+        s,
+        MachOp::Jcc {
+            cond: Cond::Lt,
+            label: lslow,
+        },
+    );
+    // `i <= arity`: `16i + 15 < 16 * arity + 31` (`header >> 2 == 16 * arity`).
+    emit(
+        s,
+        MachOp::Load {
+            dst: s0,
+            base: t,
+            off: -(TAG_PRIMARY_BOXED as i32),
+        },
+    );
+    emit(
+        s,
+        MachOp::Shift {
+            op: ShiftOp::Shr,
+            dst: s0,
+            amt: 2,
+        },
+    );
+    emit(
+        s,
+        MachOp::AluRI {
+            op: AluOp::Add,
+            dst: s0,
+            imm: 31,
+        },
+    );
+    emit(s, MachOp::CmpRR { a: i, b: s0 });
+    emit(
+        s,
+        MachOp::Jcc {
+            cond: Cond::Uge,
+            label: lslow,
+        },
+    );
+    // Element `i` is at `(t - 2) + 8i` = `t + ((16i + 15) >> 1) - 9`.
+    emit(s, MachOp::MovRR { dst: s0, src: i });
+    emit(
+        s,
+        MachOp::Shift {
+            op: ShiftOp::Shr,
+            dst: s0,
+            amt: 1,
+        },
+    );
+    emit(
+        s,
+        MachOp::AluRI {
+            op: AluOp::Sub,
+            dst: s0,
+            imm: 9,
+        },
+    );
+    let d = dst_reg(s, dst, s0)?;
+    emit(
+        s,
+        MachOp::LoadIdx {
+            dst: d,
+            base: t,
+            index: s0,
+            size: 8,
+        },
+    );
+    put(s, dst, d)?;
+    Ok(true)
+}
+
+fn emit_bif_tuple_size(
+    s: &mut Sel,
+    args: &[ValId],
+    dst: ValId,
+    lslow: u32,
+) -> Result<(), CompileError> {
+    let s0 = s.ri.s0;
+    let s1 = s.ri.s1;
+    let t = get(s, args[0], s1)?;
+    boxed_subtag_check(s, t, s0, HDR_TUPLE, lslow);
+    let d = dst_reg(s, dst, s0)?;
+    emit(
+        s,
+        MachOp::Load {
+            dst: d,
+            base: t,
+            off: -(TAG_PRIMARY_BOXED as i32),
+        },
+    );
+    // `header >> 2 == arity << 4`: tag it as a small.
+    emit(
+        s,
+        MachOp::Shift {
+            op: ShiftOp::Shr,
+            dst: d,
+            amt: 2,
+        },
+    );
+    emit(
+        s,
+        MachOp::AluRI {
+            op: AluOp::Or,
+            dst: d,
+            imm: 0xF,
+        },
+    );
+    put(s, dst, d)?;
+    Ok(())
+}
+
+fn emit_bif_list_access(
+    s: &mut Sel,
+    args: &[ValId],
+    dst: ValId,
+    lslow: u32,
+    off: i32,
+) -> Result<(), CompileError> {
+    let s0 = s.ri.s0;
+    let s1 = s.ri.s1;
+    let l = get(s, args[0], s1)?;
+    tag_check(s, l, s0, 3, TAG_PRIMARY_LIST as i32, lslow);
+    let d = dst_reg(s, dst, s0)?;
+    emit(s, MachOp::Load { dst: d, base: l, off });
+    put(s, dst, d)?;
+    Ok(())
+}
+
+fn emit_bif_size(
+    s: &mut Sel,
+    bif: InlineBif,
+    args: &[ValId],
+    dst: ValId,
+    lslow: u32,
+) -> Result<(), CompileError> {
+    let s0 = s.ri.s0;
+    let s1 = s.ri.s1;
+    // `beamrt::binary::parts`: heap / sub binaries hold their size in bits in word 1,
+    // refc binaries their size in bytes.
+    let b = get(s, args[0], s1)?;
+    tag_check(s, b, s0, 3, TAG_PRIMARY_BOXED as i32, lslow);
+    emit(
+        s,
+        MachOp::Load {
+            dst: s0,
+            base: b,
+            off: -(TAG_PRIMARY_BOXED as i32),
+        },
+    );
+    emit(
+        s,
+        MachOp::AluRI {
+            op: AluOp::And,
+            dst: s0,
+            imm: HDR_SUBTAG_MASK as i32,
+        },
+    );
+    let lbits = new_label(s);
+    let lrefc = new_label(s);
+    let ltag = new_label(s);
+    emit(
+        s,
+        MachOp::CmpRI {
+            a: s0,
+            imm: HDR_REFC_BIN as i32,
+        },
+    );
+    emit(
+        s,
+        MachOp::Jcc {
+            cond: Cond::Eq,
+            label: lrefc,
+        },
+    );
+    emit(
+        s,
+        MachOp::CmpRI {
+            a: s0,
+            imm: HDR_HEAP_BIN as i32,
+        },
+    );
+    emit(
+        s,
+        MachOp::Jcc {
+            cond: Cond::Eq,
+            label: lbits,
+        },
+    );
+    emit(
+        s,
+        MachOp::CmpRI {
+            a: s0,
+            imm: HDR_SUB_BIN as i32,
+        },
+    );
+    emit(
+        s,
+        MachOp::Jcc {
+            cond: Cond::Ne,
+            label: lslow,
+        },
+    );
+    let d = dst_reg(s, dst, s0)?;
+    let size_off = 8 - (TAG_PRIMARY_BOXED as i32);
+    emit(s, MachOp::Label(lbits));
+    emit(
+        s,
+        MachOp::Load {
+            dst: d,
+            base: b,
+            off: size_off,
+        },
+    );
+    emit_size_in_bytes(s, bif == InlineBif::ByteSize, d);
+    emit(s, MachOp::Jmp { label: ltag });
+    emit(s, MachOp::Label(lrefc));
+    emit(
+        s,
+        MachOp::Load {
+            dst: d,
+            base: b,
+            off: size_off,
+        },
+    );
+    emit_size_in_bits(s, bif == InlineBif::BitSize, d);
+    emit(s, MachOp::Label(ltag));
+    emit(
+        s,
+        MachOp::Shift {
+            op: ShiftOp::Shl,
+            dst: d,
+            amt: 4,
+        },
+    );
+    emit(
+        s,
+        MachOp::AluRI {
+            op: AluOp::Or,
+            dst: d,
+            imm: 0xF,
+        },
+    );
+    put(s, dst, d)?;
+    Ok(())
+}
+
+fn emit_bif_math_sqrt(
+    s: &mut Sel,
+    args: &[ValId],
+    dst: ValId,
+    lslow: u32,
+) -> Result<(), CompileError> {
     let s0 = s.ri.s0;
     let s1 = s.ri.s1;
     let heap = s.ri.heap;
     let ctx = s.ri.ctx;
-    match bif {
-        InlineBif::Element => {
-            // Operands: index `i` (tagged small `16i + 15`) and tuple `t`; temporary `s0`.
-            let t = get(s, args[1], s1)?;
-            let i = match vloc(s, args[0])? {
-                MLoc::Reg(r) => r,
-                _ => {
-                    // Spilled index: `s1` if the tuple is in a register, else the result's own
-                    // register (distinct from both spilled operands).
-                    let spare = if t != s1 {
-                        s1
-                    } else {
-                        match vloc(s, dst)? {
-                            MLoc::Reg(r) => r,
-                            _ => u8::MAX,
-                        }
-                    };
-                    if spare == u8::MAX {
-                        return Ok(false);
-                    }
-                    get_into(s, args[0], spare)?;
-                    spare
-                }
-            };
-            tag_check(s, i, s0, 0xF, 0xF, lslow);
-            boxed_subtag_check(s, t, s0, HDR_TUPLE, lslow);
-            // `1 <= i`: `16i + 15 >= 31` (signed).
-            emit(s, MachOp::CmpRI { a: i, imm: 31 });
-            emit(
-                s,
-                MachOp::Jcc {
-                    cond: Cond::Lt,
-                    label: lslow,
-                },
-            );
-            // `i <= arity`: `16i + 15 < 16 * arity + 31` (`header >> 2 == 16 * arity`).
-            emit(
-                s,
-                MachOp::Load {
-                    dst: s0,
-                    base: t,
-                    off: -(TAG_PRIMARY_BOXED as i32),
-                },
-            );
-            emit(
-                s,
-                MachOp::Shift {
-                    op: ShiftOp::Shr,
-                    dst: s0,
-                    amt: 2,
-                },
-            );
-            emit(
-                s,
-                MachOp::AluRI {
-                    op: AluOp::Add,
-                    dst: s0,
-                    imm: 31,
-                },
-            );
-            emit(s, MachOp::CmpRR { a: i, b: s0 });
-            emit(
-                s,
-                MachOp::Jcc {
-                    cond: Cond::Uge,
-                    label: lslow,
-                },
-            );
-            // Element `i` is at `(t - 2) + 8i` = `t + ((16i + 15) >> 1) - 9`.
-            emit(s, MachOp::MovRR { dst: s0, src: i });
-            emit(
-                s,
-                MachOp::Shift {
-                    op: ShiftOp::Shr,
-                    dst: s0,
-                    amt: 1,
-                },
-            );
-            emit(
-                s,
-                MachOp::AluRI {
-                    op: AluOp::Sub,
-                    dst: s0,
-                    imm: 9,
-                },
-            );
-            let d = dst_reg(s, dst, s0)?;
-            emit(
-                s,
-                MachOp::LoadIdx {
-                    dst: d,
-                    base: t,
-                    index: s0,
-                    size: 8,
-                },
-            );
-            put(s, dst, d)?;
-        }
-        InlineBif::TupleSize => {
-            let t = get(s, args[0], s1)?;
-            boxed_subtag_check(s, t, s0, HDR_TUPLE, lslow);
-            let d = dst_reg(s, dst, s0)?;
-            emit(
-                s,
-                MachOp::Load {
-                    dst: d,
-                    base: t,
-                    off: -(TAG_PRIMARY_BOXED as i32),
-                },
-            );
-            // `header >> 2 == arity << 4`: tag it as a small.
-            emit(
-                s,
-                MachOp::Shift {
-                    op: ShiftOp::Shr,
-                    dst: d,
-                    amt: 2,
-                },
-            );
-            emit(
-                s,
-                MachOp::AluRI {
-                    op: AluOp::Or,
-                    dst: d,
-                    imm: 0xF,
-                },
-            );
-            put(s, dst, d)?;
-        }
-        InlineBif::Hd | InlineBif::Tl => {
-            let l = get(s, args[0], s1)?;
-            tag_check(s, l, s0, 3, TAG_PRIMARY_LIST as i32, lslow);
-            let d = dst_reg(s, dst, s0)?;
-            let off = match bif {
-                InlineBif::Hd => -(TAG_PRIMARY_LIST as i32),
-                _ => 8 - (TAG_PRIMARY_LIST as i32),
-            };
-            emit(s, MachOp::Load { dst: d, base: l, off });
-            put(s, dst, d)?;
-        }
-        InlineBif::ByteSize | InlineBif::BitSize => {
-            // `beamrt::binary::parts`: heap / sub binaries hold their size in bits in word 1,
-            // refc binaries their size in bytes.
-            let b = get(s, args[0], s1)?;
-            tag_check(s, b, s0, 3, TAG_PRIMARY_BOXED as i32, lslow);
-            emit(
-                s,
-                MachOp::Load {
-                    dst: s0,
-                    base: b,
-                    off: -(TAG_PRIMARY_BOXED as i32),
-                },
-            );
-            emit(
-                s,
-                MachOp::AluRI {
-                    op: AluOp::And,
-                    dst: s0,
-                    imm: HDR_SUBTAG_MASK as i32,
-                },
-            );
-            let lbits = new_label(s);
-            let lrefc = new_label(s);
-            let ltag = new_label(s);
-            emit(
-                s,
-                MachOp::CmpRI {
-                    a: s0,
-                    imm: HDR_REFC_BIN as i32,
-                },
-            );
-            emit(
-                s,
-                MachOp::Jcc {
-                    cond: Cond::Eq,
-                    label: lrefc,
-                },
-            );
-            emit(
-                s,
-                MachOp::CmpRI {
-                    a: s0,
-                    imm: HDR_HEAP_BIN as i32,
-                },
-            );
-            emit(
-                s,
-                MachOp::Jcc {
-                    cond: Cond::Eq,
-                    label: lbits,
-                },
-            );
-            emit(
-                s,
-                MachOp::CmpRI {
-                    a: s0,
-                    imm: HDR_SUB_BIN as i32,
-                },
-            );
-            emit(
-                s,
-                MachOp::Jcc {
-                    cond: Cond::Ne,
-                    label: lslow,
-                },
-            );
-            let d = dst_reg(s, dst, s0)?;
-            let size_off = 8 - (TAG_PRIMARY_BOXED as i32);
-            emit(s, MachOp::Label(lbits));
-            emit(
-                s,
-                MachOp::Load {
-                    dst: d,
-                    base: b,
-                    off: size_off,
-                },
-            );
-            if bif == InlineBif::ByteSize {
-                // Bytes rounded up (`byte_size(<<1:3>>) == 1`).
-                emit(
-                    s,
-                    MachOp::AluRI {
-                        op: AluOp::Add,
-                        dst: d,
-                        imm: 7,
-                    },
-                );
-                emit(
-                    s,
-                    MachOp::Shift {
-                        op: ShiftOp::Shr,
-                        dst: d,
-                        amt: 3,
-                    },
-                );
-            }
-            emit(s, MachOp::Jmp { label: ltag });
-            emit(s, MachOp::Label(lrefc));
-            emit(
-                s,
-                MachOp::Load {
-                    dst: d,
-                    base: b,
-                    off: size_off,
-                },
-            );
-            if bif == InlineBif::BitSize {
-                emit(
-                    s,
-                    MachOp::Shift {
-                        op: ShiftOp::Shl,
-                        dst: d,
-                        amt: 3,
-                    },
-                );
-            }
-            emit(s, MachOp::Label(ltag));
-            emit(
-                s,
-                MachOp::Shift {
-                    op: ShiftOp::Shl,
-                    dst: d,
-                    amt: 4,
-                },
-            );
-            emit(
-                s,
-                MachOp::AluRI {
-                    op: AluOp::Or,
-                    dst: d,
-                    imm: 0xF,
-                },
-            );
-            put(s, dst, d)?;
-        }
-        InlineBif::MathSqrt => {
-            let x = get(s, args[0], s1)?;
-            boxed_subtag_check(s, x, s0, HDR_FLOAT, lslow);
-            let fs0 = s.ri.fs0;
-            emit(
-                s,
-                MachOp::Load {
-                    dst: fs0,
-                    base: x,
-                    off: 8 - (TAG_PRIMARY_BOXED as i32),
-                },
-            );
-            emit(s, MachOp::FloatSqrt { dst: fs0, src: fs0 });
-            // `x` is not read again (the slow path reloads the operand from its location).
-            jump_if_not_finite(s, fs0, lslow);
-            // Room for the boxed result: `heap_limit - heap_top >= 16`.
-            emit(
-                s,
-                MachOp::Load {
-                    dst: s1,
-                    base: ctx,
-                    off: CTX_OFF_HEAP_LIMIT,
-                },
-            );
-            emit(
-                s,
-                MachOp::AluRR {
-                    op: AluOp::Sub,
-                    dst: s1,
-                    src: heap,
-                },
-            );
-            emit(s, MachOp::CmpRI { a: s1, imm: 16 });
-            emit(
-                s,
-                MachOp::Jcc {
-                    cond: Cond::Lt,
-                    label: lslow,
-                },
-            );
-            emit(
-                s,
-                MachOp::Store {
-                    src: fs0,
-                    base: heap,
-                    off: 8,
-                },
-            );
-            emit(
-                s,
-                MachOp::MovRI {
-                    dst: s1,
-                    imm: make_header(HDR_FLOAT, 1),
-                },
-            );
-            emit(
-                s,
-                MachOp::Store {
-                    src: s1,
-                    base: heap,
-                    off: 0,
-                },
-            );
-            let d = dst_reg(s, dst, s0)?;
-            emit(
-                s,
-                MachOp::Lea {
-                    dst: d,
-                    base: heap,
-                    off: TAG_PRIMARY_BOXED as i32,
-                },
-            );
-            emit(
-                s,
-                MachOp::AluRI {
-                    op: AluOp::Add,
-                    dst: heap,
-                    imm: 16,
-                },
-            );
-            put(s, dst, d)?;
-        }
-        InlineBif::Trunc => {
-            // Small integer: `trunc(I) == I`. Boxed float: truncate in hardware and tag when
-            // the result is a fixnum (`emit_trunc_fixnum`). Everything else (bignum, larger
-            // float, non-number) calls `erlang:trunc/1` on the slow path.
-            let x = get(s, args[0], s1)?;
-            let lfloat = new_label(s);
-            let lend = new_label(s);
-            tag_check(s, x, s0, 0xF, 0xF, lfloat);
-            let d = dst_reg(s, dst, s0)?;
-            if d != x {
-                emit(s, MachOp::MovRR { dst: d, src: x });
-            }
-            put(s, dst, d)?;
-            emit(s, MachOp::Jmp { label: lend });
-            emit(s, MachOp::Label(lfloat));
-            boxed_subtag_check(s, x, s0, HDR_FLOAT, lslow);
-            let fs0 = s.ri.fs0;
-            emit(
-                s,
-                MachOp::Load {
-                    dst: fs0,
-                    base: x,
-                    off: 8 - (TAG_PRIMARY_BOXED as i32),
-                },
-            );
-            // `x` is not read again (the slow path reloads the operand from its location).
-            emit_trunc_fixnum(s, fs0, lslow);
-            let d2 = dst_reg(s, dst, s0)?;
-            if d2 != s0 {
-                emit(s, MachOp::MovRR { dst: d2, src: s0 });
-            }
-            put(s, dst, d2)?;
-            emit(s, MachOp::Label(lend));
-        }
-        InlineBif::Rem | InlineBif::Div => {
-            // Both operands small (checked one at a time: only `s0` / `s1` are free), divisor
-            // non-zero (and not -1 for `div`, whose `-2^59 div -1` leaves the fixnum range):
-            // hardware truncating division of the untagged values; anything else (bignums,
-            // non-integers, `badarith`) calls the BIF. Operand locations are never written,
-            // so the slow path reloads them unchanged.
-            get_into(s, args[0], s0)?;
-            tag_check(s, s0, s1, 0xF, 0xF, lslow);
-            get_into(s, args[1], s1)?;
-            tag_check(s, s1, s0, 0xF, 0xF, lslow);
-            emit(
-                s,
-                MachOp::Shift {
-                    op: ShiftOp::Sar,
-                    dst: s1,
-                    amt: 4,
-                },
-            );
-            emit(s, MachOp::CmpRI { a: s1, imm: 0 });
-            emit(
-                s,
-                MachOp::Jcc {
-                    cond: Cond::Eq,
-                    label: lslow,
-                },
-            );
-            if bif == InlineBif::Div {
-                emit(s, MachOp::CmpRI { a: s1, imm: -1 });
-                emit(
-                    s,
-                    MachOp::Jcc {
-                        cond: Cond::Eq,
-                        label: lslow,
-                    },
-                );
-            }
-            get_into(s, args[0], s0)?;
-            emit(
-                s,
-                MachOp::Shift {
-                    op: ShiftOp::Sar,
-                    dst: s0,
-                    amt: 4,
-                },
-            );
-            emit(
-                s,
-                MachOp::DivRem {
-                    rem: bif == InlineBif::Rem,
-                },
-            );
-            emit(
-                s,
-                MachOp::Shift {
-                    op: ShiftOp::Shl,
-                    dst: s0,
-                    amt: 4,
-                },
-            );
-            emit(
-                s,
-                MachOp::AluRI {
-                    op: AluOp::Or,
-                    dst: s0,
-                    imm: 0xF,
-                },
-            );
-            let d = dst_reg(s, dst, s0)?;
-            if d != s0 {
-                emit(s, MachOp::MovRR { dst: d, src: s0 });
-            }
-            put(s, dst, d)?;
-        }
-        InlineBif::Band | InlineBif::Bor | InlineBif::Bxor => {
-            // Both operands small: the low nibble of `a & b` is the small tag `0xF` iff both
-            // tags are. `band` / `bor` of two tagged smalls `16x + 15`, `16y + 15` is the
-            // tagged result itself; `bxor` clears the tag, which is or-ed back. Operand
-            // locations are never written (the slow path reloads them).
-            get_into(s, args[0], s0)?;
-            let b = get(s, args[1], s1)?;
-            emit(s, MachOp::AluRR { op: AluOp::And, dst: s0, src: b });
-            if bif == InlineBif::Band {
-                emit(s, MachOp::MovRR { dst: s1, src: s0 });
-                emit(s, MachOp::AluRI { op: AluOp::And, dst: s1, imm: 0xF });
-                emit(s, MachOp::CmpRI { a: s1, imm: 0xF });
-                emit(s, MachOp::Jcc { cond: Cond::Ne, label: lslow });
+    let x = get(s, args[0], s1)?;
+    boxed_subtag_check(s, x, s0, HDR_FLOAT, lslow);
+    let fs0 = s.ri.fs0;
+    emit(
+        s,
+        MachOp::Load {
+            dst: fs0,
+            base: x,
+            off: 8 - (TAG_PRIMARY_BOXED as i32),
+        },
+    );
+    emit(s, MachOp::FloatSqrt { dst: fs0, src: fs0 });
+    // `x` is not read again (the slow path reloads the operand from its location).
+    jump_if_not_finite(s, fs0, lslow);
+    // Room for the boxed result: `heap_limit - heap_top >= 16`.
+    emit(
+        s,
+        MachOp::Load {
+            dst: s1,
+            base: ctx,
+            off: CTX_OFF_HEAP_LIMIT,
+        },
+    );
+    emit(
+        s,
+        MachOp::AluRR {
+            op: AluOp::Sub,
+            dst: s1,
+            src: heap,
+        },
+    );
+    emit(s, MachOp::CmpRI { a: s1, imm: 16 });
+    emit(
+        s,
+        MachOp::Jcc {
+            cond: Cond::Lt,
+            label: lslow,
+        },
+    );
+    emit(
+        s,
+        MachOp::Store {
+            src: fs0,
+            base: heap,
+            off: 8,
+        },
+    );
+    emit(
+        s,
+        MachOp::MovRI {
+            dst: s1,
+            imm: make_header(HDR_FLOAT, 1),
+        },
+    );
+    emit(
+        s,
+        MachOp::Store {
+            src: s1,
+            base: heap,
+            off: 0,
+        },
+    );
+    let d = dst_reg(s, dst, s0)?;
+    emit(
+        s,
+        MachOp::Lea {
+            dst: d,
+            base: heap,
+            off: TAG_PRIMARY_BOXED as i32,
+        },
+    );
+    emit(
+        s,
+        MachOp::AluRI {
+            op: AluOp::Add,
+            dst: heap,
+            imm: 16,
+        },
+    );
+    put(s, dst, d)?;
+    Ok(())
+}
+
+fn emit_bif_trunc(
+    s: &mut Sel,
+    args: &[ValId],
+    dst: ValId,
+    lslow: u32,
+) -> Result<(), CompileError> {
+    let s0 = s.ri.s0;
+    let s1 = s.ri.s1;
+    // Small integer: `trunc(I) == I`. Boxed float: truncate in hardware and tag when
+    // the result is a fixnum (`emit_trunc_fixnum`). Everything else (bignum, larger
+    // float, non-number) calls `erlang:trunc/1` on the slow path.
+    let x = get(s, args[0], s1)?;
+    let lfloat = new_label(s);
+    let lend = new_label(s);
+    tag_check(s, x, s0, 0xF, 0xF, lfloat);
+    let d = dst_reg(s, dst, s0)?;
+    emit_reg_copy_if_needed(s, x, d);
+    put(s, dst, d)?;
+    emit(s, MachOp::Jmp { label: lend });
+    emit(s, MachOp::Label(lfloat));
+    boxed_subtag_check(s, x, s0, HDR_FLOAT, lslow);
+    let fs0 = s.ri.fs0;
+    emit(
+        s,
+        MachOp::Load {
+            dst: fs0,
+            base: x,
+            off: 8 - (TAG_PRIMARY_BOXED as i32),
+        },
+    );
+    // `x` is not read again (the slow path reloads the operand from its location).
+    emit_trunc_fixnum(s, fs0, lslow);
+    let d2 = dst_reg(s, dst, s0)?;
+    emit_reg_copy_if_needed(s, s0, d2);
+    put(s, dst, d2)?;
+    emit(s, MachOp::Label(lend));
+    Ok(())
+}
+
+fn emit_bif_div_rem(
+    s: &mut Sel,
+    bif: InlineBif,
+    args: &[ValId],
+    dst: ValId,
+    lslow: u32,
+) -> Result<(), CompileError> {
+    let s0 = s.ri.s0;
+    let s1 = s.ri.s1;
+    // Both operands small (checked one at a time: only `s0` / `s1` are free), divisor
+    // non-zero (and not -1 for `div`, whose `-2^59 div -1` leaves the fixnum range):
+    // hardware truncating division of the untagged values; anything else (bignums,
+    // non-integers, `badarith`) calls the BIF. Operand locations are never written,
+    // so the slow path reloads them unchanged.
+    get_into(s, args[0], s0)?;
+    tag_check(s, s0, s1, 0xF, 0xF, lslow);
+    get_into(s, args[1], s1)?;
+    tag_check(s, s1, s0, 0xF, 0xF, lslow);
+    emit(
+        s,
+        MachOp::Shift {
+            op: ShiftOp::Sar,
+            dst: s1,
+            amt: 4,
+        },
+    );
+    emit_bif_divisor_checks(s, s1, bif == InlineBif::Div, lslow);
+    get_into(s, args[0], s0)?;
+    emit(
+        s,
+        MachOp::Shift {
+            op: ShiftOp::Sar,
+            dst: s0,
+            amt: 4,
+        },
+    );
+    emit(
+        s,
+        MachOp::DivRem {
+            rem: bif == InlineBif::Rem,
+        },
+    );
+    emit(
+        s,
+        MachOp::Shift {
+            op: ShiftOp::Shl,
+            dst: s0,
+            amt: 4,
+        },
+    );
+    emit(
+        s,
+        MachOp::AluRI {
+            op: AluOp::Or,
+            dst: s0,
+            imm: 0xF,
+        },
+    );
+    let d = dst_reg(s, dst, s0)?;
+    emit_reg_copy_if_needed(s, s0, d);
+    put(s, dst, d)?;
+    Ok(())
+}
+
+fn emit_bif_bitwise(
+    s: &mut Sel,
+    bif: InlineBif,
+    args: &[ValId],
+    dst: ValId,
+    lslow: u32,
+) -> Result<(), CompileError> {
+    let s0 = s.ri.s0;
+    let s1 = s.ri.s1;
+    // Both operands small: the low nibble of `a & b` is the small tag `0xF` iff both
+    // tags are. `band` / `bor` of two tagged smalls `16x + 15`, `16y + 15` is the
+    // tagged result itself; `bxor` clears the tag, which is or-ed back. Operand
+    // locations are never written (the slow path reloads them).
+    get_into(s, args[0], s0)?;
+    let b = get(s, args[1], s1)?;
+    emit(s, MachOp::AluRR { op: AluOp::And, dst: s0, src: b });
+    if bif == InlineBif::Band {
+        emit(s, MachOp::MovRR { dst: s1, src: s0 });
+        emit(s, MachOp::AluRI { op: AluOp::And, dst: s1, imm: 0xF });
+        emit(s, MachOp::CmpRI { a: s1, imm: 0xF });
+        emit(s, MachOp::Jcc { cond: Cond::Ne, label: lslow });
+    } else {
+        emit(s, MachOp::AluRI { op: AluOp::And, dst: s0, imm: 0xF });
+        emit(s, MachOp::CmpRI { a: s0, imm: 0xF });
+        emit(s, MachOp::Jcc { cond: Cond::Ne, label: lslow });
+        get_into(s, args[0], s0)?;
+        let b2 = get(s, args[1], s1)?;
+        let op = match bif {
+            InlineBif::Bor => AluOp::Or,
+            _ => AluOp::Xor,
+        };
+        emit(s, MachOp::AluRR { op, dst: s0, src: b2 });
+        emit_bif_xor_tag(s, s0, bif == InlineBif::Bxor);
+    }
+    let d = dst_reg(s, dst, s0)?;
+    emit_reg_copy_if_needed(s, s0, d);
+    put(s, dst, d)?;
+    Ok(())
+}
+
+fn emit_bif_bitwise_not(
+    s: &mut Sel,
+    args: &[ValId],
+    dst: ValId,
+    lslow: u32,
+) -> Result<(), CompileError> {
+    let s0 = s.ri.s0;
+    let s1 = s.ri.s1;
+    // Small `16x + 15` xor `!0xF` = `16(-x - 1) + 15`: always a fixnum.
+    get_into(s, args[0], s0)?;
+    tag_check(s, s0, s1, 0xF, 0xF, lslow);
+    emit(s, MachOp::AluRI { op: AluOp::Xor, dst: s0, imm: -16 });
+    let d = dst_reg(s, dst, s0)?;
+    emit_reg_copy_if_needed(s, s0, d);
+    put(s, dst, d)?;
+    Ok(())
+}
+
+fn emit_bif_bit_shift(
+    s: &mut Sel,
+    bif: InlineBif,
+    args: &[ValId],
+    dst: ValId,
+    lslow: u32,
+) -> Result<bool, CompileError> {
+    let s0 = s.ri.s0;
+    let s1 = s.ri.s1;
+    // Constant small shift amount only (a variable one always takes the BIF).
+    let k = match s.plan.consts[args[1].0 as usize] {
+        Some(t) => {
+            if (t & 0xF) == 0xF {
+                (t as i64) >> 4
             } else {
-                emit(s, MachOp::AluRI { op: AluOp::And, dst: s0, imm: 0xF });
-                emit(s, MachOp::CmpRI { a: s0, imm: 0xF });
-                emit(s, MachOp::Jcc { cond: Cond::Ne, label: lslow });
-                get_into(s, args[0], s0)?;
-                let b2 = get(s, args[1], s1)?;
-                let op = match bif {
-                    InlineBif::Bor => AluOp::Or,
-                    _ => AluOp::Xor,
-                };
-                emit(s, MachOp::AluRR { op, dst: s0, src: b2 });
-                if bif == InlineBif::Bxor {
-                    emit(s, MachOp::AluRI { op: AluOp::Or, dst: s0, imm: 0xF });
-                }
-            }
-            let d = dst_reg(s, dst, s0)?;
-            if d != s0 {
-                emit(s, MachOp::MovRR { dst: d, src: s0 });
-            }
-            put(s, dst, d)?;
-        }
-        InlineBif::Bnot => {
-            // Small `16x + 15` xor `!0xF` = `16(-x - 1) + 15`: always a fixnum.
-            get_into(s, args[0], s0)?;
-            tag_check(s, s0, s1, 0xF, 0xF, lslow);
-            emit(s, MachOp::AluRI { op: AluOp::Xor, dst: s0, imm: -16 });
-            let d = dst_reg(s, dst, s0)?;
-            if d != s0 {
-                emit(s, MachOp::MovRR { dst: d, src: s0 });
-            }
-            put(s, dst, d)?;
-        }
-        InlineBif::Bsl | InlineBif::Bsr => {
-            // Constant small shift amount only (a variable one always takes the BIF).
-            let k = match s.plan.consts[args[1].0 as usize] {
-                Some(t) => {
-                    if (t & 0xF) == 0xF {
-                        (t as i64) >> 4
-                    } else {
-                        return Ok(false);
-                    }
-                }
-                None => return Ok(false),
-            };
-            // Left shift by `l` (negative: right shift by `-l`).
-            let l = if bif == InlineBif::Bsl { k } else { -k };
-            if l >= 60 {
-                // Every non-zero small overflows the fixnum range: the BIF builds the bignum.
                 return Ok(false);
             }
-            get_into(s, args[0], s0)?;
-            tag_check(s, s0, s1, 0xF, 0xF, lslow);
-            if l > 0 {
-                // `v << l` is a fixnum iff shifting `16v` left by `l` and back is lossless.
-                let a = l as u8;
-                emit(s, MachOp::AluRI { op: AluOp::And, dst: s0, imm: -16 });
-                emit(s, MachOp::MovRR { dst: s1, src: s0 });
-                emit(s, MachOp::Shift { op: ShiftOp::Shl, dst: s1, amt: a });
-                emit(s, MachOp::Shift { op: ShiftOp::Sar, dst: s1, amt: a });
-                emit(s, MachOp::CmpRR { a: s1, b: s0 });
-                emit(s, MachOp::Jcc { cond: Cond::Ne, label: lslow });
-                emit(s, MachOp::Shift { op: ShiftOp::Shl, dst: s0, amt: a });
-                emit(s, MachOp::AluRI { op: AluOp::Or, dst: s0, imm: 0xF });
-            } else if l < 0 {
-                // `(16v + 15) >> (r + 4) == floor(v / 2^r)` (the tag bits never carry into
-                // the quotient); beyond 63 the sign alone is the result (`|v| < 2^59`).
-                let r = if l < -59 { 59u8 } else { (-l) as u8 };
-                emit(s, MachOp::Shift { op: ShiftOp::Sar, dst: s0, amt: r + 4 });
-                emit(s, MachOp::Shift { op: ShiftOp::Shl, dst: s0, amt: 4 });
-                emit(s, MachOp::AluRI { op: AluOp::Or, dst: s0, imm: 0xF });
-            }
-            let d = dst_reg(s, dst, s0)?;
-            if d != s0 {
-                emit(s, MachOp::MovRR { dst: d, src: s0 });
-            }
-            put(s, dst, d)?;
         }
+        None => return Ok(false),
+    };
+    // Left shift by `l` (negative: right shift by `-l`).
+    let l = if bif == InlineBif::Bsl { k } else { -k };
+    if l >= 60 {
+        // Every non-zero small overflows the fixnum range: the BIF builds the bignum.
+        return Ok(false);
     }
+    get_into(s, args[0], s0)?;
+    tag_check(s, s0, s1, 0xF, 0xF, lslow);
+    emit_bif_small_shift(s, s0, s1, l, lslow);
+    let d = dst_reg(s, dst, s0)?;
+    emit_reg_copy_if_needed(s, s0, d);
+    put(s, dst, d)?;
     Ok(true)
+}
+
+fn emit_bif_small_shift(s: &mut Sel, value: u8, temp: u8, shift: i64, slow: u32) {
+    if shift > 0 {
+        // A small result must survive shifting back to the original value.
+        let amount = shift as u8;
+        emit(s, MachOp::AluRI { op: AluOp::And, dst: value, imm: -16 });
+        emit(s, MachOp::MovRR { dst: temp, src: value });
+        emit(s, MachOp::Shift { op: ShiftOp::Shl, dst: temp, amt: amount });
+        emit(s, MachOp::Shift { op: ShiftOp::Sar, dst: temp, amt: amount });
+        emit(s, MachOp::CmpRR { a: temp, b: value });
+        emit(s, MachOp::Jcc { cond: Cond::Ne, label: slow });
+        emit(s, MachOp::Shift { op: ShiftOp::Shl, dst: value, amt: amount });
+        emit(s, MachOp::AluRI { op: AluOp::Or, dst: value, imm: 0xF });
+        return;
+    }
+    if shift < 0 {
+        // A shift beyond the value width leaves the sign, regardless of the tag.
+        let amount = if shift < -59 { 59u8 } else { (-shift) as u8 };
+        emit(s, MachOp::Shift { op: ShiftOp::Sar, dst: value, amt: amount + 4 });
+        emit(s, MachOp::Shift { op: ShiftOp::Shl, dst: value, amt: 4 });
+        emit(s, MachOp::AluRI { op: AluOp::Or, dst: value, imm: 0xF });
+    }
+}
+
+fn emit_bif_divisor_checks(s: &mut Sel, divisor: u8, division: bool, slow: u32) {
+    emit(s, MachOp::CmpRI { a: divisor, imm: 0 });
+    emit(s, MachOp::Jcc { cond: Cond::Eq, label: slow });
+    if division {
+        emit(s, MachOp::CmpRI { a: divisor, imm: -1 });
+        emit(s, MachOp::Jcc { cond: Cond::Eq, label: slow });
+    }
+}
+
+fn emit_bif_xor_tag(s: &mut Sel, dst: u8, xor: bool) {
+    if xor {
+        emit(s, MachOp::AluRI { op: AluOp::Or, dst, imm: 0xF });
+    }
 }
 
 /// `S0 =` the small-integer term `trunc(x)` of the finite double in FP register `x`, or a
@@ -5139,10 +5664,7 @@ fn sel_float_trunc(
     fail: Option<BlockId>,
 ) -> Result<(), CompileError> {
     require(
-        dsts.len() == 1
-            && args.len() == 1
-            && vtype(s, args[0]) == ValType::F64
-            && vtype(s, dsts[0]) == ValType::Term,
+        unary_value_types(&s.f.val_types, dsts, args, ValType::F64, ValType::Term),
         "FloatTrunc type mismatch",
     )?;
     let s0 = s.ri.s0;
@@ -5180,11 +5702,7 @@ fn sel_float_trunc(
     )?;
     let cret = s.ri.cret;
     let target = exc_target(s, fail);
-    let lexc = if fail.is_some() && !regs.is_empty() {
-        new_label(s)
-    } else {
-        target
-    };
+    let lexc = exception_restore_label(s, target, fail.is_some() && !regs.is_empty());
     emit(s, MachOp::CmpRI { a: cret, imm: 0 });
     emit(
         s,
@@ -5221,20 +5739,8 @@ fn sel_float_trunc(
         },
     );
     let r0 = s.ri.rets[0];
-    let res_reg = if regs_contains(&regs, r0) {
-        emit(s, MachOp::MovRR { dst: s0, src: r0 });
-        s0
-    } else {
-        r0
-    };
-    let share_exc_restore = lexc != target && regs.len() >= 2;
-    let lrestore = if share_exc_restore {
-        let l = new_label(s);
-        emit(s, MachOp::Label(l));
-        l
-    } else {
-        0
-    };
+    let res_reg = preserve_return_register(s, &regs, r0, s0);
+    let lrestore = emit_shared_restore_label(s, lexc, target, regs.len());
     emit_restores(s, &regs);
     emit(
         s,
@@ -5252,22 +5758,7 @@ fn sel_float_trunc(
     );
     put(s, dsts[0], res_reg)?;
     emit(s, MachOp::Jmp { label: ldone });
-    if lexc != target {
-        emit(s, MachOp::Label(lexc));
-        if share_exc_restore {
-            emit(
-                s,
-                MachOp::MovRI {
-                    dst: res_reg,
-                    imm: TERM_THE_NON_VALUE,
-                },
-            );
-            emit(s, MachOp::Jmp { label: lrestore });
-        } else {
-            emit_restores(s, &regs);
-            emit(s, MachOp::Jmp { label: target });
-        }
-    }
+    emit_bif_exception_restore(s, lexc, target, lrestore, &regs, res_reg);
     s.in_cold = false;
     Ok(())
 }
@@ -5297,10 +5788,7 @@ fn sel_bif(
         _ => 1,
     };
     require(
-        dsts.len() == 1
-            && args.len() == arity
-            && vtype(s, dsts[0]) == ValType::Term
-            && all_type(s, args, ValType::Term),
+        inline_bif_types(&s.f.val_types, dsts, args, arity),
         "inline BIF operands must be Term",
     )?;
     if s.compact_cold && !matches!(bif, InlineBif::MathSqrt) {
@@ -5325,6 +5813,13 @@ fn sel_bif(
     )
 }
 
+fn open_cold_bif_path(s: &mut Sel, labels: Option<(u32, u32)>) {
+    if let Some((slow, _)) = labels {
+        s.in_cold = true;
+        emit(s, MachOp::Label(slow));
+    }
+}
+
 /// Call a BIF through the dynamic resolver (`ApplyMfa` + `CallInd`).
 /// When `cold_labels` is `Some((lslow, ldone))`, emits the call in the function's cold
 /// section at `lslow` and jumps back to `ldone`; when `None`, emits it inline for
@@ -5342,10 +5837,7 @@ fn sel_bif_dynamic(
     let sp2 = next_safepoint(s);
     let regs = cold_live_regs(s);
     let was_cold = s.in_cold;
-    if let Some((lslow, _)) = cold_labels {
-        s.in_cold = true;
-        emit(s, MachOp::Label(lslow));
-    }
+    open_cold_bif_path(s, cold_labels);
     emit_saves(s, &regs);
     store_xargs(s, args)?;
     call_rt(
@@ -5361,11 +5853,7 @@ fn sel_bif_dynamic(
     )?;
     let cret = s.ri.cret;
     let target = exc_target(s, fail);
-    let lexc = if fail.is_some() && !regs.is_empty() {
-        new_label(s)
-    } else {
-        target
-    };
+    let lexc = exception_restore_label(s, target, fail.is_some() && !regs.is_empty());
     emit(s, MachOp::CmpRI { a: cret, imm: 0 });
     emit(
         s,
@@ -5383,20 +5871,8 @@ fn sel_bif_dynamic(
     );
     let s0 = s.ri.s0;
     let r0 = s.ri.rets[0];
-    let res_reg = if regs_contains(&regs, r0) {
-        emit(s, MachOp::MovRR { dst: s0, src: r0 });
-        s0
-    } else {
-        r0
-    };
-    let share_exc_restore = lexc != target && regs.len() >= 2;
-    let lrestore = if share_exc_restore {
-        let l = new_label(s);
-        emit(s, MachOp::Label(l));
-        l
-    } else {
-        0
-    };
+    let res_reg = preserve_return_register(s, &regs, r0, s0);
+    let lrestore = emit_shared_restore_label(s, lexc, target, regs.len());
     emit_restores(s, &regs);
     emit(
         s,
@@ -5413,28 +5889,22 @@ fn sel_bif_dynamic(
         },
     );
     put(s, dst, res_reg)?;
-    if let Some((_, ldone)) = cold_labels {
-        emit(s, MachOp::Jmp { label: ldone });
-    }
-    if lexc != target {
-        s.in_cold = true;
-        emit(s, MachOp::Label(lexc));
-        if share_exc_restore {
-            emit(
-                s,
-                MachOp::MovRI {
-                    dst: res_reg,
-                    imm: TERM_THE_NON_VALUE,
-                },
-            );
-            emit(s, MachOp::Jmp { label: lrestore });
-        } else {
-            emit_restores(s, &regs);
-            emit(s, MachOp::Jmp { label: target });
-        }
-    }
+    emit_dynamic_bif_done_jump(s, cold_labels);
+    emit_bif_exception_restore(s, lexc, target, lrestore, &regs, res_reg);
     s.in_cold = was_cold;
     Ok(())
+}
+
+fn emit_dynamic_bif_done_jump(s: &mut Sel, cold_labels: Option<(u32, u32)>) {
+    if let Some((_, done)) = cold_labels {
+        emit(s, MachOp::Jmp { label: done });
+    }
+}
+
+fn reject_empty_tagged_tuple(s: &mut Sel, arity: u32, lfalse: u32) {
+    if arity == 0 {
+        emit(s, MachOp::Jmp { label: lfalse });
+    }
 }
 
 fn sel_tuple_tests(s: &mut Sel, op: &PrimOp, v: ValId, dst: ValId) -> Result<(), CompileError> {
@@ -5478,10 +5948,10 @@ fn sel_tuple_tests(s: &mut Sel, op: &PrimOp, v: ValId, dst: ValId) -> Result<(),
             finish_bool(s, dst, s0)
         }
         PrimOp::IsTaggedTuple { arity, tag_atom } => {
-            require(
-                *arity < (1u32 << 24) && *tag_atom < (1u32 << 24),
-                "tagged tuple test out of range",
-            )?;
+            let arity = *arity;
+            let tag_atom = *tag_atom;
+            require(arity < (1u32 << 24), "tagged tuple test out of range")?;
+            require(tag_atom < (1u32 << 24), "tagged tuple test out of range")?;
             let lfalse = new_label(s);
             let lbool = new_label(s);
             emit(s, MachOp::MovRR { dst: s0, src: r });
@@ -5519,7 +5989,7 @@ fn sel_tuple_tests(s: &mut Sel, op: &PrimOp, v: ValId, dst: ValId) -> Result<(),
                 s,
                 MachOp::CmpRI {
                     a: s0,
-                    imm: make_header(HDR_TUPLE, *arity as u64) as i32,
+                    imm: make_header(HDR_TUPLE, arity as u64) as i32,
                 },
             );
             emit(
@@ -5529,9 +5999,7 @@ fn sel_tuple_tests(s: &mut Sel, op: &PrimOp, v: ValId, dst: ValId) -> Result<(),
                     label: lfalse,
                 },
             );
-            if *arity == 0 {
-                emit(s, MachOp::Jmp { label: lfalse });
-            }
+            reject_empty_tagged_tuple(s, arity, lfalse);
             emit(
                 s,
                 MachOp::Load {
@@ -5544,7 +6012,7 @@ fn sel_tuple_tests(s: &mut Sel, op: &PrimOp, v: ValId, dst: ValId) -> Result<(),
                 s,
                 MachOp::CmpRI {
                     a: s0,
-                    imm: encode_atom(*tag_atom) as i32,
+                    imm: encode_atom(tag_atom) as i32,
                 },
             );
             emit(
@@ -5564,6 +6032,55 @@ fn sel_tuple_tests(s: &mut Sel, op: &PrimOp, v: ValId, dst: ValId) -> Result<(),
     }
 }
 
+fn emit_pure_term_cmp(
+    s: &mut Sel,
+    dst: ValId,
+    a: ValId,
+    b: ValId,
+    cmp: CmpOp,
+) -> Result<(), CompileError> {
+    // =:= and =/= against an immediate constant use a plain bit comparison.
+    let (other, imm) = match term_immediate(&s.plan.consts, b) {
+        Some(x) => (a, x),
+        None => match term_immediate(&s.plan.consts, a) {
+            Some(x) => (b, x),
+            None => return Err(err("internal: impure equality")),
+        },
+    };
+    let s0 = s.ri.s0;
+    let s1 = s.ri.s1;
+    let r = get(s, other, s1)?;
+    emit(s, MachOp::CmpRI { a: r, imm });
+    let cond = match cmp {
+        CmpOp::EqExact => Cond::Eq,
+        _ => Cond::Ne,
+    };
+    emit(s, MachOp::SetCC { cond, dst: s0 });
+    finish_bool(s, dst, s0)
+}
+
+fn folded_prim_cmp_imm(consts: &[Option<u64>], cmp: CmpOp, args: &[ValId]) -> Option<i32> {
+    match folded_prim_cmp(consts, cmp, args) {
+        Some((_, imm)) => Some(imm),
+        None => None,
+    }
+}
+
+fn sel_float_cmp(
+    s: &mut Sel,
+    dsts: &[ValId],
+    cmp: CmpOp,
+    args: &[ValId],
+    fail: Option<BlockId>,
+) -> Result<(), CompileError> {
+    require(dsts.len() == 1, "FloatCmp shape")?;
+    require(fail.is_none(), "FloatCmp shape")?;
+    let cond = emit_float_cmp_flags(s, cmp, args)?;
+    let scratch = s.ri.s0;
+    emit(s, MachOp::SetCC { cond, dst: scratch });
+    finish_bool(s, dsts[0], scratch)
+}
+
 fn sel_prim(
     s: &mut Sel,
     dsts: &[ValId],
@@ -5578,20 +6095,7 @@ fn sel_prim(
         PrimOp::RecvNext => return sel_recv_next(s, dsts, args, fail),
         PrimOp::FloatBox => return sel_float_box(s, dsts, args),
         PrimOp::FloatUnbox => return sel_float_unbox(s, dsts, op, args, fail),
-        PrimOp::FloatCmp(_) => {
-            // Not fused into a branch: materialize the boolean.
-            require(dsts.len() == 1 && fail.is_none(), "FloatCmp shape")?;
-            let ins = SsaInstr::Prim {
-                dsts: dsts.to_vec(),
-                op: op.clone(),
-                args: args.to_vec(),
-                fail: None,
-            };
-            let c = emit_compare(s, &ins)?;
-            let s0 = s.ri.s0;
-            emit(s, MachOp::SetCC { cond: c, dst: s0 });
-            return finish_bool(s, dsts[0], s0);
-        }
+        PrimOp::FloatCmp(c) => return sel_float_cmp(s, dsts, *c, args, fail),
         PrimOp::FloatArith(fop) => return sel_float_arith(s, dsts, *fop, args, fail, true),
         PrimOp::FloatArithUnchecked(fop) => {
             require(fail.is_none(), "FloatArithUnchecked has no exception edge")?;
@@ -5625,30 +6129,10 @@ fn sel_prim(
         PrimOp::Cmp(c) => {
             require(args.len() == 2, "comparison arity")?;
             let (a, b) = (args[0], args[1]);
-            require(
-                vtype(s, a) == ValType::Term && vtype(s, b) == ValType::Term,
-                "comparison of non-Terms",
-            )?;
+            require(vtype(s, a) == ValType::Term, "comparison of non-Terms")?;
+            require(vtype(s, b) == ValType::Term, "comparison of non-Terms")?;
             if class == PrimClass::Pure {
-                // `=:=` / `=/=` against an immediate constant: plain bit comparison.
-                let (other, imm) = match term_immediate(&s.plan.consts, b) {
-                    Some(x) => (a, x),
-                    None => match term_immediate(&s.plan.consts, a) {
-                        Some(x) => (b, x),
-                        None => return Err(err("internal: impure equality")),
-                    },
-                };
-                let s0 = s.ri.s0;
-                let s1 = s.ri.s1;
-                let r = get(s, other, s1)?;
-                emit(s, MachOp::CmpRI { a: r, imm });
-                let cond = if *c == CmpOp::EqExact {
-                    Cond::Eq
-                } else {
-                    Cond::Ne
-                };
-                emit(s, MachOp::SetCC { cond, dst: s0 });
-                return finish_bool(s, dsts[0], s0);
+                return emit_pure_term_cmp(s, dsts[0], a, b, *c);
             }
             match c {
                 CmpOp::EqExact => sel_term_cmp(s, TermCmp::Exact, false, dsts[0], a, b, None),
@@ -5656,19 +6140,7 @@ fn sel_prim(
                 CmpOp::Eq => sel_term_cmp(s, TermCmp::Arith, false, dsts[0], a, b, None),
                 CmpOp::Ne => sel_term_cmp(s, TermCmp::Arith, true, dsts[0], a, b, None),
                 CmpOp::Lt | CmpOp::Ge => {
-                    let folded = match folded_operand(
-                        s.f,
-                        &s.plan.consts,
-                        &SsaInstr::Prim {
-                            dsts: dsts.to_vec(),
-                            op: op.clone(),
-                            args: args.to_vec(),
-                            fail: None,
-                        },
-                    ) {
-                        Some((_, imm)) => Some(imm),
-                        None => None,
-                    };
+                    let folded = folded_prim_cmp_imm(&s.plan.consts, *c, args);
                     sel_term_cmp(s, TermCmp::Lt, *c == CmpOp::Ge, dsts[0], a, b, folded)
                 }
             }
@@ -5902,6 +6374,18 @@ fn cmp_s0_imm(s: &mut Sel, imm: u64) {
     }
 }
 
+fn subtract_match_bits(s: &mut Sel, remaining: u8, scratch: u8, bits: u64) {
+    if bits == 0 {
+        return;
+    }
+    if bits < (1u64 << 31) {
+        emit(s, MachOp::AluRI { op: AluOp::Sub, dst: remaining, imm: bits as i32 });
+    } else {
+        emit(s, MachOp::MovRI { dst: scratch, imm: bits });
+        emit(s, MachOp::AluRR { op: AluOp::Sub, dst: remaining, src: scratch });
+    }
+}
+
 /// Inline ensure / test on a context: sets the flags, returns the condition that holds when
 /// the test succeeds.
 fn bs_emit_test(s: &mut Sel, op: &PrimOp, c: ValId) -> Result<Cond, CompileError> {
@@ -5921,14 +6405,7 @@ fn bs_emit_test(s: &mut Sel, op: &PrimOp, c: ValId) -> Result<Cond, CompileError
                 // - if rem >= bits and (rem - bits) % 2^k != 0, the non-zero remainder rotates into
                 //   the top k bits (>= 2^(64-k) > 2^(61-k));
                 // - otherwise ror(rem - bits, k) = (rem - bits) >> k < (2^61 >> k).
-                if *bits > 0 {
-                    if *bits < (1u64 << 31) {
-                        emit(s, MachOp::AluRI { op: AluOp::Sub, dst: s0, imm: *bits as i32 });
-                    } else {
-                        emit(s, MachOp::MovRI { dst: s1, imm: *bits });
-                        emit(s, MachOp::AluRR { op: AluOp::Sub, dst: s0, src: s1 });
-                    }
-                }
+                subtract_match_bits(s, s0, s1, *bits);
                 emit(s, MachOp::RorRI { dst: s0, amt: k as u8 });
                 cmp_s0_imm(s, (1u64 << 61) >> k);
                 Ok(Cond::Ult)
@@ -5986,6 +6463,16 @@ fn bs_match_call(
     Ok(())
 }
 
+fn stash_bs_tail_offset(s: &mut Sel, resident: bool, frame_offset: i32, stash: i32) {
+    if !resident {
+        let (s0, sp, ctx) = (s.ri.s0, s.ri.sp, s.ri.ctx);
+        emit(s, MachOp::Load { dst: s0, base: sp, off: frame_offset });
+        emit(s, MachOp::Shift { op: ShiftOp::Shl, dst: s0, amt: 4 });
+        emit(s, MachOp::AluRI { op: AluOp::Or, dst: s0, imm: 0xF });
+        emit(s, MachOp::Store { src: s0, base: ctx, off: stash });
+    }
+}
+
 /// `bs_get_tail` on an inline web: `s0 =` the rest of the binary as a term, *without* moving
 /// the context. OTP keeps matching on the same context after `bs_get_tail` (e.g.
 /// `<<_:2/binary, Bin/binary>> = B0, f(Bin), <<_:3/binary, R/binary>> = Bin` reuses the
@@ -6002,12 +6489,7 @@ fn sel_bs_get_tail(s: &mut Sel, c: ValId, sp_i: u32) -> Result<(), CompileError>
     let regs = cold_live_regs(s);
     emit_saves(s, &regs);
     bs_off_sync_out(s, c);
-    if !resident {
-        emit(s, MachOp::Load { dst: s0, base: sp, off: ms + MS_OFFSET });
-        emit(s, MachOp::Shift { op: ShiftOp::Shl, dst: s0, amt: 4 });
-        emit(s, MachOp::AluRI { op: AluOp::Or, dst: s0, imm: 0xF });
-        emit(s, MachOp::Store { src: s0, base: ctx, off: stash });
-    }
+    stash_bs_tail_offset(s, resident, ms + MS_OFFSET, stash);
     call_rt(
         s,
         RtSym::BsMatch,
@@ -6045,6 +6527,46 @@ fn bs_finish(s: &mut Sel, dst: Option<ValId>, fail: Option<BlockId>) -> Result<(
     }
 }
 
+fn sel_bs_get_position(s: &mut Sel, dst: ValId, context: ValId, scratch: u8) -> Result<(), CompileError> {
+    let offset = bs_off_reg(s, context, scratch);
+    if s.plan.raw_pos[dst.0 as usize] {
+        return put(s, dst, offset);
+    }
+    emit_reg_copy_if_needed(s, offset, scratch);
+    emit(s, MachOp::Shift { op: ShiftOp::Shl, dst: scratch, amt: 4 });
+    emit(s, MachOp::AluRI { op: AluOp::Or, dst: scratch, imm: 15 });
+    put(s, dst, scratch)
+}
+
+fn sel_bs_set_position(s: &mut Sel, context: ValId, offset: ValId, scratch: u8) -> Result<(), CompileError> {
+    get_into(s, offset, scratch)?;
+    untag_bs_position(s, offset, scratch);
+    bs_off_set(s, context, scratch);
+    Ok(())
+}
+
+fn untag_bs_position(s: &mut Sel, offset: ValId, reg: u8) {
+    if !s.plan.raw_pos[offset.0 as usize] {
+        emit(s, MachOp::Shift { op: ShiftOp::Sar, dst: reg, amt: 4 });
+    }
+}
+
+fn bs_read_destination(dsts: &[ValId], raw: ValId) -> (ValId, bool) {
+    if raw.0 == u32::MAX { (dsts[0], false) } else { (raw, true) }
+}
+
+fn finish_bs_get(
+    s: &mut Sel, dst: Option<ValId>, raw: ValId, fail: Option<BlockId>,
+) -> Result<(), CompileError> {
+    if raw.0 == u32::MAX {
+        return bs_finish(s, dst, fail);
+    }
+    bs_finish(s, None, fail)?;
+    let reg = s.ri.s0;
+    emit(s, MachOp::Shift { op: ShiftOp::Sar, dst: reg, amt: 4 });
+    put(s, raw, reg)
+}
+
 fn sel_bs_inline(
     s: &mut Sel,
     dsts: &[ValId],
@@ -6061,26 +6583,8 @@ fn sel_bs_inline(
             }
             sel_bs_start(s, dsts[0], args[0], fail)
         }
-        PrimOp::BsGetPosition => {
-            let r = bs_off_reg(s, args[0], s0);
-            if s.plan.raw_pos[dsts[0].0 as usize] {
-                return put(s, dsts[0], r);
-            }
-            if r != s0 {
-                emit(s, MachOp::MovRR { dst: s0, src: r });
-            }
-            emit(s, MachOp::Shift { op: ShiftOp::Shl, dst: s0, amt: 4 });
-            emit(s, MachOp::AluRI { op: AluOp::Or, dst: s0, imm: 15 });
-            put(s, dsts[0], s0)
-        }
-        PrimOp::BsSetPosition => {
-            get_into(s, args[1], s0)?;
-            if !s.plan.raw_pos[args[1].0 as usize] {
-                emit(s, MachOp::Shift { op: ShiftOp::Sar, dst: s0, amt: 4 });
-            }
-            bs_off_set(s, args[0], s0);
-            Ok(())
-        }
+        PrimOp::BsGetPosition => sel_bs_get_position(s, dsts[0], args[0], s0),
+        PrimOp::BsSetPosition => sel_bs_set_position(s, args[0], args[1], s0),
         PrimOp::BsEnsureAtLeast { .. }
         | PrimOp::BsEnsureExactly { .. }
         | PrimOp::BsTestTail { .. }
@@ -6121,17 +6625,12 @@ fn sel_bs_inline(
             };
             let Some(read) = read else {
                 bs_match_call(s, args[0], code, bits, *flags, sp_i)?;
-                if raw.0 != u32::MAX {
-                    bs_finish(s, None, fail)?;
-                    emit(s, MachOp::Shift { op: ShiftOp::Sar, dst: s0, amt: 4 });
-                    return put(s, raw, s0);
-                }
-                return bs_finish(s, dst, fail);
+                return finish_bs_get(s, dst, raw, fail);
             };
             let lslow = new_label(s);
             let lback = new_label(s);
             let failed = exc_target(s, fail);
-            let (result, raw_result) = if raw.0 == u32::MAX { (dsts[0], false) } else { (raw, true) };
+            let (result, raw_result) = bs_read_destination(dsts, raw);
             match_read::stack(s, read, args[0], result, raw_result, failed, lslow)?;
             emit(s, MachOp::Label(lback));
             // Cold: unaligned / short -> the runtime (fails without moving the position).
@@ -6139,13 +6638,7 @@ fn sel_bs_inline(
             s.in_cold = true;
             emit(s, MachOp::Label(lslow));
             bs_match_call(s, args[0], code, bits, *flags, sp_i)?;
-            if raw.0 != u32::MAX {
-                bs_finish(s, None, fail)?;
-                emit(s, MachOp::Shift { op: ShiftOp::Sar, dst: s0, amt: 4 });
-                put(s, raw, s0)?;
-            } else {
-                bs_finish(s, dst, fail)?;
-            }
+            finish_bs_get(s, dst, raw, fail)?;
             emit(s, MachOp::Jmp { label: lback });
             s.in_cold = was;
             Ok(())
@@ -6169,17 +6662,19 @@ fn bs_var_bits(s: &mut Sel, c: ValId, size: ValId, unit: u32, lfail: u32) -> Res
     emit(s, MachOp::CmpRI { a: s1, imm: 0 });
     emit(s, MachOp::Jcc { cond: Cond::Lt, label: lfail });
     stack_remaining(s, c, lfail);
-    if k > 0 {
-        emit(s, MachOp::Shift { op: ShiftOp::Shr, dst: s0, amt: k });
-    }
+    shift_by_unit(s, ShiftOp::Shr, s0, k);
     get_into(s, size, s1)?;
     emit(s, MachOp::Shift { op: ShiftOp::Sar, dst: s1, amt: 4 });
     emit(s, MachOp::CmpRR { a: s1, b: s0 });
     emit(s, MachOp::Jcc { cond: Cond::Ugt, label: lfail });
-    if k > 0 {
-        emit(s, MachOp::Shift { op: ShiftOp::Shl, dst: s1, amt: k });
-    }
+    shift_by_unit(s, ShiftOp::Shl, s1, k);
     Ok(())
+}
+
+fn shift_by_unit(s: &mut Sel, op: ShiftOp, dst: u8, amt: u8) {
+    if amt > 0 {
+        emit(s, MachOp::Shift { op, dst, amt });
+    }
 }
 
 fn stack_remaining(s: &mut Sel, c: ValId, fail: u32) {
@@ -6210,16 +6705,13 @@ fn sel_bs_skip(
     let (s0, s1) = (s.ri.s0, s.ri.s1);
     let failed = exc_target(s, fail);
     let c = args[0];
-    let size = match_segment::Size::of(s, op, args)
-        .ok_or_else(|| err("unsupported stack skip"))?;
+    let Some(size) = match_segment::Size::of(s, op, args) else {
+        return Err(err("unsupported stack skip"));
+    };
     match size {
         match_segment::Size::Bits(0) => return Ok(()),
         match_segment::Size::Bits(bits) => {
-            if !bs_bits_ensured(s, c, bits) {
-                stack_remaining(s, c, failed);
-                cmp_s0_imm(s, bits);
-                emit(s, MachOp::Jcc { cond: Cond::Ult, label: failed });
-            }
+            verify_stack_match_bits(s, c, bits, failed);
             emit_const_bits(s, s1, bits);
         }
         // An atom in an SSA size value may be a folded variable. Stack
@@ -6248,7 +6740,9 @@ fn sel_bs_slice(
 ) -> Result<(), CompileError> {
     use match_segment::{Size, COPY_BITS};
     use crate::abi_names::term_layout::SUB_BIN_WORDS;
-    let size = Size::of(s, op, args).ok_or_else(|| err("unsupported stack slice"))?;
+    let Some(size) = Size::of(s, op, args) else {
+        return Err(err("unsupported stack slice"));
+    };
     let c = args[0];
     let sp_i = next_safepoint(s);
     if size.always_copies() {
@@ -6266,11 +6760,7 @@ fn sel_bs_slice(
     hot_path::check_heap(s, s0, s1, SUB_BIN_WORDS as i32, slow);
     match size {
         Size::Bits(bits) => {
-            if !bs_bits_ensured(s, c, bits) {
-                stack_remaining(s, c, failed);
-                cmp_s0_imm(s, bits);
-                emit(s, MachOp::Jcc { cond: Cond::Ult, label: failed });
-            }
+            verify_stack_match_bits(s, c, bits, failed);
             emit_const_bits(s, s0, bits);
         }
         // Only the distinct BsGetTail operation guarantees suffix semantics.
@@ -6284,9 +6774,7 @@ fn sel_bs_slice(
         emit(s, MachOp::CmpRI { a: s0, imm: COPY_BITS as i32 });
         emit(s, MachOp::Jcc { cond: Cond::Ugt, label: large });
         let r = bs_off_reg(s, c, s1);
-        if r != s1 {
-            emit(s, MachOp::MovRR { dst: s1, src: r });
-        }
+        emit_reg_copy_if_needed(s, r, s1);
         emit(s, MachOp::AluRR { op: AluOp::Or, dst: s1, src: s0 });
         emit(s, MachOp::AluRI { op: AluOp::And, dst: s1, imm: 7 });
         emit(s, MachOp::CmpRI { a: s1, imm: 0 });
@@ -6297,9 +6785,7 @@ fn sel_bs_slice(
     let r = bs_off_reg(s, c, s1);
     match_segment::write_offset(s, r);
     emit(s, MachOp::AluRR { op: AluOp::Add, dst: r, src: s0 });
-    if r == s1 {
-        bs_off_set(s, c, r);
-    }
+    bs_off_set(s, c, r);
     emit(s, MachOp::Load { dst: s0, base: sp, off: ms + MS_BIN });
     match_segment::write_origin(s, s0);
     match_segment::write_header(s, s0);
@@ -6383,23 +6869,47 @@ fn entry_bs_bound(s: &Sel, b: usize) -> Option<(u32, u64)> {
     if then_bb.0 as usize != b || else_bb.0 as usize == b {
         return None;
     }
+    predecessor_bs_bound(&s.webs, &block.instrs, cond)
+}
+
+fn predecessor_bs_bound(webs: &BsWebs, instrs: &[SsaInstr], cond: ValId) -> Option<(u32, u64)> {
     let mut bound = None;
-    for ins in &block.instrs {
-        if let Some((web, _)) = bound {
-            if bs_moves_web(&s.webs, web, ins) {
-                bound = None;
-            }
-        }
-        if let SsaInstr::Prim { op: PrimOp::BsEnsureAtLeast { bits, .. }, args, dsts, .. } = ins {
-            if dsts == &[cond] && args.len() == 1 {
-                let web = s.webs.of(args[0]);
-                if web != BS_WEB_NONE {
-                    bound = Some((web, *bits));
-                }
+    let mut instr_index = 0;
+    while instr_index < instrs.len() {
+        bound = instruction_bs_bound(webs, &instrs[instr_index], cond, bound);
+        instr_index += 1;
+    }
+    bound
+}
+
+fn instruction_bs_bound(
+    webs: &BsWebs,
+    ins: &SsaInstr,
+    cond: ValId,
+    bound: Option<(u32, u64)>,
+) -> Option<(u32, u64)> {
+    if let SsaInstr::Prim { op: PrimOp::BsEnsureAtLeast { bits, .. }, args, dsts, .. } = ins {
+        if dsts.len() == 1 && dsts[0] == cond && args.len() == 1 {
+            let web = webs.of(args[0]);
+            if web != BS_WEB_NONE {
+                return Some((web, *bits));
             }
         }
     }
+    if let Some((web, _)) = bound {
+        if bs_moves_web(webs, web, ins) {
+            return None;
+        }
+    }
     bound
+}
+
+fn verify_stack_match_bits(s: &mut Sel, context: ValId, bits: u64, failed: u32) {
+    if !bs_bits_ensured(s, context, bits) {
+        stack_remaining(s, context, failed);
+        cmp_s0_imm(s, bits);
+        emit(s, MachOp::Jcc { cond: Cond::Ult, label: failed });
+    }
 }
 
 fn bs_bits_ensured(s: &Sel, c: ValId, bits: u64) -> bool {
@@ -6452,11 +6962,7 @@ fn sel_bs_start(s: &mut Sel, ctx_v: ValId, bin: ValId, fail: Option<BlockId>) ->
     bs_off_sync_in(s, ctx_v);
     let was = s.in_cold;
     s.in_cold = true;
-    let lfail = if fail.is_some() && !regs.is_empty() {
-        new_label(s)
-    } else {
-        fail_l
-    };
+    let lfail = exception_restore_label(s, fail_l, fail.is_some() && !regs.is_empty());
     emit(s, MachOp::Label(lslow));
     let start_desc = register_primitive(s, &PrimOp::BsStartMatch);
     let nargs = hot_path::prim_nargs(s, &PrimOp::BsStartMatch, 1, fail);
@@ -6517,55 +7023,30 @@ fn sel_switch(
     let s0 = s.ri.s0;
     let s1 = s.ri.s1;
     let r = get(s, val, s1)?;
-    let key_reg = match kind {
-        SwitchKind::Exact => r,
-        SwitchKind::TupleArity => {
-            emit(
-                s,
-                MachOp::Load {
-                    dst: s1,
-                    base: r,
-                    off: -(TAG_PRIMARY_BOXED as i32),
-                },
-            );
-            emit(
-                s,
-                MachOp::Shift {
-                    op: ShiftOp::Shr,
-                    dst: s1,
-                    amt: 6,
-                },
-            );
-            s1
-        }
-    };
+    let key_reg = switch_key_register(s, kind, r, s1);
     if switch_opt::select(s, key_reg, kind, cases, default, default_args)? {
         return Ok(());
     }
-    let mut c = 0;
-    while c < cases.len() {
-        let bits = switch_key_bits(kind, cases[c].key)?;
-        match imm32(Some(bits)) {
-            Some(x) => emit(s, MachOp::CmpRI { a: key_reg, imm: x }),
-            None => {
-                emit(s, MachOp::MovRI { dst: s0, imm: bits });
-                emit(s, MachOp::CmpRR { a: key_reg, b: s0 });
-            }
-        }
-        let label = switch_opt::switch_edge(s, cases[c].target, &cases[c].args)?;
-        emit(s, MachOp::Jcc { cond: Cond::Eq, label });
-        c += 1;
-    }
+    switch_opt::emit_linear_cases(s, kind, key_reg, s0, cases)?;
     edge_moves(s, default, default_args)?;
     emit(s, MachOp::Jmp { label: default.0 });
     Ok(())
 }
 
+fn switch_key_register(s: &mut Sel, kind: SwitchKind, reg: u8, scratch: u8) -> u8 {
+    match kind {
+        SwitchKind::Exact => reg,
+        SwitchKind::TupleArity => {
+            emit(s, MachOp::Load { dst: scratch, base: reg, off: -(TAG_PRIMARY_BOXED as i32) });
+            emit(s, MachOp::Shift { op: ShiftOp::Shr, dst: scratch, amt: 6 });
+            scratch
+        }
+    }
+}
+
 fn sel_box(s: &mut Sel, dst: ValId, src: ValId) -> Result<(), CompileError> {
-    require(
-        vtype(s, src) == ValType::I64 && vtype(s, dst) == ValType::Term,
-        "BoxI64 type mismatch",
-    )?;
+    require(vtype(s, src) == ValType::I64, "BoxI64 type mismatch")?;
+    require(vtype(s, dst) == ValType::Term, "BoxI64 type mismatch")?;
     let s0 = s.ri.s0;
     let s1 = s.ri.s1;
     let heap = s.ri.heap;
@@ -6692,33 +7173,28 @@ fn sel_box(s: &mut Sel, dst: ValId, src: ValId) -> Result<(), CompileError> {
     Ok(())
 }
 
+fn check_small_before_unbox(ops: &mut Vec<MachOp>, needed: bool, src: u8, scratch: u8, fail: u32) {
+    if needed {
+        tag_check_into(ops, src, scratch, 15, 15, fail);
+    }
+}
+
+fn emit_unbox_check(s: &mut Sel, needed: bool, src: u8, scratch: u8, fail: u32) {
+    if s.in_cold {
+        check_small_before_unbox(&mut s.cold, needed, src, scratch, fail);
+    } else {
+        check_small_before_unbox(&mut s.ops, needed, src, scratch, fail);
+    }
+}
+
 fn sel_unbox(s: &mut Sel, dst: ValId, src: ValId, fail: BlockId) -> Result<(), CompileError> {
-    require(
-        vtype(s, src) == ValType::Term && vtype(s, dst) == ValType::I64,
-        "UnboxI64 type mismatch",
-    )?;
+    require(vtype(s, src) == ValType::Term, "UnboxI64 type mismatch")?;
+    require(vtype(s, dst) == ValType::I64, "UnboxI64 type mismatch")?;
     let s0 = s.ri.s0;
     let s1 = s.ri.s1;
     get_into(s, src, s0)?;
-    if !s.plan.small[src.0 as usize] {
-        emit(s, MachOp::MovRR { dst: s1, src: s0 });
-        emit(
-            s,
-            MachOp::AluRI {
-                op: AluOp::And,
-                dst: s1,
-                imm: 15,
-            },
-        );
-        emit(s, MachOp::CmpRI { a: s1, imm: 15 });
-        emit(
-            s,
-            MachOp::Jcc {
-                cond: Cond::Ne,
-                label: fail.0,
-            },
-        );
-    }
+    let needs_tag_check = !s.plan.small[src.0 as usize];
+    emit_unbox_check(s, needs_tag_check, s0, s1, fail.0);
     emit(
         s,
         MachOp::Shift {
@@ -6740,6 +7216,66 @@ fn sel_const(s: &mut Sel, dst: ValId, bits: u64) -> Result<(), CompileError> {
     put(s, dst, d)
 }
 
+fn tuple_storage(
+    stack_alloc: bool,
+    (sp, heap): (u8, u8),
+    stack_base: u32,
+    cursor: u32,
+    elements: usize,
+) -> (u8, i32, u32) {
+    if stack_alloc {
+        (sp, (stack_base + cursor) as i32, cursor + 8 * (elements as u32 + 1))
+    } else {
+        (heap, 0, cursor)
+    }
+}
+
+fn advance_tuple_heap(s: &mut Sel, stack_alloc: bool, base: u8, elements: usize) {
+    if !stack_alloc {
+        emit(
+            s,
+            MachOp::AluRI {
+                op: AluOp::Add,
+                dst: base,
+                imm: 8 * (elements as i32 + 1),
+            },
+        );
+    }
+}
+
+fn emit_tuple_elements(
+    s: &mut Sel,
+    elems: &[ValId],
+    base: u8,
+    off: i32,
+    scratch: u8,
+) -> Result<(), CompileError> {
+    let regs = (s.ri.sp, s.ri.s0, scratch);
+    if s.in_cold {
+        emit_tuple_elements_into(&mut s.cold, &s.locs, &s.plan.skip_def, &s.plan.consts, elems, (base, off), regs)
+    } else {
+        emit_tuple_elements_into(&mut s.ops, &s.locs, &s.plan.skip_def, &s.plan.consts, elems, (base, off), regs)
+    }
+}
+
+fn emit_tuple_elements_into(
+    ops: &mut Vec<MachOp>,
+    locs: &[Option<PhysLoc>],
+    skip_def: &[bool],
+    consts: &[Option<u64>],
+    elems: &[ValId],
+    (base, off): (u8, i32),
+    (sp, s0, scratch): (u8, u8, u8),
+) -> Result<(), CompileError> {
+    let mut i = 0;
+    while i < elems.len() {
+        let src = get_into_ops(ops, locs, skip_def, consts, elems[i], scratch, (sp, s0))?;
+        ops.push(MachOp::Store { src, base, off: off + 8 * (i as i32 + 1) });
+        i += 1;
+    }
+    Ok(())
+}
+
 fn sel_make_tuple(
     s: &mut Sel,
     dst: ValId,
@@ -6747,7 +7283,7 @@ fn sel_make_tuple(
     stack_alloc: bool,
 ) -> Result<(), CompileError> {
     require(
-        all_type(s, elems, ValType::Term),
+        all_type(&s.f.val_types, elems, ValType::Term),
         "tuple elements must be Term",
     )?;
     let tag: i32 = match vtype(s, dst) {
@@ -6756,26 +7292,15 @@ fn sel_make_tuple(
         _ => return Err(err("tuple result must be Term or RawHeapPtr")),
     };
     let s0 = s.ri.s0;
-    let (base, off) = if stack_alloc {
-        let off = (s.stack_base + s.stack_cursor) as i32;
-        s.stack_cursor += 8 * (elems.len() as u32 + 1);
-        (s.ri.sp, off)
-    } else {
-        (s.ri.heap, 0)
-    };
-    let mut i = 0;
-    while i < elems.len() {
-        let r = get(s, elems[i], s0)?;
-        emit(
-            s,
-            MachOp::Store {
-                src: r,
-                base,
-                off: off + 8 * (i as i32 + 1),
-            },
-        );
-        i += 1;
-    }
+    let (base, off, next_cursor) = tuple_storage(
+        stack_alloc,
+        (s.ri.sp, s.ri.heap),
+        s.stack_base,
+        s.stack_cursor,
+        elems.len(),
+    );
+    s.stack_cursor = next_cursor;
+    emit_tuple_elements(s, elems, base, off, s0)?;
     emit(
         s,
         MachOp::MovRI {
@@ -6793,17 +7318,18 @@ fn sel_make_tuple(
             off: off + tag,
         },
     );
-    if !stack_alloc {
-        emit(
-            s,
-            MachOp::AluRI {
-                op: AluOp::Add,
-                dst: base,
-                imm: 8 * (elems.len() as i32 + 1),
-            },
-        );
-    }
+    advance_tuple_heap(s, stack_alloc, base, elems.len());
     put(s, dst, d)
+}
+
+fn saved_register_mask(regs: &[u8]) -> u64 {
+    let mut mask = 0u64;
+    let mut i = 0;
+    while i < regs.len() {
+        mask |= 1u64 << (regs[i] & 63);
+        i += 1;
+    }
+    mask
 }
 
 fn sel_cold_runtime(
@@ -6815,12 +7341,7 @@ fn sel_cold_runtime(
     sp: u32,
 ) -> Result<(), CompileError> {
     let regs = cold_live_regs(s);
-    let mut mask: u64 = 0;
-    let mut i = 0;
-    while i < regs.len() {
-        mask |= 1u64 << (regs[i] & 63);
-        i += 1;
-    }
+    let mask = saved_register_mask(&regs);
     s.rejoin.push((lback, mask));
     s.in_cold = true;
     emit(s, MachOp::Label(lslow));
@@ -6832,12 +7353,142 @@ fn sel_cold_runtime(
     Ok(())
 }
 
+fn first_return_is_term(types: &[ValType]) -> bool {
+    if types.is_empty() {
+        return false;
+    }
+    let first = types[0];
+    first == ValType::Term
+}
+
+fn callee_proven_nothrow(nothrow: &[bool], index: usize) -> bool {
+    index < nothrow.len() && nothrow[index]
+}
+
+fn clear_call_exception_class(s: &mut Sel, needed: bool, scratch: u8, ctx: u8) {
+    if needed {
+        // Exceptions of non-Term callees are signalled through `exc_class` alone.
+        emit(s, MachOp::MovRI { dst: scratch, imm: 0 });
+        emit(
+            s,
+            MachOp::Store {
+                src: scratch,
+                base: ctx,
+                off: CTX_OFF_EXC_CLASS,
+            },
+        );
+    }
+}
+
+fn sel_direct_call(
+    s: &mut Sel,
+    callee: FuncId,
+    dsts: &[ValId],
+    args: &[ValId],
+    exc: Option<BlockId>,
+) -> Result<(), CompileError> {
+    let s0 = s.ri.s0;
+    let ctx = s.ri.ctx;
+    let ci = callee.0 as usize;
+    require(ci < s.prog.functions.len(), "call to unknown function")?;
+    let cf = &s.prog.functions[ci].ssa;
+    require(
+        types_match(&s.f.val_types, args, &cf.param_types),
+        "call argument count/type mismatch",
+    )?;
+    require(
+        types_match(&s.f.val_types, dsts, &cf.ret_types),
+        "call result count/type mismatch",
+    )?;
+    let ret_term = first_return_is_term(&cf.ret_types);
+    let nothrow = callee_proven_nothrow(s.nothrow, ci);
+    clear_call_exception_class(s, !ret_term && !nothrow, s0, ctx);
+    let dl = abi_locs(s.target, args.len(), false)?;
+    move_vals(s, args, &dl)?;
+    let sp = next_safepoint(s);
+    emit(
+        s,
+        MachOp::CallFunc {
+            func: callee.0,
+            safepoint: sp,
+        },
+    );
+    check_direct_call_exception(s, nothrow, ret_term, exc);
+    let rs = abi_locs(s.target, dsts.len(), true)?;
+    let dd = vals_locs(&s.locs, dsts)?;
+    parallel_move(s, &rs, &dd);
+    Ok(())
+}
+
+fn check_direct_call_exception(s: &mut Sel, nothrow: bool, ret_term: bool, exc: Option<BlockId>) {
+    let r0 = s.ri.rets[0];
+    match (nothrow, ret_term) {
+        (true, _) => {}
+        (false, true) => exc_check(s, Some(r0), exc),
+        (false, false) => exc_check(s, None, exc),
+    }
+}
+
+fn sel_send(
+    s: &mut Sel,
+    dst: ValId,
+    pid: ValId,
+    msg: ValId,
+    move_unique: bool,
+) -> Result<(), CompileError> {
+    require(all_type(&s.f.val_types, &[dst, pid, msg], ValType::Term), "send operands must be Term")?;
+    let sp = next_safepoint(s);
+    let mu = if move_unique { 1 } else { 0 };
+    let p = rt_val(s, pid);
+    let m = rt_val(s, msg);
+    call_rt(s, RtSym::Send, &[RtArg::Ctx, p, m, RtArg::Imm(mu)], sp)?;
+    let cret = s.ri.cret;
+    exc_check(s, Some(cret), None);
+    put(s, dst, cret)
+}
+
+fn sel_recv_wait(
+    s: &mut Sel,
+    timeout: Option<ValId>,
+    timeout_bb: Option<BlockId>,
+) -> Result<(), CompileError> {
+    let sp = next_safepoint(s);
+    let targ = match timeout {
+        Some(t) => {
+            require(
+                vtype(s, t) == ValType::Term,
+                "receive timeout must be Term",
+            )?;
+            rt_val(s, t)
+        }
+        None => RtArg::Imm(TERM_THE_NON_VALUE),
+    };
+    let ignore_msgs = recv_wait_ignores_messages(s.f, s.cur_b) as u64;
+    call_rt(
+        s,
+        RtSym::RecvWait,
+        &[RtArg::Ctx, targ, RtArg::Imm(ignore_msgs)],
+        sp,
+    )?;
+    if let Some(bb) = timeout_bb {
+        let cret = s.ri.cret;
+        emit(s, MachOp::CmpRI { a: cret, imm: 0 });
+        emit(
+            s,
+            MachOp::Jcc {
+                cond: Cond::Ne,
+                label: bb.0,
+            },
+        );
+    }
+    Ok(())
+}
+
 fn sel_instr(s: &mut Sel, ins: &SsaInstr) -> Result<(), CompileError> {
     let s0 = s.ri.s0;
     let s1 = s.ri.s1;
     let heap = s.ri.heap;
     let ctx = s.ri.ctx;
-    let cret = s.ri.cret;
     match ins {
         SsaInstr::ConstSmall { dst, val } => match vtype(s, *dst) {
             ValType::I64 | ValType::Bool => sel_const(s, *dst, *val as u64),
@@ -6988,12 +7639,9 @@ fn sel_instr(s: &mut Sel, ins: &SsaInstr) -> Result<(), CompileError> {
             put(s, *dst, d)
         }
         SsaInstr::MakeCons { dst, head, tail } => {
-            require(
-                vtype(s, *head) == ValType::Term
-                    && vtype(s, *tail) == ValType::Term
-                    && vtype(s, *dst) == ValType::Term,
-                "MakeCons type mismatch",
-            )?;
+            require(vtype(s, *head) == ValType::Term, "MakeCons type mismatch")?;
+            require(vtype(s, *tail) == ValType::Term, "MakeCons type mismatch")?;
+            require(vtype(s, *dst) == ValType::Term, "MakeCons type mismatch")?;
             let rh = get(s, *head, s0)?;
             emit(
                 s,
@@ -7033,9 +7681,10 @@ fn sel_instr(s: &mut Sel, ins: &SsaInstr) -> Result<(), CompileError> {
         }
         SsaInstr::ConsHead { dst, list } | SsaInstr::ConsTail { dst, list } => {
             require(
-                vtype(s, *list) == ValType::Term && vtype(s, *dst) == ValType::Term,
+                vtype(s, *list) == ValType::Term,
                 "cons access type mismatch",
             )?;
+            require(vtype(s, *dst) == ValType::Term, "cons access type mismatch")?;
             let off = match ins {
                 SsaInstr::ConsHead { .. } => -(TAG_PRIMARY_LIST as i32),
                 _ => 8 - (TAG_PRIMARY_LIST as i32),
@@ -7057,61 +7706,7 @@ fn sel_instr(s: &mut Sel, ins: &SsaInstr) -> Result<(), CompileError> {
             callee,
             args,
             exc,
-        } => {
-            let ci = callee.0 as usize;
-            require(ci < s.prog.functions.len(), "call to unknown function")?;
-            let cf = &s.prog.functions[ci].ssa;
-            require(
-                types_match(s, args, &cf.param_types),
-                "call argument count/type mismatch",
-            )?;
-            require(
-                types_match(s, dsts, &cf.ret_types),
-                "call result count/type mismatch",
-            )?;
-            let ret_term = !cf.ret_types.is_empty() && cf.ret_types[0] == ValType::Term;
-            let nothrow = ci < s.nothrow.len() && s.nothrow[ci];
-            if !ret_term && !nothrow {
-                // Exceptions of non-Term callees are signalled through `exc_class` alone.
-                emit(s, MachOp::MovRI { dst: s0, imm: 0 });
-                emit(
-                    s,
-                    MachOp::Store {
-                        src: s0,
-                        base: ctx,
-                        off: CTX_OFF_EXC_CLASS,
-                    },
-                );
-            }
-            let mut dl = Vec::with_capacity(args.len());
-            let mut i = 0;
-            while i < args.len() {
-                dl.push(arg_loc(&s.ri, i)?);
-                i += 1;
-            }
-            move_vals(s, args, &dl)?;
-            let sp = next_safepoint(s);
-            emit(
-                s,
-                MachOp::CallFunc {
-                    func: callee.0,
-                    safepoint: sp,
-                },
-            );
-            let r0 = s.ri.rets[0];
-            if !nothrow {
-                exc_check(s, if ret_term { Some(r0) } else { None }, *exc);
-            }
-            let mut rs = Vec::with_capacity(dsts.len());
-            i = 0;
-            while i < dsts.len() {
-                rs.push(ret_loc(&s.ri, i)?);
-                i += 1;
-            }
-            let dd = vals_locs(s, dsts)?;
-            parallel_move(s, &rs, &dd);
-            Ok(())
-        }
+        } => sel_direct_call(s, *callee, dsts, args, *exc),
         SsaInstr::CallBif {
             dst,
             mod_atom,
@@ -7131,47 +7726,13 @@ fn sel_instr(s: &mut Sel, ins: &SsaInstr) -> Result<(), CompileError> {
                 *exc,
             )
         }
-        SsaInstr::CallApply {
-            dst,
-            mod_val,
-            fun_val,
-            args,
-            exc,
-        } => {
-            require(
-                vtype(s, *mod_val) == ValType::Term && vtype(s, *fun_val) == ValType::Term,
-                "apply operands must be Term",
-            )?;
-            let m = rt_val(s, *mod_val);
-            let fv = rt_val(s, *fun_val);
-            sel_dyn_call(
-                s,
-                RtSym::ApplyMfa,
-                &[RtArg::Ctx, m, fv, RtArg::Imm(args.len() as u64)],
-                args,
-                *exc,
-                *dst,
-            )
+        SsaInstr::CallApply { dst, mod_val, fun_val, args, exc } => {
+            let resolver_args = apply_args(s, *mod_val, *fun_val, args.len())?;
+            sel_dyn_call(s, RtSym::ApplyMfa, &resolver_args, args, *exc, *dst)
         }
-        SsaInstr::CallFun {
-            dst,
-            fun_val,
-            args,
-            exc,
-        } => {
-            require(
-                vtype(s, *fun_val) == ValType::Term,
-                "fun value must be Term",
-            )?;
-            let fv = rt_val(s, *fun_val);
-            sel_dyn_call(
-                s,
-                RtSym::ApplyFun,
-                &[RtArg::Ctx, fv, RtArg::Imm(args.len() as u64)],
-                args,
-                *exc,
-                *dst,
-            )
+        SsaInstr::CallFun { dst, fun_val, args, exc } => {
+            let resolver_args = fun_args(s, *fun_val, args.len())?;
+            sel_dyn_call(s, RtSym::ApplyFun, &resolver_args, args, *exc, *dst)
         }
         SsaInstr::ConstLiteral { dst, lit } => sel_const_literal(s, *dst, *lit),
         SsaInstr::MakeFun { dst, callee, free } => sel_make_fun(s, *dst, *callee, free),
@@ -7186,21 +7747,7 @@ fn sel_instr(s: &mut Sel, ins: &SsaInstr) -> Result<(), CompileError> {
             pid,
             msg,
             move_unique,
-        } => {
-            require(
-                vtype(s, *dst) == ValType::Term
-                    && vtype(s, *pid) == ValType::Term
-                    && vtype(s, *msg) == ValType::Term,
-                "send operands must be Term",
-            )?;
-            let sp = next_safepoint(s);
-            let mu = if *move_unique { 1 } else { 0 };
-            let p = rt_val(s, *pid);
-            let m = rt_val(s, *msg);
-            call_rt(s, RtSym::Send, &[RtArg::Ctx, p, m, RtArg::Imm(mu)], sp)?;
-            exc_check(s, Some(cret), None);
-            put(s, *dst, cret)
-        }
+        } => sel_send(s, *dst, *pid, *msg, *move_unique),
         SsaInstr::RecvPeek { dst, has_msg } => {
             let cret = branch_fusion::recv_peek_message(s, *dst)?;
             emit(
@@ -7222,37 +7769,7 @@ fn sel_instr(s: &mut Sel, ins: &SsaInstr) -> Result<(), CompileError> {
         SsaInstr::RecvWait {
             timeout,
             timeout_bb,
-        } => {
-            let sp = next_safepoint(s);
-            let targ = match timeout {
-                Some(t) => {
-                    require(
-                        vtype(s, *t) == ValType::Term,
-                        "receive timeout must be Term",
-                    )?;
-                    rt_val(s, *t)
-                }
-                None => RtArg::Imm(TERM_THE_NON_VALUE),
-            };
-            let ignore_msgs = if recv_wait_ignores_messages(s.f, s.cur_b) { 1 } else { 0 };
-            call_rt(
-                s,
-                RtSym::RecvWait,
-                &[RtArg::Ctx, targ, RtArg::Imm(ignore_msgs)],
-                sp,
-            )?;
-            if let Some(bb) = timeout_bb {
-                emit(s, MachOp::CmpRI { a: cret, imm: 0 });
-                emit(
-                    s,
-                    MachOp::Jcc {
-                        cond: Cond::Ne,
-                        label: bb.0,
-                    },
-                );
-            }
-            Ok(())
-        }
+        } => sel_recv_wait(s, *timeout, *timeout_bb),
         SsaInstr::RecvRemove => {
             let sp = next_safepoint(s);
             call_rt(s, RtSym::RecvRemove, &[RtArg::Ctx], sp)
@@ -7323,34 +7840,305 @@ fn sel_instr(s: &mut Sel, ins: &SsaInstr) -> Result<(), CompileError> {
     }
 }
 
-fn edge_moves(s: &mut Sel, target: BlockId, args: &[ValId]) -> Result<(), CompileError> {
-    let params = &s.f.blocks[target.0 as usize].params;
+fn edge_types_match(types: &[ValType], params: &[ValId], args: &[ValId]) -> bool {
     let mut ok = true;
     let mut i = 0;
     while i < params.len() {
-        if vtype(s, params[i]) != vtype(s, args[i]) {
+        if types[params[i].0 as usize] != types[args[i].0 as usize] {
             ok = false;
         }
         i += 1;
     }
-    require(ok, "block argument type mismatch")?;
-    let dsts = vals_locs(s, params)?;
+    ok
+}
+
+fn edge_destinations(
+    f: &SsaFunction,
+    locs: &[Option<PhysLoc>],
+    target: BlockId,
+    args: &[ValId],
+) -> Result<Vec<MLoc>, CompileError> {
+    let params = &f.blocks[target.0 as usize].params;
+    require(edge_types_match(&f.val_types, params, args), "block argument type mismatch")?;
+    vals_locs(locs, params)
+}
+
+fn edge_moves(s: &mut Sel, target: BlockId, args: &[ValId]) -> Result<(), CompileError> {
+    let dsts = edge_destinations(s.f, &s.locs, target, args)?;
     move_vals(s, args, &dsts)
+}
+
+fn is_term_order_test(types: &[ValType], ins: &SsaInstr) -> bool {
+    match ins {
+        SsaInstr::CmpLt { lhs, .. } => types[lhs.0 as usize] == ValType::Term,
+        SsaInstr::Prim { op: PrimOp::Cmp(CmpOp::Lt | CmpOp::Ge), .. } => true,
+        _ => false,
+    }
+}
+
+fn eq_destinations(negate: bool, yes: u32, no: u32) -> (u32, u32) {
+    if negate { (no, yes) } else { (yes, no) }
+}
+
+fn sel_branch(
+    s: &mut Sel,
+    cond: ValId,
+    then_bb: BlockId,
+    then_args: &[ValId],
+    else_bb: BlockId,
+    else_args: &[ValId],
+) -> Result<(), CompileError> {
+    if s.cur_b == 0 && s.leaf_skip != u32::MAX {
+        // Block 0 behind the leaf fast path: the leaf condition is known false here.
+        if then_bb.0 == s.leaf_skip {
+            edge_moves(s, else_bb, else_args)?;
+            emit(s, MachOp::Jmp { label: else_bb.0 });
+        } else {
+            edge_moves(s, then_bb, then_args)?;
+            emit(s, MachOp::Jmp { label: then_bb.0 });
+        }
+        return Ok(());
+    }
+    let fk = s.plan.fused[s.cur_b];
+    if fk == usize::MAX {
+        let ct = emit_branch_test(s, cond)?;
+        return emit_branch_edges(s, ct, then_bb, then_args, else_bb, else_args);
+    }
+    let Some(ct) = emit_fused_branch(s, fk, cond, then_bb, then_args, else_bb, else_args)? else {
+        return Ok(());
+    };
+    emit_branch_edges(s, ct, then_bb, then_args, else_bb, else_args)
+}
+
+fn emit_branch_test(s: &mut Sel, cond: ValId) -> Result<Cond, CompileError> {
+    let scratch = s.ri.s0;
+    let reg = get(s, cond, scratch)?;
+    match vtype(s, cond) {
+        ValType::Term => {
+            emit(s, MachOp::CmpRI { a: reg, imm: ATOM_TRUE_TERM as i32 });
+            Ok(Cond::Eq)
+        }
+        ValType::Bool | ValType::I64 => {
+            emit(s, MachOp::CmpRI { a: reg, imm: 0 });
+            Ok(Cond::Ne)
+        }
+        _ => Err(err("branch condition must be Bool or Term")),
+    }
+}
+
+// A fused predicate can emit both edges itself. A returned condition means
+// only the test was emitted and the normal layout logic still emits the edges.
+enum FusedBranch {
+    Guard(type_guard::GuardTest, ValId),
+    RecvPeek(ValId),
+    Equality(ValId, ValId, TermCmp, bool),
+    Primitive,
+    TermOrder,
+    Compare,
+}
+
+fn fused_branch_kind(
+    f: &SsaFunction,
+    consts: &[Option<u64>],
+    webs: &BsWebs,
+    ins: &SsaInstr,
+    cond: ValId,
+) -> FusedBranch {
+    if let Some((test, value)) = type_guard::candidate(ins) {
+        return FusedBranch::Guard(test, value);
+    }
+    let term_lt = is_term_order_test(&f.val_types, ins);
+    if let SsaInstr::RecvPeek { dst, .. } = ins {
+        return FusedBranch::RecvPeek(*dst);
+    }
+    if let Some((lhs, rhs, mode, negate)) = branch_fusion::dynamic_eq(f, consts, ins) {
+        return FusedBranch::Equality(lhs, rhs, mode, negate);
+    }
+    if bs_test_ctx(webs, ins).0 == u32::MAX && branch_fusion::prim_branch_candidate(f, ins, cond) {
+        return FusedBranch::Primitive;
+    }
+    if term_lt { FusedBranch::TermOrder } else { FusedBranch::Compare }
+}
+
+fn emit_fused_branch(
+    s: &mut Sel,
+    fk: usize,
+    cond: ValId,
+    then_bb: BlockId,
+    then_args: &[ValId],
+    else_bb: BlockId,
+    else_args: &[ValId],
+) -> Result<Option<Cond>, CompileError> {
+    let f = s.f;
+    let ins = &f.blocks[s.cur_b].instrs[fk];
+    match fused_branch_kind(f, &s.plan.consts, &s.webs, ins, cond) {
+        FusedBranch::Guard(test, value) => {
+            emit_type_guard_branch(s, test, value, then_bb, then_args, else_bb, else_args)?;
+            Ok(None)
+        }
+        FusedBranch::RecvPeek(dst) => {
+            let cret = branch_fusion::recv_peek_message(s, dst)?;
+            emit(s, MachOp::CmpRI { a: cret, imm: TERM_THE_NON_VALUE as i32 });
+            Ok(Some(Cond::Ne))
+        }
+        FusedBranch::Equality(lhs, rhs, mode, negate) => {
+            let yes = switch_opt::switch_edge(s, then_bb, then_args)?;
+            let no = switch_opt::switch_edge(s, else_bb, else_args)?;
+            let (equal, unequal) = eq_destinations(negate, yes, no);
+            s.cur_k = fk;
+            branch_fusion::eq_branches(s, mode, lhs, rhs, equal, unequal, s.next_block)?;
+            Ok(None)
+        }
+        FusedBranch::Primitive => {
+            emit_fused_primitive_branch(s, fk, ins, then_bb, then_args, else_bb, else_args)?;
+            Ok(None)
+        }
+        FusedBranch::TermOrder => {
+            s.cur_k = fk;
+            let condition = emit_compare_lt_term(s, ins)?;
+            s.cur_k = f.blocks[s.cur_b].instrs.len();
+            Ok(Some(condition))
+        }
+        FusedBranch::Compare => Ok(Some(emit_compare(s, ins)?)),
+    }
+}
+
+fn emit_fused_primitive_branch(
+    s: &mut Sel,
+    fk: usize,
+    ins: &SsaInstr,
+    then_bb: BlockId,
+    then_args: &[ValId],
+    else_bb: BlockId,
+    else_args: &[ValId],
+) -> Result<(), CompileError> {
+    let SsaInstr::Prim { op, args, fail, .. } = ins else {
+        return Err(err("internal: fused primitive branch mismatch"));
+    };
+    let yes = switch_opt::switch_edge(s, then_bb, then_args)?;
+    let no = switch_opt::switch_edge(s, else_bb, else_args)?;
+    s.cur_k = fk;
+    hot_path::sel_prim_branch(s, op, args, *fail, yes, no, s.next_block)
+}
+
+fn emit_type_guard_branch(
+    s: &mut Sel,
+    test: type_guard::GuardTest,
+    value: ValId,
+    then_bb: BlockId,
+    then_args: &[ValId],
+    else_bb: BlockId,
+    else_args: &[ValId],
+) -> Result<(), CompileError> {
+    let f = s.f;
+    if let Some((b_arity, arity)) = type_guard::fused_tuple_arity(f, &s.plan.fused, s.cur_b) {
+        if let SsaTerm::Branch {
+            then_bb: c_bb,
+            then_args: c_args,
+            else_bb: d_bb,
+            else_args: d_args,
+            ..
+        } = &f.blocks[b_arity].term
+        {
+            let yes = switch_opt::switch_edge(s, *c_bb, c_args)?;
+            let no_non_tuple = switch_opt::switch_edge(s, else_bb, else_args)?;
+            let no_wrong_arity = if same_edge(*d_bb, d_args, else_bb, else_args) {
+                no_non_tuple
+            } else {
+                switch_opt::switch_edge(s, *d_bb, d_args)?
+            };
+            return type_guard::tuple_arity_fused_branches(
+                s, value, arity, yes, no_non_tuple, no_wrong_arity, s.next_block,
+            );
+        }
+    }
+    let yes = switch_opt::switch_edge(s, then_bb, then_args)?;
+    let no = switch_opt::switch_edge(s, else_bb, else_args)?;
+    type_guard::guard_branches(s, test, value, yes, no, s.next_block)
+}
+
+fn same_edge(lhs: BlockId, lhs_args: &[ValId], rhs: BlockId, rhs_args: &[ValId]) -> bool {
+    lhs == rhs && lhs_args == rhs_args
+}
+
+fn emit_edge_jump(s: &mut Sel, block: BlockId, args: &[ValId]) -> Result<(), CompileError> {
+    edge_moves(s, block, args)?;
+    emit(s, MachOp::Jmp { label: block.0 });
+    Ok(())
+}
+
+fn emit_cold_branch_edge(s: &mut Sel, cond: Cond, block: BlockId, args: &[ValId]) -> Result<(), CompileError> {
+    let label = new_label(s);
+    emit(s, MachOp::Jcc { cond, label });
+    let was_cold = s.in_cold;
+    s.in_cold = true;
+    emit(s, MachOp::Label(label));
+    emit_edge_jump(s, block, args)?;
+    s.in_cold = was_cold;
+    Ok(())
+}
+
+fn emit_branch_edges(
+    s: &mut Sel,
+    ct: Cond,
+    then_bb: BlockId,
+    then_args: &[ValId],
+    else_bb: BlockId,
+    else_args: &[ValId],
+) -> Result<(), CompileError> {
+    let next = s.next_block;
+    if then_args.is_empty() && else_args.is_empty() && then_bb.0 == next {
+        emit(s, MachOp::Jcc { cond: negate_cond(ct), label: else_bb.0 });
+    } else if then_args.is_empty() && else_args.is_empty() && else_bb.0 == next {
+        emit(s, MachOp::Jcc { cond: ct, label: then_bb.0 });
+    } else if else_args.is_empty() && else_bb.0 == next {
+        // Fall through into else. The then edge executes its moves out of line.
+        return emit_cold_branch_edge(s, ct, then_bb, then_args);
+    } else if then_args.is_empty() && then_bb.0 == next {
+        return emit_cold_branch_edge(s, negate_cond(ct), else_bb, else_args);
+    } else if then_args.is_empty() {
+        emit(s, MachOp::Jcc { cond: ct, label: then_bb.0 });
+        return emit_edge_jump(s, else_bb, else_args);
+    } else if else_args.is_empty() {
+        emit(s, MachOp::Jcc { cond: negate_cond(ct), label: else_bb.0 });
+        return emit_edge_jump(s, then_bb, then_args);
+    } else {
+        let lelse = new_label(s);
+        emit(s, MachOp::Jcc { cond: negate_cond(ct), label: lelse });
+        emit_edge_jump(s, then_bb, then_args)?;
+        emit(s, MachOp::Label(lelse));
+        return emit_edge_jump(s, else_bb, else_args);
+    }
+    Ok(())
+}
+
+fn apply_args(
+    s: &Sel,
+    module: ValId,
+    function: ValId,
+    arity: usize,
+) -> Result<[RtArg; 4], CompileError> {
+    require(vtype(s, module) == ValType::Term, "apply operands must be Term")?;
+    require(vtype(s, function) == ValType::Term, "apply operands must be Term")?;
+    let module_arg = rt_val(s, module);
+    let function_arg = rt_val(s, function);
+    Ok([RtArg::Ctx, module_arg, function_arg, RtArg::Imm(arity as u64)])
+}
+
+fn fun_args(s: &Sel, function: ValId, arity: usize) -> Result<[RtArg; 3], CompileError> {
+    require(vtype(s, function) == ValType::Term, "fun value must be Term")?;
+    let function_arg = rt_val(s, function);
+    Ok([RtArg::Ctx, function_arg, RtArg::Imm(arity as u64)])
 }
 
 fn sel_term(s: &mut Sel, t: &SsaTerm) -> Result<(), CompileError> {
     match t {
         SsaTerm::Return(vals) => {
             require(
-                types_match(s, vals, &s.f.ret_types),
+                types_match(&s.f.val_types, vals, &s.f.ret_types),
                 "return count/type mismatch",
             )?;
-            let mut dsts = Vec::with_capacity(vals.len());
-            let mut i = 0;
-            while i < vals.len() {
-                dsts.push(ret_loc(&s.ri, i)?);
-                i += 1;
-            }
+            let dsts = abi_locs(s.target, vals.len(), true)?;
             move_vals(s, vals, &dsts)?;
             let frame = s.frame;
             emit(s, MachOp::FrameExit { frame });
@@ -7368,194 +8156,7 @@ fn sel_term(s: &mut Sel, t: &SsaTerm) -> Result<(), CompileError> {
             then_args,
             else_bb,
             else_args,
-        } => {
-            if s.cur_b == 0 && s.leaf_skip != u32::MAX {
-                // Block 0 behind the leaf fast path: the leaf condition is known false here.
-                if then_bb.0 == s.leaf_skip {
-                    edge_moves(s, *else_bb, else_args)?;
-                    emit(s, MachOp::Jmp { label: else_bb.0 });
-                } else {
-                    edge_moves(s, *then_bb, then_args)?;
-                    emit(s, MachOp::Jmp { label: then_bb.0 });
-                }
-                let _ = cond;
-                return Ok(());
-            }
-            let s0 = s.ri.s0;
-            let fk = s.plan.fused[s.cur_b];
-            let ct = if fk != usize::MAX {
-                let f = s.f;
-                let ins = &f.blocks[s.cur_b].instrs[fk];
-                if let Some((test, val)) = type_guard::candidate(ins) {
-                    if let Some((b_arity, arity)) =
-                        type_guard::fused_tuple_arity(f, &s.plan.fused, s.cur_b)
-                    {
-                        if let SsaTerm::Branch {
-                            then_bb: c_bb,
-                            then_args: c_args,
-                            else_bb: d_bb,
-                            else_args: d_args,
-                            ..
-                        } = &f.blocks[b_arity].term
-                        {
-                            let yes = switch_opt::switch_edge(s, *c_bb, c_args)?;
-                            let no_non_tuple = switch_opt::switch_edge(s, *else_bb, else_args)?;
-                            let no_wrong_arity = if *d_bb == *else_bb && d_args == else_args {
-                                no_non_tuple
-                            } else {
-                                switch_opt::switch_edge(s, *d_bb, d_args)?
-                            };
-                            return type_guard::tuple_arity_fused_branches(
-                                s,
-                                val,
-                                arity,
-                                yes,
-                                no_non_tuple,
-                                no_wrong_arity,
-                                s.next_block,
-                            );
-                        }
-                    }
-                    let yes = switch_opt::switch_edge(s, *then_bb, then_args)?;
-                    let no = switch_opt::switch_edge(s, *else_bb, else_args)?;
-                    return type_guard::guard_branches(s, test, val, yes, no, s.next_block);
-                }
-                let term_lt = match ins {
-                    SsaInstr::CmpLt { lhs, .. } => vtype(s, *lhs) == ValType::Term,
-                    SsaInstr::Prim {
-                        op: PrimOp::Cmp(c), ..
-                    } => *c == CmpOp::Lt || *c == CmpOp::Ge,
-                    _ => false,
-                };
-                if let SsaInstr::RecvPeek { dst, .. } = ins {
-                    let cret = branch_fusion::recv_peek_message(s, *dst)?;
-                    emit(s, MachOp::CmpRI { a: cret, imm: TERM_THE_NON_VALUE as i32 });
-                    Cond::Ne
-                } else if let Some((lhs, rhs, mode, negate)) =
-                    branch_fusion::dynamic_eq(f, &s.plan.consts, ins)
-                {
-                    let yes = switch_opt::switch_edge(s, *then_bb, then_args)?;
-                    let no = switch_opt::switch_edge(s, *else_bb, else_args)?;
-                    let (equal, unequal) = if negate { (no, yes) } else { (yes, no) };
-                    s.cur_k = fk;
-                    return branch_fusion::eq_branches(s, mode, lhs, rhs, equal, unequal, s.next_block);
-                } else if bs_test_ctx(&s.webs, ins).0 == u32::MAX
-                    && branch_fusion::prim_branch_candidate(f, ins, *cond)
-                {
-                    let SsaInstr::Prim { op, args, fail, .. } = ins else {
-                        return Err(err("internal: fused primitive branch mismatch"));
-                    };
-                    let yes = switch_opt::switch_edge(s, *then_bb, then_args)?;
-                    let no = switch_opt::switch_edge(s, *else_bb, else_args)?;
-                    s.cur_k = fk;
-                    return hot_path::sel_prim_branch(s, op, args, *fail, yes, no, s.next_block);
-                } else if term_lt {
-                    s.cur_k = fk;
-                    let c = emit_compare_lt_term(s, ins)?;
-                    s.cur_k = f.blocks[s.cur_b].instrs.len();
-                    c
-                } else {
-                    emit_compare(s, ins)?
-                }
-            } else {
-                let r = get(s, *cond, s0)?;
-                match vtype(s, *cond) {
-                    ValType::Term => {
-                        emit(
-                            s,
-                            MachOp::CmpRI {
-                                a: r,
-                                imm: ATOM_TRUE_TERM as i32,
-                            },
-                        );
-                        Cond::Eq
-                    }
-                    ValType::Bool | ValType::I64 => {
-                        emit(s, MachOp::CmpRI { a: r, imm: 0 });
-                        Cond::Ne
-                    }
-                    _ => return Err(err("branch condition must be Bool or Term")),
-                }
-            };
-            let next = s.next_block;
-            if then_args.is_empty() && else_args.is_empty() && then_bb.0 == next {
-                emit(
-                    s,
-                    MachOp::Jcc {
-                        cond: negate_cond(ct),
-                        label: else_bb.0,
-                    },
-                );
-            } else if then_args.is_empty() && else_args.is_empty() && else_bb.0 == next {
-                emit(
-                    s,
-                    MachOp::Jcc {
-                        cond: ct,
-                        label: then_bb.0,
-                    },
-                );
-            } else if else_args.is_empty() && else_bb.0 == next {
-                // Fall through into `else`; the `then` edge (with its moves) goes out of line.
-                let l = new_label(s);
-                emit(s, MachOp::Jcc { cond: ct, label: l });
-                let was = s.in_cold;
-                s.in_cold = true;
-                emit(s, MachOp::Label(l));
-                edge_moves(s, *then_bb, then_args)?;
-                emit(s, MachOp::Jmp { label: then_bb.0 });
-                s.in_cold = was;
-            } else if then_args.is_empty() && then_bb.0 == next {
-                let l = new_label(s);
-                emit(
-                    s,
-                    MachOp::Jcc {
-                        cond: negate_cond(ct),
-                        label: l,
-                    },
-                );
-                let was = s.in_cold;
-                s.in_cold = true;
-                emit(s, MachOp::Label(l));
-                edge_moves(s, *else_bb, else_args)?;
-                emit(s, MachOp::Jmp { label: else_bb.0 });
-                s.in_cold = was;
-            } else if then_args.is_empty() {
-                emit(
-                    s,
-                    MachOp::Jcc {
-                        cond: ct,
-                        label: then_bb.0,
-                    },
-                );
-                edge_moves(s, *else_bb, else_args)?;
-                emit(s, MachOp::Jmp { label: else_bb.0 });
-            } else if else_args.is_empty() {
-                emit(
-                    s,
-                    MachOp::Jcc {
-                        cond: negate_cond(ct),
-                        label: else_bb.0,
-                    },
-                );
-                edge_moves(s, *then_bb, then_args)?;
-                emit(s, MachOp::Jmp { label: then_bb.0 });
-            } else {
-                let lelse = new_label(s);
-                emit(
-                    s,
-                    MachOp::Jcc {
-                        cond: negate_cond(ct),
-                        label: lelse,
-                    },
-                );
-                edge_moves(s, *then_bb, then_args)?;
-                emit(s, MachOp::Jmp { label: then_bb.0 });
-                emit(s, MachOp::Label(lelse));
-                edge_moves(s, *else_bb, else_args)?;
-                emit(s, MachOp::Jmp { label: else_bb.0 });
-            }
-            Ok(())
-        }
+        } => sel_branch(s, *cond, *then_bb, then_args, *else_bb, else_args),
         SsaTerm::TailCallDirect { callee, args } => {
             let ci = callee.0 as usize;
             require(ci < s.prog.functions.len(), "tail call to unknown function")?;
@@ -7572,29 +8173,24 @@ fn sel_term(s: &mut Sel, t: &SsaTerm) -> Result<(), CompileError> {
                 // Self tail call -> loop back to the entry block (keeps the frame; the entry
                 // block's leading RedsCheck still charges every iteration).
                 require(
-                    types_match(s, args, &s.f.param_types),
+                    types_match(&s.f.val_types, args, &s.f.param_types),
                     "self tail call argument mismatch",
                 )?;
-                let dsts = vals_locs(s, &s.f.blocks[0].params)?;
+                let dsts = vals_locs(&s.locs, &s.f.blocks[0].params)?;
                 move_vals(s, args, &dsts)?;
                 emit(s, MachOp::Jmp { label: 0 });
                 return Ok(());
             }
             let cf = &s.prog.functions[ci].ssa;
             require(
-                types_match(s, args, &cf.param_types),
+                types_match(&s.f.val_types, args, &cf.param_types),
                 "tail call argument count/type mismatch",
             )?;
             require(
                 cf.ret_types == s.f.ret_types,
                 "tail call return types differ from caller",
             )?;
-            let mut dsts = Vec::with_capacity(args.len());
-            let mut i = 0;
-            while i < args.len() {
-                dsts.push(arg_loc(&s.ri, i)?);
-                i += 1;
-            }
+            let dsts = abi_locs(s.target, args.len(), false)?;
             move_vals(s, args, &dsts)?;
             let frame = s.frame;
             emit(s, MachOp::FrameExit { frame });
@@ -7620,36 +8216,13 @@ fn sel_term(s: &mut Sel, t: &SsaTerm) -> Result<(), CompileError> {
             default,
             default_args,
         } => sel_switch(s, *val, *kind, cases, *default, default_args),
-        SsaTerm::TailCallApply {
-            mod_val,
-            fun_val,
-            args,
-        } => {
-            require(
-                vtype(s, *mod_val) == ValType::Term && vtype(s, *fun_val) == ValType::Term,
-                "apply operands must be Term",
-            )?;
-            let m = rt_val(s, *mod_val);
-            let fv = rt_val(s, *fun_val);
-            sel_dyn_tail(
-                s,
-                RtSym::ApplyMfa,
-                &[RtArg::Ctx, m, fv, RtArg::Imm(args.len() as u64)],
-                args,
-            )
+        SsaTerm::TailCallApply { mod_val, fun_val, args } => {
+            let resolver_args = apply_args(s, *mod_val, *fun_val, args.len())?;
+            sel_dyn_tail(s, RtSym::ApplyMfa, &resolver_args, args)
         }
         SsaTerm::TailCallFun { fun_val, args } => {
-            require(
-                vtype(s, *fun_val) == ValType::Term,
-                "fun value must be Term",
-            )?;
-            let fv = rt_val(s, *fun_val);
-            sel_dyn_tail(
-                s,
-                RtSym::ApplyFun,
-                &[RtArg::Ctx, fv, RtArg::Imm(args.len() as u64)],
-                args,
-            )
+            let resolver_args = fun_args(s, *fun_val, args.len())?;
+            sel_dyn_tail(s, RtSym::ApplyFun, &resolver_args, args)
         }
         SsaTerm::TailCallBif {
             mod_atom,
@@ -7668,23 +8241,27 @@ fn sel_term(s: &mut Sel, t: &SsaTerm) -> Result<(), CompileError> {
     }
 }
 
+fn stack_tuple_bytes(ins: &SsaInstr) -> u32 {
+    match ins {
+        SsaInstr::MakeTuple { elems, stack_alloc: true, .. } => 8 * (elems.len() as u32 + 1),
+        _ => 0,
+    }
+}
+
+fn block_stack_alloc_bytes(instrs: &[SsaInstr], mut total: u32) -> u32 {
+    let mut i = 0;
+    while i < instrs.len() {
+        total = total.saturating_add(stack_tuple_bytes(&instrs[i]));
+        i += 1;
+    }
+    total
+}
+
 fn stack_alloc_bytes(f: &SsaFunction) -> u32 {
-    let mut total = 0u32;
+    let mut total = 0;
     let mut b = 0;
     while b < f.blocks.len() {
-        let blk = &f.blocks[b];
-        let mut k = 0;
-        while k < blk.instrs.len() {
-            if let SsaInstr::MakeTuple {
-                elems, stack_alloc, ..
-            } = &blk.instrs[k]
-            {
-                if *stack_alloc {
-                    total = total.saturating_add(8 * (elems.len() as u32 + 1));
-                }
-            }
-            k += 1;
-        }
+        total = block_stack_alloc_bytes(&f.blocks[b].instrs, total);
         b += 1;
     }
     total
@@ -7740,7 +8317,10 @@ struct SpillRestore {
 }
 
 fn forget_slot(held: &mut [i64], off: i32) {
-    for offset in held {
+    let mut slot_index = 0;
+    while slot_index < held.len() {
+        let offset = &mut held[slot_index];
+        slot_index += 1;
         if *offset > (off as i64) - 8 && *offset < (off as i64) + 8 {
             *offset = NO_SLOT;
         }
@@ -7757,6 +8337,229 @@ fn require_copy(mut previous: usize, restores: &mut [SpillRestore]) {
     }
 }
 
+fn spill_forwarding_registers(
+    alloc: &[u8],
+    falloc: &[u8],
+    s0: u8,
+    s1: u8,
+    fs0: u8,
+) -> [bool; REG_LIMIT as usize] {
+    // Pinned registers and fs1 can be clobbered by encoder expansions.
+    let mut trackable = [false; REG_LIMIT as usize];
+    let mut i = 0;
+    while i < trackable.len() {
+        let reg = i as u8;
+        if register_allowed(alloc, reg) || register_allowed(falloc, reg)
+            || reg == s0 || reg == s1 || reg == fs0
+        {
+            trackable[i] = true;
+        }
+        i += 1;
+    }
+    trackable
+}
+
+struct JumpTableUses {
+    targeted: Vec<bool>,
+    poisoned: Vec<bool>,
+}
+
+struct SpillCopies {
+    held: [i64; REG_LIMIT as usize],
+    // A stale link is ignored when its register has no copy.
+    previous: [usize; REG_LIMIT as usize],
+    restores: Vec<SpillRestore>,
+    ranges: Vec<Option<(usize, usize)>>,
+    rejoin_index: Vec<usize>,
+    targeted: Vec<bool>,
+    poisoned: Vec<bool>,
+    jumps: Vec<u32>,
+}
+
+fn count_jump_table_uses(
+    tables: &[JumpTable],
+    rejoin: &[usize],
+    label_count: usize,
+    rejoin_count: usize,
+) -> JumpTableUses {
+    let mut uses = JumpTableUses {
+        targeted: alloc::vec![false; label_count],
+        poisoned: alloc::vec![false; rejoin_count],
+    };
+    let mut i = 0;
+    while i < tables.len() {
+        record_jump_table_targets(&mut uses, tables, i, rejoin);
+        i += 1;
+    }
+    uses
+}
+
+fn record_jump_table_targets(uses: &mut JumpTableUses, tables: &[JumpTable], index: usize, rejoin: &[usize]) {
+    let labels = &tables[index].targets;
+    let mut k = 0;
+    while k < labels.len() {
+        let label = labels[k];
+        uses.targeted[label as usize] = true;
+        let rejoin_index = rejoin_lookup(rejoin, label);
+        if rejoin_index != usize::MAX {
+            uses.poisoned[rejoin_index] = true;
+        }
+        k += 1;
+    }
+}
+
+fn count_spill_branch_uses(
+    op: &MachOp,
+    rj_of: &[usize],
+    targeted: &mut [bool],
+    poisoned: &mut [bool],
+    jmps: &mut [u32],
+) {
+    let (label, unconditional) = match op {
+        MachOp::Jmp { label } => (*label, true),
+        MachOp::Jcc { label, .. } => (*label, false),
+        _ => return,
+    };
+    targeted[label as usize] = true;
+    let i = rejoin_lookup(rj_of, label);
+    if i != usize::MAX {
+        if unconditional {
+            jmps[i] += 1;
+        } else {
+            poisoned[i] = true;
+        }
+    }
+}
+
+fn count_direct_spill_branches(
+    ops: &[MachOp],
+    rj_of: &[usize],
+    targeted: &mut [bool],
+    poisoned: &mut [bool],
+    jumps: &mut [u32],
+) {
+    let mut i = 0;
+    while i < ops.len() {
+        count_spill_branch_uses(&ops[i], rj_of, targeted, poisoned, jumps);
+        i += 1;
+    }
+}
+
+fn record_rejoin_copies(copies: &mut SpillCopies, index: usize, mask: u64) {
+    let first = copies.restores.len();
+    let mut reg = 0;
+    while reg < copies.held.len() {
+        let offset = copies.held[reg];
+        if mask & (1u64 << reg) != 0 {
+            copies.held[reg] = NO_SLOT;
+        } else if offset != NO_SLOT {
+            copies.restores.push(SpillRestore {
+                reg: reg as u8,
+                offset: offset as i32,
+                previous: copies.previous[reg],
+                used: false,
+            });
+            copies.previous[reg] = copies.restores.len() - 1;
+        }
+        reg += 1;
+    }
+    copies.ranges[index] = Some((first, copies.restores.len()));
+}
+
+fn spill_label(copies: &mut SpillCopies, label: u32, rejoin: &[(u32, u64)]) {
+    let index = rejoin_lookup(&copies.rejoin_index, label);
+    // A rejoin is eligible if the only branch to it is its cold jump.
+    if index != usize::MAX && !copies.poisoned[index] && copies.jumps[index] == 1 && copies.ranges[index].is_none() {
+        record_rejoin_copies(copies, index, rejoin[index].1);
+    } else if copies.targeted[label as usize] || index != usize::MAX {
+        copies.held.fill(NO_SLOT);
+    }
+}
+
+fn spill_jump(copies: &mut SpillCopies, label: u32, sp: u8, out: &mut Vec<MachOp>) {
+    let index = rejoin_lookup(&copies.rejoin_index, label);
+    if index != usize::MAX {
+        let range = copies.ranges[index];
+        if let Some((mut next, end)) = range {
+            while next < end {
+                let restore = &copies.restores[next];
+                next += 1;
+                if restore.used {
+                    out.push(MachOp::Load { dst: restore.reg, base: sp, off: restore.offset });
+                }
+            }
+        } else {
+            copies.poisoned[index] = true;
+        }
+    }
+    copies.held.fill(NO_SLOT);
+}
+
+fn track_spill_move(copies: &mut SpillCopies, trackable: &[bool], dst: u8, src: u8) -> bool {
+    let to = (dst & 63) as usize;
+    let from = (src & 63) as usize;
+    if to == from {
+        return true;
+    }
+    if trackable[to] && (dst < FPR_BASE) == (src < FPR_BASE) {
+        let held = copies.held[from];
+        let previous = copies.previous[from];
+        copies.held[to] = held;
+        copies.previous[to] = previous;
+    } else {
+        copies.held[to] = NO_SLOT;
+        copies.previous[to] = NO_RESTORE;
+    }
+    false
+}
+
+fn track_spill_load(
+    copies: &mut SpillCopies,
+    trackable: &[bool],
+    dst: u8,
+    offset: i32,
+    out: &mut Vec<MachOp>,
+) -> bool {
+    let mut src = 0;
+    while src < copies.held.len() && copies.held[src] != offset as i64 {
+        src += 1;
+    }
+    let forwarded = src < copies.held.len();
+    if forwarded {
+        require_copy(copies.previous[src], &mut copies.restores);
+        if src != dst as usize {
+            out.push(MachOp::MovRR { dst, src: src as u8 });
+        }
+    }
+    let dst = (dst & 63) as usize;
+    copies.held[dst] = if trackable[dst] { offset as i64 } else { NO_SLOT };
+    copies.previous[dst] = NO_RESTORE;
+    forwarded
+}
+
+fn track_spill_store(copies: &mut SpillCopies, trackable: &[bool], src: u8, offset: i32) -> bool {
+    let src = (src & 63) as usize;
+    if copies.held[src] == offset as i64 && copies.previous[src] == NO_RESTORE {
+        return true;
+    }
+    forget_slot(&mut copies.held, offset);
+    if trackable[src] {
+        copies.held[src] = offset as i64;
+        copies.previous[src] = NO_RESTORE;
+    }
+    false
+}
+
+fn forget_overwritten_spill_copies(held: &mut [i64], op: &MachOp) {
+    let mut all = false;
+    let dst = op_writes(op, &mut all);
+    if all {
+        held.fill(NO_SLOT);
+    } else if let Some(dst) = dst {
+        held[(dst & 63) as usize] = NO_SLOT;
+    }
+}
+
 /// Forward a stack-slot load from a register that holds the same value in
 /// straight-line code. Calls, stack changes and joins forget the copies.
 /// A fall-through continuation of a cold GC or yield can keep a copy
@@ -7770,146 +8573,74 @@ fn forward_spill_loads(
     num_labels: u32,
     jump_tables: &[JumpTable],
 ) -> Vec<MachOp> {
-    let sp = ri.sp;
-    let rj_of = rejoin_table(rejoin);
-    // Never reload a pinned register or fs1, which encoder expansions can clobber.
-    let mut trackable = [false; REG_LIMIT as usize];
-    for (i, track) in trackable.iter_mut().enumerate() {
-        let r = i as u8;
-        *track = reg_allowed(ri, r) || r == ri.s0 || r == ri.s1 || freg_allowed(ri, r) || r == ri.fs0;
-    }
-    let mut held = [NO_SLOT; REG_LIMIT as usize];
-    // A stale link is ignored when its register has no copy.
-    let mut previous = [NO_RESTORE; REG_LIMIT as usize];
-    let mut restores: Vec<SpillRestore> = Vec::new();
-    // A rejoin is eligible if the only branch to it is its cold jump.
-    let mut ranges = alloc::vec![None; rejoin.len()];
-    let mut poisoned = alloc::vec![false; rejoin.len()];
-    let mut jmps = alloc::vec![0u32; rejoin.len()];
-    let mut targeted = alloc::vec![false; num_labels as usize];
-    for table in jump_tables {
-        for &label in &table.targets {
-            targeted[label as usize] = true;
-            let i = rejoin_lookup(&rj_of, label);
-            if i != usize::MAX {
-                poisoned[i] = true;
-            }
-        }
-    }
-    for op in ops {
-        match op {
-            MachOp::Jmp { label } => {
-                targeted[*label as usize] = true;
-                let i = rejoin_lookup(&rj_of, *label);
-                if i != usize::MAX {
-                    jmps[i] += 1;
-                }
-            }
-            MachOp::Jcc { label, .. } => {
-                targeted[*label as usize] = true;
-                let i = rejoin_lookup(&rj_of, *label);
-                if i != usize::MAX {
-                    poisoned[i] = true;
-                }
-            }
-            _ => {}
-        }
-    }
+    let trackable = spill_forwarding_registers(ri.alloc, ri.falloc, ri.s0, ri.s1, ri.fs0);
+    forward_spill_loads_with_regs(ops, ri.sp, trackable, rejoin, num_labels, jump_tables)
+}
+
+fn forward_spill_loads_with_regs(
+    ops: &[MachOp],
+    sp: u8,
+    trackable: [bool; REG_LIMIT as usize],
+    rejoin: &[(u32, u64)],
+    num_labels: u32,
+    jump_tables: &[JumpTable],
+) -> Vec<MachOp> {
+    let rejoin_index = rejoin_table(rejoin);
+    let mut jumps = alloc::vec![0u32; rejoin.len()];
+    let JumpTableUses { mut targeted, mut poisoned } =
+        count_jump_table_uses(jump_tables, &rejoin_index, num_labels as usize, rejoin.len());
+    count_direct_spill_branches(ops, &rejoin_index, &mut targeted, &mut poisoned, &mut jumps);
+    let mut copies = SpillCopies {
+        held: [NO_SLOT; REG_LIMIT as usize],
+        previous: [NO_RESTORE; REG_LIMIT as usize],
+        restores: Vec::new(),
+        ranges: alloc::vec![None; rejoin.len()],
+        rejoin_index,
+        targeted,
+        poisoned,
+        jumps,
+    };
     let mut out = Vec::with_capacity(ops.len());
-    for op in ops {
-        let mut emitted = false;
-        match op {
-            MachOp::Load { dst, base, off } if *base == sp => {
-                if let Some(src) = held.iter().position(|&offset| offset == *off as i64) {
-                    require_copy(previous[src], &mut restores);
-                    if src != *dst as usize {
-                        out.push(MachOp::MovRR { dst: *dst, src: src as u8 });
-                    }
-                    emitted = true;
-                }
-                let dst = (*dst & 63) as usize;
-                held[dst] = if trackable[dst] { *off as i64 } else { NO_SLOT };
-                previous[dst] = NO_RESTORE;
-            }
-            MachOp::Store { src, base, off } if *base == sp => {
-                let src = (*src & 63) as usize;
-                emitted = held[src] == *off as i64 && previous[src] == NO_RESTORE;
-                if !emitted {
-                    forget_slot(&mut held, *off);
-                    if trackable[src] {
-                        held[src] = *off as i64;
-                        previous[src] = NO_RESTORE;
-                    }
-                }
-            }
-            MachOp::MovRR { dst, src } => {
-                let d = (*dst & 63) as usize;
-                let s = (*src & 63) as usize;
-                if d == s {
-                    emitted = true;
-                } else if trackable[d] && (*dst < FPR_BASE) == (*src < FPR_BASE) {
-                    held[d] = held[s];
-                    previous[d] = previous[s];
-                } else {
-                    held[d] = NO_SLOT;
-                    previous[d] = NO_RESTORE;
-                }
-            }
-            MachOp::Label(label) => {
-                let i = rejoin_lookup(&rj_of, *label);
-                if i != usize::MAX && !poisoned[i] && jmps[i] == 1 && ranges[i].is_none() {
-                    let first = restores.len();
-                    let mask = rejoin[i].1;
-                    for (reg, offset) in held.iter_mut().enumerate() {
-                        if mask & (1u64 << reg) != 0 {
-                            *offset = NO_SLOT;
-                        } else if *offset != NO_SLOT {
-                            restores.push(SpillRestore {
-                                reg: reg as u8,
-                                offset: *offset as i32,
-                                previous: previous[reg],
-                                used: false,
-                            });
-                            previous[reg] = restores.len() - 1;
-                        }
-                    }
-                    ranges[i] = Some((first, restores.len()));
-                } else if targeted[*label as usize] || i != usize::MAX {
-                    held.fill(NO_SLOT);
-                }
-            }
-            MachOp::Jmp { label } => {
-                let i = rejoin_lookup(&rj_of, *label);
-                if i != usize::MAX {
-                    if let Some((first, end)) = ranges[i] {
-                        for restore in &restores[first..end] {
-                            if restore.used {
-                                out.push(MachOp::Load {
-                                    dst: restore.reg, base: sp, off: restore.offset,
-                                });
-                            }
-                        }
-                    } else {
-                        poisoned[i] = true;
-                    }
-                }
-                held.fill(NO_SLOT);
-            }
-            _ => {
-                let mut all = false;
-                if let Some(d) = op_writes(op, &mut all) {
-                    held[(d & 63) as usize] = NO_SLOT;
-                }
-                if all {
-                    held.fill(NO_SLOT);
-                }
-            }
-        }
-        if !emitted {
+    let mut op_index = 0;
+    while op_index < ops.len() {
+        let op = &ops[op_index];
+        op_index += 1;
+        if !track_spill_op(&mut copies, op, sp, &trackable, rejoin, &mut out) {
             out.push(op.clone());
         }
     }
     out
+}
+
+fn track_spill_op(
+    copies: &mut SpillCopies,
+    op: &MachOp,
+    sp: u8,
+    trackable: &[bool],
+    rejoin: &[(u32, u64)],
+    out: &mut Vec<MachOp>,
+) -> bool {
+    match op {
+        MachOp::Load { dst, base, off } if *base == sp => {
+            track_spill_load(copies, trackable, *dst, *off, out)
+        }
+        MachOp::Store { src, base, off } if *base == sp => {
+            track_spill_store(copies, trackable, *src, *off)
+        }
+        MachOp::MovRR { dst, src } => track_spill_move(copies, trackable, *dst, *src),
+        MachOp::Label(label) => {
+            spill_label(copies, *label, rejoin);
+            false
+        }
+        MachOp::Jmp { label } => {
+            spill_jump(copies, *label, sp, out);
+            false
+        }
+        _ => {
+            forget_overwritten_spill_copies(&mut copies.held, op);
+            false
+        }
+    }
 }
 
 /// Label -> index of its (last) `rejoin` entry, dense by label (`usize::MAX` = none). Built
@@ -7941,15 +8672,81 @@ fn rejoin_lookup(table: &[usize], l: u32) -> usize {
     }
 }
 
+fn cold_unconditional(op: &MachOp) -> bool {
+    matches!(op, MachOp::Ret | MachOp::Jmp { .. } | MachOp::TailJmpFunc { .. }
+        | MachOp::TailJmpInd { .. } | MachOp::Trap)
+}
+
+fn cold_block_start(ops: &[MachOp], mut idx: usize) -> Option<usize> {
+    while !matches!(ops[idx], MachOp::Label(_)) {
+        if idx == 0 || cold_unconditional(&ops[idx - 1])
+            || matches!(ops[idx - 1], MachOp::FrameEnter { .. })
+        {
+            break;
+        }
+        idx -= 1;
+    }
+    if matches!(ops[idx], MachOp::Label(_)) { Some(idx) } else { None }
+}
+
+fn is_propagation_return_value(op: &MachOp, ret: u8) -> bool {
+    match op {
+        MachOp::MovRI { dst, imm } => *dst == ret && *imm == TERM_THE_NON_VALUE,
+        _ => false,
+    }
+}
+
+fn propagation_tail_label(ops: &[MachOp], i: usize, ret: u8) -> Option<u32> {
+    let MachOp::Label(label) = &ops[i] else { return None };
+    let label = *label;
+    if !is_propagation_return_value(&ops[i + 1], ret) {
+        return None;
+    }
+    if matches!(&ops[i + 2], MachOp::FrameExit { .. }) && matches!(&ops[i + 3], MachOp::Ret) {
+        Some(label)
+    } else {
+        None
+    }
+}
+
+fn ends_with_propagation_jump(ops: &[MachOp], first: usize, end: usize, label: u32, trap: bool) -> bool {
+    if first == end {
+        return false;
+    }
+    let last = end - 1;
+    if let MachOp::Jmp { label: dest } = &ops[last] {
+        return *dest == label;
+    }
+    if trap && first < last && is_trap(&ops[last]) {
+        return matches!(&ops[last - 1], MachOp::Jmp { label: dest } if *dest == label);
+    }
+    false
+}
+
+fn label_after(op: &MachOp, label: u32) -> bool {
+    match op {
+        MachOp::Label(candidate) => *candidate > label,
+        _ => false,
+    }
+}
+
 /// Locates the start of the out-of-line cold section in `ops` without requiring `MachOp::GrowStack`.
 /// Never classifies any hot block as cold. Shared by x86-64 SLS barrier pruning, x86-64 cold copy
 /// outlining, and AArch64 cold-only `STP` pairing.
 pub(crate) fn find_cold_start(ops: &[MachOp], ret0: u8, has_trailing_trap: bool) -> usize {
-    if let Some(g) = ops.iter().position(|op| matches!(op, MachOp::GrowStack { .. })) {
-        return g;
+    let mut grow = 0;
+    while grow < ops.len() && !matches!(ops[grow], MachOp::GrowStack { .. }) {
+        grow += 1;
+    }
+    if grow < ops.len() {
+        return grow;
     }
     let mut first_cold = ops.len();
-    for (idx, op) in ops.iter().enumerate() {
+    let mut op_index = 0;
+    while op_index < ops.len() {
+        let idx = op_index;
+        let op = &ops[idx];
+        op_index += 1;
         if matches!(
             op,
             MachOp::CallRt {
@@ -7967,88 +8764,56 @@ pub(crate) fn find_cold_start(ops: &[MachOp], ret0: u8, has_trailing_trap: bool)
         }
     }
     let mut propagate_label: Option<u32> = None;
-    let tail_end = if has_trailing_trap && matches!(ops.last(), Some(MachOp::Trap)) {
+    let tail_end = if has_trailing_trap && !ops.is_empty() && is_trap(&ops[ops.len() - 1]) {
         ops.len() - 1
     } else {
         ops.len()
     };
     if tail_end >= 4 {
         let p_idx = tail_end - 4;
-        if let [
-            MachOp::Label(p),
-            MachOp::MovRI { dst, imm },
-            MachOp::FrameExit { .. },
-            MachOp::Ret,
-        ] = &ops[p_idx..tail_end]
-        {
-            if *dst == ret0 && *imm == TERM_THE_NON_VALUE {
-                propagate_label = Some(*p);
-                first_cold = first_cold.min(p_idx);
-            }
+        propagate_label = propagation_tail_label(ops, p_idx, ret0);
+        if propagate_label.is_some() {
+            first_cold = first_cold.min(p_idx);
         }
     }
     if first_cold >= ops.len() {
         return ops.len();
     }
-    let is_uncond = |op: &MachOp| {
-        matches!(
-            op,
-            MachOp::Ret
-                | MachOp::Jmp { .. }
-                | MachOp::TailJmpFunc { .. }
-                | MachOp::TailJmpInd { .. }
-                | MachOp::Trap
-        )
-    };
-    let block_start = |mut idx: usize| -> Option<usize> {
-        loop {
-            if matches!(ops[idx], MachOp::Label(_)) {
-                return Some(idx);
-            }
-            if idx == 0 {
-                return None;
-            }
-            idx -= 1;
-            if is_uncond(&ops[idx]) || matches!(ops[idx], MachOp::FrameEnter { .. }) {
-                return None;
-            }
-        }
-    };
-    let Some(mut start) = block_start(first_cold) else {
+    let Some(mut start) = cold_block_start(ops, first_cold) else {
         return ops.len();
     };
-    if start == 0 || !is_uncond(&ops[start - 1]) {
+    if start == 0 || !cold_unconditional(&ops[start - 1]) {
         return ops.len();
     }
     if let Some(p) = propagate_label {
-        while start > 1 && is_uncond(&ops[start - 1]) {
-            let Some(prev_start) = block_start(start - 1) else {
+        while start > 1 && cold_unconditional(&ops[start - 1]) {
+            let Some(prev_start) = cold_block_start(ops, start - 1) else {
                 break;
             };
-            if prev_start == 0 || !is_uncond(&ops[prev_start - 1]) {
+            if prev_start == 0 || !cold_unconditional(&ops[prev_start - 1]) {
                 break;
             }
-            let slice = &ops[prev_start..start];
-            let ends_raise_to_p = match slice {
-                [.., MachOp::Jmp { label }] if *label == p => true,
-                [.., MachOp::Jmp { label }, MachOp::Trap] if has_trailing_trap && *label == p => true,
-                _ => false,
-            };
-            let is_cold_stub = (matches!(slice.first(), Some(MachOp::Label(l)) if *l > p)
-                || (ends_raise_to_p
-                    && slice
-                        .iter()
-                        .any(|op| matches!(op, MachOp::CallRt { sym: RtSym::Raise, .. }))))
-                && !slice.iter().any(|op| {
-                    matches!(
-                        op,
-                        MachOp::FrameEnter { .. }
-                            | MachOp::Ret
-                            | MachOp::TailJmpFunc { .. }
-                            | MachOp::TailJmpInd { .. }
-                    )
-                })
-                && slice.iter().any(|op| matches!(op, MachOp::CallRt { .. }));
+            let ends_raise_to_p = ends_with_propagation_jump(ops, prev_start, start, p, has_trailing_trap);
+            let mut has_raise = false;
+            let mut has_call = false;
+            let mut has_exit = false;
+            let mut idx = prev_start;
+            while idx < start {
+                match &ops[idx] {
+                    MachOp::CallRt { sym, .. } => {
+                        has_call = true;
+                        has_raise |= *sym == RtSym::Raise;
+                    }
+                    MachOp::FrameEnter { .. } | MachOp::Ret | MachOp::TailJmpFunc { .. }
+                    | MachOp::TailJmpInd { .. } => has_exit = true,
+                    _ => {}
+                }
+                idx += 1;
+            }
+            let is_cold_stub = (label_after(&ops[prev_start], p)
+                || (ends_raise_to_p && has_raise))
+                && !has_exit
+                && has_call;
             if is_cold_stub {
                 start = prev_start;
             } else {
@@ -8057,6 +8822,24 @@ pub(crate) fn find_cold_start(ops: &[MachOp], ret0: u8, has_trailing_trap: bool)
         }
     }
     start
+}
+
+fn is_label(op: &MachOp) -> bool {
+    matches!(op, MachOp::Label(_))
+}
+
+fn is_trap(op: &MachOp) -> bool {
+    matches!(op, MachOp::Trap)
+}
+
+fn skip_labels(ops: &[MachOp], mut i: usize) -> usize {
+    while i < ops.len() {
+        if !is_label(&ops[i]) {
+            break;
+        }
+        i += 1;
+    }
+    i
 }
 
 /// Straight-line-speculation barrier (x86-64): a trap after every hot `ret`, `tail_jmp_func`,
@@ -8069,49 +8852,64 @@ pub(crate) fn find_cold_start(ops: &[MachOp], ret0: u8, has_trailing_trap: bool)
 /// mispredictions on call-heavy code (measured: `fib(38)` 175 -> 152 ms in isolation).
 fn sls_barriers(ops: &[MachOp]) -> Vec<MachOp> {
     let cold_start = find_cold_start(ops, X86_REGS.rets[0], false);
+    sls_barriers_from(ops, cold_start)
+}
+
+fn sls_barriers_from(ops: &[MachOp], cold_start: usize) -> Vec<MachOp> {
     let mut out = Vec::with_capacity(ops.len() + ops.len() / 8);
     let mut i = 0;
     while i < ops.len() {
-        out.push(ops[i].clone());
-        let mut next = i + 1;
-        while matches!(ops.get(next), Some(MachOp::Label(_))) {
-            next += 1;
-        }
-        let next_trap = matches!(ops.get(next), Some(MachOp::Trap));
-        let need_barrier = if next_trap {
-            false
-        } else if i >= cold_start {
-            // In cold code, only guard indirect tail-jumps or non-final `ret`s.
-            matches!(&ops[i], MachOp::TailJmpInd { .. })
-                || (matches!(&ops[i], MachOp::Ret) && next < ops.len())
-        } else {
-            // In hot code, always guard `ret` / tail-jumps (RSB & SLS protection on AMD cores),
-            // and guard direct `jmp` only when straight-line speculation would fall into the
-            // cold tail or an immediate call/ret/grow_stack.
-            match &ops[i] {
-                MachOp::Ret | MachOp::TailJmpInd { .. } | MachOp::TailJmpFunc { .. } => true,
-                MachOp::Jmp { .. } => {
-                    next >= cold_start
-                        || matches!(
-                            ops.get(next),
-                            Some(
-                                MachOp::Ret
-                                    | MachOp::CallFunc { .. }
-                                    | MachOp::CallInd { .. }
-                                    | MachOp::CallRt { .. }
-                                    | MachOp::GrowStack { .. }
-                            )
-                        )
-                }
-                _ => false,
-            }
-        };
-        if need_barrier {
-            out.push(MachOp::Trap);
-        }
+        append_sls_op(ops, i, cold_start, &mut out);
         i += 1;
     }
     out
+}
+
+fn append_sls_op(ops: &[MachOp], i: usize, cold_start: usize, out: &mut Vec<MachOp>) {
+    out.push(ops[i].clone());
+    if sls_barrier_needed(ops, i, cold_start) {
+        out.push(MachOp::Trap);
+    }
+}
+
+fn sls_barrier_needed(ops: &[MachOp], i: usize, cold_start: usize) -> bool {
+    let next = skip_labels(ops, i + 1);
+    let next_trap = next < ops.len() && is_trap(&ops[next]);
+    if next_trap {
+        false
+    } else if i >= cold_start {
+        // In cold code, only guard indirect tail-jumps or non-final `ret`s.
+        matches!(&ops[i], MachOp::TailJmpInd { .. })
+            || (matches!(&ops[i], MachOp::Ret) && next < ops.len())
+    } else {
+        // In hot code, always guard `ret` / tail-jumps (RSB & SLS protection on AMD cores),
+        // and guard direct `jmp` only when straight-line speculation would fall into the
+        // cold tail or an immediate call/ret/grow_stack.
+        match &ops[i] {
+            MachOp::Ret | MachOp::TailJmpInd { .. } | MachOp::TailJmpFunc { .. } => true,
+            MachOp::Jmp { .. } => {
+                next >= cold_start
+                    || (next < ops.len()
+                        && matches!(
+                            &ops[next],
+                            MachOp::Ret
+                                | MachOp::CallFunc { .. }
+                                | MachOp::CallInd { .. }
+                                | MachOp::CallRt { .. }
+                                | MachOp::GrowStack { .. }
+                        ))
+            }
+            _ => false,
+        }
+    }
+}
+
+fn target_barriers(target: Target, ops: Vec<MachOp>) -> Vec<MachOp> {
+    if target == Target::LinuxX86_64 {
+        sls_barriers(&ops)
+    } else {
+        ops
+    }
 }
 
 /// Blocks ending in `Raise` / `Unreachable` (other than the entry) are laid out last.
@@ -8214,56 +9012,70 @@ fn push_hint(hints: &mut Vec<(ValId, u8)>, v: ValId, r: u8) {
     hints.push((v, r));
 }
 
+fn push_abi_hints(hints: &mut Vec<(ValId, u8)>, vals: &[ValId], regs: &[u8]) {
+    let mut i = 0;
+    while i < vals.len() && i < regs.len() {
+        push_hint(hints, vals[i], regs[i]);
+        i += 1;
+    }
+}
+
+fn push_operand_hint(hints: &mut Vec<(ValId, u8)>, locs: &LocTable, dst: ValId, src: ValId) {
+    let location = locs[src.0 as usize];
+    if let Some(PhysLoc::Reg(reg)) = location {
+        push_hint(hints, dst, reg);
+    }
+}
+
+fn collect_instruction_hints(
+    instr: &SsaInstr,
+    locs: &LocTable,
+    arg_regs: &[u8],
+    ret_regs: &[u8],
+    hints: &mut Vec<(ValId, u8)>,
+) {
+    match instr {
+        SsaInstr::CallDirect { dsts, args, .. } => {
+            push_abi_hints(hints, args, arg_regs);
+            push_abi_hints(hints, dsts, ret_regs);
+        }
+        SsaInstr::Add { dst, lhs, rhs, .. } => {
+            push_operand_hint(hints, locs, *dst, *lhs);
+            push_operand_hint(hints, locs, *dst, *rhs);
+        }
+        SsaInstr::Sub { dst, lhs, .. } | SsaInstr::Mul { dst, lhs, .. } => {
+            push_operand_hint(hints, locs, *dst, *lhs);
+        }
+        _ => {}
+    }
+}
+
+fn collect_block_hints(
+    block: &SsaBlock,
+    locs: &LocTable,
+    arg_regs: &[u8],
+    ret_regs: &[u8],
+    hints: &mut Vec<(ValId, u8)>,
+) {
+    let mut index = 0;
+    while index < block.instrs.len() {
+        collect_instruction_hints(&block.instrs[index], locs, arg_regs, ret_regs, hints);
+        index += 1;
+    }
+    match &block.term {
+        SsaTerm::Return(vals) => push_abi_hints(hints, vals, ret_regs),
+        SsaTerm::TailCallDirect { args, .. } => push_abi_hints(hints, args, arg_regs),
+        _ => {}
+    }
+}
+
 /// Register hints: call arguments / results and returned values want their ABI registers, the
 /// result of a two-address ALU op wants its left (for `Add` also its right) operand's register.
-fn collect_hints(f: &SsaFunction, ri: &RegInfo, locs: &LocTable) -> Vec<(ValId, u8)> {
+fn collect_hints(f: &SsaFunction, locs: &LocTable, arg_regs: &[u8], ret_regs: &[u8]) -> Vec<(ValId, u8)> {
     let mut hints: Vec<(ValId, u8)> = Vec::new();
     let mut b = 0;
     while b < f.blocks.len() {
-        let blk = &f.blocks[b];
-        let mut k = 0;
-        while k < blk.instrs.len() {
-            match &blk.instrs[k] {
-                SsaInstr::CallDirect { dsts, args, .. } => {
-                    let mut i = 0;
-                    while i < args.len() && i < ri.args.len() {
-                        push_hint(&mut hints, args[i], ri.args[i]);
-                        i += 1;
-                    }
-                    i = 0;
-                    while i < dsts.len() && i < ri.rets.len() {
-                        push_hint(&mut hints, dsts[i], ri.rets[i]);
-                        i += 1;
-                    }
-                }
-                SsaInstr::Add { dst, lhs, rhs, .. } | SsaInstr::Sub { dst, lhs, rhs, .. } | SsaInstr::Mul { dst, lhs, rhs, .. } => {
-                    if let Some(PhysLoc::Reg(r)) = locs[lhs.0 as usize] {
-                        push_hint(&mut hints, *dst, r);
-                    }
-                    if let SsaInstr::Add { .. } = &blk.instrs[k] {
-                        if let Some(PhysLoc::Reg(r)) = locs[rhs.0 as usize] {
-                            push_hint(&mut hints, *dst, r);
-                        }
-                    }
-                }
-                _ => {}
-            }
-            k += 1;
-        }
-        match &blk.term {
-            SsaTerm::Return(vals) | SsaTerm::TailCallDirect { args: vals, .. } => {
-                let regs = match &blk.term {
-                    SsaTerm::Return(_) => ri.rets,
-                    _ => ri.args,
-                };
-                let mut i = 0;
-                while i < vals.len() && i < regs.len() {
-                    push_hint(&mut hints, vals[i], regs[i]);
-                    i += 1;
-                }
-            }
-            _ => {}
-        }
+        collect_block_hints(&f.blocks[b], locs, arg_regs, ret_regs, &mut hints);
         b += 1;
     }
     hints
@@ -8319,7 +9131,7 @@ fn evict_phantom(
     lv: &Liveness,
     webs: &BsWebs,
     target: Target,
-    ri: &RegInfo,
+    registers: &[u8],
     l2: &LocTable,
     phantom: &[bool],
     v: ValId,
@@ -8332,8 +9144,8 @@ fn evict_phantom(
     while p < l2.len() && found.is_none() && *tries < RECOLOR_MAX_TRIES {
         if p != v.0 as usize && p < phantom.len() && phantom[p] && l2[p] == Some(PhysLoc::Reg(r)) {
             let mut a = 0;
-            while a < ri.alloc.len() && found.is_none() && *tries < RECOLOR_MAX_TRIES {
-                let x = ri.alloc[a];
+            while a < registers.len() && found.is_none() && *tries < RECOLOR_MAX_TRIES {
+                let x = registers[a];
                 if x != r {
                     *tries += 1;
                     let mut l4 = l2.clone();
@@ -8352,6 +9164,69 @@ fn evict_phantom(
 }
 
 
+fn can_recolor(alloc: &[u8], location: Option<PhysLoc>, wanted: u8) -> bool {
+    match location {
+        Some(PhysLoc::Reg(current)) => {
+            current != wanted && !is_fpr(current) && register_allowed(alloc, wanted)
+        }
+        _ => false,
+    }
+}
+
+fn try_recolor(
+    f: &SsaFunction,
+    lv: &Liveness,
+    webs: &BsWebs,
+    target: Target,
+    ri: &RegInfo,
+    locs: LocTable,
+    phantom: &[bool],
+    value: ValId,
+    register: u8,
+    frame: u32,
+    tries: &mut usize,
+) -> Option<(FuncRegAllocWitness, LocTable)> {
+    let witness = witness_of(f, frame, &locs);
+    match validate_regalloc_w(f, lv, webs, target, &witness) {
+        Ok(validated) => Some((witness, validated)),
+        // A fused comparison or immediate-only constant can occupy a register
+        // on paper without being materialized in the selected program.
+        Err(_) => evict_phantom(f, lv, webs, target, ri.alloc, &locs, phantom, value, register, frame, tries),
+    }
+}
+
+struct RecolorState {
+    witness: FuncRegAllocWitness,
+    locations: LocTable,
+    tries: usize,
+}
+
+fn consider_recolor_hint(
+    f: &SsaFunction,
+    lv: &Liveness,
+    webs: &BsWebs,
+    target: Target,
+    state: RecolorState,
+    phantom: &[bool],
+    (value, reg): (ValId, u8),
+) -> RecolorState {
+    let ri = reg_info(target);
+    let index = value.0 as usize;
+    // Hints are GPRs: an F64 value in an FP register stays in its class.
+    if !can_recolor(ri.alloc, state.locations[index], reg) {
+        return state;
+    }
+    let RecolorState { witness: wit, locations: locs, mut tries } = state;
+    let mut next_locs = locs.clone();
+    next_locs[index] = Some(PhysLoc::Reg(reg));
+    tries += 1;
+    let (witness, locations) = match try_recolor(f, lv, webs, target, &ri, next_locs, phantom, value, reg, wit.frame_size, &mut tries) {
+        Some(candidate) => candidate,
+        None => (wit, locs),
+    };
+    RecolorState { witness, locations, tries }
+}
+
 fn recolor(f: &SsaFunction, lv: &Liveness, webs: &BsWebs, target: Target, wit: FuncRegAllocWitness, locs: LocTable, phantom: &[bool]) -> (FuncRegAllocWitness, LocTable) {
     // Only unboxed / specialized functions (the hot ones): plain `Term` code keeps the
     // witness as is, at zero compile-time cost.
@@ -8367,43 +9242,16 @@ fn recolor(f: &SsaFunction, lv: &Liveness, webs: &BsWebs, target: Target, wit: F
         return (wit, locs);
     }
     let ri = reg_info(target);
-    let hints = collect_hints(f, &ri, &locs);
-    let mut cur_w = wit;
-    let mut cur_l = locs;
-    let mut tries = 0;
+    let hints = collect_hints(f, &locs, ri.args, ri.rets);
+    let mut state = RecolorState { witness: wit, locations: locs, tries: 0 };
     let mut h = 0;
     // Two rounds: a later move can free the register an earlier hint wanted.
-    while h < 2 * hints.len() && tries < RECOLOR_MAX_TRIES {
-        let (v, r) = hints[h % hints.len()];
-        let vi = v.0 as usize;
-        let movable = match cur_l[vi] {
-            // Hints are GPRs: an `F64` value in an FP register stays in its class.
-            Some(PhysLoc::Reg(x)) => x != r && !is_fpr(x) && reg_allowed(&ri, r),
-            _ => false,
-        };
-        if movable {
-            tries += 1;
-            let mut l2 = cur_l.clone();
-            l2[vi] = Some(PhysLoc::Reg(r));
-            let w2 = witness_of(f, cur_w.frame_size, &l2);
-            match validate_regalloc_w(f, lv, webs, target, &w2) {
-                Ok(l3) => {
-                    cur_w = w2;
-                    cur_l = l3;
-                }
-                Err(_) => {
-                    // A never-materialized value (fused compare result, immediate-only
-                    // constant) holding `r` only blocks it on paper: move it elsewhere.
-                    if let Some((w3, l3)) = evict_phantom(f, lv, webs, target, &ri, &l2, phantom, v, r, cur_w.frame_size, &mut tries) {
-                        cur_w = w3;
-                        cur_l = l3;
-                    }
-                }
-            }
-        }
+    while h < 2 * hints.len() && state.tries < RECOLOR_MAX_TRIES {
+        let hint = hints[h % hints.len()];
+        state = consider_recolor_hint(f, lv, webs, target, state, phantom, hint);
         h += 1;
     }
-    (cur_w, cur_l)
+    (state.witness, state.locations)
 }
 
 /// Index of the regalloc witness `select_function` uses for function `id` (the backend cache
@@ -8603,18 +9451,38 @@ fn map_safepoints(
 fn has_nontail_beam_call(ops: &[MachOp]) -> bool {
     let mut i = 0;
     while i < ops.len() {
-        match ops[i] {
-            MachOp::CallInd { .. } => return true,
-            MachOp::CallFunc { func, .. } => {
-                if crate::abi_names::native_thunk::native_thunk_symbol(func).is_none() {
-                    return true;
-                }
-            }
-            _ => {}
+        if is_beam_call(&ops[i]) {
+            break;
         }
         i += 1;
     }
-    false
+    i < ops.len()
+}
+
+fn is_beam_call(op: &MachOp) -> bool {
+    match op {
+        MachOp::CallInd { .. } => true,
+        MachOp::CallFunc { func, .. } =>
+            !crate::abi_names::native_thunk::NativeThunk::is_reserved(*func),
+        _ => false,
+    }
+}
+
+fn safepoint_block_offsets(num_blocks: usize, safepoints: &[crate::lower_rt::Safepoint]) -> Vec<u32> {
+    let mut offsets = Vec::new();
+    offsets.resize(num_blocks + 1, 0);
+    let mut i = 0;
+    while i < safepoints.len() {
+        let block = safepoints[i].block as usize;
+        offsets[block + 1] += 1;
+        i += 1;
+    }
+    let mut block = 0;
+    while block < num_blocks {
+        offsets[block + 1] += offsets[block];
+        block += 1;
+    }
+    offsets
 }
 
 /// Select and validate function `fi` (one step of `select_and_validate`; reads `prog` only,
@@ -8631,33 +9499,7 @@ pub fn select_function(
     let f = &low.ssa;
     let lv = compute_liveness(f);
     let webs = bs_webs_lv(f, &lv);
-    let mut source = RegAllocSource::Baseline;
-    let mut chosen: Option<(FuncRegAllocWitness, LocTable)> = None;
-    if let Some(wi) = find_witness(regalloc, f.id) {
-        match validate_regalloc_w(f, &lv, &webs, target, &regalloc[wi]) {
-            Ok(locs) => {
-                source = RegAllocSource::Witness;
-                chosen = Some(compact_witness_spills(f, &lv, &webs, target, &regalloc[wi], locs));
-            }
-            Err(_) => source = RegAllocSource::BaselineAfterRejectedWitness,
-        }
-    }
-    let (wit, locs) = match chosen {
-        Some(c) => c,
-        None => {
-            // Exact-interference spill slots; the hull slots of plain linear scan only if
-            // that colouring were ever rejected (both are validated, neither is trusted).
-            let w = baseline_regalloc_w(f, &lv, &webs, target, true);
-            match validate_regalloc_w(f, &lv, &webs, target, &w) {
-                Ok(locs) => (w, locs),
-                Err(_) => {
-                    let w2 = baseline_regalloc_w(f, &lv, &webs, target, false);
-                    let locs = validate_regalloc_w(f, &lv, &webs, target, &w2)?;
-                    (w2, locs)
-                }
-            }
-        }
-    };
+    let (wit, locs, source) = select_regalloc(f, &lv, &webs, target, regalloc)?;
     let plan = make_plan(f, &webs, &locs, target);
     let phantom = phantom_values(f, &plan);
     let (wit, locs) = recolor(f, &lv, &webs, target, wit, locs, &phantom);
@@ -8719,16 +9561,75 @@ pub fn select_function(
         rejoin: Vec::new(),
         compact_cold,
     };
-    s.propagate = new_label(&mut s);
-    if !s.compact_cold {
-        emit_entry_fast_return(&mut s);
+    let grow_hot_start = emit_function_prologue(&mut s)?;
+    // Safepoint indices follow (block, instr) order of `low.safepoints`, independent of layout.
+    let sp_base = safepoint_block_offsets(f.blocks.len(), &low.safepoints);
+    let mut s = select_function_blocks(s, &lv, &sp_base, safepoints.len())?;
+    let mut all = merge_function_ops(frame, grow_hot_start, s.ops, s.cold);
+    append_propagation(&mut all, s.propagate_used, s.propagate, ri.rets[0], frame);
+    omit_safepoints(&mut all, &mut safepoints, &s.skipped_safepoints);
+    let pre = peephole::elide_fallthrough_jmps(&all);
+    let mut ops = forward_spill_loads(&pre, &ri, &s.rejoin, s.next_label, &s.jump_tables);
+    ops = peephole::run(&ops, &mut s.jump_tables, &mut s.next_label, &ri, target);
+    let ops = target_barriers(target, ops);
+    Ok(PhysMachFunction {
+        id: f.id,
+        mod_atom: f.mod_atom,
+        fun_atom: f.fun_atom,
+        arity: f.arity,
+        nparams: f.param_types.len() as u32,
+        nrets: f.ret_types.len() as u32,
+        frame_size: frame,
+        num_labels: s.next_label,
+        ops,
+        jump_tables: s.jump_tables,
+        safepoints,
+        regalloc: wit,
+        regalloc_source: source,
+        prims: s.prims,
+    })
+}
+
+fn select_regalloc(
+    f: &SsaFunction,
+    lv: &Liveness,
+    webs: &BsWebs,
+    target: Target,
+    regalloc: &[FuncRegAllocWitness],
+) -> Result<(FuncRegAllocWitness, LocTable, RegAllocSource), CompileError> {
+    let mut source = RegAllocSource::Baseline;
+    if let Some(index) = find_witness(regalloc, f.id) {
+        let witness = &regalloc[index];
+        if let Ok(locs) = validate_regalloc_w(f, lv, webs, target, witness) {
+            let (witness, locs) = compact_witness_spills(f, lv, webs, target, witness, locs);
+            return Ok((witness, locs, RegAllocSource::Witness));
+        }
+        source = RegAllocSource::BaselineAfterRejectedWitness;
     }
+    // Try exact-interference spill slots first. The linear-scan hull slots
+    // also pass through validation when the tighter coloring is rejected.
+    let witness = baseline_regalloc_w(f, lv, webs, target, true);
+    if let Ok(locs) = validate_regalloc_w(f, lv, webs, target, &witness) {
+        return Ok((witness, locs, source));
+    }
+    let fallback = baseline_regalloc_w(f, lv, webs, target, false);
+    let locs = validate_regalloc_w(f, lv, webs, target, &fallback)?;
+    Ok((fallback, locs, source))
+}
+
+fn emit_function_prologue(s: &mut Sel) -> Result<usize, CompileError> {
+    let f = s.f;
+    let ri = s.ri;
+    let frame = s.frame;
+    let target = s.target;
+    s.propagate = new_label(s);
+    emit_entry_fast_return(s);
     // Prologue: stack-limit check before touching the frame.
     let grow_hot_start = s.ops.len();
-    let lgrow = new_label(&mut s);
-    let lgrow_back = new_label(&mut s);
+    let lgrow = new_label(s);
+    let lgrow_back = new_label(s);
     emit(
-        &mut s,
+        s,
         MachOp::Lea {
             dst: ri.s0,
             base: ri.sp,
@@ -8736,50 +9637,43 @@ pub fn select_function(
         },
     );
     emit(
-        &mut s,
+        s,
         MachOp::Load {
             dst: ri.s1,
             base: ri.ctx,
             off: CTX_OFF_STACK_LIMIT,
         },
     );
-    emit(&mut s, MachOp::CmpRR { a: ri.s0, b: ri.s1 });
+    emit(s, MachOp::CmpRR { a: ri.s0, b: ri.s1 });
     emit(
-        &mut s,
+        s,
         MachOp::Jcc {
             cond: Cond::Ult,
             label: lgrow,
         },
     );
-    emit(&mut s, MachOp::Label(lgrow_back));
-    emit(&mut s, MachOp::FrameEnter { frame });
+    emit(s, MachOp::Label(lgrow_back));
+    emit(s, MachOp::FrameEnter { frame });
     let params = &f.blocks[0].params;
-    let mut asrc = Vec::with_capacity(params.len());
-    let mut i = 0;
-    while i < params.len() {
-        asrc.push(arg_loc(&ri, i)?);
-        i += 1;
-    }
-    let pdst = vals_locs(&s, params)?;
-    parallel_move(&mut s, &asrc, &pdst);
+    let asrc = abi_locs(target, params.len(), false)?;
+    let pdst = vals_locs(&s.locs, params)?;
+    parallel_move(s, &asrc, &pdst);
     s.cold.push(MachOp::Label(lgrow));
     s.cold.push(MachOp::GrowStack { frame });
     s.cold.push(MachOp::Jmp { label: lgrow_back });
+    Ok(grow_hot_start)
+}
+
+fn select_function_blocks<'a>(
+    s: Sel<'a>,
+    lv: &Liveness,
+    sp_base: &[u32],
+    safepoint_count: usize,
+) -> Result<Sel<'a>, CompileError> {
     // Layout: entry first, fall-through chains (see `block_layout`), cold blocks last.
+    let f = s.f;
+    let block_count = f.blocks.len();
     let order = block_layout(f, s.leaf_skip, s.elide_leaf);
-    // Safepoint indices follow (block, instr) order of `low.safepoints`, independent of layout.
-    let mut sp_base: Vec<u32> = Vec::new();
-    sp_base.resize(f.blocks.len() + 1, 0);
-    let mut q = 0;
-    while q < low.safepoints.len() {
-        sp_base[low.safepoints[q].block as usize + 1] += 1;
-        q += 1;
-    }
-    let mut c = 0;
-    while c < f.blocks.len() {
-        sp_base[c + 1] += sp_base[c];
-        c += 1;
-    }
     // Elide single-predecessor `TestArity` blocks that were folded into a predecessor's
     // `TypeTest::Tuple` branch so they emit no dead code and fall-through targets match.
     let mut elided: Vec<bool> = Vec::new();
@@ -8808,88 +9702,116 @@ pub fn select_function(
         }
         fi += 1;
     }
-    let order = filtered_order;
-    let mut sp_ok = true;
+    let (inputs, state) = s.into_parts();
+    let (state, result) = emit_ordered_blocks(
+        inputs.prog, inputs.f, inputs.nothrow, state, lv, &filtered_order, sp_base,
+    );
+    if !result? || sp_base[block_count] as usize != safepoint_count {
+        return Err(err("internal: safepoint numbering mismatch"));
+    }
+    Ok(Sel::from_parts(inputs, state))
+}
+
+fn emit_ordered_blocks(
+    prog: &LowProgram,
+    f: &SsaFunction,
+    nothrow: &[bool],
+    mut state: SelectionState,
+    lv: &Liveness,
+    order: &[usize],
+    sp_base: &[u32],
+) -> (SelectionState, Result<bool, CompileError>) {
+    let mut numbering_matches = true;
     let mut oi = 0;
     while oi < order.len() {
         let b = order[oi];
-        s.sp_next = sp_base[b];
-        s.next_block = if oi + 1 < order.len() {
-            order[oi + 1] as u32
-        } else {
-            u32::MAX
-        };
-        emit(&mut s, MachOp::Label(b as u32));
-        s.det = block_live_detail(f, &lv, b);
-        select_block(&mut s, b)?;
-        if s.sp_next != sp_base[b + 1] {
-            sp_ok = false;
+        let next = next_layout_block(order, oi);
+        let first = sp_base[b];
+        let end = sp_base[b + 1];
+        let (next_state, block_result) = emit_selection_block(prog, f, nothrow, state, lv, b, next, first, end);
+        state = next_state;
+        match block_result {
+            Ok(block_numbering_matches) => numbering_matches &= block_numbering_matches,
+            Err(error) => return (state, Err(error)),
         }
         oi += 1;
     }
-    if !sp_ok || sp_base[f.blocks.len()] as usize != safepoints.len() {
-        return Err(err("internal: safepoint numbering mismatch"));
+    (state, Ok(numbering_matches))
+}
+
+fn next_layout_block(order: &[usize], index: usize) -> u32 {
+    if index + 1 < order.len() {
+        order[index + 1] as u32
+    } else {
+        u32::MAX
     }
+}
+
+fn emit_selection_block(
+    prog: &LowProgram,
+    f: &SsaFunction,
+    nothrow: &[bool],
+    state: SelectionState,
+    lv: &Liveness,
+    block: usize,
+    next: u32,
+    first_safepoint: u32,
+    end_safepoint: u32,
+) -> (SelectionState, Result<bool, CompileError>) {
+    // Compute the same target register description as select_function, without
+    // carrying its static register slices through the block loop.
+    let inputs = SelectionInputs { prog, f, ri: reg_info(state.target), nothrow };
+    let mut s = Sel::from_parts(inputs, state);
+    s.sp_next = first_safepoint;
+    s.next_block = next;
+    emit(&mut s, MachOp::Label(block as u32));
+    s.det = block_live_detail(f, lv, block);
+    let (state, selected) = select_block(s, block, &f.blocks[block]);
+    let result = match selected {
+        Ok(()) => Ok(state.sp_next == end_safepoint),
+        Err(error) => Err(error),
+    };
+    (state, result)
+}
+
+fn merge_function_ops(
+    frame: u32,
+    grow_hot_start: usize,
+    ops: Vec<MachOp>,
+    mut cold: Vec<MachOp>,
+) -> Vec<MachOp> {
     let omit_grow = frame <= crate::abi_names::native_thunk::LEAF_MAX_FRAME_NO_GROW
-        && !has_nontail_beam_call(&s.ops)
-        && !has_nontail_beam_call(&s.cold);
-    let mut all = if omit_grow {
-        let mut v = Vec::with_capacity(s.ops.len() + s.cold.len() - 8);
+        && !has_nontail_beam_call(&ops)
+        && !has_nontail_beam_call(&cold);
+    if omit_grow {
+        let mut v = Vec::with_capacity(ops.len() + cold.len() - 8);
         let mut k = 0;
         while k < grow_hot_start {
-            v.push(s.ops[k].clone());
+            v.push(ops[k].clone());
             k += 1;
         }
         let mut k = grow_hot_start + 5;
-        while k < s.ops.len() {
-            v.push(s.ops[k].clone());
+        while k < ops.len() {
+            v.push(ops[k].clone());
             k += 1;
         }
         let mut k = 3;
-        while k < s.cold.len() {
-            v.push(s.cold[k].clone());
+        while k < cold.len() {
+            v.push(cold[k].clone());
             k += 1;
         }
         v
     } else {
-        let mut v = s.ops;
-        v.append(&mut s.cold);
+        let mut v = ops;
+        let mut i = 0;
+        while i < cold.len() {
+            // Move each instruction out of the cold buffer in emission order.
+            let op = core::mem::replace(&mut cold[i], MachOp::Label(0));
+            v.push(op);
+            i += 1;
+        }
         v
-    };
-    if s.propagate_used {
-        all.push(MachOp::Label(s.propagate));
-        all.push(MachOp::MovRI {
-            dst: ri.rets[0],
-            imm: TERM_THE_NON_VALUE,
-        });
-        all.push(MachOp::FrameExit { frame });
-        all.push(MachOp::Ret);
     }
-    if !s.skipped_safepoints.is_empty() {
-        omit_safepoints(&mut all, &mut safepoints, &s.skipped_safepoints);
-    }
-    let pre = peephole::elide_fallthrough_jmps(&all);
-    let mut ops = forward_spill_loads(&pre, &ri, &s.rejoin, s.next_label, &s.jump_tables);
-    ops = peephole::run(&ops, &mut s.jump_tables, &mut s.next_label, &ri, target);
-    if target == Target::LinuxX86_64 {
-        ops = sls_barriers(&ops);
-    }
-    Ok(PhysMachFunction {
-        id: f.id,
-        mod_atom: f.mod_atom,
-        fun_atom: f.fun_atom,
-        arity: f.arity,
-        nparams: f.param_types.len() as u32,
-        nrets: f.ret_types.len() as u32,
-        frame_size: frame,
-        num_labels: s.next_label,
-        ops,
-        jump_tables: s.jump_tables,
-        safepoints,
-        regalloc: wit,
-        regalloc_source: source,
-        prims: s.prims,
-    })
 }
 
 // Shrink-wrap the frame around an entry guard's non-leaf path.
@@ -8905,13 +9827,36 @@ enum EntryGuard {
     Guard(type_guard::GuardTest, u8),
 }
 
+fn value_index(values: &[ValId], value: ValId) -> Option<usize> {
+    let mut i = 0;
+    while i < values.len() && values[i] != value {
+        i += 1;
+    }
+    if i < values.len() { Some(i) } else { None }
+}
+
+fn uses_register(locs: &[Option<PhysLoc>], vals: &[ValId], reg: u8) -> bool {
+    let mut i = 0;
+    while i < vals.len() && locs[vals[i].0 as usize] != Some(PhysLoc::Reg(reg)) {
+        i += 1;
+    }
+    i < vals.len()
+}
+
 /// Only registers and immediate constants are available before the frame and parameter moves.
 fn entry_value(s: &Sel, v: ValId) -> Option<EntryValue> {
-    let params = &s.f.blocks[0].params;
-    if let Some(i) = params.iter().position(|p| *p == v) {
-        return s.ri.args.get(i).copied().map(EntryValue::Arg);
+    resolve_entry_value(&s.f.blocks[0].params, s.ri.args, &s.plan.consts, v)
+}
+
+fn resolve_entry_value(params: &[ValId], regs: &[u8], consts: &[Option<u64>], v: ValId) -> Option<EntryValue> {
+    if let Some(i) = value_index(params, v) {
+        return if i < regs.len() { Some(EntryValue::Arg(regs[i])) } else { None };
     }
-    s.plan.consts[v.0 as usize].map(EntryValue::Imm)
+    let constant = consts[v.0 as usize];
+    match constant {
+        Some(bits) => Some(EntryValue::Imm(bits)),
+        None => None,
+    }
 }
 
 fn entry_guard(s: &Sel, ins: &SsaInstr) -> Option<EntryGuard> {
@@ -8924,7 +9869,7 @@ fn entry_guard(s: &Sel, ins: &SsaInstr) -> Option<EntryGuard> {
             type_guard::GuardTest::TupleArity(_) => false,
         };
         if supported {
-            if let EntryValue::Arg(reg) = entry_value(s, v)? {
+            if let Some(EntryValue::Arg(reg)) = entry_value(s, v) {
                 return Some(EntryGuard::Guard(test, reg));
             }
         }
@@ -8951,8 +9896,8 @@ fn entry_guard(s: &Sel, ins: &SsaInstr) -> Option<EntryGuard> {
     if vtype(s, a) == ValType::Term && folded_operand(s.f, &s.plan.consts, ins).is_none() {
         return None;
     }
-    let lhs = entry_value(s, a)?;
-    let rhs = entry_value(s, b)?;
+    let Some(lhs) = entry_value(s, a) else { return None };
+    let Some(rhs) = entry_value(s, b) else { return None };
     if matches!((lhs, rhs), (EntryValue::Imm(_), EntryValue::Imm(_))) {
         return None;
     }
@@ -8970,23 +9915,55 @@ fn entry_constant(ins: &SsaInstr, consts: &[Option<u64>]) -> bool {
     }
 }
 
+fn entry_constants(instrs: &[SsaInstr], consts: &[Option<u64>]) -> bool {
+    let mut i = 0;
+    while i < instrs.len() && entry_constant(&instrs[i], consts) {
+        i += 1;
+    }
+    i == instrs.len()
+}
+
 /// A return block with no stack/heap effects. Its arguments may be passed
 /// through a block parameter, resolved here back to their incoming values.
 fn entry_leaf(s: &Sel, bb: BlockId, args: &[ValId]) -> Option<Vec<EntryValue>> {
     if bb.0 == 0 {
         return None;
     }
-    let block = s.f.blocks.get(bb.0 as usize)?;
+    let Some(block) = s.f.blocks.get(bb.0 as usize) else { return None };
     let SsaTerm::Return(vals) = &block.term else { return None };
-    if vals.len() > s.ri.rets.len() || !block.instrs.iter().all(|ins| entry_constant(ins, &s.plan.consts)) {
+    if vals.len() > s.ri.rets.len() || !entry_constants(&block.instrs, &s.plan.consts) {
         return None;
     }
-    vals.iter().map(|&v| {
-        match block.params.iter().position(|p| *p == v) {
-            Some(i) => entry_value(s, *args.get(i)?),
-            None => entry_value(s, v),
+    resolve_entry_returns(
+        vals, &block.params, args, &s.f.blocks[0].params, s.ri.args, &s.plan.consts,
+    )
+}
+
+fn resolve_entry_returns(
+    vals: &[ValId],
+    params: &[ValId],
+    args: &[ValId],
+    entry_params: &[ValId],
+    regs: &[u8],
+    consts: &[Option<u64>],
+) -> Option<Vec<EntryValue>> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < vals.len() {
+        let mut v = vals[i];
+        if let Some(parameter) = value_index(params, v) {
+            if parameter >= args.len() {
+                break;
+            }
+            v = args[parameter];
         }
-    }).collect()
+        let Some(value) = resolve_entry_value(entry_params, regs, consts, v) else {
+            break;
+        };
+        out.push(value);
+        i += 1;
+    }
+    if i == vals.len() { Some(out) } else { None }
 }
 
 fn emit_entry_guard(s: &mut Sel, guard: EntryGuard, taken: bool, full: u32) {
@@ -8998,66 +9975,98 @@ fn emit_entry_guard(s: &mut Sel, guard: EntryGuard, taken: bool, full: u32) {
             emit(s, MachOp::Label(leaf));
         }
         EntryGuard::Compare(a, b, cond) => {
-            let mut fail = if taken { negate_cond(cond) } else { cond };
-            match (a, b) {
-                (EntryValue::Arg(a), EntryValue::Arg(b)) => emit(s, MachOp::CmpRR { a, b }),
-                (EntryValue::Arg(reg), EntryValue::Imm(bits)) =>
-                    emit_entry_immediate(s, reg, bits),
-                (EntryValue::Imm(bits), EntryValue::Arg(reg)) => {
-                    emit_entry_immediate(s, reg, bits);
-                    fail = match fail {
-                        Cond::Lt => Cond::Gt,
-                        Cond::Ge => Cond::Le,
-                        eq => eq,
-                    };
-                }
-                // Two constants never form an entry guard.
-                (EntryValue::Imm(_), EntryValue::Imm(_)) => {}
+            let fail = if taken { negate_cond(cond) } else { cond };
+            let s0 = s.ri.s0;
+            if s.in_cold {
+                emit_entry_compare(&mut s.cold, s0, a, b, fail, full);
+            } else {
+                emit_entry_compare(&mut s.ops, s0, a, b, fail, full);
             }
-            emit(s, MachOp::Jcc { cond: fail, label: full });
         }
     }
 }
 
-fn emit_entry_immediate(s: &mut Sel, reg: u8, bits: u64) {
+fn emit_entry_compare(ops: &mut Vec<MachOp>, s0: u8, a: EntryValue, b: EntryValue, fail: Cond, full: u32) {
+    let cond = match (a, b) {
+        (EntryValue::Arg(a), EntryValue::Arg(b)) => {
+            ops.push(MachOp::CmpRR { a, b });
+            fail
+        }
+        (EntryValue::Arg(reg), EntryValue::Imm(bits)) => {
+            emit_entry_immediate(ops, s0, reg, bits);
+            fail
+        }
+        (EntryValue::Imm(bits), EntryValue::Arg(reg)) => {
+            emit_entry_immediate(ops, s0, reg, bits);
+            match fail {
+                Cond::Lt => Cond::Gt,
+                Cond::Ge => Cond::Le,
+                eq => eq,
+            }
+        }
+        // Two constants never form an entry guard.
+        (EntryValue::Imm(_), EntryValue::Imm(_)) => fail,
+    };
+    ops.push(MachOp::Jcc { cond, label: full });
+}
+
+fn emit_entry_immediate(ops: &mut Vec<MachOp>, s0: u8, reg: u8, bits: u64) {
     if let Some(imm) = imm32(Some(bits)) {
-        emit(s, MachOp::CmpRI { a: reg, imm });
+        ops.push(MachOp::CmpRI { a: reg, imm });
     } else {
-        let tmp = s.ri.s0;
-        emit_const_bits(s, tmp, bits);
-        emit(s, MachOp::CmpRR { a: reg, b: tmp });
+        emit_const_bits_into(ops, s0, s0, bits);
+        ops.push(MachOp::CmpRR { a: reg, b: s0 });
     }
 }
 
 /// Move arguments in parallel before materializing constants, since some
 /// argument and return registers overlap.
 fn emit_entry_return(s: &mut Sel, vals: &[EntryValue]) {
+    let regs = MoveRegs::new(&s.ri);
+    let rets = s.ri.rets;
+    if s.in_cold {
+        emit_entry_return_into(&mut s.cold, regs, rets, vals);
+    } else {
+        emit_entry_return_into(&mut s.ops, regs, rets, vals);
+    }
+}
+
+fn emit_entry_return_into(ops: &mut Vec<MachOp>, regs: MoveRegs, rets: &[u8], vals: &[EntryValue]) {
     let mut srcs = Vec::new();
     let mut dsts = Vec::new();
-    for (i, &value) in vals.iter().enumerate() {
+    let mut i = 0;
+    while i < vals.len() {
+        let value = vals[i];
         if let EntryValue::Arg(reg) = value {
             srcs.push(MLoc::Reg(reg));
-            dsts.push(MLoc::Reg(s.ri.rets[i]));
+            dsts.push(MLoc::Reg(rets[i]));
         }
+        i += 1;
     }
-    parallel_move(s, &srcs, &dsts);
-    for (i, &value) in vals.iter().enumerate() {
+    parallel_move_into(ops, regs, &srcs, &dsts);
+    i = 0;
+    while i < vals.len() {
+        let value = vals[i];
         if let EntryValue::Imm(bits) = value {
-            emit_const_bits(s, s.ri.rets[i], bits);
+            emit_const_bits_into(ops, regs.s0, rets[i], bits);
         }
+        i += 1;
     }
-    emit(s, MachOp::Ret);
+    ops.push(MachOp::Ret);
 }
 
 /// Before entering the frame, run a pure entry test and its leaf return.
 /// The non-leaf path retains the regular entry reduction charge. The leaf
 /// executes straight-line, allocation-free code and cannot close a cycle.
 fn emit_entry_fast_return(s: &mut Sel) {
+    if s.compact_cold {
+        return;
+    }
     let entry = &s.f.blocks[0];
     let test = s.plan.fused[0];
     if test == usize::MAX || test == 0
         || !matches!(entry.instrs[0], SsaInstr::RedsCheck { cost: 1..=4095 })
-        || !entry.instrs[1..test].iter().all(|ins| entry_constant(ins, &s.plan.consts))
+        || !entry_constants(&entry.instrs[1..test], &s.plan.consts)
     {
         return;
     }
@@ -9088,14 +10097,26 @@ fn emit_entry_fast_return(s: &mut Sel) {
 
     // The framed test is dead when only the prologue can enter block 0.
     // The predecessor counts already include exceptional control-flow edges.
-    let self_tail_call = s.f.blocks.iter().any(|b| {
-        matches!(b.term, SsaTerm::TailCallDirect { callee, .. } if callee == s.f.id)
-    });
-    if s.plan.npred[0] == 0 && !self_tail_call {
+    if s.plan.npred[0] == 0 && !has_self_tail_call(s.f) {
         s.leaf_skip = leaf.0;
         s.elide_leaf = s.plan.npred[leaf.0 as usize] == 1;
     }
 }
+fn has_self_tail_call(f: &SsaFunction) -> bool {
+    let mut block = 0;
+    let mut found = false;
+    while block < f.blocks.len() {
+        if let SsaTerm::TailCallDirect { callee, .. } = &f.blocks[block].term {
+            if *callee == f.id {
+                found = true;
+                break;
+            }
+        }
+        block += 1;
+    }
+    found
+}
+
 // ---------------------------------------------------------------------------------------------
 // Exception-free functions.
 // ---------------------------------------------------------------------------------------------
@@ -9389,6 +10410,22 @@ pub struct CompactColdSummary {
     pub make_funs: Vec<u32>,
 }
 
+fn collect_compact_calls(instrs: &[SsaInstr], callees: &mut Vec<u32>, make_funs: &mut Vec<u32>) {
+    let mut i = 0;
+    while i < instrs.len() {
+        record_compact_call(&instrs[i], callees, make_funs);
+        i += 1;
+    }
+}
+
+fn record_compact_call(ins: &SsaInstr, callees: &mut Vec<u32>, make_funs: &mut Vec<u32>) {
+    match ins {
+        SsaInstr::CallDirect { callee, .. } => callees.push(callee.0),
+        SsaInstr::MakeFun { callee, .. } => make_funs.push(callee.0),
+        _ => {}
+    }
+}
+
 /// Extract `CompactColdSummary` for one lowered SSA function.
 pub fn compact_cold_summary(f: &SsaFunction) -> CompactColdSummary {
     let mut ninstr: usize = 0;
@@ -9398,15 +10435,7 @@ pub fn compact_cold_summary(f: &SsaFunction) -> CompactColdSummary {
     while b < f.blocks.len() {
         let blk = &f.blocks[b];
         ninstr += blk.instrs.len() + 1;
-        let mut k = 0usize;
-        while k < blk.instrs.len() {
-            match &blk.instrs[k] {
-                SsaInstr::CallDirect { callee, .. } => callees.push(callee.0),
-                SsaInstr::MakeFun { callee, .. } => make_funs.push(callee.0),
-                _ => {}
-            }
-            k += 1;
-        }
+        collect_compact_calls(&blk.instrs, &mut callees, &mut make_funs);
         if let SsaTerm::TailCallDirect { callee, .. } = &blk.term {
             callees.push(callee.0);
         }
@@ -9588,17 +10617,20 @@ pub fn select_and_validate(
     let mut functions = Vec::with_capacity(prog.functions.len());
     let nothrow = compute_nothrow(prog);
     let compact_cold = compute_compact_cold(prog);
+    let mut failure = None;
     let mut i = 0;
     while i < prog.functions.len() {
-        functions.push(select_function(
-            prog,
-            i,
-            target,
-            regalloc,
-            &nothrow,
-            compact_cold[i],
-        )?);
+        match select_function(prog, i, target, regalloc, &nothrow, compact_cold[i]) {
+            Ok(function) => functions.push(function),
+            Err(error) => {
+                failure = Some(error);
+                break;
+            }
+        }
         i += 1;
+    }
+    if let Some(error) = failure {
+        return Err(error);
     }
     Ok(PhysMachProgram {
         atom_table: prog.atom_table.clone(),
@@ -9634,27 +10666,70 @@ fn register_primitive(s: &mut Sel, op: &PrimOp) -> u32 {
 
 /// Select one block (instructions, then terminator). Kept separate so no `?` sits inside a
 /// nested loop (Charon/Aeneas restriction).
-fn select_block(s: &mut Sel, b: usize) -> Result<(), CompileError> {
+fn select_block(mut s: Sel, b: usize, blk: &SsaBlock) -> (SelectionState, Result<(), CompileError>) {
     s.cur_b = b;
-    let f = s.f;
-    let blk = &f.blocks[b];
     let fused = s.plan.fused[b];
-    s.bs_bound = entry_bs_bound(s, b);
+    s.bs_bound = entry_bs_bound(&s, b);
     s.heap_context = None;
     if !s.compact_cold {
-        byte_scan::select(s, b)?;
+        if let Err(error) = byte_scan::select(&mut s, b) {
+            return (s.into_state(), Err(error));
+        }
     }
+    let (inputs, state) = s.into_parts();
+    let (state, result) = select_block_instructions(
+        inputs.prog, inputs.f, inputs.nothrow, state, &blk.instrs, fused,
+    );
+    if let Err(error) = result {
+        return (state, Err(error));
+    }
+    let mut s = Sel::from_parts(inputs, state);
+    s.cur_k = blk.instrs.len();
+    let result = sel_term(&mut s, &blk.term);
+    (s.into_state(), result)
+}
+
+fn select_block_instructions(
+    prog: &LowProgram,
+    f: &SsaFunction,
+    nothrow: &[bool],
+    mut state: SelectionState,
+    instrs: &[SsaInstr],
+    fused: usize,
+) -> (SelectionState, Result<(), CompileError>) {
     let mut k = 0;
-    while k < blk.instrs.len() {
-        s.cur_k = k;
+    while k < instrs.len() {
         if k != fused {
-            sel_instr(s, &blk.instrs[k])?;
-            update_bs_bound(s, &blk.instrs[k]);
+            let (next, selected) = select_instruction_with_state(prog, f, nothrow, state, instrs, k);
+            state = next;
+            if let Err(error) = selected {
+                return (state, Err(error));
+            }
         }
         k += 1;
     }
-    s.cur_k = blk.instrs.len();
-    sel_term(s, &blk.term)
+    (state, Ok(()))
+}
+
+fn select_instruction_with_state(
+    prog: &LowProgram,
+    f: &SsaFunction,
+    nothrow: &[bool],
+    state: SelectionState,
+    instrs: &[SsaInstr],
+    index: usize,
+) -> (SelectionState, Result<(), CompileError>) {
+    let inputs = SelectionInputs { prog, f, ri: reg_info(state.target), nothrow };
+    let mut s = Sel::from_parts(inputs, state);
+    s.cur_k = index;
+    let result = select_one_instruction(&mut s, &instrs[index]);
+    (s.into_state(), result)
+}
+
+fn select_one_instruction(s: &mut Sel, ins: &SsaInstr) -> Result<(), CompileError> {
+    sel_instr(s, ins)?;
+    update_bs_bound(s, ins);
+    Ok(())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -9670,30 +10745,61 @@ fn skip_safepoint(s: &mut Sel) {
     s.skipped_safepoints.push(index);
 }
 
+fn append_propagation(ops: &mut Vec<MachOp>, needed: bool, label: u32, ret: u8, frame: u32) {
+    if needed {
+        ops.push(MachOp::Label(label));
+        ops.push(MachOp::MovRI { dst: ret, imm: TERM_THE_NON_VALUE });
+        ops.push(MachOp::FrameExit { frame });
+        ops.push(MachOp::Ret);
+    }
+}
+
 /// Register allocation keeps the original safepoint numbering. Once selection
 /// proves a slow call unreachable, compact its maps and rewrite call indices.
 fn omit_safepoints(ops: &mut [MachOp], safepoints: &mut Vec<MachSafepoint>, skipped: &[u32]) {
+    if skipped.is_empty() {
+        return;
+    }
     let mut remap = alloc::vec![0; safepoints.len()];
-    for &index in skipped {
+    let mut skip_index = 0;
+    while skip_index < skipped.len() {
+        let index = skipped[skip_index];
+        skip_index += 1;
         remap[index as usize] = NO_SAFEPOINT;
     }
-    let original = core::mem::take(safepoints);
-    safepoints.reserve_exact(original.len() - skipped.len());
-    for (index, map) in original.into_iter().enumerate() {
+    let mut index = 0;
+    let mut retained = 0;
+    while index < safepoints.len() {
         if remap[index] != NO_SAFEPOINT {
-            remap[index] = safepoints.len() as u32;
-            safepoints.push(map);
+            remap[index] = retained as u32;
+            safepoints.swap(retained, index);
+            retained += 1;
         }
+        index += 1;
     }
-    for op in ops {
-        match op {
-            MachOp::CallFunc { safepoint, .. }
-            | MachOp::CallRt { safepoint, .. }
-            | MachOp::CallInd { safepoint, .. } if *safepoint != NO_SAFEPOINT => {
-                *safepoint = remap[*safepoint as usize];
-            }
-            _ => {}
+    safepoints.resize(retained, MachSafepoint { line: 0, roots: Vec::new() });
+    let mut op_index = 0;
+    while op_index < ops.len() {
+        let call = remapped_safepoint_call(&ops[op_index], &remap);
+        if let Some(call) = call {
+            ops[op_index] = call;
         }
+        op_index += 1;
+    }
+}
+
+fn remapped_safepoint_call(op: &MachOp, remap: &[u32]) -> Option<MachOp> {
+    match op {
+        MachOp::CallFunc { func, safepoint } if *safepoint != NO_SAFEPOINT => {
+            Some(MachOp::CallFunc { func: *func, safepoint: remap[*safepoint as usize] })
+        }
+        MachOp::CallRt { sym, safepoint } if *safepoint != NO_SAFEPOINT => {
+            Some(MachOp::CallRt { sym: *sym, safepoint: remap[*safepoint as usize] })
+        }
+        MachOp::CallInd { reg, safepoint } if *safepoint != NO_SAFEPOINT => {
+            Some(MachOp::CallInd { reg: *reg, safepoint: remap[*safepoint as usize] })
+        }
+        _ => None,
     }
 }
 
@@ -9723,25 +10829,27 @@ fn compact_witness_spills(
     if witness.frame_size < 256 * 8 {
         return (witness.clone(), locs);
     }
-    let kinds: Vec<u8> = locs
-        .iter()
-        .map(|loc| u8::from(matches!(loc, Some(PhysLoc::SpillSlot(_)))) * 2)
-        .collect();
+    let mut kinds = Vec::with_capacity(locs.len());
+    let mut i = 0;
+    while i < locs.len() {
+        kinds.push(if matches!(locs[i], Some(PhysLoc::SpillSlot(_))) { 2 } else { 0 });
+        i += 1;
+    }
     let (slots, count) = color_spill_slots(f, lv, &kinds);
     if count >= witness.frame_size / 8 {
         return (witness.clone(), locs);
     }
-    let assignments = witness
-        .assignments
-        .iter()
-        .map(|&(value, loc)| {
-            let compact = match loc {
-                PhysLoc::SpillSlot(_) => PhysLoc::SpillSlot((slots[value.0 as usize] * 8) as i32),
-                PhysLoc::Reg(_) => loc,
-            };
-            (value, compact)
-        })
-        .collect();
+    let mut assignments = Vec::with_capacity(witness.assignments.len());
+    let mut i = 0;
+    while i < witness.assignments.len() {
+        let (value, loc) = witness.assignments[i];
+        let compact = match loc {
+            PhysLoc::SpillSlot(_) => PhysLoc::SpillSlot((slots[value.0 as usize] * 8) as i32),
+            PhysLoc::Reg(_) => loc,
+        };
+        assignments.push((value, compact));
+        i += 1;
+    }
     let compact = FuncRegAllocWitness {
         func: witness.func,
         frame_size: count * 8,

@@ -2,29 +2,86 @@
 
 use super::*;
 
-/// The predecessor counts include instruction side exits. Only return an
-/// ordinary edge, with its original arguments, when it is the only entry.
-pub(super) fn single_incoming<'a>(s: &Sel<'a>, b: usize) -> Option<(usize, &'a [ValId])> {
-    let from = s.plan.last_pred[b];
-    if b == 0 || from == b || s.plan.npred[b] != 1 {
+/// Follow a unique ordinary incoming edge. Resolve the relevant argument
+/// on that edge before going back to the source block.
+pub(super) fn single_incoming(
+    blocks: &[SsaBlock],
+    predecessor: &[usize],
+    predecessor_count: &[u32],
+    b: usize,
+    value: ValId,
+) -> Option<(usize, ValId)> {
+    let from = predecessor[b];
+    if b == 0 || from == b || predecessor_count[b] != 1 {
         return None;
     }
-    let block = &s.f.blocks[from];
+    let block = &blocks[from];
     let target = BlockId(b as u32);
-    let args = match &block.term {
-        SsaTerm::Jump { target: to, args } if *to == target => args,
-        SsaTerm::Branch { then_bb, then_args, .. } if *then_bb == target => then_args,
-        SsaTerm::Branch { else_bb, else_args, .. } if *else_bb == target => else_args,
-        SsaTerm::Switch { cases, default, default_args, .. } => {
-            if *default == target {
-                default_args
-            } else {
-                &cases.iter().find(|case| case.target == target)?.args
+    let parameter = value_index(&blocks[b].params, value);
+    let incoming = ordinary_edge_argument(&block.term, target, parameter, value);
+    match incoming {
+        Some(arg) => Some((from, arg)),
+        None => None,
+    }
+}
+
+fn ordinary_edge_argument(
+    term: &SsaTerm,
+    target: BlockId,
+    parameter: Option<usize>,
+    value: ValId,
+) -> Option<ValId> {
+    match term {
+        SsaTerm::Jump { target: to, args } => {
+            if *to == target {
+                return edge_value(args, parameter, value);
             }
+            None
         }
-        _ => return None,
-    };
-    Some((from, args))
+        SsaTerm::Branch { then_bb, then_args, else_bb, else_args, .. } => {
+            if *then_bb == target {
+                return edge_value(then_args, parameter, value);
+            }
+            if *else_bb == target {
+                return edge_value(else_args, parameter, value);
+            }
+            None
+        }
+        SsaTerm::Switch { default, default_args, cases, .. } => {
+            if *default == target {
+                return edge_value(default_args, parameter, value);
+            }
+            switch_argument(cases, target, parameter, value)
+        }
+        _ => None,
+    }
+}
+
+fn switch_argument(
+    cases: &[SwitchCase],
+    target: BlockId,
+    parameter: Option<usize>,
+    value: ValId,
+) -> Option<ValId> {
+    let mut i = 0;
+    while i < cases.len() {
+        if cases[i].target == target {
+            break;
+        }
+        i += 1;
+    }
+    if i == cases.len() {
+        return None;
+    }
+    edge_value(&cases[i].args, parameter, value)
+}
+
+fn edge_value(args: &[ValId], parameter: Option<usize>, original: ValId) -> Option<ValId> {
+    match parameter {
+        Some(i) if i < args.len() => Some(args[i]),
+        Some(_) => None,
+        None => Some(original),
+    }
 }
 
 pub(super) fn candidate(
@@ -37,7 +94,7 @@ pub(super) fn candidate(
         SsaInstr::RecvPeek { has_msg, .. } => *has_msg == cond,
         SsaInstr::CmpEq { dst, .. } => *dst == cond && dynamic_eq(f, consts, ins).is_some(),
         SsaInstr::Prim { dsts, .. } => {
-            dsts.as_slice() == [cond]
+            dsts.len() == 1 && dsts[0] == cond
                 && (dynamic_eq(f, consts, ins).is_some() || prim_branch_candidate(f, ins, cond))
         }
         _ => false,
@@ -48,7 +105,7 @@ pub(super) fn prim_branch_candidate(f: &SsaFunction, ins: &SsaInstr, cond: ValId
     let SsaInstr::Prim { dsts, op, args, .. } = ins else {
         return false;
     };
-    if dsts.as_slice() != [cond] || f.val_types[cond.0 as usize] != ValType::Bool {
+    if dsts.len() != 1 || dsts[0] != cond || f.val_types[cond.0 as usize] != ValType::Bool {
         return false;
     }
     match op {
@@ -146,7 +203,7 @@ pub(super) fn eq_branches(
     let regs = cold_live_bif_cmp_regs(s);
     let a = rt_val(s, lhs);
     let b = rt_val(s, rhs);
-    let exact = if mode == TermCmp::Exact { 1 } else { 0 };
+    let exact = cmp_exact_flag(mode);
     equality_tests(s, mode, lhs, rhs, equal, unequal, slow)?;
 
     let was_cold = s.in_cold;

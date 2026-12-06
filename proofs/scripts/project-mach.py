@@ -1,4 +1,4 @@
-"""Reuse the canonical ABI, Encode, Opt and LowerRt declarations in the Mach extraction."""
+"""Project Mach onto the existing compiler and string models."""
 
 from pathlib import Path
 import re
@@ -11,6 +11,7 @@ DECL = re.compile(
     re.M,
 )
 EXTERNAL = re.compile(r"^axiom\s+([^\s:{(]+)", re.M)
+WITNESS_REF = re.compile(r"(?<![\w.])witness\.(?:PhysLoc|FuncRegAllocWitness)\b(?P<instance>\.Insts\b)?")
 MACH_NAMESPACE = "namespace BeamcCore.Mach\n"
 MACH_END = "end BeamcCore.Mach\n"
 
@@ -49,7 +50,7 @@ def canonical_declarations(core):
         "Abi/Types", "Abi/Funs", "Encode/Types", "Encode/Funs",
         "Opt/Types", "Opt/FunsExternal", "Opt/Funs",
         "Opt/StagesTypes", "Opt/StagesExternal", "Opt/Stages",
-        "LowerRt/Funs",
+        "LowerRt/Funs", "Lift/FunsExternal", "Mach/FunsExternal",
     )
     canonical = {}
     for name in files:
@@ -60,15 +61,67 @@ def canonical_declarations(core):
                 if symbol in canonical and canonical[symbol] != body:
                     raise SystemExit(f"Conflicting canonical declarations of {symbol}")
                 canonical[symbol] = body
+    # Opt exports its String shims in its own namespace. The remaining Beam
+    # models are already visible through Opt/FunsExternal.
+    beam = (core / "Beam/FunsExternal.lean").read_text()
+    for group in split_groups(beam):
+        for symbol, body in declarations(group):
+            if symbol not in canonical:
+                canonical[symbol] = body
     return canonical
+
+
+def abi_symbols(core):
+    return {
+        symbol
+        for file in ("Abi/Types.lean", "Abi/Funs.lean")
+        for group in split_groups((core / file).read_text())
+        for symbol, _ in declarations(group)
+    }
+
+
+def qualify_abi_refs(source, symbols):
+    # Some SSA slices also export ABI constants. Resolve Mach's references to
+    # the frozen ABI slice without relying on the order of open namespaces.
+    def qualify(match):
+        if f"abi.{match[1]}" in symbols:
+            return f"beamc_core.{match[0]}"
+        return match[0]
+
+    return re.sub(r"(?<![\w.])abi\.(\w+)", qualify, source)
+
+
+def qualify_witness_refs(source):
+    # A field or binder named witness can shadow the Opt witness namespace.
+    declaration_starts = {match.start(1) for match in DECL.finditer(source)}
+
+    def qualify(match):
+        if match.start() in declaration_starts:
+            return match[0]
+        namespace = "Mach" if match["instance"] else "Opt"
+        return f"BeamcCore.{namespace}.{match[0]}"
+
+    return WITNESS_REF.sub(qualify, source)
 
 
 def project(generated, core, destination):
     canonical = canonical_declarations(core)
-    for template in generated.glob("*_Template.lean"):
-        missing = set(EXTERNAL.findall(template.read_text())) - canonical.keys()
-        if missing:
-            raise SystemExit(f"Unresolved Mach externals in {template.name}: {sorted(missing)}")
+    abi = abi_symbols(core)
+    external_names = {
+        symbol
+        for template in generated.glob("*_Template.lean")
+        for symbol in EXTERNAL.findall(template.read_text())
+    }
+    missing = external_names - canonical.keys()
+    if missing:
+        raise SystemExit(f"Unresolved Mach externals: {sorted(missing)}")
+
+    external_imports = []
+    for module in ("Lift", "Mach"):
+        model = (core / f"{module}/FunsExternal.lean").read_text()
+        model_names = {symbol for group in split_groups(model) for symbol, _ in declarations(group)}
+        if external_names & model_names:
+            external_imports.append(f"public import BeamcCore.{module}.FunsExternal\n")
 
     for filename in ("Types.lean", "Funs.lean"):
         header, body = (generated / filename).read_text().split("\n" + MACH_NAMESPACE, 1)
@@ -92,6 +145,8 @@ def project(generated, core, destination):
                 if any(name.startswith("mach.validate_regalloc_w_loop0") for name in declared):
                     # The register slice binder shadows the alloc.vec namespace.
                     group = re.sub(r"(?<![\w.])alloc\b(?!\.)", "gprAlloc", group)
+                group = qualify_abi_refs(group, abi)
+                group = qualify_witness_refs(group)
                 kept.append("\n".join(line.rstrip() for line in group.rstrip().splitlines()))
 
         if filename == "Types.lean":
@@ -102,7 +157,8 @@ def project(generated, core, destination):
                 "public import BeamcCore.LowerRt.Funs\n",
             )
         else:
-            header = header.replace("public import BeamcCore.Mach.FunsExternal\n", "")
+            externals = "".join(external_imports)
+            header = header.replace("public import BeamcCore.Mach.FunsExternal\n", externals)
         (destination / filename).write_text(
             header.rstrip() + "\n\n" + MACH_NAMESPACE
             + "\nopen beamc_core BeamcCore.Opt BeamcCore.LowerRt\n\n" + "\n\n".join(kept)

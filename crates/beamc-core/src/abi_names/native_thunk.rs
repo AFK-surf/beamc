@@ -50,7 +50,7 @@ macro_rules! native_thunk_ids {
                 &[Self::$grow, $(Self::$rt,)* $(Self::$native,)*];
             const SYMBOLS: &'static [&'static str] =
                 &[stringify!($grow_name), $(stringify!($name),)* $(stringify!($native_name),)*];
-            const FIRST_FUNC_ID: u32 = u32::MAX - (Self::SYMBOLS.len() as u32 - 1);
+            const FIRST_FUNC_ID: u32 = u32::MAX - (Self::ALL.len() as u32 - 1);
 
             pub(crate) fn from_index(idx: u8) -> Option<Self> {
                 Self::ALL.get(idx as usize).copied()
@@ -67,6 +67,10 @@ macro_rules! native_thunk_ids {
             /// production encoder. The extracted `RtSym` stays fixed.
             pub(crate) fn func_id(self) -> u32 {
                 Self::FIRST_FUNC_ID + self as u32
+            }
+
+            pub(crate) fn is_reserved(func: u32) -> bool {
+                func >= Self::FIRST_FUNC_ID
             }
 
             pub(crate) fn func_symbol(func: u32) -> Option<&'static str> {
