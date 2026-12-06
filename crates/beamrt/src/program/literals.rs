@@ -213,6 +213,70 @@ impl PackedInput for &[u8] {
 // Inflate into a bounded scratch buffer. Only the decoded term words are
 // written to their final addresses, because packed pointers are narrower.
 const INFLATE_CHUNK: usize = 32 * 1024;
+#[cfg(target_os = "linux")]
+const STREAM_DISCARD_STEP: usize = 256 * 1024;
+
+/// Incrementally discards already-consumed interior pages of a file-backed read-only
+/// compressed literal stream during boot so `VmHWM` never records a multi-megabyte
+/// transient `RssFile` spike before final `discard_packed_pages`.
+struct StreamingDiscard {
+    #[cfg(target_os = "linux")]
+    next_addr: usize,
+    #[cfg(target_os = "linux")]
+    end_addr: usize,
+    #[cfg(target_os = "linux")]
+    page_size: usize,
+}
+
+impl StreamingDiscard {
+    #[cfg(target_os = "linux")]
+    fn new(encoded: &[u8]) -> Self {
+        let page_size = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+        if page_size <= 0 {
+            return Self { next_addr: 0, end_addr: 0, page_size: 4096 };
+        }
+        let page_size = page_size as usize;
+        if let Some(pages) = interior_pages(encoded.as_ptr() as usize, encoded.len(), page_size) {
+            if in_readonly_load_segment(&pages) {
+                return Self {
+                    next_addr: pages.start,
+                    end_addr: pages.end,
+                    page_size,
+                };
+            }
+        }
+        Self { next_addr: 0, end_addr: 0, page_size }
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn new(_: &[u8]) -> Self {
+        Self {}
+    }
+
+    #[cfg(target_os = "linux")]
+    #[inline]
+    fn advance(&mut self, base: usize, consumed: usize) {
+        if self.next_addr >= self.end_addr {
+            return;
+        }
+        let reached = base.saturating_add(consumed).min(self.end_addr);
+        let drop_end = reached - reached % self.page_size;
+        if drop_end >= self.next_addr.saturating_add(STREAM_DISCARD_STEP) {
+            unsafe {
+                libc::madvise(
+                    self.next_addr as *mut libc::c_void,
+                    drop_end - self.next_addr,
+                    libc::MADV_DONTNEED,
+                );
+            }
+            self.next_addr = drop_end;
+        }
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    #[inline]
+    fn advance(&mut self, _: usize, _: usize) {}
+}
 
 struct Inflated<'a> {
     compressed: &'a [u8],
@@ -221,6 +285,7 @@ struct Inflated<'a> {
     pos: usize,
     end: usize,
     finished: bool,
+    discard: StreamingDiscard,
 }
 
 impl Inflated<'_> {
@@ -238,6 +303,10 @@ impl Inflated<'_> {
                     zlib_rs::InflateFlush::NoFlush,
                 )
                 .ok()?;
+            self.discard.advance(
+                self.compressed.as_ptr() as usize,
+                self.decoder.total_in() as usize,
+            );
             self.end = (self.decoder.total_out() - output) as usize;
             if status == zlib_rs::Status::StreamEnd {
                 self.finished = true;
@@ -310,6 +379,7 @@ fn restore_deflate(
         pos: 0,
         end: 0,
         finished: false,
+        discard: StreamingDiscard::new(encoded),
     };
     if columns {
         restore_columns(input, words, readonly, ro_len, storage)

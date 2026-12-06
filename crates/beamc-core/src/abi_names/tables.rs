@@ -105,8 +105,18 @@ table_record!(StackMapDescriptor, 8, {
     root_count: u16 = 6,
 });
 
-/// The tagged-term byte range precedes the binary-match-base byte range.
+/// The tagged-term byte range precedes the binary-match-base byte range (v1 scaled roots).
 pub const SCALED_STACK_MAP_BINARY_BASE: u8 = 192;
+/// V2 1-byte scaled root layout (enabled by `COMPACT_STACK_MAP_V2_SCALED`):
+/// - `0..96`:    `StackSlot` `TaggedTerm` (`slot = b * 8`, up to 760B)
+/// - `96..112`:  `StackSlot` `BinaryMatchBase` (`slot = (b - 96) * 8`, up to 120B)
+/// - `112..120`: `PhysReg` `TaggedTerm` (`reg = b - 112`, 0..=7)
+/// - `120..128`: `PhysReg` `BinaryMatchBase` (`reg = b - 120`, 0..=7)
+/// - `128..255`: `SavedCsrMask` (`mask = (b - 128) + 1`, 1..=127, covering all x86-64 & AArch64 masks)
+pub const SCALED_V2_BINARY_BASE: u8 = 96;
+pub const SCALED_V2_REG_TERM_BASE: u8 = 112;
+pub const SCALED_V2_REG_BINARY_BASE: u8 = 120;
+pub const SCALED_V2_CSR_MASK_BASE: u8 = 128;
 pub const STACK_MAP_SLOT_SCALE: u16 = 8;
 pub const COMPACT_STACK_MAP_BLOCK_ROWS: usize = 128;
 pub const STACK_MAP_WIDE_ROOT: u32 = 1 << 31;
@@ -115,6 +125,9 @@ pub const STACK_MAP_WIDE_ROOT: u32 = 1 << 31;
 /// as lazy ~16 KiB block-aligned deflated `ReflectionBlock` chunks while `CompactFrames`
 /// stays uncompressed in file-backed `.rodata`.
 pub const COMPACT_STACK_MAP_DEFLATED: u32 = 1;
+/// Flag in `CompactStackMapHeader::reserved`: `scaled_roots` uses the V2 1-byte encoding
+/// supporting `StackSlot`, `PhysReg`, and `SavedCsrMask` (1..=127).
+pub const COMPACT_STACK_MAP_V2_SCALED: u32 = 2;
 
 // Follows PackedStackMapHeader in the compact format. After the stream are
 // compact descriptors, overflow descriptors, wide roots, and scaled roots.
