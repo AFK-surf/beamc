@@ -1725,9 +1725,33 @@ impl Scheduler {
         spinning: &mut bool,
         spin_deadline_ns: &mut u64,
         budget_ns: u64,
+        now_fn: impl FnMut() -> u64,
+    ) -> SpinOutcome {
+        self.spin_for_work_budget_clock_with(
+            rt,
+            spinning,
+            spin_deadline_ns,
+            budget_ns,
+            now_fn,
+            |sched, rt, ts| sched.work_available_at(rt, ts),
+            None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn spin_for_work_budget_clock_with(
+        &self,
+        rt: &Runtime,
+        spinning: &mut bool,
+        spin_deadline_ns: &mut u64,
+        budget_ns: u64,
         mut now_fn: impl FnMut() -> u64,
+        mut has_work: impl FnMut(&Self, &Runtime, u64) -> bool,
+        forced_dirty_handoff: Option<bool>,
     ) -> SpinOutcome {
         let now = now_fn();
+        let dirty_in_flight = forced_dirty_handoff
+            .map_or_else(|| rt.dirty_cpu.in_flight.load(Ordering::Relaxed), usize::from);
         // Direct mid-spin OS preemption on this scheduler (`self.spin_backoff_until_ns`),
         // runtime-wide oversubscription backoff (`rt.oversub`), or `config.spin_ns == 0`
         // always skips spinning (including dirty-CPU handoff wait: waiting 350 us for a
@@ -1740,9 +1764,9 @@ impl Scheduler {
             self.spin_backoff_until_ns.load(Ordering::Relaxed),
             rt.oversub.is_active(now),
             budget_ns,
-            rt.dirty_cpu.in_flight.load(Ordering::Relaxed),
+            dirty_in_flight,
         ) {
-            if self.work_available_at(rt, now) {
+            if has_work(self, rt, now) {
                 return SpinOutcome::FoundWork;
             }
             if std::mem::take(spinning) {
@@ -1756,7 +1780,7 @@ impl Scheduler {
             let max_spinners = (n / 2).max(1);
             let awake = n.saturating_sub(rt.sleepers.load(Ordering::SeqCst));
             if 2 * rt.spinners.load(Ordering::SeqCst) >= awake {
-                return if self.work_available_at(rt, now) {
+                return if has_work(self, rt, now) {
                     SpinOutcome::FoundWork
                 } else {
                     SpinOutcome::Skipped
@@ -1764,7 +1788,7 @@ impl Scheduler {
             }
             if rt.spinners.fetch_add(1, Ordering::SeqCst) >= max_spinners {
                 rt.spinners.fetch_sub(1, Ordering::SeqCst);
-                return if self.work_available_at(rt, now) {
+                return if has_work(self, rt, now) {
                     SpinOutcome::FoundWork
                 } else {
                     SpinOutcome::Skipped
@@ -1775,8 +1799,12 @@ impl Scheduler {
         } else if *spin_deadline_ns == 0 {
             *spin_deadline_ns = now + budget_ns;
         }
-        let _dirty_handoff_guard = rt.dirty_cpu.try_acquire_handoff_spinner(now);
-        let dirty_handoff = _dirty_handoff_guard.is_some();
+        let _dirty_handoff_guard = if forced_dirty_handoff.is_none() {
+            rt.dirty_cpu.try_acquire_handoff_spinner(now)
+        } else {
+            None
+        };
+        let dirty_handoff = forced_dirty_handoff.unwrap_or_else(|| _dirty_handoff_guard.is_some());
         let base_deadline = *spin_deadline_ns;
         let deadline = if dirty_handoff {
             base_deadline.max(now + DIRTY_HANDOFF_SPIN_NS)
@@ -1784,7 +1812,7 @@ impl Scheduler {
             base_deadline
         };
         if now >= deadline {
-            if self.work_available_at(rt, now) {
+            if has_work(self, rt, now) {
                 return SpinOutcome::FoundWork;
             }
             *spinning = false;
@@ -1803,7 +1831,7 @@ impl Scheduler {
         let hot_deadline = dirty_handoff.then_some(now + DIRTY_HANDOFF_HOT_SPIN_NS);
         let mut yield_phase = false;
         loop {
-            if self.work_available_at(rt, prev_ns) {
+            if has_work(self, rt, prev_ns) {
                 if yield_phase {
                     let cur = now_fn();
                     if cur.saturating_sub(prev_ns) > YIELD_CONTENTION_THRESHOLD_NS {
@@ -1842,10 +1870,10 @@ impl Scheduler {
                     break;
                 }
                 prev_ns = cur;
+                let still_in_flight = forced_dirty_handoff
+                    .map_or_else(|| rt.dirty_cpu.in_flight.load(Ordering::Relaxed), usize::from);
                 if cur >= deadline
-                    || (dirty_handoff
-                        && cur >= base_deadline
-                        && rt.dirty_cpu.in_flight.load(Ordering::Relaxed) == 0)
+                    || (dirty_handoff && cur >= base_deadline && still_in_flight == 0)
                 {
                     break;
                 }
@@ -4507,15 +4535,15 @@ mod tests {
     #[test]
     fn scheduler_yield_phase_contention_threshold_and_hit_exit() {
         let rt = runtime();
-        let base = rt.now_ns().max(1_000_000_000);
-        // Reserve ample in_flight slots so `try_acquire_handoff_spinner` always succeeds
-        // even if live background schedulers hold a slot concurrently; RAII guard restores
-        // global state even on panic.
-        let _guard = OversubTestGuard::new(rt, 0, base, 16);
+        // Anchor synthetic clock 60 s ahead of real wall time so concurrent host preemption on
+        // live background scheduler threads cannot latch `rt.oversub` above `base`. Injecting
+        // local `has_work` and `forced_dirty_handoff = Some(true)` fully isolates this test from
+        // global `rt.dirty_cpu` and parallel tests' stealable queues.
+        let base = rt.now_ns().saturating_add(60_000_000_000);
+        let _guard = OversubTestGuard::new(rt, 0, base, 0);
 
         // Subcase A: ~900 us and exact == 1_000 us jumps in yield_phase (strict `>`) must NOT
-        // set the private `sched.spin_backoff_until_ns`. (Avoid asserting `!rt.oversub.is_active`
-        // here because live scheduler threads may concurrently observe host preemption.)
+        // set the private `sched.spin_backoff_until_ns`.
         for jump_ns in [900_000u64, YIELD_CONTENTION_THRESHOLD_NS] {
             let sched = Scheduler::new(97);
             rt.oversub.spin_backoff_until_ns.store(0, Ordering::Relaxed);
@@ -4523,21 +4551,28 @@ mod tests {
             let mut spinning = true;
             let mut deadline_ns = base + 50_000;
             let mut step = 0usize;
-            let outcome =
-                sched.spin_for_work_budget_clock(rt, &mut spinning, &mut deadline_ns, 50_000, || {
+            let outcome = sched.spin_for_work_budget_clock_with(
+                rt,
+                &mut spinning,
+                &mut deadline_ns,
+                50_000,
+                || {
                     step += 1;
                     match step {
                         1 => base,
                         2 => base + DIRTY_HANDOFF_HOT_SPIN_NS + 5_000,
                         _ => base + DIRTY_HANDOFF_HOT_SPIN_NS + 5_000 + jump_ns,
                     }
-                });
+                },
+                |_, _, _| false,
+                Some(true),
+            );
             if spinning {
                 rt.spinners.fetch_sub(1, Ordering::SeqCst);
             }
             assert!(
                 step >= 3,
-                "Subcase A ({jump_ns} ns) must enter yield_phase and run step 3 (got step={step})"
+                "Subcase A ({jump_ns} ns) must enter yield_phase and run step 3 (got step={step}, outcome={outcome:?})"
             );
             assert_eq!(outcome, SpinOutcome::TimedOut);
             assert_eq!(
@@ -4555,8 +4590,12 @@ mod tests {
             let mut spinning = true;
             let mut deadline_ns = base + 50_000;
             let mut step = 0usize;
-            let outcome =
-                sched.spin_for_work_budget_clock(rt, &mut spinning, &mut deadline_ns, 50_000, || {
+            let outcome = sched.spin_for_work_budget_clock_with(
+                rt,
+                &mut spinning,
+                &mut deadline_ns,
+                50_000,
+                || {
                     step += 1;
                     match step {
                         1 => base,
@@ -4568,7 +4607,10 @@ mod tests {
                                 + 50_000
                         }
                     }
-                });
+                },
+                |_, _, _| false,
+                Some(true),
+            );
             if spinning {
                 rt.spinners.fetch_sub(1, Ordering::SeqCst);
             }
@@ -4593,8 +4635,12 @@ mod tests {
             let mut spinning = true;
             let mut deadline_ns = base + 50_000;
             let mut step = 0usize;
-            let outcome =
-                sched.spin_for_work_budget_clock(rt, &mut spinning, &mut deadline_ns, 50_000, || {
+            let outcome = sched.spin_for_work_budget_clock_with(
+                rt,
+                &mut spinning,
+                &mut deadline_ns,
+                50_000,
+                || {
                     step += 1;
                     match step {
                         1 => base,
@@ -4609,7 +4655,10 @@ mod tests {
                                 + 50_000
                         }
                     }
-                });
+                },
+                |sched, _, _| sched.controls_pending.load(Ordering::Acquire),
+                Some(true),
+            );
             if spinning {
                 rt.spinners.fetch_sub(1, Ordering::SeqCst);
             }
@@ -4634,8 +4683,12 @@ mod tests {
             let mut spinning = true;
             let mut deadline_ns = base + 50_000;
             let mut step = 0usize;
-            let outcome =
-                sched.spin_for_work_budget_clock(rt, &mut spinning, &mut deadline_ns, 50_000, || {
+            let outcome = sched.spin_for_work_budget_clock_with(
+                rt,
+                &mut spinning,
+                &mut deadline_ns,
+                50_000,
+                || {
                     step += 1;
                     match step {
                         1 => base,
@@ -4652,7 +4705,10 @@ mod tests {
                                 + 50_000
                         }
                     }
-                });
+                },
+                |_, _, _| false,
+                Some(true),
+            );
             if spinning {
                 rt.spinners.fetch_sub(1, Ordering::SeqCst);
             }

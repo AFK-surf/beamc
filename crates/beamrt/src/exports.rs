@@ -280,15 +280,18 @@ pub(crate) fn invalidate_call_cache() {
     EXPORT_GENERATION.fetch_add(1, Ordering::Release);
 }
 
-const EXPORT_CACHE_SIZE: usize = 4096;
+const EXPORT_CACHE_SIZE: usize = 2048;
 
 #[derive(Clone, Copy)]
 struct CachedExport {
     generation: u64,
     key: ExportKey,
-    target: CallResolution,
+    target_kind: u8,
     with_bifs: bool,
+    target_addr: usize,
 }
+
+const _: () = assert!(core::mem::size_of::<CachedExport>() == 32);
 
 #[derive(Clone, Copy)]
 #[repr(u8)]
@@ -302,14 +305,87 @@ impl CachedExport {
     const EMPTY: Self = Self {
         generation: 0,
         key: (0, 0, 0),
-        target: CallResolution::Missing,
+        target_kind: 0,
         with_bifs: false,
+        target_addr: 0,
     };
+
+    #[inline]
+    fn from_parts(generation: u64, key: ExportKey, target: CallResolution, with_bifs: bool) -> Self {
+        let (target_kind, target_addr) = match target {
+            CallResolution::Missing => (0, 0),
+            CallResolution::Export(code) => (1, code),
+            CallResolution::Bif(idx) => (2, idx),
+        };
+        Self {
+            generation,
+            key,
+            target_kind,
+            with_bifs,
+            target_addr,
+        }
+    }
+
+    #[inline]
+    fn resolution(self) -> CallResolution {
+        match self.target_kind {
+            1 => CallResolution::Export(self.target_addr),
+            2 => CallResolution::Bif(self.target_addr),
+            _ => CallResolution::Missing,
+        }
+    }
+}
+
+/// Lazily heap-allocated per-thread direct-mapped export cache.
+/// Non-Erlang threads (dirty-IO, dirty-CPU, IO pollers, main) keep a null pointer (8 B in `.tbss`)
+/// instead of eagerly faulting in a multi-page static TLS array at `pthread_create`.
+struct LazyExportCache(Cell<*mut CachedExport>);
+
+impl LazyExportCache {
+    const fn new() -> Self {
+        Self(Cell::new(core::ptr::null_mut()))
+    }
+
+    #[inline]
+    fn table(&self) -> &[Cell<CachedExport>; EXPORT_CACHE_SIZE] {
+        let mut ptr = self.0.get();
+        if ptr.is_null() {
+            ptr = Self::alloc_table();
+            self.0.set(ptr);
+        }
+        // SAFETY: `ptr` points to a leaked `Box<[CachedExport; EXPORT_CACHE_SIZE]>` owned by
+        // this thread-local for the thread's lifetime (`Drop` frees it on thread exit), and
+        // `Cell<CachedExport>` is `#[repr(transparent)]` over `CachedExport`.
+        unsafe { &*(ptr as *const [Cell<CachedExport>; EXPORT_CACHE_SIZE]) }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn alloc_table() -> *mut CachedExport {
+        let boxed: Box<[CachedExport; EXPORT_CACHE_SIZE]> =
+            vec![CachedExport::EMPTY; EXPORT_CACHE_SIZE]
+                .into_boxed_slice()
+                .try_into()
+                .ok()
+                .expect("export cache size");
+        Box::into_raw(boxed).cast()
+    }
+}
+
+impl Drop for LazyExportCache {
+    fn drop(&mut self) {
+        let ptr = self.0.replace(core::ptr::null_mut());
+        if !ptr.is_null() {
+            // SAFETY: allocated by `Box::into_raw` in `alloc_table`.
+            unsafe {
+                drop(Box::from_raw(ptr as *mut [CachedExport; EXPORT_CACHE_SIZE]));
+            }
+        }
+    }
 }
 
 thread_local! {
-    static EXPORT_CACHE: [Cell<CachedExport>; EXPORT_CACHE_SIZE] =
-        const { [const { Cell::new(CachedExport::EMPTY) }; EXPORT_CACHE_SIZE] };
+    static EXPORT_CACHE: LazyExportCache = const { LazyExportCache::new() };
     static EXPORT_SNAPSHOT: RefCell<Option<(u64, Exports)>> = const { RefCell::new(None) };
 }
 
@@ -543,21 +619,16 @@ fn lookup_target<const WITH_BIFS: bool>(key: ExportKey) -> (u64, CallResolution)
     let generation = EXPORT_GENERATION.load(Ordering::Acquire);
     EXPORT_CACHE
         .try_with(|cache| {
-            let slot = &cache[export_cache_index(key)];
+            let slot = &cache.table()[export_cache_index(key)];
             let entry = slot.get();
             if entry.generation == generation
                 && entry.key == key
                 && entry.with_bifs == WITH_BIFS
             {
-                return (generation, entry.target);
+                return (generation, entry.resolution());
             }
             let (generation, target) = lookup_target_miss::<WITH_BIFS>(key, generation);
-            slot.set(CachedExport {
-                generation,
-                key,
-                target,
-                with_bifs: WITH_BIFS,
-            });
+            slot.set(CachedExport::from_parts(generation, key, target, WITH_BIFS));
             (generation, target)
         })
         .unwrap_or_else(|_| lookup_target_miss::<WITH_BIFS>(key, generation))
