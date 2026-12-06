@@ -1452,8 +1452,8 @@ fn cmp_impl<const EQUALITY: bool>(
                         (false, true) => return Ordering::Less,
                         (false, false) => {
                             // OTP `erts/emulator/beam/utils.c`:
-                            // - ordering (`!EQUALITY`): module -> old_index -> old_uniq -> num_free -> env
-                            // - equality (`EQUALITY`): also require matching full 16B `uniq` and `arity`.
+                            // - non-exact (`cmp` / `==`): module -> old_index -> old_uniq -> num_free -> env
+                            // - exact (`cmp_exact` / `=:=`, map keys): also compare full 16B `uniq` and `arity`.
                             let fa_ptr = a.word(0) as *const FunEntry;
                             let fb_ptr = b.word(0) as *const FunEntry;
                             let fa = unsafe { &*fa_ptr };
@@ -1465,13 +1465,13 @@ fn cmp_impl<const EQUALITY: bool>(
                             if o != Ordering::Equal {
                                 return o;
                             }
-                            if EQUALITY
-                                && fa_ptr != fb_ptr
-                                && (fa.arity != fb.arity
-                                    || crate::program::fun_entry_uniq16(fa)
-                                        != crate::program::fun_entry_uniq16(fb))
-                            {
-                                return Ordering::Less;
+                            if exact && fa_ptr != fb_ptr {
+                                let o = crate::program::fun_entry_uniq16(fa)
+                                    .cmp(&crate::program::fun_entry_uniq16(fb))
+                                    .then(fa.arity.cmp(&fb.arity));
+                                if o != Ordering::Equal {
+                                    return o;
+                                }
                             }
                             let n = a.arity();
                             if n > 1 {
@@ -2942,8 +2942,9 @@ pub(crate) mod tests {
         assert_eq!(cmp(Eterm::small(0), nan_term), Ordering::Less);
         assert_eq!(cmp(nan_term, Eterm::small(0)), Ordering::Greater);
 
-        // 8. (R2/R3 P2) Remote closures differing only in 16-byte `uniq` are unequal (`=:=`/`==`
-        //    false), while OTP 29.1.2 ordering compares `module -> index -> old_uniq -> num_free -> env`.
+        // 8. (R2/R4 P1/P2) Remote closures differing only in 16-byte `uniq`:
+        //    - non-exact (`cmp`/`==`): module -> index -> old_uniq -> num_free -> env
+        //    - exact (`cmp_exact`/`=:=`/map keys): also distinguish full 16B `uniq` and `arity`.
         let mod_m = Eterm::from_atom(atom::intern("otp29_fun_mod"));
         let mut u1 = [0u8; 16];
         let mut u2 = [0u8; 16];
@@ -2956,10 +2957,19 @@ pub(crate) mod tests {
         let f_u2_e1 = crate::heap::make_fun(&mut heap, fe_u2, &[Eterm::small(1)]);
         let f_u1_e2 = crate::heap::make_fun(&mut heap, fe_u1, &[Eterm::small(2)]);
         let f_a2_e1 = crate::heap::make_fun(&mut heap, fe_u1_a2, &[Eterm::small(1)]);
-        assert!(!eq(f_u1_e1, f_u2_e1));
+        assert!(eq(f_u1_e1, f_u2_e1));
         assert!(!eq_exact(f_u1_e1, f_u2_e1));
         assert_eq!(cmp(f_u1_e1, f_u2_e1), Ordering::Equal);
+        assert_eq!(cmp_exact(f_u1_e1, f_u2_e1), Ordering::Less);
+        assert_eq!(cmp_exact(f_u2_e1, f_u1_e1), Ordering::Greater);
         assert_eq!(cmp(f_u1_e2, f_u2_e1), Ordering::Greater); // env [2] > [1]
         assert_eq!(cmp(f_a2_e1, f_u1_e2), Ordering::Less); // env [1] < [2] beats arity 2 > 1
+        let fun_map = crate::map::from_pairs(
+            &mut heap,
+            &[(f_u1_e1, Eterm::small(1)), (f_u2_e1, Eterm::small(2))],
+        );
+        assert_eq!(crate::map::size(fun_map), 2);
+        assert_eq!(crate::map::get(fun_map, f_u1_e1), Some(Eterm::small(1)));
+        assert_eq!(crate::map::get(fun_map, f_u2_e1), Some(Eterm::small(2)));
     }
 }
