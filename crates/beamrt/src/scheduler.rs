@@ -2100,13 +2100,10 @@ fn reset_hibernating_process(p: &mut Process) {
 pub fn enqueue(pr: ProcRef) {
     let rt = runtime();
     let cur = SCHED_ID.with(|s| s.get());
-    let (idx, local) = if cur < rt.schedulers.len() {
-        (cur, true)
+    let idx = if cur < rt.schedulers.len() {
+        cur
     } else {
-        (
-            pr.sh.home.load(Ordering::Relaxed) % rt.schedulers.len(),
-            false,
-        )
+        pr.sh.home.load(Ordering::Relaxed) % rt.schedulers.len()
     };
     let s = &rt.schedulers[idx];
     let urgent = pr.sh.priority.load(Ordering::Relaxed) <= 1;
@@ -2115,11 +2112,12 @@ pub fn enqueue(pr: ProcRef) {
         s.wake();
         return;
     }
-    // Backlog, urgent work, or a remote enqueue onto a busy scheduler: make sure some idle
-    // peer looks for it so it can steal. Under active oversubscription backoff, compact short
-    // local normal-priority bursts onto the already-running scheduler until the backlog ages
-    // past `OVERSUB_WAKE_AGE_NS`.
-    if urgent || !local {
+    // Urgent work or an actual backlog (`len > 1`) on an already-awake scheduler: wake an idle
+    // peer so it can steal. Avoid waking a sleeping peer for a lone (`len == 1`) normal-priority
+    // process on an already-awake scheduler (including off-scheduler I/O deliveries): the home
+    // scheduler is already active and will pick it up on warm cache instead of bouncing a peer
+    // through `futex_wake` -> `STEAL_GRACE_NS` -> `park()`.
+    if urgent {
         wake_spinner(rt);
     } else {
         let len = s.len.load(Ordering::Relaxed);

@@ -153,21 +153,14 @@ fn poller_count() -> usize {
             return n.clamp(1, 8);
         }
     }
-    let schedulers = std::env::var("BEAMRT_SCHEDULERS")
-        .ok()
-        .and_then(|v| v.parse::<usize>().ok())
-        .unwrap_or_else(|| {
-            std::thread::available_parallelism()
-                .map(|n| n.get())
-                .unwrap_or(4)
-        });
-    // Cap default at 4 poller shards: on `BEAMRT_SCHEDULERS=2` this naturally yields 2 shards
-    // (real Cue Checkpoint #9 sweet spot: P=2 beat P=1 by +53.7% on /live and +44.0% on
-    // Combined, whereas forcing P=4 on 2 schedulers regressed /live -6.6% and Combined -9.7%),
-    // while 4+ scheduler hosts keep 4 shards (5-round ABBA at BEAMRT_SCHEDULERS=4 showed cap=4
-    // delivers 4,565 vs 3,000 MB/s (+52.2%) on 64 KiB streaming at a -8.7% trade-off on 64 B
-    // small frames). Override via BEAMRT_IO_POLLERS=1..8.
-    schedulers.clamp(1, 4)
+    // Default to 1 dedicated I/O poller thread (matching BEAM OTP 29's `+IOt 1`):
+    // - Keeps all sockets in a single epoll batch instead of fragmenting small-frame traffic
+    //   across 4 competing OS threads (on 4-scheduler `raft_log`, 1 vs 4 pollers cut
+    //   `cpu-migrations` by -88%, `epoll_wait` by -62%, `futex` by -33%, and lifted throughput
+    //   +31%..+42%; on `kv_cluster`, +14% with lower P99.9 and lower RSS).
+    // - Idle schedulers still assist via lock-free `poll_nonblocking()` on shard 0.
+    // Override via `BEAMRT_IO_POLLERS=1..8` for multi-poller bulk streaming workloads.
+    1
 }
 
 impl Poller {
