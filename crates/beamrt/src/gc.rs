@@ -104,10 +104,10 @@ impl Iterator for FrameRoots<'_> {
         match self {
             Self::Owned(roots) => roots.next().copied(),
             Self::Static(roots) => roots.next().map(|raw| StackMapRoot {
-                loc_kind: if raw.loc_kind == GcLocKind::PhysReg as u8 {
-                    GcLocKind::PhysReg
-                } else {
-                    GcLocKind::StackSlot
+                loc_kind: match raw.loc_kind {
+                    k if k == GcLocKind::PhysReg as u8 => GcLocKind::PhysReg,
+                    k if k == GcLocKind::SavedCsrMask as u8 => GcLocKind::SavedCsrMask,
+                    _ => GcLocKind::StackSlot,
                 },
                 root_kind: match raw.root_kind {
                     k if k == GcRootKind::RawHeapPtr as u8 => GcRootKind::RawHeapPtr,
@@ -653,6 +653,25 @@ fn stack_map_for(
         .unwrap_or_else(|_| stack_map_for_with_cache(None, generation, mods, pc))
 }
 
+/// Validates that a frame at `sp` with size `frame_size` lies completely within
+/// `[lo, hi)`, is 8-byte aligned, and contains a valid return-PC slot.
+#[inline]
+fn frame_in_bounds(sp: usize, frame_size: usize, lo: usize, hi: usize) -> bool {
+    if sp < lo || sp >= hi || !sp.is_multiple_of(8) || !frame_size.is_multiple_of(8) {
+        return false;
+    }
+    #[cfg(target_arch = "x86_64")]
+    {
+        sp.checked_add(frame_size)
+            .and_then(|ret_slot| ret_slot.checked_add(8))
+            .is_some_and(|end| end <= hi)
+    }
+    #[cfg(target_arch = "aarch64")]
+    {
+        frame_size >= 8 && sp.checked_add(frame_size).is_some_and(|end| end <= hi)
+    }
+}
+
 #[inline]
 fn next_frame(sp: usize, frame_size: usize) -> (usize, usize) {
     #[cfg(target_arch = "x86_64")]
@@ -689,10 +708,10 @@ fn walk_frame_views_while(p: &Process, mut f: impl FnMut(StackMapFrame<'_>, usiz
             let mut top = true;
             let (lo, hi) = (p.stack_lo, p.stack_hi);
             while let Some(e) = stack_map_for_with_cache(cache, generation, mods, pc) {
-                if sp < lo || sp >= hi {
+                let frame_size = e.frame_size();
+                if !frame_in_bounds(sp, frame_size, lo, hi) {
                     break;
                 }
-                let frame_size = e.frame_size();
                 if !f(e, sp, top) {
                     break;
                 }
@@ -1129,9 +1148,9 @@ pub fn collect(p: &mut Process, need: usize, force_major: bool) {
 /// pages per process in knucleotide's counting loops.
 ///
 /// Conservative: does nothing (returns `false`) while a trapped BIF / dirty or NIF call is
-/// being resumed, or unless `saved_pc` has a stack map that keeps no root in a physical
-/// register (the resolver's thunk does not save the callee-saved registers into
-/// `Process::cs_regs`).
+/// being resumed, or unless `saved_pc` has a valid stack map (`compiled_thunks!(@os_body)`
+/// and `return_to_compiled` preserve `Process::cs_regs`, so `GcLocKind::PhysReg` roots are
+/// GC-safe at both dynamic calls and suspend points).
 pub fn collect_at_call(p: &mut Process, arity: usize) -> bool {
     // A BIF continuation (`trap`), dirty call or NIF call in flight keeps terms in Rust
     // state the collector does not scan: the resolver is being re-entered to finish it.
@@ -1153,10 +1172,7 @@ fn mapped_stack(p: &Process) -> bool {
     if sp < lo || sp >= hi {
         return false;
     }
-    with_code(|generation, mods| {
-        stack_map_for(generation, mods, p.ctx.saved_pc)
-            .is_some_and(|e| e.roots().all(|r| r.loc_kind != GcLocKind::PhysReg))
-    })
+    with_code(|generation, mods| stack_map_for(generation, mods, p.ctx.saved_pc).is_some())
 }
 
 fn defer_gc(p: &mut Process, major: bool) {
@@ -1736,25 +1752,74 @@ fn collect_inner(
     }
 }
 
+/// Number of allocatable callee-saved GPRs tracked in `Process::cs_regs`.
+#[cfg(target_arch = "x86_64")]
+const CSR_COUNT: usize = 3; // rbx, rbp, r12
+#[cfg(target_arch = "aarch64")]
+const CSR_COUNT: usize = 7; // x19..x25
+
+/// Byte offset from `sp` of the `k`-th saved CSR (0-based, ascending CSR index order)
+/// out of `saved_count` CSRs saved by a frame of size `frame_size`.
+///
+/// Canonical save area layout (top of frame, just below return address / saved LR):
+/// - x86-64: `[sp + frame_size - 8 * (saved_count - k)]`
+/// - AArch64: `[sp + frame_size - 8 * (saved_count + 1 - k)]` (LR sits at `frame_size - 8`)
+#[inline]
+fn csr_save_slot_offset(frame_size: usize, saved_count: usize, k: usize) -> Option<usize> {
+    debug_assert!(k < saved_count);
+    #[cfg(target_arch = "x86_64")]
+    let tail_words = saved_count;
+    #[cfg(target_arch = "aarch64")]
+    let tail_words = saved_count + 1;
+    let need_bytes = tail_words.checked_mul(8)?;
+    let base = frame_size.checked_sub(need_bytes)?;
+    Some(base + k * 8)
+}
+
 fn scan_stack_roots(p: &mut Process, c: &mut Collector, rebase: &mut Vec<(usize, u64, u64)>) {
     let mut cs = p.cs_regs;
+    let cs_base = cs.as_mut_ptr() as usize;
+    let cs_end = cs_base + core::mem::size_of_val(&cs);
+    // Maps canonical CSR index `0..CSR_COUNT` to the mutable storage currently holding
+    // that CSR's value for the frame being scanned: `&mut cs[i]` for the topmost frame,
+    // redirected to each callee's prologue save slot as we unwind toward the caller.
+    let mut csr_locs: [*mut u64; 8] = core::array::from_fn(|i| &mut cs[i] as *mut u64);
     let mut regs_touched = false;
+    let stack_hi = p.stack_hi;
     // (slot, relative offset, relative end) of match states to rebase after the scan.
-    walk_frame_views(p, |e, sp, top| {
+    walk_frame_views(p, |e, sp, _top| {
+        let mut saved_csr_mask: u8 = 0;
         for r in e.roots() {
             let slot: *mut u64 = match r.loc_kind {
+                GcLocKind::SavedCsrMask => {
+                    // Defer updating `csr_locs` until after all roots of the current frame
+                    // have been scanned so root ordering within a frame never matters.
+                    if r.reg_or_slot >= 0 && r.reg_or_slot <= u8::MAX as i16 {
+                        saved_csr_mask |= r.reg_or_slot as u8;
+                    }
+                    continue;
+                }
                 GcLocKind::StackSlot => (sp as isize + r.reg_or_slot as isize) as *mut u64,
                 GcLocKind::PhysReg => {
-                    if !top {
-                        continue; // contract: only the topmost frame keeps roots in registers
+                    // A physical register holds a single 8-byte word, never a 32-byte
+                    // `BsMatchState`. Rejecting here also prevents pushing a pointer into
+                    // the stack-local `cs` copy onto `rebase`.
+                    if r.root_kind == GcRootKind::BinaryMatchBase {
+                        continue;
                     }
-                    match cs.get_mut(r.reg_or_slot as usize) {
-                        Some(slot) => {
-                            regs_touched = true;
-                            slot as *mut u64
-                        }
-                        None => continue, // malformed stack map: ignore rather than panic in GC
+                    let idx = r.reg_or_slot as usize;
+                    if r.reg_or_slot < 0 || idx >= CSR_COUNT {
+                        continue; // malformed stack map: ignore rather than panic/OOB in GC
                     }
+                    let ptr = csr_locs[idx];
+                    if ptr.is_null() {
+                        continue;
+                    }
+                    let addr = ptr as usize;
+                    if addr >= cs_base && addr < cs_end {
+                        regs_touched = true;
+                    }
+                    ptr
                 }
             };
             unsafe {
@@ -1795,6 +1860,23 @@ fn scan_stack_roots(p: &mut Process, c: &mut Collector, rebase: &mut Vec<(usize,
                         ms.bin = b;
                         rebase.push((slot as usize, ms.offset - off0, ms.end - off0));
                     }
+                }
+            }
+        }
+        // After scanning all roots of this frame, advance `csr_locs` for its caller using
+        // this frame's canonical prologue save area.
+        let mask = saved_csr_mask & ((1u8 << CSR_COUNT) - 1);
+        if mask != 0 {
+            let frame_size = e.frame_size();
+            let saved_count = mask.count_ones() as usize;
+            let mut k = 0usize;
+            for (i, loc) in csr_locs.iter_mut().enumerate().take(CSR_COUNT) {
+                if (mask & (1u8 << i)) != 0 {
+                    *loc = csr_save_slot_offset(frame_size, saved_count, k)
+                        .and_then(|off| sp.checked_add(off))
+                        .filter(|&addr| addr.checked_add(8).is_some_and(|end| end <= stack_hi))
+                        .map_or(core::ptr::null_mut(), |addr| addr as *mut u64);
+                    k += 1;
                 }
             }
         }
@@ -2654,5 +2736,546 @@ mod mailbox_collection_tests {
         assert!(p.heap.survivors.is_empty());
         assert!(p.heap.last_live >= msg_words);
         assert!(p.heap_free() >= 32);
+    }
+
+    /// Helper: writes a synthetic compiled frame's return address at the architecture's
+    /// expected return-PC slot (`next_frame` inverse) and returns the caller's `sp`.
+    unsafe fn write_frame_ret(sp: usize, frame_size: usize, ret_pc: usize) -> usize {
+        #[cfg(target_arch = "x86_64")]
+        {
+            *((sp + frame_size) as *mut usize) = ret_pc;
+            sp + frame_size + 8
+        }
+        #[cfg(target_arch = "aarch64")]
+        {
+            *((sp + frame_size - 8) as *mut usize) = ret_pc;
+            sp + frame_size
+        }
+    }
+
+    fn assert_pair_tuple(t: Eterm, a: i64, b: i64) {
+        assert!(t.is_tuple(), "expected tuple, got {:#x}", t.0);
+        assert_eq!(t.tuple_elems(), &[Eterm::small(a), Eterm::small(b)]);
+    }
+
+    #[test]
+    fn csr_top_frame_physreg_root_evacuates_in_place() {
+        use crate::process::{Entry, Process};
+
+        const BASE: usize = 0x7e00_0001_0000;
+        register_code_module(CodeModule {
+            name: Eterm::NIL,
+            base: BASE,
+            len: 0x1000,
+            stack_maps: vec![StackMapEntry {
+                pc_offset: 0x10,
+                frame_size: 32,
+                // Place `SavedCsrMask` BEFORE `PhysReg(0)` to verify two-phase scanning:
+                // the mask must not redirect `csr_locs[0]` until AFTER this frame's roots.
+                roots: vec![
+                    StackMapRoot {
+                        loc_kind: GcLocKind::SavedCsrMask,
+                        root_kind: GcRootKind::TaggedTerm,
+                        reg_or_slot: 0b001,
+                    },
+                    StackMapRoot {
+                        loc_kind: GcLocKind::PhysReg,
+                        root_kind: GcRootKind::TaggedTerm,
+                        reg_or_slot: 0,
+                    },
+                ],
+            }],
+            pcln: vec![],
+        });
+
+        let mut p = Process::new(
+            101,
+            Entry::Rust(None),
+            233,
+            crate::asm_ctx::alloc_stack(65536),
+        );
+        let top_tuple = heap::make_tuple(&mut p, &[Eterm::small(111), Eterm::small(222)]);
+        let old_top_bits = top_tuple.0;
+        let sentinel_reg: u64 = 0xDEAD_BEEF_CAFE_0001;
+        let sentinel_slot: u64 = 0x1111_2222_3333_4444;
+
+        let sp0 = (p.stack_hi - 128) & !15;
+        let save_off = csr_save_slot_offset(32, 1, 0).expect("valid save slot");
+        unsafe {
+            write_frame_ret(sp0, 32, 0);
+            *((sp0 + save_off) as *mut u64) = sentinel_slot;
+        }
+        p.ctx.saved_pc = BASE + 0x10;
+        p.ctx.saved_sp = sp0;
+        p.cs_regs[0] = old_top_bits;
+        p.cs_regs[1] = sentinel_reg;
+        p.live_x = 0;
+
+        collect(&mut p, 0, true);
+
+        assert_ne!(p.cs_regs[0], old_top_bits, "top PhysReg(0) must be evacuated");
+        assert_pair_tuple(Eterm(p.cs_regs[0]), 111, 222);
+        assert_eq!(p.cs_regs[1], sentinel_reg, "unreferenced CSR must be untouched");
+        let after_slot = unsafe { *((sp0 + save_off) as *const u64) };
+        assert_eq!(
+            after_slot, sentinel_slot,
+            "top frame's SavedCsrMask slot belongs to caller and must not be scanned as top root"
+        );
+    }
+
+    #[test]
+    fn csr_three_nested_frames_unwind_and_forward_in_place() {
+        use crate::process::{Entry, Process};
+
+        const BASE: usize = 0x7e00_0002_0000;
+        // 3 nested frames:
+        // - Frame 0 (top, pc+0x10): saves {r0} (mask 0b001), holds live T_top in PhysReg(0).
+        // - Frame 1 (mid, pc+0x20): saves {r1} (mask 0b010), holds live T_mid in PhysReg(1)
+        //   (untouched by Frame 0 -> still in cs_regs[1]) + T_slot in StackSlot(0).
+        // - Frame 2 (bot, pc+0x30): saves {} (mask 0), holds:
+        //   * T_c0 in PhysReg(0) (saved on Frame 0's stack!)
+        //   * T_c1 in PhysReg(1) (saved on Frame 1's stack!)
+        //   * T_c2 in PhysReg(2) (never saved -> still in cs_regs[2]!)
+        register_code_module(CodeModule {
+            name: Eterm::NIL,
+            base: BASE,
+            len: 0x1000,
+            stack_maps: vec![
+                StackMapEntry {
+                    pc_offset: 0x10,
+                    frame_size: 32,
+                    roots: vec![
+                        StackMapRoot {
+                            loc_kind: GcLocKind::SavedCsrMask,
+                            root_kind: GcRootKind::TaggedTerm,
+                            reg_or_slot: 0b001,
+                        },
+                        StackMapRoot {
+                            loc_kind: GcLocKind::PhysReg,
+                            root_kind: GcRootKind::TaggedTerm,
+                            reg_or_slot: 0,
+                        },
+                    ],
+                },
+                StackMapEntry {
+                    pc_offset: 0x20,
+                    frame_size: 32,
+                    roots: vec![
+                        StackMapRoot {
+                            loc_kind: GcLocKind::SavedCsrMask,
+                            root_kind: GcRootKind::TaggedTerm,
+                            reg_or_slot: 0b010,
+                        },
+                        StackMapRoot {
+                            loc_kind: GcLocKind::PhysReg,
+                            root_kind: GcRootKind::TaggedTerm,
+                            reg_or_slot: 1,
+                        },
+                        StackMapRoot {
+                            loc_kind: GcLocKind::StackSlot,
+                            root_kind: GcRootKind::TaggedTerm,
+                            reg_or_slot: 0,
+                        },
+                    ],
+                },
+                StackMapEntry {
+                    pc_offset: 0x30,
+                    frame_size: 32,
+                    roots: vec![
+                        StackMapRoot {
+                            loc_kind: GcLocKind::PhysReg,
+                            root_kind: GcRootKind::TaggedTerm,
+                            reg_or_slot: 0,
+                        },
+                        StackMapRoot {
+                            loc_kind: GcLocKind::PhysReg,
+                            root_kind: GcRootKind::TaggedTerm,
+                            reg_or_slot: 1,
+                        },
+                        StackMapRoot {
+                            loc_kind: GcLocKind::PhysReg,
+                            root_kind: GcRootKind::TaggedTerm,
+                            reg_or_slot: 2,
+                        },
+                    ],
+                },
+            ],
+            pcln: vec![],
+        });
+
+        let mut p = Process::new(
+            102,
+            Entry::Rust(None),
+            233,
+            crate::asm_ctx::alloc_stack(65536),
+        );
+        let t_top = heap::make_tuple(&mut p, &[Eterm::small(10), Eterm::small(11)]).0;
+        let t_mid = heap::make_tuple(&mut p, &[Eterm::small(20), Eterm::small(21)]).0;
+        let t_slot = heap::make_tuple(&mut p, &[Eterm::small(40), Eterm::small(41)]).0;
+        let t_c0 = heap::make_tuple(&mut p, &[Eterm::small(30), Eterm::small(31)]).0;
+        let t_c1 = heap::make_tuple(&mut p, &[Eterm::small(31), Eterm::small(32)]).0;
+        let t_c2 = heap::make_tuple(&mut p, &[Eterm::small(32), Eterm::small(33)]).0;
+
+        let sp0 = (p.stack_hi - 256) & !15;
+        let f0_r0_off = csr_save_slot_offset(32, 1, 0).expect("f0 r0 slot");
+        let f1_r1_off = csr_save_slot_offset(32, 1, 0).expect("f1 r1 slot");
+        let sp1 = unsafe { write_frame_ret(sp0, 32, BASE + 0x20) };
+        let sp2 = unsafe { write_frame_ret(sp1, 32, BASE + 0x30) };
+        unsafe {
+            write_frame_ret(sp2, 32, 0);
+            *((sp0 + f0_r0_off) as *mut u64) = t_c0;
+            *((sp1 + f1_r1_off) as *mut u64) = t_c1;
+            *(sp1 as *mut u64) = t_slot;
+        }
+
+        p.ctx.saved_pc = BASE + 0x10;
+        p.ctx.saved_sp = sp0;
+        p.cs_regs[0] = t_top;
+        p.cs_regs[1] = t_mid;
+        p.cs_regs[2] = t_c2;
+        p.live_x = 0;
+
+        collect(&mut p, 0, true);
+
+        let new_c0 = unsafe { *((sp0 + f0_r0_off) as *const u64) };
+        let new_c1 = unsafe { *((sp1 + f1_r1_off) as *const u64) };
+        let new_slot = unsafe { *(sp1 as *const u64) };
+
+        assert_ne!(p.cs_regs[0], t_top);
+        assert_ne!(p.cs_regs[1], t_mid);
+        assert_ne!(p.cs_regs[2], t_c2);
+        assert_ne!(new_c0, t_c0);
+        assert_ne!(new_c1, t_c1);
+        assert_ne!(new_slot, t_slot);
+
+        assert_pair_tuple(Eterm(p.cs_regs[0]), 10, 11);
+        assert_pair_tuple(Eterm(p.cs_regs[1]), 20, 21);
+        assert_pair_tuple(Eterm(p.cs_regs[2]), 32, 33);
+        assert_pair_tuple(Eterm(new_c0), 30, 31);
+        assert_pair_tuple(Eterm(new_c1), 31, 32);
+        assert_pair_tuple(Eterm(new_slot), 40, 41);
+    }
+
+    #[test]
+    fn csr_collect_at_suspend_accepts_physreg_and_updates_cs_regs() {
+        use crate::process::{Entry, Process, Y_YIELD};
+
+        const BASE: usize = 0x7e00_0003_0000;
+        register_code_module(CodeModule {
+            name: Eterm::NIL,
+            base: BASE,
+            len: 0x1000,
+            stack_maps: vec![StackMapEntry {
+                pc_offset: 0x10,
+                frame_size: 32,
+                roots: vec![StackMapRoot {
+                    loc_kind: GcLocKind::PhysReg,
+                    root_kind: GcRootKind::TaggedTerm,
+                    reg_or_slot: 0,
+                }],
+            }],
+            pcln: vec![],
+        });
+
+        let mut p = Process::new(
+            103,
+            Entry::Rust(None),
+            233,
+            crate::asm_ctx::alloc_stack(65536),
+        );
+        let term = heap::make_tuple(&mut p, &[Eterm::small(77), Eterm::small(88)]).0;
+        let sp0 = (p.stack_hi - 128) & !15;
+        unsafe {
+            write_frame_ret(sp0, 32, 0);
+        }
+        p.started = true;
+        p.yield_reason = Y_YIELD;
+        p.resume_fn = 0;
+        p.ctx.saved_pc = BASE + 0x10;
+        p.ctx.saved_sp = sp0;
+        p.cs_regs[0] = term;
+        p.live_x = 0;
+
+        assert!(mapped_stack(&p), "PhysReg root must be accepted by mapped_stack");
+        assert!(
+            collect_at_suspend(&mut p, true),
+            "collect_at_suspend must run with live PhysReg roots"
+        );
+        assert_ne!(p.cs_regs[0], term);
+        assert_pair_tuple(Eterm(p.cs_regs[0]), 77, 88);
+    }
+
+    #[test]
+    fn csr_malformed_mask_and_oob_physreg_ignored_safely() {
+        use crate::process::{Entry, Process};
+
+        const BASE: usize = 0x7e00_0004_0000;
+        // Frame 0 claims `frame_size = 8` with `SavedCsrMask = 0b111` (3 saved CSRs = 24B > 8B):
+        // bounds check must reject the save area (setting csr_locs[0..3] = null) instead of
+        // underflowing or letting Frame 1 corrupt Frame 0's `cs_regs`.
+        register_code_module(CodeModule {
+            name: Eterm::NIL,
+            base: BASE,
+            len: 0x1000,
+            stack_maps: vec![
+                StackMapEntry {
+                    pc_offset: 0x10,
+                    frame_size: 8,
+                    roots: vec![
+                        StackMapRoot {
+                            loc_kind: GcLocKind::SavedCsrMask,
+                            root_kind: GcRootKind::TaggedTerm,
+                            reg_or_slot: 0b111,
+                        },
+                        StackMapRoot {
+                            loc_kind: GcLocKind::PhysReg,
+                            root_kind: GcRootKind::TaggedTerm,
+                            reg_or_slot: -1,
+                        },
+                        StackMapRoot {
+                            loc_kind: GcLocKind::PhysReg,
+                            root_kind: GcRootKind::TaggedTerm,
+                            reg_or_slot: CSR_COUNT as i16,
+                        },
+                    ],
+                },
+                StackMapEntry {
+                    pc_offset: 0x20,
+                    frame_size: 32,
+                    roots: vec![StackMapRoot {
+                        loc_kind: GcLocKind::PhysReg,
+                        root_kind: GcRootKind::TaggedTerm,
+                        reg_or_slot: 0,
+                    }],
+                },
+            ],
+            pcln: vec![],
+        });
+
+        let mut p = Process::new(
+            104,
+            Entry::Rust(None),
+            233,
+            crate::asm_ctx::alloc_stack(65536),
+        );
+        let sp0 = (p.stack_hi - 128) & !15;
+        let sp1 = unsafe { write_frame_ret(sp0, 8, BASE + 0x20) };
+        unsafe {
+            write_frame_ret(sp1, 32, 0);
+        }
+        let sentinel: u64 = 0xCAFE_BABE_1234_5678;
+        p.ctx.saved_pc = BASE + 0x10;
+        p.ctx.saved_sp = sp0;
+        p.cs_regs[0] = sentinel;
+        p.live_x = 0;
+
+        collect(&mut p, 0, true);
+        assert_eq!(p.cs_regs[0], sentinel, "malformed mask must not corrupt cs_regs[0]");
+    }
+
+    #[test]
+    fn static_table_decodes_saved_csr_mask_root() {
+        use beamc_core::abi_names::tables::{StackMapTableEntry, StackMapTableRoot};
+        static MAPS: &[StackMapTableEntry] = &[StackMapTableEntry {
+            pc_offset: 16,
+            frame_size: 48,
+            root_count: 2,
+            first_root: 0,
+            reserved: 0,
+        }];
+        static ROOTS: &[StackMapTableRoot] = &[
+            StackMapTableRoot {
+                loc_kind: GcLocKind::SavedCsrMask as u8,
+                root_kind: 0,
+                reg_or_slot: 0b101,
+            },
+            StackMapTableRoot {
+                loc_kind: GcLocKind::PhysReg as u8,
+                root_kind: GcRootKind::TaggedTerm as u8,
+                reg_or_slot: 2,
+            },
+        ];
+        let tables = CodeTables::Static {
+            stack_maps: crate::stackmap::StaticStackMaps::Flat {
+                rows: MAPS,
+                roots: ROOTS,
+            },
+            pcln: PclnTable::Flat(&[]),
+        };
+        let idx = tables.stack_map_index(16).expect("safepoint present");
+        let frame = tables.stack_map_at(idx, 16).expect("valid frame");
+        assert_eq!(
+            frame.roots().collect::<Vec<_>>(),
+            [
+                StackMapRoot {
+                    loc_kind: GcLocKind::SavedCsrMask,
+                    root_kind: GcRootKind::TaggedTerm,
+                    reg_or_slot: 0b101,
+                },
+                StackMapRoot {
+                    loc_kind: GcLocKind::PhysReg,
+                    root_kind: GcRootKind::TaggedTerm,
+                    reg_or_slot: 2,
+                },
+            ]
+        );
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[unsafe(naked)]
+    unsafe extern "C" fn yield_csr_test_entry(ctx: *mut crate::process::ProcessCtx) -> u64 {
+        core::arch::naked_asm!(
+            "sub rsp, 8",
+            "mov rbx, [rdi + {x0}]",
+            "call {yield_fn}",
+            "mov rax, rbx",
+            "add rsp, 8",
+            "ret",
+            x0 = const abi::CTX_OFF_X_REGS,
+            yield_fn = sym crate::exports::beamrt_yield,
+        )
+    }
+
+    #[cfg(target_arch = "aarch64")]
+    #[unsafe(naked)]
+    unsafe extern "C" fn yield_csr_test_entry(ctx: *mut crate::process::ProcessCtx) -> u64 {
+        core::arch::naked_asm!(
+            "sub sp, sp, #16",
+            "str x30, [sp, #8]",
+            "ldr x19, [x0, #{x0}]",
+            "bl {yield_fn}",
+            "mov x0, x19",
+            "ldr x30, [sp, #8]",
+            "add sp, sp, #16",
+            "ret",
+            x0 = const abi::CTX_OFF_X_REGS,
+            yield_fn = sym crate::exports::beamrt_yield,
+        )
+    }
+
+    #[test]
+    fn csr_direct_beamrt_yield_suspend_gc_resume_forwards_live_register() {
+        use crate::process::{Entry, Process, Y_EXIT, Y_YIELD};
+
+        let mut p = Process::new(
+            105,
+            Entry::Rust(None),
+            233,
+            crate::asm_ctx::alloc_stack(65536),
+        );
+        let term = heap::make_tuple(&mut p, &[Eterm::small(900), Eterm::small(901)]).0;
+        p.ctx.x_regs[0] = term;
+        p.started = true;
+
+        let stack = p.stack.as_ref().expect("process stack");
+        let entry = yield_csr_test_entry as *const () as usize;
+        p.switch_sp = unsafe { crate::asm_ctx::init_stack(stack, &mut p.ctx, entry) };
+
+        // First slice: enters `yield_csr_test_entry`, loads `term` into rbx/x19, calls `beamrt_yield`.
+        unsafe { crate::asm_ctx::beamrt_ctx_switch_in(&mut p.ctx) };
+        assert_eq!(p.yield_reason, Y_YIELD);
+        assert_eq!(p.cs_regs[0], term, "beamrt_yield must spill live rbx/x19 to cs_regs[0]");
+
+        // Register a StackMap for the exact return PC after `call beamrt_yield`, clearing x_regs[0]
+        // so ONLY `PhysReg(0)` keeps `term` alive across `collect_at_suspend`.
+        let ret_pc = p.ctx.saved_pc;
+        #[cfg(target_arch = "x86_64")]
+        let frame_size: u16 = 8;
+        #[cfg(target_arch = "aarch64")]
+        let frame_size: u16 = 16;
+        register_code_module(CodeModule {
+            name: Eterm::NIL,
+            base: ret_pc - 16,
+            len: 64,
+            stack_maps: vec![StackMapEntry {
+                pc_offset: 16,
+                frame_size,
+                roots: vec![StackMapRoot {
+                    loc_kind: GcLocKind::PhysReg,
+                    root_kind: GcRootKind::TaggedTerm,
+                    reg_or_slot: 0,
+                }],
+            }],
+            pcln: vec![],
+        });
+        p.ctx.x_regs[0] = Eterm::NIL.0;
+        p.live_x = 0;
+
+        assert!(collect_at_suspend(&mut p, true));
+        let forwarded = p.cs_regs[0];
+        assert_ne!(forwarded, term, "GC must evacuate term in cs_regs[0]");
+        assert_pair_tuple(Eterm(forwarded), 900, 901);
+
+        // Resume: `beamrt_yield` reloads rbx/x19 from `cs_regs[0]` and returns it in `ret_val`.
+        unsafe { crate::asm_ctx::beamrt_ctx_switch_in(&mut p.ctx) };
+        assert_eq!(p.yield_reason, Y_EXIT);
+        assert_eq!(
+            p.ret_val, forwarded,
+            "resumed caller must observe GC-forwarded pointer in rbx/x19"
+        );
+        assert_pair_tuple(Eterm(p.ret_val), 900, 901);
+    }
+
+    #[test]
+    fn csr_rejects_physreg_binary_match_base_and_oob_frame() {
+        use crate::process::{Entry, Process};
+
+        const BASE: usize = 0x7e00_0005_0000;
+        register_code_module(CodeModule {
+            name: Eterm::NIL,
+            base: BASE,
+            len: 0x1000,
+            stack_maps: vec![
+                StackMapEntry {
+                    pc_offset: 0x10,
+                    frame_size: 32,
+                    roots: vec![StackMapRoot {
+                        loc_kind: GcLocKind::PhysReg,
+                        root_kind: GcRootKind::BinaryMatchBase,
+                        reg_or_slot: 0,
+                    }],
+                },
+                StackMapEntry {
+                    pc_offset: 0x20,
+                    frame_size: 64,
+                    roots: vec![StackMapRoot {
+                        loc_kind: GcLocKind::PhysReg,
+                        root_kind: GcRootKind::TaggedTerm,
+                        reg_or_slot: 0,
+                    }],
+                },
+            ],
+            pcln: vec![],
+        });
+
+        let mut p = Process::new(
+            106,
+            Entry::Rust(None),
+            233,
+            crate::asm_ctx::alloc_stack(65536),
+        );
+        let sentinel: u64 = 0x1234_5678_9ABC_DEF0;
+        let sp0 = (p.stack_hi - 128) & !15;
+        unsafe {
+            write_frame_ret(sp0, 32, 0);
+        }
+        p.ctx.saved_pc = BASE + 0x10;
+        p.ctx.saved_sp = sp0;
+        p.cs_regs[0] = sentinel;
+        p.live_x = 0;
+
+        // Malformed (PhysReg, BinaryMatchBase) must be skipped without UAF or touching cs_regs.
+        collect(&mut p, 0, true);
+        assert_eq!(p.cs_regs[0], sentinel);
+
+        // Truncated frame (sp + frame_size exceeds stack_hi) and unaligned sp must stop cleanly.
+        p.ctx.saved_pc = BASE + 0x20;
+        p.ctx.saved_sp = p.stack_hi - 16;
+        collect(&mut p, 0, true);
+        assert_eq!(p.cs_regs[0], sentinel);
+
+        p.ctx.saved_sp = sp0 + 4; // misaligned
+        collect(&mut p, 0, true);
+        assert_eq!(p.cs_regs[0], sentinel);
     }
 }
