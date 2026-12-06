@@ -96,6 +96,8 @@ inductive HoistCalleeEntry {before after : ssa.SsaFunction} {facts next : opt.fa
         ⟨tp, fun i => args[i]?, [], none⟩ →
       HoistCalleeEntry edit baseBefore baseAfter beforeEntry afterEntry extLayout sp tp args
   | toOptimized :
+      (∃ entryBlk, before.blocks.val[0]? = some entryBlk) →
+      h.val ≠ 0 →
       sp.modAtom = tp.modAtom →
       sp.modAtom = before.mod_atom.val →
       sp.pc = baseBefore →
@@ -122,12 +124,15 @@ theorem hoistStateRel_of_calleeEntry
   cases hentry with
   | toExternal hfa =>
     exact HoistStateRel.external hfa hstack hproc
-  | toOptimized hmod hmodSrc hpcS hpcT hvals =>
+  | toOptimized hblk0 hne0 hmod hmodSrc hpcS hpcT hvals =>
+    obtain ⟨entryBlk, hentryAt⟩ := hblk0
     have hmeta : HoistFrameMeta edit baseBefore baseAfter beforeEntry afterEntry extLayout
         ⟨⟨sp, fun i => args[i]?, [], none⟩, stackS, procS⟩
         ⟨⟨tp, fun i => args[i]?, [], none⟩, stackT, procT⟩ :=
       ⟨hmod, hstack, rfl, rfl, rfl, hmodSrc⟩
-    refine HoistStateRel.main 0 0 hmeta hproc ?_ ?_ hvals
+    have hbounds0 : HoistRowInBounds before h edit.index 0 0 :=
+      ⟨⟨entryBlk, hentryAt, Nat.zero_le _⟩, fun hEq => absurd hEq.symm hne0⟩
+    refine HoistStateRel.main 0 0 hbounds0 hmeta hproc ?_ ?_ hvals
     · simpa only [CoreToFullSsa.blockPc, List.take_zero, List.foldl_nil, Nat.add_zero] using hpcS
     · simpa only [CoreToFullSsa.blockPc, List.take_zero, List.foldl_nil, Nat.not_lt_zero,
         and_false, ↓reduceIte, Nat.add_zero] using hpcT
@@ -422,7 +427,7 @@ private theorem hoistStateRel_external_return_prepend_match (runtime : Runtime W
         unfold returnValues
         dsimp only
         cases hhead with
-        | inMain b row dsts hmod hmodSrc hhS hhT hcaught hpcS hpcT hvals hdstS hdstT hpres =>
+        | inMain b row dsts hbounds hmod hmodSrc hhS hhT hcaught hpcS hpcT hvals hdstS hdstT hpres =>
           rw [hdstT, writeMany_eq_foldl_ext]
           by_cases hlen : (dsts.map (CoreToFullSsa.slot afterEntry)).length = vals.length
           · simp only [hlen, ↓reduceIte, TracedStep.prepend]
@@ -437,10 +442,10 @@ private theorem hoistStateRel_external_return_prepend_match (runtime : Runtime W
                 hlenS, ↓reduceIte, TracedStep.prepend, sn, rS']
             refine ⟨_, sn, by simpa only [List.append_nil] using Steps.next hnextS (.refl sn), ?_, ?_⟩
             · simp only [List.append_nil, eraseRuntimeEvents_append, State.charge, charge_events_nil]
-            · exact HoistStateRel.main b row ⟨hmod, htail, hhS, hhT, hcaught, hmodSrc⟩ hproc hpcS hpcT
+            · exact HoistStateRel.main b row hbounds ⟨hmod, htail, hhS, hhT, hcaught, hmodSrc⟩ hproc hpcS hpcT
                 (hvals.foldl_write dsts vals hpres)
           · simp only [hlen, ↓reduceIte, TracedStep.prepend, MatchStep]
-        | inFailure b row dsts hreach hmod hmodSrc hhS hhT hcaught hpcS hpcT hvals hdstS hdstT hpres =>
+        | inFailure b row dsts hblkRow hreach hmod hmodSrc hhS hhT hcaught hpcS hpcT hvals hdstS hdstT hpres =>
           rw [hdstT, writeMany_eq_foldl_ext]
           by_cases hlen : (dsts.map (CoreToFullSsa.slot afterEntry)).length = vals.length
           · simp only [hlen, ↓reduceIte, TracedStep.prepend]
@@ -455,7 +460,7 @@ private theorem hoistStateRel_external_return_prepend_match (runtime : Runtime W
                 hlenS, ↓reduceIte, TracedStep.prepend, sn, rS']
             refine ⟨_, sn, by simpa only [List.append_nil] using Steps.next hnextS (.refl sn), ?_, ?_⟩
             · simp only [List.append_nil, eraseRuntimeEvents_append, State.charge, charge_events_nil]
-            · exact HoistStateRel.failureRegion b row hreach ⟨hmod, htail, hhS, hhT, hcaught, hmodSrc⟩ hproc
+            · exact HoistStateRel.failureRegion b row hblkRow hreach ⟨hmod, htail, hhS, hhT, hcaught, hmodSrc⟩ hproc
                 hpcS hpcT (hvals.foldl_write dsts vals hpres)
           · simp only [hlen, ↓reduceIte, TracedStep.prepend, MatchStep]
         | inExternal hca =>
@@ -732,7 +737,7 @@ theorem hoistStateRel_external_return_match {runtime : Runtime World} {source : 
         unfold returnValues
         rw [hconsT]; dsimp only
         cases hhead with
-        | inMain b row dsts hmod hmodSrc hhS hhT hcaught hpcS hpcT hvals hdstS hdstT hpres =>
+        | inMain b row dsts hbounds hmod hmodSrc hhS hhT hcaught hpcS hpcT hvals hdstS hdstT hpres =>
           rw [hdstT, writeMany_eq_foldl_ext]
           by_cases hlen : (dsts.map (CoreToFullSsa.slot afterEntry)).length = vals.length
           · simp only [hlen, ↓reduceIte]
@@ -745,10 +750,10 @@ theorem hoistStateRel_external_return_match {runtime : Runtime World} {source : 
               rw [hstepS]; unfold returnValues; rw [hnilS]; dsimp only
               rw [hdstS, writeMany_eq_foldl_ext]; simp only [hlenS, ↓reduceIte]; rfl
             refine ⟨[], _, Steps.next hnextS (.refl _), rfl, ?_⟩
-            exact HoistStateRel.main b row ⟨hmod, htail, hhS, hhT, hcaught, hmodSrc⟩ hproc hpcS hpcT
+            exact HoistStateRel.main b row hbounds ⟨hmod, htail, hhS, hhT, hcaught, hmodSrc⟩ hproc hpcS hpcT
               (hvals.foldl_write dsts vals hpres)
           · simp only [hlen, ↓reduceIte]; trivial
-        | inFailure b row dsts hreach hmod hmodSrc hhS hhT hcaught hpcS hpcT hvals hdstS hdstT hpres =>
+        | inFailure b row dsts hblkRow hreach hmod hmodSrc hhS hhT hcaught hpcS hpcT hvals hdstS hdstT hpres =>
           rw [hdstT, writeMany_eq_foldl_ext]
           by_cases hlen : (dsts.map (CoreToFullSsa.slot afterEntry)).length = vals.length
           · simp only [hlen, ↓reduceIte]
@@ -761,7 +766,7 @@ theorem hoistStateRel_external_return_match {runtime : Runtime World} {source : 
               rw [hstepS]; unfold returnValues; rw [hnilS]; dsimp only
               rw [hdstS, writeMany_eq_foldl_ext]; simp only [hlenS, ↓reduceIte]; rfl
             refine ⟨[], _, Steps.next hnextS (.refl _), rfl, ?_⟩
-            exact HoistStateRel.failureRegion b row hreach ⟨hmod, htail, hhS, hhT, hcaught, hmodSrc⟩ hproc
+            exact HoistStateRel.failureRegion b row hblkRow hreach ⟨hmod, htail, hhS, hhT, hcaught, hmodSrc⟩ hproc
               hpcS hpcT (hvals.foldl_write dsts vals hpres)
           · simp only [hlen, ↓reduceIte]; trivial
         | inExternal hca =>
@@ -1521,6 +1526,7 @@ inductive HoistMainOrFailureSite (runtime : Runtime World) (source target : Prog
       (∀ id, ¬ HoistExemptBy before edit inFail id →
         edit.rest.val[id.val]?.getD id ≠ insRow.emitted.fresh) →
       Started t.process origVal addr proc →
+      HoistPredHoistedInfo edit inFail b.val row insRow.input insRow.emitted.fresh →
       HoistMainOrFailureSite runtime source target edit proj extLayout inFail b row s t
   | failed {atHeader : State World} {costs : List Nat} {input : FullVal}
       (old : StartAt source before atHeader h.val edit.index.val edit.result edit.parameter edit.fail)
@@ -1561,8 +1567,9 @@ inductive HoistMainOrFailureSite (runtime : Runtime World) (source target : Prog
       (match pbS.failBlock, pbT.failBlock with
         | some pS, some pT =>
           ∃ (fb : Usize),
+            (∃ failBlk, before.blocks.val[fb.val]? = some failBlk) ∧
+            fb.val ≠ h.val ∧
             (inFail = true → FailureReachable before h (UScalar.cast .Usize edit.fail) fb) ∧
-            (inFail = true → fb.val ≠ h.val) ∧
             pS = CoreToFullSsa.blockPc before proj.baseBefore fb.val ∧
             pT = CoreToFullSsa.blockPc after proj.baseAfter fb.val
         | none, none => True
@@ -1692,11 +1699,11 @@ theorem hoistStateRel_mainOrFailure_site {runtime : Runtime World} {source targe
       (target.blocks t.currentModule)[proj.baseAfter + off]? = some (proj.arrT[off]'hoff) := by
     rw [hmodT]; exact proj.placedT
   cases hsite with
-  | inserted insRow hpred hrowLen hbaseT hentryT hnoShift hreadT horigRead hfresh hst =>
+  | inserted insRow hpred hrowLen hbaseT hentryT hnoShift hreadT horigRead hfresh hst hinfo =>
     have hpcTPlain : t.frame.point.pc = CoreToFullSsa.blockPc after proj.baseAfter b.val + row := by
       have hcond : ¬ (b.val = h.val ∧ edit.index.val < row) := fun ⟨h1, h2⟩ => hnoShift h1 h2
       simpa only [hcond, ↓reduceIte] using hpcT
-    obtain ⟨_, hrel', _⟩ := hoistStateRel_inserted_step edit inFail hmeta hproc hpcS hpcTPlain
+    obtain ⟨_, hrel', _⟩ := hoistStateRel_inserted_step edit inFail hinfo hmeta hproc hpcS hpcTPlain
       hvals hfresh horigRead hst
     have hdstSlot : insRow.start.dstSlot =
         CoreToFullSsa.slot proj.entryBlkT.params.val insRow.emitted.fresh := by
@@ -1706,7 +1713,7 @@ theorem hoistStateRel_mainOrFailure_site {runtime : Runtime World} {source targe
     exact hrel'
   | failed old insRow hseg hreadS hreadT hrej hprocH hmetaH hvalsH hbaseS hbaseT hfailCast =>
     exact hoistStateRel_failed_site edit hsole old insRow hseg hreadS hreadT hrej hprocH
-      hmetaH hvalsH hbaseS hbaseT hfailCast
+      hmetaH hvalsH hbaseS hbaseT ⟨proj.failBlk, proj.failBlkAt⟩ hfailCast
   | retainedPrim hnoShiftFail hblkS hblkT hrowS hrowT hinsS hinsT hnotHdrPref huses hsubst
       hprojS hprojT hop hexempt hdsts hfailTarget =>
     exact hoistStateRel_retainedPrim_site edit hsole inFail hfailReach hnoShiftFail
@@ -1936,6 +1943,7 @@ structure HoistWholeFunctionEvidence (runtime : Runtime World) (source target : 
     proj.entryBlkS.params.val proj.entryBlkT.params.val extLayout s₀ t₀
   onMain : ∀ (b row : Nat) (s t : State World),
     PairedReachable (step runtime source) (step runtime target) s₀ t₀ s t →
+    HoistRowInBounds before h edit.index b row →
     HoistFrameMeta edit proj.baseBefore proj.baseAfter
       proj.entryBlkS.params.val proj.entryBlkT.params.val extLayout s t →
     SameProcess s.process t.process →
@@ -1949,6 +1957,7 @@ structure HoistWholeFunctionEvidence (runtime : Runtime World) (source target : 
   onPredHoisted : ∀ (inFail : Bool) (pred row : Nat) (origArg nm : ssa.ValId)
     (pending : Option BitSlice) (origVal : FullVal) (addr : Nat) (s t : State World),
     PairedReachable (step runtime source) (step runtime target) s₀ t₀ s t →
+    HoistPredHoistedInfo edit inFail pred row origArg nm →
     HoistFrameMeta edit proj.baseBefore proj.baseAfter
       proj.entryBlkS.params.val proj.entryBlkT.params.val extLayout s t →
     HoistProcessRel pending s.process t.process →
@@ -1962,6 +1971,7 @@ structure HoistWholeFunctionEvidence (runtime : Runtime World) (source target : 
     HoistPredHoistedSite source target edit proj inFail pred row origArg nm
   onFailureRegion : ∀ (b : Usize) (row : Nat) (s t : State World),
     PairedReachable (step runtime source) (step runtime target) s₀ t₀ s t →
+    (∃ blk, before.blocks.val[b.val]? = some blk ∧ row ≤ blk.instrs.val.length) →
     FailureReachable before h (UScalar.cast .Usize edit.fail) b →
     HoistFrameMeta edit proj.baseBefore proj.baseAfter
       proj.entryBlkS.params.val proj.entryBlkT.params.val extLayout s t →
@@ -2006,6 +2016,7 @@ def hoistStateRel_wholeFunctionLink {runtime : Runtime World} {source target : P
   classify := fun s t hreached hrel => by
     have classifyMain : ∀ (b row : Nat) (s' t' : State World),
         PairedReachable (step runtime source) (step runtime target) s₀ t₀ s' t' →
+        HoistRowInBounds before h edit.index b row →
         HoistFrameMeta edit ev.proj.baseBefore ev.proj.baseAfter
           ev.proj.entryBlkS.params.val ev.proj.entryBlkT.params.val ev.extLayout s' t' →
         SameProcess s'.process t'.process →
@@ -2017,20 +2028,20 @@ def hoistStateRel_wholeFunctionLink {runtime : Runtime World} {source target : P
         WholeFunctionSite runtime source target edit hsole
           (HoistStateRel edit ev.proj.baseBefore ev.proj.baseAfter
             ev.proj.entryBlkS.params.val ev.proj.entryBlkT.params.val ev.extLayout) s' t' := by
-      intro b row s' t' hreach' hmeta hproc hpcS hpcT hvals
-      obtain ⟨bU, hbU, hsite⟩ := ev.onMain b row s' t' hreach' hmeta hproc hpcS hpcT hvals
+      intro b row s' t' hreach' hbounds hmeta hproc hpcS hpcT hvals
+      obtain ⟨bU, hbU, hsite⟩ := ev.onMain b row s' t' hreach' hbounds hmeta hproc hpcS hpcT hvals
       subst hbU
       have hmodS : s'.currentModule = ev.proj.modAtom := hmeta.2.2.2.2.2.trans ev.proj.modAtomEq.symm
       exact hoistStateRel_mainOrFailure_site edit hsole ev.proj false bU row hmodS
         (by intro hcontra; cases hcontra) hmeta hproc hpcS hpcT hvals hsite
     cases hrel with
-    | main b row hmeta hproc hpcS hpcT hvals =>
-      exact classifyMain b row s t hreached hmeta hproc hpcS hpcT hvals
-    | predHoisted inFail pred row origArg nm pending origVal addr hmeta hproc hst hpcS hpcT hvals horigRead hnm =>
+    | main b row hbounds hmeta hproc hpcS hpcT hvals =>
+      exact classifyMain b row s t hreached hbounds hmeta hproc hpcS hpcT hvals
+    | predHoisted inFail pred row origArg nm pending origVal addr hinfo hmeta hproc hst hpcS hpcT hvals horigRead hnm =>
       have hmodS : s.currentModule = ev.proj.modAtom := hmeta.2.2.2.2.2.trans ev.proj.modAtomEq.symm
       have hsite :=
         ev.onPredHoisted inFail pred row origArg nm pending origVal addr s t hreached
-          hmeta hproc hst hpcS hpcT hvals horigRead hnm
+          hinfo hmeta hproc hst hpcS hpcT hvals horigRead hnm
       exact hoistStateRel_predHoisted_site edit hsole ev.proj hmodS hmeta hproc hst hpcS hpcT
         hvals horigRead hnm hsite
     | headerPrefix k hk pending origVal addr hmeta hproc hst hpcS hpcT hvals hpS hpT =>
@@ -2052,11 +2063,14 @@ def hoistStateRel_wholeFunctionLink {runtime : Runtime World} {source target : P
           ev.proj.funcS hplacedS ev.proj.entryS ev.proj.failBlkAt ev.proj.failNoParams ev.proj.mapRes
           hmeta hst hpcS hpcT hvals hpS hpT ?_
         intro s' hreach' hmeta' hproc' hpcS' hpcT' hvals'
-        exact (classifyMain h.val (edit.index.val + 1) s' t hreach' hmeta' hproc' hpcS' hpcT' hvals').toSite.matches
-    | failureRegion b row hreach hmeta hproc hpcS hpcT hvals =>
+        have hboundsHdr : HoistRowInBounds before h edit.index h.val (edit.index.val + 1) :=
+          ⟨⟨edit.block, edit.atHeader, Nat.succ_le_of_lt (List.getElem?_eq_some_iff.mp edit.start).1⟩,
+            fun _ => Nat.lt_succ_self _⟩
+        exact (classifyMain h.val (edit.index.val + 1) s' t hreach' hboundsHdr hmeta' hproc' hpcS' hpcT' hvals').toSite.matches
+    | failureRegion b row hblkRow hreach hmeta hproc hpcS hpcT hvals =>
       have hmodS : s.currentModule = ev.proj.modAtom := hmeta.2.2.2.2.2.trans ev.proj.modAtomEq.symm
       obtain ⟨hneH, hsite⟩ :=
-        ev.onFailureRegion b row s t hreached hreach hmeta hproc hpcS hpcT hvals
+        ev.onFailureRegion b row s t hreached hblkRow hreach hmeta hproc hpcS hpcT hvals
       have hpcT' : t.frame.point.pc = CoreToFullSsa.blockPc after ev.proj.baseAfter b.val +
           (if b.val = h.val ∧ edit.index.val < row then row - 1 else row) := by
         simpa only [hneH, false_and, ↓reduceIte] using hpcT

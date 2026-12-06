@@ -515,7 +515,14 @@ theorem hoistProgram_calleeEntry {source target : Program}
       lay.proj.entryBlkS.params.val lay.proj.entryBlkT.params.val lay.extLayout
       ⟨m, sp⟩ ⟨m, tp⟩ args := by
   rcases htgt with ⟨hmod, rfl, rfl, hlen⟩ | hpts
-  · refine HoistCalleeEntry.toOptimized rfl (hmod.trans lay.proj.modAtomEq) rfl rfl ?_
+  · have hblk0 : before.blocks.val[0]? = some lay.proj.entryBlkS := by
+      simpa [List.head?_eq_getElem?] using lay.proj.entryS
+    have hne0 : h.val ≠ 0 := fun h0 => by
+      have hEq : edit.block = lay.proj.entryBlkS := Option.some.inj ((h0 ▸ edit.atHeader).symm.trans hblk0)
+      obtain ⟨hposAt, _⟩ := last_parameter_shape edit.sourceSlot edit.slotPresent
+      simp only [BeamcProofs.Ssa.deref_val, hEq] at hposAt
+      exact lay.paramNotInEntry (List.mem_of_getElem? hposAt)
+    refine HoistCalleeEntry.toOptimized ⟨lay.proj.entryBlkS, hblk0⟩ hne0 rfl (hmod.trans lay.proj.modAtomEq) rfl rfl ?_
     rw [lay.entryParamsEq]
     exact valuesExcept_entry_regs edit lay.proj.mapRes lay.restOther
       lay.resNotInEntry lay.paramNotInEntry hlen
@@ -822,7 +829,16 @@ theorem hoistProgram_entry_optimized {source target : Program}
       ⟨⟨⟨lay.proj.modAtom, lay.proj.baseBefore⟩, fun i => args[i]?, [], none⟩, [], procS⟩
       ⟨⟨⟨lay.proj.modAtom, lay.proj.baseAfter⟩, fun i => args[i]?, [], none⟩, [], procT⟩ :=
     ⟨rfl, .nil, rfl, rfl, rfl, lay.proj.modAtomEq⟩
-  refine HoistStateRel.main 0 0 hmeta hproc ?_ ?_ ?_
+  have hblk0 : before.blocks.val[0]? = some lay.proj.entryBlkS := by
+    simpa [List.head?_eq_getElem?] using lay.proj.entryS
+  have hne0 : h.val ≠ 0 := fun h0 => by
+    have hEq : edit.block = lay.proj.entryBlkS := Option.some.inj ((h0 ▸ edit.atHeader).symm.trans hblk0)
+    obtain ⟨hposAt, _⟩ := last_parameter_shape edit.sourceSlot edit.slotPresent
+    simp only [BeamcProofs.Ssa.deref_val, hEq] at hposAt
+    exact lay.paramNotInEntry (List.mem_of_getElem? hposAt)
+  have hbounds0 : HoistRowInBounds before h edit.index 0 0 :=
+    ⟨⟨lay.proj.entryBlkS, hblk0, Nat.zero_le _⟩, fun hEq => absurd hEq.symm hne0⟩
+  refine HoistStateRel.main 0 0 hbounds0 hmeta hproc ?_ ?_ ?_
   · simp only [CoreToFullSsa.blockPc, List.take_zero, List.foldl_nil, Nat.add_zero]
   · simp only [CoreToFullSsa.blockPc, List.take_zero, List.foldl_nil, Nat.not_lt_zero,
       and_false, ↓reduceIte, Nat.add_zero]
@@ -915,6 +931,7 @@ structure HoistInFunctionCallbacks (runtime : Runtime World) (source target : Pr
     (lay : HoistExtProgramLayout source target edit) where
   onMain : ∀ (b row : Nat) (s t : State World),
     PairedReachable (step runtime source) (step runtime target) s₀ t₀ s t →
+    HoistRowInBounds before h edit.index b row →
     HoistFrameMeta edit lay.proj.baseBefore lay.proj.baseAfter
       lay.proj.entryBlkS.params.val lay.proj.entryBlkT.params.val lay.extLayout s t →
     SameProcess s.process t.process →
@@ -928,6 +945,7 @@ structure HoistInFunctionCallbacks (runtime : Runtime World) (source target : Pr
   onPredHoisted : ∀ (inFail : Bool) (pred row : Nat) (origArg nm : ssa.ValId)
     (pending : Option BitSlice) (origVal : FullVal) (addr : Nat) (s t : State World),
     PairedReachable (step runtime source) (step runtime target) s₀ t₀ s t →
+    HoistPredHoistedInfo edit inFail pred row origArg nm →
     HoistFrameMeta edit lay.proj.baseBefore lay.proj.baseAfter
       lay.proj.entryBlkS.params.val lay.proj.entryBlkT.params.val lay.extLayout s t →
     HoistProcessRel pending s.process t.process →
@@ -941,6 +959,7 @@ structure HoistInFunctionCallbacks (runtime : Runtime World) (source target : Pr
     HoistPredHoistedSite source target edit lay.proj inFail pred row origArg nm
   onFailureRegion : ∀ (b : Usize) (row : Nat) (s t : State World),
     PairedReachable (step runtime source) (step runtime target) s₀ t₀ s t →
+    (∃ blk, before.blocks.val[b.val]? = some blk ∧ row ≤ blk.instrs.val.length) →
     FailureReachable before h (UScalar.cast .Usize edit.fail) b →
     HoistFrameMeta edit lay.proj.baseBefore lay.proj.baseAfter
       lay.proj.entryBlkS.params.val lay.proj.entryBlkT.params.val lay.extLayout s t →
