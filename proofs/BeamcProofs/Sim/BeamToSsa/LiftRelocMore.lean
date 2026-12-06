@@ -252,10 +252,10 @@ theorem select_fallback_relocated {base delta : U32} {source shifted after moved
       exact paired
     | failed => cases success
 
-private def selectKind (ins : beam.BeamInstr) : ssa.SwitchKind :=
+def selectKind (ins : beam.BeamInstr) : ssa.SwitchKind :=
   if ins.opcode = beam.opcodes.OP_SELECT_TUPLE_ARITY then .TupleArity else .Exact
 
-private inductive SelectFinish (state : FnLift) (input : LiftInput) (ins : beam.BeamInstr)
+inductive SelectFinish (state : FnLift) (input : LiftInput) (ins : beam.BeamInstr)
     (value : ssa.ValId) (entries : Slice beam.BeamArg) (defaultTarget : ssa.BlockId)
     (defaultArgs : alloc.vec.Vec ssa.ValId) (cases : alloc.vec.Vec ssa.SwitchCase) (index : Usize) :
     Bool → FnLift → Prop
@@ -267,7 +267,7 @@ private inductive SelectFinish (state : FnLift) (input : LiftInput) (ins : beam.
       FnLift.terminate compared (.Jump defaultTarget defaultArgs) = ok after →
       SelectFinish state input ins value entries defaultTarget defaultArgs cases index false after
 
-private theorem lift_select_parts {state after : FnLift} {input : LiftInput} {index : Usize}
+theorem lift_select_parts {state after : FnLift} {input : LiftInput} {index : Usize}
     (run : FnLift.lift_select state input index = ok (.Ok (), after)) :
     ∃ ins operand value readState entriesArg entries failArg label defaultTarget defaultArgs cases allKeys,
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beam.BeamInstr) input.m.code index = ok ins ∧
@@ -376,7 +376,7 @@ theorem lift_select_relocated {base delta : U32} {source shifted after movedAfte
       exact terminate_same_relocated
         (select_fallback_relocated reads sameCode sameContext prepared walked movedWalked) closed movedClosed
 
-private theorem select_dispatch_parts {state after : FnLift} {input : LiftInput}
+theorem select_dispatch_parts {state after : FnLift} {input : LiftInput}
     {index block skip : Usize} {ins : beam.BeamInstr}
     (found : input.m.code.val[index.val]? = some ins) (opcode : ins.opcode = 59#u16 ∨ ins.opcode = 60#u16)
     (run : FnLift.lift_instr state input index block = ok (.Ok skip, after)) :
@@ -421,7 +421,7 @@ theorem select_dispatch_relocated {base delta : U32} {source shifted after moved
   obtain ⟨movedSelected, rfl⟩ := select_dispatch_parts (sameCode ▸ found) opcode movedRun
   exact ⟨rfl, lift_select_relocated paired sameCode sameContext prepared selected movedSelected⟩
 
-private theorem raise_error_parts {state after : FnLift} {input : LiftInput}
+theorem raise_error_parts {state after : FnLift} {input : LiftInput}
     {reason : ssa.ValId} {index : Usize}
     (run : FnLift.raise_error state input reason index = ok (.Ok (), after)) :
     ∃ edge ready, FnLift.exc_edge state input index = ok (.Ok edge, ready) ∧
@@ -477,7 +477,7 @@ theorem raise_error_relocated {base delta : U32} {source shifted after movedAfte
     obtain ⟨_, movedEmitted, movedClosed⟩ := movedFinish
     exact terminate_same_relocated (prim0_relocated reached emitted movedEmitted) closed movedClosed
 
-private theorem raise_tagged_parts {state after : FnLift} {input : LiftInput}
+theorem raise_tagged_parts {state after : FnLift} {input : LiftInput}
     {tag : U32} {arg : beam.BeamArg} {index : Usize}
     (run : FnLift.raise_tagged state input tag arg index = ok (.Ok (), after)) :
     ∃ value readState atom atomState reason allocated bundled,
@@ -529,7 +529,7 @@ def raiseOpcode : RaiseKind → U16
   | .tryCaseEnd => 107#u16
   | .badRecord => 180#u16
 
-private def raiseTag (extra : Array U32 7#usize) (kind : RaiseKind) : Result U32 :=
+def raiseTag (extra : Array U32 7#usize) (kind : RaiseKind) : Result U32 :=
   match kind with
   | .badMatch => ok beamc_core.abi.ATOM_BADMATCH
   | .ifEnd => ok beamc_core.abi.ATOM_IF_CLAUSE
@@ -537,7 +537,7 @@ private def raiseTag (extra : Array U32 7#usize) (kind : RaiseKind) : Result U32
   | .tryCaseEnd => Array.index_usize extra BeamcCore.Lift.ssa.program.XA_TRY_CLAUSE
   | .badRecord => ok beamc_core.abi.ATOM_BADRECORD
 
-private def raiseBody (state : FnLift) (input : LiftInput) (args : Slice beam.BeamArg)
+def raiseBody (state : FnLift) (input : LiftInput) (args : Slice beam.BeamArg)
     (kind : RaiseKind) (index : Usize) : LiftResult Unit := do
   let tag ← raiseTag input.extra kind
   match kind with
@@ -558,7 +558,7 @@ private theorem raise_body_eq (state : FnLift) (input : LiftInput) (args : Slice
     | (apply bind_cont_congr; intro value)
     | split
 
-private theorem raise_dispatch_parts {state after : FnLift} {input : LiftInput}
+theorem raise_dispatch_parts {state after : FnLift} {input : LiftInput}
     {index block skip : Usize} {ins : beam.BeamInstr} {kind : RaiseKind}
     (found : input.m.code.val[index.val]? = some ins) (opcode : ins.opcode = raiseOpcode kind)
     (run : FnLift.lift_instr state input index block = ok (.Ok skip, after)) :
@@ -831,6 +831,60 @@ private theorem runtime_raise_dispatch_body {state after : FnLift} {input : Lift
   obtain ⟨⟨⟩, _, raised, finished⟩ := lift_continue_success run
   obtain ⟨width, rfl⟩ := Prod.mk.inj (Result.ok_injective finished)
   exact ⟨raised, (core.result.Result.Ok.inj width).symm⟩
+
+/-- The runtime raise opcodes produce the actual primitive, with the
+resolved exception continuation and the specified terminator or X0 write. -/
+theorem runtime_raise_dispatch_emission {state after : FnLift} {input : LiftInput}
+    {index block skip : Usize} {ins : beam.BeamInstr} {raw : Bool}
+    (found : input.m.code.val[index.val]? = some ins) (opcode : ins.opcode = runtimeRaiseOpcode raw)
+    (run : FnLift.lift_instr state input index block = ok (.Ok skip, after)) :
+    if raw then
+      ∃ args edge ready dst emitted,
+        FnLift.x_args state input 3#u32 index = ok (.Ok args) ∧
+        FnLift.exc_edge state input index = ok (.Ok edge, ready) ∧
+        FnLift.prim1 ready .RawRaise args .Term edge = ok (dst, emitted) ∧
+        after.regs.val[0]? = some (some dst)
+    else
+      ∃ first second stack reason readStack readReason edge ready emitted,
+        ins.args.val[0]? = some first ∧ ins.args.val[1]? = some second ∧
+        FnLift.read state input first index = ok (.Ok stack, readStack) ∧
+        FnLift.read readStack input second index = ok (.Ok reason, readReason) ∧
+        FnLift.exc_edge readReason input index = ok (.Ok edge, ready) ∧
+        FnLift.prim0 ready .ReRaise
+          (alloc.slice.Slice.into_vec (Array.to_slice (Array.make 2#usize [stack, reason]))) edge =
+          ok emitted ∧
+        FnLift.terminate emitted .Unreachable = ok after := by
+  obtain ⟨raised, _⟩ := runtime_raise_dispatch_body found opcode run
+  cases raw
+  · simp only [runtimeRaiseBody, Bool.false_eq_true, ite_false, reRaiseBody] at raised
+    obtain ⟨first, firstAt, raised⟩ := (bind_eq_ok _ _ _).mp raised
+    obtain ⟨stack, readStack, stackAt, raised⟩ := lift_continue_success raised
+    obtain ⟨second, secondAt, raised⟩ := (bind_eq_ok _ _ _).mp raised
+    obtain ⟨reason, readReason, reasonAt, raised⟩ := lift_continue_success raised
+    obtain ⟨edge, ready, resolved, raised⟩ := lift_continue_success raised
+    obtain ⟨emitted, primitive, raised⟩ := (bind_eq_ok _ _ _).mp raised
+    obtain ⟨closed, terminated, raised⟩ := (bind_eq_ok _ _ _).mp raised
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective raised)
+    obtain ⟨firstInside, rfl⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ firstAt
+    obtain ⟨secondInside, rfl⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ secondAt
+    refine ⟨_, _, stack, reason, readStack, readReason, edge, ready, emitted,
+      ?_, ?_, stackAt, reasonAt, resolved, primitive, terminated⟩
+    · simpa only [BeamcProofs.Ssa.deref_val, show (0#usize).val = 0 from rfl]
+        using List.getElem?_eq_getElem firstInside
+    · simpa only [BeamcProofs.Ssa.deref_val, show (1#usize).val = 1 from rfl]
+        using List.getElem?_eq_getElem secondInside
+  · simp only [runtimeRaiseBody, ite_true, rawRaiseBody] at raised
+    obtain ⟨status, collected, raised⟩ := (bind_eq_ok _ _ _).mp raised
+    obtain ⟨args, initial, read, raised⟩ := lift_continue_success raised
+    obtain ⟨⟨rfl⟩, rfl⟩ := Prod.mk.inj (Result.ok_injective read)
+    obtain ⟨edge, ready, resolved, raised⟩ := lift_continue_success raised
+    obtain ⟨⟨dst, emitted⟩, primitive, raised⟩ := (bind_eq_ok _ _ _).mp raised
+    obtain ⟨⟨_, put⟩, writable, raised⟩ := (bind_eq_ok _ _ _).mp raised
+    obtain ⟨inside, _, rfl⟩ := BeamcProofs.Opt.Escape.vidx_mut_ok _ _ _ _ writable
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective raised)
+    exact ⟨args, edge, ready, dst, emitted, collected, resolved, primitive, by
+      rw [alloc.vec.Vec.set_val_eq]
+      exact List.getElem?_set_self (show 0 < emitted.regs.val.length from inside)⟩
 
 private theorem re_raise_relocated {base delta : U32} {source shifted after movedAfter : FnLift}
     {input shiftedInput : LiftInput} {args : Slice beam.BeamArg} {index : Usize}

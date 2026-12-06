@@ -62,6 +62,8 @@ import BeamcProofs.Sim.BeamToSsa.FullTraceExamples
 import BeamcProofs.Sim.BeamToSsa.DecodeBridgeExamples
 import BeamcProofs.Sim.BeamToSsa.LegacyTrace
 import BeamcProofs.Sim.BeamToSsa.LiftArithmetic
+import BeamcProofs.Sim.BeamToSsa.LiftBranchSites
+import BeamcProofs.Sim.BeamToSsa.LiftBranchTrace
 import BeamcProofs.Sim.BeamToSsa.LiftCall
 import BeamcProofs.Sim.BeamToSsa.LiftCfgSim
 import BeamcProofs.Sim.BeamToSsa.LiftData

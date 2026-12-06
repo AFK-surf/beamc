@@ -62,6 +62,23 @@ def Primitive.eval (runtime : Runtime World) (caller : Nat) (process : Process W
   | .raise kind, [reason] => .failed ⟨kind, reason, .nil⟩ process []
   | _, _ => .malformed
 
+/-- SELECT_TUPLE_ARITY compares the field count; SELECT_VAL compares the term. -/
+def selectMatches (kind : ssa.SwitchKind) (value key : FullVal) : Bool :=
+  match kind with
+  | .Exact => value.exactEq key
+  | .TupleArity =>
+    match value with
+    | .tuple fields => (FullVal.int (Int.ofNat fields.length)).exactEq key
+    | _ => false
+
+def selectDestination (kind : ssa.SwitchKind) (value : FullVal) (cases : List (FullVal × α))
+    (fallback : α) : α :=
+  ((cases.find? fun (key, _) => selectMatches kind value key).map Prod.snd).getD fallback
+
+def switchKey : ssa.SwitchKey → FullVal
+  | .Small n => .int n.val
+  | .Atom n => .atom n.val
+
 structure ExceptionTarget where
   pc : Nat
   kind : HandlerKind
@@ -75,6 +92,8 @@ inductive Block where
   | caughtPrimitive (op : Primitive) (args : List FullSsa.Operand)
     (writes : List Nat) (handler : ExceptionTarget)
   | caughtCall (call : FullSsa.Term) (handler : ExceptionTarget)
+  | select (kind : ssa.SwitchKind) (value : FullSsa.Operand)
+    (cases : List (FullVal × FullSsa.Edge)) (fallback : FullSsa.Edge)
 
 local elab "coreLowering%" helper:ident : term => do
   let moduleName := `BeamcProofs.Opt.Extracted.CoreToFullSsa
@@ -214,6 +233,25 @@ theorem raise_instruction {names : List String} {f : ssa.SsaFunction} {base : Na
     simp [found, empty]
   simp [instr, callEdge, CoreToFullSsa.instr, prim, CoreToFullSsa.prim, continuation, primitiveBlock, target, exceptionClass]
 
+/-- RAISE and RAW_RAISE use the same exception-edge projection as the
+fixed-class primitive, but decode their class and traceback at runtime. -/
+theorem runtime_raise_instruction {names : List String} {f : ssa.SsaFunction} {base : Nat}
+    {entry : List ssa.ValId} {link : CoreToFullSsa.Link} {edge : ssa.BlockId}
+    {row : ssa.SsaBlock} {handler : ExceptionTarget} {args dsts : alloc.vec.Vec ssa.ValId}
+    (raw : Bool) (found : f.blocks.val[edge.val]? = some row) (empty : row.params.val = [])
+    (target : exceptionTarget f base edge = some handler) :
+    instr names f base entry (.Prim dsts (if raw then .RawRaise else .ReRaise) args (some edge)) link =
+      some (.caughtPrimitive (.reference (if raw then .rawRaise else .reRaise))
+        (args.val.map (CoreToFullSsa.operand entry)) (dsts.val.map (CoreToFullSsa.slot entry)) handler) := by
+  have next : (coreLowering% continuation) f base (some edge) =
+      some (some (CoreToFullSsa.blockPc f base edge.val)) := by
+    change (do
+      let target ← f.blocks.val[edge.val]?
+      if target.params.val.isEmpty then some (some (CoreToFullSsa.blockPc f base edge.val)) else none) = _
+    simp [found, empty]
+  cases raw <;> simp [instr, CoreToFullSsa.instr, CoreToFullSsa.prim,
+    primitiveBlock, rawFailure, callEdge, next, target]
+
 theorem instr_reference {names : List String} {f : ssa.SsaFunction} {base : Nat}
     {entry : List ssa.ValId} {i : ssa.SsaInstr} {link : CoreToFullSsa.Link}
     {old : FullSsa.Block} (existing : CoreToFullSsa.instr f base entry i link = some old)
@@ -240,12 +278,30 @@ theorem term_reference {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValI
     term f base entry control link = some lowered := by
   cases control <;> first | exact existing | cases existing
 
+def termBlock (f : ssa.SsaFunction) (base : Nat) (entry : List ssa.ValId)
+    (control : ssa.SsaTerm) (link : CoreToFullSsa.Link) : Option Block :=
+  match control with
+  | .Switch value kind cases target args => do
+    let lowered ← cases.val.mapM fun c =>
+      (CoreToFullSsa.edge f base entry c.target c.args.val).map (switchKey c.key, ·)
+    let fallback ← CoreToFullSsa.edge f base entry target args.val
+    return .select kind (CoreToFullSsa.operand entry value) lowered fallback
+  | _ => (term f base entry control link).map fun tail => .reference (.control tail)
+
+theorem termBlock_reference {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
+    {control : ssa.SsaTerm} {link : CoreToFullSsa.Link} {lowered : FullSsa.Term}
+    (existing : term f base entry control link = some lowered) :
+    termBlock f base entry control link = some (.reference (.control lowered)) := by
+  cases control <;> first
+    | exact congrArg (Option.map fun tail => Block.reference (.control tail)) existing
+    | cases existing
+
 private def block (names : List String) (f : ssa.SsaFunction) (base : Nat)
     (entry : List ssa.ValId) (link : CoreToFullSsa.Link) (source : ssa.SsaBlock) :
     Option (List Block) := do
   let body ← source.instrs.val.mapM fun i => instr names f base entry i link
-  let tail ← term f base entry source.term link
-  return body ++ [.reference (.control tail)]
+  let tail ← termBlock f base entry source.term link
+  return body ++ [tail]
 
 def function (names : List String) (f : ssa.SsaFunction) (base : Nat)
     (link : CoreToFullSsa.Link) : Option (Array Block) := do
@@ -346,12 +402,12 @@ theorem function_block {names : List String} {f : ssa.SsaFunction} {base : Nat}
     {link : CoreToFullSsa.Link} {out : Array Block} {row : Nat} {source : ssa.SsaBlock}
     (lowered : function names f base link = some out)
     (atRow : f.blocks.val[row]? = some source) :
-    ∃ (entry : ssa.SsaBlock) (body : List Block) (term : FullSsa.Term),
+    ∃ (entry : ssa.SsaBlock) (body : List Block) (tail : Block),
       f.blocks.val.head? = some entry ∧
       source.instrs.val.mapM (fun i => instr names f base entry.params.val i link) = some body ∧
-      LiftSsaExt.term f base entry.params.val source.term link = some term ∧
+      LiftSsaExt.termBlock f base entry.params.val source.term link = some tail ∧
       ∀ i ≤ body.length, out[CoreToFullSsa.blockPc f base row - base + i]? =
-        (body ++ [.reference (.control term)])[i]? := by
+        (body ++ [tail])[i]? := by
   let before := f.blocks.val.take row
   let after := f.blocks.val.drop (row + 1)
   have inside := (List.getElem?_eq_some_iff.mp atRow).1
@@ -379,8 +435,8 @@ theorem function_block {names : List String} {f : ssa.SsaFunction} {base : Nat}
         have rowsEq : earlierCode ++ current :: suffix = rows := by
           simpa [prep, rowRun, tailRun] using ready
         obtain ⟨body, bodyRun, rowCode⟩ := Option.bind_eq_some_iff.mp rowRun
-        obtain ⟨term, termRun, placed⟩ := Option.bind_eq_some_iff.mp rowCode
-        refine ⟨entry, body, term, head, bodyRun, termRun, ?_⟩
+        obtain ⟨tail, termRun, placed⟩ := Option.bind_eq_some_iff.mp rowCode
+        refine ⟨entry, body, tail, head, bodyRun, termRun, ?_⟩
         intro i present
         have size := blocks_width (List.mapM_eq_some_iff_forall₂.mp prep)
         have offset : CoreToFullSsa.blockPc f base row - base + i = earlierCode.flatten.length + i := by
@@ -463,6 +519,55 @@ private theorem placed_function {f : ssa.SsaFunction} {functions : List ssa.SsaF
     · obtain ⟨base, placed⟩ := ih later (CoreToFullSsa.blockPc first start first.blocks.val.length)
       exact ⟨base, List.mem_cons_of_mem _ placed⟩
 
+private theorem placed_function_member {functions : List ssa.SsaFunction}
+    {f : ssa.SsaFunction} {base start : Nat}
+    (placed : (f, base) ∈ (coreLowering% placeFunctions) functions start) : f ∈ functions := by
+  induction functions generalizing start with
+  | nil => cases placed
+  | cons current rest ih =>
+    change (f, base) ∈ (current, start) :: _ at placed
+    rcases List.mem_cons.mp placed with equal | later
+    · exact List.mem_cons.mpr (.inl (congrArg Prod.fst equal))
+    · exact List.mem_cons.mpr (.inr (ih later))
+
+/-- With unique function IDs, the canonical lookup and physical module
+layout identify the same function and base PC. -/
+theorem module_function_at_of_callee {core : ssa.SsaProgram} {f : ssa.SsaFunction}
+    {base : Nat} (unique : (core.functions.val.map (fun g => g.id.val)).Nodup)
+    (found : (CoreToFullSsa.programLink core).callee f.id = some (f, base)) :
+    CoreToFullSsa.ModuleFunctionAt core f base := by
+  change (coreLowering% callee) core f.id = _ at found
+  obtain ⟨g, indexed, found⟩ := Option.bind_eq_some_iff.mp found
+  split at found
+  · cases found
+  · obtain ⟨pc, lookedUp, found⟩ := Option.bind_eq_some_iff.mp found
+    obtain ⟨sameFunction, sameBase⟩ := Prod.mk.inj (Option.some.inj found)
+    subst g pc
+    change List.findSome? (fun (row, start) => if row.id.val = f.id.val then some start else none)
+      ((coreLowering% moduleLayout) core f.mod_atom.val) = some base at lookedUp
+    obtain ⟨⟨row, start⟩, placed, resolved⟩ := List.exists_of_findSome?_eq_some lookedUp
+    dsimp only at resolved
+    split at resolved
+    · rename_i sameId
+      obtain rfl := Option.some.inj resolved
+      have member := List.mem_filter.mp (placed_function_member
+        (functions := core.functions.val.filter (fun g => g.mod_atom.val == f.mod_atom.val))
+        (start := 0) placed)
+      obtain ⟨i, atIndex⟩ := List.mem_iff_getElem?.mp member.1
+      have rowAt : (core.functions.val.map (fun g => g.id.val))[i]? = some row.id.val := by
+        simp [List.getElem?_map, atIndex]
+      have calleeAt : (core.functions.val.map (fun g => g.id.val))[f.id.val]? = some f.id.val := by
+        simp [List.getElem?_map, indexed]
+      obtain ⟨leftIn, leftId⟩ := List.getElem?_eq_some_iff.mp rowAt
+      obtain ⟨rightIn, rightId⟩ := List.getElem?_eq_some_iff.mp calleeAt
+      have sameIndex : i = f.id.val :=
+        (List.Nodup.getElem_inj_iff unique (hi := leftIn) (hj := rightIn)).mp
+          (leftId.trans (sameId.trans rightId.symm))
+      rw [sameIndex, indexed] at atIndex
+      obtain rfl := Option.some.inj atIndex
+      exact placed
+    · cases resolved
+
 private theorem module_lookup {α : Type} {m : Nat} {compile : Nat → Option (Nat × Array α)}
     (indexed : ∀ k row, compile k = some row → row.1 = k)
     {modules : List Nat} {rows : List (Nat × Array α)}
@@ -532,18 +637,18 @@ private theorem linked_rows_extended_at {core : ssa.SsaProgram} {external : Expo
     (run : program core external = some (.extended tables blocks)) (member : f ∈ core.functions.val)
     (placed : CoreToFullSsa.ModuleFunctionAt core f base) :
     ∀ row source, f.blocks.val[row]? = some source →
-    ∃ (entry : ssa.SsaBlock) (term : FullSsa.Term),
+    ∃ (entry : ssa.SsaBlock) (tail : Block),
       f.blocks.val.head? = some entry ∧
-      LiftSsaExt.term f base entry.params.val source.term (CoreToFullSsa.programLink core) =
-        some term ∧
+      LiftSsaExt.termBlock f base entry.params.val source.term (CoreToFullSsa.programLink core) =
+        some tail ∧
       (blocks f.mod_atom.val)[CoreToFullSsa.blockPc f base row + source.instrs.val.length]? =
-        some (.reference (.control term)) ∧
+        some tail ∧
       ∀ (index : Nat) instruction, source.instrs.val[index]? = some instruction →
         ∃ actual, instr core.atom_table.val f base entry.params.val instruction (CoreToFullSsa.programLink core) =
           some actual ∧ (blocks f.mod_atom.val)[CoreToFullSsa.blockPc f base row + index]? = some actual := by
   obtain ⟨compiled, one, lookup⟩ := linked_function_at run member placed
   intro row source atRow
-  obtain ⟨entry, body, term, entryAt, lowered, terminator, placements⟩ :=
+  obtain ⟨entry, body, tail, entryAt, lowered, terminator, placements⟩ :=
     function_block one atRow
   have width := (List.mapM_eq_some_iff_forall₂.mp lowered).length_eq
   have baseLe : base ≤ CoreToFullSsa.blockPc f base row := by
@@ -552,12 +657,12 @@ private theorem linked_rows_extended_at {core : ssa.SsaProgram} {external : Expo
     · exact Nat.le_of_lt (CoreToFullSsa.blockPc_pos (Nat.pos_of_ne_zero zero)
         (Nat.le_of_lt (List.getElem?_eq_some_iff.mp atRow).1))
   have find (i : Nat) (inside : i ≤ body.length) (operation : Block)
-      (found : (body ++ [.reference (.control term)])[i]? = some operation) :
+      (found : (body ++ [tail])[i]? = some operation) :
       (blocks f.mod_atom.val)[CoreToFullSsa.blockPc f base row + i]? = some operation := by
     have relative := (placements i inside).trans found
     have absolute := lookup _ (Array.getElem?_eq_some_iff.mp relative).1
     simpa only [relative, ← Nat.add_assoc, Nat.add_sub_cancel' baseLe] using absolute
-  refine ⟨entry, term, entryAt, terminator, ?_, ?_⟩
+  refine ⟨entry, tail, entryAt, terminator, ?_, ?_⟩
   · rw [width]
     exact find body.length (Nat.le_refl _) _ (by simp)
   · intro index instruction atIndex
@@ -646,12 +751,12 @@ theorem linked_rows_at {core : ssa.SsaProgram} {external : Exports} {target : Pr
     (run : program core external = some target) (member : f ∈ core.functions.val)
     (placed : CoreToFullSsa.ModuleFunctionAt core f base) :
     ∀ row source, f.blocks.val[row]? = some source →
-    ∃ (entry : ssa.SsaBlock) (term : FullSsa.Term),
+    ∃ (entry : ssa.SsaBlock) (tail : Block),
       f.blocks.val.head? = some entry ∧
-      LiftSsaExt.term f base entry.params.val source.term (CoreToFullSsa.programLink core) =
-        some term ∧
+      LiftSsaExt.termBlock f base entry.params.val source.term (CoreToFullSsa.programLink core) =
+        some tail ∧
       target.fetch ⟨f.mod_atom.val, CoreToFullSsa.blockPc f base row + source.instrs.val.length⟩ =
-        some (.reference (.control term)) ∧
+        some tail ∧
       ∀ (index : Nat) instruction, source.instrs.val[index]? = some instruction →
         ∃ actual, target.lowerInstr core.atom_table.val f base entry.params.val instruction
             (CoreToFullSsa.programLink core) = some actual ∧
@@ -695,7 +800,7 @@ theorem linked_rows_at {core : ssa.SsaProgram} {external : Exports} {target : Pr
       have absolute := lookup _ (Array.getElem?_eq_some_iff.mp relative).1
       simpa only [Program.fetch, relative, ← Nat.add_assoc, Nat.add_sub_cancel' baseLe, Option.map_some]
         using congrArg (Option.map Block.reference) absolute
-    refine ⟨entry, term, head, term_reference termRun, ?_, ?_⟩
+    refine ⟨entry, .reference (.control term), head, termBlock_reference (term_reference termRun), ?_, ?_⟩
     · apply find
       rw [← Option.some.inj codeEq, width]
       simp
@@ -710,12 +815,12 @@ theorem linked_rows {core : ssa.SsaProgram} {external : Exports} {target : Progr
     {f : ssa.SsaFunction}
     (run : program core external = some target) (member : f ∈ core.functions.val) :
     ∃ base : Nat, ∀ row source, f.blocks.val[row]? = some source →
-    ∃ (entry : ssa.SsaBlock) (term : FullSsa.Term),
+    ∃ (entry : ssa.SsaBlock) (tail : Block),
       f.blocks.val.head? = some entry ∧
-      LiftSsaExt.term f base entry.params.val source.term (CoreToFullSsa.programLink core) =
-        some term ∧
+      LiftSsaExt.termBlock f base entry.params.val source.term (CoreToFullSsa.programLink core) =
+        some tail ∧
       target.fetch ⟨f.mod_atom.val, CoreToFullSsa.blockPc f base row + source.instrs.val.length⟩ =
-        some (.reference (.control term)) ∧
+        some tail ∧
       ∀ (index : Nat) instruction, source.instrs.val[index]? = some instruction →
         ∃ actual, target.lowerInstr core.atom_table.val f base entry.params.val instruction
             (CoreToFullSsa.programLink core) = some actual ∧
@@ -730,12 +835,12 @@ theorem linked_row {core : ssa.SsaProgram} {external : Exports} {target : Progra
     {f : ssa.SsaFunction} {row : Nat} {source : ssa.SsaBlock}
     (run : program core external = some target)
     (member : f ∈ core.functions.val) (atRow : f.blocks.val[row]? = some source) :
-    ∃ (base : Nat) (entry : ssa.SsaBlock) (term : FullSsa.Term),
+    ∃ (base : Nat) (entry : ssa.SsaBlock) (tail : Block),
       f.blocks.val.head? = some entry ∧
-      LiftSsaExt.term f base entry.params.val source.term (CoreToFullSsa.programLink core) =
-        some term ∧
+      LiftSsaExt.termBlock f base entry.params.val source.term (CoreToFullSsa.programLink core) =
+        some tail ∧
       target.fetch ⟨f.mod_atom.val, CoreToFullSsa.blockPc f base row + source.instrs.val.length⟩ =
-        some (.reference (.control term)) ∧
+        some tail ∧
       ∀ (index : Nat) instruction, source.instrs.val[index]? = some instruction →
         ∃ actual, target.lowerInstr core.atom_table.val f base entry.params.val instruction
             (CoreToFullSsa.programLink core) = some actual ∧
@@ -752,13 +857,13 @@ theorem linked_block {core : ssa.SsaProgram} {external : Exports}
     (run : program core external = some target)
     (member : f ∈ core.functions.val) (atRow : f.blocks.val[row]? = some source)
     (atIndex : source.instrs.val[index]? = some instruction) :
-    ∃ (base : Nat) (entry : List ssa.ValId) (body : Block) (term : FullSsa.Term),
+    ∃ (base : Nat) (entry : List ssa.ValId) (body : Block) (tail : Block),
       target.lowerInstr core.atom_table.val f base entry instruction (CoreToFullSsa.programLink core) = some body ∧
-      LiftSsaExt.term f base entry source.term (CoreToFullSsa.programLink core) =
-        some term ∧
+      LiftSsaExt.termBlock f base entry source.term (CoreToFullSsa.programLink core) =
+        some tail ∧
       target.fetch ⟨f.mod_atom.val, CoreToFullSsa.blockPc f base row + index⟩ = some body ∧
       target.fetch ⟨f.mod_atom.val, CoreToFullSsa.blockPc f base row + source.instrs.val.length⟩ =
-        some (.reference (.control term)) := by
+        some tail := by
   obtain ⟨base, entry, term, _, terminator, termAt, bodyAt⟩ := linked_row run member atRow
   obtain ⟨actual, translated, placed⟩ := bodyAt index instruction atIndex
   exact ⟨base, entry.params.val, actual, term, translated, terminator, placed, termAt⟩
@@ -931,6 +1036,10 @@ def exec (runtime : Runtime World) (p : Program) (s : State World) :
     execPrimitive runtime s op args writes fun next exc =>
       exceptionEdge runtime next handler.pc handler.handler exc
   | .caughtCall call handler => execCaughtCall runtime p.tables s call handler
+  | .select kind operand cases fallback =>
+    match operand.read s.frame.regs with
+    | none => .stuck
+    | some value => FullSsa.execEdge runtime s (selectDestination kind value cases fallback)
   | .landing kind writes =>
     match s.frame.caught with
     | some (handler, exc) =>
