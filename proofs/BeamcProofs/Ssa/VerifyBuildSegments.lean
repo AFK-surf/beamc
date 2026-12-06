@@ -1344,4 +1344,67 @@ theorem build_segments_sound {f : ssa.SsaFunction} {g : ssa.verify.SegGraph}
         rw [this, hcastSlist]; exact hidx
     exact ⟨hlast2, hnext2, idx, hidx, hlo2, hhi2, hval⟩
 
+/-- Every block contributes at least 1 segment (`s + 1#u32 ≥ 1`) to `total : Std.U32` in
+`ssa.verify.build_segments_loop1`, so `build_segments f = ok g` automatically guarantees
+`f.blocks.val.length < 2 ^ 32` without any separate instruction-count bound. -/
+theorem build_segments_blocks_bound {f : ssa.SsaFunction} {g : ssa.verify.SegGraph}
+    (hrun : ssa.verify.build_segments f = ok g) :
+    f.blocks.val.length < 2 ^ 32 := by
+  unfold ssa.verify.build_segments at hrun
+  obtain ⟨_, _, hrun⟩ := (bind_eq_ok _ _ _).mp hrun
+  obtain ⟨_, _, hrun⟩ := (bind_eq_ok _ _ _).mp hrun
+  obtain ⟨⟨_, _, _, total⟩, hloop1, _⟩ := (bind_eq_ok _ _ _).mp hrun
+  have hle : f.blocks.val.length ≤ total.val := by
+    unfold ssa.verify.build_segments_loop1 at hloop1
+    refine loop_ind _
+      (fun (z : alloc.vec.Vec Std.U32 × alloc.vec.Vec Std.U32 × Std.Usize ×
+          alloc.vec.Vec Std.U32 × Std.U32) => f.blocks.val.length - z.2.2.1.val)
+      (fun z => z.2.2.1.val ≤ f.blocks.val.length ∧ z.2.2.1.val ≤ z.2.2.2.2.val)
+      (fun res => f.blocks.val.length ≤ res.2.2.2.val)
+      ?_ _ _ ⟨by simp, by simp⟩ hloop1
+    rintro ⟨base, ibase, b, seg, tot⟩ ⟨hbLe, hbLeTot⟩
+    simp only at hbLe hbLeTot
+    constructor
+    · intro y hy
+      simp only [ssa.verify.build_segments_loop1.body] at hy
+      split at hy
+      · simp [bind_eq_ok] at hy
+      · rename_i hge
+        have hbEq : b.val = f.blocks.val.length := by
+          have : ¬ b.val < f.blocks.val.length := by simpa using hge
+          omega
+        cases Result.ok_injective hy
+        simpa [hbEq] using hbLeTot
+    · intro x' hx'
+      simp only [ssa.verify.build_segments_loop1.body] at hx'
+      split at hx'
+      · rename_i hlt
+        have hbLt : b.val < f.blocks.val.length := by simpa using hlt
+        obtain ⟨_, _, hx'⟩ := (bind_eq_ok _ _ _).mp hx'
+        simp only [lift, bind_ok] at hx'
+        obtain ⟨_, _, hx'⟩ := (bind_eq_ok _ _ _).mp hx'
+        obtain ⟨⟨_, s⟩, _, hx'⟩ := (bind_eq_ok _ _ _).mp hx'
+        obtain ⟨i2, hi2, hx'⟩ := (bind_eq_ok _ _ _).mp hx'
+        obtain ⟨tot', htot', hx'⟩ := (bind_eq_ok _ _ _).mp hx'
+        obtain ⟨b', hb', hx'⟩ := (bind_eq_ok _ _ _).mp hx'
+        cases Result.ok_injective hx'
+        have hi2Val : i2.val = s.val + 1 := u32_add_ok _ _ _ hi2
+        have htot'Val : tot'.val = tot.val + i2.val := u32_add_ok _ _ _ htot'
+        have hb'Val : b'.val = b.val + 1 := add1_ok _ _ hb'
+        exact ⟨⟨by simp only; omega, by simp only; omega⟩, by simp only; omega⟩
+      · simp at hx'
+  have hbound : total.val < 2 ^ 32 := by scalar_tac
+  omega
+
+/-- Automatic `f.blocks.val.length < 2 ^ 32` directly from `ssa.verify.verify_code f = ok 0#u8`. -/
+theorem verify_code_blocks_bound {f : ssa.SsaFunction}
+    (hverify : ssa.verify.verify_code f = ok 0#u8) :
+    f.blocks.val.length < 2 ^ 32 := by
+  unfold ssa.verify.verify_code at hverify
+  obtain ⟨e, _, hverify⟩ := (bind_eq_ok _ _ _).mp hverify
+  split at hverify
+  · cases Result.ok_injective hverify; rename_i hne; simp [ssa.verify.VERIFY_OK] at hne
+  · obtain ⟨_, hg, _⟩ := (bind_eq_ok _ _ _).mp hverify
+    exact build_segments_blocks_bound hg
+
 end BeamcProofs.Ssa

@@ -1,4 +1,5 @@
 import BeamcProofs.Opt.Extracted.BsmVerifyBridge
+import BeamcProofs.Ssa.VerifyBuildSegments
 
 /-!
 # Front A-17 / A-18: Single-Step `Hoist` Preservation of `SsaFuncCoreWf`, `HoistChain` Propagation & Constructive `block_succs` Totality
@@ -145,10 +146,10 @@ theorem edgeOf_of_instrFailBlock {ins : ssa.SsaInstr} {fb : ssa.BlockId}
   | _ => simp [InstrFailBlock] at h
 
 /-- Construct `SsaFuncCoreWf` directly from `ssa.verify.verify_code f = ok 0#u8`, discharging
-`edgeArgTypes` and `edgesInBounds` automatically via `BeamcProofs.Ssa.verify_struct`. -/
+`blocksBound`, `edgeArgTypes`, and `edgesInBounds` automatically via
+`BeamcProofs.Ssa.verify_code_blocks_bound` and `BeamcProofs.Ssa.verify_struct`. -/
 theorem SsaFuncCoreWf.ofVerifyCode {f : ssa.SsaFunction}
     (hverify : ssa.verify.verify_code f = ok 0#u8)
-    (hblocksBound : f.blocks.val.length < 2 ^ 32)
     (huniqueDef : SsaUniqueDef f)
     (hdefsInBounds : ∀ v b pos, SsaDefSiteAt f v b pos → v.val < f.val_types.val.length)
     (hbsm : ∀ (b : Nat) (blk : ssa.SsaBlock) (row : Nat)
@@ -171,7 +172,7 @@ theorem SsaFuncCoreWf.ofVerifyCode {f : ssa.SsaFunction}
     SsaFuncCoreWf f := by
   obtain ⟨_, hblksOk⟩ := BeamcProofs.Ssa.verify_struct f hverify
   refine {
-    blocksBound := hblocksBound
+    blocksBound := BeamcProofs.Ssa.verify_code_blocks_bound hverify
     uniqueDef := huniqueDef
     defsInBounds := hdefsInBounds
     bsStartMatchTypes := hbsm
@@ -210,7 +211,6 @@ theorem SsaFuncCoreWf.ofVerifyCodeAndProgram {p : ssa.SsaProgram} {fi : Usize} {
     (hpAt : p.functions.val[fi.val]? = some f)
     (hsrc : CoreToFullSsa.program p external = some source)
     (hverify : ssa.verify.verify_code f = ok 0#u8)
-    (hblocksBound : f.blocks.val.length < 2 ^ 32)
     (huniqueDef : SsaUniqueDef f)
     (hdefsInBounds : ∀ v b pos, SsaDefSiteAt f v b pos → v.val < f.val_types.val.length)
     (hbsm : ∀ (b : Nat) (blk : ssa.SsaBlock) (row : Nat)
@@ -229,7 +229,7 @@ theorem SsaFuncCoreWf.ofVerifyCodeAndProgram {p : ssa.SsaProgram} {fi : Usize} {
     (hnonDefInstrsBound : ∀ (b : Nat) (blk : ssa.SsaBlock), f.blocks.val[b]? = some blk →
       (blk.instrs.val.filter (fun ins => (allInstrDests ins).isEmpty)).length + 2 ≤ 2 ^ 31) :
     SsaFuncCoreWf f :=
-  SsaFuncCoreWf.ofVerifyCode hverify hblocksBound huniqueDef hdefsInBounds hbsm huses
+  SsaFuncCoreWf.ofVerifyCode hverify huniqueDef hdefsInBounds hbsm huses
     (noSwitch_of_coreToFullSsa_program hpAt hsrc) hvalTypesBound hnonDefInstrsBound
 
 /-! ### 2. Soundness of `opt.cfg.block_succs` (`block_succs_complete_of_ok`) -/
