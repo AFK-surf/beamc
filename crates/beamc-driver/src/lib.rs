@@ -155,6 +155,27 @@ fn compile_ssa_timed_with_options(
     Ok(out)
 }
 
+/// Owned variant of [`compile_ssa_timed_with_options`] that releases `prog` right after
+/// `V4.lower_rt` and `witness` right after `V5.mach` to minimize peak RSS.
+fn compile_ssa_timed_with_options_owned(
+    prog: SsaProgram,
+    target: Target,
+    witness: ProgramWitness,
+    t: &mut Timings,
+    options: AssemblyOptions<'_>,
+) -> Result<CompiledProgram, CompileError> {
+    let low = pipeline::lower_program_par(&prog)?;
+    drop_in_background(prog);
+    t.mark("V4.lower_rt");
+    let mach = pipeline::select_program_par(&low, target, &witness.regalloc)?;
+    drop_in_background((low, witness));
+    t.mark("V5.mach");
+    let out = pipeline::encode_program_par_with_options(&mach, target, options)?;
+    drop_in_background(mach);
+    t.mark("V6.encode");
+    Ok(out)
+}
+
 /// Full pipeline for raw `.beam` files: decode + lift (verified core), untrusted
 /// `beamc-oracle` analysis (type/escape/inline/SROA plans and register allocation, every
 /// witness re-checked by the core), verified optimizer, lowering, isel and encoding.
@@ -377,14 +398,14 @@ fn write_fbip_stats(
 
 /// RAII guard that joins a background preload thread if `compile_beams_deferred` returns early
 /// via `?`, keeping library callers free of detached pack-loader threads on error paths.
-struct JoinOnDrop<T>(Option<std::thread::JoinHandle<T>>);
+pub(crate) struct JoinOnDrop<T>(Option<std::thread::JoinHandle<T>>);
 
 impl<T> JoinOnDrop<T> {
-    fn new(handle: std::thread::JoinHandle<T>) -> Self {
+    pub(crate) fn new(handle: std::thread::JoinHandle<T>) -> Self {
         Self(Some(handle))
     }
 
-    fn join(mut self) -> T {
+    pub(crate) fn join(mut self) -> T {
         self.0
             .take()
             .expect("JoinOnDrop joined twice")
@@ -418,14 +439,9 @@ fn compile_beams_deferred(
     let fbip_path = fbip_stats_path(cache.is_some())?;
     let mut v3s = V3CacheStats::default();
     let mut flushes: Vec<std::thread::JoinHandle<()>> = Vec::new();
-    // Track 11B-2: preload the backend, V3 and IRC cache packs from the start of the build
-    // in parallel so their disk reads and index builds overlap with decode + lift.prepare.
-    let backend_packs = cache.map(|c| {
-        let c = c.clone();
-        JoinOnDrop::new(std::thread::spawn(move || {
-            backend_cache::BackendPacks::load(&c)
-        }))
-    });
+    // Preload the V3 and IRC cache packs while decode + lift.prepare run.
+    // `backend_packs` (~450+ MiB at OTP scale) is intentionally deferred until after V3 finishes
+    // (overlapped with `regalloc` instead) so it never stacks on top of the V3 memory peak.
     let front_packs = cache.filter(|_| use_oracle).map(|c| {
         let c = c.clone();
         JoinOnDrop::new(std::thread::spawn(move || {
@@ -448,7 +464,7 @@ fn compile_beams_deferred(
     let ssa = pipeline::lift_program_par_timed_with_mode(&beam, defer_on_load, t)?;
     let original_entries = (!emit_cabi_wrappers).then(|| extract_original_entries(&beam));
     let mut fbip_verified = 0;
-    let (opt, witness, hits, misses) = if use_oracle {
+    let (opt, witness, hits, misses, backend_packs) = if use_oracle {
         // Plan once (no regalloc), then V3 once, then IRC with the optional cache.
         // Overlap the single-threaded no-escape parameter fixpoint with the pool-parallel
         // passes (type inference, SROA return scan, WF check, V3 preparation) so parallel
@@ -459,9 +475,10 @@ fn compile_beams_deferred(
             // `beam` (~300+ MB at OTP scale) is no longer needed once lifting, `infer_values`,
             // and `original_entries` extraction finish; release it off the critical path before V3.
             drop_in_background(beam);
-            let sroa_returns = beamc_oracle::plan::sroa_returns(&ssa);
+            let rec = beamc_core::opt::callgraph::recursive_set(&ssa);
+            let sroa_returns = beamc_oracle::plan::sroa_returns_with_rec(&ssa, &rec);
             let check = pipeline::wf_check_par(&ssa);
-            let begin = pipeline::begin_prepare(&ssa);
+            let begin = pipeline::begin_prepare_with_rec(&ssa, rec);
             let noescape_params = ne
                 .join()
                 .unwrap_or_else(|e| std::panic::resume_unwind(e));
@@ -509,6 +526,28 @@ fn compile_beams_deferred(
             }
             opt
         };
+        // Release `v3_pack` immediately after V3 finishes so it does not overlap with
+        // `prune_functions`, `regalloc`, or `backend_packs` loading.
+        if let Some(v3) = v3_pack.take() {
+            if v3s.stored > 0 {
+                flushes.push(std::thread::spawn(move || {
+                    let _ = v3.flush();
+                }));
+            } else {
+                drop_in_background(v3);
+            }
+        }
+        let mut ssa_opt = Some(ssa);
+        if fbip_path.is_none() {
+            if let Some(s) = ssa_opt.take() {
+                drop_in_background(s);
+            }
+        }
+        // Start preloading `low_pack` and `code_pack` right after V3 releases `ssa` and `v3_pack`:
+        // `low_pack` overlaps with `prune_functions`, `prune_literals`, `regalloc`, and `V4.keys`;
+        // `code_pack` (~400+ MiB) also overlaps with `V4.lower_rt`, `V5.nothrow`, and `V5.keys`,
+        // so neither stacks on the V3 peak nor stalls Warm1.
+        let backend_packs = cache.map(backend_cache::DeferredBackendPacks::spawn);
         if let Some(entries) = &original_entries {
             prune_unreachable_functions(&mut opt, entries);
             t.mark("prune_functions");
@@ -521,8 +560,11 @@ fn compile_beams_deferred(
             prune_unreachable_literals(&mut opt);
             t.mark("prune_literals");
         }
-        write_fbip_stats(fbip_path.as_deref(), &ssa, fbip_verified, t)?;
-        drop_in_background((ssa, original_entries));
+        if let Some(s) = ssa_opt.take() {
+            write_fbip_stats(fbip_path.as_deref(), &s, fbip_verified, t)?;
+            drop_in_background(s);
+        }
+        drop_in_background(original_entries);
         let (regs, hits, misses) = match irc_pack {
             Some(pack) => {
                 t.mark("cas.load");
@@ -530,13 +572,12 @@ fn compile_beams_deferred(
                 t.mark("regalloc");
                 // New entries are written while the backend runs (a failed cache write
                 // only costs future misses).
-                flushes.push(std::thread::spawn(move || {
-                    let _ = pack.flush();
-                }));
-                if let Some(v3) = v3_pack.take() {
+                if r.2 > 0 {
                     flushes.push(std::thread::spawn(move || {
-                        let _ = v3.flush();
+                        let _ = pack.flush();
                     }));
+                } else {
+                    drop_in_background(pack);
                 }
                 t.mark("cas.store");
                 r
@@ -548,11 +589,12 @@ fn compile_beams_deferred(
             }
         };
         w.regalloc = regs;
-        (opt, w, hits, misses)
+        (opt, w, hits, misses, backend_packs)
     } else {
         drop_in_background(beam);
         let w = ProgramWitness::default();
         let (mut o, _) = pipeline::optimize_program_par(&ssa, &w, None, t)?;
+        let backend_packs = cache.map(backend_cache::DeferredBackendPacks::spawn);
         if let Some(entries) = &original_entries {
             prune_unreachable_functions(&mut o, entries);
             t.mark("prune_functions");
@@ -565,28 +607,31 @@ fn compile_beams_deferred(
         }
         write_fbip_stats(fbip_path.as_deref(), &ssa, fbip_verified, t)?;
         drop_in_background((ssa, original_entries));
-        (o, w, 0, 0)
+        (o, w, 0, 0, backend_packs)
     };
+    let ssa_functions = opt.functions.len();
     let options = AssemblyOptions {
         emit_cabi_wrappers,
         reflection: Some(&reflection),
     };
     let (mut program, backend) = match backend_packs {
-        Some(h) => {
-            let packs = h.join();
-            let r = backend_cache::compile_ssa_with_packs_and_options(
-                &opt, target, &witness, &packs, t, options,
-            );
-            flushes.push(std::thread::spawn(move || packs.flush()));
-            r?
+        Some(packs) => {
+            let (program, stats, packs) =
+                backend_cache::compile_ssa_with_deferred_packs_owned(
+                    opt, target, witness, packs, t, options,
+                )?;
+            if stats.code_hits == stats.functions && stats.lower_hits == stats.functions {
+                drop_in_background(packs);
+            } else {
+                flushes.push(std::thread::spawn(move || packs.flush()));
+            }
+            (program, stats)
         }
         None => (
-            compile_ssa_timed_with_options(&opt, target, &witness, t, options)?,
+            compile_ssa_timed_with_options_owned(opt, target, witness, t, options)?,
             Default::default(),
         ),
     };
-    let ssa_functions = opt.functions.len();
-    drop_in_background((opt, witness));
     beamc_core::module_reflection::attach(&mut program, reflection)?;
     if let Some(sources) = on_load_sources {
         otp_boot::attach_source_digests(&mut program, &sources)?;
@@ -671,29 +716,53 @@ fn scan_function_reachability(prog: &SsaProgram) -> Vec<(Vec<u32>, Vec<u32>)> {
     })
 }
 
+/// Compact lookup table of `(module_name, fun_name, arity)` entries for `FunT` closures and
+/// `-nifs` stubs so [`beam::BeamProgram`] can be freed before V3 runs and
+/// [`prune_unreachable_functions`] can query by `(&str, &str, u32)` without rebuilding a second
+/// `HashSet`.
+struct OriginalEntries(std::collections::HashMap<String, std::collections::HashMap<String, Vec<u32>>>);
+
+impl OriginalEntries {
+    fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    fn contains(&self, module: &str, name: &str, arity: u32) -> bool {
+        self.0
+            .get(module)
+            .and_then(|funs| funs.get(name))
+            .is_some_and(|arities| arities.contains(&arity))
+    }
+}
+
 /// Extract `(module_name, fun_name, arity)` entries for `FunT` closures and `-nifs` stubs so
 /// [`beam::BeamProgram`] can be freed before V3 runs.
-fn extract_original_entries(
-    beam: &beam::BeamProgram,
-) -> std::collections::HashSet<(String, String, u32)> {
-    let mut original_entries = std::collections::HashSet::new();
+fn extract_original_entries(beam: &beam::BeamProgram) -> OriginalEntries {
+    let mut entries: std::collections::HashMap<
+        String,
+        std::collections::HashMap<String, Vec<u32>>,
+    > = std::collections::HashMap::new();
     for module in &beam.modules {
         let funs = module.funs.iter().map(|f| (f.fun_atom, f.arity));
         for (name, arity) in funs.chain(module.nifs.iter().copied()) {
             if let Some(name) = module.atoms.get(name as usize) {
-                original_entries.insert((module.name.clone(), name.clone(), arity));
+                let arities = entries
+                    .entry(module.name.clone())
+                    .or_default()
+                    .entry(name.clone())
+                    .or_default();
+                if !arities.contains(&arity) {
+                    arities.push(arity);
+                }
             }
         }
     }
-    original_entries
+    OriginalEntries(entries)
 }
 
 /// Drop private code unreachable from a closed executable's entry points.
 /// Run after V3 witnesses have been consumed and before allocating registers.
-fn prune_unreachable_functions(
-    prog: &mut SsaProgram,
-    original_entries: &std::collections::HashSet<(String, String, u32)>,
-) {
+fn prune_unreachable_functions(prog: &mut SsaProgram, original_entries: &OriginalEntries) {
     use beamc_core::opt::util::BitSet;
     use beamc_core::ssa::{FuncId, SsaInstr, SsaTerm};
     use std::collections::HashSet;
@@ -722,14 +791,10 @@ fn prune_unreachable_functions(
     // Retain original NIF stubs as well. Literals contain external MFA
     // references, including record defaults, so exports already cover them.
     if !original_entries.is_empty() {
-        let borrowed_entries: std::collections::HashSet<(&str, &str, u32)> = original_entries
-            .iter()
-            .map(|(m, f, a)| (m.as_str(), f.as_str(), *a))
-            .collect();
         for (i, fun) in prog.functions.iter().enumerate() {
             let module = prog.atom_table[fun.mod_atom as usize].as_str();
             let name = prog.atom_table[fun.fun_atom as usize].as_str();
-            if borrowed_entries.contains(&(module, name, u32::from(fun.arity))) {
+            if original_entries.contains(module, name, u32::from(fun.arity)) {
                 live.insert(i);
             }
         }
