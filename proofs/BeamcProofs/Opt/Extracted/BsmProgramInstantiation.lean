@@ -469,7 +469,10 @@ noncomputable def hoistProgram_layout_and_link {p : ssa.SsaProgram} {fi h : Usiz
       HoistLinkCompat lay ∧
       (∀ (call : ExportedCall), call.modAtom = lay.proj.modAtom →
         source.exports call.modAtom call.funAtom call.args.length = .function lay.proj.baseBefore →
-        call.args.length = lay.proj.entryBlkS.params.val.length) := by
+        call.args.length = lay.proj.entryBlkS.params.val.length) ∧
+      Nonempty (Σ' (hrep : CoreToFullSsa.ProgramReplaceInfo p (Pipeline.replaceFunction p fi after)
+        fi before after external source target),
+        lay.proj.baseBefore = hrep.baseBefore ∧ lay.proj.arrS.size = hrep.arrS.size) := by
   let q := Pipeline.replaceFunction p fi after
   obtain ⟨hid, hmod, hfun, har, hconv, hpt, hrt, _, hvtMono, _, hblksEq, hhdrEq⟩ := hoist_struct edit
   have hcapFn := hoist_makeFun_captures_eq edit
@@ -806,7 +809,7 @@ noncomputable def hoistProgram_layout_and_link {p : ssa.SsaProgram} {fi h : Usiz
       · exact (hpwf.exportArityFi _ _ _ id heid hfi).trans hentryLenEq
       · exfalso
         have h1 := hdisj hmod
-        omega⟩
+        omega, ⟨⟨rep, rfl, rfl⟩⟩⟩
 
 /-! ### 4. Initial-State `SourceReachableInv` + `HoistStateRel` & Concrete End-to-End Theorems -/
 
@@ -886,7 +889,7 @@ noncomputable def hoistConcrete_toLinked {runtime : Runtime World}
     (hs : call.entry source = some sPt) (ht : call.entry target = some tPt) :
     Linked runtime source target
       (State.initial sPt process call.args) (State.initial tPt process call.args) edit :=
-  let ⟨lay, hlink, harity⟩ := hoistProgram_layout_and_link hpAt edit hsrc htgt hpwf hwf
+  let ⟨lay, hlink, harity, _⟩ := hoistProgram_layout_and_link hpAt edit hsrc htgt hpwf hwf
   let hswfLay := hswf lay
   let ⟨hinit, hentry⟩ := hoistProgram_initial_rel lay hswfLay call process hs ht (harity call)
   hoistClosed_toLinked hsole lay hlink hwf hswfLay hinit hentry

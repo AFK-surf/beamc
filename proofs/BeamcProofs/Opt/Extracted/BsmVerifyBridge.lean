@@ -20,9 +20,11 @@ This module reduces the per-step hypotheses of `Pipeline.hoist_function_refines_
    `hoistSourceStaticWf_selfExportsArity_of_program`, and
    `hoistSourceStaticWf_selfFunsArity_of_program`:
    - Derives all 9 fields of `HoistBeforeSsaWf edit` from edit-independent function-level
-     `SsaFuncStaticWf before` (+ `vtBound`), and discharges 4 of the 7 fields of
+     `SsaFuncStaticWf before` (+ `vtBound`), discharges 4 of the 8 fields of
      `HoistSourceStaticWf` (`uniqueDefEntry`, `uniqueDefNonStart`, `selfExportsArity`,
-     `selfFunsArity`) automatically from `SsaUniqueDef before` and `CoreToFullSsa.program`!
+     `selfFunsArity`) automatically from `SsaUniqueDef before` and `CoreToFullSsa.program`,
+     and wires them into `hoistConcrete_toLinked_initWf` on the exact concrete `lay` from
+     `hoistProgram_layout_and_link` (eliminating vacuous quantification over arbitrary layouts).
 3. `bsmExt_hoist_one_loop0_proj` and `bsmExt_hoist_one_agrees_with_opt`:
    - Pure-Lean slice bridge proving unconditionally that every accepted rewrite of PR #410
      `BsmExt.opt.bsm.hoist_one` produces the **exact same** transformed `SsaFunction` as
@@ -385,6 +387,93 @@ theorem hoistSourceStaticWf_selfFunsArity_of_program {p : ssa.SsaProgram} {fi h 
     rw [harrSzEq] at hlt
     omega
 
+/-- The 4 remaining fields of `HoistSourceStaticWf` after `uniqueDefEntry`, `uniqueDefNonStart`,
+`selfExportsArity`, and `selfFunsArity` are discharged automatically by `SsaUniqueDef` and
+`CoreToFullSsa.program_replaceFunction_info`. -/
+structure HoistSourceStaticRemaining (runtime : Runtime World) {source target : Program}
+    {before after : ssa.SsaFunction} {facts next : opt.facts.Facts} {fi h : Usize}
+    {edit : Hoist before after facts next fi h}
+    (lay : HoistExtProgramLayout source target edit) where
+  avail : HoistSsaAvailability before
+  externalEntry : ∀ s tr s',
+    step runtime source s = .next tr s' →
+    ¬ InFuncPc lay s.frame.point →
+    InFuncPc lay s'.frame.point →
+    s.frame.handlers = [] →
+    (s'.frame.point.pc = lay.proj.baseBefore ∧
+      (∃ args : List FullVal, args.length = lay.proj.entryBlkS.params.val.length ∧
+        s'.frame.regs = fun i => args[i]?) ∧
+      s'.frame.handlers = [] ∧
+      (s'.stack = s.stack ∨ ∃ c, s'.stack = c :: s.stack ∧ ¬ InFuncPc lay c.frame.point ∧ c.frame.handlers = [])) ∨
+    (∃ c rest vals, s.stack = c :: rest ∧ s'.stack = rest ∧
+      s'.frame.point = c.frame.point ∧ s'.frame.handlers = c.frame.handlers ∧
+      c.frame.regs.writeMany (c.workerDsts.getD [c.dst]) vals = some s'.frame.regs)
+  externalStackPres : ∀ s tr s',
+    step runtime source s = .next tr s' →
+    ¬ InFuncPc lay s.frame.point →
+    ¬ InFuncPc lay s'.frame.point →
+    s.frame.handlers = [] →
+    (∀ c ∈ s.stack, c.frame.handlers = []) →
+    s'.frame.handlers = [] ∧
+    (∀ c ∈ s'.stack, c.frame.handlers = []) ∧
+    (∀ c ∈ s'.stack, c ∈ s.stack ∨ ¬ InFuncPc lay c.frame.point)
+  selfLocalTarget : ∀ (b : Nat) (blk : ssa.SsaBlock) (row : Nat) (ins : ssa.SsaInstr)
+    (pc : Nat) (args : List Operand) (mode : CallMode),
+    before.blocks.val[b]? = some blk →
+    ((row < blk.instrs.val.length ∧ blk.instrs.val[row]? = some ins ∧
+      (CoreToFullSsa.instr before lay.proj.baseBefore lay.proj.entryBlkS.params.val ins lay.proj.linkBefore =
+        some (.control (.callDirect pc args mode)) ∨
+       ∃ params, CoreToFullSsa.instr before lay.proj.baseBefore lay.proj.entryBlkS.params.val ins lay.proj.linkBefore =
+        some (.control (.callWorker pc params args mode)))) ∨
+     (CoreToFullSsa.term before lay.proj.baseBefore lay.proj.entryBlkS.params.val lay.proj.localBefore blk.term lay.proj.linkBefore =
+        some (.callDirect pc args mode) ∨
+      ∃ params, CoreToFullSsa.term before lay.proj.baseBefore lay.proj.entryBlkS.params.val lay.proj.localBefore blk.term lay.proj.linkBefore =
+        some (.callWorker pc params args mode))) →
+    InFuncPc lay ⟨lay.proj.modAtom, pc⟩ →
+    pc = lay.proj.baseBefore ∧ args.length = lay.proj.entryBlkS.params.val.length
+
+/-- Concrete single-edit `Linked` certificate pinned to the **exact** concrete layout `lay`
+produced by `hoistProgram_layout_and_link` on `(p, Pipeline.replaceFunction p fi after, external)`:
+internally calls all 4 `hoistSourceStaticWf_*` bridge lemmas to construct `HoistSourceStaticWf`
+from `HoistSourceStaticRemaining`, with ZERO quantification over arbitrary layouts. -/
+noncomputable def hoistConcrete_toLinked_initWf {runtime : Runtime World}
+    {p : ssa.SsaProgram} {fi h : Usize}
+    {before after : ssa.SsaFunction} {facts next : opt.facts.Facts}
+    {external : Exports} {source target : Program}
+    (hpAt : p.functions.val[fi.val]? = some before)
+    (edit : Hoist before after facts next fi h)
+    (hsole : SoleUseAtStart before h edit.index edit.parameter)
+    (hsrc : CoreToFullSsa.program p external = some source)
+    (htgt : CoreToFullSsa.program (Pipeline.replaceFunction p fi after) external = some target)
+    (hpwf : HoistProgramWf p fi h before external)
+    (hfuncWf : SsaFuncStaticWf before)
+    (hvtBound : before.val_types.val.length + edit.incoming.val.length < 2 ^ 32)
+    (hrem : HoistSourceStaticRemaining runtime
+      (hoistProgram_layout_and_link hpAt edit hsrc htgt hpwf
+        (hoistBeforeSsaWf_of_funcWf edit hfuncWf hvtBound)).1)
+    (call : ExportedCall) (process : Process World) {sPt tPt : Point}
+    (hs : call.entry source = some sPt) (ht : call.entry target = some tPt) :
+    Linked runtime source target
+      (State.initial sPt process call.args) (State.initial tPt process call.args) edit :=
+  let hbwf := hoistBeforeSsaWf_of_funcWf edit hfuncWf hvtBound
+  let res := hoistProgram_layout_and_link hpAt edit hsrc htgt hpwf hbwf
+  let lay := res.1
+  let hlink := res.2.1
+  let harity := res.2.2.1
+  let ⟨hrep, hbaseEq, harrSzEq⟩ := Classical.choice res.2.2.2
+  let hswfLay : HoistSourceStaticWf runtime lay := {
+    uniqueDefEntry := hoistSourceStaticWf_uniqueDefEntry_of_ssaUniqueDef hfuncWf.uniqueDef lay.proj.entryS
+    uniqueDefNonStart := hoistSourceStaticWf_uniqueDefNonStart_of_ssaUniqueDef hfuncWf.uniqueDef
+    avail := hrem.avail
+    externalEntry := hrem.externalEntry
+    externalStackPres := hrem.externalStackPres
+    selfExportsArity := hoistSourceStaticWf_selfExportsArity_of_program hpwf lay hrep hbaseEq harrSzEq
+    selfFunsArity := hoistSourceStaticWf_selfFunsArity_of_program hpwf lay hrep hbaseEq harrSzEq
+    selfLocalTarget := hrem.selfLocalTarget
+  }
+  let ⟨hinit, hentry⟩ := hoistProgram_initial_rel lay hswfLay call process hs ht (harity call)
+  hoistClosed_toLinked hsole lay hlink hbwf hswfLay hinit hentry
+
 /-! ### 3. Pure-Lean `BsmExt` ↔ `Opt` Slice Bridge (Carbon #491 P2-1) -/
 
 /-- `BsmExt.opt.bsm.hoist_one_loop0` computes the exact same `feasible : Bool` first component
@@ -653,5 +742,122 @@ theorem hoistProgramInitWf_satisfiable_example :
       rw [this] at heid; cases heid
     externalNoMod := fun _ _ _ _ _ hext => by cases hext
   }
+
+/-- Explicit `arity = 1` concrete `SsaProgram` witness confirming joint non-vacuous satisfiability
+of `HoistProgramInitWf` and `SsaFuncStaticWf` (locking out the `entryBlkS.params.length ≥ 1`
+vacuity regression). -/
+theorem hoistInitAndFuncWf_arity1_satisfiable_example :
+    ∃ (p : ssa.SsaProgram) (fi : Usize) (f : ssa.SsaFunction) (external : Exports),
+      p.functions.val[fi.val]? = some f ∧
+      f.arity.val = 1 ∧
+      HoistProgramInitWf p fi f external ∧
+      SsaFuncStaticWf f := by
+  let blk0 : ssa.SsaBlock := {
+    id := 0#u32
+    params := alloc.vec.Vec.from [0#u32] (by scalar_tac)
+    instrs := alloc.vec.Vec.new ssa.SsaInstr
+    term := .Unreachable
+  }
+  let f0 : ssa.SsaFunction := {
+    id := 0#u32
+    mod_atom := 1#u32
+    fun_atom := 2#u32
+    arity := 1#u16
+    conv := .Boxed
+    param_types := alloc.vec.Vec.from [.Term] (by scalar_tac)
+    ret_types := alloc.vec.Vec.from [.Term] (by scalar_tac)
+    blocks := alloc.vec.Vec.from [blk0] (by scalar_tac)
+    val_types := alloc.vec.Vec.from [.Term] (by scalar_tac)
+  }
+  let p0 : ssa.SsaProgram := {
+    atom_table := alloc.vec.Vec.new String
+    functions := alloc.vec.Vec.from [f0] (by scalar_tac)
+    exports := alloc.vec.Vec.new (U32 × U32 × U32 × ssa.FuncId)
+    literals := alloc.vec.Vec.new ssa.LitNode
+    on_load := alloc.vec.Vec.new ssa.FuncId
+    records := alloc.vec.Vec.new ssa.SsaRecordDef
+  }
+  refine ⟨p0, 0#usize, f0, (fun _ _ _ => .undefined), by simp [p0, alloc.vec.Vec.from_val], rfl, ?_, ?_⟩
+  · refine {
+      idMatchesIndex := fun i g hg => by
+        cases i with
+        | zero =>
+          simp only [p0, alloc.vec.Vec.from_val, List.getElem?_cons_zero, Option.some.injEq] at hg
+          subst g; rfl
+        | succ j => simp [p0, alloc.vec.Vec.from_val] at hg
+      entryParamLenEq := fun eb heb => by
+        simp only [f0, alloc.vec.Vec.from_val, List.head?_cons, Option.some.injEq] at heb
+        subst eb; simp [f0, blk0, alloc.vec.Vec.from_val]
+      exportArityFi := fun m n a _ heid _ => by
+        have : (CoreToFullSsa.programLink p0).exportId m n a = none := rfl
+        rw [this] at heid; cases heid
+      externalNoMod := fun _ _ _ _ _ hext => by cases hext
+    }
+  · refine {
+      blocksBound := by simp [f0, alloc.vec.Vec.from_val]
+      uniqueDef := fun v b₁ p₁ b₂ p₂ h1 h2 => by
+        obtain ⟨blk1, hblk1, hsite1⟩ := h1
+        obtain ⟨blk2, hblk2, hsite2⟩ := h2
+        have hb1 : b₁ = 0 ∧ blk1 = blk0 := by
+          cases b₁ with
+          | zero =>
+            simp only [f0, alloc.vec.Vec.from_val, List.getElem?_cons_zero, Option.some.injEq] at hblk1
+            exact ⟨rfl, hblk1.symm⟩
+          | succ _ => simp [f0, alloc.vec.Vec.from_val] at hblk1
+        have hb2 : b₂ = 0 ∧ blk2 = blk0 := by
+          cases b₂ with
+          | zero =>
+            simp only [f0, alloc.vec.Vec.from_val, List.getElem?_cons_zero, Option.some.injEq] at hblk2
+            exact ⟨rfl, hblk2.symm⟩
+          | succ _ => simp [f0, alloc.vec.Vec.from_val] at hblk2
+        obtain ⟨rfl, rfl⟩ := hb1
+        obtain ⟨rfl, rfl⟩ := hb2
+        cases p₁ with
+        | some r =>
+          obtain ⟨_, hins, _⟩ := hsite1
+          simp [blk0] at hins
+        | none =>
+          cases p₂ with
+          | some r =>
+            obtain ⟨_, hins, _⟩ := hsite2
+            simp [blk0] at hins
+          | none => exact ⟨rfl, rfl⟩
+      defsInBounds := fun v b pos hsite => by
+        obtain ⟨blk, hblk, hmem⟩ := hsite
+        cases b with
+        | zero =>
+          simp only [f0, alloc.vec.Vec.from_val, List.getElem?_cons_zero, Option.some.injEq] at hblk
+          subst blk
+          cases pos with
+          | none =>
+            simp only [blk0, alloc.vec.Vec.from_val, List.mem_singleton] at hmem
+            subst v; simp [f0, alloc.vec.Vec.from_val]
+          | some _ =>
+            obtain ⟨_, hins, _⟩ := hmem
+            simp [blk0] at hins
+        | succ _ => simp [f0, alloc.vec.Vec.from_val] at hblk
+      bsStartMatchTypes := fun b blk _ _ _ _ _ _ hblk hins _ _ => by
+        cases b with
+        | zero =>
+          simp only [f0, alloc.vec.Vec.from_val, List.getElem?_cons_zero, Option.some.injEq] at hblk
+          subst blk; simp [blk0] at hins
+        | succ _ => simp [f0, alloc.vec.Vec.from_val] at hblk
+      usesInBounds := fun b blk hblk => by
+        cases b with
+        | zero =>
+          simp only [f0, alloc.vec.Vec.from_val, List.getElem?_cons_zero, Option.some.injEq] at hblk
+          subst blk
+          refine ⟨fun _ hins => by simp [blk0] at hins, ?_⟩
+          exact ⟨alloc.vec.Vec.new ssa.ValId, rfl, fun _ hu => by cases hu⟩
+        | succ _ => simp [f0, alloc.vec.Vec.from_val] at hblk
+      cfgSuccsComplete := fun bU blk hblk => by
+        cases hb : bU.val with
+        | zero =>
+          simp only [f0, alloc.vec.Vec.from_val, hb, List.getElem?_cons_zero, Option.some.injEq] at hblk
+          subst blk
+          exact ⟨fun _ _ h => (by cases h),
+            fun _ _ hins _ => by simp [blk0] at hins⟩
+        | succ _ => simp [f0, alloc.vec.Vec.from_val, hb] at hblk
+    }
 
 end BeamcProofs.Opt.Extracted.Bsm

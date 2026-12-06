@@ -128,15 +128,27 @@ theorem ProductionOptStage.ofBsmConcrete {contract : ProgramPassContract}
         (∀ fn, Bsm.HoistChain before fi fn →
           ∃ code pt, CoreToFullSsa.program (Pipeline.replaceFunction p fi fn) external = some code ∧
             call.entry code = some pt) ∧
-        (∀ {f g fx gx h} (edit : Bsm.Hoist f g fx gx fi h),
-          Bsm.HoistChain before fi f →
-          0 < h.val →
+        (∀ {f g fx gx h} (edit : Bsm.Hoist f g fx gx fi h)
+          (hchain : Bsm.HoistChain before fi f)
+          (hpos : 0 < h.val),
           Bsm.SoleUseAtStart f h edit.index edit.parameter →
           Bsm.HasContextEdge f edit.position edit.marks edit.incoming →
-          Bsm.SsaFuncStaticWf f ∧
-          f.val_types.val.length + edit.incoming.val.length < 2 ^ 32 ∧
-          ∀ {src tgt : FullSsa.Program} (lay : Bsm.HoistExtProgramLayout src tgt edit),
-            Nonempty (Bsm.HoistSourceStaticWf runtime lay)) ∧
+          ∃ (hfuncWf : Bsm.SsaFuncStaticWf f)
+            (hvtBound : f.val_types.val.length + edit.incoming.val.length < 2 ^ 32),
+            ∀ {src tgt : FullSsa.Program}
+              (hcodeB : CoreToFullSsa.program (Pipeline.replaceFunction p fi f) external = some src)
+              (hcodeA : CoreToFullSsa.program (Pipeline.replaceFunction p fi g) external = some tgt),
+              have hrepAt : (Pipeline.replaceFunction p fi f).functions.val[fi.val]? = some f := by
+                simp only [Pipeline.replaceFunction, alloc.vec.Vec.set_val_eq]
+                rw [List.getElem?_set_self (List.getElem?_eq_some_iff.mp selected).1]
+              have hrepSet : Pipeline.replaceFunction (Pipeline.replaceFunction p fi f) fi g =
+                  Pipeline.replaceFunction p fi g := by
+                simp only [Pipeline.replaceFunction]
+                congr 1; apply alloc.vec.Vec.ext; simp [alloc.vec.Vec.set_val_eq]
+              Nonempty (Bsm.HoistSourceStaticRemaining runtime
+                (Bsm.hoistProgram_layout_and_link hrepAt edit hcodeB (hrepSet ▸ hcodeA)
+                  (Bsm.hoistProgramWf_of_chain selected hinitWf hchain hpos)
+                  (Bsm.hoistBeforeSsaWf_of_funcWf edit hfuncWf hvtBound)).1)) ∧
         ∃ (related : State World → State World → Prop) (rank : State World → State World → Nat),
           related (State.initial s process call.args) (State.initial t process call.args) ∧
           PairedStepProgress runtime source target related rank
