@@ -269,9 +269,32 @@ pub fn function_meta(
         order[pos] = k;
         k += 1;
     }
+    // `RtSym::BifCmp` (`beamrt_bif_cmp`) is a pure read-only comparison: it never allocates on
+    // the process heap, never triggers GC, never raises an exception, and never walks the stack.
+    // Omit dead StackMap/Pcln rows for safepoints used exclusively by `RtSym::BifCmp`.
+    let mut sp_needs_meta = alloc::vec![false; f.safepoints.len()];
+    let mut op_i = 0;
+    while op_i < f.ops.len() {
+        match f.ops[op_i] {
+            MachOp::CallRt { sym: crate::mach::RtSym::BifCmp, .. } => {}
+            MachOp::CallRt { safepoint, .. }
+            | MachOp::CallFunc { safepoint, .. }
+            | MachOp::CallInd { safepoint, .. } => {
+                if (safepoint as usize) < sp_needs_meta.len() {
+                    sp_needs_meta[safepoint as usize] = true;
+                }
+            }
+            _ => {}
+        }
+        op_i += 1;
+    }
     k = 0;
     while k < order.len() {
         let si = order[k];
+        if !sp_needs_meta[si] {
+            k += 1;
+            continue;
+        }
         let pc = lay.safepoint_pcs[si];
         m.stack_maps.push(StackMapEntry {
             pc_offset: pc,
@@ -1529,6 +1552,42 @@ pub fn serialize_prim(op: &PrimOp, out: &mut Vec<u8>) -> u32 {
             48
         }
         PrimOp::NifStart => 49,
+    }
+}
+
+/// Opcode for a payload-free `PrimOp` whose `serialize_prim` writes zero payload bytes.
+/// Because every instance of such an opcode shares one global descriptor ID in `PrimTable`,
+/// cold setup stubs can materialize the descriptor ID out-of-line without a per-callsite immediate.
+pub(super) fn payload_free_prim_opcode(op: &PrimOp) -> Option<u32> {
+    match op {
+        PrimOp::IsFunctionArity => Some(2),
+        PrimOp::IsRecordAccessible => Some(6),
+        PrimOp::HasMapFields => Some(8),
+        PrimOp::MapGetElements => Some(11),
+        PrimOp::MapPutAssoc => Some(12),
+        PrimOp::MapPutExact => Some(13),
+        PrimOp::GetException => Some(PRIM_GET_EXCEPTION),
+        PrimOp::CatchValue => Some(PRIM_CATCH_VALUE),
+        PrimOp::BuildStacktrace => Some(20),
+        PrimOp::RawRaise => Some(21),
+        PrimOp::ReRaise => Some(22),
+        PrimOp::FloatFromTerm => Some(24),
+        PrimOp::FloatUnbox => Some(25),
+        PrimOp::FloatBox => Some(26),
+        PrimOp::CheckTimeout => Some(28),
+        PrimOp::RecvNext => Some(29),
+        PrimOp::RecvTimeout => Some(30),
+        PrimOp::RecvMarkerReserve => Some(31),
+        PrimOp::RecvMarkerBind => Some(32),
+        PrimOp::RecvMarkerUse => Some(33),
+        PrimOp::RecvMarkerClear => Some(34),
+        PrimOp::BsStartMatch => Some(35),
+        PrimOp::BsGetPosition => Some(36),
+        PrimOp::BsSetPosition => Some(37),
+        PrimOp::BsGetTail => Some(38),
+        PrimOp::BsInitWritable => Some(47),
+        PrimOp::NifStart => Some(49),
+        _ => None,
     }
 }
 

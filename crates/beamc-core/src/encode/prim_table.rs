@@ -50,6 +50,19 @@ impl PrimTable {
         self.entries.len() > NARROW_COUNT
     }
 
+    /// Global descriptor ID for a payload-free primitive opcode (`payload_len == 0`), if present.
+    pub(super) fn payload_free_id(&self, opcode: u32) -> Option<u32> {
+        let mut i = 0;
+        while i < self.entries.len() {
+            let entry = &self.entries[i];
+            if entry.opcode == opcode && entry.payload_len == 0 {
+                return Some(i as u32);
+            }
+            i += 1;
+        }
+        None
+    }
+
     pub(super) fn write_to(self, out: &mut Vec<u8>) {
         TableHeader { count: self.entries.len() as u32, extra: 0 }.write_to(out);
         for entry in self.entries {
