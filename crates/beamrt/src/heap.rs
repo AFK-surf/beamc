@@ -1791,7 +1791,7 @@ pub fn copy_to_frag(t: Eterm) -> (Eterm, HeapFrag) {
         return (t, HeapFrag::new());
     }
     if t.is_boxed() {
-        if let Some(res) = try_copy_flat_tuple(t, &lits) {
+        if let Some(res) = try_copy_flat_tuple(t, &lits, None) {
             return res;
         }
     }
@@ -1801,11 +1801,36 @@ pub fn copy_to_frag(t: Eterm) -> (Eterm, HeapFrag) {
     plan_fragment_copy(t, &lits)
 }
 
-/// Single-pass fast path for small flat tuples (arity 1..=8) whose elements are all
-/// immediates, literals, `HeapBin`s, or `ProcBin`s (e.g. `{Tag, Val}`, `{Ref, Reply}`,
-/// `{msg, Topic, Bin}`), bypassing the 112-entry `plan_fragment_copy` stack table.
+/// Upper bound (words) for O(1) in-lock copying via [`try_copy_small_owned`].
+const SMALL_OWNED_COPY_MAX_WORDS: usize = 128;
+
+/// Strictly O(1) bounded (`<= 8` flat tuple elements, `<= 128` words / 1 KiB) single-pass
+/// copy safe to run under a shared registry shard read lock. Returns `None` for lists, maps,
+/// nested tuples, or larger terms so callers release the read lock before deep-copying.
 #[inline]
-fn try_copy_flat_tuple(t: Eterm, lits: &LiteralSnapshot) -> Option<(Eterm, HeapFrag)> {
+pub(crate) fn try_copy_small_owned(t: Eterm) -> Option<OwnedTerm> {
+    if !t.is_boxed() {
+        return None;
+    }
+    let lits = LiteralSnapshot::capture();
+    if !lits.needs_copy(t) {
+        return Some(OwnedTerm::immediate(t));
+    }
+    let (term, frag) = try_copy_flat_tuple(t, &lits, Some(SMALL_OWNED_COPY_MAX_WORDS))?;
+    Some(OwnedTerm { term, frag })
+}
+
+/// Single-pass fast path for small flat tuples (arity 1..=8) whose elements are
+/// immediates, literals, flat leaf boxed terms (`Ref`, `Float`, `BigInt`, `HeapBin`,
+/// `ProcBin`), or 1-hop `SubBin`s rooted in a literal, `HeapBin`, or `ProcBin`
+/// (e.g. `{Tag, From, Ref, Slice}`, `{Ref, Reply}`, `{msg, Topic, Bin}`), bypassing
+/// the 112-entry `plan_fragment_copy` stack table.
+#[inline]
+fn try_copy_flat_tuple(
+    t: Eterm,
+    lits: &LiteralSnapshot,
+    max_words: Option<usize>,
+) -> Option<(Eterm, HeapFrag)> {
     if !t.is_tuple() {
         return None;
     }
@@ -1823,12 +1848,40 @@ fn try_copy_flat_tuple(t: Eterm, lits: &LiteralSnapshot) -> Option<(Eterm, HeapF
         if !e.is_boxed() {
             return None;
         }
-        let sub = header_subtag(e.header());
-        if sub == abi::HDR_HEAP_BIN || sub == abi::HDR_REFC_BIN {
-            total_words += 1 + header_arity(e.header());
-        } else {
-            return None;
+        let ehdr = e.header();
+        let sub = header_subtag(ehdr);
+        match sub {
+            abi::HDR_HEAP_BIN
+            | abi::HDR_REFC_BIN
+            | abi::HDR_REF
+            | abi::HDR_FLOAT
+            | abi::HDR_BIGNUM_POS
+            | abi::HDR_BIGNUM_NEG => {
+                total_words += 1 + header_arity(ehdr);
+            }
+            abi::HDR_SUB_BIN => {
+                let n = 1 + header_arity(ehdr);
+                debug_assert!(n > SUB_BIN_ORIG);
+                total_words += n;
+                let orig = e.word_term(SUB_BIN_ORIG - 1);
+                if lits.needs_copy(orig) {
+                    if !orig.is_boxed() {
+                        return None;
+                    }
+                    let ohdr = orig.header();
+                    let osub = header_subtag(ohdr);
+                    if osub == abi::HDR_HEAP_BIN || osub == abi::HDR_REFC_BIN {
+                        total_words += 1 + header_arity(ohdr);
+                    } else {
+                        return None;
+                    }
+                }
+            }
+            _ => return None,
         }
+    }
+    if max_words.is_some_and(|limit| total_words > limit) {
+        return None;
     }
     let mut frag = HeapFrag::with_capacity(total_words);
     let base = frag.alloc_words(total_words);
@@ -1843,13 +1896,29 @@ fn try_copy_flat_tuple(t: Eterm, lits: &LiteralSnapshot) -> Option<(Eterm, HeapF
                 let src = e.boxed_ptr();
                 let ehdr = *src;
                 let n = 1 + header_arity(ehdr);
-                core::ptr::copy_nonoverlapping(src, cursor, n);
-                if header_subtag(ehdr) == abi::HDR_REFC_BIN {
-                    offheap_incref(offheap_of_with_subtag(cursor, abi::HDR_REFC_BIN));
-                    frag.track_offheap(cursor);
-                }
-                *base.add(1 + i) = Eterm::make_boxed(cursor).0;
+                let sub = header_subtag(ehdr);
+                copy_boxed_words(src, cursor, ehdr, n);
+                let elem_dst = cursor;
                 cursor = cursor.add(n);
+                if sub == abi::HDR_REFC_BIN {
+                    offheap_incref(offheap_of_with_subtag(elem_dst, abi::HDR_REFC_BIN));
+                    frag.track_offheap(elem_dst);
+                } else if sub == abi::HDR_SUB_BIN {
+                    let orig = Eterm(*src.add(SUB_BIN_ORIG));
+                    if lits.needs_copy(orig) {
+                        let osrc = orig.boxed_ptr();
+                        let ohdr = *osrc;
+                        let on = 1 + header_arity(ohdr);
+                        copy_boxed_words(osrc, cursor, ohdr, on);
+                        if header_subtag(ohdr) == abi::HDR_REFC_BIN {
+                            offheap_incref(offheap_of_with_subtag(cursor, abi::HDR_REFC_BIN));
+                            frag.track_offheap(cursor);
+                        }
+                        *elem_dst.add(SUB_BIN_ORIG) = Eterm::make_boxed(cursor).0;
+                        cursor = cursor.add(on);
+                    }
+                }
+                *base.add(1 + i) = Eterm::make_boxed(elem_dst).0;
             }
         }
         debug_assert_eq!(cursor, base.add(total_words));
@@ -2701,5 +2770,88 @@ mod tests {
         }
         // Dropping `frag` released its ProcBin reference back to 1.
         assert_eq!(unsafe { RcBinary::refcount(rc_ptr) }, 1);
+    }
+
+    #[test]
+    fn copy_to_frag_flat_tuple_fast_path_handles_ref_float_and_subbins() {
+        use super::{
+            make_binary, make_float, make_list, make_ref, make_sub_binary, make_tuple,
+            try_copy_flat_tuple, try_copy_small_owned, HeapFrag, LiteralSnapshot, RcBinary,
+            SMALL_OWNED_COPY_MAX_WORDS, SUB_BIN_ORIG,
+        };
+        use crate::term::Eterm;
+
+        let mut src = HeapFrag::new();
+        let r = make_ref(&mut src, 12345, 0);
+        let f = make_float(&mut src, 3.25);
+        let small = make_binary(&mut src, b"SET key1 val1");
+        let small_orig_addr = small.ptr_addr();
+        let sub_small = make_sub_binary(&mut src, small, 4 * 8, 4 * 8);
+        let big_bytes: Vec<u8> = (0u8..128u8).collect();
+        let big = make_binary(&mut src, &big_bytes);
+        let big_orig_addr = big.ptr_addr();
+        let sub_big = make_sub_binary(&mut src, big, 16 * 8, 32 * 8);
+        let rc_ptr = unsafe { super::offheap_of(big.boxed_ptr()).cast::<RcBinary>() };
+        // Hold one extra ref so we can inspect refcount safely after both `src` and `frag` drop.
+        unsafe { RcBinary::inc(rc_ptr) };
+        assert_eq!(unsafe { RcBinary::refcount(rc_ptr) }, 2);
+
+        let tup = make_tuple(&mut src, &[Eterm::OK, r, f, sub_small, sub_big]);
+        let lits = LiteralSnapshot::capture();
+        let (copied, frag) = try_copy_flat_tuple(tup, &lits, None)
+            .expect("flat tuple fast path must handle ref/float/subbin");
+        assert_eq!(unsafe { RcBinary::refcount(rc_ptr) }, 3);
+        assert_eq!(frag.mso.len(), 1);
+        assert_eq!(frag.chunk_count(), 1);
+
+        // Verify try_copy_small_owned accepts small flat tuples and defers lists/large terms.
+        let owned_small =
+            try_copy_small_owned(tup).expect("small flat tuple must hit bounded fast path");
+        assert_eq!(owned_small.term.tuple_elems().len(), 5);
+        drop(owned_small);
+        assert_eq!(unsafe { RcBinary::refcount(rc_ptr) }, 3);
+
+        let long_list = make_list(&mut src, &[Eterm::small(1); 32]);
+        assert!(
+            try_copy_small_owned(long_list).is_none(),
+            "lists must defer to lock-free copy_of"
+        );
+        let huge_bignum_limbs = vec![0xFFFF_FFFF_FFFF_FFFFu64; SMALL_OWNED_COPY_MAX_WORDS + 8];
+        let huge_bignum = super::make_bignum(&mut src, false, &huge_bignum_limbs);
+        let huge_tup = make_tuple(&mut src, &[Eterm::OK, huge_bignum]);
+        assert!(
+            try_copy_small_owned(huge_tup).is_none(),
+            "tuples exceeding SMALL_OWNED_COPY_MAX_WORDS must defer to lock-free copy_of"
+        );
+
+        // Drop `src` completely before reading `copied` to prove both SubBins relocated their
+        // backing binaries out of `src` and remain valid independently.
+        drop(src);
+        assert_eq!(unsafe { RcBinary::refcount(rc_ptr) }, 2);
+        {
+            assert!(copied.is_tuple());
+            let elems = copied.tuple_elems();
+            assert_eq!(elems.len(), 5);
+            assert_eq!(elems[0], Eterm::OK);
+            assert!(elems[1].is_ref());
+            assert_eq!(elems[1].word(0), 12345);
+            assert!(elems[2].is_float());
+            assert_eq!(elems[2].float_value(), 3.25);
+            assert_ne!(
+                elems[3].word_term(SUB_BIN_ORIG - 1).ptr_addr(),
+                small_orig_addr,
+                "HeapBin-backed SubBin orig must be relocated"
+            );
+            assert_ne!(
+                elems[4].word_term(SUB_BIN_ORIG - 1).ptr_addr(),
+                big_orig_addr,
+                "ProcBin-backed SubBin orig must be relocated"
+            );
+            assert_eq!(crate::binary::to_bytes(elems[3]), b"key1");
+            assert_eq!(crate::binary::to_bytes(elems[4]), &big_bytes[16..48]);
+            drop(frag);
+        }
+        assert_eq!(unsafe { RcBinary::refcount(rc_ptr) }, 1);
+        unsafe { RcBinary::dec(rc_ptr) };
     }
 }
