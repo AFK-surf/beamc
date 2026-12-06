@@ -1128,13 +1128,126 @@ fn emit_primitive_id(
     }
 }
 
+/// Exhaustively classify whether `op` is pure and safe for AArch64 machine-code outlining.
+/// Rejects any op that reads/writes `LR (x30)` or writes `SP (x31)`, while allowing `SP` as the
+/// base register of `Load`/`Store`/`Lea` because AArch64 `bl rel26` does not modify `SP`.
+fn classify_a64_outline_op(op: &MachOp) -> bool {
+    match *op {
+        MachOp::Label(_)
+        | MachOp::Jmp { .. }
+        | MachOp::Jcc { .. }
+        | MachOp::CallFunc { .. }
+        | MachOp::CallRt { .. }
+        | MachOp::TailJmpFunc { .. }
+        | MachOp::GrowStack { .. }
+        | MachOp::FrameEnter { .. }
+        | MachOp::FrameExit { .. }
+        | MachOp::Ret
+        | MachOp::Trap
+        | MachOp::LeaSym { .. }
+        | MachOp::PrimDesc { .. }
+        | MachOp::CallInd { .. }
+        | MachOp::TailJmpInd { .. }
+        | MachOp::DivRem { .. } => false,
+
+        MachOp::Load { dst, base, .. } => dst != SP && dst != LR && base != LR,
+        MachOp::Store { src, base, .. } => src != SP && src != LR && base != LR,
+        MachOp::Lea { dst, base, .. } => dst != SP && dst != LR && base != LR,
+
+        MachOp::MovRR { dst, src } => dst != SP && dst != LR && src != SP && src != LR,
+        MachOp::MovRI { dst, .. } => dst != SP && dst != LR,
+        MachOp::LoadIdx { dst, base, index, .. } => {
+            dst != SP && dst != LR && base != SP && base != LR && index != SP && index != LR
+        }
+        MachOp::AluRR { dst, src, .. } => dst != SP && dst != LR && src != SP && src != LR,
+        MachOp::AluRI { dst, .. } => dst != SP && dst != LR,
+        MachOp::MulOvf { dst, src } => dst != SP && dst != LR && src != SP && src != LR,
+        MachOp::Shift { dst, .. } => dst != SP && dst != LR,
+        MachOp::CmpRR { a, b } => a != SP && a != LR && b != SP && b != LR,
+        MachOp::CmpRI { a, .. } => a != SP && a != LR,
+        MachOp::SetCC { dst, .. } => dst != SP && dst != LR,
+        MachOp::Bswap { dst, .. } => dst != SP && dst != LR,
+        MachOp::RorRI { dst, .. } => dst != SP && dst != LR,
+        MachOp::IntToFloat { src, .. } => src != SP && src != LR,
+        MachOp::FloatToInt { dst, .. } => dst != SP && dst != LR,
+
+        MachOp::FloatBin { .. }
+        | MachOp::FloatSqrt { .. }
+        | MachOp::FloatNeg { .. }
+        | MachOp::FloatCmp { .. } => true,
+    }
+}
+
+/// Monotone dataflow over `ops` computing `lr_live[i]`: true whenever `LR (x30)` may hold the
+/// caller's unsaved return address at op `i` (before `FrameEnter`, inside `GrowStack`, or after
+/// `FrameExit`). Pass B (`bl rel26`) is only allowed where `f.frame_size > 0 && !lr_live[i]`.
+fn compute_lr_live(ops: &[MachOp], num_labels: u32) -> Vec<bool> {
+    let n = ops.len();
+    let mut lr_live = alloc::vec![false; n];
+    if n == 0 {
+        return lr_live;
+    }
+    let mut label_idx = alloc::vec![u32::MAX; num_labels as usize];
+    let mut i = 0;
+    while i < n {
+        if let MachOp::Label(l) = ops[i] {
+            if (l as usize) < label_idx.len() {
+                label_idx[l as usize] = i as u32;
+            }
+        }
+        i += 1;
+    }
+    lr_live[0] = true;
+    let mut changed = true;
+    while changed {
+        changed = false;
+        i = 0;
+        while i < n {
+            let live_after = match ops[i] {
+                MachOp::FrameEnter { frame } if frame > 0 => false,
+                MachOp::FrameExit { .. } => true,
+                _ => lr_live[i],
+            };
+            if live_after {
+                match ops[i] {
+                    MachOp::Jmp { label } | MachOp::Jcc { label, .. } => {
+                        if (label as usize) < label_idx.len() {
+                            let tgt = label_idx[label as usize];
+                            if tgt != u32::MAX && !lr_live[tgt as usize] {
+                                lr_live[tgt as usize] = true;
+                                changed = true;
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+                let falls_through = !matches!(
+                    ops[i],
+                    MachOp::Ret
+                        | MachOp::Jmp { .. }
+                        | MachOp::TailJmpFunc { .. }
+                        | MachOp::TailJmpInd { .. }
+                        | MachOp::Trap
+                );
+                if falls_through && i + 1 < n && !lr_live[i + 1] {
+                    lr_live[i + 1] = true;
+                    changed = true;
+                }
+            }
+            i += 1;
+        }
+    }
+    lr_live
+}
+
 fn encode_function(
     p: &mut Prog,
     prog: &PhysMachProgram,
+    fi: usize,
     f: &PhysMachFunction,
     outline: bool,
     wide_prim_ids: bool,
-) -> Result<FuncLayout, CompileError> {
+) -> Result<(FuncLayout, super::OutlineInfo), CompileError> {
     while p.e.buf.len() % 16 != 0 {
         p.e.w(BRK0);
     }
@@ -1150,63 +1263,267 @@ fn encode_function(
         saved_csr_mask: f.saved_csr_mask,
         bad: false,
     };
+    use super::native::a64_outline::{FLAG_COLD, FLAG_IN_LOOP, FLAG_TAIL};
     use super::native::a64_setup;
     let mut copies = cold_moves::Sites::new(f.frame_size, outline);
     let cold_start = crate::mach::find_cold_start(&f.ops, crate::mach::A64_REGS.rets[0], false);
+    let (in_loop, has_hot_loop) =
+        super::native::compute_loop_ops(&f.ops, &f.jump_tables, f.num_labels, cold_start, fi);
+    let lr_live = if f.frame_size > 0 && f.jump_tables.is_empty() {
+        compute_lr_live(&f.ops, f.num_labels)
+    } else {
+        Vec::new()
+    };
+    let track_outline = f.jump_tables.is_empty();
+    // (start_pc, insn_ends_pc, call_end_count, flags)
+    type RawOutlineRun = (u32, Vec<u32>, u16, u8);
+    let mut raw_runs: Vec<RawOutlineRun> = Vec::new();
+    let mut cur_run: Option<RawOutlineRun> = None;
     let mut cold = false;
-    let table_offsets = super::native::emit_compact_ops!(
-        &mut p.e, &mut st, f, 0, emit_op, aarch64_grow_stack,
-        |e: &mut A64Emitter, st: &mut OpsState, ops: &[MachOp], i| {
-            if !cold && i >= cold_start {
-                cold = true;
-            }
-            if let MachOp::GrowStack { frame } = ops[i] {
-                // The growth site marks the start of the outlined cold blocks.
-                cold = true;
-                copies.emit(e, &mut p.relocs, ops, i);
-                a64_setup::emit_grow_stack(e, &mut p.relocs, frame);
-                1
-            } else if let Some((local, nargs, safepoint, consumed)) = a64_setup::prim_site(&ops[i..]) {
-                if let Some(opcode) = f
-                    .prims
-                    .get(local as usize)
-                    .and_then(super::payload_free_prim_opcode)
-                    .filter(|_| nargs <= u64::from(u16::MAX))
-                {
-                    a64_setup::emit_prim_opcode(
-                        e,
-                        &mut p.relocs,
-                        &mut st.sp_pcs,
-                        opcode as u16,
-                        nargs as u16,
-                        safepoint,
-                    );
-                } else {
-                    emit_primitive_id(e, &mut p.prim_fixups, A64_ARGS[1], local, wide_prim_ids);
-                    a64_setup::emit_prim(e, &mut p.relocs, &mut st.sp_pcs, nargs, safepoint);
-                }
-                consumed
-            } else if let MachOp::PrimDesc { dst, local } = ops[i] {
-                emit_primitive_id(e, &mut p.prim_fixups, dst, local, wide_prim_ids);
-                1
+    let mut tbz_fixups = Vec::new();
+    let mut sw_relocs = Vec::new();
+    let ops = &f.ops;
+    let tables = &f.jump_tables;
+    let mut table_offsets = Vec::with_capacity(tables.len());
+    let mut i = 0;
+    while i < ops.len() {
+        if !cold && i >= cold_start {
+            cold = true;
+        }
+        let b0 = p.e.pos();
+        let r0 = p.relocs.len();
+        let sw0 = sw_relocs.len();
+        let sr0 = st.relocs.len();
+        let ff0 = st.func_fixups.len();
+        let pf0 = p.prim_fixups.len();
+        let fp0 = st.fix_pos.len();
+        let tbz0 = tbz_fixups.len();
+
+        let mut consumed = if let MachOp::GrowStack { frame } = ops[i] {
+            // The growth site marks the start of the outlined cold blocks.
+            cold = true;
+            copies.emit(&mut p.e, &mut p.relocs, ops, i);
+            a64_setup::emit_grow_stack(&mut p.e, &mut p.relocs, frame);
+            1
+        } else if let Some((local, nargs, safepoint, c)) = a64_setup::prim_site(&ops[i..]) {
+            if let Some(opcode) = f
+                .prims
+                .get(local as usize)
+                .and_then(super::payload_free_prim_opcode)
+                .filter(|_| nargs <= u64::from(u16::MAX))
+            {
+                a64_setup::emit_prim_opcode(
+                    &mut p.e,
+                    &mut p.relocs,
+                    &mut st.sp_pcs,
+                    opcode as u16,
+                    nargs as u16,
+                    safepoint,
+                );
             } else {
-                let mut setup = 0;
-                if cold && i + 3 == ops.len() {
-                    setup = a64_setup::emit_propagate(e, &mut p.relocs, &ops[i..], f.saved_csr_mask);
+                emit_primitive_id(&mut p.e, &mut p.prim_fixups, A64_ARGS[1], local, wide_prim_ids);
+                a64_setup::emit_prim(&mut p.e, &mut p.relocs, &mut st.sp_pcs, nargs, safepoint);
+            }
+            c
+        } else if let MachOp::PrimDesc { dst, local } = ops[i] {
+            emit_primitive_id(&mut p.e, &mut p.prim_fixups, dst, local, wide_prim_ids);
+            1
+        } else {
+            let mut setup = 0;
+            if cold && i + 3 == ops.len() {
+                setup = a64_setup::emit_propagate(&mut p.e, &mut p.relocs, &ops[i..], f.saved_csr_mask);
+            }
+            if setup == 0 {
+                setup = a64_setup::emit(
+                    &mut p.e,
+                    &mut p.relocs,
+                    &mut st.sp_pcs,
+                    &ops[i..],
+                    f.saved_csr_mask,
+                );
+            }
+            if setup == 0 {
+                copies.emit(&mut p.e, &mut p.relocs, ops, i)
+            } else {
+                setup
+            }
+        };
+        if consumed == 0 {
+            consumed = super::native::a64_pairs::emit_pair(
+                &mut p.e,
+                &mut st,
+                &mut tbz_fixups,
+                &ops[i..],
+                i >= cold_start,
+            );
+        }
+        if consumed == 0 {
+            match ops[i] {
+                MachOp::Label(label)
+                    if tables
+                        .get(table_offsets.len())
+                        .is_some_and(|table| table.dispatch == label) =>
+                {
+                    emit_op(&mut p.e, &mut st, ops, i, 0);
+                    consumed = 1;
+                    let Some(MachOp::TailJmpInd { reg }) = ops.get(i + 1) else {
+                        return Err(enc_err("jump table is missing its indirect dispatch"));
+                    };
+                    let table = &tables[table_offsets.len()];
+                    table_offsets.push(emit_switch_table(&mut p.e, &mut sw_relocs, *reg, table));
+                    consumed += 1;
+                    if matches!(ops.get(i + 2), Some(MachOp::Trap)) {
+                        consumed += 1;
+                    }
                 }
-                if setup == 0 {
-                    setup = a64_setup::emit(
-                        e,
-                        &mut p.relocs,
-                        &mut st.sp_pcs,
-                        &ops[i..],
-                        f.saved_csr_mask,
-                    );
+                MachOp::CallRt { sym, safepoint } => {
+                    let lowered = [super::native::runtime_call(sym, safepoint)];
+                    emit_op(&mut p.e, &mut st, &lowered, 0, 0);
+                    consumed = 1;
                 }
-                if setup == 0 { copies.emit(e, &mut p.relocs, ops, i) } else { setup }
+                _ => {
+                    consumed = emit_op(&mut p.e, &mut st, ops, i, 0);
+                }
             }
         }
-    );
+
+        if track_outline {
+            let b1 = p.e.pos();
+            let clean = b1 > b0
+                && p.relocs.len() == r0
+                && sw_relocs.len() == sw0
+                && st.relocs.len() == sr0
+                && st.func_fixups.len() == ff0
+                && p.prim_fixups.len() == pf0
+                && st.fix_pos.len() == fp0
+                && tbz_fixups.len() == tbz0;
+
+            if clean {
+                let mut all_pure = true;
+                let mut can_call = f.frame_size > 0;
+                let mut k = i;
+                while k < i + consumed {
+                    if !classify_a64_outline_op(&ops[k]) {
+                        all_pure = false;
+                        break;
+                    }
+                    if can_call && lr_live[k] {
+                        can_call = false;
+                    }
+                    k += 1;
+                }
+                let step_flags = (if cold || i >= cold_start { FLAG_COLD } else { 0 })
+                    | (if in_loop[i] { FLAG_IN_LOOP } else { 0 });
+                if all_pure {
+                    if can_call {
+                        let can_extend = match &cur_run {
+                            Some((rs, ends, call_cnt, flags)) => {
+                                *flags == step_flags
+                                    && (*call_cnt as usize) == ends.len()
+                                    && ends.last().copied() == Some(b0)
+                                    && b1 - *rs <= u32::from(u16::MAX)
+                            }
+                            None => false,
+                        };
+                        if can_extend {
+                            if let Some((_, ends, call_cnt, _)) = &mut cur_run {
+                                ends.push(b1);
+                                *call_cnt += 1;
+                            }
+                        } else {
+                            if let Some(prev) = cur_run.take() {
+                                raw_runs.push(prev);
+                            }
+                            if b1 - b0 <= u32::from(u16::MAX) {
+                                cur_run = Some((b0, alloc::vec![b1], 1, step_flags));
+                            }
+                        }
+                    } else {
+                        let can_extend = match &cur_run {
+                            Some((rs, ends, _, flags)) => {
+                                *flags == step_flags
+                                    && ends.last().copied() == Some(b0)
+                                    && b1 - *rs <= u32::from(u16::MAX)
+                            }
+                            None => false,
+                        };
+                        if can_extend {
+                            if let Some((_, ends, _, _)) = &mut cur_run {
+                                ends.push(b1);
+                            }
+                        } else {
+                            if let Some(prev) = cur_run.take() {
+                                raw_runs.push(prev);
+                            }
+                            if b1 - b0 <= u32::from(u16::MAX) {
+                                cur_run = Some((b0, alloc::vec![b1], 0, step_flags));
+                            }
+                        }
+                    }
+                } else if consumed == 1 && matches!(ops[i], MachOp::FrameExit { .. }) {
+                    let can_extend = match &cur_run {
+                        Some((rs, ends, _, _)) => {
+                            ends.last().copied() == Some(b0) && b1 - *rs <= u32::from(u16::MAX)
+                        }
+                        None => false,
+                    };
+                    if can_extend {
+                        if let Some((_, ends, _, _)) = &mut cur_run {
+                            ends.push(b1);
+                        }
+                    } else {
+                        if let Some(prev) = cur_run.take() {
+                            raw_runs.push(prev);
+                        }
+                        if b1 - b0 <= u32::from(u16::MAX) {
+                            cur_run = Some((b0, alloc::vec![b1], 0, step_flags));
+                        }
+                    }
+                } else if consumed == 1 && matches!(ops[i], MachOp::Ret) {
+                    let can_extend = match &cur_run {
+                        Some((rs, ends, _, _)) => {
+                            ends.last().copied() == Some(b0) && b1 - *rs <= u32::from(u16::MAX)
+                        }
+                        None => false,
+                    };
+                    if can_extend {
+                        if let Some(mut prev) = cur_run.take() {
+                            prev.1.push(b1);
+                            prev.3 |= FLAG_TAIL;
+                            raw_runs.push(prev);
+                        }
+                    } else if let Some(prev) = cur_run.take() {
+                        raw_runs.push(prev);
+                    }
+                } else if let Some(prev) = cur_run.take() {
+                    raw_runs.push(prev);
+                }
+            } else if let Some(prev) = cur_run.take() {
+                raw_runs.push(prev);
+            }
+        }
+
+        i += consumed;
+    }
+    if let Some(prev) = cur_run.take() {
+        raw_runs.push(prev);
+    }
+    p.relocs.extend(sw_relocs);
+    let mut no_relax_expand = true;
+    if !st.bad
+        && (!tbz_fixups.is_empty()
+            || p.e.buf.len() >= super::native::a64_relax::SHORT_REACH as usize)
+    {
+        no_relax_expand = super::native::a64_relax::relax_with_tbz(
+            &mut p.e.buf,
+            &mut st,
+            &tbz_fixups,
+            &mut table_offsets,
+            &mut p.relocs,
+            &mut p.prim_fixups,
+            FIX_B26,
+        )?;
+    }
     if st.bad {
         return Err(enc_err("aarch64: undefined or out-of-range label"));
     }
@@ -1231,6 +1548,62 @@ fn encode_function(
         p.e.patch(pos, patched);
     }
     super::native::patch_jump_tables(&mut p.e.buf, &table_offsets, &f.jump_tables, &st.labels, true)?;
+    let outline_info = if track_outline && no_relax_expand {
+        let mut patches = Vec::with_capacity(st.fix_pos.len() + tbz_fixups.len());
+        let mut k = 0;
+        while k < st.fix_pos.len() {
+            let pos = st.fix_pos[k];
+            let target = st.labels[st.fix_label[k] as usize];
+            let width = if st.fix_kind[k] == FIX_B26 { 26 } else { 19 };
+            patches.push(super::OutlinePatch {
+                disp_pos: pos,
+                base_pc: pos,
+                target,
+                width,
+            });
+            k += 1;
+        }
+        k = 0;
+        while k < tbz_fixups.len() {
+            let (pos, label) = tbz_fixups[k];
+            let target = st.labels[label as usize];
+            patches.push(super::OutlinePatch {
+                disp_pos: pos,
+                base_pc: pos,
+                target,
+                width: 14,
+            });
+            k += 1;
+        }
+        let mut runs = Vec::with_capacity(raw_runs.len());
+        for (rs, ends, call_cnt, flags) in raw_runs {
+            if ends.is_empty() {
+                continue;
+            }
+            let mut rel_ends = Vec::with_capacity(ends.len());
+            for e in ends {
+                rel_ends.push((e - rs) as u16);
+            }
+            runs.push(super::OutlineRun {
+                start: rs,
+                insn_ends: rel_ends,
+                call_end_count: call_cnt,
+                flags,
+                rsp_disps: Vec::new(),
+            });
+        }
+        super::OutlineInfo {
+            runs,
+            patches,
+            has_hot_loop,
+        }
+    } else {
+        super::OutlineInfo {
+            runs: Vec::new(),
+            patches: Vec::new(),
+            has_hot_loop,
+        }
+    };
     for req in st.relocs {
         let (offset, symbol, kind) = match req {
             RelocReq::RtCall { pos, sym } => {
@@ -1256,11 +1629,14 @@ fn encode_function(
         });
     }
     super::native::collect_fixups(st.func_fixups, &mut p.func_fixups, &mut p.relocs, RelocKind::AArch64Call26, 0);
-    Ok(FuncLayout {
-        start,
-        len: p.e.pos() - start,
-        safepoint_pcs: st.sp_pcs,
-    })
+    Ok((
+        FuncLayout {
+            start,
+            len: p.e.pos() - start,
+            safepoint_pcs: st.sp_pcs,
+        },
+        outline_info,
+    ))
 }
 
 fn emit_switch_table(
@@ -1417,7 +1793,8 @@ fn encode_body(
         func_fixups: Vec::new(),
         prim_fixups: Vec::new(),
     };
-    let layout = encode_function(&mut p, prog, &prog.functions[fi], outline, wide_prim_ids)?;
+    let (layout, outline_info) =
+        encode_function(&mut p, prog, fi, &prog.functions[fi], outline, wide_prim_ids)?;
     let align = super::function_alignment(&prog.functions[fi], fi, Target::LinuxAArch64, 4) as u8;
     Ok(FuncCode {
         text: p.e.buf,
@@ -1428,7 +1805,7 @@ fn encode_body(
         layout,
         meta: crate::encode::empty_meta(),
         align,
-        outline: super::OutlineInfo::default(),
+        outline: outline_info,
     })
 }
 
@@ -1442,15 +1819,133 @@ pub(super) fn assemble_code(
     assemble_code_with_entries(prog, target, codes, prims, true, None)
 }
 
+/// Verify that every `FuncFixup` targeting an outlined stub in `stub_range` reaches its target
+/// directly within `max_reach` bytes after `branch_islands::resolve` (so no veneer clobbering
+/// `IP0`/`S0` is ever executed across an outlined slice boundary).
+fn all_outlined_direct(
+    islands: &branch_islands::BranchIslands,
+    fixups: &[FuncFixup],
+    layouts: &[FuncLayout],
+    stub_range: Option<(u32, u32)>,
+    max_reach: u64,
+) -> bool {
+    let Some((first, end)) = stub_range else {
+        return true;
+    };
+    let reach = max_reach as i64;
+    let mut i = 0;
+    while i < fixups.len() {
+        let fx = fixups[i];
+        if fx.func >= first && fx.func < end {
+            let pos = islands.shifted(fx.pos);
+            let target = islands.shifted(layouts[fx.func as usize].start);
+            let delta = i64::from(target) - i64::from(pos);
+            if delta < -reach || delta >= reach {
+                return false;
+            }
+        }
+        i += 1;
+    }
+    true
+}
+
 pub(super) fn assemble_code_with_entries(
+    prog: &PhysMachProgram,
+    target: Target,
+    codes: Vec<FuncCode>,
+    prims: super::PrimTable,
+    emit_cabi_wrappers: bool,
+    needed_xentries: Option<&[bool]>,
+) -> Result<CompiledProgram, CompileError> {
+    assemble_code_with_reach(
+        prog,
+        target,
+        codes,
+        prims,
+        emit_cabi_wrappers,
+        needed_xentries,
+        branch_islands::BRANCH_REACH,
+    )
+}
+
+fn assemble_code_with_reach(
+    prog: &PhysMachProgram,
+    target: Target,
+    codes: Vec<FuncCode>,
+    prims: super::PrimTable,
+    emit_cabi_wrappers: bool,
+    needed_xentries: Option<&[bool]>,
+    max_outline_reach: u64,
+) -> Result<CompiledProgram, CompileError> {
+    let mut raw_text_bytes: u64 = 0;
+    let mut i = 0;
+    while i < codes.len() {
+        raw_text_bytes = raw_text_bytes.saturating_add(codes[i].text.len() as u64);
+        i += 1;
+    }
+    // Skip outlining (and any backup clone) when raw `.text` already exceeds `MAX_OUTLINE_TEXT_BYTES`.
+    // Only keep an un-outlined backup when outlining is active and raw `.text` is within 32 MiB of
+    // `max_outline_reach` so we can fall back cleanly if stubs push any outlined branch past reach.
+    let enable_outline = raw_text_bytes <= super::native::a64_outline::MAX_OUTLINE_TEXT_BYTES as u64;
+    let backup = if enable_outline
+        && raw_text_bytes >= max_outline_reach.saturating_sub(32 * 1024 * 1024)
+    {
+        Some(codes.clone())
+    } else {
+        None
+    };
+    match assemble_code_inner(
+        prog,
+        target,
+        codes,
+        prims,
+        emit_cabi_wrappers,
+        needed_xentries,
+        enable_outline,
+        max_outline_reach,
+    )? {
+        Ok(compiled) => Ok(compiled),
+        Err(prims) => {
+            let Some(orig_codes) = backup else {
+                return Err(enc_err(
+                    "aarch64 outliner: outlined stub exceeded direct branch reach",
+                ));
+            };
+            match assemble_code_inner(
+                prog,
+                target,
+                orig_codes,
+                prims,
+                emit_cabi_wrappers,
+                needed_xentries,
+                false,
+                max_outline_reach,
+            )? {
+                Ok(compiled) => Ok(compiled),
+                Err(_) => Err(enc_err(
+                    "aarch64 outliner: fallback assembly unexpectedly rejected",
+                )),
+            }
+        }
+    }
+}
+
+fn assemble_code_inner(
     prog: &PhysMachProgram,
     target: Target,
     mut codes: Vec<FuncCode>,
     prims: super::PrimTable,
     emit_cabi_wrappers: bool,
     needed_xentries: Option<&[bool]>,
-) -> Result<CompiledProgram, CompileError> {
+    enable_outline: bool,
+    max_outline_reach: u64,
+) -> Result<Result<CompiledProgram, super::PrimTable>, CompileError> {
     let b = BRK0.to_le_bytes();
+    let outlined = if enable_outline {
+        super::native::a64_outline::outline_program(&mut codes)?
+    } else {
+        super::native::a64_outline::OutlinedPool::default()
+    };
     let cold_calls = cold_pool::append(&mut codes)?;
     let a = super::assemble_functions(codes, b);
     let mut layouts = a.layouts;
@@ -1465,6 +1960,8 @@ pub(super) fn assemble_code_with_entries(
     };
     super::native::a64_setup::resolve(&mut p.e, &mut p.relocs, &mut p.func_fixups, &mut layouts, &prims)?;
     super::native::switch_stubs::resolve_a64(&mut p.e, &mut p.relocs, &mut p.func_fixups, &mut layouts)?;
+    let outlined_range =
+        super::native::a64_outline::emit_pool(&mut p.e, &mut p.func_fixups, &mut layouts, outlined);
     let mut i;
     let exp = super::export_index(prog.functions.len(), &prog.exports);
     let mut wrappers = Vec::new();
@@ -1498,6 +1995,17 @@ pub(super) fn assemble_code_with_entries(
         &xentries,
         xret.0,
     )?;
+    if enable_outline
+        && !all_outlined_direct(
+            &islands,
+            &p.func_fixups,
+            &layouts,
+            outlined_range,
+            max_outline_reach,
+        )
+    {
+        return Ok(Err(prims));
+    }
     if !islands.is_empty() {
         for (layout, meta) in layouts.iter_mut().zip(&mut metas) {
             let new_start = islands.shifted(layout.start);
@@ -1529,11 +2037,280 @@ pub(super) fn assemble_code_with_entries(
         xret.0 = islands.shifted(xret.0);
     }
     cold_pool::patch(&mut p.e, &islands, cold_calls)?;
-    finish_program(
-        prog, prims, target, p.e.buf, p.relocs, &layouts[..prog.functions.len()], &wrappers, &xentries, xret, metas,
-    )
+    Ok(Ok(finish_program(
+        prog,
+        prims,
+        target,
+        p.e.buf,
+        p.relocs,
+        &layouts[..prog.functions.len()],
+        &wrappers,
+        &xentries,
+        xret,
+        metas,
+    )?))
 }
 
 mod branch_islands;
 mod cold_moves;
 mod cold_pool;
+
+#[cfg(test)]
+mod outline_tests {
+    use super::*;
+
+    #[test]
+    fn compute_lr_live_protects_prologue_grow_stack_and_epilogue_only() {
+        // 0: CmpRI (before FrameEnter) -> lr_live = true
+        // 1: Jcc -> label 0 (lgrow)    -> lr_live = true
+        // 2: Label 1 (lgrow_back)      -> lr_live = true
+        // 3: FrameEnter { frame: 32 }  -> lr_live = true (after: false)
+        // 4: MovRI (inside frame)      -> lr_live = false
+        // 5: Jcc -> label 2 (l_err)    -> lr_live = false
+        // 6: FrameExit { frame: 32 }   -> lr_live = false (after: true)
+        // 7: Ret                       -> lr_live = true
+        // 8: Label 0 (lgrow)           -> lr_live = true
+        // 9: GrowStack { frame: 32 }   -> lr_live = true
+        // 10: Jmp -> label 1           -> lr_live = true
+        // 11: Label 2 (l_err)          -> lr_live = false
+        // 12: MovRI (cold inside frame)-> lr_live = false
+        // 13: FrameExit { frame: 32 }  -> lr_live = false (after: true)
+        // 14: Ret                      -> lr_live = true
+        let ops = [
+            MachOp::CmpRI { a: 0, imm: 0 },
+            MachOp::Jcc { cond: Cond::Ult, label: 0 },
+            MachOp::Label(1),
+            MachOp::FrameEnter { frame: 32 },
+            MachOp::MovRI { dst: 0, imm: 1 },
+            MachOp::Jcc { cond: Cond::Eq, label: 2 },
+            MachOp::FrameExit { frame: 32 },
+            MachOp::Ret,
+            MachOp::Label(0),
+            MachOp::GrowStack { frame: 32 },
+            MachOp::Jmp { label: 1 },
+            MachOp::Label(2),
+            MachOp::MovRI { dst: 0, imm: 2 },
+            MachOp::FrameExit { frame: 32 },
+            MachOp::Ret,
+        ];
+        let live = compute_lr_live(&ops, 3);
+        assert_eq!(
+            live,
+            alloc::vec![
+                true, true, true, true,   // 0..4: prologue + FrameEnter
+                false, false, false, true, // 4..8: body + FrameExit + Ret
+                true, true, true,          // 8..11: lgrow cold block
+                false, false, false, true, // 11..15: l_err cold block + FrameExit + Ret
+            ]
+        );
+    }
+
+    #[test]
+    fn jump_table_caller_preserves_has_hot_loop_and_protects_hot_callee() {
+        use crate::mach::{JumpTable, RegAllocSource, SwitchTableKind};
+        use crate::ssa::FuncId;
+        use crate::witness::FuncRegAllocWitness;
+
+        // Function 0 has a JumpTable backedge to label 0 and calls function 1 in the hot region.
+        let caller = PhysMachFunction {
+            id: FuncId(0),
+            mod_atom: 0,
+            fun_atom: 1,
+            arity: 1,
+            nparams: 1,
+            nrets: 1,
+            frame_size: 16,
+            saved_csr_mask: 0,
+            num_labels: 2,
+            ops: alloc::vec![
+                MachOp::FrameEnter { frame: 16 },
+                MachOp::Label(0),
+                MachOp::CallFunc {
+                    func: 1,
+                    safepoint: crate::mach::NO_SAFEPOINT,
+                },
+                MachOp::Label(1),
+                MachOp::TailJmpInd { reg: 0 },
+                MachOp::Trap,
+            ],
+            jump_tables: alloc::vec![JumpTable {
+                dispatch: 1,
+                targets: alloc::vec![0],
+                keys: Vec::new(),
+                values: Vec::new(),
+                kind: SwitchTableKind::Dense,
+            }],
+            safepoints: Vec::new(),
+            regalloc: FuncRegAllocWitness {
+                func: FuncId(0),
+                frame_size: 16,
+                assignments: Vec::new(),
+            },
+            regalloc_source: RegAllocSource::Baseline,
+            prims: Vec::new(),
+        };
+
+        // Framed functions 1..=4 share an identical 16-byte hot sequence inside FrameEnter..FrameExit.
+        // Function 1 is a 1-hop hot callee of JumpTable-loop caller 0; functions 2..=4 are unprotected.
+        let make_framed = |id: u32| PhysMachFunction {
+            id: FuncId(id),
+            mod_atom: 0,
+            fun_atom: 1,
+            arity: 1,
+            nparams: 1,
+            nrets: 1,
+            frame_size: 16,
+            saved_csr_mask: 0,
+            num_labels: 0,
+            ops: alloc::vec![
+                MachOp::FrameEnter { frame: 16 },
+                MachOp::AluRI { op: AluOp::Add, dst: 0, imm: 17 },
+                MachOp::AluRI { op: AluOp::Add, dst: 1, imm: 23 },
+                MachOp::AluRI { op: AluOp::Add, dst: 2, imm: 31 },
+                MachOp::AluRI { op: AluOp::Add, dst: 3, imm: 41 },
+                MachOp::MovRI { dst: 0, imm: u64::from(id) },
+                MachOp::FrameExit { frame: 16 },
+                MachOp::Ret,
+            ],
+            jump_tables: Vec::new(),
+            safepoints: Vec::new(),
+            regalloc: FuncRegAllocWitness {
+                func: FuncId(id),
+                frame_size: 16,
+                assignments: Vec::new(),
+            },
+            regalloc_source: RegAllocSource::Baseline,
+            prims: Vec::new(),
+        };
+
+        let prog = PhysMachProgram {
+            atom_table: alloc::vec![String::from("m"), String::from("f")],
+            functions: alloc::vec![
+                caller,
+                make_framed(1),
+                make_framed(2),
+                make_framed(3),
+                make_framed(4),
+            ],
+            exports: Vec::new(),
+            literals: Vec::new(),
+            on_load: Vec::new(),
+            records: Vec::new(),
+        };
+        let mut codes: Vec<super::super::FuncCode> = (0..prog.functions.len())
+            .map(|fi| encode_function_code(&prog, fi, false).expect("encode"))
+            .collect();
+        assert!(
+            codes[0].outline.has_hot_loop,
+            "JumpTable caller must preserve has_hot_loop even when skipped for outlining"
+        );
+        assert!(codes[0].outline.runs.is_empty());
+        let f1_orig = codes[1].text.clone();
+        let f2_orig_len = codes[2].text.len();
+
+        let pool =
+            super::super::native::a64_outline::outline_program(&mut codes).expect("outline");
+        assert!(pool.has_call_stub(), "unprotected functions 2..=4 should outline");
+        assert_eq!(
+            codes[1].text, f1_orig,
+            "1-hop hot callee of JumpTable-loop caller must not have hot body outlined"
+        );
+        assert!(
+            codes[2].text.len() < f2_orig_len,
+            "unprotected function 2 should shrink via call-outlining"
+        );
+    }
+
+    #[test]
+    fn falls_back_when_outlined_stub_exceeds_direct_reach() {
+        use crate::mach::RegAllocSource;
+        use crate::ssa::FuncId;
+        use crate::witness::FuncRegAllocWitness;
+
+        let make_framed = |id: u32| PhysMachFunction {
+            id: FuncId(id),
+            mod_atom: 0,
+            fun_atom: 1,
+            arity: 1,
+            nparams: 1,
+            nrets: 1,
+            frame_size: 16,
+            saved_csr_mask: 0,
+            num_labels: 0,
+            ops: alloc::vec![
+                MachOp::FrameEnter { frame: 16 },
+                MachOp::AluRI { op: AluOp::Add, dst: 0, imm: 17 },
+                MachOp::AluRI { op: AluOp::Add, dst: 1, imm: 23 },
+                MachOp::AluRI { op: AluOp::Add, dst: 2, imm: 31 },
+                MachOp::AluRI { op: AluOp::Add, dst: 3, imm: 41 },
+                MachOp::MovRI { dst: 0, imm: u64::from(id) },
+                MachOp::FrameExit { frame: 16 },
+                MachOp::Ret,
+            ],
+            jump_tables: Vec::new(),
+            safepoints: Vec::new(),
+            regalloc: FuncRegAllocWitness {
+                func: FuncId(id),
+                frame_size: 16,
+                assignments: Vec::new(),
+            },
+            regalloc_source: RegAllocSource::Baseline,
+            prims: Vec::new(),
+        };
+
+        let prog = PhysMachProgram {
+            atom_table: alloc::vec![String::from("m"), String::from("f")],
+            functions: alloc::vec![make_framed(0), make_framed(1), make_framed(2), make_framed(3)],
+            exports: Vec::new(),
+            literals: Vec::new(),
+            on_load: Vec::new(),
+            records: Vec::new(),
+        };
+        let codes: Vec<super::super::FuncCode> = (0..prog.functions.len())
+            .map(|fi| encode_function_code(&prog, fi, false).expect("encode"))
+            .collect();
+        // With full reach, outlining shrinks `.text`.
+        let outlined_prog = assemble_code_with_reach(
+            &prog,
+            Target::LinuxAArch64,
+            codes.clone(),
+            super::super::PrimTable::build(&prog.functions).expect("prims"),
+            false,
+            None,
+            branch_islands::BRANCH_REACH,
+        )
+        .expect("assemble outlined");
+
+        // With a tight direct-reach budget (32 B < stub offset), closed-loop verification must
+        // reject the outlined layout and fall back to the exact un-outlined bytes.
+        let fallback_prog = assemble_code_with_reach(
+            &prog,
+            Target::LinuxAArch64,
+            codes.clone(),
+            super::super::PrimTable::build(&prog.functions).expect("prims"),
+            false,
+            None,
+            32,
+        )
+        .expect("assemble fallback");
+
+        let unoutlined_prog = match assemble_code_inner(
+            &prog,
+            Target::LinuxAArch64,
+            codes,
+            super::super::PrimTable::build(&prog.functions).expect("prims"),
+            false,
+            None,
+            false,
+            branch_islands::BRANCH_REACH,
+        )
+        .expect("assemble unoutlined")
+        {
+            Ok(prog) => prog,
+            Err(_) => panic!("unoutlined must succeed"),
+        };
+
+        assert!(outlined_prog.text.len() < unoutlined_prog.text.len());
+        assert_eq!(fallback_prog.text, unoutlined_prog.text);
+    }
+}

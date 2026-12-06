@@ -38,9 +38,12 @@ pub(crate) fn relax(
     prim_fixups: &mut [PrimFixup],
     long_kind: u8,
 ) -> Result<(), CompileError> {
-    relax_with_tbz(text, st, &[], table_offsets, relocs, prim_fixups, long_kind)
+    let _ = relax_with_tbz(text, st, &[], table_offsets, relocs, prim_fixups, long_kind)?;
+    Ok(())
 }
 
+/// Returns `Ok(true)` when no branch needed relaxation (all original instruction offsets remain
+/// intact), or `Ok(false)` when at least one conditional branch was expanded.
 pub(crate) fn relax_with_tbz(
     text: &mut Vec<u8>,
     st: &mut OpsState,
@@ -49,7 +52,7 @@ pub(crate) fn relax_with_tbz(
     relocs: &mut [Relocation],
     prim_fixups: &mut [PrimFixup],
     long_kind: u8,
-) -> Result<(), CompileError> {
+) -> Result<bool, CompileError> {
     let mut expanded = Vec::new();
     let mut pending = Vec::new();
     loop {
@@ -164,7 +167,7 @@ pub(crate) fn relax_with_tbz(
         let word = read_u32(text, pos as usize);
         patch_u32(text, pos as usize, (word & 0xFFF8_001F) | ((delta as u32 & 0x3FFF) << 5));
     }
-    Ok(())
+    Ok(expanded.is_empty())
 }
 
 #[cfg(test)]
