@@ -170,6 +170,9 @@ pub struct Port {
     name: String,
     bytes_in: AtomicU64,
     bytes_out: AtomicU64,
+    /// Cached immediate `erlang:port_get_data/1` value (e.g. `inet_tcp` atom), or `0` when
+    /// unset / non-immediate / closed (falls back to `st`). Updated only while holding `st`.
+    data_immed: AtomicU64,
     opts: PortOpts,
     inet: Option<Arc<Driver>>,
     st: Mutex<PortState>,
@@ -299,7 +302,25 @@ pub fn ports(p: &mut Process, _: &[Eterm]) -> crate::bif::BifResult {
 }
 
 pub fn get_data(p: &mut Process, args: &[Eterm]) -> crate::bif::BifResult {
-    let port = get(port_id(args[0])).ok_or_else(Exc::badarg)?;
+    let target = port_id(args[0]);
+    if !target.is_local_port() {
+        return Err(Exc::badarg());
+    }
+    let id = target.port_id();
+    let port = {
+        let shard = table()
+            .shard(id)
+            .read()
+            .unwrap_or_else(|e| e.into_inner());
+        let Some(port) = shard.get(&id) else {
+            return Err(Exc::badarg());
+        };
+        let cached = port.data_immed.load(Ordering::Acquire);
+        if cached != 0 {
+            return Ok(Eterm(cached));
+        }
+        port.clone()
+    };
     let state = port.st.lock().unwrap_or_else(|e| e.into_inner());
     if state.closed {
         return Err(Exc::badarg());
@@ -313,11 +334,17 @@ pub fn get_data(p: &mut Process, args: &[Eterm]) -> crate::bif::BifResult {
 pub fn set_data(_: &mut Process, args: &[Eterm]) -> crate::bif::BifResult {
     let port = get(port_id(args[0])).ok_or_else(Exc::badarg)?;
     let data = OwnedTerm::copy_of(args[1]);
+    let immed_raw = if data.term.is_immed() && !data.term.is_non_value() {
+        data.term.0
+    } else {
+        0
+    };
     let mut state = port.st.lock().unwrap_or_else(|e| e.into_inner());
     if state.closed {
         return Err(Exc::badarg());
     }
     state.data = Some(data);
+    port.data_immed.store(immed_raw, Ordering::Release);
     Ok(Eterm::TRUE)
 }
 
@@ -532,6 +559,7 @@ fn open_port_checked(p: &mut Process, name: Eterm, opts: Eterm) -> Result<Eterm,
         name: target,
         bytes_in: AtomicU64::new(0),
         bytes_out: AtomicU64::new(0),
+        data_immed: AtomicU64::new(0),
         opts: o,
         inet: None,
         st: Mutex::new(PortState {
@@ -571,6 +599,7 @@ fn open_fd_port(
         name,
         bytes_in: AtomicU64::new(0),
         bytes_out: AtomicU64::new(0),
+        data_immed: AtomicU64::new(0),
         opts: o,
         inet: None,
         st: Mutex::new(PortState {
@@ -607,6 +636,7 @@ fn open_ram_file(p: &mut Process, opts: PortOpts, name: String) -> Eterm {
         name,
         bytes_in: AtomicU64::new(0),
         bytes_out: AtomicU64::new(0),
+        data_immed: AtomicU64::new(0),
         opts,
         inet: None,
         st: Mutex::new(PortState {
@@ -632,6 +662,7 @@ fn insert_inet(owner: Eterm, init: impl FnOnce(Eterm) -> Arc<Driver>) -> Eterm {
         name: driver.name().to_owned(),
         bytes_in: AtomicU64::new(0),
         bytes_out: AtomicU64::new(0),
+        data_immed: AtomicU64::new(0),
         opts: PortOpts::default(),
         inet: Some(driver),
         st: Mutex::new(PortState::new(owner)),
@@ -1177,6 +1208,7 @@ fn close(pt: &Arc<Port>, reason: Eterm) {
         }
         st.closed = true;
         st.data = None;
+        pt.data_immed.store(0, Ordering::Release);
         st.ram_file = None;
         st.stdin = None;
         st.stdout = None;
@@ -1516,5 +1548,41 @@ mod tests {
                 low_buckets.len()
             );
         }
+    }
+
+    #[test]
+    fn port_data_immediate_cache_tracks_set_boxed_and_close() {
+        let mut proc = Process::new(
+            990_319,
+            crate::process::Entry::Rust(None),
+            crate::process::MIN_HEAP_SIZE,
+            crate::asm_ctx::alloc_stack(64 * 1024),
+        );
+        let pt = open_ram_file(&mut proc, PortOpts::default(), "ram_file".to_owned());
+
+        // Initially unset -> `undefined`.
+        assert_eq!(get_data(&mut proc, &[pt]).unwrap(), Eterm::UNDEFINED);
+
+        // Immediate atom -> cached lock-free path.
+        let inet_tcp = crate::atom!("inet_tcp");
+        assert_eq!(set_data(&mut proc, &[pt, inet_tcp]).unwrap(), Eterm::TRUE);
+        assert_eq!(get_data(&mut proc, &[pt]).unwrap(), inet_tcp);
+
+        // Boxed tuple -> clears immediate cache and returns copied tuple.
+        let tup = heap::make_tuple(&mut proc, &[Eterm::OK, Eterm::small(7)]);
+        assert_eq!(set_data(&mut proc, &[pt, tup]).unwrap(), Eterm::TRUE);
+        let got = get_data(&mut proc, &[pt]).unwrap();
+        assert!(got.is_tuple());
+        assert_eq!(got.tuple_elems()[0], Eterm::OK);
+        assert_eq!(got.tuple_elems()[1], Eterm::small(7));
+
+        // Back to immediate -> re-populates cache.
+        assert_eq!(set_data(&mut proc, &[pt, inet_tcp]).unwrap(), Eterm::TRUE);
+        assert_eq!(get_data(&mut proc, &[pt]).unwrap(), inet_tcp);
+
+        // Closing invalidates cache and rejects further `get_data`.
+        let port = get(pt).unwrap();
+        close(&port, crate::atom!("normal"));
+        assert!(get_data(&mut proc, &[pt]).is_err());
     }
 }
