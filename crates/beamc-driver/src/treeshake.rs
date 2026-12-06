@@ -4064,4 +4064,91 @@ mod tests {
         assert_eq!(report.kept_indices, vec![0, 1, 2, 3]);
         assert_eq!(report.pruned_names, vec!["unused_mod"]);
     }
+
+    #[test]
+    fn func_visited_consumed_then_escaping_keeps_returned_tags() {
+        let empty_summary = || FuncSummary {
+            local_calls: Vec::new(),
+            ext_calls: Vec::new(),
+            arity_calls: Vec::new(),
+            mod_fun_calls: Vec::new(),
+            value_atoms: Vec::new(),
+            returned_tags: Vec::new(),
+            registered_names: Vec::new(),
+            has_dynamic_register: false,
+            guarded_sends: Vec::new(),
+        };
+        let mk_mod = |name: &str, fns: Vec<(&str, u32, FuncSummary)>| {
+            let mut mfa_to_func: crate::FastMap<String, Vec<(u32, usize)>> = Default::default();
+            let mut exports = Vec::new();
+            let mut functions = Vec::new();
+            for (fi, (fname, arity, summary)) in fns.into_iter().enumerate() {
+                mfa_to_func
+                    .entry(fname.to_string())
+                    .or_default()
+                    .push((arity, fi));
+                exports.push((fi, fname.to_string(), arity));
+                functions.push(summary);
+            }
+            ModuleIndex {
+                name: name.to_string(),
+                has_functions: true,
+                fallback_atoms: Vec::new(),
+                functions,
+                mfa_to_func,
+                exports,
+                on_load: None,
+                exported_on_load: None,
+                record_default_atoms: Vec::new(),
+                record_default_exports: Vec::new(),
+            }
+        };
+        let cfg = TreeShakeConfig {
+            roots: Vec::new(),
+            entry_mfas: vec![("entry".into(), "main".into(), 0)],
+            keep_patterns: Vec::new(),
+            boot_etf: Vec::new(),
+            include_runtime_hooks: false,
+        };
+
+        // Case 1: `helper/0` is first reached with `tag_consumed = true`, then later reached with
+        // `tag_consumed = false`. The worklist dedup must still re-enqueue it so `returned_tags`
+        // (`tagged_mod`) is kept.
+        let mut f_main = empty_summary();
+        f_main.local_calls.push((1, true));
+        f_main.local_calls.push((2, false));
+        let mut f_helper = empty_summary();
+        f_helper.returned_tags.push("tagged_mod".into());
+        let mut f_caller = empty_summary();
+        f_caller.local_calls.push((1, false));
+
+        let modules = vec![
+            mk_mod(
+                "entry",
+                vec![("main", 0, f_main), ("helper", 0, f_helper), ("caller", 0, f_caller)],
+            ),
+            mk_mod("tagged_mod", vec![("f", 0, empty_summary())]),
+            mk_mod("unused_mod", vec![("f", 0, empty_summary())]),
+        ];
+        let (report, _) = tree_shake_indexed(modules, Vec::new(), &cfg, false).unwrap();
+        assert_eq!(report.kept_indices, vec![0, 1]);
+        assert_eq!(report.pruned_names, vec!["unused_mod"]);
+
+        // Case 2: Control — `helper/0` reached ONLY with `tag_consumed = true` prunes `tagged_mod`.
+        let mut f_main_only_consumed = empty_summary();
+        f_main_only_consumed.local_calls.push((1, true));
+        let mut f_helper_ctrl = empty_summary();
+        f_helper_ctrl.returned_tags.push("tagged_mod".into());
+        let modules_ctrl = vec![
+            mk_mod(
+                "entry",
+                vec![("main", 0, f_main_only_consumed), ("helper", 0, f_helper_ctrl)],
+            ),
+            mk_mod("tagged_mod", vec![("f", 0, empty_summary())]),
+            mk_mod("unused_mod", vec![("f", 0, empty_summary())]),
+        ];
+        let (report_ctrl, _) = tree_shake_indexed(modules_ctrl, Vec::new(), &cfg, false).unwrap();
+        assert_eq!(report_ctrl.kept_indices, vec![0]);
+        assert_eq!(report_ctrl.pruned_names, vec!["tagged_mod", "unused_mod"]);
+    }
 }
