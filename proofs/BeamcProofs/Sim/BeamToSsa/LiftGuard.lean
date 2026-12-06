@@ -733,6 +733,15 @@ def SourceProgram.fetch (program : SourceProgram) (point : Point) : Option Sourc
   | .reference old => (old.code point.modAtom)[point.pc]?.map SourceInstruction.reference
   | .extended _ code => (code point.modAtom)[point.pc]?
 
+theorem source_fetch_guard (runtime : Runtime World) (p : SourceProgram) (s : State World)
+    {instruction : SourceGuard} (fetched : p.fetch s.frame.point = some (.guard instruction)) :
+    sourceStep runtime p s = instruction.step runtime s := by
+  cases p with
+  | reference => simp [SourceProgram.fetch, Option.map_eq_some_iff] at fetched
+  | extended tables code =>
+    change (code s.currentModule)[s.frame.point.pc]? = some (.guard instruction) at fetched
+    simp only [sourceStep, fetched]
+
 theorem source_fetch_data (runtime : Runtime World) (p : SourceProgram) (state : State World)
     {instruction : SourceData} (fetched : p.fetch state.frame.point = some (.data instruction)) :
     sourceStep runtime p state = instruction.step state := by

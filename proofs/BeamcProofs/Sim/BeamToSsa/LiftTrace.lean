@@ -110,7 +110,7 @@ theorem production_closure_name
     (LiftSourceNames.canonicalModules names raw).fetch ⟨mc.mod_atom.val, pc⟩ =
       some (.reference (.exec (.makeFun (.local mc.mod_atom.val callee.val arity)) args [dst])) := by
   have sourceIsInput := LiftProgram.prepared_program (deferOnLoad := false) prepared
-  obtain ⟨_, namesAt, fetchAt⟩ := LiftSourceNames.project_module_at allProjected
+  obtain ⟨_, _, namesAt, fetchAt⟩ := LiftSourceNames.project_module_at allProjected
     (sourceIsInput.symm ▸ moduleAt) contextAt named sourceProjected forward backward
   apply LiftSourceNames.canonical_make_fun (fetched := (fetchAt pc).trans fetch)
   rw [namesAt]
