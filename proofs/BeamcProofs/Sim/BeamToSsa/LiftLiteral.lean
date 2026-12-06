@@ -1851,7 +1851,7 @@ theorem const_atom_relocated {base delta atom : U32} {source shifted after moved
   emit_constant_relocated (constant := .Atom atom) (relocated := .Atom atom)
     paired (fun _ => rfl) run movedRun
 
-private theorem small_constant_relocated {base delta : U32} {source shifted after shiftedAfter : FnLift}
+theorem small_constant_relocated {base delta : U32} {source shifted after shiftedAfter : FnLift}
     {value : I64} {id shiftedId : ssa.ValId}
     (state : RelatedStates base delta source shifted)
     (run : FnLift.const_small source value = ok (id, after))
@@ -7111,7 +7111,7 @@ private def readGuardKeys (state : FnLift) (input : LiftInput) (args : Slice bea
   let keys ← BeamcCore.Lift.ssa.lift.list_of operand
   FnLift.read_list state input keys index
 
-private def finishGuard (state : FnLift) (input : LiftInput) (args : Slice beam.BeamArg)
+def finishGuard (state : FnLift) (input : LiftInput) (args : Slice beam.BeamArg)
     (index : Usize) (op : ssa.PrimOp) (operands : alloc.vec.Vec ssa.ValId) : LiftResult Unit := do
   let failArg ← Slice.index_usize args 0#usize
   let label ← BeamcCore.Lift.ssa.lift.label_of failArg
@@ -7232,7 +7232,7 @@ private theorem read_guard_atom_agrees {input shiftedInput : LiftInput} {source 
     obtain ⟨_, _, impossible⟩ := (bind_eq_ok _ _ _).mp read
     cases Result.ok_injective impossible
 
-private theorem finish_guard_relocated {base delta : U32} {source shifted after movedAfter : FnLift}
+theorem finish_guard_relocated {base delta : U32} {source shifted after movedAfter : FnLift}
     {input shiftedInput : LiftInput} {args : Slice beam.BeamArg} {index : Usize}
     {op : ssa.PrimOp} {operands : alloc.vec.Vec ssa.ValId}
     (related : RelatedStates base delta source shifted) (sameCode : input.m = shiftedInput.m)

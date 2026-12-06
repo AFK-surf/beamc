@@ -7,18 +7,6 @@ open BeamcCore.Lift.ssa.lift (FnLift LiftInput)
 open BeamcProofs.Ssa (bind_eq_ok)
 open BeamcProofs.Opt.Extracted
 
-private theorem relocating_state {base delta : U32} {left right : FnLift → Result FnLift}
-    {next movedNext : FnLift → LiftResult α}
-    (first : ∀ {source shifted after movedAfter}, RelatedStates base delta source shifted →
-      left source = ok after → right shifted = ok movedAfter → RelatedStates base delta after movedAfter)
-    (rest : RelocatingStep base delta next movedNext) :
-    RelocatingStep base delta (fun state => Std.bind (left state) next)
-      (fun state => Std.bind (right state) movedNext) := by
-  intro _ _ _ _ _ _ paired run movedRun
-  obtain ⟨_, leftRun, continued⟩ := (bind_eq_ok _ _ _).mp run
-  obtain ⟨_, rightRun, movedContinued⟩ := (bind_eq_ok _ _ _).mp movedRun
-  exact rest (first paired leftRun rightRun) continued movedContinued
-
 private def emitSend (state : FnLift) (input : LiftInput) (dst pid msg : ssa.ValId)
     (edge : Option ssa.BlockId) : Result FnLift :=
   match edge with
