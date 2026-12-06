@@ -12,4 +12,5 @@ exec clang \
     -B"${OPENBSD_SYSROOT}/usr/lib" \
     -L"${OPENBSD_SYSROOT}/usr/lib" \
     -Wl,-z,nobtcfi \
+    -Wl,--no-execute-only \
     "$@"
