@@ -806,6 +806,7 @@ fn is_literal_chain(addr: usize, mut area: Option<&LiteralArea>) -> bool {
     false
 }
 
+#[cfg(test)]
 #[inline]
 fn lookup_literal_slots(
     addr: usize,
@@ -830,18 +831,73 @@ fn lookup_literal_slots(
 }
 
 #[inline]
+fn is_literal_in_bounds(addr: usize) -> bool {
+    let e0 = INLINE_LITERALS[0].1.load(Ordering::Acquire);
+    if e0 != 0 && addr >= INLINE_LITERALS[0].0.load(Ordering::Relaxed) && addr < e0 {
+        return true;
+    }
+    let e1 = INLINE_LITERALS[1].1.load(Ordering::Acquire);
+    if e1 != 0 && addr >= INLINE_LITERALS[1].0.load(Ordering::Relaxed) && addr < e1 {
+        return true;
+    }
+    let overflow = LITERALS.load(Ordering::Acquire);
+    if overflow.is_null() {
+        return false;
+    }
+    is_literal_chain(addr, unsafe { overflow.as_ref() })
+}
+
+#[inline]
 pub fn is_literal(addr: usize) -> bool {
     let max = LITERAL_MAX.load(Ordering::Acquire);
     let min = LITERAL_MIN.load(Ordering::Acquire);
     if addr >= max || addr < min {
         return false;
     }
-    let e0 = INLINE_LITERALS[0].1.load(Ordering::Acquire);
-    let s0 = if e0 != 0 { INLINE_LITERALS[0].0.load(Ordering::Relaxed) } else { 0 };
-    let e1 = INLINE_LITERALS[1].1.load(Ordering::Acquire);
-    let s1 = if e1 != 0 { INLINE_LITERALS[1].0.load(Ordering::Relaxed) } else { 0 };
-    let overflow = unsafe { LITERALS.load(Ordering::Acquire).as_ref() };
-    lookup_literal_slots(addr, min, max, [(s0, e0), (s1, e1)], overflow)
+    is_literal_in_bounds(addr)
+}
+
+/// Read-only bounding-box snapshot of registered literal ranges for a single term traversal.
+///
+/// Any term already held by the caller can only reference literal areas whose
+/// `register_literal` published with `Release` before the term was constructed,
+/// so capturing `(min, span)` once with `Acquire` at traversal entry rejects
+/// non-literal heap pointers in two register instructions without per-child
+/// atomic loads, falling back to `is_literal_in_bounds` only when an address
+/// lies within `[min, max)`.
+#[derive(Clone, Copy)]
+struct LiteralSnapshot {
+    min: usize,
+    span: usize,
+}
+
+impl LiteralSnapshot {
+    #[inline(always)]
+    fn capture() -> Self {
+        let max = LITERAL_MAX.load(Ordering::Acquire);
+        let min = LITERAL_MIN.load(Ordering::Acquire);
+        if max <= min {
+            Self { min: 0, span: 0 }
+        } else {
+            Self {
+                min,
+                span: max - min,
+            }
+        }
+    }
+
+    #[inline(always)]
+    fn is_literal(&self, addr: usize) -> bool {
+        if addr.wrapping_sub(self.min) >= self.span {
+            return false;
+        }
+        is_literal_in_bounds(addr)
+    }
+
+    #[inline(always)]
+    fn needs_copy(&self, t: Eterm) -> bool {
+        (t.is_cons() || t.is_boxed()) && !self.is_literal(t.ptr_addr())
+    }
 }
 
 #[cfg(test)]
@@ -1315,50 +1371,54 @@ enum SizeFrame {
 
 /// Number of words `copy_term` will allocate for `t` (no sharing preservation).
 pub fn size_of_term(t: Eterm) -> usize {
-    size_term_from(t, 0)
+    if !t.is_cons() && !t.is_boxed() {
+        return 0;
+    }
+    let lits = LiteralSnapshot::capture();
+    size_term_from(t, 0, &lits)
 }
 
 #[inline]
-fn size_term_from(t: Eterm, mut total: usize) -> usize {
-    if !needs_copy(t) {
+fn size_term_from(t: Eterm, mut total: usize, lits: &LiteralSnapshot) -> usize {
+    if !lits.needs_copy(t) {
         return total;
     }
     if t.is_cons() {
         let mut list = t;
         loop {
-            if needs_copy(list.head()) {
-                return size_compound(list, &[], total);
+            if lits.needs_copy(list.head()) {
+                return size_compound(list, &[], total, lits);
             }
             total += 2;
             list = list.tail();
-            if !needs_copy(list) {
+            if !lits.needs_copy(list) {
                 return total;
             }
             if !list.is_cons() {
-                return size_boxed(list, total);
+                return size_boxed(list, total, lits);
             }
         }
     }
-    size_boxed(t, total)
+    size_boxed(t, total, lits)
 }
 
 #[inline]
-fn size_boxed(t: Eterm, total: usize) -> usize {
+fn size_boxed(t: Eterm, total: usize, lits: &LiteralSnapshot) -> usize {
     let header = t.header();
-    size_children(boxed_children(t, header), total + 1 + header_arity(header))
+    size_children(boxed_children(t, header), total + 1 + header_arity(header), lits)
 }
 
 #[inline]
-fn size_children(mut children: &'static [u64], mut total: usize) -> usize {
+fn size_children(mut children: &'static [u64], mut total: usize, lits: &LiteralSnapshot) -> usize {
     while let Some((&word, rest)) = children.split_first() {
         let child = Eterm(word);
-        if needs_copy(child) {
+        if lits.needs_copy(child) {
             if child.is_cons() {
-                return size_compound(child, rest, total);
+                return size_compound(child, rest, total, lits);
             }
             let header = child.header();
             if !boxed_child_words(header).is_empty() {
-                return size_compound(child, rest, total);
+                return size_compound(child, rest, total, lits);
             }
             total += 1 + header_arity(header);
         }
@@ -1368,16 +1428,21 @@ fn size_children(mut children: &'static [u64], mut total: usize) -> usize {
 }
 
 #[inline(never)]
-fn size_compound(t: Eterm, mut siblings: &'static [u64], mut total: usize) -> usize {
+fn size_compound(
+    t: Eterm,
+    mut siblings: &'static [u64],
+    mut total: usize,
+    lits: &LiteralSnapshot,
+) -> usize {
     let mut stack = term::InlineStack::new();
     let mut cur = t;
     loop {
-        if needs_copy(cur) {
+        if lits.needs_copy(cur) {
             if cur.is_cons() {
                 total += 2;
                 let head = cur.head();
                 let tail = cur.tail();
-                if needs_copy(head) {
+                if lits.needs_copy(head) {
                     // Immediate tails need no space and no continuation.
                     if tail.is_cons() || tail.is_boxed() {
                         if !siblings.is_empty() {
@@ -1503,6 +1568,23 @@ pub(crate) fn copy_shallow<A: TermAlloc + ?Sized>(t: Eterm, a: &mut A) -> Eterm 
     if !needs_copy(t) {
         return t;
     }
+    copy_shallow_unchecked(t, a)
+}
+
+#[inline(always)]
+fn copy_shallow_with<A: TermAlloc + ?Sized>(
+    t: Eterm,
+    a: &mut A,
+    lits: &LiteralSnapshot,
+) -> Eterm {
+    if !lits.needs_copy(t) {
+        return t;
+    }
+    copy_shallow_unchecked(t, a)
+}
+
+#[inline(always)]
+fn copy_shallow_unchecked<A: TermAlloc + ?Sized>(t: Eterm, a: &mut A) -> Eterm {
     unsafe {
         if t.is_cons() {
             let p = a.alloc_words(2);
@@ -1535,10 +1617,27 @@ pub(crate) unsafe fn scan_range_with<F: FnMut(&mut u64)>(
     while p < to {
         let w = *p;
         if is_header_word(w) {
-            for i in boxed_child_words(w) {
-                fix(&mut *p.add(1 + i));
+            let arity = header_arity(w);
+            let subtag = header_subtag(w);
+            if subtag == abi::HDR_TUPLE {
+                let mut child = p.add(1);
+                let end = child.add(arity);
+                while child < end {
+                    fix(&mut *child);
+                    child = child.add(1);
+                }
+            } else {
+                let slots = boxed_child_words(w);
+                if !slots.is_empty() {
+                    let mut child = p.add(1 + slots.start);
+                    let end = p.add(1 + slots.end);
+                    while child < end {
+                        fix(&mut *child);
+                        child = child.add(1);
+                    }
+                }
             }
-            p = p.add(1 + header_arity(w));
+            p = p.add(1 + arity);
         } else {
             fix(&mut *p);
             p = p.add(1);
@@ -1556,31 +1655,35 @@ pub(crate) unsafe fn scan_range(from: *mut u64, to: *mut u64, fix: &mut dyn FnMu
 
 /// Deep-copies `t` into a single pre-sized fragment.
 pub fn copy_to_frag(t: Eterm) -> (Eterm, HeapFrag) {
-    if !needs_copy(t) {
+    if !t.is_cons() && !t.is_boxed() {
         return (t, HeapFrag::new());
     }
-    if let Some(rest) = linear_cons_rest(t) {
-        return copy_to_frag_sized(t, size_term_from(rest, 4));
+    let lits = LiteralSnapshot::capture();
+    if !lits.needs_copy(t) {
+        return (t, HeapFrag::new());
     }
-    plan_fragment_copy(t)
+    if let Some(rest) = linear_cons_rest(t, &lits) {
+        return copy_to_frag_sized(t, size_term_from(rest, 4, &lits), &lits);
+    }
+    plan_fragment_copy(t, &lits)
 }
 
 /// Two consecutive copied cons cells with shared or immediate heads can use
 /// the existing linear sizer without storing a plan entry for each cell.
 #[inline]
-fn linear_cons_rest(t: Eterm) -> Option<Eterm> {
-    if t.is_cons() && !needs_copy(t.head()) {
+fn linear_cons_rest(t: Eterm, lits: &LiteralSnapshot) -> Option<Eterm> {
+    if t.is_cons() && !lits.needs_copy(t.head()) {
         let next = t.tail();
-        if next.is_cons() && needs_copy(next) && !needs_copy(next.head()) {
+        if next.is_cons() && lits.needs_copy(next) && !lits.needs_copy(next.head()) {
             return Some(next.tail());
         }
     }
     None
 }
 
-fn copy_to_frag_sized(t: Eterm, size: usize) -> (Eterm, HeapFrag) {
+fn copy_to_frag_sized(t: Eterm, size: usize, lits: &LiteralSnapshot) -> (Eterm, HeapFrag) {
     let mut frag = HeapFrag::with_capacity(size);
-    let root = copy_sized_term(t, &mut frag, size);
+    let root = copy_sized_term_with(t, &mut frag, size, lits);
     debug_assert_eq!(frag.used_words(), size);
     (root, frag)
 }
@@ -1589,15 +1692,15 @@ fn copy_to_frag_sized(t: Eterm, size: usize) -> (Eterm, HeapFrag) {
 /// the exact space is reserved, the copy can install references without walking
 /// or reclassifying children again. If the plan fills, finish sizing only the
 /// child ranges it has not visited, then use the streaming copier.
-fn plan_fragment_copy(t: Eterm) -> (Eterm, HeapFrag) {
+fn plan_fragment_copy(t: Eterm, lits: &LiteralSnapshot) -> (Eterm, HeapFrag) {
     use core::mem::MaybeUninit;
 
     // Match the fragment pool ceiling so medium-sized OTP/broker messages
-    // (tuples/records/maps with up to 64 sub-objects, including embedded short lists)
+    // (tuples/records/maps with up to 128 sub-objects, including embedded short lists)
     // copy in a single pass instead of overflowing to two-pass `size_compound` + `copy_sized_term`.
     const MAX_WORDS: usize = FRAG_POOL_MAX_WORDS;
     const _: () = assert!(MAX_WORDS <= u16::MAX as usize);
-    const MAX_ENTRIES: usize = 64;
+    const MAX_ENTRIES: usize = 128;
 
     #[derive(Clone, Copy)]
     struct Object {
@@ -1630,7 +1733,7 @@ fn plan_fragment_copy(t: Eterm) -> (Eterm, HeapFrag) {
 
     let root_words = object_words(t);
     if root_words > MAX_WORDS {
-        return copy_to_frag_sized(t, size_children(object_children(t).0, root_words));
+        return copy_to_frag_sized(t, size_children(object_children(t).0, root_words, lits), lits);
     }
     let mut entries = [MaybeUninit::<Object>::uninit(); MAX_ENTRIES];
     entries[0].write(Object {
@@ -1648,7 +1751,7 @@ fn plan_fragment_copy(t: Eterm) -> (Eterm, HeapFrag) {
         let (children, first_slot) = object_children(entry.term);
         for (slot, &word) in children.iter().enumerate() {
             let child = Eterm(word);
-            if !needs_copy(child) {
+            if !lits.needs_copy(child) {
                 continue;
             }
             let next_words = object_words(child);
@@ -1664,15 +1767,15 @@ fn plan_fragment_copy(t: Eterm) -> (Eterm, HeapFrag) {
                 tail += 1;
                 continue;
             }
-            words = size_children(object_children(child).0, words);
+            words = size_children(object_children(child).0, words, lits);
             // Earlier slots and queued object headers are already counted.
-            words = size_children(&children[slot + 1..], words);
+            words = size_children(&children[slot + 1..], words, lits);
             for queued in &entries[head + 1..tail] {
                 // SAFETY: all entries before tail have been initialized.
                 let queued = unsafe { queued.assume_init_read() };
-                words = size_children(object_children(queued.term).0, words);
+                words = size_children(object_children(queued.term).0, words, lits);
             }
-            return copy_to_frag_sized(t, words);
+            return copy_to_frag_sized(t, words, lits);
         }
         head += 1;
     }
@@ -1712,14 +1815,31 @@ fn plan_fragment_copy(t: Eterm) -> (Eterm, HeapFrag) {
 /// whole copy (pre-size it with [`size_of_term`]), which both fragments and process heaps do
 /// once capacity is reserved.
 pub fn copy_term<A: TermAlloc + ?Sized>(t: Eterm, a: &mut A) -> Eterm {
-    if !needs_copy(t) {
+    if !t.is_cons() && !t.is_boxed() {
         return t;
     }
-    copy_sized_term(t, a, size_of_term(t))
+    let lits = LiteralSnapshot::capture();
+    if !lits.needs_copy(t) {
+        return t;
+    }
+    copy_sized_term_with(t, a, size_term_from(t, 0, &lits), &lits)
 }
 
 /// Copies a term using the exact word count returned by `size_of_term`.
 pub(crate) fn copy_sized_term<A: TermAlloc + ?Sized>(t: Eterm, a: &mut A, size: usize) -> Eterm {
+    if size == 0 {
+        return t;
+    }
+    let lits = LiteralSnapshot::capture();
+    copy_sized_term_with(t, a, size, &lits)
+}
+
+fn copy_sized_term_with<A: TermAlloc + ?Sized>(
+    t: Eterm,
+    a: &mut A,
+    size: usize,
+    lits: &LiteralSnapshot,
+) -> Eterm {
     if size == 0 {
         return t;
     }
@@ -1731,7 +1851,7 @@ pub(crate) fn copy_sized_term<A: TermAlloc + ?Sized>(t: Eterm, a: &mut A, size: 
         remaining: size,
         alloc: a,
     };
-    let root = copy_shallow(t, &mut bump);
+    let root = copy_shallow_with(t, &mut bump, lits);
     unsafe {
         let mut scan = base;
         while scan < bump.cur {
@@ -1752,7 +1872,7 @@ pub(crate) fn copy_sized_term<A: TermAlloc + ?Sized>(t: Eterm, a: &mut A, size: 
             for slot in children {
                 let child = Eterm(*slot);
                 if !child.is_immed() {
-                    *slot = copy_shallow(child, &mut bump).0;
+                    *slot = copy_shallow_with(child, &mut bump, lits).0;
                 }
             }
         }
@@ -2075,7 +2195,8 @@ mod tests {
             deep_tail,
             nested,
         ] {
-            let expected = size_compound(root, &[], 0);
+            let lits = LiteralSnapshot::capture();
+            let expected = size_compound(root, &[], 0, &lits);
             assert_eq!(size_of_term(root), expected);
             let (copy, frag) = copy_to_frag(root);
             assert_eq!(frag.used_words(), expected);
@@ -2179,11 +2300,12 @@ mod tests {
                 )
             })
             .collect();
+        let lits = LiteralSnapshot::capture();
         let medium = make_tuple(&mut src, &medium_elems);
-        let medium_words = size_compound(medium, &[], 0);
+        let medium_words = size_compound(medium, &[], 0, &lits);
         assert!((65..=256).contains(&medium_words));
 
-        // 70 nested 2-tuples (>64 objects): exercises the entry-count overflow fallback.
+        // 70 nested 2-tuples (>64 objects): stays on the single-pass 128-entry plan.
         let many_elems: Vec<Eterm> = (0..70)
             .map(|i| make_tuple(&mut src, &[Eterm::small(i), Eterm::small(-i)]))
             .collect();
@@ -2201,10 +2323,15 @@ mod tests {
             .map(|i| make_tuple(&mut src, &[Eterm::small(i); 8]))
             .collect();
         let large_words = make_tuple(&mut src, &large_elems);
-        assert!(size_compound(large_words, &[], 0) > 256);
+        assert!(size_compound(large_words, &[], 0, &lits) > 256);
 
-        for root in [medium, with_list, many_objs, large_words] {
-            let expected = size_compound(root, &[], 0);
+        // 160 nested 1-tuples (>128 objects): exercises the entry-count overflow fallback.
+        let leaf = make_tuple(&mut src, &[Eterm::small(7)]);
+        let plan_96 = make_tuple(&mut src, &vec![leaf; 96]);
+        let over_160 = make_tuple(&mut src, &vec![leaf; 160]);
+
+        for root in [medium, with_list, many_objs, large_words, plan_96, over_160] {
+            let expected = size_compound(root, &[], 0, &lits);
             assert_eq!(size_of_term(root), expected);
             let (copy, frag) = copy_to_frag(root);
             assert_eq!(frag.used_words(), expected);
