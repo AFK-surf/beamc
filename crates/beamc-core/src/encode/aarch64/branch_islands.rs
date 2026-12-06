@@ -259,6 +259,8 @@ pub(super) fn resolve(
     }
     boundaries.push(xret);
     boundaries.push(e.pos());
+    boundaries.sort_unstable();
+    boundaries.dedup();
     let p = plan(&boundaries, fixups, layouts)?;
     insert(e, &p, layouts)?;
 

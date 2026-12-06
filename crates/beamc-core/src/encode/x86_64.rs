@@ -1561,7 +1561,8 @@ pub(super) fn assemble_code_with_entries(
     needed_xentries: Option<&[bool]>,
 ) -> Result<CompiledProgram, CompileError> {
     let outline_pool = super::native::x64_outline::outline_program(&mut codes)?;
-    let a = super::assemble_functions(codes, [0xCC, 0xCC, 0xCC, 0xCC]);
+    let text_order = super::compute_text_order(&codes, prog);
+    let a = super::assemble_functions_ordered(codes, [0xCC, 0xCC, 0xCC, 0xCC], &text_order);
     let layouts = a.layouts;
     let metas = a.metas;
     let mut e = X86Emitter::new();

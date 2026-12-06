@@ -141,7 +141,7 @@ pub(super) fn pack_literals(
         fingerprints[obj.word] = (depth, hash);
         order.push((depth, hash, i));
     }
-    order.sort_unstable_by_key(|&(depth, hash, _)| (depth, hash));
+    order.sort_unstable_by_key(|&(depth, hash, index)| (depth, hash, index));
 
     let ro_base = rodata.len() as u32;
     let rel_base = relro.len() as u32;
@@ -155,9 +155,88 @@ pub(super) fn pack_literals(
             readonly: false,
         },
     );
+
+    // Phase 1: deduplicate pure leaves (`fixups.is_empty()`, `depth == 0`) by `(hash, content)`,
+    // then emit unique leaves into `.rodata` in ascending first-occurrence (module/function) order.
+    // This preserves exact hash-consing deduplication while clustering boot/runtime leaves onto
+    // contiguous 4 KiB pages instead of scattering them randomly by 64-bit hash.
+    let mut leaf_canon: Vec<usize> = Vec::new();
+    leaf_canon.resize(objects.len(), usize::MAX);
+    let mut unique_leaves: Vec<usize> = Vec::new();
+    let mut oi = 0;
+    while oi < order.len() {
+        let (depth, hash, _) = order[oi];
+        if depth != 0 {
+            break;
+        }
+        let mut group_end = oi + 1;
+        while group_end < order.len() && order[group_end].0 == 0 && order[group_end].1 == hash {
+            group_end += 1;
+        }
+        let mut group_canons: Vec<usize> = Vec::new();
+        let mut gi = oi;
+        while gi < group_end {
+            let index = order[gi].2;
+            let obj = &objects[index];
+            if obj.fixups.is_empty() {
+                let mut found_canon = usize::MAX;
+                let mut ci = 0;
+                while ci < group_canons.len() {
+                    let canon = group_canons[ci];
+                    let old = &objects[canon];
+                    if obj.tag == old.tag
+                        && input.words[obj.word..obj.end] == input.words[old.word..old.end]
+                    {
+                        found_canon = canon;
+                        break;
+                    }
+                    ci += 1;
+                }
+                if found_canon != usize::MAX {
+                    leaf_canon[index] = found_canon;
+                } else {
+                    leaf_canon[index] = index;
+                    group_canons.push(index);
+                    unique_leaves.push(index);
+                }
+            }
+            gi += 1;
+        }
+        oi = group_end;
+    }
+    unique_leaves.sort_unstable();
+    let mut ui = 0;
+    while ui < unique_leaves.len() {
+        let index = unique_leaves[ui];
+        let obj = &objects[index];
+        let offset = rodata.len() as u32 - ro_base;
+        let mut w = obj.word;
+        while w < obj.end {
+            put_u64(rodata, input.words[w]);
+            w += 1;
+        }
+        references[obj.word] = LiteralRef {
+            offset: offset + obj.tag,
+            readonly: true,
+        };
+        ui += 1;
+    }
+    let mut li = 0;
+    while li < leaf_canon.len() {
+        let canon = leaf_canon[li];
+        if canon != usize::MAX && canon != li {
+            references[objects[li].word] = references[objects[canon].word];
+        }
+        li += 1;
+    }
+
+    // Phase 2: deduplicate and emit pointer-bearing objects (`!fixups.is_empty()`) in depth order.
     let mut previous: Option<(u32, u64, usize)> = None;
     for (depth, hash, index) in order {
         let obj = &objects[index];
+        if obj.fixups.is_empty() {
+            continue;
+        }
         let found = match previous {
             Some((d, h, last)) if d == depth && h == hash => {
                 let old = &objects[last];
@@ -185,15 +264,6 @@ pub(super) fn pack_literals(
         };
         let reference = if let Some(reference) = found {
             reference
-        } else if obj.fixups.is_empty() {
-            let offset = rodata.len() as u32 - ro_base;
-            for &word in &input.words[obj.word..obj.end] {
-                put_u64(rodata, word);
-            }
-            LiteralRef {
-                offset: offset + obj.tag,
-                readonly: true,
-            }
         } else {
             let offset = packed.words * 8;
             let mut fixups = input.relocs[obj.fixups.clone()].iter().peekable();
