@@ -580,6 +580,9 @@ fn e2e_cli_executable_cache_hits_only_on_identical_inputs() {
             // hosts where RELR is enabled by default (ld.lld + glibc >= 2.36), while hosts
             // without default RELR emit the identical linker command and rightly hit.
             "--no-pack-relative-relocs" => assert!(object_hit, "{flags:?}: {note}"),
+            // Compile flag: the object cache must miss; the content-addressed link cache
+            // may legitimately hit if a trivial fixture emits identical `.o` bytes.
+            "--no-opt" => assert!(!object_hit, "{flags:?}: {note}"),
             _ => assert!(!object_hit && !link_hit, "{flags:?}: {note}"),
         }
     }
@@ -2129,4 +2132,453 @@ fn standalone_os_signal_default_and_lifecycle() {
     send_sig(child.id(), "-TERM");
     let status = wait_within(&mut child, Duration::from_secs(2));
     assert_eq!(status.signal(), Some(15), "restored default SIGTERM: {status:?}");
+}
+
+#[test]
+fn csr_gc_yield_tailcall_and_exception_e2e() {
+    use beamc_core::abi::GcLocKind;
+    use beamc_core::abi_names::WELL_KNOWN_ATOM_NAMES;
+    use beamc_core::ssa::{
+        BlockId, CallConv, FuncId, PrimOp, SsaBlock, SsaFunction, SsaInstr, SsaProgram, SsaTerm,
+        ValId, ValType,
+    };
+    use beamc_core::witness::ProgramWitness;
+
+    let mut atom_table: Vec<String> = WELL_KNOWN_ATOM_NAMES
+        .iter()
+        .map(|s| (*s).to_owned())
+        .collect();
+    let mut atom = |name: &str| -> u32 {
+        if let Some(pos) = atom_table.iter().position(|a| a == name) {
+            pos as u32
+        } else {
+            let id = atom_table.len() as u32;
+            atom_table.push(name.to_owned());
+            id
+        }
+    };
+    let m_mod = atom("csr_e2e");
+    let f_main = atom("main");
+    let f_churn = atom("churn");
+    let f_leaf = atom("tail_leaf");
+    let f_mid = atom("tail_mid");
+    let f_deep = atom("deep_frame");
+    let f_boom = atom("boom_inner");
+    let m_erl = atom("erlang");
+    let f_disp = atom("display");
+    let f_gc = atom("garbage_collect");
+    let a_ok = atom("ok");
+    let a_caught = atom("caught");
+
+    // f1: churn(n) -> if n == 0 { garbage_collect(); ok } else { _ = {n, n, n}; churn(n - 1) }
+    // Forces both moving GC and preemptive beamrt_yield reduction exhaustion.
+    let f1 = SsaFunction {
+        id: FuncId(1),
+        mod_atom: m_mod,
+        fun_atom: f_churn,
+        arity: 1,
+        conv: CallConv::Boxed,
+        param_types: vec![ValType::Term],
+        ret_types: vec![ValType::Term],
+        val_types: vec![
+            ValType::Term, // v0: n
+            ValType::Term, // v1: 0
+            ValType::Bool, // v2: n == 0
+            ValType::Term, // v3: gc_ret
+            ValType::Term, // v4: ok
+            ValType::Term, // v5: garbage tuple {n, n, n}
+            ValType::Term, // v6: 1
+            ValType::Term, // v7: n - 1
+        ],
+        blocks: vec![
+            SsaBlock {
+                id: BlockId(0),
+                params: vec![ValId(0)],
+                instrs: vec![
+                    SsaInstr::ConstSmall { dst: ValId(1), val: 0 },
+                    SsaInstr::CmpEq { dst: ValId(2), lhs: ValId(0), rhs: ValId(1) },
+                ],
+                term: SsaTerm::Branch {
+                    cond: ValId(2),
+                    then_bb: BlockId(1),
+                    then_args: vec![],
+                    else_bb: BlockId(2),
+                    else_args: vec![],
+                },
+            },
+            SsaBlock {
+                id: BlockId(1),
+                params: vec![],
+                instrs: vec![
+                    SsaInstr::CallBif {
+                        dst: ValId(3),
+                        mod_atom: m_erl,
+                        fun_atom: f_gc,
+                        args: vec![],
+                        exc: None,
+                    },
+                    SsaInstr::ConstAtom { dst: ValId(4), atom_id: a_ok },
+                ],
+                term: SsaTerm::Return(vec![ValId(4)]),
+            },
+            SsaBlock {
+                id: BlockId(2),
+                params: vec![],
+                instrs: vec![
+                    SsaInstr::MakeTuple {
+                        dst: ValId(5),
+                        elems: vec![ValId(0), ValId(0), ValId(0)],
+                        stack_alloc: false,
+                    },
+                    SsaInstr::ConstSmall { dst: ValId(6), val: 1 },
+                    SsaInstr::Sub {
+                        dst: ValId(7),
+                        lhs: ValId(0),
+                        rhs: ValId(6),
+                        overflow: None,
+                    },
+                ],
+                term: SsaTerm::TailCallDirect {
+                    callee: FuncId(1),
+                    args: vec![ValId(7)],
+                },
+            },
+        ],
+    };
+
+    // f2: tail_leaf(a, b, c) -> {a, b, c}
+    let f2 = SsaFunction {
+        id: FuncId(2),
+        mod_atom: m_mod,
+        fun_atom: f_leaf,
+        arity: 3,
+        conv: CallConv::Boxed,
+        param_types: vec![ValType::Term, ValType::Term, ValType::Term],
+        ret_types: vec![ValType::Term],
+        val_types: vec![ValType::Term; 4],
+        blocks: vec![SsaBlock {
+            id: BlockId(0),
+            params: vec![ValId(0), ValId(1), ValId(2)],
+            instrs: vec![SsaInstr::MakeTuple {
+                dst: ValId(3),
+                elems: vec![ValId(0), ValId(1), ValId(2)],
+                stack_alloc: false,
+            }],
+            term: SsaTerm::Return(vec![ValId(3)]),
+        }],
+    };
+
+    // f3: tail_mid(a, b, c) -> t = {a, b}; churn(500); TailCallDirect tail_leaf(t, b, c)
+    // Keeps t, b, c live across churn(500) in CSRs, then restores CSRs before TailCallDirect.
+    let f3 = SsaFunction {
+        id: FuncId(3),
+        mod_atom: m_mod,
+        fun_atom: f_mid,
+        arity: 3,
+        conv: CallConv::Boxed,
+        param_types: vec![ValType::Term, ValType::Term, ValType::Term],
+        ret_types: vec![ValType::Term],
+        val_types: vec![ValType::Term; 6],
+        blocks: vec![SsaBlock {
+            id: BlockId(0),
+            params: vec![ValId(0), ValId(1), ValId(2)],
+            instrs: vec![
+                SsaInstr::MakeTuple {
+                    dst: ValId(3),
+                    elems: vec![ValId(0), ValId(1)],
+                    stack_alloc: false,
+                },
+                SsaInstr::ConstSmall { dst: ValId(4), val: 500 },
+                SsaInstr::CallDirect {
+                    dsts: vec![ValId(5)],
+                    callee: FuncId(1),
+                    args: vec![ValId(4)],
+                    exc: None,
+                },
+            ],
+            term: SsaTerm::TailCallDirect {
+                callee: FuncId(2),
+                args: vec![ValId(3), ValId(1), ValId(2)],
+            },
+        }],
+    };
+
+    // f4: deep_frame(depth, tag) ->
+    //   p1 = {depth, tag}; p2 = {tag, depth}; p3 = {p1, p2};
+    //   if depth == 0 { churn(6000); tail_mid(p1, p2, p3) }
+    //   else { res = deep_frame(depth - 1, tag); {depth, p1, p2, res} }
+    // Keeps 3 heap tuples live in CSRs across 4+ stacked frames while moving GC + yield run.
+    let f4 = SsaFunction {
+        id: FuncId(4),
+        mod_atom: m_mod,
+        fun_atom: f_deep,
+        arity: 2,
+        conv: CallConv::Boxed,
+        param_types: vec![ValType::Term, ValType::Term],
+        ret_types: vec![ValType::Term],
+        val_types: vec![
+            ValType::Term, // v0: depth
+            ValType::Term, // v1: tag
+            ValType::Term, // v2: p1 = {depth, tag}
+            ValType::Term, // v3: p2 = {tag, depth}
+            ValType::Term, // v4: p3 = {p1, p2}
+            ValType::Term, // v5: 0
+            ValType::Bool, // v6: depth == 0
+            ValType::Term, // v7: 6000
+            ValType::Term, // v8: churn_res
+            ValType::Term, // v9: 1
+            ValType::Term, // v10: depth - 1
+            ValType::Term, // v11: rec_res
+            ValType::Term, // v12: out = {depth, p1, p2, rec_res}
+        ],
+        blocks: vec![
+            SsaBlock {
+                id: BlockId(0),
+                params: vec![ValId(0), ValId(1)],
+                instrs: vec![
+                    SsaInstr::MakeTuple {
+                        dst: ValId(2),
+                        elems: vec![ValId(0), ValId(1)],
+                        stack_alloc: false,
+                    },
+                    SsaInstr::MakeTuple {
+                        dst: ValId(3),
+                        elems: vec![ValId(1), ValId(0)],
+                        stack_alloc: false,
+                    },
+                    SsaInstr::MakeTuple {
+                        dst: ValId(4),
+                        elems: vec![ValId(2), ValId(3)],
+                        stack_alloc: false,
+                    },
+                    SsaInstr::ConstSmall { dst: ValId(5), val: 0 },
+                    SsaInstr::CmpEq { dst: ValId(6), lhs: ValId(0), rhs: ValId(5) },
+                ],
+                term: SsaTerm::Branch {
+                    cond: ValId(6),
+                    then_bb: BlockId(1),
+                    then_args: vec![],
+                    else_bb: BlockId(2),
+                    else_args: vec![],
+                },
+            },
+            SsaBlock {
+                id: BlockId(1),
+                params: vec![],
+                instrs: vec![
+                    SsaInstr::ConstSmall { dst: ValId(7), val: 6000 },
+                    SsaInstr::CallDirect {
+                        dsts: vec![ValId(8)],
+                        callee: FuncId(1),
+                        args: vec![ValId(7)],
+                        exc: None,
+                    },
+                ],
+                term: SsaTerm::TailCallDirect {
+                    callee: FuncId(3),
+                    args: vec![ValId(2), ValId(3), ValId(4)],
+                },
+            },
+            SsaBlock {
+                id: BlockId(2),
+                params: vec![],
+                instrs: vec![
+                    SsaInstr::ConstSmall { dst: ValId(9), val: 1 },
+                    SsaInstr::Sub {
+                        dst: ValId(10),
+                        lhs: ValId(0),
+                        rhs: ValId(9),
+                        overflow: None,
+                    },
+                    SsaInstr::CallDirect {
+                        dsts: vec![ValId(11)],
+                        callee: FuncId(4),
+                        args: vec![ValId(10), ValId(1)],
+                        exc: None,
+                    },
+                    SsaInstr::MakeTuple {
+                        dst: ValId(12),
+                        elems: vec![ValId(0), ValId(2), ValId(3), ValId(11)],
+                        stack_alloc: false,
+                    },
+                ],
+                term: SsaTerm::Return(vec![ValId(12)]),
+            },
+        ],
+    };
+
+    // f5: boom_inner(x) -> t = {x, x}; churn(200); throw(t)
+    let f5 = SsaFunction {
+        id: FuncId(5),
+        mod_atom: m_mod,
+        fun_atom: f_boom,
+        arity: 1,
+        conv: CallConv::Boxed,
+        param_types: vec![ValType::Term],
+        ret_types: vec![ValType::Term],
+        val_types: vec![ValType::Term; 4],
+        blocks: vec![SsaBlock {
+            id: BlockId(0),
+            params: vec![ValId(0)],
+            instrs: vec![
+                SsaInstr::MakeTuple {
+                    dst: ValId(1),
+                    elems: vec![ValId(0), ValId(0)],
+                    stack_alloc: false,
+                },
+                SsaInstr::ConstSmall { dst: ValId(2), val: 200 },
+                SsaInstr::CallDirect {
+                    dsts: vec![ValId(3)],
+                    callee: FuncId(1),
+                    args: vec![ValId(2)],
+                    exc: None,
+                },
+            ],
+            term: SsaTerm::Raise {
+                class: beamc_core::abi::EXC_THROW,
+                reason: ValId(1),
+            },
+        }],
+    };
+
+    // f0: main() ->
+    //   r1 = deep_frame(3, 77); erlang:display(r1);
+    //   keep = {123, 456};
+    //   try boom_inner(99) catch val -> erlang:display({caught, keep, val}) end; ok
+    let f0 = SsaFunction {
+        id: FuncId(0),
+        mod_atom: m_mod,
+        fun_atom: f_main,
+        arity: 0,
+        conv: CallConv::Boxed,
+        param_types: vec![],
+        ret_types: vec![ValType::Term],
+        val_types: vec![
+            ValType::Term, // v0: 3
+            ValType::Term, // v1: 77
+            ValType::Term, // v2: r1
+            ValType::Term, // v3: disp1
+            ValType::Term, // v4: 123
+            ValType::Term, // v5: 456
+            ValType::Term, // v6: keep = {123, 456}
+            ValType::Term, // v7: 99
+            ValType::Term, // v8: boom_ret
+            ValType::Term, // v9: caught_val
+            ValType::Term, // v10: caught atom
+            ValType::Term, // v11: {caught, keep, caught_val}
+            ValType::Term, // v12: disp2
+            ValType::Term, // v13: ok
+        ],
+        blocks: vec![
+            SsaBlock {
+                id: BlockId(0),
+                params: vec![],
+                instrs: vec![
+                    SsaInstr::ConstSmall { dst: ValId(0), val: 3 },
+                    SsaInstr::ConstSmall { dst: ValId(1), val: 77 },
+                    SsaInstr::CallDirect {
+                        dsts: vec![ValId(2)],
+                        callee: FuncId(4),
+                        args: vec![ValId(0), ValId(1)],
+                        exc: None,
+                    },
+                    SsaInstr::CallBif {
+                        dst: ValId(3),
+                        mod_atom: m_erl,
+                        fun_atom: f_disp,
+                        args: vec![ValId(2)],
+                        exc: None,
+                    },
+                    SsaInstr::ConstSmall { dst: ValId(4), val: 123 },
+                    SsaInstr::ConstSmall { dst: ValId(5), val: 456 },
+                    SsaInstr::MakeTuple {
+                        dst: ValId(6),
+                        elems: vec![ValId(4), ValId(5)],
+                        stack_alloc: false,
+                    },
+                    SsaInstr::ConstSmall { dst: ValId(7), val: 99 },
+                    SsaInstr::CallDirect {
+                        dsts: vec![ValId(8)],
+                        callee: FuncId(5),
+                        args: vec![ValId(7)],
+                        exc: Some(BlockId(1)),
+                    },
+                ],
+                term: SsaTerm::Return(vec![ValId(8)]),
+            },
+            SsaBlock {
+                id: BlockId(1),
+                params: vec![],
+                instrs: vec![
+                    SsaInstr::Prim {
+                        dsts: vec![ValId(9)],
+                        op: PrimOp::CatchValue,
+                        args: vec![],
+                        fail: None,
+                    },
+                    SsaInstr::ConstAtom { dst: ValId(10), atom_id: a_caught },
+                    SsaInstr::MakeTuple {
+                        dst: ValId(11),
+                        elems: vec![ValId(10), ValId(6), ValId(9)],
+                        stack_alloc: false,
+                    },
+                    SsaInstr::CallBif {
+                        dst: ValId(12),
+                        mod_atom: m_erl,
+                        fun_atom: f_disp,
+                        args: vec![ValId(11)],
+                        exc: None,
+                    },
+                    SsaInstr::ConstAtom { dst: ValId(13), atom_id: a_ok },
+                ],
+                term: SsaTerm::Return(vec![ValId(13)]),
+            },
+        ],
+    };
+
+    let ssa = SsaProgram {
+        atom_table,
+        functions: vec![f0, f1, f2, f3, f4, f5],
+        exports: vec![(m_mod, f_main, 0, FuncId(0))],
+        ..Default::default()
+    };
+
+    let target = host_target();
+    let mut witness = ProgramWitness::default();
+    for f in &ssa.functions {
+        let (w, _) = beamc_oracle::regalloc::allocate_function(f, target);
+        witness.regalloc.push(w);
+    }
+    let mut prog = beamc_driver::compile_ssa(&ssa, target, &witness).unwrap();
+
+    // Verify CSR metadata (`SavedCsrMask` + `PhysReg`) was genuinely emitted.
+    let has_mask = prog.stack_maps.iter().any(|sm| {
+        sm.roots
+            .iter()
+            .any(|r| r.loc_kind == GcLocKind::SavedCsrMask && r.reg_or_slot > 0)
+    });
+    let has_phys = prog
+        .stack_maps
+        .iter()
+        .any(|sm| sm.roots.iter().any(|r| r.loc_kind == GcLocKind::PhysReg));
+    assert!(has_mask, "expected SavedCsrMask root in compiled stack maps");
+    assert!(has_phys, "expected PhysReg root in compiled stack maps");
+
+    let entry = entry_xentry_symbol(&prog, "csr_e2e", "main", 0).unwrap();
+    append_entry_glue(&mut prog, &entry, 0).unwrap();
+    let dir = TempDir::new("e2e-csr-gc-yield");
+    let obj = dir.join("csr_e2e.o");
+    let exe = dir.join("csr_e2e");
+    std::fs::write(&obj, write_object(&prog).unwrap()).unwrap();
+    link_executable(target, obj, libbeamrt().to_path_buf(), exe.clone(), Vec::new()).unwrap();
+    let out = run_exe(&exe, &[]);
+    let out_lines = lines(&out);
+    assert_eq!(
+        out_lines,
+        vec![
+            "{3,{3,77},{77,3},{2,{2,77},{77,2},{1,{1,77},{77,1},{{{0,77},{77,0}},{77,0},{{0,77},{77,0}}}}}}",
+            "{caught,{123,456},{99,99}}",
+        ],
+        "unexpected CSR GC/yield/tailcall/exception output: {out_lines:?}"
+    );
 }

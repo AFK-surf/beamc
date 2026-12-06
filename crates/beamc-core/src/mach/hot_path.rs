@@ -93,14 +93,20 @@ pub(super) const fn boxed_word_offset(word: usize) -> i32 {
 /// Select an otherwise dead allocatable GPR across a generic primitive or BIF.
 /// The ordinary call allocation already spills live values across the operation.
 pub(super) fn call_scratch(s: &Sel, args: &[ValId], avoid: &[u8]) -> Result<u8, CompileError> {
-    find_call_scratch(s.ri.alloc, &s.locs, args, avoid)
+    find_call_scratch(s.target, s.ri.alloc, &s.locs, args, avoid)
 }
 
-fn find_call_scratch(registers: &[u8], locs: &LocTable, args: &[ValId], avoid: &[u8]) -> Result<u8, CompileError> {
+fn find_call_scratch(
+    target: Target,
+    registers: &[u8],
+    locs: &LocTable,
+    args: &[ValId],
+    avoid: &[u8],
+) -> Result<u8, CompileError> {
     let mut index = 0;
     while index < registers.len() {
         let reg = registers[index];
-        if !avoid.contains(&reg) && !uses_register(locs, args, reg) {
+        if !is_csr(target, reg) && !avoid.contains(&reg) && !uses_register(locs, args, reg) {
             return Ok(reg);
         }
         index += 1;
@@ -403,13 +409,14 @@ fn heap_bs_value_reg(locs: &[Option<PhysLoc>], value: ValId) -> Result<Option<u8
 fn heap_bs_set_position(s: &mut Sel, c: u8, val: ValId, slow: u32) -> Result<(), CompileError> {
     let end = s.ri.s0;
     let val_reg = heap_bs_value_reg(&s.locs, val)?;
-    // Only the two operands can be live in GPRs at the generic call.
+    // Only the two operands can be live in caller-saved GPRs at the generic call;
+    // callee-saved GPRs may hold live cross-call values or be unsaved by this frame.
     let mut i = 0;
     let mut pos = None;
     let mut rem = None;
     while i < s.ri.alloc.len() {
         let reg = s.ri.alloc[i];
-        if reg != c && Some(reg) != val_reg {
+        if !is_csr(s.target, reg) && reg != c && Some(reg) != val_reg {
             if pos.is_some() {
                 rem = Some(reg);
                 break;

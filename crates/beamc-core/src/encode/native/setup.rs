@@ -49,6 +49,8 @@ impl MatchedSite {
 pub(super) struct MatchCfg {
     pub(super) is_a64: bool,
     pub(super) in_cold: bool,
+    /// True only when `saved_csr_mask == 0` (shared `Propagate`/`FrameExitRet` stubs only restore LR/RSP).
+    pub(super) allow_frame_exit: bool,
 }
 
 impl MatchCfg {
@@ -347,19 +349,23 @@ pub(super) fn match_site(ops: &[MachOp], cfg: MatchCfg) -> Option<MatchedSite> {
         }
         // x64 4-op arm retained for callers/tests with a trailing `Trap`.
         [MachOp::MovRI { dst, imm: TERM_THE_NON_VALUE }, MachOp::FrameExit { frame }, MachOp::Ret, MachOp::Trap]
-            if !is_a64 && *dst == regs.rets[0] =>
+            if cfg.allow_frame_exit && !is_a64 && *dst == regs.rets[0] =>
         {
             return Some(MatchedSite::plain(Setup::Propagate(*frame), 4, None));
         }
         [MachOp::MovRI { dst, imm: TERM_THE_NON_VALUE }, MachOp::FrameExit { frame }, MachOp::Ret]
-            if *dst == regs.rets[0] =>
+            if cfg.allow_frame_exit && *dst == regs.rets[0] =>
         {
             return Some(MatchedSite::plain(Setup::Propagate(*frame), 3, None));
         }
-        [MachOp::FrameExit { frame }, MachOp::Ret, MachOp::Trap, ..] if !is_a64 && *frame >= 128 => {
+        [MachOp::FrameExit { frame }, MachOp::Ret, MachOp::Trap, ..]
+            if cfg.allow_frame_exit && !is_a64 && *frame >= 128 =>
+        {
             return Some(MatchedSite::plain(Setup::FrameExitRet(*frame), 3, None));
         }
-        [MachOp::FrameExit { frame }, MachOp::Ret, ..] if is_a64 && *frame > 16 => {
+        [MachOp::FrameExit { frame }, MachOp::Ret, ..]
+            if cfg.allow_frame_exit && is_a64 && *frame > 16 =>
+        {
             return Some(MatchedSite::plain(Setup::FrameExitRet(*frame), 2, None));
         }
         _ => {}
@@ -705,7 +711,7 @@ mod tests {
             MachOp::MovRI { dst: X86_REGS.args[2], imm: 3 },
             MachOp::CallRt { sym: RtSym::Prim, safepoint: 9 },
         ];
-        let cfg = MatchCfg { is_a64: false, in_cold: true };
+        let cfg = MatchCfg { is_a64: false, in_cold: true, allow_frame_exit: true };
         let site = match_site(&ops, cfg).expect("3-op Prim should match on x86-64");
         assert_eq!(site.consumed, 3);
         assert_eq!(site.caller_prim_local, Some(7));

@@ -194,6 +194,7 @@ mod tests {
             nparams: 0,
             nrets: 0,
             frame_size: 0,
+            saved_csr_mask: 0,
             num_labels: 0,
             ops,
             jump_tables: Vec::new(),

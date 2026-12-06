@@ -103,6 +103,7 @@ impl Tail {
 
 pub(in crate::encode) struct Sites<'a> {
     frame: u32,
+    saved_csr_mask: u8,
     in_cold: bool,
     cold_start: usize,
     label_pos: Vec<usize>,
@@ -110,9 +111,14 @@ pub(in crate::encode) struct Sites<'a> {
 }
 
 impl<'a> Sites<'a> {
-    pub(in crate::encode) fn new(frame: u32, relocs: &'a mut Vec<Relocation>) -> Self {
+    pub(in crate::encode) fn new(
+        frame: u32,
+        saved_csr_mask: u8,
+        relocs: &'a mut Vec<Relocation>,
+    ) -> Self {
         Self {
             frame,
+            saved_csr_mask,
             in_cold: false,
             cold_start: usize::MAX,
             label_pos: Vec::new(),
@@ -179,6 +185,7 @@ impl<'a> Sites<'a> {
             sp_pcs,
             &ops[i..],
             self.in_cold,
+            self.saved_csr_mask == 0,
             prims,
         );
         if setup != 0 {
@@ -433,7 +440,7 @@ mod tests {
         let mut relocs = Vec::new();
         let mut prims = Vec::new();
         let mut pcs = [u32::MAX; 4];
-        let mut sites = Sites::new(16, &mut relocs);
+        let mut sites = Sites::new(16, 0, &mut relocs);
         let gc = MachOp::CallRt { sym: RtSym::GcAlloc, safepoint: 0 };
         let yield_site = [CTX_ARG, MachOp::CallRt { sym: RtSym::Yield, safepoint: 3 }];
         // First GrowStack flips `in_cold` (and is outlined via x64_setup).
@@ -473,7 +480,7 @@ mod tests {
         let mut relocs = Vec::new();
         let mut prims = Vec::new();
         let mut pcs = [u32::MAX; 2];
-        let mut sites = Sites::new(16, &mut relocs);
+        let mut sites = Sites::new(16, 0, &mut relocs);
         let ops = [
             MachOp::FrameEnter { frame: 16 },
             MachOp::Label(0),
@@ -506,7 +513,7 @@ mod tests {
         let mut relocs = Vec::new();
         let mut prims = Vec::new();
         let mut pcs = [u32::MAX; 2];
-        let mut sites = Sites::new(16, &mut relocs);
+        let mut sites = Sites::new(16, 0, &mut relocs);
         let ops = [
             MachOp::GrowStack { frame: 16 },
             MachOp::Store { src: 0, base: X86_REGS.sp, off: 0 },
@@ -531,7 +538,7 @@ mod tests {
         let mut relocs = Vec::new();
         let mut prims = Vec::new();
         let mut pcs = [u32::MAX; 1];
-        let mut sites = Sites::new(16, &mut relocs);
+        let mut sites = Sites::new(16, 0, &mut relocs);
         let ops = [
             MachOp::GrowStack { frame: 16 },
             MachOp::Store { src: 1, base: X86_REGS.ctx, off: 0x70 },

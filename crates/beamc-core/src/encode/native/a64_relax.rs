@@ -191,6 +191,7 @@ mod tests {
             sp_pcs: vec![4, 16, u32::MAX],
             relocs: vec![RelocReq::GrowStack { pos: 8 }],
             func_fixups: vec![FuncFixup { pos: 12, func: 1 }],
+            saved_csr_mask: 0,
             bad: false,
         };
         let mut tables = [SHORT_REACH];
@@ -246,6 +247,7 @@ mod tests {
             sp_pcs: Vec::new(),
             relocs: Vec::new(),
             func_fixups: Vec::new(),
+            saved_csr_mask: 0,
             bad: false,
         };
         let tbz = [(0, 1), (4, 0)];

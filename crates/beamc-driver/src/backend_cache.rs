@@ -58,7 +58,7 @@ use crate::pipeline::{par_map, Timings};
 use crate::v3_cache::Enc;
 
 /// Bump when the key derivation or the entry codec changes.
-pub const BACKEND_CAS_SCHEMA: &str = "beamc-backend-cas-v15";
+pub const BACKEND_CAS_SCHEMA: &str = "beamc-backend-cas-v16";
 /// Pack namespace: code key -> encoded function.
 pub const CODE_PACK: &str = "bk-code";
 
@@ -1352,6 +1352,7 @@ fn decode_entry(b: &[u8]) -> Option<CachedFunc> {
         nparams,
         nrets,
         frame_size,
+        saved_csr_mask: 0,
         num_labels,
         jump_tables,
         ops: lits
@@ -2172,6 +2173,7 @@ mod tests {
             nparams: 2,
             nrets: 1,
             frame_size: 48,
+            saved_csr_mask: 0,
             num_labels: 7,
             ops: Vec::new(),
             jump_tables: vec![JumpTable::dense(6, vec![1, 0, 4, 1])],

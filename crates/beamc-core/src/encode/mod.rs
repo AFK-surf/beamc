@@ -1855,6 +1855,7 @@ mod align_tests {
             nparams: 0,
             nrets: 1,
             frame_size: 24,
+            saved_csr_mask: 0,
             num_labels,
             ops,
             jump_tables,
