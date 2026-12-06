@@ -360,11 +360,24 @@ fn compile_beams_deferred(
     let fbip_path = fbip_stats_path(cache.is_some())?;
     let mut v3s = V3CacheStats::default();
     let mut flushes: Vec<std::thread::JoinHandle<()>> = Vec::new();
-    // Track 11B-2: the backend packs (the largest, ~60 MB of machine code at OTP scale) load
-    // from the start of the build instead of on the backend's critical path.
+    // Track 11B-2: preload the backend, V3 and IRC cache packs from the start of the build
+    // in parallel so their disk reads and index builds overlap with decode + lift.prepare.
     let backend_packs = cache.map(|c| {
         let c = c.clone();
         std::thread::spawn(move || backend_cache::BackendPacks::load(&c))
+    });
+    let front_packs = (use_oracle && cache.is_some()).then(|| {
+        let c = cache.unwrap().clone();
+        std::thread::spawn(move || {
+            std::thread::scope(|s| {
+                let v3 = s.spawn(|| cas::Pack::load(&c, v3_cache::V3_PACK));
+                let irc = cas::Pack::load(&c, IRC_PACK);
+                let v3 = v3
+                    .join()
+                    .unwrap_or_else(|e| std::panic::resume_unwind(e));
+                (v3, irc)
+            })
+        })
     });
     let (beam, reflection, pruned_functions) =
         module_reflection::decode_with_func_masks(raw, func_masks)?;
@@ -376,15 +389,11 @@ fn compile_beams_deferred(
     let mut fbip_verified = 0;
     let (opt, witness, hits, misses) = if use_oracle {
         // Plan once (no regalloc), then V3 once, then IRC with the optional cache.
-        // Overlap the single-threaded work (no-escape parameter fixpoint, cache pack I/O)
-        // with the pool-parallel passes (type inference, SROA return scan, WF check, V3
-        // preparation) so parallel passes share the persistent worker pool without contending.
-        let (inf, value_facts, pre, check, begin, packs) = std::thread::scope(|s| {
+        // Overlap the single-threaded no-escape parameter fixpoint with the pool-parallel
+        // passes (type inference, SROA return scan, WF check, V3 preparation) so parallel
+        // passes share the persistent worker pool without contending.
+        let (inf, value_facts, pre, check, begin) = std::thread::scope(|s| {
             let ne = s.spawn(|| beamc_oracle::escape::noescape_params(&ssa));
-            // Track 11B: the per-function cache packs load while the oracle infers.
-            let packs = cache.map(|c| {
-                s.spawn(move || (cas::Pack::load(c, v3_cache::V3_PACK), cas::Pack::load(c, IRC_PACK)))
-            });
             let (inf, value_facts) = beamc_oracle::infer_values(&beam, &ssa);
             let sroa_returns = beamc_oracle::plan::sroa_returns(&ssa);
             let check = pipeline::wf_check_par(&ssa);
@@ -392,15 +401,12 @@ fn compile_beams_deferred(
             let noescape_params = ne
                 .join()
                 .unwrap_or_else(|e| std::panic::resume_unwind(e));
-            let packs = packs.map(|h| {
-                h.join()
-                    .unwrap_or_else(|e| std::panic::resume_unwind(e))
-            });
-            let pre = beamc_oracle::PrePlan {
-                noescape_params,
-                sroa_returns,
-            };
-            (inf, value_facts, pre, check, begin, packs)
+            let pre = beamc_oracle::PrePlan::from_parts(noescape_params, sroa_returns);
+            (inf, value_facts, pre, check, begin)
+        });
+        let packs = front_packs.map(|h| {
+            h.join()
+                .unwrap_or_else(|e| std::panic::resume_unwind(e))
         });
         t.mark("oracle.type_infer");
         // The verified core's facts check runs once; the oracle's escape planner reads the
@@ -538,11 +544,53 @@ fn compile_beams_deferred(
 /// Drop private code unreachable from a closed executable's entry points.
 /// Run after V3 witnesses have been consumed and before allocating registers.
 fn prune_unreachable_functions(prog: &mut SsaProgram, beam: &beam::BeamProgram) {
-    use beamc_core::opt::callgraph::{address_taken, callees};
+    use beamc_core::opt::util::BitSet;
     use beamc_core::ssa::{FuncId, SsaInstr, SsaTerm};
     use std::collections::HashSet;
 
-    let mut live = address_taken(prog);
+    let nf = prog.functions.len();
+    let mut live = BitSet::new(nf);
+    for (_, _, _, id) in &prog.exports {
+        if (id.0 as usize) < nf {
+            live.insert(id.0 as usize);
+        }
+    }
+    for id in &prog.on_load {
+        if (id.0 as usize) < nf {
+            live.insert(id.0 as usize);
+        }
+    }
+
+    // Extract MakeFun targets (address-taken) and direct call edges in a single parallel pass.
+    let scanned = pipeline::par_map(&prog.functions, |_, fun| {
+        let mut made: Vec<u32> = Vec::new();
+        let mut callees: Vec<u32> = Vec::new();
+        for block in &fun.blocks {
+            for instr in &block.instrs {
+                match instr {
+                    SsaInstr::MakeFun { callee, .. } if (callee.0 as usize) < nf => {
+                        made.push(callee.0);
+                    }
+                    SsaInstr::CallDirect { callee, .. } if (callee.0 as usize) < nf => {
+                        callees.push(callee.0);
+                    }
+                    _ => {}
+                }
+            }
+            if let SsaTerm::TailCallDirect { callee, .. } = &block.term {
+                if (callee.0 as usize) < nf {
+                    callees.push(callee.0);
+                }
+            }
+        }
+        (made, callees)
+    });
+    for (made, _) in &scanned {
+        for &callee in made {
+            live.insert(callee as usize);
+        }
+    }
+
     // FunT is observable through ETF even after V3 removes the last MakeFun.
     // Retain original NIF stubs as well. Literals contain external MFA
     // references, including record defaults, so exports already cover them.
@@ -563,13 +611,10 @@ fn prune_unreachable_functions(prog: &mut SsaProgram, beam: &beam::BeamProgram) 
         }
     }
 
-    let edges = callees(prog);
-    let mut pending: Vec<_> = (0..prog.functions.len())
-        .filter(|&i| live.contains(i))
-        .collect();
-    let visit = |live: &mut beamc_core::opt::util::BitSet, pending: &mut Vec<usize>| {
+    let mut pending: Vec<_> = (0..nf).filter(|&i| live.contains(i)).collect();
+    let visit = |live: &mut BitSet, pending: &mut Vec<usize>| {
         while let Some(i) = pending.pop() {
-            for &callee in &edges[i] {
+            for &callee in &scanned[i].1 {
                 if live.insert(callee as usize) {
                     pending.push(callee as usize);
                 }
@@ -594,9 +639,10 @@ fn prune_unreachable_functions(prog: &mut SsaProgram, beam: &beam::BeamProgram) 
         }
     }
     visit(&mut live, &mut pending);
+    drop(scanned);
 
     let mut next = 0;
-    let ids: Vec<_> = (0..prog.functions.len())
+    let ids: Vec<_> = (0..nf)
         .map(|i| {
             if live.contains(i) {
                 let id = FuncId(next);
@@ -607,37 +653,36 @@ fn prune_unreachable_functions(prog: &mut SsaProgram, beam: &beam::BeamProgram) 
             }
         })
         .collect();
-    if next as usize == prog.functions.len() {
+    if next as usize == nf {
         return;
     }
-    let remap = |id: &mut FuncId| {
+    let remap_id = |id: &mut FuncId| {
         // Invalid references must not turn into an unrelated live function.
         *id = ids.get(id.0 as usize).copied().unwrap_or(FuncId(u32::MAX));
     };
-    prog.functions.retain_mut(|fun| {
-        if !live.contains(fun.id.0 as usize) {
-            return false;
-        }
-        remap(&mut fun.id);
-        for block in &mut fun.blocks {
-            for instr in &mut block.instrs {
-                if let SsaInstr::CallDirect { callee, .. } | SsaInstr::MakeFun { callee, .. } =
-                    instr
-                {
-                    remap(callee);
+    prog.functions.retain(|fun| live.contains(fun.id.0 as usize));
+    pipeline::par_for_each_chunk_mut(&mut prog.functions, |chunk| {
+        for fun in chunk {
+            remap_id(&mut fun.id);
+            for block in &mut fun.blocks {
+                for instr in &mut block.instrs {
+                    if let SsaInstr::CallDirect { callee, .. } | SsaInstr::MakeFun { callee, .. } =
+                        instr
+                    {
+                        remap_id(callee);
+                    }
+                }
+                if let SsaTerm::TailCallDirect { callee, .. } = &mut block.term {
+                    remap_id(callee);
                 }
             }
-            if let SsaTerm::TailCallDirect { callee, .. } = &mut block.term {
-                remap(callee);
-            }
         }
-        true
     });
     for (_, _, _, id) in &mut prog.exports {
-        remap(id);
+        remap_id(id);
     }
     for id in &mut prog.on_load {
-        remap(id);
+        remap_id(id);
     }
 }
 
@@ -650,8 +695,67 @@ fn prune_unreachable_literals(prog: &mut SsaProgram) {
     if n == 0 {
         return;
     }
+    let threads = pipeline::worker_threads();
+    let nf = prog.functions.len();
     let mut live = vec![false; n];
-    let mut stack: Vec<u32> = Vec::new();
+    if threads <= 1 || nf <= 64 {
+        for fun in &prog.functions {
+            for block in &fun.blocks {
+                for instr in &block.instrs {
+                    if let SsaInstr::ConstLiteral { lit, .. } = *instr {
+                        if let Some(slot) = live.get_mut(lit as usize) {
+                            *slot = true;
+                        }
+                    }
+                }
+            }
+        }
+    } else {
+        // Each chunk marks into a private bitset to avoid cross-core cache-line contention on
+        // frequently referenced literals (`ok`, `error`, `[]`, ...).
+        let words = n.div_ceil(64);
+        let chunk_len = (nf / (threads * 2)).max(256);
+        let chunks: Vec<&[beamc_core::ssa::SsaFunction]> =
+            prog.functions.chunks(chunk_len).collect();
+        let bitsets = pipeline::par_map(&chunks, |_, chunk| {
+            let mut bits = vec![0u64; words];
+            for fun in *chunk {
+                for block in &fun.blocks {
+                    for instr in &block.instrs {
+                        if let SsaInstr::ConstLiteral { lit, .. } = *instr {
+                            let idx = lit as usize;
+                            if idx < n {
+                                bits[idx >> 6] |= 1u64 << (idx & 63);
+                            }
+                        }
+                    }
+                }
+            }
+            bits
+        });
+        let mut merged = vec![0u64; words];
+        for bits in bitsets {
+            for (m, b) in merged.iter_mut().zip(bits) {
+                *m |= b;
+            }
+        }
+        for (w, mut word) in merged.into_iter().enumerate() {
+            while word != 0 {
+                let tz = word.trailing_zeros() as usize;
+                let idx = (w << 6) + tz;
+                if idx < n {
+                    live[idx] = true;
+                }
+                word &= word - 1;
+            }
+        }
+    }
+
+    let mut stack: Vec<u32> = live
+        .iter()
+        .enumerate()
+        .filter_map(|(i, &b)| b.then_some(i as u32))
+        .collect();
     let mark = |idx: u32, live: &mut [bool], stack: &mut Vec<u32>| {
         if let Some(slot) = live.get_mut(idx as usize) {
             if !*slot {
@@ -660,15 +764,6 @@ fn prune_unreachable_literals(prog: &mut SsaProgram) {
             }
         }
     };
-    for fun in &prog.functions {
-        for block in &fun.blocks {
-            for instr in &block.instrs {
-                if let SsaInstr::ConstLiteral { lit, .. } = *instr {
-                    mark(lit, &mut live, &mut stack);
-                }
-            }
-        }
-    }
     for rec in &prog.records {
         for &lit in rec.field_defaults.iter().flatten() {
             mark(lit, &mut live, &mut stack);
@@ -754,15 +849,17 @@ fn prune_unreachable_literals(prog: &mut SsaProgram) {
     }
     prog.literals = new_lits;
 
-    for fun in &mut prog.functions {
-        for block in &mut fun.blocks {
-            for instr in &mut block.instrs {
-                if let SsaInstr::ConstLiteral { lit, .. } = instr {
-                    *lit = remap[*lit as usize];
+    pipeline::par_for_each_chunk_mut(&mut prog.functions, |chunk| {
+        for fun in chunk {
+            for block in &mut fun.blocks {
+                for instr in &mut block.instrs {
+                    if let SsaInstr::ConstLiteral { lit, .. } = instr {
+                        *lit = remap[*lit as usize];
+                    }
                 }
             }
         }
-    }
+    });
     for rec in &mut prog.records {
         for lit in rec.field_defaults.iter_mut().flatten() {
             *lit = remap[*lit as usize];

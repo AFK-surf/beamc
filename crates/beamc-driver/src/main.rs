@@ -272,13 +272,13 @@ fn main() {
     if pack_relative_relocs == Some(true) && (!emit_exe || !target.is_linux()) {
         fail("--pack-relative-relocs requires a Linux --emit exe target");
     }
-    let owned: Vec<Vec<u8>> = inputs
-        .iter()
-        .map(|p| {
-            std::fs::read(p)
-                .unwrap_or_else(|e| fail(format!("failed to read {}: {e}", p.display())))
-        })
-        .collect();
+    let read_results = beamc_driver::pipeline::par_map(&inputs, |_, p| std::fs::read(p));
+    let mut owned: Vec<Vec<u8>> = Vec::with_capacity(inputs.len());
+    for (p, res) in inputs.iter().zip(read_results) {
+        owned.push(
+            res.unwrap_or_else(|e| fail(format!("failed to read {}: {e}", p.display()))),
+        );
+    }
     let mut slices: Vec<&[u8]> = owned.iter().map(|v| v.as_slice()).collect();
     timings.mark("read_inputs");
     // `--emit exe` without `--entry` (and without a C harness via `--link-extra`): the first

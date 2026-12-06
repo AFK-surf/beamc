@@ -3,7 +3,7 @@
 //! the `beamc-core` checker, so a converged fixpoint is accepted by `facts::check`;
 //! widening jumps to thresholds collected from compare constants and `Type` chunk bounds.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 use std::sync::Mutex;
 
 use beamc_core::opt::cfg::{self, DefSite};
@@ -60,22 +60,25 @@ impl Inference {
 /// untrusted seeds (e.g. `Type` chunk integer bounds). Whole-program union (kept for
 /// callers that want one global set; the solver itself uses `function_thresholds`).
 pub fn thresholds(p: &SsaProgram, seeds: &[i64]) -> Vec<i64> {
-    let mut s: BTreeSet<i64> = [facts::FIX_MIN, -1, 0, 1, facts::FIX_MAX].into_iter().collect();
+    let mut v = Vec::with_capacity(8 + seeds.len());
+    v.extend_from_slice(&[facts::FIX_MIN, -1, 0, 1, facts::FIX_MAX]);
     for f in &p.functions {
-        add_function_constants(f, &mut s);
+        push_function_constants(f, &mut v);
     }
-    add_seeds(seeds, &mut s);
-    s.into_iter().collect()
+    push_seeds(seeds, &mut v);
+    v.sort_unstable();
+    v.dedup();
+    v
 }
 
-fn add_function_constants(f: &SsaFunction, s: &mut BTreeSet<i64>) {
+fn push_function_constants(f: &SsaFunction, v: &mut Vec<i64>) {
     for b in &f.blocks {
         for i in &b.instrs {
             if let SsaInstr::ConstSmall { val, .. } = i {
                 for d in [-1i64, 0, 1] {
                     if let Some(x) = val.checked_add(d) {
                         if (facts::FIX_MIN..=facts::FIX_MAX).contains(&x) {
-                            s.insert(x);
+                            v.push(x);
                         }
                     }
                 }
@@ -84,10 +87,10 @@ fn add_function_constants(f: &SsaFunction, s: &mut BTreeSet<i64>) {
     }
 }
 
-fn add_seeds(seeds: &[i64], s: &mut BTreeSet<i64>) {
+fn push_seeds(seeds: &[i64], v: &mut Vec<i64>) {
     for &x in seeds {
         if (facts::FIX_MIN..=facts::FIX_MAX).contains(&x) {
-            s.insert(x);
+            v.push(x);
         }
     }
 }
@@ -102,29 +105,9 @@ fn add_seeds(seeds: &[i64], s: &mut BTreeSet<i64>) {
 pub fn function_thresholds(f: &SsaFunction, seeds: &[i64], module_seeds: &[i64]) -> Vec<i64> {
     let mut v = Vec::with_capacity(8 + seeds.len() + module_seeds.len());
     v.extend_from_slice(&[facts::FIX_MIN, -1, 0, 1, facts::FIX_MAX]);
-    for b in &f.blocks {
-        for i in &b.instrs {
-            if let SsaInstr::ConstSmall { val, .. } = i {
-                for d in [-1i64, 0, 1] {
-                    if let Some(x) = val.checked_add(d) {
-                        if (facts::FIX_MIN..=facts::FIX_MAX).contains(&x) {
-                            v.push(x);
-                        }
-                    }
-                }
-            }
-        }
-    }
-    for &x in seeds {
-        if (facts::FIX_MIN..=facts::FIX_MAX).contains(&x) {
-            v.push(x);
-        }
-    }
-    for &x in module_seeds {
-        if (facts::FIX_MIN..=facts::FIX_MAX).contains(&x) {
-            v.push(x);
-        }
-    }
+    push_function_constants(f, &mut v);
+    push_seeds(seeds, &mut v);
+    push_seeds(module_seeds, &mut v);
     v.sort_unstable();
     v.dedup();
     v
@@ -631,6 +614,9 @@ impl FuncState {
                         let c = callee.0 as usize;
                         self.record_call(c, args, roots, chunk_out);
                         if rets_known_snap[c].iter().all(|k| *k) {
+                            // Well-formed SSA guarantees caller and tail-callee share the same
+                            // return arity; `take(n_rets)` guards against malformed inputs.
+                            debug_assert_eq!(self.rets.len(), rets_snap[c].len());
                             let n_rets = self.rets.len();
                             for (k, &x) in rets_snap[c].iter().enumerate().take(n_rets) {
                                 any_ret_changed |= self.update_ret(f, k, x, seeds, module_seeds);
@@ -699,8 +685,7 @@ impl<'a> Solver<'a> {
     /// concurrently against the immutable return-fact snapshot from before the round, then
     /// merges return-fact updates and non-root call arguments in ascending function order.
     /// The result is deterministic and independent of thread count.
-    fn solve(&mut self) {
-        let threads = crate::parallel::threads();
+    fn solve(&mut self, threads: usize) {
         while !self.frontier.is_empty() {
             self.round += 1;
             let round = self.round;
@@ -927,6 +912,15 @@ pub fn infer_seeded(
     seeds: &[i64],
     module_seeds: &HashMap<u32, Vec<i64>>,
 ) -> Inference {
+    infer_seeded_with_threads(p, seeds, module_seeds, crate::parallel::threads())
+}
+
+pub(crate) fn infer_seeded_with_threads(
+    p: &SsaProgram,
+    seeds: &[i64],
+    module_seeds: &HashMap<u32, Vec<i64>>,
+    threads: usize,
+) -> Inference {
     let nf = p.functions.len();
     struct Per {
         state: FuncState,
@@ -1030,7 +1024,7 @@ pub fn infer_seeded(
             roots[o.0 as usize] = true;
         }
     }
-    let (callers, ret_readers) = if crate::parallel::threads() > 1 {
+    let (callers, ret_readers) = if threads > 1 {
         std::thread::scope(|s| {
             let rr = s.spawn(|| Csr::build(nf, per.iter().map(|x| x.reads_ret.as_slice())));
             let c = Csr::build(nf, per.iter().map(|x| x.callees.as_slice()));
@@ -1089,10 +1083,10 @@ pub fn infer_seeded(
             s.frontier.push(fi);
         }
     }
-    s.solve();
+    s.solve(threads);
     let mut rounds = 0;
     while s.repair() && rounds < 64 {
-        s.solve();
+        s.solve(threads);
         rounds += 1;
     }
 
@@ -1158,4 +1152,153 @@ pub fn infer_seeded(
         ))
     });
     st
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use beamc_core::ssa::{CallConv, FuncId, SsaBlock, ValType};
+
+    #[test]
+    fn bsp_type_infer_deterministic_across_thread_counts() {
+        let n_roots = 70usize;
+        let merge_id = FuncId(n_roots as u32);
+        let rec_a_id = FuncId((n_roots + 1) as u32);
+        let rec_b_id = FuncId((n_roots + 2) as u32);
+
+        let mut functions = Vec::with_capacity(n_roots + 3);
+        let mut exports = Vec::with_capacity(n_roots);
+        let mut atom_table = vec!["m".to_string()];
+
+        // 70 exported root functions (> 32 frontier threshold) each passing a distinct
+        // constant into `merge_id` (exercises parallel BSP, multi-caller convergence & widening).
+        for i in 0..n_roots {
+            let fn_atom = atom_table.len() as u32;
+            atom_table.push(format!("root_{i}"));
+            let id = FuncId(i as u32);
+            exports.push((0, fn_atom, 0, id));
+            functions.push(SsaFunction {
+                id,
+                mod_atom: 0,
+                fun_atom: fn_atom,
+                arity: 0,
+                conv: CallConv::Boxed,
+                param_types: Vec::new(),
+                ret_types: vec![ValType::Term],
+                blocks: vec![SsaBlock {
+                    id: BlockId(0),
+                    params: Vec::new(),
+                    instrs: vec![SsaInstr::ConstSmall {
+                        dst: ValId(0),
+                        val: i as i64,
+                    }],
+                    term: SsaTerm::TailCallDirect {
+                        callee: merge_id,
+                        args: vec![ValId(0)],
+                    },
+                }],
+                val_types: vec![ValType::Term],
+            });
+        }
+
+        // Non-root merge callee receiving 70 callers' args, then calling `rec_a`.
+        let merge_atom = atom_table.len() as u32;
+        atom_table.push("merge".to_string());
+        functions.push(SsaFunction {
+            id: merge_id,
+            mod_atom: 0,
+            fun_atom: merge_atom,
+            arity: 1,
+            conv: CallConv::Boxed,
+            param_types: vec![ValType::Term],
+            ret_types: vec![ValType::Term],
+            blocks: vec![SsaBlock {
+                id: BlockId(0),
+                params: vec![ValId(0)],
+                instrs: vec![SsaInstr::CallDirect {
+                    dsts: vec![ValId(1)],
+                    callee: rec_a_id,
+                    args: vec![ValId(0)],
+                    exc: None,
+                }],
+                term: SsaTerm::Return(vec![ValId(1)]),
+            }],
+            val_types: vec![ValType::Term, ValType::Term],
+        });
+
+        // Mutually recursive pair `rec_a` <-> `rec_b`.
+        let rec_a_atom = atom_table.len() as u32;
+        atom_table.push("rec_a".to_string());
+        functions.push(SsaFunction {
+            id: rec_a_id,
+            mod_atom: 0,
+            fun_atom: rec_a_atom,
+            arity: 1,
+            conv: CallConv::Boxed,
+            param_types: vec![ValType::Term],
+            ret_types: vec![ValType::Term],
+            blocks: vec![SsaBlock {
+                id: BlockId(0),
+                params: vec![ValId(0)],
+                instrs: Vec::new(),
+                term: SsaTerm::TailCallDirect {
+                    callee: rec_b_id,
+                    args: vec![ValId(0)],
+                },
+            }],
+            val_types: vec![ValType::Term],
+        });
+
+        let rec_b_atom = atom_table.len() as u32;
+        atom_table.push("rec_b".to_string());
+        functions.push(SsaFunction {
+            id: rec_b_id,
+            mod_atom: 0,
+            fun_atom: rec_b_atom,
+            arity: 1,
+            conv: CallConv::Boxed,
+            param_types: vec![ValType::Term],
+            ret_types: vec![ValType::Term],
+            blocks: vec![SsaBlock {
+                id: BlockId(0),
+                params: vec![ValId(0)],
+                instrs: vec![
+                    SsaInstr::ConstSmall {
+                        dst: ValId(1),
+                        val: 42,
+                    },
+                    SsaInstr::CallDirect {
+                        dsts: vec![ValId(2)],
+                        callee: rec_a_id,
+                        args: vec![ValId(1)],
+                        exc: None,
+                    },
+                ],
+                term: SsaTerm::Return(vec![ValId(1)]),
+            }],
+            val_types: vec![ValType::Term, ValType::Term, ValType::Term],
+        });
+
+        let prog = SsaProgram {
+            atom_table,
+            functions,
+            exports,
+            literals: Vec::new(),
+            on_load: Vec::new(),
+            records: Vec::new(),
+        };
+
+        let single = infer_seeded_with_threads(&prog, &[], &HashMap::new(), 1);
+        let multi = infer_seeded_with_threads(&prog, &[], &HashMap::new(), 4);
+
+        assert_eq!(single.vals, multi.vals);
+        assert_eq!(single.known, multi.known);
+        assert_eq!(single.rets, multi.rets);
+        assert_eq!(single.rets_known, multi.rets_known);
+        assert_eq!(single.exec, multi.exec);
+        assert_eq!(single.live, multi.live);
+        assert!(single.live[merge_id.0 as usize]);
+        assert!(single.live[rec_a_id.0 as usize]);
+        assert!(single.live[rec_b_id.0 as usize]);
+    }
 }
