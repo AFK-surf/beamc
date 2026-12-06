@@ -1,4 +1,5 @@
-import BeamcProofs.Sim.BeamToSsa.LiftOptimizedEchoFixture
+import BeamcProofs.Sim.BeamToSsa.LiftOptimizedNonTailCompile
+import BeamcProofs.Sim.BeamToSsa.LiftOptimizedNonTailStages
 import BeamcProofs.Sim.BeamToSsa.LiftOptimizedNonTailNative
 import BeamcProofs.Sim.BeamToSsa.LiftParallel
 import BeamcProofs.Opt.FullPassSound.All12.ExtractedStages
@@ -11,10 +12,12 @@ open BeamcProofs.Opt.Extracted BeamcProofs.Opt.FullPassSound
 open ProgramSimulation (Reachable)
 open LiftGuard LiftMixed LiftOptimized LiftReverse
 open LiftOptimizedEcho.Fixture (vec echoRawBefore echoRawEntry echoEntrySuccessors)
-open LiftOptimizedEcho.Fixture.NonTailCall
-open LiftOptimizedNonTailNative (value argument)
+open LiftOptimizedEcho.Fixture.NonTailSum
+open LiftOptimizedNonTailNative (value argument result)
+open LiftOptimizedNonTailStages (external before before_projected compacted optimized_differs pathState)
+open LiftOptimizedEcho.Fixture.TailCall (mergedCallee compactedCallee merge_callee compact_callee)
 
-private def link : Frontend.Linkage := ⟨LiftOptimizedEcho.Fixture.TailCall.atoms, fun _ _ _ => false⟩
+private def link : Frontend.Linkage := ⟨atoms, fun _ _ _ => false⟩
 
 private def runtime : Runtime Unit where
   atoms := ⟨25, 34⟩
@@ -29,55 +32,40 @@ private def runtime : Runtime Unit where
 
 private def process : Process Unit := ⟨⟨0, 0, 1, 0⟩, 10, #[], {}, ()⟩
 private def exported : ExportedCall := ⟨31, 32, [value]⟩
-private def external : Exports := fun _ _ _ => .undefined
-
-private theorem lowered_exists (atoms : alloc.vec.Vec String) :
-    (CoreToFullSsa.program (core atoms) external).isSome = true := by with_unfolding_all rfl
-
-private def code (atoms : alloc.vec.Vec String) : FullSsa.Program :=
-  (CoreToFullSsa.program (core atoms) external).get (lowered_exists atoms)
-
-private theorem lowered (atoms : alloc.vec.Vec String) :
-    CoreToFullSsa.program (core atoms) external = some (code atoms) := (Option.some_get _).symm
-
-private def target (atoms : alloc.vec.Vec String) : LiftSsaExt.Program := .reference (code atoms)
-
-private theorem pipeline (atoms : alloc.vec.Vec String) (checked : ∃ facts finalFacts,
-    opt.facts.Facts.all_any (core atoms) = ok facts ∧
-    opt.fold.canon_cmps (core atoms) 0#usize facts = ok (0#u32, core atoms, finalFacts)) :
-    ProductionPipeline (fun _ => True) (code atoms) (code atoms) := by
-  obtain ⟨_, _, _, run⟩ := checked
-  exact .single (.ofCanonCmpsOnProjection _ run (lowered atoms) (lowered atoms))
+private def target (atoms : alloc.vec.Vec String) : LiftSsaExt.Program := .reference (before atoms)
 
 private def initialRegs (x : FullVal) : RegFile := fun i => [x][i]?
 private def savedRegs : RegFile := (initialRegs value).write 1024 value
 private def beamArgRegs : RegFile := savedRegs.write 0 argument
 private def ssaArgRegs : RegFile := ((initialRegs value).write 2 value).write 4 argument
 
-private def callerBeamFrame (site : CallerSite) (result : FullVal := argument) : Frame :=
+private def callerBeamFrame (site : CallerSite) (returned : FullVal := argument) : Frame :=
   ⟨⟨31, site.index.val⟩,
     match site with
     | .allocate | .save => initialRegs value
     | .argument => savedRegs
     | .call => beamArgRegs
-    | .restore => beamArgRegs.write 0 result
-    | .deallocate | .returning => (beamArgRegs.write 0 argument).write 0 value,
+    | .combine => beamArgRegs.write 0 returned
+    | .deallocate | .returning => (beamArgRegs.write 0 argument).write 0 result,
     [], none⟩
 
 private def CallerSite.offset : CallerSite → Nat
   | .allocate | .save | .argument => 0
   | .call => 1
-  | .restore | .deallocate | .returning => 2
+  | .combine => 2
+  | .deallocate | .returning => 3
 
-private def callerSsaFrame (site : CallerSite) (result : FullVal := argument) : Frame :=
+private def callerSsaFrame (site : CallerSite) (returned : FullVal := argument) : Frame :=
   ⟨⟨31, 2 + CallerSite.offset site⟩,
     match site with
     | .allocate | .save | .argument => (initialRegs value).write 2 value
     | .call => ssaArgRegs
-    | .restore | .deallocate | .returning => ssaArgRegs.write 5 result,
+    | .combine => ssaArgRegs.write 5 returned
+    | .deallocate | .returning => (ssaArgRegs.write 5 argument).write 6 result,
     [], none⟩
 
 private def beamResume : Continuation := ⟨{ callerBeamFrame .call with point := ⟨31, 7⟩ }, 0, none⟩
+
 private def ssaResume : Continuation := ⟨{ callerSsaFrame .call with point := ⟨31, 4⟩ }, 0, some [5]⟩
 
 private def beamBody (site : CallerSite) : State Unit :=
@@ -91,19 +79,12 @@ private def sourceState : Nat → State Unit
   | 4 => beamBody .call
   | 5 => ⟨⟨⟨31, 12⟩, initialRegs argument, [], none⟩, [beamResume], { process with reds := 9 }⟩
   | 6 => ⟨⟨⟨31, 13⟩, initialRegs argument, [], none⟩, [beamResume], { process with reds := 9 }⟩
-  | 7 => beamBody .restore
+  | 7 => beamBody .combine
   | 8 => beamBody .deallocate
   | _ => beamBody .returning
 
-private def ssaState : Nat → State Unit
-  | 0 => State.initial ⟨31, 0⟩ process [value]
-  | 1 => State.initial ⟨31, 1⟩ { process with reds := 9 } [value]
-  | 2 => ⟨callerSsaFrame .allocate, [], { process with reds := 9 }⟩
-  | 3 => ⟨callerSsaFrame .call, [], { process with reds := 9 }⟩
-  | 4 => ⟨⟨⟨31, 5⟩, initialRegs argument, [], none⟩, [ssaResume], { process with reds := 8 }⟩
-  | 5 => ⟨⟨⟨31, 6⟩, initialRegs argument, [], none⟩, [ssaResume], { process with reds := 7 }⟩
-  | 6 => ⟨⟨⟨31, 7⟩, (initialRegs argument).write 2 argument, [], none⟩, [ssaResume], { process with reds := 7 }⟩
-  | _ => ⟨callerSsaFrame .restore, [], { process with reds := 7 }⟩
+private def ssaState : Nat → State Unit :=
+  pathState false runtime process value
 
 private def sourceRow : Nat → FullBeam.Instr
   | 0 => .jump 3
@@ -113,7 +94,7 @@ private def sourceRow : Nat → FullBeam.Instr
   | 4 => .callLocal 12 [.reg 0] (.keep 0)
   | 5 => .jump 13
   | 6 => .ret (.reg 0)
-  | 7 => .exec .move [.reg 1024] [0]
+  | 7 => .exec .add [.reg 1024, .reg 0] [0]
   | 8 => .jump 9
   | _ => .ret (.reg 0)
 
@@ -122,7 +103,7 @@ private def SourceRows (source : SourceProgram) : Prop :=
 
 private theorem source_steps {source : SourceProgram} (rows : SourceRows source) :
     (∀ i < 9, sourceStep runtime source (sourceState i) = .next [] (sourceState (i + 1))) ∧
-    sourceStep runtime source (sourceState 9) = .done [.evReturn value] (.returned value) := by
+    sourceStep runtime source (sourceState 9) = .done [.evReturn result] (.returned result) := by
   constructor
   · intro i inside
     interval_cases i <;>
@@ -130,19 +111,24 @@ private theorem source_steps {source : SourceProgram} (rows : SourceRows source)
   · rw [source_fetch_reference runtime source _ (rows _ (by decide))]
     with_unfolding_all rfl
 
-private theorem ssa_steps (atoms : alloc.vec.Vec String) :
-    ∀ i < 7, FullSsa.step runtime (code atoms) (ssaState i) = .next [] (ssaState (i + 1)) := by
+private theorem target_steps (atoms : alloc.vec.Vec String) :
+    ∀ i < 8, LiftSsaExt.step runtime (target atoms) (ssaState i) = .next [] (ssaState (i + 1)) := by
   intro i inside
+  simp only [target, LiftSsaExt.step_reference, ssaState, value]
+  rw [(LiftOptimizedNonTailStages.before_steps atoms runtime process 42).1 i inside]
   interval_cases i <;> with_unfolding_all rfl
 
-private theorem ssa_finished (atoms : alloc.vec.Vec String) :
-    FullSsa.step runtime (code atoms) (ssaState 7) = .done [.evReturn value] (.returned value) := by
-  with_unfolding_all rfl
+private theorem target_finished (atoms : alloc.vec.Vec String) :
+    LiftSsaExt.step runtime (target atoms) (ssaState 8) = .done [.evReturn result] (.returned result) :=
+  (LiftSsaExt.step_reference _ _ _).trans (LiftOptimizedNonTailStages.before_steps atoms runtime process 42).2
 
-private theorem target_steps (atoms : alloc.vec.Vec String) :
-    ∀ i < 7, LiftSsaExt.step runtime (target atoms) (ssaState i) = .next [] (ssaState (i + 1)) := by
+private theorem optimized_steps (atoms : alloc.vec.Vec String) :
+    ∀ i < 7, FullSsa.step runtime (compacted atoms) (pathState true runtime process value i) =
+      .next [] (pathState true runtime process value (i + 1)) := by
   intro i inside
-  exact (LiftSsaExt.step_reference _ _ _).trans (ssa_steps atoms i inside)
+  simp only [value]
+  rw [(LiftOptimizedNonTailStages.compacted_steps atoms runtime process 42).1 i inside]
+  interval_cases i <;> with_unfolding_all rfl
 
 private theorem raw_projection (prep : Prepared) :
     ∃ raw names, LiftSourceNames.projectModules link prep.plan (fun _ => []) = some (raw, names) ∧
@@ -215,6 +201,10 @@ private theorem source_covered {raw : SourceProgram} (rows : SourceRows raw)
     | (solve | simp [sourceRow, LiftRename.sourceOperands, LiftRename.referenceOperands])
     | trivial
     | exact ⟨.move, rfl, fun _ _ => LiftRename.PrimCompatible.move _ _ _ _ _⟩
+    | exact ⟨.add, rfl, fun _ read => by
+        have equal : some [value, argument] = _ := read
+        obtain rfl := Option.some.inj equal.symm
+        rfl⟩
 
 private def context : Frontend.Context :=
   (Frontend.moduleContext link beamModule []).get (by with_unfolding_all rfl)
@@ -332,7 +322,7 @@ private noncomputable def callee_placement (prep : Prepared) :
     block := 1#usize
     bytecode := 13#usize
     state := calleeCursor (input prep)
-    base := 5
+    base := 6
     offset := 0
     current := 2#u32
     dense := 1#u32
@@ -381,7 +371,7 @@ private theorem callee_label (prep : Prepared) :
   rw [(Classical.choose_spec (callee_site prep)).1]
   rfl
 
-/-- The saved frame already points at the post-call MOVE. Writing any
+/-- The saved frame already points at the post-call addition. Writing any
 return value replaces X0, while the saved Y0 still agrees with the
 caller SSA argument in slot 2. -/
 private theorem saved_frame (prep : Prepared) :
@@ -389,12 +379,12 @@ private theorem saved_frame (prep : Prepared) :
       beamResume ssaResume := by
   refine ⟨5, rfl, rfl, rfl, ?_, .unprotected rfl rfl⟩
   intro result
-  exact ⟨caller_placement prep .restore result⟩
+  exact ⟨caller_placement prep .combine result⟩
 
 private theorem callee_entry (prep : Prepared) :
     CalleeEntry (core prep.plan.ctx.atoms.names) (target prep.plan.ctx.atoms.names)
       (sourceState 5).frame (ssaState 4).frame (some 3) := by
-  let edge : FullSsa.Edge := ⟨7, [(2, .param 1)]⟩
+  let edge : FullSsa.Edge := ⟨8, [(2, .param 1)]⟩
   refine ⟨(ssaState 6).frame, 2, ?_, .inr (callee_label prep), ?_⟩
   · refine .check (cost := 1) (by with_unfolding_all rfl) ?_
     exact .jump (edge := edge) (writes := [(2, argument)])
@@ -406,10 +396,11 @@ private def pairedIndex : Nat → Nat
   | 1 | 2 | 3 => 2
   | 4 => 3
   | 5 | 6 => 6
-  | _ => 7
+  | 7 => 7
+  | _ => 8
 
 private def width : Nat → Nat
-  | 3 | 6 => 1
+  | 3 | 6 | 7 => 1
   | 4 => 3
   | _ => 0
 
@@ -423,7 +414,7 @@ private theorem paired_agree (prep : Prepared) (i : Nat) (afterLabel : 1 ≤ i) 
   · exact ⟨.inl ⟨caller_placement prep .call⟩, .nil, rfl⟩
   · exact ⟨.inr (.inr (callee_label prep)), .cons (saved_frame prep) .nil, rfl⟩
   · exact ⟨.inl ⟨callee_placement prep⟩, .cons (saved_frame prep) .nil, rfl⟩
-  · exact ⟨.inl ⟨caller_placement prep .restore⟩, .nil, rfl⟩
+  · exact ⟨.inl ⟨caller_placement prep .combine⟩, .nil, rfl⟩
   · exact ⟨.inl ⟨caller_placement prep .deallocate⟩, .nil, rfl⟩
   · exact ⟨.inl ⟨caller_placement prep .returning⟩, .nil, rfl⟩
 
@@ -452,19 +443,17 @@ private theorem paired_site (prep : Prepared) {source : SourceProgram} (rows : S
   · exact .placed (caller_placement prep .argument) (.literalMove (value := argument)
       (sourceDst := 0) (targetDst := 4) (rows 3 (by decide)) (by with_unfolding_all rfl)
       ⟨caller_placement prep .call⟩)
-  · exact .placed (caller_placement prep .call) (.call .direct (sourcePc := 12) (targetPc := 5)
+  · exact .placed (caller_placement prep .call) (.call .direct (sourcePc := 12) (targetPc := 6)
       (args := [.reg 0]) (operands := [.param 5]) (values := [argument])
       (rows 4 (by decide)) (by with_unfolding_all rfl) rfl rfl trivial
       (.resume 5 (saved_frame prep)) (callee_entry prep))
   · exact .blockLabel (callee_label prep) (rows 5 (by decide))
   · exact .placed (callee_placement prep) (.returning (id := 1#u32) (value := argument)
       rfl (by decide : 0 < 3) (rows 6 (by decide)) (by with_unfolding_all rfl) rfl (by decide))
-  · refine .placed (caller_placement prep .restore) (.registers (.move
-      (src := .y 0#u32) (dst := .x 0#u32) (id := 1#u32) (ins := restore) (value := value) ?_
-      rfl rfl (rows 7 (by decide)) rfl (by decide : 0 < 1) (by decide : 0 < 3) (.inl (by decide : 0 < 1024)) rfl
-      (stop := 10#usize) rfl (beforeEnd .restore) rfl))
-    rw [caller_bytecode]
-    rfl
+  · exact .placed (caller_placement prep .combine) (.arithmetic .Add
+      (src := [.reg 1024, .reg 0]) (operands := [.param 3, .param 6])
+      (sourceDst := 0) (targetDst := 6) (lhs := 42) (rhs := 27)
+      (rows 7 (by decide)) (by with_unfolding_all rfl) rfl rfl ⟨caller_placement prep .deallocate⟩)
   · refine .placed (caller_placement prep .deallocate) (.registers (.reset (ins := deallocate) ?_
       (.inr rfl) (rows 8 (by decide)) (stop := 10#usize) rfl (beforeEnd .deallocate) rfl))
     rw [caller_bytecode]
@@ -481,7 +470,7 @@ private theorem target_segment (atoms : alloc.vec.Vec String) (i : Nat) (afterLa
   · exact .cons (step 3 (by decide)) (.cons (step 4 (by decide)) (.cons (step 5 (by decide)) (.nil _)))
   · exact .nil _
   · exact .cons (step 6 (by decide)) (.nil _)
-  · exact .nil _
+  · exact .cons (step 7 (by decide)) (.nil _)
   · exact .nil _
 
 private def Pairs (s t : State Unit) : Prop :=
@@ -521,7 +510,7 @@ private theorem aligned (prep : Prepared) (raw : SourceProgram) (names : LiftSou
       exact stopped _ _ (sourceNext i (by omega))
     subst i
     rw [sourceEnd]
-    exact .done (.refl _) rfl ((LiftSsaExt.step_reference _ _ _).trans (ssa_finished atoms)) rfl
+    exact .done (.refl _) rfl (target_finished atoms) rfl
 
 private theorem planned_rows (prep : Prepared)
     (callerRun : lift_planned prep.plan 0#usize = ok (.Ok (caller, vec [])))
@@ -553,10 +542,10 @@ private theorem sequential (prep : Prepared)
   change i < 2 at inside
   interval_cases i <;> simp [LiftAssembly.poolPrefix, pools, LiftOptimizedEcho.Fixture.TailCall.pools, vec]
 
-/-- The callee returns 27 to the caller. The final raw BEAM and native
-return is 42 because the caller restores the value stored in Y0 before
-the non-tail call. The selected native trace uses a hardware CALL/RET. -/
-theorem production_call_preserves_y :
+/-- The caller combines its saved 42 with the callee's returned 27. The
+verified merge and compaction of the callee retain the non-tail return,
+and the decoded native path returns the same sum. -/
+theorem production_call_combines_results :
     ∃ (prep : Prepared) (raw : SourceProgram) (names : LiftSourceNames.ModuleNames),
       lift_program beamProgram = ok (.Ok (core prep.plan.ctx.atoms.names)) ∧
       lift_planned prep.plan 0#usize = ok (.Ok (caller, vec [])) ∧
@@ -564,18 +553,22 @@ theorem production_call_preserves_y :
       lift_finish prep.plan functions pools = ok (.Ok (core prep.plan.ctx.atoms.names)) ∧
       LiftSourceNames.projectModules link prep.plan (fun _ => []) = some (raw, names) ∧
       raw.fetch ⟨31, 6⟩ = some (.reference (.callLocal 12 [.reg 0] (.keep 0))) ∧
+      raw.fetch ⟨31, 7⟩ = some (.reference (.exec .add [.reg 1024, .reg 0] [0])) ∧
       (sourceState 7).frame.regs 0 = some argument ∧
       (sourceState 7).frame.regs 1024 = some value ∧
       LiftSsaExt.program (core prep.plan.ctx.atoms.names) external = some (target prep.plan.ctx.atoms.names) ∧
-      ProductionPipeline (fun _ => True) (code prep.plan.ctx.atoms.names) (code prep.plan.ctx.atoms.names) ∧
+      opt.rewrite.merge_blocks callee = ok (1#u32, mergedCallee) ∧
+      opt.rewrite.remove_unreachable mergedCallee = ok compactedCallee ∧
+      compacted prep.plan.ctx.atoms.names ≠ before prep.plan.ctx.atoms.names ∧
+      ProductionPipeline (fun _ => True) (before prep.plan.ctx.atoms.names) (compacted prep.plan.ctx.atoms.names) ∧
       ∃ selected : EndToEnd.TraceSelection (x86LTS LiftOptimizedNonTailNative.bytes)
           LiftOptimizedNonTailNative.abi runtime (x86RedsBackend LiftOptimizedNonTailNative.bytes)
           LiftOptimizedNonTailNative.costs
-          (SsaToMach.FullTrace.step runtime (code prep.plan.ctx.atoms.names) LiftOptimizedTailNative.layout),
+          (SsaToMach.FullTrace.step runtime (compacted prep.plan.ctx.atoms.names) LiftOptimizedTailNative.layout),
         let native := LiftOptimizedNonTailNative.state 0
         selected.represents (ssaState 0) native ∧
-        EndToEnd.SelectedTrace selected.group selected.stops native [.evReturn value] ∧
-        (∃ fuel, (TracedStep.run (sourceStep runtime raw) fuel (sourceState 0)).1 = [.evReturn value]) ∧
+        EndToEnd.SelectedTrace selected.group selected.stops native [.evReturn result] ∧
+        (∃ fuel, (TracedStep.run (sourceStep runtime raw) fuel (sourceState 0)).1 = [.evReturn result]) ∧
         LiftRename.RenamedObservableRefines names (EndToEnd.SelectedTrace selected.group selected.stops native)
           (fun trace => ∃ fuel, (TracedStep.run (sourceStep runtime raw) fuel (sourceState 0)).1 = trace) ∧
         ∀ events, NativeCuts selected native events →
@@ -587,30 +580,32 @@ theorem production_call_preserves_y :
   let atoms := prep.plan.ctx.atoms.names
   have seq := sequential prep callerRun calleeRun finished
   have projectedSSA : LiftSsaExt.program (core atoms) external = some (target atoms) :=
-    LiftSsaExt.program_reference (lowered atoms)
-  have stages := pipeline atoms (canon atoms)
-  refine ⟨prep, raw, names, seq, callerRun, calleeRun, finished, projected, rows 4 (by decide),
-    rfl, rfl, projectedSSA, stages, ?_⟩
-  let selected := LiftOptimizedNonTailNative.selection runtime _ _ (ssa_steps atoms) (ssa_finished atoms)
+    LiftSsaExt.program_reference (before_projected atoms)
+  have stages := LiftOptimizedNonTailStages.pipeline atoms
+  refine ⟨prep, raw, names, seq, callerRun, calleeRun, finished, projected, rows 4 (by decide), rows 7 (by decide),
+    rfl, rfl, projectedSSA, merge_callee, compact_callee, optimized_differs atoms, stages, ?_⟩
+  have done := (LiftOptimizedNonTailStages.compacted_steps atoms runtime process 42).2
+  let selected := LiftOptimizedNonTailNative.selection runtime _ _ (optimized_steps atoms) done
   obtain ⟨initial, returns⟩ := LiftOptimizedNonTailNative.selection_returns runtime _ _
-    (ssa_steps atoms) (ssa_finished atoms)
+    (optimized_steps atoms) done
   have fits : prep.plan.literals.val.length < 2 ^ 32 := by rw [prep.noLiterals]; decide
-  have runtimeLinked : (code atoms).RuntimeLinked runtime := by
+  have runtimeLinked : (before atoms).RuntimeLinked runtime := by
     right
     change atoms.val[25]? = some "erlang" ∧ atoms.val[34]? = some "load_nif"
-    rw [show atoms.val = LiftOptimizedEcho.Fixture.TailCall.atoms from prep.atomNames]
+    rw [show atoms.val = LiftOptimizedEcho.Fixture.NonTailSum.atoms from prep.atomNames]
     exact ⟨rfl, rfl⟩
   have compatible : LiftRename.EncodingCompatible (LiftRename.forward names) runtime id :=
     LiftRename.RuntimeCompatible.of_constant_waiting _ _ (fun _ _ => rfl) (fun _ _ _ => rfl)
-  have validCall : exported.ValidFor (code atoms) := by
+  have validCall : exported.ValidFor (before atoms) := by
     intro arg member
     obtain rfl := List.mem_singleton.mp member
     exact .int _
-  have called : exported.entry (code atoms) = some ⟨31, 0⟩ := by with_unfolding_all rfl
+  have called : exported.entry (before atoms) = some ⟨31, 0⟩ := by with_unfolding_all rfl
+  have after : exported.entry (compacted atoms) = some ⟨31, 0⟩ := by with_unfolding_all rfl
   obtain ⟨_, _, finite, infinite⟩ := production_optimized_native_refines_raw
     (call := exported) (foldSites := fun _ => false) (process := process)
     prep.ready fits seq finished (planned_rows prep callerRun calleeRun) projectedSSA projected stages
-    trivial runtimeLinked validCall called called selected initial (LiftVertical.reference_representable _)
+    trivial runtimeLinked validCall called after selected initial (LiftVertical.reference_representable _)
     (aligned prep raw names rows) compatible (source_covered rows names)
   refine ⟨selected, initial, returns, ⟨10, ?_⟩, finite, infinite⟩
   obtain ⟨sourceNext, sourceEnd⟩ := source_steps rows
