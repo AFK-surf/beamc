@@ -12,6 +12,8 @@ import BeamcProofs.Mach.SelectHeap
 import BeamcProofs.Mach.SelectCalls
 import BeamcProofs.Mach.SelectChecks
 import BeamcProofs.Mach.SelectFinal
+import BeamcProofs.Mach.SelectPostprocess
+import BeamcProofs.Mach.SelectSwitch
 import BeamcProofs.Mach.SelectCompare
 import BeamcProofs.Mach.SelectTuple
 
@@ -915,6 +917,8 @@ def subtractMach : mach.PhysMachFunction :=
     jump_tables := alloc.vec.Vec.new _, safepoints := alloc.vec.Vec.new _
     regalloc := subtractFinal, regalloc_source := .Witness, prims := alloc.vec.Vec.new _ }
 
+section
+
 attribute [local cbv_opaque] mach.recolor
 
 open Lean Meta in
@@ -1787,7 +1791,7 @@ private def subtractFinalPC (pc : Nat) : Nat :=
 
 private theorem subtractFinalLayout : FinalLayout subtractMerged.val subtractMach.ops.val subtractFinalPC := by
   rw [subtractMergedRows]
-  refine ⟨rfl, ?_, ?_⟩
+  refine ⟨rfl, ?_, ?_, ?_⟩
   · intro pc op read
     have inside := (List.getElem?_eq_some_iff.mp read).choose
     change pc < 13 at inside
@@ -1807,6 +1811,11 @@ private theorem subtractFinalLayout : FinalLayout subtractMerged.val subtractMac
     · contradiction
     · contradiction
     · rfl
+
+  · intro pc _ label jump _ _
+    have inside := (List.getElem?_eq_some_iff.mp jump).choose
+    change pc < 13 at inside
+    interval_cases pc <;> simp [subtractBlockCode] at jump
 
 /-- The final, peepholed production function starts at PC zero and reaches
     either of its physical return sequences with the source-level result. -/
@@ -1847,6 +1856,12 @@ theorem subtract_if_selected_from_entry (m : MState) (entry : m.pc = 0) :
   refine ⟨subtractFinalPC, last, subtractFinalLayout, ?_, exitAt, retAt, value⟩
   rw [targetAt, spAt]
   exact trace
+
+end
+
+open BeamcProofs.Sim (MState MachStep LabelAt machLTS cmpCond aluVal aluFlags effOp)
+open BeamcProofs.Spec.Mach (Star)
+open BeamcProofs.Sim.SsaToMach.MachLowerMoveEffects (applyMoveOps MoveExecutable)
 
 section
 
@@ -2252,6 +2267,617 @@ theorem select_reds_fixture (m : MState) (entry : m.pc = 0) (budget : m.regs 14 
   change finish.regs 14 = m.regs 14 - _ at debit
   rw [budget] at debit
   exact ⟨finish, run, atFinish, debit.trans (by decide), mode⟩
+
+
+private def heapFixture : mach.Sel :=
+  { fixtureState [.I64, .I64, .I64] [.I64] (.HeapCheck 1#u32) (by scalar_tac) (by scalar_tac) with
+    det := redsFixture.det }
+
+private def heapFixtureOption : Option mach.Sel :=
+  match Aeneas.Std.Option.ofResult (mach.sel_instr heapFixture (.HeapCheck 1#u32)) with
+  | some (.Ok (), out) => some out
+  | _ => none
+
+private theorem heapFixtureSucceeds : heapFixtureOption.isSome := by
+  rcases System.Platform.numBits_eq with h | h <;> conv_lhs => cbv
+
+private def heapFixtureOut := heapFixtureOption.get heapFixtureSucceeds
+
+private theorem heapFixtureRun :
+    mach.sel_instr heapFixture (.HeapCheck 1#u32) = ok (.Ok (), heapFixtureOut) := by
+  apply subtractResultOfSome
+  have ready : heapFixtureOption = some heapFixtureOut := by simp [heapFixtureOut]
+  unfold heapFixtureOption at ready
+  split at ready
+  · rename_i out found
+    rw [Option.some.inj ready] at found
+    exact found
+  · contradiction
+
+private theorem heapFixtureBytes : 8#i32 * UScalar.hcast .I32 (1#u32 : U32) = ok 8#i32 := by
+  conv_lhs => cbv
+  rfl
+
+/-- A one-word production heap check separates the available-heap and GC paths
+    using the process context's actual heap limit. -/
+theorem select_heap_fixture (m : MState) (entry : m.pc = 0) :
+    let code := heapFixtureOut.ops.val ++ heapFixtureOut.cold.val
+    (∃ slow back, heapFixtureOut.ops.val =
+      heapCheckPrep heapFixture.ri 8#i32 ++ [.Jcc .Ugt slow, .Label back]) ∧
+    (heapCheckExceeds heapFixture.ri 8#i32 m = false →
+      ∃ next, Star (machLTS code) m [] next ∧ next.pc = heapFixtureOut.ops.val.length) ∧
+    (heapCheckExceeds heapFixture.ri 8#i32 m = true →
+      ∃ next slow back point setup restores, Star (machLTS code) m [] next ∧
+        LabelAt code slow next.pc ∧
+        code[next.pc + 1 + setup]? = some (.CallRt .GcAlloc point) ∧
+        code[next.pc + 1 + setup + 1 + restores]? = some (.Jmp back)) := by
+  dsimp only
+  have selected := sel_instr_heap_check rfl heapFixtureRun
+  obtain ⟨bytes, slow, back, _, _, _, amount, hotRows, _, _⟩ := selected
+  have defBytes := Result.ok_injective (amount.symm.trans heapFixtureBytes)
+  subst bytes
+  have ri : heapFixture.ri = mach.X86_REGS := rfl
+  have heap : Sim.IsGpr heapFixture.ri.heap := by
+    rw [ri]
+    unfold Sim.IsGpr mach.X86_REGS
+    decide
+  have ctx : Sim.IsGpr heapFixture.ri.ctx := by
+    rw [ri]
+    unfold Sim.IsGpr mach.X86_REGS
+    decide
+  have s0 : Sim.IsGpr heapFixture.ri.s0 := by
+    rw [ri]
+    unfold Sim.IsGpr mach.X86_REGS
+    decide
+  have s1 : Sim.IsGpr heapFixture.ri.s1 := by
+    rw [ri]
+    unfold Sim.IsGpr mach.X86_REGS
+    decide
+  have distinct : heapFixture.ri.s0.val ≠ heapFixture.ri.s1.val := by
+    rw [ri]
+    unfold mach.X86_REGS
+    decide
+  have ctxPreserved : heapFixture.ri.ctx.val ≠ heapFixture.ri.s0.val := by
+    rw [ri]
+    unfold mach.X86_REGS
+    decide
+  refine ⟨⟨slow, back, hotRows⟩, ?_, ?_⟩
+  · intro enough
+    exact heap_check_fast_path rfl heapFixtureRun heapFixtureBytes entry
+      heap ctx s0 s1 distinct ctxPreserved enough
+  · intro full
+    obtain ⟨next, slow, back, point, setup, restores, trace, _, labelAt, callAt, jumpAt⟩ :=
+      heap_check_cold_path rfl heapFixtureRun heapFixtureBytes entry
+        heap ctx s0 s1 distinct ctxPreserved full
+    exact ⟨next, slow, back, point, setup, restores, trace, labelAt, callAt, jumpAt⟩
+
+/-- With a zero reductions budget, the selected one-unit debit reaches the
+    cold Yield entry with its safepoint and return-to-hot jump. -/
+theorem select_reds_cold_fixture (m : MState) (entry : m.pc = 0) (budget : m.regs 14 = 0#64) :
+    let code := redsFixtureOut.ops.val ++ redsFixtureOut.cold.val
+    ∃ next slow back point setup restores, Star (machLTS code) m [] next ∧
+      LabelAt code slow next.pc ∧ code[next.pc + 1 + setup]? = some (.CallRt .Yield point) ∧
+      code[next.pc + 1 + setup + 1 + restores]? = some (.Jmp back) := by
+  dsimp only
+  have reds : redsFixture.ri.reds = 14#u8 := by
+    simp [redsFixture, fixtureState, answerBlockSel, mach.X86_REGS]
+  have spent : (m.regs redsFixture.ri.reds.val).sle
+      ((if (1#u32 : U32) > 4095#u32 then 4095#i32 else UScalar.hcast .I32 1#u32).bv.signExtend 64) = true := by
+    rw [reds]
+    change (m.regs 14).sle _ = true
+    rw [budget]
+    decide
+  obtain ⟨next, slow, back, point, setup, restores, trace, _, atLabel, atCall, atJump⟩ :=
+    reds_check_cold_path rfl redsFixtureRun entry (by rw [reds]; unfold Sim.IsGpr; decide) spent
+  exact ⟨next, slow, back, point, setup, restores, trace, atLabel, atCall, atJump⟩
+
+/-- A real x86 target-barrier run appends Trap after Ret. -/
+theorem select_x86_barrier_fixture :
+    ∃ pcMap, FinalLayout [.FrameExit 8#u32, .Ret] [.FrameExit 8#u32, .Ret, .Trap] pcMap := by
+  let input := fixtureVec [mach.MachOp.FrameExit 8#u32, .Ret]
+  let output := fixtureVec [mach.MachOp.FrameExit 8#u32, .Ret, .Trap]
+  have run : mach.target_barriers .LinuxX86_64 input = ok output := by
+    dsimp only [input, output]
+    fixture_run
+  exact target_barriers_layout run
+
+/-- Production jump elision removes a jump to the next label and retains
+    that label next to the return. -/
+theorem select_elided_jump_fixture :
+    ∃ pcMap, FinalLayout [.Jmp 9#u32, .Label 9#u32, .Ret] [.Label 9#u32, .Ret] pcMap := by
+  let input := Slice.from [mach.MachOp.Jmp 9#u32, .Label 9#u32, .Ret] (by scalar_tac)
+  let output := fixtureVec [mach.MachOp.Label 9#u32, .Ret]
+  have run : mach.peephole.elide_fallthrough_jmps input = ok output := by
+    dsimp only [input, output]
+    fixture_run
+  have locate (label : U32) (pc : Nat) (read : LabelAt input.val label pc) : pc = 1 := by
+    have inside := BeamcProofs.Sim.getSome_lt read
+    change pc < 3 at inside
+    interval_cases pc <;> simp [LabelAt, input] at read ⊢
+  refine elide_fallthrough_jmps_layout (ops := input) ?_ (fun l i j a b =>
+    (locate l i a).trans (locate l j b).symm) run
+  intro i label jump _
+  have inside := (List.getElem?_eq_some_iff.mp jump).choose
+  change i.val < 3 at inside
+  have zero : i.val = 0 := by
+    have disj : i.val = 0 ∨ i.val = 1 ∨ i.val = 2 := by omega
+    rcases disj with zero | one | two
+    · exact zero
+    · rw [one] at jump
+      simp [input] at jump
+    · rw [two] at jump
+      simp [input] at jump
+  rw [zero] at jump ⊢
+  have tag : label = 9#u32 := (Option.some.inj jump |> mach.MachOp.Jmp.inj).symm
+  subst label
+  rfl
+
+
+private def switchArms : List (I32 × U32) :=
+  [(31#i32, 1#u32), (47#i32, 2#u32), (63#i32, 3#u32)]
+
+private def switchCases : alloc.vec.Vec ssa.SwitchCase :=
+  alloc.vec.Vec.from
+    [⟨.Small 1#i64, 1#u32, alloc.vec.Vec.new _⟩,
+     ⟨.Small 2#i64, 2#u32, alloc.vec.Vec.new _⟩,
+     ⟨.Small 3#i64, 3#u32, alloc.vec.Vec.new _⟩] (by scalar_tac)
+
+private def switchTerm : ssa.SsaTerm :=
+  .Switch 0#u32 .Exact switchCases 4#u32 (alloc.vec.Vec.new _)
+
+private def switchEntry : ssa.SsaBlock :=
+  ⟨0#u32, alloc.vec.Vec.from [0#u32] (by scalar_tac), alloc.vec.Vec.new _, switchTerm⟩
+
+private def switchReturn (id : U32) (value : I64) : ssa.SsaBlock :=
+  ⟨id, alloc.vec.Vec.new _, alloc.vec.Vec.from [.ConstSmall id value] (by scalar_tac),
+    .Return (alloc.vec.Vec.from [id] (by scalar_tac))⟩
+
+private def switchFunc : ssa.SsaFunction :=
+  ⟨0#u32, 0#u32, 1#u32, 1#u16, .Boxed, alloc.vec.Vec.from [.Term] (by scalar_tac),
+    alloc.vec.Vec.from [.Term] (by scalar_tac),
+    alloc.vec.Vec.from [switchEntry, switchReturn 1#u32 10#i64, switchReturn 2#u32 20#i64,
+      switchReturn 3#u32 30#i64, switchReturn 4#u32 40#i64] (by scalar_tac),
+    alloc.vec.Vec.from [.Term, .Term, .Term, .Term, .Term] (by scalar_tac)⟩
+
+def switchProgram : lower_rt.LowProgram :=
+  ⟨alloc.vec.Vec.from ["m", "dispatch"] (by scalar_tac),
+    alloc.vec.Vec.from [⟨switchFunc, alloc.vec.Vec.new _⟩] (by scalar_tac),
+    alloc.vec.Vec.new _, alloc.vec.Vec.new _, alloc.vec.Vec.new _, alloc.vec.Vec.new _⟩
+
+private def switchAssignment : witness.FuncRegAllocWitness :=
+  ⟨0#u32, 0#u32, alloc.vec.Vec.from
+    [(0#u32, .Reg 0#u8), (1#u32, .Reg 0#u8), (2#u32, .Reg 0#u8),
+      (3#u32, .Reg 0#u8), (4#u32, .Reg 0#u8)] (by scalar_tac)⟩
+
+def switchWitnesses : Slice witness.FuncRegAllocWitness :=
+  Slice.from [switchAssignment] (by scalar_tac)
+
+private def switchNothrow : Slice Bool := Slice.from [true] (by scalar_tac)
+
+private def switchLive : lower_rt.Liveness :=
+  ⟨alloc.vec.Vec.from (List.replicate 6 0#u32) (by simp; scalar_tac), alloc.vec.Vec.new _⟩
+
+private theorem switchLiveRun : lower_rt.compute_liveness switchFunc = ok switchLive := by
+  rcases System.Platform.numBits_eq with h | h <;> (conv_lhs => cbv) <;> conv_rhs => cbv
+
+private theorem switchWebsRun : lower_rt.bs_webs_lv switchFunc switchLive = ok webs := by
+  rcases System.Platform.numBits_eq with h | h <;> (conv_lhs => cbv) <;> rfl
+
+private theorem switchAtFunction :
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice lower_rt.LowFunction)
+      switchProgram.functions 0#usize = ok ⟨switchFunc, alloc.vec.Vec.new _⟩ :=
+  BeamcProofs.Sim.vec_index_at _ _ _ rfl
+
+private def switchLocs : alloc.vec.Vec (Option witness.PhysLoc) :=
+  alloc.vec.Vec.from (List.replicate 5 (some (.Reg 0#u8))) (by simp; scalar_tac)
+
+private def switchEmptyLocs : alloc.vec.Vec (Option witness.PhysLoc) :=
+  alloc.vec.Vec.from (List.replicate 5 none) (by simp; scalar_tac)
+
+private theorem switchInterference : mach.validate_regalloc_w_loop2 switchFunc.id switchFunc.mod_atom switchFunc.fun_atom
+    switchFunc.arity switchFunc.conv switchFunc.param_types switchFunc.ret_types switchFunc.blocks
+    switchFunc.val_types switchLive webs switchLocs true 0#usize
+    ⟨regMarks 0#u32 0#u32 0#u32, 0#u32⟩ = ok true := by
+  rcases System.Platform.numBits_eq with h | h <;> conv_lhs => cbv
+
+private theorem validateSwitch :
+    mach.validate_regalloc_w switchFunc switchLive webs .LinuxX86_64 switchAssignment =
+      ok (.Ok switchLocs) := by
+  have idCheck : core.cmp.PartialEq.ne.trait_default ssa.FuncId.Insts.CoreCmpPartialEqFuncId
+      switchAssignment.func switchFunc.id = ok false := by conv_lhs => cbv
+  have frameAligned : switchAssignment.frame_size % 8#u32 = ok 0#u32 := by rfl
+  have frameFits : ¬ switchAssignment.frame_size > mach.MAX_SPILL_BYTES := by
+    unfold switchAssignment mach.MAX_SPILL_BYTES
+    scalar_tac
+  have init : alloc.vec.Vec.resize (core.option.Option.Insts.CoreCloneClone
+      BeamcCore.Mach.witness.PhysLoc.Insts.CoreCloneClone) (alloc.vec.Vec.new (Option witness.PhysLoc))
+      switchFunc.val_types.len none = ok switchEmptyLocs := by
+    rcases System.Platform.numBits_eq with h | h <;> (conv_lhs => cbv) <;> rfl
+  have divided : (UScalar.cast .Usize mach.MAX_SPILL_BYTES) / 8#usize = ok 2048#usize := by
+    rcases System.Platform.numBits_eq with h | h <;> (conv_lhs => cbv) <;> rfl
+  have covered : (64#usize : Usize) + 2048#usize = ok 2112#usize := by
+    rcases System.Platform.numBits_eq with h | h <;> (conv_lhs => cbv) <;> rfl
+  have sized : (2112#usize : Usize) + 1#usize = ok 2113#usize := by
+    rcases System.Platform.numBits_eq with h | h <;> (conv_lhs => cbv) <;> rfl
+  have sorted : mach.validate_regalloc_w_loop0 switchFunc.val_types switchAssignment.frame_size
+      switchAssignment.assignments mach.X86_REGS.alloc mach.X86_REGS.falloc switchFunc.val_types.len
+      switchEmptyLocs (-1)#i64 true false 0#usize = ok (switchLocs, true, false) := by
+    rcases System.Platform.numBits_eq with h | h <;> (conv_lhs => cbv) <;> rfl
+  have defs : mach.validate_regalloc_w_loop1 switchFunc.blocks switchLocs true 0#usize =
+      ok true := by
+    rcases System.Platform.numBits_eq with h | h <;> conv_lhs => cbv
+  have zero : ((0#u32 : U32) != 0#u32) = false := by decide
+  simp only [mach.validate_regalloc_w, mach.reg_info, idCheck, frameAligned, zero, frameFits, bind_ok,
+    Bool.false_eq_true, ite_false, init, sorted, lift, divided, covered, sized, resizeMarks]
+  change Std.bind (mach.validate_regalloc_w_loop1 switchFunc.blocks switchLocs true 0#usize) _ = _
+  rw [defs, bind_ok]
+  change Std.bind (mach.validate_regalloc_w_loop2 switchFunc.id switchFunc.mod_atom switchFunc.fun_atom
+    switchFunc.arity switchFunc.conv switchFunc.param_types switchFunc.ret_types switchFunc.blocks
+    switchFunc.val_types switchLive webs switchLocs true 0#usize ⟨zeroMarks, 0#u32⟩) _ = _
+  rw [clearRegMarks, switchInterference, bind_ok]
+  rfl
+
+private theorem allocateSwitch :
+    mach.select_regalloc switchFunc switchLive webs .LinuxX86_64 switchWitnesses =
+      ok (.Ok (switchAssignment, switchLocs, .Witness)) := by
+  have found : mach.find_witness switchWitnesses switchFunc.id = ok (some 0#usize) := by
+    rcases System.Platform.numBits_eq with h | h <;> (conv_lhs => cbv) <;> rfl
+  have read : Slice.index_usize switchWitnesses 0#usize = ok switchAssignment :=
+    BeamcProofs.Sim.slice_index_ok' _ _ _ rfl
+  have compact :
+      mach.compact_witness_spills switchFunc switchLive webs .LinuxX86_64 switchAssignment switchLocs =
+        ok (switchAssignment, switchLocs) := by
+    rcases System.Platform.numBits_eq with h | h <;> (conv_lhs => cbv) <;> rfl
+  simp only [mach.select_regalloc, found, bind_ok, read, validateSwitch, compact]
+  rfl
+
+private def switchRun := mach.select_function switchProgram 0#usize .LinuxX86_64
+  switchWitnesses switchNothrow false
+
+private theorem switchPlanSucceeds :
+    (Aeneas.Std.Option.ofResult (mach.make_plan switchFunc webs switchLocs .LinuxX86_64)).isSome := by
+  rcases System.Platform.numBits_eq with h | h <;> conv_lhs => cbv
+
+private def switchPlan :=
+  (Aeneas.Std.Option.ofResult (mach.make_plan switchFunc webs switchLocs .LinuxX86_64)).get
+    switchPlanSucceeds
+
+private def switchStart : mach.Sel :=
+  { answerBlockSel with
+    prog := switchProgram, f := switchFunc, locs := switchLocs, plan := switchPlan
+    ops := alloc.vec.Vec.new _, next_label := 5#u32, compact_cold := false
+    save_off := alloc.vec.Vec.from (List.replicate 64 (-1)#i32) (by simp; scalar_tac) }
+
+private def switchOffsets : Slice U32 :=
+  Slice.from ([0#u32, 0#u32, 0#u32, 0#u32, 0#u32, 0#u32]) (by scalar_tac)
+
+private theorem switchInitRun :
+    selectFunctionInit switchProgram 0#usize .LinuxX86_64 switchWitnesses switchNothrow false =
+      ok (switchStart, switchLive, switchOffsets, alloc.vec.Vec.new _) := by
+  simp only [selectFunctionInit, switchAtFunction, bind_ok, switchLiveRun, switchWebsRun, allocateSwitch]
+  rcases System.Platform.numBits_eq with h | h <;> (conv_lhs => cbv) <;> conv_rhs => cbv
+
+private def switchPrologueRun := mach.emit_function_prologue switchStart
+
+private def switchPrologueOption :=
+  match Aeneas.Std.Option.ofResult switchPrologueRun with
+  | some (.Ok start, state) => some (start, state)
+  | _ => none
+
+private theorem switchPrologueSucceeds : switchPrologueOption.isSome := by
+  rcases System.Platform.numBits_eq with h | h <;> conv_lhs => cbv
+
+private def switchPrologue := switchPrologueOption.get switchPrologueSucceeds
+
+private def switchBlocksRun :=
+  mach.select_function_blocks switchPrologue.2 switchLive switchOffsets
+    0#usize
+
+private def switchBlocksOption :=
+  match Aeneas.Std.Option.ofResult switchBlocksRun with
+  | some (.Ok out) => some out
+  | _ => none
+
+private theorem switchBlocksSucceeds : switchBlocksOption.isSome := by
+  rcases System.Platform.numBits_eq with h | h <;> conv_lhs => cbv
+
+private def switchSelected := switchBlocksOption.get switchBlocksSucceeds
+
+private def switchMergeRun :=
+  mach.merge_function_ops switchStart.frame switchPrologue.1 switchSelected.ops switchSelected.cold
+
+private def switchPrefix : List mach.MachOp :=
+  [.FrameEnter 8#u32, .MovRR 0#u8 7#u8, .Label 0#u32]
+
+private def switchInput : mach.Sel :=
+  { answerBlockSel with
+    prog := switchProgram, f := switchFunc, locs := locations, ops := fixtureVec switchPrefix (by simp [switchPrefix]; scalar_tac)
+    plan := { answerBlockSel.plan with consts := fixtureVec [none] } }
+
+private def switchLinear : mach.Sel :=
+  let ops : List mach.MachOp := switchPrefix ++ switchTests 0#u8 switchArms
+  have bounded : ops.length ≤ Usize.max := by
+    change 9 ≤ Usize.max
+    scalar_tac
+  { switchInput with ops := fixtureVec ops bounded }
+
+private def switchEmitted : mach.Sel :=
+  let ops : List mach.MachOp := switchPrefix ++ switchTests 0#u8 switchArms ++ [.Jmp 4#u32]
+  have bounded : ops.length ≤ Usize.max := by
+    change 10 ≤ Usize.max
+    scalar_tac
+  { switchLinear with ops := fixtureVec ops bounded }
+
+private theorem switchDecodedArms :
+    ∀ (i : Nat) arm row, switchCases.val[i]? = some arm → switchArms[i]? = some row →
+      DirectSwitchArm arm row := by
+  intro i arm row atArm atRow
+  have bounded := (List.getElem?_eq_some_iff.mp atArm).choose
+  change i < 3 at bounded
+  interval_cases i <;>
+    simp only [switchCases, switchArms, alloc.vec.Vec.from_val, List.getElem?_cons_zero,
+      List.getElem?_cons_succ, Option.some.injEq] at atArm atRow <;>
+    subst arm <;> subst row
+  · refine ⟨rfl, rfl, 31#u64, ?_, ?_, rfl⟩ <;> (conv_lhs => cbv) <;> rfl
+  · refine ⟨rfl, rfl, 47#u64, ?_, ?_, rfl⟩ <;> (conv_lhs => cbv) <;> rfl
+  · refine ⟨rfl, rfl, 63#u64, ?_, ?_, rfl⟩ <;> (conv_lhs => cbv) <;> rfl
+
+private theorem switchExecuted {m : MState} {tail : List mach.MachOp}
+    (entry : m.pc = switchPrefix.length)
+    (labels : ∀ label, label = 4#u32 ∨ label ∈ switchArms.map Prod.snd →
+      ∃ pc, LabelAt (switchEmitted.ops.val ++ tail) label pc) :
+    ∃ next, Star (machLTS (switchEmitted.ops.val ++ tail)) m [] next ∧
+      next.regs = m.regs ∧ next.mem = m.mem ∧
+      LabelAt (switchEmitted.ops.val ++ tail) (switchDestination (m.regs 0) 4#u32 switchArms) next.pc := by
+  have term : mach.vtype switchInput 0#u32 = ok .Term := by fixture_run
+  have get : mach.get switchInput 0#u32 switchInput.ri.s1 = ok (.Ok 0#u8, switchInput) := by
+    fixture_run
+  have fallback : mach.switch_opt.select switchInput 0#u8 .Exact switchCases.deref 4#u32
+      (alloc.vec.Vec.new ssa.ValId).deref = ok (.Ok false, switchInput) := by
+    fixture_run
+  have lowered : mach.switch_opt.emit_linear_cases switchInput .Exact 0#u8 switchInput.ri.s0
+      switchCases.deref = ok (.Ok (), switchLinear) := by fixture_run
+  have defaultEdge : mach.edge_moves switchLinear 4#u32 (alloc.vec.Vec.new ssa.ValId).deref =
+      ok (.Ok (), switchLinear) := by fixture_run
+  have picked : mach.sel_term switchInput switchTerm = ok (.Ok (), switchEmitted) := by
+    fixture_run
+  exact sel_term_switch_direct rfl term get fallback lowered defaultEdge picked rfl
+    switchDecodedArms entry (by unfold Sim.IsGpr; decide) labels
+
+private def switchReturnTail : List mach.MachOp :=
+  [.Label 1#u32, .MovRI 0#u8 175#u64, .FrameExit 8#u32, .Ret,
+   .Label 2#u32, .MovRI 0#u8 335#u64, .FrameExit 8#u32, .Ret,
+   .Label 3#u32, .MovRI 0#u8 495#u64, .FrameExit 8#u32, .Ret,
+   .Label 4#u32, .MovRI 0#u8 655#u64, .FrameExit 8#u32, .Ret]
+
+private def switchRawCode := switchEmitted.ops.val ++ switchReturnTail
+
+private theorem switchRawLiteral : switchRawCode =
+    [.FrameEnter 8#u32, .MovRR 0#u8 7#u8, .Label 0#u32,
+     .CmpRI 0#u8 31#i32, .Jcc .Eq 1#u32, .CmpRI 0#u8 47#i32, .Jcc .Eq 2#u32,
+     .CmpRI 0#u8 63#i32, .Jcc .Eq 3#u32, .Jmp 4#u32,
+     .Label 1#u32, .MovRI 0#u8 175#u64, .FrameExit 8#u32, .Ret,
+     .Label 2#u32, .MovRI 0#u8 335#u64, .FrameExit 8#u32, .Ret,
+     .Label 3#u32, .MovRI 0#u8 495#u64, .FrameExit 8#u32, .Ret,
+     .Label 4#u32, .MovRI 0#u8 655#u64, .FrameExit 8#u32, .Ret] := rfl
+
+private theorem switchRawLabels {label : U32} {pc : Nat}
+    (atLabel : LabelAt switchRawCode label pc) :
+    (pc = 2 ∧ label = 0#u32) ∨ (pc = 10 ∧ label = 1#u32) ∨
+    (pc = 14 ∧ label = 2#u32) ∨ (pc = 18 ∧ label = 3#u32) ∨ (pc = 22 ∧ label = 4#u32) := by
+  have bounded := BeamcProofs.Sim.getSome_lt atLabel
+  change pc < 26 at bounded
+  interval_cases pc <;> simp [LabelAt, switchRawLiteral] at atLabel ⊢ <;>
+    exact atLabel.symm
+
+private theorem switchRawDestinations (label : U32)
+    (h : label = 4#u32 ∨ label ∈ switchArms.map Prod.snd) :
+    ∃ pc, LabelAt switchRawCode label pc := by
+  simp only [switchArms, List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil,
+    or_false] at h
+  rcases h with rfl | rfl | rfl | rfl
+  · exact ⟨22, rfl⟩
+  · exact ⟨10, rfl⟩
+  · exact ⟨14, rfl⟩
+  · exact ⟨18, rfl⟩
+
+/-- The three encoded small integers and the default arrive at distinct labels
+    of the same selected Mach stream. -/
+theorem switch_dispatch_fixture (m : MState) (entry : m.pc = 3) :
+    ∃ next, Star (machLTS switchRawCode) m [] next ∧ next.regs = m.regs ∧
+      LabelAt switchRawCode
+        (if m.regs 0 = 31#64 then 1#u32 else if m.regs 0 = 47#64 then 2#u32
+         else if m.regs 0 = 63#64 then 3#u32 else 4#u32) next.pc := by
+  obtain ⟨next, trace, preserved, _, atLabel⟩ :=
+    switchExecuted (tail := switchReturnTail) entry switchRawDestinations
+  exact ⟨next, trace, preserved, atLabel⟩
+
+def switchFixtureValue (tagged : BitVec 64) : BitVec 64 :=
+  if tagged = 31#64 then 175#64 else if tagged = 47#64 then 335#64
+  else if tagged = 63#64 then 495#64 else 655#64
+
+private def switchRetImm (label : U32) : U64 :=
+  if label = 1#u32 then 175#u64 else if label = 2#u32 then 335#u64
+  else if label = 3#u32 then 495#u64 else 655#u64
+
+private theorem switchRawReturn (m : MState) (entry : m.pc = 0) :
+    ∃ finish, Star (functionLTS .LinuxX86_64 4#u8 switchRawCode) m [] finish ∧
+      switchRawCode[finish.pc]? = some (.FrameExit 8#u32) ∧
+      switchRawCode[finish.pc + 1]? = some .Ret ∧ finish.regs 0 = switchFixtureValue (m.regs 7) := by
+  let framed := (frameEffect .LinuxX86_64 4#u8 true 8#u32 m).adv
+  let copied := (framed.set 0 (framed.regs 7)).adv
+  have atFrame : switchRawCode[m.pc]? = some (.FrameEnter 8#u32) := by rw [entry]; rfl
+  have enter : FunctionStep .LinuxX86_64 4#u8 switchRawCode m framed :=
+    .enterFrame (by rw [mach.MAX_FRAME_BYTES]; decide) atFrame
+  have atMove : framed.pc = 1 := by simp [framed, MState.adv, frameEffect_pc, entry]
+  have copy : MachStep switchRawCode framed copied := by
+    have read : switchRawCode[framed.pc]? = some (.MovRR 0#u8 7#u8) := by rw [atMove]; rfl
+    exact .movRR read (by unfold Sim.IsGpr; decide) (by unfold Sim.IsGpr; decide)
+  have atEntryLabel : copied.pc = 2 := by simp [copied, MState.adv, MState.set, atMove]
+  have enterBlock : MachStep switchRawCode copied copied.adv :=
+    .label (by rw [atEntryLabel]; rfl)
+  have atDispatch : copied.adv.pc = 3 := by simp [MState.adv, atEntryLabel]
+  obtain ⟨next, dispatched, _, atLabel⟩ := switch_dispatch_fixture copied.adv atDispatch
+  let sink := if copied.adv.regs 0 = 31#64 then 1#u32 else if copied.adv.regs 0 = 47#64 then 2#u32
+    else if copied.adv.regs 0 = 63#64 then 3#u32 else 4#u32
+  change LabelAt switchRawCode sink next.pc at atLabel
+  have sinkNotEntry : sink ≠ 0#u32 := by
+    unfold sink
+    split
+    · decide
+    · split
+      · decide
+      · split <;> decide
+  have runLabel : MachStep switchRawCode next next.adv := .label atLabel
+  have exitRows : switchRawCode[next.pc + 1]? = some (.MovRI 0#u8 (switchRetImm sink)) ∧
+      switchRawCode[next.pc + 1 + 1]? = some (.FrameExit 8#u32) ∧
+      switchRawCode[next.pc + 1 + 1 + 1]? = some .Ret := by
+    rcases switchRawLabels atLabel with ⟨_, zero⟩ | ⟨pc, label⟩ | ⟨pc, label⟩ |
+      ⟨pc, label⟩ | ⟨pc, label⟩
+    · exact (sinkNotEntry zero).elim
+    all_goals rw [pc, label]; exact ⟨rfl, rfl, rfl⟩
+  let finish := (next.adv.set 0 (switchRetImm sink).bv).adv
+  have write : MachStep switchRawCode next.adv finish :=
+    MachStep.movRI (m := next.adv) exitRows.1 (by unfold Sim.IsGpr; decide)
+  refine ⟨finish, .step (e := none) ⟨rfl, enter⟩ (.step (e := none) ⟨rfl, .localStep copy⟩
+    (.step (e := none) ⟨rfl, .localStep enterBlock⟩
+      ((local_function_trace dispatched).trans (.step (e := none) ⟨rfl, .localStep runLabel⟩
+        (.single (e := none) ⟨rfl, .localStep write⟩))))), exitRows.2.1, exitRows.2.2, ?_⟩
+  have unchanged : framed.regs 7 = m.regs 7 := by
+    unfold framed frameEffect
+    split
+    · rfl
+    · simp [MState.adv, MState.setFlags, MState.set]
+  have keyAt : copied.adv.regs 0 = m.regs 7 := by simp [copied, MState.adv, MState.set, unchanged]
+  change (switchRetImm sink).bv = switchFixtureValue (m.regs 7)
+  unfold sink switchFixtureValue
+  rw [keyAt]
+  split
+  · rfl
+  · split
+    · rfl
+    · split <;> rfl
+
+private def switchFinalCode : List mach.MachOp :=
+  [.FrameEnter 8#u32, .MovRR 0#u8 7#u8,
+   .CmpRI 0#u8 31#i32, .Jcc .Eq 1#u32, .CmpRI 0#u8 47#i32, .Jcc .Eq 2#u32,
+   .CmpRI 0#u8 63#i32, .Jcc .Eq 3#u32, .Jmp 4#u32,
+   .Label 1#u32, .MovRI 0#u8 175#u64, .FrameExit 8#u32, .Ret, .Trap,
+   .Label 2#u32, .MovRI 0#u8 335#u64, .FrameExit 8#u32, .Ret, .Trap,
+   .Label 3#u32, .MovRI 0#u8 495#u64, .FrameExit 8#u32, .Ret, .Trap,
+   .Label 4#u32, .MovRI 0#u8 655#u64, .FrameExit 8#u32, .Ret, .Trap]
+
+private def switchFinalPC (pc : Nat) : Nat :=
+  [0, 1, 2, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12,
+   14, 15, 16, 17, 19, 20, 21, 22, 24, 25, 26, 27][pc]?.getD 29
+
+private theorem switchLayout : FinalLayout switchRawCode switchFinalCode switchFinalPC := by
+  refine ⟨rfl, ?_, ?_, ?_⟩
+  · intro pc op read
+    have inside := (List.getElem?_eq_some_iff.mp read).choose
+    change pc < 26 at inside
+    interval_cases pc <;>
+      simp only [switchRawLiteral, List.getElem?_cons_zero, List.getElem?_cons_succ,
+        Option.some.injEq] at read <;> subst op <;>
+      first | exact .keep rfl rfl | exact .omitLabel rfl | exact .stop rfl
+  · intro pc k label branch atLabel
+    rcases switchRawLabels atLabel with ⟨_, zero⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ |
+      ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · subst label
+      have inside : pc < 26 := by
+        rcases branch with read | ⟨_, read⟩ <;> exact (List.getElem?_eq_some_iff.mp read).choose
+      interval_cases pc <;> rcases branch with read | ⟨_, read⟩ <;>
+        simp [switchRawLiteral] at read
+    all_goals rfl
+  · intro pc _ label read equal _
+    have inside := (List.getElem?_eq_some_iff.mp read).choose
+    change pc < 26 at inside
+    interval_cases pc <;> simp [switchRawLiteral] at read
+    exact ((show ¬ switchFinalPC (9 + 1) = switchFinalPC 9 by decide) equal).elim
+
+private theorem switchPrologueChosen :
+    switchPrologueRun = ok (.Ok switchPrologue.1, switchPrologue.2) := by
+  apply subtractResultOfSome
+  have chosen : switchPrologueOption = some switchPrologue := by simp [switchPrologue]
+  unfold switchPrologueOption at chosen
+  split at chosen
+  · rename_i start state actual
+    rw [← Option.some.inj chosen]
+    exact actual
+  · contradiction
+
+private theorem switchBlocksChosen : switchBlocksRun = ok (.Ok switchSelected) := by
+  apply subtractResultOfSome
+  have chosen : switchBlocksOption = some switchSelected := by simp [switchSelected]
+  unfold switchBlocksOption at chosen
+  split at chosen
+  · rename_i out actual
+    cases Option.some.inj chosen
+    exact actual
+  · contradiction
+
+private def switchMerged : alloc.vec.Vec mach.MachOp :=
+  fixtureVec switchRawCode (by change 26 ≤ Usize.max; scalar_tac)
+
+private theorem switchMergeChosen : switchMergeRun = ok switchMerged := by
+  rcases System.Platform.numBits_eq with h | h <;> (conv_lhs => cbv) <;> conv_rhs => cbv
+
+/-- The physical record of the production case split on three tagged values. -/
+def switchMach : mach.PhysMachFunction :=
+  { id := 0#u32, mod_atom := 0#u32, fun_atom := 1#u32, arity := 1#u16
+    nparams := 1#u32, nrets := 1#u32, frame_size := 8#u32, num_labels := 8#u32
+    ops := fixtureVec switchFinalCode (by change 29 ≤ Usize.max; scalar_tac)
+    jump_tables := alloc.vec.Vec.new _, safepoints := alloc.vec.Vec.new _
+    regalloc := switchAssignment, regalloc_source := .Witness, prims := alloc.vec.Vec.new _ }
+
+private theorem switchChosen : switchRun = ok (.Ok switchMach) := by
+  simp only [switchRun, mach.select_function, switchAtFunction, bind_ok, switchLiveRun, switchWebsRun,
+    allocateSwitch, core.result.Result.Insts.CoreOpsTry.branch]
+  rcases System.Platform.numBits_eq with h | h <;> (conv_lhs => cbv) <;> conv_rhs => cbv
+
+/-- Start at PC zero in the actual selected function. Its three matching
+    tagged values and its default reach their respective return sequences
+    and produce the encoded result specified by the source case split. -/
+theorem switch_selected_from_entry (m : MState) (entry : m.pc = 0) :
+    mach.select_function switchProgram 0#usize .LinuxX86_64 switchWitnesses
+      (Slice.from [true] (by scalar_tac)) false = ok (.Ok switchMach) ∧
+    ∃ finish, Star (functionLTS .LinuxX86_64 4#u8 switchMach.ops.val) m [] finish ∧
+      switchMach.ops.val[finish.pc]? = some (.FrameExit 8#u32) ∧
+      switchMach.ops.val[finish.pc + 1]? = some .Ret ∧
+      finish.regs 0 = switchFixtureValue (m.regs 7) := by
+  have regInfo : mach.reg_info .LinuxX86_64 = ok mach.X86_REGS := rfl
+  have sp : mach.X86_REGS.sp = 4#u8 := by simp [mach.X86_REGS]
+  refine ⟨switchChosen, ?_⟩
+  rw [← sp]
+  change ∃ finish, Star (functionLTS .LinuxX86_64 mach.X86_REGS.sp switchMach.ops.val) m [] finish ∧
+    switchMach.ops.val[finish.pc]? = some (.FrameExit switchMach.frame_size) ∧
+    switchMach.ops.val[finish.pc + 1]? = some .Ret ∧
+    finish.regs 0 = switchFixtureValue (m.regs 7)
+  apply select_function_final_refines entry switchChosen regInfo
+    (Q := fun regs => regs 0 = switchFixtureValue (m.regs 7))
+  intro s prologue selected grow count live offsets merged mapped init _ _ _ _ _ _
+    prologueRun blocksRun mergeRun points _
+  have initEq := Prod.mk.inj (Result.ok_injective (init.symm.trans switchInitRun))
+  have inputsEq := Prod.mk.inj initEq.2
+  have metadataEq := Prod.mk.inj inputsEq.2
+  rw [initEq.1] at prologueRun mergeRun ⊢
+  rw [inputsEq.1, metadataEq.1] at blocksRun
+  rw [metadataEq.2] at points
+  have countEq : count = 0#usize := points.symm
+  have prologueEq := Prod.mk.inj (Result.ok_injective (prologueRun.symm.trans switchPrologueChosen))
+  have growEq := core.result.Result.Ok.inj prologueEq.1
+  rw [prologueEq.2, countEq] at blocksRun
+  have selectedEq :=
+    core.result.Result.Ok.inj (Result.ok_injective (blocksRun.symm.trans switchBlocksChosen))
+  rw [growEq, selectedEq] at mergeRun
+  have mergedEq := Result.ok_injective (mergeRun.symm.trans switchMergeChosen)
+  rw [mergedEq]
+  obtain ⟨last, trace, atExit, atRet, value⟩ := switchRawReturn m entry
+  have bodyTarget : switchStart.target = .LinuxX86_64 := rfl
+  have bodyStack : switchStart.ri.sp = 4#u8 := sp
+  refine ⟨switchFinalPC, last, switchLayout, ?_, atExit, atRet, value⟩
+  rw [bodyTarget, bodyStack]
+  exact trace
 
 end
 
