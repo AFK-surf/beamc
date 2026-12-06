@@ -44,6 +44,33 @@ static PRIM_TABLE: crate::pad::CachePadded<AtomicUsize> = crate::pad::CachePadde
 static PACKED_PRIM_TABLE: crate::pad::CachePadded<AtomicPtr<PackedPrimTable>> =
     crate::pad::CachePadded::new(AtomicPtr::new(core::ptr::null_mut()));
 
+const PRIM_DESC_CACHE_SIZE: usize = 256;
+const _: () = assert!(PRIM_DESC_CACHE_SIZE.is_power_of_two());
+
+#[derive(Clone, Copy)]
+struct PrimDescEntry {
+    packed_ptr: usize,
+    desc: u64,
+    op: u32,
+    p: *const u8,
+    off: usize,
+}
+
+impl PrimDescEntry {
+    const EMPTY: Self = Self {
+        packed_ptr: 0,
+        desc: u64::MAX,
+        op: 0,
+        p: core::ptr::null(),
+        off: 0,
+    };
+}
+
+thread_local! {
+    static PRIM_DESC_CACHE: [core::cell::Cell<PrimDescEntry>; PRIM_DESC_CACHE_SIZE] =
+        const { [const { core::cell::Cell::new(PrimDescEntry::EMPTY) }; PRIM_DESC_CACHE_SIZE] };
+}
+
 unsafe fn parse_packed_prim(addr: usize) -> Option<PackedPrimTable> {
     if !addr.is_multiple_of(core::mem::align_of::<u32>()) {
         return None;
@@ -247,41 +274,27 @@ unsafe fn rd_u32(q: *const u8) -> u32 {
 /// `(opcode, payload reader)` of descriptor `desc`.
 #[inline(always)]
 fn descriptor(desc: u64) -> Option<(u32, Rd)> {
-    let packed = PACKED_PRIM_TABLE.load(Ordering::Acquire);
-    if !packed.is_null() {
-        // SAFETY: installed with `'static` lifetime by `set_prim_table`.
-        let packed = unsafe { &*packed };
-        if desc >= packed.count {
-            return None;
+    let packed_raw = PACKED_PRIM_TABLE.load(Ordering::Acquire);
+    if !packed_raw.is_null() {
+        let packed_ptr = packed_raw as usize;
+        let slot_idx = (desc as usize) & (PRIM_DESC_CACHE_SIZE - 1);
+        if let Ok(Some(hit)) = PRIM_DESC_CACHE.try_with(|cache| {
+            let entry = cache[slot_idx].get();
+            if entry.packed_ptr == packed_ptr && entry.desc == desc {
+                Some((
+                    entry.op,
+                    Rd {
+                        p: entry.p,
+                        off: entry.off,
+                    },
+                ))
+            } else {
+                None
+            }
+        }) {
+            return Some(hit);
         }
-        let eb = (desc as usize) / PRIM_ENTRY_BLOCK_COUNT;
-        let ei = (desc as usize) % PRIM_ENTRY_BLOCK_COUNT;
-        let eblk = packed.entry_blocks.block(eb)?;
-        let eoff = ei * size_of::<PrimTableEntry>();
-        let op = u32::from_le_bytes(*eblk.get(eoff..eoff + 4)?.first_chunk()?);
-        let payload_off = u32::from_le_bytes(*eblk.get(eoff + 4..eoff + 8)?.first_chunk()?);
-        if packed.blob_blocks.len() == 0 {
-            return Some((
-                op,
-                Rd {
-                    p: core::ptr::null(),
-                    off: 0,
-                },
-            ));
-        }
-        let bb = packed
-            .blob_starts
-            .partition_point(|&s| s <= payload_off)
-            .checked_sub(1)?;
-        let bblk = packed.blob_blocks.block(bb)?;
-        let rel_off = payload_off.checked_sub(packed.blob_starts[bb])? as usize;
-        return Some((
-            op,
-            Rd {
-                p: bblk.as_ptr(),
-                off: rel_off,
-            },
-        ));
+        return descriptor_packed_slow(packed_raw, desc, slot_idx);
     }
     let t = PRIM_TABLE.load(Ordering::Acquire) as *const u8;
     if t.is_null() {
@@ -302,6 +315,53 @@ fn descriptor(desc: u64) -> Option<(u32, Rd)> {
     };
     let blob = entries.wrapping_add(size_of::<PrimTableEntry>() * count as usize);
     Some((op, Rd { p: blob, off }))
+}
+
+#[cold]
+#[inline(never)]
+fn descriptor_packed_slow(
+    packed_raw: *mut PackedPrimTable,
+    desc: u64,
+    slot_idx: usize,
+) -> Option<(u32, Rd)> {
+    // SAFETY: installed with `'static` lifetime by `set_prim_table` (old tables are never freed).
+    let packed = unsafe { &*packed_raw };
+    if desc >= packed.count {
+        return None;
+    }
+    let eb = (desc as usize) / PRIM_ENTRY_BLOCK_COUNT;
+    let ei = (desc as usize) % PRIM_ENTRY_BLOCK_COUNT;
+    let eblk = packed.entry_blocks.block(eb)?;
+    let eoff = ei * size_of::<PrimTableEntry>();
+    let op = u32::from_le_bytes(*eblk.get(eoff..eoff + 4)?.first_chunk()?);
+    let payload_off = u32::from_le_bytes(*eblk.get(eoff + 4..eoff + 8)?.first_chunk()?);
+    let rd = if packed.blob_blocks.len() == 0 {
+        Rd {
+            p: core::ptr::null(),
+            off: 0,
+        }
+    } else {
+        let bb = packed
+            .blob_starts
+            .partition_point(|&s| s <= payload_off)
+            .checked_sub(1)?;
+        let bblk = packed.blob_blocks.block(bb)?;
+        let rel_off = payload_off.checked_sub(packed.blob_starts[bb])? as usize;
+        Rd {
+            p: bblk.as_ptr(),
+            off: rel_off,
+        }
+    };
+    let _ = PRIM_DESC_CACHE.try_with(|cache| {
+        cache[slot_idx].set(PrimDescEntry {
+            packed_ptr: packed_raw as usize,
+            desc,
+            op,
+            p: rd.p,
+            off: rd.off,
+        });
+    });
+    Some((op, rd))
 }
 
 #[inline]
