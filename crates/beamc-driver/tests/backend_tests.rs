@@ -3153,3 +3153,458 @@ fn t10a_irc_witness_covers_split_wide_ops() {
         assert!(m.functions.iter().all(|f| f.regalloc_source == RegAllocSource::Witness));
     }
 }
+
+/// Native machine-code execution test for Wave 3D-33B2 (`SwitchTableKind::Value` Mode A/B
+/// and `SwitchTableKind::BSearch`, signed and unsigned, wide 64-bit values, duplicate-key
+/// first-match semantics, live-register preservation across helpers, and 64-bit upper-bits
+/// rejection). Runs natively on both x86-64 and AArch64 hosts in CI.
+#[test]
+fn compact_switch_tables_native_execution() {
+    use beamc_core::abi::{CTX_OFF_REDS_LEFT, SMALL_SHIFT, TAG_ATOM, TAG_SMALL, TERM_NIL};
+    use beamc_core::mach::{SwitchTableKind, SwitchValKind};
+    use beamc_core::ssa::{SsaBlock, SwitchCase, SwitchKey, SwitchKind};
+
+    let host_target = match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("linux", "x86_64") => Target::LinuxX86_64,
+        ("linux", "aarch64") => Target::LinuxAArch64,
+        ("macos", "aarch64") => Target::MacOSAArch64,
+        _ => return,
+    };
+
+    let tag_small = |v: i64| -> u64 { ((v << SMALL_SHIFT) as u64) | TAG_SMALL };
+    let tag_atom = |id: u32| -> u64 { ((id as u64) << 6) | TAG_ATOM };
+
+    // F0: val_u32(k) -> Value { signed: false, U32 } (Mode A, duplicate Atom(50) keeps first).
+    let f0 = {
+        let mut val_types = vec![T];
+        let mut blocks = vec![SsaBlock {
+            id: BlockId(0),
+            params: vec![ValId(0)],
+            instrs: vec![],
+            term: SsaTerm::Return(vec![ValId(0)]),
+        }];
+        let mut cases = Vec::new();
+        for (aid, ret_val) in [(10u32, 111i64), (50, 222), (300, 333), (900, 444), (4000, 555), (50, 999)] {
+            let v = ValId(val_types.len() as u32);
+            val_types.push(T);
+            let bid = BlockId(blocks.len() as u32);
+            blocks.push(SsaBlock {
+                id: bid,
+                params: vec![],
+                instrs: vec![SsaInstr::ConstSmall { dst: v, val: ret_val }],
+                term: SsaTerm::Return(vec![v]),
+            });
+            cases.push(SwitchCase { key: SwitchKey::Atom(aid), target: bid, args: vec![] });
+        }
+        let def_v = ValId(val_types.len() as u32);
+        val_types.push(T);
+        let def_bid = BlockId(blocks.len() as u32);
+        blocks.push(SsaBlock {
+            id: def_bid,
+            params: vec![],
+            instrs: vec![SsaInstr::ConstNil { dst: def_v }],
+            term: SsaTerm::Return(vec![def_v]),
+        });
+        blocks[0].term = SsaTerm::Switch {
+            val: ValId(0),
+            kind: SwitchKind::Exact,
+            cases,
+            default: def_bid,
+            default_args: vec![],
+        };
+        SsaFunction {
+            id: FuncId(0),
+            mod_atom: 0,
+            fun_atom: 1,
+            arity: 1,
+            conv: CallConv::Boxed,
+            param_types: vec![T],
+            ret_types: vec![T],
+            val_types,
+            blocks,
+        }
+    };
+
+    // F1: val_i32_wide(k) -> Value { signed: true, U64 } (Mode A, wide 64-bit returns, dup -10).
+    let f1 = {
+        let mut val_types = vec![T];
+        let mut blocks = vec![SsaBlock {
+            id: BlockId(0),
+            params: vec![ValId(0)],
+            instrs: vec![],
+            term: SsaTerm::Return(vec![ValId(0)]),
+        }];
+        let mut cases = Vec::new();
+        let wide_base: i64 = 1i64 << 42;
+        for (k, ret_val) in [
+            (-5000i64, wide_base + 1),
+            (-10, wide_base + 2),
+            (0, wide_base + 3),
+            (77, wide_base + 4),
+            (9999, wide_base + 5),
+            (-10, wide_base + 99),
+        ] {
+            let v = ValId(val_types.len() as u32);
+            val_types.push(T);
+            let bid = BlockId(blocks.len() as u32);
+            blocks.push(SsaBlock {
+                id: bid,
+                params: vec![],
+                instrs: vec![SsaInstr::ConstSmall { dst: v, val: ret_val }],
+                term: SsaTerm::Return(vec![v]),
+            });
+            cases.push(SwitchCase { key: SwitchKey::Small(k), target: bid, args: vec![] });
+        }
+        let def_v = ValId(val_types.len() as u32);
+        val_types.push(T);
+        let def_bid = BlockId(blocks.len() as u32);
+        blocks.push(SsaBlock {
+            id: def_bid,
+            params: vec![],
+            instrs: vec![SsaInstr::ConstNil { dst: def_v }],
+            term: SsaTerm::Return(vec![def_v]),
+        });
+        blocks[0].term = SsaTerm::Switch {
+            val: ValId(0),
+            kind: SwitchKind::Exact,
+            cases,
+            default: def_bid,
+            default_args: vec![],
+        };
+        SsaFunction {
+            id: FuncId(1),
+            mod_atom: 0,
+            fun_atom: 2,
+            arity: 1,
+            conv: CallConv::Boxed,
+            param_types: vec![T],
+            ret_types: vec![T],
+            val_types,
+            blocks,
+        }
+    };
+
+    // F2: val_join(k: Term, a: I64, b: I64, c: I64) -> I64 (Mode B Value table; 3 live
+    //     regs survive across the switch helper and are summed with the looked-up constant).
+    let f2 = {
+        let mut val_types = vec![T, I, I, I]; // v0=k, v1=a, v2=b, v3=c
+        let join_p = ValId(4);
+        val_types.push(T);
+        let delta_i = ValId(5);
+        val_types.push(I);
+        let s1 = ValId(6);
+        val_types.push(I);
+        let s2 = ValId(7);
+        val_types.push(I);
+        let s3 = ValId(8);
+        val_types.push(I);
+        let def_arg = ValId(9);
+        val_types.push(T);
+        let mut entry_instrs = vec![SsaInstr::ConstSmall { dst: def_arg, val: 1000 }];
+        let mut cases = Vec::new();
+        for (aid, delta) in [(11u32, 10i64), (22, 20), (33, 30), (44, 40), (55, 50), (22, 999)] {
+            let c = ValId(val_types.len() as u32);
+            val_types.push(T);
+            entry_instrs.push(SsaInstr::ConstSmall { dst: c, val: delta });
+            cases.push(SwitchCase {
+                key: SwitchKey::Atom(aid),
+                target: BlockId(1),
+                args: vec![c],
+            });
+        }
+        SsaFunction {
+            id: FuncId(2),
+            mod_atom: 0,
+            fun_atom: 3,
+            arity: 4,
+            conv: CallConv::Boxed,
+            param_types: vec![T, I, I, I],
+            ret_types: vec![I],
+            val_types,
+            blocks: vec![
+                SsaBlock {
+                    id: BlockId(0),
+                    params: vec![ValId(0), ValId(1), ValId(2), ValId(3)],
+                    instrs: entry_instrs,
+                    term: SsaTerm::Switch {
+                        val: ValId(0),
+                        kind: SwitchKind::Exact,
+                        cases,
+                        default: BlockId(1),
+                        default_args: vec![def_arg],
+                    },
+                },
+                SsaBlock {
+                    id: BlockId(1),
+                    params: vec![join_p],
+                    instrs: vec![
+                        SsaInstr::UnboxI64 { dst: delta_i, src: join_p, fail: BlockId(2) },
+                        SsaInstr::Add { dst: s1, lhs: ValId(1), rhs: ValId(2), overflow: None },
+                        SsaInstr::Add { dst: s2, lhs: s1, rhs: ValId(3), overflow: None },
+                        SsaInstr::Add { dst: s3, lhs: s2, rhs: delta_i, overflow: None },
+                    ],
+                    term: SsaTerm::Return(vec![s3]),
+                },
+                SsaBlock {
+                    id: BlockId(2),
+                    params: vec![],
+                    instrs: vec![],
+                    term: SsaTerm::Return(vec![ValId(1)]),
+                },
+            ],
+        }
+    };
+
+    // Helper to build a 14-unique-case + 1-duplicate BSearch function (signed or unsigned).
+    let make_bsearch = |fid: u32, fun_atom: u32, signed: bool| -> SsaFunction {
+        let mut val_types = vec![T, I]; // v0=k, v1=x
+        let mut blocks = vec![SsaBlock {
+            id: BlockId(0),
+            params: vec![ValId(0), ValId(1)],
+            instrs: vec![],
+            term: SsaTerm::Return(vec![ValId(1)]),
+        }];
+        let mut cases = Vec::new();
+        let entries: [(SwitchKey, i64); 15] = if signed {
+            [
+                (SwitchKey::Small(-50000), 1),
+                (SwitchKey::Small(-10000), 2),
+                (SwitchKey::Small(-5000), 3),
+                (SwitchKey::Small(-1000), 4),
+                (SwitchKey::Small(-100), 5),
+                (SwitchKey::Small(-10), 6),
+                (SwitchKey::Small(-1), 7),
+                (SwitchKey::Small(50), 8),
+                (SwitchKey::Small(500), 9),
+                (SwitchKey::Small(2000), 10),
+                (SwitchKey::Small(5000), 11),
+                (SwitchKey::Small(20000), 12),
+                (SwitchKey::Small(50000), 13),
+                (SwitchKey::Small(99999), 14),
+                (SwitchKey::Small(-100), 999), // duplicate: must keep 5
+            ]
+        } else {
+            [
+                (SwitchKey::Atom(10), 1),
+                (SwitchKey::Atom(25), 2),
+                (SwitchKey::Atom(50), 3),
+                (SwitchKey::Atom(75), 4),
+                (SwitchKey::Atom(100), 5),
+                (SwitchKey::Atom(250), 6),
+                (SwitchKey::Atom(500), 7),
+                (SwitchKey::Atom(750), 8),
+                (SwitchKey::Atom(1000), 9),
+                (SwitchKey::Atom(2500), 10),
+                (SwitchKey::Atom(5000), 11),
+                (SwitchKey::Atom(7500), 12),
+                (SwitchKey::Atom(10000), 13),
+                (SwitchKey::Atom(50000), 14),
+                (SwitchKey::Atom(500), 999), // duplicate: must keep 7
+            ]
+        };
+        let def_bid = BlockId(1 + entries.len() as u32);
+        for (key, delta) in entries {
+            let c = ValId(val_types.len() as u32);
+            val_types.push(T);
+            let ci = ValId(val_types.len() as u32);
+            val_types.push(I);
+            let r = ValId(val_types.len() as u32);
+            val_types.push(I);
+            let bid = BlockId(blocks.len() as u32);
+            blocks.push(SsaBlock {
+                id: bid,
+                params: vec![],
+                instrs: vec![
+                    SsaInstr::ConstSmall { dst: c, val: delta },
+                    SsaInstr::UnboxI64 { dst: ci, src: c, fail: def_bid },
+                    SsaInstr::Add { dst: r, lhs: ValId(1), rhs: ci, overflow: None },
+                ],
+                term: SsaTerm::Return(vec![r]),
+            });
+            cases.push(SwitchCase { key, target: bid, args: vec![] });
+        }
+        blocks.push(SsaBlock {
+            id: def_bid,
+            params: vec![],
+            instrs: vec![],
+            term: SsaTerm::Return(vec![ValId(1)]),
+        });
+        blocks[0].term = SsaTerm::Switch {
+            val: ValId(0),
+            kind: SwitchKind::Exact,
+            cases,
+            default: def_bid,
+            default_args: vec![],
+        };
+        SsaFunction {
+            id: FuncId(fid),
+            mod_atom: 0,
+            fun_atom,
+            arity: 2,
+            conv: CallConv::Boxed,
+            param_types: vec![T, I],
+            ret_types: vec![I],
+            val_types,
+            blocks,
+        }
+    };
+
+    let ssa = SsaProgram {
+        atom_table: [
+            "sw_e2e",
+            "val_u32",
+            "val_i32_wide",
+            "val_join",
+            "bsearch_u32",
+            "bsearch_i32",
+        ]
+        .map(str::to_owned)
+        .to_vec(),
+        functions: vec![
+            f0,
+            f1,
+            f2,
+            make_bsearch(3, 4, false),
+            make_bsearch(4, 5, true),
+        ],
+        exports: vec![
+            (0, 1, 1, FuncId(0)),
+            (0, 2, 1, FuncId(1)),
+            (0, 3, 4, FuncId(2)),
+            (0, 4, 2, FuncId(3)),
+            (0, 5, 2, FuncId(4)),
+        ],
+        ..Default::default()
+    };
+
+    // Assert every function actually selected the intended SwitchTableKind.
+    let low = lower_rt::lower_program(&ssa, host_target).expect("lower sw_e2e");
+    let mach_prog = mach::select_and_validate(&low, host_target, &[]).expect("select sw_e2e");
+    assert_eq!(
+        mach_prog.functions[0].jump_tables[0].kind,
+        SwitchTableKind::Value { signed: false, val_kind: SwitchValKind::U32 }
+    );
+    assert_eq!(
+        mach_prog.functions[1].jump_tables[0].kind,
+        SwitchTableKind::Value { signed: true, val_kind: SwitchValKind::U64 }
+    );
+    assert_eq!(
+        mach_prog.functions[2].jump_tables[0].kind,
+        SwitchTableKind::Value { signed: false, val_kind: SwitchValKind::U32 }
+    );
+    assert_eq!(
+        mach_prog.functions[3].jump_tables[0].kind,
+        SwitchTableKind::BSearch { signed: false }
+    );
+    assert_eq!(
+        mach_prog.functions[4].jump_tables[0].kind,
+        SwitchTableKind::BSearch { signed: true }
+    );
+
+    let compiled = compile_ssa(&ssa, host_target, &ProgramWitness::default()).expect("compile sw_e2e");
+    let dir = common::TempDir::new("sw-tables-e2e");
+    let obj = dir.path().join("sw_e2e.o");
+    let src = dir.path().join("driver.c");
+    let exe = dir.path().join("sw_e2e");
+    std::fs::write(&obj, write_object(&compiled).unwrap()).unwrap();
+
+    let s0 = compiled.funcs[0].cabi_symbol.as_deref().expect("cabi s0");
+    let s1 = compiled.funcs[1].cabi_symbol.as_deref().expect("cabi s1");
+    let s2 = compiled.funcs[2].cabi_symbol.as_deref().expect("cabi s2");
+    let s3 = compiled.funcs[3].cabi_symbol.as_deref().expect("cabi s3");
+    let s4 = compiled.funcs[4].cabi_symbol.as_deref().expect("cabi s4");
+    let wide_base: i64 = 1i64 << 42;
+    let c_code = format!(
+        r#"
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+/* Runtime slow-path stubs (never invoked on small-int fast path). */
+void beamrt_bif_add_thunk(void) {{ fprintf(stderr, "STUB: bif_add_thunk\n"); abort(); }}
+void beamrt_yield_thunk(void) {{ fprintf(stderr, "STUB: yield_thunk\n"); abort(); }}
+void beamrt_grow_stack(void) {{ fprintf(stderr, "STUB: grow_stack\n"); abort(); }}
+void beamrt_raise(void) {{ fprintf(stderr, "STUB: raise\n"); abort(); }}
+
+extern uint64_t {s0}(void *, uint64_t);
+extern uint64_t {s1}(void *, uint64_t);
+extern int64_t  {s2}(void *, uint64_t, int64_t, int64_t, int64_t);
+extern int64_t  {s3}(void *, uint64_t, int64_t);
+extern int64_t  {s4}(void *, uint64_t, int64_t);
+
+#define CHECK(expr, msg) do {{ if (!(expr)) {{ fprintf(stderr, "FAIL: %s\n", msg); return 1; }} }} while (0)
+
+int main(void) {{
+    uint64_t ctx[128] = {{0}};
+    ctx[{reds_idx}] = 10000;
+
+    /* 1. Value Mode A unsigned (U32) + dup first-match + 64-bit upper-bits collision */
+    CHECK({s0}(ctx, {a10}ULL) == {r111}ULL, "val_u32 hit first");
+    CHECK({s0}(ctx, {a50}ULL) == {r222}ULL, "val_u32 dup first-match");
+    CHECK({s0}(ctx, {a4000}ULL) == {r555}ULL, "val_u32 hit last");
+    CHECK({s0}(ctx, {a99}ULL) == {nil}ULL, "val_u32 miss");
+    CHECK({s0}(ctx, (1ULL << 32) | {a10}ULL) == {nil}ULL, "val_u32 upper-32 collision -> default");
+
+    /* 2. Value Mode A signed (U64 wide) + dup first-match + 64-bit non-sign-ext collision */
+    CHECK({s1}(ctx, {sm5000}ULL) == {w1}ULL, "val_i32_wide hit min");
+    CHECK({s1}(ctx, {sm10}ULL) == {w2}ULL, "val_i32_wide dup first-match");
+    CHECK({s1}(ctx, {s9999}ULL) == {w5}ULL, "val_i32_wide hit max");
+    CHECK({s1}(ctx, {s42}ULL) == {nil}ULL, "val_i32_wide miss");
+    CHECK({s1}(ctx, (uint32_t){sm10}ULL) == {nil}ULL, "val_i32_wide neg low32 zero-upper -> default");
+    CHECK({s1}(ctx, (0xFFFFFFFEULL << 32) | (uint32_t){sm10}ULL) == {nil}ULL, "val_i32_wide neg low32 bad-upper -> default");
+    CHECK({s1}(ctx, (1ULL << 32) | (uint32_t){s9999}ULL) == {nil}ULL, "val_i32_wide pos low32 bad-upper -> default");
+
+    /* 3. Value Mode B single-join constant-arg with 3 live regs surviving across helper */
+    CHECK({s2}(ctx, {a11}ULL, 100, 2000, 30000) == 32110, "val_join hit first + live regs");
+    CHECK({s2}(ctx, {a22}ULL, 100, 2000, 30000) == 32120, "val_join dup first-match + live regs");
+    CHECK({s2}(ctx, {a55}ULL, 7, -3, 100) == 154, "val_join hit last + live regs");
+    CHECK({s2}(ctx, {a99}ULL, 100, 2000, 30000) == 33100, "val_join miss + live regs");
+    CHECK({s2}(ctx, (1ULL << 32) | {a11}ULL, 100, 2000, 30000) == 33100, "val_join upper-32 collision -> default");
+
+    /* 4. BSearch unsigned (14 unique + dup) + 64-bit upper-bits collision */
+    CHECK({s3}(ctx, {a10}ULL, 100) == 101, "bsearch_u32 hit first");
+    CHECK({s3}(ctx, {a500}ULL, 100) == 107, "bsearch_u32 dup first-match");
+    CHECK({s3}(ctx, {a50000}ULL, 100) == 114, "bsearch_u32 hit last");
+    CHECK({s3}(ctx, {a99}ULL, 100) == 100, "bsearch_u32 miss");
+    CHECK({s3}(ctx, (1ULL << 32) | {a500}ULL, 100) == 100, "bsearch_u32 upper-32 collision -> default");
+
+    /* 5. BSearch signed (14 unique + dup) + 64-bit non-sign-ext collision */
+    CHECK({s4}(ctx, {sm50000}ULL, 1000) == 1001, "bsearch_i32 hit min");
+    CHECK({s4}(ctx, {sm100}ULL, 1000) == 1005, "bsearch_i32 dup first-match");
+    CHECK({s4}(ctx, {s99999}ULL, 1000) == 1014, "bsearch_i32 hit max");
+    CHECK({s4}(ctx, {s42}ULL, 1000) == 1000, "bsearch_i32 miss");
+    CHECK({s4}(ctx, (uint32_t){sm100}ULL, 1000) == 1000, "bsearch_i32 neg low32 zero-upper -> default");
+    CHECK({s4}(ctx, (1ULL << 32) | (uint32_t){s99999}ULL, 1000) == 1000, "bsearch_i32 pos low32 bad-upper -> default");
+
+    return 0;
+}}
+"#,
+        reds_idx = CTX_OFF_REDS_LEFT / 8,
+        a10 = tag_atom(10),
+        a11 = tag_atom(11),
+        a22 = tag_atom(22),
+        a50 = tag_atom(50),
+        a55 = tag_atom(55),
+        a99 = tag_atom(99),
+        a500 = tag_atom(500),
+        a4000 = tag_atom(4000),
+        a50000 = tag_atom(50000),
+        r111 = tag_small(111),
+        r222 = tag_small(222),
+        r555 = tag_small(555),
+        nil = TERM_NIL,
+        sm50000 = tag_small(-50000),
+        sm5000 = tag_small(-5000),
+        sm100 = tag_small(-100),
+        sm10 = tag_small(-10),
+        s42 = tag_small(42),
+        s9999 = tag_small(9999),
+        s99999 = tag_small(99999),
+        w1 = tag_small(wide_base + 1),
+        w2 = tag_small(wide_base + 2),
+        w5 = tag_small(wide_base + 5),
+    );
+    std::fs::write(&src, c_code).unwrap();
+    run(Command::new("cc").arg(&src).arg(&obj).arg("-o").arg(&exe));
+    run(&mut Command::new(&exe));
+}

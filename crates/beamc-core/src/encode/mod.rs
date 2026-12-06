@@ -1886,7 +1886,7 @@ mod align_tests {
         let jt_fn = dummy_func(
             alloc::vec![MachOp::Ret],
             0,
-            alloc::vec![JumpTable { dispatch: 0, targets: alloc::vec![0] }],
+            alloc::vec![JumpTable::dense(0, alloc::vec![0])],
         );
         assert_eq!(function_alignment(&jt_fn, 0, Target::LinuxX86_64, 1), 4);
         assert_eq!(function_alignment(&jt_fn, 0, Target::LinuxAArch64, 4), 4);

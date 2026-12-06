@@ -99,6 +99,14 @@ emit landing instructions at indirect branch targets. Older generic LLD
 releases such as 19 ignore the flag. Use a supported linker, such as the
 `ld.lld` shipped with Rust 1.100, via `--linker` or `PATH`.
 
+Because generated `.text` embeds inline PC-relative jump and lookup tables
+(`Dense`, `BSearch`, and `Value` switch tables), OpenBSD executables must also
+be linked with `--no-execute-only` (or `-Wl,--no-execute-only` when invoking a
+compiler driver) alongside `-z nobtcfi` so `.text` pages remain readable under
+OpenBSD's default execute-only policy. `beamc --emit exe` and
+`scripts/openbsd-cross-link.sh` pass this automatically; manual links of
+`--emit obj` outputs on or for OpenBSD must include it as well.
+
 ## Verify on the target
 
 The smoke suite compares arithmetic, exceptions, process messaging, GC, TCP

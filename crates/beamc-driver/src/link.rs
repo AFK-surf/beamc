@@ -380,6 +380,7 @@ fn make_command<T>(
                 "now",
                 "-z",
                 "nobtcfi",
+                "--no-execute-only",
                 "-e",
                 "__start",
                 "--dynamic-linker",
@@ -428,7 +429,13 @@ fn make_command<T>(
             }
         }
         OperatingSystem::OpenBsd if !direct => {
-            cmd.args(["-lpthread", "-lm", "-lc++abi", "-Wl,-z,nobtcfi"]);
+            cmd.args([
+                "-lpthread",
+                "-lm",
+                "-lc++abi",
+                "-Wl,-z,nobtcfi",
+                "-Wl,--no-execute-only",
+            ]);
         }
         OperatingSystem::OpenBsd => {
             cmd.args(openbsd_tail);
@@ -794,7 +801,15 @@ mod tests {
                     target.os() == OperatingSystem::OpenBsd && !native
                 );
                 assert_eq!(
+                    args.contains(&"--no-execute-only"),
+                    target.os() == OperatingSystem::OpenBsd && !native
+                );
+                assert_eq!(
                     args.contains(&"-Wl,-z,nobtcfi"),
+                    target.os() == OperatingSystem::OpenBsd && native
+                );
+                assert_eq!(
+                    args.contains(&"-Wl,--no-execute-only"),
                     target.os() == OperatingSystem::OpenBsd && native
                 );
                 assert_eq!(

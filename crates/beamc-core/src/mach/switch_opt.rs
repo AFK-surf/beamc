@@ -182,44 +182,59 @@ pub(super) fn select(
         return Ok(false);
     };
     let raw = match_read::raw_switch(s, val);
-    if cases.len() < 6 {
-        return raw_cases(s, key, raw, cases, default, default_args);
+    // 1. Contiguous integer ranges (`compressed` runs or `dense` jump table) first:
+    //    range-compressed switches (e.g. Unicode category tables) collapse thousands of
+    //    codepoints into a handful of range tests and must not be expanded into flat tables.
+    if cases.len() >= 6 {
+        if let Some(runs) = runs(kind, raw.is_some(), cases) {
+            let first = runs[0].first;
+            let last = runs[runs.len() - 1].last;
+            let shift = if kind == SwitchKind::Exact && raw.is_none() { crate::abi::SMALL_SHIFT } else { 0 };
+            let span = ((i64::from(last) - i64::from(first)) as u64 >> shift) + 1;
+            let dense = span <= 2 * cases.len() as u64 && cases.len() >= 6;
+            let full = dense && span == cases.len() as u64 && runs.len() > 4;
+            let compressed = runs.len() <= cases.len() / 2;
+            if compressed || dense {
+                let range = switch_range(s, val, kind, raw);
+                let lower_proven = range.is_some_and(|r| r.min >= i64::from(first) >> shift);
+                let upper_proven = range.is_some_and(|r| r.max <= i64::from(last) >> shift);
+                let default_label = switch_edge(s, default, default_args)?;
+                // Charge four bytes per entry plus the bounds and dispatch sequence.
+                // Keep runs with few destinations on the comparison path.
+                if dense && 4 * span + 32 <= 8 * runs.len() as u64 + 24 {
+                    return jump_table(s, cases, &runs, key, shift as u8, default_label, range);
+                }
+                let tag_test = tree_needs_tag_test(shift, range.is_none(), full, runs.len(), cases.len());
+                let lo = unproven_tree_bound(full, lower_proven, first);
+                let hi = unproven_tree_bound(full, upper_proven, last);
+                emit_switch_tree_checks(s, key, default_label, tag_test, lo, hi);
+                let mut output = take_emission(s);
+                let result = emit_compare_tree(
+                    &mut output, s.f, &s.locs, &s.plan.consts, &s.plan.skip_def, MoveRegs::new(&s.ri),
+                    key, s.ri.s0, &runs, cases, default_label, full,
+                );
+                restore_emission(s, output);
+                result?;
+                return Ok(true);
+            }
+        }
     }
-    let Some(runs) = runs(kind, raw.is_some(), cases) else {
-        return raw_cases(s, key, raw, cases, default, default_args);
-    };
-    let first = runs[0].first;
-    let last = runs[runs.len() - 1].last;
-    let shift = if kind == SwitchKind::Exact && raw.is_none() { crate::abi::SMALL_SHIFT } else { 0 };
-    let span = ((i64::from(last) - i64::from(first)) as u64 >> shift) + 1;
-    let dense = span <= 2 * cases.len() as u64 && cases.len() >= 16;
-    let full = dense && span == cases.len() as u64 && runs.len() > 4;
-    let compressed = runs.len() <= cases.len() / 2;
-    if !compressed && !dense {
-        return raw_cases(s, key, raw, cases, default, default_args);
+    // 2. Sparse constant-return / single-join constant-arg (`Value`, cases >= 5) or
+    //    large general sparse (`BSearch`, cases >= 14) binary-search tables: extract and
+    //    sort 32-bit keys once and share the deduplicated table across both paths.
+    if cases.len() >= 5 {
+        if let Some((signed, pairs)) = extract_keys_32(kind, raw, cases, 5)? {
+            if try_value_table(s, key, raw, signed, &pairs, cases, default, default_args)? {
+                return Ok(true);
+            }
+            if pairs.len() >= 14
+                && try_bsearch_table(s, key, raw, signed, &pairs, cases, default, default_args)?
+            {
+                return Ok(true);
+            }
+        }
     }
-
-    let range = switch_range(s, val, kind, raw);
-    let lower_proven = range.is_some_and(|r| r.min >= i64::from(first) >> shift);
-    let upper_proven = range.is_some_and(|r| r.max <= i64::from(last) >> shift);
-    let default_label = switch_edge(s, default, default_args)?;
-    // Charge four bytes per entry plus the bounds and dispatch sequence.
-    // Keep runs with few destinations on the comparison path.
-    if dense && 4 * span + 40 <= 9 * runs.len() as u64 {
-        return jump_table(s, cases, &runs, key, shift as u8, default_label, range);
-    }
-    let tag_test = tree_needs_tag_test(shift, range.is_none(), full, runs.len(), cases.len());
-    let lo = unproven_tree_bound(full, lower_proven, first);
-    let hi = unproven_tree_bound(full, upper_proven, last);
-    emit_switch_tree_checks(s, key, default_label, tag_test, lo, hi);
-    let mut output = take_emission(s);
-    let result = emit_compare_tree(
-        &mut output, s.f, &s.locs, &s.plan.consts, &s.plan.skip_def, MoveRegs::new(&s.ri),
-        key, s.ri.s0, &runs, cases, default_label, full,
-    );
-    restore_emission(s, output);
-    result?;
-    Ok(true)
+    raw_cases(s, key, raw, cases, default, default_args)
 }
 
 fn tree_needs_tag_test(shift: u32, unknown_range: bool, full: bool, runs: usize, cases: usize) -> bool {
@@ -239,11 +254,11 @@ fn emit_switch_tree_checks(
     } else {
         emit_tree_checks(&mut s.ops, key, scratch, fallback, tag_test, lo, hi);
     }
-    record_switch_propagation(s, fallback, lo.is_some(), hi.is_some());
+    record_switch_propagation(s, fallback, tag_test || lo.is_some() || hi.is_some());
 }
 
-fn record_switch_propagation(s: &mut Sel, label: u32, lower_checked: bool, upper_checked: bool) {
-    if label == s.propagate && (lower_checked || upper_checked) {
+fn record_switch_propagation(s: &mut Sel, label: u32, used: bool) {
+    if label == s.propagate && used {
         s.propagate_used = true;
     }
 }
@@ -474,7 +489,7 @@ fn jump_table(
     } else {
         emit_table_index(&mut s.ops, key, index, tmp, (first, end), shift, default, (tag_test, bounds));
     }
-    record_switch_propagation(s, default, bounds, false);
+    record_switch_propagation(s, default, tag_test || bounds);
     let mut targets = alloc::vec![default; ((end as usize) >> shift) + 1];
     let mut output = take_emission(s);
     let filled = fill_jump_targets(
@@ -486,7 +501,7 @@ fn jump_table(
     let dispatch = new_label(s);
     emit(s, MachOp::Label(dispatch));
     emit(s, MachOp::TailJmpInd { reg: s.ri.s1 });
-    s.jump_tables.push(JumpTable { dispatch, targets });
+    s.jump_tables.push(JumpTable::dense(dispatch, targets));
     Ok(true)
 }
 
@@ -617,4 +632,401 @@ fn emit_edge_stub(
     move_vals_into(cold, inputs.regs, inputs.locs, inputs.consts, inputs.skip_def, args, &dsts)?;
     emit_with_propagation(cold, MachOp::Jmp { label: target.0 }, propagate, propagate_used);
     Ok(label)
+}
+
+#[derive(Clone, Copy)]
+struct KeyIdx {
+    key: u32,
+    idx: usize,
+}
+
+fn key_idx_lt(a: KeyIdx, b: KeyIdx, signed: bool) -> bool {
+    if signed {
+        let ka = a.key as i32;
+        let kb = b.key as i32;
+        ka < kb || (ka == kb && a.idx < b.idx)
+    } else {
+        a.key < b.key || (a.key == b.key && a.idx < b.idx)
+    }
+}
+
+#[allow(clippy::manual_swap)]
+fn sift_down_key_idx(arr: &mut [KeyIdx], mut root: usize, end: usize, signed: bool) {
+    loop {
+        let left = root * 2 + 1;
+        if left >= end {
+            break;
+        }
+        let mut best = root;
+        if key_idx_lt(arr[best], arr[left], signed) {
+            best = left;
+        }
+        let right = left + 1;
+        if right < end && key_idx_lt(arr[best], arr[right], signed) {
+            best = right;
+        }
+        if best == root {
+            break;
+        }
+        let tmp = arr[root];
+        arr[root] = arr[best];
+        arr[best] = tmp;
+        root = best;
+    }
+}
+
+/// Iterative O(N log N) heapsort keeping original case index as tie-breaker.
+#[allow(clippy::manual_swap)]
+fn sort_key_idx(arr: &mut [KeyIdx], signed: bool) {
+    let n = arr.len();
+    if n < 2 {
+        return;
+    }
+    let mut start = n / 2;
+    while start > 0 {
+        start -= 1;
+        sift_down_key_idx(arr, start, n, signed);
+    }
+    let mut end = n;
+    while end > 1 {
+        end -= 1;
+        let tmp = arr[0];
+        arr[0] = arr[end];
+        arr[end] = tmp;
+        sift_down_key_idx(arr, 0, end, signed);
+    }
+}
+
+/// Extract 32-bit switch keys, sort by `(key, orig_idx)`, and deduplicate keeping
+/// the first occurrence (matching BEAM `select_val` first-match semantics).
+fn extract_keys_32(
+    kind: SwitchKind,
+    raw: Option<SmallRange>,
+    cases: &[SwitchCase],
+    min_unique: usize,
+) -> Result<Option<(bool, Vec<KeyIdx>)>, CompileError> {
+    let mut raw_bits: Vec<(u64, usize)> = Vec::with_capacity(cases.len());
+    let mut all_u32 = true;
+    let mut all_i32 = true;
+    let mut i = 0;
+    while i < cases.len() {
+        let case = &cases[i];
+        let bits = match raw {
+            Some(range) => {
+                switch_key_bits(SwitchKind::Exact, case.key)?;
+                match case.key {
+                    SwitchKey::Small(value) if value >= range.min && value <= range.max => {
+                        value as u64
+                    }
+                    _ => {
+                        i += 1;
+                        continue;
+                    }
+                }
+            }
+            None => switch_key_bits(kind, case.key)?,
+        };
+        if bits > u32::MAX as u64 {
+            all_u32 = false;
+        }
+        let sbits = bits as i64;
+        if sbits < i32::MIN as i64 || sbits > i32::MAX as i64 {
+            all_i32 = false;
+        }
+        raw_bits.push((bits, i));
+        i += 1;
+    }
+    if !all_u32 && !all_i32 {
+        return Ok(None);
+    }
+    let signed = !all_u32;
+    let mut pairs: Vec<KeyIdx> = Vec::with_capacity(raw_bits.len());
+    let mut j = 0;
+    while j < raw_bits.len() {
+        pairs.push(KeyIdx { key: raw_bits[j].0 as u32, idx: raw_bits[j].1 });
+        j += 1;
+    }
+    sort_key_idx(&mut pairs, signed);
+    let mut dedup: Vec<KeyIdx> = Vec::with_capacity(pairs.len());
+    let mut k = 0;
+    while k < pairs.len() {
+        if dedup.is_empty() || dedup[dedup.len() - 1].key != pairs[k].key {
+            dedup.push(pairs[k]);
+        }
+        k += 1;
+    }
+    if dedup.len() < min_unique {
+        return Ok(None);
+    }
+    Ok(Some((signed, dedup)))
+}
+
+fn emit_key_range_check(
+    s: &mut Sel,
+    key: u8,
+    raw: Option<SmallRange>,
+    signed: bool,
+    default_label: u32,
+) {
+    let proven = match raw {
+        Some(range) => {
+            if signed {
+                range.min >= i32::MIN as i64 && range.max <= i32::MAX as i64
+            } else {
+                range.min >= 0 && range.max <= u32::MAX as i64
+            }
+        }
+        None => false,
+    };
+    if proven {
+        return;
+    }
+    let s0 = s.ri.s0;
+    if signed {
+        emit(s, MachOp::MovRR { dst: s0, src: key });
+        emit(s, MachOp::Shift { op: ShiftOp::Shl, dst: s0, amt: 32 });
+        emit(s, MachOp::Shift { op: ShiftOp::Sar, dst: s0, amt: 32 });
+        emit(s, MachOp::CmpRR { a: s0, b: key });
+        emit(s, MachOp::Jcc { cond: Cond::Ne, label: default_label });
+    } else {
+        emit(s, MachOp::MovRR { dst: s0, src: key });
+        emit(s, MachOp::Shift { op: ShiftOp::Shr, dst: s0, amt: 32 });
+        emit(s, MachOp::CmpRI { a: s0, imm: 0 });
+        emit(s, MachOp::Jcc { cond: Cond::Ne, label: default_label });
+    }
+    record_switch_propagation(s, default_label, true);
+}
+
+fn select_val_kind(values: &[u64]) -> SwitchValKind {
+    let mut all_u32 = true;
+    let mut all_i32 = true;
+    let mut i = 0;
+    while i < values.len() {
+        let v = values[i];
+        if v > u32::MAX as u64 {
+            all_u32 = false;
+        }
+        let sv = v as i64;
+        if sv < i32::MIN as i64 || sv > i32::MAX as i64 {
+            all_i32 = false;
+        }
+        i += 1;
+    }
+    if all_u32 {
+        SwitchValKind::U32
+    } else if all_i32 {
+        SwitchValKind::I32
+    } else {
+        SwitchValKind::U64
+    }
+}
+
+/// If `target` is a pure side-effect-free block returning a single non-F64 compile-time
+/// constant, return its 64-bit representation.
+fn const_return_value(s: &Sel, target: BlockId) -> Option<u64> {
+    let blk = &s.f.blocks[target.0 as usize];
+    if !blk.params.is_empty() {
+        return None;
+    }
+    let mut i = 0;
+    while i < blk.instrs.len() {
+        if !matches!(
+            blk.instrs[i],
+            SsaInstr::ConstSmall { .. } | SsaInstr::ConstAtom { .. } | SsaInstr::ConstNil { .. }
+        ) {
+            return None;
+        }
+        i += 1;
+    }
+    let SsaTerm::Return(vals) = &blk.term else { return None };
+    if vals.len() != 1 {
+        return None;
+    }
+    let v = vals[0];
+    if s.f.val_types[v.0 as usize] == ValType::F64 {
+        return None;
+    }
+    s.plan.consts[v.0 as usize]
+}
+
+#[allow(clippy::too_many_arguments)]
+fn try_value_table(
+    s: &mut Sel,
+    key: u8,
+    raw: Option<SmallRange>,
+    signed: bool,
+    pairs: &[KeyIdx],
+    cases: &[SwitchCase],
+    default: BlockId,
+    default_args: &[ValId],
+) -> Result<bool, CompileError> {
+    // Mode A: every case branches with empty args to a pure constant-return block.
+    let mut mode_a_vals: Vec<u64> = Vec::with_capacity(pairs.len());
+    let mut mode_a_ok = s.f.ret_types.len() == 1 && s.f.ret_types[0] != ValType::F64;
+    if mode_a_ok {
+        let mut i = 0;
+        while i < pairs.len() {
+            let case = &cases[pairs[i].idx];
+            if !case.args.is_empty() {
+                mode_a_ok = false;
+                break;
+            }
+            match const_return_value(s, case.target) {
+                Some(v) => mode_a_vals.push(v),
+                None => {
+                    mode_a_ok = false;
+                    break;
+                }
+            }
+            i += 1;
+        }
+    }
+
+    // Mode B: every case branches to the same join block with a single constant non-F64 arg.
+    let mut mode_b_target = BlockId(0);
+    let mut mode_b_param = ValId(0);
+    let mut mode_b_vals: Vec<u64> = Vec::new();
+    let mut mode_b_ok = false;
+    if !mode_a_ok {
+        let first_case = &cases[pairs[0].idx];
+        let target = first_case.target;
+        let blk = &s.f.blocks[target.0 as usize];
+        if first_case.args.len() == 1
+            && blk.params.len() == 1
+            && s.f.val_types[blk.params[0].0 as usize] != ValType::F64
+        {
+            mode_b_target = target;
+            mode_b_param = blk.params[0];
+            mode_b_vals = Vec::with_capacity(pairs.len());
+            mode_b_ok = true;
+            let mut i = 0;
+            while i < pairs.len() {
+                let case = &cases[pairs[i].idx];
+                if case.target != target || case.args.len() != 1 {
+                    mode_b_ok = false;
+                    break;
+                }
+                let arg = case.args[0];
+                if s.f.val_types[arg.0 as usize] == ValType::F64 {
+                    mode_b_ok = false;
+                    break;
+                }
+                match s.plan.consts[arg.0 as usize] {
+                    Some(v) => mode_b_vals.push(v),
+                    None => {
+                        mode_b_ok = false;
+                        break;
+                    }
+                }
+                i += 1;
+            }
+        }
+    }
+
+    if !mode_a_ok && !mode_b_ok {
+        return Ok(false);
+    }
+
+    let values = if mode_a_ok { mode_a_vals } else { mode_b_vals };
+    let val_kind = select_val_kind(&values);
+    let mut keys: Vec<u32> = Vec::with_capacity(pairs.len());
+    let mut i = 0;
+    while i < pairs.len() {
+        keys.push(pairs[i].key);
+        i += 1;
+    }
+
+    let default_label = switch_edge(s, default, default_args)?;
+    emit_key_range_check(s, key, raw, signed, default_label);
+    if key != s.ri.s1 {
+        emit(s, MachOp::MovRR { dst: s.ri.s1, src: key });
+    }
+    let dispatch = new_label(s);
+    let hit = new_label(s);
+    emit(s, MachOp::Label(dispatch));
+    emit(s, MachOp::TailJmpInd { reg: s.ri.s1 });
+
+    // Emit the shared hit epilogue / join right after dispatch.
+    emit(s, MachOp::Label(hit));
+    if mode_a_ok {
+        let ret0 = s.ri.rets[0];
+        emit(s, MachOp::MovRR { dst: ret0, src: s.ri.s0 });
+        emit(s, MachOp::FrameExit { frame: s.frame });
+        emit(s, MachOp::Ret);
+    } else {
+        put(s, mode_b_param, s.ri.s0)?;
+        emit(s, MachOp::Jmp { label: mode_b_target.0 });
+    }
+
+    s.jump_tables.push(JumpTable {
+        dispatch,
+        kind: SwitchTableKind::Value { signed, val_kind },
+        keys,
+        values,
+        targets: alloc::vec![hit, default_label],
+    });
+    Ok(true)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn try_bsearch_table(
+    s: &mut Sel,
+    key: u8,
+    raw: Option<SmallRange>,
+    signed: bool,
+    pairs: &[KeyIdx],
+    cases: &[SwitchCase],
+    default: BlockId,
+    default_args: &[ValId],
+) -> Result<bool, CompileError> {
+    if pairs.len() < 14 {
+        return Ok(false);
+    }
+
+    let default_label = switch_edge(s, default, default_args)?;
+    emit_key_range_check(s, key, raw, signed, default_label);
+    if key != s.ri.s1 {
+        emit(s, MachOp::MovRR { dst: s.ri.s1, src: key });
+    }
+
+    let mut keys: Vec<u32> = Vec::with_capacity(pairs.len());
+    let mut targets: Vec<u32> = Vec::with_capacity(pairs.len() + 1);
+    let mut output = take_emission(s);
+    let mut failure = None;
+    let mut i = 0;
+    while i < pairs.len() {
+        keys.push(pairs[i].key);
+        let inputs = EdgeInputs {
+            f: s.f,
+            locs: &s.locs,
+            consts: &s.plan.consts,
+            skip_def: &s.plan.skip_def,
+            regs: MoveRegs::new(&s.ri),
+        };
+        match switch_output_edge(&mut output, inputs, &cases[pairs[i].idx]) {
+            Ok(label) => targets.push(label),
+            Err(error) => {
+                failure = Some(error);
+                break;
+            }
+        }
+        i += 1;
+    }
+    restore_emission(s, output);
+    if let Some(error) = failure {
+        return Err(error);
+    }
+    targets.push(default_label);
+
+    let dispatch = new_label(s);
+    emit(s, MachOp::Label(dispatch));
+    emit(s, MachOp::TailJmpInd { reg: s.ri.s1 });
+    s.jump_tables.push(JumpTable {
+        dispatch,
+        kind: SwitchTableKind::BSearch { signed },
+        keys,
+        values: Vec::new(),
+        targets,
+    });
+    Ok(true)
 }

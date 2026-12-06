@@ -2127,10 +2127,7 @@ mod tests {
             MachOp::CallFunc { func: 0, safepoint: 0 },
             MachOp::Ret,
         ];
-        let mut tables = vec![JumpTable {
-            dispatch: 0,
-            targets: vec![1, 2],
-        }];
+        let mut tables = vec![JumpTable::dense(0, vec![1, 2])];
         let mut nl = 3;
         let out = run(&ops, &mut tables, &mut nl, &ri, Target::LinuxAArch64);
         assert_eq!(tables[0].dispatch, 0);

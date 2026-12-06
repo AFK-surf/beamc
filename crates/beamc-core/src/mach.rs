@@ -502,7 +502,7 @@ pub const X86_REGS: RegInfo = RegInfo {
     reds: 14,
     heap: 13,
     cret: 0,
-    stack_slack: 16,
+    stack_slack: 32,
     falloc: &X86_FALLOC,
     fs0: 46,
     fs1: 47,
@@ -519,7 +519,7 @@ pub const A64_REGS: RegInfo = RegInfo {
     reds: 27,
     heap: 26,
     cret: 0,
-    stack_slack: 0,
+    stack_slack: 32,
     falloc: &A64_FALLOC,
     fs0: 62,
     fs1: 63,
@@ -10966,12 +10966,56 @@ fn select_one_instruction(s: &mut Sel, ins: &SsaInstr) -> Result<(), CompileErro
     Ok(())
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SwitchValKind {
+    /// 32-bit unsigned value (zero-extended to `u64`), 8 bytes/entry `(u32 key, u32 val)`.
+    U32,
+    /// 32-bit signed value (sign-extended to `i64`/`u64`), 8 bytes/entry `(u32 key, i32 val)`.
+    I32,
+    /// Full 64-bit value, 12 bytes/entry `(u32 key, u64 val)`.
+    U64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SwitchTableKind {
+    /// Dense `0..N-1` index in `s0`; `targets` has `N` labels (`keys`/`values` empty).
+    Dense,
+    /// Sorted `u32` (or `i32` when `signed == true`) keys in `keys` (`N` entries);
+    /// search key in `s1`; `targets` has `N + 1` labels (`targets[0..N]` are case
+    /// targets, `targets[N]` is the `default` label).
+    BSearch { signed: bool },
+    /// Sorted `u32` (or `i32` when `signed == true`) keys in `keys` (`N` entries)
+    /// mapped to `values` (`N` entries, encoded per `val_kind`); search key in `s1`;
+    /// `targets` has 2 labels: `[hit_label, default_label]`. On hit, the mapped value
+    /// is placed in `s0` before jumping to `hit_label`.
+    Value { signed: bool, val_kind: SwitchValKind },
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JumpTable {
-    /// Label of the indirect dispatch, with its index in the first scratch register.
+    /// Label of the indirect dispatch.
     pub dispatch: u32,
-    /// Labels indexed by the checked selector value.
+    /// Table encoding kind (dense jump table, sorted binary-search jump table, or
+    /// sorted binary-search constant-value lookup table).
+    pub kind: SwitchTableKind,
+    /// Sorted 32-bit keys for `BSearch` / `Value` tables (empty for `Dense`).
+    pub keys: Vec<u32>,
+    /// Mapped constant values for `Value` tables (empty for `Dense` / `BSearch`).
+    pub values: Vec<u64>,
+    /// Jump target labels referenced by this table.
     pub targets: Vec<u32>,
+}
+
+impl JumpTable {
+    pub fn dense(dispatch: u32, targets: Vec<u32>) -> Self {
+        Self {
+            dispatch,
+            kind: SwitchTableKind::Dense,
+            keys: Vec::new(),
+            values: Vec::new(),
+            targets,
+        }
+    }
 }
 
 fn skip_safepoint(s: &mut Sel) {

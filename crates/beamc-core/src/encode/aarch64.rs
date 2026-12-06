@@ -1140,7 +1140,7 @@ fn encode_function(
         };
         p.e.patch(pos, patched);
     }
-    super::native::patch_jump_tables(&mut p.e.buf, &table_offsets, &f.jump_tables, &st.labels)?;
+    super::native::patch_jump_tables(&mut p.e.buf, &table_offsets, &f.jump_tables, &st.labels, true)?;
     for req in st.relocs {
         let (offset, symbol, kind) = match req {
             RelocReq::RtCall { pos, sym } => {
@@ -1171,6 +1171,18 @@ fn encode_function(
         len: p.e.pos() - start,
         safepoint_pcs: st.sp_pcs,
     })
+}
+
+fn emit_switch_table(
+    e: &mut A64Emitter,
+    relocs: &mut Vec<Relocation>,
+    base: u8,
+    table: &crate::mach::JumpTable,
+) -> u32 {
+    match table.kind {
+        crate::mach::SwitchTableKind::Dense => emit_jump_table(e, base, table.targets.len()),
+        _ => super::native::switch_stubs::emit_a64_site(e, relocs, table),
+    }
 }
 
 fn emit_jump_table(e: &mut A64Emitter, base: u8, size: usize) -> u32 {
@@ -1361,6 +1373,7 @@ pub(super) fn assemble_code_with_entries(
         prim_fixups: Vec::new(),
     };
     super::native::a64_setup::resolve(&mut p.e, &mut p.relocs, &mut p.func_fixups, &mut layouts, &prims)?;
+    super::native::switch_stubs::resolve_a64(&mut p.e, &mut p.relocs, &mut p.func_fixups, &mut layouts)?;
     let mut i;
     let exp = super::export_index(prog.functions.len(), &prog.exports);
     let mut wrappers = Vec::new();
