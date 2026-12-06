@@ -7,10 +7,20 @@ open BeamcProofs.Opt.FullPassSound (ExternalTraceRefines executionTraces)
 open BeamcProofs.Opt.Extracted.ProgramSimulation (Steps)
 open BeamcCore.Opt BeamcProofs.Opt BeamcProofs.Opt.Extracted
 
+private def lowerBooleanSwitch (operand : FullSsa.Operand) (first second : FullVal × FullSsa.Edge)
+    (fallback : FullSsa.Edge) : Option FullSsa.Block :=
+  match first, second, fallback.arguments with
+  | (.bool true, yes), (.bool false, no), (_, .param 0) :: _
+  | (.bool false, no), (.bool true, yes), (_, .param 0) :: _ =>
+    some (.control (.condBr operand yes no))
+  | _, _, _ => none
+
 /-- Lower reference rows, unprotected fixed-class raises, and switches
 with a constant selector in place. A dynamic exact test can use the
 standard guard row when either edge falls through and neither
-edge installs parameters. -/
+edge installs parameters. A complete Boolean switch uses an ordinary
+conditional edge and can bind parameters on both exits. Its default
+must be stuck, matching the standard branch on a non-Boolean value. -/
 def lowerBlock (block : LiftSsaExt.Block) (pc : Nat) : Option FullSsa.Block :=
   match block with
   | .reference block => some block
@@ -28,6 +38,7 @@ def lowerBlock (block : LiftSsaExt.Block) (pc : Nat) : Option FullSsa.Block :=
         some (.prim ⟨.requireComparison .neExact [], [operand, .constant key], [], some yes.target⟩)
       else none
     else none
+  | .select .Exact operand [first, second] fallback => lowerBooleanSwitch operand first second fallback
   | _ => none
 
 /-- Keep every program counter and all linkage tables. A placeholder at an
@@ -74,6 +85,34 @@ theorem exact_branch_representable :
       omega
     rw [Array.getElem?_eq_none outside] at fetched
     cases fetched
+
+/-- The typed branch installs different values in the same live successor
+slot. Non-Boolean inputs select a statically unbound default operand. -/
+theorem boolean_branch_representable :
+    ∃ (tables : FullSsa.Program) (blocks : Nat → Array LiftSsaExt.Block),
+      let yes : FullSsa.Edge := ⟨2, [(1, .constant (.int 7))]⟩
+      let no : FullSsa.Edge := ⟨1, [(1, .constant (.int 9))]⟩
+      (LiftSsaExt.Program.extended tables blocks).fetch ⟨0, 0⟩ =
+        some (.select .Exact (.param 1) [(.bool true, yes), (.bool false, no)] ⟨1, [(0, .param 0)]⟩) ∧
+      Representable (.extended tables blocks) := by
+  let rows := fun _ : Nat =>
+    #[LiftSsaExt.Block.select .Exact (.param 1)
+      [(.bool true, ⟨2, [(1, .constant (.int 7))]⟩), (.bool false, ⟨1, [(1, .constant (.int 9))]⟩)]
+      ⟨1, [(0, .param 0)]⟩,
+      .reference (.control (.ret (.param 2))), .reference (.control (.ret (.param 2)))]
+  refine ⟨{ blocks := fun _ => #[], exports := fun _ _ _ => .undefined }, rows, rfl, ?_⟩
+  rintro ⟨module, pc⟩ row fetched
+  change (rows module)[pc]? = some row at fetched
+  have inside := (Array.getElem?_eq_some_iff.mp fetched).1
+  change pc < 3 at inside
+  rcases pc with _ | _ | _ | pc
+  · obtain rfl := Option.some.inj fetched.symm
+    rfl
+  · obtain rfl := Option.some.inj fetched.symm
+    rfl
+  · obtain rfl := Option.some.inj fetched.symm
+    rfl
+  · omega
 
 private theorem return_caller {program : LiftSsaExt.Program}
     (coverage : Representable program) (caller : Continuation) :
@@ -152,6 +191,34 @@ private theorem exec_exact_default_fallthrough {World : Type} (runtime : Runtime
         Spec.Comparison.test, successArgs, FullMachine.State.withRegs]
       cases FullMachine.jump runtime s yes.target <;> rfl
 
+private theorem exec_boolean_switch {World : Type} (runtime : Runtime World)
+    (p : LiftSsaExt.Program) (code : FullSsa.Program) (s : State World)
+    (operand : FullSsa.Operand) (first second : FullVal × FullSsa.Edge) (fallback : FullSsa.Edge)
+    (row : FullSsa.Block) (lowered : lowerBooleanSwitch operand first second fallback = some row) :
+    LiftSsaExt.exec runtime p s (.select .Exact operand [first, second] fallback) =
+      FullSsa.exec runtime code s row := by
+  unfold lowerBooleanSwitch at lowered
+  split at lowered
+  · rename_i fallbackEq
+    cases lowered
+    cases read : operand.read s.frame.regs with
+    | none => simp [LiftSsaExt.exec, FullSsa.exec, FullSsa.execTerm, read]
+    | some value =>
+      simp only [LiftSsaExt.exec, FullSsa.exec, FullSsa.execTerm, read]
+      cases value <;> simp [LiftSsaExt.selectDestination, LiftSsaExt.selectMatches,
+        FullVal.exactEq, FullSsa.execEdge, fallbackEq, FullSsa.Operand.read]
+      case bool value => cases value <;> simp [FullVal.exactEq]
+  · rename_i fallbackEq
+    cases lowered
+    cases read : operand.read s.frame.regs with
+    | none => simp [LiftSsaExt.exec, FullSsa.exec, FullSsa.execTerm, read]
+    | some value =>
+      simp only [LiftSsaExt.exec, FullSsa.exec, FullSsa.execTerm, read]
+      cases value <;> simp [LiftSsaExt.selectDestination, LiftSsaExt.selectMatches,
+        FullVal.exactEq, FullSsa.execEdge, fallbackEq, FullSsa.Operand.read]
+      case bool value => cases value <;> simp [FullVal.exactEq]
+  · cases lowered
+
 theorem step_project {World} {program : LiftSsaExt.Program} (coverage : Representable program)
     (runtime : Runtime World) (s : State World) :
     LiftSsaExt.step runtime program s = FullSsa.step runtime (project program) s := by
@@ -212,7 +279,10 @@ theorem step_project {World} {program : LiftSsaExt.Program} (coverage : Represen
               | nil => cases lowered
               | cons first rest =>
                 cases rest with
-                | cons => cases lowered
+                | cons second more =>
+                  cases more with
+                  | nil => exact exec_boolean_switch runtime _ _ s _ first second fallback row lowered
+                  | cons => cases lowered
                 | nil =>
                   obtain ⟨key, yes⟩ := first
                   simp only [lowerBlock] at lowered

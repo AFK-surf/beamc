@@ -1,16 +1,65 @@
 import BeamcProofs.Sim.BeamToSsa.LiftInfinite
 import BeamcProofs.Opt.FullPassSound.All12.ProductionStage
+import BeamcProofs.Opt.Extracted.MergeBlocks
 
 namespace BeamcProofs.Sim.BeamToSsa.LiftOptimized
 
 open Spec FullMachine LiftGuard LiftReverse LiftInfinite LiftInfiniteSteps
 open BeamcProofs.Opt.FullPassSound
+open BeamcProofs.Opt.Extracted
 open BeamcProofs.Opt.Extracted.ProgramSimulation (Reachable)
 open Spec.Mach (LTS)
 open Aeneas Aeneas.Std Result BeamcCore.Opt
 open BeamcCore.Lift.ssa.program (LiftPlan lift_prepare lift_program lift_planned lift_finish)
 
 variable {World : Type} {worldMap : World → World}
+
+private theorem merge_count_step {count next : U32} (increment : count + 1#u32 = ok next) :
+    next.val = count.val + 1 := by
+  have shape := UScalar.add_equiv count 1#u32
+  rw [increment] at shape
+  exact shape.2.1
+
+private theorem merge_count_increases {preds : alloc.vec.Vec U32}
+    {first last : alloc.vec.Vec ssa.SsaBlock × U32 × alloc.vec.Vec ssa.ValId}
+    (history : MergeBlocks.History preds first last) : first.2.1.val ≤ last.2.1.val := by
+  induction history with
+  | refl => rfl
+  | join past edit nonEntry incoming increment ih =>
+    have next := merge_count_step increment
+    dsimp at ih ⊢
+    omega
+
+private theorem merge_unchanged {preds : alloc.vec.Vec U32}
+    {first last : alloc.vec.Vec ssa.SsaBlock × U32 × alloc.vec.Vec ssa.ValId}
+    (history : MergeBlocks.History preds first last)
+    (sameCount : first.2.1.val = last.2.1.val) : last = first := by
+  cases history with
+  | refl => rfl
+  | join past edit nonEntry incoming increment =>
+    have prior := merge_count_increases past
+    have next := merge_count_step increment
+    dsimp at sameCount prior
+    omega
+
+/-- A production merge history with count one has a single recorded splice. -/
+theorem single_merge_history {preds : alloc.vec.Vec U32} {initial : alloc.vec.Vec ssa.ValId}
+    {input : alloc.vec.Vec ssa.SsaBlock}
+    {finish : alloc.vec.Vec ssa.SsaBlock × U32 × alloc.vec.Vec ssa.ValId}
+    (history : MergeBlocks.History preds (input, 0#u32, initial) finish)
+    (one : finish.2.1.val = 1) :
+    ∃ a, ∃ edit : MergeBlocks.Join input finish.1 a initial finish.2.2,
+      preds.val[edit.b.val]? = some 1#u32 := by
+  cases history with
+  | refl => cases one
+  | @join before after prior final old new a priorHistory edit _ oneIncoming increment =>
+    have add := merge_count_step increment
+    change final.val = 1 at one
+    have priorZero : prior.val = 0 := by omega
+    have same := merge_unchanged priorHistory priorZero.symm
+    obtain rfl := (Prod.mk.inj same).1
+    obtain rfl := (Prod.mk.inj (Prod.mk.inj same).2).2
+    exact ⟨a, edit, oneIncoming⟩
 
 /-- Synchronization evidence for an actual edge-by-edge native run. A
 selected group may contain more than one native edge. -/
