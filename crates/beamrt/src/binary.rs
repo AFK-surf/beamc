@@ -538,6 +538,75 @@ pub(crate) fn borrow_or_pack(t: Eterm) -> std::borrow::Cow<'static, [u8]> {
     }
 }
 
+/// Borrow a whole-byte binary (`is_binary`) without copying when byte-aligned, or pack
+/// shifted bits into an owned buffer when `bit_offset % 8 != 0`. Returns `None` if `t`
+/// is not a whole-byte binary (`!t.is_binary()`).
+///
+/// Zero overhead on the aligned hot path: `as_bytes(t).is_some()` already guarantees
+/// `t.is_binary()`, and unaligned/non-binary cases are isolated in a cold helper.
+#[inline]
+pub(crate) fn borrow_binary(t: Eterm) -> Option<std::borrow::Cow<'static, [u8]>> {
+    if let Some(bytes) = as_bytes(t) {
+        return Some(std::borrow::Cow::Borrowed(bytes));
+    }
+    borrow_unaligned_binary_cold(t)
+}
+
+#[cold]
+#[inline(never)]
+fn borrow_unaligned_binary_cold(t: Eterm) -> Option<std::borrow::Cow<'static, [u8]>> {
+    if !t.is_binary() {
+        return None;
+    }
+    Some(std::borrow::Cow::Owned(to_bytes(t)))
+}
+
+/// Exact byte length of a whole-byte binary (`is_binary`), or `None` if `t` is not a binary.
+#[inline]
+pub(crate) fn exact_byte_len(t: Eterm) -> Option<usize> {
+    if !t.is_binary() {
+        return None;
+    }
+    Some((bit_size(t) >> 3) as usize)
+}
+
+/// Read byte `idx` of a whole-byte binary in strict `O(1)` time, supporting both aligned and
+/// non-byte-aligned sub-binaries without copying the full binary.
+#[inline]
+pub(crate) fn read_byte_at(t: Eterm, idx: usize) -> Option<u8> {
+    if let Some(bytes) = as_bytes(t) {
+        return bytes.get(idx).copied();
+    }
+    read_byte_at_unaligned_cold(t, idx)
+}
+
+#[cold]
+#[inline(never)]
+fn read_byte_at_unaligned_cold(t: Eterm, idx: usize) -> Option<u8> {
+    if !t.is_binary() {
+        return None;
+    }
+    let (base, off, size) = parts(t);
+    if idx >= (size >> 3) as usize {
+        return None;
+    }
+    Some(read_bits(base, off + (idx as u64) * 8, 8) as u8)
+}
+
+/// Copy `out.len()` bytes starting at byte offset `start` from a validated whole-byte binary
+/// (`is_binary`) in `O(out.len())` time without copying bytes outside `[start, start + out.len())`.
+#[cold]
+#[inline(never)]
+pub(crate) fn read_bytes_range_into(t: Eterm, start: usize, out: &mut [u8]) {
+    let (base, off, size) = parts(t);
+    debug_assert!(size.is_multiple_of(8));
+    debug_assert!(start.saturating_add(out.len()) <= (size >> 3) as usize);
+    let base_bit = off + (start as u64) * 8;
+    for (i, slot) in out.iter_mut().enumerate() {
+        *slot = read_bits(base, base_bit + (i as u64) * 8, 8) as u8;
+    }
+}
+
 #[inline]
 fn get_bit(base: *const u8, bit: u64) -> u8 {
     unsafe { (*base.add((bit / 8) as usize) >> (7 - (bit % 8))) & 1 }
@@ -2092,5 +2161,36 @@ mod tests {
         assert_eq!(ms2.end, 27 * 8);
         let out = bs_match(&mut f, &mut ms2, BSM_GET_TAIL, BSM_SIZE_ALL, 0).unwrap();
         assert_eq!(as_bytes(out), Some(&refc_bytes[15..27]));
+    }
+
+    #[test]
+    fn borrow_binary_zero_copy_aligned_and_packs_unaligned() {
+        let mut f = HeapFrag::new();
+        let aligned = heap::make_binary(&mut f, b"hello");
+        assert!(matches!(
+            borrow_binary(aligned),
+            Some(std::borrow::Cow::Borrowed(b"hello"))
+        ));
+
+        // 3 prefix bits + 0xAB, 0xCD + 5 suffix bits -> 16-bit whole-byte unaligned sub-binary.
+        let mut w = BitWriter::default();
+        w.put_bits(0b101, 3);
+        w.put_bits(0xAB, 8);
+        w.put_bits(0xCD, 8);
+        w.put_bits(0b01010, 5);
+        let backing = w.finish(&mut f);
+        let unaligned = heap::make_sub_binary(&mut f, backing, 3, 16);
+        assert!(unaligned.is_binary());
+        assert!(as_bytes(unaligned).is_none());
+        match borrow_binary(unaligned) {
+            Some(std::borrow::Cow::Owned(v)) => assert_eq!(v, vec![0xAB, 0xCD]),
+            other => panic!("expected Cow::Owned([0xAB, 0xCD]), got {other:?}"),
+        }
+
+        // Non-whole-byte bitstring & non-bitstring must return None.
+        let non_binary = heap::make_sub_binary(&mut f, backing, 3, 15);
+        assert!(!non_binary.is_binary());
+        assert_eq!(borrow_binary(non_binary), None);
+        assert_eq!(borrow_binary(Eterm::small(7)), None);
     }
 }
