@@ -9,15 +9,20 @@ open BeamcProofs.Ssa (bind_eq_ok)
 open BeamcProofs.Opt.Extracted
 open BeamcProofs.Opt.Extracted.RebaseLiterals (RebasedInstr)
 open BeamcProofs.Opt.Escape (loop_success)
-open scoped BeamcProofs.Sim.BeamToSsa.LiftLiteral
 
-private def RelocatingStep (base delta : U32) (left right : FnLift → LiftResult α) : Prop :=
+theorem with_registers_relocated {base delta : U32} {source shifted : FnLift}
+    (paired : RelatedStates base delta source shifted) (regs : alloc.vec.Vec (Option ssa.ValId)) :
+    RelatedStates base delta { source with regs } { shifted with regs } :=
+  ⟨paired.originalBase, paired.shiftedBase,
+    congrArg (fun s : FnLift => { s with regs }) paired.fields, paired.blockCount, paired.blocks⟩
+
+def RelocatingStep (base delta : U32) (left right : FnLift → LiftResult α) : Prop :=
   ∀ {source shifted after movedAfter : FnLift} {value movedValue : α},
     RelatedStates base delta source shifted →
     left source = ok (.Ok value, after) → right shifted = ok (.Ok movedValue, movedAfter) →
     movedValue = value ∧ RelatedStates base delta after movedAfter
 
-private theorem relocating_continue {base delta : U32}
+theorem relocating_continue {base delta : U32}
     {left right : FnLift → LiftResult α} {next movedNext : α → FnLift → LiftResult β}
     (first : RelocatingStep base delta left right)
     (rest : ∀ value, RelocatingStep base delta (next value) (movedNext value)) :
@@ -29,7 +34,7 @@ private theorem relocating_continue {base delta : U32}
   obtain ⟨rfl, paired⟩ := first paired one other
   exact rest _ paired continued movedContinued
 
-private theorem relocating_bind {base delta : U32} (read : Result α)
+theorem relocating_bind {base delta : U32} (read : Result α)
     {left right : α → FnLift → LiftResult β}
     (paired : ∀ value, RelocatingStep base delta (left value) (right value)) :
     RelocatingStep base delta (fun s => do let value ← read; left value s)
@@ -49,12 +54,12 @@ private theorem relocating_if {base delta : U32} (condition : Prop) [Decidable c
   · simpa only [ite_eq_left test] using taken
   · simpa only [ite_eq_right test] using skipped
 
-private def checkedStep (read : Result (core.result.Result α CompileError)) (state : FnLift) :
+def checkedStep (read : Result (core.result.Result α CompileError)) (state : FnLift) :
     LiftResult α := do
   let status ← read
   ok (status, state)
 
-private theorem relocating_checked {base delta : U32}
+theorem relocating_checked {base delta : U32}
     {left right : FnLift → Result (core.result.Result α CompileError)}
     (same : ∀ {source shifted a b}, RelatedStates base delta source shifted →
       left source = ok (.Ok a) → right shifted = ok (.Ok b) → b = a) :
@@ -67,7 +72,7 @@ private theorem relocating_checked {base delta : U32}
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective movedRun)
   exact ⟨same paired read movedRead, paired⟩
 
-private theorem relocating_read {base delta : U32} {input shiftedInput : LiftInput}
+theorem relocating_read {base delta : U32} {input shiftedInput : LiftInput}
     (sameContext : input.mc = shiftedInput.mc)
     (prepared : ∀ state k root, FnLift.lit_root state input k = ok root → root.val < base.val)
     (arg : beam.BeamArg) (index : Usize) :
@@ -77,7 +82,7 @@ private theorem relocating_read {base delta : U32} {input shiftedInput : LiftInp
     intro source shifted after movedAfter value movedValue paired run movedRun
     exact read_relocated paired sameContext (prepared source) run movedRun
 
-private theorem relocating_read_list {base delta : U32} {input shiftedInput : LiftInput}
+theorem relocating_read_list {base delta : U32} {input shiftedInput : LiftInput}
     (sameContext : input.mc = shiftedInput.mc)
     (prepared : ∀ state k root, FnLift.lit_root state input k = ok root → root.val < base.val)
     (args : Slice beam.BeamArg) (index : Usize) :
@@ -87,7 +92,7 @@ private theorem relocating_read_list {base delta : U32} {input shiftedInput : Li
     intro source shifted after movedAfter value movedValue paired run movedRun
     exact read_list_relocated paired sameContext (prepared source) run movedRun
 
-private theorem relocating_write {base delta : U32} {input shiftedInput : LiftInput}
+theorem relocating_write {base delta : U32} {input shiftedInput : LiftInput}
     (arg : beam.BeamArg) (dst : ssa.ValId) (index : Usize) :
     RelocatingStep base delta (fun s => FnLift.write s input arg dst index)
       (fun s => FnLift.write s shiftedInput arg dst index) := by
@@ -166,7 +171,7 @@ private theorem record_ref_relocated (source shifted : FnLift) {input shiftedInp
       · simp only [ite_eq_right two] at run movedRun
         exact core.result.Result.Ok.inj (Result.ok_injective (movedRun.symm.trans run))
 
-private def writeResult (state : FnLift) (input : LiftInput) (args : Slice beam.BeamArg)
+def writeResult (state : FnLift) (input : LiftInput) (args : Slice beam.BeamArg)
     (destination : Usize) (value : ssa.ValId) (index : Usize) : LiftResult Unit := do
   let dest ← Slice.index_usize args destination
   continueLift (FnLift.write state input dest value index) (fun _ next => ok (.Ok (), next))
@@ -202,14 +207,14 @@ private theorem primitive_write_relocates {base delta : U32} {input shiftedInput
   obtain ⟨rfl, paired⟩ := prim1_relocated paired emitted movedEmitted
   exact write_result_relocates operands destination _ index paired written movedWritten
 
-private def constructWrite (state : FnLift) (input : LiftInput) (operands : Slice beam.BeamArg)
+def constructWrite (state : FnLift) (input : LiftInput) (operands : Slice beam.BeamArg)
     (destination : Usize) (build : ssa.ValId → Result ssa.SsaInstr) (index : Usize) : LiftResult Unit := do
   let (dst, ready) ← FnLift.new_val state .Term
   let ins ← build dst
   let emitted ← FnLift.emit ready ins
   writeResult emitted input operands destination dst index
 
-private theorem construct_write_relocates {base delta : U32} {input shiftedInput : LiftInput}
+theorem construct_write_relocates {base delta : U32} {input shiftedInput : LiftInput}
     (operands : Slice beam.BeamArg) (destination : Usize) (build : ssa.ValId → Result ssa.SsaInstr)
     (unchanged : ∀ {dst ins}, build dst = ok ins → RebasedInstr base delta ins ins) (index : Usize) :
     RelocatingStep base delta (fun s => constructWrite s input operands destination build index)
