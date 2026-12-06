@@ -1990,7 +1990,7 @@ theorem matched_protected_call {runtime : Runtime World} {core : ssa.SsaProgram}
   obtain ⟨beam, paired, _⟩ := observed_protected_call site clear agreement
   exact ⟨beam, paired, .inl callee, .cons saved agreement.saved, agreement.process⟩
 
-private theorem paired_sync_bif {runtime : Runtime World} {core : ssa.SsaProgram}
+theorem paired_sync_bif {runtime : Runtime World} {core : ssa.SsaProgram}
     {program : LiftSsaExt.Program} {s t : State World} {m f : Nat} {args : List FullVal}
     {outcome : BifOutcome} {world : World}
     (agreement : StatesAgree core program s t) (sameModule : s.currentModule = t.currentModule)
@@ -3693,7 +3693,7 @@ theorem matched_raise_site {runtime : Runtime World} {source : LiftGuard.SourceP
         rw [setup.process]
         exact agreement.process
 
-private theorem paired_saved_exit {core : ssa.SsaProgram} {program : LiftSsaExt.Program}
+theorem paired_saved_exit {core : ssa.SsaProgram} {program : LiftSsaExt.Program}
     {left right : List Continuation} (saved : List.Forall₂ (SavedFramesAgree core program) left right)
     (lp rp : Process World) (exception : Exception) (lf rf : Frame)
     (beamClear : lf.handlers = []) (ssaClear : rf.handlers = [])

@@ -88,11 +88,15 @@ import BeamcProofs.Sim.BeamToSsa.LiftRelocFloat
 import BeamcProofs.Sim.BeamToSsa.LiftRelocMisc
 import BeamcProofs.Sim.BeamToSsa.LiftRelocMore
 import BeamcProofs.Sim.BeamToSsa.LiftRelocMsg
+import BeamcProofs.Sim.BeamToSsa.LiftRenameMachine
+import BeamcProofs.Sim.BeamToSsa.LiftRenameTrace
+import BeamcProofs.Sim.BeamToSsa.LiftRenameValues
 import BeamcProofs.Sim.BeamToSsa.LiftReverse
 import BeamcProofs.Sim.BeamToSsa.LiftScan
 import BeamcProofs.Sim.BeamToSsa.LiftSegment
 import BeamcProofs.Sim.BeamToSsa.LiftSourceNames
 import BeamcProofs.Sim.BeamToSsa.LiftSsaExt
+import BeamcProofs.Sim.BeamToSsa.LiftStopSites
 import BeamcProofs.Sim.BeamToSsa.LiftTailSource
 import BeamcProofs.Sim.BeamToSsa.LiftTrace
 import BeamcProofs.Sim.BeamToSsa.LiftVertical

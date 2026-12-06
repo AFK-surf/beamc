@@ -148,20 +148,31 @@ theorem project_module_at {link : Frontend.Linkage} {plan : Plan}
   prepared_entry_lookup projected (List.getElem?_eq_some_iff.mp moduleAt).1
     (prepared_module_at moduleAt contextAt named sourceProjected forward backward)
 
-/-- Rebuild local function entries with the checked inverse names. The
-code mapping uses the target closure's defining module, even if it differs
-from the module of the current instruction. -/
+def canonicalPrimitive (names : ModuleNames) : Prim → Option Prim
+  | .makeFun (.local m index arity) =>
+    ((names m).lookup index).map fun id => .makeFun (.local m id arity)
+  | other => some other
+
+/-- Rewrite the identity assigned by MAKE_FUN. The defining module
+selects the name table, even for a closure created in another module. -/
+def canonicalInstruction (names : ModuleNames) : SourceInstruction → SourceInstruction
+  | .reference (.exec op args writes fail) =>
+    ((canonicalPrimitive names op).map fun mapped => .reference (.exec mapped args writes fail)).getD .missingClosure
+  | other => other
+
+/-- Rebuild local function entries with the checked inverse names. -/
 def canonicalModules (names : ModuleNames) (source : SourceProgram) : SourceProgram :=
   let tables : FullBeam.Program := { source.tables with
     funs := fun m id =>
       (((names m).map Prod.swap).lookup id).bind (source.tables.funs m) }
-  let rename : SourceInstruction → SourceInstruction
-    | .reference (.exec (.makeFun (.local m index arity)) captures writes fail) =>
-      match (names m).lookup index with
-      | some id => .reference (.exec (.makeFun (.local m id arity)) captures writes fail)
-      | none => .missingClosure
-    | other => other
-  .extended tables fun m => (code source m).map rename
+  .extended tables fun m => (code source m).map (canonicalInstruction names)
+
+theorem canonical_fetch (names : ModuleNames) (source : SourceProgram) (point : Point) :
+    (canonicalModules names source).fetch point = (source.fetch point).map (canonicalInstruction names) := by
+  cases source <;> simp [canonicalModules, SourceProgram.fetch, code, Option.map_map]
+
+theorem canonical_exports (names : ModuleNames) (source : SourceProgram) :
+    (canonicalModules names source).tables.exports = source.tables.exports := rfl
 
 theorem canonical_make_fun {source : SourceProgram} {names : ModuleNames}
     {point : Point} {m index id arity : Nat} {args : List FullBeam.Src} {dst : Nat}
@@ -172,7 +183,7 @@ theorem canonical_make_fun {source : SourceProgram} {names : ModuleNames}
   have atCode : (code source point.modAtom)[point.pc]? =
       some (.reference (.exec (.makeFun (.local m index arity)) args [dst])) := by
     cases source <;> simpa [code, SourceProgram.fetch] using fetched
-  simp [canonicalModules, SourceProgram.fetch, atCode, named]
+  simp [canonicalModules, canonicalInstruction, canonicalPrimitive, SourceProgram.fetch, atCode, named]
 
 private theorem lookup_member {α : Type} {rows : List (Nat × α)} {key : Nat} {item : α}
     (found : rows.lookup key = some item) : (key, item) ∈ rows := by
@@ -240,20 +251,28 @@ theorem project_names_unambiguous {link : Frontend.Linkage} {plan : Plan}
       simpa [found] using prepared_module_no_alias row
   · cases projected
 
+theorem inverse_name {names : Names} {index id : Nat}
+    (forward : names.lookup index = some id) (unambiguous : (names.map Prod.snd).Nodup) :
+    (names.map Prod.swap).lookup id = some index := by
+  have inverse : ((names.map Prod.swap).map Prod.fst).Nodup := by
+    simpa [List.map_map, Function.comp_def] using unambiguous
+  exact LiftIndirect.lookup_unique inverse (List.mem_map.mpr ⟨(index, id), lookup_member forward, rfl⟩)
+
+theorem canonical_fun_lookup {source : SourceProgram} {names : ModuleNames}
+    {m index id : Nat} (forward : (names m).lookup index = some id)
+    (unambiguous : ((names m).map Prod.snd).Nodup) :
+    (canonicalModules names source).tables.funs m id = source.tables.funs m index := by
+  change ((((names m).map Prod.swap).lookup id).bind (source.tables.funs m)) = _
+  rw [inverse_name forward unambiguous]
+  rfl
+
 theorem canonical_fun_at {source : SourceProgram} {names : ModuleNames}
     {m index id : Nat} {entry : LocalFunEntry}
     (forward : (names m).lookup index = some id)
     (unambiguous : ((names m).map Prod.snd).Nodup)
     (atEntry : source.tables.funs m index = some entry) :
-    (canonicalModules names source).tables.funs m id = some entry := by
-  have inverse : (((names m).map Prod.swap).map Prod.fst).Nodup := by
-    simpa [List.map_map, Function.comp_def] using unambiguous
-  have member : (id, index) ∈ (names m).map Prod.swap :=
-    List.mem_map.mpr ⟨(index, id), lookup_member forward, rfl⟩
-  have resolved := LiftIndirect.lookup_unique inverse member
-  change ((((names m).map Prod.swap).lookup id).bind (source.tables.funs m)) = some entry
-  rw [resolved]
-  exact atEntry
+    (canonicalModules names source).tables.funs m id = some entry :=
+  (canonical_fun_lookup forward unambiguous).trans atEntry
 
 /-- Name resolution uses the same code address, arity and capture width.
 The closure call event carries the identifier in the executing program's

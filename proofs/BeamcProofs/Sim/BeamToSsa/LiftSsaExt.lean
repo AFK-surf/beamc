@@ -1237,6 +1237,20 @@ inductive PrimitiveBlock : Primitive → List FullSsa.Operand → List Nat → O
   | extended (op : Primitive) (args : List FullSsa.Operand) (writes : List Nat) (failure : Option Nat) :
       PrimitiveBlock op args writes failure (.primitive op args writes failure)
 
+/-- A missing operand prevents primitive evaluation before either the
+ordinary failure continuation or an installed exception edge can run. -/
+theorem primitive_unbound_step {runtime : Runtime World} {program : Program} {t : State World}
+    {args : List FullSsa.Operand} {op : Primitive} {writes : List Nat} {body : Block}
+    (fetched : program.fetch t.frame.point = some body)
+    (shape : (∃ failure, PrimitiveBlock op args writes failure body) ∨
+      ∃ handler, body = .caughtPrimitive op args writes handler)
+    (missing : args.mapM (FullSsa.Operand.read t.frame.regs) = none) :
+    step runtime program t = .stuck := by
+  rw [step_of_fetch runtime program t fetched]
+  rcases shape with ⟨failure, shape⟩ | ⟨handler, rfl⟩
+  · cases shape <;> simp only [exec, execPrimitive, FullSsa.exec, FullSsa.execPrim, missing]
+  · simp only [exec, execPrimitive, missing]
+
 theorem primitive_success_step {runtime : Runtime World} {program : Program} {t : State World}
     {args : List FullSsa.Operand} {values : List FullVal} {op : Primitive}
     {writes : List Nat} {result : List FullVal} {regs : RegFile} {body : Block}
