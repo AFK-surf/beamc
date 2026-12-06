@@ -124,4 +124,98 @@ theorem of_progress {step : StepFn S} {ready : S → Prop} {s : S}
   exact ⟨fun n => (build n).1, fun n => (chooseNext next (build n)).1.1,
     rfl, fun n => (chooseNext next (build n)).2⟩
 
+private theorem accumulated_shift (events : Nat → Trace) (n : Nat) :
+    accumulated events (n + 1) = events 0 ++ accumulated (fun i => events (i + 1)) n := by
+  induction n with
+  | zero => simp [accumulated]
+  | succ n ih =>
+    change accumulated events (n + 1) ++ events (n + 1) =
+      events 0 ++ (accumulated (fun i => events (i + 1)) n ++ events (n + 1))
+    rw [ih, List.append_assoc]
+
+private theorem visible_prefix_shift {events : Nat → Trace}
+    (quiet : eraseRuntimeEvents (events 0) = []) (visible : Trace) :
+    VisiblePrefix events visible ↔ VisiblePrefix (fun i => events (i + 1)) visible := by
+  constructor
+  · rintro ⟨n, suffix, seen⟩
+    cases n with
+    | zero => exact ⟨0, suffix, seen⟩
+    | succ n =>
+      exact ⟨n, suffix, by simpa only [accumulated_shift, eraseRuntimeEvents_append,
+        quiet, List.nil_append] using seen⟩
+  · rintro ⟨n, suffix, seen⟩
+    exact ⟨n + 1, suffix, by
+      rw [accumulated_shift, eraseRuntimeEvents_append, quiet, List.nil_append, seen]⟩
+
+theorem silent_segment_observations {step : StepFn S} {start stop : S} {n : Nat}
+    {events : Trace} (segment : Segment step start n events stop)
+    (quiet : eraseRuntimeEvents events = []) :
+    ObservableTraceRefines (fun tr => ∃ fuel, (TracedStep.run step fuel start).1 = tr)
+        (fun tr => ∃ fuel, (TracedStep.run step fuel stop).1 = tr) ∧
+      ObservableTraceRefines (fun tr => ∃ fuel, (TracedStep.run step fuel stop).1 = tr)
+        (fun tr => ∃ fuel, (TracedStep.run step fuel start).1 = tr) := by
+  constructor
+  · induction segment with
+    | nil => exact fun _ seen => seen
+    | @cons start head mid n tail stop first rest ih =>
+      have headQuiet : eraseRuntimeEvents head = [] := by
+        have := quiet
+        rw [eraseRuntimeEvents_append, List.append_eq_nil_iff] at this
+        exact this.1
+      have tailQuiet : eraseRuntimeEvents tail = [] := by
+        have := quiet
+        rw [eraseRuntimeEvents_append, List.append_eq_nil_iff] at this
+        exact this.2
+      rintro visible ⟨_, ⟨fuel, rfl⟩, seen⟩
+      cases fuel with
+      | zero => exact ⟨[], ⟨0, rfl⟩, seen⟩
+      | succ fuel =>
+        refine ih tailQuiet visible ⟨_, ⟨fuel, rfl⟩, ?_⟩
+        simpa only [TracedStep.run, first, eraseRuntimeEvents_append, headQuiet,
+          List.nil_append] using seen
+  · rintro visible ⟨_, ⟨fuel, rfl⟩, seen⟩
+    refine ⟨_, ⟨n + fuel, rfl⟩, ?_⟩
+    rw [segment.run, eraseRuntimeEvents_append, quiet, List.nil_append, seen]
+
+theorem infinite_after_silent {step : StepFn S} {start stop : S} {n : Nat}
+    {trace : Trace} (segment : Segment step start n trace stop) (quiet : eraseRuntimeEvents trace = [])
+    {states events} (run : InfiniteRun step start states events) :
+    ∃ after output, InfiniteRun step stop after output ∧
+      ∀ visible, VisiblePrefix events visible ↔ VisiblePrefix output visible := by
+  induction segment generalizing states events with
+  | nil => exact ⟨states, events, run, fun _ => Iff.rfl⟩
+  | @cons start head mid n tail stop first rest ih =>
+    rw [eraseRuntimeEvents_append, List.append_eq_nil_iff] at quiet
+    have decoded := run.2 0
+    rw [run.1, first] at decoded
+    obtain ⟨headEq, midEq⟩ := TracedStep.next.inj decoded
+    have suffix : InfiniteRun step mid (fun i => states (i + 1)) (fun i => events (i + 1)) :=
+      ⟨midEq.symm, fun i => run.2 (i + 1)⟩
+    obtain ⟨after, output, infinite, prefixes⟩ := ih quiet.2 suffix
+    exact ⟨after, output, infinite, fun visible =>
+      (visible_prefix_shift (headEq ▸ quiet.1) visible).trans (prefixes visible)⟩
+
+theorem infinite_prepend_silent {step : StepFn S} {start stop : S} {n : Nat}
+    {trace : Trace} (segment : Segment step start n trace stop) (quiet : eraseRuntimeEvents trace = [])
+    {states events} (run : InfiniteRun step stop states events) :
+    ∃ before output, InfiniteRun step start before output ∧
+      ∀ visible, VisiblePrefix output visible ↔ VisiblePrefix events visible := by
+  induction segment with
+  | nil => exact ⟨states, events, run, fun _ => Iff.rfl⟩
+  | @cons start head mid n tail stop first rest ih =>
+    rw [eraseRuntimeEvents_append, List.append_eq_nil_iff] at quiet
+    obtain ⟨after, next, infinite, prefixes⟩ := ih quiet.2 run
+    let before : Nat → S
+      | 0 => start
+      | i + 1 => after i
+    let output : Nat → Trace
+      | 0 => head
+      | i + 1 => next i
+    refine ⟨before, output, ⟨rfl, ?_⟩, fun visible =>
+      (visible_prefix_shift (events := output) quiet.1 visible).trans (prefixes visible)⟩
+    intro i
+    cases i with
+    | zero => simpa only [before, output, infinite.1] using first
+    | succ i => exact infinite.2 i
+
 end BeamcProofs.Sim.BeamToSsa.LiftInfiniteSteps

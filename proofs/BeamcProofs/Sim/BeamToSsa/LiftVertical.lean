@@ -7,10 +7,12 @@ open BeamcProofs.Opt.FullPassSound (ExternalTraceRefines executionTraces)
 open BeamcProofs.Opt.Extracted.ProgramSimulation (Steps)
 open BeamcCore.Opt BeamcProofs.Opt BeamcProofs.Opt.Extracted
 
-/-- Lower reference rows, unprotected fixed-class raises, and switches with
-a constant selector in place. The chosen switch edge retains its original
-parallel parameter bindings. -/
-def lowerBlock : LiftSsaExt.Block → Option FullSsa.Block
+/-- Lower reference rows, unprotected fixed-class raises, and switches
+with a constant selector in place. A dynamic exact test can use the
+standard guard row when its matching edge falls through and neither
+edge installs parameters. -/
+def lowerBlock (block : LiftSsaExt.Block) (pc : Option Nat := none) : Option FullSsa.Block :=
+  match block with
   | .reference block => some block
   | .primitive (.reference op) args writes failure => some (.prim ⟨op, args, writes, failure⟩)
   | .primitive (.raise kind) [arg] _ none =>
@@ -18,6 +20,13 @@ def lowerBlock : LiftSsaExt.Block → Option FullSsa.Block
   | .select kind (.constant value) cases fallback =>
     let edge := selectDestination kind value cases fallback
     some (.control (.condBr (.constant (.bool true)) edge edge))
+  | .select .Exact operand [(key, yes)] no =>
+    match pc with
+    | some here =>
+      if yes.target = here + 1 ∧ yes.arguments = [] ∧ no.arguments = [] then
+        some (.prim ⟨.requireExact, [operand, .constant key], [], some no.target⟩)
+      else none
+    | none => none
   | _ => none
 
 /-- Keep every program counter and all linkage tables. A placeholder at an
@@ -25,12 +34,12 @@ unsupported row keeps indices stable for the representation check. -/
 def project : LiftSsaExt.Program → FullSsa.Program
   | .reference code => code
   | .extended tables blocks =>
-    { tables with blocks := fun m => (blocks m).map fun b =>
-        (lowerBlock b).getD (.control (.ret (.param 0))) }
+    { tables with blocks := fun m => (blocks m).mapIdx fun pc b =>
+        (lowerBlock b (some pc)).getD (.control (.ret (.param 0))) }
 
 /-- A structural coverage condition on the actual linked rows. -/
 def Representable (program : LiftSsaExt.Program) : Prop :=
-  ∀ point block, program.fetch point = some block → (lowerBlock block).isSome
+  ∀ point block, program.fetch point = some block → (lowerBlock block (some point.pc)).isSome
 
 theorem reference_representable (code : FullSsa.Program) :
     Representable (.reference code) := by
@@ -68,6 +77,29 @@ private theorem finish_tail {World} {program : LiftSsaExt.Program}
     · simp [return_caller coverage]
     · rfl
 
+private theorem exec_exact_fallthrough {World : Type} (runtime : Runtime World)
+    (p : LiftSsaExt.Program) (code : FullSsa.Program) (s : State World)
+    (operand : FullSsa.Operand) (key : FullVal) (yes no : FullSsa.Edge)
+    (fallthrough : yes.target = s.frame.point.pc + 1)
+    (successArgs : yes.arguments = []) (failureArgs : no.arguments = []) :
+    LiftSsaExt.exec runtime p s (.select .Exact operand [(key, yes)] no) =
+      FullSsa.exec runtime code s (.prim ⟨.requireExact, [operand, .constant key], [], some no.target⟩) := by
+  have keyRead : (FullSsa.Operand.constant key).read s.frame.regs = some key := rfl
+  have forward : ¬ s.frame.point.pc + 1 ≤ s.frame.point.pc := by omega
+  cases read : operand.read s.frame.regs with
+  | none => simp [LiftSsaExt.exec, FullSsa.exec, FullSsa.execPrim, read]
+  | some value =>
+    cases hit : value.exactEq key
+    · simp [LiftSsaExt.exec, FullSsa.exec, FullSsa.execEdge, FullSsa.execPrim,
+        LiftSsaExt.selectDestination, LiftSsaExt.selectMatches, read, keyRead, hit, Prim.eval,
+        failureArgs, FullMachine.State.withRegs]
+      cases h : FullMachine.jump runtime s no.target <;> rfl
+    · simp [LiftSsaExt.exec, FullSsa.exec, FullSsa.execEdge, FullSsa.execPrim,
+        LiftSsaExt.selectDestination, LiftSsaExt.selectMatches, read, keyRead, hit, Prim.eval,
+        successArgs, FullSsa.bindResults, FullMachine.jump, fallthrough, FullMachine.State.advance,
+        FullMachine.State.withRegs, forward]
+      rfl
+
 theorem step_project {World} {program : LiftSsaExt.Program} (coverage : Representable program)
     (runtime : Runtime World) (s : State World) :
     LiftSsaExt.step runtime program s = FullSsa.step runtime (project program) s := by
@@ -79,10 +111,10 @@ theorem step_project {World} {program : LiftSsaExt.Program} (coverage : Represen
       simp [LiftSsaExt.step, FullSsa.step, project, fetched]
     | some block =>
       have covered := coverage s.frame.point block fetched
-      cases lowered : lowerBlock block with
+      cases lowered : lowerBlock block (some s.frame.point.pc) with
       | none => simp [lowered] at covered
       | some row =>
-        simp only [LiftSsaExt.step, fetched, FullSsa.step, project, Array.getElem?_map,
+        simp only [LiftSsaExt.step, fetched, FullSsa.step, project, Array.getElem?_mapIdx,
           Option.map_some, lowered, Option.getD_some]
         cases block with
         | reference body =>
@@ -116,8 +148,28 @@ theorem step_project {World} {program : LiftSsaExt.Program} (coverage : Represen
                 cases failure <;> cases lowered
                 apply LiftSsaExt.exec_raise_primitive
         | select kind operand cases fallback =>
-          cases operand <;> cases lowered
-          rfl
+          cases operand with
+          | constant =>
+            cases lowered
+            rfl
+          | param slot =>
+            cases kind with
+            | TupleArity => cases lowered
+            | Exact =>
+              cases cases with
+              | nil => cases lowered
+              | cons first rest =>
+                cases rest with
+                | cons => cases lowered
+                | nil =>
+                  obtain ⟨key, yes⟩ := first
+                  simp only [lowerBlock] at lowered
+                  split at lowered
+                  · rename_i shapes
+                    cases lowered
+                    exact exec_exact_fallthrough runtime _ _ s _ key yes fallback
+                      shapes.1 shapes.2.1 shapes.2.2
+                  · cases lowered
         | _ => cases lowered
 
 theorem continuing_steps {World} {program : LiftSsaExt.Program} {runtime : Runtime World}

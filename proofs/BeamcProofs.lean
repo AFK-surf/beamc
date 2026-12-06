@@ -82,6 +82,7 @@ import BeamcProofs.Sim.BeamToSsa.LiftMixed
 import BeamcProofs.Sim.BeamToSsa.LiftParallel
 import BeamcProofs.Sim.BeamToSsa.LiftOptimized
 import BeamcProofs.Sim.BeamToSsa.LiftOptimizedEcho
+import BeamcProofs.Sim.BeamToSsa.LiftOptimizedEchoFixture
 import BeamcProofs.Sim.BeamToSsa.LiftOptimizedWitness
 import BeamcProofs.Sim.BeamToSsa.LiftProgram
 import BeamcProofs.Sim.BeamToSsa.LiftRegisters

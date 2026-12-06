@@ -26,26 +26,28 @@ private theorem StopSite.no_infinite {runtime : Runtime World} {target : LiftSsa
     cases next
 
 private theorem source_continues {runtime : Runtime World} {core : ssa.SsaProgram}
-    {source : SourceProgram} {target : LiftSsaExt.Program} {entry s t : State World}
-    (covered : Coverage core runtime source target entry)
-    (reached : Reachable (sourceStep runtime source) entry s) (related : LiftMixed.StatesAgree core target s t)
+    {source : SourceProgram} {target : LiftSsaExt.Program} {entry linkedEntry s t : State World}
+    (covered : Coverage core runtime source target entry (some linkedEntry))
+    (reached : Reachable (sourceStep runtime source) entry s)
+    (targetReached : Reachable (LiftSsaExt.step runtime target) linkedEntry t) (related : LiftMixed.StatesAgree core target s t)
     (infinite : RunsForever (LiftSsaExt.step runtime target) t) :
     ∃ events next, sourceStep runtime source s = .next events next := by
   by_contra absent
-  exact StopSite.no_infinite (covered.stops s t reached related
+  exact StopSite.no_infinite (covered.stops s t reached targetReached related
     (fun events next takes => absent ⟨events, next, takes⟩)) infinite
 
 /-- An infinite linked SSA execution cannot reach a covered source stop.
 In the forward simulation each source-only step decreases the source
 rank. Thus the reconstructed source and SSA runs agree on prefix cuts
 even when the visible stream stops growing. -/
-theorem from_linked_ssa {runtime : Runtime World} {core : ssa.SsaProgram}
+theorem from_linked_ssa_reachable {runtime : Runtime World} {core : ssa.SsaProgram}
     {source : SourceProgram} {target : LiftSsaExt.Program} {s t : State World}
-    (covered : Coverage core runtime source target s) (initial : LiftMixed.StatesAgree core target s t) :
+    (covered : Coverage core runtime source target s (some t)) (initial : LiftMixed.StatesAgree core target s t) :
     InfiniteTraceRefinesAt (LiftSsaExt.step runtime target) (sourceStep runtime source) t s := by
   intro targetStates targetEvents targetRun
   let related (u v : State World) :=
-    Reachable (sourceStep runtime source) s u ∧ LiftMixed.StatesAgree core target u v ∧
+    Reachable (sourceStep runtime source) s u ∧
+      Reachable (LiftSsaExt.step runtime target) t v ∧ LiftMixed.StatesAgree core target u v ∧
       RunsForever (LiftSsaExt.step runtime target) v
   have progress {u v : State World} {events : Trace} {next : State World}
       (rel : related u v) (takes : sourceStep runtime source u = .next events next) :
@@ -53,12 +55,12 @@ theorem from_linked_ssa {runtime : Runtime World} {core : ssa.SsaProgram}
         eraseRuntimeEvents raw = eraseRuntimeEvents events ∧
         (n = 0 → sourceRank source next < sourceRank source u) := by
     obtain ⟨raw, after, observed, span, agrees⟩ :=
-      (covered.continuing u v next events rel.1 rel.2.1 takes).simulate_span rel.2.1 takes
+      (covered.continuing u v next events rel.1 rel.2.1 rel.2.2.1 takes).simulate_span rel.2.2.1 takes
     obtain ⟨length, path, stutters, _⟩ := Coverage.atomic span
     have reached : Reachable (sourceStep runtime source) s next := by
       apply rel.1.extend (trace := events)
       simpa only [List.append_nil] using Steps.next takes (.refl next)
-    exact ⟨length, raw, after, path, ⟨reached, agrees, rel.2.2.after_segment path⟩,
+    exact ⟨length, raw, after, path, ⟨reached, rel.2.1.extend observed.runs.2, agrees, rel.2.2.2.after_segment path⟩,
       (observed_eq covered.fallbackFree rel.1 observed).symm,
       fun zero => Coverage.stutters (stutters zero)⟩
   let sim : StutteringSimulation (sourceStep runtime source) (LiftSsaExt.step runtime target) :=
@@ -69,25 +71,31 @@ theorem from_linked_ssa {runtime : Runtime World} {core : ssa.SsaProgram}
         exact progress rel takes
       finished := by
         intro u v rel events final halt
-        obtain ⟨_, _, takes⟩ := source_continues covered rel.1 rel.2.1 rel.2.2
+        obtain ⟨_, _, takes⟩ := source_continues covered rel.1 rel.2.1 rel.2.2.1 rel.2.2.2
         rw [halt] at takes
         cases takes
       suspended := by
         intro u v rel events next halt
-        obtain ⟨_, _, takes⟩ := source_continues covered rel.1 rel.2.1 rel.2.2
+        obtain ⟨_, _, takes⟩ := source_continues covered rel.1 rel.2.1 rel.2.2.1 rel.2.2.2
         rw [halt] at takes
         cases takes }
-  have start : related s t := ⟨⟨[], .refl _⟩, initial, ⟨_, _, targetRun⟩⟩
+  have start : related s t := ⟨⟨[], .refl _⟩, ⟨[], .refl _⟩, initial, ⟨_, _, targetRun⟩⟩
   have sourceRun : RunsForever (sourceStep runtime source) s :=
     of_progress (ready := fun u => ∃ v, related u v) ⟨t, start⟩ (by
       rintro u ⟨v, rel⟩
-      obtain ⟨events, next, takes⟩ := source_continues covered rel.1 rel.2.1 rel.2.2
+      obtain ⟨events, next, takes⟩ := source_continues covered rel.1 rel.2.1 rel.2.2.1 rel.2.2.2
       obtain ⟨_, _, after, _, nextRelated, _, _⟩ := progress rel takes
       exact ⟨events, next, takes, after, nextRelated⟩)
   obtain ⟨sourceStates, sourceEvents, sourceInfinite⟩ := sourceRun
   obtain ⟨_, _, ssaRun, traces⟩ := sim.infinite start sourceInfinite
   rw [deterministic ssaRun targetRun] at traces
   exact ⟨sourceStates, sourceEvents, sourceInfinite, fun _ => (traces _).symm⟩
+
+theorem from_linked_ssa {runtime : Runtime World} {core : ssa.SsaProgram}
+    {source : SourceProgram} {target : LiftSsaExt.Program} {s t : State World}
+    (covered : Coverage core runtime source target s) (initial : LiftMixed.StatesAgree core target s t) :
+    InfiniteTraceRefinesAt (LiftSsaExt.step runtime target) (sourceStep runtime source) t s :=
+  from_linked_ssa_reachable covered.restrict initial
 
 /-- Each continuing folded instruction executes a nonempty original
 segment, including a return through erased forwarding frames. -/

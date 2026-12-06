@@ -168,19 +168,34 @@ theorem StopSite.raise_exit {runtime : Runtime World} {target : LiftSsaExt.Progr
   rw [eraseRuntimeEvents_append] at eq
   exact List.append_left_eq_self.mp eq
 
+/-- Scope coverage to target states reached from the chosen linked entry.
+The unrestricted form remains available for simulations that cover every related state. -/
+def CoverageTarget (runtime : Runtime World) (target : LiftSsaExt.Program)
+    (targetOrigin : Option (State World)) (state : State World) : Prop :=
+  targetOrigin.elim True (fun entry => Reachable (LiftSsaExt.step runtime target) entry state)
+
 /-- Continue through checked production sites and match terminal outcomes.
 The sites themselves determine event boundaries and source-only progress. -/
 structure Coverage (core : ssa.SsaProgram) (runtime : Runtime World)
-    (source : LiftGuard.SourceProgram) (target : LiftSsaExt.Program) (entry : State World) : Prop where
+    (source : LiftGuard.SourceProgram) (target : LiftSsaExt.Program) (entry : State World)
+    (targetOrigin : Option (State World) := none) : Prop where
   fallbackFree : FallbackFree core runtime source target entry
   continuing : ∀ s t s' events,
-    Reachable (LiftGuard.sourceStep runtime source) entry s → StatesAgree core target s t →
-    LiftGuard.sourceStep runtime source s = .next events s' →
+    Reachable (LiftGuard.sourceStep runtime source) entry s → CoverageTarget runtime target targetOrigin t →
+    StatesAgree core target s t → LiftGuard.sourceStep runtime source s = .next events s' →
     ContinuingSite runtime source target core s t
   stops : ∀ s t,
-    Reachable (LiftGuard.sourceStep runtime source) entry s → StatesAgree core target s t →
-    (∀ events s', LiftGuard.sourceStep runtime source s ≠ .next events s') →
+    Reachable (LiftGuard.sourceStep runtime source) entry s → CoverageTarget runtime target targetOrigin t →
+    StatesAgree core target s t → (∀ events s', LiftGuard.sourceStep runtime source s ≠ .next events s') →
     StopSite runtime target t (LiftGuard.sourceStep runtime source s)
+
+theorem Coverage.restrict {runtime : Runtime World} {core : ssa.SsaProgram}
+    {source : LiftGuard.SourceProgram} {target : LiftSsaExt.Program} {s t : State World}
+    (coverage : Coverage core runtime source target s) :
+    Coverage core runtime source target s (some t) :=
+  ⟨coverage.fallbackFree,
+    fun s t next events source _ => coverage.continuing s t next events source trivial,
+    fun s t source _ => coverage.stops s t source trivial⟩
 
 def sourceRank (source : LiftGuard.SourceProgram) (s : State World) : Nat :=
   let codeBound := match source with
@@ -240,9 +255,10 @@ private theorem stopped_prefix {sourceStep targetStep : State World → TracedSt
 
 private theorem reverse_run {runtime : Runtime World} {core : ssa.SsaProgram}
     {source : LiftGuard.SourceProgram} {target : LiftSsaExt.Program}
-    {entry : State World} (coverage : Coverage core runtime source target entry)
+    {entry linkedEntry : State World} (coverage : Coverage core runtime source target entry (some linkedEntry))
     (fuel : Nat) (s t : State World)
     (reachable : Reachable (LiftGuard.sourceStep runtime source) entry s)
+    (targetReached : Reachable (LiftSsaExt.step runtime target) linkedEntry t)
     (related : StatesAgree core target s t) :
     ∃ total, eraseRuntimeEvents (TracedStep.run (LiftGuard.sourceStep runtime source) total s).1 =
       eraseRuntimeEvents (TracedStep.run (LiftSsaExt.step runtime target) fuel t).1 := by
@@ -252,7 +268,7 @@ private theorem reverse_run {runtime : Runtime World} {core : ssa.SsaProgram}
   cases left : LiftGuard.sourceStep runtime source s with
   | next events s' =>
     obtain ⟨raw, t', observed, span, related'⟩ :=
-      (coverage.continuing s t s' events reachable related left).simulate_span related left
+      (coverage.continuing s t s' events reachable targetReached related left).simulate_span related left
     have same := observed_eq coverage.fallbackFree reachable observed
     obtain ⟨length, segment, advance, cuts⟩ := Coverage.atomic span
     by_cases inside : fuel ≤ length
@@ -264,13 +280,14 @@ private theorem reverse_run {runtime : Runtime World} {core : ssa.SsaProgram}
         Coverage.stutters (advance zero)
       have continued : Reachable (LiftGuard.sourceStep runtime source) entry s' :=
         reachable.extend (Steps.next left (.refl _))
-      obtain ⟨rest, suffix⟩ := reverse_run coverage (fuel - length) s' t' continued related'
+      obtain ⟨rest, suffix⟩ := reverse_run coverage (fuel - length) s' t' continued
+        (targetReached.extend observed.runs.2) related'
       refine ⟨rest + 1, ?_⟩
       have fuelEq : fuel = length + (fuel - length) := by omega
       rw [fuelEq, segment.run, TracedStep.run, left, eraseRuntimeEvents_append,
         eraseRuntimeEvents_append, same, suffix]
   | stuck =>
-    have matched := coverage.stops s t reachable related (by simp [left])
+    have matched := coverage.stops s t reachable targetReached related (by simp [left])
     rw [left] at matched
     cases matched with
     | stuck setup quiet stop =>
@@ -282,7 +299,7 @@ private theorem reverse_run {runtime : Runtime World} {core : ssa.SsaProgram}
         rw [eq, segment.run, eraseRuntimeEvents_append, quiet, List.nil_append]
         simp only [TracedStep.run, stop]
   | done events final =>
-    have matched := coverage.stops s t reachable related (by simp [left])
+    have matched := coverage.stops s t reachable targetReached related (by simp [left])
     rw [left] at matched
     cases matched with
     | done setup quiet exit same =>
@@ -290,7 +307,7 @@ private theorem reverse_run {runtime : Runtime World} {core : ssa.SsaProgram}
       exact stopped_prefix segment quiet (by simp only [TracedStep.run, left])
         (fun _ => by simp only [TracedStep.run, exit]) same
   | blocked events suspended =>
-    have matched := coverage.stops s t reachable related (by simp [left])
+    have matched := coverage.stops s t reachable targetReached related (by simp [left])
     rw [left] at matched
     cases matched with
     | blocked setup quiet wait same =>
@@ -304,14 +321,21 @@ decreasing_by
     exact Prod.Lex.right _ (progress zero)
   · exact Prod.Lex.left _ _ (by omega)
 
+theorem folded_refines_reachable {runtime : Runtime World} {core : ssa.SsaProgram}
+    {source : LiftGuard.SourceProgram} {target : LiftSsaExt.Program} {s t : State World}
+    (related : StatesAgree core target s t) (coverage : Coverage core runtime source target s (some t)) :
+    ObservableTraceRefines (LiftVertical.executionTraces runtime target t)
+      (fun trace => ∃ fuel, (TracedStep.run (LiftGuard.sourceStep runtime source) fuel s).1 = trace) := by
+  rintro visible ⟨trace, ⟨fuel, ran⟩, projected⟩
+  obtain ⟨total, same⟩ := reverse_run coverage fuel s t ⟨[], .refl _⟩ ⟨[], .refl _⟩ related
+  exact ⟨_, ⟨total, rfl⟩, same.trans ((congrArg eraseRuntimeEvents ran).trans projected)⟩
+
 theorem folded_refines {runtime : Runtime World} {core : ssa.SsaProgram}
     {source : LiftGuard.SourceProgram} {target : LiftSsaExt.Program} {s t : State World}
     (related : StatesAgree core target s t) (coverage : Coverage core runtime source target s) :
     ObservableTraceRefines (LiftVertical.executionTraces runtime target t)
-      (fun trace => ∃ fuel, (TracedStep.run (LiftGuard.sourceStep runtime source) fuel s).1 = trace) := by
-  rintro visible ⟨trace, ⟨fuel, ran⟩, projected⟩
-  obtain ⟨total, same⟩ := reverse_run coverage fuel s t ⟨[], .refl _⟩ related
-  exact ⟨_, ⟨total, rfl⟩, same.trans ((congrArg eraseRuntimeEvents ran).trans projected)⟩
+      (fun trace => ∃ fuel, (TracedStep.run (LiftGuard.sourceStep runtime source) fuel s).1 = trace) :=
+  folded_refines_reachable related coverage.restrict
 
 /-- Refine selected native traces to the canonical BEAM program obtained
 from the production plan, through the linked SSA program and the folded source.
