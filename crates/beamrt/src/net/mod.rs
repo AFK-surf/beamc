@@ -188,28 +188,10 @@ impl SocketFd {
     }
 
     pub(super) fn send_vectored(&self, chunks: &[io::IoSlice<'_>]) -> io::Result<usize> {
-        unsafe { Self::send_vectored_raw(self.as_raw_fd(), chunks) }
-    }
-
-    /// Vectored send on a raw socket descriptor whose lifetime is guaranteed by the caller
-    /// (used by `prim_inet::Driver` while holding `tx_lock` without holding `state`).
-    pub(super) unsafe fn send_vectored_raw(
-        raw_fd: RawFd,
-        chunks: &[io::IoSlice<'_>],
-    ) -> io::Result<usize> {
-        #[cfg(any(target_os = "linux", target_os = "openbsd"))]
-        let flags = libc::MSG_NOSIGNAL;
-        #[cfg(not(any(target_os = "linux", target_os = "openbsd")))]
-        let flags = 0;
         match chunks {
-            [] => cv_size(|| libc::send(raw_fd, b"".as_ptr().cast(), 0, flags)),
-            [bytes] => cv_size(|| libc::send(raw_fd, bytes.as_ptr().cast(), bytes.len(), flags)),
-            _ => {
-                let mut msg: libc::msghdr = std::mem::zeroed();
-                msg.msg_iov = chunks.as_ptr().cast_mut().cast();
-                msg.msg_iovlen = chunks.len() as _;
-                cv_size(|| libc::sendmsg(raw_fd, &msg, flags))
-            }
+            [] => self.send(&[], 0, None),
+            [bytes] => self.send(bytes, 0, None),
+            _ => self.sendmsg(chunks, 0, None),
         }
     }
 
