@@ -526,6 +526,24 @@ pub struct OpsState {
     pub bad: bool,
 }
 
+/// Emit `FrameExit` (SP restore + ascending CSR pops) for both inline epilogues and shared stubs.
+pub(in crate::encode) fn emit_frame_exit(e: &mut X86Emitter, frame: u32, mask: u8) {
+    if frame != 0 {
+        let rem = frame.saturating_sub(mask.count_ones() * 8);
+        if rem != 0 {
+            e.alu_ri(AluOp::Add, RSP, rem as i32);
+        }
+        let csrs = crate::mach::X86_CSR;
+        let mut k = 0;
+        while k < csrs.len() {
+            if (mask & (1u8 << k)) != 0 {
+                e.pop_reg(csrs[k]);
+            }
+            k += 1;
+        }
+    }
+}
+
 /// Emit `ops[i]` (`i < ops.len()`); returns how many ops it consumed (always 1 on x86-64).
 pub fn emit_op(
     e: &mut X86Emitter,
@@ -673,21 +691,7 @@ pub fn emit_op(
             }
         }
         MachOp::FrameExit { frame } => {
-            if *frame != 0 {
-                let mask = st.saved_csr_mask;
-                let rem = frame.saturating_sub(mask.count_ones() * 8);
-                if rem != 0 {
-                    e.alu_ri(AluOp::Add, RSP, rem as i32);
-                }
-                let csrs = crate::mach::X86_CSR;
-                let mut k = 0;
-                while k < csrs.len() {
-                    if (mask & (1u8 << k)) != 0 {
-                        e.pop_reg(csrs[k]);
-                    }
-                    k += 1;
-                }
-            }
+            emit_frame_exit(e, *frame, st.saved_csr_mask);
         }
         MachOp::Ret => e.ret(),
         MachOp::Trap => e.ud2(),

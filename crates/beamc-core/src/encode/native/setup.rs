@@ -8,7 +8,7 @@ use alloc::{format, string::String};
 
 use crate::abi::TERM_THE_NON_VALUE;
 use crate::abi_names::native_thunk::NativeThunk;
-use crate::mach::{AluOp, MachOp, RegInfo, RtSym, A64_REGS, FPR_BASE, X86_REGS};
+use crate::mach::{AluOp, MachOp, RegInfo, RtSym, A64_CSR, A64_REGS, FPR_BASE, X86_CSR, X86_REGS};
 
 pub(super) const PREFIX: &str = "$beamc.s2.";
 const MAX_PACKED_MFA: u64 = 0xFFFF_FFFF_FFFF;
@@ -16,8 +16,8 @@ const MAX_PACKED_MFA: u64 = 0xFFFF_FFFF_FFFF;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Setup {
     GrowStack(u32),
-    Propagate(u32),
-    FrameExitRet(u32),
+    Propagate(u32, u8),
+    FrameExitRet(u32, u8),
     Yield,
     CallWithCtx(NativeThunk),
     CallImm { thunk: NativeThunk, with_ctx: bool, arg_idx: u8, imm: u64 },
@@ -49,8 +49,8 @@ impl MatchedSite {
 pub(super) struct MatchCfg {
     pub(super) is_a64: bool,
     pub(super) in_cold: bool,
-    /// True only when `saved_csr_mask == 0` (shared `Propagate`/`FrameExitRet` stubs only restore LR/RSP).
-    pub(super) allow_frame_exit: bool,
+    /// Active callee-saved GPR bitmask of the enclosing function (`0` when no CSRs are saved).
+    pub(super) saved_csr_mask: u8,
 }
 
 impl MatchCfg {
@@ -349,24 +349,28 @@ pub(super) fn match_site(ops: &[MachOp], cfg: MatchCfg) -> Option<MatchedSite> {
         }
         // x64 4-op arm retained for callers/tests with a trailing `Trap`.
         [MachOp::MovRI { dst, imm: TERM_THE_NON_VALUE }, MachOp::FrameExit { frame }, MachOp::Ret, MachOp::Trap]
-            if cfg.allow_frame_exit && !is_a64 && *dst == regs.rets[0] =>
+            if !is_a64 && *dst == regs.rets[0] =>
         {
-            return Some(MatchedSite::plain(Setup::Propagate(*frame), 4, None));
+            return Some(MatchedSite::plain(Setup::Propagate(*frame, cfg.saved_csr_mask), 4, None));
         }
         [MachOp::MovRI { dst, imm: TERM_THE_NON_VALUE }, MachOp::FrameExit { frame }, MachOp::Ret]
-            if cfg.allow_frame_exit && *dst == regs.rets[0] =>
+            if *dst == regs.rets[0] =>
         {
-            return Some(MatchedSite::plain(Setup::Propagate(*frame), 3, None));
+            return Some(MatchedSite::plain(Setup::Propagate(*frame, cfg.saved_csr_mask), 3, None));
         }
         [MachOp::FrameExit { frame }, MachOp::Ret, MachOp::Trap, ..]
-            if cfg.allow_frame_exit && !is_a64 && *frame >= 128 =>
+            if !is_a64
+                && (*frame >= 128
+                    || (cfg.saved_csr_mask != 0
+                        && (*frame > cfg.saved_csr_mask.count_ones() * 8
+                            || cfg.saved_csr_mask.count_ones() >= 2))) =>
         {
-            return Some(MatchedSite::plain(Setup::FrameExitRet(*frame), 3, None));
+            return Some(MatchedSite::plain(Setup::FrameExitRet(*frame, cfg.saved_csr_mask), 3, None));
         }
         [MachOp::FrameExit { frame }, MachOp::Ret, ..]
-            if cfg.allow_frame_exit && is_a64 && *frame > 16 =>
+            if is_a64 && (*frame > 16 || cfg.saved_csr_mask != 0) =>
         {
-            return Some(MatchedSite::plain(Setup::FrameExitRet(*frame), 2, None));
+            return Some(MatchedSite::plain(Setup::FrameExitRet(*frame, cfg.saved_csr_mask), 2, None));
         }
         _ => {}
     }
@@ -543,9 +547,24 @@ pub(super) fn match_site(ops: &[MachOp], cfg: MatchCfg) -> Option<MatchedSite> {
     None
 }
 
+fn decode_frame_csr(raw: u64, is_a64: bool) -> Option<(u32, u8)> {
+    let csr_count = if is_a64 { A64_CSR.len() } else { X86_CSR.len() };
+    let max_mask = (1u64 << csr_count) - 1;
+    let mask = raw >> 32;
+    if mask > max_mask {
+        return None;
+    }
+    let frame = raw as u32;
+    let mask = mask as u8;
+    if mask != 0 && frame < (mask.count_ones() + u32::from(is_a64)) * 8 {
+        return None;
+    }
+    Some((frame, mask))
+}
+
 impl Setup {
     pub(super) fn is_tail_jump(self) -> bool {
-        matches!(self, Self::Propagate(_) | Self::FrameExitRet(_))
+        matches!(self, Self::Propagate(_, _) | Self::FrameExitRet(_, _))
     }
 
     pub(super) fn allows_a64_saves(self) -> bool {
@@ -560,8 +579,14 @@ impl Setup {
     pub(super) fn encode_reloc(self, saves: u64) -> (String, i64) {
         let (base, addend) = match self {
             Self::GrowStack(f) => (String::from("$beamc.s2.gs"), i64::from(f)),
-            Self::Propagate(f) => (String::from("$beamc.s2.pr"), i64::from(f)),
-            Self::FrameExitRet(f) => (String::from("$beamc.s2.fr"), i64::from(f)),
+            Self::Propagate(f, mask) => (
+                String::from("$beamc.s2.pr"),
+                ((u64::from(mask) << 32) | u64::from(f)) as i64,
+            ),
+            Self::FrameExitRet(f, mask) => (
+                String::from("$beamc.s2.fr"),
+                ((u64::from(mask) << 32) | u64::from(f)) as i64,
+            ),
             Self::Yield => (String::from("$beamc.s2.y"), 0),
             Self::CallWithCtx(thunk) => (format!("{PREFIX}cw.{:02x}", thunk as u8), 0),
             Self::BifCmpFromRet(exact) => (String::from("$beamc.s2.cr"), i64::from(exact)),
@@ -611,8 +636,14 @@ impl Setup {
         let raw = addend as u64;
         let setup = match head {
             ("gs", "") => Self::GrowStack(u32::try_from(addend).ok()?),
-            ("pr", "") => Self::Propagate(u32::try_from(addend).ok()?),
-            ("fr", "") => Self::FrameExitRet(u32::try_from(addend).ok()?),
+            ("pr", "") => {
+                let (frame, mask) = decode_frame_csr(raw, is_a64)?;
+                Self::Propagate(frame, mask)
+            }
+            ("fr", "") => {
+                let (frame, mask) = decode_frame_csr(raw, is_a64)?;
+                Self::FrameExitRet(frame, mask)
+            }
             ("y", "") if addend == 0 => Self::Yield,
             ("cw", spec) if spec.len() == 2 && addend == 0 => {
                 let thunk = NativeThunk::from_index(u8::from_str_radix(spec, 16).ok()?)?;
@@ -676,8 +707,12 @@ mod tests {
     fn setup_reloc_round_trips_for_both_arches() {
         let cases = [
             (Setup::GrowStack(48), 0u64, false),
-            (Setup::Propagate(32), 0, true),
-            (Setup::FrameExitRet(144), 0, false),
+            (Setup::Propagate(32, 0), 0, true),
+            (Setup::Propagate(48, 0x07), 0, false),
+            (Setup::Propagate(80, 0x3f), 0, true),
+            (Setup::FrameExitRet(144, 0), 0, false),
+            (Setup::FrameExitRet(64, 0x05), 0, false),
+            (Setup::FrameExitRet(48, 0x13), 0, true),
             (Setup::PrimOpcode { opcode: 11, nargs: 2 }, 0, false),
             (Setup::PrimOpcode { opcode: 11, nargs: 2 }, 0, true),
             (Setup::Yield, 0x0001_0002, true),
@@ -702,6 +737,23 @@ mod tests {
         assert_eq!(Setup::decode_reloc(&sym, addend, true), None);
         let (sym, addend) = Setup::Yield.encode_reloc(0x12);
         assert_eq!(Setup::decode_reloc(&sym, addend, false), None);
+
+        // Target-specific CSR mask bounds and minimum frame-size validation.
+        for make in [Setup::Propagate, Setup::FrameExitRet] {
+            let (sym, addend) = make(24, 0x07).encode_reloc(0);
+            assert_eq!(Setup::decode_reloc(&sym, addend, false), Some((make(24, 0x07), 0)));
+            let (sym, addend) = make(32, 0x08).encode_reloc(0);
+            assert_eq!(Setup::decode_reloc(&sym, addend, false), None);
+            let (sym, addend) = make(16, 0x07).encode_reloc(0);
+            assert_eq!(Setup::decode_reloc(&sym, addend, false), None);
+
+            let (sym, addend) = make(64, 0x7f).encode_reloc(0);
+            assert_eq!(Setup::decode_reloc(&sym, addend, true), Some((make(64, 0x7f), 0)));
+            let (sym, addend) = make(80, 0x80).encode_reloc(0);
+            assert_eq!(Setup::decode_reloc(&sym, addend, true), None);
+            let (sym, addend) = make(56, 0x7f).encode_reloc(0);
+            assert_eq!(Setup::decode_reloc(&sym, addend, true), None);
+        }
     }
 
     #[test]
@@ -711,7 +763,7 @@ mod tests {
             MachOp::MovRI { dst: X86_REGS.args[2], imm: 3 },
             MachOp::CallRt { sym: RtSym::Prim, safepoint: 9 },
         ];
-        let cfg = MatchCfg { is_a64: false, in_cold: true, allow_frame_exit: true };
+        let cfg = MatchCfg { is_a64: false, in_cold: true, saved_csr_mask: 0 };
         let site = match_site(&ops, cfg).expect("3-op Prim should match on x86-64");
         assert_eq!(site.consumed, 3);
         assert_eq!(site.caller_prim_local, Some(7));

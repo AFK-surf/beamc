@@ -111,16 +111,14 @@ fn emit_stub(
     prims: &super::super::PrimTable,
 ) -> Result<(), CompileError> {
     let thunk = match setup {
-        Setup::Propagate(frame) => {
+        Setup::Propagate(frame, mask) => {
             e.mov_imm(A64_REGS.rets[0], TERM_THE_NON_VALUE);
-            e.load(LR, A64_REGS.sp, (frame as i32) - 8);
-            e.sp_adjust(false, frame);
+            super::super::aarch64::emit_frame_exit(e, frame, mask);
             e.w(RET);
             return Ok(());
         }
-        Setup::FrameExitRet(frame) => {
-            e.load(LR, A64_REGS.sp, (frame as i32) - 8);
-            e.sp_adjust(false, frame);
+        Setup::FrameExitRet(frame, mask) => {
+            super::super::aarch64::emit_frame_exit(e, frame, mask);
             e.w(RET);
             return Ok(());
         }
@@ -213,6 +211,7 @@ pub(in crate::encode) fn emit_propagate(
     e: &mut A64Emitter,
     relocs: &mut Vec<Relocation>,
     ops: &[MachOp],
+    saved_csr_mask: u8,
 ) -> usize {
     let [MachOp::MovRI { dst, imm: TERM_THE_NON_VALUE }, MachOp::FrameExit { frame }, MachOp::Ret] = ops
     else {
@@ -221,7 +220,7 @@ pub(in crate::encode) fn emit_propagate(
     if *dst != A64_REGS.rets[0] {
         return 0;
     }
-    emit_site(e, relocs, Setup::Propagate(*frame), Saves(0));
+    emit_site(e, relocs, Setup::Propagate(*frame, saved_csr_mask), Saves(0));
     ops.len()
 }
 
@@ -290,11 +289,11 @@ pub(in crate::encode) fn emit(
     relocs: &mut Vec<Relocation>,
     pcs: &mut [u32],
     ops: &[MachOp],
-    allow_frame_exit: bool,
+    saved_csr_mask: u8,
 ) -> usize {
-    let cfg = MatchCfg { is_a64: true, in_cold: true, allow_frame_exit };
-    if allow_frame_exit && ops.len() == 3 {
-        let prop = emit_propagate(e, relocs, ops);
+    let cfg = MatchCfg { is_a64: true, in_cold: true, saved_csr_mask };
+    if ops.len() == 3 {
+        let prop = emit_propagate(e, relocs, ops, saved_csr_mask);
         if prop != 0 {
             return prop;
         }
@@ -392,7 +391,7 @@ mod tests {
                 MachOp::FrameExit { frame },
                 MachOp::Ret,
             ];
-            assert_eq!(emit_propagate(&mut e, &mut relocs, &ops), 3);
+            assert_eq!(emit_propagate(&mut e, &mut relocs, &ops, 0), 3);
             emit_grow_stack(&mut e, &mut relocs, frame);
         }
         for (local, safepoint) in [(3, 0), (7, 1)] {
@@ -424,16 +423,16 @@ mod tests {
             MachOp::MovRR { dst: A64_REGS.args[0], src: A64_REGS.ctx },
             MachOp::CallRt { sym: RtSym::Yield, safepoint: 0 },
         ];
-        assert_eq!(emit(&mut e, &mut relocs, &mut pcs, &yield_saves, true), 4);
+        assert_eq!(emit(&mut e, &mut relocs, &mut pcs, &yield_saves, 0), 4);
         yield_saves[3] = MachOp::CallRt { sym: RtSym::Yield, safepoint: 1 };
-        assert_eq!(emit(&mut e, &mut relocs, &mut pcs, &yield_saves, true), 4);
+        assert_eq!(emit(&mut e, &mut relocs, &mut pcs, &yield_saves, 0), 4);
 
         let bif_direct = [
             MachOp::MovRR { dst: A64_REGS.args[0], src: A64_REGS.ctx },
             MachOp::MovRI { dst: A64_REGS.args[1], imm: 0x1234_abcd },
             MachOp::CallFunc { func: NativeThunk::CallBifDirect.func_id(), safepoint: 2 },
         ];
-        assert_eq!(emit(&mut e, &mut relocs, &mut pcs, &bif_direct, true), 3);
+        assert_eq!(emit(&mut e, &mut relocs, &mut pcs, &bif_direct, 0), 3);
 
         let raise_reg = [
             MachOp::MovRR { dst: A64_REGS.args[2], src: A64_REGS.args[0] },
@@ -441,7 +440,7 @@ mod tests {
             MachOp::MovRI { dst: A64_REGS.args[1], imm: 2 },
             MachOp::CallRt { sym: RtSym::Raise, safepoint: 3 },
         ];
-        assert_eq!(emit(&mut e, &mut relocs, &mut pcs, &raise_reg, true), 4);
+        assert_eq!(emit(&mut e, &mut relocs, &mut pcs, &raise_reg, 0), 4);
 
         let tup2_spill = [
             MachOp::Store { src: 1, base: A64_REGS.heap, off: 8 },
@@ -456,7 +455,7 @@ mod tests {
             MachOp::MovRI { dst: A64_REGS.args[1], imm: 2 },
             MachOp::CallRt { sym: RtSym::Raise, safepoint: 4 },
         ];
-        assert_eq!(emit(&mut e, &mut relocs, &mut pcs, &tup2_spill, true), 11);
+        assert_eq!(emit(&mut e, &mut relocs, &mut pcs, &tup2_spill, 0), 11);
 
         let cmp_ret = [
             MachOp::MovRR { dst: A64_REGS.args[2], src: A64_REGS.rets[0] },
@@ -464,7 +463,7 @@ mod tests {
             MachOp::MovRI { dst: A64_REGS.args[3], imm: 1 },
             MachOp::CallRt { sym: RtSym::BifCmp, safepoint: 5 },
         ];
-        assert_eq!(emit(&mut e, &mut relocs, &mut pcs, &cmp_ret, true), 4);
+        assert_eq!(emit(&mut e, &mut relocs, &mut pcs, &cmp_ret, 0), 4);
 
         let mut layouts = Vec::new();
         let mut fixups = Vec::new();
