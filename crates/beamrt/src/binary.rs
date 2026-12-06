@@ -178,7 +178,7 @@ impl RcBinary {
         Some(rc)
     }
 
-    /// Copies `bytes` into a new single-allocation inline binary (aborts on OOM).
+    /// Copies `bytes` into a new single-allocation inline binary (panics on layout overflow or allocation failure).
     pub fn from_slice_inline(bytes: &[u8]) -> *mut RcBinary {
         Self::try_from_slice_inline(bytes).expect("out of memory")
     }
@@ -247,7 +247,9 @@ impl RcBinary {
     /// # Safety
     /// `b` must be a live binary.
     pub unsafe fn inc(b: *mut RcBinary) {
-        heap::offheap_incref(&mut (*b).hdr);
+        // Use `.cast()` rather than `&mut (*b).hdr` so pointer provenance stays valid
+        // for the full `[RcBinary | payload]` allocation and no `&mut` aliases shared header.
+        heap::offheap_incref(b.cast::<OffHeapHeader>());
     }
 
     /// Decrements the reference count, freeing the binary at zero.
@@ -255,7 +257,9 @@ impl RcBinary {
     /// # Safety
     /// `b` must be a live binary and the caller must own one reference.
     pub unsafe fn dec(b: *mut RcBinary) {
-        heap::offheap_decref(&mut (*b).hdr);
+        // Use `.cast()` rather than `&mut (*b).hdr` so `destroy_inline` retains full
+        // allocation provenance when reading `cap` and deallocating `[RcBinary | payload]`.
+        heap::offheap_decref(b.cast::<OffHeapHeader>());
     }
 
     /// Current reference count.

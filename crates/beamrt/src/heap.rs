@@ -2452,7 +2452,7 @@ mod tests {
 
     #[test]
     fn inline_rc_binary_and_frag_mso_avoid_extra_heap_allocations() {
-        let before = binary::LIVE_RC_BINARIES.load(Ordering::Relaxed);
+        let (rc_a, rc_b, rc_c);
         {
             let mut frag = HeapFrag::new();
             assert!(frag.mso.is_empty());
@@ -2465,7 +2465,7 @@ mod tests {
             assert_eq!(frag.mso.heap_bytes(), 0);
 
             // Verify single contiguous inline allocation: data sits immediately after RcBinary.
-            let rc_a = unsafe { offheap_of(bin_a.boxed_ptr()).cast::<RcBinary>() };
+            rc_a = unsafe { offheap_of(bin_a.boxed_ptr()).cast::<RcBinary>() };
             assert_eq!(unsafe { (*rc_a).owner }, binary::BlobOwner::Inline);
             assert_eq!(
                 unsafe { (*rc_a).data as usize },
@@ -2476,13 +2476,28 @@ mod tests {
             let bin_b = make_binary(&mut frag, &payload_b);
             assert_eq!(frag.mso.len(), 2);
             assert_eq!(frag.mso.heap_bytes(), 0);
+            rc_b = unsafe { offheap_of(bin_b.boxed_ptr()).cast::<RcBinary>() };
+            assert_eq!(unsafe { (*rc_b).owner }, binary::BlobOwner::Inline);
             assert_eq!(binary::as_bytes(bin_b), Some(payload_b.as_slice()));
 
             // Third off-heap entry spills cleanly into FragMso::Many.
             let bin_c = make_binary(&mut frag, &[0xEFu8; 96]);
             assert_eq!(frag.mso.len(), 3);
             assert!(frag.mso.heap_bytes() > 0);
+            rc_c = unsafe { offheap_of(bin_c.boxed_ptr()).cast::<RcBinary>() };
+            assert_eq!(unsafe { (*rc_c).owner }, binary::BlobOwner::Inline);
             assert_eq!(binary::as_bytes(bin_c), Some([0xEFu8; 96].as_slice()));
+
+            // Hold an extra reference on each RcBinary so we can verify per-object refcount
+            // drops cleanly without relying on global `LIVE_RC_BINARIES` under parallel tests.
+            unsafe {
+                RcBinary::inc(rc_a);
+                RcBinary::inc(rc_b);
+                RcBinary::inc(rc_c);
+                assert_eq!(RcBinary::refcount(rc_a), 2);
+                assert_eq!(RcBinary::refcount(rc_b), 2);
+                assert_eq!(RcBinary::refcount(rc_c), 2);
+            }
 
             // Also cover FragMso::append + drain_into across Empty/One/Two/Many.
             let mut m1 = FragMso::Empty;
@@ -2499,6 +2514,15 @@ mod tests {
             m1.drain_into(&mut drained);
             assert_eq!(drained, vec![0x10 as *mut u64, 0x20 as *mut u64, 0x30 as *mut u64]);
         }
-        assert_eq!(binary::LIVE_RC_BINARIES.load(Ordering::Relaxed), before);
+        // Dropping `frag` must have decremented all 3 refcounts from 2 -> 1.
+        unsafe {
+            assert_eq!(RcBinary::refcount(rc_a), 1);
+            assert_eq!(RcBinary::refcount(rc_b), 1);
+            assert_eq!(RcBinary::refcount(rc_c), 1);
+            // Final dec exercises `destroy_inline` through `RcBinary::dec`.
+            RcBinary::dec(rc_a);
+            RcBinary::dec(rc_b);
+            RcBinary::dec(rc_c);
+        }
     }
 }
