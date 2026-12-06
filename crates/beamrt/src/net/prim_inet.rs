@@ -606,6 +606,8 @@ impl Driver {
     }
 
     pub(crate) fn send_distribution(self: &Arc<Self>, frame: Vec<u8>) -> bool {
+        let _tx = (self.protocol == Protocol::Tcp)
+            .then(|| self.tx_lock.lock().unwrap_or_else(|e| e.into_inner()));
         let mut st = self.state();
         let Ok(size) = u32::try_from(frame.len()) else {
             return false;
@@ -698,6 +700,9 @@ impl Driver {
         out: &mut Vec<u8>,
     ) -> Result<()> {
         let mut b = Bytes(bytes);
+        let _tx = (self.protocol == Protocol::Tcp
+            && matches!(command, TCP_SHUTDOWN | TCP_SENDFILE | SUBSCRIBE | GETSTAT))
+        .then(|| self.tx_lock.lock().unwrap_or_else(|e| e.into_inner()));
         let mut st = self.state();
         if st.phase == Phase::Closed {
             return Err("closed");
@@ -3805,5 +3810,169 @@ mod tests {
                 "oversized SendScratch buffer must not be retained in TLS"
             );
         });
+    }
+
+    #[test]
+    fn concurrent_tcp_tx_send_distribution_getstat_and_close_preserve_order() {
+        use std::io::Read;
+        use std::net::{TcpListener, TcpStream};
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        // Phase 1: concurrent command_with_proc + send_distribution + GETSTAT + SUBSCRIBE
+        // must preserve strict 4-byte packet framing with zero torn/interleaved frames.
+        const FRAMES_PER_WRITER: usize = 200;
+        const PAYLOAD_LEN: usize = 24;
+        fn build_send_frame(fill: u8) -> Vec<u8> {
+            let (local, creation) = etf::local_node();
+            let name = nh::atom_text(local).unwrap().as_bytes();
+            let mut hdr = Vec::with_capacity(6 + name.len() + 12);
+            hdr.extend_from_slice(&[
+                etf::VERSION,
+                etf::NEWER_REFERENCE_EXT,
+                0,
+                2,
+                etf::SMALL_ATOM_UTF8_EXT,
+                name.len() as u8,
+            ]);
+            hdr.extend_from_slice(name);
+            hdr.extend_from_slice(&creation.to_be_bytes());
+            hdr.extend_from_slice(&1u32.to_be_bytes());
+            hdr.extend_from_slice(&0u32.to_be_bytes());
+            let mut raw = Vec::with_capacity(2 + hdr.len() + PAYLOAD_LEN);
+            raw.extend_from_slice(&(hdr.len() as u16).to_be_bytes());
+            raw.extend_from_slice(&hdr);
+            raw.resize(2 + hdr.len() + PAYLOAD_LEN, fill);
+            raw
+        }
+
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (mut peer, _) = listener.accept().unwrap();
+        peer.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let fd = SocketFd::from_existing(client.as_raw_fd(), true).unwrap();
+        std::mem::forget(client);
+
+        let driver = Driver::new(Eterm::NIL, Eterm::NIL, Protocol::Tcp);
+        {
+            let mut st = driver.state();
+            st.fd = Some(fd);
+            st.phase = Phase::Connected;
+            st.opts.packet = 3; // 4-byte big-endian length prefix
+            st.distribution = Some(DistributionInput {
+                receiver: Eterm::NIL,
+                incoming: VecDeque::new(),
+                closed: false,
+            });
+        }
+
+        let reader = std::thread::spawn(move || {
+            let mut count_a = 0usize;
+            let mut count_b = 0usize;
+            let mut len_buf = [0u8; 4];
+            let mut body = vec![0u8; PAYLOAD_LEN];
+            for _ in 0..(FRAMES_PER_WRITER * 2) {
+                peer.read_exact(&mut len_buf).unwrap();
+                let len = u32::from_be_bytes(len_buf) as usize;
+                assert_eq!(len, PAYLOAD_LEN, "corrupted TCP frame length");
+                peer.read_exact(&mut body).unwrap();
+                if body.iter().all(|&b| b == 0xA1) {
+                    count_a += 1;
+                } else if body.iter().all(|&b| b == 0xB2) {
+                    count_b += 1;
+                } else {
+                    panic!("torn or interleaved TCP frame payload: {:02x?}", &body[..16]);
+                }
+            }
+            (count_a, count_b)
+        });
+
+        let done = Arc::new(AtomicBool::new(false));
+        let d_cmd = Arc::clone(&driver);
+        let t_cmd = std::thread::spawn(move || {
+            let raw = build_send_frame(0xA1);
+            let mut frag = heap::HeapFrag::new();
+            let (bin, dst) = crate::binary::alloc_heap_binary(&mut frag, raw.len());
+            unsafe { std::ptr::copy_nonoverlapping(raw.as_ptr(), dst, raw.len()) };
+            for _ in 0..FRAMES_PER_WRITER {
+                assert!(d_cmd.command_with_proc(Eterm::NIL, None, bin, false).unwrap());
+            }
+        });
+
+        let d_dist = Arc::clone(&driver);
+        let t_dist = std::thread::spawn(move || {
+            for _ in 0..FRAMES_PER_WRITER {
+                assert!(d_dist.send_distribution(vec![0xB2; PAYLOAD_LEN]));
+            }
+        });
+
+        let d_ctl = Arc::clone(&driver);
+        let done_ctl = Arc::clone(&done);
+        let t_ctl = std::thread::spawn(move || {
+            let mut prev_oct = 0u64;
+            while !done_ctl.load(Ordering::Relaxed) {
+                // GETSTAT: send_oct (key 10, u64) + send_cnt (key 5, u32)
+                let rep = d_ctl.control_with_proc(Eterm::NIL, None, CONTROL_MAGIC + GETSTAT, &[10, 5]);
+                assert_eq!(rep[0], 1, "GETSTAT must succeed");
+                assert_eq!(rep.len(), 1 + 9 + 5);
+                let send_oct = u64::from_be_bytes(rep[2..10].try_into().unwrap());
+                assert!(send_oct >= prev_oct, "send_oct regressed: {send_oct} < {prev_oct}");
+                prev_oct = send_oct;
+
+                let sub = d_ctl.control_with_proc(Eterm::NIL, None, CONTROL_MAGIC + SUBSCRIBE, &[1]);
+                assert_eq!(sub[0], 1, "SUBSCRIBE must succeed");
+                std::thread::yield_now();
+            }
+        });
+
+        t_cmd.join().unwrap();
+        t_dist.join().unwrap();
+        done.store(true, Ordering::Relaxed);
+        t_ctl.join().unwrap();
+        let (count_a, count_b) = reader.join().unwrap();
+        assert_eq!((count_a, count_b), (FRAMES_PER_WRITER, FRAMES_PER_WRITER));
+        driver.close();
+
+        // Phase 2: concurrent command_with_proc + send_distribution + close must not deadlock or panic.
+        let listener2 = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let client2 = TcpStream::connect(listener2.local_addr().unwrap()).unwrap();
+        let (_peer2, _) = listener2.accept().unwrap();
+        let fd2 = SocketFd::from_existing(client2.as_raw_fd(), true).unwrap();
+        std::mem::forget(client2);
+
+        let driver2 = Driver::new(Eterm::NIL, Eterm::NIL, Protocol::Tcp);
+        {
+            let mut st = driver2.state();
+            st.fd = Some(fd2);
+            st.phase = Phase::Connected;
+            st.opts.packet = 3;
+            st.distribution = Some(DistributionInput {
+                receiver: Eterm::NIL,
+                incoming: VecDeque::new(),
+                closed: false,
+            });
+        }
+
+        let d2_cmd = Arc::clone(&driver2);
+        let t2_cmd = std::thread::spawn(move || {
+            let raw = build_send_frame(0xC3);
+            let mut frag = heap::HeapFrag::new();
+            let (bin, dst) = crate::binary::alloc_heap_binary(&mut frag, raw.len());
+            unsafe { std::ptr::copy_nonoverlapping(raw.as_ptr(), dst, raw.len()) };
+            for _ in 0..100 {
+                let _ = d2_cmd.command_with_proc(Eterm::NIL, None, bin, false);
+            }
+        });
+
+        let d2_dist = Arc::clone(&driver2);
+        let t2_dist = std::thread::spawn(move || {
+            for _ in 0..100 {
+                let _ = d2_dist.send_distribution(vec![0xD4; PAYLOAD_LEN]);
+            }
+        });
+
+        std::thread::yield_now();
+        driver2.close();
+        t2_cmd.join().unwrap();
+        t2_dist.join().unwrap();
     }
 }

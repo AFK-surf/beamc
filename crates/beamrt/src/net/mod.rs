@@ -188,11 +188,7 @@ impl SocketFd {
     }
 
     pub(super) fn send_vectored(&self, chunks: &[io::IoSlice<'_>]) -> io::Result<usize> {
-        match chunks {
-            [] => self.send(&[], 0, None),
-            [bytes] => self.send(bytes, 0, None),
-            _ => self.sendmsg(chunks, 0, None),
-        }
+        unsafe { Self::send_vectored_raw(self.as_raw_fd(), chunks) }
     }
 
     /// Vectored send on a raw socket descriptor whose lifetime is guaranteed by the caller
