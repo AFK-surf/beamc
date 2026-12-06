@@ -23,6 +23,7 @@ structure LinkedLift (core : ssa.SsaProgram) (f : ssa.SsaFunction) where
   liftAll : FnLift.lift_all ready input = ok (.Ok (), emitted)
   compaction : ssa.verify.compact_and_mark_loops_core emitted.blocks = ok (.Ok f.blocks)
   start : FnLift
+  startEffects : LiftLiteral.HandlerEffects start = LiftLiteral.HandlerEffects ready
   stop : Usize
   schedule : LiftCfgSim.FunctionEmissionSteps input (start, 0#usize) (emitted, stop)
 
@@ -33,22 +34,24 @@ theorem linked_lift {core : ssa.SsaProgram} {f : ssa.SsaFunction}
     (installed : f ∈ core.functions.val) : Nonempty (LinkedLift core f) := by
   obtain ⟨info, m, mc, _, _, _, _, _, _, _, _, _, _, ready, emitted, prepared, all, compact, _, _⟩ :=
     LiftFunction.lift_function_emission run
-  obtain ⟨start, schedule⟩ := LiftCfgSim.function_emissions all
+  obtain ⟨start, effects, schedule⟩ := LiftLiteral.lift_all_start_effects all
   exact ⟨⟨⟨alloc.vec.Vec.deref ctx.atoms.names, ctx.extra, m, mc, lits⟩,
-    ready, emitted, installed, ⟨info, prepared⟩, all, compact, start, alloc.vec.Vec.len ready.bstart, schedule⟩⟩
+    ready, emitted, installed, ⟨info, prepared⟩, all, compact, start, effects,
+    alloc.vec.Vec.len ready.bstart, schedule⟩⟩
 
 /-- The handler pop is recovered from the operand in the effect table
-computed by this function's preparation, before guard pruning. -/
+computed by the real analysis and retained at the start of block emission. -/
 theorem LinkedLift.computed_handler_end_effect {core : ssa.SsaProgram} {f : ssa.SsaFunction}
     (lifted : LinkedLift core f) {index : Usize} {ins : beam.BeamInstr} {operand : beam.BeamArg}
     (atIndex : lifted.input.m.code.val[index.val]? = some ins)
     (opcode : ins.opcode = 63#u16 ∨ ins.opcode = 105#u16)
     (argument : ins.args.val[0]? = some operand) :
-    ∃ layout effects : FnLift,
+    ∃ layout effects pruned : FnLift,
       FnLift.compute_effects layout lifted.input = ok (.Ok (), effects) ∧
-      ∀ slot effect, FnLift.y_num layout operand = ok slot → FnLift.eff effects index = ok effect →
+      FnLift.prune_guard_failures effects lifted.input = ok (.Ok (), pruned) ∧
+      ∀ slot effect, FnLift.y_num layout operand = ok slot → FnLift.eff lifted.start index = ok effect →
         effect.push = none ∧ effect.pop = some slot ∧ effect.trim = 0#u32 := by
-  obtain ⟨_, _, split, layout, effects, _, _, _, splitRun, layoutRun, computed, _, _, _⟩ :=
+  obtain ⟨_, _, split, layout, effects, pruned, _, _, splitRun, layoutRun, computed, prune, handlers, liveness⟩ :=
     lifted.prepared
   have splitEmpty : split.effs.val = [] := by
     unfold FnLift.split_blocks at splitRun
@@ -63,8 +66,13 @@ theorem LinkedLift.computed_handler_end_effect {core : ssa.SsaProgram} {f : ssa.
     obtain ⟨_, _, run⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp run
     obtain ⟨_, _, run⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp run
     split at run <;> obtain rfl := (Result.ok_injective run).symm <;> exact splitEmpty
-  exact ⟨layout, effects, computed, fun _ _ slot read =>
-    LiftFrame.computed_handler_end_effect_fields layoutEmpty atIndex opcode argument slot computed read⟩
+  refine ⟨layout, effects, pruned, computed, prune, ?_⟩
+  intro slot effect ySlot read
+  have preserved := lifted.startEffects.trans ((LiftLiteral.liveness_handler_effects liveness).trans
+    ((LiftLiteral.handler_analysis_effects handlers).trans (LiftLiteral.guard_pruning_handler_effects prune)))
+  obtain ⟨prior, readPrior, push, pop, trim⟩ := LiftLiteral.handler_effect_read_before preserved read
+  rw [← push, ← pop, ← trim]
+  exact LiftFrame.computed_handler_end_effect_fields layoutEmpty atIndex opcode argument ySlot computed readPrior
 
 /-- The source bytecode index occurs in a block on the actual function
 emission schedule. The prefix determines its register bindings. -/
