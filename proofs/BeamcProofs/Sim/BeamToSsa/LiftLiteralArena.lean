@@ -28,53 +28,6 @@ private theorem push_root {state after : EtfReader} {node : EtfNode} {root : U32
     exact h.2.1
   exact (Nat.mod_le ..).trans_lt (by omega)
 
-private theorem string_tail_root {reader : EtfReader} {bytes : alloc.vec.Vec U8} {tail : U32}
-    {remaining : Usize} {data pos nodes root}
-    (inside : tail.val < reader.nodes.val.length)
-    (run : EtfReader.term_loop0 reader bytes tail remaining = ok (data, pos, nodes, root)) :
-    root.val < nodes.val.length := by
-  rw [EtfReader.term_loop0.eq_1] at run
-  split at run
-  · rename_i more
-    simp only [lift, bind_ok] at run
-    obtain ⟨next, lowered, run⟩ := (bind_eq_ok _ _ _).mp run
-    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
-    obtain ⟨⟨_, _⟩, _, run⟩ := (bind_eq_ok _ _ _).mp run
-    obtain ⟨⟨nextTail, nextReader⟩, pushed, run⟩ := (bind_eq_ok _ _ _).mp run
-    exact string_tail_root (push_root pushed) run
-  · obtain ⟨_, _, rfl, rfl⟩ := (Result.ok_injective run).symm
-    exact inside
-termination_by remaining.val
-decreasing_by
-  have diff := UScalar.sub_equiv remaining 1#usize
-  rw [lowered] at diff
-  have := diff.2.1
-  change remaining.val = next.val + 1 at this
-  omega
-
-private theorem list_tail_root {reader : EtfReader} {elements : alloc.vec.Vec U32} {tail : U32}
-    {remaining : Usize} {data pos nodes root}
-    (inside : tail.val < reader.nodes.val.length)
-    (run : EtfReader.term_loop1 reader elements tail remaining = ok (data, pos, nodes, root)) :
-    root.val < nodes.val.length := by
-  rw [EtfReader.term_loop1.eq_1] at run
-  split at run
-  · rename_i more
-    obtain ⟨next, lowered, run⟩ := (bind_eq_ok _ _ _).mp run
-    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
-    obtain ⟨⟨nextTail, nextReader⟩, pushed, run⟩ := (bind_eq_ok _ _ _).mp run
-    exact list_tail_root (push_root pushed) run
-  · obtain ⟨_, _, rfl, rfl⟩ := (Result.ok_injective run).symm
-    exact inside
-termination_by remaining.val
-decreasing_by
-  have diff := UScalar.sub_equiv remaining 1#usize
-  rw [lowered] at diff
-  have := diff.2.1
-  change remaining.val = next.val + 1 at this
-  omega
-
-
 private def SuccessfulReturns (run : Result α) (post : α → Prop) : Prop :=
   ∀ out, run = ok out → post out
 
@@ -90,9 +43,6 @@ private theorem successful_ok {value : α} {post : α → Prop} (answer : post v
   intro out success
   obtain rfl := (Result.ok_injective success).symm
   exact answer
-
-private def ValidRoot (ans : core.result.Result U32 CompileError × EtfReader) : Prop :=
-  ∀ root, ans.1 = .Ok root → root.val < ans.2.nodes.val.length
 
 open Lean Meta in
 private partial def splitEtfProducts (goal : MVarId) (value : FVarId) : MetaM MVarId :=
@@ -110,9 +60,9 @@ open Lean Meta Elab Tactic in
 -- the actual Result binds of the decoder.
 local elab "etf_bind" : tactic => withMainContext do
   let goal ← getMainGoal
-  let target ← instantiateMVars (← goal.getType)
+  let target := (← instantiateMVars (← goal.getType)).consumeMData.headBeta
   unless target.isAppOf ``SuccessfulReturns do
-    throwError "expected an ETF result postcondition"
+    throwError "expected an ETF result postcondition (head {target.getAppFn}, let {target.isLet})"
   let some run := target.getAppArgs[1]? | throwError "expected an ETF action"
   let action := run.consumeMData.headBeta
   if action.isAppOf ``Aeneas.Std.uncurry && action.getAppArgs.back!.isFVar then
@@ -152,106 +102,6 @@ private theorem residual_no_success {r : core.result.Result Never CompileError}
   | Err err =>
     simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
 
-set_option maxHeartbeats 450000 in
-private theorem big_returns {reader : EtfReader} {n : Usize} :
-    SuccessfulReturns (EtfReader.big reader n) ValidRoot := by
-  unfold EtfReader.big
-  repeat' first
-    | simp only [uncurry_apply_pair]
-    | etf_bind
-    | (apply successful_ok
-       intro root eq
-       dsimp only at eq ⊢
-       solve
-       | cases eq
-       | exact False.elim (residual_no_success (by assumption) eq)
-       | (have same := core.result.Result.Ok.inj eq
-          subst root
-          exact push_root (by assumption)))
-    | split
-
-set_option maxHeartbeats 1000000 in
-private theorem term_returns {reader : EtfReader} {depth : U32} :
-    SuccessfulReturns (EtfReader.term reader depth) ValidRoot := by
-  rw [beam.etf.EtfReader.term.eq_1]
-  by_cases tooDeep : depth > beam.etf.MAX_ETF_DEPTH
-  · rw [ite_eq_left tooDeep]
-    apply successful_bind
-    intro _ _
-    apply successful_ok
-    intro _ eq
-    cases eq
-  · rw [ite_eq_right tooDeep]
-    repeat' first
-      | simp only [uncurry_apply_pair]
-      | etf_bind
-      | exact big_returns
-      | (apply successful_ok
-         intro root eq
-         try dsimp only at eq ⊢
-         solve
-         | cases eq
-         | exact False.elim (residual_no_success (by assumption) eq)
-         | (have same := core.result.Result.Ok.inj eq
-            subst root
-            exact push_root (by assumption))
-         | (have same := core.result.Result.Ok.inj eq
-            subst root
-            apply string_tail_root (run := by assumption)
-            exact push_root (by assumption))
-         | (have same := core.result.Result.Ok.inj eq
-            subst root
-            apply list_tail_root (run := by assumption)
-            exact term_returns _ (by assumption) _ rfl))
-      | split
-termination_by beam.etf.MAX_ETF_DEPTH.val + 1 - depth.val
-decreasing_by
-  have deeper (d : U32) (inc : depth + 1#u32 = ok d) :
-      beam.etf.MAX_ETF_DEPTH.val + 1 - d.val < beam.etf.MAX_ETF_DEPTH.val + 1 - depth.val := by
-    have sum := UScalar.add_equiv depth 1#u32
-    rw [inc] at sum
-    have step : d.val = depth.val + 1 := sum.2.1
-    change ¬ beam.etf.MAX_ETF_DEPTH.val < depth.val at tooDeep
-    omega
-  exact deeper _ (by assumption)
-
-/-- A successful production ETF decoder returns an in-range arena root. -/
-theorem decoded_root_in_bounds {bytes : Slice U8} {term : EtfTerm}
-    (decoded : beam.etf.decode_etf bytes = ok (.Ok term)) :
-    term.root.val < term.nodes.val.length := by
-  unfold beam.etf.decode_etf at decoded
-  obtain ⟨empty, _, decoded⟩ := (bind_eq_ok _ _ _).mp decoded
-  cases empty
-  · simp only [Bool.false_eq_true, ite_false] at decoded
-    obtain ⟨_, _, decoded⟩ := (bind_eq_ok _ _ _).mp decoded
-    split at decoded
-    · obtain ⟨_, _, decoded⟩ := (bind_eq_ok _ _ _).mp decoded
-      cases Result.ok_injective decoded
-    · obtain ⟨⟨resolved, reader⟩, parsed, decoded⟩ := (bind_eq_ok _ _ _).mp decoded
-      cases resolved with
-      | Err e =>
-        simp [core.result.Result.Insts.CoreOpsTry.branch,
-          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual, bind_ok] at decoded
-      | Ok root =>
-        change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue root)) _ = _ at decoded
-        rw [bind_ok] at decoded
-        dsimp only at decoded
-        split at decoded
-        · obtain ⟨_, _, decoded⟩ := (bind_eq_ok _ _ _).mp decoded
-          cases Result.ok_injective decoded
-        · obtain rfl := (core.result.Result.Ok.inj (Result.ok_injective decoded)).symm
-          exact term_returns _ parsed _ rfl
-  · simp only [ite_true] at decoded
-    obtain ⟨_, _, decoded⟩ := (bind_eq_ok _ _ _).mp decoded
-    cases Result.ok_injective decoded
-
-/-- Root validity at the boundary of a successful production ETF decode. -/
-def DecoderRootsInBounds : Prop :=
-  ∀ {bytes : Slice U8} {term : EtfTerm},
-    beam.etf.decode_etf bytes = ok (.Ok term) → term.root.val < term.nodes.val.length
-
-theorem decoder_roots_in_bounds : DecoderRootsInBounds := fun decoded => decoded_root_in_bounds decoded
-
 private abbrev Pool := alloc.vec.Vec BeamcCore.Opt.ssa.LitNode
 private abbrev Ids := alloc.vec.Vec U32
 
@@ -285,6 +135,681 @@ def ChildrenWithin (pool : List ssa.LitNode) : Prop := ChildrenBelow pool pool.l
 
 def DecodedChildrenWithin (term : EtfTerm) : Prop :=
   ∀ node ∈ term.nodes.val, ∀ child ∈ decodedChildren node, child.val < term.nodes.val.length
+
+private abbrev EtfNodes := alloc.vec.Vec EtfNode
+
+private def EtfChildrenWithin (nodes : EtfNodes) : Prop :=
+  ∀ node ∈ nodes.val, ∀ child ∈ decodedChildren node, child.val < nodes.val.length
+
+private structure EtfArenaStep (before after : EtfNodes) : Prop where
+  grows : before.val.length ≤ after.val.length
+  closed : EtfChildrenWithin before → EtfChildrenWithin after
+
+private theorem EtfArenaStep.refl (nodes : EtfNodes) : EtfArenaStep nodes nodes :=
+  ⟨Nat.le_refl _, id⟩
+
+private theorem EtfArenaStep.trans {first middle last : EtfNodes}
+    (left : EtfArenaStep first middle) (right : EtfArenaStep middle last) :
+    EtfArenaStep first last := ⟨left.grows.trans right.grows, right.closed ∘ left.closed⟩
+
+private theorem EtfArenaStep.retain {before after : EtfNodes} (step : EtfArenaStep before after)
+    {id : U32} (present : id.val < before.val.length) : id.val < after.val.length :=
+  present.trans_le step.grows
+
+private theorem EtfArenaStep.retain_roots {before after : EtfNodes} (step : EtfArenaStep before after)
+    {roots : Ids} (bounded : RootsWithin roots before.val.length) :
+    RootsWithin roots after.val.length :=
+  fun _ member => step.retain (bounded _ member)
+
+private theorem etf_push_fields {before after : EtfReader} {root : U32} {node : EtfNode}
+    (pushed : EtfReader.push before node = ok (root, after)) :
+    after.nodes.val = before.nodes.val ++ [node] := by
+  unfold EtfReader.push at pushed
+  obtain ⟨values, append, pushed⟩ := (bind_eq_ok _ _ _).mp pushed
+  obtain ⟨_, _, pushed⟩ := (bind_eq_ok _ _ _).mp pushed
+  simp only [lift, bind_ok] at pushed
+  obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective pushed)
+  exact push_ok _ _ _ append
+
+private theorem etf_push_arena {before after : EtfReader} {root : U32} {node : EtfNode}
+    (pushed : EtfReader.push before node = ok (root, after))
+    (children : ∀ child ∈ decodedChildren node, child.val < before.nodes.val.length) :
+    EtfArenaStep before.nodes after.nodes := by
+  have contents := etf_push_fields pushed
+  have growth : before.nodes.val.length ≤ after.nodes.val.length := by
+    rw [contents, List.length_append]
+    exact Nat.le_add_right ..
+  refine ⟨growth, ?_⟩
+  intro closed entry member child edge
+  rw [contents, List.mem_append, List.mem_singleton] at member
+  rcases member with prior | rfl
+  · exact (closed entry prior child edge).trans_le growth
+  · exact (children child edge).trans_le growth
+
+private theorem etf_cons_children {head tail : U32} {nodes : EtfNodes}
+    (first : head.val < nodes.val.length) (last : tail.val < nodes.val.length) :
+    ∀ child ∈ decodedChildren (.Cons head tail), child.val < nodes.val.length := by
+  simp only [decodedChildren, List.mem_cons, List.not_mem_nil, or_false]
+  intro child member
+  rcases member with rfl | rfl
+  · exact first
+  · exact last
+
+private theorem etf_roots_push {roots next : Ids} {root : U32} {size : Nat}
+    (prior : RootsWithin roots size) (bounded : root.val < size)
+    (pushed : alloc.vec.Vec.push roots root = ok next) : RootsWithin next size := by
+  intro id member
+  rw [push_ok _ _ _ pushed, List.mem_append, List.mem_singleton] at member
+  rcases member with member | rfl
+  · exact prior id member
+  · exact bounded
+
+private def ReaderNodesUnchanged (before : EtfReader) (out : α × EtfReader) : Prop :=
+  out.2.nodes = before.nodes
+
+open Lean Meta Elab Tactic in
+local elab "etf_forward " op:ident " with " rule:ident : tactic => withMainContext do
+  let operation ← Lean.Elab.realizeGlobalConstNoOverloadWithInfo op
+  let theoremName ← Lean.Elab.realizeGlobalConstNoOverloadWithInfo rule
+  let mut goal ← getMainGoal
+  for decl in ← getLCtx do
+    let type := decl.type
+    unless type.isAppOfArity ``Eq 3 do continue
+    let lhs := type.getAppArgs[1]!
+    unless lhs.isAppOf operation do continue
+    let some proof ← observing? (mkAppM theoremName #[mkFVar decl.fvarId]) | continue
+    let proposition ← whnf (← inferType proof)
+    let factName ← mkFreshUserName (Name.mkSimple "arena")
+    let (_, next) ← (← goal.assert factName proposition proof).intro1
+    goal := next
+  replaceMainGoal [goal]
+
+private theorem read_byte_nodes {reader : EtfReader} :
+    SuccessfulReturns (EtfReader.u8 reader) (ReaderNodesUnchanged reader) := by
+  intro out run
+  unfold EtfReader.u8 at run
+  dsimp only at run
+  split at run
+  · obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain rfl := (Result.ok_injective run).symm
+    rfl
+  · obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain rfl := (Result.ok_injective run).symm
+    rfl
+
+private theorem read_byte_eq {before after : EtfReader} {status}
+    (run : EtfReader.u8 before = ok (status, after)) : after.nodes = before.nodes :=
+  read_byte_nodes _ run
+
+private theorem read_short_nodes {reader : EtfReader} :
+    SuccessfulReturns (EtfReader.u16 reader) (ReaderNodesUnchanged reader) := by
+  unfold EtfReader.u16
+  repeat' first
+    | simp only [uncurry_apply_pair]
+    | etf_bind
+    | (apply successful_ok
+       unfold ReaderNodesUnchanged
+       etf_forward EtfReader.u8 with read_byte_eq
+       simp_all only)
+
+private theorem read_short_eq {before after : EtfReader} {status}
+    (run : EtfReader.u16 before = ok (status, after)) : after.nodes = before.nodes :=
+  read_short_nodes _ run
+
+private theorem read_word_nodes {reader : EtfReader} :
+    SuccessfulReturns (EtfReader.u32 reader) (ReaderNodesUnchanged reader) := by
+  unfold EtfReader.u32
+  repeat' first
+    | simp only [uncurry_apply_pair]
+    | etf_bind
+    | (apply successful_ok
+       unfold ReaderNodesUnchanged
+       etf_forward EtfReader.u16 with read_short_eq
+       simp_all only)
+
+private theorem take_nodes {reader : EtfReader} {count : Usize} :
+    SuccessfulReturns (EtfReader.take reader count) (ReaderNodesUnchanged reader) := by
+  intro out run
+  unfold EtfReader.take at run
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  split at run
+  · obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain rfl := (Result.ok_injective run).symm
+    rfl
+  · obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain rfl := (Result.ok_injective run).symm
+    rfl
+
+private theorem atom_text_nodes {reader : EtfReader} {count : Usize} {latin1 : Bool} :
+    SuccessfulReturns (EtfReader.atom_text reader count latin1) (ReaderNodesUnchanged reader) := by
+  unfold EtfReader.atom_text
+  repeat' first
+    | simp only [uncurry_apply_pair]
+    | etf_bind
+    | (apply successful_ok
+       unfold ReaderNodesUnchanged
+       dsimp only
+       exact take_nodes _ (by assumption))
+    | split
+
+private theorem big_trim_nodes {reader : EtfReader} {bytes : alloc.vec.Vec U8} {n : Usize}
+    {data pos nodes count}
+    (run : EtfReader.big_loop0 reader bytes n = ok (data, pos, nodes, count)) :
+    nodes = reader.nodes := by
+  rw [EtfReader.big_loop0.eq_1] at run
+  split at run
+  · obtain ⟨next, lower, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    split at run
+    · exact big_trim_nodes run
+    · obtain ⟨_, _, rfl, _⟩ := (Result.ok_injective run).symm
+      rfl
+  · obtain ⟨_, _, rfl, _⟩ := (Result.ok_injective run).symm
+    rfl
+termination_by n.val
+decreasing_by
+  have difference := UScalar.sub_equiv n 1#usize
+  rw [lower] at difference
+  have step : n.val = next.val + 1 := difference.2.1
+  omega
+
+private theorem string_tail_arena {reader : EtfReader} {bytes : alloc.vec.Vec U8} {tail : U32}
+    {remaining : Usize} {data pos nodes root}
+    (inside : tail.val < reader.nodes.val.length)
+    (run : EtfReader.term_loop0 reader bytes tail remaining = ok (data, pos, nodes, root)) :
+    EtfArenaStep reader.nodes nodes ∧ root.val < nodes.val.length := by
+  rw [EtfReader.term_loop0.eq_1] at run
+  split at run
+  · simp only [lift, bind_ok] at run
+    obtain ⟨next, lowered, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨⟨_, _⟩, writeHead, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨⟨_, _⟩, writeCons, run⟩ := (bind_eq_ok _ _ _).mp run
+    have headStep := etf_push_arena writeHead (by simp [decodedChildren])
+    have consStep := etf_push_arena writeCons (etf_cons_children (push_root writeHead) (headStep.retain inside))
+    obtain ⟨later, bounded⟩ := string_tail_arena (push_root writeCons) run
+    exact ⟨headStep.trans (consStep.trans later), bounded⟩
+  · obtain ⟨_, _, rfl, rfl⟩ := (Result.ok_injective run).symm
+    exact ⟨EtfArenaStep.refl _, inside⟩
+termination_by remaining.val
+decreasing_by
+  have difference := UScalar.sub_equiv remaining 1#usize
+  rw [lowered] at difference
+  have step : remaining.val = next.val + 1 := difference.2.1
+  omega
+
+private theorem list_tail_arena {reader : EtfReader} {elements : Ids} {tail : U32}
+    {remaining : Usize} {data pos nodes root}
+    (inside : tail.val < reader.nodes.val.length) (elementsInside : RootsWithin elements reader.nodes.val.length)
+    (run : EtfReader.term_loop1 reader elements tail remaining = ok (data, pos, nodes, root)) :
+    EtfArenaStep reader.nodes nodes ∧ root.val < nodes.val.length := by
+  rw [EtfReader.term_loop1.eq_1] at run
+  split at run
+  · obtain ⟨next, lowered, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨head, read, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨⟨_, _⟩, pushed, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨inList, atIndex⟩ := vidx_ok _ _ _ read
+    have headInside := elementsInside head (atIndex ▸ List.getElem_mem inList)
+    have step := etf_push_arena pushed (etf_cons_children headInside inside)
+    obtain ⟨later, bounded⟩ := list_tail_arena (push_root pushed) (step.retain_roots elementsInside) run
+    exact ⟨step.trans later, bounded⟩
+  · obtain ⟨_, _, rfl, rfl⟩ := (Result.ok_injective run).symm
+    exact ⟨EtfArenaStep.refl _, inside⟩
+termination_by remaining.val
+decreasing_by
+  have difference := UScalar.sub_equiv remaining 1#usize
+  rw [lowered] at difference
+  have step : remaining.val = next.val + 1 := difference.2.1
+  omega
+
+private def ParsedRoot (reader : EtfReader) (out : core.result.Result U32 CompileError × EtfReader) : Prop :=
+  ∀ root, out.1 = .Ok root → EtfArenaStep reader.nodes out.2.nodes ∧ root.val < out.2.nodes.val.length
+
+private def TermPreservesArena (depth : U32) : Prop :=
+  ∀ reader, SuccessfulReturns (EtfReader.term reader depth) (ParsedRoot reader)
+
+private theorem atom_node_arena {reader : EtfReader} {depth : U32}
+    (term : TermPreservesArena depth) :
+    SuccessfulReturns (EtfReader.atom_node reader depth) (ParsedRoot reader) := by
+  unfold EtfReader.atom_node
+  repeat' first
+    | simp only [uncurry_apply_pair]
+    | etf_bind
+    | (apply successful_ok
+       intro root eq
+       dsimp only at eq ⊢
+       solve
+       | cases eq
+       | exact False.elim (residual_no_success (by assumption) eq)
+       | (obtain rfl := core.result.Result.Ok.inj eq
+          exact term reader _ (by assumption) _ rfl))
+    | split
+
+private abbrev ArrayDecodeResult := Slice U8 × Usize × EtfNodes × Ids × Option CompileError
+
+private theorem etf_array_arena
+    {parse : EtfReader → U32 → Result (core.result.Result U32 CompileError × EtfReader)}
+    {walk : EtfReader → U32 → U32 → Ids → Option CompileError → U32 → Result ArrayDecodeResult}
+    (unroll : ∀ reader n depth acc err i, walk reader n depth acc err i = (do
+      if i < n then
+        let (status, next) ← parse reader depth
+        match status with
+        | .Ok root => do
+          let roots ← alloc.vec.Vec.push acc root
+          let j ← i + 1#u32
+          walk next n depth roots err j
+        | .Err error => walk next n depth acc (some error) n
+      else ok (reader.data, reader.pos, reader.nodes, acc, err)))
+    {reader : EtfReader} {n depth : U32} {prior : Ids} {i : U32} {data pos nodes roots}
+    (parseArena : ∀ state, SuccessfulReturns (parse state depth) (ParsedRoot state))
+    (priorBound : RootsWithin prior reader.nodes.val.length)
+    (run : walk reader n depth prior none i = ok (data, pos, nodes, roots, none)) :
+    EtfArenaStep reader.nodes nodes ∧ RootsWithin roots nodes.val.length := by
+  rw [unroll] at run
+  split at run
+  · rename_i more
+    obtain ⟨⟨status, next⟩, parsed, run⟩ := (bind_eq_ok _ _ _).mp run
+    cases status with
+    | Err error =>
+      dsimp only at run
+      rw [unroll next n depth prior (some error) n, ite_eq_right (lt_irrefl n)] at run
+      cases Result.ok_injective run
+    | Ok root =>
+      obtain ⟨updated, pushed, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨j, advanced, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨arena, rootBound⟩ := parseArena reader _ parsed root rfl
+      obtain ⟨rest, rootsBound⟩ := etf_array_arena unroll parseArena
+        (etf_roots_push (arena.retain_roots priorBound) rootBound pushed) run
+      exact ⟨arena.trans rest, rootsBound⟩
+  · obtain ⟨_, _, rfl, rfl, _⟩ := (Result.ok_injective run).symm
+    exact ⟨EtfArenaStep.refl _, priorBound⟩
+termination_by n.val - i.val
+decreasing_by
+  have sum := UScalar.add_equiv i 1#u32
+  rw [advanced] at sum
+  have step : j.val = i.val + 1 := sum.2.1
+  have inside : i.val < n.val := by assumption
+  omega
+
+private def ParsedRoots (reader : EtfReader)
+    (out : core.result.Result Ids CompileError × EtfReader) : Prop :=
+  ∀ roots, out.1 = .Ok roots → EtfArenaStep reader.nodes out.2.nodes ∧ RootsWithin roots out.2.nodes.val.length
+
+private theorem terms_arena {reader : EtfReader} {depth n : U32}
+    (term : TermPreservesArena depth) :
+    SuccessfulReturns (EtfReader.terms reader n depth) (ParsedRoots reader) := by
+  unfold EtfReader.terms
+  apply successful_bind
+  intro count _
+  apply successful_bind
+  rintro ⟨data, pos, nodes, roots, status⟩ loop
+  cases status with
+  | some err => exact successful_ok (fun _ eq => by cases eq)
+  | none =>
+    refine successful_ok fun _ eq => ?_
+    obtain rfl := (core.result.Result.Ok.inj eq).symm
+    exact etf_array_arena EtfReader.terms_loop.eq_1 term (by simp [RootsWithin, alloc.vec.Vec.with_capacity]) loop
+
+private theorem atom_nodes_arena {reader : EtfReader} {depth n : U32}
+    (term : TermPreservesArena depth) :
+    SuccessfulReturns (EtfReader.atom_nodes reader n depth) (ParsedRoots reader) := by
+  unfold EtfReader.atom_nodes
+  apply successful_bind
+  intro count _
+  apply successful_bind
+  rintro ⟨data, pos, nodes, roots, status⟩ loop
+  cases status with
+  | some err => exact successful_ok (fun _ eq => by cases eq)
+  | none =>
+    refine successful_ok fun _ eq => ?_
+    obtain rfl := (core.result.Result.Ok.inj eq).symm
+    exact etf_array_arena EtfReader.atom_nodes_loop.eq_1
+      (fun _ => atom_node_arena term) (by simp [RootsWithin, alloc.vec.Vec.with_capacity]) loop
+
+private theorem etf_map_loop_arena {reader : EtfReader} {depth n i : U32}
+    {keys values : Ids} {data pos nodes outK outV}
+    (term : TermPreservesArena depth)
+    (keyBounds : RootsWithin keys reader.nodes.val.length)
+    (valueBounds : RootsWithin values reader.nodes.val.length)
+    (run : EtfReader.map_pairs_loop reader n depth keys values none i =
+      ok (data, pos, nodes, outK, outV, none)) :
+    EtfArenaStep reader.nodes nodes ∧ RootsWithin outK nodes.val.length ∧ RootsWithin outV nodes.val.length := by
+  rw [EtfReader.map_pairs_loop.eq_1] at run
+  split at run
+  · rename_i more
+    obtain ⟨⟨status, afterKey⟩, parseKey, run⟩ := (bind_eq_ok _ _ _).mp run
+    cases status with
+    | Err error =>
+      change EtfReader.map_pairs_loop afterKey n depth keys values (some error) n = _ at run
+      rw [EtfReader.map_pairs_loop.eq_1, ite_eq_right (lt_irrefl n)] at run
+      cases Result.ok_injective run
+    | Ok key =>
+      obtain ⟨newKeys, addedKey, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨⟨status, afterValue⟩, parseValue, run⟩ := (bind_eq_ok _ _ _).mp run
+      cases status with
+      | Err error =>
+        change EtfReader.map_pairs_loop afterValue n depth newKeys values (some error) n = _ at run
+        rw [EtfReader.map_pairs_loop.eq_1, ite_eq_right (lt_irrefl n)] at run
+        cases Result.ok_injective run
+      | Ok value =>
+        obtain ⟨newValues, addedValue, run⟩ := (bind_eq_ok _ _ _).mp run
+        obtain ⟨j, advanced, run⟩ := (bind_eq_ok _ _ _).mp run
+        obtain ⟨keyStep, keyInside⟩ := term reader _ parseKey key rfl
+        obtain ⟨valueStep, valueInside⟩ := term afterKey _ parseValue value rfl
+        have growth := keyStep.trans valueStep
+        obtain ⟨last, keysInside, valuesInside⟩ := etf_map_loop_arena term
+          (etf_roots_push (growth.retain_roots keyBounds) (valueStep.retain keyInside) addedKey)
+          (etf_roots_push (growth.retain_roots valueBounds) valueInside addedValue) run
+        exact ⟨growth.trans last, keysInside, valuesInside⟩
+  · obtain ⟨_, _, rfl, rfl, rfl, _⟩ := (Result.ok_injective run).symm
+    exact ⟨EtfArenaStep.refl _, keyBounds, valueBounds⟩
+termination_by n.val - i.val
+decreasing_by
+  have sum := UScalar.add_equiv i 1#u32
+  rw [advanced] at sum
+  have step : j.val = i.val + 1 := sum.2.1
+  have inside : i.val < n.val := by assumption
+  omega
+
+private def ParsedMap (reader : EtfReader)
+    (out : core.result.Result (Ids × Ids) CompileError × EtfReader) : Prop :=
+  ∀ keys values, out.1 = .Ok (keys, values) →
+    EtfArenaStep reader.nodes out.2.nodes ∧ RootsWithin keys out.2.nodes.val.length ∧
+      RootsWithin values out.2.nodes.val.length
+
+private theorem map_arena {reader : EtfReader} {depth n : U32} (term : TermPreservesArena depth) :
+    SuccessfulReturns (EtfReader.map_pairs reader n depth) (ParsedMap reader) := by
+  unfold EtfReader.map_pairs
+  apply successful_bind
+  intro keyCount _
+  apply successful_bind
+  intro valueCount _
+  apply successful_bind
+  rintro ⟨data, pos, nodes, keys, values, status⟩ loop
+  cases status with
+  | some err => exact successful_ok (fun _ _ eq => by cases eq)
+  | none =>
+    refine successful_ok fun _ _ eq => ?_
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (core.result.Result.Ok.inj eq).symm
+    exact etf_map_loop_arena term (by simp [RootsWithin, alloc.vec.Vec.with_capacity])
+      (by simp [RootsWithin, alloc.vec.Vec.with_capacity]) loop
+
+private theorem read_word_eq {before after : EtfReader} {status}
+    (run : EtfReader.u32 before = ok (status, after)) : after.nodes = before.nodes :=
+  read_word_nodes _ run
+
+private theorem take_nodes_eq {before after : EtfReader} {count : Usize} {status}
+    (run : EtfReader.take before count = ok (status, after)) : after.nodes = before.nodes :=
+  take_nodes _ run
+
+private theorem atom_text_eq {before after : EtfReader} {count : Usize} {latin1 : Bool} {status}
+    (run : EtfReader.atom_text before count latin1 = ok (status, after)) : after.nodes = before.nodes :=
+  atom_text_nodes _ run
+
+local macro "etf_read_facts" : tactic =>
+  `(tactic| (
+    etf_forward EtfReader.u8 with read_byte_eq
+    etf_forward EtfReader.u16 with read_short_eq
+    etf_forward EtfReader.u32 with read_word_eq
+    etf_forward EtfReader.take with take_nodes_eq
+    etf_forward EtfReader.atom_text with atom_text_eq))
+
+private theorem finish_etf_push {initial before after : EtfReader} {root : U32} {node : EtfNode}
+    (run : EtfReader.push before node = ok (root, after))
+    (first : EtfArenaStep initial.nodes before.nodes)
+    (children : ∀ child ∈ decodedChildren node, child.val < before.nodes.val.length) :
+    EtfArenaStep initial.nodes after.nodes ∧ root.val < after.nodes.val.length :=
+  ⟨first.trans (etf_push_arena run children), push_root run⟩
+
+set_option maxHeartbeats 700000 in
+private theorem big_arena {reader : EtfReader} {count : Usize} :
+    SuccessfulReturns (EtfReader.big reader count) (ParsedRoot reader) := by
+  unfold EtfReader.big
+  repeat' first
+    | simp only [uncurry_apply_pair]
+    | etf_bind
+    | (apply successful_ok
+       intro root eq
+       try dsimp only at eq ⊢
+       solve
+       | cases eq
+       | exact False.elim (residual_no_success (by assumption) eq)
+       | (obtain rfl := (core.result.Result.Ok.inj eq).symm
+          etf_read_facts
+          etf_forward EtfReader.big_loop0 with big_trim_nodes
+          apply finish_etf_push (initial := reader) (run := by assumption)
+          · simp_all only [EtfArenaStep.refl]
+          · simp [decodedChildren]))
+    | split
+
+private theorem parsed_root_prepend {before middle : EtfReader}
+    {run : Result (core.result.Result U32 CompileError × EtfReader)}
+    (parsed : SuccessfulReturns run (ParsedRoot middle)) (first : EtfArenaStep before.nodes middle.nodes) :
+    SuccessfulReturns run (ParsedRoot before) := by
+  intro out run root successful
+  obtain ⟨rest, inside⟩ := parsed out run root successful
+  exact ⟨first.trans rest, inside⟩
+
+private theorem term_arena_fields {before after : EtfReader} {depth root : U32}
+    (run : EtfReader.term before depth = ok (.Ok root, after)) (parse : TermPreservesArena depth) :
+    EtfArenaStep before.nodes after.nodes ∧ root.val < after.nodes.val.length :=
+  parse before _ run _ rfl
+
+private theorem atom_arena_fields {before after : EtfReader} {depth root : U32}
+    (run : EtfReader.atom_node before depth = ok (.Ok root, after)) (parse : TermPreservesArena depth) :
+    EtfArenaStep before.nodes after.nodes ∧ root.val < after.nodes.val.length :=
+  atom_node_arena parse _ run _ rfl
+
+private theorem terms_arena_fields {before after : EtfReader} {depth count : U32} {out : Ids}
+    (run : EtfReader.terms before count depth = ok (.Ok out, after)) (parse : TermPreservesArena depth) :
+    EtfArenaStep before.nodes after.nodes ∧ RootsWithin out after.nodes.val.length :=
+  terms_arena parse _ run _ rfl
+
+private theorem atoms_arena_fields {before after : EtfReader} {depth count : U32} {out : Ids}
+    (run : EtfReader.atom_nodes before count depth = ok (.Ok out, after)) (parse : TermPreservesArena depth) :
+    EtfArenaStep before.nodes after.nodes ∧ RootsWithin out after.nodes.val.length :=
+  atom_nodes_arena parse _ run _ rfl
+
+private theorem map_arena_fields {before after : EtfReader} {depth count : U32} {keys values : Ids}
+    (run : EtfReader.map_pairs before count depth = ok (.Ok (keys, values), after))
+    (parse : TermPreservesArena depth) :
+    EtfArenaStep before.nodes after.nodes ∧ RootsWithin keys after.nodes.val.length ∧ RootsWithin values after.nodes.val.length :=
+  map_arena parse _ run _ _ rfl
+
+open Lean Meta Elab Tactic in
+private partial def addArenaFacts (goal : MVarId) (proof : Expr) : MetaM MVarId := goal.withContext do
+  let type ← whnf (← inferType proof)
+  if type.isAppOfArity ``And 2 then
+    let left ← mkAppM ``And.left #[proof]
+    let right ← mkAppM ``And.right #[proof]
+    let extended ← addArenaFacts goal left
+    addArenaFacts extended right
+  else
+    let factName ← mkFreshUserName (Name.mkSimple "arena")
+    let (_, next) ← (← goal.assert factName type proof).intro1
+    pure next
+
+open Lean Meta Elab Tactic in
+local elab "etf_recursive_facts " recurse:ident : tactic => withMainContext do
+  let inductionHyp ← Lean.Elab.Term.elabTerm recurse none
+  let hypotheses ← getLCtx
+  let mut goal ← getMainGoal
+  for decl in hypotheses do
+    let type := decl.type
+    unless type.isAppOfArity ``Eq 3 do continue
+    let lhs := type.getAppArgs[1]!
+    let rhs := type.getAppArgs[2]!
+    let rule ←
+      match lhs.getAppFn.constName? with
+      | some operation =>
+        if operation == ``EtfReader.term then pure ``term_arena_fields
+        else if operation == ``EtfReader.atom_node then pure ``atom_arena_fields
+        else if operation == ``EtfReader.terms then pure ``terms_arena_fields
+        else if operation == ``EtfReader.atom_nodes then pure ``atoms_arena_fields
+        else if operation == ``EtfReader.map_pairs then pure ``map_arena_fields
+        else continue
+      | none => continue
+    unless rhs.isAppOf ``Result.ok do continue
+    let out := rhs.getAppArgs.back!
+    unless out.isAppOf ``Prod.mk && out.getAppArgs[out.getAppNumArgs - 2]!.isAppOf ``core.result.Result.Ok do continue
+    let smaller := mkApp inductionHyp lhs.getAppArgs.back!
+    let wanted := (← inferType smaller).bindingDomain!
+    let mut depthStep := none
+    for candidate in hypotheses do
+      if ← isDefEq wanted candidate.type then
+        depthStep := some (mkFVar candidate.fvarId)
+        break
+    let some pickedStep := depthStep | throwError "expected the recursive ETF depth increment"
+    let proof ← mkAppM rule #[mkFVar decl.fvarId, mkApp smaller pickedStep]
+    goal ← addArenaFacts goal proof
+  replaceMainGoal [goal]
+
+private theorem nil_etf_arena {before after : EtfReader} {root : U32}
+    (run : EtfReader.push before .Nil = ok (root, after)) :
+    EtfArenaStep before.nodes after.nodes :=
+  etf_push_arena run (by simp [decodedChildren])
+
+private theorem finish_string_tail {initial before : EtfReader} {bytes : alloc.vec.Vec U8} {tail : U32}
+    {remaining : Usize} {data pos nodes root}
+    (run : EtfReader.term_loop0 before bytes tail remaining = ok (data, pos, nodes, root))
+    (first : EtfArenaStep initial.nodes before.nodes) (inside : tail.val < before.nodes.val.length) :
+    EtfArenaStep initial.nodes nodes ∧ root.val < nodes.val.length := by
+  obtain ⟨step, bounded⟩ := string_tail_arena inside run
+  exact ⟨first.trans step, bounded⟩
+
+private theorem finish_list_tail {initial before : EtfReader} {els : Ids} {tail : U32}
+    {remaining : Usize} {data pos nodes root}
+    (run : EtfReader.term_loop1 before els tail remaining = ok (data, pos, nodes, root))
+    (first : EtfArenaStep initial.nodes before.nodes) (inside : tail.val < before.nodes.val.length)
+    (elements : RootsWithin els before.nodes.val.length) :
+    EtfArenaStep initial.nodes nodes ∧ root.val < nodes.val.length := by
+  obtain ⟨step, bounded⟩ := list_tail_arena inside elements run
+  exact ⟨first.trans step, bounded⟩
+
+private theorem etf_map_children {keys values : Ids} {bound : Nat}
+    (keysInside : RootsWithin keys bound) (valuesInside : RootsWithin values bound) :
+    ∀ child ∈ decodedChildren (.Map keys values), child.val < bound := by
+  intro child edge
+  rcases List.mem_append.mp edge with key | value
+  · exact keysInside child key
+  · exact valuesInside child value
+
+set_option maxHeartbeats 3000000 in
+private theorem term_arena {depth : U32} : TermPreservesArena depth := by
+  intro reader
+  rw [beam.etf.EtfReader.term.eq_1]
+  by_cases tooDeep : depth > beam.etf.MAX_ETF_DEPTH
+  · rw [ite_eq_left tooDeep]
+    apply successful_bind
+    intro _ _
+    exact successful_ok (fun _ eq => by cases eq)
+  · rw [ite_eq_right tooDeep]
+    have deeper (next : U32) (increment : depth + 1#u32 = ok next) : TermPreservesArena next :=
+      term_arena (depth := next)
+    repeat' first
+      | simp only [uncurry_apply_pair]
+      | etf_bind
+      | (apply parsed_root_prepend big_arena
+         etf_read_facts
+         simp_all only [EtfArenaStep.refl])
+      | (apply successful_ok
+         intro root eq
+         try dsimp only at eq ⊢
+         solve
+         | cases eq
+         | exact False.elim (residual_no_success (by assumption) eq)
+         | (obtain rfl := (core.result.Result.Ok.inj eq).symm
+            etf_read_facts
+            etf_recursive_facts deeper
+            etf_forward EtfReader.push with nil_etf_arena
+            first
+            | (apply finish_etf_push (initial := reader) (run := by assumption)
+               · simp_all only
+                 solve_by_elim (maxDepth := 9) only [EtfArenaStep.trans, EtfArenaStep.refl, *]
+               · simp [decodedChildren])
+            | (apply finish_string_tail (initial := reader) (run := by assumption)
+               · simp_all only
+               · exact push_root (by assumption))
+            | (apply finish_list_tail (initial := reader) (run := by assumption)
+               · simp_all only
+                 solve_by_elim (maxDepth := 9) only [EtfArenaStep.trans, EtfArenaStep.refl, *]
+               · assumption
+               · solve_by_elim (maxDepth := 5) only [EtfArenaStep.retain_roots, *])))
+      | split
+    all_goals
+      apply successful_ok
+      intro root eq
+      dsimp only at eq ⊢
+      obtain rfl := (core.result.Result.Ok.inj eq).symm
+      etf_read_facts
+      etf_recursive_facts deeper
+      apply finish_etf_push (initial := reader) (run := by assumption)
+      · solve
+        | simp_all only
+        | (simp_all only
+           solve_by_elim (maxDepth := 9) only [EtfArenaStep.trans, EtfArenaStep.refl, *])
+      · first
+        | exact etf_map_children (by assumption) (by assumption)
+        | assumption
+termination_by beam.etf.MAX_ETF_DEPTH.val + 1 - depth.val
+decreasing_by
+  have sum := UScalar.add_equiv depth 1#u32
+  rw [increment] at sum
+  have step : next.val = depth.val + 1 := sum.2.1
+  have within : ¬ beam.etf.MAX_ETF_DEPTH.val < depth.val := by assumption
+  omega
+
+/-- A successful production ETF decode returns both an in-range root
+and in-range child references throughout the decoded arena. -/
+theorem decoded_arena_bounds {bytes : Slice U8} {term : EtfTerm}
+    (decoded : beam.etf.decode_etf bytes = ok (.Ok term)) :
+    term.root.val < term.nodes.val.length ∧ DecodedChildrenWithin term := by
+  unfold beam.etf.decode_etf at decoded
+  obtain ⟨empty, _, decoded⟩ := (bind_eq_ok _ _ _).mp decoded
+  cases empty
+  · simp only [Bool.false_eq_true, ite_false] at decoded
+    obtain ⟨_, _, decoded⟩ := (bind_eq_ok _ _ _).mp decoded
+    split at decoded
+    · obtain ⟨_, _, decoded⟩ := (bind_eq_ok _ _ _).mp decoded
+      cases Result.ok_injective decoded
+    · obtain ⟨⟨resolved, reader⟩, parsed, decoded⟩ := (bind_eq_ok _ _ _).mp decoded
+      cases resolved with
+      | Err e =>
+        simp [core.result.Result.Insts.CoreOpsTry.branch,
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual, bind_ok] at decoded
+      | Ok root =>
+        change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue root)) _ = _ at decoded
+        rw [bind_ok] at decoded
+        dsimp only at decoded
+        split at decoded
+        · obtain ⟨_, _, decoded⟩ := (bind_eq_ok _ _ _).mp decoded
+          cases Result.ok_injective decoded
+        · obtain rfl := (core.result.Result.Ok.inj (Result.ok_injective decoded)).symm
+          obtain ⟨step, rootInside⟩ := term_arena _ _ parsed _ rfl
+          refine ⟨rootInside, step.closed ?_⟩
+          simp [EtfChildrenWithin, alloc.vec.Vec.new]
+  · simp only [ite_true] at decoded
+    obtain ⟨_, _, decoded⟩ := (bind_eq_ok _ _ _).mp decoded
+    cases Result.ok_injective decoded
+
+theorem decoded_root_in_bounds {bytes : Slice U8} {term : EtfTerm}
+    (decoded : beam.etf.decode_etf bytes = ok (.Ok term)) :
+    term.root.val < term.nodes.val.length :=
+  (decoded_arena_bounds decoded).1
+
+theorem decoded_children_in_bounds {bytes : Slice U8} {term : EtfTerm}
+    (decoded : beam.etf.decode_etf bytes = ok (.Ok term)) :
+    DecodedChildrenWithin term :=
+  (decoded_arena_bounds decoded).2
+
+/-- Root validity at the boundary of a successful production ETF decode. -/
+def DecoderRootsInBounds : Prop :=
+  ∀ {bytes : Slice U8} {term : EtfTerm},
+    beam.etf.decode_etf bytes = ok (.Ok term) → term.root.val < term.nodes.val.length
+
+theorem decoder_roots_in_bounds : DecoderRootsInBounds := fun decoded => decoded_root_in_bounds decoded
 
 private theorem pushed_shifted_child {base : U32} {source before after : Ids}
     {bound : Nat} {i : Usize} {child shifted : U32}
@@ -1047,58 +1572,99 @@ private theorem bigint_node_leaf {bytes : Slice U8} {node : ssa.LitNode}
     rw [← Result.ok_injective run]
     rfl
 
-private theorem default_node_grows {default : Option beam.BeamArg} {mc : ModCtx} {old new : Pool}
+private def DefaultRoots (defaults : alloc.vec.Vec (Option U32)) (size : Nat) : Prop :=
+  ∀ root, some root ∈ defaults.val → root.val < size
+
+private abbrev RecordRows := alloc.vec.Vec ssa.SsaRecordDef
+private abbrev ModuleRows := Slice ModCtx
+
+private def RecordDefaultsWithin (records : RecordRows) (size : Nat) : Prop :=
+  ∀ row ∈ records.val, DefaultRoots row.field_defaults size
+
+private theorem pushed_default_roots {defaults next : alloc.vec.Vec (Option U32)}
+    {value : Option U32} {size : Nat} (prior : DefaultRoots defaults size)
+    (bounded : ∀ root, value = some root → root.val < size)
+    (run : alloc.vec.Vec.push defaults value = ok next) : DefaultRoots next size := by
+  intro root member
+  rw [push_ok _ _ _ run, List.mem_append, List.mem_singleton] at member
+  exact member.elim (prior root) (fun equal => bounded root equal.symm)
+
+private theorem default_node_bounds {default : Option beam.BeamArg} {mc : ModCtx} {old new : Pool}
     {r : core.result.Result (Option U32) CompileError}
-    (run : default_node default mc old = ok (r, new)) : PoolGrowth old new := by
+    (roots : RootsWithin mc.lit_map old.val.length)
+    (run : default_node default mc old = ok (r, new)) :
+    PoolGrowth old new ∧ (∀ root, r = .Ok (some root) → root.val < new.val.length) := by
   have unchanged (result : core.result.Result (Option U32) CompileError)
-      (same : ok (result, old) = ok (r, new)) : PoolGrowth old new := by
-    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective same)
-    exact pool_growth_refl _
-  have appended (result : core.result.Result (Option U32) CompileError) {node : ssa.LitNode}
-      {pool : Pool} (pushed : alloc.vec.Vec.push old node = ok pool)
-      (leaf : literalChildren node = []) (same : ok (result, pool) = ok (r, new)) :
-      PoolGrowth old new := by
-    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective same)
+      (bounded : ∀ root, result = .Ok (some root) → root.val < old.val.length)
+      (same : ok (result, old) = ok (r, new)) :
+      PoolGrowth old new ∧ (∀ root, r = .Ok (some root) → root.val < new.val.length) := by
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective same)
+    exact ⟨pool_growth_refl _, bounded⟩
+  have appended {node : ssa.LitNode} {pool : Pool} {last : Usize}
+      (pushed : alloc.vec.Vec.push old node = ok pool) (leaf : literalChildren node = [])
+      (offset : pool.len - 1#usize = ok last)
+      (same : ok (.Ok (some (UScalar.cast .U32 last)), pool) = ok (r, new)) :
+      PoolGrowth old new ∧ (∀ root, r = .Ok (some root) → root.val < new.val.length) := by
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective same)
     have contents := push_ok _ _ _ pushed
     have growth : old.val.length ≤ pool.val.length := by
       rw [contents, List.length_append]
       exact Nat.le_add_right ..
-    refine ⟨growth, ?_⟩
-    intro closed value member child edge
-    rw [contents, List.mem_append, List.mem_singleton] at member
-    rcases member with existing | rfl
-    · exact (closed value existing child edge).trans_le growth
-    · simp [leaf] at edge
+    refine ⟨⟨growth, ?_⟩, ?_⟩
+    · intro closed value member child edge
+      rw [contents, List.mem_append, List.mem_singleton] at member
+      rcases member with existing | rfl
+      · exact (closed value existing child edge).trans_le growth
+      · simp [leaf] at edge
+    · intro root eq
+      obtain rfl := Option.some.inj (core.result.Result.Ok.inj eq).symm
+      rw [UScalar.cast_val_eq]
+      have subtraction := UScalar.sub_equiv pool.len 1#usize
+      rw [offset] at subtraction
+      have length : pool.val.length = last.val + 1 := subtraction.2.1
+      exact (Nat.mod_le ..).trans_lt (by omega)
   cases default with
-  | none => exact unchanged _ run
+  | none => exact unchanged _ (fun _ eq => by cases eq) run
   | some arg =>
     cases arg <;> simp only [default_node, lift, bind_ok] at run
     case LiteralInt | BigInt =>
       obtain ⟨_, made, run⟩ := (bind_eq_ok _ _ _).mp run
       obtain ⟨_, pushed, run⟩ := (bind_eq_ok _ _ _).mp run
-      obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
-      apply appended _ pushed _ run
+      obtain ⟨_, offset, run⟩ := (bind_eq_ok _ _ _).mp run
+      apply appended pushed _ offset run
       first | exact integer_node_leaf made | exact bigint_node_leaf made
     case Atom =>
       obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
       obtain ⟨_, pushed, run⟩ := (bind_eq_ok _ _ _).mp run
-      obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
-      exact appended _ pushed rfl run
+      obtain ⟨_, offset, run⟩ := (bind_eq_ok _ _ _).mp run
+      exact appended pushed rfl offset run
     case FloatBits | Nil =>
       obtain ⟨_, pushed, run⟩ := (bind_eq_ok _ _ _).mp run
-      obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
-      exact appended _ pushed rfl run
+      obtain ⟨_, offset, run⟩ := (bind_eq_ok _ _ _).mp run
+      exact appended pushed rfl offset run
+    case LiteralRef =>
+      obtain ⟨_, read, run⟩ := (bind_eq_ok _ _ _).mp run
+      refine unchanged _ (fun root eq => ?_) run
+      obtain rfl := Option.some.inj (core.result.Result.Ok.inj eq).symm
+      obtain ⟨present, slot⟩ := vidx_ok _ _ _ read
+      exact roots _ (slot ▸ List.getElem_mem present)
     all_goals
       obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
-      exact unchanged _ run
+      exact unchanged _ (fun _ eq => by cases eq) run
 
-private theorem lowered_record_grows {r : beam.NativeRecordDef} {mc : ModCtx} {old new : Pool}
+private theorem lowered_record_bounds {r : beam.NativeRecordDef} {mc : ModCtx} {old new : Pool}
     {result : core.result.Result BeamcCore.Opt.ssa.SsaRecordDef CompileError}
-    (run : lower_record r mc old = ok (result, new)) : PoolGrowth old new := by
+    (roots : RootsWithin mc.lit_map old.val.length)
+    (run : lower_record r mc old = ok (result, new)) :
+    PoolGrowth old new ∧
+      (∀ row, result = .Ok row → DefaultRoots row.field_defaults new.val.length) := by
   unfold lower_record lower_record_loop at run
   refine loop_success _ (fun (c : Pool × Ids × alloc.vec.Vec (Option U32) × Usize) =>
-    PoolGrowth old c.1) (fun res => PoolGrowth old res.2) ?_ ?_ _ _ (pool_growth_refl _) run
-  · rintro ⟨pool, atoms, defaults, i⟩ next inv step
+    PoolGrowth old c.1 ∧ DefaultRoots c.2.2.1 c.1.val.length)
+    (fun res => PoolGrowth old res.2 ∧
+      ∀ row, res.1 = .Ok row → DefaultRoots row.field_defaults res.2.val.length)
+    ?_ ?_ _ _ ⟨pool_growth_refl _, by simp [DefaultRoots, alloc.vec.Vec.with_capacity]⟩ run
+  · rintro ⟨pool, atoms, defaults, i⟩ next ⟨growth, bounded⟩ step
     simp only [lower_record_loop.body] at step
     split at step
     · split at step
@@ -1114,17 +1680,21 @@ private theorem lowered_record_grows {r : beam.NativeRecordDef} {mc : ModCtx} {o
         | Ok value =>
           change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue value)) _ = _ at step
           rw [bind_ok] at step
-          obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+          obtain ⟨_, pushed, step⟩ := (bind_eq_ok _ _ _).mp step
           obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
           obtain rfl := (ControlFlow.cont.inj (Result.ok_injective step)).symm
-          exact pool_growth_trans inv (default_node_grows lowered)
+          obtain ⟨increased, root⟩ := default_node_bounds
+            (fun _ member => (roots _ member).trans_le growth.1) lowered
+          exact ⟨pool_growth_trans growth increased,
+            pushed_default_roots (fun _ member => (bounded _ member).trans_le increased.1)
+              (fun id eq => root id (congrArg core.result.Result.Ok eq)) pushed⟩
       · simp only [lift, bind_ok] at step
         obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
         cases Result.ok_injective step
     · simp only [lift, bind_ok] at step
       obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
       cases Result.ok_injective step
-  · rintro ⟨pool, atoms, defaults, i⟩ out inv step
+  · rintro ⟨pool, atoms, defaults, i⟩ out ⟨growth, bounded⟩ step
     simp only [lower_record_loop.body] at step
     split at step
     · split at step
@@ -1139,7 +1709,9 @@ private theorem lowered_record_grows {r : beam.NativeRecordDef} {mc : ModCtx} {o
           simp [core.result.Result.Insts.CoreOpsTry.branch,
             core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual, bind_ok] at step
           subst out
-          exact pool_growth_trans inv (default_node_grows lowered)
+          have increased := (default_node_bounds
+            (fun _ member => (roots _ member).trans_le growth.1) lowered).1
+          exact ⟨pool_growth_trans growth increased, fun _ impossible => by cases impossible⟩
         | Ok value =>
           change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue value)) _ = _ at step
           rw [bind_ok] at step
@@ -1149,23 +1721,24 @@ private theorem lowered_record_grows {r : beam.NativeRecordDef} {mc : ModCtx} {o
       · simp only [lift, bind_ok] at step
         obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
         obtain rfl := (ControlFlow.done.inj (Result.ok_injective step)).symm
-        exact inv
+        exact ⟨growth, fun _ eq => (core.result.Result.Ok.inj eq) ▸ bounded⟩
     · simp only [lift, bind_ok] at step
       obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
       obtain rfl := (ControlFlow.done.inj (Result.ok_injective step)).symm
-      exact inv
+      exact ⟨growth, fun _ eq => (core.result.Result.Ok.inj eq) ▸ bounded⟩
 
-private abbrev RecordRows := alloc.vec.Vec BeamcCore.Opt.ssa.SsaRecordDef
-private abbrev ModuleRows := Slice ModCtx
-
-private theorem lowered_module_records_grows {m : beam.BeamModule} {ctx : ModCtx} {old new : Pool}
+private theorem lowered_module_records_bounds {m : beam.BeamModule} {ctx : ModCtx} {old new : Pool}
     {records output : RecordRows} {result : core.result.Result Unit CompileError}
+    (roots : RootsWithin ctx.lit_map old.val.length)
+    (prior : RecordDefaultsWithin records old.val.length)
     (run : lower_module_records m ctx old records = ok (result, new, output)) :
-    PoolGrowth old new := by
+    PoolGrowth old new ∧ RecordDefaultsWithin output new.val.length := by
   unfold lower_module_records lower_module_records_loop at run
-  refine loop_success _ (fun (c : Pool × RecordRows × Usize) => PoolGrowth old c.1)
-    (fun res => PoolGrowth old res.2.1) ?_ ?_ _ _ (pool_growth_refl _) run
-  · rintro ⟨pool, rows, i⟩ next inv step
+  refine loop_success _ (fun (c : Pool × RecordRows × Usize) =>
+    PoolGrowth old c.1 ∧ RecordDefaultsWithin c.2.1 c.1.val.length)
+    (fun res => PoolGrowth old res.2.1 ∧ RecordDefaultsWithin res.2.2 res.2.1.val.length)
+    ?_ ?_ _ _ ⟨pool_growth_refl _, prior⟩ run
+  · rintro ⟨pool, rows, i⟩ next ⟨growth, bounded⟩ step
     simp only [lower_module_records_loop.body] at step
     split at step
     · obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
@@ -1177,12 +1750,19 @@ private theorem lowered_module_records_grows {m : beam.BeamModule} {ctx : ModCtx
       | Ok value =>
         change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue value)) _ = _ at step
         rw [bind_ok] at step
-        obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨_, pushed, step⟩ := (bind_eq_ok _ _ _).mp step
         obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
         obtain rfl := (ControlFlow.cont.inj (Result.ok_injective step)).symm
-        exact pool_growth_trans inv (lowered_record_grows lowered)
+        obtain ⟨increased, defaults⟩ := lowered_record_bounds
+          (fun _ member => (roots _ member).trans_le growth.1) lowered
+        refine ⟨pool_growth_trans growth increased, ?_⟩
+        intro row member
+        rw [push_ok _ _ _ pushed, List.mem_append, List.mem_singleton] at member
+        rcases member with existing | rfl
+        · exact fun _ edge => (bounded row existing _ edge).trans_le increased.1
+        · exact defaults _ rfl
     · cases Result.ok_injective step
-  · rintro ⟨pool, rows, i⟩ out inv step
+  · rintro ⟨pool, rows, i⟩ out ⟨growth, bounded⟩ step
     simp only [lower_module_records_loop.body] at step
     split at step
     · obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
@@ -1192,7 +1772,10 @@ private theorem lowered_module_records_grows {m : beam.BeamModule} {ctx : ModCtx
         simp [core.result.Result.Insts.CoreOpsTry.branch,
           core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual, bind_ok] at step
         subst out
-        exact pool_growth_trans inv (lowered_record_grows lowered)
+        have increased := (lowered_record_bounds
+          (fun _ member => (roots _ member).trans_le growth.1) lowered).1
+        exact ⟨pool_growth_trans growth increased,
+          fun row member root edge => (bounded row member root edge).trans_le increased.1⟩
       | Ok value =>
         change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue value)) _ = _ at step
         rw [bind_ok] at step
@@ -1200,13 +1783,15 @@ private theorem lowered_module_records_grows {m : beam.BeamModule} {ctx : ModCtx
         obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
         cases Result.ok_injective step
     · obtain rfl := (ControlFlow.done.inj (Result.ok_injective step)).symm
-      exact inv
+      exact ⟨growth, bounded⟩
 
-private theorem resolved_row_roots {m : beam.BeamModule} {exports deferred : Slice (U64 × U32)}
+private theorem resolved_row_bounds {m : beam.BeamModule} {exports deferred : Slice (U64 × U32)}
     {ctx updated : ModCtx} {old new : Pool} {records output : RecordRows}
     {result : core.result.Result Unit CompileError}
+    (roots : RootsWithin ctx.lit_map old.val.length)
+    (prior : RecordDefaultsWithin records old.val.length)
     (run : resolve_module_tables_row m exports deferred ctx old records = ok (result, updated, new, output)) :
-    updated.lit_map = ctx.lit_map ∧ PoolGrowth old new := by
+    updated.lit_map = ctx.lit_map ∧ PoolGrowth old new ∧ RecordDefaultsWithin output new.val.length := by
   unfold resolve_module_tables_row at run
   obtain ⟨r, _, run⟩ := (bind_eq_ok _ _ _).mp run
   cases r with
@@ -1214,27 +1799,29 @@ private theorem resolved_row_roots {m : beam.BeamModule} {exports deferred : Sli
     simp [core.result.Result.Insts.CoreOpsTry.branch,
       core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual, bind_ok] at run
     obtain ⟨_, rfl, rfl, rfl⟩ := run
-    exact ⟨rfl, pool_growth_refl _⟩
+    exact ⟨rfl, pool_growth_refl _, prior⟩
   | Ok value =>
     simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run
     obtain ⟨⟨_, _, _⟩, lowered, run⟩ := (bind_eq_ok _ _ _).mp run
     obtain ⟨_, tail⟩ := Prod.mk.inj (Result.ok_injective run)
     obtain ⟨ctxEq, tail⟩ := Prod.mk.inj tail
-    obtain ⟨poolEq, _⟩ := Prod.mk.inj tail
-    subst updated new
-    exact ⟨rfl, lowered_module_records_grows lowered⟩
+    obtain ⟨poolEq, rowsEq⟩ := Prod.mk.inj tail
+    subst updated new output
+    exact ⟨rfl, lowered_module_records_bounds (ctx := { ctx with imports := value }) roots prior lowered⟩
 
 private theorem resolved_table_bounds {prog : BeamcCore.Lift.beam.BeamProgram} {exports deferred : Slice (U64 × U32)}
     {mods updated : ModuleRows} {old new : Pool} {records : RecordRows}
     (bounded : ModuleRoots mods.val old.val.length)
     (run : resolve_module_tables prog exports deferred mods old = ok (.Ok records, updated, new)) :
-    ModuleRoots updated.val new.val.length ∧ PoolGrowth old new := by
+    ModuleRoots updated.val new.val.length ∧ PoolGrowth old new ∧ RecordDefaultsWithin records new.val.length := by
   unfold resolve_module_tables resolve_module_tables_loop at run
   refine (loop_success _ (fun (c : ModuleRows × Pool × RecordRows × Usize) =>
-    ModuleRoots c.1.val c.2.1.val.length ∧ PoolGrowth old c.2.1)
+    ModuleRoots c.1.val c.2.1.val.length ∧ PoolGrowth old c.2.1 ∧
+      RecordDefaultsWithin c.2.2.1 c.2.1.val.length)
     (fun (res : core.result.Result RecordRows CompileError × ModuleRows × Pool) =>
-      ∀ r, res.1 = .Ok r → ModuleRoots res.2.1.val res.2.2.val.length ∧ PoolGrowth old res.2.2)
-    ?_ ?_ _ _ ⟨bounded, pool_growth_refl _⟩ run) records rfl
+      ∀ r, res.1 = .Ok r → ModuleRoots res.2.1.val res.2.2.val.length ∧ PoolGrowth old res.2.2 ∧
+        RecordDefaultsWithin r res.2.2.val.length)
+    ?_ ?_ _ _ ⟨bounded, pool_growth_refl _, by simp [RecordDefaultsWithin, alloc.vec.Vec.new]⟩ run) records rfl
   · rintro ⟨mods, pool, rows, i⟩ next inv step
     simp only [resolve_module_tables_loop.body] at step
     split at step
@@ -1251,8 +1838,9 @@ private theorem resolved_table_bounds {prog : BeamcCore.Lift.beam.BeamProgram} {
         obtain ⟨before, fetched, indexed⟩ := (bind_eq_ok _ _ _).mp indexed
         obtain ⟨inside, read⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ fetched
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective indexed)
-        obtain ⟨same, growth⟩ := resolved_row_roots lowered
-        refine ⟨?_, pool_growth_trans inv.2 growth⟩
+        have present : before ∈ mods.val := read ▸ List.getElem_mem inside
+        obtain ⟨same, growth, defaults⟩ := resolved_row_bounds (inv.1 before present) inv.2.2 lowered
+        refine ⟨?_, pool_growth_trans inv.2.1 growth, defaults⟩
         intro context member root rooted
         change context ∈ (mods.set i mc).val at member
         rw [Slice.set_val_eq] at member
@@ -1261,7 +1849,6 @@ private theorem resolved_table_bounds {prog : BeamcCore.Lift.beam.BeamProgram} {
         · subst j
           rw [List.getElem?_set_self inside] at atIndex
           obtain rfl := Option.some.inj atIndex
-          have present : before ∈ mods.val := read ▸ List.getElem_mem inside
           exact (inv.1 before present root (same ▸ rooted)).trans_le growth.1
         · rw [List.getElem?_set_ne equal] at atIndex
           exact (inv.1 context (List.mem_of_getElem? atIndex) root rooted).trans_le growth.1
@@ -1269,6 +1856,7 @@ private theorem resolved_table_bounds {prog : BeamcCore.Lift.beam.BeamProgram} {
     simp only [resolve_module_tables_loop.body] at step
     split at step
     · obtain rfl := (ControlFlow.done.inj (Result.ok_injective step)).symm
+      obtain rfl := (core.result.Result.Ok.inj success).symm
       exact inv
     · obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
       obtain ⟨⟨_, _⟩, _, step⟩ := (bind_eq_ok _ _ _).mp step
@@ -1287,10 +1875,8 @@ resolution and native-record default lowering. -/
 theorem prepared_literal_arena_bounds {prog : BeamcCore.Lift.beam.BeamProgram} {plan : LiftPlan}
     {deferOnLoad : Bool} (prepared : lift_prepare_with_on_load prog deferOnLoad = ok (.Ok plan)) :
     (∀ ctx ∈ plan.ctx.mods.val, ∀ root ∈ ctx.lit_map.val, root.val < plan.literals.val.length) ∧
-      ((∀ collector bases decoded after,
-          collect_input_modules prog collector = ok (.Ok (bases, decoded), after) →
-          ∀ group ∈ decoded.val, ∀ term ∈ group.val, DecodedChildrenWithin term) →
-        ChildrenWithin plan.literals.val) := by
+      ChildrenWithin plan.literals.val ∧
+      RecordDefaultsWithin plan.records plan.literals.val.length := by
   unfold lift_prepare_with_on_load at prepared
   simp only [lift, bind_ok] at prepared
   obtain ⟨_, _, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
@@ -1344,35 +1930,31 @@ theorem prepared_literal_arena_bounds {prog : BeamcCore.Lift.beam.BeamProgram} {
             change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue records)) _ = _ at prepared
             rw [bind_ok] at prepared
             obtain rfl := (core.result.Result.Ok.inj (Result.ok_injective prepared)).symm
-            obtain ⟨roots, growth⟩ := resolved_table_bounds original resolve
-            refine ⟨roots, fun children => growth.2 (originalChildren ?_ ?_)⟩
+            obtain ⟨roots, growth, defaults⟩ := resolved_table_bounds original resolve
+            refine ⟨roots, growth.2 (originalChildren ?_ ?_), defaults⟩
             · simp [ChildrenWithin, ChildrenBelow, alloc.vec.Vec.new]
-            · simpa only [BeamcProofs.Ssa.deref_val] using children _ _ _ _ collect
+            · have bounded := collected_input_property (fun _ _ => decoded_children_in_bounds) collect
+              simpa only [BeamcProofs.Ssa.deref_val] using bounded
 
-/-- A child-bound theorem for successful ETF decoding lifts through
-both modes of production preparation to every child in the finished pool. -/
+/-- Each child in the prepared arena refers to a node of that arena. -/
 theorem prepared_literal_children {prog : BeamcCore.Lift.beam.BeamProgram} {plan : LiftPlan}
-    {deferOnLoad : Bool} (prepared : lift_prepare_with_on_load prog deferOnLoad = ok (.Ok plan))
-    (decoderChildren : ∀ bytes term, beam.etf.decode_etf bytes = ok (.Ok term) →
-      DecodedChildrenWithin term) :
+    {deferOnLoad : Bool} (prepared : lift_prepare_with_on_load prog deferOnLoad = ok (.Ok plan)) :
     ChildrenWithin plan.literals.val :=
-  (prepared_literal_arena_bounds prepared).2 fun _ _ _ _ collect =>
-    collected_input_property decoderChildren collect
+  (prepared_literal_arena_bounds prepared).2.1
 
 /-- The prepared arena's child bounds use the literal base of the
 production emitter when its pool length is representable as U32. -/
 theorem prepared_literal_children_at_base
     {prog : BeamcCore.Lift.beam.BeamProgram} {plan : LiftPlan} {deferOnLoad : Bool}
     (prepared : lift_prepare_with_on_load prog deferOnLoad = ok (.Ok plan))
-    (decoderChildren : ∀ bytes term, beam.etf.decode_etf bytes = ok (.Ok term) →
-      DecodedChildrenWithin term) (fits : plan.literals.val.length < 2 ^ 32)
+    (fits : plan.literals.val.length < 2 ^ 32)
     {node : ssa.LitNode} (member : node ∈ plan.literals.val)
     {child : U32} (edge : child ∈ literalChildren node) :
     child.val < (UScalar.cast .U32 plan.literals.len).val := by
   rw [UScalar.cast_val_eq]
   change child.val < plan.literals.val.length % 2 ^ 32
   rw [Nat.mod_eq_of_lt fits]
-  exact prepared_literal_children prepared decoderChildren node member child edge
+  exact prepared_literal_children prepared node member child edge
 
 /-- Every literal map of a successfully prepared production program
 refers inside the prepared arena. -/
@@ -1381,5 +1963,14 @@ theorem prepared_module_roots {prog : BeamcCore.Lift.beam.BeamProgram} {plan : L
     (member : ctx ∈ plan.ctx.mods.val) :
     ∀ root ∈ ctx.lit_map.val, root.val < plan.literals.val.length :=
   (prepared_literal_arena_bounds prepared).1 ctx member
+
+/-- Every native-record default in the production plan refers inside its
+final literal arena, including defaults that reuse a module literal root. -/
+theorem prepared_record_defaults {prog : BeamcCore.Lift.beam.BeamProgram} {plan : LiftPlan} {deferOnLoad : Bool}
+    (prepared : lift_prepare_with_on_load prog deferOnLoad = ok (.Ok plan))
+    {row : ssa.SsaRecordDef} (selected : row ∈ plan.records.val)
+    {root : U32} (value : some root ∈ row.field_defaults.val) :
+    root.val < plan.literals.val.length :=
+  (prepared_literal_arena_bounds prepared).2.2 row selected root value
 
 end BeamcProofs.Sim.BeamToSsa.LiftLiteralArena
