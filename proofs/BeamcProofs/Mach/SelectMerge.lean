@@ -25,11 +25,11 @@ private theorem cloneReference (op : mach.SymRef) : mach.SymRef.Insts.CoreCloneC
 private theorem cloneFloatBin (op : mach.FloatBin) : mach.FloatBin.Insts.CoreCloneClone.clone op = ok op := by
   cases op <;> rfl
 
-private theorem cloneOp (op : mach.MachOp) : mach.MachOp.Insts.CoreCloneClone.clone op = ok op := by
+theorem cloneOp (op : mach.MachOp) : mach.MachOp.Insts.CoreCloneClone.clone op = ok op := by
   cases op <;> simp [mach.MachOp.Insts.CoreCloneClone.clone, cloneAlu, cloneShift, cloneCond,
     cloneSymbol, cloneReference, cloneFloatBin, bind_ok, lift]
 
-private theorem mergeIndexNext {i next : Usize} (advance : i + 1#usize = ok next) :
+theorem mergeIndexNext {i next : Usize} (advance : i + 1#usize = ok next) :
     next.val = i.val + 1 := by
   have arithmetic := UScalar.add_equiv i 1#usize
   rw [advance] at arithmetic

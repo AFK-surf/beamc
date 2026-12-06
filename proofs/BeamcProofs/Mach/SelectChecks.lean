@@ -2,22 +2,109 @@ import BeamcProofs.Mach.SelectFunction
 
 namespace BeamcProofs.Mach.SelectRefinement
 
-open Aeneas Aeneas.Std Result
+open Aeneas Aeneas.Std Result ControlFlow
 open BeamcCore.Mach BeamcCore.Opt beamc_core
-open BeamcProofs.Ssa (bind_eq_ok)
-open BeamcProofs.Sim (MState IsGpr machLTS effOp effAluRI)
+open BeamcProofs.Ssa (bind_eq_ok push_ok)
+open BeamcProofs.Opt.Escape (loop_success)
+open BeamcProofs.Sim (MState IsGpr MachStep LabelAt machLTS effOp effAluRI)
 open BeamcProofs.Spec.Mach (Star)
 open BeamcProofs.Sim.SsaToMach.MachLowerMoves (parallel_move_extension)
+
+private theorem coldRegsAppend {before after : alloc.vec.Vec mach.MachOp}
+    {regs : Slice U8} {offsets : Slice I32} {sp : U8} {save : Bool}
+    (run : mach.emit_cold_regs_into before regs offsets sp save = ok after) :
+    ∃ rows, after.val = before.val ++ rows := by
+  let body := fun (v, i) => mach.emit_cold_regs_into_loop.body regs offsets sp save v i
+  let I := fun s : alloc.vec.Vec mach.MachOp × Usize =>
+    ∃ rows, s.1.val = before.val ++ rows
+  refine loop_success body I (fun v => ∃ rows, v.val = before.val ++ rows) ?_ ?_
+    (before, 0#usize) after ⟨[], by simp⟩ run
+  · rintro ⟨v, i⟩ ⟨next, j⟩ ⟨rows, priorRows⟩ step
+    simp only [body, mach.emit_cold_regs_into_loop.body] at step
+    split at step
+    · obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨op, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨out, push, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      cases Result.ok_injective step
+      exact ⟨rows ++ [op], by rw [push_ok _ _ _ push, priorRows, List.append_assoc]⟩
+    · cases Result.ok_injective step
+  · rintro ⟨v, i⟩ next ⟨rows, priorRows⟩ step
+    simp only [body, mach.emit_cold_regs_into_loop.body] at step
+    split at step
+    · obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      cases Result.ok_injective step
+    · cases Result.ok_injective step
+      exact ⟨rows, priorRows⟩
+
+private theorem rtArgsAppend {before after : alloc.vec.Vec mach.MachOp}
+    {args : Slice mach.RtArg} {registers : Slice U8} {regs : mach.MoveRegs}
+    {skipDef : Slice Bool} {consts : Slice (Option U64)} {skipCtx : Bool}
+    (run : mach.emit_rt_args_tail before args registers regs skipDef consts skipCtx = ok after) :
+    ∃ rows, after.val = before.val ++ rows := by
+  let body := fun (v, i) =>
+    mach.emit_rt_args_tail_loop.body args registers regs skipDef consts skipCtx v i
+  let I := fun s : alloc.vec.Vec mach.MachOp × Usize =>
+    ∃ rows, s.1.val = before.val ++ rows
+  refine loop_success body I (fun v => ∃ rows, v.val = before.val ++ rows) ?_ ?_
+    (before, 0#usize) after ⟨[], by simp⟩ run
+  · rintro ⟨v, i⟩ ⟨next, j⟩ ⟨rows, priorRows⟩ step
+    simp only [body, mach.emit_rt_args_tail_loop.body] at step
+    split at step
+    · obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨op, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨out, pushed, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      cases Result.ok_injective step
+      cases op with
+      | none =>
+        cases Result.ok_injective pushed
+        exact ⟨rows, priorRows⟩
+      | some op =>
+        exact ⟨rows ++ [op], by rw [push_ok _ _ _ pushed, priorRows, List.append_assoc]⟩
+    · cases Result.ok_injective step
+  · rintro ⟨v, i⟩ next ⟨rows, priorRows⟩ step
+    simp only [body, mach.emit_rt_args_tail_loop.body] at step
+    split at step
+    · obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      cases Result.ok_injective step
+    · cases Result.ok_injective step
+      exact ⟨rows, priorRows⟩
 
 private def KeepsHot (s out : mach.Sel) : Prop :=
   out.ops = s.ops ∧ out.in_cold = true
 
 private theorem coldEmit {s out : mach.Sel} {op : mach.MachOp}
-    (cold : s.in_cold = true) (run : mach.emit s op = ok out) : KeepsHot s out := by
+    (cold : s.in_cold = true) (run : mach.emit s op = ok out) :
+    KeepsHot s out ∧ out.cold.val = s.cold.val ++ [op] := by
+  have emitRun : mach.emit_mach_op (emission s) op = ok (emission out) := by
+    simp only [mach.emit, cold, ite_true] at run
+    obtain ⟨⟨rows, used⟩, emitted, finish⟩ := (bind_eq_ok _ _ _).mp run
+    cases Result.ok_injective finish
+    simp [mach.emit_mach_op, emission, cold, emitted, bind_ok]
+  have rows := (emit_mach_op_append emitRun).2
+  change (if s.in_cold then
+    out.ops.val = s.ops.val ∧ out.cold.val = s.cold.val ++ [op]
+    else out.ops.val = s.ops.val ++ [op] ∧ out.cold.val = s.cold.val) at rows
+  simp only [cold, ite_true] at rows
   simp only [mach.emit, cold, ite_true] at run
   obtain ⟨⟨_, _⟩, _, finish⟩ := (bind_eq_ok _ _ _).mp run
   cases Result.ok_injective finish
-  exact ⟨rfl, rfl⟩
+  exact ⟨⟨rfl, rfl⟩, rows.2⟩
 
 private theorem hotEmitKeepsCold {s out : mach.Sel} {op : mach.MachOp}
     (hot : s.in_cold = false) (run : mach.emit s op = ok out) : out.cold = s.cold := by
@@ -27,15 +114,17 @@ private theorem hotEmitKeepsCold {s out : mach.Sel} {op : mach.MachOp}
   rfl
 
 private theorem coldRegisters {s out : mach.Sel} {regs : Slice U8} {save : Bool}
-    (cold : s.in_cold = true) (run : mach.emit_cold_regs s regs save = ok out) : KeepsHot s out := by
+    (cold : s.in_cold = true) (run : mach.emit_cold_regs s regs save = ok out) :
+    KeepsHot s out ∧ ∃ rows, out.cold.val = s.cold.val ++ rows := by
   simp only [mach.emit_cold_regs, cold, ite_true] at run
-  obtain ⟨_, _, finish⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨_, regsRun, finish⟩ := (bind_eq_ok _ _ _).mp run
   cases Result.ok_injective finish
-  exact ⟨rfl, rfl⟩
+  exact ⟨⟨rfl, rfl⟩, coldRegsAppend regsRun⟩
 
 private theorem coldArguments {s out : mach.Sel} {args : Slice mach.RtArg} {skip : Bool}
     (cold : s.in_cold = true)
-    (run : mach.prepare_rt_args_inner s args skip = ok (core.result.Result.Ok (), out)) : KeepsHot s out := by
+    (run : mach.prepare_rt_args_inner s args skip = ok (core.result.Result.Ok (), out)) :
+    KeepsHot s out ∧ ∃ rows, out.cold.val = s.cold.val ++ rows := by
   simp only [mach.prepare_rt_args_inner] at run
   split at run
   · obtain ⟨_, _, finish⟩ := (bind_eq_ok _ _ _).mp run
@@ -55,14 +144,16 @@ private theorem coldArguments {s out : mach.Sel} {args : Slice mach.RtArg} {skip
       change moved.ops = s.ops at ops
       obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
       simp only [movedCold, ite_true] at run
-      obtain ⟨_, _, finish⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨_, tailRun, finish⟩ := (bind_eq_ok _ _ _).mp run
       cases Result.ok_injective finish
-      exact ⟨ops, rfl⟩
+      obtain ⟨copies, copied⟩ := h.2
+      obtain ⟨args, appended⟩ := rtArgsAppend tailRun
+      exact ⟨⟨ops, rfl⟩, copies ++ args, by rw [appended, copied.1, List.append_assoc]⟩
 
 private theorem coldCall {s out : mach.Sel} {sym : mach.RtSym} {args : Slice mach.RtArg} {point : U32}
     (ordinary : mach.RtSym.Insts.CoreCmpPartialEqRtSym.eq sym .ApplyMfa = ok false)
     (cold : s.in_cold = true) (run : mach.call_rt s sym args point = ok (core.result.Result.Ok (), out)) :
-    KeepsHot s out := by
+    KeepsHot s out ∧ ∃ setup, out.cold.val = s.cold.val ++ setup ++ [.CallRt sym point] := by
   simp only [mach.call_rt, ordinary, bind_ok, Bool.false_eq_true, ite_false] at run
   obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨⟨result, ready⟩, argsRun, run⟩ := (bind_eq_ok _ _ _).mp run
@@ -82,15 +173,17 @@ private theorem coldCall {s out : mach.Sel} {sym : mach.RtSym} {args : Slice mac
     change (do let next ← mach.emit ready (.CallRt sym point); ok (core.result.Result.Ok (), next)) = _ at run
     obtain ⟨_, emitted, finish⟩ := (bind_eq_ok _ _ _).mp run
     cases Result.ok_injective finish
-    obtain ⟨ops, mode⟩ := coldArguments cold argsRun
-    obtain ⟨more, mode⟩ := coldEmit mode emitted
-    exact ⟨more.trans ops, mode⟩
+    obtain ⟨⟨ops, mode⟩, setup, argsRows⟩ := coldArguments cold argsRun
+    obtain ⟨⟨more, mode⟩, callRows⟩ := coldEmit mode emitted
+    exact ⟨⟨more.trans ops, mode⟩, setup, by rw [callRows, argsRows]⟩
 
-private theorem coldRuntimeReturnsHot {s out : mach.Sel} {sym : mach.RtSym} {args : Slice mach.RtArg}
+private theorem coldRuntimeRows {s out : mach.Sel} {sym : mach.RtSym} {args : Slice mach.RtArg}
     {slow back point : U32}
     (ordinary : mach.RtSym.Insts.CoreCmpPartialEqRtSym.eq sym .ApplyMfa = ok false)
     (run : mach.sel_cold_runtime s sym args slow back point = ok (core.result.Result.Ok (), out)) :
-    out.ops = s.ops ∧ out.in_cold = false := by
+    out.ops = s.ops ∧ out.in_cold = false ∧
+      ∃ setup restores, out.cold.val =
+        s.cold.val ++ [.Label slow] ++ setup ++ [.CallRt sym point] ++ restores ++ [.Jmp back] := by
   unfold mach.sel_cold_runtime at run
   obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
@@ -119,11 +212,14 @@ private theorem coldRuntimeReturnsHot {s out : mach.Sel} {sym : mach.RtSym} {arg
     obtain ⟨_, jumpRun, finish⟩ := (bind_eq_ok _ _ _).mp run
     cases Result.ok_injective finish
     have atSlow := coldEmit rfl labelledRun
-    have saved := coldRegisters atSlow.2 saveRun
-    have called := coldCall ordinary saved.2 callRun
-    have restored := coldRegisters called.2 restoreRun
-    have back := coldEmit restored.2 jumpRun
-    exact ⟨back.1.trans (restored.1.trans (called.1.trans (saved.1.trans atSlow.1))), rfl⟩
+    obtain ⟨⟨saveHot, saveCold⟩, saves, saveRows⟩ := coldRegisters atSlow.1.2 saveRun
+    obtain ⟨⟨callHot, callCold⟩, args, callRows⟩ := coldCall ordinary saveCold callRun
+    obtain ⟨⟨restoreHot, restoreCold⟩, restores, restoreRows⟩ := coldRegisters callCold restoreRun
+    obtain ⟨⟨jumpHot, _⟩, jumpRows⟩ := coldEmit restoreCold jumpRun
+    refine ⟨jumpHot.trans (restoreHot.trans (callHot.trans (saveHot.trans atSlow.1.1))),
+      rfl, saves ++ args, restores, ?_⟩
+    rw [jumpRows, restoreRows, callRows, saveRows, atSlow.2]
+    simp only [List.append_assoc]
 
 def redsCheckOps (reds : U8) (debit : I32) (slow back : U32) : List mach.MachOp :=
   [.AluRI .Sub reds debit, .Jcc .Le slow, .Label back]
@@ -143,6 +239,16 @@ private theorem safepointKeepsCode {s out : mach.Sel} {point : U32}
   obtain ⟨_, _, finish⟩ := (bind_eq_ok _ _ _).mp run
   cases Result.ok_injective finish
   exact ⟨rfl, rfl, rfl⟩
+
+private theorem yieldOrdinary :
+    mach.RtSym.Insts.CoreCmpPartialEqRtSym.eq .Yield .ApplyMfa = ok false := by
+  unfold mach.RtSym.Insts.CoreCmpPartialEqRtSym.eq
+  change ok (decide ((0#isize : Isize) = 4#isize)) = ok false
+  apply congrArg Result.ok
+  apply decide_eq_false
+  intro equal
+  have atVal := congrArg (fun x : Isize => x.val) equal
+  scalar_tac
 
 /-- Production reduction checks perform the clamped debit, jump to the
     yield stub when required, and return to hot emission after that stub. -/
@@ -172,16 +278,7 @@ theorem sel_instr_reds_check {s out : mach.Sel} {cost : U32}
   obtain ⟨debitRows, debitHot, _⟩ := emit_hot_append numberedHot debitRun
   obtain ⟨branchRows, branchHot, _⟩ := emit_hot_append debitHot branchRun
   obtain ⟨backRows, _, _⟩ := emit_hot_append branchHot backRun
-  obtain ⟨kept, outHot⟩ := coldRuntimeReturnsHot (sym := .Yield)
-    (by unfold mach.RtSym.Insts.CoreCmpPartialEqRtSym.eq
-        change ok (decide (read_discriminant mach.RtSym.Yield =
-          read_discriminant mach.RtSym.ApplyMfa)) = ok false
-        change ok (decide ((0#isize : Isize) = 4#isize)) = ok false
-        apply congrArg Result.ok
-        apply decide_eq_false
-        intro equal
-        have atVal := congrArg (fun x : Isize => x.val) equal
-        scalar_tac) run
+  obtain ⟨kept, outHot, _⟩ := coldRuntimeRows yieldOrdinary run
   refine ⟨slow, back, point, args, atRejoin, ?_, outHot, ?_, run⟩
   · rw [kept, backRows, branchRows, debitRows, numbered.1, second.1, first.1]
     simp [redsCheckOps, List.append_assoc]
@@ -210,5 +307,199 @@ theorem reds_check_fast_path {s out : mach.Sel} {cost : U32} {m : MState}
   exact ⟨_, trace, pc, by
     simp [redsCheckOps, fragmentState, effOp, effAluRI, BeamcProofs.Sim.effAluRI3,
       BeamcProofs.Sim.aluVal, MState.adv, MState.setFlags, MState.set], outHot⟩
+
+def heapCheckPrep (ri : mach.RegInfo) (bytes : I32) : List mach.MachOp :=
+  [.Lea ri.s0 ri.heap bytes, .Load ri.s1 ri.ctx abi.CTX_OFF_HEAP_LIMIT, .CmpRR ri.s0 ri.s1]
+
+def heapCheckExceeds (ri : mach.RegInfo) (bytes : I32) (m : MState) : Bool :=
+  (m.mem.read64 (m.addr ri.ctx.val abi.CTX_OFF_HEAP_LIMIT)).ult (m.addr ri.heap.val bytes)
+
+/-- Both streams are those of the production check. The cold call retains its
+    complete setup and restore suffix, including the matching rejoin jump. -/
+theorem sel_instr_heap_check {s out : mach.Sel} {words : U32}
+    (hot : s.in_cold = false) (run : mach.sel_instr s (.HeapCheck words) = ok (.Ok (), out)) :
+    ∃ bytes slow back point setup restores,
+      8#i32 * UScalar.hcast .I32 words = ok bytes ∧
+      out.ops.val = s.ops.val ++ heapCheckPrep s.ri bytes ++ [.Jcc .Ugt slow, .Label back] ∧
+      out.cold.val = s.cold.val ++ [.Label slow] ++ setup ++
+        [.CallRt .GcAlloc point] ++ restores ++ [.Jmp back] ∧ out.in_cold = false := by
+  simp only [mach.sel_instr] at run
+  have signedCast : lift (UScalar.hcast .I32 words) = ok (UScalar.hcast .I32 words) := rfl
+  have wideCast : lift (UScalar.cast .U64 words) = ok (UScalar.cast .U64 words) := rfl
+  simp only [signedCast, wideCast, bind_ok] at run
+  obtain ⟨⟨slow, labelled⟩, labelRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨⟨back, rejoin⟩, rejoinRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨⟨point, numbered⟩, pointRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨bytes, amount, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨_, leaRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨_, loadRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨_, cmpRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨_, branchRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨_, backRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  have first := labelKeepsCode labelRun
+  have second := labelKeepsCode rejoinRun
+  have numbered := safepointKeepsCode pointRun
+  have numberedHot := numbered.2.1.trans (second.2.1.trans (first.2.1.trans hot))
+  obtain ⟨leaRows, leaHot, _⟩ := emit_hot_append numberedHot leaRun
+  obtain ⟨loadRows, loadHot, _⟩ := emit_hot_append leaHot loadRun
+  obtain ⟨cmpRows, cmpHot, _⟩ := emit_hot_append loadHot cmpRun
+  obtain ⟨branchRows, branchHot, _⟩ := emit_hot_append cmpHot branchRun
+  obtain ⟨backRows, _, _⟩ := emit_hot_append branchHot backRun
+  obtain ⟨kept, outHot, setup, restores, coldRows⟩ := coldRuntimeRows (sym := .GcAlloc)
+    (by unfold mach.RtSym.Insts.CoreCmpPartialEqRtSym.eq
+        change ok (decide ((1#isize : Isize) = 4#isize)) = ok false
+        apply congrArg Result.ok
+        apply decide_eq_false
+        intro equal
+        have atVal := congrArg (fun x : Isize => x.val) equal
+        scalar_tac) run
+  refine ⟨bytes, slow, back, point, setup, restores, amount, ?_, ?_, outHot⟩
+  · rw [kept, backRows, branchRows, cmpRows, loadRows, leaRows, numbered.1, second.1, first.1]
+    simp [heapCheckPrep, List.append_assoc]
+  · rw [coldRows, hotEmitKeepsCold branchHot backRun, hotEmitKeepsCold cmpHot branchRun,
+      hotEmitKeepsCold loadHot cmpRun, hotEmitKeepsCold leaHot loadRun,
+      hotEmitKeepsCold numberedHot leaRun, numbered.2.2, second.2.2, first.2.2]
+
+private theorem heapCheckCondition {ri : mach.RegInfo} {bytes : I32} {m : MState}
+    (distinct : ri.s0.val ≠ ri.s1.val) (ctxPreserved : ri.ctx.val ≠ ri.s0.val) :
+    (fragmentState m (heapCheckPrep ri bytes)).condition .Ugt =
+      some (heapCheckExceeds ri bytes m) := by
+  simp [heapCheckPrep, heapCheckExceeds, fragmentState, effOp, BeamcProofs.Sim.effCmp,
+    BeamcProofs.Sim.cmpCond, MState.adv, MState.load64, MState.addr, MState.condition,
+    MState.set, MState.setFlags, distinct, ctxPreserved]
+
+/-- With enough heap, execution reaches the end of the hot check.
+    The caller supplies the complete code suffix, including any cold stubs. -/
+theorem heap_check_fast_path {s out : mach.Sel} {words : U32} {bytes : I32}
+    {m : MState} {tail : List mach.MachOp}
+    (hot : s.in_cold = false) (run : mach.sel_instr s (.HeapCheck words) = ok (.Ok (), out))
+    (amount : 8#i32 * UScalar.hcast .I32 words = ok bytes)
+    (entry : m.pc = s.ops.val.length)
+    (heap : IsGpr s.ri.heap) (ctx : IsGpr s.ri.ctx) (s0 : IsGpr s.ri.s0) (s1 : IsGpr s.ri.s1)
+    (distinct : s.ri.s0.val ≠ s.ri.s1.val) (ctxPreserved : s.ri.ctx.val ≠ s.ri.s0.val)
+    (enough : heapCheckExceeds s.ri bytes m = false) :
+    ∃ finish, Star (machLTS (out.ops.val ++ tail)) m [] finish ∧
+      finish.pc = out.ops.val.length := by
+  obtain ⟨emitted, slow, back, _, _, _, amount', rows, _, _⟩ := sel_instr_heap_check hot run
+  cases Result.ok_injective (amount'.symm.trans amount)
+  let ops := heapCheckPrep s.ri bytes ++ [.Jcc .Ugt slow, .Label back]
+  have valid : FragmentFallsThrough m ops := by
+    refine ⟨⟨s0, heap⟩, ⟨s1, ctx⟩, ⟨s0, s1⟩, ?_, trivial, trivial⟩
+    exact (heapCheckCondition distinct ctxPreserved).trans (congrArg some enough)
+  have layout : out.ops.val ++ tail = s.ops.val ++ ops ++ tail := by
+    simp only [rows, ops, List.append_assoc]
+  obtain ⟨trace, pc⟩ := fallthrough_fragment layout entry valid
+  exact ⟨_, trace, by simpa [rows, ops] using pc⟩
+
+private theorem coldCheckTaken {before prep oldCold setup restores : List mach.MachOp}
+    {m : MState} {cc : mach.Cond} {slow back point : U32} {sym : mach.RtSym}
+    (entry : m.pc = before.length) (valid : FragmentFallsThrough m prep)
+    (taken : (fragmentState m prep).condition cc = some true) :
+    let hot := before ++ prep ++ [.Jcc cc slow, .Label back]
+    let k := hot.length + oldCold.length
+    let code := hot ++ (oldCold ++ [.Label slow] ++ setup ++
+      [.CallRt sym point] ++ restores ++ [.Jmp back])
+    ∃ stub, Star (machLTS code) m [] stub ∧ stub.pc = k ∧ LabelAt code slow stub.pc ∧
+      code[stub.pc + 1 + setup.length]? = some (.CallRt sym point) ∧
+      code[stub.pc + 1 + setup.length + 1 + restores.length]? = some (.Jmp back) := by
+  dsimp only
+  let head := before ++ prep
+  let coldHead := head ++ [.Jcc cc slow, .Label back] ++ oldCold
+  let code := coldHead ++ [.Label slow] ++ setup ++ [.CallRt sym point] ++ restores ++ [.Jmp back]
+  let checked := fragmentState m prep
+  have codeEq : (before ++ prep ++ [.Jcc cc slow, .Label back]) ++
+      (oldCold ++ [.Label slow] ++ setup ++ [.CallRt sym point] ++ restores ++ [.Jmp back]) =
+      code := by simp only [code, coldHead, head, List.append_assoc]
+  rw [codeEq]
+  have layout : code = before ++ prep ++
+      ([.Jcc cc slow, .Label back] ++ oldCold ++ [.Label slow] ++ setup ++
+        [.CallRt sym point] ++ restores ++ [.Jmp back]) := by
+    simp only [code, coldHead, head, List.append_assoc]
+  obtain ⟨trace, pc⟩ := fallthrough_fragment layout entry valid
+  have branch : code[checked.pc]? = some (.Jcc cc slow) := by
+    rw [pc, layout, ← List.length_append]
+    simp
+  have label : LabelAt code slow coldHead.length := by
+    unfold LabelAt
+    simp only [code, List.append_assoc]
+    simp
+  have jumped := MachStep.jccTaken branch taken label
+  refine ⟨checked.goto coldHead.length, trace.trans (.single (e := none) ⟨rfl, jumped⟩),
+    by simp [coldHead, head, MState.goto, Nat.add_left_comm, Nat.add_comm], label, ?_, ?_⟩
+  · change code[coldHead.length + 1 + setup.length]? = _
+    have atCall : (coldHead ++ [mach.MachOp.Label slow] ++ setup).length =
+        coldHead.length + 1 + setup.length := by simp [Nat.add_assoc, Nat.add_comm]
+    rw [← atCall]
+    change ((coldHead ++ [mach.MachOp.Label slow] ++ setup) ++
+      [mach.MachOp.CallRt sym point] ++ restores ++ [mach.MachOp.Jmp back])[_]? = _
+    rw [List.append_assoc, List.append_assoc]
+    simp
+  · change code[coldHead.length + 1 + setup.length + 1 + restores.length]? = _
+    have atJump : (coldHead ++ [mach.MachOp.Label slow] ++ setup ++ [mach.MachOp.CallRt sym point] ++ restores).length =
+        coldHead.length + 1 + setup.length + 1 + restores.length := by
+      simp only [List.length_append, List.length_singleton]
+    rw [← atJump]
+    simp [code]
+
+/-- A failed heap check takes the branch to its emitted GC stub. The call
+    and rejoin jump are at their concrete offsets in the combined streams. -/
+theorem heap_check_cold_path {s out : mach.Sel} {words : U32} {bytes : I32} {m : MState}
+    (hot : s.in_cold = false) (run : mach.sel_instr s (.HeapCheck words) = ok (.Ok (), out))
+    (amount : 8#i32 * UScalar.hcast .I32 words = ok bytes) (entry : m.pc = s.ops.val.length)
+    (heap : IsGpr s.ri.heap) (ctx : IsGpr s.ri.ctx) (s0 : IsGpr s.ri.s0) (s1 : IsGpr s.ri.s1)
+    (distinct : s.ri.s0.val ≠ s.ri.s1.val) (ctxPreserved : s.ri.ctx.val ≠ s.ri.s0.val)
+    (full : heapCheckExceeds s.ri bytes m = true) :
+    let code := out.ops.val ++ out.cold.val
+    ∃ stub slow back point setup restores,
+      Star (machLTS code) m [] stub ∧ stub.pc = out.ops.val.length + s.cold.val.length ∧
+      LabelAt code slow stub.pc ∧ code[stub.pc + 1 + setup]? = some (.CallRt .GcAlloc point) ∧
+      code[stub.pc + 1 + setup + 1 + restores]? = some (.Jmp back) := by
+  dsimp only
+  obtain ⟨emitted, slow, back, point, setup, restores, amount', hotRows, coldRows, _⟩ :=
+    sel_instr_heap_check hot run
+  cases Result.ok_injective (amount'.symm.trans amount)
+  have valid : FragmentFallsThrough m (heapCheckPrep s.ri bytes) :=
+    ⟨⟨s0, heap⟩, ⟨s1, ctx⟩, ⟨s0, s1⟩, trivial⟩
+  have taken := (heapCheckCondition distinct ctxPreserved).trans (congrArg some full)
+  obtain ⟨stub, trace, pc, atLabel, atCall, atJump⟩ := coldCheckTaken
+    (oldCold := s.cold.val) (setup := setup) (restores := restores)
+    (slow := slow) (back := back) (point := point) (sym := .GcAlloc) entry valid taken
+  refine ⟨stub, slow, back, point, setup.length, restores.length, ?_⟩
+  rw [hotRows, coldRows]
+  exact ⟨trace, pc, atLabel, atCall, atJump⟩
+
+/-- When the reductions test branches, it enters the emitted Yield stub.
+    The same cold code contains the safepointed runtime call and its rejoin jump. -/
+theorem reds_check_cold_path {s out : mach.Sel} {cost : U32} {m : MState}
+    (hot : s.in_cold = false) (run : mach.sel_instr s (.RedsCheck cost) = ok (.Ok (), out))
+    (entry : m.pc = s.ops.val.length) (reds : IsGpr s.ri.reds)
+    (spent : (m.regs s.ri.reds.val).sle
+      ((if cost > 4095#u32 then 4095#i32 else UScalar.hcast .I32 cost).bv.signExtend 64) = true) :
+    let code := out.ops.val ++ out.cold.val
+    ∃ stub slow back point setup restores,
+      Star (machLTS code) m [] stub ∧ stub.pc = out.ops.val.length + s.cold.val.length ∧
+      LabelAt code slow stub.pc ∧ code[stub.pc + 1 + setup]? = some (.CallRt .Yield point) ∧
+      code[stub.pc + 1 + setup + 1 + restores]? = some (.Jmp back) := by
+  dsimp only
+  let debit := if cost > 4095#u32 then 4095#i32 else UScalar.hcast .I32 cost
+  let prep := [mach.MachOp.AluRI .Sub s.ri.reds debit]
+  obtain ⟨slow, back, point, _, _, hotRows, _, oldCold, coldRun⟩ := sel_instr_reds_check hot run
+  obtain ⟨_, _, setup, restores, coldRows⟩ := coldRuntimeRows yieldOrdinary coldRun
+  rw [oldCold] at coldRows
+  have valid : FragmentFallsThrough m prep := ⟨reds, trivial⟩
+  have taken : (fragmentState m prep).condition .Le = some true := by
+    simpa only [prep, fragmentState, List.foldl_cons, List.foldl_nil, effOp, effAluRI, BeamcProofs.Sim.effAluRI3,
+      MState.adv, MState.setFlags, MState.condition, BeamcProofs.Sim.cmpCond,
+      BeamcProofs.Sim.aluFlags, Option.bind_some] using congrArg some spent
+  obtain ⟨stub, trace, pc, atLabel, atCall, atJump⟩ := coldCheckTaken
+    (oldCold := s.cold.val) (setup := setup) (restores := restores)
+    (slow := slow) (back := back) (point := point) (sym := .Yield) entry valid taken
+  refine ⟨stub, slow, back, point, setup.length, restores.length, ?_⟩
+  have concreteHot : out.ops.val = s.ops.val ++ prep ++ [.Jcc .Le slow, .Label back] := by
+    rw [hotRows, List.append_assoc]
+    rfl
+  rw [concreteHot, coldRows]
+  exact ⟨trace, pc, atLabel, atCall, atJump⟩
 
 end BeamcProofs.Mach.SelectRefinement
