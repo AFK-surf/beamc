@@ -57,7 +57,7 @@ use crate::pipeline::{par_map, Timings};
 use crate::v3_cache::Enc;
 
 /// Bump when the key derivation or the entry codec changes.
-pub const BACKEND_CAS_SCHEMA: &str = "beamc-backend-cas-v12";
+pub const BACKEND_CAS_SCHEMA: &str = "beamc-backend-cas-v13";
 /// Pack namespace: code key -> encoded function.
 pub const CODE_PACK: &str = "bk-code";
 
