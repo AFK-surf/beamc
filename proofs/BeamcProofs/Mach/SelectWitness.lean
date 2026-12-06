@@ -1799,20 +1799,17 @@ private theorem subtractFinalLayout : FinalLayout subtractMerged.val subtractMac
       simp only [subtractBlockCode, List.getElem?_cons_zero, List.getElem?_cons_succ,
         Option.some.injEq] at read <;> subst op <;>
       first | exact .keep rfl rfl | exact .omitLabel rfl | exact .stop rfl
-  · intro pc k label jump hit
-    have inside : pc < subtractBlockCode.length := by
-      rcases jump with read | ⟨_, read⟩ <;> exact (List.getElem?_eq_some_iff.mp read).choose
+  · intro pc k cc label read hit
+    have inside : pc < subtractBlockCode.length := (List.getElem?_eq_some_iff.mp read).choose
     change pc < 13 at inside
-    interval_cases pc <;> rcases jump with read | ⟨_, read⟩ <;>
-      simp [subtractBlockCode] at read
+    interval_cases pc <;> simp [subtractBlockCode] at read
     have labelAt : label = 1#u32 := read.2.symm
     subst label
     rcases subtractBlockLabels hit with ⟨_, h⟩ | ⟨_, h⟩ | ⟨rfl, _⟩
     · contradiction
     · contradiction
     · rfl
-
-  · intro pc _ label jump _ _
+  · intro pc label jump
     have inside := (List.getElem?_eq_some_iff.mp jump).choose
     change pc < 13 at inside
     interval_cases pc <;> simp [subtractBlockCode] at jump
@@ -2305,12 +2302,17 @@ theorem select_heap_fixture (m : MState) (entry : m.pc = 0) :
     (∃ slow back, heapFixtureOut.ops.val =
       heapCheckPrep heapFixture.ri 8#i32 ++ [.Jcc .Ugt slow, .Label back]) ∧
     (heapCheckExceeds heapFixture.ri 8#i32 m = false →
-      ∃ next, Star (machLTS code) m [] next ∧ next.pc = heapFixtureOut.ops.val.length) ∧
+      ∃ next, Star (machLTS code) m [] next ∧ next.pc = heapFixtureOut.ops.val.length ∧
+        next.mem = m.mem ∧ (∀ r, r ≠ 10 → r ≠ 11 → next.regs r = m.regs r) ∧
+        heapFixtureOut.in_cold = false) ∧
     (heapCheckExceeds heapFixture.ri 8#i32 m = true →
-      ∃ next slow back point setup restores, Star (machLTS code) m [] next ∧
+      ∃ next slow back point, ∃ setup restores : List mach.MachOp, Star (machLTS code) m [] next ∧
         LabelAt code slow next.pc ∧
-        code[next.pc + 1 + setup]? = some (.CallRt .GcAlloc point) ∧
-        code[next.pc + 1 + setup + 1 + restores]? = some (.Jmp back)) := by
+        code[next.pc + 1 + setup.length]? = some (.CallRt .GcAlloc point) ∧
+        code[next.pc + 1 + setup.length + 1 + restores.length]? = some (.Jmp back) ∧
+        LabelAt code back (heapFixtureOut.ops.val.length - 1) ∧
+        heapFixtureOut.cold.val = heapFixture.cold.val ++ [.Label slow] ++ setup ++
+          [.CallRt .GcAlloc point] ++ restores ++ [.Jmp back]) := by
   dsimp only
   have selected := sel_instr_heap_check rfl heapFixtureRun
   obtain ⟨bytes, slow, back, _, _, _, amount, hotRows, _, _⟩ := selected
@@ -2343,21 +2345,28 @@ theorem select_heap_fixture (m : MState) (entry : m.pc = 0) :
     decide
   refine ⟨⟨slow, back, hotRows⟩, ?_, ?_⟩
   · intro enough
-    exact heap_check_fast_path rfl heapFixtureRun heapFixtureBytes entry
-      heap ctx s0 s1 distinct ctxPreserved enough
+    obtain ⟨next, trace, pc, mem, regs, mode⟩ := heap_check_fast_path (tail := heapFixtureOut.cold.val)
+      rfl heapFixtureRun heapFixtureBytes entry heap ctx s0 s1 distinct ctxPreserved enough
+    have t0 : heapFixture.ri.s0.val = 10 := by rw [ri]; unfold mach.X86_REGS; decide
+    have t1 : heapFixture.ri.s1.val = 11 := by rw [ri]; unfold mach.X86_REGS; decide
+    rw [t0, t1] at regs
+    exact ⟨next, trace, pc, mem, regs, mode⟩
   · intro full
-    obtain ⟨next, slow, back, point, setup, restores, trace, _, labelAt, callAt, jumpAt⟩ :=
+    obtain ⟨next, slow, back, point, setup, restores, trace, _, labelAt, callAt, jumpAt, backAt, coldRows⟩ :=
       heap_check_cold_path rfl heapFixtureRun heapFixtureBytes entry
         heap ctx s0 s1 distinct ctxPreserved full
-    exact ⟨next, slow, back, point, setup, restores, trace, labelAt, callAt, jumpAt⟩
+    exact ⟨next, slow, back, point, setup, restores, trace, labelAt, callAt, jumpAt, backAt, coldRows⟩
 
 /-- With a zero reductions budget, the selected one-unit debit reaches the
     cold Yield entry with its safepoint and return-to-hot jump. -/
 theorem select_reds_cold_fixture (m : MState) (entry : m.pc = 0) (budget : m.regs 14 = 0#64) :
     let code := redsFixtureOut.ops.val ++ redsFixtureOut.cold.val
-    ∃ next slow back point setup restores, Star (machLTS code) m [] next ∧
-      LabelAt code slow next.pc ∧ code[next.pc + 1 + setup]? = some (.CallRt .Yield point) ∧
-      code[next.pc + 1 + setup + 1 + restores]? = some (.Jmp back) := by
+    ∃ next slow back point, ∃ setup restores : List mach.MachOp, Star (machLTS code) m [] next ∧
+      LabelAt code slow next.pc ∧ code[next.pc + 1 + setup.length]? = some (.CallRt .Yield point) ∧
+      code[next.pc + 1 + setup.length + 1 + restores.length]? = some (.Jmp back) ∧
+      LabelAt code back (redsFixtureOut.ops.val.length - 1) ∧
+      redsFixtureOut.cold.val = redsFixture.cold.val ++ [.Label slow] ++ setup ++
+        [.CallRt .Yield point] ++ restores ++ [.Jmp back] := by
   dsimp only
   have reds : redsFixture.ri.reds = 14#u8 := by
     simp [redsFixture, fixtureState, answerBlockSel, mach.X86_REGS]
@@ -2367,9 +2376,9 @@ theorem select_reds_cold_fixture (m : MState) (entry : m.pc = 0) (budget : m.reg
     change (m.regs 14).sle _ = true
     rw [budget]
     decide
-  obtain ⟨next, slow, back, point, setup, restores, trace, _, atLabel, atCall, atJump⟩ :=
+  obtain ⟨next, slow, back, point, setup, restores, trace, _, atLabel, atCall, atJump, backAt, coldRows⟩ :=
     reds_check_cold_path rfl redsFixtureRun entry (by rw [reds]; unfold Sim.IsGpr; decide) spent
-  exact ⟨next, slow, back, point, setup, restores, trace, atLabel, atCall, atJump⟩
+  exact ⟨next, slow, back, point, setup, restores, trace, atLabel, atCall, atJump, backAt, coldRows⟩
 
 /-- A real x86 target-barrier run appends Trap after Ret. -/
 theorem select_x86_barrier_fixture :
@@ -2381,36 +2390,100 @@ theorem select_x86_barrier_fixture :
     fixture_run
   exact target_barriers_layout run
 
-/-- Production jump elision removes a jump to the next label and retains
-    that label next to the return. -/
+/-- Production jump elision passes over both labels before the return. -/
 theorem select_elided_jump_fixture :
-    ∃ pcMap, FinalLayout [.Jmp 9#u32, .Label 9#u32, .Ret] [.Label 9#u32, .Ret] pcMap := by
-  let input := Slice.from [mach.MachOp.Jmp 9#u32, .Label 9#u32, .Ret] (by scalar_tac)
-  let output := fixtureVec [mach.MachOp.Label 9#u32, .Ret]
+    ∃ pcMap, FinalLayout [.Jmp 9#u32, .Label 8#u32, .Label 9#u32, .Ret]
+      [.Label 8#u32, .Label 9#u32, .Ret] pcMap := by
+  let input := Slice.from [mach.MachOp.Jmp 9#u32, .Label 8#u32, .Label 9#u32, .Ret] (by scalar_tac)
+  let output := fixtureVec [mach.MachOp.Label 8#u32, .Label 9#u32, .Ret]
   have run : mach.peephole.elide_fallthrough_jmps input = ok output := by
     dsimp only [input, output]
     fixture_run
-  have locate (label : U32) (pc : Nat) (read : LabelAt input.val label pc) : pc = 1 := by
-    have inside := BeamcProofs.Sim.getSome_lt read
-    change pc < 3 at inside
-    interval_cases pc <;> simp [LabelAt, input] at read ⊢
-  refine elide_fallthrough_jmps_layout (ops := input) ?_ (fun l i j a b =>
-    (locate l i a).trans (locate l j b).symm) run
-  intro i label jump _
-  have inside := (List.getElem?_eq_some_iff.mp jump).choose
-  change i.val < 3 at inside
-  have zero : i.val = 0 := by
-    have disj : i.val = 0 ∨ i.val = 1 ∨ i.val = 2 := by omega
-    rcases disj with zero | one | two
-    · exact zero
-    · rw [one] at jump
-      simp [input] at jump
-    · rw [two] at jump
-      simp [input] at jump
-  rw [zero] at jump ⊢
-  have tag : label = 9#u32 := (Option.some.inj jump |> mach.MachOp.Jmp.inj).symm
-  subst label
-  rfl
+  apply elide_fallthrough_jmps_layout (ops := input) ?_ run
+  intro label i j first second
+  have inFirst := BeamcProofs.Sim.getSome_lt first
+  have inSecond := BeamcProofs.Sim.getSome_lt second
+  change i < 4 at inFirst
+  change j < 4 at inSecond
+  interval_cases i <;> interval_cases j <;> simp [LabelAt, input] at first second ⊢ <;>
+    subst label <;> contradiction
+
+private def cleanupInput : alloc.vec.Vec mach.MachOp :=
+  fixtureVec [.Jmp 9#u32, .Label 8#u32, .Label 9#u32, .FrameExit 8#u32, .Ret]
+
+private def cleanupPruned : alloc.vec.Vec mach.MachOp :=
+  fixtureVec [.Label 8#u32, .Label 9#u32, .FrameExit 8#u32, .Ret]
+
+private def cleanupFinal : mach.PhysMachFunction :=
+  { answerMach with
+    ops := fixtureVec [.FrameExit 8#u32, .Ret, .Trap]
+    num_labels := 10#u32 }
+
+private def cleanupSelector : mach.Sel :=
+  { answerBlockSel with next_label := 10#u32 }
+
+private def cleanupRemove (l : U32) : Bool := decide (l = 8#u32 ∨ l = 9#u32)
+
+/-- The function postprocessor removes a jump over one label, erases both
+    dead labels, and appends an x86 barrier after the return. -/
+theorem select_composed_postprocess_fixture :
+    FunctionPostprocess cleanupSelector cleanupSelector cleanupInput (fixtureVec []) cleanupFinal ∧
+    ∃ map, FinalLayout cleanupInput.val cleanupFinal.ops.val map := by
+  let pruned := cleanupPruned
+  let cleaned := fixtureVec [mach.MachOp.FrameExit 8#u32, .Ret]
+  have getRet : cleanupSelector.ri.rets.index_usize 0#usize = ok 0#u8 := by fixture_run
+  have propagate : mach.append_propagation cleanupInput cleanupSelector.propagate_used
+      cleanupSelector.propagate 0#u8 cleanupSelector.frame = ok cleanupInput := rfl
+  have renumber : mach.omit_safepoints cleanupInput.deref_mut.1 (fixtureVec [])
+      cleanupSelector.skipped_safepoints.deref = ok (cleanupInput.deref, cleanupFinal.safepoints) := by
+    fixture_run
+  have elide : mach.peephole.elide_fallthrough_jmps
+      (cleanupInput.deref_mut.2 cleanupInput.deref).deref = ok pruned := by
+    dsimp only [pruned]
+    fixture_run
+  have forward : mach.forward_spill_loads pruned.deref cleanupSelector.ri cleanupSelector.rejoin.deref
+      cleanupSelector.next_label cleanupSelector.jump_tables.deref = ok pruned := by
+    dsimp only [pruned]
+    fixture_run
+  have clean : mach.peephole.run pruned.deref cleanupSelector.jump_tables.deref_mut.1
+      cleanupSelector.next_label cleanupSelector.ri cleanupSelector.target =
+        ok (cleaned, cleanupSelector.jump_tables.deref, 10#u32) := by
+    dsimp only [pruned, cleaned]
+    fixture_run
+  have barrier : mach.target_barriers cleanupSelector.target cleaned = ok cleanupFinal.ops := by
+    dsimp only [cleaned]
+    fixture_run
+  have post : FunctionPostprocess cleanupSelector cleanupSelector cleanupInput (fixtureVec []) cleanupFinal :=
+    ⟨⟨0#u8, cleanupInput, cleanupInput.deref, pruned, pruned, cleaned, cleanupSelector.jump_tables.deref,
+      10#u32, getRet, propagate, renumber, elide, forward, clean, barrier, rfl, rfl⟩, rfl⟩
+  refine ⟨post, ?_⟩
+  apply post.layout_of_label_cleanup (remove := cleanupRemove) (elision := elide)
+    (forwarding := forward) (spill := rfl) (peephole := clean)
+  · intro ret propagated renumbered get propagateRun renumberRun
+    cases Result.ok_injective (getRet.symm.trans get)
+    cases Result.ok_injective (propagate.symm.trans propagateRun)
+    have same : cleanupInput.deref = renumbered :=
+      congrArg Prod.fst (Result.ok_injective (renumber.symm.trans renumberRun))
+    subst renumbered
+    rfl
+  · intro l i j first second
+    have left := BeamcProofs.Sim.getSome_lt first
+    have right := BeamcProofs.Sim.getSome_lt second
+    change i < 5 at left
+    change j < 5 at right
+    interval_cases i <;> interval_cases j <;> simp [LabelAt, cleanupInput, fixtureVec] at first second ⊢ <;>
+      subst l <;> contradiction
+  · rfl
+  · intro _ _ pc
+    constructor
+    · intro atOp
+      have bounded := BeamcProofs.Sim.getSome_lt atOp
+      change pc < 4 at bounded
+      interval_cases pc <;> cases atOp
+    · intro cc atOp
+      have bounded := BeamcProofs.Sim.getSome_lt atOp
+      change pc < 4 at bounded
+      interval_cases pc <;> cases atOp
 
 
 private def switchArms : List (I32 × U32) :=
@@ -2780,20 +2853,26 @@ private theorem switchLayout : FinalLayout switchRawCode switchFinalCode switchF
       simp only [switchRawLiteral, List.getElem?_cons_zero, List.getElem?_cons_succ,
         Option.some.injEq] at read <;> subst op <;>
       first | exact .keep rfl rfl | exact .omitLabel rfl | exact .stop rfl
-  · intro pc k label branch atLabel
+  · intro pc k cc label branch atLabel
     rcases switchRawLabels atLabel with ⟨_, zero⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ |
       ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
     · subst label
-      have inside : pc < 26 := by
-        rcases branch with read | ⟨_, read⟩ <;> exact (List.getElem?_eq_some_iff.mp read).choose
-      interval_cases pc <;> rcases branch with read | ⟨_, read⟩ <;>
-        simp [switchRawLiteral] at read
+      have inside : pc < 26 := (List.getElem?_eq_some_iff.mp branch).choose
+      interval_cases pc <;> simp [switchRawLiteral] at branch
     all_goals rfl
-  · intro pc _ label read equal _
+  · intro pc label read
     have inside := (List.getElem?_eq_some_iff.mp read).choose
     change pc < 26 at inside
     interval_cases pc <;> simp [switchRawLiteral] at read
-    exact ((show ¬ switchFinalPC (9 + 1) = switchFinalPC 9 by decide) equal).elim
+    subst label
+    refine .inl ⟨rfl, ?_⟩
+    intro k atLabel
+    rcases switchRawLabels atLabel with ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨rfl, _⟩
+    · contradiction
+    · contradiction
+    · contradiction
+    · contradiction
+    · rfl
 
 private theorem switchPrologueChosen :
     switchPrologueRun = ok (.Ok switchPrologue.1, switchPrologue.2) := by
@@ -2879,6 +2958,433 @@ theorem switch_selected_from_entry (m : MState) (entry : m.pc = 0) :
   rw [bodyTarget, bodyStack]
   exact trace
 
+private theorem guarded_x86_registers :
+    Sim.IsGpr mach.X86_REGS.heap ∧ Sim.IsGpr mach.X86_REGS.ctx ∧
+      Sim.IsGpr mach.X86_REGS.s0 ∧ Sim.IsGpr mach.X86_REGS.s1 ∧
+      mach.X86_REGS.s0.val ≠ mach.X86_REGS.s1.val ∧
+      mach.X86_REGS.ctx.val ≠ mach.X86_REGS.s0.val := by
+  unfold Sim.IsGpr mach.X86_REGS
+  decide
+
+private def guardedConstructorStart (op : ssa.SsaInstr) (ty : ssa.ValType) (words : U32) :
+    mach.Sel :=
+  let s := fixtureState [ty, ty, .Term] [.Term] op (by scalar_tac) (by scalar_tac)
+  let body := { block with
+    params := fixtureVec [0#u32, 1#u32]
+    instrs := fixtureVec [.HeapCheck words, op]
+    term := .Return (fixtureVec [2#u32]) }
+  { s with f := { s.f with blocks := fixtureVec [body] }, det := redsFixture.det }
+
+private def guardedCons : ssa.SsaInstr := .MakeCons 2#u32 0#u32 1#u32
+
+private def guardedBox : ssa.SsaInstr := .BoxI64 2#u32 0#u32
+
+private def guardedChoices (s : mach.Sel) (words : U32) (op : ssa.SsaInstr) :
+    Option (mach.Sel × mach.Sel) :=
+  match Aeneas.Std.Option.ofResult (mach.sel_instr s (.HeapCheck words)) with
+  | some (.Ok (), after) =>
+    match Aeneas.Std.Option.ofResult (mach.sel_instr after op) with
+    | some (.Ok (), out) => some (after, out)
+    | _ => none
+  | _ => none
+
+private theorem guardedChoices_run {s after out : mach.Sel} {words : U32} {op : ssa.SsaInstr}
+    (choice : guardedChoices s words op = some (after, out)) :
+    mach.sel_instr s (.HeapCheck words) = ok (.Ok (), after) ∧
+      mach.sel_instr after op = ok (.Ok (), out) := by
+  unfold guardedChoices at choice
+  split at choice
+  · rename_i checked hcheck
+    split at choice
+    · rename_i built hbuild
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj choice)
+      exact ⟨subtractResultOfSome hcheck, subtractResultOfSome hbuild⟩
+    · contradiction
+  · contradiction
+
+private def guardedConsChoice := guardedChoices (guardedConstructorStart guardedCons .Term 2#u32) 2#u32 guardedCons
+
+private theorem guardedConsSucceeds : guardedConsChoice.isSome := by fixture_run
+
+private def guardedConsOut := guardedConsChoice.get guardedConsSucceeds
+
+private def guardedConsOps : List mach.MachOp :=
+  [.Store 6#u8 13#u8 0#i32, .Store 2#u8 13#u8 8#i32, .Lea 0#u8 13#u8 1#i32, .AluRI .Add 13#u8 16#i32]
+
+/-- From the real heap guard, two terms in registers are stored at the same
+    heap cursor and the cons pointer and bumped cursor are observable. -/
+theorem select_heap_then_cons_fixture (m : MState) (entry : m.pc = 0)
+    (enough : heapCheckExceeds mach.X86_REGS 16#i32 m = false) :
+    ∃ finish, Star (machLTS (guardedConsOut.2.ops.val ++ guardedConsOut.2.cold.val)) m [] finish ∧
+      finish.pc = guardedConsOut.2.ops.val.length ∧
+      finish.regs 0 = m.regs 13 + 1#64 ∧ finish.regs 13 = m.regs 13 + 16#64 ∧
+      finish.mem = (m.mem.write64 (m.regs 13) (m.regs 6)).write64 (m.regs 13 + 8#64) (m.regs 2) := by
+  have chosen : guardedConsChoice = some guardedConsOut := by simp [guardedConsOut]
+  obtain ⟨check, choose⟩ := guardedChoices_run (show guardedConsChoice =
+    some (guardedConsOut.1, guardedConsOut.2) from chosen)
+  have rows : guardedConsOut.2.ops.val = guardedConsOut.1.ops.val ++ guardedConsOps := by fixture_run
+  have mode : guardedConsOut.2.in_cold = false := by fixture_run
+  have amount : 8#i32 * UScalar.hcast .I32 (2#u32 : U32) = ok 16#i32 := by fixture_run
+  obtain ⟨heap, ctx, s0, s1, distinct, ctxPreserved⟩ := guarded_x86_registers
+  obtain ⟨_, _, finish, trace, pc, effect⟩ := heap_check_then_instruction (tail := guardedConsOut.2.cold.val)
+    (Q := fun last => last.regs 0 = m.regs 13 + 1#64 ∧ last.regs 13 = m.regs 13 + 16#64 ∧
+      last.mem = (m.mem.write64 (m.regs 13) (m.regs 6)).write64 (m.regs 13 + 8#64) (m.regs 2))
+    rfl check amount entry heap ctx s0 s1 distinct ctxPreserved enough choose rows mode (by
+      intro mid mem regs
+      have hp := regs 13
+        (by unfold guardedConstructorStart fixtureState answerBlockSel mach.X86_REGS; decide)
+        (by unfold guardedConstructorStart fixtureState answerBlockSel mach.X86_REGS; decide)
+      have fst := regs 6
+        (by unfold guardedConstructorStart fixtureState answerBlockSel mach.X86_REGS; decide)
+        (by unfold guardedConstructorStart fixtureState answerBlockSel mach.X86_REGS; decide)
+      have snd := regs 2
+        (by unfold guardedConstructorStart fixtureState answerBlockSel mach.X86_REGS; decide)
+        (by unfold guardedConstructorStart fixtureState answerBlockSel mach.X86_REGS; decide)
+      obtain ⟨written, tagged, bumped⟩ := make_cons_register_effect mid 6#u8 2#u8 13#u8 0#u8 (by decide)
+      refine ⟨by simp [guardedConsOps, FragmentFallsThrough, FallsThrough, Sim.IsGpr],
+        tagged.trans ?_, bumped.trans ?_, written.trans ?_⟩
+      · rw [show (13#u8 : U8).val = 13 by decide, hp]
+      · rw [show (13#u8 : U8).val = 13 by decide, hp]
+      · rw [show (13#u8 : U8).val = 13 by decide, show (6#u8 : U8).val = 6 by decide,
+          show (2#u8 : U8).val = 2 by decide, hp, fst, snd, mem])
+  exact ⟨finish, trace, pc, effect⟩
+
+private def guardedBoxChoice := guardedChoices (guardedConstructorStart guardedBox .I64 2#u32) 2#u32 guardedBox
+
+private theorem guardedBoxSucceeds : guardedBoxChoice.isSome := by fixture_run
+
+private def guardedBoxOut := guardedBoxChoice.get guardedBoxSucceeds
+
+private def guardedBoxOps : List mach.MachOp :=
+  [.MovRR 10#u8 6#u8] ++ boxSmallOps 10#u8 11#u8 3#u32 4#u32 ++ [.MovRR 0#u8 10#u8]
+
+/-- A real BoxI64 after the heap check takes the small-integer arm for 42,
+    preserves the heap, and returns the shared tagged representation. -/
+theorem select_heap_then_box_fixture (m : MState) (entry : m.pc = 0)
+    (word : m.regs 6 = 42#64)
+    (enough : heapCheckExceeds mach.X86_REGS 16#i32 m = false) :
+    ∃ finish, Star (machLTS (guardedBoxOut.2.ops.val ++ guardedBoxOut.2.cold.val)) m [] finish ∧
+      finish.pc = guardedBoxOut.2.ops.val.length ∧
+      finish.regs 0 = 687#64 ∧ finish.regs 13 = m.regs 13 ∧ finish.mem = m.mem := by
+  have chosen : guardedBoxChoice = some guardedBoxOut := by simp [guardedBoxOut]
+  obtain ⟨check, choose⟩ := guardedChoices_run (show guardedBoxChoice =
+    some (guardedBoxOut.1, guardedBoxOut.2) from chosen)
+  have rows : guardedBoxOut.2.ops.val = guardedBoxOut.1.ops.val ++ guardedBoxOps := by fixture_run
+  have mode : guardedBoxOut.2.in_cold = false := by fixture_run
+  have amount : 8#i32 * UScalar.hcast .I32 (2#u32 : U32) = ok 16#i32 := by fixture_run
+  obtain ⟨heap, ctx, s0, s1, distinct, ctxPreserved⟩ := guarded_x86_registers
+  obtain ⟨_, _, finish, trace, pc, effect⟩ := heap_check_then_instruction
+    (tail := guardedBoxOut.2.cold.val)
+    (Q := fun last => last.regs 0 = 687#64 ∧ last.regs 13 = m.regs 13 ∧ last.mem = m.mem)
+    rfl check amount entry heap ctx s0 s1 distinct ctxPreserved enough choose rows mode (by
+      intro mid mem regs
+      have hp := regs 13
+        (by unfold guardedConstructorStart fixtureState answerBlockSel mach.X86_REGS; decide)
+        (by unfold guardedConstructorStart fixtureState answerBlockSel mach.X86_REGS; decide)
+      have value : mid.regs 6 = 42#64 := (regs 6
+        (by unfold guardedConstructorStart fixtureState answerBlockSel mach.X86_REGS; decide)
+        (by unfold guardedConstructorStart fixtureState answerBlockSel mach.X86_REGS; decide)).trans word
+      constructor
+      · simp [guardedBoxOps, boxSmallOps, FragmentFallsThrough, FallsThrough, Sim.IsGpr,
+          effOp, Sim.effCmp, Sim.cmpCond, Sim.shiftVal, MState.shift, MState.adv,
+          MState.set, MState.setFlags, MState.condition, value]
+      · simp [guardedBoxOps, boxSmallOps, fragmentState, effOp, Sim.effCmp, Sim.shiftVal,
+          Sim.effAluRI, Sim.effAluRI3, Sim.aluVal, MState.shift, MState.adv,
+          MState.set, MState.setFlags, mem, hp, value])
+  exact ⟨finish, trace, pc, effect⟩
+
+private def heapTupleOp : ssa.SsaInstr := .MakeTuple 0#u32 (fixtureVec []) false
+
+private def heapTupleFunc : ssa.SsaFunction :=
+  { func with
+    blocks := fixtureVec [{ block with instrs := fixtureVec [.HeapCheck 1#u32, heapTupleOp] }] }
+
+private def heapTupleProgram : lower_rt.LowProgram :=
+  { answerProgram with
+    functions := fixtureVec [⟨heapTupleFunc, fixtureVec [⟨0#u32, 0#u32, 0#u32, fixtureVec []⟩]⟩] }
+
+private def heapTupleNothrow : Slice Bool := Slice.from [true] (by scalar_tac)
+
+private theorem heapTupleDefs :
+    mach.validate_regalloc_w_loop1 heapTupleFunc.blocks locations true 0#usize = ok true := by
+  rcases System.Platform.numBits_eq with h | h <;> (conv_lhs => cbv)
+
+private theorem heapTupleInterference : mach.validate_regalloc_w_loop2 heapTupleFunc.id heapTupleFunc.mod_atom heapTupleFunc.fun_atom
+    heapTupleFunc.arity heapTupleFunc.conv heapTupleFunc.param_types heapTupleFunc.ret_types heapTupleFunc.blocks heapTupleFunc.val_types
+    live webs locations true 0#usize ⟨zeroMarks, 0#u32⟩ = ok true := by
+  rcases System.Platform.numBits_eq with h | h <;> (conv_lhs => cbv)
+
+private theorem heapTupleValidation :
+    mach.validate_regalloc_w heapTupleFunc live webs .LinuxX86_64 answerAssignment = ok (.Ok locations) := by
+  have hfunc : core.cmp.PartialEq.ne.trait_default ssa.FuncId.Insts.CoreCmpPartialEqFuncId
+      answerAssignment.func heapTupleFunc.id = ok false := by
+    conv_lhs => cbv
+  have hframe : answerAssignment.frame_size % 8#u32 = ok 0#u32 := by rfl
+  have hsize : ¬ answerAssignment.frame_size > mach.MAX_SPILL_BYTES := by
+    unfold answerAssignment mach.MAX_SPILL_BYTES
+    scalar_tac
+  have hloc : alloc.vec.Vec.resize (core.option.Option.Insts.CoreCloneClone
+      BeamcCore.Mach.witness.PhysLoc.Insts.CoreCloneClone) (alloc.vec.Vec.new (Option witness.PhysLoc))
+      heapTupleFunc.val_types.len none = ok emptyLocations := by
+    fixture_run
+  have div : (UScalar.cast .Usize mach.MAX_SPILL_BYTES) / 8#usize = ok 2048#usize := by
+    fixture_run
+  have add0 : (64#usize : Usize) + 2048#usize = ok 2112#usize := by
+    fixture_run
+  have add1 : (2112#usize : Usize) + 1#usize = ok 2113#usize := by
+    fixture_run
+  have same : ((0#u32 : U32) != 0#u32) = false := by decide
+  have sameTypes : heapTupleFunc.val_types = func.val_types := rfl
+  have tupleLocs : mach.validate_regalloc_w_loop0 heapTupleFunc.val_types answerAssignment.frame_size
+      answerAssignment.assignments mach.X86_REGS.alloc mach.X86_REGS.falloc heapTupleFunc.val_types.len
+      emptyLocations (-1)#i64 true false 0#usize = ok (locations, true, false) := by
+    rw [sameTypes]
+    exact locRun
+  simp only [mach.validate_regalloc_w, mach.reg_info, hfunc, hframe, same, hsize, bind_ok,
+    Bool.false_eq_true, ite_false, hloc, tupleLocs, lift, div, add0, add1,
+    resizeMarks]
+  change Std.bind (mach.validate_regalloc_w_loop1 heapTupleFunc.blocks locations true 0#usize) _ = _
+  rw [heapTupleDefs, bind_ok]
+  change Std.bind (mach.validate_regalloc_w_loop2 heapTupleFunc.id heapTupleFunc.mod_atom heapTupleFunc.fun_atom
+    heapTupleFunc.arity heapTupleFunc.conv heapTupleFunc.param_types heapTupleFunc.ret_types heapTupleFunc.blocks heapTupleFunc.val_types
+    live webs locations true 0#usize ⟨zeroMarks, 0#u32⟩) _ = _
+  rw [heapTupleInterference, bind_ok]
+  rfl
+
+private theorem heapTupleAllocation :
+    mach.select_regalloc heapTupleFunc live webs .LinuxX86_64 answerWitnesses =
+      ok (.Ok (answerAssignment, locations, .Witness)) := by
+  have found : mach.find_witness answerWitnesses heapTupleFunc.id = ok (some 0#usize) := by
+    fixture_run
+  have atZero : Slice.index_usize answerWitnesses 0#usize = ok answerAssignment :=
+    BeamcProofs.Sim.slice_index_ok' _ _ _ rfl
+  have compact :
+      mach.compact_witness_spills heapTupleFunc live webs .LinuxX86_64 answerAssignment locations =
+        ok (answerAssignment, locations) := by
+    fixture_run
+  simp only [mach.select_regalloc, found, bind_ok, atZero, heapTupleValidation, compact]
+  rfl
+
+private theorem heapTupleLive : lower_rt.compute_liveness heapTupleFunc = ok live := by fixture_run
+
+private theorem heapTupleWebs : lower_rt.bs_webs_lv heapTupleFunc live = ok webs := by fixture_run
+
+private theorem heapTupleLow :
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice lower_rt.LowFunction)
+      heapTupleProgram.functions 0#usize =
+      ok ⟨heapTupleFunc, fixtureVec [⟨0#u32, 0#u32, 0#u32, fixtureVec []⟩]⟩ :=
+  BeamcProofs.Sim.vec_index_at _ _ _ rfl
+
+private def heapTupleSelect :=
+  mach.select_function heapTupleProgram 0#usize .LinuxX86_64 answerWitnesses heapTupleNothrow false
+
+private def heapTupleInit :=
+  selectFunctionInit heapTupleProgram 0#usize .LinuxX86_64 answerWitnesses heapTupleNothrow false
+
+private def heapTupleRowsFrom
+    (init : Result (mach.Sel × lower_rt.Liveness × Slice U32 × alloc.vec.Vec mach.MachSafepoint)) :
+    Result (U8 × List mach.MachOp) := do
+  let state ← init
+  let prologue ← mach.emit_function_prologue state.1
+  match prologue.1 with
+  | .Err _ => fail .panic
+  | .Ok grow =>
+    let result ← mach.select_function_blocks prologue.2 state.2.1 state.2.2.1 state.2.2.2.len
+    match result with
+    | .Err _ => fail .panic
+    | .Ok selected =>
+      let raw ← mach.merge_function_ops state.1.frame grow selected.ops selected.cold
+      ok (state.1.ri.sp, raw.val)
+
+private theorem heapTupleRowsFrom_success {init s live offsets points prologue grow selected merged count}
+    (startup : init = ok (s, live, offsets, points))
+    (prologueRun : mach.emit_function_prologue s = ok (.Ok grow, prologue))
+    (pointsCount : points.len = count)
+    (blocksRun : mach.select_function_blocks prologue live offsets count = ok (.Ok selected))
+    (mergeRun : mach.merge_function_ops s.frame grow selected.ops selected.cold = ok merged) :
+    heapTupleRowsFrom init = ok (s.ri.sp, merged.val) := by
+  simp only [heapTupleRowsFrom, startup, bind_ok, prologueRun, pointsCount, blocksRun, mergeRun]
+
+private def heapTupleStages := heapTupleRowsFrom heapTupleInit
+
+private def heapTupleStart : mach.Sel :=
+  { answerBlockSel with
+    prog := heapTupleProgram, f := heapTupleFunc, det := redsFixture.det, next_label := 4#u32 }
+
+private def heapTupleChoice := guardedChoices heapTupleStart 1#u32 heapTupleOp
+
+private theorem heapTupleSucceeds : heapTupleChoice.isSome := by fixture_run
+
+private def heapTupleBuilt := heapTupleChoice.get heapTupleSucceeds
+
+private def heapTupleOps : List mach.MachOp :=
+  [.MovRI 10#u8 0#u64, .Store 10#u8 13#u8 0#i32, .Lea 0#u8 13#u8 2#i32,
+    .AluRI .Add 13#u8 8#i32]
+
+private def heapTupleReturns : List mach.MachOp := [.FrameExit 8#u32, .Ret]
+
+private def heapTupleRaw : List mach.MachOp :=
+  heapTupleBuilt.2.ops.val ++ (heapTupleReturns ++ heapTupleBuilt.2.cold.val)
+
+private def heapTupleRawLiteral : List mach.MachOp :=
+  [.FrameEnter 8#u32, .Label 0#u32,
+    .Lea 10#u8 13#u8 8#i32, .Load 11#u8 15#u8 abi.CTX_OFF_HEAP_LIMIT,
+    .CmpRR 10#u8 11#u8, .Jcc .Ugt 4#u32, .Label 5#u32] ++ heapTupleOps ++
+  [.FrameExit 8#u32, .Ret, .Label 4#u32, .MovRR 7#u8 15#u8, .MovRI 6#u8 1#u64,
+    .CallRt .GcAlloc 0#u32, .Jmp 5#u32]
+
+private theorem heapTupleLocalRows : heapTupleRaw = heapTupleRawLiteral := by
+  fixture_run
+
+private theorem heapTupleRawEntry {m : MState} (entry : m.pc = 0)
+    (enough : heapCheckExceeds mach.X86_REGS 8#i32 m = false) :
+    ∃ finish, Star (functionLTS .LinuxX86_64 4#u8 heapTupleRaw) m [] finish ∧
+      heapTupleRaw[finish.pc]? = some (.FrameExit 8#u32) ∧
+      heapTupleRaw[finish.pc + 1]? = some .Ret ∧
+      finish.regs 0 = m.regs 13 + 2#64 ∧ finish.regs 13 = m.regs 13 + 8#64 ∧
+      finish.mem = m.mem.write64 (m.regs 13) 0#64 := by
+  have chosen : heapTupleChoice = some heapTupleBuilt := by simp [heapTupleBuilt]
+  obtain ⟨check, choose⟩ := guardedChoices_run (show heapTupleChoice =
+    some (heapTupleBuilt.1, heapTupleBuilt.2) from chosen)
+  have rows : heapTupleBuilt.2.ops.val = heapTupleBuilt.1.ops.val ++ heapTupleOps := by fixture_run
+  have mode : heapTupleBuilt.2.in_cold = false := by fixture_run
+  let framed := (frameEffect .LinuxX86_64 4#u8 true 8#u32 m).adv
+  let entered := framed.adv
+  have frameAt : heapTupleRaw[m.pc]? = some (.FrameEnter 8#u32) := by
+    rw [entry]
+    rw [heapTupleLocalRows]
+    rfl
+  have frame : FunctionStep .LinuxX86_64 4#u8 heapTupleRaw m framed :=
+    .enterFrame (by rw [mach.MAX_FRAME_BYTES]; decide) frameAt
+  have framePC : framed.pc = 1 := by simp [framed, MState.adv, frameEffect_pc, entry]
+  have label : MachStep heapTupleRaw framed entered := by
+    apply MachStep.label (l := 0#u32)
+    rw [framePC]
+    rw [heapTupleLocalRows]
+    rfl
+  have placed : entered.pc = heapTupleStart.ops.val.length := by
+    simp [entered, framePC, MState.adv, heapTupleStart, answerBlockSel]
+  have frameHeap : entered.regs 13 = m.regs 13 := by
+    simp [entered, framed, frameEffect, MState.adv, MState.set, MState.setFlags]
+  have frameMem : entered.mem = m.mem := by
+    simp [entered, framed, frameEffect, MState.adv, MState.set, MState.setFlags]
+  have room : heapCheckExceeds mach.X86_REGS 8#i32 entered = false := by
+    simpa [heapCheckExceeds, mach.X86_REGS, entered, framed, frameEffect, MState.adv,
+      MState.addr, MState.set, MState.setFlags] using enough
+  obtain ⟨heap, ctx, s0, s1, distinct, ctxPreserved⟩ := guarded_x86_registers
+  obtain ⟨_, _, finish, trace, pc, effect⟩ := heap_check_then_instruction
+    (tail := heapTupleReturns ++ heapTupleBuilt.2.cold.val)
+    (Q := fun last => last.regs 0 = m.regs 13 + 2#64 ∧ last.regs 13 = m.regs 13 + 8#64 ∧
+      last.mem = m.mem.write64 (m.regs 13) 0#64)
+    rfl check heapFixtureBytes placed heap ctx s0 s1 distinct ctxPreserved room choose rows mode (by
+      intro mid mem regs
+      have cursor := regs 13 (by unfold heapTupleStart answerBlockSel mach.X86_REGS; decide)
+        (by unfold heapTupleStart answerBlockSel mach.X86_REGS; decide)
+      have base : mid.regs 13 = m.regs 13 := cursor.trans frameHeap
+      have memAt : mid.mem = m.mem := mem.trans frameMem
+      obtain ⟨store, tag, bump⟩ := tuple_header_effect mid 10#u8 13#u8 0#u8 0#u64 8#i32
+        (by decide) (by decide)
+      have baseReg : (13#u8 : U8).val = 13 := by decide
+      rw [baseReg, base] at store tag bump
+      exact ⟨by simp [heapTupleOps, FragmentFallsThrough, FallsThrough, Sim.IsGpr],
+        tag, by simpa [heapTupleOps] using bump, by simpa [heapTupleOps, memAt] using store⟩)
+  have body : Star (functionLTS .LinuxX86_64 4#u8 heapTupleRaw) entered [] finish :=
+    local_function_trace trace
+  refine ⟨finish, .step (e := none) ⟨rfl, frame⟩
+    (.step (e := none) ⟨rfl, .localStep label⟩ body), ?_, ?_, effect⟩
+  · rw [pc]
+    simp [heapTupleRaw, heapTupleReturns]
+  · rw [pc]
+    simp [heapTupleRaw, heapTupleReturns]
+
+private def heapTupleFinalCode : List mach.MachOp :=
+  [.FrameEnter 8#u32,
+    .Lea 10#u8 13#u8 8#i32, .Load 11#u8 15#u8 abi.CTX_OFF_HEAP_LIMIT,
+    .CmpRR 10#u8 11#u8, .Jcc .Ugt 4#u32, .Label 5#u32] ++ heapTupleOps ++
+  [.FrameExit 8#u32, .Ret, .Trap, .Label 4#u32, .MovRR 7#u8 15#u8, .MovRI 6#u8 1#u64,
+    .CallRt .GcAlloc 0#u32, .Jmp 5#u32]
+
+private def heapTupleMach : mach.PhysMachFunction :=
+  { answerMach with
+    num_labels := 6#u32
+    ops := fixtureVec heapTupleFinalCode (by simp [heapTupleFinalCode, heapTupleOps]; scalar_tac)
+    safepoints := fixtureVec [⟨0#u32, fixtureVec []⟩] }
+
+private theorem heapTupleSelected : heapTupleSelect = ok (.Ok heapTupleMach) := by
+  simp only [heapTupleSelect, mach.select_function, heapTupleLow, bind_ok, heapTupleLive,
+    heapTupleWebs, heapTupleAllocation, core.result.Result.Insts.CoreOpsTry.branch]
+  fixture_run
+
+private theorem heapTupleProductionRows :
+    heapTupleStages = ok (4#u8, heapTupleRawLiteral) := by
+  simp only [heapTupleStages, heapTupleRowsFrom, heapTupleInit, selectFunctionInit, heapTupleLow, bind_ok,
+    heapTupleLive, heapTupleWebs, heapTupleAllocation]
+  fixture_run
+
+private def heapTupleClean : alloc.vec.Vec mach.MachOp :=
+  fixtureVec (heapTupleFinalCode.take 12 ++ heapTupleFinalCode.drop 13) (by
+    simp [heapTupleFinalCode, heapTupleOps]
+    scalar_tac)
+
+private theorem heapTupleLayout : ∃ map, FinalLayout heapTupleRaw heapTupleMach.ops.val map := by
+  let remove := fun label : U32 => decide (label = 0#u32)
+  have rows : heapTupleClean.val = eraseDeadLabels remove heapTupleRawLiteral := by
+    dsimp only [remove]
+    fixture_run
+  have unused (label : U32) (removed : remove label = true) (pc : Nat) :
+      heapTupleRawLiteral[pc]? ≠ some (mach.MachOp.Jmp label) ∧
+        ∀ cc, heapTupleRawLiteral[pc]? ≠ some (mach.MachOp.Jcc cc label) := by
+    have isZero : label = 0#u32 := of_decide_eq_true removed
+    subst label
+    constructor
+    · intro read
+      have bound := BeamcProofs.Sim.getSome_lt read
+      change pc < 18 at bound
+      interval_cases pc <;> simp [heapTupleRawLiteral, heapTupleOps] at read
+    · intro cc read
+      have bound := BeamcProofs.Sim.getSome_lt read
+      change pc < 18 at bound
+      interval_cases pc <;> simp [heapTupleRawLiteral, heapTupleOps] at read
+  have barrier : mach.target_barriers .LinuxX86_64 heapTupleClean = ok heapTupleMach.ops := by fixture_run
+  obtain ⟨first, erase⟩ := dead_labels_layout rows unused
+  obtain ⟨second, inserted⟩ := target_barriers_layout barrier
+  rw [heapTupleLocalRows]
+  exact ⟨second ∘ first, erase.trans inserted⟩
+
+/-- The real selector emits this function with a GC safepoint. A caller with
+    one free heap word reaches the final return with the tagged empty tuple
+    and the advanced heap cursor. -/
+theorem select_heap_tuple_from_entry (m : MState) (entry : m.pc = 0)
+    (enough : heapCheckExceeds mach.X86_REGS 8#i32 m = false) :
+    heapTupleSelect = ok (.Ok heapTupleMach) ∧
+    ∃ finish, Star (functionLTS .LinuxX86_64 4#u8 heapTupleMach.ops.val) m [] finish ∧
+      heapTupleMach.ops.val[finish.pc]? = some (.FrameExit 8#u32) ∧
+      heapTupleMach.ops.val[finish.pc + 1]? = some .Ret ∧
+      finish.regs 0 = m.regs 13 + 2#64 ∧ finish.regs 13 = m.regs 13 + 8#64 := by
+  refine ⟨heapTupleSelected, ?_⟩
+  have sp : mach.X86_REGS.sp = 4#u8 := by unfold mach.X86_REGS; rfl
+  have frameSize : heapTupleMach.frame_size = 8#u32 := rfl
+  rw [← sp, ← frameSize]
+  apply select_function_final_refines entry heapTupleSelected (ri := mach.X86_REGS) rfl
+    (Q := fun regs => regs 0 = m.regs 13 + 2#64 ∧ regs 13 = m.regs 13 + 8#64)
+  intro s prologue selected grow count lv offsets merged points init _ targetAt _ _ _
+    _ prologueRun blocksRun mergeRun pointsCount post
+  have pipeline : heapTupleStages = ok (s.ri.sp, merged.val) := by
+    exact heapTupleRowsFrom_success init prologueRun pointsCount blocksRun mergeRun
+  have equations := Result.ok_injective (pipeline.symm.trans heapTupleProductionRows)
+  have stack : s.ri.sp = 4#u8 := congrArg Prod.fst equations
+  have raw : merged.val = heapTupleRawLiteral := congrArg Prod.snd equations
+  have frame : s.frame = 8#u32 := post.frame.symm
+  obtain ⟨finish, trace, atExit, atRet, tagged, bumped, _⟩ := heapTupleRawEntry entry enough
+  obtain ⟨map, layout⟩ := heapTupleLayout
+  refine ⟨map, finish, ?_, ?_, ?_, ?_, tagged, bumped⟩
+  · rw [raw, ← heapTupleLocalRows]
+    exact layout
+  · rw [raw, ← heapTupleLocalRows, targetAt, stack]
+    exact trace
+  · rw [raw, ← heapTupleLocalRows, frame]
+    exact atExit
+  · rwa [raw, ← heapTupleLocalRows]
 end
 
 end BeamcProofs.Mach.SelectRefinement

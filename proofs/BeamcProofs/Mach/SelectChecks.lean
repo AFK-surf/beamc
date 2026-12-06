@@ -306,7 +306,7 @@ theorem reds_check_fast_path {s out : mach.Sel} {cost : U32} {m : MState}
   obtain ⟨trace, pc⟩ := fallthrough_emitted_suffix rows entry valid
   exact ⟨_, trace, pc, by
     simp [redsCheckOps, fragmentState, effOp, effAluRI, BeamcProofs.Sim.effAluRI3,
-      BeamcProofs.Sim.aluVal, MState.adv, MState.setFlags, MState.set], outHot⟩
+      BeamcProofs.Sim.aluVal, MState.adv, MState.setFlags, MState.load64, MState.set], outHot⟩
 
 def heapCheckPrep (ri : mach.RegInfo) (bytes : I32) : List mach.MachOp :=
   [.Lea ri.s0 ri.heap bytes, .Load ri.s1 ri.ctx abi.CTX_OFF_HEAP_LIMIT, .CmpRR ri.s0 ri.s1]
@@ -380,8 +380,10 @@ theorem heap_check_fast_path {s out : mach.Sel} {words : U32} {bytes : I32}
     (distinct : s.ri.s0.val ≠ s.ri.s1.val) (ctxPreserved : s.ri.ctx.val ≠ s.ri.s0.val)
     (enough : heapCheckExceeds s.ri bytes m = false) :
     ∃ finish, Star (machLTS (out.ops.val ++ tail)) m [] finish ∧
-      finish.pc = out.ops.val.length := by
-  obtain ⟨emitted, slow, back, _, _, _, amount', rows, _, _⟩ := sel_instr_heap_check hot run
+      finish.pc = out.ops.val.length ∧ finish.mem = m.mem ∧
+      (∀ r, r ≠ s.ri.s0.val → r ≠ s.ri.s1.val → finish.regs r = m.regs r) ∧
+      out.in_cold = false := by
+  obtain ⟨emitted, slow, back, _, _, _, amount', rows, _, outHot⟩ := sel_instr_heap_check hot run
   cases Result.ok_injective (amount'.symm.trans amount)
   let ops := heapCheckPrep s.ri bytes ++ [.Jcc .Ugt slow, .Label back]
   have valid : FragmentFallsThrough m ops := by
@@ -390,7 +392,42 @@ theorem heap_check_fast_path {s out : mach.Sel} {words : U32} {bytes : I32}
   have layout : out.ops.val ++ tail = s.ops.val ++ ops ++ tail := by
     simp only [rows, ops, List.append_assoc]
   obtain ⟨trace, pc⟩ := fallthrough_fragment layout entry valid
-  exact ⟨_, trace, by simpa [rows, ops] using pc⟩
+  refine ⟨_, trace, by simpa [rows, ops] using pc, ?_, ?_, outHot⟩
+  · simp [ops, heapCheckPrep, fragmentState, effOp, BeamcProofs.Sim.effCmp,
+      MState.adv, MState.setFlags, MState.load64, MState.set]
+  · intro r first second
+    simp [ops, heapCheckPrep, fragmentState, effOp, BeamcProofs.Sim.effCmp,
+      MState.adv, MState.setFlags, MState.load64, MState.set, first, second]
+
+/-- Replay two successive selections in a hot block. The second fragment
+    can use the original memory and every non-scratch register when proving
+    its preconditions and result. -/
+theorem heap_check_then_instruction
+    {s checked out : mach.Sel} {words : U32} {bytes : I32} {ins : ssa.SsaInstr}
+    {m : MState} {ops tail : List mach.MachOp} {Q : MState → Prop}
+    (hot : s.in_cold = false) (check : mach.sel_instr s (.HeapCheck words) = ok (.Ok (), checked))
+    (amount : 8#i32 * UScalar.hcast .I32 words = ok bytes)
+    (entry : m.pc = s.ops.val.length)
+    (heap : IsGpr s.ri.heap) (ctx : IsGpr s.ri.ctx) (s0 : IsGpr s.ri.s0) (s1 : IsGpr s.ri.s1)
+    (distinct : s.ri.s0.val ≠ s.ri.s1.val) (ctxPreserved : s.ri.ctx.val ≠ s.ri.s0.val)
+    (enough : heapCheckExceeds s.ri bytes m = false)
+    (select : mach.sel_instr checked ins = ok (.Ok (), out))
+    (emitted : out.ops.val = checked.ops.val ++ ops) (outHot : out.in_cold = false)
+    (body : ∀ mid, mid.mem = m.mem →
+      (∀ r, r ≠ s.ri.s0.val → r ≠ s.ri.s1.val → mid.regs r = m.regs r) →
+      FragmentFallsThrough mid ops ∧ Q (fragmentState mid ops)) :
+    mach.sel_instr checked ins = ok (.Ok (), out) ∧ out.in_cold = false ∧
+    ∃ finish, Star (machLTS (out.ops.val ++ tail)) m [] finish ∧
+      finish.pc = out.ops.val.length ∧ Q finish := by
+  obtain ⟨mid, steps, atMid, mem, regs, _⟩ := heap_check_fast_path (tail := ops ++ tail)
+    hot check amount entry heap ctx s0 s1 distinct ctxPreserved enough
+  obtain ⟨safe, effect⟩ := body mid mem regs
+  obtain ⟨finish, atFinish⟩ := fallthrough_fragment (code := checked.ops.val ++ (ops ++ tail))
+    (rest := tail) (List.append_assoc _ _ _).symm atMid safe
+  rw [emitted, List.append_assoc]
+  refine ⟨select, outHot, _, steps.trans ?_, ?_, effect⟩
+  · exact finish
+  · simpa only [List.length_append] using atFinish
 
 private theorem coldCheckTaken {before prep oldCold setup restores : List mach.MachOp}
     {m : MState} {cc : mach.Cond} {slow back point : U32} {sym : mach.RtSym}
@@ -402,7 +439,8 @@ private theorem coldCheckTaken {before prep oldCold setup restores : List mach.M
       [.CallRt sym point] ++ restores ++ [.Jmp back])
     ∃ stub, Star (machLTS code) m [] stub ∧ stub.pc = k ∧ LabelAt code slow stub.pc ∧
       code[stub.pc + 1 + setup.length]? = some (.CallRt sym point) ∧
-      code[stub.pc + 1 + setup.length + 1 + restores.length]? = some (.Jmp back) := by
+      code[stub.pc + 1 + setup.length + 1 + restores.length]? = some (.Jmp back) ∧
+      LabelAt code back (hot.length - 1) := by
   dsimp only
   let head := before ++ prep
   let coldHead := head ++ [.Jcc cc slow, .Label back] ++ oldCold
@@ -426,7 +464,7 @@ private theorem coldCheckTaken {before prep oldCold setup restores : List mach.M
     simp
   have jumped := MachStep.jccTaken branch taken label
   refine ⟨checked.goto coldHead.length, trace.trans (.single (e := none) ⟨rfl, jumped⟩),
-    by simp [coldHead, head, MState.goto, Nat.add_left_comm, Nat.add_comm], label, ?_, ?_⟩
+    by simp [coldHead, head, MState.goto, Nat.add_left_comm, Nat.add_comm], label, ?_, ?_, ?_⟩
   · change code[coldHead.length + 1 + setup.length]? = _
     have atCall : (coldHead ++ [mach.MachOp.Label slow] ++ setup).length =
         coldHead.length + 1 + setup.length := by simp [Nat.add_assoc, Nat.add_comm]
@@ -441,6 +479,16 @@ private theorem coldCheckTaken {before prep oldCold setup restores : List mach.M
       simp only [List.length_append, List.length_singleton]
     rw [← atJump]
     simp [code]
+  · unfold LabelAt
+    have backPc : (before ++ prep ++ [mach.MachOp.Jcc cc slow, .Label back]).length - 1 =
+        (head ++ [mach.MachOp.Jcc cc slow]).length := by simp [head]
+    rw [backPc]
+    have splitCode : code = (head ++ [mach.MachOp.Jcc cc slow]) ++
+        [mach.MachOp.Label back] ++ oldCold ++ [.Label slow] ++ setup ++
+        [.CallRt sym point] ++ restores ++ [.Jmp back] := by
+      simp [code, coldHead, List.append_assoc]
+    rw [splitCode]
+    simp [List.append_assoc]
 
 /-- A failed heap check takes the branch to its emitted GC stub. The call
     and rejoin jump are at their concrete offsets in the combined streams. -/
@@ -451,10 +499,13 @@ theorem heap_check_cold_path {s out : mach.Sel} {words : U32} {bytes : I32} {m :
     (distinct : s.ri.s0.val ≠ s.ri.s1.val) (ctxPreserved : s.ri.ctx.val ≠ s.ri.s0.val)
     (full : heapCheckExceeds s.ri bytes m = true) :
     let code := out.ops.val ++ out.cold.val
-    ∃ stub slow back point setup restores,
+    ∃ stub slow back point, ∃ setup restores : List mach.MachOp,
       Star (machLTS code) m [] stub ∧ stub.pc = out.ops.val.length + s.cold.val.length ∧
-      LabelAt code slow stub.pc ∧ code[stub.pc + 1 + setup]? = some (.CallRt .GcAlloc point) ∧
-      code[stub.pc + 1 + setup + 1 + restores]? = some (.Jmp back) := by
+      LabelAt code slow stub.pc ∧ code[stub.pc + 1 + setup.length]? = some (.CallRt .GcAlloc point) ∧
+      code[stub.pc + 1 + setup.length + 1 + restores.length]? = some (.Jmp back) ∧
+      LabelAt code back (out.ops.val.length - 1) ∧
+      out.cold.val = s.cold.val ++ [.Label slow] ++ setup ++
+        [.CallRt .GcAlloc point] ++ restores ++ [.Jmp back] := by
   dsimp only
   obtain ⟨emitted, slow, back, point, setup, restores, amount', hotRows, coldRows, _⟩ :=
     sel_instr_heap_check hot run
@@ -462,12 +513,12 @@ theorem heap_check_cold_path {s out : mach.Sel} {words : U32} {bytes : I32} {m :
   have valid : FragmentFallsThrough m (heapCheckPrep s.ri bytes) :=
     ⟨⟨s0, heap⟩, ⟨s1, ctx⟩, ⟨s0, s1⟩, trivial⟩
   have taken := (heapCheckCondition distinct ctxPreserved).trans (congrArg some full)
-  obtain ⟨stub, trace, pc, atLabel, atCall, atJump⟩ := coldCheckTaken
+  obtain ⟨stub, trace, pc, atLabel, atCall, atJump, atBack⟩ := coldCheckTaken
     (oldCold := s.cold.val) (setup := setup) (restores := restores)
     (slow := slow) (back := back) (point := point) (sym := .GcAlloc) entry valid taken
-  refine ⟨stub, slow, back, point, setup.length, restores.length, ?_⟩
+  refine ⟨stub, slow, back, point, setup, restores, ?_⟩
   rw [hotRows, coldRows]
-  exact ⟨trace, pc, atLabel, atCall, atJump⟩
+  exact ⟨trace, pc, atLabel, atCall, atJump, atBack, rfl⟩
 
 /-- When the reductions test branches, it enters the emitted Yield stub.
     The same cold code contains the safepointed runtime call and its rejoin jump. -/
@@ -477,10 +528,13 @@ theorem reds_check_cold_path {s out : mach.Sel} {cost : U32} {m : MState}
     (spent : (m.regs s.ri.reds.val).sle
       ((if cost > 4095#u32 then 4095#i32 else UScalar.hcast .I32 cost).bv.signExtend 64) = true) :
     let code := out.ops.val ++ out.cold.val
-    ∃ stub slow back point setup restores,
+    ∃ stub slow back point, ∃ setup restores : List mach.MachOp,
       Star (machLTS code) m [] stub ∧ stub.pc = out.ops.val.length + s.cold.val.length ∧
-      LabelAt code slow stub.pc ∧ code[stub.pc + 1 + setup]? = some (.CallRt .Yield point) ∧
-      code[stub.pc + 1 + setup + 1 + restores]? = some (.Jmp back) := by
+      LabelAt code slow stub.pc ∧ code[stub.pc + 1 + setup.length]? = some (.CallRt .Yield point) ∧
+      code[stub.pc + 1 + setup.length + 1 + restores.length]? = some (.Jmp back) ∧
+      LabelAt code back (out.ops.val.length - 1) ∧
+      out.cold.val = s.cold.val ++ [.Label slow] ++ setup ++
+        [.CallRt .Yield point] ++ restores ++ [.Jmp back] := by
   dsimp only
   let debit := if cost > 4095#u32 then 4095#i32 else UScalar.hcast .I32 cost
   let prep := [mach.MachOp.AluRI .Sub s.ri.reds debit]
@@ -492,14 +546,14 @@ theorem reds_check_cold_path {s out : mach.Sel} {cost : U32} {m : MState}
     simpa only [prep, fragmentState, List.foldl_cons, List.foldl_nil, effOp, effAluRI, BeamcProofs.Sim.effAluRI3,
       MState.adv, MState.setFlags, MState.condition, BeamcProofs.Sim.cmpCond,
       BeamcProofs.Sim.aluFlags, Option.bind_some] using congrArg some spent
-  obtain ⟨stub, trace, pc, atLabel, atCall, atJump⟩ := coldCheckTaken
+  obtain ⟨stub, trace, pc, atLabel, atCall, atJump, atBack⟩ := coldCheckTaken
     (oldCold := s.cold.val) (setup := setup) (restores := restores)
     (slow := slow) (back := back) (point := point) (sym := .Yield) entry valid taken
-  refine ⟨stub, slow, back, point, setup.length, restores.length, ?_⟩
+  refine ⟨stub, slow, back, point, setup, restores, ?_⟩
   have concreteHot : out.ops.val = s.ops.val ++ prep ++ [.Jcc .Le slow, .Label back] := by
     rw [hotRows, List.append_assoc]
     rfl
   rw [concreteHot, coldRows]
-  exact ⟨trace, pc, atLabel, atCall, atJump⟩
+  exact ⟨trace, pc, atLabel, atCall, atJump, atBack, rfl⟩
 
 end BeamcProofs.Mach.SelectRefinement
