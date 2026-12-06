@@ -580,6 +580,12 @@ inductive InvalidTarget (runtime : Runtime World) (target : LiftSsaExt.Program) 
         let callee ← fn.read s.frame.regs
         let args ← operands.mapM (FullSsa.Operand.read s.frame.regs)
         some (callee, args)) = none)
+  | unboundPrimitive {op : LiftSsaExt.Primitive} {operands : List FullSsa.Operand}
+      {writes : List Nat} {block : LiftSsaExt.Block}
+      (read : target.fetch s.frame.point = some block)
+      (shape : (∃ failure, LiftSsaExt.PrimitiveBlock op operands writes failure block) ∨
+        ∃ handler, block = .caughtPrimitive op operands writes handler)
+      (unbound : operands.mapM (FullSsa.Operand.read s.frame.regs) = none)
   | invalidPrimitive {op : Spec.Prim} {operands : List FullSsa.Operand} {writes : List Nat}
       {fail : Option Nat} {values : List FullVal} {block : LiftSsaExt.Block}
       (read : target.fetch s.frame.point = some block)
@@ -626,6 +632,8 @@ theorem InvalidTarget.stuck {runtime : Runtime World} {target : LiftSsaExt.Progr
     cases fn.read s.frame.regs <;> cases operands.mapM (FullSsa.Operand.read s.frame.regs) <;>
       cases mode <;> simp_all [LiftSsaExt.exec, FullSsa.exec, FullSsa.execTerm,
         LiftSsaExt.Program.finishTailCall]
+  | unboundPrimitive read shape absent =>
+    exact LiftSsaExt.primitive_unbound_step read shape absent
   | invalidPrimitive read shape bound bad =>
     rw [LiftSsaExt.step_of_fetch runtime target s read]
     cases shape
