@@ -408,12 +408,18 @@ theorem computed_handler_end_effect_fields {state after : FnLift} {input : LiftI
     change state.effs.val[relative.val]? = some e at found
     simp [empty] at found
 
-/-- A handler end applies the static handler effect after clearing its resolved
-register, if any. The production dispatcher consumes no extra operands. -/
-theorem handler_end_dispatch_fields {state after : FnLift} {input : LiftInput}
+/-- Handler entry and normal exit use the same register clear and static
+stack update. The analyzed effect determines whether a handler is pushed
+or popped. -/
+def HandlerStackOpcode (opcode : U16) : Prop :=
+  (opcode = 62#u16 ∨ opcode = 104#u16) ∨ (opcode = 63#u16 ∨ opcode = 105#u16)
+
+/-- These handler stack operations clear the resolved register, if any,
+then apply the static effect without consuming any extra operands. -/
+theorem handler_stack_dispatch_fields {state after : FnLift} {input : LiftInput}
     {index block skip : Usize} {ins : beam.BeamInstr}
     (atIndex : input.m.code.val[index.val]? = some ins)
-    (opcode : ins.opcode = 63#u16 ∨ ins.opcode = 105#u16)
+    (opcode : HandlerStackOpcode ins.opcode)
     (run : FnLift.lift_instr state input index block = ok (.Ok skip, after)) :
     0#usize = skip ∧ ∃ operand slot, ins.args.val[0]? = some operand ∧
       FnLift.rid state operand = ok slot ∧
@@ -435,7 +441,7 @@ theorem handler_end_dispatch_fields {state after : FnLift} {input : LiftInput}
             Usize (core.convert.FromSame CompileError) residual
           ok (err, next)) := by
     rw [FnLift.lift_instr, indexed, bind_ok]
-    rcases opcode with opcode | opcode <;> rw [opcode] <;> rfl
+    rcases opcode with (opcode | opcode) | (opcode | opcode) <;> rw [opcode] <;> rfl
   rw [dispatch] at run
   obtain ⟨⟨outcome, next⟩, ending, run⟩ := (bind_eq_ok _ _ _).mp run
   cases outcome with
@@ -466,7 +472,7 @@ theorem handler_end_dispatch_fields {state after : FnLift} {input : LiftInput}
             (core.slice.index.SliceIndexUsizeSlice (Option ssa.ValId)) state.regs index
           ok { state with regs := update none }
       pop cleared) := by
-      rcases opcode with opcode | opcode <;> rw [opcode] <;> rfl
+      rcases opcode with (opcode | opcode) | (opcode | opcode) <;> rw [opcode] <;> rfl
     rw [shape] at ending
     obtain ⟨operand, operandAt, ending⟩ := (bind_eq_ok _ _ _).mp ending
     have first : ins.args.val[0]? = some operand := by
@@ -503,6 +509,22 @@ theorem handler_end_dispatch_fields {state after : FnLift} {input : LiftInput}
       refine ⟨fun r equal => ?_, applied _ ending⟩
       obtain rfl := Option.some.inj equal
       simpa only [cast_usize] using inside
+
+/-- Handler ends have the same emission shape as the other static
+handler stack operations. -/
+theorem handler_end_dispatch_fields {state after : FnLift} {input : LiftInput}
+    {index block skip : Usize} {ins : beam.BeamInstr}
+    (atIndex : input.m.code.val[index.val]? = some ins)
+    (opcode : ins.opcode = 63#u16 ∨ ins.opcode = 105#u16)
+    (run : FnLift.lift_instr state input index block = ok (.Ok skip, after)) :
+    0#usize = skip ∧ ∃ operand slot, ins.args.val[0]? = some operand ∧
+      FnLift.rid state operand = ok slot ∧
+      (∀ r, slot = some r → r.val < state.regs.val.length) ∧
+      FnLift.apply_hstack (match slot with
+        | none => state
+        | some r => { state with regs := state.regs.set (UScalar.cast .Usize r) none })
+        input index = ok (.Ok (), after) :=
+  handler_stack_dispatch_fields atIndex (Or.inr opcode) run
 
 /-- The checked dispatch for OP_TRY_CASE reads its Y operand, applies the
 static pop, emits the three-result exception read and replaces the X names. -/

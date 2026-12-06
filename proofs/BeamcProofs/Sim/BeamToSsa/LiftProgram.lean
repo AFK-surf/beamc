@@ -1,5 +1,5 @@
 import BeamcProofs.Sim.BeamToSsa.LiftFunction
-import BeamcProofs.Sim.BeamToSsa.LiftLiteral
+import BeamcProofs.Sim.BeamToSsa.LiftRelocMore
 import BeamcProofs.Sim.BeamToSsa.LiftLiteralArena
 import BeamcProofs.Opt.Extracted.ProgramTables
 import BeamcProofs.Opt.EscapeLoop
