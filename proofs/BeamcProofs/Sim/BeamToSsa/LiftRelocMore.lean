@@ -1,4 +1,4 @@
-import BeamcProofs.Sim.BeamToSsa.LiftLiteral
+import BeamcProofs.Sim.BeamToSsa.LiftRelocData
 
 namespace BeamcProofs.Sim.BeamToSsa.LiftLiteral
 
@@ -8,10 +8,6 @@ open BeamcProofs.Ssa (bind_eq_ok)
 open BeamcProofs.Opt.Extracted
 open BeamcProofs.Opt.Extracted.RebaseLiterals (RebasedInstr)
 open BeamcProofs.Opt.Escape (loop_success)
-
-private theorem bind_cont_congr {a : Result α} {f g : α → Result β}
-    (same : ∀ x, f x = g x) : Std.bind a f = Std.bind a g :=
-  congrArg (Std.bind a) (funext same)
 
 private theorem jump_lift_parts {state after : FnLift} {input : LiftInput}
     {index block skip : Usize} {ins : beam.BeamInstr}
@@ -942,7 +938,8 @@ def RelocatedOpcode (opcode : U16) : Prop :=
     (opcode = 1#u16 ∨ opcode = 94#u16 ∨ opcode = 95#u16 ∨ opcode = 149#u16) ∨
     (opcode = 19#u16 ∨ opcode = 61#u16 ∨ opcode = 59#u16 ∨ opcode = 60#u16) ∨
     (∃ kind : RaiseKind, opcode = raiseOpcode kind) ∨ opcode = 106#u16 ∨
-    (∃ raw : Bool, opcode = runtimeRaiseOpcode raw)
+    (∃ raw : Bool, opcode = runtimeRaiseOpcode raw) ∨
+    (∃ kind : DataOpcode, opcode = dataOpcode kind)
 
 /-- Only successful paired dispatches outside the proved cases require
 an additional relocation argument. -/
@@ -959,6 +956,7 @@ def RemainingDispatchRelocated (input shiftedInput : LiftInput) (base delta : U3
 theorem dispatch_relocated_of_remaining {input shiftedInput : LiftInput} {base delta : U32}
     (sameCode : input.m = shiftedInput.m) (sameContext : input.mc = shiftedInput.mc)
     (extra : input.extra = shiftedInput.extra) (atoms : input.atoms = shiftedInput.atoms)
+    (pool : DataPoolRelocation input shiftedInput base)
     (prepared : ∀ state k root, FnLift.lit_root state input k = ok root → root.val < base.val)
     (remaining : RemainingDispatchRelocated input shiftedInput base delta) :
     DispatchRelocated input shiftedInput base delta := by
@@ -975,7 +973,7 @@ theorem dispatch_relocated_of_remaining {input shiftedInput : LiftInput} {base d
   by_cases covered : RelocatedOpcode ins.opcode
   · rcases covered with (call | zeroArg) | arguments |
       (move | cons | tuple | projection | list | ⟨head, consProjection⟩) |
-      ⟨kind, comparison⟩ | ⟨kind, typeTest⟩ | ⟨kind, extended⟩ | handler | frame | metadata | (ret | jump | select) | ⟨kind, raised⟩ | tryCase | ⟨raw, runtimeRaise⟩
+      ⟨kind, comparison⟩ | ⟨kind, typeTest⟩ | ⟨kind, extended⟩ | handler | frame | metadata | (ret | jump | select) | ⟨kind, raised⟩ | tryCase | ⟨raw, runtimeRaise⟩ | ⟨kind, data⟩
     · exact close (named_call_dispatch_relocated related sameCode sameContext found call run movedRun)
     · exact close (bif0_dispatch_relocated related sameCode sameContext found zeroArg run movedRun)
     · exact close (argument_bif_dispatch_relocated related sameCode sameContext extra atoms
@@ -999,6 +997,7 @@ theorem dispatch_relocated_of_remaining {input shiftedInput : LiftInput} {base d
         (prepared before) found raised run movedRun)
     · exact close (try_case_dispatch_relocated related sameCode found tryCase run movedRun)
     · exact close (runtime_raise_dispatch_relocated related sameCode sameContext prepared found runtimeRaise run movedRun)
+    · exact close (data_dispatch_relocated related sameCode sameContext pool prepared found data run movedRun)
   · exact remaining index block ins before moved output movedOutput skip movedSkip found covered related run movedRun
 
 end BeamcProofs.Sim.BeamToSsa.LiftLiteral
