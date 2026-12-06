@@ -1375,7 +1375,8 @@ structure HoistPlainPredStatic {source target : Program}
   renamedInputEq : renamedInput = edit.rest.val[input.val]?.getD input
   inputNeParam : input ≠ edit.parameter
   inputInBounds : input.val < before.val_types.val.length
-  inputNotHdrParam : input ∉ edit.block.params.val
+  inputNotHdrParam : (∀ bU : Usize, bU.val = pred → FailureReachable before h (UScalar.cast .Usize edit.fail) bU) →
+    input ∉ edit.block.params.val
   check : PlainPredecessor before h predU32
   emittedDstsEq : emitted.dsts.val = [emitted.fresh]
   freshNeRest : ∀ id, edit.rest.val[id.val]?.getD id ≠ emitted.fresh
@@ -1487,11 +1488,14 @@ structure HoistRetainedTermStatic {source target : Program}
       lay.proj.arrS.size lay.proj.arrT.size lay.proj.entryBlkS.params.val.length
       lay.proj.modAtom pcS pcT argsS.length
 
-/-- Pure static per-block IR & projection record for every block `b < before.blocks.val.length`. -/
+/-- Pure static per-block IR & projection record for every block `b < before.blocks.val.length`.
+Indexed by `plainPred = stat.plainPreds b` so `onTerm` is ONLY required on non-plain-predecessor
+blocks (`plainPred = none`). -/
 structure HoistBlockStatic {source target : Program}
     {before after : ssa.SsaFunction} {facts next : opt.facts.Facts} {fi h : Usize}
     {edit : Hoist before after facts next fi h}
-    (lay : HoistExtProgramLayout source target edit) (b : Nat) where
+    (lay : HoistExtProgramLayout source target edit) (b : Nat)
+    (plainPred : Option (HoistPlainPredStatic lay b)) where
   bU : Usize
   bUEq : bU.val = b
   blkS : ssa.SsaBlock
@@ -1503,8 +1507,7 @@ structure HoistBlockStatic {source target : Program}
     ∃ (hrowT : (if b = h.val ∧ edit.index.val < row then row - 1 else row) < blkT.instrs.val.length),
       HoistRetainedInstrStatic lay bU row (blkS.instrs.val[row]'hrowS)
         (blkT.instrs.val[if b = h.val ∧ edit.index.val < row then row - 1 else row]'hrowT)
-  onTerm : (plainPred : Option (HoistPlainPredStatic lay b)) →
-    plainPred = none →
+  onTerm : plainPred = none →
     HoistRetainedTermStatic lay bU blkS blkT
 
 /-- **Pure Static In-Function Layout (`HoistFuncStaticLayout`):**
@@ -1518,7 +1521,7 @@ structure HoistFuncStaticLayout {source target : Program}
   hCast : (UScalar.cast .U32 h : ssa.BlockId).val = h.val
   resNotParam : edit.result ∉ edit.block.params.val
   plainPreds : (b : Nat) → Option (HoistPlainPredStatic lay b)
-  blocks : (b : Nat) → b < before.blocks.val.length → HoistBlockStatic lay b
+  blocks : (b : Nat) → b < before.blocks.val.length → HoistBlockStatic lay b (plainPreds b)
 
 /-- Minimal reachable-state invariants (NOT per-step callbacks!):
 1. `inBounds`: every paired-reachable `main`/`failureRegion` state is within a valid block/row of `before`
@@ -1699,9 +1702,9 @@ theorem hoistZero_onMainOrFailure {runtime : Runtime World} {source target : Pro
         (by rw [blkInfo.bUEq]; exact hpcS) (by rw [blkInfo.bUEq]; exact hpcT) hvals hcodeS hdestPres hlocalTgt
   · -- Terminator row (`row = blkS.instrs.val.length`)
     have hrowEq : row = blkInfo.blkS.instrs.val.length := Nat.le_antisymm hrowLe (Nat.not_lt.mp hrowLt)
-    cases hpp : stat.plainPreds b with
-    | some pp =>
-      -- Plain predecessor: hoisted `BsStartMatch` at `(pred, row)` — split via `started_or_rejectsStart`!
+    rcases Option.eq_none_or_eq_some (stat.plainPreds b) with hpp | ⟨pp, hpp⟩
+    swap
+    · -- Plain predecessor: hoisted `BsStartMatch` at `(pred, row)` — split via `started_or_rejectsStart`!
       have hblkSEq : pp.blkS = blkInfo.blkS :=
         Option.some.inj (pp.blkSAt.symm.trans blkInfo.blkSAt)
       have hblkTEq : pp.blkT = blkInfo.blkT :=
@@ -1762,7 +1765,7 @@ theorem hoistZero_onMainOrFailure {runtime : Runtime World} {source target : Pro
             rcases hex with (h1 | h2) | h3
             · exact pp.inputNeParam h1
             · exact Nat.not_le_of_lt pp.inputInBounds h2
-            · exact pp.inputNotHdrParam h3
+            · exact pp.inputNotHdrParam (hfailReach rfl) h3
         have hreadS : (CoreToFullSsa.operand lay.proj.entryBlkS.params.val insRow.input).read s.frame.regs =
             some origVal := by
           have hv := hvals pp.input hinputNotEx
@@ -1782,9 +1785,8 @@ theorem hoistZero_onMainOrFailure {runtime : Runtime World} {source target : Pro
             hrej.same_heap (congrArg Process.heap hprocEnd).symm
           exact HoistMainOrFailureSite.failed old insRow hseg holdRead hreadT hrejEnd
             hprocEnd hmetaEnd hvalsFail holdBase rfl stat.failCast
-    | none =>
-      -- Non-plain-predecessor terminator: retained terminator!
-      let htermStat := blkInfo.onTerm (stat.plainPreds b) hpp
+    · -- Non-plain-predecessor terminator: retained terminator!
+      let htermStat := blkInfo.onTerm hpp
       have hblkSAtU : before.blocks.val[blkInfo.bU.val]? = some blkInfo.blkS := by
         rw [blkInfo.bUEq]; exact blkInfo.blkSAt
       have hblkTAtU : after.blocks.val[blkInfo.bU.val]? = some blkInfo.blkT := by
