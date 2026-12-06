@@ -1079,8 +1079,24 @@ fn encode_function(
                 a64_setup::emit_grow_stack(e, &mut p.relocs, frame);
                 1
             } else if let Some((local, nargs, safepoint, consumed)) = a64_setup::prim_site(&ops[i..]) {
-                emit_primitive_id(e, &mut p.prim_fixups, A64_ARGS[1], local, wide_prim_ids);
-                a64_setup::emit_prim(e, &mut p.relocs, &mut st.sp_pcs, nargs, safepoint);
+                if let Some(opcode) = f
+                    .prims
+                    .get(local as usize)
+                    .and_then(super::payload_free_prim_opcode)
+                    .filter(|_| nargs <= u64::from(u16::MAX))
+                {
+                    a64_setup::emit_prim_opcode(
+                        e,
+                        &mut p.relocs,
+                        &mut st.sp_pcs,
+                        opcode as u16,
+                        nargs as u16,
+                        safepoint,
+                    );
+                } else {
+                    emit_primitive_id(e, &mut p.prim_fixups, A64_ARGS[1], local, wide_prim_ids);
+                    a64_setup::emit_prim(e, &mut p.relocs, &mut st.sp_pcs, nargs, safepoint);
+                }
                 consumed
             } else if let MachOp::PrimDesc { dst, local } = ops[i] {
                 emit_primitive_id(e, &mut p.prim_fixups, dst, local, wide_prim_ids);
@@ -1340,7 +1356,7 @@ pub(super) fn assemble_code_with_entries(
         func_fixups: a.func_fixups,
         prim_fixups: Vec::new(),
     };
-    super::native::a64_setup::resolve(&mut p.e, &mut p.relocs, &mut p.func_fixups, &mut layouts)?;
+    super::native::a64_setup::resolve(&mut p.e, &mut p.relocs, &mut p.func_fixups, &mut layouts, &prims)?;
     let mut i;
     let exp = super::export_index(prog.functions.len(), &prog.exports);
     let mut wrappers = Vec::new();

@@ -104,7 +104,12 @@ fn emit_raise_tuple_finalize(e: &mut A64Emitter, class: u8, arity: u8) -> Native
     NativeThunk::Raise
 }
 
-fn emit_stub(setup: Setup, e: &mut A64Emitter, relocs: &mut Vec<Relocation>) -> Result<(), CompileError> {
+fn emit_stub(
+    setup: Setup,
+    e: &mut A64Emitter,
+    relocs: &mut Vec<Relocation>,
+    prims: Option<&super::super::PrimTable>,
+) -> Result<(), CompileError> {
     let thunk = match setup {
         Setup::Propagate(frame) => {
             e.mov_imm(A64_REGS.rets[0], TERM_THE_NON_VALUE);
@@ -173,6 +178,15 @@ fn emit_stub(setup: Setup, e: &mut A64Emitter, relocs: &mut Vec<Relocation>) -> 
             e.load(A64_REGS.s0, A64_REGS.sp, i32::from(sp_off));
             e.w(stp_off(r1, A64_REGS.s0, A64_REGS.heap, 8));
             emit_raise_tuple_finalize(e, class, 2)
+        }
+        Setup::PrimOpcode { opcode, nargs } => {
+            let id = prims
+                .and_then(|pt| pt.payload_free_id(u32::from(opcode)))
+                .ok_or_else(|| enc_err("missing payload-free primitive descriptor"))?;
+            e.w(mov_reg(A64_REGS.args[0], A64_REGS.ctx));
+            e.mov_imm(A64_REGS.args[1], u64::from(id));
+            e.mov_imm(A64_REGS.args[2], u64::from(nargs));
+            NativeThunk::Prim
         }
     };
     let symbol = NativeThunk::func_symbol(thunk.func_id())
@@ -252,6 +266,25 @@ pub(in crate::encode) fn emit_prim(
     }
 }
 
+pub(in crate::encode) fn emit_prim_opcode(
+    e: &mut A64Emitter,
+    relocs: &mut Vec<Relocation>,
+    pcs: &mut [u32],
+    opcode: u16,
+    nargs: u16,
+    safepoint: u32,
+) {
+    emit_site(
+        e,
+        relocs,
+        Setup::PrimOpcode { opcode, nargs },
+        Saves(0),
+    );
+    if let Some(slot) = pcs.get_mut(safepoint as usize) {
+        *slot = e.pos();
+    }
+}
+
 pub(in crate::encode) fn emit(
     e: &mut A64Emitter,
     relocs: &mut Vec<Relocation>,
@@ -288,6 +321,7 @@ pub(in crate::encode) fn resolve(
     relocs: &mut Vec<Relocation>,
     fixups: &mut Vec<FuncFixup>,
     layouts: &mut Vec<FuncLayout>,
+    prims: &super::super::PrimTable,
 ) -> Result<(), CompileError> {
     let mut sites = Vec::new();
     let mut valid = true;
@@ -325,7 +359,7 @@ pub(in crate::encode) fn resolve(
             func = layouts.len() as u32;
             let start = e.pos();
             saves.emit(e)?;
-            emit_stub(setup, e, relocs)?;
+            emit_stub(setup, e, relocs, Some(prims))?;
             layouts.push(FuncLayout {
                 start,
                 len: e.pos() - start,
@@ -371,7 +405,8 @@ mod tests {
             e.mov_imm(A64_REGS.args[1], u64::from(local));
             emit_prim(&mut e, &mut relocs, &mut pcs, 2, safepoint);
         }
-        resolve(&mut e, &mut relocs, &mut fixups, &mut layouts).unwrap();
+        let empty_prims = crate::encode::PrimTable::build(&[]).unwrap();
+        resolve(&mut e, &mut relocs, &mut fixups, &mut layouts, &empty_prims).unwrap();
         // 2 Propagate + 2 GrowStack + 1 Prim = 5 unique stubs
         assert_eq!(layouts.len(), 5);
         assert_eq!(relocs.len(), 3);
@@ -432,7 +467,8 @@ mod tests {
 
         let mut layouts = Vec::new();
         let mut fixups = Vec::new();
-        resolve(&mut e, &mut relocs, &mut fixups, &mut layouts).unwrap();
+        let empty_prims = crate::encode::PrimTable::build(&[]).unwrap();
+        resolve(&mut e, &mut relocs, &mut fixups, &mut layouts, &empty_prims).unwrap();
         assert_eq!(layouts.len(), 5);
         assert_eq!(fixups[0].func, fixups[1].func);
         assert_eq!(relocs.len(), 5);

@@ -28,6 +28,7 @@ pub(super) enum Setup {
     RaiseTuple(u8, u8),
     RaiseTuple2(u8, u8, u8),
     RaiseTuple2Spill(u8, u8, u16),
+    PrimOpcode { opcode: u16, nargs: u16 },
 }
 
 pub(super) struct MatchedSite {
@@ -577,6 +578,10 @@ impl Setup {
                 String::from("$beamc.s2.rs"),
                 ((u64::from(c) << 24) | (u64::from(r1) << 16) | u64::from(off)) as i64,
             ),
+            Self::PrimOpcode { opcode, nargs } => (
+                String::from("$beamc.s2.po"),
+                ((u64::from(opcode) << 16) | u64::from(nargs)) as i64,
+            ),
         };
         let symbol = if saves == 0 { base } else { format!("{base}.{saves:x}") };
         (symbol, addend)
@@ -647,6 +652,9 @@ impl Setup {
                 if !valid_raise_elem_reg(r1, is_a64) || off > 504 || off % 8 != 0 { return None; }
                 Self::RaiseTuple2Spill(c, r1, off)
             }
+            ("po", "") if raw <= 0xFFFF_FFFF => {
+                Self::PrimOpcode { opcode: (raw >> 16) as u16, nargs: (raw & 0xFFFF) as u16 }
+            }
             _ => return None,
         };
         if saves != 0 && !setup.allows_a64_saves() { return None; }
@@ -664,6 +672,8 @@ mod tests {
             (Setup::GrowStack(48), 0u64, false),
             (Setup::Propagate(32), 0, true),
             (Setup::FrameExitRet(144), 0, false),
+            (Setup::PrimOpcode { opcode: 11, nargs: 2 }, 0, false),
+            (Setup::PrimOpcode { opcode: 11, nargs: 2 }, 0, true),
             (Setup::Yield, 0x0001_0002, true),
             (Setup::CallWithCtx(NativeThunk::RecvRemove), 0, false),
             (Setup::CallWithCtx(NativeThunk::BsStartMatch), 0x0001_0002, true),

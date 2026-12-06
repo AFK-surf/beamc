@@ -787,7 +787,7 @@ fn encode_function(
     let mut table_offsets = super::native::emit_compact_ops!(
         &mut p.e, &mut st, f, 0, emit_op, x86_grow_stack,
         |e: &mut X86Emitter, st: &mut OpsState, ops: &[MachOp], i| {
-            let n = copies.emit(e, &mut p.prim_fixups, &mut st.sp_pcs, ops, i);
+            let n = copies.emit(e, &mut p.prim_fixups, &mut st.sp_pcs, ops, i, &f.prims);
             if n != 0 {
                 n
             } else if let MachOp::PrimDesc { dst, local } = ops[i] {
@@ -1053,7 +1053,7 @@ pub(super) fn assemble_code_with_entries(
     }
     let xret = encode_xret(&mut p);
     super::native::cold_copies::resolve(&mut p.e, &mut p.relocs)?;
-    super::native::x64_setup::resolve(&mut p.e, &mut p.relocs)?;
+    super::native::x64_setup::resolve(&mut p.e, &mut p.relocs, &prims)?;
     let mut bad = false;
     i = 0;
     while i < p.func_fixups.len() {

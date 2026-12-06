@@ -127,6 +127,7 @@ impl<'a> Sites<'a> {
         sp_pcs: &mut [u32],
         ops: &[MachOp],
         i: usize,
+        prims: &[crate::ssa::PrimOp],
     ) -> usize {
         if i == 0 {
             self.label_pos.clear();
@@ -173,6 +174,7 @@ impl<'a> Sites<'a> {
             sp_pcs,
             &ops[i..],
             self.in_cold,
+            prims,
         );
         if setup != 0 {
             return setup;
@@ -430,7 +432,7 @@ mod tests {
         let gc = MachOp::CallRt { sym: RtSym::GcAlloc, safepoint: 0 };
         let yield_site = [CTX_ARG, MachOp::CallRt { sym: RtSym::Yield, safepoint: 3 }];
         // First GrowStack flips `in_cold` (and is outlined via x64_setup).
-        assert_eq!(sites.emit(&mut emitter, &mut prims, &mut pcs, &[MachOp::GrowStack { frame: 16 }], 0), 1);
+        assert_eq!(sites.emit(&mut emitter, &mut prims, &mut pcs, &[MachOp::GrowStack { frame: 16 }], 0, &[]), 1);
         let copies = [
             MachOp::Store { src: 0, base: X86_REGS.sp, off: 8 },
             MachOp::Store { src: FPR_BASE, base: X86_REGS.sp, off: 0 },
@@ -438,16 +440,16 @@ mod tests {
             MachOp::MovRI { dst: X86_REGS.args[1], imm: 7 },
             gc,
         ];
-        assert_eq!(sites.emit(&mut emitter, &mut prims, &mut pcs, &copies, 0), 5);
+        assert_eq!(sites.emit(&mut emitter, &mut prims, &mut pcs, &copies, 0, &[]), 5);
         for (words, safepoint) in [(7, 1), (8, 2)] {
             let ops = [
                 CTX_ARG,
                 MachOp::MovRI { dst: X86_REGS.args[1], imm: words },
                 MachOp::CallRt { sym: RtSym::GcAlloc, safepoint },
             ];
-            assert_eq!(sites.emit(&mut emitter, &mut prims, &mut pcs, &ops, 0), 3);
+            assert_eq!(sites.emit(&mut emitter, &mut prims, &mut pcs, &ops, 0, &[]), 3);
         }
-        assert_eq!(sites.emit(&mut emitter, &mut prims, &mut pcs, &yield_site, 0), 2);
+        assert_eq!(sites.emit(&mut emitter, &mut prims, &mut pcs, &yield_site, 0, &[]), 2);
         assert_eq!(pcs, [10, 15, 20, 25]);
         resolve(&mut emitter, &mut relocs).unwrap();
         let text = &emitter.buf;
@@ -485,12 +487,12 @@ mod tests {
             MachOp::CallRt { sym: RtSym::Yield, safepoint: 1 },
             MachOp::Jmp { label: 0 },
         ];
-        assert_eq!(sites.emit(&mut emitter, &mut prims, &mut pcs, &ops, 0), 0);
-        assert_eq!(sites.emit(&mut emitter, &mut prims, &mut pcs, &ops, 4), 0);
+        assert_eq!(sites.emit(&mut emitter, &mut prims, &mut pcs, &ops, 0, &[]), 0);
+        assert_eq!(sites.emit(&mut emitter, &mut prims, &mut pcs, &ops, 4, &[]), 0);
         assert!(!sites.in_cold);
-        assert_eq!(sites.emit(&mut emitter, &mut prims, &mut pcs, &ops, 10), 0);
+        assert_eq!(sites.emit(&mut emitter, &mut prims, &mut pcs, &ops, 10, &[]), 0);
         assert!(sites.in_cold);
-        assert_eq!(sites.emit(&mut emitter, &mut prims, &mut pcs, &ops, 11), 4);
+        assert_eq!(sites.emit(&mut emitter, &mut prims, &mut pcs, &ops, 11, &[]), 4);
     }
 
     #[test]
@@ -510,9 +512,9 @@ mod tests {
             CTX_ARG,
             MachOp::CallRt { sym: RtSym::Yield, safepoint: 1 },
         ];
-        assert_eq!(sites.emit(&mut emitter, &mut prims, &mut pcs, &ops, 0), 1);
-        assert_eq!(sites.emit(&mut emitter, &mut prims, &mut pcs, &ops, 1), 4);
-        assert_eq!(sites.emit(&mut emitter, &mut prims, &mut pcs, &ops, 5), 3);
+        assert_eq!(sites.emit(&mut emitter, &mut prims, &mut pcs, &ops, 0, &[]), 1);
+        assert_eq!(sites.emit(&mut emitter, &mut prims, &mut pcs, &ops, 1, &[]), 4);
+        assert_eq!(sites.emit(&mut emitter, &mut prims, &mut pcs, &ops, 5, &[]), 3);
         resolve(&mut emitter, &mut relocs).unwrap();
         assert!(call_target(&emitter.buf, pcs[1]) > call_target(&emitter.buf, pcs[0]));
         assert_eq!(relocs.len(), 2);
@@ -532,9 +534,9 @@ mod tests {
             MachOp::Store { src: 0, base: X86_REGS.ctx, off: 0x68 },
             MachOp::Store { src: 1, base: X86_REGS.ctx, off: 0x70 },
         ];
-        assert_eq!(sites.emit(&mut emitter, &mut prims, &mut pcs, &ops, 0), 1);
-        assert_eq!(sites.emit(&mut emitter, &mut prims, &mut pcs, &ops, 1), 2);
-        assert_eq!(sites.emit(&mut emitter, &mut prims, &mut pcs, &ops, 3), 2);
+        assert_eq!(sites.emit(&mut emitter, &mut prims, &mut pcs, &ops, 0, &[]), 1);
+        assert_eq!(sites.emit(&mut emitter, &mut prims, &mut pcs, &ops, 1, &[]), 2);
+        assert_eq!(sites.emit(&mut emitter, &mut prims, &mut pcs, &ops, 3, &[]), 2);
         // Both runs canonicalize to the exact same cold_copy symbol.
         assert_eq!(relocs[1].symbol, relocs[2].symbol);
         resolve(&mut emitter, &mut relocs).unwrap();

@@ -16,7 +16,7 @@ fn record(setup: Setup, e: &mut X86Emitter, relocs: &mut Vec<Relocation>) {
     let (symbol, addend) = setup.encode_reloc(0);
     let pos = if setup.is_tail_jump() {
         let pos = e.jmp32();
-        if !matches!(setup, Setup::Propagate(_)) {
+        if !matches!(setup, Setup::Propagate(_) | Setup::FrameExitRet(_)) {
             e.ud2();
         }
         pos
@@ -41,7 +41,12 @@ fn emit_raise_tuple_finalize(e: &mut X86Emitter, class: u8, arity: u8) -> Native
     NativeThunk::Raise
 }
 
-fn emit_stub(setup: Setup, e: &mut X86Emitter, relocs: &mut Vec<Relocation>) -> Result<(), CompileError> {
+fn emit_stub(
+    setup: Setup,
+    e: &mut X86Emitter,
+    relocs: &mut Vec<Relocation>,
+    prims: Option<&super::super::PrimTable>,
+) -> Result<(), CompileError> {
     let thunk = match setup {
         Setup::Propagate(frame) => {
             e.mov_ri(X86_REGS.rets[0], TERM_THE_NON_VALUE);
@@ -115,6 +120,15 @@ fn emit_stub(setup: Setup, e: &mut X86Emitter, relocs: &mut Vec<Relocation>) -> 
             e.store(X86_REGS.s0, X86_REGS.heap, 16);
             emit_raise_tuple_finalize(e, class, 2)
         }
+        Setup::PrimOpcode { opcode, nargs } => {
+            let id = prims
+                .and_then(|pt| pt.payload_free_id(u32::from(opcode)))
+                .ok_or_else(|| enc_err("missing x86-64 payload-free primitive descriptor"))?;
+            e.mov_rr(X86_REGS.args[0], X86_REGS.ctx);
+            e.mov_ri(X86_REGS.args[1], u64::from(id));
+            e.mov_ri(X86_REGS.args[2], u64::from(nargs));
+            NativeThunk::Prim
+        }
     };
     let symbol = NativeThunk::func_symbol(thunk.func_id())
         .ok_or_else(|| enc_err("missing x86-64 cold setup thunk symbol"))?;
@@ -137,9 +151,40 @@ pub(in crate::encode) fn emit(
     pcs: &mut [u32],
     ops: &[MachOp],
     in_cold: bool,
+    prims: &[crate::ssa::PrimOp],
 ) -> usize {
     let cfg = MatchCfg { is_a64: false, in_cold };
     let Some(site) = match_site(ops, cfg) else { return 0 };
+    if let (
+        Some(local),
+        Setup::CallImm {
+            thunk: NativeThunk::Prim,
+            with_ctx: true,
+            arg_idx: 2,
+            imm,
+        },
+    ) = (site.caller_prim_local, site.setup)
+    {
+        if imm <= u64::from(u16::MAX) {
+            if let Some(opcode) = prims
+                .get(local as usize)
+                .and_then(super::super::payload_free_prim_opcode)
+            {
+                record(
+                    Setup::PrimOpcode {
+                        opcode: opcode as u16,
+                        nargs: imm as u16,
+                    },
+                    e,
+                    relocs,
+                );
+                if let Some(pc) = site.safepoint.and_then(|id| pcs.get_mut(id as usize)) {
+                    *pc = e.buf.len() as u32;
+                }
+                return site.consumed;
+            }
+        }
+    }
     if let Some(local) = site.caller_prim_local {
         emit_primitive_id(e, prim_fixups, X86_REGS.args[1], local);
     }
@@ -425,6 +470,120 @@ pub(super) fn emit_mem_pair(
                 return 2;
             }
         }
+        // `mov [base+off], s; and $imm7, s; je/jne` -> `testb $imm7, [base+off]` (F6 /0)
+        [
+            MachOp::Load { dst, base, off },
+            MachOp::AluRI { op: AluOp::And, dst: adst, imm },
+            MachOp::Jcc { cond: Cond::Eq | Cond::Ne, .. },
+            ..,
+        ] if dst == adst
+            && *dst < FPR_BASE
+            && *base < FPR_BASE
+            && (1..=0x7F).contains(imm)
+            && is_x64_scratch_dead_after(ops, i + 2, *dst, label_pos)
+            && flags_dead_after(ops, i + 3) =>
+        {
+            e.op_mem(false, &[0xF6], 0, *base, *off);
+            e.buf.push(*imm as u8);
+            return 2;
+        }
+        // `andq $imm7, r_lo; je/jne` -> `testb $imm7, r_lo8` (2-3 B vs 4 B) when `dst` and flags die.
+        [
+            MachOp::AluRI { op: AluOp::And, dst, imm },
+            MachOp::Jcc { cond: Cond::Eq | Cond::Ne, .. },
+            ..,
+        ] if *dst <= 3
+            && (1..=0x7F).contains(imm)
+            && is_x64_scratch_dead_after(ops, i + 1, *dst, label_pos)
+            && flags_dead_after(ops, i + 2) =>
+        {
+            let m = *imm as u8;
+            if *dst == 0 {
+                e.buf.extend_from_slice(&[0xA8, m]);
+            } else {
+                e.buf.extend_from_slice(&[0xF6, 0xC0 | *dst, m]);
+            }
+            return 1;
+        }
+        // `mov dst, src; mov [dst+off], dst` -> `mov [src+off], dst`
+        [MachOp::MovRR { dst, src }, MachOp::Load { dst: ldst, base, off }, ..]
+            if dst == base
+                && dst == ldst
+                && dst != src
+                && *dst < FPR_BASE
+                && *src < FPR_BASE =>
+        {
+            e.load(*dst, *src, *off);
+            return 2;
+        }
+        // `mov dst, src; cmp $imm, dst` -> `cmp $imm, src` (or `test src, src` for 0)
+        [MachOp::MovRR { dst, src }, MachOp::CmpRI { a, imm }, ..]
+            if dst == a
+                && dst != src
+                && *dst < FPR_BASE
+                && *src < FPR_BASE
+                && is_x64_scratch_dead_after(ops, i + 2, *dst, label_pos) =>
+        {
+            if *imm == 0 {
+                e.op_rr(true, &[0x85], *src, *src, false);
+            } else {
+                e.cmp_ri(*src, *imm);
+            }
+            return 2;
+        }
+        // `mov dst, src; cmp a, b` -> `cmp` directly on `src`
+        [MachOp::MovRR { dst, src }, MachOp::CmpRR { a, b }, ..]
+            if (*dst == *a || *dst == *b)
+                && a != b
+                && dst != src
+                && *dst < FPR_BASE
+                && *src < FPR_BASE
+                && *a < FPR_BASE
+                && *b < FPR_BASE
+                && is_x64_scratch_dead_after(ops, i + 2, *dst, label_pos) =>
+        {
+            let (na, nb) = if *dst == *a { (*src, *b) } else { (*a, *src) };
+            e.cmp_rr(na, nb);
+            return 2;
+        }
+        // `mov dst, src; mov dst, [base+off]` -> `mov src, [base+off]`
+        [MachOp::MovRR { dst, src }, MachOp::Store { src: s, base, off }, ..]
+            if dst == s
+                && dst != src
+                && *base != *dst
+                && *dst < FPR_BASE
+                && *src < FPR_BASE
+                && *base < FPR_BASE
+                && is_x64_scratch_dead_after(ops, i + 2, *dst, label_pos) =>
+        {
+            e.store(*src, *base, *off);
+            return 2;
+        }
+        // `mov [base+off], dst; mov mdst, dst` -> `mov [base+off], mdst`
+        [MachOp::Load { dst, base, off }, MachOp::MovRR { dst: mdst, src }, ..]
+            if dst == src
+                && mdst != dst
+                && *dst < FPR_BASE
+                && *mdst < FPR_BASE
+                && *base < FPR_BASE
+                && is_x64_scratch_dead_after(ops, i + 2, *dst, label_pos) =>
+        {
+            e.load(*mdst, *base, *off);
+            return 2;
+        }
+        // `mov dst, src; alu adst, dst` -> `alu adst, src`
+        [MachOp::MovRR { dst, src }, MachOp::AluRR { op, dst: adst, src: asrc }, ..]
+            if dst == asrc
+                && adst != dst
+                && dst != src
+                && *dst < FPR_BASE
+                && *src < FPR_BASE
+                && *adst < FPR_BASE
+                && is_x64_scratch_dead_after(ops, i + 2, *dst, label_pos) =>
+        {
+            e.alu_rr(*op, *adst, *src);
+            return 2;
+        }
         // `cmpq $0, r` (4 B) -> `testq r, r` (3 B)
         [MachOp::CmpRI { a, imm: 0 }, ..] if *a < FPR_BASE => {
             e.op_rr(true, &[0x85], *a, *a, false);
@@ -451,7 +610,11 @@ pub(super) fn emit_mem_pair(
     0
 }
 
-pub(in crate::encode) fn resolve(e: &mut X86Emitter, relocs: &mut Vec<Relocation>) -> Result<(), CompileError> {
+pub(in crate::encode) fn resolve(
+    e: &mut X86Emitter,
+    relocs: &mut Vec<Relocation>,
+    prims: &super::super::PrimTable,
+) -> Result<(), CompileError> {
     let mut entries = Vec::new();
     let mut invalid = false;
     relocs.retain_mut(|r| {
@@ -482,7 +645,7 @@ pub(in crate::encode) fn resolve(e: &mut X86Emitter, relocs: &mut Vec<Relocation
         }
         if previous != Some(setup) {
             target = e.buf.len();
-            emit_stub(setup, e, relocs)?;
+            emit_stub(setup, e, relocs, Some(prims))?;
             previous = Some(setup);
         }
         let disp = i32::try_from(target as i64 - pos as i64 - 4)
@@ -509,7 +672,7 @@ mod tests {
         let mut prims = Vec::new();
         let mut pcs = [u32::MAX];
         for frame in [24, 40, 24] {
-            assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &[MachOp::GrowStack { frame }], true), 1);
+            assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &[MachOp::GrowStack { frame }], true, &[]), 1);
         }
         for frame in [24, 40, 24] {
             let propagate = [
@@ -518,10 +681,11 @@ mod tests {
                 MachOp::Ret,
                 MachOp::Trap,
             ];
-            assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &propagate, true), 4);
+            assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &propagate, true, &[]), 4);
         }
         assert_eq!(pcs, [u32::MAX]);
-        resolve(&mut e, &mut relocs).unwrap();
+        let empty_prims = crate::encode::PrimTable::build(&[]).unwrap();
+        resolve(&mut e, &mut relocs, &empty_prims).unwrap();
         for (i, frame) in [24, 40, 24].into_iter().enumerate() {
             let call = 5 * i;
             let jump = 15 + 5 * i;
@@ -554,27 +718,27 @@ mod tests {
                 MachOp::MovRI { dst: X86_REGS.args[2], imm: 2 },
                 MachOp::CallRt { sym: RtSym::Prim, safepoint },
             ];
-            assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &ops, false), 4);
+            assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &ops, false, &[]), 4);
         }
         let with_ctx = [
             MachOp::MovRR { dst: X86_REGS.args[0], src: X86_REGS.ctx },
             MachOp::MovRI { dst: X86_REGS.args[3], imm: 1 },
             MachOp::CallRt { sym: RtSym::BifCmp, safepoint: 2 },
         ];
-        assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &with_ctx, false), 3);
+        assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &with_ctx, false, &[]), 3);
         let make_fun_eq = [
             MachOp::MovRI { dst: X86_REGS.args[2], imm: 2 },
             MachOp::MovRR { dst: X86_REGS.args[3], src: X86_REGS.args[2] },
             MachOp::CallRt { sym: RtSym::MakeFun, safepoint: 3 },
         ];
-        assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &make_fun_eq, false), 3);
+        assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &make_fun_eq, false, &[]), 3);
         let bs = [
             MachOp::MovRI { dst: X86_REGS.args[2], imm: 0 },
             MachOp::MovRI { dst: X86_REGS.args[3], imm: 8 },
             MachOp::MovRI { dst: X86_REGS.args[4], imm: 0 },
             MachOp::CallRt { sym: RtSym::BsMatch, safepoint: 4 },
         ];
-        assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &bs, false), 4);
+        assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &bs, false, &[]), 4);
         let raise_reg = [
             MachOp::MovRR { dst: X86_REGS.args[2], src: X86_REGS.args[0] },
             MachOp::MovRR { dst: X86_REGS.args[0], src: X86_REGS.ctx },
@@ -582,7 +746,7 @@ mod tests {
             MachOp::CallRt { sym: RtSym::Raise, safepoint: 5 },
             MachOp::Jmp { label: 9 },
         ];
-        assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &raise_reg, true), 4);
+        assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &raise_reg, true, &[]), 4);
         let tup2_spill = [
             MachOp::Store { src: 1, base: X86_REGS.heap, off: 8 },
             MachOp::Load { dst: X86_REGS.s0, base: X86_REGS.sp, off: 16 },
@@ -597,14 +761,15 @@ mod tests {
             MachOp::CallRt { sym: RtSym::Raise, safepoint: 6 },
             MachOp::Jmp { label: 9 },
         ];
-        assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &tup2_spill, true), 11);
+        assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &tup2_spill, true, &[]), 11);
         let small_exit = [MachOp::FrameExit { frame: 40 }, MachOp::Ret, MachOp::Trap];
-        assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &small_exit, false), 0);
+        assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &small_exit, false, &[]), 0);
         let large_exit = [MachOp::FrameExit { frame: 136 }, MachOp::Ret, MachOp::Trap];
-        assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &large_exit, false), 3);
+        assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &large_exit, false, &[]), 3);
 
         assert_eq!(prims.iter().map(|f| (f.pos, f.local)).collect::<Vec<_>>(), [(1, 31), (11, 71)]);
-        resolve(&mut e, &mut relocs).unwrap();
+        let empty_prims = crate::encode::PrimTable::build(&[]).unwrap();
+        resolve(&mut e, &mut relocs, &empty_prims).unwrap();
         assert_eq!(target(&e, 5), target(&e, 15));
         assert_eq!(relocs.len(), 6);
     }
@@ -767,13 +932,13 @@ mod tests {
             MachOp::MovRI { dst: X86_REGS.args[2], imm: (1u64 << 32) | 2 },
             MachOp::CallRt { sym: RtSym::Prim, safepoint: 0 },
         ];
-        assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &prim_fail_4, false), 4);
+        assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &prim_fail_4, false, &[]), 4);
         let prim_fail_3 = [
             MachOp::PrimDesc { dst: X86_REGS.args[1], local: 7 },
             MachOp::MovRI { dst: X86_REGS.args[2], imm: (1u64 << 32) | 2 },
             MachOp::CallRt { sym: RtSym::Prim, safepoint: 1 },
         ];
-        assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &prim_fail_3, false), 3);
+        assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &prim_fail_3, false, &[]), 3);
 
         // `CallWithCtx` emits `call stub` with safepoint recorded right after the 5-byte call,
         // and resolves to `mov rdi, r15; jmp rel32; ud2`.
@@ -782,10 +947,11 @@ mod tests {
             MachOp::MovRR { dst: X86_REGS.args[0], src: X86_REGS.ctx },
             MachOp::CallRt { sym: RtSym::RecvRemove, safepoint: 2 },
         ];
-        assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &cw, false), 2);
+        assert_eq!(emit(&mut e, &mut relocs, &mut prims, &mut pcs, &cw, false, &[]), 2);
         assert_eq!(pcs[2], (cw_start + 5) as u32);
 
-        resolve(&mut e, &mut relocs).unwrap();
+        let empty_prims = crate::encode::PrimTable::build(&[]).unwrap();
+        resolve(&mut e, &mut relocs, &empty_prims).unwrap();
         assert_eq!(relocs.len(), 2);
         assert!(relocs.iter().any(|r| r.symbol == "beamrt_prim_thunk"));
         assert!(relocs.iter().any(|r| r.symbol == "beamrt_recv_remove_thunk"));
@@ -793,5 +959,77 @@ mod tests {
         let cw_stub = target(&e, cw_start);
         assert_eq!(&e.buf[cw_stub..cw_stub + 4], &[0x4C, 0x89, 0xFF, 0xE9]);
         assert_eq!(&e.buf[cw_stub + 8..cw_stub + 10], &[0x0F, 0x0B]);
+    }
+
+    #[test]
+    fn prim_opcode_outlines_payload_free_prim_and_mem_pair_fuses_tag_test_and_moves() {
+        use crate::mach::{PhysMachFunction, RegAllocSource};
+        use crate::ssa::{FuncId, PrimOp};
+        use crate::witness::FuncRegAllocWitness;
+
+        let f = PhysMachFunction {
+            id: FuncId(0),
+            mod_atom: 0,
+            fun_atom: 1,
+            arity: 0,
+            nparams: 0,
+            nrets: 0,
+            frame_size: 0,
+            num_labels: 0,
+            ops: Vec::new(),
+            jump_tables: Vec::new(),
+            safepoints: Vec::new(),
+            regalloc: FuncRegAllocWitness { func: FuncId(0), frame_size: 0, assignments: Vec::new() },
+            regalloc_source: RegAllocSource::Baseline,
+            prims: alloc::vec![PrimOp::TestArity(3), PrimOp::MapGetElements],
+        };
+        let table = crate::encode::PrimTable::build(&[f]).unwrap();
+        let prims_slice = [PrimOp::TestArity(3), PrimOp::MapGetElements];
+
+        let mut e = X86Emitter::new();
+        let mut relocs = Vec::new();
+        let mut prim_fixups = Vec::new();
+        let mut pcs = [u32::MAX; 2];
+        let ops_free = [
+            MachOp::MovRR { dst: X86_REGS.args[0], src: X86_REGS.ctx },
+            MachOp::PrimDesc { dst: X86_REGS.args[1], local: 1 },
+            MachOp::MovRI { dst: X86_REGS.args[2], imm: 2 },
+            MachOp::CallRt { sym: RtSym::Prim, safepoint: 0 },
+        ];
+        assert_eq!(
+            emit(&mut e, &mut relocs, &mut prim_fixups, &mut pcs, &ops_free, false, &prims_slice),
+            4
+        );
+        assert_eq!(e.buf.len(), 5);
+        assert!(prim_fixups.is_empty());
+        assert_eq!(pcs[0], 5);
+        resolve(&mut e, &mut relocs, &table).unwrap();
+        assert_eq!(relocs.len(), 1);
+        assert_eq!(relocs[0].symbol, "beamrt_prim_thunk");
+
+        // Verify `Load + And(imm7) + Jcc(Eq)` -> `testb $imm7, [base+off]`
+        let mut e2 = X86Emitter::new();
+        let load_and = [
+            MachOp::Load { dst: X86_REGS.s0, base: X86_REGS.sp, off: 16 },
+            MachOp::AluRI { op: AluOp::And, dst: X86_REGS.s0, imm: 0x0F },
+            MachOp::Jcc { cond: Cond::Eq, label: 0 },
+            MachOp::Ret,
+            MachOp::Label(0),
+            MachOp::Ret,
+        ];
+        assert_eq!(emit_mem_pair(&mut e2, &load_and, 0, &[4]), 2);
+        assert_eq!(&e2.buf, &[0xF6, 0x44, 0x24, 0x10, 0x0F]);
+
+        // Verify `MovRR + Load` -> `Load(src)`
+        let mut e3 = X86Emitter::new();
+        let mov_load = [
+            MachOp::MovRR { dst: X86_REGS.s0, src: X86_REGS.args[0] },
+            MachOp::Load { dst: X86_REGS.s0, base: X86_REGS.s0, off: 8 },
+            MachOp::Ret,
+        ];
+        assert_eq!(emit_mem_pair(&mut e3, &mov_load, 0, &[]), 2);
+        let mut expected = X86Emitter::new();
+        expected.load(X86_REGS.s0, X86_REGS.args[0], 8);
+        assert_eq!(e3.buf, expected.buf);
     }
 }
