@@ -709,4 +709,116 @@ mod tests {
         let par = write_elf_with_par_config(&prog, 1, 4, 8).expect("par elf");
         assert_eq!(seq, par, "parallel .rela.text must be byte-identical to sequential");
     }
+
+    #[test]
+    fn prune_executable_symbols_handles_dups_global_shadow_and_fallback() {
+        let mk_sym = |name: &str, offset: u32, global: bool| DefinedSymbol {
+            name: name.to_string(),
+            section: SymSection::Text,
+            offset,
+            size: 4,
+            global,
+            is_func: true,
+        };
+        let mk_reloc = |symbol: &str| Relocation {
+            offset: 0,
+            kind: RelocKind::X86PcRel32,
+            symbol: symbol.to_string(),
+            addend: -4,
+        };
+        struct Case<'a> {
+            label: &'a str,
+            symbols: Vec<DefinedSymbol>,
+            relocs: Vec<Relocation>,
+            relro_relocs: Vec<Relocation>,
+            expected: Vec<(&'a str, u32, bool)>,
+        }
+        let cases = [
+            Case {
+                // local_count (5) <= total_relocs (6): exercises `locals` + `dups` + global shadow.
+                label: "local_index_dups_and_global_shadow",
+                symbols: vec![
+                    mk_sym("dup_used", 0, false),
+                    mk_sym("dup_used", 4, false),
+                    mk_sym("dup_dead", 8, false),
+                    mk_sym("dup_dead", 12, false),
+                    mk_sym("shared", 16, true),
+                    mk_sym("shared", 20, false),
+                    mk_sym("glob_only", 24, true),
+                ],
+                relocs: vec![
+                    mk_reloc("dup_used"),
+                    mk_reloc("ext_a"),
+                    mk_reloc("ext_b"),
+                    mk_reloc("ext_c"),
+                    mk_reloc("ext_d"),
+                ],
+                relro_relocs: vec![mk_reloc("shared")],
+                expected: vec![
+                    ("dup_used", 0, false),
+                    ("dup_used", 4, false),
+                    ("shared", 16, true),
+                    ("shared", 20, false),
+                    ("glob_only", 24, true),
+                ],
+            },
+            Case {
+                // local_count (2) <= total_relocs (2): global with same name kept, unreferenced local dropped.
+                label: "global_shadow_unreferenced_local_dropped",
+                symbols: vec![
+                    mk_sym("shadow", 0, true),
+                    mk_sym("shadow", 4, false),
+                    mk_sym("dead_local", 8, false),
+                ],
+                relocs: vec![mk_reloc("ext_a"), mk_reloc("ext_b")],
+                relro_relocs: vec![],
+                expected: vec![("shadow", 0, true)],
+            },
+            Case {
+                // local_count (5) > total_relocs (2): exercises the `FastSet` fallback branch.
+                label: "fallback_when_locals_exceed_relocs",
+                symbols: vec![
+                    mk_sym("dup_used", 0, false),
+                    mk_sym("dup_used", 4, false),
+                    mk_sym("relro_used", 8, false),
+                    mk_sym("dead_a", 12, false),
+                    mk_sym("dead_b", 16, false),
+                    mk_sym("glob", 20, true),
+                ],
+                relocs: vec![mk_reloc("dup_used")],
+                relro_relocs: vec![mk_reloc("relro_used")],
+                expected: vec![
+                    ("dup_used", 0, false),
+                    ("dup_used", 4, false),
+                    ("relro_used", 8, false),
+                    ("glob", 20, true),
+                ],
+            },
+        ];
+
+        for c in cases {
+            let mut prog = CompiledProgram {
+                target: Target::LinuxX86_64,
+                text: vec![0x90; 64],
+                rodata: Vec::new(),
+                relro: Vec::new(),
+                relocs: c.relocs,
+                relro_relocs: c.relro_relocs,
+                symbols: c.symbols,
+                stack_maps: Vec::new(),
+                pcln: Vec::new(),
+                funcs: Vec::new(),
+                atom_table: Vec::new(),
+                reflection_atoms: Vec::new(),
+                literal_bss_size: 0,
+            };
+            prune_executable_symbols(&mut prog);
+            let got: Vec<(&str, u32, bool)> = prog
+                .symbols
+                .iter()
+                .map(|s| (s.name.as_str(), s.offset, s.global))
+                .collect();
+            assert_eq!(got, c.expected, "case `{}` mismatch", c.label);
+        }
+    }
 }

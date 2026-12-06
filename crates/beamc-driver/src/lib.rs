@@ -90,12 +90,6 @@ fn standalone_metadata_compression(standalone: bool) -> flate2::Compression {
     }
 }
 
-/// Free a large intermediate (decoded/lifted/optimized programs, `LowProgram`,
-/// `PhysMachProgram`: millions of small allocations at OTP scale) on a helper thread, so its
-/// destructor does not sit on the build's critical path (Track 8B: ~0.4 s at 280 modules).
-///
-/// Track 11B-2: one long-lived helper thread takes every such value in order (a thread per
-/// value cost a thread creation and a stack release, i.e. a TLB shootdown on every core).
 /// Fast non-cryptographic FxHash-style hasher for trusted compiler-internal identifiers
 /// (symbol names, module/function atoms, relocation keys). Not intended for untrusted
 /// external hash-DoS inputs.
@@ -131,6 +125,12 @@ pub(crate) type FastMap<K, V> =
 pub(crate) type FastSet<K> =
     std::collections::HashSet<K, std::hash::BuildHasherDefault<NameHasher>>;
 
+/// Free a large intermediate (decoded/lifted/optimized programs, `LowProgram`,
+/// `PhysMachProgram`: millions of small allocations at OTP scale) on a helper thread, so its
+/// destructor does not sit on the build's critical path (Track 8B: ~0.4 s at 280 modules).
+///
+/// Track 11B-2: one long-lived helper thread takes every such value in order (a thread per
+/// value cost a thread creation and a stack release, i.e. a TLB shootdown on every core).
 pub fn drop_in_background<T: Send + 'static>(x: T) {
     if pipeline::worker_threads() <= 1 {
         drop(x);
