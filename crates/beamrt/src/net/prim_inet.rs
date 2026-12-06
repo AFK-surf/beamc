@@ -415,6 +415,12 @@ struct DistributionInput {
     closed: bool,
 }
 
+struct DeferredRxFail {
+    reason: &'static str,
+    notify_active: bool,
+    recv: Option<Operation>,
+}
+
 struct State {
     fd: Option<SocketFd>,
     from_fdopen: bool,
@@ -439,7 +445,7 @@ struct State {
     recv_stat: Counters,
     send_stat: Counters,
     distribution: Option<DistributionInput>,
-    deferred_rx_fail: Option<(&'static str, bool)>,
+    deferred_rx_fail: Option<DeferredRxFail>,
 }
 
 /// A dirty sendfile job can wake a process even with no armed socket waiter.
@@ -661,6 +667,11 @@ impl Driver {
                 if st.opts.linger.0 != 0 && st.opts.linger.1 != 0 {
                     crate::nif::submit_dirty(crate::nif::DirtyKind::Io, move || drop(fd));
                 }
+            }
+        }
+        if let Some(d) = st.deferred_rx_fail.take() {
+            if st.recv.is_none() {
+                st.recv = d.recv;
             }
         }
         self.fail_read(&mut st, "closed", false);
@@ -1031,6 +1042,7 @@ impl Driver {
         } else {
             st.can_read(self.protocol)
                 && !st.eof
+                && st.deferred_rx_fail.is_none()
                 && (st.recv.is_some() || st.opts.active != Active::No)
         };
         // A previous active read may have buffered additional frames after
@@ -1248,7 +1260,9 @@ impl Driver {
                     return false;
                 };
                 for _ in 0..MAX_TCP_READ_ITERS {
-                    if st.recv.is_none() && st.opts.active == Active::No {
+                    if st.deferred_rx_fail.is_some()
+                        || (st.recv.is_none() && st.opts.active == Active::No)
+                    {
                         break;
                     }
                     let Some(fd) = st.fd.as_ref() else { break };
@@ -1356,7 +1370,9 @@ impl Driver {
         let mut fallback = [std::mem::MaybeUninit::uninit(); 16384];
         let buf_len = fallback.len();
         for _ in 0..MAX_TCP_READ_ITERS {
-            if st.recv.is_none() && st.opts.active == Active::No {
+            if st.deferred_rx_fail.is_some()
+                || (st.recv.is_none() && st.opts.active == Active::No)
+            {
                 break;
             }
             let Some(fd) = st.fd.as_ref() else { break };
@@ -1416,7 +1432,7 @@ impl Driver {
         caller_proc: Option<&mut Process>,
         batch_owner: &mut BatchOwner,
     ) {
-        if st.inbuf.is_empty() {
+        if st.inbuf.is_empty() || st.deferred_rx_fail.is_some() {
             return;
         }
         let mut remaining = std::mem::take(&mut st.inbuf);
@@ -1435,7 +1451,10 @@ impl Driver {
         let mut offset = 0;
         let packet_size = st.opts.numeric.get(&PACKET_SIZE).copied().unwrap_or(0);
         let line_delim = st.opts.numeric.get(&LINE_DELIMITER).copied().unwrap_or(10) as u8;
-        while offset < buf.len() && (st.recv.is_some() || st.opts.active != Active::No) {
+        while offset < buf.len()
+            && st.deferred_rx_fail.is_none()
+            && (st.recv.is_some() || st.opts.active != Active::No)
+        {
             let bytes = &buf[offset..];
             // Re-read `st.packet()` per frame: `Ty::Http` carries `st.http_headers`, which
             // flips between request/status line, headers (incl. obs-fold), and `http_eoh`.
@@ -1576,14 +1595,40 @@ impl Driver {
         // `tx_in_flight`): if an unlocked TCP `send_vectored_raw` is in flight, defer terminal
         // read-failure delivery so `inet_reply` and any write-side `econnreset` (`tcp_error`)
         // cannot be preempted by an RX EOF `tcp_closed` clearing `st.opts.active`.
+        // Lock any pending passive `st.recv` and cancel its timer immediately so a concurrent
+        // `timed_out()` cannot steal it and emit `timeout` ahead of the deferred terminal error.
         self.rx_fail_deferred.store(true, SeqCst);
         if self.tx_in_flight.load(SeqCst) {
             st.eof = true;
-            st.deferred_rx_fail.get_or_insert((reason, notify_active));
+            let mut recv = st.recv.take();
+            if let Some(op) = recv.as_mut() {
+                op.timer = None;
+            }
+            match st.deferred_rx_fail.as_mut() {
+                Some(d) => {
+                    if d.recv.is_none() {
+                        d.recv = recv;
+                    }
+                }
+                None => {
+                    st.deferred_rx_fail = Some(DeferredRxFail {
+                        reason,
+                        notify_active,
+                        recv,
+                    });
+                }
+            }
             return;
         }
         self.rx_fail_deferred.store(false, SeqCst);
         self.fail_read_now(st, reason, notify_active);
+    }
+
+    fn drain_deferred_rx_fail(&self, st: &mut State, deferred: DeferredRxFail) {
+        if st.recv.is_none() {
+            st.recv = deferred.recv;
+        }
+        self.fail_read_now(st, deferred.reason, deferred.notify_active);
     }
 
     fn fail_read_now(&self, st: &mut State, reason: &str, notify_active: bool) {
@@ -1721,8 +1766,8 @@ impl Driver {
                             if self.rx_fail_deferred.load(SeqCst) {
                                 let mut st = self.state();
                                 self.rx_fail_deferred.store(false, SeqCst);
-                                if let Some((reason, notify_active)) = st.deferred_rx_fail.take() {
-                                    self.fail_read_now(&mut st, reason, notify_active);
+                                if let Some(deferred) = st.deferred_rx_fail.take() {
+                                    self.drain_deferred_rx_fail(&mut st, deferred);
                                 }
                             }
                             drop(tx_guard);
@@ -1740,8 +1785,8 @@ impl Driver {
                                 write_reply_to(caller_proc, who, reference, self.port, Err("closed"));
                                 return Ok(true);
                             }
-                            if let Some((reason, notify_active)) = deferred {
-                                self.fail_read_now(&mut st, reason, notify_active);
+                            if let Some(deferred) = deferred {
+                                self.drain_deferred_rx_fail(&mut st, deferred);
                             }
                         }
                         Err(error) if would_block(&error) => {
@@ -1755,8 +1800,8 @@ impl Driver {
                                 write_reply_to(caller_proc, who, reference, self.port, Err("closed"));
                                 return Ok(true);
                             }
-                            if let Some((reason, notify_active)) = deferred {
-                                self.fail_read_now(&mut st, reason, notify_active);
+                            if let Some(deferred) = deferred {
+                                self.drain_deferred_rx_fail(&mut st, deferred);
                             }
                         }
                         Err(error) => {
@@ -1781,11 +1826,16 @@ impl Driver {
                             write_reply_to(caller_proc, who, reference, self.port, Err(reply_err));
                             if err == "econnreset" {
                                 self.deliver_frames(&mut st, None);
+                                if let Some(d) = deferred {
+                                    if st.recv.is_none() {
+                                        st.recv = d.recv;
+                                    }
+                                }
                                 self.fail_read_now(&mut st, err, true);
                             } else {
                                 Self::disconnect_distribution(&mut st);
-                                if let Some((reason, notify_active)) = deferred {
-                                    self.fail_read_now(&mut st, reason, notify_active);
+                                if let Some(deferred) = deferred {
+                                    self.drain_deferred_rx_fail(&mut st, deferred);
                                 }
                             }
                             return Ok(true);
@@ -4143,19 +4193,18 @@ mod tests {
 
             let p = unsafe { owner.cell.proc_mut() };
             scheduler::fetch_signals(p);
-            let mut msgs = Vec::new();
-            while let Some(msg) = p.mbox.peek() {
-                msgs.push(msg);
-                let _ = p.mbox.remove();
+            let mut msgs: Vec<OwnedTerm> = Vec::new();
+            while p.mbox.peek().is_some() {
+                msgs.push(p.mbox.remove().unwrap());
             }
             assert_eq!(msgs.len(), 3, "expected exactly inet_reply, tcp_error, tcp_closed");
-            let m0 = msgs[0].tuple_elems();
+            let m0 = msgs[0].term().tuple_elems();
             assert_eq!(m0[0], crate::atom!("inet_reply"));
             assert_eq!(m0[1], port);
             assert_eq!(m0[2].tuple_elems(), [Eterm::ERROR, crate::atom!("econnreset")]);
-            let m1 = msgs[1].tuple_elems();
+            let m1 = msgs[1].term().tuple_elems();
             assert_eq!(m1, [crate::atom!("tcp_error"), port, crate::atom!("econnreset")]);
-            let m2 = msgs[2].tuple_elems();
+            let m2 = msgs[2].term().tuple_elems();
             assert_eq!(m2, [crate::atom!("tcp_closed"), port]);
             driver.close();
         }
@@ -4192,15 +4241,82 @@ mod tests {
 
             let p = unsafe { owner.cell.proc_mut() };
             scheduler::fetch_signals(p);
-            let mut msgs = Vec::new();
-            while let Some(msg) = p.mbox.peek() {
-                msgs.push(msg);
-                let _ = p.mbox.remove();
+            let mut msgs: Vec<OwnedTerm> = Vec::new();
+            while p.mbox.peek().is_some() {
+                msgs.push(p.mbox.remove().unwrap());
             }
             assert_eq!(msgs.len(), 2, "expected exactly inet_reply(ok) then tcp_closed");
-            let m0 = msgs[0].tuple_elems();
+            let m0 = msgs[0].term().tuple_elems();
             assert_eq!(&m0[..3], [crate::atom!("inet_reply"), port, Eterm::OK]);
-            assert_eq!(msgs[1].tuple_elems(), [crate::atom!("tcp_closed"), port]);
+            assert_eq!(msgs[1].term().tuple_elems(), [crate::atom!("tcp_closed"), port]);
+            driver.close();
+        }
+
+        // Case C: `emsgsize` deferred during in-flight TX halts subsequent RX delivery and locks
+        // passive `st.recv` (cancelling its timer) so `timed_out()` cannot steal it with `timeout`.
+        {
+            let owner = scheduler::TestProcGuard::register(990_319);
+            let port = Eterm::small(703);
+            let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+            let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+            let (_peer, _) = listener.accept().unwrap();
+            let fd = SocketFd::from_existing(client.as_raw_fd(), true).unwrap();
+            drop(client);
+
+            let driver = Driver::new(port, owner.pid(), Protocol::Tcp);
+            let recv_serial = 42_424u64;
+            {
+                let mut st = driver.state();
+                st.fd = Some(fd);
+                st.phase = Phase::Connected;
+                st.opts.active = Active::No;
+                st.opts.packet = 3; // 4-byte length prefix
+                st.opts.numeric.insert(PACKET_SIZE, 4); // max 4-byte payload
+                st.recv = Some(Operation {
+                    reference: 7,
+                    serial: recv_serial,
+                    caller: owner.pid(),
+                    length: 0,
+                    timer: None,
+                });
+            }
+            let d_hook = Arc::clone(&driver);
+            *driver.tx_after_send_hook.lock().unwrap() = Some(Box::new(move || {
+                // Feed an oversized 4-byte frame (len=100 > packet_size=4) followed by a valid
+                // frame while `tx_in_flight == true`. `emsgsize` must defer and lock `st.recv`,
+                // and a concurrent `timed_out(recv_serial)` must be a no-op (no `timeout`).
+                {
+                    let mut st = d_hook.state();
+                    st.inbuf.extend_from_slice(&100u32.to_be_bytes());
+                    st.inbuf.extend_from_slice(&2u32.to_be_bytes());
+                    st.inbuf.extend_from_slice(b"hi");
+                    d_hook.deliver_frames(&mut st, None);
+                    assert!(st.deferred_rx_fail.is_some());
+                    assert!(st.recv.is_none(), "passive recv must be locked into deferred_rx_fail");
+                }
+                d_hook.timed_out(recv_serial);
+            }));
+
+            let raw = build_send_frame(b"ok");
+            let mut frag = heap::HeapFrag::new();
+            let (bin, dst) = crate::binary::alloc_heap_binary(&mut frag, raw.len());
+            unsafe { std::ptr::copy_nonoverlapping(raw.as_ptr(), dst, raw.len()) };
+            assert!(driver.command_with_proc(owner.pid(), None, bin, false).unwrap());
+
+            let p = unsafe { owner.cell.proc_mut() };
+            scheduler::fetch_signals(p);
+            let mut msgs: Vec<OwnedTerm> = Vec::new();
+            while p.mbox.peek().is_some() {
+                msgs.push(p.mbox.remove().unwrap());
+            }
+            assert_eq!(msgs.len(), 2, "expected inet_reply(ok) then inet_async(emsgsize), no timeout");
+            let m0 = msgs[0].term().tuple_elems();
+            assert_eq!(&m0[..3], [crate::atom!("inet_reply"), port, Eterm::OK]);
+            let m1 = msgs[1].term().tuple_elems();
+            assert_eq!(m1[0], crate::atom!("inet_async"));
+            assert_eq!(m1[1], port);
+            assert_eq!(m1[2], Eterm::small(7));
+            assert_eq!(m1[3].tuple_elems(), [Eterm::ERROR, crate::atom!("emsgsize")]);
             driver.close();
         }
     }
