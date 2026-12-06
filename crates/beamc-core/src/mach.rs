@@ -2087,6 +2087,9 @@ define_selector! {
     /// True for large cold functions (per `compute_compact_cold`) that prefer compact
     /// out-of-line runtime calls over speculative inline fast paths and cold slow-path stubs.
     compact_cold: bool,
+    /// True when `f` is a provably acyclic zero-call leaf whose entry `RedsCheck` at
+    /// `(block 0, instr 0)` cannot participate in any CFG or call-graph cycle and is elided.
+    elide_entry_reds: bool,
 }
 
 fn emit(s: &mut Sel, op: MachOp) {
@@ -7775,6 +7778,10 @@ fn sel_instr(s: &mut Sel, ins: &SsaInstr) -> Result<(), CompileError> {
             call_rt(s, RtSym::RecvRemove, &[RtArg::Ctx], sp)
         }
         SsaInstr::RedsCheck { cost } => {
+            if s.elide_entry_reds && s.cur_b == 0 && s.cur_k == 0 {
+                skip_safepoint(s);
+                return Ok(());
+            }
             let c = if *cost > 4095 { 4095 } else { *cost as i32 };
             let reds = s.ri.reds;
             let lslow = new_label(s);
@@ -9358,6 +9365,7 @@ fn plan_save_area(
     webs: &BsWebs,
     locs: &LocTable,
     base: u32,
+    elide_entry_reds: bool,
 ) -> (Vec<i32>, u32) {
     let nregs = REG_LIMIT as usize;
     let mut used: Vec<bool> = Vec::new();
@@ -9367,7 +9375,8 @@ fn plan_save_area(
         let det = block_live_detail(f, lv, b);
         let mut k = 0;
         while k < f.blocks[b].instrs.len() {
-            if is_cold_safepoint(f, consts, webs, b, k) {
+            let skipped = elide_entry_reds && b == 0 && k == 0;
+            if !skipped && is_cold_safepoint(f, consts, webs, b, k) {
                 let across = across_set(f, &det, b, k);
                 let mut i = 0;
                 while i < across.len() {
@@ -9404,6 +9413,7 @@ fn map_safepoints(
     locs: &LocTable,
     save_off: &[i32],
     frame: u32,
+    elide_entry_reds: bool,
 ) -> Result<Vec<MachSafepoint>, CompileError> {
     let f = &low.ssa;
     let mut out = Vec::with_capacity(low.safepoints.len());
@@ -9413,6 +9423,14 @@ fn map_safepoints(
     web_seen.resize(webs.count as usize, false);
     while i < low.safepoints.len() {
         let sp = &low.safepoints[i];
+        if elide_entry_reds && sp.block == 0 && sp.instr == 0 {
+            out.push(MachSafepoint {
+                line: sp.line,
+                roots: Vec::new(),
+            });
+            i += 1;
+            continue;
+        }
         let cold = is_cold_safepoint(f, consts, webs, sp.block as usize, sp.instr as usize);
         let mut roots = Vec::with_capacity(sp.roots.len());
         let mut wi = 0;
@@ -9468,6 +9486,162 @@ fn is_beam_call(op: &MachOp) -> bool {
     }
 }
 
+/// Returns `true` if `sym` switches immediately to `ctx.sched_os_sp` (`and rsp, -16`)
+/// without requiring 16-byte alignment on the BEAM process stack.
+fn is_x64_os_only_rt(sym: RtSym) -> bool {
+    match sym {
+        RtSym::Yield
+        | RtSym::GcAlloc
+        | RtSym::Raise
+        | RtSym::Send
+        | RtSym::RecvPeek
+        | RtSym::RecvWait
+        | RtSym::RecvRemove
+        | RtSym::BifAdd
+        | RtSym::BifSub
+        | RtSym::BifMul
+        | RtSym::BifDiv
+        | RtSym::BifRem
+        | RtSym::BifCmp
+        | RtSym::Prim
+        | RtSym::BsStartMatch
+        | RtSym::BsMatch => true,
+        RtSym::GrowStack | RtSym::ApplyMfa | RtSym::ApplyFun | RtSym::MakeFun => false,
+    }
+}
+
+/// Returns `true` if `op` requires a non-zero stack frame on `target`:
+/// - AArch64: any call (`CallFunc`/`CallInd`/`CallRt`/`GrowStack`) clobbers `LR` or
+///   records a stackmap/trace anchor needing `*(sp + frame - 8)`.
+/// - x86-64: any BEAM call, indirect call, `GrowStack`, or process-stack helper requires
+///   `rsp % 16 == 0` at the call site; pure `@os` `CallRt`s switch to `sched_os_sp` and
+///   `next_frame(sp, 0)` reads the return address directly at `*(sp + 0)`.
+fn op_needs_frame(target: Target, op: &MachOp) -> bool {
+    match target {
+        Target::LinuxAArch64 | Target::MacOSAArch64 => match op {
+            MachOp::CallFunc { .. }
+            | MachOp::CallInd { .. }
+            | MachOp::CallRt { .. }
+            | MachOp::GrowStack { .. } => true,
+            _ => false,
+        },
+        Target::LinuxX86_64 => match op {
+            MachOp::CallFunc { .. }
+            | MachOp::CallInd { .. }
+            | MachOp::GrowStack { .. } => true,
+            MachOp::CallRt { sym, .. } => !is_x64_os_only_rt(*sym),
+            _ => false,
+        },
+    }
+}
+
+fn can_elide_zero_frame(target: Target, content: u32, ops: &[MachOp]) -> bool {
+    let mut ok = content == 0;
+    let mut i = 0;
+    while ok && i < ops.len() {
+        if op_needs_frame(target, &ops[i]) {
+            ok = false;
+        }
+        i += 1;
+    }
+    ok
+}
+
+fn instr_blocks_acyclic_leaf(ins: &SsaInstr, block: usize) -> bool {
+    let side = match ins {
+        SsaInstr::CallDirect { .. }
+        | SsaInstr::CallBif { .. }
+        | SsaInstr::CallApply { .. }
+        | SsaInstr::CallFun { .. }
+        | SsaInstr::MakeFun { .. }
+        | SsaInstr::Send { .. }
+        | SsaInstr::RecvPeek { .. }
+        | SsaInstr::RecvWait { .. }
+        | SsaInstr::RecvRemove => return true,
+        SsaInstr::Add { overflow, .. }
+        | SsaInstr::Sub { overflow, .. }
+        | SsaInstr::Mul { overflow, .. } => *overflow,
+        SsaInstr::Prim { fail, .. } => *fail,
+        _ => None,
+    };
+    match side {
+        Some(target) => (target.0 as usize) <= block,
+        None => false,
+    }
+}
+
+fn term_blocks_acyclic_leaf(term: &SsaTerm, block: usize) -> bool {
+    match term {
+        SsaTerm::Return(_) | SsaTerm::Raise { .. } | SsaTerm::Unreachable => false,
+        SsaTerm::Jump { target, .. } => (target.0 as usize) <= block,
+        SsaTerm::Branch {
+            then_bb, else_bb, ..
+        } => (then_bb.0 as usize) <= block || (else_bb.0 as usize) <= block,
+        SsaTerm::Switch { cases, default, .. } => {
+            let mut blocked = (default.0 as usize) <= block;
+            let mut ci = 0;
+            while !blocked && ci < cases.len() {
+                if (cases[ci].target.0 as usize) <= block {
+                    blocked = true;
+                }
+                ci += 1;
+            }
+            blocked
+        }
+        SsaTerm::TailCallDirect { .. }
+        | SsaTerm::TailCallApply { .. }
+        | SsaTerm::TailCallFun { .. }
+        | SsaTerm::TailCallBif { .. } => true,
+    }
+}
+
+/// Returns `true` when `f` is a strictly acyclic (all CFG edges forward in block order)
+/// zero-call leaf with an entry `RedsCheck` at `(block 0, instr 0)`. Such a function
+/// executes a bounded DAG and cannot close any CFG or call-graph cycle, so its entry
+/// reduction check (and the register save area / frame it would otherwise force) can be
+/// safely elided while preserving soft real-time preemption on every cycle.
+fn can_elide_entry_reds(f: &SsaFunction) -> bool {
+    let has_entry_reds = if !f.blocks.is_empty() && !f.blocks[0].instrs.is_empty() {
+        matches!(f.blocks[0].instrs[0], SsaInstr::RedsCheck { .. })
+    } else {
+        false
+    };
+    let mut ok = has_entry_reds;
+    let mut b = 0;
+    while ok && b < f.blocks.len() {
+        let blk = &f.blocks[b];
+        let mut k = 0;
+        while ok && k < blk.instrs.len() {
+            if instr_blocks_acyclic_leaf(&blk.instrs[k], b) {
+                ok = false;
+            }
+            k += 1;
+        }
+        if ok && term_blocks_acyclic_leaf(&blk.term, b) {
+            ok = false;
+        }
+        b += 1;
+    }
+    ok
+}
+
+fn strip_frame_ops(mut ops: Vec<MachOp>) -> Vec<MachOp> {
+    let mut out = Vec::with_capacity(ops.len());
+    let mut i = 0;
+    while i < ops.len() {
+        let skip = match &ops[i] {
+            MachOp::FrameEnter { .. } | MachOp::FrameExit { .. } => true,
+            _ => false,
+        };
+        if !skip {
+            let op = core::mem::replace(&mut ops[i], MachOp::Label(0));
+            out.push(op);
+        }
+        i += 1;
+    }
+    out
+}
+
 fn safepoint_block_offsets(num_blocks: usize, safepoints: &[crate::lower_rt::Safepoint]) -> Vec<u32> {
     let mut offsets = Vec::new();
     offsets.resize(num_blocks + 1, 0);
@@ -9504,7 +9678,8 @@ pub fn select_function(
     let phantom = phantom_values(f, &plan);
     let (wit, locs) = recolor(f, &lv, &webs, target, wit, locs, &phantom);
     let spill = wit.frame_size;
-    let (save_off, save_bytes) = plan_save_area(f, &lv, &plan.consts, &webs, &locs, spill);
+    let elide_entry_reds = can_elide_entry_reds(f);
+    let (save_off, save_bytes) = plan_save_area(f, &lv, &plan.consts, &webs, &locs, spill, elide_entry_reds);
     let stack_base = spill + save_bytes;
     // Frame: spill slots | register save area | stack-allocated tuples | match states.
     let web_base = stack_base.saturating_add(stack_alloc_bytes(f));
@@ -9520,6 +9695,7 @@ pub fn select_function(
         &locs,
         &save_off,
         frame,
+        elide_entry_reds,
     )?;
     let web_loc = web_locations(&webs, &locs, f.val_types.len());
     let ri = reg_info(target);
@@ -9560,6 +9736,7 @@ pub fn select_function(
         elide_leaf: false,
         rejoin: Vec::new(),
         compact_cold,
+        elide_entry_reds,
     };
     let grow_hot_start = emit_function_prologue(&mut s)?;
     // Safepoint indices follow (block, instr) order of `low.safepoints`, independent of layout.
@@ -9568,6 +9745,11 @@ pub fn select_function(
     let mut all = merge_function_ops(frame, grow_hot_start, s.ops, s.cold);
     append_propagation(&mut all, s.propagate_used, s.propagate, ri.rets[0], frame);
     omit_safepoints(&mut all, &mut safepoints, &s.skipped_safepoints);
+    let mut frame = frame;
+    if can_elide_zero_frame(target, content, &all) {
+        all = strip_frame_ops(all);
+        frame = 0;
+    }
     let pre = peephole::elide_fallthrough_jmps(&all);
     let mut ops = forward_spill_loads(&pre, &ri, &s.rejoin, s.next_label, &s.jump_tables);
     ops = peephole::run(&ops, &mut s.jump_tables, &mut s.next_label, &ri, target);
@@ -10059,7 +10241,7 @@ fn emit_entry_return_into(ops: &mut Vec<MachOp>, regs: MoveRegs, rets: &[u8], va
 /// The non-leaf path retains the regular entry reduction charge. The leaf
 /// executes straight-line, allocation-free code and cannot close a cycle.
 fn emit_entry_fast_return(s: &mut Sel) {
-    if s.compact_cold {
+    if s.compact_cold || s.elide_entry_reds {
         return;
     }
     let entry = &s.f.blocks[0];
@@ -11213,5 +11395,118 @@ mod sls_cold_tests {
         ];
         let cold = compute_compact_cold_from_summaries(&sums);
         assert_eq!(cold, alloc::vec![false, false, false, false, true, false, true]);
+    }
+
+    #[test]
+    fn zero_frame_elides_leaf_frames_on_both_arches_and_os_only_rt_on_x64() {
+        use crate::lower_rt::{lower_function, LowProgram};
+        use crate::ssa::{verify_function, CallConv};
+        // Function 0: pure zero-call leaf (returns arg0) -> frame_size == 0 on x86-64 & AArch64.
+        let leaf = SsaFunction {
+            id: FuncId(0),
+            mod_atom: 0,
+            fun_atom: 1,
+            arity: 1,
+            conv: CallConv::Boxed,
+            param_types: alloc::vec![ValType::Term],
+            ret_types: alloc::vec![ValType::Term],
+            val_types: alloc::vec![ValType::Term],
+            blocks: alloc::vec![SsaBlock {
+                id: BlockId(0),
+                params: alloc::vec![ValId(0)],
+                instrs: alloc::vec![],
+                term: SsaTerm::Return(alloc::vec![ValId(0)]),
+            }],
+        };
+        // Function 1: leaf with a cold Raise (function_clause) -> frame_size == 0 on x86-64
+        // (pure @os thunk, next_frame(sp, 0) reads *(sp+0)), frame_size == 16 on AArch64 (LR).
+        let leaf_raise = SsaFunction {
+            id: FuncId(1),
+            mod_atom: 0,
+            fun_atom: 1,
+            arity: 1,
+            conv: CallConv::Boxed,
+            param_types: alloc::vec![ValType::Term],
+            ret_types: alloc::vec![ValType::Term],
+            val_types: alloc::vec![ValType::Term, ValType::Term],
+            blocks: alloc::vec![SsaBlock {
+                id: BlockId(0),
+                params: alloc::vec![ValId(0)],
+                instrs: alloc::vec![SsaInstr::ConstAtom {
+                    dst: ValId(1),
+                    atom_id: crate::abi::ATOM_FUNCTION_CLAUSE,
+                }],
+                term: SsaTerm::Raise {
+                    class: crate::abi::EXC_ERROR,
+                    reason: ValId(1),
+                },
+            }],
+        };
+        // Function 2: non-leaf calling Function 0 -> keeps non-zero alignment/LR frame on both.
+        let caller = SsaFunction {
+            id: FuncId(2),
+            mod_atom: 0,
+            fun_atom: 1,
+            arity: 1,
+            conv: CallConv::Boxed,
+            param_types: alloc::vec![ValType::Term],
+            ret_types: alloc::vec![ValType::Term],
+            val_types: alloc::vec![ValType::Term, ValType::Term],
+            blocks: alloc::vec![SsaBlock {
+                id: BlockId(0),
+                params: alloc::vec![ValId(0)],
+                instrs: alloc::vec![SsaInstr::CallDirect {
+                    dsts: alloc::vec![ValId(1)],
+                    callee: FuncId(0),
+                    args: alloc::vec![ValId(0)],
+                    exc: None,
+                }],
+                term: SsaTerm::Return(alloc::vec![ValId(1)]),
+            }],
+        };
+        verify_function(&leaf).expect("valid leaf");
+        verify_function(&leaf_raise).expect("valid leaf_raise");
+        verify_function(&caller).expect("valid caller");
+        let prog = LowProgram {
+            atom_table: alloc::vec![alloc::string::String::from("m"), alloc::string::String::from("f")],
+            functions: alloc::vec![
+                lower_function(&leaf).expect("lower leaf"),
+                lower_function(&leaf_raise).expect("lower leaf_raise"),
+                lower_function(&caller).expect("lower caller"),
+            ],
+            exports: alloc::vec![],
+            literals: alloc::vec![],
+            on_load: alloc::vec![],
+            records: alloc::vec![],
+        };
+        let nothrow = [true, false, true];
+        for target in [Target::LinuxX86_64, Target::LinuxAArch64, Target::MacOSAArch64] {
+            let m_leaf = select_function(&prog, 0, target, &[], &nothrow, false).expect("leaf");
+            assert_eq!(m_leaf.frame_size, 0, "pure leaf must have zero frame on {target:?}");
+            assert!(
+                !m_leaf.ops.iter().any(|op| matches!(op, MachOp::FrameEnter { .. } | MachOp::FrameExit { .. })),
+                "pure leaf must emit no FrameEnter/FrameExit on {target:?}"
+            );
+
+            let m_raise = select_function(&prog, 1, target, &[], &nothrow, false).expect("raise");
+            match target {
+                Target::LinuxX86_64 => {
+                    assert_eq!(m_raise.frame_size, 0, "x86-64 @os-only Raise leaf must have zero frame");
+                    assert!(
+                        !m_raise.ops.iter().any(|op| matches!(op, MachOp::FrameEnter { .. } | MachOp::FrameExit { .. })),
+                        "x86-64 @os-only Raise leaf must emit no FrameEnter/FrameExit"
+                    );
+                }
+                Target::LinuxAArch64 | Target::MacOSAArch64 => {
+                    assert_eq!(m_raise.frame_size, 16, "AArch64 Raise must keep 16B LR frame on {target:?}");
+                }
+            }
+
+            let m_caller = select_function(&prog, 2, target, &[], &nothrow, false).expect("caller");
+            assert!(
+                m_caller.frame_size > 0,
+                "non-leaf caller must keep non-zero frame on {target:?}"
+            );
+        }
     }
 }

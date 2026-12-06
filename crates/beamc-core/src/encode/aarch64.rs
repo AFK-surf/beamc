@@ -921,12 +921,16 @@ pub fn emit_op(
             e.w(addsub_imm(false, false, SP, IP0, 0, false));
         }
         MachOp::FrameEnter { frame } => {
-            e.sp_adjust(true, *frame);
-            e.store(LR, SP, (*frame as i32) - 8);
+            if *frame != 0 {
+                e.sp_adjust(true, *frame);
+                e.store(LR, SP, (*frame as i32) - 8);
+            }
         }
         MachOp::FrameExit { frame } => {
-            e.load(LR, SP, (*frame as i32) - 8);
-            e.sp_adjust(false, *frame);
+            if *frame != 0 {
+                e.load(LR, SP, (*frame as i32) - 8);
+                e.sp_adjust(false, *frame);
+            }
         }
         MachOp::Ret => e.w(RET),
         MachOp::Trap => e.w(BRK0),

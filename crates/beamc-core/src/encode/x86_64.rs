@@ -652,8 +652,16 @@ pub fn emit_op(
             }
             e.load(RSP, R15, CTX_OFF_SAVED_SP);
         }
-        MachOp::FrameEnter { frame } => e.alu_ri(AluOp::Sub, RSP, *frame as i32),
-        MachOp::FrameExit { frame } => e.alu_ri(AluOp::Add, RSP, *frame as i32),
+        MachOp::FrameEnter { frame } => {
+            if *frame != 0 {
+                e.alu_ri(AluOp::Sub, RSP, *frame as i32);
+            }
+        }
+        MachOp::FrameExit { frame } => {
+            if *frame != 0 {
+                e.alu_ri(AluOp::Add, RSP, *frame as i32);
+            }
+        }
         MachOp::Ret => e.ret(),
         MachOp::Trap => e.ud2(),
         MachOp::LeaSym { dst, sym } => {
