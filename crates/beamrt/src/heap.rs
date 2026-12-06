@@ -48,21 +48,18 @@ const LOCAL_SIZE_COPIES: usize = 4;
 const SHARED_MAX_BLOCKS: usize = 32;
 const SHARED_MAX_WORDS: usize = 6 * 1024 * 1024; // 48 MiB
 pub(crate) const LARGE_BLOCK_IDLE_MS: u64 = 250;
-/// Smaller blocks of the heap-size ladder (young heaps of processes with little live data, collected every few
-/// microseconds in allocation-heavy loops, Track 12B) have a pool of their own, so a
-/// minor GC swaps its from-space for a warm block of the same size instead of a
-/// `malloc` / `free` pair: at most this many per thread...
+/// Smaller blocks of the heap-size ladder and power-of-two message fragments have a
+/// per-size-class local pool (Track 12B / Wave 3D-56) so `Block::new`/`Drop` is O(1)
+/// without linear scanning across mixed size classes.
+#[cfg(test)]
 const SMALL_POOL_MAX_BLOCKS: usize = 64;
-/// ...holding at most this many words (1 MiB).
+/// Per-size-class local bucket cap (spills older half to [`SMALL_DEPOT`] in one lock).
+const SMALL_CLASS_LOCAL_MAX: usize = 32;
+/// ...holding at most this many words across all small size classes on one thread (1 MiB).
 const SMALL_POOL_MAX_WORDS: usize = 128 * 1024;
 
 // The small pool also reuses size-classed blocks for short-lived fragments.
 const FRAG_POOL_MAX_WORDS: usize = 256;
-
-fn pool_small_block(words: usize) -> bool {
-    (4..=FRAG_POOL_MAX_WORDS).contains(&words) && words.is_power_of_two()
-        || crate::process::is_ladder_size(words)
-}
 
 impl BlockAllocation {
     fn new(words: usize) -> Self {
@@ -160,19 +157,56 @@ impl BlockPool {
         self.words += block.words;
         self.blocks.push(block);
     }
-    /// Keeps a freed small block. A full pool hands its older half to [`SMALL_DEPOT`] in one
-    /// batch instead of freeing blocks one by one.
-    fn put_small(&mut self, block: BlockAllocation) {
-        if self.blocks.len() >= SMALL_POOL_MAX_BLOCKS
-            || self.words + block.words > SMALL_POOL_MAX_WORDS
-        {
-            let n = self.blocks.len().div_ceil(2);
-            let moved: usize = self.blocks[..n].iter().map(|b| b.words).sum();
-            self.words -= moved;
-            SMALL_DEPOT.put_batch(self.blocks.drain(..n));
+}
+
+/// Per-thread small-block pool indexed directly by [`small_class`], giving O(1)
+/// `take`/`put` and single-lock per-class handoff to [`SMALL_DEPOT`].
+struct SmallBlockPool {
+    buckets: [Vec<BlockAllocation>; SMALL_CLASSES],
+    words: usize,
+}
+
+impl SmallBlockPool {
+    const fn new() -> Self {
+        Self {
+            buckets: [const { Vec::new() }; SMALL_CLASSES],
+            words: 0,
         }
-        self.words += block.words;
-        self.blocks.push(block);
+    }
+
+    #[inline]
+    fn take(&mut self, cls: usize, words: usize) -> Option<BlockAllocation> {
+        let block = self.buckets[cls].pop()?;
+        debug_assert_eq!(block.words, words);
+        self.words -= words;
+        Some(block)
+    }
+
+    fn put(&mut self, cls: usize, block: BlockAllocation) {
+        let words = block.words;
+        if self.buckets[cls].len() >= SMALL_CLASS_LOCAL_MAX {
+            let n = self.buckets[cls].len().div_ceil(2);
+            self.words -= n * words;
+            SMALL_DEPOT.put_class(cls, words, self.buckets[cls].drain(..n));
+        }
+        while self.words + words > SMALL_POOL_MAX_WORDS {
+            let victim = self
+                .buckets
+                .iter()
+                .enumerate()
+                .filter(|(_, b)| !b.is_empty())
+                .max_by_key(|(_, b)| b.len() * b[0].words)
+                .map(|(i, _)| i);
+            let Some(v) = victim else {
+                break;
+            };
+            let v_words = self.buckets[v][0].words;
+            let n = self.buckets[v].len().div_ceil(2);
+            self.words -= n * v_words;
+            SMALL_DEPOT.put_class(v, v_words, self.buckets[v].drain(..n));
+        }
+        self.words += words;
+        self.buckets[cls].push(block);
     }
 }
 
@@ -226,42 +260,55 @@ fn small_class(words: usize) -> Option<usize> {
 }
 
 impl SmallDepot {
-    fn put_batch(&self, blocks: impl Iterator<Item = BlockAllocation>) {
+    /// Hands a homogeneous batch of `words`-sized blocks for `cls` to the depot in a
+    /// single lock acquisition. Overflow beyond the class budget is freed outside the lock.
+    fn put_class(
+        &self,
+        cls: usize,
+        words: usize,
+        blocks: impl Iterator<Item = BlockAllocation>,
+    ) {
+        let class = &self.classes[cls];
         let mut overflow = Vec::new();
-        for block in blocks {
-            let Some(class) = small_class(block.words).map(|c| &self.classes[c]) else {
-                overflow.push(block);
-                continue;
-            };
-            let words = block.words;
+        {
             let mut parked = class.blocks.lock().unwrap_or_else(|e| e.into_inner());
-            if class.words.load(Ordering::Relaxed) + words > SMALL_DEPOT_CLASS_MAX_WORDS {
-                drop(parked);
-                overflow.push(block);
-                continue;
+            let mut cur_words = class.words.load(Ordering::Relaxed);
+            for block in blocks {
+                debug_assert_eq!(block.words, words);
+                if cur_words + words <= SMALL_DEPOT_CLASS_MAX_WORDS {
+                    parked.push(block);
+                    cur_words += words;
+                } else {
+                    overflow.push(block);
+                }
             }
-            parked.push(block);
-            class.words.fetch_add(words, Ordering::Relaxed);
+            class.words.store(cur_words, Ordering::Relaxed);
         }
-        // Freed outside the locks.
+        // Freed outside the lock.
         drop(overflow);
     }
-    /// One block of `words`, after moving up to half a pool more of that size into `pool`.
-    fn refill(&self, pool: &mut BlockPool, words: usize) -> Option<BlockAllocation> {
-        let class = &self.classes[small_class(words)?];
+
+    /// One block of `words` from `cls`, after moving up to half a local bucket more into `pool`.
+    fn refill_class(
+        &self,
+        pool: &mut SmallBlockPool,
+        cls: usize,
+        words: usize,
+    ) -> Option<BlockAllocation> {
+        let class = &self.classes[cls];
         if class.words.load(Ordering::Relaxed) < words {
             return None;
         }
         let mut parked = class.blocks.lock().unwrap_or_else(|e| e.into_inner());
         let block = parked.pop()?;
-        // At most half a pool, and only what fits beside the pool's other blocks: a refill
-        // must not leave the pool full, or the next free would hand half straight back.
-        let room_blocks = (SMALL_POOL_MAX_BLOCKS / 2).saturating_sub(pool.blocks.len());
+        // At most half a local bucket, and only what fits beside the pool's other blocks:
+        // a refill must not leave the bucket full, or the next free would hand half right back.
+        let room_blocks = (SMALL_CLASS_LOCAL_MAX / 2).saturating_sub(pool.buckets[cls].len());
         let room_words = (SMALL_POOL_MAX_WORDS / 2).saturating_sub(pool.words) / words;
         let extra = parked.len().min(room_blocks).min(room_words);
         let start = parked.len() - extra;
         pool.words += extra * words;
-        pool.blocks.extend(parked.drain(start..));
+        pool.buckets[cls].extend(parked.drain(start..));
         class
             .words
             .fetch_sub((extra + 1) * words, Ordering::Relaxed);
@@ -331,11 +378,11 @@ fn cache_shared_block(block: BlockAllocation) {
 }
 
 /// `(small, large)` pools of this thread.
-type Pools = (BlockPool, BlockPool);
+type Pools = (SmallBlockPool, BlockPool);
 
 thread_local! {
     static BLOCK_POOL: core::cell::RefCell<Pools> = const {
-        core::cell::RefCell::new((BlockPool::new(), BlockPool::new()))
+        core::cell::RefCell::new((SmallBlockPool::new(), BlockPool::new()))
     };
 }
 
@@ -375,21 +422,24 @@ impl Block {
     pub fn new(words: usize) -> Self {
         let words = words.max(1);
         let large = words >= POOL_MIN_WORDS;
-        let has_local_pool = if large {
-            words <= LOCAL_MAX_BLOCK_WORDS
-        } else {
-            pool_small_block(words)
-        };
-        if has_local_pool {
+        if large {
+            if words <= LOCAL_MAX_BLOCK_WORDS {
+                let reused = BLOCK_POOL
+                    .try_with(|p| p.try_borrow_mut().ok()?.1.take(words))
+                    .ok()
+                    .flatten();
+                if let Some(allocation) = reused {
+                    return Block {
+                        allocation: ManuallyDrop::new(allocation),
+                    };
+                }
+            }
+        } else if let Some(cls) = small_class(words) {
             let reused = BLOCK_POOL
                 .try_with(|p| {
                     let mut p = p.try_borrow_mut().ok()?;
-                    if large {
-                        p.1.take(words)
-                    } else {
-                        p.0.take(words)
-                            .or_else(|| SMALL_DEPOT.refill(&mut p.0, words))
-                    }
+                    p.0.take(cls, words)
+                        .or_else(|| SMALL_DEPOT.refill_class(&mut p.0, cls, words))
                 })
                 .ok()
                 .flatten();
@@ -469,25 +519,26 @@ impl Drop for Block {
         let words = self.words();
         let mut allocation = Some(unsafe { ManuallyDrop::take(&mut self.allocation) });
         let large = words >= POOL_MIN_WORDS;
-        // Dirty and external threads may sleep indefinitely without the idle callback.
-        if (large && words <= LOCAL_MAX_BLOCK_WORDS && crate::scheduler::on_normal_scheduler())
-            || (!large && pool_small_block(words))
-        {
-            let _ = BLOCK_POOL.try_with(|p| {
-                if let Ok(mut pools) = p.try_borrow_mut() {
-                    let block = allocation.take().unwrap();
-                    if large {
-                        pools.1.put(block, POOL_MAX_BLOCKS, POOL_MAX_WORDS);
-                    } else {
-                        pools.0.put_small(block);
-                    }
-                }
-            });
-        }
         if large {
+            // Dirty and external threads may sleep indefinitely without the idle callback.
+            if words <= LOCAL_MAX_BLOCK_WORDS && crate::scheduler::on_normal_scheduler() {
+                let _ = BLOCK_POOL.try_with(|p| {
+                    if let Ok(mut pools) = p.try_borrow_mut() {
+                        let block = allocation.take().unwrap();
+                        pools.1.put(block, POOL_MAX_BLOCKS, POOL_MAX_WORDS);
+                    }
+                });
+            }
             if let Some(block) = allocation {
                 cache_shared_block(block);
             }
+        } else if let Some(cls) = small_class(words) {
+            let _ = BLOCK_POOL.try_with(|p| {
+                if let Ok(mut pools) = p.try_borrow_mut() {
+                    let block = allocation.take().unwrap();
+                    pools.0.put(cls, block);
+                }
+            });
         }
     }
 }
@@ -2027,7 +2078,7 @@ mod tests {
                 }; super::SMALL_CLASSES],
             };
             let n = super::SMALL_DEPOT_CLASS_MAX_WORDS / 256 + 8;
-            depot.put_batch((0..n).map(|_| super::BlockAllocation::new(256)));
+            depot.put_class(a, 256, (0..n).map(|_| super::BlockAllocation::new(256)));
             let full = depot.classes[a]
                 .words
                 .load(std::sync::atomic::Ordering::Relaxed);
@@ -2036,7 +2087,7 @@ mod tests {
                 full + 256 > super::SMALL_DEPOT_CLASS_MAX_WORDS,
                 "class filled"
             );
-            depot.put_batch((0..4).map(|_| super::BlockAllocation::new(233)));
+            depot.put_class(b, 233, (0..4).map(|_| super::BlockAllocation::new(233)));
             assert_eq!(
                 depot.classes[b]
                     .words
@@ -2044,10 +2095,11 @@ mod tests {
                 4 * 233
             );
             // A refill takes from its own class only.
-            let mut pool = super::BlockPool::new();
-            let got = depot.refill(&mut pool, 233).unwrap();
+            let mut pool = super::SmallBlockPool::new();
+            let got = depot.refill_class(&mut pool, b, 233).unwrap();
             assert_eq!(got.words, 233);
-            assert!(pool.blocks.iter().all(|blk| blk.words == 233));
+            assert!(pool.buckets[b].iter().all(|blk| blk.words == 233));
+            assert!(pool.buckets[a].is_empty());
             assert_eq!(
                 depot.classes[a]
                     .words
@@ -2100,7 +2152,8 @@ mod tests {
             // SAFETY: the live block has at least one word.
             unsafe { live.start().write(42) };
             BLOCK_POOL.with(|pool| {
-                pool.borrow_mut().0.put_small(BlockAllocation::new(4));
+                let cls = small_class(4).unwrap();
+                pool.borrow_mut().0.put(cls, BlockAllocation::new(4));
                 pool.borrow_mut().1.put(
                     BlockAllocation::new(POOL_MIN_WORDS),
                     POOL_MAX_BLOCKS,

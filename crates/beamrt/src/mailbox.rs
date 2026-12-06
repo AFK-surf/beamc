@@ -17,6 +17,7 @@ use std::alloc::{alloc, dealloc, Layout};
 use std::cell::RefCell;
 use std::ptr;
 use std::sync::atomic::{AtomicPtr, AtomicUsize, Ordering};
+use std::sync::Mutex;
 
 pub enum ExitKind {
     Link,
@@ -74,6 +75,64 @@ struct Node {
 }
 
 const NODE_POOL_MAX: usize = 64;
+const NODE_DEPOT_MAX: usize = 2048;
+
+struct RawNodePtr(*mut Node);
+// A cached signal node has a single owner while parked in the depot.
+unsafe impl Send for RawNodePtr {}
+
+struct NodeDepot {
+    nodes: Mutex<Vec<RawNodePtr>>,
+    /// Approximate count of parked nodes (read without the lock to skip empty depots).
+    len: AtomicUsize,
+}
+
+static NODE_DEPOT: NodeDepot = NodeDepot {
+    nodes: Mutex::new(Vec::new()),
+    len: AtomicUsize::new(0),
+};
+
+impl NodeDepot {
+    fn put_batch(&self, batch: impl Iterator<Item = *mut Node>) {
+        let mut overflow = Vec::new();
+        {
+            let mut parked = self.nodes.lock().unwrap_or_else(|e| e.into_inner());
+            let room = NODE_DEPOT_MAX.saturating_sub(parked.len());
+            let mut added = 0;
+            for p in batch {
+                if added < room {
+                    parked.push(RawNodePtr(p));
+                    added += 1;
+                } else {
+                    overflow.push(p);
+                }
+            }
+            self.len.store(parked.len(), Ordering::Relaxed);
+        }
+        if !overflow.is_empty() {
+            let layout = Layout::new::<Node>();
+            for p in overflow {
+                // SAFETY: each pointer was allocated with `Layout::new::<Node>()`
+                // and its `Node` value has already been moved out.
+                unsafe { dealloc(p.cast(), layout) };
+            }
+        }
+    }
+
+    fn refill(&self, local: &mut Vec<*mut Node>) -> Option<*mut Node> {
+        if self.len.load(Ordering::Relaxed) == 0 {
+            return None;
+        }
+        let mut parked = self.nodes.lock().unwrap_or_else(|e| e.into_inner());
+        let first = parked.pop()?.0;
+        let room = (NODE_POOL_MAX / 2).saturating_sub(local.len());
+        let extra = parked.len().min(room);
+        let start = parked.len() - extra;
+        local.extend(parked.drain(start..).map(|r| r.0));
+        self.len.store(parked.len(), Ordering::Relaxed);
+        Some(first)
+    }
+}
 
 struct NodePool(Vec<*mut Node>);
 
@@ -95,7 +154,10 @@ thread_local! {
 #[inline]
 fn alloc_signal_node(sig: Signal) -> *mut Node {
     let p = NODE_POOL
-        .try_with(|pool| pool.borrow_mut().0.pop())
+        .try_with(|pool| {
+            let mut pool = pool.borrow_mut();
+            pool.0.pop().or_else(|| NODE_DEPOT.refill(&mut pool.0))
+        })
         .ok()
         .flatten()
         .unwrap_or_else(|| {
@@ -122,12 +184,12 @@ fn recycle_signal_node(p: *mut Node) {
     let kept = NODE_POOL
         .try_with(|pool| {
             let mut pool = pool.borrow_mut();
-            if pool.0.len() < NODE_POOL_MAX {
-                pool.0.push(p);
-                true
-            } else {
-                false
+            if pool.0.len() >= NODE_POOL_MAX {
+                let n = pool.0.len().div_ceil(2);
+                NODE_DEPOT.put_batch(pool.0.drain(..n));
             }
+            pool.0.push(p);
+            true
         })
         .unwrap_or(false);
     if !kept {
@@ -1051,5 +1113,44 @@ mod tests {
         );
         assert!(q.is_empty());
         assert_eq!(q.approx_len(), 0);
+    }
+
+    #[test]
+    fn node_depot_batches_cross_thread_reuse_and_bounds_capacity() {
+        let depot = NodeDepot {
+            nodes: Mutex::new(Vec::new()),
+            len: AtomicUsize::new(0),
+        };
+        let layout = Layout::new::<Node>();
+        let alloc_raw = || unsafe {
+            let p = alloc(layout) as *mut Node;
+            assert!(!p.is_null());
+            p
+        };
+        let batch: Vec<*mut Node> = (0..40).map(|_| alloc_raw()).collect();
+        let addrs: std::collections::HashSet<usize> = batch.iter().map(|&p| p as usize).collect();
+        depot.put_batch(batch.into_iter());
+        assert_eq!(depot.len.load(Ordering::Relaxed), 40);
+
+        let mut local = Vec::new();
+        let first = depot.refill(&mut local).expect("refill returns one node");
+        assert!(addrs.contains(&(first as usize)));
+        assert_eq!(local.len(), NODE_POOL_MAX / 2);
+        assert!(local.iter().all(|&p| addrs.contains(&(p as usize))));
+        assert_eq!(depot.len.load(Ordering::Relaxed), 40 - 1 - NODE_POOL_MAX / 2);
+
+        // Free all allocated test nodes cleanly.
+        unsafe { dealloc(first.cast(), layout) };
+        for p in local {
+            unsafe { dealloc(p.cast(), layout) };
+        }
+        let mut rest = Vec::new();
+        while let Some(p) = depot.refill(&mut rest) {
+            unsafe { dealloc(p.cast(), layout) };
+            for q in rest.drain(..) {
+                unsafe { dealloc(q.cast(), layout) };
+            }
+        }
+        assert_eq!(depot.len.load(Ordering::Relaxed), 0);
     }
 }
