@@ -190,14 +190,15 @@ private theorem lookup_member {α : Type} {rows : List (Nat × α)} {key : Nat} 
 
 private theorem member_mapM {α β : Type} {map : α → Option β} {inputs : List α}
     {rows : List β} {row : β} (paired : List.Forall₂ (fun i o => map i = some o) inputs rows)
-    (member : row ∈ rows) : ∃ i, map i = some row := by
+    (member : row ∈ rows) : ∃ i ∈ inputs, map i = some row := by
   induction paired with
   | nil => simp at member
   | cons ran _ ih =>
     rcases List.mem_cons.mp member with same | later
     · subst row
-      exact ⟨_, ran⟩
-    · exact ih later
+      exact ⟨_, List.mem_cons_self, ran⟩
+    · obtain ⟨i, inInputs, eq⟩ := ih later
+      exact ⟨i, List.mem_cons_of_mem _ inInputs, eq⟩
 
 /-- A module outside the installed source table uses the linkage's
 builtin registry. Its fallback agrees with the independently projected modules. -/
@@ -205,7 +206,7 @@ theorem project_external_export {link : Frontend.Linkage} {plan : Plan}
     {literals : Nat → List (Option FullVal)} {raw : SourceProgram} {names : ModuleNames}
     (projected : projectModules link plan literals = some (raw, names))
     {module function arity : Nat}
-    (external : ∀ i source table,
+    (external : ∀ i < plan.prog.modules.val.length, ∀ source table,
       preparedModule link plan literals i ≠ some (module, source, table)) :
     raw.tables.exports module function arity =
       if link.builtin module function arity then .builtin else .undefined := by
@@ -217,8 +218,8 @@ theorem project_external_export {link : Frontend.Linkage} {plan : Plan}
     | none => simp [SourceProgram.tables, found]
     | some entry =>
       obtain ⟨source, table⟩ := entry
-      obtain ⟨i, row⟩ := member_mapM (List.mapM_eq_some_iff_forall₂.mp assembled) (lookup_member found)
-      exact (external i source table row).elim
+      obtain ⟨i, inRange, row⟩ := member_mapM (List.mapM_eq_some_iff_forall₂.mp assembled) (lookup_member found)
+      exact (external i (List.mem_range.mp inRange) source table row).elim
   · cases projected
 
 theorem project_names_unambiguous {link : Frontend.Linkage} {plan : Plan}
@@ -235,7 +236,7 @@ theorem project_names_unambiguous {link : Frontend.Linkage} {plan : Plan}
       obtain ⟨p, table⟩ := data
       have member := lookup_member found
       have collected := List.mapM_eq_some_iff_forall₂.mp assembled
-      obtain ⟨_, row⟩ := member_mapM collected member
+      obtain ⟨_, _, row⟩ := member_mapM collected member
       simpa [found] using prepared_module_no_alias row
   · cases projected
 

@@ -58,10 +58,11 @@ theorem WriteSite.step {runtime : Runtime World} {source : LiftGuard.SourceProgr
     {value : FullVal} {finish : Frame}
     (site : WriteSite runtime source program s t sourceDst value finish) :
     LiftGuard.sourceStep runtime source s = .next [] (s.advance.withRegs (s.frame.regs.write sourceDst value)) ∧
-    ∃ raw after, LiftBranchTrace.Prefix runtime program t after raw ∧ after.frame = finish := by
+    ∃ raw after, LiftBranchTrace.Prefix runtime program t after raw ∧ after.frame = finish ∧
+      EmissionSpan (LiftSsaExt.step runtime program) t raw after := by
   obtain ⟨ready, setup, dst, op, src, operands, inputs, body, prelude, beam, ssa, kind,
     readSource, readTarget, write, frame⟩ := site.runs
-  refine ⟨?_, setup, ready.advance.withRegs (ready.frame.regs.write dst value), ?_, frame.symm⟩
+  refine ⟨?_, setup, ready.advance.withRegs (ready.frame.regs.write dst value), ?_⟩
   · rw [LiftGuard.source_fetch_reference runtime source s beam]
     simp only [FullBeam.exec, readSource, write.eval runtime s.currentModule s.process]
     rfl
@@ -78,7 +79,9 @@ theorem WriteSite.step {runtime : Runtime World} {source : LiftGuard.SourceProgr
         change ready.process = { ready.process with reds := ready.process.reds }
         cases ready.process
         rfl, rfl, rfl⟩
-    simpa only [List.append_nil] using prelude.append result
+    refine ⟨by simpa only [List.append_nil] using prelude.append result, frame.symm, ?_⟩
+    simpa only [List.append_nil] using
+      EmissionSpan.before prelude.steps prelude.silent (.single one)
 
 /-- The lifter indexes closures by the canonical function ID of their entry
 label. The independent source decoder initially uses the FunT index. -/

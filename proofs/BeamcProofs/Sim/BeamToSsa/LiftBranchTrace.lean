@@ -1,4 +1,5 @@
 import BeamcProofs.Sim.BeamToSsa.LiftGuard
+import BeamcProofs.Sim.BeamToSsa.LiftSegment
 
 namespace BeamcProofs.Sim.BeamToSsa.LiftBranchTrace
 
@@ -185,16 +186,19 @@ theorem ComparisonChain.run {runtime : Runtime World} {program : LiftSsaExt.Prog
     {s : State World} {cases : List (FullVal × Nat)} {finish : Frame}
     (chain : ComparisonChain runtime program kind value fallback s cases chosen finish) :
     LiftSsaExt.selectDestination kind value cases fallback = chosen ∧
-    ∃ trace after, Prefix runtime program s after trace ∧ after.frame = finish := by
+    ∃ trace after, Prefix runtime program s after trace ∧ after.frame = finish ∧
+      EmissionSpan (LiftSsaExt.step runtime program) s trace after := by
   induction chain with
   | default setup fetched writes =>
     have transfer := branch_execution (runtime := runtime) fetched (passes := true) rfl
-    obtain ⟨tr, after, edge, frame, _⟩ := edge_execution writes (by simpa using transfer)
-    exact ⟨rfl, _, after, setup.append edge, frame⟩
+    obtain ⟨tr, after, edge, frame, ran⟩ := edge_execution writes (by simpa using transfer)
+    exact ⟨rfl, _, after, setup.append edge, frame,
+      .before setup.steps setup.silent (.single ran)⟩
   | hit comparison chosen eq writes =>
     have transfer := branch_execution (runtime := runtime) comparison.branch (by simpa only [eq] using comparison.tested)
-    obtain ⟨tr, after, step, frame, _⟩ := edge_execution writes (by simpa using transfer)
-    exact ⟨by simp [LiftSsaExt.selectDestination, chosen], _, after, comparison.setup.append step, frame⟩
+    obtain ⟨tr, after, step, frame, ran⟩ := edge_execution writes (by simpa using transfer)
+    exact ⟨by simp [LiftSsaExt.selectDestination, chosen], _, after, comparison.setup.append step, frame,
+      .before comparison.setup.steps comparison.setup.silent (.single ran)⟩
   | miss comparison skipped neq writes jumped _ ih =>
     have transfer := branch_execution (runtime := runtime) comparison.branch (by simpa only [neq] using comparison.tested)
     obtain ⟨_, actual, step, _, ran⟩ := edge_execution writes (by simpa using transfer)
@@ -204,9 +208,10 @@ theorem ComparisonChain.run {runtime : Runtime World} {program : LiftSsaExt.Prog
     change LiftSsaExt.step runtime program _ = jump runtime (writeEdge _ _) _ at direct
     rw [jumped] at direct
     obtain ⟨rfl, rfl⟩ := TracedStep.next_deterministic ran direct
-    obtain ⟨selected, _, after, suffix, frame⟩ := ih
+    obtain ⟨selected, _, after, suffix, frame, span⟩ := ih
+    have prelude := comparison.setup.append step
     exact ⟨by simpa [LiftSsaExt.selectDestination, skipped] using selected,
-      _, after, (comparison.setup.append step).append suffix, frame⟩
+      _, after, prelude.append suffix, frame, .before prelude.steps prelude.silent span⟩
 
 /-- Linked target variants of SELECT. The table keeps case order and the
 comparison path follows only branches reached by this operand. -/
@@ -233,15 +238,17 @@ theorem SelectTarget.run {runtime : Runtime World} {program : LiftSsaExt.Program
     {kind : ssa.SwitchKind} {value : FullVal} {cases : List (FullVal × Nat)}
     {fallback : Nat} {start : State World} {finish : Frame}
     (site : SelectTarget runtime program kind value cases fallback start finish) :
-    ∃ events after, Prefix runtime program start after events ∧ after.frame = finish := by
+    ∃ events after, Prefix runtime program start after events ∧ after.frame = finish ∧
+      EmissionSpan (LiftSsaExt.step runtime program) start events after := by
   cases site with
   | @table ready setupEvents subject entries defaultEdge writes finish setup fetched operand _ bound frame =>
     have branchRun : LiftSsaExt.step runtime program ready =
         FullSsa.execEdge runtime ready (LiftSsaExt.selectDestination kind value entries defaultEdge) := by
       rw [LiftSsaExt.step_of_fetch runtime program _ fetched]
       simp only [LiftSsaExt.exec, operand]
-    obtain ⟨_, after, steps, final, _⟩ := edge_execution bound branchRun
-    exact ⟨_, after, setup.append steps, final.trans frame.symm⟩
+    obtain ⟨_, after, steps, final, ran⟩ := edge_execution bound branchRun
+    exact ⟨_, after, setup.append steps, final.trans frame.symm,
+      .before setup.steps setup.silent (.single ran)⟩
   | fallback chain => exact chain.run.2
 
 inductive RuntimeRaise where

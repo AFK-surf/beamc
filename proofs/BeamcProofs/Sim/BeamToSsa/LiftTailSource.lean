@@ -413,7 +413,7 @@ private theorem closure_matches {runtime : Runtime World} {source : LiftGuard.So
 
 /-- Handler instructions read and modify the active frame. Only the
 raising instructions consult the saved stack. -/
-inductive HandlerInstruction : FullBeam.Instr → Prop
+private inductive HandlerInstruction : FullBeam.Instr → Prop
   | tryEnter (slot target : Nat) : HandlerInstruction (.tryEnter slot target)
   | tryEnd (slot : Nat) : HandlerInstruction (.tryEnd slot)
   | tryCase (slot : Nat) : HandlerInstruction (.tryCase slot)
@@ -514,49 +514,33 @@ private theorem wait_results {source : LiftGuard.SourceProgram} {raw folded : St
               exact .stuck
           | blocked => exact .blocked (related.withProcess _)
 
-/-- The source fragment with checked tail-frame preservation. Calls use
-the actual reads and resolution at the fetched site. -/
-inductive Covered (source : LiftGuard.SourceProgram) (selected : Point → Bool)
-    (s : State World) : Prop
-  | jump {target : Nat}
-      (fetch : source.fetch s.frame.point = some (.reference (.jump target)))
-  | primitive {op : Prim} {args : List FullBeam.Src} {dsts : List Nat} {fail : Option Nat}
-      (fetch : source.fetch s.frame.point = some (.reference (.exec op args dsts fail)))
-  | data {op : LiftGuard.SourceData}
-      (fetch : source.fetch s.frame.point = some (.data op))
-  | select {op : LiftGuard.SourceSelect}
-      (fetch : source.fetch s.frame.point = some (.select op))
-  | raise {op : LiftGuard.SourceRaise}
-      (fetch : source.fetch s.frame.point = some (.raise op))
-  | reductions {cost : Nat}
-      (fetch : source.fetch s.frame.point = some (.reference (.redsCheck cost)))
-  | returned {arg : FullBeam.Src}
-      (fetch : source.fetch s.frame.point = some (.reference (.ret arg)))
-  | localCall {target : Nat} {args : List FullBeam.Src} {mode : CallMode}
-      (fetch : source.fetch s.frame.point = some (.reference (.callLocal target args mode)))
-  | closure {fn : FullBeam.Src} {args : List FullBeam.Src} {mode : CallMode}
-      (fetch : source.fetch s.frame.point = some (.reference (.callFun fn args mode)))
-  | external {m f : Nat} {args : List FullBeam.Src} {mode : CallMode}
-      (fetch : source.fetch s.frame.point = some (.reference (.callExt m f args mode)))
-  | apply {m f : FullBeam.Src} {args : List FullBeam.Src} {mode : CallMode}
-      (fetch : source.fetch s.frame.point = some (.reference (.apply m f args mode)))
-  | guard {op : LiftGuard.SourceGuard}
-      (fetch : source.fetch s.frame.point = some (.guard op))
-  | handler {ins : FullBeam.Instr} (kind : HandlerInstruction ins)
-      (fetch : source.fetch s.frame.point = some (.reference ins))
-  | wait {resume : Nat} {time : FullBeam.Src}
-      (fetch : source.fetch s.frame.point = some (.reference (.waitTimeout resume time)))
+private theorem match_closure_execution {runtime : Runtime World} {source : LiftGuard.SourceProgram}
+    {raw folded : State World} {fn : FullBeam.Src} {args : List FullBeam.Src}
+    {rawMode foldedMode : CallMode} (related : States source raw folded)
+    (modes : CallModes source raw.frame rawMode foldedMode)
+    (origin : LiftGuard.sourceStep runtime source raw =
+      FullBeam.exec runtime source.tables raw (.callFun fn args rawMode)) :
+    MatchStep (LiftGuard.sourceStep runtime source) (States source (World := World)) raw
+      (FullBeam.exec runtime source.tables folded (.callFun fn args foldedMode)) := by
+  simp only [FullBeam.exec, related.frame] at origin ⊢
+  split
+  · rename_i value values readFn readValues
+    rw [readFn, readValues] at origin
+    exact closure_matches modes related value values origin
+  · trivial
 
-private theorem folded_mode {runtime : Runtime World} {s : State World}
-    {source : LiftGuard.SourceProgram} {selected : Point → Bool}
+private theorem tail_closure_step {runtime : Runtime World} {s : State World}
+    {source : LiftGuard.SourceProgram}
     {fn : FullBeam.Src} {args : List FullBeam.Src}
-    (fetched : (foldClosureTails selected source).fetch s.frame.point = some (.tailClosure fn args)) :
-    LiftGuard.sourceStep runtime (foldClosureTails selected source) s =
+    (fetched : source.fetch s.frame.point = some (.tailClosure fn args)) :
+    LiftGuard.sourceStep runtime source s =
       FullBeam.exec runtime source.tables s
         (.callFun fn args (if s.frame.handlers.isEmpty then .tail else .keep 0)) := by
-  cases source <;>
-    simp only [foldClosureTails, LiftGuard.SourceProgram.fetch] at fetched <;>
-    simp only [foldClosureTails, LiftGuard.sourceStep, State.currentModule, fetched]
+  cases source with
+  | reference => simp [LiftGuard.SourceProgram.fetch, Option.map_eq_some_iff] at fetched
+  | extended tables code =>
+    change (code s.currentModule)[s.frame.point.pc]? = some (.tailClosure fn args) at fetched
+    simp only [LiftGuard.sourceStep, LiftGuard.SourceProgram.tables, fetched]
 
 private theorem folded_call_modes {runtime : Runtime World} {s : State World}
     {source : LiftGuard.SourceProgram} {selected : Point → Bool}
@@ -581,188 +565,207 @@ private theorem folded_call_modes {runtime : Runtime World} {s : State World}
     | zero =>
       by_cases folds : (selected s.frame.point &&
           forwardingReturn source { s.frame.point with pc := s.frame.point.pc + 1 }) = true
-      · have step := folded_mode (runtime := runtime)
+      · have step := tail_closure_step (runtime := runtime)
           (show (foldClosureTails selected source).fetch s.frame.point = some (.tailClosure fn args) from
             by simpa only [foldInstruction, ite_eq_left folds] using atFolded)
         by_cases clear : s.frame.handlers = []
         · exact ⟨.tail, .forwarded clear (Bool.and_eq_true_iff.mp folds).2,
-            by simpa only [clear, List.isEmpty_nil, ite_true] using step⟩
-        · exact ⟨.keep 0, .same _, by simpa [clear] using step⟩
+            by simpa only [clear, List.isEmpty_nil, ite_true, foldClosureTails,
+              LiftGuard.SourceProgram.tables] using step⟩
+        · exact ⟨.keep 0, .same _, by simpa [clear, foldClosureTails, LiftGuard.SourceProgram.tables] using step⟩
       · exact ⟨.keep 0, .same _, unchanged (by simpa only [foldInstruction, ite_eq_right folds] using atFolded)⟩
 
-theorem Covered.match_folded_step {runtime : Runtime World} {source : LiftGuard.SourceProgram}
+theorem match_folded_step {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {selected : Point → Bool} {raw folded : State World}
-    (related : States source raw folded) (covered : Covered source selected folded) :
+    (related : States source raw folded) :
     MatchStep (LiftGuard.sourceStep runtime source) (States source (World := World)) raw
       (LiftGuard.sourceStep runtime (foldClosureTails selected source) folded) := by
   have fetchedRaw {ins} (fetched : source.fetch folded.frame.point = some ins) :
       source.fetch raw.frame.point = some ins := by rwa [related.frame]
-  cases covered with
-  | jump fetched =>
-    have projected := folded_fetch (selected := selected) fetched
-    rw [LiftGuard.source_fetch_reference runtime _ _ projected]
-    exact Results.matchStep (LiftGuard.source_fetch_reference runtime _ _ (fetchedRaw fetched))
-      (related.jump runtime _)
-  | primitive fetched =>
-    have projected := folded_fetch (selected := selected) fetched
-    rw [LiftGuard.source_fetch_reference runtime _ _ projected]
-    exact Results.matchStep (LiftGuard.source_fetch_reference runtime _ _ (fetchedRaw fetched))
-      (primitive_results related runtime _ _ _ _ _ _)
-  | @data op fetched =>
-    have projected := folded_fetch (selected := selected) fetched
-    rw [LiftGuard.source_fetch_data runtime _ _ projected]
-    apply Results.matchStep (LiftGuard.source_fetch_data runtime _ _ (fetchedRaw fetched))
-    simp only [LiftGuard.SourceData.step, related.frame]
-    cases (do
-      let operands ← op.args.mapM (FullBeam.Src.read folded.frame.regs)
-      let results ← op.op.eval operands
-      folded.frame.regs.writeMany op.writes results) with
-    | none => exact .stuck
-    | some regs => exact .next (related.advance.withRegs regs)
-  | @select op fetched =>
-    have projected := folded_fetch (selected := selected) fetched
-    rw [LiftGuard.source_fetch_select runtime _ _ projected]
-    apply Results.matchStep (LiftGuard.source_fetch_select runtime _ _ (fetchedRaw fetched))
-    simp only [LiftGuard.SourceSelect.step, related.frame]
-    cases op.operand.read folded.frame.regs <;> cases op.readCases folded.frame.regs
-    case some.some => exact related.jump runtime _
-    all_goals exact Results.stuck
-  | @raise op fetched =>
-    have projected := folded_fetch (selected := selected) fetched
-    rw [LiftGuard.source_fetch_raise runtime _ _ projected]
-    apply Results.matchStep (LiftGuard.source_fetch_raise runtime _ _ (fetchedRaw fetched))
-    simp only [LiftGuard.SourceRaise.step, related.frame]
-    cases op.reason folded.frame.regs with
-    | none => exact .stuck
-    | some reason => exact related.raise _
-  | @reductions cost fetched =>
-    have projected := folded_fetch (selected := selected) fetched
-    rw [LiftGuard.source_fetch_reference runtime _ _ projected]
-    have origin := LiftGuard.source_fetch_reference runtime _ _ (fetchedRaw fetched)
-    apply Results.matchStep origin
-    have ⟨events, charged⟩ := related.charge runtime cost
-    change Results source (.next (raw.charge runtime cost).1 (raw.charge runtime cost).2.advance)
-      (.next (folded.charge runtime cost).1 (folded.charge runtime cost).2.advance)
-    rw [events]
-    exact .next charged.advance
-  | returned fetched =>
-    have projected := folded_fetch (selected := selected) fetched
-    rw [LiftGuard.source_fetch_reference runtime _ _ projected]
-    have sourceStep := LiftGuard.source_fetch_reference runtime source raw (fetchedRaw fetched)
-    simp only [FullBeam.exec] at sourceStep ⊢
-    split
-    · rename_i value read
-      rw [related.frame, read] at sourceStep
-      simpa only [prepend_empty] using
-        return_matches [] related (by simpa only [prepend_empty] using sourceStep)
-    · trivial
-  | localCall fetched =>
-    have projected := folded_fetch (selected := selected) fetched
-    rw [LiftGuard.source_fetch_reference runtime _ _ projected]
-    have sourceStep := LiftGuard.source_fetch_reference runtime source raw (fetchedRaw fetched)
-    simp only [FullBeam.exec, related.frame] at sourceStep ⊢
-    split
-    · rename_i target args mode values read
-      rw [read] at sourceStep
-      obtain ⟨events, charged⟩ := related.charge runtime 1
-      have points : (raw.charge runtime 1).2.currentModule =
-          (folded.charge runtime 1).2.currentModule :=
-        congrArg (fun f : Frame => f.point.modAtom) charged.frame
-      apply Results.matchStep sourceStep
-      unfold callLocal
-      dsimp only
-      rw [events, points]
-      exact (charged.enter_keep _ _ _).prepend _
-    · trivial
-  | @closure fn args mode fetched =>
-    obtain ⟨chosen, modes, targetStep⟩ := folded_call_modes (runtime := runtime)
-      (selected := selected) fetched
-    rw [targetStep]
-    have origin := LiftGuard.source_fetch_reference runtime _ _ (fetchedRaw fetched)
-    have relatedModes : CallModes source raw.frame mode chosen := by rw [related.frame]; exact modes
-    simp only [FullBeam.exec, related.frame] at origin ⊢
-    split
-    · rename_i fn values readFn readValues
-      rw [readFn, readValues] at origin
-      exact closure_matches relatedModes related fn values origin
-    · trivial
-  | external fetched =>
-    have projected := folded_fetch (selected := selected) fetched
-    rw [LiftGuard.source_fetch_reference runtime _ _ projected]
-    have origin := LiftGuard.source_fetch_reference runtime _ _ (fetchedRaw fetched)
-    simp only [FullBeam.exec, related.frame] at origin ⊢
-    split
-    · rename_i values read
-      rw [read] at origin
-      obtain ⟨same, charged⟩ := related.charge runtime 1
-      simp only [callExt, same] at origin
-      exact export_matches _ (.same _) charged _ _ values origin
-    · trivial
-  | apply fetched =>
-    have projected := folded_fetch (selected := selected) fetched
-    rw [LiftGuard.source_fetch_reference runtime _ _ projected]
-    have origin := LiftGuard.source_fetch_reference runtime _ _ (fetchedRaw fetched)
-    simp only [FullBeam.exec, related.frame] at origin ⊢
-    split
-    · rename_i module function values readMod readFun readArgs
-      rw [readMod, readFun, readArgs] at origin
-      obtain ⟨same, charged⟩ := related.charge runtime 1
-      simp only [FullMachine.apply, same] at origin
-      simp only [FullMachine.apply]
-      cases module <;> try exact Results.matchStep origin ((charged.raise badarg).prepend _)
-      case atom m =>
-        cases function <;> try exact Results.matchStep origin ((charged.raise badarg).prepend _)
-        case atom f =>
-          simp only [prepend_append] at origin ⊢
-          exact export_matches _ (.same _) charged m f values origin
-    · trivial
-  | @guard op fetched =>
-    have projected := folded_fetch (selected := selected) fetched
-    rw [LiftGuard.source_fetch_guard runtime _ _ projected]
-    apply Results.matchStep (LiftGuard.source_fetch_guard runtime _ _ (fetchedRaw fetched))
-    simp only [LiftGuard.SourceGuard.step, related.frame]
-    cases op.subject.read folded.frame.regs with
-    | none => exact .stuck
-    | some value =>
-      dsimp only
-      by_cases passes : op.guard.test value = true
-      · simp only [ite_eq_left passes]
-        exact .next related.advance
-      · simp only [ite_eq_right passes]
-        exact related.jump runtime _
-  | @handler ins kind fetched =>
-    have projected := folded_fetch (selected := selected) fetched
-    have unchanged : foldInstruction source selected folded.frame.point (.reference ins) = .reference ins := by
-      cases kind <;> rfl
-    rw [unchanged] at projected
-    rw [LiftGuard.source_fetch_reference runtime _ _ projected]
-    apply Results.matchStep (LiftGuard.source_fetch_reference runtime _ _ (fetchedRaw fetched))
-    exact handler_results related runtime kind
-  | wait fetched =>
-    have projected := folded_fetch (selected := selected) fetched
-    rw [LiftGuard.source_fetch_reference runtime _ _ projected]
-    apply Results.matchStep (LiftGuard.source_fetch_reference runtime _ _ (fetchedRaw fetched))
-    simp only [FullBeam.exec, related.frame]
-    split
-    · exact wait_results related runtime _ _
-    · exact .stuck
+  cases fetched : source.fetch folded.frame.point with
+  | none =>
+    have absent : (foldClosureTails selected source).fetch folded.frame.point = none := by
+      cases source <;> simpa [foldClosureTails, LiftGuard.SourceProgram.fetch] using fetched
+    simp only [foldClosureTails, LiftGuard.SourceProgram.fetch] at absent
+    simp only [foldClosureTails, LiftGuard.sourceStep, State.currentModule, absent]
+    trivial
+  | some ins =>
+    cases ins with
+    | missingClosure =>
+      have projected := folded_fetch (selected := selected) fetched
+      change _ = some LiftGuard.SourceInstruction.missingClosure at projected
+      simp only [foldClosureTails, LiftGuard.SourceProgram.fetch] at projected
+      simp only [foldClosureTails, LiftGuard.sourceStep, State.currentModule, projected]
+      trivial
+    | tailClosure fn args =>
+      have projected := folded_fetch (selected := selected) fetched
+      change _ = some (LiftGuard.SourceInstruction.tailClosure fn args) at projected
+      have foldedStep := tail_closure_step (runtime := runtime) projected
+      simp only [foldClosureTails, LiftGuard.SourceProgram.tables] at foldedStep
+      change LiftGuard.sourceStep runtime (foldClosureTails selected source) folded =
+        FullBeam.exec runtime source.tables folded
+          (.callFun fn args (if folded.frame.handlers.isEmpty then .tail else .keep 0)) at foldedStep
+      rw [foldedStep]
+      have origin := tail_closure_step (runtime := runtime) (fetchedRaw fetched)
+      have handlers := congrArg Frame.handlers related.frame
+      rw [handlers] at origin
+      exact match_closure_execution related (.same _) origin
+    | data op =>
+      have projected := folded_fetch (selected := selected) fetched
+      rw [LiftGuard.source_fetch_data runtime _ _ projected]
+      apply Results.matchStep (LiftGuard.source_fetch_data runtime _ _ (fetchedRaw fetched))
+      simp only [LiftGuard.SourceData.step, related.frame]
+      cases (do
+        let operands ← op.args.mapM (FullBeam.Src.read folded.frame.regs)
+        let results ← op.op.eval operands
+        folded.frame.regs.writeMany op.writes results) with
+      | none => exact .stuck
+      | some regs => exact .next (related.advance.withRegs regs)
+    | select op =>
+      have projected := folded_fetch (selected := selected) fetched
+      rw [LiftGuard.source_fetch_select runtime _ _ projected]
+      apply Results.matchStep (LiftGuard.source_fetch_select runtime _ _ (fetchedRaw fetched))
+      simp only [LiftGuard.SourceSelect.step, related.frame]
+      cases op.operand.read folded.frame.regs <;> cases op.readCases folded.frame.regs
+      case some.some => exact related.jump runtime _
+      all_goals exact Results.stuck
+    | raise op =>
+      have projected := folded_fetch (selected := selected) fetched
+      rw [LiftGuard.source_fetch_raise runtime _ _ projected]
+      apply Results.matchStep (LiftGuard.source_fetch_raise runtime _ _ (fetchedRaw fetched))
+      simp only [LiftGuard.SourceRaise.step, related.frame]
+      cases op.reason folded.frame.regs with
+      | none => exact .stuck
+      | some reason => exact related.raise _
+    | guard op =>
+      have projected := folded_fetch (selected := selected) fetched
+      rw [LiftGuard.source_fetch_guard runtime _ _ projected]
+      apply Results.matchStep (LiftGuard.source_fetch_guard runtime _ _ (fetchedRaw fetched))
+      simp only [LiftGuard.SourceGuard.step, related.frame]
+      cases op.subject.read folded.frame.regs with
+      | none => exact .stuck
+      | some value =>
+        dsimp only
+        by_cases passes : op.guard.test value = true
+        · simp only [ite_eq_left passes]
+          exact .next related.advance
+        · simp only [ite_eq_right passes]
+          exact related.jump runtime _
+    | reference ins =>
+      cases ins with
+      | jump target =>
+        have projected := folded_fetch (selected := selected) fetched
+        rw [LiftGuard.source_fetch_reference runtime _ _ projected]
+        exact Results.matchStep (LiftGuard.source_fetch_reference runtime _ _ (fetchedRaw fetched))
+          (related.jump runtime _)
+      | exec op args dsts fail =>
+        have projected := folded_fetch (selected := selected) fetched
+        rw [LiftGuard.source_fetch_reference runtime _ _ projected]
+        exact Results.matchStep (LiftGuard.source_fetch_reference runtime _ _ (fetchedRaw fetched))
+          (primitive_results related runtime _ _ _ _ _ _)
+      | redsCheck cost =>
+        have projected := folded_fetch (selected := selected) fetched
+        rw [LiftGuard.source_fetch_reference runtime _ _ projected]
+        have origin := LiftGuard.source_fetch_reference runtime _ _ (fetchedRaw fetched)
+        apply Results.matchStep origin
+        have ⟨events, charged⟩ := related.charge runtime cost
+        change Results source (.next (raw.charge runtime cost).1 (raw.charge runtime cost).2.advance)
+          (.next (folded.charge runtime cost).1 (folded.charge runtime cost).2.advance)
+        rw [events]
+        exact .next charged.advance
+      | ret arg =>
+        have projected := folded_fetch (selected := selected) fetched
+        rw [LiftGuard.source_fetch_reference runtime _ _ projected]
+        have sourceStep := LiftGuard.source_fetch_reference runtime source raw (fetchedRaw fetched)
+        simp only [FullBeam.exec] at sourceStep ⊢
+        split
+        · rename_i value read
+          rw [related.frame, read] at sourceStep
+          simpa only [prepend_empty] using
+            return_matches [] related (by simpa only [prepend_empty] using sourceStep)
+        · trivial
+      | callLocal target args mode =>
+        have projected := folded_fetch (selected := selected) fetched
+        rw [LiftGuard.source_fetch_reference runtime _ _ projected]
+        have sourceStep := LiftGuard.source_fetch_reference runtime source raw (fetchedRaw fetched)
+        simp only [FullBeam.exec, related.frame] at sourceStep ⊢
+        split
+        · rename_i values read
+          rw [read] at sourceStep
+          obtain ⟨events, charged⟩ := related.charge runtime 1
+          have points : (raw.charge runtime 1).2.currentModule =
+              (folded.charge runtime 1).2.currentModule :=
+            congrArg (fun f : Frame => f.point.modAtom) charged.frame
+          apply Results.matchStep sourceStep
+          unfold callLocal
+          dsimp only
+          rw [events, points]
+          exact (charged.enter_keep _ _ _).prepend _
+        · trivial
+      | callFun fn args mode =>
+        obtain ⟨chosen, modes, targetStep⟩ := folded_call_modes (runtime := runtime)
+          (selected := selected) fetched
+        rw [targetStep]
+        have origin := LiftGuard.source_fetch_reference runtime _ _ (fetchedRaw fetched)
+        have relatedModes : CallModes source raw.frame mode chosen := by rw [related.frame]; exact modes
+        exact match_closure_execution related relatedModes origin
+      | callExt m f args mode =>
+        have projected := folded_fetch (selected := selected) fetched
+        rw [LiftGuard.source_fetch_reference runtime _ _ projected]
+        have origin := LiftGuard.source_fetch_reference runtime _ _ (fetchedRaw fetched)
+        simp only [FullBeam.exec, related.frame] at origin ⊢
+        split
+        · rename_i values read
+          rw [read] at origin
+          obtain ⟨same, charged⟩ := related.charge runtime 1
+          simp only [callExt, same] at origin
+          exact export_matches _ (.same _) charged _ _ values origin
+        · trivial
+      | apply m f args mode =>
+        have projected := folded_fetch (selected := selected) fetched
+        rw [LiftGuard.source_fetch_reference runtime _ _ projected]
+        have origin := LiftGuard.source_fetch_reference runtime _ _ (fetchedRaw fetched)
+        simp only [FullBeam.exec, related.frame] at origin ⊢
+        split
+        · rename_i module function values readMod readFun readArgs
+          rw [readMod, readFun, readArgs] at origin
+          obtain ⟨same, charged⟩ := related.charge runtime 1
+          simp only [FullMachine.apply, same] at origin
+          simp only [FullMachine.apply]
+          cases module <;> try exact Results.matchStep origin ((charged.raise badarg).prepend _)
+          case atom m =>
+            cases function <;> try exact Results.matchStep origin ((charged.raise badarg).prepend _)
+            case atom f =>
+              simp only [prepend_append] at origin ⊢
+              exact export_matches _ (.same _) charged m f values origin
+        · trivial
+      | waitTimeout resume time =>
+        have projected := folded_fetch (selected := selected) fetched
+        rw [LiftGuard.source_fetch_reference runtime _ _ projected]
+        apply Results.matchStep (LiftGuard.source_fetch_reference runtime _ _ (fetchedRaw fetched))
+        simp only [FullBeam.exec, related.frame]
+        split
+        · exact wait_results related runtime _ _
+        · exact .stuck
 
-/-- All finite observations of a covered folded-source execution have a
+      | tryEnter | tryEnd | tryCase | tryCaseEnd | catchEnter | catchEnd | raise =>
+        have projected := folded_fetch (selected := selected) fetched
+        rw [LiftGuard.source_fetch_reference runtime _ _ projected]
+        apply Results.matchStep (LiftGuard.source_fetch_reference runtime _ _ (fetchedRaw fetched))
+        apply handler_results related runtime
+        constructor
+
+/-- All finite observations of a folded-source execution have a
 corresponding original execution. Returns may consume zero or more
 checked forwarding frames before the matching observable boundary. -/
 theorem folded_trace_refines {runtime : Runtime World} {source : LiftGuard.SourceProgram}
-    {selected : Point → Bool} {s t : State World} (entry : States source s t)
-    (covered : ∀ atState, BeamcProofs.Opt.Extracted.ProgramSimulation.Reachable
-      (LiftGuard.sourceStep runtime (foldClosureTails selected source)) t atState →
-        Covered source selected atState) :
+    {selected : Point → Bool} (initial : State World) :
     BeamcProofs.Opt.FullPassSound.ObservableTraceRefines
       (fun events => ∃ fuel, (TracedStep.run
-        (LiftGuard.sourceStep runtime (foldClosureTails selected source)) fuel t).1 = events)
-      (fun events => ∃ fuel, (TracedStep.run (LiftGuard.sourceStep runtime source) fuel s).1 = events) := by
+        (LiftGuard.sourceStep runtime (foldClosureTails selected source)) fuel initial).1 = events)
+      (fun events => ∃ fuel, (TracedStep.run (LiftGuard.sourceStep runtime source) fuel initial).1 = events) := by
   open BeamcProofs.Opt.FullPassSound in
   have matchRun (fuel : Nat) (raw folded : State World)
-      (reachable : BeamcProofs.Opt.Extracted.ProgramSimulation.Reachable
-        (LiftGuard.sourceStep runtime (foldClosureTails selected source)) t folded)
       (related : States source raw folded) :
       ∃ total, eraseRuntimeEvents (TracedStep.run (LiftGuard.sourceStep runtime source) total raw).1 =
         eraseRuntimeEvents (TracedStep.run
@@ -770,16 +773,13 @@ theorem folded_trace_refines {runtime : Runtime World} {source : LiftGuard.Sourc
     induction fuel generalizing raw folded with
     | zero => exact ⟨0, rfl⟩
     | succ fuel ih =>
-      have one := (covered folded reachable).match_folded_step (runtime := runtime) related
+      have one := match_folded_step (runtime := runtime) (selected := selected) related
       cases outcome : LiftGuard.sourceStep runtime (foldClosureTails selected source) folded with
       | stuck => exact ⟨0, by simp only [TracedStep.run, outcome]⟩
       | next observed targetNext =>
         rw [outcome] at one
         obtain ⟨actual, sourceNext, steps, events, next⟩ := one
-        have targetSuffix : Steps
-            (LiftGuard.sourceStep runtime (foldClosureTails selected source)) folded observed targetNext := by
-          simpa only [List.append_nil] using Steps.next outcome (.refl targetNext)
-        obtain ⟨rest, restEvents⟩ := ih sourceNext targetNext (reachable.extend targetSuffix) next
+        obtain ⟨rest, restEvents⟩ := ih sourceNext targetNext next
         obtain ⟨total, run⟩ := steps.run_before rest
         exact ⟨total, by simp only [TracedStep.run, outcome, run, eraseRuntimeEvents_append,
           events, restEvents]⟩
@@ -794,7 +794,7 @@ theorem folded_trace_refines {runtime : Runtime World} {source : LiftGuard.Sourc
         obtain ⟨total, run⟩ := steps.run_before 1
         exact ⟨total, by simpa only [TracedStep.run, outcome, run, terminal] using events⟩
   rintro visible ⟨trace, ⟨fuel, run⟩, projection⟩
-  obtain ⟨total, same⟩ := matchRun fuel s t ⟨[], .refl _⟩ entry
+  obtain ⟨total, same⟩ := matchRun fuel initial initial (States.refl source initial)
   exact ⟨_, ⟨total, rfl⟩, same.trans ((congrArg _ run).trans projection)⟩
 
 end BeamcProofs.Sim.BeamToSsa.LiftTailSource
