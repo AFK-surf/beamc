@@ -4,6 +4,10 @@ import BeamcProofs.Mach.SelectBranch
 import BeamcProofs.Mach.SelectBlock
 import BeamcProofs.Mach.SelectEdges
 import BeamcProofs.Mach.SelectBitwise
+import BeamcProofs.Mach.SelectCfg
+import BeamcProofs.Mach.SelectConvert
+import BeamcProofs.Mach.SelectFragments
+import BeamcProofs.Mach.SelectHeap
 
 /-!
 The `BeamcProofs.+` glob in `lakefile.toml` builds these selector proofs. `scripts/audit.sh`
@@ -1023,5 +1027,448 @@ theorem subtract_if_selected_returns (m : MState) (entry : m.pc = 1) :
       last.regs 0 = if m.regs 7 = 0#64 then m.regs 6 else m.regs 6 - m.regs 2 := by
   obtain ⟨last, trace, exitAt, retAt, value⟩ := subtract_if_returns m entry
   exact ⟨subtractMach, last, select_subtract_if, trace, exitAt, retAt, value⟩
+
+private theorem subtractPlanSucceeds :
+    (Aeneas.Std.Option.ofResult (mach.make_plan subtractFunc webs subtractFinalLocs .LinuxX86_64)).isSome := by
+  rcases System.Platform.numBits_eq with h | h <;> conv_lhs => cbv
+
+private def subtractPlan : mach.Plan :=
+  (Aeneas.Std.Option.ofResult (mach.make_plan subtractFunc webs subtractFinalLocs .LinuxX86_64)).get
+    subtractPlanSucceeds
+
+private def subtractBlockStart : mach.Sel :=
+  { answerBlockSel with
+    prog := subtractProgram, f := subtractFunc, locs := subtractFinalLocs, plan := subtractPlan
+    ops := alloc.vec.Vec.from [.FrameEnter 8#u32, .MovRR 1#u8 7#u8, .MovRR 0#u8 6#u8]
+      (by scalar_tac)
+    next_label := 3#u32, compact_cold := false }
+
+private def subtractSafepointRows : Slice U32 :=
+  Slice.from [0#u32, 0#u32, 0#u32, 0#u32] (by scalar_tac)
+
+private def subtractRawOrder : List Usize := [0#usize, 2#usize, 1#usize]
+
+private def subtractBlockCode : List mach.MachOp :=
+  [.FrameEnter 8#u32, .MovRR 1#u8 7#u8, .MovRR 0#u8 6#u8, .Label 0#u32,
+    .CmpRI 1#u8 0#i32, .Jcc .Ne 1#u32,
+    .Label 2#u32, .FrameExit 8#u32, .Ret, .Label 1#u32,
+    .AluRR .Sub 0#u8 2#u8, .FrameExit 8#u32, .Ret]
+
+private def subtractBlockRun : Result (core.result.Result mach.Sel BeamcCore.Opt.CompileError) :=
+  mach.select_function_blocks subtractBlockStart subtractLive subtractSafepointRows 0#usize
+
+private theorem subtractBlockCodeRun :
+    (do
+      let selected ← subtractBlockRun
+      match selected with
+      | .Ok out => ok (some out.ops.val)
+      | .Err _ => ok none) = ok (some subtractBlockCode) := by
+  rcases System.Platform.numBits_eq with h | h <;> (conv_lhs => cbv) <;> rfl
+
+private def subtractOrder : Slice Usize :=
+  Slice.from subtractRawOrder (by simp [subtractRawOrder]; scalar_tac)
+
+private def subtractEmit (state : mach.SelectionState) (b : Usize) (next : U32) :=
+  mach.emit_selection_block subtractProgram subtractFunc subtractBlockStart.nothrow
+    state subtractLive b next 0#u32 0#u32
+
+private def subtractState0 : mach.SelectionState :=
+  (Aeneas.Std.Option.ofResult (mach.Sel.into_state subtractBlockStart)).get (by rfl)
+
+private theorem subtractEntryEmits :
+    (Aeneas.Std.Option.ofResult (subtractEmit subtractState0 0#usize 2#u32)).isSome := by
+  rcases System.Platform.numBits_eq with h | h <;> conv_lhs => cbv
+
+private def subtractState1 : mach.SelectionState :=
+  ((Aeneas.Std.Option.ofResult (subtractEmit subtractState0 0#usize 2#u32)).get
+    subtractEntryEmits).1
+
+private theorem subtractFalseEmits :
+    (Aeneas.Std.Option.ofResult (subtractEmit subtractState1 2#usize 1#u32)).isSome := by
+  rcases System.Platform.numBits_eq with h | h <;> conv_lhs => cbv
+
+private def subtractState2 : mach.SelectionState :=
+  ((Aeneas.Std.Option.ofResult (subtractEmit subtractState1 2#usize 1#u32)).get
+    subtractFalseEmits).1
+
+private theorem subtractTrueEmits :
+    (Aeneas.Std.Option.ofResult
+      (subtractEmit subtractState2 1#usize core.num.U32.MAX)).isSome := by
+  rcases System.Platform.numBits_eq with h | h <;> conv_lhs => cbv
+
+private def subtractState3 : mach.SelectionState :=
+  ((Aeneas.Std.Option.ofResult (subtractEmit subtractState2 1#usize core.num.U32.MAX)).get
+    subtractTrueEmits).1
+
+private theorem subtractEmit0 :
+    subtractEmit subtractState0 0#usize 2#u32 = ok (subtractState1, .Ok true) := by
+  rcases System.Platform.numBits_eq with h | h <;> (conv_lhs => cbv) <;> conv_rhs => cbv
+
+private theorem subtractEmit1 :
+    subtractEmit subtractState1 2#usize 1#u32 = ok (subtractState2, .Ok true) := by
+  rcases System.Platform.numBits_eq with h | h <;> (conv_lhs => cbv) <;> conv_rhs => cbv
+
+private theorem subtractEmit2 :
+    subtractEmit subtractState2 1#usize core.num.U32.MAX = ok (subtractState3, .Ok true) := by
+  rcases System.Platform.numBits_eq with h | h <;> (conv_lhs => cbv) <;> conv_rhs => cbv
+
+private theorem subtractOrderedRun :
+    mach.emit_ordered_blocks subtractProgram subtractFunc subtractBlockStart.nothrow
+      subtractState0 subtractLive subtractOrder subtractSafepointRows =
+        ok (subtractState3, .Ok true) := by
+  rcases System.Platform.numBits_eq with h | h <;> (conv_lhs => cbv) <;> conv_rhs => cbv
+
+private theorem subtractState1Rows : subtractState1.in_cold = false ∧
+    subtractState1.ops.val = subtractState0.ops.val ++
+      [.Label 0#u32, .CmpRI 1#u8 0#i32, .Jcc .Ne 1#u32] := by
+  rcases System.Platform.numBits_eq with h | h <;> cbv
+
+private theorem subtractState2Rows : subtractState2.in_cold = false ∧
+    subtractState2.ops.val = subtractState1.ops.val ++
+      [.Label 2#u32, .FrameExit 8#u32, .Ret] := by
+  rcases System.Platform.numBits_eq with h | h <;> cbv
+
+private theorem subtractState3Rows : subtractState3.in_cold = false ∧
+    subtractState3.ops.val = subtractState2.ops.val ++
+      [.Label 1#u32, .AluRR .Sub 0#u8 2#u8, .FrameExit 8#u32, .Ret] := by
+  rcases System.Platform.numBits_eq with h | h <;> cbv
+
+private theorem subtractState3Code : subtractState3.ops.val = subtractBlockCode := by
+  rcases System.Platform.numBits_eq with h | h <;> (conv_lhs => cbv) <;> rfl
+
+private def subtractBlockInvariant (s : mach.SelectionState) (i : Usize) : Prop :=
+  i = 0#usize ∧ s = subtractState0 ∨ i = 1#usize ∧ s = subtractState1 ∨
+    i = 2#usize ∧ s = subtractState2 ∨ i = 3#usize ∧ s = subtractState3
+
+private theorem subtractCast0 : UScalar.cast .U32 (0#usize : Usize) = 0#u32 := by
+  apply UScalar.eq_of_val_eq
+  rw [UScalar.cast_val_eq]
+  rfl
+
+private theorem subtractCast1 : UScalar.cast .U32 (1#usize : Usize) = 1#u32 := by
+  apply UScalar.eq_of_val_eq
+  rw [UScalar.cast_val_eq]
+  rfl
+
+private theorem subtractCast2 : UScalar.cast .U32 (2#usize : Usize) = 2#u32 := by
+  apply UScalar.eq_of_val_eq
+  rw [UScalar.cast_val_eq]
+  rfl
+
+private theorem subtractIndexAdd (i j : Usize) (val : j.val = i.val + 1) (_inRange : i.val < 3 := by decide) :
+    i + 1#usize = ok j := by
+  have spec := UScalar.add_spec (x := i) (y := 1#usize) (by scalar_tac)
+  cases added : (i + 1#usize : Result Usize) with
+  | ret x =>
+    rw [added] at spec
+    have out := (WP.spec_ok x).mp spec
+    exact congrArg ok (UScalar.eq_of_val_eq (by scalar_tac))
+  | vis e f => rw [added] at spec; exact ((WP.spec_vis e f).mp spec).elim
+  | div => rw [added] at spec; exact (WP.spec_div.mp spec).elim
+
+private theorem subtractNext0 : mach.next_layout_block subtractOrder 0#usize = ok 2#u32 := by
+  have inside : (1 : Nat) < subtractOrder.val.length := by decide
+  have index := BeamcProofs.Sim.slice_index_ok' subtractOrder 1#usize 2#usize rfl
+  simp [mach.next_layout_block, subtractIndexAdd 0#usize 1#usize rfl, bind_ok,
+    inside, index, subtractCast2]
+
+private theorem subtractNext1 : mach.next_layout_block subtractOrder 1#usize = ok 1#u32 := by
+  have inside : (2 : Nat) < subtractOrder.val.length := by decide
+  have index := BeamcProofs.Sim.slice_index_ok' subtractOrder 2#usize 1#usize rfl
+  simp [mach.next_layout_block, subtractIndexAdd 1#usize 2#usize rfl, bind_ok,
+    inside, index, subtractCast1]
+
+private theorem subtractNext2 : mach.next_layout_block subtractOrder 2#usize = ok core.num.U32.MAX := by
+  have stop : ¬ (3 : Nat) < subtractOrder.val.length := by decide
+  simp [mach.next_layout_block, subtractIndexAdd 2#usize 3#usize rfl, bind_ok,
+    stop]
+
+private theorem subtractOrderedStep :
+    OrderedBlockStep subtractProgram subtractFunc subtractBlockStart.nothrow subtractLive
+      subtractOrder subtractSafepointRows subtractBlockInvariant := by
+  intro state next i i' b nextBlock first last success inv within atIndex layout atFirst atLast run advance
+  have consume : ∀ {priorState expectedState : mach.SelectionState} {j j' block nextIndex : Usize} {nextLabel : U32},
+      Slice.index_usize subtractOrder j = ok block →
+      mach.next_layout_block subtractOrder j = ok nextLabel →
+      (j + 1#usize : Result Usize) = ok j' →
+      (block + 1#usize : Result Usize) = ok nextIndex →
+      Slice.index_usize subtractSafepointRows block = ok 0#u32 →
+      Slice.index_usize subtractSafepointRows nextIndex = ok 0#u32 →
+      subtractEmit priorState block nextLabel = ok (expectedState, .Ok true) →
+      i = j → state = priorState → b = block ∧ nextBlock = nextLabel ∧ i' = j' ∧ next = expectedState := by
+    intro priorState expectedState j j' block nextIndex nextLabel idx label step nextIdx safepoint endPoint emitted eqi eqs
+    subst i
+    subst state
+    have eqb := Result.ok_injective (atIndex.symm.trans idx)
+    have eql := Result.ok_injective (layout.symm.trans label)
+    have eqj := Result.ok_injective (advance.symm.trans step)
+    subst b
+    have eqf := Result.ok_injective (atFirst.symm.trans safepoint)
+    subst nextBlock
+    subst first
+    obtain ⟨endId, endInc, atEnd⟩ := atLast
+    have eqEnd := Result.ok_injective (endInc.symm.trans nextIdx)
+    subst endId
+    have eqLast := Result.ok_injective (atEnd.symm.trans endPoint)
+    subst last
+    have eqOut := Result.ok_injective (run.symm.trans emitted)
+    exact ⟨rfl, rfl, eqj, congrArg Prod.fst eqOut⟩
+  rcases inv with ⟨hi, hs⟩ | ⟨hi, hs⟩ | ⟨hi, hs⟩ | ⟨hi, hs⟩
+  · obtain ⟨rfl, rfl, rfl, rfl⟩ := consume
+      (BeamcProofs.Sim.slice_index_ok' _ _ _ rfl) subtractNext0
+      (subtractIndexAdd 0#usize 1#usize rfl) (subtractIndexAdd 0#usize 1#usize rfl)
+      (BeamcProofs.Sim.slice_index_ok' _ _ _ rfl) (BeamcProofs.Sim.slice_index_ok' _ _ _ rfl)
+      subtractEmit0 hi hs
+    refine ⟨Or.inr (Or.inl ⟨rfl, rfl⟩), subtractState1Rows.1, [.CmpRI 1#u8 0#i32, .Jcc .Ne 1#u32], ?_⟩
+    rw [hs, subtractCast0]
+    simpa only [List.append_assoc, List.singleton_append] using subtractState1Rows.2
+  · obtain ⟨rfl, rfl, rfl, rfl⟩ := consume
+      (BeamcProofs.Sim.slice_index_ok' _ _ _ rfl) subtractNext1
+      (subtractIndexAdd 1#usize 2#usize rfl) (subtractIndexAdd 2#usize 3#usize rfl)
+      (BeamcProofs.Sim.slice_index_ok' _ _ _ rfl) (BeamcProofs.Sim.slice_index_ok' _ _ _ rfl)
+      subtractEmit1 hi hs
+    refine ⟨Or.inr (Or.inr (Or.inl ⟨rfl, rfl⟩)), subtractState2Rows.1, [.FrameExit 8#u32, .Ret], ?_⟩
+    rw [hs, subtractCast2]
+    simpa only [List.append_assoc, List.singleton_append] using subtractState2Rows.2
+  · obtain ⟨rfl, rfl, rfl, rfl⟩ := consume
+      (BeamcProofs.Sim.slice_index_ok' _ _ _ rfl) subtractNext2
+      (subtractIndexAdd 2#usize 3#usize rfl) (subtractIndexAdd 1#usize 2#usize rfl)
+      (BeamcProofs.Sim.slice_index_ok' _ _ _ rfl) (BeamcProofs.Sim.slice_index_ok' _ _ _ rfl)
+      subtractEmit2 hi hs
+    refine ⟨Or.inr (Or.inr (Or.inr ⟨rfl, rfl⟩)), subtractState3Rows.1, [.AluRR .Sub 0#u8 2#u8, .FrameExit 8#u32, .Ret], ?_⟩
+    rw [hs, subtractCast1]
+    simpa only [List.append_assoc, List.singleton_append] using subtractState3Rows.2
+  · rw [hi] at within
+    change (3#usize : Usize) < 3#usize at within
+    exact (lt_irrefl _ within).elim
+
+private theorem subtractBlockIndex (b : Usize) (inside : b < subtractFunc.blocks.len) :
+    b = 0#usize ∨ b = 1#usize ∨ b = 2#usize := by
+  change b.val < 3 at inside
+  rcases show b.val = 0 ∨ b.val = 1 ∨ b.val = 2 by omega with hb | hb | hb
+  · exact Or.inl (UScalar.eq_of_val_eq hb)
+  · exact Or.inr (Or.inl (UScalar.eq_of_val_eq hb))
+  · exact Or.inr (Or.inr (UScalar.eq_of_val_eq hb))
+
+private theorem subtractLayoutCoverage (b : Usize) (inside : b < subtractFunc.blocks.len) :
+    ∃ j : Nat, subtractOrder.val[j]? = some b := by
+  rcases subtractBlockIndex b inside with rfl | rfl | rfl
+  · exact ⟨0, rfl⟩
+  · exact ⟨2, rfl⟩
+  · exact ⟨1, rfl⟩
+
+private theorem subtractBlockLabels {label : U32} {pc : Nat}
+    (atLabel : LabelAt subtractBlockCode label pc) :
+    (pc = 3 ∧ label = 0#u32) ∨ (pc = 6 ∧ label = 2#u32) ∨ (pc = 9 ∧ label = 1#u32) := by
+  have bound := BeamcProofs.Sim.getSome_lt atLabel
+  change pc < 13 at bound
+  interval_cases pc <;> simp [LabelAt, subtractBlockCode] at atLabel ⊢ <;>
+    exact atLabel.symm
+
+private theorem subtractBlockLabelsUnique (pc pc' : Nat) (label : U32)
+    (atLabel : LabelAt subtractState3.ops.val label pc)
+    (atLabel' : LabelAt subtractState3.ops.val label pc') : pc = pc' := by
+  rw [subtractState3Code] at atLabel atLabel'
+  rcases subtractBlockLabels atLabel with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
+    rcases subtractBlockLabels atLabel' with ⟨rfl, tag⟩ | ⟨rfl, tag⟩ | ⟨rfl, tag⟩ <;>
+    first | rfl | contradiction
+
+private def subtractDestination (taken : Bool) : Usize :=
+  if taken then 1#usize else 2#usize
+
+private def subtractEdge (blk : ssa.SsaBlock) (taken : Bool) (dst : Usize) (after : Bool) :=
+  blk = subtractEntry ∧ dst = subtractDestination taken ∧ after = taken
+
+private def subtractRelated (left right : BitVec 64) (_ : Usize) (taken : Bool) (m : MState) : Prop :=
+  taken = decide (m.regs 1 ≠ 0#64) ∧ m.regs 0 = left ∧ m.regs 2 = right
+
+private theorem subtractDispatch {left right : BitVec 64} (taken : Bool) (m : MState)
+    (initial : subtractRelated left right 0#usize taken m) (labelPC : m.pc = 3) :
+    ∃ next, Star (machLTS subtractBlockCode) m [] next ∧
+      subtractRelated left right (subtractDestination taken) taken next ∧
+      LabelAt subtractBlockCode (UScalar.cast .U32 (subtractDestination taken)) next.pc := by
+  let atCmp := m.adv
+  let atBranch := (atCmp.setFlags (some (atCmp.regs 1, 0))).adv
+  have labelStep : MachStep subtractBlockCode m atCmp :=
+    MachStep.label (by rw [labelPC]; rfl)
+  have compare : MachStep subtractBlockCode atCmp atBranch := by
+    apply MachStep.cmpRI (a := 1#u8) (imm := 0#i32)
+    · show subtractBlockCode[m.pc + 1]? = _
+      rw [labelPC]
+      rfl
+    · unfold BeamcProofs.Sim.IsGpr
+      decide
+  have atJcc : subtractBlockCode[atBranch.pc]? = some (.Jcc .Ne 1#u32) := by
+    show subtractBlockCode[m.pc + 1 + 1]? = _
+    rw [labelPC]
+    rfl
+  have flags : atBranch.condition .Ne = some taken := by
+    have takenIf := initial.1
+    simp [atBranch, atCmp, MState.condition, MState.adv, MState.setFlags, cmpCond, takenIf]
+  cases taken
+  · have jump : MachStep subtractBlockCode atBranch atBranch.adv := MachStep.jccNot atJcc flags
+    refine ⟨_, stepQuiet labelStep (stepQuiet compare (stepQuiet jump (.refl _))), initial, ?_⟩
+    rw [show subtractDestination false = 2#usize from rfl, subtractCast2]
+    show LabelAt subtractBlockCode 2#u32 (m.pc + 1 + 1 + 1)
+    rw [labelPC]
+    rfl
+  · let dest := atBranch.goto 9
+    have target : LabelAt subtractBlockCode 1#u32 9 := rfl
+    have jump : MachStep subtractBlockCode atBranch dest := MachStep.jccTaken atJcc flags target
+    refine ⟨dest, stepQuiet labelStep (stepQuiet compare (stepQuiet jump (.refl _))), initial, ?_⟩
+    rw [show subtractDestination true = 1#usize from rfl, subtractCast1]
+    exact target
+
+private theorem subtractLocalStep {left right : BitVec 64}
+    (src dst : Usize × Bool) (row : AlignedBlock subtractFunc subtractState3.ops.val src.1)
+    (m : MState) (edge : subtractEdge row.selected.block src.2 dst.1 dst.2)
+    (related : subtractRelated left right src.1 src.2 m) (pc : m.pc = row.selected.before.ops.val.length) :
+    ∃ B, BlockRefinement row.selected.entry src.1 row.selected.block row.selected.after
+      subtractState3.ops.val m B (fun _ next => subtractRelated left right dst.1 dst.2 next ∧
+        LabelAt subtractState3.ops.val (UScalar.cast .U32 dst.1) next.pc) := by
+  rcases edge with ⟨block, destination, nextTaken⟩
+  have srcInside : src.1 < subtractFunc.blocks.len := by
+    have read := BeamcProofs.Sim.getSome_lt row.selected.blockAt
+    exact read
+  have srcZero : src.1 = 0#usize := by
+    have atRow := congrArg (Option.map ssa.SsaBlock.id) (row.selected.blockAt.trans (congrArg some block))
+    rcases subtractBlockIndex _ srcInside with zero | one | two
+    · exact zero
+    · rw [one] at atRow
+      have : some 1#u32 = some 0#u32 := atRow
+      contradiction
+    · rw [two] at atRow
+      have : some 2#u32 = some 0#u32 := atRow
+      contradiction
+  have labelAt := row.entryAt
+  rw [← pc, srcZero, subtractState3Code] at labelAt
+  rw [subtractCast0] at labelAt
+  have labelPC : m.pc = 3 := by
+    rcases subtractBlockLabels labelAt with ⟨pos, _⟩ | ⟨_, tag⟩ | ⟨_, tag⟩
+    · exact pos
+    · exact (by decide : (0#u32 : U32) ≠ 2#u32) tag |>.elim
+    · exact (by decide : (0#u32 : U32) ≠ 1#u32) tag |>.elim
+  let B := fun (_ : mach.SelectionState) (k : Usize) (mid : MState) => k = 0#usize ∧ mid = m
+  refine ⟨B, ?_⟩
+  intro fk bound prelude inputs entry _ _ _ _
+  refine ⟨⟨m, .refl _, rfl, rfl⟩, ?_, ?_, ?_⟩
+  · intro state next k k' mid _ within _ _ _
+    rw [block] at within
+    change k.val < 0 at within
+    omega
+  · intro state k k' mid _ within _ _
+    rw [block] at within
+    change k.val < 0 at within
+    omega
+  · rintro mid termIn termOut k before ⟨_, same⟩ _ _ _ _
+    subst before
+    obtain ⟨after, trace, relatedNext, atLabel⟩ := subtractDispatch src.2 m related labelPC
+    refine ⟨after, ?_, ?_, ?_⟩
+    · exact Eq.mpr (congrArg (fun code : List mach.MachOp => Star (machLTS code) m [] after)
+        subtractState3Code) trace
+    · simpa only [destination, nextTaken] using relatedNext
+    · rw [subtractState3Code, destination]
+      exact atLabel
+
+/-- Both source branch edges of the actual three-block function reach their
+    corresponding labels in the production block stream. -/
+theorem subtract_if_blocks_refine (m : MState) (entry : m.pc = 3) :
+    let taken := decide (m.regs 1 ≠ 0#64)
+    (∀ b, b < subtractFunc.blocks.len → Nonempty (AlignedBlock subtractFunc subtractBlockCode b)) ∧
+      ∃ out, Star (machLTS subtractBlockCode) m [] out ∧
+        subtractRelated (m.regs 0) (m.regs 2) (subtractDestination taken) taken out ∧
+        LabelAt subtractBlockCode (UScalar.cast .U32 (subtractDestination taken)) out.pc := by
+  let taken := decide (m.regs 1 ≠ 0#64)
+  have path : Relation.ReflTransGen (SourceBlockEdge subtractFunc subtractEdge)
+      (0#usize, taken) (subtractDestination taken, taken) := by
+    apply Relation.ReflTransGen.single
+    exact ⟨subtractEntry, rfl, by cases taken <;> change _ < 3#usize <;> decide, rfl, rfl, rfl⟩
+  have start : LabelAt subtractState3.ops.val (UScalar.cast .U32 (0#usize : Usize)) m.pc := by
+    rw [subtractCast0, subtractState3Code, entry]
+    rfl
+  have witness := sel_function_blocks_refines subtractBlockInvariant
+    (Or.inl ⟨rfl, rfl⟩) (by rfl) subtractOrderedStep subtractOrderedRun
+    subtractLayoutCoverage subtractBlockLabelsUnique subtractEdge (subtractRelated (m.regs 0) (m.regs 2))
+    (fun src dst row before _ edge related atRow => subtractLocalStep src dst row before edge related atRow)
+    (first := (0#usize, taken)) (m := m) ⟨⟨rfl, rfl, rfl⟩, start⟩ path
+  exact Eq.mp (congrArg (fun code : List mach.MachOp =>
+    (∀ b, b < subtractFunc.blocks.len → Nonempty (AlignedBlock subtractFunc code b)) ∧
+      ∃ out, Star (machLTS code) m [] out ∧
+        subtractRelated (m.regs 0) (m.regs 2) (subtractDestination taken) taken out ∧
+        LabelAt code (UScalar.cast .U32 (subtractDestination taken)) out.pc) subtractState3Code) witness
+
+/-- Starting at its selected entry block, the actual three-block function
+    reaches the correct return sequence for both branch outcomes. -/
+theorem subtract_if_blocks_return (m : MState) (entry : m.pc = 3) :
+    ∃ (out : mach.Sel) (last : MState),
+      mach.select_function_blocks subtractBlockStart subtractLive subtractSafepointRows 0#usize = ok (.Ok out) ∧
+      (∀ b, b < subtractFunc.blocks.len → Nonempty (AlignedBlock subtractFunc out.ops.val b)) ∧
+      Star (machLTS out.ops.val) m [] last ∧
+      out.ops.val[last.pc]? = some (.FrameExit 8#u32) ∧
+      out.ops.val[last.pc + 1]? = some .Ret ∧
+      last.regs 0 = if m.regs 1 = 0#64 then m.regs 0 else m.regs 0 - m.regs 2 := by
+  obtain ⟨selected, selectedAt, selectedCode⟩ :=
+    (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp subtractBlockCodeRun
+  cases selected with
+  | Err err => cases Result.ok_injective selectedCode
+  | Ok out =>
+    have code : out.ops.val = subtractBlockCode := Option.some.inj (Result.ok_injective selectedCode)
+    obtain ⟨aligned, atTarget, trace, related, labelAt⟩ := subtract_if_blocks_refine m entry
+    let returns (code : List mach.MachOp) (last : MState) :=
+      Star (machLTS code) m [] last ∧
+      code[last.pc]? = some (.FrameExit 8#u32) ∧ code[last.pc + 1]? = some .Ret ∧
+      last.regs 0 = if m.regs 1 = 0#64 then m.regs 0 else m.regs 0 - m.regs 2
+    have finish : ∃ last, returns subtractBlockCode last := by
+      by_cases zero : m.regs 1 = 0#64
+      · have target : LabelAt subtractBlockCode 2#u32 atTarget.pc := by
+          simpa [zero, subtractDestination, subtractCast2] using labelAt
+        have pc : atTarget.pc = 6 := by
+          rcases subtractBlockLabels target with ⟨_, impossible⟩ | ⟨pc, _⟩ | ⟨_, impossible⟩
+          · contradiction
+          · exact pc
+          · contradiction
+        let last := atTarget.adv
+        have labelStep : MachStep subtractBlockCode atTarget last := MachStep.label target
+        refine ⟨last, trace.trans (stepQuiet labelStep (.refl _)), ?_, ?_, ?_⟩
+        · show subtractBlockCode[atTarget.pc + 1]? = _
+          rw [pc]
+          rfl
+        · show subtractBlockCode[atTarget.pc + 1 + 1]? = _
+          rw [pc]
+          rfl
+        · simpa [last, MState.adv, zero] using related.2.1
+      · have target : LabelAt subtractBlockCode 1#u32 atTarget.pc := by
+          simpa [zero, subtractDestination, subtractCast1] using labelAt
+        have pc : atTarget.pc = 9 := by
+          rcases subtractBlockLabels target with ⟨_, impossible⟩ | ⟨_, impossible⟩ | ⟨pc, _⟩
+          · contradiction
+          · contradiction
+          · exact pc
+        let body := atTarget.adv
+        let last := ((body.set 0 (body.regs 0 - body.regs 2)).setFlags
+          (some (body.regs 0, body.regs 2))).adv
+        have labelStep : MachStep subtractBlockCode atTarget body := MachStep.label target
+        have sub : MachStep subtractBlockCode body last := by
+          apply MachStep.aluRR (op := .Sub) (d := 0#u8) (s := 2#u8)
+          · show subtractBlockCode[atTarget.pc + 1]? = _
+            rw [pc]
+            rfl
+          · unfold BeamcProofs.Sim.IsGpr
+            decide
+          · unfold BeamcProofs.Sim.IsGpr
+            decide
+        refine ⟨last, trace.trans (stepQuiet labelStep (stepQuiet sub (.refl _))), ?_, ?_, ?_⟩
+        · show subtractBlockCode[atTarget.pc + 1 + 1]? = _
+          rw [pc]
+          rfl
+        · show subtractBlockCode[atTarget.pc + 1 + 1 + 1]? = _
+          rw [pc]
+          rfl
+        · simp [last, body, MState.adv, MState.set, MState.setFlags, related.2.1, related.2.2, zero]
+    obtain ⟨last, finished⟩ := finish
+    exact ⟨out, last, selectedAt, Eq.mpr (congrArg
+      (fun ops : List mach.MachOp => ∀ b, b < subtractFunc.blocks.len →
+        Nonempty (AlignedBlock subtractFunc ops b)) code) aligned,
+      Eq.mpr (congrArg (fun ops => returns ops last) code) finished⟩
 
 end BeamcProofs.Mach.SelectRefinement

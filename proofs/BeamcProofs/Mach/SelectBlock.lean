@@ -184,15 +184,14 @@ theorem select_block_success
         hinstrs, htermIn, hterm, hfinal⟩
       simpa only [ordinary, Bool.false_eq_true, ite_false] using hprelude
 
-/-- Compose local simulations over the same final Mach code. The entry proof
-    supplies the local obligations after the selector has fixed its prelude,
-    inputs and fused instruction index. -/
-theorem sel_block_refines
-    {s : mach.Sel} {b : Usize} {blk : ssa.SsaBlock} {out : mach.SelectionState}
-    {code : List mach.MachOp} {initial : MState}
+/-- Local simulation obligations after the production selector fixes its
+    input state, prelude and fused instruction index. -/
+def BlockRefinement
+    (s : mach.Sel) (b : Usize) (blk : ssa.SsaBlock) (out : mach.SelectionState)
+    (code : List mach.MachOp) (initial : MState)
     (R : mach.SelectionState → Usize → MState → Prop)
-    (endRel : mach.SelectionState → MState → Prop)
-    (refineBlock : ∀ (fk : Usize) (bound : Option (U32 × U64)) (prelude : mach.Sel)
+    (endRel : mach.SelectionState → MState → Prop) : Prop :=
+  ∀ (fk : Usize) (bound : Option (U32 × U64)) (prelude : mach.Sel)
       (inputs : mach.SelectionInputs) (entry : mach.SelectionState),
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Usize) s.plan.fused b = ok fk →
       mach.entry_bs_bound { s with cur_b := b } b = ok bound →
@@ -212,7 +211,17 @@ theorem sel_block_refines
         mach.Sel.from_parts inputs mid = ok termIn →
         mach.sel_term { termIn with cur_k := blk.instrs.len } blk.term = ok (.Ok (), termOut) →
         mach.Sel.into_state termOut = ok out →
-        ∃ m', Star (machLTS code) m [] m' ∧ endRel out m'))
+        ∃ m', Star (machLTS code) m [] m' ∧ endRel out m')
+
+/-- Compose local simulations over the same final Mach code. The entry proof
+    supplies the local obligations after the selector has fixed its prelude,
+    inputs and fused instruction index. -/
+theorem sel_block_refines
+    {s : mach.Sel} {b : Usize} {blk : ssa.SsaBlock} {out : mach.SelectionState}
+    {code : List mach.MachOp} {initial : MState}
+    (R : mach.SelectionState → Usize → MState → Prop)
+    (endRel : mach.SelectionState → MState → Prop)
+    (refineBlock : BlockRefinement s b blk out code initial R endRel)
     (run : mach.select_block s b blk = ok (out, .Ok ())) :
     ∃ m', Star (machLTS code) initial [] m' ∧ endRel out m' := by
   obtain ⟨fk, bound, prelude, inputs, entry, mid, termIn, termOut, hf, hb, hp, hparts,
