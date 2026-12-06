@@ -710,6 +710,11 @@ pub fn begin_prepare(prog: &SsaProgram) -> BeginPre {
 pub fn begin_prepare_with_rec(prog: &SsaProgram, rec: BitSet) -> BeginPre {
     use beamc_core::opt::cfg;
     let n = prog.functions.len();
+    debug_assert_eq!(
+        rec.words.len(),
+        n.div_ceil(64),
+        "recursive_set BitSet size must match prog.functions.len()"
+    );
     let pairs = par_map(&prog.functions, |_, f| (cfg::has_reds_free_cycle(f), f.clone()));
     let mut input_bad = BitSet::new(n);
     let mut functions = Vec::with_capacity(n);
