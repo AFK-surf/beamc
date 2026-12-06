@@ -3096,11 +3096,11 @@ step. Source success itself identifies the active handler and outer stack. -/
 theorem matched_normal_handler_end {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {core : ssa.SsaProgram} {program : LiftSsaExt.Program} {s t afterSource : State World} {trace : Trace}
     (agreement : StatesAgree core program s t) (site : FramePlacement core s.frame t.frame)
-    {isCatch : Bool} {ins : beam.BeamInstr} {y : U32} {stop skip : Usize} {after : FnLift}
+    {isCatch : Bool} {ins : beam.BeamInstr} {slot : Nat} {stop skip : Usize} {after : FnLift}
     (bytecode : site.lifted.input.m.code.val[site.bytecode.val]? = some ins)
     (opcode : ins.opcode = if isCatch then 63#u16 else 105#u16)
     (dispatch : FnLift.lift_instr site.state site.lifted.input site.bytecode site.block = ok (.Ok skip, after))
-    (sourceAt : source.fetch s.frame.point = some (.reference (handlerEndInstruction isCatch (1024 + y.val))))
+    (sourceAt : source.fetch s.frame.point = some (.reference (handlerEndInstruction isCatch slot)))
     (uncaught : s.frame.caught = none)
     (stopAt : site.state.bend.val[site.block.val]? = some stop) (within : site.bytecode < stop)
     (offset : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1))
@@ -3127,12 +3127,12 @@ inductive LocalStepSite (runtime : Runtime World) (source : LiftGuard.SourceProg
       site.state.bend.val[site.block.val]? = some stop → site.bytecode < stop →
       site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1) →
       LocalStepSite runtime source program s t site
-  | handlerEnd {isCatch : Bool} {instruction : beam.BeamInstr} {y : U32} {stop skip : Usize}
+  | handlerEnd {isCatch : Bool} {instruction : beam.BeamInstr} {slot : Nat} {stop skip : Usize}
       {after : FnLift} :
       site.lifted.input.m.code.val[site.bytecode.val]? = some instruction →
       instruction.opcode = (if isCatch then 63#u16 else 105#u16) →
       FnLift.lift_instr site.state site.lifted.input site.bytecode site.block = ok (.Ok skip, after) →
-      source.fetch s.frame.point = some (.reference (handlerEndInstruction isCatch (1024 + y.val))) →
+      source.fetch s.frame.point = some (.reference (handlerEndInstruction isCatch slot)) →
       s.frame.caught = none →
       site.state.bend.val[site.block.val]? = some stop → site.bytecode < stop →
       site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1) →
