@@ -2581,8 +2581,12 @@ fn tree_shake_beams_inner(
         }
     }
 
+    type FastMap<K, V> = HashMap<K, V, std::hash::BuildHasherDefault<crate::obj_elf::NameHasher>>;
+    type FastSet<K> = HashSet<K, std::hash::BuildHasherDefault<crate::obj_elf::NameHasher>>;
+
     // Map module name -> input indices (supports duplicate module entries deterministically).
-    let mut name_to_indices: HashMap<&str, Vec<usize>> = HashMap::with_capacity(total);
+    let mut name_to_indices: FastMap<&str, Vec<usize>> =
+        HashMap::with_capacity_and_hasher(total, Default::default());
     for (idx, m) in modules.iter().enumerate() {
         name_to_indices.entry(m.name.as_str()).or_default().push(idx);
     }
@@ -2617,15 +2621,15 @@ fn tree_shake_beams_inner(
     // Native/built-in registered process names in `beamrt` (`crates/beamrt/src/stdio.rs:41`
     // registers `"user"`; `"standard_io"` and `"standard_error"` are standard OTP I/O aliases;
     // OTP boot additionally registers `"init"`, `"code_server"`, `"erts_code_purger"`).
-    let mut registered_names: HashSet<String> = ["user", "standard_io", "standard_error"]
+    // Borrows `&str` from `modules` / static literals so the BFS allocates zero `String`s.
+    let mut registered_names: FastSet<&str> = ["user", "standard_io", "standard_error"]
         .into_iter()
-        .map(str::to_owned)
         .collect();
     let mut dynamic_register = false;
-    let mut pending_guarded_sends: HashMap<String, Vec<String>> = HashMap::new();
+    let mut pending_guarded_sends: FastMap<&str, Vec<&str>> = Default::default();
 
     let enqueue_module = |name: &str,
-                          name_to_indices: &HashMap<&str, Vec<usize>>,
+                          name_to_indices: &FastMap<&str, Vec<usize>>,
                           all_exports_queued: &mut [bool],
                           worklist: &mut VecDeque<WorkItem>| {
         if let Some(indices) = name_to_indices.get(name) {
@@ -2642,7 +2646,7 @@ fn tree_shake_beams_inner(
                        fun_name: &str,
                        arity: u32,
                        modules: &[ModuleIndex],
-                       name_to_indices: &HashMap<&str, Vec<usize>>,
+                       name_to_indices: &FastMap<&str, Vec<usize>>,
                        all_exports_queued: &mut [bool],
                        worklist: &mut VecDeque<WorkItem>| {
         if let Some(indices) = name_to_indices.get(mod_name) {
@@ -2752,7 +2756,7 @@ fn tree_shake_beams_inner(
             && !config.entry_mfas.is_empty();
         if otp_boot {
             for &rn in &["init", "code_server", "erts_code_purger"] {
-                registered_names.insert(rn.to_owned());
+                registered_names.insert(rn);
             }
             for &hook in CORE_RUNTIME_HOOKS {
                 enqueue_module(hook, &name_to_indices, &mut all_exports_queued, &mut worklist);
@@ -2784,7 +2788,7 @@ fn tree_shake_beams_inner(
     // 5. Function-level BFS transitive closure.
     let mark_module_visited = |mod_idx: usize,
                                modules: &[ModuleIndex],
-                               name_to_indices: &HashMap<&str, Vec<usize>>,
+                               name_to_indices: &FastMap<&str, Vec<usize>>,
                                visited_mod: &mut [bool],
                                mod_header_queued: &mut [bool],
                                all_exports_queued: &mut [bool],
@@ -2853,7 +2857,7 @@ fn tree_shake_beams_inner(
                     for (_, deferred) in pending_guarded_sends.drain() {
                         for a in deferred {
                             enqueue_module(
-                                a.as_str(),
+                                a,
                                 &name_to_indices,
                                 &mut all_exports_queued,
                                 &mut worklist,
@@ -2944,7 +2948,7 @@ fn tree_shake_beams_inner(
                         for (_, deferred) in pending_guarded_sends.drain() {
                             for a in deferred {
                                 enqueue_module(
-                                    a.as_str(),
+                                    a,
                                     &name_to_indices,
                                     &mut all_exports_queued,
                                     &mut worklist,
@@ -2989,7 +2993,7 @@ fn tree_shake_beams_inner(
                         for (_, deferred) in pending_guarded_sends.drain() {
                             for a in deferred {
                                 enqueue_module(
-                                    a.as_str(),
+                                    a,
                                     &name_to_indices,
                                     &mut all_exports_queued,
                                     &mut worklist,
@@ -3030,31 +3034,12 @@ fn tree_shake_beams_inner(
                         }
                     }
                 }
-                let mark_registered = |name: &str,
-                                       registered_names: &mut HashSet<String>,
-                                       pending_guarded_sends: &mut HashMap<String, Vec<String>>,
-                                       name_to_indices: &HashMap<&str, Vec<usize>>,
-                                       all_exports_queued: &mut [bool],
-                                       worklist: &mut VecDeque<WorkItem>| {
-                    if registered_names.insert(name.to_owned()) {
-                        if let Some(deferred) = pending_guarded_sends.remove(name) {
-                            for a in deferred {
-                                enqueue_module(
-                                    a.as_str(),
-                                    name_to_indices,
-                                    all_exports_queued,
-                                    worklist,
-                                );
-                            }
-                        }
-                    }
-                };
                 if f.has_dynamic_register && !dynamic_register {
                     dynamic_register = true;
                     for (_, deferred) in pending_guarded_sends.drain() {
                         for a in deferred {
                             enqueue_module(
-                                a.as_str(),
+                                a,
                                 &name_to_indices,
                                 &mut all_exports_queued,
                                 &mut worklist,
@@ -3062,25 +3047,35 @@ fn tree_shake_beams_inner(
                         }
                     }
                 }
-                for rn in &f.registered_names {
-                    mark_registered(
-                        rn.as_str(),
-                        &mut registered_names,
-                        &mut pending_guarded_sends,
-                        &name_to_indices,
-                        &mut all_exports_queued,
-                        &mut worklist,
-                    );
+                if !dynamic_register {
+                    for rn in &f.registered_names {
+                        if registered_names.insert(rn.as_str()) {
+                            if let Some(deferred) = pending_guarded_sends.remove(rn.as_str()) {
+                                for a in deferred {
+                                    enqueue_module(
+                                        a,
+                                        &name_to_indices,
+                                        &mut all_exports_queued,
+                                        &mut worklist,
+                                    );
+                                }
+                            }
+                        }
+                    }
                 }
                 for atom in &f.value_atoms {
-                    mark_registered(
-                        atom.as_str(),
-                        &mut registered_names,
-                        &mut pending_guarded_sends,
-                        &name_to_indices,
-                        &mut all_exports_queued,
-                        &mut worklist,
-                    );
+                    if !dynamic_register && registered_names.insert(atom.as_str()) {
+                        if let Some(deferred) = pending_guarded_sends.remove(atom.as_str()) {
+                            for a in deferred {
+                                enqueue_module(
+                                    a,
+                                    &name_to_indices,
+                                    &mut all_exports_queued,
+                                    &mut worklist,
+                                );
+                            }
+                        }
+                    }
                     enqueue_module(
                         atom.as_str(),
                         &name_to_indices,
@@ -3100,9 +3095,9 @@ fn tree_shake_beams_inner(
                         }
                     } else {
                         pending_guarded_sends
-                            .entry(reg_target.clone())
+                            .entry(reg_target.as_str())
                             .or_default()
-                            .extend(atoms.iter().cloned());
+                            .extend(atoms.iter().map(String::as_str));
                     }
                 }
             }
@@ -3162,6 +3157,8 @@ fn tree_shake_beams_inner(
     } else {
         Vec::new()
     };
+    drop(registered_names);
+    drop(pending_guarded_sends);
     drop(name_to_indices);
     crate::drop_in_background(modules);
 

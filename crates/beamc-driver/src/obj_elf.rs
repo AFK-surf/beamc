@@ -200,6 +200,9 @@ pub fn prune_executable_symbols(program: &mut CompiledProgram) {
     use std::collections::HashSet;
     use std::hash::BuildHasherDefault;
 
+    if !program.symbols.iter().any(|s| !s.global) {
+        return;
+    }
     let mut refs: HashSet<&str, BuildHasherDefault<NameHasher>> =
         HashSet::with_capacity_and_hasher(
             program.relocs.len() + program.relro_relocs.len(),

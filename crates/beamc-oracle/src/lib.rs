@@ -168,19 +168,26 @@ pub fn plan_with_pre(
         sroa_returns,
         recursive,
     } = pre;
-    let rec = recursive.unwrap_or_else(|| beamc_core::opt::callgraph::recursive_set(ssa));
+    if let Some(ref rec) = recursive {
+        debug_assert_eq!(rec.words.len(), ssa.functions.len().div_ceil(64));
+    }
     // The escape hints, the Dual ABI plan and the inline plan are independent read-only
     // analyses of the same program: run them concurrently when `threads() > 1` so their
     // sequential gather/merge phases overlap; stay strictly single-threaded when `threads() <= 1`.
     let (escape_hints, type_hints, inline_sites) = if parallel::threads() <= 1 {
         let hints = escape::escape_hints(ssa, fx, &noescape_params);
+        let rec = recursive.unwrap_or_else(|| beamc_core::opt::callgraph::recursive_set(ssa));
         let inline_sites = plan::inline_sites_with_rec(ssa, inf, &rec);
         let type_hints = plan::dual_abi(ssa, inf, &sroa_returns);
         (hints, type_hints, inline_sites)
     } else {
         std::thread::scope(|s| {
             let esc = s.spawn(|| escape::escape_hints(ssa, fx, &noescape_params));
-            let inl = s.spawn(|| plan::inline_sites_with_rec(ssa, inf, &rec));
+            let inl = s.spawn(|| {
+                let rec =
+                    recursive.unwrap_or_else(|| beamc_core::opt::callgraph::recursive_set(ssa));
+                plan::inline_sites_with_rec(ssa, inf, &rec)
+            });
             let type_hints = plan::dual_abi(ssa, inf, &sroa_returns);
             let hints = esc
                 .join()
