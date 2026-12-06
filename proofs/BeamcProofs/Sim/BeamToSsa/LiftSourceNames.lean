@@ -88,7 +88,8 @@ private theorem prepared_entry_lookup {link : Frontend.Linkage} {plan : Plan}
     (projected : projectModules link plan literals = some (raw, names))
     (inside : i < plan.prog.modules.val.length)
     (moduleRun : preparedModule link plan literals i = some (m, source, entries)) :
-    raw.tables.funs m = source.tables.funs m ∧ names m = entries ∧
+    raw.tables.funs m = source.tables.funs m ∧
+      raw.tables.exports m = source.tables.exports m ∧ names m = entries ∧
       ∀ pc, raw.fetch ⟨m, pc⟩ = source.fetch ⟨m, pc⟩ := by
   unfold projectModules at projected
   obtain ⟨rows, assembled, projected⟩ := Option.bind_eq_some_iff.mp projected
@@ -124,7 +125,7 @@ private theorem prepared_entry_lookup {link : Frontend.Linkage} {plan : Plan}
           simp [List.lookup, beq_eq_false_iff_ne.mpr different, ih distinct.2 later]
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj projected)
     refine ⟨by simp [SourceProgram.tables, found],
-      by simp [found], fun pc => ?_⟩
+      by simp [SourceProgram.tables, found], by simp [found], fun pc => ?_⟩
     cases source <;> simp [found, code, SourceProgram.fetch]
   · cases projected
 
@@ -141,6 +142,7 @@ theorem project_module_at {link : Frontend.Linkage} {plan : Plan}
     (forward : ((closureNames m mc).map Prod.fst).Nodup)
     (backward : ((closureNames m mc).map Prod.snd).Nodup) :
     raw.tables.funs mc.mod_atom.val = source.tables.funs mc.mod_atom.val ∧
+      raw.tables.exports mc.mod_atom.val = source.tables.exports mc.mod_atom.val ∧
       names mc.mod_atom.val = closureNames m mc ∧
       ∀ pc, raw.fetch ⟨mc.mod_atom.val, pc⟩ = source.fetch ⟨mc.mod_atom.val, pc⟩ :=
   prepared_entry_lookup projected (List.getElem?_eq_some_iff.mp moduleAt).1
@@ -196,6 +198,28 @@ private theorem member_mapM {α β : Type} {map : α → Option β} {inputs : Li
     · subst row
       exact ⟨_, ran⟩
     · exact ih later
+
+/-- A module outside the installed source table uses the linkage's
+builtin registry. Its fallback agrees with the independently projected modules. -/
+theorem project_external_export {link : Frontend.Linkage} {plan : Plan}
+    {literals : Nat → List (Option FullVal)} {raw : SourceProgram} {names : ModuleNames}
+    (projected : projectModules link plan literals = some (raw, names))
+    {module function arity : Nat}
+    (external : ∀ i source table,
+      preparedModule link plan literals i ≠ some (module, source, table)) :
+    raw.tables.exports module function arity =
+      if link.builtin module function arity then .builtin else .undefined := by
+  unfold projectModules at projected
+  obtain ⟨rows, assembled, projected⟩ := Option.bind_eq_some_iff.mp projected
+  split at projected
+  · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj projected)
+    cases found : rows.lookup module with
+    | none => simp [SourceProgram.tables, found]
+    | some entry =>
+      obtain ⟨source, table⟩ := entry
+      obtain ⟨i, row⟩ := member_mapM (List.mapM_eq_some_iff_forall₂.mp assembled) (lookup_member found)
+      exact (external i source table row).elim
+  · cases projected
 
 theorem project_names_unambiguous {link : Frontend.Linkage} {plan : Plan}
     {literals : Nat → List (Option FullVal)} {raw : SourceProgram} {names : ModuleNames}

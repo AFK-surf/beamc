@@ -116,49 +116,6 @@ theorem closure_name {m : beamc_core.beam.BeamModule} {mc : ssa.program.ModCtx}
   apply List.mem_filterMap.mpr
   exact ⟨row, member, by simp [resolved, valid]⟩
 
-private def renameInstruction (names : List (Nat × Nat)) (modAtom : Nat) :
-    FullBeam.Instr → LiftGuard.SourceInstruction
-  | ins@(.exec (.makeFun (.local m index arity)) captures writes fail) =>
-    if m = modAtom then
-      match names.lookup index with
-      | some id => .reference (.exec (.makeFun (.local m id arity)) captures writes fail)
-      | none => .missingClosure
-    else .reference ins
-  | other => .reference other
-
-/-- Project the source into the same closure-name namespace as the SSA
-function table. Operand values and code offsets retain their old layout. -/
-def canonicalSource (names : List (Nat × Nat)) (modAtom : Nat)
-    (source : LiftGuard.SourceProgram) : LiftGuard.SourceProgram :=
-  let original (id : Nat) :=
-    names.findSome? fun (index, named) => if named = id then some index else none
-  let tables : FullBeam.Program := { source.tables with
-    funs := fun m id =>
-      if m = modAtom then (original id).bind (source.tables.funs m) else source.tables.funs m id }
-  .extended tables fun m =>
-    match source with
-    | .reference program => (program.code m).map (renameInstruction names modAtom)
-    | .extended _ code =>
-      (code m).map fun ins =>
-        match ins with
-        | .reference ordinary => renameInstruction names modAtom ordinary
-        | other => other
-
-theorem canonical_make_fun {source : LiftGuard.SourceProgram} {point : Point} {names : List (Nat × Nat)}
-    {m index arity id : Nat} {args : List FullBeam.Src} {dst : Nat}
-    (fetched : source.fetch point = some (.reference (.exec (.makeFun (.local m index arity)) args [dst])))
-    (named : names.lookup index = some id) :
-    (canonicalSource names m source).fetch point =
-      some (.reference (.exec (.makeFun (.local m id arity)) args [dst])) := by
-  cases source with
-  | reference program =>
-    obtain ⟨ins, atCode, eq⟩ := Option.map_eq_some_iff.mp fetched
-    obtain rfl := LiftGuard.SourceInstruction.reference.inj eq
-    simp [canonicalSource, LiftGuard.SourceProgram.fetch, renameInstruction, atCode, named]
-  | extended tables code =>
-    change (code point.modAtom)[point.pc]? = _ at fetched
-    simp [canonicalSource, LiftGuard.SourceProgram.fetch, renameInstruction, fetched, named]
-
 /-- The only source continuation elided by closure tail-call folding is a
 return of X0, optionally preceded by the decoded deallocation fallthrough. -/
 def forwardingReturn (source : LiftGuard.SourceProgram) (point : Point) : Bool :=
