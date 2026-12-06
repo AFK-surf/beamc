@@ -956,6 +956,7 @@ fn classify_call_outline_op(op: &MachOp) -> CallOutlineClass {
 
 fn compute_loop_ops(
     ops: &[MachOp],
+    jump_tables: &[crate::mach::JumpTable],
     num_labels: u32,
     cold_start: usize,
     fi: usize,
@@ -1011,6 +1012,32 @@ fn compute_loop_ops(
         }
         i += 1;
     }
+    // Include hot backedges dispatched through Dense / BSearch / Value jump tables.
+    let mut ti = 0;
+    while ti < jump_tables.len() {
+        let table = &jump_tables[ti];
+        let d_idx = table.dispatch as usize;
+        if d_idx < label_idx.len() {
+            let dpos = label_idx[d_idx];
+            if dpos != u32::MAX {
+                let dpos_u = dpos as usize;
+                let mut ei = 0;
+                while ei < table.targets.len() {
+                    let t_idx = table.targets[ei] as usize;
+                    if t_idx < label_idx.len() {
+                        let tpos = label_idx[t_idx];
+                        if tpos != u32::MAX && (tpos as usize) <= dpos_u {
+                            has_hot_loop = true;
+                            diff[tpos as usize] += 1;
+                            diff[dpos_u + 1] -= 1;
+                        }
+                    }
+                    ei += 1;
+                }
+            }
+        }
+        ti += 1;
+    }
     let mut depth = 0i32;
     i = 0;
     while i < hot_end {
@@ -1045,7 +1072,8 @@ fn encode_function(
     let first_prim = p.prim_fixups.len();
     let mut sw_relocs = Vec::new();
     let cold_start = crate::mach::find_cold_start(&f.ops, RAX, true);
-    let (in_loop, has_hot_loop) = compute_loop_ops(&f.ops, f.num_labels, cold_start, fi);
+    let (in_loop, has_hot_loop) =
+        compute_loop_ops(&f.ops, &f.jump_tables, f.num_labels, cold_start, fi);
     // (start_pre, insn_ends_pre, call_end_count, flags, rsp_disps_pre: Vec<(u32, u8)>)
     type RawOutlineRun = (u32, Vec<u32>, u16, u8, Vec<(u32, u8)>);
     let mut raw_runs: Vec<RawOutlineRun> = Vec::new();
@@ -1766,6 +1794,123 @@ mod tests {
         assert!(
             !pool.has_call_stub(),
             "forbidden RSP/DivRem ops must never produce a call stub"
+        );
+    }
+
+    #[test]
+    fn jump_table_backedge_marks_hot_loop_and_protects_one_hop_callee() {
+        use crate::mach::{AluOp, JumpTable, MachSafepoint};
+
+        // Function 0: tight hot loop formed SOLELY by a Dense JumpTable backedge (label 1 -> label 0),
+        // calling leaf function 1 on every iteration (no Jmp/Jcc backedges, no >=7B outlineable runs).
+        let caller = PhysMachFunction {
+            id: FuncId(0),
+            mod_atom: 0,
+            fun_atom: 1,
+            arity: 1,
+            nparams: 1,
+            nrets: 1,
+            frame_size: 32,
+            num_labels: 3,
+            ops: alloc::vec![
+                MachOp::Label(0),
+                MachOp::CallFunc { func: 1, safepoint: 0 },
+                MachOp::Label(1),
+                MachOp::TailJmpInd { reg: RAX },
+                MachOp::Label(2),
+                MachOp::Ret,
+            ],
+            jump_tables: alloc::vec![JumpTable::dense(1, alloc::vec![0, 2])],
+            safepoints: alloc::vec![MachSafepoint {
+                roots: Vec::new(),
+                line: 1,
+            }],
+            regalloc: FuncRegAllocWitness {
+                func: FuncId(0),
+                frame_size: 32,
+                assignments: Vec::new(),
+            },
+            regalloc_source: RegAllocSource::Baseline,
+            prims: Vec::new(),
+        };
+
+        // Leaf functions 1..=4 share an identical 18-byte hot sequence (3 x 6B AluRI).
+        // Only function 1 is a 1-hop hot callee of caller 0; functions 2, 3, 4 are unprotected.
+        let make_leaf = |id: u32| PhysMachFunction {
+            id: FuncId(id),
+            mod_atom: 0,
+            fun_atom: 1,
+            arity: 1,
+            nparams: 1,
+            nrets: 1,
+            frame_size: 0,
+            num_labels: 0,
+            ops: alloc::vec![
+                MachOp::AluRI {
+                    op: AluOp::Add,
+                    dst: RAX,
+                    imm: 0x112233,
+                },
+                MachOp::AluRI {
+                    op: AluOp::Add,
+                    dst: RCX,
+                    imm: 0x445566,
+                },
+                MachOp::AluRI {
+                    op: AluOp::Add,
+                    dst: RDX,
+                    imm: 0x778899,
+                },
+                MachOp::MovRI {
+                    dst: RAX,
+                    imm: u64::from(id),
+                },
+                MachOp::Ret,
+            ],
+            jump_tables: Vec::new(),
+            safepoints: Vec::new(),
+            regalloc: FuncRegAllocWitness {
+                func: FuncId(id),
+                frame_size: 0,
+                assignments: Vec::new(),
+            },
+            regalloc_source: RegAllocSource::Baseline,
+            prims: Vec::new(),
+        };
+
+        let prog = PhysMachProgram {
+            atom_table: alloc::vec![String::from("m"), String::from("f")],
+            functions: alloc::vec![
+                caller,
+                make_leaf(1),
+                make_leaf(2),
+                make_leaf(3),
+                make_leaf(4),
+            ],
+            exports: Vec::new(),
+            literals: Vec::new(),
+            on_load: Vec::new(),
+            records: Vec::new(),
+        };
+        let mut codes: Vec<super::super::FuncCode> = (0..prog.functions.len())
+            .map(|fi| encode_function_code(&prog, fi).expect("encode"))
+            .collect();
+        assert!(
+            codes[0].outline.has_hot_loop,
+            "JumpTable backedge must set OutlineInfo::has_hot_loop"
+        );
+        let leaf1_orig = codes[1].text.clone();
+        let leaf2_orig_len = codes[2].text.len();
+
+        let pool = super::super::native::x64_outline::outline_program(&mut codes).expect("outline");
+        assert!(pool.has_call_stub(), "unprotected leaves 2..=4 should outline");
+        assert_eq!(
+            codes[1].text, leaf1_orig,
+            "1-hop hot callee of JumpTable-loop caller must not have hot body outlined"
+        );
+        assert!(
+            codes[2].text.len() < leaf2_orig_len,
+            "unprotected leaf 2 should shrink via call-outlining"
         );
     }
 }
