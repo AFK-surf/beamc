@@ -133,35 +133,77 @@ private theorem state_injective (hit : Bool) {i j : Nat} (hi : i ≤ 4) (hj : j 
   have pc := congrArg (fun n : EventState X86St Unit => n.cpu.pc) same
   cases hit <;> interval_cases i <;> interval_cases j <;> first | rfl | cases pc
 
-/-- The branch uses one decoded compare and conditional jump in a single
-native group. The caller supplies the corresponding four SSA transitions. -/
+private def selectionAtCuts (runtime : Runtime Unit) (program : FullSsa.Program)
+    (layout : SsaToMach.FullTrace.Placement) (hit : Bool) (ssa : Nat → State Unit)
+    (last : Nat) (cut : Nat → Nat)
+    (within : ∀ i ≤ last, cut i ≤ 4)
+    (ordered : ∀ i j, i ≤ last → j ≤ last → cut i = cut j → i = j)
+    (paths : ∀ i < last, EventPath (Edge runtime) (state hit (cut i)) [] (state hit (cut (i + 1))))
+    (lastCut : cut last = 4)
+    (steps : ∀ i < last, FullSsa.step runtime program (ssa i) = .next [] (ssa (i + 1)))
+    (finished : FullSsa.step runtime program (ssa last) =
+      .done [.evReturn (.int (answer hit))] (.returned (.int (answer hit)))) :
+    EndToEnd.TraceSelection (x86LTS bytes) abi runtime (x86RedsBackend bytes)
+      costs (SsaToMach.FullTrace.step runtime program layout) where
+  represents := fun s n => ∃ i ≤ last, s = ssa i ∧ n = state hit (cut i)
+  group := fun a events b =>
+    ∃ i < last, a = state hit (cut i) ∧ events = [] ∧ b = state hit (cut (i + 1))
+  stops := fun native events final =>
+    native = state hit (cut last) ∧ events = [.evReturn (.int (answer hit))] ∧
+      final = .returned (.int (answer hit))
+  groupPath := by
+    rintro _ _ _ ⟨i, inside, rfl, rfl, rfl⟩
+    exact paths i inside
+  stopPath := by
+    rintro _ _ _ ⟨rfl, rfl, rfl⟩
+    rw [lastCut]
+    exact ⟨_, [], _, .step (returnEdge runtime hit) (.refl _), terminal hit, rfl⟩
+  step := by
+    rintro _ _ _ _ ⟨i, hi, rfl, rfl⟩ ⟨j, hj, same, rfl, rfl⟩
+    have indexEq := ordered i j hi (by omega)
+      (state_injective hit (within i hi) (within j (by omega)) same)
+    subst j
+    exact ⟨_, [], (SsaToMach.FullTrace.step_correct _ _ _ _).trans (steps i hj),
+      ⟨i + 1, by omega, rfl, rfl⟩, rfl⟩
+  finish := by
+    rintro _ _ _ _ ⟨i, hi, rfl, rfl⟩ ⟨same, rfl, rfl⟩
+    obtain rfl := ordered i last hi (Nat.le_refl _)
+      (state_injective hit (within i hi) (within last (Nat.le_refl _)) same)
+    exact ⟨_, (SsaToMach.FullTrace.step_correct _ _ _ _).trans finished, rfl⟩
+
+private theorem selectionAtCuts_returns (runtime : Runtime Unit) (program : FullSsa.Program)
+    (layout : SsaToMach.FullTrace.Placement) (hit : Bool) (ssa : Nat → State Unit)
+    (last : Nat) (cut : Nat → Nat) (within) (ordered) (paths) (lastCut)
+    (steps : ∀ i < last, FullSsa.step runtime program (ssa i) = .next [] (ssa (i + 1)))
+    (finished : FullSsa.step runtime program (ssa last) =
+      .done [.evReturn (.int (answer hit))] (.returned (.int (answer hit)))) :
+    let selected := selectionAtCuts runtime program layout hit ssa last cut within ordered paths lastCut steps finished
+    selected.represents (ssa 0) (state hit (cut 0)) ∧
+      EndToEnd.SelectedTrace selected.group selected.stops (state hit (cut 0)) [.evReturn (.int (answer hit))] := by
+  refine ⟨⟨0, Nat.zero_le _, rfl, rfl⟩, ?_⟩
+  have remaining (count i : Nat) (sum : i + count = last) :
+      EndToEnd.SelectedTrace
+        (selectionAtCuts runtime program layout hit ssa last cut within ordered paths lastCut steps finished).group
+        (selectionAtCuts runtime program layout hit ssa last cut within ordered paths lastCut steps finished).stops
+        (state hit (cut i)) [.evReturn (.int (answer hit))] := by
+    induction count generalizing i with
+    | zero =>
+      obtain rfl : i = last := by omega
+      exact .final (final := .returned (.int (answer hit))) ⟨rfl, rfl, rfl⟩
+    | succ count next =>
+      exact .step (first := []) ⟨i, by omega, rfl, rfl, rfl⟩ (next (i + 1) (by omega))
+  exact remaining last 0 (Nat.zero_add last)
+
+/-- The original branch places the entry jump in its own native group. -/
 def selection (runtime : Runtime Unit) (program : FullSsa.Program)
     (layout : SsaToMach.FullTrace.Placement) (hit : Bool) (ssa : Nat → State Unit)
     (steps : ∀ i < 4, FullSsa.step runtime program (ssa i) = .next [] (ssa (i + 1)))
     (finished : FullSsa.step runtime program (ssa 4) =
       .done [.evReturn (.int (answer hit))] (.returned (.int (answer hit)))) :
     EndToEnd.TraceSelection (x86LTS bytes) abi runtime (x86RedsBackend bytes)
-      costs (SsaToMach.FullTrace.step runtime program layout) where
-  represents := fun s n => ∃ i ≤ 4, s = ssa i ∧ n = state hit i
-  group := fun a events b => ∃ i < 4, a = state hit i ∧ events = [] ∧ b = state hit (i + 1)
-  stops := fun native events final =>
-    native = state hit 4 ∧ events = [.evReturn (.int (answer hit))] ∧ final = .returned (.int (answer hit))
-  groupPath := by
-    rintro _ _ _ ⟨i, inside, rfl, rfl, rfl⟩
-    exact groupPath runtime hit i inside
-  stopPath := by
-    rintro _ _ _ ⟨rfl, rfl, rfl⟩
-    exact ⟨_, [], _, .step (returnEdge runtime hit) (.refl _), terminal hit, rfl⟩
-  step := by
-    rintro _ _ _ _ ⟨i, hi, rfl, rfl⟩ ⟨j, hj, same, rfl, rfl⟩
-    have indexEq := state_injective hit hi (by omega) same
-    subst j
-    exact ⟨_, [], (SsaToMach.FullTrace.step_correct _ _ _ _).trans (steps i hj),
-      ⟨i + 1, by omega, rfl, rfl⟩, rfl⟩
-  finish := by
-    rintro _ _ _ _ ⟨i, hi, rfl, rfl⟩ ⟨same, rfl, rfl⟩
-    obtain rfl := state_injective hit hi (by decide) same
-    exact ⟨_, (SsaToMach.FullTrace.step_correct _ _ _ _).trans finished, rfl⟩
+      costs (SsaToMach.FullTrace.step runtime program layout) :=
+  selectionAtCuts runtime program layout hit ssa 4 id (fun _ h => h)
+    (fun _ _ _ _ h => h) (groupPath runtime hit) rfl steps finished
 
 theorem selection_returns (runtime : Runtime Unit) (program : FullSsa.Program)
     (layout : SsaToMach.FullTrace.Placement) (hit : Bool) (ssa : Nat → State Unit)
@@ -170,18 +212,45 @@ theorem selection_returns (runtime : Runtime Unit) (program : FullSsa.Program)
       .done [.evReturn (.int (answer hit))] (.returned (.int (answer hit)))) :
     let selected := selection runtime program layout hit ssa steps finished
     selected.represents (ssa 0) (state hit 0) ∧
-      EndToEnd.SelectedTrace selected.group selected.stops (state hit 0) [.evReturn (.int (answer hit))] := by
-  refine ⟨⟨0, Nat.zero_le _, rfl, rfl⟩, ?_⟩
-  have remaining (count i : Nat) (sum : i + count = 4) :
-      EndToEnd.SelectedTrace (selection runtime program layout hit ssa steps finished).group
-        (selection runtime program layout hit ssa steps finished).stops (state hit i)
-        [.evReturn (.int (answer hit))] := by
-    induction count generalizing i with
-    | zero =>
-      obtain rfl : i = 4 := by omega
-      exact .final (final := .returned (.int (answer hit))) ⟨rfl, rfl, rfl⟩
-    | succ count next =>
-      exact .step (first := []) ⟨i, by omega, rfl, rfl, rfl⟩ (next (i + 1) (by omega))
-  exact remaining 4 0 rfl
+      EndToEnd.SelectedTrace selected.group selected.stops (state hit 0) [.evReturn (.int (answer hit))] :=
+  selectionAtCuts_returns runtime program layout hit ssa 4 id _ _ _ rfl steps finished
+
+private def mergedCut : Nat → Nat
+  | 0 => 0
+  | 1 => 1
+  | 2 => 3
+  | _ => 4
+
+private theorem mergedPaths (runtime : Runtime Unit) (hit : Bool) (i : Nat) (inside : i < 3) :
+    EventPath (Edge runtime) (state hit (mergedCut i)) [] (state hit (mergedCut (i + 1))) := by
+  interval_cases i
+  · exact groupPath runtime hit 0 (by decide)
+  · exact .step (jumpEntry runtime hit)
+      (.step (compareEdge runtime hit) (.step (conditionalEdge runtime hit) (.refl _)))
+  · exact groupPath runtime hit 3 (by decide)
+
+/-- After the entry edge is merged, the same decoded jump joins the
+native group for the optimized SSA comparison. -/
+def mergedSelection (runtime : Runtime Unit) (program : FullSsa.Program)
+    (layout : SsaToMach.FullTrace.Placement) (hit : Bool) (ssa : Nat → State Unit)
+    (steps : ∀ i < 3, FullSsa.step runtime program (ssa i) = .next [] (ssa (i + 1)))
+    (finished : FullSsa.step runtime program (ssa 3) =
+      .done [.evReturn (.int (answer hit))] (.returned (.int (answer hit)))) :
+    EndToEnd.TraceSelection (x86LTS bytes) abi runtime (x86RedsBackend bytes)
+      costs (SsaToMach.FullTrace.step runtime program layout) :=
+  selectionAtCuts runtime program layout hit ssa 3 mergedCut
+    (by intro i hi; interval_cases i <;> decide)
+    (by intro i j hi hj h; interval_cases i <;> interval_cases j <;> first | rfl | cases h)
+    (mergedPaths runtime hit) rfl steps finished
+
+theorem merged_selection_returns (runtime : Runtime Unit) (program : FullSsa.Program)
+    (layout : SsaToMach.FullTrace.Placement) (hit : Bool) (ssa : Nat → State Unit)
+    (steps : ∀ i < 3, FullSsa.step runtime program (ssa i) = .next [] (ssa (i + 1)))
+    (finished : FullSsa.step runtime program (ssa 3) =
+      .done [.evReturn (.int (answer hit))] (.returned (.int (answer hit)))) :
+    let selected := mergedSelection runtime program layout hit ssa steps finished
+    selected.represents (ssa 0) (state hit 0) ∧
+      EndToEnd.SelectedTrace selected.group selected.stops (state hit 0) [.evReturn (.int (answer hit))] :=
+  selectionAtCuts_returns runtime program layout hit ssa 3 mergedCut _ _ _ rfl steps finished
 
 end BeamcProofs.Sim.BeamToSsa.LiftOptimizedBranchNative

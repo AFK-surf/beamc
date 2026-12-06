@@ -225,9 +225,60 @@ def Coverage.couple {runtime : Runtime World} {core : ssa.SsaProgram}
   related := StatesAgree core target
   initial := agreement
   fallbackFree := coverage.fallbackFree
-  continuing := fun u v next events reached targetReached agrees step =>
-    (coverage.continuing u v next events reached targetReached agrees step).simulate_span agrees step
+  continuing := by
+    intro u v next events reached targetReached agrees step
+    obtain ⟨raw, after, observed, span, related, _⟩ :=
+      (coverage.continuing u v next events reached targetReached agrees step).simulate_span agrees step
+    exact ⟨raw, after, observed, span, related⟩
   stops := coverage.stops
+
+private theorem segment_endpoint {step : State World → TracedStep (State World)}
+    {start left right : State World} {count : Nat} {a b : Trace}
+    (first : Segment step start count a left) (second : Segment step start count b right) :
+    left = right := by
+  induction first generalizing right b with
+  | nil =>
+    cases second
+    rfl
+  | cons ran _ ih =>
+    cases second with
+    | cons next rest =>
+      obtain ⟨rfl, rfl⟩ := TracedStep.next_deterministic ran next
+      exact ih rest
+
+/-- Couple the mixed-site simulation to a separately computed target path.
+The certified width identifies the target endpoint by determinism. The
+mixed site supplies the trace and the successor frame agreement. -/
+def CoupledCoverage.ofContinuingSites {runtime : Runtime World} {core : ssa.SsaProgram}
+    {source : LiftGuard.SourceProgram} {target : LiftSsaExt.Program} {entry linkedEntry : State World}
+    (pairs : State World → State World → Prop) (start : pairs entry linkedEntry)
+    (noFallback : FallbackFree core runtime source target entry)
+    (agrees : ∀ s t, pairs s t → StatesAgree core target s t)
+    (continues : ∀ s t s' events,
+      Reachable (LiftGuard.sourceStep runtime source) entry s →
+      Reachable (LiftSsaExt.step runtime target) linkedEntry t →
+      pairs s t → LiftGuard.sourceStep runtime source s = .next events s' →
+      ∃ count trace expected, ContinuingSite runtime source target core s t (some count) ∧
+        Segment (LiftSsaExt.step runtime target) t count trace expected ∧
+        (StatesAgree core target s' expected → pairs s' expected))
+    (stopped : ∀ s t,
+      Reachable (LiftGuard.sourceStep runtime source) entry s →
+      Reachable (LiftSsaExt.step runtime target) linkedEntry t →
+      pairs s t → (∀ events s', LiftGuard.sourceStep runtime source s ≠ .next events s') →
+      StopSite runtime target t (LiftGuard.sourceStep runtime source s)) :
+    CoupledCoverage core runtime source target entry linkedEntry where
+  related := pairs
+  initial := start
+  fallbackFree := noFallback
+  continuing := by
+    intro s t s' events reached targetReached paired step
+    obtain ⟨_, _, endpoint, atSite, expected, link⟩ := continues s t s' events reached targetReached paired step
+    obtain ⟨raw, actual, observations, span, agreement, length⟩ :=
+      atSite.simulate_span (agrees s t paired) step
+    have same := segment_endpoint expected length
+    subst actual
+    exact ⟨raw, endpoint, observations, span, link agreement⟩
+  stops := stopped
 
 def sourceRank (source : LiftGuard.SourceProgram) (s : State World) : Nat :=
   let codeBound := match source with

@@ -531,34 +531,6 @@ private theorem echoMergeInfinite (atoms : alloc.vec.Vec String) (runtime : Runt
   rw [checked, returned] at second
   cases second
 
-private theorem merge_count_step {count next : U32} (increment : count + 1#u32 = ok next) :
-    next.val = count.val + 1 := by
-  have shape := UScalar.add_equiv count 1#u32
-  rw [increment] at shape
-  exact shape.2.1
-
-private theorem merge_count_increases {preds : alloc.vec.Vec U32}
-    {first last : alloc.vec.Vec ssa.SsaBlock × U32 × alloc.vec.Vec ssa.ValId}
-    (history : MergeBlocks.History preds first last) : first.2.1.val ≤ last.2.1.val := by
-  induction history with
-  | refl => rfl
-  | join past edit nonEntry incoming increment ih =>
-    have next := merge_count_step increment
-    dsimp at ih ⊢
-    omega
-
-private theorem merge_unchanged {preds : alloc.vec.Vec U32}
-    {first last : alloc.vec.Vec ssa.SsaBlock × U32 × alloc.vec.Vec ssa.ValId}
-    (history : MergeBlocks.History preds first last)
-    (sameCount : first.2.1.val = last.2.1.val) : last = first := by
-  cases history with
-  | refl => rfl
-  | join past edit nonEntry incoming increment =>
-    have prior := merge_count_increases past
-    have next := merge_count_step increment
-    dsimp at sameCount prior
-    omega
-
 private theorem echoJoinHistory {preds : alloc.vec.Vec U32} {initial : alloc.vec.Vec ssa.ValId}
     {finish : alloc.vec.Vec ssa.SsaBlock × U32 × alloc.vec.Vec ssa.ValId}
     (history : MergeBlocks.History preds (echoFn.blocks, 0#u32, initial) finish)
@@ -566,37 +538,29 @@ private theorem echoJoinHistory {preds : alloc.vec.Vec U32} {initial : alloc.vec
     ∃ edit : MergeBlocks.Join echoFn.blocks finish.1 0#usize initial finish.2.2,
       edit.b = 1#usize ∧ edit.predecessor = echoFn.blocks.val[0] ∧
       edit.successor = echoFn.blocks.val[1] ∧ preds.val[edit.b.val]? = some 1#u32 := by
-  cases history with
-  | refl => cases one
-  | @join before after prior final old new a priorHistory edit nonEntry oneIncoming increment =>
-    have add := merge_count_step increment
-    change final.val = 1 at one
-    have priorZero : prior.val = 0 := by omega
-    have same := merge_unchanged priorHistory priorZero.symm
-    obtain rfl := (Prod.mk.inj same).1
-    obtain rfl := (Prod.mk.inj (Prod.mk.inj same).2).2
-    have aRange := (List.getElem?_eq_some_iff.mp edit.beforePred).1
-    change a.val < 2 at aRange
-    have aZero : a.val = 0 := by
-      by_contra different
-      have one : a.val = 1 := by omega
-      have pred := edit.beforePred
-      rw [one] at pred
-      change some echoFn.blocks.val[1] = some edit.predecessor at pred
-      have term := edit.jump
-      rw [← Option.some.inj pred] at term
-      cases term
-    obtain rfl : a = 0#usize := UScalar.eq_of_val_eq aZero
-    have pred : edit.predecessor = echoFn.blocks.val[0] := (Option.some.inj edit.beforePred).symm
-    have jump := edit.jump
-    rw [pred] at jump
-    have dest := congrArg UScalar.val (ssa.SsaTerm.Jump.inj jump).1
-    rw [edit.indexVal] at dest
-    have bOne : edit.b = 1#usize := UScalar.eq_of_val_eq dest.symm
-    refine ⟨edit, bOne, pred, ?_, oneIncoming⟩
-    have succ := edit.beforeSucc
-    rw [bOne] at succ
-    exact (Option.some.inj succ).symm
+  obtain ⟨a, edit, oneIncoming⟩ := LiftOptimized.single_merge_history history one
+  have aRange := (List.getElem?_eq_some_iff.mp edit.beforePred).1
+  change a.val < 2 at aRange
+  have aZero : a.val = 0 := by
+    by_contra different
+    have one : a.val = 1 := by omega
+    have pred := edit.beforePred
+    rw [one] at pred
+    change some echoFn.blocks.val[1] = some edit.predecessor at pred
+    have term := edit.jump
+    rw [← Option.some.inj pred] at term
+    cases term
+  obtain rfl : a = 0#usize := UScalar.eq_of_val_eq aZero
+  have pred : edit.predecessor = echoFn.blocks.val[0] := (Option.some.inj edit.beforePred).symm
+  have jump := edit.jump
+  rw [pred] at jump
+  have dest := congrArg UScalar.val (ssa.SsaTerm.Jump.inj jump).1
+  rw [edit.indexVal] at dest
+  have bOne : edit.b = 1#usize := UScalar.eq_of_val_eq dest.symm
+  refine ⟨edit, bOne, pred, ?_, oneIncoming⟩
+  have succ := edit.beforeSucc
+  rw [bOne] at succ
+  exact (Option.some.inj succ).symm
 
 private def echoMergeLayout : ProgramSimulation.Relocation where
   points left right := left.modAtom = right.modAtom ∧

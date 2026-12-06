@@ -1063,6 +1063,35 @@ theorem canon (atoms : alloc.vec.Vec String) :
     simp only [canonLoop, bind_ok]
     with_unfolding_all rfl
 
+/-- The actual entry passes its incoming value to the block containing
+SELECT_VAL. Block merging substitutes that parameter into the switch. -/
+private def branchTerm (onMatch onDefault : U32) : ssa.SsaTerm :=
+  .Switch 0#u32 .Exact (vec [⟨.Small 0#i64, onMatch, vec []⟩]) onDefault (vec [])
+
+def merged : ssa.SsaFunction :=
+  { function with blocks := vec [
+    ⟨0#u32, vec [0#u32], vec [.RedsCheck 1#u32], branchTerm 3#u32 2#u32⟩,
+    ⟨1#u32, vec [], vec [], .Unreachable⟩, function.blocks.val[2], function.blocks.val[3]] }
+
+def compacted : ssa.SsaFunction :=
+  { function with blocks := vec [
+    ⟨0#u32, vec [0#u32], vec [.RedsCheck 1#u32], branchTerm 2#u32 1#u32⟩,
+    { function.blocks.val[2] with id := 1#u32 }, { function.blocks.val[3] with id := 2#u32 }] }
+
+set_option maxHeartbeats 2000000 in
+theorem mergeProduction : opt.rewrite.merge_blocks function = ok (1#u32, merged) := by
+  rcases System.Platform.numBits_eq with bits | bits
+  all_goals
+    conv_lhs => cbv
+    with_unfolding_all rfl
+
+set_option maxHeartbeats 2000000 in
+theorem compactProduction : opt.rewrite.remove_unreachable merged = ok compacted := by
+  rcases System.Platform.numBits_eq with bits | bits
+  all_goals
+    conv_lhs => cbv
+    with_unfolding_all rfl
+
 end Branch
 
 end BeamcProofs.Sim.BeamToSsa.LiftOptimizedEcho.Fixture
