@@ -843,6 +843,15 @@ fn ref_effective_len(words: &[u32; 5], len: usize) -> usize {
     n
 }
 
+/// Extracts the canonical 3-word magic-reference representation (`[lo, hi, 0xFFFF_FFFF]`)
+/// of a `HDR_RESOURCE_BIN`, matching `dist::etf` wire encoding.
+#[inline]
+fn resource_ref_words(t: Eterm) -> ([u32; 5], usize) {
+    let r = t.word(0) as *const crate::nif::resource::ResourceHdr;
+    let id = unsafe { (*r).ref_id };
+    ([id as u32, (id >> 32) as u32, 0xFFFF_FFFF, 0, 0], 3)
+}
+
 fn cmp_ref_words(a: ([u32; 5], usize), b: ([u32; 5], usize)) -> Ordering {
     let na = ref_effective_len(&a.0, a.1);
     let nb = ref_effective_len(&b.0, b.1);
@@ -901,6 +910,7 @@ fn cmp_ident(a: Eterm, b: Eterm, class: TermClass) -> Ordering {
         }
         TermClass::Ref => {
             // OTP `erts/emulator/beam/utils.c`: node name -> creation -> ref words (trailing zeros ignored).
+            // `HDR_RESOURCE_BIN` shares canonical ref identity `[lo, hi, 0xFFFF_FFFF]` with local/ext refs.
             let ref_parts = |t: Eterm| -> (Eterm, u32, u8, ([u32; 5], usize), u64) {
                 match t.subtag() {
                     abi::HDR_REF => (ln, lc, 0, local_ref_words(t), 0),
@@ -908,11 +918,8 @@ fn cmp_ident(a: Eterm, b: Eterm, class: TermClass) -> Ordering {
                         let (node, creation, words, len) = ext_ref_parts(t);
                         (node, creation, 0, (words, len), 0)
                     }
-                    abi::HDR_RESOURCE_BIN => {
-                        let r = t.word(0) as *const crate::nif::resource::ResourceHdr;
-                        (ln, lc, 1, ([0; 5], 1), unsafe { (*r).ref_id })
-                    }
-                    _ => (ln, lc, 2, ([0; 5], 1), t.word(0)),
+                    abi::HDR_RESOURCE_BIN => (ln, lc, 0, resource_ref_words(t), 0),
+                    _ => (ln, lc, 1, ([0; 5], 1), t.word(0)),
                 }
             };
             let (na, ca, ka, wa, ra) = ref_parts(a);
@@ -957,11 +964,11 @@ pub fn cmp_numbers(a: Eterm, b: Eterm, exact: bool) -> Ordering {
     match (af, bf) {
         (true, true) => {
             let (x, y) = (a.float_value(), b.float_value());
-            if exact && x == y {
-                // -0.0 =/= 0.0 since OTP 27; order by bits sign.
-                return (y.is_sign_negative()).cmp(&x.is_sign_negative());
+            if !exact && x == y {
+                return Ordering::Equal;
             }
-            x.partial_cmp(&y).unwrap_or(Ordering::Equal)
+            // -0.0 =/= 0.0 since OTP 27, and NaN never compares equal to finite floats.
+            x.total_cmp(&y)
         }
         (false, false) => crate::bignum::cmp_int_terms(a, b),
         (true, false) if exact => Ordering::Greater,
@@ -1176,9 +1183,13 @@ fn eq_pair<const DEPTH: usize>(a: Eterm, b: Eterm, exact: bool) -> bool {
         return bitstring(tb) && crate::binary::eq_bitstrings(a, b);
     }
     if ta != tb {
-        if (ta == abi::HDR_REF && tb == abi::HDR_EXT_REF)
-            || (ta == abi::HDR_EXT_REF && tb == abi::HDR_REF)
-        {
+        let is_ref = |tag| {
+            matches!(
+                tag,
+                abi::HDR_REF | abi::HDR_EXT_REF | abi::HDR_RESOURCE_BIN
+            )
+        };
+        if is_ref(ta) && is_ref(tb) {
             return cmp_ident(a, b, TermClass::Ref) == Ordering::Equal;
         }
         let is_integer = |tag| matches!(tag, abi::HDR_BIGNUM_POS | abi::HDR_BIGNUM_NEG);
@@ -1189,14 +1200,11 @@ fn eq_pair<const DEPTH: usize>(a: Eterm, b: Eterm, exact: bool) -> bool {
     match ta {
         abi::HDR_FLOAT => {
             let (x, y) = (a.float_value(), b.float_value());
-            // Maintain the comparator's unordered-float policy for internal terms.
-            x.is_nan()
-                || y.is_nan()
-                || if exact {
-                    x.to_bits() == y.to_bits()
-                } else {
-                    x == y
-                }
+            if exact {
+                x.to_bits() == y.to_bits()
+            } else {
+                x == y || (x.is_nan() && y.is_nan() && x.to_bits() == y.to_bits())
+            }
         }
         abi::HDR_BIGNUM_POS | abi::HDR_BIGNUM_NEG => ha == hb && a.payload() == b.payload(),
         abi::HDR_REF if header_arity(ha) == 2 && header_arity(hb) == 2 => {
@@ -1291,6 +1299,7 @@ enum CompareFrame {
         next: usize,
         exact: bool,
     },
+    TieBreak(Ordering),
 }
 
 /// Pending work for an iterative term traversal. Shallow terms never reach the allocator.
@@ -1443,25 +1452,43 @@ fn cmp_impl<const EQUALITY: bool>(
                         (true, false) => return Ordering::Greater,
                         (false, true) => return Ordering::Less,
                         (false, false) => {
-                            let fa = unsafe { &*(a.word(0) as *const FunEntry) };
-                            let fb = unsafe { &*(b.word(0) as *const FunEntry) };
+                            // OTP `erts/emulator/beam/utils.c`: module -> old_index -> old_uniq
+                            // -> num_free -> env -> full 16B uniq / arity tie-break.
+                            let fa_ptr = a.word(0) as *const FunEntry;
+                            let fb_ptr = b.word(0) as *const FunEntry;
+                            let fa = unsafe { &*fa_ptr };
+                            let fb = unsafe { &*fb_ptr };
                             let o = cmp_atoms(Eterm(fa.module), Eterm(fb.module))
                                 .then(fa.index.cmp(&fb.index))
                                 .then(fa.uniq.cmp(&fb.uniq))
-                                .then(fa.code.cmp(&fb.code))
-                                .then(fa.arity.cmp(&fb.arity))
                                 .then(a.arity().cmp(&b.arity()));
                             if o != Ordering::Equal {
                                 return o;
                             }
+                            let tie = if fa_ptr == fb_ptr {
+                                Ordering::Equal
+                            } else {
+                                let ua = crate::program::fun_entry_uniq16(fa);
+                                let ub = crate::program::fun_entry_uniq16(fb);
+                                ua.cmp(&ub).then(fa.arity.cmp(&fb.arity))
+                            };
+                            if EQUALITY && tie != Ordering::Equal {
+                                return tie;
+                            }
                             let n = a.arity();
                             if n > 1 {
+                                if tie != Ordering::Equal {
+                                    stack.push(CompareFrame::TieBreak(tie));
+                                }
                                 for i in (2..n).rev() {
                                     stack.push_pair(a.word_term(i), b.word_term(i), exact);
                                 }
                                 a = a.word_term(1);
                                 b = b.word_term(1);
                                 continue;
+                            }
+                            if tie != Ordering::Equal {
+                                return tie;
                             }
                         }
                     }
@@ -1608,6 +1635,11 @@ fn cmp_impl<const EQUALITY: bool>(
                     if let Some(pair) = stack.flat_map_pair(ma, mb, next, map_exact) {
                         (a, b, exact) = pair;
                         break;
+                    }
+                }
+                Some(CompareFrame::TieBreak(o)) => {
+                    if o != Ordering::Equal {
+                        return o;
                     }
                 }
                 None => return Ordering::Equal,
@@ -1877,41 +1909,20 @@ fn hash_compound(t: Eterm, mut siblings: &'static [u64], init: u64, mut h: u64) 
                 }
             }
             abi::HDR_EXT_PID => {
-                let (node, id, serial, creation) = ext_pid_parts(term);
+                // Hash identically to local immediate PIDs without depending on mutable
+                // `(local_node, local_creation)` so keys stay valid across `net_kernel:start`.
+                let (_, id, serial, _) = ext_pid_parts(term);
                 let id = ((serial as u64) << 32) | id as u64;
-                let (ln, lc) = local_node_and_creation();
-                if node == ln && creation == lc {
-                    h = mix(h, Eterm::from_pid(id).0);
-                } else {
-                    h = mix(h, st);
-                    h = hash_atom_into(h, node.atom_id());
-                    h = mix(h, id);
-                    h = mix(h, creation as u64);
-                }
+                h = mix(h, Eterm::from_pid(id).0);
             }
             abi::HDR_EXT_PORT => {
-                let (node, id, creation) = ext_port_parts(term);
-                let (ln, lc) = local_node_and_creation();
-                if node == ln && creation == lc {
-                    h = mix(h, Eterm::from_port(id).0);
-                } else {
-                    h = mix(h, st);
-                    h = hash_atom_into(h, node.atom_id());
-                    h = mix(h, id);
-                    h = mix(h, creation as u64);
-                }
+                let (_, id, _) = ext_port_parts(term);
+                h = mix(h, Eterm::from_port(id).0);
             }
             abi::HDR_EXT_REF => {
-                let (node, creation, words, len) = ext_ref_parts(term);
+                let (_, _, words, len) = ext_ref_parts(term);
                 let eff_len = ref_effective_len(&words, len);
-                let (ln, lc) = local_node_and_creation();
-                if node == ln && creation == lc {
-                    h = mix(h, abi::HDR_REF | ((eff_len as u64) << 8));
-                } else {
-                    h = mix(h, st | ((eff_len as u64) << 8));
-                    h = hash_atom_into(h, node.atom_id());
-                    h = mix(h, creation as u64);
-                }
+                h = mix(h, abi::HDR_REF | ((eff_len as u64) << 8));
                 for &w in &words[..eff_len] {
                     h = mix(h, w as u64);
                 }
@@ -1919,7 +1930,7 @@ fn hash_compound(t: Eterm, mut siblings: &'static [u64], init: u64, mut h: u64) 
             abi::HDR_REF => {
                 let (words, len) = local_ref_words(term);
                 let eff_len = ref_effective_len(&words, len);
-                h = mix(h, st | ((eff_len as u64) << 8));
+                h = mix(h, abi::HDR_REF | ((eff_len as u64) << 8));
                 for &w in &words[..eff_len] {
                     h = mix(h, w as u64);
                 }
@@ -1953,11 +1964,15 @@ fn hash_compound(t: Eterm, mut siblings: &'static [u64], init: u64, mut h: u64) 
                 }
             }
             abi::HDR_FUN => {
-                let fe = unsafe { &*(term.word(0) as *const FunEntry) };
+                let fe_ptr = term.word(0) as *const FunEntry;
+                let fe = unsafe { &*fe_ptr };
                 h = mix(h, st | ((term.arity() as u64) << 8));
                 h = hash_atom_into(h, Eterm(fe.module).atom_id());
                 h = mix(h, ((fe.index as u64) << 32) | fe.uniq as u64);
-                h = mix(h, fe.code as u64);
+                let u16 = crate::program::fun_entry_uniq16(fe);
+                h = mix(h, u64::from_le_bytes(u16[0..8].try_into().unwrap()));
+                h = mix(h, u64::from_le_bytes(u16[8..16].try_into().unwrap()));
+                h = mix(h, fe.arity as u64);
                 let free = &term.payload()[1..];
                 if !free.is_empty() {
                     defer_hash_siblings(&mut stack, &mut siblings);
@@ -1968,9 +1983,12 @@ fn hash_compound(t: Eterm, mut siblings: &'static [u64], init: u64, mut h: u64) 
                 h = hash_bitstring(h, term);
             }
             abi::HDR_RESOURCE_BIN => {
-                let resource = term.word(0) as *const crate::nif::resource::ResourceHdr;
-                h = mix(h, st);
-                h = mix(h, unsafe { (*resource).ref_id });
+                let (words, len) = resource_ref_words(term);
+                let eff_len = ref_effective_len(&words, len);
+                h = mix(h, abi::HDR_REF | ((eff_len as u64) << 8));
+                for &w in &words[..eff_len] {
+                    h = mix(h, w as u64);
+                }
             }
             _ => {
                 // Bignums, floats: raw payload identity.
@@ -2853,5 +2871,100 @@ pub(crate) mod tests {
         assert_eq!(cmp_exact(ext_fun, local_fun), Ordering::Greater);
         assert!(!eq(local_fun, ext_fun));
         assert!(!eq_exact(local_fun, ext_fun));
+
+        // 5. (R2 P1) Hash invariance across local node/creation switches (persistent_term safety).
+        let h_pid_before = hash_term(ext_pid_c4, 17);
+        let h_port_before = hash_term(ext_port_c4, 17);
+        let h_ref_before = hash_term(ext_ref_c4, 17);
+        TEST_LOCAL_NODE_OVERRIDE.with(|c| c.set(Some((node_b, 9))));
+        assert_eq!(hash_term(ext_pid_c4, 17), h_pid_before);
+        assert_eq!(hash_term(ext_port_c4, 17), h_port_before);
+        assert_eq!(hash_term(ext_ref_c4, 17), h_ref_before);
+        assert_eq!(hash_term(ext_pid_c0, 17), hash_term(local_pid, 17));
+        assert_eq!(hash_term(ext_port_c0, 17), hash_term(local_port, 17));
+        assert_eq!(hash_term(ext_ref_c0, 17), hash_term(local_ref, 17));
+        TEST_LOCAL_NODE_OVERRIDE.with(|c| c.set(Some((node_a, 4))));
+
+        // 6. (R2 P2-1) HDR_RESOURCE_BIN shares canonical [lo, hi, 0xFFFF_FFFF] ref identity & hash.
+        let load_env = crate::nif::env::ErlNifEnv::new(crate::nif::env::EnvKind::Load);
+        let rtype = crate::nif::resource::open_type(
+            &load_env,
+            Some("otp29_term_test"),
+            "res",
+            crate::nif::ffi::ErlNifResourceTypeInit {
+                dtor: None,
+                stop: None,
+                down: None,
+                members: 1,
+                dyncall: None,
+            },
+            crate::nif::ffi::ERL_NIF_RT_CREATE | crate::nif::ffi::ERL_NIF_RT_TAKEOVER,
+            None,
+        );
+        assert!(!rtype.is_null());
+        let (res_term, res_id) = unsafe {
+            let ptr = crate::nif::resource::alloc(rtype, 8);
+            let hdr = crate::nif::resource::hdr_of(ptr);
+            let id = (*hdr).ref_id;
+            let term = make_resource_box(&mut heap, hdr.cast());
+            crate::nif::resource::release(hdr);
+            (term, id)
+        };
+        let res_words = [res_id as u32, (res_id >> 32) as u32, 0xFFFF_FFFF, 0];
+        let local_magic_ref = make_local_ref_words(&mut heap, &res_words);
+        let ext_magic_ref = make_ext_ref(&mut heap, node_a, 4, &res_words);
+        let ext_magic_ref_c0 = make_ext_ref(&mut heap, node_a, 0, &res_words);
+        assert_eq!(cmp(res_term, local_magic_ref), Ordering::Equal);
+        assert_eq!(cmp_exact(res_term, local_magic_ref), Ordering::Equal);
+        assert!(eq_exact(res_term, local_magic_ref));
+        assert_eq!(cmp(res_term, ext_magic_ref), Ordering::Equal);
+        assert!(eq_exact(res_term, ext_magic_ref));
+        assert_eq!(cmp(ext_magic_ref_c0, res_term), Ordering::Less);
+        assert!(!eq_exact(ext_magic_ref_c0, res_term));
+        assert_eq!(hash_term(res_term, 23), hash_term(local_magic_ref, 23));
+        assert_eq!(hash_term(res_term, 23), hash_term(ext_magic_ref, 23));
+
+        // 7. (R2 P2-2) ETF rejects non-finite floats (NaN/Inf), and NaN never equals finite floats.
+        let mut etf_heap = crate::nif::heap::Heap::new();
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let mut buf = vec![131u8, 70u8]; // VERSION, NEW_FLOAT_EXT
+            buf.extend_from_slice(&bad.to_bits().to_be_bytes());
+            assert!(crate::dist::etf::decode(&buf, &mut etf_heap).is_err());
+        }
+        for bad_str in ["NaN", "inf", "-inf"] {
+            let mut buf = vec![131u8, 99u8]; // VERSION, FLOAT_EXT
+            let mut field = [0u8; 31];
+            field[..bad_str.len()].copy_from_slice(bad_str.as_bytes());
+            buf.extend_from_slice(&field);
+            assert!(crate::dist::etf::decode(&buf, &mut etf_heap).is_err());
+        }
+        let nan_term = crate::heap::make_float(&mut heap, f64::NAN);
+        let one_float = crate::heap::make_float(&mut heap, 1.0);
+        assert!(!eq(nan_term, one_float));
+        assert!(!eq_exact(nan_term, one_float));
+        assert!(!eq(nan_term, Eterm::small(0)));
+        assert_ne!(cmp(nan_term, one_float), Ordering::Equal);
+        assert_ne!(cmp_exact(nan_term, one_float), Ordering::Equal);
+
+        // 8. (R2 P2-3) Remote closures differing only in 16-byte `uniq` are distinct, and
+        //    `env` precedes `uniq16` / `arity` in OTP 29.1.2 ordering.
+        let mod_m = Eterm::from_atom(atom::intern("otp29_fun_mod"));
+        let mut u1 = [0u8; 16];
+        let mut u2 = [0u8; 16];
+        u1[15] = 1;
+        u2[15] = 2;
+        let fe_u1 = crate::program::resolve_fun_entry(mod_m, 1, 1, 0, 10, u1);
+        let fe_u2 = crate::program::resolve_fun_entry(mod_m, 1, 1, 0, 10, u2);
+        let fe_u1_a2 = crate::program::resolve_fun_entry(mod_m, 2, 1, 0, 10, u1);
+        let f_u1_e1 = crate::heap::make_fun(&mut heap, fe_u1, &[Eterm::small(1)]);
+        let f_u2_e1 = crate::heap::make_fun(&mut heap, fe_u2, &[Eterm::small(1)]);
+        let f_u1_e2 = crate::heap::make_fun(&mut heap, fe_u1, &[Eterm::small(2)]);
+        let f_a2_e1 = crate::heap::make_fun(&mut heap, fe_u1_a2, &[Eterm::small(1)]);
+        assert!(!eq(f_u1_e1, f_u2_e1));
+        assert!(!eq_exact(f_u1_e1, f_u2_e1));
+        assert_eq!(cmp(f_u1_e1, f_u2_e1), Ordering::Less);
+        assert_eq!(cmp_exact(f_u1_e1, f_u2_e1), Ordering::Less);
+        assert_eq!(cmp(f_u1_e2, f_u2_e1), Ordering::Greater); // env [2] > [1] beats u1 < u2
+        assert_eq!(cmp(f_a2_e1, f_u1_e2), Ordering::Less); // env [1] < [2] beats arity 2 > 1
     }
 }
