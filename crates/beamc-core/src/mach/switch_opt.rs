@@ -219,16 +219,20 @@ pub(super) fn select(
             }
         }
     }
-    // 2. Sparse constant-return or single-join constant-arg switches: replace both the
-    //    comparison chain and per-case constant blocks/stubs with a compact sorted
-    //    `(u32 key, val)` binary-search lookup table.
-    if cases.len() >= 5 && try_value_table(s, key, kind, raw, cases, default, default_args)? {
-        return Ok(true);
-    }
-    // 3. Large general sparse switches (`cases >= 14`, strictly smaller than linear
-    //    `cmp; je` and O(log N) lookup): sorted `(u32 key, i32 rel_target)` table (8B/case).
-    if cases.len() >= 14 && try_bsearch_table(s, key, kind, raw, cases, default, default_args)? {
-        return Ok(true);
+    // 2. Sparse constant-return / single-join constant-arg (`Value`, cases >= 5) or
+    //    large general sparse (`BSearch`, cases >= 14) binary-search tables: extract and
+    //    sort 32-bit keys once and share the deduplicated table across both paths.
+    if cases.len() >= 5 {
+        if let Some((signed, pairs)) = extract_keys_32(kind, raw, cases, 5)? {
+            if try_value_table(s, key, raw, signed, &pairs, cases, default, default_args)? {
+                return Ok(true);
+            }
+            if pairs.len() >= 14
+                && try_bsearch_table(s, key, raw, signed, &pairs, cases, default, default_args)?
+            {
+                return Ok(true);
+            }
+        }
     }
     raw_cases(s, key, raw, cases, default, default_args)
 }
@@ -845,19 +849,17 @@ fn const_return_value(s: &Sel, target: BlockId) -> Option<u64> {
     s.plan.consts[v.0 as usize]
 }
 
+#[allow(clippy::too_many_arguments)]
 fn try_value_table(
     s: &mut Sel,
     key: u8,
-    kind: SwitchKind,
     raw: Option<SmallRange>,
+    signed: bool,
+    pairs: &[KeyIdx],
     cases: &[SwitchCase],
     default: BlockId,
     default_args: &[ValId],
 ) -> Result<bool, CompileError> {
-    let Some((signed, pairs)) = extract_keys_32(kind, raw, cases, 5)? else {
-        return Ok(false);
-    };
-
     // Mode A: every case branches with empty args to a pure constant-return block.
     let mut mode_a_vals: Vec<u64> = Vec::with_capacity(pairs.len());
     let mut mode_a_ok = s.f.ret_types.len() == 1 && s.f.ret_types[0] != ValType::F64;
@@ -966,18 +968,20 @@ fn try_value_table(
     Ok(true)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn try_bsearch_table(
     s: &mut Sel,
     key: u8,
-    kind: SwitchKind,
     raw: Option<SmallRange>,
+    signed: bool,
+    pairs: &[KeyIdx],
     cases: &[SwitchCase],
     default: BlockId,
     default_args: &[ValId],
 ) -> Result<bool, CompileError> {
-    let Some((signed, pairs)) = extract_keys_32(kind, raw, cases, 14)? else {
+    if pairs.len() < 14 {
         return Ok(false);
-    };
+    }
 
     let default_label = switch_edge(s, default, default_args)?;
     emit_key_range_check(s, key, raw, signed, default_label);
