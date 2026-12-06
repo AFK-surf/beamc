@@ -1165,9 +1165,7 @@ pub fn term_to_binary(p: &mut Process, x: &[Eterm]) -> BifResult {
         }
     }
     charge(p, heap::size_of_term(x[0]));
-    let mut h = NHeap::new();
-    let t = to_nif(x[0], &mut h);
-    let bytes = etf::encode_with(t, opts).map_err(|_| Exc::badarg())?;
+    let bytes = etf::encode_with(x[0].0, opts).map_err(|_| Exc::badarg())?;
     Ok(heap::make_binary_from_vec(p, bytes))
 }
 
@@ -1186,10 +1184,15 @@ pub fn binary_to_term(p: &mut Process, x: &[Eterm]) -> BifResult {
         }
     }
     charge(p, data.len());
-    let mut h = NHeap::new();
+    // Decode into a detached `HeapFrag` (backed by the thread-local SmallBlockPool,
+    // zero `mprotect`/futex) so any mid-decode `badarg` drops the fragment cleanly
+    // without polluting `p.heap.overflow` / `p.heap.mso` or tripping `max_heap_size`.
+    let mut frag = heap::HeapFrag::new();
+    let mut h = crate::nif::heap::TermHeap::from_alloc(&mut frag);
     let (t, n) = etf::decode_prefix(data, &mut h, safe).map_err(|_| Exc::badarg())?;
+    p.attach_frag(frag);
     // Like ERTS, bytes after the first complete term are ignored (`used` reports them).
-    let v = from_nif(t, p);
+    let v = Eterm(t);
     if used {
         return Ok(heap::make_tuple(p, &[v, Eterm::small(n as i64)]));
     }
@@ -2569,5 +2572,102 @@ mod tests {
         // Improper options list rejects with badarg.
         let improper = heap::make_cons(&mut p, crate::atom!("global"), Eterm::small(1));
         assert_eq!(binary_split(&mut p, &[hay, sep, improper]), Err(Exc::badarg()));
+    }
+
+    #[test]
+    fn direct_term_to_binary_and_binary_to_term_roundtrip_and_deep_spill() {
+        let mut p = Process::new(
+            990_324,
+            crate::process::Entry::Rust(None),
+            crate::process::MIN_HEAP_SIZE,
+            crate::asm_ctx::alloc_stack(64 * 1024),
+        );
+        // Nest left-heavy `{nested, i}` 48 levels deep so reverse pushing puts all 48 sibling
+        // `i` frames on `InlineStack<EncodeOp, 32>` at once, exercising spill to `Vec`,
+        // plus UTF-8 atom, heap binary, and refc (> 64 B) binary.
+        let big_bin = heap::make_binary(&mut p, &[b'z'; 128]);
+        let small_bin = heap::make_binary(&mut p, b"raft");
+        let mut nested = heap::make_tuple(&mut p, &[crate::atom!("append_entries"), small_bin, big_bin]);
+        for i in 0..48i64 {
+            nested = heap::make_tuple(&mut p, &[nested, Eterm::small(i)]);
+        }
+
+        // Uncompressed direct roundtrip.
+        let encoded = term_to_binary(&mut p, &[nested]).unwrap();
+        let decoded = binary_to_term(&mut p, &[encoded]).unwrap();
+        assert!(crate::nif::heap::eq_exact(nested.0, decoded.0));
+
+        // Compressed roundtrip + `[used, safe]` options.
+        let comp_opts = heap::make_list(&mut p, &[crate::atom!("compressed")]);
+        let comp_enc = term_to_binary(&mut p, &[nested, comp_opts]).unwrap();
+        let dec_opts = heap::make_list(&mut p, &[crate::atom!("used"), crate::atom!("safe")]);
+        let dec_used = binary_to_term(&mut p, &[comp_enc, dec_opts]).unwrap();
+        assert!(dec_used.is_tuple() && dec_used.tuple_elems().len() == 2);
+        assert!(crate::nif::heap::eq_exact(nested.0, dec_used.tuple_elems()[0].0));
+        assert_eq!(
+            dec_used.tuple_elems()[1].as_small().unwrap() as usize,
+            binary::as_bytes(comp_enc).unwrap().len()
+        );
+
+        // Truncated input rejects cleanly without corrupting process heap.
+        let truncated = heap::make_binary(&mut p, &[131, 104, 2, 97, 1]);
+        assert_eq!(binary_to_term(&mut p, &[truncated]), Err(Exc::badarg()));
+    }
+
+    #[test]
+    fn binary_to_term_badarg_does_not_pollute_heap_or_trip_max_heap_size() {
+        let mut p = Process::new(
+            990_325,
+            crate::process::Entry::Rust(None),
+            crate::process::MIN_HEAP_SIZE,
+            crate::asm_ctx::alloc_stack(64 * 1024),
+        );
+        // Construct a 3-tuple ETF whose first two elements allocate a list, nested tuple,
+        // and a 256-byte refc binary (> 64 B, creating an MSO entry), then truncates in the
+        // third element so decoding fails with `badarg` after substantial allocation.
+        let mut payload = vec![
+            131, // ETF version
+            104, 3, // SMALL_TUPLE_EXT(3)
+            108, 0, 0, 0, 4, // LIST_EXT(4)
+            97, 1, 97, 2, 97, 3, 97, 4, 106, // [1, 2, 3, 4]
+            104, 2, // SMALL_TUPLE_EXT(2)
+            97, 42, // 42
+            109, 0, 0, 1, 0, // BINARY_EXT(256) -> refc binary + MSO entry
+        ];
+        payload.extend_from_slice(&[b'x'; 256]);
+        // Third element: BINARY_EXT claiming 128 bytes with only 2 bytes present -> Truncated.
+        payload.extend_from_slice(&[109, 0, 0, 0, 128, 1, 2]);
+        let bad_bin = heap::make_binary(&mut p, &payload);
+
+        // Configure a tight max_heap_size with kill + include_shared_binaries enabled.
+        let cap = p.heap_words() + p.heap.binary_words() + 32;
+        let max_heap_map = crate::map::from_pairs(
+            &mut p,
+            &[
+                (crate::atom!("size"), Eterm::small(cap as i64)),
+                (crate::atom!("kill"), Eterm::TRUE),
+                (crate::atom!("error_logger"), Eterm::FALSE),
+                (crate::atom!("include_shared_binaries"), Eterm::TRUE),
+            ],
+        );
+        crate::max_heap::process_flag(&mut p, max_heap_map).unwrap();
+
+        let frags_before = p.heap.frags.used_words();
+        let overflow_before = p.heap.overflow.used_words();
+        let frag_words_before = p.heap.frag_words;
+        let mso_before = p.heap.mso.len();
+        let bin_words_before = p.heap.binary_words();
+
+        // Repeated badarg decodes must leave zero heap/overflow/MSO residue and never kill `p`.
+        for _ in 0..16 {
+            assert_eq!(binary_to_term(&mut p, &[bad_bin]), Err(Exc::badarg()));
+        }
+        assert_eq!(p.heap.frags.used_words(), frags_before);
+        assert_eq!(p.heap.overflow.used_words(), overflow_before);
+        assert_eq!(p.heap.frag_words, frag_words_before);
+        assert_eq!(p.heap.mso.len(), mso_before);
+        assert_eq!(p.heap.binary_words(), bin_words_before);
+        assert!(p.max_heap.allow_collection(&mut p, 0));
+        assert!(p.pending_exit.is_none());
     }
 }

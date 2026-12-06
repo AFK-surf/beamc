@@ -313,6 +313,11 @@ impl<A: TermAlloc> TermAlloc for TermHeap<A> {
 }
 
 impl<A: TermAlloc> TermHeap<A> {
+    #[inline]
+    pub fn from_alloc(allocator: A) -> Self {
+        Self { allocator }
+    }
+
     // ----- constructors (all delegate to canonical runtime builders) -------
 
     pub fn tuple(&mut self, elems: &[Term]) -> Term {

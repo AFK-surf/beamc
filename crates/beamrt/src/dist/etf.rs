@@ -102,32 +102,37 @@ pub fn encode(t: Term) -> Result<Vec<u8>, EtfError> {
 }
 
 pub fn encode_with(t: Term, opts: EncodeOpts) -> Result<Vec<u8>, EtfError> {
+    if !opts.compressed {
+        let mut out = Vec::with_capacity(64);
+        out.push(VERSION);
+        encode_term(t, &mut out)?;
+        return Ok(out);
+    }
     let mut body = Vec::with_capacity(64);
     encode_term(t, &mut body)?;
     let mut out = Vec::with_capacity(body.len() + 6);
     out.push(VERSION);
-    if opts.compressed {
-        let z = zlib::deflate(&body).map_err(|_| EtfError::BadCompressed)?;
-        if z.len() + 5 < body.len() {
-            out.push(COMPRESSED);
-            out.extend_from_slice(&(body.len() as u32).to_be_bytes());
-            out.extend_from_slice(&z);
-            return Ok(out);
-        }
+    let z = zlib::deflate(&body).map_err(|_| EtfError::BadCompressed)?;
+    if z.len() + 5 < body.len() {
+        out.push(COMPRESSED);
+        out.extend_from_slice(&(body.len() as u32).to_be_bytes());
+        out.extend_from_slice(&z);
+        return Ok(out);
     }
     out.extend_from_slice(&body);
     Ok(out)
 }
 
+#[derive(Clone, Copy)]
 enum EncodeOp {
     Term(Eterm),
     PatchFunSize { start: usize },
 }
 
 /// Appends the encoding of `t` without the version byte (dist payloads).
-/// Strictly iterative on an explicit heap stack.
+/// Strictly iterative on an explicit inline+overflow stack.
 pub fn encode_term(t: Term, out: &mut Vec<u8>) -> Result<(), EtfError> {
-    let mut stack = Vec::with_capacity(16);
+    let mut stack = crate::term::InlineStack::<EncodeOp, 32>::default();
     stack.push(EncodeOp::Term(Eterm(t)));
     while let Some(op) = stack.pop() {
         let cur = match op {
@@ -439,23 +444,24 @@ enum DecodeFrame {
     },
 }
 
-/// Decoding context.
-pub struct Decoder<'a, 'h, A> {
+/// Decoding context. Erases the backing allocator behind `&mut dyn TermAlloc` so `Decoder`
+/// and its term constructors are monomorphized only once across `HeapArena` and `Process`.
+pub struct Decoder<'a, 'h> {
     pub data: &'a [u8],
     pub pos: usize,
-    pub heap: &'h mut TermHeap<A>,
+    pub heap: TermHeap<&'h mut dyn TermAlloc>,
     /// `binary_to_term(B, [safe])`: refuse to create new atoms.
     pub safe: bool,
     /// Atom cache from a distribution header (`ATOM_CACHE_REF`).
     pub atom_cache: Option<&'a [Term]>,
 }
 
-impl<'a, 'h, A: TermAlloc> Decoder<'a, 'h, A> {
-    pub fn new(data: &'a [u8], heap: &'h mut TermHeap<A>) -> Self {
+impl<'a, 'h> Decoder<'a, 'h> {
+    pub fn new(data: &'a [u8], heap: &'h mut TermHeap<impl TermAlloc>) -> Self {
         Decoder {
             data,
             pos: 0,
-            heap,
+            heap: TermHeap::from_alloc(&mut heap.allocator as &mut dyn TermAlloc),
             safe: false,
             atom_cache: None,
         }
@@ -508,14 +514,13 @@ impl<'a, 'h, A: TermAlloc> Decoder<'a, 'h, A> {
             _ => return Err(EtfError::BadTag(tag)),
         };
         let raw = self.take(len)?;
-        let text = if utf8 {
-            core::str::from_utf8(raw)
-                .map_err(|_| EtfError::BadAtom)?
-                .to_owned()
+        if utf8 {
+            let text = core::str::from_utf8(raw).map_err(|_| EtfError::BadAtom)?;
+            self.make_atom(text)
         } else {
-            atom::latin1_to_string(raw)
-        };
-        self.make_atom(&text)
+            let text = atom::latin1_to_string(raw);
+            self.make_atom(&text)
+        }
     }
 
     /// Decodes an atom (any atom encoding, or a cache reference).

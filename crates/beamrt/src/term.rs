@@ -1303,21 +1303,31 @@ enum CompareFrame {
 }
 
 /// Pending work for an iterative term traversal. Shallow terms never reach the allocator.
-pub(crate) struct InlineStack<T: Copy> {
-    inline: [MaybeUninit<T>; 16],
+pub(crate) struct InlineStack<T: Copy, const N: usize = 16> {
+    inline: [MaybeUninit<T>; N],
     len: usize,
     spill: Vec<T>,
+}
+
+impl<T: Copy, const N: usize> Default for InlineStack<T, N> {
+    #[inline]
+    fn default() -> Self {
+        Self {
+            inline: [const { MaybeUninit::uninit() }; N],
+            len: 0,
+            spill: Vec::new(),
+        }
+    }
 }
 
 impl<T: Copy> InlineStack<T> {
     #[inline]
     pub(crate) fn new() -> Self {
-        Self {
-            inline: [MaybeUninit::uninit(); 16],
-            len: 0,
-            spill: Vec::new(),
-        }
+        Self::default()
     }
+}
+
+impl<T: Copy, const N: usize> InlineStack<T, N> {
 
     #[inline]
     pub(crate) fn push(&mut self, frame: T) {
