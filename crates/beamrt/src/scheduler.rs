@@ -303,6 +303,7 @@ pub fn start(config: Config) -> &'static Runtime {
     crate::port::ignore_sigpipe();
     let mut fresh = false;
     let rt = RT.get_or_init(|| {
+        crate::io_poller::enable_integrated_mode();
         fresh = true;
         let n = config.schedulers;
         Runtime {
@@ -891,6 +892,9 @@ pub struct Scheduler {
     /// Queued `max` + `high` processes (checked by peers for priority stealing).
     urgent: AtomicUsize,
     sleeping: AtomicBool,
+    /// True while this sleeping scheduler is parked inside `io_poller::poll_blocking()`
+    /// rather than `std::thread::park()`, so `wake()` interrupts it via `break_netpoll()`.
+    netpoller: AtomicBool,
     /// Set by [`wake_spinner`] together with unparking this scheduler: the wake-up also handed
     /// it one `Runtime::spinners` slot (it starts spinning instead of being counted again).
     spin_handoff: AtomicBool,
@@ -1036,6 +1040,7 @@ impl Scheduler {
             len: AtomicUsize::new(0),
             urgent: AtomicUsize::new(0),
             sleeping: AtomicBool::new(false),
+            netpoller: AtomicBool::new(false),
             spin_handoff: AtomicBool::new(false),
             running: AtomicBool::new(false),
             last_push_ns: AtomicU64::new(0),
@@ -1306,7 +1311,9 @@ impl Scheduler {
             let rt = runtime();
             rt.sleepers.fetch_sub(1, Ordering::SeqCst);
             self.wake_sent_ns.store(rt.now_ns(), Ordering::Relaxed);
-            if let Some(t) = self.thread.get() {
+            if self.netpoller.load(Ordering::SeqCst) {
+                crate::io_poller::break_netpoll();
+            } else if let Some(t) = self.thread.get() {
                 t.unpark();
             }
             return true;
@@ -1327,7 +1334,9 @@ impl Scheduler {
             rt.sleepers.fetch_sub(1, Ordering::SeqCst);
             self.spin_handoff.store(true, Ordering::SeqCst);
             self.wake_sent_ns.store(rt.now_ns(), Ordering::Relaxed);
-            if let Some(t) = self.thread.get() {
+            if self.netpoller.load(Ordering::SeqCst) {
+                crate::io_poller::break_netpoll();
+            } else if let Some(t) = self.thread.get() {
                 t.unpark();
             }
             return true;
@@ -1520,6 +1529,7 @@ impl Scheduler {
         let mut spin_deadline_ns = 0u64;
         let mut spin_misses = 0u8;
         let mut release_heap_blocks_at = None;
+        let mut poll_tick = 0u32;
         loop {
             if self.spin_handoff.load(Ordering::Acquire)
                 && self.spin_handoff.swap(false, Ordering::SeqCst)
@@ -1535,6 +1545,13 @@ impl Scheduler {
             pterm::reap();
             self.run_controls();
             self.run_timers(rt);
+            // When all schedulers are busy (no idle netpoller blocked in `epoll_wait`/
+            // `kevent`), periodically poll ready I/O non-blockingly so CPU-saturated
+            // workloads (e.g. `4b HoL`) never starve network readiness.
+            poll_tick = poll_tick.wrapping_add(1);
+            if poll_tick & 15 == 0 && crate::io_poller::needs_busy_poll() {
+                crate::io_poller::poll_nonblocking(self.id);
+            }
             // Urgent work queued on a busy peer beats our own normal/low work.
             let mut next = None;
             if self.urgent.load(Ordering::Relaxed) == 0
@@ -1612,6 +1629,14 @@ impl Scheduler {
             // Clear any stale wakeup timestamp before publishing `sleeping = true` so only a
             // wake issued for this sleep cycle can contribute to oversubscription detection.
             self.wake_sent_ns.store(0, Ordering::Relaxed);
+            // In Go-`netpoll` integrated mode, at most one idle scheduler claims the netpoller
+            // role and sleeps directly inside `epoll_wait`/`kevent` instead of `thread::park`.
+            // Publish `netpoller = true` BEFORE `sleeping = true` (`SeqCst`) so any racing
+            // `wake()` that claims `sleeping: true -> false` knows to call `break_netpoll()`.
+            let mut as_netpoller = crate::io_poller::try_claim_netpoller();
+            if as_netpoller {
+                self.netpoller.store(true, Ordering::SeqCst);
+            }
             // Increment `sleepers` before publishing `sleeping = true` so a racing `wake()`
             // claiming `true -> false` can never underflow `rt.sleepers`. Both are `SeqCst`
             // before re-checking `work_available(rt)` (Dekker pair with `push()`/`wake()`).
@@ -1648,15 +1673,41 @@ impl Scheduler {
                         );
                         match wait {
                             Some(d) if d.is_zero() => {}
-                            Some(d) => {
-                                std::thread::park_timeout(d);
-                                did_park = true;
-                                idle_parked = true;
-                            }
-                            None => {
-                                std::thread::park();
-                                did_park = true;
-                                idle_parked = true;
+                            other => {
+                                // Re-check netpoller claim after publishing `sleeping = true`
+                                // so if a previous netpoller released its claim (or `POLLERS`
+                                // just initialized), we never fall into an unbounded
+                                // `thread::park()` with no netpoller watching sockets/timers.
+                                if !as_netpoller && crate::io_poller::try_claim_netpoller() {
+                                    self.netpoller.store(true, Ordering::SeqCst);
+                                    if !self.sleeping.load(Ordering::SeqCst) {
+                                        // A racing `wake()` already cleared `sleeping` and
+                                        // called `unpark()` before seeing `netpoller = true`.
+                                        self.netpoller.store(false, Ordering::SeqCst);
+                                        crate::io_poller::release_netpoller();
+                                    } else {
+                                        as_netpoller = true;
+                                    }
+                                }
+                                if as_netpoller {
+                                    crate::io_poller::poll_blocking(other, || {
+                                        if self.sleeping.swap(false, Ordering::SeqCst) {
+                                            rt.sleepers.fetch_sub(1, Ordering::SeqCst);
+                                        }
+                                        self.netpoller.store(false, Ordering::SeqCst);
+                                        crate::io_poller::release_netpoller();
+                                    });
+                                    as_netpoller = false;
+                                    did_park = true;
+                                    idle_parked = true;
+                                } else if self.sleeping.load(Ordering::SeqCst) {
+                                    match other {
+                                        Some(d) => std::thread::park_timeout(d),
+                                        None => std::thread::park(),
+                                    }
+                                    did_park = true;
+                                    idle_parked = true;
+                                }
                             }
                         }
                     }
@@ -1664,6 +1715,10 @@ impl Scheduler {
             }
             if self.sleeping.swap(false, Ordering::SeqCst) {
                 rt.sleepers.fetch_sub(1, Ordering::SeqCst);
+            }
+            if as_netpoller {
+                self.netpoller.store(false, Ordering::SeqCst);
+                crate::io_poller::release_netpoller();
             }
             // Always drain `wake_sent_ns` so a `wake()` racing a skipped park (`WorkAvailable`)
             // or a timed-out park can never leak a stale timestamp into a future sleep cycle.
@@ -2162,12 +2217,35 @@ fn wake_spinner(rt: &Runtime) {
     {
         return;
     }
-    for x in &rt.schedulers {
-        if x.sleeping.load(Ordering::SeqCst) && x.wake_as_spinner() {
-            return;
+    // Prefer waking a regular `thread::park` sleeper first so the netpoller stays calmly
+    // parked inside `epoll_wait`/`kevent` without unnecessary `wake_writer` interrupts.
+    for pass in 0..2 {
+        for x in &rt.schedulers {
+            if pass == 0 && x.netpoller.load(Ordering::Relaxed) {
+                continue;
+            }
+            if x.sleeping.load(Ordering::SeqCst) && x.wake_as_spinner() {
+                return;
+            }
         }
     }
     rt.spinners.fetch_sub(1, Ordering::SeqCst);
+}
+
+/// Wakes one sleeping normal scheduler (if any) so it can pick up the integrated
+/// netpoller role after an external non-scheduler thread arms an I/O watch or timer.
+pub(crate) fn wake_for_netpoll() {
+    let Some(rt) = RT.get() else {
+        return;
+    };
+    if rt.sleepers.load(Ordering::SeqCst) == 0 {
+        return;
+    }
+    for x in &rt.schedulers {
+        if x.sleeping.load(Ordering::SeqCst) && x.wake() {
+            return;
+        }
+    }
 }
 
 fn wake_process(c: &ProcRef) {
@@ -5274,6 +5352,12 @@ mod tests {
             samples,
             "all I/O wakeup callbacks must execute on beamrt-sched ({sched_n}) or beamrt-io ({io_n}) threads"
         );
+        if crate::io_poller::is_integrated() {
+            assert_eq!(
+                io_n, 0,
+                "integrated Go-netpoll mode must execute all I/O wakeups on scheduler threads, got {io_n} beamrt-io hits"
+            );
+        }
         lats.sort_unstable();
         // With 40 samples, ceil(40 * 0.99) - 1 == 39 (the max sample); 500 ms is a CI-safe
         // starvation guard against lost wakeups or scheduling stalls under host load.

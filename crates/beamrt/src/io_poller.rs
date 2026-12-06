@@ -116,22 +116,31 @@ pub(crate) struct Poller {
     /// True for shards owned by `POLLERS` (counted in `PENDING_WORK`); false for
     /// isolated `Poller::new_unspawned()` instances in unit tests.
     tracked: bool,
-    /// Serializes non-blocking scheduler-side `epoll_wait(0)` peeks on this shard so
-    /// concurrent idle schedulers never herd on the same epoll fd.
-    #[cfg(target_os = "linux")]
+    /// True when this poller runs in Go-`netpoll` integrated mode (zero dedicated
+    /// `beamrt-io` threads; idle schedulers claim `netpoll_claimed` and block here).
+    integrated: bool,
+    /// Ensures at most one idle scheduler thread blocks in `poll_blocking()` on this
+    /// poller at a time (per-instance so unit tests stay isolated).
+    netpoll_claimed: AtomicBool,
+    /// Monotonic epoch for `next_timer_ns`.
+    epoch: Instant,
+    /// Earliest armed timer deadline as nanoseconds since `epoch`, or `u64::MAX` when
+    /// `timers` is empty. Lets `poll_nonblocking()` detect due inet timers in 1 relaxed load.
+    next_timer_ns: std::sync::atomic::AtomicU64,
+    /// Serializes non-blocking scheduler-side `epoll_wait(0)` / `kevent(0)` peeks on this shard
+    /// so concurrent schedulers never herd on the same kernel queue fd.
     nonblock_polling: AtomicBool,
-    /// Set by `signal_wake()` before writing to `wake_writer`, cleared by `platform::run`
-    /// right before `expire_timers()` (and under the `timers` lock by `poll_nonblocking`
-    /// when a consumed `WAKE_TOKEN` leaves no future timers). Lets `poll_nonblocking()`
-    /// yield immediately to reduce stealing the `EPOLLONESHOT` `WAKE_TOKEN` from
-    /// `beamrt-io`; any concurrent race where `poll_nonblocking()` still dequeues
-    /// `WAKE_TOKEN` is covered by its re-signal fallback.
-    #[cfg(target_os = "linux")]
+    /// Set by `signal_wake()` before writing to `wake_writer`, cleared right before
+    /// `expire_timers()`. Lets `poll_nonblocking()` avoid stealing `WAKE_TOKEN` from a
+    /// sleeping poller thread while a wake is pending.
     wake_pending: AtomicBool,
 }
 
 const WAKE_TOKEN: u64 = u64::MAX;
 static POLLERS: OnceLock<Result<Box<[Poller]>, io::Error>> = OnceLock::new();
+/// Set by `scheduler::start()` when scheduler threads are running and `BEAMRT_IO_POLLERS`
+/// does not explicitly request legacy dedicated `beamrt-io` threads.
+static INTEGRATED_ENABLED: AtomicBool = AtomicBool::new(false);
 /// Cross-shard count of active watched fds + armed timers + in-flight deliveries across
 /// all live `POLLERS` shards. Cache-line padded to avoid false sharing with `POLLERS`.
 /// Gives `may_deliver()` a lock-free, atomic cross-shard check with zero snapshot window
@@ -147,11 +156,98 @@ impl Drop for DeliverGuard<'_> {
     }
 }
 
+/// Parses `BEAMRT_IO_POLLERS`:
+/// - `1..=8`: legacy dedicated `beamrt-io-*` thread mode with `N` shards (for ABBA/tuning).
+/// - unset or `0`: Go-`netpoll` integrated mode (0 dedicated `beamrt-io` threads, single
+///   shared kernel queue polled directly by idle/busy schedulers).
+fn explicit_poller_count() -> Option<usize> {
+    std::env::var("BEAMRT_IO_POLLERS")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .filter(|&n| n > 0)
+        .map(|n| n.clamp(1, 8))
+}
+
+/// Called by `scheduler::start()` before spawning scheduler threads to opt into Go-`netpoll`
+/// integrated polling when `BEAMRT_IO_POLLERS` is unset or `0`.
+///
+/// Eagerly initializes the single shared kernel queue fd (with 0 dedicated OS threads) so an
+/// idle scheduler can immediately claim `netpoll_claimed` before any external thread opens the
+/// first socket or inet timer.
+pub(crate) fn enable_integrated_mode() {
+    if explicit_poller_count().is_none() {
+        INTEGRATED_ENABLED.store(true, Ordering::SeqCst);
+        let _ = pollers();
+    }
+}
+
+#[cfg(test)]
+#[inline]
+pub(crate) fn is_integrated() -> bool {
+    POLLERS
+        .get()
+        .and_then(|r| r.as_ref().ok())
+        .is_some_and(|shards| shards[0].integrated)
+}
+
+#[inline]
+pub(crate) fn needs_busy_poll() -> bool {
+    let Some(Ok(shards)) = POLLERS.get() else {
+        return false;
+    };
+    let p = &shards[0];
+    p.integrated && !p.netpoll_claimed.load(Ordering::Relaxed) && may_deliver()
+}
+
+/// Attempts to claim the sole blocking netpoller role for an idle scheduler.
+/// Returns `false` if not in integrated mode, if `POLLERS` failed to initialize,
+/// or if another scheduler is already netpolling.
+#[inline]
+pub(crate) fn try_claim_netpoller() -> bool {
+    let Some(Ok(shards)) = POLLERS.get() else {
+        return false;
+    };
+    let p = &shards[0];
+    if !p.integrated {
+        return false;
+    }
+    p.netpoll_claimed
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::Relaxed)
+        .is_ok()
+}
+
+#[inline]
+pub(crate) fn release_netpoller() {
+    if let Some(Ok(shards)) = POLLERS.get() {
+        shards[0].netpoll_claimed.store(false, Ordering::SeqCst);
+    }
+}
+
+/// Interrupts a scheduler parked inside `poll_blocking()` by writing `WAKE_TOKEN`.
+#[inline]
+pub(crate) fn break_netpoll() {
+    if let Some(Ok(shards)) = POLLERS.get() {
+        shards[0].signal_wake();
+    }
+}
+
+/// Blocks the calling idle scheduler directly in `epoll_wait` / `kevent` (up to `max_wait`,
+/// clamped by the earliest `io_poller` timer). Invokes `on_wake` immediately after the kernel
+/// wait returns (and after draining any `WAKE_TOKEN` while still holding `netpoll_claimed`)
+/// and BEFORE delivering ready events so woken Erlang processes enqueue onto this awake
+/// scheduler's local queue with zero `futex` hops.
+pub(crate) fn poll_blocking(max_wait: Option<Duration>, on_wake: impl FnOnce()) {
+    let Some(Ok(shards)) = POLLERS.get() else {
+        on_wake();
+        return;
+    };
+    let poller = &shards[0];
+    platform::poll_blocking(poller, poller.queue.as_raw_fd(), max_wait, on_wake);
+}
+
 fn poller_count() -> usize {
-    if let Ok(v) = std::env::var("BEAMRT_IO_POLLERS") {
-        if let Ok(n) = v.parse::<usize>() {
-            return n.clamp(1, 8);
-        }
+    if let Some(n) = explicit_poller_count() {
+        return n;
     }
     let schedulers = std::env::var("BEAMRT_SCHEDULERS")
         .ok()
@@ -161,17 +257,11 @@ fn poller_count() -> usize {
                 .map(|n| n.get())
                 .unwrap_or(4)
         });
-    // Cap default at 4 poller shards: on `BEAMRT_SCHEDULERS=2` this naturally yields 2 shards
-    // (real Cue Checkpoint #9 sweet spot: P=2 beat P=1 by +53.7% on /live and +44.0% on
-    // Combined, whereas forcing P=4 on 2 schedulers regressed /live -6.6% and Combined -9.7%),
-    // while 4+ scheduler hosts keep 4 shards (5-round ABBA at BEAMRT_SCHEDULERS=4 showed cap=4
-    // delivers 4,565 vs 3,000 MB/s (+52.2%) on 64 KiB streaming at a -8.7% trade-off on 64 B
-    // small frames). Override via BEAMRT_IO_POLLERS=1..8.
     schedulers.clamp(1, 4)
 }
 
 impl Poller {
-    fn new_with_tracking(tracked: bool) -> io::Result<Self> {
+    fn new_with_tracking(tracked: bool, integrated: bool) -> io::Result<Self> {
         let (wake_reader, wake_writer) = UnixStream::pair()?;
         wake_reader.set_nonblocking(true)?;
         wake_writer.set_nonblocking(true)?;
@@ -182,16 +272,59 @@ impl Poller {
             wake_reader,
             wake_writer,
             tracked,
-            #[cfg(target_os = "linux")]
+            integrated,
+            netpoll_claimed: AtomicBool::new(false),
+            epoch: Instant::now(),
+            next_timer_ns: std::sync::atomic::AtomicU64::new(u64::MAX),
             nonblock_polling: AtomicBool::new(false),
-            #[cfg(target_os = "linux")]
             wake_pending: AtomicBool::new(false),
         })
     }
 
     #[cfg(test)]
     fn new_unspawned() -> io::Result<Self> {
-        Self::new_with_tracking(false)
+        Self::new_with_tracking(false, false)
+    }
+
+    #[cfg(test)]
+    fn new_unspawned_integrated() -> io::Result<Self> {
+        let poller = Self::new_with_tracking(false, true)?;
+        let q = poller.queue.as_raw_fd();
+        let wake_fd = poller.wake_reader.as_raw_fd();
+        #[cfg(target_os = "linux")]
+        platform::arm_fd(q, wake_fd, false, Interest::Read.bit(), WAKE_TOKEN, true)?;
+        #[cfg(not(target_os = "linux"))]
+        platform::update(q, wake_fd, 0, Interest::Read.bit(), WAKE_TOKEN)?;
+        Ok(poller)
+    }
+
+    #[inline]
+    fn now_ns(&self) -> u64 {
+        self.epoch
+            .elapsed()
+            .as_nanos()
+            .min(u64::MAX as u128 - 1) as u64
+    }
+
+    #[inline]
+    fn deadline_ns(&self, at: Instant) -> u64 {
+        at.saturating_duration_since(self.epoch)
+            .as_nanos()
+            .min(u64::MAX as u128 - 1) as u64
+    }
+
+    #[inline]
+    fn sync_next_timer_ns(&self, timers: &BTreeMap<TimerKey, Waiter>) {
+        let ns = timers
+            .first_key_value()
+            .map_or(u64::MAX, |((at, _), _)| self.deadline_ns(*at));
+        self.next_timer_ns.store(ns, Ordering::Release);
+    }
+
+    #[inline]
+    fn has_due_timer(&self) -> bool {
+        let next = self.next_timer_ns.load(Ordering::Relaxed);
+        next != u64::MAX && self.now_ns() >= next
     }
 
     #[inline]
@@ -217,10 +350,35 @@ impl Poller {
 
 fn pollers() -> io::Result<&'static [Poller]> {
     let result = POLLERS.get_or_init(|| {
-        let count = poller_count();
+        let integrated = INTEGRATED_ENABLED.load(Ordering::SeqCst)
+            && explicit_poller_count().is_none();
+        let count = if integrated { 1 } else { poller_count() };
         let mut shards = Vec::with_capacity(count);
         for _ in 0..count {
-            let poller = Poller::new_with_tracking(true)?;
+            let poller = Poller::new_with_tracking(true, integrated)?;
+            #[cfg(target_os = "linux")]
+            if integrated {
+                // Level-triggered WAKE_TOKEN in integrated mode: non-blocking schedulers
+                // never drain `wake_reader` and never disarm it, so the sole blocking
+                // netpoller always observes and owns draining `WAKE_TOKEN`.
+                platform::arm_fd(
+                    poller.queue.as_raw_fd(),
+                    poller.wake_reader.as_raw_fd(),
+                    false,
+                    Interest::Read.bit(),
+                    WAKE_TOKEN,
+                    true,
+                )?;
+            } else {
+                platform::update(
+                    poller.queue.as_raw_fd(),
+                    poller.wake_reader.as_raw_fd(),
+                    0,
+                    Interest::Read.bit(),
+                    WAKE_TOKEN,
+                )?;
+            }
+            #[cfg(not(target_os = "linux"))]
             platform::update(
                 poller.queue.as_raw_fd(),
                 poller.wake_reader.as_raw_fd(),
@@ -231,18 +389,20 @@ fn pollers() -> io::Result<&'static [Poller]> {
             shards.push(poller);
         }
         let shards = shards.into_boxed_slice();
-        for idx in 0..count {
-            let name = if count == 1 {
-                "beamrt-io".to_string()
-            } else {
-                format!("beamrt-io-{idx}")
-            };
-            std::thread::Builder::new().name(name).spawn(move || {
-                if let Ok(shards) = POLLERS.wait() {
-                    let poller = &shards[idx];
-                    platform::run(poller, poller.queue.as_raw_fd());
-                }
-            })?;
+        if !integrated {
+            for idx in 0..count {
+                let name = if count == 1 {
+                    "beamrt-io".to_string()
+                } else {
+                    format!("beamrt-io-{idx}")
+                };
+                std::thread::Builder::new().name(name).spawn(move || {
+                    if let Ok(shards) = POLLERS.wait() {
+                        let poller = &shards[idx];
+                        platform::run(poller, poller.queue.as_raw_fd());
+                    }
+                })?;
+            }
         }
         Ok(shards)
     });
@@ -322,7 +482,6 @@ pub(crate) fn may_deliver() -> bool {
 /// the same epoll fd, a duplicate LT notification may occasionally return `true` even when
 /// `Driver::ready_persistent` drops it as already delivered; the caller simply re-checks
 /// its run queue once, which is benign and preserves lock-free wakeup safety.
-#[cfg(target_os = "linux")]
 pub(crate) fn poll_nonblocking(sched_id: usize) -> bool {
     if !may_deliver() {
         return false;
@@ -331,7 +490,8 @@ pub(crate) fn poll_nonblocking(sched_id: usize) -> bool {
         return false;
     };
     let poller = &shards[sched_id % shards.len()];
-    if poller.wake_pending.load(Ordering::Acquire) {
+    let blocking_waiter_present = !poller.integrated || poller.netpoll_claimed.load(Ordering::Acquire);
+    if blocking_waiter_present && poller.wake_pending.load(Ordering::Acquire) {
         return false;
     }
     if poller.nonblock_polling.swap(true, Ordering::Acquire) {
@@ -347,11 +507,6 @@ pub(crate) fn poll_nonblocking(sched_id: usize) -> bool {
     platform::poll_nonblocking(poller, poller.queue.as_raw_fd())
 }
 
-#[cfg(not(target_os = "linux"))]
-pub(crate) fn poll_nonblocking(_sched_id: usize) -> bool {
-    false
-}
-
 pub(crate) struct Timer {
     poller: &'static Poller,
     key: TimerKey,
@@ -359,15 +514,17 @@ pub(crate) struct Timer {
 
 impl Drop for Timer {
     fn drop(&mut self) {
-        let callback = self
+        let mut timers = self
             .poller
             .timers
             .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&self.key);
+            .unwrap_or_else(|e| e.into_inner());
+        let callback = timers.remove(&self.key);
         if callback.is_some() {
             self.poller.track_dec();
+            self.poller.sync_next_timer_ns(&timers);
         }
+        drop(timers);
         drop(callback);
     }
 }
@@ -385,16 +542,23 @@ impl Poller {
             .first_key_value()
             .is_none_or(|(earliest, _)| key < *earliest);
         timers.insert(key, Waiter::InetTimeout(driver, id));
+        self.sync_next_timer_ns(&timers);
         self.track_inc();
         drop(timers);
         if wake {
             self.signal_wake();
         }
+        if self.tracked
+            && self.integrated
+            && !self.netpoll_claimed.load(Ordering::SeqCst)
+            && !crate::scheduler::on_normal_scheduler()
+        {
+            crate::scheduler::wake_for_netpoll();
+        }
         Timer { poller: self, key }
     }
 
     fn signal_wake(&self) {
-        #[cfg(target_os = "linux")]
         self.wake_pending.store(true, Ordering::Release);
         // A full wake buffer already has a notification waiting.
         let mut stream = &self.wake_writer;
@@ -406,17 +570,68 @@ impl Poller {
         }
     }
 
+    /// Drains all buffered bytes from `wake_reader` and re-arms `WAKE_TOKEN` when the
+    /// wake descriptor uses one-shot semantics (legacy Linux `EPOLLONESHOT` and kqueue).
+    /// In integrated mode this is called ONLY by the thread holding `netpoll_claimed`.
+    fn drain_wake(&self) {
+        let mut stream = &self.wake_reader;
+        let mut buf = [0u8; 512];
+        loop {
+            match stream.read(&mut buf) {
+                Ok(n) if n > 0 => continue,
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                _ => break,
+            }
+        }
+        #[cfg(target_os = "linux")]
+        if self.integrated {
+            // Integrated Linux registers `WAKE_TOKEN` level-triggered (persistent),
+            // so draining `wake_reader` is sufficient without an extra `epoll_ctl`.
+            return;
+        }
+        let read = Interest::Read.bit();
+        let _ = platform::update(
+            self.queue.as_raw_fd(),
+            stream.as_raw_fd(),
+            read,
+            read,
+            WAKE_TOKEN,
+        );
+    }
+
     // Reuse the lock taken for expiration to inspect the next deadline. A timer
     // registered after this snapshot still wakes the poller if it is earliest.
     fn expire_timers(&self) -> Option<Duration> {
         self.expire_timers_with_status(false).0
     }
 
+    /// Pops all timers expired at or before `now` WITHOUT running their callbacks yet,
+    /// returning `(next_deadline, expired_waiters, deliver_guard)`. Used by `poll_blocking`
+    /// so the waking scheduler can invoke `on_wake()` (clearing `sleeping` and releasing
+    /// `netpoll_claimed`) strictly BEFORE delivering callbacks.
+    fn take_expired_timers(&self) -> (Option<Instant>, Vec<Waiter>, Option<DeliverGuard<'_>>) {
+        let mut timers = self.timers.lock().unwrap_or_else(|e| e.into_inner());
+        let now = Instant::now();
+        let mut expired = Vec::new();
+        let mut deliver_guard = None;
+        while timers.first_key_value().is_some_and(|((at, _), _)| *at <= now) {
+            if deliver_guard.is_none() {
+                deliver_guard = Some(self.begin_deliver());
+            }
+            let (_, waiter) = timers.pop_first().expect("checked earliest timer");
+            self.track_dec();
+            expired.push(waiter);
+        }
+        self.sync_next_timer_ns(&timers);
+        let next = timers.first_key_value().map(|((at, _), _)| *at);
+        (next, expired, deliver_guard)
+    }
+
     // Returns `(next_deadline, delivered_any)`. When `clear_wake_if_empty` is true
     // on Linux and no future timers remain, clears `wake_pending` while still holding
     // `self.timers` so a concurrent `timeout_inet()` inserting a new timer after lock
     // release will always store `wake_pending = true` strictly afterwards.
-    fn expire_timers_with_status(&self, #[allow(unused_variables)] clear_wake_if_empty: bool) -> (Option<Duration>, bool) {
+    fn expire_timers_with_status(&self, clear_wake_if_empty: bool) -> (Option<Duration>, bool) {
         let now = Instant::now();
         let mut timers = self.timers.lock().unwrap_or_else(|e| e.into_inner());
         let mut deliver_guard = None;
@@ -430,12 +645,12 @@ impl Poller {
             waiter.deliver();
             timers = self.timers.lock().unwrap_or_else(|e| e.into_inner());
         }
+        self.sync_next_timer_ns(&timers);
         let delivered_any = deliver_guard.is_some();
         drop(deliver_guard);
         let next = timers
             .first_key_value()
             .map(|((at, _), _)| at.saturating_duration_since(Instant::now()));
-        #[cfg(target_os = "linux")]
         if clear_wake_if_empty && next.is_none() {
             self.wake_pending.store(false, Ordering::Release);
         }
@@ -521,6 +736,14 @@ impl Poller {
                 std::mem::swap(slot, new);
             }
         }
+        drop(state);
+        if self.tracked
+            && self.integrated
+            && !self.netpoll_claimed.load(Ordering::SeqCst)
+            && !crate::scheduler::on_normal_scheduler()
+        {
+            crate::scheduler::wake_for_netpoll();
+        }
         Ok(())
     }
 
@@ -580,23 +803,7 @@ impl Poller {
 
     fn ready(&self, token: u64, mask: u8) {
         if token == WAKE_TOKEN {
-            let mut stream = &self.wake_reader;
-            let mut buf = [0u8; 512];
-            loop {
-                match stream.read(&mut buf) {
-                    Ok(n) if n > 0 => continue,
-                    Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-                    _ => break,
-                }
-            }
-            let read = Interest::Read.bit();
-            let _ = platform::update(
-                self.queue.as_raw_fd(),
-                stream.as_raw_fd(),
-                read,
-                read,
-                WAKE_TOKEN,
-            );
+            self.drain_wake();
             return;
         }
         let _deliver_guard = self.begin_deliver();
@@ -888,14 +1095,29 @@ mod platform {
     }
 
     pub(super) fn poll_nonblocking(poller: &Poller, q: RawFd) -> bool {
+        let mut delivered_work = false;
+        if poller.has_due_timer() && poller.expire_timers_with_status(false).1 {
+            delivered_work = true;
+        }
         let mut events = [libc::epoll_event { events: 0, u64: 0 }; 32];
         let n = unsafe { libc::epoll_wait(q, events.as_mut_ptr(), events.len() as i32, 0) };
         if n <= 0 {
-            return false;
+            return delivered_work;
         }
-        let mut delivered_work = false;
         let mut saw_wake = false;
         for event in &events[..n as usize] {
+            if event.u64 == WAKE_TOKEN {
+                if poller.integrated {
+                    // Single-ownership invariant: in integrated mode only the blocking
+                    // netpoller holding `netpoll_claimed` drains `WAKE_TOKEN`. Because
+                    // `WAKE_TOKEN` is registered level-triggered in integrated mode,
+                    // skipping it leaves the unread wake byte intact for the netpoller.
+                    continue;
+                }
+                saw_wake = true;
+                poller.drain_wake();
+                continue;
+            }
             let flags = event.events as i32;
             let terminal = libc::EPOLLHUP | libc::EPOLLERR;
             let mut mask = 0;
@@ -908,11 +1130,7 @@ mod platform {
             if flags & terminal != 0 {
                 mask |= Interest::Error.bit();
             }
-            if event.u64 == WAKE_TOKEN {
-                saw_wake = true;
-            } else {
-                delivered_work = true;
-            }
+            delivered_work = true;
             poller.ready(event.u64, mask);
         }
         if saw_wake {
@@ -921,14 +1139,90 @@ mod platform {
                 delivered_work = true;
             }
             if next_timer.is_some() {
-                // Extreme concurrency fallback: `poll_nonblocking` was already inside
-                // `epoll_wait(0)` when `signal_wake()` fired and still dequeued the
+                // Legacy dedicated-poller concurrency fallback: `poll_nonblocking` was
+                // already inside `epoll_wait(0)` when `signal_wake()` fired and dequeued
                 // `EPOLLONESHOT` `WAKE_TOKEN` while a future timer remains armed.
-                // Re-signal so `beamrt-io` wakes up and recomputes its blocking timeout.
                 poller.signal_wake();
             }
+        } else if poller.has_due_timer() && poller.expire_timers_with_status(false).1 {
+            delivered_work = true;
         }
         delivered_work
+    }
+
+    pub(super) fn poll_blocking(
+        poller: &Poller,
+        q: RawFd,
+        max_wait: Option<Duration>,
+        on_wake: impl FnOnce(),
+    ) {
+        let mut events = [libc::epoll_event { events: 0, u64: 0 }; 64];
+        poller.wake_pending.store(false, Ordering::Release);
+        let (timer_deadline, expired, guard) = poller.take_expired_timers();
+        if !expired.is_empty() {
+            on_wake();
+            for waiter in expired {
+                waiter.deliver();
+            }
+            drop(guard);
+            return;
+        }
+        let timer_wait = timer_deadline.map(|at| at.saturating_duration_since(Instant::now()));
+        let wait = match (max_wait, timer_wait) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (Some(a), None) => Some(a),
+            (None, Some(b)) => Some(b),
+            (None, None) => None,
+        };
+        let timeout = wait.map_or(-1, |d| {
+            if d.is_zero() {
+                0
+            } else {
+                d.as_nanos().div_ceil(1_000_000).min(i32::MAX as u128) as i32
+            }
+        });
+        let n = unsafe { libc::epoll_wait(q, events.as_mut_ptr(), events.len() as i32, timeout) };
+        let mut saw_wake = false;
+        if n > 0 {
+            for event in &events[..n as usize] {
+                if event.u64 == WAKE_TOKEN {
+                    saw_wake = true;
+                    break;
+                }
+            }
+            if saw_wake {
+                // Drain `WAKE_TOKEN` strictly BEFORE `on_wake()` releases `netpoll_claimed`
+                // so a stale blocking poller can never drain a subsequent netpoller's wake.
+                poller.drain_wake();
+                poller.wake_pending.store(false, Ordering::Release);
+            }
+        }
+        // Mark this scheduler awake and release `netpoll_claimed` BEFORE delivering events so
+        // the first woken Erlang process enqueues onto our local queue with zero `futex` hops.
+        on_wake();
+        if n > 0 {
+            for event in &events[..n as usize] {
+                if event.u64 == WAKE_TOKEN {
+                    continue;
+                }
+                let flags = event.events as i32;
+                let terminal = libc::EPOLLHUP | libc::EPOLLERR;
+                let mut mask = 0;
+                if flags & (libc::EPOLLIN | libc::EPOLLRDHUP | terminal) != 0 {
+                    mask |= Interest::Read.bit();
+                }
+                if flags & (libc::EPOLLOUT | terminal) != 0 {
+                    mask |= Interest::Write.bit();
+                }
+                if flags & terminal != 0 {
+                    mask |= Interest::Error.bit();
+                }
+                poller.ready(event.u64, mask);
+            }
+        }
+        if saw_wake || timer_wait.is_some() || poller.has_due_timer() {
+            let _ = poller.expire_timers();
+        }
     }
 
     pub(super) fn run(poller: &Poller, q: RawFd) {
@@ -1036,9 +1330,145 @@ mod platform {
         Ok(())
     }
 
+    pub(super) fn poll_nonblocking(poller: &Poller, q: RawFd) -> bool {
+        let mut delivered_work = false;
+        if poller.has_due_timer() && poller.expire_timers_with_status(false).1 {
+            delivered_work = true;
+        }
+        let mut events: [libc::kevent; 32] = unsafe { std::mem::zeroed() };
+        let zero = libc::timespec {
+            tv_sec: 0,
+            tv_nsec: 0,
+        };
+        let n = unsafe {
+            libc::kevent(
+                q,
+                std::ptr::null(),
+                0,
+                events.as_mut_ptr(),
+                events.len() as i32,
+                &zero,
+            )
+        };
+        if n <= 0 {
+            return delivered_work;
+        }
+        let mut saw_wake = false;
+        for event in &events[..n as usize] {
+            let kind = event.filter;
+            if let Some(interest) = Interest::ALL.into_iter().find(|i| filter(*i) == kind) {
+                let token = event.udata as usize as u64;
+                if token == WAKE_TOKEN {
+                    if poller.integrated {
+                        // Single-ownership invariant: re-arm the one-shot kqueue filter
+                        // WITHOUT reading `wake_reader` so the unread wake byte remains
+                        // intact for the blocking netpoller.
+                        let read = Interest::Read.bit();
+                        let _ = update(
+                            q,
+                            poller.wake_reader.as_raw_fd(),
+                            read,
+                            read,
+                            WAKE_TOKEN,
+                        );
+                        continue;
+                    }
+                    saw_wake = true;
+                    poller.drain_wake();
+                    continue;
+                }
+                delivered_work = true;
+                poller.ready(token, interest.bit());
+            }
+        }
+        if saw_wake {
+            let (next_timer, expired_any) = poller.expire_timers_with_status(true);
+            if expired_any {
+                delivered_work = true;
+            }
+            if next_timer.is_some() {
+                poller.signal_wake();
+            }
+        } else if poller.has_due_timer() && poller.expire_timers_with_status(false).1 {
+            delivered_work = true;
+        }
+        delivered_work
+    }
+
+    pub(super) fn poll_blocking(
+        poller: &Poller,
+        q: RawFd,
+        max_wait: Option<Duration>,
+        on_wake: impl FnOnce(),
+    ) {
+        let mut events: [libc::kevent; 64] = unsafe { std::mem::zeroed() };
+        poller.wake_pending.store(false, Ordering::Release);
+        let (timer_deadline, expired, guard) = poller.take_expired_timers();
+        if !expired.is_empty() {
+            on_wake();
+            for waiter in expired {
+                waiter.deliver();
+            }
+            drop(guard);
+            return;
+        }
+        let timer_wait = timer_deadline.map(|at| at.saturating_duration_since(Instant::now()));
+        let wait = match (max_wait, timer_wait) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (Some(a), None) => Some(a),
+            (None, Some(b)) => Some(b),
+            (None, None) => None,
+        };
+        let timeout = wait.map(|d| libc::timespec {
+            tv_sec: d.as_secs() as libc::time_t,
+            tv_nsec: d.subsec_nanos().into(),
+        });
+        let n = unsafe {
+            libc::kevent(
+                q,
+                std::ptr::null(),
+                0,
+                events.as_mut_ptr(),
+                events.len() as i32,
+                timeout.as_ref().map_or(std::ptr::null(), |t| t),
+            )
+        };
+        let mut saw_wake = false;
+        if n > 0 {
+            for event in &events[..n as usize] {
+                let token = event.udata as usize as u64;
+                if token == WAKE_TOKEN {
+                    saw_wake = true;
+                    break;
+                }
+            }
+            if saw_wake {
+                poller.drain_wake();
+                poller.wake_pending.store(false, Ordering::Release);
+            }
+        }
+        on_wake();
+        if n > 0 {
+            for event in &events[..n as usize] {
+                let kind = event.filter;
+                if let Some(interest) = Interest::ALL.into_iter().find(|i| filter(*i) == kind) {
+                    let token = event.udata as usize as u64;
+                    if token == WAKE_TOKEN {
+                        continue;
+                    }
+                    poller.ready(token, interest.bit());
+                }
+            }
+        }
+        if saw_wake || timer_wait.is_some() || poller.has_due_timer() {
+            let _ = poller.expire_timers();
+        }
+    }
+
     pub(super) fn run(poller: &Poller, q: RawFd) {
         let mut events: [libc::kevent; 64] = unsafe { std::mem::zeroed() };
         loop {
+            poller.wake_pending.store(false, Ordering::Release);
             let timeout = poller.expire_timers().map(|d| libc::timespec {
                 tv_sec: d.as_secs() as libc::time_t,
                 tv_nsec: d.subsec_nanos().into(),
@@ -1497,6 +1927,141 @@ mod tests {
         assert!(
             !poller.wake_pending.load(Ordering::Acquire),
             "wake_pending must be cleared once no future timers remain"
+        );
+    }
+
+    #[test]
+    fn poll_blocking_invokes_on_wake_before_callback_and_breaks_on_signal_wake() {
+        let poller = std::sync::Arc::new(Poller::new_unspawned().unwrap());
+        let q = poller.queue.as_raw_fd();
+        let wake_fd = poller.wake_reader.as_raw_fd();
+        platform::update(q, wake_fd, 0, Interest::Read.bit(), WAKE_TOKEN).unwrap();
+
+        // 1. Ready fd: `on_wake` must run strictly BEFORE the watcher callback so that
+        //    the waking scheduler clears `sleeping` before `enqueue()` runs on its thread.
+        let (rx, mut tx) = UnixStream::pair().unwrap();
+        let rx_fd = rx.as_raw_fd();
+        let seq = std::sync::Arc::new(std::sync::Mutex::new(Vec::<&'static str>::new()));
+        let seq_cb = std::sync::Arc::clone(&seq);
+        poller
+            .watch(
+                rx_fd,
+                Interest::Read,
+                Box::new(move || {
+                    seq_cb.lock().unwrap().push("callback");
+                }),
+            )
+            .unwrap();
+        tx.write_all(b"x").unwrap();
+
+        let seq_wake = std::sync::Arc::clone(&seq);
+        platform::poll_blocking(
+            &poller,
+            q,
+            Some(Duration::from_millis(200)),
+            move || {
+                seq_wake.lock().unwrap().push("on_wake");
+            },
+        );
+        assert_eq!(
+            *seq.lock().unwrap(),
+            vec!["on_wake", "callback"],
+            "poll_blocking must invoke on_wake before delivering socket callbacks"
+        );
+        poller.stop(rx_fd);
+
+        // 2. Blocking wake break: signaling wake from another thread unblocks `poll_blocking`
+        //    promptly and still invokes `on_wake`.
+        let poller2 = std::sync::Arc::clone(&poller);
+        let t = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(15));
+            poller2.signal_wake();
+        });
+        let woke = std::sync::Arc::new(AtomicBool::new(false));
+        let woke_cb = std::sync::Arc::clone(&woke);
+        let t0 = Instant::now();
+        platform::poll_blocking(&poller, q, Some(Duration::from_secs(2)), move || {
+            woke_cb.store(true, Ordering::Release);
+        });
+        t.join().unwrap();
+        assert!(woke.load(Ordering::Acquire));
+        assert!(
+            t0.elapsed() < Duration::from_secs(1),
+            "signal_wake must break poll_blocking well before the 2s timeout"
+        );
+    }
+
+    #[test]
+    fn integrated_poll_nonblocking_fires_due_timer_even_without_wake_token() {
+        let poller = Poller::new_unspawned_integrated().unwrap();
+        let q = poller.queue.as_raw_fd();
+        // Empty poller with no due timer returns false.
+        assert!(!platform::poll_nonblocking(&poller, q));
+
+        let fired = std::sync::Arc::new(AtomicBool::new(false));
+        let fired_cb = std::sync::Arc::clone(&fired);
+        let key = (
+            Instant::now()
+                .checked_sub(Duration::from_millis(1))
+                .unwrap_or_else(Instant::now),
+            crate::scheduler::new_ref_id(),
+        );
+        {
+            let mut timers = poller.timers.lock().unwrap();
+            timers.insert(
+                key,
+                Waiter::Custom(Box::new(move || {
+                    fired_cb.store(true, Ordering::Release);
+                })),
+            );
+            poller.sync_next_timer_ns(&timers);
+        }
+        // With no WAKE_TOKEN pending (simulating continuous busy-scheduler polling),
+        // a due timer must fire immediately in `poll_nonblocking`.
+        assert!(
+            platform::poll_nonblocking(&poller, q),
+            "due timer must fire in poll_nonblocking even when epoll_wait/kevent returns 0"
+        );
+        assert!(fired.load(Ordering::Acquire));
+        assert_eq!(
+            poller.next_timer_ns.load(Ordering::Acquire),
+            u64::MAX,
+            "next_timer_ns must reset to u64::MAX after last timer fires"
+        );
+    }
+
+    #[test]
+    fn integrated_poll_nonblocking_never_drains_wake_and_blocking_drains_before_on_wake() {
+        let poller = Poller::new_unspawned_integrated().unwrap();
+        let q = poller.queue.as_raw_fd();
+        let wake_fd = poller.wake_reader.as_raw_fd();
+        let is_readable = || {
+            let mut pfd = libc::pollfd {
+                fd: wake_fd,
+                events: libc::POLLIN,
+                revents: 0,
+            };
+            unsafe { libc::poll(&mut pfd, 1, 0) == 1 && (pfd.revents & libc::POLLIN) != 0 }
+        };
+
+        poller.signal_wake();
+        assert!(is_readable());
+        // Non-blocking scheduler poll must NOT consume the wake byte in integrated mode.
+        assert!(!platform::poll_nonblocking(&poller, q));
+        assert!(
+            is_readable(),
+            "poll_nonblocking must leave WAKE_TOKEN unread for the blocking netpoller"
+        );
+
+        // Blocking netpoller must drain WAKE_TOKEN strictly BEFORE invoking `on_wake()`.
+        let readable_in_on_wake = std::sync::Arc::new(AtomicBool::new(true));
+        let flag = std::sync::Arc::clone(&readable_in_on_wake);
+        platform::poll_blocking(&poller, q, Some(Duration::from_millis(200)), move || {
+            flag.store(is_readable(), Ordering::Release);
+        });
+        assert!(
+            !readable_in_on_wake.load(Ordering::Acquire),
+            "poll_blocking must drain WAKE_TOKEN before on_wake() releases netpoll_claimed"
         );
     }
 }
