@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::net::UnixStream;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
@@ -113,6 +113,15 @@ pub(crate) struct Poller {
     /// True for shards owned by `POLLERS` (counted in `PENDING_WORK`); false for
     /// isolated `Poller::new_unspawned()` instances in unit tests.
     tracked: bool,
+    /// Serializes non-blocking scheduler-side `epoll_wait(0)` peeks on this shard so
+    /// concurrent idle schedulers never herd on the same epoll fd.
+    #[cfg(target_os = "linux")]
+    nonblock_polling: AtomicBool,
+    /// Set by `signal_wake()` before writing to `wake_writer`, cleared by `platform::run`
+    /// right before `expire_timers()`. Lets `poll_nonblocking()` yield immediately so it
+    /// never steals the `EPOLLONESHOT` `WAKE_TOKEN` from `beamrt-io`.
+    #[cfg(target_os = "linux")]
+    wake_pending: AtomicBool,
 }
 
 const WAKE_TOKEN: u64 = u64::MAX;
@@ -167,6 +176,10 @@ impl Poller {
             wake_reader,
             wake_writer,
             tracked,
+            #[cfg(target_os = "linux")]
+            nonblock_polling: AtomicBool::new(false),
+            #[cfg(target_os = "linux")]
+            wake_pending: AtomicBool::new(false),
         })
     }
 
@@ -288,6 +301,46 @@ pub(crate) fn may_deliver() -> bool {
     PENDING_WORK.load(Ordering::Acquire) > 0
 }
 
+/// Non-blocking scheduler-side I/O poll on the shard matching `sched_id`.
+///
+/// Called by an already-awake scheduler that has no local or stealable runnable processes
+/// before it spins or parks: ready socket events are delivered directly on the scheduler
+/// thread (`local == true`), pushing woken processes onto the scheduler's own local queue
+/// without an intermediate `beamrt-io -> futex_wake(sched)` hop.
+///
+/// Lock-free fast-path bailouts:
+/// - Returns `false` immediately (0 syscalls) when `PENDING_WORK == 0`, when `POLLERS` has
+///   not been initialized yet, or when another scheduler is already peeking the same shard.
+#[cfg(target_os = "linux")]
+pub(crate) fn poll_nonblocking(sched_id: usize) -> bool {
+    if !may_deliver() {
+        return false;
+    }
+    let Some(Ok(shards)) = POLLERS.get() else {
+        return false;
+    };
+    let poller = &shards[sched_id % shards.len()];
+    if poller.wake_pending.load(Ordering::Acquire) {
+        return false;
+    }
+    if poller.nonblock_polling.swap(true, Ordering::Acquire) {
+        return false;
+    }
+    struct Guard<'a>(&'a AtomicBool);
+    impl Drop for Guard<'_> {
+        fn drop(&mut self) {
+            self.0.store(false, Ordering::Release);
+        }
+    }
+    let _guard = Guard(&poller.nonblock_polling);
+    platform::poll_nonblocking(poller, poller.queue.as_raw_fd())
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn poll_nonblocking(_sched_id: usize) -> bool {
+    false
+}
+
 pub(crate) struct Timer {
     poller: &'static Poller,
     key: TimerKey,
@@ -324,16 +377,22 @@ impl Poller {
         self.track_inc();
         drop(timers);
         if wake {
-            // A full wake buffer already has a notification waiting.
-            let mut stream = &self.wake_writer;
-            loop {
-                match stream.write(&[0]) {
-                    Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-                    _ => break,
-                }
-            }
+            self.signal_wake();
         }
         Timer { poller: self, key }
+    }
+
+    fn signal_wake(&self) {
+        #[cfg(target_os = "linux")]
+        self.wake_pending.store(true, Ordering::Release);
+        // A full wake buffer already has a notification waiting.
+        let mut stream = &self.wake_writer;
+        loop {
+            match stream.write(&[0]) {
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                _ => break,
+            }
+        }
     }
 
     // Reuse the lock taken for expiration to inspect the next deadline. A timer
@@ -803,9 +862,48 @@ mod platform {
         }
     }
 
+    pub(super) fn poll_nonblocking(poller: &Poller, q: RawFd) -> bool {
+        let mut events = [libc::epoll_event { events: 0, u64: 0 }; 32];
+        let n = unsafe { libc::epoll_wait(q, events.as_mut_ptr(), events.len() as i32, 0) };
+        if n <= 0 {
+            return false;
+        }
+        let mut delivered_io = false;
+        let mut saw_wake = false;
+        for event in &events[..n as usize] {
+            let flags = event.events as i32;
+            let terminal = libc::EPOLLHUP | libc::EPOLLERR;
+            let mut mask = 0;
+            if flags & (libc::EPOLLIN | libc::EPOLLRDHUP | terminal) != 0 {
+                mask |= Interest::Read.bit();
+            }
+            if flags & (libc::EPOLLOUT | terminal) != 0 {
+                mask |= Interest::Write.bit();
+            }
+            if flags & terminal != 0 {
+                mask |= Interest::Error.bit();
+            }
+            if event.u64 == WAKE_TOKEN {
+                saw_wake = true;
+            } else {
+                delivered_io = true;
+            }
+            poller.ready(event.u64, mask);
+        }
+        if saw_wake && poller.expire_timers().is_some() {
+            // Extreme concurrency fallback: `poll_nonblocking` was already inside
+            // `epoll_wait(0)` when `signal_wake()` fired and still dequeued the
+            // `EPOLLONESHOT` `WAKE_TOKEN` while a future timer remains armed.
+            // Re-signal so `beamrt-io` wakes up and recomputes its blocking timeout.
+            poller.signal_wake();
+        }
+        delivered_io
+    }
+
     pub(super) fn run(poller: &Poller, q: RawFd) {
         let mut events = [libc::epoll_event { events: 0, u64: 0 }; 64];
         loop {
+            poller.wake_pending.store(false, Ordering::Release);
             let timeout = poller.expire_timers().map_or(-1, |d| {
                 d.as_nanos().div_ceil(1_000_000).min(i32::MAX as u128) as i32
             });
@@ -1223,5 +1321,84 @@ mod tests {
         assert!(!present);
         assert_eq!(active, counted);
         drop(rx);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn poll_nonblocking_delivers_ready_fd_synchronously_and_handles_empty_queue() {
+        let poller = Poller::new_unspawned().unwrap();
+        let (mut tx, rx) = UnixStream::pair().unwrap();
+        rx.set_nonblocking(true).unwrap();
+        let fd = rx.as_raw_fd();
+
+        let caller_tid = std::thread::current().id();
+        let fired_on = std::sync::Arc::new(Mutex::new(None));
+        let fired_on_cb = std::sync::Arc::clone(&fired_on);
+        poller
+            .watch(
+                fd,
+                Interest::Read,
+                Box::new(move || {
+                    *fired_on_cb.lock().unwrap() = Some(std::thread::current().id());
+                }),
+            )
+            .unwrap();
+
+        // Nothing readable yet: non-blocking poll returns false without blocking.
+        assert!(!platform::poll_nonblocking(&poller, poller.queue.as_raw_fd()));
+        assert!(fired_on.lock().unwrap().is_none());
+
+        // Write a byte and poll non-blocking: callback must fire synchronously on caller thread.
+        tx.write_all(b"x").unwrap();
+        assert!(platform::poll_nonblocking(&poller, poller.queue.as_raw_fd()));
+        assert_eq!(*fired_on.lock().unwrap(), Some(caller_tid));
+
+        // One-shot watch is consumed; subsequent non-blocking poll returns false.
+        assert!(!platform::poll_nonblocking(&poller, poller.queue.as_raw_fd()));
+        poller.stop(fd);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn poll_nonblocking_never_starves_timer_poller_wake_token() {
+        // Ensure timer_poller() (shard 0) is started and enters blocking epoll_wait(-1).
+        let poller = timer_poller().unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+
+        let fired = std::sync::Arc::new(AtomicBool::new(false));
+        let fired_cb = std::sync::Arc::clone(&fired);
+        let key = (
+            Instant::now() + Duration::from_millis(20),
+            crate::scheduler::new_ref_id(),
+        );
+        {
+            let mut timers = poller.timers.lock().unwrap_or_else(|e| e.into_inner());
+            let wake = timers
+                .first_key_value()
+                .is_none_or(|(earliest, _)| key < *earliest);
+            timers.insert(
+                key,
+                Waiter::Custom(Box::new(move || {
+                    fired_cb.store(true, Ordering::Release);
+                })),
+            );
+            poller.track_inc();
+            drop(timers);
+            if wake {
+                poller.signal_wake();
+            }
+        }
+
+        // Aggressively hammer poll_nonblocking(0) while the 20 ms timer is pending:
+        // must never steal WAKE_TOKEN and leave beamrt-io-0 stuck in epoll_wait(-1).
+        let deadline = Instant::now() + Duration::from_millis(500);
+        while !fired.load(Ordering::Acquire) && Instant::now() < deadline {
+            let _ = poll_nonblocking(0);
+            std::thread::yield_now();
+        }
+        assert!(
+            fired.load(Ordering::Acquire),
+            "20 ms timer on timer_poller() must fire within 500 ms even under continuous poll_nonblocking(0)"
+        );
     }
 }
