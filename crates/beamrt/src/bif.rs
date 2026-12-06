@@ -746,13 +746,48 @@ struct RevState {
     acc: Eterm,
 }
 fn b_reverse2(p: &mut Process, a: &[Eterm]) -> BifResult {
-    let mut st = take_trap::<RevState>(p, BIF_REVERSE)
-        .map(|b| *b)
-        .unwrap_or(RevState {
+    let mut st = if p.trap.is_none() {
+        if a[0].is_nil() {
+            return Ok(a[1]);
+        }
+        RevState {
             cur: a[0],
             acc: a[1],
-        });
-    let mut steps = 0;
+        }
+    } else {
+        take_trap::<RevState>(p, BIF_REVERSE)
+            .map(|b| *b)
+            .unwrap_or(RevState {
+                cur: a[0],
+                acc: a[1],
+            })
+    };
+    let mut steps = 0usize;
+    // Fast path: write cons cells directly onto the young heap without per-element
+    // `make_cons` / `budget_chunk` calls; fall through to the overflow/trapping loop
+    // only when young space runs low.
+    let mut top = p.ctx.heap_top;
+    let limit = p.ctx.heap_limit;
+    while st.cur.is_cons() && (limit as usize).saturating_sub(top as usize) >= 16 {
+        let cell = top;
+        // SAFETY: `limit - top >= 16` guarantees two writable words on the young heap.
+        unsafe {
+            top = top.add(2);
+            *cell = st.cur.head().0;
+            *cell.add(1) = st.acc.0;
+        }
+        st.acc = Eterm::make_cons(cell);
+        st.cur = st.cur.tail();
+        steps += 1;
+        if steps.is_multiple_of(ELEMS_PER_RED) {
+            p.ctx.heap_top = top;
+            charge(p, 1);
+            if p.ctx.reds_left <= 0 && st.cur.is_cons() {
+                return Err(set_trap(p, BIF_REVERSE, st));
+            }
+        }
+    }
+    p.ctx.heap_top = top;
     while st.cur.is_cons() {
         st.acc = heap::make_cons(p, st.cur.head(), st.acc);
         st.cur = st.cur.tail();
