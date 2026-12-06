@@ -113,6 +113,7 @@ pub fn inline_sites_with_rec(
     rec: &beamc_core::opt::util::BitSet,
 ) -> Vec<InlineSitePlan> {
     let nf = p.functions.len();
+    debug_assert_eq!(rec.words.len(), nf.div_ceil(64));
     let mut ncallers = vec![0u32; nf];
     let mut has_other_ref = vec![false; nf];
     // Fuse per-function size, specializability, NIF-load check, and direct/address-taken
@@ -607,7 +608,8 @@ pub fn sroa_returns_with_rec(
     for (fi, entry) in cand_arities.into_iter().enumerate() {
         if let Some((size, arity)) = entry {
             // Well-formed SSA has `fid == fi < nf`; keep the bounds guard without a debug panic
-            // so malformed inputs reach `wf_check_par` cleanly (consistent with `type_infer.rs`).
+            // so `wf_check_par`'s `Err` can be reported cleanly instead of panicking in debug
+            // builds first (consistent with `type_infer.rs`).
             let fid = p.functions[fi].id.0 as usize;
             if fid < nf {
                 cand_slot[fid] = cands.len() as u32;
