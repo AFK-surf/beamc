@@ -268,6 +268,31 @@ pub fn compile_beams_timed_with_func_masks(
     func_masks: Option<&[Option<Vec<bool>>]>,
     t: &mut Timings,
 ) -> Result<BuildOutput, CompileError> {
+    compile_beams_timed_with_func_masks_and_decoded(
+        raw,
+        target,
+        use_oracle,
+        cache,
+        defer_on_load,
+        emit_cabi_wrappers,
+        func_masks,
+        None,
+        t,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn compile_beams_timed_with_func_masks_and_decoded(
+    raw: &[&[u8]],
+    target: Target,
+    use_oracle: bool,
+    cache: Option<&cas::Cas>,
+    defer_on_load: bool,
+    emit_cabi_wrappers: bool,
+    func_masks: Option<&[Option<Vec<bool>>]>,
+    predecoded: Option<Vec<BeamModule>>,
+    t: &mut Timings,
+) -> Result<BuildOutput, CompileError> {
     let (out, flushes) = compile_beams_deferred(
         raw,
         target,
@@ -276,6 +301,7 @@ pub fn compile_beams_timed_with_func_masks(
         defer_on_load,
         emit_cabi_wrappers,
         func_masks,
+        predecoded,
         t,
     )?;
     for h in flushes {
@@ -355,6 +381,7 @@ fn compile_beams_deferred(
     defer_on_load: bool,
     emit_cabi_wrappers: bool,
     func_masks: Option<&[Option<Vec<bool>>]>,
+    predecoded: Option<Vec<BeamModule>>,
     t: &mut Timings,
 ) -> Result<(BuildOutput, Vec<std::thread::JoinHandle<()>>), CompileError> {
     let fbip_path = fbip_stats_path(cache.is_some())?;
@@ -366,8 +393,8 @@ fn compile_beams_deferred(
         let c = c.clone();
         std::thread::spawn(move || backend_cache::BackendPacks::load(&c))
     });
-    let front_packs = (use_oracle && cache.is_some()).then(|| {
-        let c = cache.unwrap().clone();
+    let front_packs = cache.filter(|_| use_oracle).map(|c| {
+        let c = c.clone();
         std::thread::spawn(move || {
             std::thread::scope(|s| {
                 let v3 = s.spawn(|| cas::Pack::load(&c, v3_cache::V3_PACK));
@@ -380,7 +407,7 @@ fn compile_beams_deferred(
         })
     });
     let (beam, reflection, pruned_functions) =
-        module_reflection::decode_with_func_masks(raw, func_masks)?;
+        module_reflection::decode_with_func_masks(raw, func_masks, predecoded)?;
     let on_load_sources = defer_on_load
         .then(|| otp_boot::source_digests(&beam, raw))
         .transpose()?;
@@ -541,28 +568,12 @@ fn compile_beams_deferred(
     ))
 }
 
-/// Drop private code unreachable from a closed executable's entry points.
-/// Run after V3 witnesses have been consumed and before allocating registers.
-fn prune_unreachable_functions(prog: &mut SsaProgram, beam: &beam::BeamProgram) {
-    use beamc_core::opt::util::BitSet;
-    use beamc_core::ssa::{FuncId, SsaInstr, SsaTerm};
-    use std::collections::HashSet;
-
+/// Extract `MakeFun` targets (address-taken) and direct call edges per function in a single
+/// parallel pass. Must stay aligned with `beamc_core::opt::callgraph::{address_taken, callees}`.
+fn scan_function_reachability(prog: &SsaProgram) -> Vec<(Vec<u32>, Vec<u32>)> {
+    use beamc_core::ssa::{SsaInstr, SsaTerm};
     let nf = prog.functions.len();
-    let mut live = BitSet::new(nf);
-    for (_, _, _, id) in &prog.exports {
-        if (id.0 as usize) < nf {
-            live.insert(id.0 as usize);
-        }
-    }
-    for id in &prog.on_load {
-        if (id.0 as usize) < nf {
-            live.insert(id.0 as usize);
-        }
-    }
-
-    // Extract MakeFun targets (address-taken) and direct call edges in a single parallel pass.
-    let scanned = pipeline::par_map(&prog.functions, |_, fun| {
+    pipeline::par_map(&prog.functions, |_, fun| {
         let mut made: Vec<u32> = Vec::new();
         let mut callees: Vec<u32> = Vec::new();
         for block in &fun.blocks {
@@ -584,7 +595,30 @@ fn prune_unreachable_functions(prog: &mut SsaProgram, beam: &beam::BeamProgram) 
             }
         }
         (made, callees)
-    });
+    })
+}
+
+/// Drop private code unreachable from a closed executable's entry points.
+/// Run after V3 witnesses have been consumed and before allocating registers.
+fn prune_unreachable_functions(prog: &mut SsaProgram, beam: &beam::BeamProgram) {
+    use beamc_core::opt::util::BitSet;
+    use beamc_core::ssa::{FuncId, SsaInstr, SsaTerm};
+    use std::collections::HashSet;
+
+    let nf = prog.functions.len();
+    let mut live = BitSet::new(nf);
+    for (_, _, _, id) in &prog.exports {
+        if (id.0 as usize) < nf {
+            live.insert(id.0 as usize);
+        }
+    }
+    for id in &prog.on_load {
+        if (id.0 as usize) < nf {
+            live.insert(id.0 as usize);
+        }
+    }
+
+    let scanned = scan_function_reachability(prog);
     for (made, _) in &scanned {
         for &callee in made {
             live.insert(callee as usize);
@@ -1209,7 +1243,7 @@ mod reachability_tests {
         mask[0] = true;
 
         let (prog, reflections, pruned) =
-            module_reflection::decode_with_func_masks(&[raw.as_slice()], Some(&[Some(mask)]))
+            module_reflection::decode_with_func_masks(&[raw.as_slice()], Some(&[Some(mask)]), None)
                 .expect("decode_with_func_masks must succeed");
         assert!(pruned > 0);
         assert_eq!(prog.modules.len(), 1);
@@ -1795,11 +1829,39 @@ pub fn compile_beams_cas_timed_with_func_masks(
     func_masks: Option<&[Option<Vec<bool>>]>,
     t: &mut Timings,
 ) -> Result<(Vec<u8>, CacheSummary), String> {
+    compile_beams_cas_timed_with_func_masks_and_decoded(
+        raw,
+        target,
+        use_oracle,
+        cache,
+        program_salt,
+        emit_cabi_wrappers,
+        func_masks,
+        None,
+        t,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn compile_beams_cas_timed_with_func_masks_and_decoded(
+    raw: &[&[u8]],
+    target: Target,
+    use_oracle: bool,
+    cache: &cas::Cas,
+    program_salt: &[u8],
+    emit_cabi_wrappers: bool,
+    func_masks: Option<&[Option<Vec<bool>>]>,
+    predecoded: Option<Vec<BeamModule>>,
+    t: &mut Timings,
+) -> Result<(Vec<u8>, CacheSummary), String> {
     fbip_stats_path(true).map_err(|e| e.message)?;
     let mut salted = program_salt.to_vec();
     encode_func_masks_salt(func_masks, &mut salted);
     let program_key = program_cache_key(raw, target, emit_cabi_wrappers, &salted);
     if let Some(bytes) = cache.get_checked(&program_key) {
+        if let Some(pre) = predecoded {
+            drop_in_background(pre);
+        }
         t.mark("cas.program_lookup");
         return Ok((
             bytes,
@@ -1818,6 +1880,7 @@ pub fn compile_beams_cas_timed_with_func_masks(
         false,
         emit_cabi_wrappers,
         func_masks,
+        predecoded,
         t,
     )
     .map_err(|e| {
@@ -2216,5 +2279,148 @@ mod pre_treeshake_cas_tests {
         let mut x = base_inputs();
         x.native_inputs = true;
         assert_ne!(k_base, pre_treeshake_cache_key(&x));
+    }
+
+    #[test]
+    fn prune_unreachable_functions_matches_core_callgraph() {
+        use beamc_core::opt::callgraph;
+        use beamc_core::ssa::{BlockId, CallConv, FuncId, SsaBlock, SsaFunction, SsaInstr, SsaTerm, ValId, ValType};
+        use std::collections::BTreeSet;
+
+        let mk_fun = |id: u32, fun_atom: u32, instrs: Vec<SsaInstr>, term: SsaTerm, nvals: usize| {
+            SsaFunction {
+                id: FuncId(id),
+                mod_atom: 0,
+                fun_atom,
+                arity: 0,
+                conv: CallConv::Boxed,
+                param_types: Vec::new(),
+                ret_types: vec![ValType::Term],
+                blocks: vec![SsaBlock {
+                    id: BlockId(0),
+                    params: Vec::new(),
+                    instrs,
+                    term,
+                }],
+                val_types: vec![ValType::Term; nvals],
+            }
+        };
+
+        let prog = SsaProgram {
+            atom_table: vec![
+                "m".into(),
+                "entry".into(),
+                "direct".into(),
+                "tail".into(),
+                "closure".into(),
+                "dead".into(),
+            ],
+            functions: vec![
+                // f0 (exported): MakeFun(f3), CallDirect(f1), TailCallDirect(f2)
+                mk_fun(
+                    0,
+                    1,
+                    vec![
+                        SsaInstr::MakeFun {
+                            dst: ValId(0),
+                            callee: FuncId(3),
+                            free: Vec::new(),
+                        },
+                        SsaInstr::CallDirect {
+                            dsts: vec![ValId(1)],
+                            callee: FuncId(1),
+                            args: Vec::new(),
+                            exc: None,
+                        },
+                    ],
+                    SsaTerm::TailCallDirect {
+                        callee: FuncId(2),
+                        args: Vec::new(),
+                    },
+                    2,
+                ),
+                // f1: returns const
+                mk_fun(
+                    1,
+                    2,
+                    vec![SsaInstr::ConstSmall {
+                        dst: ValId(0),
+                        val: 1,
+                    }],
+                    SsaTerm::Return(vec![ValId(0)]),
+                    1,
+                ),
+                // f2: tail-calls f1
+                mk_fun(
+                    2,
+                    3,
+                    Vec::new(),
+                    SsaTerm::TailCallDirect {
+                        callee: FuncId(1),
+                        args: Vec::new(),
+                    },
+                    0,
+                ),
+                // f3: address-taken closure
+                mk_fun(
+                    3,
+                    4,
+                    vec![SsaInstr::ConstSmall {
+                        dst: ValId(0),
+                        val: 3,
+                    }],
+                    SsaTerm::Return(vec![ValId(0)]),
+                    1,
+                ),
+                // f4: unreachable dead function
+                mk_fun(
+                    4,
+                    5,
+                    vec![SsaInstr::ConstSmall {
+                        dst: ValId(0),
+                        val: 4,
+                    }],
+                    SsaTerm::Return(vec![ValId(0)]),
+                    1,
+                ),
+            ],
+            exports: vec![(0, 1, 0, FuncId(0))],
+            literals: Vec::new(),
+            on_load: Vec::new(),
+            records: Vec::new(),
+        };
+
+        let scanned = scan_function_reachability(&prog);
+        let core_addr = callgraph::address_taken(&prog);
+        let mut scan_addr = BTreeSet::new();
+        for (_, _, _, id) in &prog.exports {
+            if (id.0 as usize) < prog.functions.len() {
+                scan_addr.insert(id.0 as usize);
+            }
+        }
+        for id in &prog.on_load {
+            if (id.0 as usize) < prog.functions.len() {
+                scan_addr.insert(id.0 as usize);
+            }
+        }
+        for (made, _) in &scanned {
+            for &c in made {
+                scan_addr.insert(c as usize);
+            }
+        }
+        let core_addr_set: BTreeSet<usize> = (0..prog.functions.len())
+            .filter(|&i| core_addr.contains(i))
+            .collect();
+        assert_eq!(scan_addr, core_addr_set, "root set drifted from core callgraph::address_taken");
+
+        let all_core_callees = callgraph::callees(&prog);
+        for (i, core_list) in all_core_callees.iter().enumerate() {
+            let scan_callees: BTreeSet<u32> = scanned[i].1.iter().copied().collect();
+            let core_callees: BTreeSet<u32> = core_list.iter().copied().collect();
+            assert_eq!(
+                scan_callees, core_callees,
+                "direct callees for f{i} drifted from core callgraph::callees"
+            );
+        }
     }
 }

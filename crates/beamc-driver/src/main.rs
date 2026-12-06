@@ -11,13 +11,14 @@ use beamc_driver::link::{
 use beamc_driver::obj_elf::prune_executable_symbols;
 use beamc_driver::target::{host_target, BuildTarget, OperatingSystem};
 use beamc_driver::treeshake::{
-    collect_app_search_dirs_with_extra, resolve_keep_apps, tree_shake_beams, TreeShakeConfig,
+    collect_app_search_dirs_with_extra, resolve_keep_apps, tree_shake_beams_with_decoded,
+    TreeShakeConfig,
 };
 use beamc_driver::{
-    append_entry_glue_for_link, compile_beams_cas_timed_with_func_masks,
-    compile_beams_timed_with_func_masks, decode_beam, encode_func_masks_salt, entry_xentry_symbol,
-    pre_treeshake_cache_key, program_cache_key, should_emit_cabi_wrappers, write_object,
-    PreTreeShakeKeyInputs, Timings,
+    append_entry_glue_for_link, compile_beams_cas_timed_with_func_masks_and_decoded,
+    compile_beams_timed_with_func_masks_and_decoded, decode_beam, drop_in_background,
+    encode_func_masks_salt, entry_xentry_symbol, pre_treeshake_cache_key, program_cache_key,
+    should_emit_cabi_wrappers, write_object, PreTreeShakeKeyInputs, Timings,
 };
 
 const VERSION: &str = env!("BEAMC_VERSION");
@@ -339,6 +340,7 @@ fn main() {
         .map(|dir| Cas::open(dir).unwrap_or_else(|e| fail(format!("cache: {e}"))));
 
     let mut func_masks: Option<Vec<Option<Vec<bool>>>> = None;
+    let mut predecoded: Option<Vec<beamc_core::beam::BeamModule>> = None;
     let mut pre_ts_key: Option<beamc_driver::cas::CacheKey> = None;
     let mut pre_ts_hit: Option<(Vec<u8>, String)> = None;
     if do_tree_shake {
@@ -400,7 +402,7 @@ fn main() {
             pre_ts_key = Some(key);
         }
         if pre_ts_hit.is_none() {
-            let report = tree_shake_beams(
+            let (report, kept_beams) = tree_shake_beams_with_decoded(
                 &slices,
                 &TreeShakeConfig {
                     roots,
@@ -412,6 +414,7 @@ fn main() {
             )
             .unwrap_or_else(|e| fail(format!("tree-shake error [{}]: {}", e.stage, e.message)));
             slices = report.kept_indices.iter().map(|&idx| slices[idx]).collect();
+            predecoded = Some(kept_beams);
             if prune_functions && report.pruned_functions > 0 {
                 func_masks = Some(report.kept_funcs);
             }
@@ -489,10 +492,13 @@ fn main() {
                     let cached = cas.get_checked(&exe_key);
                     timings.mark("cas.exe_object_lookup");
                     if let Some((&flag, bytes)) = cached.as_deref().and_then(<[u8]>::split_first) {
+                        if let Some(pre) = predecoded.take() {
+                            drop_in_background(pre);
+                        }
                         exports_nifs = flag != 0;
                         (bytes.to_vec(), "cas exe-object-hit".to_string())
                     } else {
-                        let built = compile_beams_timed_with_func_masks(
+                        let built = compile_beams_timed_with_func_masks_and_decoded(
                             &slices,
                             core_target,
                             use_oracle,
@@ -500,6 +506,7 @@ fn main() {
                             defer_on_load,
                             emit_cabi_wrappers,
                             func_masks.as_deref(),
+                            predecoded.take(),
                             &mut timings,
                         )
                         .unwrap_or_else(|e| fail(format!("compile error [{}]: {}", e.stage, e.message)));
@@ -527,7 +534,7 @@ fn main() {
                         (bytes, "cas irc-per-function".to_string())
                     }
                 } else {
-                    let (bytes, summary) = compile_beams_cas_timed_with_func_masks(
+                    let (bytes, summary) = compile_beams_cas_timed_with_func_masks_and_decoded(
                         &slices,
                         core_target,
                         use_oracle,
@@ -535,6 +542,7 @@ fn main() {
                         &salt,
                         emit_cabi_wrappers,
                         func_masks.as_deref(),
+                        predecoded.take(),
                         &mut timings,
                     )
                     .unwrap_or_else(|e| fail(e));
@@ -558,7 +566,7 @@ fn main() {
                 }
             }
             None => {
-                let built = compile_beams_timed_with_func_masks(
+                let built = compile_beams_timed_with_func_masks_and_decoded(
                     &slices,
                     core_target,
                     use_oracle,
@@ -566,6 +574,7 @@ fn main() {
                     defer_on_load,
                     emit_cabi_wrappers,
                     func_masks.as_deref(),
+                    predecoded.take(),
                     &mut timings,
                 )
                 .unwrap_or_else(|e| fail(format!("compile error [{}]: {}", e.stage, e.message)));

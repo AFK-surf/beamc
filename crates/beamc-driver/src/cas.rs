@@ -260,8 +260,17 @@ pub fn hex(d: &[u8]) -> String {
 // Keys.
 // ---------------------------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct CacheKey(pub [u8; 32]);
+
+impl std::hash::Hash for CacheKey {
+    #[inline]
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        // Write the raw 32-byte digest directly without a length prefix so
+        // `CacheKeyHasher::write` always receives the first 8 digest bytes.
+        state.write(&self.0);
+    }
+}
 
 impl CacheKey {
     pub fn hex(&self) -> String {
@@ -943,5 +952,19 @@ mod tests {
         let p = Pack::load(&cas, "t");
         assert_eq!(p.segments(), 0);
         assert!(p.get(&key(1)).is_none() && p.get(&key(2)).is_none());
+    }
+
+    #[test]
+    fn cache_key_hasher_distinct_keys() {
+        use std::hash::BuildHasher;
+
+        let bh = CacheKeyBuildHasher;
+        let k1 = key(1);
+        let k2 = key(2);
+        let k3 = CacheKey([0x42; 32]);
+        assert_eq!(bh.hash_one(k1), bh.hash_one(key(1)));
+        assert_ne!(bh.hash_one(k1), bh.hash_one(k2));
+        assert_ne!(bh.hash_one(k1), bh.hash_one(k3));
+        assert_eq!(bh.hash_one(k3), u64::from_ne_bytes([0x42; 8]));
     }
 }

@@ -22,7 +22,7 @@
 //! The whole-program steps (lift, oracle inference, the facts certificate — a worklist since
 //! Track 8B —, inlining, SROA / Dual ABI planning) run sequentially and are timed.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::Instant;
 
@@ -188,22 +188,38 @@ pub fn par_map<T: Sync, R: Send>(items: &[T], f: impl Fn(usize, &T) -> R + Sync)
     if threads <= 1 {
         return items.iter().enumerate().map(|(i, x)| f(i, x)).collect();
     }
+    let chunk = if n >= threads * 128 {
+        64
+    } else if n >= threads * 32 {
+        16
+    } else {
+        1
+    };
     let cursor = AtomicUsize::new(0);
-    let parts: Mutex<Vec<(usize, R)>> = Mutex::new(Vec::with_capacity(n));
+    let chunks: Mutex<Vec<(usize, Vec<R>)>> = Mutex::new(Vec::with_capacity(n.div_ceil(chunk)));
     beamc_oracle::parallel::broadcast(threads, &|| {
-                let mut local = Vec::new();
-                loop {
-                    let i = cursor.fetch_add(1, Ordering::Relaxed);
-                    if i >= n {
-                        break;
-                    }
-                    local.push((i, f(i, &items[i])));
-                }
-                parts.lock().unwrap().extend(local);
-            });
-    let mut parts = parts.into_inner().unwrap();
-    parts.sort_unstable_by_key(|(i, _)| *i);
-    parts.into_iter().map(|(_, r)| r).collect()
+        let mut local: Vec<(usize, Vec<R>)> = Vec::new();
+        loop {
+            let start = cursor.fetch_add(chunk, Ordering::Relaxed);
+            if start >= n {
+                break;
+            }
+            let end = (start + chunk).min(n);
+            let mut buf = Vec::with_capacity(end - start);
+            for (offset, item) in items[start..end].iter().enumerate() {
+                buf.push(f(start + offset, item));
+            }
+            local.push((start, buf));
+        }
+        chunks.lock().unwrap().extend(local);
+    });
+    let mut chunks = chunks.into_inner().unwrap();
+    chunks.sort_unstable_by_key(|(start, _)| *start);
+    let mut out = Vec::with_capacity(n);
+    for (_, buf) in chunks {
+        out.extend(buf);
+    }
+    out
 }
 
 /// Apply `f` to disjoint mutable chunks of `items` on the shared persistent worker pool.
@@ -336,7 +352,7 @@ fn empty_function() -> SsaFunction {
 }
 
 /// Functions per work item (amortizes the queue; small enough to balance giant functions).
-const CHUNK: usize = 16;
+const CHUNK: usize = 64;
 
 /// `par_scalar` runs ranges shorter than this sequentially, in place.
 const SMALL_RANGE: usize = 512;
@@ -445,29 +461,42 @@ fn par_scalar(
     let shells = Mutex::new(std::mem::take(&mut pool.shells));
     let total = Mutex::new(OptStats::default());
     {
-        // Build missing shells and refresh pooled ones (in parallel) before the run's
-        // function slices are lent to the workers.
+        // Refresh reused pooled shells and construct missing shells in parallel before the
+        // run's function slices are lent to the workers. Freshly built shells already match
+        // `ro` and do not need a redundant `refresh`.
         let ro: &OptRun = &*run;
         let need = threads;
-        let mut ready: Vec<Shell> = Vec::with_capacity(need);
+        let mut reused: Vec<Shell> = Vec::with_capacity(need);
         {
             let mut have = shells.lock().unwrap();
-            while ready.len() < need && !have.is_empty() {
+            while reused.len() < need && !have.is_empty() {
                 let k = have.len() - 1;
-                ready.push(have.swap_remove(k));
+                reused.push(have.swap_remove(k));
             }
         }
-        let missing = need - ready.len();
-        let builds: Vec<usize> = (0..missing).collect();
-        let mut built = par_map(&builds, |_, _| Shell::new(ro));
-        ready.append(&mut built);
-        let idx: Vec<usize> = (0..ready.len()).collect();
-        let ready_cells: Vec<Mutex<Shell>> = ready.into_iter().map(Mutex::new).collect();
-        par_map(&idx, |_, &k| ready_cells[k].lock().unwrap().refresh(ro));
-        *shells.lock().unwrap() = ready_cells
-            .into_iter()
-            .map(|m| m.into_inner().unwrap())
-            .collect();
+        let missing = need - reused.len();
+        let mut ready: Vec<Shell> = if reused.is_empty() {
+            let builds: Vec<usize> = (0..missing).collect();
+            par_map(&builds, |_, _| Shell::new(ro))
+        } else {
+            let reused_cells: Vec<Mutex<Shell>> = reused.into_iter().map(Mutex::new).collect();
+            let tasks: Vec<usize> = (0..need).collect();
+            let mut built: Vec<Option<Shell>> = par_map(&tasks, |_, &k| {
+                if k < reused_cells.len() {
+                    reused_cells[k].lock().unwrap().refresh(ro);
+                    None
+                } else {
+                    Some(Shell::new(ro))
+                }
+            });
+            let mut out: Vec<Shell> = reused_cells
+                .into_iter()
+                .map(|m| m.into_inner().unwrap())
+                .collect();
+            out.extend(built.drain(..).flatten());
+            out
+        };
+        *shells.lock().unwrap() = std::mem::take(&mut ready);
     }
     let mut items: Vec<Item<'_>> = Vec::new();
     {
@@ -481,7 +510,9 @@ fn par_scalar(
             .zip(es.chunks_mut(CHUNK))
         {
             let len = f.len();
-            items.push((base, f, v, e));
+            if skip.is_none() || (base..base + len).any(|i| !skipped(i)) {
+                items.push((base, f, v, e));
+            }
             base += len;
         }
     }
@@ -577,12 +608,43 @@ fn scalar_round_par(
     }
 }
 
+/// Cache-line padded atomic counter to prevent false sharing with adjacent flags.
+#[repr(align(64))]
+struct AlignedAtomicUsize(AtomicUsize);
+
 /// `wf::check_program` on all cores: `check_function` per function (first error in
 /// function order wins, as in the sequential check), then the whole-program part.
 pub fn wf_check_par(p: &SsaProgram) -> Result<(), CompileError> {
-    let idx: Vec<usize> = (0..p.functions.len()).collect();
-    for r in par_map(&idx, |_, &i| beamc_core::opt::wf::check_function(p, i)) {
-        r?;
+    let n = p.functions.len();
+    let threads = worker_threads().min(n);
+    if threads <= 1 || n < 256 {
+        for i in 0..n {
+            beamc_core::opt::wf::check_function(p, i)?;
+        }
+        return beamc_core::opt::wf::check_program_globals(p);
+    }
+    let cursor = AlignedAtomicUsize(AtomicUsize::new(0));
+    let min_err = AlignedAtomicUsize(AtomicUsize::new(usize::MAX));
+    let first_err: Mutex<Option<(usize, CompileError)>> = Mutex::new(None);
+    beamc_oracle::parallel::broadcast(threads, &|| loop {
+        let start = cursor.0.fetch_add(CHUNK, Ordering::Relaxed);
+        if start >= n || start >= min_err.0.load(Ordering::Relaxed) {
+            break;
+        }
+        let end = (start + CHUNK).min(n);
+        for i in start..end {
+            if let Err(e) = beamc_core::opt::wf::check_function(p, i) {
+                min_err.0.fetch_min(i, Ordering::Relaxed);
+                let mut guard = first_err.lock().unwrap();
+                if guard.as_ref().is_none_or(|(idx, _)| i < *idx) {
+                    *guard = Some((i, e));
+                }
+                return;
+            }
+        }
+    });
+    if let Some((_, e)) = first_err.into_inner().unwrap() {
+        return Err(e);
     }
     beamc_core::opt::wf::check_program_globals(p)
 }
@@ -835,15 +897,19 @@ fn v3_plan<'p>(run: &OptRun, pack: &'p crate::cas::Pack) -> V3Plan<'p> {
     let n = run.p.functions.len();
     let roles = v3_cache::SpecRoles::new(n, &run.specs);
     let id = crate::backend_cache::build_id();
-    let keys = par_map(&run.p.functions, |i, _| {
-        v3_cache::v3_key(&run.p, &run.fx, &run.specs, &roles, i, id)
+    let pairs = par_map(&run.p.functions, |i, _| {
+        let k = v3_cache::v3_key(&run.p, &run.fx, &run.specs, &roles, i, id);
+        (k, pack.get(&k))
     });
-    let raw: Vec<Option<&[u8]>> = keys.iter().map(|k| pack.get(k)).collect();
+    let mut keys = Vec::with_capacity(n);
+    let mut raw = Vec::with_capacity(n);
     let mut hit = BitSet::new(n);
-    for (i, r) in raw.iter().enumerate() {
+    for (i, (k, r)) in pairs.into_iter().enumerate() {
         if r.is_some() {
             hit.insert(i);
         }
+        keys.push(k);
+        raw.push(r);
     }
     V3Plan { keys, raw, hit }
 }
@@ -1000,16 +1066,43 @@ fn optimize_from_cached(
         finish_flags_par(&mut run, witness);
         t.mark("V3.finish");
         // The verified core's final checks run on every function, cached or not.
+        // Fuse `wf::check_function`, `verify_function`, and `soft_rt_ok_one` into a single
+        // allocation-free chunked parallel pass with early exit on failure.
         let p = &run.p;
-        let idx: Vec<usize> = (0..p.functions.len()).collect();
         let r = &run;
-        valid = wf_check_par(p).is_ok()
-            && par_map(&idx, |_, &i| {
-                beamc_core::ssa::verify_function(&p.functions[i]).is_ok()
+        let n = p.functions.len();
+        let threads = worker_threads().min(n);
+        let funcs_ok = if threads <= 1 || n < 256 {
+            (0..n).all(|i| {
+                beamc_core::opt::wf::check_function(p, i).is_ok()
+                    && beamc_core::ssa::verify_function(&p.functions[i]).is_ok()
                     && opt::soft_rt_ok_one(r, i)
             })
-            .into_iter()
-            .all(|ok| ok);
+        } else {
+            let cursor = AlignedAtomicUsize(AtomicUsize::new(0));
+            let ok = AtomicBool::new(true);
+            beamc_oracle::parallel::broadcast(threads, &|| loop {
+                if !ok.load(Ordering::Relaxed) {
+                    break;
+                }
+                let start = cursor.0.fetch_add(CHUNK, Ordering::Relaxed);
+                if start >= n {
+                    break;
+                }
+                let end = (start + CHUNK).min(n);
+                for i in start..end {
+                    if beamc_core::opt::wf::check_function(p, i).is_err()
+                        || beamc_core::ssa::verify_function(&p.functions[i]).is_err()
+                        || !opt::soft_rt_ok_one(r, i)
+                    {
+                        ok.store(false, Ordering::Relaxed);
+                        return;
+                    }
+                }
+            });
+            ok.load(Ordering::Relaxed)
+        };
+        valid = funcs_ok && beamc_core::opt::wf::check_program_globals(p).is_ok();
     }
     // The facts (no longer read) and the worker shells (a copy of the program context each)
     // are freed off the critical path (Track 11B: tens of milliseconds at OTP scale).
