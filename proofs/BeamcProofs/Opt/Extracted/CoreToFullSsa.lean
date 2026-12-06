@@ -1847,7 +1847,7 @@ structure ProgramReplaceInfo (p q : ssa.SsaProgram) (fi : Usize) (before after :
     pcT = (if m = before.mod_atom.val then
              if pcS < baseBefore then pcS else baseBefore + arrT.size + (pcS - (baseBefore + arrS.size))
            else pcS) →
-    (target.blocks m)[pcT]? = none ∨
+    ((source.blocks m)[pcS]? = none ∧ (target.blocks m)[pcT]? = none) ∨
     ∃ (g : ssa.SsaFunction) (baseS baseT off : Nat) (arrG_S arrG_T : Array Block)
       (hoff : off < arrG_T.size) (hsize : arrG_S.size = arrG_T.size),
       g.mod_atom.val = m ∧
@@ -2817,9 +2817,48 @@ protected theorem program_replaceFunction_info {p q : ssa.SsaProgram} {fi : Usiz
                   hfuncGS, hfuncGT, ?_, hcodeTAt⟩
                 have h1 := hplGS (pcT - baseT) (by omega)
                 simpa [show baseT + (pcT - baseT) = pcS by omega] using h1
-            · left; exact Array.getElem?_eq_none (Nat.not_lt.mp hltT)
+            · left
+              refine ⟨?_, Array.getElem?_eq_none (Nat.not_lt.mp hltT)⟩
+              apply Array.getElem?_eq_none
+              obtain ⟨arrsS, hmapS, hcodeSEq⟩ := hmcArrs p m codeS hmcS
+              obtain ⟨arrsT, hmapT, hcodeTEq⟩ := hmcArrs q m codeT hmcT
+              subst codeS; subst codeT
+              have hszS := (placeFunctions_moduleCode_props (acc := #[]) rfl hmapS).1
+              have hszT := (placeFunctions_moduleCode_props (acc := #[]) rfl hmapT).1
+              simp only [Array.size_empty] at hszS hszT
+              by_cases hm0 : m = before.mod_atom.val
+              · subst hm0
+                change (arrsS.foldl (· ++ ·) #[]).size = funcsSpan (p.functions.val.filter (fun f => f.mod_atom.val == m0)) 0 at hszS
+                rw [hfiltS] at hszS
+                have hfiltTq : q.functions.val.filter (fun f => f.mod_atom.val == m0) = pre ++ after :: post := by
+                  rw [hqEq]; simp only [alloc.vec.Vec.set_val_eq]; exact hfiltT
+                change (arrsT.foldl (· ++ ·) #[]).size = funcsSpan (q.functions.val.filter (fun f => f.mod_atom.val == m0)) 0 at hszT
+                rw [hfiltTq] at hszT
+                have hspS : funcsSpan (pre ++ before :: post) 0 = funcsSpan post 0 + (base0 + arrS.size) := by
+                  simp only [funcsSpan, List.foldl_append, List.foldl_cons]
+                  change funcsSpan post (blockPc before base0 before.blocks.val.length) = _
+                  rw [hpostStartS]
+                  simpa [funcsSpan] using funcsSpan_add post 0 (base0 + arrS.size)
+                have hspT : funcsSpan (pre ++ after :: post) 0 = funcsSpan post 0 + (base0 + arrT.size) := by
+                  simp only [funcsSpan, List.foldl_append, List.foldl_cons]
+                  change funcsSpan post (blockPc after base0 after.blocks.val.length) = _
+                  rw [hpostStartT]
+                  simpa [funcsSpan] using funcsSpan_add post 0 (base0 + arrT.size)
+                rw [hspS] at hszS; rw [hspT] at hszT
+                simp only [↓reduceIte] at hpcT
+                rcases hout rfl with hlt | hge
+                · simp only [hlt, ↓reduceIte] at hpcT; omega
+                · have hnlt : ¬ pcS < base0 := by omega
+                  simp only [hnlt, ↓reduceIte] at hpcT; omega
+              · have hfiltEq : q.functions.val.filter (fun f => f.mod_atom.val == m) =
+                    p.functions.val.filter (fun f => f.mod_atom.val == m) := by
+                  rw [hqEq]; simp only [alloc.vec.Vec.set_val_eq]
+                  exact list_filter_set_ne hpAt hmod (Ne.symm hm0)
+                rw [hfiltEq] at hszT
+                simp only [hm0, ↓reduceIte] at hpcT
+                omega
           · left
-            rw [(moduleCode_lookup hrunsT m).2 hmIn, Option.getD_none]
+            rw [(moduleCode_lookup hrunsS m).2 hmIn, (moduleCode_lookup hrunsT m).2 hmIn, Option.getD_none]
             simp
       }⟩
 where
@@ -2838,5 +2877,376 @@ where
     | cons z rest ih =>
       simp only [List.foldl_cons]
       exact Nat.le_trans (by omega) (ih _)
+
+/-- Any function belonging to a program compiled by `CoreToFullSsa.program` has a successful
+`CoreToFullSsa.function` translation at its module-local base PC. -/
+theorem program_function_some {p : ssa.SsaProgram} {external : Exports} {source : Program}
+    {f : ssa.SsaFunction}
+    (hprog : program p external = some source)
+    (hf : f ∈ p.functions.val) :
+    ∃ base arr, function f base (fun _ => none) (programLink p) = some arr := by
+  let mods := (p.functions.val.map (·.mod_atom.val)).eraseDups
+  change (mods.mapM (moduleCode p (programLink p))).bind _ = some source at hprog
+  cases hruns : mods.mapM (moduleCode p (programLink p)) with
+  | none => rw [hruns] at hprog; cases hprog
+  | some runs =>
+    have hmIn : f.mod_atom.val ∈ mods :=
+      List.mem_eraseDups.mpr (List.mem_map.mpr ⟨f, hf, rfl⟩)
+    obtain ⟨code, hmc, _⟩ := (moduleCode_lookup hruns f.mod_atom.val).1 hmIn
+    unfold moduleCode at hmc
+    dsimp only at hmc
+    cases hmap : (moduleLayout p f.mod_atom.val).mapM
+        (fun (g, b) => function g b (fun _ => none) (programLink p)) with
+    | none => rw [hmap] at hmc; cases hmc
+    | some arrs =>
+      have hmemFilt : f ∈ p.functions.val.filter (fun g => g.mod_atom.val == f.mod_atom.val) :=
+        List.mem_filter.mpr ⟨hf, beq_self_eq_true _⟩
+      have hmemLay : ∃ base, (f, base) ∈ moduleLayout p f.mod_atom.val := by
+        unfold moduleLayout
+        generalize hfs : p.functions.val.filter (fun g => g.mod_atom.val == f.mod_atom.val) = fs at hmemFilt ⊢
+        generalize hpc0 : (0 : Nat) = pc0
+        clear hfs hpc0 hmap hmc hruns hprog
+        induction fs generalizing pc0 with
+        | nil => cases hmemFilt
+        | cons g rest ih =>
+          rcases List.mem_cons.mp hmemFilt with rfl | hrest
+          · exact ⟨pc0, List.mem_cons_self ..⟩
+          · obtain ⟨b, hb⟩ := ih hrest _
+            exact ⟨b, List.mem_cons_of_mem _ hb⟩
+      obtain ⟨base, hbase⟩ := hmemLay
+      obtain ⟨arr, hfunc, _⟩ := (placeFunctions_moduleCode_props (acc := #[]) rfl hmap).2.1 f base hbase
+      exact ⟨base, arr, hfunc⟩
+
+private theorem directCall_callLocal_callee {caller : Nat} {entry : List ssa.ValId} {link : Link}
+    {id : ssa.FuncId} {rawArgs : List ssa.ValId} {mode mode' : CallMode}
+    {pc : Nat} {args : List Operand}
+    (h : directCall caller entry link id rawArgs mode = some (.callDirect pc args mode') ∨
+         ∃ params, directCall caller entry link id rawArgs mode = some (.callWorker pc params args mode')) :
+    ∃ callee, link.callee id = some (callee, pc) ∧
+      callee.mod_atom.val = caller ∧ args.length = callee.param_types.val.length ∧ mode' = mode := by
+  have hgo : ∀ ct, directCall caller entry link id rawArgs mode = some ct →
+      (ct = .callDirect pc args mode' ∨ ∃ params, ct = .callWorker pc params args mode') →
+      ∃ callee, link.callee id = some (callee, pc) ∧
+        callee.mod_atom.val = caller ∧ args.length = callee.param_types.val.length ∧ mode' = mode := by
+    intro ct hdc hct
+    unfold directCall at hdc
+    cases hlc : link.callee id with
+    | none => simp [hlc] at hdc
+    | some p =>
+      rcases p with ⟨callee, pc0⟩
+      simp only [hlc, Bind.bind, Option.bind] at hdc
+      split at hdc
+      · cases hdc
+      · rename_i hlen
+        have hlenEq : callee.param_types.val.length = rawArgs.length := Classical.not_not.mp hlen
+        generalize hrm : (match mode with | .keep _ => callee.ret_types.val.length == 1 | .keepMany dsts => callee.ret_types.val.length == dsts.length | .tail => true) = rm at hdc
+        clear hrm
+        cases rm with
+        | false => simp at hdc
+        | true =>
+          simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hdc
+          cases hconv : callee.conv with
+          | Boxed =>
+            simp only [hconv] at hdc
+            split at hdc
+            · rename_i hmod
+              simp only [Option.some.injEq] at hdc
+              subst ct
+              rcases hct with hEq | ⟨_, hEq⟩
+              · cases hEq; exact ⟨callee, rfl, hmod, by simp [hlenEq], rfl⟩
+              · cases hEq
+            · split at hdc
+              · simp only [Option.some.injEq] at hdc; subst ct
+                rcases hct with hEq | ⟨_, hEq⟩ <;> cases hEq
+              · cases hdc
+          | UnboxedWorker =>
+            simp only [hconv] at hdc
+            split at hdc
+            · cases hdc
+            · rename_i hmod
+              have hmodEq : callee.mod_atom.val = caller := Classical.not_not.mp hmod
+              cases hreps : callee.param_types.val.mapM callRep with
+              | none => simp [hreps] at hdc
+              | some reps =>
+                simp only [hreps, Option.pure_def, Option.some.injEq] at hdc
+                subst ct
+                rcases hct with hEq | ⟨_, hEq⟩
+                · cases hEq
+                · cases hEq; exact ⟨callee, rfl, hmodEq, by simp [hlenEq], rfl⟩
+  rcases h with h1 | ⟨params, h2⟩
+  · exact hgo _ h1 (Or.inl rfl)
+  · exact hgo _ h2 (Or.inr ⟨params, rfl⟩)
+
+/-- Any `callDirect` or `callWorker` emitted by `CoreToFullSsa.instr` resolves via `link.callee`
+with matching module and parameter arity. -/
+theorem instr_callLocal_callee {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
+    {ins : ssa.SsaInstr} {link : Link} {pc : Nat} {args : List Operand} {mode : CallMode}
+    (h : instr f base entry ins link = some (.control (.callDirect pc args mode)) ∨
+         ∃ params, instr f base entry ins link = some (.control (.callWorker pc params args mode))) :
+    ∃ id callee, link.callee id = some (callee, pc) ∧
+      callee.mod_atom.val = f.mod_atom.val ∧ args.length = callee.param_types.val.length := by
+  have hgo : ∀ ct, instr f base entry ins link = some (.control ct) →
+      (ct = .callDirect pc args mode ∨ ∃ params, ct = .callWorker pc params args mode) →
+      ∃ id callee, link.callee id = some (callee, pc) ∧
+        callee.mod_atom.val = f.mod_atom.val ∧ args.length = callee.param_types.val.length := by
+    intro ct hins hct
+    cases ins with
+    | CallDirect dsts id rawArgs exc =>
+      cases exc with
+      | some _ => simp [instr] at hins
+      | none =>
+        simp only [instr, Option.map_eq_some_iff] at hins
+        obtain ⟨t0, hdc, hEq⟩ := hins
+        cases hEq
+        obtain ⟨callee, hlc, hmod, hlen, _⟩ :=
+          directCall_callLocal_callee (by rcases hct with rfl | ⟨params, rfl⟩; exact Or.inl hdc; exact Or.inr ⟨params, hdc⟩)
+        exact ⟨id, callee, hlc, hmod, hlen⟩
+    | Prim dsts op args fail =>
+      simp only [instr] at hins
+      split at hins
+      · split at hins <;> [ (simp only [Option.some.injEq, Block.control.injEq] at hins; subst ct; rcases hct with hEq | ⟨_, hEq⟩ <;> cases hEq); cases hins ]
+      · simp only [Bind.bind, Option.bind] at hins
+        cases hp : prim op with
+        | none => rw [hp] at hins; cases hins
+        | some tr =>
+          rw [hp] at hins
+          cases hc : continuation f base fail with
+          | none => rw [hc] at hins; cases hins
+          | some ot => rw [hc] at hins; cases hins
+    | CallBif _ _ _ _ exc | CallApply _ _ _ _ exc | CallFun _ _ _ exc =>
+      cases exc with
+      | some _ => simp [instr] at hins
+      | none =>
+        simp only [instr, Option.some.injEq, Block.control.injEq] at hins; subst ct
+        rcases hct with hEq | ⟨_, hEq⟩ <;> cases hEq
+    | RedsCheck _ =>
+      simp only [instr, Option.some.injEq, Block.control.injEq] at hins; subst ct
+      rcases hct with hEq | ⟨_, hEq⟩ <;> cases hEq
+    | _ =>
+      simp only [instr] at hins
+      repeat (first
+        | cases hins
+        | split at hins
+        | (simp only [Bind.bind, Option.bind] at hins; split at hins)
+        | (unfold arith at hins; dsimp only [Bind.bind, Option.bind] at hins; split at hins)
+        | (unfold divide at hins; dsimp only [Bind.bind, Option.bind] at hins; split at hins)
+        | (unfold operation at hins; cases hins)
+        | (simp only [Option.map_eq_some_iff] at hins; rcases hins with ⟨_, _, hins⟩; cases hins))
+  rcases h with h1 | ⟨params, h2⟩
+  · exact hgo _ h1 (Or.inl rfl)
+  · exact hgo _ h2 (Or.inr ⟨params, rfl⟩)
+
+/-- Any `callDirect` or `callWorker` emitted by `CoreToFullSsa.term` (with `localEntry = fun _ => none`)
+resolves via `link.callee` with matching module, parameter arity, and `mode = .tail`. -/
+theorem term_callLocal_callee {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
+    {tm : ssa.SsaTerm} {link : Link} {pc : Nat} {args : List Operand} {mode : CallMode}
+    (h : term f base entry (fun _ => none) tm link = some (.callDirect pc args mode) ∨
+         ∃ params, term f base entry (fun _ => none) tm link = some (.callWorker pc params args mode)) :
+    ∃ id callee, link.callee id = some (callee, pc) ∧
+      callee.mod_atom.val = f.mod_atom.val ∧ args.length = callee.param_types.val.length ∧ mode = .tail := by
+  have hgo : ∀ ct, term f base entry (fun _ => none) tm link = some ct →
+      (ct = .callDirect pc args mode ∨ ∃ params, ct = .callWorker pc params args mode) →
+      ∃ id callee, link.callee id = some (callee, pc) ∧
+        callee.mod_atom.val = f.mod_atom.val ∧ args.length = callee.param_types.val.length ∧ mode = .tail := by
+    intro ct htm hct
+    cases tm with
+    | TailCallDirect id rawArgs =>
+      simp only [term] at htm
+      cases hlc : link.callee id with
+      | none => simp [hlc] at htm
+      | some _ =>
+        simp only [hlc] at htm
+        obtain ⟨callee, hlc', hmod, hlen, hmode⟩ :=
+          directCall_callLocal_callee (by rcases hct with rfl | ⟨params, rfl⟩; exact Or.inl htm; exact Or.inr ⟨params, htm⟩)
+        exact ⟨id, callee, hlc', hmod, hlen, hmode⟩
+    | _ =>
+      simp only [term] at htm
+      repeat (first
+        | cases htm
+        | (simp only [Bind.bind, Option.bind] at htm; split at htm)
+        | (rcases hct with hEq | ⟨_, hEq⟩ <;> cases hEq))
+  rcases h with h1 | ⟨params, h2⟩
+  · exact hgo _ h1 (Or.inl rfl)
+  · exact hgo _ h2 (Or.inr ⟨params, rfl⟩)
+
+/-- Every `failBlock` emitted by `CoreToFullSsa.instr` points to an in-bounds block of `f`. -/
+theorem instr_prim_failBlock_in_func {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
+    {ins : ssa.SsaInstr} {link : Link} {pb : PrimBlock} {tgt : Nat}
+    (h : instr f base entry ins link = some (.prim pb))
+    (hfb : pb.failBlock = some tgt) :
+    ∃ b blk, f.blocks.val[b]? = some blk ∧ tgt = blockPc f base b := by
+  have hcont : ∀ (o : Option ssa.BlockId) (ot : Option Nat),
+      continuation f base o = some ot → ot = some tgt →
+      ∃ b blk, f.blocks.val[b]? = some blk ∧ tgt = blockPc f base b := by
+    intro o ot hc hot
+    cases o with
+    | none => simp [continuation] at hc; subst hc; cases hot
+    | some bid =>
+      unfold continuation at hc
+      cases hb : f.blocks.val[bid.val]? with
+      | none => simp [hb] at hc
+      | some blk =>
+        simp only [hb, Bind.bind, Option.bind] at hc
+        split at hc
+        · simp only [Option.some.injEq] at hc
+          exact ⟨bid.val, blk, hb, (Option.some.inj (hc.trans hot)).symm⟩
+        · cases hc
+  cases ins with
+  | UnboxI64 dst src fail =>
+    simp only [instr, Bind.bind, Option.bind] at h
+    cases hc : continuation f base (some fail) with
+    | none => rw [hc] at h; cases h
+    | some ot =>
+      rw [hc] at h
+      simp only [Option.pure_def, operation, Option.some.injEq, Block.prim.injEq] at h
+      subst pb; exact hcont _ _ hc hfb
+  | Add dst lhs rhs fail | Sub dst lhs rhs fail | Mul dst lhs rhs fail =>
+    simp only [instr, arith, Bind.bind, Option.bind] at h
+    split at h
+    · cases h
+    · simp only [Option.pure_def, operation, Option.some.injEq, Block.prim.injEq] at h
+      subst pb; exact hcont _ _ (by assumption) hfb
+  | IntDiv dst lhs rhs fail | IntRem dst lhs rhs fail =>
+    simp only [instr, divide, Bind.bind, Option.bind] at h
+    split at h
+    · cases hc : continuation f base (some fail) with
+      | none => rw [hc] at h; cases h
+      | some ot => rw [hc] at h; simp only [Option.pure_def, operation, Option.some.injEq, Block.prim.injEq] at h; subst pb; exact hcont _ _ hc hfb
+    · cases hc : continuation f base (some fail) with
+      | none => rw [hc] at h; cases h
+      | some ot => rw [hc] at h; simp only [Option.pure_def, operation, Option.some.injEq, Block.prim.injEq] at h; subst pb; exact hcont _ _ hc hfb
+    · cases h
+  | Prim dsts op args fail =>
+    simp only [instr] at h
+    split at h
+    · split at h <;> cases h
+    · simp only [Bind.bind, Option.bind] at h
+      cases hp : prim op with
+      | none => rw [hp] at h; cases h
+      | some tr =>
+        rw [hp] at h
+        cases hc : continuation f base fail with
+        | none => rw [hc] at h; cases h
+        | some ot =>
+          rw [hc] at h
+          simp only [Option.pure_def, Option.some.injEq, Block.prim.injEq] at h
+          subst pb; exact hcont _ _ hc hfb
+  | MakeFun dst id free =>
+    simp only [instr, Bind.bind, Option.bind] at h
+    cases h1 : link.callee id with
+    | none => rw [h1] at h; cases h
+    | some p =>
+      rcases p with ⟨callee, _⟩
+      rw [h1] at h; dsimp only at h
+      cases h2 : link.funs callee.mod_atom.val id.val with
+      | none => rw [h2] at h; cases h
+      | some fe =>
+        rw [h2] at h; dsimp only at h
+        split at h
+        · simp only [operation, Option.some.injEq, Block.prim.injEq] at h; subst pb; cases hfb
+        · cases h
+  | ConstSmall _ _ =>
+    simp only [instr, Bind.bind, Option.bind] at h
+    split at h <;> [cases h; (simp only [Option.pure_def, operation, Option.some.injEq, Block.prim.injEq] at h; subst pb; cases hfb)]
+  | ConstAtom _ _ | ConstNil _ | BoxI64 _ _ | MakeTuple _ _ _ | TupleGet _ _ _ | ConsHead _ _ | ConsTail _ _ | Send _ _ _ _ | RecvRemove | HeapCheck _ | Line _ =>
+    simp only [instr, operation, Option.some.injEq, Block.prim.injEq] at h; subst pb; cases hfb
+  | ConstLiteral dst id =>
+    simp only [instr, Bind.bind, Option.bind] at h
+    cases h1 : valueType f dst with
+    | none => rw [h1] at h; cases h
+    | some vt =>
+      cases vt with
+      | Term =>
+        rw [h1] at h; dsimp only at h
+        cases h2 : link.literal id.val with
+        | none => rw [h2] at h; cases h
+        | some v => rw [h2] at h; simp only [Option.pure_def, operation, Option.some.injEq, Block.prim.injEq] at h; subst pb; cases hfb
+      | _ => rw [h1] at h; cases h
+  | ConstFloatBits dst _ =>
+    simp only [instr] at h
+    cases h1 : valueType f dst with
+    | none => rw [h1] at h; cases h
+    | some vt =>
+      cases vt with
+      | Term | F64 => rw [h1] at h; simp only [operation, Option.some.injEq, Block.prim.injEq] at h; subst pb; cases hfb
+      | _ => rw [h1] at h; cases h
+  | CmpEq _ _ _ | CmpLt _ _ _ =>
+    simp only [instr] at h
+    split at h
+    · simp only [Option.map_eq_some_iff, operation, Block.prim.injEq] at h
+      obtain ⟨_, _, rfl⟩ := h; cases hfb
+    · cases h
+  | CallDirect _ _ _ exc =>
+    cases exc <;> simp only [instr, Option.map_eq_some_iff] at h
+    · obtain ⟨_, _, hEq⟩ := h; cases hEq
+    · cases h
+  | CallBif _ _ _ _ exc | CallApply _ _ _ _ exc | CallFun _ _ _ exc =>
+    cases exc <;> simp [instr] at h
+  | RedsCheck _ | MakeCons _ _ _ | RecvPeek _ _ | RecvWait _ _ =>
+    simp [instr] at h
+
+/-- Shape of any `Term` emitted by `CoreToFullSsa.term` (with `localEntry = fun _ => none`):
+never installs/pops handlers, all calls are `.tail`, and all `condBr` targets are in-bounds blocks of `f`. -/
+theorem term_shape_of_some {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
+    {tm : ssa.SsaTerm} {link : Link} {ft : Term}
+    (h : term f base entry (fun _ => none) tm link = some ft) :
+    (∃ vs, ft = .retMany vs) ∨
+    (∃ v, ft = .ret v) ∨
+    (∃ c y n, ft = .condBr c y n ∧
+      (∃ b1 blk1, f.blocks.val[b1]? = some blk1 ∧ y.target = blockPc f base b1) ∧
+      (∃ b2 blk2, f.blocks.val[b2]? = some blk2 ∧ n.target = blockPc f base b2)) ∨
+    (∃ pc args, ft = .callDirect pc args .tail) ∨
+    (∃ pc params args, ft = .callWorker pc params args .tail) ∨
+    (∃ m n args, ft = .callImport m n args .tail) ∨
+    (∃ fn args, ft = .callClosure fn args .tail) ∨
+    (∃ m fn args, ft = .callApply m fn args .tail) := by
+  have hedge : ∀ (dst : ssa.BlockId) (args : List ssa.ValId) (e : Edge),
+      edge f base entry dst args = some e →
+      ∃ b blk, f.blocks.val[b]? = some blk ∧ e.target = blockPc f base b := by
+    intro dst args e he
+    unfold edge at he
+    cases hb : f.blocks.val[dst.val]? with
+    | none => simp [hb] at he
+    | some blk =>
+      simp only [hb, Bind.bind, Option.bind] at he
+      split at he
+      · simp only [Option.pure_def, Option.some.injEq] at he; subst e; exact ⟨dst.val, blk, hb, rfl⟩
+      · cases he
+  cases tm with
+  | Return vs => simp only [term, Option.some.injEq] at h; exact Or.inl ⟨_, h.symm⟩
+  | Unreachable => simp only [term, Option.some.injEq] at h; exact Or.inr (Or.inl ⟨_, h.symm⟩)
+  | Jump dst args =>
+    simp only [term, Bind.bind, Option.bind] at h
+    cases he : edge f base entry dst args.val with
+    | none => simp [he] at h
+    | some e =>
+      simp only [he, Option.pure_def, Option.some.injEq] at h; subst ft
+      exact Or.inr (Or.inr (Or.inl ⟨_, e, e, rfl, hedge _ _ _ he, hedge _ _ _ he⟩))
+  | Branch cond yes ys no ns =>
+    simp only [term, Bind.bind, Option.bind] at h
+    cases hy : edge f base entry yes ys.val with
+    | none => simp [hy] at h
+    | some ey =>
+      simp only [hy] at h
+      cases hn : edge f base entry no ns.val with
+      | none => simp [hn] at h
+      | some en =>
+        simp only [hn, Option.pure_def, Option.some.injEq] at h; subst ft
+        exact Or.inr (Or.inr (Or.inl ⟨_, ey, en, rfl, hedge _ _ _ hy, hedge _ _ _ hn⟩))
+  | TailCallDirect id args =>
+    rcases CoreToFullSsa.term_tailCallDirect_info h with ⟨pc, rfl⟩ | ⟨m, n, rfl⟩ | ⟨pc, params, rfl⟩
+    · exact Or.inr (Or.inr (Or.inr (Or.inl ⟨pc, _, rfl⟩)))
+    · exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨m, n, _, rfl⟩)))))
+    · exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨pc, params, _, rfl⟩))))
+  | TailCallBif m n args =>
+    simp only [term, Option.some.injEq] at h
+    exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨m.val, n.val, _, h.symm⟩)))))
+  | TailCallFun fn args =>
+    simp only [term, Option.some.injEq] at h
+    exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨_, _, h.symm⟩))))))
+  | TailCallApply m fn args =>
+    simp only [term, Option.some.injEq] at h
+    exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr ⟨_, _, _, h.symm⟩))))))
+  | _ => simp [term] at h
 
 end BeamcProofs.Opt.Extracted.CoreToFullSsa

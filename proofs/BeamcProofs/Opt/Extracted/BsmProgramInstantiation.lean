@@ -472,7 +472,8 @@ noncomputable def hoistProgram_layout_and_link {p : ssa.SsaProgram} {fi h : Usiz
         call.args.length = lay.proj.entryBlkS.params.val.length) ∧
       Nonempty (Σ' (hrep : CoreToFullSsa.ProgramReplaceInfo p (Pipeline.replaceFunction p fi after)
         fi before after external source target),
-        lay.proj.baseBefore = hrep.baseBefore ∧ lay.proj.arrS.size = hrep.arrS.size) := by
+        lay.proj.baseBefore = hrep.baseBefore ∧ lay.proj.arrS.size = hrep.arrS.size ∧
+        lay.proj.linkBefore = CoreToFullSsa.programLink p ∧ lay.proj.localBefore = (fun _ => none)) := by
   let q := Pipeline.replaceFunction p fi after
   obtain ⟨hid, hmod, hfun, har, hconv, hpt, hrt, _, hvtMono, _, hblksEq, hhdrEq⟩ := hoist_struct edit
   have hcapFn := hoist_makeFun_captures_eq edit
@@ -629,7 +630,7 @@ noncomputable def hoistProgram_layout_and_link {p : ssa.SsaProgram} {fi h : Usiz
       rcases rep.extBlockAt pS.modAtom pS.pc pT.pc hout (by simpa only [hoistRelocPc] using hpcT) with
         hnone | ⟨g, baseS, baseT, off, arrGS, arrGT, hoff, hsize, hgMod, hpcS, hpcTEq, hdisjLt, hdisjGe,
           hbaseT, hfuncGS, hfuncGT, hsrcAt, htgtAt⟩
-      · left; rw [← hmodEq]; exact hnone
+      · left; rw [← hmodEq]; exact hnone.2
       · right
         refine ⟨arrGS[off]'(hsize.symm ▸ hoff), arrGT[off]'hoff, hsrcAt, hmodEq ▸ htgtAt, ?_⟩
         -- Decode `off` inside `g` to `(b, blk, row)`!
@@ -809,7 +810,7 @@ noncomputable def hoistProgram_layout_and_link {p : ssa.SsaProgram} {fi h : Usiz
       · exact (hpwf.exportArityFi _ _ _ id heid hfi).trans hentryLenEq
       · exfalso
         have h1 := hdisj hmod
-        omega, ⟨⟨rep, rfl, rfl⟩⟩⟩
+        omega, ⟨⟨rep, rfl, rfl, rfl, rfl⟩⟩⟩
 
 /-! ### 4. Initial-State `SourceReachableInv` + `HoistStateRel` & Concrete End-to-End Theorems -/
 
