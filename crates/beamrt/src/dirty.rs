@@ -18,11 +18,11 @@ const SHORT_JOB_LIMIT: Duration = Duration::from_millis(2);
 /// Single-step wall-clock jump above which the hot-spinning worker assumes real OS CFS
 /// preemption / CPU oversubscription and immediately aborts spinning to park (80 us
 /// tolerates normal Linux timer IRQ / softirq jitter while catching ms-scale preemption).
-const SPIN_PREEMPT_THRESHOLD: Duration = Duration::from_micros(80);
+pub(crate) const SPIN_PREEMPT_THRESHOLD: Duration = Duration::from_micros(80);
 /// Higher single-step wall-clock jump threshold during cooperative `yield_phase`: normal
 /// `yield_now()` hops of ~10–300 us are expected under moderate load, while a >1 ms stall
 /// indicates real CFS oversubscription and triggers backoff + `on_preempt()`.
-const YIELD_CONTENTION_THRESHOLD: Duration = Duration::from_micros(1_000);
+pub(crate) const YIELD_CONTENTION_THRESHOLD: Duration = Duration::from_micros(1_000);
 /// Cooldown after OS preemption during which a dirty worker skips spinning and parks directly.
 const SPIN_BACKOFF_COOLDOWN: Duration = Duration::from_millis(5);
 
@@ -129,8 +129,8 @@ impl<T> DirtyQueue<T> {
         if !oversub_active && state.jobs.is_empty() && !state.spinning {
             if let Some((started, budget)) = worker.last_job {
                 let start = now_fn();
-                pop_start = Some(start);
                 if should_spin_at(started, start, worker.backoff_until) {
+                    pop_start = Some(start);
                     state.spinning = true;
                     #[cfg(test)]
                     {
@@ -172,11 +172,18 @@ impl<T> DirtyQueue<T> {
                             }
                         }
                     }
+                    let end = now_fn();
+                    if !preempted
+                        && yield_phase
+                        && end.saturating_duration_since(prev) > YIELD_CONTENTION_THRESHOLD
+                    {
+                        worker.backoff_until = Some(end + SPIN_BACKOFF_COOLDOWN);
+                        preempted = true;
+                    }
                     if preempted {
                         preempted_spin = true;
                         on_preempt();
                     }
-                    let end = now_fn();
                     let waited = end.saturating_duration_since(start);
                     state = self.state.lock().unwrap_or_else(|e| e.into_inner());
                     // Clear the spinner and recheck under the same lock as push. A push that
@@ -185,9 +192,13 @@ impl<T> DirtyQueue<T> {
                     if !state.jobs.is_empty() {
                         if !preempted {
                             if yield_phase {
-                                // Grow modestly on cooperative yield-phase hits so a single
-                                // OS-descheduled yield does not pin `next_budget` to MAX_SPIN.
-                                next_budget = budget.saturating_add(INITIAL_SPIN).min(MAX_SPIN);
+                                // Cap yield-phase growth to at most `+INITIAL_SPIN` per hit while
+                                // still decaying downward when `waited * 2 < budget`, preventing
+                                // both single-stall spikes and monotonic ratcheting to `MAX_SPIN`.
+                                next_budget = waited
+                                    .saturating_mul(2)
+                                    .min(budget.saturating_add(INITIAL_SPIN))
+                                    .clamp(INITIAL_SPIN, MAX_SPIN);
                             } else {
                                 next_budget =
                                     waited.saturating_mul(2).clamp(INITIAL_SPIN, MAX_SPIN);
@@ -221,10 +232,12 @@ impl<T> DirtyQueue<T> {
         drop(state);
         if self.spin_enabled {
             let now = job_start.unwrap_or_else(&mut now_fn);
-            // If we parked because `budget` was slightly shorter than a steady inter-arrival
-            // gap (e.g. interleaved work between dirty NIF calls), adapt `next_budget` up to
-            // `MAX_SPIN` instead of resetting to `INITIAL_SPIN` and parking on every call.
-            if parked && !preempted_spin && !oversub_active {
+            // If we parked after spinning because `budget` was slightly shorter than a steady
+            // inter-arrival gap (e.g. interleaved work between dirty NIF calls), adapt
+            // `next_budget` up to `MAX_SPIN` instead of resetting to `INITIAL_SPIN` and parking
+            // on every call. `pop_start` is only set when spinning was actually entered (never
+            // during cooldown or `oversub_active`).
+            if parked && !preempted_spin {
                 if let Some(start) = pop_start {
                     let gap = now.saturating_duration_since(start);
                     if gap <= MAX_SPIN {
@@ -661,5 +674,271 @@ mod tests {
         queue.push(7);
         assert_eq!(rx.recv_timeout(TIMEOUT).unwrap(), 7);
         worker.join().unwrap();
+    }
+
+    #[test]
+    fn dirty_yield_phase_near_threshold_does_not_trip_preempt() {
+        use std::sync::atomic::AtomicUsize;
+
+        let queue = Arc::new(DirtyQueue::<usize>::new(true));
+        let preempt_calls = Arc::new(AtomicUsize::new(0));
+        let (tx, rx) = mpsc::channel();
+        let worker = {
+            let queue = Arc::clone(&queue);
+            let preempt_calls = Arc::clone(&preempt_calls);
+            thread::spawn(move || {
+                let t0 = Instant::now();
+                let mut worker = DirtyWorker {
+                    last_job: Some((t0, MAX_SPIN)),
+                    backoff_until: None,
+                };
+                // Synthetic clock:
+                // 1 (`start`): t0 + 10 us
+                // 2 (hot phase): enters yield_phase (+30 us)
+                // 3 (yield phase): jumps by 900 us (< YIELD_CONTENTION_THRESHOLD = 1_000 us)
+                //    must NOT trip on_preempt; elapsed exceeds MAX_SPIN so it exits to park.
+                let mut step = 0usize;
+                let mut clock = move || {
+                    step += 1;
+                    match step {
+                        1 => t0 + Duration::from_micros(10),
+                        2 => t0 + Duration::from_micros(10) + HOT_SPIN_LIMIT + Duration::from_micros(5),
+                        _ => {
+                            t0 + Duration::from_micros(10)
+                                + HOT_SPIN_LIMIT
+                                + Duration::from_micros(5)
+                                + Duration::from_micros(900)
+                        }
+                    }
+                };
+                let j1 = queue.pop_with_oversub_clock(
+                    &mut worker,
+                    false,
+                    || {
+                        preempt_calls.fetch_add(1, Ordering::Relaxed);
+                    },
+                    &mut clock,
+                );
+                tx.send(j1).unwrap();
+                assert!(
+                    worker.backoff_until.is_none(),
+                    "~900 us yield_phase jump (< 1 ms threshold) must not set backoff_until"
+                );
+            })
+        };
+        wait_until_parked(&queue);
+        assert_eq!(
+            preempt_calls.load(Ordering::Relaxed),
+            0,
+            "~900 us yield_phase jump (< 1 ms threshold) must not invoke on_preempt"
+        );
+        queue.push(11);
+        assert_eq!(rx.recv_timeout(TIMEOUT).unwrap(), 11);
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn dirty_yield_phase_hit_exit_heavy_contention_trips_preempt() {
+        use std::sync::atomic::AtomicUsize;
+
+        let queue = Arc::new(DirtyQueue::<usize>::new(true));
+        let preempt_calls = Arc::new(AtomicUsize::new(0));
+        let t0 = Instant::now();
+        let mut worker = DirtyWorker {
+            last_job: Some((t0, MAX_SPIN)),
+            backoff_until: None,
+        };
+        // Synthetic clock pushes work as soon as we enter yield_phase (step 2), then
+        // `end` (step 3) jumps > YIELD_CONTENTION_THRESHOLD past `prev` so the loop
+        // exits via the hit path rather than the in-loop timeout check.
+        let mut step = 0usize;
+        let q_ref = Arc::clone(&queue);
+        let mut clock = move || {
+            step += 1;
+            match step {
+                1 => t0 + Duration::from_micros(10),
+                2 => {
+                    q_ref.push(55);
+                    t0 + Duration::from_micros(10) + HOT_SPIN_LIMIT + Duration::from_micros(5)
+                }
+                _ => {
+                    t0 + Duration::from_micros(10)
+                        + HOT_SPIN_LIMIT
+                        + Duration::from_micros(5)
+                        + YIELD_CONTENTION_THRESHOLD
+                        + Duration::from_micros(50)
+                }
+            }
+        };
+        let j1 = queue.pop_with_oversub_clock(
+            &mut worker,
+            false,
+            || {
+                preempt_calls.fetch_add(1, Ordering::Relaxed);
+            },
+            &mut clock,
+        );
+        assert_eq!(j1, 55);
+        assert_eq!(
+            preempt_calls.load(Ordering::Relaxed),
+            1,
+            "hit exit after >1 ms yield_phase stall must still invoke on_preempt"
+        );
+        assert!(
+            worker.backoff_until.is_some(),
+            "hit exit after >1 ms yield_phase stall must latch backoff_until"
+        );
+        let (_, next_budget) = worker.last_job.expect("spin_enabled records last_job");
+        assert_eq!(
+            next_budget, INITIAL_SPIN,
+            "preempted hit exit must reset next_budget to INITIAL_SPIN"
+        );
+    }
+
+    #[test]
+    fn dirty_yield_phase_hit_decays_budget_without_ratchet() {
+        let queue = Arc::new(DirtyQueue::<usize>::new(true));
+        let t0 = Instant::now();
+        let mut worker = DirtyWorker {
+            last_job: Some((t0, MAX_SPIN)),
+            backoff_until: None,
+        };
+        // Start with budget = MAX_SPIN (250 us), enter yield_phase at +30 us, hit at +70 us.
+        // Expected next_budget = (70 * 2) = 140 us (< MAX_SPIN), proving downward decay.
+        let mut step = 0usize;
+        let q_ref = Arc::clone(&queue);
+        let mut clock = move || {
+            step += 1;
+            match step {
+                1 => t0 + Duration::from_micros(10),
+                2 => {
+                    q_ref.push(88);
+                    t0 + Duration::from_micros(10) + HOT_SPIN_LIMIT + Duration::from_micros(5)
+                }
+                _ => t0 + Duration::from_micros(10) + Duration::from_micros(70),
+            }
+        };
+        let j1 = queue.pop_with_oversub_clock(&mut worker, false, || {}, &mut clock);
+        assert_eq!(j1, 88);
+        let (_, next_budget) = worker.last_job.expect("spin_enabled records last_job");
+        assert_eq!(
+            next_budget,
+            Duration::from_micros(140),
+            "yield_phase hit must decay next_budget downward when waited*2 < budget"
+        );
+    }
+
+    #[test]
+    fn dirty_parked_gap_adaptation_negative_boundaries() {
+        // Case A: gap > MAX_SPIN resets next_budget back to INITIAL_SPIN.
+        {
+            let queue = Arc::new(DirtyQueue::<usize>::new(true));
+            let (tx, rx) = mpsc::channel();
+            let worker = {
+                let queue = Arc::clone(&queue);
+                thread::spawn(move || {
+                    let t0 = Instant::now();
+                    let mut worker = DirtyWorker {
+                        last_job: Some((t0, MAX_SPIN)),
+                        backoff_until: None,
+                    };
+                    let mut step = 0usize;
+                    let mut clock = move || {
+                        step += 1;
+                        match step {
+                            1 => t0 + Duration::from_micros(10),
+                            2 | 3 => t0 + Duration::from_micros(10) + MAX_SPIN + Duration::from_micros(5),
+                            _ => t0 + Duration::from_micros(10) + MAX_SPIN + Duration::from_micros(100),
+                        }
+                    };
+                    let j = queue.pop_with_oversub_clock(&mut worker, false, || {}, &mut clock);
+                    let (_, next_budget) = worker.last_job.unwrap();
+                    assert_eq!(next_budget, INITIAL_SPIN, "gap > MAX_SPIN must fall back to INITIAL_SPIN");
+                    tx.send(j).unwrap();
+                })
+            };
+            wait_until_parked(&queue);
+            queue.push(1);
+            assert_eq!(rx.recv_timeout(TIMEOUT).unwrap(), 1);
+            worker.join().unwrap();
+        }
+
+        // Case B: preempted_spin must NOT adapt next_budget upward even if wake gap <= MAX_SPIN.
+        {
+            let queue = Arc::new(DirtyQueue::<usize>::new(true));
+            let (tx, rx) = mpsc::channel();
+            let worker = {
+                let queue = Arc::clone(&queue);
+                thread::spawn(move || {
+                    let t0 = Instant::now();
+                    let mut worker = DirtyWorker {
+                        last_job: Some((t0, MAX_SPIN)),
+                        backoff_until: None,
+                    };
+                    let mut step = 0usize;
+                    let mut clock = move || {
+                        step += 1;
+                        match step {
+                            1 => t0 + Duration::from_micros(10),
+                            // Hot-phase preemption jump (> 80 us, still < MAX_SPIN = 250 us).
+                            2 | 3 => t0 + Duration::from_micros(10) + SPIN_PREEMPT_THRESHOLD + Duration::from_micros(20),
+                            _ => t0 + Duration::from_micros(10) + Duration::from_micros(150),
+                        }
+                    };
+                    let j = queue.pop_with_oversub_clock(&mut worker, false, || {}, &mut clock);
+                    let (_, next_budget) = worker.last_job.unwrap();
+                    assert_eq!(
+                        next_budget, INITIAL_SPIN,
+                        "preempted_spin must not adapt next_budget upward"
+                    );
+                    tx.send(j).unwrap();
+                })
+            };
+            wait_until_parked(&queue);
+            queue.push(2);
+            assert_eq!(rx.recv_timeout(TIMEOUT).unwrap(), 2);
+            worker.join().unwrap();
+        }
+
+        // Case C: inside backoff_until cooldown -> skips spin and parks directly; even a
+        // short wake gap (<= MAX_SPIN) must NOT adapt next_budget upward.
+        {
+            let queue = Arc::new(DirtyQueue::<usize>::new(true));
+            let (tx, rx) = mpsc::channel();
+            let worker = {
+                let queue = Arc::clone(&queue);
+                thread::spawn(move || {
+                    let t0 = Instant::now();
+                    let mut worker = DirtyWorker {
+                        last_job: Some((t0, INITIAL_SPIN)),
+                        backoff_until: Some(t0 + SPIN_BACKOFF_COOLDOWN),
+                    };
+                    let mut step = 0usize;
+                    let mut clock = move || {
+                        step += 1;
+                        match step {
+                            1 => t0 + Duration::from_micros(10),
+                            _ => t0 + Duration::from_micros(110),
+                        }
+                    };
+                    let j = queue.pop_with_oversub_clock(&mut worker, false, || {}, &mut clock);
+                    let (_, next_budget) = worker.last_job.unwrap();
+                    assert_eq!(
+                        next_budget, INITIAL_SPIN,
+                        "cooldown park must not adapt next_budget upward on a short gap"
+                    );
+                    tx.send(j).unwrap();
+                })
+            };
+            wait_until_parked(&queue);
+            assert_eq!(
+                queue.state.lock().unwrap().spin_entries,
+                0,
+                "cooldown worker must park directly without entering spin"
+            );
+            queue.push(3);
+            assert_eq!(rx.recv_timeout(TIMEOUT).unwrap(), 3);
+            worker.join().unwrap();
+        }
     }
 }

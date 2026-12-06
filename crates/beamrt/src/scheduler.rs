@@ -217,6 +217,14 @@ const SPIN_PREEMPT_THRESHOLD_NS: u64 = 80_000;
 /// normal cooperative yields take ~10–300 us under moderate load, while a >1 ms stall indicates
 /// real CFS oversubscription and activates oversubscription backoff so the spinner releases its slot.
 const YIELD_CONTENTION_THRESHOLD_NS: u64 = 1_000_000;
+const _: () = assert!(
+    SPIN_PREEMPT_THRESHOLD_NS as u128 == crate::dirty::SPIN_PREEMPT_THRESHOLD.as_nanos(),
+    "scheduler and dirty spin preempt thresholds must stay aligned"
+);
+const _: () = assert!(
+    YIELD_CONTENTION_THRESHOLD_NS as u128 == crate::dirty::YIELD_CONTENTION_THRESHOLD.as_nanos(),
+    "scheduler and dirty yield contention thresholds must stay aligned"
+);
 /// Cooldown (ns) after OS preemption during which a scheduler skips spinning and parks
 /// directly so preempted peers and dirty-CPU workers get the CPU instead.
 const SPIN_BACKOFF_COOLDOWN_NS: u64 = 5_000_000;
@@ -1680,10 +1688,12 @@ impl Scheduler {
     /// schedulers not parked, so an idle runtime with one busy scheduler keeps a single spinner
     /// instead of a herd. When a short (`<= DIRTY_SHORT_JOB_LIMIT_NS`) dirty-CPU job is actively
     /// in flight, at most `dirty_cpu.in_flight` spinners extend their wait up to
-    /// `DIRTY_HANDOFF_SPIN_NS` and exit early once `in_flight` drains past the base `budget_ns`
-    /// window. If a single spin step jumps by `> SPIN_PREEMPT_THRESHOLD_NS` (OS preemption / CPU
-    /// oversubscription), spinning aborts immediately and activates the runtime-wide
-    /// `SPIN_BACKOFF_COOLDOWN_NS` cooldown.
+    /// `DIRTY_HANDOFF_SPIN_NS` (switching to cooperative `yield_now()` after
+    /// `DIRTY_HANDOFF_HOT_SPIN_NS`) and exit early once `in_flight` drains past the base
+    /// `budget_ns` window. If a single hot-spin step jumps by `> SPIN_PREEMPT_THRESHOLD_NS`, or
+    /// a cooperative `yield_phase` step (including on the `FoundWork` hit exit) jumps by
+    /// `> YIELD_CONTENTION_THRESHOLD_NS`, spinning activates the runtime-wide
+    /// `SPIN_BACKOFF_COOLDOWN_NS` cooldown (and aborts spinning on miss).
     fn spin_for_work_budget(
         &self,
         rt: &Runtime,
@@ -1691,7 +1701,18 @@ impl Scheduler {
         spin_deadline_ns: &mut u64,
         budget_ns: u64,
     ) -> SpinOutcome {
-        let now = rt.now_ns();
+        self.spin_for_work_budget_clock(rt, spinning, spin_deadline_ns, budget_ns, || rt.now_ns())
+    }
+
+    fn spin_for_work_budget_clock(
+        &self,
+        rt: &Runtime,
+        spinning: &mut bool,
+        spin_deadline_ns: &mut u64,
+        budget_ns: u64,
+        mut now_fn: impl FnMut() -> u64,
+    ) -> SpinOutcome {
+        let now = now_fn();
         // Direct mid-spin OS preemption on this scheduler (`self.spin_backoff_until_ns`),
         // runtime-wide oversubscription backoff (`rt.oversub`), or `config.spin_ns == 0`
         // always skips spinning (including dirty-CPU handoff wait: waiting 350 us for a
@@ -1764,14 +1785,18 @@ impl Scheduler {
         // During dirty-CPU handoff, switch from hot `spin_loop()` to cooperative `yield_now()`
         // after `DIRTY_HANDOFF_HOT_SPIN_NS` (50 us, aligned with `DEFAULT_SPIN_US`), independent
         // of any larger custom `BEAMRT_SPIN_US` so dirty waits stay cooperative.
-        let hot_deadline = if dirty_handoff {
-            now + DIRTY_HANDOFF_HOT_SPIN_NS
-        } else {
-            base_deadline
-        };
+        let hot_deadline = dirty_handoff.then_some(now + DIRTY_HANDOFF_HOT_SPIN_NS);
         let mut yield_phase = false;
         loop {
             if self.work_available_at(rt, prev_ns) {
+                if yield_phase {
+                    let cur = now_fn();
+                    if cur.saturating_sub(prev_ns) > YIELD_CONTENTION_THRESHOLD_NS {
+                        self.spin_backoff_until_ns
+                            .store(cur + SPIN_BACKOFF_COOLDOWN_NS, Ordering::Relaxed);
+                        rt.oversub.note_oversubscription(cur);
+                    }
+                }
                 return SpinOutcome::FoundWork;
             }
             iter = iter.wrapping_add(1);
@@ -1786,7 +1811,7 @@ impl Scheduler {
                 if next_d != NO_TIMER_DEADLINE && next_d <= rt.now_ms() {
                     return SpinOutcome::FoundWork;
                 }
-                let cur = rt.now_ns();
+                let cur = now_fn();
                 let step_limit = if yield_phase {
                     YIELD_CONTENTION_THRESHOLD_NS
                 } else {
@@ -1807,7 +1832,7 @@ impl Scheduler {
                 {
                     break;
                 }
-                if dirty_handoff && !yield_phase && cur >= hot_deadline {
+                if !yield_phase && hot_deadline.is_some_and(|h| cur >= h) {
                     yield_phase = true;
                 }
             }
@@ -4409,6 +4434,132 @@ mod tests {
         if spinning {
             rt.spinners.fetch_sub(1, Ordering::SeqCst);
         }
+    }
+
+    #[test]
+    fn scheduler_yield_phase_contention_threshold_and_hit_exit() {
+        let rt = runtime();
+        let prev_oversub = rt.oversub.spin_backoff_until_ns.swap(0, Ordering::Relaxed);
+        let prev_last_push = rt.dirty_cpu.last_push_ns.load(Ordering::Relaxed);
+        let base = rt.now_ns().max(1_000_000_000);
+        rt.dirty_cpu.last_push_ns.store(base, Ordering::Relaxed);
+        rt.dirty_cpu.in_flight.fetch_add(1, Ordering::Relaxed);
+
+        // Subcase A: ~900 us jump in yield_phase (< YIELD_CONTENTION_THRESHOLD_NS) must NOT trip backoff.
+        {
+            let sched = Scheduler::new(97);
+            rt.oversub.spin_backoff_until_ns.store(0, Ordering::Relaxed);
+            rt.spinners.fetch_add(1, Ordering::SeqCst);
+            let mut spinning = true;
+            let mut deadline_ns = base + 50_000;
+            let mut step = 0usize;
+            let outcome =
+                sched.spin_for_work_budget_clock(rt, &mut spinning, &mut deadline_ns, 50_000, || {
+                    step += 1;
+                    match step {
+                        1 => base,
+                        2 => base + DIRTY_HANDOFF_HOT_SPIN_NS + 5_000,
+                        _ => base + DIRTY_HANDOFF_HOT_SPIN_NS + 5_000 + 900_000,
+                    }
+                });
+            if spinning {
+                rt.spinners.fetch_sub(1, Ordering::SeqCst);
+            }
+            assert_eq!(outcome, SpinOutcome::TimedOut);
+            assert_eq!(
+                sched.spin_backoff_until_ns.load(Ordering::Relaxed),
+                0,
+                "~900 us yield_phase jump must not set spin_backoff_until_ns"
+            );
+            assert!(
+                !rt.oversub.is_active(base + 1_000_000),
+                "~900 us yield_phase jump must not activate rt.oversub"
+            );
+        }
+
+        // Subcase B: >1 ms jump in yield_phase miss must latch backoff + rt.oversub and return Skipped.
+        {
+            let sched = Scheduler::new(98);
+            rt.oversub.spin_backoff_until_ns.store(0, Ordering::Relaxed);
+            rt.spinners.fetch_add(1, Ordering::SeqCst);
+            let mut spinning = true;
+            let mut deadline_ns = base + 50_000;
+            let mut step = 0usize;
+            let outcome =
+                sched.spin_for_work_budget_clock(rt, &mut spinning, &mut deadline_ns, 50_000, || {
+                    step += 1;
+                    match step {
+                        1 => base,
+                        2 => base + DIRTY_HANDOFF_HOT_SPIN_NS + 5_000,
+                        _ => {
+                            base + DIRTY_HANDOFF_HOT_SPIN_NS
+                                + 5_000
+                                + YIELD_CONTENTION_THRESHOLD_NS
+                                + 50_000
+                        }
+                    }
+                });
+            if spinning {
+                rt.spinners.fetch_sub(1, Ordering::SeqCst);
+            }
+            assert_eq!(outcome, SpinOutcome::Skipped);
+            assert!(
+                sched.spin_backoff_until_ns.load(Ordering::Relaxed) > base,
+                ">1 ms yield_phase jump must set spin_backoff_until_ns"
+            );
+            assert!(
+                rt.oversub.is_active(base + 2_000_000),
+                ">1 ms yield_phase jump must activate rt.oversub"
+            );
+        }
+
+        // Subcase C: >1 ms jump in yield_phase followed by work arrival (hit exit) must still
+        // latch backoff + rt.oversub while returning FoundWork.
+        {
+            let sched = Scheduler::new(99);
+            rt.oversub.spin_backoff_until_ns.store(0, Ordering::Relaxed);
+            rt.spinners.fetch_add(1, Ordering::SeqCst);
+            let mut spinning = true;
+            let mut deadline_ns = base + 50_000;
+            let mut step = 0usize;
+            let outcome =
+                sched.spin_for_work_budget_clock(rt, &mut spinning, &mut deadline_ns, 50_000, || {
+                    step += 1;
+                    match step {
+                        1 => base,
+                        2 => {
+                            sched.controls_pending.store(true, Ordering::Release);
+                            base + DIRTY_HANDOFF_HOT_SPIN_NS + 5_000
+                        }
+                        _ => {
+                            base + DIRTY_HANDOFF_HOT_SPIN_NS
+                                + 5_000
+                                + YIELD_CONTENTION_THRESHOLD_NS
+                                + 50_000
+                        }
+                    }
+                });
+            if spinning {
+                rt.spinners.fetch_sub(1, Ordering::SeqCst);
+            }
+            assert_eq!(outcome, SpinOutcome::FoundWork);
+            assert!(
+                sched.spin_backoff_until_ns.load(Ordering::Relaxed) > base,
+                ">1 ms yield_phase hit exit must set spin_backoff_until_ns"
+            );
+            assert!(
+                rt.oversub.is_active(base + 2_000_000),
+                ">1 ms yield_phase hit exit must activate rt.oversub"
+            );
+        }
+
+        rt.dirty_cpu.in_flight.fetch_sub(1, Ordering::Relaxed);
+        rt.dirty_cpu
+            .last_push_ns
+            .store(prev_last_push, Ordering::Relaxed);
+        rt.oversub
+            .spin_backoff_until_ns
+            .store(prev_oversub, Ordering::Relaxed);
     }
 
     #[test]
