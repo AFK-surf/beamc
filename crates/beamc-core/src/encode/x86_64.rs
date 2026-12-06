@@ -791,21 +791,25 @@ fn encode_function(
     };
     let first_reloc = p.relocs.len();
     let first_prim = p.prim_fixups.len();
-    let mut copies = super::native::cold_copies::Sites::new(f.frame_size, &mut p.relocs);
-    let mut table_offsets = super::native::emit_compact_ops!(
-        &mut p.e, &mut st, f, 0, emit_op, x86_grow_stack,
-        |e: &mut X86Emitter, st: &mut OpsState, ops: &[MachOp], i| {
-            let n = copies.emit(e, &mut p.prim_fixups, &mut st.sp_pcs, ops, i, &f.prims);
-            if n != 0 {
-                n
-            } else if let MachOp::PrimDesc { dst, local } = ops[i] {
-                emit_primitive_id(e, &mut p.prim_fixups, dst, local);
-                1
-            } else {
-                0
+    let mut sw_relocs = Vec::new();
+    let mut table_offsets = {
+        let mut copies = super::native::cold_copies::Sites::new(f.frame_size, &mut p.relocs);
+        super::native::emit_compact_ops!(
+            &mut p.e, &mut sw_relocs, &mut st, f, 0, emit_op, x86_grow_stack,
+            |e: &mut X86Emitter, st: &mut OpsState, ops: &[MachOp], i| {
+                let n = copies.emit(e, &mut p.prim_fixups, &mut st.sp_pcs, ops, i, &f.prims);
+                if n != 0 {
+                    n
+                } else if let MachOp::PrimDesc { dst, local } = ops[i] {
+                    emit_primitive_id(e, &mut p.prim_fixups, dst, local);
+                    1
+                } else {
+                    0
+                }
             }
-        }
-    );
+        )
+    };
+    p.relocs.extend(sw_relocs);
     if st.bad {
         return Err(enc_err("x86-64: undefined or out-of-range label"));
     }
@@ -827,7 +831,7 @@ fn encode_function(
     for reloc in &mut p.relocs[first_reloc..] {
         reloc.offset = positions.remap(reloc.offset);
     }
-    super::native::patch_jump_tables(&mut p.e.buf, &table_offsets, &f.jump_tables, &st.labels)?;
+    super::native::patch_jump_tables(&mut p.e.buf, &table_offsets, &f.jump_tables, &st.labels, false)?;
     for req in st.relocs {
         let (offset, symbol, kind) = match req {
             RelocReq::RtCall { pos, sym } => {
@@ -854,6 +858,18 @@ fn encode_function(
         len: p.e.buf.len() as u32 - start,
         safepoint_pcs: st.sp_pcs,
     })
+}
+
+fn emit_switch_table(
+    e: &mut X86Emitter,
+    relocs: &mut Vec<Relocation>,
+    base: u8,
+    table: &crate::mach::JumpTable,
+) -> u32 {
+    match table.kind {
+        crate::mach::SwitchTableKind::Dense => emit_jump_table(e, base, table.targets.len()),
+        _ => super::native::switch_stubs::emit_x64_site(e, relocs, table),
+    }
 }
 
 fn emit_jump_table(e: &mut X86Emitter, base: u8, size: usize) -> u32 {
@@ -1062,6 +1078,7 @@ pub(super) fn assemble_code_with_entries(
     let xret = encode_xret(&mut p);
     super::native::cold_copies::resolve(&mut p.e, &mut p.relocs)?;
     super::native::x64_setup::resolve(&mut p.e, &mut p.relocs, &prims)?;
+    super::native::switch_stubs::resolve_x64(&mut p.e, &mut p.relocs)?;
     let mut bad = false;
     i = 0;
     while i < p.func_fixups.len() {

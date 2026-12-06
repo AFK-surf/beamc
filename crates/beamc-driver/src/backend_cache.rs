@@ -43,7 +43,7 @@ use beamc_core::encode::{
 use beamc_core::lower_rt::{LowFunction, LowProgram};
 use beamc_core::mach::{
     CompactColdSummary, JumpTable, MachOp, NothrowSummary, PhysMachFunction, PhysMachProgram,
-    RegAllocSource, SymRef,
+    RegAllocSource, SwitchTableKind, SwitchValKind, SymRef,
 };
 use beamc_core::ssa::{
     BsKind, BsSegment, CallConv, CmpOp, FloatOp, FuncId, InlineBif, PrimOp, RecordRef,
@@ -57,7 +57,7 @@ use crate::pipeline::{par_map, Timings};
 use crate::v3_cache::Enc;
 
 /// Bump when the key derivation or the entry codec changes.
-pub const BACKEND_CAS_SCHEMA: &str = "beamc-backend-cas-v13";
+pub const BACKEND_CAS_SCHEMA: &str = "beamc-backend-cas-v14";
 /// Pack namespace: code key -> encoded function.
 pub const CODE_PACK: &str = "bk-code";
 
@@ -1124,6 +1124,23 @@ fn encode_entry(f: &PhysMachFunction, c: &FuncCode) -> Vec<u8> {
     w.u32(f.jump_tables.len() as u32);
     for table in &f.jump_tables {
         w.u32(table.dispatch);
+        let tag: u8 = match table.kind {
+            SwitchTableKind::Dense => 0,
+            SwitchTableKind::BSearch { signed: false } => 1,
+            SwitchTableKind::BSearch { signed: true } => 2,
+            SwitchTableKind::Value { signed: false, val_kind: SwitchValKind::U32 } => 3,
+            SwitchTableKind::Value { signed: false, val_kind: SwitchValKind::I32 } => 4,
+            SwitchTableKind::Value { signed: false, val_kind: SwitchValKind::U64 } => 5,
+            SwitchTableKind::Value { signed: true, val_kind: SwitchValKind::U32 } => 6,
+            SwitchTableKind::Value { signed: true, val_kind: SwitchValKind::I32 } => 7,
+            SwitchTableKind::Value { signed: true, val_kind: SwitchValKind::U64 } => 8,
+        };
+        w.u8(tag);
+        w.u32s(&table.keys);
+        w.u32(table.values.len() as u32);
+        for &v in &table.values {
+            w.u64(v);
+        }
         w.u32s(&table.targets);
     }
     // Literals the code materializes (`LeaSym` of a literal): assembly emits a root symbol for
@@ -1256,11 +1273,35 @@ fn decode_entry(b: &[u8]) -> Option<CachedFunc> {
     let mut jump_tables = Vec::with_capacity(n);
     for _ in 0..n {
         let dispatch = r.u32()?;
+        let kind = match r.u8()? {
+            0 => SwitchTableKind::Dense,
+            1 => SwitchTableKind::BSearch { signed: false },
+            2 => SwitchTableKind::BSearch { signed: true },
+            3 => SwitchTableKind::Value { signed: false, val_kind: SwitchValKind::U32 },
+            4 => SwitchTableKind::Value { signed: false, val_kind: SwitchValKind::I32 },
+            5 => SwitchTableKind::Value { signed: false, val_kind: SwitchValKind::U64 },
+            6 => SwitchTableKind::Value { signed: true, val_kind: SwitchValKind::U32 },
+            7 => SwitchTableKind::Value { signed: true, val_kind: SwitchValKind::I32 },
+            8 => SwitchTableKind::Value { signed: true, val_kind: SwitchValKind::U64 },
+            _ => return None,
+        };
+        let keys = r.u32s()?;
+        let nvals = r.len()?;
+        let mut values = Vec::with_capacity(nvals);
+        for _ in 0..nvals {
+            values.push(r.u64()?);
+        }
         let targets = r.u32s()?;
         if dispatch >= num_labels || targets.is_empty() || targets.iter().any(|&label| label >= num_labels) {
             return None;
         }
-        jump_tables.push(JumpTable { dispatch, targets });
+        jump_tables.push(JumpTable {
+            dispatch,
+            kind,
+            keys,
+            values,
+            targets,
+        });
     }
     let lits = r.u32s()?;
     let stub = PhysMachFunction {
@@ -2053,7 +2094,7 @@ mod tests {
             frame_size: 48,
             num_labels: 7,
             ops: Vec::new(),
-            jump_tables: vec![JumpTable { dispatch: 6, targets: vec![1, 0, 4, 1] }],
+            jump_tables: vec![JumpTable::dense(6, vec![1, 0, 4, 1])],
             safepoints: Vec::new(),
             regalloc: FuncRegAllocWitness {
                 func: FuncId(9),
