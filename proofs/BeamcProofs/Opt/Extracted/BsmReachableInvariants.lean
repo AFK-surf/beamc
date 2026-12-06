@@ -673,15 +673,14 @@ def InFuncPc {source target : Program}
 
 /-- Purely static source-side well-formedness bundle needed for the single-sided reachability
 induction on `source` (ALL provable from `ssa.verify.verify_code before = ok 0#u8` and
-`CoreToFullSsa.program` in Front A-15):
-1. `entryNodup`: entry block parameters are pairwise distinct (`Nodup`);
-2. `uniqueDefEntry`: no `SeedOrigin` value (`.BsStartMatch` dest or non-entry block param)
+`CoreToFullSsa.program` in Front A-16):
+1. `uniqueDefEntry`: no `SeedOrigin` value (`.BsStartMatch` dest or non-entry block param)
    aliases an entry block parameter;
-3. `uniqueDefNonStart`: no non-`.BsStartMatch` instruction defines a `SeedOrigin` value;
-4. `avail`: static SSA availability certificate (`HoistSsaAvailability before`);
-5. `externalEntry`: external steps outside `fi` only enter `fi` via a full-arity function call
+2. `uniqueDefNonStart`: no non-`.BsStartMatch` instruction defines a `SeedOrigin` value;
+3. `avail`: static SSA availability certificate (`HoistSsaAvailability before`);
+4. `externalEntry`: external steps outside `fi` only enter `fi` via a full-arity function call
    at `baseBefore` or by returning to a saved continuation on `s.stack`;
-6. `selfCallArity`: calls inside `fi` that re-enter `fi` at `baseBefore` pass all
+5. `selfCallArity`: calls inside `fi` that re-enter `fi` at `baseBefore` pass all
    `entryBlkS.params.val.length` arguments (and cannot jump into the middle of `fi`). -/
 structure HoistSourceStaticWf (runtime : Runtime World) {source target : Program}
     {before after : ssa.SsaFunction} {facts next : opt.facts.Facts} {fi h : Usize}

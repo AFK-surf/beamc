@@ -4,6 +4,7 @@ import BeamcProofs.Opt.Extracted.InlineResolveRefinement
 import BeamcProofs.Opt.Extracted.NativeTco
 import BeamcProofs.Opt.Extracted.BsmRefinement
 import BeamcProofs.Opt.Extracted.BsmProgramInstantiation
+import BeamcProofs.Opt.Extracted.PipelineDriverInline
 import BeamcProofs.Opt.Extracted.SroaRefinement
 import BeamcProofs.Opt.Extracted.SroaPhisRefinement
 import BeamcProofs.Opt.Extracted.DualAbiRefinement
@@ -102,7 +103,8 @@ theorem ProductionOptStage.ofBsm {contract : ProgramPassContract}
 
 /-- Lift the extracted production `BsmExt.opt.bsm.hoist_starts` refinement into a
 `ProductionOptStage` directly on concrete `CoreToFullSsa.program (Pipeline.replaceFunction p fi ·) external`,
-replacing `Bsm.Linked` with purely static `HoistProgramWf` + `HoistBeforeSsaWf` + `HoistSourceStaticWf`! -/
+quantifying projections and static well-formedness ONLY over functions reachable along
+`Bsm.HoistChain before fi` and non-entry headers `0 < h.val`. -/
 theorem ProductionOptStage.ofBsmConcrete {contract : ProgramPassContract}
     {p : ssa.SsaProgram} {before after : ssa.SsaFunction}
     {facts next : opt.facts.Facts} {fi : Usize} {n : U32}
@@ -115,9 +117,12 @@ theorem ProductionOptStage.ofBsmConcrete {contract : ProgramPassContract}
     (projs : ∀ {World : Type} (runtime : Runtime World),
       contract runtime → source.RuntimeLinked runtime →
       ∀ (call : ExportedCall), call.ValidFor source →
-      (∀ fn, ∃ code pt, CoreToFullSsa.program (Pipeline.replaceFunction p fi fn) external = some code ∧
-        call.entry code = some pt) ∧
+      (∀ fn, Bsm.HoistChain before fi fn →
+        ∃ code pt, CoreToFullSsa.program (Pipeline.replaceFunction p fi fn) external = some code ∧
+          call.entry code = some pt) ∧
       (∀ {f g fx gx h} (edit : Bsm.Hoist f g fx gx fi h),
+        Bsm.HoistChain before fi f →
+        0 < h.val →
         Bsm.SoleUseAtStart f h edit.index edit.parameter →
         Bsm.HasContextEdge f edit.position edit.marks edit.incoming →
         Bsm.HoistProgramWf (Pipeline.replaceFunction p fi f) fi h f external ∧
@@ -126,53 +131,10 @@ theorem ProductionOptStage.ofBsmConcrete {contract : ProgramPassContract}
           Nonempty (Bsm.HoistSourceStaticWf runtime lay)))
     (progress : StageProgress contract source target) :
     ProductionOptStage contract source target :=
-  .ofRefines boundary (fun {World} runtime valid linked call process {t s} validCall ht hs => by
+  .ofRefines boundary (fun {_} runtime valid linked call process {_ _} validCall ht hs => by
     obtain ⟨hproj, hwf⟩ := projs runtime valid linked call validCall
-    let prog (fn : ssa.SsaFunction) : FullSsa.Program := (hproj fn).choose
-    let init (fn : ssa.SsaFunction) : State World := State.initial (hproj fn).choose_spec.choose process call.args
-    have hself : Pipeline.replaceFunction p fi before = p := by
-      cases p with | mk atab fns exps lits onload recs =>
-      simp only [Pipeline.replaceFunction, ssa.SsaProgram.mk.injEq, true_and, and_true]
-      apply alloc.vec.Vec.ext
-      rw [alloc.vec.Vec.set_val_eq]
-      apply List.ext_getElem?
-      intro j
-      by_cases hj : fi.val = j
-      · subst hj; rw [List.getElem?_set_self (List.getElem?_eq_some_iff.mp selected).1, selected]
-      · rw [List.getElem?_set_ne hj]
-    have hsrcEq : prog before = source := by
-      have h1 : CoreToFullSsa.program (Pipeline.replaceFunction p fi before) external = some (prog before) :=
-        (hproj before).choose_spec.choose_spec.1
-      rw [hself] at h1
-      exact Option.some.inj (h1.symm.trans sourceLink)
-    have htgtEq : prog after = target := by
-      have h1 : CoreToFullSsa.program (Pipeline.replaceFunction p fi after) external = some (prog after) :=
-        (hproj after).choose_spec.choose_spec.1
-      exact Option.some.inj (h1.symm.trans targetLink)
-    have hsPt : (hproj before).choose_spec.choose = s := by
-      have h1 : call.entry (prog before) = some (hproj before).choose_spec.choose :=
-        (hproj before).choose_spec.choose_spec.2
-      rw [hsrcEq] at h1
-      exact Option.some.inj (h1.symm.trans hs)
-    have htPt : (hproj after).choose_spec.choose = t := by
-      have h1 : call.entry (prog after) = some (hproj after).choose_spec.choose :=
-        (hproj after).choose_spec.choose_spec.2
-      rw [htgtEq] at h1
-      exact Option.some.inj (h1.symm.trans ht)
-    have href := Bsm.semantic_refinement_ext runtime run prog init fun {f g _ _ _} edit hsole hctx => by
-      have hspecB := (hproj f).choose_spec.choose_spec
-      have hspecA := (hproj g).choose_spec.choose_spec
-      have hrepAt : (Pipeline.replaceFunction p fi f).functions.val[fi.val]? = some f := by
-        simp only [Pipeline.replaceFunction, alloc.vec.Vec.set_val_eq]
-        rw [List.getElem?_set_self (List.getElem?_eq_some_iff.mp selected).1]
-      have hrepSet : Pipeline.replaceFunction (Pipeline.replaceFunction p fi f) fi g =
-          Pipeline.replaceFunction p fi g := by
-        simp only [Pipeline.replaceFunction]
-        congr 1; apply alloc.vec.Vec.ext; simp [alloc.vec.Vec.set_val_eq]
-      obtain ⟨hpwf, hbwf, hswf⟩ := hwf edit hsole hctx
-      exact ⟨Bsm.hoistConcrete_toLinked hrepAt edit hsole hspecB.1 (hrepSet ▸ hspecA.1)
-        hpwf hbwf (fun lay => Classical.choice (hswf lay)) call process hspecB.2 hspecA.2⟩
-    simpa only [init, hsrcEq, htgtEq, hsPt, htPt] using href) progress
+    exact Pipeline.hoist_function_refines_closed (runtime := runtime) call process selected run
+      sourceLink targetLink hs ht hproj hwf) progress
 
 /-- Lift the extracted production `opt.sroa.sroa` refinement into a
 `ProductionOptStage`. -/

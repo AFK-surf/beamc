@@ -910,4 +910,72 @@ theorem hoistConcrete_refines {runtime : Runtime World}
       (State.initial sPt process call.args) (State.initial tPt process call.args) :=
   (hoistConcrete_toLinked hpAt edit hsole hsrc htgt hpwf hwf hswf call process hs ht).refines
 
+/-! ### 5. Reachable Chain & Non-Entry Header Loop Refinement (`HoistChain`, `semantic_refinement_ext_chain`) -/
+
+/-- Reachability closure of functions visited along a `BsmExt.opt.bsm.hoist_starts` run starting
+from `f₀` at function index `fi`. Every step records a real accepted `Hoist` rewrite at a non-entry
+header `0 < h.val` with `SoleUseAtStart` and `HasContextEdge`. -/
+inductive HoistChain (f₀ : ssa.SsaFunction) (fi : Usize) : ssa.SsaFunction → Prop where
+  | refl : HoistChain f₀ fi f₀
+  | step {f g : ssa.SsaFunction} {fx gx : opt.facts.Facts} {h : Usize} :
+      HoistChain f₀ fi f →
+      0 < h.val →
+      (edit : Hoist f g fx gx fi h) →
+      SoleUseAtStart f h edit.index edit.parameter →
+      HasContextEdge f edit.position edit.marks edit.incoming →
+      HoistChain f₀ fi g
+
+/-- Loop-invariant version of `semantic_refinement_ext` for `BsmExt.opt.bsm.hoist_starts`:
+carries `1 ≤ h.val` (since `hoist_starts` starts scanning at `1#usize`) and `HoistChain before fi f`
+through `hoist_starts_loop`, so callers only ever need to supply projections and well-formedness
+witnesses on functions actually reachable from `before` and on non-entry headers `0 < h.val`. -/
+theorem semantic_refinement_ext_chain (runtime : Runtime World) {before after : ssa.SsaFunction}
+    {facts next : opt.facts.Facts} {fi : Usize} {n : U32}
+    (run : BsmExt.opt.bsm.hoist_starts before facts fi = ok (n, after, next))
+    (program : ssa.SsaFunction → Program) (entry : ssa.SsaFunction → State World)
+    (link : ∀ {f g fx gx h} (edit : Hoist f g fx gx fi h),
+      HoistChain before fi f →
+      0 < h.val →
+      SoleUseAtStart f h edit.index edit.parameter →
+      HasContextEdge f edit.position edit.marks edit.incoming →
+      Nonempty (Linked runtime (program f) (program g) (entry f) (entry g) edit)) :
+    HoistChain before fi after ∧
+    Refines runtime (program before) (program after) (entry before) (entry after) := by
+  unfold BsmExt.opt.bsm.hoist_starts at run
+  obtain ⟨⟨_, _, _, _, _, _, _, _, _, _, _⟩, pass, run⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp run
+  cases Result.ok_injective run
+  unfold BsmExt.opt.bsm.hoist_starts_loop at pass
+  refine loop_partial _ (fun (f, _, _, h) =>
+      1 ≤ h.val ∧ HoistChain before fi f ∧
+      Refines runtime (program before) (program f) (entry before) (entry f))
+    (fun (id, modAtom, funAtom, arity, conv, pt, rt, blocks, vt, _, _) =>
+      let f : ssa.SsaFunction := ⟨id, modAtom, funAtom, arity, conv, pt, rt, blocks, vt⟩
+      HoistChain before fi f ∧
+      Refines runtime (program before) (program f) (entry before) (entry f))
+    ?_ _ ⟨by decide, .refl, ⟨fun _ h => h, fun fuel events _ h => ⟨fuel, events, h, rfl⟩⟩⟩ _ pass
+  rintro ⟨f, fx, n, h⟩ ⟨hge1, hchain, prior⟩
+  constructor
+  · rintro ⟨_, _, _, _, _, _, _, _, _, _, _⟩ stop
+    simp only [BsmExt.opt.bsm.hoist_starts_loop.body] at stop
+    split at stop
+    · simp [BeamcProofs.Ssa.bind_eq_ok] at stop
+    · cases Result.ok_injective stop
+      exact ⟨hchain, prior⟩
+  · rintro ⟨g, gx, count, j⟩ step
+    simp only [BsmExt.opt.bsm.hoist_starts_loop.body] at step
+    split at step
+    · obtain ⟨⟨changed, _, _⟩, edit, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨j', hj', step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      cases Result.ok_injective step
+      have hjGe1 : 1 ≤ j.val := by
+        have := BeamcProofs.Ssa.add1_ok h j hj'
+        omega
+      rcases hoist_one_ext edit with ⟨_, rfl, _⟩ | ⟨_, _, out, hsole, hctx⟩
+      · exact ⟨hjGe1, hchain, prior⟩
+      · have hpos : 0 < h.val := by omega
+        obtain ⟨linked⟩ := link out hchain hpos hsole hctx
+        exact ⟨hjGe1, .step hchain hpos out hsole hctx, prior.trans linked.refines⟩
+    · cases Result.ok_injective step
+
 end BeamcProofs.Opt.Extracted.Bsm
