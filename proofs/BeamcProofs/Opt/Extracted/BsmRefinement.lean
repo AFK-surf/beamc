@@ -107,6 +107,42 @@ theorem Site.matches {runtime : Runtime World} {source target : Program}
     exact match_removed_start row.code read started continuation
   | retained matched => exact matched
 
+/-- Strict (`≥ 1` source step on `.next`) variant of `MatchStep`: identical to `MatchStep` on
+`.done`, `.blocked`, and `.stuck`, while `.next` explicitly records the first source step
+`step source = .next first mid` followed by `Steps step mid rest next`. Used by `WholeFunctionSite`
+so every non-`inserted` site automatically yields `≥ 1` source step for `InfiniteTraceRefinesAt`. -/
+def StrictMatchStep (step : State World → TracedStep (State World))
+    (related : State World → State World → Prop) (source : State World) :
+    TracedStep (State World) → Prop
+  | .next observed target => ∃ first mid rest next,
+      step source = .next first mid ∧ Steps step mid rest next ∧
+      eraseRuntimeEvents (first ++ rest) = eraseRuntimeEvents observed ∧ related next target
+  | .done observed final => MatchStep step related source (.done observed final)
+  | .blocked observed target => MatchStep step related source (.blocked observed target)
+  | .stuck => True
+
+theorem StrictMatchStep.toMatchStep {step : State World → TracedStep (State World)}
+    {related : State World → State World → Prop} {source : State World}
+    {tr : TracedStep (State World)}
+    (h : StrictMatchStep step related source tr) :
+    MatchStep step related source tr := by
+  cases tr with
+  | next observed target =>
+    obtain ⟨first, mid, rest, next, h1, h2, hobs, hrel⟩ := h
+    exact ⟨first ++ rest, next, Steps.next h1 h2, hobs, hrel⟩
+  | done _ _ => exact h
+  | blocked _ _ => exact h
+  | stuck => exact h
+
+theorem StrictMatchStep.of_one_step {step : State World → TracedStep (State World)}
+    {related : State World → State World → Prop} {source next target : State World}
+    {actual observed : Trace}
+    (h1 : step source = .next actual next)
+    (hobs : eraseRuntimeEvents actual = eraseRuntimeEvents observed)
+    (hrel : related next target) :
+    StrictMatchStep step related source (.next observed target) :=
+  ⟨actual, next, [], next, h1, .refl next, by simpa only [List.append_nil] using hobs, hrel⟩
+
 /-- The frozen reference semantics execute only normalized projections.
 A link supplies live cursor and register facts at reachable sites,
 including agreement where the header parameter now carries a cursor
@@ -820,16 +856,15 @@ theorem Site.retained_of_soleUse_prim {runtime : Runtime World} {source target :
           (startFailureState runtime { t with process := procT } pT)
       | none, none =>
         step runtime source s = (({ s with process := procS } : State World).raise exc).prepend tr →
-        MatchStep (step runtime source) related s
+        StrictMatchStep (step runtime source) related s
           ((({ t with process := procT } : State World).raise exc).prepend tr)
       | _, _ => False) :
-    Site runtime source target edit related s t := by
+    StrictMatchStep (step runtime source) related s (step runtime target t) := by
   have hnotMem : edit.parameter ∉ us.val := (hsole b blk hblk).2 k ins hins hne us huses
   have hnotEx : ∀ u ∈ us.val, ¬ exempt u := fun u hu => hexempt u hu (fun heq => hnotMem (heq ▸ hu))
   obtain ⟨hargs, dsts, hrepS, hrepT⟩ :=
     prim_subst_operands_and_dsts huses hnotEx hsubst hvt hlit hprojS hprojT hvals
   have hpres := hdsts dsts hrepS hrepT
-  apply Site.retained
   have hsrc : step runtime source s = execPrim runtime s pbS := by
     change (match CoreToFullSsa.codeAt source s with | none => TracedStep.stuck | some x => exec runtime source s x) = _
     rw [hsrcCode]; rfl
@@ -860,7 +895,7 @@ theorem Site.retained_of_soleUse_prim {runtime : Runtime World} {source target :
               ((pbS.replacements.zip defs).foldl (fun v (slot, x) => v.write slot x) s.frame.regs)) := by
           rw [hsrc]
           simp only [execPrim, hreadS, hop, hmod, hevalRel, bindResults, hlenS, ↓reduceIte]
-        refine ⟨_, _, Steps.next hstepS (.refl _), by simp, ?_⟩
+        refine StrictMatchStep.of_one_step hstepS (by simp) ?_
         rw [hrepS, hrepT]
         exact hnextRel _ _ _ _ hprocSame (hvals.foldl_write dsts defs hpres)
       · simp only [hlen, ↓reduceIte]; trivial
@@ -883,9 +918,8 @@ theorem Site.retained_of_soleUse_prim {runtime : Runtime World} {source target :
           rw [hsrc]
           simp only [execPrim, hreadS, hop, hmod, hevalRel, hfbS, hjS, TracedStep.prepend]
         simp only [hjT, TracedStep.prepend]
-        exact ⟨_, startFailureState runtime { s with process := { procT with reds := s.process.reds } } pS,
-          Steps.next hstepS (.refl _),
-          by simp only [List.append_nil, eraseRuntimeEvents_append, hevS, hevT], hfail⟩
+        exact StrictMatchStep.of_one_step hstepS
+          (by simp only [eraseRuntimeEvents_append, hevS, hevT]) hfail
 
 /-- **Constructive `Site.retained` discharge for `Jump` terminators** under real
 `apply_subst` (`m ↦ c`) and independent relocated PCs: `SoleUseAtStart` guarantees `args`
@@ -927,7 +961,7 @@ theorem Site.retained_of_soleUse_jump {runtime : Runtime World} {source target :
           (t.withRegs (((dstBlkS.params.val.map (CoreToFullSsa.slot afterEntry)).zip vals).foldl
             (fun regs (slot, v) => regs.write slot v) t.frame.regs))
           (CoreToFullSsa.blockPc after baseAfter dst.val))) :
-    Site runtime source target edit related s t := by
+    StrictMatchStep (step runtime source) related s (step runtime target t) := by
   have hnotMem : edit.parameter ∉ us.val := (hsole b blk hblk).1 us huses
   have hnotEx : ∀ u ∈ us.val, ¬ exempt u := fun u hu => hexempt u hu (fun heq => hnotMem (heq ▸ hu))
   rw [hterm] at huses hsubst hprojS
@@ -946,7 +980,6 @@ theorem Site.retained_of_soleUse_jump {runtime : Runtime World} {source target :
   · have hlenT : dstBlkS.params.val.length = s1.val.length := hlen.trans hlenEq.symm
     simp [hlen, hlenEqV, hparams] at hprojS hprojT
     subst ftS; subst ftT
-    apply Site.retained
     have hsrc : step runtime source s = execTerm runtime source s
         (.condBr (.constant (.bool true))
           ⟨CoreToFullSsa.blockPc before baseBefore dst.val,
@@ -964,7 +997,7 @@ theorem Site.retained_of_soleUse_jump {runtime : Runtime World} {source target :
       change (match CoreToFullSsa.codeAt target t with | none => TracedStep.stuck | some x => exec runtime target t x) = _
       rw [htgtCode]; rfl
     rw [htgt]
-    change MatchStep (step runtime source) related s
+    change StrictMatchStep (step runtime source) related s
       (execEdge runtime t
         ⟨CoreToFullSsa.blockPc after baseAfter dst.val,
           (dstBlkS.params.val.zip s1.val).map (fun (d, a) => (CoreToFullSsa.slot afterEntry d, CoreToFullSsa.operand afterEntry a))⟩)
@@ -1037,7 +1070,7 @@ theorem Site.retained_of_soleUse_jump {runtime : Runtime World} {source target :
         rw [hzipMapM beforeEntry s.frame.regs dstBlkS.params.val args.val hlen, hreadS]
         exact hjS
       rw [hjT]
-      exact ⟨_, _, Steps.next hstepS (.refl _), by simp [hevS, hevT], hjumpRel vals hvalsLen hreadS⟩
+      exact StrictMatchStep.of_one_step hstepS (by simp [hevS, hevT]) (hjumpRel vals hvalsLen hreadS)
   · simp [hlen, Option.bind_eq_bind] at hprojS
 
 /-- **Constructive `Site.retained` discharge for `Return` terminators** under real
@@ -1066,8 +1099,8 @@ theorem Site.retained_of_soleUse_return {runtime : Runtime World} {source target
     (hexempt : ∀ u ∈ us.val, u ≠ edit.parameter → ¬ exempt u)
     (hretRel : ∀ vals : List FullVal,
       step runtime source s = returnValues s vals →
-      MatchStep (step runtime source) related s (returnValues t vals)) :
-    Site runtime source target edit related s t := by
+      StrictMatchStep (step runtime source) related s (returnValues t vals)) :
+    StrictMatchStep (step runtime source) related s (step runtime target t) := by
   have hnotMem : edit.parameter ∉ us.val := (hsole b blk hblk).1 us huses
   have hnotEx : ∀ u ∈ us.val, ¬ exempt u := fun u hu => hexempt u hu (fun heq => hnotMem (heq ▸ hu))
   rw [hterm] at huses hsubst hprojS
@@ -1080,7 +1113,6 @@ theorem Site.retained_of_soleUse_return {runtime : Runtime World} {source target
   have hargsEq := hvals.read_operands hnotEx hs1
   simp only [CoreToFullSsa.term, Option.some.injEq] at hprojS hprojT
   subst ftS; subst ftT
-  apply Site.retained
   have hsrc : step runtime source s = execTerm runtime source s (.retMany (retIds.val.map (CoreToFullSsa.operand beforeEntry))) := by
     change (match CoreToFullSsa.codeAt source s with | none => TracedStep.stuck | some x => exec runtime source s x) = _
     rw [hsrcCode]; rfl
@@ -1191,7 +1223,7 @@ theorem Site.retained_of_soleUse_branch {runtime : Runtime World} {source target
           (t.withRegs (((noBlkS.params.val.map (CoreToFullSsa.slot afterEntry)).zip vals).foldl
             (fun regs (slot, v) => regs.write slot v) t.frame.regs))
           (CoreToFullSsa.blockPc after baseAfter no.val))) :
-    Site runtime source target edit related s t := by
+    StrictMatchStep (step runtime source) related s (step runtime target t) := by
   have hnotMem : edit.parameter ∉ us.val := (hsole b blk hblk).1 us huses
   have hnotEx : ∀ u ∈ us.val, ¬ exempt u := fun u hu => hexempt u hu (fun heq => hnotMem (heq ▸ hu))
   rw [hterm] at huses hsubst hprojS
@@ -1229,7 +1261,6 @@ theorem Site.retained_of_soleUse_branch {runtime : Runtime World} {source target
       have hlenNT : noBlkS.params.val.length = ns1.val.length := hlenN.trans hnsLenEq.symm
       simp [hlenY, hlenN, hysLenEqV, hnsLenEqV, hyesParams, hnoParams] at hprojS hprojT
       subst ftS; subst ftT
-      apply Site.retained
       have hsrc : step runtime source s = execTerm runtime source s
           (.condBr (CoreToFullSsa.operand beforeEntry cond)
             ⟨CoreToFullSsa.blockPc before baseBefore yes.val,
@@ -1284,7 +1315,7 @@ theorem Site.retained_of_soleUse_branch {runtime : Runtime World} {source target
                 rw [edge_zipMapM beforeEntry s.frame.regs yesBlkS.params.val yesArgs.val hlenY, hreadS]
                 exact hjS
               rw [hjT]
-              exact ⟨_, _, Steps.next hstepS (.refl _), by simp [hevS, hevT], hyesRel vals hvalsLen hreadS⟩
+              exact StrictMatchStep.of_one_step hstepS (by simp [hevS, hevT]) (hyesRel vals hvalsLen hreadS)
           | false =>
             simp only [Bool.false_eq_true, ↓reduceIte, execEdge]
             rw [edge_zipMapM afterEntry t.frame.regs noBlkS.params.val ns1.val hlenNT]
@@ -1314,7 +1345,7 @@ theorem Site.retained_of_soleUse_branch {runtime : Runtime World} {source target
                 rw [edge_zipMapM beforeEntry s.frame.regs noBlkS.params.val noArgs.val hlenN, hreadS]
                 exact hjS
               rw [hjT]
-              exact ⟨_, _, Steps.next hstepS (.refl _), by simp [hevS, hevT], hnoRel vals hvalsLen hreadS⟩
+              exact StrictMatchStep.of_one_step hstepS (by simp [hevS, hevT]) (hnoRel vals hvalsLen hreadS)
         | _ => trivial
     · simp [hlenY, hlenN, Option.bind_eq_bind] at hprojS
   · simp [hlenY, Option.bind_eq_bind] at hprojS
@@ -1342,8 +1373,8 @@ theorem Site.retained_of_soleUse_tailCallDirect {runtime : Runtime World} {sourc
     (hexempt : ∀ u ∈ us.val, u ≠ edit.parameter → ¬ exempt u)
     (hcallRel : ∀ vals : List FullVal,
       step runtime source s = callLocal runtime s pcS vals .tail →
-      MatchStep (step runtime source) related s (callLocal runtime t pcT vals .tail)) :
-    Site runtime source target edit related s t := by
+      StrictMatchStep (step runtime source) related s (callLocal runtime t pcT vals .tail)) :
+    StrictMatchStep (step runtime source) related s (step runtime target t) := by
   have hnotMem : edit.parameter ∉ us.val := (hsole b blk hblk).1 us huses
   have hnotEx : ∀ u ∈ us.val, ¬ exempt u := fun u hu => hexempt u hu (fun heq => hnotMem (heq ▸ hu))
   rw [hterm] at huses hsubst
@@ -1354,7 +1385,6 @@ theorem Site.retained_of_soleUse_tailCallDirect {runtime : Runtime World} {sourc
   obtain ⟨s1, hs1, hsubst⟩ := (bind_eq_ok _ _ _).mp hsubst
   have htm' : tm' = .TailCallDirect callee { slice := s1 } := (Result.ok_injective hsubst).symm
   have hargsEq := hvals.read_operands hnotEx hs1
-  apply Site.retained
   have hsrc : step runtime source s = execTerm runtime source s
       (.callDirect pcS (args.val.map (CoreToFullSsa.operand beforeEntry)) .tail) := by
     change (match CoreToFullSsa.codeAt source s with | none => TracedStep.stuck | some x => exec runtime source s x) = _
@@ -1396,8 +1426,8 @@ theorem Site.retained_of_soleUse_tailCallWorker {runtime : Runtime World} {sourc
     (hcallRel : ∀ vals : List FullVal,
       CallRep.acceptsAll params vals = true →
       step runtime source s = callLocal runtime s pcS vals .tail →
-      MatchStep (step runtime source) related s (callLocal runtime t pcT vals .tail)) :
-    Site runtime source target edit related s t := by
+      StrictMatchStep (step runtime source) related s (callLocal runtime t pcT vals .tail)) :
+    StrictMatchStep (step runtime source) related s (step runtime target t) := by
   have hnotMem : edit.parameter ∉ us.val := (hsole b blk hblk).1 us huses
   have hnotEx : ∀ u ∈ us.val, ¬ exempt u := fun u hu => hexempt u hu (fun heq => hnotMem (heq ▸ hu))
   rw [hterm] at huses hsubst
@@ -1408,7 +1438,6 @@ theorem Site.retained_of_soleUse_tailCallWorker {runtime : Runtime World} {sourc
   obtain ⟨s1, hs1, hsubst⟩ := (bind_eq_ok _ _ _).mp hsubst
   have htm' : tm' = .TailCallDirect callee { slice := s1 } := (Result.ok_injective hsubst).symm
   have hargsEq := hvals.read_operands hnotEx hs1
-  apply Site.retained
   have hsrc : step runtime source s = execTerm runtime source s
       (.callWorker pcS params (args.val.map (CoreToFullSsa.operand beforeEntry)) .tail) := by
     change (match CoreToFullSsa.codeAt source s with | none => TracedStep.stuck | some x => exec runtime source s x) = _
@@ -1452,8 +1481,8 @@ theorem Site.retained_of_soleUse_tailCallBif {runtime : Runtime World} {source t
     (hexempt : ∀ u ∈ us.val, u ≠ edit.parameter → ¬ exempt u)
     (hcallRel : ∀ vals : List FullVal,
       step runtime source s = callExt runtime source.exports s modAtom.val funAtom.val vals .tail →
-      MatchStep (step runtime source) related s (callExt runtime target.exports t modAtom.val funAtom.val vals .tail)) :
-    Site runtime source target edit related s t := by
+      StrictMatchStep (step runtime source) related s (callExt runtime target.exports t modAtom.val funAtom.val vals .tail)) :
+    StrictMatchStep (step runtime source) related s (step runtime target t) := by
   have hnotMem : edit.parameter ∉ us.val := (hsole b blk hblk).1 us huses
   have hnotEx : ∀ u ∈ us.val, ¬ exempt u := fun u hu => hexempt u hu (fun heq => hnotMem (heq ▸ hu))
   rw [hterm] at huses hsubst hprojS
@@ -1466,7 +1495,6 @@ theorem Site.retained_of_soleUse_tailCallBif {runtime : Runtime World} {source t
   have hargsEq := hvals.read_operands hnotEx hs1
   simp only [CoreToFullSsa.term, Option.some.injEq] at hprojS hprojT
   subst ftS; subst ftT
-  apply Site.retained
   have hsrc : step runtime source s = execTerm runtime source s
       (.callImport modAtom.val funAtom.val (args.val.map (CoreToFullSsa.operand beforeEntry)) .tail) := by
     change (match CoreToFullSsa.codeAt source s with | none => TracedStep.stuck | some x => exec runtime source s x) = _
@@ -1507,8 +1535,8 @@ theorem Site.retained_of_soleUse_tailCallFun {runtime : Runtime World} {source t
     (hexempt : ∀ u ∈ us.val, u ≠ edit.parameter → ¬ exempt u)
     (hcallRel : ∀ (fv : FullVal) (vals : List FullVal),
       step runtime source s = callFun runtime source.exports source.funs s fv vals .tail →
-      MatchStep (step runtime source) related s (callFun runtime target.exports target.funs t fv vals .tail)) :
-    Site runtime source target edit related s t := by
+      StrictMatchStep (step runtime source) related s (callFun runtime target.exports target.funs t fv vals .tail)) :
+    StrictMatchStep (step runtime source) related s (step runtime target t) := by
   have hnotMem : edit.parameter ∉ us.val := (hsole b blk hblk).1 us huses
   have hnotEx : ∀ u ∈ us.val, ¬ exempt u := fun u hu => hexempt u hu (fun heq => hnotMem (heq ▸ hu))
   rw [hterm] at huses hsubst hprojS
@@ -1529,7 +1557,6 @@ theorem Site.retained_of_soleUse_tailCallFun {runtime : Runtime World} {source t
   have hargsEq := hvals.read_operands hargsNot hs1
   simp only [CoreToFullSsa.term, Option.some.injEq] at hprojS hprojT
   subst ftS; subst ftT
-  apply Site.retained
   have hsrc : step runtime source s = execTerm runtime source s
       (.callClosure (CoreToFullSsa.operand beforeEntry funVal) (args.val.map (CoreToFullSsa.operand beforeEntry)) .tail) := by
     change (match CoreToFullSsa.codeAt source s with | none => TracedStep.stuck | some x => exec runtime source s x) = _
@@ -1574,8 +1601,8 @@ theorem Site.retained_of_soleUse_tailCallApply {runtime : Runtime World} {source
     (hexempt : ∀ u ∈ us.val, u ≠ edit.parameter → ¬ exempt u)
     (hcallRel : ∀ (mv fv : FullVal) (vals : List FullVal),
       step runtime source s = apply runtime source.exports s mv fv vals .tail →
-      MatchStep (step runtime source) related s (apply runtime target.exports t mv fv vals .tail)) :
-    Site runtime source target edit related s t := by
+      StrictMatchStep (step runtime source) related s (apply runtime target.exports t mv fv vals .tail)) :
+    StrictMatchStep (step runtime source) related s (step runtime target t) := by
   have hnotMem : edit.parameter ∉ us.val := (hsole b blk hblk).1 us huses
   have hnotEx : ∀ u ∈ us.val, ¬ exempt u := fun u hu => hexempt u hu (fun heq => hnotMem (heq ▸ hu))
   rw [hterm] at huses hsubst hprojS
@@ -1602,7 +1629,6 @@ theorem Site.retained_of_soleUse_tailCallApply {runtime : Runtime World} {source
   have hargsEq := hvals.read_operands hargsNot hs1
   simp only [CoreToFullSsa.term, Option.some.injEq] at hprojS hprojT
   subst ftS; subst ftT
-  apply Site.retained
   have hsrc : step runtime source s = execTerm runtime source s
       (.callApply (CoreToFullSsa.operand beforeEntry modVal) (CoreToFullSsa.operand beforeEntry funVal)
         (args.val.map (CoreToFullSsa.operand beforeEntry)) .tail) := by
@@ -1648,14 +1674,13 @@ theorem Site.retained_of_soleUse_unreachable {runtime : Runtime World} {source t
     (hparam0 : (Operand.param 0).read s.frame.regs = (Operand.param 0).read t.frame.regs)
     (hretRel : ∀ v : FullVal,
       step runtime source s = returnValue s v →
-      MatchStep (step runtime source) related s (returnValue t v)) :
-    Site runtime source target edit related s t := by
+      StrictMatchStep (step runtime source) related s (returnValue t v)) :
+    StrictMatchStep (step runtime source) related s (step runtime target t) := by
   rw [hterm] at hsubst hprojS
   simp only [opt.ir.term_subst_uses] at hsubst
   cases Result.ok_injective hsubst
   simp only [CoreToFullSsa.term, Option.some.injEq] at hprojS hprojT
   subst ftS; subst ftT
-  apply Site.retained
   have hsrc : step runtime source s = execTerm runtime source s (.ret (.param 0)) := by
     change (match CoreToFullSsa.codeAt source s with | none => TracedStep.stuck | some x => exec runtime source s x) = _
     rw [hsrcCode]; rfl
@@ -1693,8 +1718,8 @@ theorem Site.retained_of_soleUse_tailCallDirectImport {runtime : Runtime World} 
     (hexempt : ∀ u ∈ us.val, u ≠ edit.parameter → ¬ exempt u)
     (hcallRel : ∀ vals : List FullVal,
       step runtime source s = callExt runtime source.exports s modAtom funAtom vals .tail →
-      MatchStep (step runtime source) related s (callExt runtime target.exports t modAtom funAtom vals .tail)) :
-    Site runtime source target edit related s t := by
+      StrictMatchStep (step runtime source) related s (callExt runtime target.exports t modAtom funAtom vals .tail)) :
+    StrictMatchStep (step runtime source) related s (step runtime target t) := by
   have hnotMem : edit.parameter ∉ us.val := (hsole b blk hblk).1 us huses
   have hnotEx : ∀ u ∈ us.val, ¬ exempt u := fun u hu => hexempt u hu (fun heq => hnotMem (heq ▸ hu))
   rw [hterm] at huses hsubst
@@ -1705,7 +1730,6 @@ theorem Site.retained_of_soleUse_tailCallDirectImport {runtime : Runtime World} 
   obtain ⟨s1, hs1, hsubst⟩ := (bind_eq_ok _ _ _).mp hsubst
   have htm' : tm' = .TailCallDirect callee { slice := s1 } := (Result.ok_injective hsubst).symm
   have hargsEq := hvals.read_operands hnotEx hs1
-  apply Site.retained
   have hsrc : step runtime source s = execTerm runtime source s
       (.callImport modAtom funAtom (args.val.map (CoreToFullSsa.operand beforeEntry)) .tail) := by
     change (match CoreToFullSsa.codeAt source s with | none => TracedStep.stuck | some x => exec runtime source s x) = _
@@ -1754,10 +1778,10 @@ structure TermContinuations (runtime : Runtime World) (source target : Program)
     (related : State World → State World → Prop) (s t : State World) : Prop where
   onReturn : ∀ vals : List FullVal,
     step runtime source s = returnValues s vals →
-    MatchStep (step runtime source) related s (returnValues t vals)
+    StrictMatchStep (step runtime source) related s (returnValues t vals)
   onReturnOne : ∀ v : FullVal,
     step runtime source s = returnValue s v →
-    MatchStep (step runtime source) related s (returnValue t v)
+    StrictMatchStep (step runtime source) related s (returnValue t v)
   onJump : ∀ (dst : ssa.BlockId) (args : List ssa.ValId) (dstBlkS : ssa.SsaBlock) (vals : List FullVal),
     TermJumpEdge tm dst args →
     before.blocks.val[dst.val]? = some dstBlkS →
@@ -1776,16 +1800,16 @@ structure TermContinuations (runtime : Runtime World) (source target : Program)
     ((∃ argsS argsT, ftS = .callDirect pcS argsS .tail ∧ ftT = .callDirect pcT argsT .tail) ∨
      (∃ params argsS argsT, ftS = .callWorker pcS params argsS .tail ∧ ftT = .callWorker pcT params argsT .tail)) →
     step runtime source s = callLocal runtime s pcS vals .tail →
-    MatchStep (step runtime source) related s (callLocal runtime t pcT vals .tail)
+    StrictMatchStep (step runtime source) related s (callLocal runtime t pcT vals .tail)
   onCallExt : ∀ (modAtom funAtom : Nat) (vals : List FullVal),
     step runtime source s = callExt runtime source.exports s modAtom funAtom vals .tail →
-    MatchStep (step runtime source) related s (callExt runtime target.exports t modAtom funAtom vals .tail)
+    StrictMatchStep (step runtime source) related s (callExt runtime target.exports t modAtom funAtom vals .tail)
   onCallFun : ∀ (fv : FullVal) (vals : List FullVal),
     step runtime source s = callFun runtime source.exports source.funs s fv vals .tail →
-    MatchStep (step runtime source) related s (callFun runtime target.exports target.funs t fv vals .tail)
+    StrictMatchStep (step runtime source) related s (callFun runtime target.exports target.funs t fv vals .tail)
   onCallApply : ∀ (mv fv : FullVal) (vals : List FullVal),
     step runtime source s = apply runtime source.exports s mv fv vals .tail →
-    MatchStep (step runtime source) related s (apply runtime target.exports t mv fv vals .tail)
+    StrictMatchStep (step runtime source) related s (apply runtime target.exports t mv fv vals .tail)
 
 /-- **Unified Constructive `Site.retained_of_soleUse_term` Dispatcher (100% of `CoreToFullSsa.term`):**
 Dispatches EVERY `ssa.SsaTerm` constructor accepted by `CoreToFullSsa.term` — `Return`, `Jump`,
@@ -1821,7 +1845,7 @@ theorem Site.retained_of_soleUse_term {runtime : Runtime World} {source target :
       DirectCallCompat beforeEntry afterEntry args.val s1.val ftS ftT)
     (hcont : TermContinuations runtime source target before after baseBefore baseAfter
       beforeEntry afterEntry blk.term ftS ftT related s t) :
-    Site runtime source target edit related s t := by
+    StrictMatchStep (step runtime source) related s (step runtime target t) := by
   cases htm : blk.term with
   | Return retIds =>
     exact Site.retained_of_soleUse_return hsole hblk htm huses hsubst hprojS hprojT
@@ -2050,7 +2074,7 @@ theorem Site.hoistedJump_of_soleUse {runtime : Runtime World} {source target : P
           (t.withRegs (((hdrBlkS.params.val.map (CoreToFullSsa.slot afterEntry)).zip valsT).foldl
             (fun regs (slot, v) => regs.write slot v) t.frame.regs))
           (CoreToFullSsa.blockPc after baseAfter (UScalar.cast .U32 h : ssa.BlockId).val))) :
-    Site runtime source target edit related s t := by
+    StrictMatchStep (step runtime source) related s (step runtime target t) := by
   have hnotMem : edit.parameter ∉ us.val := (hsole pred blk hblk).1 us huses
   have hnotEx : ∀ u ∈ us.val, ¬ exempt u := fun u hu => hexempt u hu (fun heq => hnotMem (heq ▸ hu))
   rw [hterm] at huses hprojS
@@ -2068,7 +2092,6 @@ theorem Site.hoistedJump_of_soleUse {runtime : Runtime World} {source target : P
   · have hlenT : hdrBlkS.params.val.length = s1.val.length := hlen.trans hlenEq.symm
     simp [hlen, hlenEqV, hparamsEq] at hprojS hprojT
     subst ftS; subst ftT
-    apply Site.retained
     have hsrc : step runtime source s = execTerm runtime source s
         (.condBr (.constant (.bool true))
           ⟨CoreToFullSsa.blockPc before baseBefore (UScalar.cast .U32 h : ssa.BlockId).val,
@@ -2086,7 +2109,7 @@ theorem Site.hoistedJump_of_soleUse {runtime : Runtime World} {source target : P
       change (match CoreToFullSsa.codeAt target t with | none => TracedStep.stuck | some x => exec runtime target t x) = _
       rw [htgtCode]; simp [exec]; rfl
     rw [htgt]
-    change MatchStep (step runtime source) related s (execEdge runtime t
+    change StrictMatchStep (step runtime source) related s (execEdge runtime t
       ⟨CoreToFullSsa.blockPc after baseAfter (UScalar.cast .U32 h : ssa.BlockId).val,
         (hdrBlkS.params.val.zip s1.val).map (fun (d, a) => (CoreToFullSsa.slot afterEntry d, CoreToFullSsa.operand afterEntry a))⟩)
     unfold execEdge
@@ -2122,8 +2145,8 @@ theorem Site.hoistedJump_of_soleUse {runtime : Runtime World} {source target : P
         rw [edge_zipMapM beforeEntry s.frame.regs hdrBlkS.params.val args.val hlen, hreadS]
         exact hjS
       rw [hjT]
-      exact ⟨_, _, Steps.next hstepS (.refl _), by simp [hevS, hevT],
-        hjumpRel valsT hvalsLen (RewriteSubst.operand_rows hs1 ▸ hreadT)⟩
+      exact StrictMatchStep.of_one_step hstepS (by simp [hevS, hevT])
+        (hjumpRel valsT hvalsLen (RewriteSubst.operand_rows hs1 ▸ hreadT))
   · simp [hlen, Option.bind_eq_bind] at hprojS
 
 /-- Compatibility of `CoreToFullSsa.instr` projections for non-tail `.CallDirect` across all 3
@@ -2177,7 +2200,7 @@ structure ControlInstrContinuations (runtime : Runtime World) (source target : P
         ctT = .callWorker pcT params argsT (.keepMany (dsts.map (CoreToFullSsa.slot afterEntry))))) →
     step runtime source s = callLocal runtime s pcS vals (.keepMany (dsts.map (CoreToFullSsa.slot beforeEntry))) →
     step runtime target t = callLocal runtime t pcT vals (.keepMany (dsts.map (CoreToFullSsa.slot afterEntry))) →
-    MatchStep (step runtime source) related s
+    StrictMatchStep (step runtime source) related s
       (callLocal runtime t pcT vals (.keepMany (dsts.map (CoreToFullSsa.slot afterEntry))))
   onCallExtKeepMany : ∀ (modAtom funAtom : Nat) (dsts : List ssa.ValId) (vals : List FullVal),
     InstrDests ins dsts →
@@ -2185,25 +2208,25 @@ structure ControlInstrContinuations (runtime : Runtime World) (source target : P
       (.keepMany (dsts.map (CoreToFullSsa.slot beforeEntry))) →
     step runtime target t = callExt runtime target.exports t modAtom funAtom vals
       (.keepMany (dsts.map (CoreToFullSsa.slot afterEntry))) →
-    MatchStep (step runtime source) related s
+    StrictMatchStep (step runtime source) related s
       (callExt runtime target.exports t modAtom funAtom vals (.keepMany (dsts.map (CoreToFullSsa.slot afterEntry))))
   onCallExtKeep : ∀ (modAtom funAtom : Nat) (dst : ssa.ValId) (vals : List FullVal),
     InstrDests ins [dst] →
     step runtime source s = callExt runtime source.exports s modAtom funAtom vals (.keep (CoreToFullSsa.slot beforeEntry dst)) →
     step runtime target t = callExt runtime target.exports t modAtom funAtom vals (.keep (CoreToFullSsa.slot afterEntry dst)) →
-    MatchStep (step runtime source) related s
+    StrictMatchStep (step runtime source) related s
       (callExt runtime target.exports t modAtom funAtom vals (.keep (CoreToFullSsa.slot afterEntry dst)))
   onCallFunKeep : ∀ (dst : ssa.ValId) (fv : FullVal) (vals : List FullVal),
     InstrDests ins [dst] →
     step runtime source s = callFun runtime source.exports source.funs s fv vals (.keep (CoreToFullSsa.slot beforeEntry dst)) →
     step runtime target t = callFun runtime target.exports target.funs t fv vals (.keep (CoreToFullSsa.slot afterEntry dst)) →
-    MatchStep (step runtime source) related s
+    StrictMatchStep (step runtime source) related s
       (callFun runtime target.exports target.funs t fv vals (.keep (CoreToFullSsa.slot afterEntry dst)))
   onCallApplyKeep : ∀ (dst : ssa.ValId) (mv fv : FullVal) (vals : List FullVal),
     InstrDests ins [dst] →
     step runtime source s = apply runtime source.exports s mv fv vals (.keep (CoreToFullSsa.slot beforeEntry dst)) →
     step runtime target t = apply runtime target.exports t mv fv vals (.keep (CoreToFullSsa.slot afterEntry dst)) →
-    MatchStep (step runtime source) related s
+    StrictMatchStep (step runtime source) related s
       (apply runtime target.exports t mv fv vals (.keep (CoreToFullSsa.slot afterEntry dst)))
   onRedsCheck : ∀ (cost : Nat),
     (∃ c : U32, ins = .RedsCheck c ∧ c.val = cost) →
@@ -2211,7 +2234,7 @@ structure ControlInstrContinuations (runtime : Runtime World) (source target : P
       (let (trS, nextS) := s.charge runtime cost; .next trS nextS.advance) →
     step runtime target t =
       (let (trT, nextT) := t.charge runtime cost; .next trT nextT.advance) →
-    MatchStep (step runtime source) related s
+    StrictMatchStep (step runtime source) related s
       (let (trT, nextT) := t.charge runtime cost; .next trT nextT.advance)
 
 /-- **Unified Constructive `Site.retained_of_soleUse_controlInstr` Dispatcher (100% of non-tail
@@ -2245,7 +2268,7 @@ theorem Site.retained_of_soleUse_controlInstr {runtime : Runtime World} {source 
       ins' = .CallDirect dsts callee { slice := s1 } none →
       DirectCallKeepManyCompat beforeEntry afterEntry dsts.val args.val s1.val ctS ctT)
     (hcont : ControlInstrContinuations runtime source target beforeEntry afterEntry ins ctS ctT related s t) :
-    Site runtime source target edit related s t := by
+    StrictMatchStep (step runtime source) related s (step runtime target t) := by
   have hnotMem : edit.parameter ∉ us.val := (hsole b blk hblk).2 k ins hins hne us huses
   have hnotEx : ∀ u ∈ us.val, ¬ exempt u := fun u hu => hexempt u hu (fun heq => hnotMem (heq ▸ hu))
   cases ins with
@@ -2277,7 +2300,6 @@ theorem Site.retained_of_soleUse_controlInstr {runtime : Runtime World} {source 
             have hargsEq : (args.val.map (CoreToFullSsa.operand beforeEntry)).mapM (Operand.read s.frame.regs) =
                 (s1.val.map (CoreToFullSsa.operand afterEntry)).mapM (Operand.read t.frame.regs) :=
               hvals.read_operands hnotEx hs1
-            apply Site.retained
             have hsrc : step runtime source s = execTerm runtime source s
                 (.callImport modAtom.val funAtom.val (args.val.map (CoreToFullSsa.operand beforeEntry))
                   (.keep (CoreToFullSsa.slot beforeEntry dst))) := by
@@ -2316,7 +2338,6 @@ theorem Site.retained_of_soleUse_controlInstr {runtime : Runtime World} {source 
       rcases hdirect dsts callee args s1 rfl hins' with
           ⟨pcS, pcT, hctS, hctT⟩ | ⟨pcS, pcT, params, hctS, hctT⟩ | ⟨modAtom, funAtom, hctS, hctT⟩
       · subst ctS; subst ctT
-        apply Site.retained
         have hsrc : step runtime source s = execTerm runtime source s
             (.callDirect pcS (args.val.map (CoreToFullSsa.operand beforeEntry))
               (.keepMany (dsts.val.map (CoreToFullSsa.slot beforeEntry)))) := by
@@ -2338,7 +2359,6 @@ theorem Site.retained_of_soleUse_controlInstr {runtime : Runtime World} {source 
             (by rw [hsrc]; simp only [execTerm, hreadS])
             (by rw [htgt]; simp only [execTerm, hreadT])
       · subst ctS; subst ctT
-        apply Site.retained
         have hsrc : step runtime source s = execTerm runtime source s
             (.callWorker pcS params (args.val.map (CoreToFullSsa.operand beforeEntry))
               (.keepMany (dsts.val.map (CoreToFullSsa.slot beforeEntry)))) := by
@@ -2363,7 +2383,6 @@ theorem Site.retained_of_soleUse_controlInstr {runtime : Runtime World} {source 
               (by rw [htgt]; simp only [execTerm, hreadT, hacc, ↓reduceIte])
           · simp only [hacc, Bool.false_eq_true, ↓reduceIte]; trivial
       · subst ctS; subst ctT
-        apply Site.retained
         have hsrc : step runtime source s = execTerm runtime source s
             (.callImport modAtom funAtom (args.val.map (CoreToFullSsa.operand beforeEntry))
               (.keepMany (dsts.val.map (CoreToFullSsa.slot beforeEntry)))) := by
@@ -2396,7 +2415,6 @@ theorem Site.retained_of_soleUse_controlInstr {runtime : Runtime World} {source 
       simp only [CoreToFullSsa.instr, Option.some.injEq, Block.control.injEq] at hprojS hprojT
       subst ctS; subst ctT
       have hargsEq := hvals.read_operands hnotEx hs1
-      apply Site.retained
       have hsrc : step runtime source s = execTerm runtime source s
           (.callImport modAtom.val funAtom.val (args.val.map (CoreToFullSsa.operand beforeEntry))
             (.keep (CoreToFullSsa.slot beforeEntry dst))) := by
@@ -2443,7 +2461,6 @@ theorem Site.retained_of_soleUse_controlInstr {runtime : Runtime World} {source 
       have hmodEq := hvals.read_replacement hmodNe hmod1
       have hfunEq := hvals.read_replacement hfunNe hfun1
       have hargsEq := hvals.read_operands hargsNot hs1
-      apply Site.retained
       have hsrc : step runtime source s = execTerm runtime source s
           (.callApply (CoreToFullSsa.operand beforeEntry modVal) (CoreToFullSsa.operand beforeEntry funVal)
             (args.val.map (CoreToFullSsa.operand beforeEntry)) (.keep (CoreToFullSsa.slot beforeEntry dst))) := by
@@ -2492,7 +2509,6 @@ theorem Site.retained_of_soleUse_controlInstr {runtime : Runtime World} {source 
       subst ctS; subst ctT
       have hfunEq := hvals.read_replacement hfunNe hfun1
       have hargsEq := hvals.read_operands hargsNot hs1
-      apply Site.retained
       have hsrc : step runtime source s = execTerm runtime source s
           (.callClosure (CoreToFullSsa.operand beforeEntry funVal)
             (args.val.map (CoreToFullSsa.operand beforeEntry)) (.keep (CoreToFullSsa.slot beforeEntry dst))) := by
@@ -2521,7 +2537,6 @@ theorem Site.retained_of_soleUse_controlInstr {runtime : Runtime World} {source 
     cases Result.ok_injective hsubst
     simp only [CoreToFullSsa.instr, Option.some.injEq, Block.control.injEq] at hprojS hprojT
     subst ctS; subst ctT
-    apply Site.retained
     have hsrc : step runtime source s =
         (let (trS, nextS) := s.charge runtime cost.val; .next trS nextS.advance) := by
       change (match CoreToFullSsa.codeAt source s with | none => TracedStep.stuck | some x => exec runtime source s x) = _
@@ -2614,14 +2629,11 @@ does **NOT** require `s.process = t.process`, so it applies directly inside the 
 header-prefix window where `t.process.heap` already holds the hoisted cursor pushed by
 `Site.inserted` and `s.process.heap` has not yet caught up at `Site.removed`. -/
 theorem Site.headerPrefixLine_of_discard {runtime : Runtime World} {source target : Program}
-    {before after : ssa.SsaFunction} {facts next : opt.facts.Facts} {fi h : Usize}
-    {edit : Hoist before after facts next fi h}
     {related : State World → State World → Prop} {s t : State World}
     (hsrcCode : CoreToFullSsa.codeAt source s = some (.prim ⟨.discard, [.constant .nil], [], none⟩))
     (htgtCode : CoreToFullSsa.codeAt target t = some (.prim ⟨.discard, [.constant .nil], [], none⟩))
     (hnext : related s.advance t.advance) :
-    Site runtime source target edit related s t := by
-  apply Site.retained
+    StrictMatchStep (step runtime source) related s (step runtime target t) := by
   have hsrc : step runtime source s = .next [] s.advance := by
     change (match CoreToFullSsa.codeAt source s with | none => TracedStep.stuck | some x => exec runtime source s x) = _
     rw [hsrcCode]
@@ -2631,7 +2643,7 @@ theorem Site.headerPrefixLine_of_discard {runtime : Runtime World} {source targe
     rw [htgtCode]
     simp [exec, execPrim, Operand.read, Prim.eval, bindResults, State.withRegs, State.advance, State.atPc]
   rw [htgt]
-  exact ⟨[], s.advance, Steps.next hsrc (.refl _), rfl, hnext⟩
+  exact StrictMatchStep.of_one_step hsrc rfl hnext
 
 /-- **Constructive `Site.retained` discharge for header-prefix `.RedsCheck` instructions**
 (`CoreToFullSsa.instr ... (.RedsCheck cost) = some (.control (.checkReductions cost.val))`):
@@ -2639,14 +2651,11 @@ requires neither `s.process.heap = t.process.heap` nor `s.process.reds = t.proce
 (`MatchStep` compares only `eraseRuntimeEvents`, and `State.charge` emits only runtime
 preemption events). -/
 theorem Site.headerPrefixRedsCheck {runtime : Runtime World} {source target : Program}
-    {before after : ssa.SsaFunction} {facts next : opt.facts.Facts} {fi h : Usize}
-    {edit : Hoist before after facts next fi h}
     {related : State World → State World → Prop} {s t : State World} {cost : Nat}
     (hsrcCode : CoreToFullSsa.codeAt source s = some (.control (.checkReductions cost)))
     (htgtCode : CoreToFullSsa.codeAt target t = some (.control (.checkReductions cost)))
     (hnext : related (s.charge runtime cost).2.advance (t.charge runtime cost).2.advance) :
-    Site runtime source target edit related s t := by
-  apply Site.retained
+    StrictMatchStep (step runtime source) related s (step runtime target t) := by
   have hsrc : step runtime source s = .next (s.charge runtime cost).1 (s.charge runtime cost).2.advance := by
     change (match CoreToFullSsa.codeAt source s with | none => TracedStep.stuck | some x => exec runtime source s x) = _
     rw [hsrcCode]
@@ -2656,9 +2665,8 @@ theorem Site.headerPrefixRedsCheck {runtime : Runtime World} {source target : Pr
     rw [htgtCode]
     simp [exec, execTerm, State.charge]
   rw [htgt]
-  exact ⟨(s.charge runtime cost).1 ++ [], (s.charge runtime cost).2.advance,
-    Steps.next hsrc (.refl _),
-    by simp [eraseRuntimeEvents_charge], hnext⟩
+  exact StrictMatchStep.of_one_step hsrc
+    (by simp [eraseRuntimeEvents_charge]) hnext
 
 /-! ### Whole-Function Multi-Step Trace Refinement Composition -/
 
@@ -2677,6 +2685,7 @@ inductive WholeFunctionSite (runtime : Runtime World) (source target : Program)
       row.start.input.read t.frame.regs = some input →
       Started t.process input address process →
       related s (startState t row.start.dstSlot address process) →
+      ¬ Nonempty (InsertedAt target (startState t row.start.dstSlot address process) edit) →
       WholeFunctionSite runtime source target edit hsole related s t
   | failed {atHeader costs input}
       (old : StartAt source before atHeader h.val edit.index.val edit.result edit.parameter edit.fail)
@@ -2782,7 +2791,7 @@ inductive WholeFunctionSite (runtime : Runtime World) (source target : Program)
             (startFailureState runtime { t with process := procT } pT)
         | none, none =>
           step runtime source s = (({ s with process := procS } : State World).raise exc).prepend tr →
-          MatchStep (step runtime source) related s
+          StrictMatchStep (step runtime source) related s
             ((({ t with process := procT } : State World).raise exc).prepend tr)
         | _, _ => False) →
       WholeFunctionSite runtime source target edit hsole related s t
@@ -2835,7 +2844,7 @@ inductive WholeFunctionSite (runtime : Runtime World) (source target : Program)
         beforeEntry afterEntry blk.term ftS ftT related s t →
       WholeFunctionSite runtime source target edit hsole related s t
   | external :
-      MatchStep (step runtime source) related s (step runtime target t) →
+      StrictMatchStep (step runtime source) related s (step runtime target t) →
       WholeFunctionSite runtime source target edit hsole related s t
 
 /-- Every classified `WholeFunctionSite` discharges `Site` constructively via
@@ -2850,31 +2859,121 @@ theorem WholeFunctionSite.toSite {runtime : Runtime World} {source target : Prog
     (site : WholeFunctionSite runtime source target edit hsole related s t) :
     Site runtime source target edit related s t := by
   cases site with
-  | inserted row hread hst hrel => exact Site.inserted row hread hst hrel
+  | inserted row hread hst hrel _ => exact Site.inserted row hread hst hrel
   | failed old row hseg hreadS hreadT hrej hheap hrel =>
     exact Site.failed old row hseg hreadS hreadT hrej hheap hrel
   | removed row hread hst hmatch => exact Site.removed row hread hst hmatch
   | headerPrefixLine hsrcCode htgtCode hnext =>
-    exact Site.headerPrefixLine_of_discard hsrcCode htgtCode hnext
+    exact Site.retained (Site.headerPrefixLine_of_discard hsrcCode htgtCode hnext).toMatchStep
   | headerPrefixRedsCheck hsrcCode htgtCode hnext =>
-    exact Site.headerPrefixRedsCheck hsrcCode htgtCode hnext
+    exact Site.retained (Site.headerPrefixRedsCheck hsrcCode htgtCode hnext).toMatchStep
   | hoistedJump hblk hterm huses hlenRew hotherRew hpidxLt horigAt horigRead hsubst hprojS hprojT
       hsrcCode htgtCode hhdrS hhdrT hparamsEq hvals hexempt hjumpRel =>
-    exact Site.hoistedJump_of_soleUse hsole hblk hterm huses hlenRew hotherRew hpidxLt horigAt
-      horigRead hsubst hprojS hprojT hsrcCode htgtCode hhdrS hhdrT hparamsEq hvals hexempt hjumpRel
+    exact Site.retained (Site.hoistedJump_of_soleUse hsole hblk hterm huses hlenRew hotherRew hpidxLt horigAt
+      horigRead hsubst hprojS hprojT hsrcCode htgtCode hhdrS hhdrT hparamsEq hvals hexempt hjumpRel).toMatchStep
   | retainedPrim hblk hins hne huses hsubst hvt hlit hprojS hprojT hop hsrcCode htgtCode
       hmod hproc hvals hexempt hdsts hnextRel hfailRel =>
-    exact Site.retained_of_soleUse_prim hsole hblk hins hne huses hsubst hvt hlit hprojS hprojT
-      hsrcCode htgtCode hop hproc hmod hvals hexempt hdsts hnextRel hfailRel
+    exact Site.retained (Site.retained_of_soleUse_prim hsole hblk hins hne huses hsubst hvt hlit hprojS hprojT
+      hsrcCode htgtCode hop hproc hmod hvals hexempt hdsts hnextRel hfailRel).toMatchStep
   | retainedControlInstr hblk hins hne huses hsubst hprojS hprojT hsrcCode htgtCode hvals hexempt
       hdirect hcont =>
-    exact Site.retained_of_soleUse_controlInstr hsole hblk hins hne huses hsubst hprojS hprojT
-      hsrcCode htgtCode hvals hexempt hdirect hcont
+    exact Site.retained (Site.retained_of_soleUse_controlInstr hsole hblk hins hne huses hsubst hprojS hprojT
+      hsrcCode htgtCode hvals hexempt hdirect hcont).toMatchStep
   | retainedTerm hblk huses hsubst hprojS hprojT hsrcCode htgtCode hvals hexempt hparam0 hblkParams
       hdirect hcont =>
-    exact Site.retained_of_soleUse_term hsole hblk huses hsubst hprojS hprojT hsrcCode htgtCode
-      hvals hexempt hparam0 hblkParams hdirect hcont
-  | external hmatch => exact Site.retained hmatch
+    exact Site.retained (Site.retained_of_soleUse_term hsole hblk huses hsubst hprojS hprojT hsrcCode htgtCode
+      hvals hexempt hparam0 hblkParams hdirect hcont).toMatchStep
+  | external hmatch => exact Site.retained hmatch.toMatchStep
+
+/-- **Constructive Step-Progress Dichotomy for `WholeFunctionSite` (closes Carbon #497 P2-1):**
+Every continuing target step `step runtime target t = .next output t'` EITHER matches `≥ 1`
+source step (`step runtime source s = .next first mid` + `Steps mid rest next` with matching
+`eraseRuntimeEvents`) OR is `WholeFunctionSite.inserted` (stuttering `n = 0`, `output = []`,
+leaving `InsertedAt` so the 2-valued rank `if ∃ r : InsertedAt target t edit, True then 1 else 0`
+strictly decreases `1 → 0`). -/
+theorem WholeFunctionSite.stepProgress {runtime : Runtime World} {source target : Program}
+    {before after : ssa.SsaFunction} {facts next : opt.facts.Facts} {fi h : Usize}
+    {edit : Hoist before after facts next fi h}
+    {hsole : SoleUseAtStart before h edit.index edit.parameter}
+    {related : State World → State World → Prop} {s t : State World}
+    (site : WholeFunctionSite runtime source target edit hsole related s t)
+    {output : Trace} {t' : State World}
+    (ht : step runtime target t = .next output t') :
+    (∃ first mid rest next,
+      step runtime source s = .next first mid ∧
+      Steps (step runtime source) mid rest next ∧
+      eraseRuntimeEvents (first ++ rest) = eraseRuntimeEvents output ∧
+      related next t') ∨
+    (output = [] ∧ related s t' ∧
+      Nonempty (InsertedAt target t edit) ∧
+      ¬ Nonempty (InsertedAt target t' edit)) := by
+  have ofStrict : StrictMatchStep (step runtime source) related s (step runtime target t) →
+      (∃ first mid rest next,
+        step runtime source s = .next first mid ∧
+        Steps (step runtime source) mid rest next ∧
+        eraseRuntimeEvents (first ++ rest) = eraseRuntimeEvents output ∧
+        related next t') ∨
+      (output = [] ∧ related s t' ∧
+        Nonempty (InsertedAt target t edit) ∧
+        ¬ Nonempty (InsertedAt target t' edit)) := fun hs => by
+    rw [ht] at hs; exact Or.inl hs
+  cases site with
+  | inserted row hread hst hrel hnotIns =>
+    have hT := start_success (runtime := runtime) row.start.code hread hst
+    rw [hT, TracedStep.next.injEq] at ht
+    obtain ⟨rfl, rfl⟩ := ht
+    exact Or.inr ⟨rfl, hrel, ⟨row⟩, hnotIns⟩
+  | @failed atHeader costs _ old row prefixRun sourceRead targetRead rejects sameHeap joined =>
+    have hLate := start_failure (runtime := runtime) old.code sourceRead
+      (rejects_start (runtime := runtime) rejects)
+    have hEarly := start_failure (runtime := runtime) row.start.code targetRead
+      (rejects_start (runtime := runtime) (rejects.same_heap sameHeap))
+    rw [hEarly.step_eq, TracedStep.next.injEq] at ht
+    obtain ⟨rfl, rfl⟩ := ht
+    have hchargeNil : ∀ (slice budget cost : Nat), eraseRuntimeEvents (Spec.charge slice budget cost).1 = [] := by
+      intro slice budget cost
+      unfold Spec.charge
+      split <;> simp [eraseRuntimeEvents, yieldTrace]
+    have hpre := prefixRun.execution.1
+    have hpreObs : eraseRuntimeEvents (LiftCfgSimulation.chargePath runtime.sliceReds s.process.reds costs).1 = [] :=
+      UnrollSimulation.erase_charges _ _ _
+    generalize (LiftCfgSimulation.chargePath runtime.sliceReds s.process.reds costs).1 = preTr at hpre hpreObs
+    cases hpre with
+    | refl =>
+      refine Or.inl ⟨_, _, [], _, hLate.step_eq, .refl _, ?_, joined⟩
+      simp only [List.append_nil, hchargeNil]
+    | next hfirst hrest =>
+      have h1 := Steps.next hLate.step_eq (.refl _)
+      rw [List.append_nil] at h1
+      refine Or.inl ⟨_, _, _, _, hfirst, hrest.append h1, ?_, joined⟩
+      rw [← List.append_assoc, eraseRuntimeEvents_append, hpreObs, List.nil_append, hchargeNil, hchargeNil]
+  | removed row hread hst hmatch =>
+    have hS := start_success (runtime := runtime) row.code hread hst
+    rw [ht] at hmatch
+    obtain ⟨actual, nextS, hsteps, hobs, hrel⟩ := hmatch
+    exact Or.inl ⟨[], _, actual, nextS, hS, hsteps, by simpa only [List.nil_append] using hobs, hrel⟩
+  | headerPrefixLine hsrcCode htgtCode hnext =>
+    exact ofStrict (Site.headerPrefixLine_of_discard hsrcCode htgtCode hnext)
+  | headerPrefixRedsCheck hsrcCode htgtCode hnext =>
+    exact ofStrict (Site.headerPrefixRedsCheck hsrcCode htgtCode hnext)
+  | hoistedJump hblk hterm huses hlenRew hotherRew hpidxLt horigAt horigRead hsubst hprojS hprojT
+      hsrcCode htgtCode hhdrS hhdrT hparamsEq hvals hexempt hjumpRel =>
+    exact ofStrict (Site.hoistedJump_of_soleUse hsole hblk hterm huses hlenRew hotherRew hpidxLt horigAt
+      horigRead hsubst hprojS hprojT hsrcCode htgtCode hhdrS hhdrT hparamsEq hvals hexempt hjumpRel)
+  | retainedPrim hblk hins hne huses hsubst hvt hlit hprojS hprojT hop hsrcCode htgtCode
+      hmod hproc hvals hexempt hdsts hnextRel hfailRel =>
+    exact ofStrict (Site.retained_of_soleUse_prim hsole hblk hins hne huses hsubst hvt hlit hprojS hprojT
+      hsrcCode htgtCode hop hproc hmod hvals hexempt hdsts hnextRel hfailRel)
+  | retainedControlInstr hblk hins hne huses hsubst hprojS hprojT hsrcCode htgtCode hvals hexempt
+      hdirect hcont =>
+    exact ofStrict (Site.retained_of_soleUse_controlInstr hsole hblk hins hne huses hsubst hprojS hprojT
+      hsrcCode htgtCode hvals hexempt hdirect hcont)
+  | retainedTerm hblk huses hsubst hprojS hprojT hsrcCode htgtCode hvals hexempt hparam0 hblkParams
+      hdirect hcont =>
+    exact ofStrict (Site.retained_of_soleUse_term hsole hblk huses hsubst hprojS hprojT hsrcCode htgtCode
+      hvals hexempt hparam0 hblkParams hdirect hcont)
+  | external hmatch =>
+    exact ofStrict hmatch
 
 /-- Whole-function multi-step trace refinement certificate for a single `Hoist` edit with
 `SoleUseAtStart`: replaces opaque `Site.retained` proofs on `before` with structured
@@ -4743,7 +4842,7 @@ theorem hoistStateRel_return_match {runtime : Runtime World} {source : Program}
     (hmeta : HoistFrameMeta edit baseBefore baseAfter beforeEntry afterEntry extLayout s t)
     (hproc : SameProcess s.process t.process)
     (hstepS : step runtime source s = returnValues s vals) :
-    MatchStep (step runtime source)
+    StrictMatchStep (step runtime source)
       (HoistStateRel edit baseBefore baseAfter beforeEntry afterEntry extLayout)
       s (returnValues t vals) := by
   have hst := hmeta.2.1
@@ -4787,7 +4886,7 @@ theorem hoistStateRel_return_match {runtime : Runtime World} {source : Program}
                 .next [] ⟨{ cS.frame with regs := rS' }, restS, s.process⟩ := by
               rw [hstepS]; unfold returnValues; rw [hnilS]; dsimp only; rw [hdstS, writeMany_eq_foldl]
               simp only [hlenS, ↓reduceIte]; rfl
-            refine ⟨[], _, Steps.next hnextS (.refl _), rfl, ?_⟩
+            refine StrictMatchStep.of_one_step hnextS rfl ?_
             exact HoistStateRel.main b row hbounds ⟨hmod, htail, hhS, hhT, hcaught, hmodSrc⟩ hproc hpcS hpcT
               (hvals.foldl_write dsts vals hpres)
           · simp only [hlen, ↓reduceIte]; trivial
@@ -4803,7 +4902,7 @@ theorem hoistStateRel_return_match {runtime : Runtime World} {source : Program}
                 .next [] ⟨{ cS.frame with regs := rS' }, restS, s.process⟩ := by
               rw [hstepS]; unfold returnValues; rw [hnilS]; dsimp only; rw [hdstS, writeMany_eq_foldl]
               simp only [hlenS, ↓reduceIte]; rfl
-            refine ⟨[], _, Steps.next hnextS (.refl _), rfl, ?_⟩
+            refine StrictMatchStep.of_one_step hnextS rfl ?_
             exact HoistStateRel.failureRegion b row hblkRow hreach ⟨hmod, htail, hhS, hhT, hcaught, hmodSrc⟩ hproc hpcS hpcT
               (hvals.foldl_write dsts vals hpres)
           · simp only [hlen, ↓reduceIte]; trivial
@@ -4815,7 +4914,7 @@ theorem hoistStateRel_return_match {runtime : Runtime World} {source : Program}
               hca.frame.regs.writeMany (extLayout.injective _ _) hca.destinations hwrT
             have hnextS : step runtime source s = .next [] ⟨{ cS.frame with regs := rS' }, restS, s.process⟩ := by
               rw [hstepS]; unfold returnValues; rw [hnilS]; dsimp only; rw [hwrS]
-            refine ⟨[], _, Steps.next hnextS (.refl _), rfl, ?_⟩
+            refine StrictMatchStep.of_one_step hnextS rfl ?_
             exact HoistStateRel.external
               ⟨hca.frame.location, hregs', hca.frame.sourceHandlers, hca.frame.targetHandlers,
                 hca.frame.sourceCaught, hca.frame.targetCaught⟩
@@ -4992,22 +5091,22 @@ theorem hoistStateRel_retainedTerm_site {runtime : Runtime World} {source target
       ((∃ argsS argsT, ftS = .callDirect pcS argsS .tail ∧ ftT = .callDirect pcT argsT .tail) ∨
        (∃ params argsS argsT, ftS = .callWorker pcS params argsS .tail ∧ ftT = .callWorker pcT params argsT .tail)) →
       step runtime source s = callLocal runtime s pcS vals .tail →
-      MatchStep (step runtime source)
+      StrictMatchStep (step runtime source)
         (HoistStateRel edit baseBefore baseAfter entryBlkS.params.val entryBlkT.params.val extLayout)
         s (callLocal runtime t pcT vals .tail))
     (honCallExt : ∀ (modAtom funAtom : Nat) (vals : List FullVal),
       step runtime source s = callExt runtime source.exports s modAtom funAtom vals .tail →
-      MatchStep (step runtime source)
+      StrictMatchStep (step runtime source)
         (HoistStateRel edit baseBefore baseAfter entryBlkS.params.val entryBlkT.params.val extLayout)
         s (callExt runtime target.exports t modAtom funAtom vals .tail))
     (honCallFun : ∀ (fv : FullVal) (vals : List FullVal),
       step runtime source s = callFun runtime source.exports source.funs s fv vals .tail →
-      MatchStep (step runtime source)
+      StrictMatchStep (step runtime source)
         (HoistStateRel edit baseBefore baseAfter entryBlkS.params.val entryBlkT.params.val extLayout)
         s (callFun runtime target.exports target.funs t fv vals .tail))
     (honCallApply : ∀ (mv fv : FullVal) (vals : List FullVal),
       step runtime source s = apply runtime source.exports s mv fv vals .tail →
-      MatchStep (step runtime source)
+      StrictMatchStep (step runtime source)
         (HoistStateRel edit baseBefore baseAfter entryBlkS.params.val entryBlkT.params.val extLayout)
         s (apply runtime target.exports t mv fv vals .tail)) :
     WholeFunctionSite runtime source target edit hsole

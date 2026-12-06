@@ -1,6 +1,7 @@
 import BeamcProofs.Opt.Extracted.PipelineDriverProjection
 import BeamcProofs.Opt.Extracted.BsmProgramInstantiation
 import BeamcProofs.Opt.Extracted.BsmVerifyBridge
+import BeamcProofs.Opt.Extracted.BsmFuncWfChain
 
 namespace BeamcProofs.Opt.Extracted.Pipeline
 
@@ -110,12 +111,11 @@ theorem hoist_function_refines_closed {p : ssa.SsaProgram} {f g : ssa.SsaFunctio
           hpwf hbwf (fun lay => Classical.choice (hswf lay)) call process hptB hptA).2
   simpa only [hprogF, hprogG, hinitF, hinitG] using href
 
-/-- Front A-16: Concrete `CoreToFullSsa.program` BSM function refinement taking ONLY **initial**
-`HoistProgramInitWf p i f external` (propagated automatically along `Bsm.HoistChain f i` via
-`hoistProgramWf_of_chain`), edit-independent function-level `SsaFuncStaticWf` + `vtBound`, and
-`HoistSourceStaticRemaining` pinned to the **exact concrete layout** produced by
-`hoistProgram_layout_and_link` (internally calling all 4 `hoistSourceStaticWf_*` bridge lemmas
-via `hoistConcrete_toLinked_initWf`, with ZERO quantification over arbitrary layouts). -/
+/-- Front A-17: Concrete `CoreToFullSsa.program` BSM function refinement taking ONLY **initial**
+`HoistProgramInitWf p i f external` AND **initial** `SsaFuncCoreWf f` (both propagated
+automatically along `Bsm.HoistChain f i` via `hoistProgramWf_of_chain` and
+`hoistChain_ssaFuncCoreWf`), plus `HoistSourceStaticRemaining` pinned to the **exact concrete
+layout** produced by `hoistProgram_layout_and_link` (ZERO quantification over arbitrary layouts). -/
 theorem hoist_function_refines_initWf {p : ssa.SsaProgram} {f g : ssa.SsaFunction}
     {i : Usize} {facts next : opt.facts.Facts} {n : U32}
     {external : Exports} {source target : Program} {sPt tPt : Point}
@@ -127,16 +127,22 @@ theorem hoist_function_refines_initWf {p : ssa.SsaProgram} {f g : ssa.SsaFunctio
     (hs : call.entry source = some sPt)
     (ht : call.entry target = some tPt)
     (hinitWf : Bsm.HoistProgramInitWf p i f external)
+    (hcoreWf : Bsm.SsaFuncCoreWf f)
+    (hvtAll : ∀ {before after old new header} (edit : Bsm.Hoist before after old new i header),
+      Bsm.HoistChain f i before → 0 < header.val →
+      Bsm.SoleUseAtStart before header edit.index edit.parameter →
+      Bsm.HasContextEdge before edit.position edit.marks edit.incoming →
+      before.val_types.val.length + edit.incoming.val.length < 2 ^ 32)
     (projs : ∀ fn, Bsm.HoistChain f i fn →
       ∃ code pt, CoreToFullSsa.program (replaceFunction p i fn) external = some code ∧
         call.entry code = some pt)
     (wf : ∀ {before after old new header} (edit : Bsm.Hoist before after old new i header)
       (hchain : Bsm.HoistChain f i before)
-      (hpos : 0 < header.val),
-      Bsm.SoleUseAtStart before header edit.index edit.parameter →
-      Bsm.HasContextEdge before edit.position edit.marks edit.incoming →
-      ∃ (hfuncWf : Bsm.SsaFuncStaticWf before)
-        (hvtBound : before.val_types.val.length + edit.incoming.val.length < 2 ^ 32),
+      (hpos : 0 < header.val)
+      (hsole : Bsm.SoleUseAtStart before header edit.index edit.parameter)
+      (hctx : Bsm.HasContextEdge before edit.position edit.marks edit.incoming),
+      ∃ (hsuccOk : ∀ (bU : Usize) (blk : ssa.SsaBlock), before.blocks.val[bU.val]? = some blk →
+          ∃ succ, opt.cfg.block_succs before bU = ok succ),
         ∀ {src tgt : Program}
           (hcodeB : CoreToFullSsa.program (replaceFunction p i before) external = some src)
           (hcodeA : CoreToFullSsa.program (replaceFunction p i after) external = some tgt),
@@ -149,7 +155,9 @@ theorem hoist_function_refines_initWf {p : ssa.SsaProgram} {f g : ssa.SsaFunctio
           Nonempty (Bsm.HoistSourceStaticRemaining runtime
             (Bsm.hoistProgram_layout_and_link hrepAt edit hcodeB (hrepSet ▸ hcodeA)
               (Bsm.hoistProgramWf_of_chain selected hinitWf hchain hpos)
-              (Bsm.hoistBeforeSsaWf_of_funcWf edit hfuncWf hvtBound)).1)) :
+              (Bsm.hoistBeforeSsaWf_of_funcWf edit
+                ((Bsm.hoistChain_ssaFuncCoreWf hcoreWf hvtAll hchain).toStaticWf hsuccOk)
+                (hvtAll edit hchain hpos hsole hctx))).1)) :
     ForwardRewrite.Refines runtime source target
       (State.initial sPt process call.args) (State.initial tPt process call.args) := by
   let prog (fn : ssa.SsaFunction) : Program :=
@@ -176,12 +184,13 @@ theorem hoist_function_refines_initWf {p : ssa.SsaProgram} {f g : ssa.SsaFunctio
       have hrepSet : replaceFunction (replaceFunction p i before) i after = replaceFunction p i after := by
         simp only [replaceFunction]
         congr 1; apply alloc.vec.Vec.ext; simp [alloc.vec.Vec.set_val_eq]
-      obtain ⟨hfuncWf, hvtBound, hrem⟩ := wf edit hchain hpos hsole hctx
+      obtain ⟨hsuccOk, hrem⟩ := wf edit hchain hpos hsole hctx
       refine ⟨?_⟩
       simpa only [init, hprogB, hprogA, hptB, hptA, Option.getD_some] using
         Bsm.hoistConcrete_toLinked_initWf hrepAt edit hsole hcodeB (hrepSet ▸ hcodeA)
           (Bsm.hoistProgramWf_of_chain selected hinitWf hchain hpos)
-          hfuncWf hvtBound (Classical.choice (hrem hcodeB hcodeA))
+          ((Bsm.hoistChain_ssaFuncCoreWf hcoreWf hvtAll hchain).toStaticWf hsuccOk)
+          (hvtAll edit hchain hpos hsole hctx) (Classical.choice (hrem hcodeB hcodeA))
           call process hptB hptA).2
   simpa only [hprogF, hprogG, hinitF, hinitG] using href
 

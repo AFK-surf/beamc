@@ -5,6 +5,7 @@ import BeamcProofs.Opt.Extracted.NativeTco
 import BeamcProofs.Opt.Extracted.BsmRefinement
 import BeamcProofs.Opt.Extracted.BsmProgramInstantiation
 import BeamcProofs.Opt.Extracted.BsmVerifyBridge
+import BeamcProofs.Opt.Extracted.BsmFuncWfChain
 import BeamcProofs.Opt.Extracted.PipelineDriverInline
 import BeamcProofs.Opt.Extracted.SroaRefinement
 import BeamcProofs.Opt.Extracted.SroaPhisRefinement
@@ -102,14 +103,96 @@ theorem ProductionOptStage.ofBsm {contract : ProgramPassContract}
     rw [← hBefore, ← hAfter]
     exact Bsm.semantic_refinement runtime run program entry link) progress
 
+/-- **Single-Edit Infinite-Trace Refinement from `Bsm.WholeFunctionLink` (closes Carbon #497 P2-1):**
+Uses `WholeFunctionSite.stepProgress` with the 2-valued rank `if Nonempty (InsertedAt target t edit) then 1 else 0`
+to discharge `InfiniteTraceRefinesAt` constructively with ZERO caller-supplied rank or `PairedStepProgress`! -/
+theorem bsmWholeFunctionLink_infinite {World : Type} {runtime : Runtime World}
+    {source target : FullSsa.Program} {s₀ t₀ : State World}
+    {before after : ssa.SsaFunction} {facts next : opt.facts.Facts} {fi h : Usize}
+    {edit : Bsm.Hoist before after facts next fi h}
+    {hsole : Bsm.SoleUseAtStart before h edit.index edit.parameter}
+    (wf : Bsm.WholeFunctionLink runtime source target s₀ t₀ edit hsole) :
+    InfiniteTraceRefinesAt (FullSsa.step runtime target) (FullSsa.step runtime source) t₀ s₀ := by
+  classical
+  let rank : State World → State World → Nat := fun t _ =>
+    if Nonempty (Bsm.InsertedAt target t edit) then 1 else 0
+  refine infinite_refines_of_paired_stutter (rank := rank) wf.entry ?_
+  intro s t hreach hrel output t' ht
+  rcases (wf.classify s t hreach hrel).stepProgress ht with
+    ⟨first, mid, rest, nextS, h1, h2, hobs, hrel'⟩ | ⟨rfl, hrel', hIns, hNotIns⟩
+  · obtain ⟨m, seg⟩ := steps_to_segment h2
+    exact ⟨m + 1, first ++ rest, nextS, Segment.cons h1 seg, hrel', hobs, fun h0 => by omega⟩
+  · refine ⟨0, [], s, .nil s, hrel', rfl, fun _ => ?_⟩
+    simp only [rank, hIns, hNotIns, ↓reduceIte]
+    omega
+
+/-- **Multi-Step Infinite-Trace Refinement along `BsmExt.opt.bsm.hoist_starts` (`bsmExt_infinite_chain`):**
+Composes `bsmWholeFunctionLink_infinite` across every accepted rewrite in `BsmExt.opt.bsm.hoist_starts`
+via `infinite_refines_trans` and `InfiniteTraceRefines.refl`, closing Carbon #497 P2-1. -/
+theorem bsmExt_infinite_chain {World : Type} (runtime : Runtime World)
+    {before after : ssa.SsaFunction} {facts next : opt.facts.Facts} {fi : Usize} {n : U32}
+    (run : BsmExt.opt.bsm.hoist_starts before facts fi = ok (n, after, next))
+    (program : ssa.SsaFunction → FullSsa.Program) (entry : ssa.SsaFunction → State World)
+    (link : ∀ {f g fx gx h} (edit : Bsm.Hoist f g fx gx fi h),
+      Bsm.HoistChain before fi f → 0 < h.val →
+      (hsole : Bsm.SoleUseAtStart f h edit.index edit.parameter) →
+      Bsm.HasContextEdge f edit.position edit.marks edit.incoming →
+      Nonempty (Bsm.WholeFunctionLink runtime (program f) (program g) (entry f) (entry g) edit hsole)) :
+    InfiniteTraceRefinesAt (FullSsa.step runtime (program after))
+      (FullSsa.step runtime (program before)) (entry after) (entry before) := by
+  suffices hres : Bsm.HoistChain before fi after ∧
+      InfiniteTraceRefinesAt (FullSsa.step runtime (program after))
+        (FullSsa.step runtime (program before)) (entry after) (entry before) from hres.2
+  unfold BsmExt.opt.bsm.hoist_starts at run
+  obtain ⟨⟨_, _, _, _, _, _, _, _, _, _, _⟩, pass, run⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp run
+  cases Result.ok_injective run
+  unfold BsmExt.opt.bsm.hoist_starts_loop at pass
+  refine BeamcProofs.Opt.Extracted.loop_partial _
+    (fun (f, _, _, h) =>
+      0 < h.val ∧ Bsm.HoistChain before fi f ∧
+      InfiniteTraceRefinesAt (FullSsa.step runtime (program f))
+        (FullSsa.step runtime (program before)) (entry f) (entry before))
+    (fun (id, modAtom, funAtom, arity, conv, pt, rt, blocks, vt, _, _) =>
+      let f : ssa.SsaFunction := ⟨id, modAtom, funAtom, arity, conv, pt, rt, blocks, vt⟩
+      Bsm.HoistChain before fi f ∧
+      InfiniteTraceRefinesAt (FullSsa.step runtime (program f))
+        (FullSsa.step runtime (program before)) (entry f) (entry before))
+    ?_ _ ⟨by decide, .refl, InfiniteTraceRefines.refl _ _⟩ _ pass
+  rintro ⟨f, fx, n, h⟩ ⟨hpos, hchain, prior⟩
+  constructor
+  · rintro ⟨_, _, _, _, _, _, _, _, _, _, _⟩ stop
+    simp only [BsmExt.opt.bsm.hoist_starts_loop.body] at stop
+    split at stop
+    · simp [BeamcProofs.Ssa.bind_eq_ok] at stop
+    · cases Result.ok_injective stop
+      exact ⟨hchain, prior⟩
+  · rintro ⟨g, gx, count, j⟩ step
+    simp only [BsmExt.opt.bsm.hoist_starts_loop.body] at step
+    split at step
+    · obtain ⟨⟨changed, _, _⟩, edit, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨_, hinc, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      cases Result.ok_injective step
+      have hjPos : 0 < j.val := by
+        have := BeamcProofs.Ssa.add1_ok _ _ hinc
+        omega
+      rcases Bsm.hoist_one_ext edit with ⟨_, rfl, _⟩ | ⟨_, _, out, hsole, hctx⟩
+      · exact ⟨hjPos, hchain, prior⟩
+      · obtain ⟨wf⟩ := link out hchain hpos hsole hctx
+        exact ⟨hjPos, .step hchain hpos out hsole hctx,
+          infinite_refines_trans (bsmWholeFunctionLink_infinite wf) prior⟩
+    · cases Result.ok_injective step
+
 /-- Lift the extracted production `BsmExt.opt.bsm.hoist_starts` refinement into a
 `ProductionOptStage` directly on concrete `CoreToFullSsa.program (Pipeline.replaceFunction p fi ·) external`:
-- Takes ONLY initial `HoistProgramInitWf p fi before external` (propagated automatically along
-  `Bsm.HoistChain before fi` via `hoistProgramWf_of_chain`);
-- Quantifies projections and function-level `SsaFuncStaticWf` ONLY over reachable `Bsm.HoistChain`
-  functions and non-entry headers `0 < h.val`;
-- Discharges `PreemptionCertificate` automatically via `.ofCoreLoweringPaired targetLink` (closing
-  Carbon #491 P2-1). -/
+- Takes BOTH `HoistProgramInitWf` AND `SsaFuncCoreWf before` **ONLY ONCE on the initial function `before`**
+  (propagated automatically along `Bsm.HoistChain before fi` via `hoistProgramWf_of_chain` and
+  `hoistChain_ssaFuncCoreWf`);
+- Pins `HoistSourceStaticRemaining` to the exact concrete layout from `hoistProgram_layout_and_link`
+  (ZERO quantification over arbitrary layouts);
+- Discharges `StageProgress` + `PreemptionCertificate` **100% automatically** via
+  `StageProgress.ofCoreLowering targetLink` + `bsmExt_infinite_chain` (closing Carbon #497 P2-1
+  with ZERO caller-supplied `PairedStepProgress` or `rank`). -/
 theorem ProductionOptStage.ofBsmConcrete {contract : ProgramPassContract}
     {p : ssa.SsaProgram} {before after : ssa.SsaFunction}
     {facts next : opt.facts.Facts} {fi : Usize} {n : U32}
@@ -119,6 +202,12 @@ theorem ProductionOptStage.ofBsmConcrete {contract : ProgramPassContract}
     (sourceLink : CoreToFullSsa.program p external = some source)
     (targetLink : CoreToFullSsa.program (Pipeline.replaceFunction p fi after) external = some target)
     (hinitWf : Bsm.HoistProgramInitWf p fi before external)
+    (hcoreWf : Bsm.SsaFuncCoreWf before)
+    (hvtAll : ∀ {f g fx gx h} (edit : Bsm.Hoist f g fx gx fi h),
+      Bsm.HoistChain before fi f → 0 < h.val →
+      Bsm.SoleUseAtStart f h edit.index edit.parameter →
+      Bsm.HasContextEdge f edit.position edit.marks edit.incoming →
+      f.val_types.val.length + edit.incoming.val.length < 2 ^ 32)
     (boundary : StageBoundary source target)
     (projs : ∀ {World : Type} (runtime : Runtime World),
       contract runtime → source.RuntimeLinked runtime →
@@ -130,11 +219,11 @@ theorem ProductionOptStage.ofBsmConcrete {contract : ProgramPassContract}
             call.entry code = some pt) ∧
         (∀ {f g fx gx h} (edit : Bsm.Hoist f g fx gx fi h)
           (hchain : Bsm.HoistChain before fi f)
-          (hpos : 0 < h.val),
-          Bsm.SoleUseAtStart f h edit.index edit.parameter →
-          Bsm.HasContextEdge f edit.position edit.marks edit.incoming →
-          ∃ (hfuncWf : Bsm.SsaFuncStaticWf f)
-            (hvtBound : f.val_types.val.length + edit.incoming.val.length < 2 ^ 32),
+          (hpos : 0 < h.val)
+          (hsole : Bsm.SoleUseAtStart f h edit.index edit.parameter)
+          (hctx : Bsm.HasContextEdge f edit.position edit.marks edit.incoming),
+          ∃ (hsuccOk : ∀ (bU : Usize) (blk : ssa.SsaBlock), f.blocks.val[bU.val]? = some blk →
+              ∃ succ, opt.cfg.block_succs f bU = ok succ),
             ∀ {src tgt : FullSsa.Program}
               (hcodeB : CoreToFullSsa.program (Pipeline.replaceFunction p fi f) external = some src)
               (hcodeA : CoreToFullSsa.program (Pipeline.replaceFunction p fi g) external = some tgt),
@@ -148,22 +237,52 @@ theorem ProductionOptStage.ofBsmConcrete {contract : ProgramPassContract}
               Nonempty (Bsm.HoistSourceStaticRemaining runtime
                 (Bsm.hoistProgram_layout_and_link hrepAt edit hcodeB (hrepSet ▸ hcodeA)
                   (Bsm.hoistProgramWf_of_chain selected hinitWf hchain hpos)
-                  (Bsm.hoistBeforeSsaWf_of_funcWf edit hfuncWf hvtBound)).1)) ∧
-        ∃ (related : State World → State World → Prop) (rank : State World → State World → Nat),
-          related (State.initial s process call.args) (State.initial t process call.args) ∧
-          PairedStepProgress runtime source target related rank
-            (State.initial s process call.args) (State.initial t process call.args)) :
+                  (Bsm.hoistBeforeSsaWf_of_funcWf edit
+                    ((Bsm.hoistChain_ssaFuncCoreWf hcoreWf hvtAll hchain).toStaticWf hsuccOk)
+                    (hvtAll edit hchain hpos hsole hctx))).1))) :
     ProductionOptStage contract source target :=
   .ofRefines boundary
     (fun {_} runtime valid linked call process {_ _} validCall ht hs => by
-      obtain ⟨hproj, hwf, _⟩ := projs runtime valid linked call process validCall ht hs
+      obtain ⟨hproj, hwf⟩ := projs runtime valid linked call process validCall ht hs
       exact Pipeline.hoist_function_refines_initWf (runtime := runtime) call process selected run
-        sourceLink targetLink hs ht hinitWf hproj hwf)
-    (.ofCoreLoweringPaired targetLink
-      (fun {_} runtime valid linked call process {_ _} validCall ht hs => by
-        obtain ⟨_, _, related, rank, hStart, hProg⟩ :=
-          projs runtime valid linked call process validCall ht hs
-        exact ⟨related, rank, hStart, hProg⟩))
+        sourceLink targetLink hs ht hinitWf hcoreWf hvtAll hproj hwf)
+    (StageProgress.ofCoreLowering targetLink
+      (fun {World} runtime valid linked call process {t s} validCall ht hs => by
+        obtain ⟨hproj, hwf⟩ := projs runtime valid linked call process validCall ht hs
+        let prog (fn : ssa.SsaFunction) : FullSsa.Program :=
+          (CoreToFullSsa.program (Pipeline.replaceFunction p fi fn) external).getD source
+        let init (fn : ssa.SsaFunction) : State World :=
+          State.initial ((call.entry (prog fn)).getD s) process call.args
+        have hprogB : prog before = source := by
+          simp only [prog, Pipeline.replaceFunction_self selected, sourceLink, Option.getD_some]
+        have hprogA : prog after = target := by
+          simp only [prog, targetLink, Option.getD_some]
+        have hinitB : init before = State.initial s process call.args := by
+          simp only [init, hprogB, hs, Option.getD_some]
+        have hinitA : init after = State.initial t process call.args := by
+          simp only [init, hprogA, ht, Option.getD_some]
+        have hinf := bsmExt_infinite_chain runtime run prog init
+          fun {f g _ _ h} edit hchain hpos hsole hctx => by
+            obtain ⟨codeB, ptB, hcodeB, hptB⟩ := hproj f hchain
+            obtain ⟨codeA, ptA, hcodeA, hptA⟩ := hproj g (.step hchain hpos edit hsole hctx)
+            have hprogF : prog f = codeB := by simp only [prog, hcodeB, Option.getD_some]
+            have hprogG : prog g = codeA := by simp only [prog, hcodeA, Option.getD_some]
+            have hrepAt : (Pipeline.replaceFunction p fi f).functions.val[fi.val]? = some f := by
+              simp only [Pipeline.replaceFunction, alloc.vec.Vec.set_val_eq]
+              rw [List.getElem?_set_self (List.getElem?_eq_some_iff.mp selected).1]
+            have hrepSet : Pipeline.replaceFunction (Pipeline.replaceFunction p fi f) fi g =
+                Pipeline.replaceFunction p fi g := by
+              simp only [Pipeline.replaceFunction]
+              congr 1; apply alloc.vec.Vec.ext; simp [alloc.vec.Vec.set_val_eq]
+            obtain ⟨hsuccOk, hrem⟩ := hwf edit hchain hpos hsole hctx
+            refine ⟨?_⟩
+            simpa only [init, hprogF, hprogG, hptB, hptA, Option.getD_some] using
+              Bsm.hoistConcrete_wholeFunctionLink_initWf hrepAt edit hsole hcodeB (hrepSet ▸ hcodeA)
+                (Bsm.hoistProgramWf_of_chain selected hinitWf hchain hpos)
+                ((Bsm.hoistChain_ssaFuncCoreWf hcoreWf hvtAll hchain).toStaticWf hsuccOk)
+                (hvtAll edit hchain hpos hsole hctx) (Classical.choice (hrem hcodeB hcodeA))
+                call process hptB hptA
+        simpa only [hprogB, hprogA, hinitB, hinitA] using hinf))
 
 /-- Lift the extracted production `opt.sroa.sroa` refinement into a
 `ProductionOptStage`. -/
