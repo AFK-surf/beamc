@@ -73,6 +73,8 @@ import BeamcProofs.Sim.BeamToSsa.LiftFunction
 import BeamcProofs.Sim.BeamToSsa.LiftGuard
 import BeamcProofs.Sim.BeamToSsa.LiftIndirect
 import BeamcProofs.Sim.BeamToSsa.LiftIndirectSites
+import BeamcProofs.Sim.BeamToSsa.LiftInfinite
+import BeamcProofs.Sim.BeamToSsa.LiftInfiniteSteps
 import BeamcProofs.Sim.BeamToSsa.LiftLiteral
 import BeamcProofs.Sim.BeamToSsa.LiftLiteralArena
 import BeamcProofs.Sim.BeamToSsa.LiftMixed
