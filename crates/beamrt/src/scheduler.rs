@@ -4397,13 +4397,13 @@ mod tests {
         let rt = runtime();
         let sched = &rt.schedulers[0];
         let now = rt.now_ns();
-        let _guard = OversubTestGuard::new(rt, now + 60_000_000_000, now, 1);
+        let guard = OversubTestGuard::new(rt, now + 60_000_000_000, now, 1);
         let entries_before = sched.spin_loop_entries.load(Ordering::Relaxed);
         let mut spinning = false;
         let mut spin_deadline_ns = 0u64;
         let outcome = sched.spin_for_work_budget(rt, &mut spinning, &mut spin_deadline_ns, 50_000);
         let entries_after = sched.spin_loop_entries.load(Ordering::Relaxed);
-        drop(_guard);
+        drop(guard);
         assert!(!spinning, "oversub backoff must not acquire spinner slot");
         assert!(
             matches!(outcome, SpinOutcome::Skipped | SpinOutcome::FoundWork),

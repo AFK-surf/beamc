@@ -280,7 +280,7 @@ pub(crate) fn invalidate_call_cache() {
     EXPORT_GENERATION.fetch_add(1, Ordering::Release);
 }
 
-const EXPORT_CACHE_SIZE: usize = 1024;
+const EXPORT_CACHE_SIZE: usize = 4096;
 
 #[derive(Clone, Copy)]
 struct CachedExport {
@@ -291,8 +291,9 @@ struct CachedExport {
 }
 
 #[derive(Clone, Copy)]
+#[repr(u8)]
 enum CallResolution {
-    Missing,
+    Missing = 0,
     Export(usize),
     Bif(usize),
 }

@@ -223,8 +223,9 @@ fn dynamic_so_nif_e2e_scalars_tuples_lists_binaries_maps_atoms() {
 }
 
 /// Serializes tests that read or mutate the process-global `{destroyed, stopped}` counters
-/// inside `beamc_test_nif.so` so parallel `cargo test` threads cannot observe each other's
-/// `select_stop` or destructor increments.
+/// inside `beamc_test_nif.so` as defense-in-depth so parallel `cargo test` threads cannot
+/// interfere with each other's `select_stop` or destructor increments. Each test also projects
+/// and compares only its own counter field (`destroyed` vs `stopped`) rather than the whole tuple.
 static NIF_COUNTER_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 #[test]

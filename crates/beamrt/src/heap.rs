@@ -626,6 +626,10 @@ impl HeapFrag {
     pub fn is_empty(&self) -> bool {
         self.chunks.as_slice().is_empty()
     }
+    #[inline]
+    pub(crate) fn chunk_count(&self) -> usize {
+        self.chunks.as_slice().len()
+    }
     /// Releases attached blocks, retaining the chunk list for the next collection.
     /// Their off-heap references have already been transferred to the process.
     pub(crate) fn clear_attached_chunks(&mut self) {
@@ -752,6 +756,17 @@ struct LiteralArea {
 
 // Literal pools live for the life of the process. Keep their descriptors for that
 // long too, so readers can follow a published list without locking or reclamation.
+// Static AOT programs register at most two areas (read-only + materialized storage):
+// when both segments live in the image `.rodata`, the `[LITERAL_MIN, LITERAL_MAX)`
+// bounding box rejects heap pointers in two integer comparisons; when `storage_base`
+// is `mmap`'d across the heap address space, the two inline slots still avoid
+// pointer-chasing heap-allocated `LiteralArea` nodes.
+static LITERAL_MIN: AtomicUsize = AtomicUsize::new(usize::MAX);
+static LITERAL_MAX: AtomicUsize = AtomicUsize::new(0);
+static INLINE_LITERALS: [(AtomicUsize, AtomicUsize); 2] = [
+    (AtomicUsize::new(0), AtomicUsize::new(0)),
+    (AtomicUsize::new(0), AtomicUsize::new(0)),
+];
 static LITERALS: AtomicPtr<LiteralArea> = AtomicPtr::new(core::ptr::null_mut());
 static LITERAL_WRITER: Mutex<()> = Mutex::new(());
 
@@ -761,15 +776,27 @@ pub fn register_literal_area(start: usize, len_bytes: usize) {
         return;
     };
     let _writer = LITERAL_WRITER.lock().unwrap_or_else(|e| e.into_inner());
-    let next = unsafe { LITERALS.load(Ordering::Relaxed).as_ref() };
-    let area = Box::new(LiteralArea { start, end, next });
-    LITERALS.store(Box::into_raw(area), Ordering::Release);
+    let mut stored_inline = false;
+    for (slot_start, slot_end) in &INLINE_LITERALS {
+        if slot_end.load(Ordering::Relaxed) == 0 {
+            slot_start.store(start, Ordering::Relaxed);
+            slot_end.store(end, Ordering::Release);
+            stored_inline = true;
+            break;
+        }
+    }
+    if !stored_inline {
+        let next = unsafe { LITERALS.load(Ordering::Relaxed).as_ref() };
+        let area = Box::new(LiteralArea { start, end, next });
+        LITERALS.store(Box::into_raw(area), Ordering::Release);
+    }
+    LITERAL_MIN.fetch_min(start, Ordering::Release);
+    LITERAL_MAX.fetch_max(end, Ordering::Release);
 }
 
-#[inline]
-pub fn is_literal(addr: usize) -> bool {
-    // An acquire load sees the fully initialized immutable chain.
-    let mut area = unsafe { LITERALS.load(Ordering::Acquire).as_ref() };
+#[cold]
+#[inline(never)]
+fn is_literal_chain(addr: usize, mut area: Option<&LiteralArea>) -> bool {
     while let Some(range) = area {
         if addr >= range.start && addr < range.end {
             return true;
@@ -777,6 +804,44 @@ pub fn is_literal(addr: usize) -> bool {
         area = range.next;
     }
     false
+}
+
+#[inline]
+fn lookup_literal_slots(
+    addr: usize,
+    min: usize,
+    max: usize,
+    inline: [(usize, usize); 2],
+    overflow: Option<&LiteralArea>,
+) -> bool {
+    if addr >= max || addr < min {
+        return false;
+    }
+    if inline[0].1 != 0 && addr >= inline[0].0 && addr < inline[0].1 {
+        return true;
+    }
+    if inline[1].1 != 0 && addr >= inline[1].0 && addr < inline[1].1 {
+        return true;
+    }
+    if overflow.is_none() {
+        return false;
+    }
+    is_literal_chain(addr, overflow)
+}
+
+#[inline]
+pub fn is_literal(addr: usize) -> bool {
+    let max = LITERAL_MAX.load(Ordering::Acquire);
+    let min = LITERAL_MIN.load(Ordering::Acquire);
+    if addr >= max || addr < min {
+        return false;
+    }
+    let e0 = INLINE_LITERALS[0].1.load(Ordering::Acquire);
+    let s0 = if e0 != 0 { INLINE_LITERALS[0].0.load(Ordering::Relaxed) } else { 0 };
+    let e1 = INLINE_LITERALS[1].1.load(Ordering::Acquire);
+    let s1 = if e1 != 0 { INLINE_LITERALS[1].0.load(Ordering::Relaxed) } else { 0 };
+    let overflow = unsafe { LITERALS.load(Ordering::Acquire).as_ref() };
+    lookup_literal_slots(addr, min, max, [(s0, e0), (s1, e1)], overflow)
 }
 
 #[cfg(test)]
@@ -801,6 +866,43 @@ mod literal_tests {
         assert!(is_literal(SECOND));
         assert!(is_literal(SECOND + 0xff));
         assert!(!is_literal(SECOND + 0x100));
+        // Also cover a third area beyond the two inline slots (overflow chain) and bounds outside [min, max).
+        const THIRD: usize = 0x3000;
+        register_literal_area(THIRD, 0x80);
+        assert!(!is_literal(FIRST - 1));
+        assert!(!is_literal(THIRD - 1));
+        assert!(is_literal(THIRD));
+        assert!(is_literal(THIRD + 0x7f));
+        assert!(!is_literal(THIRD + 0x80));
+    }
+
+    #[test]
+    fn lookup_literal_slots_deterministically_exercises_inline_gaps_and_overflow() {
+        static OVERFLOW_NODE: LiteralArea = LiteralArea {
+            start: 0x3000,
+            end: 0x3080,
+            next: None,
+        };
+        let inline = [(0x1000, 0x1100), (0x2000, 0x2100)];
+        let (min, max) = (0x1000, 0x3080);
+
+        // Outside [min, max) fast-reject.
+        assert!(!lookup_literal_slots(0x0fff, min, max, inline, Some(&OVERFLOW_NODE)));
+        assert!(!lookup_literal_slots(0x3080, min, max, inline, Some(&OVERFLOW_NODE)));
+        // Inline slot 0 and slot 1.
+        assert!(lookup_literal_slots(0x1000, min, max, inline, Some(&OVERFLOW_NODE)));
+        assert!(lookup_literal_slots(0x10ff, min, max, inline, Some(&OVERFLOW_NODE)));
+        assert!(lookup_literal_slots(0x2000, min, max, inline, Some(&OVERFLOW_NODE)));
+        assert!(lookup_literal_slots(0x20ff, min, max, inline, Some(&OVERFLOW_NODE)));
+        // Gaps between areas.
+        assert!(!lookup_literal_slots(0x1100, min, max, inline, Some(&OVERFLOW_NODE)));
+        assert!(!lookup_literal_slots(0x1fff, min, max, inline, Some(&OVERFLOW_NODE)));
+        assert!(!lookup_literal_slots(0x2100, min, max, inline, Some(&OVERFLOW_NODE)));
+        assert!(!lookup_literal_slots(0x2fff, min, max, inline, Some(&OVERFLOW_NODE)));
+        // Overflow chain hit & miss when overflow is absent.
+        assert!(lookup_literal_slots(0x3000, min, max, inline, Some(&OVERFLOW_NODE)));
+        assert!(lookup_literal_slots(0x307f, min, max, inline, Some(&OVERFLOW_NODE)));
+        assert!(!lookup_literal_slots(0x3000, min, max, inline, None));
     }
 }
 
@@ -1491,11 +1593,11 @@ fn plan_fragment_copy(t: Eterm) -> (Eterm, HeapFrag) {
     use core::mem::MaybeUninit;
 
     // Match the fragment pool ceiling so medium-sized OTP/broker messages
-    // (tuples/records/maps with up to 48 sub-objects) copy in a single pass instead
-    // of overflowing to two-pass `size_compound` + `copy_sized_term`.
+    // (tuples/records/maps with up to 64 sub-objects, including embedded short lists)
+    // copy in a single pass instead of overflowing to two-pass `size_compound` + `copy_sized_term`.
     const MAX_WORDS: usize = FRAG_POOL_MAX_WORDS;
     const _: () = assert!(MAX_WORDS <= u16::MAX as usize);
-    const MAX_ENTRIES: usize = 48;
+    const MAX_ENTRIES: usize = 64;
 
     #[derive(Clone, Copy)]
     struct Object {
@@ -1549,24 +1651,20 @@ fn plan_fragment_copy(t: Eterm) -> (Eterm, HeapFrag) {
             if !needs_copy(child) {
                 continue;
             }
-            if let Some(rest) = linear_cons_rest(child) {
-                words = size_term_from(rest, words + 4);
-            } else {
-                let next_words = object_words(child);
-                let next_start = words;
-                words += next_words;
-                if tail < MAX_ENTRIES && words <= MAX_WORDS {
-                    entries[tail].write(Object {
-                        term: child,
-                        words: next_words as u16,
-                        start: next_start as u16,
-                        link: (entry.start as usize + first_slot + slot) as u16,
-                    });
-                    tail += 1;
-                    continue;
-                }
-                words = size_children(object_children(child).0, words);
+            let next_words = object_words(child);
+            let next_start = words;
+            words += next_words;
+            if tail < MAX_ENTRIES && words <= MAX_WORDS {
+                entries[tail].write(Object {
+                    term: child,
+                    words: next_words as u16,
+                    start: next_start as u16,
+                    link: (entry.start as usize + first_slot + slot) as u16,
+                });
+                tail += 1;
+                continue;
             }
+            words = size_children(object_children(child).0, words);
             // Earlier slots and queued object headers are already counted.
             words = size_children(&children[slot + 1..], words);
             for queued in &entries[head + 1..tail] {
@@ -2085,11 +2183,18 @@ mod tests {
         let medium_words = size_compound(medium, &[], 0);
         assert!((65..=256).contains(&medium_words));
 
-        // 60 nested 2-tuples (>48 objects): exercises the entry-count overflow fallback.
-        let many_elems: Vec<Eterm> = (0..60)
+        // 70 nested 2-tuples (>64 objects): exercises the entry-count overflow fallback.
+        let many_elems: Vec<Eterm> = (0..70)
             .map(|i| make_tuple(&mut src, &[Eterm::small(i), Eterm::small(-i)]))
             .collect();
         let many_objs = make_tuple(&mut src, &many_elems);
+
+        // Tuple containing an embedded short list of immediates: stays on the single-pass plan.
+        let short_list = make_list(
+            &mut src,
+            &[Eterm::small(10), Eterm::small(20), Eterm::small(30)],
+        );
+        let with_list = make_tuple(&mut src, &[Eterm::small(1), short_list, Eterm::small(2)]);
 
         // 40 nested 8-tuples (>256 words): exercises the word-budget overflow fallback.
         let large_elems: Vec<Eterm> = (0..40)
@@ -2098,7 +2203,7 @@ mod tests {
         let large_words = make_tuple(&mut src, &large_elems);
         assert!(size_compound(large_words, &[], 0) > 256);
 
-        for root in [medium, many_objs, large_words] {
+        for root in [medium, with_list, many_objs, large_words] {
             let expected = size_compound(root, &[], 0);
             assert_eq!(size_of_term(root), expected);
             let (copy, frag) = copy_to_frag(root);
