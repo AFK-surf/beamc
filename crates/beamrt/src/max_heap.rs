@@ -68,10 +68,9 @@ impl MaxHeap {
         Ok(Self(next))
     }
 
-    /// Accounts for the old spaces and the new space that will coexist during GC.
-    #[cold]
-    pub(crate) fn allow_collection(self, p: &mut Process, new_words: usize) -> bool {
-        let mut words = p.heap_words().saturating_add(new_words);
+    /// Words currently accounted against `max_heap_size` before adding new GC spaces.
+    pub(crate) fn base_words(self, p: &Process) -> usize {
+        let mut words = p.heap_words();
         for fragment in &p.heap.survivors {
             words = words.saturating_add(fragment.used_words());
         }
@@ -82,6 +81,13 @@ impl MaxHeap {
         if self.0 & SHARED_BINARIES != 0 {
             words = words.saturating_add(p.heap.binary_words());
         }
+        words
+    }
+
+    /// Accounts for the old spaces and the new space that will coexist during GC.
+    #[cold]
+    pub(crate) fn allow_collection(self, p: &mut Process, new_words: usize) -> bool {
+        let words = self.base_words(p).saturating_add(new_words);
         if words <= self.size() {
             return true;
         }
