@@ -31,6 +31,12 @@ pub enum ExitKind {
 /// Signals delivered to a process.
 pub enum Signal {
     Msg(OwnedTerm),
+    /// Multiple ordinary messages sharing a single `HeapFrag` (e.g. batched TCP frames
+    /// from one `pump_read` call), preserving exact FIFO order with 1 `attach_frag`.
+    MsgBatch {
+        frag: HeapFrag,
+        terms: Vec<Eterm>,
+    },
     ProcessRequest(crate::process_request::Request),
     SystemTask(crate::process_request::Request),
     LiteralSweep,

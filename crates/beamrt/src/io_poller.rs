@@ -11,6 +11,8 @@ use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+#[cfg(target_os = "linux")]
+use std::sync::Arc;
 use std::sync::{Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
@@ -34,8 +36,6 @@ pub(crate) type Watches = [Option<Callback>; 3];
 
 enum Waiter {
     Inet(Weak<Driver>, Interest, u64),
-    #[cfg(target_os = "linux")]
-    InetPersistent(Weak<Driver>, Interest, u64),
     InetTimeout(Weak<Driver>, u64),
     Custom(Callback),
 }
@@ -48,16 +48,42 @@ impl Waiter {
                     driver.ready(interest, id);
                 }
             }
-            #[cfg(target_os = "linux")]
-            Self::InetPersistent(driver, interest, id) => {
-                if let Some(driver) = driver.upgrade() {
-                    driver.ready_persistent(interest, id);
-                }
-            }
             Self::InetTimeout(driver, id) => {
                 if let Some(driver) = driver.upgrade() {
                     driver.timed_out(id);
                 }
+            }
+            Self::Custom(callback) => callback(),
+        }
+    }
+}
+
+enum ReadyCallback {
+    Inet(Weak<Driver>, Interest, u64),
+    #[cfg(target_os = "linux")]
+    InetPersistent(Arc<Driver>, Interest, u64),
+    Custom(Callback),
+}
+
+impl ReadyCallback {
+    fn from_waiter(w: Waiter) -> Self {
+        match w {
+            Waiter::Inet(driver, interest, id) => Self::Inet(driver, interest, id),
+            Waiter::InetTimeout(_, _) => unreachable!("timer waiter in fd entry table"),
+            Waiter::Custom(callback) => Self::Custom(callback),
+        }
+    }
+
+    fn deliver(self) {
+        match self {
+            Self::Inet(driver, interest, id) => {
+                if let Some(driver) = driver.upgrade() {
+                    driver.ready(interest, id);
+                }
+            }
+            #[cfg(target_os = "linux")]
+            Self::InetPersistent(driver, interest, id) => {
+                driver.ready_persistent(interest, id);
             }
             Self::Custom(callback) => callback(),
         }
@@ -96,9 +122,84 @@ impl Entry {
     }
 }
 
+const DIRECT_FD_LIMIT: usize = 4096;
+
+#[derive(Default)]
+struct EntryTable {
+    direct: Vec<Option<Entry>>,
+    overflow: FastIdMap<RawFd, Entry>,
+}
+
+impl EntryTable {
+    #[inline]
+    fn direct_idx(fd: RawFd) -> Option<usize> {
+        usize::try_from(fd).ok().filter(|&i| i < DIRECT_FD_LIMIT)
+    }
+
+    #[inline]
+    fn get(&self, fd: &RawFd) -> Option<&Entry> {
+        if let Some(i) = Self::direct_idx(*fd) {
+            self.direct.get(i).and_then(Option::as_ref)
+        } else {
+            self.overflow.get(fd)
+        }
+    }
+
+    #[inline]
+    fn get_mut(&mut self, fd: &RawFd) -> Option<&mut Entry> {
+        if let Some(i) = Self::direct_idx(*fd) {
+            self.direct.get_mut(i).and_then(Option::as_mut)
+        } else {
+            self.overflow.get_mut(fd)
+        }
+    }
+
+    #[inline]
+    fn get_or_insert_default(&mut self, fd: RawFd) -> &mut Entry {
+        if let Some(i) = Self::direct_idx(fd) {
+            if i >= self.direct.len() {
+                self.direct.resize_with(i + 1, || None);
+            }
+            self.direct[i].get_or_insert_with(Entry::default)
+        } else {
+            self.overflow.entry(fd).or_default()
+        }
+    }
+
+    #[inline]
+    fn remove(&mut self, fd: &RawFd) -> Option<Entry> {
+        if let Some(i) = Self::direct_idx(*fd) {
+            self.direct.get_mut(i).and_then(Option::take)
+        } else {
+            self.overflow.remove(fd)
+        }
+    }
+
+    #[cfg(test)]
+    fn contains_key(&self, fd: &RawFd) -> bool {
+        self.get(fd).is_some()
+    }
+
+    #[cfg(test)]
+    fn values(&self) -> impl Iterator<Item = &Entry> {
+        self.direct
+            .iter()
+            .filter_map(Option::as_ref)
+            .chain(self.overflow.values())
+    }
+}
+
+#[cfg(test)]
+impl std::ops::Index<&RawFd> for EntryTable {
+    type Output = Entry;
+    fn index(&self, fd: &RawFd) -> &Self::Output {
+        self.get(fd).expect("missing EntryTable fd")
+    }
+}
+
 #[derive(Default)]
 struct State {
-    entries: FastIdMap<RawFd, Entry>,
+    entries: EntryTable,
     /// Number of entries in `entries` with `mask() != 0`, maintained in O(1) so `stats()`
     /// and `may_deliver()` never linearly scan disarmed persistent entries.
     active_entries: usize,
@@ -141,10 +242,9 @@ static POLLERS: OnceLock<Result<Box<[Poller]>, io::Error>> = OnceLock::new();
 /// Set by `scheduler::start()` when scheduler threads are running and `BEAMRT_IO_POLLERS`
 /// does not explicitly request legacy dedicated `beamrt-io` threads.
 static INTEGRATED_ENABLED: AtomicBool = AtomicBool::new(false);
-/// Cross-shard count of active watched fds + armed timers + in-flight deliveries across
-/// all live `POLLERS` shards. Cache-line padded to avoid false sharing with `POLLERS`.
-/// Gives `may_deliver()` a lock-free, atomic cross-shard check with zero snapshot window
-/// when entries move or complete across shards.
+/// Cross-shard count of active watched interests (per-fd Read/Write/Error bits), armed timers,
+/// and in-flight deliveries across all live `POLLERS` shards. Cache-line padded to avoid false
+/// sharing with `POLLERS`. Gives `may_deliver()` a single-atomic, lock-free cross-shard check.
 static PENDING_WORK: crate::pad::CachePadded<AtomicUsize> =
     crate::pad::CachePadded::new(AtomicUsize::new(0));
 
@@ -338,6 +438,20 @@ impl Poller {
     fn track_dec(&self) {
         if self.tracked {
             PENDING_WORK.fetch_sub(1, Ordering::Release);
+        }
+    }
+
+    #[inline]
+    fn track_add(&self, n: usize) {
+        if self.tracked && n > 0 {
+            PENDING_WORK.fetch_add(n, Ordering::Release);
+        }
+    }
+
+    #[inline]
+    fn track_sub(&self, n: usize) {
+        if self.tracked && n > 0 {
+            PENDING_WORK.fetch_sub(n, Ordering::Release);
         }
     }
 
@@ -721,9 +835,10 @@ impl Poller {
         update?;
         if old == 0 {
             state.active_entries += 1;
-            self.track_inc();
         }
-        let entry = state.entries.entry(fd).or_default();
+        let added_interests = (new & !old).count_ones() as usize;
+        self.track_add(added_interests);
+        let entry = state.entries.get_or_insert_default(fd);
         entry.token = token;
         #[cfg(target_os = "linux")]
         {
@@ -794,52 +909,113 @@ impl Poller {
     }
 
     pub(crate) fn cancel(&self, fd: RawFd, interest: Interest) -> bool {
-        self.remove(fd, interest.bit(), None).0 & interest.bit() != 0
+        self.remove(fd, interest.bit(), None) & interest.bit() != 0
     }
 
     pub(crate) fn stop(&self, fd: RawFd) {
         self.remove(fd, u8::MAX, None);
     }
 
+    /// Single-event ready dispatch (used by kqueue and tests): zero heap allocations
+    /// using stack-backed `[Option<...>; 3]` arrays, releasing `Poller::state` before
+    /// running callbacks or dropping any `Arc<Driver>` / `Waiter`.
+    #[cfg(any(not(target_os = "linux"), test))]
     fn ready(&self, token: u64, mask: u8) {
         if token == WAKE_TOKEN {
             self.drain_wake();
             return;
         }
         let _deliver_guard = self.begin_deliver();
-        let fd = token as RawFd;
-        let (_, ready) = self.remove(fd, mask, Some(token));
-        for callback in ready.into_iter().flatten() {
-            #[cfg(target_os = "linux")]
-            if let Waiter::InetPersistent(ref driver, _, _) = callback {
-                if driver.strong_count() == 0 {
-                    self.stop_if_token(fd, token);
+        let mut ready: [Option<ReadyCallback>; 3] = [None, None, None];
+        let mut ready_len = 0usize;
+        let mut dropped: [Option<Waiter>; 3] = [None, None, None];
+        let mut dropped_len = 0usize;
+        {
+            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            let fd = token as RawFd;
+            self.remove_locked(
+                &mut state,
+                fd,
+                mask,
+                Some(token),
+                &mut |cb| {
+                    ready[ready_len] = Some(cb);
+                    ready_len += 1;
+                },
+                &mut |w| {
+                    dropped[dropped_len] = Some(w);
+                    dropped_len += 1;
+                },
+            );
+        }
+        drop(dropped);
+        for cb in ready.into_iter().take(ready_len).flatten() {
+            cb.deliver();
+        }
+    }
+
+    /// Resolves a batch of `(token, mask)` ready events under a single `Poller::state` lock,
+    /// upgrading persistent `Weak<Driver>` handles in-lock and strictly dropping `Poller::state`
+    /// BEFORE invoking any callback or dropping any `Arc<Driver>` / `Waiter`.
+    #[cfg(target_os = "linux")]
+    fn ready_batch(&self, batch: &[(u64, u8)]) {
+        if batch.is_empty() {
+            return;
+        }
+        let _deliver_guard = self.begin_deliver();
+        let mut ready: Vec<ReadyCallback> = Vec::with_capacity(batch.len());
+        let mut dropped: Vec<Waiter> = Vec::new();
+        {
+            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            for &(token, mask) in batch {
+                if token == WAKE_TOKEN {
                     continue;
                 }
+                let fd = token as RawFd;
+                self.remove_locked(
+                    &mut state,
+                    fd,
+                    mask,
+                    Some(token),
+                    &mut |cb| ready.push(cb),
+                    &mut |w| dropped.push(w),
+                );
             }
+        }
+        // `Poller::state` is released: safe to drop discarded waiters and deliver callbacks
+        // (including dropping `Arc<Driver>` handles).
+        drop(dropped);
+        for callback in ready {
             callback.deliver();
         }
     }
 
-    /// Removes `fd` from epoll only if its current registration still matches `token`.
-    /// Prevents a stale persistent delivery for a dropped `Driver` from ever unlinking a
-    /// newer socket that reused the same numeric `fd`.
-    #[cfg(target_os = "linux")]
-    fn stop_if_token(&self, fd: RawFd, token: u64) {
-        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(entry) = state.entries.get(&fd) else {
-            return;
+    fn remove(&self, fd: RawFd, mask: u8, fired: Option<u64>) -> u8 {
+        let mut ready: [Option<ReadyCallback>; 3] = [None, None, None];
+        let mut ready_len = 0usize;
+        let mut dropped: [Option<Waiter>; 3] = [None, None, None];
+        let mut dropped_len = 0usize;
+        let removed = {
+            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            self.remove_locked(
+                &mut state,
+                fd,
+                mask,
+                fired,
+                &mut |cb| {
+                    ready[ready_len] = Some(cb);
+                    ready_len += 1;
+                },
+                &mut |w| {
+                    dropped[dropped_len] = Some(w);
+                    dropped_len += 1;
+                },
+            )
         };
-        if entry.token != token {
-            return;
-        }
-        let had_active = entry.mask() != 0;
-        let _ = platform::del_fd(self.queue.as_raw_fd(), fd);
-        state.entries.remove(&fd);
-        if had_active {
-            state.active_entries -= 1;
-            self.track_dec();
-        }
+        // Drop any removed waiters strictly outside `Poller::state`.
+        drop(ready);
+        drop(dropped);
+        removed
     }
 
     #[cfg(all(test, target_os = "linux"))]
@@ -871,8 +1047,15 @@ impl Poller {
             .map_or(0, |e| e.wakeups)
     }
 
-    fn remove(&self, fd: RawFd, mask: u8, fired: Option<u64>) -> (u8, Waiters) {
-        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+    fn remove_locked(
+        &self,
+        state: &mut State,
+        fd: RawFd,
+        mask: u8,
+        fired: Option<u64>,
+        on_ready: &mut impl FnMut(ReadyCallback),
+        on_drop: &mut impl FnMut(Waiter),
+    ) -> u8 {
         #[cfg(all(test, target_os = "linux"))]
         if fired.is_some() {
             if let Some(entry) = state.entries.get_mut(&fd) {
@@ -880,10 +1063,10 @@ impl Poller {
             }
         }
         let Some(entry) = state.entries.get(&fd) else {
-            return (0, Waiters::default());
+            return 0;
         };
         if fired.is_some_and(|token| token != entry.token) {
-            return (0, Waiters::default());
+            return 0;
         }
         let before = entry.mask();
         let removed = before & mask;
@@ -894,28 +1077,51 @@ impl Poller {
             #[cfg(target_os = "linux")]
             if mask == u8::MAX {
                 let _ = platform::del_fd(self.queue.as_raw_fd(), fd);
-                state.entries.remove(&fd);
-            }
-            return (0, Waiters::default());
-        }
-        // On Linux, persistent level-triggered watches (Read and/or Write) stay armed in epoll
-        // across deliveries: clone every fired waiter without mutating the entry or calling
-        // `epoll_ctl`.
-        #[cfg(target_os = "linux")]
-        if fired.is_some() && entry.armed_persistent && removed != 0 {
-            let mut watches = Waiters::default();
-            let mut delivered = 0u8;
-            for interest in Interest::ALL {
-                if removed & interest.bit() != 0 {
-                    if let Some(Waiter::Inet(driver, _, id)) = &entry.watches[interest as usize] {
-                        watches[interest as usize] =
-                            Some(Waiter::InetPersistent(driver.clone(), interest, *id));
-                        delivered |= interest.bit();
+                if let Some(old) = state.entries.remove(&fd) {
+                    for w in old.watches.into_iter().flatten() {
+                        on_drop(w);
                     }
                 }
             }
+            return 0;
+        }
+        // On Linux, persistent level-triggered watches (Read and/or Write) stay armed in epoll
+        // across deliveries: upgrade the live `Weak<Driver>` to `Arc<Driver>` in-lock (avoiding
+        // `Weak::clone` + `Weak::drop` refcount traffic), and push to `on_ready` so `Arc<Driver>`
+        // is delivered and dropped strictly AFTER `Poller::state` is released.
+        #[cfg(target_os = "linux")]
+        if fired.is_some() && entry.armed_persistent && removed != 0 {
+            let mut delivered = 0u8;
+            let mut dead_driver = false;
+            for interest in Interest::ALL {
+                if removed & interest.bit() != 0 {
+                    if let Some(Waiter::Inet(driver, _, id)) = &entry.watches[interest as usize] {
+                        if let Some(strong) = driver.upgrade() {
+                            on_ready(ReadyCallback::InetPersistent(strong, interest, *id));
+                            delivered |= interest.bit();
+                        } else {
+                            dead_driver = true;
+                        }
+                    }
+                }
+            }
+            if dead_driver && delivered == 0 {
+                // Stale persistent entry for a dropped `Driver`: unlink immediately under the
+                // same lock while token is already verified to match.
+                let _ = platform::del_fd(self.queue.as_raw_fd(), fd);
+                if let Some(old) = state.entries.remove(&fd) {
+                    if before != 0 {
+                        state.active_entries -= 1;
+                        self.track_sub(before.count_ones() as usize);
+                    }
+                    for w in old.watches.into_iter().flatten() {
+                        on_drop(w);
+                    }
+                }
+                return 0;
+            }
             if delivered != 0 {
-                return (delivered, watches);
+                return delivered;
             }
         }
         // On Linux with EPOLLONESHOT, a fired event with no remaining interests is already
@@ -925,19 +1131,20 @@ impl Poller {
         if fired.is_some() && remaining == 0 {
             if before != 0 {
                 state.active_entries -= 1;
-                self.track_dec();
+                self.track_sub(before.count_ones() as usize);
             }
-            let mut watches = Waiters::default();
             if let Some(entry) = state.entries.get_mut(&fd) {
                 entry.persistent_mask = 0;
                 entry.armed_persistent = false;
                 for interest in Interest::ALL {
                     if removed & interest.bit() != 0 {
-                        watches[interest as usize] = entry.watches[interest as usize].take();
+                        if let Some(w) = entry.watches[interest as usize].take() {
+                            on_ready(ReadyCallback::from_waiter(w));
+                        }
                     }
                 }
             }
-            return (removed, watches);
+            return removed;
         }
         #[cfg(target_os = "linux")]
         let next_persistent_mask = entry.persistent_mask & !removed;
@@ -964,25 +1171,25 @@ impl Poller {
         if remaining == 0 || updated.is_err() {
             if before != 0 {
                 state.active_entries -= 1;
-                self.track_dec();
+                self.track_sub(before.count_ones() as usize);
             }
             #[cfg(any(target_os = "macos", target_os = "openbsd"))]
             if updated.is_err() && remaining != 0 {
                 let _ = platform::update(self.queue.as_raw_fd(), fd, remaining, 0, token);
             }
-            let entry = state.entries.remove(&fd).unwrap_or_default();
-            drop(state);
-            let mut watches = entry.watches;
-            if fired.is_some() {
-                for interest in Interest::ALL {
-                    if removed & interest.bit() == 0 {
-                        watches[interest as usize] = None;
+            let mut entry = state.entries.remove(&fd).unwrap_or_default();
+            for interest in Interest::ALL {
+                if let Some(w) = entry.watches[interest as usize].take() {
+                    if fired.is_some() && (removed & interest.bit() != 0) {
+                        on_ready(ReadyCallback::from_waiter(w));
+                    } else {
+                        on_drop(w);
                     }
                 }
             }
-            return (removed, watches);
+            return removed;
         }
-        let mut watches = Waiters::default();
+        self.track_sub(removed.count_ones() as usize);
         if let Some(entry) = state.entries.get_mut(&fd) {
             entry.token = token;
             #[cfg(target_os = "linux")]
@@ -992,11 +1199,17 @@ impl Poller {
             }
             for interest in Interest::ALL {
                 if removed & interest.bit() != 0 {
-                    watches[interest as usize] = entry.watches[interest as usize].take();
+                    if let Some(w) = entry.watches[interest as usize].take() {
+                        if fired.is_some() {
+                            on_ready(ReadyCallback::from_waiter(w));
+                        } else {
+                            on_drop(w);
+                        }
+                    }
                 }
             }
         }
-        (removed, watches)
+        removed
     }
 }
 
@@ -1105,6 +1318,8 @@ mod platform {
             return delivered_work;
         }
         let mut saw_wake = false;
+        let mut batch = [(0u64, 0u8); 32];
+        let mut batch_len = 0usize;
         for event in &events[..n as usize] {
             if event.u64 == WAKE_TOKEN {
                 if poller.integrated {
@@ -1131,7 +1346,11 @@ mod platform {
                 mask |= Interest::Error.bit();
             }
             delivered_work = true;
-            poller.ready(event.u64, mask);
+            batch[batch_len] = (event.u64, mask);
+            batch_len += 1;
+        }
+        if batch_len > 0 {
+            poller.ready_batch(&batch[..batch_len]);
         }
         if saw_wake {
             let (next_timer, expired_any) = poller.expire_timers_with_status(true);
@@ -1201,6 +1420,8 @@ mod platform {
         // the first woken Erlang process enqueues onto our local queue with zero `futex` hops.
         on_wake();
         if n > 0 {
+            let mut batch = [(0u64, 0u8); 64];
+            let mut batch_len = 0usize;
             for event in &events[..n as usize] {
                 if event.u64 == WAKE_TOKEN {
                     continue;
@@ -1217,7 +1438,11 @@ mod platform {
                 if flags & terminal != 0 {
                     mask |= Interest::Error.bit();
                 }
-                poller.ready(event.u64, mask);
+                batch[batch_len] = (event.u64, mask);
+                batch_len += 1;
+            }
+            if batch_len > 0 {
+                poller.ready_batch(&batch[..batch_len]);
             }
         }
         if saw_wake || timer_wait.is_some() || poller.has_due_timer() {
@@ -1240,7 +1465,13 @@ mod platform {
                 }
                 return;
             }
+            let mut batch = [(0u64, 0u8); 64];
+            let mut batch_len = 0usize;
             for event in &events[..n as usize] {
+                if event.u64 == WAKE_TOKEN {
+                    poller.drain_wake();
+                    continue;
+                }
                 let flags = event.events as i32;
                 let terminal = libc::EPOLLHUP | libc::EPOLLERR;
                 let mut mask = 0;
@@ -1253,7 +1484,11 @@ mod platform {
                 if flags & terminal != 0 {
                     mask |= Interest::Error.bit();
                 }
-                poller.ready(event.u64, mask);
+                batch[batch_len] = (event.u64, mask);
+                batch_len += 1;
+            }
+            if batch_len > 0 {
+                poller.ready_batch(&batch[..batch_len]);
             }
         }
     }
@@ -1615,13 +1850,27 @@ mod tests {
         assert!(armed_persistent);
         assert_eq!(mask, Interest::Read.bit());
 
-        // Firing Read while armed_persistent must clone InetPersistent and keep the watch armed.
-        let (removed, waiters) = poller.remove(fd, Interest::Read.bit(), Some(token));
+        // Firing Read while armed_persistent must upgrade InetPersistent and keep the watch armed.
+        let mut ready = Vec::new();
+        let mut dropped = Vec::new();
+        let removed = {
+            let mut state = poller.state.lock().unwrap();
+            poller.remove_locked(
+                &mut state,
+                fd,
+                Interest::Read.bit(),
+                Some(token),
+                &mut |cb| ready.push(cb),
+                &mut |w| dropped.push(w),
+            )
+        };
         assert_eq!(removed, Interest::Read.bit());
         assert!(matches!(
-            waiters[Interest::Read as usize],
-            Some(Waiter::InetPersistent(_, Interest::Read, 7))
+            ready.as_slice(),
+            [ReadyCallback::InetPersistent(_, Interest::Read, 7)]
         ));
+        drop(ready);
+        drop(dropped);
         let snap2 = {
             let state = poller.state.lock().unwrap();
             state
@@ -1651,21 +1900,30 @@ mod tests {
         assert!(armed_persistent);
         assert_eq!(mask, Interest::Read.bit() | Interest::Write.bit());
 
-        // Firing Read | Write together must clone both InetPersistent waiters and keep both armed.
-        let (removed, waiters) = poller.remove(
-            fd,
-            Interest::Read.bit() | Interest::Write.bit(),
-            Some(duplex_token),
-        );
+        // Firing Read | Write together must upgrade both InetPersistent waiters and keep both armed.
+        let mut ready = Vec::new();
+        let mut dropped = Vec::new();
+        let removed = {
+            let mut state = poller.state.lock().unwrap();
+            poller.remove_locked(
+                &mut state,
+                fd,
+                Interest::Read.bit() | Interest::Write.bit(),
+                Some(duplex_token),
+                &mut |cb| ready.push(cb),
+                &mut |w| dropped.push(w),
+            )
+        };
         assert_eq!(removed, Interest::Read.bit() | Interest::Write.bit());
         assert!(matches!(
-            waiters[Interest::Read as usize],
-            Some(Waiter::InetPersistent(_, Interest::Read, 7))
+            ready.as_slice(),
+            [
+                ReadyCallback::InetPersistent(_, Interest::Read, 7),
+                ReadyCallback::InetPersistent(_, Interest::Write, 8),
+            ]
         ));
-        assert!(matches!(
-            waiters[Interest::Write as usize],
-            Some(Waiter::InetPersistent(_, Interest::Write, 8))
-        ));
+        drop(ready);
+        drop(dropped);
         let (still_armed, same_token) = {
             let state = poller.state.lock().unwrap();
             let e = state.entries.get(&fd).expect("duplex entry stays");
@@ -1756,8 +2014,9 @@ mod tests {
         let live_token = poller.state.lock().unwrap().entries[&fd].token;
         assert_ne!(stale_token, live_token);
 
-        // Stale token must NOT remove the newer registration.
-        poller.stop_if_token(fd, stale_token);
+        // Drop driver1 and fire stale_token: must NOT remove driver2's newer registration.
+        drop(driver1);
+        poller.ready_batch(&[(stale_token, Interest::Read.bit())]);
         let snap1 = {
             let state = poller.state.lock().unwrap();
             state
@@ -1765,12 +2024,13 @@ mod tests {
                 .get(&fd)
                 .map(|e| (e.token, e.armed_persistent))
         };
-        let (token, armed_persistent) = snap1.expect("live entry must survive stale stop");
+        let (token, armed_persistent) = snap1.expect("live entry must survive stale token");
         assert_eq!(token, live_token);
         assert!(armed_persistent);
 
-        // Matching live token removes the entry and keeps active_entries consistent.
-        poller.stop_if_token(fd, live_token);
+        // Drop driver2 and fire live_token: dead persistent driver unlinks entry and keeps active_entries consistent.
+        drop(driver2);
+        poller.ready_batch(&[(live_token, Interest::Read.bit())]);
         let (present, active, counted) = {
             let state = poller.state.lock().unwrap();
             (
@@ -2063,5 +2323,59 @@ mod tests {
             !readable_in_on_wake.load(Ordering::Acquire),
             "poll_blocking must drain WAKE_TOKEN before on_wake() releases netpoll_claimed"
         );
+    }
+
+    #[test]
+    fn entry_table_direct_and_overflow_fds_and_batch_ready() {
+        let mut table = EntryTable::default();
+        for &fd in &[0, 7, 4095, 4096, 5000, -1] {
+            let e = table.get_or_insert_default(fd);
+            e.token = (fd as i64 as u64).wrapping_add(100);
+            assert!(table.contains_key(&fd));
+            assert_eq!(table.get(&fd).unwrap().token, (fd as i64 as u64).wrapping_add(100));
+        }
+        assert_eq!(table.values().count(), 6);
+        assert!(table.remove(&7).is_some());
+        assert!(!table.contains_key(&7));
+        assert!(table.remove(&4096).is_some());
+        assert!(!table.contains_key(&4096));
+        // Reuse removed direct slot cleanly.
+        table.get_or_insert_default(7).token = 999;
+        assert_eq!(table.get(&7).unwrap().token, 999);
+
+        // Verify `ready_batch` delivers multiple ready sockets in one lock acquisition and
+        // strictly drops `Poller::state` BEFORE running callbacks (re-acquiring `has_entry`
+        // inside the callback would deadlock if `Poller::state` were still held).
+        #[cfg(target_os = "linux")]
+        {
+            let poller = std::sync::Arc::new(Poller::new_unspawned().unwrap());
+            let (a_r, mut a_w) = UnixStream::pair().unwrap();
+            let (b_r, mut b_w) = UnixStream::pair().unwrap();
+            a_r.set_nonblocking(true).unwrap();
+            b_r.set_nonblocking(true).unwrap();
+            let fd_a = a_r.as_raw_fd();
+            let fd_b = b_r.as_raw_fd();
+            let hits = std::sync::Arc::new(AtomicUsize::new(0));
+            for fd in [fd_a, fd_b] {
+                let p = std::sync::Arc::clone(&poller);
+                let h = std::sync::Arc::clone(&hits);
+                poller
+                    .watch(
+                        fd,
+                        Interest::Read,
+                        Box::new(move || {
+                            let _ = p.has_entry(fd);
+                            h.fetch_add(1, Ordering::SeqCst);
+                        }),
+                    )
+                    .unwrap();
+            }
+            a_w.write_all(b"x").unwrap();
+            b_w.write_all(b"y").unwrap();
+            assert!(platform::poll_nonblocking(&poller, poller.queue.as_raw_fd()));
+            assert_eq!(hits.load(Ordering::SeqCst), 2);
+            poller.stop(fd_a);
+            poller.stop(fd_b);
+        }
     }
 }

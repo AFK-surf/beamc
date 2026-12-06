@@ -12,7 +12,7 @@ use crate::heap::{self, HeapFrag, OwnedTerm, TermAlloc};
 use crate::io_poller::{self, Interest, Timer};
 use crate::nif::heap::{self as nh, View};
 use crate::packet::{self, Length, Ty};
-use crate::process::{ProcRef, Process};
+use crate::process::Process;
 use crate::{scheduler, Eterm};
 use std::collections::{HashMap, VecDeque};
 use std::io::{self, IoSlice};
@@ -248,27 +248,64 @@ struct Write {
     destination: Option<Address>,
 }
 
-type BatchOwner = Option<(Eterm, Option<ProcRef>, bool)>;
+struct BatchState {
+    target: Eterm,
+    frag: HeapFrag,
+    first: Option<Eterm>,
+    rest: Vec<Eterm>,
+}
 
-fn push_batched(batch: &mut BatchOwner, target: Eterm, msg: OwnedTerm) {
+type BatchOwner = Option<BatchState>;
+
+fn push_batched_with(
+    batch: &mut BatchOwner,
+    target: Eterm,
+    cap_words: usize,
+    build: impl FnOnce(&mut HeapFrag) -> Eterm,
+) {
     let entry = match batch {
-        Some(entry) if entry.0 == target => entry,
+        Some(entry) if entry.target == target => entry,
         slot => {
-            if let Some((_, Some(prev), true)) = slot.take() {
-                scheduler::wake_proc(&prev);
-            }
-            slot.insert((target, scheduler::lookup_local_pid(target), false))
+            flush_batched(slot);
+            let frag = if cap_words > 0 {
+                HeapFrag::with_capacity(cap_words)
+            } else {
+                HeapFrag::new()
+            };
+            slot.insert(BatchState {
+                target,
+                frag,
+                first: None,
+                rest: Vec::new(),
+            })
         }
     };
-    if let Some(cell) = &entry.1 {
-        scheduler::push_msg_no_wake(cell, msg);
-        entry.2 = true;
+    let term = build(&mut entry.frag);
+    if let Some(first) = entry.first {
+        if entry.rest.is_empty() {
+            entry.rest.reserve(8);
+            entry.rest.push(first);
+        }
+        entry.rest.push(term);
+    } else {
+        entry.first = Some(term);
     }
 }
 
 fn flush_batched(batch: &mut BatchOwner) {
-    if let Some((_, Some(cell), true)) = batch.take() {
-        scheduler::wake_proc(&cell);
+    let Some(state) = batch.take() else {
+        return;
+    };
+    if state.rest.is_empty() {
+        if let Some(term) = state.first {
+            let msg = OwnedTerm {
+                term,
+                frag: state.frag,
+            };
+            scheduler::deliver_owned(state.target, msg);
+        }
+    } else {
+        scheduler::deliver_owned_batch(state.target, state.frag, state.rest);
     }
 }
 
@@ -281,8 +318,10 @@ impl Write {
         if self.who == Eterm::NIL {
             return;
         }
-        let msg = OwnedTerm::build(|f| build_write_reply(f, self.reference, port, result));
-        push_batched(batch, self.who, msg);
+        let reference = self.reference;
+        push_batched_with(batch, self.who, 8, |f| {
+            build_write_reply(f, reference, port, result)
+        });
     }
 }
 
@@ -1877,13 +1916,11 @@ impl Driver {
                                     heap::make_tuple(alloc, &[self.protocol.passive(), self.port])
                                 }) {
                                     if let Some(batch) = batch_owner {
-                                        let passive_msg = OwnedTerm::build_with_capacity(4, |f| {
-                                            heap::make_tuple(
-                                                f,
-                                                &[self.protocol.passive(), self.port],
-                                            )
+                                        let passive_tag = self.protocol.passive();
+                                        let port = self.port;
+                                        push_batched_with(batch, owner, 4, |f| {
+                                            heap::make_tuple(f, &[passive_tag, port])
                                         });
-                                        push_batched(batch, owner, passive_msg);
                                     } else {
                                         self.passive(owner);
                                     }
@@ -1916,7 +1953,8 @@ impl Driver {
             }
             _ => 0,
         };
-        let msg = OwnedTerm::build_with_capacity(cap_words, |f| {
+        let port = self.port;
+        let build_msg = |f: &mut HeapFrag| {
             if let Payload::Datagram(Address::Ip(addr), bytes) = payload {
                 let ip = ip_term(f, addr);
                 let data = data_term(f, bytes, binary);
@@ -1924,7 +1962,7 @@ impl Driver {
                     f,
                     &[
                         ty,
-                        self.port,
+                        port,
                         ip,
                         Eterm::small(i64::from(addr.port())),
                         data,
@@ -1932,24 +1970,25 @@ impl Driver {
                 )
             } else {
                 let data = payload.term(f, st, binary, true);
-                heap::make_tuple(f, &[ty, self.port, data])
+                heap::make_tuple(f, &[ty, port, data])
             }
-        });
+        };
         if let Some(batch) = batch_owner {
-            push_batched(batch, owner, msg);
+            push_batched_with(batch, owner, cap_words, build_msg);
             match st.opts.active {
                 Active::Once => st.opts.active = Active::No,
                 Active::Count(n) if n <= 1 => {
                     st.opts.active = Active::No;
-                    let passive_msg = OwnedTerm::build_with_capacity(4, |f| {
-                        heap::make_tuple(f, &[self.protocol.passive(), self.port])
+                    let passive_tag = self.protocol.passive();
+                    push_batched_with(batch, owner, 4, |f| {
+                        heap::make_tuple(f, &[passive_tag, port])
                     });
-                    push_batched(batch, owner, passive_msg);
                 }
                 Active::Count(n) => st.opts.active = Active::Count(n - 1),
                 _ => {}
             }
         } else {
+            let msg = OwnedTerm::build_with_capacity(cap_words, build_msg);
             scheduler::deliver_owned(owner, msg);
             match st.opts.active {
                 Active::Once => st.opts.active = Active::No,
@@ -4830,6 +4869,84 @@ mod tests {
         assert_eq!(elems[3], Eterm::OK);
         let _ = p.mbox.remove();
         assert!(p.mbox.peek().is_none(), "expected only the original connect reply");
+        driver.close();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn active_once_passive_window_rst_preserves_econnreset() {
+        use std::io::Write as _;
+        use std::net::{TcpListener, TcpStream};
+        use std::time::{Duration, Instant};
+
+        let owner = crate::scheduler::TestProcGuard::register(990_332);
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let mut peer = TcpStream::connect(addr).unwrap();
+        let (server, _) = listener.accept().unwrap();
+        server.set_nonblocking(true).unwrap();
+
+        let fd = SocketFd::from_existing(server.as_raw_fd(), true).unwrap();
+        let port = Eterm::from_port(990_332);
+        let driver = Driver::new(port, owner.pid(), Protocol::Tcp);
+        {
+            let mut st = driver.state();
+            let mut wr = driver.wr();
+            let fd = Arc::new(fd);
+            st.fd = Some(Arc::clone(&fd));
+            wr.fd = Some(fd);
+            st.phase = Phase::Connected;
+            st.opts.binary = true;
+            st.opts.packet = 3; // {packet, 4}
+            st.opts.numeric.insert(39, 1); // show_econnreset = true
+            st.opts.active = Active::Once;
+            driver.schedule_read(&mut st).unwrap();
+        }
+
+        // Deliver Req 1 so socket drops to Active::No.
+        peer.write_all(&[0, 0, 0, 4, b'p', b'i', b'n', b'g']).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            let p = unsafe { owner.cell.proc_mut() };
+            scheduler::fetch_signals(p);
+            if p.mbox.peek().is_some() {
+                let _ = p.mbox.remove();
+                break;
+            }
+            assert!(Instant::now() < deadline, "timed out waiting for ping");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+
+        // Force peer RST (SO_LINGER {1, 0}) during the passive window.
+        let linger = libc::linger {
+            l_onoff: 1,
+            l_linger: 0,
+        };
+        unsafe {
+            libc::setsockopt(
+                peer.as_raw_fd(),
+                libc::SOL_SOCKET,
+                libc::SO_LINGER,
+                (&linger as *const libc::linger).cast(),
+                std::mem::size_of::<libc::linger>() as libc::socklen_t,
+            );
+        }
+        drop(peer);
+        std::thread::sleep(Duration::from_millis(10));
+
+        // Re-arm Active::Once: application read must observe `{tcp_error, Port, econnreset}`!
+        {
+            let mut st = driver.state();
+            st.opts.active = Active::Once;
+            driver.pump_read(&mut st, None);
+        }
+        let p = unsafe { owner.cell.proc_mut() };
+        scheduler::fetch_signals(p);
+        let msg = p.mbox.peek().expect("expected tcp_error econnreset after passive RST");
+        let elems = msg.tuple_elems();
+        assert_eq!(elems[0], crate::atom!("tcp_error"));
+        assert_eq!(elems[1], port);
+        assert_eq!(elems[2], crate::atom::atom("econnreset"));
         driver.close();
     }
 }

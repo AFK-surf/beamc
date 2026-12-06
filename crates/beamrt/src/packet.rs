@@ -11,7 +11,6 @@ use crate::bif::{BifResult, Exc};
 use crate::heap::{self, TermAlloc};
 use crate::process::Process;
 use crate::term::Eterm;
-use beamc_core::abi;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Ty {
@@ -152,10 +151,10 @@ pub fn decode_packet(p: &mut Process, x: &[Eterm]) -> BifResult {
             return Err(Exc::badarg());
         }
     }
-    // ERTS works on the byte-aligned bytes; a bitstring with trailing bits is `badarg`.
-    let data = crate::binary::as_bytes(bin).ok_or_else(Exc::badarg)?;
+    // ERTS accepts any whole-byte binary (`is_binary`); a bitstring with trailing bits is `badarg`.
+    let data = crate::binary::borrow_binary(bin).ok_or_else(Exc::badarg)?;
     let mut http_state = matches!(ty, Ty::Http { headers: true, .. });
-    let plen = match get_length(ty, data, max_plen, trunc_len, delim) {
+    let plen = match get_length(ty, &data, max_plen, trunc_len, delim) {
         Length::Error => {
             return Ok(heap::make_tuple(p, &[Eterm::ERROR, a("invalid")]));
         }
@@ -177,28 +176,21 @@ pub fn decode_packet(p: &mut Process, x: &[Eterm]) -> BifResult {
         Ty::Http { bin, .. } => http_parse(p, packet, &mut http_state, bin),
         _ => {
             let (start, len) = body(ty, packet);
-            sub(p, bin, start, len)
+            sub(p, bin, &data, start, len)
         }
     };
-    let rest = sub(p, bin, plen, data.len() - plen);
+    let rest = sub(p, bin, &data, plen, data.len() - plen);
     Ok(heap::make_tuple(p, &[Eterm::OK, res, rest]))
 }
 
-/// Byte range `[start, start + len)` of the (byte-aligned) binary `bin`: a sub-binary (as
-/// in ERTS, no copy of a large packet body), or a heap binary when short.
-fn sub(p: &mut Process, bin: Eterm, start: usize, len: usize) -> Eterm {
+/// Byte range `[start, start + len)` of the binary `bin` whose bytes are `data`: a sub-binary
+/// (as in ERTS, no copy of a large packet body), or a heap binary when short.
+fn sub(p: &mut Process, bin: Eterm, data: &[u8], start: usize, len: usize) -> Eterm {
     if len <= crate::term::HEAP_BIN_LIMIT {
-        let bytes = crate::binary::as_bytes(bin).unwrap_or(&[]);
-        return heap::make_binary(p, &bytes[start..start + len]);
+        return heap::make_binary(p, &data[start..start + len]);
     }
-    let (_, off, _) = crate::binary::parts(bin);
-    let orig = if bin.subtag() == abi::HDR_SUB_BIN {
-        bin.word_term(2)
-    } else {
-        bin
-    };
-    let (_, orig_off, _) = crate::binary::parts(orig);
-    heap::make_sub_binary(p, orig, off - orig_off + start as u64 * 8, len as u64 * 8)
+    let (root, off) = crate::binary::unwrap_root(bin);
+    heap::make_sub_binary(p, root, off + start as u64 * 8, len as u64 * 8)
 }
 
 pub(crate) enum Length {
@@ -617,4 +609,78 @@ fn absolute_host(hp: &[u8]) -> (&[u8], i64) {
         }
     }
     (&hp[..colon], port_of(&hp[colon + 1..]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::binary::{self, BitWriter};
+
+    #[test]
+    fn decode_packet_accepts_unaligned_whole_byte_sub_binary() {
+        let mut p = Process::new(
+            990_328,
+            crate::process::Entry::Rust(None),
+            crate::process::MIN_HEAP_SIZE,
+            crate::asm_ctx::alloc_stack(64 * 1024),
+        );
+        let payload = b"hello\ntail";
+        let mut w = BitWriter::default();
+        w.put_bits(0b101, 3);
+        for &b in payload {
+            w.put_bits(b as u64, 8);
+        }
+        w.put_bits(0b01010, 5);
+        let backing = w.finish(&mut p);
+        let unaligned = heap::make_sub_binary(&mut p, backing, 3, payload.len() as u64 * 8);
+        assert!(unaligned.is_binary());
+        assert!(binary::as_bytes(unaligned).is_none());
+
+        let out = decode_packet(&mut p, &[a("line"), unaligned, Eterm::NIL]).unwrap();
+        let elems = out.tuple_elems();
+        assert_eq!(elems[0], Eterm::OK);
+        assert_eq!(binary::to_bytes(elems[1]), b"hello\n");
+        assert_eq!(binary::to_bytes(elems[2]), b"tail");
+
+        // Non-whole-byte bitstring must still raise badarg.
+        let non_binary = heap::make_sub_binary(&mut p, backing, 3, 15);
+        assert_eq!(
+            decode_packet(&mut p, &[a("line"), non_binary, Eterm::NIL]),
+            Err(Exc::badarg())
+        );
+
+        // Nested non-byte-aligned sub-binary where BOTH `body` (>64B) and `rest` (>64B)
+        // exceed `HEAP_BIN_LIMIT`, asserting zero-copy `unwrap_root` root & exact bit offsets.
+        let body_bytes: Vec<u8> = (0u8..80u8).map(|i| b'a' + (i % 26)).collect();
+        let rest_bytes: Vec<u8> = (0u8..70u8).map(|i| b'A' + (i % 26)).collect();
+        let mut framed = Vec::with_capacity(4 + body_bytes.len() + rest_bytes.len());
+        framed.extend_from_slice(&(body_bytes.len() as u32).to_be_bytes());
+        framed.extend_from_slice(&body_bytes);
+        framed.extend_from_slice(&rest_bytes);
+
+        let mut w2 = BitWriter::default();
+        w2.put_bits(0b11011, 5); // outer 5-bit prefix
+        w2.put_bits(0xAA, 8); // 1 extra byte before inner sub-binary
+        for &b in &framed {
+            w2.put_bits(b as u64, 8);
+        }
+        w2.put_bits(0b010, 3);
+        let root_bin = w2.finish(&mut p);
+        let outer_sub = heap::make_sub_binary(&mut p, root_bin, 5, (1 + framed.len()) as u64 * 8);
+        let nested_sub = heap::make_sub_binary(&mut p, outer_sub, 8, framed.len() as u64 * 8);
+        let (orig_root, orig_off) = binary::unwrap_root(nested_sub);
+        assert_eq!(orig_off, 5 + 8);
+
+        let out2 = decode_packet(&mut p, &[Eterm::small(4), nested_sub, Eterm::NIL]).unwrap();
+        let elems2 = out2.tuple_elems();
+        assert_eq!(elems2[0], Eterm::OK);
+        let (body_root, body_off) = binary::unwrap_root(elems2[1]);
+        let (rest_root, rest_off) = binary::unwrap_root(elems2[2]);
+        assert_eq!(body_root, orig_root);
+        assert_eq!(rest_root, orig_root);
+        assert_eq!(body_off, orig_off + 4 * 8);
+        assert_eq!(rest_off, orig_off + (4 + body_bytes.len()) as u64 * 8);
+        assert_eq!(binary::to_bytes(elems2[1]), body_bytes);
+        assert_eq!(binary::to_bytes(elems2[2]), rest_bytes);
+    }
 }

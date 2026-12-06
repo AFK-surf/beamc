@@ -570,8 +570,9 @@ pub(crate) fn exact_byte_len(t: Eterm) -> Option<usize> {
     Some((bit_size(t) >> 3) as usize)
 }
 
-/// Read byte `idx` of a whole-byte binary in strict `O(1)` time, supporting both aligned and
-/// non-byte-aligned sub-binaries without copying the full binary.
+/// Read byte `idx` of a whole-byte binary in `O(1)` time with respect to payload length
+/// (linear in sub-binary nesting depth), supporting both aligned and non-byte-aligned
+/// sub-binaries without copying the full binary.
 #[inline]
 pub(crate) fn read_byte_at(t: Eterm, idx: usize) -> Option<u8> {
     if let Some(bytes) = as_bytes(t) {
@@ -599,8 +600,8 @@ fn read_byte_at_unaligned_cold(t: Eterm, idx: usize) -> Option<u8> {
 #[inline(never)]
 pub(crate) fn read_bytes_range_into(t: Eterm, start: usize, out: &mut [u8]) {
     let (base, off, size) = parts(t);
-    debug_assert!(size.is_multiple_of(8));
-    debug_assert!(start.saturating_add(out.len()) <= (size >> 3) as usize);
+    assert!(size.is_multiple_of(8));
+    assert!(start.saturating_add(out.len()) <= (size >> 3) as usize);
     let base_bit = off + (start as u64) * 8;
     for (i, slot) in out.iter_mut().enumerate() {
         *slot = read_bits(base, base_bit + (i as u64) * 8, 8) as u8;
