@@ -1,281 +1,18 @@
-import BeamcCore.Lift.Funs
-import BeamcProofs.Opt.FullPassSound.Fold.Cloning
-import Aeneas
+import BeamcProofs.Opt.FullPassSound.All12.ExtractedStages
 import BeamcProofs.Sim.BeamToSsa.LiftOptimized
+import BeamcProofs.Sim.BeamToSsa.LiftOptimizedEchoFixture
 import BeamcProofs.Sim.BeamToSsa.LiftParallel
-import BeamcCore.Opt.Stages
+import BeamcProofs.Sim.BeamToSsa.LiftStopSites
 
 namespace BeamcProofs.Sim.BeamToSsa.LiftOptimizedEcho
 
-open Spec FullMachine LiftGuard
+open Spec FullMachine LiftGuard Fixture
 open BeamcProofs.Opt.Extracted
+open ProgramSimulation (Steps Reachable)
+open LiftReverse LiftOptimized
 open BeamcProofs.Opt.FullPassSound
-open Lean Meta
-open Aeneas Aeneas.Std BeamcCore.Opt Result
-open BeamcCore.Lift
-open beamc_core
+open Aeneas Aeneas.Std BeamcCore.Opt Result beamc_core
 open BeamcCore.Lift.ssa.program
-
-private def vec (xs : List α) (fits : xs.length ≤ Usize.max := by scalar_tac) : alloc.vec.Vec α :=
-  alloc.vec.Vec.from xs fits
-
-private def fixture : beamc_core.beam.BeamModule where
-  «name» := "m"
-  atoms := vec ["m", "f", "load_nif"]
-  exports := vec [⟨1#u32, 1#u32, 2#u32⟩]
-  imports := vec []
-  funs := vec []
-  literals := vec []
-  records := vec []
-  lines := vec []
-  type_chunk := vec []
-  code := vec [⟨1#u16, vec [.Unsigned 1#u64]⟩,
-    ⟨2#u16, vec [.Atom 0#u32, .Atom 1#u32, .Unsigned 1#u64]⟩,
-    ⟨1#u16, vec [.Unsigned 2#u64]⟩, ⟨19#u16, vec []⟩, ⟨3#u16, vec []⟩]
-  max_opcode := 19#u32
-  label_count := 3#u32
-  function_count := 1#u32
-  locals := vec []
-  strings := vec []
-  line_files := vec []
-  meta_chunk := vec []
-  attr_chunk := vec []
-  cinf_chunk := vec []
-  on_load := none
-  nifs := vec []
-  code_format := 0#u32
-
-private def input : BeamcCore.Lift.beam.BeamProgram := ⟨vec [fixture]⟩
-
--- Keep opaque extracted loops and monadic binds available for their proved
--- equations while evaluating the closed fixture.
-attribute [local cbv_opaque] Result.ok Result.fail Aeneas.Std.bind Aeneas.Std.loop
-attribute [local cbv_eval] Aeneas.Std.loop.eq_1 Aeneas.Std.bind_ok Aeneas.Std.bind_fail
-attribute [local cbv_eval] Slice.from_val
-
-open Lean Meta in
-local cbv_simproc ↓ resolvePlatformWidth (System.Platform.numBits) := fun _ => do
-  for decl in ← getLCtx do
-    let some (_, lhs, rhs) := decl.type.eq? | continue
-    if lhs.isConstOf ``System.Platform.numBits then
-      return .step rhs decl.toExpr (contextDependent := true)
-  return .rfl
-
-open Lean Meta in
-local cbv_simproc ↓ resolvePlatformWidthProjection ((System.Platform.getNumBits ()).val) := fun _ => do
-  for decl in ← getLCtx do
-    let some (_, lhs, rhs) := decl.type.eq? | continue
-    if lhs.isConstOf ``System.Platform.numBits then
-      return .step rhs decl.toExpr (contextDependent := true)
-  return .rfl
-
-attribute [local cbv_opaque] System.Platform.numBits U32.max Usize.max
-
-@[local cbv_eval] private theorem pureResultEq {α : Type} (x : α) :
-    (pure x : Result α) = ok x := rfl
-@[local cbv_eval] private theorem usizeMaxEq : Usize.max = 2 ^ System.Platform.numBits - 1 := by
-  simp [Usize.max, Usize.numBits]
-@[local cbv_eval] private theorem u32MaxEq : U32.max = 4294967295 := by scalar_tac
-@[local cbv_eval] private theorem unsignedMaxEq (ty : UScalarTy) : UScalar.max ty = 2 ^ ty.numBits - 1 := by
-  simp [UScalar.max]
-@[local cbv_eval] private theorem unsignedSizeEq (ty : UScalarTy) : UScalar.size ty = 2 ^ ty.numBits := by
-  simp [UScalar.size]
-@[local cbv_eval] private theorem signedMaxEq (ty : IScalarTy) : IScalar.max ty = 2 ^ (ty.numBits - 1) - 1 := by
-  simp [IScalar.max]
-@[local cbv_eval] private theorem signedMinEq (ty : IScalarTy) : IScalar.min ty = -2 ^ (ty.numBits - 1) := by
-  simp [IScalar.min]
-
-
-attribute [local cbv_opaque] alloc.vec.CloneVec.clone
-open Lean Meta in
-local cbv_simproc ↓ cloneFixtureVec (alloc.vec.CloneVec.clone _ _) := fun e => withTransparency .all do
-  let v := e.appArg!
-  let inst := e.appFn!.appArg!
-  let elem := e.appFn!.appFn!.appArg!
-  let same ← withLocalDeclD `item elem fun x => do
-    let copy ← mkAppM ``core.clone.Clone.clone #[inst, x]
-    let result ← mkAppM ``Aeneas.Std.Result.ok #[x]
-    unless ← isDefEq copy result do return none
-    return some (← mkLambdaFVars #[x] (← mkEqRefl result))
-  let some refl := same | return .rfl
-  let theoremProof ← mkAppM ``BeamcProofs.Opt.FullPassSound.Fold.clone_vector #[inst, refl, v]
-  let some (_, _, out) := (← inferType theoremProof).eq? | return .rfl
-  return .step out theoremProof
-
-private theorem cloneValType (ty : ssa.ValType) :
-    ssa.ValType.Insts.CoreCloneClone.clone ty = ok ty := by cases ty <;> rfl
-
-@[local cbv_eval] private theorem cloneVecValTypes (types : alloc.vec.Vec ssa.ValType) :
-    alloc.vec.CloneVec.clone ({ clone := ssa.ValType.Insts.CoreCloneClone.clone } :
-        core.clone.Clone ssa.ValType) types = ok types :=
-  BeamcProofs.Opt.FullPassSound.Fold.clone_vector _ cloneValType types
-
-attribute [local cbv_opaque] Slice.clone List.mapM_with_length
-
-@[local cbv_eval] private theorem cloneSliceValTypes (types : Slice ssa.ValType) :
-    Slice.clone ssa.ValType.Insts.CoreCloneClone.clone types = ok types := by
-  obtain ⟨s, ran, same⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).mp
-    (Slice.clone_spec (s := types) (clone := ssa.ValType.Insts.CoreCloneClone.clone)
-      (fun ty _ => cloneValType ty))
-  exact same ▸ ran
-
-@[local cbv_eval] private theorem cloneListValTypes (types : List ssa.ValType) :
-    List.mapM_with_length ssa.ValType.Insts.CoreCloneClone.clone types =
-      ok ⟨types, rfl⟩ := by
-  obtain ⟨s, ran, same, _⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).mp
-    (List.clone_spec (l := types) (clone := ssa.ValType.Insts.CoreCloneClone.clone)
-      (fun ty _ => cloneValType ty))
-  have h : s = ⟨types, rfl⟩ := Subtype.ext same
-  exact h ▸ ran
-
-attribute [local cbv_eval] UScalar.cast_val_eq
-
-private theorem copyList {α : Type} (clone : α → Result α)
-    (identity : ∀ x, clone x = ok x) (items : List α) :
-    List.mapM_with_length clone items = ok ⟨items, rfl⟩ := by
-  obtain ⟨out, copied, same, _⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).mp
-    (List.clone_spec (l := items) (clone := clone) (fun x _ => identity x))
-  have original : out = ⟨items, rfl⟩ := Subtype.ext same
-  exact original ▸ copied
-
-open Lean Meta in
-local cbv_simproc ↓ copyFixtureList (List.mapM_with_length _ _) := fun e => withTransparency .all do
-  let items := e.appArg!
-  let clone := e.appFn!.appArg!
-  let elem := e.appFn!.appFn!.appArg!
-  let identity ← withLocalDeclD `item elem fun x => do
-    let result ← mkAppM ``Aeneas.Std.Result.ok #[x]
-    unless ← isDefEq (mkApp clone x) result do return none
-    return some (← mkLambdaFVars #[x] (← mkEqRefl result))
-  let some refl := identity | return .rfl
-  let proof ← mkAppM ``copyList #[clone, refl, items]
-  let some (_, _, out) := (← inferType proof).eq? | return .rfl
-  return .step out proof
-
-private theorem replicateValTypes (n : Usize) :
-    alloc.vec.from_elem_global ssa.ValType.Insts.CoreCloneClone .Term n =
-      ok (alloc.vec.Vec.from (List.replicate n.val .Term) (by simp; scalar_tac)) := by
-  obtain ⟨v, made, values, _⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).mp
-    (alloc.vec.from_elem_global_spec ssa.ValType.Insts.CoreCloneClone .Term n rfl)
-  have same : v = alloc.vec.Vec.from (List.replicate n.val .Term) (by simp; scalar_tac) :=
-    (alloc.vec.Vec.eq_iff _ _).mpr (by simpa using values)
-  exact same ▸ made
-
-open Lean Meta in
-local cbv_simproc ↓ fixtureParamTypes (alloc.vec.from_elem_global _ ssa.ValType.Term _) := fun e => do
-  let proof ← mkAppM ``replicateValTypes #[e.appArg!]
-  let some (_, lhs, rhs) := (← inferType proof).eq? | return .rfl
-  unless ← withTransparency .all (isDefEq lhs e) do return .rfl
-  return .step rhs proof
-
-private theorem knownBind {α β : Type} (action : Result α) (value : α)
-    (rest : α → Result β) (done : action = ok value) :
-    Aeneas.Std.bind action rest = rest value := by rw [done, bind_ok]
-
--- Expose selected dispatcher branches without constructing congruence
--- proofs for every opcode in the generated matcher.
-open Lean Meta in
-private def reduceKnown (preserveBranches : Bool) : Nat → Expr → MetaM (Expr × Expr)
-  | 0, e => return (e, ← mkEqRefl e)
-  | fuel + 1, e => withTransparency .all do
-    let head ← withCanUnfoldPred (fun _ i => pure (i.name != ``Aeneas.Std.bind &&
-      i.name != ``Bind.bind && i.name != ``Aeneas.Std.Result.ok &&
-      i.name != ``Aeneas.Std.Result.fail && i.name != ``Aeneas.Std.loop &&
-      i.name != ``alloc.vec.CloneVec.clone && i.name != ``Slice.clone &&
-      i.name != ``List.mapM_with_length && i.name != ``alloc.vec.from_elem_global &&
-      (!preserveBranches || (i.name != ``ite && i.name != ``dite)))) <| whnf e
-    unless head.isAppOf ``Aeneas.Std.bind do return (head, ← mkEqRefl head)
-    let action := head.appFn!.appArg!
-    let rest := head.appArg!
-    let (solved, justification) ← reduceKnown preserveBranches fuel action
-    unless solved.isAppOf ``Aeneas.Std.Result.ok do return (head, ← mkEqRefl head)
-    let value := solved.appArg!
-    let reduced ← mkAppM ``knownBind #[action, value, rest, justification]
-    let (out, proof) ← reduceKnown preserveBranches fuel (mkApp rest value)
-    return (out, ← mkEqTrans reduced proof)
-
-open Lean Meta in
-local cbv_simproc ↓ reduceFixtureEffect (ssa.lift.FnLift.effect_of _ _ _) := fun e => do
-  let (body, proof) ← reduceKnown false 12 e
-  if body == e then return .rfl
-  return .step body proof
-
-open Lean Meta in
-local cbv_simproc ↓ reduceFixtureDispatch (ssa.lift.FnLift.lift_instr _ _ _ _) := fun e => do
-  let (body, proof) ← reduceKnown false 16 e
-  if body == e then return .rfl
-  return .step body proof
-
-@[local cbv_eval] private theorem usizeSliceIndex (s : Slice α) (i : Usize) :
-    core.slice.index.Usize.index i s = s.index_usize i := rfl
-
-@[local cbv_eval] private theorem usizeSliceIndexMut (s : Slice α) (i : Usize) :
-    core.slice.index.Usize.index_mut i s = s.index_mut_usize i := rfl
-
--- Continue with proved bind and loop equations when reduction stops at an
--- opaque head. This is used only by the closed compilation check below.
-open Lean Meta in
-private def finishReduction : Nat → Expr → MetaM (Expr × Expr)
-  | 0, e => throwError "lift evaluation stopped at {e.getAppFn.constName?}"
-  | fuel + 1, e => withTransparency .all do
-    let (head, prefixProof) ← reduceKnown true 18 e
-    if head.isAppOf ``Aeneas.Std.Result.ok || head.isAppOf ``Aeneas.Std.Result.fail then
-      return (head, prefixProof)
-    if head.isAppOf ``Aeneas.Std.bind then
-      let action := head.appFn!.appArg!
-      let rest := head.appArg!
-      let (solved, solvedBy) ← finishReduction fuel action
-      unless solved.isAppOf ``Aeneas.Std.Result.ok do
-        throwError "lift failed: {solved}"
-      let value := solved.appArg!
-      let continuation ← mkAppM ``knownBind #[action, value, rest, solvedBy]
-      let (out, outBy) ← finishReduction fuel (mkApp rest value)
-      return (out, ← mkEqTrans prefixProof (← mkEqTrans continuation outBy))
-    if head.isAppOf ``Aeneas.Std.loop then
-      let once ← mkAppM ``Aeneas.Std.loop.eq_1 #[head.appFn!.appArg!, head.appArg!]
-      let some (_, _, next) := (← inferType once).eq? | throwError "expected loop equation"
-      let (out, outBy) ← finishReduction fuel next
-      return (out, ← mkEqTrans prefixProof (← mkEqTrans once outBy))
-    match ← Lean.Meta.Tactic.Cbv.cbvEntry head with
-    | .step next evaluated .. =>
-      let (out, outBy) ← finishReduction fuel next
-      return (out, ← mkEqTrans prefixProof (← mkEqTrans evaluated outBy))
-    | .rfl .. =>
-      let localRules ← ({} : SimpTheorems).addConst ``BeamcProofs.Ssa.cast_usize
-      let ctx ← Simp.mkContext (config := {decide := true, maxSteps := 40000})
-        (simpTheorems := #[← getSimpTheorems, localRules]) (congrTheorems := ← getSimpCongrTheorems)
-      let (simpler, _) ← Meta.simp head ctx #[← Simp.getSimprocs]
-      if simpler.expr == head then throwError "stuck: {head}"
-      let (out, outBy) ← finishReduction fuel simpler.expr
-      return (out, ← mkEqTrans prefixProof (← mkEqTrans (← simpler.getProof) outBy))
-
-open Lean Meta Elab Tactic in
-scoped elab "finish_lift_reduction" : tactic => withMainContext do
-  let goal ← getMainGoal
-  let some (_, lhs, rhs) := (← goal.getType).eq? | throwError "expected equality"
-  let (computed, justification) ← finishReduction 128 lhs
-  if ← withAssignableSyntheticOpaque <| withTransparency .all (isDefEq computed rhs) then
-    goal.assign justification
-  else
-    match ← Lean.Meta.Tactic.Cbv.cbvEntry computed with
-    | .step reduced proof .. =>
-      unless ← withAssignableSyntheticOpaque <| withTransparency .all (isDefEq reduced rhs) do
-        throwError "computed {reduced}"
-      goal.assign (← mkEqTrans justification proof)
-    | .rfl .. => throwError "computed {computed}"
-
-set_option cbv.maxSteps 1200000
-set_option maxHeartbeats 15000000
-set_option maxRecDepth 8192
-set_option pp.maxSteps 450
-private def echoFn : ssa.SsaFunction :=
-  ⟨0#u32, 31#u32, 32#u32, 1#u16, .Boxed, vec [.Term], vec [.Term],
-    vec [⟨0#u32, vec [0#u32], vec [.RedsCheck 1#u32], .Jump 1#u32 (vec [0#u32])⟩,
-      ⟨1#u32, vec [1#u32], vec [], .Return (vec [1#u32])⟩], vec [.Term, .Term, .Term]⟩
-
-private def echoCore (atoms : alloc.vec.Vec String) : ssa.SsaProgram :=
-  ⟨atoms, vec [echoFn], vec [(31#u32, 32#u32, 1#u32, 0#u32)], vec [], vec [], vec []⟩
-
 
 private def debitBytes : List U8 := [73#u8, 131#u8, 238#u8, 1#u8]
 private def conditionalBytes : List U8 := [15#u8, 142#u8, 0#u8, 0#u8, 0#u8, 0#u8]
@@ -383,23 +120,6 @@ private def echoSelection {runtime : Runtime Unit} {prog : FullSsa.Program}
     · nomatch nativePc bad
     · exact ⟨_, by rw [SsaToMach.FullTrace.step_correct]; exact returns, rfl⟩
 
-private theorem echoSelectedTraces {runtime : Runtime Unit} {prog : FullSsa.Program}
-    {entry middle ready : State Unit}
-    (debit : FullSsa.step runtime prog entry = .next [] middle)
-    (branch : FullSsa.step runtime prog middle = .next [] ready)
-    (returns : FullSsa.step runtime prog ready = .done [.evReturn (.int 27)] (.returned (.int 27)))
-    {native : EventState X86St Unit} {events : Trace}
-    (run : EndToEnd.SelectedTrace (echoSelection debit branch returns).group
-      (echoSelection debit branch returns).stops native events) :
-    events = [] ∨ events = [.evReturn (.int 27)] := by
-  induction run with
-  | empty => exact .inl rfl
-  | step group _ ih =>
-    obtain ⟨rfl, _⟩ := group
-    exact ih
-  | final stop => exact .inr stop.2.1
-
-
 private def external : Exports := fun _ _ _ => .undefined
 
 private theorem projectEcho_exists (atoms : alloc.vec.Vec String) :
@@ -427,29 +147,127 @@ private def echoRuntime : Runtime Unit where
 private def echoProcess : Process Unit := ⟨⟨0, 0, 1, 0⟩, 10, #[], {}, ()⟩
 private def echoSSAStart : State Unit := State.initial ⟨31, 0⟩ echoProcess [.int 27]
 
-private theorem echoSteps (atoms : alloc.vec.Vec String) :
-    ∃ middle ready, FullSsa.step echoRuntime (echoProgram atoms) echoSSAStart = .next [] middle ∧
-      FullSsa.step echoRuntime (echoProgram atoms) middle = .next [] ready ∧
-      FullSsa.step echoRuntime (echoProgram atoms) ready =
-        .done [.evReturn (.int 27)] (.returned (.int 27)) := by
-  refine ⟨_, _, by with_unfolding_all rfl, by with_unfolding_all rfl, by with_unfolding_all rfl⟩
+private def echoSSAChecked : State Unit := (echoSSAStart.charge echoRuntime 1).2.advance
 
-private def echoAtoms : List String :=
-  ["false", "true", "ok", "error", "undefined", "badarg", "badarith", "badmatch",
-    "function_clause", "case_clause", "if_clause", "undef", "badarity", "badfun",
-    "badmap", "badkey", "badrecord", "system_limit", "normal", "kill", "killed", "exit",
-    "throw", "nil", "dynamic_code_loading_disabled", "erlang", "!", "try_clause", "all",
-    "error_handler", "undefined_function", "m", "f", "load_nif"]
+private def echoSSABody : State Unit :=
+  (echoSSAChecked.withRegs (echoSSAChecked.frame.regs.write 2 (.int 27))).atPc 2
+
+private theorem echoSteps (atoms : alloc.vec.Vec String) :
+    FullSsa.step echoRuntime (echoProgram atoms) echoSSAStart = .next [] echoSSAChecked ∧
+      FullSsa.step echoRuntime (echoProgram atoms) echoSSAChecked = .next [] echoSSABody ∧
+      FullSsa.step echoRuntime (echoProgram atoms) echoSSABody =
+        .done [.evReturn (.int 27)] (.returned (.int 27)) := by
+  exact ⟨by with_unfolding_all rfl, by with_unfolding_all rfl, by with_unfolding_all rfl⟩
+
+private def echoSourceStart : State Unit := State.initial ⟨31, 2⟩ echoProcess [.int 27]
+private def echoSourceBody : State Unit := echoSourceStart.atPc 3
+
+private theorem echoRenamedStart (names : LiftSourceNames.ModuleNames) :
+    LiftRename.state (LiftRename.forward names) echoSourceStart = echoSourceStart := by
+  have regs : LiftRename.regs (LiftRename.forward names) echoSourceStart.frame.regs =
+      echoSourceStart.frame.regs := by
+    funext i
+    cases i <;> rfl
+  change { echoSourceStart with frame := { echoSourceStart.frame with
+    regs := LiftRename.regs (LiftRename.forward names) echoSourceStart.frame.regs } } = _
+  rw [regs]
+
+private def EchoSourceRows (raw : SourceProgram) : Prop :=
+  raw.fetch ⟨31, 2⟩ = some (.reference (.jump 3)) ∧
+    raw.fetch ⟨31, 3⟩ = some (.reference (.ret (.reg 0)))
+
+private theorem echoSourceSteps {source : SourceProgram} (rows : EchoSourceRows source) :
+    sourceStep echoRuntime source echoSourceStart = .next [] echoSourceBody ∧
+      sourceStep echoRuntime source echoSourceBody = .done [.evReturn (.int 27)] (.returned (.int 27)) :=
+  ⟨(source_fetch_reference echoRuntime source echoSourceStart rows.1).trans rfl,
+    (source_fetch_reference echoRuntime source echoSourceBody rows.2).trans rfl⟩
+
+private theorem reachable_done {World : Type} {step : State World → TracedStep (State World)}
+    {start s : State World} {events : Trace} {final : Final}
+    (done : step start = .done events final) (reachable : Reachable step start s) : s = start := by
+  obtain ⟨_, path⟩ := reachable
+  cases path with
+  | refl => rfl
+  | next first _ => rw [done] at first; cases first
+
+private theorem echoSourceCovered {raw : SourceProgram} (rows : EchoSourceRows raw)
+    (ids : LiftSourceNames.ModuleNames) :
+    ∀ s, Reachable (sourceStep echoRuntime raw) echoSourceStart s →
+      ∀ ins, raw.fetch s.frame.point = some ins → LiftRename.SiteCondition ids echoRuntime s ins := by
+  obtain ⟨first, last⟩ := echoSourceSteps rows
+  intro s reached ins fetched
+  obtain ⟨_, path⟩ := reached
+  cases path with
+  | refl =>
+    change raw.fetch ⟨31, 2⟩ = some ins at fetched
+    rw [rows.1] at fetched
+    obtain rfl := Option.some.inj fetched
+    exact ⟨by simp [LiftRename.sourceOperands, LiftRename.referenceOperands], trivial⟩
+  | next step rest =>
+    rw [first] at step
+    obtain ⟨rfl, rfl⟩ := TracedStep.next.inj step
+    obtain rfl := reachable_done last ⟨_, rest⟩
+    change raw.fetch ⟨31, 3⟩ = some ins at fetched
+    rw [rows.2] at fetched
+    obtain rfl := Option.some.inj fetched
+    exact ⟨by simp [LiftRename.sourceOperands, LiftRename.referenceOperands, LiftRename.LiteralFixed], trivial⟩
+
+private def echoFolded (raw : SourceProgram) (ids : LiftSourceNames.ModuleNames) : SourceProgram :=
+  LiftIndirect.foldClosureTails (fun _ => false) (LiftSourceNames.canonicalModules ids raw)
+
+private theorem echoFoldedRows {raw : SourceProgram} (rows : EchoSourceRows raw)
+    (ids : LiftSourceNames.ModuleNames) : EchoSourceRows (echoFolded raw ids) := by
+  have atLabel : (LiftSourceNames.canonicalModules ids raw).fetch ⟨31, 2⟩ =
+      some (.reference (.jump 3)) := by
+    rw [LiftSourceNames.canonical_fetch, rows.1]
+    rfl
+  have atReturn : (LiftSourceNames.canonicalModules ids raw).fetch ⟨31, 3⟩ =
+      some (.reference (.ret (.reg 0))) := by
+    rw [LiftSourceNames.canonical_fetch, rows.2]
+    rfl
+  exact ⟨LiftIndirect.folded_fetch atLabel, LiftIndirect.folded_fetch atReturn⟩
+
+private def echoTarget (atoms : alloc.vec.Vec String) : LiftSsaExt.Program :=
+  .reference (echoProgram atoms)
+
+private theorem echoAlignment (atoms : alloc.vec.Vec String) (raw : SourceProgram)
+    (ids : LiftSourceNames.ModuleNames) (rows : EchoSourceRows raw)
+    (site : LiftMixed.FrameSite (echoCore atoms) echoSourceBody.frame echoSSABody.frame) :
+    EntryAlignment (echoCore atoms) echoRuntime (echoFolded raw ids) (echoTarget atoms)
+      (LiftRename.state (LiftRename.forward ids) echoSourceStart) echoSSAStart := by
+  rw [echoRenamedStart]
+  have foldedRows := echoFoldedRows rows ids
+  obtain ⟨first, last⟩ := echoSourceSteps foldedRows
+  obtain ⟨debit, jump, ret⟩ := echoSteps atoms
+  have agree : LiftMixed.StatesAgree (echoCore atoms) (echoTarget atoms) echoSourceBody echoSSABody :=
+    ⟨.inl site, .nil, rfl⟩
+  refine ⟨echoSourceBody, echoSSABody, 1, 2, [], [], .cons first (.nil _), rfl,
+    .cons debit (.cons jump (.nil _)), rfl, agree, ?_⟩
+  refine ⟨?_, ?_, ?_⟩
+  · intro s _ m f args mode _ _ _ _ reached _ fetched
+    obtain rfl := reachable_done last reached
+    change (echoFolded raw ids).fetch ⟨31, 3⟩ = _ at fetched
+    rw [foldedRows.2] at fetched
+    cases fetched
+  · intro s _ _ _ reached _ _ step
+    obtain rfl := reachable_done last reached
+    rw [last] at step
+    cases step
+  · intro s t reached targetReached _ _
+    obtain rfl := reachable_done last reached
+    have targetReturn :=
+      (LiftSsaExt.step_reference echoRuntime (echoProgram atoms) echoSSABody).trans ret
+    obtain rfl := reachable_done targetReturn targetReached
+    rw [last]
+    exact .done (.refl _) rfl ret rfl
 
 private def echoLink : Frontend.Linkage := ⟨echoAtoms, fun _ _ _ => false⟩
 
-private theorem echoRawSteps (plan : LiftPlan) (mc : ssa.program.ModCtx)
+private theorem echoRawProjection (plan : LiftPlan) (mc : ssa.program.ModCtx)
     (module : plan.prog.modules.val = [fixture])
     (ctx : plan.ctx.mods.val = [mc]) (named : mc.mod_atom.val = 31) :
     ∃ raw ids, LiftSourceNames.projectModules echoLink plan (fun _ => []) = some (raw, ids) ∧
-      raw.tables.exports 31 32 1 = .function 2 ∧
-      TracedStep.run (sourceStep echoRuntime raw) 2 (State.initial ⟨31, 2⟩ echoProcess [.int 27]) =
-        ([.evReturn (.int 27)], some (.inl (.returned (.int 27)))) := by
+      raw.tables.exports 31 32 1 = .function 2 ∧ EchoSourceRows raw := by
   have map : LiftIndirect.closureNames fixture mc = [] := by with_unfolding_all rfl
   have row : LiftSourceNames.preparedModule echoLink plan (fun _ => []) 0 =
       (LiftGuard.projectSource echoLink fixture []).map fun source => (31, source, []) := by
@@ -478,103 +296,362 @@ private theorem echoRawSteps (plan : LiftPlan) (mc : ssa.program.ModCtx)
   refine ⟨raw, ids, projected, ?_, ?_⟩
   · rw [exports]
     with_unfolding_all rfl
-  · have label : raw.fetch ⟨31, 2⟩ = some (.reference (.jump 3)) :=
-      (fetched 2).trans (by with_unfolding_all rfl)
-    have ret : raw.fetch ⟨31, 3⟩ = some (.reference (.ret (.reg 0))) :=
-      (fetched 3).trans (by with_unfolding_all rfl)
-    let entry := State.initial ⟨31, 2⟩ echoProcess [.int 27]
-    have step := source_fetch_reference echoRuntime raw entry label
-    have returned := source_fetch_reference echoRuntime raw (entry.atPc 3) ret
-    change sourceStep echoRuntime raw entry = .next [] (entry.atPc 3) at step
-    change sourceStep echoRuntime raw (entry.atPc 3) =
-      .done [.evReturn (.int 27)] (.returned (.int 27)) at returned
-    change TracedStep.run (sourceStep echoRuntime raw) 2 entry = _
-    simp only [TracedStep.run, step, returned, List.nil_append]
+  · exact ⟨(fetched 2).trans (by with_unfolding_all rfl), (fetched 3).trans (by with_unfolding_all rfl)⟩
 
-private def seedFacts : opt.facts.Facts :=
-  ⟨vec [vec [.Any, .Any, .Any]], vec [vec [.Any]], vec [⟨vec [3#u64]⟩], ⟨vec [0#u64]⟩⟩
 
-private theorem echo_opt (atoms : alloc.vec.Vec String) :
-    opt.facts.Facts.all_any (echoCore atoms) = ok seedFacts ∧
-      opt.fold.canon_cmps (echoCore atoms) 0#usize seedFacts = ok (0#u32, echoCore atoms, seedFacts) := by
-  rcases System.Platform.numBits_eq with bits | bits
-  all_goals
-    constructor <;> (conv_lhs => cbv) <;> with_unfolding_all rfl
+private theorem echoReturnReachable : LiftReachability.Reachable echoRawBlocks 2 :=
+  .edge .entry ⟨echoRawEntry, vec [2#u32], 2#u32, rfl, echoEntrySuccessors, by simp [vec], rfl⟩
+
+private theorem echoReachableRows (i : Nat) :
+    LiftReachability.Reachable echoRawBlocks i ↔ i = 0 ∨ i = 2 := by
+  constructor
+  · intro reachable
+    induction reachable with
+    | entry => exact .inl rfl
+    | @edge origin target _ edge ih =>
+      obtain ⟨row, edges, id, lookup, successors, member, value⟩ := edge
+      rcases ih with rfl | rfl
+      · change some echoRawEntry = some row at lookup
+        obtain rfl := Option.some.inj lookup.symm
+        rw [echoEntrySuccessors] at successors
+        obtain rfl := Result.ok_injective successors.symm
+        change id ∈ [2#u32] at member
+        obtain rfl := List.mem_singleton.mp member
+        exact .inr value.symm
+      · change some echoRawReturn = some row at lookup
+        obtain rfl := Option.some.inj lookup.symm
+        rw [echoReturnSuccessors] at successors
+        obtain rfl := Result.ok_injective successors.symm
+        change id ∈ [] at member
+        cases member
+  · rintro (rfl | rfl)
+    · exact .entry
+    · exact echoReturnReachable
+
+private def echoVisited : alloc.vec.Vec U32 :=
+  vec [0#u32, ssa.verify.NONE, 1#u32]
+
+private theorem echoVisitedRows (i : Nat) :
+    BeamcProofs.Ssa.marked echoVisited.val i ↔ LiftReachability.Reachable echoRawBlocks i := by
+  rw [echoReachableRows]
+  rcases i with _ | _ | _ | i
+  · change 0#u32 ≠ ssa.verify.NONE ↔ _
+    with_unfolding_all decide
+  · change ssa.verify.NONE ≠ ssa.verify.NONE ↔ _
+    simp
+  · change 1#u32 ≠ ssa.verify.NONE ↔ _
+    with_unfolding_all decide
+  · simp [BeamcProofs.Ssa.marked, BeamcProofs.Ssa.slot, echoVisited, vec]
+
+private theorem echoRegisterAgreement (plan : LiftPlan) (mc : ssa.program.ModCtx) :
+    LiftFrame.RegistersAgree (echoReturnCursor (echoLiftInput plan mc)) [0#u32]
+      echoSourceBody.frame.regs echoSSABody.frame.regs := by
+  constructor
+  · intro i range id binding
+    change i < 3 at range
+    change ([some 1#u32, none, none] : List (Option U32))[i]? = some (some id) at binding
+    rcases i with _ | _ | _ | i
+    · obtain rfl := Option.some.inj (Option.some.inj binding.symm)
+      with_unfolding_all rfl
+    · cases binding
+    · cases binding
+    · omega
+  · intro i range
+    change i < 0 at range
+    omega
+
+private theorem echoBodySite (plan : LiftPlan) (mc : ssa.program.ModCtx)
+    (emptyLiterals : plan.literals.val = []) :
+    LiftMixed.FrameSite (echoCore plan.ctx.atoms.names) echoSourceBody.frame echoSSABody.frame := by
+  obtain ⟨lifted, inputEq, emittedEq, emission⟩ := echoReturnEmission plan mc emptyLiterals
+  let context := (Frontend.moduleContext echoLink fixture []).get (by with_unfolding_all rfl)
+  let cursor := echoReturnCursor (echoLiftInput plan mc)
+  let entry := echoFn.blocks.val[0]
+  let ret := echoFn.blocks.val[1]
+  refine ⟨{
+    fn := echoFn
+    lifted := lifted
+    context := context
+    block := 1#usize
+    bytecode := 3#usize
+    state := cursor
+    base := 0
+    offset := 0
+    current := 2#u32
+    dense := 1#u32
+    original := echoRawReturn
+    prefixRow := echoRawBefore
+    row := ret
+    entry := entry
+    visited := echoVisited
+    sameModule := by rw [inputEq]; with_unfolding_all rfl
+    sourcePc := by with_unfolding_all rfl
+    emission := emission
+    active := rfl
+    prefixAt := rfl
+    originalAt := by rw [emittedEq]; rfl
+    reachable := by rw [emittedEq]; exact echoReturnReachable
+    visitedWidth := by rw [emittedEq]; rfl
+    visitedRows := by rw [emittedEq]; exact echoVisitedRows
+    rank := by with_unfolding_all rfl
+    sourceMod := by with_unfolding_all rfl
+    functionMod := by with_unfolding_all rfl
+    linked := by with_unfolding_all rfl
+    rowAt := rfl
+    entryAt := rfl
+    instructionPrefix := List.nil_prefix
+    widthLower := by decide
+    widthUpper := by decide
+    offsetEq := rfl
+    targetPc := by with_unfolding_all rfl
+    registers := echoRegisterAgreement plan mc
+    registerWidth := ⟨rfl, by change 3 ≤ U32.max; scalar_tac⟩
+    handlers := ⟨.nil, rfl, rfl⟩ }⟩
 
 private def echoCall : ExportedCall := ⟨31, 32, [.int 27]⟩
+
+private theorem echoPlannedRow {plan : LiftPlan}
+    (planned : lift_planned plan 0#usize = ok (.Ok (echoFn, vec [])))
+    (i : Usize) (f : ssa.SsaFunction) (localLits : alloc.vec.Vec ssa.LitNode)
+    (atFunction : (vec [echoFn]).val[i.val]? = some f)
+    (atLits : (vec [vec []]).val[i.val]? = some localLits) :
+    lift_planned plan i = ok (.Ok (f, localLits)) := by
+  have inside := (List.getElem?_eq_some_iff.mp atFunction).1
+  change i.val < 1 at inside
+  have value : i.val = 0 := by omega
+  have index : i = 0#usize := UScalar.eq_of_val_eq value
+  subst i
+  change some echoFn = some f at atFunction
+  change some (vec []) = some localLits at atLits
+  obtain rfl := Option.some.inj atFunction
+  obtain rfl := Option.some.inj atLits
+  exact planned
+
 
 private theorem echoSequential {plan : LiftPlan}
     (prepared : lift_prepare input = ok (.Ok plan))
     (planned : lift_planned plan 0#usize = ok (.Ok (echoFn, vec [])))
     (finished : lift_finish plan (vec [echoFn]) (vec [vec []]) = ok (.Ok (echoCore plan.ctx.atoms.names))) :
     lift_program input = ok (.Ok (echoCore plan.ctx.atoms.names)) := by
-  refine LiftParallel.sequential_at_prepared_base prepared finished ?_ ?_
+  refine LiftParallel.sequential_at_prepared_base prepared finished ?_ (echoPlannedRow planned)
   · intro i inside
     change i < 1 at inside
     obtain rfl : i = 0 := by omega
     simp [LiftAssembly.poolPrefix]
-  · intro i f localLits atFunction atLits
-    have inside := (List.getElem?_eq_some_iff.mp atFunction).1
-    change i.val < 1 at inside
-    have value : i.val = 0 := by omega
-    have index : i = 0#usize := UScalar.eq_of_val_eq value
-    subst i
-    change some echoFn = some f at atFunction
-    change some (vec []) = some localLits at atLits
-    obtain rfl := Option.some.inj atFunction
-    obtain rfl := Option.some.inj atLits
-    exact planned
+private def echoMergedCore (atoms : alloc.vec.Vec String) : ssa.SsaProgram :=
+  { echoCore atoms with functions := vec [echoMergedFn] }
 
-private def EchoCompilation : Prop :=
-  ∃ (plan : LiftPlan) (mc : ssa.program.ModCtx),
-    lift_prepare input = ok (.Ok plan) ∧
-    lift_planned plan 0#usize = ok (.Ok (echoFn, vec [])) ∧
-    lift_finish plan (vec [echoFn]) (vec [vec []]) = ok (.Ok (echoCore plan.ctx.atoms.names)) ∧
-    plan.prog.modules.val = [fixture] ∧ plan.ctx.mods.val = [mc] ∧ mc.mod_atom.val = 31 ∧
-    plan.ctx.atoms.names.val = echoAtoms
+private theorem mergedProjectionExists (atoms : alloc.vec.Vec String) :
+    (CoreToFullSsa.program (echoMergedCore atoms) external).isSome = true := by
+  with_unfolding_all rfl
 
-private structure PreparedEcho where
-  plan : LiftPlan
-  context : ssa.program.ModCtx
-  prepared : lift_prepare input = ok (.Ok plan)
-  moduleAt : plan.prog.modules.val = [fixture]
-  contextAt : plan.ctx.mods.val = [context]
-  named : context.mod_atom.val = 31
-  atoms : plan.ctx.atoms.names.val = echoAtoms
+private def echoMerged (atoms : alloc.vec.Vec String) : FullSsa.Program :=
+  (CoreToFullSsa.program (echoMergedCore atoms) external).get (mergedProjectionExists atoms)
 
-private noncomputable def prepareEcho32 (bits : System.Platform.numBits = 32) : PreparedEcho := by
-  exact ⟨_, _, by conv_lhs => cbv, rfl, rfl, rfl, rfl⟩
+private theorem projectMerged (atoms : alloc.vec.Vec String) :
+    CoreToFullSsa.program (echoMergedCore atoms) external = some (echoMerged atoms) :=
+  (Option.some_get _).symm
 
-private noncomputable def prepareEcho64 (bits : System.Platform.numBits = 64) : PreparedEcho := by
-  exact ⟨_, _, by conv_lhs => cbv, rfl, rfl, rfl, rfl⟩
+private theorem noProjectedExport {core : ssa.SsaProgram} {program : FullSsa.Program}
+    (projected : CoreToFullSsa.program core external = some program) {m n a : Nat}
+    (absent : (CoreToFullSsa.programLink core).exportId m n a = none) :
+    program.exports m n a = .undefined := by
+  unfold CoreToFullSsa.program at projected
+  obtain ⟨_, _, result⟩ := Option.bind_eq_some_iff.mp projected
+  obtain rfl := Option.some.inj result.symm
+  simp only [absent, external]
 
-private theorem echoCompiles32 (bits : System.Platform.numBits = 32) : EchoCompilation := by
-  let prep := prepareEcho32 bits
-  refine ⟨prep.plan, prep.context, prep.prepared, ?_, ?_, prep.moduleAt, prep.contextAt,
-    prep.named, prep.atoms⟩
-  · conv_lhs => cbv
-    finish_lift_reduction
-  · conv_lhs => cbv
-    with_unfolding_all rfl
+private theorem echoExports (atoms : alloc.vec.Vec String) (m n a : Nat) :
+    (echoProgram atoms).exports m n a =
+      (if m = 31 ∧ n = 32 ∧ a = 1 then .function 0 else .undefined) ∧
+    (echoMerged atoms).exports m n a =
+      (if m = 31 ∧ n = 32 ∧ a = 1 then .function 0 else .undefined) := by
+  by_cases matching : m = 31 ∧ n = 32 ∧ a = 1
+  · obtain ⟨rfl, rfl, rfl⟩ := matching
+    exact ⟨by with_unfolding_all rfl, by with_unfolding_all rfl⟩
+  · have missing : ¬ ((31#u32).val = m ∧ (32#u32).val = n ∧ (1#u32).val = a) :=
+      fun ⟨hm, hn, ha⟩ => matching ⟨hm.symm, hn.symm, ha.symm⟩
+    have absent : (CoreToFullSsa.programLink (echoCore atoms)).exportId m n a = none := by
+      rw [CoreToFullSsa.programLink_exportId]
+      rw [show (echoCore atoms).exports.val = [(31#u32, 32#u32, 1#u32, 0#u32)] from rfl]
+      simp only [List.findSome?_cons, ite_eq_right missing, List.findSome?_nil]
+    have absentMerged : (CoreToFullSsa.programLink (echoMergedCore atoms)).exportId m n a = none := by
+      rw [CoreToFullSsa.programLink_exportId] at absent ⊢
+      exact absent
+    simp only [matching, ↓reduceIte]
+    exact ⟨noProjectedExport (projectEcho atoms) absent, noProjectedExport (projectMerged atoms) absentMerged⟩
 
-private theorem echoCompiles64 (bits : System.Platform.numBits = 64) : EchoCompilation := by
-  let prep := prepareEcho64 bits
-  refine ⟨prep.plan, prep.context, prep.prepared, ?_, ?_, prep.moduleAt, prep.contextAt,
-    prep.named, prep.atoms⟩
-  · conv_lhs => cbv
-    finish_lift_reduction
-  · conv_lhs => cbv
-    with_unfolding_all rfl
+private theorem mergedEntry (atoms : alloc.vec.Vec String) (call : ExportedCall) :
+    call.entry (echoMerged atoms) = call.entry (echoProgram atoms) := by
+  obtain ⟨source, target⟩ := echoExports atoms call.modAtom call.funAtom call.args.length
+  simp only [ExportedCall.entry, source, target]
 
-/-- Evaluate on both platform widths supported by the extracted program.
-Each reduction step carries an equality checked by Lean. -/
-private theorem echoCompiles : EchoCompilation :=
-  System.Platform.numBits_eq.elim echoCompiles32 echoCompiles64
+private theorem echoEntryShape (atoms : alloc.vec.Vec String) {call : ExportedCall} {p : Point}
+    (entry : call.entry (echoProgram atoms) = some p) :
+    ∃ v, p = ⟨31, 0⟩ ∧ call.args = [v] := by
+  unfold ExportedCall.entry at entry
+  rw [(echoExports atoms call.modAtom call.funAtom call.args.length).1] at entry
+  split at entry
+  · by_cases key : call.modAtom = 31 ∧ call.funAtom = 32 ∧ call.args.length = 1
+    · rw [ite_eq_left key] at entry
+      obtain ⟨v, args⟩ := List.length_eq_one_iff.mp key.2.2
+      cases entry
+      exact ⟨v, by rw [key.1], args⟩
+    · rw [ite_eq_right key] at entry
+      cases entry
+  · cases entry
+
+private theorem echoMergedSteps (atoms : alloc.vec.Vec String) (runtime : Runtime World)
+    (process : Process World) (v : FullVal) :
+    let start := State.initial ⟨31, 0⟩ process [v]
+    let charged := start.charge runtime 1
+    let checked := charged.2.advance
+    let body := (checked.withRegs (checked.frame.regs.write 2 v)).atPc 2
+    FullSsa.step runtime (echoMerged atoms) start = .next charged.1 checked ∧
+    FullSsa.step runtime (echoMerged atoms) checked = .done [.evReturn v] (.returned v) ∧
+    FullSsa.step runtime (echoProgram atoms) start = .next charged.1 checked ∧
+    FullSsa.step runtime (echoProgram atoms) checked = .next [] body ∧
+    FullSsa.step runtime (echoProgram atoms) body = .done [.evReturn v] (.returned v) := by
+  exact ⟨by with_unfolding_all rfl, by with_unfolding_all rfl, by with_unfolding_all rfl,
+    by with_unfolding_all rfl, by with_unfolding_all rfl⟩
+
+private theorem echoMergeRefines (atoms : alloc.vec.Vec String) (runtime : Runtime World)
+    (process : Process World) (v : FullVal) :
+    let start := State.initial ⟨31, 0⟩ process [v]
+    ForwardRewrite.Refines runtime (echoProgram atoms) (echoMerged atoms) start start := by
+  let start := State.initial ⟨31, 0⟩ process [v]
+  change ForwardRewrite.Refines runtime _ _ start start
+  obtain ⟨debitTarget, returnTarget, debitSource, jumpSource, returnSource⟩ :=
+    echoMergedSteps atoms runtime process v
+  change FullSsa.step runtime (echoMerged atoms) start = _ at debitTarget
+  change FullSsa.step runtime (echoProgram atoms) start = _ at debitSource
+  refine ⟨?_, ?_⟩
+  · rintro visible ⟨trace, ⟨fuel, run⟩, erased⟩
+    have replay : ∃ k, (TracedStep.run (FullSsa.step runtime (echoProgram atoms)) k start).1 =
+        (TracedStep.run (FullSsa.step runtime (echoMerged atoms)) fuel start).1 := by
+      rcases fuel with _ | _ | fuel
+      · exact ⟨0, rfl⟩
+      · exact ⟨1, by simp only [TracedStep.run, debitSource, debitTarget]⟩
+      · exact ⟨3, by simp only [TracedStep.run, debitSource, debitTarget, jumpSource,
+          returnSource, returnTarget, List.nil_append]⟩
+    obtain ⟨k, reproduced⟩ := replay
+    exact ⟨trace, ⟨k, reproduced.trans run⟩, erased⟩
+  · intro fuel trace final run
+    rcases fuel with _ | _ | fuel
+    · cases run
+    · simp only [TracedStep.run, debitTarget] at run
+      cases run
+    · refine ⟨3, trace, ?_, rfl⟩
+      simp only [TracedStep.run, debitSource, jumpSource, returnSource, List.nil_append]
+      simpa only [TracedStep.run, debitTarget, returnTarget] using run
+
+private theorem echoMergeInfinite (atoms : alloc.vec.Vec String) (runtime : Runtime World)
+    (process : Process World) (v : FullVal) :
+    let start := State.initial ⟨31, 0⟩ process [v]
+    InfiniteTraceRefinesAt (FullSsa.step runtime (echoMerged atoms))
+      (FullSsa.step runtime (echoProgram atoms)) start start := by
+  dsimp only
+  intro states events run
+  obtain ⟨debit, returned, _⟩ := echoMergedSteps atoms runtime process v
+  have first := (run.1 ▸ run.2 0)
+  have checked := (TracedStep.next_deterministic first debit).2
+  have second := run.2 1
+  rw [checked, returned] at second
+  cases second
+
+private theorem echoMergeStage (atoms : alloc.vec.Vec String) :
+    ProductionOptStage (fun _ => True) (echoProgram atoms) (echoMerged atoms) := by
+  refine .ofRefines ⟨fun call => congrArg Option.isSome (mergedEntry atoms call), ?_, ?_⟩ ?_
+    (.ofCoreLowering (projectMerged atoms) ?_)
+  · rw [(CoreToFullSsa.program_tables (projectEcho atoms)).2,
+          (CoreToFullSsa.program_tables (projectMerged atoms)).2]
+    funext m index
+    cases index with
+    | zero =>
+      by_cases isModule : m = 31
+      · subst m; with_unfolding_all rfl
+      · with_unfolding_all
+          change (Option.map LocalFunEntry.signature (if 0 ≠ 0 ∨ 31 ≠ m then none else none)) =
+            (Option.map LocalFunEntry.signature (if 0 ≠ 0 ∨ 31 ≠ m then none else none))
+        rfl
+    | succ index => with_unfolding_all rfl
+  · with_unfolding_all rfl
+  · intro World runtime _ _ call process t s _ ht hs
+    have same := Option.some.inj (ht.symm.trans ((mergedEntry atoms call).trans hs))
+    subst t
+    obtain ⟨v, rfl, args⟩ := echoEntryShape atoms hs
+    rw [args]
+    exact echoMergeRefines atoms runtime process v
+  · intro World runtime _ _ call process t s _ ht hs
+    have same := Option.some.inj (ht.symm.trans ((mergedEntry atoms call).trans hs))
+    subst t
+    obtain ⟨v, rfl, args⟩ := echoEntryShape atoms hs
+    rw [args]
+    exact echoMergeInfinite atoms runtime process v
+
+private theorem echoMergedDiffers (atoms : alloc.vec.Vec String) :
+    echoMerged atoms ≠ echoProgram atoms := by
+  intro same
+  have rows := congrArg (fun p : FullSsa.Program => (p.blocks 31)[1]?) same
+  cases rows
+
+
+private def echoMergedSelection {atoms : alloc.vec.Vec String}
+    (debit : FullSsa.step echoRuntime (echoMerged atoms) echoSSAStart = .next [] echoSSAChecked)
+    (returns : FullSsa.step echoRuntime (echoMerged atoms) echoSSAChecked =
+      .done [.evReturn (.int 27)] (.returned (.int 27))) :
+    EndToEnd.TraceSelection (x86LTS echoBytes) echoAbi echoRuntime
+      (x86RedsBackend echoBytes) echoCosts
+      (SsaToMach.FullTrace.step echoRuntime (echoMerged atoms) echoLayout) where
+  represents := fun s n =>
+    (s = echoSSAStart ∧ n = echoStart) ∨ (s = echoSSAChecked ∧ n = echoMiddle)
+  group := fun before events after => events = [] ∧ before = echoStart ∧ after = echoMiddle
+  stops := fun native events final => native = echoMiddle ∧ events = [.evReturn (.int 27)] ∧
+    final = .returned (.int 27)
+  groupPath := by
+    rintro _ _ _ ⟨rfl, rfl, rfl⟩
+    exact .step (echoDebit echoRuntime) (.refl _)
+  stopPath := by
+    rintro _ _ _ ⟨rfl, rfl, rfl⟩
+    exact ⟨echoFinal, [], _, .step (echoBranch echoRuntime) (.step (echoReturn echoRuntime) (.refl _)),
+      echoTerminal, rfl⟩
+  step := by
+    rintro s _ _ _ related ⟨rfl, rfl, rfl⟩
+    rcases related with ⟨rfl, _⟩ | ⟨_, impossible⟩
+    · exact ⟨echoSSAChecked, [], (SsaToMach.FullTrace.step_correct _ _ _ _).trans debit,
+        .inr ⟨rfl, rfl⟩, rfl⟩
+    · nomatch nativePc impossible
+  finish := by
+    rintro s _ _ _ related ⟨rfl, rfl, rfl⟩
+    rcases related with ⟨_, impossible⟩ | ⟨rfl, _⟩
+    · nomatch nativePc impossible
+    · exact ⟨_, (SsaToMach.FullTrace.step_correct _ _ _ _).trans returns, rfl⟩
+
+/-- The extracted block merge changes the projected SSA while preserving
+the decoded native return path and its raw-source refinement. -/
+def MergedEchoWitness (atoms : alloc.vec.Vec String) (raw : SourceProgram)
+    (ids : LiftSourceNames.ModuleNames) (target : LiftSsaExt.Program) : Prop :=
+  opt.rewrite.merge_blocks echoFn = ok (1#u32, echoMergedFn) ∧
+  CoreToFullSsa.program (echoMergedCore atoms) external = some (echoMerged atoms) ∧
+  echoMerged atoms ≠ LiftVertical.project target ∧
+  ProductionPipeline (fun _ => True) (LiftVertical.project target) (echoMerged atoms) ∧
+  ∃ selection : EndToEnd.TraceSelection (x86LTS echoBytes) echoAbi echoRuntime
+      (x86RedsBackend echoBytes) echoCosts
+      (SsaToMach.FullTrace.step echoRuntime (echoMerged atoms) echoLayout),
+    selection.represents echoSSAStart echoStart ∧
+    EndToEnd.SelectedTrace selection.group selection.stops echoStart [.evReturn (.int 27)] ∧
+    LiftRename.RenamedObservableRefines ids (EndToEnd.SelectedTrace selection.group selection.stops echoStart)
+      (fun trace => ∃ fuel, (TracedStep.run (sourceStep echoRuntime raw) fuel echoSourceStart).1 = trace) ∧
+    ∀ events, NativeCuts selection echoStart events →
+      ∃ rawStates rawEvents, InfiniteRun (sourceStep echoRuntime raw) echoSourceStart rawStates rawEvents ∧
+        ∀ visible, VisiblePrefix events visible ↔ ∃ original, VisiblePrefix rawEvents original ∧
+          LiftRename.trace (LiftRename.forward ids) original = visible
 
 /-- The same exported identity function is lifted by both production entries,
 traversed by comparison canonicalization, and selected to a decoded x86
 reduction check, jump and return. The target returns the encoded argument,
-and every selected finite trace is matched by the raw BEAM execution. -/
+and every selected finite trace is matched by the raw BEAM execution.
+The second witness runs the extracted block merge after canonicalization. -/
 theorem production_echo_returns :
     ∃ (plan : LiftPlan) (raw : SourceProgram) (ids : LiftSourceNames.ModuleNames)
       (target : LiftSsaExt.Program)
@@ -597,31 +674,68 @@ theorem production_echo_returns :
       echoCall.entry (echoProgram plan.ctx.atoms.names) = some ⟨31, 0⟩ ∧
       selection.represents echoSSAStart echoStart ∧
       EndToEnd.SelectedTrace selection.group selection.stops echoStart [.evReturn (.int 27)] ∧
-      ObservableTraceRefines (EndToEnd.SelectedTrace selection.group selection.stops echoStart)
-        (fun trace => ∃ fuel,
-          (TracedStep.run (sourceStep echoRuntime raw) fuel (State.initial ⟨31, 2⟩ echoProcess [.int 27])).1 =
-            trace) := by
-  obtain ⟨plan, mc, prepared, planned, finished, moduleAt, ctx, named, names⟩ := echoCompiles
-  obtain ⟨raw, ids, projected, exported, rawRun⟩ := echoRawSteps plan mc moduleAt ctx named
+      LiftRename.RenamedObservableRefines ids (EndToEnd.SelectedTrace selection.group selection.stops echoStart)
+        (fun trace => ∃ fuel, (TracedStep.run (sourceStep echoRuntime raw) fuel echoSourceStart).1 = trace) ∧
+      (∀ events, NativeCuts selection echoStart events →
+        ∃ rawStates rawEvents, InfiniteRun (sourceStep echoRuntime raw) echoSourceStart rawStates rawEvents ∧
+          ∀ visible, VisiblePrefix events visible ↔ ∃ original, VisiblePrefix rawEvents original ∧
+            LiftRename.trace (LiftRename.forward ids) original = visible) ∧
+      MergedEchoWitness plan.ctx.atoms.names raw ids target := by
+  obtain ⟨plan, mc, prepared, planned, finished, moduleAt, ctx, named, names, literals⟩ := echoCompiles
+  obtain ⟨raw, ids, projected, exported, sourceRows⟩ := echoRawProjection plan mc moduleAt ctx named
   let atoms := plan.ctx.atoms.names
-  obtain ⟨middle, ready, debit, branch, returned⟩ := echoSteps atoms
-  obtain ⟨target, targetProjected, representable, bridge⟩ :=
-    LiftVertical.linked_reference_project (projectEcho atoms)
+  obtain ⟨debit, branch, returned⟩ := echoSteps atoms
+  let target := echoTarget atoms
+  have targetProjected : LiftSsaExt.program (echoCore atoms) external = some target :=
+    LiftSsaExt.program_reference (projectEcho atoms)
+  have representable : LiftVertical.Representable target :=
+    LiftVertical.reference_representable _
   obtain ⟨allAny, optimized⟩ := echo_opt atoms
-  -- The extracted comparison pass leaves this comparison-free program unchanged.
   have pipeline : ProductionPipeline (fun _ => True) (LiftVertical.project target) (echoProgram atoms) :=
-    .single (.ofIdentity _ bridge)
+    .single (.ofCanonCmpsOnProjection _ optimized (projectEcho atoms) (projectEcho atoms))
   let selection := echoSelection debit branch returned
-  refine ⟨plan, raw, ids, target, selection, prepared, echoSequential prepared planned finished,
-    planned, finished, projected, exported, names.symm, targetProjected, representable, bridge, allAny, optimized,
-    pipeline, by with_unfolding_all rfl, .inl ⟨rfl, rfl⟩, ?_, ?_⟩
+  have initial : selection.represents echoSSAStart echoStart := .inl ⟨rfl, rfl⟩
+  have called : echoCall.entry (echoProgram atoms) = some ⟨31, 0⟩ := by with_unfolding_all rfl
+  have validCall : echoCall.ValidFor (echoProgram atoms) := by
+    intro arg member
+    obtain rfl : arg = .int 27 := List.mem_singleton.mp member
+    exact .int 27
+  have linked : (echoProgram atoms).RuntimeLinked echoRuntime := by
+    right
+    have table := (CoreToFullSsa.program_tables (projectEcho atoms)).1
+    simp only [FullSsa.Program.LoaderAtomsAgree, table]
+    change atoms.val[25]? = some "erlang" ∧ atoms.val[33]? = some "load_nif"
+    rw [show atoms.val = echoAtoms from names]
+    exact ⟨rfl, rfl⟩
+  have fits : plan.literals.val.length < 2 ^ 32 := by rw [literals]; decide
+  have sequential := echoSequential prepared planned finished
+  have compatible : LiftRename.EncodingCompatible (LiftRename.forward ids) echoRuntime id :=
+    LiftRename.RuntimeCompatible.of_constant_waiting _ _ (fun _ _ => rfl) (fun _ _ _ => rfl)
+  have aligned := echoAlignment atoms raw ids sourceRows (echoBodySite plan mc literals)
+  obtain ⟨_, _, finite, infinite⟩ := production_optimized_native_refines_raw
+    (call := echoCall) (foldSites := fun _ => false) (process := echoProcess)
+    prepared fits sequential finished (echoPlannedRow planned) targetProjected projected pipeline
+    trivial linked validCall called called selection initial representable aligned compatible
+    (echoSourceCovered sourceRows ids)
+  refine ⟨plan, raw, ids, target, selection, prepared, sequential, planned, finished, projected, exported,
+    names.symm, targetProjected, representable, rfl, allAny, optimized, pipeline, called, initial, ?_, finite,
+    infinite, ?_⟩
   · exact .step (first := []) (t := echoMiddle) ⟨rfl, .inl ⟨rfl, rfl⟩⟩
       (.step (first := []) (t := echoReady) ⟨rfl, .inr ⟨rfl, rfl⟩⟩
         (.final (final := .returned (.int 27)) ⟨rfl, rfl, rfl⟩))
-  · apply ObservableTraceRefines.of_traceRefines
-    intro events ran
-    rcases echoSelectedTraces debit branch returned ran with rfl | rfl
-    · exact ⟨0, rfl⟩
-    · exact ⟨2, congrArg Prod.fst rawRun⟩
+  · have mergedPipeline := pipeline.append (.single (echoMergeStage atoms))
+    obtain ⟨mergedDebit, mergedReturn, _⟩ := echoMergedSteps atoms echoRuntime echoProcess (.int 27)
+    let selected := echoMergedSelection mergedDebit mergedReturn
+    have started : selected.represents echoSSAStart echoStart := .inl ⟨rfl, rfl⟩
+    have calledMerged := (mergedEntry atoms echoCall).trans called
+    obtain ⟨_, _, finiteMerged, infiniteMerged⟩ := production_optimized_native_refines_raw
+      (call := echoCall) (foldSites := fun _ => false) (process := echoProcess)
+      prepared fits sequential finished (echoPlannedRow planned) targetProjected projected mergedPipeline
+      trivial linked validCall called calledMerged selected started representable aligned compatible
+      (echoSourceCovered sourceRows ids)
+    refine ⟨echo_merge, projectMerged atoms, echoMergedDiffers atoms, mergedPipeline,
+      selected, started, ?_, finiteMerged, infiniteMerged⟩
+    exact .step (first := []) (t := echoMiddle) ⟨rfl, rfl, rfl⟩
+      (.final (final := .returned (.int 27)) ⟨rfl, rfl, rfl⟩)
 
 end BeamcProofs.Sim.BeamToSsa.LiftOptimizedEcho
