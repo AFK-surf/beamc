@@ -108,7 +108,7 @@ fn emit_stub(
     setup: Setup,
     e: &mut A64Emitter,
     relocs: &mut Vec<Relocation>,
-    prims: Option<&super::super::PrimTable>,
+    prims: &super::super::PrimTable,
 ) -> Result<(), CompileError> {
     let thunk = match setup {
         Setup::Propagate(frame) => {
@@ -181,7 +181,7 @@ fn emit_stub(
         }
         Setup::PrimOpcode { opcode, nargs } => {
             let id = prims
-                .and_then(|pt| pt.payload_free_id(u32::from(opcode)))
+                .payload_free_id(u32::from(opcode))
                 .ok_or_else(|| enc_err("missing payload-free primitive descriptor"))?;
             e.w(mov_reg(A64_REGS.args[0], A64_REGS.ctx));
             e.mov_imm(A64_REGS.args[1], u64::from(id));
@@ -359,7 +359,7 @@ pub(in crate::encode) fn resolve(
             func = layouts.len() as u32;
             let start = e.pos();
             saves.emit(e)?;
-            emit_stub(setup, e, relocs, Some(prims))?;
+            emit_stub(setup, e, relocs, prims)?;
             layouts.push(FuncLayout {
                 start,
                 len: e.pos() - start,
@@ -472,5 +472,59 @@ mod tests {
         assert_eq!(layouts.len(), 5);
         assert_eq!(fixups[0].func, fixups[1].func);
         assert_eq!(relocs.len(), 5);
+    }
+
+    #[test]
+    fn prim_opcode_emits_shared_aarch64_stub_with_interned_id_and_reloc() {
+        use crate::mach::{PhysMachFunction, RegAllocSource};
+        use crate::ssa::{FuncId, PrimOp};
+        use crate::witness::FuncRegAllocWitness;
+
+        let f = PhysMachFunction {
+            id: FuncId(0),
+            mod_atom: 0,
+            fun_atom: 1,
+            arity: 0,
+            nparams: 0,
+            nrets: 0,
+            frame_size: 0,
+            num_labels: 0,
+            ops: Vec::new(),
+            jump_tables: Vec::new(),
+            safepoints: Vec::new(),
+            regalloc: FuncRegAllocWitness { func: FuncId(0), frame_size: 0, assignments: Vec::new() },
+            regalloc_source: RegAllocSource::Baseline,
+            prims: alloc::vec![PrimOp::TestArity(3), PrimOp::MapGetElements],
+        };
+        let table = crate::encode::PrimTable::build(&[f]).unwrap();
+        let opcode = crate::encode::payload_free_prim_opcode(&PrimOp::MapGetElements).unwrap() as u16;
+
+        let mut e = A64Emitter::new();
+        let mut relocs = Vec::new();
+        let mut pcs = [u32::MAX; 2];
+        emit_prim_opcode(&mut e, &mut relocs, &mut pcs, opcode, 2, 0);
+        emit_prim_opcode(&mut e, &mut relocs, &mut pcs, opcode, 2, 1);
+        assert_eq!(e.pos(), 8);
+        assert_eq!(pcs, [4, 8]);
+
+        let mut layouts = Vec::new();
+        let mut fixups = Vec::new();
+        resolve(&mut e, &mut relocs, &mut fixups, &mut layouts, &table).unwrap();
+        assert_eq!(layouts.len(), 1);
+        assert_eq!(fixups.len(), 2);
+        assert_eq!(fixups[0].func, fixups[1].func);
+        assert_eq!(relocs.len(), 1);
+        assert_eq!(relocs[0].symbol, "beamrt_prim_thunk");
+        assert_eq!(relocs[0].kind, RelocKind::AArch64Call26);
+
+        let stub_start = layouts[0].start as usize;
+        let word = |idx: usize| {
+            u32::from_le_bytes(e.buf[stub_start + idx * 4..stub_start + (idx + 1) * 4].try_into().unwrap())
+        };
+        // Stub: `mov x0, x28; movz x1, #1; movz x2, #2; b beamrt_prim_thunk`
+        assert_eq!(word(0), mov_reg(A64_REGS.args[0], A64_REGS.ctx));
+        assert_eq!(word(1), crate::encode::aarch64::movz(A64_REGS.args[1], 1, 0));
+        assert_eq!(word(2), crate::encode::aarch64::movz(A64_REGS.args[2], 2, 0));
+        assert_eq!(word(3), b(0));
     }
 }

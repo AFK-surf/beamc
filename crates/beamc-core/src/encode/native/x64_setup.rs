@@ -45,7 +45,7 @@ fn emit_stub(
     setup: Setup,
     e: &mut X86Emitter,
     relocs: &mut Vec<Relocation>,
-    prims: Option<&super::super::PrimTable>,
+    prims: &super::super::PrimTable,
 ) -> Result<(), CompileError> {
     let thunk = match setup {
         Setup::Propagate(frame) => {
@@ -122,7 +122,7 @@ fn emit_stub(
         }
         Setup::PrimOpcode { opcode, nargs } => {
             let id = prims
-                .and_then(|pt| pt.payload_free_id(u32::from(opcode)))
+                .payload_free_id(u32::from(opcode))
                 .ok_or_else(|| enc_err("missing x86-64 payload-free primitive descriptor"))?;
             e.mov_rr(X86_REGS.args[0], X86_REGS.ctx);
             e.mov_ri(X86_REGS.args[1], u64::from(id));
@@ -470,7 +470,8 @@ pub(super) fn emit_mem_pair(
                 return 2;
             }
         }
-        // `mov [base+off], s; and $imm7, s; je/jne` -> `testb $imm7, [base+off]` (F6 /0)
+        // `mov [base+off], s; and $imm7, s; je/jne` -> `testb $imm7, [base+off]` (F6 /0).
+        // For `imm in 1..=0x7F`, `testb` sets ZF/PF/SF/CF/OF identically to `andq` (SF=0, CF=0, OF=0).
         [
             MachOp::Load { dst, base, off },
             MachOp::AluRI { op: AluOp::And, dst: adst, imm },
@@ -480,30 +481,11 @@ pub(super) fn emit_mem_pair(
             && *dst < FPR_BASE
             && *base < FPR_BASE
             && (1..=0x7F).contains(imm)
-            && is_x64_scratch_dead_after(ops, i + 2, *dst, label_pos)
-            && flags_dead_after(ops, i + 3) =>
+            && is_x64_scratch_dead_after(ops, i + 2, *dst, label_pos) =>
         {
             e.op_mem(false, &[0xF6], 0, *base, *off);
             e.buf.push(*imm as u8);
             return 2;
-        }
-        // `andq $imm7, r_lo; je/jne` -> `testb $imm7, r_lo8` (2-3 B vs 4 B) when `dst` and flags die.
-        [
-            MachOp::AluRI { op: AluOp::And, dst, imm },
-            MachOp::Jcc { cond: Cond::Eq | Cond::Ne, .. },
-            ..,
-        ] if *dst <= 3
-            && (1..=0x7F).contains(imm)
-            && is_x64_scratch_dead_after(ops, i + 1, *dst, label_pos)
-            && flags_dead_after(ops, i + 2) =>
-        {
-            let m = *imm as u8;
-            if *dst == 0 {
-                e.buf.extend_from_slice(&[0xA8, m]);
-            } else {
-                e.buf.extend_from_slice(&[0xF6, 0xC0 | *dst, m]);
-            }
-            return 1;
         }
         // `mov dst, src; mov [dst+off], dst` -> `mov [src+off], dst`
         [MachOp::MovRR { dst, src }, MachOp::Load { dst: ldst, base, off }, ..]
@@ -645,7 +627,7 @@ pub(in crate::encode) fn resolve(
         }
         if previous != Some(setup) {
             target = e.buf.len();
-            emit_stub(setup, e, relocs, Some(prims))?;
+            emit_stub(setup, e, relocs, prims)?;
             previous = Some(setup);
         }
         let disp = i32::try_from(target as i64 - pos as i64 - 4)
@@ -1031,5 +1013,61 @@ mod tests {
         let mut expected = X86Emitter::new();
         expected.load(X86_REGS.s0, X86_REGS.args[0], 8);
         assert_eq!(e3.buf, expected.buf);
+
+        // Verify remaining 5 dead-scratch fusions: MovRR+CmpRI, MovRR+CmpRR, MovRR+Store, Load+MovRR, MovRR+AluRR
+        let mut e4 = X86Emitter::new();
+        let mov_cmp_ri = [
+            MachOp::MovRR { dst: X86_REGS.s0, src: X86_REGS.args[0] },
+            MachOp::CmpRI { a: X86_REGS.s0, imm: 0 },
+            MachOp::Ret,
+        ];
+        assert_eq!(emit_mem_pair(&mut e4, &mov_cmp_ri, 0, &[]), 2);
+        let mut exp4 = X86Emitter::new();
+        exp4.op_rr(true, &[0x85], X86_REGS.args[0], X86_REGS.args[0], false);
+        assert_eq!(e4.buf, exp4.buf);
+
+        let mut e5 = X86Emitter::new();
+        let mov_cmp_rr = [
+            MachOp::MovRR { dst: X86_REGS.s0, src: X86_REGS.args[0] },
+            MachOp::CmpRR { a: X86_REGS.s0, b: X86_REGS.args[1] },
+            MachOp::Ret,
+        ];
+        assert_eq!(emit_mem_pair(&mut e5, &mov_cmp_rr, 0, &[]), 2);
+        let mut exp5 = X86Emitter::new();
+        exp5.cmp_rr(X86_REGS.args[0], X86_REGS.args[1]);
+        assert_eq!(e5.buf, exp5.buf);
+
+        let mut e6 = X86Emitter::new();
+        let mov_store = [
+            MachOp::MovRR { dst: X86_REGS.s0, src: X86_REGS.args[0] },
+            MachOp::Store { src: X86_REGS.s0, base: X86_REGS.sp, off: 24 },
+            MachOp::Ret,
+        ];
+        assert_eq!(emit_mem_pair(&mut e6, &mov_store, 0, &[]), 2);
+        let mut exp6 = X86Emitter::new();
+        exp6.store(X86_REGS.args[0], X86_REGS.sp, 24);
+        assert_eq!(e6.buf, exp6.buf);
+
+        let mut e7 = X86Emitter::new();
+        let load_mov = [
+            MachOp::Load { dst: X86_REGS.s0, base: X86_REGS.sp, off: 32 },
+            MachOp::MovRR { dst: X86_REGS.args[1], src: X86_REGS.s0 },
+            MachOp::Ret,
+        ];
+        assert_eq!(emit_mem_pair(&mut e7, &load_mov, 0, &[]), 2);
+        let mut exp7 = X86Emitter::new();
+        exp7.load(X86_REGS.args[1], X86_REGS.sp, 32);
+        assert_eq!(e7.buf, exp7.buf);
+
+        let mut e8 = X86Emitter::new();
+        let mov_alu_rr = [
+            MachOp::MovRR { dst: X86_REGS.s0, src: X86_REGS.args[0] },
+            MachOp::AluRR { op: AluOp::Add, dst: X86_REGS.args[1], src: X86_REGS.s0 },
+            MachOp::Ret,
+        ];
+        assert_eq!(emit_mem_pair(&mut e8, &mov_alu_rr, 0, &[]), 2);
+        let mut exp8 = X86Emitter::new();
+        exp8.alu_rr(AluOp::Add, X86_REGS.args[1], X86_REGS.args[0]);
+        assert_eq!(e8.buf, exp8.buf);
     }
 }

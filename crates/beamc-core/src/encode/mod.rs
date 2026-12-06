@@ -229,6 +229,16 @@ pub fn encode_function_code(
 /// Symbol, StackMap and Pcln entries of function `fi` from its layout: the entry row, then
 /// one StackMap + Pcln row per safepoint in pc order (safepoint pcs are emitted in increasing
 /// order except that cold paths follow the main body; insertion sort, stable).
+/// Whether a runtime helper call requires `StackMap` / `Pcln` metadata at its return PC.
+/// Fail-closed: only runtime helpers proven to never allocate on the process heap, trigger GC,
+/// raise an exception, or walk the stack return `false`.
+fn rt_sym_needs_stack_map(sym: crate::mach::RtSym) -> bool {
+    match sym {
+        crate::mach::RtSym::BifCmp => false,
+        _ => true,
+    }
+}
+
 pub fn function_meta(
     prog: &PhysMachProgram,
     fi: usize,
@@ -269,19 +279,28 @@ pub fn function_meta(
         order[pos] = k;
         k += 1;
     }
-    // `RtSym::BifCmp` (`beamrt_bif_cmp`) is a pure read-only comparison: it never allocates on
-    // the process heap, never triggers GC, never raises an exception, and never walks the stack.
-    // Omit dead StackMap/Pcln rows for safepoints used exclusively by `RtSym::BifCmp`.
-    let mut sp_needs_meta = alloc::vec![false; f.safepoints.len()];
+    // Fail-closed safepoint metadata filtering: retain StackMap/Pcln by default, omitting a
+    // safepoint only when it is referenced at least once and every reference satisfies
+    // `!rt_sym_needs_stack_map(sym)`.
+    let mut sp_seen_any = alloc::vec![false; f.safepoints.len()];
+    let mut sp_seen_needed = alloc::vec![false; f.safepoints.len()];
     let mut op_i = 0;
     while op_i < f.ops.len() {
         match f.ops[op_i] {
-            MachOp::CallRt { sym: crate::mach::RtSym::BifCmp, .. } => {}
-            MachOp::CallRt { safepoint, .. }
-            | MachOp::CallFunc { safepoint, .. }
-            | MachOp::CallInd { safepoint, .. } => {
-                if (safepoint as usize) < sp_needs_meta.len() {
-                    sp_needs_meta[safepoint as usize] = true;
+            MachOp::CallRt { sym, safepoint } => {
+                let si = safepoint as usize;
+                if si < sp_seen_any.len() {
+                    sp_seen_any[si] = true;
+                    if rt_sym_needs_stack_map(sym) {
+                        sp_seen_needed[si] = true;
+                    }
+                }
+            }
+            MachOp::CallFunc { safepoint, .. } | MachOp::CallInd { safepoint, .. } => {
+                let si = safepoint as usize;
+                if si < sp_seen_any.len() {
+                    sp_seen_any[si] = true;
+                    sp_seen_needed[si] = true;
                 }
             }
             _ => {}
@@ -291,7 +310,7 @@ pub fn function_meta(
     k = 0;
     while k < order.len() {
         let si = order[k];
-        if !sp_needs_meta[si] {
+        if sp_seen_any[si] && !sp_seen_needed[si] {
             k += 1;
             continue;
         }
@@ -1556,38 +1575,14 @@ pub fn serialize_prim(op: &PrimOp, out: &mut Vec<u8>) -> u32 {
 }
 
 /// Opcode for a payload-free `PrimOp` whose `serialize_prim` writes zero payload bytes.
-/// Because every instance of such an opcode shares one global descriptor ID in `PrimTable`,
-/// cold setup stubs can materialize the descriptor ID out-of-line without a per-callsite immediate.
+/// Derived directly from [`serialize_prim`] (SSOT) so it can never drift from table encoding.
 pub(super) fn payload_free_prim_opcode(op: &PrimOp) -> Option<u32> {
-    match op {
-        PrimOp::IsFunctionArity => Some(2),
-        PrimOp::IsRecordAccessible => Some(6),
-        PrimOp::HasMapFields => Some(8),
-        PrimOp::MapGetElements => Some(11),
-        PrimOp::MapPutAssoc => Some(12),
-        PrimOp::MapPutExact => Some(13),
-        PrimOp::GetException => Some(PRIM_GET_EXCEPTION),
-        PrimOp::CatchValue => Some(PRIM_CATCH_VALUE),
-        PrimOp::BuildStacktrace => Some(20),
-        PrimOp::RawRaise => Some(21),
-        PrimOp::ReRaise => Some(22),
-        PrimOp::FloatFromTerm => Some(24),
-        PrimOp::FloatUnbox => Some(25),
-        PrimOp::FloatBox => Some(26),
-        PrimOp::CheckTimeout => Some(28),
-        PrimOp::RecvNext => Some(29),
-        PrimOp::RecvTimeout => Some(30),
-        PrimOp::RecvMarkerReserve => Some(31),
-        PrimOp::RecvMarkerBind => Some(32),
-        PrimOp::RecvMarkerUse => Some(33),
-        PrimOp::RecvMarkerClear => Some(34),
-        PrimOp::BsStartMatch => Some(35),
-        PrimOp::BsGetPosition => Some(36),
-        PrimOp::BsSetPosition => Some(37),
-        PrimOp::BsGetTail => Some(38),
-        PrimOp::BsInitWritable => Some(47),
-        PrimOp::NifStart => Some(49),
-        _ => None,
+    let mut buf = Vec::new();
+    let opcode = serialize_prim(op, &mut buf);
+    if buf.is_empty() && opcode != PRIM_OP_CORE_ONLY && opcode <= u32::from(u16::MAX) {
+        Some(opcode)
+    } else {
+        None
     }
 }
 
@@ -1895,5 +1890,67 @@ mod align_tests {
         );
         assert_eq!(function_alignment(&jt_fn, 0, Target::LinuxX86_64, 1), 4);
         assert_eq!(function_alignment(&jt_fn, 0, Target::LinuxAArch64, 4), 4);
+    }
+
+    #[test]
+    fn payload_free_prim_opcode_matches_serialize_prim_and_filters_payload_or_core_only() {
+        for op in [
+            PrimOp::MapGetElements,
+            PrimOp::MapPutAssoc,
+            PrimOp::BsStartMatch,
+            PrimOp::GetException,
+            PrimOp::NifStart,
+        ] {
+            let mut buf = Vec::new();
+            let code = serialize_prim(&op, &mut buf);
+            assert!(buf.is_empty());
+            assert_eq!(payload_free_prim_opcode(&op), Some(code));
+        }
+        assert_eq!(payload_free_prim_opcode(&PrimOp::TestArity(3)), None);
+        assert_eq!(payload_free_prim_opcode(&PrimOp::Raise { class: 1 }), None);
+        assert_eq!(payload_free_prim_opcode(&PrimOp::FloatArith(FloatOp::Sqrt)), None);
+    }
+
+    #[test]
+    fn function_meta_fail_closed_prunes_only_exclusive_bif_cmp_safepoints() {
+        use crate::mach::MachSafepoint;
+
+        let mut f = dummy_func(
+            alloc::vec![
+                MachOp::CallRt { sym: RtSym::BifCmp, safepoint: 0 },
+                MachOp::CallRt { sym: RtSym::BifCmp, safepoint: 1 },
+                MachOp::CallFunc { func: 0, safepoint: 1 },
+                MachOp::CallRt { sym: RtSym::GcAlloc, safepoint: 2 },
+                MachOp::Ret,
+            ],
+            0,
+            Vec::new(),
+        );
+        // sp0: BifCmp only -> omitted; sp1: BifCmp + CallFunc -> kept;
+        // sp2: GcAlloc -> kept; sp3: unreferenced -> kept (fail-closed).
+        f.safepoints = alloc::vec![
+            MachSafepoint { roots: Vec::new(), line: 10 },
+            MachSafepoint { roots: Vec::new(), line: 20 },
+            MachSafepoint { roots: Vec::new(), line: 30 },
+            MachSafepoint { roots: Vec::new(), line: 40 },
+        ];
+        let prog = PhysMachProgram {
+            atom_table: alloc::vec![String::from("m"), String::from("f")],
+            functions: alloc::vec![f],
+            exports: Vec::new(),
+            literals: Vec::new(),
+            on_load: Vec::new(),
+            records: Vec::new(),
+        };
+        let lay = FuncLayout {
+            start: 0,
+            len: 64,
+            safepoint_pcs: alloc::vec![8, 16, 24, 32],
+        };
+        let meta = function_meta(&prog, 0, false, &lay);
+        let sm_pcs: Vec<u32> = meta.stack_maps.iter().map(|e| e.pc_offset).collect();
+        let pcln_pcs: Vec<u32> = meta.pcln.iter().map(|e| e.pc_offset).collect();
+        assert_eq!(sm_pcs, [16, 24, 32]);
+        assert_eq!(pcln_pcs, [0, 16, 24, 32]);
     }
 }
