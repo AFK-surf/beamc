@@ -25,6 +25,7 @@
   and instantiates `ProductionOptStage.ofUnboxFloatsConcrete` on it purely in the Lean kernel.
 -/
 import BeamcProofs.Opt.Extracted.UnboxFloatsDriver
+import BeamcProofs.Opt.Extracted.UnboxFloatsVerifyBridge
 import BeamcProofs.Opt.Extracted.KernelEvalHelpers
 
 namespace BeamcProofs.Opt.Extracted.Unbox
@@ -281,7 +282,7 @@ private theorem k_in_edges :
 private def expectedKinds : Kinds :=
   alloc.vec.Vec.from [.Lit oneFloatBits, .Param] (by scalar_tac)
 
-private def expectedSuccs : alloc.vec.Vec (alloc.vec.Vec U32) :=
+def expectedSuccs : alloc.vec.Vec (alloc.vec.Vec U32) :=
   alloc.vec.Vec.from [
     alloc.vec.Vec.from [1#u32] (by scalar_tac),
     alloc.vec.Vec.from ([] : List U32) (by scalar_tac)
@@ -342,20 +343,6 @@ private theorem k_stack_push1 {T : Type} (inst : core.marker.Copy T) (a x : T) :
   simp only [k_vec_len1, show ¬ (1#usize < 1#usize) by decide, ↓reduceIte, k_vec_push1, bind_ok,
     k_add_usize 1#usize 1#usize 2#usize rfl]
 
-private theorem k_slice_idx0 {α : Type} (a : α) (l : List α) (h : (a :: l).length ≤ Usize.max) :
-    Slice.index_usize (alloc.vec.Vec.deref (alloc.vec.Vec.from (a :: l) h)) 0#usize = ok a := by
-  simp [Slice.index_usize, Slice.getElem?_Usize_eq, BeamcProofs.Ssa.deref_val]
-
-private theorem k_slice_idx1 {α : Type} (a b : α) (l : List α) (h : (a :: b :: l).length ≤ Usize.max) :
-    Slice.index_usize (alloc.vec.Vec.deref (alloc.vec.Vec.from (a :: b :: l) h)) 1#usize = ok b := by
-  simp [Slice.index_usize, Slice.getElem?_Usize_eq, BeamcProofs.Ssa.deref_val]
-private theorem k_slice_len1 {α : Type} (a : α) (h : [a].length ≤ Usize.max) :
-    Slice.len (alloc.vec.Vec.deref (alloc.vec.Vec.from [a] h)) = 1#usize := by
-  apply UScalar.eq_of_val_eq; simp [BeamcProofs.Ssa.deref_val]
-private theorem k_slice_len2 {α : Type} (a b : α) (h : [a, b].length ≤ Usize.max) :
-    Slice.len (alloc.vec.Vec.deref (alloc.vec.Vec.from [a, b] h)) = 2#usize := by
-  apply UScalar.eq_of_val_eq; simp [BeamcProofs.Ssa.deref_val]
-
 private theorem k_post_order :
     opt.cfg.post_order expectedSuccs.deref = ok (alloc.vec.Vec.from [1#u32, 0#u32] (h_len2 _ _)) := by
   obtain ⟨v0, hv0, hv0Mem⟩ := BeamcCore.Opt.InterfProofs.new_spec 2#usize
@@ -364,7 +351,7 @@ private theorem k_post_order :
   have hv0_0 : BeamcCore.Opt.InterfProofs.bmem v0 0 = false := hv0Mem 0
   have hv1_1 : BeamcCore.Opt.InterfProofs.bmem v1 1 = false := by rw [hv1Mem]; simp [hv0Mem 1]
   unfold opt.cfg.post_order expectedSuccs
-  simp only [k_slice_len2, k_vec_with_capacity, hv0, bind_ok, show (2#usize > 0#usize) by decide, ↓reduceIte,
+  simp only [k_vec_deref, k_slice_len2, k_vec_with_capacity, hv0, bind_ok, show (2#usize > 0#usize) by decide, ↓reduceIte,
     k_stack_new]
   -- BitSet.insert v0 0 = ok (true, v1)
   have hins0 : opt.util.BitSet.insert v0 0#usize = ok (true, v1) := by
@@ -403,7 +390,7 @@ private theorem k_post_order :
   simp only [
     decide_true, ↓reduceIte, bind_ok]
 
-private def expectedCfg : opt.cfg.Cfg := {
+def expectedCfg : opt.cfg.Cfg := {
   succs := expectedSuccs
   preds := alloc.vec.Vec.from [
     alloc.vec.Vec.from ([] : List U32) h_len0,
@@ -416,7 +403,7 @@ private def expectedCfg : opt.cfg.Cfg := {
   dom_last := alloc.vec.Vec.from [1#u32, 1#u32] (h_len2 _ _)
 }
 
-private theorem k_build_graph_expected : opt.cfg.build_graph expectedSuccs = ok expectedCfg := by
+theorem k_build_graph_expected : opt.cfg.build_graph expectedSuccs = ok expectedCfg := by
   unfold opt.cfg.build_graph expectedSuccs
   simp only [k_vec_len2]
   rw [k_vec_resize2 core.clone.CloneU32 0#u32 rfl, bind_ok]
@@ -865,7 +852,7 @@ theorem floatPhi_unbox_run :
   rw [loop.eq_1]
   simp only [opt.unbox.remap_terminator_loop.body, k_vec_len1, show (0#usize < 1#usize) by decide,
     ↓reduceIte, k_vec_idx0, bind_ok, k_prod_cases, opt.ir.arm_args_mut, lift,
-    k_cast_u32_usize 1#u32 1#usize rfl, k_slice_idx1, opt.unbox.remap_args, 
+    k_cast_u32_usize 1#u32 1#usize rfl, k_vec_deref, k_slice_idx1, opt.unbox.remap_args, 
     k_vec_with_capacity]
   unfold opt.unbox.remap_args_loop
   rw [loop.eq_1]
@@ -1088,7 +1075,7 @@ private theorem k_push_all_1 (x : ssa.ValId) (h : [x].length ≤ Usize.max) :
       ok (alloc.vec.Vec.from [x] (h_len1 x)) := by
   unfold opt.ir.push_all opt.ir.push_all_loop
   rw [loop.eq_1]
-  simp only [opt.ir.push_all_loop.body, k_slice_len1, show (0#usize < 1#usize) by decide, ↓reduceIte,
+  simp only [opt.ir.push_all_loop.body, k_vec_deref, k_slice_len1, show (0#usize < 1#usize) by decide, ↓reduceIte,
     k_slice_idx0, bind_ok, k_vec_push0, k_add_usize 0#usize 1#usize 1#usize rfl]
   rw [loop.eq_1]
   simp only [show ¬ (1#usize < 1#usize) by decide, ↓reduceIte, bind_ok]
@@ -1479,7 +1466,7 @@ theorem floatBoxReuse_unbox_run :
   rw [loop.eq_1]
   simp only [opt.unbox.remap_terminator_loop.body, k_vec_len1, show (0#usize < 1#usize) by decide,
     ↓reduceIte, k_vec_idx0, bind_ok, k_prod_cases, opt.ir.arm_args_mut, lift,
-    k_cast_u32_usize 1#u32 1#usize rfl, k_slice_idx1, opt.unbox.remap_args, k_vec_with_capacity]
+    k_cast_u32_usize 1#u32 1#usize rfl, k_vec_deref, k_slice_idx1, opt.unbox.remap_args, k_vec_with_capacity]
   unfold opt.unbox.remap_args_loop
   rw [loop.eq_1]
   simp only [opt.unbox.remap_args_loop.body, k_slice_len1, show (0#usize < 1#usize) by decide,
@@ -1669,5 +1656,20 @@ theorem floatBoxReuse_productionOptStage (contract : ProgramPassContract) :
     ProductionOptStage contract floatBoxReuseSource floatBoxReuseTarget :=
   ProductionOptStage.ofUnboxFloatsConcrete
     floatBoxReuse_unbox_run floatBoxReuse_source_lower floatBoxReuse_target_lower floatBoxReuse_wf
+
+/-- Lightweight verified-entry corollary exercising `ProductionOptStage.ofUnboxFloatsVerified`
+directly on `floatBoxReuseProg` (discharging `BoxReuseDom`, `blocksBound`, and `instrsBound`
+automatically from `ssa.verify.verify_code floatBoxReuseFn = ok 0#u8`). -/
+theorem floatBoxReuse_productionOptStage_verified (contract : ProgramPassContract)
+    (hverify : ssa.verify.verify_code floatBoxReuseFn = ok 0#u8) :
+    ProductionOptStage contract floatBoxReuseSource floatBoxReuseTarget :=
+  ProductionOptStage.ofUnboxFloatsVerified
+    floatBoxReuse_unbox_run floatBoxReuse_source_lower floatBoxReuse_target_lower
+    floatBoxReuse_wf.idMatchesIndex floatBoxReuse_wf.entryParamLenEq
+    floatBoxReuse_wf.exportArityFi floatBoxReuse_wf.externalNoMod
+    floatBoxReuse_wf.valTypesBound floatBoxReuse_wf.defsUnique
+    floatBoxReuse_wf.defsInBounds floatBoxReuse_wf.usesInBounds
+    (fun f hf => by simp [floatBoxReuseProg] at hf; subst hf; exact hverify)
+    (fun f hf => by simp [floatBoxReuseProg] at hf; subst hf; decide)
 
 end BeamcProofs.Opt.Extracted.Unbox

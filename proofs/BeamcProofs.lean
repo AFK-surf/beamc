@@ -206,6 +206,12 @@ import BeamcProofs.Opt.Extracted.UnboxFloatsComplete
 import BeamcProofs.Opt.Extracted.UnboxFloatsDriver
 import BeamcProofs.Opt.Extracted.UnboxFloatsVerifyBridge
 import BeamcProofs.Opt.Extracted.UnboxFloatsWitness
+import BeamcProofs.Opt.Extracted.UnboxIntsConcrete
+import BeamcProofs.Opt.Extracted.UnboxIntsBridge
+import BeamcProofs.Opt.Extracted.UnboxIntsSites
+import BeamcProofs.Opt.Extracted.UnboxIntsInstrSite
+import BeamcProofs.Opt.Extracted.UnboxIntsDriver
+import BeamcProofs.Opt.Extracted.UnboxIntsWitness
 import BeamcProofs.Opt.Extracted.EscapeLastSend
 import BeamcProofs.Opt.Extracted.EscapeRefinement
 import BeamcProofs.Opt.Extracted.EscapeSanitizeSound
