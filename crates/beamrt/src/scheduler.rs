@@ -225,6 +225,14 @@ const _: () = assert!(
     YIELD_CONTENTION_THRESHOLD_NS as u128 == crate::dirty::YIELD_CONTENTION_THRESHOLD.as_nanos(),
     "scheduler and dirty yield contention thresholds must stay aligned"
 );
+const _: () = assert!(
+    SPIN_BACKOFF_COOLDOWN_NS as u128 == crate::dirty::SPIN_BACKOFF_COOLDOWN.as_nanos(),
+    "scheduler and dirty spin backoff cooldowns must stay aligned"
+);
+const _: () = assert!(
+    DIRTY_SHORT_JOB_LIMIT_NS as u128 == crate::dirty::SHORT_JOB_LIMIT.as_nanos(),
+    "scheduler and dirty short-job limits must stay aligned"
+);
 /// Cooldown (ns) after OS preemption during which a scheduler skips spinning and parks
 /// directly so preempted peers and dirty-CPU workers get the CPU instead.
 const SPIN_BACKOFF_COOLDOWN_NS: u64 = 5_000_000;
@@ -1809,6 +1817,14 @@ impl Scheduler {
             if yield_phase || iter & 3 == 0 {
                 let next_d = self.next_timer_deadline.load(Ordering::Relaxed);
                 if next_d != NO_TIMER_DEADLINE && next_d <= rt.now_ms() {
+                    if yield_phase {
+                        let cur = now_fn();
+                        if cur.saturating_sub(prev_ns) > YIELD_CONTENTION_THRESHOLD_NS {
+                            self.spin_backoff_until_ns
+                                .store(cur + SPIN_BACKOFF_COOLDOWN_NS, Ordering::Relaxed);
+                            rt.oversub.note_oversubscription(cur);
+                        }
+                    }
                     return SpinOutcome::FoundWork;
                 }
                 let cur = now_fn();
@@ -4303,6 +4319,10 @@ mod tests {
         );
     }
 
+    /// Serializes tests that mutate the global `runtime().oversub` / `dirty_cpu` state so
+    /// parallel `cargo test` threads cannot stomp each other's save/restore windows.
+    static OVERSUB_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn runtime_oversub_backoff_skips_dirty_handoff_spin() {
         // Pure predicate truth table (deterministic regardless of host speed):
@@ -4318,6 +4338,7 @@ mod tests {
 
         // Live spin_for_work_budget must never enter the spin loop while rt.oversub is active,
         // even with a dirty-CPU job actively in flight.
+        let _oversub_guard = OVERSUB_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let rt = runtime();
         let sched = &rt.schedulers[0];
         let now = rt.now_ns();
@@ -4438,15 +4459,20 @@ mod tests {
 
     #[test]
     fn scheduler_yield_phase_contention_threshold_and_hit_exit() {
+        let _oversub_guard = OVERSUB_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let rt = runtime();
         let prev_oversub = rt.oversub.spin_backoff_until_ns.swap(0, Ordering::Relaxed);
         let prev_last_push = rt.dirty_cpu.last_push_ns.load(Ordering::Relaxed);
         let base = rt.now_ns().max(1_000_000_000);
         rt.dirty_cpu.last_push_ns.store(base, Ordering::Relaxed);
-        rt.dirty_cpu.in_flight.fetch_add(1, Ordering::Relaxed);
+        // Reserve ample in_flight slots so `try_acquire_handoff_spinner` always succeeds
+        // even if live background schedulers hold a slot concurrently.
+        rt.dirty_cpu.in_flight.fetch_add(16, Ordering::Relaxed);
 
-        // Subcase A: ~900 us jump in yield_phase (< YIELD_CONTENTION_THRESHOLD_NS) must NOT trip backoff.
-        {
+        // Subcase A: ~900 us and exact == 1_000 us jumps in yield_phase (strict `>`) must NOT
+        // set the private `sched.spin_backoff_until_ns`. (Avoid asserting `!rt.oversub.is_active`
+        // here because live scheduler threads may concurrently observe host preemption.)
+        for jump_ns in [900_000u64, YIELD_CONTENTION_THRESHOLD_NS] {
             let sched = Scheduler::new(97);
             rt.oversub.spin_backoff_until_ns.store(0, Ordering::Relaxed);
             rt.spinners.fetch_add(1, Ordering::SeqCst);
@@ -4459,21 +4485,21 @@ mod tests {
                     match step {
                         1 => base,
                         2 => base + DIRTY_HANDOFF_HOT_SPIN_NS + 5_000,
-                        _ => base + DIRTY_HANDOFF_HOT_SPIN_NS + 5_000 + 900_000,
+                        _ => base + DIRTY_HANDOFF_HOT_SPIN_NS + 5_000 + jump_ns,
                     }
                 });
             if spinning {
                 rt.spinners.fetch_sub(1, Ordering::SeqCst);
             }
+            assert!(
+                step >= 3,
+                "Subcase A ({jump_ns} ns) must enter yield_phase and run step 3 (got step={step})"
+            );
             assert_eq!(outcome, SpinOutcome::TimedOut);
             assert_eq!(
                 sched.spin_backoff_until_ns.load(Ordering::Relaxed),
                 0,
-                "~900 us yield_phase jump must not set spin_backoff_until_ns"
-            );
-            assert!(
-                !rt.oversub.is_active(base + 1_000_000),
-                "~900 us yield_phase jump must not activate rt.oversub"
+                "yield_phase jump {jump_ns} ns (<= 1 ms) must not set spin_backoff_until_ns"
             );
         }
 
@@ -4502,6 +4528,7 @@ mod tests {
             if spinning {
                 rt.spinners.fetch_sub(1, Ordering::SeqCst);
             }
+            assert!(step >= 3, "Subcase B must enter yield_phase");
             assert_eq!(outcome, SpinOutcome::Skipped);
             assert!(
                 sched.spin_backoff_until_ns.load(Ordering::Relaxed) > base,
@@ -4542,6 +4569,7 @@ mod tests {
             if spinning {
                 rt.spinners.fetch_sub(1, Ordering::SeqCst);
             }
+            assert!(step >= 3, "Subcase C must enter yield_phase and hit-exit");
             assert_eq!(outcome, SpinOutcome::FoundWork);
             assert!(
                 sched.spin_backoff_until_ns.load(Ordering::Relaxed) > base,
@@ -4553,7 +4581,7 @@ mod tests {
             );
         }
 
-        rt.dirty_cpu.in_flight.fetch_sub(1, Ordering::Relaxed);
+        rt.dirty_cpu.in_flight.fetch_sub(16, Ordering::Relaxed);
         rt.dirty_cpu
             .last_push_ns
             .store(prev_last_push, Ordering::Relaxed);
