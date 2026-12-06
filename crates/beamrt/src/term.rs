@@ -803,9 +803,25 @@ pub unsafe fn make_resource_box<A: crate::heap::TermAlloc + ?Sized>(
 // Pid / port / ref identity (local + external), used by ordering and dist.
 // ------------------------------------------------------------------------------------------
 
+#[cfg(test)]
+std::thread_local! {
+    static TEST_LOCAL_NODE_OVERRIDE: std::cell::Cell<Option<(Eterm, u32)>> =
+        const { std::cell::Cell::new(None) };
+}
+
 /// The local node name atom (`nonode@nohost` until distribution starts).
 pub fn local_node() -> Eterm {
-    Eterm(crate::dist::local_node_identity().0)
+    local_node_and_creation().0
+}
+
+#[inline]
+fn local_node_and_creation() -> (Eterm, u32) {
+    #[cfg(test)]
+    if let Some(id) = TEST_LOCAL_NODE_OVERRIDE.with(|c| c.get()) {
+        return id;
+    }
+    let (node, creation) = crate::dist::local_node_identity();
+    (Eterm(node), creation)
 }
 
 pub(crate) fn node_of(t: Eterm) -> Eterm {
@@ -816,9 +832,22 @@ pub(crate) fn node_of(t: Eterm) -> Eterm {
     }
 }
 
+/// Returns the canonical word count of a reference with trailing high-order zero words stripped,
+/// matching OTP `erts/emulator/beam/utils.c` where `[1]` and `[1, 0]` compare equal.
+#[inline]
+fn ref_effective_len(words: &[u32; 5], len: usize) -> usize {
+    let mut n = len.min(5);
+    while n > 1 && words[n - 1] == 0 {
+        n -= 1;
+    }
+    n
+}
+
 fn cmp_ref_words(a: ([u32; 5], usize), b: ([u32; 5], usize)) -> Ordering {
-    a.1.cmp(&b.1).then_with(|| {
-        for i in (0..a.1).rev() {
+    let na = ref_effective_len(&a.0, a.1);
+    let nb = ref_effective_len(&b.0, b.1);
+    na.cmp(&nb).then_with(|| {
+        for i in (0..na).rev() {
             let o = a.0[i].cmp(&b.0[i]);
             if o != Ordering::Equal {
                 return o;
@@ -829,73 +858,72 @@ fn cmp_ref_words(a: ([u32; 5], usize), b: ([u32; 5], usize)) -> Ordering {
 }
 
 fn cmp_ident(a: Eterm, b: Eterm, class: TermClass) -> Ordering {
-    let na = node_of(a);
-    let nb = node_of(b);
-    let o = cmp_atoms(na, nb);
-    if o != Ordering::Equal {
-        return o;
-    }
+    let (ln, lc) = local_node_and_creation();
     match class {
         TermClass::Pid => {
-            let (sa, ia, ca) = if a.is_local_pid() {
+            // OTP `erts/emulator/beam/utils.c`: serial -> num(id) -> node name -> creation.
+            let (sa, ia, na, ca) = if a.is_local_pid() {
                 let id = a.pid_id();
-                ((id >> 32) as u32, id as u32, 0u32)
+                ((id >> 32) as u32, id as u32, ln, lc)
             } else {
-                let (_, id, serial, creation) = ext_pid_parts(a);
-                (serial, id, creation)
+                let (node, id, serial, creation) = ext_pid_parts(a);
+                (serial, id, node, creation)
             };
-            let (sb, ib, cb) = if b.is_local_pid() {
+            let (sb, ib, nb, cb) = if b.is_local_pid() {
                 let id = b.pid_id();
-                ((id >> 32) as u32, id as u32, 0u32)
+                ((id >> 32) as u32, id as u32, ln, lc)
             } else {
-                let (_, id, serial, creation) = ext_pid_parts(b);
-                (serial, id, creation)
+                let (node, id, serial, creation) = ext_pid_parts(b);
+                (serial, id, node, creation)
             };
-            (sa, ia, ca).cmp(&(sb, ib, cb))
+            sa.cmp(&sb)
+                .then_with(|| ia.cmp(&ib))
+                .then_with(|| cmp_atoms(na, nb))
+                .then_with(|| ca.cmp(&cb))
         }
         TermClass::Port => {
-            let (ca, ia) = if a.is_local_port() {
-                (0u32, a.port_id())
+            // OTP `erts/emulator/beam/utils.c`: node name -> creation -> id.
+            let (na, ca, ia) = if a.is_local_port() {
+                (ln, lc, a.port_id())
             } else {
-                let (_, id, creation) = ext_port_parts(a);
-                (creation, id)
+                let (node, id, creation) = ext_port_parts(a);
+                (node, creation, id)
             };
-            let (cb, ib) = if b.is_local_port() {
-                (0u32, b.port_id())
+            let (nb, cb, ib) = if b.is_local_port() {
+                (ln, lc, b.port_id())
             } else {
-                let (_, id, creation) = ext_port_parts(b);
-                (creation, id)
+                let (node, id, creation) = ext_port_parts(b);
+                (node, creation, id)
             };
-            (ca, ia).cmp(&(cb, ib))
+            cmp_atoms(na, nb)
+                .then_with(|| ca.cmp(&cb))
+                .then_with(|| ia.cmp(&ib))
         }
         TermClass::Ref => {
-            let kind = |t: Eterm| -> u8 {
+            // OTP `erts/emulator/beam/utils.c`: node name -> creation -> ref words (trailing zeros ignored).
+            let ref_parts = |t: Eterm| -> (Eterm, u32, u8, ([u32; 5], usize), u64) {
                 match t.subtag() {
-                    abi::HDR_REF => 0,
-                    abi::HDR_EXT_REF => 1,
-                    abi::HDR_RESOURCE_BIN => 2,
-                    _ => 3,
+                    abi::HDR_REF => (ln, lc, 0, local_ref_words(t), 0),
+                    abi::HDR_EXT_REF => {
+                        let (node, creation, words, len) = ext_ref_parts(t);
+                        (node, creation, 0, (words, len), 0)
+                    }
+                    abi::HDR_RESOURCE_BIN => {
+                        let r = t.word(0) as *const crate::nif::resource::ResourceHdr;
+                        (ln, lc, 1, ([0; 5], 1), unsafe { (*r).ref_id })
+                    }
+                    _ => (ln, lc, 2, ([0; 5], 1), t.word(0)),
                 }
             };
-            let ka = kind(a);
-            let kb = kind(b);
-            if ka != kb {
-                return ka.cmp(&kb);
-            }
-            match ka {
-                0 => cmp_ref_words(local_ref_words(a), local_ref_words(b)),
-                1 => {
-                    let (_, ca, wa, la) = ext_ref_parts(a);
-                    let (_, cb, wb, lb) = ext_ref_parts(b);
-                    ca.cmp(&cb).then_with(|| cmp_ref_words((wa, la), (wb, lb)))
-                }
-                2 => {
-                    let ra = a.word(0) as *const crate::nif::resource::ResourceHdr;
-                    let rb = b.word(0) as *const crate::nif::resource::ResourceHdr;
-                    unsafe { (*ra).ref_id.cmp(&(*rb).ref_id) }
-                }
-                _ => a.word(0).cmp(&b.word(0)),
-            }
+            let (na, ca, ka, wa, ra) = ref_parts(a);
+            let (nb, cb, kb, wb, rb) = ref_parts(b);
+            cmp_atoms(na, nb)
+                .then_with(|| ca.cmp(&cb))
+                .then_with(|| ka.cmp(&kb))
+                .then_with(|| match ka {
+                    0 => cmp_ref_words(wa, wb),
+                    _ => ra.cmp(&rb),
+                })
         }
         _ => Ordering::Equal,
     }
@@ -1148,6 +1176,11 @@ fn eq_pair<const DEPTH: usize>(a: Eterm, b: Eterm, exact: bool) -> bool {
         return bitstring(tb) && crate::binary::eq_bitstrings(a, b);
     }
     if ta != tb {
+        if (ta == abi::HDR_REF && tb == abi::HDR_EXT_REF)
+            || (ta == abi::HDR_EXT_REF && tb == abi::HDR_REF)
+        {
+            return cmp_ident(a, b, TermClass::Ref) == Ordering::Equal;
+        }
         let is_integer = |tag| matches!(tag, abi::HDR_BIGNUM_POS | abi::HDR_BIGNUM_NEG);
         let numeric =
             (ta == abi::HDR_FLOAT && is_integer(tb)) || (tb == abi::HDR_FLOAT && is_integer(ta));
@@ -1406,8 +1439,9 @@ fn cmp_impl<const EQUALITY: bool>(
                             b = b.word_term(0);
                             continue;
                         }
-                        (true, false) => return Ordering::Less,
-                        (false, true) => return Ordering::Greater,
+                        // OTP `erts/emulator/beam/utils.c`: local closures precede external funs.
+                        (true, false) => return Ordering::Greater,
+                        (false, true) => return Ordering::Less,
                         (false, false) => {
                             let fa = unsafe { &*(a.word(0) as *const FunEntry) };
                             let fb = unsafe { &*(b.word(0) as *const FunEntry) };
@@ -1845,10 +1879,8 @@ fn hash_compound(t: Eterm, mut siblings: &'static [u64], init: u64, mut h: u64) 
             abi::HDR_EXT_PID => {
                 let (node, id, serial, creation) = ext_pid_parts(term);
                 let id = ((serial as u64) << 32) | id as u64;
-                if creation == 0 {
-                    // Creation-zero identifiers can compare equal to immediates.
-                    // Omit the node from this hash so changing the local node
-                    // name also leaves existing hash-table entries reachable.
+                let (ln, lc) = local_node_and_creation();
+                if node == ln && creation == lc {
                     h = mix(h, Eterm::from_pid(id).0);
                 } else {
                     h = mix(h, st);
@@ -1859,7 +1891,8 @@ fn hash_compound(t: Eterm, mut siblings: &'static [u64], init: u64, mut h: u64) 
             }
             abi::HDR_EXT_PORT => {
                 let (node, id, creation) = ext_port_parts(term);
-                if creation == 0 {
+                let (ln, lc) = local_node_and_creation();
+                if node == ln && creation == lc {
                     h = mix(h, Eterm::from_port(id).0);
                 } else {
                     h = mix(h, st);
@@ -1870,17 +1903,24 @@ fn hash_compound(t: Eterm, mut siblings: &'static [u64], init: u64, mut h: u64) 
             }
             abi::HDR_EXT_REF => {
                 let (node, creation, words, len) = ext_ref_parts(term);
-                h = mix(h, st | ((len as u64) << 8));
-                h = hash_atom_into(h, node.atom_id());
-                h = mix(h, creation as u64);
-                for &w in &words[..len] {
+                let eff_len = ref_effective_len(&words, len);
+                let (ln, lc) = local_node_and_creation();
+                if node == ln && creation == lc {
+                    h = mix(h, abi::HDR_REF | ((eff_len as u64) << 8));
+                } else {
+                    h = mix(h, st | ((eff_len as u64) << 8));
+                    h = hash_atom_into(h, node.atom_id());
+                    h = mix(h, creation as u64);
+                }
+                for &w in &words[..eff_len] {
                     h = mix(h, w as u64);
                 }
             }
             abi::HDR_REF => {
                 let (words, len) = local_ref_words(term);
-                h = mix(h, st | ((len as u64) << 8));
-                for &w in &words[..len] {
+                let eff_len = ref_effective_len(&words, len);
+                h = mix(h, st | ((eff_len as u64) << 8));
+                for &w in &words[..eff_len] {
                     h = mix(h, w as u64);
                 }
             }
@@ -2710,5 +2750,108 @@ pub(crate) mod tests {
                 assert_eq!(cmp_exact(x, y), cmp_impl::<false>(x, y, true, None));
             }
         }
+    }
+
+    #[test]
+    fn otp29_total_order_pid_port_ref_fun_and_hash_consistency() {
+        struct LocalNodeGuard;
+        impl Drop for LocalNodeGuard {
+            fn drop(&mut self) {
+                TEST_LOCAL_NODE_OVERRIDE.with(|c| c.set(None));
+            }
+        }
+        let _guard = LocalNodeGuard;
+
+        let mut heap = crate::heap::HeapFrag::new();
+        let node_a = Eterm::from_atom(atom::intern("a@otp29"));
+        let node_b = Eterm::from_atom(atom::intern("b@otp29"));
+
+        // 1. Local PID / Port / Ref must use real local node creation (e.g. 4), never hardcoded 0.
+        TEST_LOCAL_NODE_OVERRIDE.with(|c| c.set(Some((node_a, 4))));
+        let local_pid = Eterm::from_pid((2u64 << 32) | 10);
+        let ext_pid_c0 = make_ext_pid(&mut heap, node_a, 10, 2, 0);
+        let ext_pid_c4 = make_ext_pid(&mut heap, node_a, 10, 2, 4);
+        assert_eq!(cmp(ext_pid_c0, local_pid), Ordering::Less);
+        assert_eq!(cmp_exact(ext_pid_c0, local_pid), Ordering::Less);
+        assert!(!eq(ext_pid_c0, local_pid));
+        assert!(!eq_exact(ext_pid_c0, local_pid));
+        assert_eq!(cmp(ext_pid_c4, local_pid), Ordering::Equal);
+        assert!(eq_exact(ext_pid_c4, local_pid));
+        assert_eq!(hash_term(ext_pid_c4, 17), hash_term(local_pid, 17));
+
+        let local_port = Eterm::from_port(42);
+        let ext_port_c0 = make_ext_port(&mut heap, node_a, 42, 0);
+        let ext_port_c4 = make_ext_port(&mut heap, node_a, 42, 4);
+        assert_eq!(cmp(ext_port_c0, local_port), Ordering::Less);
+        assert!(!eq_exact(ext_port_c0, local_port));
+        assert_eq!(cmp(ext_port_c4, local_port), Ordering::Equal);
+        assert!(eq_exact(ext_port_c4, local_port));
+        assert_eq!(hash_term(ext_port_c4, 17), hash_term(local_port, 17));
+
+        let local_ref = make_local_ref_words(&mut heap, &[1, 0]);
+        let ext_ref_c0 = make_ext_ref(&mut heap, node_a, 0, &[1]);
+        let ext_ref_c4 = make_ext_ref(&mut heap, node_a, 4, &[1]);
+        assert_eq!(cmp(ext_ref_c0, local_ref), Ordering::Less);
+        assert!(!eq_exact(ext_ref_c0, local_ref));
+        assert_eq!(cmp(ext_ref_c4, local_ref), Ordering::Equal);
+        assert!(eq_exact(ext_ref_c4, local_ref));
+        assert_eq!(hash_term(ext_ref_c4, 17), hash_term(local_ref, 17));
+
+        // 2. Cross-node PID ordering: serial -> num(id) -> node -> creation.
+        let pid_a_id1_s2 = make_ext_pid(&mut heap, node_a, 1, 2, 1);
+        let pid_b_id2_s1 = make_ext_pid(&mut heap, node_b, 2, 1, 1);
+        let pid_a_id2_s1 = make_ext_pid(&mut heap, node_a, 2, 1, 1);
+        let pid_a_id1_s1_c1 = make_ext_pid(&mut heap, node_a, 1, 1, 1);
+        let pid_a_id1_s1_c2 = make_ext_pid(&mut heap, node_a, 1, 1, 2);
+        let pid_b_id1_s1_c1 = make_ext_pid(&mut heap, node_b, 1, 1, 1);
+        assert_eq!(cmp(pid_b_id2_s1, pid_a_id1_s2), Ordering::Less); // s1 < s2 beats node a < b
+        assert_eq!(cmp(pid_b_id1_s1_c1, pid_a_id2_s1), Ordering::Less); // id1 < id2 beats node a < b
+        assert_eq!(cmp(pid_a_id1_s1_c2, pid_b_id1_s1_c1), Ordering::Less); // node a < b beats c2 > c1
+        assert_eq!(cmp(pid_a_id1_s1_c1, pid_a_id1_s1_c2), Ordering::Less); // c1 < c2
+
+        // 3. Reference trailing high-order zero words compare & hash equal.
+        let r_ext_1 = make_ext_ref(&mut heap, node_b, 1, &[1]);
+        let r_ext_10 = make_ext_ref(&mut heap, node_b, 1, &[1, 0]);
+        let r_ext_100 = make_ext_ref(&mut heap, node_b, 1, &[1, 0, 0]);
+        let r_ext_2 = make_ext_ref(&mut heap, node_b, 1, &[2]);
+        let r_ext_01 = make_ext_ref(&mut heap, node_b, 1, &[0, 1]);
+        let r_loc_1 = make_local_ref_words(&mut heap, &[1]);
+        let r_loc_10 = make_local_ref_words(&mut heap, &[1, 0]);
+        assert_eq!(cmp(r_ext_1, r_ext_10), Ordering::Equal);
+        assert_eq!(cmp(r_ext_1, r_ext_100), Ordering::Equal);
+        assert!(eq_exact(r_ext_1, r_ext_10));
+        assert!(eq_exact(r_ext_1, r_ext_100));
+        assert_eq!(hash_term(r_ext_1, 31), hash_term(r_ext_10, 31));
+        assert_eq!(hash_term(r_ext_1, 31), hash_term(r_ext_100, 31));
+        assert_eq!(cmp(r_ext_10, r_ext_2), Ordering::Less);
+        assert_eq!(cmp(r_ext_2, r_ext_01), Ordering::Less);
+        assert!(!eq_exact(r_ext_1, r_ext_01));
+        assert_eq!(cmp(r_loc_1, r_loc_10), Ordering::Equal);
+        assert!(eq_exact(r_loc_1, r_loc_10));
+        assert_eq!(hash_term(r_loc_1, 31), hash_term(r_loc_10, 31));
+
+        // 4. Local closure precedes external fun in both `cmp` and `cmp_exact`.
+        let entry = FunEntry {
+            code: 0,
+            arity: 1,
+            num_free: 0,
+            module: Eterm::from_atom(atom::intern("lists")).0,
+            index: 0,
+            uniq: 0,
+            name: Eterm::from_atom(atom::intern("-test/0-fun-0-")).0,
+        };
+        let local_fun = crate::heap::make_fun(&mut heap, &entry as *const FunEntry, &[]);
+        let ext_fun = crate::heap::make_export(
+            &mut heap,
+            Eterm::from_atom(atom::intern("lists")),
+            Eterm::from_atom(atom::intern("reverse")),
+            1,
+        );
+        assert_eq!(cmp(local_fun, ext_fun), Ordering::Less);
+        assert_eq!(cmp(ext_fun, local_fun), Ordering::Greater);
+        assert_eq!(cmp_exact(local_fun, ext_fun), Ordering::Less);
+        assert_eq!(cmp_exact(ext_fun, local_fun), Ordering::Greater);
+        assert!(!eq(local_fun, ext_fun));
+        assert!(!eq_exact(local_fun, ext_fun));
     }
 }
