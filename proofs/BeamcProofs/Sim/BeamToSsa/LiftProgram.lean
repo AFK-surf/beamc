@@ -1,5 +1,5 @@
 import BeamcProofs.Sim.BeamToSsa.LiftFunction
-import BeamcProofs.Sim.BeamToSsa.LiftRelocMore
+import BeamcProofs.Sim.BeamToSsa.LiftRelocDispatch
 import BeamcProofs.Sim.BeamToSsa.LiftLiteralArena
 import BeamcProofs.Opt.Extracted.ProgramTables
 import BeamcProofs.Opt.EscapeLoop
@@ -827,6 +827,24 @@ theorem sequential_parallel_of_related_dispatch
         (dispatch i pool delta inside prefixEq offset info m mc foundInfo (source ▸ foundModule)
           foundCtx extension extended))
   rwa [width] at result
+
+/-- With successful production lifting at the prepared pool, sequential and
+parallel assembly yield the same program. The production dispatcher supplies
+relocation for every opcode without a caller-provided dispatcher proof. -/
+theorem sequential_parallel_of_related
+    {prog : BeamcCore.Lift.beam.BeamProgram} {plan : Plan} {planned : Functions}
+    {locals : alloc.vec.Vec Literals} {seq parallel : ssa.SsaProgram}
+    (prepared : lift_prepare prog = ok (.Ok plan))
+    (poolFits : plan.literals.val.length < 2 ^ 32)
+    (sequential : lift_program prog = ok (.Ok seq))
+    (finished : BeamcCore.Lift.ssa.program.lift_finish plan planned locals = ok (.Ok parallel))
+    (plannedLift : ∀ (i : Usize) f localLits,
+      planned.val[i.val]? = some f → locals.val[i.val]? = some localLits →
+        BeamcCore.Lift.ssa.program.lift_planned plan i = ok (.Ok (f, localLits))) :
+    seq = parallel := by
+  refine sequential_parallel_of_related_dispatch prepared poolFits sequential finished ?_ plannedLift
+  intro _ _ _ _ _ _ _ _ _ _ _ _ _ _
+  exact LiftLiteral.remaining_dispatch_relocated
 
 /-- When every function starts at the prepared literal base, the production
 entry points yield exactly the same program. The last function may add any

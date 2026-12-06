@@ -227,6 +227,12 @@ private theorem record_ref_relocated (source shifted : FnLift) {input shiftedInp
       · simp only [ite_eq_right two] at run movedRun
         exact core.result.Result.Ok.inj (Result.ok_injective (movedRun.symm.trans run))
 
+def oneValue (value : ssa.ValId) : alloc.vec.Vec ssa.ValId :=
+  alloc.slice.Slice.into_vec (Std.Array.to_slice (Array.make 1#usize [value]))
+
+def twoValues (first second : ssa.ValId) : alloc.vec.Vec ssa.ValId :=
+  alloc.slice.Slice.into_vec (Std.Array.to_slice (Array.make 2#usize [first, second]))
+
 def writeOperand (state : FnLift) (input : LiftInput) (dest : beam.BeamArg)
     (value : ssa.ValId) (index : Usize) : LiftResult Unit :=
   continueLift (FnLift.write state input dest value index) fun _ done => ok (.Ok (), done)
@@ -245,11 +251,8 @@ def writeResult (state : FnLift) (input : LiftInput) (args : Slice beam.BeamArg)
 private theorem write_result_relocates {base delta : U32} {input shiftedInput : LiftInput}
     (args : Slice beam.BeamArg) (destination : Usize) (value : ssa.ValId) (index : Usize) :
     RelocatingStep base delta (fun s => writeResult s input args destination value index)
-      (fun s => writeResult s shiftedInput args destination value index) := by
-  unfold writeResult
-  apply relocating_bind
-  intro dest
-  exact relocating_continue (relocating_write dest value index) (fun _ => done_step_relocates ())
+      (fun s => writeResult s shiftedInput args destination value index) :=
+  relocating_bind _ fun dest => write_operand_relocates dest value index
 
 def primitiveWrite (state : FnLift) (input : LiftInput) (operands : Slice beam.BeamArg)
     (destination : Usize) (op : ssa.PrimOp) (args : alloc.vec.Vec ssa.ValId)

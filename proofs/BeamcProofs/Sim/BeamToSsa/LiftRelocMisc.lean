@@ -7,9 +7,6 @@ open BeamcCore.Lift.ssa.lift (FnLift LiftInput)
 open BeamcProofs.Ssa (bind_eq_ok)
 open BeamcProofs.Opt.Extracted
 
-private def oneArg (arg : ssa.ValId) : alloc.vec.Vec ssa.ValId :=
-  alloc.slice.Slice.into_vec (Std.Array.to_slice (Array.make 1#usize [arg]))
-
 private def replaceTupleElement (state : FnLift) (input : LiftInput) (args : Slice beam.BeamArg)
     (index : Usize) : LiftResult Unit := do
   let source ← Slice.index_usize args 0#usize
@@ -87,7 +84,7 @@ private theorem emit_line_relocates {base delta : U32} {input shiftedInput : Lif
 private def rewriteX0 (state : FnLift) (input : LiftInput) (op : ssa.PrimOp) (index : Usize) :
     LiftResult Unit :=
   continueLift (checkedStep (FnLift.reg_val state input 0#u32 index) state) fun value ready => do
-    let (dst, after) ← FnLift.prim1 ready op (oneArg value) .Term none
+    let (dst, after) ← FnLift.prim1 ready op (oneValue value) .Term none
     keepX0 after dst ()
 
 private theorem rewrite_x0_relocates {base delta : U32} {input shiftedInput : LiftInput}
@@ -97,7 +94,7 @@ private theorem rewrite_x0_relocates {base delta : U32} {input shiftedInput : Li
   apply relocating_continue (checked_eq_relocates (left := fun s => FnLift.reg_val s input 0#u32 index)
     (right := fun s => FnLift.reg_val s shiftedInput 0#u32 index)
     (fun paired => register_value_eq paired sameCode 0#u32 index)); intro value
-  apply relocating_fresh (fresh := fun s => FnLift.prim1 s op (oneArg value) .Term none) prim1_relocated
+  apply relocating_fresh (fresh := fun s => FnLift.prim1 s op (oneValue value) .Term none) prim1_relocated
   intro dst
   exact fun paired run movedRun => keep_x0_relocated paired run movedRun
 
@@ -147,9 +144,7 @@ private theorem add_nif_blocks_relocates {base delta : U32} (loaded modVal funVa
   · intro _ _ _ _ paired run movedRun
     exact terminate_same_relocated (start_nif_blocks_relocates paired nativeBlock) run movedRun
   intro _ _ _ _ _ _ paired run movedRun
-  obtain ⟨left, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
-  obtain ⟨right, rfl⟩ := Prod.mk.inj (Result.ok_injective movedRun)
-  exact ⟨core.result.Result.Ok.inj (right.symm.trans left), start_nif_blocks_relocates paired cont⟩
+  exact done_step_relocates () (start_nif_blocks_relocates paired cont) run movedRun
 
 private def emitNifStart (state : FnLift) (modAtom : U32) (arity : U32)
     (args : alloc.vec.Vec ssa.ValId) : LiftResult Unit := do
@@ -158,7 +153,7 @@ private def emitNifStart (state : FnLift) (modAtom : U32) (arity : U32)
   let (arityVal, ready) ← FnLift.const_small ready (UScalar.hcast .I64 arity)
   let (loaded, ready) ← FnLift.new_val ready .Bool
   let params := alloc.slice.Slice.into_vec (Std.Array.to_slice (Array.make 3#usize [modVal, funVal, arityVal]))
-  let checked ← FnLift.emit ready (.Prim (oneArg loaded) .NifStart params none)
+  let checked ← FnLift.emit ready (.Prim (oneValue loaded) .NifStart params none)
   addNifBlocks checked loaded modVal funVal args
 
 private theorem emit_nif_start_relocates {base delta : U32} (modAtom arity : U32) (args : alloc.vec.Vec ssa.ValId) :
@@ -178,8 +173,8 @@ private theorem emit_nif_start_relocates {base delta : U32} (modAtom arity : U32
   intro arityVal
   apply relocating_fresh (fresh := fun s => FnLift.new_val s .Bool) new_value_relocated; intro loaded
   let params := alloc.slice.Slice.into_vec (Std.Array.to_slice (Array.make 3#usize [modVal, funVal, arityVal]))
-  apply relocating_state (left := fun s => FnLift.emit s (.Prim (oneArg loaded) .NifStart params none))
-    (right := fun s => FnLift.emit s (.Prim (oneArg loaded) .NifStart params none))
+  apply relocating_state (left := fun s => FnLift.emit s (.Prim (oneValue loaded) .NifStart params none))
+    (right := fun s => FnLift.emit s (.Prim (oneValue loaded) .NifStart params none))
     (fun paired => emit_relocated paired (by rfl))
   exact add_nif_blocks_relocates loaded modVal funVal args
 
@@ -236,7 +231,7 @@ private theorem nif_start_relocates {base delta : U32} {input shiftedInput : Lif
 private theorem nif_start_eq (state : FnLift) (input : LiftInput) (index : Usize) :
     FnLift.lift_nif_start state input index = nifStart state input index := by
   unfold FnLift.lift_nif_start
-  simp only [nifStart, nifProbe, checkedStep, continueLift, emitNifStart, addNifBlocks, oneArg, lift, bind_ok, Std.bind_assoc]
+  simp only [nifStart, nifProbe, checkedStep, continueLift, emitNifStart, addNifBlocks, oneValue, lift, bind_ok, Std.bind_assoc]
   repeat' first
     | rfl
     | (apply bind_cont_congr; intro value)
@@ -353,7 +348,7 @@ private theorem misc_family_eq (kind : MiscOpcode) (state : FnLift) (input : Lif
     first | unfold FnLift.lift_metadata | unfold FnLift.lift_runtime | unfold FnLift.lift_data
     beamc_lift_reduce_head
     simp only [miscUnit, emitLine, lineSlot, replaceTupleElement, rewriteX0, checkedStep, keepX0,
-      writeOperand, oneArg, continueLift, lift, bind_ok, Std.bind_assoc, nif_start_eq]
+      writeOperand, oneValue, continueLift, lift, bind_ok, Std.bind_assoc, nif_start_eq]
     repeat' first
       | rfl
       | (apply bind_cont_congr; intro value)

@@ -58,12 +58,6 @@ private theorem read_bit_operand_relocates {base delta : U32} {input shiftedInpu
       (fun s => readBitOperand s shiftedInput args slot index) :=
   relocating_bind (Slice.index_usize args slot) fun arg => relocating_read sameContext prepared arg index
 
-private def oneValue (value : ssa.ValId) : alloc.vec.Vec ssa.ValId :=
-  alloc.slice.Slice.into_vec (Std.Array.to_slice (Array.make 1#usize [value]))
-
-private def twoValues (first second : ssa.ValId) : alloc.vec.Vec ssa.ValId :=
-  alloc.slice.Slice.into_vec (Std.Array.to_slice (Array.make 2#usize [first, second]))
-
 private def emitBitPrimitive (state : FnLift) (input : LiftInput) (operands : Slice beam.BeamArg)
     (dest : Option Usize) (op : ssa.PrimOp) (args : alloc.vec.Vec ssa.ValId) (edge : Option ssa.BlockId)
     (index : Usize) : LiftResult Unit :=
