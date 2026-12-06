@@ -907,9 +907,6 @@ theorem ProductionOptStage.ofUnboxFloatsVerified {contract : ProgramPassContract
       id.val = fi.val → ∀ f, p.functions.val[fi.val]? = some f → a = f.param_types.val.length)
     (externalNoMod : ∀ f, p.functions.val[fi.val]? = some f →
       ∀ n a pc, external f.mod_atom.val n a = .function pc → False)
-    (blocksBound : ∀ f, p.functions.val[fi.val]? = some f → f.blocks.val.length < 2 ^ 32)
-    (instrsBound : ∀ f, p.functions.val[fi.val]? = some f →
-      ∀ b ∈ f.blocks.val, b.instrs.val.length < 2 ^ 32)
     (valTypesBound : ∀ f, p.functions.val[fi.val]? = some f →
       f.val_types.val.length < 2 ^ 31)
     (defsUnique : ∀ f, p.functions.val[fi.val]? = some f →
@@ -926,7 +923,12 @@ theorem ProductionOptStage.ofUnboxFloatsVerified {contract : ProgramPassContract
     ProductionOptStage contract source target :=
   ProductionOptStage.ofUnboxFloatsConcrete run hsrc htgt {
     idMatchesIndex, entryParamLenEq, exportArityFi, externalNoMod,
-    blocksBound, instrsBound, valTypesBound, defsUnique, defsInBounds, usesInBounds,
+    blocksBound := fun f hf => BeamcProofs.Ssa.verify_code_blocks_bound (hverify f hf),
+    instrsBound := fun f hf _b hb =>
+      Nat.lt_of_le_of_lt
+        (List.le_sum_of_mem (List.mem_map_of_mem (f := fun blk : ssa.SsaBlock => blk.instrs.val.length) hb))
+        (hinstrSumBound f hf),
+    valTypesBound, defsUnique, defsInBounds, usesInBounds,
     boxReuseDom := fun f hf =>
       ⟨BoxReuseDom.ofVerifyCode (hverify f hf) (hinstrSumBound f hf) (defsUnique f hf)⟩
   }
