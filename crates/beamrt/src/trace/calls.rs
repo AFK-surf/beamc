@@ -102,6 +102,17 @@ pub(crate) fn set(
     count(module, function, arity)
 }
 
+/// Removes every pattern; returns how many functions they named.
+pub(crate) fn clear_all() -> usize {
+    let cleared = {
+        let mut list = PATTERNS.write().unwrap_or_else(|e| e.into_inner());
+        ACTIVE.store(false, Ordering::Release);
+        std::mem::take(&mut *list)
+    };
+    crate::exports::invalidate_call_cache();
+    cleared.iter().map(|p| count(p.module, p.function, p.arity)).sum()
+}
+
 fn count(module: u32, function: Option<u32>, arity: Option<u32>) -> usize {
     let (m, matches) = (Eterm::from_atom(module), |f: u32, a: u32| {
         function.is_none_or(|x| x == f) && arity.is_none_or(|x| x == a)

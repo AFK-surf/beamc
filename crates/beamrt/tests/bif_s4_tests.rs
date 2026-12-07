@@ -620,7 +620,12 @@ fn trace_requests_without_events_here_are_notsup() {
             let got = result(p, call);
             assert!(term::eq_exact(got, notsup), "{function}: {got}");
         }
+        // Clearing every pattern (`recon_trace:clear/0`) answers.
+        let flags = p.list(&[atom("local"), atom("meta"), atom("call_count"), atom("call_time")]);
+        let call = p.call_bif("erts_internal", "trace_pattern", &[wild, E::FALSE, flags]);
+        assert!(result(p, call).is_small());
         // Clearing what is not set, or flags without events here, still answers.
+
         let call = p.call_bif("erts_internal", "trace_pattern", &[mfa, E::FALSE, local]);
         assert_eq!(result(p, call), E::small(1));
         let call = p.call_bif("erts_internal", "trace", &[pid, E::FALSE, all]);

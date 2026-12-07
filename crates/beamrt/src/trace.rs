@@ -894,6 +894,10 @@ pub(crate) fn trace_pattern(p: &mut Process, args: &[Eterm]) -> BifResult {
         return Ok(Eterm::small(0));
     }
     let Some((module, function, arity)) = pattern_mfa(target) else {
+        if pattern == Eterm::FALSE && handle.is_none() && target.is_tuple() && target.tuple_elems() == [atom("_"); 3] {
+            // Clearing every pattern (`recon_trace:clear/0`): nothing is left to trace.
+            return Ok(Eterm::small(calls::clear_all() as i64));
+        }
         if mfa(target).is_some() || target.is_tuple() {
             // `{'_', '_', '_'}` and other module wildcards: not supported.
             return super::closed_world_bifs::notsup(p, args);
