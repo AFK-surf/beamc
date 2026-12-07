@@ -43,12 +43,102 @@ theorem chainOffset_last (width : Nat → Nat) :
         rw [if_neg same]
         omega
 
+/-! ### Shapes of lowered code -/
+
+/-- A lowered instruction: a primitive, a reduction check or a call. -/
+def InstructionBlock : Block → Prop
+  | .control (.checkReductions ..) | .control (.callDirect ..) | .control (.callWorker ..)
+  | .control (.callImport ..) | .control (.callClosure ..) | .control (.callApply ..) | .prim _ => True
+  | _ => False
+
+/-- A lowered terminator that leaves the function: a return or a tail call. -/
+def ExitTerm : Term → Prop
+  | .ret .. | .retMany .. => True
+  | .callDirect _ _ .tail | .callWorker _ _ _ .tail | .callImport _ _ _ .tail | .callClosure _ _ .tail
+  | .callApply _ _ _ .tail => True
+  | _ => False
+
+/-- A lowered terminator: a conditional or an exit. -/
+def TailTerm (term : Term) : Prop := (∃ c y n, term = .condBr c y n) ∨ ExitTerm term
+
+open Lean Elab Tactic in
+local elab "unfold_lowering" helper:ident h:ident : tactic => do
+  let moduleName := `BeamcProofs.Opt.Extracted.CoreToFullSsa
+  let decl := mkIdent (Lean.mkPrivateNameCore moduleName (moduleName.append helper.getId))
+  evalTactic (← `(tactic| simp only [$decl:ident] at $h:ident))
+
+local elab "lowering%" helper:ident : term => do
+  let moduleName := `BeamcProofs.Opt.Extracted.CoreToFullSsa
+  Lean.mkConstWithLevelParams (Lean.mkPrivateNameCore moduleName (moduleName.append helper.getId))
+
+private theorem bind_success {α β : Type} (p : Option α) (next : α → Option β) (result : β) :
+    (do let value ← p; next value : Option β) = some result ↔
+      ∃ value, p = some value ∧ next value = some result := by
+  cases p <;> simp
+
+private theorem direct_call_shape {caller : Nat} {entry : List ssa.ValId} {link : CoreToFullSsa.Link}
+    {id : ssa.FuncId} {args : List ssa.ValId} {mode : CallMode} {actual : Term}
+    (lowered : (lowering% directCall) caller entry link id args mode = some actual) :
+    InstructionBlock (.control actual) ∧ (mode = .tail → ExitTerm actual) := by
+  unfold_lowering directCall lowered
+  repeat' first
+    | contradiction
+    | rw [bind_success] at lowered
+      obtain ⟨_, _, lowered⟩ := lowered
+    | split at lowered
+    | have equality := Option.some.inj lowered
+      cases equality
+      exact ⟨trivial, fun tail => by cases tail <;> trivial⟩
+
+theorem instruction_shape {g : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
+    {link : CoreToFullSsa.Link} {source : ssa.SsaInstr} {actual : Block}
+    (lowered : CoreToFullSsa.instr g base entry source link = some actual) : InstructionBlock actual := by
+  cases source
+  case' CallDirect _ _ _ exit => cases exit
+  case' CallBif _ _ _ _ exit => cases exit
+  case' CallFun _ _ _ exit => cases exit
+  case' CallApply _ _ _ _ exit => cases exit
+  all_goals simp only [CoreToFullSsa.instr] at lowered
+  all_goals
+    repeat' first
+      | contradiction
+      | rw [bind_success] at lowered
+        obtain ⟨_, _, lowered⟩ := lowered
+      | rw [Option.map_eq_some_iff] at lowered
+        obtain ⟨_, lowered, rfl⟩ := lowered
+        first | exact (direct_call_shape lowered).1 | exact True.intro
+      | unfold_lowering arith lowered
+      | unfold_lowering divide lowered
+      | split at lowered
+      | have equal := Option.some.inj lowered
+        cases equal
+        exact True.intro
+
+theorem terminator_shape {g : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
+    {link : CoreToFullSsa.Link} {source : ssa.SsaTerm} {actual : Term}
+    (lowered : CoreToFullSsa.term g base entry (fun _ => none) source link = some actual) :
+    TailTerm actual ∧ (BeamcProofs.Ssa.termTargets source = [] → ExitTerm actual) := by
+  cases source
+  all_goals simp only [CoreToFullSsa.term] at lowered
+  all_goals
+    repeat' first
+      | contradiction
+      | exact ⟨.inr ((direct_call_shape lowered).2 rfl), fun _ => (direct_call_shape lowered).2 rfl⟩
+      | rw [bind_success] at lowered
+        obtain ⟨_, _, lowered⟩ := lowered
+      | split at lowered
+      | have equal := Option.some.inj lowered
+        cases equal
+        first
+        | exact ⟨.inl ⟨_, _, _, rfl⟩, fun none => by simp [BeamcProofs.Ssa.termTargets] at none⟩
+        | exact ⟨.inr trivial, fun _ => trivial⟩
+
 /-- The code of the output at the moved PCs of `f_A`. -/
 structure MotionCode (source target : Program) (fA out : ssa.SsaFunction) (chains : Nat → List Nat)
     (base : Nat) : Prop where
   instruction : ∀ {r c i : Nat} {blkA : ssa.SsaBlock} {x : ssa.SsaInstr}, c ∈ chains r →
     fA.blocks.val[c]? = some blkA → blkA.instrs.val[i]? = some x →
-    ∃ actual, (source.blocks fA.mod_atom.val)[blockPc fA base c + i]? = some actual ∧
+    ∃ actual, InstructionBlock actual ∧ (source.blocks fA.mod_atom.val)[blockPc fA base c + i]? = some actual ∧
       (target.blocks fA.mod_atom.val)[motionPc fA out chains base (blockPc fA base c + i)]? =
         some (rewriteInstructionExits id (motionPc fA out chains base) actual)
   terminator : ∀ {r : Nat} {row : ssa.SsaBlock}, out.blocks.val[r]? = some row → chains r ≠ [] →
@@ -58,7 +148,8 @@ structure MotionCode (source target : Program) (fA out : ssa.SsaFunction) (chain
         some (.control actual) ∧
       (target.blocks fA.mod_atom.val)[motionPc fA out chains base
           (blockPc fA base last + blkA.instrs.val.length)]? =
-        some (.control (motionTermFor (motionPc fA out chains base) row.term actual))
+        some (.control (motionTermFor (motionPc fA out chains base) row.term actual)) ∧
+      TailTerm actual ∧ (BeamcProofs.Ssa.termTargets row.term = [] → ExitTerm actual)
   hidden : ∀ {r c d : Nat} {l₁ l₂ : List Nat}, chains r = l₁ ++ c :: d :: l₂ →
     ∃ blkA : ssa.SsaBlock, fA.blocks.val[c]? = some blkA ∧
       (source.blocks fA.mod_atom.val)[blockPc fA base c + blkA.instrs.val.length]? =
@@ -178,7 +269,7 @@ theorem motion_code (held : Spliced f preds rows chains) (counted : opt.rewrite.
     obtain ⟨actualOut, targetCode, loweredOut⟩ := codeOut.instruction_at atRow outAt
     rw [entries, motion_instruction_lowering held counted rewritten spliced types moved atF atI' rewrite,
       loweredA] at loweredOut
-    refine ⟨actualA, sourceCode, ?_⟩
+    refine ⟨actualA, instruction_shape loweredA, sourceCode, ?_⟩
     rw [motionPc_at spliced.unique insideC within member, Nat.add_assoc, ← moduleAtom, targetCode]
     exact congrArg some (Option.some.inj loweredOut).symm
   · intro r row atRow live
@@ -187,8 +278,15 @@ theorem motion_code (held : Spliced f preds rows chains) (counted : opt.rewrite.
     obtain ⟨actualA, sourceCode, loweredA⟩ := codeA.terminator_at atA
     obtain ⟨actualOut, targetCode, loweredOut⟩ := codeOut.terminator_at atRow
     rw [resolveA] at loweredA
-    rw [resolveOut, entries, lowering, loweredA] at loweredOut
-    refine ⟨last, blkA, actualA, lastOf, atA, sourceCode, ?_⟩
+    have shape := terminator_shape loweredA
+    rw [resolveOut] at loweredOut
+    have exitOut := (terminator_shape loweredOut).2
+    rw [entries, lowering, loweredA] at loweredOut
+    refine ⟨last, blkA, actualA, lastOf, atA, sourceCode, ?_, shape.1, fun none => ?_⟩
+    rotate_left
+    · have same := Option.some.inj loweredOut
+      simp only [motionTermFor, none, ite_true, id_eq] at same
+      exact same ▸ exitOut none
     have member : last ∈ chains r := List.mem_of_getLast? lastOf
     obtain ⟨insideL, sameL⟩ := List.getElem?_eq_some_iff.mp atA
     rw [motionPc_at spliced.unique insideL (by rw [sameL]) member, Nat.add_assoc]

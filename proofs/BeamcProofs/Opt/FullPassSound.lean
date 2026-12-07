@@ -6,7 +6,7 @@ import BeamcProofs.Opt.FullPassSound.All12.NativeExtractedPipelines
 import BeamcProofs.Opt.FullPassSound.All12.NativeVerifiedPipelines
 import BeamcProofs.Opt.Extracted.MergeBlocksAbsorbed
 import BeamcProofs.Opt.Extracted.MergeBlocksLive
-import BeamcProofs.Opt.Extracted.MergeBlocksMotionProgram
+import BeamcProofs.Opt.Extracted.MergeBlocksMotionSite
 import BeamcProofs.Opt.FullPassSound.Inline
 import BeamcProofs.Opt.FullPassSound.InlineStuttering
 import BeamcProofs.Opt.FullPassSound.TcoStuttering
