@@ -346,7 +346,7 @@ impl<'a> Ctx<'a> {
                 self.want(*fun_val, ValType::Term)?;
                 self.want_all(args, ValType::Term)?;
             }
-            SsaInstr::Prim { op, dsts, args, .. } => {
+            SsaInstr::Prim { op, dsts, args, fail } => {
                 self.want_value_ids(dsts)?;
                 self.want_value_ids(args)?;
                 match op {
@@ -363,6 +363,36 @@ impl<'a> Ctx<'a> {
                         }
                         self.want(dsts[0], ValType::Term)?;
                     }
+                    PrimOp::Bif {
+                        bif:
+                            InlineBif::Band
+                            | InlineBif::Bor
+                            | InlineBif::Bxor
+                            | InlineBif::Bnot
+                            | InlineBif::Bsl
+                            | InlineBif::Bsr,
+                        ..
+                    } => {
+                        if dsts.len() != 1 {
+                            return Err(err("bitwise BIF requires one result", self.fid));
+                        }
+                        self.want(dsts[0], ValType::Term)?;
+                        let expected_args = if matches!(
+                            op,
+                            PrimOp::Bif {
+                                bif: InlineBif::Bnot,
+                                ..
+                            }
+                        ) {
+                            1
+                        } else {
+                            2
+                        };
+                        if args.len() != expected_args {
+                            return Err(err("bitwise BIF arity mismatch", self.fid));
+                        }
+                        self.want_all(args, ValType::Term)?;
+                    }
                     PrimOp::TypeTest(_) | PrimOp::Cmp(_) if dsts.len() == 1 => {
                         let t = self.ty(dsts[0])?;
                         if t != ValType::Bool && t != ValType::Term {
@@ -371,6 +401,31 @@ impl<'a> Ctx<'a> {
                     }
                     PrimOp::FloatBox | PrimOp::BsGet { .. } if dsts.len() == 1 => {
                         self.want(dsts[0], ValType::Term)?;
+                    }
+                    PrimOp::IntBitOp(bop) => {
+                        if fail.is_some() {
+                            return Err(err("IntBitOp cannot have a fail edge", self.fid));
+                        }
+                        if dsts.len() != 1 {
+                            return Err(err("IntBitOp requires one result", self.fid));
+                        }
+                        self.want(dsts[0], ValType::I64)?;
+                        let expected_args = match bop {
+                            crate::ssa::IntBitOp::Band
+                            | crate::ssa::IntBitOp::Bor
+                            | crate::ssa::IntBitOp::Bxor => 2,
+                            crate::ssa::IntBitOp::Bnot => 1,
+                            crate::ssa::IntBitOp::Shl(amt) | crate::ssa::IntBitOp::Sar(amt) => {
+                                if *amt > 63 {
+                                    return Err(err("IntBitOp shift out of range", self.fid));
+                                }
+                                1
+                            }
+                        };
+                        if args.len() != expected_args {
+                            return Err(err("IntBitOp arity mismatch", self.fid));
+                        }
+                        self.want_all(args, ValType::I64)?;
                     }
                     _ => {}
                 }
@@ -1089,5 +1144,46 @@ mod tests {
             ..SsaProgram::default()
         })
         .is_ok());
+    }
+
+    #[test]
+    fn bitwise_bifs_reject_non_term_shift_amount() {
+        let bad = SsaFunction {
+            id: FuncId(0),
+            mod_atom: 0,
+            fun_atom: 1,
+            arity: 1,
+            conv: CallConv::Boxed,
+            param_types: vec![ValType::Term],
+            ret_types: vec![ValType::Term],
+            blocks: vec![SsaBlock {
+                id: BlockId(0),
+                params: vec![ValId(0)],
+                instrs: vec![
+                    SsaInstr::ConstSmall {
+                        dst: ValId(1),
+                        val: 4,
+                    },
+                    SsaInstr::Prim {
+                        dsts: vec![ValId(2)],
+                        op: PrimOp::Bif {
+                            bif: InlineBif::Bsl,
+                            mod_atom: 0,
+                            fun_atom: 2,
+                        },
+                        args: vec![ValId(0), ValId(1)],
+                        fail: None,
+                    },
+                ],
+                term: SsaTerm::Return(vec![ValId(2)]),
+            }],
+            // ValId(1) is I64 instead of Term: must be rejected by wf::check_program.
+            val_types: vec![ValType::Term, ValType::I64, ValType::Term],
+        };
+        assert!(check_program(&SsaProgram {
+            functions: vec![bad],
+            ..SsaProgram::default()
+        })
+        .is_err());
     }
 }

@@ -693,6 +693,23 @@ impl Enc {
                 }
             }
             P::NifStart => self.u8(50),
+            P::IntBitOp(bop) => {
+                self.u8(52);
+                match bop {
+                    beamc_core::ssa::IntBitOp::Band => self.u8(0),
+                    beamc_core::ssa::IntBitOp::Bor => self.u8(1),
+                    beamc_core::ssa::IntBitOp::Bxor => self.u8(2),
+                    beamc_core::ssa::IntBitOp::Bnot => self.u8(3),
+                    beamc_core::ssa::IntBitOp::Shl(k) => {
+                        self.u8(4);
+                        self.u8(*k);
+                    }
+                    beamc_core::ssa::IntBitOp::Sar(k) => {
+                        self.u8(5);
+                        self.u8(*k);
+                    }
+                }
+            }
         }
     }
 
@@ -1262,6 +1279,15 @@ impl<'a> Dec<'a> {
                 P::BsCreateBin { unit, segments }
             }
             50 => P::NifStart,
+            52 => P::IntBitOp(match self.u8()? {
+                0 => beamc_core::ssa::IntBitOp::Band,
+                1 => beamc_core::ssa::IntBitOp::Bor,
+                2 => beamc_core::ssa::IntBitOp::Bxor,
+                3 => beamc_core::ssa::IntBitOp::Bnot,
+                4 => beamc_core::ssa::IntBitOp::Shl(self.u8()?),
+                5 => beamc_core::ssa::IntBitOp::Sar(self.u8()?),
+                _ => return None,
+            }),
             _ => return None,
         })
     }

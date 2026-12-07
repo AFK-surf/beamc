@@ -89,6 +89,7 @@ fn has_specializable_work(f: &beamc_core::ssa::SsaFunction) -> bool {
                             | PrimOp::FloatArith(_)
                             | PrimOp::FloatArithUnchecked(_)
                             | PrimOp::FloatCmp(_)
+                            | PrimOp::IntBitOp(_)
                             | PrimOp::BsStartMatch
                             | PrimOp::BsTestTail { .. }
                             | PrimOp::BsGetTail

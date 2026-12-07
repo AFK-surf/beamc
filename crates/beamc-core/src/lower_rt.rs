@@ -434,6 +434,8 @@ pub fn prim_is_call(op: &PrimOp) -> bool {
         PrimOp::FloatCmp(_) => false,
         // Inline truncation of an unboxed float, cold bignum path (`mach::sel_float_trunc`).
         PrimOp::FloatTrunc { .. } => false,
+        // Hardware bitwise operation on unboxed `I64` values (`mach::sel_int_bitop`).
+        PrimOp::IntBitOp(_) => false,
         _ => true,
     }
 }
@@ -3174,7 +3176,8 @@ fn float_check_transparent(ins: &SsaInstr) -> bool {
             | PrimOp::FloatCmp(_)
             | PrimOp::FloatBox
             | PrimOp::FloatArith(FloatOp::Neg)
-            | PrimOp::FloatArithUnchecked(_) => true,
+            | PrimOp::FloatArithUnchecked(_)
+            | PrimOp::IntBitOp(_) => true,
             _ => false,
         },
         _ => false,

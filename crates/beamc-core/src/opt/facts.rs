@@ -306,6 +306,133 @@ fn bool_fact(v: u8) -> ValFact {
     }
 }
 
+fn mask_above(hi: i64) -> i64 {
+    let mut m: i64 = 0;
+    while m < hi {
+        m = (m << 1) | 1;
+    }
+    m
+}
+
+/// Sound interval for two's-complement bitwise ops (`0 = band`, `1 = bor`, `2 = bxor`)
+/// on the fall-through path (where both operands are integers).
+pub fn bit_binary_fact(op: u8, l: ValFact, r: ValFact) -> ValFact {
+    match (int_range(l), int_range(r)) {
+        (Some((a, b)), Some((c, d))) => {
+            if a == b && c == d {
+                let v = if op == 0 {
+                    a & c
+                } else if op == 1 {
+                    a | c
+                } else {
+                    a ^ c
+                };
+                ValFact::SmallInt { lo: v, hi: v }
+            } else if op == 0 {
+                if a >= 0 && c >= 0 {
+                    let hi = if b < d { b } else { d };
+                    ValFact::SmallInt { lo: 0, hi }
+                } else if a >= 0 {
+                    ValFact::SmallInt { lo: 0, hi: b }
+                } else if c >= 0 {
+                    ValFact::SmallInt { lo: 0, hi: d }
+                } else {
+                    FIX_RANGE
+                }
+            } else if a >= 0 && c >= 0 {
+                let max_hi = if b > d { b } else { d };
+                let hi = mask_above(max_hi);
+                let lo = if op == 1 {
+                    if a > c { a } else { c }
+                } else {
+                    0
+                };
+                ValFact::SmallInt { lo, hi }
+            } else {
+                FIX_RANGE
+            }
+        }
+        (Some((a, b)), None) => {
+            if op == 0 && a >= 0 {
+                ValFact::SmallInt { lo: 0, hi: b }
+            } else {
+                ValFact::Any
+            }
+        }
+        (None, Some((c, d))) => {
+            if op == 0 && c >= 0 {
+                ValFact::SmallInt { lo: 0, hi: d }
+            } else {
+                ValFact::Any
+            }
+        }
+        _ => ValFact::Any,
+    }
+}
+
+/// Sound interval for two's-complement bitwise NOT (`bnot x == -x - 1`).
+pub fn bnot_fact(x: ValFact) -> ValFact {
+    match int_range(x) {
+        Some((a, b)) => ValFact::SmallInt {
+            lo: -b - 1,
+            hi: -a - 1,
+        },
+        None => ValFact::Any,
+    }
+}
+
+/// Sound interval for Erlang `bsl` (`is_left == true`) or `bsr` (`is_left == false`)
+/// with a constant shift amount `k`.
+pub fn shift_fact(x: ValFact, k: ValFact, is_left: bool) -> ValFact {
+    let (a, b) = match int_range(x) {
+        Some(r) => r,
+        None => return ValFact::Any,
+    };
+    let amt = match int_range(k) {
+        Some((lo, hi)) => {
+            if lo == hi {
+                lo
+            } else {
+                return ValFact::Any;
+            }
+        }
+        None => return ValFact::Any,
+    };
+    let sh = if is_left { amt } else { -amt };
+    if sh == 0 {
+        ValFact::SmallInt { lo: a, hi: b }
+    } else if sh < 0 {
+        let r = -sh;
+        if r >= 60 {
+            let lo = if a < 0 { -1 } else { 0 };
+            let hi = if b < 0 { -1 } else { 0 };
+            ValFact::SmallInt { lo, hi }
+        } else {
+            let s = r as u32;
+            ValFact::SmallInt {
+                lo: a >> s,
+                hi: b >> s,
+            }
+        }
+    } else if a == 0 && b == 0 {
+        ValFact::SmallInt { lo: 0, hi: 0 }
+    } else if sh >= 60 {
+        ValFact::Any
+    } else {
+        let s = sh as u32;
+        let lo = a.wrapping_shl(s);
+        let hi = b.wrapping_shl(s);
+        if (lo >> s) == a && (hi >> s) == b {
+            match small(lo, hi) {
+                Some(f) => f,
+                None => ValFact::Any,
+            }
+        } else {
+            ValFact::Any
+        }
+    }
+}
+
 /// 1 = always true, 0 = always false, 2 = unknown.
 pub fn decide_lt(l: ValFact, r: ValFact) -> u8 {
     match (int_range(l), int_range(r)) {
@@ -495,12 +622,57 @@ fn prim_fact(op: &PrimOp, args: &[ValId], vals: &[ValFact]) -> ValFact {
             flags,
         } => bs_int_fact(*unit, *flags, args, vals),
         PrimOp::FloatBox => ValFact::Float,
+        PrimOp::IntBitOp(bop) => match bop {
+            crate::ssa::IntBitOp::Band if args.len() == 2 => {
+                bit_binary_fact(0, get(vals, args[0]), get(vals, args[1]))
+            }
+            crate::ssa::IntBitOp::Bor if args.len() == 2 => {
+                bit_binary_fact(1, get(vals, args[0]), get(vals, args[1]))
+            }
+            crate::ssa::IntBitOp::Bxor if args.len() == 2 => {
+                bit_binary_fact(2, get(vals, args[0]), get(vals, args[1]))
+            }
+            crate::ssa::IntBitOp::Bnot if args.len() == 1 => bnot_fact(get(vals, args[0])),
+            crate::ssa::IntBitOp::Shl(k) if args.len() == 1 => shift_fact(
+                get(vals, args[0]),
+                ValFact::SmallInt {
+                    lo: *k as i64,
+                    hi: *k as i64,
+                },
+                true,
+            ),
+            crate::ssa::IntBitOp::Sar(k) if args.len() == 1 => shift_fact(
+                get(vals, args[0]),
+                ValFact::SmallInt {
+                    lo: *k as i64,
+                    hi: *k as i64,
+                },
+                false,
+            ),
+            _ => ValFact::Any,
+        },
         PrimOp::Bif { bif, .. } => match bif {
             // Non-negative fixnums: the size of an object in memory.
             InlineBif::TupleSize | InlineBif::ByteSize | InlineBif::BitSize => {
                 ValFact::SmallInt { lo: 0, hi: FIX_MAX }
             }
             InlineBif::MathSqrt => ValFact::Float,
+            InlineBif::Band if args.len() == 2 => {
+                bit_binary_fact(0, get(vals, args[0]), get(vals, args[1]))
+            }
+            InlineBif::Bor if args.len() == 2 => {
+                bit_binary_fact(1, get(vals, args[0]), get(vals, args[1]))
+            }
+            InlineBif::Bxor if args.len() == 2 => {
+                bit_binary_fact(2, get(vals, args[0]), get(vals, args[1]))
+            }
+            InlineBif::Bnot if args.len() == 1 => bnot_fact(get(vals, args[0])),
+            InlineBif::Bsl if args.len() == 2 => {
+                shift_fact(get(vals, args[0]), get(vals, args[1]), true)
+            }
+            InlineBif::Bsr if args.len() == 2 => {
+                shift_fact(get(vals, args[0]), get(vals, args[1]), false)
+            }
             _ => ValFact::Any,
         },
         _ => ValFact::Any,
@@ -2107,4 +2279,74 @@ fn block_calls_accepted(p: &SsaProgram, blk: &SsaBlock, facts: &Facts) -> bool {
         }
     }
     found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bitwise_interval_edge_cases() {
+        let c = |v: i64| ValFact::SmallInt { lo: v, hi: v };
+        let r = |lo: i64, hi: i64| ValFact::SmallInt { lo, hi };
+
+        // Exact constants including negative two's complement.
+        assert_eq!(bit_binary_fact(0, c(-1), c(0xFF)), c(255));
+        assert_eq!(bit_binary_fact(1, c(-1), c(0xFF)), c(-1));
+        assert_eq!(bit_binary_fact(2, c(-1), c(0xFF)), c(-256));
+
+        // Masking an unknown (possibly negative or bignum) integer with a non-negative mask.
+        assert_eq!(
+            bit_binary_fact(0, ValFact::Any, c(0xFFFF_FFFF)),
+            r(0, 0xFFFF_FFFF)
+        );
+        assert_eq!(
+            bit_binary_fact(0, c(0xFF), ValFact::Any),
+            r(0, 0xFF)
+        );
+        assert_eq!(
+            bit_binary_fact(0, r(-10, 10), r(0, 0xFF)),
+            r(0, 0xFF)
+        );
+        assert_eq!(
+            bit_binary_fact(0, r(-10, -1), r(-5, -1)),
+            FIX_RANGE
+        );
+
+        // Non-negative bor / bxor intervals (fnv1a32 & work_loop pattern).
+        assert_eq!(
+            bit_binary_fact(2, r(0, 0xFFFF_FFFF), r(0, 255)),
+            r(0, 0xFFFF_FFFF)
+        );
+        assert_eq!(
+            bit_binary_fact(1, r(0, 0xFFFF_FFFF), r(4, 15)),
+            r(4, 0xFFFF_FFFF)
+        );
+        assert_eq!(
+            bit_binary_fact(2, r(-1, 5), r(0, 1)),
+            FIX_RANGE
+        );
+
+        // Bitwise NOT across fixnum boundaries.
+        assert_eq!(bnot_fact(c(0)), c(-1));
+        assert_eq!(bnot_fact(c(-1)), c(0));
+        assert_eq!(bnot_fact(c(FIX_MAX)), c(FIX_MIN));
+        assert_eq!(bnot_fact(c(FIX_MIN)), c(FIX_MAX));
+        assert_eq!(bnot_fact(r(0, 255)), r(-256, -1));
+
+        // Shifts: negative operands, negative shift amounts, large shifts, fixnum overflow.
+        assert_eq!(shift_fact(c(-1), c(1), false), c(-1));
+        assert_eq!(shift_fact(c(-1), c(1), true), c(-2));
+        assert_eq!(shift_fact(c(1), c(-1), true), c(0));
+        assert_eq!(shift_fact(c(1), c(-2), false), c(4));
+        assert_eq!(shift_fact(c(-1), c(60), false), c(-1));
+        assert_eq!(shift_fact(c(-1), c(100), false), c(-1));
+        assert_eq!(shift_fact(c(100), c(60), false), c(0));
+        assert_eq!(shift_fact(c(100), c(64), false), c(0));
+        assert_eq!(shift_fact(r(-5, 10), c(64), false), r(-1, 0));
+        assert_eq!(shift_fact(r(0, 0xFFFF_FFFF), c(13), false), r(0, 0x7_FFFF));
+        assert_eq!(shift_fact(c(FIX_MAX), c(1), true), ValFact::Any);
+        assert_eq!(shift_fact(c(FIX_MIN), c(1), true), ValFact::Any);
+        assert_eq!(shift_fact(c(0), c(100), true), c(0));
+    }
 }

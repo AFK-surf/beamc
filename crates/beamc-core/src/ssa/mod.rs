@@ -541,6 +541,23 @@ pub enum InlineBif {
     Bnot,
 }
 
+/// Unboxed 64-bit signed two's-complement bitwise operation on `I64` values.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IntBitOp {
+    /// `[I64, I64]` → `I64`: `lhs & rhs`.
+    Band,
+    /// `[I64, I64]` → `I64`: `lhs | rhs`.
+    Bor,
+    /// `[I64, I64]` → `I64`: `lhs ^ rhs`.
+    Bxor,
+    /// `[I64]` → `I64`: `!src` (`src ^ -1`).
+    Bnot,
+    /// `[I64]` → `I64`: `src << amt` (`amt` in `0..=63`, caller guarantees no signed overflow).
+    Shl(u8),
+    /// `[I64]` → `I64`: arithmetic right shift `src >> amt` (`amt` in `0..=63`).
+    Sar(u8),
+}
+
 /// Binary segment kind for matching and construction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BsKind {
@@ -673,6 +690,9 @@ pub enum PrimOp {
     /// (`cvttsd2si` / `fcvtzs` + a fixnum range check), a bignum (`|x| >= 2^59`) on a cold
     /// path that boxes the float and calls `mod_atom:fun_atom/1` (`erlang:trunc/1`).
     FloatTrunc { mod_atom: u32, fun_atom: u32 },
+    /// Unboxed 64-bit signed two's-complement bitwise operation (`[I64, I64]` or `[I64]` →
+    /// `I64`). Pure, never fails (`fail` must be `None`).
+    IntBitOp(IntBitOp),
     // ---- Inline BIFs ----
     /// `CallBif mod_atom:fun_atom(args)` of an `InlineBif` (rewritten by `opt::fold`): `[args]`
     /// → Term. Inline fast path; any other input calls the BIF itself (`beamrt_apply_mfa`) on

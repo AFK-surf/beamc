@@ -1511,6 +1511,22 @@ pub fn folded_operand(
             }
         }
         SsaInstr::Prim { op: PrimOp::Cmp(c), args, .. } => folded_prim_cmp(consts, *c, args),
+        SsaInstr::Prim {
+            op:
+                PrimOp::IntBitOp(
+                    crate::ssa::IntBitOp::Band
+                    | crate::ssa::IntBitOp::Bor
+                    | crate::ssa::IntBitOp::Bxor,
+                ),
+            args,
+            ..
+        } if args.len() == 2 => match imm32(consts[args[1].0 as usize]) {
+            Some(x) => Some((args[0], x)),
+            None => match imm32(consts[args[0].0 as usize]) {
+                Some(x) => Some((args[1], x)),
+                None => None,
+            },
+        },
         _ => None,
     }
 }
@@ -5606,6 +5622,87 @@ fn emit_bif_bitwise_not(
     Ok(())
 }
 
+fn sel_int_bitop(
+    s: &mut Sel,
+    dsts: &[ValId],
+    bop: crate::ssa::IntBitOp,
+    args: &[ValId],
+    fail: Option<BlockId>,
+) -> Result<(), CompileError> {
+    require(fail.is_none(), "IntBitOp has no exception edge")?;
+    require(dsts.len() == 1, "IntBitOp result arity")?;
+    let dst = dsts[0];
+    require(vtype(s, dst) == ValType::I64, "IntBitOp result must be I64")?;
+    let s0 = s.ri.s0;
+    let s1 = s.ri.s1;
+    match bop {
+        crate::ssa::IntBitOp::Band
+        | crate::ssa::IntBitOp::Bor
+        | crate::ssa::IntBitOp::Bxor => {
+            require(args.len() == 2, "binary IntBitOp arity")?;
+            let (lhs, rhs) = (args[0], args[1]);
+            require(
+                vtype(s, lhs) == ValType::I64 && vtype(s, rhs) == ValType::I64,
+                "IntBitOp operands must be I64",
+            )?;
+            let alu = match bop {
+                crate::ssa::IntBitOp::Band => AluOp::And,
+                crate::ssa::IntBitOp::Bor => AluOp::Or,
+                _ => AluOp::Xor,
+            };
+            let dloc = vloc(s, dst)?;
+            if let Some(imm) = imm32(s.plan.consts[rhs.0 as usize]) {
+                let work = location_register_or(dloc, s1);
+                get_into(s, lhs, work)?;
+                emit(s, MachOp::AluRI { op: alu, dst: work, imm });
+                return put(s, dst, work);
+            }
+            if let Some(imm) = imm32(s.plan.consts[lhs.0 as usize]) {
+                let work = location_register_or(dloc, s1);
+                get_into(s, rhs, work)?;
+                emit(s, MachOp::AluRI { op: alu, dst: work, imm });
+                return put(s, dst, work);
+            }
+            let rloc = vloc(s, rhs)?;
+            if let (MLoc::Reg(d), MLoc::Reg(r)) = (dloc, rloc) {
+                if d == r && lhs != rhs {
+                    let lb = get(s, lhs, s0)?;
+                    emit(s, MachOp::AluRR { op: alu, dst: d, src: lb });
+                    return Ok(());
+                }
+            }
+            let work = arithmetic_work_reg(dloc, rloc, lhs == rhs, s1);
+            get_into(s, lhs, work)?;
+            let rb = get(s, rhs, s0)?;
+            emit(s, MachOp::AluRR { op: alu, dst: work, src: rb });
+            put(s, dst, work)
+        }
+        crate::ssa::IntBitOp::Bnot => {
+            require(args.len() == 1, "Bnot arity")?;
+            require(vtype(s, args[0]) == ValType::I64, "Bnot operand must be I64")?;
+            let d = dst_reg(s, dst, s0)?;
+            get_into(s, args[0], d)?;
+            emit(s, MachOp::AluRI { op: AluOp::Xor, dst: d, imm: -1 });
+            put(s, dst, d)
+        }
+        crate::ssa::IntBitOp::Shl(amt) | crate::ssa::IntBitOp::Sar(amt) => {
+            require(args.len() == 1, "shift IntBitOp arity")?;
+            require(vtype(s, args[0]) == ValType::I64, "shift operand must be I64")?;
+            require(amt <= 63, "IntBitOp shift out of range")?;
+            let d = dst_reg(s, dst, s0)?;
+            get_into(s, args[0], d)?;
+            if amt > 0 {
+                let sop = match bop {
+                    crate::ssa::IntBitOp::Shl(_) => ShiftOp::Shl,
+                    _ => ShiftOp::Sar,
+                };
+                emit(s, MachOp::Shift { op: sop, dst: d, amt });
+            }
+            put(s, dst, d)
+        }
+    }
+}
+
 fn emit_bif_bit_shift(
     s: &mut Sel,
     bif: InlineBif,
@@ -6195,6 +6292,7 @@ fn sel_prim(
         PrimOp::FloatTrunc { mod_atom, fun_atom } => {
             return sel_float_trunc(s, dsts, *mod_atom, *fun_atom, args, fail)
         }
+        PrimOp::IntBitOp(bop) => return sel_int_bitop(s, dsts, *bop, args, fail),
         _ => {}
     }
     let class = prim_class(&s.plan.consts, op, args);
@@ -9690,7 +9788,8 @@ fn prim_is_bounded_leaf(consts: &[Option<u64>], op: &PrimOp, args: &[ValId]) -> 
         | PrimOp::FloatArith(_)
         | PrimOp::FloatArithUnchecked(_)
         | PrimOp::FloatFromTerm
-        | PrimOp::FloatCmp(_) => true,
+        | PrimOp::FloatCmp(_)
+        | PrimOp::IntBitOp(_) => true,
         PrimOp::Cmp(CmpOp::EqExact | CmpOp::NeExact) => {
             args.len() == 2
                 && (term_immediate(consts, args[0]).is_some()
@@ -10521,6 +10620,11 @@ fn instr_nothrow(nf: usize, nt: &[bool], f: &SsaFunction, i: &SsaInstr) -> bool 
             is_i64(&f.val_types[dst.0 as usize])
         }
         SsaInstr::CmpEq { lhs, .. } | SsaInstr::CmpLt { lhs, .. } => is_i64(&f.val_types[lhs.0 as usize]),
+        SsaInstr::Prim {
+            op: PrimOp::IntBitOp(_),
+            fail: None,
+            ..
+        } => true,
         SsaInstr::CallDirect { callee, .. } => {
             let c = callee.0 as usize;
             c < nf && nt[c]
@@ -10685,6 +10789,11 @@ fn instr_nothrow_local(f: &SsaFunction, i: &SsaInstr) -> bool {
             is_i64(&f.val_types[dst.0 as usize])
         }
         SsaInstr::CmpEq { lhs, .. } | SsaInstr::CmpLt { lhs, .. } => is_i64(&f.val_types[lhs.0 as usize]),
+        SsaInstr::Prim {
+            op: PrimOp::IntBitOp(_),
+            fail: None,
+            ..
+        } => true,
         _ => false,
     }
 }
