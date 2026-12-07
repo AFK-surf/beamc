@@ -18,6 +18,10 @@ structure ResultAllocation (before after : Functions) (gi : Usize) (arity : Nat)
   count : ids.val.length = arity
   blocks : ∀ j : Nat, (after.val[j]?).map ssa.SsaFunction.blocks = (before.val[j]?).map ssa.SsaFunction.blocks
   other : ∀ j : Nat, j ≠ gi.val → after.val[j]? = before.val[j]?
+  extended : ∀ fn, before.val[gi.val]? = some fn → ∃ fn', after.val[gi.val]? = some fn' ∧
+    fn' = { fn with val_types := fn'.val_types } ∧
+    fn'.val_types.val = fn.val_types.val ++ List.replicate ids.val.length .Term ∧
+    ∀ (j : Nat) id, ids.val[j]? = some id → id.val = (fn.val_types.val.length + j) % 2 ^ 32
 
 /-- The production result allocation changes the selected caller's value
 types and facts, preserving the located instruction until replacement. -/
@@ -53,7 +57,8 @@ theorem allocate_results {before after : Functions} {facts updated : opt.facts.F
         have count := increment_count inc
         obtain ⟨curAt, rfl⟩ := open_row opened
         have keeps := (InlineValues.allocate_shape allocated).2.1
-        refine ⟨by scalar_tac, ⟨by simp [push_ok _ _ _ pushed, prior.count, count], ?_, ?_⟩⟩
+        have shape := InlineValues.allocate_shape allocated
+        refine ⟨by scalar_tac, ⟨by simp [push_ok _ _ _ pushed, prior.count, count], ?_, ?_, ?_⟩⟩
         · intro j
           rw [alloc.vec.Vec.set_val_eq]
           by_cases same : j = gi.val
@@ -65,8 +70,43 @@ theorem allocate_results {before after : Functions} {facts updated : opt.facts.F
         · intro j other
           rw [alloc.vec.Vec.set_val_eq, List.getElem?_set_ne other.symm]
           exact prior.other j other
+        · intro fn0 at0
+          obtain ⟨fn', at', header, types, ids⟩ := prior.extended fn0 at0
+          rw [at'] at curAt
+          cases Option.some.inj curAt
+          refine ⟨changed, ?_, ?_, ?_, ?_⟩
+          · rw [alloc.vec.Vec.set_val_eq, List.getElem?_set_self (List.getElem?_eq_some_iff.mp at').1]
+          · have freshShape : changed = { cur with val_types := changed.val_types } := by
+              unfold opt.rewrite.new_val at allocated
+              obtain ⟨_, _, allocated⟩ := (bind_eq_ok _ _ _).mp allocated
+              obtain ⟨_, _, allocated⟩ := (bind_eq_ok _ _ _).mp allocated
+              obtain ⟨_, _, allocated⟩ := (bind_eq_ok _ _ _).mp allocated
+              cases Result.ok_injective allocated
+              rfl
+            rw [freshShape, header]
+          · rw [shape.2.2, types, push_ok _ _ _ pushed]
+            simp [List.replicate_succ']
+          · intro j id found
+            rw [push_ok _ _ _ pushed] at found
+            rw [List.getElem?_append] at found
+            split at found
+            · exact ids j id found
+            · rename_i beyond
+              rw [List.getElem?_singleton] at found
+              split at found
+              · cases Option.some.inj found
+                rw [shape.1, UScalar.cast_val_eq]
+                have lenEq : cur.val_types.val.length = fn0.val_types.val.length + values.val.length := by
+                  rw [types]; simp
+                simp only [alloc.vec.Vec.len_val]
+                have hj : j = values.val.length := by omega
+                subst hj
+                exact congrArg (· % 2 ^ 32) lenEq
+              · cases found
       · cases Result.ok_injective advance
-  · exact ⟨by scalar_tac, ⟨rfl, fun _ => rfl, fun _ _ => rfl⟩⟩
+  · refine ⟨by scalar_tac, ⟨rfl, fun _ => rfl, fun _ _ => rfl, fun fn at_ => ⟨fn, at_, rfl, ?_, ?_⟩⟩⟩
+    · simp [alloc.vec.Vec.with_capacity]
+    · simp [alloc.vec.Vec.with_capacity]
 
 /-- Evidence for one actual re-located caller edit. The replacement keeps
 arguments and exception target, and the extracted pass applies its own
@@ -92,6 +132,8 @@ structure CallEdit (before after : Functions) (gi fi wid : Usize) (arity : U32) 
   replaced : Blocks
   replacedAt : ∃ row, replaced.val[block.val]? = some row ∧
     row.instrs.val[index.val]? = some (.CallDirect results (UScalar.cast .U32 wid) args fail)
+  replacedShape : replaced = current.blocks.set block
+    { old with instrs := old.instrs.set index (.CallDirect results (UScalar.cast .U32 wid) args fail) }
   substBefore : Values
   initialSubst : opt.rewrite.identity_subst current.val_types.len = ok substBefore
   filtered : Blocks
@@ -189,6 +231,7 @@ theorem call_iteration {gi fi wid i : Usize} {arity n : U32}
         currentAt := fnAt
         replaced := putRow { oldRow with instrs := putInstr (.CallDirect results (UScalar.cast .U32 wid) args fail) }
         replacedAt := ?_
+        replacedShape := by rw [(open_row openedRow).2, (open_row openedInstr).2]
         substBefore := initialSubst
         initialSubst := identity
         filtered := filtered
@@ -234,5 +277,45 @@ theorem rewrite_calls_other {p q : ssa.SsaProgram} {facts updated : opt.facts.Fa
     exact unchanged ▸ prior
   · rintro ⟨fs', fx', n', i'⟩ advance
     exact ((call_iteration advance).other other).trans prior
+
+/-- A finite sequence of single-call edits, none of them in the wrapper. -/
+inductive CallChain (fi wid : Usize) (arity : U32) : Functions → Functions → Prop where
+  | refl (fs : Functions) : CallChain fi wid arity fs fs
+  | tail {a b c : Functions} {gi : Usize} : CallChain fi wid arity a b → CallIteration b c gi fi wid arity →
+      gi.val ≠ fi.val → CallChain fi wid arity a c
+
+theorem CallChain.trans {fi wid : Usize} {arity : U32} {a b c : Functions}
+    (first : CallChain fi wid arity a b) (second : CallChain fi wid arity b c) : CallChain fi wid arity a c := by
+  induction second with
+  | refl => exact first
+  | tail _ edit other ih => exact .tail ih edit other
+
+/-- Every edit of a chain keeps the wrapper row. -/
+theorem CallChain.wrapper {fi wid : Usize} {arity : U32} {a b : Functions} (chain : CallChain fi wid arity a b) :
+    b.val[fi.val]? = a.val[fi.val]? := by
+  induction chain with
+  | refl => rfl
+  | tail _ edit other ih => exact (edit.other (Ne.symm other)).trans ih
+
+/-- **The call scan of one caller is a chain of single-call edits.** -/
+theorem rewrite_calls_chain {p q : ssa.SsaProgram} {facts updated : opt.facts.Facts}
+    {gi fi wid : Usize} {arity count : U32} (other : gi.val ≠ fi.val)
+    (run : opt.sroa.rewrite_calls p facts gi fi wid arity = ok (count, q, updated)) :
+    CallChain fi wid arity p.functions q.functions := by
+  simp only [opt.sroa.rewrite_calls] at run
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨sites, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨⟨output, _, _⟩, rewritten, run⟩ := (bind_eq_ok _ _ _).mp run
+  cases Result.ok_injective run
+  unfold opt.sroa.rewrite_calls_loop1 at rewritten
+  refine loop_partial _ (fun (fs, _, _, _) => CallChain fi wid arity p.functions fs)
+    (fun (fs, _, _) => CallChain fi wid arity p.functions fs) ?_ _ (.refl _) _ rewritten
+  rintro ⟨fs, fx, n, i⟩ prior
+  constructor
+  · rintro ⟨out, _, _⟩ stop
+    have unchanged : out = fs := call_iteration stop
+    exact unchanged ▸ prior
+  · rintro ⟨fs', fx', n', i'⟩ advance
+    exact .tail prior (call_iteration advance) other
 
 end BeamcProofs.Opt.Extracted.Sroa
