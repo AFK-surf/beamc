@@ -235,6 +235,7 @@ import BeamcProofs.Opt.Extracted.UnboxIntsInstrSite
 import BeamcProofs.Opt.Extracted.UnboxIntsDriver
 import BeamcProofs.Opt.Extracted.UnboxIntsVerifyBridge
 import BeamcProofs.Opt.Extracted.UnboxIntsVerifyWitness
+import BeamcProofs.Opt.Extracted.UnboxIntsBranchStage
 import BeamcProofs.Opt.Extracted.UnboxIntsWitness
 import BeamcProofs.Opt.Extracted.EscapeLastSend
 import BeamcProofs.Opt.Extracted.EscapeRefinement

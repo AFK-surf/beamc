@@ -51,13 +51,13 @@ variable {World : Type}
   {p q : ssa.SsaProgram} {fi : Usize} {facts updated : opt.facts.Facts} {count : U32}
   {external : Exports} {source target : Program}
   {edit : IntRewrite p q fi facts updated count}
-  {hpwf : UnboxIntsProgramWf p fi facts external}
+  {hpwf : UnboxIntsProgramCoreWf p fi facts external}
   {hsrc : CoreToFullSsa.program p external = some source}
   {htgt : CoreToFullSsa.program q external = some target}
 
 theorem intStep_stuck (runtime : Runtime World) (env : UnboxIntsEnv edit hpwf hsrc htgt)
     {s t : State World} (hstuck : FullSsa.step runtime target t = .stuck) :
-    IntRankedStep runtime source target (env.UnboxIntsRel) (env.unboxIntsRank) s t :=
+    IntRankedStep runtime source target (env.UnboxIntsRel runtime) (env.unboxIntsRank) s t :=
   ⟨by rw [hstuck]; trivial, fun hstep => by rw [hstuck] at hstep; cases hstep⟩
 
 theorem intStep_done (runtime : Runtime World) (env : UnboxIntsEnv edit hpwf hsrc htgt)
@@ -65,7 +65,7 @@ theorem intStep_done (runtime : Runtime World) (env : UnboxIntsEnv edit hpwf hsr
     (hS : FullSsa.step runtime source s = .done trS final)
     (hT : FullSsa.step runtime target t = .done trT final)
     (hobs : eraseRuntimeEvents trS = eraseRuntimeEvents trT) :
-    IntRankedStep runtime source target (env.UnboxIntsRel) (env.unboxIntsRank) s t :=
+    IntRankedStep runtime source target (env.UnboxIntsRel runtime) (env.unboxIntsRank) s t :=
   ⟨by rw [hT]; exact ⟨[], trS, s, .refl s, hS, by simpa only [List.nil_append] using hobs⟩,
    fun hstep => by rw [hT] at hstep; cases hstep⟩
 
@@ -74,8 +74,8 @@ theorem intStep_one (runtime : Runtime World) (env : UnboxIntsEnv edit hpwf hsrc
     (hS : FullSsa.step runtime source s = .next trS s')
     (hT : FullSsa.step runtime target t = .next trT t')
     (hobs : eraseRuntimeEvents trS = eraseRuntimeEvents trT)
-    (hrel : env.UnboxIntsRel s' t') :
-    IntRankedStep runtime source target (env.UnboxIntsRel) (env.unboxIntsRank) s t :=
+    (hrel : env.UnboxIntsRel runtime s' t') :
+    IntRankedStep runtime source target (env.UnboxIntsRel runtime) (env.unboxIntsRank) s t :=
   ⟨by rw [hT]; exact ⟨trS ++ [], s', .next hS (.refl _), by simpa only [List.append_nil] using hobs, hrel⟩,
    fun hstep => by
      rw [hT, TracedStep.next.injEq] at hstep
@@ -87,9 +87,9 @@ theorem intStep_targetSilent (runtime : Runtime World) (env : UnboxIntsEnv edit 
     {s t t' : State World} {trT : Trace}
     (hT : FullSsa.step runtime target t = .next trT t')
     (hobs : eraseRuntimeEvents trT = [])
-    (hrel : env.UnboxIntsRel s t')
+    (hrel : env.UnboxIntsRel runtime s t')
     (hrank : env.unboxIntsRank t' s < env.unboxIntsRank t s) :
-    IntRankedStep runtime source target (env.UnboxIntsRel) (env.unboxIntsRank) s t :=
+    IntRankedStep runtime source target (env.UnboxIntsRel runtime) (env.unboxIntsRank) s t :=
   ⟨by rw [hT]; exact ⟨[], s, .refl s, by rw [hobs]; rfl, hrel⟩,
    fun hstep => by
      rw [hT, TracedStep.next.injEq] at hstep
@@ -149,10 +149,11 @@ theorem unboxIntsRegs_write_plain_list (env : UnboxIntsEnv edit hpwf hsrc htgt)
     (hdsSub : ∀ d ∈ ds, d ∈ verifierDestinations ins)
     (hdsPlain : ∀ d ∈ ds, d.val < edit.analysis.original.val_types.val.length ∧
       ¬ Known edit.analysis.live d)
-    (hi64List : ∀ d v, (d, v) ∈ ds.zip vals → ∀ a : Int64, v = .i64 a →
-      ∀ vf lo hi, opt.facts.Facts.val facts fi d = ok vf →
-        opt.facts.int_range vf = ok (some (lo, hi)) →
-        lo.val ≤ a.toInt ∧ a.toInt ≤ hi.val)
+    (hi64List : ∀ ind, env.factsInd = some ind →
+      ∀ d v, (d, v) ∈ ds.zip vals → ∀ a : Int64, v = .i64 a →
+        ∀ vf lo hi, opt.facts.Facts.val facts fi d = ok vf →
+          opt.facts.int_range vf = ok (some (lo, hi)) →
+          lo.val ≤ a.toInt ∧ a.toInt ≤ hi.val)
     (hregs : env.UnboxIntsRegs b pos rS rT) :
     env.UnboxIntsRegs b (pos + 1)
       (writeArguments rS ((ds.map (CoreToFullSsa.slot env.entry)).zip vals))
@@ -168,10 +169,11 @@ theorem unboxIntsRegs_write_plain_list (env : UnboxIntsEnv edit hpwf hsrc htgt)
       d ∈ verifierDestinations ins →
       d.val < edit.analysis.original.val_types.val.length →
       ¬ Known edit.analysis.live d →
-      (∀ a : Int64, v = .i64 a →
-        ∀ vf lo hi, opt.facts.Facts.val facts fi d = ok vf →
-          opt.facts.int_range vf = ok (some (lo, hi)) →
-          lo.val ≤ a.toInt ∧ a.toInt ≤ hi.val) →
+      (∀ ind, env.factsInd = some ind →
+        ∀ a : Int64, v = .i64 a →
+          ∀ vf lo hi, opt.facts.Facts.val facts fi d = ok vf →
+            opt.facts.int_range vf = ok (some (lo, hi)) →
+            lo.val ≤ a.toInt ∧ a.toInt ≤ hi.val) →
       env.UnboxIntsRegs b (pos + 1) sR tR →
       env.UnboxIntsRegs b (pos + 1)
         (sR.write (CoreToFullSsa.slot env.entry d) v)
@@ -194,7 +196,7 @@ theorem unboxIntsRegs_write_plain_list (env : UnboxIntsEnv edit hpwf hsrc htgt)
       have hbd := env.boxDef_of_kind_box hwLt hkBox
       have hrawNotIn := (env.dom.step_nonbox_kill b pos blk ins w raw hblk hins hregs.reach hbd (hnoBox w raw) hav).2
       exact hrawNotIn (slot_inj hentryNodup heq ▸ hdIn)
-    refine ⟨hr.reach, hr.exec, ?_, ?_, ?_, ?_, ?_⟩
+    refine ⟨hr.reach, ?_, ?_, ?_, ?_⟩
     · intro s hs
       by_cases hsd : s = CoreToFullSsa.slot env.entry d
       · subst hsd; simp [RegFile.write]
@@ -205,28 +207,31 @@ theorem unboxIntsRegs_write_plain_list (env : UnboxIntsEnv edit hpwf hsrc htgt)
     · intro w raw hkn hkBox hav
       simp [RegFile.write, Ne.symm (hrawNeBox w raw hkn hkBox hav), Ne.symm (hwNe w hkn)]
       exact hr.boxShadowInv w raw hkn hkBox hav
-    · intro w raw a hkn hraw hav ht
-      obtain ⟨hwLt, k, hkAt, _⟩ := env.known_kind hkn
-      cases k with
-      | Box r =>
-        have hrEq : raw = r := Option.some.inj (hraw.symm.trans (env.shadow_of_known_box hkn hkAt))
-        subst hrEq
-        simp [RegFile.write, Ne.symm (hrawNeBox w raw hkn hkAt (hav raw hkAt))] at ht
-        exact hr.rangeInv w raw a hkn hraw hav ht
-      | No | Const _ | Arith _ _ _ | Param =>
-        have hnb : ∀ r, edit.analysis.kinds.val[w.val]? ≠ some (.Box r) := by
-          intro r h; rw [hkAt] at h; cases h
-        simp [RegFile.write, Ne.symm (hslotNe w raw hkn hnb hraw)] at ht
-        exact hr.rangeInv w raw a hkn hraw hav ht
-    · intro w a hs vf lo hi hvf hrg
-      by_cases hwd : w = d
-      · subst hwd
-        simp [RegFile.write] at hs
-        exact hi64V a hs vf lo hi hvf hrg
-      · have hne : CoreToFullSsa.slot env.entry w ≠ CoreToFullSsa.slot env.entry d :=
-          fun h => hwd (slot_inj hentryNodup h)
-        simp [RegFile.write, Ne.symm hne] at hs
-        exact hr.i64RangeInv w a hs vf lo hi hvf hrg
+    · intro ind hind
+      have hsf := hr.staticFacts ind hind
+      refine ⟨hsf.exec, ?_, ?_⟩
+      · intro w raw a hkn hraw hav ht
+        obtain ⟨hwLt, k, hkAt, _⟩ := env.known_kind hkn
+        cases k with
+        | Box r =>
+          have hrEq : raw = r := Option.some.inj (hraw.symm.trans (env.shadow_of_known_box hkn hkAt))
+          subst hrEq
+          simp [RegFile.write, Ne.symm (hrawNeBox w raw hkn hkAt (hav raw hkAt))] at ht
+          exact hsf.rangeInv w raw a hkn hraw hav ht
+        | No | Const _ | Arith _ _ _ | Param =>
+          have hnb : ∀ r, edit.analysis.kinds.val[w.val]? ≠ some (.Box r) := by
+            intro r h; rw [hkAt] at h; cases h
+          simp [RegFile.write, Ne.symm (hslotNe w raw hkn hnb hraw)] at ht
+          exact hsf.rangeInv w raw a hkn hraw hav ht
+      · intro w a hs vf lo hi hvf hrg
+        by_cases hwd : w = d
+        · subst hwd
+          simp [RegFile.write] at hs
+          exact hi64V ind hind a hs vf lo hi hvf hrg
+        · have hne : CoreToFullSsa.slot env.entry w ≠ CoreToFullSsa.slot env.entry d :=
+            fun h => hwd (slot_inj hentryNodup h)
+          simp [RegFile.write, Ne.symm hne] at hs
+          exact hsf.i64RangeInv w a hs vf lo hi hvf hrg
   clear hregs
   induction ds generalizing vals rS rT with
   | nil => simpa [writeArguments] using hbase
@@ -237,10 +242,15 @@ theorem unboxIntsRegs_write_plain_list (env : UnboxIntsEnv edit hpwf hsrc htgt)
       simp only [List.map_cons, List.zip_cons_cons, writeArguments]
       have hdIn := hdsSub d (List.mem_cons_self ..)
       have ⟨hdLt, hdNotKn⟩ := hdsPlain d (List.mem_cons_self ..)
-      have hd64 := hi64List d val (List.mem_cons_self ..)
+      have hd64 : ∀ ind, env.factsInd = some ind →
+          ∀ a : Int64, val = .i64 a →
+            ∀ vf lo hi, opt.facts.Facts.val facts fi d = ok vf →
+              opt.facts.int_range vf = ok (some (lo, hi)) →
+              lo.val ≤ a.toInt ∧ a.toInt ≤ hi.val :=
+        fun ind hind => hi64List ind hind d val (List.mem_cons_self ..)
       exact ih (fun x hx => hdsSub x (List.mem_cons_of_mem d hx))
         (fun x hx => hdsPlain x (List.mem_cons_of_mem d hx))
-        (fun x v hxv => hi64List x v (List.mem_cons_of_mem (d, val) hxv))
+        (fun ind hind x v hxv => hi64List ind hind x v (List.mem_cons_of_mem (d, val) hxv))
         (hwrite1 hdIn hdLt hdNotKn hd64 hbase)
 
 /-- `bindResults` agrees with `writeArguments (zip reps results)`. -/
@@ -387,12 +397,13 @@ private theorem writeMany_of_length (ks : List Nat) (vs : List FullVal) (r : Reg
 
 /-- Returning a list of values `vals` to matched stacks preserves `UnboxIntsRel` / produces `.done`. -/
 theorem unboxInts_return_step (runtime : Runtime World) (env : UnboxIntsEnv edit hpwf hsrc htgt)
-    {s s1 t t1 : State World} (hrel : env.UnboxIntsRel s1 t1)
+    {s s1 t t1 : State World} (hsReach : ProgramReachable runtime source s)
+    (hstk : List.Forall₂ (env.UnboxIntsContRel) s1.stack t1.stack)
+    (hproc : t1.process = s1.process)
     {vals : List FullVal} {tr : Trace}
     (hS : FullSsa.step runtime source s = (returnValues s1 vals).prepend tr)
     (hT : FullSsa.step runtime target t = (returnValues t1 vals).prepend tr) :
-    IntRankedStep runtime source target env.UnboxIntsRel env.unboxIntsRank s t := by
-  rcases hrel with ⟨_, hstk, hproc⟩
+    IntRankedStep runtime source target (env.UnboxIntsRel runtime) env.unboxIntsRank s t := by
   rcases s1 with ⟨fS1, stkS1, procS1⟩; rcases t1 with ⟨fT1, stkT1, procT1⟩
   dsimp only at hstk hproc hS hT
   cases hstk with
@@ -427,7 +438,7 @@ theorem unboxInts_return_step (runtime : Runtime World) (env : UnboxIntsEnv edit
         simp only [hT, hbr, TracedStep.prepend]
       | some regs' =>
         simp only [hbr, TracedStep.prepend] at hS hT
-        refine intStep_one runtime env hS hT rfl ⟨?_, htail, hproc⟩
+        refine intStep_one runtime env hS hT rfl ⟨?_, htail, hproc, hsReach.next hS⟩
         exact UnboxIntsEnv.UnboxIntsFrameRel.external
           ⟨hca.frame.location, fun r r' hr => by cases Option.some.inj hr; rfl,
            hca.frame.sourceHandlers, hca.frame.targetHandlers,
@@ -472,21 +483,24 @@ theorem unboxInts_return_step (runtime : Runtime World) (env : UnboxIntsEnv edit
           rw [hrTEq]
           exact unboxIntsRegs_write_plain_list env hold hins hnoBox hdsSub
             (fun d hd => hdsPlain d (hdsSub d hd))
-            (fun d _ hmem _ _ vf lo hi hvf hrg => False.elim <|
-              env.factsInd.i64OtherNoRange b oldBlk ins hold hregs.exec (List.mem_of_getElem? hins)
+            (fun ind hind d _ hmem _ _ vf lo hi hvf hrg => False.elim <|
+              ind.i64OtherNoRange b oldBlk ins hold (hregs.staticFacts ind hind).exec (List.mem_of_getElem? hins)
                 hnoConst hnoUnbox hnoBox (fun op d' l' r' heq _ => hnoArith op d' l' r' heq)
                 d (hdsSub d (List.of_mem_zip hmem).1) vf lo hi hvf hrg) hregs
         have hposLt : pos < oldBlk.instrs.val.length := (List.getElem?_eq_some_iff.mp hins).1
         have hoffNext : intTargetOffset hbm.boxes hbm.chunks (pos + 1) =
             intTargetOffset hbm.boxes hbm.chunks pos + 1 := by
           rw [intTargetOffset_succ hch]; rfl
-        refine intStep_one runtime env hS hT rfl ⟨?_, htail, hproc⟩
+        refine intStep_one runtime env hS hT rfl ⟨?_, htail, hproc, hsReach.next hS⟩
         exact UnboxIntsEnv.UnboxIntsFrameRel.aligned b (pos + 1) oldBlk midBlk newBlk hbm htr
           hmodS hmodT hold hmid hnew (by omega) hpcS (by rw [hoffNext]; exact hpcT) hregs' hhsS hhsT hcS hcT
 
 /-- Invoking an export (`invokeExport`) from matched states preserves `UnboxIntsRel`. -/
 theorem unboxInts_invokeExport_step (runtime : Runtime World) (env : UnboxIntsEnv edit hpwf hsrc htgt)
-    {s s1 t t1 : State World} (hrel1 : env.UnboxIntsRel s1 t1)
+    {s s1 t t1 : State World} (hsReach : ProgramReachable runtime source s)
+    (hframe1 : env.UnboxIntsFrameRel s1.frame t1.frame)
+    (hstk1 : List.Forall₂ (env.UnboxIntsContRel) s1.stack t1.stack)
+    (hproc1 : t1.process = s1.process)
     {cm cn : Nat} {vals : List FullVal} {mode : CallMode} {tr : Trace}
     (hmodEq : s1.currentModule = t1.currentModule)
     (hS : FullSsa.step runtime source s = (invokeExport runtime source.exports s1 cm cn vals mode).prepend tr)
@@ -503,9 +517,9 @@ theorem unboxInts_invokeExport_step (runtime : Runtime World) (env : UnboxIntsEn
         | [d] => env.UnboxIntsFrameRel (s1.advance.withRegs (s1.frame.regs.write d val)).frame
             (t1.advance.withRegs (t1.frame.regs.write d val)).frame
         | _ => True) :
-    IntRankedStep runtime source target env.UnboxIntsRel env.unboxIntsRank s t := by
-  have ⟨hhsS1, hhsT1⟩ := unboxIntsFrameRel_handlers env hrel1.frame
-  have ⟨hstkS1, hstkT1⟩ := unboxIntsStack_handlers env hrel1.stack
+    IntRankedStep runtime source target (env.UnboxIntsRel runtime) env.unboxIntsRank s t := by
+  have ⟨hhsS1, hhsT1⟩ := unboxIntsFrameRel_handlers env hframe1
+  have ⟨hstkS1, hstkT1⟩ := unboxIntsStack_handlers env hstk1
   have hretImport : ∀ (val : FullVal) (proc' : Process World) (trImp : Trace),
       FullSsa.step runtime source s = (match mode with
         | .tail => returnValues { s1 with process := proc' } [val]
@@ -519,16 +533,16 @@ theorem unboxInts_invokeExport_step (runtime : Runtime World) (env : UnboxIntsEn
         | .keepMany dsts => match dsts with
           | [d] => .next [] ({ t1 with process := proc' }.advance.withRegs (t1.frame.regs.write d val))
           | _ => .stuck).prepend (tr ++ trImp) →
-      IntRankedStep runtime source target env.UnboxIntsRel env.unboxIntsRank s t := by
+      IntRankedStep runtime source target (env.UnboxIntsRel runtime) env.unboxIntsRank s t := by
     intro val proc' trImp hS' hT'
     cases mode with
     | tail =>
-      exact unboxInts_return_step runtime env
+      exact unboxInts_return_step runtime env hsReach
         (s1 := { s1 with process := proc' }) (t1 := { t1 with process := proc' })
-        ⟨hrel1.frame, hrel1.stack, rfl⟩ hS' hT'
+        hstk1 rfl hS' hT'
     | keep d =>
       simp only [TracedStep.prepend] at hS' hT'
-      exact intStep_one runtime env hS' hT' rfl ⟨hret1 val, hrel1.stack, rfl⟩
+      exact intStep_one runtime env hS' hT' rfl ⟨hret1 val, hstk1, rfl, hsReach.next hS'⟩
     | keepMany dsts =>
       cases dsts with
       | nil => apply intStep_stuck runtime env; simp only [hT', TracedStep.prepend]
@@ -536,7 +550,7 @@ theorem unboxInts_invokeExport_step (runtime : Runtime World) (env : UnboxIntsEn
         cases drest with
         | nil =>
           simp only [TracedStep.prepend] at hS' hT'
-          exact intStep_one runtime env hS' hT' rfl ⟨hret1 val, hrel1.stack, rfl⟩
+          exact intStep_one runtime env hS' hT' rfl ⟨hret1 val, hstk1, rfl, hsReach.next hS'⟩
         | cons _ _ => apply intStep_stuck runtime env; simp only [hT', TracedStep.prepend]
   have hpreC : ∀ (tr1 tr2 : Trace) (st : TracedStep (State World)),
       (st.prepend tr2).prepend tr1 = st.prepend (tr1 ++ tr2) := by
@@ -554,11 +568,11 @@ theorem unboxInts_invokeExport_step (runtime : Runtime World) (env : UnboxIntsEn
       have hfnF := unboxInts_entry_ext_frame env (sp := ⟨cm, pc⟩) (tp := ⟨cm, pc⟩) (args := vals)
         ⟨rfl, Or.inl ⟨hneMod, rfl⟩⟩
       cases mode with
-      | tail => exact intStep_one runtime env hS hT rfl ⟨hfnF, hrel1.stack, hrel1.proc⟩
-      | keep d => exact intStep_one runtime env hS hT rfl ⟨hfnF, .cons hcont hrel1.stack, hrel1.proc⟩
-      | keepMany dsts => exact intStep_one runtime env hS hT rfl ⟨hfnF, .cons hcont hrel1.stack, hrel1.proc⟩
+      | tail => exact intStep_one runtime env hS hT rfl ⟨hfnF, hstk1, hproc1, hsReach.next hS⟩
+      | keep d => exact intStep_one runtime env hS hT rfl ⟨hfnF, .cons hcont hstk1, hproc1, hsReach.next hS⟩
+      | keepMany dsts => exact intStep_one runtime env hS hT rfl ⟨hfnF, .cons hcont hstk1, hproc1, hsReach.next hS⟩
     | builtin =>
-      simp only [hev, ← hrel1.proc, hmodEq] at hS
+      simp only [hev, ← hproc1, hmodEq] at hS
       simp only [hev] at hT
       rcases hcall : runtime.callBif t1.process t1.currentModule cm cn vals with ⟨outcome, proc', ev⟩
       rw [hcall] at hS hT
@@ -635,9 +649,9 @@ theorem unboxInts_invokeExport_step (runtime : Runtime World) (env : UnboxIntsEn
             (lenBefore := env.lenS) (lenAfter := env.lenT) cm pcS hdisj
           exact unboxInts_entry_ext_frame env (by simpa only [UnboxIntsEnv.extLayout, Bsm.hoistRelocPc] using hpts)
       cases mode with
-      | tail => exact intStep_one runtime env hS hT rfl ⟨hfnF, hrel1.stack, hrel1.proc⟩
-      | keep d => exact intStep_one runtime env hS hT rfl ⟨hfnF, .cons hcont hrel1.stack, hrel1.proc⟩
-      | keepMany dsts => exact intStep_one runtime env hS hT rfl ⟨hfnF, .cons hcont hrel1.stack, hrel1.proc⟩
+      | tail => exact intStep_one runtime env hS hT rfl ⟨hfnF, hstk1, hproc1, hsReach.next hS⟩
+      | keep d => exact intStep_one runtime env hS hT rfl ⟨hfnF, .cons hcont hstk1, hproc1, hsReach.next hS⟩
+      | keepMany dsts => exact intStep_one runtime env hS hT rfl ⟨hfnF, .cons hcont hstk1, hproc1, hsReach.next hS⟩
     | undefined =>
       have htE : target.exports cm cn vals.length = .undefined := hundef.mp hsE
       simp only [invokeExport, hsE] at hS; simp only [invokeExport, htE] at hT
@@ -708,7 +722,7 @@ theorem codeAt_target_instr (env : UnboxIntsEnv edit hpwf hsrc htgt)
 /-! ### 3. Site Handler 1: `boxPrologue` (target-only silent `.BoxI64` step) -/
 
 theorem unboxInts_site_boxPrologue (runtime : Runtime World) (env : UnboxIntsEnv edit hpwf hsrc htgt)
-    {s t : State World} (hrel : env.UnboxIntsRel s t)
+    {s t : State World} (hrel : env.UnboxIntsRel runtime s t)
     {b j : Nat} {oldBlk midBlk newBlk : ssa.SsaBlock}
     {hbm : IntBlockMap edit.analysis.original.val_types.val.length
       edit.analysis.kinds edit.analysis.live edit.shadow oldBlk midBlk}
@@ -724,7 +738,7 @@ theorem unboxInts_site_boxPrologue (runtime : Runtime World) (env : UnboxIntsEnv
     (hp : env.UnboxIntsPrologueRegs b hbm.boxes j s.frame.regs t.frame.regs)
     (hhsS : s.frame.handlers = []) (hhsT : t.frame.handlers = [])
     (hcS : s.frame.caught = none) (hcT : t.frame.caught = none) :
-    IntRankedStep runtime source target env.UnboxIntsRel env.unboxIntsRank s t := by
+    IntRankedStep runtime source target (env.UnboxIntsRel runtime) env.unboxIntsRank s t := by
   let insBox := hbm.boxes[j]'hjLt
   have hgetJ : hbm.boxes[j]? = some insBox := List.getElem?_eq_getElem hjLt
   obtain ⟨pv, raw, hinsEq, _, _, _, _, _⟩ := hbm.paramEmit.boxes_origin (List.mem_of_getElem? hgetJ)
@@ -755,7 +769,7 @@ theorem unboxInts_site_boxPrologue (runtime : Runtime World) (env : UnboxIntsEnv
           rw [hcode, hbm.instrsEq, List.length_append]; omega)
         simp only [UnboxIntsEnv.unboxIntsRank, State.advance, State.withRegs, State.atPc, hpcT]
         omega
-      refine intStep_targetSilent runtime env hstepT hobsT ⟨?_, hrel.stack, hrel.proc⟩ hrank
+      refine intStep_targetSilent runtime env hstepT hobsT ⟨?_, hrel.stack, hrel.proc, hrel.sReach⟩ hrank
       by_cases hdone : j + 1 = hbm.boxes.length
       · have hregs0 := env.unboxIntsPrologue_done (hdone ▸ hpNext)
         exact UnboxIntsEnv.UnboxIntsFrameRel.aligned b 0 oldBlk midBlk newBlk hbm htr
@@ -775,7 +789,7 @@ theorem unboxInts_site_boxPrologue (runtime : Runtime World) (env : UnboxIntsEnv
 /-! ### 4. Site Handler 2: `constShadow` (target-only silent `.ConstSmall raw c` step) -/
 
 theorem unboxInts_site_constShadow (runtime : Runtime World) (env : UnboxIntsEnv edit hpwf hsrc htgt)
-    {s t : State World} (hrel : env.UnboxIntsRel s t)
+    {s t : State World} (hrel : env.UnboxIntsRel runtime s t)
     {b pos : Nat} {oldBlk midBlk newBlk : ssa.SsaBlock}
     {hbm : IntBlockMap edit.analysis.original.val_types.val.length
       edit.analysis.kinds edit.analysis.live edit.shadow oldBlk midBlk}
@@ -800,7 +814,7 @@ theorem unboxInts_site_constShadow (runtime : Runtime World) (env : UnboxIntsEnv
     (hrT : t.frame.regs = tRegs0.write (CoreToFullSsa.slot env.entry dst) (.int c.val))
     (hhsS : s.frame.handlers = []) (hhsT : t.frame.handlers = [])
     (hcS : s.frame.caught = none) (hcT : t.frame.caught = none) :
-    IntRankedStep runtime source target env.UnboxIntsRel env.unboxIntsRank s t := by
+    IntRankedStep runtime source target (env.UnboxIntsRel runtime) env.unboxIntsRank s t := by
   have hnbD : ∀ r, edit.analysis.kinds.val[dst.val]? ≠ some (.Box r) := by
     intro r h; rw [hkD] at h; cases h
   obtain ⟨r', hr', _, _, hrawTy⟩ := env.shadow_of_known_fresh hknD hnbD
@@ -825,7 +839,7 @@ theorem unboxInts_site_constShadow (runtime : Runtime World) (env : UnboxIntsEnv
       (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hnewIns).1)
     simp only [UnboxIntsEnv.unboxIntsRank, State.advance, State.withRegs, State.atPc, hpcT]
     omega
-  refine intStep_targetSilent runtime env hstepT hobsT ⟨?_, hrel.stack, hrel.proc⟩ hrank
+  refine intStep_targetSilent runtime env hstepT hobsT ⟨?_, hrel.stack, hrel.proc, hrel.sReach⟩ hrank
   exact UnboxIntsEnv.UnboxIntsFrameRel.aligned b (pos + 1) oldBlk midBlk newBlk hbm htr
     hmodS hmodT hold hmid hnew (by omega) hpcS
     (by simp [State.advance, State.withRegs, State.atPc, hpcT, hoffNext, Nat.add_assoc])
@@ -835,7 +849,7 @@ theorem unboxInts_site_constShadow (runtime : Runtime World) (env : UnboxIntsEnv
 /-! ### 5. Site Handler 3: `arithBox` (1-for-1: source `arithmeticRow op dst l r` + target `.BoxI64 dst raw`) -/
 
 theorem unboxInts_site_arithBox (runtime : Runtime World) (env : UnboxIntsEnv edit hpwf hsrc htgt)
-    {s t : State World} (hrel : env.UnboxIntsRel s t)
+    {s t : State World} (hrel : env.UnboxIntsRel runtime s t)
     {b pos : Nat} {oldBlk midBlk newBlk : ssa.SsaBlock}
     {hbm : IntBlockMap edit.analysis.original.val_types.val.length
       edit.analysis.kinds edit.analysis.live edit.shadow oldBlk midBlk}
@@ -865,7 +879,7 @@ theorem unboxInts_site_arithBox (runtime : Runtime World) (env : UnboxIntsEnv ed
       (.i64 (Int64.ofInt ((SpecLoop.arithmeticOp op).eval a.toInt bVal.toInt))))
     (hhsS : s.frame.handlers = []) (hhsT : t.frame.handlers = [])
     (hcS : s.frame.caught = none) (hcT : t.frame.caught = none) :
-    IntRankedStep runtime source target env.UnboxIntsRel env.unboxIntsRank s t := by
+    IntRankedStep runtime source target (env.UnboxIntsRel runtime) env.unboxIntsRank s t := by
   obtain ⟨sl, sr, hch⟩ := hchEx
   have hcodeS := codeAt_source_instr env hmodS hold hins hpcS
   have hnewIns : newBlk.instrs.val[intTargetOffset hbm.boxes hbm.chunks pos + 1]? = some (.BoxI64 dst raw) := by
@@ -902,7 +916,7 @@ theorem unboxInts_site_arithBox (runtime : Runtime World) (env : UnboxIntsEnv ed
   have hoffNext : intTargetOffset hbm.boxes hbm.chunks (pos + 1) =
       intTargetOffset hbm.boxes hbm.chunks pos + 2 := by
     rw [intTargetOffset_succ hch]; rfl
-  refine intStep_one runtime env hstepS hstepT (by rw [hobsS, hobsT]) ⟨?_, hrel.stack, hrel.proc⟩
+  refine intStep_one runtime env hstepS hstepT (by rw [hobsS, hobsT]) ⟨?_, hrel.stack, hrel.proc, hrel.sReach.next hstepS⟩
   exact UnboxIntsEnv.UnboxIntsFrameRel.aligned b (pos + 1) oldBlk midBlk newBlk hbm htr
     hmodS hmodT hold hmid hnew (by omega)
     (by simp [State.advance, State.withRegs, State.atPc, hpcS, Nat.add_assoc])
@@ -1054,7 +1068,7 @@ theorem kept_nonbox_dests_plain (env : UnboxIntsEnv edit hpwf hsrc htgt)
     exact hnot.2 op d l r hinsEq ⟨hkn, hkAt⟩
 
 theorem unboxInts_step_prim_inFi (runtime : Runtime World) (env : UnboxIntsEnv edit hpwf hsrc htgt)
-    {s t : State World} (hrel : env.UnboxIntsRel s t)
+    {s t : State World} (hrel : env.UnboxIntsRel runtime s t)
     {b pos : Nat} {oldBlk midBlk newBlk : ssa.SsaBlock} {ins : ssa.SsaInstr}
     {hbm : IntBlockMap edit.analysis.original.val_types.val.length
       edit.analysis.kinds edit.analysis.live edit.shadow oldBlk midBlk}
@@ -1086,6 +1100,7 @@ theorem unboxInts_step_prim_inFi (runtime : Runtime World) (env : UnboxIntsEnv e
     (hi64Eval : ∀ (vals results : List FullVal) (proc' : Process World) (tr : Trace),
       pbS.args.mapM (Operand.read s.frame.regs) = some vals →
       pbS.op.eval runtime s.currentModule s.process vals = .values results proc' tr →
+      ∀ ind, env.factsInd = some ind →
       ∀ d v, (d, v) ∈ ds.zip results → ∀ a : Int64, v = .i64 a →
         ∀ vf lo hi, opt.facts.Facts.val facts fi d = ok vf →
           opt.facts.int_range vf = ok (some (lo, hi)) →
@@ -1099,7 +1114,7 @@ theorem unboxInts_step_prim_inFi (runtime : Runtime World) (env : UnboxIntsEnv e
           fS = CoreToFullSsa.blockPc edit.analysis.original env.base fb.val ∧
           fT = CoreToFullSsa.blockPc env.after env.base fb.val
       | _, _ => False) :
-    IntRankedStep runtime source target env.UnboxIntsRel env.unboxIntsRank s t := by
+    IntRankedStep runtime source target (env.UnboxIntsRel runtime) env.unboxIntsRank s t := by
   have hstepS : FullSsa.step runtime source s = execPrim runtime s pbS := by
     change (match CoreToFullSsa.codeAt source s with | none => TracedStep.stuck | some b => exec runtime source s b) = _
     rw [hcodeS]; rfl
@@ -1141,7 +1156,7 @@ theorem unboxInts_step_prim_inFi (runtime : Runtime World) (env : UnboxIntsEnv e
           rw [bindResults_eq_writeArguments _ _ _ hwrS, bindResults_eq_writeArguments _ _ _ hwrT]
           exact unboxIntsRegs_write_plain_list env hold hins hnoBox hdsSub hdsPlain
             (hi64Eval vals results proc' tr hreadS hevalS) hregs
-        refine intStep_one runtime env hstepS hstepT rfl ⟨?_, hrel.stack, rfl⟩
+        refine intStep_one runtime env hstepS hstepT rfl ⟨?_, hrel.stack, rfl, hrel.sReach.next hstepS⟩
         exact UnboxIntsEnv.UnboxIntsFrameRel.aligned b (pos + 1) oldBlk midBlk newBlk hbm htr
           hmodS hmodT hold hmid hnew (by omega)
           (by simp [State.advance, State.withRegs, State.atPc, hpcS, Nat.add_assoc])
@@ -1161,15 +1176,17 @@ theorem unboxInts_step_prim_inFi (runtime : Runtime World) (env : UnboxIntsEnv e
         obtain ⟨fb, oldFb, hfbPred, hfbAt, hempFb, rfl, rfl⟩ := hfail
         have hregsFb : env.UnboxIntsRegs fb.val 0 s.frame.regs t.frame.regs := by
           refine ⟨env.dom.reach_step_fail b pos oldBlk ins fb oldFb hold hins hfbPred hfbAt hregs.reach,
-            env.factsInd.execFail b pos oldBlk ins fb hold hregs.exec hins hfbPred,
-            hregs.agree, hregs.shadowInv, ?_, ?_, hregs.i64RangeInv⟩
+            hregs.agree, hregs.shadowInv, ?_, ?_⟩
           · intro v raw hkn hkBox hav
             obtain ⟨hvLt, _, _, _⟩ := env.known_kind hkn
             have hprev := env.dom.step_fail b pos oldBlk ins fb oldFb v raw hold hins hfbPred hfbAt hregs.reach
               (env.boxDef_of_kind_box hvLt hkBox) hav
             exact hregs.boxShadowInv v raw hkn hkBox hprev
-          · intro v raw a hkn hraw hav ht
-            refine hregs.rangeInv v raw a hkn hraw (fun r hkBox => ?_) ht
+          · intro ind hind
+            have hsf := hregs.staticFacts ind hind
+            refine ⟨ind.execFail b pos oldBlk ins fb hold hsf.exec hins hfbPred, ?_, hsf.i64RangeInv⟩
+            intro v raw a hkn hraw hav ht
+            refine hsf.rangeInv v raw a hkn hraw (fun r hkBox => ?_) ht
             obtain ⟨hvLt, _, _, _⟩ := env.known_kind hkn
             exact env.dom.step_fail b pos oldBlk ins fb oldFb v r hold hins hfbPred hfbAt hregs.reach
               (env.boxDef_of_kind_box hvLt hkBox) (hav r hkBox)
@@ -1193,11 +1210,11 @@ theorem unboxInts_step_prim_inFi (runtime : Runtime World) (env : UnboxIntsEnv e
         by_cases hle : CoreToFullSsa.blockPc edit.analysis.original env.base fb.val ≤ s.frame.point.pc
         · simp only [jump, State.atPc, State.charge, hle, hbackIff.mp hle, ↓reduceIte,
             TracedStep.prepend] at hstepS hstepT
-          refine intStep_one runtime env hstepS hstepT rfl ⟨?_, hrel.stack, rfl⟩
+          refine intStep_one runtime env hstepS hstepT rfl ⟨?_, hrel.stack, rfl, hrel.sReach.next hstepS⟩
           simpa only [hmodS, hmodT, hhsS, hhsT, hcS, hcT] using hframeFb
         · simp only [jump, State.atPc, hle, mt hbackIff.mpr hle, ↓reduceIte,
             TracedStep.prepend] at hstepS hstepT
-          refine intStep_one runtime env hstepS hstepT rfl ⟨?_, hrel.stack, rfl⟩
+          refine intStep_one runtime env hstepS hstepT rfl ⟨?_, hrel.stack, rfl, hrel.sReach.next hstepS⟩
           simpa only [hmodS, hmodT, hhsS, hhsT, hcS, hcT] using hframeFb
 
 end Sites
