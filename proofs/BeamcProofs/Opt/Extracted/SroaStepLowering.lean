@@ -22,7 +22,6 @@ open BeamcProofs.Opt.Extracted.CoreToFullSsa
 structure ApplicationReady (p : ssa.SsaProgram) : Prop where
   fits : p.functions.val.length < 2 ^ 32
   exportsKnown : ∀ m n a id, (programLink p).exportId m n a = some id → id.val < p.functions.val.length
-  consistent : CaptureConsistent p
   entryArity : ∀ f ∈ p.functions.val, ∀ entry, f.blocks.val[0]? = some entry →
     entry.params.val.length = f.param_types.val.length ∧ entry.params.val.length < 2 ^ 32
   registers : ∀ f ∈ p.functions.val, RegisterParams f
@@ -51,7 +50,7 @@ theorem sroa_installed_lowering {p q : ssa.SsaProgram} {facts updated : opt.fact
     obtain ⟨out⟩ := apply_one_production read candidate applied
     refine .inr ⟨_, _, out, fun ready lowered => ?_⟩
     have originalIn := List.mem_of_getElem? out.originalAt
-    exact out.installed_lowering ready.fits ready.exportsKnown ready.consistent
+    exact out.installed_lowering ready.fits ready.exportsKnown
       (ready.entryArity _ originalIn) (ready.registers _ originalIn) lowered
 
 end BeamcProofs.Opt.Extracted.Sroa

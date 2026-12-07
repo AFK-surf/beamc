@@ -7,7 +7,8 @@ import BeamcProofs.Opt.Extracted.ProgramReplace
   wrapper: same header, one block that calls the worker, allocates the tuple
   and returns it. The wrapper lowers at any base (`wrapper_lowering`). Its
   closure clauses are gone, but the worker keeps the original's, so with
-  consistent capture counts every closure keeps its signature
+  the consistent capture counts of a lowered program
+  (`capture_consistent_of_lowering`) every closure keeps its signature
   (`installed_captures`), and the program with the wrapper installed lowers
   (`installed_lowering`).
 -/
@@ -60,6 +61,26 @@ theorem lookup_eq_of_keys {xs ys : List (Nat × Nat)}
     obtain ⟨n', member⟩ := keys k n (lookup_mem hx)
     obtain ⟨n'', found⟩ := lookup_some_of_mem member
     rw [found, consistent k n n'' (lookup_mem hx) (lookup_mem found)]
+
+/-- **Capture counts of a lowered program are consistent.** -/
+theorem capture_consistent_of_lowering {p : ssa.SsaProgram} {external : Exports} {source : Program}
+    (lowered : program p external = some source) : CaptureConsistent p := by
+  have origin : ∀ {k n}, (k, n) ∈ captureCounts p → ∃ f ∈ p.functions.val, ∃ b ∈ f.blocks.val,
+      ∃ (d : ssa.ValId) (id : ssa.FuncId) (free : alloc.vec.Vec ssa.ValId),
+        ssa.SsaInstr.MakeFun d id free ∈ b.instrs.val ∧ id.val = k ∧ free.val.length = n := by
+    intro k n member
+    obtain ⟨f, fMember, inF⟩ := mem_captureCounts.mp member
+    obtain ⟨b, bMember, inB⟩ := List.mem_flatMap.mp inF
+    obtain ⟨x, xMember, pair⟩ := List.mem_filterMap.mp inB
+    cases x <;> simp at pair
+    rename_i d id free
+    exact ⟨f, fMember, b, bMember, d, id, free, xMember, pair.1, pair.2⟩
+  intro k n n' first second
+  obtain ⟨f1, f1In, b1, b1In, d1, id1, free1, i1, idEq1, rfl⟩ := origin first
+  obtain ⟨f2, f2In, b2, b2In, d2, id2, free2, i2, idEq2, rfl⟩ := origin second
+  have sameId : id1 = id2 := UScalar.eq_of_val_eq (idEq1.trans idEq2.symm)
+  subst sameId
+  exact CoreToFullSsa.program_makeFun_consistent lowered f1In b1In i1 f2In b2In i2
 
 variable {p q : ssa.SsaProgram} {fi : Usize} {arity : U32}
 
@@ -196,12 +217,11 @@ theorem AppliedOne.wrapper_lowering (out : AppliedOne p q fi arity) (fits : p.fu
   simp only [List.mapM_cons, List.mapM_nil, call]
   simp [instr, term]
 
-/-- **The program with the wrapper installed lowers**, given consistent
-capture counts in the input, and an original whose entry parameters match
-its parameter types and pass in registers. -/
+/-- **The program with the wrapper installed lowers**, given an original
+whose entry parameters match its parameter types and pass in registers.
+The capture counts of the lowered input are consistent. -/
 theorem AppliedOne.installed_lowering (out : AppliedOne p q fi arity) (fits : p.functions.val.length < 2 ^ 32)
     (exportsKnown : ∀ m n a id, (programLink p).exportId m n a = some id → id.val < p.functions.val.length)
-    (consistent : CaptureConsistent p)
     (entryArity : ∀ entry, out.original.blocks.val[0]? = some entry →
       entry.params.val.length = out.original.param_types.val.length ∧ entry.params.val.length < 2 ^ 32)
     (registers : RegisterParams out.original)
@@ -210,7 +230,8 @@ theorem AppliedOne.installed_lowering (out : AppliedOne p q fi arity) (fits : p.
   obtain ⟨middle, middleLowered, _⟩ := out.appended_lowering fits exportsKnown lowered
   obtain ⟨header, ident⟩ := out.wrapper_header
   have replacedLowers := program_replace out.original_at_appended header ident
-    (replace_closure_signatures out.original_at_appended header ident (out.installed_captures consistent))
+    (replace_closure_signatures out.original_at_appended header ident
+      (out.installed_captures (capture_consistent_of_lowering lowered)))
     (fun base => by rw [out.installed_program]; exact out.wrapper_lowering fits entryArity registers base)
     middleLowered
   rw [out.installed_program] at replacedLowers

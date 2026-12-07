@@ -318,4 +318,16 @@ theorem rewrite_calls_chain {p q : ssa.SsaProgram} {facts updated : opt.facts.Fa
   · rintro ⟨fs', fx', n', i'⟩ advance
     exact .tail prior (call_iteration advance) other
 
+/-- The call scan changes only the function table. -/
+theorem rewrite_calls_metadata {p q : ssa.SsaProgram} {facts updated : opt.facts.Facts}
+    {gi fi wid : Usize} {arity count : U32}
+    (run : opt.sroa.rewrite_calls p facts gi fi wid arity = ok (count, q, updated)) :
+    q = { p with functions := q.functions } := by
+  simp only [opt.sroa.rewrite_calls] at run
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨⟨output, _, _⟩, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  cases Result.ok_injective run
+  rfl
+
 end BeamcProofs.Opt.Extracted.Sroa
