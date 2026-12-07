@@ -361,7 +361,14 @@ fn ssot_full_type_matrix_six_pipelines() {
         let mut dec_h = NHeap::new();
         let dec = etf::decode(&enc, &mut dec_h)
             .unwrap_or_else(|e| panic!("[{label}] etf::decode: {e}"));
-        let enc_z = etf::encode_with(orig.0, EncodeOpts { compressed: true }).unwrap();
+        let enc_z = etf::encode_with(
+            orig.0,
+            EncodeOpts {
+                compressed: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
         let dec_z = etf::decode(&enc_z, &mut dec_h).unwrap();
         if etf_exact {
             assert!(

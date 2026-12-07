@@ -1111,7 +1111,14 @@ fn etf_decodes_real_otp29_bytes_including_compressed() {
         "{abc,123456789012345678901234567890,-5,\"hello\"}"
     );
     // Our uncompressed encoding of the decoded term round-trips and recompresses.
-    let enc = etf::encode_with(t, etf::EncodeOpts { compressed: true }).unwrap();
+    let enc = etf::encode_with(
+        t,
+        etf::EncodeOpts {
+            compressed: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
     assert!(enc.len() < 200);
     assert!(heap::eq_exact(etf::decode(&enc, &mut h).unwrap(), t));
     assert!(etf::decode(&otp[..20], &mut h).is_err());

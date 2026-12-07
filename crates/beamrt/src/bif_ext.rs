@@ -1151,7 +1151,9 @@ pub fn term_to_binary(p: &mut Process, x: &[Eterm]) -> BifResult {
         for opt in list_vec(o)? {
             if opt == a("compressed") {
                 opts.compressed = true;
-            } else if opt == a("deterministic") || opt == a("local") {
+            } else if opt == a("local") {
+                opts.local = true;
+            } else if opt == a("deterministic") {
             } else if opt.is_tuple() && opt.tuple_elems().len() == 2 {
                 let [k, v] = [opt.tuple_elems()[0], opt.tuple_elems()[1]];
                 if k == a("compressed") {

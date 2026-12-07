@@ -501,6 +501,9 @@ pub struct Process {
     /// Set by the owning normal scheduler for the duration of a run slice.
     pub(crate) fast_mfa_cache: *mut crate::exports::fast_mfa::Cache,
     // ---- Rust-only state ----
+    /// Resolved `(module, function, arity)` saved when `resolve_call` unwraps `erlang:apply/2,3`
+    /// into a trapping/blocking BIF, so resume does not re-parse mutated `x_regs` as `apply`.
+    pub(crate) apply_resume: Option<(Eterm, Eterm, u64)>,
     pub id: u64,
     pub heap: ProcHeap,
     pub(crate) max_heap: crate::max_heap::MaxHeap,
@@ -680,6 +683,7 @@ impl Process {
             resume_fn: 0,
             resume_args: [0; 3],
             fast_mfa_cache: core::ptr::null_mut(),
+            apply_resume: None,
             id,
             heap,
             max_heap: crate::max_heap::MaxHeap::current_default(),

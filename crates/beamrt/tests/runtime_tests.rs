@@ -1359,6 +1359,151 @@ fn compiled_resolver_uses_fast_mfa_cache_for_export_funs() {
 }
 
 #[test]
+fn spawn_node_local_and_remote_family_and_local_ext_bif() {
+    use beamrt::bif;
+    use beamrt::exports::{fun_entry, register_export};
+
+    let m = a("spawn_node_test_mod");
+    let f = a("const_zero");
+    register_export(m, f, 0, fake_compiled::const_zero as *const () as usize);
+
+    let r = run(move |p| {
+        let local_node = a("nonode@nohost");
+        let remote_node = a("other@host");
+        let target_fun = heap::make_fun(
+            p.process(),
+            fun_entry(fake_compiled::const_zero as *const () as usize, 0, 0),
+            &[],
+        );
+
+        // 1. term_to_binary(Term, [local]) produces <<131, 121, _:32, _/binary>> and round-trips.
+        let erl = a("erlang");
+        let ttb2 = bif::lookup(erl, a("term_to_binary"), 2).expect("term_to_binary/2");
+        let btt2 = bif::lookup(erl, a("binary_to_term"), 2).expect("binary_to_term/2");
+        let payload = p.tuple(&[Eterm::small(1), Eterm::small(0), Eterm::small(86400)]);
+        let local_opts = p.list(&[a("local")]);
+        let bin = bif::call(p.process(), ttb2, &[payload, local_opts]).expect("local encode");
+        let (base, off, bits) = beamrt::binary::parts(bin);
+        assert_eq!(off, 0);
+        assert_eq!(bits % 8, 0);
+        let bytes = unsafe { core::slice::from_raw_parts(base, (bits / 8) as usize) };
+        assert_eq!(bytes[0], 131);
+        assert_eq!(bytes[1], 121);
+        assert!(bytes.len() > 6);
+        let safe_opts = p.list(&[a("safe")]);
+        let decoded = bif::call(p.process(), btt2, &[bin, safe_opts]).expect("local decode");
+        assert_eq!(format!("{decoded}"), "{1,0,86400}");
+
+        // 2. spawn/2, spawn/4, spawn_link/2,4, spawn_monitor/2,4, spawn_opt/3,5 on local node.
+        let sp2 = bif::lookup(erl, a("spawn"), 2).expect("spawn/2");
+        let sp4 = bif::lookup(erl, a("spawn"), 4).expect("spawn/4");
+        let spl2 = bif::lookup(erl, a("spawn_link"), 2).expect("spawn_link/2");
+        let spl4 = bif::lookup(erl, a("spawn_link"), 4).expect("spawn_link/4");
+        let spm2 = bif::lookup(erl, a("spawn_monitor"), 2).expect("spawn_monitor/2");
+        let spm4 = bif::lookup(erl, a("spawn_monitor"), 4).expect("spawn_monitor/4");
+        let spo3 = bif::lookup(erl, a("spawn_opt"), 3).expect("spawn_opt/3");
+        let spo5 = bif::lookup(erl, a("spawn_opt"), 5).expect("spawn_opt/5");
+
+        assert!(bif::call(p.process(), sp2, &[local_node, target_fun]).unwrap().is_local_pid());
+        assert!(bif::call(p.process(), sp4, &[local_node, m, f, Eterm::NIL]).unwrap().is_local_pid());
+        assert!(bif::call(p.process(), spl2, &[local_node, target_fun]).unwrap().is_local_pid());
+        assert!(bif::call(p.process(), spl4, &[local_node, m, f, Eterm::NIL]).unwrap().is_local_pid());
+
+        let mon_opt = p.list(&[a("monitor")]);
+        let local_cases: [(usize, Vec<Eterm>); 4] = [
+            (spm2, vec![local_node, target_fun]),
+            (spm4, vec![local_node, m, f, Eterm::NIL]),
+            (spo3, vec![local_node, target_fun, mon_opt]),
+            (spo5, vec![local_node, m, f, Eterm::NIL, mon_opt]),
+        ];
+        for (idx, args) in local_cases {
+            let res = bif::call(p.process(), idx, &args).unwrap();
+            let &[pid, mref] = res.tuple_elems() else { panic!("expected {{Pid, Ref}}") };
+            assert!(pid.is_local_pid() && mref.is_ref());
+            let down = p
+                .receive_any(Some(Duration::from_secs(2)))
+                .expect("DOWN from local spawn_monitor/opt");
+            let elems = down.tuple_elems();
+            assert_eq!(elems[0], a("DOWN"));
+            assert!(beamrt::term::eq_exact(elems[1], mref));
+            assert_eq!(elems[3], pid);
+            assert_eq!(elems[4], a("normal"));
+        }
+
+        // 3. Remote node spawn_monitor/2 & spawn_opt/5 deliver DOWN with noconnection.
+        let remote_cases: [(usize, Vec<Eterm>); 2] = [
+            (spm2, vec![remote_node, target_fun]),
+            (spo5, vec![remote_node, m, f, Eterm::NIL, mon_opt]),
+        ];
+        for (idx, args) in remote_cases {
+            let res = bif::call(p.process(), idx, &args).unwrap();
+            let &[pid, mref] = res.tuple_elems() else { panic!("expected {{Pid, Ref}}") };
+            let down = p
+                .receive_any(Some(Duration::from_secs(2)))
+                .expect("DOWN noconnection from remote spawn");
+            let elems = down.tuple_elems();
+            assert_eq!(elems[0], a("DOWN"));
+            assert!(beamrt::term::eq_exact(elems[1], mref));
+            assert_eq!(elems[3], pid);
+            assert_eq!(elems[4], a("noconnection"));
+        }
+
+        // 4. Non-atom node raises badarg.
+        assert!(bif::call(p.process(), sp2, &[Eterm::small(123), target_fun]).is_err());
+    });
+    assert_eq!(r, "normal");
+}
+
+#[test]
+fn apply_blocking_process_info_min_heap_size_resumes_cleanly() {
+    use beamc_core::abi;
+    use beamrt::asm_ctx::beamrt_call_xentry;
+    use beamrt::exports::beamrt_apply_mfa_legacy;
+
+    let r = run(|p| {
+        let me = p.pid();
+        let peer = p.spawn_opt(
+            move |q| {
+                q.send(me, a("ready"));
+                let _ = q.receive_any(Some(Duration::from_secs(2)));
+            },
+            beamrt::scheduler::SpawnOpts {
+                min_heap: 1597,
+                ..Default::default()
+            },
+        );
+        assert_eq!(p.receive_any(Some(Duration::from_secs(2))), Some(a("ready")));
+
+        // 1. erlang:apply(erlang, process_info, [Peer, min_heap_size]) — exact erl_eval path.
+        let args = p.list(&[peer, a("min_heap_size")]);
+        p.set_x(0, a("erlang"));
+        p.set_x(1, a("process_info"));
+        p.set_x(2, args);
+        let ctx = p.process().ctx_ptr();
+        let entry = unsafe { beamrt_apply_mfa_legacy(ctx, a("erlang").0, a("apply").0, 3) };
+        assert_ne!(entry, 0, "apply(erlang, process_info, [Peer, min_heap_size]) must not undef");
+        let res = unsafe { beamrt_call_xentry(ctx, entry as usize) };
+        assert_eq!(p.process().ctx.exc_class, abi::EXC_NONE);
+        assert_eq!(format!("{}", Eterm(res)), "{min_heap_size,1597}");
+
+        // 2. erlang:apply(fun erlang:process_info/2, [Peer, min_heap_size]) — apply/2 path.
+        let exp = heap::make_export(p.process(), a("erlang"), a("process_info"), 2);
+        let args2 = p.list(&[peer, a("min_heap_size")]);
+        p.set_x(0, exp);
+        p.set_x(1, args2);
+        let ctx = p.process().ctx_ptr();
+        let entry2 = unsafe { beamrt_apply_mfa_legacy(ctx, a("erlang").0, a("apply").0, 2) };
+        assert_ne!(entry2, 0, "apply(fun erlang:process_info/2, ...) must not undef");
+        let res2 = unsafe { beamrt_call_xentry(ctx, entry2 as usize) };
+        assert_eq!(p.process().ctx.exc_class, abi::EXC_NONE);
+        assert_eq!(format!("{}", Eterm(res2)), "{min_heap_size,1597}");
+
+        p.send(peer, a("stop"));
+    });
+    assert_eq!(r, "normal");
+}
+
+#[test]
 fn compiled_abi_apply_funs_spawn_and_receive() {
     use beamrt::exports::*;
     beamrt::exports::register_export(

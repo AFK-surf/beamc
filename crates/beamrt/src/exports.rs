@@ -1226,6 +1226,10 @@ fn resolve_call(p: &mut Process, mut target: CallTarget, mut arity: u64) -> u64 
     if p.nif_call.is_some() {
         return crate::nif_bridge::resume_nif_xregs(p);
     }
+    if let Some((m, f, a)) = p.apply_resume.take() {
+        target = CallTarget::Mfa(m, f);
+        arity = a;
+    }
     loop {
         let (m, f) = match target {
             CallTarget::Mfa(m, f) => (m, f),
@@ -1341,7 +1345,13 @@ fn resolve_call(p: &mut Process, mut target: CallTarget, mut arity: u64) -> u64 
             None => lookup_target::<true>(key).1,
         };
         return match resolution {
-            CallResolution::Bif(idx) => run_bif_xregs(p, idx, arity as usize),
+            CallResolution::Bif(idx) => {
+                let res = run_bif_xregs(p, idx, arity as usize);
+                if res == BLOCK {
+                    p.apply_resume = Some((m, f, arity));
+                }
+                res
+            }
             CallResolution::Export(code) => {
                 if crate::on_load::is_available(m) {
                     code as u64
@@ -1892,12 +1902,39 @@ fn spawn_target(p: &mut Process, args: &[Eterm], opts: &mut SpawnOpts) -> Result
     Ok(heap::make_tuple(p, args))
 }
 
+/// Entry for `spawn*(Node, ...)` when `Node /= node()` and distribution cannot reach it:
+/// exits immediately with `noconnection`, delivering link/monitor signals like OTP.
+extern "C" fn exit_noconnection_entry(ctx: *mut ProcessCtx) -> u64 {
+    let p = unsafe { from_ctx(ctx) };
+    fail(p, Exc::exit(crate::atom!("noconnection")));
+    NON_VALUE
+}
+
 fn spawn_common(
     p: &mut Process,
     args: &[Eterm],
     mut opts: SpawnOpts,
 ) -> Result<scheduler::Spawned, Exc> {
-    let target = spawn_target(p, args, &mut opts)?;
+    let local_node = crate::term::local_node();
+    let (node, target_args) = match args.len() {
+        1 | 3 => (local_node, args),
+        2 | 4 => {
+            if !args[0].is_atom() {
+                return Err(Exc::badarg());
+            }
+            (args[0], &args[1..])
+        }
+        _ => return Err(Exc::badarg()),
+    };
+    let target = spawn_target(p, target_args, &mut opts)?;
+    if node != local_node {
+        return Ok(scheduler::spawn_compiled(
+            exit_noconnection_entry as *const () as usize,
+            &[],
+            opts,
+            Some(p),
+        ));
+    }
     Ok(scheduler::spawn_compiled(
         apply_entry as *const () as usize,
         &[target],
@@ -2011,6 +2048,7 @@ fn spawn_option(opts: &mut SpawnOpts, term: Eterm) -> Result<bool, Exc> {
 
 pub fn b_spawn_opt(p: &mut Process, args: &[Eterm]) -> Result<Eterm, Exc> {
     let (target, options) = args.split_at(args.len() - 1);
+    options[0].proper_list_len().ok_or_else(Exc::badarg)?;
     let mut opts = SpawnOpts::default();
     for option in options[0].list_iter() {
         spawn_option(&mut opts, option)?;
