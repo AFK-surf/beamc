@@ -1,5 +1,6 @@
 import BeamcProofs.Opt.Extracted.MergeBlocksCode
 import BeamcProofs.Opt.FullPassSound.Gvn.ProgramPassUnder
+import BeamcProofs.Opt.FullPassSound.Gvn.DefinedReads
 /-
   The in-place half of the merge, `f → f_A`, is a whole-program pass.
 
@@ -8,8 +9,9 @@ import BeamcProofs.Opt.FullPassSound.Gvn.ProgramPassUnder
   `f`. Each source step is matched by exactly one target step:
   * a resolved operand reads the same value (`resolved_read`);
   * the `Jump` into an absorbed row drops arguments that only write omitted
-    slots (DCE's `filtered_conditional_match`), given that the source reads
-    them (`JumpsReadable`, the same shape as DCE's edge premise);
+    slots (DCE's `filtered_conditional_match`); the source reads them, since
+    they are in scope at the jump and every entry of `f` receives its entry
+    arguments (`EntryReadable`);
   * every other activation runs unchanged code.
 -/
 
@@ -35,14 +37,10 @@ noncomputable def mergeMask (f : ssa.SsaFunction) (chains : Nat → List Nat) (b
     Nat → Bool :=
   if point = ⟨f.mod_atom.val, base⟩ then absorbedMask f chains (entryParams f) else fun _ => false
 
-/-- The source reads the arguments of every unconditional jump it reaches.
-This has the same shape as DCE's `ConditionalArgumentsReadable` premise. -/
-def JumpsReadable (source : Program) : Prop :=
-  ∀ {World : Type} (runtime : Runtime World) (state : State World) (e : Edge),
-    ProgramReachable runtime source state →
-    (source.blocks state.currentModule)[state.frame.point.pc]? =
-      some (.control (.condBr (.constant (.bool true)) e e)) →
-    ∀ pair ∈ e.arguments, ∃ value, pair.2.read state.frame.regs = some value
+/-- Every reachable entry of `f` receives at least its entry arguments. The
+dropped jump arguments are then defined: they are in scope at the jump. -/
+abbrev EntryReadable (input : ssa.SsaProgram) (source : Program) (f : ssa.SsaFunction) : Prop :=
+  FunctionEntryReadable input source f
 
 /-- The lowered edge of a `Jump` binds the target row's parameters to its
 arguments. -/
@@ -106,7 +104,7 @@ theorem merge_kept_step (before : CoreToFullSsa.program input external = some so
     (code : ReferenceEditCode mergeEdit source target)
     (aliases : ScopedAliases code.original runtime resolved)
     (live : ∀ v, ReachableScope code.original v → ∀ w, opt.ir.r v resolved = ok w → ¬ AbsorbedParam f chains w)
-    (readable : JumpsReadable source)
+    (entered : EntryReadable input source f)
     {state compared : State World} (related : RelatedExecution (mergeLinked (chains := chains) sourceAt sameHeader rewritten external before after entries) runtime state compared) :
     MatchedMachineResult (ActivationAgreement (mergeLinked (chains := chains) sourceAt sameHeader rewritten external before after entries) runtime) (step runtime source state)
       (step runtime target compared) := by
@@ -134,8 +132,9 @@ theorem merge_kept_step (before : CoreToFullSsa.program input external = some so
     rw [step, step, old, targetModule, targetPc, new]
     exact retained_exec_matches activation reachable saved relation empty old adequacy direct retained rewrite reads
   by_cases selected : activation.start = ⟨f.mod_atom.val, (mergeEdit).referenceBase⟩
-  · obtain ⟨initial, actuals, run⟩ := activation.selected_run code.original code.originalResolve
+  · obtain ⟨initial, actuals, history⟩ := activation.selected_reachable_run code.original code.originalResolve
       code.originalLink selected
+    have run := history.run
     have moduleAt : state.currentModule = f.mod_atom.val := run.functionRun.inModule
     obtain ⟨body, read, coordinate⟩ : ∃ body, (source.blocks state.currentModule)[state.frame.point.pc]? =
         some body ∧ ReferenceInstructionAt code.original state.frame.point.pc body := by
@@ -195,7 +194,11 @@ theorem merge_kept_step (before : CoreToFullSsa.program input external = some so
             some (.bool flag)) : Dce.DroppedArgumentsReadable live state.frame.regs (if flag then e else e) := by
           intro slot arg member _
           have member' : (slot, arg) ∈ e.arguments := by cases flag <;> simpa using member
-          exact readable runtime state e reachable read (slot, arg) member'
+          have filled : code.original.entry.params.val.length ≤ actuals.length := by
+            rw [code.original.entry_arity]
+            exact history.filled reachable (entered _ (mergeEdit).selected_locations.1)
+          exact code.original.edge_argument_defined accepted fits edgesFit atRow lowered run filled pc (.inl rfl)
+            ⟨d, args.val, eLowered⟩ member'
         have matchStep := Dce.filtered_conditional_match relation' runtime source target
           (.constant (.bool true)) e e rfl kept dropped (fun flag => direction _)
         rw [flip] at matchStep
@@ -235,12 +238,12 @@ theorem merge_replay (before : CoreToFullSsa.program input external = some sourc
     (code : ReferenceEditCode mergeEdit source target)
     (aliases : ScopedAliases code.original runtime resolved)
     (live : ∀ v, ReachableScope code.original v → ∀ w, opt.ir.r v resolved = ok w → ¬ AbsorbedParam f chains w)
-    (readable : JumpsReadable source) :
+    (entered : EntryReadable input source f) :
     ReferenceReplay (mergeLinked (chains := chains) sourceAt sameHeader rewritten external before after entries)
       runtime := by
   intro state compared related
   exact ⟨0, state, .nil state, related.1, merge_kept_step before after entries held counted accepted fits
-    edgesFit typed code aliases live readable related⟩
+    edgesFit typed code aliases live entered related⟩
 
 end Replay
 
@@ -259,7 +262,7 @@ theorem merge_absorbed_sound {World : Type} (runtime : Runtime World) {input : s
     (entries : ReferenceExternalEntries input external)
     (accepted : ssa.verify.verify_code f = ok 0#u8) (fits : instructionCount f.blocks.val < 2 ^ 32)
     (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)
-    (readable : JumpsReadable source) :
+    (entered : EntryReadable input source f) :
     ∃ target : Program, CoreToFullSsa.program (absorbedProgram input fi chains fs) external = some target ∧
       ProgramPipelineSound runtime source target := by
   have sameHeader := (RewriteSubst.apply_subst_rows own).2.1
@@ -294,7 +297,7 @@ theorem merge_absorbed_sound {World : Type} (runtime : Runtime World) {input : s
   refine ⟨target, sameExternal ▸ after, ?_⟩
   exact (mergeLinked (chains := chains) sourceAt sameHeader rewritten external before after entries).soundUnder
     (merge_replay before after entries held plan.predCounts accepted fits edgesFit
-      (fun change => (aliases.rewrite_operand change).1) code aliases live readable)
+      (fun change => (aliases.rewrite_operand change).1) code aliases live entered)
 
 /-- **The in-place half of a merge.** For a splicing production run of
 `merge_blocks` on a verified function of a lowered program, the program with
@@ -308,7 +311,7 @@ theorem merge_blocks_absorbed_sound {World : Type} (runtime : Runtime World) {in
     (entries : ReferenceExternalEntries input external)
     (accepted : ssa.verify.verify_code f = ok 0#u8) (fits : instructionCount f.blocks.val < 2 ^ 32)
     (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)
-    (readable : JumpsReadable source) :
+    (entered : EntryReadable input source f) :
     ∃ (plan : MergeBlocks.Output f output count) (chains : Nat → List Nat) (fs : ssa.SsaFunction)
       (target : Program),
       Spliced fs plan.preds output.blocks chains ∧
@@ -318,7 +321,7 @@ theorem merge_blocks_absorbed_sound {World : Type} (runtime : Runtime World) {in
   obtain ⟨chains, held, bindings⟩ := MergeBlocks.Output.spliced_bindings plan accepted fits
   obtain ⟨fs, resolved, applied, own, rewritten, spliced⟩ := merge_substituted_source_of plan merged held
   obtain ⟨target, after, sound⟩ := merge_absorbed_sound runtime run plan held bindings applied own rewritten
-    sourceAt before entries accepted fits edgesFit readable
+    sourceAt before entries accepted fits edgesFit entered
   exact ⟨plan, chains, fs, target, spliced, after, sound⟩
 
 end BeamcProofs.Opt.Extracted.MergeBlocksEntry

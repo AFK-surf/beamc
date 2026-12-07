@@ -2,6 +2,7 @@ import BeamcProofs.Opt.FullPassSound.Dce.ReferenceCode
 import BeamcProofs.Opt.FullPassSound.Dce.OperandFacts
 import BeamcProofs.Opt.FullPassSound.Gvn.WholeExecution
 import BeamcProofs.Opt.Extracted.InstDceFull
+import BeamcProofs.Opt.FullPassSound.Gvn.DefinedReads
 
 namespace BeamcProofs.Opt.FullPassSound.Dce
 
@@ -222,5 +223,44 @@ theorem normal_terminator_shape {original : ssa.SsaFunction}
   case Branch =>
     obtain ⟨yes, no, _, _, rfl⟩ := normal_branch_lowering lowered
     exact ⟨_, yes, no, rfl⟩
+
+/-- **The dropped arguments are defined.** At a normal terminator of a
+verified function, in an activation that received its entry arguments,
+every argument of the edge the condition selects reads a value. -/
+theorem normal_terminator_readable {program : Program} {original : ssa.SsaFunction} {base : Nat}
+    (code : Gvn.ReferenceFunctionCode program original base) (resolve : code.resolve = fun _ => none)
+    (accepted : BeamcCore.Opt.ssa.verify.verify_code original = .ok 0#u8)
+    (fits : Gvn.instructionCount original.blocks.val < 2 ^ 32)
+    (edgesFit : ∀ graph, BeamcCore.Opt.ssa.verify.build_segments original = .ok graph →
+      graph.slist.val.length < 2 ^ 32)
+    {row : Nat} {block : BeamcCore.Opt.ssa.SsaBlock} (rowAt : original.blocks.val[row]? = some block)
+    (normal : termTargets block.term ≠ []) (supported : noSwitch block.term) {body : Term}
+    (lowered : Extracted.CoreToFullSsa.term original base code.entry.params.val (fun _ => none) block.term
+      code.link = some body)
+    {runtime : Runtime World} {process : Process World} {args : List FullVal}
+    {callers : List Continuation} {state : State World}
+    (run : Gvn.ReferenceRun code.cfg runtime program process args callers state)
+    (filled : code.entry.params.val.length ≤ args.length)
+    (located : state.frame.point.pc = Extracted.CoreToFullSsa.blockPc original base row + block.instrs.val.length)
+    (live : Nat → Bool) : ConditionalArgumentsReadable live state.frame.regs body := by
+  have resolved := lowered
+  rw [← resolve] at resolved
+  cases term : block.term <;> simp [termTargets, noSwitch, term] at normal supported
+  case Jump =>
+    rw [term] at lowered resolved
+    obtain ⟨edge, edgeAt, rfl⟩ := normal_jump_lowering lowered
+    intro flag _ slot arg member _
+    have member' : (slot, arg) ∈ edge.arguments := by cases flag <;> simpa using member
+    exact code.edge_argument_defined accepted fits edgesFit rowAt (term ▸ resolved) run filled located
+      (.inl rfl) ⟨_, _, edgeAt⟩ member'
+  case Branch =>
+    rw [term] at lowered resolved
+    obtain ⟨yes, no, yesAt, noAt, rfl⟩ := normal_branch_lowering lowered
+    intro flag _ slot arg member _
+    cases flag
+    · exact code.edge_argument_defined accepted fits edgesFit rowAt (term ▸ resolved) run filled located
+        (.inr rfl) ⟨_, _, noAt⟩ member
+    · exact code.edge_argument_defined accepted fits edgesFit rowAt (term ▸ resolved) run filled located
+        (.inl rfl) ⟨_, _, yesAt⟩ member
 
 end BeamcProofs.Opt.FullPassSound.Dce
