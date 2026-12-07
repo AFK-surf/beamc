@@ -1060,6 +1060,85 @@ ERL_NIF_INIT(beamc_bundle_nif, funcs, NULL, NULL, NULL, NULL)
     assert_eq!(out, expect("[\"version\",\"xy\"]"));
 }
 
+/// An application the executable carries stays on the code path when the release root is
+/// one on disk (`BEAMRT_RELEASE_ROOT`): after `application:unload/1` its `.app` is read
+/// again from the executable's tree, as gproc's tests do (stop, unload, start). The disk
+/// release's own applications still come first.
+#[test]
+#[ignore = "requires an installed OTP 29 (BEAMC_OTP29)"]
+fn otp29_carried_application_reloads_with_a_release_root_on_disk() {
+    let otp = PathBuf::from(std::env::var_os("BEAMC_OTP29").expect("set BEAMC_OTP29"));
+    let scratch = Scratch::new("otp-carried-app-reload");
+    let ebin = scratch.0.join("beamc_reload_app/ebin");
+    std::fs::create_dir_all(&ebin).unwrap();
+    std::fs::write(
+        ebin.join("beamc_reload_app.app"),
+        "{application, beamc_reload_app, [{vsn, \"1\"}, {modules, [beamc_reload_app]}, \
+         {registered, []}, {applications, [kernel, stdlib]}, {mod, {beamc_reload_app, []}}]}.\n",
+    )
+    .unwrap();
+    let source = scratch.0.join("beamc_reload_app.erl");
+    std::fs::write(
+        &source,
+        "-module(beamc_reload_app).\n-behaviour(application).\n-export([start/2, stop/1]).\n\
+         start(_, _) -> {ok, spawn_link(fun() -> receive stop -> ok end end)}.\n\
+         stop(_) -> ok.\n",
+    )
+    .unwrap();
+    run(Command::new(otp.join("bin/erlc")).arg("-o").arg(&ebin).arg(&source));
+
+    let exe = scratch.0.join("app");
+    let mut compiler = Command::new(env!("CARGO_BIN_EXE_beamc"));
+    compiler
+        .args(["--emit", "exe", "--entry", "init:boot/1", "--tree-shake", "--keep-boot"])
+        .arg(otp.join("releases/29/start_clean.boot"))
+        // Only the application controller calls the callback module.
+        .args(["--keep-module", "beamc_reload_app"])
+        .arg("--runtime")
+        .arg(runtime_archive())
+        .arg("-o")
+        .arg(&exe)
+        .arg(ebin.join("beamc_reload_app.beam"));
+    for app in ["erts", "kernel", "stdlib"] {
+        let mut modules: Vec<_> = std::fs::read_dir(app_ebin(&otp, app))
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "beam"))
+            .collect();
+        modules.sort_unstable();
+        compiler.args(modules);
+    }
+    run(&mut compiler);
+
+    let eval = "A = application:start(beamc_reload_app), \
+        B = application:stop(beamc_reload_app), C = application:unload(beamc_reload_app), \
+        D = application:start(beamc_reload_app), \
+        io:format(\"RESULT ~0p~n\", [{A, B, C, D, code:where_is_file(\"beamc_reload_app.app\"), \
+        filename:dirname(code:where_is_file(\"stdlib.app\"))}]), halt(0).";
+    let stdlib = app_ebin(&otp, "stdlib");
+    for (root, stdlib) in [
+        (Some(&otp), stdlib.to_string_lossy().into_owned()),
+        (None, format!("/__beamrt__/lib/{}/ebin", stdlib.parent().unwrap().file_name().unwrap().to_string_lossy())),
+    ] {
+        let mut command = Command::new(&exe);
+        command.current_dir(&scratch.0).env_clear().args(["-noshell", "-eval", eval]);
+        if let Some(root) = root {
+            command.env("BEAMRT_RELEASE_ROOT", root);
+        }
+        // The application controller's reports go to standard output too.
+        let out = String::from_utf8(run(&mut command).stdout).unwrap();
+        let out = out.lines().find_map(|line| line.strip_prefix("RESULT ")).unwrap_or(&out);
+        assert_eq!(
+            out,
+            format!(
+                "{{ok,ok,ok,ok,\"/__beamrt__/lib/beamc_reload_app/ebin/beamc_reload_app.app\",\"{stdlib}\"}}"
+            ),
+            "release root {root:?}"
+        );
+    }
+}
+
 /// `gen_udp` on a connected socket, as `inet_res` uses it for DNS: `gen_udp:send/2` names
 /// the address `{any, 0}`, which a connected socket must ignore. The same program on stock
 /// OTP and in a beamc executable gives the same results, also for what an unconnected
