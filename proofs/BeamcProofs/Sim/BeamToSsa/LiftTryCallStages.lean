@@ -1,4 +1,6 @@
 import BeamcProofs.Sim.BeamToSsa.LiftTryCallFixture
+import BeamcProofs.Sim.BeamToSsa.LiftOptimizedEchoFixture
+import BeamcProofs.Sim.BeamToSsa.LiftParallel
 
 namespace BeamcProofs.Sim.BeamToSsa.LiftOptimizedEcho.Fixture.TryCall
 
