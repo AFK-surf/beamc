@@ -1100,14 +1100,14 @@ fn attach_bif_stacktrace(p: &mut Process, entry: &bif::BifEntry, argv: &[Eterm],
         p.ctx.exc_trace = Eterm::NIL.0;
         return;
     }
-    let pcs = std::mem::take(&mut p.raw_trace);
-    let m = crate::atom::atom(entry.module);
-    let f = crate::atom::atom(entry.name);
-    let args_list = heap::make_list(p, argv);
     let cause = match entry.module {
         "re" => crate::re::error_cause(entry.name, argv),
         _ => None,
     };
+    let pcs = std::mem::take(&mut p.raw_trace);
+    let m = crate::atom::atom(entry.module);
+    let f = crate::atom::atom(entry.name);
+    let args_list = heap::make_list(p, argv);
     let info_map = match cause {
         Some(c) => map::from_pairs(
             p,

@@ -338,6 +338,9 @@ pub fn parse(src: &[u8], mut opts: Options) -> Result<Parsed, Error> {
     let mut opts = p.opts;
     opts.dupnames = p.scope.dupnames || opts.dupnames;
     let ast = final_empty_iteration(&ast);
+    if node_count(&ast) > MAX_AST_NODES {
+        return err("regular expression is too large", 0);
+    }
     Ok(Parsed {
         ast,
         groups: p.max_group,
@@ -1816,10 +1819,14 @@ struct Emitter<'a> {
     first_engine: Vec<Option<usize>>,
     /// Nesting of inlined subroutine calls.
     inline_depth: usize,
+    /// Bytes the enclosing emitters have produced (a condition is emitted by a child
+    /// emitter): [`MAX_EMITTED`] bounds the total, not each emitter alone.
+    base: usize,
 }
 
 /// Upper bound on emitted pattern text (inlined subroutine calls can multiply it).
 const MAX_EMITTED: usize = 1 << 20;
+const TOO_LARGE: &str = "regular expression is too large";
 
 enum Job<'a> {
     Node(&'a Node),
@@ -1838,6 +1845,7 @@ pub fn emit(parsed: &Parsed) -> Result<Emitted, Error> {
         needs_fancy: false,
         first_engine: vec![None; n + 1],
         inline_depth: 0,
+        base: 0,
     };
     if parsed.opts.caseless {
         e.out.push_str("(?i)");
@@ -2029,6 +2037,9 @@ impl Emitter<'_> {
         // Engine group counter during emission (must follow `assign_engine_groups`).
         let mut next_engine = 0usize;
         while let Some(job) = stack.pop() {
+            if self.base + self.out.len() > MAX_EMITTED {
+                return err(TOO_LARGE, 0);
+            }
             let n = match job {
                 Job::Text(t) => {
                     self.out.push_str(t);
@@ -2279,9 +2290,14 @@ impl Emitter<'_> {
                                 needs_fancy: false,
                                 first_engine: self.first_engine.clone(),
                                 inline_depth: self.inline_depth,
+                                base: self.base + self.out.len(),
                             };
                             cond_text.node(body)?;
                             let c = cond_text.out;
+                            // The condition is emitted twice (`(?=c)` and `(?!c)`).
+                            if self.base + self.out.len() + 2 * c.len() > MAX_EMITTED {
+                                return err(TOO_LARGE, 0);
+                            }
                             self.out.push_str("(?:");
                             self.out.push_str(pos);
                             self.out.push_str(&c);
@@ -2351,7 +2367,7 @@ impl Emitter<'_> {
             return Ok(());
         }
         self.inline_depth += 1;
-        if self.inline_depth > 64 || self.out.len() > MAX_EMITTED {
+        if self.inline_depth > 64 || self.base + self.out.len() > MAX_EMITTED {
             return err("subroutine calls expand the pattern too much", 0);
         }
         let stripped = strip_captures(body);
@@ -2359,7 +2375,7 @@ impl Emitter<'_> {
         self.node(&stripped)?;
         self.out.push(')');
         self.inline_depth -= 1;
-        if self.out.len() > MAX_EMITTED {
+        if self.base + self.out.len() > MAX_EMITTED {
             return err("subroutine calls expand the pattern too much", 0);
         }
         Ok(())
@@ -2542,6 +2558,20 @@ fn nullable(n: &Node) -> bool {
     }
 }
 
+/// Upper bound on AST nodes after [`final_empty_iteration`] (each rewrite adds a copy of
+/// a loop body without captures, quadratic in the nesting depth at worst).
+const MAX_AST_NODES: usize = 1 << 16;
+
+fn node_count(n: &Node) -> usize {
+    let mut stack = vec![n];
+    let mut count = 0usize;
+    while let Some(n) = stack.pop() {
+        count += 1;
+        push_children(n, &mut stack);
+    }
+    count
+}
+
 fn has_capture(n: &Node) -> bool {
     let mut stack = vec![n];
     while let Some(n) = stack.pop() {
@@ -2568,10 +2598,13 @@ fn final_empty_iteration(n: &Node) -> Node {
             max: None,
             kind: RepeatKind::Greedy,
         } if *min <= 1 && has_capture(body) && nullable(body) => {
+            // The loop copy is the original body without captures: loops without
+            // captures are not rewritten, so nested rewrites do not compound.
+            let stripped = strip_captures(body);
             let body = final_empty_iteration(body);
             Node::Seq(vec![
                 Node::Repeat {
-                    body: Box::new(strip_captures(&body)),
+                    body: Box::new(stripped),
                     min: 0,
                     max: None,
                     kind: RepeatKind::Greedy,

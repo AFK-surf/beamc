@@ -1645,6 +1645,20 @@ mod tests {
         let c = compile_src(b"(a|b)+c", Flags::default()).expect("plain loop");
         let m = next_match(&c, b"abc", 0, false).expect("match");
         assert_eq!(m[1], Some((1, 2)));
+        // Nested rewrites and nested assertion conditions stay bounded (< 200-byte
+        // patterns that used to expand exponentially).
+        let started = std::time::Instant::now();
+        let loops = format!("{}{}", "(".repeat(40), ")*".repeat(40));
+        assert!(compile_src(loops.as_bytes(), Flags::default()).is_ok());
+        let mut cond = String::from("a");
+        for _ in 0..40 {
+            cond = format!("(?(?={cond})b|c)");
+        }
+        let e = compile_src(cond.as_bytes(), Flags::default())
+            .err()
+            .expect("too large");
+        assert!(e.0.contains("too large"), "{e:?}");
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
         // Subroutine calls restore the caller's captures (PCRE), recursion works.
         let c = compile_src(b"(a|b)(?1)", Flags::default()).expect("call");
         let m = next_match(&c, b"ab", 0, false).expect("match");
