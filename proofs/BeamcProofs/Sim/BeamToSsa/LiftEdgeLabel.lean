@@ -1,4 +1,4 @@
-import BeamcProofs.Sim.BeamToSsa.LiftFrameAdvance
+import BeamcProofs.Sim.BeamToSsa.LiftMixed
 
 namespace BeamcProofs.Sim.BeamToSsa.LiftMixed
 
@@ -12,6 +12,15 @@ private theorem index_some {α : Type} {v : alloc.vec.Vec α} {i : Usize} {x : �
     v.val[i.val]? = some x := by
   obtain ⟨inside, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ run
   exact List.getElem?_eq_getElem inside
+
+private theorem clone_names (params : alloc.vec.Vec ssa.ValId) :
+    alloc.vec.CloneVec.clone ssa.ValId.Insts.CoreCloneClone params = ok params := by
+  obtain ⟨copy, run, equal⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).mp
+    (Slice.clone_spec (s := params.slice) (clone := ssa.ValId.Insts.CoreCloneClone.clone) (fun _ _ => rfl))
+  subst copy
+  unfold alloc.vec.CloneVec.clone
+  change Std.bind (Slice.clone ssa.ValId.Insts.CoreCloneClone.clone params.slice) _ = _
+  rw [run, bind_ok]
 
 private theorem clone_stack (stack : alloc.vec.Vec (U32 × U32 × Bool)) :
     alloc.vec.CloneVec.clone (BuiltinClone (U32 × U32 × Bool)) stack = ok stack := by
@@ -73,7 +82,7 @@ theorem block_start_shape {state : FnLift} {block : Usize} {start : FnLift × Us
   obtain ⟨number, numbered, setup⟩ := (bind_eq_ok _ _ _).mp setup
   simp only [lift, bind_ok] at setup
   obtain ⟨row, atRow, setup⟩ := (bind_eq_ok _ _ _).mp setup
-  rw [LiftEmissionGrowth.clone_names, bind_ok] at setup
+  rw [clone_names, bind_ok] at setup
   obtain ⟨regs, bound, setup⟩ := (bind_eq_ok _ _ _).mp setup
   obtain ⟨handlers, handlersAt, setup⟩ := (bind_eq_ok _ _ _).mp setup
   obtain ⟨hstack, cloned, setup⟩ := (bind_eq_ok _ _ _).mp setup
@@ -126,13 +135,12 @@ theorem LinkedLift.emitsIn_frame {core : ssa.SsaProgram} {f : ssa.SsaFunction} (
     state.param_regs = lifted.start.param_regs ∧ state.ssa_of = lifted.start.ssa_of ∧
       state.lay = lifted.start.lay := by
   obtain ⟨_, _, _, _, _, path, _, _, _, started, before, _, _⟩ := emission
-  have pathFrame := LiftEmissionGrowth.function_steps_frame path
-  have pathLay := (LiftEmissionGrowth.function_steps_grow path).1
-  have startFrame := LiftEmissionGrowth.block_start_frame started
-  have startLay := (LiftEmissionGrowth.block_start_fields started).1
-  have walked := LiftEmissionGrowth.emission_steps_grow before
-  exact ⟨walked.params.trans (startFrame.1.trans pathFrame.1), walked.numbers.trans (startFrame.2.trans pathFrame.2),
-    walked.lay.trans (startLay.trans pathLay)⟩
+  have pathFrame := LiftEmissionEffects.function_emission_frame path
+  have startFrame := LiftEmissionEffects.block_start_frame started
+  have walked := LiftEmissionEffects.emission_frame before
+  exact ⟨walked.params.trans (startFrame.params.trans pathFrame.params),
+    walked.numbers.trans (startFrame.numbers.trans pathFrame.numbers),
+    walked.lay.trans (startFrame.lay.trans pathFrame.lay)⟩
 
 /-- Every numbered block before the schedule's stop is emitted from its
 own production block start, which is a live emission cursor. -/
@@ -144,7 +152,7 @@ theorem LinkedLift.block_start_emits {core : ssa.SsaProgram} {f : ssa.SsaFunctio
       LiftLiteral.BlockStarts blockIn b start ∧ lifted.emitsIn b start.2 start.1 := by
   obtain ⟨blockIn, after, next, path, width, step, suffix⟩ :=
     function_steps_split lifted.schedule (b := b) (by simp) inside
-  have numbers := (LiftEmissionGrowth.function_steps_frame path).2
+  have numbers := (LiftEmissionEffects.function_emission_frame path).numbers
   change blockIn.ssa_of = lifted.start.ssa_of at numbers
   rcases step with ⟨skipped, _⟩ | ⟨_, run⟩
   · rw [numbers, numbered] at skipped
@@ -153,7 +161,165 @@ theorem LinkedLift.block_start_emits {core : ssa.SsaProgram} {f : ssa.SsaFunctio
     exact ⟨blockIn, start, path, started,
       next, blockIn, after, start, finish, path, run, width, suffix, started, .refl, steps, last⟩
 
-private theorem header_width (header : Bool) (instructions : List ssa.SsaInstr) :
+/-- A production jump edge enters the destination block with its initial
+compiler state. The edge passes the current binding of every parameter
+register, and the target writes those values to the parameter slots, so the
+unchanged source registers agree with the new target registers. -/
+theorem block_entry_registers {state blockIn : FnLift} {start : FnLift × Usize} {input : LiftInput}
+    {dest index : Usize} {arguments : alloc.vec.Vec ssa.ValId} {entry : List ssa.ValId}
+    {source target written : RegFile} {id : U32} {row : ssa.SsaBlock} {slots : alloc.vec.Vec U32}
+    (current : LiftFrame.RegistersAgree state entry source target)
+    (edge : FnLift.edge_args state input dest none index = ok (.Ok arguments))
+    (started : LiftLiteral.BlockStarts blockIn dest start)
+    (numbered : blockIn.ssa_of.val[dest.val]? = some id) (atRow : blockIn.blocks.val[id.val]? = some row)
+    (atSlots : blockIn.param_regs.val[dest.val]? = some slots) (distinct : slots.val.Nodup)
+    (sameSlots : state.param_regs.val[dest.val]? = some slots) (sameLayout : blockIn.lay = state.lay)
+    (writes : ∀ (k : Nat) parameter argument, row.params.val[k]? = some parameter →
+      arguments.val[k]? = some argument →
+      written (CoreToFullSsa.slot entry parameter) = target (CoreToFullSsa.slot entry argument)) :
+    LiftFrame.RegistersAgree start.1 entry source written := by
+  obtain ⟨layout, _, reverse⟩ := LiftLiteral.block_start_registers started numbered atRow atSlots distinct
+  obtain ⟨registers, recorded, width, bound⟩ := LiftCfgSim.lifted_edge_arguments edge
+  obtain rfl := Option.some.inj (recorded.symm.trans sameSlots)
+  have through (position : Nat) (parameter : ssa.ValId)
+      (found : start.1.regs.val[position]? = some (some parameter)) :
+      ∃ argument, state.regs.val[position]? = some (some argument) ∧
+        written (CoreToFullSsa.slot entry parameter) = target (CoreToFullSsa.slot entry argument) := by
+    obtain ⟨k, slot, rfl, slotAt, parameterAt⟩ := reverse position parameter found
+    have inside : k < arguments.val.length := by
+      rw [width]
+      exact (List.getElem?_eq_some_iff.mp slotAt).1
+    obtain ⟨argument, argumentAt⟩ : ∃ argument, arguments.val[k]? = some argument :=
+      ⟨_, List.getElem?_eq_getElem inside⟩
+    exact ⟨argument, bound k slot argument slotAt argumentAt, writes k parameter argument parameterAt argumentAt⟩
+  unfold LiftFrame.RegistersAgree
+  rw [layout, sameLayout]
+  constructor
+  · intro i inside parameter found
+    obtain ⟨argument, before, moved⟩ := through i parameter found
+    rw [moved]
+    exact current.1 i inside argument before
+  · intro i inside parameter found
+    obtain ⟨argument, before, moved⟩ := through _ parameter found
+    rw [moved]
+    exact current.2 i inside argument before
+
+/-- Within a production lift, the block parameter registers are those of the
+schedule start, which lists each block's registers without repetition. So the
+entry relation needs only the jump state, the edge and the destination start. -/
+theorem LinkedLift.entry_registers {core : ssa.SsaProgram} {f : ssa.SsaFunction}
+    (lifted : LinkedLift core f) {state blockIn : FnLift} {start : FnLift × Usize}
+    {dest index : Usize} {arguments : alloc.vec.Vec ssa.ValId} {entry : List ssa.ValId}
+    {source target written : RegFile} {id : U32} {row : ssa.SsaBlock}
+    (current : LiftFrame.RegistersAgree state entry source target)
+    (stateRows : state.param_regs = lifted.start.param_regs)
+    (edge : FnLift.edge_args state lifted.input dest none index = ok (.Ok arguments))
+    (path : LiftCfgSim.FunctionEmissionSteps lifted.input (lifted.start, 0#usize) (blockIn, dest))
+    (started : LiftLiteral.BlockStarts blockIn dest start)
+    (numbered : blockIn.ssa_of.val[dest.val]? = some id) (atRow : blockIn.blocks.val[id.val]? = some row)
+    (stateLay : state.lay = lifted.start.lay)
+    (writes : ∀ (k : Nat) parameter argument, row.params.val[k]? = some parameter →
+      arguments.val[k]? = some argument →
+      written (CoreToFullSsa.slot entry parameter) = target (CoreToFullSsa.slot entry argument)) :
+    LiftFrame.RegistersAgree start.1 entry source written := by
+  have sameLayout : blockIn.lay = state.lay := (LiftEmissionEffects.function_emission_frame path).lay.trans stateLay.symm
+  obtain ⟨slots, recorded, _, _⟩ := LiftCfgSim.lifted_edge_arguments edge
+  have blockRows := (LiftEmissionEffects.function_emission_frame path).params
+  have atSlots : blockIn.param_regs.val[dest.val]? = some slots := by
+    rw [show blockIn.param_regs = state.param_regs from blockRows.trans stateRows.symm]
+    exact recorded
+  have distinct : slots.val.Nodup := by
+    rw [stateRows] at recorded
+    exact lifted.startSlots slots (List.mem_of_getElem? recorded)
+  exact block_entry_registers current edge started numbered atRow atSlots distinct recorded sameLayout writes
+
+private theorem foldl_write_other {pairs : List (Nat × FullVal)} {regs : RegFile} {slot : Nat}
+    (absent : slot ∉ pairs.map Prod.fst) :
+    pairs.foldl (fun rs (slot, value) => rs.write slot value) regs slot = regs slot := by
+  induction pairs generalizing regs with
+  | nil => rfl
+  | cons head rest ih =>
+    simp only [List.map_cons, List.mem_cons, not_or] at absent
+    simp only [List.foldl_cons]
+    rw [ih absent.2]
+    simp [RegFile.write, Ne.symm absent.1]
+
+private theorem foldl_write_at {pairs : List (Nat × FullVal)} {regs : RegFile}
+    (distinct : (pairs.map Prod.fst).Nodup) {k slot : Nat} {value : FullVal}
+    (found : pairs[k]? = some (slot, value)) :
+    pairs.foldl (fun rs (slot, value) => rs.write slot value) regs slot = some value := by
+  induction pairs generalizing regs k with
+  | nil => cases found
+  | cons head rest ih =>
+    simp only [List.map_cons, List.nodup_cons] at distinct
+    simp only [List.foldl_cons]
+    rcases k with _ | k
+    · obtain rfl := Option.some.inj found
+      rw [foldl_write_other distinct.1]
+      simp [RegFile.write]
+    · exact ih distinct.2 found
+
+private theorem edge_reads {edges : List (Nat × FullSsa.Operand)} {regs : RegFile}
+    {values : List (Nat × FullVal)}
+    (read : edges.mapM (fun (slot, value) => (value.read regs).map (slot, ·)) = some values) :
+    values.map Prod.fst = edges.map Prod.fst ∧
+      ∀ (k slot : Nat) operand, edges[k]? = some (slot, operand) →
+        ∃ value, operand.read regs = some value ∧ values[k]? = some (slot, value) := by
+  induction edges generalizing values with
+  | nil =>
+    simp only [List.mapM_nil, Option.pure_def, Option.some.injEq] at read
+    subst values
+    exact ⟨rfl, fun _ _ _ found => nomatch found⟩
+  | cons head rest ih =>
+    obtain ⟨slot, operand⟩ := head
+    simp only [List.mapM_cons, Option.bind_eq_bind, Option.pure_def] at read
+    cases first : operand.read regs with
+    | none => simp [first] at read
+    | some value =>
+      cases tail : rest.mapM (fun (slot, value) => (value.read regs).map (slot, ·)) with
+      | none => simp [first, tail] at read
+      | some others =>
+        simp only [first, tail, Option.map_some, Option.bind_some, Option.some.injEq] at read
+        subst values
+        obtain ⟨names, later⟩ := ih tail
+        refine ⟨by simp [names], fun k slot' operand' found => ?_⟩
+        rcases k with _ | k
+        · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj found)
+          exact ⟨value, first, rfl⟩
+        · exact later k slot' operand' found
+
+/-- The target of a linked edge writes each destination parameter slot with
+the value its argument had before the edge. -/
+theorem edge_entry_writes {entry params args : List ssa.ValId} {regs : RegFile} {values : List (Nat × FullVal)}
+    (distinct : params.Nodup) (length : params.length = args.length)
+    (read : ((params.zip args).map fun (dst, arg) => (CoreToFullSsa.slot entry dst, CoreToFullSsa.operand entry arg)).mapM
+      (fun (slot, value) => (value.read regs).map (slot, ·)) = some values) :
+    ∀ (k : Nat) parameter argument, params[k]? = some parameter → args[k]? = some argument →
+      values.foldl (fun rs (slot, value) => rs.write slot value) regs (CoreToFullSsa.slot entry parameter) =
+        regs (CoreToFullSsa.slot entry argument) := by
+  obtain ⟨names, reads⟩ := edge_reads read
+  intro k parameter argument parameterAt argumentAt
+  have paired : ((params.zip args).map fun (dst, arg) =>
+      (CoreToFullSsa.slot entry dst, CoreToFullSsa.operand entry arg))[k]? =
+      some (CoreToFullSsa.slot entry parameter, CoreToFullSsa.operand entry argument) := by
+    simp [List.getElem?_zip_eq_some, parameterAt, argumentAt]
+  obtain ⟨value, operandRead, valueAt⟩ := reads k _ _ paired
+  have unique : (values.map Prod.fst).Nodup := by
+    rw [names, List.map_map]
+    have zipped : (params.zip args).map (Prod.fst ∘ fun (dst, arg) =>
+        (CoreToFullSsa.slot entry dst, CoreToFullSsa.operand entry arg)) =
+        params.map (CoreToFullSsa.slot entry) := by
+      rw [show (Prod.fst ∘ fun (x : ssa.ValId × ssa.ValId) =>
+          (CoreToFullSsa.slot entry x.1, CoreToFullSsa.operand entry x.2)) =
+          CoreToFullSsa.slot entry ∘ Prod.fst from rfl, ← List.map_map, List.map_fst_zip (by omega)]
+    rw [zipped]
+    exact List.Nodup.map (fun _ _ same => CoreToFullSsa.slot_injective entry same) distinct
+  rw [foldl_write_at unique valueAt]
+  simpa [CoreToFullSsa.operand, FullSsa.Operand.read] using operandRead.symm
+
+
+/-- A compacted row has at most one inserted reduction check. -/
+theorem header_width (header : Bool) (instructions : List ssa.SsaInstr) :
     instructions.length ≤ (LiftCompaction.headerInstructions header instructions).length ∧
       (LiftCompaction.headerInstructions header instructions).length ≤ instructions.length + 1 := by
   cases header
@@ -183,8 +349,8 @@ theorem FramePlacement.edge_label {core : ssa.SsaProgram} {s t : Frame} (site : 
     (reached : LiftReachability.Reachable site.lifted.emitted.blocks id.val)
     (entryStack : destState.entry_state.val[dest.val]? = some (some site.state.hstack))
     (destSized : LiftFrame.RegistersSized destState)
-    (distinctParams : original.params.val.Nodup) (arity : original.params.val.length = arguments.val.length)
-    (read : ((original.params.val.zip arguments.val).map fun (d, a) =>
+    (distinctParams : before.params.val.Nodup) (arity : before.params.val.length = arguments.val.length)
+    (read : ((before.params.val.zip arguments.val).map fun (d, a) =>
         (CoreToFullSsa.slot site.entry.params.val d, CoreToFullSsa.operand site.entry.params.val a)).mapM
         (fun (slot, value) => (value.read t.regs).map (slot, ·)) = some writes)
     (labelPc : site.context.offsets[label.val]? = some sLabel.point.pc)
@@ -204,15 +370,11 @@ theorem FramePlacement.edge_label {core : ssa.SsaProgram} {s t : Frame} (site : 
   obtain ⟨number, label', regs, hstack, numberAt, labelAt', startIndex, startShape, stackOf⟩ :=
     block_start_shape started
   -- The block walk keeps the tables the block start read.
-  have walkedEntries := LiftEmissionEffects.emission_block_entries walked
-  have walkedNumbers := (LiftEmissionGrowth.emission_steps_grow walked).numbers
-  change destState.bstart = start.1.bstart ∧ destState.entry_state = start.1.entry_state at walkedEntries
-  change destState.ssa_of = start.1.ssa_of at walkedNumbers
-  have startEntries := LiftEmissionEffects.block_start_entries started
-  have startNumbers := (LiftEmissionGrowth.block_start_frame started).2
-  have starts : destState.bstart = blockIn.bstart := walkedEntries.1.trans startEntries.1
-  have entries : destState.entry_state = blockIn.entry_state := walkedEntries.2.trans startEntries.2
-  have numbers : destState.ssa_of = blockIn.ssa_of := walkedNumbers.trans startNumbers
+  have walkedFrame := LiftEmissionEffects.emission_frame walked
+  have startFrame := LiftEmissionEffects.block_start_frame started
+  have starts : destState.bstart = blockIn.bstart := walkedFrame.starts.trans startFrame.starts
+  have entries : destState.entry_state = blockIn.entry_state := walkedFrame.entries.trans startFrame.entries
+  have numbers : destState.ssa_of = blockIn.ssa_of := walkedFrame.numbers.trans startFrame.numbers
   rw [← numbers, numbered] at numberAt
   obtain rfl := Option.some.inj numberAt
   rw [← starts, labelAt] at labelAt'
@@ -223,23 +385,7 @@ theorem FramePlacement.edge_label {core : ssa.SsaProgram} {s t : Frame} (site : 
     (congrArg Prod.fst atStart).trans startShape
   have stackEq : hstack = site.state.hstack := stackOf _ (by rw [← entries]; exact entryStack)
   have siteFrame := site.lifted.emitsIn_frame site.emission
-  -- The destination row keeps its parameters in the final emission.
   have blockRows : blockIn.blocks = destState.blocks := by rw [stateEq]
-  have rowsGrow : LiftEmissionGrowth.RowsGrow blockIn.blocks.val site.lifted.emitted.blocks.val :=
-    (LiftEmissionGrowth.function_steps_grow
-      (LiftCfgSim.FunctionEmissionSteps.emit (start := (blockIn, dest)) .refl ⟨id, by rw [← numbers]; exact numbered, fun same => by
-        have inside := (List.getElem?_eq_some_iff.mp originalAt).1
-        rw [same] at inside
-        have equal : BeamcCore.Lift.ssa.program.NONE.val = ssa.verify.NONE.val := by
-          rw [BeamcProofs.Ssa.none_val]
-          unfold BeamcCore.Lift.ssa.program.NONE
-          simp [Aeneas.Std.core.num.U32.MAX, U32.max, U32.rMax, U32.numBits]
-        omega⟩ run width)).2.2.trans
-      (LiftEmissionGrowth.function_steps_grow suffix).2.2
-  obtain ⟨kept, keptAt, paramsSame, _⟩ := rowsGrow.1 id.val before (by rw [blockRows]; exact fresh)
-  rw [originalAt] at keptAt
-  have keptEq : original = kept := Option.some.inj keptAt
-  rw [← keptEq] at paramsSame
   -- The production compactor places the destination row.
   obtain ⟨visited, _, _, _, _, _, marked, _, retained⟩ :=
     LiftLayout.compacted_retained_block fits site.lifted.compaction
@@ -255,8 +401,7 @@ theorem FramePlacement.edge_label {core : ssa.SsaProgram} {s t : Frame} (site : 
   have registers := site.lifted.entry_registers site.registers siteFrame.1 edge path started
     (by rw [← numbers]; exact numbered) (by rw [blockRows]; exact fresh) siteFrame.2.2
     (fun k parameter argument parameterAt argumentAt =>
-      edge_entry_writes distinctParams arity read k parameter argument (by rw [paramsSame]; exact parameterAt)
-        argumentAt)
+      edge_entry_writes distinctParams arity read k parameter argument parameterAt argumentAt)
   have startState : start.1 = destState := (congrArg Prod.fst atStart).symm
   have sourceRegs : ({ sLabel with point := { sLabel.point with pc := sLabel.point.pc + 1 } } : Frame).regs = s.regs := by
     rw [sourceFrame]
