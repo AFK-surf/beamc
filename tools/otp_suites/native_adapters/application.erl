@@ -73,14 +73,24 @@ call(Req) ->
             {error, {application_controller_down, Reason}}
     end.
 
-%% Starting: #{App => [{From, Ref}]} of callers waiting for an in-flight start.
+%% Starting: #{App => {Starter, StarterMRef, [{From, Ref}]}}: the caller running the
+%% start callback (monitored) and the callers waiting for its result.
 ctl_loop(Starting) ->
     receive
         {beamc_app_call, From, Ref, Req} ->
             ctl_loop(ctl_handle(Req, From, Ref, Starting));
-        {'DOWN', _MRef, process, Master, _Reason} ->
-            master_gone(Master),
-            ctl_loop(Starting);
+        {'DOWN', MRef, process, Pid, Reason} ->
+            case [A || {A, {P, M, _}} <- maps:to_list(Starting), P =:= Pid, M =:= MRef] of
+                [App] ->
+                    %% The starter died before reporting: fail its waiters, free the claim.
+                    {_, _, Waiters} = maps:get(App, Starting),
+                    Err = {error, {starter_died, Reason}},
+                    [W ! {WRef, Err} || {W, WRef} <- Waiters],
+                    ctl_loop(maps:remove(App, Starting));
+                [] ->
+                    master_gone(Pid),
+                    ctl_loop(Starting)
+            end;
         _ ->
             ctl_loop(Starting)
     end.
@@ -101,8 +111,11 @@ ctl_handle({claim, App}, From, Ref, Starting) ->
         true -> From ! {Ref, started}, Starting;
         false ->
             case maps:find(App, Starting) of
-                {ok, Waiters} -> Starting#{App := [{From, Ref} | Waiters]};
-                error -> From ! {Ref, go}, Starting#{App => []}
+                {ok, {Starter, SMRef, Waiters}} ->
+                    Starting#{App := {Starter, SMRef, [{From, Ref} | Waiters]}};
+                error ->
+                    From ! {Ref, go},
+                    Starting#{App => {From, erlang:monitor(process, From), []}}
             end
     end;
 ctl_handle({done, App, Result, Master}, From, Ref, Starting) ->
@@ -116,7 +129,11 @@ ctl_handle({done, App, Result, Master}, From, Ref, Starting) ->
         _ -> ok
     end,
     Reply = case Result of ok -> started; _ -> Result end,
-    [W ! {WRef, Reply} || {W, WRef} <- maps:get(App, Starting, [])],
+    Waiters = case maps:find(App, Starting) of
+                  {ok, {_Starter, SMRef, Ws}} -> erlang:demonitor(SMRef, [flush]), Ws;
+                  error -> []
+              end,
+    [W ! {WRef, Reply} || {W, WRef} <- Waiters],
     From ! {Ref, ok},
     maps:remove(App, Starting);
 ctl_handle({stop, App}, From, Ref, Starting) ->
@@ -140,7 +157,7 @@ stop_master(Master) when is_pid(Master) ->
     receive
         {MRef, stopped} -> erlang:demonitor(MRef, [flush]);
         {'DOWN', MRef, process, Master, _} -> ok
-    after ?STOP_TIMEOUT + 1000 ->
+    after ?STOP_TIMEOUT + 2000 ->
         exit(Master, kill),
         erlang:demonitor(MRef, [flush])
     end,

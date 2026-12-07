@@ -2199,9 +2199,15 @@ fn fmt_term(t: Eterm, f: &mut impl fmt::Write, depth: usize, lim: &mut PrintLimi
             f.write_str(&crate::bignum::to_string_radix(t, 10))
         }
         abi::HDR_REF => {
+            // OTP prints every local reference as `#Ref<0.A.B.C>` (three id words).
+            // Process-local refs (id + owner) use the same 64-bit id encoding as resource
+            // refs, so `list_to_ref/1` maps the text back to the same id.
+            if t.arity() == 2 {
+                return crate::nif::resource::format_ref(f, t.word(0));
+            }
             let (words, len) = local_ref_words(t);
             f.write_str("#Ref<0")?;
-            for &w in words[..len].iter().rev() {
+            for &w in words[..len.max(3)].iter().rev() {
                 write!(f, ".{w}")?;
             }
             f.write_str(">")
@@ -2352,6 +2358,25 @@ pub(crate) mod tests {
     use super::*;
 
     type MakeHashTestKey = fn(&mut crate::heap::HeapFrag, i64) -> Eterm;
+
+    #[test]
+    fn local_refs_print_three_id_words_like_otp() {
+        let mut heap = crate::heap::HeapFrag::new();
+        // Process-local ref (id + owner word): small ids still print as `#Ref<0.A.B.C>`.
+        let small = crate::heap::make_ref(&mut heap, 4144, 77);
+        assert_eq!(small.to_string(), "#Ref<0.0.0.4144>");
+        let id = (3u64 << 50) | (0xdead_beefu64 << 18) | 5;
+        let big = crate::heap::make_ref(&mut heap, id, 0);
+        assert_eq!(big.to_string(), format!("#Ref<0.3.{}.5>", 0xdead_beefu32));
+        // Two id words become a process-local ref and print through the same encoding.
+        let short = make_local_ref_words(&mut heap, &[9, 8]);
+        assert_eq!(short.to_string(), format!("#Ref<0.0.{}.9>", (8u64 << 32) >> 18));
+        // A one-word ref is padded to three words.
+        let one = make_local_ref_words(&mut heap, &[7]);
+        assert_eq!(one.to_string(), "#Ref<0.0.0.7>");
+        let three = make_local_ref_words(&mut heap, &[11, 0, 1]);
+        assert_eq!(three.to_string(), "#Ref<0.1.0.11>");
+    }
 
     pub(crate) const HASH_TEST_KEYS: [(&str, MakeHashTestKey); 5] = {
         use crate::heap::{make_binary, make_float, make_tuple};
