@@ -85,6 +85,23 @@ theorem UnwindLanding.target_state {Agree : Continuation → Continuation → Pr
   cases targetArrival
   exact State.mk.injEq _ _ _ _ _ _ |>.mpr ⟨frame, landing.targetRest.symm, landing.targetProcess⟩
 
+/-- The caller selected by a real unwind carries its exceptional slot
+history all the way back to the original installed function. -/
+theorem UnwindLanding.saved_landing {Origin : Continuation → Continuation → Prop}
+    {original program : LiftSsaExt.Program} {layouts : List Relocation} {left right : List Continuation}
+    {leftProcess rightProcess : Process World} {exc : Exception} {trace : Trace}
+    {index : Nat} {arrived targetArrival : State World}
+    (landing : UnwindLanding (SavedFramesAcross Origin original layouts program)
+      left right leftProcess rightProcess exc trace index arrived targetArrival)
+    {source : Continuation} (sourceAt : left[index]? = some source) :
+    ∃ (first : Continuation) (handler : Handler) (slots : Nat → Option Nat),
+      Origin source first ∧ first.frame.handlers = [handler] ∧
+      LandingChain (LiftSsaExt.handlerLanding first.frame handler [] exc) layouts slots targetArrival.frame := by
+  obtain ⟨chosen, target, _, ssa, _, atChosen, _, selected, _, registered, _, targetFrame⟩ := landing.chosen
+  obtain rfl := Option.some.inj (sourceAt.symm.trans atChosen)
+  obtain ⟨first, handler, slots, initial, firstHandlers, chain⟩ := selected.landing registered exc
+  exact ⟨first, handler, slots, initial, firstHandlers, targetFrame.symm ▸ chain⟩
+
 /-- An actual source unwind selects the same depth in any stack relation
 that preserves handler selection. Every surviving pair keeps that relation. -/
 theorem unwind_paired_frames {Agree : Continuation → Continuation → Prop}
@@ -121,16 +138,16 @@ theorem unwind_paired_frames {Agree : Continuation → Continuation → Prop}
 
 /-- The suffix keeps the original frame evidence and each relocation for later calls. -/
 theorem SavedFramesAcross.unwind {Origin : Continuation → Continuation → Prop}
-    {original program : LiftSsaExt.Program}
+    {original program : LiftSsaExt.Program} {layouts : List Relocation}
     (initial : ∀ {source target}, Origin source target → SavedCallProtection source target)
-    {left right : List Continuation} (saved : List.Forall₂ (SavedFramesAcross Origin original program) left right)
+    {left right : List Continuation} (saved : List.Forall₂ (SavedFramesAcross Origin original layouts program) left right)
     {leftProcess rightProcess : Process World} {exc : Exception} {leftFrame rightFrame : Frame}
     (leftClear : leftFrame.handlers = []) (rightClear : rightFrame.handlers = [])
     {trace : Trace} {arrived : State World}
     (ran : FullMachine.unwind leftProcess exc leftFrame left = .next trace arrived) :
     ∃ targetArrival index,
       FullMachine.unwind rightProcess exc rightFrame right = .next trace targetArrival ∧
-      UnwindLanding (SavedFramesAcross Origin original program)
+      UnwindLanding (SavedFramesAcross Origin original layouts program)
         left right leftProcess rightProcess exc trace index arrived targetArrival :=
   unwind_paired_frames (fun agree => agree.protection initial) saved leftClear rightClear ran
 
@@ -149,7 +166,7 @@ theorem unwind_merged_compacted {Origin : Continuation → Continuation → Prop
     (sourceRun : FullMachine.unwind sProc exception sFrame source = .next trace arrived) :
     ∃ targetArrival index,
       FullMachine.unwind tProc exception tFrame after = .next trace targetArrival ∧
-      UnwindLanding (SavedFramesAcross Origin lifted compacted)
+      UnwindLanding (SavedFramesAcross Origin lifted [compact, merge] compacted)
         source after sProc tProc exception trace index arrived targetArrival :=
   SavedFramesAcross.unwind initial (SavedFramesAcross.relocate_merged_compacted saved mergedStack compactedStack)
     sourceClear targetClear sourceRun

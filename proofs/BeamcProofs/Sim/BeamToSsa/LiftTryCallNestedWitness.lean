@@ -86,10 +86,10 @@ structure ProductionNestedUnwind : Prop where
     sourceMiddle.frame.handlers = [] ∧ (targetMiddle stage).frame.handlers = [] ∧
     (sourceCaller value).frame.handlers = [sourceHandler] ∧
     (targetCaller stage value).frame.handlers = [stage.callEdge.handler]
-  savedRelocations : ∀ value : FullVal, ∃ merged compacted : Relocation,
-    List.Forall₂ (SavedContinuationRelocation merged (code .lifted) (code .merged))
+  savedRelocations : ∀ value : FullVal,
+    List.Forall₂ (SavedContinuationRelocation (savedLayout .lifted .merged) (code .lifted) (code .merged))
       [targetMiddle .lifted, targetCaller .lifted value] [targetMiddle .merged, targetCaller .merged value] ∧
-    List.Forall₂ (SavedContinuationRelocation compacted (code .merged) (code .compacted))
+    List.Forall₂ (SavedContinuationRelocation (savedLayout .merged .compacted) (code .merged) (code .compacted))
       [targetMiddle .merged, targetCaller .merged value] [targetMiddle .compacted, targetCaller .compacted value]
   restored : ∀ stage value extra,
     PairedReachable (LiftGuard.sourceStep runtime raw) (LiftSsaExt.step runtime (code stage))

@@ -37,8 +37,8 @@ private theorem spliced_entry :
 
 private theorem compacted_entry :
     compactedCaller.blocks.val[0].instrs.val[2]? = some (direct 1#u32) := by
-  obtain ⟨_, body, _, _, placed, _, atCall, _⟩ :=
-    compacted_protected_entry compact_caller (by intro same; cases congrArg (fun f => f.blocks.val.length) same)
+  obtain ⟨edge, body, _, placed, handlerAt, atCall, distinct⟩ :=
+    compacted_protected_entry compact_caller
       (offset := 2) (oldHandler := 3#u32)
       (caller := mergedCaller.blocks.val[0]) (handler := mergedCaller.blocks.val[3])
       rfl rfl (by
@@ -47,9 +47,13 @@ private theorem compacted_entry :
         with_unfolding_all decide) spliced_entry
   have actual : body = compactedCaller.blocks.val[0] := Option.some.inj placed.symm
   rw [actual] at atCall
-  have exactCall := Option.some.inj ((show compactedCaller.blocks.val[0].instrs.val[2]? =
-    some (direct 1#u32) from rfl).symm.trans atCall)
-  rwa [← exactCall] at atCall
+  have bound := (List.getElem?_eq_some_iff.mp handlerAt).1
+  have nonzero := distinct (by decide)
+  have row : edge = 1#u32 := UScalar.eq_of_val_eq (by
+    change edge.val < 2 at bound
+    change edge.val = 1
+    omega)
+  simpa only [row, direct] using atCall
 
 /-- The call fetched by the exception proof comes from the original linked
 row, the production splice, or the production compactor's retained row. -/

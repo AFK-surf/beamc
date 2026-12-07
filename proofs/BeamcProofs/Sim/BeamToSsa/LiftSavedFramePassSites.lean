@@ -4,7 +4,10 @@ import BeamcProofs.Sim.BeamToSsa.LiftSsaExt
 
 namespace BeamcProofs.Sim.BeamToSsa.LiftReachableFrames
 
-open Aeneas.Std Result BeamcCore.Opt beamc_core
+open Aeneas Aeneas.Std Result BeamcCore.Opt beamc_core
+open BeamcProofs.Opt.Escape (loop_success vidx_mut_ok)
+open BeamcProofs.Ssa (add1_ok bind_eq_ok cast_usize sidx_ok)
+open BeamcProofs.Opt.Extracted.RebaseLiterals (PrefixRel prefix_start prefix_set)
 open BeamcProofs.Opt.Extracted
 open Spec FullMachine
 
@@ -65,69 +68,124 @@ theorem merged_entry_instruction {before after : alloc.vec.Vec ssa.SsaBlock}
   have moved := merged_continuation_site join (by rw [same]; exact atInstruction)
   rwa [old, placed] at moved
 
-/-- A reachable protected call retains its instruction offset under
-compaction, and its side exit follows the retained handler row. Both ids
-come from the same production layout. -/
+/-- The verifier changes only the exceptional successor of a protected
+direct call, using the same block map as the optimizer. -/
+theorem set_instr_edge_call_direct {ids : Slice U32} {destinations args : alloc.vec.Vec ssa.ValId}
+    {callee : ssa.FuncId} {oldHandler : U32} {output : ssa.SsaInstr}
+    (run : ssa.verify.set_instr_edge (.CallDirect destinations callee args (some oldHandler)) ids = ok output) :
+    ∃ handler, ids.val[oldHandler.val]? = some handler ∧
+      output = .CallDirect destinations callee args (some handler) := by
+  simp only [ssa.verify.set_instr_edge, lift, bind_ok] at run
+  obtain ⟨handler, indexed, finished⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨inside, rfl⟩ := sidx_ok _ _ _ indexed
+  exact ⟨_, by simpa only [cast_usize] using List.getElem?_eq_getElem inside,
+    (Result.ok_injective finished).symm⟩
+
+/-- Preserve the exact rewrite equation at each instruction index in the
+production compaction loop. The equation retains the instruction's constructor. -/
+theorem compacted_instruction_rows {ids : alloc.vec.Vec U32}
+    {source output : alloc.vec.Vec ssa.SsaInstr}
+    (run : opt.rewrite.remove_unreachable_loop1_loop0 ids source 0#usize = ok output) :
+    output.val.length = source.val.length ∧
+      ∀ (i : Nat) instr, source.val[i]? = some instr →
+        ∃ updated, output.val[i]? = some updated ∧ ssa.verify.set_instr_edge instr ids.deref = ok updated := by
+  let rel := fun before after => ssa.verify.set_instr_edge before ids.deref = ok after
+  unfold opt.rewrite.remove_unreachable_loop1_loop0 at run
+  suffices complete : PrefixRel rel source.val output.val source.val.length by
+    exact ⟨complete.2.1, fun i instr read =>
+      complete.2.2.2 i (List.getElem?_eq_some_iff.mp read).1 instr read⟩
+  refine loop_success _
+    (fun (items, i) => PrefixRel rel source.val items.val i.val)
+    (fun result => PrefixRel rel source.val result.val source.val.length)
+    ?_ ?_ _ _ (prefix_start _ _) run
+  · rintro ⟨items, i⟩ result inv step
+    simp only [opt.rewrite.remove_unreachable_loop1_loop0.body] at step
+    split at step
+    · obtain ⟨⟨current, put⟩, read, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨inside, atCursor, rfl⟩ := vidx_mut_ok _ _ _ _ read
+      obtain ⟨updated, mapping, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨i', advance, step⟩ := (bind_eq_ok _ _ _).mp step
+      have same : (items.set i updated, i') = result := by simpa using step
+      subst result
+      have readSome : items.val[i.val]? = some current := by
+        simp [List.getElem?_eq_getElem inside, atCursor]
+      rw [RemoveUnreachable.optimizer_remap_instruction] at mapping
+      simpa only [alloc.vec.Vec.set_val_eq, add1_ok _ _ advance] using prefix_set inv inside readSome mapping
+    · simp at step
+  · rintro ⟨items, i⟩ result inv step
+    simp only [opt.rewrite.remove_unreachable_loop1_loop0.body] at step
+    split at step
+    · simp [bind_eq_ok] at step
+    · rename_i pastEnd
+      have past : items.val.length ≤ i.val := by simpa using pastEnd
+      have doneAt : i.val = source.val.length := by
+        have := inv.1
+        have := inv.2.1
+        omega
+      have same : items = result := by simpa using step
+      subst result
+      exact doneAt ▸ inv
+
+/-- A reachable protected call retains its instruction offset, callee,
+arguments, and destinations. The exceptional successor follows the retained
+handler row computed by the same production layout. -/
 theorem compacted_protected_call_site {before after : ssa.SsaFunction}
     (layout : RemoveUnreachable.Layout before after) {row offset : Nat} {caller handler : ssa.SsaBlock}
-    {destinations : alloc.vec.Vec ssa.ValId} {args : alloc.vec.Vec ssa.ValId}
-    {callee : ssa.FuncId} {oldHandler : U32}
+    {destinations args : alloc.vec.Vec ssa.ValId} {callee : ssa.FuncId} {oldHandler : U32}
     (callerAt : before.blocks.val[row]? = some caller) (live : Reaches layout.graph row)
     (handlerAt : before.blocks.val[oldHandler.val]? = some handler)
     (inRange : oldHandler < UScalar.cast .U32 before.blocks.len)
     (callAt : caller.instrs.val[offset]? = some (.CallDirect destinations callee args (some oldHandler))) :
-    ∃ (callRow handlerRow : U32) (newCaller newHandler : ssa.SsaBlock) (call : ssa.SsaInstr),
+    ∃ (callRow handlerRow : U32) (newCaller newHandler : ssa.SsaBlock),
       layout.ids.val[row]? = some callRow ∧ layout.ids.val[oldHandler.val]? = some handlerRow ∧
       after.blocks.val[callRow.val]? = some newCaller ∧ after.blocks.val[handlerRow.val]? = some newHandler ∧
-      newCaller.instrs.val.length = caller.instrs.val.length ∧ newCaller.instrs.val[offset]? = some call ∧
-      ssa.verify.instr_edge call = ok (some handlerRow) ∧
-      LiftEdges.RemappedInstruction layout.ids.deref (.CallDirect destinations callee args (some oldHandler)) call := by
+      newCaller.instrs.val.length = caller.instrs.val.length ∧
+      newCaller.instrs.val[offset]? = some (.CallDirect destinations callee args (some handlerRow)) ∧
+      (oldHandler.val ≠ row → handlerRow.val ≠ callRow.val) := by
   have liveHandler := layout.edge_reachable callerAt live inRange
     (.inl ⟨_, List.mem_of_getElem? callAt, rfl⟩)
-  obtain ⟨handlerRow, newHandler, _, mappedHandler, handlerAfter, _, _, _, _⟩ := layout.retained handlerAt liveHandler
-  obtain ⟨callRow, newCaller, _, mappedCaller, callerAfter, _, _, rows, _⟩ := layout.retained callerAt live
-  obtain ⟨length, sites⟩ := RemoveUnreachable.remapped_instruction_rows rows
+  obtain ⟨handlerRow, newHandler, handlerIndex, mappedHandler, handlerAfter, _, _, _, _⟩ :=
+    layout.retained handlerAt liveHandler
+  obtain ⟨callRow, newCaller, callIndex, mappedCaller, callerAfter, _, _, rows, _⟩ :=
+    layout.retained callerAt live
+  obtain ⟨length, sites⟩ := compacted_instruction_rows rows
   obtain ⟨call, atOffset, relocated⟩ := sites offset _ callAt
-  refine ⟨callRow, handlerRow, newCaller, newHandler, call, mappedCaller, mappedHandler, callerAfter,
-    handlerAfter, length, atOffset, ?_, relocated⟩
-  have edge : ssa.verify.instr_edge (.CallDirect destinations callee args (some oldHandler)) =
-      ok (some oldHandler) := rfl
-  rcases relocated.1 with ⟨missing, _⟩ | ⟨old, new, oldEdge, newEdge, mapped⟩
-  · exact nomatch Result.ok_injective (edge.symm.trans missing)
-  · have sameOld : oldHandler = old := Option.some.inj (Result.ok_injective (edge.symm.trans oldEdge))
-    subst old
-    have mappedHandlerDeref : layout.ids.deref.val[oldHandler.val]? = some handlerRow := by
-      simpa only [BeamcProofs.Ssa.deref_val] using mappedHandler
-    have sameNew : new = handlerRow := Option.some.inj (mapped.symm.trans mappedHandlerDeref)
-    subst new
-    exact newEdge
+  obtain ⟨edge, atEdge, rfl⟩ := set_instr_edge_call_direct relocated
+  have mappedHandlerDeref : layout.ids.deref.val[oldHandler.val]? = some handlerRow := by
+    simpa only [BeamcProofs.Ssa.deref_val] using mappedHandler
+  obtain rfl := Option.some.inj (mappedHandlerDeref.symm.trans atEdge)
+  refine ⟨callRow, handlerRow, newCaller, newHandler, mappedCaller, mappedHandler, callerAfter,
+    handlerAfter, length, atOffset, ?_⟩
+  intro different same
+  rw [same] at handlerIndex
+  exact different (Option.some.inj (handlerIndex.symm.trans callIndex))
 
-/-- Compaction retains a protected entry instruction at the same offset
-in row zero, while its exceptional edge names the new handler row. -/
+/-- A successful compaction keeps a protected entry call in row zero,
+including the fast path where no blocks are removed. -/
 theorem compacted_protected_entry {before after : ssa.SsaFunction}
-    (run : opt.rewrite.remove_unreachable before = ok after) (removed : after ≠ before)
+    (run : opt.rewrite.remove_unreachable before = ok after)
     {offset : Nat} {caller handler : ssa.SsaBlock}
     {destinations args : alloc.vec.Vec ssa.ValId} {callee : ssa.FuncId} {oldHandler : U32}
     (callerAt : before.blocks.val[0]? = some caller) (handlerAt : before.blocks.val[oldHandler.val]? = some handler)
     (inRange : oldHandler < UScalar.cast .U32 before.blocks.len)
     (callAt : caller.instrs.val[offset]? = some (.CallDirect destinations callee args (some oldHandler))) :
-    ∃ (handlerRow : U32) (newCaller newHandler : ssa.SsaBlock) (call : ssa.SsaInstr),
+    ∃ (handlerRow : U32) (newCaller newHandler : ssa.SsaBlock),
       after.blocks.val[0]? = some newCaller ∧ after.blocks.val[handlerRow.val]? = some newHandler ∧
-      newCaller.instrs.val[offset]? = some call ∧ ssa.verify.instr_edge call = ok (some handlerRow) := by
-  rcases RemoveUnreachable.production_layout run with same | ⟨⟨layout⟩⟩
-  · exact (removed same).elim
+      newCaller.instrs.val[offset]? = some (.CallDirect destinations callee args (some handlerRow)) ∧
+      (oldHandler.val ≠ 0 → handlerRow.val ≠ 0) := by
+  rcases RemoveUnreachable.production_layout run with rfl | ⟨⟨layout⟩⟩
+  · exact ⟨oldHandler, caller, handler, callerAt, handlerAt, callAt, fun distinct => distinct⟩
   have nonempty := (List.getElem?_eq_some_iff.mp callerAt).1
   have graphWidth := (BeamcProofs.Opt.FullPassSound.Gvn.production_block_successors layout.graphRun).1
   have live : Reaches layout.graph 0 := .entry (by omega)
-  obtain ⟨row, edge, body, pad, call, mapped, _, placed, padAt, _, atCall, failure, _⟩ :=
+  obtain ⟨row, edge, body, pad, mapped, _, placed, padAt, _, atCall, distinct⟩ :=
     compacted_protected_call_site layout callerAt live handlerAt inRange callAt
   have first : (liveIndices layout.live before.blocks.val.length)[0]? = some 0 := by
     obtain ⟨n, size⟩ : ∃ n, before.blocks.val.length = n + 1 := ⟨_, (Nat.sub_add_cancel nonempty).symm⟩
     have rangeZero : List.range (n + 1) = 0 :: List.range' 1 n := by rw [List.range_eq_range']; rfl
     simp [liveIndices, size, rangeZero, (layout.reach 0).mpr live]
   obtain ⟨zero, mappedZero, atZero⟩ := layout.indexed 0 0 first
-  have same := Option.some.inj (mapped.symm.trans mappedZero)
-  rw [same, atZero] at placed
-  exact ⟨edge, body, pad, call, placed, padAt, atCall, failure⟩
+  have rowZero : row.val = 0 := (congrArg UScalar.val (Option.some.inj (mapped.symm.trans mappedZero))).trans atZero
+  exact ⟨edge, body, pad, rowZero ▸ placed, padAt, atCall, fun different => rowZero ▸ distinct different⟩
 
 end BeamcProofs.Sim.BeamToSsa.LiftReachableFrames
