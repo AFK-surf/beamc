@@ -1204,10 +1204,13 @@ pub(crate) fn run_bif_xregs(p: &mut Process, idx: usize, arity: usize) -> u64 {
 /// returns `beamc_xret`; 0 with a pending exception on failure.
 pub(crate) extern "C" fn resolve_mfa_impl(ctx: *mut ProcessCtx, m: u64, f: u64, arity: u64) -> u64 {
     let p = unsafe { from_ctx(ctx) };
-    if p.gc_wanted() && (arity as usize) < abi::CTX_X_MAX_ARGS {
+    let live_x = p.apply_resume.map_or(arity, |(_, _, a)| a);
+    if p.gc_wanted() && p.nif_call.is_none() && (live_x as usize) < abi::CTX_X_MAX_ARGS {
         // Entered from compiled code at a call safepoint: collect what runtime calls left
         // in the overflow fragment (see `gc::collect_at_call` for when it declines).
-        gc::collect_at_call(p, arity as usize);
+        // When resuming an `apply/2,3`-unwrapped blocking BIF, scan all `live_x` unwrapped
+        // argument registers rather than the original `apply` arity.
+        gc::collect_at_call(p, live_x as usize);
         if p.pending_exit.is_some() {
             scheduler::die_now(p);
         }
@@ -1347,7 +1350,7 @@ fn resolve_call(p: &mut Process, mut target: CallTarget, mut arity: u64) -> u64 
         return match resolution {
             CallResolution::Bif(idx) => {
                 let res = run_bif_xregs(p, idx, arity as usize);
-                if res == BLOCK {
+                if res == BLOCK && p.yield_reason != Y_HIBERNATE {
                     p.apply_resume = Some((m, f, arity));
                 }
                 res
@@ -1859,6 +1862,7 @@ pub(crate) fn hibernate(p: &mut Process, args: &[Eterm]) -> Result<Eterm, Exc> {
     let call = heap::make_tuple(p, &[*m, *f, *args]);
     p.set_x(0, call);
     p.entry = crate::process::Entry::Compiled(apply_entry as *const () as usize);
+    p.apply_resume = None;
     Err(Exc::hibernate())
 }
 
@@ -2673,5 +2677,37 @@ mod resolve_call_tests {
         let err2 = bif::call(&mut p, err2_idx, &err2_argv).unwrap_err();
         assert_eq!(bif_failure_with(&mut p, err2, err2_entry, &err2_argv), NON_VALUE);
         assert_eq!(Eterm(p.ctx.exc_trace), Eterm::NIL);
+    }
+
+    #[test]
+    fn resolve_mfa_reentry_gc_scans_unwrapped_apply_resume_x_regs() {
+        let mut p = test_proc();
+        // Simulate re-entering `resolve_mfa_impl(ctx, erlang, apply, 2)` after `apply/2`
+        // unwrapped a 3-argument target into `x_regs[0..3]` and blocked: `x_regs[2]` holds
+        // a young-heap tuple beyond original `arity = 2` that must survive `collect_at_call`.
+        let k = crate::atom::atom("gc_key");
+        let v = heap::make_tuple(&mut p, &[Eterm::small(10), Eterm::small(20), Eterm::small(30)]);
+        let m0 = map::from_pairs(&mut p, &[]);
+        p.set_x(0, k);
+        p.set_x(1, v);
+        p.set_x(2, m0);
+        // Trigger `gc_wanted()` via a large refc binary allocation.
+        let _big = heap::make_binary(&mut p, &vec![0u8; 400_000]);
+        assert!(p.gc_wanted());
+        p.apply_resume = Some((crate::atom::atom("maps"), crate::atom::atom("put"), 3));
+
+        let ctx = p.ctx_ptr();
+        let entry = resolve_mfa_impl(
+            ctx,
+            crate::atom!("erlang").0,
+            crate::atom!("apply").0,
+            2,
+        );
+        assert_eq!(entry as usize, xret_addr());
+        assert_eq!(p.apply_resume, None);
+        // Result in `x_regs[0]` is `#{gc_key => {10, 20, 30}}`: both `x_regs[1]` and
+        // `x_regs[2]` (above `arity = 2`) survived GC without dangling pointers.
+        let got = map::get(p.x(0), k).expect("gc_key in resulting map");
+        assert_eq!(format!("{got}"), "{10,20,30}");
     }
 }

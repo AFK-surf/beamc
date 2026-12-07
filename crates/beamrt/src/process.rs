@@ -503,6 +503,7 @@ pub struct Process {
     // ---- Rust-only state ----
     /// Resolved `(module, function, arity)` saved when `resolve_call` unwraps `erlang:apply/2,3`
     /// into a trapping/blocking BIF, so resume does not re-parse mutated `x_regs` as `apply`.
+    /// Any yield that rewrites `entry` (such as `Y_HIBERNATE`) must leave this `None`.
     pub(crate) apply_resume: Option<(Eterm, Eterm, u64)>,
     pub id: u64,
     pub heap: ProcHeap,

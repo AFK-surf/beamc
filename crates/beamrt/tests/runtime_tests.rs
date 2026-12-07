@@ -1046,6 +1046,16 @@ mod fake_compiled {
         }
     }
 
+    /// Compiled wake target for `apply(erlang, hibernate, [M, F, [Parent, Tag]])`.
+    pub extern "C" fn wake_reply(ctx: *mut ProcessCtx) -> u64 {
+        unsafe {
+            let parent = (*ctx).x_regs[0];
+            let tag = (*ctx).x_regs[1];
+            beamrt_send(ctx, parent, tag, 0);
+            tag
+        }
+    }
+
     /// Closure body: `fun(X) -> X + Free end` (free variable in x1).
     pub extern "C" fn add_free(ctx: *mut ProcessCtx) -> u64 {
         unsafe { beamrt_bif_add(ctx, (*ctx).x_regs[0], (*ctx).x_regs[1]) }
@@ -1499,6 +1509,49 @@ fn apply_blocking_process_info_min_heap_size_resumes_cleanly() {
         assert_eq!(format!("{}", Eterm(res2)), "{min_heap_size,1597}");
 
         p.send(peer, a("stop"));
+    });
+    assert_eq!(r, "normal");
+}
+
+#[test]
+fn apply_hibernate_wakes_into_target_mfa() {
+    use beamrt::bif;
+    use beamrt::exports::register_export;
+
+    let hib_mod = a("hib_apply_test_mod");
+    let wake_fn = a("wake_reply");
+    register_export(
+        hib_mod,
+        wake_fn,
+        2,
+        fake_compiled::wake_reply as *const () as usize,
+    );
+
+    let r = run(move |p| {
+        let me = p.pid();
+        let tag = a("woke_from_apply_hibernate");
+        let wake_args = p.list(&[me, tag]);
+        let hib_args = p.list(&[hib_mod, wake_fn, wake_args]);
+        let apply_args = p.list(&[a("erlang"), a("hibernate"), hib_args]);
+
+        let sp3 = bif::lookup(a("erlang"), a("spawn"), 3).expect("spawn/3");
+        let child = bif::call(
+            p.process(),
+            sp3,
+            &[a("erlang"), a("apply"), apply_args],
+        )
+        .expect("spawn(erlang, apply, [erlang, hibernate, ...])");
+        assert!(child.is_local_pid());
+
+        // Give the child a moment to enter hibernation, then send a wake message.
+        std::thread::sleep(Duration::from_millis(20));
+        p.send(child, a("wake"));
+
+        assert_eq!(
+            p.receive_any(Some(Duration::from_secs(2))),
+            Some(tag),
+            "waking from apply(erlang, hibernate, ...) must execute target MFA"
+        );
     });
     assert_eq!(r, "normal");
 }
