@@ -581,11 +581,26 @@ class HostOtpTests(unittest.TestCase):
 class CaveatTests(unittest.TestCase):
     def test_caveats(self):
         self.assertEqual(rc.caveats({"otp": {"test_helper": "ok"}, "target": {}}), [])
-        rec = {"otp": {"first_attempt": {"tests_failed": 2}, "test_helper": "ok"},
+        rec = {"otp": {"status": "pass", "first_attempt": {"tests_failed": 2}, "test_helper": "ok"},
                "target": {"test_helper": "{error,undef,[]}"},
                "test_helper_not_replayed": "invalid attribute"}
         self.assertEqual(rc.caveats(rec), ["otp_retried", "test_helper_not_replayed",
                                            "test_helper_failed:target"])
+
+    def test_retried_only_when_the_retry_passed(self):
+        rec = {"otp": {"status": "test_fail", "first_attempt": {"tests_failed": 1}}}
+        self.assertEqual(rc.caveats(rec), [])
+
+    def test_helper_not_replayed_from_prep_term(self):
+        ok = "#{app => fx,test_helper_replayed => true,test_helper_error => nil}"
+        self.assertIsNone(rc.helper_not_replayed(ok))
+        self.assertIsNone(rc.helper_not_replayed("#{app => fx}"))
+        bad = ('#{app => fx,test_helper_replayed => false,'
+               'test_helper_error => <<"invalid \\"attr\\"">>}')
+        self.assertEqual(rc.helper_not_replayed(bad), 'invalid \\"attr\\"')
+        # A message `~p` prints as byte values still flags the package.
+        raw = "#{test_helper_replayed => false,test_helper_error => <<226,128,153>>}"
+        self.assertEqual(rc.helper_not_replayed(raw), "not replayed")
 
     def test_report_shows_caveats(self):
         plan = {"mode": "check-only", "tier": "smoke", "ecosystem": "all",
@@ -596,6 +611,42 @@ class CaveatTests(unittest.TestCase):
         md, _ = report.render(plan, res, report.check_complete(plan, res), [])
         self.assertIn("| otp_retried |", md)
         self.assertIn("Caveats:", md)
+
+
+class CommonTestTests(unittest.TestCase):
+    def test_suites_fold_into_one_result(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            fake = d / "runner"
+            # Stands in for beamc_ct_runner: a_SUITE finishes, b_SUITE dies mid-way.
+            fake.write_text(textwrap.dedent("""\
+                #!/bin/sh
+                case "$2" in
+                a_SUITE)
+                  echo '{beamc_ct,{result,"one",pass,ok}}' >&2
+                  echo '{beamc_ct,{result,"grp/two",fail,{testcase,error,boom}}}' >&2
+                  echo '{beamc_ct,{result,"three",skip,why}}' >&2
+                  echo '{beamc_ct,done}' >&2;;
+                b_SUITE)
+                  echo '{beamc_ct,{result,"four",pass,ok}}' >&2
+                  exit 1;;
+                esac
+                """))
+            fake.chmod(0o755)
+            (d / "pkg" / "test").mkdir(parents=True)
+            prep = {"pdir": d / "pkg", "modules": ["a_SUITE", "b_SUITE"]}
+            out, text = rc.ct_run_all(prep, d / "w" / "ct.log", lambda: [fake], None, "otp")
+            cat, cnt = rc.classify_run(out, text, 1)
+        self.assertEqual(cat, "test_fail")
+        self.assertEqual((cnt["tests_passed"], cnt["tests_failed"], cnt["tests_skipped"]),
+                         (2, 2, 1))
+        self.assertTrue(cnt["failures"][0].startswith("a_SUITE:grp/two: fail"))
+        self.assertIn("b_SUITE: suite did not finish (exit 1)", cnt["failures"][1])
+
+    def test_manifest_accepts_ct_only_for_erlang(self):
+        rc.validate_manifest([pkg("a", runner="ct")])
+        with self.assertRaises(rc.ManifestError):
+            rc.validate_manifest([pkg("b", eco="elixir", runner="ct")])
 
 
 if __name__ == "__main__":

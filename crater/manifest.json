@@ -162,9 +162,9 @@
       "tier": "full",
       "repo": "https://github.com/ferd/recon",
       "rev": "cb45e7b19808bbae1796f934a9d00aa2b24d648f",
-      "runner": "eunit",
+      "runner": "ct",
       "weight": 2,
-      "expected_min_tests": 1,
+      "expected_min_tests": 30,
       "has_nif": false
     },
     {
@@ -173,9 +173,9 @@
       "tier": "full",
       "repo": "https://github.com/beam-telemetry/telemetry",
       "rev": "7f91a90acff2b94716219179b8c5a78ce023f89b",
-      "runner": "eunit",
+      "runner": "ct",
       "weight": 2,
-      "expected_min_tests": 1,
+      "expected_min_tests": 40,
       "has_nif": false
     },
     {
