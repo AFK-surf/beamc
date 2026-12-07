@@ -273,7 +273,7 @@ pub fn ets_delete_all_objects(p: &mut Process, x: &[Eterm]) -> BifResult {
 
 pub fn ets_take(p: &mut Process, x: &[Eterm]) -> BifResult {
     table(x[0])?
-        .take_list(caller(p), x[1].0, p)
+        .take_list_into_process(caller(p), x[1].0, p)
         .map_err(ets_err)
 }
 
