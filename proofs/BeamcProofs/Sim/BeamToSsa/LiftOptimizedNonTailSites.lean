@@ -260,7 +260,7 @@ theorem caller_registers (prep : Prepared) (site : CallerSite) :
 noncomputable def caller_placement (prep : Prepared) (site : CallerSite) :
     FramePlacement (core prep.plan.ctx.atoms.names) (callerBeamFrame site) (callerSsaFrame site) := by
   let lifted := Classical.choose (caller_sites prep)
-  have ⟨same, blocks, emits⟩ := Classical.choose_spec (caller_sites prep)
+  have ⟨same, blocks, emits, _⟩ := Classical.choose_spec (caller_sites prep)
   exact {
     fn := caller
     lifted := lifted

@@ -54,11 +54,7 @@ private noncomputable def call_cursor (prep : Prepared)
   uncaught := rfl
   xBank := ⟨by change 0 < 3; decide, by change 1 ≤ 3; decide⟩
   valuesFit := by change 4 + 1 < 2 ^ 32; decide
-  numbered := by
-    change ∀ row ∈ (Classical.choose (caller_sites prep)).emitted.blocks.val, _
-    rw [(Classical.choose_spec (caller_sites prep)).2.1]
-    change ∀ row ∈ (rawRows true).val, ∀ id ∈ row.params.val, id.val < 4
-    with_unfolding_all decide
+  startNamed := (Classical.choose_spec (caller_sites prep)).2.2.2
   landing := fun _ _ _ _ _ _ _ active => nomatch active
 
 /-- The generic call construction reaches the exact callee entry states. -/
