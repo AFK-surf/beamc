@@ -193,23 +193,6 @@ theorem jump_code {program : Program} {f : ssa.SsaFunction} {base a : Nat}
 
 /-! ### 4. The alias -/
 
-private theorem blockPc_succ' (f : ssa.SsaFunction) (base i : Nat) (inside : i < f.blocks.val.length) :
-    blockPc f base (i + 1) = blockPc f base i + f.blocks.val[i].instrs.val.length + 1 := by
-  simp only [blockPc, List.take_succ_eq_append_getElem inside, List.foldl_append,
-    List.foldl_cons, List.foldl_nil]
-
-private theorem blockPc_gap' (f : ssa.SsaFunction) (base : Nat) {i j : Nat}
-    (order : i < j) (within : j ≤ f.blocks.val.length) (inside : i < f.blocks.val.length) :
-    blockPc f base i + f.blocks.val[i].instrs.val.length + 1 ≤ blockPc f base j := by
-  induction j with
-  | zero => omega
-  | succ j ih =>
-    by_cases same : i = j
-    · subst same; rw [blockPc_succ' f base i inside]
-    · have prior := ih (by omega) (by omega)
-      rw [blockPc_succ' f base j (by omega)]
-      omega
-
 private theorem walk_of_run {cfg : FunctionCfg} {runtime : Runtime World} {program : Program}
     {process : Process World} {args : List FullVal} {callers : List Continuation} {state : State World}
     (run : FunctionRun cfg runtime program process args callers state) :
@@ -245,10 +228,10 @@ private theorem avoiding_last {edge : Nat → Nat → Prop} {excluded start fini
 
 /-- **Jump-bound parameter alias.** Let an actual `opt.rewrite.merge_blocks`
 run see a single incoming edge for block `b`, the source `Jump` of block `a`.
-In the verified source function, parameter `p` of `b` and the matching jump
-argument `x` hold the same value at every state of a reference run whose PC is
-dominated by `b`'s entry. -/
-theorem merge_param_alias {program : Program} {f output : ssa.SsaFunction} {count : U32}
+In the verified source function, parameter `p` of `b` is a GVN reference alias
+of the matching jump argument `x`: wherever `p` is in scope, `x` is in scope
+and both slots hold the same value along every reference run. -/
+theorem merge_value_alias {program : Program} {f output : ssa.SsaFunction} {count : U32}
     {base : Nat} (code : ReferenceFunctionCode program f base)
     (accepted : ssa.verify.verify_code f = ok 0#u8)
     (fits : instructionCount f.blocks.val < 2 ^ 32)
@@ -260,11 +243,8 @@ theorem merge_param_alias {program : Program} {f output : ssa.SsaFunction} {coun
     (atA : f.blocks.val[a]? = some blkA) (jump : blkA.term = .Jump target args)
     (named : target.val = b) (atB : f.blocks.val[b]? = some blkB) (distinct : a ≠ b)
     {k : Nat} {p x : ssa.ValId} (param : blkB.params.val[k]? = some p) (arg : args.val[k]? = some x)
-    {runtime : Runtime World} {process : Process World} {values : List FullVal}
-    {callers : List Continuation} {state : State World}
-    (history : ReferenceRun code.cfg runtime program process values callers state)
-    (readAfter : DominatesFrom (CfgSuccessor code.cfg) base (blockPc f base b) state.frame.point.pc) :
-    state.frame.regs (slot code.entry.params.val p) = state.frame.regs (slot code.entry.params.val x) := by
+    (runtime : Runtime World) :
+    ReferenceValueAlias code runtime p x := by
   obtain ⟨plan⟩ := MergeBlocks.production_output run
   have samePreds : plan.preds = preds := Result.ok_injective (plan.predCounts.symm.trans counted)
   subst samePreds
@@ -323,10 +303,10 @@ theorem merge_param_alias {program : Program} {f output : ssa.SsaFunction} {coun
       intro hit
       have aInside := (List.getElem?_eq_some_iff.mp atA).1
       rcases Nat.lt_trichotomy b a with smaller | same | larger
-      · have gap := blockPc_gap' f base smaller (Nat.le_of_lt aInside) bInside
+      · have gap := blockPc_gap f base smaller (Nat.le_of_lt aInside) bInside
         omega
       · exact distinct same.symm
-      · have gap := blockPc_gap' f base larger (Nat.le_of_lt bInside) aInside
+      · have gap := blockPc_gap f base larger (Nat.le_of_lt bInside) aInside
         have : f.blocks.val[a] = blkA := Option.some.inj ((List.getElem?_eq_getElem aInside).symm.trans atA)
         rw [this] at gap
         omega
@@ -379,7 +359,32 @@ theorem merge_param_alias {program : Program} {f output : ssa.SsaFunction} {coun
       exact notParam (CoreToFullSsa.slot_injective entry ySlot ▸ yMember)
     rw [write_outside _ _ outside]
     exact vRead.symm
-  exact code.relate_reads_after_write (related := fun left right => left = right) accepted fits
-    pSite xSite entryAfterBase repEarlier agrees history readAfter
+  exact ReferenceValueAlias.of_write accepted fits pSite xSite entryAfterBase repEarlier agrees
+
+/-- **Jump-bound parameter alias.** Let an actual `opt.rewrite.merge_blocks`
+run see a single incoming edge for block `b`, the source `Jump` of block `a`.
+In the verified source function, parameter `p` of `b` and the matching jump
+argument `x` hold the same value at every state of a reference run whose PC is
+dominated by `b`'s entry. -/
+theorem merge_param_alias {program : Program} {f output : ssa.SsaFunction} {count : U32}
+    {base : Nat} (code : ReferenceFunctionCode program f base)
+    (accepted : ssa.verify.verify_code f = ok 0#u8)
+    (fits : instructionCount f.blocks.val < 2 ^ 32)
+    (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)
+    (run : opt.rewrite.merge_blocks f = ok (count, output)) {preds : alloc.vec.Vec U32}
+    (counted : opt.rewrite.pred_counts f = ok preds) {b : Nat} (hb : b < preds.val.length)
+    (one : (preds.val[b]'hb).val = 1) (nonEntry : b ≠ 0) {a : Nat} {blkA blkB : ssa.SsaBlock}
+    {target : ssa.BlockId} {args : alloc.vec.Vec ssa.ValId}
+    (atA : f.blocks.val[a]? = some blkA) (jump : blkA.term = .Jump target args)
+    (named : target.val = b) (atB : f.blocks.val[b]? = some blkB) (distinct : a ≠ b)
+    {k : Nat} {p x : ssa.ValId} (param : blkB.params.val[k]? = some p) (arg : args.val[k]? = some x)
+    {runtime : Runtime World} {process : Process World} {values : List FullVal}
+    {callers : List Continuation} {state : State World}
+    (history : ReferenceRun code.cfg runtime program process values callers state)
+    (readAfter : DominatesFrom (CfgSuccessor code.cfg) base (blockPc f base b) state.frame.point.pc) :
+    state.frame.regs (slot code.entry.params.val p) = state.frame.regs (slot code.entry.params.val x) :=
+  (merge_value_alias code accepted fits edgesFit run counted hb one nonEntry atA jump named atB distinct
+    param arg runtime).sameValue history
+    ⟨blockPc f base b, ⟨b, 0, blkB, blkB.params.val, atB, rfl, List.mem_of_getElem? param, rfl⟩, readAfter⟩
 
 end BeamcProofs.Opt.Extracted.MergeBlocksEntry

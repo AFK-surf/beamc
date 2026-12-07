@@ -25,12 +25,12 @@ variable {World : Type}
 
 /-! ### 1. Block layout -/
 
-private theorem blockPc_succ (f : ssa.SsaFunction) (base i : Nat) (inside : i < f.blocks.val.length) :
+theorem blockPc_succ (f : ssa.SsaFunction) (base i : Nat) (inside : i < f.blocks.val.length) :
     blockPc f base (i + 1) = blockPc f base i + f.blocks.val[i].instrs.val.length + 1 := by
   simp only [blockPc, List.take_succ_eq_append_getElem inside, List.foldl_append,
     List.foldl_cons, List.foldl_nil]
 
-private theorem blockPc_gap (f : ssa.SsaFunction) (base : Nat) {i j : Nat}
+theorem blockPc_gap (f : ssa.SsaFunction) (base : Nat) {i j : Nat}
     (order : i < j) (within : j ≤ f.blocks.val.length) (inside : i < f.blocks.val.length) :
     blockPc f base i + f.blocks.val[i].instrs.val.length + 1 ≤ blockPc f base j := by
   induction j with
