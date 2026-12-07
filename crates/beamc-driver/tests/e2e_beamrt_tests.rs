@@ -1448,6 +1448,24 @@ ERL_NIF_INIT(beamc_bundle_nif, funcs, NULL, NULL, NULL, NULL)
         ]
     );
 
+    // So does a library directory named in ERL_LIBS, which comes before the release.
+    let library = dir.join("build/lib/beamc_bundle_app");
+    std::fs::create_dir_all(library.join("ebin")).unwrap();
+    std::fs::write(library.join("ebin/beamc_bundle_app.app"), "{application, beamc_bundle_app, []}.\n")
+        .unwrap();
+    let libs = dir.join("build/lib");
+    let out = run_exe(&exe, &[("ERL_LIBS", libs.to_str().unwrap())]);
+    let in_library = library.to_str().unwrap();
+    assert_eq!(
+        lines(&out),
+        &[
+            format!("{in_library:?}").as_str(),
+            format!("{:?}", format!("{in_library}/priv")).as_str(),
+            "{error,bad_name}",
+            "42",
+        ]
+    );
+
     // A release on disk that has the application still answers for it.
     let app = dir.join("release/lib/beamc_bundle_app-1");
     std::fs::create_dir_all(app.join("priv")).unwrap();
@@ -1525,6 +1543,16 @@ fn e2e_embedded_priv_files_are_read_from_the_executable() {
         r#"{{priv,"/__beamrt__/lib/beamc_files_app/priv","/__beamrt__/lib/beamc_files_app",{{ok,[[{root:?}]]}}}}"#
     );
     assert_eq!(lines(&out), on_disk);
+
+    // Nor does a library directory in ERL_LIBS: with its files in the executable, the
+    // application lives there.
+    let library = dir.join("build/lib/beamc_files_app");
+    std::fs::create_dir_all(library.join("priv")).unwrap();
+    std::fs::create_dir_all(library.join("ebin")).unwrap();
+    std::fs::write(library.join("ebin/beamc_files_app.app"), "{application, beamc_files_app, []}.\n")
+        .unwrap();
+    let libs = dir.join("build/lib");
+    assert_eq!(lines(&run_exe(&exe, &[("ERL_LIBS", libs.to_str().unwrap())])), expected);
 
     // Built again from the same directory, the object comes from the cache with its files.
     assert!(build().contains("hit"), "second build must come from the cache");
