@@ -20,7 +20,9 @@ pub mod pipeline;
 pub mod treeshake;
 pub mod v3_cache;
 
-pub use cabi_scan::{link_extra_needs_cabi_wrappers, should_emit_cabi_wrappers};
+pub use cabi_scan::{
+    link_extra_needs_cabi_wrappers, link_extra_static_nifs, should_emit_cabi_wrappers,
+};
 pub use pipeline::Timings;
 
 use std::borrow::Cow;
@@ -2172,6 +2174,8 @@ pub struct PreTreeShakeKeyInputs<'a> {
     pub defer_on_load: bool,
     pub native_inputs: bool,
     pub strip_exec_symbols: bool,
+    /// [`Bundle::cache_salt`] of what the executable carries (empty: nothing).
+    pub bundle: &'a [u8],
 }
 
 /// Content-addressed key for a `--tree-shake` whole-program object computed directly from
@@ -2235,6 +2239,10 @@ pub fn pre_treeshake_cache_key(inputs: &PreTreeShakeKeyInputs<'_>) -> cas::Cache
     for boot in inputs.boot_etf {
         let d = cas::Sha256::digest(boot);
         feed(&d);
+    }
+    if !inputs.bundle.is_empty() {
+        feed(b"bundle");
+        feed(inputs.bundle);
     }
     feed(&(beam_digests.len() as u64).to_le_bytes());
     for d in &beam_digests {
@@ -2365,9 +2373,10 @@ pub use beamc_core::abi_names::{PROGRAM_DESC_MAGIC, PROGRAM_DESC_SYMBOL};
 /// Layout (all u64, matching `beamrt::exports::ProgramDesc`):
 /// `magic, text_len, code_start, atom_table, export_table, record_table, stackmap_table,
 /// pcln_table, on_load_table, prim_table, literals, xret, entry_xentry, entry_arity,
-/// bif_families` (`entry_arity` 0: `mod:fun()`; 1: `mod:fun(Argv)` with the command-line
-/// arguments as a list of strings; `bif_families`, present with
-/// `PROGRAM_DESC_FLAG_BIF_FAMILIES` in the magic: the `beamc_bif_families` table).
+/// bif_families, bundle` (`entry_arity` 0: `mod:fun()`; 1: `mod:fun(Argv)` with the
+/// command-line arguments as a list of strings; `bif_families`, present with
+/// `PROGRAM_DESC_FLAG_BIF_FAMILIES` in the magic: the `beamc_bif_families` table; `bundle`,
+/// present with `PROGRAM_DESC_FLAG_BUNDLE`: the `BundleDesc` of a non-empty [`Bundle`]).
 pub const PROGRAM_DESC_TABLES: [&str; 10] = [
     abi::SYM_CODE_START,
     abi::SYM_ATOM_TABLE,
@@ -2483,6 +2492,157 @@ pub fn append_entry_glue_for_link(
     entry_arity: u16,
     native_inputs: bool,
 ) -> Result<bool, String> {
+    append_entry_glue_with_bundle(p, entry_xentry, entry_arity, native_inputs, &Bundle::default())
+}
+
+/// What a standalone executable carries besides its compiled code, described to the
+/// runtime by the descriptor's `BundleDesc` (`beamc_core::abi_names::tables`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Bundle {
+    /// Library names of the static NIF libraries among the link inputs: `<name>_nif_init`
+    /// is referenced from the bundle, which links the library in (also out of an archive)
+    /// and lets `erlang:load_nif/2` find it. No constructor or registration call is needed.
+    pub static_nifs: Vec<String>,
+    /// Applications compiled into the executable: `code:lib_dir/1` and `code:priv_dir/1`
+    /// name their directory under the bundle root when no release on disk has them.
+    pub apps: Vec<String>,
+}
+
+impl Bundle {
+    pub fn is_empty(&self) -> bool {
+        self.static_nifs.is_empty() && self.apps.is_empty()
+    }
+
+    /// Sorted and without duplicates, so equal bundles give equal objects.
+    pub fn normalize(&mut self) {
+        for names in [&mut self.static_nifs, &mut self.apps] {
+            names.sort();
+            names.dedup();
+        }
+    }
+
+    /// Bytes that determine the bundle, for cache keys. Empty for an empty bundle.
+    pub fn cache_salt(&self) -> Vec<u8> {
+        let mut salt = Vec::new();
+        if self.is_empty() {
+            return salt;
+        }
+        for (tag, names) in [(b'n', &self.static_nifs), (b'a', &self.apps)] {
+            for name in names {
+                salt.push(tag);
+                salt.extend_from_slice(&(name.len() as u64).to_le_bytes());
+                salt.extend_from_slice(name.as_bytes());
+            }
+        }
+        salt
+    }
+}
+
+/// The applications whose `<app>.app` file lies beside an input `.beam`.
+pub fn sibling_apps(inputs: &[std::path::PathBuf]) -> Vec<String> {
+    let mut dirs: Vec<&std::path::Path> = inputs.iter().filter_map(|p| p.parent()).collect();
+    dirs.sort();
+    dirs.dedup();
+    let mut apps = Vec::new();
+    for dir in dirs {
+        let dir = if dir.as_os_str().is_empty() {
+            std::path::Path::new(".")
+        } else {
+            dir
+        };
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().is_some_and(|ext| ext == "app") && path.is_file() {
+                if let Some(app) = path.file_stem().and_then(|stem| stem.to_str()) {
+                    apps.push(app.to_owned());
+                }
+            }
+        }
+    }
+    apps.sort();
+    apps.dedup();
+    apps
+}
+
+const BUNDLE_SYMBOL: &str = "beamc_bundle";
+
+/// Appends the bundle to relro as one block: the `BundleDesc`, its static NIF and
+/// application records, then the names they point to.
+fn append_bundle(p: &mut CompiledProgram, bundle: &Bundle) {
+    use beamc_core::abi_names::tables::{
+        BundleDesc, EmbeddedAppEntry, StaticNifEntry, BUNDLE_VERSION,
+    };
+    use std::mem::size_of;
+    align_vec(&mut p.relro, 8, 0);
+    let base = p.relro.len();
+    let nifs_at = size_of::<BundleDesc>();
+    let apps_at = nifs_at + bundle.static_nifs.len() * size_of::<StaticNifEntry>();
+    let mut name_at = apps_at + bundle.apps.len() * size_of::<EmbeddedAppEntry>();
+    // Every address is `beamc_bundle + offset`, except the libraries' init functions.
+    let mut relocs = Vec::new();
+    let mut block = Vec::new();
+    let mut names = Vec::new();
+    let mut pointer = |block: &mut Vec<u8>, symbol: &str, addend: usize| {
+        relocs.push(Relocation {
+            offset: (base + block.len()) as u32,
+            symbol: symbol.into(),
+            kind: RelocKind::Abs64,
+            addend: addend as i64,
+        });
+        block.extend_from_slice(&0u64.to_le_bytes());
+    };
+    block.extend_from_slice(&BUNDLE_VERSION.to_le_bytes());
+    block.extend_from_slice(&0u32.to_le_bytes());
+    for (at, len) in [(nifs_at, bundle.static_nifs.len()), (apps_at, bundle.apps.len())] {
+        if len == 0 {
+            block.extend_from_slice(&0u64.to_le_bytes());
+        } else {
+            pointer(&mut block, BUNDLE_SYMBOL, at);
+        }
+        block.extend_from_slice(&(len as u64).to_le_bytes());
+    }
+    // The file tree: none yet.
+    block.extend_from_slice(&[0u8; 16]);
+    debug_assert_eq!(block.len(), nifs_at);
+    for (name, is_nif) in bundle
+        .static_nifs
+        .iter()
+        .map(|name| (name, true))
+        .chain(bundle.apps.iter().map(|name| (name, false)))
+    {
+        pointer(&mut block, BUNDLE_SYMBOL, name_at);
+        block.extend_from_slice(&(name.len() as u64).to_le_bytes());
+        if is_nif {
+            pointer(&mut block, &format!("{name}_nif_init"), 0);
+        }
+        names.extend_from_slice(name.as_bytes());
+        name_at += name.len();
+    }
+    block.extend_from_slice(&names);
+    p.relro.extend_from_slice(&block);
+    p.relro_relocs.extend(relocs);
+    p.symbols.push(DefinedSymbol {
+        name: BUNDLE_SYMBOL.into(),
+        section: SymSection::Relro,
+        offset: base as u32,
+        size: block.len() as u32,
+        global: false,
+        is_func: false,
+    });
+}
+
+/// [`append_entry_glue_for_link`] for an executable that carries `bundle` (normalized).
+/// An empty bundle leaves the descriptor as it was before bundles existed.
+pub fn append_entry_glue_with_bundle(
+    p: &mut CompiledProgram,
+    entry_xentry: &str,
+    entry_arity: u16,
+    native_inputs: bool,
+    bundle: &Bundle,
+) -> Result<bool, String> {
     if entry_arity > 1 {
         return Err("the entry function must have arity 0 or 1 (argv)".into());
     }
@@ -2501,6 +2661,9 @@ pub fn append_entry_glue_for_link(
         magic = PROGRAM_DESC_MAGIC_PACKED_STARTUP;
     }
     magic |= beamc_core::abi_names::PROGRAM_DESC_FLAG_BIF_FAMILIES;
+    if !bundle.is_empty() {
+        magic |= beamc_core::abi_names::tables::PROGRAM_DESC_FLAG_BUNDLE;
+    }
     let text_len = p.text.len() as u64;
     // Descriptor in relro.
     align_vec(&mut p.relro, 8, 0);
@@ -2526,6 +2689,15 @@ pub fn append_entry_glue_for_link(
         addend: 0,
     });
     p.relro.extend_from_slice(&0u64.to_le_bytes());
+    if !bundle.is_empty() {
+        p.relro_relocs.push(Relocation {
+            offset: p.relro.len() as u32,
+            symbol: BUNDLE_SYMBOL.into(),
+            kind: RelocKind::Abs64,
+            addend: 0,
+        });
+        p.relro.extend_from_slice(&0u64.to_le_bytes());
+    }
     p.symbols.push(DefinedSymbol {
         name: PROGRAM_DESC_SYMBOL.into(),
         section: SymSection::Relro,
@@ -2561,6 +2733,9 @@ pub fn append_entry_glue_for_link(
         global: false,
         is_func: false,
     });
+    if !bundle.is_empty() {
+        append_bundle(p, bundle);
+    }
     // `main`.
     let fill = if p.target == Target::LinuxX86_64 {
         0xCC
@@ -2669,6 +2844,7 @@ mod pre_treeshake_cas_tests {
             defer_on_load: true,
             native_inputs: false,
             strip_exec_symbols: true,
+            bundle: &[],
         };
 
         let k_base = pre_treeshake_cache_key(&base_inputs());

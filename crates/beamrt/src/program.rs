@@ -15,6 +15,9 @@
 use crate::exports::{CodeExportRows, CodeExports};
 use crate::term::{Eterm, FunEntry};
 use crate::{atom, gc, record};
+use beamc_core::abi_names::tables::{
+    BundleDesc, EmbeddedAppEntry, StaticNifEntry, BUNDLE_VERSION, PROGRAM_DESC_FLAG_BUNDLE,
+};
 use beamc_core::abi;
 use beamc_core::abi_names::tables::{
     AtomTableEntry, CodeExportEntry, CompactExportEntry, CompactExportHeader, CompactExportModule,
@@ -71,7 +74,9 @@ pub struct ProgramDesc {
 /// # Safety
 /// `d` must be a descriptor emitted by `beamc_driver::append_entry_glue`: with the flag, a
 /// fifteenth word follows it, the address of a `beamc_bif_families` table (`u64` count,
-/// then that many addresses of [`crate::bif::BifFamily`] statics).
+/// then that many addresses of [`crate::bif::BifFamily`] statics); with
+/// `PROGRAM_DESC_FLAG_BUNDLE`, a sixteenth is the address of the program's `BundleDesc`,
+/// which is installed here too and the flag cleared.
 pub unsafe fn link_bif_families(d: &ProgramDesc) -> Result<ProgramDesc, RegisterError> {
     use beamc_core::abi_names::PROGRAM_DESC_FLAG_BIF_FAMILIES;
     let mut desc = *d;
@@ -88,11 +93,51 @@ pub unsafe fn link_bif_families(d: &ProgramDesc) -> Result<ProgramDesc, Register
     let families =
         core::slice::from_raw_parts(table.add(1).cast::<&'static crate::bif::BifFamily>(), count);
     crate::bif::link_bif_families(families);
+    if d.magic & PROGRAM_DESC_FLAG_BUNDLE != 0 {
+        desc.magic &= !PROGRAM_DESC_FLAG_BUNDLE;
+        // The word after the family table's address.
+        let bundle = *(d as *const ProgramDesc).add(1).cast::<*const BundleDesc>().add(1);
+        install_bundle(&*bundle)?;
+    }
     Ok(desc)
 }
 
+/// Makes known what the executable carries besides compiled code: its static NIF libraries
+/// to `erlang:load_nif/2` (none is initialized here) and its applications to the code server.
+///
+/// # Safety
+/// `bundle` must be the `BundleDesc` `beamc_driver` emitted: its addresses point to that
+/// many records and name bytes (UTF-8), all of which live as long as the program.
+unsafe fn install_bundle(bundle: &'static BundleDesc) -> Result<(), RegisterError> {
+    if bundle.version != BUNDLE_VERSION {
+        return Err(RegisterError(format!(
+            "beamc_bundle has version {}, this runtime reads version {BUNDLE_VERSION}: \
+             recompile with the beamc for this runtime",
+            bundle.version
+        )));
+    }
+    unsafe fn records<T>(address: u64, len: u64) -> &'static [T] {
+        if len == 0 {
+            return &[];
+        }
+        core::slice::from_raw_parts(address as usize as *const T, len as usize)
+    }
+    unsafe fn name(address: u64, len: u64) -> &'static str {
+        core::str::from_utf8_unchecked(records::<u8>(address, len))
+    }
+    let nifs: &[StaticNifEntry] = records(bundle.static_nifs, bundle.static_nifs_len);
+    crate::nif::link_static_nifs(nifs.iter().map(|nif| {
+        let init = core::mem::transmute::<usize, crate::nif::NifInitFn>(nif.init as usize);
+        (name(nif.name, nif.name_len), init)
+    }));
+    let apps: &[EmbeddedAppEntry] = records(bundle.apps, bundle.apps_len);
+    crate::code_reg::set_embedded_apps(apps.iter().map(|app| name(app.name, app.name_len)));
+    Ok(())
+}
+
 // The driver emits this descriptor as fourteen consecutive 64-bit words, followed by the
-// `beamc_bif_families` address (see `link_bif_families`).
+// `beamc_bif_families` address and, with `PROGRAM_DESC_FLAG_BUNDLE`, the `BundleDesc`
+// address (see `link_bif_families`).
 const _: () = {
     assert!(size_of::<ProgramDesc>() == 112);
     assert!(offset_of!(ProgramDesc, magic) == 0);

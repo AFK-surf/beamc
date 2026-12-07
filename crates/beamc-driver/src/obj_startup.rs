@@ -15,6 +15,7 @@ use beamc_core::abi_names::tables::{
     PROGRAM_DESC_MAGIC_DELTA_PCLN, REFLECTION_BLOCK_BYTES, REFLECTION_RAW_BLOCK,
 };
 use beamc_core::abi_names::PROGRAM_DESC_FLAG_BIF_FAMILIES;
+use beamc_core::abi_names::tables::PROGRAM_DESC_FLAG_BUNDLE;
 use beamc_core::encode::{CompiledProgram, DefinedSymbol, SymSection};
 use flate2::{write::ZlibEncoder, Compression};
 
@@ -33,7 +34,7 @@ pub(crate) fn write_metadata_version(
     let Some(offset) = descriptor else { return };
     // The version rewrites below replace the whole magic: keep its feature flags.
     let magic = |relro: &[u8]| u64::from_le_bytes(relro[offset..offset + 8].try_into().unwrap());
-    let flags = magic(relro) & PROGRAM_DESC_FLAG_BIF_FAMILIES;
+    let flags = magic(relro) & (PROGRAM_DESC_FLAG_BIF_FAMILIES | PROGRAM_DESC_FLAG_BUNDLE);
     write_version(offset, pcln, stack, compact_metadata, relro);
     let versioned = magic(relro) | flags;
     relro[offset..offset + 8].copy_from_slice(&versioned.to_le_bytes());

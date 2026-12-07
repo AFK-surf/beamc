@@ -4,9 +4,10 @@
 //! * [`load_nif_dynamic`] — `dlopen(RTLD_NOW | RTLD_LOCAL)`, `nif_init` lookup,
 //!   version / VM-variant / function-table validation, `load` callback, export
 //!   registration (including `ERL_NIF_DIRTY_JOB_{CPU,IO}_BOUND`).
-//! * [`register_static_nif`] / [`load_nif`] — statically linked NIFs whose
-//!   `<lib>_nif_init` was linked into the executable; `erlang:load_nif/2`
-//!   resolves them by module name before trying the filesystem.
+//! * [`link_static_nifs`] / [`register_static_nif`] / [`load_nif`] — statically linked
+//!   NIFs whose `<lib>_nif_init` was linked into the executable (listed in the program's
+//!   bundle by `beamc`, or registered by hand); `erlang:load_nif/2` resolves them by
+//!   module name before trying the filesystem.
 //! * [`call_nif`] — runs a NIF with a process-bound env, executes
 //!   `enif_schedule_nif` continuations and dispatches dirty NIFs onto the dirty
 //!   CPU / IO scheduler pools.
@@ -377,6 +378,10 @@ impl std::error::Error for NifLoadError {}
 struct Registry {
     modules: HashMap<String, Arc<NifModule>>,
     statics: HashMap<String, usize>,
+    /// Static libraries the executable's bundle lists, by library name (`<name>_nif_init`),
+    /// until `erlang:load_nif/2` first needs one: then it moves to `statics` under the
+    /// name its `ErlNifEntry` gives.
+    linked: HashMap<&'static str, NifInitFn>,
 }
 
 fn registry() -> &'static RwLock<Registry> {
@@ -413,16 +418,59 @@ pub unsafe fn register_static_nif_init(init: NifInitFn) -> Result<String, NifLoa
     register_static_nif(&*e)
 }
 
+/// Makes the static NIF libraries linked into the executable (`(library name, its
+/// `<name>_nif_init`)`, from the program's bundle) loadable by [`load_nif`]. No init
+/// function runs before a module loads its library.
+pub fn link_static_nifs(libraries: impl IntoIterator<Item = (&'static str, NifInitFn)>) {
+    registry()
+        .write()
+        .unwrap_or_else(|e| e.into_inner())
+        .linked
+        .extend(libraries);
+}
+
+/// The static library registered for `module`, if any. A library is normally named after
+/// its module, and then only its own init function runs. With `any_library`, when none of
+/// that name is linked, the remaining linked ones are asked for their names
+/// (`STATIC_ERLANG_NIF_LIBNAME` lets the two differ).
+fn static_entry(module: &str, any_library: bool) -> Option<usize> {
+    let registered = |reg: &Registry| reg.statics.get(module).copied();
+    {
+        let reg = registry().read().unwrap_or_else(|e| e.into_inner());
+        if let Some(entry) = registered(&reg) {
+            return Some(entry);
+        }
+        if reg.linked.is_empty() {
+            return None;
+        }
+    }
+    let mut reg = registry().write().unwrap_or_else(|e| e.into_inner());
+    let named: Vec<&'static str> = match reg.linked.get_key_value(module) {
+        Some((&library, _)) => vec![library],
+        None if any_library => reg.linked.keys().copied().collect(),
+        None => return None,
+    };
+    for library in named {
+        let Some(init) = reg.linked.remove(library) else {
+            continue;
+        };
+        // SAFETY: the bundle lists `<library>_nif_init` functions of the linked libraries.
+        let entry = unsafe { init() };
+        // SAFETY: a non-null entry is the library's static `ErlNifEntry`.
+        let Some(name) = (unsafe { entry.as_ref().and_then(|e| cstr(e.name)) }) else {
+            continue;
+        };
+        // A library registered by hand under the same name keeps its place.
+        reg.statics.entry(name).or_insert(entry as usize);
+    }
+    registered(&reg)
+}
+
 /// `erlang:load_nif(Path, LoadInfo)` for `module`: statically registered
 /// libraries win; otherwise `Path` (with `.so` appended when missing) is
 /// `dlopen`ed.
 pub fn load_nif(module: &str, path: &str, load_info: Term) -> Result<Arc<NifModule>, NifLoadError> {
-    let stat = registry()
-        .read()
-        .unwrap_or_else(|e| e.into_inner())
-        .statics
-        .get(module)
-        .copied();
+    let stat = static_entry(module, false);
     if let Some(entry) = stat {
         return load_static(module, entry as *const ErlNifEntry, load_info);
     }
@@ -431,6 +479,10 @@ pub fn load_nif(module: &str, path: &str, load_info: Term) -> Result<Arc<NifModu
     }
     if module == "prim_tty" {
         return load_static(module, crate::prim_tty::entry(), load_info);
+    }
+    // Not a library's name and not built in: a linked library of another name may be for it.
+    if let Some(entry) = static_entry(module, true) {
+        return load_static(module, entry as *const ErlNifEntry, load_info);
     }
     let mut p = PathBuf::from(path);
     if p.extension().is_none() || !p.exists() {
@@ -447,13 +499,7 @@ pub fn load_nif(module: &str, path: &str, load_info: Term) -> Result<Arc<NifModu
 
 /// Loads a statically registered NIF for `module`.
 pub fn load_static_nif(module: &str, load_info: Term) -> Result<Arc<NifModule>, NifLoadError> {
-    let stat = registry()
-        .read()
-        .unwrap_or_else(|e| e.into_inner())
-        .statics
-        .get(module)
-        .copied();
-    match stat {
+    match static_entry(module, true) {
         Some(entry) => load_static(module, entry as *const ErlNifEntry, load_info),
         None => Err(NifLoadError::LoadFailed(format!(
             "no static NIF library registered for {module}"
@@ -1111,8 +1157,9 @@ impl NifCall {
 // C entry points for compiled code / generated startup code
 // ---------------------------------------------------------------------------
 
-/// Registers a statically linked NIF library (`beamc-driver` emits one call per
-/// linked `.a` from the program's startup code). Returns 0 on success.
+/// Registers a statically linked NIF library by hand, for a host program that is not a
+/// `beamc` executable (whose bundle lists the libraries among its link inputs: see
+/// [`link_static_nifs`]). Returns 0 on success.
 ///
 /// # Safety
 /// `init` must be a valid `nif_init`-style function.

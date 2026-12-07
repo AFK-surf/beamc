@@ -533,21 +533,69 @@ mod rust_static_nif {
         flags: 0,
     }]);
 
-    pub static ENTRY: ErlNifEntry = ErlNifEntry {
-        major: 2,
-        minor: 18,
-        name: c"beamc_rust_static".as_ptr(),
-        num_of_funcs: 1,
-        funcs: &FUNCS.0 as *const [ErlNifFunc; 1] as *mut ErlNifFunc,
-        load: Some(load),
-        reload: None,
-        upgrade: None,
-        unload: None,
-        vm_variant: c"beam.vanilla".as_ptr(),
-        options: 1,
-        sizeof_erl_nif_resource_type_init: 40,
-        min_erts: c"erts-14.0".as_ptr(),
-    };
+    const fn entry(name: &'static core::ffi::CStr) -> ErlNifEntry {
+        ErlNifEntry {
+            major: 2,
+            minor: 18,
+            name: name.as_ptr(),
+            num_of_funcs: 1,
+            funcs: &FUNCS.0 as *const [ErlNifFunc; 1] as *mut ErlNifFunc,
+            load: Some(load),
+            reload: None,
+            upgrade: None,
+            unload: None,
+            vm_variant: c"beam.vanilla".as_ptr(),
+            options: 1,
+            sizeof_erl_nif_resource_type_init: 40,
+            min_erts: c"erts-14.0".as_ptr(),
+        }
+    }
+
+    pub static ENTRY: ErlNifEntry = entry(c"beamc_rust_static");
+
+    // Two libraries as an executable's bundle lists them: by `<library>_nif_init`.
+    pub static INIT_CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    static LINKED: ErlNifEntry = entry(c"beamc_rust_linked");
+    static RENAMED: ErlNifEntry = entry(c"beamc_rust_renamed");
+
+    pub unsafe extern "C" fn linked_nif_init() -> *const ErlNifEntry {
+        INIT_CALLS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        &LINKED
+    }
+
+    pub unsafe extern "C" fn renamed_nif_init() -> *const ErlNifEntry {
+        INIT_CALLS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        &RENAMED
+    }
+}
+
+#[test]
+fn linked_static_nifs_are_initialized_by_the_first_load_that_needs_them() {
+    use std::sync::atomic::Ordering::SeqCst;
+    hooks();
+    nif::link_static_nifs([
+        ("beamc_rust_linked", rust_static_nif::linked_nif_init as nif::NifInitFn),
+        // A library whose name is not its module's (`STATIC_ERLANG_NIF_LIBNAME`).
+        ("beamc_other_library", rust_static_nif::renamed_nif_init as nif::NifInitFn),
+    ]);
+    // Listing the libraries calls nothing.
+    assert_eq!(rust_static_nif::INIT_CALLS.load(SeqCst), 0);
+
+    // A library named after the module: only its init function runs.
+    let m = nif::load_nif("beamc_rust_linked", "/__beamrt__/lib/app/priv/any", NIL).unwrap();
+    assert!(!m.is_dynamic());
+    assert_eq!(rust_static_nif::INIT_CALLS.load(SeqCst), 1);
+    let r = call_full("beamc_rust_linked", "double", &[heap::small(21)], None);
+    assert!(matches!(r.outcome, NifOutcome::Return(t) if fmt(t) == "42"));
+
+    // No library of the module's name: the remaining ones say which module they are for.
+    let m = nif::load_static_nif("beamc_rust_renamed", NIL).unwrap();
+    assert!(!m.is_dynamic());
+    assert_eq!(rust_static_nif::INIT_CALLS.load(SeqCst), 2);
+
+    // Nothing is left to ask: a module without a library gets the usual error.
+    assert!(nif::load_static_nif("beamc_rust_missing", NIL).is_err());
+    assert_eq!(rust_static_nif::INIT_CALLS.load(SeqCst), 2);
 }
 
 #[test]

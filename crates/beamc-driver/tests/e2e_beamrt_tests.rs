@@ -1386,6 +1386,183 @@ fn e2e_standalone_with_static_nif_omits_cabi_wrappers() {
     assert_eq!(lines(&run_exe(&exe_ref, &[])), &["loaded", "ok"]);
 }
 
+/// A static NIF library in an archive, a module that loads it from its application's priv
+/// directory as OTP's crypto does, and nothing else: no registration code, no patched
+/// `code:priv_dir/1` call, no extra flag.
+#[test]
+fn e2e_static_nif_archive_loads_from_the_bundle_without_glue() {
+    let dir = TempDir::new("bundle-static-nif");
+    let nif_c = dir.join("beamc_bundle_nif.c");
+    let nif_o = dir.join("beamc_bundle_nif.o");
+    let archive = dir.join("libbeamc_bundle_nif.a");
+    let exe = dir.join("bundle_static_nif");
+    std::fs::write(
+        &nif_c,
+        r#"#include <erl_nif.h>
+static ERL_NIF_TERM add(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[]) {
+    int a, b;
+    if (argc != 2 || !enif_get_int(env, argv[0], &a) || !enif_get_int(env, argv[1], &b))
+        return enif_make_badarg(env);
+    return enif_make_int(env, a + b);
+}
+static ErlNifFunc funcs[] = {{"add", 2, add, 0}};
+ERL_NIF_INIT(beamc_bundle_nif, funcs, NULL, NULL, NULL, NULL)
+"#,
+    )
+    .unwrap();
+    let include = Path::new(env!("CARGO_MANIFEST_DIR")).join("../beamrt/include");
+    let cc = Command::new("cc")
+        .args(["-c", "-O2", "-Wall", "-Werror", "-DSTATIC_ERLANG_NIF", "-I"])
+        .arg(&include)
+        .arg(&nif_c)
+        .arg("-o")
+        .arg(&nif_o)
+        .output()
+        .unwrap();
+    assert!(cc.status.success(), "{}", String::from_utf8_lossy(&cc.stderr));
+    // Only the bundle's reference to `beamc_bundle_nif_nif_init` pulls this member in.
+    let ar = Command::new("ar").arg("rcs").arg(&archive).arg(&nif_o).output().unwrap();
+    assert!(ar.status.success(), "{}", String::from_utf8_lossy(&ar.stderr));
+
+    let beamc = Command::new(env!("CARGO_BIN_EXE_beamc"))
+        .args(["--emit", "exe", "--entry", "beamc_bundle_nif:main/0", "--link-extra"])
+        .arg(&archive)
+        .arg("--runtime")
+        .arg(libbeamrt())
+        .arg("-o")
+        .arg(&exe)
+        .arg(e2e_fixture("static_nif_app/ebin/beamc_bundle_nif.beam"))
+        .arg(e2e_fixture("static_nif_app/otp/filename.beam"))
+        .output()
+        .unwrap();
+    assert!(beamc.status.success(), "{}", String::from_utf8_lossy(&beamc.stderr));
+
+    // Run in an empty directory: there is no `lib/` beside the executable.
+    assert_eq!(
+        lines(&run_exe(&exe, &[])),
+        &[
+            r#""/__beamrt__/lib/beamc_bundle_app""#,
+            r#""/__beamrt__/lib/beamc_bundle_app/priv""#,
+            "{error,bad_name}",
+            "42",
+        ]
+    );
+
+    // A release on disk that has the application still answers for it.
+    let app = dir.join("release/lib/beamc_bundle_app-1");
+    std::fs::create_dir_all(app.join("priv")).unwrap();
+    let root = dir.join("release");
+    let out = run_exe(&exe, &[("BEAMRT_RELEASE_ROOT", root.to_str().unwrap())]);
+    let on_disk = app.to_str().unwrap();
+    assert_eq!(
+        lines(&out),
+        &[
+            format!("{on_disk:?}").as_str(),
+            format!("{:?}", format!("{on_disk}/priv")).as_str(),
+            "{error,bad_name}",
+            "42",
+        ]
+    );
+}
+
+/// The bundle block the descriptor points to: library and application records whose
+/// addresses are relocations, in the same shape for ELF and Mach-O.
+#[test]
+fn bundle_descriptor_lists_static_nifs_and_apps_on_every_target() {
+    use beamc_core::abi_names::tables::{
+        BundleDesc, EmbeddedAppEntry, StaticNifEntry, BUNDLE_VERSION, PROGRAM_DESC_FLAG_BUNDLE,
+    };
+    use beamc_core::Target;
+    use beamc_driver::{
+        append_entry_glue_for_link, append_entry_glue_with_bundle,
+        compile_beams_timed_with_options, Bundle, Timings, PROGRAM_DESC_SYMBOL,
+    };
+    use std::mem::size_of;
+
+    let beam = std::fs::read(e2e_fixture("entry_stubs.beam")).unwrap();
+    let raw = &[beam.as_slice()];
+    let mut bundle = Bundle {
+        static_nifs: vec!["crypto".into(), "asn1rt_nif".into(), "crypto".into()],
+        apps: vec!["crypto".into(), "asn1".into()],
+    };
+    bundle.normalize();
+    assert_eq!(bundle.static_nifs, ["asn1rt_nif", "crypto"]);
+    assert!(Bundle::default().cache_salt().is_empty());
+    assert_ne!(bundle.cache_salt(), Bundle { apps: Vec::new(), ..bundle.clone() }.cache_salt());
+
+    for target in [Target::LinuxX86_64, Target::LinuxAArch64, Target::MacOSAArch64] {
+        let compile = || {
+            compile_beams_timed_with_options(
+                raw, target, false, None, false, false, &mut Timings::default(),
+            )
+            .unwrap()
+            .program
+        };
+        let x = entry_xentry_symbol(&compile(), "entry_stubs", "main", 0).unwrap();
+
+        // An empty bundle changes nothing about the descriptor.
+        let mut plain = compile();
+        append_entry_glue_for_link(&mut plain, &x, 0, true).unwrap();
+        let mut empty = compile();
+        append_entry_glue_with_bundle(&mut empty, &x, 0, true, &Bundle::default()).unwrap();
+        assert_eq!(plain.relro, empty.relro);
+        assert_eq!(plain.relro_relocs.len(), empty.relro_relocs.len());
+
+        let mut program = compile();
+        append_entry_glue_with_bundle(&mut program, &x, 0, true, &bundle).unwrap();
+        let symbol = |name: &str| {
+            program.symbols.iter().find(|s| s.name == name).unwrap_or_else(|| panic!("{name}"))
+        };
+        let word = |at: usize| u64::from_le_bytes(program.relro[at..at + 8].try_into().unwrap());
+        let target_of = |at: usize| {
+            let reloc = program
+                .relro_relocs
+                .iter()
+                .find(|r| r.offset as usize == at)
+                .unwrap_or_else(|| panic!("no relocation at {at}"));
+            (reloc.symbol.as_str(), reloc.addend as usize)
+        };
+
+        // One more descriptor word than a program without a bundle, flagged in the magic.
+        let desc = symbol(PROGRAM_DESC_SYMBOL);
+        let plain_desc = plain.symbols.iter().find(|s| s.name == PROGRAM_DESC_SYMBOL).unwrap();
+        assert_eq!(desc.size, plain_desc.size + 8);
+        assert_ne!(word(desc.offset as usize) & PROGRAM_DESC_FLAG_BUNDLE, 0);
+        assert_eq!(target_of((desc.offset + desc.size) as usize - 8), ("beamc_bundle", 0));
+
+        let block = symbol("beamc_bundle");
+        assert!(!block.global);
+        let base = block.offset as usize;
+        assert_eq!(base % 8, 0);
+        let u32_at = |at: usize| u32::from_le_bytes(program.relro[at..at + 4].try_into().unwrap());
+        assert_eq!(u32_at(base), BUNDLE_VERSION);
+        let name = |at: usize| {
+            let (symbol, start) = target_of(at);
+            assert_eq!(symbol, "beamc_bundle");
+            let len = word(at + 8) as usize;
+            std::str::from_utf8(&program.relro[base + start..base + start + len]).unwrap()
+        };
+        // static_nifs, apps, then no files.
+        let (_, nifs) = target_of(base + 8);
+        assert_eq!(nifs, size_of::<BundleDesc>());
+        assert_eq!(word(base + 16), 2);
+        let (_, apps) = target_of(base + 24);
+        assert_eq!(apps, nifs + 2 * size_of::<StaticNifEntry>());
+        assert_eq!(word(base + 32), 2);
+        assert_eq!((word(base + 40), word(base + 48)), (0, 0));
+        for (i, library) in ["asn1rt_nif", "crypto"].into_iter().enumerate() {
+            let at = base + nifs + i * size_of::<StaticNifEntry>();
+            assert_eq!(name(at), library);
+            assert_eq!(target_of(at + 16), (format!("{library}_nif_init").as_str(), 0));
+        }
+        for (i, app) in ["asn1", "crypto"].into_iter().enumerate() {
+            assert_eq!(name(base + apps + i * size_of::<EmbeddedAppEntry>()), app);
+        }
+        // The object writer accepts the block on this target.
+        write_object(&program).unwrap();
+    }
+}
+
 #[test]
 fn entry_stub_modes_share_function_cache_with_distinct_program_objects() {
     use beamc_core::Target;

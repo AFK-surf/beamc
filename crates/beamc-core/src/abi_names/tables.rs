@@ -32,6 +32,40 @@ table_record!(TableHeader, 8, {
     extra: u32 = 4,
 });
 
+/// Descriptor flag: one more word follows the BIF family table address, the address of a
+/// [`BundleDesc`]. It is the single extension point of the program descriptor: what a
+/// closed-world executable carries besides compiled code (linked static NIF libraries, the
+/// applications compiled in, and its read-only file tree) is described there.
+pub const PROGRAM_DESC_FLAG_BUNDLE: u64 = 1 << 51;
+pub const BUNDLE_VERSION: u32 = 1;
+/// The one virtual root of everything a bundle embeds, laid out like an OTP release
+/// (`lib/<app>/{ebin,priv}`, `releases/`).
+pub const BUNDLE_ROOT: &str = "/__beamrt__";
+
+// Addresses are 64-bit words the linker relocates; lengths count records (or bytes, for names).
+table_record!(BundleDesc, 56, {
+    version: u32 = 0,
+    flags: u32 = 4,
+    static_nifs: u64 = 8,
+    static_nifs_len: u64 = 16,
+    apps: u64 = 24,
+    apps_len: u64 = 32,
+    files: u64 = 40,
+    files_len: u64 = 48,
+});
+
+// `init` is the library's `<name>_nif_init`; it is not called before `erlang:load_nif/2`.
+table_record!(StaticNifEntry, 24, {
+    name: u64 = 0,
+    name_len: u64 = 8,
+    init: u64 = 16,
+});
+
+table_record!(EmbeddedAppEntry, 16, {
+    name: u64 = 0,
+    name_len: u64 = 8,
+});
+
 table_record!(AtomTableEntry, 8, {
     offset: u32 = 0,
     len: u32 = 4,
