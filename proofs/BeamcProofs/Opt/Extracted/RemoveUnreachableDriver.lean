@@ -1,5 +1,6 @@
 import BeamcProofs.Opt.Extracted.RemoveUnreachableBodyStep
 import BeamcProofs.Opt.Extracted.RemoveUnreachableExtStep
+import BeamcProofs.Opt.Extracted.VerifyValueBounds
 import BeamcProofs.Opt.FullPassSound.All12.AutoBoundary
 
 namespace BeamcProofs.Opt.Extracted.RemoveUnreachableConcrete
@@ -93,5 +94,40 @@ theorem ProductionOptStage.ofRemoveUnreachableConcrete {contract : ProgramPassCo
       (core_refines runtime wf atFn replace run sourceLink targetLink call process hs ht).1)
     (.ofCoreLowering targetLink fun {_} runtime _ _ call process {_ _} _ ht hs =>
       (core_refines runtime wf atFn replace run sourceLink targetLink call process hs ht).2)
+
+/-- `ofRemoveUnreachableConcrete` for a function accepted by the SSA verifier:
+`ssa.verify.verify_code` bounds the block count and every instruction's value
+ids, so only the program-level conditions remain. -/
+theorem ProductionOptStage.ofRemoveUnreachableVerified {contract : ProgramPassContract}
+    {p q : ssa.SsaProgram} {fi : Usize} {f f' : ssa.SsaFunction}
+    {external : Exports} {source target : Program}
+    (run : opt.rewrite.remove_unreachable f = ok f')
+    (atFn : p.functions.val[fi.val]? = some f)
+    (replace : q = { p with functions := p.functions.set fi f' })
+    (sourceLink : CoreToFullSsa.program p external = some source)
+    (targetLink : CoreToFullSsa.program q external = some target)
+    (verified : ssa.verify.verify_code f = ok 0#u8)
+    (idMatchesIndex : ∀ (i : Nat) (g : ssa.SsaFunction), p.functions.val[i]? = some g → g.id.val = i)
+    (externalNoMod : ∀ n a pc, external f.mod_atom.val n a = .function pc → False)
+    (noDeadOnlyMakeFun : ∀ graph, opt.cfg.all_succs f = ok graph →
+      ∀ idx n, (idx, n) ∈ f.blocks.val.flatMap TcoConcrete.blockMakeFuns →
+        (∃ b blk, f.blocks.val[b]? = some blk ∧ Reaches graph b ∧
+          ∃ m, (idx, m) ∈ TcoConcrete.blockMakeFuns blk) ∨
+        ∃ (j : Nat) (g : ssa.SsaFunction), j ≠ fi.val ∧ p.functions.val[j]? = some g ∧
+          ∃ m, (idx, m) ∈ g.blocks.val.flatMap TcoConcrete.blockMakeFuns) :
+    ProductionOptStage contract source target :=
+  have same : ∀ {g}, p.functions.val[fi.val]? = some g → g = f := fun hg =>
+    Option.some.inj (hg.symm.trans atFn)
+  .ofRemoveUnreachableConcrete run atFn replace sourceLink targetLink
+    { idMatchesIndex
+      blocksBound := fun _ hg => by
+        rw [same hg]
+        have := BeamcProofs.Ssa.verify_code_blocks_bound verified
+        scalar_tac
+      instrBounds := fun _ b ins hg hb hins => by
+        rw [same hg] at hb ⊢
+        exact VerifyBounds.verify_code_instr_bounds verified b ins hb hins
+      externalNoMod := fun _ hg => by rw [same hg]; exact externalNoMod
+      noDeadOnlyMakeFun := fun _ graph hg => by rw [same hg]; exact noDeadOnlyMakeFun graph }
 
 end BeamcProofs.Opt.FullPassSound
