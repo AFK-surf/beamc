@@ -1,5 +1,6 @@
 import BeamcProofs.Sim.BeamToSsa.LiftOptimizedNonTailSites
 import BeamcProofs.Sim.BeamToSsa.LiftPreparedLabels
+import BeamcProofs.Sim.BeamToSsa.LiftContinuationTransfer
 
 
 namespace BeamcProofs.Sim.BeamToSsa.LiftOptimizedNonTail

@@ -1,8 +1,7 @@
+import BeamcProofs.Sim.BeamToSsa.LiftOptimizedNonTailFixture
 import BeamcProofs.Sim.BeamToSsa.LiftOptimizedNonTailCompile
 import BeamcProofs.Sim.BeamToSsa.LiftOptimizedNonTailStages
 import BeamcProofs.Sim.BeamToSsa.LiftOptimizedNonTailNative
-import BeamcProofs.Sim.BeamToSsa.LiftContinuationTransfer
-import BeamcProofs.Sim.BeamToSsa.LiftDirectCallSites
 
 namespace BeamcProofs.Sim.BeamToSsa.LiftOptimizedNonTail
 

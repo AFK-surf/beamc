@@ -1,4 +1,4 @@
-import BeamcProofs.Sim.BeamToSsa.LiftOptimizedNonTailFixture
+import BeamcProofs.Sim.BeamToSsa.LiftOptimizedNonTailData
 
 namespace BeamcProofs.Sim.BeamToSsa.LiftOptimizedEcho.Fixture
 
