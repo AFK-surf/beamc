@@ -117,6 +117,20 @@ struct Options {
     linger: (u32, u32),
 }
 
+impl Options {
+    /// Updates `numeric` and keeps inline hot-path option caches (`packet_size`, `line_delim`)
+    /// synchronized. All writes to `Options.numeric` should go through this helper.
+    #[inline]
+    fn set_numeric(&mut self, key: u8, value: u32) {
+        self.numeric.insert(key, value);
+        if key == PACKET_SIZE {
+            self.packet_size = value;
+        } else if key == LINE_DELIMITER {
+            self.line_delim = value as u8;
+        }
+    }
+}
+
 impl Default for Options {
     fn default() -> Self {
         Self {
@@ -2893,17 +2907,12 @@ impl Driver {
                 if let Some(fd) = &st.fd {
                     apply_opt(fd, key, value)?;
                 }
-                st.opts.numeric.insert(key, value);
-                if key == PACKET_SIZE {
-                    st.opts.packet_size = value;
-                } else if key == LINE_DELIMITER {
-                    st.opts.line_delim = value as u8;
-                }
+                st.opts.set_numeric(key, value);
                 if key == 7 && self.protocol == Protocol::Udp {
                     let capped = value.min(65536);
                     let cur = st.opts.numeric.get(&20).copied().unwrap_or(8192);
                     if capped > cur {
-                        st.opts.numeric.insert(20, capped);
+                        st.opts.set_numeric(20, capped);
                     }
                 }
             }
