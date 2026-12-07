@@ -241,6 +241,7 @@ impl RcBinary {
     /// Takes ownership of `v`; returns a binary with refcount 1.
     pub fn from_vec(v: Vec<u8>) -> *mut RcBinary {
         LIVE_RC_BINARIES.add(1);
+        crate::alloc_info::binary_new(size_of::<RcBinary>() + v.capacity());
         let mut v = std::mem::ManuallyDrop::new(v);
         let rc = Box::new(RcBinary {
             hdr: OffHeapHeader {
@@ -261,6 +262,7 @@ impl RcBinary {
     /// Nothing writes through `data`: in-place growth is for `Vec` and `Malloc` owners.
     pub fn from_static(bytes: &'static [u8]) -> *mut RcBinary {
         LIVE_RC_BINARIES.add(1);
+        crate::alloc_info::binary_new(size_of::<RcBinary>());
         Box::into_raw(Box::new(RcBinary {
             hdr: OffHeapHeader {
                 refc: AtomicUsize::new(1),
@@ -284,6 +286,7 @@ impl RcBinary {
             return None;
         }
         LIVE_RC_BINARIES.add(1);
+        crate::alloc_info::binary_new(size_of::<RcBinary>() + cap);
         Some(Box::into_raw(Box::new(RcBinary {
             hdr: OffHeapHeader {
                 refc: AtomicUsize::new(1),
@@ -321,6 +324,7 @@ impl RcBinary {
                 (raw, len, Self::destroy_inline)
             };
         LIVE_RC_BINARIES.add(1);
+        crate::alloc_info::binary_new(header_size + cap);
         let rc = raw.cast::<RcBinary>();
         // SAFETY: `raw` is aligned to `align_of::<RcBinary>()` and valid for `header_size + cap` bytes.
         unsafe {
@@ -383,6 +387,7 @@ impl RcBinary {
     ) -> *mut RcBinary {
         crate::nif::resource::keep(res);
         LIVE_RC_BINARIES.add(1);
+        crate::alloc_info::binary_new(size_of::<RcBinary>());
         Box::into_raw(Box::new(RcBinary {
             hdr: OffHeapHeader {
                 refc: AtomicUsize::new(1),
@@ -411,6 +416,7 @@ impl RcBinary {
                 return false;
             }
             blob.data = p;
+            crate::alloc_info::binary_resized(size as i64 - blob.cap as i64);
             blob.cap = size;
         }
         blob.len = size;
@@ -448,6 +454,11 @@ impl RcBinary {
 
     unsafe fn destroy(oh: *mut OffHeapHeader) {
         let rc = Box::from_raw(oh as *mut RcBinary);
+        let payload = match rc.owner {
+            BlobOwner::Vec | BlobOwner::Malloc => rc.cap,
+            _ => 0,
+        };
+        crate::alloc_info::binary_drop(size_of::<RcBinary>() + payload);
         match rc.owner {
             BlobOwner::Vec => drop(Vec::from_raw_parts(rc.data, rc.len, rc.cap)),
             BlobOwner::Malloc => crate::nif::sys::free(rc.data.cast()),
@@ -462,6 +473,7 @@ impl RcBinary {
         let rc = oh.cast::<RcBinary>();
         let cap = (*rc).cap;
         let total = size_of::<RcBinary>() + cap;
+        crate::alloc_info::binary_drop(total);
         let layout = std::alloc::Layout::from_size_align_unchecked(total, align_of::<RcBinary>());
         std::alloc::dealloc(rc.cast(), layout);
         LIVE_RC_BINARIES.add(-1);
@@ -476,6 +488,7 @@ impl RcBinary {
             debug_assert_eq!(cap, INLINE_SLAB_CAPS[1]);
             1
         };
+        crate::alloc_info::binary_drop(size_of::<RcBinary>() + cap);
         LIVE_RC_BINARIES.add(-1);
         free_inline_slab(class, rc.cast());
     }

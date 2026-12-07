@@ -2865,6 +2865,8 @@ struct MemorySnapshot {
     atom_used: u64,
     binary: u64,
     code: u64,
+    /// The executable's literal areas (part of `code`, as in ERTS).
+    literal: u64,
     ets: u64,
 }
 
@@ -2877,13 +2879,16 @@ impl MemorySnapshot {
             });
         let atom_used = (crate::atom::count() as u64).saturating_mul(32);
         let atom = atom_used;
-        let binary = 0u64;
+        let binary = crate::alloc_info::binary_bytes();
         let (_, pterm_bytes) = crate::ets::pterm::info();
-        let code = pterm_bytes as u64;
-        let proc_count = scheduler::runtime().process_count().max(1) as u64;
+        let literal = crate::heap::literal_bytes() as u64;
+        let code = (pterm_bytes as u64).saturating_add(literal);
+        // Process heaps and message fragments: the blocks in use, and their allocations
+        // (blocks parked in the block pools included). Not the `ProcCell`s or stacks.
+        let (eheap_used, eheap_allocated) = crate::alloc_info::eheap_bytes();
         let self_heap = p.memory_bytes() as u64;
-        let processes_used = proc_count.saturating_mul(4096).max(self_heap);
-        let processes = processes_used;
+        let processes_used = eheap_used.max(self_heap);
+        let processes = eheap_allocated.max(processes_used);
         let system = atom
             .saturating_add(binary)
             .saturating_add(code)
@@ -2898,21 +2903,29 @@ impl MemorySnapshot {
             atom_used,
             binary,
             code,
+            literal,
             ets,
         }
     }
 
     /// Bytes reported for an alloc_util allocator by `{memory_internal, ...}`: process
-    /// heaps, binaries and ETS as erlang:memory/0 classifies them; atoms and code are
-    /// charged to `sl_alloc` so that `total` covers the areas `allocated_areas` reports.
+    /// heaps, binaries and ETS as erlang:memory/0 classifies them; the literal areas are
+    /// `literal_alloc`'s; atoms and the rest of code are charged to `sl_alloc` so that
+    /// `total` covers the areas `allocated_areas` reports.
     fn alloc_bytes(&self, alloc: &str) -> u64 {
         match alloc {
             "eheap_alloc" => self.processes,
             "binary_alloc" => self.binary,
             "ets_alloc" => self.ets,
-            "sl_alloc" => self.atom.saturating_add(self.code),
+            "literal_alloc" => self.literal,
+            "sl_alloc" => self.sl_bytes(),
             _ => 0,
         }
+    }
+
+    /// Atoms and the code outside the literal areas (persistent terms).
+    fn sl_bytes(&self) -> u64 {
+        self.atom.saturating_add(self.code.saturating_sub(self.literal))
     }
 
     fn get(&self, key: Eterm) -> Option<u64> {
@@ -2932,21 +2945,7 @@ impl MemorySnapshot {
     }
 }
 
-/// What `erlang:system_info(alloc_util_allocators)` lists (OTP's names; `mseg_alloc` is
-/// a carrier allocator that erlang:memory/0 leaves out).
-const ALLOC_UTIL_ALLOCATORS: &[&str] = &[
-    "temp_alloc",
-    "sl_alloc",
-    "std_alloc",
-    "ll_alloc",
-    "eheap_alloc",
-    "ets_alloc",
-    "fix_alloc",
-    "literal_alloc",
-    "binary_alloc",
-    "driver_alloc",
-    "test_alloc",
-];
+use crate::alloc_info::ALLOC_UTIL_ALLOCATORS;
 
 fn b_memory0(p: &mut Process, _: &[Eterm]) -> BifResult {
     let snap = MemorySnapshot::collect(p);
@@ -3093,6 +3092,16 @@ fn b_system_info(p: &mut Process, a: &[Eterm]) -> BifResult {
     }
     if item == crate::atom!("max_heap_size") {
         return Ok(crate::max_heap::MaxHeap::current_default().as_map(p));
+    }
+    if item.is_tuple() {
+        if let &[tag, alloc] = item.tuple_elems() {
+            if tag == crate::atom!("allocator") {
+                let snap = MemorySnapshot::collect(p);
+                let other = (snap.ets, snap.sl_bytes(), snap.literal);
+                return crate::alloc_info::info(p, alloc, other)
+                    .ok_or_else(Exc::badarg);
+            }
+        }
     }
     if item == crate::atom!("alloc_util_allocators") {
         let names: Vec<Eterm> = ALLOC_UTIL_ALLOCATORS.iter().map(|n| atom::atom(n)).collect();

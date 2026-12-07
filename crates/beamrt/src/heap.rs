@@ -89,12 +89,16 @@ impl BlockAllocation {
         if ptr.is_null() {
             std::alloc::handle_alloc_error(layout);
         }
+        crate::alloc_info::carrier_new(words * 8, words >= POOL_MIN_WORDS);
         Self { ptr, words }
     }
 }
 
 impl Drop for BlockAllocation {
     fn drop(&mut self) {
+        if self.words != 0 {
+            crate::alloc_info::carrier_drop(self.words * 8, self.words >= POOL_MIN_WORDS);
+        }
         let layout = Layout::array::<u64>(self.words).expect("layout");
         // SAFETY: this allocation uniquely owns the buffer created with this layout.
         unsafe {
@@ -420,6 +424,12 @@ pub(crate) fn release_idle_large_blocks() {
 
 impl Block {
     pub fn new(words: usize) -> Self {
+        let block = Self::new_uncounted(words);
+        crate::alloc_info::block_new(block.words() * 8);
+        block
+    }
+
+    fn new_uncounted(words: usize) -> Self {
         let words = words.max(1);
         let large = words >= POOL_MIN_WORDS;
         if large {
@@ -429,6 +439,7 @@ impl Block {
                     .ok()
                     .flatten();
                 if let Some(allocation) = reused {
+                    crate::alloc_info::mseg_request(true);
                     return Block {
                         allocation: ManuallyDrop::new(allocation),
                     };
@@ -457,6 +468,9 @@ impl Block {
         } else {
             None
         };
+        if large {
+            crate::alloc_info::mseg_request(shared.is_some());
+        }
         Block {
             allocation: ManuallyDrop::new(shared.unwrap_or_else(|| BlockAllocation::new(words))),
         }
@@ -503,6 +517,8 @@ impl Block {
                 libc::munmap(self.start().cast::<u8>().add(retained).cast(), size - retained)
             } == 0
         {
+            let delta = (words as i64 - old_words as i64) * 8;
+            crate::alloc_info::block_resized(delta, true);
             self.allocation.words = words;
         }
     }
@@ -516,6 +532,7 @@ impl Block {
             // SAFETY: `words` is zeroed before dropping so `Block::drop` becomes a no-op
             // and never double-frees this allocation.
             let allocation = unsafe { ManuallyDrop::take(&mut self.allocation) };
+            crate::alloc_info::block_drop(allocation.words * 8);
             self.allocation = ManuallyDrop::new(BlockAllocation {
                 ptr: core::ptr::null_mut(),
                 words: 0,
@@ -544,6 +561,7 @@ impl Drop for Block {
         if words == 0 {
             return;
         }
+        crate::alloc_info::block_drop(words * 8);
         // SAFETY: this is the only move out of the allocation, and Block has no other users.
         let mut allocation = Some(unsafe { ManuallyDrop::take(&mut self.allocation) });
         let large = words >= POOL_MIN_WORDS;
@@ -1033,6 +1051,7 @@ impl HeapFrag {
                     debug_assert!(unsafe { (*cur).mso.is_empty() });
                     let allocation = unsafe { MbufHeader::into_block_allocation(cur) };
                     let words = allocation.words;
+                    crate::alloc_info::block_drop(words * 8);
                     if words >= POOL_MIN_WORDS {
                         if on_normal && words <= LOCAL_MAX_BLOCK_WORDS {
                             pools.1.put(allocation, POOL_MAX_BLOCKS, POOL_MAX_WORDS);
@@ -1368,6 +1387,12 @@ static INLINE_LITERALS: [(AtomicUsize, AtomicUsize); 2] = [
 ];
 static LITERALS: AtomicPtr<LiteralArea> = AtomicPtr::new(core::ptr::null_mut());
 static LITERAL_WRITER: Mutex<()> = Mutex::new(());
+static LITERAL_BYTES: AtomicUsize = AtomicUsize::new(0);
+
+/// Bytes of the registered literal areas.
+pub(crate) fn literal_bytes() -> usize {
+    LITERAL_BYTES.load(Ordering::Relaxed)
+}
 
 /// Registers a read-only literal area `[start, start+len_bytes)` (compiled constant pool).
 pub fn register_literal_area(start: usize, len_bytes: usize) {
@@ -1375,6 +1400,7 @@ pub fn register_literal_area(start: usize, len_bytes: usize) {
         return;
     };
     let _writer = LITERAL_WRITER.lock().unwrap_or_else(|e| e.into_inner());
+    LITERAL_BYTES.fetch_add(len_bytes, Ordering::Relaxed);
     let mut stored_inline = false;
     for (slot_start, slot_end) in &INLINE_LITERALS {
         if slot_end.load(Ordering::Relaxed) == 0 {
