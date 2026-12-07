@@ -307,45 +307,53 @@ noncomputable def allocate_placement (prep : Prepared) :
     registerWidth := caller_sized prep .allocate
     handlers := ⟨.nil, rfl, rfl⟩
 
-/-- Each later body bytecode is placed as the successor of the previous one. -/
-noncomputable def caller_placement (prep : Prepared) (site : CallerSite) :
-    FramePlacement (core prep.plan.ctx.atoms.names) (callerBeamFrame site) (callerSsaFrame site) :=
-  let allocate := allocate_placement prep
-  let save : FramePlacement _ (callerBeamFrame .save) (callerSsaFrame .save) :=
-    allocate.advance (next := CallerSite.save.index) (nextRow := CallerSite.save.prefixRow) rfl
+noncomputable def save_placement (prep : Prepared) :
+    FramePlacement (core prep.plan.ctx.atoms.names) (callerBeamFrame .save) (callerSsaFrame .save) :=
+  (allocate_placement prep).advance (next := CallerSite.save.index) (nextRow := CallerSite.save.prefixRow) rfl
     (caller_within .allocate) (caller_dispatch prep .allocate) rfl rfl rfl (by with_unfolding_all rfl) rfl rfl
     (caller_registers prep .save) (caller_sized prep .save) ⟨.nil, rfl, rfl⟩
-  let argument : FramePlacement _ (callerBeamFrame .argument) (callerSsaFrame .argument) :=
-    save.advance (next := CallerSite.argument.index) (nextRow := CallerSite.argument.prefixRow) rfl
+
+noncomputable def argument_placement (prep : Prepared) :
+    FramePlacement (core prep.plan.ctx.atoms.names) (callerBeamFrame .argument) (callerSsaFrame .argument) :=
+  (save_placement prep).advance (next := CallerSite.argument.index) (nextRow := CallerSite.argument.prefixRow) rfl
     (caller_within .save) (caller_dispatch prep .save) rfl rfl rfl (by with_unfolding_all rfl) rfl rfl
     (caller_registers prep .argument) (caller_sized prep .argument) ⟨.nil, rfl, rfl⟩
-  let call : FramePlacement _ (callerBeamFrame .call) (callerSsaFrame .call) :=
-    argument.advance (next := CallerSite.call.index) (nextRow := CallerSite.call.prefixRow) rfl
+
+noncomputable def call_placement (prep : Prepared) :
+    FramePlacement (core prep.plan.ctx.atoms.names) (callerBeamFrame .call) (callerSsaFrame .call) :=
+  (argument_placement prep).advance (next := CallerSite.call.index) (nextRow := CallerSite.call.prefixRow) rfl
     (caller_within .argument) (caller_dispatch prep .argument) rfl rfl rfl (by with_unfolding_all rfl) rfl rfl
     (caller_registers prep .call) (caller_sized prep .call) ⟨.nil, rfl, rfl⟩
-  let combine : FramePlacement _ (callerBeamFrame .combine) (callerSsaFrame .combine) :=
-    call.advance (next := CallerSite.combine.index) (nextRow := CallerSite.combine.prefixRow) rfl
+
+noncomputable def combine_placement (prep : Prepared) :
+    FramePlacement (core prep.plan.ctx.atoms.names) (callerBeamFrame .combine) (callerSsaFrame .combine) :=
+  (call_placement prep).advance (next := CallerSite.combine.index) (nextRow := CallerSite.combine.prefixRow) rfl
     (caller_within .call) (caller_dispatch prep .call) rfl rfl rfl (by with_unfolding_all rfl) rfl rfl
     (caller_registers prep .combine) (caller_sized prep .combine) ⟨.nil, rfl, rfl⟩
-  let deallocate : FramePlacement _ (callerBeamFrame .deallocate) (callerSsaFrame .deallocate) :=
-    combine.advance (next := CallerSite.deallocate.index) (nextRow := CallerSite.deallocate.prefixRow) rfl
+
+noncomputable def deallocate_placement (prep : Prepared) :
+    FramePlacement (core prep.plan.ctx.atoms.names) (callerBeamFrame .deallocate) (callerSsaFrame .deallocate) :=
+  (combine_placement prep).advance (next := CallerSite.deallocate.index) (nextRow := CallerSite.deallocate.prefixRow) rfl
     (caller_within .combine) (caller_dispatch prep .combine) rfl rfl rfl (by with_unfolding_all rfl) rfl rfl
     (caller_registers prep .deallocate) (caller_sized prep .deallocate) ⟨.nil, rfl, rfl⟩
-  let returning : FramePlacement _ (callerBeamFrame .returning) (callerSsaFrame .returning) :=
-    deallocate.advance (next := CallerSite.returning.index) (nextRow := CallerSite.returning.prefixRow) rfl
+
+noncomputable def returning_placement (prep : Prepared) :
+    FramePlacement (core prep.plan.ctx.atoms.names) (callerBeamFrame .returning) (callerSsaFrame .returning) :=
+  (deallocate_placement prep).advance (next := CallerSite.returning.index) (nextRow := CallerSite.returning.prefixRow) rfl
     (caller_within .deallocate) (caller_dispatch prep .deallocate) rfl rfl rfl (by with_unfolding_all rfl) rfl rfl
     (caller_registers prep .returning) (caller_sized prep .returning) ⟨.nil, rfl, rfl⟩
-  match site with
-  | .allocate => allocate | .save => save | .argument => argument | .call => call
-  | .combine => combine | .deallocate => deallocate | .returning => returning
+
+/-- Each later body bytecode is placed as the successor of the previous one. -/
+noncomputable def caller_placement (prep : Prepared) : (site : CallerSite) →
+    FramePlacement (core prep.plan.ctx.atoms.names) (callerBeamFrame site) (callerSsaFrame site)
+  | .allocate => allocate_placement prep | .save => save_placement prep | .argument => argument_placement prep
+  | .call => call_placement prep | .combine => combine_placement prep
+  | .deallocate => deallocate_placement prep | .returning => returning_placement prep
 
 noncomputable def callee_placement (prep : Prepared) :
-    FramePlacement (core prep.plan.ctx.atoms.names) (sourceState 6).frame (ssaState 6).frame := by
-  let lifted := Classical.choose (callee_site prep)
-  have ⟨same, blocks, emits⟩ := Classical.choose_spec (callee_site prep)
-  exact {
+    FramePlacement (core prep.plan.ctx.atoms.names) (sourceState 6).frame (ssaState 6).frame where
     fn := callee
-    lifted := lifted
+    lifted := calleeLift prep
     context := context
     block := 1#usize
     bytecode := 13#usize
@@ -359,15 +367,15 @@ noncomputable def callee_placement (prep : Prepared) :
     row := callee.blocks.val[1]
     entry := callee.blocks.val[0]
     visited := visited
-    sameModule := by rw [same]; rfl
+    sameModule := by with_unfolding_all rfl
     sourcePc := by with_unfolding_all rfl
-    emission := emits
+    emission := callee_start prep
     active := rfl
     prefixAt := rfl
-    originalAt := by rw [blocks]; rfl
-    reachable := by rw [blocks]; exact reachable_body false
-    visitedWidth := by rw [blocks]; rfl
-    visitedRows := by rw [blocks]; exact visited_rows false
+    originalAt := rfl
+    reachable := reachable_body false
+    visitedWidth := rfl
+    visitedRows := visited_rows false
     rank := by with_unfolding_all rfl
     sourceMod := rfl
     functionMod := by with_unfolding_all rfl
@@ -390,14 +398,11 @@ noncomputable def callee_placement (prep : Prepared) :
         change i < 0 at inside
         omega
     registerWidth := ⟨rfl, by change 3 ≤ U32.max; scalar_tac⟩
-    handlers := ⟨.nil, rfl, rfl⟩ }
+    handlers := ⟨.nil, rfl, rfl⟩
 
 theorem callee_label (prep : Prepared) :
     PendingBlockLabel (core prep.plan.ctx.atoms.names) (sourceState 5).frame (ssaState 6).frame := by
-  refine ⟨callee_placement prep, 12#usize, beamModule.code.val[12], rfl, rfl, rfl, ?_, rfl⟩
-  change (Classical.choose (callee_site prep)).input.m.code.val[12]? = _
-  rw [(Classical.choose_spec (callee_site prep)).1]
-  rfl
+  exact ⟨callee_placement prep, 12#usize, beamModule.code.val[12], rfl, rfl, rfl, rfl, rfl⟩
 
 theorem caller_bytecode (prep : Prepared) (site : CallerSite) :
     (caller_placement prep site).lifted.input.m = beamModule := by

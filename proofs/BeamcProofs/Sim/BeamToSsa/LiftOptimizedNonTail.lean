@@ -183,9 +183,13 @@ private theorem paired_site (prep : Prepared)
       (stop := 10#usize) rfl (beforeEnd .save) rfl))
     rw [caller_bytecode]
     rfl
-  · exact .placed (caller_placement prep .argument) (.literalMove (value := argument)
-      (sourceDst := 0) (targetDst := 4) (rows 3 (by decide)) (by with_unfolding_all rfl)
-      ⟨caller_placement prep .call⟩)
+  · exact .placed (caller_placement prep .argument) (FramePlacement.small_literal_step (s := sourceState 3)
+      (t := ssaState (pairedIndex 3)) (caller_placement prep .argument)
+      (LiftSsaExt.program_reference (before_projected _)) (by change [0, 1].Nodup; decide)
+      (by change (rawRows true).val.length < _; with_unfolding_all decide) rfl (caller_within .argument)
+      (caller_dispatch prep .argument) (next := CallerSite.call.index) rfl rfl rfl rfl (dst := 3#u32)
+      (integer := 27#i64) (by with_unfolding_all rfl) (sourceDst := 0) (rows 3 (by decide))
+      (by with_unfolding_all rfl) (caller_registers prep .call) (caller_sized prep .call) ⟨.nil, rfl, rfl⟩)
   · obtain ⟨call, placed, sourceEntry, targetEntry⟩ := placed_call prep compiled rows
     refine placed.continuing (caller_placement prep .call) ?_ (.inl (placed.ordinary rfl))
     rw [sourceEntry]
@@ -193,10 +197,15 @@ private theorem paired_site (prep : Prepared)
   · exact .blockLabel (callee_label prep) (rows 5 (by decide))
   · exact .placed (callee_placement prep) (.returning (id := 1#u32) (value := argument)
       rfl (by decide : 0 < 3) (rows 6 (by decide)) (by with_unfolding_all rfl) rfl (by decide))
-  · exact .placed (caller_placement prep .combine) (.arithmetic .Add
-      (src := [.reg 1024, .reg 0]) (operands := [.param 3, .param 6])
-      (sourceDst := 0) (targetDst := 6) (lhs := 42) (rhs := 27)
-      (rows 7 (by decide)) (by with_unfolding_all rfl) rfl rfl ⟨caller_placement prep .deallocate⟩)
+  · exact .placed (caller_placement prep .combine) (FramePlacement.arithmetic_step (s := sourceState 7)
+      (t := ssaState (pairedIndex 7)) (caller_placement prep .combine) (LiftSsaExt.program_reference (before_projected _)) (by change [0, 1].Nodup; decide)
+      (by change (rawRows true).val.length < _; with_unfolding_all decide) rfl (caller_within .combine)
+      (caller_dispatch prep .combine) (next := CallerSite.deallocate.index) rfl rfl rfl rfl (kind := .Add)
+      (dst := 5#u32) (lhs := 1#u32) (rhs := 4#u32) (args := vec [1#u32, 4#u32]) rfl rfl
+      (by with_unfolding_all rfl)
+      (src := [.reg 1024, .reg 0]) (sourceDst := 0) (left := 42) (right := 27) (rows 7 (by decide)) rfl
+      (by with_unfolding_all rfl) (by with_unfolding_all rfl) (caller_registers prep .deallocate)
+      (caller_sized prep .deallocate) ⟨.nil, rfl, rfl⟩)
   · refine .placed (caller_placement prep .deallocate) (.registers (.reset (ins := deallocate) ?_
       (.inr rfl) (rows 8 (by decide)) (stop := 10#usize) rfl (beforeEnd .deallocate) rfl))
     rw [caller_bytecode]

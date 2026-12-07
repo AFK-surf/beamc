@@ -43,12 +43,11 @@ theorem LinkedLift.emitsIn_retained {core : ssa.SsaProgram} {f : ssa.SsaFunction
 /-- Block parameters are numbered before emission starts. Every other live
 name was allocated since the block began, so all of them are below the count. -/
 theorem LinkedLift.emitsIn_names {core : ssa.SsaProgram} {f : ssa.SsaFunction}
-    (lifted : LinkedLift core f) {block index : Usize} {state : FnLift} (emission : lifted.emitsIn block index state)
-    (startNamed : ParamsBelow lifted.start) :
+    (lifted : LinkedLift core f) {block index : Usize} {state : FnLift} (emission : lifted.emitsIn block index state) :
     ∀ (i : Nat) id, state.regs.val[i]? = some (some id) → id.val < count state := by
   obtain ⟨_, blockIn, _, start, _, prefixSteps, _, _, _, initialized, before, _, _⟩ := emission
   obtain ⟨_, prefixValues, prefixRows⟩ := LiftEmissionGrowth.function_steps_grow prefixSteps
-  have atBlock := startNamed.grow prefixRows prefixValues
+  have atBlock := lifted.startNamed.grow prefixRows prefixValues
   obtain ⟨_, values, blocks, row, member, params⟩ := LiftEmissionGrowth.block_start_fields initialized
   have grown := LiftEmissionGrowth.emission_steps_grow before
   have startCount : count start.1 = count blockIn := by simp only [count, values]
@@ -784,7 +783,7 @@ theorem DirectCallCursor.placed {runtime : Runtime World}
       CoreToFullSsa.slot site.entry.params.val id ≠ dst := by
     intro i id bound same
     have equal := CoreToFullSsa.slot_injective _ same
-    have below := site.lifted.emitsIn_names site.emission site.lifted.startNamed i id bound
+    have below := site.lifted.emitsIn_names site.emission i id bound
     rw [equal] at below
     exact Nat.lt_irrefl _ (below.trans_le newer)
   have resume (value : FullVal) : FrameSite core
