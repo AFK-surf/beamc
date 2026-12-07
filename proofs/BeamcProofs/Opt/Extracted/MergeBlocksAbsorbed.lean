@@ -49,7 +49,7 @@ theorem dropBlocks_at (chains : Nat → List Nat) (blocks : alloc.vec.Vec ssa.Ss
 def absorbedFunction (chains : Nat → List Nat) (fs : ssa.SsaFunction) : ssa.SsaFunction :=
   { fs with blocks := dropBlocks chains fs.blocks }
 
-private theorem keepRows_all (blocks : List ssa.SsaBlock) (offset : Nat) :
+theorem keepRows_all (blocks : List ssa.SsaBlock) (offset : Nat) :
     RowCompaction.keepRows (fun _ _ => true) blocks offset = true := by
   induction blocks generalizing offset with
   | nil => rfl

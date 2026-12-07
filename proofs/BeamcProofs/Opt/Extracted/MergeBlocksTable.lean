@@ -77,7 +77,7 @@ private theorem bind_hit (table : List ssa.ValId) (pairs : List (ssa.ValId × ss
       simp only [bindParameters] at rest
       rw [rest, named, List.getElem?_set_self inside]
 
-private theorem zip_member {params args : List ssa.ValId} {pair : ssa.ValId × ssa.ValId}
+theorem zip_member {params args : List ssa.ValId} {pair : ssa.ValId × ssa.ValId}
     (member : pair ∈ params.zip args) : ∃ k : Nat, params[k]? = some pair.1 ∧ args[k]? = some pair.2 := by
   obtain ⟨k, at_⟩ := List.mem_iff_getElem?.mp member
   rw [List.getElem?_zip_eq_some] at at_
