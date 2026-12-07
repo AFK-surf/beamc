@@ -794,3 +794,27 @@ pub unsafe fn decode_stackmaps_for_test(
     let maps = crate::stackmap::StaticStackMaps::from_raw(table, true, true)?;
     Some(pcs.iter().map(|&pc| maps.index(pc)).collect())
 }
+
+/// `(is_v2_scaled, frame_size, roots)` where each root is `(loc_kind, root_kind, reg_or_slot)`.
+pub type DecodedStackMapRoots = (bool, u16, Vec<(u8, u8, i16)>);
+
+/// Decodes `(is_v2_scaled, frame_size, roots)` for `pc` from a compact stack-map table
+/// using the production [`crate::gc::decode_static_frame_roots`] (`StackMapFrame::roots`)
+/// decoder.
+///
+/// # Safety
+/// `table` must point to a complete, aligned compact stack-map table emitted by `beamc`
+/// whose backing storage remains valid for `'static` (e.g. a linked image or leaked test
+/// buffer).
+pub unsafe fn decode_stackmap_roots_for_test(
+    table: *const TableHeader,
+    pc: u32,
+) -> Option<DecodedStackMapRoots> {
+    let maps = crate::stackmap::StaticStackMaps::from_raw(table, true, true)?;
+    let idx = maps.index(pc)?;
+    let frame = maps.frame(idx, pc)?;
+    let is_v2 = matches!(frame.roots, crate::stackmap::StaticRoots::ScaledV2(_));
+    let frame_size = frame.frame_size;
+    let roots = crate::gc::decode_static_frame_roots(frame);
+    Some((is_v2, frame_size, roots))
+}

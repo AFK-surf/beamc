@@ -113,6 +113,7 @@ pub const SCALED_STACK_MAP_BINARY_BASE: u8 = 192;
 /// - `112..120`: `PhysReg` `TaggedTerm` (`reg = b - 112`, 0..=7)
 /// - `120..128`: `PhysReg` `BinaryMatchBase` (`reg = b - 120`, 0..=7)
 /// - `128..255`: `SavedCsrMask` (`mask = (b - 128) + 1`, 1..=127, covering all x86-64 & AArch64 masks)
+/// - `255` (`0xff`): reserved (never emitted by encoders; readers decode `b >= 128` as `(b - 128) + 1`)
 pub const SCALED_V2_BINARY_BASE: u8 = 96;
 pub const SCALED_V2_REG_TERM_BASE: u8 = 112;
 pub const SCALED_V2_REG_BINARY_BASE: u8 = 120;
