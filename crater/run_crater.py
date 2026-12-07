@@ -53,9 +53,9 @@ CATEGORIES = ("pass", "beamc_compile_error", "link_error", "undef", "nif_error",
 # crypto's -on_load loads its NIF from code:priv_dir(crypto); beamrt resolves that through
 # BEAMRT_RELEASE_ROOT, which the executable gets set to the host OTP root (as
 # tools/otp_suites does), so crypto and public_key are offered by default.
-OTP_APPS = ("kernel", "stdlib", "eunit", "compiler", "crypto", "public_key", "asn1", "inets",
-            "syntax_tools", "xmerl", "runtime_tools", "sasl", "tools", "os_mon")
-OPTIONAL_OTP_APPS = ("ssl",)
+OTP_APPS = ("kernel", "stdlib", "eunit", "compiler", "crypto", "public_key", "ssl", "asn1",
+            "inets", "syntax_tools", "xmerl", "runtime_tools", "sasl", "tools", "os_mon")
+OPTIONAL_OTP_APPS = ()
 # OTP behaviour plumbing entered only through proc_lib/apply (e.g. gen_server:init_it/6
 # spawned by gen:start); kept whole so supervisors and gen_* processes can start.
 OTP_BEHAVIOUR_KEEP = {"gen", "gen_server", "gen_statem", "gen_event", "supervisor",
