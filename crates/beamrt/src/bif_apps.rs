@@ -1359,6 +1359,67 @@ fn init_flags() -> Vec<(&'static str, Vec<String>)> {
     flags
 }
 
+/// The command line of an executable whose entry is OTP's `init:boot/1`, with what the
+/// `erl` launcher gives the emulator when the caller did not: `-root` and `-bindir`.
+/// `init` refuses to boot without them, and with them it boots `$ROOT/bin/start.boot`
+/// unless `-boot` names another script: an executable that carries its release tree
+/// boots from itself with no argument at all.
+pub fn default_otp_boot_args(args: Vec<String>) -> Vec<String> {
+    match crate::code_reg::root_dir() {
+        Some(root) => otp_boot_args(root, crate::code_reg::bindir(), args),
+        None => args,
+    }
+}
+
+/// `args` after `-root` and `-bindir` for a release at `root` (its ERTS programs in
+/// `bindir`, else `<root>/bin`), each only when `args` does not give it.
+fn otp_boot_args(
+    root: &std::path::Path,
+    bindir: Option<&std::path::Path>,
+    mut args: Vec<String>,
+) -> Vec<String> {
+    let given = |flag: &str| args.iter().any(|arg| arg == flag);
+    let mut defaults = Vec::new();
+    if !given("-root") {
+        defaults.extend(["-root".into(), root.to_string_lossy().into_owned()]);
+    }
+    if !given("-bindir") {
+        let bindir = bindir.map_or_else(|| root.join("bin"), std::path::Path::to_path_buf);
+        defaults.extend(["-bindir".into(), bindir.to_string_lossy().into_owned()]);
+    }
+    defaults.append(&mut args);
+    defaults
+}
+
+#[cfg(test)]
+mod otp_boot_args_tests {
+    use super::otp_boot_args;
+    use std::path::Path;
+
+    fn args(list: &[&str]) -> Vec<String> {
+        list.iter().map(|arg| arg.to_string()).collect()
+    }
+
+    #[test]
+    fn root_and_bindir_are_given_only_when_the_command_line_has_none() {
+        let root = Path::new("/__beamrt__");
+        assert_eq!(
+            otp_boot_args(root, None, args(&["-noshell", "-s", "m"])),
+            args(&["-root", "/__beamrt__", "-bindir", "/__beamrt__/bin", "-noshell", "-s", "m"])
+        );
+        assert_eq!(
+            otp_boot_args(root, Some(Path::new("/otp/erts-17/bin")), Vec::new()),
+            args(&["-root", "/__beamrt__", "-bindir", "/otp/erts-17/bin"])
+        );
+        let given = args(&["--", "-root", "/r", "-bindir", "/b", "-boot", "/r/x"]);
+        assert_eq!(otp_boot_args(root, None, given.clone()), given);
+        assert_eq!(
+            otp_boot_args(root, None, args(&["-bindir", "/b"])),
+            args(&["-root", "/__beamrt__", "-bindir", "/b"])
+        );
+    }
+}
+
 fn init_flag_values(p: &mut Process, values: &[String]) -> Eterm {
     let values: Vec<_> = values.iter().map(|s| heap::make_charlist(p, s)).collect();
     heap::make_list(p, &values)

@@ -893,6 +893,73 @@ fn otp29_release_runs_on_load_after_application_controller() {
     );
 }
 
+/// The stock `init` boots kernel and stdlib from the release tree inside the executable:
+/// its boot script and `.app` files, with no OTP file on disk, no `BEAMRT_RELEASE_ROOT`
+/// and no boot argument.
+#[test]
+#[ignore = "requires an installed OTP 29 (BEAMC_OTP29)"]
+fn otp29_boots_from_the_release_tree_in_the_executable() {
+    let otp = PathBuf::from(std::env::var_os("BEAMC_OTP29").expect("set BEAMC_OTP29"));
+    let scratch = Scratch::new("otp-embedded-boot");
+    let boot_file = otp.join("releases/29/start_clean.boot");
+    assert!(boot_file.is_file(), "missing {}", boot_file.display());
+    // The native resolver is a helper program beside a release on disk (inet_gethost),
+    // which an executable alone does not have: resolve by hosts file and DNS.
+    let config = scratch.0.join("config");
+    std::fs::create_dir_all(&config).unwrap();
+    std::fs::write(config.join("inetrc"), "{lookup, [file, dns]}.\n").unwrap();
+    let built = scratch.0.join("built");
+    let mut compiler = Command::new(env!("CARGO_BIN_EXE_beamc"));
+    compiler
+        .args(["--emit", "exe", "--entry", "init:boot/1", "--tree-shake", "--keep-boot"])
+        .arg(&boot_file)
+        .arg("--embed")
+        .arg(format!("kernel/priv={}", config.display()))
+        .arg("--runtime")
+        .arg(runtime_archive())
+        .arg("-o")
+        .arg(&built);
+    for app in ["erts", "kernel", "stdlib"] {
+        let mut modules: Vec<_> = std::fs::read_dir(app_ebin(&otp, app))
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "beam"))
+            .collect();
+        modules.sort_unstable();
+        compiler.args(modules);
+    }
+    run(&mut compiler);
+
+    // Alone in an empty directory, with an environment that names nothing of OTP.
+    let empty = scratch.0.join("empty");
+    std::fs::create_dir_all(&empty).unwrap();
+    let exe = empty.join("app");
+    std::fs::copy(&built, &exe).unwrap();
+    let kernel_dir = app_ebin(&otp, "kernel");
+    let kernel_dir = kernel_dir.parent().unwrap().file_name().unwrap().to_str().unwrap();
+    let eval = "io:format(\"~p~n\", [{code:root_dir(), code:lib_dir(kernel), \
+        code:priv_dir(kernel), lists:sort([A || {A, _, _} <- application:which_applications()]), \
+        logger:get_handler_ids(), is_pid(whereis(standard_error)), \
+        element(1, file:read_file(filename:join(code:lib_dir(stdlib), \"ebin/stdlib.app\"))), \
+        lists:sort(element(2, file:list_dir(\"/__beamrt__/bin\"))), \
+        element(1, inet:gethostbyname(\"localhost\"))}]), init:stop().";
+    let out = run(Command::new(&exe)
+        .current_dir(&empty)
+        .env_clear()
+        .env("ERL_INETRC", format!("/__beamrt__/lib/{kernel_dir}/priv/inetrc"))
+        .args(["-noshell", "-eval", eval]));
+    let out = String::from_utf8(out.stdout).unwrap();
+    let out: String = out.split_whitespace().collect();
+    assert_eq!(
+        out,
+        format!(
+            "{{\"/__beamrt__\",\"/__beamrt__/lib/{kernel_dir}\",\"/__beamrt__/lib/{kernel_dir}/priv\",\
+             [kernel,stdlib],[default],true,ok,[\"start.boot\",\"start_clean.boot\"],ok}}"
+        )
+    );
+}
+
 #[cfg(unix)]
 #[test]
 #[ignore = "requires an installed OTP 29.1.2 (BEAMC_OTP29)"]

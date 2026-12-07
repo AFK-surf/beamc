@@ -1551,7 +1551,7 @@ fn embed_collects_regular_files_and_refuses_what_leaves_the_directory() {
     std::fs::write(root.join("a.txt"), b"a").unwrap();
     std::fs::write(root.join("b.txt"), b"").unwrap();
     std::os::unix::fs::symlink("a.txt", root.join("link.txt")).unwrap();
-    let files = embed_priv("my_app", &root).unwrap();
+    let files = embed_priv("my_app", "my_app", &root).unwrap();
     let listed: Vec<(&str, &[u8])> =
         files.iter().map(|f| (f.path.as_str(), f.data.as_slice())).collect();
     assert_eq!(
@@ -1574,12 +1574,12 @@ fn embed_collects_regular_files_and_refuses_what_leaves_the_directory() {
     ] {
         let link = root.join("bad");
         std::os::unix::fs::symlink(target, &link).unwrap();
-        let error = embed_priv("my_app", &root).unwrap_err();
+        let error = embed_priv("my_app", "my_app", &root).unwrap_err();
         assert!(error.contains(what) && error.contains("bad"), "{error}");
         std::fs::remove_file(&link).unwrap();
     }
-    assert!(embed_priv("my_app", &root.join("a.txt")).is_err());
-    assert!(embed_priv("my_app", &dir.join("missing")).is_err());
+    assert!(embed_priv("my_app", "my_app", &root.join("a.txt")).is_err());
+    assert!(embed_priv("my_app", "my_app", &dir.join("missing")).is_err());
 
     // Two directories for one application merge, unless they disagree.
     let file = |path: &str| EmbeddedFile { path: path.into(), data: Vec::new() };
@@ -1597,6 +1597,84 @@ fn embed_collects_regular_files_and_refuses_what_leaves_the_directory() {
     let changed = Bundle { files: vec![EmbeddedFile { path: "lib/a/priv/x".into(), data: vec![1] }], ..Bundle::default() };
     let same_path = Bundle { files: vec![file("lib/a/priv/x")], ..Bundle::default() };
     assert_ne!(changed.cache_salt(), same_path.cache_salt());
+}
+
+/// The bundle's tree is laid out as the release the inputs come from: an application's
+/// directory keeps its version, so a boot script's `$ROOT/lib/<app>-<vsn>/ebin` is there.
+#[test]
+fn bundle_tree_is_laid_out_as_an_otp_release() {
+    use beamc_driver::{bundle_tree, sibling_app_files, Bundle};
+
+    let dir = TempDir::new("bundle-release-tree");
+    let app_file = |lib_dir: &str, app: &str| {
+        let ebin = dir.join("lib").join(lib_dir).join("ebin");
+        std::fs::create_dir_all(&ebin).unwrap();
+        let file = ebin.join(format!("{app}.app"));
+        std::fs::write(&file, format!("{{application, {app}, [{{modules, [{app}]}}]}}.\n")).unwrap();
+        (app.to_string(), file)
+    };
+    let kernel = app_file("kernel-11.0.4", "kernel");
+    let web = app_file("web", "web");
+    // A hyphen in the name, and a directory that is not the application's.
+    let dashed = app_file("my-app-2.0", "my-app");
+    let flat = dir.join("flat.app");
+    std::fs::write(&flat, "{application, flat, []}.\n").unwrap();
+    let other = app_file("otherdir-1.0", "misplaced");
+
+    let priv_dir = dir.join("assets");
+    std::fs::create_dir_all(&priv_dir).unwrap();
+    std::fs::write(priv_dir.join("index.html"), b"<html>").unwrap();
+    let boot = dir.join("start_clean.boot");
+    let second = dir.join("start.boot");
+    std::fs::write(&boot, b"clean").unwrap();
+    std::fs::write(&second, b"start").unwrap();
+
+    let app_files = [kernel.clone(), web, dashed, ("flat".to_string(), flat), other, kernel];
+    let embeds = [
+        ("kernel".to_string(), priv_dir.clone()),
+        ("unknown".to_string(), priv_dir.clone()),
+    ];
+    let (apps, files) = bundle_tree(&app_files, &embeds, std::slice::from_ref(&boot)).unwrap();
+    assert_eq!(apps, ["kernel", "web", "my-app", "flat", "misplaced", "kernel", "unknown"]);
+    let mut bundle = Bundle { apps, files, ..Bundle::default() };
+    bundle.normalize().unwrap();
+    assert_eq!(bundle.apps, ["flat", "kernel", "misplaced", "my-app", "unknown", "web"]);
+    let paths: Vec<&str> = bundle.files.iter().map(|f| f.path.as_str()).collect();
+    assert_eq!(
+        paths,
+        [
+            // The first script is also the one init boots by default.
+            "bin/start.boot",
+            "bin/start_clean.boot",
+            "lib/flat/ebin/flat.app",
+            "lib/kernel-11.0.4/ebin/kernel.app",
+            // An application's priv directory is in its one directory.
+            "lib/kernel-11.0.4/priv/index.html",
+            "lib/misplaced/ebin/misplaced.app",
+            "lib/my-app-2.0/ebin/my-app.app",
+            "lib/unknown/priv/index.html",
+            "lib/web/ebin/web.app",
+        ]
+    );
+    let boot_file = |path: &str| {
+        bundle.files.iter().find(|f| f.path == path).map(|f| f.data.as_slice())
+    };
+    assert_eq!(boot_file("bin/start.boot"), Some(&b"clean"[..]));
+
+    // A script named start.boot is the default itself, wherever it comes in the list.
+    let (_, files) = bundle_tree(&[], &[], &[second, boot.clone()]).unwrap();
+    let mut both = Bundle { files, ..Bundle::default() };
+    both.normalize().unwrap();
+    let listed: Vec<(&str, &[u8])> =
+        both.files.iter().map(|f| (f.path.as_str(), f.data.as_slice())).collect();
+    assert_eq!(listed, [("bin/start.boot", &b"start"[..]), ("bin/start_clean.boot", b"clean")]);
+    assert!(bundle_tree(&[], &[], &[dir.join("missing.boot")]).is_err());
+
+    // The `.app` files beside the inputs are the ones carried.
+    let found = sibling_app_files(&[dir.join("lib/kernel-11.0.4/ebin/kernel.beam")]);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].0, "kernel");
+    assert!(found[0].1.ends_with("lib/kernel-11.0.4/ebin/kernel.app"));
 }
 
 #[test]

@@ -137,7 +137,11 @@ fn binary_reply(env: &mut ErlNifEnv, bytes: &[u8]) -> Term {
     ok(env, binary)
 }
 
-/// The place of `path` in the executable's own file tree, if it lies there.
+/// The place of `path` in the executable's own file tree, if it lies there. `..` is
+/// resolved by name, as the tree has no links: `/__beamrt__/a/../b` is the tree's `b`.
+/// On the host a `..` after a symbolic link leads elsewhere, so a path that only passes
+/// through the root's name (`/x/../__beamrt__/b`) is the tree's too, whatever `/x` is,
+/// and one that leaves the root is handed to the host as written.
 fn embedded(path: &CStr) -> Option<String> {
     code_reg::embedded_path(path.to_bytes())
 }
@@ -709,7 +713,7 @@ fn read_info(env: &mut ErlNifEnv, args: &[Term]) -> Result {
     let follow = integer::<i32>(args[1])? != 0;
     let result = path(&args[0]).and_then(|p| {
         if let Some(relative) = embedded(p) {
-            return embedded_node(&relative).map(Info::embedded);
+            return embedded_node(&relative).map(|node| Info::embedded(node, &relative));
         }
         let metadata = if follow {
             fs::metadata(os_path(p))
@@ -727,7 +731,9 @@ fn handle_info(env: &mut ErlNifEnv, args: &[Term]) -> Result {
     let result = with_open(env, &args[0], |open| {
         let f = match open {
             Open::Host(f) => f,
-            Open::Embedded { bytes, .. } => return Ok(Info::embedded(Embedded::File(bytes))),
+            Open::Embedded { bytes, .. } => {
+                return Ok(Info::embedded(Embedded::File(bytes), ""));
+            }
         };
         let metadata = f.metadata()?;
         let shift = if metadata.uid() == unsafe { libc::geteuid() } {
@@ -795,9 +801,21 @@ impl Info {
         }
     }
 
-    /// A file or directory of the executable's tree: readable by everyone, never changed
-    /// (the same executable always reports the same times: the epoch).
-    fn embedded(node: Embedded) -> Self {
+    /// A file or directory of the executable's tree (`relative` is a directory's path
+    /// there): readable by everyone, never changed (the same executable always reports
+    /// the same times: the epoch). Each has an inode number of its own, so that two of
+    /// them are not taken for one file by whoever compares device and inode.
+    fn embedded(node: Embedded, relative: &str) -> Self {
+        let inode = match node {
+            Embedded::File(bytes) => code_reg::embedded_file_number(bytes),
+            // Files count from 1 and stay below this bit.
+            Embedded::Directory => {
+                let hash = relative.bytes().fold(0x811c_9dc5u32, |hash, byte| {
+                    (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193)
+                });
+                hash | 1 << 31
+            }
+        };
         // The file type bits of a mode, the same on every Unix.
         const S_IFREG: u32 = 0o100000;
         const S_IFDIR: u32 = 0o040000;
@@ -814,7 +832,7 @@ impl Info {
             links: 1,
             device: 0,
             raw_device: 0,
-            inode: 0,
+            inode,
             uid: 0,
             gid: 0,
         }
@@ -927,10 +945,13 @@ fn hard_link(env: &mut ErlNifEnv, args: &[Term]) -> Result {
 }
 
 fn soft_link(env: &mut ErlNifEnv, args: &[Term]) -> Result {
-    status(
-        env,
-        two_paths(args, |src, dst| std::os::unix::fs::symlink(src, dst)),
-    )
+    // What a link names is only text: it may name a file of the executable's tree. The
+    // link itself cannot be made there.
+    let result = path(&args[0]).and_then(|target| {
+        let link = writable(path(&args[1])?)?;
+        std::os::unix::fs::symlink(os_path(target), os_path(link))
+    });
+    status(env, result)
 }
 
 fn rename(env: &mut ErlNifEnv, args: &[Term]) -> Result {

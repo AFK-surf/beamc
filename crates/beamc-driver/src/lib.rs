@@ -2611,6 +2611,15 @@ fn app_modules(source: &str) -> Vec<String> {
 /// lists at least one of the input modules (an `.app` that only shares a directory with
 /// the inputs is not part of the program).
 pub fn sibling_apps(inputs: &[std::path::PathBuf]) -> Vec<String> {
+    sibling_app_files(inputs)
+        .into_iter()
+        .map(|(app, _)| app)
+        .collect()
+}
+
+/// [`sibling_apps`] with each application's `.app` file, sorted by name. Of two files for
+/// one application the first in path order is kept.
+pub fn sibling_app_files(inputs: &[std::path::PathBuf]) -> Vec<(String, std::path::PathBuf)> {
     let modules: FastSet<&str> = inputs
         .iter()
         .filter_map(|input| input.file_stem()?.to_str())
@@ -2643,13 +2652,91 @@ pub fn sibling_apps(inputs: &[std::path::PathBuf]) -> Vec<String> {
                 .iter()
                 .any(|module| modules.contains(module.as_str()))
             {
-                apps.push(app.to_owned());
+                apps.push((app.to_owned(), path));
             }
         }
     }
     apps.sort();
-    apps.dedup();
+    apps.dedup_by(|later, first| later.0 == first.0);
     apps
+}
+
+/// The directory of an application under the bundle root's `lib/`, named as on disk when
+/// its `.app` file lies in `<app>[-<vsn>]/ebin/` (an OTP release's boot script names
+/// `$ROOT/lib/<app>-<vsn>/ebin`), else after the application.
+fn bundle_app_dir(app: &str, app_file: &std::path::Path) -> String {
+    app_file
+        .parent()
+        .filter(|ebin| ebin.file_name().is_some_and(|name| name == "ebin"))
+        .and_then(|ebin| ebin.parent()?.file_name()?.to_str())
+        .filter(|dir| {
+            dir.strip_prefix(app).is_some_and(|rest| {
+                rest.is_empty()
+                    || rest
+                        .strip_prefix('-')
+                        .is_some_and(|vsn| vsn.starts_with(|c: char| c.is_ascii_digit()))
+            })
+        })
+        .unwrap_or(app)
+        .to_owned()
+}
+
+/// The bundle's file tree, laid out as an OTP release so that the stock `init`, code
+/// server and application controller find in the executable what they read from a
+/// release on disk:
+///
+/// * `lib/<app>[-<vsn>]/ebin/<app>.app` for each application compiled in (`app_files`),
+/// * `lib/<app>[-<vsn>]/priv/...` for each `--embed <app>/priv=<dir>` (`embeds`),
+/// * `bin/<name>.boot` for each `--keep-boot` script (`boots`); the first is also
+///   `bin/start.boot`, the script `init` boots when none is named.
+///
+/// Returns the applications named and the files (not yet sorted).
+pub fn bundle_tree(
+    app_files: &[(String, std::path::PathBuf)],
+    embeds: &[(String, std::path::PathBuf)],
+    boots: &[std::path::PathBuf],
+) -> Result<(Vec<String>, Vec<EmbeddedFile>), String> {
+    let read = |path: &std::path::Path| {
+        std::fs::read(path).map_err(|e| format!("failed to read {}: {e}", path.display()))
+    };
+    let mut apps = Vec::new();
+    let mut files = Vec::new();
+    let mut dirs: FastMap<&str, String> = FastMap::default();
+    for (app, file) in app_files {
+        if dirs.contains_key(app.as_str()) {
+            continue;
+        }
+        let dir = bundle_app_dir(app, file);
+        files.push(EmbeddedFile {
+            path: format!("lib/{dir}/ebin/{app}.app"),
+            data: read(file)?,
+        });
+        dirs.insert(app, dir);
+        apps.push(app.clone());
+    }
+    for (app, dir) in embeds {
+        let lib_dir = dirs.get(app.as_str()).map_or(app.as_str(), String::as_str);
+        files.extend(embed_priv(app, lib_dir, dir)?);
+        apps.push(app.clone());
+    }
+    for (index, boot) in boots.iter().enumerate() {
+        let name = boot
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or_else(|| format!("--keep-boot: {} has no UTF-8 file name", boot.display()))?;
+        let data = read(boot)?;
+        if index == 0 && name != "start.boot" {
+            files.push(EmbeddedFile {
+                path: "bin/start.boot".into(),
+                data: data.clone(),
+            });
+        }
+        files.push(EmbeddedFile {
+            path: format!("bin/{name}"),
+            data,
+        });
+    }
+    Ok((apps, files))
 }
 
 /// `--embed <app>/priv=<dir>`: the application and the directory whose files become its
@@ -2669,11 +2756,16 @@ pub fn parse_embed_spec(spec: &str) -> Result<(String, std::path::PathBuf), Stri
 }
 
 /// The regular files under `dir`, as the priv directory of `app` in the bundle's tree
-/// (`lib/<app>/priv/<path below dir>`), sorted by path. A symbolic link is read through
+/// (`lib/<lib_dir>/priv/<path below dir>`, `lib_dir` being the application's directory
+/// there), sorted by path. A symbolic link is read through
 /// when it names a regular file inside `dir`; one that leaves `dir`, or names a
 /// directory, is an error, as is anything that is neither a file nor a directory.
 /// Directories without files are not kept.
-pub fn embed_priv(app: &str, dir: &std::path::Path) -> Result<Vec<EmbeddedFile>, String> {
+pub fn embed_priv(
+    app: &str,
+    lib_dir: &str,
+    dir: &std::path::Path,
+) -> Result<Vec<EmbeddedFile>, String> {
     let fail = |path: &std::path::Path, what: &dyn std::fmt::Display| {
         format!("--embed {app}/priv: {}: {what}", path.display())
     };
@@ -2682,7 +2774,7 @@ pub fn embed_priv(app: &str, dir: &std::path::Path) -> Result<Vec<EmbeddedFile>,
         return Err(fail(dir, &"not a directory"));
     }
     let mut files = Vec::new();
-    let mut pending = vec![(root.clone(), format!("lib/{app}/priv"))];
+    let mut pending = vec![(root.clone(), format!("lib/{lib_dir}/priv"))];
     while let Some((directory, prefix)) = pending.pop() {
         let entries = std::fs::read_dir(&directory).map_err(|e| fail(&directory, &e))?;
         for entry in entries {

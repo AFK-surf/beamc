@@ -18,8 +18,8 @@ use beamc_driver::{
     append_entry_glue_with_bundle, compile_beams_cas_timed_with_func_masks_and_decoded,
     compile_beams_timed_with_func_masks_and_decoded, decode_beam, drop_in_background,
     encode_func_masks_salt, entry_xentry_symbol, pre_treeshake_cache_key, program_cache_key,
-    embed_priv, link_extra_static_nifs, parse_embed_spec, should_emit_cabi_wrappers,
-    sibling_apps, write_object, Bundle, PreTreeShakeKeyInputs, Timings,
+    bundle_tree, link_extra_static_nifs, parse_embed_spec, should_emit_cabi_wrappers,
+    sibling_app_files, write_object, Bundle, PreTreeShakeKeyInputs, Timings,
 };
 
 const VERSION: &str = env!("BEAMC_VERSION");
@@ -60,6 +60,10 @@ const USAGE: &str = "usage: beamc [--target linux-x86_64|linux-aarch64|macos-aar
                                `*/ebin`; repeatable)
   --keep-boot FILE             keep all modules referenced in an OTP `.boot` ETF script as
                                tree-shake roots (implies --tree-shake unless --no-tree-shake)
+                               and, in a standalone executable, carry the script as
+                               /__beamrt__/bin/<name>.boot (the first also as start.boot):
+                               with --entry init:boot/1 the stock init boots from the
+                               executable, with the .app files of the applications compiled in
   --runtime PATH               use a specific runtime archive
   --runtime-dir DIR            search DIR/<target>/libbeamrt.a
   --link-extra FILE            also link a native object or archive. A static NIF library in
@@ -360,21 +364,32 @@ fn main() {
     }
     if standalone {
         bundle.static_nifs = link_extra_static_nifs(&extra);
-        bundle.apps = sibling_apps(&inputs);
-        if !keep_apps.is_empty() && !do_tree_shake {
-            // Tree-shaking resolves --keep-app below. Without it the option keeps nothing,
-            // but it still names applications of the program: those that resolve are listed.
+        let mut app_files = sibling_app_files(&inputs);
+        if !keep_apps.is_empty() {
+            // --keep-app names applications of the program, with or without tree-shaking
+            // (which reports the ones that do not resolve): those found are carried too.
             let search_dirs = collect_app_search_dirs_with_extra(&inputs, &app_dirs);
             if let Ok((_, app_names)) = resolve_keep_apps_with_names(&keep_apps, &search_dirs) {
-                bundle.apps.extend(app_names);
+                for app in app_names {
+                    let file = search_dirs
+                        .iter()
+                        .map(|dir| dir.join(format!("{app}.app")))
+                        .find(|file| file.is_file());
+                    match file {
+                        Some(file) => app_files.push((app, file)),
+                        None => bundle.apps.push(app),
+                    }
+                }
             }
         }
-        for (app, dir) in &embeds {
-            bundle.files.extend(embed_priv(app, dir).unwrap_or_else(|e| fail(e)));
-            bundle.apps.push(app.clone());
-        }
+        // The applications' `.app` files, the --embed directories and the --keep-boot
+        // scripts are the executable's own release tree.
+        let (apps, files) =
+            bundle_tree(&app_files, &embeds, &keep_boots).unwrap_or_else(|e| fail(e));
+        bundle.apps.extend(apps);
+        bundle.files = files;
         bundle.normalize().unwrap_or_else(|e| fail(e));
-        if !extra.is_empty() || !embeds.is_empty() {
+        if !bundle.is_empty() {
             timings.mark("bundle_inputs");
         }
     }
@@ -404,10 +419,6 @@ fn main() {
             let (app_roots, app_names) = resolve_keep_apps_with_names(&keep_apps, &search_dirs)
                 .unwrap_or_else(|e| fail(format!("tree-shake error [{}]: {}", e.stage, e.message)));
             roots.extend(app_roots);
-            if standalone {
-                bundle.apps.extend(app_names.iter().cloned());
-                bundle.normalize().unwrap_or_else(|e| fail(e));
-            }
             resolved_keep_apps = app_names;
         }
         let boot_etf: Vec<Vec<u8>> = keep_boots

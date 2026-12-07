@@ -109,21 +109,65 @@ pub(crate) fn embedded_lookup(relative: &str) -> Option<Embedded> {
     lookup_in(embedded_files(), relative)
 }
 
+/// The number of the tree's file whose bytes are `bytes` (its place in the file table,
+/// from 1), as its inode number. No two files share their bytes' address and length: each
+/// file's path lies before its bytes.
+pub(crate) fn embedded_file_number(bytes: &'static [u8]) -> u32 {
+    embedded_files()
+        .iter()
+        .position(|(_, data)| core::ptr::eq(*data, bytes))
+        .map_or(0, |index| index as u32 + 1)
+}
+
 /// The names in the directory `relative` of the executable's tree.
 pub(crate) fn embedded_list(relative: &str) -> Vec<&'static str> {
     list_in(embedded_files(), relative)
 }
 
-/// The directory of an application the executable carries, under the bundle's one
-/// virtual root and laid out as in an OTP release: `/__beamrt__/lib/<app>[/<suffix>]`.
-fn embedded_dir(apps: &[&str], app: &str, suffix: Option<&str>) -> Option<String> {
-    apps.binary_search(&app).ok()?;
-    let mut dir = format!("{BUNDLE_ROOT}/lib/{app}");
+/// `<app>` of a release's `lib/<app>[-<vsn>]` directory name (a version begins with a
+/// digit; a hyphen may also be part of the application's name).
+fn app_of_lib_dir(directory: &str) -> &str {
+    directory
+        .rsplit_once('-')
+        .filter(|(name, version)| {
+            !name.is_empty() && version.as_bytes().first().is_some_and(u8::is_ascii_digit)
+        })
+        .map_or(directory, |(name, _)| name)
+}
+
+/// The name of `app`'s directory under `lib/` of the tree `files`, if it has files there.
+fn tree_lib_dir(files: &[(&'static str, &'static [u8])], app: &str) -> Option<&'static str> {
+    list_in(files, "lib")
+        .into_iter()
+        .find(|directory| app_of_lib_dir(directory) == app)
+}
+
+/// Where an application the executable carries is, under the bundle's one virtual root
+/// and laid out as in an OTP release (`/__beamrt__/lib/<app>[-<vsn>][/<suffix>]`), and
+/// whether that place comes before a release on disk.
+///
+/// An application with a priv directory in the tree lives in the tree, whatever is on
+/// disk: its directory is never the union of the two. One that is only named in the
+/// bundle, or has only its `.app` file there, is found on disk first, so that a program
+/// run from a real release keeps reading that release's priv directories.
+fn embedded_dir(
+    files: &[(&'static str, &'static [u8])],
+    apps: &[&str],
+    app: &str,
+    suffix: Option<&str>,
+) -> Option<(String, bool)> {
+    let lib_dir = tree_lib_dir(files, app);
+    if lib_dir.is_none() {
+        apps.binary_search(&app).ok()?;
+    }
+    let lib_dir = lib_dir.unwrap_or(app);
+    let first = lookup_in(files, &format!("lib/{lib_dir}/priv")) == Some(Embedded::Directory);
+    let mut dir = format!("{BUNDLE_ROOT}/lib/{lib_dir}");
     if let Some(suffix) = suffix {
         dir.push('/');
         dir.push_str(suffix);
     }
-    Some(dir)
+    Some((dir, first))
 }
 
 const OTP_PRELOADS: &[&str] = &[
@@ -493,20 +537,17 @@ fn dir(p: &mut Process, app: Eterm, suffix: Option<&str>) -> BifResult {
         return Ok(heap::make_tuple(p, &[Eterm::ERROR, atom::atom("bad_name")]));
     };
     let apps = EMBEDDED_APPS.get().map_or(&[][..], Vec::as_slice);
-    // An application whose files the executable carries lives there, whatever is on disk:
-    // its directory is never the union of the two.
-    if lookup_in(embedded_files(), &format!("lib/{text}")) == Some(Embedded::Directory) {
-        if let Some(dir) = embedded_dir(apps, &text, suffix) {
-            return Ok(heap::make_charlist(p, &dir));
-        }
+    let embedded = embedded_dir(embedded_files(), apps, &text, suffix);
+    if let Some((dir, true)) = &embedded {
+        return Ok(heap::make_charlist(p, dir));
     }
     let found = RELEASE.get().and_then(|release| release.apps.get(&text));
     let Some(path) = found else {
         // No release on disk has it: an application compiled into the executable is in
-        // its bundle. (Nothing is read from that directory: `erlang:load_nif/2` finds a
-        // static library by module name.)
-        return Ok(match embedded_dir(apps, &text, suffix) {
-            Some(dir) => heap::make_charlist(p, &dir),
+        // its bundle. (A static NIF library is not read from that directory:
+        // `erlang:load_nif/2` finds it by module name.)
+        return Ok(match embedded {
+            Some((dir, _)) => heap::make_charlist(p, &dir),
             None => heap::make_tuple(p, &[Eterm::ERROR, atom::atom("bad_name")]),
         });
     };
@@ -630,16 +671,36 @@ mod tests {
     #[test]
     fn embedded_application_directories_follow_the_release_layout() {
         let apps = ["asn1", "crypto"];
+        let named = |app, suffix| embedded_dir(&[], &apps, app, suffix);
+        // Only named in the bundle: a release on disk comes first.
+        assert_eq!(named("crypto", None), Some(("/__beamrt__/lib/crypto".into(), false)));
         assert_eq!(
-            embedded_dir(&apps, "crypto", None).as_deref(),
-            Some("/__beamrt__/lib/crypto")
-        );
-        assert_eq!(
-            embedded_dir(&apps, "asn1", Some("priv")).as_deref(),
-            Some("/__beamrt__/lib/asn1/priv")
+            named("asn1", Some("priv")),
+            Some(("/__beamrt__/lib/asn1/priv".into(), false))
         );
         // A module of an application is not an application.
-        assert_eq!(embedded_dir(&apps, "asn1rt_nif", Some("priv")), None);
-        assert_eq!(embedded_dir(&[], "crypto", Some("priv")), None);
+        assert_eq!(named("asn1rt_nif", Some("priv")), None);
+        assert_eq!(embedded_dir(&[], &[], "crypto", Some("priv")), None);
+
+        // In the tree, an application's directory is named as in the release it came from.
+        let mut files: Vec<(&'static str, &'static [u8])> = vec![
+            ("bin/start.boot", b""),
+            ("lib/kernel-11.0.4/ebin/kernel.app", b""),
+            ("lib/my-app-2.0/ebin/my-app.app", b""),
+            ("lib/web/ebin/web.app", b""),
+            ("lib/web/priv/index.html", b""),
+        ];
+        files.sort_unstable_by_key(|(path, _)| *path);
+        let in_tree = |app, suffix| embedded_dir(&files, &[], app, suffix);
+        assert_eq!(
+            in_tree("kernel", Some("priv")),
+            Some(("/__beamrt__/lib/kernel-11.0.4/priv".into(), false))
+        );
+        assert_eq!(in_tree("my-app", None), Some(("/__beamrt__/lib/my-app-2.0".into(), false)));
+        // With a priv directory there, the tree comes before the disk.
+        assert_eq!(in_tree("web", None), Some(("/__beamrt__/lib/web".into(), true)));
+        assert_eq!(in_tree("web", Some("priv")), Some(("/__beamrt__/lib/web/priv".into(), true)));
+        assert_eq!(in_tree("my", None), None);
+        assert_eq!(in_tree("bin", None), None);
     }
 }
