@@ -2902,6 +2902,19 @@ impl MemorySnapshot {
         }
     }
 
+    /// Bytes reported for an alloc_util allocator by `{memory_internal, ...}`: process
+    /// heaps, binaries and ETS as erlang:memory/0 classifies them; atoms and code are
+    /// charged to `sl_alloc` so that `total` covers the areas `allocated_areas` reports.
+    fn alloc_bytes(&self, alloc: &str) -> u64 {
+        match alloc {
+            "eheap_alloc" => self.processes,
+            "binary_alloc" => self.binary,
+            "ets_alloc" => self.ets,
+            "sl_alloc" => self.atom.saturating_add(self.code),
+            _ => 0,
+        }
+    }
+
     fn get(&self, key: Eterm) -> Option<u64> {
         let name = atom::name(key.atom_id()).filter(|_| key.is_atom())?;
         match name {
@@ -2918,6 +2931,22 @@ impl MemorySnapshot {
         }
     }
 }
+
+/// What `erlang:system_info(alloc_util_allocators)` lists (OTP's names; `mseg_alloc` is
+/// a carrier allocator that erlang:memory/0 leaves out).
+const ALLOC_UTIL_ALLOCATORS: &[&str] = &[
+    "temp_alloc",
+    "sl_alloc",
+    "std_alloc",
+    "ll_alloc",
+    "eheap_alloc",
+    "ets_alloc",
+    "fix_alloc",
+    "literal_alloc",
+    "binary_alloc",
+    "driver_alloc",
+    "test_alloc",
+];
 
 fn b_memory0(p: &mut Process, _: &[Eterm]) -> BifResult {
     let snap = MemorySnapshot::collect(p);
@@ -3027,13 +3056,31 @@ fn b_system_info(p: &mut Process, a: &[Eterm]) -> BifResult {
                     }
                     allocs.push(opt);
                 }
+                // erlang:memory/0,1 (stock erlang.erl) folds the replies of every aux
+                // work thread: the first carries beamrt's memory snapshot as alloc_util
+                // block sizes, the others nothing (`no_aux_work_threads() - 1` replies).
+                let snap = MemorySnapshot::collect(p);
                 let replies = rt.schedulers.len();
                 for id in 1..=replies {
                     let msg = OwnedTerm::build(|f| {
                         let ref_copy = heap::copy_term(reference, f);
                         let mut entries = Vec::with_capacity(allocs.len());
-                        for &alloc in &allocs {
-                            entries.push(heap::make_tuple(f, &[alloc, Eterm::FALSE]));
+                        if id == 1 {
+                            for &alloc in &allocs {
+                                let size =
+                                    snap.alloc_bytes(atom::name(alloc.atom_id()).unwrap_or(""));
+                                let sz = heap::make_int_i128(f, i128::from(size));
+                                let size_t = heap::make_tuple(f, &[crate::atom!("size"), sz]);
+                                let sizes = heap::make_list(f, &[size_t]);
+                                let block = heap::make_tuple(f, &[alloc, sizes]);
+                                let blocks_l = heap::make_list(f, &[block]);
+                                let blocks =
+                                    heap::make_tuple(f, &[crate::atom!("blocks"), blocks_l]);
+                                let mbcs_l = heap::make_list(f, &[blocks]);
+                                let mbcs = heap::make_tuple(f, &[crate::atom!("mbcs"), mbcs_l]);
+                                let data = heap::make_list(f, &[mbcs]);
+                                entries.push(heap::make_tuple(f, &[alloc, Eterm::small(0), data]));
+                            }
                         }
                         let info = heap::make_list(f, &entries);
                         heap::make_tuple(f, &[ref_copy, Eterm::small(id as i64), info])
@@ -3046,6 +3093,20 @@ fn b_system_info(p: &mut Process, a: &[Eterm]) -> BifResult {
     }
     if item == crate::atom!("max_heap_size") {
         return Ok(crate::max_heap::MaxHeap::current_default().as_map(p));
+    }
+    if item == crate::atom!("alloc_util_allocators") {
+        let names: Vec<Eterm> = ALLOC_UTIL_ALLOCATORS.iter().map(|n| atom::atom(n)).collect();
+        return Ok(heap::make_list(p, &names));
+    }
+    if item == crate::atom!("allocated_areas") {
+        // The areas erlang:memory/0 reads beside the allocators: atoms and code.
+        let snap = MemorySnapshot::collect(p);
+        let atom_used = heap::make_int_i128(p, i128::from(snap.atom_used));
+        let atom_all = heap::make_int_i128(p, i128::from(snap.atom));
+        let code = heap::make_int_i128(p, i128::from(snap.code));
+        let a = heap::make_tuple(p, &[crate::atom!("atom_space"), atom_all, atom_used]);
+        let c = heap::make_tuple(p, &[crate::atom!("loaded_code"), code]);
+        return Ok(heap::make_list(p, &[a, c]));
     }
     if item == crate::atom!("ethread_info") {
         let mk_str = |p: &mut Process, s: &str| heap::make_charlist(p, s);
@@ -4663,6 +4724,24 @@ mod tests {
         let bad_allocs = heap::make_list(&mut p, &[crate::atom!("bogus_alloc")]);
         let bad_req = heap::make_tuple(&mut p, &[crate::atom!("memory_internal"), r, bad_allocs]);
         assert_eq!(b_system_info(&mut p, &[bad_req]), Err(Exc::badarg()));
+
+        // What stock erlang:memory/0 asks for besides `{memory_internal, ...}`.
+        let allocs =
+            b_system_info(&mut p, &[crate::atom!("alloc_util_allocators")]).expect("allocs");
+        assert!(allocs.list_iter().any(|a| a == crate::atom!("eheap_alloc")));
+        assert!(!allocs.list_iter().any(|a| a == crate::atom!("mseg_alloc")));
+        let areas = b_system_info(&mut p, &[crate::atom!("allocated_areas")]).expect("areas");
+        let keys: Vec<Eterm> = areas.list_iter().map(|t| t.tuple_elems()[0]).collect();
+        assert_eq!(keys, [crate::atom!("atom_space"), crate::atom!("loaded_code")]);
+        let snap = MemorySnapshot::collect(&p);
+        assert_eq!(snap.alloc_bytes("eheap_alloc"), snap.processes);
+        assert_eq!(
+            snap.alloc_bytes("eheap_alloc")
+                + snap.alloc_bytes("binary_alloc")
+                + snap.alloc_bytes("ets_alloc")
+                + snap.alloc_bytes("sl_alloc"),
+            snap.total
+        );
 
         // `os_version` parses standard Unix uname release strings.
         assert_eq!(parse_os_version("6.12.118+deb13-amd64"), (6, 12, 118));

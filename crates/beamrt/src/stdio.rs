@@ -46,15 +46,24 @@ pub fn user_pid() -> Eterm {
 /// The group leader of `p` (`user` unless set).
 pub fn group_leader_of(p: &mut Process) -> Eterm {
     let sh = p.shared();
+    group_leader_into(sh, p)
+}
+
+/// The group leader of the process `sh` belongs to, copied into `out` (which need not be
+/// that process's heap: process_info builds its reply in a fragment).
+pub(crate) fn group_leader_into<A: heap::TermAlloc + ?Sized>(
+    sh: &crate::process::Shared,
+    out: &mut A,
+) -> Eterm {
     let leader = sh.group_leader.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(leader) = leader.as_ref() {
-        return heap::copy_term(leader.term, p);
+        return heap::copy_term(leader.term, out);
     }
     drop(leader);
     let user = user_pid();
     let mut leader = sh.group_leader.lock().unwrap_or_else(|e| e.into_inner());
     let leader = leader.get_or_insert_with(|| heap::OwnedTerm::immediate(user));
-    heap::copy_term(leader.term, p)
+    heap::copy_term(leader.term, out)
 }
 
 /// `erlang:group_leader/0`.
