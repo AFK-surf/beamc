@@ -25,6 +25,10 @@ def Stage.catchPc : Stage → Nat
   | .merged => 6
   | .compacted => 4
 
+def Stage.landingPc : Stage → Nat
+  | .lifted => 5
+  | stage => stage.catchPc
+
 def Stage.callEdge (stage : Stage) : ExceptionTarget := ⟨stage.catchPc, .tryHandler⟩
 
 private def ssaY (stage : Stage) (value : FullVal) : RegFile :=
@@ -83,7 +87,7 @@ def ssaCaught (stage : Stage) (value : FullVal) (extra : Nat) : State Unit :=
 
 def ssaLanding (stage : Stage) (value : FullVal) (extra : Nat) : State Unit :=
   if stage = .lifted then
-    ⟨⟨⟨31, 5⟩, (ssaArgs stage value).write 3 value, [], some (stage.callEdge.handler, badarith)⟩,
+    ⟨⟨⟨31, Stage.lifted.landingPc⟩, (ssaArgs stage value).write 3 value, [], some (stage.callEdge.handler, badarith)⟩,
       [], process extra⟩
   else ssaCaught stage value extra
 
@@ -93,13 +97,13 @@ def ssaReturning (stage : Stage) (value : FullVal) (extra : Nat) : State Unit :=
     (.rawStacktrace badarith.cls badarith.stacktrace)
   { landing.advance with frame := { landing.advance.frame with regs, caught := none } }
 
-theorem target_call (stage : Stage) (value : FullVal) (extra : Nat) :
-    stage.code.fetch (ssaBeforeCall stage value extra).frame.point =
+theorem target_call (stage : Stage) :
+    stage.code.fetch ⟨31, stage.callPc⟩ =
       some (.caughtCall (.callDirect stage.entryPc [.param 6] (.keepMany [6])) stage.callEdge) := by
   cases stage <;> with_unfolding_all rfl
 
-theorem target_landing (stage : Stage) (value : FullVal) (extra : Nat) :
-    stage.code.fetch (ssaLanding stage value extra).frame.point =
+theorem target_landing (stage : Stage) :
+    stage.code.fetch ⟨31, stage.landingPc⟩ =
       some (.landing .tryHandler [7, 8, 9]) := by
   cases stage <;> with_unfolding_all rfl
 
@@ -119,7 +123,7 @@ private theorem entered (stage : Stage) (value : FullVal) (extra : Nat) :
   let before := ssaBeforeCall stage value extra
   have arg : [FullSsa.Operand.param 6].mapM (FullSsa.Operand.read before.frame.regs) = some [.nil] := by
     cases stage <;> with_unfolding_all rfl
-  rw [caught_direct_entry runtime stage.code before (target_call stage value extra) rfl arg,
+  rw [caught_direct_entry runtime stage.code before (target_call stage) rfl arg,
     charge_state before (extra + 2) rfl]
   rfl
 

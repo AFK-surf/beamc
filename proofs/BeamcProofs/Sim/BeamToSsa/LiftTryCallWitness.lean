@@ -28,13 +28,13 @@ structure ProductionUnwind : Prop where
   sourceProjected : LiftSourceNames.projectModules linkage plan (fun _ => []) = some (raw, names)
   sourceExport : raw.tables.exports 31 32 1 = .function 2
   targetExport : ∀ stage : Stage, stage.code.tables.exports 31 32 1 = .function 0
-  exceptionEdge : ∀ (stage : Stage) (value : FullVal) (extra : Nat),
-    stage.code.fetch (ssaBeforeCall stage value extra).frame.point =
+  exceptionEdge : ∀ stage : Stage,
+    stage.code.fetch ⟨31, stage.callPc⟩ =
       some (.caughtCall (.callDirect stage.entryPc [.param 6] (.keepMany [6])) stage.callEdge)
-  landing : ∀ (stage : Stage) (value : FullVal) (extra : Nat),
-    stage.code.fetch (ssaLanding stage value extra).frame.point = some (.landing .tryHandler [7, 8, 9])
+  landing : ∀ stage : Stage,
+    stage.code.fetch ⟨31, stage.landingPc⟩ = some (.landing .tryHandler [7, 8, 9])
   unwinds : ∀ (stage : Stage) (value : FullVal) (extra : Nat),
-    LiftMixed.StatesAgree Stage.lifted.core stage.code (beamCaught value extra) (ssaCaught stage value extra) ∧
+    LiftMixed.StatesAgree stage.core stage.code (beamCaught value extra) (ssaCaught stage value extra) ∧
     (beamCaught value extra).frame.regs 1024 = some value ∧
     (ssaCaught stage value extra).frame.regs stage.savedSlot = some value
   returns : ∀ (stage : Stage) (value : FullVal) (extra : Nat),
