@@ -159,8 +159,4 @@ theorem target_case (stage : Stage) (value : FullVal) (extra : Nat) :
     step runtime (code stage) (ssaLanding stage value extra) = .next [] (ssaReturning stage value extra) := by
   cases stage <;> with_unfolding_all rfl
 
-theorem target_done (stage : Stage) (value : FullVal) (extra : Nat) :
-    step runtime (code stage) (ssaReturning stage value extra) = .done [.evReturn value] (.returned value) := by
-  cases stage <;> with_unfolding_all rfl
-
 end BeamcProofs.Sim.BeamToSsa.LiftOptimizedEcho.Fixture.TryCall.Nested

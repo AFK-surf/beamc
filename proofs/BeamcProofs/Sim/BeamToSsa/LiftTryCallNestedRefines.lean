@@ -10,12 +10,27 @@ open Spec FullMachine LiftGuard LiftReachableFrames
 open BeamcProofs.Opt.Extracted
 open ProgramSimulation (PairedReachable Steps)
 
+/-- Replay a chain from the two entries. The reachability results below use it. -/
+private theorem reached_by {stage : Stage} {value : FullVal} {extra : Nat} {finish : State Unit × State Unit}
+    {actions : List ContinuationAction} {result : Option FullVal}
+    (path : CallChain stage value (source value extra 0, target stage value extra 0) finish actions result) :
+    Steps (sourceStep runtime raw) (source value extra 0) [] finish.1 ∧
+    Steps (LiftSsaExt.step runtime (code stage)) (target stage value extra 0) [] finish.2 ∧
+    ContinuationChain (sourceStep runtime raw) (LiftSsaExt.step runtime (code stage))
+      (PairedContinuationStep (stageCore .lifted) (OriginalSaved value) (code .lifted) (code stage)
+        (savedLayouts stage) runtime raw)
+      (TerminalReturns (sourceStep runtime raw) (LiftSsaExt.step runtime (code stage)))
+      (source value extra 0, target stage value extra 0) finish actions result := by
+  obtain ⟨left, right, _, checked⟩ := continuation_steps path
+    ⟨by cases stage <;> exact .nil, by cases stage <;> rfl⟩
+  exact ⟨left, right, checked⟩
+
 theorem reached_fault (stage : Stage) (value : FullVal) (extra : Nat) :
     PairedReachable (sourceStep runtime raw) (LiftSsaExt.step runtime (code stage))
       (source value extra 0) (target stage value extra 0)
-      (source value extra 10) (target stage value extra (faultIndex stage)) :=
-  ⟨[], [], silent_path (source_steps value extra) 10 (by decide),
-    silent_path (target_prefix stage value extra) _ (Nat.le_refl _), rfl⟩
+      (source value extra 10) (target stage value extra (faultIndex stage)) := by
+  obtain ⟨left, right, _⟩ := reached_by (entry_to_fault stage value extra)
+  exact ⟨[], [], left, right, rfl⟩
 
 /-- The reached fault is under exactly two saved callers. The first has no
 handler, while the second carries the original TRY in both executions. -/
@@ -64,12 +79,10 @@ private theorem unwind_location (stage : Stage) (value : FullVal) (extra : Nat) 
   rw [recognized]
   cases stage <;> rfl
 
-private theorem target_unwinds_with_reads (stage : Stage) (value : FullVal) (extra : Nat) :
-    LiftSsaExt.step runtime (code stage) (target stage value extra (faultIndex stage)) =
-      .next [] (ssaCaught stage value extra) ∧
+private theorem unwind_reads (stage : Stage) (value : FullVal) (extra : Nat) :
     [Stage.lifted.savedSlot, 6].map (ssaCaught .lifted value extra).frame.regs =
       [stage.savedSlot, 6].map (ssaCaught stage value extra).frame.regs := by
-  obtain ⟨arrived, _, run, _, index, landed, landing⟩ :=
+  obtain ⟨arrived, _, _, _, index, landed, landing⟩ :=
     (raise_site stage value extra).match_step (paired_saved stage value extra) (source_unwinds stage value extra)
   obtain ⟨rfl, exactState⟩ := unwind_location stage value extra landed
   obtain ⟨first, handler, _, initial, registered, chain⟩ := landing (chosen := sourceCaller value) rfl
@@ -77,12 +90,13 @@ private theorem target_unwinds_with_reads (stage : Stage) (value : FullVal) (ext
   subst first
   have originalHandler : Stage.lifted.callEdge.handler = handler := (List.cons.inj registered).1
   subst handler
-  exact ⟨exactState ▸ run, landing_reads stage value extra (exactState ▸ chain)⟩
+  exact landing_reads stage value extra (exactState ▸ chain)
 
-theorem target_unwinds (stage : Stage) (value : FullVal) (extra : Nat) :
-    LiftSsaExt.step runtime (code stage) (target stage value extra (faultIndex stage)) =
-      .next [] (ssaCaught stage value extra) :=
-  (target_unwinds_with_reads stage value extra).1
+private theorem unwind_chain (stage : Stage) (value : FullVal) (extra : Nat) :
+    CallChain stage value (source value extra 10, target stage value extra (faultIndex stage))
+      (beamCaught value (extra + 1), ssaCaught stage value extra) [.raising badarith] none :=
+  .transfer ⟨raise_site stage value extra, source_unwinds stage value extra,
+    fun ⟨_, landed, _⟩ => (unwind_location stage value extra landed).2⟩ .stop
 
 /-- The raise skips g's unprotected continuation and restores f's saved Y0.
 The landing state agreement refers to the same core as the projected code. -/
@@ -94,11 +108,10 @@ theorem caught_restores_y (stage : Stage) (value : FullVal) (extra : Nat) :
       (ssaCaught stage value extra) ∧
     (beamCaught value (extra + 1)).frame.regs 1024 = some value ∧
     (ssaCaught stage value extra).frame.regs stage.savedSlot = some value := by
-  obtain ⟨step, reads⟩ := target_unwinds_with_reads stage value extra
-  refine ⟨(reached_fault stage value extra).extend (.next (source_unwinds stage value extra) (.refl _))
-    (.next step (.refl _)) rfl, ?_, rfl, ?_⟩
+  obtain ⟨left, right, _⟩ := reached_by ((entry_to_fault stage value extra).append rfl (unwind_chain stage value extra))
+  refine ⟨⟨[], [], left, right, rfl⟩, ?_, rfl, ?_⟩
   · exact ⟨.inr (.inl ⟨sourceHandler, stage.callEdge.handler, badarith, rfl, rfl, rfl, rfl, rfl, rfl⟩), .nil, rfl⟩
-  · rw [← Option.some.inj (congrArg List.head? reads)]
+  · rw [← Option.some.inj (congrArg List.head? (unwind_reads stage value extra))]
     rfl
 
 private theorem target_after_catch (stage : Stage) (value : FullVal) (extra : Nat) :
@@ -117,14 +130,9 @@ private theorem handler_chain (stage : Stage) (value : FullVal) (extra : Nat) :
   have done : TerminalReturnSite raw (code stage) (source value extra 15, ssaReturning stage value extra) value := by
     refine ⟨.param (if stage = .lifted then 4 else 1), source_return_row value extra, ?_, rfl, ?_, rfl⟩
     all_goals cases stage <;> with_unfolding_all rfl
-  refine ContinuationChain.append (restActions := [.returning value])
-    (.transfer (middle := (beamCaught value (extra + 1), ssaCaught stage value extra))
-      ⟨raise_site stage value extra, source_unwinds stage value extra, ?_⟩ .stop) rfl ?_
-  · exact .silent (middle := (source value extra 15, ssaReturning stage value extra))
-      sourcePath (target_after_catch stage value extra) (by cases stage <;> rfl) (.finish done)
-  · intro next evidence
-    obtain ⟨_, landed, _⟩ := evidence
-    exact (unwind_location stage value extra landed).2
+  exact (unwind_chain stage value extra).append rfl
+    (.silent (middle := (source value extra 15, ssaReturning stage value extra))
+      sourcePath (target_after_catch stage value extra) (by cases stage <;> rfl) (.finish done))
 
 /-- Replay both call pushes, the unwind, and the terminal return from the
 entry of the existing production program at every optimizer stage. -/
@@ -138,11 +146,8 @@ theorem entry_to_return (stage : Stage) (value : FullVal) (extra : Nat) :
         (savedLayouts stage) runtime raw)
       (TerminalReturns (sourceStep runtime raw) (LiftSsaExt.step runtime (code stage)))
       start finish [.calling (directCall stage true), .calling (directCall stage false),
-        .raising badarith, .returning value] (some value) := by
-  obtain ⟨left, right, _, checked⟩ := continuation_steps
-    ((entry_to_fault stage value extra).append rfl (handler_chain stage value extra))
-    ⟨by cases stage <;> exact .nil, by cases stage <;> rfl⟩
-  exact ⟨left, right, checked⟩
+        .raising badarith, .returning value] (some value) :=
+  reached_by ((entry_to_fault stage value extra).append rfl (handler_chain stage value extra))
 
 theorem reached_return (stage : Stage) (value : FullVal) (extra : Nat) :
     PairedReachable (sourceStep runtime raw) (LiftSsaExt.step runtime (code stage))
