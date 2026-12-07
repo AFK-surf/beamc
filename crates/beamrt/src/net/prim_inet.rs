@@ -1181,15 +1181,20 @@ impl Driver {
                         self.wr().sync_opts(&st.opts);
                     }
                     opt_err?;
+                    let active_requested = st.opts.active != Active::No;
                     if set_active
                         && self.protocol == Protocol::Tcp
                         && st.phase == Phase::Connected
-                        && st.opts.active != Active::No
+                        && active_requested
                         && !st.eof
                     {
                         self.pump_read(&mut st, caller_proc);
                     }
-                    read_watch = self.prepare_schedule_read(&mut st);
+                    read_watch = if set_active && !active_requested {
+                        self.prepare_schedule_read(&mut st)
+                    } else {
+                        self.prepare_schedule_read_lazy(&mut st)
+                    };
                 }
                 GETHOSTNAME => {
                     if !bytes.is_empty() {
@@ -1273,7 +1278,7 @@ impl Driver {
                             return Err(reason);
                         }
                     }
-                    read_watch = self.prepare_schedule_read(&mut st);
+                    read_watch = self.prepare_schedule_read_lazy(&mut st);
                 }
                 TCP_UNRECV => {
                     st.inbuf_prepend(bytes);
@@ -1440,7 +1445,26 @@ impl Driver {
         st.phase != Phase::Listen
             && st.can_read(self.protocol)
             && !st.eof
-            && (st.opts.active == Active::Yes || matches!(st.opts.active, Active::Count(n) if n >= 1))
+            && (st.opts.active != Active::No || st.recv.is_some())
+    }
+
+    /// Like `prepare_schedule_read`, but on Linux if a persistent read watch is already armed
+    /// and the socket is still open/readable without EOF, keeps it armed across a satisfied
+    /// `{active, once}` / `gen_tcp:recv` turnaround (lazy disarm if kernel fires while passive).
+    fn prepare_schedule_read_lazy(&self, st: &mut State) -> ReadWatchAction {
+        if cfg!(target_os = "linux")
+            && st.recv.is_none()
+            && st.opts.active == Active::No
+            && st.armed[Interest::Read as usize].is_some()
+            && self.read_persistent.load(Ordering::Acquire)
+            && st.phase != Phase::Listen
+            && st.phase != Phase::Closed
+            && st.can_read(self.protocol)
+            && !st.eof
+        {
+            return ReadWatchAction::None;
+        }
+        self.prepare_schedule_read(st)
     }
 
     fn wants_persistent_write(&self, wr: &WriteState) -> bool {
@@ -1596,17 +1620,26 @@ impl Driver {
                 if st.armed[Interest::Read as usize] != Some(id) {
                     return;
                 }
-                self.pump_read(&mut st, None);
-                if self.wants_persistent_read(&st) {
-                    // Still active and readable: keep the persistent epoll registration armed with
-                    // zero `epoll_ctl` syscalls and zero `io_poller` lock acquisitions.
-                    return;
+                let wanted_before = st.recv.is_some() || st.opts.active != Active::No;
+                if !wanted_before {
+                    // Lazy disarm: kernel reported readiness (pipelined data, EOF, or RST)
+                    // while the socket is passive. Disarm without calling `recv()` so any
+                    // pending bytes or `ECONNRESET` are preserved for the next `recv`/`setopts`.
+                    let cancel_fd = self.prepare_cancel_read_watch(&mut st);
+                    (cancel_fd, ReadWatchAction::None)
+                } else {
+                    self.pump_read(&mut st, None);
+                    if st.phase != Phase::Closed && st.can_read(self.protocol) && !st.eof {
+                        // Stay persistently armed across `{active, true/N/once}` and
+                        // `gen_tcp:recv` turnarounds with zero `epoll_ctl` syscalls.
+                        return;
+                    }
+                    // Transitioned out of readable state (EOF, error, or closed):
+                    // disarm the persistent registration, then schedule one-shot if still needed.
+                    let cancel_fd = self.prepare_cancel_read_watch(&mut st);
+                    let next_action = self.prepare_schedule_read(&mut st);
+                    (cancel_fd, next_action)
                 }
-                // Transitioned out of persistent mode (EOF, error, or active dropped to No/Once):
-                // disarm the persistent registration, then schedule one-shot if still needed.
-                let cancel_fd = self.prepare_cancel_read_watch(&mut st);
-                let next_action = self.prepare_schedule_read(&mut st);
-                (cancel_fd, next_action)
             };
             if let Some(fd) = cancel_fd {
                 if matches!(next_action, ReadWatchAction::None) {
@@ -5385,6 +5418,106 @@ mod tests {
         let child_port = elems[3].tuple_elems()[1];
         assert!(child_port.is_port());
         crate::port::exit_signal(child_port, owner.pid(), Eterm::NORMAL);
+        driver.close();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn active_once_reuses_persistent_read_watch_and_lazy_disarms_when_passive() {
+        use std::io::Write as _;
+        use std::net::{TcpListener, TcpStream};
+        use std::time::{Duration, Instant};
+
+        let owner = crate::scheduler::TestProcGuard::register(990_336);
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let mut peer = TcpStream::connect(addr).unwrap();
+        let (server, _) = listener.accept().unwrap();
+        server.set_nonblocking(true).unwrap();
+
+        let fd = SocketFd::from_existing(server.as_raw_fd(), true).unwrap();
+        let dup_fd = fd.as_raw_fd();
+        let poller = io_poller::for_fd(dup_fd).unwrap();
+        let port = Eterm::from_port(990_336);
+        let driver = Driver::new(port, owner.pid(), Protocol::Tcp);
+        {
+            let mut st = driver.state();
+            let mut wr = driver.wr();
+            let fd = Arc::new(fd);
+            st.fd = Some(Arc::clone(&fd));
+            wr.fd = Some(fd);
+            st.phase = Phase::Connected;
+            st.opts.binary = true;
+            st.opts.packet = 3; // {packet, 4}
+        }
+
+        let set_active_once = |d: &Arc<Driver>| {
+            let reply = d.control_with_proc(
+                owner.pid(),
+                None,
+                CONTROL_MAGIC + SETOPTS,
+                &[ACTIVE, 0, 0, 0, 2], // {active, once}
+            );
+            assert_eq!(reply[0], 1, "expected INET_REP_OK for setopts active:once");
+        };
+        let wait_msg = |expected: &[u8]| {
+            let deadline = Instant::now() + Duration::from_secs(2);
+            loop {
+                let p = unsafe { owner.cell.proc_mut() };
+                scheduler::fetch_signals(p);
+                if p.mbox.peek().is_some() {
+                    let owned = p.mbox.remove().unwrap();
+                    let elems = owned.term.tuple_elems();
+                    assert_eq!(elems[0], crate::atom!("tcp"));
+                    assert_eq!(crate::binary::as_bytes(elems[2]), Some(expected));
+                    return;
+                }
+                if Instant::now() >= deadline {
+                    let st = driver.state();
+                    panic!(
+                        "timed out waiting for tcp msg {:?}, active_is_no={} armed={:?}",
+                        expected,
+                        st.opts.active == Active::No,
+                        st.armed[Interest::Read as usize],
+                    );
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        };
+
+        // 1. Arm {active, once} on empty socket -> registers persistent EPOLLIN once.
+        set_active_once(&driver);
+        let watch_id_1 = driver.state().armed[Interest::Read as usize]
+            .expect("active:once must arm read watch on EAGAIN");
+        assert!(driver.read_persistent.load(Ordering::Acquire));
+
+        // 2. Deliver msg 1 -> drops to Active::No but keeps persistent watch armed.
+        peer.write_all(&[0, 0, 0, 4, b'm', b's', b'g', b'1']).unwrap();
+        wait_msg(b"msg1");
+        assert!(driver.state().opts.active == Active::No);
+        assert_eq!(driver.state().armed[Interest::Read as usize], Some(watch_id_1));
+
+        // 3. Re-arm {active, once} -> reuses the EXACT same watch_id_1 with zero epoll_ctl!
+        set_active_once(&driver);
+        assert_eq!(driver.state().armed[Interest::Read as usize], Some(watch_id_1));
+        peer.write_all(&[0, 0, 0, 4, b'm', b's', b'g', b'2']).unwrap();
+        wait_msg(b"msg2");
+        assert_eq!(driver.state().armed[Interest::Read as usize], Some(watch_id_1));
+
+        // 4. Write msg 3 while socket stays passive -> ready_persistent lazy-disarms without
+        //    calling recv(), preserving msg 3 for the next {active, once}.
+        peer.write_all(&[0, 0, 0, 4, b'm', b's', b'g', b'3']).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while poller.has_entry(dup_fd) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(
+            !poller.has_entry(dup_fd),
+            "ready_persistent must lazy-disarm when kernel fires while passive"
+        );
+        set_active_once(&driver);
+        wait_msg(b"msg3");
+
         driver.close();
     }
 }

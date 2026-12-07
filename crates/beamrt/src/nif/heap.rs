@@ -1077,6 +1077,8 @@ impl OwnedTerm {
         }
     }
 
+    /// Capacity in 64-bit words of the backing off-heap storage (for `Frag`, pooled `Block`
+    /// capacity rounds small allocations `<= 256` words up to power-of-two min 4 words).
     pub fn heap_words(&self) -> usize {
         match &self.backing {
             OwnedBacking::Frag(frag) => frag.allocated_bytes() / 8,
