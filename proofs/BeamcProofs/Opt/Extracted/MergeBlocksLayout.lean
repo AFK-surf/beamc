@@ -21,7 +21,7 @@ def sourceInstrs (f : ssa.SsaFunction) (c : Nat) : List ssa.SsaInstr :=
 
 /-- Source block `c` ends in a `Jump` to `d`, the only recorded incoming edge
 of a non-entry block. -/
-def Link (f : ssa.SsaFunction) (preds : alloc.vec.Vec U32) (c d : Nat) : Prop :=
+def ChainLink (f : ssa.SsaFunction) (preds : alloc.vec.Vec U32) (c d : Nat) : Prop :=
   ∃ (blk : ssa.SsaBlock) (target : ssa.BlockId) (args : alloc.vec.Vec ssa.ValId),
     f.blocks.val[c]? = some blk ∧ blk.term = .Jump target args ∧ target.val = d ∧
       preds.val[d]? = some 1#u32 ∧ d ≠ 0
@@ -35,9 +35,10 @@ structure Spliced (f : ssa.SsaFunction) (preds : alloc.vec.Vec U32)
       ∃ (rest : List Nat) (last : Nat) (lastBlk blk : ssa.SsaBlock),
         chains r = r :: rest ∧ (r :: rest).getLast? = some last ∧
         f.blocks.val[last]? = some lastBlk ∧ row.term = lastBlk.term ∧
-        row.instrs.val = (chains r).flatMap (sourceInstrs f) ∧
         f.blocks.val[r]? = some blk ∧ row.params = blk.params ∧ row.id = blk.id
-  links : ∀ r, List.IsChain (Link f preds) (chains r)
+  instrs : ∀ (r : Nat) (row : ssa.SsaBlock), rows.val[r]? = some row →
+    row.instrs.val = (chains r).flatMap (sourceInstrs f)
+  links : ∀ r, List.IsChain (ChainLink f preds) (chains r)
   distinct : ∀ r, (chains r).Nodup
   inside : ∀ r c, c ∈ chains r → r < f.blocks.val.length ∧ c < f.blocks.val.length
   cover : ∀ c, c < f.blocks.val.length → ∃ r, c ∈ chains r
@@ -49,11 +50,12 @@ def initialChains (f : ssa.SsaFunction) (r : Nat) : List Nat :=
 
 theorem Spliced.initial (f : ssa.SsaFunction) (preds : alloc.vec.Vec U32) :
     Spliced f preds f.blocks (initialChains f) := by
-  refine ⟨rfl, fun r row atRow => ?_, fun r => ?_, fun r => ?_, fun r c member => ?_,
-    fun c inside => ⟨c, by simp [initialChains, inside]⟩, fun c r r' first second => ?_⟩
+  refine ⟨rfl, fun r row atRow => ?_, fun r row atRow => ?_, fun r => ?_, fun r => ?_,
+    fun r c member => ?_, fun c inside => ⟨c, by simp [initialChains, inside]⟩,
+    fun c r r' first second => ?_⟩
   · have inside := (List.getElem?_eq_some_iff.mp atRow).1
-    refine .inr ⟨[], r, row, row, by simp [initialChains, inside], rfl, atRow, rfl, ?_, atRow, rfl, rfl⟩
-    obtain ⟨_, same⟩ := List.getElem?_eq_some_iff.mp atRow
+    exact .inr ⟨[], r, row, row, by simp [initialChains, inside], rfl, atRow, rfl, atRow, rfl, rfl⟩
+  · obtain ⟨inside, same⟩ := List.getElem?_eq_some_iff.mp atRow
     simp [initialChains, inside, sourceInstrs, same]
   · unfold initialChains; split <;> simp
   · unfold initialChains; split <;> simp
@@ -122,11 +124,12 @@ theorem Spliced.join {f output : ssa.SsaFunction} {count : U32}
   have aInside := (List.getElem?_eq_some_iff.mp edit.beforePred).1
   have bInside := (List.getElem?_eq_some_iff.mp edit.beforeSucc).1
   -- The predecessor row is a live chain ending in a `Jump` to `b`.
-  obtain ⟨restA, o, blkO, blkA, chainA, lastA, atO, termA, instrsA, atA, paramsA, idA⟩ :
+  have instrsA := held.instrs _ _ edit.beforePred
+  have instrsB := held.instrs _ _ edit.beforeSucc
+  obtain ⟨restA, o, blkO, blkA, chainA, lastA, atO, termA, atA, paramsA, idA⟩ :
       ∃ (restA : List Nat) (o : Nat) (blkO blkA : ssa.SsaBlock),
         chains a.val = a.val :: restA ∧ (a.val :: restA).getLast? = some o ∧
         f.blocks.val[o]? = some blkO ∧ edit.predecessor.term = blkO.term ∧
-        edit.predecessor.instrs.val = (chains a.val).flatMap (sourceInstrs f) ∧
         f.blocks.val[a.val]? = some blkA ∧ edit.predecessor.params = blkA.params ∧
         edit.predecessor.id = blkA.id := by
     rcases held.shape _ _ edit.beforePred with ⟨_, emptied⟩ | found
@@ -141,11 +144,10 @@ theorem Spliced.join {f output : ssa.SsaFunction} {count : U32}
   obtain ⟨others, _, _⟩ := single_incoming plan.predCounts hb one atO armO
   have oInA : o ∈ chains a.val := chainA ▸ List.mem_of_getLast? lastA
   -- The successor row is live.
-  obtain ⟨restB, lastIdx, blkL, blkB, chainB, lastB, atL, termB, instrsB, atB, paramsB, idB⟩ :
+  obtain ⟨restB, lastIdx, blkL, blkB, chainB, lastB, atL, termB, atB, paramsB, idB⟩ :
       ∃ (restB : List Nat) (lastIdx : Nat) (blkL blkB : ssa.SsaBlock),
         chains edit.b.val = edit.b.val :: restB ∧ (edit.b.val :: restB).getLast? = some lastIdx ∧
         f.blocks.val[lastIdx]? = some blkL ∧ edit.successor.term = blkL.term ∧
-        edit.successor.instrs.val = (chains edit.b.val).flatMap (sourceInstrs f) ∧
         f.blocks.val[edit.b.val]? = some blkB ∧ edit.successor.params = blkB.params ∧
         edit.successor.id = blkB.id := by
     rcases held.shape _ _ edit.beforeSucc with ⟨emptyB, _⟩ | found
@@ -186,18 +188,17 @@ theorem Spliced.join {f output : ssa.SsaFunction} {count : U32}
   have sameLength := rows_same_length aInside bInside aAfter bAfter edit.other
   have disjoint : ∀ c, c ∈ chains a.val → c ∈ chains edit.b.val → False :=
     fun c first second => distinctRows (held.unique c _ _ first second)
-  refine ⟨sameLength.trans held.length, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨sameLength.trans held.length, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro r row atRow
     by_cases rowA : r = a.val
     · subst rowA
       cases Option.some.inj (atRow.symm.trans edit.afterPred)
-      refine .inr ⟨restA ++ edit.b.val :: restB, lastIdx, blkL, blkA, ?_, ?_, atL, ?_, ?_, atA, ?_, ?_⟩
+      refine .inr ⟨restA ++ edit.b.val :: restB, lastIdx, blkL, blkA, ?_, ?_, atL, ?_, atA, ?_, ?_⟩
       · simp [spliceChains, chainA, chainB]
       · rw [show a.val :: (restA ++ edit.b.val :: restB) = (a.val :: restA) ++ (edit.b.val :: restB) by simp,
           List.getLast?_append_of_ne_nil _ (by simp)]
         exact lastB
       · rw [edit.terminator, termB]
-      · simp [spliceChains, List.flatMap_append, edit.instructions, instrsA, instrsB]
       · rw [edit.params, paramsA]
       · rw [edit.id, idA]
     by_cases rowB : r = edit.b.val
@@ -205,8 +206,20 @@ theorem Spliced.join {f output : ssa.SsaFunction} {count : U32}
       cases Option.some.inj (atRow.symm.trans edit.afterSucc)
       exact .inl ⟨by simp [spliceChains, rowA], rfl, rfl⟩
     · have unchanged := (edit.other r (Ne.symm rowA) (Ne.symm rowB)).symm.trans atRow
-      simp only [spliceChains, rowA, rowB, if_false]
+      simp only [spliceChains, rowA, rowB, ite_false]
       exact held.shape r row unchanged
+  · intro r row atRow
+    by_cases rowA : r = a.val
+    · subst rowA
+      cases Option.some.inj (atRow.symm.trans edit.afterPred)
+      simp [spliceChains, List.flatMap_append, edit.instructions, instrsA, instrsB]
+    by_cases rowB : r = edit.b.val
+    · subst rowB
+      cases Option.some.inj (atRow.symm.trans edit.afterSucc)
+      simp [spliceChains, rowA]
+    · have unchanged := (edit.other r (Ne.symm rowA) (Ne.symm rowB)).symm.trans atRow
+      simp only [spliceChains, rowA, rowB, ite_false]
+      exact held.instrs r row unchanged
   · intro r
     unfold spliceChains
     split
@@ -296,6 +309,115 @@ theorem MergeBlocks.Output.spliced {f output : ssa.SsaFunction} {count : U32}
     obtain ⟨chains, spliced⟩ := ih rfl
     exact ⟨_, spliced.join plan edit nonEntry oneIncoming⟩
 
+/-! ### The spliced rows fill the same PCs -/
+
+/-- The PCs occupied by a list of blocks. -/
+def width (blocks : List ssa.SsaBlock) : Nat :=
+  (blocks.map (fun b => b.instrs.val.length + 1)).sum
+
+theorem blockPc_end (f : ssa.SsaFunction) (base : Nat) :
+    CoreToFullSsa.blockPc f base f.blocks.val.length = base + width f.blocks.val := by
+  unfold CoreToFullSsa.blockPc width
+  rw [List.take_length]
+  generalize f.blocks.val = blocks
+  induction blocks generalizing base with
+  | nil => simp
+  | cons b rest ih => simp only [List.foldl_cons, ih, List.map_cons, List.sum_cons]; omega
+
+private theorem sum_by_index {α : Type} (items : List α) (g : α → Nat) :
+    (items.map g).sum =
+      ((List.range items.length).map (fun r => ((items[r]?).map g).getD 0)).sum := by
+  induction items with
+  | nil => simp
+  | cons item rest ih =>
+    simp only [List.length_cons, List.range_succ_eq_map, List.map_cons, List.map_map, List.sum_cons, ih,
+      List.getElem?_cons_zero, Option.map_some, Option.getD_some, Function.comp_def,
+      List.getElem?_cons_succ]
+
+private theorem sum_succ (l : List Nat) (h : Nat → Nat) :
+    (l.map (fun r => h r + 1)).sum = (l.map h).sum + l.length := by
+  induction l with
+  | nil => simp
+  | cons r rest ih => simp only [List.map_cons, List.sum_cons, List.length_cons, ih]; omega
+
+private theorem sum_flatMap (l : List Nat) (chains : Nat → List Nat) (g : Nat → Nat) :
+    ((l.flatMap chains).map g).sum = (l.map (fun r => ((chains r).map g).sum)).sum := by
+  induction l with
+  | nil => rfl
+  | cons r rest ih => simp only [List.flatMap_cons, List.map_append, List.sum_append, ih, List.map_cons,
+      List.sum_cons]
+
+theorem Spliced.perm {f : ssa.SsaFunction} {preds : alloc.vec.Vec U32}
+    {rows : alloc.vec.Vec ssa.SsaBlock} {chains : Nat → List Nat} (held : Spliced f preds rows chains) :
+    ((List.range f.blocks.val.length).flatMap chains).Perm (List.range f.blocks.val.length) := by
+  refine (List.perm_ext_iff_of_nodup ?_ List.nodup_range).mpr ?_
+  · refine List.nodup_flatMap.mpr ⟨fun r _ => held.distinct r, ?_⟩
+    exact (List.nodup_range).imp fun different c first second => different (held.unique c _ _ first second)
+  · intro c
+    simp only [List.mem_flatMap, List.mem_range]
+    constructor
+    · rintro ⟨r, _, member⟩
+      exact (held.inside r c member).2
+    · intro inside
+      obtain ⟨r, member⟩ := held.cover c inside
+      exact ⟨r, (held.inside r c member).1, member⟩
+
+/-- Splicing only regroups instructions, so the rows fill as many PCs as the
+source blocks. -/
+theorem Spliced.width_eq {f : ssa.SsaFunction} {preds : alloc.vec.Vec U32}
+    {rows : alloc.vec.Vec ssa.SsaBlock} {chains : Nat → List Nat} (held : Spliced f preds rows chains) :
+    width rows.val = width f.blocks.val := by
+  let g := fun c => (sourceInstrs f c).length
+  let n := f.blocks.val.length
+  have rowsWidth : width rows.val = ((List.range n).map (fun r => ((chains r).map g).sum + 1)).sum := by
+    unfold width
+    rw [sum_by_index rows.val, held.length]
+    congr 1
+    apply List.map_congr_left
+    intro r member
+    have inside : r < rows.val.length := held.length ▸ List.mem_range.mp member
+    have atRow := List.getElem?_eq_getElem inside
+    simp only [atRow, Option.map_some, Option.getD_some, held.instrs r _ atRow, List.length_flatMap, g]
+  have sourceWidth : width f.blocks.val = ((List.range n).map (fun c => g c + 1)).sum := by
+    unfold width
+    rw [sum_by_index f.blocks.val]
+    congr 1
+    apply List.map_congr_left
+    intro c member
+    have atC := List.getElem?_eq_getElem (List.mem_range.mp member)
+    simp only [atC, Option.map_some, Option.getD_some, g, sourceInstrs]
+  rw [rowsWidth, sourceWidth, sum_succ, sum_succ, ← sum_flatMap, (held.perm.map g).sum_eq]
+
+/-- A plan without splices keeps the source function. -/
+theorem MergeBlocks.Output.unchanged {f output : ssa.SsaFunction} {count : U32}
+    (plan : MergeBlocks.Output f output count) (untouched : ¬ 0#u32 < count) : output = f := by
+  rcases plan.finish with ⟨merged, _⟩ | ⟨_, finished⟩
+  · exact (untouched merged).elim
+  suffices rows : plan.rows = f.blocks by rw [finished, rows]
+  have zero : count.val = 0 := by
+    have : ¬ 0 < count.val := fun positive => untouched (by scalar_tac)
+    omega
+  suffices held : ∀ {rows : alloc.vec.Vec ssa.SsaBlock} {merged : U32} {table : alloc.vec.Vec ssa.ValId},
+      MergeBlocks.History plan.preds (f.blocks, 0#u32, plan.initial) (rows, merged, table) →
+      merged.val = 0 → rows = f.blocks from held plan.history zero
+  intro rows merged table history
+  generalize hStart : ((f.blocks, 0#u32, plan.initial) :
+    alloc.vec.Vec ssa.SsaBlock × U32 × alloc.vec.Vec ssa.ValId) = start at history
+  generalize hFinish : ((rows, merged, table) :
+    alloc.vec.Vec ssa.SsaBlock × U32 × alloc.vec.Vec ssa.ValId) = finish at history
+  induction history generalizing rows merged table with
+  | refl =>
+    subst hStart
+    cases hFinish
+    intro _; rfl
+  | @join _ _ old _ _ _ _ _ _ _ _ increment _ =>
+    cases hFinish
+    intro none
+    have := UScalar.add_equiv old 1#u32
+    rw [increment] at this
+    simp at this
+    omega
+
 open BeamcProofs.Spec FullMachine FullSsa
 open BeamcProofs.Opt.FullPassSound
 open BeamcProofs.Opt.FullPassSound.Gvn
@@ -319,5 +441,38 @@ theorem merge_resolved_aliases {World : Type} {program : Program} {f output : ss
   have same : plan.table.deref = plan.table.slice := by
     rw [Slice.eq_iff, alloc.vec.Vec.deref, Slice.from_val]; rfl
   exact ⟨ScopedAliases.resolve (same ▸ table) resolving, rewritten⟩
+
+private theorem RewrittenBlocks.width_eq {aliases : Slice ssa.ValId}
+    {source target : alloc.vec.Vec ssa.SsaBlock} (rewritten : RewrittenBlocks aliases source target) :
+    width target.val = width source.val := by
+  unfold width
+  rw [sum_by_index target.val, sum_by_index source.val, rewritten.1]
+  congr 1
+  apply List.map_congr_left
+  intro r member
+  have atRow := List.getElem?_eq_getElem (List.mem_range.mp member)
+  obtain ⟨out, outAt, same⟩ := rewritten.2 r _ atRow
+  simp only [atRow, outAt, Option.map_some, Option.getD_some, same.code.1]
+
+/-- **Merge keeps the code size.** The production output has as many blocks
+as its input and its code fills the same number of PCs, so every function
+placed after it keeps its PCs. -/
+theorem merge_blocks_width {f output : ssa.SsaFunction} {count : U32}
+    (run : opt.rewrite.merge_blocks f = ok (count, output)) :
+    output.blocks.val.length = f.blocks.val.length ∧ width output.blocks.val = width f.blocks.val := by
+  obtain ⟨plan⟩ := MergeBlocks.production_output run
+  obtain ⟨chains, held⟩ := MergeBlocks.Output.spliced plan
+  rcases plan.finish with ⟨_, resolved, applied⟩ | ⟨_, finished⟩
+  · obtain ⟨_, rewritten⟩ := production_apply_substitution applied
+    exact ⟨rewritten.1.trans held.length, (RewrittenBlocks.width_eq rewritten).trans held.width_eq⟩
+  · rw [finished]
+    exact ⟨held.length, held.width_eq⟩
+
+/-- A production run that splices nothing returns its input. -/
+theorem merge_blocks_unchanged {f output : ssa.SsaFunction} {count : U32}
+    (run : opt.rewrite.merge_blocks f = ok (count, output)) (untouched : ¬ 0#u32 < count) :
+    output = f := by
+  obtain ⟨plan⟩ := MergeBlocks.production_output run
+  exact MergeBlocks.Output.unchanged plan untouched
 
 end BeamcProofs.Opt.Extracted.MergeBlocksEntry
