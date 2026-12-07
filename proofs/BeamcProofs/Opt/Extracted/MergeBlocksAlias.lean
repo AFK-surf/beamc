@@ -201,7 +201,7 @@ private theorem walk_of_run {cfg : FunctionCfg} {runtime : Runtime World} {progr
   | entry => exact .refl
   | take _ _ edge ih => exact ih.tail ⟨_, edge⟩
 
-private theorem walk_inside {cfg : FunctionCfg} {pc : Nat} (closed : cfg.Closed)
+theorem walk_inside {cfg : FunctionCfg} {pc : Nat} (closed : cfg.Closed)
     (walk : Relation.ReflTransGen (CfgSuccessor cfg) cfg.entry pc) : cfg.contains pc := by
   induction walk with
   | refl => exact ⟨Nat.le_refl _, closed.entry⟩

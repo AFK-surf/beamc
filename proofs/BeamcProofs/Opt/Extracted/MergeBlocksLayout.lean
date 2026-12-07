@@ -112,20 +112,27 @@ private theorem rows_same_length {before after : List ssa.SsaBlock} {a b : Nat}
 def spliceChains (chains : Nat → List Nat) (a b : Nat) (r : Nat) : List Nat :=
   if r = a then chains a ++ chains b else if r = b then [] else chains r
 
-theorem Spliced.join {f output : ssa.SsaFunction} {count : U32}
+/-- Both rows of a splice are live chains: the predecessor ends in the
+`Jump` to the successor, and the successor is not yet emptied. -/
+theorem Spliced.join_rows {f output : ssa.SsaFunction} {count : U32}
     (plan : MergeBlocks.Output f output count)
     {before after : alloc.vec.Vec ssa.SsaBlock} {a : Usize}
     {oldTable newTable : alloc.vec.Vec ssa.ValId} {chains : Nat → List Nat}
     (held : Spliced f plan.preds before chains)
     (edit : MergeBlocks.Join before after a oldTable newTable)
-    (nonEntry : edit.b ≠ 0#usize) (oneIncoming : plan.preds.val[edit.b.val]? = some 1#u32) :
-    Spliced f plan.preds after (spliceChains chains a.val edit.b.val) := by
-  have distinctRows : a.val ≠ edit.b.val := edit.distinct
-  have aInside := (List.getElem?_eq_some_iff.mp edit.beforePred).1
+    (oneIncoming : plan.preds.val[edit.b.val]? = some 1#u32) :
+    ∃ (restA : List Nat) (o : Nat) (blkO blkA : ssa.SsaBlock) (restB : List Nat) (lastIdx : Nat)
+      (blkL blkB : ssa.SsaBlock),
+      chains a.val = a.val :: restA ∧ (a.val :: restA).getLast? = some o ∧
+      f.blocks.val[o]? = some blkO ∧ edit.predecessor.term = blkO.term ∧
+      f.blocks.val[a.val]? = some blkA ∧ edit.predecessor.params = blkA.params ∧
+      edit.predecessor.id = blkA.id ∧
+      chains edit.b.val = edit.b.val :: restB ∧ (edit.b.val :: restB).getLast? = some lastIdx ∧
+      f.blocks.val[lastIdx]? = some blkL ∧ edit.successor.term = blkL.term ∧
+      f.blocks.val[edit.b.val]? = some blkB ∧ edit.successor.params = blkB.params ∧
+      edit.successor.id = blkB.id := by
   have bInside := (List.getElem?_eq_some_iff.mp edit.beforeSucc).1
   -- The predecessor row is a live chain ending in a `Jump` to `b`.
-  have instrsA := held.instrs _ _ edit.beforePred
-  have instrsB := held.instrs _ _ edit.beforeSucc
   obtain ⟨restA, o, blkO, blkA, chainA, lastA, atO, termA, atA, paramsA, idA⟩ :
       ∃ (restA : List Nat) (o : Nat) (blkO blkA : ssa.SsaBlock),
         chains a.val = a.val :: restA ∧ (a.val :: restA).getLast? = some o ∧
@@ -182,6 +189,25 @@ theorem Spliced.join {f output : ssa.SsaFunction} {count : U32}
       subst sameRow
       exact last_not_followed (held.distinct _) (chain'.trans split) (by rw [chainA]; exact lastA)
     · exact found
+  exact ⟨restA, o, blkO, blkA, restB, lastIdx, blkL, blkB, chainA, lastA, atO, termA, atA, paramsA, idA,
+    chainB, lastB, atL, termB, atB, paramsB, idB⟩
+
+theorem Spliced.join {f output : ssa.SsaFunction} {count : U32}
+    (plan : MergeBlocks.Output f output count)
+    {before after : alloc.vec.Vec ssa.SsaBlock} {a : Usize}
+    {oldTable newTable : alloc.vec.Vec ssa.ValId} {chains : Nat → List Nat}
+    (held : Spliced f plan.preds before chains)
+    (edit : MergeBlocks.Join before after a oldTable newTable)
+    (nonEntry : edit.b ≠ 0#usize) (oneIncoming : plan.preds.val[edit.b.val]? = some 1#u32) :
+    Spliced f plan.preds after (spliceChains chains a.val edit.b.val) := by
+  have distinctRows : a.val ≠ edit.b.val := edit.distinct
+  have aInside := (List.getElem?_eq_some_iff.mp edit.beforePred).1
+  have bInside := (List.getElem?_eq_some_iff.mp edit.beforeSucc).1
+  have instrsA := held.instrs _ _ edit.beforePred
+  have instrsB := held.instrs _ _ edit.beforeSucc
+  obtain ⟨restA, o, blkO, blkA, restB, lastIdx, blkL, blkB, chainA, lastA, atO, termA, atA, paramsA, idA,
+    chainB, lastB, atL, termB, atB, paramsB, idB⟩ := held.join_rows plan edit oneIncoming
+  have jumpO : blkO.term = .Jump (UScalar.cast .U32 edit.b) edit.args := termA ▸ edit.jump
   -- Assemble the invariant.
   have aAfter := (List.getElem?_eq_some_iff.mp edit.afterPred).1
   have bAfter := (List.getElem?_eq_some_iff.mp edit.afterSucc).1
