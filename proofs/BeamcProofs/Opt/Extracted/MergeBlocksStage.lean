@@ -84,13 +84,13 @@ theorem merge_blocks_sound {World : Type} (runtime : Runtime World) {input : ssa
     (entries : ReferenceExternalEntries input external)
     (accepted : ssa.verify.verify_code f = ok 0#u8) (fits : instructionCount f.blocks.val < 2 ^ 32)
     (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)
-    (readable : JumpsReadable source) :
+    (entered : EntryReadable input source f) :
     ProgramPipelineSound runtime source target := by
   obtain ⟨plan⟩ := MergeBlocks.production_output run
   obtain ⟨chains, held, bindings⟩ := MergeBlocks.Output.spliced_bindings plan accepted fits
   obtain ⟨fs, resolved, applied, own, rewritten, spliced⟩ := merge_substituted_source_of plan merged held
   obtain ⟨absorbedTarget, absorbedLowered, absorbedSound⟩ := merge_absorbed_sound runtime run plan held bindings
-    applied own rewritten sourceAt before entries accepted fits edgesFit readable
+    applied own rewritten sourceAt before entries accepted fits edgesFit entered
   obtain ⟨middle, motionTarget, base, middleLowered, motionLowered, program⟩ := merge_motion_program run plan
     held applied own rewritten spliced sourceAt before entries accepted fits edgesFit runtime
   cases Option.some.inj (middleLowered.symm.trans absorbedLowered)
@@ -104,12 +104,12 @@ namespace BeamcProofs.Opt.FullPassSound
 open Aeneas Aeneas.Std Result BeamcCore.Opt
 open BeamcProofs.Spec FullMachine FullSsa
 open BeamcProofs.Opt.Extracted
-open BeamcProofs.Opt.Extracted.MergeBlocksEntry (JumpsReadable merge_blocks_sound)
+open BeamcProofs.Opt.Extracted.MergeBlocksEntry (EntryReadable merge_blocks_sound)
 open BeamcProofs.Opt.FullPassSound.Gvn (ReferenceExternalEntries instructionCount)
 
 /-- **The verified `merge_blocks` stage.** Replacing a verified function of a
-lowered program by its `merge_blocks` output is a production stage, under the
-readability premise of the in-place stage. -/
+lowered program by its `merge_blocks` output is a production stage, given that
+every reachable entry of the function receives its entry arguments. -/
 theorem ProductionOptStage.ofMergeBlocksVerified {contract : ProgramPassContract} {p q : ssa.SsaProgram}
     {fi : Usize} {f output : ssa.SsaFunction} {count : U32} {external : Exports} {source target : Program}
     (run : opt.rewrite.merge_blocks f = ok (count, output))
@@ -120,12 +120,12 @@ theorem ProductionOptStage.ofMergeBlocksVerified {contract : ProgramPassContract
     (entries : ReferenceExternalEntries p external)
     (accepted : ssa.verify.verify_code f = ok 0#u8) (fits : instructionCount f.blocks.val < 2 ^ 32)
     (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)
-    (readable : JumpsReadable source) :
+    (entered : EntryReadable p source f) :
     ProductionOptStage contract source target := by
   subst replace
   by_cases merged : 0#u32 < count
   · exact ⟨fun runtime _ =>
-      merge_blocks_sound runtime run merged sourceAt before after entries accepted fits edgesFit readable⟩
+      merge_blocks_sound runtime run merged sourceAt before after entries accepted fits edgesFit entered⟩
   · obtain ⟨plan⟩ := MergeBlocks.production_output run
     have same := MergeBlocksEntry.MergeBlocks.Output.unchanged plan merged
     subst same

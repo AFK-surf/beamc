@@ -18,8 +18,9 @@ variable {input optimized : ssa.SsaProgram} {index : Usize}
   {run : DceExecution input optimized index} {source target : Program}
 
 /-- The extra semantic obligations apply to source states reachable from a
-legal export. They cover successful omitted primitives and the reads made
-by the source-only arguments of the actually selected normal edge. -/
+legal export. They cover successful omitted primitives and the arity of the
+reachable entries of the edited function; the reads made by the source-only
+arguments of the selected normal edge follow (`normal_terminator_readable`). -/
 structure DceInputDomain (run : DceExecution input optimized index) (source : Program) : Prop where
   verified : ssa.verify.verify_code run.original = .ok 0#u8
   instructionsFit : instructionCount run.original.blocks.val < 2 ^ 32
@@ -30,14 +31,8 @@ structure DceInputDomain (run : DceExecution input optimized index) (source : Pr
     run.edit.keepPc run.edit.referenceBase state.currentModule state.frame.point.pc = false →
     (source.blocks state.currentModule)[state.frame.point.pc]? = some (.prim body) →
     SilentPrimitive runtime state body
-  edges : ∀ {World : Type} (runtime : Runtime World) (state : State World)
-    (row : Nat) (block : ssa.SsaBlock) (body : Term),
-    ProgramReachable runtime source state →
-    state.currentModule = run.original.mod_atom.val →
-    state.frame.point.pc = blockPc run.original run.edit.referenceBase row + block.instrs.val.length →
-    run.original.blocks.val[row]? = some block →
-    (source.blocks state.currentModule)[state.frame.point.pc]? = some (.control body) →
-    ConditionalArgumentsReadable (liveSlot run.selection.live run.selection.entry.params.val) state.frame.regs body
+  segmentsFit : ∀ graph, ssa.verify.build_segments run.original = .ok graph → graph.slist.val.length < 2 ^ 32
+  entered : Gvn.FunctionEntryReadable input source run.original
 
 noncomputable def omittedSlots (run : DceExecution input optimized index) (point : Point) : Nat → Bool :=
   if point = ⟨run.original.mod_atom.val, run.edit.referenceBase⟩ then
@@ -190,8 +185,15 @@ private theorem kept_step (code : ReferenceEditCode run.edit source target)
         have supported := reference_supported code.original
         obtain ⟨cond, yes, no, rfl⟩ := normal_terminator_shape exit
           (supported _ (List.mem_of_getElem? atRow)) lowered
-        have readable := domain.edges runtime state row block _ reachable moduleAt pc atRow read
-        rw [← source_entry_params (run := run) code.original] at readable
+        obtain ⟨initial, actuals, history⟩ := activation.selected_reachable_run code.original
+          code.originalResolve code.originalLink selected
+        have filled : code.original.entry.params.val.length ≤ actuals.length := by
+          rw [code.original.entry_arity]
+          exact history.filled reachable (domain.entered _ run.edit.selected_locations.1)
+        have readable := normal_terminator_readable code.original code.originalResolve domain.verified
+          domain.instructionsFit domain.segmentsFit atRow exit (supported _ (List.mem_of_getElem? atRow))
+          lowered
+          history.run filled pc (liveSlot run.selection.live code.original.entry.params.val)
         have relation' := relation
         rw [mask] at relation'
         have direction (pc : Nat) : run.edit.pcLayout state.currentModule pc ≤ compared.frame.point.pc ↔
