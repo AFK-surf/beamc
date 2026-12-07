@@ -54,6 +54,10 @@ const MODE: u8 = 24;
 const LINGER: u8 = 3;
 /// `exit_on_close` (`INET_LOPT_EXITONCLOSE`): on by default, as `desc->exitf` in ERTS.
 const EXIT_ON_CLOSE: u8 = 26;
+/// `send_timeout` (`INET_LOPT_SEND_TIMEOUT`): `u32::MAX` (`infinity`) by default.
+const SEND_TIMEOUT: u8 = 30;
+/// `delay_send` (`INET_LOPT_DELAY_SEND`): `0` (`false`) by default.
+const DELAY_SEND: u8 = 31;
 
 static NEXT_DRIVER_SERIAL: AtomicU64 = AtomicU64::new(1);
 
@@ -525,6 +529,8 @@ struct WriteState {
     family: u8,
     packet: u32,
     show_econnreset: bool,
+    delay_send: bool,
+    has_send_timeout: bool,
     high_watermark: u32,
     next_watch: u64,
     armed: Option<u64>,
@@ -536,6 +542,52 @@ struct WriteState {
     /// `shutdown(2)` asked for while output was queued: made when the queue empties, as
     /// ERTS's `TCP_ADDF_PENDING_SHUT_WR` / `_RDWR`, so queued data still goes out first.
     pending_shutdown: Option<i32>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SendSyncOutcome {
+    Ok,
+    Error(&'static str),
+    Fallback,
+}
+
+fn send_sync_bif(p: &mut Process, sock: Eterm, data: Eterm, nosuspend: bool) -> crate::bif::BifResult {
+    if !sock.is_local_port() || crate::trace::system::port_enabled() {
+        return Err(Exc::fallback());
+    }
+    let Some(driver) = crate::port::inet_driver(sock) else {
+        return Err(Exc::fallback());
+    };
+    match driver.send_sync(data, nosuspend) {
+        SendSyncOutcome::Ok => {
+            crate::bif::charge(p, 1);
+            Ok(Eterm::OK)
+        }
+        SendSyncOutcome::Error(reason) => {
+            crate::bif::charge(p, 1);
+            Ok(error_term(p, reason))
+        }
+        SendSyncOutcome::Fallback => Err(Exc::fallback()),
+    }
+}
+
+pub(crate) fn bif_send2(p: &mut Process, x: &[Eterm]) -> crate::bif::BifResult {
+    send_sync_bif(p, x[0], x[1], false)
+}
+
+pub(crate) fn bif_send3(p: &mut Process, x: &[Eterm]) -> crate::bif::BifResult {
+    let opts = x[2];
+    let nosuspend = if opts == Eterm::NIL {
+        false
+    } else if opts.is_list()
+        && opts.head() == crate::atom!("nosuspend")
+        && opts.tail() == Eterm::NIL
+    {
+        true
+    } else {
+        return Err(Exc::fallback());
+    };
+    send_sync_bif(p, x[0], x[1], nosuspend)
 }
 
 enum WriteErrorNotify {
@@ -703,6 +755,8 @@ impl Driver {
                 family: 0,
                 packet: 0,
                 show_econnreset: false,
+                delay_send: false,
+                has_send_timeout: false,
                 high_watermark: 8192,
                 next_watch: 0,
                 armed: None,
@@ -2677,6 +2731,123 @@ impl Driver {
         Ok(true)
     }
 
+    /// Synchronous TCP fast path for `prim_inet:send/2,3`: avoids `erlang:monitor/3`,
+    /// `port_command` header encode/decode, `{inet_reply}` mailbox roundtrip, and `demonitor/2`
+    /// when the socket is idle, non-traced, and accepts the payload synchronously.
+    ///
+    /// On a partial kernel write (`0 < n < stat_len`), the remainder is queued under the same
+    /// `wr` lock with `who = Eterm::NIL` (no stray `{inet_reply}`) and never falls back to resend.
+    fn send_sync(self: &Arc<Self>, data_term: Eterm, nosuspend: bool) -> SendSyncOutcome {
+        if self.protocol != Protocol::Tcp || self.exiting.load(Ordering::Acquire) {
+            return SendSyncOutcome::Fallback;
+        }
+
+        let mut flat;
+        let mut packed = [std::mem::MaybeUninit::uninit(); PACKED_BYTES];
+        let data = match Iodata::borrow(data_term, &mut packed) {
+            Some(data) => data,
+            None => {
+                flat = SendScratch::take_tls();
+                if crate::binary::flatten_iolist(data_term, &mut flat.0).is_err() {
+                    return SendSyncOutcome::Fallback;
+                }
+                Iodata::contiguous(&flat.0)
+            }
+        };
+
+        let mut wr = self.wr();
+        if wr.closed || self.exiting.load(Ordering::Acquire) {
+            return SendSyncOutcome::Fallback;
+        }
+        if wr.pending_shutdown.is_some()
+            || wr.delay_send
+            || wr.has_send_timeout
+            || wr.connecting
+            || wr.sending_file()
+            || !wr.out.is_empty()
+            || !matches!(wr.packet, 0 | 1 | 2 | 3 | 8)
+            || (nosuspend && wr.write_size() >= wr.high_watermark)
+        {
+            return SendSyncOutcome::Fallback;
+        }
+        let Some(fd) = wr.fd.as_ref() else {
+            return SendSyncOutcome::Fallback;
+        };
+
+        let mut prefix = [0u8; 4];
+        let prefix_len = match packet_prefix(wr.packet, data.len, &mut prefix) {
+            Ok(n) => n,
+            Err(_) => return SendSyncOutcome::Fallback,
+        };
+        let mut vectors = [IoSlice::new(&[]); VECTOR_COUNT];
+        let count = data.vectors(0, &prefix[..prefix_len], &mut vectors);
+        let vectors = &vectors[..count];
+        let stat_len = data.len + prefix_len;
+
+        match fd.send_vectored(vectors) {
+            Ok(n) if n == stat_len => {
+                wr.send_stat.add(stat_len);
+                SendSyncOutcome::Ok
+            }
+            Ok(0) => SendSyncOutcome::Fallback,
+            Err(error) if would_block(&error) => SendSyncOutcome::Fallback,
+            Ok(mut sent) => {
+                // Bytes [0..sent) are already in the kernel socket buffer; never fall back to
+                // Erlang `prim_inet:send`, which would resend from byte 0. Queue the remainder
+                // silently (`who = Eterm::NIL`) under the same `wr` lock.
+                let mut pending = Vec::with_capacity(stat_len - sent);
+                for chunk in vectors {
+                    let consumed = sent.min(chunk.len());
+                    pending.extend_from_slice(&chunk[consumed..]);
+                    sent -= consumed;
+                }
+                wr.out.push_back(Write {
+                    who: Eterm::NIL,
+                    reference: 0,
+                    stat_len,
+                    data: pending,
+                    sent: 0,
+                    destination: None,
+                });
+                let schedule_err = self.schedule_write_wr(&mut wr).err();
+                if let Some(reason) = schedule_err {
+                    self.fail_write_wr(&mut wr, reason);
+                    drop(wr);
+                    let mut st = self.state();
+                    Self::disconnect_distribution(&mut st);
+                    return SendSyncOutcome::Error(reason);
+                }
+                SendSyncOutcome::Ok
+            }
+            Err(error) => {
+                let err = errno(&error);
+                let reply_err = if matches!(err, "epipe" | "econnreset") {
+                    if err == "econnreset" && wr.show_econnreset {
+                        "econnreset"
+                    } else {
+                        "closed"
+                    }
+                } else {
+                    err
+                };
+                if err == "econnreset" {
+                    wr.saw_econnreset = true;
+                }
+                drop(wr);
+                let mut st = self.state();
+                self.notify_write_error(
+                    &mut st,
+                    if err == "econnreset" {
+                        WriteErrorNotify::ConnReset
+                    } else {
+                        WriteErrorNotify::DisconnectDist
+                    },
+                );
+                SendSyncOutcome::Error(reply_err)
+            }
+        }
+    }
+
     fn notify_write_error(&self, st: &mut State, notify: WriteErrorNotify) {
         match notify {
             WriteErrorNotify::ConnReset => {
@@ -3083,6 +3254,9 @@ impl WriteState {
     fn sync_opts(&mut self, opts: &Options) {
         self.packet = opts.packet;
         self.show_econnreset = opts.numeric.get(&39).copied().unwrap_or(0) != 0;
+        self.delay_send = opts.numeric.get(&DELAY_SEND).copied().unwrap_or(0) != 0;
+        self.has_send_timeout =
+            opts.numeric.get(&SEND_TIMEOUT).copied().unwrap_or(u32::MAX) != u32::MAX;
         self.high_watermark = opts.numeric.get(&27).copied().unwrap_or(8192);
     }
 
@@ -6270,6 +6444,222 @@ mod tests {
             poller.has_entry(dup_fd),
             "stale duplicate LT notification must not remove epoll entry"
         );
+        driver.close();
+    }
+
+    #[test]
+    fn send_sync_fast_path_raw_line_and_packet4() {
+        use std::io::Read;
+        use std::os::fd::IntoRawFd;
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let client = std::net::TcpStream::connect(addr).unwrap();
+        let (mut peer, _) = listener.accept().unwrap();
+        client.set_nonblocking(true).unwrap();
+
+        let owner = crate::scheduler::TestProcGuard::register(990_401);
+        let p = unsafe { owner.cell.proc_mut() };
+        let driver = Driver::new(Eterm::from_port(990_401), owner.pid(), Protocol::Tcp);
+        {
+            let mut st = driver.state();
+            let mut wr = driver.wr();
+            let fd = Arc::new(SocketFd::from_existing(client.into_raw_fd(), false).unwrap());
+            st.fd = Some(Arc::clone(&fd));
+            wr.fd = Some(fd);
+            st.phase = Phase::Connected;
+        }
+
+        // 1. Raw mode (packet = 0) with iolist.
+        let b1 = crate::heap::make_binary(p, b"hello ");
+        let b2 = crate::heap::make_binary(p, b"world");
+        let tail = crate::heap::make_cons(p, b2, Eterm::NIL);
+        let iolist = crate::heap::make_cons(p, b1, tail);
+        assert_eq!(driver.send_sync(iolist, false), SendSyncOutcome::Ok);
+        let mut got = [0u8; 11];
+        peer.read_exact(&mut got).unwrap();
+        assert_eq!(&got, b"hello world");
+
+        // 2. Line mode (packet = 8) sends raw bytes with 0-byte prefix.
+        driver.wr().packet = 8;
+        let line = crate::heap::make_binary(p, b"PUB t1 1\n");
+        assert_eq!(driver.send_sync(line, false), SendSyncOutcome::Ok);
+        let mut got_line = [0u8; 9];
+        peer.read_exact(&mut got_line).unwrap();
+        assert_eq!(&got_line, b"PUB t1 1\n");
+
+        // 3. {packet, 4} (packet = 3) prepends 4-byte big-endian length prefix.
+        driver.wr().packet = 3;
+        let payload = crate::heap::make_binary(p, b"abcdef");
+        assert_eq!(driver.send_sync(payload, false), SendSyncOutcome::Ok);
+        let mut got_p4 = [0u8; 10];
+        peer.read_exact(&mut got_p4).unwrap();
+        assert_eq!(&got_p4[..4], &6u32.to_be_bytes());
+        assert_eq!(&got_p4[4..], b"abcdef");
+
+        // No stray inet_reply in caller mailbox; send_stat counted all 3 writes.
+        scheduler::fetch_signals(p);
+        assert!(p.mbox.peek().is_none());
+        assert_eq!(driver.wr().send_stat.count, 3);
+        assert_eq!(driver.wr().send_stat.bytes, 11 + 9 + 10);
+        driver.close();
+    }
+
+    #[test]
+    fn send_sync_partial_write_queues_remainder_without_resend_or_inet_reply() {
+        use std::io::Read;
+        use std::os::fd::IntoRawFd;
+        use std::time::Instant;
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let client = std::net::TcpStream::connect(addr).unwrap();
+        let (mut peer, _) = listener.accept().unwrap();
+        client.set_nonblocking(true).unwrap();
+
+        let owner = crate::scheduler::TestProcGuard::register(990_402);
+        let p = unsafe { owner.cell.proc_mut() };
+        let driver = Driver::new(Eterm::from_port(990_402), owner.pid(), Protocol::Tcp);
+        {
+            let mut st = driver.state();
+            let mut wr = driver.wr();
+            let fd = Arc::new(SocketFd::from_existing(client.into_raw_fd(), false).unwrap());
+            // Shrink SO_SNDBUF so a large write reliably triggers a partial kernel write.
+            let _ = apply_opt(&fd, 7, 16 * 1024);
+            st.fd = Some(Arc::clone(&fd));
+            wr.fd = Some(fd);
+            st.phase = Phase::Connected;
+        }
+
+        // Construct a 2 MiB deterministic pattern so we can verify zero byte duplication.
+        let chunk_len = 64 * 1024usize;
+        let mut expected = Vec::new();
+        let mut saw_queued_partial = false;
+        for seq in 0u8..64 {
+            let mut buf = vec![0u8; chunk_len];
+            for (i, b) in buf.iter_mut().enumerate() {
+                *b = seq.wrapping_add((i & 0xff) as u8);
+            }
+            let bin = crate::heap::make_binary(p, &buf);
+            let outcome = driver.send_sync(bin, false);
+            match outcome {
+                SendSyncOutcome::Ok => {
+                    expected.extend_from_slice(&buf);
+                    if !driver.wr().out.is_empty() {
+                        saw_queued_partial = true;
+                        // Queued partial write must use silent `who = Eterm::NIL`.
+                        assert_eq!(driver.wr().out.front().unwrap().who, Eterm::NIL);
+                        break;
+                    }
+                }
+                SendSyncOutcome::Fallback => {
+                    // Kernel buffer was already completely full (EWOULDBLOCK, 0 bytes written);
+                    // stop sending and drain what was accepted.
+                    break;
+                }
+                SendSyncOutcome::Error(e) => panic!("unexpected send_sync error: {e}"),
+            }
+        }
+        assert!(
+            !expected.is_empty(),
+            "must have sent at least one chunk before buffer filled"
+        );
+        // If we hit a queued partial write, the next send_sync must fall back while wr.out is non-empty.
+        if saw_queued_partial {
+            let tiny = crate::heap::make_binary(p, b"x");
+            assert_eq!(driver.send_sync(tiny, false), SendSyncOutcome::Fallback);
+        }
+
+        // Drain all accepted bytes on peer and verify exact byte-for-byte match (zero duplication).
+        let mut received = vec![0u8; expected.len()];
+        peer.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        peer.read_exact(&mut received).unwrap();
+        assert_eq!(received, expected);
+
+        // Wait for queued partial write to finish draining.
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !driver.wr().out.is_empty() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(driver.wr().out.is_empty());
+
+        // Caller mailbox must have ZERO stray `{inet_reply, ...}` messages.
+        scheduler::fetch_signals(p);
+        assert!(p.mbox.peek().is_none());
+        driver.close();
+    }
+
+    #[test]
+    fn send_sync_guardrails_closed_exiting_and_fallback_conditions() {
+        use std::os::fd::IntoRawFd;
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let client = std::net::TcpStream::connect(addr).unwrap();
+        let (_peer, _) = listener.accept().unwrap();
+        client.set_nonblocking(true).unwrap();
+
+        let owner = crate::scheduler::TestProcGuard::register(990_403);
+        let p = unsafe { owner.cell.proc_mut() };
+        let driver = Driver::new(Eterm::from_port(990_403), owner.pid(), Protocol::Tcp);
+        {
+            let mut st = driver.state();
+            let mut wr = driver.wr();
+            let fd = Arc::new(SocketFd::from_existing(client.into_raw_fd(), false).unwrap());
+            st.fd = Some(Arc::clone(&fd));
+            wr.fd = Some(fd);
+            st.phase = Phase::Connected;
+        }
+        let ok_bin = crate::heap::make_binary(p, b"ok");
+
+        // 1. Invalid iodata (atom) -> Fallback (so Erlang prim_inet raises badarg).
+        assert_eq!(driver.send_sync(Eterm::OK, false), SendSyncOutcome::Fallback);
+
+        // 2. pending_shutdown -> Fallback.
+        driver.wr().pending_shutdown = Some(libc::SHUT_WR);
+        assert_eq!(driver.send_sync(ok_bin, false), SendSyncOutcome::Fallback);
+        driver.wr().pending_shutdown = None;
+
+        // 3. delay_send -> Fallback.
+        driver.wr().delay_send = true;
+        assert_eq!(driver.send_sync(ok_bin, false), SendSyncOutcome::Fallback);
+        driver.wr().delay_send = false;
+
+        // 4. send_timeout -> Fallback.
+        driver.wr().has_send_timeout = true;
+        assert_eq!(driver.send_sync(ok_bin, false), SendSyncOutcome::Fallback);
+        driver.wr().has_send_timeout = false;
+
+        // 5. Unsupported packet mode (HTTP = 10) -> Fallback.
+        driver.wr().packet = 10;
+        assert_eq!(driver.send_sync(ok_bin, false), SendSyncOutcome::Fallback);
+        driver.wr().packet = 0;
+
+        // 6. nosuspend with high_watermark == 0 -> Fallback.
+        let saved_hwm = driver.wr().high_watermark;
+        driver.wr().high_watermark = 0;
+        assert_eq!(driver.send_sync(ok_bin, true), SendSyncOutcome::Fallback);
+        driver.wr().high_watermark = saved_hwm;
+
+        // 7. exiting == true -> Fallback (matches OTP 29 prim_inet:send {error, einval} on closed port).
+        driver.exiting.store(true, Ordering::Release);
+        assert_eq!(driver.send_sync(ok_bin, false), SendSyncOutcome::Fallback);
+        driver.exiting.store(false, Ordering::Release);
+
+        // 8. closed == true -> Fallback (matches OTP 29 prim_inet:send {error, einval} on closed port).
+        driver.wr().closed = true;
+        assert_eq!(driver.send_sync(ok_bin, false), SendSyncOutcome::Fallback);
+        driver.wr().closed = false;
+
+        // 9. UDP protocol -> Fallback.
+        let udp = Driver::new(Eterm::from_port(990_404), owner.pid(), Protocol::Udp);
+        assert_eq!(udp.send_sync(ok_bin, false), SendSyncOutcome::Fallback);
+
+        // 10. bif_send3 with unsupported option `[force]` -> Err(Exc::fallback()).
+        let force_opt = crate::heap::make_cons(p, crate::atom!("force"), Eterm::NIL);
+        let res = bif_send3(p, &[Eterm::from_port(990_403), ok_bin, force_opt]);
+        assert!(res.is_err() && res.unwrap_err().is_fallback());
+
         driver.close();
     }
 }

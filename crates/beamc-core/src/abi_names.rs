@@ -103,7 +103,9 @@ macro_rules! closed_world_overrides {
             "counters":"new"/2 => b_counters_new,
             "counters":"put"/3 => bif_ext::counters_put,
             "counters":"sub"/3 => bif_ext::counters_sub,
-            "init":"fetch_loaded"/0 => code_reg::fetch_loaded;
+            "init":"fetch_loaded"/0 => code_reg::fetch_loaded,
+            "prim_inet":"send"/2 => net::prim_inet::bif_send2,
+            "prim_inet":"send"/3 => net::prim_inet::bif_send3;
             $($other)*
         }
     };
