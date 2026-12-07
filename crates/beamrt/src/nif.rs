@@ -421,6 +421,10 @@ pub unsafe fn register_static_nif_init(init: NifInitFn) -> Result<String, NifLoa
 /// Makes the static NIF libraries linked into the executable (`(library name, its
 /// `<name>_nif_init`)`, from the program's bundle) loadable by [`load_nif`]. No init
 /// function runs before a module loads its library.
+///
+/// An init function must do nothing but return its library's `ErlNifEntry`, as
+/// `ERL_NIF_INIT` defines it: it runs with the registry locked, and a module whose library
+/// has another name makes the init functions of the libraries not yet asked run too.
 pub fn link_static_nifs(libraries: impl IntoIterator<Item = (&'static str, NifInitFn)>) {
     registry()
         .write()

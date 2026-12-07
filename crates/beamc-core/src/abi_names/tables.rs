@@ -66,6 +66,16 @@ table_record!(EmbeddedAppEntry, 16, {
     name_len: u64 = 8,
 });
 
+// A read-only file of the bundle's tree: `path` is relative to `BUNDLE_ROOT`
+// (`lib/<app>/priv/...`, `/`-separated, no `.` or `..`), records are sorted by path bytes
+// and a directory exists where a path has it as a prefix. The bytes live in `.rodata`.
+table_record!(EmbeddedFileEntry, 32, {
+    path: u64 = 0,
+    path_len: u64 = 8,
+    data: u64 = 16,
+    data_len: u64 = 24,
+});
+
 table_record!(AtomTableEntry, 8, {
     offset: u32 = 0,
     len: u32 = 4,

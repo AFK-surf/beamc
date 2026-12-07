@@ -22,6 +22,98 @@ pub(crate) fn set_embedded_apps(apps: impl IntoIterator<Item = &'static str>) {
     let _ = EMBEDDED_APPS.set(apps);
 }
 
+/// The executable's read-only file tree: `(path relative to the bundle root, bytes)`,
+/// sorted by path. A directory is where a path has it as a prefix.
+static EMBEDDED_FILES: OnceLock<Vec<(&'static str, &'static [u8])>> = OnceLock::new();
+
+pub(crate) fn set_embedded_files(files: impl IntoIterator<Item = (&'static str, &'static [u8])>) {
+    let mut files: Vec<_> = files.into_iter().collect();
+    files.sort_unstable_by_key(|(path, _)| *path);
+    let _ = EMBEDDED_FILES.set(files);
+}
+
+fn embedded_files() -> &'static [(&'static str, &'static [u8])] {
+    EMBEDDED_FILES.get().map_or(&[], Vec::as_slice)
+}
+
+/// What a path inside the executable's file tree names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Embedded {
+    File(&'static [u8]),
+    Directory,
+}
+
+/// `path` relative to the bundle root, when the executable has a file tree and the
+/// absolute `path` lies in it after `.`, `..` and repeated `/` are resolved by name
+/// (the tree has no links). `Some("")` is the root itself.
+pub(crate) fn embedded_path(path: &[u8]) -> Option<String> {
+    if embedded_files().is_empty() {
+        return None;
+    }
+    relative_to_root(path)
+}
+
+fn relative_to_root(path: &[u8]) -> Option<String> {
+    let path = std::str::from_utf8(path).ok()?;
+    if !path.starts_with('/') {
+        return None;
+    }
+    let mut parts: Vec<&str> = Vec::new();
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            part => parts.push(part),
+        }
+    }
+    let (root, rest) = parts.split_first()?;
+    (*root == &BUNDLE_ROOT[1..]).then(|| rest.join("/"))
+}
+
+/// The entries of `files` under the directory `dir` (`""`: all of them).
+fn under<'a>(
+    files: &'a [(&'static str, &'static [u8])],
+    dir: &str,
+) -> impl Iterator<Item = &'static str> + 'a {
+    let prefix = if dir.is_empty() {
+        String::new()
+    } else {
+        format!("{dir}/")
+    };
+    let start = files.partition_point(|(path, _)| *path < prefix.as_str());
+    files[start..]
+        .iter()
+        .map_while(move |(path, _)| path.strip_prefix(prefix.as_str()))
+}
+
+fn lookup_in(files: &[(&'static str, &'static [u8])], relative: &str) -> Option<Embedded> {
+    if let Ok(index) = files.binary_search_by_key(&relative, |(path, _)| *path) {
+        return Some(Embedded::File(files[index].1));
+    }
+    under(files, relative).next().map(|_| Embedded::Directory)
+}
+
+fn list_in(files: &[(&'static str, &'static [u8])], dir: &str) -> Vec<&'static str> {
+    let mut names: Vec<&'static str> = under(files, dir)
+        .map(|rest| rest.split('/').next().unwrap_or(rest))
+        .collect();
+    // Sorted paths keep one directory's entries together.
+    names.dedup();
+    names
+}
+
+/// The file or directory at `relative` (from [`embedded_path`]) in the executable's tree.
+pub(crate) fn embedded_lookup(relative: &str) -> Option<Embedded> {
+    lookup_in(embedded_files(), relative)
+}
+
+/// The names in the directory `relative` of the executable's tree.
+pub(crate) fn embedded_list(relative: &str) -> Vec<&'static str> {
+    list_in(embedded_files(), relative)
+}
+
 /// The directory of an application the executable carries, under the bundle's one
 /// virtual root and laid out as in an OTP release: `/__beamrt__/lib/<app>[/<suffix>]`.
 fn embedded_dir(apps: &[&str], app: &str, suffix: Option<&str>) -> Option<String> {
@@ -71,6 +163,8 @@ const NATIVE_PRELOADS: &[&str] = &[
 struct Release {
     executable: Option<PathBuf>,
     root: Option<PathBuf>,
+    /// `BEAMRT_RELEASE_ROOT` names the root (it is not inferred).
+    root_configured: bool,
     bindir: Option<PathBuf>,
     erts_major: Option<u32>,
     apps: BTreeMap<String, PathBuf>,
@@ -115,6 +209,7 @@ pub(crate) fn init(#[cfg(target_os = "openbsd")] argv0: Option<&std::ffi::CStr>)
                 Some(dir)
             }
         });
+        let root_configured = configured.is_some();
         let root = configured.or_else(|| inferred.map(Path::to_path_buf));
         let (bindir, erts_major) = root
             .as_deref()
@@ -140,6 +235,7 @@ pub(crate) fn init(#[cfg(target_os = "openbsd")] argv0: Option<&std::ffi::CStr>)
         Release {
             executable,
             root,
+            root_configured,
             bindir,
             erts_major,
             apps,
@@ -149,8 +245,15 @@ pub(crate) fn init(#[cfg(target_os = "openbsd")] argv0: Option<&std::ffi::CStr>)
     });
 }
 
+/// `code:root_dir/0`: the release on disk when `BEAMRT_RELEASE_ROOT` names one, else the
+/// executable's own file tree when it has one, else the directory inferred from the
+/// executable's place.
 pub(crate) fn root_dir() -> Option<&'static Path> {
-    RELEASE.get()?.root.as_deref()
+    let release = RELEASE.get()?;
+    if !release.root_configured && !embedded_files().is_empty() {
+        return Some(Path::new(BUNDLE_ROOT));
+    }
+    release.root.as_deref()
 }
 
 pub(crate) fn bindir() -> Option<&'static Path> {
@@ -389,12 +492,19 @@ fn dir(p: &mut Process, app: Eterm, suffix: Option<&str>) -> BifResult {
     let Some(text) = crate::bif::text_of(app) else {
         return Ok(heap::make_tuple(p, &[Eterm::ERROR, atom::atom("bad_name")]));
     };
+    let apps = EMBEDDED_APPS.get().map_or(&[][..], Vec::as_slice);
+    // An application whose files the executable carries lives there, whatever is on disk:
+    // its directory is never the union of the two.
+    if lookup_in(embedded_files(), &format!("lib/{text}")) == Some(Embedded::Directory) {
+        if let Some(dir) = embedded_dir(apps, &text, suffix) {
+            return Ok(heap::make_charlist(p, &dir));
+        }
+    }
     let found = RELEASE.get().and_then(|release| release.apps.get(&text));
     let Some(path) = found else {
         // No release on disk has it: an application compiled into the executable is in
         // its bundle. (Nothing is read from that directory: `erlang:load_nif/2` finds a
         // static library by module name.)
-        let apps = EMBEDDED_APPS.get().map_or(&[][..], Vec::as_slice);
         return Ok(match embedded_dir(apps, &text, suffix) {
             Some(dir) => heap::make_charlist(p, &dir),
             None => heap::make_tuple(p, &[Eterm::ERROR, atom::atom("bad_name")]),
@@ -470,7 +580,52 @@ pub(crate) fn beamfile_module_md5(p: &mut Process, args: &[Eterm]) -> BifResult 
 
 #[cfg(test)]
 mod tests {
-    use super::embedded_dir;
+    use super::{embedded_dir, list_in, lookup_in, relative_to_root, Embedded};
+
+    #[test]
+    fn embedded_tree_resolves_files_and_implicit_directories() {
+        let files: [(&'static str, &'static [u8]); 5] = [
+            ("lib/web/priv/index.html", b"<html>"),
+            ("lib/web/priv/static/a.js", b"a"),
+            ("lib/web/priv/static/b.js", b""),
+            ("lib/web/priv/static.txt", b"t"),
+            ("lib/zoneinfo/priv/UTC", b"TZif"),
+        ];
+        let mut files = files.to_vec();
+        files.sort_unstable_by_key(|(path, _)| *path);
+        assert_eq!(lookup_in(&files, "lib/web/priv/index.html"), Some(Embedded::File(b"<html>")));
+        assert_eq!(lookup_in(&files, "lib/web/priv/static/b.js"), Some(Embedded::File(b"")));
+        for dir in ["", "lib", "lib/web", "lib/web/priv/static"] {
+            assert_eq!(lookup_in(&files, dir), Some(Embedded::Directory), "{dir}");
+        }
+        // A name that is only the beginning of another is nothing.
+        for missing in ["lib/we", "lib/web/priv/stat", "lib/web/priv/index.html/x", "etc"] {
+            assert_eq!(lookup_in(&files, missing), None, "{missing}");
+        }
+        assert_eq!(list_in(&files, ""), ["lib"]);
+        assert_eq!(list_in(&files, "lib"), ["web", "zoneinfo"]);
+        assert_eq!(list_in(&files, "lib/web/priv"), ["index.html", "static.txt", "static"]);
+        assert_eq!(list_in(&files, "lib/web/priv/static"), ["a.js", "b.js"]);
+        assert!(list_in(&files, "lib/web/priv/index.html").is_empty());
+    }
+
+    #[test]
+    fn only_absolute_paths_that_stay_under_the_bundle_root_are_embedded() {
+        let rel = |path: &str| relative_to_root(path.as_bytes());
+        assert_eq!(rel("/__beamrt__").as_deref(), Some(""));
+        assert_eq!(rel("/__beamrt__/").as_deref(), Some(""));
+        assert_eq!(rel("/__beamrt__/lib/web/priv").as_deref(), Some("lib/web/priv"));
+        assert_eq!(rel("//__beamrt__/lib/./web//priv/").as_deref(), Some("lib/web/priv"));
+        assert_eq!(rel("/__beamrt__/lib/web/../zoneinfo").as_deref(), Some("lib/zoneinfo"));
+        assert_eq!(rel("/tmp/../__beamrt__/lib").as_deref(), Some("lib"));
+        // Leaving the root is the host's file system.
+        assert_eq!(rel("/__beamrt__/../etc/passwd"), None);
+        assert_eq!(rel("/__beamrt__/lib/../../.."), None);
+        assert_eq!(rel("/__beamrt__x/lib"), None);
+        assert_eq!(rel("__beamrt__/lib"), None);
+        assert_eq!(rel("/"), None);
+        assert_eq!(relative_to_root(b"/__beamrt__/\xff"), None);
+    }
 
     #[test]
     fn embedded_application_directories_follow_the_release_layout() {
