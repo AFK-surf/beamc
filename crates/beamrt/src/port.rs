@@ -1471,6 +1471,22 @@ pub fn owner_exited(port: Eterm, pid: Eterm, reason: Eterm) {
     }
 }
 
+/// The driver ends its port (ERTS `driver_exit`), e.g. a TCP socket with `exit_on_close`
+/// after its peer closed in active mode. /// `driver` is the address of the inet driver that asks: a port number reused by a newer
+/// port is left alone.
+pub(crate) fn driver_exit(port: Eterm, driver: usize, reason: Eterm) {
+    if let Some(pt) = get(port) {
+        if pt.inet.as_ref().is_some_and(|inet| Arc::as_ptr(inet) as usize == driver) {
+            if reason == Eterm::NORMAL {
+                // As in ERTS, ending normally sends no `{'EXIT', Port, normal}` to the links:
+                // the owner already has `tcp_closed` (OTP 29: no message at all).
+                pt.st.lock().unwrap_or_else(|e| e.into_inner()).links.clear();
+            }
+            close(&pt, reason);
+        }
+    }
+}
+
 /// `exit(Port, Reason)`.
 pub fn exit_signal(port: Eterm, from: Eterm, reason: Eterm) {
     let Some(pt) = get(port) else { return };
