@@ -165,12 +165,13 @@ impl OversubscriptionBackoff {
     #[inline]
     fn observe_wake_latency(&self, wake_now_ns: u64, sent_ns: u64) -> u64 {
         let wake_lat = wake_now_ns.saturating_sub(sent_ns);
-        if wake_lat > WAKE_OVERSUB_SEVERE_NS {
-            self.last_slow_wake_ns.store(wake_now_ns, Ordering::Relaxed);
-            self.note_oversubscription(wake_now_ns);
-        } else if wake_lat > WAKE_OVERSUB_THRESHOLD_NS {
-            let prev = self.last_slow_wake_ns.swap(wake_now_ns, Ordering::Relaxed);
-            if prev != 0 && wake_now_ns.saturating_sub(prev) <= WAKE_OVERSUB_WINDOW_NS {
+        if wake_lat > WAKE_OVERSUB_THRESHOLD_NS {
+            let prev = self
+                .last_slow_wake_ns
+                .fetch_max(wake_now_ns, Ordering::Relaxed);
+            if prev != 0 && wake_now_ns.abs_diff(prev) <= WAKE_OVERSUB_WINDOW_NS {
+                self.note_oversubscription(wake_now_ns.max(prev));
+            } else if wake_lat > WAKE_OVERSUB_SEVERE_NS {
                 self.note_oversubscription(wake_now_ns);
             }
         }
@@ -185,9 +186,24 @@ enum SpinOutcome {
     Skipped,
 }
 
+/// Selects the timestamp to charge as wakeup completion: for an integrated netpoller that
+/// stamped `wake_at_ns` inside `poll_blocking`'s `on_wake` callback (right when `epoll_wait`/
+/// `kevent` returned, before delivering ready I/O callbacks), uses `wake_at_ns` without
+/// sampling `fallback_now_ns` so socket delivery time is never mistaken for OS scheduler
+/// wakeup latency.
+#[inline]
+fn resolve_park_wake_ns(wake_at_ns: u64, fallback_now_ns: impl FnOnce() -> u64) -> u64 {
+    if wake_at_ns != 0 {
+        wake_at_ns
+    } else {
+        fallback_now_ns()
+    }
+}
+
 /// Handles post-park wakeup accounting for a single sleep cycle. Ignores skipped parks
-/// (`!did_park`) and stale wakeup timestamps (`sent_ns < park_start_ns`), records valid
-/// wakeup delays into `oversub`, and returns `true` when `spin_misses` should reset to 0.
+/// (`!did_park`), stale wakeup timestamps (`sent_ns < park_start_ns`), and late wakeups
+/// racing `on_wake` (`sent_ns > wake_now_ns`), records valid wakeup delays into `oversub`,
+/// and returns `true` when `spin_misses` should reset to 0.
 #[inline]
 fn observe_park_wakeup(
     oversub: &OversubscriptionBackoff,
@@ -197,7 +213,7 @@ fn observe_park_wakeup(
     wake_now_ns: u64,
     spin_ns: u64,
 ) -> bool {
-    if !did_park || sent_ns < park_start_ns {
+    if !did_park || sent_ns < park_start_ns || sent_ns > wake_now_ns {
         return false;
     }
     let wake_lat = oversub.observe_wake_latency(wake_now_ns, sent_ns);
@@ -1695,6 +1711,7 @@ impl Scheduler {
             self.sleeping.store(true, Ordering::SeqCst);
             let now_ns = rt.now_ns();
             let mut did_park = false;
+            let mut wake_at_ns = 0u64;
             match self.idle_peer_state(rt, now_ns) {
                 IdlePeerState::WorkAvailable => {}
                 peer_state @ (IdlePeerState::Grace(_) | IdlePeerState::Idle) => {
@@ -1742,6 +1759,11 @@ impl Scheduler {
                                 }
                                 if as_netpoller {
                                     crate::io_poller::poll_blocking(other, || {
+                                        // Record wakeup time right when `epoll_wait`/`kevent`
+                                        // returns, before `poll_blocking` delivers ready I/O
+                                        // callbacks, so socket delivery time is never charged as
+                                        // OS scheduler wakeup latency.
+                                        wake_at_ns = rt.now_ns();
                                         if self.sleeping.swap(false, Ordering::SeqCst) {
                                             rt.sleepers.fetch_sub(1, Ordering::SeqCst);
                                         }
@@ -1774,12 +1796,13 @@ impl Scheduler {
             // Always drain `wake_sent_ns` so a `wake()` racing a skipped park (`WorkAvailable`)
             // or a timed-out park can never leak a stale timestamp into a future sleep cycle.
             let sent = self.wake_sent_ns.swap(0, Ordering::Relaxed);
+            let wake_now_ns = resolve_park_wake_ns(wake_at_ns, || rt.now_ns());
             if observe_park_wakeup(
                 &rt.oversub,
                 did_park,
                 sent,
                 now_ns,
-                rt.now_ns(),
+                wake_now_ns,
                 rt.config.spin_ns,
             ) {
                 spin_misses = 0;
@@ -4740,6 +4763,122 @@ mod tests {
         assert!(should_reset_spin_misses(10_000, 1_000_000, 500_000, 50_000));
         assert!(should_reset_spin_misses(60_000, 520_000, 500_000, 50_000));
         assert!(!should_reset_spin_misses(60_000, 700_000, 500_000, 50_000));
+
+        // 7. Netpoller `on_wake` timestamp prevents post-epoll TCP delivery work (e.g. 500 us)
+        //    from falsely triggering `OversubscriptionBackoff` on an uncontended host, and
+        //    skips invoking the fallback clock closure when `wake_at_ns != 0`.
+        let oversub4 = OversubscriptionBackoff::new();
+        let sent_ns = base + 10_000;
+        let on_wake_ns = sent_ns + 12_000; // fast 12 us epoll wake
+        let post_delivery_ns = on_wake_ns + 500_000; // 500 us of socket delivery work
+        let mut fallback_called = false;
+        let resolved = resolve_park_wake_ns(on_wake_ns, || {
+            fallback_called = true;
+            post_delivery_ns
+        });
+        assert_eq!(resolved, on_wake_ns);
+        assert!(!fallback_called);
+        assert!(observe_park_wakeup(
+            &oversub4,
+            true,
+            sent_ns,
+            base,
+            resolved,
+            50_000
+        ));
+        assert!(!oversub4.is_active(post_delivery_ns));
+        // Non-netpoller parks pass `wake_at_ns == 0` and fall back to `rt.now_ns()`.
+        assert_eq!(
+            resolve_park_wake_ns(0, || {
+                fallback_called = true;
+                post_delivery_ns
+            }),
+            post_delivery_ns
+        );
+        assert!(fallback_called);
+
+        // 8. Late concurrent `wake()` racing `on_wake` (`sent_ns > wake_now_ns`) must be
+        //    rejected rather than saturating to 0 ns and falsely resetting `spin_misses`.
+        let oversub5 = OversubscriptionBackoff::new();
+        let late_sent_ns = on_wake_ns + 5_000;
+        assert!(!observe_park_wakeup(
+            &oversub5,
+            true,
+            late_sent_ns,
+            base,
+            on_wake_ns,
+            50_000
+        ));
+        assert!(!oversub5.is_active(late_sent_ns));
+
+        // 9. Out-of-order delayed moderate slow wakes (`112ms -> delayed 100ms -> 114ms`) must
+        //    never rewind `last_slow_wake_ns` or falsely match a >10ms gap, while still arming
+        //    on the subsequent `114ms` sample within 10ms of `112ms`.
+        let oversub6 = OversubscriptionBackoff::new();
+        let t_100 = base + 100_000_000;
+        let t_112 = base + 112_000_000;
+        let t_114 = base + 114_000_000;
+        // B commits 112ms first (single moderate wake -> not active).
+        assert_eq!(
+            oversub6.observe_wake_latency(t_112, t_112 - 120_000),
+            120_000
+        );
+        assert!(!oversub6.is_active(t_112));
+        // A commits delayed 100ms sample (12ms earlier -> outside 10ms window, must NOT arm
+        // and must NOT rewind `last_slow_wake_ns` from 112ms to 100ms).
+        assert_eq!(
+            oversub6.observe_wake_latency(t_100, t_100 - 120_000),
+            120_000
+        );
+        assert!(!oversub6.is_active(t_112));
+        // C commits 114ms sample (2ms after 112ms -> inside 10ms window, MUST arm from 114ms).
+        assert_eq!(
+            oversub6.observe_wake_latency(t_114, t_114 - 120_000),
+            120_000
+        );
+        assert!(oversub6.is_active(t_114 + SPIN_BACKOFF_COOLDOWN_NS - 1));
+        assert!(!oversub6.is_active(t_114 + SPIN_BACKOFF_COOLDOWN_NS));
+
+        // Delayed sample *within* 10ms of a newer sample must set cooldown from the newer time.
+        let oversub7 = OversubscriptionBackoff::new();
+        let t_108 = base + 108_000_000;
+        assert_eq!(
+            oversub7.observe_wake_latency(t_108, t_108 - 120_000),
+            120_000
+        );
+        assert_eq!(
+            oversub7.observe_wake_latency(t_100, t_100 - 120_000),
+            120_000
+        );
+        assert!(oversub7.is_active(t_108 + SPIN_BACKOFF_COOLDOWN_NS - 1));
+        assert!(!oversub7.is_active(t_108 + SPIN_BACKOFF_COOLDOWN_NS));
+
+        // 10. Commutativity between severe and moderate slow wakes within 10ms:
+        //     `100ms severe -> 108ms moderate` and `108ms moderate -> 100ms severe` must both
+        //     produce the exact same `108ms + SPIN_BACKOFF_COOLDOWN_NS` deadline.
+        let oversub8 = OversubscriptionBackoff::new();
+        assert_eq!(
+            oversub8.observe_wake_latency(t_100, t_100 - 300_000),
+            300_000
+        );
+        assert_eq!(
+            oversub8.observe_wake_latency(t_108, t_108 - 120_000),
+            120_000
+        );
+        assert!(oversub8.is_active(t_108 + SPIN_BACKOFF_COOLDOWN_NS - 1));
+        assert!(!oversub8.is_active(t_108 + SPIN_BACKOFF_COOLDOWN_NS));
+
+        let oversub9 = OversubscriptionBackoff::new();
+        assert_eq!(
+            oversub9.observe_wake_latency(t_108, t_108 - 120_000),
+            120_000
+        );
+        assert_eq!(
+            oversub9.observe_wake_latency(t_100, t_100 - 300_000),
+            300_000
+        );
+        assert!(oversub9.is_active(t_108 + SPIN_BACKOFF_COOLDOWN_NS - 1));
+        assert!(!oversub9.is_active(t_108 + SPIN_BACKOFF_COOLDOWN_NS));
     }
 
     #[test]
