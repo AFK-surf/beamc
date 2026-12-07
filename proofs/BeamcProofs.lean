@@ -217,6 +217,8 @@ import BeamcProofs.Opt.Extracted.SroaCallLowering
 import BeamcProofs.Opt.Extracted.SroaCallSite
 import BeamcProofs.Opt.Extracted.SroaChainLowering
 import BeamcProofs.Opt.Extracted.SroaApplicationLowering
+import BeamcProofs.Opt.Extracted.SroaChainInvariants
+import BeamcProofs.Opt.Extracted.SroaPlanLowering
 import BeamcProofs.Opt.Extracted.DualAbiRefinement
 import BeamcProofs.Opt.Extracted.SpecLoopRefinement
 import BeamcProofs.Opt.Extracted.UnboxCertain
