@@ -4,7 +4,7 @@ namespace BeamcProofs.Sim.BeamToSsa.LiftMixed
 
 open Aeneas Aeneas.Std beamc_core BeamcCore.Opt Result Spec FullMachine
 open BeamcProofs.Opt.Extracted
-open BeamcCore.Lift.ssa.lift (FnLift)
+open BeamcCore.Lift.ssa.lift (FnLift LiftInput)
 
 /-- The production dispatcher only appends to the active row. -/
 theorem FramePlacement.row_grows {core : ssa.SsaProgram} {s t : Frame} (site : FramePlacement core s t)
@@ -116,13 +116,13 @@ theorem FramePlacement.arithmetic_step {runtime : Runtime World} {source : LiftG
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {skip stop next : Usize} {after : FnLift} {nextRow : ssa.SsaBlock} {instruction : ssa.SsaInstr}
-    {kind : ssa.lift.ArithmeticOp} {dst lhs rhs : ssa.ValId} {args : alloc.vec.Vec ssa.ValId}
+    {kind : ssa.lift.ArithmeticOp} {dst lhs rhs : ssa.ValId}
     (stopAt : site.state.bend.val[site.block.val]? = some stop) (within : site.bytecode < stop)
     (dispatch : FnLift.lift_instr site.state site.lifted.input site.bytecode site.block = ok (.Ok skip, after))
     (step : next.val = site.bytecode.val + 1 + skip.val) (active : after.cur = some site.current)
     (nextAt : after.blocks.val[site.current.val]? = some nextRow)
     (appended : nextRow.instrs.val = site.prefixRow.instrs.val ++ [instruction])
-    (shape : instruction = LiftControl.arithmeticInstr dst lhs rhs kind) (arguments : args.val = [lhs, rhs]) (typed : site.fn.val_types.val[dst.val]? = some .Term)
+    (shape : instruction = LiftControl.arithmeticInstr dst lhs rhs kind) (typed : site.fn.val_types.val[dst.val]? = some .Term)
     {src : List FullBeam.Src} {sourceDst : Nat} {left right : Int}
     (sourceAt : source.fetch s.frame.point =
       some (.reference (.exec (LiftControl.arithmeticPrim kind) src [sourceDst])))
@@ -143,7 +143,8 @@ theorem FramePlacement.arithmetic_step {runtime : Runtime World} {source : LiftG
     (site.appended_fetch projected unique fits stopAt within dispatch nextAt appended
       (by rw [shape]; cases kind <;> rfl)
       (LiftControl.arithmetic_projection site.fn site.base site.entry.params.val (CoreToFullSsa.programLink core)
-        dst lhs rhs 0#u32 0#u32 args kind instruction (shape ▸ arithmetic_bif arguments kind) arguments typed))
+        dst lhs rhs 0#u32 0#u32 (alloc.vec.Vec.from [lhs, rhs] (by scalar_tac)) kind instruction
+        (shape ▸ arithmetic_bif rfl kind) rfl typed))
     sourceRead targetRead
     ⟨site.advance stopAt within dispatch step active nextAt sourcePc rfl
       (by simp [State.advance, State.atPc, State.withRegs, appended]) registers registerWidth handlers⟩
@@ -176,5 +177,131 @@ theorem FramePlacement.small_literal_step {runtime : Runtime World} {source : Li
       (CoreToFullSsa.instr_term_small typed))
     ⟨site.advance stopAt within dispatch step active nextAt sourcePc rfl
       (by simp [State.advance, State.atPc, State.withRegs, appended]) registers registerWidth handlers⟩
+
+/-- A production jump edge enters the destination block with its initial
+compiler state. The edge passes the current binding of every parameter
+register, and the target writes those values to the parameter slots, so the
+unchanged source registers agree with the new target registers. -/
+theorem block_entry_registers {state blockIn : FnLift} {start : FnLift × Usize} {input : LiftInput}
+    {dest index : Usize} {arguments : alloc.vec.Vec ssa.ValId} {entry : List ssa.ValId}
+    {source target written : RegFile} {id : U32} {row : ssa.SsaBlock} {slots : alloc.vec.Vec U32}
+    (current : LiftFrame.RegistersAgree state entry source target)
+    (edge : FnLift.edge_args state input dest none index = ok (.Ok arguments))
+    (started : LiftLiteral.BlockStarts blockIn dest start)
+    (numbered : blockIn.ssa_of.val[dest.val]? = some id) (atRow : blockIn.blocks.val[id.val]? = some row)
+    (atSlots : blockIn.param_regs.val[dest.val]? = some slots) (distinct : slots.val.Nodup)
+    (sameSlots : state.param_regs.val[dest.val]? = some slots) (sameLayout : blockIn.lay = state.lay)
+    (writes : ∀ (k : Nat) parameter argument, row.params.val[k]? = some parameter →
+      arguments.val[k]? = some argument →
+      written (CoreToFullSsa.slot entry parameter) = target (CoreToFullSsa.slot entry argument)) :
+    LiftFrame.RegistersAgree start.1 entry source written := by
+  obtain ⟨layout, _, reverse⟩ := LiftLiteral.block_start_registers started numbered atRow atSlots distinct
+  obtain ⟨registers, recorded, width, bound⟩ := LiftCfgSim.lifted_edge_arguments edge
+  obtain rfl := Option.some.inj (recorded.symm.trans sameSlots)
+  have through (position : Nat) (parameter : ssa.ValId)
+      (found : start.1.regs.val[position]? = some (some parameter)) :
+      ∃ argument, state.regs.val[position]? = some (some argument) ∧
+        written (CoreToFullSsa.slot entry parameter) = target (CoreToFullSsa.slot entry argument) := by
+    obtain ⟨k, slot, rfl, slotAt, parameterAt⟩ := reverse position parameter found
+    have inside : k < arguments.val.length := by
+      rw [width]
+      exact (List.getElem?_eq_some_iff.mp slotAt).1
+    obtain ⟨argument, argumentAt⟩ : ∃ argument, arguments.val[k]? = some argument :=
+      ⟨_, List.getElem?_eq_getElem inside⟩
+    exact ⟨argument, bound k slot argument slotAt argumentAt, writes k parameter argument parameterAt argumentAt⟩
+  unfold LiftFrame.RegistersAgree
+  rw [layout, sameLayout]
+  constructor
+  · intro i inside parameter found
+    obtain ⟨argument, before, moved⟩ := through i parameter found
+    rw [moved]
+    exact current.1 i inside argument before
+  · intro i inside parameter found
+    obtain ⟨argument, before, moved⟩ := through _ parameter found
+    rw [moved]
+    exact current.2 i inside argument before
+
+private theorem foldl_write_other {pairs : List (Nat × FullVal)} {regs : RegFile} {slot : Nat}
+    (absent : slot ∉ pairs.map Prod.fst) :
+    pairs.foldl (fun rs (slot, value) => rs.write slot value) regs slot = regs slot := by
+  induction pairs generalizing regs with
+  | nil => rfl
+  | cons head rest ih =>
+    simp only [List.map_cons, List.mem_cons, not_or] at absent
+    simp only [List.foldl_cons]
+    rw [ih absent.2]
+    simp [RegFile.write, Ne.symm absent.1]
+
+private theorem foldl_write_at {pairs : List (Nat × FullVal)} {regs : RegFile}
+    (distinct : (pairs.map Prod.fst).Nodup) {k slot : Nat} {value : FullVal}
+    (found : pairs[k]? = some (slot, value)) :
+    pairs.foldl (fun rs (slot, value) => rs.write slot value) regs slot = some value := by
+  induction pairs generalizing regs k with
+  | nil => cases found
+  | cons head rest ih =>
+    simp only [List.map_cons, List.nodup_cons] at distinct
+    simp only [List.foldl_cons]
+    rcases k with _ | k
+    · obtain rfl := Option.some.inj found
+      rw [foldl_write_other distinct.1]
+      simp [RegFile.write]
+    · exact ih distinct.2 found
+
+private theorem edge_reads {edges : List (Nat × FullSsa.Operand)} {regs : RegFile}
+    {values : List (Nat × FullVal)}
+    (read : edges.mapM (fun (slot, value) => (value.read regs).map (slot, ·)) = some values) :
+    values.map Prod.fst = edges.map Prod.fst ∧
+      ∀ (k slot : Nat) operand, edges[k]? = some (slot, operand) →
+        ∃ value, operand.read regs = some value ∧ values[k]? = some (slot, value) := by
+  induction edges generalizing values with
+  | nil =>
+    simp only [List.mapM_nil, Option.pure_def, Option.some.injEq] at read
+    subst values
+    exact ⟨rfl, fun _ _ _ found => nomatch found⟩
+  | cons head rest ih =>
+    obtain ⟨slot, operand⟩ := head
+    simp only [List.mapM_cons, Option.bind_eq_bind, Option.pure_def] at read
+    cases first : operand.read regs with
+    | none => simp [first] at read
+    | some value =>
+      cases tail : rest.mapM (fun (slot, value) => (value.read regs).map (slot, ·)) with
+      | none => simp [first, tail] at read
+      | some others =>
+        simp only [first, tail, Option.map_some, Option.bind_some, Option.some.injEq] at read
+        subst values
+        obtain ⟨names, later⟩ := ih tail
+        refine ⟨by simp [names], fun k slot' operand' found => ?_⟩
+        rcases k with _ | k
+        · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj found)
+          exact ⟨value, first, rfl⟩
+        · exact later k slot' operand' found
+
+/-- The target of a linked edge writes each destination parameter slot with
+the value its argument had before the edge. -/
+theorem edge_entry_writes {entry params args : List ssa.ValId} {regs : RegFile} {values : List (Nat × FullVal)}
+    (distinct : (params.map (CoreToFullSsa.slot entry)).Nodup) (length : params.length = args.length)
+    (read : ((params.zip args).map fun (dst, arg) => (CoreToFullSsa.slot entry dst, CoreToFullSsa.operand entry arg)).mapM
+      (fun (slot, value) => (value.read regs).map (slot, ·)) = some values) :
+    ∀ (k : Nat) parameter argument, params[k]? = some parameter → args[k]? = some argument →
+      values.foldl (fun rs (slot, value) => rs.write slot value) regs (CoreToFullSsa.slot entry parameter) =
+        regs (CoreToFullSsa.slot entry argument) := by
+  obtain ⟨names, reads⟩ := edge_reads read
+  intro k parameter argument parameterAt argumentAt
+  have paired : ((params.zip args).map fun (dst, arg) =>
+      (CoreToFullSsa.slot entry dst, CoreToFullSsa.operand entry arg))[k]? =
+      some (CoreToFullSsa.slot entry parameter, CoreToFullSsa.operand entry argument) := by
+    simp [List.getElem?_zip_eq_some, parameterAt, argumentAt]
+  obtain ⟨value, operandRead, valueAt⟩ := reads k _ _ paired
+  have unique : (values.map Prod.fst).Nodup := by
+    rw [names, List.map_map]
+    have zipped : (params.zip args).map (Prod.fst ∘ fun (dst, arg) =>
+        (CoreToFullSsa.slot entry dst, CoreToFullSsa.operand entry arg)) =
+        params.map (CoreToFullSsa.slot entry) := by
+      rw [show (Prod.fst ∘ fun (x : ssa.ValId × ssa.ValId) =>
+          (CoreToFullSsa.slot entry x.1, CoreToFullSsa.operand entry x.2)) =
+          CoreToFullSsa.slot entry ∘ Prod.fst from rfl, ← List.map_map, List.map_fst_zip (by omega)]
+    rwa [zipped]
+  rw [foldl_write_at unique valueAt]
+  simpa [CoreToFullSsa.operand, FullSsa.Operand.read] using operandRead.symm
 
 end BeamcProofs.Sim.BeamToSsa.LiftMixed

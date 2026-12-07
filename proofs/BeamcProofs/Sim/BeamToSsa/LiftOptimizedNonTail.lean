@@ -201,7 +201,7 @@ private theorem paired_site (prep : Prepared)
       (t := ssaState (pairedIndex 7)) (caller_placement prep .combine) (LiftSsaExt.program_reference (before_projected _)) (by change [0, 1].Nodup; decide)
       (by change (rawRows true).val.length < _; with_unfolding_all decide) rfl (caller_within .combine)
       (caller_dispatch prep .combine) (next := CallerSite.deallocate.index) rfl rfl rfl rfl (kind := .Add)
-      (dst := 5#u32) (lhs := 1#u32) (rhs := 4#u32) (args := vec [1#u32, 4#u32]) rfl rfl
+      (dst := 5#u32) (lhs := 1#u32) (rhs := 4#u32) rfl
       (by with_unfolding_all rfl)
       (src := [.reg 1024, .reg 0]) (sourceDst := 0) (left := 42) (right := 27) (rows 7 (by decide)) rfl
       (by with_unfolding_all rfl) (by with_unfolding_all rfl) (caller_registers prep .deallocate)

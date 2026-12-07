@@ -291,6 +291,21 @@ private def linked (isCaller : Bool) (prep : Prepared) :
     .emit (infoSchedule isCaller prep) ⟨2#u32, rfl, by with_unfolding_all decide⟩ (lastBlock isCaller prep) rfl,
     echoScheduledRowsNamed⟩
 
+/-- The caller's function entry state, its entry edge into the body block, and
+that block's initial cursor. -/
+def callerEntry (l : LiftInput) : FnLift := scheduled true l
+
+theorem caller_entry_edge (prep : Prepared) :
+    FnLift.edge_args (callerEntry (input prep)) (input prep) 1#usize none 1#usize = ok (.Ok (vec [0#u32])) := by
+  rcases System.Platform.numBits_eq with bits | bits
+  all_goals
+    conv_lhs => cbv
+    with_unfolding_all rfl
+
+theorem caller_body_started (prep : Prepared) :
+    LiftLiteral.BlockStarts (afterInfo true (input prep)) 1#usize (CallerSite.allocate.cursor (input prep), 3#usize) :=
+  started true prep
+
 /-- The caller's production lift. -/
 def callerLift (prep : Prepared) : LiftMixed.LinkedLift (core prep.plan.ctx.atoms.names) caller :=
   linked true prep
