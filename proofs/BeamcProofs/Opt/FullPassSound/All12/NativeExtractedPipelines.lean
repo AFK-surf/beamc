@@ -1,7 +1,7 @@
 import BeamcProofs.Opt.Extracted.RemoveUnreachableDriver
 import BeamcProofs.Opt.FullPassSound.All12.ExtractedStages
 import BeamcProofs.Opt.FullPassSound.All12.NativeRefinement
-import BeamcProofs.Opt.Extracted.MergeBlocksStage
+import BeamcProofs.Opt.FullPassSound.All12.FamilyTables
 
 namespace BeamcProofs.Opt.FullPassSound
 
@@ -96,20 +96,6 @@ theorem beam_bytes_after_multi_stage_extracted_pipeline_to_native
   exact beam_bytes_after_production_pipeline_to_native pipeline passes link bytes runtime validRuntime
     beamModule decoded supported decodedSource selected call process linked valid entry initial
 
-/-- `remove_unreachable` keeps the function header, so a table with each
-function at its own id keeps that property. -/
-theorem remove_unreachable_ids {p q : BeamcCore.Opt.ssa.SsaProgram} {fi : Usize}
-    {f f' : BeamcCore.Opt.ssa.SsaFunction} (run : BeamcCore.Opt.opt.rewrite.remove_unreachable f = ok f')
-    (sourceAt : p.functions.val[fi.val]? = some f) (replace : q = { p with functions := p.functions.set fi f' })
-    (ids : Gvn.FunctionIds p) : Gvn.FunctionIds q := by
-  have sameId : f'.id = f.id := by
-    rcases Opt.Extracted.RemoveUnreachable.production_layout run with same | nonempty
-    · rw [same]
-    · obtain ⟨layout⟩ := nonempty
-      rw [layout.shape]
-  rw [replace]
-  exact Gvn.FunctionIds.set ids sourceAt sameId
-
 /-- The five extracted stages of the full family, as one production
 pipeline. The `merge_blocks` stage takes the arity of the exports that enter
 the merged function from the export table and the external resolver
@@ -192,8 +178,7 @@ theorem full_family_extracted_pipeline
     (ruReplace : p₄ = { p₃ with functions := p₃.functions.set ruIdx ruOut })
     (lower₄ : Opt.Extracted.CoreToFullSsa.program p₄ ext₃ = some mid₄)
     (ruVerified : BeamcCore.Opt.ssa.verify.verify_code ruIn = ok 0#u8)
-    (ruIds : Gvn.FunctionIds p₃)
-    (ruExternal : ∀ n a pc, ext₃ ruIn.mod_atom.val n a = .function pc → False)
+    (ruIds : Gvn.FunctionIds p₃) (tables : ExportRowsArity p₃) (outside : ExternalOutside p₃ ext₃)
     (ruMakeFuns : ∀ graph, BeamcCore.Opt.opt.cfg.all_succs ruIn = ok graph →
       ∀ idx n, (idx, n) ∈ ruIn.blocks.val.flatMap Opt.Extracted.TcoConcrete.blockMakeFuns →
         (∃ b blk, ruIn.blocks.val[b]? = some blk ∧ Opt.Extracted.Reaches graph b ∧
@@ -208,10 +193,7 @@ theorem full_family_extracted_pipeline
     (mbVerified : BeamcCore.Opt.ssa.verify.verify_code mbIn = ok 0#u8)
     (mbFits : Gvn.instructionCount mbIn.blocks.val < 2 ^ 32)
     (mbEdgesFit : ∀ graph, BeamcCore.Opt.ssa.verify.build_segments mbIn = ok graph →
-      graph.slist.val.length < 2 ^ 32)
-    (mbExportArity : ∀ m n a id, (Opt.Extracted.CoreToFullSsa.programLink p₄).exportId m n a = some id →
-      id.val = mbIdx.val → ∀ g, p₄.functions.val[mbIdx.val]? = some g → a = g.param_types.val.length)
-    (mbExternal : ∀ n a pc, ext₃ mbIn.mod_atom.val n a = .function pc → False) :
+      graph.slist.val.length < 2 ^ 32) :
     ProductionPipeline contract source target := by
   let stage₁ : ProductionOptStage contract source mid₁ :=
     .ofEscapeApply contract escapeRun lower₀ lower₁
@@ -227,10 +209,12 @@ theorem full_family_extracted_pipeline
       sinkLinks
   let stage₄ : ProductionOptStage contract mid₃ mid₄ :=
     .ofRemoveUnreachableVerified ruRun ruOriginal ruReplace lower₃ lower₄ ruVerified ruIds
-      ruExternal ruMakeFuns
-  have mbIds : Gvn.FunctionIds p₄ := remove_unreachable_ids ruRun ruOriginal ruReplace ruIds
+      (outside.at ruOriginal) ruMakeFuns
+  have headers := (family_headers ruRun ruOriginal ruReplace mbRun mbOriginal mbReplace mbVerified mbFits).1
+  have mbIds : Gvn.FunctionIds p₄ := headers.ids ruIds
   have mbExported : Gvn.ExportArity p₄ mid₄ mbIn :=
-    Gvn.export_arity_of_table lower₄ mbIds mbOriginal mbVerified mbExportArity mbExternal
+    Gvn.export_arity_of_table lower₄ mbIds mbOriginal mbVerified ((headers.exportRows tables).at mbIdx)
+      ((headers.external outside).at mbOriginal)
   let stage₅ : ProductionOptStage contract mid₄ target :=
     .ofMergeBlocksVerified mbRun mbOriginal mbReplace lower₄ lower₅ mbEntries mbVerified mbFits mbEdgesFit
       mbIds mbExported
@@ -240,9 +224,9 @@ theorem full_family_extracted_pipeline
 extracted stages — projection-invariant (`ofEscapeApply`), `ForwardRewrite`-based
 (`ofSroaClosed`), multi-sweep `Sink` (`ofSinkClosed`), the zero-callback verified
 `remove_unreachable` stage (`ofRemoveUnreachableVerified`), and the verified
-`merge_blocks` stage (`ofMergeBlocksVerified`), which needs only that the
-export rows naming the merged function carry its arity and that the external
-resolver places no function in its module —
+`merge_blocks` stage (`ofMergeBlocksVerified`), whose export conditions
+follow from tables stated once on the program before `remove_unreachable`
+(`ExportRowsArity`, `ExternalOutside`, carried by `family_headers`) —
 directly into `beam_bytes_after_production_pipeline_to_native` for x86-64 /
 AArch64 native ISA finite/infinite trace refinement and soft-realtime preemption
 bounds. -/
@@ -323,8 +307,7 @@ theorem beam_bytes_after_full_family_extracted_pipeline_to_native
     (ruReplace : p₄ = { p₃ with functions := p₃.functions.set ruIdx ruOut })
     (lower₄ : Opt.Extracted.CoreToFullSsa.program p₄ ext₃ = some mid₄)
     (ruVerified : BeamcCore.Opt.ssa.verify.verify_code ruIn = ok 0#u8)
-    (ruIds : Gvn.FunctionIds p₃)
-    (ruExternal : ∀ n a pc, ext₃ ruIn.mod_atom.val n a = .function pc → False)
+    (ruIds : Gvn.FunctionIds p₃) (tables : ExportRowsArity p₃) (outside : ExternalOutside p₃ ext₃)
     (ruMakeFuns : ∀ graph, BeamcCore.Opt.opt.cfg.all_succs ruIn = ok graph →
       ∀ idx n, (idx, n) ∈ ruIn.blocks.val.flatMap Opt.Extracted.TcoConcrete.blockMakeFuns →
         (∃ b blk, ruIn.blocks.val[b]? = some blk ∧ Opt.Extracted.Reaches graph b ∧
@@ -340,9 +323,6 @@ theorem beam_bytes_after_full_family_extracted_pipeline_to_native
     (mbFits : Gvn.instructionCount mbIn.blocks.val < 2 ^ 32)
     (mbEdgesFit : ∀ graph, BeamcCore.Opt.ssa.verify.build_segments mbIn = ok graph →
       graph.slist.val.length < 2 ^ 32)
-    (mbExportArity : ∀ m n a id, (Opt.Extracted.CoreToFullSsa.programLink p₄).exportId m n a = some id →
-      id.val = mbIdx.val → ∀ g, p₄.functions.val[mbIdx.val]? = some g → a = g.param_types.val.length)
-    (mbExternal : ∀ n a pc, ext₃ mbIn.mod_atom.val n a = .function pc → False)
     (passes : List ProgramPass) (link : Linkage) (bytes : Slice U8) (runtime : Runtime World)
     (validRuntime : contract runtime)
     (beamModule : beam.BeamModule) (decoded : beam.decode_module bytes = ok (.Ok beamModule))
@@ -377,8 +357,8 @@ theorem beam_bytes_after_full_family_extracted_pipeline_to_native
     (full_family_extracted_pipeline sroaProg sinkProg escapeRun lower₀ lower₁ hSroaP hSroaQ sroaRun
       lower₂ sroaAtoms sroaSigs sroaExports sroaLinks hSinkBefore hSinkAfter sinkRun lower₃
       sinkAtoms sinkSigs sinkExports sinkLinks ruRun ruOriginal ruReplace lower₄ ruVerified
-      ruIds ruExternal ruMakeFuns mbRun mbOriginal mbReplace lower₅ mbEntries mbVerified mbFits
-      mbEdgesFit mbExportArity mbExternal)
+      ruIds tables outside ruMakeFuns mbRun mbOriginal mbReplace lower₅ mbEntries mbVerified mbFits
+      mbEdgesFit)
     passes link bytes runtime validRuntime
     beamModule decoded supported decodedSource selected call process linked valid entry initial
 
