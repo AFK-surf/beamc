@@ -17,6 +17,8 @@
 //! slices the BIF traps (yields and is re-entered with the same arguments), so a long match
 //! list never holds a scheduler for more than one slice.
 
+mod pcre;
+
 use crate::bif::{BifResult, Exc};
 use crate::heap;
 use crate::nif::builtin::MagicRef;
@@ -57,6 +59,16 @@ struct Flags {
     unicode: bool,
     anchored: bool,
     no_auto_capture: bool,
+    dupnames: bool,
+    dollar_endonly: bool,
+    ucp: bool,
+    firstline: bool,
+    never_utf: bool,
+    bsr_anycrlf: bool,
+    newline: pcre::Newline,
+    /// Run options that change what `^` / `$` may match (a pattern variant is compiled).
+    notbol: bool,
+    noteol: bool,
 }
 
 impl Flags {
@@ -70,6 +82,7 @@ impl Flags {
             | (self.anchored as u8) << 6
             | (self.no_auto_capture as u8) << 7
     }
+    /// Flags of a pattern term written by an earlier beamrt (first eight options only).
     fn from_bits(b: u8) -> Flags {
         Flags {
             caseless: b & 1 != 0,
@@ -80,6 +93,7 @@ impl Flags {
             unicode: b & 32 != 0,
             anchored: b & 64 != 0,
             no_auto_capture: b & 128 != 0,
+            ..Flags::default()
         }
     }
     /// Applies one compile option; `Ok(false)` if `o` is not a compile option.
@@ -94,14 +108,50 @@ impl Flags {
                 "unicode" => self.unicode = true,
                 "anchored" => self.anchored = true,
                 "no_auto_capture" => self.no_auto_capture = true,
-                // Accepted, no effect on this engine (or PCRE defaults it already has).
-                "never_utf" | "ucp" | "dollar_endonly" | "firstline" | "dupnames"
-                | "no_start_optimize" | "bsr_anycrlf" | "bsr_unicode" | "optimize" => {}
+                "dupnames" => self.dupnames = true,
+                "dollar_endonly" => self.dollar_endonly = true,
+                "ucp" => self.ucp = true,
+                "firstline" => self.firstline = true,
+                "never_utf" => self.never_utf = true,
+                "bsr_anycrlf" => self.bsr_anycrlf = true,
+                "bsr_unicode" => self.bsr_anycrlf = false,
+                // Optimisation hints with no effect on the result.
+                "no_start_optimize" | "optimize" => {}
                 _ => return Ok(false),
             }
             return Ok(true);
         }
-        Ok(o.is_tuple() && o.tuple_elems().len() == 2 && o.tuple_elems()[0] == a("newline"))
+        if o.is_tuple() && o.tuple_elems().len() == 2 && o.tuple_elems()[0] == a("newline") {
+            self.newline = match atom_name(o.tuple_elems()[1]) {
+                "lf" => pcre::Newline::Lf,
+                "cr" => pcre::Newline::Cr,
+                "crlf" => pcre::Newline::CrLf,
+                "anycrlf" => pcre::Newline::AnyCrLf,
+                "any" => pcre::Newline::Any,
+                "nul" => pcre::Newline::Nul,
+                _ => return Err(Exc::badarg()),
+            };
+            return Ok(true);
+        }
+        Ok(false)
+    }
+    fn pcre_options(&self) -> pcre::Options {
+        pcre::Options {
+            caseless: self.caseless,
+            multiline: self.multiline,
+            dotall: self.dotall,
+            extended: self.extended,
+            ungreedy: self.ungreedy,
+            unicode: self.unicode,
+            no_auto_capture: self.no_auto_capture,
+            dupnames: self.dupnames,
+            dollar_endonly: self.dollar_endonly,
+            ucp: self.ucp,
+            newline: self.newline,
+            bsr_anycrlf: self.bsr_anycrlf,
+            notbol: self.notbol,
+            noteol: self.noteol,
+        }
     }
 }
 
@@ -113,13 +163,38 @@ enum Engine {
 struct Compiled {
     engine: Engine,
     flags: Flags,
-    /// Capture groups (without group 0).
+    /// PCRE capture groups (without group 0).
     groups: usize,
+    /// `(name, PCRE group)` sorted by name (a name repeats with `dupnames`).
     names: Vec<(Vec<u8>, usize)>,
+    /// `group_map[n]` = engine groups carrying PCRE group `n` (several after a branch
+    /// reset or with duplicate names; the one that participated wins).
+    group_map: Vec<Vec<usize>>,
+    /// Engine capture groups (without group 0 and the final-newline group).
+    engine_groups: usize,
     final_newline: bool,
+    /// Pattern source (to compile `anchored` / `notbol` / `noteol` run-time variants).
+    src: Vec<u8>,
+    /// Backtracking-engine text of the pattern.
+    fancy_text: String,
+    /// `\G(?:pattern)(?!\G)`: PCRE's NOTEMPTY_ATSTART|ANCHORED retry after an empty global
+    /// match, built on first use (`None` when it does not compile).
+    retry: OnceLock<Option<fancy_regex::Regex>>,
 }
 
-type PatternBucket = HashMap<Vec<u8>, Arc<Compiled>>;
+impl Compiled {
+    /// Group names in sorted order, each once (names repeat under `dupnames`).
+    fn distinct_names(&self) -> impl Iterator<Item = &[u8]> {
+        self.names
+            .iter()
+            .enumerate()
+            .filter(|(i, (n, _))| *i == 0 || self.names[i - 1].0 != *n)
+            .map(|(_, (n, _))| n.as_slice())
+    }
+}
+
+/// Compiled patterns by source; one source may be compiled under several flag sets.
+type PatternBucket = HashMap<Vec<u8>, Vec<(Flags, Arc<Compiled>)>>;
 
 struct PatternCache {
     buckets: [Option<PatternBucket>; 256],
@@ -136,327 +211,79 @@ fn cache() -> &'static Mutex<PatternCache> {
     })
 }
 
-/// Pattern text for the `regex` crate: the compile flags as inline flags, PCRE's `\Q...\E`
-/// quoting and `\h`/`\H` rewritten; without `unicode` every non-ASCII pattern byte becomes
-/// `\xNN` (one latin-1 subject byte), with `unicode` the source must be UTF-8.
-fn translate(src: &[u8], f: &Flags) -> Result<(String, bool), String> {
-    let mut out = String::with_capacity(src.len() + 16);
-    for (on, flag) in [
-        (f.caseless, "(?i)"),
-        (f.multiline, "(?m)"),
-        (f.dotall, "(?s)"),
-        (f.extended, "(?x)"),
-        (f.ungreedy, "(?U)"),
-    ] {
-        if on {
-            out.push_str(flag);
-        }
-    }
-    let chars: Vec<char> = if f.unicode {
-        std::str::from_utf8(src)
-            .map_err(|_| "invalid UTF-8 string".to_string())?
-            .chars()
-            .collect()
-    } else {
-        src.iter().map(|&b| b as char).collect()
-    };
-    let push = |out: &mut String, c: char, literal: bool| {
-        let escape_byte = !f.unicode && !c.is_ascii();
-        let quoted_meta = literal && c.is_ascii() && !c.is_ascii_alphanumeric() && c != '_';
-        if escape_byte || quoted_meta {
-            out.push_str(&format!("\\x{:02X}", c as u32));
-        } else {
-            out.push(c);
-        }
-    };
-    let mut i = 0;
-    let mut class_start = None;
-    let mut extended = f.extended;
-    let mut groups = Vec::new();
-    let mut final_newline = false;
-    while i < chars.len() {
-        let c = chars[i];
-        if c == '\\' && i + 1 < chars.len() {
-            match chars[i + 1] {
-                'Q' => {
-                    let mut j = i + 2;
-                    while j < chars.len() && !(chars[j] == '\\' && chars.get(j + 1) == Some(&'E')) {
-                        push(&mut out, chars[j], true);
-                        j += 1;
-                    }
-                    i = (j + 2).min(chars.len().max(j));
-                    continue;
-                }
-                'E' => {}
-                // `\k'name'` / `\k{name}` back-references: `\k<name>` for the engine.
-                'k' if matches!(chars.get(i + 2), Some('\'') | Some('{')) => {
-                    let close = if chars[i + 2] == '\'' { '\'' } else { '}' };
-                    if let Some(len) = chars[i + 3..].iter().position(|&ch| ch == close) {
-                        out.push_str("\\k<");
-                        out.extend(&chars[i + 3..i + 3 + len]);
-                        out.push('>');
-                        i += 3 + len + 1;
-                        continue;
-                    }
-                    out.push_str("\\k");
-                }
-                'h' => out.push_str("[ \\t]"),
-                'H' => out.push_str("[^ \\t]"),
-                'Z' if class_start.is_none() && groups.is_empty() && i + 2 == chars.len() => {
-                    // A terminal PCRE assertion also matches before the final LF.
-                    // Record that LF separately so its bytes stay outside the match.
-                    out.push_str("(\\n?)\\z");
-                    final_newline = true;
-                }
-                n => {
-                    out.push('\\');
-                    push(&mut out, n, false);
-                }
-            }
-            i += 2;
-            continue;
-        }
-        if let Some(start) = class_start {
-            if c == '[' {
-                if let Some(len) = posix_class_len(&chars[i..]) {
-                    out.extend(&chars[i..i + len]);
-                    i += len;
-                    continue;
-                }
-                // PCRE treats an opening bracket inside a class as a literal.
-                out.push('\\');
-            } else if c == ']' {
-                if i == start {
-                    out.push('\\');
-                } else {
-                    class_start = None;
-                }
-            }
-        } else if c == '[' {
-            class_start = Some(i + 1 + usize::from(chars.get(i + 1) == Some(&'^')));
-        } else if c == '#' && extended {
-            while i < chars.len() && chars[i] != '\n' {
-                push(&mut out, chars[i], false);
-                i += 1;
-            }
-            continue;
-        } else if c == '(' {
-            // PCRE's Perl-style `(?'name'...)` named group: the regex engine only knows
-            // `(?<name>...)`.
-            if let Some(name_len) = quoted_group_name(&chars[i..]) {
-                groups.push(extended);
-                out.push_str("(?<");
-                out.extend(&chars[i + 3..i + 3 + name_len]);
-                out.push('>');
-                i += 3 + name_len + 1;
-                continue;
-            }
-            if let Some((len, scoped, mode)) = inline_extended(&chars[i..], extended) {
-                if scoped {
-                    groups.push(extended);
-                }
-                extended = mode;
-                out.extend(&chars[i..i + len]);
-                i += len;
-                continue;
-            }
-            groups.push(extended);
-        } else if c == ')' {
-            extended = groups.pop().unwrap_or(extended);
-        }
-        push(&mut out, c, false);
-        i += 1;
-    }
-    Ok((out, final_newline))
-}
-
-/// Length of `name` when `chars` starts with a PCRE `(?'name'` group opener.
-fn quoted_group_name(chars: &[char]) -> Option<usize> {
-    if chars.len() < 4 || chars[..3] != ['(', '?', '\''] {
-        return None;
-    }
-    let len = chars[3..].iter().position(|&c| c == '\'')?;
-    let name = &chars[3..3 + len];
-    let valid = !name.is_empty()
-        && !name[0].is_ascii_digit()
-        && name.iter().all(|c| c.is_ascii_alphanumeric() || *c == '_');
-    valid.then_some(len)
-}
-
-// An inline flag group can change extended mode for its own subexpression or
-// for the rest of the enclosing group. Brackets inside its comments are text.
-fn inline_extended(chars: &[char], mut extended: bool) -> Option<(usize, bool, bool)> {
-    if !chars.starts_with(&['(', '?']) {
-        return None;
-    }
-    let mut enable = true;
-    for (i, flag) in chars.iter().enumerate().skip(2) {
-        match flag {
-            'x' => extended = enable,
-            '-' => enable = false,
-            'i' | 'm' | 's' | 'U' | 'u' | 'R' => {}
-            ':' | ')' if i > 2 => return Some((i + 1, *flag == ':', extended)),
-            _ => return None,
-        }
-    }
-    None
-}
-
-fn posix_class_len(chars: &[char]) -> Option<usize> {
-    if !chars.starts_with(&['[', ':']) {
-        return None;
-    }
-    let start = 2 + usize::from(chars.get(2) == Some(&'^'));
-    let len = chars[start..]
-        .iter()
-        .position(|c| !c.is_ascii_alphabetic())?;
-    let end = start + len;
-    (len > 0 && chars.get(end..end + 2) == Some(&[':', ']'])).then_some(end + 2)
-}
-
-/// `fancy-regex` does not support `(?-u)` on UTF-8 strings; in latin-1 mode
-/// (`!flags.unicode`), rewrite PCRE ASCII character-class shorthands so non-ASCII
-/// bytes mapped to U+0080..=U+00FF do not match Unicode `\w`, `\d`, or `\s`.
-fn ascii_classes_for_fancy(pat: &str, init_extended: bool) -> String {
-    let chars: Vec<char> = pat.chars().collect();
-    let mut out = String::with_capacity(pat.len() + 32);
-    let mut i = 0;
-    let mut class_start: Option<usize> = None;
-    let mut extended = init_extended;
-    let mut groups: Vec<bool> = Vec::new();
-    while i < chars.len() {
-        let c = chars[i];
-        if c == '\\' && i + 1 < chars.len() {
-            let next = chars[i + 1];
-            let repl = if class_start.is_some() {
-                match next {
-                    'w' => Some("0-9A-Za-z_"),
-                    'W' => Some(r"\x00-\x2F\x3A-\x40\x5B-\x5E\x60\x7B-\xFF"),
-                    'd' => Some("0-9"),
-                    'D' => Some(r"\x00-\x2F\x3A-\xFF"),
-                    's' => Some(r" \t\n\x0C\r"),
-                    'S' => Some(r"\x00-\x08\x0E-\x1F\x21-\xFF"),
-                    _ => None,
-                }
-            } else {
-                match next {
-                    'w' => Some("[0-9A-Za-z_]"),
-                    'W' => Some("[^0-9A-Za-z_]"),
-                    'd' => Some("[0-9]"),
-                    'D' => Some("[^0-9]"),
-                    's' => Some(r"[ \t\n\x0C\r]"),
-                    'S' => Some(r"[^ \t\n\x0C\r]"),
-                    _ => None,
-                }
-            };
-            if let Some(r) = repl {
-                out.push_str(r);
-            } else {
-                out.push('\\');
-                out.push(next);
-            }
-            i += 2;
-            continue;
-        }
-        if let Some(start) = class_start {
-            if c == '[' {
-                if let Some(len) = posix_class_len(&chars[i..]) {
-                    out.extend(&chars[i..i + len]);
-                    i += len;
-                    continue;
-                }
-            } else if c == ']' && i != start {
-                class_start = None;
-            }
-        } else if c == '[' {
-            class_start = Some(i + 1 + usize::from(chars.get(i + 1) == Some(&'^')));
-        } else if c == '#' && extended {
-            while i < chars.len() && chars[i] != '\n' {
-                out.push(chars[i]);
-                i += 1;
-            }
-            continue;
-        } else if c == '(' {
-            if let Some((len, scoped, mode)) = inline_extended(&chars[i..], extended) {
-                if scoped {
-                    groups.push(extended);
-                }
-                extended = mode;
-                out.extend(&chars[i..i + len]);
-                i += len;
-                continue;
-            }
-            groups.push(extended);
-        } else if c == ')' {
-            extended = groups.pop().unwrap_or(extended);
-        }
-        out.push(c);
-        i += 1;
-    }
-    out
-}
-
-fn compile_src(src: &[u8], flags: Flags) -> Result<Arc<Compiled>, String> {
+/// Compiles `src` through the PCRE2 front end ([`pcre`]) onto the engines: the
+/// `regex` crate when the emitted pattern only uses what it supports, else
+/// `fancy_regex`. Errors are `(message, offset)` like PCRE2's.
+fn compile_src(src: &[u8], flags: Flags) -> Result<Arc<Compiled>, (String, usize)> {
     let bucket = usize::from(flags.bits());
     if let Some(c) = cache().lock().unwrap_or_else(|e| e.into_inner()).buckets[bucket]
         .as_ref()
         .and_then(|patterns| patterns.get(src))
+        .and_then(|v| v.iter().find(|(f, _)| *f == flags))
     {
-        return Ok(Arc::clone(c));
+        return Ok(Arc::clone(&c.1));
     }
-    let (text, final_newline) = translate(src, &flags)?;
-    let (engine, groups, mut names) = match RegexBuilder::new(&text)
-        .unicode(flags.unicode)
-        .size_limit(64 << 20)
-        .build()
+    if flags.never_utf
+        && (flags.unicode || src.starts_with(b"(*UTF)") || src.starts_with(b"(*UTF8)"))
     {
-        Ok(re) => {
-            let groups = re.captures_len() - 1 - usize::from(final_newline);
-            let names: Vec<_> = re
-                .capture_names()
-                .enumerate()
-                .filter_map(|(i, n)| n.map(|n| (n.as_bytes().to_vec(), i)))
-                .collect();
-            (Engine::Fast(re), groups, names)
+        return Err(("using UTF is disabled by the application".to_string(), 0));
+    }
+    let parsed = pcre::parse(src, flags.pcre_options()).map_err(|e| (e.msg, e.offset))?;
+    let emitted = pcre::emit(&parsed).map_err(|e| (e.msg, e.offset))?;
+    let key = flags;
+    let mut flags = flags;
+    // `(*UTF)` switches the pattern (and its subjects) to UTF-8.
+    flags.unicode = parsed.opts.unicode;
+    let fast = if emitted.needs_fancy {
+        None
+    } else {
+        match RegexBuilder::new(&emitted.text)
+            .unicode(flags.unicode)
+            .size_limit(64 << 20)
+            .build()
+        {
+            Ok(re) => Some(re),
+            Err(regex::Error::CompiledTooBig(_)) => {
+                return Err(("regular expression is too large".to_string(), 0));
+            }
+            Err(_) => None,
         }
-        Err(regex::Error::Syntax(_)) => {
-            let fancy_text = if flags.unicode {
-                Cow::Borrowed(text.as_str())
-            } else {
-                Cow::Owned(ascii_classes_for_fancy(&text, flags.extended))
-            };
-            let re = fancy_regex::RegexBuilder::new(&fancy_text)
+    };
+    let engine = match fast {
+        Some(re) => Engine::Fast(re),
+        None => Engine::Fancy(
+            fancy_regex::RegexBuilder::new(&emitted.fancy_text)
                 .delegate_size_limit(64 << 20)
                 .build()
-                .map_err(|e| format!("{e}"))?;
-            let groups = re.captures_len() - 1 - usize::from(final_newline);
-            let names: Vec<_> = re
-                .capture_names()
-                .enumerate()
-                .filter_map(|(i, n)| n.map(|n| (n.as_bytes().to_vec(), i)))
-                .collect();
-            (Engine::Fancy(re), groups, names)
-        }
-        Err(regex::Error::CompiledTooBig(_)) => {
-            return Err("regular expression is too large".to_string());
-        }
-        Err(_) => return Err("invalid regular expression".to_string()),
+                .map_err(|e| (format!("{e}"), 0))?,
+        ),
     };
+    let mut names: Vec<_> = parsed
+        .names
+        .iter()
+        .map(|(n, i)| (n.as_bytes().to_vec(), *i))
+        .collect();
     names.sort();
     let c = Arc::new(Compiled {
         engine,
         flags,
-        groups,
+        groups: parsed.groups,
         names,
-        final_newline,
+        group_map: emitted.group_map,
+        engine_groups: emitted.engine_groups,
+        final_newline: emitted.final_newline,
+        src: src.to_vec(),
+        fancy_text: emitted.fancy_text.clone(),
+        retry: OnceLock::new(),
     });
     let mut g = cache().lock().unwrap_or_else(|e| e.into_inner());
     // Another scheduler may have compiled the same pattern while we built it.
     if let Some(existing) = g.buckets[bucket]
         .as_ref()
         .and_then(|patterns| patterns.get(src))
+        .and_then(|v| v.iter().find(|(f, _)| *f == key))
     {
-        return Ok(Arc::clone(existing));
+        return Ok(Arc::clone(&existing.1));
     }
     if g.len > 4096 {
         g.buckets.fill_with(|| None);
@@ -464,7 +291,9 @@ fn compile_src(src: &[u8], flags: Flags) -> Result<Arc<Compiled>, String> {
     }
     g.buckets[bucket]
         .get_or_insert_with(HashMap::new)
-        .insert(src.to_vec(), Arc::clone(&c));
+        .entry(src.to_vec())
+        .or_default()
+        .push((key, Arc::clone(&c)));
     g.len += 1;
     Ok(c)
 }
@@ -538,12 +367,33 @@ pub(crate) fn chardata_utf8(t: Eterm, out: &mut Vec<u8>) -> Result<(), Exc> {
 
 /// The compiled pattern of `re` (a compiled pattern or pattern text) with extra compile
 /// options from `opts` (`run`/`replace`/`split` accept compile options too).
-fn pattern(re: Eterm, extra: Flags) -> Result<Arc<Compiled>, Exc> {
-    if let Some(c) = from_mp(re) {
-        return Ok(c);
+fn pattern(re: Eterm, ro: &RunOpts) -> Result<Arc<Compiled>, Exc> {
+    let extra = ro.flags;
+    let c = match from_mp(re) {
+        // A precompiled pattern's mode cannot be switched to Unicode at run time.
+        Some(c) if extra.unicode && !c.flags.unicode => return Err(Exc::badarg()),
+        Some(c) => c,
+        None => {
+            let src = text_bytes(re, extra.unicode)?;
+            compile_src(&src, extra).map_err(|_| Exc::badarg())?
+        }
+    };
+    // A compiled pattern's newline convention and \R meaning cannot be changed at run time.
+    if ro.newline.is_some_and(|nl| nl != c.flags.newline)
+        || ro.bsr_anycrlf.is_some_and(|b| b != c.flags.bsr_anycrlf)
+    {
+        return Err(Exc::badarg());
     }
-    let src = text_bytes(re, extra.unicode)?;
-    compile_src(&src, extra).map_err(|_| Exc::badarg())
+    if (extra.anchored && !c.flags.anchored) || extra.notbol || extra.noteol {
+        let flags = Flags {
+            anchored: c.flags.anchored || extra.anchored,
+            notbol: extra.notbol,
+            noteol: extra.noteol,
+            ..c.flags
+        };
+        return compile_src(&c.src, flags).map_err(|_| Exc::badarg());
+    }
+    Ok(c)
 }
 
 // ------------------------------------------------------------------------------------------
@@ -552,6 +402,50 @@ fn pattern(re: Eterm, extra: Flags) -> Result<Arc<Compiled>, Exc> {
 
 const EXPORT_HEADER: &[u8; 8] = b"re-PCRE2";
 const PCRE2_EXPORT_VERSION: u8 = 1;
+/// Encoding version of beamrt's own encoded section (OTP falls back to the source for any
+/// version it does not know, and so does beamrt).
+const BEAMRT_EXPORT_VERSION: u8 = 0xBE;
+/// Encoded section: magic (big-endian), major (big-endian), minor (little-endian), a
+/// reserved byte, then the pattern source. The layout of the first 8 bytes follows the
+/// PCRE2 serialization header, so tools that patch those fields work on both.
+const ENC_MAGIC: u32 = 0x4245_5245; // "BERE"
+const ENC_MAJOR: u16 = 1;
+const ENC_MINOR: u16 = 0;
+
+fn encode_section(src: &[u8]) -> Vec<u8> {
+    let mut v = Vec::with_capacity(9 + src.len());
+    v.extend_from_slice(&ENC_MAGIC.to_be_bytes());
+    v.extend_from_slice(&ENC_MAJOR.to_be_bytes());
+    v.extend_from_slice(&ENC_MINOR.to_le_bytes());
+    v.push(0);
+    v.extend_from_slice(src);
+    v
+}
+
+/// The source in a section [`encode_section`] wrote with this build's versions.
+fn decode_section(enc: &[u8]) -> Option<&[u8]> {
+    let mut want = Vec::with_capacity(9);
+    want.extend_from_slice(&ENC_MAGIC.to_be_bytes());
+    want.extend_from_slice(&ENC_MAJOR.to_be_bytes());
+    want.extend_from_slice(&ENC_MINOR.to_le_bytes());
+    want.push(0);
+    enc.strip_prefix(want.as_slice())
+}
+
+/// `cause` of a failed `re` BIF call's `error_info` (`erl_stdlib_errors` explains bad
+/// options only when told `badopt`, as ERTS does).
+pub fn error_cause(name: &str, argv: &[Eterm]) -> Option<&'static str> {
+    let bad = match (name, argv) {
+        ("compile", [_, opts]) => compile_flags(*opts).is_err(),
+        ("run", [_, _, opts]) => {
+            let bad = parse_run_opts(*opts, false).is_err();
+            NAMED.with(|c| c.borrow_mut().clear());
+            bad
+        }
+        _ => false,
+    };
+    bad.then_some("badopt")
+}
 
 fn compile_flags(opts: Eterm) -> Result<(Flags, bool), Exc> {
     let mut flags = Flags::default();
@@ -570,14 +464,17 @@ fn compile_flags(opts: Eterm) -> Result<(Flags, bool), Exc> {
 }
 
 fn export_pattern(p: &mut Process, src: &[u8], opts: Eterm, flags: Flags) -> Eterm {
-    // Version 0 asks OTP to compile the original source. The serialized PCRE
-    // section is only used when importer and exporter support the same format.
+    // The encoded section is beamrt's own (an encoding version OTP does not know, so OTP
+    // compiles the source fallback); beamrt uses it when the versions match.
+    let enc = encode_section(src);
     let mut header = [0; 14];
     header[..8].copy_from_slice(EXPORT_HEADER);
+    header[8..12].copy_from_slice(&crate::bif_apps::crc32_update(0, &enc).to_be_bytes());
+    header[12] = BEAMRT_EXPORT_VERSION;
     header[13] = u8::from(flags.unicode);
     let header = heap::make_binary(p, &header);
     let source = heap::make_binary(p, src);
-    let encoded = heap::make_binary(p, &[]);
+    let encoded = heap::make_binary_from_vec(p, enc);
     heap::make_tuple(
         p,
         &[a("re_exported_pattern"), header, source, opts, encoded],
@@ -599,7 +496,8 @@ pub fn import(p: &mut Process, x: &[Eterm]) -> BifResult {
     if header.len() < 14 || !header.starts_with(EXPORT_HEADER) {
         return Err(Exc::badarg());
     }
-    if header[12] == PCRE2_EXPORT_VERSION {
+    let (flags, _) = compile_flags(*opts)?;
+    if header[12] == PCRE2_EXPORT_VERSION || header[12] == BEAMRT_EXPORT_VERSION {
         if !encoded.is_binary() {
             return Err(Exc::badarg());
         }
@@ -608,8 +506,13 @@ pub fn import(p: &mut Process, x: &[Eterm]) -> BifResult {
         if crate::bif_apps::crc32_update(0, &encoded) != checksum {
             return Err(Exc::badarg());
         }
+        if header[12] == BEAMRT_EXPORT_VERSION {
+            if let Some(src) = decode_section(&encoded) {
+                let compiled = compile_src(src, flags).map_err(|_| Exc::badarg())?;
+                return make_mp(p, compiled);
+            }
+        }
     }
-    let (flags, _) = compile_flags(*opts)?;
     let source = text_bytes(*source, flags.unicode)?;
     let compiled = compile_src(&source, flags).map_err(|_| Exc::badarg())?;
     make_mp(p, compiled)
@@ -628,9 +531,9 @@ pub fn compile(p: &mut Process, x: &[Eterm]) -> BifResult {
             };
             Ok(heap::make_tuple(p, &[a("ok"), mp]))
         }
-        Err(msg) => {
+        Err((msg, offset)) => {
             let m = heap::make_charlist(p, &msg);
-            let err = heap::make_tuple(p, &[m, Eterm::small(0)]);
+            let err = heap::make_tuple(p, &[m, Eterm::small(offset as i64)]);
             Ok(heap::make_tuple(p, &[a("error"), err]))
         }
     }
@@ -641,10 +544,10 @@ pub fn inspect(p: &mut Process, x: &[Eterm]) -> BifResult {
         return Err(Exc::badarg());
     }
     let compiled = from_mp(x[0]).ok_or_else(Exc::badarg)?;
-    let names: Vec<_> = compiled
-        .names
+    let distinct: Vec<Vec<u8>> = compiled.distinct_names().map(<[u8]>::to_vec).collect();
+    let names: Vec<_> = distinct
         .iter()
-        .map(|(name, _)| heap::make_binary(p, name))
+        .map(|name| heap::make_binary(p, name))
         .collect();
     let list = heap::make_list(p, &names);
     Ok(heap::make_tuple(p, &[x[1], list]))
@@ -679,6 +582,11 @@ struct RunOpts {
     notempty: bool,
     spec: CapSpec,
     ty: CapType,
+    /// `{newline, NL}` / `bsr_*` given to run: must match the compiled pattern.
+    newline: Option<pcre::Newline>,
+    bsr_anycrlf: Option<bool>,
+    /// `report_errors`: a compile error is returned as `{error, {compile, Err}}`.
+    report_errors: bool,
 }
 
 fn parse_run_opts(opts: Eterm, allow_replace: bool) -> Result<(RunOpts, Vec<Eterm>), Exc> {
@@ -689,20 +597,32 @@ fn parse_run_opts(opts: Eterm, allow_replace: bool) -> Result<(RunOpts, Vec<Eter
         notempty: false,
         spec: CapSpec::All,
         ty: CapType::Index,
+        newline: None,
+        bsr_anycrlf: None,
+        report_errors: false,
     };
     let mut rest = Vec::new();
     if opts.proper_list_len().is_none() {
         return Err(Exc::badarg());
     }
     for o in opts.list_iter() {
+        let before = r.flags;
         if r.flags.apply(o)? {
+            if o.is_tuple() {
+                r.newline = Some(r.flags.newline);
+            } else if matches!(atom_name(o), "bsr_anycrlf" | "bsr_unicode") {
+                r.bsr_anycrlf = Some(r.flags.bsr_anycrlf);
+            }
+            let _ = before;
             continue;
         }
         if o.is_atom() {
             match atom_name(o) {
                 "global" => r.global = true,
                 "notempty" | "notempty_atstart" => r.notempty = true,
-                "notbol" | "noteol" | "report_errors" => {}
+                "notbol" => r.flags.notbol = true,
+                "noteol" => r.flags.noteol = true,
+                "report_errors" => r.report_errors = true,
                 _ => return Err(Exc::badarg()),
             }
             continue;
@@ -772,30 +692,42 @@ thread_local! {
     static NAMED: std::cell::RefCell<Vec<Eterm>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
-/// Group numbers selected by the capture spec (`None` = never set).
-fn groups_of(spec: &CapSpec, c: &Compiled, named: &[Eterm]) -> Vec<Option<usize>> {
+/// Groups selected by the capture spec: for each item, the candidate group numbers
+/// (several for a name shared by groups under `dupnames`: the first one that is set
+/// is reported, as PCRE does; empty = never set).
+fn groups_of(spec: &CapSpec, c: &Compiled, named: &[Eterm]) -> Vec<Vec<usize>> {
+    let by_name = |name: &[u8]| -> Vec<usize> {
+        c.names
+            .iter()
+            .filter(|(k, _)| k.as_slice() == name)
+            .map(|(_, i)| *i)
+            .collect()
+    };
     match spec {
-        CapSpec::All => (0..=c.groups).map(Some).collect(),
-        CapSpec::AllButFirst => (1..=c.groups).map(Some).collect(),
-        CapSpec::First => vec![Some(0)],
+        CapSpec::All => (0..=c.groups).map(|i| vec![i]).collect(),
+        CapSpec::AllButFirst => (1..=c.groups).map(|i| vec![i]).collect(),
+        CapSpec::First => vec![vec![0]],
         CapSpec::None => Vec::new(),
-        CapSpec::AllNames => c.names.iter().map(|(_, i)| Some(*i)).collect(),
+        CapSpec::AllNames => c.distinct_names().map(&by_name).collect(),
         CapSpec::List(v) => {
             let mut names = named.iter();
             v.iter()
                 .map(|g| match g {
-                    Some(i) => Some(*i).filter(|i| *i <= c.groups),
+                    Some(i) if *i <= c.groups => vec![*i],
+                    Some(_) => Vec::new(),
                     None => {
-                        let n = names.next()?;
+                        let Some(n) = names.next() else {
+                            return Vec::new();
+                        };
                         let name = if n.is_atom() {
                             Cow::Borrowed(atom_name(*n).as_bytes())
                         } else {
-                            text_bytes(*n, true).ok()?
+                            match text_bytes(*n, true) {
+                                Ok(t) => t,
+                                Err(_) => return Vec::new(),
+                            }
                         };
-                        c.names
-                            .iter()
-                            .find(|(k, _)| k.as_slice() == name.as_ref())
-                            .map(|(_, i)| *i)
+                        by_name(&name)
                     }
                 })
                 .collect()
@@ -809,10 +741,36 @@ type Match = Vec<Option<(usize, usize)>>;
 /// Finds the next match at or after `pos`; `notempty` forbids an empty match there
 /// (PCRE's retry after an empty global match).
 fn next_match(c: &Compiled, subj: &[u8], pos: usize, notempty: bool) -> Option<Match> {
-    match &c.engine {
+    let m = match &c.engine {
         Engine::Fast(re) => next_match_fast(c, re, subj, pos, notempty),
         Engine::Fancy(re) => next_match_fancy(c, re, subj, pos, notempty),
+    }?;
+    if c.flags.firstline {
+        // PCRE2_FIRSTLINE: the match must start at or before the first newline at or
+        // after the start offset.
+        let limit = subj[pos.min(subj.len())..]
+            .iter()
+            .position(|&b| b == b'\n')
+            .map_or(subj.len(), |i| pos + i);
+        if m[0].is_some_and(|(s, _)| s > limit) {
+            return None;
+        }
     }
+    Some(pcre_groups(c, m))
+}
+
+/// Engine groups (`0..=engine_groups`) -> PCRE groups (`0..=groups`).
+fn pcre_groups(c: &Compiled, engine: Match) -> Match {
+    let mut out = Vec::with_capacity(c.groups + 1);
+    out.push(engine[0]);
+    for copies in c.group_map.iter().skip(1) {
+        out.push(
+            copies
+                .iter()
+                .find_map(|&g| engine.get(g).copied().flatten()),
+        );
+    }
+    out
 }
 
 fn next_match_fast(
@@ -830,7 +788,8 @@ fn next_match_fast(
             return None;
         }
         let end = if c.final_newline {
-            locs.get(c.groups + 1).map_or(m.end(), |(start, _)| start)
+            locs.get(c.engine_groups + 1)
+                .map_or(m.end(), |(start, _)| start)
         } else {
             m.end()
         };
@@ -847,11 +806,28 @@ fn next_match_fast(
         }
         return Some(
             std::iter::once(Some((m.start(), end)))
-                .chain((1..=c.groups).map(|i| locs.get(i)))
+                .chain((1..=c.engine_groups).map(|i| locs.get(i)))
                 .collect(),
         );
     }
     None
+}
+
+/// The match PCRE finds at `pos` with NOTEMPTY_ATSTART|ANCHORED: the most preferred
+/// non-empty match starting there, found by backtracking past the empty one.
+fn retry_nonempty(c: &Compiled, subj: &[u8], pos: usize) -> Option<Match> {
+    let retry = c.retry.get_or_init(|| {
+        fancy_regex::RegexBuilder::new(&format!("\\G(?:{})(?!\\G)", c.fancy_text))
+            .delegate_size_limit(64 << 20)
+            .build()
+            .ok()
+    });
+    let m = match retry {
+        Some(re) => next_match_fancy(c, re, subj, pos, false).map(|m| pcre_groups(c, m)),
+        None => next_match(c, subj, pos, true),
+    }?;
+    // The empty match at `pos` already met `firstline`, so a match there does too.
+    (m[0].map(|g| g.0) == Some(pos)).then_some(m)
 }
 
 fn next_match_fancy(
@@ -874,7 +850,7 @@ fn next_match_fancy(
                 return None;
             }
             let end = if c.final_newline {
-                caps.get(c.groups + 1).map_or(m.end(), |g| g.start())
+                caps.get(c.engine_groups + 1).map_or(m.end(), |g| g.start())
             } else {
                 m.end()
             };
@@ -890,7 +866,7 @@ fn next_match_fancy(
             }
             return Some(
                 std::iter::once(Some((m.start(), end)))
-                    .chain((1..=c.groups).map(|i| caps.get(i).map(|g| (g.start(), g.end()))))
+                    .chain((1..=c.engine_groups).map(|i| caps.get(i).map(|g| (g.start(), g.end()))))
                     .collect(),
             );
         }
@@ -916,7 +892,7 @@ fn next_match_fancy(
             return None;
         }
         let end_u = if c.final_newline {
-            caps.get(c.groups + 1).map_or(m.end(), |g| g.start())
+            caps.get(c.engine_groups + 1).map_or(m.end(), |g| g.start())
         } else {
             m.end()
         };
@@ -931,9 +907,9 @@ fn next_match_fancy(
             }
             continue;
         }
-        let mut groups = Vec::with_capacity(c.groups + 1);
+        let mut groups = Vec::with_capacity(c.engine_groups + 1);
         groups.push(Some((start, end)));
-        for i in 1..=c.groups {
+        for i in 1..=c.engine_groups {
             groups.push(match caps.get(i) {
                 Some(g) => Some((to_byte(g.start())?, to_byte(g.end())?)),
                 None => None,
@@ -976,7 +952,7 @@ fn global_step(c: &Compiled, st: &mut GlobalState, notempty: bool) {
         let m = if st.after_empty {
             // PCRE: after an empty match, try NOTEMPTY_ATSTART|ANCHORED at the same
             // position, else advance one character.
-            match next_match(c, &subj, st.pos, true) {
+            match retry_nonempty(c, &subj, st.pos) {
                 Some(m) if m[0].map(|g| g.0) == Some(st.pos) => Some(m),
                 _ => {
                     if st.pos >= subj.len() {
@@ -1054,11 +1030,28 @@ fn global_all(
     Ok(Some(st))
 }
 
+/// Captured bytes `subj[s..e]` as a binary: a sub-binary of `whole` when the subject was a
+/// binary and the part is not small (OTP returns sub-binaries; the GC may still copy tiny
+/// ones to heap binaries, so those are copied here).
+fn capture_binary(p: &mut Process, whole: Eterm, subj: &[u8], s: usize, e: usize) -> Eterm {
+    const ONHEAP_LIMIT: usize = 64;
+    if e - s > ONHEAP_LIMIT
+        && whole.is_binary()
+        && crate::binary::byte_size(whole) as usize == subj.len()
+    {
+        let (orig, off) = crate::binary::unwrap_root(whole);
+        return heap::make_sub_binary(p, orig, off + s as u64 * 8, (e - s) as u64 * 8);
+    }
+    heap::make_binary(p, &subj[s..e])
+}
+
+#[allow(clippy::too_many_arguments)]
 fn capture_term(
     p: &mut Process,
+    whole: Eterm,
     subj: &[u8],
     m: &Match,
-    groups: &[Option<usize>],
+    groups: &[Vec<usize>],
     spec: &CapSpec,
     ty: CapType,
     unicode: bool,
@@ -1069,7 +1062,7 @@ fn capture_term(
         let last_set = m.iter().rposition(|g| g.is_some()).unwrap_or(0);
         let keep = groups
             .iter()
-            .position(|g| g.is_some_and(|i| i > last_set))
+            .position(|g| g.first().is_some_and(|&i| i > last_set))
             .unwrap_or(groups.len());
         &groups[..keep]
     } else {
@@ -1078,7 +1071,7 @@ fn capture_term(
     let items: Vec<Eterm> = groups
         .iter()
         .map(|g| {
-            let span = g.and_then(|i| m.get(i).copied().flatten());
+            let span = g.iter().find_map(|&i| m.get(i).copied().flatten());
             match (ty, span) {
                 (CapType::Index, Some((s, e))) => {
                     heap::make_tuple(p, &[Eterm::small(s as i64), Eterm::small((e - s) as i64)])
@@ -1086,7 +1079,7 @@ fn capture_term(
                 (CapType::Index, None) => heap::make_tuple(p, &[Eterm::small(-1), Eterm::small(0)]),
                 (CapType::Binary, s) => {
                     let (s, e) = s.unwrap_or((0, 0));
-                    heap::make_binary(p, &subj[s..e])
+                    capture_binary(p, whole, subj, s, e)
                 }
                 (CapType::List, s) => {
                     let (s, e) = s.unwrap_or((0, 0));
@@ -1114,9 +1107,27 @@ pub fn run(p: &mut Process, x: &[Eterm]) -> BifResult {
     NAMED.with(|c| c.borrow_mut().clear());
     let (ro, _) = parse_run_opts(opts, false)?;
     let named: Vec<Eterm> = NAMED.with(|c| std::mem::take(&mut *c.borrow_mut()));
-    let c = pattern(x[1], ro.flags)?;
+    if ro.report_errors && from_mp(x[1]).is_none() {
+        let src = text_bytes(x[1], ro.flags.unicode)?;
+        if let Err((msg, offset)) = compile_src(&src, ro.flags) {
+            let m = heap::make_charlist(p, &msg);
+            let e = heap::make_tuple(p, &[m, Eterm::small(offset as i64)]);
+            let e = heap::make_tuple(p, &[a("compile"), e]);
+            return Ok(heap::make_tuple(p, &[a("error"), e]));
+        }
+    }
+    let c = pattern(x[1], &ro)?;
     let unicode = c.flags.unicode;
     let groups = groups_of(&ro.spec, &c, &named);
+    // `all_names` without named groups captures nothing: like `none`.
+    let ro = if ro.spec == CapSpec::AllNames && c.names.is_empty() {
+        RunOpts {
+            spec: CapSpec::None,
+            ..ro
+        }
+    } else {
+        ro
+    };
     crate::bif::charge(p, 10);
     if ro.global {
         let subj_t = x[0];
@@ -1140,7 +1151,7 @@ pub fn run(p: &mut Process, x: &[Eterm]) -> BifResult {
         let all: Vec<Eterm> = st
             .found
             .iter()
-            .map(|m| capture_term(p, &st.subj, m, &groups, &ro.spec, ro.ty, unicode))
+            .map(|m| capture_term(p, x[0], &st.subj, m, &groups, &ro.spec, ro.ty, unicode))
             .collect();
         let l = heap::make_list(p, &all);
         return Ok(heap::make_tuple(p, &[a("match"), l]));
@@ -1153,7 +1164,7 @@ pub fn run(p: &mut Process, x: &[Eterm]) -> BifResult {
         None => Ok(a("nomatch")),
         Some(_) if ro.spec == CapSpec::None => Ok(a("match")),
         Some(m) => {
-            let t = capture_term(p, &subj, &m, &groups, &ro.spec, ro.ty, unicode);
+            let t = capture_term(p, x[0], &subj, &m, &groups, &ro.spec, ro.ty, unicode);
             Ok(heap::make_tuple(p, &[a("match"), t]))
         }
     }
@@ -1273,7 +1284,7 @@ pub fn replace(p: &mut Process, x: &[Eterm]) -> BifResult {
         return Err(Exc::badarg());
     }
     let ret = ret_of(&rest)?;
-    let c = pattern(x[1], ro.flags)?;
+    let c = pattern(x[1], &ro)?;
     let unicode = c.flags.unicode;
     let tmpl = parse_template(&text_bytes(x[2], unicode)?);
     crate::bif::charge(p, 10);
@@ -1361,7 +1372,7 @@ pub fn split(p: &mut Process, x: &[Eterm]) -> BifResult {
     }
     let (ro, rest) = parse_run_opts(kept, true)?;
     let ret = ret_of(&rest)?;
-    let c = pattern(x[1], ro.flags)?;
+    let c = pattern(x[1], &ro)?;
     let unicode = c.flags.unicode;
     let subj_t = x[0];
     let Some(st) = global_all(
@@ -1443,7 +1454,9 @@ const fn entry(name: &'static str, arity: u8, f: crate::bif::BifFn) -> crate::bi
 
 /// `re:version/0`.
 pub fn version(p: &mut Process, _: &[Eterm]) -> BifResult {
-    Ok(heap::make_binary(p, b"10.45 beamrt-regex"))
+    // The PCRE2 release whose syntax and semantics the front end follows, in
+    // `re:version/0`'s "MAJ.MIN YYYY-MM-DD" form.
+    Ok(heap::make_binary(p, b"10.45 2025-02-05"))
 }
 
 #[cfg(test)]
@@ -1520,14 +1533,140 @@ mod tests {
         let cls = compile_src(br"[\w]+(?==)", Flags::default()).expect("latin1 class");
         assert!(next_match(&cls, b"\xe9=", 0, false).is_none());
         assert_eq!(next_match(&cls, b"ab=", 0, false).unwrap()[0], Some((0, 2)));
-        // With `unicode`, `\w` still matches Unicode word characters via fancy-regex.
+        // As in PCRE, `\w` is ASCII-only even with `unicode` unless `ucp` is given.
         let uni_backref = compile_src(br"(\w+)=\1", flags).expect("unicode backref");
         let uni_subj = "é=é".as_bytes();
+        assert!(next_match(&uni_backref, uni_subj, 0, false).is_none());
+        let ucp = Flags { ucp: true, ..flags };
+        let ucp_backref = compile_src(br"(\w+)=\1", ucp).expect("ucp backref");
         assert_eq!(
-            next_match(&uni_backref, uni_subj, 0, false).unwrap()[0],
+            next_match(&ucp_backref, uni_subj, 0, false).unwrap()[0],
             Some((0, uni_subj.len()))
         );
 
         assert!(compile_src(b"(unclosed", Flags::default()).is_err());
+    }
+
+    /// PCRE semantics through the front end; expectations are OTP 29's results.
+    #[test]
+    fn pcre_front_end_matches_otp() {
+        let nl = |n| Flags {
+            newline: n,
+            ..Flags::default()
+        };
+        let uni = Flags {
+            unicode: true,
+            ..Flags::default()
+        };
+        // (pattern, flags, subject, whole-match span or None for nomatch)
+        type Case<'a> = (&'a [u8], Flags, &'a [u8], Option<(usize, usize)>);
+        let cases: Vec<Case<'_>> = vec![
+            (
+                b"abcd$",
+                nl(pcre::Newline::CrLf),
+                b"abcdABCabcd\r\n",
+                Some((7, 11)),
+            ),
+            (b"abcd$", nl(pcre::Newline::CrLf), b"abcdABCabcd\r", None),
+            (b"abcd$", nl(pcre::Newline::CrLf), b"abcdABCabcd\n", None),
+            (
+                b"abcd$",
+                nl(pcre::Newline::AnyCrLf),
+                b"abcdABCabcd\r",
+                Some((7, 11)),
+            ),
+            (b"abcd$", nl(pcre::Newline::Cr), b"abcdABCabcd\r\n", None),
+            (
+                b"abcd.*D",
+                nl(pcre::Newline::Cr),
+                b"abcdABCabcABC\nD",
+                Some((0, 15)),
+            ),
+            (
+                b"abcd.*D",
+                Flags::default(),
+                b"abcdABCabcABC\rD",
+                Some((0, 15)),
+            ),
+            (b"(abc)\\223", Flags::default(), b"abc\x93", Some((0, 4))),
+            (b"(abc)\\123", Flags::default(), b"abcS", Some((0, 4))),
+            (b"^[A\\8B\\9C]+$", Flags::default(), b"A8B9C", Some((0, 5))),
+            (
+                b"\\((?:[^()]|(?R))*\\)",
+                Flags::default(),
+                b"(a(b)c)",
+                Some((0, 7)),
+            ),
+            (b"(?|(a)|(b))c", Flags::default(), b"bc", Some((0, 2))),
+            (b"\\h\\v", Flags::default(), b" \n", Some((0, 2))),
+            (b"a\\Rb", Flags::default(), b"a\r\nb", Some((0, 4))),
+            (b"\\Ga", Flags::default(), b"a", Some((0, 1))),
+            (
+                b"\\bfoo\\b(?!x)",
+                Flags::default(),
+                b"a foo b",
+                Some((2, 5)),
+            ),
+            (b"\\bfoo\\b(?!x)", uni, b"a foo b", Some((2, 5))),
+            (
+                br"\A\b_((?:__|[\s\S])+?)_\b|^\*((?:\*\*|[\s\S])+?)\*(?!\*)",
+                Flags::default(),
+                b"*em*",
+                Some((0, 4)),
+            ),
+            (b"\\w", uni, "\u{e5}".as_bytes(), None),
+        ];
+        for (pat, flags, subj, want) in cases {
+            let c = compile_src(pat, flags).unwrap_or_else(|e| {
+                panic!("{} failed to compile: {e:?}", String::from_utf8_lossy(pat))
+            });
+            let got = next_match(&c, subj, 0, false).and_then(|m| m[0]);
+            assert_eq!(got, want, "pattern {}", String::from_utf8_lossy(pat));
+        }
+        // After an empty global match PCRE retries non-empty at the same position.
+        let lazy = compile_src(b".*?", Flags::default()).expect("lazy");
+        let mut st = GlobalState {
+            subj: Arc::new(b"abc".to_vec()),
+            pos: 0,
+            after_empty: false,
+            found: Vec::new(),
+            done: false,
+        };
+        global_step(&lazy, &mut st, false);
+        let spans: Vec<_> = st.found.iter().map(|m| m[0]).collect();
+        assert_eq!(
+            spans,
+            [(0, 0), (0, 1), (1, 1), (1, 2), (2, 2), (2, 3), (3, 3)].map(Some)
+        );
+        // PCRE keeps the captures of the final empty loop iteration.
+        let c = compile_src(b"(abc|)+", Flags::default()).expect("empty iteration");
+        let m = next_match(&c, b"abcabcabc", 0, false).expect("match");
+        assert_eq!((m[0], m[1]), (Some((0, 9)), Some((9, 9))));
+        let c = compile_src(b"(a|b)+c", Flags::default()).expect("plain loop");
+        let m = next_match(&c, b"abc", 0, false).expect("match");
+        assert_eq!(m[1], Some((1, 2)));
+        // Subroutine calls restore the caller's captures (PCRE), recursion works.
+        let c = compile_src(b"(a|b)(?1)", Flags::default()).expect("call");
+        let m = next_match(&c, b"ab", 0, false).expect("match");
+        assert_eq!(m[1], Some((0, 1)));
+        // Constructs the engines cannot run like PCRE do not compile.
+        for pat in [
+            &b"\\X"[..],
+            b"a(*SKIP)(*FAIL)|b",
+            b"a(*ACCEPT)b",
+            b"a(?C1)b",
+            b"(?(R)a|b)",
+        ] {
+            assert!(
+                compile_src(pat, Flags::default()).is_err(),
+                "{}",
+                String::from_utf8_lossy(pat)
+            );
+        }
+        // Error offsets point into the pattern.
+        assert_eq!(
+            compile_src(b"ab(c", Flags::default()).err().map(|e| e.0),
+            Some("missing closing parenthesis".to_string())
+        );
     }
 }

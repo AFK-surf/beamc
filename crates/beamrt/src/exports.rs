@@ -1084,7 +1084,7 @@ fn attach_bif_stacktrace(p: &mut Process, entry: &bif::BifEntry, argv: &[Eterm],
         return;
     }
     let err_mod = match (entry.module, entry.name) {
-        ("maps", _) => Some(crate::atom!("erl_stdlib_errors")),
+        ("maps", _) | ("re", _) => Some(crate::atom!("erl_stdlib_errors")),
         (
             "erlang",
             "map_get" | "map_size" | "is_map_key" | "memory" | "spawn_request" | "suspend_process",
@@ -1104,7 +1104,20 @@ fn attach_bif_stacktrace(p: &mut Process, entry: &bif::BifEntry, argv: &[Eterm],
     let m = crate::atom::atom(entry.module);
     let f = crate::atom::atom(entry.name);
     let args_list = heap::make_list(p, argv);
-    let info_map = map::from_pairs(p, &[(crate::atom!("module"), err_mod)]);
+    let cause = match entry.module {
+        "re" => crate::re::error_cause(entry.name, argv),
+        _ => None,
+    };
+    let info_map = match cause {
+        Some(c) => map::from_pairs(
+            p,
+            &[
+                (crate::atom!("cause"), crate::atom::atom(c)),
+                (crate::atom!("module"), err_mod),
+            ],
+        ),
+        None => map::from_pairs(p, &[(crate::atom!("module"), err_mod)]),
+    };
     let info_pair = heap::make_tuple(p, &[crate::atom!("error_info"), info_map]);
     let extra = heap::make_list(p, &[info_pair]);
     let frame = heap::make_tuple(p, &[m, f, args_list, extra]);
