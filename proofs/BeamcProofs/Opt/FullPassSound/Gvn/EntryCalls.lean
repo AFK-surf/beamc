@@ -144,10 +144,9 @@ theorem verified_entry_arity {f : ssa.SsaFunction} (accepted : ssa.verify.verify
 
 /-- The entry parameters of a verified function are distinct, so each has
 its own index as its register. -/
-theorem verified_entry_slot {f : ssa.SsaFunction} (accepted : ssa.verify.verify_code f = ok 0#u8)
+theorem verified_entry_nodup {f : ssa.SsaFunction} (accepted : ssa.verify.verify_code f = ok 0#u8)
     (fits : instructionCount f.blocks.val < 2 ^ 32) {entry : ssa.SsaBlock}
-    (head : f.blocks.val.head? = some entry) {k : Nat} (below : k < entry.params.val.length) :
-    slot entry.params.val (entry.params.val[k]'below) = k := by
+    (head : f.blocks.val.head? = some entry) : entry.params.val.Nodup := by
   have unique := verified_unique_destinations accepted fits
   cases blocks : f.blocks.val with
   | nil => rw [blocks] at head; cases head
@@ -155,13 +154,19 @@ theorem verified_entry_slot {f : ssa.SsaFunction} (accepted : ssa.verify.verify_
     rw [blocks] at head unique
     cases Option.some.inj head
     simp only [List.flatMap_cons, verifierBlockDefinitions] at unique
-    have distinct : entry.params.val.Nodup := (List.nodup_append.mp (List.nodup_append.mp unique).1).1
-    have found : entry.params.val.idxOf? (entry.params.val[k]'below) = some k := by
-      rw [List.idxOf?_eq_some_iff]
-      refine ⟨below, rfl, fun j earlier same => ?_⟩
-      have := (List.Nodup.getElem_inj_iff distinct).mp same
-      omega
-    simp [slot, found]
+    exact (List.nodup_append.mp (List.nodup_append.mp unique).1).1
+
+theorem verified_entry_slot {f : ssa.SsaFunction} (accepted : ssa.verify.verify_code f = ok 0#u8)
+    (fits : instructionCount f.blocks.val < 2 ^ 32) {entry : ssa.SsaBlock}
+    (head : f.blocks.val.head? = some entry) {k : Nat} (below : k < entry.params.val.length) :
+    slot entry.params.val (entry.params.val[k]'below) = k := by
+  have distinct := verified_entry_nodup accepted fits head
+  have found : entry.params.val.idxOf? (entry.params.val[k]'below) = some k := by
+    rw [List.idxOf?_eq_some_iff]
+    refine ⟨below, rfl, fun j earlier same => ?_⟩
+    have := (List.Nodup.getElem_inj_iff distinct).mp same
+    omega
+  simp [slot, found]
 
 end Header
 
