@@ -4,6 +4,11 @@
 -module('Elixir.BeamcCraterExUnitFormatter').
 -behaviour(gen_server).
 
+%% Every failure is recorded (bounded) so large suites can be attributed case by case;
+%% the list is kept newest-first and reversed when reported.
+-define(MAX_FAILURES, 5000).
+-define(MAX_LINE, 1000).
+
 -export([init/1, handle_cast/2, handle_call/3, handle_info/2]).
 
 init(_Opts) ->
@@ -35,14 +40,14 @@ handle_info(_Msg, St) -> {noreply, St}.
 report(St) ->
     case whereis(beamc_crater_main) of
         undefined -> ok;
-        Pid -> Pid ! {beamc_crater_exunit, St}
+        Pid -> Pid ! {beamc_crater_exunit, St#{failures := lists:reverse(maps:get(failures, St))}}
     end.
 
 bump(Key, St) -> maps:update_with(Key, fun(N) -> N + 1 end, St).
 
-note(Test, Reason, #{failures := Fs} = St) when length(Fs) < 8 ->
+note(Test, Reason, #{failures := Fs} = St) when length(Fs) < ?MAX_FAILURES ->
     Line = lists:flatten(io_lib:format("~p.~p: ~0P",
                                        [maps:get(module, Test, '?'), maps:get(name, Test, '?'),
                                         Reason, 12])),
-    St#{failures := Fs ++ [Line]};
+    St#{failures := [string:slice(Line, 0, ?MAX_LINE) | Fs]};
 note(_Test, _Reason, St) -> St.

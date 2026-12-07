@@ -55,7 +55,6 @@ CATEGORIES = ("pass", "beamc_compile_error", "link_error", "undef", "nif_error",
 # tools/otp_suites does), so crypto and public_key are offered by default.
 OTP_APPS = ("kernel", "stdlib", "eunit", "compiler", "crypto", "public_key", "ssl", "asn1",
             "inets", "syntax_tools", "xmerl", "runtime_tools", "sasl", "tools", "os_mon")
-OPTIONAL_OTP_APPS = ()
 # OTP behaviour plumbing entered only through proc_lib/apply (e.g. gen_server:init_it/6
 # spawned by gen:start); kept whole so supervisors and gen_* processes can start.
 OTP_BEHAVIOUR_KEEP = {"gen", "gen_server", "gen_statem", "gen_event", "supervisor",
@@ -282,6 +281,9 @@ def tail(path: Path, n: int = 4000) -> str:
     return data[-n:].decode("utf-8", "replace")
 
 
+# Enough of a run log to hold a CRATER_RESULT line with every failure recorded
+# (the listeners keep up to 5000 failures of at most 1000 characters each).
+RESULT_TAIL = 8 << 20
 RESULT_RE = re.compile(r"^CRATER_RESULT (\{.*\})\s*$", re.M)
 
 
@@ -331,7 +333,11 @@ def classify_run(out: dict, text: str, expected_min: int) -> tuple[str, dict]:
             return "runtime_crash", {}
         return "missing_marker", {}
     c = counts(res)
-    c["failures"] = res.get("failures", [])[:8]
+    c["failures"] = res.get("failures", [])
+    if "test_helper" in res:
+        c["test_helper"] = res["test_helper"]
+    if c["failures"]:
+        c["failure_clusters"] = failure_clusters(c["failures"])
     if "crash" in res:
         c["crash"] = res["crash"]
         crash = str(res["crash"])
@@ -348,6 +354,29 @@ def classify_run(out: dict, text: str, expected_min: int) -> tuple[str, dict]:
     if c["tests_passed"] == 0 or c["tests_passed"] < expected_min:
         return "zero_tests", c
     return "pass", c
+
+
+def failure_clusters(failures: list[str], top: int = 20) -> list[dict]:
+    """Group every recorded failure by its reason (the text after `<test>: `) with
+    numbers, pids, refs and line numbers normalised, so a large suite can be attributed
+    case by case: [{"signature", "count", "example"}], most frequent first."""
+    groups: dict[str, list[str]] = {}
+    for f in failures:
+        _, _, reason = f.partition(": ")
+        key = reason or f
+        for rx, rep in NORMALISE:
+            key = rx.sub(rep, key)
+        groups.setdefault(key[:200], []).append(f.partition(": ")[0])
+    out = [{"signature": k, "count": len(v), "example": v[0]} for k, v in groups.items()]
+    out.sort(key=lambda g: (-g["count"], g["signature"]))
+    return out[:top]
+
+
+def main_cause(cnt: dict) -> str | None:
+    """The most frequent failure reason (without the test name), so packages failing for
+    the same root cause land in the same report cluster."""
+    cl = cnt.get("failure_clusters")
+    return cl[0]["signature"] if cl else None
 
 
 def align_with_otp(cat: str, cnt: dict, otp: dict) -> str:
@@ -687,7 +716,7 @@ def otp_run(prep, tools, log) -> tuple[dict, str]:
         log.unlink()
     out = run([tools.erl, "-noshell", *pa, "-eval", "beamc_crater_entry:main([]), halt(3)."],
               prep["pdir"], log, DEADLINES["otp_run"])
-    return out, tail(log, 200000)
+    return out, tail(log, RESULT_TAIL)
 
 
 def beamc_build_and_run(pkg, prep, tools, beamc: Path, runtime: Path, work: Path, label: str,
@@ -699,7 +728,7 @@ def beamc_build_and_run(pkg, prep, tools, beamc: Path, runtime: Path, work: Path
     exe = bdir / "crater_exe"
     clog = bdir / "compile.log"
     adapters = native_adapters(tools, work.parent)
-    otp_apps = OTP_APPS + tuple(a for a in OPTIONAL_OTP_APPS if a in pkg.get("keep_apps", []))
+    otp_apps = OTP_APPS
     otp_beams = adapters + [b for d in tools.lib_ebins(otp_apps) for b in sorted(d.glob("*.beam"))
                             if b.name not in BEAMC_OMIT]
     # Preloaded erts modules backed by beamrt NIFs/entries (prim_file behind
@@ -754,23 +783,37 @@ def beamc_build_and_run(pkg, prep, tools, beamc: Path, runtime: Path, work: Path
     rlog = bdir / "run.log"
     # code:priv_dir/lib_dir in the executable: OTP apps via the release root, package
     # apps (priv/ NIFs, fixtures) via ERL_LIBS over the build's lib directories.
+    # A manifest `extra_env` wins over the defaults; ERL_LIBS is appended to, not replaced.
     run_env = dict(pkg.get("extra_env", {}))
     if tools.otp_root:
-        run_env["BEAMRT_RELEASE_ROOT"] = tools.otp_root
-    libs = sorted({str(Path(d).parent.parent) for d in prep["app_dirs"]})
-    run_env["ERL_LIBS"] = os.pathsep.join(libs)
+        run_env.setdefault("BEAMRT_RELEASE_ROOT", tools.otp_root)
+    libs = erl_libs(prep["app_dirs"])
+    if run_env.get("ERL_LIBS"):
+        libs = [run_env["ERL_LIBS"], *libs]
+    if libs:
+        run_env["ERL_LIBS"] = os.pathsep.join(libs)
     r = run([exe], prep["pdir"], rlog, DEADLINES["beamc_run"], scrubbed_env(run_env))
-    text = tail(rlog, 200000)
+    text = tail(rlog, RESULT_TAIL)
     cat, cnt = classify_run(r, text, pkg["expected_min_tests"])
     if otp is not None:
         cat = align_with_otp(cat, cnt, otp)
     rec.update({"run_ok": cat == "pass", "run_ms": r["ms"], "peak_rss_kb": r["peak_rss_kb"],
                 "exit": r["rc"], "status": cat, **cnt})
     if cat != "pass":
-        detail = cnt.get("crash") or (cnt.get("failures") or [None])[0] or text
+        detail = cnt.get("crash") or main_cause(cnt) or text
         rec["signature"] = signature(cat, str(detail))
         rec["log_tail"] = text[-1500:]
     return rec
+
+
+def erl_libs(app_dirs) -> list[str]:
+    """Lib roots for ERL_LIBS: only real `<lib>/<app>/ebin` dirs (crater's own staging dirs
+    such as `own_ebin`/`support_ebin` are not apps)."""
+    libs = set()
+    for d in map(Path, app_dirs):
+        if d.name == "ebin" and any(d.glob("*.app")):
+            libs.add(str(d.parent.parent))
+    return sorted(libs)
 
 
 def native_adapters(tools, root: Path) -> list[Path]:
@@ -806,15 +849,35 @@ def run_package(pkg, args, tools, out_dir: Path) -> dict:
     olog = work / "otp.log"
     out, text = otp_run(prep, tools, olog)
     ocat, ocnt = classify_run(out, text, pkg["expected_min_tests"])
+    flaky = None
+    if ocat == "test_fail":
+        # Suites with tight timing (bandit's 100 ms read_timeout, wisp's 10 ms receives)
+        # fail intermittently on a loaded runner. One retry of the truth run; the first
+        # result is kept as evidence, the package is comparable only if the retry passes.
+        flaky = {"tests_failed": ocnt.get("tests_failed"),
+                 "failure_clusters": ocnt.get("failure_clusters", [])}
+        out, text = otp_run(prep, tools, olog)
+        ocat, ocnt = classify_run(out, text, pkg["expected_min_tests"])
     rec["otp"] = {"status": ocat, "run_ms": out["ms"], "peak_rss_kb": out["peak_rss_kb"], **ocnt}
+    if flaky is not None:
+        rec["otp"]["first_attempt"] = flaky
     if ocat != "pass":
         rec["otp"]["signature"] = signature(
-            ocat, str(ocnt.get("crash") or (ocnt.get("failures") or [None])[0] or text))
+            ocat, str(ocnt.get("crash") or main_cause(ocnt) or text))
         rec["otp"]["log_tail"] = text[-1500:]
         n = native_run(pkg, prep["pdir"], tools, work / "native.log")
         rec["native"] = {"rc": n["rc"], "timeout": n["timeout"], "run_ms": n["ms"]}
         rec["status"] = "adapter_fail" if n["rc"] == 0 else "upstream_fail"
         rec["signature"] = rec["otp"]["signature"].replace(ocat, rec["status"], 1)
+        if not (rec["status"] == "adapter_fail" and ocat == "test_fail"):
+            return rec
+        # The generated entry ran on OTP but some tests fail only there: the package stays
+        # adapter_fail (not comparable), yet beamc still runs so its per-test failures can
+        # be read against OTP's instead of leaving the package unmeasured.
+        res = beamc_build_and_run(pkg, prep, tools, Path(args.beamc), Path(args.runtime),
+                                  work, "target", otp=None)
+        rec["target"] = res
+        rec["wall_ms"] = int((time.monotonic() - t0) * 1000)
         return rec
     rec["comparable"] = True
     builds = [("target", Path(args.beamc), Path(args.runtime))]

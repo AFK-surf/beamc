@@ -331,6 +331,28 @@ class AdapterUnitTests(unittest.TestCase):
             (t / "ffi_test.erl").write_text("")
             self.assertEqual(rc.gleam_module_names(t), {"gleam@x@dict_test", "helper", "ffi_test"})
 
+    def test_failure_clusters_count_every_failure(self):
+        fs = [f"'Elixir.T'.'test {i}': [{{error,undef,[{{logger,add_handler_filter,3}}]}}] line {i}"
+              for i in range(600)] + ["m:f/0: {badmatch,<0.12.0>}", "m:g/0: {badmatch,<0.99.0>}"]
+        cl = rc.failure_clusters(fs)
+        self.assertEqual(sum(g["count"] for g in cl), 602)
+        self.assertEqual(cl[0]["count"], 600)
+        self.assertEqual(cl[1]["count"], 2)
+        self.assertEqual(cl[1]["example"], "m:f/0")
+
+    def test_erl_libs_only_real_app_ebins(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            app = d / "_build" / "test" / "lib" / "fx" / "ebin"
+            app.mkdir(parents=True)
+            (app / "fx.app").write_text("{application, fx, []}.\n")
+            staging = d / "work" / "own_ebin"
+            staging.mkdir(parents=True)
+            (staging / "fx.app").write_text("{application, fx, []}.\n")
+            empty = d / "deps" / "x" / "ebin"
+            empty.mkdir(parents=True)
+            self.assertEqual(rc.erl_libs([app, staging, empty]), [str(d / "_build" / "test" / "lib")])
+
     def test_scrubbed_env(self):
         import os
         os.environ["GITHUB_TOKEN"] = "secret"
@@ -383,7 +405,10 @@ EX_APP = {
         end
         """),
     "lib/fx.ex": "defmodule Fx do\n  def add(a, b), do: a + b\nend\n",
-    "test/test_helper.exs": 'Code.require_file("support/helper.exs", __DIR__)\nExUnit.start(exclude: [:slow])\n',
+    # The put_env is a test_helper side effect the suite relies on (replayed by crater).
+    "test/test_helper.exs": ('Code.require_file("support/helper.exs", __DIR__)\n'
+                             'ExUnit.start(exclude: [:slow])\n'
+                             'Application.put_env(:fx, :from_helper, 3)\n'),
     "test/support/helper.exs": "defmodule FxHelper do\n  def three, do: 3\nend\n",
 }
 
@@ -457,6 +482,7 @@ class AntiFalseGreenTests(unittest.TestCase):
               use ExUnit.Case, async: true
               doctest Fx
               test "add", do: assert Fx.add(1, 2) == FxHelper.three()
+              test "helper side effect", do: assert Application.get_env(:fx, :from_helper) == 3
               @tag :slow
               test "excluded by test_helper", do: assert false
               describe "group" do
@@ -467,7 +493,7 @@ class AntiFalseGreenTests(unittest.TestCase):
         good = dict(EX_APP, **{"test/fx_test.exs": tests})
         bad = dict(EX_APP, **{"test/fx_test.exs": tests.replace(
             "end\nend\n", "end\n  test \"bad\", do: assert Fx.add(1, 1) == 3\nend\n")})
-        self.check("elixir", good, bad, 2)
+        self.check("elixir", good, bad, 3)
         empty = dict(EX_APP, **{"test/fx_test.exs": "defmodule FxTest do\n  use ExUnit.Case\nend\n"})
         self.assertEqual(self.outcome("elixir", empty, 1)[0], "zero_tests")
 

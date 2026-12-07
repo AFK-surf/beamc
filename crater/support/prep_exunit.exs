@@ -16,6 +16,52 @@ if File.exists?(helper) do
 end
 ExUnit.configure(autorun: false)
 
+# test_helper.exs also has side effects the suite depends on (Logger.configure/1,
+# :logger handler levels, Application.put_env/3, ensure_all_started/1, ...). Mix runs
+# them before every test run; the closed world cannot evaluate .exs, so its top-level
+# expressions other than module definitions and file loading are compiled into
+# BeamcCraterTestHelper.run/0, which the entry calls before ExUnit.run on both engines.
+skip_form? = fn
+  {:defmodule, _, _} -> true
+  {:defprotocol, _, _} -> true
+  {:defimpl, _, _} -> true
+  {{:., _, [{:__aliases__, _, [:Code]}, f]}, _, _}
+  when f in [:require_file, :compile_file, :eval_file, :load_file] -> true
+  _ -> false
+end
+
+helper_module =
+  if File.exists?(helper) do
+    forms =
+      case Code.string_to_quoted!(File.read!(helper), file: helper) do
+        {:__block__, _, forms} -> forms
+        form -> [form]
+      end
+
+    body = Enum.reject(forms, skip_form?)
+
+    if body == [] do
+      nil
+    else
+      quoted =
+        quote do
+          defmodule BeamcCraterTestHelper do
+            @moduledoc false
+            def run do
+              unquote({:__block__, [], body})
+              :ok
+            end
+          end
+        end
+
+      for {module, binary} <- Code.compile_quoted(quoted, helper) do
+        File.write!(Path.join(outdir, Atom.to_string(module) <> ".beam"), binary)
+      end
+
+      BeamcCraterTestHelper
+    end
+  end
+
 in_memory =
   for {m, path} <- :code.all_loaded(),
       not MapSet.member?(before, m),
@@ -52,6 +98,7 @@ term = %{
   app: app,
   modules: tests,
   exunit_config: config,
+  test_helper_module: helper_module,
   in_memory_helper_modules: Enum.sort(in_memory),
   files: files
 }
