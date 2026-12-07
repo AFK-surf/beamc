@@ -52,6 +52,31 @@ const ACTIVE: u8 = 22;
 const PACKET: u8 = 23;
 const MODE: u8 = 24;
 const LINGER: u8 = 3;
+/// `exit_on_close` (`INET_LOPT_EXITONCLOSE`): on by default, as `desc->exitf` in ERTS.
+const EXIT_ON_CLOSE: u8 = 26;
+
+static NEXT_DRIVER_SERIAL: AtomicU64 = AtomicU64::new(1);
+
+/// The ports to end after an active close with `exit_on_close`, as `(port, driver serial)`:
+/// ended by one long-lived thread, off the driver's locks. `None` if it could not start
+/// (the drivers then only answer as closed ports).
+fn port_exits() -> Option<&'static std::sync::mpsc::Sender<(Eterm, u64)>> {
+    static EXITS: std::sync::OnceLock<Option<std::sync::mpsc::Sender<(Eterm, u64)>>> = std::sync::OnceLock::new();
+    EXITS
+        .get_or_init(|| {
+            let (tx, rx) = std::sync::mpsc::channel::<(Eterm, u64)>();
+            std::thread::Builder::new()
+                .name("inet-exit".into())
+                .spawn(move || {
+                    for (port, serial) in rx {
+                        crate::port::driver_exit(port, serial, Eterm::NORMAL);
+                    }
+                })
+                .ok()
+                .map(|_| tx)
+        })
+        .as_ref()
+}
 const PACKET_SIZE: u8 = 32;
 const LINE_DELIMITER: u8 = 40;
 // Version, reference tag, count, small UTF-8 atom tag and byte count,
@@ -481,6 +506,8 @@ struct State {
     inbuf_pos: usize,
     http_headers: bool,
     eof: bool,
+    /// `{tcp_closed, Port}` was sent (ERTS `TCP_ADDF_CLOSE_SENT`): it is sent once.
+    close_sent: bool,
     recv_stat: Counters,
     distribution: Option<DistributionInput>,
 }
@@ -506,6 +533,9 @@ struct WriteState {
     sendfile: Option<Sendfile>,
     flush_waiters: Vec<Eterm>,
     send_stat: Counters,
+    /// `shutdown(2)` asked for while output was queued: made when the queue empties, as
+    /// ERTS's `TCP_ADDF_PENDING_SHUT_WR` / `_RDWR`, so queued data still goes out first.
+    pending_shutdown: Option<i32>,
 }
 
 enum WriteErrorNotify {
@@ -572,9 +602,14 @@ enum ReadWatchFailure {
 pub(crate) struct Driver {
     port: Eterm,
     protocol: Protocol,
+    /// Unique per driver for the life of the program (port numbers are reused).
+    serial: u64,
     /// Mirrors whether `Interest::Read` is currently armed in persistent mode on Linux so
     /// `WriteState::wants_persistent_write` can decide EPOLLOUT persistence without locking `state`.
     read_persistent: AtomicBool,
+    /// The port ends after an active close with `exit_on_close` (ERTS `driver_exit`); from
+    /// then on it takes no more control requests.
+    exiting: AtomicBool,
     /// Latest desired read-watch id (`0` when disarmed or closed). Written ONLY under `state`;
     /// checked under `read_arm_lock` before invoking `io_poller` read arm/cancel so out-of-order
     /// deferred actions never overwrite a newer arm or re-arm a cancelled/closed socket.
@@ -633,6 +668,8 @@ impl Driver {
             port,
             protocol,
             read_persistent: AtomicBool::new(false),
+            exiting: AtomicBool::new(false),
+            serial: NEXT_DRIVER_SERIAL.fetch_add(1, Ordering::Relaxed),
             read_arm_wanted: AtomicU64::new(0),
             read_arm_lock: Mutex::new(()),
             state: Mutex::new(State {
@@ -653,6 +690,7 @@ impl Driver {
                 inbuf_pos: 0,
                 http_headers: false,
                 eof: false,
+                close_sent: false,
                 recv_stat: Counters::default(),
                 distribution: None,
             }),
@@ -672,6 +710,7 @@ impl Driver {
                 #[cfg(any(target_os = "linux", target_os = "macos"))]
                 sendfile: None,
                 flush_waiters: Vec::new(),
+                pending_shutdown: None,
                 send_stat: Counters::default(),
             }),
         })
@@ -976,6 +1015,13 @@ impl Driver {
         bytes: &[u8],
     ) -> ControlReply {
         let mut out = ControlReply::ok();
+        if self.exiting.load(Ordering::Acquire) {
+            // The port is ending (`driver_exit`): as a request on a closed port.
+            out.clear();
+            out.push(0); // INET_REP_ERROR
+            out.extend_from_slice(b"einval");
+            return out;
+        }
         let result = command
             .checked_sub(CONTROL_MAGIC)
             .ok_or("einval")
@@ -1227,9 +1273,14 @@ impl Driver {
                         && self.protocol == Protocol::Tcp
                         && st.phase == Phase::Connected
                         && active_requested
-                        && !st.eof
                     {
-                        self.pump_read(&mut st, caller_proc);
+                        if st.eof {
+                            // ERTS `inet_set_opts`: activating a socket whose peer closed
+                            // while it was passive sends `{tcp_closed, Port}` now (once).
+                            self.send_closed(&mut st, crate::atom!("tcp_closed"));
+                        } else {
+                            self.pump_read(&mut st, caller_proc);
+                        }
                     }
                     read_watch = if set_active && !active_requested {
                         self.prepare_schedule_read(&mut st)
@@ -1330,7 +1381,18 @@ impl Driver {
                     if !(0..=2).contains(&how) {
                         return Err("einval");
                     }
-                    socket_result(st.fd()?.shutdown(how))?;
+                    let fd = st.fd()?;
+                    let mut wr = self.wr();
+                    if how != libc::SHUT_RD && (!wr.out.is_empty() || wr.sending_file()) {
+                        // ERTS `TCP_REQ_SHUTDOWN`: wait for the queue to empty. A pending
+                        // write-only shutdown is kept over a later read-and-write one.
+                        if wr.pending_shutdown != Some(libc::SHUT_WR) {
+                            wr.pending_shutdown = Some(how);
+                        }
+                    } else {
+                        drop(wr);
+                        socket_result(fd.shutdown(how))?;
+                    }
                 }
                 TCP_SENDFILE => {
                     #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -1999,6 +2061,19 @@ impl Driver {
         flush_batched(&mut batch_owner);
     }
 
+    /// A passive read of a TCP socket that only notes EOF (as `gen_tcp:recv` would see it).
+    #[cfg(test)]
+    fn pump_read_eof_probe(&self, st: &mut State) {
+        let mut byte = [std::mem::MaybeUninit::uninit()];
+        if let Some(fd) = st.fd.as_ref() {
+            if let Ok(b) = fd.recv_into_uninit(&mut byte) {
+                if b.is_empty() {
+                    st.eof = true;
+                }
+            }
+        }
+    }
+
     fn deliver_tcp_slice(
         &self,
         st: &mut State,
@@ -2356,8 +2431,41 @@ impl Driver {
                     heap::make_tuple(f, &[error, self.port, crate::atom::atom(reason)])
                 });
             }
-            scheduler::send_external(st.owner, |f| heap::make_tuple(f, &[closed, self.port]));
-            st.opts.active = Active::No;
+            self.send_closed(st, closed);
+        }
+    }
+
+    pub(crate) fn serial(&self) -> u64 {
+        self.serial
+    }
+
+    /// `{tcp_closed, Port}` (or `udp_closed`) to the owner, once per socket as ERTS's
+    /// `tcp_closed_message` sends it. A TCP port with `exit_on_close` (the default) then
+    /// ends, as `driver_exit(port, 0)` ends it in ERTS: later requests on it fail (`{error,
+    /// einval}`), and its owner gets no `{'EXIT', Port, normal}`, also when trapping exits
+    /// (other linked processes do; see `port::driver_exit`). SSL relies on that: after a `tcp_closed` that came while it was
+    /// passive, it learns of the close from `setopts(Socket, [{active, N}])` failing.
+    fn send_closed(&self, st: &mut State, closed: Eterm) {
+        st.opts.active = Active::No;
+        if self.protocol == Protocol::Tcp {
+            if st.close_sent {
+                return;
+            }
+            st.close_sent = true;
+        }
+        scheduler::send_external(st.owner, |f| heap::make_tuple(f, &[closed, self.port]));
+        let exit_on_close = st.opts.numeric.get(&EXIT_ON_CLOSE).copied().unwrap_or(1) != 0;
+        // A distribution port is ended by its controller (`noconnection`), not here.
+        if self.protocol == Protocol::Tcp
+            && exit_on_close
+            && st.distribution.is_none()
+            && !self.exiting.swap(true, Ordering::AcqRel)
+        {
+            // Ending the port takes this driver's locks, which the caller holds: one shared
+            // thread ends it. Until then the driver answers as a closed port.
+            if let Some(exits) = port_exits() {
+                let _ = exits.send((self.port, self.serial));
+            }
         }
     }
 
@@ -2593,6 +2701,9 @@ impl Driver {
         };
         flush_batched(&mut batch_owner);
         if wr.out.is_empty() && !wr.sending_file() {
+            if let (Some(how), Some(fd)) = (wr.pending_shutdown.take(), wr.fd.as_ref()) {
+                let _ = fd.shutdown(how);
+            }
             for pid in wr.flush_waiters.drain(..) {
                 scheduler::send_external(pid, |f| {
                     heap::make_tuple(f, &[crate::atom!("empty_out_q"), self.port])
@@ -3995,6 +4106,135 @@ mod tests {
         );
 
         drop(peer);
+        driver.close();
+    }
+
+    /// As ERTS's `inet_drv`: `{tcp_closed, Port}` is sent once, also when the peer closed
+    /// while the socket was passive and it is made active later (`inet_set_opts`); with
+    /// `exit_on_close` (the default) the port then ends (`driver_exit`) and takes no more
+    /// requests, so that `ssl`, which waits for `setopts([{active, N}])` to fail after a
+    /// `tcp_closed` it got while passive, learns of the close. Without `exit_on_close` the
+    /// port stays.
+    #[test]
+    fn tcp_closed_is_sent_once_and_ends_the_port_with_exit_on_close() {
+        use std::net::{Shutdown, TcpListener, TcpStream};
+        use std::time::Instant;
+
+        for (pid, exit_on_close) in [(990_321u64, None), (990_322, Some(0u32))] {
+            let owner = crate::scheduler::TestProcGuard::register(pid);
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let peer = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+            let (server, _) = listener.accept().unwrap();
+            server.set_nonblocking(true).unwrap();
+            let fd = Arc::new(SocketFd::from_existing(server.as_raw_fd(), true).unwrap());
+            std::mem::forget(server);
+            // Not in the port table: ending it only marks the driver.
+            let port = Eterm::from_port(pid);
+            let driver = Driver::new(port, owner.pid(), Protocol::Tcp);
+            {
+                let mut st = driver.state();
+                st.fd = Some(Arc::clone(&fd));
+                st.phase = Phase::Connected;
+                driver.wr().fd = Some(fd);
+            }
+            let setopts = |key: u8, value: u32| {
+                let mut bytes = vec![key];
+                bytes.extend(value.to_be_bytes());
+                driver.control_with_proc(Eterm::NIL, None, CONTROL_MAGIC + SETOPTS, &bytes)
+            };
+            if let Some(value) = exit_on_close {
+                assert_eq!(setopts(EXIT_ON_CLOSE, value)[0], 1);
+            }
+            // The peer closes while the socket is passive, and a passive read sees it.
+            peer.shutdown(Shutdown::Write).unwrap();
+            let deadline = Instant::now() + Duration::from_secs(2);
+            loop {
+                let mut st = driver.state();
+                driver.pump_read_eof_probe(&mut st);
+                if st.eof {
+                    break;
+                }
+                drop(st);
+                assert!(Instant::now() < deadline, "no EOF");
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            let messages = || {
+                let p = unsafe { owner.cell.proc_mut() };
+                std::thread::sleep(Duration::from_millis(20));
+                scheduler::fetch_signals(p);
+                let mut tags = Vec::new();
+                while let Some(msg) = p.mbox.peek() {
+                    tags.push(msg.tuple_elems()[0]);
+                    let _ = p.mbox.remove();
+                }
+                tags
+            };
+            assert!(messages().is_empty());
+
+            // Made active: the close is reported now, once.
+            assert_eq!(setopts(ACTIVE, 1)[0], 1);
+            assert_eq!(messages(), [crate::atom!("tcp_closed")]);
+            let reply = setopts(ACTIVE, 1);
+            assert!(messages().is_empty());
+            if exit_on_close.is_none() {
+                // The port is ending: a request fails as on a closed port.
+                assert_eq!(&reply[..], b"\0einval");
+                assert!(driver.exiting.load(Ordering::Acquire));
+            } else {
+                assert_eq!(reply[0], 1);
+                assert!(!driver.exiting.load(Ordering::Acquire));
+            }
+            driver.close();
+        }
+    }
+
+    /// ERTS `TCP_REQ_SHUTDOWN`: a write shutdown asked for while output is queued waits for
+    /// the queue to empty, so the peer gets the data, then EOF (`ssl:shutdown(S, write)`
+    /// right after a send). A read shutdown is made at once.
+    #[test]
+    fn tcp_write_shutdown_waits_for_queued_output() {
+        use std::io::Read;
+        use std::net::{TcpListener, TcpStream};
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut peer = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (server, _) = listener.accept().unwrap();
+        server.set_nonblocking(true).unwrap();
+        let fd = Arc::new(SocketFd::from_existing(server.as_raw_fd(), true).unwrap());
+        std::mem::forget(server);
+        let driver = Driver::new(Eterm::from_port(990_323), Eterm::NIL, Protocol::Tcp);
+        {
+            let mut st = driver.state();
+            st.fd = Some(Arc::clone(&fd));
+            st.phase = Phase::Connected;
+            let mut wr = driver.wr();
+            wr.fd = Some(fd);
+            // Queued, as when the socket was not writable.
+            wr.out.push_back(Write {
+                who: Eterm::NIL,
+                reference: 0,
+                stat_len: 5,
+                data: b"queue".to_vec(),
+                sent: 0,
+                destination: None,
+            });
+        }
+        let reply =
+            driver.control_with_proc(Eterm::NIL, None, CONTROL_MAGIC + TCP_SHUTDOWN, &[1]);
+        assert_eq!(reply[0], 1);
+        assert_eq!(driver.wr().pending_shutdown, Some(libc::SHUT_WR));
+        // Nothing yet: neither the data nor EOF.
+        peer.set_read_timeout(Some(Duration::from_millis(100))).unwrap();
+        let mut buffer = [0; 16];
+        assert!(peer.read(&mut buffer).is_err());
+
+        let notify = driver.pump_write_wr(&mut driver.wr());
+        assert!(notify.is_none());
+        assert_eq!(driver.wr().pending_shutdown, None);
+        peer.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let mut got = Vec::new();
+        peer.read_to_end(&mut got).unwrap();
+        assert_eq!(got, b"queue");
         driver.close();
     }
 
