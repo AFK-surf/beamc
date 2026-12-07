@@ -614,6 +614,15 @@ class CaveatTests(unittest.TestCase):
 
 
 class CommonTestTests(unittest.TestCase):
+    def test_force_rmtree_removes_read_only_dirs(self):
+        with tempfile.TemporaryDirectory() as d:
+            ro = Path(d) / "src" / ".erlang.mk" / "ro"
+            ro.mkdir(parents=True)
+            (ro / "f").write_text("x")
+            ro.chmod(0o555)
+            rc.force_rmtree(Path(d) / "src")
+            self.assertFalse((Path(d) / "src").exists())
+
     def test_suites_fold_into_one_result(self):
         with tempfile.TemporaryDirectory() as d:
             d = Path(d)

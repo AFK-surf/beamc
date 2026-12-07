@@ -575,6 +575,23 @@ def gleam_module_names(test_dir: Path) -> set[str]:
     return names
 
 
+def force_rmtree(path: Path) -> None:
+    """rmtree that also removes read-only directories (erlang.mk's `.erlang.mk/` and
+    fetched deps contain some), so a reused work dir starts clean."""
+    def onexc(func, p, _exc):
+        os.chmod(os.path.dirname(p), 0o755)
+        if os.path.isdir(p) and not os.path.islink(p):
+            os.chmod(p, 0o755)
+        func(p)
+    if path.is_symlink() or path.is_file():
+        path.unlink()
+    elif path.exists():
+        if sys.version_info >= (3, 12):
+            shutil.rmtree(path, onexc=onexc)
+        else:
+            shutil.rmtree(path, onerror=onexc)
+
+
 def prepare(pkg: dict, work: Path, tools: Tools, log: Path, local_src: Path | None = None) -> dict:
     """Fetch + host-compile once; returns the shared input description.
 
@@ -582,7 +599,7 @@ def prepare(pkg: dict, work: Path, tools: Tools, log: Path, local_src: Path | No
     src = work / "src"
     helper_error = None
     if src.exists():
-        shutil.rmtree(src)
+        force_rmtree(src)
     if local_src is not None:
         shutil.copytree(local_src, src)
     else:
@@ -1207,7 +1224,7 @@ def run_package(pkg, args, tools, out_dir: Path) -> dict:
     with_caveats(rec)
     if not args.keep_work:
         for sub in ("src",):
-            shutil.rmtree(work / sub, ignore_errors=True)
+            force_rmtree(work / sub)
     return rec
 
 
