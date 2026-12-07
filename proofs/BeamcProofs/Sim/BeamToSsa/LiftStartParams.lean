@@ -1,4 +1,5 @@
 import BeamcProofs.Sim.BeamToSsa.LiftEmissionSchedule
+import BeamcProofs.Sim.BeamToSsa.LiftAnalysisGrowth
 import BeamcProofs.Sim.BeamToSsa.LiftMixed
 
 /-!
@@ -115,13 +116,7 @@ theorem install_entry {params before : FnLift} {entry : U32} {args : alloc.vec.V
   obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain rfl := Result.ok_injective run
   obtain ⟨inside, _, rfl⟩ := BeamcProofs.Opt.Escape.vidx_mut_ok _ _ _ _ opened
-  have cloneEq : alloc.vec.CloneVec.clone ssa.ValId.Insts.CoreCloneClone args = ok args := by
-    obtain ⟨copy, run, equal⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).mp
-      (Slice.clone_spec (s := args.slice) (clone := ssa.ValId.Insts.CoreCloneClone.clone) (fun _ _ => rfl))
-    subst copy
-    unfold alloc.vec.CloneVec.clone
-    change Std.bind (Slice.clone ssa.ValId.Insts.CoreCloneClone.clone args.slice) _ = _
-    rw [run, bind_ok]
+  have cloneEq := LiftEmissionGrowth.clone_names args
   rw [cloneEq] at cloned
   obtain rfl := Result.ok_injective cloned
   intro next member id named
@@ -331,18 +326,49 @@ theorem lift_all_start_named {state emitted : FnLift} {input : LiftInput}
   obtain ⟨formal, fresh⟩ := entry_parameters initial arguments
   exact ⟨start, entry_jump (entry_schedule (install_entry formal fresh installed) planned) jump, effects, walk⟩
 
+/-- The register names of any state are 32-bit, so every state keeps its own
+growth relation with the widest floor. -/
+private theorem keeps_start (state : FnLift) : LiftEmissionGrowth.Keeps (2 ^ 32) state state := by
+  refine ⟨rfl, le_refl _, .refl _, fun _ id _ => ?_⟩
+  have : id.val < 2 ^ 32 := by scalar_tac
+  exact lt_max_of_lt_left this
+
+private theorem named_of_keeps {floor : Nat} {origin state : FnLift} (start : ParamsBelow origin)
+    (kept : LiftEmissionGrowth.Keeps floor origin state) : ParamsBelow state :=
+  start.grow kept.2.2.1 kept.2.1
+
+/-- The six analysis phases of `lift_function` add no block rows, so the
+analysed state has no unallocated parameter names. -/
+theorem prepared_named {input : LiftInput} {info : ssa.program.FuncInfo} {ready : FnLift}
+    (prepared : LiftFunction.Prepared input info ready) : ParamsBelow ready := by
+  obtain ⟨labels, split, layout, effects, pruned, handlers, _, splitRun, layoutRun, effectsRun, prunedRun,
+    handlerRun, liveRun⟩ := prepared
+  let initial := LiftFunction.initialState input info labels
+  have empty : ParamsBelow initial := fun _ member => by cases member
+  have splitNamed := named_of_keeps empty
+    (LiftEmissionGrowth.Worker.split_blocks initial input (keeps_start initial) _ splitRun).1
+  have layoutNamed : ParamsBelow layout := by
+    have shape := LiftEmissionGrowth.Worker.compute_layout_shape split input _ layoutRun
+    exact ParamsBelow.of_fields splitNamed (by rw [shape]) (by rw [shape])
+  have effectsNamed := named_of_keeps layoutNamed
+    (LiftEmissionGrowth.Worker.compute_effects layout input (keeps_start layout) _ effectsRun).1
+  have prunedNamed := named_of_keeps effectsNamed
+    (LiftEmissionGrowth.Worker.prune_guard_failures effects input (keeps_start effects) _ prunedRun).1
+  have handlersNamed := named_of_keeps prunedNamed
+    (LiftEmissionGrowth.Worker.handler_analysis pruned input (keeps_start pruned) _ handlerRun).1
+  exact named_of_keeps handlersNamed (LiftEmissionGrowth.Worker.liveness handlers (keeps_start handlers) _ liveRun).1
+
 /-- A production lift has a linked schedule whose start numbers every block
-parameter, provided the analysed state does. -/
+parameter. -/
 theorem linked_lift_named {core : ssa.SsaProgram} {f : ssa.SsaFunction}
     {prog : BeamcCore.Lift.beam.BeamProgram} {ctx : BeamcCore.Lift.ssa.program.ProgCtx}
     {lits : Slice ssa.LitNode} {id : ssa.FuncId} {locals : alloc.vec.Vec ssa.LitNode}
     (run : lift_function prog ctx lits id = ok (.Ok (f, locals)))
-    (installed : f ∈ core.functions.val)
-    (prepared : ∀ input info ready, LiftFunction.Prepared input info ready → ParamsBelow ready) :
+    (installed : f ∈ core.functions.val) :
     ∃ lifted : LiftMixed.LinkedLift core f, ParamsBelow lifted.start := by
   obtain ⟨info, m, mc, _, _, _, _, _, _, _, _, _, _, ready, emitted, analysed, all, compact, _, _⟩ :=
     LiftFunction.lift_function_emission run
-  obtain ⟨start, named, effects, schedule⟩ := lift_all_start_named all (prepared _ _ _ analysed)
+  obtain ⟨start, named, effects, schedule⟩ := lift_all_start_named all (prepared_named analysed)
   exact ⟨⟨⟨alloc.vec.Vec.deref ctx.atoms.names, ctx.extra, m, mc, lits⟩,
     ready, emitted, installed, ⟨info, analysed⟩, all, compact, start, effects,
     alloc.vec.Vec.len ready.bstart, schedule⟩, named⟩
