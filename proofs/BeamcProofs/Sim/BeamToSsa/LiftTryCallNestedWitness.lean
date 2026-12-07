@@ -131,7 +131,7 @@ theorem production_nested_unwind_restores_y : ProductionNestedUnwind where
   targetExport := code_export
   sourceEntry := fun _ _ => rfl
   targetEntry := by intro stage value extra; cases stage <;> rfl
-  protectedCall := protected_call
+  protectedCall := linked_protected_call
   middleCall := unprotected_call
   landing := Nested.landing
   reachedFault := reached_fault
