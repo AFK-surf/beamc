@@ -50,10 +50,28 @@
       "tier": "full",
       "repo": "https://github.com/ninenines/cowboy",
       "rev": "f9d36ec5fce3cfecbc7938c418e2149bfa018966",
-      "runner": "eunit",
+      "runner": "ct",
       "weight": 8,
       "expected_min_tests": 1,
-      "has_nif": false
+      "has_nif": false,
+      "skip_tests": [
+        {
+          "test": "static_handler_SUITE",
+          "reason": "its group specification is not supported by tools/otp_suites/beamc_ct_runner.erl"
+        },
+        {
+          "test": "http_perf_SUITE",
+          "reason": "performance runs, not functional tests"
+        },
+        {
+          "test": "ws_perf_SUITE",
+          "reason": "performance runs, not functional tests"
+        },
+        {
+          "test": "ws_autobahn_SUITE",
+          "reason": "needs the Autobahn test suite (docker)"
+        }
+      ]
     },
     {
       "id": "cowlib",
@@ -72,10 +90,20 @@
       "tier": "full",
       "repo": "https://github.com/ninenines/gun",
       "rev": "1eedb8248e84fd25f25b0f63e7bae41b294d00bf",
-      "runner": "eunit",
+      "runner": "ct",
       "weight": 6,
       "expected_min_tests": 1,
-      "has_nif": false
+      "has_nif": false,
+      "skip_tests": [
+        {
+          "test": "rfc6265bis_SUITE",
+          "reason": "needs the WPT cookie test data the Makefile downloads separately"
+        },
+        {
+          "test": "ws_autobahn_SUITE",
+          "reason": "needs the Autobahn test suite (docker)"
+        }
+      ]
     },
     {
       "id": "jose",
@@ -151,10 +179,20 @@
       "tier": "full",
       "repo": "https://github.com/ninenines/ranch",
       "rev": "a3673021a734d1d212a4119153c82bfb6c9c4b93",
-      "runner": "eunit",
+      "runner": "ct",
       "weight": 2,
       "expected_min_tests": 1,
-      "has_nif": false
+      "has_nif": false,
+      "skip_tests": [
+        {
+          "test": "upgrade_SUITE",
+          "reason": "builds and hot-upgrades a previous ranch release (relx, network)"
+        },
+        {
+          "test": "acceptor_SUITE:misc/misc_listen_error",
+          "reason": "fails on OTP under crater's serial CT runner (expects ct's own error logging of the listener failure)"
+        }
+      ]
     },
     {
       "id": "recon",
