@@ -2303,6 +2303,12 @@ pub unsafe extern "C" fn beamrt_entry_main(
                 .into_owned()
         })
         .collect();
+    // OTP's init gets from the `erl` launcher what it cannot boot without.
+    let args = if prog.otp_boot {
+        crate::bif_apps::default_otp_boot_args(args)
+    } else {
+        args
+    };
     *PLAIN_ARGS.lock().unwrap_or_else(|e| e.into_inner()) = args;
     scheduler::runtime();
     crate::nif_bridge::install_hooks();

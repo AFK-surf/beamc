@@ -142,6 +142,15 @@ unsafe fn install_bundle(bundle: &'static BundleDesc) -> Result<(), RegisterErro
     Ok(())
 }
 
+// `link_bif_families` handles and clears each feature flag of the magic by name: a flag
+// added to the mask must be handled there too, or its descriptor is refused as an
+// unknown version.
+const _: () = {
+    use beamc_core::abi_names::tables::PROGRAM_DESC_FLAG_MASK;
+    use beamc_core::abi_names::PROGRAM_DESC_FLAG_BIF_FAMILIES;
+    assert!(PROGRAM_DESC_FLAG_MASK == PROGRAM_DESC_FLAG_BIF_FAMILIES | PROGRAM_DESC_FLAG_BUNDLE);
+};
+
 // The driver emits this descriptor as fourteen consecutive 64-bit words, followed by the
 // `beamc_bif_families` address and, with `PROGRAM_DESC_FLAG_BUNDLE`, the `BundleDesc`
 // address (see `link_bif_families`).
