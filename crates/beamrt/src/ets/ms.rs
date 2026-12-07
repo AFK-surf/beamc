@@ -326,7 +326,8 @@ impl MatchSpec {
                 .ok_or_else(|| BadMatchSpec("Match guard part is not a proper list.".into()))?;
             let body = heap::list_to_vec(*body)
                 .ok_or_else(|| BadMatchSpec("Match body part is not a proper list.".into()))?;
-            if body.is_empty() {
+            // A trace match spec may have no body: a match only selects the event.
+            if body.is_empty() && mode == MatchSpecMode::Table {
                 return Err(BadMatchSpec("Match body part cannot be empty.".into()));
             }
             if mode == MatchSpecMode::Trace {

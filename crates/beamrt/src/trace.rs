@@ -13,6 +13,8 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock, Weak};
 
+pub(crate) mod calls;
+pub(crate) mod procs;
 pub(crate) mod system;
 
 fn atom_name(term: Eterm) -> &'static str {
@@ -556,6 +558,71 @@ fn event(session: &Session, item: Eterm) -> Option<&AtomicBool> {
     }
 }
 
+/// `trace_info` of a function: `traced` and `match_spec` from the call patterns.
+fn function_info(p: &mut Process, module: Eterm, function: Eterm, arity: i64, key: Eterm) -> BifResult {
+    let setting = u32::try_from(arity)
+        .ok()
+        .and_then(|a| calls::lookup_term(module.atom_id(), function.atom_id(), a));
+    let exists = exported(module, function, arity);
+    let traced = || match &setting {
+        Some(_) => atom("global"),
+        None if exists => Eterm::FALSE,
+        None => Eterm::UNDEFINED,
+    };
+    let field = |p: &mut Process, name: &str| -> Eterm {
+        match name {
+            "traced" => traced(),
+            "match_spec" => match &setting {
+                Some(spec) => heap::copy_term(spec.term(), p),
+                None if exists => Eterm::FALSE,
+                None => Eterm::UNDEFINED,
+            },
+            _ if exists || setting.is_some() => Eterm::FALSE,
+            _ => Eterm::UNDEFINED,
+        }
+    };
+    match atom_name(key) {
+        "all" => {
+            if setting.is_none() && !exists {
+                return pair(p, key, Eterm::UNDEFINED);
+            }
+            let names = ["traced", "match_spec", "meta", "meta_match_spec", "call_count", "call_time", "call_memory"];
+            let mut items = Vec::new();
+            for name in names {
+                let value = field(p, name);
+                items.push(heap::make_tuple(p, &[atom(name), value]));
+            }
+            let list = heap::make_list(p, &items);
+            pair(p, key, list)
+        }
+        name => {
+            let value = field(p, name);
+            pair(p, key, value)
+        }
+    }
+}
+
+/// `{flags, [...]}` / `{tracer, Tracer}` of a trace state.
+fn state_info(p: &mut Process, state: &procs::TraceState, key: Eterm) -> BifResult {
+    match atom_name(key) {
+        "flags" => {
+            let flags = state.flags();
+            let names: Vec<Eterm> = procs::NAMES
+                .iter()
+                .filter(|(_, bit)| flags & bit != 0)
+                .map(|(name, _)| atom(name))
+                .collect();
+            let list = heap::make_list(p, &names);
+            pair(p, key, list)
+        }
+        "tracer" => {
+            let tracer = state.tracer().unwrap_or(Eterm::NIL);
+            pair(p, key, tracer)
+        }
+        _ => Err(Exc::badarg()),
+    }
+}
+
 fn info(p: &mut Process, session: &Session, item: Eterm, key: Eterm) -> BifResult {
     let field = atom_name(key);
     let mfa_key = matches!(
@@ -573,12 +640,7 @@ fn info(p: &mut Process, session: &Session, item: Eterm, key: Eterm) -> BifResul
         if !mfa_key {
             return Err(Exc::badarg());
         }
-        let state = if exported(module, function, arity) {
-            Eterm::FALSE
-        } else {
-            Eterm::UNDEFINED
-        };
-        return pair(p, key, state);
+        return function_info(p, module, function, arity, key);
     }
     if let Some(event) = event(session, item) {
         if field != "match_spec" {
@@ -595,13 +657,15 @@ fn info(p: &mut Process, session: &Session, item: Eterm, key: Eterm) -> BifResul
         return Err(Exc::badarg());
     }
     if item.is_local_pid() {
-        return if live_pid(item) {
-            pair(p, key, Eterm::NIL)
-        } else {
-            Ok(Eterm::UNDEFINED)
+        let Some(cell) = scheduler::lookup(item.pid_id()) else {
+            return Ok(Eterm::UNDEFINED);
         };
+        return state_info(p, &cell.sh.trace, key);
     }
-    if matches!(atom_name(item), "new" | "new_processes" | "new_ports") {
+    if matches!(atom_name(item), "new" | "new_processes") {
+        return state_info(p, procs::new_processes(), key);
+    }
+    if atom_name(item) == "new_ports" {
         return pair(p, key, Eterm::NIL);
     }
     Err(Exc::badarg())
@@ -658,76 +722,154 @@ pub(crate) fn session_info(p: &mut Process, args: &[Eterm]) -> BifResult {
     pair(p, key, list)
 }
 
-fn trace_flag(term: Eterm) -> bool {
-    if matches!(
-        atom_name(term),
-        "all"
-            | "send"
-            | "receive"
-            | "procs"
-            | "call"
-            | "running"
+/// Flags `erlang:trace/3` knows but this runtime does not produce events for.
+fn unsupported_flag(name: &str) -> bool {
+    matches!(
+        name,
+        "running"
             | "running_procs"
             | "running_ports"
             | "garbage_collection"
             | "exiting"
-            | "set_on_spawn"
-            | "set_on_first_spawn"
             | "set_on_link"
             | "set_on_first_link"
             | "ports"
             | "silent"
             | "return_to"
-            | "arity"
-            | "timestamp"
-            | "monotonic_timestamp"
-            | "strict_monotonic_timestamp"
             | "scheduler_id"
             | "cpu_timestamp"
-    ) {
-        return true;
+    )
+}
+
+/// The parsed flag list of `erlang:trace/3`.
+struct TraceFlags {
+    bits: u32,
+    /// A flag this runtime does not produce events for (or a non-process tracer).
+    unsupported: bool,
+    tracer: Option<Eterm>,
+}
+
+fn trace_flags(list: Eterm) -> Option<TraceFlags> {
+    list.proper_list_len()?;
+    let mut flags = TraceFlags {
+        bits: 0,
+        unsupported: false,
+        tracer: None,
+    };
+    for term in list.list_iter() {
+        let name = atom_name(term);
+        if name == "all" {
+            flags.bits |= procs::ALL;
+            flags.unsupported = true;
+        } else if let Some((_, bit)) = procs::NAMES.iter().find(|(n, _)| *n == name) {
+            flags.bits |= bit;
+        } else if unsupported_flag(name) {
+            flags.unsupported = true;
+        } else if term.is_tuple()
+            && matches!(term.tuple_elems(), [tag, target] if *tag == atom("tracer") && (target.is_pid() || target.is_port()))
+        {
+            let target = term.tuple_elems()[1];
+            if target.is_local_pid() {
+                flags.tracer = Some(target);
+            } else {
+                flags.unsupported = true;
+            }
+        } else {
+            return None;
+        }
     }
-    term.is_tuple()
-        && matches!(term.tuple_elems(), [tracer, target]
-            if *tracer == atom("tracer") && (target.is_pid() || target.is_port()))
+    Some(flags)
+}
+
+/// Applies `flags` to one trace state; the new state has no tracer once no flag is left.
+fn apply_flags(state: &procs::TraceState, enable: bool, flags: &TraceFlags, tracer: Eterm) {
+    let old = state.flags();
+    if enable {
+        state.set(old | flags.bits, tracer);
+    } else {
+        let left = old & !flags.bits;
+        let tracer = state.tracer().unwrap_or(Eterm::NIL);
+        state.set(left, tracer);
+    }
 }
 
 pub(crate) fn trace(p: &mut Process, args: &[Eterm]) -> BifResult {
-    let args = if args.len() == 4 {
+    if args.len() == 4 {
+        // Trace sessions keep their own tracers: not implemented.
         session_handle(args[0], false)?;
-        &args[1..]
-    } else {
-        args
-    };
+        return super::closed_world_bifs::notsup(p, &args[1..]);
+    }
     let (target, enable, flags) = (args[0], args[1], args[2]);
-    if !enable.is_boolean()
-        || flags.proper_list_len().is_none()
-        || !flags.list_iter().all(trace_flag)
-    {
+    if !enable.is_boolean() {
         return Err(Exc::badarg());
     }
-    let count = if live_pid(target) {
-        1
-    } else if matches!(
-        atom_name(target),
-        "all"
-            | "existing"
-            | "new"
-            | "processes"
-            | "existing_processes"
-            | "new_processes"
-            | "ports"
-            | "existing_ports"
-            | "new_ports"
-    ) {
-        0
-    } else {
+    let enable = enable == Eterm::TRUE;
+    let flags = trace_flags(flags).ok_or_else(Exc::badarg)?;
+    if enable && flags.unsupported {
+        return super::closed_world_bifs::notsup(p, args);
+    }
+    let tracer = flags.tracer.unwrap_or_else(|| p.pid());
+    if enable && flags.bits != 0 && !live_pid(tracer) {
         return Err(Exc::badarg());
+    }
+    if target.is_local_pid() {
+        let Some(cell) = scheduler::lookup(target.pid_id()) else {
+            return Err(Exc::badarg());
+        };
+        apply_flags(&cell.sh.trace, enable, &flags, tracer);
+        return Ok(Eterm::small(1));
+    }
+    let (existing, new) = match atom_name(target) {
+        "all" | "processes" => (true, true),
+        "existing" | "existing_processes" => (true, false),
+        "new" | "new_processes" => (false, true),
+        "ports" | "existing_ports" | "new_ports" => {
+            if enable && flags.bits != 0 {
+                return super::closed_world_bifs::notsup(p, args);
+            }
+            return Ok(Eterm::small(0));
+        }
+        _ => return Err(Exc::badarg()),
     };
-    if flags.is_nil() || (enable == Eterm::FALSE && count == 1) {
-        return Ok(Eterm::small(count));
+    if new {
+        apply_flags(procs::new_processes(), enable, &flags, tracer);
     }
-    super::closed_world_bifs::notsup(p, args)
+    let mut count = 0;
+    if existing {
+        for id in scheduler::runtime().pids() {
+            // The tracer does not trace itself through `all`/`existing`, as in ERTS.
+            if enable && Eterm::from_pid(id) == tracer {
+                continue;
+            }
+            if let Some(cell) = scheduler::lookup(id) {
+                apply_flags(&cell.sh.trace, enable, &flags, tracer);
+                count += 1;
+            }
+        }
+    }
+    Ok(Eterm::small(count))
+}
+
+/// `{M, F, A}` of `trace_pattern/3`, `'_'` as `None`. `M` must be named.
+fn pattern_mfa(term: Eterm) -> Option<(u32, Option<u32>, Option<u32>)> {
+    if !term.is_tuple() {
+        return None;
+    }
+    let [m, f, a] = *term.tuple_elems() else { return None };
+    let wild = atom("_");
+    if !m.is_atom() || m == wild || !f.is_atom() {
+        return None;
+    }
+    let function = (f != wild).then(|| f.atom_id());
+    let arity = if a == wild {
+        None
+    } else {
+        Some(u32::try_from(a.as_small()?).ok()?)
+    };
+    if function.is_none() && arity.is_some() {
+        return None;
+    }
+    Some((m.atom_id(), function, arity))
 }
 
 pub(crate) fn trace_pattern(p: &mut Process, args: &[Eterm]) -> BifResult {
@@ -746,15 +888,39 @@ pub(crate) fn trace_pattern(p: &mut Process, args: &[Eterm]) -> BifResult {
             flag.store(pattern == Eterm::TRUE, Ordering::Release);
             return Ok(Eterm::small(1));
         }
-    } else if pattern == Eterm::FALSE && flags.is_nil() {
-        if target == atom("on_load") {
-            return Ok(Eterm::small(0));
-        }
-        if let Some((module, function, arity)) = mfa(target) {
-            return Ok(Eterm::small(i64::from(exported(module, function, arity))));
-        }
+        return super::closed_world_bifs::notsup(p, args);
     }
-    super::closed_world_bifs::notsup(p, args)
+    if target == atom("on_load") && pattern == Eterm::FALSE && flags.is_nil() {
+        return Ok(Eterm::small(0));
+    }
+    let Some((module, function, arity)) = pattern_mfa(target) else {
+        if mfa(target).is_some() || target.is_tuple() {
+            // `{'_', '_', '_'}` and other module wildcards: not supported.
+            return super::closed_world_bifs::notsup(p, args);
+        }
+        return Err(Exc::badarg());
+    };
+    let global = flags.list_iter().all(|flag| flag == atom("global"));
+    if handle.is_some() || !global {
+        // Local, meta and counting breakpoints need compiled-code support.
+        if pattern == Eterm::FALSE && handle.is_none() {
+            return Ok(Eterm::small(calls::set(module, function, arity, false, None, None) as i64));
+        }
+        return super::closed_world_bifs::notsup(p, args);
+    }
+    let count = if pattern == Eterm::FALSE {
+        calls::set(module, function, arity, false, None, None)
+    } else if pattern == Eterm::TRUE || pattern.is_nil() {
+        calls::set(module, function, arity, true, None, Some(pattern))
+    } else {
+        let spec = match calls::compile(pattern) {
+            Ok(Some(spec)) => spec,
+            Ok(None) => return Err(Exc::badarg()),
+            Err(calls::Unsupported) => return super::closed_world_bifs::notsup(p, args),
+        };
+        calls::set(module, function, arity, true, Some(spec), Some(pattern))
+    };
+    Ok(Eterm::small(count as i64))
 }
 
 pub(crate) fn system_profile(p: &mut Process, args: &[Eterm]) -> BifResult {

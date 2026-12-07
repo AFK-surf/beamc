@@ -588,3 +588,47 @@ fn matches_otp_29_1_2_on_supported_paths() {
         );
     });
 }
+
+#[test]
+fn trace_requests_without_events_here_are_notsup() {
+    let _guard = TRACE_GLOBALS.lock().unwrap_or_else(|err| err.into_inner());
+    run(|p| {
+        let notsup = p.tuple(&[atom("error"), atom("notsup")]);
+        let pid = p.pid();
+        let mfa = p.tuple(&[atom("lists"), atom("reverse"), E::small(1)]);
+        let wild = p.tuple(&[atom("_"), atom("_"), atom("_")]);
+        let return_trace = p.tuple(&[atom("return_trace")]);
+        let body = p.list(&[return_trace]);
+        let clause = p.tuple(&[atom("_"), E::NIL, body]);
+        let spec = p.list(&[clause]);
+        let global = p.list(&[atom("global")]);
+        let local = p.list(&[atom("local")]);
+        let running = p.list(&[atom("running")]);
+        let all = p.list(&[atom("all")]);
+        let procs = p.list(&[atom("procs")]);
+        let cases: Vec<(&str, Vec<E>)> = vec![
+            // Return events need a return frame in compiled code.
+            ("trace_pattern", vec![mfa, spec, global]),
+            ("trace_pattern", vec![mfa, E::TRUE, local]),
+            ("trace_pattern", vec![wild, E::TRUE, global]),
+            ("trace", vec![pid, E::TRUE, running]),
+            ("trace", vec![pid, E::TRUE, all]),
+            ("trace", vec![atom("ports"), E::TRUE, procs]),
+        ];
+        for (function, args) in cases {
+            let call = p.call_bif("erts_internal", function, &args);
+            let got = result(p, call);
+            assert!(term::eq_exact(got, notsup), "{function}: {got}");
+        }
+        // Clearing what is not set, or flags without events here, still answers.
+        let call = p.call_bif("erts_internal", "trace_pattern", &[mfa, E::FALSE, local]);
+        assert_eq!(result(p, call), E::small(1));
+        let call = p.call_bif("erts_internal", "trace", &[pid, E::FALSE, all]);
+        assert_eq!(result(p, call), E::small(1));
+        let bad = p.list(&[atom("no_such_flag")]);
+        let call = p.call_bif("erts_internal", "trace", &[pid, E::TRUE, bad]);
+        let badarg = p.tuple(&[atom("error"), atom("badarg")]);
+        let got = result(p, call);
+        assert!(term::eq_exact(got, badarg), "{got}");
+    });
+}
