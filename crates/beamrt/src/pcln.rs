@@ -7,6 +7,7 @@ use beamc_core::abi_names::tables::{
 };
 use core::mem::{offset_of, size_of};
 use core::slice;
+use std::sync::OnceLock;
 
 use crate::gc::{Frame, PclnTable};
 use crate::stackmap::read_uleb128;
@@ -92,11 +93,14 @@ pub(crate) unsafe fn read_compact(
     Ok((PclnTable::Compact { lines, functions, parents }, modules))
 }
 
+type BlockCache = Box<[OnceLock<Box<[u8]>>]>;
+
 pub(crate) struct PackedLines {
     owners: &'static [PclnOwner],
     blocks: [&'static [PclnBlock]; 4],
     lengths: [usize; 4],
     payload: &'static [u8],
+    cache: [BlockCache; 4],
 }
 
 #[derive(Clone, Copy)]
@@ -105,18 +109,6 @@ enum Array {
     Rows,
     Functions,
     Parents,
-}
-
-#[derive(Default)]
-pub(crate) struct LineBuffers {
-    slots: [DecodedBlock; 4],
-    transformed: Vec<u8>,
-}
-
-#[derive(Default)]
-struct DecodedBlock {
-    source: Option<(*const u8, usize)>,
-    bytes: Vec<u8>,
 }
 
 fn word(bytes: &[u8], at: usize) -> Option<u32> {
@@ -217,74 +209,61 @@ impl PackedLines {
         Some(self.owners[i].mod_atom)
     }
 
-    fn block<'a>(
-        &self,
-        array: Array,
-        index: usize,
-        buffers: &'a mut LineBuffers,
-    ) -> Option<&'a [u8]> {
+    fn block(&self, array: Array, index: usize) -> Option<&[u8]> {
+        let slot_index = array as usize;
+        let slot = self.cache[slot_index].get(index)?;
+        if let Some(buf) = slot.get() {
+            return Some(buf.as_ref());
+        }
         #[cfg(test)]
         tests::BLOCK_READS.with(|reads| reads.set(reads.get() + 1));
-        let slot_index = array as usize;
         let block = self.blocks[slot_index].get(index)?;
-        let slot = &mut buffers.slots[slot_index];
-        let source = (self.payload.as_ptr(), index);
-        if slot.source != Some(source) {
-            slot.source = None;
-            let start = block.offset as usize;
-            let compressed_len = (block.len & !PCLN_DELTA_BLOCK) as usize;
-            let end = start.checked_add(compressed_len)?;
-            let input = self.payload.get(start..end)?;
-            let len = (self.lengths[slot_index] - index * PCLN_BLOCK_BYTES).min(PCLN_BLOCK_BYTES);
-            slot.bytes.resize(len + 1, 0);
-            if block.len & PCLN_DELTA_BLOCK != 0 {
-                decode_delta_block(array, input, &mut buffers.transformed, &mut slot.bytes[..len])?;
-            } else if inflate(input, &mut slot.bytes)? != len {
-                return None;
-            }
-            slot.bytes.truncate(len);
-            slot.source = Some(source);
+        let start = block.offset as usize;
+        let compressed_len = (block.len & !PCLN_DELTA_BLOCK) as usize;
+        let end = start.checked_add(compressed_len)?;
+        let input = self.payload.get(start..end)?;
+        let len = (self.lengths[slot_index] - index * PCLN_BLOCK_BYTES).min(PCLN_BLOCK_BYTES);
+        let mut decoded = vec![0u8; len + 1];
+        if block.len & PCLN_DELTA_BLOCK != 0 {
+            let mut scratch = Vec::new();
+            decode_delta_block(array, input, &mut scratch, &mut decoded[..len])?;
+        } else if inflate(input, &mut decoded)? != len {
+            return None;
         }
-        Some(&slot.bytes)
+        decoded.truncate(len);
+        let _ = slot.set(decoded.into_boxed_slice());
+        slot.get().map(Box::as_ref)
     }
 
-    fn word_at(&self, array: Array, index: usize, buffers: &mut LineBuffers) -> Option<u32> {
+    fn word_at(&self, array: Array, index: usize) -> Option<u32> {
         let offset = index * size_of::<u32>();
         word(
-            self.block(array, offset / PCLN_BLOCK_BYTES, buffers)?,
+            self.block(array, offset / PCLN_BLOCK_BYTES)?,
             offset % PCLN_BLOCK_BYTES,
         )
     }
 
-    pub(crate) fn partition_at(&self, off: u32, buffers: &mut LineBuffers) -> Option<usize> {
+    pub(crate) fn partition_at(&self, off: u32) -> Option<usize> {
         let page = (off >> PCLN_PAGE_SHIFT) as usize;
         let row_count = self.lengths[Array::Rows as usize] / size_of::<u32>();
         let pages = self.lengths[Array::Directory as usize] / size_of::<u32>() - 1;
         if page >= pages {
             return Some(row_count);
         }
-        let start = self.word_at(Array::Directory, page, buffers)? as usize;
-        let end = self.word_at(Array::Directory, page + 1, buffers)? as usize;
+        let start = self.word_at(Array::Directory, page)? as usize;
+        let end = self.word_at(Array::Directory, page + 1)? as usize;
         if start > end || end > row_count {
             return None;
         }
         let key = ((off & PCLN_PC_MASK) << PCLN_LINE_BITS) | PCLN_LINE_MASK;
-        partition(start, end, |i| {
-            Some(self.word_at(Array::Rows, i, buffers)? <= key)
-        })
+        partition(start, end, |i| Some(self.word_at(Array::Rows, i)? <= key))
     }
 
-    fn find_record<'a>(
-        &self,
-        array: Array,
-        row: u32,
-        width: usize,
-        buffers: &'a mut LineBuffers,
-    ) -> Option<&'a [u8]> {
+    fn find_record(&self, array: Array, row: u32, width: usize) -> Option<&[u8]> {
         let index = self.blocks[array as usize]
             .partition_point(|b| b.first_row <= row)
             .checked_sub(1)?;
-        let block = self.block(array, index, buffers)?;
+        let block = self.block(array, index)?;
         let record = partition(0, block.len() / width, |i| {
             Some(word(block, i * width)? <= row)
         })?
@@ -292,11 +271,10 @@ impl PackedLines {
         block.get(record * width..(record + 1) * width)
     }
 
-    pub(crate) fn line(&self, index: usize, buffers: &mut LineBuffers) -> Option<(Frame, i32)> {
-        let line = self.word_at(Array::Rows, index, buffers)? & PCLN_LINE_MASK;
+    pub(crate) fn line(&self, index: usize) -> Option<(Frame, i32)> {
+        let line = self.word_at(Array::Rows, index)? & PCLN_LINE_MASK;
         let row = u32::try_from(index).ok()?;
-        let function =
-            self.find_record(Array::Functions, row, size_of::<PclnFunction>(), buffers)?;
+        let function = self.find_record(Array::Functions, row, size_of::<PclnFunction>())?;
         let arity = offset_of!(PclnFunction, arity);
         let frame = Frame {
             module: word(function, offset_of!(PclnFunction, mod_atom))?,
@@ -310,7 +288,7 @@ impl PackedLines {
             .first()
             .is_some_and(|block| block.first_row <= row)
         {
-            let record = self.find_record(Array::Parents, row, size_of::<PclnParent>(), buffers)?;
+            let record = self.find_record(Array::Parents, row, size_of::<PclnParent>())?;
             if word(record, offset_of!(PclnParent, row))? == row {
                 word(record, offset_of!(PclnParent, parent))? as i32
             } else {
@@ -376,12 +354,18 @@ pub(crate) unsafe fn read_packed(
         header.cast::<u8>().add(packed.payload_offset as usize),
         packed.payload_len as usize,
     );
+    let cache = counts.map(|count| {
+        let mut slots = Vec::with_capacity(count);
+        slots.resize_with(count, OnceLock::new);
+        slots.into_boxed_slice()
+    });
     Ok((
         PackedLines {
             owners,
             blocks,
             lengths,
             payload,
+            cache,
         },
         modules,
     ))
@@ -510,7 +494,7 @@ mod tests {
                 rows: &[],
                 roots: &[],
             },
-            PclnTable::Packed(lines),
+            PclnTable::Packed(Box::new(lines)),
         );
         base
     }
@@ -553,6 +537,24 @@ mod tests {
     }
 
     #[test]
+    fn packed_blocks_cache_after_first_decode() {
+        let (lines, _) = packed_fixture(false, true);
+        let base = register_fixture(lines);
+        BLOCK_READS.with(|reads| reads.set(0));
+        let first = crate::gc::symbolize(&[base + 9]);
+        assert!(!first.is_empty());
+        let first_reads = BLOCK_READS.with(|reads| reads.replace(0));
+        assert!(first_reads > 0, "cold lookup must decode packed blocks");
+        let second = crate::gc::symbolize(&[base + 9]);
+        assert_eq!(second, first);
+        assert_eq!(
+            BLOCK_READS.with(std::cell::Cell::get),
+            0,
+            "warm lookup must hit OnceLock block cache without re-inflating"
+        );
+    }
+
+    #[test]
     fn compressed_block_requires_exact_output_and_input() {
         let (mut lines, _) = packed_fixture(false, false);
         let orig = &lines.blocks[Array::Directory as usize][0];
@@ -562,17 +564,11 @@ mod tests {
                 len: length,
                 first_row: orig.first_row,
             }]));
-            assert_eq!(lines.partition_at(8, &mut LineBuffers::default()), None);
+            assert_eq!(lines.partition_at(8), None);
         }
         lines.blocks[Array::Directory as usize] = std::slice::from_ref(orig);
         lines.lengths[Array::Rows as usize] -= size_of::<u32>();
-        assert_eq!(
-            lines.line(
-                PCLN_BLOCK_BYTES / size_of::<u32>(),
-                &mut LineBuffers::default()
-            ),
-            None
-        );
+        assert_eq!(lines.line(PCLN_BLOCK_BYTES / size_of::<u32>()), None);
     }
 
     #[test]
