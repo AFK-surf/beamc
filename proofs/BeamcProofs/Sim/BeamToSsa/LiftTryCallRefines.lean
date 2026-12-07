@@ -9,7 +9,7 @@ open BeamcProofs.Opt.Extracted
 open ProgramSimulation (Steps PairedReachable)
 open BeamcProofs.Opt.FullPassSound (ObservableTraceRefines observableTraces eraseRuntimeEvents)
 
-private theorem silent_path {step : State World → TracedStep (State World)}
+theorem silent_path {step : State World → TracedStep (State World)}
     {states : Nat → State World} {bound : Nat}
     (next : ∀ i < bound, step (states i) = .next [] (states (i + 1))) :
     ∀ i ≤ bound, Steps step (states 0) [] (states i) := by
@@ -50,7 +50,7 @@ private theorem lifted_catches (value : FullVal) (extra : Nat) :
     PairedReachable (sourceStep runtime raw) (LiftSsaExt.step runtime Stage.lifted.code)
       (sourceState value extra 0) (ssaPrefix .lifted value extra 0)
       (beamCaught value extra) (ssaCaught .lifted value extra) ∧
-    LiftMixed.StatesAgree (core atomVector) Stage.lifted.code (beamCaught value extra) (ssaCaught .lifted value extra) ∧
+    LiftMixed.StatesAgree Stage.lifted.core Stage.lifted.code (beamCaught value extra) (ssaCaught .lifted value extra) ∧
     (beamCaught value extra).frame.regs 1024 = some value ∧
     (ssaCaught .lifted value extra).frame.regs 2 = some value := by
   have saved : List.Forall₂ (LiftMixed.SavedFramesAgree (core atomVector) Stage.lifted.code)
@@ -76,7 +76,7 @@ theorem caught_restores_y (stage : Stage) (value : FullVal) (extra : Nat) :
     PairedReachable (sourceStep runtime raw) (LiftSsaExt.step runtime stage.code)
       (sourceState value extra 0) (ssaPrefix stage value extra 0)
       (beamCaught value extra) (ssaCaught stage value extra) ∧
-    LiftMixed.StatesAgree (core atomVector) stage.code (beamCaught value extra) (ssaCaught stage value extra) ∧
+    LiftMixed.StatesAgree stage.core stage.code (beamCaught value extra) (ssaCaught stage value extra) ∧
     (beamCaught value extra).frame.regs 1024 = some value ∧
     (ssaCaught stage value extra).frame.regs stage.savedSlot = some value := by
   cases stage
@@ -129,7 +129,7 @@ private theorem trace_cases {step : State Unit → TracedStep (State Unit)}
     | zero => exact .inl rfl
     | succ fuel => simpa [TracedStep.run, ran] using ih rfl done fuel
 
-private theorem traces_of_return {step : State Unit → TracedStep (State Unit)} {entry finish : State Unit} {value : FullVal}
+theorem traces_of_return {step : State Unit → TracedStep (State Unit)} {entry finish : State Unit} {value : FullVal}
     (silent : Steps step entry [] finish)
     (done : step finish = .done [.evReturn value] (.returned value)) (trace : Trace) :
     Traces step entry trace ↔ trace = [] ∨ trace = [.evReturn value] := by
@@ -165,20 +165,28 @@ theorem exception_refines (stage : Stage) (value : FullVal) (extra : Nat) :
   rw [stage_traces]
   exact fun _ observed => observed
 
-/-- Encoding the input's local closure IDs also encodes exactly the value
-in the return observation. The fixture never invokes the saved value. -/
+/-- After a silent path, returning a renamed value gives the corresponding
+renamed observable trace for every fuel bound. -/
+theorem renamed_traces_of_return (names : LiftSourceNames.ModuleNames) (value : FullVal)
+    {source target : State Unit → TracedStep (State Unit)} {s s' t t' : State Unit}
+    (sourcePath : Steps source s [] s') (targetPath : Steps target t [] t')
+    (sourceDone : source s' = .done [.evReturn value] (.returned value))
+    (targetDone : target t' = .done [.evReturn (LiftRename.value (LiftRename.forward names) value)]
+      (.returned (LiftRename.value (LiftRename.forward names) value))) :
+    LiftRename.RenamedObservableRefines names (Traces target t) (Traces source s) := by
+  rintro seen ⟨events, executed, rfl⟩
+  have possible := (traces_of_return targetPath targetDone events).mp executed
+  have sourceTraces := traces_of_return sourcePath sourceDone
+  rcases possible with rfl | rfl
+  · exact ⟨[], ⟨[], (sourceTraces []).mpr (.inl rfl), rfl⟩, rfl⟩
+  · exact ⟨[.evReturn value], ⟨[.evReturn value], (sourceTraces _).mpr (.inr rfl), rfl⟩, rfl⟩
+
 theorem exception_renamed_refines (stage : Stage) (value : FullVal) (extra : Nat) :
     LiftRename.RenamedObservableRefines names
       (Traces (LiftSsaExt.step runtime stage.code)
         (ssaPrefix stage (LiftRename.value (LiftRename.forward names) value) extra 0))
-      (Traces (sourceStep runtime raw) (sourceState value extra 0)) := by
-  let canonical := LiftRename.value (LiftRename.forward names) value
-  rintro seen ⟨events, executed, rfl⟩
-  have possible := (traces_of_return (target_silent stage canonical extra)
-    (target_done stage canonical extra) events).mp executed
-  have sourceTraces := traces_of_return (source_silent value extra) (source_done value extra)
-  rcases possible with rfl | rfl
-  · exact ⟨[], ⟨[], (sourceTraces []).mpr (.inl rfl), rfl⟩, rfl⟩
-  · exact ⟨[.evReturn value], ⟨[.evReturn value], (sourceTraces _).mpr (.inr rfl), rfl⟩, rfl⟩
+      (Traces (sourceStep runtime raw) (sourceState value extra 0)) :=
+  renamed_traces_of_return names value (source_silent value extra) (target_silent stage _ extra)
+    (source_done value extra) (target_done stage _ extra)
 
 end BeamcProofs.Sim.BeamToSsa.LiftOptimizedEcho.Fixture.TryCall
