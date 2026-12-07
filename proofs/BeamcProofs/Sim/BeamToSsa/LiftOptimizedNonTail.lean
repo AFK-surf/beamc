@@ -28,14 +28,13 @@ private noncomputable def call_cursor (prep : Prepared)
   projected := LiftSsaExt.program_reference (before_projected _)
   uniqueFunctionIds := by change [0, 1].Nodup; decide
   fits := by
-    change (Classical.choose (caller_sites prep)).emitted.blocks.val.length < _
-    rw [(Classical.choose_spec (caller_sites prep)).2.1]
+    change (rawRows true).val.length < _
     with_unfolding_all decide
   labels := by
     have labelled := LiftReachableFrames.LocalLabels.of_program compiled prep.ready (by change [0, 1].Nodup; decide)
       (k := 0) (mc := prep.context) (by rw [prep.contextAt]; rfl) (by decide)
-    change LiftReachableFrames.LocalLabels _ (Classical.choose (caller_sites prep)).input.mc.label_func.val caller.mod_atom.val
-    rw [(Classical.choose_spec (caller_sites prep)).1, show caller.mod_atom.val = prep.context.mod_atom.val by
+    change LiftReachableFrames.LocalLabels _ (input prep).mc.label_func.val caller.mod_atom.val
+    rw [checkedInput, show caller.mod_atom.val = prep.context.mod_atom.val by
       rw [prep.moduleName]; rfl]
     exact labelled
   ins := call
@@ -50,7 +49,7 @@ private noncomputable def call_cursor (prep : Prepared)
   resumePc := by with_unfolding_all rfl
   stop := 10#usize
   stopAt := rfl
-  within := by change CallerSite.call.index < 10#usize; decide
+  within := caller_within .call
   uncaught := rfl
   xBank := ⟨by change 0 < 3; decide, by change 1 ≤ 3; decide⟩
   valuesFit := by change 4 + 1 < 2 ^ 32; decide
@@ -172,8 +171,7 @@ private theorem paired_site (prep : Prepared)
     ContinuingSite runtime source (target prep.plan.ctx.atoms.names) (core prep.plan.ctx.atoms.names)
       (sourceState i) (ssaState (pairedIndex i)) (some (width i)) := by
   have beforeEnd (site : CallerSite) : (caller_placement prep site).bytecode < 10#usize := by
-    change site.index < 10#usize
-    cases site <;> decide
+    cases site <;> exact caller_within _
   interval_cases i
   · refine .placed (caller_placement prep .allocate) (.registers (.reset (ins := allocate) ?_
       (.inl rfl) (rows 1 (by decide)) (stop := 10#usize) rfl (beforeEnd .allocate) rfl))
