@@ -2,7 +2,7 @@
 //! call resolution and export table.
 
 use super::atoms::{find_pair, sort_pairs, AtomCollector, AtomTable};
-use super::bifs::is_otp_bif;
+use super::bifs::{is_direct_fast_bif, is_otp_bif};
 use super::{lift, verify, FuncId, LitNode, SsaFunction, SsaProgram, SsaRecordDef};
 use crate::abi_names::is_closed_world_override;
 use crate::abi_names::AtomName;
@@ -1106,7 +1106,7 @@ fn resolve_import(
     let fg = mc.atom_map[im.fun_atom as usize];
     let module = &m.atoms[im.mod_atom as usize];
     let function = &m.atoms[im.fun_atom as usize];
-    if is_otp_bif(module, function, im.arity) {
+    if is_otp_bif(module, function, im.arity) || is_direct_fast_bif(module, function, im.arity) {
         return Ok(Callee::Bif {
             mod_atom: mg,
             fun_atom: fg,

@@ -608,8 +608,51 @@ pub fn is_otp_bif(m: &str, f: &str, a: u32) -> bool {
     }
 }
 
-fn compare_bif(index: usize, module: &str, function: &str, arity: u32) -> i32 {
-    let entry = BIF_ROWS[index];
+/// Direct-BIF fast-path overrides for OTP library wrappers (`erlang.beam`, `maps.beam`,
+/// `lists.beam`, `binary.beam`) that have exact, directly-registered implementations in
+/// `abi_names::direct_bif` (and inline machine code in `mach::inline_bif` for `maps:get/3`
+/// and `maps:size/1`). Kept sorted bytewise by `(module, function, arity)` for binary search.
+const DIRECT_FAST_BIFS: [BifEntry; 15] = [
+    BifEntry { module: "binary", function: "bin_to_list", arity: 1 },
+    BifEntry { module: "binary", function: "bin_to_list", arity: 2 },
+    BifEntry { module: "binary", function: "bin_to_list", arity: 3 },
+    BifEntry { module: "erlang", function: "atom_to_binary", arity: 1 },
+    BifEntry { module: "erlang", function: "binary_to_atom", arity: 1 },
+    BifEntry { module: "erlang", function: "binary_to_existing_atom", arity: 1 },
+    BifEntry { module: "erlang", function: "binary_to_integer", arity: 1 },
+    BifEntry { module: "erlang", function: "binary_to_integer", arity: 2 },
+    BifEntry { module: "erlang", function: "list_to_integer", arity: 1 },
+    BifEntry { module: "erlang", function: "list_to_integer", arity: 2 },
+    BifEntry { module: "lists", function: "reverse", arity: 1 },
+    BifEntry { module: "maps", function: "get", arity: 3 },
+    BifEntry { module: "maps", function: "new", arity: 0 },
+    BifEntry { module: "maps", function: "size", arity: 1 },
+    BifEntry { module: "maps", function: "to_list", arity: 1 },
+];
+
+/// Whether the MFA is a verified direct-BIF override that should lower to `CallBif`
+/// even when the corresponding OTP wrapper module (`erlang`, `maps`, `lists`, `binary`)
+/// is linked into the closed-world program.
+pub fn is_direct_fast_bif(m: &str, f: &str, a: u32) -> bool {
+    let mut lo = 0usize;
+    let mut hi = DIRECT_FAST_BIFS.len();
+    loop {
+        if lo >= hi {
+            break false;
+        }
+        let mid = lo + (hi - lo) / 2;
+        let c = compare_bif_row(DIRECT_FAST_BIFS[mid], m, f, a);
+        if c < 0 {
+            lo = mid + 1;
+        } else if c > 0 {
+            hi = mid;
+        } else {
+            break true;
+        }
+    }
+}
+
+fn compare_bif_row(entry: BifEntry, module: &str, function: &str, arity: u32) -> i32 {
     let order = cmp_bytes(entry.module.as_bytes(), module.as_bytes());
     if order != 0 {
         return order;
@@ -624,5 +667,49 @@ fn compare_bif(index: usize, module: &str, function: &str, arity: u32) -> i32 {
         1
     } else {
         0
+    }
+}
+
+fn compare_bif(index: usize, module: &str, function: &str, arity: u32) -> i32 {
+    compare_bif_row(BIF_ROWS[index], module, function, arity)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn direct_fast_bifs_sorted_and_registered() {
+        for i in 1..DIRECT_FAST_BIFS.len() {
+            let prev = DIRECT_FAST_BIFS[i - 1];
+            let cur = DIRECT_FAST_BIFS[i];
+            assert!(
+                compare_bif_row(prev, cur.module, cur.function, cur.arity as u32) < 0,
+                "DIRECT_FAST_BIFS not strictly sorted at index {i}"
+            );
+        }
+        for entry in DIRECT_FAST_BIFS {
+            assert!(
+                is_direct_fast_bif(entry.module, entry.function, entry.arity as u32),
+                "lookup failed for {}:{}/{}",
+                entry.module,
+                entry.function,
+                entry.arity
+            );
+            assert!(
+                crate::abi_names::direct_bif::lookup(
+                    entry.module,
+                    entry.function,
+                    entry.arity as usize,
+                )
+                .is_some(),
+                "DIRECT_FAST_BIFS entry {}:{}/{} missing from direct_bif",
+                entry.module,
+                entry.function,
+                entry.arity
+            );
+        }
+        assert!(!is_direct_fast_bif("maps", "get", 2));
+        assert!(!is_direct_fast_bif("lists", "sort", 1));
     }
 }

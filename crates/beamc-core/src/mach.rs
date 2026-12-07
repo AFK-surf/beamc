@@ -10882,9 +10882,10 @@ pub fn compute_nothrow_from_summaries(sums: &[NothrowSummary]) -> Vec<bool> {
     nt
 }
 
-/// Small functions (`<= COMPACT_COLD_MIN_INSTRS` SSA instructions + terminators) stay
-/// fast-pathed even when cold, protecting thin hot wrappers without module-name heuristics.
-pub const COMPACT_COLD_MIN_INSTRS: usize = 16;
+/// Small/medium functions (`<= COMPACT_COLD_MIN_INSTRS` SSA instructions + terminators) stay
+/// fast-pathed even when cold, protecting thin and medium hot wrappers (such as web/JSON
+/// request-pipeline helpers) without module-name heuristics.
+pub const COMPACT_COLD_MIN_INSTRS: usize = 64;
 
 /// Per-function summary used by `compute_compact_cold_from_summaries` so a cached backend
 /// can compute whole-program coldness without loading unchanged function bodies.
@@ -11035,8 +11036,9 @@ pub fn compute_compact_cold_from_summaries(sums: &[CompactColdSummary]) -> Vec<b
         root += 1;
     }
 
-    // 2. Propagate 1 hop along direct calls from hot seeds, and protect MakeFun closure
+    // 2. Propagate 2 hops along direct calls from hot seeds, and protect MakeFun closure
     //    bodies created by hot functions or by direct callers of hot seeds.
+    let mut hop1 = crate::opt::util::BitSet::new(n);
     let mut hot = crate::opt::util::BitSet::new(n);
     let mut u = 0usize;
     while u < n {
@@ -11052,6 +11054,7 @@ pub fn compute_compact_cold_from_summaries(sums: &[CompactColdSummary]) -> Vec<b
             if c < n {
                 if is_seed {
                     hot.insert(c);
+                    hop1.insert(c);
                 }
                 if hot_seed.contains(c) {
                     calls_seed = true;
@@ -11071,6 +11074,30 @@ pub fn compute_compact_cold_from_summaries(sums: &[CompactColdSummary]) -> Vec<b
             }
         }
         u += 1;
+    }
+    let mut h1 = 0usize;
+    while h1 < n {
+        if hop1.contains(h1) {
+            let cs = &sums[h1].callees;
+            let mut k = 0usize;
+            while k < cs.len() {
+                let c = cs[k] as usize;
+                if c < n {
+                    hot.insert(c);
+                }
+                k += 1;
+            }
+            let mfs = &sums[h1].make_funs;
+            let mut m = 0usize;
+            while m < mfs.len() {
+                let mf = mfs[m] as usize;
+                if mf < n {
+                    hot.insert(mf);
+                }
+                m += 1;
+            }
+        }
+        h1 += 1;
     }
 
     // 3. Large non-hot functions use compact cold codegen.
@@ -11743,6 +11770,24 @@ mod sls_cold_tests {
         ];
         let cold = compute_compact_cold_from_summaries(&sums);
         assert_eq!(cold, alloc::vec![false, false, false, false, true, false, true]);
+    }
+
+    #[test]
+    fn compute_compact_cold_propagates_two_hops_and_hop1_make_funs() {
+        // 0: hot seed (loop) -> calls 1
+        // 1: 1-hop callee -> calls 2 and creates MakeFun 3
+        // 2: 2-hop callee -> hot, calls 4
+        // 3: MakeFun created by 1-hop callee -> hot
+        // 4: 3-hop callee -> compact_cold
+        let sums = alloc::vec![
+            CompactColdSummary { small: false, has_loop: true, callees: alloc::vec![1], make_funs: alloc::vec![] },
+            CompactColdSummary { small: false, has_loop: false, callees: alloc::vec![2], make_funs: alloc::vec![3] },
+            CompactColdSummary { small: false, has_loop: false, callees: alloc::vec![4], make_funs: alloc::vec![] },
+            CompactColdSummary { small: false, has_loop: false, callees: alloc::vec![], make_funs: alloc::vec![] },
+            CompactColdSummary { small: false, has_loop: false, callees: alloc::vec![], make_funs: alloc::vec![] },
+        ];
+        let cold = compute_compact_cold_from_summaries(&sums);
+        assert_eq!(cold, alloc::vec![false, false, false, false, true]);
     }
 
     #[test]
