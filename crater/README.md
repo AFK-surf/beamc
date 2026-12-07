@@ -33,6 +33,13 @@ Needs `erl`/`erlc` (OTP 29), `rebar3`, `mix`/`elixir` and `gleam` on `PATH`. CI:
    - Gleam: `gleam build --target erlang`; test modules are every module under `test/`
      (Gleeunit semantics: any public `*_test/0` in a `test/` module, not only `*_test`
      files).
+   - Erlang with `runner: ct`: as for EUnit, plus the `test/*_SUITE.erl` Common Test
+     suites, and `tools/otp_suites/beamc_ct_runner.erl` with its `ct`/`test_server`
+     stand-ins as package inputs. Each suite is its own run of the runner on both engines
+     (with the package ebins on the code path, so suites' `ensure_all_started` finds the
+     `.app` files), data dir `test/<Suite>_data/`, a fresh priv dir and a 60 s per-case cap.
+     The per-case results are folded into the same `CRATER_RESULT` counts; a suite that
+     does not finish counts as one failure.
 2. Generate `beamc_crater_entry:main/1` with the literal module list; it runs EUnit with
    `beamc_crater_eunit_listener` or ExUnit with `Elixir.BeamcCraterExUnitFormatter` and
    prints one `CRATER_RESULT {json}` line plus `CRATER_DONE`. Every failing test is
@@ -86,7 +93,7 @@ variables. Shard JSON is rewritten atomically after every package.
 ## Manifest fields
 
 `id`, `ecosystem` (`erlang|elixir|gleam`), `tier` (`smoke|full`), `repo`, `rev` (40-hex),
-`runner` (`eunit|exunit|gleeunit`), `weight` (LPT sharding), `expected_min_tests` (>= 1;
+`runner` (`eunit|exunit|gleeunit`, or `ct` for Erlang Common Test packages), `weight` (LPT sharding), `expected_min_tests` (>= 1;
 smoke packages carry the exact OTP 29 pass count), `has_nif`, optional `subdir`,
 `keep_apps`, `keep_modules`, `extra_env`, `skip_tests` (`{test, reason}`: a whole EUnit
 module, or an ExUnit test's full name excluded via `exclude: [test: Name]`; applied to

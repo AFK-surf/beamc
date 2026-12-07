@@ -115,6 +115,7 @@ term = %{
   modules: tests,
   exunit_config: config,
   test_helper_module: helper_module,
+  test_helper_replayed: helper_error == nil,
   test_helper_error: helper_error,
   in_memory_helper_modules: Enum.sort(in_memory),
   files: files
