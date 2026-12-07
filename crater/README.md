@@ -8,7 +8,8 @@ python3 crater/run_crater.py validate
 python3 crater/run_crater.py plan --tier smoke --shards 2 --output out/plan.json
 python3 crater/run_crater.py run --plan out/plan.json --shard 0 \
   --beamc target/release/beamc --runtime target/release/libbeamrt.a \
-  --work /tmp/crater-work --output out/shard-0.json [--baseline-beamc B --baseline-runtime R]
+  --work /tmp/crater-work --output out/shard-0.json [--baseline-beamc B --baseline-runtime R] \
+  [--kernel otp|adapters]
 python3 crater/report.py --plan out/plan.json --shard-dir out   # exit 3 = INCOMPLETE
 #   --fail-on-regression (off by default): exit 4 when ab-compare has a regressed package
 #   --target-rev/--baseline-rev SHA|file: printed in the report header
@@ -51,20 +52,32 @@ Needs `erl`/`erlc` (OTP 29), `rebar3`, `mix`/`elixir` and `gleam` on `PATH`. CI:
    that is otherwise green but whose passed/total counts differ from the OTP run (or
    that skips more tests) is `count_mismatch`, never `pass`.
 
-Closed-world platform layer for the beamc build only: OTP's `application`, `logger`,
-`error_logger` are replaced by `tools/otp_suites/native_adapters` and boot-only modules
-(`application_controller`, `code`, `kernel`, `zstd`, ...) are not offered, exactly as
-`tools/otp_suites` does. `crypto`/`ssl`/`public_key` are offered only for packages that
-list them in `keep_apps`.
+The beamc executable boots as stock OTP does (`run --kernel otp`, the default): its
+entry is `init:boot/1`, it carries OTP's own boot script (`--keep-boot
+<root>/bin/no_dot_erlang.boot`) and every module of kernel, stdlib and erts, and the real
+`init`, code server, application controller, kernel supervisor and logger are up before
+the test entry runs. It is started as the truth run is, `-noshell -eval
+"beamc_crater_entry:main([]), halt(3)."`, with `-boot /__beamrt__/bin/start` naming the
+script inside the executable. `BEAMRT_RELEASE_ROOT` still names the host OTP root, which is
+where OTP's priv directories (crypto's NIF library) are. Only `zstd` is not offered: its
+`-on_load` needs a static ERTS NIF beamrt does not have.
+
+`run --kernel adapters` is the mode from before beamc executables could boot OTP, kept to
+compare the two: the entry is the test entry itself, OTP's `application`, `logger` and
+`error_logger` are replaced by the stand-ins of `tools/otp_suites/native_adapters` (that
+harness still uses them) and the boot-only modules (`application_controller`, `code`,
+`kernel`, ...) are not offered. The stand-ins implement a part of those modules' API; a
+package that needs the rest (`logger:add_handler_filter/3`, ...) fails there for a reason
+that is not beamc's. Each result records its `kernel`.
 
 The entry embeds every `.app` resource term the build saw and `application:load/1`s
-them first, so the adapter can start applications the OTP way (dependencies first,
-`env` defaults, `Mod:start(normal, Args)` under a trap-exit master). It also starts the
-kernel services library code reaches by registered name (`file_server_2`, `inet_db`,
-the `os:cmd` shell) when they are not running, as `beamc_ct_runner` does. Package-side
-modules and OTP behaviour plumbing (`gen*`, `supervisor`, `proc_lib`, ...) are kept
-whole (`--keep-module`) because they are entered through `proc_lib`/`apply`. Gleam
-suites run with Gleeunit's `{scale_timeouts, 10}`.
+them first, the same call on both engines (stock OTP already knows them from its code
+path). It also starts the kernel services library code reaches by registered name
+(`file_server_2`, `inet_db`, the `os:cmd` shell) when they are not running, which is
+only ever the case under the adapters. Package-side modules and OTP behaviour plumbing
+(`gen*`, `supervisor`, `proc_lib`, ...) are kept whole (`--keep-module`) because they
+are entered through `proc_lib`/`apply`. Gleam suites run with Gleeunit's
+`{scale_timeouts, 10}`.
 
 Each stage has its own deadline; on timeout the whole process group is killed. Package
 build hooks and generated executables run without `GITHUB_*` / `ACTIONS_*` / token

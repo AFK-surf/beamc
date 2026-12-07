@@ -68,13 +68,25 @@ ELIXIR_PROTOCOLS = ("Enumerable", "Collectable", "Inspect", "String.Chars", "Lis
 # OTP modules never offered to beamc: zstd's -on_load loads a static ERTS NIF beamrt does not
 # ship (same omission as tools/otp_suites/beamc_ct_inventory.erl).
 OTP_OMIT = {"zstd.beam"}
-# beamc executables have no OTP boot (application_controller, code server, kernel
-# supervisor). Like tools/otp_suites (beamc_ct_inventory.erl), the beamc build swaps these
-# OTP modules for the repo's closed-world adapters; the OTP truth run uses stock OTP.
+# How the beamc executable gets its kernel (`run --kernel`):
+#
+# * "otp" (default): the executable boots as stock OTP does. Its entry is `init:boot/1`,
+#   OTP's own boot script is carried in it (`--keep-boot`), and the real `init`, code
+#   server, application controller, kernel supervisor and logger start before the test
+#   entry runs, from the same `-eval` the OTP truth run is given.
+# * "adapters": the mode before beamc executables could boot OTP. The entry is the test
+#   entry itself, and OTP's `application`, `logger` and `error_logger` are replaced by the
+#   stand-ins of tools/otp_suites/native_adapters (which that harness still uses); the
+#   boot-only modules are not offered. Kept to compare the two.
+KERNELS = ("otp", "adapters")
 NATIVE_ADAPTERS = HERE.parent / "tools" / "otp_suites" / "native_adapters"
-BEAMC_OMIT = {f"{m}.beam" for m in (
+ADAPTERS_OMIT = {f"{m}.beam" for m in (
     "application", "application_controller", "application_master", "code", "error_logger",
     "kernel", "logger", "peer", "user", "user_drv", "zstd")}
+# The boot script the "otp" kernel boots: kernel and stdlib, without reading ~/.erlang.
+BOOT_SCRIPT = "no_dot_erlang.boot"
+# What both engines evaluate once the kernel is up.
+ENTRY_EVAL = "beamc_crater_entry:main([]), halt(3)."
 
 # Variables that must never reach third-party build hooks or generated executables.
 SCRUB_ENV_PREFIXES = ("ACTIONS_", "GITHUB_", "RUNNER_TOKEN", "INPUT_")
@@ -714,27 +726,58 @@ def otp_run(prep, tools, log) -> tuple[dict, str]:
         pa += [x for d in tools.lib_ebins(ELIXIR_APPS) for x in ("-pa", d)]
     if log.exists():
         log.unlink()
-    out = run([tools.erl, "-noshell", *pa, "-eval", "beamc_crater_entry:main([]), halt(3)."],
+    out = run([tools.erl, "-noshell", *pa, "-eval", ENTRY_EVAL],
               prep["pdir"], log, DEADLINES["otp_run"])
     return out, tail(log, RESULT_TAIL)
 
 
+def boot_script(tools) -> Path:
+    """OTP's own boot script of the host installation."""
+    boot = Path(tools.otp_root) / "bin" / BOOT_SCRIPT
+    if not boot.is_file():
+        raise RuntimeError(f"OTP boot script {boot} not found")
+    return boot
+
+
+def kernel_entry(kernel: str) -> str:
+    """The `--entry` of the beamc executable."""
+    return "init:boot/1" if kernel == "otp" else "beamc_crater_entry:main/1"
+
+
+def run_argv(exe, kernel: str) -> list:
+    """The executable's command line. The "otp" kernel boots the script the executable
+    carries (the release root on disk is only where OTP's priv directories are), then
+    evaluates what the OTP truth run does."""
+    if kernel == "otp":
+        return [exe, "-boot", "/__beamrt__/bin/start", "-noshell", "-eval", ENTRY_EVAL]
+    return [exe]
+
+
 def beamc_build_and_run(pkg, prep, tools, beamc: Path, runtime: Path, work: Path, label: str,
-                        tree_shake: bool = True, otp: dict | None = None) -> dict:
+                        tree_shake: bool = True, otp: dict | None = None,
+                        kernel: str = "otp") -> dict:
     bdir = work / (f"beamc-{label}" + ("" if tree_shake else "-noshake"))
     if bdir.exists():
         shutil.rmtree(bdir)
     bdir.mkdir(parents=True)
     exe = bdir / "crater_exe"
     clog = bdir / "compile.log"
-    adapters = native_adapters(tools, work.parent)
     otp_apps = OTP_APPS
-    otp_beams = adapters + [b for d in tools.lib_ebins(otp_apps) for b in sorted(d.glob("*.beam"))
-                            if b.name not in BEAMC_OMIT]
-    # Preloaded erts modules backed by beamrt NIFs/entries (prim_file behind
-    # file_server/file:read_file, os:cmd's shell init, ...), as beamc_ct_inventory does.
-    otp_beams += [d / f"{m}.beam" for d in tools.lib_ebins(("erts",)) for m in ERTS_PRELOADED
-                  if (d / f"{m}.beam").is_file()]
+    if kernel == "otp":
+        # Every module of the OTP applications, and all of erts (init, erl_prim_loader and
+        # the other preloaded modules the boot needs): the kernel is the real one.
+        otp_beams = [b for d in tools.lib_ebins(otp_apps) for b in sorted(d.glob("*.beam"))
+                     if b.name not in OTP_OMIT]
+        otp_beams += [b for d in tools.lib_ebins(("erts",)) for b in sorted(d.glob("*.beam"))
+                      if b.name not in OTP_OMIT]
+    else:
+        adapters = native_adapters(tools, work.parent)
+        otp_beams = adapters + [b for d in tools.lib_ebins(otp_apps)
+                                for b in sorted(d.glob("*.beam")) if b.name not in ADAPTERS_OMIT]
+        # Preloaded erts modules backed by beamrt NIFs/entries (prim_file behind
+        # file_server/file:read_file, os:cmd's shell init, ...), as beamc_ct_inventory does.
+        otp_beams += [d / f"{m}.beam" for d in tools.lib_ebins(("erts",))
+                      for m in ERTS_PRELOADED if (d / f"{m}.beam").is_file()]
     extra_dirs = []
     if prep["kind"] == "exunit":
         ex = tools.lib_ebins(ELIXIR_APPS)
@@ -756,10 +799,12 @@ def beamc_build_and_run(pkg, prep, tools, beamc: Path, runtime: Path, work: Path
     keep_mods = sorted(set(prep["modules"]) | package_mods | set(pkg.get("keep_modules", [])) |
                        {"beamc_crater_entry", "beamc_crater_rt", "beamc_crater_eunit_listener"} |
                        ({"Elixir.BeamcCraterExUnitFormatter"} if prep["kind"] == "exunit" else set()))
-    cmd = [beamc, "--emit", "exe", "--entry", "beamc_crater_entry:main/1", "--runtime", runtime,
+    cmd = [beamc, "--emit", "exe", "--entry", kernel_entry(kernel), "--runtime", runtime,
            "--cache-dir", bdir / "cas", "-o", exe,
            "--tree-shake" if tree_shake else "--no-tree-shake",
            "--keep-module", ",".join(keep_mods)]
+    if kernel == "otp":
+        cmd += ["--keep-boot", boot_script(tools)]
     keep_apps = list(prep["apps"]) + list(pkg.get("keep_apps", []))
     if keep_apps:
         cmd += ["--keep-app", ",".join(keep_apps)]
@@ -767,7 +812,7 @@ def beamc_build_and_run(pkg, prep, tools, beamc: Path, runtime: Path, work: Path
         cmd += ["--app-dir", d]
     cmd += inputs
     c = run(cmd, work, clog, DEADLINES["beamc_compile"])
-    rec = {"compile_ok": c["rc"] == 0 and exe.is_file(), "compile_ms": c["ms"],
+    rec = {"kernel": kernel, "compile_ok": c["rc"] == 0 and exe.is_file(), "compile_ms": c["ms"],
            "compile_peak_rss_kb": c["peak_rss_kb"], "inputs": len(inputs)}
     if not rec["compile_ok"]:
         text = tail(clog)
@@ -792,7 +837,8 @@ def beamc_build_and_run(pkg, prep, tools, beamc: Path, runtime: Path, work: Path
         libs = [run_env["ERL_LIBS"], *libs]
     if libs:
         run_env["ERL_LIBS"] = os.pathsep.join(libs)
-    r = run([exe], prep["pdir"], rlog, DEADLINES["beamc_run"], scrubbed_env(run_env))
+    r = run(run_argv(exe, kernel), prep["pdir"], rlog, DEADLINES["beamc_run"],
+            scrubbed_env(run_env))
     text = tail(rlog, RESULT_TAIL)
     cat, cnt = classify_run(r, text, pkg["expected_min_tests"])
     if otp is not None:
@@ -875,7 +921,7 @@ def run_package(pkg, args, tools, out_dir: Path) -> dict:
         # adapter_fail (not comparable), yet beamc still runs so its per-test failures can
         # be read against OTP's instead of leaving the package unmeasured.
         res = beamc_build_and_run(pkg, prep, tools, Path(args.beamc), Path(args.runtime),
-                                  work, "target", otp=None)
+                                  work, "target", otp=None, kernel=args.kernel)
         rec["target"] = res
         rec["wall_ms"] = int((time.monotonic() - t0) * 1000)
         return rec
@@ -884,10 +930,11 @@ def run_package(pkg, args, tools, out_dir: Path) -> dict:
     if args.baseline_beamc:
         builds.append(("baseline", Path(args.baseline_beamc), Path(args.baseline_runtime)))
     for label, beamc, runtime in builds:
-        res = beamc_build_and_run(pkg, prep, tools, beamc, runtime, work, label, otp=rec["otp"])
+        res = beamc_build_and_run(pkg, prep, tools, beamc, runtime, work, label, otp=rec["otp"],
+                                  kernel=args.kernel)
         if res["status"] in ("undef", "beamc_compile_error") and args.treeshake_diagnose:
             diag = beamc_build_and_run(pkg, prep, tools, beamc, runtime, work, label,
-                                       tree_shake=False, otp=rec["otp"])
+                                       tree_shake=False, otp=rec["otp"], kernel=args.kernel)
             res["treeshake_suspect"] = diag["status"] == "pass"
         res.pop("log_tail", None) if res["status"] == "pass" else None
         rec[label] = res
@@ -1008,6 +1055,10 @@ def main(argv=None) -> int:
     r.add_argument("--baseline-runtime", default=None)
     r.add_argument("--work", required=True)
     r.add_argument("--output", required=True)
+    r.add_argument("--kernel", default="otp", choices=KERNELS,
+                   help="how the beamc executable gets its kernel: 'otp' boots stock OTP "
+                        "from the executable (default), 'adapters' uses the stand-ins of "
+                        "tools/otp_suites/native_adapters")
     r.add_argument("--treeshake-diagnose", action="store_true")
     r.add_argument("--keep-work", action="store_true")
     r.add_argument("--shard-budget-sec", type=int, default=0,
