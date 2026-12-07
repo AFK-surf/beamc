@@ -2948,29 +2948,22 @@ pub(crate) fn try_deliver_self_direct(
     true
 }
 
-/// Resolves a local PID to its `ProcRef` for batched external signal delivery.
-pub(crate) fn lookup_local_pid(dest: Eterm) -> Option<ProcRef> {
-    if dest.is_local_pid() {
-        lookup(dest.pid_id())
-    } else if dest.is_atom() {
-        let d = whereis(dest)?;
-        d.is_local_pid().then(|| lookup(d.pid_id())).flatten()
-    } else {
-        None
+/// Delivers a batch of ordinary messages sharing one `HeapFrag` to `dest` as a single signal.
+pub(crate) fn deliver_owned_batch(dest: Eterm, frag: HeapFrag, terms: Vec<Eterm>) {
+    if terms.is_empty() {
+        return;
     }
-}
-
-/// Pushes an already-built `OwnedTerm` message onto `c`'s inbound queue without waking `c`;
-/// the caller MUST call [`wake_proc`] once the batch finishes.
-#[inline]
-pub(crate) fn push_msg_no_wake(c: &ProcRef, msg: OwnedTerm) {
-    c.sh.inbound.push(Signal::Msg(msg));
-}
-
-/// Wakes a process after one or more [`push_msg_no_wake`] calls.
-#[inline]
-pub(crate) fn wake_proc(c: &ProcRef) {
-    wake_process(c);
+    let dest = if dest.is_atom() {
+        match whereis(dest) {
+            Some(d) => d,
+            None => return,
+        }
+    } else {
+        dest
+    };
+    if dest.is_local_pid() {
+        deliver_to_pid(dest.pid_id(), Signal::MsgBatch { frag, terms }, false);
+    }
 }
 
 #[cfg(test)]
@@ -3243,6 +3236,20 @@ fn handle_signal(p: &mut Process, s: Signal) {
         Signal::Msg(m) => {
             if p.pending_exit.is_none() {
                 p.mbox.push(m, false)
+            }
+        }
+        Signal::MsgBatch { frag, terms } => {
+            if p.pending_exit.is_none() {
+                if p.mbox.data() == crate::mailbox::MessageQueueData::OnHeap {
+                    p.attach_frag(frag);
+                    for term in terms {
+                        p.mbox.push(OwnedTerm::on_receiver_heap(term), false);
+                    }
+                } else {
+                    for term in terms {
+                        p.mbox.push(OwnedTerm::copy_of(term), false);
+                    }
+                }
             }
         }
         Signal::AliasMsg { alias, msg } => {
@@ -5537,5 +5544,84 @@ mod tests {
             "mixed CPU-bound + I/O wakeup p99 (max of {samples}) latency too high: {} us",
             p99_ns / 1000
         );
+    }
+
+    #[test]
+    fn signal_msg_batch_preserves_fifo_order_mso_and_cleans_up_on_dead_proc() {
+        // 1. OnHeap receiver: single attach_frag + exact FIFO order including >64B ProcBin (MSO).
+        let guard = TestProcGuard::register(990_329);
+        let pid = guard.pid();
+        let big = vec![0x5Au8; 128];
+        let mut frag = HeapFrag::new();
+        let terms = vec![
+            heap::make_binary(&mut frag, b"first"),
+            heap::make_binary(&mut frag, &big),
+            heap::make_binary(&mut frag, b"third"),
+        ];
+        deliver_owned_batch(pid, frag, terms);
+        {
+            let p = unsafe { guard.cell.proc_mut() };
+            fetch_signals(p);
+            let mut got = Vec::new();
+            while let Some(m) = p.mbox.peek() {
+                got.push(crate::binary::to_bytes(m));
+                let _ = p.mbox.remove();
+            }
+            assert_eq!(got, vec![b"first".to_vec(), big.clone(), b"third".to_vec()]);
+        }
+
+        // 2. OffHeap receiver: copies each term into an independent OwnedTerm cleanly.
+        {
+            let p = unsafe { guard.cell.proc_mut() };
+            p.mbox.set_data(crate::mailbox::MessageQueueData::OffHeap);
+        }
+        let mut frag2 = HeapFrag::new();
+        let terms2 = vec![
+            heap::make_binary(&mut frag2, b"off1"),
+            heap::make_binary(&mut frag2, &big),
+        ];
+        deliver_owned_batch(pid, frag2, terms2);
+        {
+            let p = unsafe { guard.cell.proc_mut() };
+            fetch_signals(p);
+            let mut got = Vec::new();
+            while let Some(m) = p.mbox.peek() {
+                got.push(crate::binary::to_bytes(m));
+                let _ = p.mbox.remove();
+            }
+            assert_eq!(got, vec![b"off1".to_vec(), big.clone()]);
+        }
+
+        // 3. Dead / exiting receiver: MsgBatch with MSO ProcBin is dropped cleanly with no leak.
+        let dead = TestProcGuard::register(990_330);
+        let dead_pid = dead.pid();
+        {
+            let p = unsafe { dead.cell.proc_mut() };
+            p.pending_exit = crate::process::PendingExit::Some(OwnedTerm::immediate(Eterm::NORMAL));
+        }
+        let mut frag3 = HeapFrag::new();
+        let proc_bin = heap::make_binary(&mut frag3, &big);
+        let rc_ptr =
+            crate::binary::root_rc_binary(proc_bin).expect("ProcBin > 64B must have RcBinary");
+        // SAFETY: `frag3` holds a live reference to `rc_ptr`.
+        assert_eq!(
+            unsafe { crate::binary::RcBinary::refcount(rc_ptr) },
+            1,
+            "fresh ProcBin in batch must have refcount 1"
+        );
+        // Hold an extra ref so we can observe refcount drop from 2 -> 1 when dead proc discards batch.
+        unsafe { crate::binary::RcBinary::inc(rc_ptr) };
+        deliver_owned_batch(dead_pid, frag3, vec![proc_bin, Eterm::small(7)]);
+        {
+            let p = unsafe { dead.cell.proc_mut() };
+            fetch_signals(p);
+            assert!(p.mbox.peek().is_none());
+        }
+        assert_eq!(
+            unsafe { crate::binary::RcBinary::refcount(rc_ptr) },
+            1,
+            "discarded MsgBatch must release its HeapFrag MSO ProcBin refcount"
+        );
+        unsafe { crate::binary::RcBinary::dec(rc_ptr) };
     }
 }
