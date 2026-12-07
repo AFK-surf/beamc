@@ -181,21 +181,109 @@ pub struct Port {
 }
 
 const PORT_SHARDS: usize = 32;
+const PORT_SHARD_SHIFT: u32 = PORT_SHARDS.trailing_zeros();
 const _: () = assert!(PORT_SHARDS.is_power_of_two());
+/// Direct-indexed fast-path capacity for low monotonic port IDs (`id < 4096`),
+/// covering 100% of active sockets in typical nodes without hashing or RwLock
+/// traffic on `erlang:port_get_data/1`.
+const PORT_DIRECT_CAP: usize = 4096;
+const SHARD_DIRECT_CAP: usize = PORT_DIRECT_CAP / PORT_SHARDS;
+const _: () = assert!(PORT_DIRECT_CAP.is_multiple_of(PORT_SHARDS));
 
 type PortMap = crate::pad::FastIdMap<u64, Arc<Port>, { PORT_SHARDS.trailing_zeros() }>;
 
+/// Per-shard port table: O(1) direct slice index for `id < PORT_DIRECT_CAP`
+/// (`slot = id >> PORT_SHARD_SHIFT`), falling back to `FastIdMap` for higher IDs.
+struct PortShardMap {
+    direct: Vec<Option<Arc<Port>>>,
+    overflow: PortMap,
+    len: usize,
+}
+
+impl PortShardMap {
+    fn new() -> Self {
+        Self {
+            direct: Vec::new(),
+            overflow: PortMap::default(),
+            len: 0,
+        }
+    }
+
+    #[inline]
+    fn direct_slot(id: u64) -> Option<usize> {
+        let slot = (id as usize) >> PORT_SHARD_SHIFT;
+        (slot < SHARD_DIRECT_CAP && (id as usize) < PORT_DIRECT_CAP).then_some(slot)
+    }
+
+    #[inline]
+    fn get(&self, id: &u64) -> Option<&Arc<Port>> {
+        if let Some(slot) = Self::direct_slot(*id) {
+            self.direct.get(slot).and_then(|o| o.as_ref())
+        } else {
+            self.overflow.get(id)
+        }
+    }
+
+    fn insert(&mut self, id: u64, port: Arc<Port>) {
+        if let Some(slot) = Self::direct_slot(id) {
+            if slot >= self.direct.len() {
+                self.direct.resize(slot + 1, None);
+            }
+            if self.direct[slot].replace(port).is_none() {
+                self.len += 1;
+            }
+        } else if self.overflow.insert(id, port).is_none() {
+            self.len += 1;
+        }
+    }
+
+    fn remove(&mut self, id: &u64) -> Option<Arc<Port>> {
+        let removed = if let Some(slot) = Self::direct_slot(*id) {
+            self.direct.get_mut(slot).and_then(Option::take)
+        } else {
+            self.overflow.remove(id)
+        };
+        if removed.is_some() {
+            self.len -= 1;
+        }
+        removed
+    }
+
+    #[inline]
+    fn len(&self) -> usize {
+        self.len
+    }
+
+    fn keys(&self) -> impl Iterator<Item = u64> + '_ {
+        self.direct
+            .iter()
+            .filter_map(|o| o.as_ref().map(|p| p.id))
+            .chain(self.overflow.keys().copied())
+    }
+
+    fn values(&self) -> impl Iterator<Item = &Arc<Port>> + '_ {
+        self.direct
+            .iter()
+            .filter_map(|o| o.as_ref())
+            .chain(self.overflow.values())
+    }
+}
+
 #[repr(align(64))]
-struct PortShard(RwLock<PortMap>);
+struct PortShard(RwLock<PortShardMap>);
 
 impl PortShard {
     fn new() -> Self {
-        Self(RwLock::new(PortMap::default()))
+        Self(RwLock::new(PortShardMap::new()))
     }
 }
 
 struct PortTable {
     ports: [PortShard; PORT_SHARDS],
+    /// Lock-free cache of immediate `erlang:port_get_data/1` values for `id < PORT_DIRECT_CAP`.
+    /// Port IDs are strictly monotonic (`next: AtomicU64`, never reused), so each slot maps 1:1
+    /// to a single port lifetime; `0` means unset, non-immediate, or closed (falls back to shard).
+    direct_data_immed: Box<[AtomicU64]>,
     next: AtomicU64,
     wake_w: OnceLock<PipeWriter>,
     /// Children of closed ports still to be reaped.
@@ -204,8 +292,26 @@ struct PortTable {
 
 impl PortTable {
     #[inline]
-    fn shard(&self, id: u64) -> &RwLock<PortMap> {
+    fn shard(&self, id: u64) -> &RwLock<PortShardMap> {
         &self.ports[(id as usize) & (PORT_SHARDS - 1)].0
+    }
+
+    #[inline]
+    fn load_data_immed(&self, id: u64) -> u64 {
+        let idx = id as usize;
+        if idx < PORT_DIRECT_CAP {
+            self.direct_data_immed[idx].load(Ordering::Acquire)
+        } else {
+            0
+        }
+    }
+
+    #[inline]
+    fn store_data_immed(&self, id: u64, raw: u64) {
+        let idx = id as usize;
+        if idx < PORT_DIRECT_CAP {
+            self.direct_data_immed[idx].store(raw, Ordering::Release);
+        }
     }
 
     fn insert(&self, id: u64, port: Arc<Port>) {
@@ -216,6 +322,7 @@ impl PortTable {
     }
 
     fn remove(&self, id: u64) {
+        self.store_data_immed(id, 0);
         self.shard(id)
             .write()
             .unwrap_or_else(|e| e.into_inner())
@@ -237,6 +344,10 @@ fn table() -> &'static PortTable {
     ignore_sigpipe();
     T.get_or_init(|| PortTable {
         ports: std::array::from_fn(|_| PortShard::new()),
+        direct_data_immed: (0..PORT_DIRECT_CAP)
+            .map(|_| AtomicU64::new(0))
+            .collect::<Vec<_>>()
+            .into_boxed_slice(),
         next: AtomicU64::new(1),
         wake_w: OnceLock::new(),
         zombies: Mutex::new(Vec::new()),
@@ -296,7 +407,7 @@ pub fn ports(p: &mut Process, _: &[Eterm]) -> crate::bif::BifResult {
     let mut ports = Vec::new();
     for s in &table().ports {
         let guard = s.0.read().unwrap_or_else(|e| e.into_inner());
-        ports.extend(guard.keys().copied().map(Eterm::from_port));
+        ports.extend(guard.keys().map(Eterm::from_port));
     }
     Ok(heap::make_list(p, &ports))
 }
@@ -307,6 +418,13 @@ pub fn get_data(p: &mut Process, args: &[Eterm]) -> crate::bif::BifResult {
         return Err(Exc::badarg());
     }
     let id = target.port_id();
+    let is_direct = (id as usize) < PORT_DIRECT_CAP;
+    if is_direct {
+        let cached = table().load_data_immed(id);
+        if cached != 0 {
+            return Ok(Eterm(cached));
+        }
+    }
     let port = {
         let shard = table()
             .shard(id)
@@ -315,9 +433,11 @@ pub fn get_data(p: &mut Process, args: &[Eterm]) -> crate::bif::BifResult {
         let Some(port) = shard.get(&id) else {
             return Err(Exc::badarg());
         };
-        let cached = port.data_immed.load(Ordering::Acquire);
-        if cached != 0 {
-            return Ok(Eterm(cached));
+        if !is_direct {
+            let cached = port.data_immed.load(Ordering::Acquire);
+            if cached != 0 {
+                return Ok(Eterm(cached));
+            }
         }
         port.clone()
     };
@@ -344,7 +464,13 @@ pub fn set_data(_: &mut Process, args: &[Eterm]) -> crate::bif::BifResult {
         return Err(Exc::badarg());
     }
     state.data = Some(data);
-    port.data_immed.store(immed_raw, Ordering::Release);
+    // Single-atomic SSOT per port ID: low IDs publish exclusively to
+    // `direct_data_immed[id]`; high IDs publish exclusively to `port.data_immed`.
+    if (port.id as usize) < PORT_DIRECT_CAP {
+        table().store_data_immed(port.id, immed_raw);
+    } else {
+        port.data_immed.store(immed_raw, Ordering::Release);
+    }
     Ok(Eterm::TRUE)
 }
 
@@ -1235,7 +1361,11 @@ fn close(pt: &Arc<Port>, reason: Eterm) {
         }
         st.closed = true;
         st.data = None;
-        pt.data_immed.store(0, Ordering::Release);
+        if (pt.id as usize) < PORT_DIRECT_CAP {
+            table().store_data_immed(pt.id, 0);
+        } else {
+            pt.data_immed.store(0, Ordering::Release);
+        }
         st.ram_file = None;
         st.stdin = None;
         st.stdout = None;
@@ -1603,14 +1733,120 @@ mod tests {
         assert_eq!(got.tuple_elems()[0], Eterm::OK);
         assert_eq!(got.tuple_elems()[1], Eterm::small(7));
 
-        // Back to immediate -> re-populates cache.
+        // Back to immediate -> re-populates single SSOT cache.
         assert_eq!(set_data(&mut proc, &[pt, inet_tcp]).unwrap(), Eterm::TRUE);
         assert_eq!(get_data(&mut proc, &[pt]).unwrap(), inet_tcp);
+        // Sequential immediate overwrite A -> B must be linearizable in a single atomic slot.
+        let inet6_tcp = crate::atom::atom("inet6_tcp");
+        assert_eq!(set_data(&mut proc, &[pt, inet6_tcp]).unwrap(), Eterm::TRUE);
+        assert_eq!(get_data(&mut proc, &[pt]).unwrap(), inet6_tcp);
 
         // Closing invalidates cache and rejects further `get_data`.
         let port = get(pt).unwrap();
+        let pid = pt.port_id();
+        if (pid as usize) < PORT_DIRECT_CAP {
+            assert_eq!(table().load_data_immed(pid), inet6_tcp.0);
+            assert_eq!(port.data_immed.load(Ordering::Acquire), 0);
+        } else {
+            assert_eq!(port.data_immed.load(Ordering::Acquire), inet6_tcp.0);
+        }
         close(&port, crate::atom!("normal"));
+        assert_eq!(table().load_data_immed(pid), 0);
+        assert_eq!(port.data_immed.load(Ordering::Acquire), 0);
         assert!(get_data(&mut proc, &[pt]).is_err());
+
+        // High-ID (`>= PORT_DIRECT_CAP`) uses `port.data_immed` as its sole SSOT.
+        let high_id = PORT_DIRECT_CAP as u64 + 777;
+        let high_port = Arc::new(Port {
+            id: high_id,
+            name: "high_ssot".into(),
+            bytes_in: AtomicU64::new(0),
+            bytes_out: AtomicU64::new(0),
+            data_immed: AtomicU64::new(0),
+            opts: PortOpts::default(),
+            inet: None,
+            st: Mutex::new(PortState {
+                owner: Eterm::UNDEFINED,
+                closed: false,
+                data: None,
+                links: Vec::new(),
+                monitors: Default::default(),
+                stdin: None,
+                stdout: None,
+                child: None,
+                ram_file: None,
+                fd_out: None,
+                out: VecDeque::new(),
+                got_eof: false,
+                close_after_flush: false,
+                inbuf: Vec::new(),
+            }),
+            fd_write: Mutex::new(()),
+        });
+        table().insert(high_id, Arc::clone(&high_port));
+        let high_term = Eterm::from_port(high_id);
+        assert_eq!(set_data(&mut proc, &[high_term, inet_tcp]).unwrap(), Eterm::TRUE);
+        assert_eq!(high_port.data_immed.load(Ordering::Acquire), inet_tcp.0);
+        assert_eq!(get_data(&mut proc, &[high_term]).unwrap(), inet_tcp);
+        assert_eq!(set_data(&mut proc, &[high_term, inet6_tcp]).unwrap(), Eterm::TRUE);
+        assert_eq!(high_port.data_immed.load(Ordering::Acquire), inet6_tcp.0);
+        assert_eq!(get_data(&mut proc, &[high_term]).unwrap(), inet6_tcp);
+        close(&high_port, crate::atom!("normal"));
+        assert_eq!(high_port.data_immed.load(Ordering::Acquire), 0);
+        assert!(get_data(&mut proc, &[high_term]).is_err());
+    }
+
+    #[test]
+    fn port_shard_map_direct_and_overflow_roundtrip() {
+        let make_dummy_port = |id: u64| {
+            Arc::new(Port {
+                id,
+                name: "dummy".into(),
+                bytes_in: AtomicU64::new(0),
+                bytes_out: AtomicU64::new(0),
+                data_immed: AtomicU64::new(0),
+                opts: PortOpts::default(),
+                inet: None,
+                st: Mutex::new(PortState {
+                    owner: Eterm::UNDEFINED,
+                    closed: false,
+                    data: None,
+                    links: Vec::new(),
+                    monitors: Default::default(),
+                    stdin: None,
+                    stdout: None,
+                    child: None,
+                    ram_file: None,
+                    fd_out: None,
+                    out: VecDeque::new(),
+                    got_eof: false,
+                    close_after_flush: false,
+                    inbuf: Vec::new(),
+                }),
+                fd_write: Mutex::new(()),
+            })
+        };
+        let mut map = PortShardMap::new();
+        let low_id = 32u64;
+        let high_id = PORT_DIRECT_CAP as u64 + 64;
+        map.insert(low_id, make_dummy_port(low_id));
+        map.insert(high_id, make_dummy_port(high_id));
+        assert_eq!(map.len(), 2);
+        assert_eq!(map.get(&low_id).unwrap().id, low_id);
+        assert_eq!(map.get(&high_id).unwrap().id, high_id);
+        let mut keys: Vec<u64> = map.keys().collect();
+        keys.sort_unstable();
+        assert_eq!(keys, vec![low_id, high_id]);
+        assert_eq!(map.values().count(), 2);
+
+        assert!(map.remove(&low_id).is_some());
+        assert_eq!(map.len(), 1);
+        assert!(map.get(&low_id).is_none());
+        assert!(map.get(&high_id).is_some());
+
+        assert!(map.remove(&high_id).is_some());
+        assert_eq!(map.len(), 0);
+        assert!(map.get(&high_id).is_none());
     }
 
     #[test]
