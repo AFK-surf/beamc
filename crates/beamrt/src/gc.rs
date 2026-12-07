@@ -1565,6 +1565,7 @@ fn collect_inner(
     // From-space ranges.
     let mut from = std::mem::take(&mut p.heap.gc_from);
     from.clear();
+    from.reserve(p.heap.frag_chunks);
     from.extend(p.heap.frags.ranges().map(|(s, e)| (s, e, false)));
     from.extend(p.heap.overflow.ranges().map(|(s, e)| (s, e, false)));
     let promote_survivors = !major && !repack_minor;
