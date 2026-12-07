@@ -2031,16 +2031,16 @@ fn flat_leaf_words(e: Eterm, lits: &LiteralSnapshot) -> Option<usize> {
 }
 
 /// Copies a single flat leaf term validated by [`flat_leaf_words`] into `*cursor`, advancing
-/// `*cursor` and tracking any `RefcBin` MSO entry in `frag`.
+/// `*cursor` and tracking any `RefcBin` MSO entry in `alloc`.
 ///
 /// # Safety
-/// `*cursor` must have at least `flat_leaf_words(e, lits)` writable words inside `frag`.
+/// `*cursor` must have at least `flat_leaf_words(e, lits)` writable words inside `alloc`.
 #[inline]
-unsafe fn copy_flat_leaf(
+unsafe fn copy_flat_leaf<A: TermAlloc + ?Sized>(
     e: Eterm,
     lits: &LiteralSnapshot,
     cursor: &mut *mut u64,
-    frag: &mut HeapFrag,
+    alloc: &mut A,
 ) -> u64 {
     if !lits.needs_copy(e) {
         return e.0;
@@ -2054,7 +2054,7 @@ unsafe fn copy_flat_leaf(
     *cursor = elem_dst.add(n);
     if sub == abi::HDR_REFC_BIN {
         offheap_incref(offheap_of_with_subtag(elem_dst, abi::HDR_REFC_BIN));
-        frag.track_offheap(elem_dst);
+        alloc.track_offheap(elem_dst);
     } else if sub == abi::HDR_SUB_BIN {
         let orig = Eterm(*src.add(SUB_BIN_ORIG));
         if lits.needs_copy(orig) {
@@ -2065,7 +2065,7 @@ unsafe fn copy_flat_leaf(
             copy_boxed_words(osrc, orig_dst, ohdr, on);
             if header_subtag(ohdr) == abi::HDR_REFC_BIN {
                 offheap_incref(offheap_of_with_subtag(orig_dst, abi::HDR_REFC_BIN));
-                frag.track_offheap(orig_dst);
+                alloc.track_offheap(orig_dst);
             }
             *elem_dst.add(SUB_BIN_ORIG) = Eterm::make_boxed(orig_dst).0;
             *cursor = orig_dst.add(on);
@@ -2145,6 +2145,82 @@ fn try_copy_flat_list(
     Some((Eterm(copied), frag))
 }
 
+/// Word count needed to copy a small flat tuple (arity 1..=8) whose elements are flat leaves
+/// validated by [`flat_leaf_words`], or `None` if compound/unsupported.
+#[inline]
+fn flat_tuple_words(t: Eterm, lits: &LiteralSnapshot) -> Option<usize> {
+    if !t.is_tuple() {
+        return None;
+    }
+    let hdr = t.header();
+    let arity = header_arity(hdr);
+    if arity == 0 || arity > 8 {
+        return None;
+    }
+    let mut total_words = 1 + arity;
+    for &e in t.tuple_elems() {
+        total_words += flat_leaf_words(e, lits)?;
+    }
+    Some(total_words)
+}
+
+/// Copies a small flat tuple validated by [`flat_tuple_words`] into `*cursor`, advancing `*cursor`.
+///
+/// # Safety
+/// `*cursor` must have at least `flat_tuple_words(t, lits)` writable words inside `alloc`.
+#[inline]
+unsafe fn copy_flat_tuple_into<A: TermAlloc + ?Sized>(
+    t: Eterm,
+    lits: &LiteralSnapshot,
+    cursor: &mut *mut u64,
+    alloc: &mut A,
+) -> u64 {
+    let hdr = t.header();
+    let arity = header_arity(hdr);
+    let elems = t.tuple_elems();
+    let base = *cursor;
+    *base = hdr;
+    *cursor = base.add(1 + arity);
+    for (i, &e) in elems.iter().enumerate() {
+        *base.add(1 + i) = copy_flat_leaf(e, lits, cursor, alloc);
+    }
+    Eterm::make_boxed(base).0
+}
+
+/// Word count needed to copy either a flat leaf or a small flat tuple (arity 1..=8).
+#[inline]
+fn flat_item_words(t: Eterm, lits: &LiteralSnapshot) -> Option<usize> {
+    if !lits.needs_copy(t) {
+        return Some(0);
+    }
+    if t.is_tuple() {
+        flat_tuple_words(t, lits)
+    } else {
+        flat_leaf_words(t, lits)
+    }
+}
+
+/// Copies a term validated by [`flat_item_words`] into `*cursor`, advancing `*cursor`.
+///
+/// # Safety
+/// `*cursor` must have at least `flat_item_words(t, lits)` writable words inside `alloc`.
+#[inline]
+unsafe fn copy_flat_item_into<A: TermAlloc + ?Sized>(
+    t: Eterm,
+    lits: &LiteralSnapshot,
+    cursor: &mut *mut u64,
+    alloc: &mut A,
+) -> u64 {
+    if !lits.needs_copy(t) {
+        return t.0;
+    }
+    if t.is_tuple() {
+        copy_flat_tuple_into(t, lits, cursor, alloc)
+    } else {
+        copy_flat_leaf(t, lits, cursor, alloc)
+    }
+}
+
 /// Single-pass fast path for small flat tuples (arity 1..=8) whose elements are
 /// immediates, literals, flat leaf boxed terms (`Ref`, `Float`, `BigInt`, `HeapBin`,
 /// `ProcBin`), or 1-hop `SubBin`s rooted in a literal, `HeapBin`, or `ProcBin`
@@ -2156,99 +2232,17 @@ fn try_copy_flat_tuple(
     lits: &LiteralSnapshot,
     max_words: Option<usize>,
 ) -> Option<(Eterm, HeapFrag)> {
-    if !t.is_tuple() {
-        return None;
-    }
-    let hdr = t.header();
-    let arity = header_arity(hdr);
-    if arity == 0 || arity > 8 {
-        return None;
-    }
-    let elems = t.tuple_elems();
-    let mut total_words = 1 + arity;
-    for &e in elems {
-        if !lits.needs_copy(e) {
-            continue;
-        }
-        if !e.is_boxed() {
-            return None;
-        }
-        let ehdr = e.header();
-        let sub = header_subtag(ehdr);
-        match sub {
-            abi::HDR_HEAP_BIN
-            | abi::HDR_REFC_BIN
-            | abi::HDR_REF
-            | abi::HDR_FLOAT
-            | abi::HDR_BIGNUM_POS
-            | abi::HDR_BIGNUM_NEG => {
-                total_words += 1 + header_arity(ehdr);
-            }
-            abi::HDR_SUB_BIN => {
-                let n = 1 + header_arity(ehdr);
-                debug_assert!(n > SUB_BIN_ORIG);
-                total_words += n;
-                let orig = e.word_term(SUB_BIN_ORIG - 1);
-                if lits.needs_copy(orig) {
-                    if !orig.is_boxed() {
-                        return None;
-                    }
-                    let ohdr = orig.header();
-                    let osub = header_subtag(ohdr);
-                    if osub == abi::HDR_HEAP_BIN || osub == abi::HDR_REFC_BIN {
-                        total_words += 1 + header_arity(ohdr);
-                    } else {
-                        return None;
-                    }
-                }
-            }
-            _ => return None,
-        }
-    }
+    let total_words = flat_tuple_words(t, lits)?;
     if max_words.is_some_and(|limit| total_words > limit) {
         return None;
     }
     let mut frag = HeapFrag::with_capacity(total_words);
     let base = frag.alloc_words(total_words);
+    let mut cursor = base;
     // SAFETY: `base` has `total_words` writable words inside `frag`'s single chunk.
-    unsafe {
-        *base = hdr;
-        let mut cursor = base.add(1 + arity);
-        for (i, &e) in elems.iter().enumerate() {
-            if !lits.needs_copy(e) {
-                *base.add(1 + i) = e.0;
-            } else {
-                let src = e.boxed_ptr();
-                let ehdr = *src;
-                let n = 1 + header_arity(ehdr);
-                let sub = header_subtag(ehdr);
-                copy_boxed_words(src, cursor, ehdr, n);
-                let elem_dst = cursor;
-                cursor = cursor.add(n);
-                if sub == abi::HDR_REFC_BIN {
-                    offheap_incref(offheap_of_with_subtag(elem_dst, abi::HDR_REFC_BIN));
-                    frag.track_offheap(elem_dst);
-                } else if sub == abi::HDR_SUB_BIN {
-                    let orig = Eterm(*src.add(SUB_BIN_ORIG));
-                    if lits.needs_copy(orig) {
-                        let osrc = orig.boxed_ptr();
-                        let ohdr = *osrc;
-                        let on = 1 + header_arity(ohdr);
-                        copy_boxed_words(osrc, cursor, ohdr, on);
-                        if header_subtag(ohdr) == abi::HDR_REFC_BIN {
-                            offheap_incref(offheap_of_with_subtag(cursor, abi::HDR_REFC_BIN));
-                            frag.track_offheap(cursor);
-                        }
-                        *elem_dst.add(SUB_BIN_ORIG) = Eterm::make_boxed(cursor).0;
-                        cursor = cursor.add(on);
-                    }
-                }
-                *base.add(1 + i) = Eterm::make_boxed(elem_dst).0;
-            }
-        }
-        debug_assert_eq!(cursor, base.add(total_words));
-    }
-    Some((Eterm::make_boxed(base), frag))
+    let copied = unsafe { copy_flat_tuple_into(t, lits, &mut cursor, &mut frag) };
+    debug_assert_eq!(cursor, unsafe { base.add(total_words) });
+    Some((Eterm(copied), frag))
 }
 
 /// Two consecutive copied cons cells with shared or immediate heads can use
@@ -2397,15 +2391,54 @@ fn plan_fragment_copy(t: Eterm, lits: &LiteralSnapshot) -> (Eterm, HeapFrag) {
 /// Deep-copies `t` into `a`. The allocator must hand out one contiguous region for the
 /// whole copy (pre-size it with [`size_of_term`]), which both fragments and process heaps do
 /// once capacity is reserved.
+#[inline]
+fn copy_term_with_lits<A: TermAlloc + ?Sized>(
+    t: Eterm,
+    a: &mut A,
+    lits: &LiteralSnapshot,
+) -> Eterm {
+    if !t.is_cons() && !t.is_boxed() {
+        return t;
+    }
+    if !lits.needs_copy(t) {
+        return t;
+    }
+    if let Some(words) = flat_item_words(t, lits) {
+        let base = a.alloc_words(words);
+        let mut cursor = base;
+        // SAFETY: `base` has `words` writable words allocated from `a`.
+        let copied = unsafe { copy_flat_item_into(t, lits, &mut cursor, a) };
+        debug_assert_eq!(cursor, unsafe { base.add(words) });
+        return Eterm(copied);
+    }
+    copy_sized_term_with(t, a, size_term_from(t, 0, lits), lits)
+}
+
 pub fn copy_term<A: TermAlloc + ?Sized>(t: Eterm, a: &mut A) -> Eterm {
     if !t.is_cons() && !t.is_boxed() {
         return t;
     }
     let lits = LiteralSnapshot::capture();
-    if !lits.needs_copy(t) {
-        return t;
+    copy_term_with_lits(t, a, &lits)
+}
+
+/// Copies a slice/iterator of terms into a newly constructed proper list in `a` under a single
+/// `LiteralSnapshot`, using the flat-item fast path per element without forcing a large upfront
+/// multi-object `alloc_words` that could spill the entire list out of the young heap's tail.
+pub(crate) fn copy_term_list<A: TermAlloc + ?Sized>(
+    terms: impl DoubleEndedIterator<Item = Eterm> + ExactSizeIterator,
+    a: &mut A,
+) -> Eterm {
+    if terms.len() == 0 {
+        return Eterm::NIL;
     }
-    copy_sized_term_with(t, a, size_term_from(t, 0, &lits), &lits)
+    let lits = LiteralSnapshot::capture();
+    let mut list = Eterm::NIL;
+    for t in terms.rev() {
+        let copied = copy_term_with_lits(t, a, &lits);
+        list = make_cons(a, copied, list);
+    }
+    list
 }
 
 /// Copies a term using the exact word count returned by `size_of_term`.
@@ -3346,5 +3379,43 @@ mod tests {
         assert_eq!(a.chunk_count(), 1);
         assert_eq!(a.used_words(), 4);
         assert_eq!(a.chunk(0), Some((p2, 4)));
+    }
+
+    #[test]
+    fn copy_term_list_single_alloc_flat_tuples_and_nested_fallback() {
+        use super::{copy_term_list, make_binary, make_tuple, HeapFrag};
+        let mut src = HeapFrag::new();
+        let hbin = make_binary(&mut src, b"topic_12");
+        let rbin = make_binary(&mut src, &[0xAB; 96]);
+        let t1 = make_tuple(&mut src, &[hbin, Eterm::from_pid(101)]);
+        let t2 = make_tuple(&mut src, &[rbin, Eterm::from_pid(102)]);
+
+        // Empty list returns NIL without allocating.
+        let mut empty_dst = HeapFrag::new();
+        assert_eq!(copy_term_list(core::iter::empty(), &mut empty_dst), Eterm::NIL);
+        assert_eq!(empty_dst.used_words(), 0);
+
+        // Flat tuples take the flat-item fast path and track RefcBin MSO entries.
+        let mut dst = HeapFrag::new();
+        let list = copy_term_list([t1, t2].into_iter(), &mut dst);
+        assert_eq!(dst.mso.len(), 1, "RefcBin MSO entry must be tracked");
+        let items: Vec<Eterm> = list.list_iter().collect();
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].tuple_elems()[1], Eterm::from_pid(101));
+        assert_eq!(crate::binary::as_bytes(items[0].tuple_elems()[0]), Some(&b"topic_12"[..]));
+        assert_eq!(items[1].tuple_elems()[1], Eterm::from_pid(102));
+        assert_eq!(crate::binary::as_bytes(items[1].tuple_elems()[0]), Some(&[0xABu8; 96][..]));
+
+        // Nested tuple falls back cleanly while preserving order and values.
+        let nested = make_tuple(&mut src, &[Eterm::small(7), t1]);
+        let mut dst2 = HeapFrag::new();
+        let list2 = copy_term_list([t1, nested].into_iter(), &mut dst2);
+        let items2: Vec<Eterm> = list2.list_iter().collect();
+        assert_eq!(items2.len(), 2);
+        assert_eq!(items2[1].tuple_elems()[0], Eterm::small(7));
+        assert_eq!(
+            items2[1].tuple_elems()[1].tuple_elems()[1],
+            Eterm::from_pid(101)
+        );
     }
 }

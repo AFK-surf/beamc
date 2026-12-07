@@ -111,6 +111,8 @@ struct Options {
     numeric: HashMap<u8, u32>,
     active: Active,
     packet: u32,
+    packet_size: u32,
+    line_delim: u8,
     binary: bool,
     linger: (u32, u32),
 }
@@ -121,6 +123,8 @@ impl Default for Options {
             numeric: HashMap::new(),
             active: Active::No,
             packet: 0,
+            packet_size: 0,
+            line_delim: b'\n',
             binary: false,
             linger: (0, 0),
         }
@@ -2065,8 +2069,8 @@ impl Driver {
         batch_owner: &mut BatchOwner,
     ) -> usize {
         let mut offset = 0;
-        let packet_size = st.opts.numeric.get(&PACKET_SIZE).copied().unwrap_or(0);
-        let line_delim = st.opts.numeric.get(&LINE_DELIMITER).copied().unwrap_or(10) as u8;
+        let packet_size = st.opts.packet_size;
+        let line_delim = st.opts.line_delim;
         while offset < buf.len() && (st.recv.is_some() || st.opts.active != Active::No) {
             let bytes = &buf[offset..];
             // Re-read `st.packet()` per frame: `Ty::Http` carries `st.http_headers`, which
@@ -2890,6 +2894,11 @@ impl Driver {
                     apply_opt(fd, key, value)?;
                 }
                 st.opts.numeric.insert(key, value);
+                if key == PACKET_SIZE {
+                    st.opts.packet_size = value;
+                } else if key == LINE_DELIMITER {
+                    st.opts.line_delim = value as u8;
+                }
                 if key == 7 && self.protocol == Protocol::Udp {
                     let capped = value.min(65536);
                     let cur = st.opts.numeric.get(&20).copied().unwrap_or(8192);
