@@ -18,8 +18,8 @@ use std::collections::{HashMap, VecDeque};
 use std::io::{self, IoSlice};
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV6};
 use std::os::fd::AsRawFd;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::Duration;
 
 const CONTROL_MAGIC: u32 = 0x03f1_a300;
@@ -502,28 +502,65 @@ pub(crate) fn sendfile_may_deliver() -> bool {
     false
 }
 
+enum ReadWatchAction {
+    None,
+    Arm {
+        fd: Weak<SocketFd>,
+        id: u64,
+        persistent: bool,
+    },
+    Cancel {
+        fd: Weak<SocketFd>,
+    },
+}
+
+enum ReadWatchFailure {
+    /// Async readiness callback (`ready*`): mark `eof` and fail all waiters + active owner.
+    Async,
+    /// Synchronous `control_inner` call: caller receives `INET_REP_ERROR`, so silently drop
+    /// `caller_serial` (avoiding an orphaned `inet_async`), fail any other concurrent waiters,
+    /// and leave `st.eof` unchanged so a transient failure remains retryable.
+    Sync { caller_serial: Option<u64> },
+}
+
 /// Per-socket inet driver with full-duplex read/write lock separation.
 ///
 /// # Lock Ordering Invariant (strictly acyclic — NEVER reversed)
 /// `self.state` -> `self.wr`
+/// `self.read_arm_lock` is NEVER nested with `self.state` or `self.wr` (acquired strictly outside
+/// both locks to serialize `io_poller` read arm/cancel/detach syscalls without holding `state`).
 ///
 /// - Read / control / lifecycle paths acquire `state`, and only acquire `wr` when syncing
 ///   write-side fields (`fd`, `opts`, `connecting`, `sendfile`, `close`, `getstat`, `subscribe`).
 /// - Write paths (`command_with_proc`, `ready_persistent(Write)`, non-connecting `ready(Write)`,
 ///   `finish_sendfile`) acquire ONLY `wr`, allowing concurrent `send_vectored()` and `pump_read()`
 ///   on full-duplex TCP connections with zero mutex serialization.
+/// - Read-side `epoll_ctl` (`watch_inet` / `watch_inet_persistent` / `cancel(Read)`) is prepared
+///   under `state` (updating `st.armed[Read]` and `read_arm_wanted`) and executed AFTER dropping
+///   `state`, serialized by `read_arm_lock`. `ReadWatchAction` holds only `Weak<SocketFd>` outside
+///   `read_arm_lock` and upgrades/drops the strong `Arc<SocketFd>` strictly inside `read_arm_lock`.
 /// - When a write-side syscall error must notify the read/distribution side, `wr` is released
 ///   BEFORE acquiring `state`.
-/// - **FD lifecycle / close safety**: `st.fd` and `wr.fd` share an `Arc<SocketFd>` that is never
-///   cloned outside these two locks. `close()` locks `state` then `wr`, drops `wr.fd` first, and
-///   unwraps `st.fd` (strong count == 1), guaranteeing every in-flight `recv`/`send_vectored` has
-///   returned before the OS descriptor is closed.
+/// - **FD lifecycle / close safety**: `close()` locks `state` then `wr`, clears `read_arm_wanted`
+///   to `0`, takes `st.fd`, clears `wr.fd`, and drains all pending operations in that single lock
+///   acquisition, drops `wr` and `st`, then acquires `read_arm_lock` where `Arc::try_unwrap(fd_arc)`
+///   is guaranteed exclusive ownership (since no `ReadWatchAction` holds a strong `Arc<SocketFd>`
+///   outside `read_arm_lock`) to detach/relinquish/shutdown/close the fd before sending `"closed"`
+///   errors. Any late `apply_read_watch` observes `read_arm_wanted == 0` (or `Weak::upgrade == None`)
+///   and exits without re-arming.
 pub(crate) struct Driver {
     port: Eterm,
     protocol: Protocol,
     /// Mirrors whether `Interest::Read` is currently armed in persistent mode on Linux so
     /// `WriteState::wants_persistent_write` can decide EPOLLOUT persistence without locking `state`.
     read_persistent: AtomicBool,
+    /// Latest desired read-watch id (`0` when disarmed or closed). Written ONLY under `state`;
+    /// checked under `read_arm_lock` before invoking `io_poller` read arm/cancel so out-of-order
+    /// deferred actions never overwrite a newer arm or re-arm a cancelled/closed socket.
+    read_arm_wanted: AtomicU64,
+    /// Serializes deferred read-side `io_poller` mutations (`watch_inet*`, `cancel(Read)`,
+    /// and `close()` detach) strictly outside `state` and `wr`.
+    read_arm_lock: Mutex<()>,
     state: Mutex<State>,
     wr: Mutex<WriteState>,
 }
@@ -575,6 +612,8 @@ impl Driver {
             port,
             protocol,
             read_persistent: AtomicBool::new(false),
+            read_arm_wanted: AtomicU64::new(0),
+            read_arm_lock: Mutex::new(()),
             state: Mutex::new(State {
                 fd: None,
                 from_fdopen: false,
@@ -721,8 +760,9 @@ impl Driver {
     }
 
     pub(crate) fn close(&self) {
-        // Strict lock order: `state` -> `wr`. Dropping `wr.fd` while holding both locks ensures
-        // every in-flight `send_vectored` and `recv` has returned before the OS fd is closed.
+        // Strict lock order: `state` -> `wr`; `read_arm_lock` is NEVER nested with `state`/`wr`.
+        // Drain all pending operations in this first lock acquisition so concurrent `timed_out()`
+        // or other callers observe `Phase::Closed` with no leftover ops.
         let mut st = self.state();
         let mut wr = self.wr();
         st.phase = Phase::Closed;
@@ -733,14 +773,29 @@ impl Driver {
         wr.connecting = false;
         wr.armed = None;
         self.read_persistent.store(false, Ordering::Release);
+        self.read_arm_wanted.store(0, Ordering::Release);
         wr.fd = None;
         #[cfg(any(target_os = "linux", target_os = "macos"))]
-        let sendfile_in_flight = wr.sendfile.as_ref().is_some_and(|transfer| transfer.in_flight);
-        if let Some(fd_arc) = st.fd.take() {
+        let sendfile = wr.sendfile.take();
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        let sendfile_in_flight = sendfile.as_ref().is_some_and(|transfer| transfer.in_flight);
+        let ignore_fd = st.ignore_fd && !st.from_fdopen;
+        let linger_dirty = st.opts.linger.0 != 0 && st.opts.linger.1 != 0;
+        let fd_arc = st.fd.take();
+        Self::disconnect_distribution(&mut st);
+        let accepts = std::mem::take(&mut st.accepts);
+        let recv = st.recv.take();
+        let connecting = st.connecting.take();
+        let out_writes = std::mem::take(&mut wr.out);
+        wr.flush_waiters.clear();
+        drop(wr);
+        drop(st);
+        if let Some(fd_arc) = fd_arc {
+            let _arm_guard = self.read_arm_lock.lock().unwrap_or_else(|e| e.into_inner());
             match Arc::try_unwrap(fd_arc) {
                 Ok(mut fd) => {
                     fd.detach();
-                    if st.ignore_fd && !st.from_fdopen {
+                    if ignore_fd {
                         fd.relinquish();
                     } else {
                         #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -749,7 +804,7 @@ impl Driver {
                             // that duplicate as well, including a worker about to start.
                             let _ = fd.shutdown(libc::SHUT_RDWR);
                         }
-                        if st.opts.linger.0 != 0 && st.opts.linger.1 != 0 {
+                        if linger_dirty {
                             crate::nif::submit_dirty(crate::nif::DirtyKind::Io, move || drop(fd));
                         }
                     }
@@ -759,12 +814,16 @@ impl Driver {
                 }
             }
         }
-        self.fail_read(&mut st, "closed", false);
-        if let Some(op) = st.connecting.take() {
+        for op in accepts.into_iter().chain(recv).chain(connecting) {
             op.error(self.port, "closed");
         }
-        self.fail_write_wr(&mut wr, "closed");
-        wr.flush_waiters.clear();
+        for write in out_writes {
+            write.reply(self.port, Err("closed"));
+        }
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        if let Some(transfer) = sendfile {
+            transfer.reply(self.port, Err("closed"));
+        }
     }
 }
 
@@ -915,303 +974,316 @@ impl Driver {
         out: &mut ControlReply,
     ) -> Result<()> {
         let mut b = Bytes(bytes);
-        let mut st = self.state();
-        if st.phase == Phase::Closed {
-            return Err("closed");
-        }
-        match command {
-            OPEN => {
-                let [family, kind, proto] = b.fixed()?;
-                let domain = match family {
-                    1 => libc::AF_INET,
-                    2 => libc::AF_INET6,
-                    5 => libc::AF_UNIX,
-                    _ => return Err("eafnosupport"),
-                };
-                if st.phase != Phase::Unopened || kind != self.protocol.kind() as u8 {
-                    return Err("einval");
-                }
-                let protocol = match (domain, self.protocol, proto) {
-                    (libc::AF_UNIX, _, 0..=2) | (_, _, 0) => 0,
-                    (_, Protocol::Tcp, 1) => libc::IPPROTO_TCP,
-                    (_, Protocol::Udp, 2) => libc::IPPROTO_UDP,
-                    _ => return Err("eprotonosupport"),
-                };
-                let fd = socket_result(SocketFd::open(domain, self.protocol.kind(), protocol))?;
-                for (&key, &val) in &st.opts.numeric {
-                    if family == 5
-                        && kernel_opt(key).is_some_and(|(lvl, _)| lvl != libc::SOL_SOCKET)
-                    {
-                        continue;
-                    }
-                    apply_opt(&fd, key, val)?;
-                }
-                socket_result(fd.set_linger(st.opts.linger.0 != 0, st.opts.linger.1 as i32))?;
-                let fd = Arc::new(fd);
-                let mut wr = self.wr();
-                wr.fd = Some(Arc::clone(&fd));
-                wr.family = family;
-                drop(wr);
-                st.fd = Some(fd);
-                st.phase = Phase::Open;
-                st.family = family;
+        let mut read_watch = ReadWatchAction::None;
+        let mut caller_op_serial: Option<u64> = None;
+        {
+            let mut st = self.state();
+            if st.phase == Phase::Closed {
+                return Err("closed");
             }
-            FDOPEN => {
-                let [family, kind] = b.fixed()?;
-                if !matches!(family, 1 | 2 | 5) {
-                    return Err("eafnosupport");
-                }
-                if st.phase != Phase::Unopened || kind != self.protocol.kind() as u8 {
-                    return Err("einval");
-                }
-                let raw_fd = i32::from_be_bytes(b.fixed()?);
-                let bound = b.u32()? != 0;
-                let fd = socket_result(SocketFd::from_existing(raw_fd, true))?;
-                let actual_kind = socket_result(fd.get_int(libc::SOL_SOCKET, libc::SO_TYPE))?;
-                if actual_kind != self.protocol.kind() {
-                    return Err("einval");
-                }
-                for (&key, &val) in &st.opts.numeric {
-                    if family == 5
-                        && kernel_opt(key).is_some_and(|(lvl, _)| lvl != libc::SOL_SOCKET)
-                    {
-                        continue;
+            match command {
+                OPEN => {
+                    let [family, kind, proto] = b.fixed()?;
+                    let domain = match family {
+                        1 => libc::AF_INET,
+                        2 => libc::AF_INET6,
+                        5 => libc::AF_UNIX,
+                        _ => return Err("eafnosupport"),
+                    };
+                    if st.phase != Phase::Unopened || kind != self.protocol.kind() as u8 {
+                        return Err("einval");
                     }
-                    apply_opt(&fd, key, val)?;
-                }
-                if st.opts.linger.0 != 0 || st.opts.linger.1 != 0 {
+                    let protocol = match (domain, self.protocol, proto) {
+                        (libc::AF_UNIX, _, 0..=2) | (_, _, 0) => 0,
+                        (_, Protocol::Tcp, 1) => libc::IPPROTO_TCP,
+                        (_, Protocol::Udp, 2) => libc::IPPROTO_UDP,
+                        _ => return Err("eprotonosupport"),
+                    };
+                    let fd = socket_result(SocketFd::open(domain, self.protocol.kind(), protocol))?;
+                    for (&key, &val) in &st.opts.numeric {
+                        if family == 5
+                            && kernel_opt(key).is_some_and(|(lvl, _)| lvl != libc::SOL_SOCKET)
+                        {
+                            continue;
+                        }
+                        apply_opt(&fd, key, val)?;
+                    }
                     socket_result(fd.set_linger(st.opts.linger.0 != 0, st.opts.linger.1 as i32))?;
+                    let fd = Arc::new(fd);
+                    let mut wr = self.wr();
+                    wr.fd = Some(Arc::clone(&fd));
+                    wr.family = family;
+                    drop(wr);
+                    st.fd = Some(fd);
+                    st.phase = Phase::Open;
+                    st.family = family;
                 }
-                let phase = if self.protocol == Protocol::Tcp {
-                    if fd.name(true).is_ok() {
-                        Phase::Connected
-                    } else if fd
-                        .get_int(libc::SOL_SOCKET, libc::SO_ACCEPTCONN)
-                        .is_ok_and(|v| v != 0)
-                    {
-                        Phase::Listen
+                FDOPEN => {
+                    let [family, kind] = b.fixed()?;
+                    if !matches!(family, 1 | 2 | 5) {
+                        return Err("eafnosupport");
+                    }
+                    if st.phase != Phase::Unopened || kind != self.protocol.kind() as u8 {
+                        return Err("einval");
+                    }
+                    let raw_fd = i32::from_be_bytes(b.fixed()?);
+                    let bound = b.u32()? != 0;
+                    let fd = socket_result(SocketFd::from_existing(raw_fd, true))?;
+                    let actual_kind = socket_result(fd.get_int(libc::SOL_SOCKET, libc::SO_TYPE))?;
+                    if actual_kind != self.protocol.kind() {
+                        return Err("einval");
+                    }
+                    for (&key, &val) in &st.opts.numeric {
+                        if family == 5
+                            && kernel_opt(key).is_some_and(|(lvl, _)| lvl != libc::SOL_SOCKET)
+                        {
+                            continue;
+                        }
+                        apply_opt(&fd, key, val)?;
+                    }
+                    if st.opts.linger.0 != 0 || st.opts.linger.1 != 0 {
+                        socket_result(
+                            fd.set_linger(st.opts.linger.0 != 0, st.opts.linger.1 as i32),
+                        )?;
+                    }
+                    let phase = if self.protocol == Protocol::Tcp {
+                        if fd.name(true).is_ok() {
+                            Phase::Connected
+                        } else if fd
+                            .get_int(libc::SOL_SOCKET, libc::SO_ACCEPTCONN)
+                            .is_ok_and(|v| v != 0)
+                        {
+                            Phase::Listen
+                        } else if bound {
+                            Phase::Bound
+                        } else {
+                            Phase::Open
+                        }
                     } else if bound {
                         Phase::Bound
                     } else {
                         Phase::Open
-                    }
-                } else if bound {
-                    Phase::Bound
-                } else {
-                    Phase::Open
-                };
-                let fd = Arc::new(fd);
-                let mut wr = self.wr();
-                wr.fd = Some(Arc::clone(&fd));
-                wr.family = family;
-                drop(wr);
-                st.fd = Some(fd);
-                st.from_fdopen = true;
-                st.phase = phase;
-                st.family = family;
-                self.schedule_read(&mut st)?;
-            }
-            IGNOREFD => {
-                let ignore = b.byte()? != 0;
-                st.fd()?;
-                st.ignore_fd = ignore;
-            }
-            BIND => {
-                let addr = b.address(st.family)?;
-                let fd = st.fd()?;
-                socket_result(fd.bind(&addr))?;
-                let port = match socket_result(fd.name(false))? {
-                    Address::Ip(a) => a.port(),
-                    Address::Local(_) => 0,
-                };
-                st.phase = Phase::Bound;
-                out.extend(port.to_be_bytes());
-                self.schedule_read(&mut st)?;
-            }
-            LISTEN => {
-                socket_result(st.fd()?.listen(i32::from(u16::from_be_bytes(b.fixed()?))))?;
-                st.phase = Phase::Listen;
-            }
-            CONNECT => {
-                let time = b.u32()?;
-                let address = b.address(st.family)?;
-                let fd = st.fd()?;
-                if st.connecting.is_some() {
-                    return Err("ealready");
+                    };
+                    let fd = Arc::new(fd);
+                    let mut wr = self.wr();
+                    wr.fd = Some(Arc::clone(&fd));
+                    wr.family = family;
+                    drop(wr);
+                    st.fd = Some(fd);
+                    st.from_fdopen = true;
+                    st.phase = phase;
+                    st.family = family;
+                    read_watch = self.prepare_schedule_read(&mut st);
                 }
-                // Block concurrent immediate writes before calling connect() so a racing
-                // sendmsg cannot steal SO_ERROR (e.g. ECONNREFUSED) before connect completes.
-                if self.protocol == Protocol::Tcp {
-                    self.wr().connecting = true;
+                IGNOREFD => {
+                    let ignore = b.byte()? != 0;
+                    st.fd()?;
+                    st.ignore_fd = ignore;
                 }
-                match fd.connect(&address) {
-                    Ok(()) => {
-                        if self.protocol == Protocol::Tcp {
-                            self.wr().connecting = false;
-                        }
-                        st.phase = Phase::Connected;
-                        self.schedule_read(&mut st)?;
+                BIND => {
+                    let addr = b.address(st.family)?;
+                    let fd = st.fd()?;
+                    socket_result(fd.bind(&addr))?;
+                    let port = match socket_result(fd.name(false))? {
+                        Address::Ip(a) => a.port(),
+                        Address::Local(_) => 0,
+                    };
+                    st.phase = Phase::Bound;
+                    out.extend(port.to_be_bytes());
+                    read_watch = self.prepare_schedule_read(&mut st);
+                }
+                LISTEN => {
+                    socket_result(st.fd()?.listen(i32::from(u16::from_be_bytes(b.fixed()?))))?;
+                    st.phase = Phase::Listen;
+                }
+                CONNECT => {
+                    let time = b.u32()?;
+                    let address = b.address(st.family)?;
+                    let fd = st.fd()?;
+                    if st.connecting.is_some() {
+                        return Err("ealready");
                     }
-                    Err(e) if would_block(&e) && self.protocol == Protocol::Tcp => {
-                        let op = match self.operation(&mut st, caller, 0, time) {
-                            Ok(op) => op,
-                            Err(reason) => {
+                    // Block concurrent immediate writes before calling connect() so a racing
+                    // sendmsg cannot steal SO_ERROR (e.g. ECONNREFUSED) before connect completes.
+                    if self.protocol == Protocol::Tcp {
+                        self.wr().connecting = true;
+                    }
+                    match fd.connect(&address) {
+                        Ok(()) => {
+                            if self.protocol == Protocol::Tcp {
                                 self.wr().connecting = false;
+                            }
+                            st.phase = Phase::Connected;
+                            read_watch = self.prepare_schedule_read(&mut st);
+                        }
+                        Err(e) if would_block(&e) && self.protocol == Protocol::Tcp => {
+                            let op = match self.operation(&mut st, caller, 0, time) {
+                                Ok(op) => op,
+                                Err(reason) => {
+                                    self.wr().connecting = false;
+                                    return Err(reason);
+                                }
+                            };
+                            out.extend(op.reference.to_be_bytes());
+                            st.connecting = Some(op);
+                            st.phase = Phase::Connecting;
+                            let mut wr = self.wr();
+                            if let Err(reason) = self.schedule_write_wr(&mut wr) {
+                                wr.connecting = false;
+                                st.connecting = None;
+                                st.phase = Phase::Bound;
                                 return Err(reason);
                             }
-                        };
-                        out.extend(op.reference.to_be_bytes());
-                        st.connecting = Some(op);
-                        st.phase = Phase::Connecting;
-                        let mut wr = self.wr();
-                        if let Err(reason) = self.schedule_write_wr(&mut wr) {
-                            wr.connecting = false;
-                            st.connecting = None;
-                            st.phase = Phase::Bound;
+                        }
+                        Err(e) => {
+                            if self.protocol == Protocol::Tcp {
+                                self.wr().connecting = false;
+                            }
+                            return Err(errno(&e));
+                        }
+                    }
+                }
+                NAME | PEER | GETLADDRS | GETPADDRS => {
+                    let peer = matches!(command, PEER | GETPADDRS);
+                    let name = socket_result(st.fd()?.name(peer))?;
+                    address_bytes(&name, out);
+                }
+                GETFD => out.extend(st.fd()?.as_raw_fd().to_be_bytes()),
+                GETTYPE => {
+                    out.extend(i32::from(st.family).to_be_bytes());
+                    out.extend(self.protocol.kind().to_be_bytes());
+                }
+                GETSTATUS => {
+                    let status: u32 = match st.phase {
+                        Phase::Unopened | Phase::Closed => 0,
+                        Phase::Open => 1,
+                        Phase::Bound => 3,
+                        Phase::Listen => 3 | 8,
+                        Phase::Connecting => 3 | 16,
+                        Phase::Connected => 3 | 4,
+                    };
+                    out.extend(status.to_be_bytes());
+                }
+                SETOPTS => {
+                    let mut set_active = false;
+                    let mut sync_wr = false;
+                    let mut opt_err: Result<()> = Ok(());
+                    while let Some(&key) = b.0.first() {
+                        if let Err(e) = self.set_option(&mut st, &mut b) {
+                            opt_err = Err(e);
+                            break;
+                        }
+                        set_active |= key == ACTIVE;
+                        sync_wr |= matches!(key, PACKET | 27 | 39);
+                    }
+                    // Always sync any earlier write-side options applied before a later option failed.
+                    if sync_wr {
+                        self.wr().sync_opts(&st.opts);
+                    }
+                    opt_err?;
+                    if set_active
+                        && self.protocol == Protocol::Tcp
+                        && st.phase == Phase::Connected
+                        && st.opts.active != Active::No
+                        && !st.eof
+                    {
+                        self.pump_read(&mut st, caller_proc);
+                    }
+                    read_watch = self.prepare_schedule_read(&mut st);
+                }
+                GETHOSTNAME => {
+                    if !bytes.is_empty() {
+                        return Err("einval");
+                    }
+                    out.extend(socket_result(super::hostname())?);
+                }
+                GETOPTS => {
+                    for &key in bytes {
+                        st.option(self.protocol, key, out)?;
+                    }
+                }
+                SUBSCRIBE => {
+                    let mut wr = self.wr();
+                    for &key in bytes {
+                        if key != 1 {
+                            return Err("einval");
+                        }
+                        let remaining = wr.write_size();
+                        if remaining != 0 && !wr.flush_waiters.contains(&caller) {
+                            wr.flush_waiters.push(caller);
+                        }
+                        out.push(key);
+                        out.extend(remaining.to_be_bytes());
+                    }
+                }
+                GETSTAT => {
+                    let wr = self.wr();
+                    st.stats(&wr, bytes, out)?;
+                }
+                ACCEPT => {
+                    if st.phase != Phase::Listen {
+                        return Err("einval");
+                    }
+                    let time = b.u32()?;
+                    let op = self.operation(&mut st, caller, 0, time)?;
+                    out.extend(op.reference.to_be_bytes());
+                    caller_op_serial = Some(op.serial);
+                    st.accepts.push_back(op);
+                    if time == 0 {
+                        self.accept_ready(&mut st);
+                    }
+                    read_watch = self.prepare_schedule_read(&mut st);
+                }
+                TCP_RECV | UDP_RECV => {
+                    if st.opts.active != Active::No || st.recv.is_some() {
+                        return Err("einval");
+                    }
+                    if !st.can_read(self.protocol) {
+                        return Err("enotconn");
+                    }
+                    let time = b.u32()?;
+                    let length = b.u32()? as usize;
+                    let op = Self::reserve_operation(&mut st, caller, length)?;
+                    out.extend(op.reference.to_be_bytes());
+                    caller_op_serial = Some(op.serial);
+                    st.recv = Some(op);
+                    // Buffered frames and the nonblocking read can complete the
+                    // receive without touching the timer or readiness queues.
+                    self.pump_read(&mut st, caller_proc);
+                    if let Some(op) = st.recv.as_mut() {
+                        if let Err(reason) = self.arm_timeout(op, time) {
+                            st.recv = None;
                             return Err(reason);
                         }
                     }
-                    Err(e) => {
-                        if self.protocol == Protocol::Tcp {
-                            self.wr().connecting = false;
-                        }
-                        return Err(errno(&e));
-                    }
+                    read_watch = self.prepare_schedule_read(&mut st);
                 }
-            }
-            NAME | PEER | GETLADDRS | GETPADDRS => {
-                let peer = matches!(command, PEER | GETPADDRS);
-                let name = socket_result(st.fd()?.name(peer))?;
-                address_bytes(&name, out);
-            }
-            GETFD => out.extend(st.fd()?.as_raw_fd().to_be_bytes()),
-            GETTYPE => {
-                out.extend(i32::from(st.family).to_be_bytes());
-                out.extend(self.protocol.kind().to_be_bytes());
-            }
-            GETSTATUS => {
-                let status: u32 = match st.phase {
-                    Phase::Unopened | Phase::Closed => 0,
-                    Phase::Open => 1,
-                    Phase::Bound => 3,
-                    Phase::Listen => 3 | 8,
-                    Phase::Connecting => 3 | 16,
-                    Phase::Connected => 3 | 4,
-                };
-                out.extend(status.to_be_bytes());
-            }
-            SETOPTS => {
-                let mut set_active = false;
-                let mut sync_wr = false;
-                let mut opt_err: Result<()> = Ok(());
-                while let Some(&key) = b.0.first() {
-                    if let Err(e) = self.set_option(&mut st, &mut b) {
-                        opt_err = Err(e);
-                        break;
-                    }
-                    set_active |= key == ACTIVE;
-                    sync_wr |= matches!(key, PACKET | 27 | 39);
+                TCP_UNRECV => {
+                    st.inbuf_prepend(bytes);
+                    read_watch = self.prepare_schedule_read(&mut st);
                 }
-                // Always sync any earlier write-side options applied before a later option failed.
-                if sync_wr {
-                    self.wr().sync_opts(&st.opts);
-                }
-                opt_err?;
-                if set_active
-                    && self.protocol == Protocol::Tcp
-                    && st.phase == Phase::Connected
-                    && st.opts.active != Active::No
-                    && !st.eof
-                {
-                    self.pump_read(&mut st, caller_proc);
-                }
-                self.schedule_read(&mut st)?;
-            }
-            GETHOSTNAME => {
-                if !bytes.is_empty() {
-                    return Err("einval");
-                }
-                out.extend(socket_result(super::hostname())?);
-            }
-            GETOPTS => {
-                for &key in bytes {
-                    st.option(self.protocol, key, out)?;
-                }
-            }
-            SUBSCRIBE => {
-                let mut wr = self.wr();
-                for &key in bytes {
-                    if key != 1 {
+                TCP_SHUTDOWN => {
+                    let how = i32::from(b.byte()?);
+                    if !(0..=2).contains(&how) {
                         return Err("einval");
                     }
-                    let remaining = wr.write_size();
-                    if remaining != 0 && !wr.flush_waiters.contains(&caller) {
-                        wr.flush_waiters.push(caller);
-                    }
-                    out.push(key);
-                    out.extend(remaining.to_be_bytes());
+                    socket_result(st.fd()?.shutdown(how))?;
                 }
-            }
-            GETSTAT => {
-                let wr = self.wr();
-                st.stats(&wr, bytes, out)?;
-            }
-            ACCEPT => {
-                if st.phase != Phase::Listen {
-                    return Err("einval");
+                TCP_SENDFILE => {
+                    #[cfg(any(target_os = "linux", target_os = "macos"))]
+                    self.begin_sendfile(&mut st, caller, bytes)?;
+                    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+                    return Err("enotsup");
                 }
-                let time = b.u32()?;
-                let op = self.operation(&mut st, caller, 0, time)?;
-                out.extend(op.reference.to_be_bytes());
-                st.accepts.push_back(op);
-                if time == 0 {
-                    self.accept_ready(&mut st);
-                }
-                self.schedule_read(&mut st)?;
+                _ => return Err("einval"),
             }
-            TCP_RECV | UDP_RECV => {
-                if st.opts.active != Active::No || st.recv.is_some() {
-                    return Err("einval");
-                }
-                if !st.can_read(self.protocol) {
-                    return Err("enotconn");
-                }
-                let time = b.u32()?;
-                let length = b.u32()? as usize;
-                let op = Self::reserve_operation(&mut st, caller, length)?;
-                out.extend(op.reference.to_be_bytes());
-                st.recv = Some(op);
-                // Buffered frames and the nonblocking read can complete the
-                // receive without touching the timer or readiness queues.
-                self.pump_read(&mut st, caller_proc);
-                if let Some(op) = st.recv.as_mut() {
-                    if let Err(reason) = self.arm_timeout(op, time) {
-                        st.recv = None;
-                        return Err(reason);
-                    }
-                }
-                self.schedule_read(&mut st)?;
-            }
-            TCP_UNRECV => {
-                st.inbuf_prepend(bytes);
-                self.schedule_read(&mut st)?;
-            }
-            TCP_SHUTDOWN => {
-                let how = i32::from(b.byte()?);
-                if !(0..=2).contains(&how) {
-                    return Err("einval");
-                }
-                socket_result(st.fd()?.shutdown(how))?;
-            }
-            TCP_SENDFILE => {
-                #[cfg(any(target_os = "linux", target_os = "macos"))]
-                self.begin_sendfile(&mut st, caller, bytes)?;
-                #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-                return Err("enotsup");
-            }
-            _ => return Err("einval"),
         }
-        Ok(())
+        self.apply_read_watch(
+            read_watch,
+            ReadWatchFailure::Sync {
+                caller_serial: caller_op_serial,
+            },
+        )
     }
 
     fn operation(
@@ -1264,31 +1336,40 @@ impl Driver {
     }
 
     pub(crate) fn timed_out(&self, serial: u64) {
-        let mut st = self.state();
-        if st.recv.as_ref().is_some_and(|x| x.serial == serial) {
-            if let Some(op) = st.recv.take() {
-                op.error(self.port, "timeout");
+        let mut cancel_fd = None;
+        {
+            let mut st = self.state();
+            if st.phase == Phase::Closed {
+                return;
             }
-            self.cancel_read_watch(&mut st);
-        } else if st.connecting.as_ref().is_some_and(|x| x.serial == serial) {
-            if let Some(op) = st.connecting.take() {
-                op.error(self.port, "timeout");
+            if st.recv.as_ref().is_some_and(|x| x.serial == serial) {
+                if let Some(op) = st.recv.take() {
+                    op.error(self.port, "timeout");
+                }
+                cancel_fd = self.prepare_cancel_read_watch(&mut st);
+            } else if st.connecting.as_ref().is_some_and(|x| x.serial == serial) {
+                if let Some(op) = st.connecting.take() {
+                    op.error(self.port, "timeout");
+                }
+                st.phase = Phase::Bound;
+                let mut wr = self.wr();
+                wr.connecting = false;
+                Self::cancel_write_watch(&mut wr);
+            } else if let Some(i) = st.accepts.iter().position(|x| x.serial == serial) {
+                if let Some(op) = st.accepts.remove(i) {
+                    op.error(self.port, "timeout");
+                }
+                if st.accepts.is_empty() {
+                    cancel_fd = self.prepare_cancel_read_watch(&mut st);
+                }
             }
-            st.phase = Phase::Bound;
-            let mut wr = self.wr();
-            wr.connecting = false;
-            Self::cancel_write_watch(&mut wr);
-        } else if let Some(i) = st.accepts.iter().position(|x| x.serial == serial) {
-            if let Some(op) = st.accepts.remove(i) {
-                op.error(self.port, "timeout");
-            }
-            if st.accepts.is_empty() {
-                self.cancel_read_watch(&mut st);
-            }
+        }
+        if let Some(fd) = cancel_fd {
+            self.apply_cancel_read_watch(fd);
         }
     }
 
-    fn schedule_read(self: &Arc<Self>, st: &mut State) -> Result<()> {
+    fn prepare_schedule_read(&self, st: &mut State) -> ReadWatchAction {
         let listen = st.phase == Phase::Listen;
         let ready = if listen {
             !st.accepts.is_empty()
@@ -1303,18 +1384,29 @@ impl Driver {
             self.deliver_frames(st, None);
         }
         let ready = ready && (listen || st.recv.is_some() || st.opts.active != Active::No);
-        self.watch_read(st, ready)
+        self.prepare_watch_read(st, ready)
     }
 
     fn schedule_write_wr(self: &Arc<Self>, wr: &mut WriteState) -> Result<()> {
         self.watch_write(wr, wr.needs_write())
     }
 
-    fn cancel_read_watch(&self, st: &mut State) {
+    fn prepare_cancel_read_watch(&self, st: &mut State) -> Option<Weak<SocketFd>> {
         self.read_persistent.store(false, Ordering::Release);
+        self.read_arm_wanted.store(0, Ordering::Release);
         if st.armed[Interest::Read as usize].take().is_some() {
-            if let Some(fd) = &st.fd {
+            st.fd.as_ref().map(Arc::downgrade)
+        } else {
+            None
+        }
+    }
+
+    fn apply_cancel_read_watch(&self, fd: Weak<SocketFd>) {
+        let _arm_guard = self.read_arm_lock.lock().unwrap_or_else(|e| e.into_inner());
+        if self.read_arm_wanted.load(Ordering::Acquire) == 0 {
+            if let Some(fd) = fd.upgrade() {
                 fd.cancel(Interest::Read);
+                drop(fd);
             }
         }
     }
@@ -1344,30 +1436,116 @@ impl Driver {
             && !wr.out.is_empty()
     }
 
-    fn watch_read(self: &Arc<Self>, st: &mut State, needed: bool) -> Result<()> {
+    fn prepare_watch_read(&self, st: &mut State, needed: bool) -> ReadWatchAction {
         if !needed {
-            self.cancel_read_watch(st);
-            return Ok(());
+            return match self.prepare_cancel_read_watch(st) {
+                Some(fd) => ReadWatchAction::Cancel { fd },
+                None => ReadWatchAction::None,
+            };
         }
         let slot = Interest::Read as usize;
         if st.armed[slot].is_some() {
-            return Ok(());
+            return ReadWatchAction::None;
         }
         let persistent = self.wants_persistent_read(st);
-        let Some(fd) = st.fd.as_ref() else {
-            return Ok(());
+        let Some(fd) = st.fd.as_ref().map(Arc::downgrade) else {
+            return ReadWatchAction::None;
         };
         st.next_watch = st.next_watch.wrapping_add(1);
-        let id = st.next_watch;
-        if persistent {
-            socket_result(fd.watch_inet_persistent(Interest::Read, Arc::downgrade(self), id))?;
-            self.read_persistent.store(true, Ordering::Release);
-        } else {
-            socket_result(fd.watch_inet(Interest::Read, Arc::downgrade(self), id))?;
-            self.read_persistent.store(false, Ordering::Release);
+        if st.next_watch == 0 {
+            st.next_watch = 1;
         }
+        let id = st.next_watch;
         st.armed[slot] = Some(id);
-        Ok(())
+        self.read_persistent.store(persistent, Ordering::Release);
+        self.read_arm_wanted.store(id, Ordering::Release);
+        ReadWatchAction::Arm { fd, id, persistent }
+    }
+
+    fn apply_read_watch(
+        self: &Arc<Self>,
+        action: ReadWatchAction,
+        failure: ReadWatchFailure,
+    ) -> Result<()> {
+        match action {
+            ReadWatchAction::None => Ok(()),
+            ReadWatchAction::Arm { fd, id, persistent } => {
+                let res = {
+                    let _arm_guard = self.read_arm_lock.lock().unwrap_or_else(|e| e.into_inner());
+                    if self.read_arm_wanted.load(Ordering::Acquire) != id {
+                        return Ok(());
+                    }
+                    let Some(fd) = fd.upgrade() else {
+                        return Ok(());
+                    };
+                    let res = if persistent {
+                        socket_result(fd.watch_inet_persistent(
+                            Interest::Read,
+                            Arc::downgrade(self),
+                            id,
+                        ))
+                    } else {
+                        socket_result(fd.watch_inet(Interest::Read, Arc::downgrade(self), id))
+                    };
+                    if res.is_err() {
+                        // Unconditionally cancel any prior read registration (e.g. a persistent
+                        // watch whose deferred Cancel was skipped by this newer generation) so it
+                        // cannot spin-wake in `io_poller`.
+                        fd.cancel(Interest::Read);
+                    }
+                    drop(fd);
+                    res
+                };
+                if let Err(reason) = res {
+                    let mut st = self.state();
+                    if st.armed[Interest::Read as usize] != Some(id) {
+                        return Ok(());
+                    }
+                    st.armed[Interest::Read as usize] = None;
+                    self.read_persistent.store(false, Ordering::Release);
+                    self.read_arm_wanted.store(0, Ordering::Release);
+                    match failure {
+                        ReadWatchFailure::Async => {
+                            self.fail_read(&mut st, reason, true);
+                        }
+                        ReadWatchFailure::Sync { caller_serial } => {
+                            let mut removed_caller = false;
+                            let recv = st.recv.take();
+                            for op in st.accepts.drain(..).chain(recv) {
+                                if caller_serial == Some(op.serial) {
+                                    removed_caller = true;
+                                } else {
+                                    op.error(self.port, reason);
+                                }
+                            }
+                            if st.opts.active != Active::No {
+                                let error = if self.protocol == Protocol::Tcp {
+                                    crate::atom!("tcp_error")
+                                } else {
+                                    crate::atom!("udp_error")
+                                };
+                                scheduler::send_external(st.owner, |f| {
+                                    heap::make_tuple(
+                                        f,
+                                        &[error, self.port, crate::atom::atom(reason)],
+                                    )
+                                });
+                                st.opts.active = Active::No;
+                            }
+                            if caller_serial.is_some() && !removed_caller {
+                                return Ok(());
+                            }
+                        }
+                    }
+                    return Err(reason);
+                }
+                Ok(())
+            }
+            ReadWatchAction::Cancel { fd } => {
+                self.apply_cancel_read_watch(fd);
+                Ok(())
+            }
+        }
     }
 
     fn watch_write(self: &Arc<Self>, wr: &mut WriteState, needed: bool) -> Result<()> {
@@ -1396,22 +1574,29 @@ impl Driver {
     #[cfg(target_os = "linux")]
     pub(crate) fn ready_persistent(self: &Arc<Self>, interest: Interest, id: u64) {
         if matches!(interest, Interest::Read) {
-            let mut st = self.state();
-            if st.armed[Interest::Read as usize] != Some(id) {
-                return;
+            let (cancel_fd, next_action) = {
+                let mut st = self.state();
+                if st.armed[Interest::Read as usize] != Some(id) {
+                    return;
+                }
+                self.pump_read(&mut st, None);
+                if self.wants_persistent_read(&st) {
+                    // Still active and readable: keep the persistent epoll registration armed with
+                    // zero `epoll_ctl` syscalls and zero `io_poller` lock acquisitions.
+                    return;
+                }
+                // Transitioned out of persistent mode (EOF, error, or active dropped to No/Once):
+                // disarm the persistent registration, then schedule one-shot if still needed.
+                let cancel_fd = self.prepare_cancel_read_watch(&mut st);
+                let next_action = self.prepare_schedule_read(&mut st);
+                (cancel_fd, next_action)
+            };
+            if let Some(fd) = cancel_fd {
+                if matches!(next_action, ReadWatchAction::None) {
+                    self.apply_cancel_read_watch(fd);
+                }
             }
-            self.pump_read(&mut st, None);
-            if self.wants_persistent_read(&st) {
-                // Still active and readable: keep the persistent epoll registration armed with
-                // zero `epoll_ctl` syscalls and zero `io_poller` lock acquisitions.
-                return;
-            }
-            // Transitioned out of persistent mode (EOF, error, or active dropped to No/Once):
-            // disarm the persistent registration, then schedule one-shot if still needed.
-            self.cancel_read_watch(&mut st);
-            if let Err(reason) = self.schedule_read(&mut st) {
-                self.fail_read(&mut st, reason, true);
-            }
+            let _ = self.apply_read_watch(next_action, ReadWatchFailure::Async);
         } else if matches!(interest, Interest::Write) {
             let mut wr = self.wr();
             if wr.armed != Some(id) {
@@ -1447,23 +1632,25 @@ impl Driver {
 
     pub(crate) fn ready(self: &Arc<Self>, interest: Interest, id: u64) {
         if matches!(interest, Interest::Read) {
-            let mut st = self.state();
-            let armed = &mut st.armed[Interest::Read as usize];
-            // Cancellation may race with a callback already taken by the poller.
-            // A stale callback cannot clear or consume a newer registration.
-            if *armed != Some(id) {
-                return;
-            }
-            *armed = None;
-            self.read_persistent.store(false, Ordering::Release);
-            if st.phase == Phase::Listen {
-                self.accept_ready(&mut st);
-            } else {
-                self.pump_read(&mut st, None);
-            }
-            if let Err(reason) = self.schedule_read(&mut st) {
-                self.fail_read(&mut st, reason, true);
-            }
+            let action = {
+                let mut st = self.state();
+                let armed = &mut st.armed[Interest::Read as usize];
+                // Cancellation may race with a callback already taken by the poller.
+                // A stale callback cannot clear or consume a newer registration.
+                if *armed != Some(id) {
+                    return;
+                }
+                *armed = None;
+                self.read_persistent.store(false, Ordering::Release);
+                self.read_arm_wanted.store(0, Ordering::Release);
+                if st.phase == Phase::Listen {
+                    self.accept_ready(&mut st);
+                } else {
+                    self.pump_read(&mut st, None);
+                }
+                self.prepare_schedule_read(&mut st)
+            };
+            let _ = self.apply_read_watch(action, ReadWatchFailure::Async);
             return;
         }
         // Write readiness: fast path locks only `wr` when no async connect is pending.
@@ -1473,37 +1660,40 @@ impl Driver {
         }
         if wr.connecting {
             drop(wr);
-            let mut st = self.state();
-            let mut wr = self.wr();
-            if wr.armed != Some(id) {
-                return;
-            }
-            wr.armed = None;
-            if let Some(op) = st.connecting.take() {
-                wr.connecting = false;
-                let result = st.fd().and_then(|fd| socket_result(fd.connect_result()));
-                if result.is_ok() {
-                    st.phase = Phase::Connected;
-                    if let Err(reason) = self.schedule_read(&mut st) {
-                        self.fail_read(&mut st, reason, true);
+            let read_watch = {
+                let mut st = self.state();
+                let mut wr = self.wr();
+                if wr.armed != Some(id) {
+                    return;
+                }
+                wr.armed = None;
+                let mut read_watch = ReadWatchAction::None;
+                if let Some(op) = st.connecting.take() {
+                    wr.connecting = false;
+                    let result = st.fd().and_then(|fd| socket_result(fd.connect_result()));
+                    if result.is_ok() {
+                        st.phase = Phase::Connected;
+                        read_watch = self.prepare_schedule_read(&mut st);
+                    } else {
+                        st.phase = Phase::Bound;
                     }
-                } else {
-                    st.phase = Phase::Bound;
+                    match result {
+                        Ok(()) => op.send(self.port, |_| Eterm::OK),
+                        Err(reason) => op.error(self.port, reason),
+                    }
                 }
-                match result {
-                    Ok(()) => op.send(self.port, |_| Eterm::OK),
-                    Err(reason) => op.error(self.port, reason),
+                let notify = self.pump_write_wr(&mut wr);
+                if let Err(reason) = self.schedule_write_wr(&mut wr) {
+                    self.fail_write_wr(&mut wr, reason);
+                    Self::disconnect_distribution(&mut st);
                 }
-            }
-            let notify = self.pump_write_wr(&mut wr);
-            if let Err(reason) = self.schedule_write_wr(&mut wr) {
-                self.fail_write_wr(&mut wr, reason);
-                Self::disconnect_distribution(&mut st);
-            }
-            drop(wr);
-            if let Some(n) = notify {
-                self.notify_write_error(&mut st, n);
-            }
+                drop(wr);
+                if let Some(n) = notify {
+                    self.notify_write_error(&mut st, n);
+                }
+                read_watch
+            };
+            let _ = self.apply_read_watch(read_watch, ReadWatchFailure::Async);
             return;
         }
         wr.armed = None;
@@ -3555,14 +3745,17 @@ mod tests {
         let raw_fd = fd.as_raw_fd();
         let port = Eterm::from_port(990_310);
         let driver = Driver::new(port, owner.pid(), Protocol::Tcp);
-        {
+        let read_watch = {
             let mut st = driver.state();
             st.fd = Some(Arc::new(fd));
             st.phase = Phase::Connected;
             st.opts.binary = true;
             st.opts.active = Active::Yes;
-            driver.schedule_read(&mut st).unwrap();
-        }
+            driver.prepare_schedule_read(&mut st)
+        };
+        driver
+            .apply_read_watch(read_watch, ReadWatchFailure::Sync { caller_serial: None })
+            .unwrap();
         assert!(io_poller::for_fd(raw_fd).unwrap().has_entry(raw_fd));
 
         // Deliver two separate writes through the real epoll_wait -> ready_persistent path.
@@ -4073,7 +4266,7 @@ mod tests {
 
         let n_writes = 64u64;
         let total_len = (n_writes as usize) * 4096;
-        {
+        let read_watch = {
             let mut st = driver.state();
             let mut wr = driver.wr();
             let fd = Arc::new(fd);
@@ -4082,7 +4275,7 @@ mod tests {
             st.phase = Phase::Connected;
             st.opts.binary = true;
             st.opts.active = Active::Yes;
-            driver.schedule_read(&mut st).unwrap();
+            let read_watch = driver.prepare_schedule_read(&mut st);
             for i in 0..n_writes {
                 let data = vec![(i % 251) as u8; 4096];
                 wr.out.push_back(Write {
@@ -4100,7 +4293,11 @@ mod tests {
                 "constrained buffers must force EAGAIN with unsent writes"
             );
             driver.schedule_write_wr(&mut wr).unwrap();
-        }
+            read_watch
+        };
+        driver
+            .apply_read_watch(read_watch, ReadWatchFailure::Sync { caller_serial: None })
+            .unwrap();
 
         let poller = io_poller::for_fd(raw_fd).unwrap();
         let reader = std::thread::spawn(move || {
@@ -4185,7 +4382,7 @@ mod tests {
 
         let n_writes = 64u64;
         let total_len = (n_writes as usize) * 4096;
-        {
+        let read_watch = {
             let mut st = driver.state();
             let mut wr = driver.wr();
             let fd = Arc::new(fd);
@@ -4194,7 +4391,7 @@ mod tests {
             st.phase = Phase::Connected;
             st.opts.binary = true;
             st.opts.active = Active::Yes;
-            driver.schedule_read(&mut st).unwrap();
+            let read_watch = driver.prepare_schedule_read(&mut st);
             for i in 0..n_writes {
                 let data = vec![(i % 251) as u8; 4096];
                 wr.out.push_back(Write {
@@ -4209,7 +4406,11 @@ mod tests {
             driver.pump_write_wr(&mut wr);
             assert!(!wr.out.is_empty());
             driver.schedule_write_wr(&mut wr).unwrap();
-        }
+            read_watch
+        };
+        driver
+            .apply_read_watch(read_watch, ReadWatchFailure::Sync { caller_serial: None })
+            .unwrap();
 
         // Peer half-closes its write side (FIN -> server gets Read EOF) while not reading yet.
         peer.shutdown(Shutdown::Write).unwrap();
@@ -4444,7 +4645,12 @@ mod tests {
             st.opts.packet = 3; // 4-byte length prefix
             st.opts.active = Active::Yes;
             wr.sync_opts(&st.opts);
-            driver.schedule_read(&mut st).unwrap();
+            let read_watch = driver.prepare_schedule_read(&mut st);
+            drop(wr);
+            drop(st);
+            driver
+            .apply_read_watch(read_watch, ReadWatchFailure::Sync { caller_serial: None })
+            .unwrap();
         }
 
         const WRITERS: usize = 4;
@@ -4900,7 +5106,11 @@ mod tests {
             st.opts.packet = 3; // {packet, 4}
             st.opts.numeric.insert(39, 1); // show_econnreset = true
             st.opts.active = Active::Once;
-            driver.schedule_read(&mut st).unwrap();
+            let read_watch = driver.prepare_schedule_read(&mut st);
+            drop(st);
+            driver
+            .apply_read_watch(read_watch, ReadWatchFailure::Sync { caller_serial: None })
+            .unwrap();
         }
 
         // Deliver Req 1 so socket drops to Active::No.
@@ -4987,5 +5197,116 @@ mod tests {
         assert_eq!(elems[1], port);
         assert_eq!(elems[2], crate::atom::atom("econnreset"));
         driver.close();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn deferred_read_watch_skips_stale_arm_after_cancel_or_close() {
+        use std::net::{TcpListener, TcpStream};
+
+        let owner = crate::scheduler::TestProcGuard::register(990_333);
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let _peer = TcpStream::connect(addr).unwrap();
+        let (server, _) = listener.accept().unwrap();
+        server.set_nonblocking(true).unwrap();
+        let fd = SocketFd::from_existing(server.as_raw_fd(), true).unwrap();
+        // `SocketFd::from_existing(..., true)` dups the descriptor; assert on the dup'd fd.
+        let dup_fd = fd.as_raw_fd();
+        let poller = io_poller::for_fd(dup_fd).unwrap();
+
+        let port = Eterm::from_port(990_333);
+        let driver = Driver::new(port, owner.pid(), Protocol::Tcp);
+
+        // 1. Positive calibration: applying a live Arm registers `dup_fd` in `io_poller`,
+        //    and cancelling removes it.
+        let live_arm = {
+            let mut st = driver.state();
+            st.fd = Some(Arc::new(fd));
+            st.phase = Phase::Connected;
+            st.opts.active = Active::Once;
+            driver.prepare_schedule_read(&mut st)
+        };
+        assert!(matches!(live_arm, ReadWatchAction::Arm { .. }));
+        driver
+            .apply_read_watch(live_arm, ReadWatchFailure::Sync { caller_serial: None })
+            .unwrap();
+        assert!(
+            poller.has_entry(dup_fd),
+            "positive calibration: dup_fd must be registered in io_poller"
+        );
+        let cancel_fd = {
+            let mut st = driver.state();
+            st.opts.active = Active::No;
+            driver.prepare_cancel_read_watch(&mut st)
+        };
+        driver.apply_cancel_read_watch(cancel_fd.expect("armed read watch"));
+        assert!(!poller.has_entry(dup_fd));
+
+        // 2. Stale Arm prepared then cancelled before apply_read_watch must be a no-op.
+        let stale_arm = {
+            let mut st = driver.state();
+            st.opts.active = Active::Once;
+            driver.prepare_schedule_read(&mut st)
+        };
+        assert!(matches!(stale_arm, ReadWatchAction::Arm { .. }));
+        let cancel_fd = {
+            let mut st = driver.state();
+            st.opts.active = Active::No;
+            driver.prepare_cancel_read_watch(&mut st)
+        };
+        if let Some(cfd) = cancel_fd {
+            driver.apply_cancel_read_watch(cfd);
+        }
+        driver
+            .apply_read_watch(stale_arm, ReadWatchFailure::Sync { caller_serial: None })
+            .unwrap();
+        assert!(!poller.has_entry(dup_fd));
+
+        // 3. Late Arm holding `Weak<SocketFd>` must NOT prevent `close()` from exclusively
+        //    unwrapping and closing `SocketFd`, and late `apply_read_watch` must skip arming.
+        let fd_weak = {
+            let st = driver.state();
+            Arc::downgrade(st.fd.as_ref().unwrap())
+        };
+        let late_arm = {
+            let mut st = driver.state();
+            st.opts.active = Active::Once;
+            driver.prepare_schedule_read(&mut st)
+        };
+        assert!(matches!(late_arm, ReadWatchAction::Arm { .. }));
+        driver.close();
+        assert_eq!(driver.read_arm_wanted.load(Ordering::Acquire), 0);
+        // Because `late_arm` holds only `Weak<SocketFd>`, `close()` unwrapped and dropped `fd`.
+        assert!(
+            fd_weak.upgrade().is_none(),
+            "deferred ReadWatchAction must not hold a strong Arc<SocketFd> across close()"
+        );
+        driver
+            .apply_read_watch(late_arm, ReadWatchFailure::Sync { caller_serial: None })
+            .unwrap();
+        assert!(!poller.has_entry(dup_fd));
+    }
+
+    #[test]
+    fn timed_out_after_close_does_not_overwrite_closed_phase() {
+        let owner = crate::scheduler::TestProcGuard::register(990_334);
+        let port = Eterm::from_port(990_334);
+        let driver = Driver::new(port, owner.pid(), Protocol::Tcp);
+        let serial = {
+            let mut st = driver.state();
+            st.phase = Phase::Connecting;
+            let op = Driver::reserve_operation(&mut st, owner.pid(), 0).unwrap();
+            let serial = op.serial;
+            st.connecting = Some(op);
+            serial
+        };
+        driver.close();
+        assert!(driver.state().phase == Phase::Closed);
+        driver.timed_out(serial);
+        assert!(
+            driver.state().phase == Phase::Closed,
+            "timed_out after close() must not revert Phase::Closed to Phase::Bound"
+        );
     }
 }
