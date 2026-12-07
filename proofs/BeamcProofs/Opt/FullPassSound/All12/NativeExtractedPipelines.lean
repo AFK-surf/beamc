@@ -100,8 +100,8 @@ theorem beam_bytes_after_multi_stage_extracted_pipeline_to_native
 extracted stages — projection-invariant (`ofEscapeApply`), `ForwardRewrite`-based
 (`ofSroaClosed`), multi-sweep `Sink` (`ofSinkClosed`), the zero-callback verified
 `remove_unreachable` stage (`ofRemoveUnreachableVerified`), and the verified
-`merge_blocks` stage (`ofMergeBlocksVerified`), which needs only that every
-reachable entry of the merged function receives its entry arguments —
+`merge_blocks` stage (`ofMergeBlocksVerified`), which needs only that the
+exports entering the merged function take its arity —
 directly into `beam_bytes_after_production_pipeline_to_native` for x86-64 /
 AArch64 native ISA finite/infinite trace refinement and soft-realtime preemption
 bounds. -/
@@ -200,7 +200,7 @@ theorem beam_bytes_after_full_family_extracted_pipeline_to_native
     (mbFits : Gvn.instructionCount mbIn.blocks.val < 2 ^ 32)
     (mbEdgesFit : ∀ graph, BeamcCore.Opt.ssa.verify.build_segments mbIn = ok graph →
       graph.slist.val.length < 2 ^ 32)
-    (mbEntered : Opt.Extracted.MergeBlocksEntry.EntryReadable p₄ mid₄ mbIn)
+    (mbExported : Gvn.ExportArity p₄ mid₄ mbIn)
     (passes : List ProgramPass) (link : Linkage) (bytes : Slice U8) (runtime : Runtime World)
     (validRuntime : contract runtime)
     (beamModule : beam.BeamModule) (decoded : beam.decode_module bytes = ok (.Ok beamModule))
@@ -246,9 +246,17 @@ theorem beam_bytes_after_full_family_extracted_pipeline_to_native
   let stage₄ : ProductionOptStage contract mid₃ mid₄ :=
     .ofRemoveUnreachableVerified ruRun ruOriginal ruReplace lower₃ lower₄ ruVerified ruIds
       ruExternal ruMakeFuns
+  have mbIds : Gvn.FunctionIds p₄ := by
+    have sameId : ruOut.id = ruIn.id := by
+      rcases Opt.Extracted.RemoveUnreachable.production_layout ruRun with same | nonempty
+      · rw [same]
+      · obtain ⟨layout⟩ := nonempty
+        rw [layout.shape]
+    rw [ruReplace]
+    exact Gvn.FunctionIds.set ruIds ruOriginal sameId
   let stage₅ : ProductionOptStage contract mid₄ target :=
     .ofMergeBlocksVerified mbRun mbOriginal mbReplace lower₄ lower₅ mbEntries mbVerified mbFits mbEdgesFit
-      mbEntered
+      mbIds mbExported
   let pipeline : ProductionPipeline contract source target :=
     .cons stage₁ (.cons stage₂ (.cons stage₃ (.cons stage₄ (.cons stage₅ (.nil target)))))
   exact beam_bytes_after_production_pipeline_to_native pipeline passes link bytes runtime validRuntime
