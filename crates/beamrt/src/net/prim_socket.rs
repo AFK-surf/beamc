@@ -55,6 +55,8 @@ builtin_nif!("prim_socket", Some(load), {
 const READ: usize = 0;
 const WRITE: usize = 1;
 const DEFAULT_BUFFER: usize = 65536;
+/// `ESOCK_RECV_CTRL_BUFFER_SIZE_DEFAULT` / `ESOCK_SEND_CTRL_BUFFER_SIZE_DEFAULT`.
+const DEFAULT_CTRL_BUFFER: usize = 1024;
 
 fn interest(direction: usize) -> Interest {
     if direction == READ {
@@ -78,6 +80,12 @@ struct State {
     closing: bool,
     owner: Term,
     buffer: usize,
+    /// `{otp, debug}`, `{otp, iow}`, `{otp, rcvctrlbuf}` and `{otp, sndctrlbuf}`: kept and
+    /// reported as ERTS's `prim_socket_nif` keeps them (`dbg`, `iow`, `rCtrlSz`, `wCtrlSz`).
+    debug: bool,
+    iow: bool,
+    rcv_ctrl_buf: usize,
+    snd_ctrl_buf: usize,
     use_registry: bool,
     reg_ref_id: Option<u64>,
     meta: nh::OwnedTerm,
@@ -388,6 +396,10 @@ fn make_socket(
             closing: false,
             owner: nh::NON_VALUE,
             buffer: DEFAULT_BUFFER,
+            debug: false,
+            iow: false,
+            rcv_ctrl_buf: DEFAULT_CTRL_BUFFER,
+            snd_ctrl_buf: DEFAULT_CTRL_BUFFER,
             use_registry,
             reg_ref_id: None,
             meta: nh::OwnedTerm::new(atom("undefined")),
@@ -1225,8 +1237,12 @@ fn getopt(env: &mut ErlNifEnv, a: &[Term]) -> NifResult {
     let h = &mut env.heap;
     let value = if a[1] == atom("otp") {
         match option {
+            1001 => atom(if st.debug { "true" } else { "false" }),
+            1002 => atom(if st.iow { "true" } else { "false" }),
             1003 => st.owner,
             1004 => h.uint(st.buffer as u64),
+            1006 => h.uint(st.rcv_ctrl_buf as u64),
+            1007 => h.uint(st.snd_ctrl_buf as u64),
             1008 => h.int(i64::from(fd.as_raw_fd())),
             1009 => nh::copy_term(st.meta.term(), h),
             1010 => atom(if st.use_registry { "true" } else { "false" }),
@@ -1268,7 +1284,26 @@ fn setopt(env: &mut ErlNifEnv, a: &[Term]) -> NifResult {
     st.fd()?;
     let option = int(a[2])?;
     if a[1] == atom("otp") {
+        let boolean = |t: Term| match nh::atom_text(t) {
+            Some("true") => Ok(true),
+            Some("false") => Ok(false),
+            _ => Err(Failure::Invalid("value")),
+        };
+        // `esock_decode_bufsz`: a positive integer, or `default`.
+        let bufsz = |t: Term| {
+            if nh::atom_text(t) == Some("default") {
+                return Ok(DEFAULT_CTRL_BUFFER);
+            }
+            match int::<usize>(t) {
+                Ok(n) if n > 0 => Ok(n),
+                _ => Err(Failure::Invalid("value")),
+            }
+        };
         match option {
+            1001 => st.debug = boolean(a[3])?,
+            1002 => st.iow = boolean(a[3])?,
+            1006 => st.rcv_ctrl_buf = bufsz(a[3])?,
+            1007 => st.snd_ctrl_buf = bufsz(a[3])?,
             1003 if env.self_pid == st.owner => sock.change_owner(&mut st, a[3])?,
             1003 => return Err(Failure::Error("not_owner")),
             1004 => {
@@ -1357,6 +1392,10 @@ mod tests {
                 closing: false,
                 owner: nh::NON_VALUE,
                 buffer: DEFAULT_BUFFER,
+                debug: false,
+                iow: false,
+                rcv_ctrl_buf: DEFAULT_CTRL_BUFFER,
+                snd_ctrl_buf: DEFAULT_CTRL_BUFFER,
                 use_registry: true,
                 reg_ref_id: None,
                 meta: nh::OwnedTerm::new(atom("undefined")),

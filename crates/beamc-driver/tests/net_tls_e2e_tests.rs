@@ -1197,6 +1197,66 @@ fn otp29_connected_udp_sends_to_its_peer() {
     }
 }
 
+/// The `otp` level options of the `socket` NIF that `gen_tcp` with `{inet_backend, socket}`
+/// sets (`{otp, iow}` on every listen and accept socket) and the others ERTS keeps
+/// (`debug`, `rcvctrlbuf`, `sndctrlbuf`): set, read back and refused as on stock OTP, and a
+/// socket-backend TCP echo works end to end. (`{otp, debug}` is only set to `false`: true
+/// makes stock OTP trace every socket call to standard error, which beamc does not.)
+#[test]
+#[ignore = "requires an installed OTP 29 (BEAMC_OTP29)"]
+fn otp29_socket_otp_level_options() {
+    let otp = PathBuf::from(std::env::var_os("BEAMC_OTP29").expect("set BEAMC_OTP29"));
+    let scratch = Scratch::new("otp-socket-otp-options");
+    let exe = scratch.0.join("sock");
+    let mut compiler = Command::new(env!("CARGO_BIN_EXE_beamc"));
+    compiler
+        .args(["--emit", "exe", "--entry", "init:boot/1", "--tree-shake", "--keep-boot"])
+        .arg(otp.join("releases/29/start_clean.boot"))
+        .arg("--runtime")
+        .arg(runtime_archive())
+        .arg("-o")
+        .arg(&exe);
+    for app in ["erts", "kernel", "stdlib"] {
+        let mut modules: Vec<_> = std::fs::read_dir(app_ebin(&otp, app))
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "beam"))
+            .collect();
+        modules.sort_unstable();
+        compiler.args(modules);
+    }
+    run(&mut compiler);
+
+    let eval = "{ok, S} = socket:open(inet, stream, tcp), \
+        Get = fun(O) -> socket:getopt(S, {otp, O}) end, \
+        Set = fun(O, V) -> socket:setopt(S, {otp, O}, V) end, \
+        Defaults = [Get(O) || O <- [debug, iow, rcvctrlbuf, sndctrlbuf]], \
+        Sets = [Set(debug, false), Set(iow, true), Set(rcvctrlbuf, 4096), Set(sndctrlbuf, 2048)], \
+        After = [Get(O) || O <- [debug, iow, rcvctrlbuf, sndctrlbuf]], \
+        Reset = [Set(rcvctrlbuf, default), Get(rcvctrlbuf)], \
+        Bad = [catch Set(iow, 1), catch Set(rcvctrlbuf, 0), catch Set(sndctrlbuf, x)], \
+        socket:close(S), \
+        {ok, L} = gen_tcp:listen(0, [{inet_backend, socket}, binary, {active, false}, \
+                                     {ip, {127,0,0,1}}]), \
+        {ok, Port} = inet:port(L), \
+        Self = self(), \
+        spawn(fun() -> {ok, A} = gen_tcp:accept(L), {ok, D} = gen_tcp:recv(A, 0), \
+                       ok = gen_tcp:send(A, D), Self ! done end), \
+        {ok, C} = gen_tcp:connect({127,0,0,1}, Port, [{inet_backend, socket}, binary, \
+                                                     {active, false}]), \
+        ok = gen_tcp:send(C, <<\"echo\">>), \
+        Echo = gen_tcp:recv(C, 0, 2000), \
+        receive done -> ok after 2000 -> ok end, \
+        io:format(\"~0p~n\", [{Defaults, Sets, After, Reset, Bad, Echo}]), halt(0).";
+    let stock = run(Command::new(otp.join("bin/erl")).args(["-noshell", "-eval", eval]));
+    let native = run(Command::new(&exe).env_clear().args(["-noshell", "-eval", eval]));
+    let stock = String::from_utf8(stock.stdout).unwrap();
+    let native = String::from_utf8(native.stdout).unwrap();
+    assert_eq!(native.trim(), stock.trim());
+    assert!(stock.contains("{ok,<<\"echo\">>}"), "{stock}");
+}
+
 #[cfg(unix)]
 #[test]
 #[ignore = "requires an installed OTP 29.1.2 (BEAMC_OTP29)"]
