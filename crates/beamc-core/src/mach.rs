@@ -59,7 +59,7 @@ use crate::lower_rt::{
     across_set, block_live_detail, bs_const_bits, bs_match_code, bs_webs, union_sorted,
     bs_webs_lv, compute_liveness, const_table, imm32, instr_defs, instr_forces_spill_w,
     instr_is_safepoint_w, instr_side_exit, instr_uses, prim_class, term_eq_is_pure, term_immediate,
-    term_uses, BlockLive, BsWebs, Liveness, LowFunction, LowProgram, PrimClass, BSM_GET_BINARY,
+    term_non_numeric_immediate, term_uses, BlockLive, BsWebs, Liveness, LowFunction, LowProgram, PrimClass, BSM_GET_BINARY,
     BSM_GET_TAIL, BS_WEB_NONE, bs_var_size_ok,
 };
 use crate::ssa::{
@@ -1543,6 +1543,13 @@ fn folded_prim_cmp(consts: &[Option<u64>], cmp: CmpOp, args: &[ValId]) -> Option
                     None => None,
                 },
             },
+            CmpOp::Eq | CmpOp::Ne => match term_non_numeric_immediate(consts, args[1]) {
+                Some(x) => Some((args[0], x)),
+                None => match term_non_numeric_immediate(consts, args[0]) {
+                    Some(x) => Some((args[1], x)),
+                    None => None,
+                },
+            },
             CmpOp::Lt | CmpOp::Ge => {
                 let constant = consts[args[1].0 as usize];
                 match constant {
@@ -1559,7 +1566,6 @@ fn folded_prim_cmp(consts: &[Option<u64>], cmp: CmpOp, args: &[ValId]) -> Option
                     None => None,
                 }
             }
-            _ => None,
         }
     }
 }
@@ -1642,7 +1648,10 @@ fn is_pure_compare(f: &SsaFunction, consts: &[Option<u64>], ins: &SsaInstr) -> b
                         term_immediate(consts, args[0]).is_some()
                             || term_immediate(consts, args[1]).is_some()
                     }
-                    _ => false,
+                    CmpOp::Eq | CmpOp::Ne => {
+                        term_non_numeric_immediate(consts, args[0]).is_some()
+                            || term_non_numeric_immediate(consts, args[1]).is_some()
+                    }
                 }
             }
         }
@@ -3329,7 +3338,8 @@ fn emit_compare(s: &mut Sel, ins: &SsaInstr) -> Result<Cond, CompileError> {
             args,
             ..
         } => {
-            // Pure `=:=` / `=/=` against an immediate (fused into a branch).
+            // Pure `=:=` / `=/=` against an immediate, or `==` / `/=` against a non-numeric
+            // immediate (fused into a branch).
             let r = match folded_operand(s.f, &s.plan.consts, ins) {
                 Some((other, imm)) => {
                     let r = get(s, other, s1)?;
@@ -3339,7 +3349,7 @@ fn emit_compare(s: &mut Sel, ins: &SsaInstr) -> Result<Cond, CompileError> {
                 None => return Err(err("internal: impure fused equality")),
             };
             let _ = (r, args);
-            return Ok(if *c == CmpOp::NeExact {
+            return Ok(if *c == CmpOp::NeExact || *c == CmpOp::Ne {
                 Cond::Ne
             } else {
                 Cond::Eq
@@ -4012,7 +4022,8 @@ fn equality_tests(
             },
         );
     } else {
-        // `==`: two distinct smalls are unequal; anything else may be a float/bignum.
+        // `==`: floats and bignums are boxed (primary tag 2), so two distinct immediates
+        // (smalls, atoms, nil, local pids/ports — primary tag 3) are never numerically equal.
         emit(
             s,
             MachOp::AluRR {
@@ -4026,10 +4037,10 @@ fn equality_tests(
             MachOp::AluRI {
                 op: AluOp::And,
                 dst: s0,
-                imm: 15,
+                imm: 3,
             },
         );
-        emit(s, MachOp::CmpRI { a: s0, imm: 15 });
+        emit(s, MachOp::CmpRI { a: s0, imm: 3 });
         emit(
             s,
             MachOp::Jcc {
@@ -6221,20 +6232,18 @@ fn emit_pure_term_cmp(
     b: ValId,
     cmp: CmpOp,
 ) -> Result<(), CompileError> {
-    // =:= and =/= against an immediate constant use a plain bit comparison.
-    let (other, imm) = match term_immediate(&s.plan.consts, b) {
-        Some(x) => (a, x),
-        None => match term_immediate(&s.plan.consts, a) {
-            Some(x) => (b, x),
-            None => return Err(err("internal: impure equality")),
-        },
+    // `=:=`/`=/=` against any immediate, and `==`/`/=` against a non-numeric immediate,
+    // use a plain 64-bit word comparison.
+    let (other, imm) = match folded_prim_cmp(&s.plan.consts, cmp, &[a, b]) {
+        Some(pair) => pair,
+        None => return Err(err("internal: impure equality")),
     };
     let s0 = s.ri.s0;
     let s1 = s.ri.s1;
     let r = get(s, other, s1)?;
     emit(s, MachOp::CmpRI { a: r, imm });
     let cond = match cmp {
-        CmpOp::EqExact => Cond::Eq,
+        CmpOp::EqExact | CmpOp::Eq => Cond::Eq,
         _ => Cond::Ne,
     };
     emit(s, MachOp::SetCC { cond, dst: s0 });
@@ -9795,6 +9804,11 @@ fn prim_is_bounded_leaf(consts: &[Option<u64>], op: &PrimOp, args: &[ValId]) -> 
                 && (term_immediate(consts, args[0]).is_some()
                     || term_immediate(consts, args[1]).is_some())
         }
+        PrimOp::Cmp(CmpOp::Eq | CmpOp::Ne) => {
+            args.len() == 2
+                && (term_non_numeric_immediate(consts, args[0]).is_some()
+                    || term_non_numeric_immediate(consts, args[1]).is_some())
+        }
         _ => false,
     }
 }
@@ -10354,10 +10368,16 @@ fn entry_guard(s: &Sel, ins: &SsaInstr) -> Option<EntryGuard> {
     let (a, b, cmp) = match ins {
         SsaInstr::CmpEq { lhs, rhs, .. } => (*lhs, *rhs, Cond::Eq),
         SsaInstr::CmpLt { lhs, rhs, .. } if vtype(s, *lhs) == ValType::I64 => (*lhs, *rhs, Cond::Lt),
-        SsaInstr::Prim { op: PrimOp::Cmp(CmpOp::EqExact | CmpOp::NeExact), args, fail: None, .. }
-            if args.len() == 2 =>
-        {
-            let cmp = if matches!(ins, SsaInstr::Prim { op: PrimOp::Cmp(CmpOp::NeExact), .. }) {
+        SsaInstr::Prim {
+            op: PrimOp::Cmp(CmpOp::EqExact | CmpOp::NeExact | CmpOp::Eq | CmpOp::Ne),
+            args,
+            fail: None,
+            ..
+        } if args.len() == 2 => {
+            let cmp = if matches!(
+                ins,
+                SsaInstr::Prim { op: PrimOp::Cmp(CmpOp::NeExact | CmpOp::Ne), .. }
+            ) {
                 Cond::Ne
             } else {
                 Cond::Eq
@@ -12330,6 +12350,155 @@ mod sls_cold_tests {
                 .any(|sp| sp.roots.iter().any(|r| r.loc_kind == GcLocKind::PhysReg));
             assert!(has_mask, "{target:?}: missing SavedCsrMask root");
             assert!(has_phys, "{target:?}: missing PhysReg root");
+        }
+    }
+
+    #[test]
+    fn arith_eq_non_numeric_immed_is_pure_and_small_stays_cold() {
+        use crate::lower_rt::lower_function;
+        use crate::ssa::CallConv;
+        let make_cmp_fn = |cmp: CmpOp, rhs_instr: SsaInstr| SsaFunction {
+            id: FuncId(0),
+            mod_atom: 0,
+            fun_atom: 1,
+            arity: 1,
+            conv: CallConv::Boxed,
+            param_types: alloc::vec![ValType::Term],
+            ret_types: alloc::vec![ValType::Term],
+            val_types: alloc::vec![ValType::Term, ValType::Term, ValType::Bool, ValType::Term, ValType::Term],
+            blocks: alloc::vec![
+                SsaBlock {
+                    id: BlockId(0),
+                    params: alloc::vec![ValId(0)],
+                    instrs: alloc::vec![
+                        rhs_instr,
+                        SsaInstr::Prim {
+                            dsts: alloc::vec![ValId(2)],
+                            op: PrimOp::Cmp(cmp),
+                            args: alloc::vec![ValId(0), ValId(1)],
+                            fail: None,
+                        },
+                    ],
+                    term: SsaTerm::Branch {
+                        cond: ValId(2),
+                        then_bb: BlockId(1),
+                        then_args: alloc::vec![],
+                        else_bb: BlockId(2),
+                        else_args: alloc::vec![],
+                    },
+                },
+                SsaBlock {
+                    id: BlockId(1),
+                    params: alloc::vec![],
+                    instrs: alloc::vec![SsaInstr::ConstAtom { dst: ValId(3), atom_id: 1 }],
+                    term: SsaTerm::Return(alloc::vec![ValId(3)]),
+                },
+                SsaBlock {
+                    id: BlockId(2),
+                    params: alloc::vec![],
+                    instrs: alloc::vec![SsaInstr::ConstAtom { dst: ValId(4), atom_id: 0 }],
+                    term: SsaTerm::Return(alloc::vec![ValId(4)]),
+                },
+            ],
+        };
+
+        let dynamic_eq = SsaFunction {
+            id: FuncId(0),
+            mod_atom: 0,
+            fun_atom: 1,
+            arity: 2,
+            conv: CallConv::Boxed,
+            param_types: alloc::vec![ValType::Term, ValType::Term],
+            ret_types: alloc::vec![ValType::Term],
+            val_types: alloc::vec![ValType::Term, ValType::Term, ValType::Bool, ValType::Term, ValType::Term],
+            blocks: alloc::vec![
+                SsaBlock {
+                    id: BlockId(0),
+                    params: alloc::vec![ValId(0), ValId(1)],
+                    instrs: alloc::vec![SsaInstr::Prim {
+                        dsts: alloc::vec![ValId(2)],
+                        op: PrimOp::Cmp(CmpOp::Eq),
+                        args: alloc::vec![ValId(0), ValId(1)],
+                        fail: None,
+                    }],
+                    term: SsaTerm::Branch {
+                        cond: ValId(2),
+                        then_bb: BlockId(1),
+                        then_args: alloc::vec![],
+                        else_bb: BlockId(2),
+                        else_args: alloc::vec![],
+                    },
+                },
+                SsaBlock {
+                    id: BlockId(1),
+                    params: alloc::vec![],
+                    instrs: alloc::vec![SsaInstr::ConstAtom { dst: ValId(3), atom_id: 1 }],
+                    term: SsaTerm::Return(alloc::vec![ValId(3)]),
+                },
+                SsaBlock {
+                    id: BlockId(2),
+                    params: alloc::vec![],
+                    instrs: alloc::vec![SsaInstr::ConstAtom { dst: ValId(4), atom_id: 0 }],
+                    term: SsaTerm::Return(alloc::vec![ValId(4)]),
+                },
+            ],
+        };
+
+        let select_ops = |f: &SsaFunction, target: Target, compact_cold: bool| {
+            let prog = LowProgram {
+                atom_table: alloc::vec![
+                    alloc::string::String::from("false"),
+                    alloc::string::String::from("true"),
+                    alloc::string::String::from("ok"),
+                ],
+                functions: alloc::vec![lower_function(f).unwrap()],
+                exports: alloc::vec![],
+                literals: alloc::vec![],
+                on_load: alloc::vec![],
+                records: alloc::vec![],
+            };
+            select_function(&prog, 0, target, &[], &[false], compact_cold).unwrap()
+        };
+
+        for target in [Target::LinuxX86_64, Target::LinuxAArch64] {
+            // Non-numeric immediates (atom and []) in `==` / `/=` must lower purely with zero BifCmp.
+            for cmp in [CmpOp::Eq, CmpOp::Ne] {
+                for rhs in [
+                    SsaInstr::ConstAtom { dst: ValId(1), atom_id: 2 },
+                    SsaInstr::ConstNil { dst: ValId(1) },
+                ] {
+                    let f = make_cmp_fn(cmp, rhs);
+                    for compact_cold in [false, true] {
+                        let m = select_ops(&f, target, compact_cold);
+                        assert!(
+                            !m.ops.iter().any(|op| matches!(op, MachOp::CallRt { sym: RtSym::BifCmp, .. })),
+                            "{target:?} {cmp:?} compact={compact_cold}: non-numeric immediate must not call BifCmp"
+                        );
+                        assert!(
+                            m.safepoints.is_empty(),
+                            "{target:?} {cmp:?} compact={compact_cold}: non-numeric immediate must have zero safepoints"
+                        );
+                    }
+                }
+                // Small int in `==` / `/=` MUST keep the BifCmp slow path so `1 == 1.0` holds.
+                let f_small = make_cmp_fn(cmp, SsaInstr::ConstSmall { dst: ValId(1), val: 1 });
+                let m_small = select_ops(&f_small, target, false);
+                assert!(
+                    m_small.ops.iter().any(|op| matches!(op, MachOp::CallRt { sym: RtSym::BifCmp, .. })),
+                    "{target:?} {cmp:?}: small int arithmetic equality must keep BifCmp slow path"
+                );
+            }
+
+            // Dynamic `==` rejects any two distinct immediates via `(a & b & 3) == 3`.
+            let m_dyn = select_ops(&dynamic_eq, target, false);
+            assert!(
+                m_dyn.ops.iter().any(|op| matches!(op, MachOp::AluRI { op: AluOp::And, imm: 3, .. })),
+                "{target:?}: dynamic TermCmp::Arith must check primary immediate mask 3"
+            );
+            assert!(
+                m_dyn.ops.iter().any(|op| matches!(op, MachOp::CmpRI { imm: 3, .. })),
+                "{target:?}: dynamic TermCmp::Arith must compare immediate tag 3"
+            );
         }
     }
 }

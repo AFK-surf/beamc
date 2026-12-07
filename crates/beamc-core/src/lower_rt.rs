@@ -387,6 +387,16 @@ pub fn term_immediate(consts: &[Option<u64>], v: ValId) -> Option<i32> {
     }
 }
 
+/// A non-numeric immediate Term constant (atom, `[]`, local pid/port) fitting imm32:
+/// both exact (`=:=`/`=/=`) and arithmetic (`==`/`/=`) equality against it are plain
+/// 64-bit word comparisons, because non-numeric immediates can never equal a float or bignum.
+pub fn term_non_numeric_immediate(consts: &[Option<u64>], v: ValId) -> Option<i32> {
+    match term_immediate(consts, v) {
+        Some(x) if (x as u64 & crate::abi::TAG_SMALL_MASK) != crate::abi::TAG_SMALL => Some(x),
+        _ => None,
+    }
+}
+
 /// `CmpEq` on Terms where one side is an immediate constant (pure bit comparison).
 pub fn term_eq_is_pure(f: &SsaFunction, consts: &[Option<u64>], i: &SsaInstr) -> bool {
     match i {
@@ -450,6 +460,16 @@ pub fn prim_class(consts: &[Option<u64>], op: &PrimOp, args: &[ValId]) -> PrimCl
                     if args.len() == 2
                         && (term_immediate(consts, args[0]).is_some()
                             || term_immediate(consts, args[1]).is_some())
+                    {
+                        PrimClass::Pure
+                    } else {
+                        PrimClass::Cold
+                    }
+                }
+                CmpOp::Eq | CmpOp::Ne => {
+                    if args.len() == 2
+                        && (term_non_numeric_immediate(consts, args[0]).is_some()
+                            || term_non_numeric_immediate(consts, args[1]).is_some())
                     {
                         PrimClass::Pure
                     } else {
