@@ -1658,8 +1658,17 @@ mod tests {
             .err()
             .expect("too large");
         assert!(e.0.contains("too large"), "{e:?}");
-        // 250 nested capturing nullable loops around a ~4 KB nullable body: the copies
-        // are charged before they are made.
+        // 120 nested capturing nullable loops around a ~4 KB nullable body: the copies
+        // are charged before they are made, class items by their count.
+        let class = format!(
+            "{}[{}]?{}",
+            "(".repeat(120),
+            "a".repeat(4000),
+            ")*".repeat(120)
+        );
+        let e =
+            pcre::parse(class.as_bytes(), Flags::default().pcre_options()).expect_err("too large");
+        assert!(e.msg.contains("too large"), "{e:?}");
         let deep = format!(
             "{}(?:{})?{}",
             "(".repeat(120),

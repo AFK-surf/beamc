@@ -337,7 +337,7 @@ pub fn parse(src: &[u8], mut opts: Options) -> Result<Parsed, Error> {
     check_refs(&ast, p.max_group, &p.names)?;
     let mut opts = p.opts;
     opts.dupnames = p.scope.dupnames || opts.dupnames;
-    let mut budget = MAX_AST_NODES;
+    let mut budget = MAX_REWRITE_WEIGHT;
     let ast = final_empty_iteration(&ast, &mut budget)?;
     Ok(Parsed {
         ast,
@@ -2556,19 +2556,41 @@ fn nullable(n: &Node) -> bool {
     }
 }
 
-/// Upper bound on the AST nodes [`final_empty_iteration`] adds (each rewrite adds a copy
-/// of a loop body without captures); charged before each copy is made. Patterns that need
-/// no rewrite are not limited by it.
-const MAX_AST_NODES: usize = 1 << 16;
+/// Upper bound on what [`final_empty_iteration`] adds, weighed by [`node_weight`] (each
+/// rewrite adds a copy of a loop body without captures); charged before each copy is
+/// made. Patterns that need no rewrite are not limited by it.
+const MAX_REWRITE_WEIGHT: usize = 1 << 18;
 
-fn node_count(n: &Node) -> usize {
+/// What copying `n` allocates, in units of one node or one byte/item of a variable-length
+/// payload (class items, raw class text, group and reference names).
+fn node_weight(n: &Node) -> usize {
+    let name = |t: &Target| match t {
+        Target::Name(s) => s.len(),
+        Target::Num(_) => 0,
+    };
     let mut stack = vec![n];
-    let mut count = 0usize;
+    let mut weight = 0usize;
     while let Some(n) = stack.pop() {
-        count += 1;
+        weight = weight.saturating_add(1).saturating_add(match n {
+            Node::Class { items, .. } => items
+                .iter()
+                .map(|i| match i {
+                    ClassItem::Raw(s) => 1 + s.len(),
+                    _ => 1,
+                })
+                .fold(0usize, usize::saturating_add),
+            Node::Raw(s) => s.len(),
+            Node::Capture { name: Some(s), .. } => s.len(),
+            Node::Backref(t) | Node::Call(t) => name(t),
+            Node::Conditional {
+                cond: Cond::Group(t),
+                ..
+            } => name(t),
+            _ => 0,
+        });
         push_children(n, &mut stack);
     }
-    count
+    weight
 }
 
 fn has_capture(n: &Node) -> bool {
@@ -2599,7 +2621,7 @@ fn final_empty_iteration(n: &Node, budget: &mut usize) -> Result<Node, Error> {
             // The loop copy is the original body without captures: loops without
             // captures are not rewritten, so nested rewrites do not compound. Its size is
             // charged to the budget before it is allocated.
-            let cost = node_count(body);
+            let cost = node_weight(body);
             if cost > *budget {
                 return err("regular expression is too large", 0);
             }
