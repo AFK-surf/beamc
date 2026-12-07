@@ -10,9 +10,13 @@ open BeamcCore.Lift
 open BeamcCore.Lift.ssa.lift (FnLift LiftInput)
 open BeamcProofs.Ssa (bind_eq_ok)
 
-private abbrev EffectTable := Usize × alloc.vec.Vec BeamcCore.Lift.ssa.lift.Eff
+private abbrev EffectTable := Usize × alloc.vec.Vec BeamcCore.Lift.ssa.lift.Eff × alloc.vec.Vec Usize ×
+  alloc.vec.Vec (Option (alloc.vec.Vec (U32 × U32 × Bool)))
 
-private def effectTable (state : FnLift) : EffectTable := (state.fi.start, state.effs)
+/-- The fields emission only reads: the handler effect table and its base,
+the block starts and the analysed handler stacks at block entry. -/
+private def effectTable (state : FnLift) : EffectTable :=
+  (state.fi.start, state.effs, state.bstart, state.entry_state)
 
 private def Preserves (action : Result α) (table : α → EffectTable) (before : EffectTable) : Prop :=
   ∀ value, action = ok value → table value = before
@@ -75,7 +79,7 @@ private def stackLoopFields (out : (alloc.vec.Vec ssa.LitNode) × U32 × ssa.pro
     (alloc.vec.Vec (Option ssa.ValId)) × (Option U32) × (alloc.vec.Vec (U32 × U32 × Bool))) :
     EffectTable :=
   match out with
-  | (_, _, fi, _, _, _, _, _, _, effects, _, _, _, _, _, _, _, _, _) => (fi.start, effects)
+  | (_, _, fi, _, _, _, starts, _, _, effects, entries, _, _, _, _, _, _, _, _) => (fi.start, effects, starts, entries)
 
 private def flowTable (cursor : α → EffectTable) (done : β → EffectTable) :
     ControlFlow α β → EffectTable
@@ -796,7 +800,7 @@ private theorem handler_fields {before after : FnLift}
     (same : effectTable after = effectTable before) :
     LiftLiteral.HandlerEffects after = LiftLiteral.HandlerEffects before := by
   have index := congrArg Prod.fst same
-  have effects := congrArg Prod.snd same
+  have effects := congrArg (fun table => table.2.1) same
   change after.fi.start = before.fi.start at index
   change after.effs = before.effs at effects
   unfold LiftLiteral.HandlerEffects
@@ -809,7 +813,7 @@ theorem lift_instr_effect_table {input : LiftInput} {before after : FnLift} {ind
     (run : FnLift.lift_instr before input index block = ok (out, after)) :
     after.fi.start = before.fi.start ∧ after.effs = before.effs := by
   have same := Worker.lift_instr before input index block (out, after) run
-  exact ⟨congrArg Prod.fst same, congrArg Prod.snd same⟩
+  exact ⟨congrArg Prod.fst same, congrArg (fun table => table.2.1) same⟩
 
 theorem lift_instr_handler_effects {input : LiftInput} {before after : FnLift} {index block : Usize}
     {out : core.result.Result Usize CompileError}
@@ -827,7 +831,7 @@ private theorem instruction_path_table {input : LiftInput} {block : Usize} {star
 theorem emission_steps_effect_table {input : LiftInput} {block : Usize} {start finish : FnLift × Usize}
     (steps : LiftCfgSim.EmissionSteps input block start finish) :
     finish.1.fi.start = start.1.fi.start ∧ finish.1.effs = start.1.effs :=
-  ⟨congrArg Prod.fst (instruction_path_table steps), congrArg Prod.snd (instruction_path_table steps)⟩
+  ⟨congrArg Prod.fst (instruction_path_table steps), congrArg (fun table => table.2.1) (instruction_path_table steps)⟩
 
 theorem emission_steps_handler_effects {input : LiftInput} {block : Usize} {start finish : FnLift × Usize}
     (steps : LiftCfgSim.EmissionSteps input block start finish) :
@@ -842,13 +846,29 @@ private theorem block_finish_effect_table {input : LiftInput} {block index : Usi
   Worker.lift_block_loop2.body input.atoms input.extra input.m input.mc input.lits
     block before index (.done (out, after)) run
 
+private theorem block_start_table {state : FnLift} {block : Usize} {start : FnLift × Usize}
+    (started : LiftLiteral.BlockStarts state block start) : effectTable start.1 = effectTable state := by
+  obtain ⟨_, _, setup⟩ := started
+  change Std.bind (alloc.vec.Vec.index _ state.ssa_of block) _ = _ at setup
+  obtain ⟨_, _, setup⟩ := (bind_eq_ok _ _ _).mp setup
+  simp only [lift, bind_ok] at setup
+  obtain ⟨_, _, setup⟩ := (bind_eq_ok _ _ _).mp setup
+  obtain ⟨_, _, setup⟩ := (bind_eq_ok _ _ _).mp setup
+  obtain ⟨_, _, setup⟩ := (bind_eq_ok _ _ _).mp setup
+  obtain ⟨_, _, setup⟩ := (bind_eq_ok _ _ _).mp setup
+  obtain ⟨_, _, setup⟩ := (bind_eq_ok _ _ _).mp setup
+  obtain ⟨_, _, setup⟩ := (bind_eq_ok _ _ _).mp setup
+  obtain ⟨_, _, setup⟩ := (bind_eq_ok _ _ _).mp setup
+  obtain ⟨_, _, setup⟩ := (bind_eq_ok _ _ _).mp setup
+  obtain rfl := Result.ok_injective setup
+  rfl
+
 private theorem full_block_effect_table {input : LiftInput} {block : Usize} {before after : FnLift}
     (run : FnLift.lift_block before input block = ok (.Ok (), after)) :
     effectTable after = effectTable before := by
   obtain ⟨start, finish, setup, walked, stop⟩ := LiftLiteral.block_start_emission run
-  obtain ⟨index, effects⟩ := LiftLiteral.block_start_effect_table setup
   exact (block_finish_effect_table stop).trans
-    ((instruction_path_table walked).trans (Prod.ext index effects))
+    ((instruction_path_table walked).trans (block_start_table setup))
 
 theorem lift_block_handler_effects {input : LiftInput} {block : Usize} {before after : FnLift}
     (run : FnLift.lift_block before input block = ok (.Ok (), after)) :
@@ -863,10 +883,34 @@ private theorem block_path_table {input : LiftInput} {start finish : FnLift × U
   | skip _ _ _ ih => exact ih
   | emit _ _ run _ ih => exact (full_block_effect_table run).trans ih
 
+/-- The function schedule keeps the block starts and the analysed handler
+stacks at block entry. -/
+theorem function_emission_block_entries {input : LiftInput} {start finish : FnLift × Usize}
+    (steps : LiftCfgSim.FunctionEmissionSteps input start finish) :
+    finish.1.bstart = start.1.bstart ∧ finish.1.entry_state = start.1.entry_state :=
+  ⟨congrArg (fun table => table.2.2.1) (block_path_table steps),
+    congrArg (fun table => table.2.2.2) (block_path_table steps)⟩
+
+/-- A block's dispatcher walk keeps the block starts and the analysed handler
+stacks at block entry. -/
+theorem emission_block_entries {input : LiftInput} {block : Usize} {start finish : FnLift × Usize}
+    (steps : LiftCfgSim.EmissionSteps input block start finish) :
+    finish.1.bstart = start.1.bstart ∧ finish.1.entry_state = start.1.entry_state :=
+  ⟨congrArg (fun table => table.2.2.1) (instruction_path_table steps),
+    congrArg (fun table => table.2.2.2) (instruction_path_table steps)⟩
+
+/-- A production block start keeps the block starts and the analysed handler
+stacks at block entry. -/
+theorem block_start_entries {state : FnLift} {block : Usize} {start : FnLift × Usize}
+    (started : LiftLiteral.BlockStarts state block start) :
+    start.1.bstart = state.bstart ∧ start.1.entry_state = state.entry_state :=
+  ⟨congrArg (fun table => table.2.2.1) (block_start_table started),
+    congrArg (fun table => table.2.2.2) (block_start_table started)⟩
+
 theorem function_emission_effect_table {input : LiftInput} {start finish : FnLift × Usize}
     (steps : LiftCfgSim.FunctionEmissionSteps input start finish) :
     finish.1.fi.start = start.1.fi.start ∧ finish.1.effs = start.1.effs :=
-  ⟨congrArg Prod.fst (block_path_table steps), congrArg Prod.snd (block_path_table steps)⟩
+  ⟨congrArg Prod.fst (block_path_table steps), congrArg (fun table => table.2.1) (block_path_table steps)⟩
 
 theorem function_emission_handler_effects {input : LiftInput} {start finish : FnLift × Usize}
     (steps : LiftCfgSim.FunctionEmissionSteps input start finish) :

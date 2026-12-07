@@ -400,51 +400,6 @@ theorem linked_edge_bindings {f : ssa.SsaFunction} {base : Nat} {entry : List ss
       (distinct.map (CoreToFullSsa.slot_injective entry)) slotPair
   · simp [CoreToFullSsa.edge, atDest, arity] at lowered
 
-/-- The linked edge and the actual successor block initialization agree
-on all live X and Y registers when the edge arguments carry the source values
-in parameter order. The block reset eliminates stale predecessor bindings. -/
-theorem linked_edge_entry {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
-    {inputState : FnLift} {block : Usize} {start : FnLift × Usize} {id : U32}
-    {row compacted : ssa.SsaBlock} {slots : alloc.vec.Vec U32}
-    {dest : ssa.BlockId} {args : List ssa.ValId} {edge : FullSsa.Edge} {values : List FullVal}
-    (source target : RegFile)
-    (started : LiftLiteral.BlockStarts inputState block start)
-    (numbered : inputState.ssa_of.val[block.val]? = some id)
-    (atRow : inputState.blocks.val[id.val]? = some row)
-    (atSlots : inputState.param_regs.val[block.val]? = some slots)
-    (distinctRegs : slots.val.Nodup) (distinctParams : compacted.params.val.Nodup)
-    (atDest : f.blocks.val[dest.val]? = some compacted) (sameParams : compacted.params = row.params)
-    (lowered : CoreToFullSsa.edge f base entry dest args = some edge)
-    (reads : args.mapM (fun id => (CoreToFullSsa.operand entry id).read target) = some values)
-    (sourceValues : ∀ (i : Nat) (slot : U32), slots.val[i]? = some slot →
-      ∃ value, values[i]? = some value ∧
-        source (if slot.val < inputState.lay.nx.val then slot.val
-          else 1024 + (slot.val - inputState.lay.nx.val)) = some value) :
-    ∃ writes, edge.arguments.mapM (fun (slot, operand) => (operand.read target).map (slot, ·)) = some writes ∧
-      LiftFrame.RegistersAgree start.1 entry source
-        (writes.foldl (fun rs (slot, value) => rs.write slot value) target) := by
-  obtain ⟨writes, collected, copied⟩ := linked_edge_bindings target atDest lowered reads distinctParams
-  obtain ⟨layout, _, fromParam⟩ := LiftLiteral.block_start_registers started numbered atRow atSlots distinctRegs
-  have registerValue (r : Nat) (valId : ssa.ValId) (binding : start.1.regs.val[r]? = some (some valId)) :
-      source (if r < inputState.lay.nx.val then r else 1024 + (r - inputState.lay.nx.val)) =
-        (writes.foldl (fun rs (slot, value) => rs.write slot value) target) (CoreToFullSsa.slot entry valId) := by
-    obtain ⟨i, slot, address, slotAt, nameAt⟩ := fromParam r valId binding
-    obtain ⟨value, valueAt, sourceAt⟩ := sourceValues i slot slotAt
-    have paired : (compacted.params.val.zip values)[i]? = some (valId, value) := by
-      rw [sameParams, List.getElem?_zip_eq_some]
-      exact ⟨nameAt, valueAt⟩
-    rw [address] at sourceAt
-    exact sourceAt.trans (copied _ _ (List.mem_of_getElem? paired)).symm
-  refine ⟨writes, collected, ?_, ?_⟩
-  · intro i inX valId binding
-    rw [layout] at inX
-    simpa only [ite_eq_left inX] using registerValue i valId binding
-  · intro i _ valId binding
-    rw [layout] at binding
-    have outsideX : ¬ inputState.lay.nx.val + i < inputState.lay.nx.val := by omega
-    simpa only [ite_eq_right outsideX, Nat.add_sub_cancel_left] using
-      registerValue (inputState.lay.nx.val + i) valId binding
-
 private theorem arithmetic_outcome (runtime : Runtime World) (caller : Nat)
     (process : Process World) (kind : ssa.lift.ArithmeticOp) (lhs rhs : FullVal) :
     (LiftControl.arithmeticPrim kind).eval runtime caller process [lhs, rhs] =
