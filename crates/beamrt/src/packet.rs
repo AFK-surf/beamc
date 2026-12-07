@@ -370,26 +370,18 @@ pub(crate) fn http_parse(p: &mut impl TermAlloc, buf: &[u8], state: &mut bool, b
     }
 }
 
-/// Parses decimal digits at `*i` as a non-negative `i32` (matching ERTS `int` parsing);
-/// `None` when there are none or the value overflows `i32::MAX`.
+/// Decimal digits at `*i` read as ERTS's `packet_parser.c` reads them, into a C `int`
+/// (`v = 10*v + digit`) that wraps: `HTTP/4294967297.1` is version `{1,1}` and a value
+/// past `INT_MAX` comes out negative, as `make_small` of that `int` gives it. `None` when
+/// there are no digits.
 fn digits(s: &[u8], i: &mut usize) -> Option<i64> {
     let start = *i;
-    let mut v: i64 = 0;
-    let mut overflow = false;
+    let mut v: i32 = 0;
     while *i < s.len() && s[*i].is_ascii_digit() {
-        if !overflow {
-            match v
-                .checked_mul(10)
-                .and_then(|x| x.checked_add((s[*i] - b'0') as i64))
-                .filter(|&x| x <= i32::MAX as i64)
-            {
-                Some(next) => v = next,
-                None => overflow = true,
-            }
-        }
+        v = v.wrapping_mul(10).wrapping_add(i32::from(s[*i] - b'0'));
         *i += 1;
     }
-    (*i > start && !overflow).then_some(v)
+    (*i > start).then_some(i64::from(v))
 }
 
 fn skip_sp(s: &[u8], i: &mut usize) -> bool {
@@ -682,5 +674,54 @@ mod tests {
         assert_eq!(rest_off, orig_off + (4 + body_bytes.len()) as u64 * 8);
         assert_eq!(binary::to_bytes(elems2[1]), body_bytes);
         assert_eq!(binary::to_bytes(elems2[2]), rest_bytes);
+    }
+
+    /// Numbers in an HTTP line are read into a C `int` that wraps, as in ERTS: these are the
+    /// terms OTP 29's `erlang:decode_packet(http_bin, ...)` gives (an HTTP server that checks
+    /// the version text itself, as Bandit does, relies on it).
+    #[test]
+    fn http_numbers_wrap_like_a_c_int() {
+        let mut p = Process::new(
+            990_329,
+            crate::process::Entry::Rust(None),
+            crate::process::MIN_HEAP_SIZE,
+            crate::asm_ctx::alloc_stack(64 * 1024),
+        );
+        let mut parse = |line: &[u8]| {
+            let bin = heap::make_binary(&mut p, line);
+            let out = decode_packet(&mut p, &[a("http_bin"), bin, Eterm::NIL]).unwrap();
+            let elems = out.tuple_elems();
+            assert_eq!(elems[0], Eterm::OK, "{line:?}");
+            elems[1].tuple_elems().to_vec()
+        };
+        let version = |t: Eterm| {
+            let v = t.tuple_elems();
+            (v[0].as_small().unwrap(), v[1].as_small().unwrap())
+        };
+        for (line, expected) in [
+            (&b"GET / HTTP/4294967297.1\r\n"[..], (1, 1)),
+            (b"GET / HTTP/1.4294967297\r\n", (1, 1)),
+            (b"GET / HTTP/1.18446744073709551617\r\n", (1, 1)),
+            (b"GET / HTTP/4294967297.0\r\n", (1, 0)),
+            (b"GET / HTTP/2147483648.0\r\n", (-2147483648, 0)),
+        ] {
+            let request = parse(line);
+            assert_eq!(request[0], a("http_request"), "{line:?}");
+            assert_eq!(version(request[3]), expected, "{line:?}");
+        }
+        let response = parse(b"HTTP/4294967297.1 4294967497 OK\r\n");
+        assert_eq!(response[0], a("http_response"));
+        assert_eq!(version(response[1]), (1, 1));
+        assert_eq!(response[2].as_small(), Some(201));
+        // The port of an absolute URI: 2^32 + 80 is 80; 2^32 wraps to 0, which is no port.
+        for (line, port) in [
+            (&b"GET http://h:4294967376/ HTTP/1.1\r\n"[..], Eterm::small(80)),
+            (b"GET http://[::1]:4294967376/ HTTP/1.1\r\n", Eterm::small(80)),
+            (b"GET http://h:4294967296/ HTTP/1.1\r\n", Eterm::UNDEFINED),
+        ] {
+            let uri = parse(line)[2].tuple_elems().to_vec();
+            assert_eq!(uri[0], a("absoluteURI"), "{line:?}");
+            assert_eq!(uri[3], port, "{line:?}");
+        }
     }
 }
