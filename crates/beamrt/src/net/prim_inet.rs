@@ -54,6 +54,29 @@ const MODE: u8 = 24;
 const LINGER: u8 = 3;
 /// `exit_on_close` (`INET_LOPT_EXITONCLOSE`): on by default, as `desc->exitf` in ERTS.
 const EXIT_ON_CLOSE: u8 = 26;
+
+static NEXT_DRIVER_SERIAL: AtomicU64 = AtomicU64::new(1);
+
+/// The ports to end after an active close with `exit_on_close`, as `(port, driver serial)`:
+/// ended by one long-lived thread, off the driver's locks. `None` if it could not start
+/// (the drivers then only answer as closed ports).
+fn port_exits() -> Option<&'static std::sync::mpsc::Sender<(Eterm, u64)>> {
+    static EXITS: std::sync::OnceLock<Option<std::sync::mpsc::Sender<(Eterm, u64)>>> = std::sync::OnceLock::new();
+    EXITS
+        .get_or_init(|| {
+            let (tx, rx) = std::sync::mpsc::channel::<(Eterm, u64)>();
+            std::thread::Builder::new()
+                .name("inet-exit".into())
+                .spawn(move || {
+                    for (port, serial) in rx {
+                        crate::port::driver_exit(port, serial, Eterm::NORMAL);
+                    }
+                })
+                .ok()
+                .map(|_| tx)
+        })
+        .as_ref()
+}
 const PACKET_SIZE: u8 = 32;
 const LINE_DELIMITER: u8 = 40;
 // Version, reference tag, count, small UTF-8 atom tag and byte count,
@@ -579,6 +602,8 @@ enum ReadWatchFailure {
 pub(crate) struct Driver {
     port: Eterm,
     protocol: Protocol,
+    /// Unique per driver for the life of the program (port numbers are reused).
+    serial: u64,
     /// Mirrors whether `Interest::Read` is currently armed in persistent mode on Linux so
     /// `WriteState::wants_persistent_write` can decide EPOLLOUT persistence without locking `state`.
     read_persistent: AtomicBool,
@@ -644,6 +669,7 @@ impl Driver {
             protocol,
             read_persistent: AtomicBool::new(false),
             exiting: AtomicBool::new(false),
+            serial: NEXT_DRIVER_SERIAL.fetch_add(1, Ordering::Relaxed),
             read_arm_wanted: AtomicU64::new(0),
             read_arm_lock: Mutex::new(()),
             state: Mutex::new(State {
@@ -2409,12 +2435,16 @@ impl Driver {
         }
     }
 
+    pub(crate) fn serial(&self) -> u64 {
+        self.serial
+    }
+
     /// `{tcp_closed, Port}` (or `udp_closed`) to the owner, once per socket as ERTS's
     /// `tcp_closed_message` sends it. A TCP port with `exit_on_close` (the default) then
-    /// ends, as `driver_exit(port, 0)` ends it in ERTS: its links get `{'EXIT', Port,
-    /// normal}` and later requests on it fail (`{error, einval}`). SSL relies on that: after
-    /// a `tcp_closed` that came while it was passive, it learns of the close from
-    /// `setopts(Socket, [{active, N}])` failing.
+    /// ends, as `driver_exit(port, 0)` ends it in ERTS: later requests on it fail (`{error,
+    /// einval}`), and its owner gets no `{'EXIT', Port, normal}`, also when trapping exits
+    /// (other linked processes do; see `port::driver_exit`). SSL relies on that: after a `tcp_closed` that came while it was
+    /// passive, it learns of the close from `setopts(Socket, [{active, N}])` failing.
     fn send_closed(&self, st: &mut State, closed: Eterm) {
         st.opts.active = Active::No;
         if self.protocol == Protocol::Tcp {
@@ -2431,15 +2461,10 @@ impl Driver {
             && st.distribution.is_none()
             && !self.exiting.swap(true, Ordering::AcqRel)
         {
-            // Ending the port takes this driver's locks, which the caller holds.
-            // The port's number may be reused once the port is gone: only end it while it is
-            // still this driver's.
-            let (port, driver) = (self.port, self as *const Driver as usize);
-            let spawned = std::thread::Builder::new()
-                .name("inet-exit".into())
-                .spawn(move || crate::port::driver_exit(port, driver, Eterm::NORMAL));
-            if spawned.is_err() {
-                // The port stays until it is closed, but takes no more requests.
+            // Ending the port takes this driver's locks, which the caller holds: one shared
+            // thread ends it. Until then the driver answers as a closed port.
+            if let Some(exits) = port_exits() {
+                let _ = exits.send((self.port, self.serial));
             }
         }
     }

@@ -1472,15 +1472,18 @@ pub fn owner_exited(port: Eterm, pid: Eterm, reason: Eterm) {
 }
 
 /// The driver ends its port (ERTS `driver_exit`), e.g. a TCP socket with `exit_on_close`
-/// after its peer closed in active mode. /// `driver` is the address of the inet driver that asks: a port number reused by a newer
-/// port is left alone.
-pub(crate) fn driver_exit(port: Eterm, driver: usize, reason: Eterm) {
+/// after its peer closed in active mode. `serial` names the driver that asks: a port number
+/// reused by a newer port is left alone.
+pub(crate) fn driver_exit(port: Eterm, serial: u64, reason: Eterm) {
     if let Some(pt) = get(port) {
-        if pt.inet.as_ref().is_some_and(|inet| Arc::as_ptr(inet) as usize == driver) {
+        if pt.inet.as_ref().is_some_and(|inet| inet.serial() == serial) {
             if reason == Eterm::NORMAL {
-                // As in ERTS, ending normally sends no `{'EXIT', Port, normal}` to the links:
-                // the owner already has `tcp_closed` (OTP 29: no message at all).
-                pt.st.lock().unwrap_or_else(|e| e.into_inner()).links.clear();
+                // As in ERTS (OTP 29): ending normally sends no `{'EXIT', Port, normal}` to the
+                // owner (the connected process, which has `tcp_closed`), also when it traps
+                // exits; other linked processes that trap exits do get it.
+                let mut st = pt.st.lock().unwrap_or_else(|e| e.into_inner());
+                let owner = st.owner;
+                st.links.retain(|l| *l != owner);
             }
             close(&pt, reason);
         }
