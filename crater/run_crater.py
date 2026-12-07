@@ -293,9 +293,11 @@ def tail(path: Path, n: int = 4000) -> str:
     return data[-n:].decode("utf-8", "replace")
 
 
-# Enough of a run log to hold a CRATER_RESULT line with every failure recorded
-# (the listeners keep up to 5000 failures of at most 1000 characters each).
-RESULT_TAIL = 8 << 20
+# Enough of a run log to hold a CRATER_RESULT line with every failure recorded: the
+# listeners keep up to 5000 failures of at most 1000 characters each, and JSON escaping
+# (`\uXXXX` for control characters) can make a character 6 bytes: 5000 * 1000 * 6 bytes
+# is under 32 MiB.
+RESULT_TAIL = 64 << 20
 RESULT_RE = re.compile(r"^CRATER_RESULT (\{.*\})\s*$", re.M)
 
 
@@ -450,6 +452,22 @@ def input_digest(beams: list[Path], entry: Path) -> str:
     return h.hexdigest()
 
 
+def erl_value(erl: str, expr: str, check: bool = True) -> str | None:
+    """The string `expr` evaluates to on the host OTP. The value is printed between
+    markers: the runtime may print its own lines on stdout before it (for example an
+    ESOCK warning when libsctp is missing), which must not end up in the value."""
+    p = subprocess.run(
+        [erl, "-noshell", "-eval",
+         f"io:format(\"~nCRATER_VALUE<~s>CRATER_VALUE~n\", [{expr}]), halt()."],
+        capture_output=True, text=True, check=check)
+    m = re.findall(r"CRATER_VALUE<(.*?)>CRATER_VALUE", p.stdout, re.S)
+    if not m:
+        if check:
+            raise RuntimeError(f"erl printed no value for {expr}: {p.stdout[-500:]!r}")
+        return None
+    return m[-1]
+
+
 class Tools:
     def __init__(self, args):
         self.erl = shutil.which("erl")
@@ -459,9 +477,7 @@ class Tools:
         self.elixir = shutil.which("elixir")
         self.gleam = shutil.which("gleam")
         self.strip = shutil.which("strip")
-        self.otp_root = subprocess.run(
-            [self.erl, "-noshell", "-eval", "io:format(\"~s\", [code:root_dir()]), halt()."],
-            capture_output=True, text=True, check=True).stdout.strip() if self.erl else None
+        self.otp_root = erl_value(self.erl, "code:root_dir()") if self.erl else None
 
     def lib_ebins(self, apps) -> list[Path]:
         out = []
@@ -527,6 +543,7 @@ def prepare(pkg: dict, work: Path, tools: Tools, log: Path, local_src: Path | No
 
     `local_src` (tests only) copies a local fixture instead of fetching `repo@rev`."""
     src = work / "src"
+    helper_error = None
     if src.exists():
         shutil.rmtree(src)
     if local_src is not None:
@@ -603,6 +620,8 @@ def prepare(pkg: dict, work: Path, tools: Tools, log: Path, local_src: Path | No
         beams = [b for d in app_dirs for b in d.glob("*.beam")]
         prep_term = term_file.read_text().strip().rstrip(".")
         app = re.search(r"app\s*=>\s*'?([a-z0-9_]+)", prep_term).group(1)
+        m = re.search(r'test_helper_error\s*=>\s*<<"((?:[^"\\]|\\.)*)"', prep_term, re.S)
+        helper_error = m.group(1)[:500] if m else None
         apps = [app]
         runner_kind = "exunit"
         candidates = None
@@ -669,6 +688,7 @@ def prepare(pkg: dict, work: Path, tools: Tools, log: Path, local_src: Path | No
         "pdir": pdir, "beams": beams, "app_dirs": app_dirs + [sup_out], "apps": apps,
         "modules": modules, "kind": runner_kind, "host_build_ms": host_ms,
         "input_sha256": input_digest(beams, entry_src),
+        "test_helper_error": helper_error,
     }
 
 
@@ -873,6 +893,26 @@ def native_adapters(tools, root: Path) -> list[Path]:
     return sorted(out.glob("*.beam"))
 
 
+def caveats(rec: dict) -> list[str]:
+    """Why a comparable result may not be the engines' fault alone (shown in the report):
+    - `otp_retried`: OTP passed only on its retry; beamc has no retry, so a timing-
+      sensitive test can fail there for the same reason;
+    - `test_helper_not_replayed`: test_helper.exs side effects could not be compiled into
+      BeamcCraterTestHelper.run/0, neither engine ran them;
+    - `test_helper_failed:<engine>`: the replayed side effects raised on that engine (for
+      example code generated at run time, which the closed world cannot load)."""
+    out = []
+    if (rec.get("otp") or {}).get("first_attempt"):
+        out.append("otp_retried")
+    if rec.get("test_helper_not_replayed"):
+        out.append("test_helper_not_replayed")
+    for label in ("otp", "target", "baseline"):
+        th = (rec.get(label) or {}).get("test_helper")
+        if th not in (None, "ok"):
+            out.append(f"test_helper_failed:{label}")
+    return out
+
+
 def run_package(pkg, args, tools, out_dir: Path) -> dict:
     work = Path(args.work) / pkg["id"]
     work.mkdir(parents=True, exist_ok=True)
@@ -892,6 +932,8 @@ def run_package(pkg, args, tools, out_dir: Path) -> dict:
         return rec
     rec.update({"input_sha256": prep["input_sha256"], "host_build_ms": prep["host_build_ms"],
                 "test_modules": len(prep["modules"])})
+    if prep.get("test_helper_error"):
+        rec["test_helper_not_replayed"] = prep["test_helper_error"]
     olog = work / "otp.log"
     out, text = otp_run(prep, tools, olog)
     ocat, ocnt = classify_run(out, text, pkg["expected_min_tests"])
@@ -901,7 +943,9 @@ def run_package(pkg, args, tools, out_dir: Path) -> dict:
         # fail intermittently on a loaded runner. One retry of the truth run; the first
         # result is kept as evidence, the package is comparable only if the retry passes.
         flaky = {"tests_failed": ocnt.get("tests_failed"),
-                 "failure_clusters": ocnt.get("failure_clusters", [])}
+                 "failure_clusters": ocnt.get("failure_clusters", []),
+                 "log": "otp.first.log"}
+        olog.replace(work / "otp.first.log")
         out, text = otp_run(prep, tools, olog)
         ocat, ocnt = classify_run(out, text, pkg["expected_min_tests"])
     rec["otp"] = {"status": ocat, "run_ms": out["ms"], "peak_rss_kb": out["peak_rss_kb"], **ocnt}
@@ -940,6 +984,9 @@ def run_package(pkg, args, tools, out_dir: Path) -> dict:
         rec[label] = res
     rec["status"] = rec["target"]["status"]
     rec["wall_ms"] = int((time.monotonic() - t0) * 1000)
+    flags = caveats(rec)
+    if flags:
+        rec["caveats"] = flags
     if not args.keep_work:
         for sub in ("src",):
             shutil.rmtree(work / sub, ignore_errors=True)
@@ -1003,9 +1050,7 @@ def cmd_run(args) -> int:
     out.parent.mkdir(parents=True, exist_ok=True)
     doc = {"shard": args.shard, "mode": plan["mode"], "results": [], "otp_release": None,
            "started": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
-    doc["otp_release"] = subprocess.run(
-        [tools.erl, "-noshell", "-eval", "io:format(\"~s\", [erlang:system_info(otp_release)]), halt()."],
-        capture_output=True, text=True).stdout.strip()
+    doc["otp_release"] = erl_value(tools.erl, "erlang:system_info(otp_release)", check=False)
     atomic_write(out, doc)
     for pid in shard["packages"]:
         print(f"[crater] {pid} ...", flush=True)
