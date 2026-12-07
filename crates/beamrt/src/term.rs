@@ -73,6 +73,17 @@ pub(crate) mod local_fun_layout {
     pub const CAPTURES: usize = ENTRY + core::mem::size_of::<u64>();
 }
 
+/// The external export fun header and its payload offsets from a tagged pointer.
+pub(crate) mod export_fun_layout {
+    use beamc_core::abi;
+
+    pub const SUBTAG: u64 = abi::HDR_EXPORT;
+    pub const ARITY: u64 = 3;
+    pub const MODULE: usize = core::mem::size_of::<u64>() - abi::TAG_PRIMARY_BOXED as usize;
+    pub const FUNCTION: usize = 2 * core::mem::size_of::<u64>() - abi::TAG_PRIMARY_BOXED as usize;
+    pub const ARITY_TERM: usize = 3 * core::mem::size_of::<u64>() - abi::TAG_PRIMARY_BOXED as usize;
+}
+
 /// Header of every off-heap reference-counted object (refc binaries, NIF resources).
 /// Placed first in the object so the GC can release any of them uniformly.
 #[repr(C)]
