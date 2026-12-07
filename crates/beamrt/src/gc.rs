@@ -28,7 +28,7 @@ use crate::binary::BsMatchState;
 use crate::heap::{self, Block, HeapFrag, TermAlloc};
 use crate::ets::pterm;
 use crate::pad::StripedCounter;
-use crate::pcln::{CompactLines, LineBuffers, PackedLines};
+use crate::pcln::{CompactLines, PackedLines};
 use crate::process::{
     next_heap_size, prev_heap_size, Process, YOUNG_ADAPT_MAX, YOUNG_GROW_GCS_PER_SLICE,
 };
@@ -66,7 +66,7 @@ pub struct CodeModule {
 
 pub(crate) enum PclnTable {
     Flat(&'static [PclnTableEntry]),
-    Packed(PackedLines),
+    Packed(Box<PackedLines>),
     Compact {
         lines: CompactLines,
         functions: &'static [PclnFunction],
@@ -227,7 +227,7 @@ impl CodeTables {
         }
     }
 
-    fn line_index(&self, off: u32, buffers: &mut LineBuffers) -> Option<usize> {
+    fn line_index(&self, off: u32) -> Option<usize> {
         match self {
             Self::Owned { pcln, .. } => pcln.partition_point(|e| e.pc_offset <= off),
             Self::Static {
@@ -238,12 +238,12 @@ impl CodeTables {
                 pcln: PclnTable::Compact { lines, .. },
                 ..
             } => lines.partition_at(off),
-            Self::Static { pcln: PclnTable::Packed(lines), .. } => lines.partition_at(off, buffers)?,
+            Self::Static { pcln: PclnTable::Packed(lines), .. } => lines.partition_at(off)?,
         }
         .checked_sub(1)
     }
 
-    fn line(&self, idx: usize, buffers: &mut LineBuffers) -> Option<(Frame, i32)> {
+    fn line(&self, idx: usize) -> Option<(Frame, i32)> {
         let (module, function, arity, line, parent) = match self {
             Self::Owned { pcln, .. } => {
                 let e = pcln.get(idx)?;
@@ -283,7 +283,7 @@ impl CodeTables {
                     parent,
                 )
             }
-            Self::Static { pcln: PclnTable::Packed(lines), .. } => return lines.line(idx, buffers),
+            Self::Static { pcln: PclnTable::Packed(lines), .. } => return lines.line(idx),
         };
         Some((
             Frame {
@@ -2064,7 +2064,6 @@ pub(crate) fn module_at(pc: usize) -> Option<u32> {
 
 fn symbolize_in(mods: &[Arc<RegisteredCodeModule>], pcs: &[usize]) -> Vec<Frame> {
     let mut out = Vec::new();
-    let mut buffers = LineBuffers::default();
     for &pc in pcs {
         let Some(address) = pc.checked_sub(1) else {
             continue;
@@ -2073,11 +2072,11 @@ fn symbolize_in(mods: &[Arc<RegisteredCodeModule>], pcs: &[usize]) -> Vec<Frame>
             continue;
         };
         let off = (address - m.base) as u32;
-        let Some(mut idx) = m.tables.line_index(off, &mut buffers) else {
+        let Some(mut idx) = m.tables.line_index(off) else {
             continue;
         };
         for _ in 0..PCLN_INLINE_LIMIT {
-            let Some((frame, parent)) = m.tables.line(idx, &mut buffers) else {
+            let Some((frame, parent)) = m.tables.line(idx) else {
                 break;
             };
             out.push(frame);

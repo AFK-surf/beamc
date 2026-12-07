@@ -464,6 +464,35 @@ fn unpack_raw(p: &mut Process, raw: Eterm) -> (u64, Eterm) {
     (abi::EXC_ERROR, if raw.is_list() { raw } else { Eterm::NIL })
 }
 
+fn re_raise_raw(p: &mut Process, class_override: Option<u64>, raw: Eterm, reason: Eterm) -> u64 {
+    if raw.is_tuple() {
+        let e = raw.tuple_elems();
+        if e.len() == 3 && e[0] == crate::atom!("$beamrt_raw_stacktrace") {
+            let class = class_override
+                .unwrap_or_else(|| class_of_atom(e[1]).unwrap_or(abi::EXC_ERROR));
+            let st = e[2];
+            if st.is_bitstring() {
+                let bytes = binary::borrow_or_pack(st);
+                p.raw_trace.clear();
+                p.raw_trace.extend(
+                    bytes
+                        .as_chunks::<8>()
+                        .0
+                        .iter()
+                        .map(|c| u64::from_ne_bytes(*c) as usize),
+                );
+                p.ctx.exc_class = class;
+                p.ctx.exc_reason = reason.0;
+                p.ctx.exc_trace = Eterm::NIL.0;
+                return 0;
+            }
+            return raise_with(p, class, reason, st);
+        }
+    }
+    let (c, st) = unpack_raw(p, raw);
+    raise_with(p, class_override.unwrap_or(c), reason, st)
+}
+
 fn raise_with(p: &mut Process, class: u64, reason: Eterm, stack: Eterm) -> u64 {
     p.ctx.exc_class = class;
     p.ctx.exc_reason = reason.0;
@@ -1525,16 +1554,10 @@ fn dispatch_cold(p: &mut Process, op: u32, mut rd: Rd, nargs: usize, branch_only
             ok1(p, st)
         }
         OP_RAW_RAISE => match class_of_atom(a(0)) {
-            Some(c) => {
-                let (_, st) = unpack_raw(p, a(2));
-                raise_with(p, c, a(1), st)
-            }
+            Some(c) => re_raise_raw(p, Some(c), a(2), a(1)),
             None => ok1(p, Eterm::from_atom(abi::ATOM_BADARG)),
         },
-        OP_RE_RAISE => {
-            let (c, st) = unpack_raw(p, a(0));
-            raise_with(p, c, a(1), st)
-        }
+        OP_RE_RAISE => re_raise_raw(p, None, a(0), a(1)),
         OP_RAISE => {
             let class = rd.u64();
             raise_with(p, class, a(0), Eterm::NIL)
@@ -1807,6 +1830,49 @@ mod tests {
         let mc2 = start_match(&mut p, b).unwrap();
         assert!(bs_skip(&mut p, BSK_BINARY, 8, 0, &[mc2, all]));
         assert_eq!(mc_pos(mc2).1, 0);
+        if let Some(s) = p.stack.take() {
+            crate::asm_ctx::free_stack(s);
+        }
+    }
+
+    #[test]
+    fn re_raise_raw_preserves_lazy_pcs_and_materializes_on_demand() {
+        let stack = crate::asm_ctx::alloc_stack(64 * 1024);
+        let mut p = Process::new(
+            1,
+            crate::process::Entry::Compiled(0),
+            crate::process::MIN_HEAP_SIZE,
+            stack,
+        );
+        let pcs = vec![0x1111_2222usize, 0x3333_4444usize];
+        p.raw_trace = pcs.clone();
+        p.ctx.exc_trace = Eterm::NIL.0;
+
+        let raw = raw_stacktrace(&mut p, abi::EXC_EXIT);
+        p.raw_trace.clear();
+
+        // `OP_RE_RAISE` path: restores raw PCs lazily without materializing `exc_trace`.
+        let reason = crate::atom!("stopped");
+        assert_eq!(re_raise_raw(&mut p, None, raw, reason), 0);
+        assert_eq!(p.ctx.exc_class, abi::EXC_EXIT);
+        assert_eq!(p.ctx.exc_reason, reason.0);
+        assert_eq!(Eterm(p.ctx.exc_trace), Eterm::NIL);
+        assert_eq!(p.raw_trace, pcs);
+
+        // `OP_RAW_RAISE` path with explicit class override: still lazy.
+        p.raw_trace.clear();
+        assert_eq!(re_raise_raw(&mut p, Some(abi::EXC_ERROR), raw, reason), 0);
+        assert_eq!(p.ctx.exc_class, abi::EXC_ERROR);
+        assert_eq!(Eterm(p.ctx.exc_trace), Eterm::NIL);
+        assert_eq!(p.raw_trace, pcs);
+
+        // Explicit symbolic stacktrace list (e.g. `erlang:raise/3` with user list) is preserved.
+        let sym = heap::make_list(&mut p, &[crate::atom!("frame")]);
+        assert_eq!(re_raise_raw(&mut p, Some(abi::EXC_THROW), sym, reason), 0);
+        assert_eq!(p.ctx.exc_class, abi::EXC_THROW);
+        assert_eq!(Eterm(p.ctx.exc_trace), sym);
+        assert!(p.raw_trace.is_empty());
+
         if let Some(s) = p.stack.take() {
             crate::asm_ctx::free_stack(s);
         }

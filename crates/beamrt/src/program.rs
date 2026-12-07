@@ -481,7 +481,7 @@ pub unsafe fn register(d: &ProgramDesc) -> Result<Program, RegisterError> {
         let (lines, modules) =
             crate::pcln::read_packed(pcln_header, delta_pcln || compact_metadata)
                 .map_err(|error| RegisterError(error.into()))?;
-        (gc::PclnTable::Packed(lines), Cow::Borrowed(modules))
+        (gc::PclnTable::Packed(Box::new(lines)), Cow::Borrowed(modules))
     } else if (*pcln_header).extra & COMPACT_PCLN != 0 {
         let (pcln, modules) = crate::pcln::read_compact(pcln_header, has_paged_pcln)
             .map_err(|error| RegisterError(error.into()))?;
