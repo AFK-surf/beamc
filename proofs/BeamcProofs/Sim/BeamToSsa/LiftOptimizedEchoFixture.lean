@@ -1,4 +1,7 @@
-import BeamcProofs.Sim.BeamToSsa.LiftFixtureData
+import BeamcProofs.Sim.BeamToSsa.LiftEchoCompile
+import BeamcProofs.Sim.BeamToSsa.LiftBranchPrepare
+import BeamcProofs.Sim.BeamToSsa.LiftTailCallCompile
+import BeamcProofs.Sim.BeamToSsa.LiftTailLoopCompile
 import BeamcProofs.Sim.BeamToSsa.LiftMixed
 
 namespace BeamcProofs.Sim.BeamToSsa.LiftOptimizedEcho.Fixture
@@ -17,76 +20,6 @@ set_option cbv.maxSteps 1200000
 set_option maxHeartbeats 15000000
 set_option maxRecDepth 8192
 set_option pp.maxSteps 450
-def seedFacts : opt.facts.Facts :=
-  ⟨vec [vec [.Any, .Any, .Any]], vec [vec [.Any]], vec [⟨vec [3#u64]⟩], ⟨vec [0#u64]⟩⟩
-
-theorem echo_opt (atoms : alloc.vec.Vec String) :
-    opt.facts.Facts.all_any (echoCore atoms) = ok seedFacts ∧
-      opt.fold.canon_cmps (echoCore atoms) 0#usize seedFacts = ok (0#u32, echoCore atoms, seedFacts) := by
-  rcases System.Platform.numBits_eq with bits | bits
-  all_goals
-    constructor <;> (conv_lhs => cbv) <;> with_unfolding_all rfl
-
-def EchoCompilation : Prop :=
-  ∃ (plan : LiftPlan) (mc : ssa.program.ModCtx),
-    lift_prepare input = ok (.Ok plan) ∧
-    lift_planned plan 0#usize = ok (.Ok (echoFn, vec [])) ∧
-    lift_finish plan (vec [echoFn]) (vec [vec []]) = ok (.Ok (echoCore plan.ctx.atoms.names)) ∧
-    plan.prog.modules.val = [fixture] ∧ plan.ctx.mods.val = [mc] ∧ mc.mod_atom.val = 31 ∧
-    plan.ctx.atoms.names.val = echoAtoms ∧ plan.literals.val = []
-
-private structure PreparedEcho where
-  plan : LiftPlan
-  context : ssa.program.ModCtx
-  prepared : lift_prepare input = ok (.Ok plan)
-  moduleAt : plan.prog.modules.val = [fixture]
-  contextAt : plan.ctx.mods.val = [context]
-  named : context.mod_atom.val = 31
-  atoms : plan.ctx.atoms.names.val = echoAtoms
-  literals : plan.literals.val = []
-
-private noncomputable def prepareEcho32 (bits : System.Platform.numBits = 32) : PreparedEcho := by
-  exact ⟨_, _, by conv_lhs => cbv, rfl, rfl, rfl, rfl, rfl⟩
-
-private noncomputable def prepareEcho64 (bits : System.Platform.numBits = 64) : PreparedEcho := by
-  exact ⟨_, _, by conv_lhs => cbv, rfl, rfl, rfl, rfl, rfl⟩
-
-private theorem echoCompiles32 (bits : System.Platform.numBits = 32) : EchoCompilation := by
-  let prep := prepareEcho32 bits
-  refine ⟨prep.plan, prep.context, prep.prepared, ?_, ?_, prep.moduleAt, prep.contextAt,
-    prep.named, prep.atoms, prep.literals⟩
-  · conv_lhs => cbv
-    finish_lift_reduction
-  · conv_lhs => cbv
-    with_unfolding_all rfl
-
-private theorem echoCompiles64 (bits : System.Platform.numBits = 64) : EchoCompilation := by
-  let prep := prepareEcho64 bits
-  refine ⟨prep.plan, prep.context, prep.prepared, ?_, ?_, prep.moduleAt, prep.contextAt,
-    prep.named, prep.atoms, prep.literals⟩
-  · conv_lhs => cbv
-    finish_lift_reduction
-  · conv_lhs => cbv
-    with_unfolding_all rfl
-
-/-- Evaluate on both platform widths supported by the extracted program.
-Each reduction step carries an equality checked by Lean. -/
-theorem echoCompiles : EchoCompilation :=
-  System.Platform.numBits_eq.elim echoCompiles32 echoCompiles64
-
-def echoMergedFn : ssa.SsaFunction :=
-  { echoFn with blocks := vec [
-      ⟨0#u32, vec [0#u32], vec [.RedsCheck 1#u32], .Return (vec [0#u32])⟩,
-      ⟨1#u32, vec [], vec [], .Unreachable⟩] }
-
-theorem echo_merge :
-    opt.rewrite.merge_blocks echoFn = ok (1#u32, echoMergedFn) := by
-  rcases System.Platform.numBits_eq with bits | bits
-  all_goals
-    conv_lhs => cbv
-    with_unfolding_all rfl
-
-
 open BeamcCore.Lift.ssa.lift (FnLift LiftInput)
 open BeamcProofs.Opt.Extracted
 
@@ -272,47 +205,8 @@ theorem echoReturnSuccessors :
 
 
 namespace Branch
-
-private def label (n : U64) : beam.BeamInstr := ⟨1#u16, vec [.Unsigned n]⟩
-private def ret : beam.BeamInstr := ⟨19#u16, vec []⟩
-private def move (value : I64) : beam.BeamInstr := ⟨64#u16, vec [.LiteralInt value, .XReg 0#u32]⟩
-
-def bytecode : beam.BeamInstr :=
-  ⟨59#u16, vec [.XReg 0#u32, .Label 4#u32, .List (vec [.LiteralInt 0#i64, .Label 3#u32]) ]⟩
-
-def beamModule : beam.BeamModule :=
-  { fixture with
-    code := vec [label 1#u64, ⟨2#u16, vec [.Atom 0#u32, .Atom 1#u32, .Unsigned 1#u64]⟩,
-      label 2#u64, bytecode, label 4#u64, move 9#i64, ret, label 3#u64, move 7#i64, ret,
-      ⟨3#u16, vec []⟩]
-    max_opcode := 64#u32
-    label_count := 5#u32 }
-
-def beamProgram : BeamcCore.Lift.beam.BeamProgram := ⟨vec [beamModule]⟩
-
-private def entryRow (branch : U32) : ssa.SsaBlock :=
-  ⟨0#u32, vec [0#u32], vec [.RedsCheck 1#u32], .Jump branch (vec [0#u32])⟩
-
-private def switchRow (id hit fallback : U32) : ssa.SsaBlock :=
-  ⟨id, vec [1#u32], vec [], .Switch 1#u32 .Exact (vec [⟨.Small 0#i64, hit, vec []⟩]) fallback (vec [])⟩
-
-private def returnRow (id result : U32) (value : I64) : ssa.SsaBlock :=
-  ⟨id, vec [], vec [.ConstSmall result value], .Return (vec [result])⟩
-
-def function : ssa.SsaFunction :=
-  { echoFn with
-    blocks := vec [entryRow 1#u32, switchRow 1#u32 3#u32 2#u32, returnRow 2#u32 3#u32 9#i64,
-      returnRow 3#u32 4#u32 7#i64]
-    val_types := vec [.Term, .Term, .Term, .Term, .Term] }
-
-def core (atoms : alloc.vec.Vec String) : ssa.SsaProgram :=
-  { echoCore atoms with functions := vec [function] }
-
 private def liftInput (plan : LiftPlan) (mc : ssa.program.ModCtx) : LiftInput :=
   ⟨alloc.vec.Vec.deref plan.ctx.atoms.names, plan.ctx.extra, beamModule, mc, alloc.vec.Vec.deref (vec [])⟩
-
-private def info : ssa.program.FuncInfo :=
-  ⟨0#u32, 0#usize, 1#usize, 10#usize, 32#u32, 1#u32⟩
 
 private def labels : alloc.vec.Vec U32 :=
   vec [BeamcCore.Lift.ssa.program.NONE, 0#u32, 1#u32, 3#u32, 2#u32]
@@ -672,23 +566,6 @@ theorem visitedRows (i : Nat) :
     scalar_tac
   exact (LiftReachability.visit_reachable fits rfl rfl onlyFirst rfl discover).2.2 i
 
-private structure PreparedBranch where
-  plan : LiftPlan
-  context : ssa.program.ModCtx
-  prepared : lift_prepare beamProgram = ok (.Ok plan)
-  modules : plan.prog.modules.val = [beamModule]
-  contexts : plan.ctx.mods.val = [context]
-  functions : plan.ctx.funcs.val = [info]
-  named : context.mod_atom.val = 31
-  atoms : plan.ctx.atoms.names.val = echoAtoms
-  literals : plan.literals.val = []
-
-private noncomputable def prepareBranch32 (bits : System.Platform.numBits = 32) : PreparedBranch := by
-  exact ⟨_, _, by conv_lhs => cbv, rfl, rfl, rfl, rfl, rfl, rfl⟩
-
-private noncomputable def prepareBranch64 (bits : System.Platform.numBits = 64) : PreparedBranch := by
-  exact ⟨_, _, by conv_lhs => cbv, rfl, rfl, rfl, rfl, rfl, rfl⟩
-
 private theorem verify :
     ssa.verify.verify_function function = ok (.Ok ()) := by
   rcases System.Platform.numBits_eq with bits | bits <;> (conv_lhs => cbv)
@@ -834,69 +711,6 @@ end Branch
 
 namespace TailCall
 
-structure Prepared where
-  plan : LiftPlan
-  context : ssa.program.ModCtx
-  ready : lift_prepare beamProgram = ok (.Ok plan)
-  moduleAt : plan.prog.modules.val = [beamModule]
-  contextAt : plan.ctx.mods.val = [context]
-  moduleName : context.mod_atom.val = 31
-  atomNames : plan.ctx.atoms.names.val = atoms
-  noLiterals : plan.literals.val = []
-
-private noncomputable def prepared32 (bits : System.Platform.numBits = 32) : Prepared := by
-  exact ⟨_, _, by conv_lhs => cbv, rfl, rfl, rfl, rfl, rfl⟩
-
-private noncomputable def prepared64 (bits : System.Platform.numBits = 64) : Prepared := by
-  exact ⟨_, _, by conv_lhs => cbv, rfl, rfl, rfl, rfl, rfl⟩
-
-def Compiles : Prop :=
-  ∃ prep : Prepared,
-    lift_planned prep.plan 0#usize = ok (.Ok (caller, vec [])) ∧
-    lift_planned prep.plan 1#usize = ok (.Ok (callee, vec [])) ∧
-    lift_finish prep.plan functions pools = ok (.Ok (core prep.plan.ctx.atoms.names))
-
-private theorem compiles32 (bits : System.Platform.numBits = 32) : Compiles := by
-  let prep := prepared32 bits
-  refine ⟨prep, ?_, ?_, ?_⟩
-  · conv_lhs => cbv
-    finish_lift_reduction
-  · conv_lhs => cbv
-    finish_lift_reduction
-  · conv_lhs => cbv
-    with_unfolding_all rfl
-
-private theorem compiles64 (bits : System.Platform.numBits = 64) : Compiles := by
-  let prep := prepared64 bits
-  refine ⟨prep, ?_, ?_, ?_⟩
-  · conv_lhs => cbv
-    finish_lift_reduction
-  · conv_lhs => cbv
-    finish_lift_reduction
-  · conv_lhs => cbv
-    with_unfolding_all rfl
-
-theorem compiles : Compiles :=
-  System.Platform.numBits_eq.elim compiles32 compiles64
-
-def mergedCallee : ssa.SsaFunction := { echoMergedFn with id := 1#u32, fun_atom := 33#u32 }
-
-def compactedCallee : ssa.SsaFunction :=
-  { mergedCallee with blocks := vec [mergedCallee.blocks.val[0]] }
-
-theorem merge_callee : opt.rewrite.merge_blocks callee = ok (1#u32, mergedCallee) := by
-  rcases System.Platform.numBits_eq with bits | bits
-  all_goals
-    conv_lhs => cbv
-    with_unfolding_all rfl
-
-theorem compact_callee : opt.rewrite.remove_unreachable mergedCallee = ok compactedCallee := by
-  rcases System.Platform.numBits_eq with bits | bits
-  all_goals
-    conv_lhs => cbv
-    with_unfolding_all rfl
-
-
 private def calleeInput (plan : LiftPlan) (mc : ssa.program.ModCtx) : LiftInput :=
   ⟨alloc.vec.Vec.deref plan.ctx.atoms.names, plan.ctx.extra, beamModule, mc, alloc.vec.Vec.deref (vec [])⟩
 
@@ -1027,77 +841,6 @@ theorem returnEmitted (plan : LiftPlan) (mc : ssa.program.ModCtx) :
 
 end TailCall
 
-namespace TailLoop
-
-def bytecode : beam.BeamInstr := ⟨6#u16, vec [.Unsigned 1#u64, .Label 2#u32]⟩
-
-def beamModule : beam.BeamModule :=
-  { fixture with code := vec [fixture.code.val[0], fixture.code.val[1], fixture.code.val[2],
-      bytecode, fixture.code.val[4]] }
-
-def beamProgram : BeamcCore.Lift.beam.BeamProgram := ⟨vec [beamModule]⟩
-
-def fn : ssa.SsaFunction :=
-  { echoFn with blocks := vec [echoFn.blocks.val[0],
-      { echoFn.blocks.val[1] with term := .TailCallDirect 0#u32 (vec [1#u32]) }] }
-
-def core (atoms : alloc.vec.Vec String) : ssa.SsaProgram :=
-  { echoCore atoms with functions := vec [fn] }
-
-def labels : alloc.vec.Vec U32 :=
-  vec [ssa.program.NONE, ssa.program.NONE, 0#u32]
-
-structure Prepared where
-  plan : LiftPlan
-  context : ssa.program.ModCtx
-  ready : lift_prepare beamProgram = ok (.Ok plan)
-  moduleAt : plan.prog.modules.val = [beamModule]
-  contextAt : plan.ctx.mods.val = [context]
-  moduleName : context.mod_atom.val = 31
-  labelMap : context.label_func = labels
-  atomNames : plan.ctx.atoms.names.val = echoAtoms
-  noLiterals : plan.literals.val = []
-
-private noncomputable def prepared32 (bits : System.Platform.numBits = 32) : Prepared :=
-  ⟨_, _, by conv_lhs => cbv, rfl, rfl, rfl, by with_unfolding_all rfl, rfl, rfl⟩
-
-private noncomputable def prepared64 (bits : System.Platform.numBits = 64) : Prepared :=
-  ⟨_, _, by conv_lhs => cbv, rfl, rfl, rfl, by with_unfolding_all rfl, rfl, rfl⟩
-
-def Compiles : Prop :=
-  ∃ prep : Prepared,
-    lift_planned prep.plan 0#usize = ok (.Ok (fn, vec [])) ∧
-    lift_finish prep.plan (vec [fn]) (vec [vec []]) = ok (.Ok (core prep.plan.ctx.atoms.names))
-
-private theorem compiles32 (bits : System.Platform.numBits = 32) : Compiles := by
-  let prep := prepared32 bits
-  refine ⟨prep, ?_, ?_⟩
-  · conv_lhs => cbv
-    finish_lift_reduction
-  · conv_lhs => cbv
-    with_unfolding_all rfl
-
-private theorem compiles64 (bits : System.Platform.numBits = 64) : Compiles := by
-  let prep := prepared64 bits
-  refine ⟨prep, ?_, ?_⟩
-  · conv_lhs => cbv
-    finish_lift_reduction
-  · conv_lhs => cbv
-    with_unfolding_all rfl
-
-theorem compiles : Compiles :=
-  System.Platform.numBits_eq.elim compiles32 compiles64
-
-/-- The comparison pass examines the actual tail-recursive function.
-There are no comparisons to rewrite. -/
-theorem canon (atoms : alloc.vec.Vec String) :
-    opt.fold.canon_cmps (core atoms) 0#usize seedFacts = ok (0#u32, core atoms, seedFacts) := by
-  rcases System.Platform.numBits_eq with bits | bits
-  all_goals
-    conv_lhs => cbv
-    with_unfolding_all rfl
-
-end TailLoop
 
 namespace TailCursor
 
