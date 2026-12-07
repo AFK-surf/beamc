@@ -125,10 +125,63 @@ struct PortOpts {
     parallelism: bool,
 }
 
+/// Compact port monitor set: keeps the single-monitor common case (e.g. `gen_tcp:send`'s
+/// transient `monitor`/`demonitor`) inline with zero heap allocation and zero hashing,
+/// spilling to a `FastIdMap` only when 2+ concurrent monitors exist on the same port.
+#[derive(Default)]
+struct PortMonitors {
+    single: Option<(u64, Eterm)>,
+    overflow: Option<Box<crate::pad::FastIdMap<u64, Eterm>>>,
+}
+
+impl PortMonitors {
+    #[inline]
+    fn insert(&mut self, reference: u64, pid: Eterm) {
+        if let Some(map) = &mut self.overflow {
+            map.insert(reference, pid);
+            return;
+        }
+        match self.single {
+            None => self.single = Some((reference, pid)),
+            Some((r, _)) if r == reference => self.single = Some((reference, pid)),
+            Some((prev_ref, prev_pid)) => {
+                self.single = None;
+                let mut map = crate::pad::FastIdMap::default();
+                map.insert(prev_ref, prev_pid);
+                map.insert(reference, pid);
+                self.overflow = Some(Box::new(map));
+            }
+        }
+    }
+
+    #[inline]
+    fn remove(&mut self, reference: u64) -> bool {
+        if let Some(map) = &mut self.overflow {
+            return map.remove(&reference).is_some();
+        }
+        if self.single.is_some_and(|(r, _)| r == reference) {
+            self.single = None;
+            return true;
+        }
+        false
+    }
+
+    fn for_each(self, mut f: impl FnMut(u64, Eterm)) {
+        if let Some((id, pid)) = self.single {
+            f(id, pid);
+        }
+        if let Some(map) = self.overflow {
+            for (id, pid) in *map {
+                f(id, pid);
+            }
+        }
+    }
+}
+
 struct PortState {
     owner: Eterm,
     links: Vec<Eterm>,
-    monitors: crate::pad::FastIdMap<u64, Eterm>,
+    monitors: PortMonitors,
     data: Option<OwnedTerm>,
     stdin: Option<PipeWriter>,
     stdout: Option<PipeReader>,
@@ -149,7 +202,7 @@ impl PortState {
         Self {
             owner,
             links: vec![owner],
-            monitors: crate::pad::FastIdMap::default(),
+            monitors: PortMonitors::default(),
             data: None,
             stdin: None,
             stdout: None,
@@ -370,6 +423,16 @@ fn wake_io() {
 
 pub(crate) fn is_open(port: Eterm) -> bool {
     get(port).is_some()
+}
+
+#[inline]
+fn with_port<R>(port: Eterm, f: impl FnOnce(&Port) -> R) -> Option<R> {
+    if !port.is_local_port() {
+        return None;
+    }
+    let id = port.port_id();
+    let shard = table().shard(id).read().unwrap_or_else(|e| e.into_inner());
+    shard.get(&id).map(|pt| f(pt))
 }
 
 fn get(port: Eterm) -> Option<Arc<Port>> {
@@ -868,26 +931,27 @@ fn try_flatten_small_bytelist(mut term: Eterm, out: &mut [u8]) -> Option<usize> 
 }
 
 pub(crate) fn monitor(port: Eterm, pid: Eterm, reference: u64) -> bool {
-    let Some(pt) = get(port) else { return false };
-    let mut st = pt.st.lock().unwrap_or_else(|e| e.into_inner());
-    if st.closed {
-        return false;
-    }
-    st.monitors.insert(reference, pid);
-    true
+    // Lock order: shard.read -> pt.st.lock (`close()` drops `pt.st` before `table().remove()`).
+    with_port(port, |pt| {
+        let mut st = pt.st.lock().unwrap_or_else(|e| e.into_inner());
+        if st.closed {
+            return false;
+        }
+        st.monitors.insert(reference, pid);
+        true
+    })
+    .unwrap_or(false)
 }
 
 pub(crate) fn demonitor(port: Eterm, reference: u64) -> bool {
-    if let Some(pt) = get(port) {
-        return pt
-            .st
+    with_port(port, |pt| {
+        pt.st
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .monitors
-            .remove(&reference)
-            .is_some();
-    }
-    false
+            .remove(reference)
+    })
+    .unwrap_or(false)
 }
 
 /// Blocking `write_all` on an OS file descriptor (`Err(errno)` on failure, e.g. `EPIPE`).
@@ -1393,9 +1457,9 @@ fn close(pt: &Arc<Port>, reason: Eterm) {
     for l in links {
         scheduler::send_exit(me, l, reason, true);
     }
-    for (id, pid) in monitors {
+    monitors.for_each(|id, pid| {
         scheduler::port_down(pid, id, me, reason);
-    }
+    });
     if pt.inet.is_none() && table().wake_w.get().is_some() {
         wake_io();
     }
@@ -1885,5 +1949,35 @@ mod tests {
         assert_eq!(try_flatten_small_bytelist(out_of_range, &mut buf), None);
         let improper = heap::make_cons(&mut proc, Eterm::small(1), Eterm::small(2));
         assert_eq!(try_flatten_small_bytelist(improper, &mut buf), None);
+    }
+
+    #[test]
+    fn port_monitors_single_slot_and_overflow_roundtrip() {
+        let p1 = Eterm::from_pid(101);
+        let p2 = Eterm::from_pid(102);
+        let p3 = Eterm::from_pid(103);
+
+        // Single-monitor fast path: zero overflow allocation.
+        let mut mons = PortMonitors::default();
+        assert!(!mons.remove(1));
+        mons.insert(1, p1);
+        assert!(mons.overflow.is_none());
+        assert!(!mons.remove(2));
+        assert!(mons.remove(1));
+        assert!(!mons.remove(1));
+
+        // Second concurrent monitor spills cleanly to overflow map and preserves both.
+        mons.insert(10, p1);
+        mons.insert(20, p2);
+        assert!(mons.single.is_none());
+        assert!(mons.overflow.is_some());
+        mons.insert(30, p3);
+        assert!(mons.remove(20));
+        assert!(!mons.remove(20));
+
+        let mut remaining = Vec::new();
+        mons.for_each(|id, pid| remaining.push((id, pid)));
+        remaining.sort_by_key(|(id, _)| *id);
+        assert_eq!(remaining, vec![(10, p1), (30, p3)]);
     }
 }

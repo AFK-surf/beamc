@@ -1622,6 +1622,31 @@ impl Driver {
                 }
                 let wanted_before = st.recv.is_some() || st.opts.active != Active::No;
                 if !wanted_before {
+                    // A concurrent `poll_nonblocking` / `beamrt-io` `epoll_wait` can deliver a
+                    // duplicate level-triggered notification just before another thread's
+                    // `pump_read` drains the frame and drops to `Active::No`. Check with a
+                    // nonblocking `poll(0)` before disarming: if the fd is no longer readable,
+                    // this was a stale duplicate and we keep the persistent watch armed.
+                    let still_readable = st.fd.as_ref().is_some_and(|fd| {
+                        let mut pfd = libc::pollfd {
+                            fd: fd.as_raw_fd(),
+                            events: libc::POLLIN,
+                            revents: 0,
+                        };
+                        loop {
+                            let rc = unsafe { libc::poll(&mut pfd, 1, 0) };
+                            if rc < 0
+                                && std::io::Error::last_os_error().raw_os_error()
+                                    == Some(libc::EINTR)
+                            {
+                                continue;
+                            }
+                            break rc != 0;
+                        }
+                    });
+                    if !still_readable {
+                        return;
+                    }
                     // Lazy disarm: kernel reported readiness (pipelined data, EOF, or RST)
                     // while the socket is passive. Disarm without calling `recv()` so any
                     // pending bytes or `ECONNRESET` are preserved for the next `recv`/`setopts`.
@@ -5518,6 +5543,228 @@ mod tests {
         set_active_once(&driver);
         wait_msg(b"msg3");
 
+        driver.close();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn passive_window_peer_fin_and_rst_deliver_closed_and_econnreset() {
+        use std::io::Write as _;
+        use std::net::{TcpListener, TcpStream};
+        use std::time::{Duration, Instant};
+
+        let wait_next_msg = |owner: &crate::scheduler::TestProcGuard| -> crate::heap::OwnedTerm {
+            let deadline = Instant::now() + Duration::from_secs(2);
+            loop {
+                let p = unsafe { owner.cell.proc_mut() };
+                scheduler::fetch_signals(p);
+                if p.mbox.peek().is_some() {
+                    return p.mbox.remove().unwrap();
+                }
+                assert!(Instant::now() < deadline, "timed out waiting for mailbox message");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        };
+
+        // Part A: peer FIN during passive window -> lazy-disarm -> next {active, once} gets tcp_closed.
+        {
+            let owner = crate::scheduler::TestProcGuard::register(990_337);
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let mut peer = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+            let (server, _) = listener.accept().unwrap();
+            server.set_nonblocking(true).unwrap();
+
+            let fd = SocketFd::from_existing(server.as_raw_fd(), true).unwrap();
+            let dup_fd = fd.as_raw_fd();
+            let poller = io_poller::for_fd(dup_fd).unwrap();
+            let port = Eterm::from_port(990_337);
+            let driver = Driver::new(port, owner.pid(), Protocol::Tcp);
+            {
+                let mut st = driver.state();
+                let mut wr = driver.wr();
+                let fd = Arc::new(fd);
+                st.fd = Some(Arc::clone(&fd));
+                wr.fd = Some(fd);
+                st.phase = Phase::Connected;
+                st.opts.binary = true;
+            }
+
+            let reply = driver.control_with_proc(
+                owner.pid(),
+                None,
+                CONTROL_MAGIC + SETOPTS,
+                &[ACTIVE, 0, 0, 0, 2],
+            );
+            assert_eq!(reply[0], 1);
+            peer.write_all(b"hi").unwrap();
+            let owned = wait_next_msg(&owner);
+            let m = owned.term.tuple_elems();
+            assert_eq!(m[0], crate::atom!("tcp"));
+            assert!(driver.state().opts.active == Active::No);
+            assert!(driver.read_persistent.load(Ordering::Acquire));
+
+            // Close peer (FIN) while socket is passive; persistent watch lazy-disarms.
+            drop(peer);
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while poller.has_entry(dup_fd) && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            assert!(!poller.has_entry(dup_fd));
+
+            // Next {active, once} must observe EOF and deliver {tcp_closed, port}.
+            let reply = driver.control_with_proc(
+                owner.pid(),
+                None,
+                CONTROL_MAGIC + SETOPTS,
+                &[ACTIVE, 0, 0, 0, 2],
+            );
+            assert_eq!(reply[0], 1);
+            let owned = wait_next_msg(&owner);
+            let m = owned.term.tuple_elems();
+            assert_eq!(m[0], crate::atom!("tcp_closed"));
+            assert_eq!(m[1], port);
+            driver.close();
+        }
+
+        // Part B: peer RST during passive window (show_econnreset=true) -> next recv gets econnreset.
+        {
+            let owner = crate::scheduler::TestProcGuard::register(990_338);
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let mut peer = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+            let (server, _) = listener.accept().unwrap();
+            server.set_nonblocking(true).unwrap();
+
+            let fd = SocketFd::from_existing(server.as_raw_fd(), true).unwrap();
+            let dup_fd = fd.as_raw_fd();
+            let poller = io_poller::for_fd(dup_fd).unwrap();
+            let port = Eterm::from_port(990_338);
+            let driver = Driver::new(port, owner.pid(), Protocol::Tcp);
+            {
+                let mut st = driver.state();
+                let mut wr = driver.wr();
+                let fd = Arc::new(fd);
+                st.fd = Some(Arc::clone(&fd));
+                wr.fd = Some(fd);
+                st.phase = Phase::Connected;
+                st.opts.binary = true;
+                st.opts.numeric.insert(39, 1); // show_econnreset = true
+            }
+
+            let reply = driver.control_with_proc(
+                owner.pid(),
+                None,
+                CONTROL_MAGIC + SETOPTS,
+                &[ACTIVE, 0, 0, 0, 2],
+            );
+            assert_eq!(reply[0], 1);
+            peer.write_all(b"hi").unwrap();
+            let owned = wait_next_msg(&owner);
+            let m = owned.term.tuple_elems();
+            assert_eq!(m[0], crate::atom!("tcp"));
+            assert!(driver.state().opts.active == Active::No);
+
+            // Force TCP RST on close via SO_LINGER { l_onoff: 1, l_linger: 0 }.
+            let linger = libc::linger {
+                l_onoff: 1,
+                l_linger: 0,
+            };
+            let rc = unsafe {
+                libc::setsockopt(
+                    peer.as_raw_fd(),
+                    libc::SOL_SOCKET,
+                    libc::SO_LINGER,
+                    (&linger as *const libc::linger).cast(),
+                    std::mem::size_of::<libc::linger>() as libc::socklen_t,
+                )
+            };
+            assert_eq!(rc, 0);
+            drop(peer);
+
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while poller.has_entry(dup_fd) && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            assert!(!poller.has_entry(dup_fd));
+
+            // Subsequent TCP_RECV must deliver {inet_async, port, ref, {error, econnreset}}.
+            let reply = driver.control_with_proc(
+                owner.pid(),
+                None,
+                CONTROL_MAGIC + TCP_RECV,
+                &[0, 0, 0x07, 0xd0, 0, 0, 0, 0], // timeout=2000ms, len=0
+            );
+            assert_eq!(reply[0], 1);
+            let owned = wait_next_msg(&owner);
+            let m = owned.term.tuple_elems();
+            assert_eq!(m[0], crate::atom!("inet_async"));
+            assert_eq!(m[1], port);
+            let status = m[3].tuple_elems();
+            assert_eq!(status[0], crate::atom!("error"));
+            assert_eq!(status[1], crate::atom!("econnreset"));
+            driver.close();
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn recv_timeout_cancels_persistent_read_watch() {
+        use std::net::{TcpListener, TcpStream};
+        use std::time::{Duration, Instant};
+
+        let owner = crate::scheduler::TestProcGuard::register(990_339);
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let _peer = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (server, _) = listener.accept().unwrap();
+        server.set_nonblocking(true).unwrap();
+
+        let fd = SocketFd::from_existing(server.as_raw_fd(), true).unwrap();
+        let dup_fd = fd.as_raw_fd();
+        let poller = io_poller::for_fd(dup_fd).unwrap();
+        let port = Eterm::from_port(990_339);
+        let driver = Driver::new(port, owner.pid(), Protocol::Tcp);
+        {
+            let mut st = driver.state();
+            let mut wr = driver.wr();
+            let fd = Arc::new(fd);
+            st.fd = Some(Arc::clone(&fd));
+            wr.fd = Some(fd);
+            st.phase = Phase::Connected;
+            st.opts.binary = true;
+        }
+
+        // Issue TCP_RECV with 30 ms timeout on an idle socket -> arms persistent read watch.
+        let reply = driver.control_with_proc(
+            owner.pid(),
+            None,
+            CONTROL_MAGIC + TCP_RECV,
+            &[0, 0, 0, 30, 0, 0, 0, 0], // timeout=30ms, len=0
+        );
+        assert_eq!(reply[0], 1);
+        assert!(poller.has_entry(dup_fd));
+
+        // Wait for {inet_async, port, ref, {error, timeout}} and verify epoll entry is cleaned up.
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let msg = loop {
+            let p = unsafe { owner.cell.proc_mut() };
+            scheduler::fetch_signals(p);
+            if p.mbox.peek().is_some() {
+                break p.mbox.remove().unwrap();
+            }
+            assert!(Instant::now() < deadline, "timed out waiting for recv timeout");
+            std::thread::sleep(Duration::from_millis(1));
+        };
+        let elems = msg.term.tuple_elems();
+        assert_eq!(elems[0], crate::atom!("inet_async"));
+        assert_eq!(elems[1], port);
+        let status = elems[3].tuple_elems();
+        assert_eq!(status[0], crate::atom!("error"));
+        assert_eq!(status[1], crate::atom!("timeout"));
+
+        assert!(
+            !poller.has_entry(dup_fd),
+            "recv timeout must cancel epoll registration"
+        );
+        assert!(driver.state().armed[Interest::Read as usize].is_none());
         driver.close();
     }
 }

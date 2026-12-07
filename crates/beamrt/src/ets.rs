@@ -26,7 +26,7 @@ use core::cmp::Ordering;
 use core::marker::PhantomData;
 use std::rc::Rc;
 use std::borrow::Borrow;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Bound;
 use std::sync::atomic::{AtomicU64, AtomicU8, AtomicUsize, Ordering as AO};
 use lock::TableLock;
@@ -85,45 +85,58 @@ impl<O: KeyOrder> Ord for KeyRef<O> {
     }
 }
 
-/// Owned key stored in a table.
-pub struct Key<O: KeyOrder> {
-    owned: OwnedTerm,
-    root: Term,
-    _o: PhantomData<O>,
+/// Single-allocation `ordered_set` entry: owns the copied tuple in `obj` and caches
+/// its `keypos` key word pointing directly into `obj`'s stable heap fragment (or immediate).
+/// Eliminates the duplicate `Key` `HeapFrag` copy on every `ordered_set` `ets:insert`.
+struct OrderedEntry {
+    obj: OwnedTerm,
+    key: Term,
 }
-impl<O: KeyOrder> Key<O> {
-    fn new(t: Term) -> Self {
-        let owned = OwnedTerm::new(t);
-        let root = owned.term();
-        Key {
-            owned,
-            root,
-            _o: PhantomData,
-        }
+impl OrderedEntry {
+    #[inline]
+    fn new(obj: Term, keypos: usize) -> Self {
+        let obj = OwnedTerm::new(obj);
+        let key = obj
+            .tuple_elem(keypos - 1)
+            .expect("ordered_set object validated as tuple with keypos");
+        Self { obj, key }
     }
-    pub fn term(&self) -> Term {
-        self.owned.term()
+    #[inline]
+    fn key(&self) -> Term {
+        self.key
+    }
+    #[inline]
+    fn obj(&self) -> &OwnedTerm {
+        &self.obj
+    }
+    #[inline]
+    fn into_obj(self) -> OwnedTerm {
+        self.obj
     }
 }
-impl<O: KeyOrder> Borrow<KeyRef<O>> for Key<O> {
-    fn borrow(&self) -> &KeyRef<O> {
-        KeyRef::new(&self.root)
+impl Borrow<KeyRef<Equal>> for OrderedEntry {
+    #[inline]
+    fn borrow(&self) -> &KeyRef<Equal> {
+        KeyRef::new(&self.key)
     }
 }
-impl<O: KeyOrder> PartialEq for Key<O> {
+impl PartialEq for OrderedEntry {
+    #[inline]
     fn eq(&self, o: &Self) -> bool {
-        O::cmp(self.root, o.root) == Ordering::Equal
+        Equal::cmp(self.key, o.key) == Ordering::Equal
     }
 }
-impl<O: KeyOrder> Eq for Key<O> {}
-impl<O: KeyOrder> PartialOrd for Key<O> {
+impl Eq for OrderedEntry {}
+impl PartialOrd for OrderedEntry {
+    #[inline]
     fn partial_cmp(&self, o: &Self) -> Option<Ordering> {
         Some(self.cmp(o))
     }
 }
-impl<O: KeyOrder> Ord for Key<O> {
+impl Ord for OrderedEntry {
+    #[inline]
     fn cmp(&self, o: &Self) -> Ordering {
-        O::cmp(self.root, o.root)
+        Equal::cmp(self.key, o.key)
     }
 }
 
@@ -311,7 +324,7 @@ impl lock::Clear for HashShard {
     }
 }
 
-impl lock::Clear for BTreeMap<Key<Equal>, OwnedTerm> {
+impl lock::Clear for BTreeSet<OrderedEntry> {
     fn clear_all(&mut self) {
         self.clear();
     }
@@ -361,7 +374,7 @@ enum Store {
         bag: bool,
         dup: bool,
     },
-    Ordered(TableLock<BTreeMap<Key<Equal>, OwnedTerm>>),
+    Ordered(TableLock<BTreeSet<OrderedEntry>>),
 }
 
 /// An ETS table.
@@ -434,7 +447,7 @@ pub fn new_table(name: Term, opts: TableOpts, owner: Term) -> Result<Arc<Table>,
         return Err(EtsError::Badarg);
     }
     let store = match opts.ty {
-        TableType::OrderedSet => Store::Ordered(TableLock::new(BTreeMap::new(), opts.read_concurrency)),
+        TableType::OrderedSet => Store::Ordered(TableLock::new(BTreeSet::new(), opts.read_concurrency)),
         t => {
             let n = if opts.write_concurrency.is_enabled() {
                 SHARDS_WRITE_CONCURRENT
@@ -830,8 +843,8 @@ impl Table {
             Store::Ordered(m) => m
                 .read()
                 .unwrap_or_else(|e| e.into_inner())
-                .values()
-                .for_each(f),
+                .iter()
+                .for_each(|e| f(e.obj())),
         }
     }
 
@@ -914,44 +927,30 @@ impl Table {
                 }
             }
             Store::Ordered(m) => {
+                let keypos = self.opts.keypos;
                 if !only_new && objs.len() == 1 {
-                    // Build owned key & object outside the write lock to avoid blocking
+                    // Build owned entry outside the write lock to avoid blocking
                     // concurrent readers/takers during term sizing and deep copy.
-                    let k = keys[0];
-                    let owned_key = Key::new(k);
-                    let owned_obj = OwnedTerm::new(objs[0]);
-                    let mut map = m.write().unwrap_or_else(|e| e.into_inner());
-                    match map.entry(owned_key) {
-                        std::collections::btree_map::Entry::Vacant(v) => {
-                            v.insert(owned_obj);
-                            self.size.add(1);
-                        }
-                        std::collections::btree_map::Entry::Occupied(mut e) => {
-                            if crate::term::eq_exact(Eterm(e.key().term()), Eterm(k)) {
-                                e.insert(owned_obj);
-                            } else {
-                                // Replace the stored key too: `{3.0, _}` replacing `{3, _}`
-                                // changes the key term.
-                                e.remove();
-                                map.insert(Key::new(k), owned_obj);
-                            }
-                        }
+                    let entry = OrderedEntry::new(objs[0], keypos);
+                    let mut set = m.write().unwrap_or_else(|e| e.into_inner());
+                    // `replace` swaps both the stored key (e.g. `{3.0, _}` replacing `{3, _}`)
+                    // and the object in a single B-tree traversal.
+                    if set.replace(entry).is_none() {
+                        self.size.add(1);
                     }
                 } else {
-                    let mut map = m.write().unwrap_or_else(|e| e.into_inner());
+                    let mut set = m.write().unwrap_or_else(|e| e.into_inner());
                     if only_new {
                         for &k in keys {
-                            if map.contains_key(KeyRef::<Equal>::new(&k)) {
+                            if set.contains(KeyRef::<Equal>::new(&k)) {
                                 return Ok(false);
                             }
                         }
                     }
-                    for (&o, &k) in objs.iter().zip(keys.iter()) {
-                        // Replace the stored key too: `{3.0, _}` replacing `{3, _}` changes the key term.
-                        if map.remove(KeyRef::<Equal>::new(&k)).is_none() {
+                    for &o in objs {
+                        if set.replace(OrderedEntry::new(o, keypos)).is_none() {
                             self.size.add(1);
                         }
-                        map.insert(Key::new(k), OwnedTerm::new(o));
                     }
                 }
             }
@@ -1050,8 +1049,8 @@ impl Table {
             Store::Ordered(m) => m
                 .write()
                 .unwrap_or_else(|e| e.into_inner())
-                .remove(KeyRef::<Equal>::new(&key))
-                .map(Objs::One),
+                .take(KeyRef::<Equal>::new(&key))
+                .map(|e| Objs::One(e.into_obj())),
         };
         if let Some(objects) = &removed {
             self.size.add(-(objects.len() as isize));
@@ -1075,7 +1074,7 @@ impl Table {
             Store::Ordered(m) => {
                 let mut m = m.write().unwrap_or_else(|e| e.into_inner());
                 if m.get(KeyRef::<Equal>::new(&key))
-                    .is_some_and(|o| heap::eq_exact(o.term(), obj))
+                    .is_some_and(|e| heap::eq_exact(e.obj().term(), obj))
                 {
                     m.remove(KeyRef::<Equal>::new(&key));
                     self.size.add(-1);
@@ -1163,18 +1162,19 @@ impl Table {
                 }
             }
             Store::Ordered(m) => {
+                let keypos = self.opts.keypos;
                 let mut m = m.write().unwrap_or_else(|e| e.into_inner());
-                match m.get_mut(KeyRef::<Equal>::new(&key)) {
-                    Some(o) => {
-                        let new = f(o.term(), &mut scratch)?;
-                        *o = OwnedTerm::new(new);
+                match m.get(KeyRef::<Equal>::new(&key)) {
+                    Some(e) => {
+                        let new = f(e.obj().term(), &mut scratch)?;
+                        m.replace(OrderedEntry::new(new, keypos));
                     }
                     None => {
                         let Some(d) = default_obj(&mut scratch)? else {
                             return Ok(false);
                         };
                         let new = f(d, &mut scratch)?;
-                        m.insert(Key::new(key), OwnedTerm::new(new));
+                        m.replace(OrderedEntry::new(new, keypos));
                         self.size.add(1);
                     }
                 }
@@ -1282,8 +1282,8 @@ impl Table {
                 bump(m.live_root(h, key))
             }
             Store::Ordered(m) => {
-                let mut m = m.write().unwrap_or_else(|e| e.into_inner());
-                bump(m.get_mut(KeyRef::<Equal>::new(&key)).map(|o| o.term()))
+                let m = m.write().unwrap_or_else(|e| e.into_inner());
+                bump(m.get(KeyRef::<Equal>::new(&key)).map(|e| e.obj().term()))
             }
         }
     }
@@ -1333,7 +1333,7 @@ impl Table {
                 let tree = m.read().unwrap_or_else(|e| e.into_inner());
                 Ok(read(
                     tree.get(KeyRef::<Equal>::new(&key))
-                        .map_or(&[], core::slice::from_ref),
+                        .map_or(&[], |e| core::slice::from_ref(e.obj())),
                 ))
             }
         }
@@ -1409,7 +1409,7 @@ impl Table {
             Store::Ordered(m) => m
                 .read()
                 .unwrap_or_else(|e| e.into_inner())
-                .contains_key(KeyRef::<Equal>::new(&key)),
+                .contains(KeyRef::<Equal>::new(&key)),
         })
     }
 
@@ -1434,9 +1434,8 @@ impl Table {
             Store::Ordered(m) => m
                 .read()
                 .unwrap_or_else(|e| e.into_inner())
-                .keys()
-                .next()
-                .map(|k| heap::copy_term(k.term(), out)),
+                .first()
+                .map(|e| heap::copy_term(e.key(), out)),
         })
     }
 
@@ -1447,9 +1446,8 @@ impl Table {
                 self.check(caller, false)?;
                 Ok(m.read()
                     .unwrap_or_else(|e| e.into_inner())
-                    .keys()
-                    .next_back()
-                    .map(|k| heap::copy_term(k.term(), out)))
+                    .last()
+                    .map(|e| heap::copy_term(e.key(), out)))
             }
             Store::Hashed { .. } => self.first(caller, out),
         }
@@ -1484,7 +1482,7 @@ impl Table {
                 .unwrap_or_else(|e| e.into_inner())
                 .range::<KeyRef<Equal>, _>((Bound::Excluded(KeyRef::new(&key)), Bound::Unbounded))
                 .next()
-                .map(|(k, _)| heap::copy_term(k.term(), out)),
+                .map(|e| heap::copy_term(e.key(), out)),
         })
     }
 
@@ -1497,7 +1495,7 @@ impl Table {
                 .unwrap_or_else(|e| e.into_inner())
                 .range::<KeyRef<Equal>, _>((Bound::Unbounded, Bound::Excluded(KeyRef::new(&key))))
                 .next_back()
-                .map(|(k, _)| heap::copy_term(k.term(), out))),
+                .map(|e| heap::copy_term(e.key(), out))),
             Store::Hashed { .. } => self.next(caller, key, out),
         }
     }
@@ -1531,10 +1529,10 @@ impl Table {
                 if index > m.len() {
                     return Err(EtsError::Badarg);
                 }
-                let Some(o) = m.values().nth(index) else {
+                let Some(e) = m.iter().nth(index) else {
                     return Ok(None);
                 };
-                Ok(Some(vec![heap::copy_term(o.term(), out)]))
+                Ok(Some(vec![heap::copy_term(e.obj().term(), out)]))
             }
         }
     }
@@ -1558,9 +1556,13 @@ impl Table {
             Store::Ordered(m) => m
                 .read()
                 .unwrap_or_else(|e| e.into_inner())
-                .iter()
-                .next()
-                .map(|(k, o)| (heap::copy_term(k.term(), out), vec![heap::copy_term(o.term(), out)])),
+                .first()
+                .map(|e| {
+                    (
+                        heap::copy_term(e.key(), out),
+                        vec![heap::copy_term(e.obj().term(), out)],
+                    )
+                }),
         })
     }
 
@@ -1575,12 +1577,11 @@ impl Table {
                 self.check(caller, false)?;
                 Ok(m.read()
                     .unwrap_or_else(|e| e.into_inner())
-                    .iter()
-                    .next_back()
-                    .map(|(k, o)| {
+                    .last()
+                    .map(|e| {
                         (
-                            heap::copy_term(k.term(), out),
-                            vec![heap::copy_term(o.term(), out)],
+                            heap::copy_term(e.key(), out),
+                            vec![heap::copy_term(e.obj().term(), out)],
                         )
                     }))
             }
@@ -1627,7 +1628,12 @@ impl Table {
                 .unwrap_or_else(|e| e.into_inner())
                 .range::<KeyRef<Equal>, _>((Bound::Excluded(KeyRef::new(&key)), Bound::Unbounded))
                 .next()
-                .map(|(k, o)| (heap::copy_term(k.term(), out), vec![heap::copy_term(o.term(), out)])),
+                .map(|e| {
+                    (
+                        heap::copy_term(e.key(), out),
+                        vec![heap::copy_term(e.obj().term(), out)],
+                    )
+                }),
         })
     }
 
@@ -1645,7 +1651,12 @@ impl Table {
                 .unwrap_or_else(|e| e.into_inner())
                 .range::<KeyRef<Equal>, _>((Bound::Unbounded, Bound::Excluded(KeyRef::new(&key))))
                 .next_back()
-                .map(|(k, o)| (heap::copy_term(k.term(), out), vec![heap::copy_term(o.term(), out)]))),
+                .map(|e| {
+                    (
+                        heap::copy_term(e.key(), out),
+                        vec![heap::copy_term(e.obj().term(), out)],
+                    )
+                })),
             Store::Hashed { .. } => self.next_lookup(caller, key, out),
         }
     }
@@ -1671,8 +1682,8 @@ impl Table {
                     keys.dedup_by(|a, b| heap::compare(*a, *b) == Ordering::Equal);
                     let m = m.read().unwrap_or_else(|e| e.into_inner());
                     for k in keys {
-                        if let Some(o) = m.get(KeyRef::<Equal>::new(&k)) {
-                            f(o);
+                        if let Some(e) = m.get(KeyRef::<Equal>::new(&k)) {
+                            f(e.obj());
                         }
                     }
                 }
@@ -1715,15 +1726,15 @@ impl Table {
                     keys.sort_by(|a, b| heap::compare(*b, *a));
                     keys.dedup_by(|a, b| heap::compare(*a, *b) == Ordering::Equal);
                     for k in keys {
-                        if let Some(o) = m.get(KeyRef::<Equal>::new(&k)) {
-                            if let Some(r) = spec.run_with_pid(o.term(), out, caller) {
+                        if let Some(e) = m.get(KeyRef::<Equal>::new(&k)) {
+                            if let Some(r) = spec.run_with_pid(e.obj().term(), out, caller) {
                                 res.push(heap::copy_term(r, out));
                             }
                         }
                     }
                 } else {
-                    for o in m.values().rev() {
-                        if let Some(r) = spec.run_with_pid(o.term(), out, caller) {
+                    for e in m.iter().rev() {
+                        if let Some(r) = spec.run_with_pid(e.obj().term(), out, caller) {
                             res.push(heap::copy_term(r, out));
                         }
                     }
@@ -1791,26 +1802,30 @@ impl Table {
                 }
             }
             Store::Ordered(m) => {
-                let mut map = m.write().unwrap_or_else(|e| e.into_inner());
+                let mut set = m.write().unwrap_or_else(|e| e.into_inner());
                 if let Some(keys) = spec.bound_keys(keypos) {
                     for k in keys {
-                        if let Some(o) = map.get_mut(KeyRef::<Equal>::new(&k)) {
-                            let rep = eval_replace(o.term(), &mut scratch)?;
+                        if let Some(e) = set.get(KeyRef::<Equal>::new(&k)) {
+                            let rep = eval_replace(e.obj().term(), &mut scratch)?;
                             if let Some(new_obj) = rep {
-                                *o = OwnedTerm::new(new_obj);
+                                set.replace(OrderedEntry::new(new_obj, keypos));
                                 replaced += 1;
                             }
                             scratch.clear();
                         };
                     }
                 } else {
-                    for o in map.values_mut() {
-                        let rep = eval_replace(o.term(), &mut scratch)?;
+                    let mut pending = Vec::new();
+                    for e in set.iter() {
+                        let rep = eval_replace(e.obj().term(), &mut scratch)?;
                         if let Some(new_obj) = rep {
-                            *o = OwnedTerm::new(new_obj);
-                            replaced += 1;
+                            pending.push(OrderedEntry::new(new_obj, keypos));
                         }
                         scratch.clear();
+                    }
+                    replaced += pending.len();
+                    for entry in pending {
+                        set.replace(entry);
                     }
                 }
             }
@@ -2094,8 +2109,10 @@ impl SelectCont {
                         Store::Ordered(m) => {
                             if start_oi == 0 {
                                 let m = m.read().unwrap_or_else(|e| e.into_inner());
-                                if let Some(o) = m.get(KeyRef::<Equal>::new(&k)) {
-                                    if let Some(r) = self.spec.run_with_pid(o.term(), out, caller) {
+                                if let Some(e) = m.get(KeyRef::<Equal>::new(&k)) {
+                                    if let Some(r) =
+                                        self.spec.run_with_pid(e.obj().term(), out, caller)
+                                    {
                                         res.push(heap::copy_term(r, out));
                                         if res.len() == self.limit {
                                             let next = Cursor::Bound {
@@ -2123,12 +2140,12 @@ impl SelectCont {
                         Some(t) => Bound::Excluded(KeyRef::<Equal>::new(t)),
                         None => Bound::Unbounded,
                     };
-                    for (k, o) in m.range::<KeyRef<Equal>, _>((Bound::Unbounded, upper)).rev() {
-                        if let Some(r) = self.spec.run_with_pid(o.term(), out, caller) {
+                    for e in m.range::<KeyRef<Equal>, _>((Bound::Unbounded, upper)).rev() {
+                        if let Some(r) = self.spec.run_with_pid(e.obj().term(), out, caller) {
                             res.push(heap::copy_term(r, out));
                             if res.len() == self.limit {
                                 let next = Cursor::Ordered {
-                                    last_key: Some(OwnedTerm::new(k.term())),
+                                    last_key: Some(OwnedTerm::new(e.key())),
                                 };
                                 return Ok(SelectChunk::More(res, self.next_with(next)));
                             }
@@ -2139,12 +2156,12 @@ impl SelectCont {
                         Some(t) => Bound::Excluded(KeyRef::<Equal>::new(t)),
                         None => Bound::Unbounded,
                     };
-                    for (k, o) in m.range::<KeyRef<Equal>, _>((lower, Bound::Unbounded)) {
-                        if let Some(r) = self.spec.run_with_pid(o.term(), out, caller) {
+                    for e in m.range::<KeyRef<Equal>, _>((lower, Bound::Unbounded)) {
+                        if let Some(r) = self.spec.run_with_pid(e.obj().term(), out, caller) {
                             res.push(heap::copy_term(r, out));
                             if res.len() == self.limit {
                                 let next = Cursor::Ordered {
-                                    last_key: Some(OwnedTerm::new(k.term())),
+                                    last_key: Some(OwnedTerm::new(e.key())),
                                 };
                                 return Ok(SelectChunk::More(res, self.next_with(next)));
                             }
