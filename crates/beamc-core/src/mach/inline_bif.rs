@@ -2,7 +2,10 @@
 
 use super::hot_path::{boxed_word_offset, call_scratch};
 use super::*;
-use crate::abi::{ATOM_FALSE, ATOM_TRUE, CTX_OFF_X_REGS, SMALL_SHIFT, TAG_SMALL, TAG_SMALL_MASK};
+use crate::abi::{
+    ATOM_ERROR, ATOM_FALSE, ATOM_OK, ATOM_TRUE, CTX_OFF_PID, CTX_OFF_X_REGS, SMALL_SHIFT,
+    TAG_PRIMARY_MASK, TAG_SMALL, TAG_SMALL_MASK,
+};
 use crate::abi_names::{
     direct_bif,
     native_thunk::{FLATMAP_GET_MISS, FLATMAP_SLOW, NativeThunk},
@@ -14,11 +17,16 @@ use crate::abi_names::term_layout::{
 
 #[derive(Clone, Copy)]
 enum InlineCall {
+    SelfPid,
+    Hd,
+    Tl,
+    Not,
     MapSize,
     BinaryPart,
     Element,
     TupleSize,
     IsMapKey,
+    MapFind,
     MapGet2,
     MapGet3,
     MapPut3,
@@ -67,11 +75,16 @@ fn inline_call(s: &Sel, module: u32, function: u32, arity: usize) -> Option<Inli
     let Some(module) = s.prog.atom_table.get(module as usize) else { return None };
     let Some(function) = s.prog.atom_table.get(function as usize) else { return None };
     match (module.as_str(), function.as_str(), arity) {
+        ("erlang", "self", 0) => Some(InlineCall::SelfPid),
+        ("erlang", "hd", 1) => Some(InlineCall::Hd),
+        ("erlang", "tl", 1) => Some(InlineCall::Tl),
+        ("erlang", "not", 1) => Some(InlineCall::Not),
         ("erlang", "map_size", 1) | ("maps", "size", 1) => Some(InlineCall::MapSize),
         ("erlang", "binary_part", 3) | ("binary", "part", 3) => Some(InlineCall::BinaryPart),
         ("erlang", "element", 2) => Some(InlineCall::Element),
         ("erlang", "tuple_size", 1) => Some(InlineCall::TupleSize),
         ("erlang", "is_map_key", 2) | ("maps", "is_key", 2) => Some(InlineCall::IsMapKey),
+        ("maps", "find", 2) => Some(InlineCall::MapFind),
         ("erlang", "map_get", 2) | ("maps", "get", 2) => Some(InlineCall::MapGet2),
         ("maps", "get", 3) => Some(InlineCall::MapGet3),
         ("maps", "put", 3) | ("maps", "update", 3) => Some(InlineCall::MapPut3),
@@ -116,7 +129,11 @@ pub(super) fn sel_call_bif(
     require(all_type(&s.f.val_types, args, ValType::Term), "BIF operands must be Term")?;
     let dest = ResultDest::Val(dst);
     match bif {
-        InlineCall::IsMapKey | InlineCall::MapGet2 | InlineCall::MapGet3 | InlineCall::MapPut3 => {
+        InlineCall::IsMapKey
+        | InlineCall::MapFind
+        | InlineCall::MapGet2
+        | InlineCall::MapGet3
+        | InlineCall::MapPut3 => {
             if let Some(key) = direct_key(s, module, function, args.len()) {
                 return sel_flatmap_bif(s, bif, dest, args, module, key, exc);
             }
@@ -127,6 +144,10 @@ pub(super) fn sel_call_bif(
     let slow = new_label(s);
     let done = new_label(s);
     match bif {
+        InlineCall::SelfPid => sel_self_pid(s, dest, module, slow)?,
+        InlineCall::Hd => sel_hd_tl(s, dest, args[0], module, slow, false)?,
+        InlineCall::Tl => sel_hd_tl(s, dest, args[0], module, slow, true)?,
+        InlineCall::Not => sel_not(s, dest, args[0], module, slow)?,
         InlineCall::MapSize => sel_map_size(s, dest, args[0], module, slow)?,
         InlineCall::BinaryPart => super::binary_part::select(s, dst, args, module, slow)?,
         InlineCall::Element => sel_element(s, dest, args, module, slow)?,
@@ -136,7 +157,11 @@ pub(super) fn sel_call_bif(
         InlineCall::Abs => sel_abs(s, dest, args[0], module, slow)?,
         InlineCall::IsInteger3 => sel_is_integer3(s, dest, args, module, slow)?,
         InlineCall::SmallCmp(cond) => sel_small_cmp(s, dest, args, module, slow, cond)?,
-        InlineCall::IsMapKey | InlineCall::MapGet2 | InlineCall::MapGet3 | InlineCall::MapPut3 => {
+        InlineCall::IsMapKey
+        | InlineCall::MapFind
+        | InlineCall::MapGet2
+        | InlineCall::MapGet3
+        | InlineCall::MapPut3 => {
             unreachable!()
         }
     }
@@ -251,6 +276,7 @@ fn sel_inline_tail_bif(
     let dest = ResultDest::Tail;
     match bif {
         InlineCall::IsMapKey
+        | InlineCall::MapFind
         | InlineCall::MapGet2
         | InlineCall::MapGet3
         | InlineCall::MapPut3 => {
@@ -260,6 +286,10 @@ fn sel_inline_tail_bif(
     }
     let slow = new_label(s);
     match bif {
+        InlineCall::SelfPid => sel_self_pid(s, dest, module, slow)?,
+        InlineCall::Hd => sel_hd_tl(s, dest, args[0], module, slow, false)?,
+        InlineCall::Tl => sel_hd_tl(s, dest, args[0], module, slow, true)?,
+        InlineCall::Not => sel_not(s, dest, args[0], module, slow)?,
         InlineCall::MapSize => sel_map_size(s, dest, args[0], module, slow)?,
         InlineCall::Element => sel_element(s, dest, args, module, slow)?,
         InlineCall::TupleSize => sel_tuple_size(s, dest, args[0], module, slow)?,
@@ -270,6 +300,7 @@ fn sel_inline_tail_bif(
         InlineCall::SmallCmp(cond) => sel_small_cmp(s, dest, args, module, slow, cond)?,
         InlineCall::BinaryPart
         | InlineCall::IsMapKey
+        | InlineCall::MapFind
         | InlineCall::MapGet2
         | InlineCall::MapGet3
         | InlineCall::MapPut3 => unreachable!(),
@@ -347,6 +378,77 @@ fn load_inline_arg(
     used[*used_len] = reg;
     *used_len += 1;
     Ok(Some(reg))
+}
+
+fn sel_self_pid(
+    s: &mut Sel,
+    dest: ResultDest,
+    module: u32,
+    slow: u32,
+) -> Result<(), CompileError> {
+    let t = s.ri.s0;
+    // Keep the resolver GC safepoint reachable in allocation-free loops.
+    emit(s, MachOp::Load { dst: t, base: s.ri.ctx, off: CTX_OFF_HEAP_LIMIT });
+    emit(s, MachOp::CmpRR { a: t, b: s.ri.heap });
+    emit(s, MachOp::Jcc { cond: Cond::Eq, label: slow });
+    check_nif_override(s, module, t, slow);
+    emit(s, MachOp::Load { dst: t, base: s.ri.ctx, off: CTX_OFF_PID });
+    emit(s, MachOp::AluRI { op: AluOp::Sub, dst: s.ri.reds, imm: 1 });
+    finish_result(s, dest, t)
+}
+
+fn sel_hd_tl(
+    s: &mut Sel,
+    dest: ResultDest,
+    arg: ValId,
+    module: u32,
+    slow: u32,
+    is_tl: bool,
+) -> Result<(), CompileError> {
+    let list = get(s, arg, s.ri.s1)?;
+    let t = s.ri.s0;
+    emit(s, MachOp::Load { dst: t, base: s.ri.ctx, off: CTX_OFF_HEAP_LIMIT });
+    emit(s, MachOp::CmpRR { a: t, b: s.ri.heap });
+    emit(s, MachOp::Jcc { cond: Cond::Eq, label: slow });
+    check_nif_override(s, module, t, slow);
+    emit(s, MachOp::MovRR { dst: t, src: list });
+    emit(s, MachOp::AluRI { op: AluOp::And, dst: t, imm: TAG_PRIMARY_MASK as i32 });
+    emit(s, MachOp::CmpRI { a: t, imm: TAG_PRIMARY_LIST as i32 });
+    emit(s, MachOp::Jcc { cond: Cond::Ne, label: slow });
+    let off = if is_tl { 8 - (TAG_PRIMARY_LIST as i32) } else { -(TAG_PRIMARY_LIST as i32) };
+    emit(s, MachOp::Load { dst: t, base: list, off });
+    emit(s, MachOp::AluRI { op: AluOp::Sub, dst: s.ri.reds, imm: 1 });
+    finish_result(s, dest, t)
+}
+
+fn sel_not(
+    s: &mut Sel,
+    dest: ResultDest,
+    arg: ValId,
+    module: u32,
+    slow: u32,
+) -> Result<(), CompileError> {
+    let x = get(s, arg, s.ri.s1)?;
+    let t = s.ri.s0;
+    emit(s, MachOp::Load { dst: t, base: s.ri.ctx, off: CTX_OFF_HEAP_LIMIT });
+    emit(s, MachOp::CmpRR { a: t, b: s.ri.heap });
+    emit(s, MachOp::Jcc { cond: Cond::Eq, label: slow });
+    check_nif_override(s, module, t, slow);
+    let is_false = new_label(s);
+    let done = new_label(s);
+    emit(s, MachOp::MovRI { dst: t, imm: encode_atom(ATOM_TRUE) });
+    emit(s, MachOp::CmpRR { a: x, b: t });
+    emit(s, MachOp::Jcc { cond: Cond::Eq, label: is_false });
+    emit(s, MachOp::MovRI { dst: t, imm: encode_atom(ATOM_FALSE) });
+    emit(s, MachOp::CmpRR { a: x, b: t });
+    emit(s, MachOp::Jcc { cond: Cond::Ne, label: slow });
+    emit(s, MachOp::MovRI { dst: t, imm: encode_atom(ATOM_TRUE) });
+    emit(s, MachOp::Jmp { label: done });
+    emit(s, MachOp::Label(is_false));
+    emit(s, MachOp::MovRI { dst: t, imm: encode_atom(ATOM_FALSE) });
+    emit(s, MachOp::Label(done));
+    emit(s, MachOp::AluRI { op: AluOp::Sub, dst: s.ri.reds, imm: 1 });
+    finish_result(s, dest, t)
 }
 
 fn sel_map_size(
@@ -770,7 +872,7 @@ fn sel_flatmap_bif(
     let done = flatmap_return_label(s, dest);
 
     match bif {
-        InlineCall::IsMapKey | InlineCall::MapGet2 => {
+        InlineCall::IsMapKey | InlineCall::MapFind | InlineCall::MapGet2 => {
             let slow = new_label(s);
             // Stage `(map, key)` into `(args[1], args[2])` before any branch to `slow`;
             // `FlatMapGet1` preserves both registers so `slow` reuses them directly.
@@ -793,6 +895,33 @@ fn sel_flatmap_bif(
                 emit(s, MachOp::Jcc { cond: Cond::Eq, label: slow });
                 emit(s, MachOp::AluRI { op: AluOp::Sub, dst: s.ri.reds, imm: 1 });
                 finish_result(s, dest, s.ri.cret)?;
+            } else if matches!(bif, InlineCall::MapFind) {
+                let ret_error = new_label(s);
+                let finish = new_label(s);
+                let d = dest_reg(s, dest, s0)?;
+                let s1 = s.ri.s1;
+                let heap = s.ri.heap;
+                emit(s, MachOp::CmpRI { a: s.ri.cret, imm: FLATMAP_GET_MISS as i32 });
+                emit(s, MachOp::Jcc { cond: Cond::Eq, label: ret_error });
+                // Room for 2-tuple `{ok, val}`: `heap_limit - heap_top >= 24`.
+                // Only `s1` is clobbered before `slow`, preserving `args[1]` (`map`) and `args[2]` (`key`).
+                emit(s, MachOp::Load { dst: s1, base: s.ri.ctx, off: CTX_OFF_HEAP_LIMIT });
+                emit(s, MachOp::AluRR { op: AluOp::Sub, dst: s1, src: heap });
+                emit(s, MachOp::CmpRI { a: s1, imm: 24 });
+                emit(s, MachOp::Jcc { cond: Cond::Lt, label: slow });
+                emit(s, MachOp::MovRI { dst: s1, imm: make_header(HDR_TUPLE, 2) });
+                emit(s, MachOp::Store { src: s1, base: heap, off: 0 });
+                emit(s, MachOp::MovRI { dst: s1, imm: encode_atom(ATOM_OK) });
+                emit(s, MachOp::Store { src: s1, base: heap, off: 8 });
+                emit(s, MachOp::Store { src: s.ri.cret, base: heap, off: 16 });
+                emit(s, MachOp::Lea { dst: d, base: heap, off: TAG_PRIMARY_BOXED as i32 });
+                emit(s, MachOp::AluRI { op: AluOp::Add, dst: heap, imm: 24 });
+                emit(s, MachOp::Jmp { label: finish });
+                emit(s, MachOp::Label(ret_error));
+                emit(s, MachOp::MovRI { dst: d, imm: encode_atom(ATOM_ERROR) });
+                emit(s, MachOp::Label(finish));
+                emit(s, MachOp::AluRI { op: AluOp::Sub, dst: s.ri.reds, imm: 1 });
+                finish_result(s, dest, d)?;
             } else {
                 let ret_false = new_label(s);
                 let finish = new_label(s);
@@ -929,5 +1058,140 @@ fn sel_flatmap_bif(
             Ok(())
         }
         _ => unreachable!(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::abi::CTX_OFF_PID;
+    use crate::lower_rt::{lower_function, LowProgram};
+    use crate::ssa::{verify_function, CallConv, SsaBlock};
+    use alloc::string::String;
+    use alloc::vec;
+
+    fn select_bif(
+        target: Target,
+        mod_name: &str,
+        fun_name: &str,
+        arity: usize,
+        tail: bool,
+        compact_cold: bool,
+    ) -> Vec<MachOp> {
+        let mut atom_table = vec![
+            String::from("false"),
+            String::from("true"),
+            String::from("ok"),
+            String::from("error"),
+            String::from("test_mod"),
+            String::from("test_fn"),
+        ];
+        let mut intern = |s: &str| -> u32 {
+            if let Some(pos) = atom_table.iter().position(|a| a == s) {
+                return pos as u32;
+            }
+            let id = atom_table.len() as u32;
+            atom_table.push(String::from(s));
+            id
+        };
+        let m_atom = intern(mod_name);
+        let f_atom = intern(fun_name);
+
+        let mut val_types = vec![ValType::Term; arity];
+        let params: Vec<ValId> = (0..arity as u32).map(ValId).collect();
+        let mut instrs = vec![SsaInstr::RedsCheck { cost: 1 }];
+        let term = if tail {
+            SsaTerm::TailCallBif {
+                mod_atom: m_atom,
+                fun_atom: f_atom,
+                args: params.clone(),
+            }
+        } else {
+            let dst = ValId(val_types.len() as u32);
+            val_types.push(ValType::Term);
+            instrs.push(SsaInstr::CallBif {
+                dst,
+                mod_atom: m_atom,
+                fun_atom: f_atom,
+                args: params.clone(),
+                exc: None,
+            });
+            SsaTerm::Return(vec![dst])
+        };
+        let f = SsaFunction {
+            id: FuncId(0),
+            mod_atom: 4,
+            fun_atom: 5,
+            arity: arity as u16,
+            conv: CallConv::Boxed,
+            param_types: vec![ValType::Term; arity],
+            ret_types: vec![ValType::Term],
+            val_types,
+            blocks: vec![SsaBlock {
+                id: BlockId(0),
+                params,
+                instrs,
+                term,
+            }],
+        };
+        verify_function(&f).expect("valid SSA");
+        let lf = lower_function(&f).expect("lower");
+        let prog = LowProgram {
+            atom_table,
+            literals: vec![],
+            functions: vec![lf],
+            exports: vec![],
+            on_load: vec![],
+            records: vec![],
+        };
+        select_function(&prog, 0, target, &[], &[false], compact_cold)
+            .expect("select")
+            .ops
+    }
+
+    #[test]
+    fn inline_self_hd_tl_not_and_map_find_on_both_arches() {
+        for target in [Target::LinuxX86_64, Target::LinuxAArch64] {
+            for tail in [false, true] {
+                let ops_self = select_bif(target, "erlang", "self", 0, tail, false);
+                let has_pid_load = ops_self.iter().any(|op| {
+                    matches!(*op, MachOp::Load { off, .. } if off == CTX_OFF_PID)
+                });
+                assert!(has_pid_load, "erlang:self/0 must load CTX_OFF_PID on {target:?} tail={tail}");
+
+                let ops_hd = select_bif(target, "erlang", "hd", 1, tail, false);
+                let has_hd_load = ops_hd.iter().any(|op| {
+                    matches!(*op, MachOp::Load { off, .. } if off == -(TAG_PRIMARY_LIST as i32))
+                });
+                assert!(has_hd_load, "erlang:hd/1 must load cons head on {target:?} tail={tail}");
+
+                let ops_tl = select_bif(target, "erlang", "tl", 1, tail, false);
+                let has_tl_load = ops_tl.iter().any(|op| {
+                    matches!(*op, MachOp::Load { off, .. } if off == 8 - (TAG_PRIMARY_LIST as i32))
+                });
+                assert!(has_tl_load, "erlang:tl/1 must load cons tail on {target:?} tail={tail}");
+
+                let ops_not = select_bif(target, "erlang", "not", 1, tail, false);
+                let has_true_cmp = ops_not.iter().any(|op| {
+                    matches!(*op, MachOp::MovRI { imm, .. } if imm == encode_atom(ATOM_TRUE))
+                });
+                assert!(has_true_cmp, "erlang:not/1 must inline bool check on {target:?} tail={tail}");
+
+                let ops_find = select_bif(target, "maps", "find", 2, tail, false);
+                let has_flatmap_get = ops_find.iter().any(|op| {
+                    matches!(*op, MachOp::CallFunc { func, .. } if func == NativeThunk::FlatMapGet1.func_id())
+                });
+                let has_ok_tuple = ops_find.iter().any(|op| {
+                    matches!(*op, MachOp::MovRI { imm, .. } if imm == encode_atom(ATOM_OK))
+                });
+                let has_err_atom = ops_find.iter().any(|op| {
+                    matches!(*op, MachOp::MovRI { imm, .. } if imm == encode_atom(ATOM_ERROR))
+                });
+                assert!(
+                    has_flatmap_get && has_ok_tuple && has_err_atom,
+                    "maps:find/2 must inline FlatMapGet1 + {{ok, V}} / error on {target:?} tail={tail}"
+                );
+            }
+        }
     }
 }
