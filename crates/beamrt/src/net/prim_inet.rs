@@ -36,6 +36,8 @@ const FDOPEN: u32 = 13;
 const GETFD: u32 = 14;
 const GETTYPE: u32 = 15;
 const GETSTATUS: u32 = 16;
+const GETIFLIST: u32 = 21;
+const IFGET: u32 = 22;
 const SUBSCRIBE: u32 = 24;
 const ACCEPT: u32 = 26;
 const LISTEN: u32 = 27;
@@ -78,6 +80,8 @@ fn port_exits() -> Option<&'static std::sync::mpsc::Sender<(Eterm, u64)>> {
         .as_ref()
 }
 const PACKET_SIZE: u8 = 32;
+/// `INET_LOPT_BUFFER`.
+const BUFFER: u8 = 20;
 const LINE_DELIMITER: u8 = 40;
 // Version, reference tag, count, small UTF-8 atom tag and byte count,
 // maximum small atom, creation and the two ID words.
@@ -1288,6 +1292,16 @@ impl Driver {
                         self.prepare_schedule_read_lazy(&mut st)
                     };
                 }
+                GETIFLIST | IFGET => {
+                    let fd = st.fd()?.as_raw_fd();
+                    let mut reply = Vec::new();
+                    if command == GETIFLIST {
+                        super::inet_ifreq::getiflist(fd, &mut reply)?;
+                    } else {
+                        super::inet_ifreq::ifget(fd, bytes, &mut reply)?;
+                    }
+                    out.extend(reply);
+                }
                 GETHOSTNAME => {
                     if !bytes.is_empty() {
                         return Err("einval");
@@ -1980,6 +1994,7 @@ impl Driver {
             static TCP_READ_VEC: std::cell::RefCell<Vec<u8>> =
                 std::cell::RefCell::new(Vec::with_capacity(READ_BUF_LEN));
         }
+        let read_limit = st.read_limit();
         let mut batch_owner: BatchOwner = None;
         let used_tls = TCP_READ_VEC
             .try_with(|cell| {
@@ -1995,9 +2010,9 @@ impl Driver {
                     if vec.capacity() < READ_BUF_LEN {
                         vec = Vec::with_capacity(READ_BUF_LEN);
                     }
-                    let cap = vec.capacity();
+                    let cap = vec.capacity().min(read_limit);
                     let res = fd
-                        .recv_into_uninit(vec.spare_capacity_mut())
+                        .recv_into_uninit(&mut vec.spare_capacity_mut()[..cap])
                         .map(|b| b.len());
                     match res {
                         Ok(0) => {
@@ -2017,7 +2032,7 @@ impl Driver {
                             if raw_bin
                                 && st.opts.binary
                                 && st.distribution.is_none()
-                                && n >= cap / 2
+                                && n >= vec.capacity() / 2
                             {
                                 self.deliver(
                                     st,
@@ -2106,13 +2121,13 @@ impl Driver {
         batch_owner: &mut BatchOwner,
     ) {
         let mut fallback = [std::mem::MaybeUninit::uninit(); 16384];
-        let buf_len = fallback.len();
+        let buf_len = fallback.len().min(st.read_limit());
         for _ in 0..MAX_TCP_READ_ITERS {
             if st.recv.is_none() && st.opts.active == Active::No {
                 break;
             }
             let Some(fd) = st.fd.as_ref() else { break };
-            match fd.recv_into_uninit(&mut fallback) {
+            match fd.recv_into_uninit(&mut fallback[..buf_len]) {
                 Ok([]) => {
                     flush_batched(batch_owner);
                     self.fail_read(st, self.eof_reason(), true);
@@ -3153,6 +3168,16 @@ impl State {
 
     fn fd(&self) -> Result<&SocketFd> {
         self.fd.as_deref().ok_or("exbadport")
+    }
+
+    /// The most one TCP read takes: the `buffer` option when set, as `inet_drv` reads at most
+    /// `i_bufsz` bytes at a time and each read of a raw socket is one message (cowboy's
+    /// `dynamic_buffer` and header limits rely on it). Unset, reads keep their own size.
+    fn read_limit(&self) -> usize {
+        self.opts
+            .numeric
+            .get(&BUFFER)
+            .map_or(usize::MAX, |&size| (size as usize).max(1))
     }
 
     fn can_read(&self, proto: Protocol) -> bool {
@@ -4452,6 +4477,53 @@ mod tests {
             msg_count >= 3,
             "single pump_read should drain multiple 32 KiB chunks, got {msg_count} messages"
         );
+        driver.close();
+    }
+
+    #[test]
+    fn explicit_buffer_bounds_each_raw_tcp_message() {
+        use std::io::Write as _;
+        use std::net::{TcpListener, TcpStream};
+        use std::time::{Duration, Instant};
+
+        // OTP reads at most `buffer` bytes at a time, one message per read: 9000 bytes with
+        // `{buffer, 1024}` arrive as 8 x 1024 + 808 (cowboy's header limits rely on it).
+        let owner = crate::scheduler::TestProcGuard::register(990_917);
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut peer = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (server, _) = listener.accept().unwrap();
+        server.set_nonblocking(true).unwrap();
+        let fd = SocketFd::from_existing(server.as_raw_fd(), true).unwrap();
+        let driver = Driver::new(Eterm::from_port(990_917), owner.pid(), Protocol::Tcp);
+        let payload: Vec<u8> = (0..9000).map(|i| (i % 251) as u8).collect();
+        peer.write_all(&payload).unwrap();
+        {
+            let mut st = driver.state();
+            st.fd = Some(Arc::new(fd));
+            st.phase = Phase::Connected;
+            st.opts.binary = true;
+            st.opts.active = Active::Yes;
+            st.opts.set_numeric(BUFFER, 1024);
+        }
+        let p = unsafe { owner.cell.proc_mut() };
+        let mut sizes = Vec::new();
+        let mut received = Vec::new();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while received.len() < payload.len() {
+            assert!(Instant::now() < deadline, "got {sizes:?}");
+            driver.pump_read(&mut driver.state(), None);
+            scheduler::fetch_signals(p);
+            while let Some(msg) = p.mbox.peek() {
+                let bytes = crate::binary::as_bytes(msg.tuple_elems()[2]).unwrap().to_vec();
+                sizes.push(bytes.len());
+                received.extend(bytes);
+                let _ = p.mbox.remove();
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(received, payload);
+        assert!(sizes.iter().all(|&n| n <= 1024), "{sizes:?}");
+        assert_eq!(sizes.len(), 9, "{sizes:?}");
         driver.close();
     }
 
