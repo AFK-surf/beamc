@@ -64,12 +64,17 @@ jobs:
       - name: Determine release version
         id: version
         shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
           if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
             VERSION="${GITHUB_REF_NAME}"
           else
-            VERSION="${{ inputs.version }}"
-            VERSION="${VERSION:-v2026.12.0-dryrun}"
+            VERSION="${INPUT_VERSION:-v2026.12.0-dryrun}"
+          fi
+          if [[ ! "${VERSION}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9._-]+)?$ ]]; then
+            echo "Invalid release version: ${VERSION}" >&2
+            exit 1
           fi
           echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
           echo "BEAMC_VERSION=${VERSION}" >> "${GITHUB_ENV}"
@@ -235,12 +240,17 @@ jobs:
     steps:
       - name: Determine release version
         shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
           if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
             VERSION="${GITHUB_REF_NAME}"
           else
-            VERSION="${{ inputs.version }}"
-            VERSION="${VERSION:-v2026.12.0-dryrun}"
+            VERSION="${INPUT_VERSION:-v2026.12.0-dryrun}"
+          fi
+          if [[ ! "${VERSION}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9._-]+)?$ ]]; then
+            echo "Invalid release version: ${VERSION}" >&2
+            exit 1
           fi
           echo "BEAMC_VERSION=${VERSION}" >> "${GITHUB_ENV}"
 

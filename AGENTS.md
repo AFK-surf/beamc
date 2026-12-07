@@ -9,6 +9,8 @@
    - Linux x86-64 (ELF64, System V AMD64)
    - Linux AArch64 (ELF64, AAPCS64)
    - macOS AArch64 (Mach-O, Darwin AAPCS64)
+   - OpenBSD x86-64 (ELF64, System V AMD64)
+   - OpenBSD AArch64 (ELF64, AAPCS64)
 3. **Aeneas-Extractable `beamc-core` Discipline (Enforced from Day 1!)**:
    - `crates/beamc-core` is `#![no_std]` + `extern crate alloc` + `#![forbid(unsafe_code)]` with **ZERO external crate dependencies**.
    - Even though Lean 4 proof writing starts in Phase 2, **`beamc-core` MUST pass `scripts/check-aeneas-subset.sh` on every PR**:
