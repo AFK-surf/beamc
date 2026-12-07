@@ -309,6 +309,29 @@ fn applications(
     apps
 }
 
+/// The `ebin` directories of the applications in the executable's tree, when the release
+/// root is one on disk (`BEAMRT_RELEASE_ROOT`). OTP's code server then lists only that
+/// release's `lib` and `ERL_LIBS`, so an application the executable carries would not be
+/// on the code path: once unloaded, `application:load/1` could not read its `.app` again.
+/// With the tree as the root they are under `$ROOT/lib` already.
+pub(crate) fn embedded_code_dirs() -> Vec<String> {
+    let configured = RELEASE.get().is_some_and(|release| release.root_configured);
+    if configured {
+        code_dirs_in(embedded_files())
+    } else {
+        Vec::new()
+    }
+}
+
+fn code_dirs_in(files: &[(&'static str, &'static [u8])]) -> Vec<String> {
+    list_in(files, "lib")
+        .into_iter()
+        .map(|directory| format!("lib/{directory}/ebin"))
+        .filter(|ebin| lookup_in(files, ebin) == Some(Embedded::Directory))
+        .map(|ebin| format!("{BUNDLE_ROOT}/{ebin}"))
+        .collect()
+}
+
 /// `code:root_dir/0`: the release on disk when `BEAMRT_RELEASE_ROOT` names one, else the
 /// executable's own file tree when it has one, else the directory inferred from the
 /// executable's place.
@@ -641,9 +664,28 @@ pub(crate) fn beamfile_module_md5(p: &mut Process, args: &[Eterm]) -> BifResult 
 
 #[cfg(test)]
 mod tests {
-    use super::{applications, embedded_dir, list_in, lookup_in, relative_to_root, Embedded};
+    use super::{
+        applications, code_dirs_in, embedded_dir, list_in, lookup_in, relative_to_root, Embedded,
+    };
     use std::collections::BTreeMap;
     use std::path::PathBuf;
+
+    #[test]
+    fn code_dirs_are_the_ebin_directories_of_the_trees_applications() {
+        let files: &[(&'static str, &'static [u8])] = &[
+            ("bin/start.boot", b""),
+            ("lib/a/ebin/a.app", b""),
+            ("lib/b-1.2/ebin/b.app", b""),
+            ("lib/b-1.2/ebin/b.beam", b""),
+            ("lib/c/priv/x.so", b""),
+            ("lib/ebin-less/ebinx", b""),
+        ];
+        assert_eq!(
+            code_dirs_in(files),
+            ["/__beamrt__/lib/a/ebin", "/__beamrt__/lib/b-1.2/ebin"]
+        );
+        assert!(code_dirs_in(&[]).is_empty());
+    }
 
     #[test]
     fn erl_libs_applications_come_before_the_release_s_and_the_first_directory_wins() {
