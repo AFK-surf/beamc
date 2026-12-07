@@ -1032,6 +1032,17 @@ mod tests {
     use super::*;
     use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
+    /// Wait until `fd` has something to read. The sockets are non-blocking, and a datagram
+    /// sent on loopback is not always there at once (on Darwin it never is).
+    fn wait_readable(fd: &SocketFd) {
+        let mut p = libc::pollfd {
+            fd: fd.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        assert_eq!(unsafe { libc::poll(&mut p, 1, 5_000) }, 1, "nothing to read in 5 s");
+    }
+
     #[test]
     fn socket_fd_sendmsg_recvmsg_and_mmsg_roundtrip() {
         let rx = SocketFd::open(libc::AF_INET, libc::SOCK_DGRAM, 0).expect("open rx");
@@ -1045,6 +1056,7 @@ mod tests {
         let written = tx.sendmsg(&parts, 0, Some(&dst)).expect("sendmsg");
         assert_eq!(written, 5);
         let mut buf = [0u8; 32];
+        wait_readable(&rx);
         let (n, peer, _flags) = rx.recvmsg(&mut buf, 0).expect("recvmsg");
         assert_eq!(&buf[..n], b"hello");
         assert!(peer.is_some());
@@ -1062,13 +1074,14 @@ mod tests {
         assert_eq!(sent, vec![3, 3, 5]);
 
         let mut received = Vec::new();
-        for _ in 0..8 {
+        for _ in 0..100 {
             if received.len() == 3 {
                 break;
             }
+            wait_readable(&rx);
             match rx.recvmmsg(3 - received.len(), 64, 0) {
                 Ok(msgs) => received.extend(msgs),
-                Err(e) if would_block(&e) => std::thread::yield_now(),
+                Err(e) if would_block(&e) => {}
                 Err(e) => panic!("recvmmsg failed: {e}"),
             }
         }
