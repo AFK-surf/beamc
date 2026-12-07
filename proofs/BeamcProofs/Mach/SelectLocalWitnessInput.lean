@@ -155,7 +155,7 @@ private theorem defsRun :
 
 private theorem interfRun : mach.validate_regalloc_w_loop2 func.id func.mod_atom func.fun_atom
     func.arity func.conv func.param_types func.ret_types func.blocks func.val_types
-    live webs locations true 0#usize ⟨zeroMarks, 0#u32⟩ = ok true := by
+    live webs Target.LinuxX86_64 locations true 0#usize ⟨zeroMarks, 0#u32⟩ = ok true := by
   rcases System.Platform.numBits_eq with h | h <;> (conv_lhs => cbv)
 
 private theorem validateFixture :
@@ -185,7 +185,7 @@ private theorem validateFixture :
   rw [defsRun, bind_ok]
   change Std.bind (mach.validate_regalloc_w_loop2 func.id func.mod_atom func.fun_atom
     func.arity func.conv func.param_types func.ret_types func.blocks func.val_types
-    live webs locations true 0#usize ⟨zeroMarks, 0#u32⟩) _ = _
+    live webs Target.LinuxX86_64 locations true 0#usize ⟨zeroMarks, 0#u32⟩) _ = _
   rw [interfRun, bind_ok]
   rfl
 

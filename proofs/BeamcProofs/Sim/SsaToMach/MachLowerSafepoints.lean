@@ -77,12 +77,14 @@ theorem record_match_root_frame {before after : alloc.vec.Vec abi.StackMapRoot}
     PhysMachRegAlloc.MachFrameLayout.webBase, PhysMachRegAlloc.MachFrameLayout.stackBase, atSlot, base],
     by omega, appended⟩
 
-/-- A retained root is written at its spill offset or, on a cold path, its
-saved-register offset. Constants and already recorded match contexts are skipped. -/
+/-- Without a callee-saved register at this input location, a retained root
+is written at its spill offset or at a cold-path register save offset. -/
 theorem record_value_root_location {before after : alloc.vec.Vec abi.StackMapRoot}
     {locs : Slice (Option witness.PhysLoc)} {saveOff : Slice I32} {index : Usize}
-    {kind : abi.GcRootKind} {skip cold : Bool}
-    (run : mach.record_value_root before locs saveOff index kind skip cold = ok (true, after)) :
+    {target : Target} {kind : abi.GcRootKind} {skip cold : Bool}
+    (withoutCsr : ∀ reg, locs.val[index.val]? = some (some (.Reg reg)) →
+      mach.csr_index target reg = ok none)
+    (run : mach.record_value_root before target locs saveOff index kind skip cold = ok (true, after)) :
     if skip then after = before else
       ∃ offset : I32, after.val =
         before.val ++ [⟨.StackSlot, kind, IScalar.cast .I16 offset⟩] ∧
@@ -108,6 +110,7 @@ theorem record_value_root_location {before after : alloc.vec.Vec abi.StackMapRoo
         cases Result.ok_injective finished
         exact ⟨offset, push_ok _ _ _ pushed, .inl found⟩
       | Reg reg =>
+        simp only [withoutCsr reg found, bind_ok] at run
         obtain ⟨offset, saved, run⟩ := (bind_eq_ok _ _ _).mp run
         split at run
         · rename_i coldPath
@@ -121,12 +124,42 @@ theorem record_value_root_location {before after : alloc.vec.Vec abi.StackMapRoo
               ⟨reg, found, coldPath, by scalar_tac, by rw [List.getElem?_eq_getElem valid, ← lookup]⟩⟩
         · cases Result.ok_injective run
 
+/-- A callee-saved register root records the ABI save index. Match-state
+roots use their dedicated stack representation. -/
+theorem record_value_root_csr {before after : alloc.vec.Vec abi.StackMapRoot}
+    {target : Target} {locs : Slice (Option witness.PhysLoc)} {saveOff : Slice I32} {index : Usize}
+    {kind : abi.GcRootKind} {cold : Bool} {reg csrIndex : U8}
+    (assigned : locs.index_usize index = ok (some (.Reg reg)))
+    (saved : mach.csr_index target reg = ok (some csrIndex))
+    (run : mach.record_value_root before target locs saveOff index kind false cold = ok (true, after)) :
+    kind ≠ .BinaryMatchBase ∧
+      after.val = before.val ++ [⟨.PhysReg, kind, UScalar.hcast .I16 csrIndex⟩] := by
+  simp only [mach.record_value_root, Bool.false_eq_true, ite_false, assigned, bind_ok, saved,
+    abi.GcRootKind.Insts.CoreCmpPartialEqGcRootKind.eq, lift] at run
+  cases kind
+  all_goals
+    first
+    | cases Result.ok_injective run
+    | change Std.bind (alloc.vec.Vec.push before _) _ = _ at run
+      obtain ⟨_, push, done⟩ := (bind_eq_ok _ _ _).mp run
+      cases Result.ok_injective done
+      exact ⟨(fun no => nomatch no), push_ok _ _ _ push⟩
+
+/-- A nonzero CSR mask is the first metadata entry in the safepoint table. -/
+theorem safepoint_roots_mask {size : Usize} {mask : U8} {out : alloc.vec.Vec abi.StackMapRoot}
+    (nonzero : mask ≠ 0#u8) (run : mach.safepoint_roots size mask = ok out) :
+    out.val = [⟨.SavedCsrMask, .TaggedTerm, UScalar.hcast .I16 mask⟩] := by
+  simp only [mach.safepoint_roots, ite_eq_right nonzero, lift, bind_ok] at run
+  obtain ⟨_, _, pushed⟩ := (bind_eq_ok _ _ _).mp run
+  exact push_ok _ _ _ pushed
+
 private theorem map_loop_lines {low : lower_rt.LowFunction}
     {consts : Slice (Option U64)} {rawPos : Slice Bool} {webs : lower_rt.BsWebs} {webBase : U32}
     {locs : alloc.vec.Vec (Option witness.PhysLoc)} {saveOff : Slice I32}
-    {seen : alloc.vec.Vec Bool} {maps : alloc.vec.Vec mach.MachSafepoint} {valid : Bool}
-    (run : mach.map_safepoints_loop0 low.safepoints consts rawPos webs.web webs.count webBase
-      locs saveOff low.ssa (alloc.vec.Vec.with_capacity _ low.safepoints.len)
+    {seen : alloc.vec.Vec Bool} {maps : alloc.vec.Vec mach.MachSafepoint} {valid elideReds : Bool}
+    {target : Target} {mask : U8}
+    (run : mach.map_safepoints_loop0 low.safepoints target consts rawPos webs.web webs.count webBase
+      locs saveOff mask elideReds low.ssa (alloc.vec.Vec.with_capacity _ low.safepoints.len)
       0#usize true seen = ok (maps, valid)) :
     maps.val.map mach.MachSafepoint.line = low.safepoints.val.map lower_rt.Safepoint.line := by
   unfold mach.map_safepoints_loop0 at run
@@ -138,28 +171,56 @@ private theorem map_loop_lines {low : lower_rt.LowFunction}
       low.safepoints.val.map lower_rt.Safepoint.line)
     ?_ ?_ _ _ ⟨by simp, rfl⟩ run
   · rintro ⟨out, index, flag, seen⟩ next ⟨bounded, copied⟩ step
-    simp only [mach.map_safepoints_loop0.body] at step
+    simp only [mach.map_safepoints_loop0.body, lift, bind_ok] at step
     split at step
     · obtain ⟨entry, read, rest⟩ := (bind_eq_ok _ _ _).mp step
       obtain ⟨inside, selected⟩ := vidx_ok _ _ _ read
-      iterate 4
-        obtain ⟨_, _, rest⟩ := (bind_eq_ok _ _ _).mp rest
-      obtain ⟨⟨nextFlag, nextSeen, roots⟩, _, rest⟩ := (bind_eq_ok _ _ _).mp rest
-      obtain ⟨nextOut, pushed, rest⟩ := (bind_eq_ok _ _ _).mp rest
-      obtain ⟨nextIndex, advanced, rest⟩ := (bind_eq_ok _ _ _).mp rest
-      cases Result.ok_injective rest
-      have successor := add1_ok _ _ advanced
-      refine ⟨by omega, ?_⟩
-      rw [push_ok _ _ _ pushed, List.map_append, copied, successor,
-        List.take_succ_eq_append_getElem inside, List.map_append, ← selected]
-      rfl
+      split at rest
+      all_goals
+        first
+        | change Std.bind (mach.is_cold_safepoint _ _ _ _ _) _ = _ at rest
+        | split at rest
+      all_goals
+        first
+        | change Std.bind (mach.is_cold_safepoint _ _ _ _ _) _ = _ at rest
+        | split at rest
+      all_goals
+        first
+        | change Std.bind (alloc.vec.Vec.push out _) _ = _ at rest
+        | iterate 4
+            obtain ⟨_, _, rest⟩ := (bind_eq_ok _ _ _).mp rest
+      all_goals
+        obtain ⟨nextOut, pushed, rest⟩ := (bind_eq_ok _ _ _).mp rest
+        obtain ⟨nextIndex, advanced, rest⟩ := (bind_eq_ok _ _ _).mp rest
+        cases Result.ok_injective rest
+        have successor := add1_ok _ _ advanced
+        refine ⟨by omega, ?_⟩
+        rw [push_ok _ _ _ pushed, List.map_append, copied, successor,
+          List.take_succ_eq_append_getElem inside, List.map_append, ← selected]
+        rfl
     · cases Result.ok_injective step
   · rintro ⟨out, index, flag, seen⟩ final ⟨bounded, copied⟩ step
-    simp only [mach.map_safepoints_loop0.body] at step
+    simp only [mach.map_safepoints_loop0.body, lift, bind_ok] at step
     split at step
-    · iterate 8
-        obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
-      cases Result.ok_injective step
+    · obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      split at step
+      all_goals
+        first
+        | change Std.bind (mach.is_cold_safepoint _ _ _ _ _) _ = _ at step
+        | split at step
+      all_goals
+        first
+        | change Std.bind (mach.is_cold_safepoint _ _ _ _ _) _ = _ at step
+        | split at step
+      all_goals
+        first
+        | change Std.bind (alloc.vec.Vec.push out _) _ = _ at step
+        | iterate 4
+            obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      all_goals
+        iterate 2
+          obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        cases Result.ok_injective step
     · rename_i outside
       change ¬ index.val < low.safepoints.val.length at outside
       cases Result.ok_injective step
@@ -171,8 +232,9 @@ and a successful conversion admits the frame only within the emitter's limit. -/
 theorem map_safepoints_lines {low : lower_rt.LowFunction}
     {consts : Slice (Option U64)} {rawPos : Slice Bool} {webs : lower_rt.BsWebs} {webBase : U32}
     {locs : alloc.vec.Vec (Option witness.PhysLoc)} {saveOff : Slice I32} {frame : U32}
-    {maps : alloc.vec.Vec mach.MachSafepoint}
-    (run : mach.map_safepoints low consts rawPos webs webBase locs saveOff frame = ok (.Ok maps)) :
+    {maps : alloc.vec.Vec mach.MachSafepoint} {target : Target} {mask : U8} {elideReds : Bool}
+    (run : mach.map_safepoints low target consts rawPos webs webBase locs saveOff frame
+      mask elideReds = ok (.Ok maps)) :
     maps.val.map mach.MachSafepoint.line = low.safepoints.val.map lower_rt.Safepoint.line ∧
       frame ≤ mach.MAX_FRAME_BYTES := by
   simp only [mach.map_safepoints, lift, bind_ok] at run

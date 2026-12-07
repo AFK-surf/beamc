@@ -17,9 +17,10 @@ def machine : mach.PhysMachFunction where
   arity := 0#u16
   nparams := 0#u32
   nrets := 1#u32
-  frame_size := 8#u32
+  frame_size := 0#u32
+  saved_csr_mask := 0#u8
   num_labels := 4#u32
-  ops := vec [.FrameEnter 8#u32, .MovRI 0#u8 383#u64, .FrameExit 8#u32, .Ret, .Trap]
+  ops := vec [.MovRI 0#u8 383#u64, .Ret, .Trap]
   jump_tables := vec []
   safepoints := vec []
   regalloc := answerAssignment

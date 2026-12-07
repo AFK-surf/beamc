@@ -46,9 +46,28 @@ theorem across_phys_clobber {locs : Table} {values : List ssa.ValId}
   subst loc
   exact ⟨_, slot, same⟩
 
-/-- Use the extracted LowerRt classifier and the cached analyses used by
-native selection. A safepoint may save registers itself. The spill guarantee
-applies at a point where production also requests a call-style spill. -/
+/-- Across-call values survive replacement of the register banks when the
+replacement preserves the target's callee-saved registers. -/
+theorem across_phys_call {t : Target} {webs : lower_rt.BsWebs} {locs : Table}
+    {values : List ssa.ValId} (locations : ∀ id ∈ values, CallPreserved t webs locs id)
+    {env : SsaEnv UInt64} {m : PhysMach} (before : PhysLive locs values env m)
+    (gpr fpr : Nat → UInt64)
+    (preserved : ∀ r, mach.is_csr t r = ok true →
+      (physMachClobberRegs m gpr fpr).read (physLocToMachLoc (.Reg r)) =
+        m.read (physLocToMachLoc (.Reg r))) :
+    PhysLive locs values env (physMachClobberRegs m gpr fpr) := by
+  intro id member
+  obtain ⟨loc, assigned, value⟩ := before id member
+  rcases locations id member with ⟨off, atSlot⟩ | ⟨r, atReg, csr, _⟩
+  · have same := Option.some.inj (Option.some.inj (assigned.symm.trans atSlot))
+    subst loc
+    exact ⟨_, atSlot, value⟩
+  · have same := Option.some.inj (Option.some.inj (assigned.symm.trans atReg))
+    subst loc
+    exact ⟨_, atReg, by rw [preserved r csr, value]⟩
+
+/-- At a call-style spill point, the production validator guarantees that
+the checked live values are in spill slots or callee-saved registers. -/
 theorem validated_lower_rt_point {low : BeamcCore.Mach.lower_rt.LowFunction}
     {live : lower_rt.Liveness} {webs : lower_rt.BsWebs} {consts : alloc.vec.Vec (Option U64)}
     {t : Target} {w : witness.FuncRegAllocWitness} {locs : Table}
@@ -60,7 +79,7 @@ theorem validated_lower_rt_point {low : BeamcCore.Mach.lower_rt.LowFunction}
     (atBlock : low.ssa.blocks.val[b.val]? = some body) (atInstr : body.instrs.val[i.val]? = some ins) :
     ∃ detail entry, lower_rt.block_live_detail low.ssa live b = ok detail ∧
       lower_rt.Liveness.live_in live b = ok entry ∧ Noninterfering locs (entry.val ++ body.params.val) ∧
-      InstructionAllocation low.ssa webs locs detail b i ins ∧
+      InstructionAllocation low.ssa webs t locs detail b i ins ∧
       (do
         let lv ← lower_rt.compute_liveness low.ssa
         let ws ← lower_rt.bs_webs_impl low.ssa (some lv)
@@ -74,7 +93,10 @@ theorem validated_lower_rt_point {low : BeamcCore.Mach.lower_rt.LowFunction}
       (lower_rt.instr_forces_spill_w low.ssa webs ins = ok true →
         ∃ across, lower_rt.across_set low.ssa detail b i = ok across ∧
           ∀ (env : SsaEnv UInt64) (m : PhysMach), PhysLive locs across.val env m →
-            ∀ gpr fpr, PhysLive locs across.val env (physMachClobberRegs m gpr fpr)) := by
+            ∀ gpr fpr, (∀ r, mach.is_csr t r = ok true →
+              (physMachClobberRegs m gpr fpr).read (physLocToMachLoc (.Reg r)) =
+                m.read (physLocToMachLoc (.Reg r))) →
+              PhysLive locs across.val env (physMachClobberRegs m gpr fpr)) := by
   obtain ⟨_, _, _, locations, _, blocks⟩ := validate_regalloc_w_sound accepted
   have inside := (List.getElem?_eq_some_iff.mp atBlock).1
   obtain ⟨actual, detail, entry, indexed, computed, liveIn, independent, instructions⟩ :=
@@ -85,8 +107,8 @@ theorem validated_lower_rt_point {low : BeamcCore.Mach.lower_rt.LowFunction}
   refine ⟨detail, entry, computed, liveIn, independent, instruction, ?_, fun _ _ => phys_live_iff_env locations, ?_⟩
   · simp only [liveness, matchedWebs, constants, bind_ok]
   · intro forces
-    obtain ⟨across, crossed, spilled⟩ := instruction.2 forces
-    exact ⟨across, crossed, fun _ _ m gpr fpr => across_phys_clobber spilled m gpr fpr⟩
+    obtain ⟨across, crossed, preserved⟩ := instruction.2 forces
+    exact ⟨across, crossed, fun _ _ before gpr fpr => across_phys_call preserved before gpr fpr⟩
 
 /-- The count used by the LowerRt stack-map scan and the shared classifier used
 by the Mach save-area scan agree at their common instruction. -/
@@ -322,7 +344,7 @@ theorem validated_lower_rt_cold_point {low : BeamcCore.Mach.lower_rt.LowFunction
       locs.val[id.val]? = some (some (.Reg r))) :
     lower_rt.instr_forces_spill_w low.ssa webs ins = ok false ∧
       lower_rt.across_set low.ssa detail b i = ok across ∧
-      InstructionAllocation low.ssa webs locs detail b i ins ∧
+      InstructionAllocation low.ssa webs t locs detail b i ins ∧
       (∀ env m, PhysLive locs across.val env m →
         ColdPhysLive locs across.val saved env (saveLiveRegisters copies m)) ∧
       (∀ env m, ColdPhysLive locs across.val saved env m →
@@ -473,7 +495,7 @@ theorem validated_lower_rt_bif_cmp_point {low : BeamcCore.Mach.lower_rt.LowFunct
     (plan : PartialColdSavePlan locs across.val saved (bifCmpClobbers ri) copies) :
     lower_rt.instr_forces_spill_w low.ssa webs ins = ok false ∧
       lower_rt.across_set low.ssa detail b i = ok across ∧
-      InstructionAllocation low.ssa webs locs detail b i ins ∧
+      InstructionAllocation low.ssa webs t locs detail b i ins ∧
       ∀ env before returned, PhysLive locs across.val env before →
         PreservesOutsideClobbers t w.frame_size (bifCmpClobbers ri) (saveLiveRegisters copies before) returned →
         PhysLive locs across.val env (restoreLiveRegisters copies returned) := by

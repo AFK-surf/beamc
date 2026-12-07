@@ -13,11 +13,11 @@ private theorem cleanup_refines :
     constructor
     · intro branch
       have bound := BeamcProofs.Sim.getSome_lt branch
-      change pc < 5 at bound
+      change pc < 3 at bound
       interval_cases pc <;> cases branch
     · intro cc branch
       have bound := BeamcProofs.Sim.getSome_lt branch
-      change pc < 5 at bound
+      change pc < 3 at bound
       interval_cases pc <;> cases branch
   obtain ⟨_, layout⟩ := dead_labels_layout (remove := fun _ => true)
     (input := rawRows) (output := cleanedRows) (by rfl) (fun label _ pc => unused label pc)

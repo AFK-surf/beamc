@@ -16,7 +16,7 @@ set_option cbv.maxSteps 2500000
 
 def machine : mach.PhysMachFunction :=
   { id := 0#u32, mod_atom := 0#u32, fun_atom := 1#u32, arity := 3#u16
-    nparams := 3#u32, nrets := 1#u32, frame_size := 8#u32, num_labels := 6#u32
+    nparams := 3#u32, nrets := 1#u32, frame_size := 0#u32, saved_csr_mask := 0#u8, num_labels := 6#u32
     ops := vec finalRows (by unfold finalRows; scalar_tac)
     jump_tables := vec [], safepoints := vec []
     regalloc := subtractAssignment, regalloc_source := .Witness, prims := vec [] }
@@ -28,9 +28,9 @@ private theorem frameBound : (8#u32 : U32) ≤ mach.MAX_FRAME_BYTES := by
 private theorem stackAdd :
     subtractAssignment.frame_size + 0#u32 = ok (0#u32 : U32) := by selector_eval
 
-private theorem webMultiply : 32#u32 * webs.count = ok (0#u32 : U32) := by selector_eval
+theorem webMultiply : 32#u32 * webs.count = ok (0#u32 : U32) := by selector_eval
 
-private theorem saturatingZero :
+theorem saturatingZero :
     core.num.U32.saturating_add 0#u32 0#u32 = 0#u32 := by
   conv_lhs => cbv
   rfl
@@ -38,11 +38,15 @@ private theorem saturatingZero :
 private theorem firstRet : Slice.index_usize mach.X86_REGS.rets 0#usize = ok 0#u8 := by selector_eval
 
 private theorem propagateRun :
-    mach.append_propagation raw false 3#u32 0#u8 8#u32 = ok raw := rfl
+    mach.append_propagation mergedOps false 3#u32 0#u8 8#u32 = ok mergedOps := rfl
 
 private theorem omitRun :
-    mach.omit_safepoints raw.deref_mut.1 (vec []) (vec ([] : List U32)).deref =
-      ok (raw.deref_mut.1, vec []) := by
+    mach.omit_safepoints mergedOps.deref_mut.1 (vec []) (vec ([] : List U32)).deref =
+      ok (mergedOps.deref_mut.1, vec []) := by
+  selector_eval
+
+theorem frameOpsRun :
+    mach.finish_frame_ops .LinuxX86_64 0#u32 0#u8 8#u32 mergedOps = ok (0#u32, raw) := by
   selector_eval
 
 private theorem blockCount : UScalar.cast .U32 subtractFunc.blocks.len = 3#u32 := by
@@ -63,15 +67,15 @@ theorem selected_function :
     bind_ok, core.result.Result.Insts.CoreOpsTry.branch]
   change Std.bind (mach.make_plan subtractFunc webs subtractLocs .LinuxX86_64) _ = _
   rw [planRun, bind_ok, phantomRun, bind_ok, recolorRun, bind_ok]
-  change Std.bind (mach.plan_save_area subtractFunc subtractLive plan.consts.deref webs
-    subtractLocs subtractAssignment.frame_size) _ = _
+  change Std.bind (mach.saved_csr_mask_for_locs .LinuxX86_64 subtractLocs) _ = _
+  rw [savedCsrRun, bind_ok, entryRedsRun, bind_ok]
   rw [savesRun, bind_ok]
   change Std.bind (subtractAssignment.frame_size + 0#u32) _ = _
   rw [stackAdd, bind_ok, stackAllocRun, bind_ok]
   simp only [lift, saturatingZero, bind_ok, webMultiply, frameRun, mach.require,
     ite_eq_left (decide_eq_true frameBound)]
-  change Std.bind (mach.map_safepoints ⟨subtractFunc, vec []⟩ plan.consts.deref
-    plan.raw_pos.deref webs 0#u32 subtractLocs initial.save_off.deref 8#u32) _ = _
+  change Std.bind (mach.map_safepoints ⟨subtractFunc, vec []⟩ .LinuxX86_64 plan.consts.deref
+    plan.raw_pos.deref webs 0#u32 subtractLocs initial.save_off.deref 8#u32 0#u8 false) _ = _
   simp only [mapPointsRun, bind_ok, webLocRun,
     mach.reg_info, blockCount, blockLiveRun]
   change Std.bind (mach.emit_function_prologue initial) _ = _
@@ -85,9 +89,11 @@ theorem selected_function :
   simp only [selectBlocksRun, bind_ok, selectedMerge, firstRet, selectedPropagation,
     selectedPropagationLabel, propagateRun, selectedSkipped, selectedRejoin, selectedTables,
     selectedLabels, selectedPrimitives]
-  change Std.bind (mach.omit_safepoints raw.deref_mut.1 (vec [])
+  change Std.bind (mach.omit_safepoints mergedOps.deref_mut.1 (vec [])
     (vec ([] : List U32)).deref) _ = _
   rw [omitRun, bind_ok]
+  change Std.bind (mach.finish_frame_ops .LinuxX86_64 0#u32 0#u8 8#u32 mergedOps) _ = _
+  rw [frameOpsRun, bind_ok]
   change Std.bind (mach.peephole.elide_fallthrough_jmps raw.deref) _ = _
   rw [actual_elision, bind_ok]
   change Std.bind (mach.forward_spill_loads raw.deref mach.X86_REGS

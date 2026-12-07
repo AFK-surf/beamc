@@ -17,10 +17,10 @@ def initial : mach.Sel :=
     cur_b := 0#usize, cur_k := 0#usize, next_block := core.num.U32.MAX
     prims := vec [], jump_tables := vec [], webs, web_base := 0#u32, web_loc := vec []
     bs_bound := none, heap_context := none, leaf_skip := core.num.U32.MAX,
-    elide_leaf := false, rejoin := vec [], compact_cold := false }
+    elide_leaf := false, rejoin := vec [], compact_cold := false, elide_entry_reds := false }
 
 def stackCheckRows : List mach.MachOp :=
-  [.Lea 10#u8 4#u8 (-24)#i32, .Load 11#u8 15#u8 beamc_core.abi.CTX_OFF_STACK_LIMIT,
+  [.Lea 10#u8 4#u8 (-40)#i32, .Load 11#u8 15#u8 beamc_core.abi.CTX_OFF_STACK_LIMIT,
     .CmpRR 10#u8 11#u8, .Jcc .Ult 4#u32, .Label 5#u32]
 
 def prologueRows : List mach.MachOp :=

@@ -272,7 +272,7 @@ theorem select_function_final_refines
       safepoints.len = count → FunctionPostprocess s selected merged safepoints out →
       ∃ pcMap last, FinalLayout merged.val out.ops.val pcMap ∧
         Star (functionLTS s.target s.ri.sp merged.val) m [] last ∧
-        merged.val[last.pc]? = some (.FrameExit s.frame) ∧
+        merged.val[last.pc]? = some (.FrameExit out.frame_size) ∧
         merged.val[last.pc + 1]? = some .Ret ∧ Q last.regs last.mem) :
     ∃ last, Star (functionLTS target ri.sp out.ops.val) m [] last ∧
       out.ops.val[last.pc]? = some (.FrameExit out.frame_size) ∧
@@ -286,9 +286,8 @@ theorem select_function_final_refines
   obtain ⟨replay, exitAt, retAt, regs, mem⟩ := final_layout_returns layout entry trace exitAt retAt
   have riAt := Result.ok_injective (actualRegs.symm.trans registers)
   rw [targetAt, riAt] at replay
-  refine ⟨rawLast.goto (pcMap rawLast.pc), replay, ?_, retAt, ?_⟩
-  · simpa only [post.frame] using exitAt
-  · rw [regs, mem]
-    exact result
+  refine ⟨rawLast.goto (pcMap rawLast.pc), replay, exitAt, retAt, ?_⟩
+  rw [regs, mem]
+  exact result
 
 end BeamcProofs.Mach.SelectRefinement

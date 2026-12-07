@@ -120,6 +120,21 @@ def project(generated, opt_dir, dest_file, namespace, allow_changed):
         "\n".join(line.rstrip() for line in parsed[idx][0].rstrip().splitlines())
         for idx in sorted(kept_indices)
     ]
+    if allow_changed:
+        # Keep the BsmExt proof-facing names when their bodies move into Opt.
+        aliases = sorted(
+            name.removeprefix("opt.bsm.")
+            for idx, (_, declared) in enumerate(parsed)
+            if idx not in kept_indices
+            for name in declared
+            if name.startswith("opt.bsm.")
+        )
+        if aliases:
+            kept.append(
+                "namespace opt.bsm\n\n"
+                "export BeamcCore.Opt.opt.bsm (\n  " + "\n  ".join(aliases)
+                + ")\n\nend opt.bsm"
+            )
 
     # Replace generated Types/FunsExternal imports with canonical BeamcCore.Opt.Funs.
     lines = []

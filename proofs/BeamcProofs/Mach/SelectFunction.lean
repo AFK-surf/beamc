@@ -349,25 +349,34 @@ theorem relocate_mach_trace {raw final before after body cold : List mach.MachOp
     obtain ⟨rest, endBound⟩ := ih deeper
     exact ⟨.step ⟨hs.1, step⟩ rest, endBound⟩
 
+/-- The frame decision uses the same content budget and CSR mask as selection. -/
+def finishSelectedFrame (s : mach.Sel) (mask : U8) (ops : alloc.vec.Vec mach.MachOp) :
+    Result (U32 × alloc.vec.Vec mach.MachOp) := do
+  let webBytes ← 32#u32 * s.webs.count
+  let content := core.num.U32.saturating_add s.web_base webBytes
+  mach.finish_frame_ops s.target content mask s.frame ops
+
 /-- The actual post-selection passes consume the merged operation stream
     and produce the operations and physical metadata returned by selection. -/
 structure FunctionPostprocess (s selected : mach.Sel) (merged : alloc.vec.Vec mach.MachOp)
     (safepoints : alloc.vec.Vec mach.MachSafepoint) (out : mach.PhysMachFunction) : Prop where
+  savedMask : mach.saved_csr_mask_for_locs s.target s.locs = ok out.saved_csr_mask
   stages : ∃ (ret : U8) (propagated : alloc.vec.Vec mach.MachOp)
-      (renumbered : Slice mach.MachOp) (pruned forwarded cleaned : alloc.vec.Vec mach.MachOp)
+      (renumbered : Slice mach.MachOp) (framed pruned forwarded cleaned : alloc.vec.Vec mach.MachOp)
       (tables : Slice mach.JumpTable) (labels : U32),
     s.ri.rets.index_usize 0#usize = ok ret ∧
     mach.append_propagation merged selected.propagate_used selected.propagate ret s.frame = ok propagated ∧
     mach.omit_safepoints propagated.deref_mut.1 safepoints selected.skipped_safepoints.deref =
       ok (renumbered, out.safepoints) ∧
-    mach.peephole.elide_fallthrough_jmps (propagated.deref_mut.2 renumbered).deref = ok pruned ∧
+    finishSelectedFrame s out.saved_csr_mask (propagated.deref_mut.2 renumbered) =
+      ok (out.frame_size, framed) ∧
+    mach.peephole.elide_fallthrough_jmps framed.deref = ok pruned ∧
     mach.forward_spill_loads pruned.deref s.ri selected.rejoin.deref selected.next_label
       selected.jump_tables.deref = ok forwarded ∧
     mach.peephole.run forwarded.deref selected.jump_tables.deref_mut.1 selected.next_label s.ri s.target =
       ok (cleaned, tables, labels) ∧
     mach.target_barriers s.target cleaned = ok out.ops ∧
     out.jump_tables = selected.jump_tables.deref_mut.2 tables ∧ out.num_labels = labels
-  frame : out.frame_size = s.frame
 
 private def initValue {α : Type} (result : core.result.Result α BeamcCore.Opt.CompileError) : Result α :=
   match result with
@@ -392,17 +401,20 @@ def selectFunctionInit (p : lower_rt.LowProgram) (i : Usize) (target : Target)
   let recolored ← mach.recolor low.ssa live webs target w locs phantom.deref
   let finalWitness := recolored.1
   let finalLocs := recolored.2
-  let saves ← mach.plan_save_area low.ssa live plan.consts.deref webs finalLocs finalWitness.frame_size
+  let savedMask ← mach.saved_csr_mask_for_locs target finalLocs
+  let elideReds ← mach.can_elide_entry_reds low.ssa plan.consts.deref
+  let saves ← mach.plan_save_area low.ssa live plan.consts.deref webs target
+    finalLocs finalWitness.frame_size elideReds
   let saveOff := saves.1
   let stackBase ← finalWitness.frame_size + saves.2
   let allocBytes ← mach.stack_alloc_bytes low.ssa
   let webBase ← lift (core.num.U32.saturating_add stackBase allocBytes)
   let webBytes ← 32#u32 * webs.count
   let content ← lift (core.num.U32.saturating_add webBase webBytes)
-  let frame ← mach.frame_size_for target content
+  let frame ← mach.frame_size_for_csr target content savedMask
   if frame ≤ mach.MAX_FRAME_BYTES then
-    let mapped ← mach.map_safepoints low plan.consts.deref plan.raw_pos.deref
-      webs webBase finalLocs saveOff.deref frame
+    let mapped ← mach.map_safepoints low target plan.consts.deref plan.raw_pos.deref
+      webs webBase finalLocs saveOff.deref frame savedMask elideReds
     let safepoints ← initValue mapped
     let webLoc ← mach.web_locations webs finalLocs low.ssa.val_types.len
     let ri ← mach.reg_info target
@@ -419,7 +431,7 @@ def selectFunctionInit (p : lower_rt.LowProgram) (i : Usize) (target : Target)
         prims := alloc.vec.Vec.new _, jump_tables := alloc.vec.Vec.new _
         webs, web_base := webBase, web_loc := webLoc, bs_bound := none, heap_context := none
         leaf_skip := core.num.U32.MAX, elide_leaf := false, rejoin := alloc.vec.Vec.new _
-        compact_cold := compact }
+        compact_cold := compact, elide_entry_reds := elideReds }
     ok (s, live, offsets.deref, safepoints)
   else fail .panic
 
@@ -457,6 +469,8 @@ theorem select_function_stages
     obtain ⟨plan, planAt, run⟩ := (bind_eq_ok _ _ _).mp run
     obtain ⟨phantom, phantomAt, run⟩ := (bind_eq_ok _ _ _).mp run
     obtain ⟨⟨w', locs'⟩, recolorAt, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨savedMask, savedMaskAt, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨elideReds, elideRedsAt, run⟩ := (bind_eq_ok _ _ _).mp run
     obtain ⟨⟨saveOff, saveBytes⟩, saveAt, run⟩ := (bind_eq_ok _ _ _).mp run
     obtain ⟨stackBase, stackAt, run⟩ := (bind_eq_ok _ _ _).mp run
     obtain ⟨allocBytes, allocAt, run⟩ := (bind_eq_ok _ _ _).mp run
@@ -518,6 +532,7 @@ theorem select_function_stages
             obtain ⟨ret, retAt, run⟩ := (bind_eq_ok _ _ _).mp run
             obtain ⟨propagated, propagateRun, run⟩ := (bind_eq_ok _ _ _).mp run
             obtain ⟨⟨renumbered, retained⟩, renumberRun, run⟩ := (bind_eq_ok _ _ _).mp run
+            obtain ⟨⟨finalFrame, framed⟩, frameRun, run⟩ := (bind_eq_ok _ _ _).mp run
             obtain ⟨pruned, pruneRun, run⟩ := (bind_eq_ok _ _ _).mp run
             obtain ⟨forwarded, forwardRun, run⟩ := (bind_eq_ok _ _ _).mp run
             obtain ⟨⟨cleaned, tables, labels⟩, peepholeRun, run⟩ := (bind_eq_ok _ _ _).mp run
@@ -526,12 +541,14 @@ theorem select_function_stages
             refine ⟨_, prologue, selected, growStart, mapped.len, live, offsets.deref, merged, mapped,
               ?_, regsAt, rfl, rfl, rfl, rfl, rfl, frameBound, into, blocks, merge, rfl, ?_⟩
             · simp only [selectFunctionInit, initValue, lowAt, liveAt, websAt, allocationAt, bind_ok,
-                planAt, phantomAt, recolorAt, saveAt, stackAt, allocAt, lift, webBytesAt, frameAt,
+                planAt, phantomAt, recolorAt, savedMaskAt, elideRedsAt, saveAt, stackAt, allocAt, lift, webBytesAt, frameAt,
                 ite_eq_left frameBound, safepointsAt, webLocAt, regsAt, detAt, offsetsAt]
             · rw [← physical]
-              exact ⟨⟨ret, propagated, renumbered, pruned, forwarded, cleaned, tables, labels,
-                retAt, propagateRun, renumberRun, pruneRun, forwardRun, peepholeRun, barriersRun,
-                rfl, rfl⟩, rfl⟩
+              refine ⟨savedMaskAt, ret, propagated, renumbered, framed, pruned, forwarded, cleaned,
+                tables, labels, retAt, propagateRun, renumberRun, ?_, pruneRun, forwardRun,
+                peepholeRun, barriersRun, rfl, rfl⟩
+              simpa only [finishSelectedFrame, webBytesAt, bind_ok, alloc.vec.Vec.deref_mut]
+                using frameRun
 
 /-- A successful production prologue, ordered block selection, and merge run
     from PC zero along a source CFG path to its return. The hot path either

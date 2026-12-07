@@ -30,15 +30,16 @@ inductive abi.GcRootKind where
 | BinaryMatchBase : abi.GcRootKind
 
 /-- [beamc_core::abi::GcLocKind]
-    Source: 'crates/beamc-core/src/abi.rs', lines 201:0-204:1
+    Source: 'crates/beamc-core/src/abi.rs', lines 201:0-208:1
     Visibility: public -/
 @[discriminant u8]
 inductive abi.GcLocKind where
 | PhysReg : abi.GcLocKind
 | StackSlot : abi.GcLocKind
+| SavedCsrMask : abi.GcLocKind
 
 /-- [beamc_core::abi::StackMapRoot]
-    Source: 'crates/beamc-core/src/abi.rs', lines 207:0-211:1
+    Source: 'crates/beamc-core/src/abi.rs', lines 211:0-215:1
     Visibility: public -/
 structure abi.StackMapRoot where
   loc_kind : abi.GcLocKind
@@ -46,7 +47,7 @@ structure abi.StackMapRoot where
   reg_or_slot : Std.I16
 
 /-- [beamc_core::abi::StackMapEntry]
-    Source: 'crates/beamc-core/src/abi.rs', lines 214:0-218:1
+    Source: 'crates/beamc-core/src/abi.rs', lines 218:0-222:1
     Visibility: public -/
 structure abi.StackMapEntry where
   pc_offset : Std.U32
@@ -54,7 +55,7 @@ structure abi.StackMapEntry where
   roots : alloc.vec.Vec abi.StackMapRoot
 
 /-- [beamc_core::abi::PclnEntry]
-    Source: 'crates/beamc-core/src/abi.rs', lines 221:0-228:1
+    Source: 'crates/beamc-core/src/abi.rs', lines 225:0-232:1
     Visibility: public -/
 structure abi.PclnEntry where
   pc_offset : Std.U32
@@ -65,7 +66,7 @@ structure abi.PclnEntry where
   inline_parent : Std.I32
 
 /-- [beamc_core::mach::RegInfo]
-    Source: 'crates/beamc-core/src/mach.rs', lines 453:0-475:1
+    Source: 'crates/beamc-core/src/mach.rs', lines 456:0-478:1
     Visibility: public -/
 structure mach.RegInfo where
   alloc : Slice Std.U8

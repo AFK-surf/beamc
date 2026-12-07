@@ -92,6 +92,10 @@ theorem overflow_locations (regs : RegInfo) (index : Usize) :
       simp (config := { failIfUnchanged := false }) (disch := scalar_tac) only [castSmall] at *
       scalar_tac
 
+private theorem countOnesZero : core.num.U8.count_ones 0#u8 = ok 0#u32 := by rfl
+
+private theorem zeroCsrBytes : (0#u32 : U32) * 8#u32 = ok (0#u32 : U32) := by rfl
+
 /-- AArch64 reserves at least 16 bytes beyond the frame contents. -/
 theorem a64_frame_size_for_spec (target : Target) (content : U32)
     (arch : target ≠ .LinuxX86_64) (fits : content.val + 31 ≤ U32.max) :
@@ -100,7 +104,8 @@ theorem a64_frame_size_for_spec (target : Target) (content : U32)
   cases target
   · exact (arch rfl).elim
   all_goals
-    simp only [mach.frame_size_for]
+    simp only [mach.frame_size_for, mach.frame_size_for_csr, countOnesZero, zeroCsrBytes,
+      bind_ok, ite_true]
     step*
     omega
 
@@ -108,7 +113,9 @@ theorem frame_size_for_spec (target : Target) (content : U32)
     (fits : content.val + 31 ≤ U32.max) :
     mach.frame_size_for target content ⦃ frame =>
       content.val ≤ frame.val ∧ frame.val % 16 = frameAlignment target ⦄ := by
-  cases target <;> simp only [mach.frame_size_for, frameAlignment] <;> step*
+  cases target <;>
+    simp only [mach.frame_size_for, mach.frame_size_for_csr, countOnesZero, zeroCsrBytes,
+      bind_ok, ite_true, frameAlignment] <;> step*
   all_goals omega
 
 /-- The production frame covers the spill, save, stack object and match-state areas. -/

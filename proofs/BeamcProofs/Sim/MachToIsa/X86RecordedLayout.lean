@@ -129,7 +129,7 @@ theorem x86_emit_ops_recorded (e0 : Em) (ops : Slice mach.MachOp)
   let st0 : OpsState :=
     { labels := labels, fix_pos := alloc.vec.Vec.new _, fix_label := alloc.vec.Vec.new _,
       sp_pcs := sps, relocs := alloc.vec.Vec.new _,
-      func_fixups := alloc.vec.Vec.new _, sym_fixups := alloc.vec.Vec.new _, bad := false }
+      func_fixups := alloc.vec.Vec.new _, sym_fixups := alloc.vec.Vec.new _, saved_csr_mask := 0#u8, bad := false }
   have hlabelInit : st0.labels.val.length = numLabels.val := hlen
   have hcost : ops.val.length ≤ U32.max := by omega
   obtain ⟨e1, st, he1, hprefix, recorded⟩ := emit_recorded_loop e0 st0 ops pb hf

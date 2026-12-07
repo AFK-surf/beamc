@@ -45,11 +45,11 @@ theorem selectedLabels : selected.next_label = 6#u32 := congrArg BlockOutput.lab
 theorem selectedPrimitives : selected.prims = vec [] := congrArg BlockOutput.primitives readSelected
 
 theorem mergedRun :
-    mach.merge_function_ops 8#u32 0#usize blockOutput.hot blockOutput.cold = ok raw := by
+    mach.merge_function_ops 8#u32 0#usize blockOutput.hot blockOutput.cold = ok mergedOps := by
   selector_eval
 
 theorem selectedMerge :
-    mach.merge_function_ops 8#u32 0#usize selected.ops selected.cold = ok raw := by
+    mach.merge_function_ops 8#u32 0#usize selected.ops selected.cold = ok mergedOps := by
   rw [selectedOps, selectedCold]
   exact mergedRun
 

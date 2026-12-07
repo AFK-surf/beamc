@@ -710,11 +710,11 @@ fn extract_keys_32(
     let mut all_i32 = true;
     let mut i = 0;
     while i < cases.len() {
-        let case = &cases[i];
+        let case_key = cases[i].key;
         let bits = match raw {
             Some(range) => {
-                switch_key_bits(SwitchKind::Exact, case.key)?;
-                match case.key {
+                switch_key_bits(SwitchKind::Exact, case_key)?;
+                match case_key {
                     SwitchKey::Small(value) if value >= range.min && value <= range.max => {
                         value as u64
                     }
@@ -724,15 +724,11 @@ fn extract_keys_32(
                     }
                 }
             }
-            None => switch_key_bits(kind, case.key)?,
+            None => switch_key_bits(kind, case_key)?,
         };
-        if bits > u32::MAX as u64 {
-            all_u32 = false;
-        }
+        all_u32 &= bits <= u32::MAX as u64;
         let sbits = bits as i64;
-        if sbits < i32::MIN as i64 || sbits > i32::MAX as i64 {
-            all_i32 = false;
-        }
+        all_i32 &= sbits as i32 as i64 == sbits;
         raw_bits.push((bits, i));
         i += 1;
     }
@@ -821,32 +817,108 @@ fn select_val_kind(values: &[u64]) -> SwitchValKind {
     }
 }
 
+fn const_return_instrs(instrs: &[SsaInstr]) -> bool {
+    let mut valid = true;
+    let mut i = 0;
+    while valid && i < instrs.len() {
+        valid = matches!(
+            instrs[i],
+            SsaInstr::ConstSmall { .. } | SsaInstr::ConstAtom { .. } | SsaInstr::ConstNil { .. }
+        );
+        i += 1;
+    }
+    valid
+}
+
 /// If `target` is a pure side-effect-free block returning a single non-F64 compile-time
 /// constant, return its 64-bit representation.
-fn const_return_value(s: &Sel, target: BlockId) -> Option<u64> {
-    let blk = &s.f.blocks[target.0 as usize];
-    if !blk.params.is_empty() {
+fn const_return_value(f: &SsaFunction, consts: &[Option<u64>], target: BlockId) -> Option<u64> {
+    let blk = &f.blocks[target.0 as usize];
+    if !blk.params.is_empty() || !const_return_instrs(&blk.instrs) {
         return None;
-    }
-    let mut i = 0;
-    while i < blk.instrs.len() {
-        if !matches!(
-            blk.instrs[i],
-            SsaInstr::ConstSmall { .. } | SsaInstr::ConstAtom { .. } | SsaInstr::ConstNil { .. }
-        ) {
-            return None;
-        }
-        i += 1;
     }
     let SsaTerm::Return(vals) = &blk.term else { return None };
     if vals.len() != 1 {
         return None;
     }
     let v = vals[0];
-    if s.f.val_types[v.0 as usize] == ValType::F64 {
+    if f.val_types[v.0 as usize] == ValType::F64 {
         return None;
     }
-    s.plan.consts[v.0 as usize]
+    consts[v.0 as usize]
+}
+
+fn return_table_values(
+    f: &SsaFunction,
+    consts: &[Option<u64>],
+    pairs: &[KeyIdx],
+    cases: &[SwitchCase],
+) -> Option<Vec<u64>> {
+    if f.ret_types.len() != 1 || f.ret_types[0] == ValType::F64 {
+        return None;
+    }
+    let mut values = Vec::with_capacity(pairs.len());
+    let mut i = 0;
+    while i < pairs.len() {
+        let index = pairs[i].idx;
+        if !cases[index].args.is_empty() {
+            break;
+        }
+        let Some(value) = const_return_value(f, consts, cases[index].target) else { break };
+        values.push(value);
+        i += 1;
+    }
+    if i == pairs.len() { Some(values) } else { None }
+}
+
+fn join_table_value(
+    f: &SsaFunction,
+    consts: &[Option<u64>],
+    case: &SwitchCase,
+    target: BlockId,
+) -> Option<u64> {
+    if case.target != target || case.args.len() != 1 {
+        return None;
+    }
+    let arg = case.args[0].0 as usize;
+    if f.val_types[arg] == ValType::F64 {
+        return None;
+    }
+    consts[arg]
+}
+
+fn join_table_values(
+    f: &SsaFunction,
+    consts: &[Option<u64>],
+    pairs: &[KeyIdx],
+    cases: &[SwitchCase],
+) -> Option<(BlockId, ValId, Vec<u64>)> {
+    let first_case = &cases[pairs[0].idx];
+    let target = first_case.target;
+    let blk = &f.blocks[target.0 as usize];
+    if first_case.args.len() != 1 || blk.params.len() != 1 {
+        return None;
+    }
+    let param = blk.params[0];
+    if f.val_types[param.0 as usize] == ValType::F64 {
+        return None;
+    }
+
+    let mut values = Vec::with_capacity(pairs.len());
+    let mut i = 0;
+    while i < pairs.len() {
+        let Some(value) = join_table_value(f, consts, &cases[pairs[i].idx], target) else { break };
+        values.push(value);
+        i += 1;
+    }
+    if i == pairs.len() { Some((target, param, values)) } else { None }
+}
+
+fn emit_table_key(s: &mut Sel, key: u8) {
+    let scratch = s.ri.s1;
+    if key != scratch {
+        emit(s, MachOp::MovRR { dst: scratch, src: key });
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -860,74 +932,16 @@ fn try_value_table(
     default: BlockId,
     default_args: &[ValId],
 ) -> Result<bool, CompileError> {
-    // Mode A: every case branches with empty args to a pure constant-return block.
-    let mut mode_a_vals: Vec<u64> = Vec::with_capacity(pairs.len());
-    let mut mode_a_ok = s.f.ret_types.len() == 1 && s.f.ret_types[0] != ValType::F64;
-    if mode_a_ok {
-        let mut i = 0;
-        while i < pairs.len() {
-            let case = &cases[pairs[i].idx];
-            if !case.args.is_empty() {
-                mode_a_ok = false;
-                break;
-            }
-            match const_return_value(s, case.target) {
-                Some(v) => mode_a_vals.push(v),
-                None => {
-                    mode_a_ok = false;
-                    break;
-                }
-            }
-            i += 1;
+    // Prefer pure constant-return blocks before looking for a shared join.
+    let (join, values) = match return_table_values(s.f, &s.plan.consts, pairs, cases) {
+        Some(values) => (None, values),
+        None => {
+            let Some((target, param, values)) = join_table_values(s.f, &s.plan.consts, pairs, cases) else {
+                return Ok(false);
+            };
+            (Some((target, param)), values)
         }
-    }
-
-    // Mode B: every case branches to the same join block with a single constant non-F64 arg.
-    let mut mode_b_target = BlockId(0);
-    let mut mode_b_param = ValId(0);
-    let mut mode_b_vals: Vec<u64> = Vec::new();
-    let mut mode_b_ok = false;
-    if !mode_a_ok {
-        let first_case = &cases[pairs[0].idx];
-        let target = first_case.target;
-        let blk = &s.f.blocks[target.0 as usize];
-        if first_case.args.len() == 1
-            && blk.params.len() == 1
-            && s.f.val_types[blk.params[0].0 as usize] != ValType::F64
-        {
-            mode_b_target = target;
-            mode_b_param = blk.params[0];
-            mode_b_vals = Vec::with_capacity(pairs.len());
-            mode_b_ok = true;
-            let mut i = 0;
-            while i < pairs.len() {
-                let case = &cases[pairs[i].idx];
-                if case.target != target || case.args.len() != 1 {
-                    mode_b_ok = false;
-                    break;
-                }
-                let arg = case.args[0];
-                if s.f.val_types[arg.0 as usize] == ValType::F64 {
-                    mode_b_ok = false;
-                    break;
-                }
-                match s.plan.consts[arg.0 as usize] {
-                    Some(v) => mode_b_vals.push(v),
-                    None => {
-                        mode_b_ok = false;
-                        break;
-                    }
-                }
-                i += 1;
-            }
-        }
-    }
-
-    if !mode_a_ok && !mode_b_ok {
-        return Ok(false);
-    }
-
-    let values = if mode_a_ok { mode_a_vals } else { mode_b_vals };
+    };
     let val_kind = select_val_kind(&values);
     let mut keys: Vec<u32> = Vec::with_capacity(pairs.len());
     let mut i = 0;
@@ -938,9 +952,7 @@ fn try_value_table(
 
     let default_label = switch_edge(s, default, default_args)?;
     emit_key_range_check(s, key, raw, signed, default_label);
-    if key != s.ri.s1 {
-        emit(s, MachOp::MovRR { dst: s.ri.s1, src: key });
-    }
+    emit_table_key(s, key);
     let dispatch = new_label(s);
     let hit = new_label(s);
     emit(s, MachOp::Label(dispatch));
@@ -948,14 +960,14 @@ fn try_value_table(
 
     // Emit the shared hit epilogue / join right after dispatch.
     emit(s, MachOp::Label(hit));
-    if mode_a_ok {
+    if let Some((target, param)) = join {
+        put(s, param, s.ri.s0)?;
+        emit(s, MachOp::Jmp { label: target.0 });
+    } else {
         let ret0 = s.ri.rets[0];
         emit(s, MachOp::MovRR { dst: ret0, src: s.ri.s0 });
         emit(s, MachOp::FrameExit { frame: s.frame });
         emit(s, MachOp::Ret);
-    } else {
-        put(s, mode_b_param, s.ri.s0)?;
-        emit(s, MachOp::Jmp { label: mode_b_target.0 });
     }
 
     s.jump_tables.push(JumpTable {
@@ -963,9 +975,43 @@ fn try_value_table(
         kind: SwitchTableKind::Value { signed, val_kind },
         keys,
         values,
-        targets: alloc::vec![hit, default_label],
+        targets: [hit, default_label].to_vec(),
     });
     Ok(true)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn bsearch_table_entries(
+    output: &mut MachEmission,
+    f: &SsaFunction,
+    locs: &[Option<PhysLoc>],
+    consts: &[Option<u64>],
+    skip_def: &[bool],
+    regs: MoveRegs,
+    pairs: &[KeyIdx],
+    cases: &[SwitchCase],
+) -> Result<(Vec<u32>, Vec<u32>), CompileError> {
+    let mut keys = Vec::with_capacity(pairs.len());
+    let mut targets = Vec::with_capacity(pairs.len() + 1);
+    let mut failure = None;
+    let mut i = 0;
+    while i < pairs.len() {
+        let pair = pairs[i];
+        keys.push(pair.key);
+        let inputs = EdgeInputs { f, locs, consts, skip_def, regs };
+        match switch_output_edge(output, inputs, &cases[pair.idx]) {
+            Ok(label) => targets.push(label),
+            Err(error) => {
+                failure = Some(error);
+                break;
+            }
+        }
+        i += 1;
+    }
+    if let Some(error) = failure {
+        return Err(error);
+    }
+    Ok((keys, targets))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -985,37 +1031,15 @@ fn try_bsearch_table(
 
     let default_label = switch_edge(s, default, default_args)?;
     emit_key_range_check(s, key, raw, signed, default_label);
-    if key != s.ri.s1 {
-        emit(s, MachOp::MovRR { dst: s.ri.s1, src: key });
-    }
+    emit_table_key(s, key);
 
-    let mut keys: Vec<u32> = Vec::with_capacity(pairs.len());
-    let mut targets: Vec<u32> = Vec::with_capacity(pairs.len() + 1);
     let mut output = take_emission(s);
-    let mut failure = None;
-    let mut i = 0;
-    while i < pairs.len() {
-        keys.push(pairs[i].key);
-        let inputs = EdgeInputs {
-            f: s.f,
-            locs: &s.locs,
-            consts: &s.plan.consts,
-            skip_def: &s.plan.skip_def,
-            regs: MoveRegs::new(&s.ri),
-        };
-        match switch_output_edge(&mut output, inputs, &cases[pairs[i].idx]) {
-            Ok(label) => targets.push(label),
-            Err(error) => {
-                failure = Some(error);
-                break;
-            }
-        }
-        i += 1;
-    }
+    let result = bsearch_table_entries(
+        &mut output, s.f, &s.locs, &s.plan.consts, &s.plan.skip_def,
+        MoveRegs::new(&s.ri), pairs, cases,
+    );
     restore_emission(s, output);
-    if let Some(error) = failure {
-        return Err(error);
-    }
+    let (keys, mut targets) = result?;
     targets.push(default_label);
 
     let dispatch = new_label(s);

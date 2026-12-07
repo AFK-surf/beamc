@@ -10,9 +10,9 @@ open BeamcProofs.Sim (MState LabelAt)
 open BeamcProofs.Spec.Mach (Star)
 
 private theorem labelLocations {label : U32} {pc : Nat} (atLabel : LabelAt rawRows label pc) :
-    (pc = 3 ∧ label = 0#u32) ∨ (pc = 6 ∧ label = 2#u32) ∨ (pc = 9 ∧ label = 1#u32) := by
+    (pc = 2 ∧ label = 0#u32) ∨ (pc = 5 ∧ label = 2#u32) ∨ (pc = 7 ∧ label = 1#u32) := by
   have bound := BeamcProofs.Sim.getSome_lt atLabel
-  change pc < 13 at bound
+  change pc < 10 at bound
   interval_cases pc <;> simp [LabelAt, rawRows] at atLabel ⊢ <;> exact atLabel.symm
 
 private theorem uniqueLabels (label : U32) (i j : Nat)
@@ -29,11 +29,11 @@ private theorem removedUnused (label : U32) (removed : removeLabel label = true)
   constructor
   · intro found
     have bound := BeamcProofs.Sim.getSome_lt found
-    change pc < 13 at bound
+    change pc < 10 at bound
     interval_cases pc <;> cases found
   · intro cc found
     have bound := BeamcProofs.Sim.getSome_lt found
-    change pc < 13 at bound
+    change pc < 10 at bound
     interval_cases pc <;> simp [rawRows] at found
     have same : label = 1#u32 := found.2.symm
     subst label
@@ -48,16 +48,16 @@ theorem select_branch_from_entry (m : MState) (entry : m.pc = 0) :
     ∃ finish, Star (functionLTS .LinuxX86_64 stackRegister machine.ops.val) m [] finish ∧
       machine.ops.val[finish.pc]? = some .Ret ∧ finish.regs 0 = resultValue m ∧ finish.mem = m.mem := by
   refine ⟨selected_function, ?_⟩
-  apply select_function_cfg_refines entry selected_function (ri := mach.X86_REGS) rfl
+  apply select_function_cfg_return_refines entry selected_function (ri := mach.X86_REGS) rfl
     (Q := fun last => last.regs 0 = resultValue m ∧ last.mem = m.mem)
   · rintro a b agree ⟨value, memory⟩
     exact ⟨(agree.2 0 (AbiExitRegister.firstReturn _ _)).trans value, agree.1.trans memory⟩
   · intro s start selected grow count live starts merged points init abi _ targetAt
       _ _ _ _ prologueAt blocks merge pointCount post
     have registers : s.ri = mach.X86_REGS := Result.ok_injective abi.symm
-    have frameSize : s.frame = frame := post.frame.symm
+    have initialAt : s = initial := congrArg Prod.fst (Result.ok_injective (init.symm.trans initRun))
     have actual := selected_rows init prologueAt blocks merge pointCount
-    have mergeAt : merged = raw := congrArg PostInput.ops actual
+    have mergeAt : merged = mergedOps := congrArg PostInput.ops actual
     have noPropagation : selected.propagate_used = false := congrArg PostInput.propagation actual
     have noSkipped : selected.skipped_safepoints.val = [] := congrArg PostInput.skipped actual
     have rejoin : selected.rejoin = vec ([] : List (U32 × U64)) := congrArg PostInput.rejoin actual
@@ -66,6 +66,11 @@ theorem select_branch_from_entry (m : MState) (entry : m.pc = 0) :
     have tableRead : selected.jump_tables.deref = tables := by rw [tableVec]; rfl
     have tableMut : selected.jump_tables.deref_mut.1 = tables := by rw [tableVec]; rfl
     subst merged
+    have frameAt : finishSelectedFrame s machine.saved_csr_mask mergedOps =
+        ok (machine.frame_size, raw) := by
+      rw [initialAt]
+      simpa only [finishSelectedFrame, initial, machine, webMultiply, bind_ok, saturatingZero]
+        using frameOpsRun
     have forward : mach.forward_spill_loads raw.deref s.ri selected.rejoin.deref selected.next_label
         selected.jump_tables.deref = ok raw := by
       rw [registers, rejoin, numLabels, tableRead]
@@ -75,9 +80,12 @@ theorem select_branch_from_entry (m : MState) (entry : m.pc = 0) :
       rw [registers, targetAt, numLabels, tableMut]
       exact actual_peephole
     obtain ⟨_, layout⟩ := post.layout_of_label_cleanup (remove := removeLabel)
-      noPropagation noSkipped uniqueLabels actual_elision forward rfl peephole rfl removedUnused
-    obtain ⟨last, trace, atExit, atRet, value⟩ := raw_entry m entry
-    rw [targetAt, registers, frameSize]
-    exact ⟨last, layout.toCfgRefines, trace, atExit, atRet, value⟩
+      noPropagation noSkipped frameAt uniqueLabels actual_elision forward rfl peephole rfl removedUnused
+    obtain ⟨last, trace, atRet, value⟩ := raw_entry m entry
+    refine ⟨raw, last, frameAt, ?_, ?_, atRet, value⟩
+    · rw [targetAt, registers]
+      exact layout.toCfgRefines
+    · rw [targetAt, registers]
+      exact trace
 
 end BeamcProofs.Mach.SelectRefinement.BranchWitness

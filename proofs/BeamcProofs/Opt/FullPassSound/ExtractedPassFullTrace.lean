@@ -230,7 +230,7 @@ theorem bsm_infinite {World : Type} (runtime : Runtime World)
       obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
       obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
       cases Result.ok_injective step
-      rcases Bsm.hoist_one edit with ⟨_, rfl, _⟩ | ⟨_, ⟨out⟩⟩
+      rcases Bsm.hoist_one_ext edit with ⟨_, rfl, _⟩ | ⟨_, _, out, _, _⟩
       · exact prior
       · obtain ⟨linked⟩ := link out
         exact infinite_refines_trans (bsm_hoist_infinite linked) prior

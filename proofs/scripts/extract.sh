@@ -23,7 +23,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 REPO="$(cd "$HERE/.." && pwd)"
 CRATE="$REPO/crates/beamc-core"
 DEPS="$HERE/.deps"
-WORK="$HERE/.extract"
+WORK="$HERE/.lake/extract"
 
 CHECK=0
 SLICES=()
@@ -250,7 +250,7 @@ slice_aeneas_flags() {
 # Slices that commit hand-written external models (see the header).
 slice_externals() {
   case "$1" in
-    beam|opt) return 0 ;;
+    beam|encode|opt) return 0 ;;
     *) return 1 ;;
   esac
 }
@@ -610,6 +610,12 @@ for s in "${SLICES[@]}"; do
   if [ "$s" = opt ]; then
     cp "$dst/StagesExternal.lean" "$out/BeamcCore/$dir/StagesExternal.lean"
     extract_opt_stages "$out/BeamcCore/$dir" "$out/BeamcCore/$dir"
+    # These modules have their own slices and must survive an Opt-only regeneration.
+    for extension in RegCheckExt.lean BsmExt.lean; do
+      if [ -f "$dst/$extension" ]; then
+        cp "$dst/$extension" "$out/BeamcCore/$dir/$extension"
+      fi
+    done
   fi
   t1=$(date +%s.%N)
   if [ "$CHECK" -eq 1 ]; then

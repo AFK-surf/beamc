@@ -20,7 +20,7 @@ structure Rows where
   tables : alloc.vec.Vec mach.JumpTable
   labels : U32
 
-def expected : Rows := ⟨rawRows, false, [], vec [], vec [], 4#u32⟩
+def expected : Rows := ⟨mergedRows, false, [], vec [], vec [], 4#u32⟩
 
 def observed (selected : mach.Sel) (merged : alloc.vec.Vec mach.MachOp) : Rows :=
   ⟨merged.val, selected.propagate_used, selected.skipped_safepoints.val,
@@ -46,6 +46,20 @@ private theorem projected_selection :
       ok expected := by
   simp only [selectFunctionInit, atFunction, bind_ok, liveRun, websRun, chosenFixture]
   selector_eval
+
+private theorem projected_frame :
+    (do
+      let state ← selectFunctionInit answerProgram 0#usize .LinuxX86_64 answerWitnesses flags true
+      finishSelectedFrame state.1 0#u8 mergedOps) = ok (0#u32, raw) := by
+  simp only [selectFunctionInit, atFunction, bind_ok, liveRun, websRun, chosenFixture]
+  selector_eval
+
+theorem selected_frame {s : mach.Sel} {live : lower_rt.Liveness} {offsets : Slice U32}
+    {points : alloc.vec.Vec mach.MachSafepoint}
+    (init : selectFunctionInit answerProgram 0#usize .LinuxX86_64 answerWitnesses flags true =
+      ok (s, live, offsets, points)) :
+    finishSelectedFrame s 0#u8 mergedOps = ok (0#u32, raw) := by
+  simpa only [init, bind_ok] using projected_frame
 
 /-- Identify the concrete production intermediate without unfolding the
     selector's proof state inside the final simulation. -/

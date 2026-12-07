@@ -167,7 +167,7 @@ inductive encode.aarch64.RelocReq where
 | SymLo12 : Std.U32 → mach.SymRef → encode.aarch64.RelocReq
 
 /-- [beamc_core::encode::FuncFixup]
-    Source: 'crates/beamc-core/src/encode/mod.rs', lines 610:0-613:1
+    Source: 'crates/beamc-core/src/encode/mod.rs', lines 904:0-907:1
     Visibility: public -/
 structure encode.FuncFixup where
   pos : Std.U32
@@ -183,7 +183,7 @@ structure encode.aarch64.OpsOut where
   bad : Bool
 
 /-- [beamc_core::encode::aarch64::OpsState]
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 772:0-781:1
+    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 772:0-782:1
     Visibility: public -/
 structure encode.aarch64.OpsState where
   labels : alloc.vec.Vec Std.U32
@@ -193,6 +193,7 @@ structure encode.aarch64.OpsState where
   sp_pcs : alloc.vec.Vec Std.U32
   relocs : alloc.vec.Vec encode.aarch64.RelocReq
   func_fixups : alloc.vec.Vec encode.FuncFixup
+  saved_csr_mask : Std.U8
   bad : Bool
 
 /-- [beamc_core::encode::x86_64::X86Emitter]
@@ -221,7 +222,7 @@ structure encode.x86_64.OpsOut where
   bad : Bool
 
 /-- [beamc_core::encode::x86_64::OpsState]
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 517:0-526:1
+    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 517:0-527:1
     Visibility: public -/
 structure encode.x86_64.OpsState where
   labels : alloc.vec.Vec Std.U32
@@ -231,6 +232,7 @@ structure encode.x86_64.OpsState where
   relocs : alloc.vec.Vec encode.x86_64.RelocReq
   func_fixups : alloc.vec.Vec encode.FuncFixup
   sym_fixups : alloc.vec.Vec (Std.U32 × mach.SymRef)
+  saved_csr_mask : Std.U8
   bad : Bool
 
 end beamc_core

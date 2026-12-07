@@ -50,7 +50,7 @@ def canonical_declarations(core):
     # RegCheckExt and BsmExt are separate proof-facing modules; BsmExt
     # also has names already provided by the canonical Opt slice.
     files = (
-        "Abi/Types", "Abi/Funs", "Encode/Types", "Encode/Funs",
+        "Abi/Types", "Abi/Funs", "Encode/Types", "Encode/FunsExternal", "Encode/Funs",
         "Opt/Types", "Opt/FunsExternal", "Opt/Funs",
         "Opt/StagesTypes", "Opt/StagesExternal", "Opt/Stages",
         "LowerRt/Funs", "Lift/FunsExternal", "Mach/FunsExternal",
@@ -120,7 +120,7 @@ def project(generated, core, destination):
         raise SystemExit(f"Unresolved Mach externals: {sorted(missing)}")
 
     external_imports = []
-    for module in ("Lift", "Mach"):
+    for module in ("Encode", "Lift", "Mach"):
         model = (core / f"{module}/FunsExternal.lean").read_text()
         model_names = {symbol for group in split_groups(model) for symbol, _ in declarations(group)}
         if external_names & model_names:

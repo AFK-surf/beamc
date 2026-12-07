@@ -16,12 +16,19 @@ private abbrev Roots := alloc.vec.Vec abi.StackMapRoot
 private abbrev RootRow := ssa.ValId × abi.GcRootKind
 
 structure StackMapInputs where
+  target : Target
   consts : Slice (Option U64)
   raw : Slice Bool
   webs : lower_rt.BsWebs
   webBase : U32
   locations : alloc.vec.Vec (Option witness.PhysLoc)
   saved : Slice I32
+
+/-- The original stack-only root and offset statements apply when assigned
+registers do not use the ABI's callee-saved register entries. -/
+def StackMapInputs.noCsr (input : StackMapInputs) : Prop :=
+  ∀ (index : Nat) (reg : U8), input.locations.val[index]? = some (some (witness.PhysLoc.Reg reg)) →
+    mach.csr_index input.target reg = ok none
 
 def WebRoot (base web : U32) (root : abi.StackMapRoot) : Prop :=
   ∃ offset : U32, offset.val = base.val + 32 * web.val ∧
@@ -243,12 +250,13 @@ private theorem add_web {input : StackMapInputs} {web : U32} {before after : Roo
 private theorem record_row {input : StackMapInputs} {cold : Bool} {row : RootRow}
     {web : U32} {skipRaw : Bool} {constant : Option U64}
     {before intermediate after : Roots} {seen seen' : Slice Bool}
+    (withoutCsr : input.noCsr)
     (recorded : RecordedWebs input.webBase seen before)
     (lookup : lower_rt.BsWebs.of input.webs row.1 = ok web)
     (matchRun : mach.record_match_root before seen input.webBase web = ok (intermediate, seen'))
     (rawRead : mach.skip_raw_root input.raw (UScalar.cast .Usize row.1) web = ok skipRaw)
     (readConst : input.consts.index_usize (UScalar.cast .Usize row.1) = ok constant)
-    (valueRun : mach.record_value_root intermediate input.locations.deref input.saved
+    (valueRun : mach.record_value_root intermediate input.target input.locations.deref input.saved
       (UScalar.cast .Usize row.1) row.2 (core.option.Option.is_some constant || skipRaw) cold =
         ok (true, after)) :
     RecordedWebs input.webBase seen' after ∧
@@ -259,7 +267,10 @@ private theorem record_row {input : StackMapInputs} {cold : Bool} {row : RootRow
         ordinaryRoots after.val = ordinaryRoots before.val ∨
         ∃ root, OrdinaryValue input cold row root ∧
           ordinaryRoots after.val = ordinaryRoots before.val ++ [root]) := by
-  have valueSpec := record_value_root_location valueRun
+  have valueSpec := record_value_root_location
+    (fun reg atReg => withoutCsr row.1.val reg (by
+      simpa only [cast_usize, alloc.vec.Vec.deref, Slice.from_val, alloc.vec.Vec.val] using atReg))
+    valueRun
   by_cases real : web ≠ lower_rt.BS_WEB_NONE
   · have rawTrue : skipRaw = true := by
       have test : (web != lower_rt.BS_WEB_NONE) = true := by
@@ -320,15 +331,15 @@ private theorem record_row {input : StackMapInputs} {cold : Bool} {row : RootRow
         simp [ordinaryRoots, List.filter_append, entry, ordinary]
 
 private theorem reset_web_seen {before after : alloc.vec.Vec Bool}
-    (run : mach.map_safepoints_loop0_loop0 before 0#usize = ok after) :
+    (run : mach.map_safepoints_loop0_loop4 before 0#usize = ok after) :
     ∀ i : Nat, after.val[i]? ≠ some true := by
-  unfold mach.map_safepoints_loop0_loop0 at run
+  unfold mach.map_safepoints_loop0_loop4 at run
   refine loop_success _
     (fun (seen, k) => ∀ i < k.val, seen.val[i]? ≠ some true)
     (fun seen => ∀ i : Nat, seen.val[i]? ≠ some true)
     ?_ ?_ _ _ (by simp) run
   · rintro ⟨seen, k⟩ ⟨next, nextIndex⟩ invariant step
-    simp only [mach.map_safepoints_loop0_loop0.body] at step
+    simp only [mach.map_safepoints_loop0_loop4.body] at step
     split at step
     · obtain ⟨⟨old, put⟩, read, step⟩ := (bind_eq_ok _ _ _).mp step
       obtain ⟨_, advance, step⟩ := (bind_eq_ok _ _ _).mp step
@@ -348,7 +359,7 @@ private theorem reset_web_seen {before after : alloc.vec.Vec Bool}
         decide
     · cases Result.ok_injective step
   · rintro ⟨seen, k⟩ final invariant step
-    simp only [mach.map_safepoints_loop0_loop0.body] at step
+    simp only [mach.map_safepoints_loop0_loop4.body] at step
     split at step
     · iterate 2
         obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
@@ -379,14 +390,15 @@ private theorem webs_eta (w : lower_rt.BsWebs) : { web := w.web, count := w.coun
 
 private theorem scan_roots {input : StackMapInputs} {cold flag : Bool}
     {rows : alloc.vec.Vec RootRow} {before after : alloc.vec.Vec Bool} {roots : Roots}
+    (withoutCsr : input.noCsr)
     (clear : ∀ i : Nat, before.val[i]? ≠ some true)
-    (run : mach.map_safepoints_loop0_loop1 input.consts input.raw input.webs.web input.webs.count
+    (run : mach.map_safepoints_loop0_loop5 input.target input.consts input.raw input.webs.web input.webs.count
       input.webBase input.locations input.saved flag before rows cold
       (alloc.vec.Vec.with_capacity _ rows.len) 0#usize = ok (true, after, roots)) :
     flag = true ∧ RootPrefix input cold rows.val roots ∧
       (OrdinaryRootKinds rows.val → DistinctWebRoots input roots.val ∧
         OrdinarySequence input cold rows.val roots.val) := by
-  unfold mach.map_safepoints_loop0_loop1 at run
+  unfold mach.map_safepoints_loop0_loop5 at run
   refine loop_success _
     (fun (okFlag, seen, roots, k) => okFlag = true → flag = true ∧
       RecordedWebs input.webBase seen.slice roots ∧ RootPrefix input cold (rows.val.take k.val) roots ∧
@@ -397,7 +409,7 @@ private theorem scan_roots {input : StackMapInputs} {cold flag : Bool}
         OrdinarySequence input cold rows.val roots.val))
     ?_ ?_ _ _ ?_ run rfl
   · rintro ⟨okFlag, seen, roots, k⟩ ⟨needed, seen', roots', nextIndex⟩ invariant step
-    simp only [mach.map_safepoints_loop0_loop1.body, lift, bind_ok, alloc.vec.Vec.deref_mut] at step
+    simp only [mach.map_safepoints_loop0_loop5.body, lift, bind_ok, alloc.vec.Vec.deref_mut] at step
     split at step
     · obtain ⟨⟨id, kind⟩, selected, step⟩ := (bind_eq_ok _ _ _).mp step
       obtain ⟨web, lookup, step⟩ := (bind_eq_ok _ _ _).mp step
@@ -415,7 +427,7 @@ private theorem scan_roots {input : StackMapInputs} {cold flag : Bool}
       subst accepted
       have webLookup : lower_rt.BsWebs.of input.webs id = ok web := by
         exact (webs_eta input.webs) ▸ lookup
-      obtain ⟨recorded', appended, tags', values⟩ := record_row (row := (id, kind)) recorded
+      obtain ⟨recorded', appended, tags', values⟩ := record_row (row := (id, kind)) withoutCsr recorded
         webLookup matchRun rawRead readConst valueRun
       refine ⟨started, recorded', ?_, ?_⟩
       · intro root
@@ -443,7 +455,7 @@ private theorem scan_roots {input : StackMapInputs} {cold flag : Bool}
             last.symm ▸ forall₂_snoc related expected⟩
     · cases Result.ok_injective step
   · rintro ⟨okFlag, seen, roots, k⟩ ⟨flag', finalSeen, finalRoots⟩ invariant step
-    simp only [mach.map_safepoints_loop0_loop1.body, lift, bind_ok, alloc.vec.Vec.deref_mut] at step
+    simp only [mach.map_safepoints_loop0_loop5.body, lift, bind_ok, alloc.vec.Vec.deref_mut] at step
     split at step
     · iterate 7
         obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
@@ -481,8 +493,9 @@ def SafepointRoots (f : ssa.SsaFunction) (input : StackMapInputs) (source : lowe
 private theorem scan_safepoints {input : StackMapInputs} {f : ssa.SsaFunction}
     {points : alloc.vec.Vec lower_rt.Safepoint} {seen : alloc.vec.Vec Bool}
     {maps : alloc.vec.Vec mach.MachSafepoint}
-    (run : mach.map_safepoints_loop0 points input.consts input.raw input.webs.web input.webs.count
-      input.webBase input.locations input.saved f
+    (withoutCsr : input.noCsr)
+    (run : mach.map_safepoints_loop0 points input.target input.consts input.raw input.webs.web
+      input.webs.count input.webBase input.locations input.saved 0#u8 false f
       (alloc.vec.Vec.with_capacity _ points.len) 0#usize true seen = ok (maps, true)) :
     List.Forall₂ (SafepointRoots f input) points.val maps.val := by
   unfold mach.map_safepoints_loop0 at run
@@ -492,10 +505,13 @@ private theorem scan_safepoints {input : StackMapInputs} {f : ssa.SsaFunction}
     (fun (out, flag) => flag = true → List.Forall₂ (SafepointRoots f input) points.val out.val)
     ?_ ?_ _ _ (by simp [alloc.vec.Vec.with_capacity]) run rfl
   · rintro ⟨out, k, okFlag, seen⟩ ⟨next, nextIndex, flag, nextSeen⟩ invariant step
-    simp only [mach.map_safepoints_loop0.body, lift, bind_ok] at step
+    simp only [mach.map_safepoints_loop0.body, lift, bind_ok, Bool.false_eq_true, ite_false] at step
     split at step
     · obtain ⟨point, atIndex, step⟩ := (bind_eq_ok _ _ _).mp step
       obtain ⟨cold, classified, step⟩ := (bind_eq_ok _ _ _).mp step
+      have emptyRoots : mach.safepoint_roots point.roots.len 0#u8 =
+          ok (alloc.vec.Vec.with_capacity _ point.roots.len) := rfl
+      rw [emptyRoots, bind_ok] at step
       obtain ⟨cleared, reset, step⟩ := (bind_eq_ok _ _ _).mp step
       obtain ⟨⟨accepted, _, roots⟩, computed, step⟩ := (bind_eq_ok _ _ _).mp step
       obtain ⟨_, written, step⟩ := (bind_eq_ok _ _ _).mp step
@@ -504,7 +520,7 @@ private theorem scan_safepoints {input : StackMapInputs} {f : ssa.SsaFunction}
       intro good
       change flag = true at good
       subst flag
-      obtain ⟨priorOk, rootsExact, rootTags⟩ := scan_roots (input := input) (reset_web_seen reset) computed
+      obtain ⟨priorOk, rootsExact, rootTags⟩ := scan_roots withoutCsr (reset_web_seen reset) computed
       obtain ⟨inside, selected⟩ := vidx_ok _ _ _ atIndex
       have coldRun : mach.is_cold_safepoint f input.consts input.webs
           (UScalar.cast .Usize point.block) (UScalar.cast .Usize point.instr) = ok cold := by
@@ -514,9 +530,9 @@ private theorem scan_safepoints {input : StackMapInputs} {f : ssa.SsaFunction}
       exact forall₂_snoc (invariant priorOk) ⟨rfl, cold, coldRun, rootsExact, rootTags⟩
     · cases Result.ok_injective step
   · rintro ⟨out, k, okFlag, seen⟩ ⟨maps, flag⟩ invariant step
-    simp only [mach.map_safepoints_loop0.body, lift, bind_ok] at step
+    simp only [mach.map_safepoints_loop0.body, lift, bind_ok, Bool.false_eq_true, ite_false] at step
     split at step
-    · iterate 6
+    · iterate 7
         obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
       cases Result.ok_injective step
     · rename_i outside
@@ -529,8 +545,9 @@ private theorem scan_safepoints {input : StackMapInputs} {f : ssa.SsaFunction}
 LowerRt safepoint and has its full set of roots. -/
 theorem map_safepoints_roots {low : lower_rt.LowFunction} {input : StackMapInputs} {frame : U32}
     {maps : alloc.vec.Vec mach.MachSafepoint}
-    (run : mach.map_safepoints low input.consts input.raw input.webs input.webBase
-      input.locations input.saved frame = ok (.Ok maps)) :
+    (withoutCsr : input.noCsr)
+    (run : mach.map_safepoints low input.target input.consts input.raw input.webs input.webBase
+      input.locations input.saved frame 0#u8 false = ok (.Ok maps)) :
     List.Forall₂ (SafepointRoots low.ssa input) low.safepoints.val maps.val ∧
       frame ≤ mach.MAX_FRAME_BYTES := by
   simp only [mach.map_safepoints, lift, bind_ok] at run
@@ -544,7 +561,7 @@ theorem map_safepoints_roots {low : lower_rt.LowFunction} {input : StackMapInput
       cases Result.ok_injective impossible
     · rename_i bounded
       cases Result.ok_injective rest
-      exact ⟨scan_safepoints (accepted ▸ mapped), le_of_not_gt bounded⟩
+      exact ⟨scan_safepoints withoutCsr (accepted ▸ mapped), le_of_not_gt bounded⟩
   · simp only [ite_eq_right accepted] at rest
     obtain ⟨_, _, impossible⟩ := (bind_eq_ok _ _ _).mp rest
     cases Result.ok_injective impossible
@@ -726,8 +743,9 @@ ordinary source rows, the match-state roots have distinct offsets and each
 has room for the entire 32-byte state. -/
 theorem map_safepoints_offsets {low : lower_rt.LowFunction} {input : StackMapInputs} {frame : U32}
     {maps : alloc.vec.Vec mach.MachSafepoint} (inFrame : RootOffsetsFit input frame)
-    (run : mach.map_safepoints low input.consts input.raw input.webs input.webBase
-      input.locations input.saved frame = ok (.Ok maps)) :
+    (withoutCsr : input.noCsr)
+    (run : mach.map_safepoints low input.target input.consts input.raw input.webs input.webBase
+      input.locations input.saved frame 0#u8 false = ok (.Ok maps)) :
     List.Forall₂ (fun original emitted =>
       SafepointRoots low.ssa input original emitted ∧
       (∀ root ∈ emitted.roots.val,
@@ -737,7 +755,7 @@ theorem map_safepoints_offsets {low : lower_rt.LowFunction} {input : StackMapInp
       (OrdinaryRootKinds original.roots.val →
         ((binaryRoots emitted.roots.val).map fun root => root.reg_or_slot.val).Nodup))
       low.safepoints.val maps.val := by
-  obtain ⟨aligned, limit⟩ := map_safepoints_roots run
+  obtain ⟨aligned, limit⟩ := map_safepoints_roots withoutCsr run
   suffices ∀ {originals emitted}, List.Forall₂ (SafepointRoots low.ssa input) originals emitted →
       List.Forall₂ (fun original result =>
         SafepointRoots low.ssa input original result ∧
@@ -894,15 +912,16 @@ theorem map_safepoints_frame_regions {low : lower_rt.LowFunction}
     (source : ∀ point ∈ low.safepoints.val, OrdinaryRootKinds point.roots.val ∧
       Noninterfering input.locations (point.roots.val.map Prod.fst))
     {maps : alloc.vec.Vec mach.MachSafepoint}
-    (run : mach.map_safepoints low input.consts input.raw input.webs input.webBase
-      input.locations input.saved frame = ok (.Ok maps)) :
+    (withoutCsr : input.noCsr)
+    (run : mach.map_safepoints low input.target input.consts input.raw input.webs input.webBase
+      input.locations input.saved frame 0#u8 false = ok (.Ok maps)) :
     List.Forall₂ (fun before after => SafepointRoots low.ssa input before after ∧
       (∀ plain ∈ ordinaryRoots after.roots.val, ∀ web ∈ binaryRoots after.roots.val,
        plain.reg_or_slot.val + 8 ≤ web.reg_or_slot.val) ∧
       ((ordinaryRoots after.roots.val).map fun root => root.reg_or_slot.val).Nodup ∧
       (after.roots.val.map fun root => root.reg_or_slot.val).Nodup)
       low.safepoints.val maps.val := by
-  obtain ⟨related, frameBound⟩ := map_safepoints_roots run
+  obtain ⟨related, frameBound⟩ := map_safepoints_roots withoutCsr run
   suffices ∀ {xs ys}, List.Forall₂ (SafepointRoots low.ssa input) xs ys →
       (∀ point ∈ xs, OrdinaryRootKinds point.roots.val ∧
         Noninterfering input.locations (point.roots.val.map Prod.fst)) →

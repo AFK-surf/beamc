@@ -19,7 +19,7 @@ structure PostInput where
   tables : alloc.vec.Vec mach.JumpTable
   labels : U32
 
-def expected : PostInput := ⟨raw, false, [], vec [], vec [], 6#u32⟩
+def expected : PostInput := ⟨mergedOps, false, [], vec [], vec [], 6#u32⟩
 
 def observed (selected : mach.Sel) (merged : alloc.vec.Vec mach.MachOp) : PostInput :=
   ⟨merged, selected.propagate_used, selected.skipped_safepoints.val,
@@ -57,7 +57,7 @@ theorem selected_rows {s start selected : mach.Sel} {grow count : Usize}
   change mach.merge_function_ops 8#u32 0#usize blockOutput.hot blockOutput.cold = ok merged at merge
   have mergedAt := Result.ok_injective (merge.symm.trans mergedRun)
   rw [mergedAt]
-  exact congrArg (fun rows => (⟨raw, rows.propagation, rows.skipped.val, rows.rejoin,
+  exact congrArg (fun rows => (⟨mergedOps, rows.propagation, rows.skipped.val, rows.rejoin,
     rows.tables, rows.labels⟩ : PostInput)) selectedAt
 
 end BeamcProofs.Mach.SelectRefinement.BranchWitness
