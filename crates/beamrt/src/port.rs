@@ -8,6 +8,7 @@
 //! `{Port, {exit_status, Status}}` (if requested) and closes, sending exit signals to its
 //! links (reason `normal`). Port commands are queued and written as the pipe drains.
 
+mod inet_gethost;
 mod ram_file;
 
 use crate::bif::{BifResult, Exc};
@@ -195,6 +196,8 @@ struct PortState {
     /// `write_all` on the caller's scheduler, like `erlang:display_string/2`), if `out`.
     fd_out: Option<i32>,
     ram_file: Option<Box<ram_file::RamFile>>,
+    /// The port is the name resolver program of the executable's own release tree.
+    resolver: Option<inet_gethost::Resolver>,
 }
 
 impl PortState {
@@ -214,6 +217,7 @@ impl PortState {
             close_after_flush: false,
             fd_out: None,
             ram_file: None,
+            resolver: None,
         }
     }
 }
@@ -692,6 +696,15 @@ fn open_port_checked(p: &mut Process, name: Eterm, opts: Eterm) -> Result<Eterm,
         p.ports.push(pt.port_id());
         return Ok(pt);
     }
+    // A release on disk has helper programs beside the emulator. The executable's own
+    // release tree has none: the one the kernel application cannot do without, its name
+    // resolver, is served by the runtime itself.
+    if kind == a("spawn_executable")
+        && crate::code_reg::embedded_path(target.as_bytes()).as_deref()
+            == Some(inet_gethost::PROGRAM)
+    {
+        return Ok(open_inet_gethost(p, o, target, &args));
+    }
     let mut cmd = if kind == a("spawn_executable") {
         // Like OTP, report a missing / non-executable program from `open_port` itself.
         match std::fs::metadata(&target) {
@@ -836,6 +849,44 @@ fn open_ram_file(p: &mut Process, opts: PortOpts, name: String) -> Eterm {
     });
     t.insert(id, port);
     let tag = Eterm::from_port(id);
+    p.add_link(tag, None);
+    p.ports.push(id);
+    tag
+}
+
+/// Opens the built-in `inet_gethost`: requests are answered on its worker threads, which
+/// send the owner `{Port, {data, Reply}}` as the program's output would be delivered.
+fn open_inet_gethost(p: &mut Process, opts: PortOpts, name: String, args: &[String]) -> Eterm {
+    let t = table();
+    let id = t.next.fetch_add(1, Ordering::Relaxed);
+    let tag = Eterm::from_port(id);
+    let reply = move |packet: Vec<u8>| {
+        let Some(port) = get(tag) else { return };
+        let owner = {
+            let st = port.st.lock().unwrap_or_else(|e| e.into_inner());
+            if st.closed {
+                return;
+            }
+            st.owner
+        };
+        deliver_data(&port, owner, &packet);
+    };
+    let resolver = inet_gethost::Resolver::new(inet_gethost::workers(args), Box::new(reply));
+    let port = Arc::new(Port {
+        id,
+        name,
+        bytes_in: AtomicU64::new(0),
+        bytes_out: AtomicU64::new(0),
+        data_immed: AtomicU64::new(0),
+        opts,
+        inet: None,
+        st: Mutex::new(PortState {
+            resolver: Some(resolver),
+            ..PortState::new(p.pid())
+        }),
+        fd_write: Mutex::new(()),
+    });
+    t.insert(id, port);
     p.add_link(tag, None);
     p.ports.push(id);
     tag
@@ -1216,6 +1267,13 @@ fn enqueue_command(
         }
         return Ok(true);
     }
+    if let Some(resolver) = &mut st.resolver {
+        // The port's packet framing is between it and the program: a request is one packet.
+        port.bytes_out
+            .fetch_add(bytes.len() as u64, Ordering::Relaxed);
+        resolver.command(&bytes);
+        return Ok(true);
+    }
     let framed = if port.opts.packet == 0 {
         bytes.as_slice()
     } else {
@@ -1431,6 +1489,8 @@ fn close(pt: &Arc<Port>, reason: Eterm) {
             pt.data_immed.store(0, Ordering::Release);
         }
         st.ram_file = None;
+        // Ends the resolver's workers; a lookup in progress ends without a reply.
+        st.resolver = None;
         st.stdin = None;
         st.stdout = None;
         if let Some(c) = st.child.take() {
@@ -1839,6 +1899,7 @@ mod tests {
                 stdout: None,
                 child: None,
                 ram_file: None,
+                resolver: None,
                 fd_out: None,
                 out: VecDeque::new(),
                 got_eof: false,
@@ -1881,6 +1942,7 @@ mod tests {
                     stdout: None,
                     child: None,
                     ram_file: None,
+                    resolver: None,
                     fd_out: None,
                     out: VecDeque::new(),
                     got_eof: false,

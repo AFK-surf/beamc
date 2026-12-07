@@ -2719,13 +2719,28 @@ pub fn bundle_tree(
         files.extend(embed_priv(app, lib_dir, dir)?);
         apps.push(app.clone());
     }
-    for (index, boot) in boots.iter().enumerate() {
+    let mut boot_names: Vec<&str> = Vec::new();
+    for boot in boots {
         let name = boot
             .file_name()
             .and_then(|name| name.to_str())
             .ok_or_else(|| format!("--keep-boot: {} has no UTF-8 file name", boot.display()))?;
+        if boot_names.contains(&name) {
+            return Err(format!(
+                "--keep-boot: two scripts named {name} (the second is {})",
+                boot.display()
+            ));
+        }
+        boot_names.push(name);
+    }
+    // A script named start.boot is the default wherever it comes; else the first is.
+    let default = boot_names
+        .iter()
+        .position(|name| *name == "start.boot")
+        .unwrap_or(0);
+    for (index, (boot, name)) in boots.iter().zip(&boot_names).enumerate() {
         let data = read(boot)?;
-        if index == 0 && name != "start.boot" {
+        if index == default && *name != "start.boot" {
             files.push(EmbeddedFile {
                 path: "bin/start.boot".into(),
                 data: data.clone(),

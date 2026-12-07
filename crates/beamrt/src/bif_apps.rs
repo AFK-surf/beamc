@@ -1378,7 +1378,10 @@ fn otp_boot_args(
     bindir: Option<&std::path::Path>,
     mut args: Vec<String>,
 ) -> Vec<String> {
-    let given = |flag: &str| args.iter().any(|arg| arg == flag);
+    // After `-extra` everything is the program's own, also what looks like a flag. A `--`
+    // does not end init's flags: it only begins plain arguments up to the next flag.
+    let flags = args.iter().take_while(|arg| *arg != "-extra");
+    let given = |flag: &str| flags.clone().any(|arg| arg == flag);
     let mut defaults = Vec::new();
     if !given("-root") {
         defaults.extend(["-root".into(), root.to_string_lossy().into_owned()]);
@@ -1416,6 +1419,14 @@ mod otp_boot_args_tests {
         assert_eq!(
             otp_boot_args(root, None, args(&["-bindir", "/b"])),
             args(&["-root", "/__beamrt__", "-bindir", "/b"])
+        );
+        // What follows `-extra` is the program's: its `-root` is not init's.
+        assert_eq!(
+            otp_boot_args(root, None, args(&["-noshell", "-extra", "-root", "/mine", "-bindir"])),
+            args(&[
+                "-root", "/__beamrt__", "-bindir", "/__beamrt__/bin",
+                "-noshell", "-extra", "-root", "/mine", "-bindir"
+            ])
         );
     }
 }

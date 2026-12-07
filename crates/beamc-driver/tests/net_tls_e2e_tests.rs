@@ -894,8 +894,9 @@ fn otp29_release_runs_on_load_after_application_controller() {
 }
 
 /// The stock `init` boots kernel and stdlib from the release tree inside the executable:
-/// its boot script and `.app` files, with no OTP file on disk, no `BEAMRT_RELEASE_ROOT`
-/// and no boot argument.
+/// its boot script and `.app` files, with no OTP file on disk, no environment variable
+/// and no argument. The kernel's native name resolver, a helper program beside a release
+/// on disk, is the runtime's own.
 #[test]
 #[ignore = "requires an installed OTP 29 (BEAMC_OTP29)"]
 fn otp29_boots_from_the_release_tree_in_the_executable() {
@@ -903,18 +904,11 @@ fn otp29_boots_from_the_release_tree_in_the_executable() {
     let scratch = Scratch::new("otp-embedded-boot");
     let boot_file = otp.join("releases/29/start_clean.boot");
     assert!(boot_file.is_file(), "missing {}", boot_file.display());
-    // The native resolver is a helper program beside a release on disk (inet_gethost),
-    // which an executable alone does not have: resolve by hosts file and DNS.
-    let config = scratch.0.join("config");
-    std::fs::create_dir_all(&config).unwrap();
-    std::fs::write(config.join("inetrc"), "{lookup, [file, dns]}.\n").unwrap();
     let built = scratch.0.join("built");
     let mut compiler = Command::new(env!("CARGO_BIN_EXE_beamc"));
     compiler
         .args(["--emit", "exe", "--entry", "init:boot/1", "--tree-shake", "--keep-boot"])
         .arg(&boot_file)
-        .arg("--embed")
-        .arg(format!("kernel/priv={}", config.display()))
         .arg("--runtime")
         .arg(runtime_archive())
         .arg("-o")
@@ -931,31 +925,53 @@ fn otp29_boots_from_the_release_tree_in_the_executable() {
     }
     run(&mut compiler);
 
-    // Alone in an empty directory, with an environment that names nothing of OTP.
+    // Alone in an empty directory, with an empty environment.
     let empty = scratch.0.join("empty");
     std::fs::create_dir_all(&empty).unwrap();
     let exe = empty.join("app");
     std::fs::copy(&built, &exe).unwrap();
     let kernel_dir = app_ebin(&otp, "kernel");
     let kernel_dir = kernel_dir.parent().unwrap().file_name().unwrap().to_str().unwrap();
-    let eval = "io:format(\"~p~n\", [{code:root_dir(), code:lib_dir(kernel), \
-        code:priv_dir(kernel), lists:sort([A || {A, _, _} <- application:which_applications()]), \
+    // The lookups go through inet_gethost_native, whose port is the runtime's resolver:
+    // by name in both families, by address, a host that does not exist, and the port
+    // closed and opened again.
+    let eval = "Native = fun(F, A) -> apply(inet_gethost_native, F, A) end, \
+        {ok, {hostent, _, _, inet, 4, V4}} = Native(gethostbyname, [\"localhost\"]), \
+        V6 = case Native(gethostbyname, [\"localhost\", inet6]) of \
+                 {ok, {hostent, _, _, inet6, 16, [_ | _]}} -> ok; \
+                 {error, _} -> ok \
+             end, \
+        ByAddr = case Native(gethostbyaddr, [{127, 0, 0, 1}]) of \
+                     {ok, {hostent, [_ | _], _, inet, 4, [{127, 0, 0, 1}]}} -> ok; \
+                     {error, _} -> ok \
+                 end, \
+        {error, _} = Native(gethostbyname, [\"no-such-host.invalid\"]), \
+        [Port] = [P || P <- erlang:ports(), \
+                  erlang:port_info(P, name) =:= {name, \"/__beamrt__/bin/inet_gethost\"}], \
+        true = exit(whereis(inet_gethost_native), kill), \
+        timer:sleep(100), \
+        {ok, _} = Native(gethostbyname, [\"localhost\"]), \
+        io:format(\"~p~n\", [{code:root_dir(), code:lib_dir(kernel), \
+        lists:sort([A || {A, _, _} <- application:which_applications()]), \
         logger:get_handler_ids(), is_pid(whereis(standard_error)), \
         element(1, file:read_file(filename:join(code:lib_dir(stdlib), \"ebin/stdlib.app\"))), \
         lists:sort(element(2, file:list_dir(\"/__beamrt__/bin\"))), \
-        element(1, inet:gethostbyname(\"localhost\"))}]), init:stop().";
+        inet_db:res_option(lookup), lists:member({127, 0, 0, 1}, V4), V6, ByAddr, \
+        erlang:port_info(Port), element(1, inet:gethostbyname(\"localhost\")), \
+        element(1, inet:gethostbyaddr({127, 0, 0, 1}))}]), init:stop().";
     let out = run(Command::new(&exe)
         .current_dir(&empty)
         .env_clear()
-        .env("ERL_INETRC", format!("/__beamrt__/lib/{kernel_dir}/priv/inetrc"))
         .args(["-noshell", "-eval", eval]));
     let out = String::from_utf8(out.stdout).unwrap();
     let out: String = out.split_whitespace().collect();
+    // Before the result come the reports of the resolver process killed above.
+    let result = out.rfind("{\"/__beamrt__\"").map_or(out.as_str(), |at| &out[at..]);
     assert_eq!(
-        out,
+        result,
         format!(
-            "{{\"/__beamrt__\",\"/__beamrt__/lib/{kernel_dir}\",\"/__beamrt__/lib/{kernel_dir}/priv\",\
-             [kernel,stdlib],[default],true,ok,[\"start.boot\",\"start_clean.boot\"],ok}}"
+            "{{\"/__beamrt__\",\"/__beamrt__/lib/{kernel_dir}\",[kernel,stdlib],[default],true,ok,\
+             [\"start.boot\",\"start_clean.boot\"],[native],true,ok,ok,undefined,ok,ok}}"
         )
     );
 }
