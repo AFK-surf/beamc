@@ -1,7 +1,7 @@
 import BeamcProofs.Sim.BeamToSsa.LiftTryCallNestedSource
 import BeamcProofs.Sim.BeamToSsa.LiftTryCallNestedSsa
 import BeamcProofs.Sim.BeamToSsa.LiftTryCallRefines
-import BeamcProofs.Sim.BeamToSsa.LiftOptimizedSavedUnwind
+import BeamcProofs.Sim.BeamToSsa.LiftContinuationTransfer
 import BeamcProofs.Sim.BeamToSsa.LiftTryCallNestedSaved
 
 namespace BeamcProofs.Sim.BeamToSsa.LiftOptimizedEcho.Fixture.TryCall.Nested
@@ -38,51 +38,51 @@ theorem source_unwinds (_stage : Stage) (value : FullVal) (extra : Nat) :
     sourceStep runtime raw (source value extra 10) = .next [] (beamCaught value (extra + 1)) :=
   source_steps value extra 10 (by decide)
 
-private theorem paired_landing (stage : Stage) (value : FullVal) (extra : Nat) :
-    ∃ arrived index,
-      let s := source value extra 10
-      let t := target stage value extra (faultIndex stage)
-      FullMachine.unwind t.process badarith t.frame [targetMiddle stage, targetCaller stage value] = .next [] arrived ∧
-      UnwindLanding (SavedFramesAcross (OriginalSaved value) (code .lifted) (savedLayouts stage) (code stage))
-        [sourceMiddle, sourceCaller value] [targetMiddle stage, targetCaller stage value]
-        s.process t.process badarith [] index (beamCaught value (extra + 1)) arrived := by
-  let s := source value extra 10
-  let t := target stage value extra (faultIndex stage)
-  have clear : t.frame.handlers = [] := by cases stage <;> rfl
-  obtain ⟨sourceStack, _, _, _, _, _⟩ := fault_stacks stage value extra
-  have run := source_unwinds stage value extra
-  rw [(raises stage value extra).1, State.raise, sourceStack] at run
+private theorem paired_saved (stage : Stage) (value : FullVal) (extra : Nat) :
+    ContinuationStates (OriginalSaved value) (code .lifted) (code stage) (savedLayouts stage)
+      (source value extra 10) (target stage value extra (faultIndex stage)) := by
+  refine ⟨?_, by cases stage <;> rfl⟩
+  rw [(fault_stacks stage value extra).1, (fault_stacks stage value extra).2.1]
   obtain ⟨merge, compact⟩ := saved_relocations value
   have initial := lifted_protection value
   cases stage
-  · exact SavedFramesAcross.unwind (fun h => h.1) (initial.imp fun _ _ h => .emitted h)
-      (rightProcess := t.process) (rightFrame := t.frame) rfl clear run
-  · exact SavedFramesAcross.unwind (fun h => h.1) (SavedFramesAcross.relocate_once initial merge)
-      (rightProcess := t.process) (rightFrame := t.frame) rfl clear run
-  · exact unwind_merged_compacted (fun h => h.1) initial merge compact
-      (tProc := t.process) (tFrame := t.frame) rfl clear run
+  · exact initial.imp (fun _ _ h => .emitted h)
+  · exact SavedFramesAcross.relocate_once initial merge
+  · exact SavedFramesAcross.relocate_merged_compacted initial merge compact
+
+private theorem raise_site (stage : Stage) (value : FullVal) (extra : Nat) :
+    ContinuationSite (stageCore .lifted) (OriginalSaved value) (code .lifted) (code stage) runtime raw
+      (source value extra 10) (target stage value extra (faultIndex stage)) (.raising badarith) :=
+  .raising (fun h => h.1) (raises stage value extra).1 (raises stage value extra).2 rfl
+    (by cases stage <;> rfl)
+
+private theorem unwind_location (stage : Stage) (value : FullVal) (extra : Nat) {index : Nat} {arrived : State Unit}
+    (landed : UnwindLanding (SavedFramesAcross (OriginalSaved value) (code .lifted) (savedLayouts stage) (code stage))
+      (source value extra 10).stack (target stage value extra (faultIndex stage)).stack
+      (source value extra 10).process (target stage value extra (faultIndex stage)).process
+      badarith [] index (beamCaught value (extra + 1)) arrived) :
+    index = 1 ∧ arrived = ssaCaught stage value extra := by
+  obtain rfl := landed.index_of_depth (expected := 1) rfl
+  have recognized := landed.target_state (caller := targetCaller stage value) (handler := stage.callEdge.handler)
+    (by cases stage <;> rfl) rfl
+  refine ⟨rfl, ?_⟩
+  rw [recognized]
+  cases stage <;> rfl
 
 private theorem target_unwinds_with_reads (stage : Stage) (value : FullVal) (extra : Nat) :
     LiftSsaExt.step runtime (code stage) (target stage value extra (faultIndex stage)) =
       .next [] (ssaCaught stage value extra) ∧
     [Stage.lifted.savedSlot, 6].map (ssaCaught .lifted value extra).frame.regs =
       [stage.savedSlot, 6].map (ssaCaught stage value extra).frame.regs := by
-  obtain ⟨arrived, index, run, landed⟩ := paired_landing stage value extra
-  have depth := landed.depth
-  change index + 1 + 0 = 2 at depth
-  obtain rfl : index = 1 := by omega
-  have recognized := landed.target_state (caller := targetCaller stage value) (handler := stage.callEdge.handler) rfl rfl
-  have exactState : arrived = ssaCaught stage value extra := by
-    rw [recognized]
-    cases stage <;> rfl
-  obtain ⟨first, handler, _, initial, registered, chain⟩ := landed.saved_landing (source := sourceCaller value) rfl
+  obtain ⟨arrived, _, run, _, index, landed, landing⟩ :=
+    (raise_site stage value extra).match_step (paired_saved stage value extra) (source_unwinds stage value extra)
+  obtain ⟨rfl, exactState⟩ := unwind_location stage value extra landed
+  obtain ⟨first, handler, _, initial, registered, chain⟩ := landing (chosen := sourceCaller value) rfl
   have originalCaller : first = targetCaller .lifted value := initial.2 (List.cons_ne_nil sourceHandler [])
   subst first
   have originalHandler : Stage.lifted.callEdge.handler = handler := (List.cons.inj registered).1
   subst handler
-  refine ⟨?_, landing_reads stage value extra (exactState ▸ chain)⟩
-  rw [(raises stage value extra).2, State.raise, (fault_stacks stage value extra).2.1, ← exactState]
-  exact run
+  exact ⟨exactState ▸ run, landing_reads stage value extra (exactState ▸ chain)⟩
 
 theorem target_unwinds (stage : Stage) (value : FullVal) (extra : Nat) :
     LiftSsaExt.step runtime (code stage) (target stage value extra (faultIndex stage)) =
@@ -107,20 +107,53 @@ theorem caught_restores_y (stage : Stage) (value : FullVal) (extra : Nat) :
     rfl
 
 private theorem target_after_catch (stage : Stage) (value : FullVal) (extra : Nat) :
-    Steps (LiftSsaExt.step runtime (code stage)) (ssaCaught stage value extra) [] (ssaReturning stage value extra) := by
+    SavedStackSteps (LiftSsaExt.step runtime (code stage)) (ssaCaught stage value extra) (ssaReturning stage value extra) := by
   cases stage
-  · exact .next (target_trampoline value extra) (.next (target_case .lifted value extra) (.refl _))
-  · exact .next (target_case .merged value extra) (.refl _)
-  · exact .next (target_case .compacted value extra) (.refl _)
+  · exact .next (target_trampoline value extra) rfl (.next (target_case .lifted value extra) rfl .refl)
+  · exact .next (target_case .merged value extra) rfl .refl
+  · exact .next (target_case .compacted value extra) rfl .refl
+
+/-- The production unwind crosses the handler-free saved caller, then
+each machine runs its own silent handler prefix and returns the saved Y0. -/
+theorem unwind_and_return (stage : Stage) (value : FullVal) (extra : Nat) :
+    let start := (source value extra 10, target stage value extra (faultIndex stage))
+    let finish := (source value extra 15, ssaReturning stage value extra)
+    Steps (sourceStep runtime raw) start.1 [] finish.1 ∧
+    Steps (LiftSsaExt.step runtime (code stage)) start.2 [] finish.2 ∧
+    ContinuationChain (sourceStep runtime raw) (LiftSsaExt.step runtime (code stage))
+      (PairedContinuationStep (stageCore .lifted) (OriginalSaved value) (code .lifted) (code stage)
+        (savedLayouts stage) runtime raw)
+      (TerminalReturns (sourceStep runtime raw) (LiftSsaExt.step runtime (code stage)))
+      start finish [.raising badarith, .returning value] (some value) := by
+  have sourcePath : SavedStackSteps (sourceStep runtime raw) (source value extra 11) (source value extra 15) :=
+    .next (source_steps value extra 11 (by decide)) rfl (.next (source_steps value extra 12 (by decide)) rfl
+      (.next (source_steps value extra 13 (by decide)) rfl (.next (source_steps value extra 14 (by decide)) rfl .refl)))
+  have done : TerminalReturnSite raw (code stage) (source value extra 15, ssaReturning stage value extra) value := by
+    refine ⟨.param (if stage = .lifted then 4 else 1), source_return_row value extra, ?_, rfl, ?_, rfl⟩
+    all_goals cases stage <;> with_unfolding_all rfl
+  have path : ContinuationChain (sourceStep runtime raw) (LiftSsaExt.step runtime (code stage))
+      (GuardedContinuationStep (stageCore .lifted) (OriginalSaved value) (code .lifted) (code stage)
+        (savedLayouts stage) runtime raw) (TerminalReturnSite raw (code stage))
+      (source value extra 10, target stage value extra (faultIndex stage))
+      (source value extra 15, ssaReturning stage value extra)
+      [.raising badarith, .returning value] (some value) := by
+    refine ContinuationChain.append (restActions := [.returning value])
+      (.transfer (middle := (beamCaught value (extra + 1), ssaCaught stage value extra))
+        ⟨raise_site stage value extra, source_unwinds stage value extra, ?_⟩ .stop) rfl ?_
+    · exact .silent (middle := (source value extra 15, ssaReturning stage value extra))
+        sourcePath (target_after_catch stage value extra) (by cases stage <;> rfl) (.finish done)
+    · intro next evidence
+      obtain ⟨_, landed, _⟩ := evidence
+      exact (unwind_location stage value extra landed).2
+  obtain ⟨left, right, _, checked⟩ := continuation_steps path (paired_saved stage value extra)
+  exact ⟨left, right, checked⟩
 
 theorem reached_return (stage : Stage) (value : FullVal) (extra : Nat) :
     PairedReachable (sourceStep runtime raw) (LiftSsaExt.step runtime (code stage))
       (source value extra 0) (target stage value extra 0)
       (source value extra 15) (ssaReturning stage value extra) := by
-  have sourcePath : Steps (sourceStep runtime raw) (source value extra 11) [] (source value extra 15) :=
-    .next (source_steps value extra 11 (by decide)) (.next (source_steps value extra 12 (by decide))
-      (.next (source_steps value extra 13 (by decide)) (.next (source_steps value extra 14 (by decide)) (.refl _))))
-  exact (caught_restores_y stage value extra).1.extend sourcePath (target_after_catch stage value extra) rfl
+  obtain ⟨left, right, _⟩ := unwind_and_return stage value extra
+  exact (reached_fault stage value extra).extend left right rfl
 
 private theorem source_silent (value : FullVal) (extra : Nat) :
     Steps (sourceStep runtime raw) (source value extra 0) [] (source value extra 15) :=
@@ -129,7 +162,7 @@ private theorem source_silent (value : FullVal) (extra : Nat) :
 private theorem target_silent (stage : Stage) (value : FullVal) (extra : Nat) :
     Steps (LiftSsaExt.step runtime (code stage)) (target stage value extra 0) [] (ssaReturning stage value extra) :=
   (silent_path (target_prefix stage value extra) _ (Nat.le_refl _)).append
-    (.next (target_unwinds stage value extra) (target_after_catch stage value extra))
+    (unwind_and_return stage value extra).2.1
 
 theorem stage_traces (stage : Stage) (value : FullVal) (extra : Nat) :
     Traces (LiftSsaExt.step runtime (code stage)) (target stage value extra 0) =

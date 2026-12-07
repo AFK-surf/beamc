@@ -40,6 +40,8 @@ structure UnwindLanding (Agree : Continuation → Continuation → Prop) (left r
   sourceProcess : arrived.process = leftProcess
   targetProcess : targetArrival.process = rightProcess
   pending : PendingLanding arrived.frame targetArrival.frame
+  skipped : List.Forall₂ (fun s t : Continuation => s.frame.handlers = [] ∧ t.frame.handlers = [])
+    (left.take index) (right.take index)
   suffix : List.Forall₂ Agree arrived.stack targetArrival.stack
   sourceRest : left.drop (index + 1) = arrived.stack
   targetRest : right.drop (index + 1) = targetArrival.stack
@@ -125,7 +127,8 @@ theorem unwind_paired_frames {Agree : Continuation → Continuation → Prop}
       simp only [leftClear] at ran
       obtain ⟨next, index, step, landing⟩ := ih sourceClear targetClear ran
       refine ⟨next, index + 1, ?_, ⟨landing.silent, landing.sourceProcess, landing.targetProcess,
-        landing.pending, landing.suffix, landing.sourceRest, landing.targetRest, landing.chosen⟩⟩
+        landing.pending, .cons ⟨sourceClear, targetClear⟩ landing.skipped, landing.suffix,
+        landing.sourceRest, landing.targetRest, landing.chosen⟩⟩
       rw [FullMachine.unwind.eq_def]
       simpa only [rightClear] using step
     | guarded beam ssa outer sourceHandler targetHandler kind =>
@@ -133,7 +136,7 @@ theorem unwind_paired_frames {Agree : Continuation → Continuation → Prop}
         (leftProcess := leftProcess) (rightProcess := rightProcess) (exc := exc)
         leftClear rightClear .nil sourceHandler targetHandler kind rest
       obtain ⟨rfl, rfl⟩ := TracedStep.next_deterministic ran leftStep
-      exact ⟨_, 0, rightStep, ⟨rfl, rfl, rfl, landed, tail, rfl, rfl,
+      exact ⟨_, 0, rightStep, ⟨rfl, rfl, rfl, landed, .nil, tail, rfl, rfl,
         ⟨source, target, beam, ssa, outer, rfl, rfl, head, sourceHandler, targetHandler, rfl, rfl⟩⟩⟩
 
 /-- The suffix keeps the original frame evidence and each relocation for later calls. -/

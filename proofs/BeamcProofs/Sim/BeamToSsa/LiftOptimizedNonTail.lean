@@ -1,9 +1,8 @@
 import BeamcProofs.Sim.BeamToSsa.LiftOptimizedNonTailCompile
 import BeamcProofs.Sim.BeamToSsa.LiftOptimizedNonTailStages
 import BeamcProofs.Sim.BeamToSsa.LiftOptimizedNonTailNative
-import BeamcProofs.Sim.BeamToSsa.LiftParallel
+import BeamcProofs.Sim.BeamToSsa.LiftContinuationTransfer
 import BeamcProofs.Sim.BeamToSsa.LiftReachableFrames
-import BeamcProofs.Opt.FullPassSound.All12.ExtractedStages
 
 namespace BeamcProofs.Sim.BeamToSsa.LiftOptimizedNonTail
 
@@ -11,7 +10,7 @@ open Aeneas Aeneas.Std Result beamc_core BeamcCore.Opt Spec FullMachine
 open BeamcCore.Lift.ssa.program
 open BeamcProofs.Opt.Extracted BeamcProofs.Opt.FullPassSound
 open ProgramSimulation (Reachable)
-open LiftGuard LiftMixed LiftOptimized LiftReverse
+open LiftGuard LiftMixed LiftOptimized LiftReverse LiftReachableFrames
 open LiftOptimizedEcho.Fixture (vec echoRawBefore echoRawEntry echoEntrySuccessors)
 open LiftOptimizedEcho.Fixture.NonTailSum
 open LiftOptimizedNonTailNative (value argument result)
@@ -122,14 +121,6 @@ private theorem target_steps (atoms : alloc.vec.Vec String) :
 private theorem target_finished (atoms : alloc.vec.Vec String) :
     LiftSsaExt.step runtime (target atoms) (ssaState 8) = .done [.evReturn result] (.returned result) :=
   (LiftSsaExt.step_reference _ _ _).trans (LiftOptimizedNonTailStages.before_steps atoms runtime process 42).2
-
-private theorem optimized_steps (atoms : alloc.vec.Vec String) :
-    ∀ i < 7, FullSsa.step runtime (compacted atoms) (pathState true runtime process value i) =
-      .next [] (pathState true runtime process value (i + 1)) := by
-  intro i inside
-  simp only [value]
-  rw [(LiftOptimizedNonTailStages.compacted_steps atoms runtime process 42).1 i inside]
-  interval_cases i <;> with_unfolding_all rfl
 
 private theorem raw_projection (prep : Prepared) :
     ∃ raw names, LiftSourceNames.projectModules link prep.plan (fun _ => []) = some (raw, names) ∧
@@ -390,6 +381,45 @@ private theorem saved_frame (prep : Prepared) :
     cases bound
     with_unfolding_all exact (by decide : (2 : Nat) ≠ 5)
 
+private theorem optimized_callee_return (prep : Prepared) {source : SourceProgram} (rows : SourceRows source) :
+    FullSsa.step runtime (compacted prep.plan.ctx.atoms.names) (pathState true runtime process value 5) =
+      .next [] (pathState true runtime process value 6) := by
+  let atoms := prep.plan.ctx.atoms.names
+  let optimized := LiftSsaExt.Program.reference (compacted atoms)
+  let stopped := pathState true runtime process value 5
+  obtain ⟨mergedStack, compactedStack⟩ := LiftOptimizedNonTailStages.saved_call_relocations atoms runtime process value
+  have emitted : List.Forall₂ (SavedFramesAgree (core atoms) (target atoms))
+      (sourceState 6).stack (ssaState 6).stack := .cons (saved_frame prep) .nil
+  have paired : ContinuationStates (SavedFramesAgree (core atoms) (target atoms)) (target atoms) optimized
+      [LiftOptimizedNonTailStages.relocation false, LiftOptimizedNonTailStages.relocation true]
+      (sourceState 6) stopped :=
+    ⟨SavedFramesAcross.relocate_merged_compacted emitted mergedStack compactedStack, rfl⟩
+  have site : ContinuationSite (core atoms) (SavedFramesAgree (core atoms) (target atoms)) (target atoms) optimized
+      runtime source (sourceState 6) stopped (.returning argument) :=
+    .returning (fun h => h) (rows 6 (by decide)) (operand := .param 1)
+      (by with_unfolding_all rfl) rfl rfl (by decide)
+  obtain ⟨next, _, run, _, _, _, caller, rest, dst, _, _, stack, slot, resumed, _⟩ :=
+    site.match_step paired ((source_steps rows).1 6 (by decide))
+  change [ssaResume] = caller :: rest at stack
+  obtain ⟨rfl, rfl⟩ := List.cons.inj stack
+  have sameSlot : 5 = dst := List.singleton_inj.mp slot
+  subst dst
+  have identified : next = pathState true runtime process value 6 := by
+    rw [resumed, LiftSsaExt.Program.returnCaller_reference]
+    rfl
+  exact (LiftSsaExt.step_reference _ _ _).symm.trans (identified ▸ run)
+
+private theorem optimized_steps (prep : Prepared) {source : SourceProgram} (rows : SourceRows source) :
+    ∀ i < 7, FullSsa.step runtime (compacted prep.plan.ctx.atoms.names) (pathState true runtime process value i) =
+      .next [] (pathState true runtime process value (i + 1)) := by
+  intro i inside
+  by_cases returning : i = 5
+  · subst i
+    exact optimized_callee_return prep rows
+  simp only [value]
+  rw [(LiftOptimizedNonTailStages.compacted_steps prep.plan.ctx.atoms.names runtime process 42).1 i inside]
+  interval_cases i <;> with_unfolding_all rfl
+
 private theorem callee_entry (prep : Prepared) :
     CalleeEntry (core prep.plan.ctx.atoms.names) (target prep.plan.ctx.atoms.names)
       (sourceState 5).frame (ssaState 4).frame (some 3) := by
@@ -594,9 +624,9 @@ theorem production_call_combines_results :
   refine ⟨prep, raw, names, seq, callerRun, calleeRun, finished, projected, rows 4 (by decide), rows 7 (by decide),
     rfl, rfl, projectedSSA, merge_callee, compact_callee, optimized_differs atoms, stages, ?_⟩
   have done := (LiftOptimizedNonTailStages.compacted_steps atoms runtime process 42).2
-  let selected := LiftOptimizedNonTailNative.selection runtime _ _ (optimized_steps atoms) done
+  let selected := LiftOptimizedNonTailNative.selection runtime _ _ (optimized_steps prep rows) done
   obtain ⟨initial, returns⟩ := LiftOptimizedNonTailNative.selection_returns runtime _ _
-    (optimized_steps atoms) done
+    (optimized_steps prep rows) done
   have fits : prep.plan.literals.val.length < 2 ^ 32 := by rw [prep.noLiterals]; decide
   have runtimeLinked : (before atoms).RuntimeLinked runtime := by
     right

@@ -110,6 +110,7 @@ import BeamcProofs.Sim.BeamToSsa.LiftTryCallSsa
 import BeamcProofs.Sim.BeamToSsa.LiftTryCallStages
 import BeamcProofs.Sim.BeamToSsa.LiftTryCallWitness
 import BeamcProofs.Sim.BeamToSsa.LiftOptimizedSavedUnwind
+import BeamcProofs.Sim.BeamToSsa.LiftContinuationTransfer
 import BeamcProofs.Sim.BeamToSsa.LiftSavedFramePassSites
 import BeamcProofs.Sim.BeamToSsa.LiftTryCallNestedWitness
 import BeamcProofs.Sim.BeamToSsa.LiftOptimizedTail
