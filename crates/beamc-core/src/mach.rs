@@ -1777,7 +1777,13 @@ fn record_position_result(
     }
 }
 
-fn count_plan_uses(f: &SsaFunction, consts: &[Option<u64>]) -> (Vec<u32>, Vec<u32>) {
+fn count_plan_uses(
+    f: &SsaFunction,
+    consts: &[Option<u64>],
+    literals: &[LitNode],
+    lit_idx: &[Option<u32>],
+    compact_cold: bool,
+) -> (Vec<u32>, Vec<u32>) {
     let nv = f.val_types.len();
     let mut total: Vec<u32> = Vec::new();
     total.resize(nv, 0);
@@ -1800,6 +1806,10 @@ fn count_plan_uses(f: &SsaFunction, consts: &[Option<u64>]) -> (Vec<u32>, Vec<u3
                 if let Some(c) = folded_const_side(ins, other) {
                     folded[c.0 as usize] += 1;
                 }
+            } else if let Some(lit_val) =
+                folded_const_tuple_lit(f, consts, literals, lit_idx, compact_cold, ins)
+            {
+                folded[lit_val.0 as usize] += 1;
             }
             count_instruction_imm_moves(consts, ins, &mut folded);
             k += 1;
@@ -1839,6 +1849,7 @@ fn plan_skip_defs(
     locs: &LocTable,
     target: Target,
     consts: &[Option<u64>],
+    lit_idx: &[Option<u32>],
     total: &[u32],
     folded: &[u32],
 ) -> Vec<bool> {
@@ -1854,6 +1865,8 @@ fn plan_skip_defs(
             if total[v] == folded[v] || (is_spilled && spilled_const_remat_ok(target, bits, total[v])) {
                 skip_def[v] = true;
             }
+        } else if lit_idx[v].is_some() && total[v] == folded[v] {
+            skip_def[v] = true;
         }
         // Inline match contexts live in their frame `BsMatchState`, never in their location.
         if webs.of(ValId(v as u32)) != BS_WEB_NONE {
@@ -2100,11 +2113,18 @@ fn plan_literals(f: &SsaFunction) -> Vec<Option<u32>> {
     lit_idx
 }
 
-fn make_plan(f: &SsaFunction, webs: &BsWebs, locs: &LocTable, target: Target) -> Plan {
+fn make_plan(
+    f: &SsaFunction,
+    webs: &BsWebs,
+    locs: &LocTable,
+    target: Target,
+    literals: &[LitNode],
+    compact_cold: bool,
+) -> Plan {
     let consts = const_table(f);
     let lit_idx = plan_literals(f);
-    let (total, folded) = count_plan_uses(f, &consts);
-    let skip_def = plan_skip_defs(webs, locs, target, &consts, &total, &folded);
+    let (total, folded) = count_plan_uses(f, &consts, literals, &lit_idx, compact_cold);
+    let skip_def = plan_skip_defs(webs, locs, target, &consts, &lit_idx, &total, &folded);
     let fused = plan_fused(f, webs, &consts, &total);
     let small = plan_small(f, webs, &consts);
     let MatchPlan { bs_raw_into, unbox_noop, raw_pos } = plan_matches(f, webs, &small, &total);
@@ -4112,6 +4132,87 @@ fn lit_tuple_immed_elems(
     Some(elems)
 }
 
+fn try_const_immed_tuple_side(
+    literals: &[LitNode],
+    lit_idx: &[Option<u32>],
+    compact_cold: bool,
+    allow_small: bool,
+    candidate: ValId,
+) -> Option<Vec<i32>> {
+    let idx = lit_idx[candidate.0 as usize]?;
+    let elems = lit_tuple_immed_elems(literals, idx, allow_small)?;
+    if !compact_cold || elems.len() <= 2 {
+        Some(elems)
+    } else {
+        None
+    }
+}
+
+/// If one operand of an `Exact`/`Arith` equality is a small constant literal tuple of
+/// immediates (atoms/nil, plus smalls for `Exact`), return `(other_operand, lit_operand, elem_imms)`.
+fn const_immed_tuple_eq_in(
+    literals: &[LitNode],
+    lit_idx: &[Option<u32>],
+    compact_cold: bool,
+    mode: TermCmp,
+    lhs: ValId,
+    rhs: ValId,
+) -> Option<(ValId, ValId, Vec<i32>)> {
+    let allow_small = match mode {
+        TermCmp::Exact => true,
+        TermCmp::Arith => false,
+        TermCmp::Lt => return None,
+    };
+    if let Some(elems) = try_const_immed_tuple_side(literals, lit_idx, compact_cold, allow_small, rhs) {
+        return Some((lhs, rhs, elems));
+    }
+    if let Some(elems) = try_const_immed_tuple_side(literals, lit_idx, compact_cold, allow_small, lhs) {
+        return Some((rhs, lhs, elems));
+    }
+    None
+}
+
+fn folded_const_tuple_lit(
+    f: &SsaFunction,
+    consts: &[Option<u64>],
+    literals: &[LitNode],
+    lit_idx: &[Option<u32>],
+    compact_cold: bool,
+    ins: &SsaInstr,
+) -> Option<ValId> {
+    // If the other operand is an immediate constant folded by `folded_operand`,
+    // selection lowers this compare via the pure immediate word-compare path and
+    // still reads the `ConstLiteral` operand — never skip its definition.
+    if folded_operand(f, consts, ins).is_some() {
+        return None;
+    }
+    let (mode, lhs, rhs) = match ins {
+        SsaInstr::CmpEq { lhs, rhs, .. } => {
+            if f.val_types[lhs.0 as usize] == ValType::Term {
+                (TermCmp::Exact, *lhs, *rhs)
+            } else {
+                return None;
+            }
+        }
+        SsaInstr::Prim { op: PrimOp::Cmp(c), args, fail: None, .. } => {
+            if args.len() != 2 {
+                return None;
+            }
+            let mode = match c {
+                CmpOp::EqExact | CmpOp::NeExact => TermCmp::Exact,
+                CmpOp::Eq | CmpOp::Ne => TermCmp::Arith,
+                CmpOp::Lt | CmpOp::Ge => return None,
+            };
+            (mode, args[0], args[1])
+        }
+        _ => return None,
+    };
+    match const_immed_tuple_eq_in(literals, lit_idx, compact_cold, mode, lhs, rhs) {
+        Some((_, lit_val, _)) => Some(lit_val),
+        None => None,
+    }
+}
+
 /// If one operand of an `Exact`/`Arith` equality is a small constant literal tuple of
 /// immediates (atoms/nil, plus smalls for `Exact`), return `(other_operand, elem_imms)`.
 /// Comparing against such a tuple can be lowered inline with zero `BifCmp` call.
@@ -4121,26 +4222,17 @@ fn const_immed_tuple_eq(
     lhs: ValId,
     rhs: ValId,
 ) -> Option<(ValId, Vec<i32>)> {
-    let allow_small = match mode {
-        TermCmp::Exact => true,
-        TermCmp::Arith => false,
-        TermCmp::Lt => return None,
-    };
-    if let Some(idx) = s.plan.lit_idx[rhs.0 as usize] {
-        if let Some(elems) = lit_tuple_immed_elems(&s.prog.literals, idx, allow_small) {
-            if !s.compact_cold || elems.len() <= 2 {
-                return Some((lhs, elems));
-            }
-        }
+    match const_immed_tuple_eq_in(
+        &s.prog.literals,
+        &s.plan.lit_idx,
+        s.compact_cold,
+        mode,
+        lhs,
+        rhs,
+    ) {
+        Some((other, _, elems)) => Some((other, elems)),
+        None => None,
     }
-    if let Some(idx) = s.plan.lit_idx[lhs.0 as usize] {
-        if let Some(elems) = lit_tuple_immed_elems(&s.prog.literals, idx, allow_small) {
-            if !s.compact_cold || elems.len() <= 2 {
-                return Some((rhs, elems));
-            }
-        }
-    }
-    None
 }
 
 /// Emit inline checks that `val` is a boxed tuple with header `(HDR_TUPLE, elems.len())`
@@ -4498,6 +4590,9 @@ fn sel_const_literal(s: &mut Sel, dst: ValId, lit: u32) -> Result<(), CompileErr
         (lit as usize) < s.prog.literals.len(),
         "literal index out of range",
     )?;
+    if s.plan.skip_def[dst.0 as usize] {
+        return Ok(());
+    }
     let imm = match &s.prog.literals[lit as usize] {
         LitNode::Small(v) => match encode_small(*v) {
             Some(b) => Some(b),
@@ -9427,7 +9522,7 @@ fn phantom_values(f: &SsaFunction, plan: &Plan) -> Vec<bool> {
     ph.resize(f.val_types.len(), false);
     let mut v = 0;
     while v < ph.len() {
-        if plan.skip_def[v] && plan.consts[v].is_some() {
+        if plan.skip_def[v] && (plan.consts[v].is_some() || plan.lit_idx[v].is_some()) {
             ph[v] = true;
         }
         v += 1;
@@ -10102,7 +10197,7 @@ pub fn select_function(
     let lv = compute_liveness(f);
     let webs = bs_webs_lv(f, &lv);
     let (wit, locs, source) = select_regalloc(f, &lv, &webs, target, regalloc)?;
-    let plan = make_plan(f, &webs, &locs, target);
+    let plan = make_plan(f, &webs, &locs, target, &prog.literals, compact_cold);
     let phantom = phantom_values(f, &plan);
     let (wit, locs) = recolor(f, &lv, &webs, target, wit, locs, &phantom);
     let spill = wit.frame_size;
@@ -11698,7 +11793,7 @@ mod sls_cold_tests {
             Some(PhysLoc::Reg(X86_REGS.alloc[0])),
             Some(PhysLoc::Reg(X86_REGS.rets[0])),
         ];
-        let plan = make_plan(&f, &webs, &locs, Target::LinuxX86_64);
+        let plan = make_plan(&f, &webs, &locs, Target::LinuxX86_64, &[], false);
         assert!(plan.skip_def[1], "spilled compact constant should rematerialize");
         assert!(plan.skip_def[2], "Switch default_args constant should fold");
     }
@@ -12747,6 +12842,10 @@ mod sls_cold_tests {
                             "{target:?} {cmp:?} fused={fused} compact={compact_cold}: atom-tuple must inline without BifCmp"
                         );
                         assert!(
+                            !m.ops.iter().any(|op| matches!(op, MachOp::LeaSym { sym: SymRef::Literal(_), .. })),
+                            "{target:?} {cmp:?} fused={fused} compact={compact_cold}: dead ConstLiteral load must be skipped"
+                        );
+                        assert!(
                             m.ops.iter().any(|op| matches!(op, MachOp::Load { off: 6, .. }))
                                 && m.ops.iter().any(|op| matches!(op, MachOp::Load { off: 14, .. })),
                             "{target:?} {cmp:?} fused={fused}: expected inline tuple element loads at +6 and +14"
@@ -12761,11 +12860,107 @@ mod sls_cold_tests {
                 !m_exact.ops.iter().any(|op| matches!(op, MachOp::CallRt { sym: RtSym::BifCmp, .. })),
                 "{target:?}: small-tuple EqExact must inline"
             );
+            assert!(
+                !m_exact.ops.iter().any(|op| matches!(op, MachOp::LeaSym { sym: SymRef::Literal(_), .. })),
+                "{target:?}: small-tuple EqExact must skip dead ConstLiteral load"
+            );
             let m_arith = run_sel(CmpOp::Eq, 4, true, target, false);
             assert!(
                 m_arith.ops.iter().any(|op| matches!(op, MachOp::CallRt { sym: RtSym::BifCmp, .. })),
                 "{target:?}: small-tuple Arith Eq must preserve BifCmp slow path"
             );
+            assert!(
+                m_arith.ops.iter().any(|op| matches!(op, MachOp::LeaSym { sym: SymRef::Literal(_), .. })),
+                "{target:?}: small-tuple Arith Eq must keep ConstLiteral load for BifCmp"
+            );
+
+            // Regression: comparing ConstLiteral({:plug_conn, :sent}) against an immediate
+            // ConstAtom takes the pure immediate word-compare path, so the ConstLiteral must
+            // NOT be marked skip_def / phantom (both fused Bool and non-fused Term results).
+            for cmp in [CmpOp::EqExact, CmpOp::Eq] {
+                for fused in [true, false] {
+                    let instrs = alloc::vec![
+                        SsaInstr::ConstLiteral { dst: ValId(0), lit: 3 },
+                        SsaInstr::ConstAtom { dst: ValId(1), atom_id: 2 },
+                        SsaInstr::Prim {
+                            dsts: alloc::vec![ValId(2)],
+                            op: PrimOp::Cmp(cmp),
+                            args: alloc::vec![ValId(0), ValId(1)],
+                            fail: None,
+                        },
+                    ];
+                    let (val_types, blocks) = if fused {
+                        (
+                            alloc::vec![ValType::Term, ValType::Term, ValType::Bool, ValType::Term, ValType::Term],
+                            alloc::vec![
+                                SsaBlock {
+                                    id: BlockId(0),
+                                    params: alloc::vec![],
+                                    instrs,
+                                    term: SsaTerm::Branch {
+                                        cond: ValId(2),
+                                        then_bb: BlockId(1),
+                                        then_args: alloc::vec![],
+                                        else_bb: BlockId(2),
+                                        else_args: alloc::vec![],
+                                    },
+                                },
+                                SsaBlock {
+                                    id: BlockId(1),
+                                    params: alloc::vec![],
+                                    instrs: alloc::vec![SsaInstr::ConstAtom { dst: ValId(3), atom_id: 1 }],
+                                    term: SsaTerm::Return(alloc::vec![ValId(3)]),
+                                },
+                                SsaBlock {
+                                    id: BlockId(2),
+                                    params: alloc::vec![],
+                                    instrs: alloc::vec![SsaInstr::ConstAtom { dst: ValId(4), atom_id: 0 }],
+                                    term: SsaTerm::Return(alloc::vec![ValId(4)]),
+                                },
+                            ],
+                        )
+                    } else {
+                        (
+                            alloc::vec![ValType::Term, ValType::Term, ValType::Term],
+                            alloc::vec![SsaBlock {
+                                id: BlockId(0),
+                                params: alloc::vec![],
+                                instrs,
+                                term: SsaTerm::Return(alloc::vec![ValId(2)]),
+                            }],
+                        )
+                    };
+                    let f_lit_atom = SsaFunction {
+                        id: FuncId(0),
+                        mod_atom: 0,
+                        fun_atom: 1,
+                        arity: 0,
+                        conv: CallConv::Boxed,
+                        param_types: alloc::vec![],
+                        ret_types: alloc::vec![ValType::Term],
+                        val_types,
+                        blocks,
+                    };
+                    let prog = LowProgram {
+                        atom_table: alloc::vec![
+                            alloc::string::String::from("false"),
+                            alloc::string::String::from("true"),
+                            alloc::string::String::from("plug_conn"),
+                            alloc::string::String::from("sent"),
+                        ],
+                        functions: alloc::vec![lower_function(&f_lit_atom).unwrap()],
+                        exports: alloc::vec![],
+                        literals: literals.clone(),
+                        on_load: alloc::vec![],
+                        records: alloc::vec![],
+                    };
+                    let m_la = select_function(&prog, 0, target, &[], &[false], false).unwrap();
+                    assert!(
+                        m_la.ops.iter().any(|op| matches!(op, MachOp::LeaSym { sym: SymRef::Literal(3), .. })),
+                        "{target:?} {cmp:?} fused={fused}: ConstLiteral vs ConstAtom must keep LeaSym(Literal(3))"
+                    );
+                }
+            }
         }
     }
 }
