@@ -26,7 +26,7 @@ def input (prep : Prepared) : LiftInput :=
     { prep.context with label_func := labelFunctions, atom_map := atomMap },
     alloc.vec.Vec.deref (vec [])⟩
 
-private theorem checkedInput (prep : Prepared) :
+theorem checkedInput (prep : Prepared) :
     input prep = ⟨alloc.vec.Vec.deref prep.plan.ctx.atoms.names, prep.plan.ctx.extra, beamModule,
       prep.context, alloc.vec.Vec.deref prep.plan.literals⟩ := by
   have atomTable : prep.plan.ctx.atoms.names = atomVector :=
@@ -223,7 +223,7 @@ private theorem done (isCaller : Bool) (prep : Prepared) :
     conv_lhs => cbv
     with_unfolding_all rfl
 
-private def CallerSite.next : CallerSite → Option CallerSite
+def CallerSite.next : CallerSite → Option CallerSite
   | .allocate => some .save
   | .save => some .argument
   | .argument => some .call
@@ -232,7 +232,9 @@ private def CallerSite.next : CallerSite → Option CallerSite
   | .deallocate => some .returning
   | .returning => none
 
-private theorem dispatch (prep : Prepared) (site : CallerSite) :
+/-- The production dispatcher at each caller cursor. It stays in the body
+row and leads to the next cursor, or to the closed block after the return. -/
+theorem caller_dispatch (prep : Prepared) (site : CallerSite) :
     let after := (site.next.map (fun next => next.cursor (input prep))).getD (emitted true (input prep))
     FnLift.lift_instr (site.cursor (input prep)) (input prep) site.index 1#usize = ok (.Ok 0#usize, after) := by
   cases site <;> rcases System.Platform.numBits_eq with bits | bits
@@ -245,7 +247,7 @@ private theorem callerCursorSteps (prep : Prepared) (site : CallerSite) :
     let l := input prep
     let after := (site.next.map (fun next => (next.cursor l, next.index))).getD (emitted true l, 10#usize)
     LiftCfgSim.EmissionSteps l 1#usize (site.cursor l, site.index) after := by
-  have lifted := dispatch prep site
+  have lifted := caller_dispatch prep site
   cases site
   all_goals
     refine .next (skip := 0#usize) .refl ?_ lifted rfl
@@ -264,8 +266,8 @@ private theorem calleeSteps (prep : Prepared) :
       conv_lhs => cbv
       finish_lift_reduction
 
-private theorem callerSuffix (prep : Prepared) (site : CallerSite) :
-    LiftCfgSim.EmissionSteps (input prep) 1#usize (site.cursor (input prep), site.index)
+private theorem callerSuffix (prep : Prepared) :
+    LiftCfgSim.EmissionSteps (input prep) 1#usize (beforeBody true (input prep), 3#usize)
       (emitted true (input prep), 10#usize) := by
   have returning := callerCursorSteps prep .returning
   have deallocated := Branch.append_emission (callerCursorSteps prep .deallocate) returning
@@ -273,32 +275,7 @@ private theorem callerSuffix (prep : Prepared) (site : CallerSite) :
   have called := Branch.append_emission (callerCursorSteps prep .call) restored
   have argument := Branch.append_emission (callerCursorSteps prep .argument) called
   have saved := Branch.append_emission (callerCursorSteps prep .save) argument
-  cases site
-  · exact Branch.append_emission (callerCursorSteps prep .allocate) saved
-  · exact saved
-  · exact argument
-  · exact called
-  · exact restored
-  · exact deallocated
-  · exact returning
-
-private theorem callerPrefix (prep : Prepared) (site : CallerSite) :
-    LiftCfgSim.EmissionSteps (input prep) 1#usize (beforeBody true (input prep), 3#usize)
-      (site.cursor (input prep), site.index) := by
-  have first := callerCursorSteps prep .allocate
-  have saved := Branch.append_emission first (callerCursorSteps prep .save)
-  have argument := Branch.append_emission saved (callerCursorSteps prep .argument)
-  have called := Branch.append_emission argument (callerCursorSteps prep .call)
-  have restored := Branch.append_emission called (callerCursorSteps prep .combine)
-  have deallocated := Branch.append_emission restored (callerCursorSteps prep .deallocate)
-  cases site
-  · exact .refl
-  · exact first
-  · exact saved
-  · exact argument
-  · exact called
-  · exact restored
-  · exact deallocated
+  exact Branch.append_emission (callerCursorSteps prep .allocate) saved
 
 private theorem infoSchedule (isCaller : Bool) (prep : Prepared) :
     LiftCfgSim.FunctionEmissionSteps (input prep) (scheduled isCaller (input prep), 0#usize)
@@ -314,16 +291,17 @@ private def linked (isCaller : Bool) (prep : Prepared) :
     .emit (infoSchedule isCaller prep) ⟨2#u32, rfl, by with_unfolding_all decide⟩ (lastBlock isCaller prep) rfl,
     echoScheduledRowsNamed⟩
 
-theorem caller_sites (prep : Prepared) :
-    ∃ lifted : LiftMixed.LinkedLift (core prep.plan.ctx.atoms.names) caller,
-      lifted.input = ⟨alloc.vec.Vec.deref prep.plan.ctx.atoms.names, prep.plan.ctx.extra, beamModule,
-        prep.context, alloc.vec.Vec.deref prep.plan.literals⟩ ∧ lifted.emitted.blocks = rawRows true ∧
-      ∀ site : CallerSite, lifted.emitsIn 1#usize site.index (site.cursor (input prep)) := by
-  refine ⟨linked true prep, checkedInput prep, rfl, fun site => ?_⟩
-  exact ⟨2#usize, afterInfo true (input prep), emitted true (input prep),
+/-- The caller's production lift. -/
+def callerLift (prep : Prepared) : LiftMixed.LinkedLift (core prep.plan.ctx.atoms.names) caller :=
+  linked true prep
+
+/-- The caller's first body bytecode is on its emission schedule. -/
+theorem caller_start (prep : Prepared) :
+    (callerLift prep).emitsIn 1#usize CallerSite.allocate.index (CallerSite.allocate.cursor (input prep)) :=
+  ⟨2#usize, afterInfo true (input prep), emitted true (input prep),
     (beforeBody true (input prep), 3#usize), (emitted true (input prep), 10#usize),
     infoSchedule true prep, lastBlock true prep, rfl, .refl, started true prep,
-    callerPrefix prep site, callerSuffix prep site, done true prep⟩
+    .refl, callerSuffix prep, done true prep⟩
 
 theorem callee_site (prep : Prepared) :
     ∃ lifted : LiftMixed.LinkedLift (core prep.plan.ctx.atoms.names) callee,
