@@ -9877,6 +9877,7 @@ fn map_safepoints(
     target: Target,
     consts: &[Option<u64>],
     raw_pos: &[bool],
+    phantom: &[bool],
     webs: &BsWebs,
     web_base: u32,
     locs: &LocTable,
@@ -9915,9 +9916,12 @@ fn map_safepoints(
             // The GC relocates `bin` and rebases `base` in the frame's `BsMatchState`.
             record_match_root(&mut roots, &mut web_seen, web_base, w);
             // Constants are immediates (never heap pointers) and may never be materialized.
+            // Phantom values (skipped constant / literal definitions, fused branch conditions)
+            // are never written to their location, and `recolor` lets other values share it:
+            // rooting it would hand the GC whatever an earlier frame left there.
             let index = v.0 as usize;
             let not_root = skip_raw_root(raw_pos, index, w);
-            let skip = consts[index].is_some() | not_root;
+            let skip = consts[index].is_some() | phantom[index] | not_root;
             ok &= record_value_root(&mut roots, target, locs, save_off, index, kind, skip, cold);
             r += 1;
         }
@@ -10251,6 +10255,7 @@ pub fn select_function(
         target,
         &plan.consts,
         &plan.raw_pos,
+        &phantom,
         &webs,
         web_base,
         &locs,
@@ -12750,6 +12755,92 @@ mod sls_cold_tests {
                 m_dyn.ops.iter().any(|op| matches!(op, MachOp::CmpRI { imm: 3, .. })),
                 "{target:?}: dynamic TermCmp::Arith must compare immediate tag 3"
             );
+        }
+    }
+
+    #[test]
+    fn skipped_literal_definition_is_never_a_gc_root() {
+        // `v1 = {plug_conn, sent}` is only compared with `=:=` after a call, so its load is
+        // skipped (#610) and its location is never written. It is live across the call; the
+        // call's safepoint must not root that location, which holds whatever an earlier frame
+        // left there.
+        use crate::lower_rt::lower_function;
+        use crate::ssa::CallConv;
+        let f = SsaFunction {
+            id: FuncId(0),
+            mod_atom: 0,
+            fun_atom: 1,
+            arity: 1,
+            conv: CallConv::Boxed,
+            param_types: alloc::vec![ValType::Term],
+            ret_types: alloc::vec![ValType::Term],
+            val_types: alloc::vec![ValType::Term, ValType::Term, ValType::Term, ValType::Term],
+            blocks: alloc::vec![SsaBlock {
+                id: BlockId(0),
+                params: alloc::vec![ValId(0)],
+                instrs: alloc::vec![
+                    SsaInstr::ConstLiteral { dst: ValId(1), lit: 3 },
+                    SsaInstr::CallDirect {
+                        dsts: alloc::vec![ValId(2)],
+                        callee: FuncId(0),
+                        args: alloc::vec![ValId(0)],
+                        exc: None,
+                    },
+                    SsaInstr::Prim {
+                        dsts: alloc::vec![ValId(3)],
+                        op: PrimOp::Cmp(CmpOp::EqExact),
+                        args: alloc::vec![ValId(2), ValId(1)],
+                        fail: None,
+                    },
+                ],
+                term: SsaTerm::Return(alloc::vec![ValId(3)]),
+            }],
+        };
+        let low = lower_function(&f).unwrap();
+        assert!(
+            low.safepoints.iter().any(|sp| sp.roots.iter().any(|&(v, _)| v == ValId(1))),
+            "the literal must be live across the call for this test to mean anything"
+        );
+        let prog = LowProgram {
+            atom_table: alloc::vec![
+                alloc::string::String::from("false"),
+                alloc::string::String::from("true"),
+                alloc::string::String::from("plug_conn"),
+                alloc::string::String::from("sent"),
+            ],
+            functions: alloc::vec![low],
+            exports: alloc::vec![],
+            literals: alloc::vec![
+                LitNode::Atom(2),
+                LitNode::Atom(3),
+                LitNode::Small(1),
+                LitNode::Tuple(alloc::vec![0, 1]),
+            ],
+            on_load: alloc::vec![],
+            records: alloc::vec![],
+        };
+        for target in [Target::LinuxX86_64, Target::LinuxAArch64] {
+            for compact_cold in [false, true] {
+                let m = select_function(&prog, 0, target, &[], &[false], compact_cold).unwrap();
+                assert!(
+                    !m.ops.iter().any(|op| matches!(op, MachOp::LeaSym { sym: SymRef::Literal(_), .. })),
+                    "{target:?} compact={compact_cold}: the literal load must be skipped"
+                );
+                // Only the literal is live across the call (`v0` is its argument, `v2` its result).
+                let call_sp = m
+                    .ops
+                    .iter()
+                    .find_map(|op| match op {
+                        MachOp::CallFunc { safepoint, .. } => Some(*safepoint as usize),
+                        _ => None,
+                    })
+                    .unwrap();
+                let roots = &m.safepoints[call_sp].roots;
+                assert!(
+                    roots.iter().all(|r| r.loc_kind == GcLocKind::SavedCsrMask),
+                    "{target:?} compact={compact_cold}: the skipped literal is rooted at the call: {roots:?}"
+                );
+            }
         }
     }
 
