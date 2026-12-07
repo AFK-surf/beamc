@@ -303,13 +303,11 @@ theorem caller_start (prep : Prepared) :
     infoSchedule true prep, lastBlock true prep, rfl, .refl, started true prep,
     .refl, callerSuffix prep, done true prep⟩
 
-theorem callee_site (prep : Prepared) :
-    ∃ lifted : LiftMixed.LinkedLift (core prep.plan.ctx.atoms.names) callee,
-      lifted.input = ⟨alloc.vec.Vec.deref prep.plan.ctx.atoms.names, prep.plan.ctx.extra, beamModule,
-        prep.context, alloc.vec.Vec.deref prep.plan.literals⟩ ∧ lifted.emitted.blocks = rawRows false ∧
-      lifted.emitsIn 1#usize 13#usize (calleeCursor (input prep)) := by
-  refine ⟨linked false prep, checkedInput prep, rfl, ?_⟩
-  exact ⟨2#usize, afterInfo false (input prep), emitted false (input prep),
+def calleeLift (prep : Prepared) : LiftMixed.LinkedLift (core prep.plan.ctx.atoms.names) callee :=
+  linked false prep
+
+theorem callee_start (prep : Prepared) : (calleeLift prep).emitsIn 1#usize 13#usize (calleeCursor (input prep)) :=
+  ⟨2#usize, afterInfo false (input prep), emitted false (input prep),
     (calleeCursor (input prep), 13#usize), (emitted false (input prep), 14#usize),
     infoSchedule false prep, lastBlock false prep, rfl, .refl, started false prep, .refl,
     calleeSteps prep, done false prep⟩
