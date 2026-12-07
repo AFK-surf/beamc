@@ -2206,6 +2206,12 @@ fn fmt_term(t: Eterm, f: &mut impl fmt::Write, depth: usize, lim: &mut PrintLimi
                 return crate::nif::resource::format_ref(f, t.word(0));
             }
             let (words, len) = local_ref_words(t);
+            // Refs equal under `eq` (same effective words) must print the same: a word
+            // ref whose significant words fit in 64 bits prints like the 2-word form.
+            if ref_effective_len(&words, len) <= 2 {
+                let id = u64::from(words[0]) | (u64::from(words[1]) << 32);
+                return crate::nif::resource::format_ref(f, id);
+            }
             f.write_str("#Ref<0")?;
             for &w in words[..len.max(3)].iter().rev() {
                 write!(f, ".{w}")?;
@@ -2374,6 +2380,10 @@ pub(crate) mod tests {
         // A one-word ref is padded to three words.
         let one = make_local_ref_words(&mut heap, &[7]);
         assert_eq!(one.to_string(), "#Ref<0.0.0.7>");
+        // Equal refs print equally: [9, 8, 0] (word form) == [9, 8] (process-local form).
+        let padded = make_local_ref_words(&mut heap, &[9, 8, 0]);
+        assert!(eq(padded, short));
+        assert_eq!(padded.to_string(), short.to_string());
         let three = make_local_ref_words(&mut heap, &[11, 0, 1]);
         assert_eq!(three.to_string(), "#Ref<0.1.0.11>");
     }

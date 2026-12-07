@@ -61,6 +61,8 @@ OTP_BEHAVIOUR_KEEP = {"gen", "gen_server", "gen_statem", "gen_event", "superviso
                       "supervisor_bridge", "proc_lib", "file_server", "inet_db",
                       "erl_signal_handler"}
 ELIXIR_APPS = ("elixir", "logger", "ex_unit", "eex")
+ERTS_PRELOADED = ("prim_file", "prim_buffer", "zlib", "prim_net", "prim_socket", "prim_inet",
+                  "socket_registry", "prim_zip")
 ELIXIR_PROTOCOLS = ("Enumerable", "Collectable", "Inspect", "String.Chars", "List.Chars",
                     "JSON.Encoder")
 # OTP modules never offered to beamc: zstd's -on_load loads a static ERTS NIF beamrt does not
@@ -686,6 +688,10 @@ def beamc_build_and_run(pkg, prep, tools, beamc: Path, runtime: Path, work: Path
     otp_apps = OTP_APPS + tuple(a for a in OPTIONAL_OTP_APPS if a in pkg.get("keep_apps", []))
     otp_beams = adapters + [b for d in tools.lib_ebins(otp_apps) for b in sorted(d.glob("*.beam"))
                             if b.name not in BEAMC_OMIT]
+    # Preloaded erts modules backed by beamrt NIFs/entries (prim_file behind
+    # file_server/file:read_file, os:cmd's shell init, ...), as beamc_ct_inventory does.
+    otp_beams += [d / f"{m}.beam" for d in tools.lib_ebins(("erts",)) for m in ERTS_PRELOADED
+                  if (d / f"{m}.beam").is_file()]
     extra_dirs = []
     if prep["kind"] == "exunit":
         ex = tools.lib_ebins(ELIXIR_APPS)
