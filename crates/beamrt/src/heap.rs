@@ -818,6 +818,15 @@ impl HeapFrag {
         block_bytes + chunk_bytes + self.mso.heap_bytes()
     }
 
+    /// True only when this fragment is in the exact `HeapFrag::default()` state
+    /// (no chunk or MSO heap allocations, safe to overwrite via `ptr::write`).
+    #[inline]
+    pub fn is_default(&self) -> bool {
+        matches!(self.chunks, FragChunks::Empty)
+            && matches!(self.mso, FragMso::Empty)
+            && self.used == 0
+    }
+
     /// Address ranges `[start, start+used)` of all chunks.
     pub fn ranges(&self) -> impl Iterator<Item = (usize, usize)> + '_ {
         match &self.chunks {

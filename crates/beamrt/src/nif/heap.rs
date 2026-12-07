@@ -1010,10 +1010,19 @@ pub fn format_term(t: Term) -> String {
 // OwnedTerm
 // ---------------------------------------------------------------------------
 
-/// A self-contained term living in its own exactly-sized heap (off-heap storage
-/// for ETS objects, `persistent_term`, messages and dist payloads).
+enum OwnedBacking {
+    /// Pooled runtime `HeapFrag` (uses thread-local `SMALL_POOL` + inline `FragMso` and
+    /// supports zero-copy `Process::attach_frag` handoff on `ets:take`).
+    Frag(rt_heap::HeapFrag),
+    /// Legacy NIF `Heap` arena passed in via `OwnedTerm::from_heap` (boxed so `OwnedBacking`
+    /// stays at `size_of::<HeapFrag>()`).
+    Arena(Box<Heap>),
+}
+
+/// A self-contained term living in its own off-heap storage (for ETS objects,
+/// `persistent_term`, messages and dist payloads).
 pub struct OwnedTerm {
-    heap: Heap,
+    backing: OwnedBacking,
     root: Term,
 }
 
@@ -1025,23 +1034,32 @@ impl OwnedTerm {
     pub fn new(t: Term) -> Self {
         let e = Eterm(t);
         // If `t` is a read-only literal tuple (e.g. inserted into ETS), clone the root tuple
-        // onto `self.heap` so in-place `set_tuple_immediate` (`ets:update_counter`) never
+        // onto `self.backing` so in-place `set_tuple_immediate` (`ets:update_counter`) never
         // writes to `.rodata`.
         if e.is_tuple() && rt_heap::is_literal(e.ptr_addr()) {
             let elems = e.tuple_elems();
-            let mut heap = Heap::with_capacity(1 + elems.len());
-            let root = rt_heap::make_tuple(&mut heap, elems).0;
-            return OwnedTerm { heap, root };
+            let mut frag = rt_heap::HeapFrag::with_capacity(1 + elems.len());
+            let root = rt_heap::make_tuple(&mut frag, elems).0;
+            return OwnedTerm {
+                backing: OwnedBacking::Frag(frag),
+                root,
+            };
         }
         let size = size_words(t);
-        let mut heap = Heap::with_capacity(size);
-        let root = rt_heap::copy_sized_term(e, &mut heap, size).0;
-        OwnedTerm { heap, root }
+        let mut frag = rt_heap::HeapFrag::with_capacity(size);
+        let root = rt_heap::copy_sized_term(e, &mut frag, size).0;
+        OwnedTerm {
+            backing: OwnedBacking::Frag(frag),
+            root,
+        }
     }
 
     /// Wraps an existing heap whose terms include `root` (no copy).
     pub fn from_heap(heap: Heap, root: Term) -> Self {
-        OwnedTerm { heap, root }
+        OwnedTerm {
+            backing: OwnedBacking::Arena(Box::new(heap)),
+            root,
+        }
     }
 
     #[inline]
@@ -1049,12 +1067,21 @@ impl OwnedTerm {
         self.root
     }
 
-    pub fn into_parts(self) -> (Heap, Term) {
-        (self.heap, self.root)
+    /// Extracts the underlying `HeapFrag` for zero-copy handoff into `Process::attach_frag`.
+    /// Returns `Err((heap, root))` only for terms constructed via `OwnedTerm::from_heap`.
+    #[inline]
+    pub(crate) fn into_frag(self) -> Result<(rt_heap::HeapFrag, Term), (Heap, Term)> {
+        match self.backing {
+            OwnedBacking::Frag(frag) => Ok((frag, self.root)),
+            OwnedBacking::Arena(heap) => Err((*heap, self.root)),
+        }
     }
 
     pub fn heap_words(&self) -> usize {
-        self.heap.capacity_words()
+        match &self.backing {
+            OwnedBacking::Frag(frag) => frag.allocated_bytes() / 8,
+            OwnedBacking::Arena(heap) => heap.capacity_words(),
+        }
     }
 
     /// Element `i` (0-based) of the root tuple, if the root is a tuple that long.

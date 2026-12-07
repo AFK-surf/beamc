@@ -122,18 +122,31 @@ impl Entry {
     }
 }
 
+const STATE_SHARD_SHIFT: usize = 6;
+const STATE_SHARDS: usize = 1 << STATE_SHARD_SHIFT;
 const DIRECT_FD_LIMIT: usize = 4096;
 
-#[derive(Default)]
-struct EntryTable {
+struct EntryTable<const SHIFT: usize = 0> {
     direct: Vec<Option<Entry>>,
     overflow: FastIdMap<RawFd, Entry>,
 }
 
-impl EntryTable {
+impl<const SHIFT: usize> Default for EntryTable<SHIFT> {
+    fn default() -> Self {
+        Self {
+            direct: Vec::new(),
+            overflow: FastIdMap::default(),
+        }
+    }
+}
+
+impl<const SHIFT: usize> EntryTable<SHIFT> {
     #[inline]
     fn direct_idx(fd: RawFd) -> Option<usize> {
-        usize::try_from(fd).ok().filter(|&i| i < DIRECT_FD_LIMIT)
+        usize::try_from(fd)
+            .ok()
+            .filter(|&i| i < DIRECT_FD_LIMIT)
+            .map(|i| i >> SHIFT)
     }
 
     #[inline]
@@ -190,7 +203,7 @@ impl EntryTable {
 }
 
 #[cfg(test)]
-impl std::ops::Index<&RawFd> for EntryTable {
+impl<const SHIFT: usize> std::ops::Index<&RawFd> for EntryTable<SHIFT> {
     type Output = Entry;
     fn index(&self, fd: &RawFd) -> &Self::Output {
         self.get(fd).expect("missing EntryTable fd")
@@ -199,7 +212,7 @@ impl std::ops::Index<&RawFd> for EntryTable {
 
 #[derive(Default)]
 struct State {
-    entries: EntryTable,
+    entries: EntryTable<STATE_SHARD_SHIFT>,
     /// Number of entries in `entries` with `mask() != 0`, maintained in O(1) so `stats()`
     /// and `may_deliver()` never linearly scan disarmed persistent entries.
     active_entries: usize,
@@ -210,7 +223,10 @@ type TimerKey = (Instant, u64);
 
 pub(crate) struct Poller {
     queue: OwnedFd,
-    state: Mutex<State>,
+    /// Per-fd sharded registration state (`fd & (STATE_SHARDS - 1)`), eliminating cross-fd
+    /// mutex serialization during concurrent `arm_waiters` / `stop` / `ready_batch` calls in
+    /// integrated mode (where all schedulers share one kernel queue).
+    state_shards: Box<[crate::pad::CachePadded<Mutex<State>>]>,
     timers: Mutex<BTreeMap<TimerKey, Waiter>>,
     wake_reader: UnixStream,
     wake_writer: UnixStream,
@@ -367,7 +383,10 @@ impl Poller {
         wake_writer.set_nonblocking(true)?;
         Ok(Poller {
             queue: platform::open()?,
-            state: Mutex::new(State::default()),
+            state_shards: (0..STATE_SHARDS)
+                .map(|_| crate::pad::CachePadded::new(Mutex::new(State::default())))
+                .collect::<Vec<_>>()
+                .into_boxed_slice(),
             timers: Mutex::new(BTreeMap::new()),
             wake_reader,
             wake_writer,
@@ -453,6 +472,11 @@ impl Poller {
         if self.tracked && n > 0 {
             PENDING_WORK.fetch_sub(n, Ordering::Release);
         }
+    }
+
+    #[inline]
+    fn shard(&self, fd: RawFd) -> &Mutex<State> {
+        &self.state_shards[(fd.max(0) as usize) & (STATE_SHARDS - 1)]
     }
 
     #[inline]
@@ -560,9 +584,9 @@ pub(crate) fn stats() -> PollStats {
         let shards = shards.as_ref().ok()?;
         let total: usize = shards
             .iter()
-            .map(|poller| {
-                poller
-                    .state
+            .flat_map(|poller| poller.state_shards.iter())
+            .map(|shard| {
+                shard
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
                     .active_entries
@@ -783,7 +807,7 @@ impl Poller {
         mut watches: Waiters,
         #[allow(unused_variables)] persistent_bits: u8,
     ) -> io::Result<()> {
-        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let mut state = self.shard(fd).lock().unwrap_or_else(|e| e.into_inner());
         let previous = state.entries.get(&fd);
         let old = previous.map_or(0, Entry::mask);
         #[cfg(target_os = "linux")]
@@ -931,8 +955,8 @@ impl Poller {
         let mut dropped: [Option<Waiter>; 3] = [None, None, None];
         let mut dropped_len = 0usize;
         {
-            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
             let fd = token as RawFd;
+            let mut state = self.shard(fd).lock().unwrap_or_else(|e| e.into_inner());
             self.remove_locked(
                 &mut state,
                 fd,
@@ -954,9 +978,9 @@ impl Poller {
         }
     }
 
-    /// Resolves a batch of `(token, mask)` ready events under a single `Poller::state` lock,
-    /// upgrading persistent `Weak<Driver>` handles in-lock and strictly dropping `Poller::state`
-    /// BEFORE invoking any callback or dropping any `Arc<Driver>` / `Waiter`.
+    /// Resolves a batch of `(token, mask)` ready events, locking only the per-fd shard for
+    /// each event (at most one shard lock held at a time) and strictly releasing every shard
+    /// lock BEFORE invoking any callback or dropping any `Arc<Driver>` / `Waiter`.
     #[cfg(target_os = "linux")]
     fn ready_batch(&self, batch: &[(u64, u8)]) {
         if batch.is_empty() {
@@ -965,24 +989,22 @@ impl Poller {
         let _deliver_guard = self.begin_deliver();
         let mut ready: Vec<ReadyCallback> = Vec::with_capacity(batch.len());
         let mut dropped: Vec<Waiter> = Vec::new();
-        {
-            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            for &(token, mask) in batch {
-                if token == WAKE_TOKEN {
-                    continue;
-                }
-                let fd = token as RawFd;
-                self.remove_locked(
-                    &mut state,
-                    fd,
-                    mask,
-                    Some(token),
-                    &mut |cb| ready.push(cb),
-                    &mut |w| dropped.push(w),
-                );
+        for &(token, mask) in batch {
+            if token == WAKE_TOKEN {
+                continue;
             }
+            let fd = token as RawFd;
+            let mut state = self.shard(fd).lock().unwrap_or_else(|e| e.into_inner());
+            self.remove_locked(
+                &mut state,
+                fd,
+                mask,
+                Some(token),
+                &mut |cb| ready.push(cb),
+                &mut |w| dropped.push(w),
+            );
         }
-        // `Poller::state` is released: safe to drop discarded waiters and deliver callbacks
+        // All shard locks are released: safe to drop discarded waiters and deliver callbacks
         // (including dropping `Arc<Driver>` handles).
         drop(dropped);
         for callback in ready {
@@ -996,7 +1018,7 @@ impl Poller {
         let mut dropped: [Option<Waiter>; 3] = [None, None, None];
         let mut dropped_len = 0usize;
         let removed = {
-            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            let mut state = self.shard(fd).lock().unwrap_or_else(|e| e.into_inner());
             self.remove_locked(
                 &mut state,
                 fd,
@@ -1012,7 +1034,7 @@ impl Poller {
                 },
             )
         };
-        // Drop any removed waiters strictly outside `Poller::state`.
+        // Drop any removed waiters strictly outside the shard lock.
         drop(ready);
         drop(dropped);
         removed
@@ -1020,7 +1042,7 @@ impl Poller {
 
     #[cfg(all(test, target_os = "linux"))]
     pub(crate) fn has_entry(&self, fd: RawFd) -> bool {
-        self.state
+        self.shard(fd)
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .entries
@@ -1029,7 +1051,7 @@ impl Poller {
 
     #[cfg(all(test, target_os = "linux"))]
     pub(crate) fn entry_snapshot(&self, fd: RawFd) -> Option<(u8, bool)> {
-        self.state
+        self.shard(fd)
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .entries
@@ -1039,7 +1061,7 @@ impl Poller {
 
     #[cfg(all(test, target_os = "linux"))]
     pub(crate) fn entry_wakeups(&self, fd: RawFd) -> usize {
-        self.state
+        self.shard(fd)
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .entries
@@ -1748,12 +1770,12 @@ mod tests {
         poller
             .watch(fd, Interest::Read, Box::new(move || first.send(1).unwrap()))
             .unwrap();
-        let old = poller.state.lock().unwrap().entries[&fd].token;
+        let old = poller.shard(fd).lock().unwrap().entries[&fd].token;
         assert!(poller.cancel(fd, Interest::Read));
         poller
             .watch(fd, Interest::Read, Box::new(move || sent.send(2).unwrap()))
             .unwrap();
-        let new = poller.state.lock().unwrap().entries[&fd].token;
+        let new = poller.shard(fd).lock().unwrap().entries[&fd].token;
         poller.ready(old, Interest::Read.bit());
         assert!(delivered.try_recv().is_err());
         poller.ready(new, Interest::Read.bit());
@@ -1777,7 +1799,7 @@ mod tests {
         assert_eq!(delivered.recv_timeout(Duration::from_secs(2)).unwrap(), 1);
         // After delivery, the epitem stays registered with mask == 0 so re-arm uses EPOLL_CTL_MOD.
         let snapshot = {
-            let state = poller.state.lock().unwrap_or_else(|e| e.into_inner());
+            let state = poller.shard(fd).lock().unwrap_or_else(|e| e.into_inner());
             let entry = state.entries.get(&fd).map(|e| (e.registered, e.mask()));
             let active = state.active_entries;
             let counted = state.entries.values().filter(|e| e.mask() != 0).count();
@@ -1810,7 +1832,7 @@ mod tests {
         // stop(fd) on a disarmed persistent entry must remove it cleanly.
         poller.stop(fd);
         let still_present = poller
-            .state
+            .shard(fd)
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .entries
@@ -1839,7 +1861,7 @@ mod tests {
             .watch_inet_persistent(fd, Interest::Read, std::sync::Arc::downgrade(&driver), 7)
             .unwrap();
         let snap1 = {
-            let state = poller.state.lock().unwrap();
+            let state = poller.shard(fd).lock().unwrap();
             state
                 .entries
                 .get(&fd)
@@ -1854,7 +1876,7 @@ mod tests {
         let mut ready = Vec::new();
         let mut dropped = Vec::new();
         let removed = {
-            let mut state = poller.state.lock().unwrap();
+            let mut state = poller.shard(fd).lock().unwrap();
             poller.remove_locked(
                 &mut state,
                 fd,
@@ -1872,7 +1894,7 @@ mod tests {
         drop(ready);
         drop(dropped);
         let snap2 = {
-            let state = poller.state.lock().unwrap();
+            let state = poller.shard(fd).lock().unwrap();
             state
                 .entries
                 .get(&fd)
@@ -1889,7 +1911,7 @@ mod tests {
             .watch_inet_persistent(fd, Interest::Write, std::sync::Arc::downgrade(&driver), 8)
             .unwrap();
         let (persistent_mask, armed_persistent, mask, duplex_token) = {
-            let state = poller.state.lock().unwrap();
+            let state = poller.shard(fd).lock().unwrap();
             state
                 .entries
                 .get(&fd)
@@ -1904,7 +1926,7 @@ mod tests {
         let mut ready = Vec::new();
         let mut dropped = Vec::new();
         let removed = {
-            let mut state = poller.state.lock().unwrap();
+            let mut state = poller.shard(fd).lock().unwrap();
             poller.remove_locked(
                 &mut state,
                 fd,
@@ -1925,7 +1947,7 @@ mod tests {
         drop(ready);
         drop(dropped);
         let (still_armed, same_token) = {
-            let state = poller.state.lock().unwrap();
+            let state = poller.shard(fd).lock().unwrap();
             let e = state.entries.get(&fd).expect("duplex entry stays");
             (e.armed_persistent, e.token == duplex_token)
         };
@@ -1935,7 +1957,7 @@ mod tests {
         // Cancelling persistent Write restores read-only persistent mode.
         assert!(poller.cancel(fd, Interest::Write));
         let (persistent_mask, armed_persistent, mask) = {
-            let state = poller.state.lock().unwrap();
+            let state = poller.shard(fd).lock().unwrap();
             state
                 .entries
                 .get(&fd)
@@ -1953,7 +1975,7 @@ mod tests {
             .watch_inet(fd, Interest::Write, std::sync::Arc::downgrade(&driver), 9)
             .unwrap();
         let snap3 = {
-            let state = poller.state.lock().unwrap();
+            let state = poller.shard(fd).lock().unwrap();
             state
                 .entries
                 .get(&fd)
@@ -1966,7 +1988,7 @@ mod tests {
 
         assert!(poller.cancel(fd, Interest::Write));
         let snap4 = {
-            let state = poller.state.lock().unwrap();
+            let state = poller.shard(fd).lock().unwrap();
             state
                 .entries
                 .get(&fd)
@@ -1979,7 +2001,7 @@ mod tests {
 
         // Cancelling Read must disarm and remove the entry cleanly.
         assert!(poller.cancel(fd, Interest::Read));
-        let still_present = poller.state.lock().unwrap().entries.contains_key(&fd);
+        let still_present = poller.shard(fd).lock().unwrap().entries.contains_key(&fd);
         assert!(!still_present);
         drop(rx);
     }
@@ -2004,21 +2026,21 @@ mod tests {
         poller
             .watch_inet_persistent(fd, Interest::Read, std::sync::Arc::downgrade(&driver1), 1)
             .unwrap();
-        let stale_token = poller.state.lock().unwrap().entries[&fd].token;
+        let stale_token = poller.shard(fd).lock().unwrap().entries[&fd].token;
         poller.stop(fd);
 
         // Simulate fd reuse by registering a newer watch with a fresh token on the same fd.
         poller
             .watch_inet_persistent(fd, Interest::Read, std::sync::Arc::downgrade(&driver2), 2)
             .unwrap();
-        let live_token = poller.state.lock().unwrap().entries[&fd].token;
+        let live_token = poller.shard(fd).lock().unwrap().entries[&fd].token;
         assert_ne!(stale_token, live_token);
 
         // Drop driver1 and fire stale_token: must NOT remove driver2's newer registration.
         drop(driver1);
         poller.ready_batch(&[(stale_token, Interest::Read.bit())]);
         let snap1 = {
-            let state = poller.state.lock().unwrap();
+            let state = poller.shard(fd).lock().unwrap();
             state
                 .entries
                 .get(&fd)
@@ -2032,7 +2054,7 @@ mod tests {
         drop(driver2);
         poller.ready_batch(&[(live_token, Interest::Read.bit())]);
         let (present, active, counted) = {
-            let state = poller.state.lock().unwrap();
+            let state = poller.shard(fd).lock().unwrap();
             (
                 state.entries.contains_key(&fd),
                 state.active_entries,
@@ -2327,7 +2349,7 @@ mod tests {
 
     #[test]
     fn entry_table_direct_and_overflow_fds_and_batch_ready() {
-        let mut table = EntryTable::default();
+        let mut table: EntryTable<0> = EntryTable::default();
         for &fd in &[0, 7, 4095, 4096, 5000, -1] {
             let e = table.get_or_insert_default(fd);
             e.token = (fd as i64 as u64).wrapping_add(100);

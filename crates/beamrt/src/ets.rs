@@ -988,6 +988,7 @@ impl Table {
     }
 
     /// Remove the objects and build the result list in the caller's allocator.
+    #[cfg(test)]
     pub(crate) fn take_list(
         &self,
         caller: Term,
@@ -998,6 +999,42 @@ impl Table {
         Ok(removed
             .as_ref()
             .map_or(Eterm::NIL, |v| copy_objects(v.as_slice(), out)))
+    }
+
+    /// Remove the objects and attach their exclusively-owned `HeapFrag`s directly to `p`
+    /// with zero deep copy (allocating only one cons cell per object on `p`).
+    pub(crate) fn take_list_into_process(
+        &self,
+        caller: Term,
+        key: Term,
+        p: &mut crate::process::Process,
+    ) -> Result<Eterm, EtsError> {
+        let Some(removed) = self.remove_objects(caller, key)? else {
+            return Ok(Eterm::NIL);
+        };
+        let mut attach_one = |owned: OwnedTerm, tail: Eterm| -> Eterm {
+            match owned.into_frag() {
+                Ok((frag, term)) => {
+                    let list = rt_heap::make_cons(p, Eterm(term), tail);
+                    p.attach_frag(frag);
+                    list
+                }
+                Err((_heap, term)) => {
+                    let copied = rt_heap::copy_term(Eterm(term), p);
+                    rt_heap::make_cons(p, copied, tail)
+                }
+            }
+        };
+        match removed {
+            Objs::One(owned) => Ok(attach_one(owned, Eterm::NIL)),
+            Objs::Many(vec) => {
+                let mut list = Eterm::NIL;
+                for owned in vec.into_iter().rev() {
+                    list = attach_one(owned, list);
+                }
+                Ok(list)
+            }
+        }
     }
 
     fn remove_objects(&self, caller: Term, key: Term) -> Result<Option<Objs>, EtsError> {
@@ -2434,6 +2471,105 @@ mod tests {
             let bad_opts = h.list(&[bad_wc]);
             assert_eq!(TableOpts::parse(bad_opts).unwrap_err(), EtsError::Badarg);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn take_list_into_process_zero_copy_attaches_frag_and_mso_across_gc() -> Result<(), EtsError> {
+        use crate::binary::RcBinary;
+        use crate::process::{Entry, Process};
+
+        let mut p = Process::new(
+            TEST_OWNER_PID,
+            Entry::Rust(None),
+            233,
+            crate::asm_ctx::alloc_stack(65536),
+        );
+        let caller = Eterm::from_pid(TEST_OWNER_PID).0;
+
+        let tab = new_table(
+            crate::atom::atom("take_zero_copy_ord").0,
+            TableOpts {
+                ty: TableType::OrderedSet,
+                access: Access::Public,
+                ..TableOpts::default()
+            },
+            caller,
+        )?;
+
+        // Build an off-heap 1024-byte RcBinary and insert `{1, Bin}` into ETS.
+        let mut src = rt_heap::HeapFrag::new();
+        let payload = [0xABu8; 1024];
+        let bin = rt_heap::make_binary(&mut src, &payload);
+        let rc_ptr = unsafe { rt_heap::offheap_of(bin.boxed_ptr()).cast::<RcBinary>() };
+        assert_eq!(unsafe { RcBinary::refcount(rc_ptr) }, 1);
+        let row = rt_heap::make_tuple(&mut src, &[Eterm::small(1), bin]);
+        tab.insert(caller, &[row.0])?;
+        assert_eq!(unsafe { RcBinary::refcount(rc_ptr) }, 2);
+        drop(src);
+        assert_eq!(unsafe { RcBinary::refcount(rc_ptr) }, 1);
+
+        // Bump an extra ref so we can inspect refcount after GC frees the process copy.
+        unsafe { RcBinary::inc(rc_ptr) };
+        assert_eq!(unsafe { RcBinary::refcount(rc_ptr) }, 2);
+
+        // Zero-copy take: refcount stays 2 (no inc/dec), frag and MSO attach directly to `p`.
+        let list = tab.take_list_into_process(caller, Eterm::small(1).0, &mut p)?;
+        assert_eq!(tab.size(), 0);
+        assert_eq!(unsafe { RcBinary::refcount(rc_ptr) }, 2);
+        assert!(p.heap.frag_words > 0);
+        assert_eq!(p.heap.mso.len(), 1);
+        assert!(list.is_cons());
+        assert_eq!(list.tail(), Eterm::NIL);
+        assert_eq!(
+            crate::binary::as_bytes(list.head().tuple_elems()[1]),
+            Some(&payload[..])
+        );
+
+        // Keep `list` live across a GC: binary survives with refcount 2.
+        p.ctx.x_regs[0] = list.0;
+        p.live_x = 1;
+        crate::gc::collect(&mut p, 0, false);
+        assert_eq!(unsafe { RcBinary::refcount(rc_ptr) }, 2);
+        assert_eq!(
+            crate::binary::as_bytes(Eterm(p.ctx.x_regs[0]).head().tuple_elems()[1]),
+            Some(&payload[..])
+        );
+
+        // Drop the root and GC again: process releases its MSO ref, refcount drops back to 1.
+        p.ctx.x_regs[0] = Eterm::NIL.0;
+        crate::gc::collect(&mut p, 0, false);
+        assert_eq!(unsafe { RcBinary::refcount(rc_ptr) }, 1);
+
+        // Also exercise `Objs::Many` on a `bag` table.
+        let bag = new_table(
+            crate::atom::atom("take_zero_copy_bag").0,
+            TableOpts {
+                ty: TableType::Bag,
+                access: Access::Public,
+                ..TableOpts::default()
+            },
+            caller,
+        )?;
+        let mut src2 = rt_heap::HeapFrag::new();
+        let r1 = rt_heap::make_tuple(&mut src2, &[Eterm::small(9), Eterm::small(10)]);
+        let r2 = rt_heap::make_tuple(&mut src2, &[Eterm::small(9), Eterm::small(20)]);
+        bag.insert(caller, &[r1.0, r2.0])?;
+        let bag_list = bag.take_list_into_process(caller, Eterm::small(9).0, &mut p)?;
+        assert_eq!(bag.size(), 0);
+        assert_eq!(bag_list.head().tuple_elems()[1], Eterm::small(10));
+        assert_eq!(bag_list.tail().head().tuple_elems()[1], Eterm::small(20));
+        assert_eq!(bag_list.tail().tail(), Eterm::NIL);
+
+        // Empty take returns NIL.
+        assert_eq!(
+            bag.take_list_into_process(caller, Eterm::small(9).0, &mut p)?,
+            Eterm::NIL
+        );
+
+        unsafe { RcBinary::dec(rc_ptr) };
+        delete_table(&tab, caller)?;
+        delete_table(&bag, caller)?;
         Ok(())
     }
 }
