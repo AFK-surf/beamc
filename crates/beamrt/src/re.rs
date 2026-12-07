@@ -188,6 +188,18 @@ fn translate(src: &[u8], f: &Flags) -> Result<(String, bool), String> {
                     continue;
                 }
                 'E' => {}
+                // `\k'name'` / `\k{name}` back-references: `\k<name>` for the engine.
+                'k' if matches!(chars.get(i + 2), Some('\'') | Some('{')) => {
+                    let close = if chars[i + 2] == '\'' { '\'' } else { '}' };
+                    if let Some(len) = chars[i + 3..].iter().position(|&ch| ch == close) {
+                        out.push_str("\\k<");
+                        out.extend(&chars[i + 3..i + 3 + len]);
+                        out.push('>');
+                        i += 3 + len + 1;
+                        continue;
+                    }
+                    out.push_str("\\k");
+                }
                 'h' => out.push_str("[ \\t]"),
                 'H' => out.push_str("[^ \\t]"),
                 'Z' if class_start.is_none() && groups.is_empty() && i + 2 == chars.len() => {
@@ -229,6 +241,16 @@ fn translate(src: &[u8], f: &Flags) -> Result<(String, bool), String> {
             }
             continue;
         } else if c == '(' {
+            // PCRE's Perl-style `(?'name'...)` named group: the regex engine only knows
+            // `(?<name>...)`.
+            if let Some(name_len) = quoted_group_name(&chars[i..]) {
+                groups.push(extended);
+                out.push_str("(?<");
+                out.extend(&chars[i + 3..i + 3 + name_len]);
+                out.push('>');
+                i += 3 + name_len + 1;
+                continue;
+            }
             if let Some((len, scoped, mode)) = inline_extended(&chars[i..], extended) {
                 if scoped {
                     groups.push(extended);
@@ -246,6 +268,19 @@ fn translate(src: &[u8], f: &Flags) -> Result<(String, bool), String> {
         i += 1;
     }
     Ok((out, final_newline))
+}
+
+/// Length of `name` when `chars` starts with a PCRE `(?'name'` group opener.
+fn quoted_group_name(chars: &[char]) -> Option<usize> {
+    if chars.len() < 4 || chars[..3] != ['(', '?', '\''] {
+        return None;
+    }
+    let len = chars[3..].iter().position(|&c| c == '\'')?;
+    let name = &chars[3..3 + len];
+    let valid = !name.is_empty()
+        && !name[0].is_ascii_digit()
+        && name.iter().all(|c| c.is_ascii_alphanumeric() || *c == '_');
+    valid.then_some(len)
 }
 
 // An inline flag group can change extended mode for its own subexpression or
@@ -1429,6 +1464,30 @@ mod tests {
         assert!(Arc::ptr_eq(&insensitive, &cached));
         assert!(next_match(&exact, b"BEAMRT_CACHE_TEST", 0, false).is_none());
         assert!(next_match(&insensitive, b"BEAMRT_CACHE_TEST", 0, false).is_some());
+    }
+
+    #[test]
+    fn perl_quoted_named_groups_and_k_backreferences_compile_like_pcre() {
+        // earmark_parser's trailing-IAL regex (Elixir `~r<...>x`).
+        let flags = Flags {
+            extended: true,
+            unicode: true,
+            ..Flags::default()
+        };
+        let src = br" (?<!^)(?'ial'{: \s* [^}]+ \s* }) \s* \z ";
+        let c = compile_src(src, flags).expect("(?'name'...) is valid PCRE");
+        assert_eq!(c.names, vec![(b"ial".to_vec(), 1)]);
+        let subj = b"# A classy headline{:.classy}";
+        let m = next_match(&c, subj, 0, false).expect("trailing IAL match");
+        assert_eq!(m[1].map(|(s, e)| &subj[s..e]), Some(&b"{:.classy}"[..]));
+        // `\k'name'` and `\k{name}` back-references.
+        for src in [&br"(?'w'\w+)=\k'w'"[..], &br"(?<w>\w+)=\k{w}"[..]] {
+            let c = compile_src(src, Flags::default()).expect("named backref");
+            assert_eq!(next_match(&c, b"ab=ab", 0, false).unwrap()[0], Some((0, 5)));
+            assert!(next_match(&c, b"ab=cd", 0, false).is_none());
+        }
+        // Not a named group: `(?'` with an invalid name is left to the engine to reject.
+        assert!(compile_src(br"(?'1x'a)", Flags::default()).is_err());
     }
 
     #[test]

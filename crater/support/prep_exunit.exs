@@ -7,7 +7,13 @@ File.mkdir_p!(outdir)
 ExUnit.start(autorun: false)
 before = MapSet.new(for {m, _} <- :code.all_loaded(), do: m)
 helper = "test/test_helper.exs"
-if File.exists?(helper), do: Code.require_file(helper)
+# Compile (not just evaluate) the helper: modules it defines (e.g. StreamData generators,
+# test stores) are written as .beam files like the tests themselves.
+if File.exists?(helper) do
+  for {module, binary} <- Code.compile_file(helper) do
+    File.write!(Path.join(outdir, Atom.to_string(module) <> ".beam"), binary)
+  end
+end
 ExUnit.configure(autorun: false)
 
 in_memory =
