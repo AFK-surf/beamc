@@ -105,6 +105,12 @@ def CallsFixed (pc : Nat → Nat → Nat) (m : Nat) : Block → Prop
   | .control (.callDirect target ..) | .control (.callWorker target ..) => pc m target = target
   | _ => True
 
+/-- The local control targets of a block are fixed by a PC map. -/
+def TargetsFixed (pc : Nat → Nat → Nat) (m : Nat) : Block → Prop
+  | .prim body => ∀ exit, body.failBlock = some exit → pc m exit = exit
+  | .control (.condBr _ yes no) => pc m yes.target = yes.target ∧ pc m no.target = no.target
+  | _ => True
+
 /-- The code of `f_A`'s program reads its local call targets from placed entries. -/
 theorem lowered_direct_entry {core : ssa.SsaProgram} {external : Exports} {program : Program}
     (lowered : CoreToFullSsa.program core external = some program) {m pc : Nat} {blk : Block}
@@ -237,6 +243,68 @@ theorem motion_calls_fixed (held : Spliced f preds rows chains) (counted : opt.r
     case callWorker target _ _ _ => exact fixed target direct
     all_goals trivial
 
+/-- Outside the PCs of `f_A`, the code stays within its own function, so the
+merge does not move its failure exits and branch targets. -/
+theorem motion_outside_targets (sourceAt : input.functions.val[fi.val]? = some f)
+    (sameHeader : fs = { f with blocks := fs.blocks }) (outHeader : out = { f with blocks := out.blocks })
+    (spliced : Spliced fs preds out.blocks chains) {external : Exports} {sourceA : Program}
+    (afterA : CoreToFullSsa.program (absorbedProgram input fi chains fs) external = some sourceA)
+    {base : Nat} (based : (motionReplacement (chains := chains) sourceAt sameHeader outHeader).referenceBase = base)
+    {m pc : Nat} {blk : Block}
+    (outside : ¬ (m = (fA).mod_atom.val ∧ base ≤ pc ∧ pc < blockPc fA base (fA).blocks.val.length))
+    (read : (sourceA.blocks m)[pc]? = some blk) :
+    TargetsFixed (motionPoint (fA).mod_atom.val (motionPc fA out chains base)) m blk := by
+  let run := motionReplacement (chains := chains) sourceAt sameHeader outHeader
+  obtain ⟨g, b, code, _, moduleG, located, _, _, low, atOffset⟩ := linked_reference_pc_origin afterA read
+  obtain ⟨y, _, paired⟩ := forall₂_member (run.located_functions m) located
+  have contains : code.cfg.contains pc := by
+    change b ≤ pc ∧ pc < b + code.compiled.size
+    have := (Array.getElem?_eq_some_iff.mp atOffset).1
+    omega
+  -- Every successor stays in the placed function, which lies outside `f_A`.
+  have fixed (next : Nat) (writes : List Nat) (edge : code.cfg.edge pc next writes) :
+      motionPoint (fA).mod_atom.val (motionPc fA out chains base) m next = next := by
+    have within := code.closed.successor contains edge
+    change b ≤ next ∧ next < b + code.compiled.size at within
+    rw [← code.end_pc] at within
+    unfold motionPoint
+    split
+    · rename_i sameModule
+      rcases motion_placement sourceAt sameHeader outHeader spliced paired based with ⟨same, _⟩ | ⟨_, where_⟩
+      · obtain ⟨sameG, sameB⟩ := Prod.mk.inj same
+        rw [sameG, sameB] at within
+        have bound : pc < blockPc fA base (fA).blocks.val.length := by
+          rw [← sameG, ← sameB, code.end_pc]
+          have := (Array.getElem?_eq_some_iff.mp atOffset).1
+          omega
+        rw [sameB] at low
+        exact (outside ⟨sameModule, low, bound⟩).elim
+      · rcases where_ with other | before | after
+        · exact (other (moduleG.trans sameModule)).elim
+        · exact motionPc_outside (.inl (by change blockPc g b g.blocks.val.length ≤ base at before; omega))
+        · exact motionPc_outside (.inr (by change _ ≤ b at after; omega))
+    · rfl
+  have successors : code.cfg.successors pc = match (sourceA.blocks m)[pc]? with
+      | none => []
+      | some (.prim body) => primitiveSuccessors pc [] body
+      | some (.control term) => controlSuccessors pc [] term := by
+    rw [← moduleG]
+    rfl
+  rw [read] at successors
+  cases blk with
+  | prim body =>
+    intro exit failing
+    apply fixed exit []
+    change (exit, []) ∈ code.cfg.successors pc
+    rw [successors]
+    simp [primitiveSuccessors, failing]
+  | control term =>
+    cases term
+    case condBr condition yes no =>
+      refine ⟨fixed yes.target (yes.arguments.map Prod.fst) ?_, fixed no.target (no.arguments.map Prod.fst) ?_⟩ <;>
+        (change (_, _) ∈ code.cfg.successors pc; rw [successors]; simp [controlSuccessors])
+    all_goals trivial
+
 /-- Outside the PCs of `f_A`, the two programs have the same code. -/
 theorem motion_outside_code (sourceAt : input.functions.val[fi.val]? = some f)
     (sameHeader : fs = { f with blocks := fs.blocks }) (outHeader : out = { f with blocks := out.blocks })
@@ -321,6 +389,16 @@ structure MotionProgram (source target : Program) (fA out : ssa.SsaFunction) (ch
   sameExports : target.exports = source.exports
   sameFuns : target.funs = source.funs
   sameAtoms : target.atomTable = source.atomTable
+  baseFixed : motionPc fA out chains base base = base
+  shape : ∀ (m pc : Nat) (blk : Block), (source.blocks m)[pc]? = some blk → ReferenceBlock blk
+  targets : ∀ (m pc : Nat) (blk : Block),
+    ¬ (m = fA.mod_atom.val ∧ base ≤ pc ∧ pc < blockPc fA base fA.blocks.val.length) →
+    (source.blocks m)[pc]? = some blk → TargetsFixed (motionPoint fA.mod_atom.val (motionPc fA out chains base)) m blk
+  cover : ∀ c, c < fA.blocks.val.length → ∃ r, c ∈ chains r
+  distinct : ∀ r, (chains r).Nodup
+  unique : ∀ c r r', c ∈ chains r → c ∈ chains r' → r = r'
+  rows : ∀ r c, c ∈ chains r → ∃ row, out.blocks.val[r]? = some row
+  members : ∀ r c, c ∈ chains r → c < fA.blocks.val.length
 
 /-- **Code motion of a merge.** A splicing production run of `merge_blocks`
 on a function of a lowered program yields `f_A` and the output side by side:
@@ -394,7 +472,13 @@ theorem merge_blocks_motion {World : Type} {input : ssa.SsaProgram} {fi : Usize}
   have fixed {point : Point} (entry : ReferenceEntry (absorbedProgram input fi chains fs) point) :=
     motion_entry_fixed held plan.predCounts rewritten sourceAt sameHeader outHeader spliced entry rfl
   refine ⟨plan, chains, fs, resolved, targetA, targetOut, motion.referenceBase, own, spliced, afterA, afterOut,
-    ⟨?_, ?_, ?_, ?_, ?_, ?_, tables.1, tables.2.1, tables.2.2⟩⟩
+    ⟨?_, ?_, ?_, ?_, ?_, ?_, tables.1, tables.2.1, tables.2.2,
+      motionPc_base held plan.predCounts rewritten spliced _,
+      fun _ _ _ read => reference_code_shape afterA read,
+      fun _ _ _ outside read => motion_outside_targets sourceAt sameHeader outHeader spliced afterA rfl outside read,
+      fun c inside => spliced.cover c (absorbed_length (chains := chains) ▸ inside), spliced.distinct,
+      spliced.unique, fun r c member => ?_,
+      fun r c member => by rw [absorbed_length]; exact (spliced.inside r c member).2⟩⟩
   · exact motion_code held plan.predCounts rewritten spliced types codeA resolveA codeOut resolveOut
       (by rw [linkA, linkOut]; exact moved)
   · intro m pc outside
@@ -415,5 +499,8 @@ theorem merge_blocks_motion {World : Type} {input : ssa.SsaProgram} {fi : Usize}
     exact fixed (linked_reference_closure_entry afterA lookup)
   · intro m n arity pc lookup
     exact fixed (linked_reference_function_entry afterA entriesA lookup)
+  · have inside := (spliced.inside r c member).1
+    rw [← spliced.length] at inside
+    exact ⟨_, List.getElem?_eq_getElem inside⟩
 
 end BeamcProofs.Opt.Extracted.MergeBlocksEntry
