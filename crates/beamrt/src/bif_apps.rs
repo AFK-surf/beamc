@@ -1364,34 +1364,68 @@ fn init_flags() -> Vec<(&'static str, Vec<String>)> {
 /// `init` refuses to boot without them, and with them it boots `$ROOT/bin/start.boot`
 /// unless `-boot` names another script: an executable that carries its release tree
 /// boots from itself with no argument at all.
+///
+/// After them come the arguments the executable was built with (`beamc --boot-arg`), then
+/// the command line. A command line that begins with a plain argument (`app version`)
+/// would be read as one more value of the flag before it, so `--` is put in between: for
+/// `init`, what follows `--` up to the next flag are plain arguments.
 pub fn default_otp_boot_args(args: Vec<String>) -> Vec<String> {
+    let built_in = BOOT_ARGS.get().map_or(&[][..], Vec::as_slice);
     match crate::code_reg::root_dir() {
-        Some(root) => otp_boot_args(root, crate::code_reg::bindir(), args),
+        Some(root) => otp_boot_args(root, crate::code_reg::bindir(), built_in, args),
         None => args,
     }
 }
 
+/// The arguments the executable was built with (its bundle's `--boot-arg`s).
+static BOOT_ARGS: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceLock::new();
+
+pub(crate) fn set_boot_args(args: impl IntoIterator<Item = &'static str>) {
+    let _ = BOOT_ARGS.set(args.into_iter().collect());
+}
+
 /// `args` after `-root` and `-bindir` for a release at `root` (its ERTS programs in
-/// `bindir`, else `<root>/bin`), each only when `args` does not give it.
+/// `bindir`, else `<root>/bin`), each only when neither `built_in` nor `args` gives it,
+/// and after the `built_in` arguments.
+///
+/// What follows `-extra` is the program's own, also what looks like a flag: a `-root`
+/// there is not init's. A `--` does not end init's flags, it only begins plain arguments
+/// up to the next flag; one is put before a part that begins with a plain argument, which
+/// would otherwise be one more value of the flag before it. After a built-in `-extra`
+/// everything is plain already, and a `--` would be one of the plain arguments.
 fn otp_boot_args(
     root: &std::path::Path,
     bindir: Option<&std::path::Path>,
+    built_in: &[&str],
     mut args: Vec<String>,
 ) -> Vec<String> {
-    // After `-extra` everything is the program's own, also what looks like a flag. A `--`
-    // does not end init's flags: it only begins plain arguments up to the next flag.
-    let flags = args.iter().take_while(|arg| *arg != "-extra");
-    let given = |flag: &str| flags.clone().any(|arg| arg == flag);
-    let mut defaults = Vec::new();
+    let built_in_extra = built_in.contains(&"-extra");
+    let given = |flag: &str| {
+        let ours = built_in.iter().take_while(|arg| **arg != "-extra");
+        // The command line's flags count only when init reads them as flags.
+        let theirs = args
+            .iter()
+            .take_while(|arg| !built_in_extra && *arg != "-extra");
+        ours.copied().chain(theirs.map(String::as_str)).any(|arg| arg == flag)
+    };
+    let plain = |arg: &str| !arg.starts_with('-');
+    let mut all = Vec::new();
     if !given("-root") {
-        defaults.extend(["-root".into(), root.to_string_lossy().into_owned()]);
+        all.extend(["-root".into(), root.to_string_lossy().into_owned()]);
     }
     if !given("-bindir") {
         let bindir = bindir.map_or_else(|| root.join("bin"), std::path::Path::to_path_buf);
-        defaults.extend(["-bindir".into(), bindir.to_string_lossy().into_owned()]);
+        all.extend(["-bindir".into(), bindir.to_string_lossy().into_owned()]);
     }
-    defaults.append(&mut args);
-    defaults
+    if !all.is_empty() && built_in.first().is_some_and(|first| plain(first)) {
+        all.push("--".into());
+    }
+    all.extend(built_in.iter().map(|arg| arg.to_string()));
+    if !all.is_empty() && !built_in_extra && args.first().is_some_and(|first| plain(first)) {
+        all.push("--".into());
+    }
+    all.append(&mut args);
+    all
 }
 
 #[cfg(test)]
@@ -1407,27 +1441,83 @@ mod otp_boot_args_tests {
     fn root_and_bindir_are_given_only_when_the_command_line_has_none() {
         let root = Path::new("/__beamrt__");
         assert_eq!(
-            otp_boot_args(root, None, args(&["-noshell", "-s", "m"])),
+            otp_boot_args(root, None, &[], args(&["-noshell", "-s", "m"])),
             args(&["-root", "/__beamrt__", "-bindir", "/__beamrt__/bin", "-noshell", "-s", "m"])
         );
         assert_eq!(
-            otp_boot_args(root, Some(Path::new("/otp/erts-17/bin")), Vec::new()),
+            otp_boot_args(root, Some(Path::new("/otp/erts-17/bin")), &[], Vec::new()),
             args(&["-root", "/__beamrt__", "-bindir", "/otp/erts-17/bin"])
         );
         let given = args(&["--", "-root", "/r", "-bindir", "/b", "-boot", "/r/x"]);
-        assert_eq!(otp_boot_args(root, None, given.clone()), given);
+        assert_eq!(otp_boot_args(root, None, &[], given.clone()), given);
         assert_eq!(
-            otp_boot_args(root, None, args(&["-bindir", "/b"])),
+            otp_boot_args(root, None, &[], args(&["-bindir", "/b"])),
             args(&["-root", "/__beamrt__", "-bindir", "/b"])
         );
         // What follows `-extra` is the program's: its `-root` is not init's.
         assert_eq!(
-            otp_boot_args(root, None, args(&["-noshell", "-extra", "-root", "/mine", "-bindir"])),
+            otp_boot_args(root, None, &[], args(&["-noshell", "-extra", "-root", "/mine", "-bindir"])),
             args(&[
                 "-root", "/__beamrt__", "-bindir", "/__beamrt__/bin",
                 "-noshell", "-extra", "-root", "/mine", "-bindir"
             ])
         );
+    }
+
+    #[test]
+    fn a_command_line_that_begins_with_a_plain_argument_is_kept_plain() {
+        let root = Path::new("/__beamrt__");
+        // Without `--`, `version` would be a second value of `-bindir`.
+        assert_eq!(
+            otp_boot_args(root, None, &[], args(&["version", "-v"])),
+            args(&["-root", "/__beamrt__", "-bindir", "/__beamrt__/bin", "--", "version", "-v"])
+        );
+        // The executable's own arguments come before the command line's.
+        assert_eq!(
+            otp_boot_args(root, None, &["-noshell", "-mode", "embedded"], args(&["serve"])),
+            args(&[
+                "-root", "/__beamrt__", "-bindir", "/__beamrt__/bin",
+                "-noshell", "-mode", "embedded", "--", "serve"
+            ])
+        );
+        assert_eq!(
+            otp_boot_args(root, None, &["-noshell"], args(&["-s", "m"])),
+            args(&["-root", "/__beamrt__", "-bindir", "/__beamrt__/bin", "-noshell", "-s", "m"])
+        );
+        assert_eq!(
+            otp_boot_args(root, None, &["-noshell"], Vec::new()),
+            args(&["-root", "/__beamrt__", "-bindir", "/__beamrt__/bin", "-noshell"])
+        );
+        // After a built-in `-extra` the command line is plain as it is: no `--` among it.
+        assert_eq!(
+            otp_boot_args(root, None, &["-noshell", "-extra", "serve"], args(&["version", "-root", "/x"])),
+            args(&[
+                "-root", "/__beamrt__", "-bindir", "/__beamrt__/bin",
+                "-noshell", "-extra", "serve", "version", "-root", "/x"
+            ])
+        );
+        // Built-in arguments that begin with a plain one are not a value of `-bindir`.
+        assert_eq!(
+            otp_boot_args(root, None, &["first", "-noshell"], args(&["second"])),
+            args(&[
+                "-root", "/__beamrt__", "-bindir", "/__beamrt__/bin",
+                "--", "first", "-noshell", "--", "second"
+            ])
+        );
+        // A built-in `-root` or `-bindir` is the one given; after `-extra` it is not one.
+        assert_eq!(
+            otp_boot_args(root, None, &["-root", "/r", "-noshell"], args(&["-bindir", "/b"])),
+            args(&["-root", "/r", "-noshell", "-bindir", "/b"])
+        );
+        assert_eq!(
+            otp_boot_args(root, None, &["-extra", "-root", "/mine"], Vec::new()),
+            args(&["-root", "/__beamrt__", "-bindir", "/__beamrt__/bin", "-extra", "-root", "/mine"])
+        );
+        // Nothing is put in front: the command line is init's as it is.
+        let given = args(&["-root", "/r", "-bindir", "/b"]);
+        assert_eq!(otp_boot_args(root, None, &[], given.clone()), given);
+        let plain_first = args(&["x", "-root", "/r", "-bindir", "/b"]);
+        assert_eq!(otp_boot_args(root, None, &[], plain_first.clone()), plain_first);
     }
 }
 
