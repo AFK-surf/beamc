@@ -49,7 +49,11 @@ const USAGE: &str = "usage: beamc [--target linux-x86_64|linux-aarch64|macos-aar
                                `included_applications`, `optional_applications`) from explicit
                                `--app-dir` directories, input directories, and sibling `ebin/`
                                directories, keeping each `{mod, {AppMod, _}}` as a tree-shake
-                               root (implies --tree-shake unless --no-tree-shake is given)
+                               root (implies --tree-shake unless --no-tree-shake is given).
+                               When set, embedded `{application, App, Props}` specs only
+                               activate for listed apps, their transitive deps, and statically
+                               known `application:{start,ensure_*started,load}(App)` calls;
+                               list any dynamically started apps via `--keep-app`
   --app-dir DIR                additional directory to search for `<app>.app` files (an `ebin`
                                directory, an app root with `ebin/`, or a `lib` root containing
                                `*/ebin`; repeatable)

@@ -167,6 +167,9 @@ struct FuncSummary {
     registered_names: Vec<String>,
     /// True if `erlang:register(Var, Pid)` is called with a non-constant name.
     has_dynamic_register: bool,
+    /// Applications explicitly started/loaded via `application:{start,ensure_started,ensure_all_started,load}(App, ...)`
+    /// or `Elixir.Application:*` with a constant atom argument.
+    started_app_calls: Vec<String>,
     /// Value atoms constructed exclusively for a `try ... RegName ! Msg catch ... end` where
     /// neither `Msg` nor any intermediate `y` register escapes; flushed if `RegName` is ever
     /// registered or referenced in `value_atoms` (or if any dynamic `register/2` is reachable).
@@ -386,14 +389,12 @@ fn collect_etf_refs_from_node(
                             &mut sub_exports,
                             Some(cond_out),
                         );
-                        if !sub_atoms.is_empty() || !sub_exports.is_empty() {
-                            cond_out.push(ConditionalEdge {
-                                kind: ConditionalEdgeKind::AppSpec,
-                                guard_atom: app_name,
-                                atoms: sub_atoms.into_iter().collect(),
-                                exports: sub_exports.into_iter().collect(),
-                            });
-                        }
+                        cond_out.push(ConditionalEdge {
+                            kind: ConditionalEdgeKind::AppSpec,
+                            guard_atom: app_name,
+                            atoms: sub_atoms.into_iter().collect(),
+                            exports: sub_exports.into_iter().collect(),
+                        });
                         continue;
                     }
                     stack.push((elems[2], true));
@@ -425,33 +426,6 @@ fn collect_etf_refs_from_node(
             | EtfNode::Nil
             | EtfNode::FloatBits(_)
             | EtfNode::Binary { .. } => {}
-        }
-    }
-}
-
-/// Returns `true` when `term` is an Elixir consolidated protocol `__protocol__(:impls)` literal:
-/// `{consolidated, [Atom1, Atom2, ...]}` (pure reflection metadata listing all implementing types).
-fn is_consolidated_impls_literal(term: &EtfTerm) -> bool {
-    let Some(EtfNode::Tuple(elems)) = term.nodes.get(term.root as usize) else {
-        return false;
-    };
-    if elems.len() != 2 {
-        return false;
-    }
-    if !matches!(term.nodes.get(elems[0] as usize), Some(EtfNode::Atom(s)) if s == "consolidated") {
-        return false;
-    }
-    let mut cur = elems[1];
-    loop {
-        match term.nodes.get(cur as usize) {
-            Some(EtfNode::Nil) => return true,
-            Some(EtfNode::Cons { head, tail }) => {
-                if !matches!(term.nodes.get(*head as usize), Some(EtfNode::Atom(_))) {
-                    return false;
-                }
-                cur = *tail;
-            }
-            _ => return false,
         }
     }
 }
@@ -983,7 +957,6 @@ fn is_non_module_bif_arg(m: &str, f: &str, arity: u32, arg_idx: usize) -> bool {
             | ("erlang", "monitor", 2, 0 | 1)
             | ("erlang", "monitor", 3, 0 | 1)
             | ("erlang", "get", 1, 0)
-            | ("erlang", "put", 2, 0)
             | ("erlang", "erase", 1, 0)
             | ("erlang", "display", 1, 0)
             // Argument 1 of `spawn*`/`apply/3` is the target function name, never a module name.
@@ -997,18 +970,44 @@ fn is_non_module_bif_arg(m: &str, f: &str, arity: u32, arg_idx: usize) -> bool {
             | ("persistent_term", "get", 2, 0)
             | ("persistent_term", "erase", 1, 0)
             | ("persistent_term", "put", 2, 0)
-            // ETS table name/id argument (arg 0) is strictly a storage table identifier.
+            // Read-only / in-place ETS operations whose arg 0 is strictly a table identifier
+            // (excludes `ets:new` which returns the name and `ets:info` which returns `{name, T}`).
             | ("ets", "lookup" | "insert" | "insert_new" | "delete" | "delete_object"
                 | "lookup_element" | "member" | "update_counter" | "update_element"
-                | "whereis" | "info" | "new" | "tab2list" | "first" | "next"
+                | "whereis" | "tab2list" | "first" | "next"
                 | "select" | "match" | "match_object", _, 0)
-            // Application env key (arg 1) is strictly a config lookup key; arg 0 (AppName) is kept
-            // so `{application, AppName, Props}` specs activate for referenced applications.
-            | ("application", "get_env" | "fetch_env" | "get_key" | "unset_env" | "set_env", _, 1)
-            | ("Elixir.Application", "get_env" | "fetch_env" | "fetch_env!" | "put_env" | "delete_env", _, 1)
+            // Read-only / delete application env key (arg 1); excludes `set_env`/`put_env` whose
+            // keys can be enumerated via `get_all_env/1`. Arg 0 (AppName) is always kept.
+            | ("application", "get_env" | "fetch_env" | "get_key" | "unset_env", _, 1)
+            | ("Elixir.Application", "get_env" | "fetch_env" | "fetch_env!" | "delete_env", _, 1)
             // `io_lib:format/2` only formats its argument list into text, never dispatches modules.
             | ("io_lib", "format", 2, 1)
     )
+}
+
+fn is_app_start_call(m: &str, f: &str, arity: u32) -> bool {
+    matches!(
+        (m, f, arity),
+        (
+            "application" | "Elixir.Application",
+            "start" | "ensure_started" | "ensure_all_started" | "load",
+            1 | 2
+        )
+    )
+}
+
+fn collect_arg_labels(arg: &BeamArg, out: &mut HashSet<u32>) {
+    match arg {
+        BeamArg::Label(lbl) => {
+            out.insert(*lbl);
+        }
+        BeamArg::List(items) => {
+            for item in items {
+                collect_arg_labels(item, out);
+            }
+        }
+        _ => {}
+    }
 }
 
 fn is_self_module_info_bif_arg(
@@ -1367,6 +1366,10 @@ fn extract_module_index(
                     opcodes::OP_LABEL if seen_func_info && !seen_entry_label => {
                         seen_entry_label = true;
                     }
+                    opcodes::OP_LABEL if target.is_some() => {
+                        // Trailing `func_info` label belonging to the next function in `m.code`.
+                        break;
+                    }
                     opcodes::OP_CALL_EXT_ONLY if seen_entry_label && target.is_none() => {
                         if let Some(BeamArg::Unsigned(imp_idx)) = ins.args.get(1) {
                             if let Some(imp) = m.imports.get(*imp_idx as usize) {
@@ -1415,83 +1418,124 @@ fn extract_module_index(
         let mut returned_tags: HashSet<String> = HashSet::new();
         let mut registered_names: HashSet<String> = HashSet::new();
         let mut has_dynamic_register = false;
+        let mut started_app_calls: HashSet<String> = HashSet::new();
         let mut guarded_sends: Vec<(String, Vec<String>)> = Vec::new();
         let mut conditional_edges: Vec<ConditionalEdge> = Vec::new();
         let mut call_arg_atoms: Vec<CallArgAtoms> = Vec::new();
 
-        // For Elixir consolidated protocols (`struct_impl_for/1` / `impl_for/1`), map each
-        // `select_val(Reg, Fail, [Atom(Struct) -> Label])` branch that immediately returns an
-        // impl module atom (`move {atom, ImplMod}, x0; return`) into a conditional edge gated
-        // on `Struct` becoming reachable from outside protocol dispatch.
+        // For Elixir consolidated protocols (`struct_impl_for/1` / `impl_for/1`), enumerate ALL
+        // incoming control-flow edges to every label in `body`. Only when 100% of incoming edges
+        // to `lbl` come from `OP_SELECT_VAL` `(Atom(Struct), Label(lbl))` pairs (no sequential
+        // fallthrough, no fail/default target, no `jump`, no non-atom case, no fun entry) and
+        // `lbl` immediately does `move {atom, ImplMod}, x0; return`, record `ProtocolStruct`
+        // conditional edges gated on each matching `Struct` atom.
         let mut cond_move_positions: HashSet<usize> = HashSet::new();
         if is_elixir_protocol
             && matches!(rf.name.as_str(), "struct_impl_for" | "impl_for")
             && rf.arity == 1
         {
             let label_pos = label_pos_cache.get_or_insert_with(|| build_label_pos(body));
+            let mut other_incoming: HashSet<u32> = HashSet::new();
+            let mut select_val_atom_edges: HashMap<u32, Vec<String>> = HashMap::new();
+            for fe in &m.funs {
+                other_incoming.insert(fe.label);
+            }
+            for (&lbl, &pos) in label_pos.iter() {
+                if pos > 0
+                    && !matches!(
+                        body[pos - 1].opcode,
+                        opcodes::OP_RETURN
+                            | opcodes::OP_JUMP
+                            | opcodes::OP_CALL_ONLY
+                            | opcodes::OP_CALL_LAST
+                            | opcodes::OP_CALL_EXT_ONLY
+                            | opcodes::OP_CALL_EXT_LAST
+                            | opcodes::OP_APPLY_LAST
+                            | opcodes::OP_SELECT_VAL
+                            | opcodes::OP_SELECT_TUPLE_ARITY
+                            | opcodes::OP_FUNC_INFO
+                    )
+                {
+                    other_incoming.insert(lbl);
+                }
+            }
             for ins in body {
-                if ins.opcode != opcodes::OP_SELECT_VAL {
+                if ins.opcode == opcodes::OP_SELECT_VAL {
+                    if let Some(a0) = ins.args.first() {
+                        collect_arg_labels(a0, &mut other_incoming);
+                    }
+                    if let Some(fail_arg) = ins.args.get(1) {
+                        collect_arg_labels(fail_arg, &mut other_incoming);
+                    }
+                    if let Some(BeamArg::List(pairs)) = ins.args.get(2) {
+                        let mut k = 0;
+                        while k + 1 < pairs.len() {
+                            if let (BeamArg::Atom(struct_ai), BeamArg::Label(lbl)) =
+                                (&pairs[k], &pairs[k + 1])
+                            {
+                                if let Some(struct_atom) = atom_str(&m, *struct_ai) {
+                                    select_val_atom_edges
+                                        .entry(*lbl)
+                                        .or_default()
+                                        .push(struct_atom.to_owned());
+                                } else {
+                                    other_incoming.insert(*lbl);
+                                }
+                            } else {
+                                collect_arg_labels(&pairs[k], &mut other_incoming);
+                                collect_arg_labels(&pairs[k + 1], &mut other_incoming);
+                            }
+                            k += 2;
+                        }
+                        if pairs.len() % 2 == 1 {
+                            collect_arg_labels(&pairs[pairs.len() - 1], &mut other_incoming);
+                        }
+                    } else if let Some(a2) = ins.args.get(2) {
+                        collect_arg_labels(a2, &mut other_incoming);
+                    }
+                    for extra in ins.args.get(3..).unwrap_or(&[]) {
+                        collect_arg_labels(extra, &mut other_incoming);
+                    }
+                } else {
+                    for arg in &ins.args {
+                        collect_arg_labels(arg, &mut other_incoming);
+                    }
+                }
+            }
+            for (lbl, struct_atoms) in select_val_atom_edges {
+                if other_incoming.contains(&lbl) {
                     continue;
                 }
-                let Some(BeamArg::List(pairs)) = ins.args.get(2) else {
+                let Some(&pos) = label_pos.get(&lbl) else {
                     continue;
                 };
-                let mut k = 0;
-                while k + 1 < pairs.len() {
-                    if let (BeamArg::Atom(struct_ai), BeamArg::Label(lbl)) =
-                        (&pairs[k], &pairs[k + 1])
-                    {
-                        if let (Some(struct_atom), Some(&pos)) =
-                            (atom_str(&m, *struct_ai), label_pos.get(lbl))
-                        {
-                            let no_fallthrough = pos == 0
-                                || matches!(
-                                    body[pos - 1].opcode,
-                                    opcodes::OP_RETURN
-                                        | opcodes::OP_JUMP
-                                        | opcodes::OP_CALL_ONLY
-                                        | opcodes::OP_CALL_LAST
-                                        | opcodes::OP_CALL_EXT_ONLY
-                                        | opcodes::OP_CALL_EXT_LAST
-                                        | opcodes::OP_APPLY_LAST
-                                        | opcodes::OP_SELECT_VAL
-                                        | opcodes::OP_SELECT_TUPLE_ARITY
-                                );
-                            if no_fallthrough {
-                                let mut mp = pos + 1;
-                                while mp < body.len()
-                                    && matches!(
-                                        body[mp].opcode,
-                                        opcodes::OP_LINE
-                                            | opcodes::OP_EXECUTABLE_LINE
-                                            | opcodes::OP_DEBUG_LINE
-                                    )
-                                {
-                                    mp += 1;
-                                }
-                                if let Some(move_ins) = body.get(mp) {
-                                    if move_ins.opcode == opcodes::OP_MOVE {
-                                        if let [BeamArg::Atom(impl_ai), dst] =
-                                            move_ins.args.as_slice()
-                                        {
-                                            if is_x0(dst) && is_immediate_return(body, mp) {
-                                                if let Some(impl_atom) = atom_str(&m, *impl_ai) {
-                                                    conditional_edges.push(ConditionalEdge {
-                                                        kind: ConditionalEdgeKind::ProtocolStruct,
-                                                        guard_atom: struct_atom.to_owned(),
-                                                        atoms: vec![impl_atom.to_owned()],
-                                                        exports: Vec::new(),
-                                                    });
-                                                    cond_move_positions.insert(mp);
-                                                }
-                                            }
-                                        }
+                let mut mp = pos + 1;
+                while mp < body.len()
+                    && matches!(
+                        body[mp].opcode,
+                        opcodes::OP_LINE | opcodes::OP_EXECUTABLE_LINE | opcodes::OP_DEBUG_LINE
+                    )
+                {
+                    mp += 1;
+                }
+                if let Some(move_ins) = body.get(mp) {
+                    if move_ins.opcode == opcodes::OP_MOVE {
+                        if let [BeamArg::Atom(impl_ai), dst] = move_ins.args.as_slice() {
+                            if is_x0(dst) && is_immediate_return(body, mp) {
+                                if let Some(impl_atom) = atom_str(&m, *impl_ai) {
+                                    cond_move_positions.insert(mp);
+                                    for struct_atom in struct_atoms {
+                                        conditional_edges.push(ConditionalEdge {
+                                            kind: ConditionalEdgeKind::ProtocolStruct,
+                                            guard_atom: struct_atom,
+                                            atoms: vec![impl_atom.to_owned()],
+                                            exports: Vec::new(),
+                                        });
                                     }
                                 }
                             }
                         }
                     }
-                    k += 2;
                 }
             }
         }
@@ -1574,19 +1618,6 @@ fn extract_module_index(
                     continue;
                 }
                 if let [BeamArg::LiteralRef(lit_idx), dst] = instr.args.as_slice() {
-                    if is_elixir_protocol
-                        && rf.name == "__protocol__"
-                        && rf.arity == 1
-                        && is_x0(dst)
-                        && is_immediate_return(body, i)
-                    {
-                        if let Some(Some(term)) = decoded_lits.get(*lit_idx as usize) {
-                            if is_consolidated_impls_literal(term) {
-                                i += 1;
-                                continue;
-                            }
-                        }
-                    }
                     if let Some(reg) = xreg_num(dst) {
                         if reg == 2
                             && straight_line_error_exit_kind(body, i, &m)
@@ -1690,6 +1721,13 @@ fn extract_module_index(
                                         registered_names.insert(rn);
                                     } else {
                                         has_dynamic_register = true;
+                                    }
+                                }
+                                if is_app_start_call(im, ifun, imp.arity) {
+                                    if let Some(app_atom) =
+                                        find_const_xreg_before_call(body, i, 0, &m)
+                                    {
+                                        started_app_calls.insert(app_atom);
                                     }
                                 }
                                 ext_calls.insert((im.to_owned(), ifun.to_owned(), imp.arity));
@@ -1928,6 +1966,7 @@ fn extract_module_index(
             returned_tags: returned_tags.into_iter().collect(),
             registered_names: registered_names.into_iter().collect(),
             has_dynamic_register,
+            started_app_calls: started_app_calls.into_iter().collect(),
             guarded_sends,
             conditional_edges,
             call_arg_atoms,
@@ -2940,12 +2979,21 @@ fn tree_shake_indexed(
     }
 
     // Interprocedural fixed-point propagation of non-module storage-key arguments across
-    // pure `defdelegate` tail-call trampolines (`M:F/A -> TM:TF/A`).
+    // pure `defdelegate` tail-call trampolines (`M:F/A -> TM:TF/A`). Only include modules whose
+    // name is unique in the input set so duplicate module inputs cannot shadow each other.
     let mut trampoline_map: crate::FastMap<(&str, &str, u32), (&str, &str, u32)> =
         Default::default();
     for m in &modules {
-        for ((f, a), (tm, tf, ta)) in &m.trampolines {
-            trampoline_map.insert((m.name.as_str(), f.as_str(), *a), (tm.as_str(), tf.as_str(), *ta));
+        if name_to_indices
+            .get(m.name.as_str())
+            .is_some_and(|indices| indices.len() == 1)
+        {
+            for ((f, a), (tm, tf, ta)) in &m.trampolines {
+                trampoline_map.insert(
+                    (m.name.as_str(), f.as_str(), *a),
+                    (tm.as_str(), tf.as_str(), *ta),
+                );
+            }
         }
     }
     let mut non_module_args: crate::FastSet<(&str, &str, u32, usize)> = Default::default();
@@ -3622,6 +3670,11 @@ fn tree_shake_indexed(
                             .extend(atoms.iter().map(String::as_str));
                     }
                 }
+                for app in &f.started_app_calls {
+                    if started_apps.insert(app.as_str()) {
+                        app_queue.push_back(app.as_str());
+                    }
+                }
                 for ce in &f.conditional_edges {
                     let active = match ce.kind {
                         ConditionalEdgeKind::AppSpec if strict_keep_apps => {
@@ -3728,6 +3781,9 @@ fn tree_shake_indexed(
             if let Some(edges) = pending_cond_edges.remove(act_atom) {
                 for ce in edges {
                     for a in &ce.atoms {
+                        if ce.kind == ConditionalEdgeKind::AppSpec && started_apps.insert(a.as_str()) {
+                            app_queue.push_back(a.as_str());
+                        }
                         if reachable_atoms.insert(a.as_str()) {
                             atom_queue.push_back(a.as_str());
                         }
@@ -4592,6 +4648,7 @@ mod tests {
             returned_tags: Vec::new(),
             registered_names: Vec::new(),
             has_dynamic_register: false,
+            started_app_calls: Vec::new(),
             guarded_sends: Vec::new(),
             conditional_edges: Vec::new(),
             call_arg_atoms: Vec::new(),
@@ -4678,6 +4735,7 @@ mod tests {
             returned_tags: Vec::new(),
             registered_names: Vec::new(),
             has_dynamic_register: false,
+            started_app_calls: Vec::new(),
             guarded_sends: Vec::new(),
             conditional_edges: Vec::new(),
             call_arg_atoms: Vec::new(),
@@ -4769,6 +4827,7 @@ mod tests {
             returned_tags: Vec::new(),
             registered_names: Vec::new(),
             has_dynamic_register: false,
+            started_app_calls: Vec::new(),
             guarded_sends: Vec::new(),
             conditional_edges: Vec::new(),
             call_arg_atoms: Vec::new(),
@@ -4863,6 +4922,7 @@ mod tests {
             returned_tags: Vec::new(),
             registered_names: Vec::new(),
             has_dynamic_register: false,
+            started_app_calls: Vec::new(),
             guarded_sends: Vec::new(),
             conditional_edges: Vec::new(),
             call_arg_atoms: Vec::new(),
@@ -4899,8 +4959,8 @@ mod tests {
         // `entry:main/0`:
         // - calls `Elixir.Proto:struct_impl_for/1`,
         // - references `Elixir.LiveStruct` (must activate `Elixir.Proto.LiveStruct`, NOT `Elixir.Proto.DeadStruct`),
-        // - passes `skipped_key_mod` to `pt_wrapper:put/2` arg 0 (must be skipped via trampoline to `persistent_term:put/2`),
-        // - passes `escaping_val_mod` to `pt_wrapper:put/2` arg 1 (must NOT be skipped!).
+        // - passes `skipped_key_mod` to `pt_wrapper:get/2` arg 0 (must be skipped via trampoline to `persistent_term:get/2`),
+        // - passes `escaping_val_mod` to `pt_wrapper:get/2` arg 1 (default value; must NOT be skipped!).
         let mut f_main = empty_summary();
         f_main
             .ext_calls
@@ -4908,13 +4968,13 @@ mod tests {
         f_main.value_atoms.push("Elixir.LiveStruct".into());
         f_main
             .ext_calls
-            .push(("pt_wrapper".into(), "put".into(), 2));
+            .push(("pt_wrapper".into(), "get".into(), 2));
         f_main.call_arg_atoms.push((
-            ("pt_wrapper".into(), "put".into(), 2, 0),
+            ("pt_wrapper".into(), "get".into(), 2, 0),
             vec!["skipped_key_mod".into()],
         ));
         f_main.call_arg_atoms.push((
-            ("pt_wrapper".into(), "put".into(), 2, 1),
+            ("pt_wrapper".into(), "get".into(), 2, 1),
             vec!["escaping_val_mod".into()],
         ));
 
@@ -4961,10 +5021,10 @@ mod tests {
             ),
             mk_mod(
                 "pt_wrapper",
-                vec![("put", 2, empty_summary())],
+                vec![("get", 2, empty_summary())],
                 vec![(
-                    ("put".into(), 2),
-                    ("persistent_term".into(), "put".into(), 2),
+                    ("get".into(), 2),
+                    ("persistent_term".into(), "get".into(), 2),
                 )],
             ),
             mk_mod("skipped_key_mod", vec![("f", 0, empty_summary())], Vec::new()),
