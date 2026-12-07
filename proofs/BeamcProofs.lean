@@ -84,6 +84,7 @@ import BeamcProofs.Sim.BeamToSsa.LiftInfiniteSteps
 import BeamcProofs.Sim.BeamToSsa.LiftLiteral
 import BeamcProofs.Sim.BeamToSsa.LiftLiteralArena
 import BeamcProofs.Sim.BeamToSsa.LiftMixed
+import BeamcProofs.Sim.BeamToSsa.LiftLinkedSites
 import BeamcProofs.Sim.BeamToSsa.LiftParallel
 import BeamcProofs.Sim.BeamToSsa.LiftOptimized
 import BeamcProofs.Sim.BeamToSsa.LiftOptimizedBranch
