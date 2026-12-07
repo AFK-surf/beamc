@@ -1658,6 +1658,18 @@ mod tests {
             .err()
             .expect("too large");
         assert!(e.0.contains("too large"), "{e:?}");
+        // 250 nested capturing nullable loops around a ~4 KB nullable body: the copies
+        // are charged before they are made.
+        let deep = format!(
+            "{}(?:{})?{}",
+            "(".repeat(120),
+            "a".repeat(4000),
+            ")*".repeat(120)
+        );
+        let e = compile_src(deep.as_bytes(), Flags::default())
+            .err()
+            .expect("too large");
+        assert!(e.0.contains("too large"), "{e:?}");
         assert!(started.elapsed() < std::time::Duration::from_secs(5));
         // Subroutine calls restore the caller's captures (PCRE), recursion works.
         let c = compile_src(b"(a|b)(?1)", Flags::default()).expect("call");

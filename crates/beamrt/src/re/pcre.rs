@@ -337,10 +337,8 @@ pub fn parse(src: &[u8], mut opts: Options) -> Result<Parsed, Error> {
     check_refs(&ast, p.max_group, &p.names)?;
     let mut opts = p.opts;
     opts.dupnames = p.scope.dupnames || opts.dupnames;
-    let ast = final_empty_iteration(&ast);
-    if node_count(&ast) > MAX_AST_NODES {
-        return err("regular expression is too large", 0);
-    }
+    let mut budget = MAX_AST_NODES;
+    let ast = final_empty_iteration(&ast, &mut budget)?;
     Ok(Parsed {
         ast,
         groups: p.max_group,
@@ -2558,8 +2556,9 @@ fn nullable(n: &Node) -> bool {
     }
 }
 
-/// Upper bound on AST nodes after [`final_empty_iteration`] (each rewrite adds a copy of
-/// a loop body without captures, quadratic in the nesting depth at worst).
+/// Upper bound on the AST nodes [`final_empty_iteration`] adds (each rewrite adds a copy
+/// of a loop body without captures); charged before each copy is made. Patterns that need
+/// no rewrite are not limited by it.
 const MAX_AST_NODES: usize = 1 << 16;
 
 fn node_count(n: &Node) -> usize {
@@ -2589,9 +2588,8 @@ fn has_capture(n: &Node) -> bool {
 /// `(G)+` / `(G)*` becomes `(?:G')*(G)` (`G'` = `G` without captures): the trailing `G`
 /// is that last iteration, and it always matches since `G` is nullable. Recursion depth
 /// is bounded by the parser's nesting limit ([`MAX_DEPTH`]).
-fn final_empty_iteration(n: &Node) -> Node {
-    let rec = |b: &Node| Box::new(final_empty_iteration(b));
-    match n {
+fn final_empty_iteration(n: &Node, budget: &mut usize) -> Result<Node, Error> {
+    Ok(match n {
         Node::Repeat {
             body,
             min,
@@ -2599,9 +2597,15 @@ fn final_empty_iteration(n: &Node) -> Node {
             kind: RepeatKind::Greedy,
         } if *min <= 1 && has_capture(body) && nullable(body) => {
             // The loop copy is the original body without captures: loops without
-            // captures are not rewritten, so nested rewrites do not compound.
+            // captures are not rewritten, so nested rewrites do not compound. Its size is
+            // charged to the budget before it is allocated.
+            let cost = node_count(body);
+            if cost > *budget {
+                return err("regular expression is too large", 0);
+            }
+            *budget -= cost;
             let stripped = strip_captures(body);
-            let body = final_empty_iteration(body);
+            let body = final_empty_iteration(body, budget)?;
             Node::Seq(vec![
                 Node::Repeat {
                     body: Box::new(stripped),
@@ -2618,31 +2622,39 @@ fn final_empty_iteration(n: &Node) -> Node {
             max,
             kind,
         } => Node::Repeat {
-            body: rec(body),
+            body: Box::new(final_empty_iteration(body, budget)?),
             min: *min,
             max: *max,
             kind: *kind,
         },
-        Node::Seq(v) => Node::Seq(v.iter().map(final_empty_iteration).collect()),
-        Node::Alt(v) => Node::Alt(v.iter().map(final_empty_iteration).collect()),
+        Node::Seq(v) => Node::Seq(
+            v.iter()
+                .map(|c| final_empty_iteration(c, budget))
+                .collect::<Result<_, _>>()?,
+        ),
+        Node::Alt(v) => Node::Alt(
+            v.iter()
+                .map(|c| final_empty_iteration(c, budget))
+                .collect::<Result<_, _>>()?,
+        ),
         Node::Capture { num, name, body } => Node::Capture {
             num: *num,
             name: name.clone(),
-            body: rec(body),
+            body: Box::new(final_empty_iteration(body, budget)?),
         },
         Node::Group { caseless, body } => Node::Group {
             caseless: *caseless,
-            body: rec(body),
+            body: Box::new(final_empty_iteration(body, budget)?),
         },
-        Node::Atomic(b) => Node::Atomic(rec(b)),
-        Node::Look(l, b) => Node::Look(*l, rec(b)),
+        Node::Atomic(b) => Node::Atomic(Box::new(final_empty_iteration(b, budget)?)),
+        Node::Look(l, b) => Node::Look(*l, Box::new(final_empty_iteration(b, budget)?)),
         Node::Conditional { cond, yes, no } => Node::Conditional {
             cond: cond.clone(),
-            yes: rec(yes),
-            no: rec(no),
+            yes: Box::new(final_empty_iteration(yes, budget)?),
+            no: Box::new(final_empty_iteration(no, budget)?),
         },
         other => other.clone(),
-    }
+    })
 }
 
 /// `n` with every capture group turned into a plain group. Recursion depth is bounded
