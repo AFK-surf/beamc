@@ -1,12 +1,12 @@
-import BeamcProofs.Opt.Extracted.CoreToFullSsaModuleLayout
+import BeamcProofs.Opt.Extracted.CoreToFullSsaCaptureKeys
 import BeamcProofs.Opt.Extracted.CoreToFullSsaReplacement
 /-
   Front A-27: Zero-Callback Concrete Bridge for `opt.rewrite.remove_unreachable` on `CoreToFullSsa.program`
 
   Part 1 (`RemoveUnreachableConcrete.lean`):
   - `RuProgramWf`: purely static program well-formedness on `(p, fi, external)`.
-  - `RuLayout.makeFun_lookup_eq`: proves `captureCounts` lookup preservation from
-    `noDeadOnlyMakeFun` + `CoreToFullSsa.program_makeFun_consistent`.
+  - `layout_makeFuns_sub` + `layout_makeFun_keys`: the program-wide `captureCounts`
+    lookup is unchanged, via `CoreToFullSsa.captureCounts_set_lookup_eq_of_keys`.
   - `RuLayout.replaceInfo`: builds `CoreToFullSsa.ProgramReplaceInfo p q fi external source target`.
   - `ru_stageBoundary`: zero-callback `StageBoundary source target`.
 -/
@@ -38,11 +38,15 @@ structure RuProgramWf (p : ssa.SsaProgram) (fi : Usize) (external : Exports) : P
     (∀ v ∈ CoreToFullSsa.instrOperands ins, v.val < f.val_types.val.length)
   externalNoMod : ∀ f, p.functions.val[fi.val]? = some f →
     ∀ n a pc, external f.mod_atom.val n a = .function pc → False
+  /-- Each closure index that `f` captures still occurs in a reachable block of
+  `f` or in another function of the program. -/
   noDeadOnlyMakeFun : ∀ f graph, p.functions.val[fi.val]? = some f →
     opt.cfg.all_succs f = ok graph →
     ∀ idx n, (idx, n) ∈ f.blocks.val.flatMap blockMakeFuns →
-      ∃ b blk, f.blocks.val[b]? = some blk ∧ Reaches graph b ∧
-        ∃ m, (idx, m) ∈ blockMakeFuns blk
+      (∃ b blk, f.blocks.val[b]? = some blk ∧ Reaches graph b ∧
+        ∃ m, (idx, m) ∈ blockMakeFuns blk) ∨
+      ∃ (j : Nat) (g : ssa.SsaFunction), j ≠ fi.val ∧ p.functions.val[j]? = some g ∧
+        ∃ m, (idx, m) ∈ g.blocks.val.flatMap blockMakeFuns
 
 /-! ### 2. `MakeFun` lookup preservation and `ProgramReplaceInfo` -/
 
@@ -70,20 +74,6 @@ private theorem list_filterMap_eq_of_pointwise {α β : Type} (f g : α → Opti
         exact ⟨a, b, by simpa using ha, by simpa using hb, heq⟩)
       simp only [List.filterMap_cons, hfg, htail]
 
-private theorem lookup_eq_none_iff_not_mem {α β : Type} [BEq α] [LawfulBEq α]
-    {l : List (α × β)} {k : α} : l.lookup k = none ↔ ∀ v, (k, v) ∉ l := by
-  rw [List.lookup_eq_none_iff]
-  constructor
-  · intro h v hv
-    simpa using h (k, v) hv
-  · intro h p hp
-    rcases p with ⟨a, b⟩
-    apply bne_iff_ne.mpr
-    intro eq
-    change k = a at eq
-    subst a
-    exact h b hp
-
 /-- Every retained block in `Layout f f'` has the exact same `blockMakeFuns` list as its
 original block in `f`. -/
 theorem layout_retained_makeFuns {f f' : ssa.SsaFunction} (layout : Layout f f')
@@ -102,75 +92,45 @@ theorem layout_retained_makeFuns {f f' : ssa.SsaFunction} (layout : Layout f f')
     obtain ⟨ins', hins', hrm⟩ := hrows.2 k orig.instrs.val[k] (List.getElem?_eq_getElem hk)
     refine ⟨orig.instrs.val[k], ins', List.getElem?_eq_getElem hk, hins', remapped_instr_makeFun (LiftEdges.remap_instruction (by rwa [← RemoveUnreachable.optimizer_remap_instruction]))⟩)).symm
 
-/-- `captureCounts` lookup on `f'` equals `captureCounts` lookup on `f`, using
-`RuProgramWf.noDeadOnlyMakeFun` and `CoreToFullSsa.program_makeFun_consistent`. -/
-theorem layout_makeFun_lookup_eq {p : ssa.SsaProgram} {fi : Usize} {external : Exports}
-    {f f' : ssa.SsaFunction} {source : Program}
+/-- Every capture row of `f'` is a capture row of `f`. -/
+theorem layout_makeFuns_sub {f f' : ssa.SsaFunction} (layout : Layout f f') :
+    ∀ k v, (k, v) ∈ f'.blocks.val.flatMap blockMakeFuns →
+      (k, v) ∈ f.blocks.val.flatMap blockMakeFuns := by
+  intro k v hmem
+  rw [List.mem_flatMap] at hmem ⊢
+  obtain ⟨out, houtMem, hmf⟩ := hmem
+  obtain ⟨j, hjlt, hjEq⟩ := List.mem_iff_getElem.mp houtMem
+  have hjLive : j < (liveIndices layout.live f.blocks.val.length).length :=
+    layout.rows.length_eq.symm ▸ hjlt
+  have hcb : CompactedBlock f.blocks layout.ids
+      (liveIndices layout.live f.blocks.val.length)[j] out := by
+    simpa only [List.get_eq_getElem, hjEq] using layout.rows.get hjLive hjlt
+  obtain ⟨orig, horigAt, _, _, hbody, _⟩ := hcb
+  have hrows := RemoveUnreachable.remapped_instruction_rows hbody
+  have hmfEq : blockMakeFuns out = blockMakeFuns orig := by
+    unfold blockMakeFuns
+    exact (list_filterMap_eq_of_pointwise _ _ orig.instrs.val out.instrs.val hrows.1.symm (fun k' hk' => by
+      obtain ⟨ins', hins', hrm⟩ := hrows.2 k' orig.instrs.val[k'] (List.getElem?_eq_getElem hk')
+      refine ⟨orig.instrs.val[k'], ins', List.getElem?_eq_getElem hk', hins', remapped_instr_makeFun (LiftEdges.remap_instruction (by rwa [← RemoveUnreachable.optimizer_remap_instruction]))⟩)).symm
+  exact ⟨orig, List.mem_of_getElem? horigAt, hmfEq ▸ hmf⟩
+
+/-- Each closure index of `f` keeps a capture row in `f'` or in another function. -/
+theorem layout_makeFun_keys {p : ssa.SsaProgram} {fi : Usize} {external : Exports}
+    {f f' : ssa.SsaFunction}
     (hwf : RuProgramWf p fi external)
     (hfi : p.functions.val[fi.val]? = some f)
-    (hsrc : CoreToFullSsa.program p external = some source)
-    (layout : Layout f f') (idx : Nat) :
-    (f'.blocks.val.flatMap blockMakeFuns).lookup idx =
-    (f.blocks.val.flatMap blockMakeFuns).lookup idx := by
-  have hmemSub : ∀ k v, (k, v) ∈ f'.blocks.val.flatMap blockMakeFuns →
-      (k, v) ∈ f.blocks.val.flatMap blockMakeFuns := by
-    intro k v hmem
-    rw [List.mem_flatMap] at hmem ⊢
-    obtain ⟨out, houtMem, hmf⟩ := hmem
-    obtain ⟨j, hjlt, hjEq⟩ := List.mem_iff_getElem.mp houtMem
-    have hjLive : j < (liveIndices layout.live f.blocks.val.length).length :=
-      layout.rows.length_eq.symm ▸ hjlt
-    have hcb : CompactedBlock f.blocks layout.ids
-        (liveIndices layout.live f.blocks.val.length)[j] out := by
-      simpa only [List.get_eq_getElem, hjEq] using layout.rows.get hjLive hjlt
-    obtain ⟨orig, horigAt, _, _, hbody, _⟩ := hcb
-    have hrows := RemoveUnreachable.remapped_instruction_rows hbody
-    have hmfEq : blockMakeFuns out = blockMakeFuns orig := by
-      unfold blockMakeFuns
-      exact (list_filterMap_eq_of_pointwise _ _ orig.instrs.val out.instrs.val hrows.1.symm (fun k' hk' => by
-        obtain ⟨ins', hins', hrm⟩ := hrows.2 k' orig.instrs.val[k'] (List.getElem?_eq_getElem hk')
-        refine ⟨orig.instrs.val[k'], ins', List.getElem?_eq_getElem hk', hins', remapped_instr_makeFun (LiftEdges.remap_instruction (by rwa [← RemoveUnreachable.optimizer_remap_instruction]))⟩)).symm
-    exact ⟨orig, List.mem_of_getElem? horigAt, hmfEq ▸ hmf⟩
-  cases h1 : (f'.blocks.val.flatMap blockMakeFuns).lookup idx with
-  | none =>
-    cases h2 : (f.blocks.val.flatMap blockMakeFuns).lookup idx with
-    | none => rfl
-    | some n2 =>
-      exfalso
-      have hmem2 := mem_of_lookup_eq_some h2
-      obtain ⟨b, blk, hbAt, hreach, m, hm⟩ := hwf.noDeadOnlyMakeFun f layout.graph hfi layout.graphRun idx n2 hmem2
-      obtain ⟨dest, out, _, hmap, houtAt, _, _, _, _⟩ := layout.retained hbAt hreach
-      have hmfEq := layout_retained_makeFuns layout hbAt hreach hmap houtAt
-      have hmemOut : (idx, m) ∈ f'.blocks.val.flatMap blockMakeFuns :=
-        List.mem_flatMap.mpr ⟨out, List.mem_of_getElem? houtAt, hmfEq.symm ▸ hm⟩
-      exact (lookup_eq_none_iff_not_mem.mp h1) m hmemOut
-  | some n1 =>
-    cases h2 : (f.blocks.val.flatMap blockMakeFuns).lookup idx with
-    | none =>
-      exfalso
-      exact (lookup_eq_none_iff_not_mem.mp h2) n1 (hmemSub idx n1 (mem_of_lookup_eq_some h1))
-    | some n2 =>
-      congr 1
-      have hmem1 := hmemSub idx n1 (mem_of_lookup_eq_some h1)
-      have hmem2 := mem_of_lookup_eq_some h2
-      rw [List.mem_flatMap] at hmem1 hmem2
-      obtain ⟨b1, hb1, hmf1⟩ := hmem1
-      obtain ⟨b2, hb2, hmf2⟩ := hmem2
-      unfold blockMakeFuns at hmf1 hmf2
-      rw [List.mem_filterMap] at hmf1 hmf2
-      obtain ⟨ins1, hins1, hfn1⟩ := hmf1
-      obtain ⟨ins2, hins2, hfn2⟩ := hmf2
-      cases ins1 <;> simp [instrMakeFun] at hfn1
-      cases ins2 <;> simp [instrMakeFun] at hfn2
-      rename_i d1 id1 free1 d2 id2 free2
-      rcases hfn1 with ⟨hid1, hlen1⟩
-      rcases hfn2 with ⟨hid2, hlen2⟩
-      have hidEq : id1 = id2 := UScalar.eq_of_val_eq (hid1.trans hid2.symm)
-      subst hidEq
-      have hcons := CoreToFullSsa.program_makeFun_consistent hsrc
-        (List.mem_of_getElem? hfi) hb1 hins1
-        (List.mem_of_getElem? hfi) hb2 hins2
-      omega
+    (layout : Layout f f') :
+    ∀ k v, (k, v) ∈ f.blocks.val.flatMap blockMakeFuns →
+      (∃ m, (k, m) ∈ f'.blocks.val.flatMap blockMakeFuns) ∨
+      ∃ (j : Nat) (g : ssa.SsaFunction), j ≠ fi.val ∧ p.functions.val[j]? = some g ∧
+        ∃ m, (k, m) ∈ g.blocks.val.flatMap blockMakeFuns := by
+  intro k v hmem
+  rcases hwf.noDeadOnlyMakeFun f layout.graph hfi layout.graphRun k v hmem with
+    ⟨b, blk, hbAt, hreach, m, hm⟩ | other
+  · obtain ⟨dest, out, _, hmap, houtAt, _, _, _, _⟩ := layout.retained hbAt hreach
+    have hmfEq := layout_retained_makeFuns layout hbAt hreach hmap houtAt
+    exact .inl ⟨m, List.mem_flatMap.mpr ⟨out, List.mem_of_getElem? houtAt, hmfEq.symm ▸ hm⟩⟩
+  · exact .inr other
 
 /-- Build `CoreToFullSsa.ProgramReplaceInfo` for `q = p.functions.set fi f'`. -/
 theorem layout_replaceInfo {p q : ssa.SsaProgram} {fi : Usize} {external : Exports}
@@ -187,7 +147,8 @@ theorem layout_replaceInfo {p q : ssa.SsaProgram} {fi : Usize} {external : Expor
     rw [layout.shape]; exact ⟨rfl, rfl, rfl, rfl⟩
   exact CoreToFullSsa.program_replaceFunction_info hfi hq
     hfMeta.1 hfMeta.2.1 hfMeta.2.2.1 hfMeta.2.2.2
-    (CoreToFullSsa.captureCounts_set_lookup_eq hfi hq (layout_makeFun_lookup_eq hwf hfi hsrc layout))
+    (CoreToFullSsa.captureCounts_set_lookup_eq_of_keys hfi hq hsrc (layout_makeFuns_sub layout)
+      (layout_makeFun_keys hwf hfi layout))
     hwf.idMatchesIndex hsrc htgt
 
 theorem set_same_function {p q : ssa.SsaProgram} {fi : Usize} {f : ssa.SsaFunction}

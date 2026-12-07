@@ -97,8 +97,9 @@ theorem beam_bytes_after_multi_stage_extracted_pipeline_to_native
 
 /-- End-to-end 5-stage composition theorem combining every family of closed
 extracted stages — projection-invariant (`ofEscapeApply`), `ForwardRewrite`-based
-(`ofSroaClosed`), multi-sweep `Sink` (`ofSinkClosed`), lockstep `Site`
-(`ofRemoveUnreachableClosed`), and non-empty `Site` (`ofMergeBlocksClosed`) —
+(`ofSroaClosed`), multi-sweep `Sink` (`ofSinkClosed`), the zero-callback verified
+`remove_unreachable` stage (`ofRemoveUnreachableVerified`), and non-empty `Site`
+(`ofMergeBlocksClosed`) —
 directly into `beam_bytes_after_production_pipeline_to_native` for x86-64 /
 AArch64 native ISA finite/infinite trace refinement and soft-realtime preemption
 bounds. -/
@@ -116,7 +117,7 @@ theorem beam_bytes_after_full_family_extracted_pipeline_to_native
     {sinkIn sinkOut ruIn ruOut mbIn mbOut : BeamcCore.Opt.ssa.SsaFunction}
     {sinkMoves mbCount : U32}
     (sinkProg : BeamcCore.Opt.ssa.SsaFunction → FullSsa.Program)
-    {ext₀ ext₂ ext₃ ext₄ ext₅ : Exports}
+    {ext₀ ext₂ ext₃ ext₅ : Exports} {ruIdx : Usize}
     {source mid₁ mid₂ mid₃ mid₄ target : FullSsa.Program}
     (escapeRun : BeamcCore.Opt.opt.escape.apply p₀ fx hints claims = ok (stats, p₁))
     (lower₀ : Opt.Extracted.CoreToFullSsa.program p₀ ext₀ = some source)
@@ -175,25 +176,19 @@ theorem beam_bytes_after_full_family_extracted_pipeline_to_native
                   (value : FullVal),
                 rank (atDest.advance value) sCur < rank tCur sCur))
     (ruRun : BeamcCore.Opt.opt.rewrite.remove_unreachable ruIn = ok ruOut)
-    (lower₄ : Opt.Extracted.CoreToFullSsa.program p₄ ext₄ = some mid₄)
-    (ruAtoms : p₄.atom_table = p₃.atom_table)
-    (ruSigs : funSignatures (Opt.Extracted.CoreToFullSsa.programLink p₄).funs =
-      funSignatures (Opt.Extracted.CoreToFullSsa.programLink p₃).funs)
-    (ruExports : ∀ call : ExportedCall, (call.entry mid₄).isSome = (call.entry mid₃).isSome)
-    (ruLinks : ∀ {World : Type} (runtime : Runtime World),
-      contract runtime → mid₃.RuntimeLinked runtime →
-      ∀ (call : ExportedCall) (process : Process World) {t s : Point},
-        call.ValidFor mid₃ → call.entry mid₄ = some t → call.entry mid₃ = some s →
-        ∃ relocation : Opt.Extracted.ProgramSimulation.Relocation,
-          Opt.Extracted.ProgramSimulation.StateAgreement relocation
-            (State.initial s process call.args) (State.initial t process call.args) ∧
-          (ruOut = ruIn →
-            mid₃ = mid₄ ∧ State.initial s process call.args = State.initial t process call.args) ∧
-          ∀ (_layout : Opt.Extracted.RemoveUnreachable.Layout ruIn ruOut) u v,
-            Opt.Extracted.ProgramSimulation.PairedReachable (FullSsa.step runtime mid₃) (FullSsa.step runtime mid₄)
-              (State.initial s process call.args) (State.initial t process call.args) u v →
-            Opt.Extracted.ProgramSimulation.StateAgreement relocation u v →
-            Opt.Extracted.ProgramSimulation.Site runtime mid₃ mid₄ relocation u v)
+    (ruOriginal : p₃.functions.val[ruIdx.val]? = some ruIn)
+    (ruReplace : p₄ = { p₃ with functions := p₃.functions.set ruIdx ruOut })
+    (lower₄ : Opt.Extracted.CoreToFullSsa.program p₄ ext₃ = some mid₄)
+    (ruVerified : BeamcCore.Opt.ssa.verify.verify_code ruIn = ok 0#u8)
+    (ruIds : ∀ (i : Nat) (g : BeamcCore.Opt.ssa.SsaFunction),
+      p₃.functions.val[i]? = some g → g.id.val = i)
+    (ruExternal : ∀ n a pc, ext₃ ruIn.mod_atom.val n a = .function pc → False)
+    (ruMakeFuns : ∀ graph, BeamcCore.Opt.opt.cfg.all_succs ruIn = ok graph →
+      ∀ idx n, (idx, n) ∈ ruIn.blocks.val.flatMap Opt.Extracted.TcoConcrete.blockMakeFuns →
+        (∃ b blk, ruIn.blocks.val[b]? = some blk ∧ Opt.Extracted.Reaches graph b ∧
+          ∃ m, (idx, m) ∈ Opt.Extracted.TcoConcrete.blockMakeFuns blk) ∨
+        ∃ (j : Nat) (g : BeamcCore.Opt.ssa.SsaFunction), j ≠ ruIdx.val ∧ p₃.functions.val[j]? = some g ∧
+          ∃ m, (idx, m) ∈ g.blocks.val.flatMap Opt.Extracted.TcoConcrete.blockMakeFuns)
     (mbRun : BeamcCore.Opt.opt.rewrite.merge_blocks mbIn = ok (mbCount, mbOut))
     (lower₅ : Opt.Extracted.CoreToFullSsa.program p₅ ext₅ = some target)
     (mbAtoms : p₅.atom_table = p₄.atom_table)
@@ -255,8 +250,8 @@ theorem beam_bytes_after_full_family_extracted_pipeline_to_native
       (hSinkBefore.symm ▸ hSinkAfter.symm ▸ .ofCorePrograms lower₂ lower₃ sinkAtoms sinkSigs sinkExports)
       sinkLinks
   let stage₄ : ProductionOptStage contract mid₃ mid₄ :=
-    .ofRemoveUnreachableClosed ruRun lower₄
-      (.ofCorePrograms lower₃ lower₄ ruAtoms ruSigs ruExports) ruLinks
+    .ofRemoveUnreachableVerified ruRun ruOriginal ruReplace lower₃ lower₄ ruVerified ruIds
+      ruExternal ruMakeFuns
   let stage₅ : ProductionOptStage contract mid₄ target :=
     .ofMergeBlocksClosed mbRun lower₅
       (.ofCorePrograms lower₄ lower₅ mbAtoms mbSigs mbExports) mbLinks
