@@ -204,6 +204,14 @@ inductive ResumeAcross (core : ssa.SsaProgram) (source : Frame) : List Relocatio
   | relocated (prior : ResumeAcross core source layouts before) (moved : FrameAgreement layout before target) :
       ResumeAcross core source (layout :: layouts) target
 
+theorem SavedFramesAcross.map_origin {Origin Other : Continuation → Continuation → Prop}
+    {original program : LiftSsaExt.Program} {layouts : List Relocation} {source target : Continuation}
+    (saved : SavedFramesAcross Origin original layouts program source target)
+    (convert : ∀ {s t}, Origin s t → Other s t) : SavedFramesAcross Other original layouts program source target := by
+  induction saved with
+  | emitted anchor => exact .emitted (convert anchor)
+  | relocated _ moved ih => exact .relocated ih moved
+
 theorem SavedFramesAcross.protection {Origin : Continuation → Continuation → Prop} {original program : LiftSsaExt.Program}
     {layouts : List Relocation} (initial : ∀ {source target}, Origin source target → SavedCallProtection source target)
     {source target : Continuation} (saved : SavedFramesAcross Origin original layouts program source target) :

@@ -95,9 +95,13 @@ theorem source_steps (value : FullVal) (extra : Nat) : ∀ i < 15,
   rcases i with _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | i
   all_goals first | omega | with_unfolding_all rfl
 
+theorem source_return_row (value : FullVal) (extra : Nat) :
+    raw.fetch (source value extra 15).frame.point = some (.reference (.ret (.reg 0))) :=
+  fetch_row value extra 15 (by decide)
+
 theorem source_done (value : FullVal) (extra : Nat) :
     sourceStep runtime raw (source value extra 15) = .done [.evReturn value] (.returned value) := by
-  rw [source_fetch_reference runtime raw _ (fetch_row value extra 15 (by decide))]
+  rw [source_fetch_reference runtime raw _ (source_return_row value extra)]
   with_unfolding_all rfl
 
 end BeamcProofs.Sim.BeamToSsa.LiftOptimizedEcho.Fixture.TryCall.Nested
