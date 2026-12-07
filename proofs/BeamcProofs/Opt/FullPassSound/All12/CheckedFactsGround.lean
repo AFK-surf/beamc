@@ -1,27 +1,17 @@
-import BeamcProofs.Opt.FullPassSound.All12.SpecLoopRefinement
-import BeamcProofs.Opt.FullPassSound.All12.CbvEvalHelpers
+import BeamcProofs.Opt.FullPassSound.Fold.InstalledEntry
+import BeamcProofs.Opt.FullPassSound.Gvn.ReferencePaths
+import BeamcProofs.Opt.FullPassSound.Gvn.Successors
 
-/-! # Zero-Hypothesis Ground Discharge for `CheckedFactsBridge` (`All12/CheckedFactsGround.lean`)
+/-! # Reusable Hypothesis-Discharge Lemmas for `CheckedFactsBridge` (`All12/CheckedFactsGround.lean`)
 
-Provides general reusable lemmas to discharge all 5 remaining structural/bounds
-hypotheses of `CheckedFactsBridge` instantiations (`hseg`, `hedges`, `placed`,
-`resolver`, `link`) and applies them to `bumpBeforeProg` / `bumpBeforeFn` to
-produce the **zero-external-hypothesis ground theorem**
-`bump_checked_facts_bridge_ground`.
-
-Placed in a dedicated lightweight module downstream of `SpecLoopRefinement` so
-none of `CheckedFactsBridge.lean` or the pre-existing heavy `*Cbv` modules are
-invalidated. -/
+Provides general reusable lemmas to discharge structural and bounds hypotheses
+of `CheckedFactsBridge` instantiations (`hseg`, `hedges`, `placed`, `resolver`,
+`link`). -/
 
 namespace BeamcProofs.Opt.FullPassSound.CheckedFactsGround
 
 open Aeneas Aeneas.Std Result beamc_core BeamcCore.Opt
-open Frontend Spec FullMachine FullSsa Opt.Extracted
-open BeamcProofs.Opt.FullPassSound.CheckedFactsBridge
-open BeamcProofs.Opt.FullPassSound.SpecLoopCheckedFactsCbv
-open BeamcProofs.Opt.FullPassSound.SpecLoopRefinement
-
-/-! ## Section 1: General Reusable Hypothesis-Discharge Lemmas -/
+open Spec FullMachine FullSsa Opt.Extracted
 
 /-- Discharges `∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32`
 from a single length evaluation `(do let g ← ssa.verify.build_segments f; ok g.slist.val.length) = ok n`
@@ -90,104 +80,5 @@ theorem export_reference_code_of_single_fn
     exact ⟨code, placed, resolver, link⟩
   | succ k =>
     simp [h] at atFn
-
-/-! ## Section 2: Concrete Segment/Edge-Length Evaluations on 5-Block `bumpBeforeFn` -/
-
-section CbvEvals
-
-set_option maxHeartbeats 80000000
-set_option cbv.maxSteps 2000000
-set_option maxRecDepth 4096
-
-attribute [local cbv_opaque] Result.ok Result.fail Aeneas.Std.bind Aeneas.Std.loop
-  System.Platform.numBits U32.max Usize.max Slice.clone alloc.vec.Vec.extend_from_slice
-  Aeneas.Std.instDecidableEqIScalar_1 Aeneas.Std.instDecidableEqUScalar_1 Aeneas.Std.Option.ofResult
-attribute [local cbv_eval] Aeneas.Std.loop.eq_1 Aeneas.Std.bind_ok Aeneas.Std.bind_fail
-  CbvEvalHelpers.sliceClone CbvEvalHelpers.extendFromSlice
-  CbvEvalHelpers.pureEq CbvEvalHelpers.bindTcEq CbvEvalHelpers.monadBindOk
-  CbvEvalHelpers.usizeMax CbvEvalHelpers.u32Max CbvEvalHelpers.scalarMax CbvEvalHelpers.scalarSize
-  CbvEvalHelpers.intMax CbvEvalHelpers.intMin
-  CbvEvalHelpers.isizeNumBits CbvEvalHelpers.i64NumBits CbvEvalHelpers.i32NumBits
-  CbvEvalHelpers.i16NumBits CbvEvalHelpers.i8NumBits CbvEvalHelpers.i128NumBits
-  CbvEvalHelpers.usizeNumBits CbvEvalHelpers.u64NumBits CbvEvalHelpers.u32NumBits
-  CbvEvalHelpers.u16NumBits CbvEvalHelpers.u8NumBits CbvEvalHelpers.u128NumBits
-  CbvEvalHelpers.iScalarDecEq CbvEvalHelpers.uScalarDecEq
-  CbvEvalHelpers.optionOfResultOk CbvEvalHelpers.optionOfResultFail
-
-open Lean Meta in
-local cbv_simproc ↓ resolveW6zGroundBits (System.Platform.numBits) := fun _ => do
-  for decl in ← getLCtx do
-    let some (_, lhs, rhs) := decl.type.eq? | continue
-    if lhs.isConstOf ``System.Platform.numBits then
-      return .step rhs decl.toExpr (contextDependent := true)
-  return .rfl
-
-open Lean Meta in
-local cbv_simproc ↓ resolveW6zGroundBitsProj ((System.Platform.getNumBits ()).val) := fun _ => do
-  for decl in ← getLCtx do
-    let some (_, lhs, rhs) := decl.type.eq? | continue
-    if lhs.isConstOf ``System.Platform.numBits then
-      return .step rhs decl.toExpr (contextDependent := true)
-  return .rfl
-
-private theorem bumpBeforeFn_verifySegments_len_eval :
-    (do let graph ← ssa.verify.build_segments bumpBeforeFn
-        ok graph.slist.val.length) = ok 6 := by
-  rcases System.Platform.numBits_eq with h | h <;> cbv
-
-private theorem bumpBeforeFn_segEdges_len_eval :
-    (do
-      let cfg ← opt.cfg.build_seg bumpBeforeFn
-      let cap ← (UScalar.cast .Usize cfg.total) + 1#usize
-      let dedup ← opt.cfg.Dedup.new cap
-      let (_, edges) ← opt.cfg.build_seg_loop2 bumpBeforeFn.blocks bumpBeforeFn.blocks.len
-        cfg.seg_start cfg.ibase 0#usize cfg.iseg
-        (alloc.vec.Vec.with_capacity U32 cap) (alloc.vec.Vec.new U32)
-        (UScalar.cast .U32 bumpBeforeFn.blocks.len) dedup
-      ok edges.val.length) = ok 6 := by
-  rcases System.Platform.numBits_eq with h | h <;> cbv
-
-end CbvEvals
-
-/-! ## Section 3: Zero-External-Hypothesis Ground Theorem -/
-
-/-- Exact `ssa.verify.build_segments` edge bound for `bumpBeforeFn` (zero external hypotheses). -/
-theorem bumpBeforeFn_verifySegments_fit :
-    ∀ graph, ssa.verify.build_segments bumpBeforeFn = ok graph →
-      graph.slist.val.length < 2 ^ 32 :=
-  verifySegments_fit_of_len_eval bumpBeforeFn_verifySegments_len_eval (by decide)
-
-/-- Exact `Gvn.SegmentEdgesFit` bound for `bumpBeforeFn` (zero external hypotheses). -/
-theorem bumpBeforeFn_segmentEdgesFit :
-    ∀ cfg, opt.cfg.build_seg bumpBeforeFn = ok cfg → Gvn.SegmentEdgesFit bumpBeforeFn cfg :=
-  segmentEdgesFit_of_len_eval bumpBeforeFn_segEdges_len_eval (by decide)
-
-/-- **Zero-external-hypothesis ground `CheckedFactsBridge` theorem** for `m:bump/1`
-(`bumpBeforeProg` / `bumpBeforeFn` / `bumpCheckedFacts`):
-constructs the concrete `ReferenceFunctionCode` at PC `0`, closes `InstalledCodePlacement`,
-`resolve`, `link`, `SegmentEdgesFit`, and `verify.build_segments` edge bounds, and
-derives `FactsWellFormed`, `CallDestinationFacts`, `ValueFacts`, and
-`RawOverflowHasUnknownFact` for every `Runtime World` with **zero** remaining hypotheses. -/
-theorem bump_checked_facts_bridge_ground {World : Type} (runtime : Runtime World) :
-    ∃ code : Gvn.ReferenceFunctionCode bumpBeforeFullSsa bumpBeforeFn 0,
-      Fold.InstalledCodePlacement bumpBeforeProg bumpBeforeFn 0 ∧
-      code.resolve = (fun _ => none) ∧
-      code.link = CoreToFullSsa.programLink bumpBeforeProg ∧
-      Fold.FactsWellFormed bumpCheckedFacts ∧
-      Fold.CallDestinationFacts code runtime 0#usize bumpCheckedFacts.rets ∧
-      Fold.ValueFacts (Fold.ReferenceSlotValues code runtime 0#usize) bumpCheckedFacts.vals ∧
-      Fold.RawOverflowHasUnknownFact code runtime 0#usize bumpCheckedFacts := by
-  have hclosed : Fold.FoldExternalEntries bumpBeforeProg bumpExternal :=
-    Fold.FoldExternalEntries.of_builtin_or_missing (fun _ _ _ => Or.inr rfl)
-  have hexp : bumpBeforeFullSsa.exports 25 26 1 = .function 0 := by
-    simp [bumpBeforeFullSsa_exports_eq]
-  obtain ⟨code, placed, resolver, link⟩ :=
-    export_reference_code_of_single_fn (f := bumpBeforeFn)
-      rfl rfl bumpBeforeProg_lower hclosed hexp
-  have ⟨hwf, hrets, hvals, hovf⟩ :=
-    bump_checked_facts_bridge_witness runtime
-      bumpBeforeFn_segmentEdgesFit bumpBeforeFn_verifySegments_fit
-      placed resolver link
-  exact ⟨code, placed, resolver, link, hwf, hrets, hvals, hovf⟩
 
 end BeamcProofs.Opt.FullPassSound.CheckedFactsGround

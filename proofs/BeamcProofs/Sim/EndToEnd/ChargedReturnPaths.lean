@@ -25,7 +25,7 @@ private def readX86 (pc length : Nat) : Option X86.Inst :=
   X86.decodeX86 (((x86ReturnCode.drop pc).take length).map (·.bv))
 
 set_option maxRecDepth 4096 in
-set_option maxHeartbeats 0 in
+set_option maxHeartbeats 8000000 in
 private theorem x86_table : ∀ (pc length : Fin 21), x86ReturnPCs pc.val →
     pc.val + length.val ≤ 20 →
     readX86 pc.val length.val = none ∨
@@ -35,7 +35,7 @@ private theorem x86_table : ∀ (pc length : Fin 21), x86ReturnPCs pc.val →
       (pc.val = 15 ∧ length.val = 5 ∧ readX86 pc.val length.val = some x86Jump) := by decide
 
 set_option maxRecDepth 4096 in
-set_option maxHeartbeats 0 in
+set_option maxHeartbeats 8000000 in
 private theorem x86_debit_index : ∀ (pc length : Fin 21), pc.val + length.val ≤ 20 →
     readX86 pc.val length.val = some x86Debit → pc.val = 5 := by decide
 
